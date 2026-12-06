@@ -1,15 +1,16 @@
-"""Authoritative frozen manifest for Hegel Machine U6 (`U6_FROZEN_SPEC_v5`).
+"""Authoritative frozen manifest for Hegel Machine U6 (`U6_FROZEN_SPEC_v6`).
 
 Contains:
 - Complete 23-type / 179-skeleton primitive catalog (Table B.3) with exact IEEE-754
   parenthesized evaluation, exact analytic parameter gradients, canonical zero-centered
   milli-unit grid specs, and exact semantic swap involutions S_t(theta) (Table B.3b).
-- Complete Track-A 15-row generator manifest (types 8..22), 6 coupled TA1..TA6 pairs,
-  and 14-row Track-A event manifest (E01..E14).
-- Complete Track-B 6-row textbook physics manifest (TB1..TB6) and 12-row event manifest
-  (TB01..TB12).
-- Disjoint seed schedules (G0/smoke/calib 30450000+, dev 30550000+, Track-A conf
-  30650000+, Track-B conf 30750000+) and canonical SHA-256 digest.
+- Complete Track-A 15-row generator manifest (types 8..22), disjoint coupled/non-coupled
+  pools, 10-type universal-guard symmetric pool, and Track-B 6-row textbook physics
+  manifest (TB1..TB6).
+- V6 6-arm 2x3 factorial arm catalog + dev-only GraphDisabled diagnostic arm names,
+  V6 7-condition Track-A and 4-condition Track-B manifests, V6 compute caps
+  (36 / 160 / 360 / 256), retired V5 seed ranges, V6 namespace names, and canonical
+  SHA-256 digest.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-U6_SPEC_VERSION = "U6_FROZEN_SPEC_v5"
+U6_SPEC_VERSION = "U6_FROZEN_SPEC_v6"
 U6_TOL = 0.12
 U6_EPS_VALID = 0.35 * U6_TOL  # 0.042
 U6_FALSE_CERT_SQ_NUM = 90601   # (301/1000)^2 = 90601 / 1000000
@@ -38,18 +39,21 @@ U6_GUARD_LEVELS = 2001  # 0..2000
 
 U6_N_COVARIATES = 4
 U6_MAX_SOLVES_PER_EVENT = 36
-U6_MAX_CANDIDATE_EVALS_PER_EVENT = 144  # 36 * 4 (initializer + endpoint x up to 2 restarts)
-U6_MAX_SCREEN_EVALS_PER_EVENT = 256
-U6_MAX_AUXILIARY_EVALS_PER_EVENT = 256
+U6_MAX_CANDIDATE_EVALS_PER_EVENT = 160  # 136 main + 24 retro (V6 §2.3)
+U6_MAX_SCREEN_EVALS_PER_EVENT = 360     # 2 * 179 = 358 <= 360 (V6 §2.2)
+U6_MAX_AUXILIARY_EVALS_PER_EVENT = 256  # 224 main + 32 retro (V6 §2.3)
 U6_MAX_SURROGATE_FG_PER_SOLVE = 120
 U6_PHASE1_ACTIVE_REFIT_CAP = 4
+U6_PHASE1_ACTIVE_REFIT_SCREEN_TOP_K = 36  # E3 public screening gate (V6 §2.2)
 U6_PHASE1_TIER1_CAP = 10
 U6_PHASE1_SOLVE_CAP = 14
 U6_PHASE2_PRIOR_SOLVE_CAP = 6
 U6_RETRO_MAX_TARGETS = 4
+U6_RETRO_MAX_SCREEN_DOMAINS = 16        # Stage-A compatibility screen cap (V6 §2.4)
 U6_RETRO_RESERVE_SOLVES = 4
-U6_RETRO_RESERVE_CAND_EVALS = 16
+U6_RETRO_RESERVE_CAND_EVALS = 24
 U6_RETRO_RESERVE_AUX_EVALS = 32
+U6_RETRO_MDL_IMPROVE_BITS = 2.0         # E2 replacement threshold (V6 §2.3)
 U6_MAX_ACTIVE_QUERIES_PER_LINEAGE = 6
 U6_MAX_ACTIVE_QUERY_ROWS_PER_LINEAGE = 24
 U6_TAU_MDL_BITS = 6.644
@@ -59,14 +63,33 @@ U6_CP_ALPHA = 0.05
 U6_CP_P0 = 0.50
 U6_EMP_RMS_SCREEN_MULT = 0.85
 
-# Exact disjoint seed schedules (Appendix D / Header)
+# Fresh V6 version-namespaced streams (V6 §5)
+U6_V6_NS_PUBLIC_FIXTURES = "u6_v6_public_fixtures"
+U6_V6_NS_DEVELOPMENT = "u6_v6_development"
+U6_V6_NS_CONF_TRACK_A = "u6_v6_confirmation_track_a"
+U6_V6_NS_CONF_TRACK_B = "u6_v6_confirmation_track_b"
+U6_V6_NAMESPACES: Tuple[str, ...] = (
+    U6_V6_NS_PUBLIC_FIXTURES,
+    U6_V6_NS_DEVELOPMENT,
+    U6_V6_NS_CONF_TRACK_A,
+    U6_V6_NS_CONF_TRACK_B,
+)
+U6_V6_DEV_N = 16
+U6_V6_CONF_TRACK_A_N = 48
+U6_V6_CONF_TRACK_B_N = 24
+
+# Legacy V5 public fixture seeds (kept for G0 #14 Tier-1 calibration & G0 #8 retired-range checks)
 U6_SMOKE_TRACK_A_SEED = 30450000
 U6_SMOKE_TRACK_B_SEED = 30450001
 U6_CALIB_TIER1_SEEDS: Tuple[int, ...] = tuple(30450010 + i for i in range(8))
 U6_UNIT_G0_SEEDS: Tuple[int, ...] = tuple(30450100 + i for i in range(100))
-U6_DEV_SEEDS: Tuple[int, ...] = tuple(30550000 + 1009 * i for i in range(16))
-U6_CONF_TRACK_A_SEEDS: Tuple[int, ...] = tuple(30650000 + 1009 * i for i in range(32))
-U6_CONF_TRACK_B_SEEDS: Tuple[int, ...] = tuple(30750000 + 1009 * i for i in range(16))
+# FORMALLY RETIRED V5 dev/confirmation ranges (never opened for V6; checked excluded by G0 #8)
+U6_V5_DEV_SEEDS: Tuple[int, ...] = tuple(30550000 + 1009 * i for i in range(16))
+U6_V5_RETIRED_CONF_TRACK_A_SEEDS: Tuple[int, ...] = tuple(30650000 + 1009 * i for i in range(32))
+U6_V5_RETIRED_CONF_TRACK_B_SEEDS: Tuple[int, ...] = tuple(30750000 + 1009 * i for i in range(16))
+U6_DEV_SEEDS: Tuple[int, ...] = U6_V5_DEV_SEEDS
+U6_CONF_TRACK_A_SEEDS: Tuple[int, ...] = U6_V5_RETIRED_CONF_TRACK_A_SEEDS
+U6_CONF_TRACK_B_SEEDS: Tuple[int, ...] = U6_V5_RETIRED_CONF_TRACK_B_SEEDS
 
 # Sealed U4 & U5 seed envelopes for G0 #8 disjointness verification
 U4_RESERVED_SEED_RANGES: Tuple[Tuple[int, int], ...] = (
@@ -824,6 +847,8 @@ TRACK_A_GEN_SPECS: Dict[int, MechanismGenSpec] = {
 }
 
 TRACK_A_COUPLED_TYPE_IDS: Tuple[int, ...] = (9, 13, 19, 20, 21, 22)
+TRACK_A_NONCOUPLED_TYPE_IDS: Tuple[int, ...] = (8, 10, 11, 12, 14, 15, 16, 17, 18)
+TRACK_A_SYM_POOL_TYPE_IDS: Tuple[int, ...] = (8, 9, 10, 12, 13, 18, 19, 20, 21, 22)
 
 # === Track-B 6-Row Textbook Physics Correspondence Manifest (Table C.1) ===
 TRACK_B_GEN_SPECS: Dict[str, MechanismGenSpec] = {
@@ -946,18 +971,27 @@ FALSE_STAGE1_LINEAR_TYPES: Tuple[int, ...] = (8, 11, 9, 13)
 FALSE_STAGE2_UNIVERSAL_12_TYPES: Tuple[int, ...] = (8, 11, 9, 13, 10, 12, 18, 2, 3, 5, 6, 7, 1)
 POLYNOMIAL_TRUTH_TYPES: Tuple[int, ...] = (8, 9, 11, 13, 21)
 
-# Arm names (4 primary 2x2 factorial + 5th capability-matched flat revision arm)
+# Complete 6-arm 2x3 factorial arm list + dev-only GraphDisabled diagnostic arms (V6 §0.3)
 U6_PRIMARY_ARMS: Tuple[str, ...] = (
     "U6_Tree_NoPrior",
     "U6_Tree_WithPrior",
     "AdaptiveFlat_NoPrior",
     "AdaptiveFlat_WithPrior",
 )
-U6_ALL_ARMS: Tuple[str, ...] = U6_PRIMARY_ARMS + (
+U6_MATCHED_ARMS: Tuple[str, ...] = (
+    "AdaptiveFlat_NoPrior_MatchedRevision",
     "AdaptiveFlat_WithPrior_MatchedRevision",
+)
+U6_ALL_ARMS: Tuple[str, ...] = U6_PRIMARY_ARMS + U6_MATCHED_ARMS
+U6_V6_DEV_DIAG_ARMS: Tuple[str, ...] = (
+    "U6_Tree_NoPrior_GraphDisabled_Diag",
+    "U6_Tree_WithPrior_GraphDisabled_Diag",
 )
 U6_TRACK_A_REGIMES: Tuple[str, ...] = ("P1", "P2", "P3", "P4")
 U6_TRACK_B_REGIMES: Tuple[str, ...] = ("P1", "P2", "P3")
+U6_V6_TRACK_A_CONDITIONS: Tuple[str, ...] = ("DH_P1", "DH_P2", "DH_P3", "DH_P4", "DL_P1", "EL_P1", "EH_P1")
+U6_V6_TRACK_B_CONDITIONS: Tuple[str, ...] = ("TB_DH_P1", "TB_DH_P2", "TB_DH_P3", "TB_EL_P1")
+U6_V6_DEV_DIAG_CONDITIONS: Tuple[str, ...] = ("DH_P1", "DH_P2")
 
 
 def manifest_dict() -> Dict[str, object]:
@@ -1014,13 +1048,31 @@ def manifest_dict() -> Dict[str, object]:
             "max_auxiliary_evals": U6_MAX_AUXILIARY_EVALS_PER_EVENT,
             "max_surrogate_fg_per_solve": U6_MAX_SURROGATE_FG_PER_SOLVE,
             "phase1_active_refit_cap": U6_PHASE1_ACTIVE_REFIT_CAP,
+            "phase1_active_refit_screen_top_k": U6_PHASE1_ACTIVE_REFIT_SCREEN_TOP_K,
             "phase1_tier1_cap": U6_PHASE1_TIER1_CAP,
             "phase1_cap": U6_PHASE1_SOLVE_CAP,
             "phase2_prior_cap": U6_PHASE2_PRIOR_SOLVE_CAP,
             "retro_reserve": [U6_RETRO_RESERVE_SOLVES, U6_RETRO_RESERVE_CAND_EVALS, U6_RETRO_RESERVE_AUX_EVALS],
             "retro_max_targets": U6_RETRO_MAX_TARGETS,
+            "retro_max_screen_domains": U6_RETRO_MAX_SCREEN_DOMAINS,
+            "retro_mdl_improve_bits": U6_RETRO_MDL_IMPROVE_BITS,
             "max_active_queries": U6_MAX_ACTIVE_QUERIES_PER_LINEAGE,
             "max_active_query_rows": U6_MAX_ACTIVE_QUERY_ROWS_PER_LINEAGE,
+        },
+        "arms": {
+            "primary_arms": list(U6_PRIMARY_ARMS),
+            "matched_arms": list(U6_MATCHED_ARMS),
+            "all_6_arms": list(U6_ALL_ARMS),
+            "dev_diag_arms": list(U6_V6_DEV_DIAG_ARMS),
+        },
+        "v6_conditions": {
+            "track_a": list(U6_V6_TRACK_A_CONDITIONS),
+            "track_b": list(U6_V6_TRACK_B_CONDITIONS),
+            "dev_diag": list(U6_V6_DEV_DIAG_CONDITIONS),
+            "dev_n": U6_V6_DEV_N,
+            "conf_track_a_n": U6_V6_CONF_TRACK_A_N,
+            "conf_track_b_n": U6_V6_CONF_TRACK_B_N,
+            "namespaces": list(U6_V6_NAMESPACES),
         },
         "catalog": [
             {
@@ -1040,6 +1092,8 @@ def manifest_dict() -> Dict[str, object]:
         ],
         "track_a_gen_specs": {str(tid): _ser_gen(TRACK_A_GEN_SPECS[tid]) for tid in sorted(TRACK_A_GEN_SPECS)},
         "track_a_coupled_type_ids": list(TRACK_A_COUPLED_TYPE_IDS),
+        "track_a_noncoupled_type_ids": list(TRACK_A_NONCOUPLED_TYPE_IDS),
+        "track_a_sym_pool_type_ids": list(TRACK_A_SYM_POOL_TYPE_IDS),
         "track_b_gen_specs": {tb_id: _ser_gen(TRACK_B_GEN_SPECS[tb_id]) for tb_id in TRACK_B_IDS},
         "track_a_events": [_ser_event(e) for e in TRACK_A_EVENTS],
         "track_b_events": [_ser_event(e) for e in TRACK_B_EVENTS],
@@ -1053,9 +1107,9 @@ def manifest_dict() -> Dict[str, object]:
             "smoke_b": U6_SMOKE_TRACK_B_SEED,
             "calib_t1": list(U6_CALIB_TIER1_SEEDS),
             "unit_g0": list(U6_UNIT_G0_SEEDS),
-            "dev": list(U6_DEV_SEEDS),
-            "conf_a": list(U6_CONF_TRACK_A_SEEDS),
-            "conf_b": list(U6_CONF_TRACK_B_SEEDS),
+            "retired_v5_dev": list(U6_V5_DEV_SEEDS),
+            "retired_v5_conf_a": list(U6_V5_RETIRED_CONF_TRACK_A_SEEDS),
+            "retired_v5_conf_b": list(U6_V5_RETIRED_CONF_TRACK_B_SEEDS),
         },
     }
 

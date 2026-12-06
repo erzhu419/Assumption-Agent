@@ -1,5 +1,6 @@
 """Closed 179-primitive shared proposer, exact float64 orbit grouping, closed-form ridge
-screening, and 3-phase deterministic scheduler for U6 (`U6_FROZEN_SPEC_v5`, Appendix B.3–B.4).
+screening, 3-phase deterministic scheduler, and shared E2 aligned-MDL retroactive
+evaluator for U6 (`U6_FROZEN_SPEC_v6`, §2.2–§2.4 & Appendix B.3–B.4).
 """
 
 from __future__ import annotations
@@ -34,9 +35,13 @@ from .u6_manifest import (
     U6_MAX_SCREEN_EVALS_PER_EVENT,
     U6_MAX_SOLVES_PER_EVENT,
     U6_PHASE1_ACTIVE_REFIT_CAP,
+    U6_PHASE1_ACTIVE_REFIT_SCREEN_TOP_K,
     U6_PHASE1_SOLVE_CAP,
     U6_PHASE1_TIER1_CAP,
     U6_PHASE2_PRIOR_SOLVE_CAP,
+    U6_RETRO_MDL_IMPROVE_BITS,
+    U6_RETRO_RESERVE_CAND_EVALS,
+    U6_RETRO_RESERVE_SOLVES,
     U6_RIDGE_LAMBDA0,
     U6_TOL,
     check_public_domain_guard,
@@ -105,6 +110,21 @@ class EventBudgetTracker:
         return (
             self.retro_cand_evals_used + n <= retro_cand_cap
             and self.cand_evals_used + n <= self.total_cand_eval_cap
+        )
+
+    def can_charge_retro_aux(self, n: int = 1) -> bool:
+        return (
+            self.retro_aux_evals_used + n <= self.retro_aux_eval_cap
+            and self.aux_evals_used + n <= self.aux_eval_cap
+        )
+
+    def remaining_retro_aux(self) -> int:
+        return max(
+            0,
+            min(
+                self.retro_aux_eval_cap - self.retro_aux_evals_used,
+                self.aux_eval_cap - self.aux_evals_used,
+            ),
         )
 
     def charge_screen(self, n: int = 1) -> bool:
@@ -272,24 +292,22 @@ def build_screened_orbits(
     budget: EventBudgetTracker,
 ) -> Tuple[List[OrbitSpec], Dict[Tuple[int, Tuple[int, ...]], OrbitSpec]]:
     """Screen all legal members of the closed 179-primitive catalog and group exact
-    float64-indistinguishable skeletons into symmetry orbits."""
+    float64-indistinguishable skeletons into symmetry orbits.
+
+    V6 §2.2 (E3): Groups legal primitives into data-canonical orbits FIRST and orders
+    orbits by (type_id, canonical_sig_tuple) BEFORE enforcing screen_eval_cap in
+    whole-orbit atomic units, guaranteeing exact S_4 equivariance even under low caps.
+    """
     sigs, raws = compute_exact_column_identities(X_tr)
-    grouped: Dict[Tuple[object, ...], Dict[str, object]] = {}
-    prim_to_eq: Dict[Tuple[int, Tuple[int, ...]], Tuple[object, ...]] = {}
+    pre_grouped: Dict[Tuple[object, ...], Dict[str, object]] = {}
 
     for type_id, asc_roles in enumerate_all_179_primitives():
         if not check_public_domain_guard(type_id, asc_roles, X_tr):
             continue
-        # Appendix B.3: charge +1 screen_eval per legal primitive!
-        if not budget.charge_screen(1):
-            break
         sem_roles, eq_key, local_members, is_rev = _canonical_semantic_roles_and_orbit_key(
             type_id, asc_roles, sigs, raws
         )
-        prim_to_eq[(type_id, asc_roles)] = eq_key
-        if eq_key not in grouped:
-            score = _compute_s_screen(type_id, sem_roles, X_tr, y_tr)
-            # Extract hash-only tuple for tie-break
+        if eq_key not in pre_grouped:
             spec = CATALOG_BY_ID[type_id]
             if spec.arity == "0":
                 sig_tup: Tuple[str, ...] = ()
@@ -299,47 +317,60 @@ def build_screened_orbits(
                 sig_tup = (sigs[sem_roles[0]], sigs[sem_roles[1]])
             else:
                 sig_tup = (sigs[sem_roles[0]], sigs[sem_roles[1]], sigs[sem_roles[2]])
-            grouped[eq_key] = {
+            pre_grouped[eq_key] = {
                 "type_id": type_id,
                 "tier": spec.tier,
                 "semantic_roles": sem_roles,
                 "is_rev": is_rev,
                 "sig_tup": sig_tup,
-                "score": score,
                 "members": list(local_members),
+                "prims": [(type_id, asc_roles)],
             }
         else:
-            grouped[eq_key]["members"].extend(local_members)
+            pre_grouped[eq_key]["members"].extend(local_members)
+            pre_grouped[eq_key]["prims"].append((type_id, asc_roles))
+
+    # Order orbits strictly by data-canonical (type_id, canonical_sig_tuple) independent of column indices
+    ordered_groups = sorted(
+        pre_grouped.items(),
+        key=lambda kv: (kv[1]["type_id"], kv[1]["sig_tup"], kv[0]),
+    )
 
     orbits: List[OrbitSpec] = []
-    eq_to_orbit: Dict[Tuple[object, ...], OrbitSpec] = {}
-    for eq_key, rec in grouped.items():
-        # Deduplicate and canonicalize members
-        raw_mems = sorted(set(rec["members"]))
-        spec = CATALOG_BY_ID[rec["type_id"]]
+    prim_to_orbit: Dict[Tuple[int, Tuple[int, ...]], OrbitSpec] = {}
+    for _, rec in ordered_groups:
+        prims: List[Tuple[int, Tuple[int, ...]]] = rec["prims"]  # type: ignore[assignment]
+        # Enforce screen_eval_cap strictly in whole-orbit atomic units!
+        if not budget.charge_screen(len(prims)):
+            break
+        type_id = int(rec["type_id"])  # type: ignore[arg-type]
+        sem_roles = rec["semantic_roles"]  # type: ignore[assignment]
+        score = _compute_s_screen(type_id, sem_roles, X_tr, y_tr)
+        raw_mems = sorted(set(rec["members"]))  # type: ignore[arg-type]
+        spec = CATALOG_BY_ID[type_id]
         if len(raw_mems) == 1:
-            # Singleton: wire swap_bit is always 0 (singleton params store S_t(theta) directly if is_rev)
             mems = (OrbitMember(roles=raw_mems[0][0], swap_bit=0),)
             is_rev = bool(rec["is_rev"])
         else:
-            mems = tuple(OrbitMember(roles=r, swap_bit=(sb if spec.arity in ("2u", "3a") else 0)) for r, sb in raw_mems)
+            mems = tuple(
+                OrbitMember(roles=r, swap_bit=(sb if spec.arity in ("2u", "3a") else 0))
+                for r, sb in raw_mems
+            )
             is_rev = False
         orb = OrbitSpec(
-            type_id=rec["type_id"],
-            tier=rec["tier"],
-            semantic_roles=rec["semantic_roles"],
+            type_id=type_id,
+            tier=int(rec["tier"]),  # type: ignore[arg-type]
+            semantic_roles=sem_roles,
             orbit_members=mems,
             is_reversed_singleton=is_rev,
-            canonical_sig_tuple=rec["sig_tup"],
-            screen_score=rec["score"],
+            canonical_sig_tuple=rec["sig_tup"],  # type: ignore[arg-type]
+            screen_score=score,
         )
         orbits.append(orb)
-        eq_to_orbit[eq_key] = orb
+        for p_key in prims:
+            prim_to_orbit[p_key] = orb
 
     orbits.sort(key=lambda o: (-round(o.screen_score, 12), o.type_id, o.canonical_sig_tuple))
-    prim_to_orbit: Dict[Tuple[int, Tuple[int, ...]], OrbitSpec] = {
-        k: eq_to_orbit[eq] for k, eq in prim_to_eq.items() if eq in eq_to_orbit
-    }
     return orbits, prim_to_orbit
 
 
@@ -470,8 +501,17 @@ def _evaluate_frozen_concept_transfer(
         return None
     if not check_public_domain_guard(concept.type_id, target_roles, X_tr):
         return None
-    if budget.cand_evals_used + 1 > (budget.total_cand_eval_cap if is_retro else budget.main_cand_eval_cap):
-        return None
+    if is_retro:
+        if not budget.can_charge_retro_cand(1, U6_RETRO_RESERVE_CAND_EVALS):
+            budget.truncated_by_budget = True
+            return None
+    else:
+        if (
+            budget.cand_evals_used + 1 > budget.main_cand_eval_cap
+            or budget.cand_evals_used + 1 > budget.total_cand_eval_cap
+        ):
+            budget.truncated_by_budget = True
+            return None
     br = BranchState(
         source_tag="01",
         type_id=concept.type_id,
@@ -481,28 +521,24 @@ def _evaluate_frozen_concept_transfer(
         ref_index=concept_idx,
         refit_flag=False,
     )
-    if not is_retro and (
-        budget.cand_evals_used + 1 > budget.main_cand_eval_cap
-        or budget.cand_evals_used + 1 > budget.total_cand_eval_cap
-    ):
-        budget.truncated_by_budget = True
-        return None
     m_dec, bits, l_pf, sha = wire_roundtrip(ModelState(branches=(br,)), dictionary)
     budget.charge_cand_eval(1, is_retro=is_retro)
     pred = predict_decoded_model(m_dec, X_tr)
     if not np.all(np.isfinite(pred)):
         return None
-    rob = robust_residual_scale(y_tr - pred)
+    res_vec = y_tr - pred
+    rob = robust_residual_scale(res_vec)
     fit = FitResult(
         status="OK",
         model=m_dec,
         wire_bits=bits,
         l_pf_bits=l_pf,
         wire_sha256=sha,
-        decoded_j_fit=huber_loss_bits(y_tr - pred, scale=U6_TOL),
+        decoded_j_fit=huber_loss_bits(res_vec, scale=U6_TOL),
         train_rob_err=rob,
         surrogate_fg_evals=0,
         candidate_evals_charged=1,
+        train_residuals=tuple(float(v) for v in res_vec),
     )
     return CandidateProposal(
         fit_result=fit,
@@ -525,10 +561,15 @@ def _select_mdl_winner(
     best_rob = min(c.fit_result.train_rob_err for c in valid)
     sigma_ref = max(best_rob, 0.15 * U6_TOL)
 
+    n_rows = int(y_tr.shape[0])
     scored: List[Tuple[Tuple[float, float, int, int, Tuple[str, ...], str], float, CandidateProposal]] = []
     for cand in valid:
-        pred = predict_decoded_model(cand.fit_result.model, X_tr)
-        mdl = huber_loss_bits(y_tr - pred, scale=sigma_ref) + float(cand.fit_result.l_pf_bits)
+        if cand.fit_result.train_residuals is not None and len(cand.fit_result.train_residuals) == n_rows:
+            res_vec = np.asarray(cand.fit_result.train_residuals, dtype=np.float64)
+        else:
+            pred = predict_decoded_model(cand.fit_result.model, X_tr)
+            res_vec = y_tr - pred
+        mdl = huber_loss_bits(res_vec, scale=sigma_ref) + float(cand.fit_result.l_pf_bits)
         tie_key = (
             round(mdl, 12),
             round(cand.fit_result.train_rob_err, 12),
@@ -591,7 +632,10 @@ def propose_for_domain(
     # Best baseline public screening score for the frozen Phase-2 stopping rule (Appendix B.4).
     best_baseline_screen_score = max((o.screen_score for o in orbits if o.tier == 1), default=-math.inf)
 
-    # 1a. Active concept frozen & refit transfers
+    # 1a. Active concept frozen & refit transfers (V6 §2.2 E3)
+    orbit_rank_map: Dict[Tuple[int, Tuple[OrbitMember, ...]], int] = {
+        (o.type_id, o.orbit_members): idx for idx, o in enumerate(orbits)
+    }
     concept_order: List[Tuple[int, ConceptSnapshotEntry]] = list(enumerate(dictionary.active_concepts))
     if preferred_concept_ids:
         pref_rank = {cid: idx for idx, cid in enumerate(preferred_concept_ids)}
@@ -625,38 +669,43 @@ def propose_for_domain(
                 candidates.append(frozen_best)
                 best_baseline_screen_score = max(best_baseline_screen_score, chosen_orb.screen_score)
 
-        # Optionally refit concept structure (capped at 4 active transfer solves across the entire event)
+        # V6 §2.2 (E3): Active refit gated strictly by orbit_rank(chosen_orb) < 36,
+        # capped at 4 active transfer solves across the event, with failed-fit deduplication!
+        okey = (chosen_orb.type_id, chosen_orb.orbit_members)
+        orb_rank = orbit_rank_map.get(okey, len(orbits))
         if (
-            budget.active_refit_solves_used < budget.phase1_active_refit_cap
+            orb_rank < U6_PHASE1_ACTIVE_REFIT_SCREEN_TOP_K
+            and budget.active_refit_solves_used < budget.phase1_active_refit_cap
             and budget.phase1_solves_used < budget.phase1_solve_cap
+            and okey not in fitted_orbit_keys
         ):
-            okey = (chosen_orb.type_id, chosen_orb.orbit_members)
-            if okey not in fitted_orbit_keys:
-                spec = CATALOG_BY_ID[chosen_orb.type_id]
-                if budget.can_run_main_solve(spec.n_restarts):
-                    fit = fit_template_surrogate_and_decode(
+            spec = CATALOG_BY_ID[chosen_orb.type_id]
+            if budget.can_run_main_solve(spec.n_restarts):
+                fit = fit_template_surrogate_and_decode(
+                    type_id=chosen_orb.type_id,
+                    semantic_roles=chosen_orb.semantic_roles,
+                    orbit_members=chosen_orb.orbit_members,
+                    is_semantic_reversed_singleton=chosen_orb.is_reversed_singleton,
+                    source_tag="01",
+                    ref_index=c_idx,
+                    dictionary=dictionary,
+                    X_tr=X_tr,
+                    y_tr=y_tr,
+                )
+                budget.charge_solve(fit.surrogate_fg_evals, fit.candidate_evals_charged, phase_kind="active_refit")
+                fitted_orbit_keys.add(okey)
+                best_baseline_screen_score = max(best_baseline_screen_score, chosen_orb.screen_score)
+                candidates.append(
+                    CandidateProposal(
+                        fit_result=fit,
+                        source_kind="active_refit",
                         type_id=chosen_orb.type_id,
-                        semantic_roles=chosen_orb.semantic_roles,
-                        orbit_members=chosen_orb.orbit_members,
-                        is_semantic_reversed_singleton=chosen_orb.is_reversed_singleton,
-                        source_tag="01",
-                        ref_index=c_idx,
-                        dictionary=dictionary,
-                        X_tr=X_tr,
-                        y_tr=y_tr,
+                        canonical_sig_tuple=chosen_orb.canonical_sig_tuple,
+                        concept_id=concept.concept_id,
                     )
-                    budget.charge_solve(fit.surrogate_fg_evals, fit.candidate_evals_charged, phase_kind="active_refit")
-                    fitted_orbit_keys.add(okey)
-                    best_baseline_screen_score = max(best_baseline_screen_score, chosen_orb.screen_score)
-                    candidates.append(
-                        CandidateProposal(
-                            fit_result=fit,
-                            source_kind="active_refit",
-                            type_id=chosen_orb.type_id,
-                            canonical_sig_tuple=chosen_orb.canonical_sig_tuple,
-                            concept_id=concept.concept_id,
-                        )
-                    )
+                )
+            else:
+                budget.truncated_by_budget = True
 
     # 1b. Top-screened Tier-1 orbits (up to 10 solves, total Phase 1 <= 14 across the entire event)
     for orb in orbits:
@@ -902,4 +951,283 @@ def propose_for_domain(
         tested_relations=tested_relations,
         untested_relations=untested,
         budget=budget,
+    )
+
+
+# === Shared V6 Helpers: Envelope Ordering, Stage-A Compat Screen, & E2 Aligned Huber MDL ===
+def preferred_concepts_by_envelope(
+    concepts_iter: Sequence[Tuple[str, int, Tuple[Tuple[float, float], ...]]],
+    X_tr: np.ndarray,
+) -> List[str]:
+    """Symmetric S_4-permutation-invariant Phase-1a concept ordering via math.fsum(sorted(axis_gaps))
+    (V6 §2.2 E3, shared identically by U6_Tree_* and AdaptiveFlat_*_MatchedRevision)."""
+    if not concepts_iter:
+        return []
+    if X_tr.shape[0] == 0:
+        return [cid for cid, _, _ in sorted(concepts_iter, key=lambda x: x[1])]
+    box_lo = np.min(X_tr, axis=0)
+    box_hi = np.max(X_tr, axis=0)
+    scored: List[Tuple[float, int, str]] = []
+    for cid, mint_seq, envelope in concepts_iter:
+        axis_gaps: List[float] = []
+        for j, (elo, ehi) in enumerate(envelope):
+            if float(box_hi[j]) < elo:
+                axis_gaps.append(elo - float(box_hi[j]))
+            elif float(box_lo[j]) > ehi:
+                axis_gaps.append(float(box_lo[j]) - ehi)
+            else:
+                axis_gaps.append(0.0)
+        gap = math.fsum(sorted(axis_gaps))
+        scored.append((round(gap, 6), mint_seq, cid))
+    scored.sort(key=lambda t: (t[0], t[1]))
+    return [cid for _, _, cid in scored]
+
+
+def finite_baseline_cur_err(dep_latest_rob: Optional[float], y_t: np.ndarray) -> float:
+    """Finite baseline error helper cur_err(d) (V6 §2.4): falls back to robust median-centered
+    scale when no finite incumbent error exists (zero inf/NaN!)."""
+    if dep_latest_rob is not None and math.isfinite(float(dep_latest_rob)):
+        return float(dep_latest_rob)
+    if y_t.size == 0:
+        return 0.0
+    med = float(np.median(y_t))
+    val = robust_residual_scale(y_t - med)
+    return float(val) if math.isfinite(val) else 0.0
+
+
+def compute_source_target_compat_rob(
+    type_id: int,
+    role_hint: Tuple[int, ...],
+    X_t: np.ndarray,
+    y_t: np.ndarray,
+) -> float:
+    """Exact S_4-equivariant data-canonical closed-form ridge residual rob_screen(C_new; X_t, y_t)
+    for Stage-A source-aware compatibility screening (V6 §2.4)."""
+    asc_r = canonical_asc_roles(type_id, role_hint)
+    if not check_public_domain_guard(type_id, asc_r, X_t):
+        return math.inf
+    sigs, raws = compute_exact_column_identities(X_t)
+    sem_roles, _, _, _ = _canonical_semantic_roles_and_orbit_key(type_id, asc_r, sigs, raws)
+    Phi, _ = screening_basis_matrix(type_id, sem_roles, X_t)
+    if not np.all(np.isfinite(Phi)):
+        return math.inf
+    d = Phi.shape[1]
+    G = Phi.T @ Phi + U6_RIDGE_LAMBDA0 * np.eye(d, dtype=np.float64)
+    c = Phi.T @ y_t
+    try:
+        beta = np.linalg.solve(G, c)
+    except np.linalg.LinAlgError:
+        beta = np.linalg.lstsq(G, c, rcond=None)[0]
+    pred = Phi @ beta
+    if not np.all(np.isfinite(pred)):
+        return math.inf
+    rob = robust_residual_scale(y_t - pred)
+    return float(rob) if math.isfinite(rob) else math.inf
+
+
+@dataclass(frozen=True)
+class RetroEvalOutcome:
+    admitted: bool
+    updated: bool
+    budget_blocked: bool = False
+    aux_exhausted: bool = False
+    model: Optional[ModelState] = None
+    wire_bits: str = ""
+    l_pf_bits: int = 0
+    wire_sha256: str = ""
+    train_rob_err: float = math.inf
+    train_residuals: Optional[Tuple[float, ...]] = None
+    branch_ref_identities: Tuple[Optional[str], ...] = ()
+    encoding_snapshot_digest: str = ""
+
+
+def evaluate_and_select_retro_mdl(
+    concept: ConceptSnapshotEntry,
+    concept_idx: int,
+    origin_role_hint: Tuple[int, ...],
+    dictionary: CodingDictionary,
+    X_t: np.ndarray,
+    y_t: np.ndarray,
+    cur_uids_sha: str,
+    dep_model: Optional[ModelState],
+    dep_branch_ref_identities: Optional[Tuple[Optional[str], ...]],
+    dep_train_residuals: Optional[Tuple[float, ...]],
+    dep_train_uids_sha256: Optional[str],
+    budget: EventBudgetTracker,
+    retro_solve_cap: int = U6_RETRO_RESERVE_SOLVES,
+    retro_cand_cap: int = U6_RETRO_RESERVE_CAND_EVALS,
+    mdl_improve_bits: float = U6_RETRO_MDL_IMPROVE_BITS,
+) -> RetroEvalOutcome:
+    """Shared E2 symmetric aligned Huber MDL retroactive target evaluator (V6 §2.3).
+
+    Enforces:
+    - Exact charge-before-work admission guard (returns admitted=False with 0 charges if neither
+      frozen nor refit fits remaining budget so caller can skip to next target);
+    - Prefix-monotone ref_index identity verification & exact wire round-trip under I_t;
+    - Absent-incumbent handling (dep_model is None -> inc_cost=0, accept best valid transfer);
+    - Cached TRAIN residual reuse (0 extra cand_eval when train_uids_sha256 matches);
+    - Empty-transfer-pool deterministic no-update;
+    - Common adaptive scale sigma_t & two-step aligned Huber MDL selection + replacement rule.
+    """
+    asc_r = canonical_asc_roles(concept.type_id, origin_role_hint)
+    if X_t.shape[0] == 0 or not check_public_domain_guard(concept.type_id, asc_r, X_t):
+        return RetroEvalOutcome(admitted=False, updated=False, budget_blocked=False)
+
+    dep_exists = dep_model is not None
+    can_reuse_inc_res = (
+        dep_exists
+        and dep_train_uids_sha256 == cur_uids_sha
+        and dep_train_residuals is not None
+        and len(dep_train_residuals) == int(y_t.shape[0])
+    )
+    inc_cost = 0 if (not dep_exists or can_reuse_inc_res) else 1
+    frozen_ok = _is_frozen_transfer_equivariant(concept, asc_r, asc_r) and check_public_domain_guard(
+        concept.type_id, asc_r, X_t
+    )
+    spec = CATALOG_BY_ID[concept.type_id]
+    can_try_frozen = frozen_ok and budget.can_charge_retro_cand(inc_cost + 1, retro_cand_cap)
+    can_try_refit = (
+        budget.can_run_retro_solve(spec.n_restarts, retro_solve_cap, retro_cand_cap)
+        and budget.can_charge_retro_cand(inc_cost + 2 * spec.n_restarts, retro_cand_cap)
+    )
+
+    if not budget.can_charge_retro_aux(1):
+        budget.truncated_by_budget = True
+        return RetroEvalOutcome(admitted=False, updated=False, budget_blocked=True, aux_exhausted=True)
+    if not (can_try_frozen or can_try_refit):
+        budget.truncated_by_budget = True
+        return RetroEvalOutcome(admitted=False, updated=False, budget_blocked=True, aux_exhausted=False)
+
+    # 1. Charge +1 retro_aux_eval for admitted attempt
+    if not budget.charge_aux_eval(1, is_retro=True):
+        return RetroEvalOutcome(admitted=False, updated=False, budget_blocked=True, aux_exhausted=True)
+
+    # 2. Verify & evaluate incumbent under I_t (if present)
+    r_inc: Optional[np.ndarray] = None
+    l_pf_inc_t: int = 0
+    if dep_exists:
+        assert dep_model is not None
+        if dep_branch_ref_identities is not None:
+            dictionary.verify_model_ref_identities(dep_model, dep_branch_ref_identities)
+        m_inc_dec, _, l_pf_inc_t, _ = wire_roundtrip(dep_model, dictionary)
+        if m_inc_dec != dep_model:
+            raise RuntimeError("E2 incumbent wire round-trip mismatch under snapshot I_t")
+        if can_reuse_inc_res:
+            assert dep_train_residuals is not None
+            arr = np.asarray(dep_train_residuals, dtype=np.float64)
+            if np.all(np.isfinite(arr)):
+                r_inc = arr
+        else:
+            budget.charge_cand_eval(1, is_retro=True)
+            pred_inc = predict_decoded_model(m_inc_dec, X_t)
+            if np.all(np.isfinite(pred_inc)):
+                r_inc = y_t - pred_inc
+
+    # Candidate tuple: (model, wire_bits, l_pf_bits, wire_sha256, rob, res_vec, is_refit_flag)
+    t_valid: List[Tuple[ModelState, str, int, str, float, np.ndarray, int]] = []
+    frozen_rob: Optional[float] = None
+
+    # 3. Try frozen transfer (0 solves, +1 retro_cand_eval)
+    if can_try_frozen:
+        br_f = BranchState(
+            source_tag="01",
+            type_id=concept.type_id,
+            orbit=(OrbitMember(roles=asc_r, swap_bit=0),),
+            params=concept.quantized_params,
+            guard_clauses=(),
+            ref_index=concept_idx,
+            refit_flag=False,
+        )
+        m_f, bits_f, l_pf_f, sha_f = wire_roundtrip(ModelState(branches=(br_f,)), dictionary)
+        budget.charge_cand_eval(1, is_retro=True)
+        pred_f = predict_decoded_model(m_f, X_t)
+        if np.all(np.isfinite(pred_f)):
+            res_f = y_t - pred_f
+            rob_f = robust_residual_scale(res_f)
+            if math.isfinite(rob_f):
+                frozen_rob = rob_f
+                t_valid.append((m_f, bits_f, l_pf_f, sha_f, rob_f, res_f, 0))
+
+    # 4. Try concept refit if frozen absent or > 0.35 * tol
+    need_refit = (frozen_rob is None) or (frozen_rob > 0.35 * U6_TOL)
+    if need_refit:
+        if budget.can_run_retro_solve(spec.n_restarts, retro_solve_cap, retro_cand_cap):
+            orb = build_single_orbit(concept.type_id, asc_r, X_t)
+            if orb is not None:
+                fit_r = fit_template_surrogate_and_decode(
+                    type_id=orb.type_id,
+                    semantic_roles=orb.semantic_roles,
+                    orbit_members=orb.orbit_members,
+                    is_semantic_reversed_singleton=orb.is_reversed_singleton,
+                    source_tag="01",
+                    ref_index=concept_idx,
+                    dictionary=dictionary,
+                    X_tr=X_t,
+                    y_tr=y_t,
+                )
+                budget.charge_solve(fit_r.surrogate_fg_evals, fit_r.candidate_evals_charged, is_retro=True)
+                if (
+                    fit_r.status in ("OK", "OPT_TRUNCATED")
+                    and fit_r.model is not None
+                    and fit_r.train_residuals is not None
+                ):
+                    res_r = np.asarray(fit_r.train_residuals, dtype=np.float64)
+                    if np.all(np.isfinite(res_r)) and math.isfinite(fit_r.train_rob_err):
+                        t_valid.append(
+                            (
+                                fit_r.model,
+                                fit_r.wire_bits,
+                                fit_r.l_pf_bits,
+                                fit_r.wire_sha256,
+                                fit_r.train_rob_err,
+                                res_r,
+                                1,
+                            )
+                        )
+        else:
+            budget.truncated_by_budget = True
+
+    # 5. Empty transfer pool -> deterministic no-update
+    if not t_valid:
+        return RetroEvalOutcome(admitted=True, updated=False)
+
+    # 6. Common adaptive scale sigma_t & aligned Huber MDL
+    min_rob = min(c[4] for c in t_valid)
+    rob_inc: Optional[float] = None
+    if dep_exists and r_inc is not None:
+        rob_inc = robust_residual_scale(r_inc)
+        min_rob = min(min_rob, rob_inc)
+    sigma_t = max(min_rob, 0.15 * U6_TOL)
+
+    # Step A: select best transfer candidate strictly by J_t
+    scored_t: List[Tuple[Tuple[float, float, int, int], float, Tuple[ModelState, str, int, str, float, np.ndarray, int]]] = []
+    for cand in t_valid:
+        j_t = huber_loss_bits(cand[5], scale=sigma_t) + float(cand[2])
+        tie = (round(j_t, 12), round(cand[4], 12), cand[2], cand[6])
+        scored_t.append((tie, j_t, cand))
+    scored_t.sort(key=lambda item: item[0])
+    _, best_j_t, best = scored_t[0]
+
+    # Step B: incumbent replacement rule
+    if not dep_exists or r_inc is None or rob_inc is None:
+        accept = True
+    else:
+        j_inc = huber_loss_bits(r_inc, scale=sigma_t) + float(l_pf_inc_t)
+        res_guard = max(rob_inc + 0.25 * U6_TOL, 0.45 * U6_TOL)
+        accept = (best_j_t <= j_inc - mdl_improve_bits) and (best[4] <= res_guard)
+
+    if not accept:
+        return RetroEvalOutcome(admitted=True, updated=False)
+
+    return RetroEvalOutcome(
+        admitted=True,
+        updated=True,
+        model=best[0],
+        wire_bits=best[1],
+        l_pf_bits=best[2],
+        wire_sha256=best[3],
+        train_rob_err=best[4],
+        train_residuals=tuple(float(v) for v in best[5]),
+        branch_ref_identities=dictionary.resolve_model_ref_identities(best[0]),
+        encoding_snapshot_digest=dictionary.snapshot_digest(),
     )

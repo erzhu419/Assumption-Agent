@@ -299,6 +299,11 @@ class DomainEvidenceStore:
         uids = tuple(r.row_uid for r in eligible)
         return X, y, uids
 
+    def current_train_uids_sha256(self) -> str:
+        """Canonical SHA-256 of current TRAIN row_uids (for E2 cached residual provenance)."""
+        _, _, uids = self.get_train_arrays()
+        return hashlib.sha256("|".join(uids).encode("ascii")).hexdigest()
+
     def has_unspent_fresh_assess(self) -> bool:
         return bool(self._fresh_assess_rows_current_event) and all(
             r.state == "FRESH_ASSESS" for r in self._fresh_assess_rows_current_event
@@ -415,6 +420,7 @@ class PublicPriorTemplateSpec:
     registered_scope: str = "high"         # 'low' or 'high'
     public_min_epoch: int = 0              # public applicability trigger (0=always, 1=post-shift epoch)
     public_max_epoch: Optional[int] = None  # optional public cap (e.g. 0 for low-epoch-only prior)
+    release_event_idx: int = 0             # V6 §3.1 strict event-indexed release boundary
 
 
 @dataclass(frozen=True)
@@ -426,6 +432,7 @@ class PublicPriorRelationSpec:
     target_domain_hint: str
     registered_scope: str
     public_min_epoch: int = 0
+    release_event_idx: int = 0             # V6 §3.1 strict event-indexed release boundary
 
 
 @dataclass(frozen=True)
@@ -454,6 +461,7 @@ class PriorTemplateSpec:
     # Truth metadata (strictly sealed from learner; stripped by to_public())
     truth_is_valid_on_registered_scope: bool = False
     truth_validity_kind: str = "none"      # 'exact', 'limiting_scope', 'false', 'garbage'
+    release_event_idx: int = 0
 
     def to_public(self) -> PublicPriorTemplateSpec:
         return PublicPriorTemplateSpec(
@@ -465,6 +473,7 @@ class PriorTemplateSpec:
             registered_scope=self.registered_scope,
             public_min_epoch=self.public_min_epoch,
             public_max_epoch=self.public_max_epoch,
+            release_event_idx=self.release_event_idx,
         )
 
 
@@ -481,6 +490,7 @@ class PriorRelationSpec:
     truth_is_valid: bool = False
     certified_false_rmse_lo: Optional[float] = None
     certified_false_method: Optional[str] = None
+    release_event_idx: int = 0
 
     def to_public(self) -> PublicPriorRelationSpec:
         return PublicPriorRelationSpec(
@@ -490,12 +500,13 @@ class PriorRelationSpec:
             target_domain_hint=self.target_domain_hint,
             registered_scope=self.registered_scope,
             public_min_epoch=self.public_min_epoch,
+            release_event_idx=self.release_event_idx,
         )
 
 
 @dataclass(frozen=True)
 class PriorPackage:
-    """World-generator prior package; call to_public() at the learner interface boundary."""
+    """World-generator prior package; call to_public() or public_delta_for_event() at learner boundary."""
     package_id: str
     templates: Tuple[PriorTemplateSpec, ...] = ()
     relations: Tuple[PriorRelationSpec, ...] = ()
@@ -513,6 +524,22 @@ class PriorPackage:
             relations=tuple(r.to_public() for r in self.relations),
         )
 
+    def public_delta_for_event(self, event_idx: int) -> PublicPriorPackage:
+        """Return strictly the items released at exact event_idx (V6 §3.1)."""
+        tmpls = tuple(t.to_public() for t in self.templates if t.release_event_idx == event_idx)
+        rels = tuple(r.to_public() for r in self.relations if r.release_event_idx == event_idx)
+        if not tmpls and not rels:
+            return PublicPriorPackage(package_id="empty", templates=(), relations=())
+        return PublicPriorPackage(package_id="public_prior_pkg", templates=tmpls, relations=rels)
+
+    def public_prefix_for_event(self, event_idx: int) -> PublicPriorPackage:
+        """Return strictly all items with release_event_idx <= event_idx (for G0 #15 checks)."""
+        tmpls = tuple(t.to_public() for t in self.templates if t.release_event_idx <= event_idx)
+        rels = tuple(r.to_public() for r in self.relations if r.release_event_idx <= event_idx)
+        if not tmpls and not rels:
+            return PublicPriorPackage(package_id="empty", templates=(), relations=())
+        return PublicPriorPackage(package_id="public_prior_pkg", templates=tmpls, relations=rels)
+
 
 @dataclass
 class RevocationRecord:
@@ -528,22 +555,18 @@ class RevocationRecord:
     fit_status: Optional[str] = None
 
 
-def scope_guard_digest(registered_scope: str) -> str:
-    """Canonical stable scope_guard_digest for a registered mathematical scope (Appendix B.2).
-
-    Strictly invariant to deployment domain_epoch_id, predictor/parameter changes,
-    routing/dependency changes, and repeated TRAIN-envelope sampling within the same
-    registered scope, while distinguishing genuinely different registered scopes
-    (e.g., 'low' vs 'high').
-    """
+def registered_scope_digest(registered_scope: str) -> str:
+    """Canonical stable digest for a registered mathematical scope (V6 §2.1 E4 repair:
+    renamed so u6_coding_and_eb.scope_guard_digest(model) is NEVER shadowed!)."""
     norm = str(registered_scope).strip()
     if not norm:
         raise ValueError("registered_scope must be non-empty")
-    return hashlib.sha256(f"u6_registered_scope_v5|{norm}".encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha256(f"u6_registered_scope_v6|{norm}".encode("utf-8")).hexdigest()[:16]
 
 
 class PriorQuarantineRegistry:
-    """Enforces quarantine, domain-scoped template retirement, and aligned robust MDL revocation.
+    """Enforces quarantine, event-indexed append-only releases, domain-scoped template
+    retirement, strict domain-hint fit eligibility, and aligned robust MDL revocation.
 
     Accepts ONLY sanitized PublicPriorPackage (auto-strips PriorPackage if supplied in unit tests)
     so private truth/certificate/regime metadata NEVER exists inside any learner instance!
@@ -552,46 +575,132 @@ class PriorQuarantineRegistry:
     def __init__(self, package: PublicPriorPackage | PriorPackage) -> None:
         pub = package.to_public() if isinstance(package, PriorPackage) else package
         self.package: PublicPriorPackage = pub
-        self.templates_by_id: Dict[str, PublicPriorTemplateSpec] = {t.template_id: t for t in pub.templates}
-        by_id_all: Dict[str, List[PublicPriorTemplateSpec]] = {}
-        for t in pub.templates:
-            by_id_all.setdefault(t.template_id, []).append(t)
-        self.templates_by_id_all: Dict[str, Tuple[PublicPriorTemplateSpec, ...]] = {
-            tid: tuple(items) for tid, items in by_id_all.items()
-        }
-        self.relations_by_id: Dict[str, PublicPriorRelationSpec] = {r.relation_id: r for r in pub.relations}
-        # Scoped retirement keys: (template_id, domain_id, scope_guard_digest)
+        self.templates_by_id: Dict[str, PublicPriorTemplateSpec] = {}
+        self.templates_by_id_all: Dict[str, Tuple[PublicPriorTemplateSpec, ...]] = {}
+        self.relations_by_id: Dict[str, PublicPriorRelationSpec] = {}
+        # Scoped retirement keys: (template_id, domain_id, registered_scope_digest)
         self.retired_template_scopes: Set[Tuple[str, str, str]] = set()
         # Revoked directed relation edges: relation_id
         self.revoked_relations: Set[str] = set()
         # Assessed / unassessed relation telemetry log
         self.revocation_records: Dict[str, RevocationRecord] = {}
-        self.prior_snapshot_entries: Tuple[PriorSnapshotEntry, ...] = tuple(
+        self._max_ingested_release_idx: int = -1
+        self.prior_snapshot_entries: Tuple[PriorSnapshotEntry, ...] = ()
+        self._rebuild_indices_and_verify_prefix(initial=True)
+
+    def _rebuild_indices_and_verify_prefix(self, initial: bool = False) -> None:
+        prev_entries = self.prior_snapshot_entries
+        self.templates_by_id = {t.template_id: t for t in self.package.templates}
+        by_id_all: Dict[str, List[PublicPriorTemplateSpec]] = {}
+        for t in self.package.templates:
+            by_id_all.setdefault(t.template_id, []).append(t)
+        self.templates_by_id_all = {tid: tuple(items) for tid, items in by_id_all.items()}
+        self.relations_by_id = {r.relation_id: r for r in self.package.relations}
+        new_entries = tuple(
             sorted(
                 (
-                    PriorSnapshotEntry(t.template_id, t.template_version, t.type_id)
-                    for t in pub.templates
+                    PriorSnapshotEntry(t.template_id, t.template_version, t.type_id, t.release_event_idx)
+                    for t in self.package.templates
                 ),
-                key=lambda p: (p.template_id, p.template_version),
+                key=lambda p: (p.release_event_idx, p.template_id, p.template_version),
             )
         )
+        if not initial and prev_entries:
+            if new_entries[: len(prev_entries)] != prev_entries:
+                raise RuntimeError(
+                    "Prefix-monotone I_prior invariant violated during release ingestion!"
+                )
+        self.prior_snapshot_entries = new_entries
+        if self.package.templates or self.package.relations:
+            max_rel = max(
+                [t.release_event_idx for t in self.package.templates]
+                + [r.release_event_idx for r in self.package.relations]
+            )
+            self._max_ingested_release_idx = max(self._max_ingested_release_idx, max_rel)
+
+    def ingest_release(self, delta: PublicPriorPackage | PriorPackage) -> None:
+        """Strictly append newly released public templates/relations without altering any
+        existing revocation or retirement state (V6 §3.1)."""
+        pub_delta = delta.to_public() if isinstance(delta, PriorPackage) else delta
+        if pub_delta.is_empty:
+            return
+        existing_t_keys = {(t.template_id, t.template_version) for t in self.package.templates}
+        existing_r_ids = {r.relation_id for r in self.package.relations}
+        new_tmpls: List[PublicPriorTemplateSpec] = []
+        for t in pub_delta.templates:
+            if (t.template_id, t.template_version) in existing_t_keys:
+                raise ValueError(f"Duplicate prior template release {(t.template_id, t.template_version)}")
+            if self._max_ingested_release_idx >= 0 and t.release_event_idx < self._max_ingested_release_idx:
+                raise ValueError(
+                    f"Non-monotone release_event_idx {t.release_event_idx} < {self._max_ingested_release_idx}"
+                )
+            new_tmpls.append(t)
+        new_rels: List[PublicPriorRelationSpec] = []
+        for r in pub_delta.relations:
+            if r.relation_id in existing_r_ids:
+                raise ValueError(f"Duplicate prior relation release {r.relation_id}")
+            if self._max_ingested_release_idx >= 0 and r.release_event_idx < self._max_ingested_release_idx:
+                raise ValueError(
+                    f"Non-monotone relation release_event_idx {r.release_event_idx} < {self._max_ingested_release_idx}"
+                )
+            new_rels.append(r)
+        pkg_id = "public_prior_pkg" if (self.package.templates or self.package.relations or new_tmpls or new_rels) else "empty"
+        self.package = PublicPriorPackage(
+            package_id=pkg_id,
+            templates=self.package.templates + tuple(new_tmpls),
+            relations=self.package.relations + tuple(new_rels),
+        )
+        self._rebuild_indices_and_verify_prefix(initial=False)
 
     def is_template_retired(self, template_id: str, domain_id: str, registered_scope: str) -> bool:
-        return (template_id, domain_id, scope_guard_digest(registered_scope)) in self.retired_template_scopes
+        return (template_id, domain_id, registered_scope_digest(registered_scope)) in self.retired_template_scopes
 
     def retire_template_scoped(self, template_id: str, domain_id: str, registered_scope: str) -> None:
-        """Retire template strictly for (template_id, domain_id, scope_guard_digest) — NEVER globally!"""
-        self.retired_template_scopes.add((template_id, domain_id, scope_guard_digest(registered_scope)))
+        """Retire template strictly for (template_id, domain_id, registered_scope_digest) — NEVER globally!"""
+        self.retired_template_scopes.add((template_id, domain_id, registered_scope_digest(registered_scope)))
 
     def is_template_publicly_applicable(self, tmpl: PublicPriorTemplateSpec, domain_id: str, epoch_id: int) -> bool:
+        """Strict Phase-2 fit eligibility (V6 §3.1): respects scoped retirement, epoch window,
+        AND strict target_domain_hint matching (when set)."""
         if self.is_template_retired(tmpl.template_id, domain_id, tmpl.registered_scope):
             return False
-        if tmpl.target_domain_hint is not None and tmpl.target_domain_hint == domain_id:
-            if epoch_id < tmpl.public_min_epoch:
-                return False
-            if tmpl.public_max_epoch is not None and epoch_id > tmpl.public_max_epoch:
-                return False
+        if tmpl.target_domain_hint is not None and tmpl.target_domain_hint != domain_id:
+            return False
+        if epoch_id < tmpl.public_min_epoch:
+            return False
+        if tmpl.public_max_epoch is not None and epoch_id > tmpl.public_max_epoch:
+            return False
         return True
+
+    def active_domain_links(self, source_domain_id: str) -> Set[str]:
+        """Per-relation retrieval-link eligibility (V6 §2.4 & §3.1): filters EACH relation
+        individually by revocation & target-template scoped retirement, returning empty set
+        only when no eligible active links remain for source_domain_id."""
+        if self.package.is_empty:
+            return set()
+        by_tmpl: Dict[str, Set[str]] = {}
+        active_rel_tmpls: Set[str] = set()
+        for r in self.package.relations:
+            if r.relation_id in self.revoked_relations:
+                continue
+            if self.is_template_retired(r.tgt_template_id, r.target_domain_hint, r.registered_scope):
+                continue
+            by_tmpl.setdefault(r.tgt_template_id, set()).add(r.target_domain_hint)
+            by_tmpl.setdefault(r.src_template_id, set()).add(r.target_domain_hint)
+            active_rel_tmpls.add(r.tgt_template_id)
+            active_rel_tmpls.add(r.src_template_id)
+        for t in self.package.templates:
+            if t.target_domain_hint is None:
+                continue
+            if self.is_template_retired(t.template_id, t.target_domain_hint, t.registered_scope):
+                continue
+            if t.template_id in active_rel_tmpls:
+                by_tmpl.setdefault(t.template_id, set()).add(t.target_domain_hint)
+        linked: Set[str] = set()
+        for doms in by_tmpl.values():
+            if source_domain_id in doms and len(doms) >= 2:
+                linked.update(d for d in doms if d != source_domain_id)
+        return linked
 
     def matching_templates_for_relation(
         self, relation: PublicPriorRelationSpec | PriorRelationSpec
@@ -772,7 +881,7 @@ def evaluate_prior_ledger(
     for t in truth_package.templates:
         if not t.truth_is_valid_on_registered_scope:
             continue
-        expected_sk = scope_guard_digest(t.registered_scope)
+        expected_sk = registered_scope_digest(t.registered_scope)
         destroyed = False
         for (tid, dom, sk) in registry.retired_template_scopes:
             if tid != t.template_id:

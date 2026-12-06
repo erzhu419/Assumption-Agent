@@ -1,14 +1,21 @@
 #!/usr/bin/env python3
 """Multi-worker, resumable, single-threaded-BLAS sweep runner for Hegel Machine U6
-(`U6_FROZEN_SPEC_v5`).
+(`U6_FROZEN_SPEC_v6`).
 
 Supports:
-  --mode dev          : Track-A u6dev diagnostic sweep (16 lineages x 4 regimes x 5 arms = 320 runs, 30550000+)
-  --mode conf_track_a : LOCKED Track-A u6conf sweep (32 lineages x 4 regimes x 5 arms = 640 runs, 30650000+)
-  --mode conf_track_b : LOCKED Track-B u6real sweep (16 lineages x 3 regimes x 5 arms = 240 runs, 30750000+)
+  --mode dev          : Track-A u6_v6_development diagnostic sweep
+                        (672 primary 6-arm runs across 7 conditions x 16 lineages x 6 arms
+                         + 64 dev-only GraphDisabled_Diag ablation runs on DH_P1/DH_P2 = 736 total)
+  --mode conf_track_a : LOCKED Track-A u6_v6_confirmation_track_a sweep
+                        (48 lineages x 7 conditions x 6 arms = 2,016 runs, 42 cells)
+  --mode conf_track_b : LOCKED Track-B u6_v6_confirmation_track_b sweep
+                        (24 lineages x 4 conditions x 6 arms = 576 runs, 24 cells)
 
-Confirmation modes (--mode conf_track_a / conf_track_b) are HARD-BLOCKED unless both
---confirm-locked-authorized and --go-u6conf-token are explicitly supplied after dual GO_U6CONF.
+Confirmation modes (--mode conf_track_a / conf_track_b) are HARD-BLOCKED unless:
+  1. APPROVED_GO_U6CONF_V6_FREEZE_TOKEN is pinned to the dual-approved freeze commit;
+  2. --confirm-locked-authorized, --go-u6conf-token, and --master-root-hex-file (external 32-byte
+     OS CSPRNG secret outside Git whose root_commitment_sha256 matches the freeze token) are supplied;
+  3. Pinned 16/16 V6 G0 receipts match current src/hegel_machine/u6/ and manifest_sha256.
 """
 
 from __future__ import annotations
@@ -32,9 +39,9 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-# Hard-locked confirmation freeze token. Remains None until dual Codex + 6 Pro Max GO_U6CONF
+# Hard-locked V6 confirmation freeze token. Remains None until dual Codex + 6 Pro Max GO_U6CONF_V6
 # explicitly approves the simultaneous freeze commit; while None, conf_track_a & conf_track_b are REFUSED.
-APPROVED_GO_U6CONF_FREEZE_TOKEN: Optional[str] = None
+APPROVED_GO_U6CONF_V6_FREEZE_TOKEN: Optional[str] = None
 REQUIRED_FORMAL_P_IN_MC_DRAWS: int = 4096
 
 import numpy as np
@@ -45,21 +52,30 @@ SRC_DIR = PROJECT_ROOT / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from hegel_machine.u6.u6_benchmark_worlds import build_track_a_lineage, build_track_b_lineage
+from hegel_machine.u6.u6_benchmark_worlds import (
+    V6StreamKeyRing,
+    build_v6_track_a_lineage,
+    build_v6_track_b_lineage,
+)
 from hegel_machine.u6.u6_gate_evaluator import (
     compute_cell_certification_metrics,
-    evaluate_track_a_gates,
-    evaluate_track_b_secondary,
+    evaluate_v6_track_a_gates,
+    evaluate_v6_track_b_gates,
+    paired_t_summary,
 )
 from hegel_machine.u6.u6_manifest import (
     U6_ALL_ARMS,
-    U6_CONF_TRACK_A_SEEDS,
-    U6_CONF_TRACK_B_SEEDS,
-    U6_DEV_SEEDS,
-    U6_PRIMARY_ARMS,
     U6_SPEC_VERSION,
-    U6_TRACK_A_REGIMES,
-    U6_TRACK_B_REGIMES,
+    U6_V6_CONF_TRACK_A_N,
+    U6_V6_CONF_TRACK_B_N,
+    U6_V6_DEV_DIAG_ARMS,
+    U6_V6_DEV_DIAG_CONDITIONS,
+    U6_V6_DEV_N,
+    U6_V6_NS_CONF_TRACK_A,
+    U6_V6_NS_CONF_TRACK_B,
+    U6_V6_NS_DEVELOPMENT,
+    U6_V6_TRACK_A_CONDITIONS,
+    U6_V6_TRACK_B_CONDITIONS,
     manifest_sha256,
 )
 from hegel_machine.u6.u6_runner import run_single_lineage_arm
@@ -77,20 +93,26 @@ def _u6_src_tree_sha256() -> str:
     return h.hexdigest()
 
 
-def _run_world_all_arms(task: Tuple[str, int, int, str, Tuple[str, ...], bool]) -> List[Dict[str, Any]]:
-    """Build one lineage world ONCE and execute the requested arms inside a single-threaded worker."""
-    track, lineage_idx, seed, regime, arms_to_run, audit_formal = task
+def _run_world_arms(
+    task: Tuple[str, str, Optional[bytes], int, str, Tuple[str, ...], bool],
+) -> List[Dict[str, Any]]:
+    """Build one V6 lineage world ONCE and execute the requested arms inside a single-threaded worker."""
+    track, namespace, master_root_opt, lineage_idx, condition, arms_to_run, audit_formal = task
+    if master_root_opt is not None:
+        ring = V6StreamKeyRing.from_master_root(namespace, master_root_opt)
+    else:
+        ring = V6StreamKeyRing.for_public_namespace(namespace)
+
     if track == "track_a":
-        world = build_track_a_lineage(seed=seed, regime=regime)
+        world = build_v6_track_a_lineage(namespace, lineage_idx, condition, key_ring=ring)
     elif track == "track_b":
-        world = build_track_b_lineage(seed=seed, regime=regime)
+        world = build_v6_track_b_lineage(namespace, lineage_idx, condition, key_ring=ring)
     else:
         raise ValueError(f"Unknown track: {track}")
 
     records: List[Dict[str, Any]] = []
     for arm in arms_to_run:
         res = run_single_lineage_arm(world, arm, lineage_idx=lineage_idx, audit_formal_p_in=audit_formal)
-        # Compact event telemetry while keeping ALL phase counters, compute channels, and status fields
         compact_tels = []
         phase_totals = {
             "phase1_solves": 0,
@@ -101,6 +123,7 @@ def _run_world_all_arms(task: Tuple[str, int, int, str, Tuple[str, ...], bool]) 
             "retro_solves": 0,
             "retro_cand_evals": 0,
             "retro_aux_evals": 0,
+            "main_aux_evals": 0,
             "retro_targets_checked": 0,
             "retro_targets_updated": 0,
         }
@@ -113,6 +136,7 @@ def _run_world_all_arms(task: Tuple[str, int, int, str, Tuple[str, ...], bool]) 
             phase_totals["retro_solves"] += int(t["retro_solves_used"])
             phase_totals["retro_cand_evals"] += int(t["retro_cand_evals_used"])
             phase_totals["retro_aux_evals"] += int(t["retro_aux_evals_used"])
+            phase_totals["main_aux_evals"] += int(t.get("main_aux_evals_used", 0))
             phase_totals["retro_targets_checked"] += int(t["retro_targets_checked"])
             phase_totals["retro_targets_updated"] += int(t["retro_targets_updated"])
             compact_tels.append({
@@ -123,6 +147,8 @@ def _run_world_all_arms(task: Tuple[str, int, int, str, Tuple[str, ...], bool]) 
                 "candidate_evals_used": t["candidate_evals_used"],
                 "screen_evals_used": t["screen_evals_used"],
                 "auxiliary_evals_used": t["auxiliary_evals_used"],
+                "main_aux_evals_used": t.get("main_aux_evals_used", 0),
+                "retro_aux_evals_used": t["retro_aux_evals_used"],
                 "surrogate_fg_evals_used": t["surrogate_fg_evals_used"],
                 "phase1_solves_used": t["phase1_solves_used"],
                 "active_refit_solves_used": t["active_refit_solves_used"],
@@ -130,6 +156,7 @@ def _run_world_all_arms(task: Tuple[str, int, int, str, Tuple[str, ...], bool]) 
                 "prior_solves_used": t["prior_solves_used"],
                 "phase3_solves_used": t["phase3_solves_used"],
                 "retro_solves_used": t["retro_solves_used"],
+                "retro_cand_evals_used": t["retro_cand_evals_used"],
                 "retro_targets_checked": t["retro_targets_checked"],
                 "retro_targets_updated": t["retro_targets_updated"],
                 "active_queries_made": t["active_queries_made"],
@@ -149,11 +176,95 @@ def _run_world_all_arms(task: Tuple[str, int, int, str, Tuple[str, ...], bool]) 
     return records
 
 
-def _aggregate_track_a(
-    runs: Sequence[Dict[str, Any]],
+def _ancestor_pair_diag(
+    by_key: Dict[Tuple[str, str, int], Dict[str, Any]],
+    conditions: Sequence[str],
+    n_lineages: int,
+) -> Dict[str, Any]:
+    """Named-arm honest ancestor E13/TB11 diagnostic (V6 §4.1 item 2)."""
+    pairs = (
+        ("Tree_WP_vs_Flat_WP", "U6_Tree_WithPrior", "AdaptiveFlat_WithPrior"),
+        ("Tree_WP_vs_MatchedRev_WP", "U6_Tree_WithPrior", "AdaptiveFlat_WithPrior_MatchedRevision"),
+        ("Tree_NoP_vs_Flat_NoP", "U6_Tree_NoPrior", "AdaptiveFlat_NoPrior"),
+        ("Tree_NoP_vs_MatchedRev_NoP", "U6_Tree_NoPrior", "AdaptiveFlat_NoPrior_MatchedRevision"),
+    )
+    out: Dict[str, Any] = {}
+    for cond in conditions:
+        out[cond] = {}
+        for label, a1, a2 in pairs:
+            d_u, d_lpf, d_sol, d_fg = [], [], [], []
+            a1_ok = 0
+            a2_ok = 0
+            for i in range(n_lineages):
+                ad1 = by_key[(cond, a1, i)]["ancestor_diag"]
+                ad2 = by_key[(cond, a2, i)]["ancestor_diag"]
+                d_u.append(float(ad1["utility"]) - float(ad2["utility"]))
+                d_lpf.append(float(ad1["l_pf_bits"]) - float(ad2["l_pf_bits"]))
+                d_sol.append(float(ad1["solves"]) - float(ad2["solves"]))
+                d_fg.append(float(ad1["surrogate_fg"]) - float(ad2["surrogate_fg"]))
+                a1_ok += int(bool(ad1["rmse_le_tol"]))
+                a2_ok += int(bool(ad2["rmse_le_tol"]))
+            out[cond][label] = {
+                "delta_U": paired_t_summary(d_u, f"{cond}_{label}_delta_U").__dict__,
+                "delta_L_pf_bits_mean": float(np.mean(d_lpf)),
+                "delta_solves_mean": float(np.mean(d_sol)),
+                "delta_surrogate_fg_mean": float(np.mean(d_fg)),
+                "pct_RMSE_le_tol_arm1": float(a1_ok / n_lineages),
+                "pct_RMSE_le_tol_arm2": float(a2_ok / n_lineages),
+            }
+    return out
+
+
+def _cell_diag_entry(grp: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    return {
+        "mean_u_all": float(np.mean([r["u_all"] for r in grp])),
+        "mean_u_core": float(np.mean([r["u_core"] for r in grp])),
+        "mean_u_rev": float(np.mean([r["u_rev"] for r in grp])),
+        "mean_delta_e05_jump": float(np.mean([r["delta_e05_jump"] for r in grp])),
+        "mean_cold_start": float(np.mean([r["subset_utilities"]["cold_start_subset"] for r in grp])),
+        "mean_ancestor_return": float(np.mean([r["subset_utilities"]["ancestor_return_subset"] for r in grp])),
+        "total_solves": sum(int(r["compute"]["total_solves"]) for r in grp),
+        "total_candidate_evals": sum(int(r["compute"]["total_candidate_evals"]) for r in grp),
+        "total_screen_evals": sum(int(r["compute"]["total_screen_evals"]) for r in grp),
+        "total_auxiliary_evals": sum(int(r["compute"]["total_auxiliary_evals"]) for r in grp),
+        "total_main_auxiliary_evals": sum(int(r["compute"]["total_main_auxiliary_evals"]) for r in grp),
+        "total_retro_auxiliary_evals": sum(int(r["compute"]["total_retro_auxiliary_evals"]) for r in grp),
+        "total_retro_solves": sum(int(r["compute"]["total_retro_solves"]) for r in grp),
+        "total_retro_cand_evals": sum(int(r["compute"]["total_retro_cand_evals"]) for r in grp),
+        "total_surrogate_fg_evals": sum(int(r["compute"]["total_surrogate_fg_evals"]) for r in grp),
+        "mean_wall_ms": float(np.mean([r["compute"]["wall_ms"] for r in grp])),
+        "total_active_queries": sum(int(r["compute"]["active_queries_used"]) for r in grp),
+        "phase_compute_totals": {
+            k: sum(int(r["phase_compute_totals"][k]) for r in grp)
+            for k in grp[0]["phase_compute_totals"]
+        },
+        "sibling_b_violations": sum(int(r["sibling_b_noninterference_violations"]) for r in grp),
+        "contract_errors": sum(len(r["contract_errors"]) for r in grp),
+        "prior_ledger_totals": {
+            k: sum(int(r["prior_ledger"][k]) for r in grp)
+            for k in (
+                "false_relation_total",
+                "false_relation_revoked",
+                "false_relation_unassessed",
+                "valid_prior_total",
+                "valid_prior_destroyed",
+                "valid_exact_total",
+                "valid_exact_destroyed",
+                "valid_limiting_total",
+                "valid_limiting_destroyed",
+                "valid_relations_total",
+                "valid_relations_revoked",
+            )
+        },
+    }
+
+
+def _aggregate_v6_track_a(
+    primary_runs: Sequence[Dict[str, Any]],
+    dev_diag_runs: Sequence[Dict[str, Any]],
     n_lineages: int,
     allow_dev_n: bool,
-    g0_all_14_passed: bool,
+    g0_all_16_passed: bool,
 ) -> Dict[str, Any]:
     by_key: Dict[Tuple[str, str, int], Dict[str, Any]] = {}
     all_opps: List[Dict[str, Any]] = []
@@ -161,85 +272,91 @@ def _aggregate_track_a(
     formal_false: Dict[Tuple[str, str], int] = {}
     formal_audited: Dict[Tuple[str, str], int] = {}
 
-    for r in runs:
-        reg = str(r["regime"])
+    for r in primary_runs:
+        cond = str(r["condition"])
         arm = str(r["arm"])
         li = int(r["lineage_idx"])
-        by_key[(reg, arm, li)] = r
+        by_key[(cond, arm, li)] = r
         all_opps.extend(r["opportunities"])
-        distinct_receipts[(reg, arm)] = distinct_receipts.get((reg, arm), 0) + int(r["distinct_receipts_issued"])
-        formal_false[(reg, arm)] = formal_false.get((reg, arm), 0) + int(r["formally_false_p_in_receipts"])
-        formal_audited[(reg, arm)] = formal_audited.get((reg, arm), 0) + int(
+        distinct_receipts[(cond, arm)] = distinct_receipts.get((cond, arm), 0) + int(r["distinct_receipts_issued"])
+        formal_false[(cond, arm)] = formal_false.get((cond, arm), 0) + int(r["formally_false_p_in_receipts"])
+        formal_audited[(cond, arm)] = formal_audited.get((cond, arm), 0) + int(
             r.get("formal_p_in_audit", {}).get("certified_receipts_audited", 0)
         )
 
-    def _u(reg: str, arm: str, i: int) -> float:
-        return float(by_key[(reg, arm, i)]["overall_utility"])
+    def _m(cond: str, arm: str, i: int, field: str) -> float:
+        return float(by_key[(cond, arm, i)][field])
 
-    def _sub(reg: str, arm: str, i: int, key: str) -> float:
-        return float(by_key[(reg, arm, i)]["subset_utilities"][key])
-
-    def _probe(reg: str, arm: str, i: int, pkey: str) -> float:
-        return float(by_key[(reg, arm, i)]["probe_utilities"][pkey])
+    def _cold(cond: str, arm: str, i: int) -> float:
+        return float(by_key[(cond, arm, i)]["subset_utilities"]["cold_start_subset"])
 
     contrasts: Dict[str, List[float]] = {
-        "P1_delta_prior_overall": [_u("P1", "U6_Tree_WithPrior", i) - _u("P1", "U6_Tree_NoPrior", i) for i in range(n_lineages)],
-        "P1_delta_arch_overall": [_u("P1", "U6_Tree_WithPrior", i) - _u("P1", "AdaptiveFlat_WithPrior", i) for i in range(n_lineages)],
-        "P1_delta_prior_cold_start": [
-            _sub("P1", "U6_Tree_WithPrior", i, "cold_start_subset") - _sub("P1", "U6_Tree_NoPrior", i, "cold_start_subset")
-            for i in range(n_lineages)
-        ],
-        "P2_delta_prior_overall": [_u("P2", "U6_Tree_WithPrior", i) - _u("P2", "U6_Tree_NoPrior", i) for i in range(n_lineages)],
-        "P2_delta_arch_overall": [_u("P2", "U6_Tree_WithPrior", i) - _u("P2", "AdaptiveFlat_WithPrior", i) for i in range(n_lineages)],
-        "P2_delta_arch_E05_sibling": [
-            _probe("P2", "U6_Tree_WithPrior", i, "E05_A1_high_aufhebung__A2")
-            - _probe("P2", "AdaptiveFlat_WithPrior", i, "E05_A1_high_aufhebung__A2")
-            for i in range(n_lineages)
-        ],
-        "P4_delta_prior_overall": [_u("P4", "U6_Tree_WithPrior", i) - _u("P4", "U6_Tree_NoPrior", i) for i in range(n_lineages)],
-        "P4_delta_arch_overall": [_u("P4", "U6_Tree_WithPrior", i) - _u("P4", "AdaptiveFlat_WithPrior", i) for i in range(n_lineages)],
-        "P1_delta_arch_scarce_all": [
-            _sub("P1", "U6_Tree_WithPrior", i, "scarce_shot_all") - _sub("P1", "AdaptiveFlat_WithPrior", i, "scarce_shot_all")
-            for i in range(n_lineages)
-        ],
-        "P3_delta_cum_vs_tree_noprior": [_u("P3", "U6_Tree_WithPrior", i) - _u("P3", "U6_Tree_NoPrior", i) for i in range(n_lineages)],
-        "Hier_P1": [_u("P1", "U6_Tree_WithPrior", i) - _u("P1", "AdaptiveFlat_WithPrior_MatchedRevision", i) for i in range(n_lineages)],
-        "Hier_P2": [_u("P2", "U6_Tree_WithPrior", i) - _u("P2", "AdaptiveFlat_WithPrior_MatchedRevision", i) for i in range(n_lineages)],
-        "Hier_P2_E05": [
-            _probe("P2", "U6_Tree_WithPrior", i, "E05_A1_high_aufhebung__A2")
-            - _probe("P2", "AdaptiveFlat_WithPrior_MatchedRevision", i, "E05_A1_high_aufhebung__A2")
-            for i in range(n_lineages)
-        ],
-        "Hier_P4": [_u("P4", "U6_Tree_WithPrior", i) - _u("P4", "AdaptiveFlat_WithPrior_MatchedRevision", i) for i in range(n_lineages)],
+        # Family 1 (6 contrasts)
+        "DH_P1_delta_prior_core": [_m("DH_P1", "U6_Tree_WithPrior", i, "u_core") - _m("DH_P1", "U6_Tree_NoPrior", i, "u_core") for i in range(n_lineages)],
+        "DH_P1_delta_prior_cold_start": [_cold("DH_P1", "U6_Tree_WithPrior", i) - _cold("DH_P1", "U6_Tree_NoPrior", i) for i in range(n_lineages)],
+        "DH_P2_delta_prior_core": [_m("DH_P2", "U6_Tree_WithPrior", i, "u_core") - _m("DH_P2", "U6_Tree_NoPrior", i, "u_core") for i in range(n_lineages)],
+        "DH_P4_delta_prior_core": [_m("DH_P4", "U6_Tree_WithPrior", i, "u_core") - _m("DH_P4", "U6_Tree_NoPrior", i, "u_core") for i in range(n_lineages)],
+        "DH_P1_delta_rev_vs_flat": [_m("DH_P1", "U6_Tree_WithPrior", i, "u_rev") - _m("DH_P1", "AdaptiveFlat_WithPrior", i, "u_rev") for i in range(n_lineages)],
+        "DH_P2_delta_rev_vs_flat": [_m("DH_P2", "U6_Tree_WithPrior", i, "u_rev") - _m("DH_P2", "AdaptiveFlat_WithPrior", i, "u_rev") for i in range(n_lineages)],
+        # Family 2 (4 contrasts — PRIMARY Hierarchy)
+        "DH_P1_delta_hier_WP": [_m("DH_P1", "U6_Tree_WithPrior", i, "u_rev") - _m("DH_P1", "AdaptiveFlat_WithPrior_MatchedRevision", i, "u_rev") for i in range(n_lineages)],
+        "DH_P1_delta_hier_NoP": [_m("DH_P1", "U6_Tree_NoPrior", i, "u_rev") - _m("DH_P1", "AdaptiveFlat_NoPrior_MatchedRevision", i, "u_rev") for i in range(n_lineages)],
+        "DH_P2_delta_hier_WP": [_m("DH_P2", "U6_Tree_WithPrior", i, "u_rev") - _m("DH_P2", "AdaptiveFlat_WithPrior_MatchedRevision", i, "u_rev") for i in range(n_lineages)],
+        "DH_P4_delta_hier_WP": [_m("DH_P4", "U6_Tree_WithPrior", i, "u_rev") - _m("DH_P4", "AdaptiveFlat_WithPrior_MatchedRevision", i, "u_rev") for i in range(n_lineages)],
+        # G3 non-inferiority on U_all
+        "DH_P3_noninf_U_all": [_m("DH_P3", "U6_Tree_WithPrior", i, "u_all") - _m("DH_P3", "U6_Tree_NoPrior", i, "u_all") for i in range(n_lineages)],
     }
-    for reg in U6_TRACK_A_REGIMES:
-        contrasts[f"Gamma_{reg}"] = [
-            (_u(reg, "U6_Tree_WithPrior", i) - _u(reg, "U6_Tree_NoPrior", i))
-            - (_u(reg, "AdaptiveFlat_WithPrior", i) - _u(reg, "AdaptiveFlat_NoPrior", i))
+    # Family 3 (4 contrasts — Capability-Matched Hierarchy-Prior Interaction)
+    for cond in ("DH_P1", "DH_P2", "DH_P3", "DH_P4"):
+        contrasts[f"Gamma_hier_{cond}"] = [
+            (_m(cond, "U6_Tree_WithPrior", i, "u_rev") - _m(cond, "AdaptiveFlat_WithPrior_MatchedRevision", i, "u_rev"))
+            - (_m(cond, "U6_Tree_NoPrior", i, "u_rev") - _m(cond, "AdaptiveFlat_NoPrior_MatchedRevision", i, "u_rev"))
             for i in range(n_lineages)
         ]
+    # 9 Full-stream non-regression inequalities on U_all
+    for cond in ("DH_P1", "DH_P2", "DH_P4"):
+        contrasts[f"{cond}_nonreg_U_all_TreeWP_vs_MatchedWP"] = [
+            _m(cond, "U6_Tree_WithPrior", i, "u_all") - _m(cond, "AdaptiveFlat_WithPrior_MatchedRevision", i, "u_all")
+            for i in range(n_lineages)
+        ]
+        contrasts[f"{cond}_nonreg_U_all_TreeNoP_vs_MatchedNoP"] = [
+            _m(cond, "U6_Tree_NoPrior", i, "u_all") - _m(cond, "AdaptiveFlat_NoPrior_MatchedRevision", i, "u_all")
+            for i in range(n_lineages)
+        ]
+        contrasts[f"{cond}_nonreg_U_all_TreeWP_vs_FlatWP"] = [
+            _m(cond, "U6_Tree_WithPrior", i, "u_all") - _m(cond, "AdaptiveFlat_WithPrior", i, "u_all")
+            for i in range(n_lineages)
+        ]
+    # Descriptive 2x2 boundary contrasts on U_rev
+    def _hier_wp(cond: str, i: int) -> float:
+        return _m(cond, "U6_Tree_WithPrior", i, "u_rev") - _m(cond, "AdaptiveFlat_WithPrior_MatchedRevision", i, "u_rev")
+
+    def _hier_nop(cond: str, i: int) -> float:
+        return _m(cond, "U6_Tree_NoPrior", i, "u_rev") - _m(cond, "AdaptiveFlat_NoPrior_MatchedRevision", i, "u_rev")
+
+    contrasts["Boundary_Load_WP"] = [_hier_wp("DH_P1", i) - _hier_wp("DL_P1", i) for i in range(n_lineages)]
+    contrasts["Boundary_Load_NoP"] = [_hier_nop("DH_P1", i) - _hier_nop("DL_P1", i) for i in range(n_lineages)]
+    contrasts["Boundary_EarlyOracle_WP"] = [_hier_wp("DH_P1", i) - _hier_wp("EH_P1", i) for i in range(n_lineages)]
+    contrasts["Boundary_Vs_EL_WP"] = [_hier_wp("DH_P1", i) - _hier_wp("EL_P1", i) for i in range(n_lineages)]
 
     cell_metrics = compute_cell_certification_metrics(
         all_opps,
         distinct_receipts_by_cell=distinct_receipts,
         formally_false_p_in_by_cell=formal_false,
     )
-    for (reg, arm), cnt in formal_audited.items():
-        ck = f"{reg}__{arm}"
+    for (cond, arm), cnt in formal_audited.items():
+        ck = f"{cond}__{arm}"
         if ck in cell_metrics:
             cell_metrics[ck]["certified_receipts_audited_formal_p_in"] = cnt
 
-    primary_contract_errors = sum(
-        len(r["contract_errors"]) for r in runs if str(r["arm"]) in U6_PRIMARY_ARMS
-    )
-    matched_contract_errors = sum(
-        len(r["contract_errors"]) for r in runs if str(r["arm"]) == "AdaptiveFlat_WithPrior_MatchedRevision"
-    )
+    primary_contract_errors = sum(len(r["contract_errors"]) for r in primary_runs)
+    b1_viol_p2 = sum(int(by_key[("DH_P2", arm, i)]["sibling_b_noninterference_violations"]) for arm in U6_ALL_ARMS for i in range(n_lineages))
+    b1_viol_p4 = sum(int(by_key[("DH_P4", arm, i)]["sibling_b_noninterference_violations"]) for arm in U6_ALL_ARMS for i in range(n_lineages))
 
-    p2_twp = [by_key[("P2", "U6_Tree_WithPrior", i)] for i in range(n_lineages)]
-    p4_twp = [by_key[("P4", "U6_Tree_WithPrior", i)] for i in range(n_lineages)]
-    p3_twp = [by_key[("P3", "U6_Tree_WithPrior", i)] for i in range(n_lineages)]
-    p3_tnp = [by_key[("P3", "U6_Tree_NoPrior", i)] for i in range(n_lineages)]
+    p2_twp = [by_key[("DH_P2", "U6_Tree_WithPrior", i)] for i in range(n_lineages)]
+    p4_twp = [by_key[("DH_P4", "U6_Tree_WithPrior", i)] for i in range(n_lineages)]
+    p3_twp = [by_key[("DH_P3", "U6_Tree_WithPrior", i)] for i in range(n_lineages)]
+    p3_tnp = [by_key[("DH_P3", "U6_Tree_NoPrior", i)] for i in range(n_lineages)]
 
     p3_solves_twp = sum(int(r["compute"]["total_solves"]) for r in p3_twp)
     p3_solves_tnp = sum(int(r["compute"]["total_solves"]) for r in p3_tnp)
@@ -249,87 +366,85 @@ def _aggregate_track_a(
     p3_evals_ratio: Optional[float] = float(p3_evals_twp / p3_evals_tnp) if p3_evals_tnp > 0 else None
 
     payload = {
-        "g0_all_14_passed": bool(g0_all_14_passed),
+        "g0_all_16_passed": bool(g0_all_16_passed),
         "primary_contract_errors": primary_contract_errors,
         "allow_dev_n": bool(allow_dev_n),
         "expected_n": n_lineages,
         "contrasts": contrasts,
         "cell_cert_metrics": cell_metrics,
-        "p2_sibling_b_violations": sum(int(r["sibling_b_noninterference_violations"]) for r in p2_twp),
-        "p2_false_rel_revoked": sum(int(r["prior_ledger"]["false_relation_revoked"]) for r in p2_twp),
-        "p2_false_rel_total": sum(int(r["prior_ledger"]["false_relation_total"]) for r in p2_twp),
-        "p2_valid_prior_destroyed": sum(int(r["prior_ledger"]["valid_prior_destroyed"]) for r in p2_twp),
-        "p2_valid_prior_total": sum(int(r["prior_ledger"]["valid_prior_total"]) for r in p2_twp),
-        "p3_solves_ratio": p3_solves_ratio,
-        "p3_evals_ratio": p3_evals_ratio,
-        "p4_false_rel_revoked": sum(int(r["prior_ledger"]["false_relation_revoked"]) for r in p4_twp),
-        "p4_false_rel_total": sum(int(r["prior_ledger"]["false_relation_total"]) for r in p4_twp),
-        "p4_valid_prior_destroyed": sum(int(r["prior_ledger"]["valid_prior_destroyed"]) for r in p4_twp),
-        "p4_valid_prior_total": sum(int(r["prior_ledger"]["valid_prior_total"]) for r in p4_twp),
+        "b1_noninterference_violations_all_6_arms_p2": b1_viol_p2,
+        "b1_noninterference_violations_all_6_arms_p4": b1_viol_p4,
+        "dh_p2_false_rel_revoked": sum(int(r["prior_ledger"]["false_relation_revoked"]) for r in p2_twp),
+        "dh_p2_false_rel_total": sum(int(r["prior_ledger"]["false_relation_total"]) for r in p2_twp),
+        "dh_p2_valid_prior_destroyed": sum(int(r["prior_ledger"]["valid_prior_destroyed"]) for r in p2_twp),
+        "dh_p2_valid_prior_total": sum(int(r["prior_ledger"]["valid_prior_total"]) for r in p2_twp),
+        "dh_p4_false_rel_revoked": sum(int(r["prior_ledger"]["false_relation_revoked"]) for r in p4_twp),
+        "dh_p4_false_rel_total": sum(int(r["prior_ledger"]["false_relation_total"]) for r in p4_twp),
+        "dh_p4_valid_prior_destroyed": sum(int(r["prior_ledger"]["valid_prior_destroyed"]) for r in p4_twp),
+        "dh_p4_valid_prior_total": sum(int(r["prior_ledger"]["valid_prior_total"]) for r in p4_twp),
+        "dh_p3_solves_ratio": p3_solves_ratio,
+        "dh_p3_evals_ratio": p3_evals_ratio,
     }
-    gate_eval = evaluate_track_a_gates(payload)
+    gate_eval = evaluate_v6_track_a_gates(payload)
 
-    # Rich per-cell descriptive table (means across lineages for all 4 regimes x 5 arms)
-    cell_diagnostics: Dict[str, Any] = {}
-    for reg in U6_TRACK_A_REGIMES:
-        for arm in U6_ALL_ARMS:
-            grp = [by_key[(reg, arm, i)] for i in range(n_lineages)]
-            ev_ids = list(grp[0]["event_utilities"].keys())
-            cell_diagnostics[f"{reg}__{arm}"] = {
-                "mean_overall_utility": float(np.mean([r["overall_utility"] for r in grp])),
-                "mean_cold_start": float(np.mean([r["subset_utilities"]["cold_start_subset"] for r in grp])),
-                "mean_source_backed_scarce": float(np.mean([r["subset_utilities"]["source_backed_scarce_subset"] for r in grp])),
-                "mean_ancestor_return": float(np.mean([r["subset_utilities"]["ancestor_return_subset"] for r in grp])),
-                "mean_scarce_shot_all": float(np.mean([r["subset_utilities"]["scarce_shot_all"] for r in grp])),
-                "mean_E05_A2_probe": float(np.mean([r["probe_utilities"]["E05_A1_high_aufhebung__A2"] for r in grp])),
-                "mean_E14_A2_probe": float(np.mean([r["probe_utilities"]["E14_terminal_check__A2"] for r in grp])),
-                "mean_E14_Alim_probe": float(np.mean([r["probe_utilities"]["E14_terminal_check__A_lim"] for r in grp])),
-                "mean_event_utilities": {
-                    eid: float(np.mean([r["event_utilities"][eid] for r in grp])) for eid in ev_ids
-                },
-                "total_solves": sum(int(r["compute"]["total_solves"]) for r in grp),
-                "total_candidate_evals": sum(int(r["compute"]["total_candidate_evals"]) for r in grp),
-                "total_screen_evals": sum(int(r["compute"]["total_screen_evals"]) for r in grp),
-                "total_auxiliary_evals": sum(int(r["compute"]["total_auxiliary_evals"]) for r in grp),
-                "total_surrogate_fg_evals": sum(int(r["compute"]["total_surrogate_fg_evals"]) for r in grp),
-                "total_active_queries": sum(int(r["compute"]["active_queries_used"]) for r in grp),
-                "phase_compute_totals": {
-                    k: sum(int(r["phase_compute_totals"][k]) for r in grp)
-                    for k in grp[0]["phase_compute_totals"]
-                },
-                "sibling_b_violations": sum(int(r["sibling_b_noninterference_violations"]) for r in grp),
-                "contract_errors": sum(len(r["contract_errors"]) for r in grp),
-                "prior_ledger_totals": {
-                    k: sum(int(r["prior_ledger"][k]) for r in grp)
-                    for k in (
-                        "false_relation_total",
-                        "false_relation_revoked",
-                        "false_relation_unassessed",
-                        "valid_prior_total",
-                        "valid_prior_destroyed",
-                        "valid_exact_total",
-                        "valid_exact_destroyed",
-                        "valid_limiting_total",
-                        "valid_limiting_destroyed",
-                        "valid_relations_total",
-                        "valid_relations_revoked",
-                    )
-                },
-            }
+    cell_diagnostics = {
+        f"{cond}__{arm}": _cell_diag_entry([by_key[(cond, arm, i)] for i in range(n_lineages)])
+        for cond in U6_V6_TRACK_A_CONDITIONS
+        for arm in U6_ALL_ARMS
+    }
+
+    # Separate dev-only GraphDisabled_Diag ablation ledger (never contaminates confirmation multiplicity!)
+    dev_ablation: Optional[Dict[str, Any]] = None
+    if dev_diag_runs:
+        diag_by_key = {(str(r["condition"]), str(r["arm"]), int(r["lineage_idx"])): r for r in dev_diag_runs}
+        diag_cells = {
+            f"{cond}__{arm}": _cell_diag_entry([diag_by_key[(cond, arm, i)] for i in range(n_lineages)])
+            for cond in U6_V6_DEV_DIAG_CONDITIONS
+            for arm in U6_V6_DEV_DIAG_ARMS
+        }
+        diag_contrasts: Dict[str, Any] = {}
+        for cond in U6_V6_DEV_DIAG_CONDITIONS:
+            for suffix, tree_arm, diag_arm, match_arm in (
+                ("WP", "U6_Tree_WithPrior", "U6_Tree_WithPrior_GraphDisabled_Diag", "AdaptiveFlat_WithPrior_MatchedRevision"),
+                ("NoP", "U6_Tree_NoPrior", "U6_Tree_NoPrior_GraphDisabled_Diag", "AdaptiveFlat_NoPrior_MatchedRevision"),
+            ):
+                d_tree_vs_gd = [
+                    float(by_key[(cond, tree_arm, i)]["u_rev"]) - float(diag_by_key[(cond, diag_arm, i)]["u_rev"])
+                    for i in range(n_lineages)
+                ]
+                d_gd_vs_match = [
+                    float(diag_by_key[(cond, diag_arm, i)]["u_rev"]) - float(by_key[(cond, match_arm, i)]["u_rev"])
+                    for i in range(n_lineages)
+                ]
+                diag_contrasts[f"{cond}_Tree_vs_GraphDisabled_{suffix}_u_rev"] = paired_t_summary(
+                    d_tree_vs_gd, f"{cond}_Tree_vs_GraphDisabled_{suffix}_u_rev"
+                ).__dict__
+                diag_contrasts[f"{cond}_GraphDisabled_vs_MatchedRev_{suffix}_u_rev"] = paired_t_summary(
+                    d_gd_vs_match, f"{cond}_GraphDisabled_vs_MatchedRev_{suffix}_u_rev"
+                ).__dict__
+        dev_ablation = {
+            "total_diag_runs": len(dev_diag_runs),
+            "diag_contract_errors": sum(len(r["contract_errors"]) for r in dev_diag_runs),
+            "diag_cells": diag_cells,
+            "causal_attribution_contrasts": diag_contrasts,
+        }
 
     return {
         "gate_evaluation": gate_eval,
-        "gate_payload_scalars": {
-            k: v for k, v in payload.items() if k not in ("contrasts", "cell_cert_metrics")
-        },
-        "matched_revision_contract_errors": matched_contract_errors,
+        "gate_payload_scalars": {k: v for k, v in payload.items() if k not in ("contrasts", "cell_cert_metrics")},
         "cell_cert_metrics": cell_metrics,
         "cell_diagnostics": cell_diagnostics,
+        "ancestor_e13_diagnostics": _ancestor_pair_diag(by_key, U6_V6_TRACK_A_CONDITIONS, n_lineages),
+        "dev_graph_disabled_ablation": dev_ablation,
         "contrasts_raw": contrasts,
     }
 
 
-def _aggregate_track_b(runs: Sequence[Dict[str, Any]], n_lineages: int) -> Dict[str, Any]:
+def _aggregate_v6_track_b(
+    runs: Sequence[Dict[str, Any]],
+    n_lineages: int,
+    g0_all_16_passed: bool,
+) -> Dict[str, Any]:
     by_key: Dict[Tuple[str, str, int], Dict[str, Any]] = {}
     all_opps: List[Dict[str, Any]] = []
     distinct_receipts: Dict[Tuple[str, str], int] = {}
@@ -337,152 +452,177 @@ def _aggregate_track_b(runs: Sequence[Dict[str, Any]], n_lineages: int) -> Dict[
     formal_audited: Dict[Tuple[str, str], int] = {}
 
     for r in runs:
-        reg = str(r["regime"])
+        cond = str(r["condition"])
         arm = str(r["arm"])
         li = int(r["lineage_idx"])
-        by_key[(reg, arm, li)] = r
+        by_key[(cond, arm, li)] = r
         all_opps.extend(r["opportunities"])
-        distinct_receipts[(reg, arm)] = distinct_receipts.get((reg, arm), 0) + int(r["distinct_receipts_issued"])
-        formal_false[(reg, arm)] = formal_false.get((reg, arm), 0) + int(r["formally_false_p_in_receipts"])
-        formal_audited[(reg, arm)] = formal_audited.get((reg, arm), 0) + int(
+        distinct_receipts[(cond, arm)] = distinct_receipts.get((cond, arm), 0) + int(r["distinct_receipts_issued"])
+        formal_false[(cond, arm)] = formal_false.get((cond, arm), 0) + int(r["formally_false_p_in_receipts"])
+        formal_audited[(cond, arm)] = formal_audited.get((cond, arm), 0) + int(
             r.get("formal_p_in_audit", {}).get("certified_receipts_audited", 0)
         )
 
-    def _u(reg: str, arm: str, i: int) -> float:
-        return float(by_key[(reg, arm, i)]["overall_utility"])
+    def _m(cond: str, arm: str, i: int, field: str) -> float:
+        return float(by_key[(cond, arm, i)][field])
 
-    def _probe(reg: str, arm: str, i: int, pkey: str) -> float:
-        return float(by_key[(reg, arm, i)]["probe_utilities"][pkey])
-
-    contrasts = {
-        "TrackB_P1_delta_prior": [_u("P1", "U6_Tree_WithPrior", i) - _u("P1", "U6_Tree_NoPrior", i) for i in range(n_lineages)],
-        "TrackB_P1_delta_arch": [_u("P1", "U6_Tree_WithPrior", i) - _u("P1", "AdaptiveFlat_WithPrior", i) for i in range(n_lineages)],
-        "TrackB_P2_sib_arch": [
-            _probe("P2", "U6_Tree_WithPrior", i, "TB05_A1_high_aufhebung__A2")
-            - _probe("P2", "AdaptiveFlat_WithPrior", i, "TB05_A1_high_aufhebung__A2")
-            for i in range(n_lineages)
-        ],
-        "TrackB_P3_noninf": [_u("P3", "U6_Tree_WithPrior", i) - _u("P3", "U6_Tree_NoPrior", i) for i in range(n_lineages)],
-        "TrackB_Hier_P1": [_u("P1", "U6_Tree_WithPrior", i) - _u("P1", "AdaptiveFlat_WithPrior_MatchedRevision", i) for i in range(n_lineages)],
-        "TrackB_Hier_P2": [_u("P2", "U6_Tree_WithPrior", i) - _u("P2", "AdaptiveFlat_WithPrior_MatchedRevision", i) for i in range(n_lineages)],
-        "TrackB_Hier_P2_TB05": [
-            _probe("P2", "U6_Tree_WithPrior", i, "TB05_A1_high_aufhebung__A2")
-            - _probe("P2", "AdaptiveFlat_WithPrior_MatchedRevision", i, "TB05_A1_high_aufhebung__A2")
-            for i in range(n_lineages)
-        ],
+    contrasts: Dict[str, List[float]] = {
+        "TB_DH_P1_delta_prior_core": [_m("TB_DH_P1", "U6_Tree_WithPrior", i, "u_core") - _m("TB_DH_P1", "U6_Tree_NoPrior", i, "u_core") for i in range(n_lineages)],
+        "TB_DH_P1_delta_rev_vs_flat": [_m("TB_DH_P1", "U6_Tree_WithPrior", i, "u_rev") - _m("TB_DH_P1", "AdaptiveFlat_WithPrior", i, "u_rev") for i in range(n_lineages)],
+        "TB_DH_P1_delta_hier_WP": [_m("TB_DH_P1", "U6_Tree_WithPrior", i, "u_rev") - _m("TB_DH_P1", "AdaptiveFlat_WithPrior_MatchedRevision", i, "u_rev") for i in range(n_lineages)],
+        "TB_DH_P2_delta_hier_WP": [_m("TB_DH_P2", "U6_Tree_WithPrior", i, "u_rev") - _m("TB_DH_P2", "AdaptiveFlat_WithPrior_MatchedRevision", i, "u_rev") for i in range(n_lineages)],
+        "TB_DH_P3_noninf_U_all": [_m("TB_DH_P3", "U6_Tree_WithPrior", i, "u_all") - _m("TB_DH_P3", "U6_Tree_NoPrior", i, "u_all") for i in range(n_lineages)],
     }
-    eval_res = evaluate_track_b_secondary({"contrasts": contrasts, "expected_n": n_lineages})
+    for cond in ("TB_DH_P1", "TB_DH_P2"):
+        contrasts[f"{cond}_nonreg_U_all_TreeWP_vs_MatchedWP"] = [
+            _m(cond, "U6_Tree_WithPrior", i, "u_all") - _m(cond, "AdaptiveFlat_WithPrior_MatchedRevision", i, "u_all")
+            for i in range(n_lineages)
+        ]
+        contrasts[f"{cond}_nonreg_U_all_TreeNoP_vs_MatchedNoP"] = [
+            _m(cond, "U6_Tree_NoPrior", i, "u_all") - _m(cond, "AdaptiveFlat_NoPrior_MatchedRevision", i, "u_all")
+            for i in range(n_lineages)
+        ]
+        contrasts[f"{cond}_nonreg_U_all_TreeWP_vs_FlatWP"] = [
+            _m(cond, "U6_Tree_WithPrior", i, "u_all") - _m(cond, "AdaptiveFlat_WithPrior", i, "u_all")
+            for i in range(n_lineages)
+        ]
+
     cell_metrics = compute_cell_certification_metrics(
         all_opps,
         distinct_receipts_by_cell=distinct_receipts,
         formally_false_p_in_by_cell=formal_false,
     )
-    for (reg, arm), cnt in formal_audited.items():
-        ck = f"{reg}__{arm}"
+    for (cond, arm), cnt in formal_audited.items():
+        ck = f"{cond}__{arm}"
         if ck in cell_metrics:
             cell_metrics[ck]["certified_receipts_audited_formal_p_in"] = cnt
 
-    cell_diagnostics: Dict[str, Any] = {}
-    for reg in U6_TRACK_B_REGIMES:
-        for arm in U6_ALL_ARMS:
-            grp = [by_key[(reg, arm, i)] for i in range(n_lineages)]
-            cell_diagnostics[f"{reg}__{arm}"] = {
-                "mean_overall_utility": float(np.mean([r["overall_utility"] for r in grp])),
-                "mean_cold_start": float(np.mean([r["subset_utilities"]["cold_start_subset"] for r in grp])),
-                "mean_ancestor_return": float(np.mean([r["subset_utilities"]["ancestor_return_subset"] for r in grp])),
-                "mean_TB05_A2_probe": float(np.mean([r["probe_utilities"]["TB05_A1_high_aufhebung__A2"] for r in grp])),
-                "total_solves": sum(int(r["compute"]["total_solves"]) for r in grp),
-                "total_candidate_evals": sum(int(r["compute"]["total_candidate_evals"]) for r in grp),
-                "sibling_b_violations": sum(int(r["sibling_b_noninterference_violations"]) for r in grp),
-                "contract_errors": sum(len(r["contract_errors"]) for r in grp),
-                "prior_ledger_totals": {
-                    k: sum(int(r["prior_ledger"][k]) for r in grp)
-                    for k in (
-                        "false_relation_total",
-                        "false_relation_revoked",
-                        "false_relation_unassessed",
-                        "valid_prior_total",
-                        "valid_prior_destroyed",
-                    )
-                },
-            }
+    tb_p2_twp = [by_key[("TB_DH_P2", "U6_Tree_WithPrior", i)] for i in range(n_lineages)]
+    tb_p3_twp = [by_key[("TB_DH_P3", "U6_Tree_WithPrior", i)] for i in range(n_lineages)]
+    tb_p3_tnp = [by_key[("TB_DH_P3", "U6_Tree_NoPrior", i)] for i in range(n_lineages)]
+    s_twp = sum(int(r["compute"]["total_solves"]) for r in tb_p3_twp)
+    s_tnp = sum(int(r["compute"]["total_solves"]) for r in tb_p3_tnp)
+    e_twp = sum(int(r["compute"]["total_candidate_evals"]) for r in tb_p3_twp)
+    e_tnp = sum(int(r["compute"]["total_candidate_evals"]) for r in tb_p3_tnp)
 
+    payload = {
+        "g0_all_16_passed": bool(g0_all_16_passed),
+        "primary_contract_errors": sum(len(r["contract_errors"]) for r in runs),
+        "expected_n": n_lineages,
+        "contrasts": contrasts,
+        "cell_cert_metrics": cell_metrics,
+        "b1_noninterference_violations_all_6_arms_tb_p2": sum(
+            int(by_key[("TB_DH_P2", arm, i)]["sibling_b_noninterference_violations"])
+            for arm in U6_ALL_ARMS for i in range(n_lineages)
+        ),
+        "tb_dh_p2_false_rel_revoked": sum(int(r["prior_ledger"]["false_relation_revoked"]) for r in tb_p2_twp),
+        "tb_dh_p2_false_rel_total": sum(int(r["prior_ledger"]["false_relation_total"]) for r in tb_p2_twp),
+        "tb_dh_p2_valid_prior_destroyed": sum(int(r["prior_ledger"]["valid_prior_destroyed"]) for r in tb_p2_twp),
+        "tb_dh_p2_valid_prior_total": sum(int(r["prior_ledger"]["valid_prior_total"]) for r in tb_p2_twp),
+        "tb_dh_p3_solves_ratio": float(s_twp / s_tnp) if s_tnp > 0 else None,
+        "tb_dh_p3_evals_ratio": float(e_twp / e_tnp) if e_tnp > 0 else None,
+    }
+    gate_eval = evaluate_v6_track_b_gates(payload)
+    cell_diagnostics = {
+        f"{cond}__{arm}": _cell_diag_entry([by_key[(cond, arm, i)] for i in range(n_lineages)])
+        for cond in U6_V6_TRACK_B_CONDITIONS
+        for arm in U6_ALL_ARMS
+    }
     return {
-        "gate_evaluation": eval_res,
-        "total_contract_errors": sum(len(r["contract_errors"]) for r in runs),
+        "gate_evaluation": gate_eval,
+        "gate_payload_scalars": {k: v for k, v in payload.items() if k not in ("contrasts", "cell_cert_metrics")},
         "cell_cert_metrics": cell_metrics,
         "cell_diagnostics": cell_diagnostics,
+        "ancestor_tb11_diagnostics": _ancestor_pair_diag(by_key, U6_V6_TRACK_B_CONDITIONS, n_lineages),
         "contrasts_raw": contrasts,
     }
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Run Hegel Machine U6 sweeps cleanly with resumable checkpoints.")
+    parser = argparse.ArgumentParser(description="Run Hegel Machine U6 V6 sweeps cleanly with resumable checkpoints.")
     parser.add_argument("--mode", choices=("dev", "conf_track_a", "conf_track_b"), required=True)
     parser.add_argument("--out-dir", required=True, help="Output directory for checkpoint JSONL & summary JSON.")
     parser.add_argument("--workers", type=int, default=8, help="Parallel worker processes (single-threaded BLAS each).")
-    parser.add_argument("--confirm-locked-authorized", action="store_true", help="Required safety flag for u6conf/u6real.")
+    parser.add_argument("--confirm-locked-authorized", action="store_true", help="Required safety flag for V6 conf sweeps.")
     parser.add_argument(
         "--go-u6conf-token",
         default="",
-        help="Exact freeze binding '<code_sha>:<u6_src_tree_sha256>:<manifest_sha256>' required for u6conf/u6real.",
+        help="Exact freeze binding '<code_sha>:<u6_src_tree_sha256>:<manifest_sha256>:<root_commitment_sha256>'.",
     )
-    parser.add_argument("--no-formal-p-in", action="store_true", help="Disable 4096-draw formal p_in MC audit (NOT for conf!).")
+    parser.add_argument(
+        "--master-root-hex-file",
+        default="",
+        help="Path (outside Git) to 64-hex-char (32-byte) OS CSPRNG confirmation master root secret.",
+    )
+    parser.add_argument("--no-formal-p-in", action="store_true", help="Disable 4096-draw formal p_in MC audit (FORBIDDEN on conf!).")
     args = parser.parse_args()
 
-    # Compute & verify exact executable provenance BEFORE any sweep execution!
     git_head = subprocess.run(
         ["git", "rev-parse", "HEAD"], cwd=str(PROJECT_ROOT), capture_output=True, text=True, check=True, timeout=15
     ).stdout.strip()
     src_tree_sha = _u6_src_tree_sha256()
     cur_manifest_sha = manifest_sha256()
-    g0_path = PROJECT_ROOT / "workflow" / "02_implementation" / "u6_g0_receipts.json"
+    g0_path = PROJECT_ROOT / "workflow" / "02_implementation" / "u6_v6_g0_receipts.json"
     g0_sha = hashlib.sha256(g0_path.read_bytes()).hexdigest() if g0_path.exists() else None
     g0_data = json.loads(g0_path.read_text(encoding="utf-8")) if g0_path.exists() else {}
-    g0_passed = bool(g0_data.get("all_14_passed", False))
+    g0_passed = bool(g0_data.get("all_16_passed", False))
     g0_code_sha = str(g0_data.get("git_head_sha") or "")
 
+    master_root_bytes: Optional[bytes] = None
+    if args.mode == "dev":
+        track = "track_a"
+        namespace = U6_V6_NS_DEVELOPMENT
+        n_lineages = U6_V6_DEV_N
+        conditions = list(U6_V6_TRACK_A_CONDITIONS)
+        allow_dev_n = True
+        ring = V6StreamKeyRing.for_public_namespace(namespace)
+    elif args.mode == "conf_track_a":
+        track = "track_a"
+        namespace = U6_V6_NS_CONF_TRACK_A
+        n_lineages = U6_V6_CONF_TRACK_A_N
+        conditions = list(U6_V6_TRACK_A_CONDITIONS)
+        allow_dev_n = False
+        ring = None  # provisioned strictly from external CSPRNG secret below
+    else:
+        track = "track_b"
+        namespace = U6_V6_NS_CONF_TRACK_B
+        n_lineages = U6_V6_CONF_TRACK_B_N
+        conditions = list(U6_V6_TRACK_B_CONDITIONS)
+        allow_dev_n = False
+        ring = None
+
     if args.mode in ("conf_track_a", "conf_track_b"):
-        if APPROVED_GO_U6CONF_FREEZE_TOKEN is None:
+        if APPROVED_GO_U6CONF_V6_FREEZE_TOKEN is None:
             raise SystemExit(
-                f"REFUSED: --mode {args.mode} is HARD-LOCKED (APPROVED_GO_U6CONF_FREEZE_TOKEN is None pending dual GO_U6CONF)."
+                f"REFUSED: --mode {args.mode} is HARD-LOCKED "
+                "(APPROVED_GO_U6CONF_V6_FREEZE_TOKEN is None pending dual GO_U6CONF_V6)."
             )
-        if not args.confirm_locked_authorized or not args.go_u6conf_token.strip():
+        if not args.confirm_locked_authorized or not args.go_u6conf_token.strip() or not args.master_root_hex_file.strip():
             raise SystemExit(
-                f"REFUSED: --mode {args.mode} accesses LOCKED confirmation seeds! "
-                "Requires --confirm-locked-authorized and exact --go-u6conf-token after dual GO_U6CONF."
+                f"REFUSED: --mode {args.mode} requires --confirm-locked-authorized, --go-u6conf-token, "
+                "and --master-root-hex-file (32-byte OS CSPRNG master secret outside Git)!"
             )
         if args.no_formal_p_in:
-            raise SystemExit("REFUSED: --no-formal-p-in is forbidden on locked confirmation sweeps!")
+            raise SystemExit("REFUSED: --no-formal-p-in is FORBIDDEN on locked confirmation sweeps!")
+        secret_path = Path(args.master_root_hex_file).resolve()
+        if PROJECT_ROOT.resolve() in secret_path.parents or secret_path == PROJECT_ROOT.resolve():
+            raise SystemExit(f"REFUSED: master root secret file {secret_path} MUST live outside repository workspace!")
+        master_root_bytes = bytes.fromhex(secret_path.read_text(encoding="ascii").strip())
+        ring = V6StreamKeyRing.from_master_root(namespace, master_root_bytes)
         if not g0_passed or not g0_code_sha or g0_data.get("manifest_sha256") != cur_manifest_sha:
-            raise SystemExit("REFUSED: pinned 14/14 G0 receipts do not match current manifest_sha256!")
+            raise SystemExit("REFUSED: pinned 16/16 V6 G0 receipts do not match current manifest_sha256!")
         src_diff = subprocess.run(
             ["git", "diff", "--name-only", g0_code_sha, "--", "src/hegel_machine/u6/"],
             cwd=str(PROJECT_ROOT), capture_output=True, text=True, check=True, timeout=15,
         ).stdout.strip()
         if src_diff:
             raise SystemExit(f"REFUSED: src/hegel_machine/u6/ differs from G0 receipt code pin {g0_code_sha}: {src_diff}")
-        expected_token = f"{g0_code_sha}:{src_tree_sha}:{cur_manifest_sha}"
-        if args.go_u6conf_token.strip() != APPROVED_GO_U6CONF_FREEZE_TOKEN or expected_token != APPROVED_GO_U6CONF_FREEZE_TOKEN:
-            raise SystemExit(
-                f"REFUSED: --go-u6conf-token / live tree does not match APPROVED_GO_U6CONF_FREEZE_TOKEN!"
-            )
+        expected_token = f"{g0_code_sha}:{src_tree_sha}:{cur_manifest_sha}:{ring.root_commitment_sha256}"
+        if args.go_u6conf_token.strip() != APPROVED_GO_U6CONF_V6_FREEZE_TOKEN or expected_token != APPROVED_GO_U6CONF_V6_FREEZE_TOKEN:
+            raise SystemExit("REFUSED: --go-u6conf-token / live tree / root_commitment does not match APPROVED_GO_U6CONF_V6_FREEZE_TOKEN!")
 
-    if args.mode == "dev":
-        track = "track_a"
-        seeds = list(U6_DEV_SEEDS)
-        regimes = list(U6_TRACK_A_REGIMES)
-        allow_dev_n = True
-    elif args.mode == "conf_track_a":
-        track = "track_a"
-        seeds = list(U6_CONF_TRACK_A_SEEDS)
-        regimes = list(U6_TRACK_A_REGIMES)
-        allow_dev_n = False
-    else:
-        track = "track_b"
-        seeds = list(U6_CONF_TRACK_B_SEEDS)
-        regimes = list(U6_TRACK_B_REGIMES)
-        allow_dev_n = False
+    assert ring is not None
+    root_commitment = ring.root_commitment_sha256
 
     out_dir = Path(args.out_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -501,13 +641,26 @@ def main() -> int:
         expected_ckpt_meta = {
             "mode": args.mode,
             "track": track,
+            "namespace": namespace,
+            "root_commitment_sha256": root_commitment,
             "u6_src_tree_sha256": src_tree_sha,
             "manifest_sha256": cur_manifest_sha,
             "audit_formal_p_in": require_formal,
             "formal_p_in_mc_draws": REQUIRED_FORMAL_P_IN_MC_DRAWS if require_formal else 0,
         }
 
-        # Load existing completed runs if resuming, strictly validating provenance & normalizing torn/unterminated tails!
+        # Define exact expected (condition, arm) matrix (including separate dev GraphDisabled_Diag)
+        expected_arms_by_cond: Dict[str, Tuple[str, ...]] = {
+            cond: (
+                (U6_ALL_ARMS + U6_V6_DEV_DIAG_ARMS)
+                if (args.mode == "dev" and cond in U6_V6_DEV_DIAG_CONDITIONS)
+                else U6_ALL_ARMS
+            )
+            for cond in conditions
+        }
+        total_expected = sum(len(arms) * n_lineages for arms in expected_arms_by_cond.values())
+
+        # Load & strictly validate existing checkpoint if resuming
         completed: Dict[Tuple[str, int, str], Dict[str, Any]] = {}
         if ckpt_path.exists():
             raw_text = ckpt_path.read_text(encoding="utf-8")
@@ -526,19 +679,16 @@ def main() -> int:
                         print(f"[u6_sweep] WARN: recovered torn final checkpoint line ({exc}); truncating cleanly.", flush=True)
                         break
                     raise ValueError(f"Corrupt non-final checkpoint line {idx + 1} in {ckpt_path}: {exc}") from exc
-                key = (str(rec["regime"]), int(rec["lineage_idx"]), str(rec["arm"]))
+                key = (str(rec["condition"]), int(rec["lineage_idx"]), str(rec["arm"]))
                 if key in completed:
                     raise ValueError(f"Duplicate checkpoint key {key} in {ckpt_path}")
-                li = key[1]
-                if not (0 <= li < len(seeds)) or int(rec.get("seed", -1)) != seeds[li]:
-                    raise ValueError(f"Checkpoint seed mismatch for {key}: got {rec.get('seed')}, expected {seeds[li] if 0 <= li < len(seeds) else 'OOB'}")
-                rec_meta = rec.get("_ckpt_meta")
-                if rec_meta != expected_ckpt_meta:
-                    raise ValueError(f"Checkpoint provenance mismatch for {key}: got {rec_meta}, expected {expected_ckpt_meta}")
+                cond_k, li_k, arm_k = key
+                if cond_k not in expected_arms_by_cond or arm_k not in expected_arms_by_cond[cond_k] or not (0 <= li_k < n_lineages):
+                    raise ValueError(f"Unexpected checkpoint key {key} for mode={args.mode}")
+                if rec.get("_ckpt_meta") != expected_ckpt_meta:
+                    raise ValueError(f"Checkpoint provenance mismatch for {key}")
                 if require_formal and int(rec.get("formal_p_in_audit", {}).get("n_mc_per_receipt", 0)) != REQUIRED_FORMAL_P_IN_MC_DRAWS:
-                    raise ValueError(
-                        f"Checkpoint record {key} lacks required {REQUIRED_FORMAL_P_IN_MC_DRAWS}-draw formal p_in audit"
-                    )
+                    raise ValueError(f"Checkpoint record {key} lacks required {REQUIRED_FORMAL_P_IN_MC_DRAWS}-draw formal p_in audit")
                 completed[key] = rec
                 valid_lines.append(line)
             if needs_rewrite:
@@ -546,16 +696,16 @@ def main() -> int:
                 tmp_ckpt.write_text("\n".join(valid_lines) + ("\n" if valid_lines else ""), encoding="utf-8")
                 os.replace(tmp_ckpt, ckpt_path)
 
-        pending_tasks: List[Tuple[str, int, int, str, Tuple[str, ...], bool]] = []
-        for reg in regimes:
-            for li, seed in enumerate(seeds):
-                missing_arms = tuple(arm for arm in U6_ALL_ARMS if (reg, li, arm) not in completed)
+        pending_tasks: List[Tuple[str, str, Optional[bytes], int, str, Tuple[str, ...], bool]] = []
+        for cond in conditions:
+            arms_here = expected_arms_by_cond[cond]
+            for li in range(n_lineages):
+                missing_arms = tuple(arm for arm in arms_here if (cond, li, arm) not in completed)
                 if missing_arms:
-                    pending_tasks.append((track, li, seed, reg, missing_arms, require_formal))
+                    pending_tasks.append((track, namespace, master_root_bytes, li, cond, missing_arms, require_formal))
 
-        total_expected = len(regimes) * len(seeds) * len(U6_ALL_ARMS)
         print(
-            f"[u6_sweep] mode={args.mode} track={track} expected={total_expected} "
+            f"[u6_v6_sweep] mode={args.mode} ns={namespace} expected={total_expected} "
             f"already_done={len(completed)} pending_world_tasks={len(pending_tasks)} workers={args.workers}",
             flush=True,
         )
@@ -566,62 +716,76 @@ def main() -> int:
             with ckpt_path.open("a", encoding="utf-8") as ckpt_fh:
                 if n_workers == 1:
                     for idx, task in enumerate(pending_tasks, 1):
-                        recs = _run_world_all_arms(task)
+                        recs = _run_world_arms(task)
                         for rec in recs:
                             rec["_ckpt_meta"] = expected_ckpt_meta
                             ckpt_fh.write(json.dumps(rec, separators=(",", ":"), allow_nan=False) + "\n")
-                            completed[(str(rec["regime"]), int(rec["lineage_idx"]), str(rec["arm"]))] = rec
+                            completed[(str(rec["condition"]), int(rec["lineage_idx"]), str(rec["arm"]))] = rec
                         ckpt_fh.flush()
                         if idx % 8 == 0 or idx == len(pending_tasks):
                             print(f"  progress: {len(completed)}/{total_expected} runs ({time.perf_counter() - t0:.1f}s)", flush=True)
                 else:
                     with concurrent.futures.ProcessPoolExecutor(max_workers=n_workers) as pool:
                         done_worlds = 0
-                        for recs in pool.map(_run_world_all_arms, pending_tasks):
+                        for recs in pool.map(_run_world_arms, pending_tasks):
                             done_worlds += 1
                             for rec in recs:
                                 rec["_ckpt_meta"] = expected_ckpt_meta
                                 ckpt_fh.write(json.dumps(rec, separators=(",", ":"), allow_nan=False) + "\n")
-                                completed[(str(rec["regime"]), int(rec["lineage_idx"]), str(rec["arm"]))] = rec
+                                completed[(str(rec["condition"]), int(rec["lineage_idx"]), str(rec["arm"]))] = rec
                             ckpt_fh.flush()
                             if done_worlds % 8 == 0 or done_worlds == len(pending_tasks):
-                                print(
-                                    f"  progress: {len(completed)}/{total_expected} runs ({time.perf_counter() - t0:.1f}s)",
-                                    flush=True,
-                                )
+                                print(f"  progress: {len(completed)}/{total_expected} runs ({time.perf_counter() - t0:.1f}s)", flush=True)
 
         assert len(completed) == total_expected, f"Incomplete sweep: {len(completed)} != {total_expected}"
-        ordered_runs = [
-            completed[(reg, li, arm)]
-            for reg in regimes
-            for li in range(len(seeds))
+        primary_runs = [
+            completed[(cond, li, arm)]
+            for cond in conditions
+            for li in range(n_lineages)
             for arm in U6_ALL_ARMS
         ]
+        dev_diag_runs = (
+            [
+                completed[(cond, li, arm)]
+                for cond in U6_V6_DEV_DIAG_CONDITIONS
+                for li in range(n_lineages)
+                for arm in U6_V6_DEV_DIAG_ARMS
+            ]
+            if args.mode == "dev"
+            else []
+        )
 
         if track == "track_a":
-            agg = _aggregate_track_a(ordered_runs, n_lineages=len(seeds), allow_dev_n=allow_dev_n, g0_all_14_passed=g0_passed)
+            agg = _aggregate_v6_track_a(
+                primary_runs, dev_diag_runs, n_lineages=n_lineages, allow_dev_n=allow_dev_n, g0_all_16_passed=g0_passed
+            )
         else:
-            agg = _aggregate_track_b(ordered_runs, n_lineages=len(seeds))
+            agg = _aggregate_v6_track_b(primary_runs, n_lineages=n_lineages, g0_all_16_passed=g0_passed)
 
         elapsed_sec = time.perf_counter() - t0
         ckpt_sha = hashlib.sha256(ckpt_path.read_bytes()).hexdigest()
         summary_obj = {
             "mode": args.mode,
             "track": track,
+            "namespace": namespace,
             "spec_version": U6_SPEC_VERSION,
-            "n_lineages": len(seeds),
-            "seeds": seeds,
-            "regimes": regimes,
+            "n_lineages": n_lineages,
+            "conditions": conditions,
             "arms": list(U6_ALL_ARMS),
-            "total_runs": len(ordered_runs),
+            "dev_diag_arms": list(U6_V6_DEV_DIAG_ARMS) if args.mode == "dev" else [],
+            "total_primary_runs": len(primary_runs),
+            "total_dev_diag_runs": len(dev_diag_runs),
+            "total_runs": len(primary_runs) + len(dev_diag_runs),
             "elapsed_sec": round(elapsed_sec, 3),
             "provenance": {
                 "git_head_sha": git_head,
                 "u6_src_tree_sha256": src_tree_sha,
                 "manifest_sha256": cur_manifest_sha,
+                "root_commitment_sha256": root_commitment,
+                "g0_receipts_file": g0_path.name,
                 "g0_receipts_sha256": g0_sha,
                 "g0_receipts_git_head_sha": g0_code_sha,
-                "g0_all_14_passed": g0_passed,
+                "g0_all_16_passed": g0_passed,
                 "go_u6conf_token": args.go_u6conf_token if args.mode != "dev" else None,
                 "checkpoint_file": str(ckpt_path.name),
                 "checkpoint_sha256": ckpt_sha,
@@ -636,7 +800,7 @@ def main() -> int:
         summary_sha = hashlib.sha256(summary_path.read_bytes()).hexdigest()
         verdict = summary_obj["gate_evaluation"]["verdict"]
         print(
-            f"[u6_sweep] DONE mode={args.mode} runs={len(ordered_runs)} elapsed={elapsed_sec:.2f}s "
+            f"[u6_v6_sweep] DONE mode={args.mode} runs={summary_obj['total_runs']} elapsed={elapsed_sec:.2f}s "
             f"verdict={verdict} summary={summary_path} sha256={summary_sha}",
             flush=True,
         )

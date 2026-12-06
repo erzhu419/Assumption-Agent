@@ -217,11 +217,19 @@ class PriorSnapshotEntry:
     template_id: str
     template_version: str
     type_id: int
+    release_event_idx: int = 0
 
 
 @dataclass(frozen=True)
 class CodingDictionary:
-    """Canonical dictionary snapshot I = (I_active, I_prior) frozen during evaluation."""
+    """Canonical dictionary snapshot I = (I_active, I_prior) frozen during evaluation.
+
+    V6 §2.3 Prefix-Monotone Ordering:
+    - I_active is ordered strictly by mint_seq (append-only for archiving arms).
+    - I_prior is ordered strictly by (release_event_idx, template_id, template_version)
+      so mid-stream event-indexed prior releases strictly append without shifting
+      historical ref_index positions.
+    """
     active_concepts: Tuple[ConceptSnapshotEntry, ...] = ()
     prior_templates: Tuple[PriorSnapshotEntry, ...] = ()
 
@@ -231,8 +239,54 @@ class CodingDictionary:
         prior_templates: Sequence[PriorSnapshotEntry] = (),
     ) -> "CodingDictionary":
         act = tuple(sorted(active_concepts, key=lambda c: c.mint_seq))
-        pri = tuple(sorted(prior_templates, key=lambda p: (p.template_id, p.template_version)))
+        pri = tuple(
+            sorted(
+                prior_templates,
+                key=lambda p: (p.release_event_idx, p.template_id, p.template_version),
+            )
+        )
         return CodingDictionary(active_concepts=act, prior_templates=pri)
+
+    def snapshot_digest(self) -> str:
+        """Canonical SHA-256 identifying this exact ordered dictionary snapshot."""
+        act_repr = tuple(
+            (c.concept_id, c.mint_seq, c.type_id, c.quantized_params)
+            for c in self.active_concepts
+        )
+        pri_repr = tuple(
+            (p.release_event_idx, p.template_id, p.template_version, p.type_id)
+            for p in self.prior_templates
+        )
+        raw = f"u6_dict_v6|{act_repr}|{pri_repr}".encode("utf-8")
+        return hashlib.sha256(raw).hexdigest()
+
+    def resolve_branch_ref_identity(self, br: "BranchState") -> Optional[str]:
+        """Resolve immutable semantic identity of a branch reference in this snapshot."""
+        if br.source_tag == "00":
+            return None
+        if br.source_tag == "01":
+            if br.ref_index is None or not (0 <= br.ref_index < len(self.active_concepts)):
+                raise KeyError(f"Illegal I_active ref_index={br.ref_index} (len={len(self.active_concepts)})")
+            return self.active_concepts[br.ref_index].concept_id
+        if br.source_tag == "10":
+            if br.ref_index is None or not (0 <= br.ref_index < len(self.prior_templates)):
+                raise KeyError(f"Illegal I_prior ref_index={br.ref_index} (len={len(self.prior_templates)})")
+            p = self.prior_templates[br.ref_index]
+            return f"{p.template_id}@{p.template_version}"
+        raise ValueError(f"Unknown source_tag {br.source_tag!r}")
+
+    def resolve_model_ref_identities(self, model: "ModelState") -> Tuple[Optional[str], ...]:
+        return tuple(self.resolve_branch_ref_identity(br) for br in model.branches)
+
+    def verify_model_ref_identities(
+        self, model: "ModelState", expected_identities: Sequence[Optional[str]]
+    ) -> None:
+        """Fail-closed check that every branch ref_index resolves to its exact original identity."""
+        actual = self.resolve_model_ref_identities(model)
+        if tuple(expected_identities) != actual:
+            raise RuntimeError(
+                f"Prefix-monotone reference identity mismatch: expected={tuple(expected_identities)} != actual={actual}"
+            )
 
     def active_index(self, concept_id: str) -> int:
         for i, c in enumerate(self.active_concepts):
@@ -652,6 +706,27 @@ def fit_objective_bits_and_grad(
     return total_loss, total_grad
 
 
+def decoded_fit_objective_bits_from_residuals(
+    model: ModelState,
+    residuals: np.ndarray,
+    tol: float = U6_TOL,
+    delta: float = U6_HUBER_DELTA,
+    lambda0: float = U6_RIDGE_LAMBDA0,
+) -> float:
+    """Wire-decoded J_fit(H_dec) computed directly from already-evaluated residuals (zero duplicate predict)."""
+    if not np.all(np.isfinite(residuals)):
+        return math.inf
+    loss_h = huber_loss_bits(residuals, scale=tol, delta=delta)
+    br = model.primary_branch
+    spec = CATALOG_BY_ID[br.type_id]
+    mids = spec.midpoints_array()
+    half_spans = spec.half_spans_array()
+    z = (np.asarray(br.params, dtype=np.float64) - mids) / half_spans
+    loss_r = float(lambda0 * np.sum(z * z))
+    val = loss_h + loss_r
+    return val if math.isfinite(val) else math.inf
+
+
 def decoded_fit_objective_bits(
     model: ModelState,
     X: np.ndarray,
@@ -664,15 +739,7 @@ def decoded_fit_objective_bits(
     pred = predict_decoded_model(model, X)
     if not np.all(np.isfinite(pred)):
         return math.inf
-    loss_h = huber_loss_bits(y - pred, scale=tol, delta=delta)
-    br = model.primary_branch
-    spec = CATALOG_BY_ID[br.type_id]
-    mids = spec.midpoints_array()
-    half_spans = spec.half_spans_array()
-    z = (np.asarray(br.params, dtype=np.float64) - mids) / half_spans
-    loss_r = float(lambda0 * np.sum(z * z))
-    val = loss_h + loss_r
-    return val if math.isfinite(val) else math.inf
+    return decoded_fit_objective_bits_from_residuals(model, y - pred, tol=tol, delta=delta, lambda0=lambda0)
 
 
 # === Hard Objective-Evaluation Budget Wrapper & 3-State Optimizer ===
@@ -716,6 +783,7 @@ class FitResult:
     surrogate_fg_evals: int
     candidate_evals_charged: int
     last_optimizer_message: str = ""
+    train_residuals: Optional[Tuple[float, ...]] = None
 
 
 def _ridge_screening_init(type_id: int, semantic_roles: Sequence[int], X: np.ndarray, y: np.ndarray) -> np.ndarray:
@@ -787,12 +855,14 @@ def fit_template_surrogate_and_decode(
     if n_restarts == 2:
         inits.append(_restart2_init(type_id))
 
-    decoded_eval_cache: Dict[str, Tuple[ModelState, str, int, str, float, float]] = {}
+    decoded_eval_cache: Dict[str, Tuple[ModelState, str, int, str, float, float, Optional[Tuple[float, ...]]]] = {}
     cand_evals_charged = 0
     total_fg_used = 0
     last_optimizer_message = ""
 
-    def eval_quantized_candidate(theta_cont: np.ndarray) -> Tuple[ModelState, str, int, str, float, float]:
+    def eval_quantized_candidate(
+        theta_cont: np.ndarray,
+    ) -> Tuple[ModelState, str, int, str, float, float, Optional[Tuple[float, ...]]]:
         nonlocal cand_evals_charged
         theta_q = spec.quantize_params(theta_cont)
         theta_wire = spec.apply_swap(theta_q) if (len(orbit_members) == 1 and is_semantic_reversed_singleton) else theta_q
@@ -813,15 +883,23 @@ def fit_template_surrogate_and_decode(
         framed = pack_framed_bytes(bits)
         sha = hashlib.sha256(framed).hexdigest()
         cand_evals_charged += 1
-        j_dec = decoded_fit_objective_bits(m_dec, X_tr, y_tr)
+        # Single-pass wire-decoded prediction: reuse exact TRAIN residual vector (V6 §2.3)!
         pred_dec = predict_decoded_model(m_dec, X_tr)
-        rob = robust_residual_scale(y_tr - pred_dec) if np.all(np.isfinite(pred_dec)) else math.inf
-        rec = (m_dec, bits, len(bits), sha, j_dec, rob)
+        if np.all(np.isfinite(pred_dec)):
+            res_dec = y_tr - pred_dec
+            j_dec = decoded_fit_objective_bits_from_residuals(m_dec, res_dec)
+            rob = robust_residual_scale(res_dec)
+            res_tup: Optional[Tuple[float, ...]] = tuple(float(v) for v in res_dec)
+        else:
+            j_dec = math.inf
+            rob = math.inf
+            res_tup = None
+        rec = (m_dec, bits, len(bits), sha, j_dec, rob, res_tup)
         decoded_eval_cache[bits] = rec
         return rec
 
-    ok_candidates: List[Tuple[float, float, int, Tuple[ModelState, str, int, str, float, float]]] = []
-    trunc_candidates: List[Tuple[float, float, int, Tuple[ModelState, str, int, str, float, float]]] = []
+    ok_candidates: List[Tuple[float, float, int, Tuple[ModelState, str, int, str, float, float, Optional[Tuple[float, ...]]]]] = []
+    trunc_candidates: List[Tuple[float, float, int, Tuple[ModelState, str, int, str, float, float, Optional[Tuple[float, ...]]]]] = []
 
     for r_idx, theta_init in enumerate(inits):
         try:
@@ -906,6 +984,7 @@ def fit_template_surrogate_and_decode(
             surrogate_fg_evals=total_fg_used,
             candidate_evals_charged=cand_evals_charged,
             last_optimizer_message=last_optimizer_message,
+            train_residuals=chosen[6],
         )
 
     if trunc_candidates:
@@ -922,6 +1001,7 @@ def fit_template_surrogate_and_decode(
             surrogate_fg_evals=total_fg_used,
             candidate_evals_charged=cand_evals_charged,
             last_optimizer_message=last_optimizer_message,
+            train_residuals=chosen[6],
         )
 
     return FitResult(
@@ -935,6 +1015,7 @@ def fit_template_surrogate_and_decode(
         surrogate_fg_evals=total_fg_used,
         candidate_evals_charged=cand_evals_charged,
         last_optimizer_message=last_optimizer_message,
+        train_residuals=None,
     )
 
 
