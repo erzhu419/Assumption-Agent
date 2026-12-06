@@ -1469,19 +1469,23 @@ def _build_u5_bounded_proposer_context(
             struct_sig,
         )
 
-    def _bound_debt_list(items: list[dict[str, Any]], *, max_cur: int = 8, max_cross: int = 4) -> list[dict[str, Any]]:
-        filtered: list[dict[str, Any]] = []
+    def _prune_debt_wormholes(items: list[dict[str, Any]], allowed_wids: set[str]) -> list[dict[str, Any]]:
+        pruned: list[dict[str, Any]] = []
         for it in items:
             if not isinstance(it, dict):
                 continue
-            if it.get("wormhole_id") and str(it["wormhole_id"]) not in selected_wh_id_set:
+            if it.get("wormhole_id") and str(it["wormhole_id"]) not in allowed_wids:
                 continue
             if isinstance(it.get("candidate_wormhole_ids"), (list, tuple)):
-                kept_w = [str(w) for w in it["candidate_wormhole_ids"] if str(w) in selected_wh_id_set]
+                kept_w = [str(w) for w in it["candidate_wormhole_ids"] if str(w) in allowed_wids]
                 if not kept_w:
                     continue
                 it = {**it, "candidate_wormhole_ids": kept_w}
-            filtered.append(it)
+            pruned.append(it)
+        return pruned
+
+    def _bound_debt_list(items: list[dict[str, Any]], *, max_cur: int = 8, max_cross: int = 4) -> list[dict[str, Any]]:
+        filtered = _prune_debt_wormholes(items, selected_wh_id_set)
         cur_items = sorted((it for it in filtered if _debt_is_current(it)), key=_debt_rank_key)[:max_cur]
         cross_items = sorted((it for it in filtered if not _debt_is_current(it)), key=_debt_rank_key)[:max_cross]
         return [*cur_items, *cross_items]
@@ -1497,24 +1501,46 @@ def _build_u5_bounded_proposer_context(
 
     # Measure optional selection in a fixed-width ID space. The actual
     # request keeps its original IDs, including the authoritative verify scope.
+    all_concept_ids = (
+        list(public_state.all_concept_contracts().keys())
+        if hasattr(public_state, "all_concept_contracts")
+        else [c["concept_id"] for c in active_concepts_list]
+    )
     identities = dict.fromkeys([
         *nodes_map, *raw_wormholes, *public_state.obligations, obs.evidence_id,
         str(obs.domain), *dom_features, *(str(nd.domain) for nd in nodes_map.values()),
-        *(c["concept_id"] for c in active_concepts_list),
+        *(c["concept_id"] for c in active_concepts_list), *all_concept_ids,
     ])
     surrogates = {str(key): f"@{i:023x}" for i, key in enumerate(identities) if key}
     claim_ids = re.compile(
         r"(?<!\w)(?:" + "|".join(re.escape(key) for key in sorted(surrogates, key=len, reverse=True)) + r")(?!\w)"
     ) if surrogates else None
-    id_keyed_maps = {"domain_role_maps", "historical_prefix_status", "boundary_certificates"}
-    debt_text_fields = {"epistemic_debt", "persistent_epistemic_debt", "debt_id", "reason", "claim", "explanation_path"}
+    id_keyed_maps = {
+        "domain_role_maps",
+        "historical_prefix_status",
+        "boundary_certificates",
+        "dependency_concept_versions",
+    }
+    embedded_id_fields = {
+        "epistemic_debt",
+        "persistent_epistemic_debt",
+        "debt_id",
+        "reason",
+        "claim",
+        "explanation_path",
+        "expression",
+        "body_ir",
+        "basis_terms",
+        "active_callable_concepts",
+        "field",
+    }
     debt_abs_re = re.compile(r"debt:abstraction:[0-9a-fA-F]{12}")
 
     def _with_surrogates(value: Any, *, field: str = "") -> Any:
         if isinstance(value, str):
             if value in surrogates:
                 return surrogates[value]
-            if field in debt_text_fields:
+            if field in embedded_id_fields:
                 norm_s = debt_abs_re.sub("@debt_abs_0000000000000", value)
                 if claim_ids is not None:
                     norm_s = claim_ids.sub(lambda match: surrogates[match[0]], norm_s)
@@ -1549,6 +1575,11 @@ def _build_u5_bounded_proposer_context(
         }
         cur_whs = payload.get("active_wormholes") or []
         sel_wids = [str(w["wormhole_id"]) for w in cur_whs]
+        sel_wid_set = set(sel_wids)
+        if payload.get("epistemic_debt"):
+            payload["epistemic_debt"] = _prune_debt_wormholes(payload["epistemic_debt"], sel_wid_set)
+        if payload.get("persistent_epistemic_debt"):
+            payload["persistent_epistemic_debt"] = _prune_debt_wormholes(payload["persistent_epistemic_debt"], sel_wid_set)
         if "wormhole_status_summary" in payload:
             payload["wormhole_status_summary"] = {
                 "validated": [str(w["wormhole_id"]) for w in cur_whs if w.get("verification_state") == "validated" or w.get("epistemic_status") == "validated"],

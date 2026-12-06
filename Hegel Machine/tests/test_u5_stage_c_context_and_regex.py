@@ -1614,3 +1614,54 @@ def test_r4_p1_02_and_p2_01_p2_02_engine_debt_id_invariance_wormholes_and_append
     surv = ctx_w["persistent_epistemic_debt"]
     assert len(surv) == 1
     assert surv[0]["candidate_wormhole_ids"] == [cur_wh_id]
+
+    # 4. `R4-P2-02` Step-4 pruning: mixed wormhole debt `['cur_wh', 'distant_wh']` drops `distant_wh` once Step 4 evicts it!
+    distant_wh_id = next(
+        wid for wid, wh in th_w.wormholes.items()
+        if wh.source_node_id != "nd_44" and wh.target_node_id != "nd_44"
+    )
+    th_w.persistent_epistemic_debt = [
+        {"debt_id": "debt:abstraction:333333333333", "kind": "abstraction_debt", "candidate_wormhole_ids": [cur_wh_id, distant_wh_id], "status": "open"},
+    ]
+    ctx_w4k = bridge.build_public_proposer_context(
+        public_state=th_w, obs=obs_w, diagnosis=diag_w, blanket=blk_w,
+        allowed_operations=bridge.allowed_operations_for_engine_arm("FullHegel", allow_concept_invention=True),
+        allow_concept_invention=True, dialectical_context=True, generation_context=True, u4_empowered_context=True,
+        context_policy_version="u5_bounded_prefix_v1", proposal_context_token_budget=4000,
+    )
+    sel_wh_4k = set(ctx_w4k["context_selection_manifest"]["selected_wormhole_ids"])
+    assert cur_wh_id in sel_wh_4k
+    for d_it in ctx_w4k["persistent_epistemic_debt"]:
+        for wid_ref in d_it.get("candidate_wormhole_ids", ()):
+            assert wid_ref in sel_wh_4k
+
+    # 5. `R4-P1-02` concept-ID length invariance: renaming `c_sat_1d` (8 chars) -> 56-char name keeps IDENTICAL donor selection & overflow actions!
+    th_c1, obs_c1, diag_c1, blk_c1 = _build_synthetic_45_domain_theory()
+    th_c2, obs_c2, diag_c2, blk_c2 = _build_synthetic_45_domain_theory()
+    long_cid = "c_" + "very_long_renamed_scientific_concept_identifier_" + "999999"
+    assert len(long_cid) == 56
+    old_c = th_c2.active_concept_index()["c_sat_1d"]
+    th_c2.nodes = {
+        nid: replace(
+            nd,
+            basis_terms=[t.replace("c_sat_1d", long_cid) for t in nd.basis_terms],
+            metadata=json.loads(json.dumps(nd.metadata).replace("c_sat_1d", long_cid)),
+            claim=nd.claim.replace("c_sat_1d", long_cid),
+        )
+        for nid, nd in th_c2.nodes.items()
+    }
+    for budget_c in (6500, 13837):
+        c_short = bridge.build_public_proposer_context(
+            public_state=th_c1, obs=obs_c1, diagnosis=diag_c1, blanket=blk_c1,
+            allowed_operations=bridge.allowed_operations_for_engine_arm("FullHegel", allow_concept_invention=True),
+            allow_concept_invention=True, dialectical_context=True, generation_context=True, u4_empowered_context=True,
+            context_policy_version="u5_bounded_prefix_v1", proposal_context_token_budget=budget_c,
+        )
+        c_long = bridge.build_public_proposer_context(
+            public_state=th_c2, obs=obs_c2, diagnosis=diag_c2, blanket=blk_c2,
+            allowed_operations=bridge.allowed_operations_for_engine_arm("FullHegel", allow_concept_invention=True),
+            allow_concept_invention=True, dialectical_context=True, generation_context=True, u4_empowered_context=True,
+            context_policy_version="u5_bounded_prefix_v1", proposal_context_token_budget=budget_c,
+        )
+        assert c_short["context_selection_manifest"]["selected_node_ids"] == c_long["context_selection_manifest"]["selected_node_ids"]
+        assert c_short["context_selection_manifest"]["overflow_actions"] == c_long["context_selection_manifest"]["overflow_actions"]
