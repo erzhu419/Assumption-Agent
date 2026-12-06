@@ -543,7 +543,8 @@ def test_codex_p1_p2_core_regressions() -> None:
         assert not tz.receipt_issued and not tz.receipt_certified and tz.auxiliary_evals_used == 0
         assert len(eng_z.domain_stores["A"].receipt_history) == 0
 
-    # P1-3 & P1-4: Event-indexed release isolation & atomic ingest_release rollback + intra-batch dup rejection
+    # P1-3 & P1-4: Event-indexed release isolation (incl. omitted index & unreleased-target retrieval link)
+    # & atomic ingest_release rollback + intra-batch dup rejection
     t_b = PublicPriorTemplateSpec("B_k", "v1", 1, (0,), "D", "high", 0, None, release_event_idx=0)
     t_a = PublicPriorTemplateSpec("A_k", "v1", 1, (0,), "D", "high", 0, None, release_event_idx=0)
     t_late = PublicPriorTemplateSpec("Z_late", "v1", 1, (0,), "D", "high", 0, None, release_event_idx=25)
@@ -558,8 +559,37 @@ def test_codex_p1_p2_core_regressions() -> None:
     with pytest.raises(ValueError):
         reg.ingest_release(PublicPriorPackage("bad_fut", (t_late,), ()), current_event_idx=0)
     assert (reg.package, dict(reg.templates_by_id), reg.prior_snapshot_entries) == snap
+    # Learner ingress with omitted current_event_idx BEFORE event 0 MUST reject event-25 delta!
+    for eng_wp in (
+        U6TreeEngine("U6_Tree_WithPrior", use_prior=True),
+        AdaptiveFlatEngine("AdaptiveFlat_WithPrior", use_prior=True, matched_revision=False),
+        AdaptiveFlatEngine("AdaptiveFlat_WithPrior_MatchedRevision", use_prior=True, matched_revision=True),
+    ):
+        with pytest.raises(ValueError):
+            eng_wp.ingest_prior_release(PublicPriorPackage("late_only", (t_late,), ()))
+    # Unreleased target template MUST NOT form event-0 retrieval link!
+    t_l1 = PublicPriorTemplateSpec("T_u1", "v1", 1, (0,), "D1", "high", 0, None, release_event_idx=25)
+    t_l2 = PublicPriorTemplateSpec("T_u2", "v1", 1, (0,), "D2", "high", 0, None, release_event_idx=25)
+    r_l1 = PublicPriorRelationSpec("r_u1", "T_u1", "T_u2", "D2", "high", 0, release_event_idx=0)
+    r_l2 = PublicPriorRelationSpec("r_u2", "T_u1", "T_u1", "D1", "high", 0, release_event_idx=0)
+    reg_ul = PriorQuarantineRegistry(PublicPriorPackage("ul", (t_l1, t_l2), (r_l1, r_l2)))
+    assert len(reg_ul.active_domain_links("D1", current_event_idx=0)) == 0
+    assert "D2" in reg_ul.active_domain_links("D1", current_event_idx=25)
 
-    # P1-7: Reject deterministic & trivial master roots in V6StreamKeyRing.from_master_root & __init__
+    # New P2: Scarce revisit (27, 27, 8 stationary batches) clears store.active_receipt and advances epoch on dep change!
+    rows_s8 = [(f"s8_{i:02d}", (0.2, 0.3, 0.4, 0.5), 2.0) for i in range(8)]
+    for eng_rev in (
+        U6TreeEngine("U6_Tree_NoPrior", use_prior=False),
+        AdaptiveFlatEngine("AdaptiveFlat_NoPrior_MatchedRevision", use_prior=False, matched_revision=True),
+    ):
+        eng_rev.observe_event(0, "rv0", "A", rows_c0, False)
+        eng_rev.observe_event(1, "rv1", "A", rows_c1, False)
+        ep_before = eng_rev.domain_stores["A"].domain_epoch_id
+        eng_rev.observe_event(2, "rv2_scarce", "A", rows_s8, False)
+        assert eng_rev.domain_stores["A"].active_receipt is None
+        assert eng_rev.domain_stores["A"].domain_epoch_id > ep_before
+
+    # P1-7: Reject deterministic & trivial master roots AND detect shared master via master_key_id_sha256!
     det_pub = hashlib.sha256(f"hegel_u6_v6_public_master|{U6_V6_NS_PUBLIC_FIXTURES}".encode("ascii")).digest()
     det_conf = hashlib.sha256(f"hegel_u6_v6_public_master|{U6_V6_NS_CONF_TRACK_A}".encode("ascii")).digest()
     for bad_secret in (det_pub, det_conf, b"\x00" * 32, b"\xff" * 32):
@@ -567,6 +597,11 @@ def test_codex_p1_p2_core_regressions() -> None:
             V6StreamKeyRing.from_master_root(U6_V6_NS_CONF_TRACK_A, bad_secret)
         with pytest.raises(ValueError):
             V6StreamKeyRing(U6_V6_NS_CONF_TRACK_A, bad_secret)
+    shared_m = bytes(range(32))
+    r_sha_a = V6StreamKeyRing.from_master_root(U6_V6_NS_CONF_TRACK_A, shared_m)
+    r_sha_b = V6StreamKeyRing.from_master_root("u6_v6_confirmation_track_b", shared_m)
+    assert r_sha_a.root_commitment_sha256 != r_sha_b.root_commitment_sha256
+    assert r_sha_a.master_key_id_sha256 == r_sha_b.master_key_id_sha256
 
     # P2-2: '@' prohibited in template_id and template_version
     for bad_fn in (
@@ -596,7 +631,7 @@ def test_codex_p1_sweep_freeze_lock_and_g0_verification(tmp_path: Path) -> None:
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
 
-    # P1-8: Strict boolean G0 consumer rejects truthy string "false", missing checks, or wrong manifest
+    # P1-8: Strict boolean G0 consumer rejects missing u6_src_tree_sha256, detail.passed=False, and tree SHA!
     cur_m = mod.manifest_sha256()
     cur_src = mod._u6_src_tree_sha256()
     fake_g0 = tmp_path / "fake_g0.json"
@@ -604,21 +639,34 @@ def test_codex_p1_sweep_freeze_lock_and_g0_verification(tmp_path: Path) -> None:
     v_bad = mod.verify_g0_receipts(fake_g0, proj_root, cur_m, cur_src)
     assert v_bad["passed"] is False and v_bad["reason"] == "all_16_passed_not_strict_true"
 
-    fake_g0_partial = tmp_path / "partial_g0.json"
-    fake_g0_partial.write_text(
-        json.dumps({
-            "all_16_passed": True,
-            "passed_count": 16,
-            "total_checks": 16,
-            "manifest_sha256": cur_m,
-            "u6_src_tree_sha256": cur_src,
-            "git_head_sha": "0" * 40,
-            "checks": {k: {"passed": (k != mod.EXPECTED_16_G0_CHECK_KEYS[0])} for k in mod.EXPECTED_16_G0_CHECK_KEYS},
-        }),
+    full_ok_checks = {k: {"passed": True, "detail": {"passed": True}} for k in mod.EXPECTED_16_G0_CHECK_KEYS}
+    # Missing u6_src_tree_sha256 MUST fail
+    fake_no_src = tmp_path / "no_src_g0.json"
+    fake_no_src.write_text(
+        json.dumps({"all_16_passed": True, "passed_count": 16, "total_checks": 16, "manifest_sha256": cur_m, "git_head_sha": "0" * 40, "checks": full_ok_checks}),
         encoding="utf-8",
     )
-    v_partial = mod.verify_g0_receipts(fake_g0_partial, proj_root, cur_m, cur_src)
-    assert v_partial["passed"] is False and "check_not_strict_true" in v_partial["reason"]
+    assert mod.verify_g0_receipts(fake_no_src, proj_root, cur_m, cur_src)["passed"] is False
+    # Contradictory detail.passed=False MUST fail
+    bad_det_checks = json.loads(json.dumps(full_ok_checks))
+    bad_det_checks[mod.EXPECTED_16_G0_CHECK_KEYS[0]]["detail"]["passed"] = False
+    fake_bad_det = tmp_path / "bad_det_g0.json"
+    fake_bad_det.write_text(
+        json.dumps({"all_16_passed": True, "passed_count": 16, "total_checks": 16, "manifest_sha256": cur_m, "u6_src_tree_sha256": cur_src, "git_head_sha": "0" * 40, "checks": bad_det_checks}),
+        encoding="utf-8",
+    )
+    v_det = mod.verify_g0_receipts(fake_bad_det, proj_root, cur_m, cur_src)
+    assert v_det["passed"] is False and "check_detail_not_strict_true" in v_det["reason"]
+    # HEAD^{tree} object SHA in git_head_sha MUST fail commit type check
+    import subprocess
+    tree_sha = subprocess.run(["git", "rev-parse", "HEAD^{tree}"], cwd=str(proj_root), capture_output=True, text=True, check=True).stdout.strip()
+    fake_tree = tmp_path / "tree_g0.json"
+    fake_tree.write_text(
+        json.dumps({"all_16_passed": True, "passed_count": 16, "total_checks": 16, "manifest_sha256": cur_m, "u6_src_tree_sha256": cur_src, "git_head_sha": tree_sha, "checks": full_ok_checks}),
+        encoding="utf-8",
+    )
+    v_tree = mod.verify_g0_receipts(fake_tree, proj_root, cur_m, cur_src)
+    assert v_tree["passed"] is False and "not_commit" in v_tree["reason"]
 
     # P1-7: Git worktree boundary check rejects paths inside git toplevel (even outside Hegel Machine/)
     forbidden = mod._git_forbidden_secret_roots(proj_root)
@@ -631,40 +679,129 @@ def test_codex_p1_sweep_freeze_lock_and_g0_verification(tmp_path: Path) -> None:
     ident = {"freeze_token": "tok1", "canonical_out_dir": str(tmp_path / "canon_a")}
     rec_run = mod.acquire_confirmation_attempt_slot(att_path, ident)
     assert rec_run["status"] == "running"
-    # Same identity while running -> crash-resume allowed
     assert mod.acquire_confirmation_attempt_slot(att_path, ident)["status"] == "running"
-    # Different canonical_out_dir / identity -> refused!
     with pytest.raises(SystemExit):
         mod.acquire_confirmation_attempt_slot(att_path, {"freeze_token": "tok1", "canonical_out_dir": str(tmp_path / "other")})
-    # Completed -> permanently refused even for same identity!
     mod._atomic_write_text(att_path, json.dumps({"status": "completed", "identity": ident, "summary_sha256": "abc"}))
     with pytest.raises(SystemExit):
         mod.acquire_confirmation_attempt_slot(att_path, ident)
-    # Aborted -> permanently refused!
     mod._atomic_write_text(att_path, json.dumps({"status": "aborted", "identity": ident, "error": "boom"}))
     with pytest.raises(SystemExit):
         mod.acquire_confirmation_attempt_slot(att_path, ident)
 
-    # P1-5: Simultaneous freeze token binds BOTH Track A and Track B root commitments
+    # P1-5 / P1-6 / P1-7: Tracked inline freeze manifest authenticates ALL fields, rejects shared master,
+    # rejects relative out-dir/lock-dir, and authenticates live HEAD + sweep_script_sha256!
     ring_a, _ = V6StreamKeyRing.generate_confirmation_ring(U6_V6_NS_CONF_TRACK_A)
     ring_b, _ = V6StreamKeyRing.generate_confirmation_ring(mod.U6_V6_NS_CONF_TRACK_B)
-    tok_ab = mod.compute_freeze_token("a" * 40, cur_src, cur_m, "b" * 64, ring_a.root_commitment_sha256, ring_b.root_commitment_sha256)
-    tok_ab2 = mod.compute_freeze_token("a" * 40, cur_src, cur_m, "b" * 64, ring_a.root_commitment_sha256, "c" * 64)
-    assert len(tok_ab) == 64 and tok_ab != tok_ab2
+    head_sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(proj_root), capture_output=True, text=True, check=True).stdout.strip()
+    sweep_sha = mod._sweep_script_sha256()
+    good_manifest = {
+        "g0_code_sha": head_sha,
+        "u6_src_tree_sha256": cur_src,
+        "g0_receipts_sha256": "b" * 64,
+        "manifest_sha256": cur_m,
+        "runtime_pin": mod._current_runtime_pin(),
+        "canonical_lock_dir": str((tmp_path / "ext_locks").resolve()),
+        "namespaces": {
+            U6_V6_NS_CONF_TRACK_A: {
+                "root_commitment_sha256": ring_a.root_commitment_sha256,
+                "master_key_id_sha256": ring_a.master_key_id_sha256,
+                "canonical_out_dir": str((tmp_path / "out_a").resolve()),
+            },
+            mod.U6_V6_NS_CONF_TRACK_B: {
+                "root_commitment_sha256": ring_b.root_commitment_sha256,
+                "master_key_id_sha256": ring_b.master_key_id_sha256,
+                "canonical_out_dir": str((tmp_path / "out_b").resolve()),
+            },
+        },
+    }
+    ftok = mod.compute_freeze_manifest_sha256(good_manifest)
+    cli_tok = mod.compute_cli_execution_token(ftok, head_sha, sweep_sha)
+    # Tampering sweep_sha or git_head invalidates cli_tok!
+    assert mod.compute_cli_execution_token(ftok, head_sha, "0" * 64) != cli_tok
+    assert mod.compute_cli_execution_token(ftok, "1" * 40, sweep_sha) != cli_tok
+    # Positive simultaneous dual-namespace validation (mocking clean git status while test runs on worktree)
+    clean_proc = subprocess.CompletedProcess(["git"], 0, stdout="", stderr="")
+    commit_proc = subprocess.CompletedProcess(["git"], 0, stdout="commit\n", stderr="")
+    orig_sub_run = mod.subprocess.run
+
+    def _mock_git(cmd, *a, **kw):
+        if cmd[:2] == ["git", "status"]:
+            return clean_proc
+        if cmd[:3] == ["git", "cat-file", "-t"]:
+            return commit_proc
+        return orig_sub_run(cmd, *a, **kw)
+
+    with patch.object(mod.subprocess, "run", side_effect=_mock_git):
+        fb_a = mod.validate_confirmation_freeze(
+            mode="conf_track_a", namespace=U6_V6_NS_CONF_TRACK_A,
+            requested_out_dir=(tmp_path / "out_a").resolve(), cli_token=cli_tok,
+            root_commitment=ring_a.root_commitment_sha256, master_key_id=ring_a.master_key_id_sha256,
+            git_head=head_sha, src_tree_sha=cur_src, sweep_sha=sweep_sha,
+            cur_manifest_sha=cur_m, runtime_pin=mod._current_runtime_pin(),
+            g0_verif={"passed": True, "g0_code_sha": head_sha, "g0_sha256": "b" * 64},
+            project_root=proj_root, approved_token=ftok, approved_manifest=good_manifest,
+        )
+        fb_b = mod.validate_confirmation_freeze(
+            mode="conf_track_b", namespace=mod.U6_V6_NS_CONF_TRACK_B,
+            requested_out_dir=(tmp_path / "out_b").resolve(), cli_token=cli_tok,
+            root_commitment=ring_b.root_commitment_sha256, master_key_id=ring_b.master_key_id_sha256,
+            git_head=head_sha, src_tree_sha=cur_src, sweep_sha=sweep_sha,
+            cur_manifest_sha=cur_m, runtime_pin=mod._current_runtime_pin(),
+            g0_verif={"passed": True, "g0_code_sha": head_sha, "g0_sha256": "b" * 64},
+            project_root=proj_root, approved_token=ftok, approved_manifest=good_manifest,
+        )
+    assert fb_a["freeze_token"] == fb_b["freeze_token"] == ftok
+    assert fb_a["canonical_lock_dir"] == fb_b["canonical_lock_dir"] == (tmp_path / "ext_locks").resolve()
+    # Tampering canonical_out_dir invalidates ftok!
+    tampered_m = json.loads(json.dumps(good_manifest))
+    tampered_m["namespaces"][U6_V6_NS_CONF_TRACK_A]["canonical_out_dir"] = str((tmp_path / "hijack").resolve())
+    assert mod.compute_freeze_manifest_sha256(tampered_m) != ftok
+    # Shared master secret across Track A and Track B MUST be rejected even with a fresh ftok!
+    shared_secret = bytes(range(1, 33))
+    r_sa = V6StreamKeyRing.from_master_root(U6_V6_NS_CONF_TRACK_A, shared_secret)
+    r_sb = V6StreamKeyRing.from_master_root(mod.U6_V6_NS_CONF_TRACK_B, shared_secret)
+    shared_m = json.loads(json.dumps(good_manifest))
+    shared_m["namespaces"][U6_V6_NS_CONF_TRACK_A]["root_commitment_sha256"] = r_sa.root_commitment_sha256
+    shared_m["namespaces"][U6_V6_NS_CONF_TRACK_A]["master_key_id_sha256"] = r_sa.master_key_id_sha256
+    shared_m["namespaces"][mod.U6_V6_NS_CONF_TRACK_B]["root_commitment_sha256"] = r_sb.root_commitment_sha256
+    shared_m["namespaces"][mod.U6_V6_NS_CONF_TRACK_B]["master_key_id_sha256"] = r_sb.master_key_id_sha256
+    s_ftok = mod.compute_freeze_manifest_sha256(shared_m)
+    s_cli = mod.compute_cli_execution_token(s_ftok, head_sha, sweep_sha)
+    with pytest.raises(SystemExit):
+        mod.validate_confirmation_freeze(
+            mode="conf_track_a", namespace=U6_V6_NS_CONF_TRACK_A,
+            requested_out_dir=(tmp_path / "out_a").resolve(), cli_token=s_cli,
+            root_commitment=r_sa.root_commitment_sha256, master_key_id=r_sa.master_key_id_sha256,
+            git_head=head_sha, src_tree_sha=cur_src, sweep_sha=sweep_sha,
+            cur_manifest_sha=cur_m, runtime_pin=mod._current_runtime_pin(),
+            g0_verif={"passed": True, "g0_code_sha": head_sha, "g0_sha256": "b" * 64},
+            project_root=proj_root, approved_token=s_ftok, approved_manifest=shared_m,
+        )
+    # Relative canonical_out_dir MUST be rejected (prevents multi-checkout reset, P1-6)!
+    rel_m = json.loads(json.dumps(good_manifest))
+    rel_m["namespaces"][U6_V6_NS_CONF_TRACK_A]["canonical_out_dir"] = "relative/out_a"
+    r_ftok = mod.compute_freeze_manifest_sha256(rel_m)
+    r_cli = mod.compute_cli_execution_token(r_ftok, head_sha, sweep_sha)
+    with pytest.raises(SystemExit):
+        mod.validate_confirmation_freeze(
+            mode="conf_track_a", namespace=U6_V6_NS_CONF_TRACK_A,
+            requested_out_dir=(proj_root / "relative/out_a").resolve(), cli_token=r_cli,
+            root_commitment=ring_a.root_commitment_sha256, master_key_id=ring_a.master_key_id_sha256,
+            git_head=head_sha, src_tree_sha=cur_src, sweep_sha=sweep_sha,
+            cur_manifest_sha=cur_m, runtime_pin=mod._current_runtime_pin(),
+            g0_verif={"passed": True, "g0_code_sha": head_sha, "g0_sha256": "b" * 64},
+            project_root=proj_root, approved_token=r_ftok, approved_manifest=rel_m,
+        )
     # Default hard-locked state refuses validation
     with pytest.raises(SystemExit):
         mod.validate_confirmation_freeze(
-            mode="conf_track_a",
-            namespace=U6_V6_NS_CONF_TRACK_A,
-            requested_out_dir=tmp_path,
-            cli_token=tok_ab,
-            root_commitment=ring_a.root_commitment_sha256,
-            git_head="a" * 40,
-            src_tree_sha=cur_src,
-            sweep_sha=mod._sweep_script_sha256(),
-            cur_manifest_sha=cur_m,
-            runtime_pin=mod._current_runtime_pin(),
-            g0_verif={"passed": True, "g0_code_sha": "a" * 40, "g0_sha256": "b" * 64},
+            mode="conf_track_a", namespace=U6_V6_NS_CONF_TRACK_A,
+            requested_out_dir=(tmp_path / "out_a").resolve(), cli_token=cli_tok,
+            root_commitment=ring_a.root_commitment_sha256, master_key_id=ring_a.master_key_id_sha256,
+            git_head=head_sha, src_tree_sha=cur_src, sweep_sha=sweep_sha,
+            cur_manifest_sha=cur_m, runtime_pin=mod._current_runtime_pin(),
+            g0_verif={"passed": True, "g0_code_sha": head_sha, "g0_sha256": "b" * 64},
             project_root=proj_root,
         )
 

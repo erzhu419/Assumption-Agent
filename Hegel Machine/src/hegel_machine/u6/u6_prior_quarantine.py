@@ -661,10 +661,13 @@ class PriorQuarantineRegistry:
     def ingest_release(
         self,
         delta: PublicPriorPackage | PriorPackage,
-        current_event_idx: Optional[int] = None,
+        current_event_idx: int,
     ) -> None:
         """Strictly append newly released public templates/relations atomically without altering
-        any existing revocation or retirement state (V6 §3.1)."""
+        any existing revocation or retirement state (V6 §3.1). `current_event_idx` is REQUIRED
+        so future releases (`release_event_idx > current_event_idx`) can NEVER bypass ingress!"""
+        if not isinstance(current_event_idx, int) or isinstance(current_event_idx, bool) or current_event_idx < 0:
+            raise ValueError(f"Non-negative integer current_event_idx is required; got {current_event_idx!r}")
         pub_delta = delta.to_public() if isinstance(delta, PriorPackage) else delta
         if pub_delta.is_empty:
             return
@@ -759,6 +762,21 @@ class PriorQuarantineRegistry:
             if r.relation_id in self.revoked_relations:
                 continue
             if self.is_template_retired(r.tgt_template_id, r.target_domain_hint, r.registered_scope):
+                continue
+            # Require at least one already-released target template matching (tgt_template_id, registered_scope)
+            # AND at least one already-released source template matching src_template_id!
+            tgt_tmpls = self.matching_templates_for_relation(r)
+            if not any(
+                (current_event_idx is None or t.release_event_idx <= current_event_idx)
+                and not self.is_template_retired(t.template_id, r.target_domain_hint, r.registered_scope)
+                for t in tgt_tmpls
+            ):
+                continue
+            src_tmpls = self.templates_by_id_all.get(r.src_template_id, ())
+            if not any(
+                (current_event_idx is None or t.release_event_idx <= current_event_idx)
+                for t in src_tmpls
+            ):
                 continue
             by_tmpl.setdefault(r.tgt_template_id, set()).add(r.target_domain_hint)
             by_tmpl.setdefault(r.src_template_id, set()).add(r.target_domain_hint)

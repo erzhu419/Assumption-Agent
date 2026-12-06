@@ -12,14 +12,15 @@ Supports:
                         (24 lineages x 4 conditions x 6 arms = 576 runs, 24 cells)
 
 Confirmation modes (--mode conf_track_a / conf_track_b) are HARD-BLOCKED unless:
-  1. APPROVED_GO_U6CONF_V6_FREEZE_TOKEN AND the simultaneous dual-namespace freeze manifest
-     (`workflow/02_implementation/u6_v6_conf_freeze_manifest.json`) are pinned after dual
-     Codex + 6 Pro Max GO_U6CONF_V6 sign-off;
-  2. --confirm-locked-authorized, --go-u6conf-token, and --master-root-hex-file (external 32-byte
-     OS CSPRNG secret outside the Git worktree/repo whose root_commitment_sha256 matches the
-     freeze manifest) are supplied, and --out-dir equals the manifest's canonical_out_dir;
-  3. Pinned 16/16 V6 G0 receipts strictly verify all 16 named checks, manifest_sha256,
-     u6_src_tree_sha256, and zero diff vs g0_code_sha.
+  1. APPROVED_GO_U6CONF_V6_FREEZE_MANIFEST and APPROVED_GO_U6CONF_V6_FREEZE_TOKEN are pinned
+     directly in tracked `scripts/run_u6_sweep.py` after dual Codex + 6 Pro Max GO_U6CONF_V6
+     sign-off (binding BOTH confirmation namespaces with distinct master_key_id_sha256,
+     absolute canonical_out_dir, external absolute canonical_lock_dir, runtime_pin, and hashes);
+  2. --confirm-locked-authorized, --go-u6conf-token (authenticating freeze_token + live HEAD +
+     sweep_script_sha256), and --master-root-hex-file (external 32-byte OS CSPRNG secret outside
+     the Git worktree/repo) are supplied, and --out-dir equals the manifest's absolute canonical_out_dir;
+  3. Pinned 16/16 V6 G0 receipts strictly verify all 16 named checks (outer & detail passed is True),
+     manifest_sha256, mandatory u6_src_tree_sha256, commit-typed g0_code_sha, and zero diff.
 """
 
 from __future__ import annotations
@@ -77,11 +78,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SRC_DIR = PROJECT_ROOT / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
-APPROVED_GO_U6CONF_V6_FREEZE_MANIFEST_PATH: Path = (
-    PROJECT_ROOT / "workflow" / "02_implementation" / "u6_v6_conf_freeze_manifest.json"
-)
-CONFIRMATION_LOCK_DIR: Path = PROJECT_ROOT / "workflow" / "04_confirmation_locks"
 
+from hegel_machine.cognition.checkpoint_storage import write_text_incrementally
 from hegel_machine.u6.u6_benchmark_worlds import (
     V6StreamKeyRing,
     build_v6_track_a_lineage,
@@ -136,22 +134,20 @@ def _current_runtime_pin() -> Dict[str, str]:
     }
 
 
-def _atomic_write_text(path: Path, text: str) -> None:
-    """Crash-safe atomic write via PID-scoped temp file + fsync + os.replace."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.tmp.{os.getpid()}")
+def _fsync_parent_dir(path: Path) -> None:
+    """Fsync parent directory so atomic renames and newly created files survive host power loss."""
+    dir_fd = os.open(str(path.parent), os.O_RDONLY)
     try:
-        with tmp.open("w", encoding="utf-8") as fh:
-            fh.write(text)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp, path)
+        os.fsync(dir_fd)
     finally:
-        if tmp.exists():
-            try:
-                tmp.unlink()
-            except OSError:
-                pass
+        os.close(dir_fd)
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    """Crash-safe atomic write via shared cognition.checkpoint_storage + parent directory fsync."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_text_incrementally(path, text)
+    _fsync_parent_dir(path)
 
 
 def _is_hex_sha(val: Any, length: int) -> bool:
@@ -190,24 +186,15 @@ def _path_is_inside_any(target: Path, roots: Sequence[Path]) -> Optional[Path]:
     return None
 
 
-def compute_freeze_token(
-    g0_code_sha: str,
-    src_tree_sha: str,
-    cur_manifest_sha: str,
-    g0_receipts_sha: str,
-    track_a_root_commitment: str,
-    track_b_root_commitment: str,
-) -> str:
-    """Canonical simultaneous freeze token binding code pin, receipts, and BOTH confirmation roots."""
-    payload = "|".join([
-        "u6_v6_conf_freeze_v1",
-        g0_code_sha,
-        src_tree_sha,
-        cur_manifest_sha,
-        g0_receipts_sha,
-        track_a_root_commitment,
-        track_b_root_commitment,
-    ])
+def compute_freeze_manifest_sha256(manifest_obj: Dict[str, Any]) -> str:
+    """Canonical SHA-256 authenticating EVERY field of APPROVED_GO_U6CONF_V6_FREEZE_MANIFEST."""
+    canon = json.dumps(manifest_obj, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(f"u6_v6_conf_freeze_manifest_v2|{canon}".encode("utf-8")).hexdigest()
+
+
+def compute_cli_execution_token(freeze_token: str, git_head: str, sweep_sha: str) -> str:
+    """Canonical CLI launch token authenticating freeze_token + live git HEAD + sweep script SHA."""
+    payload = f"u6_v6_conf_exec_v2|{freeze_token}|{git_head}|{sweep_sha}"
     return hashlib.sha256(payload.encode("ascii")).hexdigest()
 
 
@@ -217,8 +204,9 @@ def verify_g0_receipts(
     cur_manifest_sha: str,
     cur_src_tree_sha: str,
 ) -> Dict[str, Any]:
-    """Strictly verify pinned 16/16 V6 G0 receipts (boolean `is True` on aggregate & all 16 checks,
-    matching manifest_sha256, optional u6_src_tree_sha256, and zero diff vs g0_code_sha)."""
+    """Strictly verify pinned 16/16 V6 G0 receipts (boolean `is True` on aggregate, outer AND
+    inner detail of all 16 checks, matching manifest_sha256, mandatory u6_src_tree_sha256,
+    commit-typed g0_code_sha, and zero diff vs g0_code_sha)."""
     if not g0_path.exists():
         return {"passed": False, "reason": "g0_receipts_missing", "g0_code_sha": "", "g0_sha256": None}
     raw_bytes = g0_path.read_bytes()
@@ -240,15 +228,24 @@ def verify_g0_receipts(
         entry = checks.get(key)
         if not isinstance(entry, dict) or entry.get("passed") is not True:
             return {"passed": False, "reason": f"check_not_strict_true:{key}", "g0_code_sha": str(data.get("git_head_sha") or ""), "g0_sha256": g0_sha}
+        detail = entry.get("detail")
+        if not isinstance(detail, dict) or detail.get("passed") is not True:
+            return {"passed": False, "reason": f"check_detail_not_strict_true:{key}", "g0_code_sha": str(data.get("git_head_sha") or ""), "g0_sha256": g0_sha}
     if data.get("passed_count") != len(EXPECTED_16_G0_CHECK_KEYS) or data.get("total_checks") != len(EXPECTED_16_G0_CHECK_KEYS):
         return {"passed": False, "reason": "check_counts_mismatch", "g0_code_sha": str(data.get("git_head_sha") or ""), "g0_sha256": g0_sha}
     if data.get("manifest_sha256") != cur_manifest_sha:
         return {"passed": False, "reason": "manifest_sha256_mismatch", "g0_code_sha": str(data.get("git_head_sha") or ""), "g0_sha256": g0_sha}
-    if "u6_src_tree_sha256" in data and data.get("u6_src_tree_sha256") != cur_src_tree_sha:
-        return {"passed": False, "reason": "u6_src_tree_sha256_mismatch", "g0_code_sha": str(data.get("git_head_sha") or ""), "g0_sha256": g0_sha}
+    if data.get("u6_src_tree_sha256") != cur_src_tree_sha:
+        return {"passed": False, "reason": "u6_src_tree_sha256_missing_or_mismatch", "g0_code_sha": str(data.get("git_head_sha") or ""), "g0_sha256": g0_sha}
     g0_code_sha = data.get("git_head_sha")
     if not _is_hex_sha(g0_code_sha, 40):
         return {"passed": False, "reason": "invalid_g0_git_head_sha", "g0_code_sha": str(g0_code_sha or ""), "g0_sha256": g0_sha}
+    obj_type_res = subprocess.run(
+        ["git", "cat-file", "-t", g0_code_sha],
+        cwd=str(project_root), capture_output=True, text=True, timeout=15,
+    )
+    if obj_type_res.returncode != 0 or obj_type_res.stdout.strip() != "commit":
+        return {"passed": False, "reason": f"g0_git_head_sha_not_commit:{obj_type_res.stdout.strip()}", "g0_code_sha": g0_code_sha, "g0_sha256": g0_sha}
     diff_res = subprocess.run(
         ["git", "diff", "--name-only", g0_code_sha, "--", "src/hegel_machine/u6/"],
         cwd=str(project_root), capture_output=True, text=True, timeout=15,
@@ -267,6 +264,7 @@ def validate_confirmation_freeze(
     requested_out_dir: Path,
     cli_token: str,
     root_commitment: str,
+    master_key_id: str,
     git_head: str,
     src_tree_sha: str,
     sweep_sha: str,
@@ -276,28 +274,36 @@ def validate_confirmation_freeze(
     project_root: Path,
     approved_token: Optional[str] = None,
     approved_manifest: Optional[Dict[str, Any]] = None,
-    manifest_path: Optional[Path] = None,
 ) -> Dict[str, Any]:
-    """Validate simultaneous dual-namespace GO_U6CONF_V6 freeze manifest & live execution identity."""
+    """Validate tracked inline simultaneous dual-namespace GO_U6CONF_V6 freeze manifest & full
+    authenticated execution identity (manifest SHA + live HEAD + sweep script SHA + distinct
+    master_key_id_sha256 + external absolute canonical_lock_dir & canonical_out_dir)."""
     eff_token = APPROVED_GO_U6CONF_V6_FREEZE_TOKEN if approved_token is None else approved_token
-    if eff_token is None:
+    manifest_obj: Optional[Dict[str, Any]] = (
+        APPROVED_GO_U6CONF_V6_FREEZE_MANIFEST if approved_manifest is None else approved_manifest
+    )
+    if eff_token is None or manifest_obj is None:
         raise SystemExit(
             f"REFUSED: --mode {mode} is HARD-LOCKED "
-            "(APPROVED_GO_U6CONF_V6_FREEZE_TOKEN is None pending dual GO_U6CONF_V6)."
+            "(APPROVED_GO_U6CONF_V6_FREEZE_TOKEN / APPROVED_GO_U6CONF_V6_FREEZE_MANIFEST is None pending dual GO_U6CONF_V6)."
         )
+    if not isinstance(manifest_obj, dict):
+        raise SystemExit("REFUSED: APPROVED_GO_U6CONF_V6_FREEZE_MANIFEST must be a dict!")
     if not g0_verif.get("passed"):
         raise SystemExit(f"REFUSED: pinned 16/16 V6 G0 receipts invalid ({g0_verif.get('reason')})!")
 
-    manifest_obj: Optional[Dict[str, Any]] = approved_manifest if approved_manifest is not None else APPROVED_GO_U6CONF_V6_FREEZE_MANIFEST
-    m_path = APPROVED_GO_U6CONF_V6_FREEZE_MANIFEST_PATH if manifest_path is None else manifest_path
-    if manifest_obj is None:
-        if not m_path.exists():
-            raise SystemExit(
-                f"REFUSED: simultaneous confirmation freeze manifest missing at {m_path}!"
-            )
-        manifest_obj = json.loads(m_path.read_text(encoding="utf-8"))
-    if not isinstance(manifest_obj, dict):
-        raise SystemExit("REFUSED: confirmation freeze manifest must be a JSON object!")
+    # Authenticate ENTIRE manifest object against pinned APPROVED_GO_U6CONF_V6_FREEZE_TOKEN
+    # and authenticate (freeze_token + live git HEAD + live sweep_script_sha256) via --go-u6conf-token!
+    manifest_sha = compute_freeze_manifest_sha256(manifest_obj)
+    if manifest_sha != eff_token:
+        raise SystemExit("REFUSED: APPROVED_GO_U6CONF_V6_FREEZE_MANIFEST digest != APPROVED_GO_U6CONF_V6_FREEZE_TOKEN!")
+    if not _is_hex_sha(git_head, 40):
+        raise SystemExit("REFUSED: invalid live git_head SHA!")
+    expected_cli_token = compute_cli_execution_token(eff_token, git_head, sweep_sha)
+    if cli_token.strip() != expected_cli_token:
+        raise SystemExit(
+            "REFUSED: --go-u6conf-token does not authenticate (APPROVED_GO_U6CONF_V6_FREEZE_TOKEN, live HEAD, sweep_script_sha256)!"
+        )
 
     namespaces_map = manifest_obj.get("namespaces")
     if not isinstance(namespaces_map, dict) or set(namespaces_map.keys()) != {U6_V6_NS_CONF_TRACK_A, U6_V6_NS_CONF_TRACK_B}:
@@ -309,33 +315,35 @@ def validate_confirmation_freeze(
     for ns_k, ns_entry in ((U6_V6_NS_CONF_TRACK_A, ns_a), (U6_V6_NS_CONF_TRACK_B, ns_b)):
         if not isinstance(ns_entry, dict) or not _is_hex_sha(ns_entry.get("root_commitment_sha256"), 64):
             raise SystemExit(f"REFUSED: invalid root_commitment_sha256 in freeze manifest for {ns_k}!")
-        if not isinstance(ns_entry.get("canonical_out_dir"), str) or not ns_entry["canonical_out_dir"].strip():
-            raise SystemExit(f"REFUSED: missing canonical_out_dir in freeze manifest for {ns_k}!")
+        if not _is_hex_sha(ns_entry.get("master_key_id_sha256"), 64):
+            raise SystemExit(f"REFUSED: invalid master_key_id_sha256 in freeze manifest for {ns_k}!")
+        out_str = ns_entry.get("canonical_out_dir")
+        if not isinstance(out_str, str) or not out_str.strip() or not Path(out_str).is_absolute():
+            raise SystemExit(f"REFUSED: canonical_out_dir for {ns_k} MUST be an absolute path!")
+    # Cryptographically prove Track A and Track B use DISTINCT 32-byte master secrets (namespace-independent key id!)
+    if ns_a["master_key_id_sha256"] == ns_b["master_key_id_sha256"]:
+        raise SystemExit("REFUSED: Track A and Track B share the same master secret (identical master_key_id_sha256)!")
     if ns_a["root_commitment_sha256"] == ns_b["root_commitment_sha256"]:
-        raise SystemExit("REFUSED: Track A and Track B confirmation roots MUST be distinct!")
+        raise SystemExit("REFUSED: Track A and Track B confirmation root commitments MUST be distinct!")
 
-    canon_a = (project_root / ns_a["canonical_out_dir"]).resolve()
-    canon_b = (project_root / ns_b["canonical_out_dir"]).resolve()
+    canon_a = Path(ns_a["canonical_out_dir"]).resolve()
+    canon_b = Path(ns_b["canonical_out_dir"]).resolve()
     if canon_a == canon_b:
         raise SystemExit("REFUSED: Track A and Track B canonical_out_dir MUST be distinct!")
 
+    lock_dir_raw = manifest_obj.get("canonical_lock_dir")
+    if not isinstance(lock_dir_raw, str) or not lock_dir_raw.strip() or not Path(lock_dir_raw).is_absolute():
+        raise SystemExit("REFUSED: canonical_lock_dir in freeze manifest MUST be an absolute path outside Git!")
+    canonical_lock_dir = Path(lock_dir_raw).resolve()
+    forbidden_roots = _git_forbidden_secret_roots(project_root)
+    if _path_is_inside_any(canonical_lock_dir, forbidden_roots) is not None:
+        raise SystemExit(f"REFUSED: canonical_lock_dir {canonical_lock_dir} MUST live outside any Git checkout/worktree!")
+
     g0_code_sha = str(g0_verif["g0_code_sha"])
     g0_sha = str(g0_verif["g0_sha256"])
-    expected_token = compute_freeze_token(
-        g0_code_sha=g0_code_sha,
-        src_tree_sha=src_tree_sha,
-        cur_manifest_sha=cur_manifest_sha,
-        g0_receipts_sha=g0_sha,
-        track_a_root_commitment=ns_a["root_commitment_sha256"],
-        track_b_root_commitment=ns_b["root_commitment_sha256"],
-    )
-    if cli_token.strip() != eff_token or manifest_obj.get("freeze_token") != eff_token or expected_token != eff_token:
-        raise SystemExit("REFUSED: freeze_token / --go-u6conf-token / live code+receipts+roots mismatch!")
-
     for field_name, live_val in (
         ("g0_code_sha", g0_code_sha),
         ("u6_src_tree_sha256", src_tree_sha),
-        ("sweep_script_sha256", sweep_sha),
         ("g0_receipts_sha256", g0_sha),
         ("manifest_sha256", cur_manifest_sha),
     ):
@@ -344,52 +352,41 @@ def validate_confirmation_freeze(
     if manifest_obj.get("runtime_pin") != runtime_pin:
         raise SystemExit(f"REFUSED: live runtime_pin {runtime_pin} != freeze manifest {manifest_obj.get('runtime_pin')}!")
 
-    approved_code_sha = manifest_obj.get("approved_code_git_sha")
-    if not _is_hex_sha(approved_code_sha, 40):
-        raise SystemExit("REFUSED: freeze manifest missing valid 40-hex approved_code_git_sha!")
-    if "approved_freeze_head_sha" in manifest_obj and manifest_obj["approved_freeze_head_sha"] != git_head:
-        raise SystemExit("REFUSED: live git HEAD != approved_freeze_head_sha!")
-
-    # Verify clean tracked execution paths and that HEAD only adds the freeze manifest (if anything) over approved_code_git_sha
+    # Verify clean tracked execution paths and commit-typed live HEAD
+    head_type = subprocess.run(
+        ["git", "cat-file", "-t", git_head],
+        cwd=str(project_root), capture_output=True, text=True, timeout=15,
+    )
+    if head_type.returncode != 0 or head_type.stdout.strip() != "commit":
+        raise SystemExit(f"REFUSED: live HEAD {git_head} is not a Git commit!")
     status_res = subprocess.run(
         ["git", "status", "--porcelain", "--", "src/", "scripts/", "workflow/02_implementation/"],
         cwd=str(project_root), capture_output=True, text=True, check=True, timeout=15,
     )
     if status_res.stdout.strip():
         raise SystemExit(f"REFUSED: uncommitted modifications in tracked execution paths:\n{status_res.stdout.strip()}")
-    if git_head != approved_code_sha:
-        anc_res = subprocess.run(
-            ["git", "merge-base", "--is-ancestor", approved_code_sha, "HEAD"],
-            cwd=str(project_root), capture_output=True, text=True, timeout=15,
-        )
-        if anc_res.returncode != 0:
-            raise SystemExit(f"REFUSED: live HEAD {git_head} is not a descendant of approved_code_git_sha {approved_code_sha}!")
-        head_diff = subprocess.run(
-            ["git", "diff", "--name-only", f"{approved_code_sha}..HEAD"],
-            cwd=str(project_root), capture_output=True, text=True, check=True, timeout=15,
-        ).stdout.splitlines()
-        allowed_suffix = "workflow/02_implementation/u6_v6_conf_freeze_manifest.json"
-        bad_paths = [p.strip() for p in head_diff if p.strip() and not p.strip().endswith(allowed_suffix)]
-        if bad_paths:
-            raise SystemExit(f"REFUSED: commits since approved_code_git_sha modified disallowed paths: {bad_paths}")
 
     active_ns = namespaces_map[namespace]
+    other_ns = ns_b if namespace == U6_V6_NS_CONF_TRACK_A else ns_a
     if active_ns["root_commitment_sha256"] != root_commitment:
         raise SystemExit(f"REFUSED: external master secret root_commitment does not match freeze manifest for {namespace}!")
-    canonical_out_dir = (project_root / active_ns["canonical_out_dir"]).resolve()
+    if active_ns["master_key_id_sha256"] != master_key_id:
+        raise SystemExit(f"REFUSED: external master secret master_key_id_sha256 does not match freeze manifest for {namespace}!")
+    if other_ns["master_key_id_sha256"] == master_key_id:
+        raise SystemExit(f"REFUSED: external master secret duplicates the other confirmation namespace's master secret!")
+
+    canonical_out_dir = Path(active_ns["canonical_out_dir"]).resolve()
     if requested_out_dir.resolve() != canonical_out_dir:
         raise SystemExit(
-            f"REFUSED: --out-dir {requested_out_dir.resolve()} != freeze-bound canonical_out_dir {canonical_out_dir}!"
+            f"REFUSED: --out-dir {requested_out_dir.resolve()} != freeze-bound absolute canonical_out_dir {canonical_out_dir}!"
         )
 
-    freeze_manifest_sha = hashlib.sha256(
-        json.dumps(manifest_obj, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
     return {
         "freeze_token": eff_token,
-        "freeze_manifest_sha256": freeze_manifest_sha,
-        "approved_code_git_sha": approved_code_sha,
+        "cli_execution_token": expected_cli_token,
+        "freeze_manifest_sha256": manifest_sha,
         "canonical_out_dir": canonical_out_dir,
+        "canonical_lock_dir": canonical_lock_dir,
     }
 
 
@@ -938,10 +935,10 @@ def main() -> int:
     freeze_binding: Optional[Dict[str, Any]] = None
     is_conf = args.mode in ("conf_track_a", "conf_track_b")
     if is_conf:
-        if APPROVED_GO_U6CONF_V6_FREEZE_TOKEN is None:
+        if APPROVED_GO_U6CONF_V6_FREEZE_TOKEN is None or APPROVED_GO_U6CONF_V6_FREEZE_MANIFEST is None:
             raise SystemExit(
                 f"REFUSED: --mode {args.mode} is HARD-LOCKED "
-                "(APPROVED_GO_U6CONF_V6_FREEZE_TOKEN is None pending dual GO_U6CONF_V6)."
+                "(APPROVED_GO_U6CONF_V6_FREEZE_TOKEN / APPROVED_GO_U6CONF_V6_FREEZE_MANIFEST is None pending dual GO_U6CONF_V6)."
             )
         if not args.confirm_locked_authorized or not args.go_u6conf_token.strip() or not args.master_root_hex_file.strip():
             raise SystemExit(
@@ -965,6 +962,7 @@ def main() -> int:
             requested_out_dir=requested_out_dir,
             cli_token=args.go_u6conf_token,
             root_commitment=ring.root_commitment_sha256,
+            master_key_id=ring.master_key_id_sha256,
             git_head=git_head,
             src_tree_sha=src_tree_sha,
             sweep_sha=sweep_sha,
@@ -980,9 +978,11 @@ def main() -> int:
     out_dir = freeze_binding["canonical_out_dir"] if freeze_binding is not None else requested_out_dir
     out_dir.mkdir(parents=True, exist_ok=True)
     if is_conf:
-        CONFIRMATION_LOCK_DIR.mkdir(parents=True, exist_ok=True)
-        lock_path = CONFIRMATION_LOCK_DIR / f"{namespace}.lock"
-        attempt_path: Optional[Path] = CONFIRMATION_LOCK_DIR / f"{namespace}.attempt.json"
+        assert freeze_binding is not None
+        lock_dir: Path = freeze_binding["canonical_lock_dir"]
+        lock_dir.mkdir(parents=True, exist_ok=True)
+        lock_path = lock_dir / f"{namespace}.lock"
+        attempt_path: Optional[Path] = lock_dir / f"{namespace}.attempt.json"
     else:
         lock_path = out_dir / f".{args.mode}.lock"
         attempt_path = None
@@ -1011,7 +1011,9 @@ def main() -> int:
             "g0_receipts_sha256": g0_sha,
             "manifest_sha256": cur_manifest_sha,
             "root_commitment_sha256": root_commitment,
+            "master_key_id_sha256": ring.master_key_id_sha256,
             "freeze_token": freeze_binding["freeze_token"] if freeze_binding is not None else None,
+            "cli_execution_token": freeze_binding["cli_execution_token"] if freeze_binding is not None else None,
             "freeze_manifest_sha256": freeze_binding["freeze_manifest_sha256"] if freeze_binding is not None else None,
             "runtime_pin": runtime_pin,
             "audit_formal_p_in": require_formal,
@@ -1021,8 +1023,8 @@ def main() -> int:
             assert freeze_binding is not None
             attempt_identity = {
                 **expected_ckpt_meta,
-                "approved_code_git_sha": freeze_binding["approved_code_git_sha"],
                 "canonical_out_dir": str(out_dir),
+                "canonical_lock_dir": str(freeze_binding["canonical_lock_dir"]),
             }
             attempt_record = acquire_confirmation_attempt_slot(attempt_path, attempt_identity)
 
@@ -1096,6 +1098,7 @@ def main() -> int:
                             ckpt_fh.write(json.dumps(rec, separators=(",", ":"), allow_nan=False) + "\n")
                             completed[(str(rec["condition"]), int(rec["lineage_idx"]), str(rec["arm"]))] = rec
                         ckpt_fh.flush()
+                        os.fsync(ckpt_fh.fileno())
                         if idx % 8 == 0 or idx == len(pending_tasks):
                             print(f"  progress: {len(completed)}/{total_expected} runs ({time.perf_counter() - t0:.1f}s)", flush=True)
                 else:
@@ -1108,6 +1111,7 @@ def main() -> int:
                                 ckpt_fh.write(json.dumps(rec, separators=(",", ":"), allow_nan=False) + "\n")
                                 completed[(str(rec["condition"]), int(rec["lineage_idx"]), str(rec["arm"]))] = rec
                             ckpt_fh.flush()
+                            os.fsync(ckpt_fh.fileno())
                             if done_worlds % 8 == 0 or done_worlds == len(pending_tasks):
                                 print(f"  progress: {len(completed)}/{total_expected} runs ({time.perf_counter() - t0:.1f}s)", flush=True)
 
@@ -1157,12 +1161,14 @@ def main() -> int:
                 "sweep_script_sha256": sweep_sha,
                 "manifest_sha256": cur_manifest_sha,
                 "root_commitment_sha256": root_commitment,
+                "master_key_id_sha256": ring.master_key_id_sha256,
                 "g0_receipts_file": g0_path.name,
                 "g0_receipts_sha256": g0_sha,
                 "g0_receipts_git_head_sha": g0_code_sha,
                 "g0_receipts_verification_reason": g0_verif["reason"],
                 "g0_all_16_passed": g0_passed,
                 "go_u6conf_token": freeze_binding["freeze_token"] if freeze_binding is not None else None,
+                "cli_execution_token": freeze_binding["cli_execution_token"] if freeze_binding is not None else None,
                 "freeze_manifest_sha256": freeze_binding["freeze_manifest_sha256"] if freeze_binding is not None else None,
                 "checkpoint_file": str(ckpt_path.name),
                 "checkpoint_sha256": ckpt_sha,

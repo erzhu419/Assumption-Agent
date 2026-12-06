@@ -1162,11 +1162,21 @@ def _check_8_seed_and_digest_disjointness_vs_u4_u5() -> Dict[str, Any]:
     assert len(md["legacy_v5_track_a_events"]) == 14
     assert len(md["track_a_gen_specs"]) == 15 and len(md["track_b_gen_specs"]) == 6
     assert len(md["seeds"]["unit_g0"]) == 100
-    # Patch an actual live V6 schedule definition (shared with u6_benchmark_worlds) and confirm manifest_sha256() changes!
+    # Patch actual live V6 schedule definitions (core event batch, pool batch, AND prior release index)
+    # and confirm BOTH manifest_sha256() AND the generated V6 world change together (Codex P2-1)!
+    w_orig_a = build_v6_track_a_lineage(U6_V6_NS_PUBLIC_FIXTURES, 0, "DH_P1")
     mut_sched = dict(u6m.U6_V6_SCHEDULES["track_a_high"])
-    mut_sched["pool_phase_b_batch"] = 10
+    mut_core = list(mut_sched["core_events"])
+    ev0_c = list(mut_core[0])
+    ev0_c[3] = 28  # mutate core E01 batch_size 27 -> 28
+    mut_core[0] = tuple(ev0_c)
+    mut_sched["core_events"] = mut_core
+    mut_sched["prior_release_events"] = {**mut_sched["prior_release_events"], "aufhebung_delayed": 26}
     with patch.dict(u6m.U6_V6_SCHEDULES, {"track_a_high": mut_sched}):
-        assert manifest_sha256() != u6_dig, "manifest_sha256 insensitive to live V6 schedule!"
+        assert manifest_sha256() != u6_dig, "manifest_sha256 insensitive to live V6 core/release schedule!"
+        w_mut_a = build_v6_track_a_lineage(U6_V6_NS_PUBLIC_FIXTURES, 0, "DH_P1")
+        assert len(w_mut_a.events[0].rows) == 28 and len(w_orig_a.events[0].rows) == 27
+        assert max(t.release_event_idx for t in w_mut_a.prior_package.templates) == 26
     with patch.object(u6m, "U6_V6_TRACK_A_CONDITIONS", u6m.U6_V6_TRACK_A_CONDITIONS + ("FAKE_COND",)):
         assert manifest_sha256() != u6_dig, "manifest_sha256 insensitive to V6 Track-A conditions!"
 
@@ -1420,12 +1430,22 @@ def _check_10_zero_magic_constants_static_audit() -> Dict[str, Any]:
                 assert node.attr not in forbidden_imports and not node.attr.endswith("_SEEDS"), (
                     f"Learner {fname} accesses forbidden attribute .{node.attr}!"
                 )
-            # Verify learner algorithm files never inspect/parse raw row_uid strings (only quarantine store hashes them)
+            # Verify learner algorithm files never inspect/parse raw row_uid strings OR subscript raw_rows/q_rows/val_uids
             if fname in ("u6_shared_proposer.py", "u6_adaptive_flat.py", "u6_tree_engine.py"):
                 if isinstance(node, ast.Attribute) and node.attr == "row_uid":
                     raise AssertionError(f"Learner algorithm {fname} directly accesses .row_uid!")
                 if isinstance(node, ast.Name) and node.id == "row_uid":
                     raise AssertionError(f"Learner algorithm {fname} directly references row_uid!")
+                if isinstance(node, ast.Subscript):
+                    base = node.value
+                    while isinstance(base, ast.Subscript):
+                        base = base.value
+                    if isinstance(base, ast.Name) and base.id in ("raw_rows", "q_rows", "val_uids"):
+                        raise AssertionError(f"Learner algorithm {fname} directly subscripts {base.id} (potential UID inspection)!")
+                if isinstance(node, (ast.For, ast.comprehension)):
+                    it = node.iter
+                    if isinstance(it, ast.Name) and it.id in ("raw_rows", "q_rows", "val_uids"):
+                        raise AssertionError(f"Learner algorithm {fname} iterates directly over {it.id}!")
 
     # Zero C-libm transcendental calls in u6_interval_cert.py
     cert_src = (u6_dir / "u6_interval_cert.py").read_text(encoding="utf-8")
@@ -1440,13 +1460,17 @@ def _check_10_zero_magic_constants_static_audit() -> Dict[str, Any]:
     eng_p2 = make_u6_engine("U6_Tree_WithPrior", w_p2)
     assert eng_p2.prior_registry.package.is_empty
     eng_p2.ingest_prior_release(w_p2.prior_package.public_delta_for_event(0), current_event_idx=0)
-    # Attempting to ingest event-25 delta at event 0 MUST raise ValueError!
-    fut_rel_blocked = False
-    try:
-        eng_p2.ingest_prior_release(w_p2.prior_package.public_delta_for_event(25), current_event_idx=0)
-    except ValueError:
-        fut_rel_blocked = True
-    assert fut_rel_blocked, "Future prior release at t=25 was NOT rejected at event 0!"
+    # Attempting to ingest event-25 delta before event 0 MUST raise ValueError EVEN IF current_event_idx is omitted!
+    for call_fut in (
+        lambda: eng_p2.ingest_prior_release(w_p2.prior_package.public_delta_for_event(25), current_event_idx=0),
+        lambda: eng_p2.ingest_prior_release(w_p2.prior_package.public_delta_for_event(25)),
+    ):
+        fut_rel_blocked = False
+        try:
+            call_fut()
+        except ValueError:
+            fut_rel_blocked = True
+        assert fut_rel_blocked, "Future prior release at t=25 was NOT rejected before event 0!"
     assert isinstance(eng_p2.prior_registry.package, PublicPriorPackage)
     assert "P2" not in eng_p2.prior_registry.package.package_id
     for tmpl in eng_p2.prior_registry.templates_by_id.values():
@@ -1758,6 +1782,9 @@ def _check_12_synthetic_gate_evaluator_fixtures() -> Dict[str, Any]:
 
     p_extra_cell = _make_v6_payload()
     p_extra_cell["cell_cert_metrics"]["EXTRA__CELL"] = {
+        "certificate_coverage": 0.0, "operational_cert_error_rate": 1.0, "affected_runs": 999
+    }
+    p_extra_cell["cell_cert_metrics"][123] = {
         "certificate_coverage": 0.0, "operational_cert_error_rate": 1.0, "affected_runs": 999
     }
     assert evaluate_v6_track_a_gates(p_extra_cell)["verdict"] == "FAIL"
@@ -2323,7 +2350,7 @@ def _check_15_v6_zero_leakage_codec_and_e4() -> Dict[str, Any]:
         d_pre = CodingDictionary.build(prior_templates=reg_ms.prior_snapshot_entries)
         # Retire G_1 on B1 and verify it remains wire-addressable in I_prior after mid-stream release!
         reg_ms.retire_template_scoped("G_1", "B1", "high")
-        reg_ms.ingest_release(w_ms.prior_package.public_delta_for_event(rel_ev))
+        reg_ms.ingest_release(w_ms.prior_package.public_delta_for_event(rel_ev), current_event_idx=rel_ev)
         d_post = CodingDictionary.build(prior_templates=reg_ms.prior_snapshot_entries)
         assert d_post.prior_templates[: len(d_pre.prior_templates)] == d_pre.prior_templates
         assert d_post.prior_index("G_1", "v1") == d_pre.prior_index("G_1", "v1")
@@ -2424,6 +2451,15 @@ def _check_15_v6_zero_leakage_codec_and_e4() -> Dict[str, Any]:
     assert not reg_pre.is_template_publicly_applicable(t_ah, "A1", 0, current_event_idx=0)
     assert len(reg_pre.untested_relations_for_domain("A1", 0, current_event_idx=0)) == 0
     assert len(reg_pre.active_domain_links("A1", current_event_idx=0)) == 0
+
+    # Relation released at event 0 whose target template is released at event 25 MUST NOT produce event-0 link! (P1-3)
+    t_unrel_a = PublicPriorTemplateSpec("T_src", "v1", 1, (0,), "D_src", "high", 0, None, release_event_idx=25)
+    t_unrel_b = PublicPriorTemplateSpec("T_tgt", "v1", 1, (0,), "D_tgt", "high", 0, None, release_event_idx=25)
+    r_early_1 = PublicPriorRelationSpec("r_e1", "T_src", "T_tgt", "D_tgt", "high", 0, release_event_idx=0)
+    r_early_2 = PublicPriorRelationSpec("r_e2", "T_src", "T_src", "D_src", "high", 0, release_event_idx=0)
+    reg_unrel = PriorQuarantineRegistry(PublicPriorPackage("unrel", (t_unrel_a, t_unrel_b), (r_early_1, r_early_2)))
+    assert len(reg_unrel.active_domain_links("D_src", current_event_idx=0)) == 0
+    assert "D_tgt" in reg_unrel.active_domain_links("D_src", current_event_idx=25)
 
     return {
         "passed": True,

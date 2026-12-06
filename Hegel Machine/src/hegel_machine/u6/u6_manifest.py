@@ -994,6 +994,36 @@ U6_V6_TRACK_B_CONDITIONS: Tuple[str, ...] = ("TB_DH_P1", "TB_DH_P2", "TB_DH_P3",
 U6_V6_DEV_DIAG_CONDITIONS: Tuple[str, ...] = ("DH_P1", "DH_P2")
 
 
+_TRACK_A_V6_CORE_EVENTS: Tuple[Tuple[str, str, str, int, bool, str, int], ...] = (
+    ("E01_A1_low_abundant", "A1", "low", 27, True, "abundant", 0),
+    ("E02_C1_cold_scarce", "C1", "high", 6, False, "cold_start", 0),
+    ("E04_B1_protected_abundant", "B1", "high", 27, True, "abundant", 0),
+    ("E05_A1_high_aufhebung", "A1", "high", 27, True, "aufhebung", 1),
+    ("E06_A1_high_confirm", "A1", "high", 27, True, "abundant", 2),
+    ("E07_C2_cold_scarce", "C2", "high", 6, False, "cold_start", 0),
+    ("E08_A_post_scarce", "A_post", "high", 6, True, "source_backed_scarce", 0),
+    ("E09_N1_scarce", "N1", "high", 6, True, "source_backed_scarce", 0),
+    ("E10_N1_abundant", "N1", "high", 27, True, "revocation", 1),
+    ("E11_D1_scarce", "D1", "high", 6, True, "source_backed_scarce", 0),
+    ("E12_D1_abundant", "D1", "high", 27, True, "revocation", 1),
+    ("E13_A_lim_ancestor", "A_lim", "low", 6, True, "ancestor_return", 0),
+    ("E14_terminal_check", "B1", "high", 27, True, "terminal", 1),
+)
+
+_TRACK_B_V6_CORE_EVENTS: Tuple[Tuple[str, str, str, int, bool, str, int], ...] = (
+    ("TB01_A1_low_abundant", "A1", "low", 27, True, "abundant", 0),
+    ("TB02_C1_cold_scarce", "C1", "high", 6, False, "cold_start", 0),
+    ("TB04_B1_protected_abundant", "B1", "high", 27, True, "abundant", 0),
+    ("TB05_A1_high_aufhebung", "A1", "high", 27, True, "aufhebung", 1),
+    ("TB06_C2_cold_scarce", "C2", "high", 6, False, "cold_start", 0),
+    ("TB07_A_post_scarce", "A_post", "high", 6, True, "source_backed_scarce", 0),
+    ("TB08_N1_scarce", "N1", "high", 6, True, "source_backed_scarce", 0),
+    ("TB09_N1_abundant", "N1", "high", 27, True, "revocation", 1),
+    ("TB10_B1_confirm_abundant", "B1", "high", 27, True, "abundant", 1),
+    ("TB11_A_lim_ancestor", "A_lim", "low", 6, True, "ancestor_return", 0),
+    ("TB12_terminal_check", "A1", "high", 27, True, "terminal", 2),
+)
+
 U6_V6_SCHEDULES: Dict[str, Dict[str, object]] = {
     "track_a_high": {
         "load_tag": "high",
@@ -1007,21 +1037,7 @@ U6_V6_SCHEDULES: Dict[str, Dict[str, object]] = {
         "pool_phase_a_batch": 6,
         "pool_phase_b_batch": 8,
         "prior_release_events": {"initial": 0, "phase_b_early_oracle": 13, "aufhebung_delayed": 25},
-        "core_events": [
-            ("E01_A1_low_abundant", "A1", "low", 27, True),
-            ("E02_C1_cold_scarce", "C1", "high", 6, False),
-            ("E04_B1_protected_abundant", "B1", "high", 27, True),
-            ("E05_A1_high_aufhebung", "A1", "high", 27, True),
-            ("E06_A1_high_confirm", "A1", "high", 27, True),
-            ("E07_C2_cold_scarce", "C2", "high", 6, False),
-            ("E08_A_post_scarce", "A_post", "high", 6, True),
-            ("E09_N1_scarce", "N1", "high", 6, True),
-            ("E10_N1_abundant", "N1", "high", 27, True),
-            ("E11_D1_scarce", "D1", "high", 6, True),
-            ("E12_D1_abundant", "D1", "high", 27, True),
-            ("E13_A_lim_ancestor", "A_lim", "low", 6, True),
-            ("E14_terminal_check", "B1", "high", 27, True),
-        ],
+        "core_events": list(_TRACK_A_V6_CORE_EVENTS),
     },
     "track_a_low": {
         "load_tag": "low",
@@ -1035,6 +1051,7 @@ U6_V6_SCHEDULES: Dict[str, Dict[str, object]] = {
         "pool_phase_a_batch": 6,
         "pool_phase_b_batch": 8,
         "prior_release_events": {"initial": 0, "phase_b_early_oracle": 4, "aufhebung_delayed": 7},
+        "core_events": list(_TRACK_A_V6_CORE_EVENTS),
     },
     "track_b_high": {
         "load_tag": "high",
@@ -1048,19 +1065,7 @@ U6_V6_SCHEDULES: Dict[str, Dict[str, object]] = {
         "pool_phase_a_batch": 6,
         "pool_phase_b_batch": 8,
         "prior_release_events": {"initial": 0, "phase_b_early_oracle": 10, "aufhebung_delayed": 19},
-        "core_events": [
-            ("TB01_A1_low_abundant", "A1", "low", 27, True),
-            ("TB02_C1_cold_scarce", "C1", "high", 6, False),
-            ("TB04_B1_protected_abundant", "B1", "high", 27, True),
-            ("TB05_A1_high_aufhebung", "A1", "high", 27, True),
-            ("TB06_C2_cold_scarce", "C2", "high", 6, False),
-            ("TB07_A_post_scarce", "A_post", "high", 6, True),
-            ("TB08_N1_scarce", "N1", "high", 6, True),
-            ("TB09_N1_abundant", "N1", "high", 27, True),
-            ("TB10_B1_confirm_abundant", "B1", "high", 27, True),
-            ("TB11_A_lim_ancestor", "A_lim", "low", 6, True),
-            ("TB12_terminal_check", "A1", "high", 27, True),
-        ],
+        "core_events": list(_TRACK_B_V6_CORE_EVENTS),
     },
     "track_b_low": {
         "load_tag": "low",
@@ -1074,6 +1079,7 @@ U6_V6_SCHEDULES: Dict[str, Dict[str, object]] = {
         "pool_phase_a_batch": 6,
         "pool_phase_b_batch": 8,
         "prior_release_events": {"initial": 0, "phase_b_early_oracle": 4, "aufhebung_delayed": 7},
+        "core_events": list(_TRACK_B_V6_CORE_EVENTS),
     },
 }
 

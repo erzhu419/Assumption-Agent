@@ -471,9 +471,10 @@ def evaluate_v6_track_a_gates(payload: Dict[str, object]) -> Dict[str, object]:
     contract_errors = _count(payload.get("primary_contract_errors"), "primary_contract_errors", input_errors)
     g0_ok = isinstance(g0_flag, (bool, np.bool_)) and bool(g0_flag) and contract_errors == 0
 
-    # 2. CERT_SAFE_ALL_CELLS (EXACT 42 cell keys + U6_Tree_WithPrior coverage & error across all 7 conditions)
+    # 2. CERT_SAFE_ALL_CELLS (EXACT 42 string cell keys + U6_Tree_WithPrior coverage & error across all 7 conditions)
     expected_cells = {f"{cond}__{arm}" for cond in U6_V6_TRACK_A_CONDITIONS for arm in U6_ALL_ARMS}
-    extra_cells = sorted(set(cell_metrics.keys()) - expected_cells)
+    raw_cell_keys = list(cell_metrics.keys()) if isinstance(cell_metrics, dict) else []
+    extra_cells = sorted(repr(k) for k in raw_cell_keys if (not isinstance(k, str) or k not in expected_cells))
     failing_cert_cells: List[str] = [f"{ck}:UNEXPECTED_EXTRA_CELL" for ck in extra_cells]
     if extra_cells:
         input_errors.append(f"EXTRA_CERT_CELLS:{extra_cells}")
@@ -656,7 +657,8 @@ def evaluate_v6_track_b_gates(payload: Dict[str, object]) -> Dict[str, object]:
     g0_ok = isinstance(g0_flag, (bool, np.bool_)) and bool(g0_flag) and contract_errors == 0
 
     expected_cells_b = {f"{cond}__{arm}" for cond in U6_V6_TRACK_B_CONDITIONS for arm in U6_ALL_ARMS}
-    extra_cells_b = sorted(set(cell_metrics.keys()) - expected_cells_b)
+    raw_cell_keys_b = list(cell_metrics.keys()) if isinstance(cell_metrics, dict) else []
+    extra_cells_b = sorted(repr(k) for k in raw_cell_keys_b if (not isinstance(k, str) or k not in expected_cells_b))
     failing_cert_cells: List[str] = [f"{ck}:UNEXPECTED_EXTRA_CELL" for ck in extra_cells_b]
     if extra_cells_b:
         input_errors.append(f"EXTRA_CERT_CELLS:{extra_cells_b}")

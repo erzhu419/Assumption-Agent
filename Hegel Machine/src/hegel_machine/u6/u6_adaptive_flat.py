@@ -307,16 +307,26 @@ class AdaptiveFlatEngine:
         self.contract_errors: List[str] = []
         self.event_telemetry: List[EventStepTelemetry] = []
         self.distinct_receipts_issued: int = 0
+        self._next_expected_event_idx: int = 0
 
     def ingest_prior_release(
         self,
         delta: PublicPriorPackage | PriorPackage,
         current_event_idx: Optional[int] = None,
     ) -> None:
-        """Append event-indexed public prior delta (V6 §3.1). Strict NO-OP on NoPrior arms!"""
+        """Append event-indexed public prior delta (V6 §3.1). Strict NO-OP on NoPrior arms!
+        Always enforces `release_event_idx <= eff_event_idx` (defaulting to the current
+        stream position `_next_expected_event_idx` when omitted) so future releases can NEVER
+        enter early even when called without an explicit index!"""
         if not self.use_prior:
             return
-        self.prior_registry.ingest_release(delta, current_event_idx=current_event_idx)
+        if current_event_idx is None:
+            eff_idx = self._next_expected_event_idx
+        else:
+            if not isinstance(current_event_idx, int) or isinstance(current_event_idx, bool) or current_event_idx < 0:
+                raise ValueError(f"Invalid current_event_idx={current_event_idx!r}")
+            eff_idx = current_event_idx
+        self.prior_registry.ingest_release(delta, current_event_idx=eff_idx)
 
     def _get_or_create_store(self, domain_id: str) -> DomainEvidenceStore:
         if domain_id not in self.domain_stores:
@@ -635,6 +645,15 @@ class AdaptiveFlatEngine:
 
         # Permission & authority assignment BEFORE FRESH_ASSESS
         if not is_abundant:
+            store.active_receipt = None
+            if (
+                prev_dep is not None
+                and not support_shifted
+                and not epoch_advanced_pre_assess
+                and prev_dep.certified_closure
+                and route_or_dep_would_change
+            ):
+                store.increment_epoch(reset_train_window=False)
             if winner.source_kind == "prior_template":
                 perm_state = "cold_trial_prediction"
             else:
@@ -856,6 +875,7 @@ class AdaptiveFlatEngine:
             winner_encoding_snapshot_digest=dict_snap_digest,
         )
         self.event_telemetry.append(tel)
+        self._next_expected_event_idx = max(self._next_expected_event_idx, int(event_idx) + 1)
         return tel
 
     def predict_domain(self, domain_id: str, X: np.ndarray) -> Tuple[np.ndarray, bool]:

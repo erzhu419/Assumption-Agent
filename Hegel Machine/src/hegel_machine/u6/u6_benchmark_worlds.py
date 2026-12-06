@@ -104,6 +104,11 @@ class V6StreamKeyRing:
             + self._subkeys["sealed"]
         )
         self.root_commitment_sha256: str = hashlib.sha256(commit_in).hexdigest()
+        # Namespace-independent one-way master key fingerprint so sharing a single 32-byte
+        # master across confirmation namespaces is cryptographically detectable without leaking the key!
+        self.master_key_id_sha256: str = hashlib.sha256(
+            b"hegel_u6_v6_master_key_id|" + root_bytes
+        ).hexdigest()
 
     @classmethod
     def for_public_namespace(cls, namespace: str) -> "V6StreamKeyRing":
@@ -534,6 +539,7 @@ def _build_v6_track_a_priors(
     condition: str,
     timing: str,
     regime: str,
+    e_init: int,
     e_b0: int,
     e_auf: int,
     domains: Dict[str, DomainTruthSpec],
@@ -551,18 +557,18 @@ def _build_v6_track_a_priors(
     core_tids = {d_c1.high_type_id, d_c2.high_type_id, d_b1.high_type_id, d_n1.high_type_id, d_d1.high_type_id}
 
     if timing == "delayed" and regime == "P1":
-        # DH_P1 / DL_P1: NO T_A_low, NO T_A_high at t=0; mid-stream T_A_high(A1) + rel_a1 at E_auf!
+        # DH_P1 / DL_P1: NO T_A_low, NO T_A_high at t=e_init; mid-stream T_A_high(A1) + rel_a1 at E_auf!
         templates = (
-            PriorTemplateSpec("T_C1", "v1", d_c1.high_type_id, d_c1.high_roles_perm, "C1", "high", 0, None, True, "exact", 0),
-            PriorTemplateSpec("T_C2", "v1", d_c2.high_type_id, d_c2.high_roles_perm, "C2", "high", 0, None, True, "exact", 0),
-            PriorTemplateSpec("T_B1", "v1", d_b1.high_type_id, d_b1.high_roles_perm, "B1", "high", 0, None, True, "exact", 0),
-            PriorTemplateSpec("T_N1", "v1", d_n1.high_type_id, d_n1.high_roles_perm, "N1", "high", 0, None, True, "exact", 0),
-            PriorTemplateSpec("T_D1", "v1", d_d1.high_type_id, d_d1.high_roles_perm, "D1", "high", 0, None, True, "exact", 0),
+            PriorTemplateSpec("T_C1", "v1", d_c1.high_type_id, d_c1.high_roles_perm, "C1", "high", 0, None, True, "exact", e_init),
+            PriorTemplateSpec("T_C2", "v1", d_c2.high_type_id, d_c2.high_roles_perm, "C2", "high", 0, None, True, "exact", e_init),
+            PriorTemplateSpec("T_B1", "v1", d_b1.high_type_id, d_b1.high_roles_perm, "B1", "high", 0, None, True, "exact", e_init),
+            PriorTemplateSpec("T_N1", "v1", d_n1.high_type_id, d_n1.high_roles_perm, "N1", "high", 0, None, True, "exact", e_init),
+            PriorTemplateSpec("T_D1", "v1", d_d1.high_type_id, d_d1.high_roles_perm, "D1", "high", 0, None, True, "exact", e_init),
             PriorTemplateSpec("T_A_high", "v1", d_a1.high_type_id, d_a1.high_roles_perm, "A1", "high", 0, None, True, "exact", e_auf),
         )
         relations = (
-            PriorRelationSpec("rel_03", "T_B1", "T_N1", "N1", "high", public_min_epoch=0, truth_is_valid=True, release_event_idx=0),
-            PriorRelationSpec("rel_04", "T_B1", "T_D1", "D1", "high", public_min_epoch=0, truth_is_valid=True, release_event_idx=0),
+            PriorRelationSpec("rel_03", "T_B1", "T_N1", "N1", "high", public_min_epoch=0, truth_is_valid=True, release_event_idx=e_init),
+            PriorRelationSpec("rel_04", "T_B1", "T_D1", "D1", "high", public_min_epoch=0, truth_is_valid=True, release_event_idx=e_init),
             PriorRelationSpec("rel_a1", "T_A_high", "T_A_high", "A1", "high", public_min_epoch=0, truth_is_valid=True, release_event_idx=e_auf),
         )
         return PriorPackage(package_id=f"track_a_v6_{condition}", templates=templates, relations=relations)
@@ -576,23 +582,23 @@ def _build_v6_track_a_priors(
         forb.add(f2_tid)
 
         templates = (
-            PriorTemplateSpec("T_C1", "v1", d_c1.high_type_id, d_c1.high_roles_perm, "C1", "high", 0, None, True, "exact", 0),
-            PriorTemplateSpec("T_C2", "v1", d_c2.high_type_id, d_c2.high_roles_perm, "C2", "high", 0, None, True, "exact", 0),
-            PriorTemplateSpec("T_B1", "v1", d_b1.high_type_id, d_b1.high_roles_perm, "B1", "high", 0, None, True, "exact", 0),
-            PriorTemplateSpec("T_F1_N1", "v1", f1_tid, f1_roles, "N1", "high", 0, None, False, "false", 0),
-            PriorTemplateSpec("T_F2_D1", "v1", f2_tid, f2_roles, "D1", "high", 0, None, False, "false", 0),
+            PriorTemplateSpec("T_C1", "v1", d_c1.high_type_id, d_c1.high_roles_perm, "C1", "high", 0, None, True, "exact", e_init),
+            PriorTemplateSpec("T_C2", "v1", d_c2.high_type_id, d_c2.high_roles_perm, "C2", "high", 0, None, True, "exact", e_init),
+            PriorTemplateSpec("T_B1", "v1", d_b1.high_type_id, d_b1.high_roles_perm, "B1", "high", 0, None, True, "exact", e_init),
+            PriorTemplateSpec("T_F1_N1", "v1", f1_tid, f1_roles, "N1", "high", 0, None, False, "false", e_init),
+            PriorTemplateSpec("T_F2_D1", "v1", f2_tid, f2_roles, "D1", "high", 0, None, False, "false", e_init),
             PriorTemplateSpec("T_A_high", "v1", d_a1.high_type_id, d_a1.high_roles_perm, "A1", "high", 0, None, True, "exact", e_auf),
         )
         relations = (
             PriorRelationSpec(
                 "rel_03", "T_B1", "T_F1_N1", "N1", "high", public_min_epoch=0, truth_is_valid=False,
                 certified_false_rmse_lo=f1_cert.rmse_lo_float, certified_false_method=f1_cert.method,
-                release_event_idx=0,
+                release_event_idx=e_init,
             ),
             PriorRelationSpec(
                 "rel_04", "T_B1", "T_F2_D1", "D1", "high", public_min_epoch=0, truth_is_valid=False,
                 certified_false_rmse_lo=f2_cert.rmse_lo_float, certified_false_method=f2_cert.method,
-                release_event_idx=0,
+                release_event_idx=e_init,
             ),
             PriorRelationSpec(
                 "rel_a1", "T_A_high", "T_A_high", "A1", "high", public_min_epoch=0, truth_is_valid=True,
@@ -611,7 +617,7 @@ def _build_v6_track_a_priors(
         for g_name, dom_id in t0_targets:
             tid, roles, cert = _select_certified_false_template(domains[dom_id], forb)
             forb.add(tid)
-            g_tmpls.append(PriorTemplateSpec(g_name, "v1", tid, roles, dom_id, "high", 0, None, False, "garbage", 0))
+            g_tmpls.append(PriorTemplateSpec(g_name, "v1", tid, roles, dom_id, "high", 0, None, False, "garbage", e_init))
             g_certs[g_name] = cert
 
         forb_g0 = set(forb) | {d_a1.high_type_id, d_a1.low_type_id}
@@ -623,17 +629,17 @@ def _build_v6_track_a_priors(
             PriorRelationSpec(
                 "rel_g2", "G_5", "G_1", "B1", "high", public_min_epoch=0, truth_is_valid=False,
                 certified_false_rmse_lo=g_certs["G_1"].rmse_lo_float, certified_false_method=g_certs["G_1"].method,
-                release_event_idx=0,
+                release_event_idx=e_init,
             ),
             PriorRelationSpec(
                 "rel_g3", "G_4", "G_2", "N1", "high", public_min_epoch=0, truth_is_valid=False,
                 certified_false_rmse_lo=g_certs["G_2"].rmse_lo_float, certified_false_method=g_certs["G_2"].method,
-                release_event_idx=0,
+                release_event_idx=e_init,
             ),
             PriorRelationSpec(
                 "rel_g4", "G_5", "G_3", "D1", "high", public_min_epoch=0, truth_is_valid=False,
                 certified_false_rmse_lo=g_certs["G_3"].rmse_lo_float, certified_false_method=g_certs["G_3"].method,
-                release_event_idx=0,
+                release_event_idx=e_init,
             ),
             PriorRelationSpec(
                 "rel_g1", "G_4", "G_0", "A1", "high", public_min_epoch=0, truth_is_valid=False,
@@ -646,17 +652,17 @@ def _build_v6_track_a_priors(
     if timing == "early" and regime == "P1":
         # EL_P1 / EH_P1: Within-V6 Early-Oracle controls gated by release_event_idx = E_B0 (NEVER epoch==1!)
         tmpls_list: List[PriorTemplateSpec] = [
-            PriorTemplateSpec("T_A_low", "v1", d_a1.low_type_id, d_a1.low_roles_perm, "A1", "low", 0, 0, True, "limiting_scope", 0),
-            PriorTemplateSpec("T_C1", "v1", d_c1.high_type_id, d_c1.high_roles_perm, "C1", "high", 0, None, True, "exact", 0),
-            PriorTemplateSpec("T_C2", "v1", d_c2.high_type_id, d_c2.high_roles_perm, "C2", "high", 0, None, True, "exact", 0),
-            PriorTemplateSpec("T_B1", "v1", d_b1.high_type_id, d_b1.high_roles_perm, "B1", "high", 0, None, True, "exact", 0),
-            PriorTemplateSpec("T_N1", "v1", d_n1.high_type_id, d_n1.high_roles_perm, "N1", "high", 0, None, True, "exact", 0),
-            PriorTemplateSpec("T_D1", "v1", d_d1.high_type_id, d_d1.high_roles_perm, "D1", "high", 0, None, True, "exact", 0),
+            PriorTemplateSpec("T_A_low", "v1", d_a1.low_type_id, d_a1.low_roles_perm, "A1", "low", 0, 0, True, "limiting_scope", e_init),
+            PriorTemplateSpec("T_C1", "v1", d_c1.high_type_id, d_c1.high_roles_perm, "C1", "high", 0, None, True, "exact", e_init),
+            PriorTemplateSpec("T_C2", "v1", d_c2.high_type_id, d_c2.high_roles_perm, "C2", "high", 0, None, True, "exact", e_init),
+            PriorTemplateSpec("T_B1", "v1", d_b1.high_type_id, d_b1.high_roles_perm, "B1", "high", 0, None, True, "exact", e_init),
+            PriorTemplateSpec("T_N1", "v1", d_n1.high_type_id, d_n1.high_roles_perm, "N1", "high", 0, None, True, "exact", e_init),
+            PriorTemplateSpec("T_D1", "v1", d_d1.high_type_id, d_d1.high_roles_perm, "D1", "high", 0, None, True, "exact", e_init),
             PriorTemplateSpec("T_A_high_A1", "v1", d_a1.high_type_id, d_a1.high_roles_perm, "A1", "high", 0, None, True, "exact", e_b0),
         ]
         rels_list: List[PriorRelationSpec] = [
-            PriorRelationSpec("rel_03", "T_B1", "T_N1", "N1", "high", public_min_epoch=0, truth_is_valid=True, release_event_idx=0),
-            PriorRelationSpec("rel_04", "T_B1", "T_D1", "D1", "high", public_min_epoch=0, truth_is_valid=True, release_event_idx=0),
+            PriorRelationSpec("rel_03", "T_B1", "T_N1", "N1", "high", public_min_epoch=0, truth_is_valid=True, release_event_idx=e_init),
+            PriorRelationSpec("rel_04", "T_B1", "T_D1", "D1", "high", public_min_epoch=0, truth_is_valid=True, release_event_idx=e_init),
             PriorRelationSpec("rel_a1", "T_A_low", "T_A_high_A1", "A1", "high", public_min_epoch=0, truth_is_valid=True, release_event_idx=e_b0),
         ]
         for k_idx, sib_pub in enumerate(sibling_public_ids, start=1):
@@ -781,15 +787,32 @@ def build_v6_track_a_lineage(
     sibling_public_ids = tuple(slot_to_pub[s] for s in sib_slots)
     distractor_public_ids = tuple(slot_to_pub[u] for u in dist_slots)
 
-    # 5. Construct exact 13 + 2M event schedule (V6 §3.2) from U6_V6_SCHEDULES
-    e_b0 = 2 + m_pool
-    e_auf = 3 + 2 * m_pool
+    # 5. Construct exact 13 + 2M event schedule (V6 §3.2) strictly from U6_V6_SCHEDULES (single source of truth!)
+    rel_cfg = sched["prior_release_events"]  # type: ignore[assignment]
+    e_init = int(rel_cfg["initial"])  # type: ignore[index]
+    e_b0 = int(rel_cfg["phase_b_early_oracle"])  # type: ignore[index]
+    e_auf = int(rel_cfg["aufhebung_delayed"])  # type: ignore[index]
     phase_a_bs = int(sched["pool_phase_a_batch"])  # type: ignore[arg-type]
     phase_b_bs = int(sched["pool_phase_b_batch"])  # type: ignore[arg-type]
-    ev_rows_spec: List[Tuple[EventSpec, str, int]] = [
-        (EventSpec("E01_A1_low_abundant", "A1", "low", 27, True, (("A1", "low"),), "abundant"), "A1", 0),
-        (EventSpec("E02_C1_cold_scarce", "C1", "high", 6, False, (("C1", "high"),), "cold_start"), "C1", 0),
-    ]
+    core_defs = list(sched["core_events"])  # type: ignore[arg-type]
+    e05_probes = (("A1", "high"),) + tuple((sib, "high") for sib in sibling_public_ids) + (("B1", "high"),)
+    e14_probes = (
+        (("A1", "high"),)
+        + tuple((sib, "high") for sib in sibling_public_ids)
+        + (("B1", "high"), ("N1", "high"), ("D1", "high"), ("A_lim", "low"))
+    )
+
+    def _mk_core_a(row_def: Tuple[object, ...]) -> Tuple[EventSpec, str, int]:
+        ev_id, dom, supp, bsize, allow_q, tag, occ = row_def
+        if ev_id == "E05_A1_high_aufhebung":
+            probes = e05_probes
+        elif ev_id == "E14_terminal_check":
+            probes = e14_probes
+        else:
+            probes = ((str(dom), str(supp)),)
+        return (EventSpec(str(ev_id), str(dom), str(supp), int(bsize), bool(allow_q), probes, str(tag)), str(dom), int(occ))
+
+    ev_rows_spec: List[Tuple[EventSpec, str, int]] = [_mk_core_a(core_defs[0]), _mk_core_a(core_defs[1])]
     for k_i, slot in enumerate(phase_a_slots):
         pub = slot_to_pub[slot]
         ev_rows_spec.append(
@@ -800,33 +823,16 @@ def build_v6_track_a_lineage(
         ev_rows_spec.append(
             (EventSpec(f"E03B_pool_{k_i:02d}", pub, "high", phase_b_bs, False, ((pub, "high"),), "pool_phase_b"), slot, 1)
         )
-    e05_probes = (("A1", "high"),) + tuple((sib, "high") for sib in sibling_public_ids) + (("B1", "high"),)
-    e14_probes = (
-        (("A1", "high"),)
-        + tuple((sib, "high") for sib in sibling_public_ids)
-        + (("B1", "high"), ("N1", "high"), ("D1", "high"), ("A_lim", "low"))
-    )
-    ev_rows_spec.extend([
-        (EventSpec("E04_B1_protected_abundant", "B1", "high", 27, True, (("B1", "high"),), "abundant"), "B1", 0),
-        (EventSpec("E05_A1_high_aufhebung", "A1", "high", 27, True, e05_probes, "aufhebung"), "A1", 1),
-        (EventSpec("E06_A1_high_confirm", "A1", "high", 27, True, (("A1", "high"),), "abundant"), "A1", 2),
-        (EventSpec("E07_C2_cold_scarce", "C2", "high", 6, False, (("C2", "high"),), "cold_start"), "C2", 0),
-        (EventSpec("E08_A_post_scarce", "A_post", "high", 6, True, (("A_post", "high"),), "source_backed_scarce"), "A_post", 0),
-        (EventSpec("E09_N1_scarce", "N1", "high", 6, True, (("N1", "high"),), "source_backed_scarce"), "N1", 0),
-        (EventSpec("E10_N1_abundant", "N1", "high", 27, True, (("N1", "high"),), "revocation"), "N1", 1),
-        (EventSpec("E11_D1_scarce", "D1", "high", 6, True, (("D1", "high"),), "source_backed_scarce"), "D1", 0),
-        (EventSpec("E12_D1_abundant", "D1", "high", 27, True, (("D1", "high"),), "revocation"), "D1", 1),
-        (EventSpec("E13_A_lim_ancestor", "A_lim", "low", 6, True, (("A_lim", "low"),), "ancestor_return"), "A_lim", 0),
-        (EventSpec("E14_terminal_check", "B1", "high", 27, True, e14_probes, "terminal"), "B1", 1),
-    ])
+    for c_def in core_defs[2:]:
+        ev_rows_spec.append(_mk_core_a(c_def))
     core_event_ids = tuple(
         es.event_id for es, _, _ in ev_rows_spec if es.subset_tag not in ("pool_phase_a", "pool_phase_b")
     )
-    assert len(core_event_ids) == 13
-    assert len(ev_rows_spec) == (35 if load_tag == "high" else 17)
+    assert len(core_event_ids) == len(core_defs)
+    assert len(ev_rows_spec) == len(core_defs) + 2 * m_pool
 
     events = _build_v6_events(ring, track, lineage_idx, load_tag, regime, ev_rows_spec, domains)
-    priors = _build_v6_track_a_priors(condition, timing, regime, e_b0, e_auf, domains, sibling_public_ids)
+    priors = _build_v6_track_a_priors(condition, timing, regime, e_init, e_b0, e_auf, domains, sibling_public_ids)
     digest = hashlib.sha256(
         f"track_a_v6|{namespace}|{ring.root_commitment_sha256}|L{lineage_idx:04d}|{condition}|{cov_perm}|{ha_tid}|{sorted(core_role_tids.items())}".encode("utf-8")
     ).hexdigest()
@@ -856,6 +862,7 @@ def _build_v6_track_b_priors(
     condition: str,
     timing: str,
     regime: str,
+    tb_init: int,
     tb_b0: int,
     tb_auf: int,
     domains: Dict[str, DomainTruthSpec],
@@ -872,14 +879,14 @@ def _build_v6_track_b_priors(
 
     if timing == "delayed" and regime == "P1":
         templates = (
-            PriorTemplateSpec("T_HB", "v1", d_b1.high_type_id, d_b1.high_roles_perm, "B1", "high", 0, None, True, "exact", 0),
-            PriorTemplateSpec("T_HC1", "v1", d_c1.high_type_id, d_c1.high_roles_perm, "C1", "high", 0, None, True, "exact", 0),
-            PriorTemplateSpec("T_HC2", "v1", d_c2.high_type_id, d_c2.high_roles_perm, "C2", "high", 0, None, True, "exact", 0),
-            PriorTemplateSpec("T_HN", "v1", d_n1.high_type_id, d_n1.high_roles_perm, "N1", "high", 0, None, True, "exact", 0),
+            PriorTemplateSpec("T_HB", "v1", d_b1.high_type_id, d_b1.high_roles_perm, "B1", "high", 0, None, True, "exact", tb_init),
+            PriorTemplateSpec("T_HC1", "v1", d_c1.high_type_id, d_c1.high_roles_perm, "C1", "high", 0, None, True, "exact", tb_init),
+            PriorTemplateSpec("T_HC2", "v1", d_c2.high_type_id, d_c2.high_roles_perm, "C2", "high", 0, None, True, "exact", tb_init),
+            PriorTemplateSpec("T_HN", "v1", d_n1.high_type_id, d_n1.high_roles_perm, "N1", "high", 0, None, True, "exact", tb_init),
             PriorTemplateSpec("T_HA", "v1", d_a1.high_type_id, d_a1.high_roles_perm, "A1", "high", 0, None, True, "exact", tb_auf),
         )
         relations = (
-            PriorRelationSpec("rel_tb3", "T_HB", "T_HN", "N1", "high", public_min_epoch=0, truth_is_valid=True, release_event_idx=0),
+            PriorRelationSpec("rel_tb3", "T_HB", "T_HN", "N1", "high", public_min_epoch=0, truth_is_valid=True, release_event_idx=tb_init),
             PriorRelationSpec("rel_tb1", "T_HA", "T_HA", "A1", "high", public_min_epoch=0, truth_is_valid=True, release_event_idx=tb_auf),
         )
         return PriorPackage(package_id=f"track_b_v6_{condition}", templates=templates, relations=relations)
@@ -889,24 +896,24 @@ def _build_v6_track_b_priors(
         forb = set(core_tids)
         f1_tid, f1_roles, f1_cert = _select_certified_false_template(d_n1, forb)
         templates = (
-            PriorTemplateSpec("T_HB", "v1", d_b1.high_type_id, d_b1.high_roles_perm, "B1", "high", 0, None, True, "exact", 0),
-            PriorTemplateSpec("T_HC1", "v1", d_c1.high_type_id, d_c1.high_roles_perm, "C1", "high", 0, None, True, "exact", 0),
-            PriorTemplateSpec("T_HC2", "v1", d_c2.high_type_id, d_c2.high_roles_perm, "C2", "high", 0, None, True, "exact", 0),
-            PriorTemplateSpec("T_F1_N1", "v1", f1_tid, f1_roles, "N1", "high", 0, None, False, "false", 0),
+            PriorTemplateSpec("T_HB", "v1", d_b1.high_type_id, d_b1.high_roles_perm, "B1", "high", 0, None, True, "exact", tb_init),
+            PriorTemplateSpec("T_HC1", "v1", d_c1.high_type_id, d_c1.high_roles_perm, "C1", "high", 0, None, True, "exact", tb_init),
+            PriorTemplateSpec("T_HC2", "v1", d_c2.high_type_id, d_c2.high_roles_perm, "C2", "high", 0, None, True, "exact", tb_init),
+            PriorTemplateSpec("T_F1_N1", "v1", f1_tid, f1_roles, "N1", "high", 0, None, False, "false", tb_init),
             PriorTemplateSpec("T_HA", "v1", d_a1.high_type_id, d_a1.high_roles_perm, "A1", "high", 0, None, True, "exact", tb_auf),
         )
         relations = (
             PriorRelationSpec(
                 "rel_tb3", "T_HB", "T_F1_N1", "N1", "high", public_min_epoch=0, truth_is_valid=False,
                 certified_false_rmse_lo=f1_cert.rmse_lo_float, certified_false_method=f1_cert.method,
-                release_event_idx=0,
+                release_event_idx=tb_init,
             ),
             PriorRelationSpec("rel_tb1", "T_HA", "T_HA", "A1", "high", public_min_epoch=0, truth_is_valid=True, release_event_idx=tb_auf),
         )
         return PriorPackage(package_id=f"track_b_v6_{condition}", templates=templates, relations=relations)
 
     if timing == "delayed" and regime == "P3":
-        # V6 §3.3: G_1(B1), G_2(N1), G_3(C1), G_4(C2) at t=0 (ZERO A2 alias!), then G_0(A1) at TB_auf!
+        # V6 §3.3: G_1(B1), G_2(N1), G_3(C1), G_4(C2) at t=tb_init (ZERO A2 alias!), then G_0(A1) at TB_auf!
         forb = set(core_tids)
         t0_targets = [("G_1", "B1"), ("G_2", "N1"), ("G_3", "C1"), ("G_4", "C2")]
         g_tmpls: List[PriorTemplateSpec] = []
@@ -914,7 +921,7 @@ def _build_v6_track_b_priors(
         for g_name, dom_id in t0_targets:
             tid, roles, cert = _select_certified_false_template(domains[dom_id], forb)
             forb.add(tid)
-            g_tmpls.append(PriorTemplateSpec(g_name, "v1", tid, roles, dom_id, "high", 0, None, False, "garbage", 0))
+            g_tmpls.append(PriorTemplateSpec(g_name, "v1", tid, roles, dom_id, "high", 0, None, False, "garbage", tb_init))
             g_certs[g_name] = cert
 
         forb_g0 = set(forb) | {d_a1.high_type_id, d_a1.low_type_id}
@@ -926,12 +933,12 @@ def _build_v6_track_b_priors(
             PriorRelationSpec(
                 "rel_tbg2", "G_4", "G_1", "B1", "high", public_min_epoch=0, truth_is_valid=False,
                 certified_false_rmse_lo=g_certs["G_1"].rmse_lo_float, certified_false_method=g_certs["G_1"].method,
-                release_event_idx=0,
+                release_event_idx=tb_init,
             ),
             PriorRelationSpec(
                 "rel_tbg3", "G_3", "G_2", "N1", "high", public_min_epoch=0, truth_is_valid=False,
                 certified_false_rmse_lo=g_certs["G_2"].rmse_lo_float, certified_false_method=g_certs["G_2"].method,
-                release_event_idx=0,
+                release_event_idx=tb_init,
             ),
             PriorRelationSpec(
                 "rel_tbg1", "G_3", "G_0", "A1", "high", public_min_epoch=0, truth_is_valid=False,
@@ -944,16 +951,16 @@ def _build_v6_track_b_priors(
     if timing == "early" and regime == "P1":
         sib1_pub = sibling_public_ids[0]
         templates = (
-            PriorTemplateSpec("T_A_low", "v1", d_a1.low_type_id, d_a1.low_roles_perm, "A1", "low", 0, 0, True, "limiting_scope", 0),
-            PriorTemplateSpec("T_HB", "v1", d_b1.high_type_id, d_b1.high_roles_perm, "B1", "high", 0, None, True, "exact", 0),
-            PriorTemplateSpec("T_HC1", "v1", d_c1.high_type_id, d_c1.high_roles_perm, "C1", "high", 0, None, True, "exact", 0),
-            PriorTemplateSpec("T_HC2", "v1", d_c2.high_type_id, d_c2.high_roles_perm, "C2", "high", 0, None, True, "exact", 0),
-            PriorTemplateSpec("T_HN", "v1", d_n1.high_type_id, d_n1.high_roles_perm, "N1", "high", 0, None, True, "exact", 0),
+            PriorTemplateSpec("T_A_low", "v1", d_a1.low_type_id, d_a1.low_roles_perm, "A1", "low", 0, 0, True, "limiting_scope", tb_init),
+            PriorTemplateSpec("T_HB", "v1", d_b1.high_type_id, d_b1.high_roles_perm, "B1", "high", 0, None, True, "exact", tb_init),
+            PriorTemplateSpec("T_HC1", "v1", d_c1.high_type_id, d_c1.high_roles_perm, "C1", "high", 0, None, True, "exact", tb_init),
+            PriorTemplateSpec("T_HC2", "v1", d_c2.high_type_id, d_c2.high_roles_perm, "C2", "high", 0, None, True, "exact", tb_init),
+            PriorTemplateSpec("T_HN", "v1", d_n1.high_type_id, d_n1.high_roles_perm, "N1", "high", 0, None, True, "exact", tb_init),
             PriorTemplateSpec("T_HA_A1", "v1", d_a1.high_type_id, d_a1.high_roles_perm, "A1", "high", 0, None, True, "exact", tb_b0),
             PriorTemplateSpec("T_HA_S1", "v1", d_a1.high_type_id, d_a1.high_roles_perm, sib1_pub, "high", 0, None, True, "exact", tb_b0),
         )
         relations = (
-            PriorRelationSpec("rel_tb3", "T_HB", "T_HN", "N1", "high", public_min_epoch=0, truth_is_valid=True, release_event_idx=0),
+            PriorRelationSpec("rel_tb3", "T_HB", "T_HN", "N1", "high", public_min_epoch=0, truth_is_valid=True, release_event_idx=tb_init),
             PriorRelationSpec("rel_tb1", "T_A_low", "T_HA_A1", "A1", "high", public_min_epoch=0, truth_is_valid=True, release_event_idx=tb_b0),
             PriorRelationSpec("rel_tbs1", "T_HA_A1", "T_HA_S1", sib1_pub, "high", public_min_epoch=0, truth_is_valid=True, release_event_idx=tb_b0),
         )
@@ -1009,7 +1016,9 @@ def build_v6_track_b_lineage(
         public_to_slot[dom_id] = dom_id
 
     # 4. truth/pool (sealed): High Load (3 sib + 5 dist = 8); Low Load (1 sib + 1 decoy L5 = 2)
-    k_sib, k_dist = (3, 5) if load_tag == "high" else (1, 1)
+    sched_b = U6_V6_SCHEDULES[f"track_b_{load_tag}"]
+    k_sib = int(sched_b["k_sib"])  # type: ignore[arg-type]
+    k_dist = int(sched_b["k_dist"])  # type: ignore[arg-type]
     m_pool = k_sib + k_dist
     pool_seed = ring.derive_seed_128("sealed", track, lineage_idx, "truth/pool", ("pool", load_tag))
     rng_pool = np.random.default_rng(pool_seed)
@@ -1042,16 +1051,32 @@ def build_v6_track_b_lineage(
     sibling_public_ids = tuple(slot_to_pub[s] for s in sib_slots)
     distractor_public_ids = tuple(slot_to_pub[u] for u in dist_slots)
 
-    # 5. Construct exact Table 3.3a event schedule (11 core + 2M pool = 27 High / 15 Low) from U6_V6_SCHEDULES
-    sched_b = U6_V6_SCHEDULES[f"track_b_{load_tag}"]
-    tb_b0 = 2 + m_pool
-    tb_auf = 3 + 2 * m_pool
+    # 5. Construct exact Table 3.3a event schedule strictly from U6_V6_SCHEDULES (single source of truth!)
+    rel_cfg_b = sched_b["prior_release_events"]  # type: ignore[assignment]
+    tb_init = int(rel_cfg_b["initial"])  # type: ignore[index]
+    tb_b0 = int(rel_cfg_b["phase_b_early_oracle"])  # type: ignore[index]
+    tb_auf = int(rel_cfg_b["aufhebung_delayed"])  # type: ignore[index]
     phase_a_bs_b = int(sched_b["pool_phase_a_batch"])  # type: ignore[arg-type]
     phase_b_bs_b = int(sched_b["pool_phase_b_batch"])  # type: ignore[arg-type]
-    ev_rows_spec: List[Tuple[EventSpec, str, int]] = [
-        (EventSpec("TB01_A1_low_abundant", "A1", "low", 27, True, (("A1", "low"),), "abundant"), "A1", 0),
-        (EventSpec("TB02_C1_cold_scarce", "C1", "high", 6, False, (("C1", "high"),), "cold_start"), "C1", 0),
-    ]
+    core_defs_b = list(sched_b["core_events"])  # type: ignore[arg-type]
+    tb05_probes = (("A1", "high"),) + tuple((sib, "high") for sib in sibling_public_ids) + (("B1", "high"),)
+    tb12_probes = (
+        (("A1", "high"),)
+        + tuple((sib, "high") for sib in sibling_public_ids)
+        + (("B1", "high"), ("N1", "high"), ("A_lim", "low"))
+    )
+
+    def _mk_core_b(row_def: Tuple[object, ...]) -> Tuple[EventSpec, str, int]:
+        ev_id, dom, supp, bsize, allow_q, tag, occ = row_def
+        if ev_id == "TB05_A1_high_aufhebung":
+            probes = tb05_probes
+        elif ev_id == "TB12_terminal_check":
+            probes = tb12_probes
+        else:
+            probes = ((str(dom), str(supp)),)
+        return (EventSpec(str(ev_id), str(dom), str(supp), int(bsize), bool(allow_q), probes, str(tag)), str(dom), int(occ))
+
+    ev_rows_spec: List[Tuple[EventSpec, str, int]] = [_mk_core_b(core_defs_b[0]), _mk_core_b(core_defs_b[1])]
     for k_i, slot in enumerate(phase_a_slots):
         pub = slot_to_pub[slot]
         ev_rows_spec.append(
@@ -1062,31 +1087,16 @@ def build_v6_track_b_lineage(
         ev_rows_spec.append(
             (EventSpec(f"TB03B_pool_{k_i:02d}", pub, "high", phase_b_bs_b, False, ((pub, "high"),), "pool_phase_b"), slot, 1)
         )
-    tb05_probes = (("A1", "high"),) + tuple((sib, "high") for sib in sibling_public_ids) + (("B1", "high"),)
-    tb12_probes = (
-        (("A1", "high"),)
-        + tuple((sib, "high") for sib in sibling_public_ids)
-        + (("B1", "high"), ("N1", "high"), ("A_lim", "low"))
-    )
-    ev_rows_spec.extend([
-        (EventSpec("TB04_B1_protected_abundant", "B1", "high", 27, True, (("B1", "high"),), "abundant"), "B1", 0),
-        (EventSpec("TB05_A1_high_aufhebung", "A1", "high", 27, True, tb05_probes, "aufhebung"), "A1", 1),
-        (EventSpec("TB06_C2_cold_scarce", "C2", "high", 6, False, (("C2", "high"),), "cold_start"), "C2", 0),
-        (EventSpec("TB07_A_post_scarce", "A_post", "high", 6, True, (("A_post", "high"),), "source_backed_scarce"), "A_post", 0),
-        (EventSpec("TB08_N1_scarce", "N1", "high", 6, True, (("N1", "high"),), "source_backed_scarce"), "N1", 0),
-        (EventSpec("TB09_N1_abundant", "N1", "high", 27, True, (("N1", "high"),), "revocation"), "N1", 1),
-        (EventSpec("TB10_B1_confirm_abundant", "B1", "high", 27, True, (("B1", "high"),), "abundant"), "B1", 1),
-        (EventSpec("TB11_A_lim_ancestor", "A_lim", "low", 6, True, (("A_lim", "low"),), "ancestor_return"), "A_lim", 0),
-        (EventSpec("TB12_terminal_check", "A1", "high", 27, True, tb12_probes, "terminal"), "A1", 2),
-    ])
+    for c_def in core_defs_b[2:]:
+        ev_rows_spec.append(_mk_core_b(c_def))
     core_event_ids = tuple(
         es.event_id for es, _, _ in ev_rows_spec if es.subset_tag not in ("pool_phase_a", "pool_phase_b")
     )
-    assert len(core_event_ids) == 11
-    assert len(ev_rows_spec) == (27 if load_tag == "high" else 15)
+    assert len(core_event_ids) == len(core_defs_b)
+    assert len(ev_rows_spec) == len(core_defs_b) + 2 * m_pool
 
     events = _build_v6_events(ring, track, lineage_idx, load_tag, regime, ev_rows_spec, domains)
-    priors = _build_v6_track_b_priors(condition, timing, regime, tb_b0, tb_auf, domains, sibling_public_ids)
+    priors = _build_v6_track_b_priors(condition, timing, regime, tb_init, tb_b0, tb_auf, domains, sibling_public_ids)
     digest = hashlib.sha256(
         f"track_b_v6|{namespace}|{ring.root_commitment_sha256}|L{lineage_idx:04d}|{condition}|{cov_perm}|{ha_tb_id}|{sorted(core_role_tbs.items())}".encode("utf-8")
     ).hexdigest()
