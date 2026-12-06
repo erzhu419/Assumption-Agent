@@ -1307,3 +1307,157 @@ def test_restored_future_gen_concept_without_future_obligation_is_excluded():
         context_policy_version="u5_bounded_prefix_v1",
     )
     assert "c_gen99_orphan" not in [c["concept_id"] for c in ctx.get("active_concepts", [])]
+
+
+def test_r4_bwrap_fixed_guest_sandbox_dir_kernel_preflight_and_cli_paths(tmp_path: Path) -> None:
+    """Fixed guest mount `/home/hegel-codex/work` stabilizes Codex `<cwd>` while keeping kernel isolation fail-closed."""
+    from hegel_machine.cognition.m11_os_isolation import BwrapCodexIsolationWrapper
+
+    sbox = tmp_path / "sb_fixed_guest"
+    sbox.mkdir()
+    wrapper = BwrapCodexIsolationWrapper(
+        sbox,
+        codex_real_bin="/usr/bin/python3",
+        discover_runtime=False,
+        guest_sandbox_dir=BwrapCodexIsolationWrapper.DEFAULT_GUEST_SANDBOX_DIR,
+    )
+    preflight = wrapper.verify_kernel_isolation_preflight()
+    assert preflight["cwd"] == "/home/hegel-codex/work"
+    assert preflight["open_enoent"] is True
+    assert preflight["any_forbidden_exists"] is False
+    launcher_txt = wrapper.render_launcher_shell_script()
+    assert "guest_sandbox_dir" in launcher_txt and "/home/hegel-codex/work" in launcher_txt
+
+    # Writing inside the fixed guest dir must land in the host sandbox_dir!
+    cp = wrapper.run_inside_bwrap(
+        [
+            "/usr/bin/python3",
+            "-I",
+            "-c",
+            "import os, pathlib; assert os.getcwd() == '/home/hegel-codex/work'; "
+            "pathlib.Path('/home/hegel-codex/work/last_message.json').write_text('{\"ok\":true}', encoding='utf-8')",
+        ],
+        mount_codex_runtime=False,
+    )
+    assert cp.returncode == 0, cp.stderr
+    assert json.loads((sbox / "last_message.json").read_text(encoding="utf-8")) == {"ok": True}
+
+    # Invalid guest_sandbox_dir values MUST fail closed.
+    for bad_guest in ("/etc/work", "/home/hegel-codex", "/run/hegel-codex-profile/sub", "relative/work", "/tmp/../etc/x"):
+        with pytest.raises(RuntimeError, match="invalid guest_sandbox_dir"):
+            BwrapCodexIsolationWrapper(
+                sbox, codex_real_bin="/usr/bin/python3", discover_runtime=False, guest_sandbox_dir=bad_guest
+            )
+
+    # Verify IsolatedGPTTheoryProposer passes `/home/hegel-codex/work` paths inside bwrap and host paths when bwrap=False.
+    fake_cli = tmp_path / "fake_codex_cli.py"
+    fake_cli.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json, os, pathlib, sys\n"
+        "argv = sys.argv[1:]\n"
+        "out_p = pathlib.Path(argv[argv.index('--output-last-message') + 1])\n"
+        "out_p.write_text(json.dumps({'scientific_rationale': os.getcwd(), 'patches': []}), encoding='utf-8')\n"
+        "print(json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': 10, 'cached_input_tokens': 0, 'output_tokens': 5}}))\n"
+        "print(json.dumps({'cwd': os.getcwd(), 'argv': argv}), file=sys.stderr)\n",
+        encoding="utf-8",
+    )
+    fake_cli.chmod(0o755)
+    for use_bwrap in (True, False):
+        sb = tmp_path / f"invoke_{use_bwrap}"
+        sb.mkdir()
+        (sb / "patch_schema.json").write_text("{}", encoding="utf-8")
+        (sb / "instructions.txt").write_text("test", encoding="utf-8")
+        prop = bridge.IsolatedGPTTheoryProposer(
+            arm="FullHegel",
+            mode="live",
+            executable=str(fake_cli),
+            use_bwrap_isolation=use_bwrap,
+            allow_unisolated_live_for_test=not use_bwrap,
+        )
+        res = prop._invoke_codex_sandbox(sandbox_dir=sb, stdin_payload="{}")
+        assert res.returncode == 0, res.stderr
+        assert json.loads(res.response)["scientific_rationale"] == (
+            "/home/hegel-codex/work" if use_bwrap else str(sb)
+        )
+        meta_line = [ln for ln in res.stderr.splitlines() if ln.startswith('{"cwd":')][-1]
+        meta = json.loads(meta_line)
+        expected_dir = "/home/hegel-codex/work" if use_bwrap else str(sb)
+        assert meta["cwd"] == expected_dir
+        assert meta["argv"][meta["argv"].index("-C") + 1] == expected_dir
+        assert meta["argv"][meta["argv"].index("--output-schema") + 1] == f"{expected_dir}/patch_schema.json"
+        assert meta["argv"][meta["argv"].index("--output-last-message") + 1] == f"{expected_dir}/last_message.json"
+
+
+def test_r4_debt_bounded_and_trimmed_before_donors_and_id_invariant() -> None:
+    """Cross-domain epistemic debt is bounded up front, trimmed BEFORE donor nodes on overflow, and ID-renaming invariant."""
+    th, obs, diag, blanket = _build_synthetic_45_domain_theory()
+    # Inject 30 stale cross-domain persistent debt entries + 1 current-domain entry.
+    th.persistent_epistemic_debt = [
+        {"kind": "explanation", "domain": f"d_{i:02d}", "evidence_id": f"ev_{i:02d}", "step_index": i, "status": "unresolved", "note": "x" * 160}
+        for i in range(30)
+    ] + [
+        {"kind": "explanation", "domain": obs.domain, "evidence_id": obs.evidence_id, "step_index": obs.step_index, "status": "unresolved", "note": "cur_debt"}
+    ]
+    ops = bridge.allowed_operations_for_engine_arm("FullHegel", allow_concept_invention=True)
+
+    # 1. Up-front cap bounds persistent_epistemic_debt to current-domain + at most 4 cross-domain items.
+    ctx_15k = bridge.build_public_proposer_context(
+        public_state=th, obs=obs, diagnosis=diag, blanket=blanket,
+        allowed_operations=ops, allow_concept_invention=True, dialectical_context=True,
+        generation_context=True, u4_empowered_context=True,
+        context_policy_version="u5_bounded_prefix_v1", proposal_context_token_budget=15000,
+    )
+    pdebt = ctx_15k["persistent_epistemic_debt"]
+    assert any(d["domain"] == obs.domain for d in pdebt)
+    assert sum(1 for d in pdebt if d["domain"] != obs.domain) <= 4
+    assert len(pdebt) <= 5
+
+    # 2. On tight overflow, `trim_cross_domain_epistemic_debt` runs right after archived nodes & BEFORE trimming donors,
+    #    while preserving current-domain debt!
+    ctx_6500 = bridge.build_public_proposer_context(
+        public_state=th, obs=obs, diagnosis=diag, blanket=blanket,
+        allowed_operations=ops, allow_concept_invention=True, dialectical_context=True,
+        generation_context=True, u4_empowered_context=True,
+        context_policy_version="u5_bounded_prefix_v1", proposal_context_token_budget=6500,
+    )
+    acts_6500 = ctx_6500["context_selection_manifest"]["overflow_actions"]
+    assert acts_6500[0] == "drop_u4_archived_living_tree_nodes"
+    assert acts_6500[1] == "trim_cross_domain_epistemic_debt"
+    assert [d["domain"] for d in ctx_6500["persistent_epistemic_debt"]] == [obs.domain]
+    assert len(ctx_6500["routing_hints"]["cross_domain_donor_node_ids"]) > 0
+    ctx_4000 = bridge.build_public_proposer_context(
+        public_state=th, obs=obs, diagnosis=diag, blanket=blanket,
+        allowed_operations=ops, allow_concept_invention=True, dialectical_context=True,
+        generation_context=True, u4_empowered_context=True,
+        context_policy_version="u5_bounded_prefix_v1", proposal_context_token_budget=4000,
+    )
+    acts_4000 = ctx_4000["context_selection_manifest"]["overflow_actions"]
+    assert acts_4000.index("trim_cross_domain_epistemic_debt") < acts_4000.index("trim_lower_priority_donor_nodes")
+
+    # 3. ID-renaming invariance with populated persistent debt: order-reversing rename preserves exact selected indices!
+    dom_map = {f"d_{i:02d}": (f"zzz_dom_{944 - i:03d}" if i % 2 == 0 else f"aaa_dom_{100 - i:03d}") for i in range(45)}
+    node_map = {f"nd_{i:02d}": f"rev_nd_{944 - i:03d}" for i in range(45)}
+    ev_map = {f"ev_{i:02d}": f"rev_ev_{944 - i:03d}" for i in range(45)}
+    wh_map = {f"wh_{i:02d}": f"rev_wh_{900 - i:03d}" for i in range(26)}
+    th_ren, obs_ren, diag_ren, blanket_ren = _build_synthetic_45_domain_theory(
+        domain_id_fn=lambda i: dom_map[f"d_{i:02d}"],
+        node_id_fn=lambda i: node_map[f"nd_{i:02d}"],
+        evidence_id_fn=lambda i: ev_map[f"ev_{i:02d}"],
+        wormhole_id_fn=lambda i: wh_map[f"wh_{i:02d}"],
+    )
+    th_ren.persistent_epistemic_debt = [
+        {**d, "domain": dom_map[d["domain"]], "evidence_id": ev_map.get(d["evidence_id"], obs_ren.evidence_id)}
+        for d in th.persistent_epistemic_debt
+    ]
+    ctx_ren = bridge.build_public_proposer_context(
+        public_state=th_ren, obs=obs_ren, diagnosis=diag_ren, blanket=blanket_ren,
+        allowed_operations=ops, allow_concept_invention=True, dialectical_context=True,
+        generation_context=True, u4_empowered_context=True,
+        context_policy_version="u5_bounded_prefix_v1", proposal_context_token_budget=15000,
+    )
+    orig_steps = [d["step_index"] for d in ctx_15k["persistent_epistemic_debt"]]
+    ren_steps = [d["step_index"] for d in ctx_ren["persistent_epistemic_debt"]]
+    assert ren_steps == orig_steps
+    assert [dom_map[d["domain"]] for d in ctx_15k["persistent_epistemic_debt"]] == [
+        d["domain"] for d in ctx_ren["persistent_epistemic_debt"]
+    ]

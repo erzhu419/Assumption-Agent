@@ -298,6 +298,7 @@ class BwrapCodexIsolationWrapper:
     """OS-level `bwrap` kernel mount-namespace wrapper around `codex-real` (closes `G01`)."""
 
     PREFLIGHT_MARKER = "[hegel-isolation] routed profile mount verified"
+    DEFAULT_GUEST_SANDBOX_DIR = "/home/hegel-codex/work"
 
     def __init__(
         self,
@@ -309,6 +310,7 @@ class BwrapCodexIsolationWrapper:
         forbidden_host_paths: Sequence[str] = DEFAULT_FORBIDDEN_HOST_PATHS,
         require_pid_namespace: bool = True,
         discover_runtime: bool = True,
+        guest_sandbox_dir: str | None = None,
     ) -> None:
         self.sandbox_dir = Path(os.path.abspath(str(sandbox_dir)))
         self.forbidden_host_paths = tuple(str(p) for p in forbidden_host_paths)
@@ -320,6 +322,22 @@ class BwrapCodexIsolationWrapper:
             raise RuntimeError(
                 f"Fail-closed G01 violation: sandbox_dir {self.sandbox_dir} is inside forbidden host path!"
             )
+
+        if guest_sandbox_dir is not None:
+            g_raw = str(guest_sandbox_dir).strip()
+            g_norm = os.path.normpath(g_raw)
+            if (
+                not g_raw.startswith("/")
+                or g_norm != g_raw.rstrip("/")
+                or g_norm in {"/", "/tmp", "/home", "/home/hegel-codex"}
+                or not (g_norm.startswith("/home/hegel-codex/") or g_norm.startswith("/tmp/"))
+                or _is_subpath_of_any(g_norm, (_PROFILE_MOUNT, *self.forbidden_host_paths))
+                or _is_subpath_of_any(_PROFILE_MOUNT, (g_norm,))
+            ):
+                raise RuntimeError(f"Fail-closed G01 violation: invalid guest_sandbox_dir {guest_sandbox_dir!r}")
+            self.guest_sandbox_dir: str | None = g_norm
+        else:
+            self.guest_sandbox_dir = None
 
         self.routed_codex_script = routed_codex_script
         self.require_pid_namespace = require_pid_namespace
@@ -473,13 +491,14 @@ class BwrapCodexIsolationWrapper:
             argv.extend(["--bind", str(staged_profile), _PROFILE_MOUNT, "--setenv", "CODEX_HOME", _PROFILE_MOUNT])
 
         s_dir = str(self.sandbox_dir)
+        g_dir = self.guest_sandbox_dir or s_dir
         argv.extend(
             [
                 "--bind",
                 s_dir,
-                s_dir,
+                g_dir,
                 "--chdir",
-                s_dir,
+                g_dir,
                 "--setenv",
                 "PATH",
                 "/usr/local/bin:/usr/bin:/bin",
@@ -491,7 +510,7 @@ class BwrapCodexIsolationWrapper:
                 "/tmp",
                 "--setenv",
                 "PWD",
-                s_dir,
+                g_dir,
                 "--",
                 *[str(x) for x in inner_argv],
             ]
@@ -599,6 +618,7 @@ class BwrapCodexIsolationWrapper:
             or not {"/home", "/tmp"} <= set(payload["tmpfs"])
             or (self.require_pid_namespace and payload["pid_ns"] == os.readlink("/proc/self/ns/pid"))
             or payload["profile_files"] != (sorted(p.name for p in staged.iterdir()) if staged else [])
+            or (self.guest_sandbox_dir is not None and payload["cwd"] != self.guest_sandbox_dir)
         ):
             raise RuntimeError(f"Fail-closed G01 isolation breach detected: {payload}")
         return payload
@@ -620,6 +640,7 @@ class BwrapCodexIsolationWrapper:
             "forbidden_host_paths": self.forbidden_host_paths,
             "require_pid_namespace": self.require_pid_namespace,
             "discover_runtime": self.discover_runtime,
+            "guest_sandbox_dir": self.guest_sandbox_dir,
         }
         command = (
             "import runpy, sys; "

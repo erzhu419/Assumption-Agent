@@ -302,9 +302,9 @@ def main() -> int:
         }
         if b:
             comp["equivalence_note"] = (
-                "Any before/after_legacy differences on revisited long suites reflect both P1-04 revisit "
-                "provenance tagging and P1-04 deduplicated scoring/fitting on revisited batches; unchanged-data "
-                "bit-exact equivalence of P2-01/P2-02 is verified separately by test_u4pilot_00_bit_identical_to_682e547e8."
+                "Before/after_legacy differences reflect all code, data, and policy changes between compare_ref "
+                "and after_head_sha; unchanged-data bit-exact equivalence of P2-01/P2-02 is verified separately "
+                "by test_u4pilot_00_bit_identical_to_682e547e8."
             )
             comp["cpu_speedup_before_to_after_legacy"] = round(b["cpu_sec"] / max(al["cpu_sec"], 1e-6), 3)
             comp["wall_speedup_before_to_after_legacy"] = round(b["wall_sec"] / max(al["wall_sec"], 1e-6), 3)

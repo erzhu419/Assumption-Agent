@@ -1691,3 +1691,89 @@ def test_r2_p1_01_cascade_cross_caller_replay_global_fallback_and_digest_fast_pa
     assert DialecticalRevisionEngine._donor_support_info(th_56, nd_multi) == (1, ["ev_1"])
     assert counts["obs"] == 0
     assert counts["content"] <= 8
+
+
+def test_r3_p2_01_cascade_shares_provenance_map_without_undercounting(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`R3-P2-01`: outer cascade shares immutable `(comp_map_casc, obs_comp)` once while keeping fresh `seen_casc_comps`."""
+    import hegel_machine.cognition.m11_dialectical_engine as eng_mod
+
+    rng = np.random.default_rng(7711)
+    # Narrow low-x observations on d_a & d_b pass old c_sat(x) within tol=0.12; wide-range d_c refutes old c_sat(x)!
+    x_a = rng.uniform(0.08, 0.55, size=(12, 1))
+    y_a = 1.8 * (x_a[:, 0] / (1.0 + 0.9 * x_a[:, 0] + 0.35 * (x_a[:, 0] ** 2)))
+    x_b = rng.uniform(0.08, 0.55, size=(10, 1))
+    y_b = 1.4 * (x_b[:, 0] / (1.0 + 0.9 * x_b[:, 0] + 0.35 * (x_b[:, 0] ** 2)))
+    x_c0 = rng.uniform(0.08, 0.55, size=(8, 1))
+    y_c0 = 2.0 * (x_c0[:, 0] / (1.0 + 0.9 * x_c0[:, 0] + 0.35 * (x_c0[:, 0] ** 2)))
+    x_c = rng.uniform(0.2, 3.5, size=(14, 1))
+    y_c = 2.0 * (x_c[:, 0] / (1.0 + 0.9 * x_c[:, 0] + 0.35 * (x_c[:, 0] ** 2)))
+
+    obs_a = _obs("ev_a", 0, "d_a", ("x",), x_a, y_a, tol=0.12)
+    obs_a_rep = replace(
+        obs_a,
+        evidence_id="ev_a_rep",
+        step_index=1,
+        observable_context={"acquisition_id": "ev_a", "replay_of_evidence_id": "ev_a"},
+    )
+    obs_b = _obs("ev_b", 2, "d_b", ("x",), x_b, y_b, tol=0.12)
+    obs_c0 = _obs("ev_c0", 3, "d_c", ("x",), x_c0, y_c0, tol=0.12)
+    obs_c = _obs("ev_c", 4, "d_c", ("x",), x_c, y_c, tol=0.12)
+
+    th = GlobalTheoryState()
+    c_sat = ConceptContract(
+        concept_id="c_sat",
+        version=1,
+        input_roles=("__a0",),
+        output_role="y",
+        body_ir="(__a0 / (1.0 + p0 * __a0))",
+        parameter_names=("p0",),
+        parameter_values={"p0": 0.9},
+        parameter_constraints={"p0": (0.05, 20.0)},
+        epistemic_status="active",
+        source_evidence_ids=("ev_a",),
+    )
+    th.register_concept_node(c_sat)
+    for nid, dom, sc, ob_list in (
+        ("nd_a", "d_a", 1.8, (obs_a, obs_a_rep)),
+        ("nd_b", "d_b", 1.4, (obs_b,)),
+        ("nd_c", "d_c", 2.0, (obs_c0,)),
+    ):
+        nd = TheoryNode(
+            node_id=nid,
+            domain=dom,
+            layer_role="mid_mechanism",
+            claim=f"caller {dom}",
+            basis_terms=["c_sat(x)"],
+            weights=[sc],
+            scope_guard=[{"field": "x", "op": ">=", "value": 0.0}],
+            epistemic_status="active",
+        )
+        th.upsert_node(nd)
+        for o in ob_list:
+            th.append_observation(o)
+            th.explain_obligation(o, update_ledger=True)
+
+    eng = DialecticalRevisionEngine(
+        arm="FullHegel",
+        epistemic_scoring_mode=UNIFIED_NLL_MDL_MODE,
+        concept_evolution_enabled=True,
+        concept_refutation_cascade_enabled=True,
+        concept_proposal_mode="deterministic_grammar",
+        external_proposer=None,
+    )
+
+    orig_mcr = eng_mod.measurement_component_representatives
+    call_count = 0
+
+    def _spy_mcr(obs_seq: Any) -> dict[int, int]:
+        nonlocal call_count
+        call_count += 1
+        return orig_mcr(obs_seq)
+
+    monkeypatch.setattr(eng_mod, "measurement_component_representatives", _spy_mcr)
+    props = eng._propose_concept_refutation_cascade(th, obs_c, ["nd_c"], initial_rmse=0.5, mode="structural")
+    assert len(props) >= 2
+    assert call_count == 1
+    # Exact deduplicated historical support = 12 (ev_a; ev_a_rep deduped!) + 10 (ev_b) = 22 on EVERY candidate!
+    for prop in props:
+        assert prop.donor_support_rows == 22

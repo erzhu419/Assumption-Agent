@@ -87,7 +87,7 @@ REAL_BENCH_ARMS: tuple[str, ...] = (
 )
 DEFAULT_REAL_MAX_CALLS: int = 24
 DEFAULT_CONTEXT_POLICY_VERSION: str = "u5_bounded_prefix_v1"
-DEFAULT_CONTEXT_TOKEN_BUDGET: int = 15000
+DEFAULT_CONTEXT_TOKEN_BUDGET: int = 6500
 DEFAULT_WIRE_FORMAT_VERSION: str = "u5_compact_prefix_v2"
 DEFAULT_ADOPTION_POLICY_VERSION: str = "u5_multi_arity_upgrade_v1"
 DEFAULT_MAX_ADOPTION_TARGETS: int = 8
@@ -828,6 +828,34 @@ def run_real_hegel_stream(
     status = "completed"
     cum_adopt_stats: dict[str, int] = {}
 
+    from hegel_machine.cognition.m11_theory_state import extract_node_called_concepts  # noqa: PLC0415
+
+    def _snapshot_domain_concepts(th_obj: GlobalTheoryState) -> dict[str, dict[str, Any]]:
+        act_c = th_obj.active_concept_index()
+        by_dom: dict[str, dict[str, Any]] = {}
+        for nd in th_obj.active_nodes():
+            if nd.layer_role == "concept":
+                continue
+            dom_k = str(nd.domain)
+            rec = by_dom.setdefault(dom_k, {"node_ids": [], "concepts": set(), "arities": {}})
+            rec["node_ids"].append(str(nd.node_id))
+            for cid in extract_node_called_concepts(nd):
+                if cid in act_c:
+                    rec["concepts"].add(str(cid))
+                    rec["arities"][str(cid)] = len(act_c[cid].input_roles)
+        return {
+            d: {
+                "node_ids": sorted(v["node_ids"]),
+                "concepts": sorted(v["concepts"]),
+                "arities": dict(sorted(v["arities"].items())),
+            }
+            for d, v in by_dom.items()
+        }
+
+    committed_new_adoptions_all: list[dict[str, Any]] = []
+    committed_stale_upgrades_all: list[dict[str, Any]] = []
+    stream_hist_retention_rates: list[float] = []
+
     for ep in spec.episodes:
         if proposer and proposer.orphan_intent:
             status = "paused_unknown_usage"
@@ -851,13 +879,18 @@ def run_real_hegel_stream(
         last_obs_pre = ep.observations[-1]
         incumbent_nids = sorted(nd.node_id for nd in pre_state.active_nodes(last_obs_pre.domain))
         adopt_before = dict(getattr(eng.engine, "deferred_adoption_stats", {}) or {})
+        pre_dom_concepts = _snapshot_domain_concepts(state)
         exp_b, cand_b = u4r._receipt_count(state, "explain_obligation"), u4r._receipt_count(state, "candidate_eval")
         rep = None
+        ep_ret_rates: list[float] = []
         try:
             for obs in ep.observations:
                 observed.append(obs)
                 with u4r._account_env_context(account_name):
                     rep = eng.hegel_step(state, obs)
+                h_ret = getattr(rep, "historical_retention_rate", None)
+                if isinstance(h_ret, (int, float)) and not isinstance(h_ret, bool) and math.isfinite(float(h_ret)):
+                    ep_ret_rates.append(float(h_ret))
         except InfraExecutionPausedError:
             status = "paused_cli_failure"
             break
@@ -910,6 +943,36 @@ def run_real_hegel_stream(
             if dv != 0:
                 adopt_delta[str(k_ad)] = dv
                 cum_adopt_stats[str(k_ad)] = cum_adopt_stats.get(str(k_ad), 0) + dv
+        post_dom_concepts = _snapshot_domain_concepts(state)
+        ep_obs_domains = {str(o.domain) for o in ep.observations}
+        ep_committed_new: list[dict[str, Any]] = []
+        ep_committed_upgrades: list[dict[str, Any]] = []
+        for h_dom, pre_info in sorted(pre_dom_concepts.items()):
+            if h_dom in ep_obs_domains:
+                continue
+            post_info = post_dom_concepts.get(h_dom)
+            if not post_info or not post_info["concepts"]:
+                continue
+            if post_info["concepts"] == pre_info["concepts"] and post_info["node_ids"] == pre_info["node_ids"]:
+                continue
+            witness = {
+                "episode_index": int(ep.episode_index),
+                "trigger_domain": str(last_obs.domain),
+                "target_domain": h_dom,
+                "before_concepts": list(pre_info["concepts"]),
+                "after_concepts": list(post_info["concepts"]),
+                "after_concept_arities": dict(post_info["arities"]),
+                "max_after_arity": max(post_info["arities"].values(), default=0),
+            }
+            if not pre_info["concepts"]:
+                ep_committed_new.append(witness)
+                committed_new_adoptions_all.append(witness)
+            elif post_info["concepts"] != pre_info["concepts"]:
+                ep_committed_upgrades.append(witness)
+                committed_stale_upgrades_all.append(witness)
+        ep_hist_ret_min = round(min(ep_ret_rates), 6) if ep_ret_rates else None
+        if ep_hist_ret_min is not None:
+            stream_hist_retention_rates.append(ep_hist_ret_min)
         zc_gate_obj = dt0.get("zero_call_gate") if isinstance(dt0.get("zero_call_gate"), dict) else {}
         zc_gate_reason = str(zc_gate_obj.get("reason") or ("passed" if gate_passed else "gate_failed"))
         pol_sel = str(dt0.get("policy_selected_action") or dt0.get("selected_meta_action") or "")
@@ -934,6 +997,8 @@ def run_real_hegel_stream(
             "llm_called": bool(calls_ep > 0),
             "paid_call_reason": "none" if calls_ep == 0 else (zc_gate_reason if zc_gate_reason != "passed" else (override_reason or auth_act or "policy_explore")),
             "deferred_adoption_delta": adopt_delta,
+            "committed_historical_adoptions": ep_committed_new,
+            "committed_stale_concept_upgrades": ep_committed_upgrades,
         }
         episode_timeline.append({
             "episode_index": int(ep.episode_index),
@@ -951,6 +1016,7 @@ def run_real_hegel_stream(
             "episode_utility": u4ext.probe_utility(ev_probes_s),
             "episode_rmse_physical": round(float(np.mean(ev_rmses)), 6) if ev_rmses else None,
             "retention_utility": u4ext.probe_utility(ret_probes_s),
+            "historical_retention_rate": ep_hist_ret_min,
             "zero_call_gate_passed": gate_passed,
             "zero_call_closed": bool(calls_ep == 0 and step_valid and gate_passed),
             "zero_call_heldout_success": zc_heldout_ok,
@@ -1039,6 +1105,7 @@ def run_real_hegel_stream(
         "terminal_uncapped_metrics": term_eval.get("uncapped_metrics", {}) if status == "completed" else {},
         "retrospective_regime_metrics": retro_summary,
         "historical_retention_mean": round(float(np.mean(ret_utils)), 6) if ret_utils else None,
+        "min_historical_retention_rate": round(min(stream_hist_retention_rates), 6) if stream_hist_retention_rates else None,
         "forgetting_max_drop": round(float(forgetting_drop), 6),
         "nested_calibration_curve": nested_curve,
         "episode_timeline": episode_timeline,
@@ -1046,6 +1113,14 @@ def run_real_hegel_stream(
         "successful_zero_call_closure_rate": zc_rate,
         "zero_call_heldout_success_rate": zc_heldout_rate,
         "deferred_adoption_stats": dict(cum_adopt_stats),
+        "committed_adoption_summary": {
+            "new_adoption_count": len(committed_new_adoptions_all),
+            "new_multi_arity_adoption_count": sum(1 for w in committed_new_adoptions_all if int(w["max_after_arity"]) >= 2),
+            "stale_concept_upgrade_count": len(committed_stale_upgrades_all),
+            "stale_multi_arity_upgrade_count": sum(1 for w in committed_stale_upgrades_all if int(w["max_after_arity"]) >= 2),
+            "new_adoptions": committed_new_adoptions_all,
+            "stale_concept_upgrades": committed_stale_upgrades_all,
+        },
         "call_ledger": u4r._format_ledger(raw_receipts),
         "non_llm_work": {
             "fits": sum(e["fits_in_episode"] for e in episode_timeline),

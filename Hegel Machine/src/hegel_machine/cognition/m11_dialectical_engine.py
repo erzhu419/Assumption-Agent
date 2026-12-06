@@ -6131,6 +6131,7 @@ class DialecticalRevisionEngine:
         initial_rmse: float,
         external_patch: TheoryPatch | None = None,
         target_domain_override: str | None = None,
+        _casc_comp_cache: dict[str, Any] | None = None,
     ) -> CandidateProposal | None:
         """Unified Mixed-Caller Joint Revision Transaction (`G2` + `G3` + `P0-01B`).
 
@@ -6389,17 +6390,25 @@ class DialecticalRevisionEngine:
             elif dom_batches:
                 if dedup_casc_hist:
                     if comp_map_casc is None:
-                        all_obl_list = list(theory.obligations.values())
-                        casc_reps = measurement_component_representatives(
-                            [obs, *(o.observation for o in all_obl_list)]
-                        )
-                        if 0 in casc_reps:
-                            seen_casc_comps.add(casc_reps[0])
-                        comp_map_casc = {
-                            str(o.evidence_id): casc_reps[idx + 1]
-                            for idx, o in enumerate(all_obl_list)
-                            if (idx + 1) in casc_reps
-                        }
+                        if _casc_comp_cache is not None and "comp_map" in _casc_comp_cache:
+                            comp_map_casc = _casc_comp_cache["comp_map"]
+                            obs_casc_comp = _casc_comp_cache.get("obs_comp")
+                        else:
+                            all_obl_list = list(theory.obligations.values())
+                            casc_reps = measurement_component_representatives(
+                                [obs, *(o.observation for o in all_obl_list)]
+                            )
+                            obs_casc_comp = casc_reps.get(0)
+                            comp_map_casc = {
+                                str(o.evidence_id): casc_reps[idx + 1]
+                                for idx, o in enumerate(all_obl_list)
+                                if (idx + 1) in casc_reps
+                            }
+                            if _casc_comp_cache is not None:
+                                _casc_comp_cache["comp_map"] = comp_map_casc
+                                _casc_comp_cache["obs_comp"] = obs_casc_comp
+                        if obs_casc_comp is not None:
+                            seen_casc_comps.add(obs_casc_comp)
                     for b in dom_batches:
                         ck: int | str = comp_map_casc.get(str(b.evidence_id), str(b.evidence_id))
                         if ck not in seen_casc_comps:
@@ -7155,6 +7164,7 @@ class DialecticalRevisionEngine:
 
         proposals: list[CandidateProposal] = []
         eff_op = "AncestorReweight" if mode == "parametric" else "Generalize"
+        shared_casc_comp_cache: dict[str, Any] = {}
 
         for target_cid in seed_cids:
             c_orig = active_c[target_cid]
@@ -7206,6 +7216,7 @@ class DialecticalRevisionEngine:
                     requested_operation=eff_op,
                     effective_operation=eff_op,
                     initial_rmse=initial_rmse,
+                    _casc_comp_cache=shared_casc_comp_cache,
                 )
                 if prop is not None:
                     proposals.append(prop)

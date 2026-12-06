@@ -323,3 +323,36 @@ def test_p1_06_unmarked_journal_dir_rejected_and_disk_ledger_binds_stream_and_uu
     rep_good = rbench.aggregate_real_benchmark_results(rows, meta={}, expected_streams=2, out_dir=good_dir)
     assert rep_good["ledger_conservation"]["conserved"] is True
     assert rep_good["batch_status"] == "completed"
+
+
+def test_r4_default_budget_and_r3_p2_03_adoption_and_retention_telemetry(tmp_path: Path) -> None:
+    """Round 4: `DEFAULT_CONTEXT_TOKEN_BUDGET == 6500` and `R3-P2-03` emits retention & committed-adoption telemetry."""
+    assert rbench.DEFAULT_CONTEXT_TOKEN_BUDGET == 6500
+    spec = rworlds.build_real_science_lineage("r1_yacht", variant=0)
+    res = rbench.run_real_hegel_stream(
+        spec,
+        "11_U4_FullHegel",
+        out_dir=tmp_path / "r3_p2_03_run",
+        transport="zero_token",
+        use_bwrap_isolation=False,
+    )
+    assert res["status"] == "completed"
+    assert res["protocol_metadata"]["proposal_context_token_budget"] == 6500
+    assert res["min_historical_retention_rate"] is not None
+    assert 0.0 <= float(res["min_historical_retention_rate"]) <= 1.0
+    cas = res["committed_adoption_summary"]
+    assert set(cas) == {
+        "new_adoption_count",
+        "new_multi_arity_adoption_count",
+        "stale_concept_upgrade_count",
+        "stale_multi_arity_upgrade_count",
+        "new_adoptions",
+        "stale_concept_upgrades",
+    }
+    assert cas["new_adoption_count"] == len(cas["new_adoptions"])
+    assert cas["stale_concept_upgrade_count"] == len(cas["stale_concept_upgrades"])
+    for ep in res["episode_timeline"]:
+        assert "historical_retention_rate" in ep
+        tr = ep["episode_diagnostic_trace"]
+        assert isinstance(tr["committed_historical_adoptions"], list)
+        assert isinstance(tr["committed_stale_concept_upgrades"], list)

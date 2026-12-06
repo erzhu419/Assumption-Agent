@@ -1198,16 +1198,24 @@ def _build_u5_bounded_proposer_context(
         )
 
     ranked_wh = sorted(all_non_revoked_wh, key=_wh_rank_key)
-    max_initial_wh = 20
+    max_initial_wh = 10
     selected_wh_tuples = [
         wt for idx, wt in enumerate(ranked_wh)
         if idx < max_initial_wh
         or str(wt[2].get("source_node_id", "")) in pinned_current_id_set
         or str(wt[2].get("target_node_id", "")) in pinned_current_id_set
     ]
+    wh_rank_pos = {wt[0]: idx for idx, wt in enumerate(ranked_wh)}
+    wh_touches_current = {
+        wt[0]
+        for wt in ranked_wh
+        if str(wt[2].get("source_node_id", "")) in pinned_current_id_set
+        or str(wt[2].get("target_node_id", "")) in pinned_current_id_set
+    }
+    selected_wh_id_set = {wt[0] for wt in selected_wh_tuples}
 
-    # Chronological `historical_prefix_summary` (uniform 4-row preview before overflow -> append-only prefix!).
-    max_initial_prefix_entries = 48
+    # Chronological `historical_prefix_summary` (uniform 2-row preview before overflow -> append-only prefix!).
+    max_initial_prefix_entries = 24
     if len(hist_obls) <= max_initial_prefix_entries:
         chosen_hist_obls = list(hist_obls)
     else:
@@ -1248,7 +1256,7 @@ def _build_u5_bounded_proposer_context(
             "intervened_var": h_obs.intervened_var,
         }
 
-    prefix_history = [_build_prefix_entry(obl, preview_cap=4) for obl in chosen_hist_obls]
+    prefix_history = [_build_prefix_entry(obl, preview_cap=2) for obl in chosen_hist_obls]
     prefix_status = {
         obl.evidence_id: {
             "epistemic_status": str(obl.epistemic_status),
@@ -1330,7 +1338,7 @@ def _build_u5_bounded_proposer_context(
                 dom_values_digest.get(d, ""),
             ),
         )
-        selected_hist_dom_set = {str(obs.domain), *ranked_cross_history_domains[:15]}
+        selected_hist_dom_set = {str(obs.domain), *ranked_cross_history_domains[:7]}
         u24_sections = _build_u2_4_dialectical_sections(
             public_state=public_state,
             obs=obs,
@@ -1393,10 +1401,66 @@ def _build_u5_bounded_proposer_context(
                 "symbolic_mechanism": _compact_symbolic_mechanism((getattr(nd_a, "metadata", None) or {}).get("symbolic_mechanism")),
                 "version": int(getattr(nd_a, "version", 1)),
             }
-            for nd_a in archived_candidates[:12]
+            for nd_a in archived_candidates[:8]
         ]
         payload["u4_direct_full_theory_allowed"] = u4_direct_full_theory_allowed is None or bool(u4_direct_full_theory_allowed)
         payload["schema_version"] = "u4_empowered_context_v6"
+
+    # Bound epistemic_debt / persistent_epistemic_debt up front via ID-free deterministic ranking so stale
+    # cross-domain debt never starves active_theory_nodes or bloats late prompts.
+    obl_by_eid = {str(o.evidence_id): o for o in prefix_obligations}
+    _debt_id_keys = frozenset({
+        "evidence_id", "domain", "wormhole_id", "node_id", "target_node_id", "source_node_id", "concept_id",
+    })
+
+    def _debt_is_current(item: dict[str, Any]) -> bool:
+        if "domain" in item and item.get("domain") is not None:
+            return str(item.get("domain", "")) == str(obs.domain)
+        wid_d = str(item.get("wormhole_id") or "")
+        return bool(wid_d and wid_d in wh_touches_current)
+
+    def _debt_rank_key(item: dict[str, Any]) -> tuple[Any, ...]:
+        dom_d = str(item.get("domain") or "")
+        eid_d = str(item.get("evidence_id") or "")
+        wid_d = str(item.get("wormhole_id") or "")
+        is_cur = _debt_is_current(item)
+        obl_d = obl_by_eid.get(eid_d)
+        raw_step = item.get("step_index")
+        if obl_d is not None:
+            step_d = int(obl_d.observation.step_index)
+            batch_sig: tuple[Any, ...] = _u5_batch_content(obl_d.observation)
+        else:
+            step_d = int(raw_step) if isinstance(raw_step, int) and not isinstance(raw_step, bool) else dom_max_step.get(dom_d, -1)
+            batch_sig = ()
+        non_id_fields = {k: v for k, v in item.items() if k not in _debt_id_keys}
+        content_sig = json.dumps(non_id_fields, sort_keys=True, separators=(",", ":"), default=str)
+        return (
+            0 if is_cur else 1,
+            0 if dom_d in dom_best_donor_rank else 1,
+            dom_best_donor_rank.get(dom_d, 9999),
+            wh_rank_pos.get(wid_d, 999999),
+            -step_d,
+            -dom_support_rows.get(dom_d, 0),
+            str(item.get("kind", "")),
+            str(item.get("status", "")),
+            dom_values_digest.get(dom_d, ""),
+            batch_sig,
+            content_sig,
+        )
+
+    def _bound_debt_list(items: list[dict[str, Any]], *, filter_wh: bool, max_cur: int = 8, max_cross: int = 4) -> list[dict[str, Any]]:
+        filtered = [
+            it for it in items
+            if isinstance(it, dict) and (not filter_wh or not it.get("wormhole_id") or str(it.get("wormhole_id")) in selected_wh_id_set)
+        ]
+        cur_items = sorted((it for it in filtered if _debt_is_current(it)), key=_debt_rank_key)[:max_cur]
+        cross_items = sorted((it for it in filtered if not _debt_is_current(it)), key=_debt_rank_key)[:max_cross]
+        return [*cur_items, *cross_items]
+
+    if payload.get("epistemic_debt"):
+        payload["epistemic_debt"] = _bound_debt_list(payload["epistemic_debt"], filter_wh=True)
+    if payload.get("persistent_epistemic_debt"):
+        payload["persistent_epistemic_debt"] = _bound_debt_list(payload["persistent_epistemic_debt"], filter_wh=False)
 
     overflow_actions: list[str] = []
     total_eligible_nodes_count = len(all_eligible_active_nodes)
@@ -1517,6 +1581,23 @@ def _build_u5_bounded_proposer_context(
             payload["u4_archived_living_tree_nodes"] = []
             overflow_actions.append("drop_u4_archived_living_tree_nodes")
             est = _sync_and_estimate(wire=wire)
+
+        # Step 1B: Trim cross-domain `epistemic_debt` / `persistent_epistemic_debt` before trimming history or donors.
+        if est > proposal_context_token_budget:
+            trimmed_debt = False
+            if payload.get("epistemic_debt"):
+                cur_debt = [d for d in payload["epistemic_debt"] if _debt_is_current(d)]
+                if len(cur_debt) < len(payload["epistemic_debt"]):
+                    payload["epistemic_debt"] = cur_debt
+                    trimmed_debt = True
+            if payload.get("persistent_epistemic_debt"):
+                cur_pdebt = [d for d in payload["persistent_epistemic_debt"] if _debt_is_current(d)]
+                if len(cur_pdebt) < len(payload["persistent_epistemic_debt"]):
+                    payload["persistent_epistemic_debt"] = cur_pdebt
+                    trimmed_debt = True
+            if trimmed_debt:
+                overflow_actions.append("trim_cross_domain_epistemic_debt")
+                est = _sync_and_estimate(wire=wire)
 
         # Step 2: Trim cross-domain `historical_prefix_summary` preview rows / oldest unrelated entries.
         if est > proposal_context_token_budget and payload["historical_prefix_summary"]:
@@ -3511,16 +3592,19 @@ class IsolatedGPTTheoryProposer:
         sandbox_dir: Path,
         stdin_payload: str,
     ) -> _CliAttemptOutput:
-        schema_path = sandbox_dir / "patch_schema.json"
-        instr_path = sandbox_dir / "instructions.txt"
         resp_path = sandbox_dir / "last_message.json"
+        guest_sandbox_dir = BwrapCodexIsolationWrapper.DEFAULT_GUEST_SANDBOX_DIR if self.use_bwrap_isolation else None
+        cli_dir = guest_sandbox_dir if guest_sandbox_dir is not None else str(sandbox_dir)
+        cli_schema = f"{cli_dir}/patch_schema.json" if guest_sandbox_dir is not None else str(sandbox_dir / "patch_schema.json")
+        cli_instr = f"{cli_dir}/instructions.txt" if guest_sandbox_dir is not None else str(sandbox_dir / "instructions.txt")
+        cli_resp = f"{cli_dir}/last_message.json" if guest_sandbox_dir is not None else str(resp_path)
 
         codex_tail: list[str] = [
             "-a",
             "never",
             "exec",
             "-C",
-            str(sandbox_dir),
+            cli_dir,
             "--sandbox",
             "read-only",
             "--skip-git-repo-check",
@@ -3529,11 +3613,11 @@ class IsolatedGPTTheoryProposer:
             "--color",
             "never",
             "--output-schema",
-            str(schema_path),
+            cli_schema,
             "--output-last-message",
-            str(resp_path),
+            cli_resp,
             "-c",
-            f"model_instructions_file={json.dumps(str(instr_path))}",
+            f"model_instructions_file={json.dumps(cli_instr)}",
             "-c",
             "project_doc_max_bytes=0",
             "-c",
@@ -3637,6 +3721,7 @@ class IsolatedGPTTheoryProposer:
             sandbox_dir, routed_codex_script=router,
             codex_real_bin=self.executable if self._custom_executable else None,
             discover_runtime=not self._custom_executable,
+            guest_sandbox_dir=guest_sandbox_dir,
         )
         if self._custom_executable and not require_router:
             account = clean_env.get("CODEX_HOME") or Path.home() / ".codex"
