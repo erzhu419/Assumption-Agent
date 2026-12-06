@@ -1214,31 +1214,9 @@ def _build_u5_bounded_proposer_context(
     }
     selected_wh_id_set = {wt[0] for wt in selected_wh_tuples}
 
-    # Chronological `historical_prefix_summary` (uniform 2-row preview before overflow -> append-only prefix!).
-    max_initial_prefix_entries = 24
-    if len(hist_obls) <= max_initial_prefix_entries:
-        chosen_hist_obls = list(hist_obls)
-    else:
-        must_keep_eids = {
-            obl.observation.evidence_id
-            for obl in hist_obls
-            if obl.observation.domain == obs.domain
-        }
-        other_ranked = sorted(
-            [obl for obl in hist_obls if obl.observation.evidence_id not in must_keep_eids],
-            key=lambda obl: (
-                0 if str(obl.domain) in dom_best_donor_rank else 1,
-                dom_best_donor_rank.get(str(obl.domain), 9999),
-                -int(obl.observation.step_index),
-                dom_values_digest.get(str(obl.domain), ""),
-                _u5_batch_content(obl.observation),
-            ),
-        )
-        keep_set = must_keep_eids | {
-            obl.observation.evidence_id
-            for obl in other_ranked[: max(0, max_initial_prefix_entries - len(must_keep_eids))]
-        }
-        chosen_hist_obls = [obl for obl in hist_obls if obl.observation.evidence_id in keep_set]
+    # Chronological `historical_prefix_summary` (uniform 2-row preview, strictly append-only before overflow;
+    # any cross-domain eviction happens transparently in overflow Step 2 with `overflow_applied=True`).
+    chosen_hist_obls = list(hist_obls)
 
     def _build_prefix_entry(obl: Any, preview_cap: int) -> dict[str, Any]:
         h_obs = obl.observation
@@ -1406,61 +1384,112 @@ def _build_u5_bounded_proposer_context(
         payload["u4_direct_full_theory_allowed"] = u4_direct_full_theory_allowed is None or bool(u4_direct_full_theory_allowed)
         payload["schema_version"] = "u4_empowered_context_v6"
 
-    # Bound epistemic_debt / persistent_epistemic_debt up front via ID-free deterministic ranking so stale
-    # cross-domain debt never starves active_theory_nodes or bloats late prompts.
+    # Bound epistemic_debt / persistent_epistemic_debt up front via strictly ID-free deterministic ranking
+    # (allowlist of structural non-ID fields + resolved evidence batch content + wormhole rank positions).
     obl_by_eid = {str(o.evidence_id): o for o in prefix_obligations}
-    _debt_id_keys = frozenset({
-        "evidence_id", "domain", "wormhole_id", "node_id", "target_node_id", "source_node_id", "concept_id",
-    })
+    _debt_structural_keys = (
+        "kind",
+        "status",
+        "source",
+        "step_index",
+        "resolved_at_step",
+        "residual_rmse",
+        "post_disagreement",
+        "unvisited_families",
+        "tolerance",
+        "severity",
+        "resolved",
+    )
+
+    def _debt_wormhole_ids(item: dict[str, Any]) -> list[str]:
+        out_w: list[str] = []
+        if item.get("wormhole_id"):
+            out_w.append(str(item["wormhole_id"]))
+        c_wids = item.get("candidate_wormhole_ids")
+        if isinstance(c_wids, (list, tuple)):
+            out_w.extend(str(w) for w in c_wids if w)
+        return out_w
+
+    def _debt_evidence_obs(item: dict[str, Any]) -> list[WorldObservation]:
+        eids: list[str] = []
+        if item.get("evidence_id"):
+            eids.append(str(item["evidence_id"]))
+        e_refs = item.get("evidence_refs")
+        if isinstance(e_refs, (list, tuple)):
+            eids.extend(str(e) for e in e_refs if e)
+        out_o: list[WorldObservation] = []
+        seen_e: set[str] = set()
+        for eid_k in eids:
+            if eid_k in seen_e:
+                continue
+            seen_e.add(eid_k)
+            if eid_k == str(obs.evidence_id):
+                out_o.append(obs)
+            elif eid_k in obl_by_eid:
+                out_o.append(obl_by_eid[eid_k].observation)
+        return out_o
 
     def _debt_is_current(item: dict[str, Any]) -> bool:
-        if "domain" in item and item.get("domain") is not None:
+        if item.get("domain") is not None and str(item.get("domain", "")) != "":
             return str(item.get("domain", "")) == str(obs.domain)
-        wid_d = str(item.get("wormhole_id") or "")
-        return bool(wid_d and wid_d in wh_touches_current)
+        wids = _debt_wormhole_ids(item)
+        if wids:
+            return any(w in wh_touches_current for w in wids)
+        ref_obs = _debt_evidence_obs(item)
+        if ref_obs:
+            return any(str(o.domain) == str(obs.domain) for o in ref_obs)
+        return False
 
     def _debt_rank_key(item: dict[str, Any]) -> tuple[Any, ...]:
-        dom_d = str(item.get("domain") or "")
-        eid_d = str(item.get("evidence_id") or "")
-        wid_d = str(item.get("wormhole_id") or "")
+        ref_obs = _debt_evidence_obs(item)
+        dom_d = str(item.get("domain") or "") or (str(ref_obs[0].domain) if ref_obs else "")
+        wids = _debt_wormhole_ids(item)
+        wh_pos_tuple = tuple(sorted(wh_rank_pos.get(w, 999999) for w in wids)) if wids else (999999,)
         is_cur = _debt_is_current(item)
-        obl_d = obl_by_eid.get(eid_d)
         raw_step = item.get("step_index")
-        if obl_d is not None:
-            step_d = int(obl_d.observation.step_index)
-            batch_sig: tuple[Any, ...] = _u5_batch_content(obl_d.observation)
+        if ref_obs:
+            step_d = max(int(o.step_index) for o in ref_obs)
+            batch_sigs: tuple[Any, ...] = tuple(sorted(_u5_batch_content(o) for o in ref_obs))
         else:
             step_d = int(raw_step) if isinstance(raw_step, int) and not isinstance(raw_step, bool) else dom_max_step.get(dom_d, -1)
-            batch_sig = ()
-        non_id_fields = {k: v for k, v in item.items() if k not in _debt_id_keys}
-        content_sig = json.dumps(non_id_fields, sort_keys=True, separators=(",", ":"), default=str)
+            batch_sigs = ()
+        struct_fields = {k: item[k] for k in _debt_structural_keys if k in item}
+        struct_sig = json.dumps(struct_fields, sort_keys=True, separators=(",", ":"), default=str)
         return (
             0 if is_cur else 1,
             0 if dom_d in dom_best_donor_rank else 1,
             dom_best_donor_rank.get(dom_d, 9999),
-            wh_rank_pos.get(wid_d, 999999),
+            wh_pos_tuple,
             -step_d,
             -dom_support_rows.get(dom_d, 0),
             str(item.get("kind", "")),
             str(item.get("status", "")),
             dom_values_digest.get(dom_d, ""),
-            batch_sig,
-            content_sig,
+            batch_sigs,
+            struct_sig,
         )
 
-    def _bound_debt_list(items: list[dict[str, Any]], *, filter_wh: bool, max_cur: int = 8, max_cross: int = 4) -> list[dict[str, Any]]:
-        filtered = [
-            it for it in items
-            if isinstance(it, dict) and (not filter_wh or not it.get("wormhole_id") or str(it.get("wormhole_id")) in selected_wh_id_set)
-        ]
+    def _bound_debt_list(items: list[dict[str, Any]], *, max_cur: int = 8, max_cross: int = 4) -> list[dict[str, Any]]:
+        filtered: list[dict[str, Any]] = []
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            if it.get("wormhole_id") and str(it["wormhole_id"]) not in selected_wh_id_set:
+                continue
+            if isinstance(it.get("candidate_wormhole_ids"), (list, tuple)):
+                kept_w = [str(w) for w in it["candidate_wormhole_ids"] if str(w) in selected_wh_id_set]
+                if not kept_w:
+                    continue
+                it = {**it, "candidate_wormhole_ids": kept_w}
+            filtered.append(it)
         cur_items = sorted((it for it in filtered if _debt_is_current(it)), key=_debt_rank_key)[:max_cur]
         cross_items = sorted((it for it in filtered if not _debt_is_current(it)), key=_debt_rank_key)[:max_cross]
         return [*cur_items, *cross_items]
 
     if payload.get("epistemic_debt"):
-        payload["epistemic_debt"] = _bound_debt_list(payload["epistemic_debt"], filter_wh=True)
+        payload["epistemic_debt"] = _bound_debt_list(payload["epistemic_debt"])
     if payload.get("persistent_epistemic_debt"):
-        payload["persistent_epistemic_debt"] = _bound_debt_list(payload["persistent_epistemic_debt"], filter_wh=False)
+        payload["persistent_epistemic_debt"] = _bound_debt_list(payload["persistent_epistemic_debt"])
 
     overflow_actions: list[str] = []
     total_eligible_nodes_count = len(all_eligible_active_nodes)
@@ -1471,16 +1500,26 @@ def _build_u5_bounded_proposer_context(
     identities = dict.fromkeys([
         *nodes_map, *raw_wormholes, *public_state.obligations, obs.evidence_id,
         str(obs.domain), *dom_features, *(str(nd.domain) for nd in nodes_map.values()),
+        *(c["concept_id"] for c in active_concepts_list),
     ])
     surrogates = {str(key): f"@{i:023x}" for i, key in enumerate(identities) if key}
     claim_ids = re.compile(
         r"(?<!\w)(?:" + "|".join(re.escape(key) for key in sorted(surrogates, key=len, reverse=True)) + r")(?!\w)"
     ) if surrogates else None
     id_keyed_maps = {"domain_role_maps", "historical_prefix_status", "boundary_certificates"}
+    debt_text_fields = {"epistemic_debt", "persistent_epistemic_debt", "debt_id", "reason", "claim", "explanation_path"}
+    debt_abs_re = re.compile(r"debt:abstraction:[0-9a-fA-F]{12}")
 
     def _with_surrogates(value: Any, *, field: str = "") -> Any:
         if isinstance(value, str):
-            return surrogates.get(value, value)
+            if value in surrogates:
+                return surrogates[value]
+            if field in debt_text_fields:
+                norm_s = debt_abs_re.sub("@debt_abs_0000000000000", value)
+                if claim_ids is not None:
+                    norm_s = claim_ids.sub(lambda match: surrogates[match[0]], norm_s)
+                return norm_s
+            return value
         if isinstance(value, dict):
             result = {
                 (surrogates.get(key, key) if field in id_keyed_maps else key): _with_surrogates(v, field=key)
@@ -1703,12 +1742,12 @@ def _build_u5_bounded_proposer_context(
         if est > proposal_context_token_budget:
             compacted_aux = False
             if payload.get("epistemic_debt"):
-                cur_debt = [d for d in payload["epistemic_debt"] if d.get("domain") == obs.domain]
+                cur_debt = [d for d in payload["epistemic_debt"] if _debt_is_current(d)]
                 if len(cur_debt) < len(payload["epistemic_debt"]):
                     payload["epistemic_debt"] = cur_debt
                     compacted_aux = True
             if payload.get("persistent_epistemic_debt"):
-                cur_pdebt = [d for d in payload["persistent_epistemic_debt"] if d.get("domain") == obs.domain]
+                cur_pdebt = [d for d in payload["persistent_epistemic_debt"] if _debt_is_current(d)]
                 if len(cur_pdebt) < len(payload["persistent_epistemic_debt"]):
                     payload["persistent_epistemic_debt"] = cur_pdebt
                     compacted_aux = True
@@ -3592,19 +3631,20 @@ class IsolatedGPTTheoryProposer:
         sandbox_dir: Path,
         stdin_payload: str,
     ) -> _CliAttemptOutput:
+        schema_path = sandbox_dir / "patch_schema.json"
+        instr_path = sandbox_dir / "instructions.txt"
         resp_path = sandbox_dir / "last_message.json"
         guest_sandbox_dir = BwrapCodexIsolationWrapper.DEFAULT_GUEST_SANDBOX_DIR if self.use_bwrap_isolation else None
-        cli_dir = guest_sandbox_dir if guest_sandbox_dir is not None else str(sandbox_dir)
-        cli_schema = f"{cli_dir}/patch_schema.json" if guest_sandbox_dir is not None else str(sandbox_dir / "patch_schema.json")
-        cli_instr = f"{cli_dir}/instructions.txt" if guest_sandbox_dir is not None else str(sandbox_dir / "instructions.txt")
-        cli_resp = f"{cli_dir}/last_message.json" if guest_sandbox_dir is not None else str(resp_path)
 
+        # Pass host `sandbox_dir` paths to the host router (`R4-P1-01`), and let
+        # `BwrapCodexIsolationWrapper.verified_codex_argv` rewrite them to `guest_sandbox_dir`
+        # immediately before entering `bwrap`.
         codex_tail: list[str] = [
             "-a",
             "never",
             "exec",
             "-C",
-            cli_dir,
+            str(sandbox_dir),
             "--sandbox",
             "read-only",
             "--skip-git-repo-check",
@@ -3613,11 +3653,11 @@ class IsolatedGPTTheoryProposer:
             "--color",
             "never",
             "--output-schema",
-            cli_schema,
+            str(schema_path),
             "--output-last-message",
-            cli_resp,
+            str(resp_path),
             "-c",
-            f"model_instructions_file={json.dumps(cli_instr)}",
+            f"model_instructions_file={json.dumps(str(instr_path))}",
             "-c",
             "project_doc_max_bytes=0",
             "-c",

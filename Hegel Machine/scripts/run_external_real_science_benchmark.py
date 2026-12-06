@@ -724,6 +724,86 @@ def _eval_probes_pass_tolerance(ev_probes: Sequence[Mapping[str, Any]]) -> bool:
     return True
 
 
+def _snapshot_domain_concepts(th_obj: GlobalTheoryState) -> dict[str, dict[str, Any]]:
+    from hegel_machine.cognition.m11_theory_state import extract_node_called_concepts  # noqa: PLC0415
+
+    act_c = th_obj.active_concept_index()
+    by_dom: dict[str, dict[str, Any]] = {}
+    for nd in th_obj.active_nodes():
+        if nd.layer_role == "concept":
+            continue
+        dom_k = str(nd.domain)
+        rec = by_dom.setdefault(dom_k, {"node_ids": [], "versions": {}, "arities": {}})
+        rec["node_ids"].append(str(nd.node_id))
+        b_vers = (getattr(nd, "metadata", None) or {}).get("bound_concept_versions") or {}
+        for cid in extract_node_called_concepts(nd):
+            if cid in act_c:
+                cid_s = str(cid)
+                ver_v = int(b_vers.get(cid_s, act_c[cid].version))
+                rec["versions"][cid_s] = max(int(rec["versions"].get(cid_s, 0)), ver_v)
+                rec["arities"][cid_s] = len(act_c[cid].input_roles)
+    return {
+        d: {
+            "node_ids": sorted(v["node_ids"]),
+            "versions": dict(sorted(v["versions"].items())),
+            "arities": dict(sorted(v["arities"].items())),
+        }
+        for d, v in by_dom.items()
+    }
+
+
+def _diff_committed_historical_adoptions(
+    pre_concepts: Mapping[str, Mapping[str, Any]],
+    post_concepts: Mapping[str, Mapping[str, Any]],
+    *,
+    episode_index: int,
+    trigger_domain: str,
+    trigger_evidence_id: str,
+    executed_action: str,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Classify read-only per-observation historical concept adoptions and version/ID upgrades (`R4-P1-03`)."""
+    new_adoptions: list[dict[str, Any]] = []
+    stale_upgrades: list[dict[str, Any]] = []
+    for h_dom, pre_info in sorted(pre_concepts.items()):
+        if h_dom == trigger_domain:
+            continue
+        post_info = post_concepts.get(h_dom)
+        if not post_info or not post_info["versions"]:
+            continue
+        pre_vers = pre_info["versions"]
+        post_vers = post_info["versions"]
+        added_or_upgraded = {
+            cid: {
+                "before_version": pre_vers.get(cid),
+                "after_version": int(post_ver),
+                "arity": int(post_info["arities"][cid]),
+            }
+            for cid, post_ver in post_vers.items()
+            if cid not in pre_vers or int(post_ver) > int(pre_vers[cid])
+        }
+        if not added_or_upgraded:
+            continue
+        max_added_arity = max((int(v["arity"]) for v in added_or_upgraded.values()), default=0)
+        witness = {
+            "episode_index": int(episode_index),
+            "trigger_domain": str(trigger_domain),
+            "trigger_evidence_id": str(trigger_evidence_id),
+            "executed_action": str(executed_action),
+            "target_domain": h_dom,
+            "before_concepts": sorted(pre_vers),
+            "before_concept_versions": dict(pre_vers),
+            "after_concepts": sorted(post_vers),
+            "after_concept_versions": dict(post_vers),
+            "added_or_upgraded_concepts": dict(sorted(added_or_upgraded.items())),
+            "max_added_arity": max_added_arity,
+        }
+        if not pre_vers:
+            new_adoptions.append(witness)
+        else:
+            stale_upgrades.append(witness)
+    return new_adoptions, stale_upgrades
+
+
 def run_real_hegel_stream(
     real_spec: RealScienceLineageSpec,
     arm: str,
@@ -828,30 +908,6 @@ def run_real_hegel_stream(
     status = "completed"
     cum_adopt_stats: dict[str, int] = {}
 
-    from hegel_machine.cognition.m11_theory_state import extract_node_called_concepts  # noqa: PLC0415
-
-    def _snapshot_domain_concepts(th_obj: GlobalTheoryState) -> dict[str, dict[str, Any]]:
-        act_c = th_obj.active_concept_index()
-        by_dom: dict[str, dict[str, Any]] = {}
-        for nd in th_obj.active_nodes():
-            if nd.layer_role == "concept":
-                continue
-            dom_k = str(nd.domain)
-            rec = by_dom.setdefault(dom_k, {"node_ids": [], "concepts": set(), "arities": {}})
-            rec["node_ids"].append(str(nd.node_id))
-            for cid in extract_node_called_concepts(nd):
-                if cid in act_c:
-                    rec["concepts"].add(str(cid))
-                    rec["arities"][str(cid)] = len(act_c[cid].input_roles)
-        return {
-            d: {
-                "node_ids": sorted(v["node_ids"]),
-                "concepts": sorted(v["concepts"]),
-                "arities": dict(sorted(v["arities"].items())),
-            }
-            for d, v in by_dom.items()
-        }
-
     committed_new_adoptions_all: list[dict[str, Any]] = []
     committed_stale_upgrades_all: list[dict[str, Any]] = []
     stream_hist_retention_rates: list[float] = []
@@ -879,18 +935,33 @@ def run_real_hegel_stream(
         last_obs_pre = ep.observations[-1]
         incumbent_nids = sorted(nd.node_id for nd in pre_state.active_nodes(last_obs_pre.domain))
         adopt_before = dict(getattr(eng.engine, "deferred_adoption_stats", {}) or {})
-        pre_dom_concepts = _snapshot_domain_concepts(state)
         exp_b, cand_b = u4r._receipt_count(state, "explain_obligation"), u4r._receipt_count(state, "candidate_eval")
         rep = None
         ep_ret_rates: list[float] = []
+        ep_committed_new: list[dict[str, Any]] = []
+        ep_committed_upgrades: list[dict[str, Any]] = []
         try:
             for obs in ep.observations:
                 observed.append(obs)
+                pre_obs_concepts = _snapshot_domain_concepts(state)
                 with u4r._account_env_context(account_name):
                     rep = eng.hegel_step(state, obs)
                 h_ret = getattr(rep, "historical_retention_rate", None)
                 if isinstance(h_ret, (int, float)) and not isinstance(h_ret, bool) and math.isfinite(float(h_ret)):
                     ep_ret_rates.append(float(h_ret))
+                post_obs_concepts = _snapshot_domain_concepts(state)
+                step_new, step_upg = _diff_committed_historical_adoptions(
+                    pre_obs_concepts,
+                    post_obs_concepts,
+                    episode_index=int(ep.episode_index),
+                    trigger_domain=str(obs.domain),
+                    trigger_evidence_id=str(obs.evidence_id),
+                    executed_action=str(getattr(rep, "chosen_action", "")),
+                )
+                ep_committed_new.extend(step_new)
+                committed_new_adoptions_all.extend(step_new)
+                ep_committed_upgrades.extend(step_upg)
+                committed_stale_upgrades_all.extend(step_upg)
         except InfraExecutionPausedError:
             status = "paused_cli_failure"
             break
@@ -943,33 +1014,6 @@ def run_real_hegel_stream(
             if dv != 0:
                 adopt_delta[str(k_ad)] = dv
                 cum_adopt_stats[str(k_ad)] = cum_adopt_stats.get(str(k_ad), 0) + dv
-        post_dom_concepts = _snapshot_domain_concepts(state)
-        ep_obs_domains = {str(o.domain) for o in ep.observations}
-        ep_committed_new: list[dict[str, Any]] = []
-        ep_committed_upgrades: list[dict[str, Any]] = []
-        for h_dom, pre_info in sorted(pre_dom_concepts.items()):
-            if h_dom in ep_obs_domains:
-                continue
-            post_info = post_dom_concepts.get(h_dom)
-            if not post_info or not post_info["concepts"]:
-                continue
-            if post_info["concepts"] == pre_info["concepts"] and post_info["node_ids"] == pre_info["node_ids"]:
-                continue
-            witness = {
-                "episode_index": int(ep.episode_index),
-                "trigger_domain": str(last_obs.domain),
-                "target_domain": h_dom,
-                "before_concepts": list(pre_info["concepts"]),
-                "after_concepts": list(post_info["concepts"]),
-                "after_concept_arities": dict(post_info["arities"]),
-                "max_after_arity": max(post_info["arities"].values(), default=0),
-            }
-            if not pre_info["concepts"]:
-                ep_committed_new.append(witness)
-                committed_new_adoptions_all.append(witness)
-            elif post_info["concepts"] != pre_info["concepts"]:
-                ep_committed_upgrades.append(witness)
-                committed_stale_upgrades_all.append(witness)
         ep_hist_ret_min = round(min(ep_ret_rates), 6) if ep_ret_rates else None
         if ep_hist_ret_min is not None:
             stream_hist_retention_rates.append(ep_hist_ret_min)
@@ -1115,9 +1159,9 @@ def run_real_hegel_stream(
         "deferred_adoption_stats": dict(cum_adopt_stats),
         "committed_adoption_summary": {
             "new_adoption_count": len(committed_new_adoptions_all),
-            "new_multi_arity_adoption_count": sum(1 for w in committed_new_adoptions_all if int(w["max_after_arity"]) >= 2),
+            "new_multi_arity_adoption_count": sum(1 for w in committed_new_adoptions_all if int(w["max_added_arity"]) >= 2),
             "stale_concept_upgrade_count": len(committed_stale_upgrades_all),
-            "stale_multi_arity_upgrade_count": sum(1 for w in committed_stale_upgrades_all if int(w["max_after_arity"]) >= 2),
+            "stale_multi_arity_upgrade_count": sum(1 for w in committed_stale_upgrades_all if int(w["max_added_arity"]) >= 2),
             "new_adoptions": committed_new_adoptions_all,
             "stale_concept_upgrades": committed_stale_upgrades_all,
         },

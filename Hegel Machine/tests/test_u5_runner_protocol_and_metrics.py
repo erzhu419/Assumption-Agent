@@ -356,3 +356,35 @@ def test_r4_default_budget_and_r3_p2_03_adoption_and_retention_telemetry(tmp_pat
         tr = ep["episode_diagnostic_trace"]
         assert isinstance(tr["committed_historical_adoptions"], list)
         assert isinstance(tr["committed_stale_concept_upgrades"], list)
+
+
+def test_r4_p1_03_adoption_diff_handles_version_bump_removal_and_arity_isolation() -> None:
+    """`R4-P1-03`: catches same-ID `v1 -> v2`, ignores pure concept removal, and measures arity ONLY on added/upgraded concepts."""
+    pre = {
+        "d_ver": {"node_ids": ["n1"], "versions": {"c_a": 1}, "arities": {"c_a": 2}},
+        "d_rem": {"node_ids": ["n2"], "versions": {"c_a": 1, "c_b": 1}, "arities": {"c_a": 2, "c_b": 1}},
+        "d_unary": {"node_ids": ["n3"], "versions": {"c_2d": 1, "c_1d_old": 1}, "arities": {"c_2d": 2, "c_1d_old": 1}},
+        "d_new": {"node_ids": ["n4"], "versions": {}, "arities": {}},
+        "d_trig": {"node_ids": ["n5"], "versions": {}, "arities": {}},
+    }
+    post = {
+        "d_ver": {"node_ids": ["n1"], "versions": {"c_a": 2}, "arities": {"c_a": 2}},
+        "d_rem": {"node_ids": ["n2"], "versions": {"c_a": 1}, "arities": {"c_a": 2}},
+        "d_unary": {"node_ids": ["n3"], "versions": {"c_2d": 1, "c_1d_new": 1}, "arities": {"c_2d": 2, "c_1d_new": 1}},
+        "d_new": {"node_ids": ["n4"], "versions": {"c_3d": 1}, "arities": {"c_3d": 3}},
+        "d_trig": {"node_ids": ["n5"], "versions": {"c_3d": 1}, "arities": {"c_3d": 3}},
+    }
+    new_ad, upg = rbench._diff_committed_historical_adoptions(
+        pre, post, episode_index=7, trigger_domain="d_trig", trigger_evidence_id="ev_7", executed_action="Collapse"
+    )
+    # Trigger domain excluded; d_new counted as 3D new adoption.
+    assert [w["target_domain"] for w in new_ad] == ["d_new"]
+    assert new_ad[0]["max_added_arity"] == 3
+    assert new_ad[0]["trigger_evidence_id"] == "ev_7"
+    # d_rem (pure removal) MUST NOT appear! d_ver (v1 -> v2, arity=2) and d_unary (arity=1, NOT 2!) appear accurately!
+    upg_by_dom = {w["target_domain"]: w for w in upg}
+    assert set(upg_by_dom) == {"d_ver", "d_unary"}
+    assert upg_by_dom["d_ver"]["added_or_upgraded_concepts"] == {"c_a": {"before_version": 1, "after_version": 2, "arity": 2}}
+    assert upg_by_dom["d_ver"]["max_added_arity"] == 2
+    assert upg_by_dom["d_unary"]["added_or_upgraded_concepts"] == {"c_1d_new": {"before_version": None, "after_version": 1, "arity": 1}}
+    assert upg_by_dom["d_unary"]["max_added_arity"] == 1

@@ -1461,3 +1461,156 @@ def test_r4_debt_bounded_and_trimmed_before_donors_and_id_invariant() -> None:
     assert [dom_map[d["domain"]] for d in ctx_15k["persistent_epistemic_debt"]] == [
         d["domain"] for d in ctx_ren["persistent_epistemic_debt"]
     ]
+
+
+def test_r4_p1_01_host_router_sees_host_sandbox_while_guest_bwrap_sees_fixed_work(tmp_path: Path) -> None:
+    """`R4-P1-01`: host router receives host `sandbox_dir` on `-C`, while `bwrap` rewrites args to `/home/hegel-codex/work`."""
+    from hegel_machine.cognition.m11_os_isolation import BwrapCodexIsolationWrapper
+
+    sbox = tmp_path / "sb_host_router"
+    sbox.mkdir()
+    wrapper = BwrapCodexIsolationWrapper(
+        sbox,
+        codex_real_bin="/usr/bin/python3",
+        discover_runtime=False,
+        guest_sandbox_dir=BwrapCodexIsolationWrapper.DEFAULT_GUEST_SANDBOX_DIR,
+    )
+    host_args = [
+        "-a", "never", "exec", "-C", str(sbox),
+        "--output-schema", str(sbox / "patch_schema.json"),
+        "--output-last-message", str(sbox / "last_message.json"),
+        "-c", f"model_instructions_file={json.dumps(str(sbox / 'instructions.txt'))}",
+        "--model", "gpt-6.2-sol", "-",
+    ]
+    rewritten = wrapper.rewrite_args_for_guest(host_args)
+    assert rewritten[rewritten.index("-C") + 1] == "/home/hegel-codex/work"
+    assert rewritten[rewritten.index("--output-schema") + 1] == "/home/hegel-codex/work/patch_schema.json"
+    assert rewritten[rewritten.index("--output-last-message") + 1] == "/home/hegel-codex/work/last_message.json"
+    assert f'model_instructions_file="/home/hegel-codex/work/instructions.txt"' in rewritten
+
+    # Verify a fake router receives the HOST sandbox_dir on `-C`, while the wrapped executable inside bwrap receives `/home/hegel-codex/work`!
+    router_log = tmp_path / "router_seen_argv.json"
+    fake_router = tmp_path / "fake_router.py"
+    fake_router.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json, os, pathlib, subprocess, sys\n"
+        f"pathlib.Path({str(router_log)!r}).write_text(json.dumps(sys.argv[1:]), encoding='utf-8')\n"
+        "real_bin = os.environ['CODEX_REAL_BIN']\n"
+        "sys.exit(subprocess.run([real_bin, *sys.argv[1:]], check=False).returncode)\n",
+        encoding="utf-8",
+    )
+    fake_router.chmod(0o755)
+    fake_cli = tmp_path / "fake_cli_inside_bwrap.py"
+    fake_cli.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json, os, pathlib, sys\n"
+        "argv = sys.argv[1:]\n"
+        "out_p = pathlib.Path(argv[argv.index('--output-last-message') + 1])\n"
+        "out_p.write_text(json.dumps({'cwd': os.getcwd(), 'c_arg': argv[argv.index('-C') + 1]}), encoding='utf-8')\n",
+        encoding="utf-8",
+    )
+    fake_cli.chmod(0o755)
+    routed_wrap = BwrapCodexIsolationWrapper(
+        sbox,
+        codex_real_bin=str(fake_cli),
+        routed_codex_script=str(fake_router),
+        discover_runtime=False,
+        guest_sandbox_dir=BwrapCodexIsolationWrapper.DEFAULT_GUEST_SANDBOX_DIR,
+    )
+    acct_dir = tmp_path / "acct_home"
+    acct_dir.mkdir()
+    (acct_dir / "auth.json").write_text("{}", encoding="utf-8")
+    with routed_wrap.routed_launcher_context() as (launcher_path, host_cmd_prefix):
+        import os
+        import subprocess
+        cp = subprocess.run(
+            [*host_cmd_prefix, *host_args],
+            env={**os.environ, "CODEX_REAL_BIN": str(launcher_path), "CODEX_HOME": str(acct_dir)},
+            capture_output=True, text=True, check=False,
+        )
+    assert cp.returncode == 0, cp.stderr
+    router_seen = json.loads(router_log.read_text(encoding="utf-8"))
+    assert router_seen[router_seen.index("-C") + 1] == str(sbox)
+    guest_seen = json.loads((sbox / "last_message.json").read_text(encoding="utf-8"))
+    assert guest_seen == {"cwd": "/home/hegel-codex/work", "c_arg": "/home/hegel-codex/work"}
+
+
+def test_r4_p1_02_and_p2_01_p2_02_engine_debt_id_invariance_wormholes_and_append_only_prefix() -> None:
+    """Closures for `R4-P1-02` (9 same-domain engine debts), `R4-P2-01` (25-entry append-only), and `R4-P2-02` (wormhole lists)."""
+    # 1. `R4-P1-02`: 9 same-domain engine-shaped persistent debts (`debt_id`, `evidence_refs`, `reason`) -> reversing IDs keeps IDENTICAL steps (8..1)!
+    def _build_9_debt_case(rev: bool) -> dict[str, Any]:
+        th = GlobalTheoryState()
+        dom = "z_dom" if rev else "a_dom"
+        nd = TheoryNode(node_id="z_nd" if rev else "a_nd", domain=dom, layer_role="mid_mechanism", claim="c", basis_terms=["1", "x"], weights=[1.0, 2.0])
+        th.upsert_node(nd)
+        eids = [f"ev_{8 - i:02d}" if rev else f"ev_{i:02d}" for i in range(9)]
+        debts = []
+        for i in range(9):
+            ob = WorldObservation(eids[i], i, dom, ("x",), ((float(i) + 0.5,),), (1.0 + 2.0 * (float(i) + 0.5),), 0.1)
+            th.append_observation(ob)
+            debts.append({
+                "debt_id": f"debt:{dom}:{eids[i]}",
+                "kind": "explanation_debt",
+                "domain": dom,
+                "evidence_refs": [eids[i]],
+                "residual_rmse": 0.25,
+                "reason": f"mismatch on {dom} {eids[i]}",
+                "status": "open",
+            })
+        th.persistent_epistemic_debt = list(reversed(debts)) if rev else list(debts)
+        cur_obs = WorldObservation("ev_cur", 9, dom, ("x",), ((10.0,),), (21.0,), 0.1)
+        diag = ConflictDiagnosis(dom, cur_obs.evidence_id, "residual_exceeds_tolerance", 0.5, 0.1, [nd.node_id], ["Generalize"])
+        blk = RevisionBlanketResult(cur_obs.evidence_id, [nd.node_id], [nd.node_id], [nd.node_id], [], [], [], False)
+        ctx = bridge.build_public_proposer_context(
+            public_state=th, obs=cur_obs, diagnosis=diag, blanket=blk,
+            allowed_operations=bridge.allowed_operations_for_engine_arm("FullHegel", allow_concept_invention=True),
+            allow_concept_invention=True, dialectical_context=True, generation_context=True, u4_empowered_context=True,
+            context_policy_version="u5_bounded_prefix_v1", proposal_context_token_budget=15000,
+        )
+        eid_to_step = {eids[i]: i for i in range(9)}
+        return {"steps": [eid_to_step[d["evidence_refs"][0]] for d in ctx["persistent_epistemic_debt"]], "ctx": ctx}
+
+    fwd = _build_9_debt_case(rev=False)
+    rev = _build_9_debt_case(rev=True)
+    assert fwd["steps"] == list(range(8, 0, -1))
+    assert rev["steps"] == fwd["steps"]
+
+    # 2. `R4-P2-01`: 25 historical entries fit inside 15000 budget with `overflow_applied=False` and ZERO silent eviction of step 0!
+    th25 = GlobalTheoryState()
+    for i in range(25):
+        ob = WorldObservation(f"e25_{i:02d}", i, f"dm_{i:02d}", ("x",), ((float(i),), (float(i) + 0.5,)), (float(i), float(i) + 1.0), 0.1)
+        th25.append_observation(ob)
+    obs25 = WorldObservation("e25_25", 25, "dm_25", ("x",), ((25.0,),), (25.0,), 0.1)
+    d25 = ConflictDiagnosis("dm_25", "e25_25", "unexplained_domain", 1.0, 0.1, [], ["Specialize"])
+    b25 = RevisionBlanketResult("e25_25", [], [], [], [], [], [], False)
+    ctx25 = bridge.build_public_proposer_context(
+        public_state=th25, obs=obs25, diagnosis=d25, blanket=b25,
+        allowed_operations=bridge.allowed_operations_for_engine_arm("FullHegel", allow_concept_invention=True),
+        allow_concept_invention=True, dialectical_context=True, generation_context=True, u4_empowered_context=True,
+        context_policy_version="u5_bounded_prefix_v1", proposal_context_token_budget=15000,
+    )
+    assert ctx25["context_selection_manifest"]["overflow_applied"] is False
+    assert [e["step_index"] for e in ctx25["historical_prefix_summary"]] == list(range(25))
+
+    # 3. `R4-P2-02`: `candidate_wormhole_ids` filtered to selected wormholes AND current-touching wormhole debt preserved across Step 1B & Step 4B!
+    th_w, obs_w, diag_w, blk_w = _build_synthetic_45_domain_theory()
+    # Find a wormhole touching current domain `nd_44` and an excluded wormhole far away.
+    cur_wh_id = next(
+        wid for wid, wh in th_w.wormholes.items()
+        if wh.source_node_id == "nd_44" or wh.target_node_id == "nd_44"
+    )
+    th_w.persistent_epistemic_debt = [
+        {"debt_id": "debt:abstraction:111111111111", "kind": "abstraction_debt", "candidate_wormhole_ids": [cur_wh_id, "wh_nonexistent_unselected"], "status": "open"},
+        {"debt_id": "debt:abstraction:222222222222", "kind": "abstraction_debt", "candidate_wormhole_ids": ["wh_nonexistent_unselected"], "status": "open"},
+        {"debt_id": "debt:cross:00", "kind": "explanation_debt", "domain": "d_00", "evidence_refs": ["ev_00"], "status": "open"},
+    ]
+    ctx_w = bridge.build_public_proposer_context(
+        public_state=th_w, obs=obs_w, diagnosis=diag_w, blanket=blk_w,
+        allowed_operations=bridge.allowed_operations_for_engine_arm("FullHegel", allow_concept_invention=True),
+        allow_concept_invention=True, dialectical_context=True, generation_context=True, u4_empowered_context=True,
+        context_policy_version="u5_bounded_prefix_v1", proposal_context_token_budget=1800,
+    )
+    # Current-touching abstraction debt survives Step 1B AND Step 4B with unselected wormhole pruned; cross-domain debt is dropped!
+    surv = ctx_w["persistent_epistemic_debt"]
+    assert len(surv) == 1
+    assert surv[0]["candidate_wormhole_ids"] == [cur_wh_id]

@@ -623,6 +623,43 @@ class BwrapCodexIsolationWrapper:
             raise RuntimeError(f"Fail-closed G01 isolation breach detected: {payload}")
         return payload
 
+    def rewrite_args_for_guest(self, args: Sequence[str]) -> list[str]:
+        """Rewrite host `sandbox_dir` paths to `guest_sandbox_dir` AFTER host routing, immediately before `bwrap`."""
+        if self.guest_sandbox_dir is None:
+            return [str(a) for a in args]
+        s_dir = str(self.sandbox_dir)
+        g_dir = self.guest_sandbox_dir
+        s_prefix = s_dir.rstrip("/") + "/"
+        g_prefix = g_dir.rstrip("/") + "/"
+        out: list[str] = []
+        for raw in args:
+            a = str(raw)
+            if a == s_dir:
+                out.append(g_dir)
+            elif a.startswith(s_prefix):
+                out.append(g_prefix + a[len(s_prefix) :])
+            elif "=" in a:
+                k, v = a.split("=", 1)
+                if v == s_dir:
+                    out.append(f"{k}={g_dir}")
+                elif v.startswith(s_prefix):
+                    out.append(f"{k}={g_prefix}{v[len(s_prefix):]}")
+                elif len(v) >= 2 and v[0] == '"' and v[-1] == '"':
+                    try:
+                        dec = json.loads(v)
+                    except ValueError:
+                        dec = None
+                    if isinstance(dec, str) and (dec == s_dir or dec.startswith(s_prefix)):
+                        rewritten = g_dir if dec == s_dir else (g_prefix + dec[len(s_prefix) :])
+                        out.append(f"{k}={json.dumps(rewritten)}")
+                    else:
+                        out.append(a)
+                else:
+                    out.append(a)
+            else:
+                out.append(a)
+        return out
+
     @contextmanager
     def verified_codex_argv(
         self, args: Sequence[str], *, codex_home: str | Path, scratch_dir: Path | None = None,
@@ -630,7 +667,8 @@ class BwrapCodexIsolationWrapper:
         """Verify and dispatch using the same staged profile and runtime mounts."""
         with self._stage_profile(codex_home, scratch_dir=scratch_dir) as staged:
             self.verify_kernel_isolation_preflight(_staged_profile=staged)
-            yield self.build_bwrap_argv(["/usr/local/bin/codex-real", *args], staged_profile=staged)
+            guest_args = self.rewrite_args_for_guest(args)
+            yield self.build_bwrap_argv(["/usr/local/bin/codex-real", *guest_args], staged_profile=staged)
 
     def render_launcher_shell_script(self) -> str:
         """Render the host router launcher that receives the selected account's CODEX_HOME."""
