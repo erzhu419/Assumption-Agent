@@ -1567,3 +1567,34 @@ def test_aldd_t35_reentrant_birth_rolls_back(representation: str, callback_loss:
     system.observe_and_update_causal(rec, 0)
     assert system.ledger.get("step") is rec and system._observed_online_eids == {"step"}
     assert agg.current_step == agg._mutation_seq == 1 and agg.next_birth_id == 1
+
+    # Deepcopy and pickle round trips must preserve shared-ledger sibling aggregator rollback!
+    import pickle
+    base_g = ALDDGraph((1,))
+    base_b = FlatDynamicScopedBank((1,), ledger=base_g.ledger, auth_store=base_g.auth_store)
+    for g_copy, b_copy in (
+        deepcopy((base_g, base_b)),
+        pickle.loads(pickle.dumps((base_g, base_b))),
+    ):
+        assert g_copy.ledger is b_copy.ledger
+        act = g_copy if representation == "graph" else b_copy
+        sib = b_copy if representation == "graph" else g_copy
+        before_bytes = pickle.dumps((g_copy, b_copy))
+        for sib_mut in (
+            lambda: sib.aggregator.register_expert(0),
+            lambda: sib.aggregator.register_fixed_prior_expert(0, 0.1),
+            lambda: sib.aggregator.step_abstain_all(0),
+            lambda: sib.aggregator.update({0: 0.5}, 1.0, 0),
+        ):
+            for ret_val in (0.0, math.nan):
+                def _cb(p, y, _m=sib_mut, _rv=ret_val):
+                    try:
+                        _m()
+                    except RuntimeError:
+                        pass
+                    return _rv
+
+                with pytest.raises((RuntimeError, ValueError)):
+                    act.observe_and_update_causal(rec, 0, loss_fn=_cb)
+                assert pickle.dumps((g_copy, b_copy)) == before_bytes
+                assert len(g_copy.ledger) == 0 and g_copy.aggregator.current_step == 0 and b_copy.aggregator.current_step == 0

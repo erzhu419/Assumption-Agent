@@ -1642,6 +1642,18 @@ class BirthTimeSpecialistAggregator:
         self._in_observe: bool = False
         self._observe_tainted: bool = False
 
+    def __getstate__(self) -> Tuple[Dict[str, Any], Optional[EvidenceLedger]]:
+        return dict(self.__dict__), _AGGREGATOR_LEDGER.get(self)
+
+    def __setstate__(self, state: Any) -> None:
+        if isinstance(state, tuple) and len(state) == 2 and isinstance(state[0], dict):
+            attrs, ledger = state
+            self.__dict__.update(attrs)
+            if ledger is not None:
+                _AGGREGATOR_LEDGER[self] = ledger
+        elif isinstance(state, dict):
+            self.__dict__.update(state)
+
     def slot_prior_mass(self, birth_id: int, role: str = "default") -> float:
         if birth_id == 0:
             return self.rho_root
@@ -1955,6 +1967,7 @@ def _stage_online_score(
 ) -> Tuple[BirthTimeSpecialistAggregator, float, Dict[int, float]]:
     # The aggregator's maps contain immutable numeric values and role names.
     staged = copy(agg)
+    _AGGREGATOR_LEDGER.pop(staged, None)
     vars(staged).update({k: v.copy() for k, v in vars(agg).items() if isinstance(v, dict)})
     staged._in_observe = False
     staged._observe_tainted = False
@@ -2077,6 +2090,21 @@ class ALDDGraph:
         self.nodes["u0_root"] = root
         self.birth_to_node[0] = "u0_root"
         root._fitted_dep_digest = self._node_dependency_digest(root)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        object.__setattr__(self, name, value)
+        if name in ("aggregator", "ledger"):
+            agg = self.__dict__.get("aggregator")
+            ledger = self.__dict__.get("ledger")
+            if agg is not None and ledger is not None:
+                _AGGREGATOR_LEDGER[agg] = ledger
+
+    def __setstate__(self, state: Dict[str, Any]) -> None:
+        self.__dict__.update(state)
+        agg = self.__dict__.get("aggregator")
+        ledger = self.__dict__.get("ledger")
+        if agg is not None and ledger is not None:
+            _AGGREGATOR_LEDGER[agg] = ledger
 
     def _node_dependency_digest(
         self, node: ALDDNode, parent_ids: Optional[Iterable[str]] = None,
@@ -2586,6 +2614,21 @@ class FlatDynamicScopedBank:
         }
         self.node_id_to_bid["u0_root"] = 0
         self.entries[0]["_fitted_dep_digest"] = self._entry_dependency_digest(0)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        object.__setattr__(self, name, value)
+        if name in ("aggregator", "ledger"):
+            agg = self.__dict__.get("aggregator")
+            ledger = self.__dict__.get("ledger")
+            if agg is not None and ledger is not None:
+                _AGGREGATOR_LEDGER[agg] = ledger
+
+    def __setstate__(self, state: Dict[str, Any]) -> None:
+        self.__dict__.update(state)
+        agg = self.__dict__.get("aggregator")
+        ledger = self.__dict__.get("ledger")
+        if agg is not None and ledger is not None:
+            _AGGREGATOR_LEDGER[agg] = ledger
 
     def _entry_dependency_digest(self, bid: int) -> _PosteriorDependencies:
         entry = self.entries[bid]
