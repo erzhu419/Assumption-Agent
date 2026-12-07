@@ -679,3 +679,21 @@ def test_codex_r5_poison_proof_kind_intercept_only_and_paired_edge_cases() -> No
         mod._paired_seed_stats([0.8, 0.9], [0.8])
     with pytest.raises(ValueError):
         mod._paired_seed_stats([0.8, float("nan")], [0.8, 0.9])
+
+    # Exercise internal duplicate block_seed aggregation guard directly with distinct CLI seeds & stubbed worker
+    import sys as _sys
+    orig_argv = list(_sys.argv)
+    orig_worker = mod._run_seed_block_worker
+    try:
+        mod._run_seed_block_worker = lambda t: {
+            "block": {"block_seed": 9999, "regimes": {}},
+            "tot_off_conf": 0,
+            "tot_on_conf": 0,
+            "tot_ret": 0,
+        }
+        _sys.argv = ["run_tcal_internal_prog_pilot.py", "--seeds", "7001,7002", "--workers", "1"]
+        with pytest.raises(ValueError, match="Duplicate block_seed"):
+            mod.main()
+    finally:
+        mod._run_seed_block_worker = orig_worker
+        _sys.argv = orig_argv
