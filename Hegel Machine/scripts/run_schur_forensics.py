@@ -30,7 +30,8 @@ from hegel_machine.cognition.schur_profiled_ridge_forensics import (  # noqa: E4
 
 
 def main() -> None:
-    worktree_root = Path(__file__).resolve().parents[2]
+    hegel_root = Path(__file__).resolve().parents[1]
+    worktree_root = hegel_root.parent
     default_out = (
         worktree_root
         / "workflow"
@@ -38,9 +39,12 @@ def main() -> None:
         / "batch_002_schur_forensics_tcal_c0_sygus_v2"
         / "forensics_schur_p2_p4.json"
     )
+    default_results_mirror = hegel_root / "results" / "forensics_schur_p2_p4.json"
 
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", type=Path, default=default_out)
+    ap.add_argument("--results-out", type=Path, default=default_results_mirror)
+    ap.add_argument("--no-results-mirror", action="store_true")
     ap.add_argument("--n-prog-seeds", type=int, default=len(DEFAULT_PROG_FORENSICS_SEEDS))
     ap.add_argument("--n-slia-seeds", type=int, default=len(DEFAULT_SLIA_FORENSICS_SEEDS))
     ap.add_argument("--skip-eval-top-b", action="store_true")
@@ -55,17 +59,24 @@ def main() -> None:
         include_eval_top_b=not args.skip_eval_top_b,
     )
 
+    payload = json.dumps(report, indent=2, sort_keys=True) + "\n"
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    args.out.write_text(payload, encoding="utf-8")
+    if not args.no_results_mirror and args.results_out != args.out:
+        args.results_out.parent.mkdir(parents=True, exist_ok=True)
+        args.results_out.write_text(payload, encoding="utf-8")
 
     gg = report["global_gates"]
     el = report["elapsed_sec"]
     print(
         f"=== R2-P1 SCHUR-COMPLEMENT PROFILED-RIDGE FORENSICS "
-        f"(Matrices={gg['total_matrices_verified']}, Elapsed={el['total']:.2f}s, Verdict={gg['VERDICT']}) ==="
+        f"(Matrices={gg['total_matrices_verified']}, Elapsed={el['total']:.2f}s, "
+        f"all_passed={gg['all_passed']}, Verdict={gg['VERDICT']}) ==="
     )
     print(
-        f"Max Schur/Identity Abs Err = {gg['overall_max_schur_and_identity_abs_err']:.3e} "
+        f"Max Identity Err = {gg['overall_max_schur_and_identity_abs_err']:.3e} "
+        f"| Max MatrixID Err = {gg['overall_max_matrix_lam_WP_Minv_vs_SR_PR_abs_err']:.3e} "
+        f"| Max QR-Factored Err = {gg['overall_max_QR_factored_vs_explicit_abs_err']:.3e} "
         f"| min_eig(S_R) = {gg['overall_min_eig_S_R']:.3e} "
         f"| min_eig(Q_R) = {gg['overall_min_eig_Q_R']:.3e}"
     )
@@ -109,13 +120,24 @@ def main() -> None:
         )
         if dom["offline_eval_unrefuted_top_b_mean"] is not None:
             eb = dom["offline_eval_unrefuted_top_b_mean"]
+            sr_all = eb["solve_rate_all_tasks"]
+            sr_adm = eb["solve_rate_nonempty_admitted"]
             print(
-                f"  Eval Top-B    : B01={eb['B01']:.4f}, B01_MatchLam={eb['B01_MatchedLam']:.4f}, "
-                f"B11_Base={eb['B11_Base']:.4f}, ZeroW0={eb['B11_ProofZeroW0']:.4f}, "
-                f"Signed={eb['S_SignedPrior_plus_C0']:.4f}"
+                f"  Eval Top-B (all N={eb['n_total_tasks_mean']:.1f})      : "
+                f"B01={sr_all['B01']:.4f}, B01_MatchLam={sr_all['B01_MatchedLam']:.4f}, "
+                f"B11_Base={sr_all['B11_Base']:.4f}, ZeroW0={sr_all['B11_ProofZeroW0']:.4f}, "
+                f"Signed={sr_all['S_SignedPrior_plus_C0']:.4f}"
+            )
+            print(
+                f"  Eval Top-B (admitted={eb['n_nonempty_admitted_mean']:.1f}) : "
+                f"B01={sr_adm['B01']:.4f}, B01_MatchLam={sr_adm['B01_MatchedLam']:.4f}, "
+                f"B11_Base={sr_adm['B11_Base']:.4f}, ZeroW0={sr_adm['B11_ProofZeroW0']:.4f}, "
+                f"Signed={sr_adm['S_SignedPrior_plus_C0']:.4f}"
             )
 
     print(f"\nSaved JSON ledger: {args.out}")
+    if not args.no_results_mirror and args.results_out != args.out:
+        print(f"Mirrored JSON ledger: {args.results_out}")
 
 
 if __name__ == "__main__":

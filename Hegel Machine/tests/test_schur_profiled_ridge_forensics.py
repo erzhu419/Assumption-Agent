@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 from pathlib import Path
 import sys
 
@@ -16,11 +17,15 @@ from hegel_machine.cognition.dir_a_continual_policy import FamilyAdapter
 from hegel_machine.cognition.external_sygus_slia_p4 import prepare_sygus_slia_corpus
 from hegel_machine.cognition.schur_profiled_ridge_forensics import (
     OfflineDesignBundle,
+    _summarize_domain_records,
     analyze_design_bundle,
+    build_global_gates,
+    check_record_verification_gate,
     compute_schur_profiled_ridge,
     exact_min_eig_centering_operator,
     extract_prog_p2_design_bundle,
     extract_sygus_p4_design_bundle,
+    precompute_slia_task_eval_cache,
 )
 
 
@@ -173,7 +178,10 @@ def test_frozen_internal_prog_p2_schur_and_counterfactual() -> None:
 def test_frozen_external_sygus_slia_p4_split6000_schur_and_inversion() -> None:
     """Verify exact Schur identities and reproduce split-6000 base-score reversal on frozen P4 `SyGuS-SLIA`."""
     corpus = prepare_sygus_slia_corpus(max_cands=1000)
-    bundle, orig_thetas = extract_sygus_p4_design_bundle(6000, "E1_FamilyDisjoint_B12", corpus)
+    eval_cache = precompute_slia_task_eval_cache(corpus)
+    bundle, orig_thetas = extract_sygus_p4_design_bundle(
+        6000, "E1_FamilyDisjoint_B12", corpus, task_eval_cache=eval_cache
+    )
     rec = analyze_design_bundle(bundle, orig_thetas=orig_thetas)
 
     # Confirm exact frozen Split 6000 counts reported in Round-1 audit
@@ -191,9 +199,22 @@ def test_frozen_external_sygus_slia_p4_split6000_schur_and_inversion() -> None:
     assert vs["max_abs_err_cross_term_M_vs_S"] <= 1e-10
     assert vs["max_abs_err_cross_term_M_vs_S_sw_normalized"] <= 1e-12
     assert vs["max_rel_err_cross_term_M_vs_S"] <= 1e-12
+    assert vs["max_abs_err_matrix_lam_WP_Minv_vs_SR_PR"] <= 1e-10
+    assert vs["max_abs_err_QR_factored_vs_explicit"] <= 1e-10
     assert vs["min_eig_S_R"] >= -1e-10
     assert vs["min_eig_Q_R"] >= -1e-10
     assert rec["verification"]["counterfactual_zero_delta_alpha0_err_vs_ZeroW0_orig"] <= 1e-10
+    assert check_record_verification_gate(rec) is True
+
+    # Confirm explicit Top-B denominator labeling on Split 6000 / E1 (P2-1: 3/45 all tasks vs 3/36 nonempty admitted)
+    eb = rec["offline_eval_unrefuted_top_b"]
+    assert eb is not None
+    assert eb["n_total_tasks"] == 45
+    assert eb["n_nonempty_admitted"] == 36
+    assert eb["n_empty_admitted"] == 9
+    assert eb["solved_counts"]["B11_ProofZeroW0"] == 3
+    assert eb["solve_rate_all_tasks"]["B11_ProofZeroW0"] == pytest.approx(3.0 / 45.0)
+    assert eb["solve_rate_nonempty_admitted"]["B11_ProofZeroW0"] == pytest.approx(3.0 / 36.0)
 
     # Confirm base-score inversion under SignedPrior (`w0[-1] = -2.0`) vs uninverted ZeroW0
     inv_z = rec["base_score_inversion"]["B11_ProofZeroW0"]
@@ -203,3 +224,47 @@ def test_frozen_external_sygus_slia_p4_split6000_schur_and_inversion() -> None:
     assert inv_s["frac_s_star_gt_0"] == pytest.approx(1.0)
     assert abs(inv_s["mean_x_ref_beta"] - 0.3199) < 1e-3
     assert abs(inv_s["mean_x_pass_beta"] - 0.1752) < 1e-3
+
+
+@pytest.mark.parametrize(
+    "arm_key",
+    ["B11_ProofZeroW0", "S_SignedPrior_plus_C0"],
+)
+@pytest.mark.parametrize(
+    "residual_key",
+    ["max_abs_err_matrix_lam_WP_Minv_vs_SR_PR", "max_abs_err_QR_factored_vs_explicit"],
+)
+def test_summary_gate_flips_to_fail_when_matrix_identity_or_qr_residual_corrupted(
+    arm_key: str,
+    residual_key: str,
+) -> None:
+    """Regression test for P1-1: corrupting either matrix cross-term or QR factored residual MUST fail summary gates."""
+    bundle = _make_synthetic_bundle(11, heterogeneous_r_weights=True)
+    clean_rec = analyze_design_bundle(bundle)
+    assert check_record_verification_gate(clean_rec) is True
+
+    clean_summary = _summarize_domain_records([clean_rec], ["SYN_TEST"])
+    assert clean_summary["global_verification_bounds"]["all_passed"] is True
+    assert clean_summary["global_verification_bounds"]["verdict"] == "PASS"
+    clean_gates = build_global_gates(clean_summary, clean_summary)
+    assert clean_gates["all_passed"] is True
+    assert clean_gates["VERDICT"] == "PASS"
+    assert clean_gates["verdict"] == "PASS"
+
+    for bad_val in (1.01e-10, 1.0):
+        bad_rec = copy.deepcopy(clean_rec)
+        bad_rec["verification"][arm_key][residual_key] = bad_val
+        assert check_record_verification_gate(bad_rec) is False
+
+        bad_summary = _summarize_domain_records([bad_rec], ["SYN_TEST"])
+        gvb = bad_summary["global_verification_bounds"]
+        assert gvb[residual_key] == pytest.approx(bad_val)
+        assert gvb["all_schur_errors_le_1e_10"] is False
+        assert gvb["all_passed"] is False
+        assert gvb["verdict"] == "FAIL"
+
+        bad_gates = build_global_gates(bad_summary, clean_summary)
+        assert bad_gates["all_identities_le_1e_10"] is False
+        assert bad_gates["all_passed"] is False
+        assert bad_gates["VERDICT"] == "FAIL"
+        assert bad_gates["verdict"] == "FAIL"

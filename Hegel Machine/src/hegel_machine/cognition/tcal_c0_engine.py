@@ -35,6 +35,9 @@ TCAL_ARMS: Tuple[str, ...] = (
     "C5b_ShuffledProof_Subspace_C0",
 )
 
+# Canonical matched L2 regularization grid shared IDENTICALLY across C1, C2, C3, C4a, C4b, C5a, C5b!
+DEFAULT_L2_GRID: Tuple[float, ...] = (1e-3, 1e-2, 5e-2, 2e-1, 1.0, 3.0)
+
 
 # ---------------------------------------------------------------------------
 # Numerically Stable Primitives & Convex Solvers
@@ -242,6 +245,8 @@ def _solve_nuclear_mtl_fista(
     Y_b = b.copy()
     t_fista = 1.0
     aux_scale = lam_aux / float(max(1, n_all))
+    aux_means = np.mean(Z_aux, axis=0) if m_aux > 0 else np.zeros(0, dtype=np.float64)
+    b_aux_reg = np.where((aux_means <= 1e-9) | (aux_means >= 1.0 - 1e-9), 1e-6, 0.0)
 
     def _smooth_grad(W_in: np.ndarray, b_in: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
         gW = lam_2 * W_in
@@ -256,7 +261,7 @@ def _solve_nuclear_mtl_fista(
         Z_logits = X_all @ W_in[:, 1:] + b_in[1:]
         R_aux = aux_scale * (_sigmoid(Z_logits) - Z_aux)
         gW[:, 1:] += X_all.T @ R_aux
-        gb[1:] = np.sum(R_aux, axis=0)
+        gb[1:] = np.sum(R_aux, axis=0) + b_aux_reg * b_in[1:]
         return gW, gb
 
     prox_gnorm = float("inf")
@@ -309,36 +314,54 @@ def _make_family_grouped_folds(
     *,
     n_folds: int = 3,
 ) -> List[Tuple[np.ndarray, np.ndarray]]:
-    """Build strictly family-disjoint inner CV folds balanced by unrefuted positive count."""
+    """Build strictly family-disjoint inner CV folds balanced ONLY by unrefuted counts.
+
+    Crucial invariance (`R02 == R04` for default inner-CV `C1`):
+    Unrefuted fold membership (`tr_m[~is_refuted], va_m[~is_refuted]`) depends STRICTLY on
+    unrefuted rows (`~is_refuted`) and NEVER on the count, identity, or presence of refuted rows!
+    """
     n = len(is_refuted)
+    ref = np.asarray(is_refuted, dtype=bool)
+    u_mask = ~ref
     if family_ids is None:
-        # Stratified K-fold fallback by (is_refuted, y_pass)
-        folds: List[List[int]] = [[] for _ in range(n_folds)]
-        unref_pos = np.flatnonzero((~is_refuted) & (y_pass > 0.5))
-        unref_neg = np.flatnonzero((~is_refuted) & (y_pass <= 0.5))
-        ref_idx = np.flatnonzero(is_refuted)
-        for arr in (unref_pos, unref_neg, ref_idx):
+        folds_u: List[List[int]] = [[] for _ in range(n_folds)]
+        unref_pos = np.flatnonzero(u_mask & (y_pass > 0.5))
+        unref_neg = np.flatnonzero(u_mask & (y_pass <= 0.5))
+        for arr in (unref_pos, unref_neg):
             for i, idx in enumerate(arr):
-                folds[i % n_folds].append(int(idx))
+                folds_u[i % n_folds].append(int(idx))
+        ref_idx = np.flatnonzero(ref)
+        folds_r: List[List[int]] = [[] for _ in range(n_folds)]
+        for i, idx in enumerate(ref_idx):
+            folds_r[i % n_folds].append(int(idx))
         out = []
         for f in range(n_folds):
             val_mask = np.zeros(n, dtype=bool)
-            val_mask[folds[f]] = True
-            if np.any(val_mask & (~is_refuted)) and np.any((~val_mask) & (~is_refuted)):
+            if folds_u[f]:
+                val_mask[folds_u[f]] = True
+            if folds_r[f]:
+                val_mask[folds_r[f]] = True
+            if np.any(val_mask & u_mask) and np.any((~val_mask) & u_mask):
                 out.append((~val_mask, val_mask))
         return out
 
-    fam_to_indices: Dict[Any, List[int]] = {}
+    fam_to_all: Dict[Any, List[int]] = {}
+    fam_to_unref: Dict[Any, List[int]] = {}
     for i, fid in enumerate(family_ids):
-        fam_to_indices.setdefault(fid, []).append(i)
-    fams = sorted(fam_to_indices.keys(), key=lambda f: str(f))
-    if len(fams) < 2:
+        fam_to_all.setdefault(fid, []).append(i)
+        if u_mask[i]:
+            fam_to_unref.setdefault(fid, []).append(i)
+
+    # ONLY families with >= 1 unrefuted row enter fold balancing & tie-breaking!
+    # Families with 0 unrefuted rows stay strictly in tr_m (aux training only), NEVER affecting C1 folds!
+    fams_u = sorted(fam_to_unref.keys(), key=lambda f: str(f))
+    if len(fams_u) < 2:
         return []
-    k = min(n_folds, len(fams))
-    # Sort families by number of unrefuted positives descending, deal snake-wise for balance
+    k = min(n_folds, len(fams_u))
+    # Sort strictly by (n_unrefuted_pos, n_unrefuted_total, str(family_id)) -> exact R02==R04 invariance!
     fam_pos = [
-        (int(np.sum((~is_refuted[fam_to_indices[f]]) & (y_pass[fam_to_indices[f]] > 0.5))), len(fam_to_indices[f]), f)
-        for f in fams
+        (int(np.sum(y_pass[fam_to_unref[f]] > 0.5)), len(fam_to_unref[f]), f)
+        for f in fams_u
     ]
     fam_pos.sort(key=lambda t: (-t[0], -t[1], str(t[2])))
 
@@ -352,8 +375,8 @@ def _make_family_grouped_folds(
     for f_idx in range(k):
         val_mask = np.zeros(n, dtype=bool)
         for f in fold_fams[f_idx]:
-            val_mask[fam_to_indices[f]] = True
-        if np.any(val_mask & (~is_refuted)) and np.any((~val_mask) & (~is_refuted)):
+            val_mask[fam_to_all[f]] = True
+        if np.any(val_mask & u_mask) and np.any((~val_mask) & u_mask):
             out.append((~val_mask, val_mask))
     return out
 
@@ -474,11 +497,13 @@ class BaseTCALPolicy:
         y: np.ndarray,
         w: np.ndarray,
         is_refuted: np.ndarray,
+        proof_kind_idx: Optional[np.ndarray] = None,
     ) -> Tuple[np.ndarray, np.ndarray]:
         """Exact main-head conditional likelihood gradient and Fisher information matrix on given rows.
 
         Under hard-gated conditional likelihood `P(Y=1 | X, R) = (1-R) * sigma(x^T w_pass + b_pass)`:
         every row with `R=1` contributes EXACT ZERO to both gradient and Fisher information!
+        For `C2_AdditiveLogit_C0`, evaluates the EXACT fitted logit `x^T w_pass + b_pass + p^T alpha_proof`.
         """
         X_arr = np.asarray(X, dtype=np.float64)
         y_arr = np.asarray(y, dtype=np.float64)
@@ -502,10 +527,14 @@ class BaseTCALPolicy:
             return grad, fisher
 
         if self.arm == "C2_AdditiveLogit_C0":
-            # Single-head additive logistic: refuted rows still enter via finite p_i(1-p_i)
+            # Single-head additive logistic: exact fitted proof offset (generic is_refuted + kind-specific alpha[pk]!)
             X_aug = np.hstack([X_arr, np.ones((X_arr.shape[0], 1), dtype=np.float64)])
-            # Evaluate at default proof offset alpha[-1] for refuted rows
             p_off = np.where(ref, self.alpha_proof[-1], 0.0)
+            if proof_kind_idx is not None:
+                pk_arr = np.asarray(proof_kind_idx, dtype=np.int64)
+                for i in range(X_arr.shape[0]):
+                    if ref[i] and 0 <= pk_arr[i] < self.n_proof_kinds:
+                        p_off[i] += self.alpha_proof[pk_arr[i]]
             p = _sigmoid(X_arr @ self.w_pass + self.b_pass + p_off)
             w_sum = max(float(np.sum(w_arr)), 1e-12)
             grad = X_aug.T @ ((w_arr / w_sum) * (p - y_arr))
@@ -550,19 +579,14 @@ class BaseTCALPolicy:
         y_pass_full: np.ndarray,
         family_ids: Optional[Sequence[Any]],
     ) -> Dict[str, Any]:
-        self._active_cols = self._detect_active_cols_unrefuted(X_u)
-        X_ua = X_u[:, self._active_cols]
-        d_a = X_ua.shape[1]
-
         if "lam_2" in self.fixed_hparams:
             best_l2 = float(self.fixed_hparams["lam_2"])
         else:
-            l2_grid = [1e-3, 1e-2, 5e-2, 2e-1, 1.0]
+            l2_grid = list(DEFAULT_L2_GRID)
             folds = _make_family_grouped_folds(is_refuted_full, y_pass_full, family_ids, n_folds=3)
-            # Restrict fold masks strictly to unrefuted indices (C1 never looks at refuted rows!)
             u_indices = np.flatnonzero(~is_refuted_full)
             best_l2 = 5e-2
-            if folds and X_ua.shape[0] >= 6:
+            if folds and X_u.shape[0] >= 6:
                 best_loss = float("inf")
                 for l2 in l2_grid:
                     floss = []
@@ -571,14 +595,21 @@ class BaseTCALPolicy:
                         va_u = va_m[u_indices]
                         if not np.any(tr_u) or not np.any(va_u):
                             continue
+                        # Fold-local active-column detection strictly on training unrefuted rows!
+                        f_act = self._detect_active_cols_unrefuted(X_u[tr_u])
+                        Xtr = X_u[tr_u][:, f_act]
+                        Xva = X_u[va_u][:, f_act]
                         wt, bt, _ = _solve_anisotropic_logit(
-                            X_ua[tr_u], y_u[tr_u], w_u[tr_u], l2 * np.eye(d_a, dtype=np.float64)
+                            Xtr, y_u[tr_u], w_u[tr_u], l2 * np.eye(Xtr.shape[1], dtype=np.float64)
                         )
-                        floss.append(_weighted_bce_loss(X_ua[va_u] @ wt + bt, y_u[va_u], w_u[va_u]))
+                        floss.append(_weighted_bce_loss(Xva @ wt + bt, y_u[va_u], w_u[va_u]))
                     if floss and float(np.mean(floss)) < best_loss:
                         best_loss = float(np.mean(floss))
                         best_l2 = l2
 
+        self._active_cols = self._detect_active_cols_unrefuted(X_u)
+        X_ua = X_u[:, self._active_cols]
+        d_a = X_ua.shape[1]
         w_act, b_val, gnorm = _solve_anisotropic_logit(X_ua, y_u, w_u, best_l2 * np.eye(d_a, dtype=np.float64))
         self.w_pass = self._pack_full_w(w_act)
         self.b_pass = b_val
@@ -595,9 +626,6 @@ class BaseTCALPolicy:
         family_ids: Optional[Sequence[Any]],
     ) -> Dict[str, Any]:
         X_u = X[~is_refuted]
-        self._active_cols = self._detect_active_cols_unrefuted(X_u)
-        X_a = X[:, self._active_cols]
-        d_a = X_a.shape[1]
         p_dim = self.n_proof_kinds + 1
         P = np.zeros((X.shape[0], p_dim), dtype=np.float64)
         for i in range(X.shape[0]):
@@ -606,14 +634,13 @@ class BaseTCALPolicy:
                 pk = int(proof_kind_idx[i])
                 if 0 <= pk < self.n_proof_kinds:
                     P[i, pk] = 1.0
-        Z = np.hstack([X_a, P])
         # For C2, y on refuted rows is 0 (sound C0)
         y_eff = np.where(is_refuted, 0.0, y_pass)
 
         if "lam_2" in self.fixed_hparams:
             best_l2 = float(self.fixed_hparams["lam_2"])
         else:
-            l2_grid = [1e-3, 1e-2, 5e-2, 2e-1, 1.0]
+            l2_grid = list(DEFAULT_L2_GRID)
             folds = _make_family_grouped_folds(is_refuted, y_pass, family_ids, n_folds=3)
             best_l2 = 5e-2
             if folds and X_u.shape[0] >= 6:
@@ -621,17 +648,25 @@ class BaseTCALPolicy:
                 for l2 in l2_grid:
                     floss = []
                     for tr_m, va_m in folds:
+                        tr_u = tr_m & (~is_refuted)
                         va_u = va_m & (~is_refuted)
-                        if not np.any(tr_m) or not np.any(va_u):
+                        if not np.any(tr_u) or not np.any(va_u):
                             continue
+                        f_act = self._detect_active_cols_unrefuted(X[tr_u])
+                        d_f = int(np.sum(f_act))
+                        Z_tr = np.hstack([X[tr_m][:, f_act], P[tr_m]])
                         wt, bt, _ = _solve_anisotropic_logit(
-                            Z[tr_m], y_eff[tr_m], sample_weight[tr_m], l2 * np.eye(d_a + p_dim, dtype=np.float64)
+                            Z_tr, y_eff[tr_m], sample_weight[tr_m], l2 * np.eye(d_f + p_dim, dtype=np.float64)
                         )
-                        floss.append(_weighted_bce_loss(X_a[va_u] @ wt[:d_a] + bt, y_pass[va_u], sample_weight[va_u]))
+                        floss.append(_weighted_bce_loss(X[va_u][:, f_act] @ wt[:d_f] + bt, y_pass[va_u], sample_weight[va_u]))
                     if floss and float(np.mean(floss)) < best_loss:
                         best_loss = float(np.mean(floss))
                         best_l2 = l2
 
+        self._active_cols = self._detect_active_cols_unrefuted(X_u)
+        X_a = X[:, self._active_cols]
+        d_a = X_a.shape[1]
+        Z = np.hstack([X_a, P])
         lam_proof = float(self.fixed_hparams.get("lam_proof", best_l2))
         reg = np.diag(np.concatenate([np.full(d_a, best_l2), np.full(p_dim, lam_proof)]))
         w_tot, b_val, gnorm = _solve_anisotropic_logit(Z, y_eff, sample_weight, reg)
@@ -657,12 +692,6 @@ class BaseTCALPolicy:
         shuffle_seed: Optional[int],
     ) -> Dict[str, Any]:
         X_u = X[~is_refuted]
-        self._active_cols = self._detect_active_cols_unrefuted(X_u)
-        X_ua = X_u[:, self._active_cols]
-        X_all_a = X[:, self._active_cols]
-        Z_aux, active_aux_ids, pk_used = _build_aux_targets(
-            is_refuted, proof_kind_idx, self.n_proof_kinds, binary_only=binary_only, shuffle_seed=shuffle_seed
-        )
         lam_aux = float(self.fixed_hparams.get("lam_aux", 1.0))
 
         # Construct a dummy y_full ONLY for fold balancing (refuted entries forced to 0; y_pass[refuted] NEVER read!)
@@ -673,77 +702,93 @@ class BaseTCALPolicy:
             best_ls = float(self.fixed_hparams["lam_star"])
             best_l2 = float(self.fixed_hparams["lam_2"])
         else:
-            # ALWAYS include lam_star = 0.0 (exact C1_CleanLogit_C0 safe fallback with identical l2_grid!)
-            l2_grid = [1e-3, 1e-2, 5e-2, 2e-1, 1.0]
-            ls_grid = [0.0, 1e-2, 4e-2, 1.2e-1, 3e-1] if Z_aux.shape[1] > 0 else [0.0]
+            # 100% matched DEFAULT_L2_GRID with C1 & C4b, and strictly fold-local preprocessing + C5 shuffle!
+            l2_grid = list(DEFAULT_L2_GRID)
+            ls_grid = [0.0, 1e-2, 4e-2, 1.2e-1, 3e-1]
             folds = _make_family_grouped_folds(is_refuted, y_fold_helper, family_ids, n_folds=3)
             best_ls, best_l2 = 0.0, 5e-2
             n_pos_u = int(np.sum(y_u > 0.5))
-            if folds and X_ua.shape[0] >= 6:
+            if folds and X_u.shape[0] >= 6:
+                fold_prep = []
+                for f_idx, (tr_m, va_m) in enumerate(folds):
+                    tr_u_loc = tr_m[~is_refuted]
+                    va_u_loc = va_m[~is_refuted]
+                    if not np.any(tr_u_loc) or not np.any(va_u_loc):
+                        continue
+                    # STRICTLY fold-local active column mask (zero validation leakage!)
+                    f_act = self._detect_active_cols_unrefuted(X_u[tr_u_loc])
+                    Xtr_u = np.ascontiguousarray(X_u[tr_u_loc][:, f_act], dtype=np.float64)
+                    Xva_u = np.ascontiguousarray(X_u[va_u_loc][:, f_act], dtype=np.float64)
+                    fold_prep.append((f_idx, tr_m, tr_u_loc, va_u_loc, f_act, Xtr_u, Xva_u))
+
                 best_loss = float("inf")
                 iso_fold_losses: List[float] = []
-                # First find best decoupled C1 baseline (lam_star == 0.0)
+                # Step 1: exact decoupled C1 baseline (lam_star == 0.0) across matched DEFAULT_L2_GRID
                 for l2 in l2_grid:
                     floss = []
-                    for tr_m, va_m in folds:
-                        tr_u_loc = tr_m[~is_refuted]
-                        va_u_loc = va_m[~is_refuted]
-                        if not np.any(tr_u_loc) or not np.any(va_u_loc):
-                            continue
+                    for _, _, tr_u_loc, va_u_loc, _, Xtr_u, Xva_u in fold_prep:
                         wt, bt, _ = _solve_anisotropic_logit(
-                            X_ua[tr_u_loc], y_u[tr_u_loc], w_u[tr_u_loc], l2 * np.eye(X_ua.shape[1], dtype=np.float64)
+                            Xtr_u, y_u[tr_u_loc], w_u[tr_u_loc], l2 * np.eye(Xtr_u.shape[1], dtype=np.float64)
                         )
-                        floss.append(_weighted_bce_loss(X_ua[va_u_loc] @ wt + bt, y_u[va_u_loc], w_u[va_u_loc]))
+                        floss.append(_weighted_bce_loss(Xva_u @ wt + bt, y_u[va_u_loc], w_u[va_u_loc]))
                     if floss and float(np.mean(floss)) < best_loss:
                         best_loss = float(np.mean(floss))
                         iso_fold_losses = floss
                         best_ls, best_l2 = 0.0, l2
 
                 iso_best = best_loss
-                # Principled identifiability gate: require >= 6 unrefuted positives (>= 2/fold) AND
-                # improvement exceeding fold noise before turning on cross-task auxiliary coupling!
                 iso_se = float(np.std(iso_fold_losses, ddof=1) / np.sqrt(len(iso_fold_losses))) if len(iso_fold_losses) > 1 else 0.0
                 req_margin = max(1e-3, 0.25 * iso_se)
-                if n_pos_u >= 6 and Z_aux.shape[1] > 0:
-                    # Precompute fold spectral bounds ONCE and warm-start along lam_star path!
+                if n_pos_u >= 6 and fold_prep:
+                    # STRICTLY fold-local aux head selection & C5 shuffle inside each tr_m!
                     fold_cache = []
-                    for tr_m, va_m in folds:
-                        tr_u_loc = tr_m[~is_refuted]
-                        va_u_loc = va_m[~is_refuted]
-                        if not np.any(tr_u_loc) or not np.any(va_u_loc):
+                    for f_idx, tr_m, tr_u_loc, va_u_loc, f_act, Xtr_u, Xva_u in fold_prep:
+                        f_shuf = None if shuffle_seed is None else (int(shuffle_seed) + 997 * (f_idx + 1))
+                        Ztr_aux, _, _ = _build_aux_targets(
+                            is_refuted[tr_m], proof_kind_idx[tr_m], self.n_proof_kinds,
+                            binary_only=binary_only, shuffle_seed=f_shuf,
+                        )
+                        if Ztr_aux.shape[1] == 0:
                             continue
-                        Xtr_u = np.ascontiguousarray(X_ua[tr_u_loc], dtype=np.float64)
                         ytr_u = y_u[tr_u_loc]
                         wtr_u = w_u[tr_u_loc]
-                        Xtr_all = np.ascontiguousarray(X_all_a[tr_m], dtype=np.float64)
-                        Ztr_aux = np.ascontiguousarray(Z_aux[tr_m], dtype=np.float64)
+                        Xtr_all = np.ascontiguousarray(X[tr_m][:, f_act], dtype=np.float64)
                         wn = wtr_u / max(float(np.sum(wtr_u)), 1e-12)
                         Xu_a = np.hstack([Xtr_u, np.ones((Xtr_u.shape[0], 1), dtype=np.float64)])
                         Xa_a = np.hstack([Xtr_all, np.ones((Xtr_all.shape[0], 1), dtype=np.float64)])
                         h0_m = float(np.linalg.eigvalsh((Xu_a.T * wn) @ Xu_a)[-1])
                         ha_m = float(np.linalg.eigvalsh((Xa_a.T @ Xa_a) / max(Xtr_all.shape[0], 1))[-1])
-                        fold_cache.append((Xtr_u, ytr_u, wtr_u, Xtr_all, Ztr_aux, va_u_loc, h0_m, ha_m))
+                        fold_cache.append((Xtr_u, ytr_u, wtr_u, Xtr_all, Ztr_aux, Xva_u, va_u_loc, h0_m, ha_m))
 
-                    ls_pos = [ls for ls in ls_grid if ls > 0.0]
-                    for l2 in (1e-3, 1e-2, 5e-2):
-                        warm_state: List[Tuple[Optional[np.ndarray], Optional[np.ndarray]]] = [(None, None)] * len(fold_cache)
-                        for ls in ls_pos:
-                            floss = []
-                            for f_i, (Xtr_u, ytr_u, wtr_u, Xtr_all, Ztr_aux, va_u_loc, h0_m, ha_m) in enumerate(fold_cache):
-                                W_cv, b_cv, _ = _solve_nuclear_mtl_fista(
-                                    Xtr_u, ytr_u, wtr_u, Xtr_all, Ztr_aux,
-                                    lam_star=ls, lam_2=l2, lam_aux=lam_aux, max_iter=180, tol=2e-4,
-                                    init_W=warm_state[f_i][0], init_b=warm_state[f_i][1],
-                                    precomputed_H0_max=h0_m, precomputed_Hall_max=ha_m,
-                                )
-                                warm_state[f_i] = (W_cv, b_cv)
-                                floss.append(_weighted_bce_loss(X_ua[va_u_loc] @ W_cv[:, 0] + b_cv[0], y_u[va_u_loc], w_u[va_u_loc]))
-                            if floss:
-                                ml = float(np.mean(floss))
-                                if ml < best_loss and ml < iso_best - req_margin:
-                                    best_loss = ml
-                                    best_ls, best_l2 = ls, l2
+                    # Only evaluate coupled nuclear fits if all folds had >= 1 active aux head
+                    if len(fold_cache) == len(fold_prep):
+                        ls_pos = [ls for ls in ls_grid if ls > 0.0]
+                        for l2 in l2_grid:
+                            warm_state: List[Tuple[Optional[np.ndarray], Optional[np.ndarray]]] = [(None, None)] * len(fold_cache)
+                            for ls in ls_pos:
+                                floss = []
+                                for f_i, (Xtr_u, ytr_u, wtr_u, Xtr_all, Ztr_aux, Xva_u, va_u_loc, h0_m, ha_m) in enumerate(fold_cache):
+                                    W_cv, b_cv, _ = _solve_nuclear_mtl_fista(
+                                        Xtr_u, ytr_u, wtr_u, Xtr_all, Ztr_aux,
+                                        lam_star=ls, lam_2=l2, lam_aux=lam_aux, max_iter=180, tol=2e-4,
+                                        init_W=warm_state[f_i][0], init_b=warm_state[f_i][1],
+                                        precomputed_H0_max=h0_m, precomputed_Hall_max=ha_m,
+                                    )
+                                    warm_state[f_i] = (W_cv, b_cv)
+                                    floss.append(_weighted_bce_loss(Xva_u @ W_cv[:, 0] + b_cv[0], y_u[va_u_loc], w_u[va_u_loc]))
+                                if floss:
+                                    ml = float(np.mean(floss))
+                                    if ml < best_loss and ml < iso_best - req_margin:
+                                        best_loss = ml
+                                        best_ls, best_l2 = ls, l2
 
+        # Final fit on full training archive (using selected hparams)
+        self._active_cols = self._detect_active_cols_unrefuted(X_u)
+        X_ua = X_u[:, self._active_cols]
+        X_all_a = X[:, self._active_cols]
+        Z_aux, active_aux_ids, pk_used = _build_aux_targets(
+            is_refuted, proof_kind_idx, self.n_proof_kinds, binary_only=binary_only, shuffle_seed=shuffle_seed
+        )
         X_all_aug_f = np.hstack([X_all_a, np.ones((X_all_a.shape[0], 1), dtype=np.float64)])
         self._cached_Hall_max = float(np.linalg.eigvalsh((X_all_aug_f.T @ X_all_aug_f) / max(X_all_a.shape[0], 1))[-1])
         W, b, opt_info = _solve_nuclear_mtl_fista(
@@ -790,40 +835,32 @@ class BaseTCALPolicy:
         shuffle_seed: Optional[int],
     ) -> Dict[str, Any]:
         X_u = X[~is_refuted]
-        self._active_cols = self._detect_active_cols_unrefuted(X_u)
-        X_ua = X_u[:, self._active_cols]
-        X_all_a = X[:, self._active_cols]
-        d_a = X_ua.shape[1]
-        Z_aux, active_aux_ids, pk_used = _build_aux_targets(
-            is_refuted, proof_kind_idx, self.n_proof_kinds, binary_only=False, shuffle_seed=shuffle_seed
-        )
 
-        # Helper to fit proof-discriminative subspace strictly on given training rows
         def _extract_subspace(X_tr_all: np.ndarray, Z_tr_aux: np.ndarray, l2_aux: float = 0.05) -> np.ndarray:
+            d_loc = X_tr_all.shape[1]
             if Z_tr_aux.shape[1] == 0 or X_tr_all.shape[0] == 0:
-                return np.zeros((d_a, 0), dtype=np.float64)
+                return np.zeros((d_loc, 0), dtype=np.float64)
             w_ones = np.ones(X_tr_all.shape[0], dtype=np.float64)
-            W_heads = np.zeros((d_a, Z_tr_aux.shape[1]), dtype=np.float64)
-            reg_a = l2_aux * np.eye(d_a, dtype=np.float64)
+            W_heads = np.zeros((d_loc, Z_tr_aux.shape[1]), dtype=np.float64)
+            reg_a = l2_aux * np.eye(d_loc, dtype=np.float64)
             for m in range(Z_tr_aux.shape[1]):
                 col = Z_tr_aux[:, m]
                 if 0.0 < float(np.mean(col)) < 1.0:
                     wm, _, _ = _solve_anisotropic_logit(X_tr_all, col, w_ones, reg_a)
-                    # Normalize each non-zero proof head so rare critical pivot kinds are not drowned by frequent kinds!
                     nrm = float(np.linalg.norm(wm))
                     if nrm > 1e-10:
                         W_heads[:, m] = wm / nrm
             U, s, _ = np.linalg.svd(W_heads, full_matrices=False)
             keep = s > 1e-7 * max(float(s[0]), 1e-12) if s.size else np.zeros(0, dtype=bool)
-            return U[:, keep] if np.any(keep) else np.zeros((d_a, 0), dtype=np.float64)
+            return U[:, keep] if np.any(keep) else np.zeros((d_loc, 0), dtype=np.float64)
 
-        def _make_reg(U_sub: np.ndarray, rank_r: int, lam_par: float, lam_perp: float) -> np.ndarray:
+        def _make_reg(U_sub: np.ndarray, d_loc: int, rank_r: int, lam_par: float, lam_perp: float) -> np.ndarray:
             if rank_r <= 0 or U_sub.shape[1] == 0 or abs(lam_par - lam_perp) < 1e-15:
-                return lam_perp * np.eye(d_a, dtype=np.float64)
+                return lam_perp * np.eye(d_loc, dtype=np.float64)
             r_eff = min(rank_r, U_sub.shape[1])
             Ur = U_sub[:, :r_eff]
             P_par = Ur @ Ur.T
-            return lam_perp * np.eye(d_a, dtype=np.float64) + (lam_par - lam_perp) * P_par
+            return lam_perp * np.eye(d_loc, dtype=np.float64) + (lam_par - lam_perp) * P_par
 
         y_fold_helper = np.zeros(X.shape[0], dtype=np.float64)
         y_fold_helper[~is_refuted] = y_u
@@ -834,67 +871,86 @@ class BaseTCALPolicy:
             best_lperp = float(self.fixed_hparams["lam_perp"])
         else:
             folds = _make_family_grouped_folds(is_refuted, y_fold_helper, family_ids, n_folds=3)
-            # Candidate grid ALWAYS includes isotropic C1 fallback with identical l2_grid!
-            lperp_grid = [1e-3, 1e-2, 5e-2, 2e-1, 1.0, 3.0]
-            ratio_grid = [1.0, 0.25, 0.05, 0.01]  # lam_par = ratio * lam_perp (1.0 == isotropic C1!)
-            rank_grid = sorted({r for r in (2, 4, 8, Z_aux.shape[1]) if 1 <= r <= max(1, Z_aux.shape[1])})
+            # 100% matched DEFAULT_L2_GRID with C1 & C4a, strictly fold-local preprocessing + C5 shuffle!
+            lperp_grid = list(DEFAULT_L2_GRID)
+            ratio_grid = [1.0, 0.25, 0.05, 0.01]
+            max_possible_heads = self.n_proof_kinds + 1
+            rank_grid = sorted({r for r in (2, 4, 8, max_possible_heads) if 1 <= r <= max(1, max_possible_heads)})
 
             best_r, best_lpar, best_lperp = 0, 5e-2, 5e-2
             n_pos_u = int(np.sum(y_u > 0.5))
-            if folds and X_ua.shape[0] >= 6:
-                fold_u_slices = []
-                for tr_m, va_m in folds:
+            if folds and X_u.shape[0] >= 6:
+                fold_prep = []
+                for f_idx, (tr_m, va_m) in enumerate(folds):
                     tr_u_loc = tr_m[~is_refuted]
                     va_u_loc = va_m[~is_refuted]
                     if not np.any(tr_u_loc) or not np.any(va_u_loc):
                         continue
-                    fold_u_slices.append((tr_m, tr_u_loc, va_u_loc))
+                    f_act = self._detect_active_cols_unrefuted(X_u[tr_u_loc])
+                    Xtr_u = X_u[tr_u_loc][:, f_act]
+                    Xva_u = X_u[va_u_loc][:, f_act]
+                    fold_prep.append((f_idx, tr_m, tr_u_loc, va_u_loc, f_act, Xtr_u, Xva_u))
 
                 best_loss = float("inf")
                 iso_fold_losses: List[float] = []
-                # First evaluate isotropic C1 candidates
+                # First evaluate isotropic C1 candidates across identical DEFAULT_L2_GRID
                 for lp in lperp_grid:
                     floss = []
-                    for _, tr_u_loc, va_u_loc in fold_u_slices:
+                    for _, _, tr_u_loc, va_u_loc, _, Xtr_u, Xva_u in fold_prep:
                         wt, bt, _ = _solve_anisotropic_logit(
-                            X_ua[tr_u_loc], y_u[tr_u_loc], w_u[tr_u_loc], lp * np.eye(d_a, dtype=np.float64)
+                            Xtr_u, y_u[tr_u_loc], w_u[tr_u_loc], lp * np.eye(Xtr_u.shape[1], dtype=np.float64)
                         )
-                        floss.append(_weighted_bce_loss(X_ua[va_u_loc] @ wt + bt, y_u[va_u_loc], w_u[va_u_loc]))
+                        floss.append(_weighted_bce_loss(Xva_u @ wt + bt, y_u[va_u_loc], w_u[va_u_loc]))
                     if floss and float(np.mean(floss)) < best_loss:
                         best_loss = float(np.mean(floss))
                         iso_fold_losses = floss
                         best_r, best_lpar, best_lperp = 0, lp, lp
 
-                # Principled identifiability gate: require >= 6 unrefuted positives AND improvement > fold noise!
                 iso_best = best_loss
                 iso_se = float(np.std(iso_fold_losses, ddof=1) / np.sqrt(len(iso_fold_losses))) if len(iso_fold_losses) > 1 else 0.0
                 req_margin = max(1e-3, 0.25 * iso_se)
-                if n_pos_u >= 6 and Z_aux.shape[1] > 0:
-                    fold_data = [
-                        (tr_u_loc, va_u_loc, _extract_subspace(X_all_a[tr_m], Z_aux[tr_m]))
-                        for tr_m, tr_u_loc, va_u_loc in fold_u_slices
-                    ]
-                    for r in rank_grid:
-                        for lp in lperp_grid:
-                            for rat in ratio_grid:
-                                if rat >= 1.0:
-                                    continue
-                                lpar = lp * rat
-                                floss = []
-                                for tr_u_loc, va_u_loc, U_f in fold_data:
-                                    reg_m = _make_reg(U_f, r, lpar, lp)
-                                    wt, bt, _ = _solve_anisotropic_logit(
-                                        X_ua[tr_u_loc], y_u[tr_u_loc], w_u[tr_u_loc], reg_m
-                                    )
-                                    floss.append(_weighted_bce_loss(X_ua[va_u_loc] @ wt + bt, y_u[va_u_loc], w_u[va_u_loc]))
-                                if floss:
-                                    ml = float(np.mean(floss))
-                                    if ml < best_loss and ml < iso_best - req_margin:
-                                        best_loss = ml
-                                        best_r, best_lpar, best_lperp = r, lpar, lp
+                if n_pos_u >= 6 and fold_prep:
+                    # Strictly fold-local aux targets, C5 shuffle, and subspace extraction inside each tr_m!
+                    fold_data = []
+                    for f_idx, tr_m, tr_u_loc, va_u_loc, f_act, Xtr_u, Xva_u in fold_prep:
+                        f_shuf = None if shuffle_seed is None else (int(shuffle_seed) + 997 * (f_idx + 1))
+                        Ztr_aux, _, _ = _build_aux_targets(
+                            is_refuted[tr_m], proof_kind_idx[tr_m], self.n_proof_kinds,
+                            binary_only=False, shuffle_seed=f_shuf,
+                        )
+                        U_f = _extract_subspace(X[tr_m][:, f_act], Ztr_aux)
+                        fold_data.append((tr_u_loc, va_u_loc, Xtr_u, Xva_u, U_f))
 
+                    if any(U_f.shape[1] > 0 for _, _, _, _, U_f in fold_data):
+                        for r in rank_grid:
+                            for lp in lperp_grid:
+                                for rat in ratio_grid:
+                                    if rat >= 1.0:
+                                        continue
+                                    lpar = lp * rat
+                                    floss = []
+                                    for tr_u_loc, va_u_loc, Xtr_u, Xva_u, U_f in fold_data:
+                                        reg_m = _make_reg(U_f, Xtr_u.shape[1], r, lpar, lp)
+                                        wt, bt, _ = _solve_anisotropic_logit(
+                                            Xtr_u, y_u[tr_u_loc], w_u[tr_u_loc], reg_m
+                                        )
+                                        floss.append(_weighted_bce_loss(Xva_u @ wt + bt, y_u[va_u_loc], w_u[va_u_loc]))
+                                    if floss:
+                                        ml = float(np.mean(floss))
+                                        if ml < best_loss and ml < iso_best - req_margin:
+                                            best_loss = ml
+                                            best_r, best_lpar, best_lperp = r, lpar, lp
+
+        # Final fit on full training archive
+        self._active_cols = self._detect_active_cols_unrefuted(X_u)
+        X_ua = X_u[:, self._active_cols]
+        X_all_a = X[:, self._active_cols]
+        d_a = X_ua.shape[1]
+        Z_aux, active_aux_ids, pk_used = _build_aux_targets(
+            is_refuted, proof_kind_idx, self.n_proof_kinds, binary_only=False, shuffle_seed=shuffle_seed
+        )
         U_full = _extract_subspace(X_all_a, Z_aux)
-        reg_final = _make_reg(U_full, best_r, best_lpar, best_lperp)
+        reg_final = _make_reg(U_full, d_a, best_r, best_lpar, best_lperp)
         w_act, b_val, gnorm = _solve_anisotropic_logit(X_ua, y_u, w_u, reg_final)
         self.w_pass = self._pack_full_w(w_act)
         self.b_pass = b_val
@@ -975,7 +1031,11 @@ class BaseTCALPolicy:
         # Verify direct main-head gradient & Fisher info on refuted rows
         if np.any(ref):
             g_ref, f_ref = self.compute_main_grad_and_fisher_on_rows(
-                X_arr[ref], np.zeros(int(np.sum(ref)), dtype=np.float64), w_arr[ref], np.ones(int(np.sum(ref)), dtype=bool)
+                X_arr[ref],
+                np.zeros(int(np.sum(ref)), dtype=np.float64),
+                w_arr[ref],
+                np.ones(int(np.sum(ref)), dtype=bool),
+                proof_kind_idx=pk_arr[ref],
             )
             g_ref_norm = float(np.linalg.norm(g_ref))
             f_ref_norm = float(np.linalg.norm(f_ref))

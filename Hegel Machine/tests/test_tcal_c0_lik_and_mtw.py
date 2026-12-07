@@ -149,7 +149,8 @@ def _make_synthetic_dataset(
                 pk_idx[i] = int(ks[np.argmax(logits_pk[i, ks])])
     else:
         max_l = np.max(logits_pk, axis=1)
-        thresh = float(np.quantile(max_l, 1.0 - ref_prob_target))
+        # Calibrate refutation cutoff STRICTLY on training features [:n_train] (zero train/test fixture coupling!)
+        thresh = float(np.quantile(max_l[:n_train], 1.0 - ref_prob_target))
         is_ref = max_l >= thresh
         pk_idx = np.where(is_ref, np.argmax(logits_pk, axis=1), -1).astype(np.int64)
         if mode == "adversarial":
@@ -223,23 +224,32 @@ def test_lik_02_exact_decoupling_to_c1() -> None:
 def test_lik_03_r02_equals_r04_invariance_for_c1() -> None:
     ds = _make_synthetic_dataset(103, n_train=200, d=16, n_proof_kinds=4)
     u = ~ds["ref_tr"]
-    c1_clean = build_tcal_policy("C1_CleanLogit_C0", 16, 4, fixed_hparams={"lam_2": 0.05})
-    c1_clean.fit_archive(ds["X_tr"][u], ds["y_tr"][u], ds["w_tr"][u], np.zeros(int(np.sum(u)), dtype=bool), np.full(int(np.sum(u)), -1))
+    X_u, y_u, w_u, fam_u = ds["X_tr"][u], ds["y_tr"][u], ds["w_tr"][u], ds["fam_tr"][u]
+    n_u = int(np.sum(u))
 
-    # Append 5,000 extreme arbitrary refuted rows!
-    rng = np.random.default_rng(999)
-    X_extra = rng.normal(50.0, 20.0, size=(5000, 16))
-    X_extra[:, 0] = 1.0
-    X_big = np.vstack([ds["X_tr"][u], X_extra])
-    y_big = np.concatenate([ds["y_tr"][u], np.zeros(5000)])
-    w_big = np.concatenate([ds["w_tr"][u], np.full(5000, 10.0)])
-    ref_big = np.concatenate([np.zeros(int(np.sum(u)), dtype=bool), np.ones(5000, dtype=bool)])
-    pk_big = np.concatenate([np.full(int(np.sum(u)), -1), rng.integers(0, 4, size=5000)])
+    # Test BOTH fixed lam_2 AND default inner-CV (fixed_hparams=None) with family_ids!
+    for fhp in ({"lam_2": 0.05}, None):
+        c1_clean = build_tcal_policy("C1_CleanLogit_C0", 16, 4, fixed_hparams=fhp)
+        c1_clean.fit_archive(X_u, y_u, w_u, np.zeros(n_u, dtype=bool), np.full(n_u, -1), family_ids=fam_u)
 
-    c1_big = build_tcal_policy("C1_CleanLogit_C0", 16, 4, fixed_hparams={"lam_2": 0.05})
-    c1_big.fit_archive(X_big, y_big, w_big, ref_big, pk_big)
-    assert float(np.max(np.abs(c1_big.w_pass - c1_clean.w_pass))) < 1e-12
-    assert abs(c1_big.b_pass - c1_clean.b_pass) < 1e-12
+        for n_extra in (25, 5000):
+            rng = np.random.default_rng(999 + n_extra)
+            X_extra = rng.normal(50.0, 20.0, size=(n_extra, 16))
+            X_extra[:, 0] = 1.0
+            # Append refuted rows into EXISTING families (stressing tie-breaking!) AND a new refuted-only family!
+            fam_extra = np.where(np.arange(n_extra) % 5 == 0, 9999, fam_u[np.arange(n_extra) % n_u])
+            X_big = np.vstack([X_u, X_extra])
+            y_big = np.concatenate([y_u, np.zeros(n_extra)])
+            w_big = np.concatenate([w_u, np.full(n_extra, 10.0)])
+            ref_big = np.concatenate([np.zeros(n_u, dtype=bool), np.ones(n_extra, dtype=bool)])
+            pk_big = np.concatenate([np.full(n_u, -1), rng.integers(0, 4, size=n_extra)])
+            fam_big = np.concatenate([fam_u, fam_extra])
+
+            c1_big = build_tcal_policy("C1_CleanLogit_C0", 16, 4, fixed_hparams=fhp)
+            c1_big.fit_archive(X_big, y_big, w_big, ref_big, pk_big, family_ids=fam_big)
+            assert c1_big._selected_hparams == c1_clean._selected_hparams
+            assert float(np.max(np.abs(c1_big.w_pass - c1_clean.w_pass))) < 1e-12
+            assert abs(c1_big.b_pass - c1_clean.b_pass) < 1e-12
 
 
 def test_lik_04_convex_optimality_kkt() -> None:
@@ -262,12 +272,16 @@ def test_lik_05_monotonic_explaining_away_limit_c2() -> None:
     ds = _make_synthetic_dataset(105, n_train=240, d=14, n_proof_kinds=4)
     ref_m = ds["ref_tr"]
     norms = []
-    # Decreasing lam_proof lets alpha_proof grow strongly negative -> refuted rows' grad vanishes!
+    # Decreasing lam_proof lets alpha_proof grow strongly negative -> exact fitted-logit refuted grad vanishes!
     for lam_p in (1.0, 1e-2, 1e-6):
         pol = build_tcal_policy("C2_AdditiveLogit_C0", 14, 4, fixed_hparams={"lam_2": 0.05, "lam_proof": lam_p})
         pol.fit_archive(ds["X_tr"], ds["y_tr"], ds["w_tr"], ds["ref_tr"], ds["pk_tr"])
         g_ref, _ = pol.compute_main_grad_and_fisher_on_rows(
-            ds["X_tr"][ref_m], np.zeros(int(np.sum(ref_m))), ds["w_tr"][ref_m], np.ones(int(np.sum(ref_m)), dtype=bool)
+            ds["X_tr"][ref_m],
+            np.zeros(int(np.sum(ref_m))),
+            ds["w_tr"][ref_m],
+            np.ones(int(np.sum(ref_m)), dtype=bool),
+            proof_kind_idx=ds["pk_tr"][ref_m],
         )
         norms.append(float(np.linalg.norm(g_ref)))
     assert norms[0] > norms[1] > norms[2]
@@ -342,6 +356,41 @@ def test_lik_10_inner_family_cv_disjoint_and_noise_safe() -> None:
     c4b.fit_archive(ds["X_tr"], ds["y_tr"], ds["w_tr"], ds["ref_tr"], noise_pk, ds["fam_tr"])
     u_te = ~ds["ref_te"]
     assert _auroc(ds["y_te"][u_te], c4b.score_base(ds["X_te"][u_te])) >= _auroc(ds["y_te"][u_te], c1.score_base(ds["X_te"][u_te])) - 0.025
+
+
+def test_lik_11_matched_fallback_grid_and_fold_local_cv() -> None:
+    """With zero proof information, default inner-CV C4a/C4b MUST match default inner-CV C1 identically."""
+    ds = _make_synthetic_dataset(111, n_train=240, d=16, n_proof_kinds=5, mode="orthogonal", n_families=12)
+    u = ~ds["ref_tr"]
+    X_u, y_u, w_u, fam_u = ds["X_tr"][u], ds["y_tr"][u], ds["w_tr"][u], ds["fam_tr"][u]
+    n_u = int(np.sum(u))
+    no_ref = np.zeros(n_u, dtype=bool)
+    no_pk = np.full(n_u, -1, dtype=np.int64)
+
+    c1 = build_tcal_policy("C1_CleanLogit_C0", 16, 5, seed=9)
+    c4a = build_tcal_policy("C4a_TCAL_Nuclear_C0", 16, 5, seed=9)
+    c4b = build_tcal_policy("C4b_PCST_Subspace_C0", 16, 5, seed=9)
+    c1.fit_archive(X_u, y_u, w_u, no_ref, no_pk, family_ids=fam_u)
+    c4a.fit_archive(X_u, y_u, w_u, no_ref, no_pk, family_ids=fam_u)
+    c4b.fit_archive(X_u, y_u, w_u, no_ref, no_pk, family_ids=fam_u)
+    assert float(np.max(np.abs(c4a.w_pass - c1.w_pass))) < 1e-8
+    assert float(np.max(np.abs(c4b.w_pass - c1.w_pass))) < 1e-8
+    assert abs(c4a.b_pass - c1.b_pass) < 1e-8
+    assert abs(c4b.b_pass - c1.b_pass) < 1e-8
+
+    # Also verify fold-local C5 zero validation leakage: changing proof labels ONLY inside a validation fold
+    # produces identical training-fold auxiliary targets (never leaks held-out proof labels across folds!)
+    ds2 = _make_synthetic_dataset(112, n_train=240, d=16, n_proof_kinds=6, mode="shared_subspace", n_families=12)
+    folds = _make_family_grouped_folds(ds2["ref_tr"], ds2["y_tr"], ds2["fam_tr"], n_folds=3)
+    tr_m0, va_m0 = folds[0]
+    from hegel_machine.cognition.tcal_c0_engine import _build_aux_targets
+    pk_mut = ds2["pk_tr"].copy()
+    va_ref = np.flatnonzero(va_m0 & ds2["ref_tr"])
+    pk_mut[va_ref[:2]] = 5  # mutate held-out validation fold proof labels only
+    Z1, ids1, _ = _build_aux_targets(ds2["ref_tr"][tr_m0], ds2["pk_tr"][tr_m0], 6, binary_only=False, shuffle_seed=12345)
+    Z2, ids2, _ = _build_aux_targets(ds2["ref_tr"][tr_m0], pk_mut[tr_m0], 6, binary_only=False, shuffle_seed=12345)
+    assert ids1 == ids2
+    assert np.array_equal(Z1, Z2)
 
 
 # ===========================================================================

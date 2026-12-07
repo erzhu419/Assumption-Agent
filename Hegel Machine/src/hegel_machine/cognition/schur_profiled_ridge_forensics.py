@@ -196,10 +196,8 @@ def _fit_reference_policy_from_rows(
     return pol.w.copy()
 
 
-def _eval_top_b_pass_rate(beta: np.ndarray, pools: Sequence[EvalUnrefutedPool]) -> Optional[float]:
-    """Evaluate offline base weight vector `beta` on unrefuted candidate pools under exact tie-breaking."""
-    if not pools:
-        return None
+def _eval_top_b_hits(beta: np.ndarray, pools: Sequence[EvalUnrefutedPool]) -> int:
+    """Count tasks solved within Top-B unrefuted candidates under exact tie-breaking."""
     hits = 0
     for ep in pools:
         m = int(ep.X_unref.shape[0])
@@ -214,7 +212,33 @@ def _eval_top_b_pass_rate(beta: np.ndarray, pools: Sequence[EvalUnrefutedPool]) 
         top_idx = order[: min(ep.budget, m)]
         if bool(np.any(ep.pass_mask[top_idx])):
             hits += 1
-    return float(hits / len(pools))
+    return hits
+
+
+def _build_eval_top_b_summary(
+    betas_by_arm: Dict[str, np.ndarray],
+    pools: Sequence[EvalUnrefutedPool],
+) -> Optional[Dict[str, Any]]:
+    """Build explicit Top-B pre-online diagnostic reporting BOTH full-task and nonempty-admitted denominators."""
+    if not pools:
+        return None
+    n_total = len(pools)
+    n_nonempty = sum(1 for ep in pools if int(ep.X_unref.shape[0]) > 0)
+    hits_by_arm = {arm: _eval_top_b_hits(beta, pools) for arm, beta in betas_by_arm.items()}
+    return {
+        "n_total_tasks": int(n_total),
+        "n_nonempty_admitted": int(n_nonempty),
+        "n_empty_admitted": int(n_total - n_nonempty),
+        "solved_counts": hits_by_arm,
+        "solve_rate_all_tasks": {
+            arm: (float(hits / n_total) if n_total > 0 else None)
+            for arm, hits in hits_by_arm.items()
+        },
+        "solve_rate_nonempty_admitted": {
+            arm: (float(hits / n_nonempty) if n_nonempty > 0 else None)
+            for arm, hits in hits_by_arm.items()
+        },
+    }
 
 
 def compute_schur_profiled_ridge(
@@ -528,16 +552,16 @@ def analyze_design_bundle(
     }
 
     # Optional pre-online-update Top-B pass coverage on unrefuted evaluation pools
-    eval_top_b = None
-    if bundle.eval_pools:
-        eval_top_b = {
-            "n_eval_pools": len(bundle.eval_pools),
-            "B01": _eval_top_b_pass_rate(beta_B01, bundle.eval_pools),
-            "B01_MatchedLam": _eval_top_b_pass_rate(beta_U_matched, bundle.eval_pools),
-            "B11_Base": _eval_top_b_pass_rate(beta_B11_Base, bundle.eval_pools),
-            "B11_ProofZeroW0": _eval_top_b_pass_rate(beta_zero_w0, bundle.eval_pools),
-            "S_SignedPrior_plus_C0": _eval_top_b_pass_rate(beta_signed, bundle.eval_pools),
-        }
+    eval_top_b = _build_eval_top_b_summary(
+        {
+            "B01": beta_B01,
+            "B01_MatchedLam": beta_U_matched,
+            "B11_Base": beta_B11_Base,
+            "B11_ProofZeroW0": beta_zero_w0,
+            "S_SignedPrior_plus_C0": beta_signed,
+        },
+        bundle.eval_pools,
+    )
 
     return {
         "domain": bundle.domain,
@@ -697,18 +721,45 @@ def extract_prog_p2_design_bundle(
         screener = adapter.build_screener()
         for w in on_worlds:
             if not w.batches:
+                eval_pools.append(
+                    EvalUnrefutedPool(
+                        pool_id=f"{w.world_id}|empty",
+                        X_unref=np.zeros((0, d), dtype=np.float64),
+                        pass_mask=np.zeros(0, dtype=bool),
+                        tie_keys=(),
+                        budget=budget,
+                    )
+                )
                 continue
             st0 = adapter.new_state()
             b0 = w.batches[0]
             ctx0 = adapter.extract_ctx(st0, b0)
             elig0 = [a for a in adapter.all_actions if adapter.is_eligible(st0, b0, a)]
             if not elig0:
+                eval_pools.append(
+                    EvalUnrefutedPool(
+                        pool_id=f"{w.world_id}|{b0.obs_id}",
+                        X_unref=np.zeros((0, d), dtype=np.float64),
+                        pass_mask=np.zeros(0, dtype=bool),
+                        tie_keys=(),
+                        budget=budget,
+                    )
+                )
                 continue
             v0 = screener.screen_candidates(
                 st0, b0, elig0, digest_fn=lambda a: a.digest, contract_version=b0.contract_version
             )
             unref0 = [c for c in elig0 if not v0[c].is_refuted]
             if not unref0:
+                eval_pools.append(
+                    EvalUnrefutedPool(
+                        pool_id=f"{w.world_id}|{b0.obs_id}",
+                        X_unref=np.zeros((0, d), dtype=np.float64),
+                        pass_mask=np.zeros(0, dtype=bool),
+                        tie_keys=(),
+                        budget=budget,
+                    )
+                )
                 continue
             f0 = np.asarray([adapter.base_features(ctx0, c) for c in unref0], dtype=np.float64)
             pm0 = np.asarray([bool(adapter.evaluate_gate(st0, b0, c).gate_passed) for c in unref0], dtype=bool)
@@ -856,6 +907,15 @@ def extract_sygus_p4_design_bundle(
             pks, pm_all = task_eval_cache[pt.task.task_id]
             admitted = [i for i in range(len(pt.pool)) if pks[i] is None]
             if not admitted:
+                eval_pools.append(
+                    EvalUnrefutedPool(
+                        pool_id=pt.task.task_id,
+                        X_unref=np.zeros((0, d), dtype=np.float64),
+                        pass_mask=np.zeros(0, dtype=bool),
+                        tie_keys=(),
+                        budget=bud,
+                    )
+                )
                 continue
             eval_pools.append(
                 EvalUnrefutedPool(
@@ -908,10 +968,53 @@ def _std_defined(vals: Sequence[Optional[float]]) -> Optional[float]:
     return float(np.std(clean, ddof=1)) if len(clean) > 1 else 0.0
 
 
+def check_record_verification_gate(rec: Dict[str, Any], *, tol: float = 1e-10) -> bool:
+    """Strict per-matrix verification gate covering EVERY Schur, cross-term, QR, counterfactual & PSD check."""
+    vz = rec["verification"]["B11_ProofZeroW0"]
+    vs = rec["verification"]["S_SignedPrior_plus_C0"]
+    for v in (vz, vs):
+        if float(v["p_u_max_abs"]) != 0.0 or float(v["y_r_max_abs"]) != 0.0:
+            return False
+        if (
+            max(
+                float(v["max_abs_err_beta_profile_vs_orig"]),
+                float(v["max_abs_err_beta_form_M_vs_orig"]),
+                float(v["max_abs_err_alpha_profile_vs_orig"]),
+                float(v["max_abs_err_cross_term_M_vs_S"]),
+                float(v["max_abs_err_matrix_lam_WP_Minv_vs_SR_PR"]),
+                float(v["max_abs_err_QR_factored_vs_explicit"]),
+                float(v["max_abs_err_additive_decomp"]),
+                float(v["sym_err_S_R"]),
+                float(v["sym_err_Q_R"]),
+            )
+            > tol
+        ):
+            return False
+        if (
+            (not bool(v["is_psd_S_R"]))
+            or (not bool(v["is_psd_Q_R"]))
+            or float(v["min_eig_S_R"]) < -tol
+            or float(v["min_eig_Q_R"]) < -tol
+        ):
+            return False
+    if (
+        max(
+            float(rec["verification"]["counterfactual_zero_delta_alpha0_err_vs_ZeroW0_orig"]),
+            float(rec["verification"]["counterfactual_zero_delta_alpha0_err_vs_ZeroW0_profile"]),
+        )
+        > tol
+    ):
+        return False
+    return True
+
+
 def _summarize_domain_records(records: Sequence[Dict[str, Any]], regimes: Sequence[str]) -> Dict[str, Any]:
     """Aggregate exact verification bounds and diagnostic means across all `(seed, regime)` matrices."""
     max_beta_err_zero = max(
         r["verification"]["B11_ProofZeroW0"]["max_abs_err_beta_profile_vs_orig"] for r in records
+    )
+    max_beta_form_m_err_zero = max(
+        r["verification"]["B11_ProofZeroW0"]["max_abs_err_beta_form_M_vs_orig"] for r in records
     )
     max_alpha_err_zero = max(
         r["verification"]["B11_ProofZeroW0"]["max_abs_err_alpha_profile_vs_orig"] for r in records
@@ -926,16 +1029,82 @@ def _summarize_domain_records(records: Sequence[Dict[str, Any]], regimes: Sequen
         r["verification"]["S_SignedPrior_plus_C0"]["max_abs_err_alpha_profile_vs_orig"] for r in records
     )
     max_cross_term_err = max(
-        r["verification"]["S_SignedPrior_plus_C0"]["max_abs_err_cross_term_M_vs_S"] for r in records
+        max(
+            r["verification"]["B11_ProofZeroW0"]["max_abs_err_cross_term_M_vs_S"],
+            r["verification"]["S_SignedPrior_plus_C0"]["max_abs_err_cross_term_M_vs_S"],
+        )
+        for r in records
     )
     max_matrix_id_err = max(
-        r["verification"]["S_SignedPrior_plus_C0"]["max_abs_err_matrix_lam_WP_Minv_vs_SR_PR"] for r in records
+        max(
+            r["verification"]["B11_ProofZeroW0"]["max_abs_err_matrix_lam_WP_Minv_vs_SR_PR"],
+            r["verification"]["S_SignedPrior_plus_C0"]["max_abs_err_matrix_lam_WP_Minv_vs_SR_PR"],
+        )
+        for r in records
+    )
+    max_qr_factored_err = max(
+        max(
+            r["verification"]["B11_ProofZeroW0"]["max_abs_err_QR_factored_vs_explicit"],
+            r["verification"]["S_SignedPrior_plus_C0"]["max_abs_err_QR_factored_vs_explicit"],
+        )
+        for r in records
+    )
+    max_additive_decomp_err = max(
+        max(
+            r["verification"]["B11_ProofZeroW0"]["max_abs_err_additive_decomp"],
+            r["verification"]["S_SignedPrior_plus_C0"]["max_abs_err_additive_decomp"],
+        )
+        for r in records
+    )
+    max_sym_err = max(
+        max(
+            r["verification"]["B11_ProofZeroW0"]["sym_err_S_R"],
+            r["verification"]["B11_ProofZeroW0"]["sym_err_Q_R"],
+            r["verification"]["S_SignedPrior_plus_C0"]["sym_err_S_R"],
+            r["verification"]["S_SignedPrior_plus_C0"]["sym_err_Q_R"],
+        )
+        for r in records
     )
     max_counterfactual_err = max(
-        r["verification"]["counterfactual_zero_delta_alpha0_err_vs_ZeroW0_orig"] for r in records
+        max(
+            r["verification"]["counterfactual_zero_delta_alpha0_err_vs_ZeroW0_orig"],
+            r["verification"]["counterfactual_zero_delta_alpha0_err_vs_ZeroW0_profile"],
+        )
+        for r in records
     )
-    min_eig_S_R = min(r["verification"]["S_SignedPrior_plus_C0"]["min_eig_S_R"] for r in records)
-    min_eig_Q_R = min(r["verification"]["S_SignedPrior_plus_C0"]["min_eig_Q_R"] for r in records)
+    min_eig_S_R = min(
+        min(
+            r["verification"]["B11_ProofZeroW0"]["min_eig_S_R"],
+            r["verification"]["S_SignedPrior_plus_C0"]["min_eig_S_R"],
+        )
+        for r in records
+    )
+    min_eig_Q_R = min(
+        min(
+            r["verification"]["B11_ProofZeroW0"]["min_eig_Q_R"],
+            r["verification"]["S_SignedPrior_plus_C0"]["min_eig_Q_R"],
+        )
+        for r in records
+    )
+
+    max_all_identity_err = max(
+        max_beta_err_zero,
+        max_beta_form_m_err_zero,
+        max_alpha_err_zero,
+        max_beta_err_signed,
+        max_beta_form_m_err_signed,
+        max_alpha_err_signed,
+        max_cross_term_err,
+        max_matrix_id_err,
+        max_qr_factored_err,
+        max_additive_decomp_err,
+        max_sym_err,
+        max_counterfactual_err,
+    )
+    all_records_gate_ok = all(check_record_verification_gate(r, tol=1e-10) for r in records)
+    all_schur_errors_ok = bool(max_all_identity_err <= 1e-10 and all_records_gate_ok)
+    all_psd_ok = bool(min_eig_S_R >= -1e-10 and min_eig_Q_R >= -1e-10 and all_records_gate_ok)
+    domain_all_passed = bool(all_schur_errors_ok and all_psd_ok)
 
     def _agg_subset(sub: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
         inv_zero = [r["base_score_inversion"]["B11_ProofZeroW0"] for r in sub]
@@ -948,6 +1117,7 @@ def _summarize_domain_records(records: Sequence[Dict[str, Any]], regimes: Sequen
 
         inv_flags_zero = [x["inverted_ref_gt_pass"] for x in inv_zero if x["inverted_ref_gt_pass"] is not None]
         inv_flags_signed = [x["inverted_ref_gt_pass"] for x in inv_signed if x["inverted_ref_gt_pass"] is not None]
+        arm_keys = ("B01", "B01_MatchedLam", "B11_Base", "B11_ProofZeroW0", "S_SignedPrior_plus_C0")
 
         return {
             "n_matrices": len(sub),
@@ -1043,8 +1213,15 @@ def _summarize_domain_records(records: Sequence[Dict[str, Any]], regimes: Sequen
             },
             "offline_eval_unrefuted_top_b_mean": (
                 {
-                    k: _mean_defined([e[k] for e in eb])
-                    for k in ("B01", "B01_MatchedLam", "B11_Base", "B11_ProofZeroW0", "S_SignedPrior_plus_C0")
+                    "n_total_tasks_mean": _mean_defined([e["n_total_tasks"] for e in eb]),
+                    "n_nonempty_admitted_mean": _mean_defined([e["n_nonempty_admitted"] for e in eb]),
+                    "n_empty_admitted_mean": _mean_defined([e["n_empty_admitted"] for e in eb]),
+                    "solve_rate_all_tasks": {
+                        k: _mean_defined([e["solve_rate_all_tasks"][k] for e in eb]) for k in arm_keys
+                    },
+                    "solve_rate_nonempty_admitted": {
+                        k: _mean_defined([e["solve_rate_nonempty_admitted"][k] for e in eb]) for k in arm_keys
+                    },
                 }
                 if eb
                 else None
@@ -1060,31 +1237,68 @@ def _summarize_domain_records(records: Sequence[Dict[str, Any]], regimes: Sequen
         "n_total_matrices": len(records),
         "global_verification_bounds": {
             "max_abs_err_beta_ZeroW0": max_beta_err_zero,
+            "max_abs_err_beta_form_M_ZeroW0": max_beta_form_m_err_zero,
             "max_abs_err_alpha_ZeroW0": max_alpha_err_zero,
             "max_abs_err_beta_SignedPrior": max_beta_err_signed,
             "max_abs_err_beta_form_M_SignedPrior": max_beta_form_m_err_signed,
             "max_abs_err_alpha_SignedPrior": max_alpha_err_signed,
             "max_abs_err_cross_term_M_vs_S": max_cross_term_err,
             "max_abs_err_matrix_lam_WP_Minv_vs_SR_PR": max_matrix_id_err,
+            "max_abs_err_QR_factored_vs_explicit": max_qr_factored_err,
+            "max_abs_err_additive_decomp": max_additive_decomp_err,
+            "max_sym_err_S_R_and_Q_R": max_sym_err,
             "max_abs_err_counterfactual_zero_delta_alpha0": max_counterfactual_err,
+            "max_all_identity_abs_err": max_all_identity_err,
             "min_eig_S_R": min_eig_S_R,
             "min_eig_Q_R": min_eig_Q_R,
-            "all_schur_errors_le_1e_10": bool(
-                max(
-                    max_beta_err_zero,
-                    max_alpha_err_zero,
-                    max_beta_err_signed,
-                    max_beta_form_m_err_signed,
-                    max_alpha_err_signed,
-                    max_cross_term_err,
-                    max_counterfactual_err,
-                )
-                <= 1e-10
-            ),
-            "all_S_R_and_Q_R_psd": bool(min_eig_S_R >= -1e-10 and min_eig_Q_R >= -1e-10),
+            "all_schur_errors_le_1e_10": all_schur_errors_ok,
+            "all_S_R_and_Q_R_psd": all_psd_ok,
+            "all_passed": domain_all_passed,
+            "verdict": "PASS" if domain_all_passed else "FAIL",
         },
         "overall_summary": _agg_subset(records),
         "by_regime": by_regime,
+    }
+
+
+def build_global_gates(prog_summary: Dict[str, Any], slia_summary: Dict[str, Any]) -> Dict[str, Any]:
+    """Build top-level automated PASS/FAIL gate covering ALL Schur, matrix, QR, and PSD invariants."""
+    gv_p = prog_summary["global_verification_bounds"]
+    gv_s = slia_summary["global_verification_bounds"]
+    overall_max_schur_err = max(
+        float(gv_p["max_all_identity_abs_err"]),
+        float(gv_s["max_all_identity_abs_err"]),
+    )
+    overall_max_matrix_id_err = max(
+        float(gv_p["max_abs_err_matrix_lam_WP_Minv_vs_SR_PR"]),
+        float(gv_s["max_abs_err_matrix_lam_WP_Minv_vs_SR_PR"]),
+    )
+    overall_max_qr_factored_err = max(
+        float(gv_p["max_abs_err_QR_factored_vs_explicit"]),
+        float(gv_s["max_abs_err_QR_factored_vs_explicit"]),
+    )
+    all_identities_ok = bool(
+        gv_p["all_schur_errors_le_1e_10"]
+        and gv_s["all_schur_errors_le_1e_10"]
+        and overall_max_schur_err <= 1e-10
+        and overall_max_matrix_id_err <= 1e-10
+        and overall_max_qr_factored_err <= 1e-10
+    )
+    all_psd_ok = bool(gv_p["all_S_R_and_Q_R_psd"] and gv_s["all_S_R_and_Q_R_psd"])
+    all_passed = bool(all_identities_ok and all_psd_ok and gv_p["all_passed"] and gv_s["all_passed"])
+    verdict = "PASS" if all_passed else "FAIL"
+    return {
+        "total_matrices_verified": int(prog_summary["n_total_matrices"] + slia_summary["n_total_matrices"]),
+        "overall_max_schur_and_identity_abs_err": overall_max_schur_err,
+        "overall_max_matrix_lam_WP_Minv_vs_SR_PR_abs_err": overall_max_matrix_id_err,
+        "overall_max_QR_factored_vs_explicit_abs_err": overall_max_qr_factored_err,
+        "overall_min_eig_S_R": min(float(gv_p["min_eig_S_R"]), float(gv_s["min_eig_S_R"])),
+        "overall_min_eig_Q_R": min(float(gv_p["min_eig_Q_R"]), float(gv_s["min_eig_Q_R"])),
+        "all_identities_le_1e_10": all_identities_ok,
+        "all_S_R_and_Q_R_psd": all_psd_ok,
+        "all_passed": all_passed,
+        "verdict": verdict,
+        "VERDICT": verdict,
     }
 
 
@@ -1109,16 +1323,7 @@ def run_full_schur_forensics_study(
                 seed, reg, adapter=prog_adapter, include_step0_eval=include_eval_top_b
             )
             rec = analyze_design_bundle(bundle, orig_thetas=orig_thetas)
-            # Hard runtime gate on every matrix
-            v_z = rec["verification"]["B11_ProofZeroW0"]
-            v_s = rec["verification"]["S_SignedPrior_plus_C0"]
-            assert v_z["max_abs_err_beta_profile_vs_orig"] <= 1e-10
-            assert v_z["max_abs_err_alpha_profile_vs_orig"] <= 1e-10
-            assert v_s["max_abs_err_beta_profile_vs_orig"] <= 1e-10
-            assert v_s["max_abs_err_alpha_profile_vs_orig"] <= 1e-10
-            assert v_s["max_abs_err_cross_term_M_vs_S"] <= 1e-10
-            assert v_s["is_psd_S_R"] and v_s["is_psd_Q_R"]
-            assert rec["verification"]["counterfactual_zero_delta_alpha0_err_vs_ZeroW0_orig"] <= 1e-10
+            assert check_record_verification_gate(rec, tol=1e-10)
             prog_records.append(rec)
     prog_elapsed_sec = time.perf_counter() - t_prog0
 
@@ -1133,40 +1338,14 @@ def run_full_schur_forensics_study(
                 seed, reg, corpus, task_eval_cache=eval_cache
             )
             rec = analyze_design_bundle(bundle, orig_thetas=orig_thetas)
-            v_z = rec["verification"]["B11_ProofZeroW0"]
-            v_s = rec["verification"]["S_SignedPrior_plus_C0"]
-            assert v_z["max_abs_err_beta_profile_vs_orig"] <= 1e-10
-            assert v_z["max_abs_err_alpha_profile_vs_orig"] <= 1e-10
-            assert v_s["max_abs_err_beta_profile_vs_orig"] <= 1e-10
-            assert v_s["max_abs_err_alpha_profile_vs_orig"] <= 1e-10
-            assert v_s["max_abs_err_cross_term_M_vs_S"] <= 1e-10
-            assert v_s["is_psd_S_R"] and v_s["is_psd_Q_R"]
-            assert rec["verification"]["counterfactual_zero_delta_alpha0_err_vs_ZeroW0_orig"] <= 1e-10
+            assert check_record_verification_gate(rec, tol=1e-10)
             slia_records.append(rec)
     slia_elapsed_sec = time.perf_counter() - t_slia0
 
     prog_summary = _summarize_domain_records(prog_records, prog_regimes)
     slia_summary = _summarize_domain_records(slia_records, slia_regimes)
     total_elapsed_sec = time.perf_counter() - t0
-
-    gv_p = prog_summary["global_verification_bounds"]
-    gv_s = slia_summary["global_verification_bounds"]
-    overall_max_schur_err = max(
-        gv_p["max_abs_err_beta_ZeroW0"],
-        gv_p["max_abs_err_alpha_ZeroW0"],
-        gv_p["max_abs_err_beta_SignedPrior"],
-        gv_p["max_abs_err_beta_form_M_SignedPrior"],
-        gv_p["max_abs_err_alpha_SignedPrior"],
-        gv_p["max_abs_err_cross_term_M_vs_S"],
-        gv_p["max_abs_err_counterfactual_zero_delta_alpha0"],
-        gv_s["max_abs_err_beta_ZeroW0"],
-        gv_s["max_abs_err_alpha_ZeroW0"],
-        gv_s["max_abs_err_beta_SignedPrior"],
-        gv_s["max_abs_err_beta_form_M_SignedPrior"],
-        gv_s["max_abs_err_alpha_SignedPrior"],
-        gv_s["max_abs_err_cross_term_M_vs_S"],
-        gv_s["max_abs_err_counterfactual_zero_delta_alpha0"],
-    )
+    global_gates = build_global_gates(prog_summary, slia_summary)
 
     return {
         "study_id": "R2_P1_SchurComplement_ProfiledRidge_Forensics",
@@ -1177,26 +1356,7 @@ def run_full_schur_forensics_study(
             "internal_prog_p2": round(prog_elapsed_sec, 3),
             "external_sygus_slia_p4": round(slia_elapsed_sec, 3),
         },
-        "global_gates": {
-            "total_matrices_verified": len(prog_records) + len(slia_records),
-            "overall_max_schur_and_identity_abs_err": overall_max_schur_err,
-            "overall_min_eig_S_R": min(gv_p["min_eig_S_R"], gv_s["min_eig_S_R"]),
-            "overall_min_eig_Q_R": min(gv_p["min_eig_Q_R"], gv_s["min_eig_Q_R"]),
-            "all_identities_le_1e_10": bool(
-                gv_p["all_schur_errors_le_1e_10"] and gv_s["all_schur_errors_le_1e_10"]
-            ),
-            "all_S_R_and_Q_R_psd": bool(gv_p["all_S_R_and_Q_R_psd"] and gv_s["all_S_R_and_Q_R_psd"]),
-            "VERDICT": (
-                "PASS"
-                if (
-                    gv_p["all_schur_errors_le_1e_10"]
-                    and gv_s["all_schur_errors_le_1e_10"]
-                    and gv_p["all_S_R_and_Q_R_psd"]
-                    and gv_s["all_S_R_and_Q_R_psd"]
-                )
-                else "FAIL"
-            ),
-        },
+        "global_gates": global_gates,
         "cross_domain_headline_comparison": {
             "internal_prog_p2": {
                 "n_matrices": len(prog_records),
