@@ -605,6 +605,8 @@ def test_g2_1_t7_safety_and_block_inputs_fail_closed() -> None:
         bad_values = [None, True, -1, 1, float("inf"), float("nan")]
         if key != "k2_max_all_cand_prob_diff":
             bad_values.append(0.0)
+        else:
+            bad_values.append(10 ** 400)
         for summary in [missing, *[{**missing, key: v} for v in bad_values]]:
             result = evaluate_g2_1_exit_matrix(**{**args, "safety_summary": summary,
                                                  "per_block_k2_rep_cost_ratio": []})
@@ -615,10 +617,26 @@ def test_g2_1_t7_safety_and_block_inputs_fail_closed() -> None:
     invalid(confirmatory=True)
     # Standalone confirmatory call without full frozen cohort metadata must fail closed!
     assert evaluate_g2_1_exit_matrix(**_g2_1_matrix_inputs(32), confirmatory=True)["terminal_outcome"] == "INVALID_OR_INCOMPLETE_INPUT"
-    # Duplicate or wrong seeds must also fail closed!
+    # Duplicate or wrong seeds, duplicate arms, or unregistered arms must fail closed!
     assert evaluate_g2_1_exit_matrix(
         **_g2_1_matrix_inputs(32), confirmatory=True,
         block_seeds=(6000,) * 32, regimes=g2.G2_1_ALL_REGIMES, arms=G2_1_TIMED_ARMS,
+        n_off=6, n_on=6, manifest_sha256=g2.G2_1_MANIFEST_SHA256,
+    )["terminal_outcome"] == "INVALID_OR_INCOMPLETE_INPUT"
+    for bad_arms in (
+        (*G2_1_TIMED_ARMS, G2_1_TIMED_ARMS[0]),
+        (*G2_1_TIMED_ARMS, "UnregisteredArm"),
+    ):
+        assert evaluate_g2_1_exit_matrix(
+            **_g2_1_matrix_inputs(32), confirmatory=True,
+            block_seeds=tuple(range(6000, 6032)), regimes=g2.G2_1_ALL_REGIMES, arms=bad_arms,
+            n_off=6, n_on=6, manifest_sha256=g2.G2_1_MANIFEST_SHA256,
+        )["terminal_outcome"] == "INVALID_OR_INCOMPLETE_INPUT"
+    bad_track_args = _g2_1_matrix_inputs(32)
+    bad_track_args["per_block_macro_cont"]["UnregisteredArm"] = [0.75] * 32
+    assert evaluate_g2_1_exit_matrix(
+        **bad_track_args, confirmatory=True,
+        block_seeds=tuple(range(6000, 6032)), regimes=g2.G2_1_ALL_REGIMES, arms=G2_1_TIMED_ARMS,
         n_off=6, n_on=6, manifest_sha256=g2.G2_1_MANIFEST_SHA256,
     )["terminal_outcome"] == "INVALID_OR_INCOMPLETE_INPUT"
     # Exact frozen cohort metadata succeeds!
@@ -741,3 +759,49 @@ def test_g2_1_t12_batch_overlap_and_malformed_safety_aggregation(monkeypatch) ->
         assert out2["safety_summary"]["unauthorized_prunings"] is None
         assert out2["safety_summary"]["k2_max_all_cand_prob_diff"] is None
         assert out2["dev_diagnostic_exit_preview"]["terminal_outcome"] == "STOP_SAFETY_FAILURE"
+
+    # Cross-block offline/online copied batch must be caught across blocks (200 offline -> 201 online).
+    saved_batch = {}
+
+    def gen_cross_block_leak(seed, reg, *, n_off=6, n_on=6):
+        off_ws, on_ws, budget = orig_gen(seed, reg, n_off=n_off, n_on=n_on)
+        if seed == 200:
+            saved_batch["b"] = off_ws[0].batches[0]
+        elif seed == 201 and "b" in saved_batch:
+            leaked = (saved_batch["b"],) + tuple(on_ws[0].batches[1:])
+            on_ws = [replace(on_ws[0], batches=leaked)] + list(on_ws[1:])
+        return off_ws, on_ws, budget
+
+    with monkeypatch.context() as mp:
+        mp.setattr(g2, "generate_stage3_native_prog_stream", gen_cross_block_leak)
+        out_cb = run_g2_1_study(
+            block_seeds=(200, 201),
+            regimes=("T1_NativeRelated",),
+            arms=("NoLearn_C0_RandomOrder",),
+            n_off=1,
+            n_on=1,
+        )
+        assert out_cb["safety_summary"]["future_leakage"] >= 1
+        assert out_cb["dev_diagnostic_exit_preview"]["terminal_outcome"] == "STOP_SAFETY_FAILURE"
+
+    # Missing audited fields and oversized integer parity must fail closed without KeyError/OverflowError.
+    def missing_and_huge_stream(*args, **kwargs):
+        res = orig_stream(*args, **kwargs)
+        if kwargs.get("audit_c0_soundness"):
+            res.pop("false_prunings", None)
+            if "k2_max_all_cand_prob_diff" in res:
+                res["k2_max_all_cand_prob_diff"] = 10 ** 400
+        return res
+
+    with monkeypatch.context() as mp:
+        mp.setattr(g2, "run_g2_1_arm_stream", missing_and_huge_stream)
+        out3 = run_g2_1_study(
+            block_seeds=(200,),
+            regimes=("T1_NativeRelated",),
+            arms=("ALDD_DAG_LCAComputeOnly",),
+            n_off=1,
+            n_on=1,
+        )
+        assert out3["safety_summary"]["false_prunings"] is None
+        assert out3["safety_summary"]["k2_max_all_cand_prob_diff"] is None
+        assert out3["dev_diagnostic_exit_preview"]["terminal_outcome"] == "STOP_SAFETY_FAILURE"

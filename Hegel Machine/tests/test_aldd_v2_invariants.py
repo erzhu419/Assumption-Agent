@@ -1414,6 +1414,24 @@ def test_aldd_t33_natural_parameter_cancellation_and_overflow() -> None:
     mu, _, _, _, _ = fit_deduplicated_gaussian_posterior(ledger, eids, np.zeros(2), .25 * np.eye(2))
     assert mu[0] == pytest.approx(1 / (3 + .25 * sigma2), abs=1e-12, rel=0)
 
+    # Triangular back-substitution cancellation must also dispatch to high precision.
+    M = float(2 ** 100)
+    x_tri = np.array([[1., 1.], [1., 0.], [0., 1.]])
+    y_tri = (M, 1.0, 1.25 * M)
+    ledger_tri = EvidenceLedger()
+    eids_tri = [ledger_tri.add(EvidenceRecord(str(i), "task", "A", "v1", row, 0, y, 1.0))
+                for i, (row, y) in enumerate(zip(x_tri, y_tri))]
+    mu_tri, _, _, _, _ = fit_deduplicated_gaussian_posterior(ledger_tri, eids_tri, np.zeros(2), .25 * np.eye(2))
+    assert mu_tri[0] == pytest.approx(0.5538461538461539, abs=1e-12, rel=0)
+
+    # Large finite labels must succeed cleanly under strict overflow checks.
+    ledger_big = EvidenceLedger()
+    eids_big = [ledger_big.add(EvidenceRecord(str(i), "task", "A", "v1", row, 0, y, 1.0))
+                for i, (row, y) in enumerate(zip(np.eye(2), (1e307, -8e306)))]
+    with np.errstate(over="raise", invalid="raise"):
+        mu_big, _, _, _, _ = fit_deduplicated_gaussian_posterior(ledger_big, eids_big, np.zeros(2), .25 * np.eye(2))
+    np.testing.assert_allclose(mu_big, [1e307 / 1.25, -8e306 / 1.25], rtol=1e-12, atol=0)
+
     assert gaussian_mixture_nll([.5, .5], [1e308, -1e308], [1., 1.], 0.) == math.inf
     assert gaussian_mixture_nll([.5, .5], [1e308, 0.], [1., 1.], 0.) == pytest.approx(
         gaussian_nll(0., 1., 0.) + math.log(2))
@@ -1455,6 +1473,21 @@ def test_aldd_t34_unicode_codepoints_and_forged_digest() -> None:
     sub_inst = SubRecord.__new__(SubRecord)
     with pytest.raises(ValueError, match="exact EvidenceRecord"):
         ledger.add(sub_inst)
+
+    class ClassImpostor:
+        @property
+        def __class__(self):
+            getter_called.append("__class__")
+            ledger.add(EvidenceRecord("impostor_side_effect", "t", "A", "v1", np.ones(1), 0, 1.0))
+            return EvidenceRecord
+
+    with pytest.raises(TypeError, match="EvidenceRecord"):
+        ledger.add(ClassImpostor())
+    graph = ALDDGraph((1,), ledger=ledger)
+    bank = FlatDynamicScopedBank((1,), ledger=ledger, auth_store=graph.auth_store)
+    for owner in (graph, bank):
+        with pytest.raises(TypeError, match="EvidenceRecord"):
+            owner.observe_and_update_causal(ClassImpostor(), 0)
     assert not getter_called
     assert len(ledger) == 1 and ledger.get("id") is rec
 
@@ -1481,6 +1514,7 @@ def test_aldd_t35_reentrant_birth_rolls_back(representation: str, callback_loss:
                 set(bank.entries), dict(bank.node_id_to_bid), bank.flat_ops, bank.c_graph, bank.c_fit, bank.c_pred,
                 dict(system.ledger._records), set(system._observed_online_eids), system._in_observe)
 
+    other_owner = bank if representation == "graph" else graph
     other_rec = EvidenceRecord("reentrant_other", "task", "scope", "v1", np.ones(1), 0, 0.)
     before = snapshot()
     for mutate in (
@@ -1488,6 +1522,7 @@ def test_aldd_t35_reentrant_birth_rolls_back(representation: str, callback_loss:
         lambda: agg.register_expert(0),
         lambda: system.observe_and_update_causal(rec, 0),
         lambda: system.ledger.add(other_rec),
+        lambda: other_owner.observe_and_update_causal(other_rec, 0),
     ):
         def loss(p, y):
             mutate()
@@ -1496,6 +1531,17 @@ def test_aldd_t35_reentrant_birth_rolls_back(representation: str, callback_loss:
         with pytest.raises(RuntimeError, match="Reentrant .* forbidden during observe_and_update_causal"):
             system.observe_and_update_causal(rec, 0, loss_fn=loss)
         assert snapshot() == before
+    # Even if the callback swallows the nested RuntimeError and returns NaN/raises, zero rows persist.
+    def swallow_nested(p, y):
+        try:
+            other_owner.observe_and_update_causal(other_rec, 0)
+        except RuntimeError:
+            pass
+        return math.nan
+
+    with pytest.raises(ValueError):
+        system.observe_and_update_causal(rec, 0, loss_fn=swallow_nested)
+    assert snapshot() == before
     system.observe_and_update_causal(rec, 0)
     assert system.ledger.get("step") is rec and system._observed_online_eids == {"step"}
     assert agg.current_step == agg._mutation_seq == 1 and agg.next_birth_id == 1

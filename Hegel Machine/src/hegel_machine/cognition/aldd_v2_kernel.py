@@ -122,12 +122,14 @@ class EvidenceLedger:
     def __init__(self) -> None:
         self._records: Dict[str, EvidenceRecord] = {}
         self._observe_depth: int = 0
+        self._observe_owner: Optional[object] = None
 
     def validate_can_add(self, rec: EvidenceRecord) -> None:
-        if not isinstance(rec, EvidenceRecord):
+        rec_type = type(rec)
+        if rec_type is not EvidenceRecord:
+            if issubclass(rec_type, EvidenceRecord):
+                raise ValueError("EvidenceLedger requires exact EvidenceRecord (unverified subclass canonical_digest)")
             raise TypeError("EvidenceLedger requires an EvidenceRecord")
-        if type(rec) is not EvidenceRecord:
-            raise ValueError("EvidenceLedger requires exact EvidenceRecord (unverified subclass canonical_digest)")
         digest = _compute_record_system_digest(rec)
         cached = getattr(rec, "canonical_digest", None)
         if type(cached) is not str or cached != digest:
@@ -138,8 +140,10 @@ class EvidenceLedger:
         ):
             raise ValueError(f"Conflicting duplicate evidence_id={rec.evidence_id!r}")
 
-    def _add_committed(self, rec: EvidenceRecord) -> str:
+    def _add_committed(self, rec: EvidenceRecord, *, owner: Optional[object] = None) -> str:
         with self._lock:
+            if self._observe_depth != 1 or owner is None or self._observe_owner is not owner:
+                raise RuntimeError("Committed ledger write requires the active top-level causal observer")
             self.validate_can_add(rec)
             self._records.setdefault(rec.evidence_id, rec)
         return rec.evidence_id
@@ -248,6 +252,16 @@ def _fit_stiff_gaussian(
                 np.array(cov, dtype=float), np.array(marginal, dtype=float))
 
 
+def _has_cancellation(term_scale: np.ndarray, survived: np.ndarray, factor: float = 1e-3) -> bool:
+    """True iff any coordinate lost > ~3 decimal digits (survived < factor * term_scale), overflow-free."""
+    if not (np.all(np.isfinite(term_scale)) and np.all(np.isfinite(survived))):
+        return True
+    big = term_scale >= 1e-200
+    loss_big = big & (survived < term_scale * factor)
+    loss_small = (~big) & (term_scale > 0.0) & (term_scale > survived * (1.0 / factor))
+    return bool(np.any(loss_big | loss_small))
+
+
 def _fit_whitened_gaussian(
     rows: np.ndarray,
     y: np.ndarray,
@@ -266,50 +280,54 @@ def _fit_whitened_gaussian(
     """
     # Put high-precision observations before the prior so Householder reduction
     # acts on the leading data scale directly even when sigma is tiny.
-    sigma = np.sqrt(variances)
     try:
-        with np.errstate(over="raise", invalid="raise"):
+        with np.errstate(over="raise", invalid="raise", divide="raise"):
+            sigma = np.sqrt(variances)
             design = np.vstack((rows / sigma[:, None], prior_rows))
             rhs = np.concatenate((y / sigma, prior_rows @ prior_mu))
-    except FloatingPointError:
+            q, r = np.linalg.qr(design, mode="reduced")
+            diag = np.abs(r.diagonal())
+            cond_est = float(np.linalg.cond(r))
+            if diag.min() <= 0.0 or not math.isfinite(cond_est) or cond_est > 1e4:
+                return _fit_stiff_gaussian(rows, y, variances, prior_mu, target_dim,
+                                           prior_precision, prior_covariance)
+            target_r = r[-target_dim:, -target_dim:]
+            q_target = q[:, -target_dim:]
+            q_t_rhs = q_target.T @ rhs
+            # Componentwise cancellation guard on orthogonal projection q_target.T @ rhs.
+            term_abs = np.abs(q_target) * np.abs(rhs)[:, None]
+            comp_max = np.max(term_abs, axis=0) if term_abs.size else np.zeros(target_dim, dtype=np.float64)
+            comp_net = np.abs(q_t_rhs)
+            if _has_cancellation(comp_max, comp_net, 1e-3):
+                return _fit_stiff_gaussian(rows, y, variances, prior_mu, target_dim,
+                                           prior_precision, prior_covariance)
+            mu = solve_triangular(target_r, q_t_rhs)
+            # Componentwise cancellation guard on triangular back-substitution:
+            # r_ii * mu_i = q_t_rhs_i - sum_{j>i} r_ij * mu_j, plus global Householder cross-talk guard.
+            diag_term = np.abs(np.diag(target_r)) * np.abs(mu)
+            abs_r_abs_mu = np.abs(target_r) @ np.abs(mu)
+            back_scale = np.maximum(comp_net, abs_r_abs_mu)
+            max_global_scale = max(
+                float(np.max(np.abs(rhs))) if rhs.size else 0.0,
+                float(np.max(abs_r_abs_mu)) if abs_r_abs_mu.size else 0.0,
+            )
+            if (
+                not np.all(np.isfinite(mu))
+                or _has_cancellation(back_scale, diag_term, 1e-3)
+                or _has_cancellation(np.full(target_dim, max_global_scale, dtype=np.float64), diag_term, 1e-4)
+            ):
+                return _fit_stiff_gaussian(rows, y, variances, prior_mu, target_dim,
+                                           prior_precision, prior_covariance)
+            r_inv = solve_triangular(target_r, np.eye(target_dim))
+            cov = r_inv @ r_inv.T
+            prec = target_r.T @ target_r
+            if not (np.all(np.isfinite(cov)) and np.all(np.isfinite(prec))):
+                return _fit_stiff_gaussian(rows, y, variances, prior_mu, target_dim,
+                                           prior_precision, prior_covariance)
+            return mu, cov, prec
+    except (FloatingPointError, np.linalg.LinAlgError):
         return _fit_stiff_gaussian(rows, y, variances, prior_mu, target_dim,
                                    prior_precision, prior_covariance)
-    q, r = np.linalg.qr(design, mode="reduced")
-    diag = np.abs(r.diagonal())
-    try:
-        cond_est = float(np.linalg.cond(r))
-    except np.linalg.LinAlgError:
-        # A numerically unresolved SVD cannot certify the binary64 path.
-        cond_est = math.inf
-    if diag.min() <= 0.0 or not math.isfinite(cond_est) or cond_est > 1e4:
-        return _fit_stiff_gaussian(rows, y, variances, prior_mu, target_dim,
-                                   prior_precision, prior_covariance)
-    target_r = r[-target_dim:, -target_dim:]
-    q_target = q[:, -target_dim:]
-    q_t_rhs = q_target.T @ rhs
-    # Componentwise cancellation guard: check every coordinate independently so one large
-    # non-cancelling coordinate cannot mask catastrophic cancellation in another coordinate.
-    term_abs = np.abs(q_target) * np.abs(rhs)[:, None]
-    comp_max = np.max(term_abs, axis=0) if term_abs.size else np.zeros(target_dim, dtype=np.float64)
-    comp_net = np.abs(q_t_rhs)
-    if (
-        not np.all(np.isfinite(q_t_rhs))
-        or not np.all(np.isfinite(comp_max))
-        or bool(np.any((comp_max > 0.0) & (comp_max > 1e3 * np.maximum(1e-300, comp_net))))
-    ):
-        return _fit_stiff_gaussian(rows, y, variances, prior_mu, target_dim,
-                                   prior_precision, prior_covariance)
-    mu = solve_triangular(target_r, q_t_rhs)
-    back_max = np.abs(target_r) @ np.abs(mu)
-    if (
-        not np.all(np.isfinite(mu))
-        or not np.all(np.isfinite(back_max))
-        or bool(np.any((back_max > 0.0) & (back_max > 1e3 * np.maximum(1e-300, comp_net))))
-    ):
-        return _fit_stiff_gaussian(rows, y, variances, prior_mu, target_dim,
-                                   prior_precision, prior_covariance)
-    r_inv = solve_triangular(target_r, np.eye(target_dim))
-    return mu, r_inv @ r_inv.T, target_r.T @ target_r
 
 
 def _record_arrays(
@@ -1860,19 +1878,24 @@ class BirthTimeSpecialistAggregator:
 # ---------------------------------------------------------------------------
 
 def _guard_online_observation(observe):
-    """Protect graph/bank, aggregator, and ledger handles while the caller's loss callback runs."""
+    """Protect graph/bank, aggregator, and shared ledger handles while the caller's loss callback runs."""
     @wraps(observe)
     def guarded(self, *args, **kwargs):
         with self.ledger._lock:
             _check_mutation_allowed(self)
             _check_mutation_allowed(self.aggregator)
+            if self.ledger._observe_depth > 0:
+                raise RuntimeError("Reentrant causal observation forbidden during observe_and_update_causal")
             self._in_observe = self.aggregator._in_observe = True
             self.ledger._observe_depth += 1
+            self.ledger._observe_owner = self
         try:
             return observe(self, *args, **kwargs)
         finally:
             with self.ledger._lock:
                 self.ledger._observe_depth -= 1
+                if self.ledger._observe_depth == 0:
+                    self.ledger._observe_owner = None
                 self._in_observe = self.aggregator._in_observe = False
     return guarded
 
@@ -1884,9 +1907,9 @@ def _validate_online_observation(
     if t != agg.current_step:
         raise ValueError(f"Expected observation at step {agg.current_step}, got {t}")
     if rec is not None:
+        ledger.validate_can_add(rec)
         if rec.evidence_id in seen:
             raise ValueError(f"Duplicate online observation event evidence_id={rec.evidence_id!r}")
-        ledger.validate_can_add(rec)
     if r not in (0, 1) or not math.isfinite(y):
         raise ValueError("An observation requires a binary refutation indicator and a finite label")
     if r == 0 and loss_fn is bernoulli_log_loss and not 0 <= y <= 1:
@@ -1917,6 +1940,7 @@ def _commit_online_score(
     agg: BirthTimeSpecialistAggregator, staged: BirthTimeSpecialistAggregator, t: int,
     ledger: EvidenceLedger, seen: Set[str], rec: Optional[EvidenceRecord],
     expected_mutation_seq: int, expected_next_birth_id: int,
+    *, owner: Optional[object] = None,
 ) -> None:
     # Called under the shared ledger lock. A competing writer or a reentrant
     # callback may have committed an observation while this score was staged.
@@ -1925,7 +1949,7 @@ def _commit_online_score(
     if agg._mutation_seq != expected_mutation_seq or agg.next_birth_id != expected_next_birth_id:
         raise RuntimeError("Aggregator mutated while staging observe_and_update_causal")
     if rec is not None:
-        ledger._add_committed(rec)
+        ledger._add_committed(rec, owner=owner)
         seen.add(rec.evidence_id)
     staged._in_observe = agg._in_observe
     vars(agg).update(vars(staged))
@@ -2441,6 +2465,7 @@ class ALDDGraph:
         """Score one evidence event and publish its fit, weights and costs together."""
         mutation_seq = self.aggregator._mutation_seq
         next_birth_id = self.aggregator.next_birth_id
+        self.ledger.validate_can_add(rec)
         _validate_online_observation(
             self.aggregator, t, self.ledger, self._observed_online_eids, rec, rec.r, rec.y, loss_fn
         )
@@ -2456,7 +2481,7 @@ class ALDDGraph:
         next_agg, p_t, weights = _stage_online_score(self.aggregator, awake_preds, rec.r, rec.y, t, loss_fn, eta)
         with self.ledger._lock:
             _commit_online_score(self.aggregator, next_agg, t, self.ledger, self._observed_online_eids,
-                                 rec, mutation_seq, next_birth_id)
+                                 rec, mutation_seq, next_birth_id, owner=self)
             if staged.c_fit:
                 for nid, node in staged.nodes.items():
                     if node.posterior_mu is not self.nodes[nid].posterior_mu:
@@ -2702,6 +2727,7 @@ class FlatDynamicScopedBank:
         eta: float = 1.0,
     ) -> Tuple[float, Dict[int, float]]:
         """Replay one identified ledger event at most once in this flat bank."""
+        self.ledger.validate_can_add(rec)
         return self._update_online(
             rec.x, rec.y, rec.r, t, awake_birth_ids, mode, loss_fn, eta, rec=rec,
         )
@@ -2735,7 +2761,7 @@ class FlatDynamicScopedBank:
         next_agg, p_t, weights = _stage_online_score(self.aggregator, awake_preds, r, y, t, loss_fn, eta)
         with self.ledger._lock:
             _commit_online_score(self.aggregator, next_agg, t, self.ledger, self._observed_online_eids,
-                                 rec, mutation_seq, next_birth_id)
+                                 rec, mutation_seq, next_birth_id, owner=self)
             if staged.c_fit:
                 for bid in bids:
                     self.entries[bid].update(staged.entries[bid])
