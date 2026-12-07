@@ -1512,25 +1512,34 @@ def test_aldd_t35_reentrant_birth_rolls_back(representation: str, callback_loss:
     agg = system.aggregator
     rec = EvidenceRecord("step", "task", "scope", "v1", np.ones(1), 0, 1.)
 
-    def birth():
-        if representation == "graph":
+    def birth_for(rep: str):
+        if rep == "graph":
             graph.add_specialized_node(scope_id="new", sharing_mask=frozenset({0}))
         else:
             bank.on_node_birth(node_id="new", birth_id=1, birth_time=0, scope_id="new",
                                sharing_mask={0}, parent_node_ids={"u0_root"}, evidence_ids=())
 
+    other_rep = "flat" if representation == "graph" else "graph"
+    other_owner = bank if representation == "graph" else graph
+
     def snapshot():
-        return (deepcopy(vars(agg)), set(graph.nodes), dict(graph.birth_to_node),
+        return (deepcopy(vars(graph.aggregator)), deepcopy(vars(bank.aggregator)),
+                set(graph.nodes), dict(graph.birth_to_node),
                 set(graph.nodes["u0_root"].children), graph._node_counter, graph.struct_ops, graph.c_fit,
                 set(bank.entries), dict(bank.node_id_to_bid), bank.flat_ops, bank.c_graph, bank.c_fit, bank.c_pred,
-                dict(system.ledger._records), set(system._observed_online_eids), system._in_observe)
+                dict(system.ledger._records), system.ledger._observe_depth, system.ledger._observe_tainted,
+                set(graph._observed_online_eids), set(bank._observed_online_eids),
+                graph._in_observe, bank._in_observe,
+                dict(k for k in vars(graph).items() if k[0].startswith("_observe")),
+                dict(k for k in vars(bank).items() if k[0].startswith("_observe")))
 
-    other_owner = bank if representation == "graph" else graph
     other_rec = EvidenceRecord("reentrant_other", "task", "scope", "v1", np.ones(1), 0, 0.)
     before = snapshot()
     for mutate in (
-        birth,
+        lambda: birth_for(representation),
+        lambda: birth_for(other_rep),
         lambda: agg.register_expert(0),
+        lambda: other_owner.aggregator.register_expert(0),
         lambda: system.observe_and_update_causal(rec, 0),
         lambda: system.ledger.add(other_rec),
         lambda: other_owner.observe_and_update_causal(other_rec, 0),
@@ -1542,18 +1551,19 @@ def test_aldd_t35_reentrant_birth_rolls_back(representation: str, callback_loss:
         with pytest.raises(RuntimeError, match="Reentrant .* forbidden during observe_and_update_causal"):
             system.observe_and_update_causal(rec, 0, loss_fn=loss)
         assert snapshot() == before
-    # Even if the callback swallows the nested RuntimeError and returns 0.0 or NaN, zero rows persist and clock stays 0!
-    for ret_val in (0.0, math.nan):
-        def swallow_nested(p, y, _rv=ret_val):
-            try:
-                other_owner.observe_and_update_causal(other_rec, 0)
-            except RuntimeError:
-                pass
-            return _rv
 
-        with pytest.raises((RuntimeError, ValueError)):
-            system.observe_and_update_causal(rec, 0, loss_fn=swallow_nested)
-        assert snapshot() == before
+        # Even if the callback catches the inner RuntimeError and returns 0.0 or NaN, commit must abort cleanly!
+        for ret_val in (0.0, math.nan):
+            def swallow_loss(p, y, _rv=ret_val, _m=mutate):
+                try:
+                    _m()
+                except RuntimeError:
+                    pass
+                return _rv
+
+            with pytest.raises((RuntimeError, ValueError)):
+                system.observe_and_update_causal(rec, 0, loss_fn=swallow_loss)
+            assert snapshot() == before
     system.observe_and_update_causal(rec, 0)
     assert system.ledger.get("step") is rec and system._observed_online_eids == {"step"}
     assert agg.current_step == agg._mutation_seq == 1 and agg.next_birth_id == 1

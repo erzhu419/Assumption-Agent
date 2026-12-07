@@ -29,6 +29,7 @@ import json
 import math
 import operator
 import struct
+import weakref
 from copy import copy, deepcopy
 from dataclasses import dataclass, field, replace
 from threading import RLock
@@ -1563,12 +1564,21 @@ def gaussian_mixture_moments(
     return mu_bar, sigma_bar
 
 
+_AGGREGATOR_LEDGER: "weakref.WeakKeyDictionary[BirthTimeSpecialistAggregator, EvidenceLedger]" = weakref.WeakKeyDictionary()
+_STAGED_OBSERVE_IDS: Set[int] = set()
+
+
 def _check_mutation_allowed(owner) -> None:
-    if owner._in_observe:
-        if hasattr(owner, "_observe_tainted"):
+    if id(owner) in _STAGED_OBSERVE_IDS:
+        return
+    ledger = getattr(owner, "ledger", None)
+    if ledger is None:
+        ledger = _AGGREGATOR_LEDGER.get(owner)
+    ledger_active = ledger is not None and getattr(ledger, "_observe_depth", 0) > 0
+    if owner._in_observe or ledger_active:
+        if owner._in_observe and hasattr(owner, "_observe_tainted"):
             owner._observe_tainted = True
-        ledger = getattr(owner, "ledger", None)
-        if ledger is not None and getattr(ledger, "_observe_depth", 0) > 0:
+        if ledger_active:
             ledger._observe_tainted = True
         raise RuntimeError("Reentrant mutation forbidden during observe_and_update_causal")
 
@@ -2037,11 +2047,11 @@ class ALDDGraph:
         self.ledger: EvidenceLedger = ledger if ledger is not None else EvidenceLedger()
         self._observed_online_eids: Set[str] = set()
         self._in_observe: bool = False
-        self._observe_tainted: bool = False
         self.auth_store: ProofCarryingAuthStore = (
             auth_store if auth_store is not None else ProofCarryingAuthStore()
         )
         self.aggregator = BirthTimeSpecialistAggregator(rho_root=rho_root, root_birth_time=0)
+        _AGGREGATOR_LEDGER[self.aggregator] = self.ledger
         self.nodes: Dict[str, ALDDNode] = {}
         self.birth_to_node: Dict[int, str] = {}
         self.struct_ops: int = 0
@@ -2502,9 +2512,13 @@ class ALDDGraph:
         staged._in_observe = False
         staged.nodes = {nid: copy(node) for nid, node in self.nodes.items()}
         staged.struct_ops = staged.c_fit = 0
-        _, _, awake_preds = staged.predict_awake_mixture(
-            rec.x, t, awake_node_ids=awake_node_ids, mode=mode, obs_sigma2=obs_sigma2
-        )
+        _STAGED_OBSERVE_IDS.add(id(staged))
+        try:
+            _, _, awake_preds = staged.predict_awake_mixture(
+                rec.x, t, awake_node_ids=awake_node_ids, mode=mode, obs_sigma2=obs_sigma2
+            )
+        finally:
+            _STAGED_OBSERVE_IDS.discard(id(staged))
         next_agg, p_t, weights = _stage_online_score(self.aggregator, awake_preds, rec.r, rec.y, t, loss_fn, eta)
         with self.ledger._lock:
             _commit_online_score(self.aggregator, next_agg, t, self.ledger, self._observed_online_eids,
@@ -2543,11 +2557,11 @@ class FlatDynamicScopedBank:
         self.ledger = ledger
         self._observed_online_eids: Set[str] = set()
         self._in_observe: bool = False
-        self._observe_tainted: bool = False
         self.auth_store = auth_store
         self.aggregator = BirthTimeSpecialistAggregator(
             rho_root=rho_root, root_birth_time=0, role_budgets=role_budgets
         )
+        _AGGREGATOR_LEDGER[self.aggregator] = self.ledger
         self.entries: Dict[int, Dict[str, Any]] = {}
         self.node_id_to_bid: Dict[str, int] = {}
         self.flat_ops: int = 0
@@ -2779,13 +2793,17 @@ class FlatDynamicScopedBank:
         staged.entries = self.entries.copy()
         staged.flat_ops = staged.c_pred = staged.c_fit = 0
         awake_preds = {}
-        for bid in bids:
-            entry = staged.entries[bid] = self.entries[bid].copy()
-            nid = entry["node_id"]
-            if mode == "prob":
-                awake_preds[bid] = staged.node_prob_predictive(nid, x)
-            else:
-                awake_preds[bid] = staged.node_linear_predictive(nid, x)[0]
+        _STAGED_OBSERVE_IDS.add(id(staged))
+        try:
+            for bid in bids:
+                entry = staged.entries[bid] = self.entries[bid].copy()
+                nid = entry["node_id"]
+                if mode == "prob":
+                    awake_preds[bid] = staged.node_prob_predictive(nid, x)
+                else:
+                    awake_preds[bid] = staged.node_linear_predictive(nid, x)[0]
+        finally:
+            _STAGED_OBSERVE_IDS.discard(id(staged))
         next_agg, p_t, weights = _stage_online_score(self.aggregator, awake_preds, r, y, t, loss_fn, eta)
         with self.ledger._lock:
             _commit_online_score(self.aggregator, next_agg, t, self.ledger, self._observed_online_eids,
