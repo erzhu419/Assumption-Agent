@@ -15,6 +15,7 @@ import argparse
 from concurrent.futures import ProcessPoolExecutor
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import time
@@ -24,6 +25,7 @@ for _env_k in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "NU
     os.environ[_env_k] = "1"
 
 import numpy as np
+from scipy import stats as scipy_stats
 
 from hegel_machine.cognition.external_sygus_slia_p4_v2 import (
     CONDITIONAL_TRACE_FRONTIER_SEMANTICS,
@@ -107,6 +109,42 @@ def _worker_run_split(split_seed: int) -> Dict[str, Any]:
     )
 
 
+def _seed_paired_diff(vals_a: Sequence[float], vals_b: Sequence[float]) -> Dict[str, Any]:
+    diffs = np.asarray(vals_a, dtype=np.float64) - np.asarray(vals_b, dtype=np.float64)
+    n = int(diffs.size)
+    mean_d = float(np.mean(diffs)) if n > 0 else 0.0
+    sd_d = float(np.std(diffs, ddof=1)) if n > 1 else 0.0
+    se_d = sd_d / math.sqrt(n) if n > 1 else 0.0
+    if n > 1 and se_d > 0.0:
+        t_crit = float(scipy_stats.t.ppf(0.975, df=n - 1))
+        ci_lo = mean_d - t_crit * se_d
+        ci_hi = mean_d + t_crit * se_d
+        t_stat = mean_d / se_d
+        p_one = float(scipy_stats.t.sf(t_stat, df=n - 1))
+        p_two = float(2.0 * min(p_one, 1.0 - p_one))
+    else:
+        ci_lo = mean_d
+        ci_hi = mean_d
+        t_stat = 0.0
+        p_one = 1.0 if mean_d <= 0.0 else 0.0
+        p_two = 1.0
+    return {
+        "estimand": "seed_paired_equal_regime_macro_on_frozen_90_family_corpus",
+        "n_splits": n,
+        "mean_diff": mean_d,
+        "paired_sd": sd_d,
+        "se": se_d,
+        "ci95_low": ci_lo,
+        "ci95_high": ci_hi,
+        "t_stat": t_stat,
+        "p_one_sided_gt": p_one,
+        "p_two_sided": p_two,
+        "wins": int(np.sum(diffs > 1e-12)),
+        "ties": int(np.sum(np.abs(diffs) <= 1e-12)),
+        "losses": int(np.sum(diffs < -1e-12)),
+    }
+
+
 def _aggregate_cell(
     splits: Sequence[Dict[str, Any]],
     *,
@@ -148,6 +186,7 @@ def _aggregate_cell(
     arm_split_raw_adm_sr: Dict[str, List[float]] = {a: [] for a in arms}
     arm_costs: Dict[str, Dict[str, List[float]]] = {a: {k: [] for k in ckeys} for a in arms}
     arm_cold_parts: Dict[str, Dict[str, List[float]]] = {a: {k: [] for k in cold_subkeys} for a in arms}
+    arm_fit_telemetry: Dict[str, List[Dict[str, Any]]] = {a: [] for a in arms}
     arch_stats_list: List[Dict[str, Any]] = []
 
     for sp in splits:
@@ -166,6 +205,31 @@ def _aggregate_cell(
                 arm_reg_sr[a][r].append(float(st["solve_rate"]))
                 arm_reg_raw_adm_sr[a][r].append(float(st["first_raw_return_grammar_admissible_rate"]))
                 arm_ledgers[a].extend(st["family_ledger"])
+                td = st.get("tcal_diagnostics") or {}
+                if td:
+                    arm_fit_telemetry[a].append({
+                        "split_seed": int(sp["split_seed"]),
+                        "regime": str(r),
+                        "n_positive_rows": td.get("n_positive_rows", td.get("n_pos_unrefuted")),
+                        "n_positive_families": td.get("n_positive_families"),
+                        "n_positive_rows_by_inner_fold": td.get("n_positive_rows_by_inner_fold"),
+                        "effective_design_rank": round(float(td["effective_design_rank"]), 4) if td.get("effective_design_rank") is not None else None,
+                        "aux_subspace_rank": td.get("aux_subspace_rank"),
+                        "coupling_candidate_count": td.get("coupling_candidate_count"),
+                        "selected_hparams": td.get("selected_hparams"),
+                        "cv_gain_vs_c1": round(float(td["cv_gain_vs_c1"]), 6) if td.get("cv_gain_vs_c1") is not None else None,
+                        "cv_standard_error": round(float(td["cv_standard_error"]), 6) if td.get("cv_standard_error") is not None else None,
+                        "coupling_active": td.get("coupling_active"),
+                        "fallback_reason": td.get("fallback_reason"),
+                        "auxiliary_fit_converged": td.get("auxiliary_fit_converged"),
+                        "alignment_pre_c1": round(float(td["alignment_pre_c1"]), 6) if td.get("alignment_pre_c1") is not None else None,
+                        "alignment_post": round(float(td["alignment_post"]), 6) if td.get("alignment_post") is not None else None,
+                        "fallback_exact_parity_max_abs_diff": (
+                            float(td["fallback_exact_parity_max_abs_diff"])
+                            if td.get("fallback_exact_parity_max_abs_diff") is not None
+                            else None
+                        ),
+                    })
                 for k in ckeys:
                     cs[k] += float(st[k])
                 for k in cold_subkeys:
@@ -203,9 +267,37 @@ def _aggregate_cell(
             round(float(n_sol / n_strict_solv) if n_strict_solv > 0 else 0.0, 5) if strict_grammar_only else None
         )
 
+        ft_list = arm_fit_telemetry[a]
+        ft_summary: Optional[Dict[str, Any]] = None
+        if ft_list:
+            act_entries = [x for x in ft_list if x.get("coupling_active") is not None]
+            fb_counts: Dict[str, int] = {}
+            for x in act_entries:
+                fr = str(x.get("fallback_reason", "unknown"))
+                fb_counts[fr] = fb_counts.get(fr, 0) + 1
+            par_vals = [float(x["fallback_exact_parity_max_abs_diff"]) for x in act_entries if x.get("fallback_exact_parity_max_abs_diff") is not None]
+            pos_rows = [float(x["n_positive_rows"]) for x in ft_list if x.get("n_positive_rows") is not None]
+            pos_fams = [float(x["n_positive_families"]) for x in ft_list if x.get("n_positive_families") is not None]
+            des_ranks = [float(x["effective_design_rank"]) for x in ft_list if x.get("effective_design_rank") is not None]
+            apre_vals = [float(x["alignment_pre_c1"]) for x in act_entries if x.get("alignment_pre_c1") is not None]
+            apost_vals = [float(x["alignment_post"]) for x in act_entries if x.get("alignment_post") is not None]
+            ft_summary = {
+                "n_fits": len(ft_list),
+                "n_active": sum(1 for x in act_entries if x.get("coupling_active")),
+                "activation_rate": round(float(sum(1 for x in act_entries if x.get("coupling_active")) / len(act_entries)), 5) if act_entries else None,
+                "fallback_reason_counts": fb_counts if act_entries else None,
+                "max_fallback_exact_parity_diff": float(max(par_vals)) if par_vals else None,
+                "mean_n_positive_rows": round(float(np.mean(pos_rows)), 3) if pos_rows else None,
+                "mean_n_positive_families": round(float(np.mean(pos_fams)), 3) if pos_fams else None,
+                "mean_effective_design_rank": round(float(np.mean(des_ranks)), 3) if des_ranks else None,
+                "mean_alignment_pre_c1": round(float(np.mean(apre_vals)), 5) if apre_vals else None,
+                "mean_alignment_post": round(float(np.mean(apost_vals)), 5) if apost_vals else None,
+            }
+
         arms_summary[a] = {
             "strict_grammar_only": bool(strict_grammar_only),
             "macro_regime_solve_rate": macro_sr,
+            "split_macro_solve_rates": [round(float(v), 6) for v in arm_split_sr[a]],
             "first_raw_return_grammar_admissible_macro_rate": macro_raw_adm_sr,
             "strict_grammar_macro_regime_solve_rate": strict_macro_sr,
             "pooled_unconditional_solve": round(uncond, 5),
@@ -227,6 +319,8 @@ def _aggregate_cell(
             "cold_cost_breakdown_ms_per_split": {k: round(float(np.mean(arm_cold_parts[a][k])), 3) for k in cold_subkeys},
             "conditional_trace_verification_frontier": vf,
             "conditional_trace_wall_frontier": wf,
+            "per_fit_telemetry_summary": ft_summary,
+            "per_fit_telemetry": ft_list if ft_list else None,
         }
 
     contrast_specs = [
@@ -235,8 +329,12 @@ def _aggregate_cell(
         ("C4a_vs_C5a_ShuffledNuclear", "C4a_TCAL_Nuclear_C0", "C5a_ShuffledProof_Nuclear_C0", 103),
         ("C4b_vs_C1_CleanLogit", "C4b_PCST_Subspace_C0", "C1_CleanLogit_C0", 104),
         ("C4b_vs_C3_BinaryAux", "C4b_PCST_Subspace_C0", "C3_BinaryAux_C0", 105),
+        ("C4b_vs_C3b_UnTypedSubspace", "C4b_PCST_Subspace_C0", "C3b_UnTypedMatchedSubspace_C0", 112),
         ("C4b_vs_C5b_ShuffledSubspace", "C4b_PCST_Subspace_C0", "C5b_ShuffledProof_Subspace_C0", 106),
+        ("C4b_vs_B11_ProofZeroW0", "C4b_PCST_Subspace_C0", "B11_ProofZeroW0", 113),
         ("C1_CleanLogit_vs_S_SignedPrior", "C1_CleanLogit_C0", "S_SignedPrior_plus_C0", 107),
+        ("C1_CleanLogit_vs_C0_MSE_B01", "C1_CleanLogit_C0", "C0_MSE_B01", 114),
+        ("C1_CleanLogit_vs_B11_ProofZeroW0", "C1_CleanLogit_C0", "B11_ProofZeroW0", 115),
         ("C2_AdditiveLogit_vs_S_SignedPrior", "C2_AdditiveLogit_C0", "S_SignedPrior_plus_C0", 108),
         ("C0_MSE_B01_vs_B00_NoC0", "C0_MSE_B01", "B00_NoCertNeg_NoC0", 109),
         ("B00_NoC0_vs_S_SignedPrior", "B00_NoCertNeg_NoC0", "S_SignedPrior_plus_C0", 110),
@@ -246,10 +344,12 @@ def _aggregate_cell(
     pooled_contrasts: Dict[str, Any] = {}
     adm_macro_contrasts: Dict[str, Any] = {}
     adm_pooled_contrasts: Dict[str, Any] = {}
+    seed_paired_contrasts: Dict[str, Any] = {}
     adm_metric_key = "strict_grammar_solved" if strict_grammar_only else "first_raw_return_grammar_admissible"
 
     for label, arm_a, arm_b, bseed in contrast_specs:
         if arm_a in arm_ledgers and arm_b in arm_ledgers:
+            seed_paired_contrasts[label] = _seed_paired_diff(arm_split_sr[arm_a], arm_split_sr[arm_b])
             macro_contrasts[label] = family_clustered_bootstrap_diff(
                 arm_ledgers[arm_a],
                 arm_ledgers[arm_b],
@@ -320,6 +420,7 @@ def _aggregate_cell(
             ),
         },
         "arms": arms_summary,
+        "seed_paired_contrasts_equal_regime_macro": seed_paired_contrasts,
         "family_clustered_contrasts_equal_regime_macro": macro_contrasts,
         "family_clustered_contrasts_pooled_row_weighted": pooled_contrasts,
         "grammar_admissible_contrasts_equal_regime_macro": adm_macro_contrasts,

@@ -17,15 +17,22 @@ Fixes all Codex Tier-1 audit findings cleanly:
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ProcessPoolExecutor
 import hashlib
 import json
+import math
+import os
 from pathlib import Path
 import sys
 import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 import zlib
 
+for _env_k in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+    os.environ.setdefault(_env_k, "1")
+
 import numpy as np
+from scipy import stats as scipy_stats
 
 REPO_SRC = Path(__file__).resolve().parents[1] / "src"
 if str(REPO_SRC) not in sys.path:
@@ -168,8 +175,9 @@ def _run_tcal_arm_on_regime(
     budget: int,
     seed: int,
 ) -> Dict[str, Any]:
-    if arm == "S_SignedPrior_plus_C0":
-        ag = P1P2Agent(adapter, arm, seed=seed)
+    if arm in ("S_SignedPrior_plus_C0", "B11_ProofZeroW0"):
+        p1p2_arm = "B11_ProofZeroW0_WithC0" if arm == "B11_ProofZeroW0" else arm
+        ag = P1P2Agent(adapter, p1p2_arm, seed=seed)
         ag.ingest_offline_logs(list(logs), archive_screen_ms=arch_screen_ms)
         hps, lps, vcalls, ret_v = [], [], [], 0
         for w in on_worlds:
@@ -350,13 +358,91 @@ def _parse_seeds(spec: str) -> List[int]:
     return [int(x.strip()) for x in spec.split(",") if x.strip()]
 
 
+def _run_seed_block_worker(
+    args_tuple: Tuple[int, Tuple[str, ...], Tuple[str, ...], int, int]
+) -> Dict[str, Any]:
+    sd, regimes, arms, n_off, n_on = args_tuple
+    adapter = FamilyAdapter("prog")
+    blk: Dict[str, Any] = {"block_seed": sd, "regimes": {}}
+    tot_off_conf = tot_on_conf = tot_ret = 0
+    for reg in regimes:
+        off_w, on_w, bud = generate_stage3_native_prog_stream(sd, reg, n_off=n_off, n_on=n_on)
+        assert {adapter.world_observation_digest(w) for w in off_w}.isdisjoint(
+            {adapter.world_observation_digest(w) for w in on_w}
+        )
+        logs, world_ids, off_stats = _collect_offline_with_world_ids(
+            adapter, off_w, budget_per_step=36, seed=sd * 131 + ALL_STAGE3_REGIMES.index(reg)
+        )
+        arch_ms = float(off_stats["archive_screen_ms"])
+        off_conf = int(off_stats["offline_exhaustive_soundness_conflicts"])
+
+        reg_out: Dict[str, Any] = {}
+        for arm in arms:
+            arm_seed = _deterministic_arm_seed(sd, arm)
+            res = _run_tcal_arm_on_regime(
+                adapter, arm, logs, world_ids, arch_ms, off_conf, on_w, bud, seed=arm_seed
+            )
+            reg_out[arm] = res
+            tot_off_conf += off_conf
+            tot_on_conf += res["online_admitted_conflicts"]
+            tot_ret += res["retention_violations"]
+        blk["regimes"][reg] = reg_out
+    return {
+        "block": blk,
+        "tot_off_conf": int(tot_off_conf),
+        "tot_on_conf": int(tot_on_conf),
+        "tot_ret": int(tot_ret),
+    }
+
+
+def _paired_seed_stats(a_vals: Sequence[float], b_vals: Sequence[float]) -> Dict[str, Any]:
+    diffs = np.asarray(a_vals, dtype=np.float64) - np.asarray(b_vals, dtype=np.float64)
+    n = int(diffs.size)
+    mean_d = float(np.mean(diffs)) if n > 0 else 0.0
+    sd_d = float(np.std(diffs, ddof=1)) if n > 1 else 0.0
+    se_d = sd_d / math.sqrt(n) if n > 1 else 0.0
+    if n > 1 and se_d > 0.0:
+        t_crit = float(scipy_stats.t.ppf(0.975, df=n - 1))
+        ci_lo = mean_d - t_crit * se_d
+        ci_hi = mean_d + t_crit * se_d
+        t_stat = mean_d / se_d
+        p_one_sided_gt = float(scipy_stats.t.sf(t_stat, df=n - 1))
+        p_two_sided = float(2.0 * min(p_one_sided_gt, 1.0 - p_one_sided_gt))
+    else:
+        ci_lo = mean_d
+        ci_hi = mean_d
+        t_stat = 0.0
+        p_one_sided_gt = 1.0 if mean_d <= 0.0 else 0.0
+        p_two_sided = 1.0
+    wins = int(np.sum(diffs > 1e-12))
+    ties = int(np.sum(np.abs(diffs) <= 1e-12))
+    losses = int(np.sum(diffs < -1e-12))
+    return {
+        "n_blocks": n,
+        "mean_diff": mean_d,
+        "paired_sd": sd_d,
+        "se": se_d,
+        "ci95_low": ci_lo,
+        "ci95_high": ci_hi,
+        "min_diff": float(np.min(diffs)) if n > 0 else 0.0,
+        "max_diff": float(np.max(diffs)) if n > 0 else 0.0,
+        "t_stat": t_stat,
+        "p_one_sided_gt": p_one_sided_gt,
+        "p_two_sided": p_two_sided,
+        "wins": wins,
+        "ties": ties,
+        "losses": losses,
+    }
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="Run TCAL_C0 / PCST_Subspace internal prog study")
     ap.add_argument("--seeds", type=str, default="7000..7007")
     ap.add_argument("--regimes", type=str, default=",".join(ALL_STAGE3_REGIMES))
-    ap.add_argument("--arms", type=str, default=",".join(list(TCAL_ARMS) + ["S_SignedPrior_plus_C0"]))
+    ap.add_argument("--arms", type=str, default=",".join(list(TCAL_ARMS) + ["B11_ProofZeroW0", "S_SignedPrior_plus_C0"]))
     ap.add_argument("--n-off", type=int, default=6)
     ap.add_argument("--n-on", type=int, default=6)
+    ap.add_argument("--workers", type=int, default=1)
     ap.add_argument("--out", type=str, default="")
     args = ap.parse_args()
 
@@ -364,36 +450,18 @@ def main() -> None:
     regimes = [r.strip() for r in args.regimes.split(",") if r.strip()]
     arms = [a.strip() for a in args.arms.split(",") if a.strip()]
 
-    adapter = FamilyAdapter("prog")
     t0 = time.perf_counter()
-    blocks: List[Dict[str, Any]] = []
-    tot_off_conf = tot_on_conf = tot_ret = 0
+    tasks = [(sd, tuple(regimes), tuple(arms), int(args.n_off), int(args.n_on)) for sd in seeds]
+    if int(args.workers) <= 1 or len(tasks) <= 1:
+        worker_outs = [_run_seed_block_worker(t) for t in tasks]
+    else:
+        with ProcessPoolExecutor(max_workers=int(args.workers)) as ex:
+            worker_outs = list(ex.map(_run_seed_block_worker, tasks))
 
-    for sd in seeds:
-        blk: Dict[str, Any] = {"block_seed": sd, "regimes": {}}
-        for reg in regimes:
-            off_w, on_w, bud = generate_stage3_native_prog_stream(sd, reg, n_off=args.n_off, n_on=args.n_on)
-            assert {adapter.world_observation_digest(w) for w in off_w}.isdisjoint(
-                {adapter.world_observation_digest(w) for w in on_w}
-            )
-            logs, world_ids, off_stats = _collect_offline_with_world_ids(
-                adapter, off_w, budget_per_step=36, seed=sd * 131 + ALL_STAGE3_REGIMES.index(reg)
-            )
-            arch_ms = float(off_stats["archive_screen_ms"])
-            off_conf = int(off_stats["offline_exhaustive_soundness_conflicts"])
-
-            reg_out: Dict[str, Any] = {}
-            for arm in arms:
-                arm_seed = _deterministic_arm_seed(sd, arm)
-                res = _run_tcal_arm_on_regime(
-                    adapter, arm, logs, world_ids, arch_ms, off_conf, on_w, bud, seed=arm_seed
-                )
-                reg_out[arm] = res
-                tot_off_conf += off_conf
-                tot_on_conf += res["online_admitted_conflicts"]
-                tot_ret += res["retention_violations"]
-            blk["regimes"][reg] = reg_out
-        blocks.append(blk)
+    blocks = [w["block"] for w in worker_outs]
+    tot_off_conf = sum(w["tot_off_conf"] for w in worker_outs)
+    tot_on_conf = sum(w["tot_on_conf"] for w in worker_outs)
+    tot_ret = sum(w["tot_ret"] for w in worker_outs)
 
     summary: Dict[str, Any] = {}
     for arm in arms:
@@ -403,12 +471,82 @@ def main() -> None:
         block_ms = [
             float(np.mean([b["regimes"][r][arm]["total_wall_ms"] for r in regimes])) for b in blocks
         ]
+        regime_means = {
+            r: float(np.mean([b["regimes"][r][arm]["mean_hp"] for b in blocks])) for r in regimes
+        }
+        # Aggregate read-only coupling/fallback telemetry when present
+        act_count = 0
+        tot_fits = 0
+        fb_reasons: Dict[str, int] = {}
+        fb_parities: List[float] = []
+        a_pre_vals: List[float] = []
+        a_post_vals: List[float] = []
+        for b in blocks:
+            for r in regimes:
+                d = b["regimes"][r][arm].get("diagnostics", {})
+                if "coupling_active" in d:
+                    tot_fits += 1
+                    if d["coupling_active"]:
+                        act_count += 1
+                    fr = str(d.get("fallback_reason", "unknown"))
+                    fb_reasons[fr] = fb_reasons.get(fr, 0) + 1
+                    if d.get("fallback_exact_parity_max_abs_diff") is not None:
+                        fb_parities.append(float(d["fallback_exact_parity_max_abs_diff"]))
+                    if "alignment_pre_c1" in d:
+                        a_pre_vals.append(float(d["alignment_pre_c1"]))
+                    if "alignment_post" in d:
+                        a_post_vals.append(float(d["alignment_post"]))
+
         summary[arm] = {
             "macro_mean_hp": float(np.mean(block_hps)),
             "macro_sd_hp": float(np.std(block_hps, ddof=1)) if len(block_hps) > 1 else 0.0,
             "mean_wall_ms": float(np.mean(block_ms)),
+            "regime_means": regime_means,
             "block_hps": block_hps,
+            "telemetry_summary": (
+                {
+                    "n_fits": tot_fits,
+                    "n_active": act_count,
+                    "activation_rate": float(act_count / tot_fits) if tot_fits > 0 else 0.0,
+                    "fallback_reason_counts": fb_reasons,
+                    "max_fallback_exact_parity_diff": float(max(fb_parities)) if fb_parities else None,
+                    "mean_alignment_pre_c1": float(np.mean(a_pre_vals)) if a_pre_vals else None,
+                    "mean_alignment_post": float(np.mean(a_post_vals)) if a_post_vals else None,
+                }
+                if tot_fits > 0
+                else None
+            ),
         }
+
+    # Pre-registered paired contrasts (all 6 regimes, 5 non-T3 regimes, and T3 standalone)
+    non_t3 = [r for r in regimes if r != "T3_IndependentNative"]
+    paired_contrasts_all6: Dict[str, Any] = {}
+    paired_contrasts_non_t3: Dict[str, Any] = {}
+    paired_contrasts_t3: Dict[str, Any] = {}
+    contrast_pairs = [
+        ("C4b_vs_C1_CleanLogit", "C4b_PCST_Subspace_C0", "C1_CleanLogit_C0"),
+        ("C4b_vs_C5b_ShuffledSubspace", "C4b_PCST_Subspace_C0", "C5b_ShuffledProof_Subspace_C0"),
+        ("C4b_vs_C3b_UnTypedSubspace", "C4b_PCST_Subspace_C0", "C3b_UnTypedMatchedSubspace_C0"),
+        ("C4b_vs_C3_BinaryAux", "C4b_PCST_Subspace_C0", "C3_BinaryAux_C0"),
+        ("C4b_vs_C4a_TCAL_Nuclear", "C4b_PCST_Subspace_C0", "C4a_TCAL_Nuclear_C0"),
+        ("C4b_vs_C0_MSE_B01", "C4b_PCST_Subspace_C0", "C0_MSE_B01"),
+        ("C4b_vs_C2_AdditiveLogit", "C4b_PCST_Subspace_C0", "C2_AdditiveLogit_C0"),
+        ("C4b_vs_B11_ProofZeroW0", "C4b_PCST_Subspace_C0", "B11_ProofZeroW0"),
+        ("C4b_vs_S_SignedPrior", "C4b_PCST_Subspace_C0", "S_SignedPrior_plus_C0"),
+        ("C3b_vs_C1_CleanLogit", "C3b_UnTypedMatchedSubspace_C0", "C1_CleanLogit_C0"),
+        ("C1_vs_C0_MSE_B01", "C1_CleanLogit_C0", "C0_MSE_B01"),
+    ]
+    for label, a, b_arm in contrast_pairs:
+        if a in summary and b_arm in summary:
+            paired_contrasts_all6[label] = _paired_seed_stats(summary[a]["block_hps"], summary[b_arm]["block_hps"])
+            if non_t3:
+                a_nt3 = [float(np.mean([bk["regimes"][r][a]["mean_hp"] for r in non_t3])) for bk in blocks]
+                b_nt3 = [float(np.mean([bk["regimes"][r][b_arm]["mean_hp"] for r in non_t3])) for bk in blocks]
+                paired_contrasts_non_t3[label] = _paired_seed_stats(a_nt3, b_nt3)
+            if "T3_IndependentNative" in regimes:
+                a_t3 = [float(bk["regimes"]["T3_IndependentNative"][a]["mean_hp"]) for bk in blocks]
+                b_t3 = [float(bk["regimes"]["T3_IndependentNative"][b_arm]["mean_hp"]) for bk in blocks]
+                paired_contrasts_t3[label] = _paired_seed_stats(a_t3, b_t3)
 
     payload = {
         "seeds": seeds,
@@ -420,6 +558,9 @@ def main() -> None:
         "soundness_note": "Offline exhaustive check verifies selected refuted actions directly; online C0 pre-filters refuted candidates before gate evaluation.",
         "retention_violations": int(tot_ret),
         "summary": summary,
+        "paired_contrasts_all_regimes": paired_contrasts_all6,
+        "paired_contrasts_non_t3_regimes": paired_contrasts_non_t3,
+        "paired_contrasts_t3_standalone": paired_contrasts_t3,
         "blocks": blocks,
     }
     if args.out:

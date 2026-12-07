@@ -538,3 +538,67 @@ def test_cli_output_path_guard_refuses_frozen_ledgers() -> None:
 
     ok_path = Path("/tmp/external_sygus_slia_p4_v2_sanity1_s100.json")
     assert mod.validate_v2_output_path(ok_path) == ok_path
+
+
+def test_r4_c3b_b11_dual_inference_and_per_fit_telemetry_aggregation() -> None:
+    """Verify R4-P1-01/03/04: B11_ProofZeroW0, C3b_UnTypedMatchedSubspace_C0, seed-paired + family-clustered
+    dual inference, and compact per-fit activation/fallback telemetry in `_aggregate_cell`."""
+    script_path = Path(__file__).resolve().parents[1] / "scripts" / "run_external_sygus_slia_p4_v2.py"
+    spec = importlib.util.spec_from_file_location("run_external_sygus_slia_p4_v2", script_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    corpus = prepare_sygus_slia_corpus_v2(max_cands=250)
+    arms = (
+        "C0_MSE_B01",
+        "C1_CleanLogit_C0",
+        "C3b_UnTypedMatchedSubspace_C0",
+        "C4b_PCST_Subspace_C0",
+        "B11_ProofZeroW0",
+        "S_SignedPrior_plus_C0",
+    )
+    splits = [
+        run_p4_v2_single_split(
+            sd,
+            corpus,
+            archive_modes=("Archive-C0",),
+            regimes=("E1_FamilyDisjoint_B12", "E3_CrossTrack_FlashFill_to_SO"),
+            arms=arms,
+            pool_k=250,
+            strict_grammar_only=True,
+        )
+        for sd in (7700, 7701)
+    ]
+    assert sum(sp["soundness_conflicts"] for sp in splits) == 0
+
+    cell = mod._aggregate_cell(
+        splits,
+        corpus=corpus,
+        archive_mode="Archive-C0",
+        regimes=("E1_FamilyDisjoint_B12", "E3_CrossTrack_FlashFill_to_SO"),
+        arms=arms,
+        strict_grammar_only=True,
+        n_boot=200,
+    )
+    assert "seed_paired_contrasts_equal_regime_macro" in cell
+    for key in (
+        "C4b_vs_C3b_UnTypedSubspace",
+        "C4b_vs_B11_ProofZeroW0",
+        "C1_CleanLogit_vs_C0_MSE_B01",
+        "C1_CleanLogit_vs_B11_ProofZeroW0",
+        "C1_CleanLogit_vs_S_SignedPrior",
+    ):
+        assert key in cell["seed_paired_contrasts_equal_regime_macro"], key
+        assert key in cell["family_clustered_contrasts_equal_regime_macro"], key
+        assert cell["seed_paired_contrasts_equal_regime_macro"][key]["n_splits"] == 2
+
+    for arm in ("C3b_UnTypedMatchedSubspace_C0", "C4b_PCST_Subspace_C0"):
+        am = cell["arms"][arm]
+        assert len(am["split_macro_solve_rates"]) == 2
+        assert am["per_fit_telemetry"] is not None and len(am["per_fit_telemetry"]) == 4
+        fts = am["per_fit_telemetry_summary"]
+        assert fts is not None and fts["n_fits"] == 4
+        assert fts["fallback_reason_counts"] is not None
+        if fts["max_fallback_exact_parity_diff"] is not None:
+            assert fts["max_fallback_exact_parity_diff"] < 1e-12

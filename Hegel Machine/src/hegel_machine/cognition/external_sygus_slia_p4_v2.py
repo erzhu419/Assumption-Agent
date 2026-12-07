@@ -62,6 +62,7 @@ TCAL_EXTERNAL_ARMS: Tuple[str, ...] = (
     "C1_CleanLogit_C0",
     "C2_AdditiveLogit_C0",
     "C3_BinaryAux_C0",
+    "C3b_UnTypedMatchedSubspace_C0",
     "C4a_TCAL_Nuclear_C0",
     "C4b_PCST_Subspace_C0",
     "C5a_ShuffledProof_Nuclear_C0",
@@ -71,6 +72,7 @@ TCAL_EXTERNAL_ARMS: Tuple[str, ...] = (
 P4_V2_ARMS: Tuple[str, ...] = (
     "NoLearn_C0_GrammarOrder",
     "B00_NoCertNeg_NoC0",
+    "B11_ProofZeroW0",
     "S_SignedPrior_plus_C0",
 ) + TCAL_EXTERNAL_ARMS
 
@@ -1964,10 +1966,11 @@ def run_p4_v2_arm_on_split(
                     continue
                 norm_pol.add(tr["base_feat"], tr["passed"], tr["obj_j"], tr["verify_calls"], is_offline=True)
             norm_pol.refit()
-        elif arm == "S_SignedPrior_plus_C0":
+        elif arm in ("S_SignedPrior_plus_C0", "B11_ProofZeroW0"):
             dim = SLIA_BASE_FEAT_DIM + SLIA_PROOF_DIM
             w0 = np.zeros(dim, dtype=np.float64)
-            w0[-1] = -2.0
+            if arm == "S_SignedPrior_plus_C0":
+                w0[-1] = -2.0
             norm_pol = NormalizedContinualPolicy(feat_dim=dim, norm_l2=1e-2, prior_w0=w0)
             for tr in off_logs:
                 f = np.concatenate([tr["base_feat"], slia_proof_vec(tr["proof_kind"])])
@@ -2052,7 +2055,7 @@ def run_p4_v2_arm_on_split(
         if obs:
             tu0 = time.perf_counter()
             if norm_pol is not None:
-                if arm == "S_SignedPrior_plus_C0":
+                if arm in ("S_SignedPrior_plus_C0", "B11_ProofZeroW0"):
                     z_zero = np.zeros(SLIA_PROOF_DIM, dtype=np.float64)
                     for idx, passed, obj_j, io_ev in obs:
                         norm_pol.add(

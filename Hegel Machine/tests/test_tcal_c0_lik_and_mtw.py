@@ -502,7 +502,110 @@ def test_mt_w6_signed_mse_inversion_counterexample_eliminated() -> None:
     # Signed MSE reproduces exact P4 inversion: refuted mean base score > passing mean base score!
     assert float(np.mean(X_ref @ w_mse)) > float(np.mean(X_up @ w_mse))
 
-    for arm in ("C1_CleanLogit_C0", "C4a_TCAL_Nuclear_C0", "C4b_PCST_Subspace_C0"):
+    for arm in ("C1_CleanLogit_C0", "C3b_UnTypedMatchedSubspace_C0", "C4a_TCAL_Nuclear_C0", "C4b_PCST_Subspace_C0"):
         pol = build_tcal_policy(arm, d, 6, seed=7)
         pol.fit_archive(X, y, w, ref, pk)
         assert float(np.mean(pol.score_base(X_up))) > float(np.mean(pol.score_base(X_ref)))
+
+
+def test_r4_p1_01_c3b_untyped_matched_subspace_invariants_and_telemetry() -> None:
+    """Verify R4-P1-01 & R4-P1-03: C3b has bit-exact 0.0 R=1 gradient/Fisher, ZERO proof-kind dependence,
+    exact C1 fallback parity, complete read-only telemetry, and C4b > C3b on typed subspace worlds."""
+    ds = _make_synthetic_dataset(101, mode="shared_subspace")
+    d = ds["X_tr"].shape[1]
+    n_pk = ds["n_proof_kinds"]
+
+    pol_a = build_tcal_policy("C3b_UnTypedMatchedSubspace_C0", d, n_pk, seed=42)
+    diag_a = pol_a.fit_archive(ds["X_tr"], ds["y_tr"], ds["w_tr"], ds["ref_tr"], ds["pk_tr"], family_ids=ds["fam_tr"])
+
+    # 1. Exact zero direct gradient & Fisher info on R=1
+    assert diag_a["grad_main_on_refuted_norm"] == 0.0
+    assert diag_a["fisher_refuted_norm"] == 0.0
+
+    # 2. Strict invariance to arbitrary corruption/permutation of proof_kind_idx (ZERO proof-kind semantics!)
+    pk_corrupt = np.where(ds["ref_tr"], (ds["pk_tr"] + 3) % n_pk, -1)
+    pol_b = build_tcal_policy("C3b_UnTypedMatchedSubspace_C0", d, n_pk, seed=42)
+    pol_b.fit_archive(ds["X_tr"], ds["y_tr"], ds["w_tr"], ds["ref_tr"], pk_corrupt, family_ids=ds["fam_tr"])
+    assert np.allclose(pol_a.w_pass, pol_b.w_pass, atol=1e-12, rtol=0.0)
+    assert abs(pol_a.b_pass - pol_b.b_pass) < 1e-12
+
+    # 3. Complete read-only telemetry fields on both C3b and C4b
+    pol_c4b = build_tcal_policy("C4b_PCST_Subspace_C0", d, n_pk, seed=42)
+    diag_c4b = pol_c4b.fit_archive(ds["X_tr"], ds["y_tr"], ds["w_tr"], ds["ref_tr"], ds["pk_tr"], family_ids=ds["fam_tr"])
+    req_keys = (
+        "n_positive_rows",
+        "n_positive_families",
+        "n_positive_rows_by_inner_fold",
+        "effective_design_rank",
+        "aux_subspace_rank",
+        "coupling_candidate_count",
+        "cv_gain_vs_c1",
+        "cv_standard_error",
+        "coupling_active",
+        "fallback_reason",
+        "auxiliary_fit_converged",
+        "alignment_pre_c1",
+        "alignment_post",
+        "fallback_exact_parity_max_abs_diff",
+    )
+    for dg in (diag_a, diag_c4b):
+        for k in req_keys:
+            assert k in dg, f"Missing telemetry key {k}"
+        assert dg["effective_design_rank"] > 1.0
+        assert dg["n_positive_rows"] == dg["n_pos_unrefuted"]
+        assert dg["n_positive_families"] is not None and dg["n_positive_families"] >= 1
+        assert 0.0 <= dg["alignment_pre_c1"] <= 1.0 + 1e-9
+        assert 0.0 <= dg["alignment_post"] <= 1.0 + 1e-9
+
+    # 4. Exact fallback parity when n_pos < 6 (Empirical Coupling Activation Gate)
+    ds_sparse = _make_synthetic_dataset(202, n_train=200, mode="shared_subspace")
+    pos_idx = np.flatnonzero((~ds_sparse["ref_tr"]) & (ds_sparse["y_tr"] > 0.5))
+    y_sp = ds_sparse["y_tr"].copy()
+    if pos_idx.size > 4:
+        y_sp[pos_idx[4:]] = 0.0
+    p_c1 = build_tcal_policy("C1_CleanLogit_C0", d, n_pk, seed=7)
+    p_c1.fit_archive(ds_sparse["X_tr"], y_sp, ds_sparse["w_tr"], ds_sparse["ref_tr"], ds_sparse["pk_tr"], family_ids=ds_sparse["fam_tr"])
+    for arm in ("C3b_UnTypedMatchedSubspace_C0", "C4b_PCST_Subspace_C0", "C4a_TCAL_Nuclear_C0"):
+        p_arm = build_tcal_policy(arm, d, n_pk, seed=7)
+        d_arm = p_arm.fit_archive(ds_sparse["X_tr"], y_sp, ds_sparse["w_tr"], ds_sparse["ref_tr"], ds_sparse["pk_tr"], family_ids=ds_sparse["fam_tr"])
+        assert d_arm["coupling_active"] is False
+        assert d_arm["fallback_reason"] == "n_pos_lt_6"
+        assert d_arm["fallback_exact_parity_max_abs_diff"] is not None
+        assert d_arm["fallback_exact_parity_max_abs_diff"] < 1e-12
+        assert np.allclose(p_arm.w_pass, p_c1.w_pass, atol=1e-12)
+
+    # 5. Typed proof-kind semantics beat untyped matched subspace on MT-W1 & MT-W5
+    aucs_w1 = {"C3b": [], "C4b": []}
+    for sd in (101, 102, 103, 104):
+        d1 = _make_synthetic_dataset(sd, mode="shared_subspace")
+        u_te = ~d1["ref_te"]
+        for tag, arm in (("C3b", "C3b_UnTypedMatchedSubspace_C0"), ("C4b", "C4b_PCST_Subspace_C0")):
+            pol = build_tcal_policy(arm, d1["X_tr"].shape[1], d1["n_proof_kinds"], seed=sd)
+            pol.fit_archive(d1["X_tr"], d1["y_tr"], d1["w_tr"], d1["ref_tr"], d1["pk_tr"], d1["fam_tr"])
+            aucs_w1[tag].append(_auroc(d1["y_te"][u_te], pol.score_base(d1["X_te"][u_te])))
+    assert float(np.mean(aucs_w1["C4b"])) > float(np.mean(aucs_w1["C3b"])) + 0.03, aucs_w1
+
+
+def test_bit_exact_regression_against_certified_e44e50064() -> None:
+    """Verify ZERO mathematical drift in all 8 certified `e44e50064` arms after adding C3b & read-only telemetry."""
+    ds = _make_synthetic_dataset(101, mode="shared_subspace")
+    expected = {
+        "C0_MSE_B01": (3.887881654419452, 0.5431879951725097, 0.0, 6.764968163755122),
+        "C1_CleanLogit_C0": (25.277068665812855, 1.6454393392938693, -0.9534199906873745, -23.393989450362806),
+        "C2_AdditiveLogit_C0": (32.02467716702884, 1.5783821480835087, -1.5765924688146011, -37.466679805878016),
+        "C3_BinaryAux_C0": (25.277068665812855, 1.6454393392938693, -0.9534199906873745, -23.393989450362806),
+        "C4a_TCAL_Nuclear_C0": (19.546407882180134, 1.5538288469731363, -0.8785705778909939, -21.98864779188936),
+        "C4b_PCST_Subspace_C0": (28.681773624291132, 2.510617072011284, -1.2328399966626187, -32.179041994261254),
+        "C5a_ShuffledProof_Nuclear_C0": (25.277068665812855, 1.6454393392938693, -0.9534199906873745, -23.393989450362806),
+        "C5b_ShuffledProof_Subspace_C0": (25.277068665812855, 1.6454393392938693, -0.9534199906873745, -23.393989450362806),
+    }
+    for arm, (wsum_ref, wl2_ref, b_ref, te_ref) in expected.items():
+        pol = build_tcal_policy(arm, ds["X_tr"].shape[1], ds["n_proof_kinds"], seed=42)
+        pol.fit_archive(ds["X_tr"], ds["y_tr"], ds["w_tr"], ds["ref_tr"], ds["pk_tr"], family_ids=ds["fam_tr"])
+        wsum = float(np.sum(pol.w_pass * np.arange(1, len(pol.w_pass) + 1)))
+        wl2 = float(np.linalg.norm(pol.w_pass))
+        te_sum = float(np.sum(pol.score_base(ds["X_te"][:25])))
+        assert abs(wsum - wsum_ref) < 1e-12, (arm, wsum, wsum_ref)
+        assert abs(wl2 - wl2_ref) < 1e-12, (arm, wl2, wl2_ref)
+        assert abs(pol.b_pass - b_ref) < 1e-12, (arm, pol.b_pass, b_ref)
+        assert abs(te_sum - te_ref) < 1e-12, (arm, te_sum, te_ref)

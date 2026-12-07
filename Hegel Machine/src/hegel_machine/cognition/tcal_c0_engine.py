@@ -8,13 +8,16 @@ Implements the Round-1 dual-model converged mechanism (`GPT-6 Pro max` + `GPT-6.
     benchmarked against strict matched killer controls (`C0..C5b`).
 
 Arms (`TCAL_ARMS`):
-  - `C0_MSE_B01`                  : Clean unrefuted weighted linear ridge (`X[~is_refuted]`, `norm_l2=1e-2`).
-  - `C1_CleanLogit_C0`            : Hard-gated conditional L2 logistic on `~is_refuted` ONLY (`I_ref == 0`).
-  - `C2_AdditiveLogit_C0`         : Single-head L2 logistic `sigma(x^T w + p^T alpha + b)` across all rows.
-  - `C3_BinaryAux_C0`             : Hard-gated conditional BCE + binary `is_refuted` aux head (nuclear norm).
-  - `C4a_TCAL_Nuclear_C0`         : Strictly convex Nuclear-Norm MTL Conditional Logistic (typed proof kinds).
-  - `C4b_PCST_Subspace_C0`        : Proof-Subspace Anisotropic Prior Conditional Logistic (typed proof kinds).
-  - `C5a_ShuffledProof_Nuclear_C0`: Stratified shuffled proof-kind killer control for `C4a`.
+  - `C0_MSE_B01`                   : Clean unrefuted weighted linear ridge (`X[~is_refuted]`, `norm_l2=1e-2`).
+  - `C1_CleanLogit_C0`             : Hard-gated conditional L2 logistic on `~is_refuted` ONLY (`I_ref == 0`).
+  - `C2_AdditiveLogit_C0`          : Single-head L2 logistic `sigma(x^T w + p^T alpha + b)` across all rows.
+  - `C3_BinaryAux_C0`              : Hard-gated conditional BCE + binary `is_refuted` aux head (nuclear norm).
+  - `C3b_UnTypedMatchedSubspace_C0`: Architecture- & capacity-matched untyped subspace killer control for `C4b`
+                                     (binary `is_refuted` head + orthogonalized untyped feature-covariance SVD basis;
+                                     ZERO proof-kind semantics; identical rank/L2/ratio grid & Empirical Coupling Activation Gate).
+  - `C4a_TCAL_Nuclear_C0`          : Strictly convex Nuclear-Norm MTL Conditional Logistic (typed proof kinds).
+  - `C4b_PCST_Subspace_C0`         : Proof-Subspace Anisotropic Prior Conditional Logistic (typed proof kinds).
+  - `C5a_ShuffledProof_Nuclear_C0` : Stratified shuffled proof-kind killer control for `C4a`.
   - `C5b_ShuffledProof_Subspace_C0`: Stratified shuffled proof-kind killer control for `C4b`.
 """
 
@@ -29,6 +32,7 @@ TCAL_ARMS: Tuple[str, ...] = (
     "C1_CleanLogit_C0",
     "C2_AdditiveLogit_C0",
     "C3_BinaryAux_C0",
+    "C3b_UnTypedMatchedSubspace_C0",
     "C4a_TCAL_Nuclear_C0",
     "C4b_PCST_Subspace_C0",
     "C5a_ShuffledProof_Nuclear_C0",
@@ -512,8 +516,15 @@ class BaseTCALPolicy:
         ref = np.asarray(is_refuted, dtype=bool)
 
         d_aug = self.feat_dim + 1
-        if self.arm in ("C1_CleanLogit_C0", "C3_BinaryAux_C0", "C4a_TCAL_Nuclear_C0",
-                        "C4b_PCST_Subspace_C0", "C5a_ShuffledProof_Nuclear_C0", "C5b_ShuffledProof_Subspace_C0"):
+        if self.arm in (
+            "C1_CleanLogit_C0",
+            "C3_BinaryAux_C0",
+            "C3b_UnTypedMatchedSubspace_C0",
+            "C4a_TCAL_Nuclear_C0",
+            "C4b_PCST_Subspace_C0",
+            "C5a_ShuffledProof_Nuclear_C0",
+            "C5b_ShuffledProof_Subspace_C0",
+        ):
             mask = ~ref
             if not np.any(mask):
                 return np.zeros(d_aug, dtype=np.float64), np.zeros((d_aug, d_aug), dtype=np.float64)
@@ -702,14 +713,28 @@ class BaseTCALPolicy:
         if "lam_star" in self.fixed_hparams and "lam_2" in self.fixed_hparams:
             best_ls = float(self.fixed_hparams["lam_star"])
             best_l2 = float(self.fixed_hparams["lam_2"])
+            iso_best_l2 = best_l2
             cv_unconverged_fits = 0
+            cv_iso_best = float("nan")
+            cv_sel_loss = float("nan")
+            cv_iso_se = 0.0
+            cv_candidates = 0
+            fold_pos_counts: List[Dict[str, int]] = []
+            fallback_reason = "active" if best_ls > 0.0 else "fixed_hparams"
         else:
             # 100% matched DEFAULT_L2_GRID with C1 & C4b, and strictly fold-local preprocessing + C5 shuffle!
             l2_grid = list(DEFAULT_L2_GRID)
             ls_grid = [0.0, 1e-2, 4e-2, 1.2e-1, 3e-1]
             folds = _make_family_grouped_folds(is_refuted, y_fold_helper, family_ids, n_folds=3)
             best_ls, best_l2 = 0.0, 5e-2
+            iso_best_l2 = 5e-2
             cv_unconverged_fits = 0
+            cv_iso_best = float("nan")
+            cv_sel_loss = float("nan")
+            cv_iso_se = 0.0
+            cv_candidates = 0
+            fold_pos_counts = []
+            fallback_reason = "no_valid_folds"
             n_pos_u = int(np.sum(y_u > 0.5))
             if folds and X_u.shape[0] >= 6:
                 fold_prep = []
@@ -723,6 +748,10 @@ class BaseTCALPolicy:
                     Xtr_u = np.ascontiguousarray(X_u[tr_u_loc][:, f_act], dtype=np.float64)
                     Xva_u = np.ascontiguousarray(X_u[va_u_loc][:, f_act], dtype=np.float64)
                     fold_prep.append((f_idx, tr_m, tr_u_loc, va_u_loc, f_act, Xtr_u, Xva_u))
+                    fold_pos_counts.append({
+                        "train_pos": int(np.sum(y_u[tr_u_loc] > 0.5)),
+                        "val_pos": int(np.sum(y_u[va_u_loc] > 0.5)),
+                    })
 
                 best_loss = float("inf")
                 iso_fold_losses: List[float] = []
@@ -738,11 +767,19 @@ class BaseTCALPolicy:
                         best_loss = float(np.mean(floss))
                         iso_fold_losses = floss
                         best_ls, best_l2 = 0.0, l2
+                        iso_best_l2 = l2
 
                 iso_best = best_loss
                 iso_se = float(np.std(iso_fold_losses, ddof=1) / np.sqrt(len(iso_fold_losses))) if len(iso_fold_losses) > 1 else 0.0
+                cv_iso_best = float(iso_best)
+                cv_iso_se = float(iso_se)
+                # Empirical Coupling Activation Gate (frozen thresholds: n_pos >= 6 and > 0.25 * SE)
                 req_margin = max(1e-3, 0.25 * iso_se)
-                if n_pos_u >= 6 and fold_prep:
+                if not fold_prep:
+                    fallback_reason = "no_valid_folds"
+                elif n_pos_u < 6:
+                    fallback_reason = "n_pos_lt_6"
+                else:
                     # STRICTLY fold-local aux head selection & C5 shuffle inside each tr_m!
                     fold_cache = []
                     for f_idx, tr_m, tr_u_loc, va_u_loc, f_act, Xtr_u, Xva_u in fold_prep:
@@ -764,11 +801,15 @@ class BaseTCALPolicy:
                         fold_cache.append((Xtr_u, ytr_u, wtr_u, Xtr_all, Ztr_aux, Xva_u, va_u_loc, h0_m, ha_m))
 
                     # Only evaluate coupled nuclear fits if all folds had >= 1 active aux head
-                    if len(fold_cache) == len(fold_prep):
+                    if len(fold_cache) != len(fold_prep):
+                        fallback_reason = "empty_subspace_or_aux"
+                    else:
                         ls_pos = [ls for ls in ls_grid if ls > 0.0]
+                        any_converged_candidate = False
                         for l2 in l2_grid:
                             warm_state: List[Tuple[Optional[np.ndarray], Optional[np.ndarray]]] = [(None, None)] * len(fold_cache)
                             for ls in ls_pos:
+                                cv_candidates += 1
                                 floss = []
                                 all_cv_conv = True
                                 for f_i, (Xtr_u, ytr_u, wtr_u, Xtr_all, Ztr_aux, Xva_u, va_u_loc, h0_m, ha_m) in enumerate(fold_cache):
@@ -785,10 +826,18 @@ class BaseTCALPolicy:
                                     floss.append(_weighted_bce_loss(Xva_u @ W_cv[:, 0] + b_cv[0], y_u[va_u_loc], w_u[va_u_loc]))
                                 # Reject unconverged nuclear fits in CV so unconverged runs never silently win!
                                 if floss and all_cv_conv:
+                                    any_converged_candidate = True
                                     ml = float(np.mean(floss))
                                     if ml < best_loss and ml < iso_best - req_margin:
                                         best_loss = ml
                                         best_ls, best_l2 = ls, l2
+                        if best_ls > 0.0:
+                            fallback_reason = "active"
+                        elif not any_converged_candidate and cv_candidates > 0:
+                            fallback_reason = "unconverged_cv_rejected"
+                        else:
+                            fallback_reason = "cv_below_0.25_se_margin"
+                cv_sel_loss = float(best_loss) if np.isfinite(best_loss) else float("nan")
 
         # Final fit on full training archive (using selected hparams)
         self._active_cols = self._detect_active_cols_unrefuted(X_u)
@@ -811,23 +860,57 @@ class BaseTCALPolicy:
         self._Z_aux_buf = Z_aux
         self._selected_hparams = {"lam_star": best_ls, "lam_2": best_l2, "lam_aux": lam_aux}
 
-        # Subspace alignment cosine between w_pass and auxiliary head span
+        # Read-only pre/post subspace alignment & fallback parity telemetry (ZERO effect on fitted model!)
+        coupling_active = bool(best_ls > 0.0 and Z_aux.shape[1] > 0)
+        if not coupling_active and fallback_reason == "active":
+            fallback_reason = "empty_subspace_or_aux"
         sub_cos = 0.0
-        if Z_aux.shape[1] > 0 and float(np.linalg.norm(W[:, 0])) > 1e-12:
+        align_post = 0.0
+        align_pre_c1 = 0.0
+        aux_sub_rank = 0
+        fallback_parity_err: Optional[float] = None
+        w_c1_ref, _, _ = _solve_anisotropic_logit(
+            X_ua, y_u, w_u, iso_best_l2 * np.eye(X_ua.shape[1], dtype=np.float64)
+        )
+        if not coupling_active:
+            fallback_parity_err = float(np.max(np.abs(W[:, 0] - w_c1_ref))) if W.shape[0] > 0 else 0.0
+        if Z_aux.shape[1] > 0:
             U_aux, s_aux, _ = np.linalg.svd(W[:, 1:], full_matrices=False)
             keep = s_aux > 1e-8 * max(float(s_aux[0]), 1e-12)
             if np.any(keep):
                 Uk = U_aux[:, keep]
-                proj = Uk @ (Uk.T @ W[:, 0])
-                sub_cos = float(np.linalg.norm(proj) / max(float(np.linalg.norm(W[:, 0])), 1e-12))
+                aux_sub_rank = int(Uk.shape[1])
+                nrm_post = float(np.linalg.norm(W[:, 0]))
+                if nrm_post > 1e-12:
+                    proj = Uk @ (Uk.T @ W[:, 0])
+                    sub_cos = float(np.linalg.norm(proj) / nrm_post)
+                    align_post = float(sub_cos * sub_cos)
+                nrm_pre = float(np.linalg.norm(w_c1_ref))
+                if nrm_pre > 1e-12:
+                    proj_pre = Uk @ (Uk.T @ w_c1_ref)
+                    c_pre = float(np.linalg.norm(proj_pre) / nrm_pre)
+                    align_pre_c1 = float(c_pre * c_pre)
 
         return {
             "selected_hparams": dict(self._selected_hparams),
             "prox_grad_norm": float(opt_info["prox_grad_norm"]),
             "final_converged": bool(opt_info.get("converged", True)),
+            "auxiliary_fit_converged": bool(opt_info.get("converged", True)),
             "cv_unconverged_fits": int(cv_unconverged_fits),
             "effective_nuclear_rank": float(opt_info["effective_nuclear_rank"]),
+            "aux_subspace_rank": int(aux_sub_rank),
             "subspace_alignment_cos": float(sub_cos),
+            "alignment_pre_c1": float(align_pre_c1),
+            "alignment_post": float(align_post),
+            "coupling_active": coupling_active,
+            "fallback_reason": fallback_reason,
+            "fallback_exact_parity_max_abs_diff": fallback_parity_err,
+            "coupling_candidate_count": int(cv_candidates),
+            "cv_iso_best_loss": float(cv_iso_best) if np.isfinite(cv_iso_best) else None,
+            "cv_selected_loss": float(cv_sel_loss) if np.isfinite(cv_sel_loss) else None,
+            "cv_gain_vs_c1": float(cv_iso_best - cv_sel_loss) if (np.isfinite(cv_iso_best) and np.isfinite(cv_sel_loss)) else None,
+            "cv_standard_error": float(cv_iso_se),
+            "n_positive_rows_by_inner_fold": fold_pos_counts,
             "n_active_aux_heads": int(Z_aux.shape[1]),
             "active_aux_ids": active_aux_ids,
             "pk_used_refuted_hist": [int(np.sum(pk_used[is_refuted] == k)) for k in range(self.n_proof_kinds)],
@@ -843,26 +926,73 @@ class BaseTCALPolicy:
         family_ids: Optional[Sequence[Any]],
         *,
         shuffle_seed: Optional[int],
+        untyped_matched: bool = False,
     ) -> Dict[str, Any]:
         X_u = X[~is_refuted]
+        max_possible_heads = self.n_proof_kinds + 1
 
-        def _extract_subspace(X_tr_all: np.ndarray, Z_tr_aux: np.ndarray, l2_aux: float = 0.05) -> np.ndarray:
+        def _extract_subspace(
+            X_tr_all: np.ndarray, Z_tr_aux: np.ndarray, l2_aux: float = 0.05
+        ) -> Tuple[np.ndarray, bool]:
             d_loc = X_tr_all.shape[1]
-            if Z_tr_aux.shape[1] == 0 or X_tr_all.shape[0] == 0:
-                return np.zeros((d_loc, 0), dtype=np.float64)
+            if X_tr_all.shape[0] == 0 or d_loc == 0:
+                return np.zeros((d_loc, 0), dtype=np.float64), True
+            if untyped_matched:
+                # C3b: architecture- & capacity-matched untyped subspace control (ZERO proof-kind semantics!).
+                # Col 0: unit binary refutation head from (X_tr_all, is_refuted); remaining cols up to
+                # min(d_loc, max_possible_heads): top orthogonalized untyped feature-covariance SVD directions.
+                cols: List[np.ndarray] = []
+                aux_conv = True
+                if Z_tr_aux.shape[1] > 0:
+                    w_ones = np.ones(X_tr_all.shape[0], dtype=np.float64)
+                    reg_a = l2_aux * np.eye(d_loc, dtype=np.float64)
+                    col0 = Z_tr_aux[:, 0]
+                    if 0.0 < float(np.mean(col0)) < 1.0:
+                        wm, _, gn = _solve_anisotropic_logit(X_tr_all, col0, w_ones, reg_a)
+                        aux_conv = bool(np.isfinite(gn) and gn < 1e-4)
+                        nrm = float(np.linalg.norm(wm))
+                        if nrm > 1e-10:
+                            cols.append(wm / nrm)
+                target_dim = min(d_loc, max_possible_heads)
+                rem = target_dim - len(cols)
+                if rem > 0 and X_tr_all.shape[0] > 1:
+                    Xc = X_tr_all - np.mean(X_tr_all, axis=0, keepdims=True)
+                    if cols:
+                        u0 = cols[0]
+                        Xc = Xc - np.outer(Xc @ u0, u0)
+                    _, s_x, Vt_x = np.linalg.svd(Xc, full_matrices=False)
+                    if s_x.size:
+                        keep_x = s_x > 1e-7 * max(float(s_x[0]), 1e-12)
+                        V_keep = Vt_x[keep_x][:rem]
+                        for row_v in V_keep:
+                            v = row_v.copy()
+                            for q in cols:
+                                v = v - float(q @ v) * q
+                            vn = float(np.linalg.norm(v))
+                            if vn > 1e-8:
+                                cols.append(v / vn)
+                if not cols:
+                    return np.zeros((d_loc, 0), dtype=np.float64), aux_conv
+                return np.column_stack(cols), aux_conv
+
+            if Z_tr_aux.shape[1] == 0:
+                return np.zeros((d_loc, 0), dtype=np.float64), True
             w_ones = np.ones(X_tr_all.shape[0], dtype=np.float64)
             W_heads = np.zeros((d_loc, Z_tr_aux.shape[1]), dtype=np.float64)
             reg_a = l2_aux * np.eye(d_loc, dtype=np.float64)
+            aux_conv = True
             for m in range(Z_tr_aux.shape[1]):
                 col = Z_tr_aux[:, m]
                 if 0.0 < float(np.mean(col)) < 1.0:
-                    wm, _, _ = _solve_anisotropic_logit(X_tr_all, col, w_ones, reg_a)
+                    wm, _, gn = _solve_anisotropic_logit(X_tr_all, col, w_ones, reg_a)
+                    if not (np.isfinite(gn) and gn < 1e-4):
+                        aux_conv = False
                     nrm = float(np.linalg.norm(wm))
                     if nrm > 1e-10:
                         W_heads[:, m] = wm / nrm
             U, s, _ = np.linalg.svd(W_heads, full_matrices=False)
             keep = s > 1e-7 * max(float(s[0]), 1e-12) if s.size else np.zeros(0, dtype=bool)
-            return U[:, keep] if np.any(keep) else np.zeros((d_loc, 0), dtype=np.float64)
+            return (U[:, keep] if np.any(keep) else np.zeros((d_loc, 0), dtype=np.float64)), aux_conv
 
         def _make_reg(U_sub: np.ndarray, d_loc: int, rank_r: int, lam_par: float, lam_perp: float) -> np.ndarray:
             if rank_r <= 0 or U_sub.shape[1] == 0 or abs(lam_par - lam_perp) < 1e-15:
@@ -879,15 +1009,28 @@ class BaseTCALPolicy:
             best_r = int(self.fixed_hparams["rank_r"])
             best_lpar = float(self.fixed_hparams["lam_par"])
             best_lperp = float(self.fixed_hparams["lam_perp"])
+            iso_best_l2 = best_lperp
+            cv_iso_best = float("nan")
+            cv_sel_loss = float("nan")
+            cv_iso_se = 0.0
+            cv_candidates = 0
+            fold_pos_counts: List[Dict[str, int]] = []
+            fallback_reason = "active" if (best_r > 0 and best_lpar < best_lperp - 1e-15) else "fixed_hparams"
         else:
             folds = _make_family_grouped_folds(is_refuted, y_fold_helper, family_ids, n_folds=3)
             # 100% matched DEFAULT_L2_GRID with C1 & C4a, strictly fold-local preprocessing + C5 shuffle!
             lperp_grid = list(DEFAULT_L2_GRID)
             ratio_grid = [1.0, 0.25, 0.05, 0.01]
-            max_possible_heads = self.n_proof_kinds + 1
             rank_grid = sorted({r for r in (2, 4, 8, max_possible_heads) if 1 <= r <= max(1, max_possible_heads)})
 
             best_r, best_lpar, best_lperp = 0, 5e-2, 5e-2
+            iso_best_l2 = 5e-2
+            cv_iso_best = float("nan")
+            cv_sel_loss = float("nan")
+            cv_iso_se = 0.0
+            cv_candidates = 0
+            fold_pos_counts = []
+            fallback_reason = "no_valid_folds"
             n_pos_u = int(np.sum(y_u > 0.5))
             if folds and X_u.shape[0] >= 6:
                 fold_prep = []
@@ -900,6 +1043,10 @@ class BaseTCALPolicy:
                     Xtr_u = X_u[tr_u_loc][:, f_act]
                     Xva_u = X_u[va_u_loc][:, f_act]
                     fold_prep.append((f_idx, tr_m, tr_u_loc, va_u_loc, f_act, Xtr_u, Xva_u))
+                    fold_pos_counts.append({
+                        "train_pos": int(np.sum(y_u[tr_u_loc] > 0.5)),
+                        "val_pos": int(np.sum(y_u[va_u_loc] > 0.5)),
+                    })
 
                 best_loss = float("inf")
                 iso_fold_losses: List[float] = []
@@ -915,28 +1062,46 @@ class BaseTCALPolicy:
                         best_loss = float(np.mean(floss))
                         iso_fold_losses = floss
                         best_r, best_lpar, best_lperp = 0, lp, lp
+                        iso_best_l2 = lp
 
                 iso_best = best_loss
                 iso_se = float(np.std(iso_fold_losses, ddof=1) / np.sqrt(len(iso_fold_losses))) if len(iso_fold_losses) > 1 else 0.0
+                cv_iso_best = float(iso_best)
+                cv_iso_se = float(iso_se)
+                # Empirical Coupling Activation Gate (frozen thresholds: n_pos >= 6 and > 0.25 * SE)
                 req_margin = max(1e-3, 0.25 * iso_se)
-                if n_pos_u >= 6 and fold_prep:
+                if not fold_prep:
+                    fallback_reason = "no_valid_folds"
+                elif n_pos_u < 6:
+                    fallback_reason = "n_pos_lt_6"
+                else:
                     # Strictly fold-local aux targets, C5 shuffle, and subspace extraction inside each tr_m!
                     fold_data = []
                     for f_idx, tr_m, tr_u_loc, va_u_loc, f_act, Xtr_u, Xva_u in fold_prep:
-                        f_shuf = None if shuffle_seed is None else (int(shuffle_seed) + 997 * (f_idx + 1))
-                        Ztr_aux, _, _ = _build_aux_targets(
-                            is_refuted[tr_m], proof_kind_idx[tr_m], self.n_proof_kinds,
-                            binary_only=False, shuffle_seed=f_shuf,
-                        )
-                        U_f = _extract_subspace(X[tr_m][:, f_act], Ztr_aux)
+                        if untyped_matched:
+                            # C3b NEVER reads proof_kind_idx!
+                            Ztr_aux, _, _ = _build_aux_targets(
+                                is_refuted[tr_m], np.full(int(np.sum(tr_m)), -1, dtype=np.int64),
+                                self.n_proof_kinds, binary_only=True, shuffle_seed=None,
+                            )
+                        else:
+                            f_shuf = None if shuffle_seed is None else (int(shuffle_seed) + 997 * (f_idx + 1))
+                            Ztr_aux, _, _ = _build_aux_targets(
+                                is_refuted[tr_m], proof_kind_idx[tr_m], self.n_proof_kinds,
+                                binary_only=False, shuffle_seed=f_shuf,
+                            )
+                        U_f, _ = _extract_subspace(X[tr_m][:, f_act], Ztr_aux)
                         fold_data.append((tr_u_loc, va_u_loc, Xtr_u, Xva_u, U_f))
 
-                    if any(U_f.shape[1] > 0 for _, _, _, _, U_f in fold_data):
+                    if not any(U_f.shape[1] > 0 for _, _, _, _, U_f in fold_data):
+                        fallback_reason = "empty_subspace_or_aux"
+                    else:
                         for r in rank_grid:
                             for lp in lperp_grid:
                                 for rat in ratio_grid:
                                     if rat >= 1.0:
                                         continue
+                                    cv_candidates += 1
                                     lpar = lp * rat
                                     floss = []
                                     for tr_u_loc, va_u_loc, Xtr_u, Xva_u, U_f in fold_data:
@@ -950,16 +1115,25 @@ class BaseTCALPolicy:
                                         if ml < best_loss and ml < iso_best - req_margin:
                                             best_loss = ml
                                             best_r, best_lpar, best_lperp = r, lpar, lp
+                        fallback_reason = "active" if (best_r > 0 and best_lpar < best_lperp - 1e-15) else "cv_below_0.25_se_margin"
+                cv_sel_loss = float(best_loss) if np.isfinite(best_loss) else float("nan")
 
         # Final fit on full training archive
         self._active_cols = self._detect_active_cols_unrefuted(X_u)
         X_ua = X_u[:, self._active_cols]
         X_all_a = X[:, self._active_cols]
         d_a = X_ua.shape[1]
-        Z_aux, active_aux_ids, pk_used = _build_aux_targets(
-            is_refuted, proof_kind_idx, self.n_proof_kinds, binary_only=False, shuffle_seed=shuffle_seed
-        )
-        U_full = _extract_subspace(X_all_a, Z_aux)
+        if untyped_matched:
+            # C3b NEVER reads proof_kind_idx!
+            Z_aux, active_aux_ids, pk_used = _build_aux_targets(
+                is_refuted, np.full(len(is_refuted), -1, dtype=np.int64),
+                self.n_proof_kinds, binary_only=True, shuffle_seed=None,
+            )
+        else:
+            Z_aux, active_aux_ids, pk_used = _build_aux_targets(
+                is_refuted, proof_kind_idx, self.n_proof_kinds, binary_only=False, shuffle_seed=shuffle_seed
+            )
+        U_full, aux_fit_conv = _extract_subspace(X_all_a, Z_aux)
         reg_final = _make_reg(U_full, d_a, best_r, best_lpar, best_lperp)
         w_act, b_val, gnorm = _solve_anisotropic_logit(X_ua, y_u, w_u, reg_final)
         self.w_pass = self._pack_full_w(w_act)
@@ -967,18 +1141,49 @@ class BaseTCALPolicy:
         self._subspace_U = U_full
         self._selected_hparams = {"rank_r": int(best_r), "lam_par": float(best_lpar), "lam_perp": float(best_lperp)}
 
+        # Read-only pre/post alignment & fallback parity telemetry (ZERO effect on fitted model!)
+        coupling_active = bool(best_r > 0 and U_full.shape[1] > 0 and best_lpar < best_lperp - 1e-15)
+        if not coupling_active and fallback_reason == "active":
+            fallback_reason = "empty_subspace_or_aux"
+        w_c1_ref, _, _ = _solve_anisotropic_logit(X_ua, y_u, w_u, iso_best_l2 * np.eye(d_a, dtype=np.float64))
+        fallback_parity_err: Optional[float] = (
+            (float(np.max(np.abs(w_act - w_c1_ref))) if d_a > 0 else 0.0) if not coupling_active else None
+        )
         sub_cos = 0.0
-        if U_full.shape[1] > 0 and float(np.linalg.norm(w_act)) > 1e-12:
+        align_post = 0.0
+        align_pre_c1 = 0.0
+        if U_full.shape[1] > 0:
             r_diag = min(max(best_r, 1), U_full.shape[1]) if best_r > 0 else U_full.shape[1]
             Ur = U_full[:, :r_diag]
-            proj = Ur @ (Ur.T @ w_act)
-            sub_cos = float(np.linalg.norm(proj) / max(float(np.linalg.norm(w_act)), 1e-12))
+            nrm_post = float(np.linalg.norm(w_act))
+            if nrm_post > 1e-12:
+                proj = Ur @ (Ur.T @ w_act)
+                sub_cos = float(np.linalg.norm(proj) / nrm_post)
+                align_post = float(sub_cos * sub_cos)
+            nrm_pre = float(np.linalg.norm(w_c1_ref))
+            if nrm_pre > 1e-12:
+                proj_pre = Ur @ (Ur.T @ w_c1_ref)
+                c_pre = float(np.linalg.norm(proj_pre) / nrm_pre)
+                align_pre_c1 = float(c_pre * c_pre)
 
         return {
             "selected_hparams": dict(self._selected_hparams),
             "opt_grad_norm": float(gnorm),
+            "auxiliary_fit_converged": bool(aux_fit_conv),
             "effective_nuclear_rank": float(min(best_r, U_full.shape[1]) if best_r > 0 else 0.0),
+            "aux_subspace_rank": int(U_full.shape[1]),
             "subspace_alignment_cos": float(sub_cos),
+            "alignment_pre_c1": float(align_pre_c1),
+            "alignment_post": float(align_post),
+            "coupling_active": coupling_active,
+            "fallback_reason": fallback_reason,
+            "fallback_exact_parity_max_abs_diff": fallback_parity_err,
+            "coupling_candidate_count": int(cv_candidates),
+            "cv_iso_best_loss": float(cv_iso_best) if np.isfinite(cv_iso_best) else None,
+            "cv_selected_loss": float(cv_sel_loss) if np.isfinite(cv_sel_loss) else None,
+            "cv_gain_vs_c1": float(cv_iso_best - cv_sel_loss) if (np.isfinite(cv_iso_best) and np.isfinite(cv_sel_loss)) else None,
+            "cv_standard_error": float(cv_iso_se),
+            "n_positive_rows_by_inner_fold": fold_pos_counts,
             "n_active_aux_heads": int(Z_aux.shape[1]),
             "active_aux_ids": active_aux_ids,
             "pk_used_refuted_hist": [int(np.sum(pk_used[is_refuted] == k)) for k in range(self.n_proof_kinds)],
@@ -1023,20 +1228,37 @@ class BaseTCALPolicy:
             info = self._fit_c2_additive_logit(X_arr, np.asarray(y_pass, dtype=np.float64), w_arr, ref, pk_arr, family_ids)
         elif self.arm == "C3_BinaryAux_C0":
             info = self._fit_nuclear_mtl(X_arr, y_u, w_u, ref, pk_arr, family_ids, binary_only=True, shuffle_seed=None)
+        elif self.arm == "C3b_UnTypedMatchedSubspace_C0":
+            info = self._fit_pcst_subspace(
+                X_arr, y_u, w_u, ref, pk_arr, family_ids, shuffle_seed=None, untyped_matched=True
+            )
         elif self.arm == "C4a_TCAL_Nuclear_C0":
             info = self._fit_nuclear_mtl(X_arr, y_u, w_u, ref, pk_arr, family_ids, binary_only=False, shuffle_seed=None)
         elif self.arm == "C4b_PCST_Subspace_C0":
-            info = self._fit_pcst_subspace(X_arr, y_u, w_u, ref, pk_arr, family_ids, shuffle_seed=None)
+            info = self._fit_pcst_subspace(X_arr, y_u, w_u, ref, pk_arr, family_ids, shuffle_seed=None, untyped_matched=False)
         elif self.arm == "C5a_ShuffledProof_Nuclear_C0":
             info = self._fit_nuclear_mtl(
                 X_arr, y_u, w_u, ref, pk_arr, family_ids, binary_only=False, shuffle_seed=self.seed + 104729
             )
         elif self.arm == "C5b_ShuffledProof_Subspace_C0":
             info = self._fit_pcst_subspace(
-                X_arr, y_u, w_u, ref, pk_arr, family_ids, shuffle_seed=self.seed + 104729
+                X_arr, y_u, w_u, ref, pk_arr, family_ids, shuffle_seed=self.seed + 104729, untyped_matched=False
             )
         else:
             raise ValueError(f"Unhandled arm: {self.arm}")
+
+        # Read-only design & positive-family telemetry (computed strictly on unrefuted rows!)
+        eff_design_rank = 0.0
+        if X_u.shape[0] > 0:
+            X_ua_diag = X_u[:, self._active_cols]
+            if X_ua_diag.shape[1] > 0:
+                s_des = np.linalg.svd(X_ua_diag, compute_uv=False)
+                if s_des.size and float(np.sum(s_des ** 2)) > 1e-15:
+                    eff_design_rank = float((np.sum(s_des) ** 2) / float(np.sum(s_des ** 2)))
+        n_pos_fams: Optional[int] = None
+        if family_ids is not None:
+            fam_u = [str(fid) for fid, keep in zip(family_ids, u_mask) if keep]
+            n_pos_fams = int(len({fid for fid, yp in zip(fam_u, y_u) if yp > 0.5}))
 
         # Verify direct main-head gradient & Fisher info on refuted rows
         if np.any(ref):
@@ -1057,11 +1279,14 @@ class BaseTCALPolicy:
             "arm": self.arm,
             "selected_hparams": info.get("selected_hparams", {}),
             "effective_nuclear_rank": float(info.get("effective_nuclear_rank", 0.0)),
+            "effective_design_rank": float(eff_design_rank),
             "subspace_alignment_cos": float(info.get("subspace_alignment_cos", 0.0)),
             "grad_main_on_refuted_norm": g_ref_norm,
             "fisher_refuted_norm": f_ref_norm,
             "n_unrefuted": int(X_u.shape[0]),
             "n_pos_unrefuted": int(np.sum(y_u > 0.5)),
+            "n_positive_rows": int(np.sum(y_u > 0.5)),
+            "n_positive_families": n_pos_fams,
             "n_refuted": int(np.sum(ref)),
             **{k: v for k, v in info.items() if k not in ("selected_hparams", "effective_nuclear_rank", "subspace_alignment_cos")},
         }
@@ -1159,7 +1384,7 @@ class BaseTCALPolicy:
                 self.b_pass = float(b[0])
                 self._last_diagnostics["last_online_converged"] = bool(upd_info.get("converged", True))
                 self._last_diagnostics["last_online_prox_grad_norm"] = float(upd_info.get("prox_grad_norm", 0.0))
-        elif self.arm in ("C4b_PCST_Subspace_C0", "C5b_ShuffledProof_Subspace_C0"):
+        elif self.arm in ("C3b_UnTypedMatchedSubspace_C0", "C4b_PCST_Subspace_C0", "C5b_ShuffledProof_Subspace_C0"):
             r = int(self._selected_hparams.get("rank_r", 0))
             lpar = float(self._selected_hparams.get("lam_par", 5e-2))
             lperp = float(self._selected_hparams.get("lam_perp", 5e-2))
