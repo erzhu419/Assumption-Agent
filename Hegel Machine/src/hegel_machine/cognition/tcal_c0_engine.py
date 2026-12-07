@@ -894,6 +894,7 @@ class BaseTCALPolicy:
                     proj_pre = Uk @ (Uk.T @ w_c1_ref)
                     c_pre = float(np.linalg.norm(proj_pre) / nrm_pre)
                     align_pre_c1 = float(c_pre * c_pre)
+        pk_used_ref_hist = [int(np.sum(pk_used[is_refuted] == k)) for k in range(self.n_proof_kinds)]
         postfit_tel_ms = (time.perf_counter() - t_tel0) * 1e3
 
         return {
@@ -918,7 +919,7 @@ class BaseTCALPolicy:
             "n_positive_rows_by_inner_fold": fold_pos_counts,
             "n_active_aux_heads": int(Z_aux.shape[1]),
             "active_aux_ids": active_aux_ids,
-            "pk_used_refuted_hist": [int(np.sum(pk_used[is_refuted] == k)) for k in range(self.n_proof_kinds)],
+            "pk_used_refuted_hist": pk_used_ref_hist,
             "_postfit_telemetry_ms": float(postfit_tel_ms),
         }
 
@@ -1175,6 +1176,7 @@ class BaseTCALPolicy:
                 proj_pre = Ur @ (Ur.T @ w_c1_ref)
                 c_pre = float(np.linalg.norm(proj_pre) / nrm_pre)
                 align_pre_c1 = float(c_pre * c_pre)
+        pk_used_ref_hist = [int(np.sum(pk_used[is_refuted] == k)) for k in range(self.n_proof_kinds)]
         postfit_tel_ms = (time.perf_counter() - t_tel0) * 1e3
 
         return {
@@ -1197,7 +1199,7 @@ class BaseTCALPolicy:
             "n_positive_rows_by_inner_fold": fold_pos_counts,
             "n_active_aux_heads": int(Z_aux.shape[1]),
             "active_aux_ids": active_aux_ids,
-            "pk_used_refuted_hist": [int(np.sum(pk_used[is_refuted] == k)) for k in range(self.n_proof_kinds)],
+            "pk_used_refuted_hist": pk_used_ref_hist,
             "_postfit_telemetry_ms": float(postfit_tel_ms),
         }
 
@@ -1301,6 +1303,8 @@ class BaseTCALPolicy:
         else:
             g_ref_norm = 0.0
             f_ref_norm = 0.0
+        n_pos_u_val = int(np.sum(y_u > 0.5))
+        n_ref_val = int(np.sum(ref))
         telemetry_wall_ms = inner_tel_ms + (time.perf_counter() - t_tel_outer0) * 1e3
 
         diag = {
@@ -1313,10 +1317,10 @@ class BaseTCALPolicy:
             "fisher_refuted_norm": f_ref_norm,
             "telemetry_wall_ms": float(telemetry_wall_ms),
             "n_unrefuted": int(X_u.shape[0]),
-            "n_pos_unrefuted": int(np.sum(y_u > 0.5)),
-            "n_positive_rows": int(np.sum(y_u > 0.5)),
+            "n_pos_unrefuted": n_pos_u_val,
+            "n_positive_rows": n_pos_u_val,
             "n_positive_families": n_pos_fams,
-            "n_refuted": int(np.sum(ref)),
+            "n_refuted": n_ref_val,
             **{k: v for k, v in info.items() if k not in ("selected_hparams", "effective_nuclear_rank", "subspace_alignment_cos")},
         }
         self._last_diagnostics = diag

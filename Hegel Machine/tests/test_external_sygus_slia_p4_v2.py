@@ -606,7 +606,9 @@ def test_r4_c3b_b11_dual_inference_and_per_fit_telemetry_aggregation() -> None:
         if fts["max_fallback_exact_parity_diff"] is not None:
             assert fts["max_fallback_exact_parity_diff"] < 1e-12
 
-    # Edge-case validation on _seed_paired_diff (P1-3)
+    # Edge-case validation on _seed_paired_diff and duplicate split_seed rejection in _aggregate_cell (P1-3)
+    d0 = mod._seed_paired_diff([], [])
+    assert d0["inference_status"] == "insufficient_n_lt_2" and d0["mean_diff"] is None and d0["ci95_low"] is None
     d1 = mod._seed_paired_diff([0.2], [0.1])
     assert d1["inference_status"] == "insufficient_n_lt_2" and d1["ci95_low"] is None and d1["p_one_sided_gt"] is None
     dc = mod._seed_paired_diff([0.2, 0.2, 0.2], [0.1, 0.1, 0.1])
@@ -617,3 +619,13 @@ def test_r4_c3b_b11_dual_inference_and_per_fit_telemetry_aggregation() -> None:
         mod._seed_paired_diff([0.1, 0.2], [0.1])
     with pytest.raises(ValueError):
         mod._seed_paired_diff([0.1, float("inf")], [0.1, 0.2])
+    with pytest.raises(ValueError, match="Duplicate split_seed"):
+        mod._aggregate_cell(
+            [splits[0], splits[0]],
+            corpus=corpus,
+            archive_mode="Archive-C0",
+            regimes=("E1_FamilyDisjoint_B12", "E3_CrossTrack_FlashFill_to_SO"),
+            arms=arms,
+            strict_grammar_only=True,
+            n_boot=50,
+        )

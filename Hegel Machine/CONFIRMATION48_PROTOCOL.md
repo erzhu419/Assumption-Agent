@@ -36,18 +36,18 @@ The following are **STRICTLY FORBIDDEN** before or after executing `s8000..8047`
 
 ## 3. Exact True Paired-SD Marginal Power Planning (`tcal_internal_prog_pilot8_s7000.json`)
 
-Computed directly from the exact 8 seed-level paired differences (`s7000..7007`, correcting Round-4 handoff's `[min, max]` notation). All power figures below are **exact finite-sample non-central paired-t (`df=47`, one-sided `α=0.025`) marginal per-contrast planning powers** — NOT joint multi-contrast Intersection-Union power for Gate B (which is strictly bounded above by the minimum marginal power across the three required contrasts):
+Computed directly from the exact unrounded 8 seed-level paired differences (`s7000..7007`, correcting Round-4 handoff's `[min, max]` notation). All power figures below are **exact finite-sample non-central paired-t (`df=47`, one-sided `α=0.025`) marginal per-contrast planning powers** — NOT joint multi-contrast Intersection-Union power for Gate B (which is at most the minimum marginal power across the three required contrasts):
 
 | Contrast (Internal `prog`, `N=8` Pilot) | Mean Delta | True Paired SD | `N=8` 95% t-CI | `SE` at `N=48` | Exact `nct` `MDE80` (`df=47`) | Exact `nct` Marginal Power (`N=48`) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| `C4b` vs `C0_MSE_B01` (All 6 regimes) | `+2.05 pp` | `2.92 pp` | `[-0.39, +4.49]` | `0.42 pp` | `1.21 pp` | `99.7%` |
+| `C4b` vs `C0_MSE_B01` (All 6 regimes) | `+2.05 pp` | `2.92 pp` | `[-0.39, +4.49]` | `0.42 pp` | `1.20 pp` | `99.7%` |
 | `C4b` vs `C2_AdditiveLogit_C0` (All 6) | `+2.48 pp` | `2.93 pp` | `[+0.04, +4.93]` | `0.42 pp` | `1.21 pp` | `100.0%` |
-| **`C4b` vs `C1_CleanLogit_C0` (All 6)** | `+0.77 pp` | **`2.70 pp`** | `[-1.48, +3.02]` | **`0.39 pp`** | **`1.11 pp`** | **`49.0%`** *(marginal; honest fixed-budget test)* |
-| **`C4b` vs `C5b_ShuffledSubspace` (All 6)** | `+0.83 pp` | **`2.59 pp`** | `[-1.33, +3.00]` | **`0.37 pp`** | **`1.07 pp`** | **`58.5%`** *(marginal; honest fixed-budget test)* |
+| **`C4b` vs `C1_CleanLogit_C0` (All 6)** | `+0.77 pp` | **`2.70 pp`** | `[-1.48, +3.02]` | **`0.39 pp`** | **`1.11 pp`** | **`49.1%`** *(marginal; honest fixed-budget test)* |
+| **`C4b` vs `C5b_ShuffledSubspace` (All 6)** | `+0.83 pp` | **`2.59 pp`** | `[-1.33, +3.00]` | **`0.37 pp`** | **`1.07 pp`** | **`58.9%`** *(marginal; honest fixed-budget test)* |
 | `C4b` vs `C1_CleanLogit_C0` (5 non-T3 regimes) | `+1.41 pp` | `2.14 pp` | `[-0.38, +3.20]` | `0.31 pp` | `0.88 pp` | `99.4%` |
 | `C4b` vs `C5b_ShuffledSubspace` (5 non-T3) | `+2.08 pp` | `2.76 pp` | `[-0.23, +4.38]` | `0.40 pp` | `1.14 pp` | `99.9%` |
 
-- **Honest Planning Statement**: On the primary 6-regime macro metric, `N=48` provides `80%` marginal power for true effects `>= 1.11 pp` (`49.0%`–`58.5%` marginal non-central `t` power if true all-6 effect remains `+0.77–0.83 pp`, and lower joint IUT power), and `> 99%` marginal power on the pre-registered 5 non-T3 stratum. We do **NOT** claim unconditional high power for sub-`1 pp` all-6 effects, and we accept `INCONCLUSIVE_OR_FAIL` cleanly if `N=48` fails any required LCB.
+- **Honest Planning Statement**: On the primary 6-regime macro metric, `N=48` provides `80%` marginal power for true effects `>= 1.11 pp` (`49.1%`–`58.9%` marginal non-central `t` power if true all-6 effect remains `+0.77–0.83 pp`, with joint 3-contrast IUT power at most the minimum marginal power), and `> 99%` marginal power on the pre-registered 5 non-T3 stratum. We do **NOT** claim unconditional high power for sub-`1 pp` all-6 effects, and we accept `INCONCLUSIVE_OR_FAIL` cleanly if `N=48` fails any required LCB.
 
 ---
 
@@ -56,7 +56,7 @@ Computed directly from the exact 8 seed-level paired differences (`s7000..7007`,
 ### Gate 0 — Hard Safety, Grammar & Mathematical Invariants (Prerequisite)
 - `offline_exhaustive_soundness_conflicts == 0`, `online_admitted_conflicts == 0`, `retention_violations == 0` (Internal & External).
 - `0` inadmissible candidates screened/verified/updated in `strict_grammar_only = True` tracks.
-- Bit-exact `0.0` direct gradient (`max_grad_main_on_refuted_norm == 0.0`) and Fisher info (`max_fisher_refuted_norm == 0.0`) on `R=1` for all hard-gated arms (`C1, C3, C3b, C4a, C4b, C5a, C5b`), exported in BOTH internal and external `per_fit_telemetry`.
+- Bit-exact `0.0` direct gradient (`max_grad_main_on_refuted_norm == 0.0`) and Fisher info (`max_fisher_refuted_norm == 0.0`) on `R=1` for all hard-gated arms (`C1, C3, C3b, C4a, C4b, C5a, C5b`), exported in internal `summary[arm]["telemetry_summary"]` (and per-block `blocks[*]["regimes"][*][arm]["diagnostics"]`) AND external `cells[*][*]["arms"][arm]["per_fit_telemetry_summary"]` (and `per_fit_telemetry`).
 - `max_fallback_exact_parity_diff < 1e-10` (covering BOTH weight coefficients AND intercept `b_pass`) on all inactive fits across both domains.
 - **Any failure triggers immediate STOP.**
 
@@ -66,17 +66,19 @@ Computed directly from the exact 8 seed-level paired differences (`s7000..7007`,
 - **Mandatory Secondary Attribution**: Report $J(C1) - J(C0_{\text{MSE}})$ and $J(C1) - J(B11_{\text{ProofZeroW0}})$ explicitly (and report `Archive-U / Strict` and `K1000` tracks separately) to distinguish *removing harmful signed-MSE coupling* from *Logistic vs clean MSE*.
 
 ### Gate B — Internal `prog` PCST Independent Semantic Contribution (`s8000..8047`, ALL 6 Regimes Primary)
-- **Primary Intersection-Union Family (ALL 6 regimes `T1..T6`, 1-sided paired-t 97.5% LCB `ci95_low` with `inference_status == "ok"` required for every pass)**:
+- **Primary Intersection-Union Family (ALL 6 regimes `T1..T6`)**:
   1. $\Delta_{B1} = J(C4b) - J(C1_{\text{CleanLogit}})$
   2. $\Delta_{B2} = J(C4b) - J(C5b_{\text{ShuffledSubspace}})$
   3. $\Delta_{B3} = J(C4b) - J(C3b_{\text{UnTypedMatchedSubspace}})$
-- **Mutually Exclusive & Exhaustive Deterministic Classification (Evaluated Strictly in Order)**:
-  1. If ALL THREE (`LCB(Δ_B1) > 0` AND `LCB(Δ_B2) > 0` AND `LCB(Δ_B3) > 0`):
+- **Boolean Contrast Pass Predicate (Defined Everywhere, Including Missing/Degenerate Bounds)**:
+  - For each $j \in \{B1, B2, B3\}$, define `pass_j := (inference_status == "ok") AND (ci95_low is not None) AND isfinite(ci95_low) AND (ci95_low > 0.0)`. (Any `None` / non-`ok` bound evaluates deterministically to `pass_j = False`.)
+- **Mutually Exclusive & Exhaustive Deterministic Classification (Evaluated Strictly in Order on `(pass_B1, pass_B2, pass_B3)`)**:
+  1. If `pass_B1 AND pass_B2 AND pass_B3`:
      - If $\widehat\Delta_{B1} \ge +2.0\text{ pp}$ $\Rightarrow$ **`STRONG_QUALIFICATION`**
      - Else if $+1.0\text{ pp} \le \widehat\Delta_{B1} < +2.0\text{ pp}$ $\Rightarrow$ **`MODERATE_QUALIFICATION`**
      - Else ($0 < \widehat\Delta_{B1} < +1.0\text{ pp}$) $\Rightarrow$ **`BOUNDED_SMALL_GAIN`**
-  2. Else if `LCB(Δ_B1) > 0` AND `LCB(Δ_B3) <= 0` $\Rightarrow$ **`TYPED_OVER_UNTYPED_UNCONFIRMED`** *(C4b beats C1, but typed proof-kind superiority over architecture-matched untyped subspace C3b is NOT confirmed; drop typed-proof superiority claim!)*
-  3. Else (`LCB(Δ_B1) <= 0` OR `LCB(Δ_B2) <= 0`) $\Rightarrow$ **`INCONCLUSIVE_OR_FAIL`** *(close honestly without extra seeds!)*
+  2. Else if `pass_B1 AND (NOT pass_B3)` $\Rightarrow$ **`TYPED_OVER_UNTYPED_UNCONFIRMED`** *(C4b beats C1, but typed proof-kind superiority over architecture-matched untyped subspace C3b is NOT confirmed; drop typed-proof superiority claim!)*
+  3. Else (`(NOT pass_B1) OR (NOT pass_B2)`) $\Rightarrow$ **`INCONCLUSIVE_OR_FAIL`** *(close honestly without extra seeds!)*
 - **Pre-Registered Stratified Secondary Checks**: 5 non-T3 regimes (`T1,T2,T4,T5,T6`), active-block vs fallback-block delta, `C4b` vs `C3_BinaryAux` & `C4a_TCAL_Nuclear`, and `A_pre` vs `A_post` alignment telemetry.
 
 ### Gate IV — Internal Operational Qualification (Reported Separately from Gate B)

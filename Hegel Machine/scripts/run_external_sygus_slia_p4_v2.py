@@ -118,17 +118,11 @@ def _seed_paired_diff(vals_a: Sequence[float], vals_b: Sequence[float]) -> Dict[
         raise ValueError("Paired split arrays must contain only finite values")
     diffs = a_arr - b_arr
     n = int(diffs.size)
-    if n == 0:
-        raise ValueError("Paired split arrays must be non-empty")
-    mean_d = float(np.mean(diffs))
-    wins = int(np.sum(diffs > 1e-12))
-    ties = int(np.sum(np.abs(diffs) <= 1e-12))
-    losses = int(np.sum(diffs < -1e-12))
     if n < 2:
         return {
             "estimand": "seed_paired_equal_regime_macro_on_frozen_90_family_corpus",
             "n_splits": n,
-            "mean_diff": mean_d,
+            "mean_diff": (float(np.mean(diffs)) if n > 0 else None),
             "paired_sd": None,
             "se": None,
             "ci95_low": None,
@@ -137,10 +131,14 @@ def _seed_paired_diff(vals_a: Sequence[float], vals_b: Sequence[float]) -> Dict[
             "p_one_sided_gt": None,
             "p_two_sided": None,
             "inference_status": "insufficient_n_lt_2",
-            "wins": wins,
-            "ties": ties,
-            "losses": losses,
+            "wins": int(np.sum(diffs > 1e-12)) if n > 0 else 0,
+            "ties": int(np.sum(np.abs(diffs) <= 1e-12)) if n > 0 else 0,
+            "losses": int(np.sum(diffs < -1e-12)) if n > 0 else 0,
         }
+    mean_d = float(np.mean(diffs))
+    wins = int(np.sum(diffs > 1e-12))
+    ties = int(np.sum(np.abs(diffs) <= 1e-12))
+    losses = int(np.sum(diffs < -1e-12))
     sd_d = float(np.std(diffs, ddof=1))
     se_d = sd_d / math.sqrt(n)
     if se_d > 1e-12:
@@ -226,6 +224,10 @@ def _aggregate_cell(
     arm_cold_parts: Dict[str, Dict[str, List[float]]] = {a: {k: [] for k in cold_subkeys} for a in arms}
     arm_fit_telemetry: Dict[str, List[Dict[str, Any]]] = {a: [] for a in arms}
     arch_stats_list: List[Dict[str, Any]] = []
+
+    seen_split_seeds = [int(sp["split_seed"]) for sp in splits]
+    if len(set(seen_split_seeds)) != len(seen_split_seeds):
+        raise ValueError(f"Duplicate split_seed records in _aggregate_cell: {seen_split_seeds}")
 
     for sp in splits:
         am_block = sp["archive_modes"][archive_mode]

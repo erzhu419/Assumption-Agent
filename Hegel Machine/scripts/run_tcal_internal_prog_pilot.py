@@ -415,30 +415,28 @@ def _paired_seed_stats(a_vals: Sequence[float], b_vals: Sequence[float]) -> Dict
         raise ValueError("Paired inputs must contain only finite values")
     diffs = a_arr - b_arr
     n = int(diffs.size)
-    if n == 0:
-        raise ValueError("Paired inputs must be non-empty")
-    mean_d = float(np.mean(diffs))
-    wins = int(np.sum(diffs > 1e-12))
-    ties = int(np.sum(np.abs(diffs) <= 1e-12))
-    losses = int(np.sum(diffs < -1e-12))
     if n < 2:
         return {
             "n_blocks": n,
-            "mean_diff": mean_d,
+            "mean_diff": (float(np.mean(diffs)) if n > 0 else None),
             "paired_sd": None,
             "se": None,
             "ci95_low": None,
             "ci95_high": None,
-            "min_diff": float(np.min(diffs)),
-            "max_diff": float(np.max(diffs)),
+            "min_diff": (float(np.min(diffs)) if n > 0 else None),
+            "max_diff": (float(np.max(diffs)) if n > 0 else None),
             "t_stat": None,
             "p_one_sided_gt": None,
             "p_two_sided": None,
             "inference_status": "insufficient_n_lt_2",
-            "wins": wins,
-            "ties": ties,
-            "losses": losses,
+            "wins": int(np.sum(diffs > 1e-12)) if n > 0 else 0,
+            "ties": int(np.sum(np.abs(diffs) <= 1e-12)) if n > 0 else 0,
+            "losses": int(np.sum(diffs < -1e-12)) if n > 0 else 0,
         }
+    mean_d = float(np.mean(diffs))
+    wins = int(np.sum(diffs > 1e-12))
+    ties = int(np.sum(np.abs(diffs) <= 1e-12))
+    losses = int(np.sum(diffs < -1e-12))
     sd_d = float(np.std(diffs, ddof=1))
     se_d = sd_d / math.sqrt(n)
     if se_d > 1e-12:
@@ -508,6 +506,9 @@ def main() -> None:
             worker_outs = list(ex.map(_run_seed_block_worker, tasks))
 
     blocks = [w["block"] for w in worker_outs]
+    seen_blk_seeds = [int(b["block_seed"]) for b in blocks]
+    if len(set(seen_blk_seeds)) != len(seen_blk_seeds):
+        raise ValueError(f"Duplicate block_seed records in internal aggregation: {seen_blk_seeds}")
     tot_off_conf = sum(w["tot_off_conf"] for w in worker_outs)
     tot_on_conf = sum(w["tot_on_conf"] for w in worker_outs)
     tot_ret = sum(w["tot_ret"] for w in worker_outs)
@@ -523,18 +524,29 @@ def main() -> None:
         regime_means = {
             r: float(np.mean([b["regimes"][r][arm]["mean_hp"] for b in blocks])) for r in regimes
         }
-        # Aggregate read-only coupling/fallback telemetry when present
+        # Aggregate read-only coupling/fallback + Gate-0 gradient/Fisher telemetry across all blocks x regimes
         act_count = 0
-        tot_fits = 0
+        tot_coupled_fits = 0
+        tot_diag_fits = 0
         fb_reasons: Dict[str, int] = {}
         fb_parities: List[float] = []
         a_pre_vals: List[float] = []
         a_post_vals: List[float] = []
+        gref_vals: List[float] = []
+        fref_vals: List[float] = []
+        tel_vals: List[float] = []
         for b in blocks:
             for r in regimes:
                 d = b["regimes"][r][arm].get("diagnostics", {})
+                if "grad_main_on_refuted_norm" in d:
+                    tot_diag_fits += 1
+                    gref_vals.append(float(d["grad_main_on_refuted_norm"]))
+                if "fisher_refuted_norm" in d:
+                    fref_vals.append(float(d["fisher_refuted_norm"]))
+                if "telemetry_wall_ms" in d:
+                    tel_vals.append(float(d["telemetry_wall_ms"]))
                 if "coupling_active" in d:
-                    tot_fits += 1
+                    tot_coupled_fits += 1
                     if d["coupling_active"]:
                         act_count += 1
                     fr = str(d.get("fallback_reason", "unknown"))
@@ -554,15 +566,18 @@ def main() -> None:
             "block_hps": block_hps,
             "telemetry_summary": (
                 {
-                    "n_fits": tot_fits,
-                    "n_active": act_count,
-                    "activation_rate": float(act_count / tot_fits) if tot_fits > 0 else 0.0,
-                    "fallback_reason_counts": fb_reasons,
+                    "n_fits": max(tot_diag_fits, tot_coupled_fits),
+                    "n_active": (act_count if tot_coupled_fits > 0 else None),
+                    "activation_rate": (float(act_count / tot_coupled_fits) if tot_coupled_fits > 0 else None),
+                    "fallback_reason_counts": (fb_reasons if tot_coupled_fits > 0 else None),
                     "max_fallback_exact_parity_diff": float(max(fb_parities)) if fb_parities else None,
+                    "max_grad_main_on_refuted_norm": float(max(gref_vals)) if gref_vals else None,
+                    "max_fisher_refuted_norm": float(max(fref_vals)) if fref_vals else None,
+                    "mean_telemetry_wall_ms": float(np.mean(tel_vals)) if tel_vals else None,
                     "mean_alignment_pre_c1": float(np.mean(a_pre_vals)) if a_pre_vals else None,
                     "mean_alignment_post": float(np.mean(a_post_vals)) if a_post_vals else None,
                 }
-                if tot_fits > 0
+                if (tot_diag_fits > 0 or tot_coupled_fits > 0)
                 else None
             ),
         }

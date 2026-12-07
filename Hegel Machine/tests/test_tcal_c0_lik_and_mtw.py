@@ -661,6 +661,8 @@ def test_codex_r5_poison_proof_kind_intercept_only_and_paired_edge_cases() -> No
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
 
+    s0 = mod._paired_seed_stats([], [])
+    assert s0["inference_status"] == "insufficient_n_lt_2" and s0["mean_diff"] is None and s0["ci95_low"] is None
     s1 = mod._paired_seed_stats([0.9], [0.8])
     assert s1["inference_status"] == "insufficient_n_lt_2"
     assert s1["ci95_low"] is None and s1["p_one_sided_gt"] is None
