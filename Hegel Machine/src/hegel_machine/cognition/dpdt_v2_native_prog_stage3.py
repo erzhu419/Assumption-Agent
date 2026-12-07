@@ -242,13 +242,17 @@ def generate_stage3_native_prog_stream(
 class BayesianScopedProgPolicy:
     """Adaptive Hierarchical Bayesian Linear-Gaussian Policy with exact Rank-1 in-step updates.
 
-    - Source/shared posterior (mu_Z, Sigma_Z) fitted on deduplicated unrefuted source transitions.
-    - Target-scope posterior combines prior N(gamma_s * mu_Z, Lambda_prior^{-1}) with online data
-      via exact O(p^2) Sherman-Morrison updates after EVERY verification (including live in-step!).
-    - Empirical-Bayes sharing gate gamma_s in [0, 1] adapts automatically from marginal log-likelihood
-      Bayes factor comparing Shared Prior vs Local Zero Prior (isolates T2/T4/T6 shifts without
-      corrupting source mu_Z!).
-    - Closed-form Gaussian BALD & exact vectorized Batched Brier Covariance acquisition (A-02, B-08).
+    Strict Equal-Information Parity with `S_SignedPrior_plus_C0`:
+      - Identical augmented feature space (`base_features + proof_kind_vec`), identical signed prior
+        `w0`, identical Step-1 sample target/weighting (`w_pos=3x, w_on=5x`), and identical
+        effective normalized L2 ridge (`prior_l2=1e-2`) + bidirectional negative supervision from
+        certified `C0` offline refutations (while still hard-screening `C0` at online test time).
+      - Exact O(p^2) weighted Sherman-Morrison Rank-1 updates after EVERY in-step verification
+        (algebraically identical to full-matrix solve to < 1e-10 under frozen step ridge).
+      - Empirical-Bayes adaptive sharing gate `gamma_s in [0, 1]` isolates T2/T4/T6 shifts
+        without corrupting source `mu_z`.
+      - Unit-consistent (`y`-scale) Gaussian BALD & RMS Batched Brier Covariance (A-02, B-08)
+        under a SINGLE shared `kappa_acq = 0.35` across all arms (zero per-arm tuning!).
     """
 
     def __init__(
@@ -258,8 +262,9 @@ class BayesianScopedProgPolicy:
         enable_transfer: bool,
         acq_mode: Literal["bald", "local_brier", "cross_brier"],
         obs_var: float = 0.20,
-        prior_l2: float = 1.0,
+        prior_l2: float = 1e-2,
         kappa_acq: float = 0.35,
+        prior_w0: Optional[np.ndarray] = None,
         enable_challenge: bool = False,
         flat_recompute_mode: bool = False,
     ) -> None:
@@ -269,12 +274,15 @@ class BayesianScopedProgPolicy:
         self.obs_var = float(obs_var)
         self.prior_l2 = float(prior_l2)
         self.kappa_acq = float(kappa_acq)
+        self.prior_w0 = prior_w0.astype(np.float64).copy() if prior_w0 is not None else np.zeros(self.d, dtype=np.float64)
         self.enable_challenge = bool(enable_challenge)
         self.flat_recompute_mode = bool(flat_recompute_mode)
 
-        # Shared source mechanism (Z)
-        self.mu_z = np.zeros(self.d, dtype=np.float64)
-        self.prec_z = np.eye(self.d, dtype=np.float64) * self.prior_l2
+        # Shared source mechanism sufficient statistics (Z)
+        self.A_off = np.zeros((self.d, self.d), dtype=np.float64)
+        self.b_off = np.zeros(self.d, dtype=np.float64)
+        self.sw_off: float = 0.0
+        self.mu_z = self.prior_w0.copy()
         self.has_source = False
         self.source_usage_feats: List[np.ndarray] = []
 
@@ -284,41 +292,62 @@ class BayesianScopedProgPolicy:
         self.y_on: List[float] = []
         self.A_on = np.zeros((self.d, self.d), dtype=np.float64)
         self.b_on = np.zeros(self.d, dtype=np.float64)
+        self.sw_on: float = 0.0
 
-        # Current cached posterior (Sigma_s, mu_s, sharing gate gamma_s)
+        # Current cached posterior (Sigma_s, mu_s, sharing gate gamma_s, step-frozen ridge)
         self.gamma_s: float = 1.0 if enable_transfer else 0.0
-        self.Sigma_s = np.eye(self.d, dtype=np.float64) / self.prior_l2
-        self.mu_s = np.zeros(self.d, dtype=np.float64)
+        self._step_gamma: float = self.gamma_s
+        self._step_lam: float = self.prior_l2
+        self.Sigma_s = np.eye(self.d, dtype=np.float64) / max(1e-9, self.prior_l2)
+        self.mu_s = self.prior_w0.copy()
         self._dirty: bool = True
         self.full_solves: int = 0
         self.rank1_updates: int = 0
         self.step_counter: int = 0
 
-    def fit_source_archive(self, X_src: np.ndarray, y_src: np.ndarray, w_src: np.ndarray) -> None:
+    @staticmethod
+    def _step1_target_and_weight(passed: bool, obj_j: float, verify_calls: int, *, is_offline: bool) -> Tuple[float, float]:
+        base_w = 1.0 if is_offline else 5.0
+        if passed:
+            qual = math.exp(-2.5 * min(float(obj_j), 2.0)) / (1.0 + 0.12 * int(verify_calls))
+            return 0.65 + 0.35 * qual, base_w * 3.0
+        return 0.0, base_w * 1.0
+
+    def fit_source_archive(
+        self,
+        X_src: np.ndarray,
+        y_src: np.ndarray,
+        w_src: np.ndarray,
+        *,
+        usage_mask: Optional[np.ndarray] = None,
+    ) -> None:
         if not self.enable_transfer or len(y_src) == 0:
             self.has_source = False
             self.gamma_s = 0.0
             self._dirty = True
             return
-        # Cap total effective source sample weight so online data can smoothly adapt under drift/OOD
-        eff_n = min(120.0, float(np.sum(w_src)))
-        sw = w_src * (eff_n / max(1e-12, float(np.sum(w_src))))
-        A_src = (X_src * sw[:, None]).T @ X_src
-        b_src = X_src.T @ (sw * y_src)
-        prec = np.eye(self.d, dtype=np.float64) * self.prior_l2 + A_src / self.obs_var
-        self.mu_z = np.linalg.solve(prec, b_src / self.obs_var)
-        # Tempered source prior precision for target scope (allows target exception adaptation!)
-        self.prec_z = np.eye(self.d, dtype=np.float64) * self.prior_l2 + 0.35 * (A_src / self.obs_var)
+        self.A_off = (X_src * w_src[:, None]).T @ X_src
+        self.b_off = X_src.T @ (w_src * y_src)
+        self.sw_off = float(np.sum(w_src))
+        lam_z = self.prior_l2 * max(1.0, self.sw_off)
+        prec_z = self.A_off + lam_z * np.eye(self.d, dtype=np.float64)
+        rhs_z = self.b_off + lam_z * self.prior_w0
+        self.mu_z = np.linalg.solve(prec_z, rhs_z)
         self.has_source = True
         self.gamma_s = 1.0
-        # Keep compact deterministic subsample of public source feature contexts for cross-task Brier usage pool
-        step = max(1, len(X_src) // 32)
-        self.source_usage_feats = [X_src[i].copy() for i in range(0, len(X_src), step)][:32]
+
+        # Deterministic subsample of UNREFUTED source contexts for cross-task Brier usage pool
+        if usage_mask is not None and bool(np.any(usage_mask)):
+            X_use = X_src[usage_mask]
+        else:
+            X_use = X_src
+        step = max(1, len(X_use) // 32)
+        self.source_usage_feats = [X_use[i].copy() for i in range(0, len(X_use), step)][:32]
         self._dirty = True
         self._refresh_posterior()
 
     def _compute_adaptive_sharing_gate(self) -> float:
-        """Empirical-Bayes sharing gate gamma_s in [0, 1] from online predictive fit of mu_z vs 0."""
+        """Empirical-Bayes sharing gate gamma_s in [0, 1] from online predictive fit of mu_z vs null."""
         if not self.enable_transfer or not self.has_source:
             return 0.0
         n_on = len(self.y_on)
@@ -326,49 +355,60 @@ class BayesianScopedProgPolicy:
             return 1.0
         X = np.asarray(self.X_on, dtype=np.float64)
         y = np.asarray(self.y_on, dtype=np.float64)
-        # Compare online MSE under shared source mu_z vs null baseline 0.5 (or recent online ridge)
         err_z = float(np.mean((y - np.clip(X @ self.mu_z, 0.0, 1.0)) ** 2))
-        err_0 = float(np.mean((y - 0.15) ** 2))
-        # Log Bayes-factor proxy: positive when mu_z explains online data better than uninformative baseline
+        err_0 = float(np.mean(y * y))  # exact H0 (local zero prior w=0) prediction MSE!
         ll_diff = 0.5 * min(40.0, float(n_on)) * (err_0 - err_z) / max(0.05, self.obs_var)
-        # Prior bias toward sharing (+1.2) while allowing sharp drop on T2/T4/T6 mismatches!
         return float(1.0 / (1.0 + math.exp(-max(-20.0, min(20.0, 1.2 + ll_diff)))))
 
-    def _refresh_posterior(self) -> None:
-        self.gamma_s = self._compute_adaptive_sharing_gate()
-        if self.enable_transfer and self.has_source:
-            prior_prec = self.gamma_s * self.prec_z + (1.0 - self.gamma_s) * (np.eye(self.d) * self.prior_l2)
-            prior_rhs = self.gamma_s * (self.prec_z @ self.mu_z)
-        else:
-            prior_prec = np.eye(self.d, dtype=np.float64) * self.prior_l2
-            prior_rhs = np.zeros(self.d, dtype=np.float64)
-
-        total_prec = prior_prec + self.A_on / self.obs_var
-        total_rhs = prior_rhs + self.b_on / self.obs_var
+    def _solve_current_step_posterior(self) -> None:
+        """Exact full-matrix posterior solve under step-frozen (gamma_s, lam)."""
+        total_prec = self._step_gamma * self.A_off + self.A_on + self._step_lam * np.eye(self.d, dtype=np.float64)
+        total_rhs = self._step_gamma * self.b_off + self.b_on + self._step_lam * self.prior_w0
         self.Sigma_s = np.linalg.inv(total_prec)
         self.mu_s = self.Sigma_s @ total_rhs
         self.full_solves += 1
+
+    def _refresh_posterior(self) -> None:
+        self.gamma_s = self._compute_adaptive_sharing_gate()
+        self._step_gamma = self.gamma_s
+        sw_tot = self._step_gamma * self.sw_off + self.sw_on
+        self._step_lam = self.prior_l2 * max(1.0, sw_tot)
+        self._solve_current_step_posterior()
         self._dirty = False
 
-    def observe_online(self, evidence_id: str, feat: np.ndarray, passed: bool, obj_j: float, *, in_step: bool = False) -> bool:
-        """Observe one deduplicated online verification outcome (G0-5) with O(p^2) Rank-1 update!"""
+    def observe_online(
+        self,
+        evidence_id: str,
+        feat: np.ndarray,
+        passed: bool,
+        obj_j: float,
+        *,
+        verify_calls: int = 1,
+        in_step: bool = False,
+    ) -> bool:
+        """Observe one deduplicated online verification outcome (G0-5) with exact weighted O(p^2) Rank-1 update!"""
         if evidence_id in self._seen_eids:
             return False
         self._seen_eids.add(evidence_id)
-        y = (1.0 + 0.15 * max(0.0, 1.0 - obj_j / 60.0)) if passed else 0.0
+        y, w = self._step1_target_and_weight(passed, obj_j, verify_calls, is_offline=False)
         self.X_on.append(feat)
         self.y_on.append(y)
-        self.A_on += np.outer(feat, feat)
-        self.b_on += y * feat
+        self.A_on += w * np.outer(feat, feat)
+        self.b_on += (w * y) * feat
+        self.sw_on += w
 
-        if in_step and (not self.flat_recompute_mode) and (not self._dirty):
-            # Exact O(p^2) Sherman-Morrison Rank-1 posterior covariance & mean update (live in-step!)
-            Sf = self.Sigma_s @ feat
-            denom = self.obs_var + float(feat @ Sf)
-            self.Sigma_s = self.Sigma_s - np.outer(Sf, Sf) / denom
-            err = y - float(feat @ self.mu_s)
-            self.mu_s = self.mu_s + (Sf / denom) * err
-            self.rank1_updates += 1
+        if in_step and (not self._dirty):
+            if self.flat_recompute_mode:
+                # Reference full-solve under identical step-frozen (gamma, lam) for G0-8 exactness audit!
+                self._solve_current_step_posterior()
+            else:
+                # Exact O(p^2) weighted Sherman-Morrison Rank-1 posterior covariance & mean update!
+                Sf = self.Sigma_s @ feat
+                denom = (1.0 / w) + float(feat @ Sf)
+                self.Sigma_s = self.Sigma_s - np.outer(Sf, Sf) / denom
+                err = y - float(feat @ self.mu_s)
+                self.mu_s = self.mu_s + (Sf / denom) * err
+                self.rank1_updates += 1
         else:
             self._dirty = True
         return True
@@ -383,8 +423,8 @@ class BayesianScopedProgPolicy:
         *,
         force_challenge: bool = False,
     ) -> np.ndarray:
-        """Score unrefuted candidates using calibrated posterior mean + BALD / Brier Covariance (A-02, B-08)."""
-        if self._dirty or self.flat_recompute_mode:
+        """Score unrefuted candidates using calibrated posterior mean + unit-consistent BALD / RMS-Brier (A-02, B-08)."""
+        if self._dirty:
             self._refresh_posterior()
 
         N = feats.shape[0]
@@ -396,25 +436,25 @@ class BayesianScopedProgPolicy:
         vars_a = np.maximum(0.0, np.sum(S_feats * feats, axis=1))  # diag(F Sigma F^T)
 
         if force_challenge and self.enable_challenge:
-            # Challenge targets highest epistemic uncertainty among unrefuted candidates!
             return vars_a
 
         if self.acq_mode == "bald":
-            # Exact linear-Gaussian BALD I(w; y_a | D) = 0.5 * log(1 + var_a / obs_var)
-            acq = 0.5 * np.log1p(vars_a / self.obs_var)
+            # Strictly monotone y-unit transform of Gaussian BALD: sqrt(obs_var * log(1 + var_a / obs_var))
+            acq = np.sqrt(self.obs_var * np.log1p(vars_a / self.obs_var))
             return means + self.kappa_acq * acq
 
-        # Closed-form Batched Brier Covariance (A-02, B-08):
-        # Cov(f_u, f_a) = phi_u^T Sigma_s phi_a  =>  sum_u w_u Cov(f_u, f_a)^2 / (obs_var + var_a)
-        # Local usage pool: current unrefuted candidate pool `feats`
+        # Closed-form Batched RMS-Brier Covariance (y-unit dimensional homogeneity with `means`!):
+        # RMS-Brier_U(a) = sqrt( mean_{u in U} Cov(f_u, f_a)^2 / (obs_var + var_a) )
         cov_loc = feats @ S_feats.T  # shape (N_use_loc, N_cand)
-        brier_loc = np.mean(cov_loc * cov_loc, axis=0) / (self.obs_var + vars_a)
+        brier_loc = np.sqrt(np.mean(cov_loc * cov_loc, axis=0) / (self.obs_var + vars_a))
 
         if self.acq_mode == "cross_brier" and self.source_usage_feats:
             U_src = np.asarray(self.source_usage_feats, dtype=np.float64)
             cov_src = U_src @ S_feats.T  # shape (N_src_use, N_cand)
-            brier_src = np.mean(cov_src * cov_src, axis=0) / (self.obs_var + vars_a)
-            acq = 0.5 * brier_loc + 0.5 * brier_src
+            brier_src = np.sqrt(np.mean(cov_src * cov_src, axis=0) / (self.obs_var + vars_a))
+            # Gate cross-scope usage weight by posterior sharing probability P(M_s = 1 | D) = gamma_s
+            w_src = 0.5 * self._step_gamma
+            acq = (1.0 - w_src) * brier_loc + w_src * brier_src
         else:
             acq = brier_loc
 
@@ -498,10 +538,13 @@ class Stage3ProgAgent:
             acq_mode: Literal["bald", "local_brier", "cross_brier"] = (
                 "bald" if "BALD" in arm else ("cross_brier" if "CrossBrier" in arm else "local_brier")
             )
+            w0 = np.zeros(base_d + pv_d, dtype=np.float64)
+            w0[-1] = -2.0  # exact equal-information signed prior parity with S_SignedPrior_plus_C0
             self._dpdt_pol = BayesianScopedProgPolicy(
-                feat_dim=base_d,
+                feat_dim=base_d + pv_d,
                 enable_transfer=enable_transfer,
                 acq_mode=acq_mode,
+                prior_w0=w0,
                 enable_challenge=(arm == "A11c_Trans_CrossBrier_Chal"),
                 flat_recompute_mode=flat_recompute_mode,
             )
@@ -543,19 +586,22 @@ class Stage3ProgAgent:
                 )
             self._flex_ens.refit()
         elif self._dpdt_pol is not None and self._dpdt_pol.enable_transfer:
-            xs, ys, ws = [], [], []
+            xs, ys, ws, umask = [], [], [], []
             for tr in logs:
-                if tr.verdict.is_refuted:
-                    continue
-                xs.append(self.adapter.base_features(tr.ctx, tr.action))
-                y_val = (1.0 + 0.15 * max(0.0, 1.0 - tr.objective_j / 60.0)) if tr.gate_passed else 0.0
+                pv = _proof_kind_vec("prog", tr.verdict)
+                xs.append(np.concatenate([self.adapter.base_features(tr.ctx, tr.action), pv]))
+                y_val, w_val = BayesianScopedProgPolicy._step1_target_and_weight(
+                    tr.gate_passed, tr.objective_j, tr.verify_calls, is_offline=True
+                )
                 ys.append(y_val)
-                ws.append(1.0)
+                ws.append(w_val)
+                umask.append(not tr.verdict.is_refuted)
             if xs:
                 self._dpdt_pol.fit_source_archive(
                     np.asarray(xs, dtype=np.float64),
                     np.asarray(ys, dtype=np.float64),
                     np.asarray(ws, dtype=np.float64),
+                    usage_mask=np.asarray(umask, dtype=bool),
                 )
         self.archive_ingest_ms += (time.perf_counter() - t0) * 1e3
 
@@ -625,11 +671,19 @@ class Stage3ProgAgent:
             tried_idxs: Set[int] = set()
 
             if self._dpdt_pol is not None:
-                # Live sequential in-step selection with exact O(p^2) Rank-1 posterior updates!
+                # Augmented features matching S_SignedPrior_plus_C0 (base + proof_kind_vec)
+                tr_aug = time.perf_counter()
+                aug_mat = np.asarray(
+                    [np.concatenate([base_mat[i], _proof_kind_vec("prog", batch_v[unref[i]])]) for i in range(len(unref))],
+                    dtype=np.float64,
+                )
+                self.rank_train_ms += (time.perf_counter() - tr_aug) * 1e3
+
+                # Live sequential in-step selection with exact weighted O(p^2) Rank-1 posterior updates!
                 for trial_i in range(min(budget_per_step, len(unref))):
                     tr_i = time.perf_counter()
                     rem_idxs = [i for i in range(len(unref)) if i not in tried_idxs]
-                    rem_mat = base_mat[rem_idxs]
+                    rem_mat = aug_mat[rem_idxs]
                     do_chal = (
                         self._dpdt_pol.enable_challenge
                         and trial_i == 0
@@ -656,7 +710,14 @@ class Stage3ProgAgent:
                     # Live in-step Rank-1 update so next trial pivots immediately away from failed patterns!
                     tr_u = time.perf_counter()
                     eid = f"{world.world_id}|{batch.obs_id}|{cand.action_key}|{trial_i}"
-                    self._dpdt_pol.observe_online(eid, base_mat[chosen_idx], res.gate_passed, res.objective_j, in_step=True)
+                    self._dpdt_pol.observe_online(
+                        eid,
+                        aug_mat[chosen_idx],
+                        res.gate_passed,
+                        res.objective_j,
+                        verify_calls=res.verify_calls,
+                        in_step=True,
+                    )
                     self.rank_train_ms += (time.perf_counter() - tr_u) * 1e3
 
                     if res.gate_passed:
@@ -664,7 +725,7 @@ class Stage3ProgAgent:
                             best_res = res
                         if (trial_i + 1) >= 3 and self.adapter.early_stop_pass(best_res, batch):
                             break
-                # End-of-step adaptive sharing gate refresh
+                # End-of-step adaptive sharing gate & normalized ridge refresh
                 tr_end = time.perf_counter()
                 self._dpdt_pol._dirty = True
                 self.rank_train_ms += (time.perf_counter() - tr_end) * 1e3
@@ -793,9 +854,11 @@ def run_stage3_single_block(
                 "mean_lp": float(np.mean(lps)),
                 "sum_verif_calls": int(sum(vcalls)),
                 "total_wall_ms": float(total_wall_ms),
+                "archive_ingest_ms": float(ag.archive_ingest_ms),
                 "cert_check_ms": float(cert_check_ms),
                 "rank_train_ms": float(ag.rank_train_ms),
                 "verif_ms": float(ag.verif_ms),
+                "retention_audit_ms": float(ag.retention_audit_ms),
                 "soundness_conflicts": int(ag.soundness_conflicts),
                 "retention_violations": int(ret_v),
                 "cver_invalidations": int(ag.screener.costs.contract_version_invalidations),

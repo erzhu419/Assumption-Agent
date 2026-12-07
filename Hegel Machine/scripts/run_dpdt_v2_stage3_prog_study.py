@@ -94,7 +94,11 @@ def _aggregate_study(blocks: List[Dict[str, Any]], *, mode: str, elapsed_sec: fl
     }
     arm_verif: Dict[str, List[int]] = {arm: [] for arm in ALL_STAGE3_ARMS}
     arm_wall: Dict[str, List[float]] = {arm: [] for arm in ALL_STAGE3_ARMS}
+    arm_arch_ms: Dict[str, List[float]] = {arm: [] for arm in ALL_STAGE3_ARMS}
+    arm_cert_ms: Dict[str, List[float]] = {arm: [] for arm in ALL_STAGE3_ARMS}
     arm_rank_ms: Dict[str, List[float]] = {arm: [] for arm in ALL_STAGE3_ARMS}
+    arm_verif_ms: Dict[str, List[float]] = {arm: [] for arm in ALL_STAGE3_ARMS}
+    arm_ret_ms: Dict[str, List[float]] = {arm: [] for arm in ALL_STAGE3_ARMS}
     arm_gammas: Dict[str, Dict[str, List[float]]] = {
         arm: {r: [] for r in ALL_STAGE3_REGIMES} for arm in ALL_STAGE3_ARMS
     }
@@ -103,21 +107,28 @@ def _aggregate_study(blocks: List[Dict[str, Any]], *, mode: str, elapsed_sec: fl
         for arm in ALL_STAGE3_ARMS:
             reg_hps = []
             tot_v = 0
-            tot_w = 0.0
-            tot_r = 0.0
+            tot_w = tot_a = tot_c = tot_r = tot_vm = tot_rm = 0.0
             for reg in ALL_STAGE3_REGIMES:
                 st = b["regimes"][reg][arm]
                 reg_hps.append(st["mean_hp"])
                 arm_reg_block_hp[arm][reg].append(st["mean_hp"])
                 tot_v += st["sum_verif_calls"]
                 tot_w += st["total_wall_ms"]
+                tot_a += st.get("archive_ingest_ms", 0.0)
+                tot_c += st.get("cert_check_ms", 0.0)
                 tot_r += st["rank_train_ms"]
+                tot_vm += st.get("verif_ms", 0.0)
+                tot_rm += st.get("retention_audit_ms", 0.0)
                 if st["final_gamma_s"] is not None:
                     arm_gammas[arm][reg].append(st["final_gamma_s"])
             arm_block_hp[arm].append(float(np.mean(reg_hps)))
             arm_verif[arm].append(tot_v)
             arm_wall[arm].append(tot_w)
+            arm_arch_ms[arm].append(tot_a)
+            arm_cert_ms[arm].append(tot_c)
             arm_rank_ms[arm].append(tot_r)
+            arm_verif_ms[arm].append(tot_vm)
+            arm_ret_ms[arm].append(tot_rm)
 
     arms_summary: Dict[str, Any] = {}
     for arm in ALL_STAGE3_ARMS:
@@ -126,7 +137,11 @@ def _aggregate_study(blocks: List[Dict[str, Any]], *, mode: str, elapsed_sec: fl
             "overall_hp_std": round(float(np.std(arm_block_hp[arm], ddof=1)) if n_blocks > 1 else 0.0, 4),
             "mean_verif_calls": round(float(np.mean(arm_verif[arm])), 1),
             "mean_total_wall_ms": round(float(np.mean(arm_wall[arm])), 1),
+            "mean_archive_ingest_ms": round(float(np.mean(arm_arch_ms[arm])), 1),
+            "mean_cert_check_ms": round(float(np.mean(arm_cert_ms[arm])), 1),
             "mean_rank_train_ms": round(float(np.mean(arm_rank_ms[arm])), 1),
+            "mean_verif_ms": round(float(np.mean(arm_verif_ms[arm])), 1),
+            "mean_retention_audit_ms": round(float(np.mean(arm_ret_ms[arm])), 1),
             "regime_means": {
                 r: round(float(np.mean(arm_reg_block_hp[arm][r])), 4) for r in ALL_STAGE3_REGIMES
             },
@@ -222,16 +237,18 @@ def main() -> None:
     ap.add_argument("--mode", choices=("pilot", "confirm"), default="pilot")
     ap.add_argument("--n-blocks", type=int, default=None)
     ap.add_argument("--workers", type=int, default=min(8, os.cpu_count() or 4))
+    ap.add_argument("--out-tag", type=str, default="")
     args = ap.parse_args()
 
+    tag_suf = f"_{args.out_tag}" if args.out_tag else ""
     if args.mode == "pilot":
         n_blocks = args.n_blocks or 8
         seeds = list(range(100, 100 + n_blocks))
-        out_name = f"dpdt_v2_stage3_native_prog_pilot{n_blocks}.json"
+        out_name = f"dpdt_v2_stage3_native_prog_pilot{n_blocks}{tag_suf}.json"
     else:
         n_blocks = args.n_blocks or 32
         seeds = list(range(4000, 4000 + n_blocks))
-        out_name = f"dpdt_v2_stage3_native_prog_confirm{n_blocks}.json"
+        out_name = f"dpdt_v2_stage3_native_prog_confirm{n_blocks}{tag_suf}.json"
 
     t0 = time.perf_counter()
     tasks = [(s, 6, 6) for s in seeds]
