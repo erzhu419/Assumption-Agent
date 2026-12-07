@@ -534,6 +534,10 @@ def test_g2_1_t11_matched_representation_costs_fixed_denominator_and_manifest(al
     out = all_arms_dev_study
     manifest = Path(g2.__file__).with_name("aldd_v2_g2_1_manifest.json")
     assert out["manifest_sha256"] == hashlib.sha256(manifest.read_bytes()).hexdigest()
+    with pytest.raises(TypeError):
+        g2.G2_1_MANIFEST["primary_candidate"] = "TAMPERED"
+    with pytest.raises(TypeError):
+        g2.G2_1_MANIFEST["pre_registered_confirmatory_decision_and_exit_matrix"]["close_independent_aldd_claim"]["best_primary_solve_diff_ucb_lt"] = -0.1
     primary = "ALDD_DAG_LCAComputeOnly"
     block = out["per_block_results"][0]
     k2_ms = aldd_ms = discovery_ms = 0.0

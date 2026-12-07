@@ -80,8 +80,19 @@ from .dpdt_v2_native_prog_stage3 import (
 )
 
 
-_MANIFEST_BYTES = Path(__file__).with_name("aldd_v2_g2_1_manifest.json").read_bytes()
-G2_1_MANIFEST = json.loads(_MANIFEST_BYTES)
+from types import MappingProxyType
+
+def _freeze_json(obj: Any) -> Any:
+    if isinstance(obj, dict):
+        return MappingProxyType({k: _freeze_json(v) for k, v in obj.items()})
+    if isinstance(obj, list):
+        return tuple(_freeze_json(v) for v in obj)
+    return obj
+
+
+_MANIFEST_PATH = Path(__file__).with_name("aldd_v2_g2_1_manifest.json")
+_MANIFEST_BYTES = _MANIFEST_PATH.read_bytes()
+G2_1_MANIFEST = _freeze_json(json.loads(_MANIFEST_BYTES))
 G2_1_MANIFEST_SHA256 = hashlib.sha256(_MANIFEST_BYTES).hexdigest()
 _BENCHMARK = G2_1_MANIFEST["benchmark_regimes"]
 _CONFIRMATION = G2_1_MANIFEST["seed_namespaces_and_sample_size"]["g2_1_confirmation_seeds_SEALED"]
@@ -385,6 +396,12 @@ class _QueriedBernoulliRoot:
         *, is_offline: bool, batch: bool = False,
     ) -> float:
         with self.ledger._lock:
+            if not is_offline and per_exp_prob is not None:
+                if not isinstance(per_exp_prob, dict) or not all(
+                    isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v))
+                    for v in per_exp_prob.values()
+                ):
+                    raise ValueError("Online expert probabilities must be finite numbers")
             pending: Dict[str, EvidenceRecord] = {}
             for rec in recs:
                 self.ledger.validate_can_add(rec)
@@ -404,50 +421,56 @@ class _QueriedBernoulliRoot:
             t = self.aggregator.current_step
             p_mix = 0.5
             staged_agg = None
-            if not is_offline:
-                rec = recs[0]
-                if per_exp_prob is None:
-                    # The symbolic control uses its one Bernoulli root for probability scoring.
-                    if not isinstance(self, PositiveIntentBankControl):
-                        raise ValueError("Online updates require the awake expert probabilities")
-                    per_exp_prob = {0: float(bernoulli_laplace_predict_batch(self.root_post, rec.x[None])[0])}
-                staged_agg, p_mix, _ = _stage_online_score(
-                    self.aggregator, per_exp_prob, 0, float(rec.y), t, bernoulli_log_loss, 1.0,
-                )
+            prev_in_observe = self.aggregator._in_observe
+            self.aggregator._in_observe = True
+            try:
+                if not is_offline:
+                    rec = recs[0]
+                    if per_exp_prob is None:
+                        # The symbolic control uses its one Bernoulli root for probability scoring.
+                        if not isinstance(self, PositiveIntentBankControl):
+                            raise ValueError("Online updates require the awake expert probabilities")
+                        per_exp_prob = {0: float(bernoulli_laplace_predict_batch(self.root_post, rec.x[None])[0])}
+                    staged_agg, p_mix, _ = _stage_online_score(
+                        self.aggregator, per_exp_prob, 0, float(rec.y), t, bernoulli_log_loss, 1.0,
+                    )
 
-            all_ids = self._observed_eids.union(pending)
-            rows = [pending[e] if e in pending else self.ledger.get(e) for e in sorted(all_ids)]
-            X = np.vstack([row.x for row in rows])
-            y = np.asarray([row.y for row in rows], dtype=np.float64)
-            # Use the same diffuse-root precision as the representation's normal refit path.
-            dag_root = isinstance(self, NativeBernoulliALDDLearner)
-            prior_diag = np.full(PROG_STAT_DIM, self.tau_0) if dag_root else None
-            post = fit_bernoulli_laplace_posterior(X, y, prior_prec_diag=prior_diag, tau_0=self.tau_0)
-            if not (np.all(np.isfinite(post.theta_map)) and np.all(np.isfinite(post.cov_laplace))
-                    and math.isfinite(post.log_marg_lik)):
-                raise ValueError("Bernoulli root fit must have finite parameters, covariance and marginal likelihood")
-            if dag_root:
-                post.dep_digest = _dep_digest(frozenset(all_ids), frozenset(), ())
+                all_ids = self._observed_eids.union(pending)
+                rows = [pending[e] if e in pending else self.ledger.get(e) for e in sorted(all_ids)]
+                X = np.vstack([row.x for row in rows])
+                y = np.asarray([row.y for row in rows], dtype=np.float64)
+                # Use the same diffuse-root precision as the representation's normal refit path.
+                dag_root = isinstance(self, NativeBernoulliALDDLearner)
+                prior_diag = np.full(PROG_STAT_DIM, self.tau_0) if dag_root else None
+                post = fit_bernoulli_laplace_posterior(X, y, prior_prec_diag=prior_diag, tau_0=self.tau_0)
+                if not (np.all(np.isfinite(post.theta_map)) and np.all(np.isfinite(post.cov_laplace))
+                        and math.isfinite(post.log_marg_lik)):
+                    raise ValueError("Bernoulli root fit must have finite parameters, covariance and marginal likelihood")
+                if dag_root:
+                    post.dep_digest = _dep_digest(frozenset(all_ids), frozenset(), ())
 
-            event = None
-            if getattr(self, "record_events", False):
-                if batch:
-                    event = {"kind": "observe_offline_batch", "eids": list(pending)}
-                elif is_offline:
-                    event = {"kind": "observe_offline", "evidence_id": recs[0].evidence_id}
-                else:
-                    event = {"kind": "observe_online", "evidence_id": recs[0].evidence_id,
-                             "t": t, "y": recs[0].y, "awake_bids": sorted(per_exp_prob)}
+                event = None
+                if getattr(self, "record_events", False):
+                    if batch:
+                        event = {"kind": "observe_offline_batch", "eids": list(pending)}
+                    elif is_offline:
+                        event = {"kind": "observe_offline", "evidence_id": recs[0].evidence_id}
+                    else:
+                        event = {"kind": "observe_online", "evidence_id": recs[0].evidence_id,
+                                 "t": t, "y": recs[0].y, "awake_bids": sorted(per_exp_prob)}
 
-            for rec in pending.values():
-                self.ledger.add(rec)
-            self._observed_eids.update(pending)
-            if staged_agg is not None:
-                vars(self.aggregator).update(vars(staged_agg))
-            self._publish_root(pending, post)
-            if event is not None:
-                self.events.append(event)
-            return p_mix
+                for rec in pending.values():
+                    self.ledger.add(rec)
+                self._observed_eids.update(pending)
+                if staged_agg is not None:
+                    staged_agg._in_observe = prev_in_observe
+                    vars(self.aggregator).update(vars(staged_agg))
+                self._publish_root(pending, post)
+                if event is not None:
+                    self.events.append(event)
+                return p_mix
+            finally:
+                self.aggregator._in_observe = prev_in_observe
 
     def observe_offline_batch(self, recs: Sequence[EvidenceRecord]) -> None:
         self._ingest_paid_rows(recs, None, is_offline=True, batch=True)

@@ -126,9 +126,11 @@ class EvidenceLedger:
         if not isinstance(rec, EvidenceRecord):
             raise TypeError("EvidenceLedger requires an EvidenceRecord")
         digest = _compute_record_system_digest(rec)
-        cached = getattr(rec, "canonical_digest", digest)
+        cached = getattr(rec, "canonical_digest", None)
         if type(cached) is not str or cached != digest:
             raise ValueError("Cached canonical_digest disagrees with the system digest")
+        if type(rec) is not EvidenceRecord:
+            raise ValueError("EvidenceLedger requires exact EvidenceRecord instances")
         existing = self._records.get(rec.evidence_id)
         if existing is not None and (
             _compute_record_system_digest(existing) != digest or existing.content_digest != rec.content_digest
@@ -274,7 +276,20 @@ def _fit_whitened_gaussian(
         return _fit_stiff_gaussian(rows, y, variances, prior_mu, target_dim,
                                    prior_precision, prior_covariance)
     target_r = r[-target_dim:, -target_dim:]
-    mu = solve_triangular(target_r, q[:, -target_dim:].T @ rhs)
+    q_t_rhs = q[:, -target_dim:].T @ rhs
+    rhs_max = float(np.max(np.abs(rhs))) if rhs.size else 0.0
+    q_max = float(np.max(np.abs(q_t_rhs))) if q_t_rhs.size else 0.0
+    if (
+        not np.all(np.isfinite(q_t_rhs))
+        or not math.isfinite(rhs_max)
+        or (rhs_max > 0.0 and rhs_max > 1e3 * max(1e-300, q_max))
+    ):
+        return _fit_stiff_gaussian(rows, y, variances, prior_mu, target_dim,
+                                   prior_precision, prior_covariance)
+    mu = solve_triangular(target_r, q_t_rhs)
+    if not np.all(np.isfinite(mu)):
+        return _fit_stiff_gaussian(rows, y, variances, prior_mu, target_dim,
+                                   prior_precision, prior_covariance)
     r_inv = solve_triangular(target_r, np.eye(target_dim))
     return mu, r_inv @ r_inv.T, target_r.T @ target_r
 

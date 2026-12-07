@@ -1396,6 +1396,15 @@ def test_aldd_t33_natural_parameter_cancellation_and_overflow() -> None:
         mu, _, _, _, _ = fit_deduplicated_gaussian_posterior(ledger, eids, np.zeros(2), .25 * np.eye(2))
         np.testing.assert_allclose(mu, 1 / (6 + .25 * sigma2), rtol=0, atol=1e-12)
 
+    # Well-conditioned design with large cancelling labels must also dispatch to high precision.
+    x_well = np.array([[1., 1.], [1., 1.], [1., 1.], [1., -1.]])
+    for labels in ((1e200, 1., -1e200, 0.), (1e200, -1e200, 1., 0.)):
+        ledger = EvidenceLedger()
+        eids = [ledger.add(EvidenceRecord(str(i), "task", "A", "v1", row, 0, y, sigma2))
+                for i, (row, y) in enumerate(zip(x_well, labels))]
+        mu, _, _, _, _ = fit_deduplicated_gaussian_posterior(ledger, eids, np.zeros(2), .25 * np.eye(2))
+        np.testing.assert_allclose(mu, 1 / (6 + .25 * sigma2), rtol=0, atol=1e-12)
+
     assert gaussian_mixture_nll([.5, .5], [1e308, -1e308], [1., 1.], 0.) == math.inf
     assert gaussian_mixture_nll([.5, .5], [1e308, 0.], [1., 1.], 0.) == pytest.approx(
         gaussian_nll(0., 1., 0.) + math.log(2))
@@ -1426,6 +1435,11 @@ def test_aldd_t34_unicode_codepoints_and_forged_digest() -> None:
                 check(forged)
             with pytest.raises(TypeError):
                 check(SimpleNamespace(**vars(forged)))
+    class SubRecord(EvidenceRecord):
+        pass
+
+    with pytest.raises(ValueError, match="exact EvidenceRecord"):
+        ledger.add(SubRecord("sub", "task", "A", "v1", np.ones(1), 0, 1.))
     assert len(ledger) == 1 and ledger.get("id") is rec
 
 
