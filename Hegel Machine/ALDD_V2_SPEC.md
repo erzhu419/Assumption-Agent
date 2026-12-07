@@ -2,7 +2,7 @@
 
 - **Project**: Hegel Machine v3 — Adaptive Lift–Dock–Descend Semantic Abstraction Structure (`ALDD-v2`)
 - **Branch / Isolation**: `feat/dynamic-lift-dock-tree` (Paper 1 `feat/dpdt-v2-scoped-transport` @ `11cd12141` permanently frozen & untouched)
-- **Status**: **FROZEN GATE-0 SPECIFICATION** closing all 4 P0s and 7 P1s identified convergently by `GPT-6 Pro (max)` (`03_web_diagnosis.md`) and `GPT-6.2 极高` (`03b_gpt62_xhigh_diagnosis.md`).
+- **Status**: **FROZEN GATE-0 / GATE-1.5 SPECIFICATION (v2.1)** — closes all Round-1 (`4 P0 + 7 P1`) and Round-2 (`6 P0 + 8 P1 + 3 P2`) findings from Tier-1 Codex + Tier-2 `GPT-6 Pro (max)` + Tier-2 `GPT-6.2 极高`.
 - **Core Principle**: *"Tree is the computational structure to be tested; Lift–Dock–Descend over evidence-driven semantic abstractions with proof-carrying scoped transport is the core mechanism to preserve."*
 
 ---
@@ -30,26 +30,30 @@ $$\rho_j \;=\; (1 - \rho)\,\frac{1}{j(j+1)}, \qquad \rho_0 + \sum_{j=1}^{\infty}
 Each node $j$ receives an **immutable birth index $j$ and birth time $b_j$** (never reset on reparenting) and a predictable awake indicator $a_{j,t} \in \{0,1\}$ (with $a_{0,t} \equiv 1$ for Root and $a_{j,t} = 0$ for all $t < b_j$). At each causal step $t$ (strictly BEFORE observing $y_t$), the executed predictor is the **exact awake predictive mixture**:
 $$p_t(x_t) \;=\; \frac{\sum_{j} a_{j,t} w_{j,t} p_{j,t}(x_t)}{\sum_{j} a_{j,t} w_{j,t}}, \qquad w_{j,1} = \rho_j.$$
 Setting asleep predictions $\tilde{p}_{j,t} = p_t(x_t)$ (specialist abstention) and updating $w_{j,t+1} = w_{j,t}\exp(-\eta\,\ell(\tilde{p}_{j,t}, y_t))$ for any $\eta$-exp-concave proper loss $\ell$ (standard Bernoulli log-loss $\eta = 1$, or Brier loss $\eta = 1/2$, or Gaussian squared loss with bounded residual):
-1. **Exact Future-Only Specialist Regret** (`ALDD-T4`, `ALDD-T5`): For every expert $j \ge 0$,
+1. **Exact Future-Only Specialist Regret** (`ALDD-T4`, `ALDD-T5`): For every expert $j \ge 0$ (using log-space Gaussian predictive-density mixture scoring to prevent IEEE-754 underflow, and consistent pre-mix component clipping for Bernoulli log-loss):
    $$\sum_{t : a_{j,t}=1} \big[\ell(p_t(x_t), y_t) - \ell(p_{j,t}(x_t), y_t)\big] \;\le\; \frac{\ln(1 / \rho_j)}{\eta}.$$
-2. **Unconditional Root Protective Floor (On the Realized Causal Sequence)**:
-   $$\sum_{t=1}^{T} \ell(p_t(x_t), y_t) - \sum_{t=1}^{T} \ell(p_{0,t}(x_t), y_t) \;\le\; \frac{\ln(1/\rho)}{\eta}.$$
-3. **Explicit Scope Disclaimer (Honoring `P0-01`)**: This bounds **cumulative proper-loss predictive regret on the realized causal query sequence** relative to fixed awake experts. It is **NOT** a distribution-free `Solve@B` guarantee or counterfactual search-trajectory regret bound; search `Solve@B` noninferiority is evaluated empirically via registered margins $\mathrm{LCB}_{1-\alpha}(\Delta) > -\delta$.
+   Under immutable role-reserved slot budgets $\rho_{r, j_r} = (1 - \rho_0)\frac{\pi_r}{j_r(j_r+1)}$ ($\sum_r \pi_r = 1$), $\rho_0 + \sum_{r, j_r} \rho_{r, j_r} = 1$ holds identically and the exact same bound applies with $\rho_j \leftarrow \rho_{r, j_r}$.
+2. **Unconditional Executed-Root Protective Floor & Exact Time-Scope Contract**:
+   - Single persistent aggregator across the full stream: $\sum_{t=1}^{T} [\ell(p_t, y_t) - \ell(p_{0,t}, y_t)] \le \frac{\ln(1/\rho_0)}{\eta}$.
+   - Episodic aggregator reset across $E$ known episode boundaries: $\sum_{e=1}^{E} \sum_{t \in e} [\ell(p_t, y_t) - \ell(p_{0,t}, y_t)] \le E \cdot \frac{\ln(1/\rho_0)}{\eta}$ strictly against the **executed Root expert $p_{0,t}$** (note $\rho_0$ is immutable *initial* prior mass, NOT a per-step posterior lower bound).
+3. **Explicit Scope Disclaimer (Honoring `P0-01`)**: This bounds **cumulative proper-loss predictive regret on the realized causal query sequence** relative to fixed awake experts. It is **NOT** a distribution-free `Solve@B` guarantee, MSE noninferiority bound, or counterfactual search-trajectory regret bound; search `Solve@B` noninferiority is evaluated empirically via pre-registered margins $\mathrm{LCB}_{1-\alpha}(\Delta) > -\delta$.
 
 ### Lemma 2 (Repaired) — Exact Selective-Sharing Risk Decomposition (Gaussian Base Mechanism)
-Under orthogonal Gaussian group observations $z_g \mid \theta_{\tau,g} \sim \mathcal{N}(\theta_{\tau,g}, A_g I_{|g|})$ ($A_g = |g|\sigma^2 / n_t$) and independent source posterior $\theta_{s,g} \sim \mathcal{N}(m_{s,g}, V_{s,g})$ with true shift $\Delta_g^2 = \|\theta_{s,g} - \theta_{\tau,g}\|^2$ and $C_g = \mathrm{tr}(V_{s,g}) + \Delta_g^2$:
+Under orthogonal Gaussian group observations $z_g \mid \theta_{\tau,g} \sim \mathcal{N}(\theta_{\tau,g}, V_{t,g})$ with $V_{t,g} = \frac{\sigma^2}{n_t} I_{|g|}$ and total target group variance $A_g = \mathrm{tr}(V_{t,g}) = \frac{|g|\sigma^2}{n_t}$, and an independent unbiased source estimator $m_{s,g} \sim \mathcal{N}(\theta_{s,g}, V_{s,g})$ around fixed source truth $\theta_{s,g}$ with true shift $\Delta_g^2 = \|\theta_{s,g} - \theta_{\tau,g}\|^2$ and $C_g = \mathrm{tr}(V_{s,g}) + \Delta_g^2$:
 - Each group's linear pooling risk is $R_g(w_g) = A_g(1 - w_g)^2 + C_g w_g^2$, minimized at $w_g^\star = \frac{A_g}{A_g + C_g}$.
 - Forcing one global transfer weight $w$ across all groups incurs exact excess risk relative to groupwise selective sharing:
   $$R_{\mathrm{global}}^\star - R_{\mathrm{selective}}^\star \;=\; \sum_{g=1}^{G} (A_g + C_g)\,(w^\star - w_g^\star)^2 \;\ge\; 0, \qquad w^\star = \frac{\sum_g A_g}{\sum_g (A_g + C_g)}.$$
 - **Favorable Dimensional Regime**: Relative to target-only Root ($R_{\mathrm{root}} = \sum_g A_g$), large sample-efficiency gains arise when **a large fraction of groups are shared ($d - k \ll d$, i.e. few shifted groups)** or predictive energy concentrates on shared groups — NOT when $k \ll d$ with uniform variance.
 - **Explicit Scope Disclaimer (Honoring `P0-02`)**: Lemma 2 is a **statistical selective-sharing foundation** that also applies to `Flat_Centered_GroupARD` (`K1`). Structural discovery and reuse value beyond flat selective transfer MUST be tested empirically via **unknown-mask discovery cost, recurrent-domain reuse (`W4/W8`), and representation/query efficiency (`H1–H5`)**!
 
-### Theorem 3 (Repaired) — Proof-Carrying Scoped Certificate Soundness & Minimal Laminar Subtree Cover
-1. **Soundness-Preservation Invariant (`ALDD-T9`, `ALDD-T10`)**: Define certificate validity $\Gamma_c = [\forall (s,a) \in S_c,\, c_s(a)=1 \Rightarrow F_s(a)=0]$. Under structural operations:
+### Theorem 3 (Repaired) — Proof-Carrying Scoped Certificate Soundness & Canonical Maximal Laminar Cover
+1. **Soundness-Preservation Invariant (`ALDD-T9`, `ALDD-T10`, `ALDD-T12..T14`)**: Define certificate validity $\Gamma_c = [\forall (s,a) \in S_c,\, c_s(a)=1 \Rightarrow F_s(a)=0]$. Every `rule_id` binds an **immutable canonical predicate identity** (`canonical_predicate_hash` + `checker_version` + `rule_fn`), rejecting conflicting registrations or overwrites; derived certificates carry explicit `dependency_cert_ids` with transitive validity:
+   $$\mathrm{Valid}(c, \nu) \;=\; \mathrm{LocalValid}(c, \nu) \;\land\; \bigwedge_{d \in \mathrm{Deps}(c)} \mathrm{Valid}(d, \nu).$$
+   Under structural operations:
    - *Node Creation / Reparenting*: Never widens $S_c$; every certificate retains its explicit proven guard $S_c$.
-   - *Certified Promotion (Coverage Rule)*: Certificate $c$ may be attached to ancestor region $B$ iff $B \subseteq \bigcup_{i=1}^m B_i$ where each $B_i$ carries a formal proof of $c$.
-   - *Scope Boundary vs Soundness Halt*: If a positive $x^+$ arrives **outside** $S_c$ with $c(x^+)=1$, $c$ is NOT promoted (remains valid on $S_c$); if a verified positive $x^+$ arrives **inside** $S_c$ with $c(x^+)=1$, raise an immediate **Hard Soundness Violation Halt** (never silent demotion!).
-2. **Exact Minimal Laminar Subtree Cover Lemma**: On a laminar scope tree whose leaves $\mathcal{L}$ partition the finite domain, let $A \subseteq \mathcal{L}$ be the set of leaves formally certified for barrier $c$. Marking node $u$ certified iff $\mathcal{L}(u) \subseteq A$, the set $\mathcal{M}(A)$ of maximal certified nodes is the **unique minimum-cardinality exact subtree cover** $A = \biguplus_{u \in \mathcal{M}(A)} \mathcal{L}(u)$, maintainable in **$O(h)$** ancestor counter updates per leaf certification/invalidation event.
+   - *Certified Promotion (Coverage Rule)*: Certificate $c$ may be attached to ancestor region $B$ iff $B \subseteq \bigcup_{i=1}^m B_i$ where every $B_i$ carries a currently valid formal proof of the **exact same canonical predicate**. Revoking any base certificate $d \in \mathrm{Deps}(c)$ immediately invalidates $c$.
+   - *Scope Boundary vs Soundness Halt*: If a positive $x^+$ arrives **outside** $S_c$ with $c(x^+)=1$, $c$ is NOT promoted (remains valid on $S_c$); if a verified positive $x^+$ arrives **inside** $S_c$ with $c(x^+)=1$, raise an immediate **Hard Soundness Violation Halt** (`SoundnessViolationError`, never silent demotion!).
+2. **Canonical Maximal Laminar Subtree Cover Lemma**: On a laminar scope tree whose leaves $\mathcal{L}$ partition the finite domain, let $A \subseteq \mathcal{L}$ be the set of leaves formally certified for barrier $c$. Marking node $u$ certified iff $\mathcal{L}(u) \subseteq A$, the set $\mathcal{M}(A)$ of **maximal** certified nodes is the **unique canonical exact subtree cover** $A = \biguplus_{u \in \mathcal{M}(A)} \mathcal{L}(u)$ (and unique minimum-cardinality exact subtree cover whenever the tree contains no redundant unary chains). Ancestor-counter updates per leaf certification/revocation cost **$O(h)$**; explicit cover materialization cost is reported separately ($O(|\text{visited}|)$).
 
 ---
 
@@ -68,26 +72,35 @@ $$\log \mathrm{BF}_{\text{local:share}}(g) \;=\; \frac{1}{2}\log\frac{\det V_{\t
   - In **`ALDD-DAG`** (general semantic abstraction poset): If $I(p) = \{a,b\}$ and $I(u) = \{a,b,c\}$ and $b$ is stripped yielding $I_{\text{new}} = \{a,c\}$, attach $I_{\text{new}}$ cleanly as a parent of $u$ and child of the maximal existing ancestor(s) whose mask is a strict subset of $\{a,c\}$ (preserving exact subset poset inclusion $\phi_p = \pi_{v \to p} \circ \phi_v$ without nesting contradictions!).
   - In **`ALDD-Tree`** (strict laminar tree comparator): Maintain strict single-parent laminar nesting by lifting above any ancestor violating subset inclusion (exposing directly in `W7_NonLaminarOverlapping` whether strict tree loses cross-cutting sharing compared to `ALDD-DAG`!).
 
-### 3.2 Exact Predictive Mixture & Non-Double-Counted Pooling (`DOCK` + `DESCEND`)
-- **NEVER** replace the predictive mixture with a single refitted model around $(\bar\mu, \bar\Lambda)$!
-- Each active node $u \in \mathcal{V}_t$ maintains its own exact predictive distribution $p_{u,t}(y \mid x)$ computed strictly from its unique `evidence_id` set $E_u$ (and when pooling two disjoint/overlapping sibling evidence sets $E_A, E_B$ at an LCA $u_{\text{LCA}}$ on surviving groups $g \in I(u_{\text{LCA}})$, pool via deduplicated sufficient statistics over $E_A \cup E_B$, NEVER multiplying duplicate priors or duplicate observations!).
-- **DESCEND** creates a new predictably born specialist child $v_\tau$ (slot $\rho_j$) whose prior on $g \in I(u_{\text{LCA}})$ is the deduplicated LCA posterior and on $g \notin I(u_{\text{LCA}})$ is the diffuse prior $\mathcal{N}(0, \tau_0^{-1} I)$, updating online on target observations strictly after birth $b_j$ and entering the exact predictive mixture $p_t(x) = \frac{\sum_j a_{j,t} w_{j,t} p_{j,t}(x)}{\sum_j a_{j,t} w_{j,t}}$!
+### 3.2 Exact Outer Predictive Mixture & Full-Joint Linear-Gaussian Node Posteriors (`DOCK` + `DESCEND`)
+- **NEVER** replace the outer awake predictive mixture with a single refitted model around $(\bar\mu, \bar\Lambda)$!
+- Each active graph node $u \in \mathcal{V}_t$ maintains its exact predictive distribution $p_{u,t}(y \mid x)$ computed strictly from the **full-joint linear-Gaussian shared-private model** over the globally deduplicated union of its own and its parents' `evidence_id` sets (preserving full cross-group covariance and ensuring every `evidence_id` factor appears AT MOST ONCE across single-parent and overlapping multi-parent DAGs — verified to $\le 10^{-10}$ against an independent full-joint solver in `ALDD-T11`!).
+- Any optional adaptive live head (e.g. `soft_live` empirical-Bayes specialist) is explicitly documented and tested as a **causal empirical-Bayes specialist** inside the exact outer predictive mixture — NEVER claimed to be an exact latent-mask Bayesian marginal — and core ALDD mechanisms are evaluated BOTH with and without `soft_live`!
+- **DESCEND** creates a new predictably born specialist child $v_\tau$ (slot $\rho_j$ or role-reserved slot $\rho_{r, j_r}$) whose full-joint shared-private posterior inherits shared groups from its parent(s) (preserving cross-group covariance and zero double-counting) and diffuse $\mathcal{N}(0, \tau_0^{-1} I)$ on uncovered groups, updating online strictly causally and entering the exact outer predictive mixture!
 
 ---
 
-## 4. Gate 0.5 — Ten Mandatory Mathematical Invariant Tests (`ALDD-T1..T10`)
+## 4. Gate 0.5 / Gate 1.5 — Eighteen Mandatory Mathematical & Protocol Invariant Tests (`ALDD-T1..T18`)
 
-Every single test MUST pass with deterministic precision (`1e-10` numerical tolerance; exact `0` logical violations) before running Gate 1:
+Every single test MUST pass with deterministic precision (`1e-10` numerical tolerance; exact `0` logical violations) before running Gate 1.5 confirmation:
 - **`ALDD-T1`**: Compositional abstraction mapping $\phi_u = \pi_{v \to u} \circ \phi_v$ & poset monotonicity ($\Gamma_v \subseteq \Gamma_u$, $\underline{F}_u \le \underline{F}_v \le \overline{F}_v \le \overline{F}_u$, $W_v \le W_u$).
-- **`ALDD-T2`**: Bidirectional envelope discipline — positive witness proves $\overline{F}_u(z)=1$ (revokes universal necessity claim) only; single negative witness proves $\underline{F}_u(z)=0$ only and NEVER authorizes hard pruning ($\overline{F}_u(z)=0$).
-- **`ALDD-T3`**: Exact Gaussian groupwise `log BF_{local:share}` matches direct numerical quadrature / exact marginal likelihood ratio to $\le 10^{-10}$.
-- **`ALDD-T4`**: Birth-time mass conservation ($\rho_0 + \sum_{j=1}^M \rho_j + \rho_{\text{rem}} = 1.0$) — creating `M = 100` new nodes NEVER dilutes Root prior mass $\rho_0$.
-- **`ALDD-T5`**: Causal prequential specialist regret verified strictly across adversarial & dynamic-birth streams (`regret(j) <= log(1/rho_j)/eta + 1e-10`, ZERO future/current label leakage into $p_t$!).
-- **`ALDD-T6`**: Exact predictive mixture variance preserves between-component disagreement term $\sum_u \pi_u (\mu_u - \bar\mu)(\mu_u - \bar\mu)^\top$ (verified on bimodal $+m / -m$ components!).
-- **`ALDD-T7`**: Unique `evidence_id` deduplication — feeding identical observations through parent + child + sibling + LCA changes sufficient statistics by `0.0` (exact zero double-counting!).
-- **`ALDD-T8`**: Representation Parity — `ALDD-DAG` / `ALDD-Tree` and `K2: Flat_DynamicScopedBank` (given identical causal nodes, evidence, birth times, weights, guards) produce identical predictions & decisions (`max |p_struct - p_flat| <= 1e-10`)!
-- **`ALDD-T9`**: Scoped certificate transport, Minimal Laminar Cover $\mathcal{M}(A)$ exactness + $O(h)$ incremental update parity, versioned node preservation, and **Hard Soundness Violation Halt** when a positive contradicts a certified scope $S_c$!
-- **`ALDD-T10`**: Exhaustive small-world soundness check — `0` false certified prunings across all valid scopes, AND exact `0.0` direct main-likelihood gradient & Fisher info on $R=1$!
+- **`ALDD-T2`**: Bidirectional envelope discipline — positive witness proves $\overline{F}_u(z)=1$ only; single negative witness proves $\underline{F}_u(z)=0$ only and NEVER authorizes hard pruning.
+- **`ALDD-T3`**: Exact Gaussian groupwise `log BF_{local:share}` matches 128-pt Gauss-Hermite quadrature to $\le 10^{-10}$ + exact selective-sharing Pythagoras identity.
+- **`ALDD-T4`**: Birth-time mass conservation (both standard & role-reserved slots sum to `1.0`) — creating `M = 100` new nodes NEVER dilutes Root prior mass $\rho_0$.
+- **`ALDD-T5`**: Causal prequential specialist regret verified strictly across Bernoulli (including extreme 15-positive boundary probe), Brier, and log-space Gaussian NLL (including extreme `(0,0,3)` underflow probe!), plus mixed `R=1`/`R=0` causal clock advancement & stale-`t` query rejection!
+- **`ALDD-T6`**: Exact predictive mixture variance preserves between-component disagreement term $\sum_u \pi_u (\mu_u - \bar\mu)(\mu_u - \bar\mu)^\top$ (bimodal $+m / -m$).
+- **`ALDD-T7`**: Unique `evidence_id` deduplication — exact `0.0` extra likelihood from duplicated IDs.
+- **`ALDD-T8`**: Representation Parity on Bernoulli causal stream (`ALDDGraph` vs `FlatDynamicScopedBank`, `<= 1e-10`).
+- **`ALDD-T9`**: Scoped certificate transport, Canonical Maximal Laminar Cover $\mathcal{M}(A)$ exactness + $O(h)$ counter updates, non-unary uniqueness check, and immediate `SoundnessViolationError` halt.
+- **`ALDD-T10`**: Exhaustive small-world soundness (`0` false certified prunings) + exact `0.0` direct main-likelihood gradient & Fisher info on `R=1`.
+- **`ALDD-T11`**: **Full-Joint Linear-Gaussian Oracle Parity (`<= 1e-10`)** — single-parent correlated (`GPT-6 Pro` exact 3D counterexample!), overlapping multi-parent DAG, task-private nuisance Schur complement, DAG secondary-mask cycle/refinement guard, and backward-verified `sequential_group_strip_bf` stopping invariant (`GPT-6 Pro` `G=3, n=3` counterexample!).
+- **`ALDD-T12`**: **Certificate Predicate Conflict Rejection** — same `rule_id` with different predicates (`x==0` vs `x==1`) rejected at registration and promotion!
+- **`ALDD-T13`**: **Transitive Certificate Dependency Revocation** — revoking base cert `c_B` immediately invalidates promoted `c_AB` and nested `c_ABC`!
+- **`ALDD-T14`**: **Version & Reparenting Scope Safety** — contract version change or structural reparenting never widens authorization scope!
+- **`ALDD-T15`**: **Immutable EvidenceLedger Content Identity** — duplicate `evidence_id` with differing `sigma2` or `proof_witness` raises `ValueError`!
+- **`ALDD-T16`**: **Full-Trajectory `K2_IndependentFlatReplay` Parity (`<= 1e-10`) + NaN-Corruption Proof** — `K2` independently reconstructs posteriors & predictions from structural events + ledger (corrupting `graph` posteriors leaves `K2` intact; corrupting `K2` breaks parity!).
+- **`ALDD-T17`**: **`W8` Candidate-Order Invariance & Zero Hidden-`fam` Leakage** — permuting candidate pools leaves `ALDD` / `NoLearn_C0_RandomOrder` free of oracle-order shortcuts, and `W8` auth guards use zero hidden `fam`!
+- **`ALDD-T18`**: **Group-Permutation Invariance of `K4_CompleteMask_BMA`** — permuting group indices leaves `K4` predictions invariant to `<= 1e-10`!
 
 ---
 
