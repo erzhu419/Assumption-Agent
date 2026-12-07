@@ -1405,6 +1405,15 @@ def test_aldd_t33_natural_parameter_cancellation_and_overflow() -> None:
         mu, _, _, _, _ = fit_deduplicated_gaussian_posterior(ledger, eids, np.zeros(2), .25 * np.eye(2))
         np.testing.assert_allclose(mu, 1 / (6 + .25 * sigma2), rtol=0, atol=1e-12)
 
+    # Componentwise cancellation when another coordinate remains huge must still dispatch to high precision.
+    x_comp = np.array([[1., 0.], [1., 0.], [1., 0.], [0., 1.]])
+    y_comp = (1e200, 1., -1e200, 1e200)
+    ledger = EvidenceLedger()
+    eids = [ledger.add(EvidenceRecord(str(i), "task", "A", "v1", row, 0, y, sigma2))
+            for i, (row, y) in enumerate(zip(x_comp, y_comp))]
+    mu, _, _, _, _ = fit_deduplicated_gaussian_posterior(ledger, eids, np.zeros(2), .25 * np.eye(2))
+    assert mu[0] == pytest.approx(1 / (3 + .25 * sigma2), abs=1e-12, rel=0)
+
     assert gaussian_mixture_nll([.5, .5], [1e308, -1e308], [1., 1.], 0.) == math.inf
     assert gaussian_mixture_nll([.5, .5], [1e308, 0.], [1., 1.], 0.) == pytest.approx(
         gaussian_nll(0., 1., 0.) + math.log(2))
@@ -1435,11 +1444,18 @@ def test_aldd_t34_unicode_codepoints_and_forged_digest() -> None:
                 check(forged)
             with pytest.raises(TypeError):
                 check(SimpleNamespace(**vars(forged)))
-    class SubRecord(EvidenceRecord):
-        pass
+    getter_called = []
 
+    class SubRecord(EvidenceRecord):
+        @property
+        def task_id(self):
+            getter_called.append(True)
+            return "side_effect"
+
+    sub_inst = SubRecord.__new__(SubRecord)
     with pytest.raises(ValueError, match="exact EvidenceRecord"):
-        ledger.add(SubRecord("sub", "task", "A", "v1", np.ones(1), 0, 1.))
+        ledger.add(sub_inst)
+    assert not getter_called
     assert len(ledger) == 1 and ledger.get("id") is rec
 
 
@@ -1465,13 +1481,19 @@ def test_aldd_t35_reentrant_birth_rolls_back(representation: str, callback_loss:
                 set(bank.entries), dict(bank.node_id_to_bid), bank.flat_ops, bank.c_graph, bank.c_fit, bank.c_pred,
                 dict(system.ledger._records), set(system._observed_online_eids), system._in_observe)
 
+    other_rec = EvidenceRecord("reentrant_other", "task", "scope", "v1", np.ones(1), 0, 0.)
     before = snapshot()
-    for mutate in (birth, lambda: agg.register_expert(0), lambda: system.observe_and_update_causal(rec, 0)):
+    for mutate in (
+        birth,
+        lambda: agg.register_expert(0),
+        lambda: system.observe_and_update_causal(rec, 0),
+        lambda: system.ledger.add(other_rec),
+    ):
         def loss(p, y):
             mutate()
             return callback_loss
 
-        with pytest.raises(RuntimeError, match="Reentrant mutation forbidden during observe_and_update_causal"):
+        with pytest.raises(RuntimeError, match="Reentrant .* forbidden during observe_and_update_causal"):
             system.observe_and_update_causal(rec, 0, loss_fn=loss)
         assert snapshot() == before
     system.observe_and_update_causal(rec, 0)

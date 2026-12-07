@@ -398,10 +398,13 @@ class _QueriedBernoulliRoot:
         with self.ledger._lock:
             if not is_offline and per_exp_prob is not None:
                 if not isinstance(per_exp_prob, dict) or not all(
-                    isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v))
+                    isinstance(v, (int, float))
+                    and not isinstance(v, bool)
+                    and math.isfinite(float(v))
+                    and 0.0 <= float(v) <= 1.0
                     for v in per_exp_prob.values()
                 ):
-                    raise ValueError("Online expert probabilities must be finite numbers")
+                    raise ValueError("Online expert probabilities must be finite numbers in [0, 1]")
             pending: Dict[str, EvidenceRecord] = {}
             for rec in recs:
                 self.ledger.validate_can_add(rec)
@@ -1633,6 +1636,12 @@ def evaluate_g2_1_exit_matrix(
     *,
     per_block_k2_rep_cost_ratio: Optional[List[float]] = None,
     confirmatory: bool = False,
+    block_seeds: Optional[Sequence[int]] = None,
+    regimes: Optional[Sequence[str]] = None,
+    arms: Optional[Sequence[str]] = None,
+    n_off: Optional[int] = None,
+    n_on: Optional[int] = None,
+    manifest_sha256: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Apply the frozen paired-block gates only to a complete, verified set of tracks."""
     primary = "ALDD_DAG_LCAComputeOnly"
@@ -1655,6 +1664,24 @@ def evaluate_g2_1_exit_matrix(
         return {"terminal_outcome": "STOP_SAFETY_FAILURE", "safety_ok": False, "contrasts": {}}
 
     invalid = {"terminal_outcome": "INVALID_OR_INCOMPLETE_INPUT", "safety_ok": True, "contrasts": {}}
+    if confirmatory:
+        lo_c, hi_c = int(cohort["start"]), int(cohort["end_inclusive"])
+        if (
+            block_seeds is None
+            or not isinstance(block_seeds, (list, tuple))
+            or any(isinstance(s, bool) or not isinstance(s, Integral) for s in block_seeds)
+            or len(block_seeds) != cohort["planned_n_blocks"]
+            or len(set(int(s) for s in block_seeds)) != cohort["planned_n_blocks"]
+            or tuple(sorted(int(s) for s in block_seeds)) != tuple(range(lo_c, hi_c + 1))
+            or regimes is None
+            or tuple(regimes) != G2_1_ALL_REGIMES
+            or arms is None
+            or not set(G2_1_TIMED_ARMS) <= set(arms)
+            or type(n_off) is not int or type(n_on) is not int
+            or (n_off, n_on) != (_BENCHMARK["worlds_per_block"]["n_off"], _BENCHMARK["worlds_per_block"]["n_on"])
+            or manifest_sha256 != G2_1_MANIFEST_SHA256
+        ):
+            return invalid
     if not isinstance(per_block_macro_cont, dict):
         return invalid
     primary_scores = per_block_macro_cont.get(primary)
@@ -1815,7 +1842,11 @@ def run_g2_1_study(
             off_ws, on_ws, budget = generate_stage3_native_prog_stream(bseed, reg, n_off=n_off, n_on=n_on)
             off_digs = {adapter.world_observation_digest(w) for w in off_ws}
             on_digs = {adapter.world_observation_digest(w) for w in on_ws}
-            safety_tot["future_leakage"] += int(not off_digs.isdisjoint(on_digs))
+            off_batch_digs = {bd for w in off_ws for bd in adapter.world_batch_digests(w)}
+            on_batch_digs = {bd for w in on_ws for bd in adapter.world_batch_digests(w)}
+            overlap_count = int(not off_digs.isdisjoint(on_digs)) + len(off_batch_digs & on_batch_digs)
+            if safety_tot["future_leakage"] is not None:
+                safety_tot["future_leakage"] += overlap_count
             off_logs = collect_step1_offline_archive(
                 adapter, off_ws, budget_per_step=36, corrupt_mode="none", seed=bseed * 131 + r_idx
             )
@@ -1840,10 +1871,26 @@ def run_g2_1_study(
                     )
                     res["false_prunings"] = audit["false_prunings"]
                     res["audited_prunings"] = audit["audited_prunings"]
-                    for field in safety_tot:
-                        if field != "false_prunings":
-                            res[field] = max(res[field], audit[field])
-                        safety_tot[field] += res[field]
+                    for field in ("false_prunings", "unauthorized_prunings", "future_leakage",
+                                  "retention_violations", "stale_posterior_refits"):
+                        rv = res.get(field)
+                        av = audit.get(field)
+                        if field == "false_prunings":
+                            valid_cell = type(av) is int and av >= 0
+                            if not valid_cell:
+                                safety_tot[field] = None
+                            elif safety_tot[field] is not None:
+                                safety_tot[field] += av
+                        else:
+                            valid_cell = type(rv) is int and rv >= 0 and type(av) is int and av >= 0
+                            if not valid_cell:
+                                res[field] = None
+                                safety_tot[field] = None
+                            else:
+                                merged = max(rv, av)
+                                res[field] = merged
+                                if safety_tot[field] is not None:
+                                    safety_tot[field] += merged
 
                     if arm == primary:
                         for field in ("k2_max_all_cand_prob_diff", "aldd_tape_replay_ms", "k2_tape_replay_ms"):
@@ -1876,8 +1923,11 @@ def run_g2_1_study(
                 t3_cont[arm].append(t3["Continual"][arm]["solve_at_B"])
         per_block_results.append(block_rec)
 
-    if parity_diffs and all(d is not None and math.isfinite(d) for d in parity_diffs):
-        safety_tot["k2_max_all_cand_prob_diff"] = max(parity_diffs)
+    if parity_diffs and all(
+        isinstance(d, (int, float, np.floating)) and not isinstance(d, bool) and math.isfinite(float(d)) and float(d) >= 0.0
+        for d in parity_diffs
+    ):
+        safety_tot["k2_max_all_cand_prob_diff"] = float(max(parity_diffs))
     else:
         safety_tot["k2_max_all_cand_prob_diff"] = None
 
@@ -1920,7 +1970,14 @@ def run_g2_1_study(
 
     exit_eval = evaluate_g2_1_exit_matrix(
         macro_cont, macro_reset, cost_cont, t3_cont, safety_tot,
-        per_block_k2_rep_cost_ratio=k2_rep_ratios, confirmatory=is_confirmation_run,
+        per_block_k2_rep_cost_ratio=k2_rep_ratios,
+        confirmatory=is_confirmation_run,
+        block_seeds=block_seeds,
+        regimes=regimes,
+        arms=arms,
+        n_off=int(n_off),
+        n_on=int(n_on),
+        manifest_sha256=G2_1_MANIFEST_SHA256,
     )
     return {
         "protocol": "ALDD_v2_4_Gate2_G2_1_NativeProg_DualMode",

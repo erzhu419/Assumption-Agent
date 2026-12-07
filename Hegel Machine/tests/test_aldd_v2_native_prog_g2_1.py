@@ -81,9 +81,10 @@ def test_g2_1_t8_atomic_queried_and_offline_retry(kind, monkeypatch) -> None:
     rec = EvidenceRecord("paid", "task", "scope", "v", x, 0, 1.0)
     learner, clean = fresh(), fresh()
     before = pickle.dumps(learner)
-    with pytest.raises(ValueError):
-        learner.observe_queried(rec, {0: float("nan")})
-    assert pickle.dumps(learner) == before
+    for bad_prob in (float("nan"), -0.1, 1.1):
+        with pytest.raises(ValueError):
+            learner.observe_queried(rec, {0: bad_prob})
+        assert pickle.dumps(learner) == before
     with pytest.raises(ValueError):
         learner.observe_queried(replace(rec, r=1), {0: 0.5})
     assert pickle.dumps(learner) == before
@@ -612,7 +613,20 @@ def test_g2_1_t7_safety_and_block_inputs_fail_closed() -> None:
     for n_invalid in (0, 1):
         assert evaluate_g2_1_exit_matrix(**_g2_1_matrix_inputs(n_invalid))["terminal_outcome"] == "INVALID_OR_INCOMPLETE_INPUT"
     invalid(confirmatory=True)
-    assert evaluate_g2_1_exit_matrix(**_g2_1_matrix_inputs(32), confirmatory=True)["terminal_outcome"] == "CLOSE_INDEPENDENT_ALDD_CLAIM"
+    # Standalone confirmatory call without full frozen cohort metadata must fail closed!
+    assert evaluate_g2_1_exit_matrix(**_g2_1_matrix_inputs(32), confirmatory=True)["terminal_outcome"] == "INVALID_OR_INCOMPLETE_INPUT"
+    # Duplicate or wrong seeds must also fail closed!
+    assert evaluate_g2_1_exit_matrix(
+        **_g2_1_matrix_inputs(32), confirmatory=True,
+        block_seeds=(6000,) * 32, regimes=g2.G2_1_ALL_REGIMES, arms=G2_1_TIMED_ARMS,
+        n_off=6, n_on=6, manifest_sha256=g2.G2_1_MANIFEST_SHA256,
+    )["terminal_outcome"] == "INVALID_OR_INCOMPLETE_INPUT"
+    # Exact frozen cohort metadata succeeds!
+    assert evaluate_g2_1_exit_matrix(
+        **_g2_1_matrix_inputs(32), confirmatory=True,
+        block_seeds=tuple(range(6000, 6032)), regimes=g2.G2_1_ALL_REGIMES, arms=G2_1_TIMED_ARMS,
+        n_off=6, n_on=6, manifest_sha256=g2.G2_1_MANIFEST_SHA256,
+    )["terminal_outcome"] == "CLOSE_INDEPENDENT_ALDD_CLAIM"
     for key in ("per_block_macro_cont", "per_block_macro_reset", "per_block_cost_cont", "per_block_t3_cont"):
         track = args[key]
         invalid(**{key: None})
@@ -675,3 +689,55 @@ def test_g2_1_t7_individual_comparator_holm_adjustment() -> None:
     for comp, raw, adjusted in zip(G2_1_PRIMARY_COMPARATORS, raw_ps, [0.4, 0.045, 0.045, 0.040]):
         assert result["contrasts"][comp]["continual_solve_diff"]["p_two_sided"] == pytest.approx(raw)
         assert result["contrasts"][comp]["p_holm_4"] == pytest.approx(adjusted)
+
+
+def test_g2_1_t12_batch_overlap_and_malformed_safety_aggregation(monkeypatch) -> None:
+    """Batch-level offline/online overlap and malformed cell safety values must fail closed."""
+    from dataclasses import replace
+
+    orig_gen = g2.generate_stage3_native_prog_stream
+
+    def gen_with_copied_batch(seed, reg, *, n_off=6, n_on=6):
+        off_ws, on_ws, budget = orig_gen(seed, reg, n_off=n_off, n_on=n_on)
+        # Copy ONE offline batch into an online world while keeping whole-world digests distinct!
+        leaked_batches = (off_ws[0].batches[0],) + tuple(on_ws[0].batches[1:])
+        on_ws = [replace(on_ws[0], batches=leaked_batches)] + list(on_ws[1:])
+        return off_ws, on_ws, budget
+
+    with monkeypatch.context() as mp:
+        mp.setattr(g2, "generate_stage3_native_prog_stream", gen_with_copied_batch)
+        out = run_g2_1_study(
+            block_seeds=(200,),
+            regimes=("T1_NativeRelated",),
+            arms=("NoLearn_C0_RandomOrder",),
+            n_off=1,
+            n_on=1,
+        )
+        assert out["safety_summary"]["future_leakage"] >= 1
+        assert out["dev_diagnostic_exit_preview"]["terminal_outcome"] == "STOP_SAFETY_FAILURE"
+
+    # Malformed cell counters (bool False, negative int -1, negative k2 diff) must fail closed!
+    orig_stream = g2.run_g2_1_arm_stream
+
+    def bad_stream(*args, **kwargs):
+        res = orig_stream(*args, **kwargs)
+        if kwargs.get("audit_c0_soundness"):
+            res["false_prunings"] = False
+            res["unauthorized_prunings"] = -1
+            if res.get("k2_max_all_cand_prob_diff") is not None:
+                res["k2_max_all_cand_prob_diff"] = -0.1
+        return res
+
+    with monkeypatch.context() as mp:
+        mp.setattr(g2, "run_g2_1_arm_stream", bad_stream)
+        out2 = run_g2_1_study(
+            block_seeds=(200,),
+            regimes=("T1_NativeRelated",),
+            arms=("ALDD_DAG_LCAComputeOnly",),
+            n_off=1,
+            n_on=1,
+        )
+        assert out2["safety_summary"]["false_prunings"] is None
+        assert out2["safety_summary"]["unauthorized_prunings"] is None
+        assert out2["safety_summary"]["k2_max_all_cand_prob_diff"] is None
+        assert out2["dev_diagnostic_exit_preview"]["terminal_outcome"] == "STOP_SAFETY_FAILURE"

@@ -121,24 +121,33 @@ class EvidenceLedger:
 
     def __init__(self) -> None:
         self._records: Dict[str, EvidenceRecord] = {}
+        self._observe_depth: int = 0
 
     def validate_can_add(self, rec: EvidenceRecord) -> None:
         if not isinstance(rec, EvidenceRecord):
             raise TypeError("EvidenceLedger requires an EvidenceRecord")
+        if type(rec) is not EvidenceRecord:
+            raise ValueError("EvidenceLedger requires exact EvidenceRecord (unverified subclass canonical_digest)")
         digest = _compute_record_system_digest(rec)
         cached = getattr(rec, "canonical_digest", None)
         if type(cached) is not str or cached != digest:
             raise ValueError("Cached canonical_digest disagrees with the system digest")
-        if type(rec) is not EvidenceRecord:
-            raise ValueError("EvidenceLedger requires exact EvidenceRecord instances")
         existing = self._records.get(rec.evidence_id)
         if existing is not None and (
             _compute_record_system_digest(existing) != digest or existing.content_digest != rec.content_digest
         ):
             raise ValueError(f"Conflicting duplicate evidence_id={rec.evidence_id!r}")
 
+    def _add_committed(self, rec: EvidenceRecord) -> str:
+        with self._lock:
+            self.validate_can_add(rec)
+            self._records.setdefault(rec.evidence_id, rec)
+        return rec.evidence_id
+
     def add(self, rec: EvidenceRecord) -> str:
         with self._lock:
+            if self._observe_depth > 0:
+                raise RuntimeError("Reentrant ledger write forbidden during observe_and_update_causal")
             self.validate_can_add(rec)
             self._records.setdefault(rec.evidence_id, rec)
         return rec.evidence_id
@@ -276,18 +285,27 @@ def _fit_whitened_gaussian(
         return _fit_stiff_gaussian(rows, y, variances, prior_mu, target_dim,
                                    prior_precision, prior_covariance)
     target_r = r[-target_dim:, -target_dim:]
-    q_t_rhs = q[:, -target_dim:].T @ rhs
-    rhs_max = float(np.max(np.abs(rhs))) if rhs.size else 0.0
-    q_max = float(np.max(np.abs(q_t_rhs))) if q_t_rhs.size else 0.0
+    q_target = q[:, -target_dim:]
+    q_t_rhs = q_target.T @ rhs
+    # Componentwise cancellation guard: check every coordinate independently so one large
+    # non-cancelling coordinate cannot mask catastrophic cancellation in another coordinate.
+    term_abs = np.abs(q_target) * np.abs(rhs)[:, None]
+    comp_max = np.max(term_abs, axis=0) if term_abs.size else np.zeros(target_dim, dtype=np.float64)
+    comp_net = np.abs(q_t_rhs)
     if (
         not np.all(np.isfinite(q_t_rhs))
-        or not math.isfinite(rhs_max)
-        or (rhs_max > 0.0 and rhs_max > 1e3 * max(1e-300, q_max))
+        or not np.all(np.isfinite(comp_max))
+        or bool(np.any((comp_max > 0.0) & (comp_max > 1e3 * np.maximum(1e-300, comp_net))))
     ):
         return _fit_stiff_gaussian(rows, y, variances, prior_mu, target_dim,
                                    prior_precision, prior_covariance)
     mu = solve_triangular(target_r, q_t_rhs)
-    if not np.all(np.isfinite(mu)):
+    back_max = np.abs(target_r) @ np.abs(mu)
+    if (
+        not np.all(np.isfinite(mu))
+        or not np.all(np.isfinite(back_max))
+        or bool(np.any((back_max > 0.0) & (back_max > 1e3 * np.maximum(1e-300, comp_net))))
+    ):
         return _fit_stiff_gaussian(rows, y, variances, prior_mu, target_dim,
                                    prior_precision, prior_covariance)
     r_inv = solve_triangular(target_r, np.eye(target_dim))
@@ -1842,17 +1860,19 @@ class BirthTimeSpecialistAggregator:
 # ---------------------------------------------------------------------------
 
 def _guard_online_observation(observe):
-    """Protect both public handles while the caller's loss callback is running."""
+    """Protect graph/bank, aggregator, and ledger handles while the caller's loss callback runs."""
     @wraps(observe)
     def guarded(self, *args, **kwargs):
         with self.ledger._lock:
             _check_mutation_allowed(self)
             _check_mutation_allowed(self.aggregator)
             self._in_observe = self.aggregator._in_observe = True
+            self.ledger._observe_depth += 1
         try:
             return observe(self, *args, **kwargs)
         finally:
             with self.ledger._lock:
+                self.ledger._observe_depth -= 1
                 self._in_observe = self.aggregator._in_observe = False
     return guarded
 
@@ -1905,7 +1925,7 @@ def _commit_online_score(
     if agg._mutation_seq != expected_mutation_seq or agg.next_birth_id != expected_next_birth_id:
         raise RuntimeError("Aggregator mutated while staging observe_and_update_causal")
     if rec is not None:
-        ledger.add(rec)
+        ledger._add_committed(rec)
         seen.add(rec.evidence_id)
     staged._in_observe = agg._in_observe
     vars(agg).update(vars(staged))
