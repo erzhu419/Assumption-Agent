@@ -388,15 +388,21 @@ def _dep_digest(
     return h.hexdigest()[:24]
 
 
-def _safe_nonneg_finite_float(val: Any) -> Optional[float]:
-    """Convert non-bool real number to finite float >= 0.0 without OverflowError."""
+def _safe_bounded_finite_float(val: Any, *, lo: float = 0.0, hi: Optional[float] = None) -> Optional[float]:
+    """Validate real numeric bounds BEFORE binary64 conversion (blocks longdouble rounding & int overflow)."""
     if isinstance(val, bool) or not isinstance(val, (int, float, np.integer, np.floating)):
+        return None
+    if isinstance(val, (float, np.floating)) and not bool(np.isfinite(val)):
+        return None
+    if val < lo or (hi is not None and val > hi):
         return None
     try:
         f = float(val)
     except (OverflowError, ValueError, TypeError):
         return None
-    return f if math.isfinite(f) and f >= 0.0 else None
+    if not math.isfinite(f) or f < lo or (hi is not None and f > hi):
+        return None
+    return f
 
 
 class _QueriedBernoulliRoot:
@@ -409,7 +415,7 @@ class _QueriedBernoulliRoot:
         with self.ledger._lock:
             if not is_offline and per_exp_prob is not None:
                 if not isinstance(per_exp_prob, dict) or not all(
-                    (f := _safe_nonneg_finite_float(v)) is not None and f <= 1.0
+                    _safe_bounded_finite_float(v, lo=0.0, hi=1.0) is not None
                     for v in per_exp_prob.values()
                 ):
                     raise ValueError("Online expert probabilities must be finite numbers in [0, 1]")
@@ -1662,14 +1668,15 @@ def evaluate_g2_1_exit_matrix(
     cohort = G2_1_MANIFEST["seed_namespaces_and_sample_size"]["g2_1_confirmation_seeds_SEALED"]
     counters = ("false_prunings", "unauthorized_prunings", "future_leakage",
                 "retention_violations", "stale_posterior_refits")
-    k2_diff = _safe_nonneg_finite_float(
-        safety_summary.get("k2_max_all_cand_prob_diff") if isinstance(safety_summary, dict) else None
+    k2_diff = _safe_bounded_finite_float(
+        safety_summary.get("k2_max_all_cand_prob_diff") if isinstance(safety_summary, dict) else None,
+        lo=0.0,
+        hi=float(safety_gate["k2_max_all_candidate_prob_diff_max"]),
     )
     if not (
         isinstance(safety_summary, dict)
         and all(type(safety_summary.get(k)) is int and safety_summary[k] == 0 for k in counters)
         and k2_diff is not None
-        and k2_diff <= safety_gate["k2_max_all_candidate_prob_diff_max"]
     ):
         return {"terminal_outcome": "STOP_SAFETY_FAILURE", "safety_ok": False, "contrasts": {}}
 
@@ -1923,8 +1930,8 @@ def run_g2_1_study(
                         for field in ("k2_max_all_cand_prob_diff", "aldd_tape_replay_ms", "k2_tape_replay_ms"):
                             res[field] = audit.get(field)
                         parity_diffs.append(audit.get("k2_max_all_cand_prob_diff"))
-                        aldd_time = _safe_nonneg_finite_float(audit.get("aldd_tape_replay_ms"))
-                        k2_time = _safe_nonneg_finite_float(audit.get("k2_tape_replay_ms"))
+                        aldd_time = _safe_bounded_finite_float(audit.get("aldd_tape_replay_ms"), lo=0.0)
+                        k2_time = _safe_bounded_finite_float(audit.get("k2_tape_replay_ms"), lo=0.0)
                         live_fit_ms = res["costs_ms"]["model_fit_and_score_ms"] + res["costs_ms"]["structure_discover_and_maint_ms"]
                         if aldd_time is not None and k2_time is not None and aldd_time > 0.0 and k2_time > 0.0:
                             res["aldd_discovery_plus_fit_over_k2_replay"] = live_fit_ms / k2_time
@@ -1960,7 +1967,17 @@ def run_g2_1_study(
     if safety_tot["future_leakage"] is not None:
         safety_tot["future_leakage"] += cross_stream_overlaps
 
-    parsed_parity = [_safe_nonneg_finite_float(d) for d in parity_diffs]
+    k2_tol = float(
+        G2_1_MANIFEST["pre_registered_confirmatory_decision_and_exit_matrix"][
+            "gate_G2_1_0_safety_and_parity"
+        ]["k2_max_all_candidate_prob_diff_max"]
+    )
+    parsed_parity: List[Optional[float]] = []
+    for d in parity_diffs:
+        v = _safe_bounded_finite_float(d, lo=0.0)
+        if v is not None and d > k2_tol and v <= k2_tol:
+            v = math.nextafter(k2_tol, math.inf)
+        parsed_parity.append(v)
     if parsed_parity and all(v is not None for v in parsed_parity):
         safety_tot["k2_max_all_cand_prob_diff"] = float(max(parsed_parity))
     else:

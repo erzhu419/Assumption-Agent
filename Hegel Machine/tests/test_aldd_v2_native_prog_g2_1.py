@@ -606,7 +606,11 @@ def test_g2_1_t7_safety_and_block_inputs_fail_closed() -> None:
         if key != "k2_max_all_cand_prob_diff":
             bad_values.append(0.0)
         else:
-            bad_values.append(10 ** 400)
+            bad_values.extend([
+                10 ** 400,
+                np.nextafter(np.longdouble(0.0), np.longdouble(-1.0)),
+                np.nextafter(np.longdouble(1e-10), np.longdouble(1.0)),
+            ])
         for summary in [missing, *[{**missing, key: v} for v in bad_values]]:
             result = evaluate_g2_1_exit_matrix(**{**args, "safety_summary": summary,
                                                  "per_block_k2_rep_cost_ratio": []})
@@ -805,3 +809,40 @@ def test_g2_1_t12_batch_overlap_and_malformed_safety_aggregation(monkeypatch) ->
         assert out3["safety_summary"]["false_prunings"] is None
         assert out3["safety_summary"]["k2_max_all_cand_prob_diff"] is None
         assert out3["dev_diagnostic_exit_preview"]["terminal_outcome"] == "STOP_SAFETY_FAILURE"
+
+    # Extended-precision longdouble out-of-bounds Bernoulli probabilities must be rejected with zero state mutation.
+    from hegel_machine.cognition.aldd_v2_kernel import EvidenceRecord
+    from hegel_machine.cognition.aldd_v2_native_prog_g2_1 import (
+        NativeBernoulliALDDLearner, FlatBernoulliBankControl, PositiveIntentBankControl, PROG_STAT_DIM,
+    )
+    for bad_p in (
+        np.nextafter(np.longdouble(0.0), np.longdouble(-1.0)),
+        np.nextafter(np.longdouble(1.0), np.longdouble(2.0)),
+    ):
+        for ctrl in (NativeBernoulliALDDLearner(), FlatBernoulliBankControl("K7b"), PositiveIntentBankControl()):
+            rec_ld = EvidenceRecord("ld_bad", "t", "s", "v1", np.zeros(PROG_STAT_DIM), 0, 1.0, 1.0)
+            with pytest.raises(ValueError, match="Online expert probabilities"):
+                if isinstance(ctrl, PositiveIntentBankControl):
+                    ctrl._ingest_paid_rows((rec_ld,), {0: bad_p}, is_offline=False)
+                else:
+                    ctrl.observe_queried(rec_ld, {0: bad_p}, is_offline=False)
+            assert len(ctrl.ledger) == 0
+
+    # Extended-precision longdouble parity slightly above 1e-10 must fail closed even after study aggregation.
+    def tiny_over_tol_stream(*args, **kwargs):
+        res = orig_stream(*args, **kwargs)
+        if kwargs.get("audit_c0_soundness") and res.get("k2_max_all_cand_prob_diff") is not None:
+            res["k2_max_all_cand_prob_diff"] = np.nextafter(np.longdouble(1e-10), np.longdouble(1.0))
+        return res
+
+    with monkeypatch.context() as mp:
+        mp.setattr(g2, "run_g2_1_arm_stream", tiny_over_tol_stream)
+        out4 = run_g2_1_study(
+            block_seeds=(200,),
+            regimes=("T1_NativeRelated",),
+            arms=("ALDD_DAG_LCAComputeOnly",),
+            n_off=1,
+            n_on=1,
+        )
+        assert out4["safety_summary"]["k2_max_all_cand_prob_diff"] > 1e-10
+        assert out4["dev_diagnostic_exit_preview"]["terminal_outcome"] == "STOP_SAFETY_FAILURE"

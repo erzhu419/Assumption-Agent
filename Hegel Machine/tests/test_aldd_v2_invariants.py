@@ -1424,12 +1424,23 @@ def test_aldd_t33_natural_parameter_cancellation_and_overflow() -> None:
     mu_tri, _, _, _, _ = fit_deduplicated_gaussian_posterior(ledger_tri, eids_tri, np.zeros(2), .25 * np.eye(2))
     assert mu_tri[0] == pytest.approx(0.5538461538461539, abs=1e-12, rel=0)
 
-    # Large finite labels must succeed cleanly under strict overflow checks.
+    # Large finite labels must succeed cleanly on the binary64 QR path without internal overflow fallback.
     ledger_big = EvidenceLedger()
     eids_big = [ledger_big.add(EvidenceRecord(str(i), "task", "A", "v1", row, 0, y, 1.0))
                 for i, (row, y) in enumerate(zip(np.eye(2), (1e307, -8e306)))]
-    with np.errstate(over="raise", invalid="raise"):
-        mu_big, _, _, _, _ = fit_deduplicated_gaussian_posterior(ledger_big, eids_big, np.zeros(2), .25 * np.eye(2))
+    import hegel_machine.cognition.aldd_v2_kernel as _ak
+    orig_stiff = _ak._fit_stiff_gaussian
+    stiff_calls = []
+    def _track_stiff(*a, **kw):
+        stiff_calls.append(True)
+        return orig_stiff(*a, **kw)
+    _ak._fit_stiff_gaussian = _track_stiff
+    try:
+        with np.errstate(over="raise", invalid="raise"):
+            mu_big, _, _, _, _ = fit_deduplicated_gaussian_posterior(ledger_big, eids_big, np.zeros(2), .25 * np.eye(2))
+    finally:
+        _ak._fit_stiff_gaussian = orig_stiff
+    assert not stiff_calls
     np.testing.assert_allclose(mu_big, [1e307 / 1.25, -8e306 / 1.25], rtol=1e-12, atol=0)
 
     assert gaussian_mixture_nll([.5, .5], [1e308, -1e308], [1., 1.], 0.) == math.inf
@@ -1531,17 +1542,18 @@ def test_aldd_t35_reentrant_birth_rolls_back(representation: str, callback_loss:
         with pytest.raises(RuntimeError, match="Reentrant .* forbidden during observe_and_update_causal"):
             system.observe_and_update_causal(rec, 0, loss_fn=loss)
         assert snapshot() == before
-    # Even if the callback swallows the nested RuntimeError and returns NaN/raises, zero rows persist.
-    def swallow_nested(p, y):
-        try:
-            other_owner.observe_and_update_causal(other_rec, 0)
-        except RuntimeError:
-            pass
-        return math.nan
+    # Even if the callback swallows the nested RuntimeError and returns 0.0 or NaN, zero rows persist and clock stays 0!
+    for ret_val in (0.0, math.nan):
+        def swallow_nested(p, y, _rv=ret_val):
+            try:
+                other_owner.observe_and_update_causal(other_rec, 0)
+            except RuntimeError:
+                pass
+            return _rv
 
-    with pytest.raises(ValueError):
-        system.observe_and_update_causal(rec, 0, loss_fn=swallow_nested)
-    assert snapshot() == before
+        with pytest.raises((RuntimeError, ValueError)):
+            system.observe_and_update_causal(rec, 0, loss_fn=swallow_nested)
+        assert snapshot() == before
     system.observe_and_update_causal(rec, 0)
     assert system.ledger.get("step") is rec and system._observed_online_eids == {"step"}
     assert agg.current_step == agg._mutation_seq == 1 and agg.next_birth_id == 1

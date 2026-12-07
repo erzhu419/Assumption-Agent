@@ -123,6 +123,7 @@ class EvidenceLedger:
         self._records: Dict[str, EvidenceRecord] = {}
         self._observe_depth: int = 0
         self._observe_owner: Optional[object] = None
+        self._observe_tainted: bool = False
 
     def validate_can_add(self, rec: EvidenceRecord) -> None:
         rec_type = type(rec)
@@ -143,6 +144,8 @@ class EvidenceLedger:
     def _add_committed(self, rec: EvidenceRecord, *, owner: Optional[object] = None) -> str:
         with self._lock:
             if self._observe_depth != 1 or owner is None or self._observe_owner is not owner:
+                if self._observe_depth > 0:
+                    self._observe_tainted = True
                 raise RuntimeError("Committed ledger write requires the active top-level causal observer")
             self.validate_can_add(rec)
             self._records.setdefault(rec.evidence_id, rec)
@@ -151,6 +154,7 @@ class EvidenceLedger:
     def add(self, rec: EvidenceRecord) -> str:
         with self._lock:
             if self._observe_depth > 0:
+                self._observe_tainted = True
                 raise RuntimeError("Reentrant ledger write forbidden during observe_and_update_causal")
             self.validate_can_add(rec)
             self._records.setdefault(rec.evidence_id, rec)
@@ -257,9 +261,17 @@ def _has_cancellation(term_scale: np.ndarray, survived: np.ndarray, factor: floa
     if not (np.all(np.isfinite(term_scale)) and np.all(np.isfinite(survived))):
         return True
     big = term_scale >= 1e-200
-    loss_big = big & (survived < term_scale * factor)
-    loss_small = (~big) & (term_scale > 0.0) & (term_scale > survived * (1.0 / factor))
-    return bool(np.any(loss_big | loss_small))
+    if np.any(big) and np.any(survived[big] < term_scale[big] * factor):
+        return True
+    small = (~big) & (term_scale > 0.0)
+    if np.any(small):
+        inv_factor = 1.0 / factor
+        s_small = survived[small]
+        t_small = term_scale[small]
+        need_check = s_small < 1e-200
+        if np.any(need_check) and np.any(t_small[need_check] > s_small[need_check] * inv_factor):
+            return True
+    return False
 
 
 def _fit_whitened_gaussian(
@@ -1553,6 +1565,11 @@ def gaussian_mixture_moments(
 
 def _check_mutation_allowed(owner) -> None:
     if owner._in_observe:
+        if hasattr(owner, "_observe_tainted"):
+            owner._observe_tainted = True
+        ledger = getattr(owner, "ledger", None)
+        if ledger is not None and getattr(ledger, "_observe_depth", 0) > 0:
+            ledger._observe_tainted = True
         raise RuntimeError("Reentrant mutation forbidden during observe_and_update_causal")
 
 
@@ -1613,6 +1630,7 @@ class BirthTimeSpecialistAggregator:
         self.current_step: int = 0
         self._mutation_seq: int = 0
         self._in_observe: bool = False
+        self._observe_tainted: bool = False
 
     def slot_prior_mass(self, birth_id: int, role: str = "default") -> float:
         if birth_id == 0:
@@ -1882,13 +1900,16 @@ def _guard_online_observation(observe):
     @wraps(observe)
     def guarded(self, *args, **kwargs):
         with self.ledger._lock:
+            if self.ledger._observe_depth > 0:
+                self.ledger._observe_tainted = True
+                raise RuntimeError("Reentrant causal observation forbidden during observe_and_update_causal")
             _check_mutation_allowed(self)
             _check_mutation_allowed(self.aggregator)
-            if self.ledger._observe_depth > 0:
-                raise RuntimeError("Reentrant causal observation forbidden during observe_and_update_causal")
             self._in_observe = self.aggregator._in_observe = True
+            self.aggregator._observe_tainted = False
             self.ledger._observe_depth += 1
             self.ledger._observe_owner = self
+            self.ledger._observe_tainted = False
         try:
             return observe(self, *args, **kwargs)
         finally:
@@ -1896,7 +1917,9 @@ def _guard_online_observation(observe):
                 self.ledger._observe_depth -= 1
                 if self.ledger._observe_depth == 0:
                     self.ledger._observe_owner = None
+                    self.ledger._observe_tainted = False
                 self._in_observe = self.aggregator._in_observe = False
+                self.aggregator._observe_tainted = False
     return guarded
 
 
@@ -1924,6 +1947,7 @@ def _stage_online_score(
     staged = copy(agg)
     vars(staged).update({k: v.copy() for k, v in vars(agg).items() if isinstance(v, dict)})
     staged._in_observe = False
+    staged._observe_tainted = False
     if not all(math.isfinite(p) for p in predictions.values()):
         raise ValueError("Online predictions must be finite")
     if r == 0:
@@ -1948,6 +1972,8 @@ def _commit_online_score(
         raise ValueError(f"Expected observation at step {agg.current_step}, got {t}")
     if agg._mutation_seq != expected_mutation_seq or agg.next_birth_id != expected_next_birth_id:
         raise RuntimeError("Aggregator mutated while staging observe_and_update_causal")
+    if ledger._observe_tainted or agg._observe_tainted:
+        raise RuntimeError("Reentrant mutation or ledger write attempted during observe_and_update_causal")
     if rec is not None:
         ledger._add_committed(rec, owner=owner)
         seen.add(rec.evidence_id)
@@ -2011,6 +2037,7 @@ class ALDDGraph:
         self.ledger: EvidenceLedger = ledger if ledger is not None else EvidenceLedger()
         self._observed_online_eids: Set[str] = set()
         self._in_observe: bool = False
+        self._observe_tainted: bool = False
         self.auth_store: ProofCarryingAuthStore = (
             auth_store if auth_store is not None else ProofCarryingAuthStore()
         )
@@ -2516,6 +2543,7 @@ class FlatDynamicScopedBank:
         self.ledger = ledger
         self._observed_online_eids: Set[str] = set()
         self._in_observe: bool = False
+        self._observe_tainted: bool = False
         self.auth_store = auth_store
         self.aggregator = BirthTimeSpecialistAggregator(
             rho_root=rho_root, root_birth_time=0, role_budgets=role_budgets
