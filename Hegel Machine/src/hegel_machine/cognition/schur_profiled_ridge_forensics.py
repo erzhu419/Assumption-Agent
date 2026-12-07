@@ -42,6 +42,7 @@ This decomposes the joint solution into three exact, interpretable mechanisms re
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -969,41 +970,46 @@ def _std_defined(vals: Sequence[Optional[float]]) -> Optional[float]:
 
 
 def check_record_verification_gate(rec: Dict[str, Any], *, tol: float = 1e-10) -> bool:
-    """Strict per-matrix verification gate covering EVERY Schur, cross-term, QR, counterfactual & PSD check."""
+    """Strict per-matrix verification gate covering EVERY Schur, cross-term, QR, counterfactual & PSD check.
+
+    Explicitly rejects NaN / Inf in every single residual and eigenvalue!
+    """
     vz = rec["verification"]["B11_ProofZeroW0"]
     vs = rec["verification"]["S_SignedPrior_plus_C0"]
     for v in (vz, vs):
-        if float(v["p_u_max_abs"]) != 0.0 or float(v["y_r_max_abs"]) != 0.0:
+        p_u = float(v["p_u_max_abs"])
+        y_r = float(v["y_r_max_abs"])
+        if (not math.isfinite(p_u)) or (not math.isfinite(y_r)) or p_u != 0.0 or y_r != 0.0:
             return False
-        if (
-            max(
-                float(v["max_abs_err_beta_profile_vs_orig"]),
-                float(v["max_abs_err_beta_form_M_vs_orig"]),
-                float(v["max_abs_err_alpha_profile_vs_orig"]),
-                float(v["max_abs_err_cross_term_M_vs_S"]),
-                float(v["max_abs_err_matrix_lam_WP_Minv_vs_SR_PR"]),
-                float(v["max_abs_err_QR_factored_vs_explicit"]),
-                float(v["max_abs_err_additive_decomp"]),
-                float(v["sym_err_S_R"]),
-                float(v["sym_err_Q_R"]),
-            )
-            > tol
-        ):
+        errs = (
+            float(v["max_abs_err_beta_profile_vs_orig"]),
+            float(v["max_abs_err_beta_form_M_vs_orig"]),
+            float(v["max_abs_err_alpha_profile_vs_orig"]),
+            float(v["max_abs_err_cross_term_M_vs_S"]),
+            float(v["max_abs_err_matrix_lam_WP_Minv_vs_SR_PR"]),
+            float(v["max_abs_err_QR_factored_vs_explicit"]),
+            float(v["max_abs_err_additive_decomp"]),
+            float(v["sym_err_S_R"]),
+            float(v["sym_err_Q_R"]),
+        )
+        if any((not math.isfinite(e)) or e > tol for e in errs):
             return False
+        me_s = float(v["min_eig_S_R"])
+        me_q = float(v["min_eig_Q_R"])
         if (
             (not bool(v["is_psd_S_R"]))
             or (not bool(v["is_psd_Q_R"]))
-            or float(v["min_eig_S_R"]) < -tol
-            or float(v["min_eig_Q_R"]) < -tol
+            or (not math.isfinite(me_s))
+            or (not math.isfinite(me_q))
+            or me_s < -tol
+            or me_q < -tol
         ):
             return False
-    if (
-        max(
-            float(rec["verification"]["counterfactual_zero_delta_alpha0_err_vs_ZeroW0_orig"]),
-            float(rec["verification"]["counterfactual_zero_delta_alpha0_err_vs_ZeroW0_profile"]),
-        )
-        > tol
-    ):
+    cf_errs = (
+        float(rec["verification"]["counterfactual_zero_delta_alpha0_err_vs_ZeroW0_orig"]),
+        float(rec["verification"]["counterfactual_zero_delta_alpha0_err_vs_ZeroW0_profile"]),
+    )
+    if any((not math.isfinite(e)) or e > tol for e in cf_errs):
         return False
     return True
 
@@ -1102,8 +1108,11 @@ def _summarize_domain_records(records: Sequence[Dict[str, Any]], regimes: Sequen
         max_counterfactual_err,
     )
     all_records_gate_ok = all(check_record_verification_gate(r, tol=1e-10) for r in records)
-    all_schur_errors_ok = bool(max_all_identity_err <= 1e-10 and all_records_gate_ok)
-    all_psd_ok = bool(min_eig_S_R >= -1e-10 and min_eig_Q_R >= -1e-10 and all_records_gate_ok)
+    all_schur_errors_ok = bool(math.isfinite(max_all_identity_err) and max_all_identity_err <= 1e-10 and all_records_gate_ok)
+    all_psd_ok = bool(
+        math.isfinite(min_eig_S_R) and math.isfinite(min_eig_Q_R)
+        and min_eig_S_R >= -1e-10 and min_eig_Q_R >= -1e-10 and all_records_gate_ok
+    )
     domain_all_passed = bool(all_schur_errors_ok and all_psd_ok)
 
     def _agg_subset(sub: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
@@ -1277,14 +1286,38 @@ def build_global_gates(prog_summary: Dict[str, Any], slia_summary: Dict[str, Any
         float(gv_p["max_abs_err_QR_factored_vs_explicit"]),
         float(gv_s["max_abs_err_QR_factored_vs_explicit"]),
     )
+    overall_min_s = min(float(gv_p["min_eig_S_R"]), float(gv_s["min_eig_S_R"]))
+    overall_min_q = min(float(gv_p["min_eig_Q_R"]), float(gv_s["min_eig_Q_R"]))
+    all_finite_vals = all(
+        math.isfinite(float(x))
+        for x in (
+            gv_p["max_all_identity_abs_err"],
+            gv_s["max_all_identity_abs_err"],
+            gv_p["max_abs_err_matrix_lam_WP_Minv_vs_SR_PR"],
+            gv_s["max_abs_err_matrix_lam_WP_Minv_vs_SR_PR"],
+            gv_p["max_abs_err_QR_factored_vs_explicit"],
+            gv_s["max_abs_err_QR_factored_vs_explicit"],
+            gv_p["min_eig_S_R"],
+            gv_s["min_eig_S_R"],
+            gv_p["min_eig_Q_R"],
+            gv_s["min_eig_Q_R"],
+        )
+    )
     all_identities_ok = bool(
-        gv_p["all_schur_errors_le_1e_10"]
+        all_finite_vals
+        and gv_p["all_schur_errors_le_1e_10"]
         and gv_s["all_schur_errors_le_1e_10"]
         and overall_max_schur_err <= 1e-10
         and overall_max_matrix_id_err <= 1e-10
         and overall_max_qr_factored_err <= 1e-10
     )
-    all_psd_ok = bool(gv_p["all_S_R_and_Q_R_psd"] and gv_s["all_S_R_and_Q_R_psd"])
+    all_psd_ok = bool(
+        all_finite_vals
+        and gv_p["all_S_R_and_Q_R_psd"]
+        and gv_s["all_S_R_and_Q_R_psd"]
+        and overall_min_s >= -1e-10
+        and overall_min_q >= -1e-10
+    )
     all_passed = bool(all_identities_ok and all_psd_ok and gv_p["all_passed"] and gv_s["all_passed"])
     verdict = "PASS" if all_passed else "FAIL"
     return {
@@ -1292,8 +1325,8 @@ def build_global_gates(prog_summary: Dict[str, Any], slia_summary: Dict[str, Any
         "overall_max_schur_and_identity_abs_err": overall_max_schur_err,
         "overall_max_matrix_lam_WP_Minv_vs_SR_PR_abs_err": overall_max_matrix_id_err,
         "overall_max_QR_factored_vs_explicit_abs_err": overall_max_qr_factored_err,
-        "overall_min_eig_S_R": min(float(gv_p["min_eig_S_R"]), float(gv_s["min_eig_S_R"])),
-        "overall_min_eig_Q_R": min(float(gv_p["min_eig_Q_R"]), float(gv_s["min_eig_Q_R"])),
+        "overall_min_eig_S_R": overall_min_s,
+        "overall_min_eig_Q_R": overall_min_q,
         "all_identities_le_1e_10": all_identities_ok,
         "all_S_R_and_Q_R_psd": all_psd_ok,
         "all_passed": all_passed,

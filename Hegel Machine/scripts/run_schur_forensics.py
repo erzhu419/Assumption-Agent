@@ -43,7 +43,7 @@ def main() -> None:
 
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", type=Path, default=default_out)
-    ap.add_argument("--results-out", type=Path, default=default_results_mirror)
+    ap.add_argument("--results-out", type=Path, default=None)
     ap.add_argument("--no-results-mirror", action="store_true")
     ap.add_argument("--n-prog-seeds", type=int, default=len(DEFAULT_PROG_FORENSICS_SEEDS))
     ap.add_argument("--n-slia-seeds", type=int, default=len(DEFAULT_SLIA_FORENSICS_SEEDS))
@@ -62,9 +62,13 @@ def main() -> None:
     payload = json.dumps(report, indent=2, sort_keys=True) + "\n"
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(payload, encoding="utf-8")
-    if not args.no_results_mirror and args.results_out != args.out:
-        args.results_out.parent.mkdir(parents=True, exist_ok=True)
-        args.results_out.write_text(payload, encoding="utf-8")
+    # Only mirror to canonical results path when writing to canonical default --out (or explicit --results-out)
+    mirror_target = args.results_out
+    if mirror_target is None and (not args.no_results_mirror) and args.out.resolve() == default_out.resolve():
+        mirror_target = default_results_mirror
+    if mirror_target is not None and (not args.no_results_mirror) and mirror_target.resolve() != args.out.resolve():
+        mirror_target.parent.mkdir(parents=True, exist_ok=True)
+        mirror_target.write_text(payload, encoding="utf-8")
 
     gg = report["global_gates"]
     el = report["elapsed_sec"]

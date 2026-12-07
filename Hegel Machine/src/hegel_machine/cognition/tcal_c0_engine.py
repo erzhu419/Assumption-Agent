@@ -301,6 +301,7 @@ def _solve_nuclear_mtl_fista(
     eff_rank = float((np.sum(s_last) ** 2) / max(float(np.sum(s_last ** 2)), 1e-15)) if s_last.size else 0.0
     return W, b, {
         "prox_grad_norm": float(prox_gnorm),
+        "converged": bool(np.isfinite(prox_gnorm) and prox_gnorm < tol),
         "iters": int(it),
         "singular_values": [float(v) for v in s_last],
         "effective_nuclear_rank": float(eff_rank),
@@ -701,12 +702,14 @@ class BaseTCALPolicy:
         if "lam_star" in self.fixed_hparams and "lam_2" in self.fixed_hparams:
             best_ls = float(self.fixed_hparams["lam_star"])
             best_l2 = float(self.fixed_hparams["lam_2"])
+            cv_unconverged_fits = 0
         else:
             # 100% matched DEFAULT_L2_GRID with C1 & C4b, and strictly fold-local preprocessing + C5 shuffle!
             l2_grid = list(DEFAULT_L2_GRID)
             ls_grid = [0.0, 1e-2, 4e-2, 1.2e-1, 3e-1]
             folds = _make_family_grouped_folds(is_refuted, y_fold_helper, family_ids, n_folds=3)
             best_ls, best_l2 = 0.0, 5e-2
+            cv_unconverged_fits = 0
             n_pos_u = int(np.sum(y_u > 0.5))
             if folds and X_u.shape[0] >= 6:
                 fold_prep = []
@@ -767,16 +770,21 @@ class BaseTCALPolicy:
                             warm_state: List[Tuple[Optional[np.ndarray], Optional[np.ndarray]]] = [(None, None)] * len(fold_cache)
                             for ls in ls_pos:
                                 floss = []
+                                all_cv_conv = True
                                 for f_i, (Xtr_u, ytr_u, wtr_u, Xtr_all, Ztr_aux, Xva_u, va_u_loc, h0_m, ha_m) in enumerate(fold_cache):
-                                    W_cv, b_cv, _ = _solve_nuclear_mtl_fista(
+                                    W_cv, b_cv, cv_info = _solve_nuclear_mtl_fista(
                                         Xtr_u, ytr_u, wtr_u, Xtr_all, Ztr_aux,
-                                        lam_star=ls, lam_2=l2, lam_aux=lam_aux, max_iter=180, tol=2e-4,
+                                        lam_star=ls, lam_2=l2, lam_aux=lam_aux, max_iter=350, tol=5e-4,
                                         init_W=warm_state[f_i][0], init_b=warm_state[f_i][1],
                                         precomputed_H0_max=h0_m, precomputed_Hall_max=ha_m,
                                     )
                                     warm_state[f_i] = (W_cv, b_cv)
+                                    if not cv_info.get("converged", False):
+                                        cv_unconverged_fits += 1
+                                        all_cv_conv = False
                                     floss.append(_weighted_bce_loss(Xva_u @ W_cv[:, 0] + b_cv[0], y_u[va_u_loc], w_u[va_u_loc]))
-                                if floss:
+                                # Reject unconverged nuclear fits in CV so unconverged runs never silently win!
+                                if floss and all_cv_conv:
                                     ml = float(np.mean(floss))
                                     if ml < best_loss and ml < iso_best - req_margin:
                                         best_loss = ml
@@ -793,7 +801,7 @@ class BaseTCALPolicy:
         self._cached_Hall_max = float(np.linalg.eigvalsh((X_all_aug_f.T @ X_all_aug_f) / max(X_all_a.shape[0], 1))[-1])
         W, b, opt_info = _solve_nuclear_mtl_fista(
             X_ua, y_u, w_u, X_all_a, Z_aux,
-            lam_star=best_ls, lam_2=best_l2, lam_aux=lam_aux, max_iter=500, tol=1e-6,
+            lam_star=best_ls, lam_2=best_l2, lam_aux=lam_aux, max_iter=600, tol=1e-5,
             precomputed_Hall_max=self._cached_Hall_max,
         )
         self.w_pass = self._pack_full_w(W[:, 0])
@@ -816,6 +824,8 @@ class BaseTCALPolicy:
         return {
             "selected_hparams": dict(self._selected_hparams),
             "prox_grad_norm": float(opt_info["prox_grad_norm"]),
+            "final_converged": bool(opt_info.get("converged", True)),
+            "cv_unconverged_fits": int(cv_unconverged_fits),
             "effective_nuclear_rank": float(opt_info["effective_nuclear_rank"]),
             "subspace_alignment_cos": float(sub_cos),
             "n_active_aux_heads": int(Z_aux.shape[1]),
@@ -1137,16 +1147,18 @@ class BaseTCALPolicy:
                 self.w_pass = self._pack_full_w(w_act)
                 self.b_pass = b_val
             else:
-                W, b, _ = _solve_nuclear_mtl_fista(
+                W, b, upd_info = _solve_nuclear_mtl_fista(
                     X_ua, self._y_u_buf, self._w_u_buf,
                     self._X_all_buf[:, self._active_cols], self._Z_aux_buf,
-                    lam_star=ls, lam_2=l2, lam_aux=laux, max_iter=150, tol=2e-5,
+                    lam_star=ls, lam_2=l2, lam_aux=laux, max_iter=350, tol=5e-5,
                     init_W=self._W_mtl, init_b=self._b_mtl,
                     precomputed_Hall_max=self._cached_Hall_max,
                 )
                 self._W_mtl, self._b_mtl = W, b
                 self.w_pass = self._pack_full_w(W[:, 0])
                 self.b_pass = float(b[0])
+                self._last_diagnostics["last_online_converged"] = bool(upd_info.get("converged", True))
+                self._last_diagnostics["last_online_prox_grad_norm"] = float(upd_info.get("prox_grad_norm", 0.0))
         elif self.arm in ("C4b_PCST_Subspace_C0", "C5b_ShuffledProof_Subspace_C0"):
             r = int(self._selected_hparams.get("rank_r", 0))
             lpar = float(self._selected_hparams.get("lam_par", 5e-2))

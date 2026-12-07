@@ -319,18 +319,26 @@ def test_archive_u_vs_archive_c0_capped_spend_and_symmetric_cost_accounting() ->
         assert r_v2["cand_evals"] == r_orig["cand_evals"]
         assert r_v2["io_evals"] == r_orig["io_evals"]
 
-        # Exact cold-cost breakdown additivity
+        # Exact 10-component cold-cost breakdown additivity (incl. feature_prep_ms & archive_collection_overhead_ms!)
         cb = r_v2["cold_cost_breakdown_ms"]
         assert abs(sum(cb.values()) - r_v2["cold_total_wall_ms"]) < 1e-6
+        assert abs((r_v2["cold_total_wall_ms"] - cb["feature_prep_ms"]) - r_v2["post_feature_subtotal_ms"]) < 1e-6
 
         if ref_arm == "B00_NoCertNeg_NoC0":
-            # P0-7: B00 discards refuted rows offline so it MUST pay offline archive_screen_ms & offline compile_ms!
+            # P0-B: Learned arm MUST pay offline + online feature_prep_ms, archive_screen_ms, verif_ms, and overhead_ms!
+            expected_feat_ms = stats_u["archive_feature_prep_ms"] + sum(pt.base_feat_prep_ms for pt in on_v2)
+            assert abs(cb["feature_prep_ms"] - expected_feat_ms) < 1e-6
+            assert cb["feature_prep_ms"] > 0.0
+            assert cb["archive_collection_overhead_ms"] >= 0.0
             assert abs(cb["archive_screen_ms"] - stats_u["archive_screen_ms"]) < 1e-9
             assert cb["archive_verif_ms"] > 0.0
             assert abs(cb["cold_compile_ms"] - stats_u["archive_pool_compile_ms"]) < 1e-6
         elif ref_arm == "NoLearn_C0_GrammarOrder":
+            # P0-B: NoLearn NEVER touches base_feats -> feature_prep_ms MUST be 0.0!
+            assert cb["feature_prep_ms"] == 0.0
             assert cb["archive_screen_ms"] == 0.0
             assert cb["archive_verif_ms"] == 0.0
+            assert cb["archive_collection_overhead_ms"] == 0.0
             assert cb["cold_compile_ms"] > 0.0  # Pays online DAG compile!
 
     logs_c0, stats_c0 = collect_slia_offline_archive_v2(
@@ -371,13 +379,8 @@ def test_conditional_trace_frontiers_and_skipped_verif_crossover_contract() -> N
         for reg, r_arms in sp["archive_modes"][am]["regimes"].items():
             for arm, st in r_arms.items():
                 assert abs(st["solve_rate"] - st["raw_pool_coverage"] * st["conditional_solve_rate"]) < 1e-12
-                assert (
-                    abs(
-                        st["strict_grammar_solve_rate"]
-                        - st["strict_grammar_pool_coverage"] * st["strict_grammar_conditional_solve_rate"]
-                    )
-                    < 1e-12
-                )
+                assert st["strict_grammar_solve_rate"] is None  # Raw run never claims strict-trajectory solve rate!
+                assert 0.0 <= st["first_raw_return_grammar_admissible_rate"] <= st["solve_rate"] + 1e-12
 
                 vf = st["conditional_trace_verification_frontier"]
                 wf = st["conditional_trace_wall_frontier"]
@@ -388,7 +391,8 @@ def test_conditional_trace_frontiers_and_skipped_verif_crossover_contract() -> N
                 for b in P4_V2_VERIF_BUDGETS:
                     vb = vf["by_budget"][str(b)]
                     assert vb["decomposition_residual"] < 1e-12
-                    assert vb["strict_grammar_decomposition_residual"] < 1e-12
+                    assert vb["strict_grammar_unconditional_solve"] is None
+                    assert 0.0 <= vb["first_raw_return_grammar_admissible_rate"] <= vb["unconditional_solve"] + 1e-12
                     assert vb["unconditional_solve"] >= prev_u - 1e-12
                     prev_u = vb["unconditional_solve"]
 
@@ -443,11 +447,79 @@ def test_family_clustered_bootstrap_dual_estimands_and_duplicate_key_guard() -> 
     assert abs(res_macro["mean_diff"] - 0.200) < 1e-12
     assert res_pool["estimand"] == "pooled_row_weighted"
     assert res_macro["estimand"] == "equal_regime_macro"
-    assert "cluster_bootstrap_percentile_p" in res_macro
+    assert "p_two_sided" not in res_pool and "p_two_sided" not in res_macro
+    assert res_macro["cluster_bootstrap_percentile_p"] is not None
+    assert "inference_note" in res_macro
+
+    # 3. P1-C: Single-family input MUST return None for CI and percentile p (never ~0.001!)
+    one_fam_a = [{"split_seed": 0, "regime": "E1", "archive_mode": "Archive-U", "pool_k": 1000, "family_id": "only", "solved": 1.0}]
+    one_fam_b = [{"split_seed": 0, "regime": "E1", "archive_mode": "Archive-U", "pool_k": 1000, "family_id": "only", "solved": 0.0}]
+    res_1f = family_clustered_bootstrap_diff(one_fam_a, one_fam_b, estimand="pooled_row_weighted")
+    assert res_1f["n_families_effective"] == 1
+    assert res_1f["cluster_bootstrap_percentile_p"] is None
+    assert res_1f["ci95_low"] is None and res_1f["ci95_high"] is None
+
+    # 4. P1-C: Missing-regime bootstrap draws in equal_regime_macro are filtered (NEVER plugged with sample reg_means!)
+    # Family f0 & f1 in E1 (+0.1, +0.3 -> mean +0.2); only f2 in E3 (+0.8). Any valid draw containing E3 MUST include f2!
+    # When f2 is included (1 or 2 copies out of 3), E3 resampled mean is ALWAYS +0.8, and E1 resampled mean is in {0.1, 0.2, 0.3},
+    # so EVERY valid draw has macro diff in {0.45, 0.50, 0.55} (whereas plugging in sample mean on f2-missing draws would create 0.50 from {f0,f0,f0} -> 0.45 etc.;
+    # test extreme case: E1 has {0.0, 0.0} on f0,f1 and E3 has {1.0} on f2 -> EVERY valid draw containing both E1 & E3 has E1=0.0, E3=1.0 -> exact 0.50 with ZERO variance!)
+    edge_a = [
+        {"split_seed": 0, "regime": "E1", "archive_mode": "Archive-U", "pool_k": 1000, "family_id": "f0", "solved": 0.0},
+        {"split_seed": 0, "regime": "E1", "archive_mode": "Archive-U", "pool_k": 1000, "family_id": "f1", "solved": 0.0},
+        {"split_seed": 0, "regime": "E3", "archive_mode": "Archive-U", "pool_k": 1000, "family_id": "f2", "solved": 1.0},
+    ]
+    edge_b = [{**r, "solved": 0.0} for r in edge_a]
+    res_edge = family_clustered_bootstrap_diff(edge_a, edge_b, estimand="equal_regime_macro", n_boot=500, seed=5)
+    assert abs(res_edge["mean_diff"] - 0.5) < 1e-12
+    assert res_edge["n_valid_boot_draws"] > 0
+    assert abs(res_edge["ci95_low"] - 0.5) < 1e-12 and abs(res_edge["ci95_high"] - 0.5) < 1e-12
+
+
+def test_exceljet1_raw_vs_strict_grammar_only_trajectory_semantics() -> None:
+    """Verify P0-A on `euphony__exceljet1.sl`: raw stops honestly at rank-1 inadmissible; strict skips to rank-2 admissible."""
+    corpus_4k = prepare_sygus_slia_corpus_v2(max_cands=4000)
+    pt = next(x for x in corpus_4k if x.task.task_id == "euphony__exceljet1.sl")
+
+    inadm_pass_idx = None
+    adm_pass_idx = None
+    for idx, ast in enumerate(pt.pool):
+        passed, _ = verify_slia_candidate(ast, pt.task.constraints)
+        if passed:
+            if not pt.cand_grammar_admissible[idx] and inadm_pass_idx is None:
+                inadm_pass_idx = idx
+            elif pt.cand_grammar_admissible[idx] and adm_pass_idx is None:
+                adm_pass_idx = idx
+        if inadm_pass_idx is not None and adm_pass_idx is not None:
+            break
+
+    assert inadm_pass_idx is not None, "Expected an inadmissible passing prefix AST on euphony__exceljet1.sl"
+    assert adm_pass_idx is not None, "Expected a strictly admissible passing AST on euphony__exceljet1.sl"
+
+    sc = np.zeros(len(pt.pool), dtype=np.float64)
+    sc[inadm_pass_idx] = 100.0
+    sc[adm_pass_idx] = 50.0
+
+    # Raw mode: stops at rank 1 (inadmissible), sets first_raw_return_grammar_admissible=False and strict_grammar_solved=None!
+    r_raw = evaluate_task_lazy_c0(pt, sc, budget_per_task=4, strict_grammar_only=False)
+    assert r_raw["evaluated_indices"] == [inadm_pass_idx]
+    assert r_raw["solved"] is True
+    assert r_raw["first_raw_return_grammar_admissible"] is False
+    assert r_raw["strict_grammar_solved"] is None
+    assert r_raw["first_raw_return_admissible_at_budget"]["4"] is False
+
+    # True strict mode: skips rank 1 BEFORE verification & online obs, evaluates & solves rank 2!
+    r_strict = evaluate_task_lazy_c0(pt, sc, budget_per_task=4, strict_grammar_only=True)
+    assert r_strict["evaluated_indices"] == [adm_pass_idx]
+    assert [x[0] for x in r_strict["online_obs"]] == [adm_pass_idx]
+    assert r_strict["solved"] is True
+    assert r_strict["strict_grammar_solved"] is True
+    assert r_strict["strict_solved_at_budget"]["4"] is True
+    assert r_strict["first_raw_return_grammar_admissible"] is True
 
 
 def test_cli_output_path_guard_refuses_frozen_ledgers() -> None:
-    """Verify P2-4: `validate_v2_output_path` rejects overwriting frozen P4 or Schur ledgers."""
+    """Verify P2-A: `validate_v2_output_path` rejects ALL tracked frozen Stage-3, P1/P2, P4, and Schur ledgers."""
     script_path = Path(__file__).resolve().parents[1] / "scripts" / "run_external_sygus_slia_p4_v2.py"
     spec = importlib.util.spec_from_file_location("run_external_sygus_slia_p4_v2", script_path)
     assert spec is not None and spec.loader is not None
@@ -457,6 +529,8 @@ def test_cli_output_path_guard_refuses_frozen_ledgers() -> None:
     for forbidden in (
         Path("/tmp/external_sygus_slia_p4_confirm48_s6000.json"),
         Path("/tmp/external_sygus_slia_p4_sanity4.json"),
+        Path("/tmp/dpdt_v2_stage3_native_prog_confirm48_v2.json"),
+        Path("/tmp/dpdt_v2_p1_p2_confirm48_s5000.json"),
         Path("/tmp/forensics_schur_p2_p4.json"),
     ):
         with pytest.raises(ValueError, match="Refusing"):

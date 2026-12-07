@@ -198,9 +198,11 @@ def _run_tcal_arm_on_regime(
             "diagnostics": {"arm": arm, "n_source_worlds": len(set(world_ids))},
         }
 
+    # Construct screener BEFORE ingest timer (matches P1P2Agent.__init__ boundary identically!)
+    screener = adapter.build_screener()
+
     # Collect offline design matrices cleanly (base features ONLY; canonical proof_kind & true world_id separately!)
     t_arch0 = time.perf_counter()
-    screener = adapter.build_screener()
     X_list, y_bin_list, y_reg_list, w_list, ref_list, pk_list = [], [], [], [], [], []
     for tr in logs:
         X_list.append(adapter.base_features(tr.ctx, tr.action))

@@ -933,14 +933,19 @@ class PreparedSLIATaskV2:
     pool: List[Tuple[Any, ...]]
     compiled_pool: CompiledSLIAPool                  # Syntactic DAG interning (ZERO tsum/I/O access!)
     compile_ms: float                                # Cold syntactic DAG compilation wall-clock (ms)
+    base_feat_prep_ms: float                         # Cold 52-dim feature matrix construction wall-clock (ms)
     base_feats: np.ndarray                           # shape (M, 52)
     complexity_keys: List[Tuple[int, int, int]]
     ck_nn: np.ndarray                                # int64 shape (M,)
     ck_d: np.ndarray                                 # int64 shape (M,)
     ck_idx: np.ndarray                               # int64 shape (M,)
-    admissible_flags: Tuple[bool, ...]               # Exact `.sl` grammar membership per candidate
+    cand_grammar_admissible: Tuple[bool, ...]        # Exact `.sl` grammar membership per candidate
     pool_solvable: bool                              # Evaluator-only raw pool solvability
     grammar_admissible_pool_solvable: bool           # Evaluator-only strict `.sl` grammar solvability
+
+    @property
+    def admissible_flags(self) -> Tuple[bool, ...]:
+        return self.cand_grammar_admissible
 
 
 def prepare_sygus_slia_corpus_v2(
@@ -948,7 +953,7 @@ def prepare_sygus_slia_corpus_v2(
     *,
     max_cands: int = 1000,
 ) -> List[PreparedSLIATaskV2]:
-    """Load canonical 90 SyGuS-SLIA families and precompute grammar pools, timed syntactic DAGs, and features."""
+    """Load canonical 90 SyGuS-SLIA families and precompute grammar pools, timed syntactic DAGs, and timed features."""
     tasks = load_canonical_sygus_slia_tasks(slia_dir)
     out: List[PreparedSLIATaskV2] = []
     for t in tasks:
@@ -959,7 +964,10 @@ def prepare_sygus_slia_corpus_v2(
         compiled_pool = CompiledSLIAPool(pool)
         compile_ms = (time.perf_counter_ns() - tc0) * 1e-6
 
+        tf0 = time.perf_counter_ns()
         fmat = np.asarray([slia_base_features(tsum, ast) for ast in pool], dtype=np.float64)
+        base_feat_prep_ms = (time.perf_counter_ns() - tf0) * 1e-6
+
         ck: List[Tuple[int, int, int]] = []
         nn_list: List[int] = []
         d_list: List[int] = []
@@ -988,12 +996,13 @@ def prepare_sygus_slia_corpus_v2(
                 pool=pool,
                 compiled_pool=compiled_pool,
                 compile_ms=float(compile_ms),
+                base_feat_prep_ms=float(base_feat_prep_ms),
                 base_feats=fmat,
                 complexity_keys=ck,
                 ck_nn=np.asarray(nn_list, dtype=np.int64),
                 ck_d=np.asarray(d_list, dtype=np.int64),
                 ck_idx=np.arange(len(pool), dtype=np.int64),
-                admissible_flags=tuple(adm_list),
+                cand_grammar_admissible=tuple(adm_list),
                 pool_solvable=raw_solvable,
                 grammar_admissible_pool_solvable=strict_solvable,
             )
@@ -1012,18 +1021,17 @@ def collect_slia_offline_archive_v2(
     budget_per_task: int = 48,
     max_scan_cap: int = 400,
     seed: int = 0,
+    strict_grammar_only: bool = False,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     """Collect offline archive under capped collection policies (`<= 48` concrete verifier calls/family).
 
-    Note (`P1-6`): `Archive-U` draws exactly `48` candidates (50% grammar prefix + 50% uniform exploratory)
-    and concretely verifies all `48`. `Archive-C0` is a capped C0-assisted collection policy (interleaving
-    grammar + exploratory up to `min(len(pool), max_scan_cap)` and spending concrete verifier calls ONLY on
-    unrefuted candidates up to `48`, so actual concrete spend can be `< 48` when `max_scan` exhausts early).
-    Both screener initialization and per-AST screening are timed inside `archive_screen_ms`.
+    Times the entire archive collection pass (`t_coll0`) so RNG sampling, scan-order assembly, and row
+    materialization are captured explicitly in `archive_collection_overhead_ms` (`P0-B`).
     """
     if archive_mode not in P4_V2_ARCHIVE_MODES:
         raise ValueError(f"Unknown archive_mode: {archive_mode!r}; expected one of {P4_V2_ARCHIVE_MODES}")
 
+    t_coll0 = time.perf_counter_ns()
     rng = np.random.default_rng(seed)
     logs: List[Dict[str, Any]] = []
     screen_ns = 0
@@ -1032,17 +1040,23 @@ def collect_slia_offline_archive_v2(
     tot_io_evals = 0
     tot_c0_calls = 0
     pool_compile_ms = sum(float(pt.compile_ms) for pt in off_tasks)
+    feat_prep_ms = sum(float(pt.base_feat_prep_ms) for pt in off_tasks)
 
     for pt in off_tasks:
-        m = len(pt.pool)
+        elig_indices = (
+            [i for i, ok in enumerate(pt.cand_grammar_admissible) if ok]
+            if strict_grammar_only
+            else list(range(len(pt.pool)))
+        )
+        m = len(elig_indices)
         ts_init = time.perf_counter_ns()
         screener = FastSLIAC0Screener(pt.tsum, pt.compiled_pool)
         screen_ns += time.perf_counter_ns() - ts_init
 
         if archive_mode == "Archive-U":
             n_gram = min(budget_per_task // 2, m)
-            chosen = list(range(n_gram))
-            rem = list(range(n_gram, m))
+            chosen = list(elig_indices[:n_gram])
+            rem = list(elig_indices[n_gram:])
             if rem and len(chosen) < budget_per_task:
                 take = min(budget_per_task - len(chosen), len(rem))
                 chosen.extend([int(rem[i]) for i in rng.choice(len(rem), size=take, replace=False)])
@@ -1076,8 +1090,8 @@ def collect_slia_offline_archive_v2(
         else:
             max_scan = min(m, max_scan_cap)
             n_gram = min(max_scan // 2, m)
-            gram_seq = list(range(n_gram))
-            rem = list(range(n_gram, m))
+            gram_seq = list(elig_indices[:n_gram])
+            rem = list(elig_indices[n_gram:])
             exp_seq: List[int] = []
             if rem and max_scan > n_gram:
                 take = min(max_scan - n_gram, len(rem))
@@ -1131,8 +1145,10 @@ def collect_slia_offline_archive_v2(
                     if task_verifs >= budget_per_task:
                         break
 
+    wall_collect_ms = (time.perf_counter_ns() - t_coll0) * 1e-6
     screen_ms = screen_ns * 1e-6
     verif_ms = verif_ns * 1e-6
+    overhead_ms = max(0.0, wall_collect_ms - (screen_ms + verif_ms))
     n_ref = sum(1 for r in logs if r["is_refuted"])
     n_unref = len(logs) - n_ref
     n_pos = sum(1 for r in logs if r["passed"])
@@ -1144,12 +1160,15 @@ def collect_slia_offline_archive_v2(
     )
     stats = {
         "archive_mode": archive_mode,
+        "strict_grammar_only": bool(strict_grammar_only),
         "collection_semantics": semantics,
+        "archive_feature_prep_ms": float(feat_prep_ms),
         "archive_pool_compile_ms": float(pool_compile_ms),
         "archive_screen_ms": float(screen_ms),
         "archive_verif_ms": float(verif_ms),
-        "archive_total_collect_ms": float(screen_ms + verif_ms),
-        "archive_cold_total_collect_ms": float(pool_compile_ms + screen_ms + verif_ms),
+        "archive_collection_overhead_ms": float(overhead_ms),
+        "archive_total_collect_ms": float(screen_ms + verif_ms + overhead_ms),
+        "archive_cold_total_collect_ms": float(feat_prep_ms + pool_compile_ms + screen_ms + verif_ms + overhead_ms),
         "archive_c0_calls": int(tot_c0_calls),
         "archive_concrete_verifs": int(tot_concrete_verifs),
         "mean_concrete_verif_calls_per_family": float(tot_concrete_verifs / n_fam),
@@ -1251,16 +1270,30 @@ def evaluate_task_lazy_c0(
     *,
     budget_per_task: int = 12,
     uses_hard_c0: bool = True,
+    strict_grammar_only: bool = False,
     collect_frontiers: bool = True,
     measure_skipped_verif: bool = True,
     max_verif_frontier: int = 24,
     max_wall_frontier_ms: float = 25.0,
 ) -> Dict[str, Any]:
-    """Lazy Top-Down C0 task evaluation with conditional-trace continuation and skipped-verif crossover timing."""
+    """Lazy Top-Down C0 task evaluation supporting both raw (`strict_grammar_only=False`) and true strict (`True`) modes.
+
+    Semantics (`P0-A`):
+      - `strict_grammar_only=False` (default): preserves 100% frozen K=1000 raw trajectory parity; labels whether
+        the first raw passing return happened to be grammar-admissible in `first_raw_return_grammar_admissible`
+        (and sets `strict_grammar_solved = None` so raw runs are NEVER mislabeled as strict trajectories).
+      - `strict_grammar_only=True`: skips `not pt.cand_grammar_admissible[idx]` BEFORE C0 screening, concrete
+        verification, and online updates, producing a 100% genuine strict-grammar trajectory (`strict_grammar_solved: bool`).
+    """
     t_task0 = time.perf_counter()
 
     tr0 = time.perf_counter()
     order = rank_candidate_indices(pt, base_scores)
+    if strict_grammar_only:
+        adm_flags = pt.cand_grammar_admissible
+        order_list = [idx for idx in order.tolist() if adm_flags[idx]]
+    else:
+        order_list = order.tolist()
     rank_ms = (time.perf_counter() - tr0) * 1e3
 
     ts_init0 = time.perf_counter_ns()
@@ -1268,7 +1301,7 @@ def evaluate_task_lazy_c0(
     cert_ns_nom = (time.perf_counter_ns() - ts_init0) if uses_hard_c0 else 0
 
     nom_solved = False
-    nom_strict_solved = False
+    nom_first_return_adm = False
     nom_evaluated_indices: List[int] = []
     nom_skipped_indices: List[int] = []
     nom_online_obs: List[Tuple[int, bool, float, int]] = []
@@ -1282,11 +1315,10 @@ def evaluate_task_lazy_c0(
     first_pass_eval: Optional[int] = None
     first_pass_io_evals: Optional[int] = None
     first_pass_wall_ms: Optional[float] = None
-    first_pass_strict_admissible: bool = False
+    first_pass_return_adm: bool = False
 
     cum_evals = 0
     cum_io_evals = 0
-    order_list = order.tolist()
     n_ord = len(order_list)
     pos = 0
 
@@ -1335,7 +1367,10 @@ def evaluate_task_lazy_c0(
             soundness_conflicts += 1
             raise AssertionError(f"SOUNDNESS CONFLICT: {pt.task.task_id} {pk}")
 
-        is_adm = pt.admissible_flags[idx]
+        is_adm = pt.cand_grammar_admissible[idx]
+        if strict_grammar_only and not is_adm:
+            raise AssertionError(f"Inadmissible candidate reached verifier in strict_grammar_only mode: {pt.task.task_id}")
+
         if in_nominal:
             nom_verif_ns += dt_v_ns
             nom_io_evals += io_ev
@@ -1344,15 +1379,17 @@ def evaluate_task_lazy_c0(
             nom_online_obs.append((idx, passed, obj_j, io_ev))
             if passed:
                 nom_solved = True
-                nom_strict_solved = bool(is_adm)
+                nom_first_return_adm = bool(is_adm)
 
         if passed:
             first_pass_eval = cum_evals
             first_pass_io_evals = cum_io_evals
             first_pass_wall_ms = (time.perf_counter() - t_task0) * 1e3
-            first_pass_strict_admissible = bool(is_adm)
+            first_pass_return_adm = bool(is_adm)
             if pt.pool_solvable is False:
                 raise AssertionError(f"Pool coverage inconsistency on solved task {pt.task.task_id}")
+            if strict_grammar_only and pt.grammar_admissible_pool_solvable is False:
+                raise AssertionError(f"Strict pool coverage inconsistency on solved task {pt.task.task_id}")
             break
 
     if nom_total_ms is None:
@@ -1360,7 +1397,6 @@ def evaluate_task_lazy_c0(
     nom_cert_ms = cert_ns_nom * 1e-6
     nom_verif_ms = nom_verif_ns * 1e-6
 
-    # Evaluator-only skipped-candidate verification timing & live online soundness audit (STRICTLY outside arm timers!)
     skipped_verif_ms_eval_only = 0.0
     skipped_verif_count = len(nom_skipped_indices)
     if measure_skipped_verif and skipped_verif_count > 0:
@@ -1378,20 +1414,27 @@ def evaluate_task_lazy_c0(
         str(b): bool(first_pass_eval is not None and first_pass_eval <= b)
         for b in P4_V2_VERIF_BUDGETS
     }
-    strict_solved_at_budget = {
-        str(b): bool(first_pass_eval is not None and first_pass_eval <= b and first_pass_strict_admissible)
+    first_raw_return_admissible_at_budget = {
+        str(b): bool(first_pass_eval is not None and first_pass_eval <= b and first_pass_return_adm)
         for b in P4_V2_VERIF_BUDGETS
     }
+    strict_solved: Optional[bool] = bool(nom_solved) if strict_grammar_only else None
+    strict_solved_at_budget: Optional[Dict[str, bool]] = (
+        dict(solved_at_budget) if strict_grammar_only else None
+    )
 
     return {
+        "strict_grammar_only": bool(strict_grammar_only),
         "solved": nom_solved,
-        "strict_grammar_solved": nom_strict_solved,
+        "strict_grammar_solved": strict_solved,
+        "first_raw_return_grammar_admissible": bool(nom_solved and nom_first_return_adm),
         "solved_at_budget": solved_at_budget,
         "strict_solved_at_budget": strict_solved_at_budget,
+        "first_raw_return_admissible_at_budget": first_raw_return_admissible_at_budget,
         "first_pass_eval": first_pass_eval,
         "first_pass_io_evals": first_pass_io_evals,
         "first_pass_wall_ms": first_pass_wall_ms,
-        "first_pass_strict_admissible": first_pass_strict_admissible,
+        "first_pass_return_grammar_admissible": first_pass_return_adm,
         "evaluated_indices": nom_evaluated_indices,
         "online_obs": nom_online_obs,
         "cand_evals": len(nom_evaluated_indices),
@@ -1456,20 +1499,27 @@ def compute_conditional_trace_verification_frontier(
     *,
     budgets: Sequence[int] = P4_V2_VERIF_BUDGETS,
 ) -> Dict[str, Any]:
-    """Compute conditional-trace 3-way decomposition across `B in {4, 8, 12, 24}` (raw & strict-grammar)."""
+    """Compute conditional-trace 3-way decomposition across `B in {4, 8, 12, 24}`.
+
+    Distinguishes raw trajectory outcomes (`first_raw_return_grammar_admissible_rate`) from genuine
+    `strict_grammar_only=True` trajectories (`strict_grammar_unconditional_solve`, `None` on raw runs).
+    """
     n_tasks = len(fam_ledger)
     if n_tasks == 0:
         return {
             "frontier_semantics": CONDITIONAL_TRACE_FRONTIER_SEMANTICS,
+            "strict_grammar_only": False,
             "n_tasks": 0,
             "pool_coverage": 0.0,
             "strict_grammar_pool_coverage": 0.0,
             "by_budget": {},
         }
 
+    is_strict_run = all(bool(r.get("strict_grammar_only", False)) for r in fam_ledger)
     n_solvable = sum(1 for r in fam_ledger if r["pool_solvable"])
     n_strict_solvable = sum(1 for r in fam_ledger if r.get("grammar_admissible_pool_solvable", r["pool_solvable"]))
-    pool_cov = float(n_solvable / n_tasks)
+    eff_solvable = n_strict_solvable if is_strict_run else n_solvable
+    pool_cov = float(eff_solvable / n_tasks)
     strict_cov = float(n_strict_solvable / n_tasks)
 
     by_b: Dict[str, Any] = {}
@@ -1484,47 +1534,56 @@ def compute_conditional_trace_verification_frontier(
                 else (r["first_pass_eval"] is not None and r["first_pass_eval"] <= b)
             )
         )
-        n_strict_sol = sum(
+        n_raw_adm = sum(
             1
             for r in fam_ledger
             if (
-                r["strict_solved_at_budget"][bk]
-                if bk in r.get("strict_solved_at_budget", {})
+                r["first_raw_return_admissible_at_budget"][bk]
+                if bk in r.get("first_raw_return_admissible_at_budget", {})
                 else (
                     r["first_pass_eval"] is not None
                     and r["first_pass_eval"] <= b
-                    and bool(r.get("first_pass_strict_admissible", True))
+                    and bool(r.get("first_pass_return_grammar_admissible", True))
                 )
             )
         )
         uncond = float(n_sol / n_tasks)
-        cond = float(n_sol / n_solvable) if n_solvable > 0 else 0.0
+        cond = float(n_sol / eff_solvable) if eff_solvable > 0 else 0.0
         resid = abs(uncond - (pool_cov * cond))
+        raw_adm_rate = float(n_raw_adm / n_tasks)
 
-        s_uncond = float(n_strict_sol / n_tasks)
-        s_cond = float(n_strict_sol / n_strict_solvable) if n_strict_solvable > 0 else 0.0
-        s_resid = abs(s_uncond - (strict_cov * s_cond))
-
-        by_b[bk] = {
+        entry: Dict[str, Any] = {
             "budget_evals": int(b),
             "solved_count": int(n_sol),
-            "pool_solvable_count": int(n_solvable),
+            "pool_solvable_count": int(eff_solvable),
             "n_tasks": int(n_tasks),
             "unconditional_solve": round(uncond, 6),
             "pool_coverage": round(pool_cov, 6),
             "conditional_solve": round(cond, 6),
             "decomposition_residual": float(resid),
-            "strict_grammar_solved_count": int(n_strict_sol),
+            "first_raw_return_grammar_admissible_count": int(n_raw_adm),
+            "first_raw_return_grammar_admissible_rate": round(raw_adm_rate, 6),
             "strict_grammar_pool_solvable_count": int(n_strict_solvable),
-            "strict_grammar_unconditional_solve": round(s_uncond, 6),
             "strict_grammar_pool_coverage": round(strict_cov, 6),
-            "strict_grammar_conditional_solve": round(s_cond, 6),
-            "strict_grammar_decomposition_residual": float(s_resid),
         }
+        if is_strict_run:
+            s_cond = float(n_sol / n_strict_solvable) if n_strict_solvable > 0 else 0.0
+            entry["strict_grammar_solved_count"] = int(n_sol)
+            entry["strict_grammar_unconditional_solve"] = round(uncond, 6)
+            entry["strict_grammar_conditional_solve"] = round(s_cond, 6)
+            entry["strict_grammar_decomposition_residual"] = float(abs(uncond - strict_cov * s_cond))
+        else:
+            entry["strict_grammar_solved_count"] = None
+            entry["strict_grammar_unconditional_solve"] = None
+            entry["strict_grammar_conditional_solve"] = None
+            entry["strict_grammar_decomposition_residual"] = None
+        by_b[bk] = entry
+
     return {
         "frontier_semantics": CONDITIONAL_TRACE_FRONTIER_SEMANTICS,
+        "strict_grammar_only": bool(is_strict_run),
         "n_tasks": int(n_tasks),
-        "pool_solvable_count": int(n_solvable),
+        "pool_solvable_count": int(eff_solvable),
         "pool_coverage": round(pool_cov, 6),
         "strict_grammar_pool_solvable_count": int(n_strict_solvable),
         "strict_grammar_pool_coverage": round(strict_cov, 6),
@@ -1632,6 +1691,11 @@ def _extract_record_metric(rec: Dict[str, Any], metric_key: str) -> float:
     raise KeyError(f"Metric key {metric_key!r} not found in family record")
 
 
+BOOTSTRAP_INFERENCE_NOTE: str = (
+    "conditional_percentile_tail_on_fixed_split_predictions_not_full_retraining_null"
+)
+
+
 def family_clustered_bootstrap_diff(
     fam_records_a: Sequence[Dict[str, Any]],
     fam_records_b: Sequence[Dict[str, Any]],
@@ -1643,11 +1707,12 @@ def family_clustered_bootstrap_diff(
 ) -> Dict[str, Any]:
     """90-family clustered paired bootstrap over `(fam_records_a - fam_records_b)`.
 
-    Supports:
-      - `estimand == "pooled_row_weighted"`: weights every paired `(split, regime, family)` observation equally.
-      - `estimand == "equal_regime_macro"` : computes the exact unweighted average across regimes (`1/R * sum_r mean_r`),
-        matching the headline `macro_regime_solve_rate` estimand while resampling whole families across regimes!
-    Raises `ValueError` on duplicate pairing keys (`P2-3`) and explicitly labels `cluster_bootstrap_percentile_p`.
+    Inference safeguards (`P1-C`, `P2-3`):
+      - Rejects duplicate pairing keys with `ValueError`.
+      - Publishes ONLY explicitly labeled `cluster_bootstrap_percentile_p` (NO unqualified `p_two_sided`),
+        returning `None` whenever `n_families_effective < 2`.
+      - For `equal_regime_macro`, averages strictly over valid bootstrap draws in which ALL regimes are
+        represented (`n_valid_boot_draws`), NEVER plugging in original sample regime means!
     """
     if estimand not in ("pooled_row_weighted", "equal_regime_macro"):
         raise ValueError(f"Unknown estimand: {estimand!r}")
@@ -1656,18 +1721,19 @@ def family_clustered_bootstrap_diff(
     if len(fam_records_a) == 0:
         return {
             "estimand": estimand,
+            "metric_key": metric_key,
             "mean_diff": 0.0,
-            "ci95_low": 0.0,
-            "ci95_high": 0.0,
-            "p_two_sided": 1.0,
-            "cluster_bootstrap_percentile_p": 1.0,
+            "ci95_low": None,
+            "ci95_high": None,
+            "cluster_bootstrap_percentile_p": None,
             "n_families_effective": 0,
+            "n_valid_boot_draws": 0,
+            "inference_note": BOOTSTRAP_INFERENCE_NOTE,
         }
 
     has_keys = all("split_seed" in r and "regime" in r for r in fam_records_a) and all(
         "split_seed" in r and "regime" in r for r in fam_records_b
     )
-    # List of (family_id, regime_id, diff)
     triples: List[Tuple[str, str, float]] = []
     if has_keys:
         seen_a: Set[Tuple[Any, ...]] = set()
@@ -1720,7 +1786,6 @@ def family_clustered_bootstrap_diff(
     fams = sorted({f for f, _, _ in triples})
     fam_idx_map = {f: i for i, f in enumerate(fams)}
     g_eff = len(fams)
-    rng = np.random.default_rng(seed)
 
     if estimand == "pooled_row_weighted":
         s_arr = np.zeros(g_eff, dtype=np.float64)
@@ -1730,18 +1795,34 @@ def family_clustered_bootstrap_diff(
             s_arr[fi] += d
             m_arr[fi] += 1.0
         mean_diff = float(s_arr.sum() / m_arr.sum())
+        if g_eff < 2:
+            return {
+                "estimand": estimand,
+                "metric_key": metric_key,
+                "mean_diff": float(mean_diff),
+                "ci95_low": None,
+                "ci95_high": None,
+                "cluster_bootstrap_percentile_p": None,
+                "n_families_effective": int(g_eff),
+                "n_valid_boot_draws": 0,
+                "inference_note": BOOTSTRAP_INFERENCE_NOTE,
+            }
         if np.all(np.abs(s_arr) <= 1e-15):
             return {
                 "estimand": estimand,
+                "metric_key": metric_key,
                 "mean_diff": 0.0,
                 "ci95_low": 0.0,
                 "ci95_high": 0.0,
-                "p_two_sided": 1.0,
                 "cluster_bootstrap_percentile_p": 1.0,
                 "n_families_effective": int(g_eff),
+                "n_valid_boot_draws": int(n_boot),
+                "inference_note": BOOTSTRAP_INFERENCE_NOTE,
             }
+        rng = np.random.default_rng(seed)
         idx = rng.integers(0, g_eff, size=(int(n_boot), g_eff))
         boot_diffs = s_arr[idx].sum(axis=1) / m_arr[idx].sum(axis=1)
+        n_valid = int(len(boot_diffs))
     else:
         regs = sorted({r for _, r, _ in triples})
         reg_idx_map = {r: j for j, r in enumerate(regs)}
@@ -1756,38 +1837,80 @@ def family_clustered_bootstrap_diff(
 
         reg_means = s_mat.sum(axis=0) / np.maximum(m_mat.sum(axis=0), 1.0)
         mean_diff = float(np.mean(reg_means))
-        if np.all(np.abs(s_mat) <= 1e-15):
+        if g_eff < 2:
             return {
                 "estimand": estimand,
-                "mean_diff": 0.0,
-                "ci95_low": 0.0,
-                "ci95_high": 0.0,
-                "p_two_sided": 1.0,
-                "cluster_bootstrap_percentile_p": 1.0,
+                "metric_key": metric_key,
+                "mean_diff": float(mean_diff),
+                "ci95_low": None,
+                "ci95_high": None,
+                "cluster_bootstrap_percentile_p": None,
                 "n_families_effective": int(g_eff),
+                "n_valid_boot_draws": 0,
+                "inference_note": BOOTSTRAP_INFERENCE_NOTE,
             }
-        idx = rng.integers(0, g_eff, size=(int(n_boot), g_eff))
-        # Shape: (n_boot, n_reg)
-        boot_s = s_mat[idx].sum(axis=1)
-        boot_m = m_mat[idx].sum(axis=1)
-        valid_r = boot_m > 0.0
-        boot_reg_means = np.where(valid_r, boot_s / np.maximum(boot_m, 1.0), reg_means[None, :])
-        boot_diffs = np.mean(boot_reg_means, axis=1)
+        if np.all(np.abs(s_mat) <= 1e-15):
+            rng_z = np.random.default_rng(seed)
+            idx_z = rng_z.integers(0, g_eff, size=(int(n_boot), g_eff))
+            n_val_z = int(np.sum(np.all(m_mat[idx_z].sum(axis=1) > 0.0, axis=1)))
+            return {
+                "estimand": estimand,
+                "metric_key": metric_key,
+                "mean_diff": 0.0,
+                "ci95_low": 0.0 if n_val_z > 0 else None,
+                "ci95_high": 0.0 if n_val_z > 0 else None,
+                "cluster_bootstrap_percentile_p": 1.0 if n_val_z > 0 else None,
+                "n_families_effective": int(g_eff),
+                "n_valid_boot_draws": n_val_z,
+                "inference_note": BOOTSTRAP_INFERENCE_NOTE,
+            }
+
+        rng = np.random.default_rng(seed)
+        # Keep ONLY valid bootstrap draws where ALL regimes have >= 1 resampled observation (NEVER plug in reg_means!)
+        collected: List[np.ndarray] = []
+        tot_collected = 0
+        for _attempt in range(8):
+            idx = rng.integers(0, g_eff, size=(int(n_boot), g_eff))
+            boot_s = s_mat[idx].sum(axis=1)
+            boot_m = m_mat[idx].sum(axis=1)
+            valid_mask = np.all(boot_m > 0.0, axis=1)
+            if np.any(valid_mask):
+                valid_means = np.mean(boot_s[valid_mask] / boot_m[valid_mask], axis=1)
+                collected.append(valid_means)
+                tot_collected += int(valid_means.size)
+                if tot_collected >= int(n_boot):
+                    break
+        if tot_collected == 0:
+            return {
+                "estimand": estimand,
+                "metric_key": metric_key,
+                "mean_diff": float(mean_diff),
+                "ci95_low": None,
+                "ci95_high": None,
+                "cluster_bootstrap_percentile_p": None,
+                "n_families_effective": int(g_eff),
+                "n_valid_boot_draws": 0,
+                "inference_note": BOOTSTRAP_INFERENCE_NOTE,
+            }
+        boot_diffs = np.concatenate(collected)[: int(n_boot)]
+        n_valid = int(boot_diffs.size)
 
     ci_lo = float(np.quantile(boot_diffs, 0.025))
     ci_hi = float(np.quantile(boot_diffs, 0.975))
     n_le = int(np.sum(boot_diffs <= 0.0))
     n_ge = int(np.sum(boot_diffs >= 0.0))
-    p_two = min(1.0, 2.0 * min((n_le + 1.0) / (n_boot + 1.0), (n_ge + 1.0) / (n_boot + 1.0)))
+    p_pct = min(1.0, 2.0 * min((n_le + 1.0) / (n_valid + 1.0), (n_ge + 1.0) / (n_valid + 1.0)))
 
     return {
         "estimand": estimand,
+        "metric_key": metric_key,
         "mean_diff": float(mean_diff),
         "ci95_low": float(ci_lo),
         "ci95_high": float(ci_hi),
-        "p_two_sided": float(p_two),
-        "cluster_bootstrap_percentile_p": float(p_two),
+        "cluster_bootstrap_percentile_p": float(p_pct),
         "n_families_effective": int(g_eff),
+        "n_valid_boot_draws": int(n_valid),
+        "inference_note": BOOTSTRAP_INFERENCE_NOTE,
     }
 
 
@@ -1808,8 +1931,9 @@ def run_p4_v2_arm_on_split(
     pool_k: int = 1000,
     policy_builder: Optional[Callable[..., Any]] = None,
     collect_frontiers: bool = True,
+    strict_grammar_only: bool = False,
 ) -> Dict[str, Any]:
-    """Run one v2 arm on disjoint online SyGuS-SLIA tasks with symmetric cold/amortized cost accounting."""
+    """Run one v2 arm on disjoint online SyGuS-SLIA tasks with complete cold (incl. feature prep) & amortized costs."""
     if arm not in P4_V2_ARMS:
         raise ValueError(f"Unknown P4 v2 arm: {arm!r}; expected one of {P4_V2_ARMS}")
 
@@ -1822,10 +1946,14 @@ def run_p4_v2_arm_on_split(
     tcal_diag: Dict[str, Any] = {}
 
     t_arch0 = time.perf_counter()
-    # Symmetric offline screening cost (P0-7): EVERY learned arm (incl. B00 which drops is_refuted rows!)
-    # consumes offline C0 labels or C0-selected archive rows, so all learned arms pay archive_screen_ms!
+    # Complete cold offline charges for learned arms (P0-B: feature_prep_ms + compile + screen + verif + overhead!)
+    off_feat_ms = float(archive_stats.get("archive_feature_prep_ms", 0.0)) if uses_learning else 0.0
+    on_feat_ms = sum(float(pt.base_feat_prep_ms) for pt in on_tasks) if uses_learning else 0.0
+    feature_prep_ms = off_feat_ms + on_feat_ms
+
     arch_screen_ms = float(archive_stats.get("archive_screen_ms", 0.0)) if uses_learning else 0.0
     arch_verif_ms = float(archive_stats.get("archive_verif_ms", 0.0)) if uses_learning else 0.0
+    arch_overhead_ms = float(archive_stats.get("archive_collection_overhead_ms", 0.0)) if uses_learning else 0.0
     off_compile_ms = float(archive_stats.get("archive_pool_compile_ms", 0.0)) if uses_learning else 0.0
 
     if uses_learning:
@@ -1884,13 +2012,12 @@ def run_p4_v2_arm_on_split(
     arch_fit_ms = (time.perf_counter() - t_arch0) * 1e3
     arch_ms = arch_screen_ms + arch_fit_ms
 
-    # Online sequential evaluation with Lazy Top-Down C0
     cert_ms = 0.0
     rank_ms = 0.0
     verif_ms = 0.0
     online_nom_wall_ms = 0.0
     solved = 0
-    strict_solved = 0
+    raw_return_adm_count = 0
     tot_cand_evals = 0
     tot_io_evals = 0
     tot_c0_calls = 0
@@ -1914,12 +2041,12 @@ def run_p4_v2_arm_on_split(
             base_scores,
             budget_per_task=budget_per_task,
             uses_hard_c0=uses_hard_c0,
+            strict_grammar_only=strict_grammar_only,
             collect_frontiers=collect_frontiers,
         )
         task_rank_ms = score_ms + float(ev["rank_ms"])
         fp_wall = (float(ev["first_pass_wall_ms"]) + score_ms) if ev["first_pass_wall_ms"] is not None else None
 
-        # Continual online update strictly from <= budget_per_task nominal observations!
         upd_ms = 0.0
         obs = ev["online_obs"]
         if obs:
@@ -1974,8 +2101,8 @@ def run_p4_v2_arm_on_split(
         soundness_conflicts += int(ev["soundness_conflicts"])
         if ev["solved"]:
             solved += 1
-        if ev["strict_grammar_solved"]:
-            strict_solved += 1
+        if ev["first_raw_return_grammar_admissible"]:
+            raw_return_adm_count += 1
 
         family_ledger.append({
             "split_seed": int(split_seed),
@@ -1983,24 +2110,28 @@ def run_p4_v2_arm_on_split(
             "archive_mode": str(archive_mode),
             "pool_k": int(pool_k),
             "arm": str(arm),
+            "strict_grammar_only": bool(strict_grammar_only),
             "family_id": str(pt.task.family),
             "track": str(pt.task.track),
             "pool_solvable": bool(pt.pool_solvable),
             "grammar_admissible_pool_solvable": bool(pt.grammar_admissible_pool_solvable),
             "solved": bool(ev["solved"]),
-            "strict_grammar_solved": bool(ev["strict_grammar_solved"]),
+            "strict_grammar_solved": ev["strict_grammar_solved"],
+            "first_raw_return_grammar_admissible": bool(ev["first_raw_return_grammar_admissible"]),
             "solved_at_budget": dict(ev["solved_at_budget"]),
-            "strict_solved_at_budget": dict(ev["strict_solved_at_budget"]),
+            "strict_solved_at_budget": ev["strict_solved_at_budget"],
+            "first_raw_return_admissible_at_budget": dict(ev["first_raw_return_admissible_at_budget"]),
             "first_pass_eval": ev["first_pass_eval"],
             "first_pass_io_evals": ev["first_pass_io_evals"],
             "first_pass_wall_ms": round(fp_wall, 6) if fp_wall is not None else None,
-            "first_pass_strict_admissible": bool(ev["first_pass_strict_admissible"]),
+            "first_pass_return_grammar_admissible": bool(ev["first_pass_return_grammar_admissible"]),
             "cand_evals": int(ev["cand_evals"]),
             "io_evals": int(ev["io_evals"]),
             "c0_calls": int(ev["c0_calls"]),
             "c0_refuted": int(ev["c0_refuted"]),
             "skipped_verif_count": int(ev["skipped_verif_count"]),
             "skipped_verif_ms_eval_only": round(float(ev["skipped_verif_ms_eval_only"]), 6),
+            "feature_prep_ms": round(float(pt.base_feat_prep_ms) if uses_learning else 0.0, 6),
             "pool_compile_ms": round(float(pt.compile_ms) if uses_hard_c0 else 0.0, 6),
             "cert_ms": round(float(ev["cert_ms"]), 6),
             "rank_ms": round(task_rank_total_ms, 6),
@@ -2012,31 +2143,54 @@ def run_p4_v2_arm_on_split(
     cold_compile_ms = off_compile_ms + on_compile_ms
     other_ms = max(0.0, online_nom_wall_ms - (cert_ms + rank_ms + verif_ms))
     total_wall_ms = arch_ms + online_nom_wall_ms
-    cold_total_wall_ms = cold_compile_ms + arch_screen_ms + arch_verif_ms + arch_fit_ms + online_nom_wall_ms
+
+    cold_cost_breakdown_ms = {
+        "feature_prep_ms": float(feature_prep_ms),
+        "cold_compile_ms": float(cold_compile_ms),
+        "archive_screen_ms": float(arch_screen_ms),
+        "archive_verif_ms": float(arch_verif_ms),
+        "archive_collection_overhead_ms": float(arch_overhead_ms),
+        "archive_fit_ms": float(arch_fit_ms),
+        "online_cert_ms": float(cert_ms),
+        "online_rank_ms": float(rank_ms),
+        "online_verif_ms": float(verif_ms),
+        "online_other_ms": float(other_ms),
+    }
+    cold_total_wall_ms = float(sum(cold_cost_breakdown_ms.values()))
+    post_feature_subtotal_ms = float(cold_total_wall_ms - feature_prep_ms)
 
     n_on = max(1, len(on_tasks))
     n_solvable = sum(1 for pt in on_tasks if pt.pool_solvable)
     n_strict_solvable = sum(1 for pt in on_tasks if pt.grammar_admissible_pool_solvable)
-    pool_cov = float(n_solvable / n_on)
+    eff_solvable = n_strict_solvable if strict_grammar_only else n_solvable
+    pool_cov = float(eff_solvable / n_on)
+    raw_pool_cov = float(n_solvable / n_on)
     strict_pool_cov = float(n_strict_solvable / n_on)
     uncond_solve = float(solved / n_on)
-    cond_solve = float(solved / n_solvable) if n_solvable > 0 else 0.0
-    strict_uncond_solve = float(strict_solved / n_on)
-    strict_cond_solve = float(strict_solved / n_strict_solvable) if n_strict_solvable > 0 else 0.0
+    cond_solve = float(solved / eff_solvable) if eff_solvable > 0 else 0.0
+    raw_return_adm_rate = float(raw_return_adm_count / n_on)
+
+    strict_solve_rate: Optional[float] = uncond_solve if strict_grammar_only else None
+    strict_cond_solve_rate: Optional[float] = (
+        (float(solved / n_strict_solvable) if n_strict_solvable > 0 else 0.0) if strict_grammar_only else None
+    )
 
     verif_frontier = compute_conditional_trace_verification_frontier(family_ledger)
     wall_frontier = compute_conditional_trace_wall_frontier(family_ledger)
 
     return {
+        "strict_grammar_only": bool(strict_grammar_only),
         "solve_rate": uncond_solve,
         "pool_coverage": pool_cov,
-        "raw_pool_coverage": pool_cov,
+        "raw_pool_coverage": raw_pool_cov,
         "conditional_solve_rate": cond_solve,
-        "strict_grammar_solve_rate": strict_uncond_solve,
         "strict_grammar_pool_coverage": strict_pool_cov,
-        "strict_grammar_conditional_solve_rate": strict_cond_solve,
+        "strict_grammar_solve_rate": strict_solve_rate,
+        "strict_grammar_conditional_solve_rate": strict_cond_solve_rate,
+        "first_raw_return_grammar_admissible_count": int(raw_return_adm_count),
+        "first_raw_return_grammar_admissible_rate": raw_return_adm_rate,
         "solved_count": int(solved),
-        "strict_grammar_solved_count": int(strict_solved),
+        "strict_grammar_solved_count": int(solved) if strict_grammar_only else None,
         "pool_solvable_count": int(n_solvable),
         "strict_grammar_pool_solvable_count": int(n_strict_solvable),
         "n_on_tasks": int(len(on_tasks)),
@@ -2046,18 +2200,10 @@ def run_p4_v2_arm_on_split(
         "c0_refuted": int(tot_c0_refuted),
         "soundness_conflicts": int(soundness_conflicts),
         "amortized_online_wall_ms": float(online_nom_wall_ms),
+        "post_feature_subtotal_ms": float(post_feature_subtotal_ms),
         "total_wall_ms": float(total_wall_ms),
         "cold_total_wall_ms": float(cold_total_wall_ms),
-        "cold_cost_breakdown_ms": {
-            "cold_compile_ms": float(cold_compile_ms),
-            "archive_screen_ms": float(arch_screen_ms),
-            "archive_verif_ms": float(arch_verif_ms),
-            "archive_fit_ms": float(arch_fit_ms),
-            "online_cert_ms": float(cert_ms),
-            "online_rank_ms": float(rank_ms),
-            "online_verif_ms": float(verif_ms),
-            "online_other_ms": float(other_ms),
-        },
+        "cold_cost_breakdown_ms": cold_cost_breakdown_ms,
         "archive_ingest_ms": float(arch_ms),
         "cert_screen_wall_ms": float(cert_ms),
         "rank_train_ms": float(rank_ms),
@@ -2083,6 +2229,7 @@ def run_p4_v2_single_split(
     pool_k: Optional[int] = None,
     policy_builder: Optional[Callable[..., Any]] = None,
     collect_frontiers: bool = True,
+    strict_grammar_only: bool = False,
 ) -> Dict[str, Any]:
     """Run one independent family-disjoint split across `archive_modes` x `regimes` x `arms`."""
     rng = np.random.default_rng(split_seed)
@@ -2106,6 +2253,7 @@ def run_p4_v2_single_split(
     out: Dict[str, Any] = {
         "split_seed": int(split_seed),
         "pool_k": inferred_k,
+        "strict_grammar_only": bool(strict_grammar_only),
         "archive_modes": {},
         "soundness_conflicts": 0,
     }
@@ -2128,6 +2276,7 @@ def run_p4_v2_single_split(
                 archive_mode=arch_mode,
                 budget_per_task=48,
                 seed=arch_seed,
+                strict_grammar_only=strict_grammar_only,
             )
             arch_res["archive_stats"][reg] = arch_stats
 
@@ -2145,6 +2294,7 @@ def run_p4_v2_single_split(
                     pool_k=inferred_k,
                     policy_builder=policy_builder,
                     collect_frontiers=collect_frontiers,
+                    strict_grammar_only=strict_grammar_only,
                 )
                 reg_res[arm] = r
                 out["soundness_conflicts"] += r["soundness_conflicts"]

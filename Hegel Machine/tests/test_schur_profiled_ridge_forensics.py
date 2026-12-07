@@ -268,3 +268,24 @@ def test_summary_gate_flips_to_fail_when_matrix_identity_or_qr_residual_corrupte
         assert bad_gates["all_passed"] is False
         assert bad_gates["VERDICT"] == "FAIL"
         assert bad_gates["verdict"] == "FAIL"
+
+
+@pytest.mark.parametrize(
+    "bad_field",
+    ["max_abs_err_matrix_lam_WP_Minv_vs_SR_PR", "max_abs_err_QR_factored_vs_explicit", "min_eig_S_R", "min_eig_Q_R"],
+)
+def test_summary_gate_rejects_nan_residuals_and_eigenvalues(bad_field: str) -> None:
+    """Regression test: NaN in any residual or eigenvalue MUST yield FAIL (never masked by Python max/min!)."""
+    bundle = _make_synthetic_bundle(12, heterogeneous_r_weights=True)
+    clean_rec = analyze_design_bundle(bundle)
+    clean_summary = _summarize_domain_records([clean_rec], ["SYN_TEST"])
+
+    bad_rec = copy.deepcopy(clean_rec)
+    bad_rec["verification"]["S_SignedPrior_plus_C0"][bad_field] = float("nan")
+    assert check_record_verification_gate(bad_rec) is False
+    bad_summary = _summarize_domain_records([bad_rec], ["SYN_TEST"])
+    assert bad_summary["global_verification_bounds"]["all_passed"] is False
+    assert bad_summary["global_verification_bounds"]["verdict"] == "FAIL"
+    bad_gates = build_global_gates(bad_summary, clean_summary)
+    assert bad_gates["all_passed"] is False
+    assert bad_gates["VERDICT"] == "FAIL"

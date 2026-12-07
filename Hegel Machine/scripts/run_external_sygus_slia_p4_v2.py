@@ -1,12 +1,12 @@
 """CLI Runner for Upgraded Cost-Fair External SyGuS-Comp 2019 PBE_SLIA Benchmark v2.
 
 Evaluates the 2x2 factorial (`Pool K in {1000, 4000}` x `Capped Archive in {Archive-U, Archive-C0}`)
-with Lazy Top-Down C0 Screening, Strict Grammar-Admissible Coverage Accounting, Cold vs Amortized
-Cost Ledgers, Skipped-Candidate Crossover `c_p / (r * c_v_skipped)`, Conditional Trace Frontiers,
-90-Family Raw Ledgers, and Dual-Estimand (`equal_regime_macro` & `pooled_row_weighted`) Family-Clustered
-Bootstrap Contrasts.
+with Lazy Top-Down C0 Screening, Strict Grammar-Admissible Coverage & Optional Strict-Only Trajectories,
+Complete Cold (incl. Feature Prep & Archive Materialization) vs Post-Feature & Amortized Cost Ledgers,
+Skipped-Candidate Crossover `c_p / (r * c_v_skipped)`, Conditional Trace Frontiers, 90-Family Raw Ledgers,
+and Dual-Estimand (`equal_regime_macro` & `pooled_row_weighted`) Family-Clustered Bootstrap Contrasts.
 
-Hard-guarded (`validate_v2_output_path`) to NEVER overwrite frozen P4 ledgers.
+Hard-guarded (`validate_v2_output_path`) to NEVER overwrite any frozen baseline ledger.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ import json
 import os
 from pathlib import Path
 import time
-from typing import Any, Dict, List, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 for _env_k in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
     os.environ[_env_k] = "1"
@@ -41,22 +41,33 @@ from hegel_machine.cognition.external_sygus_slia_p4_v2 import (
 
 _WORKER_STATE: Dict[str, Any] = {}
 
-_PROTECTED_FROZEN_LEDGER_NAMES = frozenset({
+FROZEN_LEDGER_NAMES = frozenset({
+    "dir_a_step1_conf32.json",
+    "dir_a_step1_dev_freeze_s0_3.json",
+    "dpdt_v2_gate05_killscreen.json",
+    "dpdt_v2_highd_g09_report.json",
+    "dpdt_v2_p1_p2_confirm48_s5000.json",
+    "dpdt_v2_p1_p2_preflight8.json",
+    "dpdt_v2_stage3_native_prog_confirm48_v2.json",
+    "dpdt_v2_stage3_native_prog_pilot8.json",
+    "dpdt_v2_stage3_native_prog_pilot8_v2.json",
     "external_sygus_slia_p4_confirm48_s6000.json",
+    "external_sygus_slia_p4_sanity4.json",
     "forensics_schur_p2_p4.json",
-    "dpdt_v2_native_prog_stage3_confirm48_s4000.json",
-    "dpdt_v2_p1_p2_attribution_confirm48_s5000.json",
 })
 
 
 def validate_v2_output_path(out_path: Path) -> Path:
-    """Refuse overwriting any frozen baseline ledger (including explicit `--out` targets, P2-4)."""
+    """Refuse overwriting any frozen baseline ledger (including explicit `--out` targets, P2-A)."""
     resolved = out_path.resolve()
     name = resolved.name
-    if name in _PROTECTED_FROZEN_LEDGER_NAMES:
+    if name in FROZEN_LEDGER_NAMES:
         raise ValueError(f"Refusing to overwrite protected frozen ledger: {resolved}")
     if name.startswith("external_sygus_slia_p4_") and not name.startswith("external_sygus_slia_p4_v2_"):
         raise ValueError(f"Refusing to write v2 output over non-v2 frozen P4 path: {resolved}")
+    results_dir = (Path(__file__).resolve().parents[1] / "results").resolve()
+    if resolved.parent == results_dir and not name.startswith("external_sygus_slia_p4_v2_"):
+        raise ValueError(f"Outputs inside canonical results/ must start with 'external_sygus_slia_p4_v2_': {resolved}")
     return out_path
 
 
@@ -69,12 +80,19 @@ def _tcal_available() -> bool:
         return False
 
 
-def _init_worker(pool_k: int, archive_modes: Tuple[str, ...], regimes: Tuple[str, ...], arms: Tuple[str, ...]) -> None:
+def _init_worker(
+    pool_k: int,
+    archive_modes: Tuple[str, ...],
+    regimes: Tuple[str, ...],
+    arms: Tuple[str, ...],
+    strict_grammar_only: bool,
+) -> None:
     _WORKER_STATE["pool_k"] = pool_k
     _WORKER_STATE["corpus"] = prepare_sygus_slia_corpus_v2(max_cands=pool_k)
     _WORKER_STATE["archive_modes"] = archive_modes
     _WORKER_STATE["regimes"] = regimes
     _WORKER_STATE["arms"] = arms
+    _WORKER_STATE["strict_grammar_only"] = bool(strict_grammar_only)
 
 
 def _worker_run_split(split_seed: int) -> Dict[str, Any]:
@@ -85,6 +103,7 @@ def _worker_run_split(split_seed: int) -> Dict[str, Any]:
         regimes=_WORKER_STATE["regimes"],
         arms=_WORKER_STATE["arms"],
         pool_k=_WORKER_STATE["pool_k"],
+        strict_grammar_only=_WORKER_STATE["strict_grammar_only"],
     )
 
 
@@ -95,10 +114,12 @@ def _aggregate_cell(
     archive_mode: str,
     regimes: Sequence[str],
     arms: Sequence[str],
+    strict_grammar_only: bool = False,
     n_boot: int = 2000,
 ) -> Dict[str, Any]:
     ckeys = (
         "cold_total_wall_ms",
+        "post_feature_subtotal_ms",
         "amortized_online_wall_ms",
         "total_wall_ms",
         "archive_ingest_ms",
@@ -109,9 +130,11 @@ def _aggregate_cell(
         "other_overhead_ms",
     )
     cold_subkeys = (
+        "feature_prep_ms",
         "cold_compile_ms",
         "archive_screen_ms",
         "archive_verif_ms",
+        "archive_collection_overhead_ms",
         "archive_fit_ms",
         "online_cert_ms",
         "online_rank_ms",
@@ -120,9 +143,9 @@ def _aggregate_cell(
     )
     arm_ledgers: Dict[str, List[Dict[str, Any]]] = {a: [] for a in arms}
     arm_reg_sr: Dict[str, Dict[str, List[float]]] = {a: {r: [] for r in regimes} for a in arms}
-    arm_reg_strict_sr: Dict[str, Dict[str, List[float]]] = {a: {r: [] for r in regimes} for a in arms}
+    arm_reg_raw_adm_sr: Dict[str, Dict[str, List[float]]] = {a: {r: [] for r in regimes} for a in arms}
     arm_split_sr: Dict[str, List[float]] = {a: [] for a in arms}
-    arm_split_strict_sr: Dict[str, List[float]] = {a: [] for a in arms}
+    arm_split_raw_adm_sr: Dict[str, List[float]] = {a: [] for a in arms}
     arm_costs: Dict[str, Dict[str, List[float]]] = {a: {k: [] for k in ckeys} for a in arms}
     arm_cold_parts: Dict[str, Dict[str, List[float]]] = {a: {k: [] for k in cold_subkeys} for a in arms}
     arch_stats_list: List[Dict[str, Any]] = []
@@ -133,22 +156,22 @@ def _aggregate_cell(
             arch_stats_list.append(am_block["archive_stats"][r])
         for a in arms:
             rsrs: List[float] = []
-            srsrs: List[float] = []
+            adm_srs: List[float] = []
             cs = {k: 0.0 for k in ckeys}
             cparts = {k: 0.0 for k in cold_subkeys}
             for r in regimes:
                 st = am_block["regimes"][r][a]
                 rsrs.append(float(st["solve_rate"]))
-                srsrs.append(float(st["strict_grammar_solve_rate"]))
+                adm_srs.append(float(st["first_raw_return_grammar_admissible_rate"]))
                 arm_reg_sr[a][r].append(float(st["solve_rate"]))
-                arm_reg_strict_sr[a][r].append(float(st["strict_grammar_solve_rate"]))
+                arm_reg_raw_adm_sr[a][r].append(float(st["first_raw_return_grammar_admissible_rate"]))
                 arm_ledgers[a].extend(st["family_ledger"])
                 for k in ckeys:
                     cs[k] += float(st[k])
                 for k in cold_subkeys:
                     cparts[k] += float(st["cold_cost_breakdown_ms"][k])
             arm_split_sr[a].append(float(np.mean(rsrs)))
-            arm_split_strict_sr[a].append(float(np.mean(srsrs)))
+            arm_split_raw_adm_sr[a].append(float(np.mean(adm_srs)))
             for k in ckeys:
                 arm_costs[a][k].append(cs[k])
             for k in cold_subkeys:
@@ -161,29 +184,42 @@ def _aggregate_cell(
         wf = compute_conditional_trace_wall_frontier(led)
         n_obs = max(1, len(led))
         n_sol = sum(1 for rec in led if rec["solved"])
-        n_strict_sol = sum(1 for rec in led if rec["strict_grammar_solved"])
+        n_raw_adm = sum(1 for rec in led if rec["first_raw_return_grammar_admissible"])
         n_solv = sum(1 for rec in led if rec["pool_solvable"])
         n_strict_solv = sum(1 for rec in led if rec["grammar_admissible_pool_solvable"])
 
+        eff_solv = n_strict_solv if strict_grammar_only else n_solv
         uncond = float(n_sol / n_obs)
-        pcov = float(n_solv / n_obs)
-        cond = float(n_sol / n_solv) if n_solv > 0 else 0.0
-
-        s_uncond = float(n_strict_sol / n_obs)
+        pcov = float(eff_solv / n_obs)
+        cond = float(n_sol / eff_solv) if eff_solv > 0 else 0.0
+        raw_adm_rate = float(n_raw_adm / n_obs)
         s_pcov = float(n_strict_solv / n_obs)
-        s_cond = float(n_strict_sol / n_strict_solv) if n_strict_solv > 0 else 0.0
+
+        macro_sr = round(float(np.mean(arm_split_sr[a])), 5)
+        macro_raw_adm_sr = round(float(np.mean(arm_split_raw_adm_sr[a])), 5)
+        strict_macro_sr: Optional[float] = macro_sr if strict_grammar_only else None
+        strict_pooled_sr: Optional[float] = round(uncond, 5) if strict_grammar_only else None
+        strict_cond_sr: Optional[float] = (
+            round(float(n_sol / n_strict_solv) if n_strict_solv > 0 else 0.0, 5) if strict_grammar_only else None
+        )
 
         arms_summary[a] = {
-            "macro_regime_solve_rate": round(float(np.mean(arm_split_sr[a])), 5),
-            "strict_grammar_macro_regime_solve_rate": round(float(np.mean(arm_split_strict_sr[a])), 5),
+            "strict_grammar_only": bool(strict_grammar_only),
+            "macro_regime_solve_rate": macro_sr,
+            "first_raw_return_grammar_admissible_macro_rate": macro_raw_adm_sr,
+            "strict_grammar_macro_regime_solve_rate": strict_macro_sr,
             "pooled_unconditional_solve": round(uncond, 5),
-            "pooled_raw_pool_coverage": round(pcov, 5),
+            "pooled_pool_coverage": round(pcov, 5),
+            "pooled_raw_pool_coverage": round(float(n_solv / n_obs), 5),
             "pooled_conditional_solve": round(cond, 5),
-            "strict_grammar_pooled_unconditional_solve": round(s_uncond, 5),
+            "first_raw_return_grammar_admissible_pooled_rate": round(raw_adm_rate, 5),
             "strict_grammar_pooled_pool_coverage": round(s_pcov, 5),
-            "strict_grammar_pooled_conditional_solve": round(s_cond, 5),
+            "strict_grammar_pooled_unconditional_solve": strict_pooled_sr,
+            "strict_grammar_pooled_conditional_solve": strict_cond_sr,
             "regime_means": {r: round(float(np.mean(arm_reg_sr[a][r])), 5) for r in regimes},
-            "strict_grammar_regime_means": {r: round(float(np.mean(arm_reg_strict_sr[a][r])), 5) for r in regimes},
+            "first_raw_return_grammar_admissible_regime_means": {
+                r: round(float(np.mean(arm_reg_raw_adm_sr[a][r])), 5) for r in regimes
+            },
             "mean_cand_evals_per_task": round(float(np.mean([rec["cand_evals"] for rec in led])), 3),
             "mean_io_evals_per_task": round(float(np.mean([rec["io_evals"] for rec in led])), 3),
             "mean_c0_calls_per_task": round(float(np.mean([rec["c0_calls"] for rec in led])), 3),
@@ -208,6 +244,10 @@ def _aggregate_cell(
     ]
     macro_contrasts: Dict[str, Any] = {}
     pooled_contrasts: Dict[str, Any] = {}
+    adm_macro_contrasts: Dict[str, Any] = {}
+    adm_pooled_contrasts: Dict[str, Any] = {}
+    adm_metric_key = "strict_grammar_solved" if strict_grammar_only else "first_raw_return_grammar_admissible"
+
     for label, arm_a, arm_b, bseed in contrast_specs:
         if arm_a in arm_ledgers and arm_b in arm_ledgers:
             macro_contrasts[label] = family_clustered_bootstrap_diff(
@@ -226,6 +266,22 @@ def _aggregate_cell(
                 seed=bseed,
                 estimand="pooled_row_weighted",
             )
+            adm_macro_contrasts[label] = family_clustered_bootstrap_diff(
+                arm_ledgers[arm_a],
+                arm_ledgers[arm_b],
+                metric_key=adm_metric_key,
+                n_boot=n_boot,
+                seed=bseed + 1000,
+                estimand="equal_regime_macro",
+            )
+            adm_pooled_contrasts[label] = family_clustered_bootstrap_diff(
+                arm_ledgers[arm_a],
+                arm_ledgers[arm_b],
+                metric_key=adm_metric_key,
+                n_boot=n_boot,
+                seed=bseed + 1000,
+                estimand="pooled_row_weighted",
+            )
 
     all_ledger_rows: List[Dict[str, Any]] = []
     for a in arms:
@@ -238,6 +294,7 @@ def _aggregate_cell(
 
     return {
         "archive_mode": archive_mode,
+        "strict_grammar_only": bool(strict_grammar_only),
         "archive_collection_semantics": sem,
         "frontier_semantics": CONDITIONAL_TRACE_FRONTIER_SEMANTICS,
         "raw_pool_coverage": round(float(raw_corpus_solv / n_c), 6),
@@ -254,13 +311,19 @@ def _aggregate_cell(
             "mean_concrete_verif_calls_per_family": round(
                 float(np.mean([x["mean_concrete_verif_calls_per_family"] for x in arch_stats_list])), 3
             ),
+            "mean_feature_prep_ms": round(float(np.mean([x["archive_feature_prep_ms"] for x in arch_stats_list])), 3),
             "mean_pool_compile_ms": round(float(np.mean([x["archive_pool_compile_ms"] for x in arch_stats_list])), 3),
             "mean_screen_ms": round(float(np.mean([x["archive_screen_ms"] for x in arch_stats_list])), 3),
             "mean_verif_ms": round(float(np.mean([x["archive_verif_ms"] for x in arch_stats_list])), 3),
+            "mean_collection_overhead_ms": round(
+                float(np.mean([x["archive_collection_overhead_ms"] for x in arch_stats_list])), 3
+            ),
         },
         "arms": arms_summary,
         "family_clustered_contrasts_equal_regime_macro": macro_contrasts,
         "family_clustered_contrasts_pooled_row_weighted": pooled_contrasts,
+        "grammar_admissible_contrasts_equal_regime_macro": adm_macro_contrasts,
+        "grammar_admissible_contrasts_pooled_row_weighted": adm_pooled_contrasts,
         "family_raw_ledger": all_ledger_rows,
     }
 
@@ -274,6 +337,7 @@ def main() -> None:
     ap.add_argument("--archive-modes", type=str, default="Archive-U,Archive-C0")
     ap.add_argument("--regimes", type=str, default=",".join(P4_V2_REGIMES))
     ap.add_argument("--arms", type=str, default=None)
+    ap.add_argument("--strict-grammar-only", action="store_true")
     ap.add_argument("--skip-missing-tcal", action="store_true")
     ap.add_argument("--workers", type=int, default=1)
     ap.add_argument("--n-boot", type=int, default=2000)
@@ -281,18 +345,19 @@ def main() -> None:
     ap.add_argument("--out", type=str, default=None)
     args = ap.parse_args()
 
+    mode_tag = "_strict" if args.strict_grammar_only else ""
     if args.phase == "sanity":
         n_splits = args.n_splits or 1
         start_seed = args.start_seed if args.start_seed is not None else 100
-        default_out = f"external_sygus_slia_p4_v2_sanity{n_splits}_s{start_seed}.json"
+        default_out = f"external_sygus_slia_p4_v2_sanity{n_splits}_s{start_seed}{mode_tag}.json"
     elif args.phase == "pilot":
         n_splits = args.n_splits or 8
         start_seed = args.start_seed if args.start_seed is not None else 7000
-        default_out = f"external_sygus_slia_p4_v2_pilot{n_splits}_s{start_seed}.json"
+        default_out = f"external_sygus_slia_p4_v2_pilot{n_splits}_s{start_seed}{mode_tag}.json"
     else:
         n_splits = args.n_splits or 48
         start_seed = args.start_seed if args.start_seed is not None else 6000
-        default_out = f"external_sygus_slia_p4_v2_confirm{n_splits}_s{start_seed}.json"
+        default_out = f"external_sygus_slia_p4_v2_confirm{n_splits}_s{start_seed}{mode_tag}.json"
 
     raw_out_p = Path(args.out) if args.out else (Path(__file__).resolve().parents[1] / "results" / default_out)
     out_p = validate_v2_output_path(raw_out_p)
@@ -336,6 +401,7 @@ def main() -> None:
                     regimes=regimes,
                     arms=arms,
                     pool_k=pk,
+                    strict_grammar_only=args.strict_grammar_only,
                 )
                 for s in seeds
             ]
@@ -343,7 +409,7 @@ def main() -> None:
             with ProcessPoolExecutor(
                 max_workers=args.workers,
                 initializer=_init_worker,
-                initargs=(pk, archive_modes, regimes, arms),
+                initargs=(pk, archive_modes, regimes, arms, args.strict_grammar_only),
             ) as ex:
                 splits = list(ex.map(_worker_run_split, seeds))
 
@@ -356,6 +422,7 @@ def main() -> None:
                 archive_mode=am,
                 regimes=regimes,
                 arms=arms,
+                strict_grammar_only=args.strict_grammar_only,
                 n_boot=args.n_boot,
             )
             if args.omit_raw_ledger:
@@ -365,10 +432,11 @@ def main() -> None:
 
     elapsed = time.perf_counter() - t0
     report = {
-        "benchmark": "SyGuS-Comp 2019 PBE_SLIA_Track v2 (Strict-Grammar Coverage + Symmetric Cold/Amortized Cost + Conditional Trace Frontiers)",
+        "benchmark": "SyGuS-Comp 2019 PBE_SLIA_Track v2 (Strict-Grammar Coverage + Complete Cold/Amortized Cost + Conditional Trace Frontiers)",
         "n_canonical_families": n_families,
         "corpus_manifest_sha256": manifest_hash,
         "phase": args.phase,
+        "strict_grammar_only": bool(args.strict_grammar_only),
         "n_splits": n_splits,
         "seeds": seeds,
         "pool_sizes": list(pool_sizes),
@@ -383,7 +451,9 @@ def main() -> None:
     out_p.parent.mkdir(parents=True, exist_ok=True)
     out_p.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
-    print(f"=== SyGuS-Comp 2019 PBE_SLIA v2 ({args.phase.upper()}, N={n_splits}, {elapsed:.2f}s) ===")
+    print(
+        f"=== SyGuS-Comp 2019 PBE_SLIA v2 ({args.phase.upper()}, strict={args.strict_grammar_only}, N={n_splits}, {elapsed:.2f}s) ==="
+    )
     print(f"Canonical Families={n_families} | SoundnessConflicts={tot_conflicts} | ManifestSHA={manifest_hash[:16]}...")
     for pk in pool_sizes:
         ck = f"K{pk}"
@@ -398,20 +468,20 @@ def main() -> None:
                 f"ref={acs['mean_refuted_rows']:.1f}) ---"
             )
             print(
-                f"{'Arm':30s} | {'Macro':>6s} | {'StrCov':>6s} | {'CondSv':>6s} | "
-                f"{'OnlMs':>6s} | {'ColdMs':>7s} | {'cp/(rcv_sk)':>11s}"
+                f"{'Arm':30s} | {'Macro':>6s} | {'RawAdm':>6s} | {'OnlMs':>7s} | "
+                f"{'PostFt':>7s} | {'ColdMs':>8s} | {'cp/(rcv_sk)':>11s}"
             )
-            print("-" * 102)
+            print("-" * 106)
             for a in arms:
                 st = cell["arms"][a]
                 wf = st["conditional_trace_wall_frontier"]
                 be = f"{wf['break_even_ratio']:.3f}" if wf["break_even_ratio"] is not None else "   N/A"
                 print(
                     f"{a:30s} | {st['macro_regime_solve_rate']:6.4f} | "
-                    f"{st['strict_grammar_pooled_pool_coverage']:6.4f} | "
-                    f"{st['strict_grammar_pooled_conditional_solve']:6.4f} | "
-                    f"{st['costs_ms_per_split']['amortized_online_wall_ms']:6.2f} | "
-                    f"{st['costs_ms_per_split']['cold_total_wall_ms']:7.2f} | {be:>11s}"
+                    f"{st['first_raw_return_grammar_admissible_macro_rate']:6.4f} | "
+                    f"{st['costs_ms_per_split']['amortized_online_wall_ms']:7.2f} | "
+                    f"{st['costs_ms_per_split']['post_feature_subtotal_ms']:7.2f} | "
+                    f"{st['costs_ms_per_split']['cold_total_wall_ms']:8.2f} | {be:>11s}"
                 )
     print(f"\nSaved: {out_p}")
 
