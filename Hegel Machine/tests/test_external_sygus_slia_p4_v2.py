@@ -600,5 +600,20 @@ def test_r4_c3b_b11_dual_inference_and_per_fit_telemetry_aggregation() -> None:
         fts = am["per_fit_telemetry_summary"]
         assert fts is not None and fts["n_fits"] == 4
         assert fts["fallback_reason_counts"] is not None
+        assert fts["max_grad_main_on_refuted_norm"] == 0.0
+        assert fts["max_fisher_refuted_norm"] == 0.0
+        assert fts["mean_telemetry_wall_ms"] is not None and fts["mean_telemetry_wall_ms"] >= 0.0
         if fts["max_fallback_exact_parity_diff"] is not None:
             assert fts["max_fallback_exact_parity_diff"] < 1e-12
+
+    # Edge-case validation on _seed_paired_diff (P1-3)
+    d1 = mod._seed_paired_diff([0.2], [0.1])
+    assert d1["inference_status"] == "insufficient_n_lt_2" and d1["ci95_low"] is None and d1["p_one_sided_gt"] is None
+    dc = mod._seed_paired_diff([0.2, 0.2, 0.2], [0.1, 0.1, 0.1])
+    assert dc["inference_status"] == "degenerate_zero_variance_nonzero_diff" and dc["ci95_low"] is None
+    dz = mod._seed_paired_diff([0.1, 0.2], [0.1, 0.2])
+    assert dz["inference_status"] == "zero_diff_zero_var" and dz["ci95_low"] == 0.0
+    with pytest.raises(ValueError):
+        mod._seed_paired_diff([0.1, 0.2], [0.1])
+    with pytest.raises(ValueError):
+        mod._seed_paired_diff([0.1, float("inf")], [0.1, 0.2])

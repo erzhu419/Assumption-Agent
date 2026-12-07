@@ -24,6 +24,7 @@ Arms (`TCAL_ARMS`):
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Sequence, Tuple
+import time
 import numpy as np
 from scipy.optimize import minimize
 
@@ -861,6 +862,7 @@ class BaseTCALPolicy:
         self._selected_hparams = {"lam_star": best_ls, "lam_2": best_l2, "lam_aux": lam_aux}
 
         # Read-only pre/post subspace alignment & fallback parity telemetry (ZERO effect on fitted model!)
+        t_tel0 = time.perf_counter()
         coupling_active = bool(best_ls > 0.0 and Z_aux.shape[1] > 0)
         if not coupling_active and fallback_reason == "active":
             fallback_reason = "empty_subspace_or_aux"
@@ -869,14 +871,16 @@ class BaseTCALPolicy:
         align_pre_c1 = 0.0
         aux_sub_rank = 0
         fallback_parity_err: Optional[float] = None
-        w_c1_ref, _, _ = _solve_anisotropic_logit(
+        w_c1_ref, b_c1_ref, _ = _solve_anisotropic_logit(
             X_ua, y_u, w_u, iso_best_l2 * np.eye(X_ua.shape[1], dtype=np.float64)
         )
         if not coupling_active:
-            fallback_parity_err = float(np.max(np.abs(W[:, 0] - w_c1_ref))) if W.shape[0] > 0 else 0.0
-        if Z_aux.shape[1] > 0:
+            w_diff = float(np.max(np.abs(W[:, 0] - w_c1_ref))) if W.shape[0] > 0 else 0.0
+            b_diff = float(abs(float(b[0]) - float(b_c1_ref)))
+            fallback_parity_err = float(max(w_diff, b_diff))
+        if Z_aux.shape[1] > 0 and W.shape[0] > 0:
             U_aux, s_aux, _ = np.linalg.svd(W[:, 1:], full_matrices=False)
-            keep = s_aux > 1e-8 * max(float(s_aux[0]), 1e-12)
+            keep = s_aux > 1e-8 * max(float(s_aux[0]), 1e-12) if s_aux.size > 0 else np.zeros(0, dtype=bool)
             if np.any(keep):
                 Uk = U_aux[:, keep]
                 aux_sub_rank = int(Uk.shape[1])
@@ -890,6 +894,7 @@ class BaseTCALPolicy:
                     proj_pre = Uk @ (Uk.T @ w_c1_ref)
                     c_pre = float(np.linalg.norm(proj_pre) / nrm_pre)
                     align_pre_c1 = float(c_pre * c_pre)
+        postfit_tel_ms = (time.perf_counter() - t_tel0) * 1e3
 
         return {
             "selected_hparams": dict(self._selected_hparams),
@@ -914,6 +919,7 @@ class BaseTCALPolicy:
             "n_active_aux_heads": int(Z_aux.shape[1]),
             "active_aux_ids": active_aux_ids,
             "pk_used_refuted_hist": [int(np.sum(pk_used[is_refuted] == k)) for k in range(self.n_proof_kinds)],
+            "_postfit_telemetry_ms": float(postfit_tel_ms),
         }
 
     def _fit_pcst_subspace(
@@ -1142,17 +1148,21 @@ class BaseTCALPolicy:
         self._selected_hparams = {"rank_r": int(best_r), "lam_par": float(best_lpar), "lam_perp": float(best_lperp)}
 
         # Read-only pre/post alignment & fallback parity telemetry (ZERO effect on fitted model!)
+        t_tel0 = time.perf_counter()
         coupling_active = bool(best_r > 0 and U_full.shape[1] > 0 and best_lpar < best_lperp - 1e-15)
         if not coupling_active and fallback_reason == "active":
             fallback_reason = "empty_subspace_or_aux"
-        w_c1_ref, _, _ = _solve_anisotropic_logit(X_ua, y_u, w_u, iso_best_l2 * np.eye(d_a, dtype=np.float64))
-        fallback_parity_err: Optional[float] = (
-            (float(np.max(np.abs(w_act - w_c1_ref))) if d_a > 0 else 0.0) if not coupling_active else None
-        )
+        w_c1_ref, b_c1_ref, _ = _solve_anisotropic_logit(X_ua, y_u, w_u, iso_best_l2 * np.eye(d_a, dtype=np.float64))
+        if not coupling_active:
+            w_diff = float(np.max(np.abs(w_act - w_c1_ref))) if d_a > 0 else 0.0
+            b_diff = float(abs(float(b_val) - float(b_c1_ref)))
+            fallback_parity_err: Optional[float] = float(max(w_diff, b_diff))
+        else:
+            fallback_parity_err = None
         sub_cos = 0.0
         align_post = 0.0
         align_pre_c1 = 0.0
-        if U_full.shape[1] > 0:
+        if U_full.shape[1] > 0 and d_a > 0:
             r_diag = min(max(best_r, 1), U_full.shape[1]) if best_r > 0 else U_full.shape[1]
             Ur = U_full[:, :r_diag]
             nrm_post = float(np.linalg.norm(w_act))
@@ -1165,6 +1175,7 @@ class BaseTCALPolicy:
                 proj_pre = Ur @ (Ur.T @ w_c1_ref)
                 c_pre = float(np.linalg.norm(proj_pre) / nrm_pre)
                 align_pre_c1 = float(c_pre * c_pre)
+        postfit_tel_ms = (time.perf_counter() - t_tel0) * 1e3
 
         return {
             "selected_hparams": dict(self._selected_hparams),
@@ -1187,6 +1198,7 @@ class BaseTCALPolicy:
             "n_active_aux_heads": int(Z_aux.shape[1]),
             "active_aux_ids": active_aux_ids,
             "pk_used_refuted_hist": [int(np.sum(pk_used[is_refuted] == k)) for k in range(self.n_proof_kinds)],
+            "_postfit_telemetry_ms": float(postfit_tel_ms),
         }
 
     def fit_archive(
@@ -1195,7 +1207,7 @@ class BaseTCALPolicy:
         y_pass: np.ndarray,
         sample_weight: np.ndarray,
         is_refuted: np.ndarray,
-        proof_kind_idx: np.ndarray,
+        proof_kind_idx: Optional[np.ndarray] = None,
         family_ids: Optional[Sequence[Any]] = None,
         *,
         y_reg: Optional[np.ndarray] = None,
@@ -1204,7 +1216,20 @@ class BaseTCALPolicy:
         X_arr = np.asarray(X, dtype=np.float64)
         ref = np.asarray(is_refuted, dtype=bool)
         w_arr = np.asarray(sample_weight, dtype=np.float64)
-        pk_arr = np.asarray(proof_kind_idx, dtype=np.int64)
+        # Strict proof-kind no-access contract (P1-1): untyped/clean arms NEVER convert, read, or slice proof_kind_idx!
+        uses_proof_kinds = self.arm in (
+            "C2_AdditiveLogit_C0",
+            "C4a_TCAL_Nuclear_C0",
+            "C4b_PCST_Subspace_C0",
+            "C5a_ShuffledProof_Nuclear_C0",
+            "C5b_ShuffledProof_Subspace_C0",
+        )
+        if uses_proof_kinds:
+            if proof_kind_idx is None:
+                raise ValueError(f"Arm {self.arm} requires proof_kind_idx")
+            pk_arr = np.asarray(proof_kind_idx, dtype=np.int64)
+        else:
+            pk_arr = np.full(X_arr.shape[0], -1, dtype=np.int64)
 
         # Strictly slice unrefuted rows BEFORE reading y_pass for hard-gated arms (guarantees LIK-09 == 0.0!)
         u_mask = ~ref
@@ -1247,7 +1272,9 @@ class BaseTCALPolicy:
         else:
             raise ValueError(f"Unhandled arm: {self.arm}")
 
-        # Read-only design & positive-family telemetry (computed strictly on unrefuted rows!)
+        # Read-only post-fit telemetry (timed separately so archive_fit_ms stays 100% fair vs frozen baselines!)
+        t_tel_outer0 = time.perf_counter()
+        inner_tel_ms = float(info.pop("_postfit_telemetry_ms", 0.0))
         eff_design_rank = 0.0
         if X_u.shape[0] > 0:
             X_ua_diag = X_u[:, self._active_cols]
@@ -1267,13 +1294,14 @@ class BaseTCALPolicy:
                 np.zeros(int(np.sum(ref)), dtype=np.float64),
                 w_arr[ref],
                 np.ones(int(np.sum(ref)), dtype=bool),
-                proof_kind_idx=pk_arr[ref],
+                proof_kind_idx=(pk_arr[ref] if uses_proof_kinds else None),
             )
             g_ref_norm = float(np.linalg.norm(g_ref))
             f_ref_norm = float(np.linalg.norm(f_ref))
         else:
             g_ref_norm = 0.0
             f_ref_norm = 0.0
+        telemetry_wall_ms = inner_tel_ms + (time.perf_counter() - t_tel_outer0) * 1e3
 
         diag = {
             "arm": self.arm,
@@ -1283,6 +1311,7 @@ class BaseTCALPolicy:
             "subspace_alignment_cos": float(info.get("subspace_alignment_cos", 0.0)),
             "grad_main_on_refuted_norm": g_ref_norm,
             "fisher_refuted_norm": f_ref_norm,
+            "telemetry_wall_ms": float(telemetry_wall_ms),
             "n_unrefuted": int(X_u.shape[0]),
             "n_pos_unrefuted": int(np.sum(y_u > 0.5)),
             "n_positive_rows": int(np.sum(y_u > 0.5)),

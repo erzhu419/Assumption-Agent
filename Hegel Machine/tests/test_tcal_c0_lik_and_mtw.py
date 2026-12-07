@@ -609,3 +609,71 @@ def test_bit_exact_regression_against_certified_e44e50064() -> None:
         assert abs(wl2 - wl2_ref) < 1e-12, (arm, wl2, wl2_ref)
         assert abs(pol.b_pass - b_ref) < 1e-12, (arm, pol.b_pass, b_ref)
         assert abs(te_sum - te_ref) < 1e-12, (arm, te_sum, te_ref)
+
+
+def test_codex_r5_poison_proof_kind_intercept_only_and_paired_edge_cases() -> None:
+    """Verify Codex Round-5 P1/P2 fixes:
+    1) Untyped/clean arms NEVER read/convert proof_kind_idx (poison object test).
+    2) Zero-column / intercept-only design does not raise IndexError in nuclear/subspace telemetry.
+    3) Fallback parity checks BOTH weights AND intercept; telemetry_wall_ms is exported.
+    4) Paired-seed helper fails closed on n<2, constant nonzero diff, length mismatch, and NaN.
+    """
+    import importlib.util
+    from pathlib import Path
+
+    class _PoisonProofKind:
+        def __array__(self, *args, **kwargs):
+            raise AssertionError("proof_kind_idx MUST NOT be converted or read by untyped/clean arms!")
+        def __iter__(self):
+            raise AssertionError("proof_kind_idx MUST NOT be iterated by untyped/clean arms!")
+        def __getitem__(self, item):
+            raise AssertionError("proof_kind_idx MUST NOT be indexed by untyped/clean arms!")
+        def __len__(self):
+            raise AssertionError("proof_kind_idx MUST NOT be inspected by untyped/clean arms!")
+
+    ds = _make_synthetic_dataset(101, mode="shared_subspace")
+    d = ds["X_tr"].shape[1]
+    n_pk = ds["n_proof_kinds"]
+    poison = _PoisonProofKind()
+    for arm in ("C0_MSE_B01", "C1_CleanLogit_C0", "C3_BinaryAux_C0", "C3b_UnTypedMatchedSubspace_C0"):
+        pol = build_tcal_policy(arm, d, n_pk, seed=42)
+        diag = pol.fit_archive(ds["X_tr"], ds["y_tr"], ds["w_tr"], ds["ref_tr"], poison, family_ids=ds["fam_tr"])  # type: ignore[arg-type]
+        assert diag["grad_main_on_refuted_norm"] == 0.0
+        assert diag["fisher_refuted_norm"] == 0.0
+        assert diag["telemetry_wall_ms"] >= 0.0
+
+    # Zero-column (intercept-only) design with active auxiliary heads MUST NOT crash on s_aux[0]!
+    n = 30
+    X0 = np.zeros((n, 0), dtype=np.float64)
+    ref0 = np.array([i < 15 for i in range(n)], dtype=bool)
+    y0 = np.array([0.0 if i < 15 else (1.0 if i % 2 == 0 else 0.0) for i in range(n)], dtype=np.float64)
+    w0 = np.ones(n, dtype=np.float64)
+    pk0 = np.array([i % 3 if i < 15 else -1 for i in range(n)], dtype=np.int64)
+    for arm in ("C3_BinaryAux_C0", "C3b_UnTypedMatchedSubspace_C0", "C4a_TCAL_Nuclear_C0", "C4b_PCST_Subspace_C0", "C5a_ShuffledProof_Nuclear_C0"):
+        pol = build_tcal_policy(arm, 0, 3, seed=1)
+        dg = pol.fit_archive(X0, y0, w0, ref0, (None if arm in ("C3_BinaryAux_C0", "C3b_UnTypedMatchedSubspace_C0") else pk0))
+        assert dg["grad_main_on_refuted_norm"] == 0.0
+
+    # Paired-seed edge cases in run_tcal_internal_prog_pilot._paired_seed_stats
+    script_path = Path(__file__).resolve().parents[1] / "scripts" / "run_tcal_internal_prog_pilot.py"
+    spec = importlib.util.spec_from_file_location("run_tcal_internal_prog_pilot", script_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    s1 = mod._paired_seed_stats([0.9], [0.8])
+    assert s1["inference_status"] == "insufficient_n_lt_2"
+    assert s1["ci95_low"] is None and s1["p_one_sided_gt"] is None
+
+    s_const = mod._paired_seed_stats([0.9, 0.9, 0.9], [0.8, 0.8, 0.8])
+    assert s_const["inference_status"] == "degenerate_zero_variance_nonzero_diff"
+    assert s_const["ci95_low"] is None and s_const["p_one_sided_gt"] is None and s_const["t_stat"] is None
+
+    s_zero = mod._paired_seed_stats([0.8, 0.9], [0.8, 0.9])
+    assert s_zero["inference_status"] == "zero_diff_zero_var"
+    assert s_zero["ci95_low"] == 0.0 and s_zero["p_one_sided_gt"] == 1.0
+
+    with pytest.raises(ValueError):
+        mod._paired_seed_stats([0.8, 0.9], [0.8])
+    with pytest.raises(ValueError):
+        mod._paired_seed_stats([0.8, float("nan")], [0.8, 0.9])

@@ -110,24 +110,61 @@ def _worker_run_split(split_seed: int) -> Dict[str, Any]:
 
 
 def _seed_paired_diff(vals_a: Sequence[float], vals_b: Sequence[float]) -> Dict[str, Any]:
-    diffs = np.asarray(vals_a, dtype=np.float64) - np.asarray(vals_b, dtype=np.float64)
+    a_arr = np.asarray(vals_a, dtype=np.float64)
+    b_arr = np.asarray(vals_b, dtype=np.float64)
+    if a_arr.ndim != 1 or b_arr.ndim != 1 or a_arr.shape != b_arr.shape:
+        raise ValueError(f"Paired split arrays must be 1D and equal length; got {a_arr.shape} vs {b_arr.shape}")
+    if not (np.all(np.isfinite(a_arr)) and np.all(np.isfinite(b_arr))):
+        raise ValueError("Paired split arrays must contain only finite values")
+    diffs = a_arr - b_arr
     n = int(diffs.size)
-    mean_d = float(np.mean(diffs)) if n > 0 else 0.0
-    sd_d = float(np.std(diffs, ddof=1)) if n > 1 else 0.0
-    se_d = sd_d / math.sqrt(n) if n > 1 else 0.0
-    if n > 1 and se_d > 0.0:
+    if n == 0:
+        raise ValueError("Paired split arrays must be non-empty")
+    mean_d = float(np.mean(diffs))
+    wins = int(np.sum(diffs > 1e-12))
+    ties = int(np.sum(np.abs(diffs) <= 1e-12))
+    losses = int(np.sum(diffs < -1e-12))
+    if n < 2:
+        return {
+            "estimand": "seed_paired_equal_regime_macro_on_frozen_90_family_corpus",
+            "n_splits": n,
+            "mean_diff": mean_d,
+            "paired_sd": None,
+            "se": None,
+            "ci95_low": None,
+            "ci95_high": None,
+            "t_stat": None,
+            "p_one_sided_gt": None,
+            "p_two_sided": None,
+            "inference_status": "insufficient_n_lt_2",
+            "wins": wins,
+            "ties": ties,
+            "losses": losses,
+        }
+    sd_d = float(np.std(diffs, ddof=1))
+    se_d = sd_d / math.sqrt(n)
+    if se_d > 1e-12:
         t_crit = float(scipy_stats.t.ppf(0.975, df=n - 1))
-        ci_lo = mean_d - t_crit * se_d
-        ci_hi = mean_d + t_crit * se_d
-        t_stat = mean_d / se_d
-        p_one = float(scipy_stats.t.sf(t_stat, df=n - 1))
-        p_two = float(2.0 * min(p_one, 1.0 - p_one))
-    else:
-        ci_lo = mean_d
-        ci_hi = mean_d
+        ci_lo: Optional[float] = float(mean_d - t_crit * se_d)
+        ci_hi: Optional[float] = float(mean_d + t_crit * se_d)
+        t_stat: Optional[float] = float(mean_d / se_d)
+        p_one: Optional[float] = float(scipy_stats.t.sf(t_stat, df=n - 1))
+        p_two: Optional[float] = float(2.0 * min(p_one, 1.0 - p_one))
+        inf_status = "ok"
+    elif abs(mean_d) <= 1e-15:
+        ci_lo = 0.0
+        ci_hi = 0.0
         t_stat = 0.0
-        p_one = 1.0 if mean_d <= 0.0 else 0.0
+        p_one = 1.0
         p_two = 1.0
+        inf_status = "zero_diff_zero_var"
+    else:
+        ci_lo = None
+        ci_hi = None
+        t_stat = None
+        p_one = None
+        p_two = None
+        inf_status = "degenerate_zero_variance_nonzero_diff"
     return {
         "estimand": "seed_paired_equal_regime_macro_on_frozen_90_family_corpus",
         "n_splits": n,
@@ -139,9 +176,10 @@ def _seed_paired_diff(vals_a: Sequence[float], vals_b: Sequence[float]) -> Dict[
         "t_stat": t_stat,
         "p_one_sided_gt": p_one,
         "p_two_sided": p_two,
-        "wins": int(np.sum(diffs > 1e-12)),
-        "ties": int(np.sum(np.abs(diffs) <= 1e-12)),
-        "losses": int(np.sum(diffs < -1e-12)),
+        "inference_status": inf_status,
+        "wins": wins,
+        "ties": ties,
+        "losses": losses,
     }
 
 
@@ -224,6 +262,9 @@ def _aggregate_cell(
                         "auxiliary_fit_converged": td.get("auxiliary_fit_converged"),
                         "alignment_pre_c1": round(float(td["alignment_pre_c1"]), 6) if td.get("alignment_pre_c1") is not None else None,
                         "alignment_post": round(float(td["alignment_post"]), 6) if td.get("alignment_post") is not None else None,
+                        "grad_main_on_refuted_norm": float(td["grad_main_on_refuted_norm"]) if td.get("grad_main_on_refuted_norm") is not None else None,
+                        "fisher_refuted_norm": float(td["fisher_refuted_norm"]) if td.get("fisher_refuted_norm") is not None else None,
+                        "telemetry_wall_ms": round(float(td["telemetry_wall_ms"]), 4) if td.get("telemetry_wall_ms") is not None else None,
                         "fallback_exact_parity_max_abs_diff": (
                             float(td["fallback_exact_parity_max_abs_diff"])
                             if td.get("fallback_exact_parity_max_abs_diff") is not None
@@ -281,12 +322,18 @@ def _aggregate_cell(
             des_ranks = [float(x["effective_design_rank"]) for x in ft_list if x.get("effective_design_rank") is not None]
             apre_vals = [float(x["alignment_pre_c1"]) for x in act_entries if x.get("alignment_pre_c1") is not None]
             apost_vals = [float(x["alignment_post"]) for x in act_entries if x.get("alignment_post") is not None]
+            gref_vals = [float(x["grad_main_on_refuted_norm"]) for x in ft_list if x.get("grad_main_on_refuted_norm") is not None]
+            fref_vals = [float(x["fisher_refuted_norm"]) for x in ft_list if x.get("fisher_refuted_norm") is not None]
+            tel_vals = [float(x["telemetry_wall_ms"]) for x in ft_list if x.get("telemetry_wall_ms") is not None]
             ft_summary = {
                 "n_fits": len(ft_list),
                 "n_active": sum(1 for x in act_entries if x.get("coupling_active")),
                 "activation_rate": round(float(sum(1 for x in act_entries if x.get("coupling_active")) / len(act_entries)), 5) if act_entries else None,
                 "fallback_reason_counts": fb_counts if act_entries else None,
                 "max_fallback_exact_parity_diff": float(max(par_vals)) if par_vals else None,
+                "max_grad_main_on_refuted_norm": float(max(gref_vals)) if gref_vals else None,
+                "max_fisher_refuted_norm": float(max(fref_vals)) if fref_vals else None,
+                "mean_telemetry_wall_ms": round(float(np.mean(tel_vals)), 4) if tel_vals else None,
                 "mean_n_positive_rows": round(float(np.mean(pos_rows)), 3) if pos_rows else None,
                 "mean_n_positive_families": round(float(np.mean(pos_fams)), 3) if pos_fams else None,
                 "mean_effective_design_rank": round(float(np.mean(des_ranks)), 3) if des_ranks else None,
@@ -464,6 +511,8 @@ def main() -> None:
     out_p = validate_v2_output_path(raw_out_p)
 
     seeds = list(range(start_seed, start_seed + n_splits))
+    if len(set(seeds)) != len(seeds):
+        raise ValueError(f"Duplicate split seeds are not allowed: {seeds}")
     pool_sizes = tuple(int(x.strip()) for x in args.pool_sizes.split(",") if x.strip())
     for pk in pool_sizes:
         if pk <= 0:

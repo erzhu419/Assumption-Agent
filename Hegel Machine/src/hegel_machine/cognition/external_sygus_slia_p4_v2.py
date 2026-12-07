@@ -1993,14 +1993,25 @@ def run_p4_v2_arm_on_split(
                 )
                 w_arch = np.asarray([_step1_offline_weight(bool(tr["passed"])) for tr in off_logs], dtype=np.float64)
                 ref_arch = np.asarray([bool(tr["is_refuted"]) for tr in off_logs], dtype=bool)
-                pk_arch = np.asarray(
-                    [
-                        int(tr["proof_kind_idx"])
-                        if "proof_kind_idx" in tr
-                        else (SLIA_PROOF_INDEX[tr["proof_kind"]] if tr["proof_kind"] is not None else -1)
-                        for tr in off_logs
-                    ],
-                    dtype=np.int64,
+                arm_uses_proof_kinds = arm in (
+                    "C2_AdditiveLogit_C0",
+                    "C4a_TCAL_Nuclear_C0",
+                    "C4b_PCST_Subspace_C0",
+                    "C5a_ShuffledProof_Nuclear_C0",
+                    "C5b_ShuffledProof_Subspace_C0",
+                )
+                pk_arch: Optional[np.ndarray] = (
+                    np.asarray(
+                        [
+                            int(tr["proof_kind_idx"])
+                            if "proof_kind_idx" in tr
+                            else (SLIA_PROOF_INDEX[tr["proof_kind"]] if tr["proof_kind"] is not None else -1)
+                            for tr in off_logs
+                        ],
+                        dtype=np.int64,
+                    )
+                    if arm_uses_proof_kinds
+                    else None
                 )
                 fam_arch = [str(tr.get("family_id", tr.get("task_id", "fam"))) for tr in off_logs]
                 tcal_diag = tcal_pol.fit_archive(
@@ -2012,7 +2023,9 @@ def run_p4_v2_arm_on_split(
                     family_ids=fam_arch,
                     y_reg=y_reg_arch,
                 ) or {}
-    arch_fit_ms = (time.perf_counter() - t_arch0) * 1e3
+    raw_arch_fit_ms = (time.perf_counter() - t_arch0) * 1e3
+    telemetry_wall_ms = min(raw_arch_fit_ms, float(tcal_diag.get("telemetry_wall_ms", 0.0)))
+    arch_fit_ms = max(0.0, raw_arch_fit_ms - telemetry_wall_ms)
     arch_ms = arch_screen_ms + arch_fit_ms
 
     cert_ms = 0.0

@@ -209,7 +209,14 @@ def _run_tcal_arm_on_regime(
     # Construct screener BEFORE ingest timer (matches P1P2Agent.__init__ boundary identically!)
     screener = adapter.build_screener()
 
-    # Collect offline design matrices cleanly (base features ONLY; canonical proof_kind & true world_id separately!)
+    # Collect offline design matrices cleanly (base features ONLY; untyped/clean arms NEVER extract proof kinds!)
+    arm_uses_proof_kinds = arm in (
+        "C2_AdditiveLogit_C0",
+        "C4a_TCAL_Nuclear_C0",
+        "C4b_PCST_Subspace_C0",
+        "C5a_ShuffledProof_Nuclear_C0",
+        "C5b_ShuffledProof_Subspace_C0",
+    )
     t_arch0 = time.perf_counter()
     X_list, y_bin_list, y_reg_list, w_list, ref_list, pk_list = [], [], [], [], [], []
     for tr in logs:
@@ -219,7 +226,8 @@ def _run_tcal_arm_on_regime(
         y_reg_list.append(yr)
         w_list.append(wt)
         ref_list.append(bool(tr.verdict.is_refuted))
-        pk_list.append(_canonical_prog_proof_idx(tr.verdict))
+        if arm_uses_proof_kinds:
+            pk_list.append(_canonical_prog_proof_idx(tr.verdict))
 
     n_pk = len(_PROG_PROOF_KINDS) + 1
     pol = build_tcal_policy(arm, adapter.base_feat_dim, n_pk, seed=seed)
@@ -228,13 +236,15 @@ def _run_tcal_arm_on_regime(
         np.asarray(y_bin_list, dtype=np.float64),
         np.asarray(w_list, dtype=np.float64),
         np.asarray(ref_list, dtype=bool),
-        np.asarray(pk_list, dtype=np.int64),
+        (np.asarray(pk_list, dtype=np.int64) if arm_uses_proof_kinds else None),
         family_ids=list(world_ids),
         y_reg=np.asarray(y_reg_list, dtype=np.float64),
     )
     diag["n_source_worlds"] = len(set(world_ids))
     diag["canonical_proof_kinds"] = list(_PROG_PROOF_KINDS)
-    arch_ingest_ms = arch_screen_ms + (time.perf_counter() - t_arch0) * 1e3
+    raw_fit_ms = (time.perf_counter() - t_arch0) * 1e3
+    tel_wall_ms = min(raw_fit_ms, float(diag.get("telemetry_wall_ms", 0.0)))
+    arch_ingest_ms = arch_screen_ms + max(0.0, raw_fit_ms - tel_wall_ms)
 
     cert_ms = rank_ms = verif_ms = ret_ms = online_wall_ms = 0.0
     online_admitted_conflicts = 0
@@ -344,6 +354,7 @@ def _run_tcal_arm_on_regime(
         "verif_ms": float(verif_ms),
         "retention_audit_ms": float(ret_ms),
         "other_overhead_ms": float(max(0.0, online_wall_ms - acc_on)),
+        "telemetry_wall_ms": float(tel_wall_ms),
         "offline_exhaustive_soundness_conflicts": int(off_soundness_conflicts),
         "online_admitted_conflicts": int(online_admitted_conflicts),
         "retention_violations": int(ret_v),
@@ -396,27 +407,62 @@ def _run_seed_block_worker(
 
 
 def _paired_seed_stats(a_vals: Sequence[float], b_vals: Sequence[float]) -> Dict[str, Any]:
-    diffs = np.asarray(a_vals, dtype=np.float64) - np.asarray(b_vals, dtype=np.float64)
+    a_arr = np.asarray(a_vals, dtype=np.float64)
+    b_arr = np.asarray(b_vals, dtype=np.float64)
+    if a_arr.ndim != 1 or b_arr.ndim != 1 or a_arr.shape != b_arr.shape:
+        raise ValueError(f"Paired inputs must be 1D arrays of equal length; got {a_arr.shape} vs {b_arr.shape}")
+    if not (np.all(np.isfinite(a_arr)) and np.all(np.isfinite(b_arr))):
+        raise ValueError("Paired inputs must contain only finite values")
+    diffs = a_arr - b_arr
     n = int(diffs.size)
-    mean_d = float(np.mean(diffs)) if n > 0 else 0.0
-    sd_d = float(np.std(diffs, ddof=1)) if n > 1 else 0.0
-    se_d = sd_d / math.sqrt(n) if n > 1 else 0.0
-    if n > 1 and se_d > 0.0:
-        t_crit = float(scipy_stats.t.ppf(0.975, df=n - 1))
-        ci_lo = mean_d - t_crit * se_d
-        ci_hi = mean_d + t_crit * se_d
-        t_stat = mean_d / se_d
-        p_one_sided_gt = float(scipy_stats.t.sf(t_stat, df=n - 1))
-        p_two_sided = float(2.0 * min(p_one_sided_gt, 1.0 - p_one_sided_gt))
-    else:
-        ci_lo = mean_d
-        ci_hi = mean_d
-        t_stat = 0.0
-        p_one_sided_gt = 1.0 if mean_d <= 0.0 else 0.0
-        p_two_sided = 1.0
+    if n == 0:
+        raise ValueError("Paired inputs must be non-empty")
+    mean_d = float(np.mean(diffs))
     wins = int(np.sum(diffs > 1e-12))
     ties = int(np.sum(np.abs(diffs) <= 1e-12))
     losses = int(np.sum(diffs < -1e-12))
+    if n < 2:
+        return {
+            "n_blocks": n,
+            "mean_diff": mean_d,
+            "paired_sd": None,
+            "se": None,
+            "ci95_low": None,
+            "ci95_high": None,
+            "min_diff": float(np.min(diffs)),
+            "max_diff": float(np.max(diffs)),
+            "t_stat": None,
+            "p_one_sided_gt": None,
+            "p_two_sided": None,
+            "inference_status": "insufficient_n_lt_2",
+            "wins": wins,
+            "ties": ties,
+            "losses": losses,
+        }
+    sd_d = float(np.std(diffs, ddof=1))
+    se_d = sd_d / math.sqrt(n)
+    if se_d > 1e-12:
+        t_crit = float(scipy_stats.t.ppf(0.975, df=n - 1))
+        ci_lo: Optional[float] = float(mean_d - t_crit * se_d)
+        ci_hi: Optional[float] = float(mean_d + t_crit * se_d)
+        t_stat: Optional[float] = float(mean_d / se_d)
+        p_one_sided_gt: Optional[float] = float(scipy_stats.t.sf(t_stat, df=n - 1))
+        p_two_sided: Optional[float] = float(2.0 * min(p_one_sided_gt, 1.0 - p_one_sided_gt))
+        inf_status = "ok"
+    elif abs(mean_d) <= 1e-15:
+        ci_lo = 0.0
+        ci_hi = 0.0
+        t_stat = 0.0
+        p_one_sided_gt = 1.0
+        p_two_sided = 1.0
+        inf_status = "zero_diff_zero_var"
+    else:
+        ci_lo = None
+        ci_hi = None
+        t_stat = None
+        p_one_sided_gt = None
+        p_two_sided = None
+        inf_status = "degenerate_zero_variance_nonzero_diff"
     return {
         "n_blocks": n,
         "mean_diff": mean_d,
@@ -424,11 +470,12 @@ def _paired_seed_stats(a_vals: Sequence[float], b_vals: Sequence[float]) -> Dict
         "se": se_d,
         "ci95_low": ci_lo,
         "ci95_high": ci_hi,
-        "min_diff": float(np.min(diffs)) if n > 0 else 0.0,
-        "max_diff": float(np.max(diffs)) if n > 0 else 0.0,
+        "min_diff": float(np.min(diffs)),
+        "max_diff": float(np.max(diffs)),
         "t_stat": t_stat,
         "p_one_sided_gt": p_one_sided_gt,
         "p_two_sided": p_two_sided,
+        "inference_status": inf_status,
         "wins": wins,
         "ties": ties,
         "losses": losses,
@@ -447,6 +494,8 @@ def main() -> None:
     args = ap.parse_args()
 
     seeds = _parse_seeds(args.seeds)
+    if len(set(seeds)) != len(seeds):
+        raise ValueError(f"Duplicate seeds are not allowed: {seeds}")
     regimes = [r.strip() for r in args.regimes.split(",") if r.strip()]
     arms = [a.strip() for a in args.arms.split(",") if a.strip()]
 
