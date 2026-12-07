@@ -1,21 +1,30 @@
 """Isolated unit & integration tests for Gate 2 G2-1 Native `internal prog` Dual-Mode Harness.
 
-Covers ALDD-G2-1-T1..T7:
+Covers ALDD-G2-1-T1 through T11.
   - T1: Hard confirmation-seed `PermissionError` seal on seeds `6000..6031`.
   - T2: Bernoulli-Laplace Newton-IRLS MAP stationarity, MacKay uncertainty shrinkage, Laplace BF.
-  - T3: Exact deduplicated cavity prior (`E_cav` disjoint from `E_own`, zero double-counting).
+  - T3: Exact cavity evidence exclusion for the diagonal empirical-Bayes prior.
   - T4: Exact `K2` independent replay all-candidate parity (`<= 1e-10`) + NaN corruption isolation!
   - T5: Dual-mode `Reset` vs `Continual` online memory isolation & zero safety/freshness violations.
   - T6: Full 10-arm + K2 parity integration smoke on dev seed `200` (`T1_NativeRelated`, `T4_NativeCompOOD`).
-  - T7: All 5 mutually exclusive terminal outcomes of `evaluate_g2_1_exit_matrix` (incl. NaN K2 & T3 NI).
+  - T7: Fail-closed inputs, formal decision predicates and individual Holm-adjusted p-values.
+  - T8: Atomic queried and offline observations with clean retries.
+  - T9: Frozen cohort validation, exhaustive C0 audit and cumulative Reset counters.
+  - T10: Global pooling, paired catalog priorities and Reset authority isolation.
+  - T11: Matched tape replay, fixed-denominator endpoints and manifest SHA-256.
 """
 
 from __future__ import annotations
 
+from dataclasses import replace
+import hashlib
 import math
+from pathlib import Path
+from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from hegel_machine.cognition import aldd_v2_native_prog_g2_1 as g2
 from hegel_machine.cognition.aldd_v2_kernel import EvidenceLedger, EvidenceRecord
 from hegel_machine.cognition.aldd_v2_native_prog import ALL_PROG_GROUPS, PROG_STAT_GROUP_DIMS
 from hegel_machine.cognition.aldd_v2_native_prog_g2_1 import (
@@ -39,9 +48,10 @@ from hegel_machine.cognition.dir_a_continual_policy import (
 from hegel_machine.cognition.dpdt_v2_native_prog_stage3 import generate_stage3_native_prog_stream
 
 
-def test_g2_1_t1_confirmation_seeds_hard_sealed() -> None:
+def test_g2_1_t1_confirmation_seeds_hard_sealed(monkeypatch) -> None:
     """ALDD-G2-1-T1: Confirmation seeds 6000..6031 MUST raise PermissionError unless explicitly unsealed."""
-    for s in (6000, 6015, 6031):
+    monkeypatch.setattr(g2, "generate_stage3_native_prog_stream", lambda *a, **kw: pytest.fail("world generation"))
+    for s in range(6000, 6032):
         with pytest.raises(PermissionError, match="LOCKED"):
             run_g2_1_study(
                 block_seeds=(s,),
@@ -51,6 +61,141 @@ def test_g2_1_t1_confirmation_seeds_hard_sealed() -> None:
                 n_on=1,
                 allow_confirmation_seeds=False,
             )
+
+
+@pytest.mark.parametrize("kind", ["native", "flat", "positive"])
+def test_g2_1_t8_atomic_queried_and_offline_retry(kind, monkeypatch) -> None:
+    """Paid observation failures must preserve every piece of state required for clean retry."""
+    import pickle
+    from dataclasses import replace
+    from hegel_machine.cognition import aldd_v2_native_prog_g2_1 as g2
+
+    def fresh():
+        if kind == "native":
+            return NativeBernoulliALDDLearner(record_events=True)
+        if kind == "flat":
+            return g2.FlatBernoulliBankControl("K7b")
+        return g2.PositiveIntentBankControl()
+
+    x = np.ones(PROG_STAT_DIM)
+    rec = EvidenceRecord("paid", "task", "scope", "v", x, 0, 1.0)
+    learner, clean = fresh(), fresh()
+    before = pickle.dumps(learner)
+    with pytest.raises(ValueError):
+        learner.observe_queried(rec, {0: float("nan")})
+    assert pickle.dumps(learner) == before
+    with pytest.raises(ValueError):
+        learner.observe_queried(replace(rec, r=1), {0: 0.5})
+    assert pickle.dumps(learner) == before
+    with pytest.raises(ValueError):
+        learner.observe_offline_batch([rec, replace(rec, y=0.0)])
+    assert pickle.dumps(learner) == before
+
+    # A failed fit must also roll back a successfully staged online score.
+    bad_post = fit_bernoulli_laplace_posterior(x[None], np.array([1.0]))
+    bad_post.cov_laplace[0, 0] = float("nan")
+    with monkeypatch.context() as mp:
+        mp.setattr(g2, "fit_bernoulli_laplace_posterior", lambda *a, **kw: bad_post)
+        with pytest.raises(ValueError):
+            learner.observe_queried(rec, {0: 0.5})
+        with pytest.raises(ValueError):
+            learner.observe_offline_batch([rec])
+    assert pickle.dumps(learner) == before
+
+    for target in (learner, clean):
+        target.observe_queried(rec, {0: 0.5})
+        assert target.aggregator.current_step == 1
+    if kind == "positive":
+        def prediction(model):
+            return model.score_candidates([g2.PROG_ACTIONS[0]], x[None])
+    else:
+        def prediction(model):
+            return model.predict_candidates(x[None])[0]
+    np.testing.assert_array_equal(prediction(learner), prediction(clean))
+    after = pickle.dumps(learner)
+    learner.observe_queried(rec, {0: 0.5})
+    with pytest.raises(ValueError):
+        learner.observe_queried(replace(rec, task_id="conflict"), {0: 0.5})
+    with pytest.raises(ValueError):
+        learner.observe_offline_batch([replace(rec, evidence_id="new"), replace(rec, task_id="conflict")])
+    assert pickle.dumps(learner) == after
+
+
+def test_g2_1_t10_m10_all_or_nothing_global_parent() -> None:
+    """Matching paid labels pool across different intents; conflicting evidence stays isolated."""
+    from hegel_machine.cognition import aldd_v2_native_prog_g2_1 as g2
+
+    adapter = FamilyAdapter("prog")
+    model = g2._build_arm_state("M10_Dynamic_Global", adapter=adapter)
+    flat = g2._build_arm_state("K7b_FlatConceptIndexedModelBank", adapter=adapter)
+    assert model.sharing_mode == "global_all_or_nothing"
+    projection = g2.ProgSemanticProjection(frozenset(range(5)))
+    intents = {projection.phi_static(a): a for a in g2.PROG_ACTIONS}
+    actions = list(intents.values())[:4]
+    x = np.zeros(PROG_STAT_DIM)
+    x[0] = 1.0
+    leaves = []
+    for i, act in enumerate(actions):
+        # Identical inputs with strongly conflicting labels on the last branch give BF > gamma.
+        recs = [EvidenceRecord(f"e{i}_{j}", str(i), "scope", "v", x, 0, float(i < 3)) for j in range(24)]
+        for bank in (model, flat):
+            bank.observe_offline_batch(recs)
+            bank.consolidate_step_knowledge([rec.evidence_id for rec in recs], act)
+        leaves.append(model.sem_to_leaf[projection.phi_static(act)])
+    pooled = [node for node in model.nodes.values() if node["is_lca"]]
+    assert len(pooled) == 1
+    lca = pooled[0]
+    assert lca["sharing_mask"] == ALL_PROG_GROUPS
+    assert lca["semantic_key"] == ("GLOBAL_ALL", leaves[0])
+    assert lca["children_ids"] == set(leaves[:3])
+    assert model.nodes[leaves[3]]["parent_ids"] == {"u0_root"}
+    assert len(flat.heads) == 5
+    assert model.predict_candidates(x[None])[0][0] != flat.predict_candidates(x[None])[0][0]
+
+
+def test_g2_1_t11_native_and_flat_replay_the_recorded_dag_without_discovery(monkeypatch) -> None:
+    from hegel_machine.cognition import aldd_v2_native_prog_g2_1 as g2
+
+    live = NativeBernoulliALDDLearner(record_events=True)
+    rng = np.random.default_rng(41)
+    candidates = rng.normal(size=(5, PROG_STAT_DIM))
+    project = g2.ProgSemanticProjection(frozenset(range(5))).phi_static
+    first = g2.PROG_ACTIONS[0]
+    signature = set(project(first))
+    second = next(a for a in g2.PROG_ACTIONS if 2 <= len(signature.intersection(project(a))) < len(signature))
+    recorded_predictions = {}
+    for i, action in enumerate((first, second, first)):
+        probs, per_expert, _ = live.predict_candidates(candidates)
+        event_id = f"query_{i}"
+        recorded_predictions[event_id] = (probs.copy(), i)
+        rec = EvidenceRecord(event_id, "task", "scope", "v", candidates[i], 0, 1.0)
+        live.observe_queried(rec, {bid: ps[i] for bid, ps in per_expert.items()})
+        live.consolidate_step_knowledge([event_id], action)
+    assert any(event.get("lcas") for event in live.events)
+    assert live.events[-1]["kind"] == "attach_leaf_revisit"
+
+    def unexpected_discovery(*args, **kwargs):
+        pytest.fail("Pure representation replay entered structure discovery")
+
+    monkeypatch.setattr(g2, "_laplace_group_strip_bf", unexpected_discovery)
+    monkeypatch.setattr(NativeBernoulliALDDLearner, "consolidate_step_knowledge", unexpected_discovery)
+    dag = NativeBernoulliALDDLearner(replay_ledger=live.ledger)
+    flat = NativeK2IndependentFlatReplay(live.ledger)
+    for replay in (dag, flat):
+        for event in live.events:
+            chosen = None
+            if event["kind"] == "observe_online":
+                expected, pos = recorded_predictions[event["evidence_id"]]
+                preds, per_expert = replay.predict_candidates(candidates)[:2]
+                np.testing.assert_allclose(preds, expected, atol=1e-10, rtol=0)
+                chosen = {bid: ps[pos] for bid, ps in per_expert.items()}
+            replay.apply_event(event, per_exp_prob=chosen)
+        np.testing.assert_allclose(replay.predict_candidates(candidates)[0], live.predict_candidates(candidates)[0],
+                                   atol=1e-10, rtol=0)
+        assert replay.aggregator.current_step == live.aggregator.current_step
+        assert replay.fit_count == live.fit_count
+    assert dag.nodes == live.nodes
+    assert dag.stale_refits == 0
 
 
 def test_g2_1_t2_bernoulli_laplace_stationarity_and_mackay() -> None:
@@ -221,9 +366,9 @@ def test_g2_1_t5_reset_vs_continual_isolation() -> None:
     assert res_reset["n_non_reused_steps"] > 0 and res_cont["n_non_reused_steps"] > 0
 
 
-def test_g2_1_t6_all_arms_dev_smoke_and_8_component_billing() -> None:
-    """ALDD-G2-1-T6: All 10 timed arms + K2 parity execute cleanly on dev seed 200 with exact 8-component billing."""
-    out = run_g2_1_study(
+@pytest.fixture(scope="module")
+def all_arms_dev_study():
+    return run_g2_1_study(
         block_seeds=(200,),
         regimes=("T1_NativeRelated", "T4_NativeCompOOD"),
         arms=G2_1_TIMED_ARMS,
@@ -231,6 +376,11 @@ def test_g2_1_t6_all_arms_dev_smoke_and_8_component_billing() -> None:
         n_on=2,
         allow_confirmation_seeds=False,
     )
+
+
+def test_g2_1_t6_all_arms_dev_smoke_and_8_component_billing(all_arms_dev_study) -> None:
+    """ALDD-G2-1-T6: Full development run with eight real billing components."""
+    out = all_arms_dev_study
     assert out["is_confirmation_run"] is False
     saf = out["safety_summary"]
     assert saf["false_prunings"] == 0
@@ -257,83 +407,267 @@ def test_g2_1_t6_all_arms_dev_smoke_and_8_component_billing() -> None:
                 assert 0.0 <= rec["solve_at_B"] <= 1.0
 
 
-def test_g2_1_t7_exit_matrix_all_five_mutually_exclusive_outcomes() -> None:
-    """ALDD-G2-1-T7: Unit-test ALL 5 pre-registered terminal outcomes including NaN K2 & T3 NI."""
+def test_g2_1_t9_rejects_invalid_cohorts_before_generation(monkeypatch) -> None:
+    monkeypatch.setattr(g2, "generate_stage3_native_prog_stream", lambda *a, **kw: pytest.fail("world generation"))
+    cohort = tuple(range(6000, 6032))
+    for seeds in ((), (200, 200), (6000,), cohort[:-1], cohort + (200,), cohort[:-1] + (6000,)):
+        with pytest.raises(ValueError):
+            run_g2_1_study(block_seeds=seeds, allow_confirmation_seeds=True)
+    for changed in (
+        {"arms": G2_1_TIMED_ARMS[:-1]}, {"regimes": tuple(reversed(g2.G2_1_ALL_REGIMES))},
+        {"n_off": 5}, {"n_on": 5}, {"n_off": 6.0},
+    ):
+        with pytest.raises(ValueError):
+            run_g2_1_study(block_seeds=cohort, allow_confirmation_seeds=True, **changed)
+
+
+def test_g2_1_t9_all_cells_have_exhaustive_deduplicated_audits(all_arms_dev_study) -> None:
+    out = all_arms_dev_study
+    assert out["terminal_outcome"] == "DEV_NONCONFIRMATORY_ONLY"
+    assert "exit_matrix_evaluation" not in out
+    assert out["dev_diagnostic_exit_preview"]["terminal_outcome"] == "INVALID_OR_INCOMPLETE_INPUT"
+    assert out["safety_summary"]["unauthorized_prunings"] == out["safety_summary"]["future_leakage"] == 0
+    block = out["per_block_results"][0]
+    audited = 0
+    for regime in block["regimes"].values():
+        for mode in ("Reset", "Continual"):
+            for arm in G2_1_TIMED_ARMS:
+                cell = regime[mode][arm]
+                assert cell["audited_prunings"] > 0
+                assert cell["false_prunings"] == 0
+                audited += cell["audited_prunings"]
+    assert 0 < block["unique_c0_gate_audits"] < audited
+
+
+def test_g2_1_t9_records_unauthorized_false_prunings_and_both_leakage_sources(monkeypatch) -> None:
+    # Share a world across the offline/online boundary and repeat a batch clock.
+    _, worlds, _ = generate_stage3_native_prog_stream(200, "T1_NativeRelated", n_off=1, n_on=1)
+    batch = worlds[0].batches[0]
+    world = replace(worlds[0], batches=[batch, batch])
+    monkeypatch.setattr(g2, "generate_stage3_native_prog_stream", lambda *a, **kw: ([world], [world], 0))
+    monkeypatch.setattr(g2, "collect_step1_offline_archive", lambda *a, **kw: [])
+    wrong_certificate_digests = set()
+
+    def invalid_authorization(authority, scope_id, cver, action, *, state, batch, candidate_cert_ids):
+        if g2.PROG_ACTIONS.index(action) % 2:
+            for cert_id in candidate_cert_ids:
+                verified, _ = authority.auth_store.is_hard_refuted(
+                    scope_id, cver, action.digest, state=state, batch=batch, candidate_cert_ids=(cert_id,)
+                )
+                if not verified:
+                    wrong_certificate_digests.add(action.digest)
+                    return True, cert_id  # Issued for this scope but invalid for this candidate.
+        return True, None
+
+    monkeypatch.setattr(g2.NativeProgC0AuthorityAdapter, "is_hard_refuted", invalid_authorization)
+    audited_gate_calls = []
+    def passing_gate(state, batch, action):
+        audited_gate_calls.append(action.digest)
+        return SimpleNamespace(gate_passed=True)
+
+    # No queries can be made at budget zero. Only the exhaustive post-timing audit sees these outcomes.
+    monkeypatch.setattr(g2, "prog_evaluate_gate", passing_gate)
+    out = run_g2_1_study(block_seeds=(200,), regimes=("T1_NativeRelated",),
+                         arms=("NoLearn_C0_RandomOrder", "NoLearn_C0_OriginalOrder"), n_off=1, n_on=1)
+    block = out["per_block_results"][0]
+    assert block["unique_c0_gate_audits"] == len(audited_gate_calls) == len(set(audited_gate_calls)) > 0
+    assert wrong_certificate_digests
+    totals = out["safety_summary"]
+    assert totals["future_leakage"] == 1 + 4  # One cross-stream overlap and one clock fault in each arm/mode.
+    assert totals["false_prunings"] == totals["unauthorized_prunings"] == 8 * len(audited_gate_calls)
+    for mode in ("Reset", "Continual"):
+        for cell in block["regimes"]["T1_NativeRelated"][mode].values():
+            assert cell["false_prunings"] == cell["unauthorized_prunings"] == cell["audited_prunings"] > 0
+
+
+def test_g2_1_t9_reset_stale_counts_and_t10_c0_authority_isolation(monkeypatch) -> None:
+    _, worlds, _ = generate_stage3_native_prog_stream(200, "T1_NativeRelated", n_off=1, n_on=3)
+    worlds = [replace(w, batches=[replace(w.batches[0], contract_version=f"world-{i}")])
+              for i, w in enumerate(worlds)]
+    authorities = []
+    original_authority = g2.NativeProgC0AuthorityAdapter
+
+    def fresh_authority():
+        authority = original_authority()
+        authorities.append(authority)
+        return authority
+
+    original_build = g2._build_arm_state
+    def counted_learner(*args, **kwargs):
+        learner = original_build(*args, **kwargs)
+        learner.stale_refits = 2
+        return learner
+
+    monkeypatch.setattr(g2, "NativeProgC0AuthorityAdapter", fresh_authority)
+    monkeypatch.setattr(g2, "_build_arm_state", counted_learner)
+    result = run_g2_1_arm_stream("ALDD_DAG_LCAComputeOnly", "Reset", adapter=FamilyAdapter("prog"),
+                                 on_worlds=worlds, off_logs=(), budget_per_step=0, step_perm_seed=22)
+    assert result["stale_posterior_refits"] == 2 * len(worlds)
+    assert len(authorities) == len(worlds)
+    assert all(not a.auth_store._revoked_versions for a in authorities)
+    assert all({sig[0] for sig in a._scope_contexts.values()} == {f"world-{i}"}
+               for i, a in enumerate(authorities))
+
+
+def test_g2_1_t10_full_catalog_priority_survives_different_eligible_sets(monkeypatch) -> None:
+    _, worlds, _ = generate_stage3_native_prog_stream(200, "T1_NativeRelated", n_off=1, n_on=1)
+    world = replace(worlds[0], batches=worlds[0].batches[:1])
+    catalog = g2.PROG_ACTIONS
+    assert len(catalog) == 384
+    seed = 134
+    expected = [catalog[i] for i in np.random.default_rng(seed).permutation(384)]
+    subsets = (set(catalog[:7]), set(catalog[2:12]))
+    monkeypatch.setattr(g2.NativeProgC0AuthorityAdapter, "is_hard_refuted", lambda *a, **kw: (False, None))
+    for subset in subsets:
+        selected = []
+        def failing_gate(state, batch, action):
+            selected.append(action)
+            return SimpleNamespace(gate_passed=False, verify_calls=1)
+        monkeypatch.setattr(g2, "prog_is_eligible", lambda state, batch, a: a in subset)
+        monkeypatch.setattr(g2, "prog_evaluate_gate", failing_gate)
+        run_g2_1_arm_stream("NoLearn_C0_RandomOrder", "Continual", adapter=FamilyAdapter("prog"),
+                            on_worlds=[world], off_logs=(), budget_per_step=12, step_perm_seed=seed)
+        assert selected == [a for a in expected if a in subset]
+
+
+def test_g2_1_t11_matched_representation_costs_fixed_denominator_and_manifest(all_arms_dev_study) -> None:
+    out = all_arms_dev_study
+    manifest = Path(g2.__file__).with_name("aldd_v2_g2_1_manifest.json")
+    assert out["manifest_sha256"] == hashlib.sha256(manifest.read_bytes()).hexdigest()
+    primary = "ALDD_DAG_LCAComputeOnly"
+    block = out["per_block_results"][0]
+    k2_ms = aldd_ms = discovery_ms = 0.0
+    for reg in block["regimes"].values():
+        for mode in ("Reset", "Continual"):
+            for arm, cell in reg[mode].items():
+                total = cell["total_exogenous_steps"]
+                reused = cell["reused_steps"]
+                assert total == reused + cell["n_non_reused_steps"] > 0
+                assert cell["reuse_rate"] == pytest.approx(reused / total)
+                assert cell["J_all"] == pytest.approx((reused + cell["n_solved_steps"]) / total)
+            cell = reg[mode][primary]
+            assert cell["aldd_tape_replay_ms"] > 0.0 and cell["k2_tape_replay_ms"] > 0.0
+            live_ms = cell["costs_ms"]["model_fit_and_score_ms"] + cell["costs_ms"]["structure_discover_and_maint_ms"]
+            assert cell["aldd_discovery_plus_fit_over_k2_replay"] == pytest.approx(live_ms / cell["k2_tape_replay_ms"])
+            if mode == "Continual":
+                k2_ms += cell["k2_tape_replay_ms"]
+                aldd_ms += cell["aldd_tape_replay_ms"]
+                discovery_ms += live_ms
+    assert out["per_block_k2_rep_cost_ratio"] == pytest.approx([aldd_ms / k2_ms])
+    assert out["aldd_discovery_plus_fit_over_k2_replay"] == pytest.approx([discovery_ms / k2_ms])
+    for arm in G2_1_TIMED_ARMS:
+        for mode in ("Reset", "Continual"):
+            macro = out["summary_by_arm"][arm]["macro_" + mode.lower()]
+            for field in ("reused_steps", "total_exogenous_steps", "n_solved_steps"):
+                assert macro[field] == sum(reg[mode][arm][field] for reg in block["regimes"].values())
+            assert macro["reuse_rate"] == pytest.approx(macro["reused_steps"] / macro["total_exogenous_steps"])
+            assert macro["J_all"] == pytest.approx((macro["reused_steps"] + macro["n_solved_steps"]) / macro["total_exogenous_steps"])
+
+
+def _g2_1_matrix_inputs(n=16):
+    primary = "ALDD_DAG_LCAComputeOnly"
+    arms = (primary, *G2_1_PRIMARY_COMPARATORS)
+    return {
+        "per_block_macro_cont": {a: [0.75] * n for a in arms},
+        "per_block_macro_reset": {a: [0.65] * n for a in arms},
+        "per_block_cost_cont": {a: [100.0] * n for a in arms},
+        "per_block_t3_cont": {a: [0.70] * n for a in (*arms, "Frozen_SignedPrior_plus_C0")},
+        "per_block_k2_rep_cost_ratio": [0.60] * n,
+        "safety_summary": {
+            "false_prunings": 0, "unauthorized_prunings": 0, "future_leakage": 0,
+            "retention_violations": 0, "stale_posterior_refits": 0, "k2_max_all_cand_prob_diff": 0.0,
+        },
+    }
+
+
+def test_g2_1_t7_safety_and_block_inputs_fail_closed() -> None:
     n = 16
-    p = "ALDD_DAG_LCAComputeOnly"
-    safe_ok = {"false_prunings": 0, "retention_violations": 0, "stale_posterior_refits": 0, "k2_max_all_cand_prob_diff": 0.0}
+    args = _g2_1_matrix_inputs(n)
+    primary = "ALDD_DAG_LCAComputeOnly"
 
-    def _base_maps(aldd_c: list, comp_c: list, aldd_r: list, comp_r: list, aldd_cost: list, comp_cost: list, t3_a: list, t3_c: list):
-        mc = {p: aldd_c, **{c: comp_c for c in G2_1_PRIMARY_COMPARATORS}}
-        mr = {p: aldd_r, **{c: comp_r for c in G2_1_PRIMARY_COMPARATORS}}
-        cc = {p: aldd_cost, **{c: comp_cost for c in G2_1_PRIMARY_COMPARATORS}}
-        t3 = {p: t3_a, "M10_Dynamic_Global": t3_c, "Frozen_SignedPrior_plus_C0": t3_c}
-        return mc, mr, cc, t3
+    def invalid(**changes):
+        result = evaluate_g2_1_exit_matrix(**{**args, **changes})
+        assert (result["terminal_outcome"], result["safety_ok"]) == ("INVALID_OR_INCOMPLETE_INPUT", True)
 
-    # 1. STOP_SAFETY_FAILURE (NaN K2 diff OR false pruning)
-    mc, mr, cc, t3 = _base_maps([0.80] * n, [0.70] * n, [0.60] * n, [0.60] * n, [100.0] * n, [100.0] * n, [0.70] * n, [0.70] * n)
-    r_nan = evaluate_g2_1_exit_matrix(mc, mr, cc, t3, {**safe_ok, "k2_max_all_cand_prob_diff": float("nan")})
-    assert r_nan["terminal_outcome"] == "STOP_SAFETY_FAILURE"
-    r_fp = evaluate_g2_1_exit_matrix(mc, mr, cc, t3, {**safe_ok, "false_prunings": 1})
-    assert r_fp["terminal_outcome"] == "STOP_SAFETY_FAILURE"
+    for omitted in args:
+        result = evaluate_g2_1_exit_matrix(**{k: v for k, v in args.items() if k != omitted})
+        expected = "STOP_SAFETY_FAILURE" if omitted == "safety_summary" else "INVALID_OR_INCOMPLETE_INPUT"
+        assert result["terminal_outcome"] == expected
 
-    # 2. QUALIFIED_STATISTICAL_STRUCTURE (+5 pp gain, positive DiD, T3 NI ok)
-    aldd_c = [0.80 + 0.005 * (i % 3) for i in range(n)]
-    comp_c = [0.74 + 0.005 * (i % 3) for i in range(n)]
-    aldd_r = [0.65 + 0.004 * (i % 3) for i in range(n)]
-    comp_r = [0.65 + 0.004 * (i % 3) for i in range(n)]
-    mc, mr, cc, t3 = _base_maps(aldd_c, comp_c, aldd_r, comp_r, [100.0] * n, [100.0] * n, [0.70] * n, [0.70] * n)
-    r_stat = evaluate_g2_1_exit_matrix(mc, mr, cc, t3, safe_ok)
-    assert r_stat["terminal_outcome"] == "QUALIFIED_STATISTICAL_STRUCTURE"
+    for key in args["safety_summary"]:
+        missing = args["safety_summary"].copy()
+        del missing[key]
+        bad_values = [None, True, -1, 1, float("inf"), float("nan")]
+        if key != "k2_max_all_cand_prob_diff":
+            bad_values.append(0.0)
+        for summary in [missing, *[{**missing, key: v} for v in bad_values]]:
+            result = evaluate_g2_1_exit_matrix(**{**args, "safety_summary": summary,
+                                                 "per_block_k2_rep_cost_ratio": []})
+            assert (result["terminal_outcome"], result["safety_ok"]) == ("STOP_SAFETY_FAILURE", False), summary
 
-    # 2b. T3 NI failure vs Frozen_SignedPrior_plus_C0 MUST block QUALIFIED_STATISTICAL_STRUCTURE!
-    t3_bad = {p: [0.65] * n, "M10_Dynamic_Global": [0.65] * n, "Frozen_SignedPrior_plus_C0": [0.70] * n}
-    r_t3_fail = evaluate_g2_1_exit_matrix(mc, mr, cc, t3_bad, safe_ok)
-    assert r_t3_fail["terminal_outcome"] != "QUALIFIED_STATISTICAL_STRUCTURE"
+    for n_invalid in (0, 1):
+        assert evaluate_g2_1_exit_matrix(**_g2_1_matrix_inputs(n_invalid))["terminal_outcome"] == "INVALID_OR_INCOMPLETE_INPUT"
+    invalid(confirmatory=True)
+    assert evaluate_g2_1_exit_matrix(**_g2_1_matrix_inputs(32), confirmatory=True)["terminal_outcome"] == "CLOSE_INDEPENDENT_ALDD_CLAIM"
+    for key in ("per_block_macro_cont", "per_block_macro_reset", "per_block_cost_cont", "per_block_t3_cont"):
+        track = args[key]
+        invalid(**{key: None})
+        for arm in track:
+            invalid(**{key: {a: v for a, v in track.items() if a != arm}})
+        for values in ([], [0.7] * (n - 1), [float("nan")] * n, [float("inf")] * n, ["0.5"] * n):
+            invalid(**{key: {**track, primary: values}})
+    invalid(per_block_cost_cont={**args["per_block_cost_cont"], primary: [0.0] * n})
+    for bad_k2 in (None, [], [0.5], [0.0] * n, [-0.2] * n, [float("inf")] * n, [float("nan")] * n):
+        invalid(per_block_k2_rep_cost_ratio=bad_k2)
 
-    # 3. QUALIFIED_COMPUTATIONAL_STRUCTURE (within -0.5 pp NI AND cost ratio UCB < 0.80 incl. K2 rep)
-    mc, mr, cc, t3 = _base_maps(
-        [0.75 + 0.001 * (i % 2) for i in range(n)],
-        [0.752 + 0.001 * (i % 2) for i in range(n)],
-        [0.65] * n, [0.65] * n,
-        [65.0 + 0.5 * (i % 2) for i in range(n)],
-        [100.0] * n,
-        [0.70] * n, [0.70] * n,
-    )
-    r_comp = evaluate_g2_1_exit_matrix(mc, mr, cc, t3, safe_ok, per_block_k2_rep_cost_ratio=[0.60 + 0.01 * (i % 2) for i in range(n)])
-    assert r_comp["terminal_outcome"] == "QUALIFIED_COMPUTATIONAL_STRUCTURE"
 
-    # 4. CLOSE_INDEPENDENT_ALDD_CLAIM (clear null < +2 pp AND cost ratio LCB >= 0.80, OR significantly inferior!)
-    mc, mr, cc, t3 = _base_maps(
-        [0.750 + 0.002 * (i % 2) for i in range(n)],
-        [0.750 + 0.002 * (i % 2) for i in range(n)],
-        [0.65] * n, [0.65] * n,
-        [105.0 + 0.5 * (i % 2) for i in range(n)],
-        [100.0] * n,
-        [0.70] * n, [0.70] * n,
-    )
-    r_close = evaluate_g2_1_exit_matrix(mc, mr, cc, t3, safe_ok)
-    assert r_close["terminal_outcome"] == "CLOSE_INDEPENDENT_ALDD_CLAIM"
+def test_g2_1_t7_exit_matrix_qualification_and_exact_close() -> None:
+    n = 16
+    args = _g2_1_matrix_inputs(n)
+    primary = "ALDD_DAG_LCAComputeOnly"
 
-    # 4b. Clear inferiority (-3 pp) MUST map to CLOSE_INDEPENDENT_ALDD_CLAIM even if cost ratio spans 0.80!
-    mc_inf, mr_inf, cc_inf, t3_inf = _base_maps(
-        [0.72 + 0.002 * (i % 2) for i in range(n)],
-        [0.75 + 0.002 * (i % 2) for i in range(n)],
-        [0.65] * n, [0.65] * n,
-        [80.0 + 10.0 * (i % 2) for i in range(n)],
-        [100.0] * n,
-        [0.70] * n, [0.70] * n,
-    )
-    r_inf = evaluate_g2_1_exit_matrix(mc_inf, mr_inf, cc_inf, t3_inf, safe_ok)
-    assert r_inf["terminal_outcome"] == "CLOSE_INDEPENDENT_ALDD_CLAIM"
+    def outcome():
+        return evaluate_g2_1_exit_matrix(**args)["terminal_outcome"]
 
-    # 5. INCONCLUSIVE_CLOSE_FIXED_BUDGET (noisy CI spanning +2.0 pp while mean < +2 pp & cost LCB >= 0.80)
-    mc_inc, mr_inc, cc_inc, t3_inc = _base_maps(
-        [0.765 + (0.03 if i % 2 == 0 else -0.03) for i in range(n)],
-        [0.75] * n,
-        [0.65] * n, [0.65] * n,
-        [105.0] * n, [100.0] * n,
-        [0.70] * n, [0.70] * n,
-    )
-    r_inc = evaluate_g2_1_exit_matrix(mc_inc, mr_inc, cc_inc, t3_inc, safe_ok)
-    assert r_inc["terminal_outcome"] == "INCONCLUSIVE_CLOSE_FIXED_BUDGET"
+    # Equal solves and total cost meet the formal CLOSE rule.
+    assert outcome() == "CLOSE_INDEPENDENT_ALDD_CLAIM"
+    args["per_block_macro_cont"][primary] = [0.80] * n
+    assert outcome() == "QUALIFIED_STATISTICAL_STRUCTURE"
+    args["per_block_t3_cont"]["Frozen_SignedPrior_plus_C0"] = [0.72] * n
+    assert outcome() == "INCONCLUSIVE_CLOSE_FIXED_BUDGET"
+
+    args["per_block_cost_cont"][primary] = [65.0] * n
+    args["per_block_macro_cont"][primary] = [0.748] * n
+    assert outcome() == "INCONCLUSIVE_CLOSE_FIXED_BUDGET"  # T3 NI blocks the computational path too.
+    args["per_block_t3_cont"]["Frozen_SignedPrior_plus_C0"] = [0.70] * n
+    assert outcome() == "QUALIFIED_COMPUTATIONAL_STRUCTURE"
+    args["per_block_k2_rep_cost_ratio"] = [0.80] * n
+    assert outcome() == "INCONCLUSIVE_CLOSE_FIXED_BUDGET"  # K2 cost alone cannot close the claim.
+    args["per_block_macro_cont"][primary] = [0.72] * n
+    assert outcome() == "INCONCLUSIVE_CLOSE_FIXED_BUDGET"  # Even clear inferiority needs total cost LCB >= .80.
+    args["per_block_cost_cont"][primary] = [80.0] * n
+    assert outcome() == "CLOSE_INDEPENDENT_ALDD_CLAIM"
+
+    # The best mean comparator has a wide CI. A lower-mean comparator's narrow CI would close in error.
+    args["per_block_macro_cont"][primary] = [0.76] * n
+    best = G2_1_PRIMARY_COMPARATORS[-1]
+    args["per_block_macro_cont"][best] = [0.76 - 0.10, 0.76 + 0.10] * (n // 2)
+    result = evaluate_g2_1_exit_matrix(**args)
+    assert result["best_primary_comp"] == best
+    assert result["terminal_outcome"] == "INCONCLUSIVE_CLOSE_FIXED_BUDGET"
+
+
+def test_g2_1_t7_individual_comparator_holm_adjustment() -> None:
+    from scipy.stats import t
+
+    n = 8
+    args = _g2_1_matrix_inputs(n)
+    raw_ps = [0.4, 0.015, 0.020, 0.010]
+    se = 0.08 / math.sqrt(n - 1)
+    for comp, p in zip(G2_1_PRIMARY_COMPARATORS, raw_ps):
+        mean_diff = t.isf(p / 2, df=n - 1) * se
+        args["per_block_macro_cont"][comp] = [0.75 - mean_diff + dev for dev in [-0.08, 0.08] * (n // 2)]
+    result = evaluate_g2_1_exit_matrix(**args)
+    for comp, raw, adjusted in zip(G2_1_PRIMARY_COMPARATORS, raw_ps, [0.4, 0.045, 0.045, 0.040]):
+        assert result["contrasts"][comp]["continual_solve_diff"]["p_two_sided"] == pytest.approx(raw)
+        assert result["contrasts"][comp]["p_holm_4"] == pytest.approx(adjusted)

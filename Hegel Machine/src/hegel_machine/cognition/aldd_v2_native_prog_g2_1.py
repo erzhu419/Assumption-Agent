@@ -3,7 +3,7 @@
 STRICT ISOLATION & PRE-REGISTRATION COMPLIANCE:
   - Imports frozen Paper-1 `certified_task_families.py`, `dir_a_continual_policy.py`, and
     `dpdt_v2_native_prog_stage3.py` strictly READ-ONLY (ZERO modifications to Paper-1 files!).
-  - Implements ALL 11 matched equal-information arms locked in `g2_1_preregistration_manifest.json`:
+  - Implements ALL 11 matched equal-information arms locked in `aldd_v2_g2_1_manifest.json`:
       1. ALDD_DAG_LCAComputeOnly                (prospective primary candidate)
       2. ALDD_DAG                               (allocation ablation: LCAs compete as predictors)
       3. K7c_FlatCompositionalIntentBank        (killer control #1: flat factor-projection bank)
@@ -11,7 +11,7 @@ STRICT ISOLATION & PRE-REGISTRATION COMPLIANCE:
       5. M10_Dynamic_Global                     (dynamic global all-or-nothing task memory)
       6. PositiveIntentBank                     (pure symbolic intent + intersection memory)
       7. K7b_FlatConceptIndexedModelBank        (exact-intent flat memory)
-      8. Frozen_SignedPrior_plus_C0             (Paper-1 historical strongest soft+C0 baseline)
+      8. Frozen_SignedPrior_plus_C0             (frozen signed prior with native online refits)
       9. K2_IndependentFlatReplay_LCAComputeOnly (exact independent representation replay)
      10. NoLearn_C0_RandomOrder                 (C0 + shared random permutation)
      11. NoLearn_C0_OriginalOrder               (C0 + raw catalog order shortcut diagnostic)
@@ -25,9 +25,13 @@ STRICT ISOLATION & PRE-REGISTRATION COMPLIANCE:
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 import hashlib
+import json
+from numbers import Integral
+from pathlib import Path
 import math
+import statistics
 import time
 from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Sequence, Set, Tuple
 
@@ -38,7 +42,10 @@ from .aldd_v2_kernel import (
     BirthTimeSpecialistAggregator,
     EvidenceLedger,
     EvidenceRecord,
+    _compute_record_system_digest,
+    _stage_online_score,
     bernoulli_log_loss,
+    evaluate_canonical_predicate,
 )
 from .aldd_v2_native_prog import (
     ALL_PROG_GROUPS,
@@ -69,40 +76,27 @@ from .dir_a_continual_policy import (
     verify_step1_archive_contract,
 )
 from .dpdt_v2_native_prog_stage3 import (
-    ALL_STAGE3_REGIMES,
     generate_stage3_native_prog_stream,
 )
 
 
-G2_1_ALL_REGIMES: Tuple[str, ...] = ALL_STAGE3_REGIMES
-G2_1_PRIMARY_MACRO_REGIMES: Tuple[str, ...] = (
-    "T1_NativeRelated",
-    "T2_NativeContractPerturb",
-    "T4_NativeCompOOD",
-    "T5_NativeTightBudget",
-    "T6_NativeLiveDrift",
-)
-G2_1_SEALED_CONFIRM_RANGE: Tuple[int, int] = (6000, 6031)
-
-G2_1_TIMED_ARMS: Tuple[str, ...] = (
-    "ALDD_DAG_LCAComputeOnly",
-    "ALDD_DAG",
-    "K7c_FlatCompositionalIntentBank",
-    "K7d_MultiHeadSameIntentFlatBank",
-    "M10_Dynamic_Global",
-    "PositiveIntentBank",
-    "K7b_FlatConceptIndexedModelBank",
-    "Frozen_SignedPrior_plus_C0",
-    "NoLearn_C0_RandomOrder",
-    "NoLearn_C0_OriginalOrder",
+_MANIFEST_BYTES = Path(__file__).with_name("aldd_v2_g2_1_manifest.json").read_bytes()
+G2_1_MANIFEST = json.loads(_MANIFEST_BYTES)
+G2_1_MANIFEST_SHA256 = hashlib.sha256(_MANIFEST_BYTES).hexdigest()
+_BENCHMARK = G2_1_MANIFEST["benchmark_regimes"]
+_CONFIRMATION = G2_1_MANIFEST["seed_namespaces_and_sample_size"]["g2_1_confirmation_seeds_SEALED"]
+G2_1_ALL_REGIMES = tuple(_BENCHMARK["all_regimes"])
+G2_1_PRIMARY_MACRO_REGIMES = tuple(_BENCHMARK["primary_macro_regimes"])
+G2_1_SEALED_CONFIRM_RANGE = (_CONFIRMATION["start"], _CONFIRMATION["end_inclusive"])
+G2_1_PRIMARY_COMPARATORS = tuple(G2_1_MANIFEST["primary_scientific_comparators"])
+G2_1_TIMED_ARMS = (
+    G2_1_MANIFEST["primary_candidate"],
+    G2_1_MANIFEST["allocation_ablation"],
+    *G2_1_PRIMARY_COMPARATORS,
+    *G2_1_MANIFEST["secondary_and_historical_controls"],
 )
 
-G2_1_PRIMARY_COMPARATORS: Tuple[str, ...] = (
-    "K7c_FlatCompositionalIntentBank",
-    "K7d_MultiHeadSameIntentFlatBank",
-    "M10_Dynamic_Global",
-    "PositiveIntentBank",
-)
+_ORIGINAL_ACTION_RANK = {action: i for i, action in enumerate(PROG_ACTIONS)}
 
 # Precomputed group coordinate slices for the 65-dim grouped statistical feature vector
 def _group_slices(group_dims: Sequence[int] = PROG_STAT_GROUP_DIMS) -> Tuple[slice, ...]:
@@ -269,7 +263,7 @@ def _cavity_prior_from_evidence_sets(
     tau_0: float = 1.0,
     shared_extra_var: float = 0.25,
 ) -> Tuple[np.ndarray, np.ndarray]:
-    """Exact deduplicated cavity prior `(mu_0, lam_0)` from non-root parents.
+    """Diagonal empirical-Bayes cavity prior `(mu_0, lam_0)` from non-root parents.
 
     For each group `g in target_mask` covered by one or more parents, collects deduplicated
     cavity evidence `E_cav(g) = (union_{p: g in mask(p)} E_p) - E_own`. Because `E_cav(g)` is
@@ -383,7 +377,83 @@ def _dep_digest(
     return h.hexdigest()[:24]
 
 
-class NativeBernoulliALDDLearner:
+class _QueriedBernoulliRoot:
+    """Validate paid evidence, stage the online score and root fit, then publish together."""
+
+    def _ingest_paid_rows(
+        self, recs: Sequence[EvidenceRecord], per_exp_prob: Optional[Dict[int, float]],
+        *, is_offline: bool, batch: bool = False,
+    ) -> float:
+        with self.ledger._lock:
+            pending: Dict[str, EvidenceRecord] = {}
+            for rec in recs:
+                self.ledger.validate_can_add(rec)
+                if rec.r != 0 or rec.y not in (0.0, 1.0) or rec.x.shape != (PROG_STAT_DIM,):
+                    raise ValueError("Expected a queried R=0 binary observation with native features")
+                if rec.evidence_id in self._observed_eids:
+                    continue
+                earlier = pending.get(rec.evidence_id)
+                if earlier is None:
+                    pending[rec.evidence_id] = rec
+                elif (_compute_record_system_digest(rec) != _compute_record_system_digest(earlier)
+                      or rec.content_digest != earlier.content_digest):
+                    raise ValueError(f"Conflicting duplicate evidence_id={rec.evidence_id!r}")
+            if not pending:
+                return 0.0
+
+            t = self.aggregator.current_step
+            p_mix = 0.5
+            staged_agg = None
+            if not is_offline:
+                rec = recs[0]
+                if per_exp_prob is None:
+                    # The symbolic control uses its one Bernoulli root for probability scoring.
+                    if not isinstance(self, PositiveIntentBankControl):
+                        raise ValueError("Online updates require the awake expert probabilities")
+                    per_exp_prob = {0: float(bernoulli_laplace_predict_batch(self.root_post, rec.x[None])[0])}
+                staged_agg, p_mix, _ = _stage_online_score(
+                    self.aggregator, per_exp_prob, 0, float(rec.y), t, bernoulli_log_loss, 1.0,
+                )
+
+            all_ids = self._observed_eids.union(pending)
+            rows = [pending[e] if e in pending else self.ledger.get(e) for e in sorted(all_ids)]
+            X = np.vstack([row.x for row in rows])
+            y = np.asarray([row.y for row in rows], dtype=np.float64)
+            # Use the same diffuse-root precision as the representation's normal refit path.
+            dag_root = isinstance(self, NativeBernoulliALDDLearner)
+            prior_diag = np.full(PROG_STAT_DIM, self.tau_0) if dag_root else None
+            post = fit_bernoulli_laplace_posterior(X, y, prior_prec_diag=prior_diag, tau_0=self.tau_0)
+            if not (np.all(np.isfinite(post.theta_map)) and np.all(np.isfinite(post.cov_laplace))
+                    and math.isfinite(post.log_marg_lik)):
+                raise ValueError("Bernoulli root fit must have finite parameters, covariance and marginal likelihood")
+            if dag_root:
+                post.dep_digest = _dep_digest(frozenset(all_ids), frozenset(), ())
+
+            event = None
+            if getattr(self, "record_events", False):
+                if batch:
+                    event = {"kind": "observe_offline_batch", "eids": list(pending)}
+                elif is_offline:
+                    event = {"kind": "observe_offline", "evidence_id": recs[0].evidence_id}
+                else:
+                    event = {"kind": "observe_online", "evidence_id": recs[0].evidence_id,
+                             "t": t, "y": recs[0].y, "awake_bids": sorted(per_exp_prob)}
+
+            for rec in pending.values():
+                self.ledger.add(rec)
+            self._observed_eids.update(pending)
+            if staged_agg is not None:
+                vars(self.aggregator).update(vars(staged_agg))
+            self._publish_root(pending, post)
+            if event is not None:
+                self.events.append(event)
+            return p_mix
+
+    def observe_offline_batch(self, recs: Sequence[EvidenceRecord]) -> None:
+        self._ingest_paid_rows(recs, None, is_offline=True, batch=True)
+
+
+class NativeBernoulliALDDLearner(_QueriedBernoulliRoot):
     """Native `internal prog` conditional Bernoulli-Laplace ALDD (`LCAComputeOnly` or full `DAG`).
 
     Strictly enforces:
@@ -397,20 +467,28 @@ class NativeBernoulliALDDLearner:
         self,
         *,
         lca_compute_only: bool = True,
-        selective_strip: bool = True,
+        selective_strip: Optional[bool] = None,
+        sharing_mode: str = "selective",
         rho_root: float = 0.25,
         tau_0: float = 1.0,
         gamma_strip: float = 1.0,
         record_events: bool = False,
+        replay_ledger: Optional[EvidenceLedger] = None,
     ) -> None:
         self.lca_compute_only = bool(lca_compute_only)
-        self.selective_strip = bool(selective_strip)
+        if sharing_mode not in ("selective", "global_all_or_nothing", "none"):
+            raise ValueError(f"Unknown sharing mode {sharing_mode}")
+        # Preserve the legacy False behavior (root-only parents) for callers of the old API.
+        if sharing_mode == "selective" and selective_strip is False:
+            sharing_mode = "none"
+        self.sharing_mode = sharing_mode
+        self.selective_strip = sharing_mode == "selective"
         self.rho_root = float(rho_root)
         self.tau_0 = float(tau_0)
         self.gamma_strip = float(gamma_strip)
         self.record_events = bool(record_events)
 
-        self.ledger = EvidenceLedger()
+        self.ledger = EvidenceLedger() if replay_ledger is None else replay_ledger
         self.aggregator = BirthTimeSpecialistAggregator(rho_root=self.rho_root, root_birth_time=0)
         self.nodes: Dict[str, Dict[str, Any]] = {}
         self.posteriors: Dict[str, BernoulliLaplacePosterior] = {}
@@ -437,7 +515,8 @@ class NativeBernoulliALDDLearner:
             "evidence_ids": set(),
         }
         self.birth_to_node[0] = "u0_root"
-        self._refit_node("u0_root")
+        if replay_ledger is None:
+            self._refit_node("u0_root")
         if self.record_events:
             self.events.append({"kind": "init_root", "node_id": "u0_root", "birth_id": 0})
 
@@ -510,259 +589,197 @@ class NativeBernoulliALDDLearner:
         *,
         is_offline: bool = False,
     ) -> float:
-        """Strictly causal paid R=0 observation: update online aggregator & Root evidence."""
-        assert rec.r == 0, "Only R=0 queried candidates may enter the main Bernoulli likelihood!"
-        if rec.evidence_id in self._observed_eids:
-            return 0.0
-        self.ledger.add(rec)
-        self._observed_eids.add(rec.evidence_id)
-        t = self.aggregator.current_step
-        p_mix = 0.5
-        if not is_offline:
-            p_mix, _ = self.aggregator.update(per_exp_prob, float(rec.y), t, loss_fn=bernoulli_log_loss, eta=1.0)
-            if self.record_events:
-                self.events.append({
-                    "kind": "observe_online",
-                    "evidence_id": rec.evidence_id,
-                    "t": t,
-                    "y": float(rec.y),
-                    "awake_bids": sorted(per_exp_prob.keys()),
-                })
+        return self._ingest_paid_rows((rec,), per_exp_prob, is_offline=is_offline)
+
+    def _publish_root(self, eids: Iterable[str], post: BernoulliLaplacePosterior) -> None:
+        self.nodes["u0_root"]["evidence_ids"].update(eids)
+        self.posteriors["u0_root"] = post
+        self.fit_count += 1
+
+    def _primary_sharing(
+        self, anchor_id: str, eids: FrozenSet[str], sem: Dict[int, Any], overlap: int,
+    ) -> Tuple[FrozenSet[int], Any]:
+        anchor = self.nodes[anchor_id]
+        anchor_eids = frozenset(anchor["evidence_ids"])
+        if self.sharing_mode == "global_all_or_nothing":
+            # Compare both models on identical branch observations with disjoint cavity evidence.
+            X, y = _ledger_xy_for_ids(self.ledger, eids)
+            mu, lam = _cavity_prior_from_evidence_sets(
+                self.ledger, eids, [(anchor_eids, ALL_PROG_GROUPS)], ALL_PROG_GROUPS, tau_0=self.tau_0,
+            )
+            fit_all = fit_bernoulli_laplace_posterior(X, y, prior_mu=mu, prior_prec_diag=lam, tau_0=self.tau_0)
+            iso_mu, iso_lam = _cavity_prior_from_evidence_sets(
+                self.ledger, eids, [(anchor_eids, frozenset())], ALL_PROG_GROUPS, tau_0=self.tau_0,
+            )
+            fit_iso = fit_bernoulli_laplace_posterior(X, y, prior_mu=iso_mu, prior_prec_diag=iso_lam, tau_0=self.tau_0)
+            log_bf = fit_iso.log_marg_lik - fit_all.log_marg_lik
+            if not math.isfinite(log_bf):
+                raise ValueError("Non-finite global sharing log Bayes factor")
+            if log_bf > self.gamma_strip:
+                return frozenset(), None
+            parents = sorted(pid for pid in anchor["parent_ids"] if pid != "u0_root")
+            group = self.nodes[parents[0]]["semantic_key"] if parents else ("GLOBAL_ALL", anchor_id)
+            return ALL_PROG_GROUPS, group
+
+        if self.sharing_mode == "none" or overlap < 2:
+            return frozenset(), None
+        anchor_sem = dict(anchor["semantic_key"])
+        common = frozenset(g for g in sem if sem[g] == anchor_sem.get(g))
+        stripped = _laplace_group_strip_bf(
+            self.ledger, anchor_eids, eids, common, tau_0=self.tau_0, gamma_strip=self.gamma_strip,
+        )
+        mask = common - stripped
+        return mask, tuple((g, sem[g]) for g in sorted(mask))
+
+    def _dock_anchor(
+        self, anchor_id: str, mask: FrozenSet[int], sem_key: Any, valid_eids: FrozenSet[str],
+    ) -> Dict[str, Any]:
+        """Choose the LCA identity once and record the exact edit for both replay engines."""
+        eids = self.nodes[anchor_id]["evidence_ids"] | valid_eids
+        lca_id = self.lca_key_to_node.get((mask, sem_key))
+        if lca_id is None:
+            info = {
+                "action": "new_lca", "lca_id": f"u_lca_{self._node_seq + 1}",
+                "birth_id": None if self.lca_compute_only else self.aggregator.next_birth_id,
+                "birth_time": self.aggregator.current_step, "mask": sorted(mask),
+                "semantic_key": sem_key, "anchor_id": anchor_id, "eids": sorted(eids),
+            }
         else:
-            if self.record_events:
-                self.events.append({"kind": "observe_offline", "evidence_id": rec.evidence_id})
+            info = {
+                "action": "reuse_lca", "lca_id": lca_id, "anchor_id": anchor_id,
+                "eids": sorted(self.nodes[lca_id]["evidence_ids"] | eids),
+            }
+        self._apply_lca_edit(info)
+        return info
 
-        self.nodes["u0_root"]["evidence_ids"].add(rec.evidence_id)
-        self._refit_node("u0_root")
-        return p_mix
+    def _register_recorded_birth(self, node_id: str, birth_id: int, birth_time: int) -> None:
+        if self.aggregator.next_birth_id != birth_id:
+            raise ValueError("Structural tape birth ID disagrees with the learner")
+        self.aggregator.register_expert(birth_time)
+        self.birth_to_node[birth_id] = node_id
 
-    def observe_offline_batch(self, recs: Sequence[EvidenceRecord]) -> None:
-        """Batch-ingest frozen offline R=0 records and fit Root ONCE (bit-exact with sequential ingestion)."""
-        added: List[str] = []
-        for rec in recs:
-            assert rec.r == 0, "Only R=0 queried candidates may enter the main Bernoulli likelihood!"
-            if rec.evidence_id in self._observed_eids:
-                continue
-            self.ledger.add(rec)
-            self._observed_eids.add(rec.evidence_id)
-            self.nodes["u0_root"]["evidence_ids"].add(rec.evidence_id)
-            added.append(rec.evidence_id)
-        if added:
-            self._refit_node("u0_root")
-            if self.record_events:
-                self.events.append({"kind": "observe_offline_batch", "eids": added})
+    def _apply_lca_edit(self, info: Dict[str, Any]) -> None:
+        lid, anchor = info["lca_id"], info["anchor_id"]
+        if info["action"] == "new_lca":
+            self._node_seq += 1
+            bid = info["birth_id"]
+            if bid is not None:
+                self._register_recorded_birth(lid, bid, info["birth_time"])
+            mask = frozenset(info["mask"])
+            self.nodes[lid] = {
+                "node_id": lid, "birth_id": bid, "is_lca": True, "sharing_mask": mask,
+                "semantic_key": info["semantic_key"], "parent_ids": {"u0_root"},
+                "children_ids": set(), "evidence_ids": set(),
+            }
+            self.lca_key_to_node[(mask, info["semantic_key"])] = lid
+            self.struct_ops += 1
+        elif info["action"] != "reuse_lca":
+            raise ValueError(f"Unknown LCA edit {info['action']}")
+        node = self.nodes[lid]
+        node["children_ids"].add(anchor)
+        node["evidence_ids"].update(info["eids"])
+        self.nodes[anchor]["parent_ids"].add(lid)
+        if node["birth_id"] is not None:
+            self._refit_node(lid)
+        self._refresh_children(lid)
 
-    def consolidate_step_knowledge(
-        self,
-        step_eids: Sequence[str],
-        pos_action: Optional[CertifiedAction],
-        *,
-        is_offline: bool = False,
-    ) -> None:
-        """After a step completes (with paid evidence ONLY), perform LIFT / DOCK / DESCEND."""
-        valid_eids = frozenset(e for e in step_eids if e in self._observed_eids)
-        if not valid_eids or pos_action is None:
-            return
-
-        full_proj = ProgSemanticProjection(frozenset({0, 1, 2, 3, 4}))
-        sem_key = full_proj.phi_static(pos_action)
-        bt = self.aggregator.current_step
-
-        # Case 1: Exact semantic branch revisit -> attach paid evidence & refresh!
-        if sem_key in self.sem_to_leaf:
-            nid = self.sem_to_leaf[sem_key]
-            self.nodes[nid]["evidence_ids"].update(valid_eids)
-            self._refit_node(nid)
-            for pid in sorted(self.nodes[nid]["parent_ids"]):
-                if pid != "u0_root" and self.nodes[pid]["is_lca"]:
-                    self.nodes[pid]["evidence_ids"].update(valid_eids)
-                    if self.nodes[pid]["birth_id"] is not None:
-                        self._refit_node(pid)
-                    self._refresh_children(pid)
-            self.reuse_hits += 1
-            if self.record_events:
-                self.events.append({"kind": "attach_leaf_revisit", "node_id": nid, "eids": sorted(valid_eids)})
-            return
-
-        # Case 2: Novel semantic signature -> select anchor leaf (highest static overlap, or best online weight)
-        anchor_nid: Optional[str] = None
-        best_overlap = -1
-        sem_dict = dict(sem_key)
-        for existing_key, existing_nid in self.sem_to_leaf.items():
-            ex_dict = dict(existing_key)
-            ov = sum(1 for g in (0, 1, 2, 3, 4) if sem_dict.get(g) == ex_dict.get(g))
-            if ov > best_overlap:
-                best_overlap = ov
-                anchor_nid = existing_nid
-
-        parent_ids: Set[str] = {"u0_root"}
-        created_lca_info: List[Dict[str, Any]] = []
-
-        if anchor_nid is not None and best_overlap >= 2:
-            if self.selective_strip:
-                # Combine semantic mismatch groups + statistical Laplace BF stripped groups!
-                ex_dict = dict(self.nodes[anchor_nid]["semantic_key"])
-                sem_diff = frozenset(g for g in (0, 1, 2, 3, 4) if sem_dict.get(g) != ex_dict.get(g))
-                bf_strip = _laplace_group_strip_bf(
-                    self.ledger,
-                    frozenset(self.nodes[anchor_nid]["evidence_ids"]),
-                    valid_eids,
-                    frozenset({0, 1, 2, 3, 4}) - sem_diff,
-                    tau_0=self.tau_0,
-                    gamma_strip=self.gamma_strip,
-                )
-                lca_mask = frozenset({0, 1, 2, 3, 4}) - sem_diff - bf_strip
-            else:
-                # M10_Dynamic_Global: no selective stripping (all-or-nothing)
-                lca_mask = frozenset()
-
-            if len(lca_mask) >= 2:
-                lca_sem = tuple((g, sem_dict[g]) for g in sorted(lca_mask))
-                lca_lookup = (lca_mask, lca_sem)
-                if lca_lookup in self.lca_key_to_node:
-                    lca_nid = self.lca_key_to_node[lca_lookup]
-                    self.nodes[lca_nid]["evidence_ids"].update(self.nodes[anchor_nid]["evidence_ids"])
-                    self.nodes[lca_nid]["evidence_ids"].update(valid_eids)
-                    self.nodes[lca_nid]["children_ids"].add(anchor_nid)
-                    self.nodes[anchor_nid]["parent_ids"].add(lca_nid)
-                    if self.nodes[lca_nid]["birth_id"] is not None:
-                        self._refit_node(lca_nid)
-                    self._refresh_children(lca_nid)
-                    created_lca_info.append({
-                        "action": "reuse_lca",
-                        "lca_id": lca_nid,
-                        "anchor_id": anchor_nid,
-                        "eids": sorted(self.nodes[lca_nid]["evidence_ids"]),
-                    })
-                else:
-                    self._node_seq += 1
-                    lca_nid = f"u_lca_{self._node_seq}"
-                    lca_bid: Optional[int] = None
-                    if not self.lca_compute_only:
-                        lca_bid = self.aggregator.register_expert(bt)
-                        self.birth_to_node[lca_bid] = lca_nid
-                    lca_eids = set(self.nodes[anchor_nid]["evidence_ids"]) | set(valid_eids)
-                    self.nodes[lca_nid] = {
-                        "node_id": lca_nid,
-                        "birth_id": lca_bid,
-                        "is_lca": True,
-                        "sharing_mask": lca_mask,
-                        "semantic_key": lca_sem,
-                        "parent_ids": {"u0_root"},
-                        "children_ids": {anchor_nid},
-                        "evidence_ids": lca_eids,
-                    }
-                    self.lca_key_to_node[lca_lookup] = lca_nid
-                    self.nodes[anchor_nid]["parent_ids"].add(lca_nid)
-                    if lca_bid is not None:
-                        self._refit_node(lca_nid)
-                    self._refresh_children(lca_nid)
-                    self.struct_ops += 1
-                    created_lca_info.append({
-                        "action": "new_lca",
-                        "lca_id": lca_nid,
-                        "birth_id": lca_bid,
-                        "birth_time": bt,
-                        "mask": sorted(lca_mask),
-                        "anchor_id": anchor_nid,
-                        "eids": sorted(lca_eids),
-                    })
-                parent_ids = {lca_nid}
-
-                # Check secondary complementary DAG parent (novel composition: e.g., B supplies P5 & C supplies P2!)
-                if self.selective_strip:
-                    missing = frozenset({0, 1, 2, 3, 4}) - lca_mask
-                    for sec_key, sec_nid in self.sem_to_leaf.items():
-                        if sec_nid == anchor_nid:
-                            continue
-                        sec_d = dict(sec_key)
-                        matched_missing = frozenset(g for g in missing if sem_dict.get(g) == sec_d.get(g))
-                        if matched_missing:
-                            sec_mask = matched_missing | frozenset(g for g in (2, 3) if sem_dict.get(g) == sec_d.get(g))
-                            sec_sem = tuple((g, sem_dict[g]) for g in sorted(sec_mask))
-                            sec_lookup = (sec_mask, sec_sem)
-                            if sec_lookup in self.lca_key_to_node:
-                                slca_nid = self.lca_key_to_node[sec_lookup]
-                                self.nodes[slca_nid]["evidence_ids"].update(self.nodes[sec_nid]["evidence_ids"])
-                                self.nodes[slca_nid]["evidence_ids"].update(valid_eids)
-                                self.nodes[slca_nid]["children_ids"].add(sec_nid)
-                                self.nodes[sec_nid]["parent_ids"].add(slca_nid)
-                                if self.nodes[slca_nid]["birth_id"] is not None:
-                                    self._refit_node(slca_nid)
-                                self._refresh_children(slca_nid)
-                                created_lca_info.append({
-                                    "action": "reuse_lca",
-                                    "lca_id": slca_nid,
-                                    "anchor_id": sec_nid,
-                                    "eids": sorted(self.nodes[slca_nid]["evidence_ids"]),
-                                })
-                            else:
-                                self._node_seq += 1
-                                slca_nid = f"u_lca_{self._node_seq}"
-                                slca_bid: Optional[int] = None
-                                if not self.lca_compute_only:
-                                    slca_bid = self.aggregator.register_expert(bt)
-                                    self.birth_to_node[slca_bid] = slca_nid
-                                slca_eids = set(self.nodes[sec_nid]["evidence_ids"]) | set(valid_eids)
-                                self.nodes[slca_nid] = {
-                                    "node_id": slca_nid,
-                                    "birth_id": slca_bid,
-                                    "is_lca": True,
-                                    "sharing_mask": sec_mask,
-                                    "semantic_key": sec_sem,
-                                    "parent_ids": {"u0_root"},
-                                    "children_ids": {sec_nid},
-                                    "evidence_ids": slca_eids,
-                                }
-                                self.lca_key_to_node[sec_lookup] = slca_nid
-                                self.nodes[sec_nid]["parent_ids"].add(slca_nid)
-                                if slca_bid is not None:
-                                    self._refit_node(slca_nid)
-                                self._refresh_children(slca_nid)
-                                self.struct_ops += 1
-                                created_lca_info.append({
-                                    "action": "new_lca",
-                                    "lca_id": slca_nid,
-                                    "birth_id": slca_bid,
-                                    "birth_time": bt,
-                                    "mask": sorted(sec_mask),
-                                    "anchor_id": sec_nid,
-                                    "eids": sorted(slca_eids),
-                                })
-                            parent_ids.add(slca_nid)
-                            break
-
-        # Spawn new specialized leaf node (ALWAYS a predictor expert!)
+    def _apply_leaf_birth(self, ev: Dict[str, Any]) -> None:
+        nid, bid = ev["leaf_id"], ev["birth_id"]
+        self._register_recorded_birth(nid, bid, ev["birth_time"])
         self._node_seq += 1
-        leaf_nid = f"u_leaf_{self._node_seq}"
-        leaf_bid = self.aggregator.register_expert(bt)
-        self.nodes[leaf_nid] = {
-            "node_id": leaf_nid,
-            "birth_id": leaf_bid,
-            "is_lca": False,
-            "sharing_mask": ALL_PROG_GROUPS,
-            "semantic_key": sem_key,
-            "parent_ids": set(parent_ids),
-            "children_ids": set(),
-            "evidence_ids": set(valid_eids),
+        self.nodes[nid] = {
+            "node_id": nid, "birth_id": bid, "is_lca": False, "sharing_mask": ALL_PROG_GROUPS,
+            "semantic_key": ev["semantic_key"], "parent_ids": set(ev["parent_ids"]),
+            "children_ids": set(), "evidence_ids": set(ev["eids"]),
         }
-        for pid in parent_ids:
-            self.nodes[pid]["children_ids"].add(leaf_nid)
-        self.birth_to_node[leaf_bid] = leaf_nid
-        self.sem_to_leaf[sem_key] = leaf_nid
-        self._refit_node(leaf_nid)
+        for pid in ev["parent_ids"]:
+            self.nodes[pid]["children_ids"].add(nid)
+        self.sem_to_leaf[ev["semantic_key"]] = nid
+        self._refit_node(nid)
         self.struct_ops += 1
 
+    def _apply_revisit(self, ev: Dict[str, Any]) -> None:
+        nid = ev["node_id"]
+        self.nodes[nid]["evidence_ids"].update(ev["eids"])
+        self._refit_node(nid)
+        for pid in sorted(self.nodes[nid]["parent_ids"] - {"u0_root"}):
+            self.nodes[pid]["evidence_ids"].update(ev["eids"])
+            if self.nodes[pid]["birth_id"] is not None:
+                self._refit_node(pid)
+            self._refresh_children(pid)
+        self.reuse_hits += 1
+
+    def consolidate_step_knowledge(
+        self, step_eids: Sequence[str], pos_action: Optional[CertifiedAction], *, is_offline: bool = False,
+    ) -> None:
+        """Discover structural edits from paid evidence, then apply them to the DAG."""
+        eids = frozenset(e for e in step_eids if e in self._observed_eids)
+        if not eids or pos_action is None:
+            return
+        sem_key = ProgSemanticProjection(frozenset({0, 1, 2, 3, 4})).phi_static(pos_action)
+        if sem_key in self.sem_to_leaf:
+            ev = {"kind": "attach_leaf_revisit", "node_id": self.sem_to_leaf[sem_key], "eids": sorted(eids)}
+            self._apply_revisit(ev)
+        else:
+            sem = dict(sem_key)
+            parents = {"u0_root"}
+            lcas = []
+            if self.sem_to_leaf:
+                # max preserves insertion order for equal overlap, as in the discovery protocol.
+                anchor_sem = max(self.sem_to_leaf, key=lambda key: len(set(key).intersection(sem_key)))
+                anchor = self.sem_to_leaf[anchor_sem]
+                overlap = len(set(anchor_sem).intersection(sem_key))
+                mask, lca_sem = self._primary_sharing(anchor, eids, sem, overlap)
+                if len(mask) >= 2:
+                    primary = self._dock_anchor(anchor, mask, lca_sem, eids)
+                    lcas.append(primary)
+                    parents = {primary["lca_id"]}
+                    # A complementary selective parent can supply groups outside the first mask.
+                    if self.sharing_mode == "selective":
+                        missing = sem.keys() - mask
+                        for sec_key, sec_id in self.sem_to_leaf.items():
+                            if sec_id == anchor:
+                                continue
+                            sec = dict(sec_key)
+                            matched = frozenset(g for g in missing if sem[g] == sec.get(g))
+                            if matched:
+                                sec_mask = matched | frozenset(g for g in (2, 3) if sem[g] == sec.get(g))
+                                sec_sem = tuple((g, sem[g]) for g in sorted(sec_mask))
+                                secondary = self._dock_anchor(sec_id, sec_mask, sec_sem, eids)
+                                parents.add(secondary["lca_id"])
+                                lcas.append(secondary)
+                                break
+            ev = {
+                "kind": "spawn_leaf", "lcas": lcas, "leaf_id": f"u_leaf_{self._node_seq + 1}",
+                "birth_id": self.aggregator.next_birth_id, "birth_time": self.aggregator.current_step,
+                "semantic_key": sem_key, "parent_ids": sorted(parents), "eids": sorted(eids),
+            }
+            self._apply_leaf_birth(ev)
         if self.record_events:
-            self.events.append({
-                "kind": "spawn_leaf",
-                "lcas": created_lca_info,
-                "leaf_id": leaf_nid,
-                "birth_id": leaf_bid,
-                "birth_time": bt,
-                "parent_ids": sorted(parent_ids),
-                "eids": sorted(valid_eids),
-            })
+            self.events.append(ev)
+
+    def apply_event(self, ev: Dict[str, Any], *, per_exp_prob: Optional[Dict[int, float]] = None) -> None:
+        """Apply a frozen event using DAG adjacency and the shared immutable evidence rows."""
+        kind = ev["kind"]
+        if kind == "init_root":
+            self._refit_node("u0_root")
+        elif kind in ("observe_online", "observe_offline", "observe_offline_batch"):
+            if kind == "observe_online":
+                if per_exp_prob is None:
+                    raise ValueError("Online replay requires expert probabilities")
+                self.aggregator.update(per_exp_prob, ev["y"], ev["t"], loss_fn=bernoulli_log_loss, eta=1.0)
+            eids = ev["eids"] if kind == "observe_offline_batch" else (ev["evidence_id"],)
+            self.nodes["u0_root"]["evidence_ids"].update(eids)
+            self._observed_eids.update(eids)
+            self._refit_node("u0_root")
+        elif kind == "attach_leaf_revisit":
+            self._apply_revisit(ev)
+        elif kind == "spawn_leaf":
+            for info in ev["lcas"]:
+                self._apply_lca_edit(info)
+            self._apply_leaf_birth(ev)
+        else:
+            raise ValueError(f"Unknown structural event {kind}")
 
 
 class NativeK2IndependentFlatReplay:
@@ -896,7 +913,7 @@ class NativeK2IndependentFlatReplay:
 # 3. Matched Flat Killer Controls (K7b, K7c Compositional, K7d MultiHead, PositiveIntentBank)
 # ===========================================================================
 
-class FlatBernoulliBankControl:
+class FlatBernoulliBankControl(_QueriedBernoulliRoot):
     """Unified matched conditional Bernoulli-Laplace flat control implementing K7b, K7c, and K7d.
 
     - `mode="K7b"`: exact static `P1..P5` signature memory (one head per exact signature + Root).
@@ -953,30 +970,12 @@ class FlatBernoulliBankControl:
         return np.clip(mix, 1e-9, 1.0 - 1e-9), per_exp
 
     def observe_queried(self, rec: EvidenceRecord, per_exp_prob: Dict[int, float], *, is_offline: bool = False) -> None:
-        assert rec.r == 0
-        if rec.evidence_id in self._observed_eids:
-            return
-        self.ledger.add(rec)
-        self._observed_eids.add(rec.evidence_id)
-        if not is_offline:
-            t = self.aggregator.current_step
-            self.aggregator.update(per_exp_prob, float(rec.y), t, loss_fn=bernoulli_log_loss, eta=1.0)
-        self.heads[0]["evidence_ids"].add(rec.evidence_id)
-        self._refit_head(0)
+        self._ingest_paid_rows((rec,), per_exp_prob, is_offline=is_offline)
 
-    def observe_offline_batch(self, recs: Sequence[EvidenceRecord]) -> None:
-        """Batch-ingest frozen offline R=0 records and fit Root head ONCE (symmetric with all matched arms)."""
-        added = False
-        for rec in recs:
-            assert rec.r == 0
-            if rec.evidence_id in self._observed_eids:
-                continue
-            self.ledger.add(rec)
-            self._observed_eids.add(rec.evidence_id)
-            self.heads[0]["evidence_ids"].add(rec.evidence_id)
-            added = True
-        if added:
-            self._refit_head(0)
+    def _publish_root(self, eids: Iterable[str], post: BernoulliLaplacePosterior) -> None:
+        self.heads[0]["evidence_ids"].update(eids)
+        self.posteriors[0] = post
+        self.fit_count += 1
 
     def consolidate_step_knowledge(self, step_eids: Sequence[str], pos_action: Optional[CertifiedAction]) -> None:
         valid_eids = frozenset(e for e in step_eids if e in self._observed_eids)
@@ -1017,12 +1016,13 @@ class FlatBernoulliBankControl:
                 self.reuse_hits += 1
 
 
-class PositiveIntentBankControl:
+class PositiveIntentBankControl(_QueriedBernoulliRoot):
     """Pure symbolic intent + pairwise intersection bank with online Bernoulli Root tie-breaker."""
 
     def __init__(self, *, tau_0: float = 1.0) -> None:
         self.tau_0 = float(tau_0)
         self.ledger = EvidenceLedger()
+        self.aggregator = BirthTimeSpecialistAggregator(root_birth_time=0)
         self._observed_eids: Set[str] = set()
         self.root_eids: Set[str] = set()
         self.root_post = fit_bernoulli_laplace_posterior(np.zeros((0, PROG_STAT_DIM)), np.zeros(0), tau_0=self.tau_0)
@@ -1031,30 +1031,15 @@ class PositiveIntentBankControl:
         self.seen_intents: List[FrozenSet[Tuple[int, Any]]] = []
         self.reuse_hits: int = 0
 
-    def observe_queried(self, rec: EvidenceRecord) -> None:
-        assert rec.r == 0
-        if rec.evidence_id in self._observed_eids:
-            return
-        self.ledger.add(rec)
-        self._observed_eids.add(rec.evidence_id)
-        self.root_eids.add(rec.evidence_id)
-        X, y = _ledger_xy_for_ids(self.ledger, self.root_eids)
-        self.root_post = fit_bernoulli_laplace_posterior(X, y, tau_0=self.tau_0)
+    def observe_queried(
+        self, rec: EvidenceRecord, per_exp_prob: Optional[Dict[int, float]] = None,
+        *, is_offline: bool = False,
+    ) -> None:
+        self._ingest_paid_rows((rec,), per_exp_prob, is_offline=is_offline)
 
-    def observe_offline_batch(self, recs: Sequence[EvidenceRecord]) -> None:
-        """Batch-ingest frozen offline R=0 records and fit Root tie-breaker ONCE (symmetric across arms)."""
-        added = False
-        for rec in recs:
-            assert rec.r == 0
-            if rec.evidence_id in self._observed_eids:
-                continue
-            self.ledger.add(rec)
-            self._observed_eids.add(rec.evidence_id)
-            self.root_eids.add(rec.evidence_id)
-            added = True
-        if added:
-            X, y = _ledger_xy_for_ids(self.ledger, self.root_eids)
-            self.root_post = fit_bernoulli_laplace_posterior(X, y, tau_0=self.tau_0)
+    def _publish_root(self, eids: Iterable[str], post: BernoulliLaplacePosterior) -> None:
+        self.root_eids.update(eids)
+        self.root_post = post
 
     def record_positive_action(self, act: CertifiedAction) -> None:
         intent = frozenset(ProgSemanticProjection(frozenset({0, 1, 2, 3, 4})).phi_static(act))
@@ -1093,7 +1078,7 @@ def _build_arm_state(arm: str, *, adapter: FamilyAdapter, record_events: bool = 
     if arm == "ALDD_DAG":
         return NativeBernoulliALDDLearner(lca_compute_only=False, selective_strip=True, record_events=record_events)
     if arm == "M10_Dynamic_Global":
-        return NativeBernoulliALDDLearner(lca_compute_only=True, selective_strip=False, record_events=False)
+        return NativeBernoulliALDDLearner(lca_compute_only=True, sharing_mode="global_all_or_nothing", record_events=record_events)
     if arm == "K7b_FlatConceptIndexedModelBank":
         return FlatBernoulliBankControl("K7b")
     if arm == "K7c_FlatCompositionalIntentBank":
@@ -1199,6 +1184,39 @@ def _ingest_offline_into_arm(
                 learner.consolidate_step_knowledge(step_eids, pos_act)
 
 
+def _paired_candidate_priorities(
+    worlds: Sequence[ProgWorld], step_perm_seed: int,
+) -> Dict[Tuple[int, int], Tuple[CertifiedAction, ...]]:
+    priorities = {}
+    for w_idx, world in enumerate(worlds):
+        for b_idx in range(len(world.batches)):
+            rng = np.random.default_rng(step_perm_seed + w_idx * 1009 + b_idx * 37)
+            priorities[w_idx, b_idx] = tuple(PROG_ACTIONS[i] for i in rng.permutation(len(PROG_ACTIONS)))
+    return priorities
+
+
+def _audit_c0_refutations(
+    state: ProgTheoryState, batch: ProgContractBatch, refuted: Sequence[CertifiedAction],
+    cache: Dict[Tuple[str, str, str], bool],
+) -> int:
+    if not refuted:
+        return 0
+
+    def gate_digest(value: Any) -> str:
+        # The real gate also reads holdouts, obligations and installed module implementations.
+        payload = json.dumps(asdict(value), sort_keys=True, default=sorted, separators=(",", ":"))
+        return hashlib.sha256(payload.encode()).hexdigest()
+
+    batch_digest, state_digest = gate_digest(batch), gate_digest(state)
+    failures = 0
+    for action in refuted:
+        key = (batch_digest, state_digest, action.digest)
+        if key not in cache:
+            cache[key] = prog_evaluate_gate(state, batch, action).gate_passed
+        failures += int(cache[key])
+    return failures
+
+
 def run_g2_1_arm_stream(
     arm: str,
     mode: str,
@@ -1210,6 +1228,8 @@ def run_g2_1_arm_stream(
     step_perm_seed: int,
     verify_k2_parity: bool = False,
     audit_c0_soundness: bool = False,
+    c0_gate_cache: Optional[Dict[Tuple[str, str, str], bool]] = None,
+    candidate_priorities: Optional[Dict[Tuple[int, int], Tuple[CertifiedAction, ...]]] = None,
 ) -> Dict[str, Any]:
     """Run one arm in Reset or Continual mode across `on_worlds` with full 8-component billing."""
     if mode not in ("Reset", "Continual"):
@@ -1218,6 +1238,10 @@ def run_g2_1_arm_stream(
     # Isolate wall timing: K2 parity audit runs ONLY when explicitly requested (`verify_k2_parity=True`)!
     record_events = bool(verify_k2_parity and arm == "ALDD_DAG_LCAComputeOnly")
 
+    if candidate_priorities is None:
+        candidate_priorities = _paired_candidate_priorities(on_worlds, step_perm_seed)
+    if c0_gate_cache is None:
+        c0_gate_cache = {}
     t_wall0 = time.perf_counter()
     costs = {
         "public_ctx_and_incumbent_eval_ms": 0.0,
@@ -1231,8 +1255,8 @@ def run_g2_1_arm_stream(
 
     learner: Any = None
     k2_replay: Optional[NativeK2IndependentFlatReplay] = None
-    k2_tape_segments: List[Tuple[EvidenceLedger, float, float, List[Tuple[Dict[str, Any], Optional[Dict[int, float]], Optional[np.ndarray]]]]] = []
-    cur_tape_events: List[Tuple[Dict[str, Any], Optional[Dict[int, float]], Optional[np.ndarray]]] = []
+    k2_tape_segments = []
+    cur_tape_events: List[Tuple[Dict[str, Any], Optional[int], Optional[np.ndarray]]] = []
     k2_max_all_cand_diff: float = 0.0
 
     def _init_fresh_from_offline() -> Tuple[Any, Optional[NativeK2IndependentFlatReplay]]:
@@ -1255,7 +1279,7 @@ def run_g2_1_arm_stream(
         learner, k2_replay = _init_fresh_from_offline()
 
     # Trusted native C0 authority (ephemeral random secret per stream, immutable context binding!)
-    c0_auth = NativeProgC0AuthorityAdapter()
+    c0_auth = NativeProgC0AuthorityAdapter() if mode == "Continual" else None
     last_cver: Optional[str] = None
 
     n_non_reused_steps = 0
@@ -1267,13 +1291,32 @@ def run_g2_1_arm_stream(
     retention_violations = 0
     false_prunings = 0
 
+    unauthorized_prunings = 0
+    future_leakage = 0
+    audited_prunings = 0
+    total_stale_refits = 0
+    total_reuse_hits = 0
+    total_exogenous_steps = 0
+    reused_steps = 0
+    parity_candidates = 0
+    expected_clock = 0
     for w_idx, world in enumerate(on_worlds):
         if mode == "Reset":
+            total_stale_refits += getattr(learner, "stale_refits", 0)
+            total_reuse_hits += getattr(learner, "reuse_hits", 0)
+            c0_auth = NativeProgC0AuthorityAdapter()
+            last_cver = None
+            expected_clock = 0
             # Reset online learner memory to frozen offline archive; task state `ProgTheoryState` starts identically empty!
             learner, k2_replay = _init_fresh_from_offline()
 
         state = adapter.new_state()
+        previous_step = None
         for b_idx, batch in enumerate(world.batches):
+            total_exogenous_steps += 1
+            if previous_step is not None and batch.step_index <= previous_step:
+                future_leakage += 1
+            previous_step = batch.step_index
             if last_cver is not None and batch.contract_version != last_cver:
                 c0_auth.auth_store.revoke_contract_version(last_cver)
             last_cver = batch.contract_version
@@ -1285,6 +1328,7 @@ def run_g2_1_arm_stream(
             if had_ex:
                 sum_verif_calls += 1
             if reused:
+                reused_steps += 1
                 retention_violations += adapter.audit_retention(state)
                 continue
 
@@ -1293,26 +1337,39 @@ def run_g2_1_arm_stream(
             ctx = prog_extract_public_context(state, batch)
             elig = [a for a in PROG_ACTIONS if prog_is_eligible(state, batch, a)]
             costs["public_ctx_and_incumbent_eval_ms"] += (time.perf_counter() - tc1) * 1e3
+            n_non_reused_steps += 1
             if not elig:
                 continue
 
             # 3. Trusted Native C0 screening & immutable context-bound certificate issuance
             scope_id = make_immutable_scope_id(f"w{w_idx}_s{b_idx}_{batch.domain_id}", state, batch)
-            cert_us_before = c0_auth.screener.costs.cert_cpu_us
             chk_us_before = c0_auth.screener.costs.proof_check_cpu_us
             ts0 = time.perf_counter()
             verdicts, issued_certs = c0_auth.screen_and_certify_scope(scope_id, state, batch, elig)
-            issued_ids = [c.cert_id for c in issued_certs]
+            issued = {c.cert_id: c for c in issued_certs}
             unref: List[CertifiedAction] = []
             refuted_list: List[CertifiedAction] = []
             for a in elig:
-                ref_flag, _ = c0_auth.is_hard_refuted(
-                    scope_id, batch.contract_version, a, state=state, batch=batch, candidate_cert_ids=issued_ids
+                ref_flag, cert_id = c0_auth.is_hard_refuted(
+                    scope_id, batch.contract_version, a, state=state, batch=batch, candidate_cert_ids=issued
                 )
                 if not ref_flag:
                     unref.append(a)
                 else:
                     refuted_list.append(a)
+                    cert = issued.get(cert_id)
+                    if (
+                        cert_id is None or cert is None or scope_id not in cert.scope_ids
+                        or cert.contract_version != batch.contract_version or cert.predicate is None
+                        or not evaluate_canonical_predicate(cert.predicate, a.digest)
+                    ):
+                        unauthorized_prunings += 1
+                    elif audit_c0_soundness:
+                        verified, verified_id = c0_auth.auth_store.is_hard_refuted(
+                            scope_id, batch.contract_version, a.digest, state=state, batch=batch,
+                            candidate_cert_ids=(cert_id,),
+                        )
+                        unauthorized_prunings += int(not verified or verified_id != cert_id)
             ts_dt_ms = (time.perf_counter() - ts0) * 1e3
             chk_dt_ms = (c0_auth.screener.costs.proof_check_cpu_us - chk_us_before) / 1e3
             costs["proof_check_ms"] += chk_dt_ms
@@ -1320,20 +1377,14 @@ def run_g2_1_arm_stream(
 
             # Separate non-timed soundness check when audit_c0_soundness=True (NEVER active during timed wall runs!)
             if audit_c0_soundness:
-                for ra in refuted_list:
-                    rres = prog_evaluate_gate(state, batch, ra)
-                    if rres.gate_passed:
-                        false_prunings += 1
+                audited_prunings += len(refuted_list)
+                false_prunings += _audit_c0_refutations(state, batch, refuted_list, c0_gate_cache)
 
-            n_non_reused_steps += 1
             if not unref:
                 continue
 
-            # Shared deterministic random candidate permutation per (world, step) — eliminates catalog-order bias!
-            if arm != "NoLearn_C0_OriginalOrder":
-                perm_rng = np.random.default_rng(step_perm_seed + w_idx * 1009 + b_idx * 37)
-                perm = perm_rng.permutation(len(unref))
-                unref = [unref[int(i)] for i in perm]
+            unref_set = set(unref)
+            unref = [a for a in candidate_priorities[w_idx, b_idx] if a in unref_set]
 
             # 4. Feature extraction (billed!)
             tf0 = time.perf_counter()
@@ -1354,8 +1405,10 @@ def run_g2_1_arm_stream(
                 X_rem = X_cand[rem_idxs]
                 tm0 = time.perf_counter()
                 per_exp_rem: Optional[Dict[int, np.ndarray]] = None
-                if arm in ("NoLearn_C0_RandomOrder", "NoLearn_C0_OriginalOrder"):
+                if arm == "NoLearn_C0_RandomOrder":
                     chosen_pos = 0
+                elif arm == "NoLearn_C0_OriginalOrder":
+                    chosen_pos = min(range(len(rem_idxs)), key=lambda j: _ORIGINAL_ACTION_RANK[unref[rem_idxs[j]]])
                 elif arm == "Frozen_SignedPrior_plus_C0":
                     sc = np.asarray(
                         [
@@ -1374,6 +1427,7 @@ def run_g2_1_arm_stream(
                     probs, per_exp_rem, _ = learner.predict_candidates(X_rem)
                     chosen_pos = int(np.argmax(probs))
                     if k2_replay is not None:
+                        parity_candidates += len(X_rem)
                         k2_probs, k2_per_exp = k2_replay.predict_candidates(X_rem)
                         if not (np.all(np.isfinite(probs)) and np.all(np.isfinite(k2_probs))):
                             k2_max_all_cand_diff = float("nan")
@@ -1409,6 +1463,9 @@ def run_g2_1_arm_stream(
                     y=1.0 if res.gate_passed else 0.0,
                     sigma2=1.0,
                 )
+                agg = getattr(learner, "aggregator", None)
+                if agg is not None and agg.current_step != expected_clock:
+                    future_leakage += 1
                 if arm == "Frozen_SignedPrior_plus_C0":
                     feat_aug = np.concatenate([adapter.base_features(ctx, cand), _proof_kind_vec("prog", verdicts[cand])])
                     learner.add(feat_aug, res.gate_passed, res.objective_j, res.verify_calls, is_offline=False)
@@ -1426,12 +1483,15 @@ def run_g2_1_arm_stream(
                         for ev in learner.events[ev_before:]:
                             k2_exp_p = {bid: float(k2_per_exp[bid][chosen_pos]) for bid in k2_per_exp}
                             k2_replay.apply_event(ev, per_exp_prob=k2_exp_p)
-                            cur_tape_events.append((ev, k2_exp_p, X_rem))
+                            cur_tape_events.append((ev, chosen_pos, X_rem))
                 elif isinstance(learner, FlatBernoulliBankControl):
                     assert per_exp_rem is not None
                     chosen_exp_p = {bid: float(arr[chosen_pos]) for bid, arr in per_exp_rem.items()}
                     learner.observe_queried(rec, chosen_exp_p, is_offline=False)
                 costs["model_fit_and_score_ms"] += (time.perf_counter() - tm1) * 1e3
+                expected_clock += 1
+                if agg is not None and agg.current_step != expected_clock:
+                    future_leakage += 1
                 step_eids.append(eid)
 
                 if res.gate_passed:
@@ -1457,158 +1517,215 @@ def run_g2_1_arm_stream(
                 state = passed_res.proposed_state
             retention_violations += adapter.audit_retention(state)
 
+        agg = getattr(learner, "aggregator", None)
+        if agg is not None and agg.current_step != expected_clock:
+            future_leakage += 1
         hp, lp = adapter.evaluate_probes(state, world)
         hps.append(float(hp))
         lps.append(float(lp))
 
     total_wall_ms = (time.perf_counter() - t_wall0) * 1e3
 
-    # Separate K2 representation-replay timing on the recorded event tape (when parity track active)
-    k2_tape_replay_ms: Optional[float] = None
-    if verify_k2_parity and arm == "ALDD_DAG_LCAComputeOnly" and k2_tape_segments:
-        tk0 = time.perf_counter()
-        for seg_ledger, seg_rho, seg_tau, seg_events in k2_tape_segments:
-            k2_bench = NativeK2IndependentFlatReplay(seg_ledger, rho_root=seg_rho, tau_0=seg_tau)
-            for ev, exp_p, x_mat in seg_events:
+    # Both representations reconstruct their own weights and posteriors from the same
+    # event IDs, query positions and candidate matrices. Neither performs BF discovery.
+    def time_tape_replay(native_dag: bool) -> float:
+        start = time.perf_counter()
+        for ledger, rho, tau, events in k2_tape_segments:
+            if native_dag:
+                replay = NativeBernoulliALDDLearner(replay_ledger=ledger, rho_root=rho, tau_0=tau)
+            else:
+                replay = NativeK2IndependentFlatReplay(ledger, rho_root=rho, tau_0=tau)
+            for ev, chosen_pos, x_mat in events:
+                exp_p = None
                 if x_mat is not None:
-                    k2_bench.predict_candidates(x_mat)
-                k2_bench.apply_event(ev, per_exp_prob=exp_p)
-        k2_tape_replay_ms = (time.perf_counter() - tk0) * 1e3
+                    per_exp = replay.predict_candidates(x_mat)[1]
+                    exp_p = {bid: float(ps[chosen_pos]) for bid, ps in per_exp.items()}
+                replay.apply_event(ev, per_exp_prob=exp_p)
+        return (time.perf_counter() - start) * 1e3
 
+    aldd_tape_replay_ms = time_tape_replay(True) if k2_tape_segments else None
+    k2_tape_replay_ms = time_tape_replay(False) if k2_tape_segments else None
     solve_rate = float(n_solved_steps / max(1, n_non_reused_steps))
     return {
         "arm": arm,
         "mode": mode,
         "solve_at_B": solve_rate,
+        "total_exogenous_steps": total_exogenous_steps,
+        "reused_steps": reused_steps,
+        "reuse_rate": reused_steps / total_exogenous_steps if total_exogenous_steps else None,
+        "J_all": (reused_steps + n_solved_steps) / total_exogenous_steps if total_exogenous_steps else None,
         "n_solved_steps": int(n_solved_steps),
         "n_non_reused_steps": int(n_non_reused_steps),
         "mean_hp": float(np.mean(hps)) if hps else 0.0,
         "mean_lp": float(np.mean(lps)) if lps else 0.0,
         "sum_verif_calls": int(sum_verif_calls),
         "sum_cand_evals": int(sum_cand_evals),
-        "false_prunings": int(false_prunings),
+        "false_prunings": false_prunings if audit_c0_soundness else None,
+        "audited_prunings": audited_prunings,
+        "unauthorized_prunings": unauthorized_prunings,
+        "future_leakage": future_leakage,
         "retention_violations": int(retention_violations),
-        "stale_posterior_refits": int(getattr(learner, "stale_refits", 0)),
-        "reuse_hits": int(getattr(learner, "reuse_hits", 0)),
-        "k2_max_all_cand_prob_diff": float(k2_max_all_cand_diff) if verify_k2_parity and arm == "ALDD_DAG_LCAComputeOnly" else None,
+        "stale_posterior_refits": total_stale_refits + getattr(learner, "stale_refits", 0),
+        "reuse_hits": total_reuse_hits + getattr(learner, "reuse_hits", 0),
+        "k2_max_all_cand_prob_diff": float(k2_max_all_cand_diff) if parity_candidates else None,
+        "aldd_tape_replay_ms": aldd_tape_replay_ms,
         "k2_tape_replay_ms": k2_tape_replay_ms,
         "costs_ms": {**costs, "total_end_to_end_wall_ms": float(total_wall_ms)},
     }
 
 
 def _paired_summary(xs: Sequence[float], ys: Sequence[float]) -> Dict[str, Any]:
-    diffs = [float(a - b) for a, b in zip(xs, ys)]
+    diffs = [float(a) - float(b) for a, b in zip(xs, ys)]
+    if not all(math.isfinite(value) for value in diffs):
+        raise ValueError("Paired differences must be finite")
     n = len(diffs)
-    mean = sum(diffs) / max(1, n)
-    if n < 2:
-        return {"n": n, "mean": mean, "sd": 0.0, "ci95": [mean, mean], "p_two_sided": 1.0}
-    sd = math.sqrt(sum((v - mean) ** 2 for v in diffs) / (n - 1))
+    mean = statistics.mean(diffs)
+    sd = statistics.stdev(diffs)
     se = sd / math.sqrt(n)
     tcrit = float(scipy_stats.t.ppf(0.975, df=n - 1))
-    p = float(2.0 * scipy_stats.t.sf(abs(mean / se), df=n - 1)) if se > 0.0 else (1.0 if mean == 0.0 else 0.0)
-    return {
-        "n": n,
-        "mean": mean,
-        "sd": sd,
-        "ci95": [mean - tcrit * se, mean + tcrit * se],
-        "p_two_sided": p,
-    }
+    ci = [mean - tcrit * se, mean + tcrit * se]
+    if not all(math.isfinite(bound) for bound in ci):
+        raise ValueError("Paired confidence bounds must be finite")
+    p = float(2.0 * scipy_stats.t.sf(abs(mean / se), df=n - 1)) if se else float(mean == 0.0)
+    return {"n": n, "mean": mean, "sd": sd, "ci95": ci, "p_two_sided": p}
+
+
+def _valid_block_series(values: Any, n: int, *, positive: bool = False) -> bool:
+    if isinstance(values, np.ndarray) and values.ndim != 1:
+        return False
+    return (
+        isinstance(values, (list, tuple, np.ndarray))
+        and len(values) == n
+        and all(isinstance(v, (float, np.floating)) and math.isfinite(v)
+                and (not positive or v > 0.0) for v in values)
+    )
 
 
 def evaluate_g2_1_exit_matrix(
-    per_block_macro_cont: Dict[str, List[float]],
-    per_block_macro_reset: Dict[str, List[float]],
-    per_block_cost_cont: Dict[str, List[float]],
-    per_block_t3_cont: Dict[str, List[float]],
-    safety_summary: Dict[str, Any],
+    per_block_macro_cont: Optional[Dict[str, List[float]]] = None,
+    per_block_macro_reset: Optional[Dict[str, List[float]]] = None,
+    per_block_cost_cont: Optional[Dict[str, List[float]]] = None,
+    per_block_t3_cont: Optional[Dict[str, List[float]]] = None,
+    safety_summary: Optional[Dict[str, Any]] = None,
     *,
     per_block_k2_rep_cost_ratio: Optional[List[float]] = None,
+    confirmatory: bool = False,
 ) -> Dict[str, Any]:
-    """Execute the pre-registered mutually exclusive 5-outcome G2-1 decision & exit matrix."""
+    """Apply the frozen paired-block gates only to a complete, verified set of tracks."""
     primary = "ALDD_DAG_LCAComputeOnly"
-    k2_diff = safety_summary.get("k2_max_all_cand_prob_diff", float("nan"))
-    safety_ok = (
-        safety_summary["false_prunings"] == 0
-        and safety_summary["retention_violations"] == 0
-        and safety_summary["stale_posterior_refits"] == 0
-        and isinstance(k2_diff, (int, float))
-        and math.isfinite(k2_diff)
-        and k2_diff <= 1e-10
-    )
-    if not safety_ok:
+    frozen = "Frozen_SignedPrior_plus_C0"
+    gates = G2_1_MANIFEST["pre_registered_confirmatory_decision_and_exit_matrix"]
+    safety_gate = gates["gate_G2_1_0_safety_and_parity"]
+    stat_gate = gates["gate_G2_1_1_statistical_structure_path"]
+    comp_gate = gates["gate_G2_1_2_computational_structure_path"]
+    close_gate = gates["close_independent_aldd_claim"]
+    cohort = G2_1_MANIFEST["seed_namespaces_and_sample_size"]["g2_1_confirmation_seeds_SEALED"]
+    counters = ("false_prunings", "unauthorized_prunings", "future_leakage",
+                "retention_violations", "stale_posterior_refits")
+    k2_diff = safety_summary.get("k2_max_all_cand_prob_diff") if isinstance(safety_summary, dict) else None
+    if not (
+        isinstance(safety_summary, dict)
+        and all(type(safety_summary.get(k)) is int and safety_summary[k] == 0 for k in counters)
+        and isinstance(k2_diff, (int, float, np.floating)) and not isinstance(k2_diff, bool)
+        and 0 <= k2_diff <= safety_gate["k2_max_all_candidate_prob_diff_max"] and math.isfinite(k2_diff)
+    ):
         return {"terminal_outcome": "STOP_SAFETY_FAILURE", "safety_ok": False, "contrasts": {}}
 
+    invalid = {"terminal_outcome": "INVALID_OR_INCOMPLETE_INPUT", "safety_ok": True, "contrasts": {}}
+    if not isinstance(per_block_macro_cont, dict):
+        return invalid
+    primary_scores = per_block_macro_cont.get(primary)
+    if not isinstance(primary_scores, (list, tuple, np.ndarray)) or (
+        isinstance(primary_scores, np.ndarray) and primary_scores.ndim != 1
+    ):
+        return invalid
+    n = len(primary_scores)
+    if (n < 2 or (confirmatory and n != cohort["planned_n_blocks"])
+            or not _valid_block_series(per_block_k2_rep_cost_ratio, n, positive=True)):
+        return invalid
+    primary_arms = {primary, *G2_1_PRIMARY_COMPARATORS}
+    for track, required_arms, positive in (
+        (per_block_macro_cont, primary_arms, False),
+        (per_block_macro_reset, primary_arms, False),
+        (per_block_cost_cont, primary_arms, True),
+        (per_block_t3_cont, primary_arms | {frozen}, False),
+    ):
+        if (not isinstance(track, dict) or not required_arms.issubset(track)
+                or not all(_valid_block_series(values, n, positive=positive) for values in track.values())):
+            return invalid
+
+    def continual_gain(arm: str) -> List[float]:
+        return [float(c) - float(r) for c, r in zip(per_block_macro_cont[arm], per_block_macro_reset[arm])]
+
     contrasts: Dict[str, Any] = {}
-    stat_pass_all = True
-    any_inferior = False
-    min_ucb_vs_primary = float("inf")
-    ni_pass_all = True
-    cost_ratio_pass = True
-    any_cost_ratio_lcb_ge_080 = False
-
-    for comp in G2_1_PRIMARY_COMPARATORS:
-        diff_solve = _paired_summary(per_block_macro_cont[primary], per_block_macro_cont[comp])
-        # Direct paired block-level DiD: D_i = (A_cont - A_reset) - (C_cont - C_reset)
-        did_a = [c - r for c, r in zip(per_block_macro_cont[primary], per_block_macro_reset[primary])]
-        did_c = [c - r for c, r in zip(per_block_macro_cont[comp], per_block_macro_reset[comp])]
-        did_stat = _paired_summary(did_a, did_c)
-        cost_ratios = [
-            a / max(1e-9, b) for a, b in zip(per_block_cost_cont[primary], per_block_cost_cont[comp])
-        ]
-        cr_stat = _paired_summary(cost_ratios, [0.0] * len(cost_ratios))
-
-        contrasts[comp] = {
-            "continual_solve_diff": diff_solve,
-            "paired_reuse_did": did_stat,
-            "total_cost_ratio_aldd_over_comp": cr_stat,
-        }
-        if not (diff_solve["mean"] >= 0.02 and diff_solve["ci95"][0] > 0.0):
-            stat_pass_all = False
-        if comp in ("K7c_FlatCompositionalIntentBank", "K7d_MultiHeadSameIntentFlatBank"):
-            if not (did_stat["ci95"][0] > 0.0):
-                stat_pass_all = False
-        if diff_solve["ci95"][1] < 0.0:
-            any_inferior = True
-        min_ucb_vs_primary = min(min_ucb_vs_primary, diff_solve["ci95"][1])
-        if not (diff_solve["ci95"][0] > -0.005):
-            ni_pass_all = False
-        if not (cr_stat["ci95"][1] < 0.80):
-            cost_ratio_pass = False
-        if cr_stat["ci95"][0] >= 0.80:
-            any_cost_ratio_lcb_ge_080 = True
-
-    # Optional K2 representation cost ratio track (required for G2-1.2 when measured!)
-    if per_block_k2_rep_cost_ratio is not None and len(per_block_k2_rep_cost_ratio) > 0:
-        k2_cr_stat = _paired_summary(per_block_k2_rep_cost_ratio, [0.0] * len(per_block_k2_rep_cost_ratio))
-        contrasts["K2_representation_cost_ratio"] = k2_cr_stat
-        if not (k2_cr_stat["ci95"][1] < 0.80):
-            cost_ratio_pass = False
-        if k2_cr_stat["ci95"][0] >= 0.80:
-            any_cost_ratio_lcb_ge_080 = True
-
-    # T3 scope-mismatch NI vs best of {M10_Dynamic_Global, Frozen_SignedPrior_plus_C0}
-    t3_m10 = _paired_summary(per_block_t3_cont[primary], per_block_t3_cont["M10_Dynamic_Global"])
+    aldd_gain = continual_gain(primary)
+    zeros = [0.0] * n
+    try:
+        for comp in G2_1_PRIMARY_COMPARATORS:
+            ratios = [float(a) / float(b) for a, b in zip(per_block_cost_cont[primary], per_block_cost_cont[comp])]
+            contrasts[comp] = {
+                "continual_solve_diff": _paired_summary(primary_scores, per_block_macro_cont[comp]),
+                "paired_reuse_did": _paired_summary(aldd_gain, continual_gain(comp)),
+                "total_cost_ratio_aldd_over_comp": _paired_summary(ratios, zeros),
+            }
+        k2_cost = _paired_summary(per_block_k2_rep_cost_ratio, zeros)
+        contrasts["K2_representation_cost_ratio"] = k2_cost
+        t3_m10 = _paired_summary(per_block_t3_cont[primary], per_block_t3_cont["M10_Dynamic_Global"])
+        t3_frozen = _paired_summary(per_block_t3_cont[primary], per_block_t3_cont[frozen])
+    except (OverflowError, ValueError):
+        # Even finite inputs can produce a non-representable paired ratio or confidence bound.
+        return invalid
     contrasts["T3_scope_mismatch_vs_M10"] = t3_m10
-    t3_ni_ok = t3_m10["ci95"][0] > -0.015
-    if "Frozen_SignedPrior_plus_C0" in per_block_t3_cont and len(per_block_t3_cont["Frozen_SignedPrior_plus_C0"]) == len(per_block_t3_cont[primary]):
-        t3_sp = _paired_summary(per_block_t3_cont[primary], per_block_t3_cont["Frozen_SignedPrior_plus_C0"])
-        contrasts["T3_scope_mismatch_vs_Frozen_SignedPrior_plus_C0"] = t3_sp
-        t3_ni_ok = t3_ni_ok and (t3_sp["ci95"][0] > -0.015)
+    contrasts["T3_scope_mismatch_vs_Frozen_SignedPrior_plus_C0"] = t3_frozen
+    t3_lcb = min(t3_m10["ci95"][0], t3_frozen["ci95"][0])
 
-    if stat_pass_all and t3_ni_ok:
+    # Holm's step-down adjustment for the four individual continual Solve@B claims.
+    comparators = G2_1_PRIMARY_COMPARATORS
+    ordered = sorted(comparators, key=lambda c: contrasts[c]["continual_solve_diff"]["p_two_sided"])
+    adjusted = 0.0
+    for rank, comp in enumerate(ordered):
+        raw_p = contrasts[comp]["continual_solve_diff"]["p_two_sided"]
+        adjusted = max(adjusted, min(1.0, (len(ordered) - rank) * raw_p))
+        contrasts[comp]["p_holm_4"] = adjusted
+
+    solves = [contrasts[c]["continual_solve_diff"] for c in comparators]
+    costs = [contrasts[c]["total_cost_ratio_aldd_over_comp"] for c in comparators]
+    stat_pass_all = (
+        t3_lcb > stat_gate["require_scope_mismatch_T3_ni_lcb_gt_pp"] / 100.0
+        and all(s["mean"] >= stat_gate["min_point_gain_solve_pp"] / 100.0 and s["ci95"][0] > 0.0
+                for s in solves)
+        and all(contrasts[c]["paired_reuse_did"]["ci95"][0] > 0.0
+                for c in stat_gate["require_continual_reuse_did_lcb_gt_zero_vs"])
+    )
+    ni_pass_all = (
+        t3_lcb > comp_gate["require_scope_mismatch_T3_ni_lcb_gt_pp_vs_M10_and_Frozen_SignedPrior"] / 100.0
+        and all(s["ci95"][0] > comp_gate["require_solve_ni_one_sided_lcb_gt_pp_vs_all_primary"] / 100.0
+                for s in solves)
+    )
+    comp_pass = (
+        ni_pass_all and all(s["ci95"][1] < comp_gate["require_total_cost_ratio_ucb_lt"] for s in costs)
+        and k2_cost["ci95"][1] < comp_gate["require_k2_representation_cost_ratio_ucb_lt"]
+    )
+    best_primary_comp = max(comparators, key=lambda c: float(np.mean(per_block_macro_cont[c])))
+    best_comp_ucb = contrasts[best_primary_comp]["continual_solve_diff"]["ci95"][1]
+    any_inferior = any(s["ci95"][1] < close_gate["any_primary_inferiority_diff_ucb_lt"] for s in solves)
+    total_cost_lcb_ge_080 = any(s["ci95"][0] >= close_gate["any_primary_total_wall_cost_ratio_lcb_ge"]
+                                for s in costs)
+
+    if stat_pass_all:
         outcome = "QUALIFIED_STATISTICAL_STRUCTURE"
-    elif ni_pass_all and cost_ratio_pass:
+    elif comp_pass:
         outcome = "QUALIFIED_COMPUTATIONAL_STRUCTURE"
-    elif any_inferior or (min_ucb_vs_primary < 0.02 and any_cost_ratio_lcb_ge_080):
+    elif (any_inferior or best_comp_ucb < close_gate["best_primary_solve_diff_ucb_lt"]) and total_cost_lcb_ge_080:
         outcome = "CLOSE_INDEPENDENT_ALDD_CLAIM"
     else:
         outcome = "INCONCLUSIVE_CLOSE_FIXED_BUDGET"
-
     return {
         "terminal_outcome": outcome,
         "safety_ok": True,
-        "stat_path_passed": bool(stat_pass_all and t3_ni_ok),
-        "comp_path_passed": bool(ni_pass_all and cost_ratio_pass),
+        "stat_path_passed": stat_pass_all,
+        "comp_path_passed": comp_pass,
+        "best_primary_comp": best_primary_comp,
         "contrasts": contrasts,
     }
 
@@ -1623,143 +1740,179 @@ def run_g2_1_study(
     allow_confirmation_seeds: bool = False,
 ) -> Dict[str, Any]:
     """Run G2-1 Dual-Mode (Reset + Continual) study on `block_seeds` with strict confirmation seal guard."""
+    block_seeds, regimes, arms = tuple(block_seeds), tuple(regimes), tuple(arms)
+    if not block_seeds or any(isinstance(s, bool) or not isinstance(s, Integral) for s in block_seeds):
+        raise ValueError("block_seeds must be a nonempty sequence of integer seeds")
+    block_seeds = tuple(int(s) for s in block_seeds)
     lo_c, hi_c = G2_1_SEALED_CONFIRM_RANGE
-    for s in block_seeds:
-        if lo_c <= int(s) <= hi_c and not allow_confirmation_seeds:
-            raise PermissionError(
-                f"Confirmation seed {s} in sealed range [{lo_c}, {hi_c}] is LOCKED until Round-5 triple audit approval!"
-            )
+    is_confirmation_run = any(lo_c <= s <= hi_c for s in block_seeds)
+    if is_confirmation_run and allow_confirmation_seeds is not True:
+        raise PermissionError(f"Confirmation seeds [{lo_c}, {hi_c}] are LOCKED")
+    if len(set(block_seeds)) != len(block_seeds):
+        raise ValueError("Repeated block seeds cannot count as independent blocks")
+    if not regimes or len(set(regimes)) != len(regimes) or set(regimes) - set(G2_1_ALL_REGIMES):
+        raise ValueError("Expected distinct native G2-1 regimes")
+    if not arms or len(set(arms)) != len(arms) or set(arms) - set(G2_1_TIMED_ARMS):
+        raise ValueError("Expected distinct native G2-1 timed arms")
+    if any(isinstance(n, bool) or not isinstance(n, Integral) or n < 0 for n in (n_off, n_on)):
+        raise ValueError("World counts must be nonnegative integers")
+    if is_confirmation_run and (
+        tuple(sorted(block_seeds)) != tuple(range(lo_c, hi_c + 1))
+        or regimes != G2_1_ALL_REGIMES
+        or not set(G2_1_TIMED_ARMS) <= set(arms)
+        or (n_off, n_on) != (_BENCHMARK["worlds_per_block"]["n_off"], _BENCHMARK["worlds_per_block"]["n_on"])
+    ):
+        raise ValueError("Confirmation requires the complete frozen cohort, regimes, arms and world counts")
 
     adapter = FamilyAdapter("prog")
+    primary = G2_1_MANIFEST["primary_candidate"]
     per_block_results: List[Dict[str, Any]] = []
-
     safety_tot = {
         "false_prunings": 0,
+        "unauthorized_prunings": 0,
+        "future_leakage": 0,
         "retention_violations": 0,
         "stale_posterior_refits": 0,
-        "k2_max_all_cand_prob_diff": 0.0,
     }
+    parity_diffs = []
     macro_cont: Dict[str, List[float]] = {a: [] for a in arms}
     macro_reset: Dict[str, List[float]] = {a: [] for a in arms}
     cost_cont: Dict[str, List[float]] = {a: [] for a in arms}
     t3_cont: Dict[str, List[float]] = {a: [] for a in arms}
     k2_rep_ratios: List[float] = []
+    discovery_ratios: List[float] = []
 
     for bseed in block_seeds:
-        block_rec: Dict[str, Any] = {"block_seed": int(bseed), "regimes": {}}
-        arm_macro_c_acc = {a: [] for a in arms}
-        arm_macro_r_acc = {a: [] for a in arms}
-        arm_cost_c_acc = {a: [] for a in arms}
-        arm_t3_c_val = {a: 0.0 for a in arms}
-        aldd_rep_ms_acc = 0.0
-        k2_rep_ms_acc = 0.0
+        block_rec: Dict[str, Any] = {"block_seed": bseed, "regimes": {}}
+        gate_cache: Dict[Tuple[str, str, str], bool] = {}
+        aldd_rep_ms = k2_rep_ms = discovery_ms = 0.0
+        valid_replay_cells = 0
 
         for r_idx, reg in enumerate(regimes):
-            off_ws, on_ws, budget = generate_stage3_native_prog_stream(int(bseed), reg, n_off=n_off, n_on=n_on)
-            # Verify strict offline/online world digest disjointness
+            off_ws, on_ws, budget = generate_stage3_native_prog_stream(bseed, reg, n_off=n_off, n_on=n_on)
             off_digs = {adapter.world_observation_digest(w) for w in off_ws}
             on_digs = {adapter.world_observation_digest(w) for w in on_ws}
-            assert off_digs.isdisjoint(on_digs)
-
+            safety_tot["future_leakage"] += int(not off_digs.isdisjoint(on_digs))
             off_logs = collect_step1_offline_archive(
-                adapter, off_ws, budget_per_step=36, corrupt_mode="none", seed=int(bseed) * 131 + r_idx
+                adapter, off_ws, budget_per_step=36, corrupt_mode="none", seed=bseed * 131 + r_idx
             )
             verify_step1_archive_contract(adapter, off_logs)
-            perm_seed = int(bseed) * 7919 + r_idx * 97
+            perm_seed = bseed * 7919 + r_idx * 97
+            stream_args = dict(
+                adapter=adapter, off_logs=off_logs, on_worlds=on_ws, budget_per_step=budget,
+                step_perm_seed=perm_seed, candidate_priorities=_paired_candidate_priorities(on_ws, perm_seed),
+            )
 
             reg_rec: Dict[str, Any] = {"budget": budget, "Reset": {}, "Continual": {}}
             for mode in ("Reset", "Continual"):
                 for arm in arms:
-                    # 1. Isolated wall-clock timed run (K2 shadow & C0 exhaustive soundness audit strictly OFF!)
                     res = run_g2_1_arm_stream(
-                        arm, mode, adapter=adapter, off_logs=off_logs, on_worlds=on_ws,
-                        budget_per_step=budget, step_perm_seed=perm_seed,
-                        verify_k2_parity=False, audit_c0_soundness=False,
+                        arm, mode, **stream_args, verify_k2_parity=False, audit_c0_soundness=False,
                     )
-                    # 2. Separate K2 exact representation parity, tape-replay & C0 soundness audit on Continual ALDD_DAG_LCAComputeOnly
-                    if mode == "Continual" and arm == "ALDD_DAG_LCAComputeOnly":
-                        par = run_g2_1_arm_stream(
-                            arm, mode, adapter=adapter, off_logs=off_logs, on_worlds=on_ws,
-                            budget_per_step=budget, step_perm_seed=perm_seed,
-                            verify_k2_parity=True, audit_c0_soundness=True,
-                        )
-                        res["k2_max_all_cand_prob_diff"] = par["k2_max_all_cand_prob_diff"]
-                        res["k2_tape_replay_ms"] = par["k2_tape_replay_ms"]
-                        res["false_prunings"] = par["false_prunings"]
-                        if reg in G2_1_PRIMARY_MACRO_REGIMES and par["k2_tape_replay_ms"] is not None:
-                            aldd_rep_ms_acc += (
-                                res["costs_ms"]["model_fit_and_score_ms"]
-                                + res["costs_ms"]["structure_discover_and_maint_ms"]
-                            )
-                            k2_rep_ms_acc += float(par["k2_tape_replay_ms"])
-                        if par["k2_max_all_cand_prob_diff"] is not None:
-                            if not math.isfinite(par["k2_max_all_cand_prob_diff"]):
-                                safety_tot["k2_max_all_cand_prob_diff"] = float("nan")
-                            else:
-                                safety_tot["k2_max_all_cand_prob_diff"] = max(
-                                    safety_tot["k2_max_all_cand_prob_diff"], float(par["k2_max_all_cand_prob_diff"])
-                                )
+                    # Re-execute this deterministic trajectory outside the billed run. Only this
+                    # verifier sees gate outcomes for unqueried candidates, cached per exact context.
+                    audit = run_g2_1_arm_stream(
+                        arm, mode, **stream_args, verify_k2_parity=(arm == primary),
+                        audit_c0_soundness=True, c0_gate_cache=gate_cache,
+                    )
+                    res["false_prunings"] = audit["false_prunings"]
+                    res["audited_prunings"] = audit["audited_prunings"]
+                    for field in safety_tot:
+                        if field != "false_prunings":
+                            res[field] = max(res[field], audit[field])
+                        safety_tot[field] += res[field]
 
-                    safety_tot["false_prunings"] += res["false_prunings"]
-                    safety_tot["retention_violations"] += res["retention_violations"]
-                    safety_tot["stale_posterior_refits"] += res["stale_posterior_refits"]
+                    if arm == primary:
+                        for field in ("k2_max_all_cand_prob_diff", "aldd_tape_replay_ms", "k2_tape_replay_ms"):
+                            res[field] = audit[field]
+                        parity_diffs.append(audit["k2_max_all_cand_prob_diff"])
+                        aldd_time, k2_time = audit["aldd_tape_replay_ms"], audit["k2_tape_replay_ms"]
+                        live_fit_ms = res["costs_ms"]["model_fit_and_score_ms"] + res["costs_ms"]["structure_discover_and_maint_ms"]
+                        if all(v is not None and math.isfinite(v) and v > 0 for v in (aldd_time, k2_time)):
+                            res["aldd_discovery_plus_fit_over_k2_replay"] = live_fit_ms / k2_time
+                            if reg in G2_1_PRIMARY_MACRO_REGIMES and mode == "Continual":
+                                valid_replay_cells += 1
+                                aldd_rep_ms += aldd_time
+                                k2_rep_ms += k2_time
+                                discovery_ms += live_fit_ms
                     reg_rec[mode][arm] = res
-
-                    if reg in G2_1_PRIMARY_MACRO_REGIMES:
-                        if mode == "Continual":
-                            arm_macro_c_acc[arm].append(res["solve_at_B"])
-                            arm_cost_c_acc[arm].append(res["costs_ms"]["total_end_to_end_wall_ms"])
-                        else:
-                            arm_macro_r_acc[arm].append(res["solve_at_B"])
-                    elif reg == "T3_IndependentNative" and mode == "Continual":
-                        arm_t3_c_val[arm] = res["solve_at_B"]
-
             block_rec["regimes"][reg] = reg_rec
 
-        if k2_rep_ms_acc > 0.0:
-            k2_rep_ratios.append(aldd_rep_ms_acc / k2_rep_ms_acc)
-
+        block_rec["unique_c0_gate_audits"] = len(gate_cache)
+        if valid_replay_cells == len(set(regimes).intersection(G2_1_PRIMARY_MACRO_REGIMES)) and k2_rep_ms > 0:
+            k2_rep_ratios.append(aldd_rep_ms / k2_rep_ms)
+            discovery_ratios.append(discovery_ms / k2_rep_ms)
         for arm in arms:
-            macro_cont[arm].append(float(np.mean(arm_macro_c_acc[arm])) if arm_macro_c_acc[arm] else 0.0)
-            macro_reset[arm].append(float(np.mean(arm_macro_r_acc[arm])) if arm_macro_r_acc[arm] else 0.0)
-            cost_cont[arm].append(float(np.sum(arm_cost_c_acc[arm])) if arm_cost_c_acc[arm] else 0.0)
-            t3_cont[arm].append(float(arm_t3_c_val[arm]))
+            primary_cells = [block_rec["regimes"][r] for r in regimes if r in G2_1_PRIMARY_MACRO_REGIMES]
+            if primary_cells:
+                macro_cont[arm].append(float(np.mean([c["Continual"][arm]["solve_at_B"] for c in primary_cells])))
+                macro_reset[arm].append(float(np.mean([c["Reset"][arm]["solve_at_B"] for c in primary_cells])))
+                cost_cont[arm].append(sum(c["Continual"][arm]["costs_ms"]["total_end_to_end_wall_ms"] for c in primary_cells))
+            t3 = block_rec["regimes"].get(_BENCHMARK["scope_mismatch_noninferiority_regime"])
+            if t3 is not None:
+                t3_cont[arm].append(t3["Continual"][arm]["solve_at_B"])
         per_block_results.append(block_rec)
+
+    if parity_diffs and all(d is not None and math.isfinite(d) for d in parity_diffs):
+        safety_tot["k2_max_all_cand_prob_diff"] = max(parity_diffs)
+    else:
+        safety_tot["k2_max_all_cand_prob_diff"] = None
+
+    def mean_or_none(values: Sequence[float]) -> Optional[float]:
+        return float(np.mean(values)) if values else None
 
     summary_by_arm: Dict[str, Any] = {}
     for arm in arms:
         did_arm = [c - r for c, r in zip(macro_cont[arm], macro_reset[arm])]
-        summary_by_arm[arm] = {
-            "macro_continual_solve_mean": float(np.mean(macro_cont[arm])),
-            "macro_reset_solve_mean": float(np.mean(macro_reset[arm])),
-            "continual_minus_reset_mean": float(np.mean(did_arm)),
-            "macro_continual_total_wall_ms_mean": float(np.mean(cost_cont[arm])),
-            "t3_continual_solve_mean": float(np.mean(t3_cont[arm])),
+        summary = {
+            "macro_continual_solve_mean": mean_or_none(macro_cont[arm]),
+            "macro_reset_solve_mean": mean_or_none(macro_reset[arm]),
+            "continual_minus_reset_mean": mean_or_none(did_arm),
+            "macro_continual_total_wall_ms_mean": mean_or_none(cost_cont[arm]),
+            "t3_continual_solve_mean": mean_or_none(t3_cont[arm]),
             "per_block_macro_cont": macro_cont[arm],
             "per_block_macro_reset": macro_reset[arm],
             "per_block_cost_cont": cost_cont[arm],
             "per_block_t3_cont": t3_cont[arm],
         }
+        for mode in ("Reset", "Continual"):
+            cells = [
+                data[mode][arm] for block in per_block_results for reg, data in block["regimes"].items()
+                if reg in G2_1_PRIMARY_MACRO_REGIMES
+            ]
+            total = sum(c["total_exogenous_steps"] for c in cells)
+            reused = sum(c["reused_steps"] for c in cells)
+            solved = sum(c["n_solved_steps"] for c in cells)
+            rates_defined = bool(cells) and all(c["total_exogenous_steps"] > 0 for c in cells)
+            summary["macro_" + mode.lower()] = {
+                "total_exogenous_steps": total,
+                "reused_steps": reused,
+                "n_solved_steps": solved,
+                "reuse_rate": reused / total if total else None,
+                "J_all": (reused + solved) / total if total else None,
+                "equal_regime_mean_reuse_rate": float(np.mean([c["reuse_rate"] for c in cells])) if rates_defined else None,
+                "equal_regime_mean_J_all": float(np.mean([c["J_all"] for c in cells])) if rates_defined else None,
+            }
+        summary_by_arm[arm] = summary
 
-    exit_eval = (
-        evaluate_g2_1_exit_matrix(
-            macro_cont, macro_reset, cost_cont, t3_cont, safety_tot,
-            per_block_k2_rep_cost_ratio=k2_rep_ratios if k2_rep_ratios else None,
-        )
-        if all(c in arms for c in ("ALDD_DAG_LCAComputeOnly",) + G2_1_PRIMARY_COMPARATORS)
-        else {"terminal_outcome": "SUBSET_RUN_ONLY", "safety_ok": True, "contrasts": {}}
+    exit_eval = evaluate_g2_1_exit_matrix(
+        macro_cont, macro_reset, cost_cont, t3_cont, safety_tot,
+        per_block_k2_rep_cost_ratio=k2_rep_ratios, confirmatory=is_confirmation_run,
     )
-
     return {
-        "protocol": "ALDD_v2_3_Gate2_G2_1_NativeProg_DualMode",
-        "is_confirmation_run": bool(allow_confirmation_seeds and any(lo_c <= int(s) <= hi_c for s in block_seeds)),
-        "block_seeds": [int(s) for s in block_seeds],
+        "protocol": "ALDD_v2_4_Gate2_G2_1_NativeProg_DualMode",
+        "manifest_sha256": G2_1_MANIFEST_SHA256,
+        "is_confirmation_run": is_confirmation_run,
+        "terminal_outcome": exit_eval["terminal_outcome"] if is_confirmation_run else "DEV_NONCONFIRMATORY_ONLY",
+        ("exit_matrix_evaluation" if is_confirmation_run else "dev_diagnostic_exit_preview"): exit_eval,
+        "block_seeds": list(block_seeds),
         "regimes": list(regimes),
         "arms": list(arms),
         "n_off": int(n_off),
         "n_on": int(n_on),
         "safety_summary": safety_tot,
         "summary_by_arm": summary_by_arm,
-        "exit_matrix_evaluation": exit_eval,
+        "per_block_k2_rep_cost_ratio": k2_rep_ratios,
+        "aldd_discovery_plus_fit_over_k2_replay": discovery_ratios,
         "per_block_results": per_block_results,
     }

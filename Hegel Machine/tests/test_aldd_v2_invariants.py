@@ -1,4 +1,4 @@
-"""ALDD finite-kernel invariants T1–T16 and T19–T26. The kill-screen suite covers T17–T18."""
+"""Regression tests for the ALDD finite reference kernel."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import hmac
 import math
 from copy import deepcopy
 from dataclasses import replace
+from decimal import Decimal, localcontext
 from types import SimpleNamespace
 
 import numpy as np
@@ -33,6 +34,7 @@ from hegel_machine.cognition.aldd_v2_kernel import (
     fit_full_joint_node_posterior,
     fit_shared_private_lca_posterior,
     gaussian_mixture_moments,
+    gaussian_mixture_nll,
     gaussian_nll,
     selective_sharing_risk_decomposition,
     sequential_group_strip_bf,
@@ -1355,3 +1357,109 @@ def test_aldd_t29_inconsistent_stiff_shared_posterior(sigma2: float) -> None:
     expected_cov = (sum_var + diff_var * np.array([[1., -1.], [-1., 1.]])) / 4
     np.testing.assert_allclose(mu, [sum_mean/2, sum_mean/2], atol=1e-12, rtol=0)
     np.testing.assert_allclose(cov, expected_cov, atol=1e-12, rtol=0)
+
+
+@pytest.mark.parametrize("sigma2", (1e-10, 1e-12, 1e-20))
+def test_aldd_t33_coupled_triangular_qr(sigma2: float) -> None:
+    d = 32
+    b = np.eye(d) - 2 * np.diag(np.ones(d - 1), 1)
+    x = np.vstack((b, b[:1]))
+    y = np.append(b @ np.ones(d), 1.)
+    ledger = EvidenceLedger()
+    eids = [ledger.add(EvidenceRecord(str(i), "task", "A", "v1", row, 0, label, sigma2))
+            for i, (row, label) in enumerate(zip(x, y))]
+    mu, _, _, _, _ = fit_deduplicated_gaussian_posterior(ledger, eids, np.zeros(d), .25 * np.eye(d))
+
+    # Independent 100-digit tridiagonal solve of (X'X + tau * sigma² I) m = X'y.
+    gram = x.T @ x
+    with localcontext() as ctx:
+        ctx.prec = 100
+        diag = [Decimal(v) + Decimal(".25") * Decimal.from_float(sigma2) for v in np.diag(gram)]
+        off = [Decimal(v) for v in np.diag(gram, 1)]
+        rhs = [Decimal(v) for v in x.T @ y]
+        for i in range(1, d):
+            factor = off[i - 1] / diag[i - 1]
+            diag[i] -= factor * off[i - 1]
+            rhs[i] -= factor * rhs[i - 1]
+        rhs[-1] /= diag[-1]
+        for i in reversed(range(d - 1)):
+            rhs[i] = (rhs[i] - off[i] * rhs[i + 1]) / diag[i]
+        np.testing.assert_allclose(mu, list(map(float, rhs)), rtol=0, atol=1e-10)
+
+
+def test_aldd_t33_natural_parameter_cancellation_and_overflow() -> None:
+    sigma2 = 1e-10
+    for labels in ((1e200, 1., -1e200), (1e200, -1e200, 1.)):
+        ledger = EvidenceLedger()
+        eids = [ledger.add(EvidenceRecord(str(i), "task", "A", "v1", np.ones(2), 0, y, sigma2))
+                for i, y in enumerate(labels)]
+        mu, _, _, _, _ = fit_deduplicated_gaussian_posterior(ledger, eids, np.zeros(2), .25 * np.eye(2))
+        np.testing.assert_allclose(mu, 1 / (6 + .25 * sigma2), rtol=0, atol=1e-12)
+
+    assert gaussian_mixture_nll([.5, .5], [1e308, -1e308], [1., 1.], 0.) == math.inf
+    assert gaussian_mixture_nll([.5, .5], [1e308, 0.], [1., 1.], 0.) == pytest.approx(
+        gaussian_nll(0., 1., 0.) + math.log(2))
+    agg = BirthTimeSpecialistAggregator()
+    slot = agg.register_fixed_prior_expert(0, math.ulp(0.))
+    assert agg.theoretical_regret_bound(slot, 1.) == -math.log(math.ulp(0.))
+
+
+def test_aldd_t34_unicode_codepoints_and_forged_digest() -> None:
+    ledger = EvidenceLedger()
+    rec = EvidenceRecord("id", "task-\U0001f600", "A", "v1", np.ones(1), 0, 1.)
+    ledger.add(rec)
+    with pytest.raises(ValueError, match="Conflicting duplicate"):
+        ledger.add(replace(rec, task_id="task-\ud83d\ude00"))
+    for field in ("scope_id", "contract_version", "proof_witness"):
+        one = replace(rec, **{field: "\U0001f600"})
+        two = replace(rec, **{field: "\ud83d\ude00"})
+        assert one.canonical_digest != two.canonical_digest
+
+    class ForgedRecord(EvidenceRecord):
+        def __post_init__(self):
+            object.__setattr__(self, "canonical_digest", rec.canonical_digest)
+
+    for eid in (rec.evidence_id, "new"):
+        forged = ForgedRecord(eid, "changed", "A", "v1", np.ones(1), 0, 1.)
+        for check in (ledger.validate_can_add, ledger.add):
+            with pytest.raises(ValueError, match="canonical_digest"):
+                check(forged)
+            with pytest.raises(TypeError):
+                check(SimpleNamespace(**vars(forged)))
+    assert len(ledger) == 1 and ledger.get("id") is rec
+
+
+@pytest.mark.parametrize("representation", ("graph", "flat"))
+@pytest.mark.parametrize("callback_loss", (0.0, math.nan))
+def test_aldd_t35_reentrant_birth_rolls_back(representation: str, callback_loss: float) -> None:
+    graph = ALDDGraph((1,))
+    bank = FlatDynamicScopedBank((1,), ledger=graph.ledger, auth_store=graph.auth_store)
+    system = graph if representation == "graph" else bank
+    agg = system.aggregator
+    rec = EvidenceRecord("step", "task", "scope", "v1", np.ones(1), 0, 1.)
+
+    def birth():
+        if representation == "graph":
+            graph.add_specialized_node(scope_id="new", sharing_mask=frozenset({0}))
+        else:
+            bank.on_node_birth(node_id="new", birth_id=1, birth_time=0, scope_id="new",
+                               sharing_mask={0}, parent_node_ids={"u0_root"}, evidence_ids=())
+
+    def snapshot():
+        return (deepcopy(vars(agg)), set(graph.nodes), dict(graph.birth_to_node),
+                set(graph.nodes["u0_root"].children), graph._node_counter, graph.struct_ops, graph.c_fit,
+                set(bank.entries), dict(bank.node_id_to_bid), bank.flat_ops, bank.c_graph, bank.c_fit, bank.c_pred,
+                dict(system.ledger._records), set(system._observed_online_eids), system._in_observe)
+
+    before = snapshot()
+    for mutate in (birth, lambda: agg.register_expert(0), lambda: system.observe_and_update_causal(rec, 0)):
+        def loss(p, y):
+            mutate()
+            return callback_loss
+
+        with pytest.raises(RuntimeError, match="Reentrant mutation forbidden during observe_and_update_causal"):
+            system.observe_and_update_causal(rec, 0, loss_fn=loss)
+        assert snapshot() == before
+    system.observe_and_update_causal(rec, 0)
+    assert system.ledger.get("step") is rec and system._observed_online_eids == {"step"}
+    assert agg.current_step == agg._mutation_seq == 1 and agg.next_birth_id == 1

@@ -2,7 +2,7 @@
 
 - **Project**: Hegel Machine v3 — Adaptive Lift–Dock–Descend Semantic Abstraction Structure (`ALDD-v2`)
 - **Branch / Isolation**: `feat/dynamic-lift-dock-tree` (Paper 1 `feat/dpdt-v2-scoped-transport` @ `11cd12141` permanently frozen & untouched)
-- **Status** — Frozen finite-kernel specification with Round-5 numerical, evidence and native G2-0 proof contracts. The Round-3 ledger records the v2.1 execution.
+- **Status** — Round 6 (ALDD-v2.4) freezes the finite-kernel guards and the executable native G2-1 protocol. The confirmation cohort remains sealed.
 - **Core Principle**: *"Tree is the computational structure to be tested; Lift–Dock–Descend over evidence-driven semantic abstractions with proof-carrying scoped transport is the core mechanism to preserve."*
 
 ---
@@ -120,6 +120,10 @@ Every single test MUST pass with deterministic precision (`1e-10` numerical tole
 - **`ALDD-T31`** checks the system SHA-256 identity over feature shape, canonical big-endian binary64 features, label, variance and exact task, scope, contract, refutation and witness metadata. Signed zero has one encoding. Reusing an evidence ID requires equality of both the system identity and the optional caller digest.
 - **`ALDD-T32`** checks atomic online observation in graph and flat replay. The causal step, event ID, ledger compatibility and Bernoulli label are validated before scoring. Loss callbacks, weight updates, prediction costs and any lazy refits are staged. A successful commit records the event ID once per learner. An archived row may be scored online once, and an `R=1` observation advances only the scoring clock and event accounting.
 
+- **`ALDD-T33`** checks the unconditional QR 2-norm condition guard using a 32-dimensional bidiagonal design. The stiff solve budgets Decimal precision for features, variances, priors and signed labels. Both label orders in the large-cancellation example must recover the same posterior mean. Extreme mixture losses and subnormal specialist priors have defined log-domain results.
+- **`ALDD-T34`** checks the system identity of exact Python Unicode codepoint sequences, including explicit surrogates. On admission the ledger recomputes each record's system digest and rejects a forged cached identity.
+- **`ALDD-T35`** checks reentrant finite and NaN loss callbacks against both graph representations. Structural and specialist mutations during an observation raise before changing state. The commit checks the expected mutation sequence and next birth ID, and a rejected update permits a clean retry.
+
 ---
 
 ## 5. Gate 1 — Revised `W0–W8` Mechanism Kill-Screen & 5 Falsifiable Hypotheses (`H1–H5`)
@@ -167,9 +171,31 @@ Stream metrics use the `oracle_opportunity_trajectory_only` protocol. `full_sig_
 
 ## 7. Native program G2-1 dual-mode qualification harness
 
-`aldd_v2_native_prog_g2_1.py` implements the isolated `internal prog` Reset + Continual dual-mode qualification harness locked in `g2_1_preregistration_manifest.json` (zero edits to frozen Paper-1 files `11cd12141`):
+The runner loads the frozen `aldd_v2_g2_1_manifest.json` beside its module and includes the SHA-256 of those exact bytes in each study result. The manifest specifies the cohort, arms, regimes, endpoints and decision thresholds.
 
-- **Primary candidate & comparators**: `ALDD_DAG_LCAComputeOnly` (prospective primary) and `ALDD_DAG` (allocation ablation) evaluated head-to-head against four primary matched comparators (`K7c_FlatCompositionalIntentBank`, `K7d_MultiHeadSameIntentFlatBank`, `M10_Dynamic_Global`, `PositiveIntentBank`), plus historical/parity controls (`K7b_FlatConceptIndexedModelBank`, `Frozen_SignedPrior_plus_C0`, `K2_IndependentFlatReplay_LCAComputeOnly`, `NoLearn_C0_RandomOrder`, `NoLearn_C0_OriginalOrder`).
-- **Matched Bernoulli-Laplace conditional head**: All Bernoulli arms fit L2/Gaussian-prior Newton-IRLS MAP + Laplace covariance strictly on paid `R=0 & queried=1` observations over the 65-dim grouped public features (`P1..P6`), using deterministic MacKay probit-logistic predictive integration and exact deduplicated cavity priors (`E_cav(g) = (union_{p: g in mask(p)} E_p) - E_own`) with outer `BirthTimeSpecialistAggregator` (`bernoulli_log_loss`).
-- **Dual-mode & 8-component billing**: Every independent paired `block_seed` executes both `Reset` (clearing online learned state between online worlds while preserving the shared frozen offline archive and exogenous `ProgTheoryState` sequence) and `Continual` (persisting paid online `R=0` evidence and discovered structure across online worlds), computing paired block-level reuse DiD `D_i(C)` and 8-component wall-clock cost accounting with K2 shadow execution & exhaustive C0 soundness audit strictly isolated on a separate non-timed parity track.
-- **Hard confirmation seed seal & exit matrix**: Confirmation seeds `6000..6031` raise `PermissionError` unless explicitly unsealed after Round-5 triple audit (`P0 = 0`). The five mutually exclusive terminal outcomes (`STOP_SAFETY_FAILURE`, `QUALIFIED_STATISTICAL_STRUCTURE`, `QUALIFIED_COMPUTATIONAL_STRUCTURE`, `CLOSE_INDEPENDENT_ALDD_CLAIM`, `INCONCLUSIVE_CLOSE_FIXED_BUDGET`) and unit checks `ALDD-G2-1-T1..T7` are verified in `tests/test_aldd_v2_native_prog_g2_1.py`.
+**Models and controls.** The prospective primary candidate is `ALDD_DAG_LCAComputeOnly`. The four primary comparators are K7c, K7d, M10 and PositiveIntentBank. `ALDD_DAG` is the allocation ablation. K7b, Frozen_SignedPrior, both NoLearn order policies and independent K2 replay provide the additional controls.
+
+The Bernoulli arms fit Newton–IRLS MAP and Laplace covariance on paid, unrefuted queries over the six public feature groups. Prediction integrates uncertainty with the MacKay approximation. Cavity evidence IDs for group $g$ are exactly the union of covering parents' evidence IDs minus the child's own IDs. The transferred prior is a diagonal empirical-Bayes approximation from the cavity fit's marginal variances and means. The outer specialist mixture uses Bernoulli log loss.
+
+ALDD selects groups using semantic compatibility and Laplace marginal evidence. M10 compares a prior sharing all six groups with its anchor against an isolated prior on the same new branch data. A log marginal likelihood difference (isolated minus shared) at or below the frozen strip threshold creates or reuses a global LCA. A larger difference attaches the branch directly to Root. K7b fits exact-intent heads independently. `Frozen_SignedPrior_plus_C0` fixes the signed prior, fits the native policy on the offline archive and refits after each paid online query.
+
+**Pairing, safety and costs.** All arms and both modes receive the same full 384-action priority permutation per world and step, filtered to surviving actions. The OriginalOrder policy selects by original catalog rank. Reset rebuilds both learner and C0 authority for each world. Continual retains paid evidence, learned structure and legal proof state. Both start each world with an empty native theory state.
+
+The runner verifies certificate identity against each live pruning context, offline/online observation disjointness, clock progression, retention and cumulative stale refits. Each arm and mode has a separate exhaustive C0 gate audit. The per-block verifier cache includes the full batch, installed modules, obligations and action, including the private gate inputs. The timed trajectory uses the ordinary paid gate and the eight registered wall-cost fields.
+
+The primary endpoint remains non-reused-step Solve@B. Supplementary cells report total exogenous steps, reused steps, ReuseRate and `J_all = (reused_steps + n_solved_steps) / total_exogenous_steps`. The mode summaries expose pooled counts and rates and equal-regime mean rates. A separate parity run compares every scored candidate. For the representation-cost ratio, both native DAG and independent K2 replay the same recorded structural edits, paid query positions and candidate matrices. The study separately reports live discovery-plus-fit divided by K2 replay and each timed arm's end-to-end wall cost.
+
+**Confirmation and decisions.** Access to seeds 6000–6031 is sealed by default. An enabled confirmation request must specify all 32 distinct seeds, the six registered regimes in order, all ten timed arms, and six offline and six online worlds. Validation precedes world generation. A dev study carries `DEV_NONCONFIRMATORY_ONLY` at the top level with a separate diagnostic preview.
+
+The formal evaluator first requires explicit zero values for all five safety counters and finite all-candidate parity error at most $10^{-10}$. A safety failure yields `STOP_SAFETY_FAILURE`. Missing or invalid paired tracks yield `INVALID_OR_INCOMPLETE_INPUT`. Formal inference requires 32 independent paired blocks. Individual primary Solve@B contrasts report two-sided Holm-adjusted p-values.
+
+Statistical qualification requires the registered gains against all four primaries, positive reuse DiD against K7c and K7d, and T3 noninferiority against M10 and Frozen_SignedPrior. Computational qualification requires Solve@B noninferiority against all four, T3 noninferiority and upper cost ratio bounds below 0.80 on all four total-wall comparisons and matched K2 replay. After both qualification paths fail, `CLOSE_INDEPENDENT_ALDD_CLAIM` requires a total-wall ratio lower bound of at least 0.80 against at least one primary, together with either significant inferiority against any primary or a solve-difference upper bound below +0.02 against the primary with the highest mean Continual solve rate. Other complete results yield `INCONCLUSIVE_CLOSE_FIXED_BUDGET`.
+
+| Regression | Contract |
+| --- | --- |
+| ALDD-G2-1-T1 through T6 | Seed seal, Bernoulli fit and cavity exclusion, independent K2 parity, mode isolation, all-arm dev execution and billing |
+| ALDD-G2-1-T7 | Fail-closed safety and paired inputs, Holm adjustment and terminal predicates |
+| ALDD-G2-1-T8 | Atomic failure and retry of queried and offline evidence across all three Bernoulli learner implementations |
+| ALDD-G2-1-T9 | Cohort validation before generation, cumulative Reset counters and exhaustive C0 auditing across both modes and every arm |
+| ALDD-G2-1-T10 | Global all-or-nothing pooling, shared catalog priority and per-world Reset authority |
+| ALDD-G2-1-T11 | Matched discovery-free representation replay, fixed-denominator endpoints and manifest hash binding |

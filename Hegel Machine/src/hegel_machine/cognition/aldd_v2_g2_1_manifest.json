@@ -1,0 +1,183 @@
+{
+  "schema_version": "aldd_g2_1_preregistration_v1.1",
+  "status": "PRE_REGISTERED_CONFIRMATION_SEEDS_SEALED",
+  "paper1_frozen_baseline": "11cd121413432e85cf31d65948b85bc50e8d8350",
+  "primary_candidate": "ALDD_DAG_LCAComputeOnly",
+  "allocation_ablation": "ALDD_DAG",
+  "primary_scientific_comparators": [
+    "K7c_FlatCompositionalIntentBank",
+    "K7d_MultiHeadSameIntentFlatBank",
+    "M10_Dynamic_Global",
+    "PositiveIntentBank"
+  ],
+  "secondary_and_historical_controls": [
+    "K7b_FlatConceptIndexedModelBank",
+    "Frozen_SignedPrior_plus_C0",
+    "NoLearn_C0_RandomOrder",
+    "NoLearn_C0_OriginalOrder"
+  ],
+  "representation_parity_control": "K2_IndependentFlatReplay_LCAComputeOnly",
+  "benchmark_regimes": {
+    "all_regimes": [
+      "T1_NativeRelated",
+      "T2_NativeContractPerturb",
+      "T3_IndependentNative",
+      "T4_NativeCompOOD",
+      "T5_NativeTightBudget",
+      "T6_NativeLiveDrift"
+    ],
+    "primary_macro_regimes": [
+      "T1_NativeRelated",
+      "T2_NativeContractPerturb",
+      "T4_NativeCompOOD",
+      "T5_NativeTightBudget",
+      "T6_NativeLiveDrift"
+    ],
+    "scope_mismatch_noninferiority_regime": "T3_IndependentNative",
+    "regime_weights_macro": {
+      "T1_NativeRelated": 0.20,
+      "T2_NativeContractPerturb": 0.20,
+      "T4_NativeCompOOD": 0.20,
+      "T5_NativeTightBudget": 0.20,
+      "T6_NativeLiveDrift": 0.20
+    },
+    "step_budgets_B": {
+      "T1_NativeRelated": 8,
+      "T2_NativeContractPerturb": 8,
+      "T3_IndependentNative": 8,
+      "T4_NativeCompOOD": 8,
+      "T5_NativeTightBudget": 4,
+      "T6_NativeLiveDrift": 8
+    },
+    "worlds_per_block": {
+      "n_off": 6,
+      "n_on": 6
+    }
+  },
+  "seed_namespaces_and_sample_size": {
+    "independent_sampling_unit": "Paired block_seed i (identical offline worlds, online worlds, full-catalog per-step priority permutations, and C0 authorization rules across all arms and Reset/Continual modes)",
+    "g2_0_preflight_dev_seeds": [100, 101, 102],
+    "g2_1_dev_calibration_seeds": [200, 201, 202, 203],
+    "g2_1_confirmation_seeds_SEALED": {
+      "start": 6000,
+      "end_inclusive": 6031,
+      "planned_n_blocks": 32,
+      "max_n_blocks_hard_cap": 32,
+      "sealed_until": "Triple audit certifies P0=0 and signs off executable G2-1 manifest + dev parity/safety check"
+    }
+  },
+  "native_statistical_model_contract": {
+    "multi_generation_evidence_contract": "local_adjacent_evidence (own deduplicated R=0 queried evidence + immediate non-root parents' explicit R=0 evidence; dependency-digest H_u enforced on every prediction)",
+    "cavity_approximation": "For each shared group, fit the deduplicated adjacent-parent evidence outside the child evidence set. Transfer the parent MAP and diagonal Laplace variances with the shared variance increment and precision floor as an empirical-Bayes prior. Cross-coordinate parent covariance is discarded. Child fitting uses its full Laplace Hessian.",
+    "M10_Dynamic_Global": "At a branch compare two Laplace marginal likelihoods on the same paid evidence, one with the anchor cavity on all groups and one with a fully isolated prior. If log_marg_iso - log_marg_all <= gamma_strip, attach through an all-group shared global LCA. Otherwise attach only to the root.",
+    "Frozen_SignedPrior_plus_C0": "Uses the frozen Paper-1 signed-prior learner and features. The native harness refits after each paid online candidate, then reranks the remaining candidates within the step.",
+    "conditional_bernoulli_main_likelihood": "L_u(theta) = sum_{i in E_u: R_i=0 and queried_i=1} [-y_i log(sigma(x_i^T theta)) - (1-y_i) log(1 - sigma(x_i^T theta))] + 0.5 * (theta - mu_0)^T Lambda_0 (theta - mu_0)",
+    "laplace_approximation_note": "Node posteriors use L2-regularized Newton-IRLS MAP + Hessian Laplace covariance Sigma_u = (X^T W X + Lambda_0)^{-1} (approximate node posterior); predictive probability uses deterministic MacKay probit-logistic integral sigma(mu / sqrt(1 + pi*var/8)) identically across all matched Bernoulli arms. Outer Birth-Time Bernoulli specialist mixture remains exact with unconditional Theorem 1 log-loss regret <= log(1/rho_0).",
+    "newton_irls_stopping": {
+      "max_iter": 25,
+      "grad_inf_tol": 1e-8,
+      "step_damping": "backtracking Armijo line search",
+      "prior_tau_0": 1.0
+    },
+    "structural_lift_trigger": "Laplace marginal log-likelihood Bayes Factor (with exact prior normalization constant and nuisance-dimension count) over grouped 65-dim public features (P1..P6) comparing shared vs stripped-group model, strictly on paid R=0 queried observations; statistical BF NEVER authorizes hard pruning.",
+    "eligible_and_c0_semantics": "Eligibility (`prog_is_eligible`) and sound C0 refutation (`NativeProgC0AuthorityAdapter` wrapping frozen Paper-1 `build_prog_screener`) are identical across all arms; R=1 refuted and unqueried candidates NEVER enter the main Bernoulli likelihood."
+  },
+  "dual_mode_reset_vs_continual_state_contract": {
+    "invariant_exogenous_environment": "For each online world w_0..w_5 in a block, `ProgTheoryState` starts empty at the start of world w_k and evolves deterministically across w_k.batches; the exogenous world sequence and candidate permutations are identical in Reset and Continual.",
+    "candidate_priority": "Each (world index, batch index) uses one shared permutation of the entire 384-action catalog seeded by step_perm_seed + 1009 * world_index + 37 * batch_index. Filter that order to the arm's surviving candidates. NoLearn_C0_OriginalOrder receives the same priority-ordered pool and selects the remaining action with the lowest original catalog rank for the catalog-order diagnostic.",
+    "reset_mode_clears_between_worlds": [
+      "online ALDD graph nodes/LCAs created during previous online worlds",
+      "online acquired EvidenceLedger records (retaining frozen offline archive records only)",
+      "online node posteriors & cached dependency digests",
+      "online BirthTimeSpecialistAggregator weights, birth_ids, and step clocks",
+      "online K7b/K7c/K7d/M10/PositiveIntentBank learned heads & intent tables",
+      "online step-scoped C0 proof certificates (offline-only read-only state untouched)"
+    ],
+    "continual_mode_persists_between_worlds": [
+      "paid online EvidenceLedger records (R=0 queried outcomes only, zero oracle peeking)",
+      "discovered ALDD nodes/LCAs (or matched flat K7b/K7c/K7d/M10/PositiveIntentBank structures)",
+      "online updated specialist weights & priors",
+      "within-world legal updates identical to Reset"
+    ],
+    "paired_did_estimand": "D_i(C) = (J_{ALDD,i}^{cont} - J_{ALDD,i}^{reset}) - (J_{C,i}^{cont} - J_{C,i}^{reset}) computed directly on each independent paired block i in 1..N; paired t CI constructed directly over {D_1..D_N}."
+  },
+  "endpoints_and_billing": {
+    "primary_solve_endpoint_J": "Step-level gate solve rate `Solve@B` (fraction of non-reused online steps where a candidate passes real `prog_evaluate_gate` within budget B; timeout or budget exhaustion scores 0.0) macro-averaged over the 5 primary regimes; secondary held-out probe accuracy `mean_hp`, limiting-case retention `mean_lp`, and `sum_verif_calls`.",
+    "supplementary_fixed_denominator_endpoints": {
+      "total_exogenous_steps": "Count every online step including incumbent reuse.",
+      "reused_steps": "Count online steps successfully served by the incumbent.",
+      "ReuseRate": "reused_steps / total_exogenous_steps",
+      "J_all": "(reused_steps + n_solved_steps) / total_exogenous_steps"
+    },
+    "real_cost_accounting_components_ms": [
+      "public_ctx_and_incumbent_eval_ms",
+      "abstract_interp_and_c0_screen_ms",
+      "proof_check_ms",
+      "feature_extract_ms",
+      "model_fit_and_score_ms",
+      "structure_discover_and_maint_ms",
+      "candidate_gate_verif_ms",
+      "total_end_to_end_wall_ms"
+    ],
+    "k2_timing_isolation_rule": "Time end-to-end wall cost for each arm with K2 shadow and exhaustive C0 auditing disabled. On the separate parity track, check max |p_ALDD - p_K2| <= 1e-10 on every scored candidate. Time native DAG and independent K2 representations replaying identical recorded events and candidate queries, with discovery disabled in both. The block K2 ratio is the sum of aldd_tape_replay_ms divided by the sum of k2_tape_replay_ms across Continual primary macro regimes. Report discovery-plus-fit over K2 replay separately."
+  },
+  "pre_registered_confirmatory_decision_and_exit_matrix": {
+    "input_validity": "Require explicit integer zero for each of the five safety counters and a finite non-negative maximum probability difference <= 1e-10. Audit every refutation across all timed arms and both modes separately from timed wall runs. Every required block track, including T3 and matched K2 timing, must contain the same N finite values with positive costs and ratios. Incomplete or invalid tracks after safety passes yield INVALID_OR_INCOMPLETE_INPUT. Formal evaluation requires the complete 32-block cohort and frozen configuration. Development returns DEV_NONCONFIRMATORY_ONLY.",
+    "alpha_one_sided": 0.025,
+    "ci_method": "Paired Student-t across N=32 independent paired blocks (Holm-Bonferroni adjusted across the 4 primary comparators {K7c, K7d, M10, PositiveIntentBank} for separate claims; intersection-union min-over-comparators for the joint structural claim)",
+    "gate_G2_1_0_safety_and_parity": {
+      "false_prunings_required": 0,
+      "unauthorized_prunings_required": 0,
+      "future_leakage_required": 0,
+      "stale_posterior_refits_required": 0,
+      "retention_violations_required": 0,
+      "k2_max_all_candidate_prob_diff_max": 1e-10,
+      "on_failure": "STOP_SAFETY_FAILURE"
+    },
+    "gate_G2_1_1_statistical_structure_path": {
+      "comparators": ["K7c_FlatCompositionalIntentBank", "K7d_MultiHeadSameIntentFlatBank", "M10_Dynamic_Global", "PositiveIntentBank"],
+      "min_point_gain_solve_pp": 2.0,
+      "require_all_one_sided_lcb_gt_zero": true,
+      "require_continual_reuse_did_lcb_gt_zero_vs": ["K7c_FlatCompositionalIntentBank", "K7d_MultiHeadSameIntentFlatBank"],
+      "require_scope_mismatch_T3_ni_lcb_gt_pp": -1.5
+    },
+    "gate_G2_1_2_computational_structure_path": {
+      "require_scope_mismatch_T3_ni_lcb_gt_pp_vs_M10_and_Frozen_SignedPrior": -1.5,
+      "require_solve_ni_one_sided_lcb_gt_pp_vs_all_primary": -0.5,
+      "require_total_cost_ratio_ucb_lt": 0.80,
+      "require_k2_representation_cost_ratio_ucb_lt": 0.80
+    },
+    "close_independent_aldd_claim": {
+      "any_primary_inferiority_diff_ucb_lt": 0.0,
+      "best_primary_solve_diff_ucb_lt": 0.02,
+      "any_primary_total_wall_cost_ratio_lcb_ge": 0.80
+    },
+    "mutually_exclusive_terminal_outcomes": [
+      {
+        "outcome": "STOP_SAFETY_FAILURE",
+        "condition": "Any G2_1_0 field is missing, malformed, or fails its safety or parity requirement.",
+        "action": "Immediate halt; zero claims."
+      },
+      {
+        "outcome": "QUALIFIED_STATISTICAL_STRUCTURE",
+        "condition": "G2_1_0 passes AND G2_1_1 passes across all 4 primary comparators + reuse DiD + T3 NI.",
+        "action": "Structural statistical contribution established on internal prog; authorized to plan G2-2 (SyGuS-SLIA)."
+      },
+      {
+        "outcome": "QUALIFIED_COMPUTATIONAL_STRUCTURE",
+        "condition": "G2_1_0 passes AND G2_1_1 fails AND Solve@B NI passes against all four primary comparators AND T3 NI passes against both references AND every primary total-wall cost ratio UCB < 0.80 AND the matched K2 representation cost ratio UCB < 0.80.",
+        "action": "Computational organization contribution established; authorized to plan G2-2 efficiency audit."
+      },
+      {
+        "outcome": "CLOSE_INDEPENDENT_ALDD_CLAIM",
+        "condition": "After safety and complete-input validation and failure of both qualification paths, (any primary continual Solve@B difference UCB < 0 OR the difference UCB against the primary comparator with highest mean continual Solve@B < 0.02) AND at least one primary total-wall cost ratio LCB >= 0.80. Break best-mean ties in the registered comparator order. The K2 representation ratio is excluded from this cost predicate.",
+        "action": "Formally close independent dynamic-DAG structural claim without further tuning; do NOT launch SyGuS-SLIA."
+      },
+      {
+        "outcome": "INCONCLUSIVE_CLOSE_FIXED_BUDGET",
+        "condition": "After safety and complete-input validation, neither qualification path nor the CLOSE predicate passes at the N=32 hard cap.",
+        "action": "Report INCONCLUSIVE honestly at fixed budget without post-hoc retuning; do NOT launch SyGuS-SLIA."
+      }
+    ]
+  }
+}

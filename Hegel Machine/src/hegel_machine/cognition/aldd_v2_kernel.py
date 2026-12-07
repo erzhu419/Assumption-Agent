@@ -34,6 +34,7 @@ from dataclasses import dataclass, field, replace
 from threading import RLock
 from decimal import Decimal, localcontext
 from fractions import Fraction
+from functools import wraps
 from types import CellType, CodeType, FunctionType, MappingProxyType
 from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Sequence, Set, Tuple
 
@@ -81,28 +82,35 @@ class EvidenceRecord:
     canonical_digest: str = field(init=False)
 
     def __post_init__(self) -> None:
-        if any(type(s) is not str for s in (self.evidence_id, self.task_id, self.scope_id, self.contract_version)):
-            raise TypeError("Evidence identifiers and contract version must be strings")
-        if any(s is not None and type(s) is not str for s in (self.proof_witness, self.content_digest)):
-            raise TypeError("Evidence proof_witness and content_digest must be strings or None")
-        if self.r not in (0, 1):
-            raise ValueError(f"r must be 0 or 1, got {self.r}")
-        if self.sigma2 <= 0.0 or not math.isfinite(self.sigma2):
-            raise ValueError(f"sigma2 must be positive finite, got {self.sigma2}")
-        if not math.isfinite(self.y):
-            raise ValueError("Evidence y must be finite")
-        arr = self.x
-        y = 0.0 if self.y == 0.0 else float(self.y)
-        sigma2 = float(self.sigma2)
-        r = int(self.r)
-        metadata = (arr.shape, self.task_id, self.scope_id, self.contract_version, r, self.proof_witness)
-        digest = hashlib.sha256(json.dumps(metadata, separators=(",", ":")).encode("ascii"))
-        digest.update(arr.astype(">f8", copy=False).tobytes())
-        digest.update(struct.pack("!dd", y, sigma2))
-        object.__setattr__(self, "r", r)
-        object.__setattr__(self, "y", y)
-        object.__setattr__(self, "sigma2", sigma2)
-        object.__setattr__(self, "canonical_digest", digest.hexdigest())
+        digest = _compute_record_system_digest(self)
+        object.__setattr__(self, "r", int(self.r))
+        object.__setattr__(self, "y", 0.0 if self.y == 0.0 else float(self.y))
+        object.__setattr__(self, "sigma2", float(self.sigma2))
+        object.__setattr__(self, "canonical_digest", digest)
+
+
+def _compute_record_system_digest(rec: EvidenceRecord) -> str:
+    identifiers = (rec.evidence_id, rec.task_id, rec.scope_id, rec.contract_version)
+    if any(type(s) is not str for s in identifiers):
+        raise TypeError("Evidence identifiers and contract version must be strings")
+    if any(s is not None and type(s) is not str for s in (rec.proof_witness, rec.content_digest)):
+        raise TypeError("Evidence proof_witness and content_digest must be strings or None")
+    if rec.r not in (0, 1):
+        raise ValueError(f"r must be 0 or 1, got {rec.r}")
+    if rec.sigma2 <= 0.0 or not math.isfinite(rec.sigma2):
+        raise ValueError(f"sigma2 must be positive finite, got {rec.sigma2}")
+    if not math.isfinite(rec.y):
+        raise ValueError("Evidence y must be finite")
+    # Each string is a sequence of Python codepoints, including lone surrogates.
+    # The optional caller digest is an independent ledger binding.
+    strings = [None if s is None else ["str", list(map(ord, s))]
+               for s in (*identifiers, rec.proof_witness)]
+    arr = rec.x
+    metadata = (arr.shape, int(rec.r), strings)
+    digest = hashlib.sha256(json.dumps(metadata, separators=(",", ":")).encode("ascii"))
+    digest.update(arr.astype(">f8", copy=False).tobytes())
+    digest.update(struct.pack("!dd", 0.0 if rec.y == 0.0 else rec.y, rec.sigma2))
+    return digest.hexdigest()
 
 
 class EvidenceLedger:
@@ -115,9 +123,15 @@ class EvidenceLedger:
         self._records: Dict[str, EvidenceRecord] = {}
 
     def validate_can_add(self, rec: EvidenceRecord) -> None:
+        if not isinstance(rec, EvidenceRecord):
+            raise TypeError("EvidenceLedger requires an EvidenceRecord")
+        digest = _compute_record_system_digest(rec)
+        cached = getattr(rec, "canonical_digest", digest)
+        if type(cached) is not str or cached != digest:
+            raise ValueError("Cached canonical_digest disagrees with the system digest")
         existing = self._records.get(rec.evidence_id)
         if existing is not None and (
-            existing.canonical_digest != rec.canonical_digest or existing.content_digest != rec.content_digest
+            _compute_record_system_digest(existing) != digest or existing.content_digest != rec.content_digest
         ):
             raise ValueError(f"Conflicting duplicate evidence_id={rec.evidence_id!r}")
 
@@ -168,17 +182,32 @@ def _fit_stiff_gaussian(
     identity = [[Decimal(int(i == j)) for j in range(n)] for i in range(n)]
     dec = Decimal.from_float
     with localcontext() as ctx:
-        # An observation with sigma² below 1e-80 can otherwise round away
-        # the whole prior before elimination, even with 80 significant digits.
+        # Budget for both Gram products and signed natural-parameter products.
+        # A small label or prior contribution must survive cancellation of two
+        # very large terms even when all rows have the same variance.
         scales = [0]
-        for row, variance in zip(rows, variances):
-            exponent = dec(variance).adjusted()
-            scales.extend(2 * dec(v).adjusted() - exponent for v in row if v)
+        prior = prior_covariance if prior_covariance is not None else prior_precision
+        prior_exps = [dec(float(v)).adjusted() for v in np.asarray(prior).flat if v]
+        mu_exps = [dec(v).adjusted() for v in prior_mu if v]
+        scales.extend(prior_exps)
+        scales.extend(mu_exps)
         if prior_covariance is not None:
-            scales.extend(-dec(v).adjusted() for v in prior_covariance.flat if v)
-        else:
-            scales.extend(dec(float(v)).adjusted() for v in np.asarray(prior_precision).flat if v)
-        ctx.prec = max(80, max(scales) - min(scales) + 48)
+            prior_exps = [-e for e in prior_exps]
+            scales.extend(prior_exps)
+        if prior_exps and mu_exps:
+            scales.extend((min(prior_exps) + min(mu_exps), max(prior_exps) + max(mu_exps)))
+        for row, obs, variance in zip(rows, y, variances):
+            v_exp = dec(variance).adjusted()
+            x_exps = [dec(x).adjusted() for x in row if x]
+            scales.append(v_exp)
+            scales.extend(x_exps)
+            scales.extend(2 * e - v_exp for e in x_exps)
+            if obs:
+                y_exp = dec(obs).adjusted()
+                scales.append(y_exp)
+                scales.extend(e + y_exp - v_exp for e in x_exps)
+        max_exp_span = max(scales) - min(scales)
+        ctx.prec = max(120, 2 * max_exp_span + 100)
         if prior_covariance is not None:
             cov = [[dec(v) for v in row] for row in prior_covariance]
             precision = _decimal_solve(cov, identity)
@@ -187,16 +216,17 @@ def _fit_stiff_gaussian(
         else:
             precision = [[dec(v) for v in row] for row in prior_precision]
         mu = [dec(v) for v in prior_mu]
-        natural = [sum(p * m for p, m in zip(row, mu)) for row in precision]
+        natural_terms = [[p * m for p, m in zip(row, mu) if p and m] for row in precision]
         for row, obs, sigma2 in zip(rows, y, variances):
             inv_s2 = 1 / dec(sigma2)
             x = [(i, dec(v)) for i, v in enumerate(row) if v]
             for i, xi in x:
                 weighted_x = xi * inv_s2
-                natural[i] += weighted_x * dec(obs)
+                natural_terms[i].append(weighted_x * dec(obs))
                 for j, xj in x:
                     precision[i][j] += weighted_x * xj
         # Only the target covariance columns and the posterior mean are needed.
+        natural = [sum(sorted(terms, key=abs), Decimal(0)) for terms in natural_terms]
         rhs = [[g] + row[-target_dim:] for g, row in zip(natural, identity)]
         fitted = _decimal_solve(precision, rhs)[-target_dim:]
         cov = [row[1:] for row in fitted]
@@ -235,10 +265,12 @@ def _fit_whitened_gaussian(
                                    prior_precision, prior_covariance)
     q, r = np.linalg.qr(design, mode="reduced")
     diag = np.abs(r.diagonal())
-    cond_est = np.abs(r).max() / max(1e-300, diag.min())
-    if r.shape[1] <= 32 and 1e2 < cond_est <= 1e4:
-        cond_est = np.linalg.cond(r)
-    if cond_est > 1e4 or not np.isfinite(cond_est):
+    try:
+        cond_est = float(np.linalg.cond(r))
+    except np.linalg.LinAlgError:
+        # A numerically unresolved SVD cannot certify the binary64 path.
+        cond_est = math.inf
+    if diag.min() <= 0.0 or not math.isfinite(cond_est) or cond_est > 1e4:
         return _fit_stiff_gaussian(rows, y, variances, prior_mu, target_dim,
                                    prior_precision, prior_covariance)
     target_r = r[-target_dim:, -target_dim:]
@@ -1388,6 +1420,8 @@ def selective_sharing_risk_decomposition(
 
 def _logsumexp(vals: Sequence[float]) -> float:
     mx = max(vals)
+    if mx == -math.inf:
+        return mx
     return float(mx + math.log(sum(math.exp(v - mx) for v in vals)))
 
 
@@ -1437,11 +1471,12 @@ def gaussian_mixture_nll(
     """Exact negative log-likelihood of the Gaussian predictive density mixture."""
     log_terms = []
     for w, m, v in zip(weights, means, vars_):
+        if not math.isfinite(w):
+            raise ValueError("Gaussian mixture weights must be finite")
         if w <= 0.0:
             continue
         log_terms.append(math.log(w) - gaussian_nll(m, v, y))
-    mx = max(log_terms)
-    return -(mx + math.log(sum(math.exp(lt - mx) for lt in log_terms)))
+    return -_logsumexp(log_terms)
 
 
 def gaussian_mixture_moments(
@@ -1463,6 +1498,11 @@ def gaussian_mixture_moments(
         sigma_bar += wi * (ci + np.outer(diff, diff))
     sigma_bar = 0.5 * (sigma_bar + sigma_bar.T)
     return mu_bar, sigma_bar
+
+
+def _check_mutation_allowed(owner) -> None:
+    if owner._in_observe:
+        raise RuntimeError("Reentrant mutation forbidden during observe_and_update_causal")
 
 
 class BirthTimeSpecialistAggregator:
@@ -1520,6 +1560,8 @@ class BirthTimeSpecialistAggregator:
         self.total_agg_loss: float = 0.0
         self.next_birth_id: int = 1
         self.current_step: int = 0
+        self._mutation_seq: int = 0
+        self._in_observe: bool = False
 
     def slot_prior_mass(self, birth_id: int, role: str = "default") -> float:
         if birth_id == 0:
@@ -1542,6 +1584,7 @@ class BirthTimeSpecialistAggregator:
         return float(allocated) + self.unallocated_mass()
 
     def register_expert(self, birth_time: int, *, role: str = "default") -> int:
+        _check_mutation_allowed(self)
         rho_j = self.slot_prior_mass(self.next_birth_id, role)
         j = self._register_prior_slot(birth_time, rho_j, role)
         if self.role_budgets is not None:
@@ -1553,6 +1596,7 @@ class BirthTimeSpecialistAggregator:
         return self._register_prior_slot(birth_time, prior_mass, role)
 
     def _register_prior_slot(self, birth_time: int, prior_mass: float, role: str) -> int:
+        _check_mutation_allowed(self)
         if birth_time < self.current_step:
             raise ValueError(
                 f"Causal violation: registering expert with birth_time={birth_time} < current_step={self.current_step}"
@@ -1576,6 +1620,7 @@ class BirthTimeSpecialistAggregator:
         self.cum_loss_exp_on_active[j] = 0.0
         self.cum_regret_on_active[j] = 0.0
         self.active_steps[j] = 0
+        self._mutation_seq += 1
         return j
 
     def _validate_awake_ids(self, awake_ids: Iterable[int], t: int) -> List[int]:
@@ -1660,12 +1705,15 @@ class BirthTimeSpecialistAggregator:
             self.cum_loss_exp_on_active[j] = exp_sum
             self.active_steps[j] += 1
         self.current_step += 1
+        self._mutation_seq += 1
 
     def step_abstain_all(self, t: int) -> None:
         """Advance causal clock on R=1 refuted rows with exact 0.0 weight/loss mutation."""
+        _check_mutation_allowed(self)
         if t != self.current_step:
             raise ValueError(f"Expected causal step t={self.current_step}, got t={t}")
         self.current_step += 1
+        self._mutation_seq += 1
 
     def update(
         self,
@@ -1682,6 +1730,7 @@ class BirthTimeSpecialistAggregator:
         BEFORE mixing so p_t is an exact convex combination of scored predictions and
         Theorem 1 regret holds unconditionally even at boundary probabilities!
         """
+        _check_mutation_allowed(self)
         if t != self.current_step:
             raise ValueError(f"Expected causal step t={self.current_step}, got t={t}")
         eps = 1e-12 if loss_fn is bernoulli_log_loss else None
@@ -1733,6 +1782,7 @@ class BirthTimeSpecialistAggregator:
         eta: float = 1.0,
     ) -> Tuple[float, float, Dict[int, float]]:
         """Score the Gaussian density mixture. eta scales each expert's excess loss."""
+        _check_mutation_allowed(self)
         if t != self.current_step:
             raise ValueError(f"Expected causal step t={self.current_step}, got t={t}")
         if not math.isfinite(y) or not math.isfinite(eta) or eta <= 0:
@@ -1769,12 +1819,28 @@ class BirthTimeSpecialistAggregator:
         return self.cum_regret_on_active[birth_id]
 
     def theoretical_regret_bound(self, birth_id: int, eta: float) -> float:
-        return float(math.log(1.0 / self.prior_mass[birth_id]) / eta)
+        return float(-math.log(self.prior_mass[birth_id]) / eta)
 
 
 # ---------------------------------------------------------------------------
 # 6. ALDD-v2 Graph (DAG & Laminar Tree) + Exact Parity FlatDynamicScopedBank
 # ---------------------------------------------------------------------------
+
+def _guard_online_observation(observe):
+    """Protect both public handles while the caller's loss callback is running."""
+    @wraps(observe)
+    def guarded(self, *args, **kwargs):
+        with self.ledger._lock:
+            _check_mutation_allowed(self)
+            _check_mutation_allowed(self.aggregator)
+            self._in_observe = self.aggregator._in_observe = True
+        try:
+            return observe(self, *args, **kwargs)
+        finally:
+            with self.ledger._lock:
+                self._in_observe = self.aggregator._in_observe = False
+    return guarded
+
 
 def _validate_online_observation(
     agg: BirthTimeSpecialistAggregator, t: int, ledger: EvidenceLedger, seen: Set[str],
@@ -1799,6 +1865,7 @@ def _stage_online_score(
     # The aggregator's maps contain immutable numeric values and role names.
     staged = copy(agg)
     vars(staged).update({k: v.copy() for k, v in vars(agg).items() if isinstance(v, dict)})
+    staged._in_observe = False
     if not all(math.isfinite(p) for p in predictions.values()):
         raise ValueError("Online predictions must be finite")
     if r == 0:
@@ -1814,14 +1881,18 @@ def _stage_online_score(
 def _commit_online_score(
     agg: BirthTimeSpecialistAggregator, staged: BirthTimeSpecialistAggregator, t: int,
     ledger: EvidenceLedger, seen: Set[str], rec: Optional[EvidenceRecord],
+    expected_mutation_seq: int, expected_next_birth_id: int,
 ) -> None:
     # Called under the shared ledger lock. A competing writer or a reentrant
     # callback may have committed an observation while this score was staged.
     if agg.current_step != t:
         raise ValueError(f"Expected observation at step {agg.current_step}, got {t}")
+    if agg._mutation_seq != expected_mutation_seq or agg.next_birth_id != expected_next_birth_id:
+        raise RuntimeError("Aggregator mutated while staging observe_and_update_causal")
     if rec is not None:
         ledger.add(rec)
         seen.add(rec.evidence_id)
+    staged._in_observe = agg._in_observe
     vars(agg).update(vars(staged))
 
 
@@ -1880,6 +1951,7 @@ class ALDDGraph:
         self.tau_0: float = float(tau_0)
         self.ledger: EvidenceLedger = ledger if ledger is not None else EvidenceLedger()
         self._observed_online_eids: Set[str] = set()
+        self._in_observe: bool = False
         self.auth_store: ProofCarryingAuthStore = (
             auth_store if auth_store is not None else ProofCarryingAuthStore()
         )
@@ -2049,6 +2121,7 @@ class ALDDGraph:
         shared_extra_var: float = 0.0,
         node_id: Optional[str] = None,
     ) -> ALDDNode:
+        _check_mutation_allowed(self)
         bt = self.aggregator.current_step if birth_time is None else int(birth_time)
         bid = self.aggregator.next_birth_id
         nid = node_id if node_id is not None else self._available_node_id(f"u{bid}_{scope_id}")
@@ -2105,6 +2178,7 @@ class ALDDGraph:
           multi-parent secondary docking).
         - Fits the shared-private model with one likelihood factor per evidence ID.
         """
+        _check_mutation_allowed(self)
         if secondary_parents and self.topology != "dag":
             raise ValueError("Multi-parent secondary docking is forbidden in strict laminar topology='tree'.")
 
@@ -2275,6 +2349,7 @@ class ALDDGraph:
 
     def node_linear_predictive(self, node_id: str, x: np.ndarray, obs_sigma2: float = 1.0) -> Tuple[float, float]:
         """Exact Gaussian predictive mean and variance for node u at feature vector x."""
+        _check_mutation_allowed(self)
         node = self.nodes[node_id]
         if node._fitted_dep_digest != self._node_dependency_digest(node):
             self._refit_node(node)
@@ -2299,6 +2374,7 @@ class ALDDGraph:
         obs_sigma2: float = 1.0,
     ) -> Tuple[float, Dict[int, float], Dict[int, float]]:
         """Execute the ACTUAL predictive mixture over awake nodes (Theorem 1 coherent!)."""
+        _check_mutation_allowed(self)
         nids = (
             list(awake_node_ids)
             if awake_node_ids is not None
@@ -2315,6 +2391,7 @@ class ALDDGraph:
         self.struct_ops += len(nids)
         return p_t, weights, awake_preds
 
+    @_guard_online_observation
     def observe_and_update_causal(
         self,
         rec: EvidenceRecord,
@@ -2327,12 +2404,15 @@ class ALDDGraph:
         obs_sigma2: float = 1.0,
     ) -> Tuple[float, Dict[int, float]]:
         """Score one evidence event and publish its fit, weights and costs together."""
+        mutation_seq = self.aggregator._mutation_seq
+        next_birth_id = self.aggregator.next_birth_id
         _validate_online_observation(
             self.aggregator, t, self.ledger, self._observed_online_eids, rec, rec.r, rec.y, loss_fn
         )
         # A prediction can refresh a stale posterior. Keep that refresh private
         # until the loss callback and every score have succeeded.
         staged = copy(self)
+        staged._in_observe = False
         staged.nodes = {nid: copy(node) for nid, node in self.nodes.items()}
         staged.struct_ops = staged.c_fit = 0
         _, _, awake_preds = staged.predict_awake_mixture(
@@ -2340,7 +2420,8 @@ class ALDDGraph:
         )
         next_agg, p_t, weights = _stage_online_score(self.aggregator, awake_preds, rec.r, rec.y, t, loss_fn, eta)
         with self.ledger._lock:
-            _commit_online_score(self.aggregator, next_agg, t, self.ledger, self._observed_online_eids, rec)
+            _commit_online_score(self.aggregator, next_agg, t, self.ledger, self._observed_online_eids,
+                                 rec, mutation_seq, next_birth_id)
             if staged.c_fit:
                 for nid, node in staged.nodes.items():
                     if node.posterior_mu is not self.nodes[nid].posterior_mu:
@@ -2374,6 +2455,7 @@ class FlatDynamicScopedBank:
         self.tau_0 = float(tau_0)
         self.ledger = ledger
         self._observed_online_eids: Set[str] = set()
+        self._in_observe: bool = False
         self.auth_store = auth_store
         self.aggregator = BirthTimeSpecialistAggregator(
             rho_root=rho_root, root_birth_time=0, role_budgets=role_budgets
@@ -2451,6 +2533,7 @@ class FlatDynamicScopedBank:
         shared_extra_var: float = 0.0,
     ) -> None:
         """Independent structural birth event replay (ZERO parameter copying!)."""
+        _check_mutation_allowed(self)
         if birth_id not in self.aggregator.birth_time:
             reg_bid = self.aggregator.register_expert(birth_time, role=role)
             if reg_bid != birth_id:
@@ -2482,6 +2565,7 @@ class FlatDynamicScopedBank:
         shared_extra_var: Optional[float] = None,
     ) -> None:
         """Independent evidence attachment replay (refits strictly from flat store + ledger!)."""
+        _check_mutation_allowed(self)
         bid = self.node_id_to_bid[node_id]
         e = self.entries[bid]
         e["evidence_ids"].update(new_evidence_ids)
@@ -2499,6 +2583,7 @@ class FlatDynamicScopedBank:
         refit: bool = True,
         shared_extra_var: Optional[float] = None,
     ) -> None:
+        _check_mutation_allowed(self)
         bid = self.node_id_to_bid[node_id]
         self.entries[bid]["parent_node_ids"] = set(new_parent_node_ids)
         if shared_extra_var is not None:
@@ -2511,6 +2596,7 @@ class FlatDynamicScopedBank:
     def node_linear_predictive(
         self, node_id: str, x: np.ndarray, obs_sigma2: float = 1.0
     ) -> Tuple[float, float]:
+        _check_mutation_allowed(self)
         bid = self.node_id_to_bid[node_id]
         e = self.entries[bid]
         if e["_fitted_dep_digest"] != self._entry_dependency_digest(bid):
@@ -2530,6 +2616,7 @@ class FlatDynamicScopedBank:
 
     def sync_entry_from_node(self, node: ALDDNode) -> None:
         """Backward-compatible event sync (delegates to independent replay from ledger!)."""
+        _check_mutation_allowed(self)
         if node.birth_id == 0:
             self.entries[0]["cert_ids"] = set(node.cert_ids)
             return
@@ -2555,6 +2642,7 @@ class FlatDynamicScopedBank:
             self._refit_flat_entry(node.birth_id)
             self._refresh_direct_children(node.node_id)
 
+    @_guard_online_observation
     def predict_and_update_causal(
         self,
         x: np.ndarray,
@@ -2572,6 +2660,7 @@ class FlatDynamicScopedBank:
             x, y, r, t, awake_birth_ids, mode, loss_fn, eta, rec=None,
         )
 
+    @_guard_online_observation
     def observe_and_update_causal(
         self, rec: EvidenceRecord, t: int, *, awake_birth_ids: Optional[Iterable[int]] = None,
         mode: str = "prob", loss_fn: Callable[[float, float], float] = bernoulli_log_loss,
@@ -2586,6 +2675,8 @@ class FlatDynamicScopedBank:
         self, x: np.ndarray, y: float, r: int, t: int, awake_birth_ids: Optional[Iterable[int]],
         mode: str, loss_fn: Callable[[float, float], float], eta: float, *, rec: Optional[EvidenceRecord],
     ) -> Tuple[float, Dict[int, float]]:
+        mutation_seq = self.aggregator._mutation_seq
+        next_birth_id = self.aggregator.next_birth_id
         _validate_online_observation(
             self.aggregator, t, self.ledger, self._observed_online_eids, rec, r, y, loss_fn
         )
@@ -2595,6 +2686,7 @@ class FlatDynamicScopedBank:
             else [bid for bid, e in self.entries.items() if t >= e["birth_time"]]
         )
         staged = copy(self)
+        staged._in_observe = False
         staged.entries = self.entries.copy()
         staged.flat_ops = staged.c_pred = staged.c_fit = 0
         awake_preds = {}
@@ -2607,7 +2699,8 @@ class FlatDynamicScopedBank:
                 awake_preds[bid] = staged.node_linear_predictive(nid, x)[0]
         next_agg, p_t, weights = _stage_online_score(self.aggregator, awake_preds, r, y, t, loss_fn, eta)
         with self.ledger._lock:
-            _commit_online_score(self.aggregator, next_agg, t, self.ledger, self._observed_online_eids, rec)
+            _commit_online_score(self.aggregator, next_agg, t, self.ledger, self._observed_online_eids,
+                                 rec, mutation_seq, next_birth_id)
             if staged.c_fit:
                 for bid in bids:
                     self.entries[bid].update(staged.entries[bid])
