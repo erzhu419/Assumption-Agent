@@ -7,6 +7,7 @@ import numpy as np
 from hegel_machine.cognition.aldd_v2_kill_screen import (
     SEQ_WORLDS,
     W8_REGIMES,
+    _paired_t_stats,
     evaluate_sequential_world,
     evaluate_w6_scoped_barriers,
     evaluate_w8_semantic_evidence_reuse,
@@ -15,7 +16,7 @@ from hegel_machine.cognition.aldd_v2_kill_screen import (
 
 
 def test_kill_screen_smoke_and_invariants() -> None:
-    res = run_kill_screen(dev_seeds=(3000, 3001), qual_seeds=(4000, 4001), w0_null_seeds=(5000, 5001))
+    res = run_kill_screen(dev_seeds=(9000, 9001), qual_seeds=(9100, 9101), w0_null_seeds=(9200, 9201))
     for cohort_name in ("dev_v2_1", "qual_v2_1"):
         c = res[cohort_name]
         inv = c["invariants"]
@@ -73,6 +74,18 @@ def test_w6_scoped_barrier_soundness_and_transitive_revocation() -> None:
         assert r["post_revoke_cover_size"] == 3
     # Confirm randomized multi-world W6 scopes vary across seeds!
     assert len(seen_branches) >= 2
+
+
+def test_paired_t_stats_tiny_positive_standard_error() -> None:
+    from scipy.stats import t
+
+    diffs = np.array([-1.0, 2.0, 4.0]) * 1e-15
+    result = _paired_t_stats(diffs)
+    assert 0 < result["se"] < 1e-12
+    statistic = np.mean(diffs) / (np.std(diffs, ddof=1) / np.sqrt(len(diffs)))
+    assert result["p_two_sided"] == 2.0 * t.sf(abs(statistic), df=2)
+    assert result["p_one_sided_gt0"] == t.sf(statistic, df=2)
+    assert result["p_one_sided_lt0"] == t.sf(-statistic, df=2)
 
 
 def test_aldd_t17_w8_no_oracle_order_shortcut_and_k2_parity() -> None:

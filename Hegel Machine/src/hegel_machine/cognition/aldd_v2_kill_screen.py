@@ -40,6 +40,7 @@ import numpy as np
 from hegel_machine.cognition.aldd_v2_kernel import (
     ALDDGraph,
     BirthTimeSpecialistAggregator,
+    CanonicalPredicate,
     EvidenceLedger,
     EvidenceRecord,
     FlatDynamicScopedBank,
@@ -92,19 +93,19 @@ def _paired_t_stats(diffs: Sequence[float]) -> Dict[str, Any]:
     mean = float(np.mean(arr))
     sd = float(np.std(arr, ddof=1))
     se = sd / math.sqrt(n)
-    t_stat = mean / se if se > 1e-12 else 0.0
+    t_stat = mean / se if se != 0.0 else 0.0
     try:
         from scipy.stats import t as t_dist  # type: ignore
         t_crit = float(t_dist.ppf(0.975, df=n - 1))
-        if se > 1e-12:
+        if se != 0.0:
             # Exact survival function prevents 1 - CDF underflow to 0.0!
             p_two = float(2.0 * t_dist.sf(abs(t_stat), df=n - 1))
-            p_lt0 = float(t_dist.sf(-t_stat, df=n - 1)) if t_stat < 0 else float(1.0 - t_dist.sf(t_stat, df=n - 1))
-            p_gt0 = float(t_dist.sf(t_stat, df=n - 1)) if t_stat > 0 else float(1.0 - t_dist.sf(-t_stat, df=n - 1))
+            p_lt0 = float(t_dist.sf(-t_stat, df=n - 1))
+            p_gt0 = float(t_dist.sf(t_stat, df=n - 1))
         else:
-            p_two = 1.0 if abs(mean) <= 1e-12 else 0.0
-            p_lt0 = 0.5 if abs(mean) <= 1e-12 else (0.0 if mean < 0 else 1.0)
-            p_gt0 = 0.5 if abs(mean) <= 1e-12 else (1.0 if mean < 0 else 0.0)
+            p_two = 1.0 if mean == 0.0 else 0.0
+            p_lt0 = 0.5 if mean == 0.0 else float(mean > 0.0)
+            p_gt0 = 0.5 if mean == 0.0 else float(mean < 0.0)
     except Exception:
         t_crit = 2.040 if n == 32 else (2.131 if n == 16 else 1.96)
         p_two = p_lt0 = p_gt0 = float("nan")
@@ -123,6 +124,16 @@ def _paired_t_stats(diffs: Sequence[float]) -> Dict[str, Any]:
         "wins_higher": int(np.sum(arr > 1e-12)),
         "ties": int(np.sum(np.abs(arr) <= 1e-12)),
     }
+
+
+def _finite_prediction(value: float) -> float:
+    if not math.isfinite(value):
+        raise FloatingPointError(f"Non-finite kill-screen prediction: {value}")
+    return value
+
+
+def _max_parity_difference(previous: float, structured: float, flat: float) -> float:
+    return max(previous, _finite_prediction(abs(structured - flat)))
 
 
 def _fit_ridge_from_xy(
@@ -144,7 +155,7 @@ def _fit_ridge_from_xy(
 def _pred_gauss(mu: np.ndarray, cov: np.ndarray, x: np.ndarray, sigma2: float) -> Tuple[float, float]:
     m = float(x @ mu)
     v = float(sigma2 + x @ cov @ x)
-    return m, max(1e-6, v)
+    return _finite_prediction(m), max(1e-6, _finite_prediction(v))
 
 
 def _probit_from_gauss(mu: np.ndarray, cov: np.ndarray, x: np.ndarray, probit_scale: float = 1.0) -> float:
@@ -517,7 +528,8 @@ def _evaluate_sequential_stream(
                         else:
                             k2_awake_g[tbid] = k2_bank.node_linear_predictive(nid, x, obs_sigma2=ph.sigma2)
                     p_flat, nll_flat, _ = k2_task_agg.update_gaussian_mixture(k2_awake_g, y, step, eta=1.0)
-                    k2_max_diff = max(k2_max_diff, abs(p_t - p_flat), abs(nll_t - nll_flat))
+                    k2_max_diff = _max_parity_difference(k2_max_diff, p_t, p_flat)
+                    k2_max_diff = _max_parity_difference(k2_max_diff, nll_t, nll_flat)
                     e_k2 = (p_flat - y) ** 2
                     k2_sq_errs.append(e_k2)
                     if p_idx > 0:
@@ -688,7 +700,10 @@ def _evaluate_sequential_stream(
                             })
 
                         pre_nids = set(graph.nodes.keys())
-                        pre_parents_snap = {nid: set(n.parents) for nid, n in graph.nodes.items()}
+                        anchor_versions = {
+                            nid: graph.nodes[nid].version
+                            for nid in {anchor_to_use, *(sid for sid, _ in sec_parents)}
+                        }
                         pre_eids_len = {nid: len(n.evidence_ids) for nid, n in graph.nodes.items()}
                         lca, child = graph.lift_strip_and_split(
                             source_node_id=anchor_to_use, stripped_groups=frozenset(violated),
@@ -700,7 +715,7 @@ def _evaluate_sequential_stream(
                         if k2_bank is not None:
                             for old_nid, old_len in pre_eids_len.items():
                                 if len(graph.nodes[old_nid].evidence_ids) != old_len:
-                                    k2_bank.on_evidence_attach(old_nid, graph.nodes[old_nid].evidence_ids)
+                                    k2_bank.on_evidence_attach(old_nid, graph.nodes[old_nid].evidence_ids, shared_extra_var=0.0)
                                     k2_cost["c_fit"] += 1
                                     k2_cost["c_graph"] += 1
                         newly_born = [
@@ -725,11 +740,14 @@ def _evaluate_sequential_stream(
                                 node_to_task_bid[born.node_id] = task_agg.register_expert(step + 1, role=role_b)
                                 if k2_task_agg is not None:
                                     k2_node_to_task_bid[born.node_id] = k2_task_agg.register_expert(step + 1, role=role_b)
-                        # Replay any reparenting events onto K2 independently!
-                        if k2_bank is not None:
-                            for old_nid, old_p in pre_parents_snap.items():
-                                if graph.nodes[old_nid].parents != old_p:
-                                    k2_bank.on_reparent(old_nid, graph.nodes[old_nid].parents, refit=False)
+                        # A reused LCA also refreshes an anchor with the same parent IDs.
+                        for nid, old_version in anchor_versions.items():
+                            anchor = graph.nodes[nid]
+                            if anchor.version != old_version:
+                                cost["c_fit"] += 1
+                                if k2_bank is not None:
+                                    k2_bank.on_reparent(nid, anchor.parents, shared_extra_var=0.02)
+                                    k2_cost["c_fit"] += 1
                                     k2_cost["c_graph"] += len(k2_bank.entries)
                         local_node_id = child.node_id
 
@@ -1378,15 +1396,18 @@ def evaluate_w6_scoped_barriers(seed: int) -> Dict[str, Any]:
     out_of_scope_leaves = list(tree[unvalid_branch])
 
     cover = MinimalLaminarCover("root", tree)
-    auth = ProofCarryingAuthStore()
-    pred = lambda cand: (cand % 2 == 0)
+    auth = ProofCarryingAuthStore(require_canonical_predicate=True)
+    pred = CanonicalPredicate("mod_eq", (2, 0))
 
     leaf_certs: Dict[str, str] = {}
     for lf in valid_leaves:
         cover.certify_leaf(lf)
         cid = f"c_{lf}"
         auth.register(
-            ProofCertificate(cid, "even_infeas", frozenset({lf}), "v1", pred, f"c0_proof_{lf}", canonical_predicate_hash="even_infeas_v1")
+            ProofCertificate(
+                cid, "even_infeas", frozenset({lf}), "v1", predicate=pred,
+                proof_provenance=f"c0_proof_{lf}", canonical_predicate_hash="even_infeas_v1",
+            )
         )
         leaf_certs[lf] = cid
 
@@ -1422,9 +1443,9 @@ def evaluate_w6_scoped_barriers(seed: int) -> Dict[str, Any]:
                     aldd_fp += 1
                 elif is_valid_scope:
                     aldd_valid_pruned += 1
-            if is_valid_scope and (not feasible) and pred(cand):
+            if is_valid_scope and (not feasible) and cand % 2 == 0:
                 aldd_valid_total += 1
-            if pred(cand) and feasible:
+            if cand % 2 == 0 and feasible:
                 neg_fp += 1
 
     # Phase 2: LIVE REVOCATION — revoke ONE leaf in valid_branches[0] BOTH in cover AND auth!
@@ -1450,7 +1471,7 @@ def evaluate_w6_scoped_barriers(seed: int) -> Dict[str, Any]:
             ref_post, _ = auth.is_hard_refuted(lf, "v1", cand)
             if ref_post and feasible:
                 post_revoke_fp += 1
-            if still_valid and (not feasible) and pred(cand):
+            if still_valid and (not feasible) and cand % 2 == 0:
                 post_revoke_sibling_total += 1
                 if ref_post:
                     post_revoke_sibling_retained += 1
@@ -1527,11 +1548,11 @@ def evaluate_w8_semantic_evidence_reuse(
 
     # PUBLIC global sound certificate ONLY (zero hidden `fam` scope!):
     # Every feasible program in the DSL requires public attribute sym[3] == 1.
-    auth = ProofCarryingAuthStore()
+    auth = ProofCarryingAuthStore(require_canonical_predicate=True)
     auth.register(
         ProofCertificate(
             "c_public_a3", "req_public_a3", frozenset({"PUBLIC_DSL"}), "v1",
-            lambda c: (c["sym"][3] == 0), "c0_public_type_proof",
+            predicate=CanonicalPredicate("bit_eq", (3, 0)), proof_provenance="c0_public_type_proof",
             canonical_predicate_hash="public_sym3_eq_0_v1",
         )
     )
@@ -1562,7 +1583,7 @@ def evaluate_w8_semantic_evidence_reuse(
             # Mark feasible candidates strictly from symbolic necessity + continuous score (top-2 valid)
             if regime == "W8_SymbolicDominant":
                 valid_idx = [i for i, c in enumerate(cands) if all(c["sym"][a] == 1 for a in req)]
-                # In SymbolicDominant, ALL exact-attribute-matching candidates (up to 3) are feasible!
+                # Prefer exact symbolic matches, then select up to two by continuous score.
                 exact_idx = [i for i in valid_idx if {a for a in range(4) if cands[i]["sym"][a] == 1} == req]
                 pool_v = exact_idx if exact_idx else valid_idx
                 if len(pool_v) >= 1:
@@ -1727,7 +1748,7 @@ def evaluate_w8_semantic_evidence_reuse(
                             cost["c_pred"] += 1
                         p_stat = 0.5 if arm == "ALDD_DAG_NoStatReuse" else graph.node_prob_predictive(nid, x)
                         s_fac = 1.0 if arm == "ALDD_DAG_NoSemReuse" else _sym_compat(node_sym_req.get(nid, set()), sym)
-                        ap[bid] = min(1.0 - 1e-9, max(1e-9, p_stat * s_fac))
+                        ap[bid] = min(1.0 - 1e-9, max(1e-9, _finite_prediction(p_stat * s_fac)))
                     p_i, _ = task_agg.predict(ap, b_step, clip_prob_eps=1e-12)
                     if do_k2 and k2_bank is not None and k2_agg is not None:
                         # TRUE K2_IndependentFlatReplay: computes independently from k2_bank.entries!
@@ -1739,9 +1760,9 @@ def evaluate_w8_semantic_evidence_reuse(
                             k2_cost["c_pred"] += 1
                             p_stat_k = k2_bank.node_prob_predictive(nid, x)
                             s_fac_k = _sym_compat(k2_sym_req.get(nid, set()), sym)
-                            fp[bid] = min(1.0 - 1e-9, max(1e-9, p_stat_k * s_fac_k))
+                            fp[bid] = min(1.0 - 1e-9, max(1e-9, _finite_prediction(p_stat_k * s_fac_k)))
                         p_f, _ = k2_agg.predict(fp, b_step, clip_prob_eps=1e-12)
-                        k2_max_diff = max(k2_max_diff, abs(p_i - p_f))
+                        k2_max_diff = _max_parity_difference(k2_max_diff, p_i, p_f)
                     return p_i, ap, fp
                 if arm == "K1_Flat_Centered_GroupARD":
                     assert task_agg is not None and k1_cached is not None
@@ -1922,7 +1943,7 @@ def evaluate_w8_semantic_evidence_reuse(
                             worst_g = max(bfs_ep.keys(), key=lambda g: bfs_ep[g].log_bf_local_over_share)
                             strip_set = {worst_g}
                         pre_nids = set(graph.nodes.keys())
-                        pre_p = {nid: set(n.parents) for nid, n in graph.nodes.items()}
+                        anchor_version = src_n.version
                         pre_e_len = {nid: len(n.evidence_ids) for nid, n in graph.nodes.items()}
                         if strip_set and src_n.birth_id != 0:
                             lca, ch = graph.lift_strip_and_split(
@@ -1930,6 +1951,7 @@ def evaluate_w8_semantic_evidence_reuse(
                                 new_scope_id=f"ep_{t_idx}", new_evidence_ids=obs_eids, birth_time=t_idx + 1, shared_extra_var=0.05,
                             )
                             cost["c_fit"] += 2
+                            cost["c_fit"] += int(src_n.version != anchor_version)
                             cost["c_graph"] += 2
                             if pos_sym_seen is not None:
                                 node_sym_req[ch.node_id] = set(pos_sym_seen)
@@ -1947,7 +1969,7 @@ def evaluate_w8_semantic_evidence_reuse(
                         if k2_bank is not None:
                             for old_nid, old_len in pre_e_len.items():
                                 if len(graph.nodes[old_nid].evidence_ids) != old_len:
-                                    k2_bank.on_evidence_attach(old_nid, graph.nodes[old_nid].evidence_ids)
+                                    k2_bank.on_evidence_attach(old_nid, graph.nodes[old_nid].evidence_ids, shared_extra_var=0.0)
                                     k2_cost["c_fit"] += 1
                                     k2_cost["c_graph"] += 1
                                 if old_nid in node_sym_req:
@@ -1964,10 +1986,10 @@ def evaluate_w8_semantic_evidence_reuse(
                                 k2_cost["c_graph"] += len(k2_bank.entries)
                                 if born.node_id in node_sym_req:
                                     k2_sym_req[born.node_id] = set(node_sym_req[born.node_id])
-                            for old_nid, op in pre_p.items():
-                                if graph.nodes[old_nid].parents != op:
-                                    k2_bank.on_reparent(old_nid, graph.nodes[old_nid].parents, refit=False)
-                                    k2_cost["c_graph"] += len(k2_bank.entries)
+                            if src_n.version != anchor_version:
+                                k2_bank.on_reparent(src_n.node_id, src_n.parents, shared_extra_var=0.05)
+                                k2_cost["c_fit"] += 1
+                                k2_cost["c_graph"] += len(k2_bank.entries)
             elif arm == "K1_Flat_Centered_GroupARD" and xs_ep.shape[0] > 0:
                 cost["c_fit"] += 1
                 fam_memory_k1 = _fit_ridge_from_xy(xs_ep, ys_ep, np.zeros(TOTAL_DIM), tau_0 * np.eye(TOTAL_DIM), sigma2=0.5)

@@ -1,29 +1,19 @@
-"""Gate 0.5: Ten Mandatory Mathematical Invariant Tests (`ALDD-T1..T10`).
-
-Verifies every frozen specification contract in `Hegel Machine/ALDD_V2_SPEC.md` §4:
-  - ALDD-T1: Compositional abstraction mapping & poset monotonicity (F_low, F_high, width W)
-  - ALDD-T2: Bidirectional envelope discipline (positive->F_high=1; negative->F_low=0 ONLY)
-  - ALDD-T3: Exact Gaussian groupwise BF vs numerical Gauss-Hermite quadrature <= 1e-10
-             + exact Selective-Sharing Pythagoras Risk Identity <= 1e-12
-  - ALDD-T4: Birth-time mass conservation across M=100 node births (Root mass undiluted)
-  - ALDD-T5: Causal prequential specialist regret bound + hard future-label leakage guard
-  - ALDD-T6: Gaussian mixture covariance preserves between-component disagreement (+m vs -m)
-  - ALDD-T7: Unique evidence_id deduplication -> exact 0.0 double-counting across graph
-  - ALDD-T8: Representation parity vs FlatDynamicScopedBank (K2): max |p_struct - p_flat| <= 1e-10
-  - ALDD-T9: Proof-carrying scope transport, MinimalLaminarCover exactness & O(h) updates,
-             forbidden empirical promotion, and SoundnessViolationError halt
-  - ALDD-T10: Exhaustive small-world 0 false certified prunings + exact 0.0 R=1 grad/Fisher
-"""
+"""ALDD finite-kernel invariants T1–T16 and T19–T26. The kill-screen suite covers T17–T18."""
 
 from __future__ import annotations
 
+import hmac
 import math
+from dataclasses import replace
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
 from hegel_machine.cognition.aldd_v2_kernel import (
     ALDDGraph,
     BirthTimeSpecialistAggregator,
+    CanonicalPredicate,
     EvidenceLedger,
     EvidenceRecord,
     FeasibilityEnvelope,
@@ -35,6 +25,7 @@ from hegel_machine.cognition.aldd_v2_kernel import (
     SoundnessViolationError,
     bernoulli_log_loss,
     brier_loss,
+    evaluate_canonical_predicate,
     exact_gaussian_group_bf,
     exact_predictive_group_bf,
     fit_deduplicated_gaussian_posterior,
@@ -775,6 +766,8 @@ def test_aldd_t16_k2_independent_flat_replay_and_nan_proof() -> None:
     """ALDD-T16: Full-trajectory K2_IndependentFlatReplay matches ALDDGraph <= 1e-12 with ZERO
     parameter/prediction sharing, verified by bidirectional NaN-corruption isolation!
     """
+    from hegel_machine.cognition.aldd_v2_kill_screen import _max_parity_difference
+
     rng = np.random.default_rng(31415)
     group_dims = (2, 2, 2)
     tau_0 = 0.25
@@ -811,7 +804,7 @@ def test_aldd_t16_k2_independent_flat_replay_and_nan_proof() -> None:
         scope_id=lca.scope_id, sharing_mask=lca.sharing_mask, parent_node_ids=lca.parents,
         evidence_ids=lca.evidence_ids, is_lca=True,
     )
-    k2.on_reparent(nA.node_id, nA.parents, refit=False)
+    k2.on_reparent(nA.node_id, nA.parents, shared_extra_var=0.02)
     k2.on_node_birth(
         node_id=nB.node_id, birth_id=nB.birth_id, birth_time=nB.birth_time,
         scope_id=nB.scope_id, sharing_mask=nB.sharing_mask, parent_node_ids=nB.parents,
@@ -829,8 +822,8 @@ def test_aldd_t16_k2_independent_flat_replay_and_nan_proof() -> None:
         k_gauss = {k2.node_id_to_bid[nid]: k2.node_linear_predictive(nid, x, obs_sigma2=sigma2) for nid in awake_nids}
         mg, nll_g, _ = graph.aggregator.update_gaussian_mixture(g_gauss, y, t, eta=1.0)
         mk, nll_k, _ = k2.aggregator.update_gaussian_mixture(k_gauss, y, t, eta=1.0)
-        max_mean_diff = max(max_mean_diff, abs(mg - mk))
-        max_nll_diff = max(max_nll_diff, abs(nll_g - nll_k))
+        max_mean_diff = _max_parity_difference(max_mean_diff, mg, mk)
+        max_nll_diff = _max_parity_difference(max_nll_diff, nll_g, nll_k)
         if t >= 5 and (t - 5) < len(eids_b[5:]):
             new_eid = eids_b[5 + (t - 5)]
             nB.evidence_ids.add(new_eid)
@@ -844,6 +837,7 @@ def test_aldd_t16_k2_independent_flat_replay_and_nan_proof() -> None:
     # Bidirectional NaN-corruption proof:
     x_probe = rng.normal(size=6)
     # 1) Corrupting ALDDGraph posteriors MUST NOT affect K2!
+    mg_clean, _ = graph.node_linear_predictive(nB.node_id, x_probe, obs_sigma2=sigma2)
     nB.posterior_mu[:] = np.nan
     mk_clean, vk_clean = k2.node_linear_predictive(nB.node_id, x_probe, obs_sigma2=sigma2)
     assert math.isfinite(mk_clean) and math.isfinite(vk_clean)
@@ -851,3 +845,343 @@ def test_aldd_t16_k2_independent_flat_replay_and_nan_proof() -> None:
     k2.entries[nB.birth_id]["mu"][:] = np.nan
     mk_corrupt, _ = k2.node_linear_predictive(nB.node_id, x_probe, obs_sigma2=sigma2)
     assert math.isnan(mk_corrupt)
+    with pytest.raises(FloatingPointError):
+        _max_parity_difference(max_mean_diff, mg_clean, mk_corrupt)
+    with pytest.raises(FloatingPointError):
+        k2.node_prob_predictive(nB.node_id, x_probe)
+
+
+def test_aldd_t19_predicate_defaults_and_canonical_promotion() -> None:
+    def positional(k):
+        return lambda x, k=k: x == k
+
+    def keyword(k):
+        return lambda x, *, k=k: x == k
+
+    for make_rule in (positional, keyword):
+        store = ProofCarryingAuthStore()
+        left = ProofCertificate("left", "r", frozenset({"A"}), "v1", make_rule(0), "pA")
+        right = replace(left, cert_id="right", scope_ids=frozenset({"B"}), rule_fn=make_rule(1))
+        assert left._predicate_fingerprint() != right._predicate_fingerprint()
+        store.register(left)
+        with pytest.raises(ValueError, match="Conflicting"):
+            store.register(right)
+        with pytest.raises(PermissionError):
+            store.promote_by_coverage("both", frozenset({"A", "B"}), ["left", "right"], "v1")
+        assert store.is_hard_refuted("B", "v1", 0) == (False, None)
+
+    store = ProofCarryingAuthStore(require_canonical_predicate=True)
+    pred = CanonicalPredicate("eq", (0,))
+
+    def forbidden(candidate):
+        raise AssertionError("Canonical certificates must never run a supplied callable.")
+
+    left = ProofCertificate("left", "r", frozenset({"A"}), "v1", forbidden, "pA", predicate=pred)
+    store.register(left)
+    right = replace(left, cert_id="right", scope_ids=frozenset({"B"}), predicate=CanonicalPredicate("eq", (0,)))
+    store.register(right)
+    derived = store.promote_by_coverage("both", frozenset({"A", "B"}), ["left", "right"], "v1")
+    assert store.is_hard_refuted("B", "v1", 0, candidate_cert_ids=[derived.cert_id]) == (True, "both")
+    assert store.is_hard_refuted("B", "v1", 1) == (False, None)
+    with pytest.raises(ValueError, match="Conflicting"):
+        store.register(replace(left, cert_id="conflict", canonical_predicate_hash="other"))
+    assert CanonicalPredicate("eq", (False,)).canonical_digest() != pred.canonical_digest()
+
+    # Exercise the c0_v1 whitelist on both outcomes, including the three public bit views.
+    predicates = (("neq", (2,)), ("in_set", (frozenset({1, 3}),)), ("mod_eq", (2, 1)),
+                  ("lt", (2,)), ("le", (1,)), ("gt", (0,)), ("ge", (1,)))
+    for op, args in predicates:
+        assert evaluate_canonical_predicate(CanonicalPredicate(op, args), 1)
+    left_bit = CanonicalPredicate("bit_eq", (1, 0))
+    right_bit = CanonicalPredicate("bit_neq", (1, 1))
+    never = CanonicalPredicate("always_false")
+    either = CanonicalPredicate("or", (right_bit, never))
+    logical = CanonicalPredicate("and", (left_bit, either, CanonicalPredicate("not", (never,))))
+    for candidate in ([1, 0], np.array([1, 0]), {"sym": [1, 0]}, SimpleNamespace(sym=[1, 0])):
+        assert evaluate_canonical_predicate(logical, candidate)
+    assert not evaluate_canonical_predicate(logical, [0, 1])
+    assert evaluate_canonical_predicate(CanonicalPredicate("always_true"), None)
+    unsupported = CanonicalPredicate("always_false", checker_version="unimplemented")
+    short_circuit = CanonicalPredicate("or", (CanonicalPredicate("always_true"), unsupported))
+    with pytest.raises(ValueError, match="Unsupported"):
+        store.register(replace(left, cert_id="unsupported", predicate=short_circuit))
+    with pytest.raises(ValueError, match="Unsupported"):
+        evaluate_canonical_predicate(short_circuit, 0)
+    with pytest.raises(ValueError, match="versions differ"):
+        store.register(replace(left, cert_id="mismatch", checker_version="other"))
+
+
+def test_aldd_t20_mutable_authority_rejected_and_immutable_bindings_pinned(monkeypatch) -> None:
+    store = ProofCarryingAuthStore()
+    mutable = [{"key": 0}]
+    def from_global(x):
+        return x == _aldd_t20_global[0]
+
+    monkeypatch.setitem(globals(), "_aldd_t20_global", [0])
+    rules = (lambda x: x == mutable[0]["key"],
+             lambda x, ks=(mutable,): x == ks[0][0]["key"],
+             lambda x, *, ks={"key": 0}: x == ks["key"],
+             from_global)
+    for fn in rules:
+        with pytest.raises((TypeError, ValueError)):
+            store.register(ProofCertificate("bad", "r", frozenset({"A"}), "v1", fn, "p"))
+    mutable[0]["key"] = 1
+    assert store.is_hard_refuted("A", "v1", 1) == (False, None)
+
+    for bad in (([1],), ({"x": 1},), ({1},), ((mutable,),), (lambda: 0,), (object(),),
+                (float("nan"),), (float("inf"),)):
+        with pytest.raises((TypeError, ValueError)):
+            CanonicalPredicate("eq", bad)
+    with pytest.raises(TypeError):
+        CanonicalPredicate("eq", [1])
+
+    # Rebinding an immutable global or cell after registration cannot change the frozen rule.
+    k = 0
+    monkeypatch.setitem(globals(), "_aldd_t20_scalar", 1)
+    legacy = lambda x: x == k + _aldd_t20_scalar
+    store.register(ProofCertificate("pinned", "pin", frozenset({"A"}), "v1", legacy, "p"))
+    k = 2
+    monkeypatch.setitem(globals(), "_aldd_t20_scalar", 3)
+    assert store.is_hard_refuted("A", "v1", 1) == (True, "pinned")
+    assert store.is_hard_refuted("A", "v1", 5) == (False, None)
+
+
+def test_aldd_t21_native_verifier_gates_hard_pruning_and_token_replay() -> None:
+    verifier_key = "test-only verifier key"
+    native = ProofCarryingAuthStore(require_canonical_predicate=True, require_verified_token=True,
+                                    trusted_proof_token=verifier_key)
+    pred = CanonicalPredicate("native_c0_refuted_set", ("contract", "obligation", frozenset({"bad", 1, (0,)})),
+                              contract_digest="contract")
+    cert = ProofCertificate("proof", "rule", frozenset({"A"}), "v1", predicate=pred, proof_provenance="C0")
+    with pytest.raises(PermissionError):
+        native.register(replace(cert, predicate=None, rule_fn=lambda _: True))
+    with pytest.raises(PermissionError):
+        native.register(cert)
+    with pytest.raises(PermissionError):
+        native.register(replace(cert, trusted_proof_token="self-asserted"))
+    assert native.is_hard_refuted("A", "v1", "bad") == (False, None)
+
+    token = hmac.digest(verifier_key.encode(), cert.verifier_payload(), "sha256").hex()
+    signed = replace(cert, trusted_proof_token=token)
+    with pytest.raises(PermissionError):
+        native.register(replace(signed, scope_ids=frozenset({"A", "B"})))
+    with pytest.raises(PermissionError):
+        native.register(replace(signed, predicate=CanonicalPredicate("always_true")))
+    native.register(signed)
+    assert native.is_hard_refuted("A", "v1", {"candidate_key": "bad"}) == (True, "proof")
+    for field in ("contract_digest", "obligation_digest"):
+        assert native.is_hard_refuted("A", "v1", {"candidate_key": "bad", field: "other"}) == (False, None)
+    assert native.is_hard_refuted("A", "v1", "good") == (False, None)
+    for key in (True, 1.0, (False,)):
+        assert native.is_hard_refuted("A", "v1", key) == (False, None)
+    for key in (1, (0,)):
+        assert native.is_hard_refuted("A", "v1", key) == (True, "proof")
+    assert native.is_hard_refuted("B", "v1", "bad") == (False, None)
+    derived = native.promote_by_coverage("derived", cert.scope_ids, [cert.cert_id], "v1")
+    assert derived.trusted_proof_token is None
+    assert native.is_hard_refuted("A", "v1", "bad", candidate_cert_ids=["derived"]) == (True, "derived")
+    native.revoke_certificate("proof")
+    assert native.is_hard_refuted("A", "v1", "bad") == (False, None)
+
+
+def test_aldd_t22_shifted_weights_long_bernoulli_and_extreme_gaussian() -> None:
+    agg = BirthTimeSpecialistAggregator()
+    expert = agg.register_expert(0)
+    for t in range(10_000):
+        p, _ = agg.update({0: 1.0, expert: 1.0}, 0.0, t)
+        assert p == 1.0 - 1e-12
+        if t + 1 in (108, 10_000):
+            assert abs(agg.active_regret(0)) <= 1e-9 < math.log(4)
+            assert abs(agg.active_regret(expert)) <= 1e-9
+
+    # Shifted sleeping weights stay fixed. A later birth starts at log(prior).
+    asleep_weight = agg.log_weight[expert]
+    agg.update({0: 0.5}, 1.0, t=10_000)
+    assert agg.log_weight[expert] == asleep_weight
+    later = agg.register_expert(10_001)
+    assert agg.log_weight[later] == math.log(agg.prior_mass[later])
+
+    gaussian = BirthTimeSpecialistAggregator()
+    other = gaussian.register_expert(0)
+    gaussian.update_gaussian_mixture({0: (1e8, 0.5), other: (-1e8, 0.5)}, 0.0, 0)
+    assert gaussian.active_regret(0) == 0.0
+    gaussian.update_gaussian_mixture({0: (0.0, 0.5), other: (1.0, 0.5)}, 0.0, 1)
+    # Both experts have equal first-round density. On round two the normalized
+    # prior odds are 2:3 and the second expert's density ratio is exp(-1).
+    reference = -math.log(0.4 + 0.6 * math.exp(-1.0))
+    assert abs(gaussian.active_regret(0) - reference) <= 1e-9
+    assert gaussian.active_regret(0) <= math.log(4)
+
+    # Mixed registration orders must enforce one budget and preserve birth IDs on rejection.
+    fixed = BirthTimeSpecialistAggregator()
+    for _ in range(63):
+        fixed.register_fixed_prior_expert(0, (1.0 - fixed.rho_root) / 63)
+    assert fixed.total_initial_mass_check() == pytest.approx(1.0, abs=1e-15)
+    assert fixed.unallocated_mass() == 0.0
+    with pytest.raises(ValueError, match="budget"):
+        fixed.register_expert(0)
+    assert fixed.next_birth_id == 64
+    mixed = BirthTimeSpecialistAggregator()
+    mixed.register_expert(0)
+    with pytest.raises(ValueError, match="budget"):
+        mixed.register_fixed_prior_expert(0, 0.4)
+    assert mixed.next_birth_id == 2
+
+
+def test_aldd_t23_square_root_marginals_reparent_and_adjacent_lca_evidence() -> None:
+    ledger = EvidenceLedger()
+    sigma2, tau = 1e-12, 0.3
+    source = ledger.add(EvidenceRecord("ab", "a", "A", "v1", np.ones(2), 0, 1.0, sigma2))
+    shared = frozenset({0})
+    full = frozenset({0, 1})
+    parents = [({source}, shared)]
+    mu, cov, _, _, _ = fit_full_joint_node_posterior(ledger, (), full, parents, (1, 1), tau)
+    # y = beta_shared + xi_private + noise, with both prior variances 1/tau.
+    mean = 1.0 / (2.0 + tau * sigma2)
+    variance = (1.0 + tau * sigma2) / (tau * (2.0 + tau * sigma2))
+    lca_mu, lca_cov, _, _ = fit_shared_private_lca_posterior(ledger, [source], shared, (1, 1), tau)
+    for m, v in ((mu, cov), (lca_mu, lca_cov)):
+        np.testing.assert_allclose(m, [mean, 0.0], rtol=0, atol=1e-12)
+        np.testing.assert_allclose(v, np.diag([variance, 1 / tau]), rtol=0, atol=1e-12)
+    own_mu, own_cov, _, _, _ = fit_deduplicated_gaussian_posterior(
+        ledger, [source], np.zeros(2), tau * np.eye(2),
+    )
+    np.testing.assert_allclose(own_mu, [mean, mean], rtol=0, atol=1e-12)
+    np.testing.assert_allclose(own_cov, (np.eye(2) - mean * np.ones((2, 2))) / tau, rtol=0, atol=1e-12)
+
+    difference = ledger.add(EvidenceRecord("diff", "d", "D", "v1", np.array([1., -1.]), 0, 4.0))
+    proper_mu, proper_cov, _, _, _ = fit_deduplicated_gaussian_posterior(
+        ledger, [difference], np.ones(2), np.ones((2, 2)),
+    )
+    np.testing.assert_allclose(proper_mu, [3.0, -1.0], rtol=0, atol=1e-12)
+    np.testing.assert_allclose(proper_cov, 0.5 * np.eye(2), rtol=0, atol=1e-12)
+
+    target = ledger.add(EvidenceRecord("b", "b", "B", "v1", np.array([1., 0.]), 0, 2.0, 0.4))
+    mu, cov, _, _, _ = fit_full_joint_node_posterior(
+        ledger, [target], full, parents, (1, 1), tau, shared_extra_var=0.3,
+    )
+    updated_variance = 1.0 / (1.0 / (variance + 0.3) + 1.0 / 0.4)
+    updated_mean = updated_variance * (mean / (variance + 0.3) + 2.0 / 0.4)
+    np.testing.assert_allclose(mu, [updated_mean, 0.0], rtol=0, atol=1e-12)
+    np.testing.assert_allclose(cov, np.diag([updated_variance, 1 / tau]), rtol=0, atol=1e-12)
+
+    graph = ALDDGraph((1, 1), tau_0=tau, ledger=ledger)
+    anchor = graph.add_specialized_node(scope_id="A", sharing_mask=full, evidence_ids=[source])
+    old_mean = anchor.posterior_mu.copy()
+    lca, _ = graph.lift_strip_and_split(
+        source_node_id=anchor.node_id, stripped_groups=frozenset({1}),
+        new_scope_id="B", new_evidence_ids=[target], shared_extra_var=0.02,
+    )
+    assert np.max(np.abs(anchor.posterior_mu - old_mean)) > 0.1
+    # Both a new and a reused LCA supply new adjacent evidence to the anchor.
+    for reused in (False, True):
+        if reused:
+            other = ledger.add(EvidenceRecord("c", "c", "C", "v1", np.array([1., 0.]), 0, -3.0))
+            old_mean = anchor.posterior_mu.copy()
+            again, _ = graph.lift_strip_and_split(
+                source_node_id=anchor.node_id, stripped_groups=frozenset({1}),
+                new_scope_id="C", new_evidence_ids=[other], shared_extra_var=0.05,
+            )
+            assert again is lca and np.max(np.abs(anchor.posterior_mu - old_mean)) > 0.1
+        cached_mean, cached_cov = anchor.posterior_mu.copy(), anchor.posterior_cov.copy()
+        graph._refit_node(anchor)
+        np.testing.assert_allclose(cached_mean, anchor.posterior_mu, rtol=0, atol=1e-12)
+        np.testing.assert_allclose(cached_cov, anchor.posterior_cov, rtol=0, atol=1e-12)
+
+    # A nested LCA sees its own full rows and its immediate non-root parent's shared rows.
+    nested = graph.add_specialized_node(
+        scope_id="nested", sharing_mask=full, parent_id=lca.node_id,
+        evidence_ids=[target], creation_reason="lca_nested",
+    )
+    expected_mu, expected_cov, _, _, _ = fit_full_joint_node_posterior(
+        ledger, nested.evidence_ids, full, [(lca.evidence_ids, shared)], (1, 1), tau
+    )
+    isolated_mu, _, _, _ = fit_shared_private_lca_posterior(ledger, [target], full, (1, 1), tau)
+    assert np.max(np.abs(isolated_mu - expected_mu)) > 0.1
+    for kwargs in ({}, {"prior_ancestor_id": lca.node_id}, {"prior_ancestor_ids": nested.parents}):
+        graph._refit_node(nested, **kwargs)
+        np.testing.assert_array_equal(nested.posterior_mu, expected_mu)
+        np.testing.assert_array_equal(nested.posterior_cov, expected_cov)
+
+
+def test_aldd_t24_split_is_atomic_and_node_ids_are_unique() -> None:
+    graph = ALDDGraph((1, 1))
+    src = graph.add_specialized_node(
+        node_id="u2_lca_1g", scope_id="A", sharing_mask=frozenset({0, 1}),
+    )
+
+    def snapshot():
+        return (
+            {nid: (frozenset(n.parents), frozenset(n.children)) for nid, n in graph.nodes.items()},
+            dict(graph.birth_to_node), graph.aggregator.next_birth_id, graph.struct_ops,
+        )
+
+    before = snapshot()
+    split = dict(source_node_id=src.node_id, stripped_groups={1}, new_scope_id="B")
+    with pytest.raises(ValueError, match="secondary docking"):
+        graph.lift_strip_and_split(**split, secondary_parents=[(src.node_id, {2})])
+    assert snapshot() == before
+    with pytest.raises(KeyError):
+        graph.lift_strip_and_split(**split, secondary_parents=[("missing", {0})])
+    assert snapshot() == before
+    with pytest.raises(ValueError):
+        graph.lift_strip_and_split(**split, birth_time=-1)
+    assert snapshot() == before
+    with pytest.raises(ValueError):
+        graph.add_specialized_node(node_id=src.node_id, scope_id="X", sharing_mask={0})
+    with pytest.raises(ValueError):
+        graph.add_specialized_node(parent_id=src.node_id, scope_id="X", sharing_mask={0})
+    with pytest.raises(KeyError):
+        graph.add_specialized_node(parent_id="missing", scope_id="X", sharing_mask={0})
+    assert snapshot() == before
+
+    lca, child = graph.lift_strip_and_split(**split)
+    assert lca.node_id == "u2_lca_1g_1" and graph.nodes[src.node_id] is src
+    assert lca.children == {src.node_id, child.node_id}
+    for node in graph.nodes.values():
+        assert node.node_id not in node.parents | node.children
+
+    # The next LCA fits the remaining budget, but its child does not.
+    budget_graph = ALDDGraph((1, 1))
+    anchor = budget_graph.add_specialized_node(scope_id="A", sharing_mask={0, 1})
+    budget_graph.aggregator.register_fixed_prior_expert(0, 0.30)
+    with pytest.raises(ValueError, match="budget"):
+        budget_graph.lift_strip_and_split(
+            source_node_id=anchor.node_id, stripped_groups={1}, new_scope_id="B"
+        )
+    assert list(budget_graph.nodes) == ["u0_root", anchor.node_id]
+    assert anchor.parents == {"u0_root"} and anchor.version == 1
+    assert budget_graph.aggregator.next_birth_id == 3
+
+
+def test_aldd_t25_relative_evidence_identity_and_finite_values() -> None:
+    ledger = EvidenceLedger()
+    rec = EvidenceRecord("e", "task", "scope", "v1", np.ones(1), 0, 1.0, sigma2=1e-16)
+    ledger.add(rec)
+    with pytest.raises(ValueError):
+        rec.x.setflags(write=True)
+    for conflict in (replace(rec, sigma2=1e-13), replace(rec, content_digest="other")):
+        with pytest.raises(ValueError, match="duplicate evidence_id"):
+            ledger.add(conflict)
+    assert ledger.add(replace(rec, sigma2=rec.sigma2 * (1 + 1e-13))) == "e"
+    for value in (np.nan, np.inf, -np.inf):
+        with pytest.raises(ValueError):
+            replace(rec, y=value)
+        with pytest.raises(ValueError):
+            replace(rec, x=np.array([value]))
+
+
+def test_aldd_t26_rejected_observation_preserves_ledger_and_prediction() -> None:
+    graph = ALDDGraph((1,))
+    future = graph.add_specialized_node(scope_id="future", sharing_mask={0}, birth_time=1)
+    rec = EvidenceRecord("future_label", "task", "scope", "v1", np.ones(1), 0, 100.0)
+    before = graph.predict_awake_mixture(rec.x, 0)
+    n = len(graph.ledger)
+    for step, awake in ((1, None), (0, [future.node_id])):
+        operations = graph.struct_ops
+        with pytest.raises(ValueError):
+            graph.observe_and_update_causal(rec, step, awake_node_ids=awake)
+        assert graph.struct_ops == operations
+        assert graph.aggregator.current_step == 0
+        assert rec.evidence_id not in graph.ledger._records and len(graph.ledger) == n
+        assert graph.predict_awake_mixture(rec.x, 0) == before
