@@ -41,26 +41,27 @@ What G2-0 establishes (before authorizing any G2-1 native confirmation run):
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import hmac
 import json
+import secrets
 from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Sequence, Set, Tuple
 
 import numpy as np
 
 from .aldd_v2_kernel import (
+    ALDDGraph,
     CanonicalPredicate,
     EvidenceLedger,
     EvidenceRecord,
-    FeasibilityEnvelope,
     ProofCarryingAuthStore,
     ProofCertificate,
+    SoundnessViolationError,
+    _frozen_proof_ids,
 )
 from .certified_refutation_screen import CHECKER_SEMANTIC_VERSION, RefutationVerdict
 from .certified_task_families import (
-    EFFECT_LOG,
-    EFFECT_MUT,
     EFFECT_PURE,
     EFFECT_READ,
     PROG_ACTIONS,
@@ -69,7 +70,6 @@ from .certified_task_families import (
     PROG_OPS,
     CertifiedAction,
     ProgContractBatch,
-    ProgModuleModel,
     ProgTheoryState,
     ProgramTemplate,
     _prog_batch_content_digest,
@@ -398,6 +398,62 @@ def prog_grouped_statistical_features(
 # 3. Trusted Native Paper-1 C0 Authority Bridge (Declarative + Signed Tokens)
 # ===========================================================================
 
+def _proof_context(state: ProgTheoryState, batch: ProgContractBatch) -> Tuple[str, str, str]:
+    """Bind all public inputs used by the two frozen Paper-1 proof providers."""
+    obligations = [
+        (op, sorted((ob.obs_id, _prog_ob_content_digest(ob)) for ob in
+                    _prog_overwritten_obligations(state, batch.domain_id, batch.ancestor_group, op)))
+        for op in ("GlobalRefactor", "LocalPatch")
+    ]
+    bundle = hashlib.sha256(json.dumps(obligations, separators=(",", ":")).encode()).hexdigest()
+    return batch.contract_version, _prog_batch_content_digest(batch), bundle
+
+
+def _check_catalog_action(action: CertifiedAction) -> None:
+    if type(action) is not CertifiedAction or type(action.operator) is not str or type(action.template_id) is not str:
+        raise TypeError("Native proofs require plain catalog actions.")
+    if action.operator not in PROG_OPS or action.template_id not in PROG_BY_ID:
+        raise ValueError("Unknown native catalog action.")
+
+
+def make_immutable_scope_id(branch_id: str, state: ProgTheoryState, batch: ProgContractBatch) -> str:
+    _, batch_digest, obligation_digest = _proof_context(state, batch)
+    return f"{branch_id}@{batch_digest[:10]}_{obligation_digest[:10]}"
+
+
+class _NativeProgAuthStore(ProofCarryingAuthStore):
+    """Enforce the live-context check even for direct queries to the native store."""
+
+    def __init__(self, secret: str, contexts: Dict[str, Tuple[str, str, str]]) -> None:
+        super().__init__(require_canonical_predicate=True, require_verified_token=True, trusted_proof_token=secret)
+        self._contexts = contexts
+
+    def _verifier_payload(self, cert: ProofCertificate) -> bytes:
+        # Two independently provisioned authorities may share an explicit key.
+        # Authenticate each scope's context even when a signed certificate is imported.
+        if not cert.scope_ids <= self._contexts.keys():
+            raise PermissionError("Certificate scope lacks an immutable proof context.")
+        contexts = [(sid, self._contexts[sid]) for sid in sorted(cert.scope_ids)]
+        return cert.verifier_payload() + json.dumps(contexts, separators=(",", ":")).encode()
+
+    def is_hard_refuted(
+        self, scope_id: str, contract_version: str, candidate: str, *,
+        state: ProgTheoryState, batch: ProgContractBatch, candidate_cert_ids: Optional[Iterable[str]] = None,
+    ) -> Tuple[bool, Optional[str]]:
+        if any(type(value) is not str for value in (scope_id, contract_version, candidate)):
+            raise TypeError("Proof scope, contract version and action digest must be plain strings.")
+        if contract_version != batch.contract_version or self._contexts.get(scope_id) != _proof_context(state, batch):
+            return False, None
+        return super().is_hard_refuted(scope_id, contract_version, candidate, candidate_cert_ids=candidate_cert_ids)
+
+    def verify_positive_soundness(
+        self, scope_id: str, contract_version: str, candidate: str, *, state: ProgTheoryState, batch: ProgContractBatch,
+    ) -> None:
+        refuted, cid = self.is_hard_refuted(scope_id, contract_version, candidate, state=state, batch=batch)
+        if refuted:
+            raise SoundnessViolationError(f"Verified positive refuted in scope={scope_id!r} by cert_id={cid!r}")
+
+
 class NativeProgC0AuthorityAdapter:
     """Trusted native C0 proof authority wrapping frozen Paper-1 `build_prog_screener()`.
 
@@ -412,33 +468,22 @@ class NativeProgC0AuthorityAdapter:
         revocation (`revoke_certificate`) transitively invalidate all derived promotions.
     """
 
-    def __init__(self, *, authority_secret: str = "native_prog_c0_authority_v1") -> None:
-        self._secret = str(authority_secret)
+    make_immutable_scope_id = staticmethod(make_immutable_scope_id)
+
+    def __init__(self, *, authority_secret: Optional[str] = None) -> None:
+        self._secret = secrets.token_hex(32) if authority_secret is None else authority_secret
+        if type(self._secret) is not str or not self._secret:
+            raise ValueError("Authority secret must be a nonempty string.")
+        self._scope_contexts: Dict[str, Tuple[str, str, str]] = {}
         self.screener = build_prog_screener()
-        self.auth_store = ProofCarryingAuthStore(
-            require_canonical_predicate=True,
-            require_verified_token=True,
-            trusted_proof_token=self._secret,
-        )
+        self.auth_store = _NativeProgAuthStore(self._secret, self._scope_contexts)
         self._cert_seq: int = 0
         self.verify_proof_checks: int = 0
 
     def _sign_cert(self, cert_unsigned: ProofCertificate) -> ProofCertificate:
-        payload = cert_unsigned.verifier_payload()
+        payload = self.auth_store._verifier_payload(cert_unsigned)
         token = hmac.digest(self._secret.encode(), payload, "sha256").hex()
-        return ProofCertificate(
-            cert_id=cert_unsigned.cert_id,
-            rule_id=cert_unsigned.rule_id,
-            scope_ids=cert_unsigned.scope_ids,
-            contract_version=cert_unsigned.contract_version,
-            rule_fn=None,
-            proof_provenance=cert_unsigned.proof_provenance,
-            canonical_predicate_hash=cert_unsigned.canonical_predicate_hash,
-            checker_version=cert_unsigned.checker_version,
-            dependency_cert_ids=cert_unsigned.dependency_cert_ids,
-            predicate=cert_unsigned.predicate,
-            trusted_proof_token=token,
-        )
+        return replace(cert_unsigned, trusted_proof_token=token)
 
     def _verify_verdict_with_paper1_providers(
         self,
@@ -473,6 +518,15 @@ class NativeProgC0AuthorityAdapter:
         while scope-specific rules (e.g., `effect_violation` under `allow=PURE` vs `allow=READ`)
         remain strictly confined to their verified scope!
         """
+        if type(scope_id) is not str:
+            raise TypeError("Proof scope IDs must be plain strings.")
+        candidates = tuple(candidates)
+        for action in candidates:
+            _check_catalog_action(action)
+        ctx_sig = _proof_context(state, batch)
+        if self._scope_contexts.setdefault(scope_id, ctx_sig) != ctx_sig:
+            raise ValueError("Cannot rebind immutable proof scope_id to a different (contract_version, batch_digest, obligation_digest) context")
+        _, batch_dig, ob_bundle_dig = ctx_sig
         verdicts = self.screener.screen_candidates(
             state,
             batch,
@@ -480,12 +534,6 @@ class NativeProgC0AuthorityAdapter:
             digest_fn=lambda a: a.digest,
             contract_version=batch.contract_version,
         )
-        batch_dig = _prog_batch_content_digest(batch)
-        ob_digs = tuple(
-            f"{ob.obs_id}:{_prog_ob_content_digest(ob)}"
-            for ob in _prog_overwritten_obligations(state, batch.domain_id, batch.ancestor_group, "GlobalRefactor")
-        )
-        ob_bundle_dig = hashlib.sha256("|".join(ob_digs).encode("utf-8")).hexdigest()[:16]
 
         by_rule: Dict[str, Set[str]] = {}
         for act in candidates:
@@ -542,12 +590,17 @@ class NativeProgC0AuthorityAdapter:
         contract_version: str,
         action: CertifiedAction,
         *,
+        state: ProgTheoryState,
+        batch: ProgContractBatch,
         candidate_cert_ids: Optional[Iterable[str]] = None,
     ) -> Tuple[bool, Optional[str]]:
+        _check_catalog_action(action)
         return self.auth_store.is_hard_refuted(
             scope_id,
             contract_version,
             action.digest,
+            state=state,
+            batch=batch,
             candidate_cert_ids=candidate_cert_ids,
         )
 
@@ -562,10 +615,11 @@ class NativeProgC0AuthorityAdapter:
         proof_provenance: str,
     ) -> ProofCertificate:
         """Promote an identical verified predicate to a parent scope with signed HMAC dependency chain."""
-        # Pre-check via auth_store's exact coverage semantics by building signed derived certificate
+        clean_parent_scopes = _frozen_proof_ids(parent_scope_ids)
+        dependencies = _frozen_proof_ids(source_cert_ids)
         src_certs: List[ProofCertificate] = []
         covered: Set[str] = set()
-        for cid in source_cert_ids:
+        for cid in sorted(dependencies):
             if cid not in self.auth_store._certs:
                 raise KeyError(f"Unknown source cert_id={cid!r}")
             c = self.auth_store._certs[cid]
@@ -577,21 +631,21 @@ class NativeProgC0AuthorityAdapter:
             covered.update(c.scope_ids)
         if not src_certs:
             raise ValueError("Promotion requires at least one verified source certificate.")
-        if not (parent_scope_ids <= covered):
+        if not clean_parent_scopes <= covered:
             raise PermissionError(
-                f"Coverage promotion failed: missing proof coverage for scopes {sorted(parent_scope_ids - covered)}"
+                f"Coverage promotion failed: missing proof coverage for scopes {sorted(clean_parent_scopes - covered)}"
             )
         ref = src_certs[0]
         unsigned = ProofCertificate(
             cert_id=new_cert_id,
             rule_id=rule_id,
-            scope_ids=frozenset(parent_scope_ids),
+            scope_ids=clean_parent_scopes,
             contract_version=contract_version,
             rule_fn=None,
             proof_provenance=proof_provenance,
             canonical_predicate_hash=ref.canonical_predicate_hash,
             checker_version=ref.checker_version,
-            dependency_cert_ids=frozenset(source_cert_ids),
+            dependency_cert_ids=dependencies,
             predicate=ref.predicate,
         )
         signed = self._sign_cert(unsigned)
@@ -638,32 +692,36 @@ def build_witness_1_partial_transfer_lift_dock_descend() -> Dict[str, Any]:
     xs_h = (-5, -1, 3, 6)
     xs_revisit_c = (-7, -2, 1, 4, 6)
     xs_revisit_h = (-4, 0, 2, 7)
+    paid_queries: Counter = Counter()
+
+    def observe_positive(batch: ProgContractBatch, action: CertifiedAction) -> None:
+        paid_queries[batch.obs_id] += 1
+        result = prog_evaluate_gate(st, batch, action)
+        assert result.gate_passed, f"Paid witness {batch.obs_id} must pass its native gate"
 
     # Origin scope S_A: pure even monotone (`dbl__pure_id`, allow=PURE)
     batch_a = _make_batch("w1_sa", 0, "G0_modA", "G0", "dbl__pure_id", xs_c, xs_h, EFFECT_PURE)
     act_a = CertifiedAction("LocalPatch", "dbl__pure_id")
-    res_a = prog_evaluate_gate(st, batch_a, act_a)
-    assert res_a.gate_passed, "Origin witness S_A must pass native prog_evaluate_gate"
+    observe_positive(batch_a, act_a)
 
     # New scope S_B: effectful even monotone (`dbl__read_shift2`, allow=READ_CACHE)
     batch_b = _make_batch("w1_sb", 1, "G0_modB", "G0", "dbl__read_shift2", xs_c, xs_h, EFFECT_READ)
     act_b = CertifiedAction("LocalPatch", "dbl__read_shift2")
-    res_b = prog_evaluate_gate(st, batch_b, act_b)
-    assert res_b.gate_passed, "Pivot witness S_B must pass native prog_evaluate_gate"
+    observe_positive(batch_b, act_b)
 
     # Revisit scope S_B_revisit: fresh I/O batch from S_B's branch
     batch_b_rev = _make_batch("w1_sb_rev", 2, "G0_modB_rev", "G0", "dbl__read_shift2", xs_revisit_c, xs_revisit_h, EFFECT_READ)
-    res_b_rev = prog_evaluate_gate(st, batch_b_rev, act_b)
-    assert res_b_rev.gate_passed, "Revisit witness S_B_rev must pass native prog_evaluate_gate"
 
     # Trusted native C0 screening on S_A and S_B
     c0 = NativeProgC0AuthorityAdapter()
-    verdicts_a, certs_a = c0.screen_and_certify_scope("S_A", st, batch_a)
-    verdicts_b, certs_b = c0.screen_and_certify_scope("S_B", st, batch_b)
+    scope_a = make_immutable_scope_id("S_A", st, batch_a)
+    scope_b = make_immutable_scope_id("S_B", st, batch_b)
+    verdicts_a, certs_a = c0.screen_and_certify_scope(scope_a, st, batch_a)
+    _, certs_b = c0.screen_and_certify_scope(scope_b, st, batch_b)
 
     # Verify act_b was C0-refuted in S_A (effect_violation), yet FEASIBLE & UNREFUTED in S_B!
-    a_refutes_b, ref_cid_a = c0.is_hard_refuted("S_A", "prog_gthr9", act_b)
-    b_refutes_b, _ = c0.is_hard_refuted("S_B", "prog_gthr9", act_b)
+    a_refutes_b, ref_cid_a = c0.is_hard_refuted(scope_a, batch_a.contract_version, act_b, state=st, batch=batch_a)
+    b_refutes_b, _ = c0.is_hard_refuted(scope_b, batch_b.contract_version, act_b, state=st, batch=batch_b)
     assert verdicts_a[act_b].is_refuted and verdicts_a[act_b].proof_kind == "effect_violation"
     assert a_refutes_b and not b_refutes_b
 
@@ -687,17 +745,44 @@ def build_witness_1_partial_transfer_lift_dock_descend() -> Dict[str, Any]:
     ledger = EvidenceLedger()
     xa = prog_grouped_statistical_features(st, batch_a, act_a)
     xb = prog_grouped_statistical_features(st, batch_b, act_b)
-    eid_a = ledger.add(EvidenceRecord("ev_w1_sa", "S_A", "S_A", "prog_gthr9", xa, 1.0, 0, 0.25))
-    eid_b = ledger.add(EvidenceRecord("ev_w1_sb", "S_B", "S_B", "prog_gthr9", xb, 1.0, 0, 0.25))
-    # Revisit on S_B_rev matches S_B's exact static projection & LCA projection and reuses paid evidence eid_b!
-    revisit_matches_sb_proj = (fine_proj.phi_static(act_b) == zb_static)
-    revisit_matches_lca_proj = (lca_proj.phi_static(act_b) == lca_from_a)
-    # Old branch S_A still retains its exact C0 effect_violation barrier after LIFT!
-    sa_retains_barrier_after_lift, _ = c0.is_hard_refuted("S_A", "prog_gthr9", act_b)
+    eid_a = ledger.add(EvidenceRecord("ev_w1_sa", "S_A", scope_a, batch_a.contract_version, xa, r=0, y=1.0, sigma2=0.25))
+    eid_b = ledger.add(EvidenceRecord("ev_w1_sb", "S_B", scope_b, batch_b.contract_version, xb, r=0, y=1.0, sigma2=0.25))
+    assert len(ledger.deduplicated_unrefuted([eid_a, eid_b])) == 2
+    graph = ALDDGraph(PROG_STAT_GROUP_DIMS, ledger=ledger, auth_store=c0.auth_store)
+    origin = graph.add_specialized_node(scope_id="S_A", sharing_mask=fine_proj.group_mask, evidence_ids=[eid_a])
+    origin.cert_ids.update(c.cert_id for c in certs_a)
+    lca, pivot = graph.lift_strip_and_split(
+        source_node_id=origin.node_id, stripped_groups=frozenset({1}),
+        new_scope_id="S_B", new_evidence_ids=[eid_b],
+    )
+    pivot.cert_ids.update(c.cert_id for c in certs_b)
+    assert lca.sharing_mask == lca_proj.group_mask
+
+    # Dock a fresh public contract using the signatures stored with the two paid actions.
+    paid_examples = {origin.node_id: (batch_a, act_a), pivot.node_id: (batch_b, act_b)}
+    routed = []
+    for child_id in lca.children:
+        previous_batch, action = paid_examples[child_id]
+        if (previous_batch.allowed_effects == batch_b_rev.allowed_effects
+                and fine_proj.phi(st, previous_batch, action) == fine_proj.phi(st, batch_b_rev, action)):
+            routed.append(graph.nodes[child_id])
+    assert len(routed) == 1 and routed[0] is pivot
+    leaf = routed[0]
+    assert leaf.parents == {lca.node_id}
+    parent = graph.nodes[next(iter(leaf.parents))]
+    assert lca_proj.phi(st, batch_b_rev, paid_examples[leaf.node_id][1]) == lca_proj.phi(st, batch_a, act_a)
+    leaf_ids = [r.evidence_id for r in ledger.deduplicated_unrefuted(leaf.evidence_ids)]
+    parent_ids = [r.evidence_id for r in ledger.deduplicated_unrefuted(parent.evidence_ids)]
+    reused = [r.evidence_id for r in ledger.deduplicated_unrefuted(leaf_ids + parent_ids)]
+    assert leaf_ids == [eid_b] and parent_ids == reused == [eid_a, eid_b] and len(ledger) == 2
+
+    sa_retains_barrier_after_lift, _ = c0.is_hard_refuted(
+        scope_a, batch_a.contract_version, act_b, state=st, batch=batch_a, candidate_cert_ids=origin.cert_ids,
+    )
     assert sa_retains_barrier_after_lift
 
     # Bidirectional feasibility envelope verification on LCA(A, B)
-    env_lca = FeasibilityEnvelope()
+    env_lca = lca.envelope
     env_lca.observe_positive_witness()  # act_b feasible in S_B -> f_high=1 (cannot be globally refuted!)
     assert env_lca.f_high == 1 and env_lca.f_low == 0
 
@@ -715,35 +800,39 @@ def build_witness_1_partial_transfer_lift_dock_descend() -> Dict[str, Any]:
         "morphism_and_concretization_sound_sa": sound_a,
         "morphism_and_concretization_sound_sb": sound_b,
         "paid_evidence_ids": [eid_a, eid_b],
-        "revisit_reuses_paid_sb_and_lca": bool(revisit_matches_sb_proj and revisit_matches_lca_proj),
+        "revisit_route_scopes": [leaf.scope_id, parent.scope_id],
+        "revisit_gate_queries": paid_queries[batch_b_rev.obs_id],
+        "revisit_leaf_evidence_ids": leaf_ids,
+        "revisit_lca_evidence_ids": parent_ids,
+        "revisit_unique_paid_evidence_ids": reused,
+        "revisit_reuses_paid_sb_and_lca": leaf_ids == [eid_b] and reused == [eid_a, eid_b],
         "lca_envelope": [env_lca.f_low, env_lca.f_high],
         "passed": True,
     }
 
 
 def build_witness_2_novel_composition() -> Dict[str, Any]:
-    """Witness 2: Unseen native target S_D (`abs__log_abs`) combines separately witnessed P5 (S_B) + P2 (S_C)."""
+    """Witness 2: A unique target combines the non-monotonicity of S_B with the effects of S_C."""
     st = ProgTheoryState()
     xs_c = (-6, -3, 0, 2, 5)
     xs_h = (-5, -1, 3, 6)
 
-    # S_A (r4_off): PURE & nondec & nonneg (`relu__pure_id`)
-    # S_B (r4_on_pure_nonmono): PURE & non-monotone & nonneg (`abs__pure_id`) -> strips P5 (nondec)!
-    # S_C (r4_on_eff_mono): WRITE_LOG & nondec & nonneg (`relu__log_abs`) -> strips P2 (PURE)!
-    # S_D (r4_on_eff_nonmono): WRITE_LOG & non-monotone & nonneg (`abs__log_abs`) -> NOVEL COMPOSITION!
     specs = [
-        ("S_A", "relu__pure_id", EFFECT_PURE),
-        ("S_B", "abs__pure_id", EFFECT_PURE),
-        ("S_C", "relu__log_abs", EFFECT_LOG),
-        ("S_D", "abs__log_abs", EFFECT_LOG),
+        ("S_A", "relu__pure_inc", EFFECT_PURE),
+        ("S_B", "abs__pure_inc", EFFECT_PURE),
+        ("S_C", "relu__read_shift2", EFFECT_READ),
+        ("S_D", "abs__read_shift2", EFFECT_READ),
     ]
     acts = {}
+    batches = {}
     for idx, (sid, tid, eff) in enumerate(specs):
         b = _make_batch(f"w2_{sid.lower()}", idx, f"G0_{sid}", "G0", tid, xs_c, xs_h, eff)
         act = CertifiedAction("LocalPatch", tid)
-        res = prog_evaluate_gate(st, b, act)
-        assert res.gate_passed, f"{sid} ({tid}) must pass native prog_evaluate_gate"
+        if sid != "S_D":
+            result = prog_evaluate_gate(st, b, act)
+            assert result.gate_passed, f"{sid} ({tid}) must pass native prog_evaluate_gate"
         acts[sid] = act
+        batches[sid] = b
 
     full_p1_p5 = ProgSemanticProjection(frozenset({0, 1, 2, 3, 4}))
     lca_nonmono = ProgSemanticProjection(frozenset({0, 2, 3, 4}))  # strips P2 (effects) -> matches S_B & S_D!
@@ -761,7 +850,11 @@ def build_witness_2_novel_composition() -> Dict[str, Any]:
     assert matches_sb_on_nonmono_lca and matches_sc_on_effect_lca and matches_all_on_core_lca
 
     # Also verify on actual native batch S_D that P1..P5 -> P1,P3,P4,P5 and P1..P5 -> P1,P2,P3,P4 are sound!
-    batch_d = _make_batch("w2_sd", 3, "G0_S_D", "G0", "abs__log_abs", xs_c, xs_h, EFFECT_LOG)
+    batch_d = batches["S_D"]
+    feasible = [a for a in PROG_ACTIONS if prog_evaluate_gate(st, batch_d, a).gate_passed]
+    assert len(PROG_ACTIONS) == 384 and feasible == [acts["S_D"]]
+    prior_gate_results = {sid: acts[sid] in feasible for sid in ("S_A", "S_B", "S_C")}
+    assert not any(prior_gate_results.values())
     s_nm = verify_projection_and_concretization_soundness(st, batch_d, full_p1_p5.group_mask, lca_nonmono.group_mask)
     s_ef = verify_projection_and_concretization_soundness(st, batch_d, full_p1_p5.group_mask, lca_effect.group_mask)
     assert s_nm["sound"] and s_ef["sound"]
@@ -769,6 +862,9 @@ def build_witness_2_novel_composition() -> Dict[str, Any]:
     return {
         "witness_name": "W2_NovelComposition_MultiParentDAG",
         "actions": {k: v.digest for k, v in acts.items()},
+        "target_gate_actions_checked": len(PROG_ACTIONS),
+        "target_feasible_actions": [a.digest for a in feasible],
+        "prior_actions_pass_target_gate": prior_gate_results,
         "sd_exact_match_in_prior_k7b": exact_match_in_prior,
         "sd_matches_sb_via_lca_strip_P2": matches_sb_on_nonmono_lca,
         "sd_matches_sc_via_lca_strip_P5": matches_sc_on_effect_lca,
@@ -789,8 +885,10 @@ def build_witness_3_scope_conflict_and_version_revocation() -> Dict[str, Any]:
     batch_b = _make_batch("w3_sb", 1, "G0_modB", "G0", "id__read_shift2", xs_c, xs_h, EFFECT_READ, guard_threshold=9)
 
     c0 = NativeProgC0AuthorityAdapter()
-    _, certs_a = c0.screen_and_certify_scope("S_A", st, batch_a)
-    _, certs_b = c0.screen_and_certify_scope("S_B", st, batch_b)
+    scope_a = make_immutable_scope_id("S_A", st, batch_a)
+    scope_b = make_immutable_scope_id("S_B", st, batch_b)
+    _, certs_a = c0.screen_and_certify_scope(scope_a, st, batch_a)
+    _, certs_b = c0.screen_and_certify_scope(scope_b, st, batch_b)
 
     # Part A: Scope conflict -> S_A's `effect_violation` cert CANNOT be promoted to {S_A, S_B}!
     eff_cert_a = next(c for c in certs_a if "effect_violation:LocalPatch" in c.rule_id)
@@ -799,7 +897,7 @@ def build_witness_3_scope_conflict_and_version_revocation() -> Dict[str, Any]:
         c0.promote_by_coverage_signed(
             new_cert_id="c0_bad_promo_eff",
             rule_id=eff_cert_a.rule_id,
-            parent_scope_ids=frozenset({"S_A", "S_B"}),
+            parent_scope_ids=frozenset({scope_a, scope_b}),
             contract_version="prog_gthr9",
             source_cert_ids=[eff_cert_a.cert_id],
             proof_provenance="attempted_invalid_promotion",
@@ -817,26 +915,33 @@ def build_witness_3_scope_conflict_and_version_revocation() -> Dict[str, Any]:
     promoted = c0.promote_by_coverage_signed(
         new_cert_id="c0_lca_ab_parity_odd",
         rule_id=odd_cert_a.rule_id,
-        parent_scope_ids=frozenset({"S_A", "S_B"}),
+        parent_scope_ids=frozenset({scope_a, scope_b}),
         contract_version="prog_gthr9",
         source_cert_ids=[odd_cert_a.cert_id, odd_cert_b.cert_id],
         proof_provenance="coverage_promoted_from_verified_SA_and_SB",
     )
     odd_act = CertifiedAction("LocalPatch", "dbl__pure_inc")  # always_odd == True!
-    ref_b_before, cid_before = c0.is_hard_refuted("S_B", "prog_gthr9", odd_act, candidate_cert_ids=[promoted.cert_id])
+    ref_b_before, cid_before = c0.is_hard_refuted(
+        scope_b, "prog_gthr9", odd_act, state=st, batch=batch_b, candidate_cert_ids=[promoted.cert_id],
+    )
     assert ref_b_before and cid_before == promoted.cert_id
 
     # Part C: Revoking base cert `odd_cert_b` IMMEDIATELY transitively invalidates `promoted`
     # while leaving `odd_cert_a` valid on `S_A`!
     c0.auth_store.revoke_certificate(odd_cert_b.cert_id)
-    ref_b_after_base_revoke, _ = c0.is_hard_refuted("S_B", "prog_gthr9", odd_act, candidate_cert_ids=[promoted.cert_id])
-    ref_a_still_valid, _ = c0.is_hard_refuted("S_A", "prog_gthr9", odd_act, candidate_cert_ids=[odd_cert_a.cert_id])
+    ref_b_after_base_revoke, _ = c0.is_hard_refuted(
+        scope_b, "prog_gthr9", odd_act, state=st, batch=batch_b, candidate_cert_ids=[promoted.cert_id],
+    )
+    ref_a_still_valid, _ = c0.is_hard_refuted(
+        scope_a, "prog_gthr9", odd_act, state=st, batch=batch_a, candidate_cert_ids=[odd_cert_a.cert_id],
+    )
     assert (not ref_b_after_base_revoke) and ref_a_still_valid
 
     # Part D: Live contract-version drift `prog_gthr9 -> prog_gthr11` (T6) revokes ALL v9 certs!
     c0.auth_store.revoke_contract_version("prog_gthr9")
-    ref_a_v9_after_drift, _ = c0.is_hard_refuted("S_A", "prog_gthr9", odd_act)
-    ref_a_v11_after_drift, _ = c0.is_hard_refuted("S_A", "prog_gthr11", odd_act)
+    ref_a_v9_after_drift, _ = c0.is_hard_refuted(scope_a, "prog_gthr9", odd_act, state=st, batch=batch_a)
+    drifted = replace(batch_a, guard_threshold=11, contract_version="prog_gthr11")
+    ref_a_v11_after_drift, _ = c0.is_hard_refuted(scope_a, "prog_gthr11", odd_act, state=st, batch=drifted)
     assert (not ref_a_v9_after_drift) and (not ref_a_v11_after_drift)
 
     # Part E: Verify ALDD/untrusted caller CANNOT register unsigned or arbitrary-callable cert!
@@ -889,6 +994,7 @@ def _compute_collision_stats(bucket_counts: Counter) -> Dict[str, Any]:
         "total_eval_pairs": int(den),
         "positives_total": int(pos_tot),
         "positives_in_mixed_bucket": int(pos_mixed),
+        "positives_mixed_bucket_rate": round(pos_mixed / max(1, pos_tot), 6),
     }
 
 
@@ -958,7 +1064,9 @@ def run_g2_0_native_prog_preflight(
         exact_off_hit = 0
         revisit_on_sig_hit = 0
         revisit_on_tid_hit = 0
-        novel_comp_steps = 0
+        full_sig_novel_marginals_seen_steps = 0
+        strict_unseen_p2_p5_pair_any_steps = 0
+        strict_unseen_p2_p5_pair_all_steps = 0
         morphism_checks_passed = 0
         morphism_checks_total = 0
         coll_buckets = {k: Counter() for k in proj_specs}
@@ -966,8 +1074,7 @@ def run_g2_0_native_prog_preflight(
         for bseed in dev_block_seeds:
             off_ws, on_ws, _ = generate_stage3_native_prog_stream(int(bseed), reg, n_off=n_off, n_on=n_on)
             off_pos_sigs: Set[Any] = set()
-            off_pos_p2: Set[Any] = set()
-            off_pos_p5: Set[Any] = set()
+            seen_p2_p5_pairs: Set[Tuple[Any, Any]] = set()
             for w in off_ws:
                 st = ProgTheoryState()
                 for b in w.batches:
@@ -984,15 +1091,14 @@ def run_g2_0_native_prog_preflight(
                                 nxt = r.proposed_state
                             off_pos_sigs.add(proj_specs["P1..P5"].phi_static(act))
                             comps = extract_static_template_semantic_components(act)
-                            off_pos_p2.add(comps[1])
-                            off_pos_p5.add(comps[4])
+                            seen_p2_p5_pairs.add((comps[1], comps[4]))
                     if nxt is not None:
                         st = nxt
 
             seen_on_sigs: Set[Any] = set()
             seen_on_tids: Set[str] = set()
-            seen_p2: Set[Any] = set(off_pos_p2)
-            seen_p5: Set[Any] = set(off_pos_p5)
+            seen_p2 = {p2 for p2, _ in seen_p2_p5_pairs}
+            seen_p5 = {p5 for _, p5 in seen_p2_p5_pairs}
 
             for w_idx, w in enumerate(on_ws):
                 st = ProgTheoryState()
@@ -1042,23 +1148,24 @@ def run_g2_0_native_prog_preflight(
                             revisit_on_sig_hit += 1
                         if any(t in seen_on_tids for t in tids):
                             revisit_on_tid_hit += 1
-                        if all(s not in off_pos_sigs and s not in seen_on_sigs for s in sigs):
-                            if any(
-                                extract_static_template_semantic_components(a)[1] in seen_p2
-                                and extract_static_template_semantic_components(a)[4] in seen_p5
-                                for a in step_pos
-                            ):
-                                novel_comp_steps += 1
-                        for a in step_pos:
-                            seen_on_sigs.add(proj_specs["P1..P5"].phi_static(a))
-                            seen_on_tids.add(a.template_id)
-                            sc = extract_static_template_semantic_components(a)
-                            seen_p2.add(sc[1])
-                            seen_p5.add(sc[4])
+                        pairs = {(components[1], components[4]) for components in map(dict, sigs)}
+                        familiar_marginals = {p for p in pairs if p[0] in seen_p2 and p[1] in seen_p5}
+                        if familiar_marginals and all(s not in off_pos_sigs and s not in seen_on_sigs for s in sigs):
+                            full_sig_novel_marginals_seen_steps += 1
+                        if familiar_marginals - seen_p2_p5_pairs:
+                            strict_unseen_p2_p5_pair_any_steps += 1
+                            if pairs.isdisjoint(seen_p2_p5_pairs):
+                                strict_unseen_p2_p5_pair_all_steps += 1
+                        seen_on_sigs.update(sigs)
+                        seen_on_tids.update(tids)
+                        seen_p2_p5_pairs.update(pairs)
+                        seen_p2.update(p2 for p2, _ in pairs)
+                        seen_p5.update(p5 for _, p5 in pairs)
                     if nxt is not None:
                         st = nxt
 
         stream_reports[reg] = {
+            "trajectory": "oracle_opportunity_trajectory_only",
             "dev_block_seeds": list(dev_block_seeds),
             "total_online_steps": total_steps,
             "mean_unrefuted_per_step": round(total_unref / max(1, total_steps), 3),
@@ -1069,8 +1176,12 @@ def run_g2_0_native_prog_preflight(
             "online_revisit_sig_steps": revisit_on_sig_hit,
             "online_revisit_sig_rate": round(revisit_on_sig_hit / max(1, total_steps), 4),
             "online_revisit_tid_steps": revisit_on_tid_hit,
-            "novel_composition_steps": novel_comp_steps,
-            "novel_composition_rate": round(novel_comp_steps / max(1, total_steps), 4),
+            "full_sig_novel_marginals_seen_steps": full_sig_novel_marginals_seen_steps,
+            "full_sig_novel_marginals_seen_rate": round(full_sig_novel_marginals_seen_steps / max(1, total_steps), 6),
+            "strict_unseen_p2_p5_pair_any_steps": strict_unseen_p2_p5_pair_any_steps,
+            "strict_unseen_p2_p5_pair_any_rate": round(strict_unseen_p2_p5_pair_any_steps / max(1, total_steps), 6),
+            "strict_unseen_p2_p5_pair_all_steps": strict_unseen_p2_p5_pair_all_steps,
+            "strict_unseen_p2_p5_pair_all_rate": round(strict_unseen_p2_p5_pair_all_steps / max(1, total_steps), 6),
             "morphism_checks_passed": morphism_checks_passed,
             "morphism_checks_total": morphism_checks_total,
             "collision_diagnostics": {k: _compute_collision_stats(v) for k, v in coll_buckets.items()},
@@ -1087,7 +1198,7 @@ def run_g2_0_native_prog_preflight(
         "G2_0d_concrete_novel_composition_witness": bool(w2["passed"] and not w2["sd_exact_match_in_prior_k7b"]),
         "G2_0e_concrete_scope_conflict_and_transitive_revocation": bool(w3["passed"]),
         "G2_0f_stream_novel_composition_and_revisit_nonzero": (
-            stream_reports["T4_NativeCompOOD"]["novel_composition_steps"] > 0
+            stream_reports["T4_NativeCompOOD"]["strict_unseen_p2_p5_pair_any_steps"] > 0
             and stream_reports["T4_NativeCompOOD"]["online_revisit_sig_rate"] >= 0.50
             and stream_reports["T4_NativeCompOOD"]["collision_diagnostics"]["P1..P6"]["eps_collision"] == 0.0
         ),
@@ -1118,7 +1229,7 @@ def run_g2_0_native_prog_preflight(
         },
         "stream_representability_audit": stream_reports,
         "g2_0_checks": g2_0_checks,
-        "g2_0_verdict": "GO_FOR_G2_1_AFTER_TRIPLE_AUDIT" if all(g2_0_checks.values()) else "NO_GO",
+        "g2_0_verdict": "G2_0_REPRESENTABILITY_AND_AUTHORITY_CLEARED" if all(g2_0_checks.values()) else "NO_GO",
         "frozen_g2_1_preregistration_contract": {
             "primary_candidate": "ALDD_DAG_LCAComputeOnly",
             "multi_generation_evidence_contract": "local_adjacent_evidence_with_explicit_ancestor_dedup",

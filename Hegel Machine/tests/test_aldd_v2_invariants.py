@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hmac
 import math
+from copy import deepcopy
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -32,6 +33,7 @@ from hegel_machine.cognition.aldd_v2_kernel import (
     fit_full_joint_node_posterior,
     fit_shared_private_lca_posterior,
     gaussian_mixture_moments,
+    gaussian_nll,
     selective_sharing_risk_decomposition,
     sequential_group_strip_bf,
 )
@@ -1154,7 +1156,7 @@ def test_aldd_t24_split_is_atomic_and_node_ids_are_unique() -> None:
     assert budget_graph.aggregator.next_birth_id == 3
 
 
-def test_aldd_t25_relative_evidence_identity_and_finite_values() -> None:
+def test_aldd_t25_evidence_identity_and_finite_values() -> None:
     ledger = EvidenceLedger()
     rec = EvidenceRecord("e", "task", "scope", "v1", np.ones(1), 0, 1.0, sigma2=1e-16)
     ledger.add(rec)
@@ -1163,12 +1165,102 @@ def test_aldd_t25_relative_evidence_identity_and_finite_values() -> None:
     for conflict in (replace(rec, sigma2=1e-13), replace(rec, content_digest="other")):
         with pytest.raises(ValueError, match="duplicate evidence_id"):
             ledger.add(conflict)
-    assert ledger.add(replace(rec, sigma2=rec.sigma2 * (1 + 1e-13))) == "e"
+    with pytest.raises(ValueError, match="duplicate evidence_id"):
+        ledger.add(replace(rec, sigma2=rec.sigma2 * (1 + 1e-13)))
     for value in (np.nan, np.inf, -np.inf):
         with pytest.raises(ValueError):
             replace(rec, y=value)
         with pytest.raises(ValueError):
             replace(rec, x=np.array([value]))
+
+
+def test_aldd_t31_bit_exact_ledger_identity_and_signed_zero() -> None:
+    ledger = EvidenceLedger()
+    rec = EvidenceRecord("tiny", "task", "scope", "v1", np.array([-0.0]), 0, 1e-13, 1e-26)
+    ledger.add(rec)
+    scaled = replace(rec, x=np.array([1e-13]))
+    assert scaled.canonical_digest != rec.canonical_digest
+    with pytest.raises(ValueError, match="Conflicting duplicate"):
+        ledger.add(scaled)
+    assert ledger.get("tiny") is rec
+    exposed = rec.x
+    exposed.shape = (1, 1)
+    exposed.dtype = np.uint64
+    assert rec.x.shape == (1,) and rec.x.dtype == np.float64
+    assert replace(rec).canonical_digest == rec.canonical_digest
+
+    zero = replace(rec, evidence_id="zero", y=-0.0, content_digest="caller")
+    same = replace(zero, x=np.array([0.0], dtype=">f8"), y=0.0)
+    assert zero.canonical_digest == same.canonical_digest
+    assert not np.signbit(zero.x[0]) and not np.signbit(zero.y)
+    assert ledger.add(zero) == ledger.add(same)
+    assert replace(zero, content_digest="other").canonical_digest == zero.canonical_digest
+    for conflict in (
+        replace(zero, content_digest="other"), replace(zero, x=zero.x.reshape(1, 1)),
+        replace(zero, y=math.nextafter(0.0, 1.0)), replace(zero, proof_witness=""),
+    ):
+        with pytest.raises(ValueError, match="Conflicting duplicate"):
+            ledger.add(conflict)
+
+
+@pytest.mark.parametrize("representation", ["graph", "flat"])
+def test_aldd_t32_atomic_online_scores_and_event_id_dedup(representation: str) -> None:
+    graph = ALDDGraph((1,))
+    child = graph.add_specialized_node(scope_id="A", sharing_mask={0})
+    bank = FlatDynamicScopedBank((1,), ledger=graph.ledger, auth_store=graph.auth_store)
+    bank.sync_entry_from_node(child)
+    system = graph if representation == "graph" else bank
+    rec = EvidenceRecord("online", "task", "A", "v1", np.ones(1), 0, 1.0)
+    paid = replace(rec, evidence_id="paid", y=9.0)
+    graph.ledger.add(paid)
+    # Force a lazy refit during prediction and check that it too rolls back.
+    child.evidence_ids.add("paid")
+    bank.entries[child.birth_id]["evidence_ids"].add("paid")
+
+    def snapshot():
+        if representation == "graph":
+            costs = (graph.struct_ops, graph.c_fit)
+            fit = id(child.posterior_mu), child._fitted_dep_digest
+        else:
+            costs = (bank.flat_ops, bank.c_fit, bank.c_pred, bank.c_graph)
+            entry = bank.entries[child.birth_id]
+            fit = id(entry["mu"]), entry["_fitted_dep_digest"]
+        return (deepcopy(vars(system.aggregator)), dict(system.ledger._records),
+                set(system._observed_online_eids), costs, fit)
+
+    def broken_loss(p, y):
+        raise RuntimeError("loss callback failed")
+
+    before = snapshot()
+    with pytest.raises(RuntimeError, match="loss callback"):
+        system.observe_and_update_causal(rec, 0, loss_fn=broken_loss)
+    assert snapshot() == before
+    for bad in (math.nan, math.inf):
+        # Fail only on the last expert, after a valid aggregate and root loss.
+        losses = iter((0.0, 0.0, bad))
+        with pytest.raises(ValueError):
+            system.observe_and_update_causal(rec, 0, loss_fn=lambda p, y: next(losses))
+        assert snapshot() == before
+    with pytest.raises(ValueError, match="Conflicting duplicate"):
+        system.observe_and_update_causal(replace(rec, evidence_id="paid"), 0)
+    with pytest.raises(ValueError, match="Bernoulli"):
+        system.observe_and_update_causal(replace(rec, y=1.01), 0)
+    assert snapshot() == before
+
+    system.observe_and_update_causal(rec, 0)
+    after = snapshot()
+    assert system.aggregator.current_step == 1 and system._observed_online_eids == {"online"}
+    assert after[0]["log_weight"] != before[0]["log_weight"]
+    with pytest.raises(ValueError, match="Duplicate online observation event"):
+        system.observe_and_update_causal(replace(rec), 1)
+    assert snapshot() == after
+    # An archived record may be observed once online, including a refuted row.
+    refuted = replace(paid, evidence_id="refuted", r=1)
+    graph.ledger.add(refuted)
+    system.observe_and_update_causal(refuted, 1)
+    assert system.aggregator.log_weight == after[0]["log_weight"]
+    with pytest.raises(ValueError, match="Duplicate online observation event"):
+        system.observe_and_update_causal(refuted, 2)
 
 
 def test_aldd_t26_rejected_observation_preserves_ledger_and_prediction() -> None:
@@ -1185,3 +1277,81 @@ def test_aldd_t26_rejected_observation_preserves_ledger_and_prediction() -> None
         assert graph.aggregator.current_step == 0
         assert rec.evidence_id not in graph.ledger._records and len(graph.ledger) == n
         assert graph.predict_awake_mixture(rec.x, 0) == before
+
+
+def test_aldd_t28_decimal_gaussian_relative_losses_and_mass() -> None:
+    agg = BirthTimeSpecialistAggregator()
+    other = agg.register_expert(0)
+    for t, (a, b) in enumerate(((0., 1e8), (1e8, 0.), (0., 1e8))):
+        agg.update_gaussian_mixture({0: (a, .5), other: (b, .5)}, 0., t)
+        assert sum(map(math.exp, agg.log_weight.values())) == pytest.approx(.625, abs=1e-12, rel=0)
+        expected = 0. if t == 1 else math.log(2.5)
+        assert agg.active_regret(0) == pytest.approx(expected, abs=1e-12, rel=0)
+        assert agg.active_regret(0) <= math.log(4)
+
+    agg = BirthTimeSpecialistAggregator()
+    other = agg.register_expert(0)
+    true_regret = 0.
+    for t in range(20):
+        # Both variances are one. The exact log density ratio is 2*m*y.
+        w0 = 1 / (1 + 1.5 * math.exp(-.2 * t))
+        true_regret -= math.log(w0 + (1 - w0) * math.exp(-.2))
+        _, _, weights = agg.update_gaussian_mixture({0: (1e8, 1.), other: (-1e8, 1.)}, 1e-9, t)
+        assert weights[0] == pytest.approx(w0, abs=1e-12, rel=0)
+        assert agg.active_regret(0) == pytest.approx(true_regret, abs=1e-12, rel=0)
+    assert agg.awake_normalized_weights([0, other], 20)[0] > .97
+    assert true_regret <= math.log(4)
+
+    agg = BirthTimeSpecialistAggregator()
+    other = agg.register_expert(0)
+    agg.update_gaussian_mixture({0: (1e8, 1.), other: (2e8, 4.)}, 0., 0, eta=.5)
+    gap = agg.active_regret(0) - agg.active_regret(other)
+    assert gap == pytest.approx(math.log(2.), abs=1e-12, rel=0)
+    assert agg.active_regret(0) == pytest.approx(-math.log(.4 + .6 / 2), abs=1e-12, rel=0)
+    assert gaussian_nll(0., 1e-12, 0.) == pytest.approx(.5 * math.log(2 * math.pi * 1e-12), abs=1e-12)
+    for y, mean, var, eta in ((math.nan, 0., 1., 1.), (0., math.inf, 1., 1.),
+                              (0., 0., 0., 1.), (0., 0., -1., 1.), (0., 0., math.nan, 1.),
+                              (0., 0., 1., math.inf), (0., 0., 1., 0.)):
+        weights = dict(agg.log_weight)
+        with pytest.raises(ValueError):
+            agg.update_gaussian_mixture({0: (0., 1.), other: (mean, var)}, y, 1, eta=eta)
+        assert agg.log_weight == weights and agg.current_step == 1
+        if eta == 1.:
+            with pytest.raises(ValueError):
+                gaussian_nll(mean, var, y)
+    capped = BirthTimeSpecialistAggregator()
+    with pytest.raises(ValueError, match="budget"):
+        capped.register_fixed_prior_expert(0, 1.0000000000001 - .25)
+    capped.register_fixed_prior_expert(0, .75)
+    with pytest.raises(ValueError, match="budget"):
+        capped.register_fixed_prior_expert(0, math.ulp(0.))
+
+
+@pytest.mark.parametrize("sigma2", (1e-10, 1e-12, 1e-20))
+def test_aldd_t29_inconsistent_stiff_shared_posterior(sigma2: float) -> None:
+    ledger = EvidenceLedger()
+    eids = [ledger.add(EvidenceRecord(str(s), "A", "A", "v1", np.full(2, s), 0, 1., sigma2))
+            for s in (1., 2.)]
+    tau = .25
+    # Likelihood measures z = beta_shared + xi_task with scalar Gram 1²+2².
+    expected_mean = 3 / (10 + tau * sigma2)
+    expected_var = (5 + tau * sigma2) / (tau * (10 + tau * sigma2))
+    mu, cov, _, _ = fit_shared_private_lca_posterior(ledger, eids, frozenset({0}), (1, 1), tau)
+    np.testing.assert_allclose(mu, [expected_mean, 0.], atol=1e-12, rtol=0)
+    np.testing.assert_allclose(cov, np.diag([expected_var, 1/tau]), atol=1e-12, rtol=0)
+
+    # Both coordinates are shared here. The tiny drift and the observed
+    # eigenvalue must survive conditioning on a second conflicting measurement.
+    target = ledger.add(EvidenceRecord("target", "B", "B", "v1", np.ones(2), 0, 2., sigma2))
+    drift = 1e-25
+    mu, cov, _, _, _ = fit_full_joint_node_posterior(
+        ledger, [target], {0}, [([eids[0]], {0})], (2,), tau, shared_extra_var=drift)
+    base_var = sigma2 / (1 + tau * sigma2 / 2)
+    target_var = base_var + 2 * drift
+    gain = target_var / (target_var + sigma2)
+    sum_mean = (1 - gain) * base_var / sigma2 + gain * 2
+    sum_var = (1 - gain) * target_var
+    diff_var = 2 / tau + 2 * drift
+    expected_cov = (sum_var + diff_var * np.array([[1., -1.], [-1., 1.]])) / 4
+    np.testing.assert_allclose(mu, [sum_mean/2, sum_mean/2], atol=1e-12, rtol=0)
+    np.testing.assert_allclose(cov, expected_cov, atol=1e-12, rtol=0)

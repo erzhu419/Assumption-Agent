@@ -28,8 +28,12 @@ import hmac
 import json
 import math
 import operator
+import struct
 from copy import copy, deepcopy
 from dataclasses import dataclass, field, replace
+from threading import RLock
+from decimal import Decimal, localcontext
+from fractions import Fraction
 from types import CellType, CodeType, FunctionType, MappingProxyType
 from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Sequence, Set, Tuple
 
@@ -45,60 +49,82 @@ class SoundnessViolationError(RuntimeError):
     """Raised immediately when a verified positive contradicts a certified scope."""
 
 
+class _EvidenceFeatures:
+    """A required dataclass field with immutable bytes and a fresh NumPy header on read."""
+
+    def __set__(self, record, x: np.ndarray) -> None:
+        arr = np.array(x, dtype=np.float64, order="C", copy=True)
+        if not np.all(np.isfinite(arr)):
+            raise ValueError("Evidence x must be finite")
+        arr[arr == 0.0] = 0.0
+        object.__setattr__(record, "_feature_shape", arr.shape)
+        object.__setattr__(record, "_feature_bytes", arr.tobytes())
+
+    def __get__(self, record, owner=None) -> np.ndarray:
+        if record is None:
+            raise AttributeError("x")
+        return np.ndarray(record._feature_shape, dtype=np.float64, buffer=record._feature_bytes)
+
+
 @dataclass(frozen=True)
 class EvidenceRecord:
     evidence_id: str
     task_id: str
     scope_id: str
     contract_version: str
-    x: np.ndarray
+    x: np.ndarray = _EvidenceFeatures()
     r: int  # 0 = unrefuted, 1 = certified refuted
     y: float
     sigma2: float = 1.0
     proof_witness: Optional[str] = None
     content_digest: Optional[str] = None
+    canonical_digest: str = field(init=False)
 
     def __post_init__(self) -> None:
+        if any(type(s) is not str for s in (self.evidence_id, self.task_id, self.scope_id, self.contract_version)):
+            raise TypeError("Evidence identifiers and contract version must be strings")
+        if any(s is not None and type(s) is not str for s in (self.proof_witness, self.content_digest)):
+            raise TypeError("Evidence proof_witness and content_digest must be strings or None")
         if self.r not in (0, 1):
             raise ValueError(f"r must be 0 or 1, got {self.r}")
         if self.sigma2 <= 0.0 or not math.isfinite(self.sigma2):
             raise ValueError(f"sigma2 must be positive finite, got {self.sigma2}")
         if not math.isfinite(self.y):
             raise ValueError("Evidence y must be finite")
-        arr = np.asarray(self.x, dtype=np.float64)
-        if not np.all(np.isfinite(arr)):
-            raise ValueError("Evidence x must be finite")
-        # An immutable bytes backing also prevents re-enabling NumPy writes.
-        frozen = np.frombuffer(arr.tobytes(), dtype=arr.dtype).reshape(arr.shape)
-        object.__setattr__(self, "x", frozen)
+        arr = self.x
+        y = 0.0 if self.y == 0.0 else float(self.y)
+        sigma2 = float(self.sigma2)
+        r = int(self.r)
+        metadata = (arr.shape, self.task_id, self.scope_id, self.contract_version, r, self.proof_witness)
+        digest = hashlib.sha256(json.dumps(metadata, separators=(",", ":")).encode("ascii"))
+        digest.update(arr.astype(">f8", copy=False).tobytes())
+        digest.update(struct.pack("!dd", y, sigma2))
+        object.__setattr__(self, "r", r)
+        object.__setattr__(self, "y", y)
+        object.__setattr__(self, "sigma2", sigma2)
+        object.__setattr__(self, "canonical_digest", digest.hexdigest())
 
 
 class EvidenceLedger:
     """Append-only global store guaranteeing zero double-counting by evidence_id."""
 
+    # Serialize the short publication step. Prediction and scoring run outside it.
+    _lock = RLock()
+
     def __init__(self) -> None:
         self._records: Dict[str, EvidenceRecord] = {}
 
-    def add(self, rec: EvidenceRecord) -> str:
+    def validate_can_add(self, rec: EvidenceRecord) -> None:
         existing = self._records.get(rec.evidence_id)
-        if existing is not None:
-            if (
-                existing.task_id != rec.task_id
-                or existing.scope_id != rec.scope_id
-                or existing.contract_version != rec.contract_version
-                or existing.r != rec.r
-                or not math.isclose(existing.y, rec.y, rel_tol=1e-12, abs_tol=1e-12)
-                or not math.isclose(existing.sigma2, rec.sigma2, rel_tol=1e-12, abs_tol=0.0)
-                or existing.proof_witness != rec.proof_witness
-                or existing.content_digest != rec.content_digest
-                or existing.x.shape != rec.x.shape
-                or not np.allclose(existing.x, rec.x, atol=1e-12, rtol=1e-12)
-            ):
-                raise ValueError(
-                    f"Conflicting duplicate evidence_id={rec.evidence_id!r}"
-                )
-            return rec.evidence_id
-        self._records[rec.evidence_id] = rec
+        if existing is not None and (
+            existing.canonical_digest != rec.canonical_digest or existing.content_digest != rec.content_digest
+        ):
+            raise ValueError(f"Conflicting duplicate evidence_id={rec.evidence_id!r}")
+
+    def add(self, rec: EvidenceRecord) -> str:
+        with self._lock:
+            self.validate_can_add(rec)
+            self._records.setdefault(rec.evidence_id, rec)
         return rec.evidence_id
 
     def get(self, evidence_id: str) -> EvidenceRecord:
@@ -115,12 +141,82 @@ class EvidenceLedger:
         return [rec for rec in self.deduplicated_records(evidence_ids) if rec.r == 0]
 
 
+def _decimal_solve(matrix: List[List[Decimal]], rhs: List[List[Decimal]]) -> List[List[Decimal]]:
+    """Solve a dense multi-right-hand-side system using partial pivoting."""
+    n = len(matrix)
+    a = [row + values for row, values in zip(matrix, rhs)]
+    for col in range(n):
+        pivot = max(range(col, n), key=lambda i: abs(a[i][col]))
+        if not a[pivot][col]:
+            raise np.linalg.LinAlgError("Singular Gaussian precision")
+        a[col], a[pivot] = a[pivot], a[col]
+        scale = a[col][col]
+        a[col] = [v / scale for v in a[col]]
+        for i, row in enumerate(a):
+            if i != col and row[col]:
+                factor = row[col]
+                a[i] = [v - factor * p for v, p in zip(row, a[col])]
+    return [row[n:] for row in a]
+
+
+def _fit_stiff_gaussian(
+    rows: np.ndarray, y: np.ndarray, variances: np.ndarray, prior_mu: np.ndarray, target_dim: int,
+    prior_precision: Optional[float | np.ndarray], prior_covariance: Optional[np.ndarray],
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Form the precision from original (x, y, sigma²) at high precision."""
+    n = len(prior_mu)
+    identity = [[Decimal(int(i == j)) for j in range(n)] for i in range(n)]
+    dec = Decimal.from_float
+    with localcontext() as ctx:
+        # An observation with sigma² below 1e-80 can otherwise round away
+        # the whole prior before elimination, even with 80 significant digits.
+        scales = [0]
+        for row, variance in zip(rows, variances):
+            exponent = dec(variance).adjusted()
+            scales.extend(2 * dec(v).adjusted() - exponent for v in row if v)
+        if prior_covariance is not None:
+            scales.extend(-dec(v).adjusted() for v in prior_covariance.flat if v)
+        else:
+            scales.extend(dec(float(v)).adjusted() for v in np.asarray(prior_precision).flat if v)
+        ctx.prec = max(80, max(scales) - min(scales) + 48)
+        if prior_covariance is not None:
+            cov = [[dec(v) for v in row] for row in prior_covariance]
+            precision = _decimal_solve(cov, identity)
+        elif np.isscalar(prior_precision):
+            precision = [[dec(prior_precision) * v for v in row] for row in identity]
+        else:
+            precision = [[dec(v) for v in row] for row in prior_precision]
+        mu = [dec(v) for v in prior_mu]
+        natural = [sum(p * m for p, m in zip(row, mu)) for row in precision]
+        for row, obs, sigma2 in zip(rows, y, variances):
+            inv_s2 = 1 / dec(sigma2)
+            x = [(i, dec(v)) for i, v in enumerate(row) if v]
+            for i, xi in x:
+                weighted_x = xi * inv_s2
+                natural[i] += weighted_x * dec(obs)
+                for j, xj in x:
+                    precision[i][j] += weighted_x * xj
+        # Only the target covariance columns and the posterior mean are needed.
+        rhs = [[g] + row[-target_dim:] for g, row in zip(natural, identity)]
+        fitted = _decimal_solve(precision, rhs)[-target_dim:]
+        cov = [row[1:] for row in fitted]
+        marginal = precision
+        if n != target_dim:
+            marginal = _decimal_solve(cov, [row[-target_dim:] for row in identity[-target_dim:]])
+        return (np.array([row[0] for row in fitted], dtype=float),
+                np.array(cov, dtype=float), np.array(marginal, dtype=float))
+
+
 def _fit_whitened_gaussian(
-    obs_rows: np.ndarray,
-    obs_rhs: np.ndarray,
+    rows: np.ndarray,
+    y: np.ndarray,
+    variances: np.ndarray,
     prior_rows: np.ndarray,
-    prior_rhs: np.ndarray,
+    prior_mu: np.ndarray,
     target_dim: int,
+    *,
+    prior_precision: Optional[float | np.ndarray] = None,
+    prior_covariance: Optional[np.ndarray] = None,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """QR of the full whitened design, with private columns before target columns.
 
@@ -129,25 +225,34 @@ def _fit_whitened_gaussian(
     """
     # Put high-precision observations before the prior so Householder reduction
     # acts on the leading data scale directly even when sigma is tiny.
-    design = np.vstack((obs_rows, prior_rows))
-    rhs = np.concatenate((obs_rhs, prior_rhs))
+    sigma = np.sqrt(variances)
+    try:
+        with np.errstate(over="raise", invalid="raise"):
+            design = np.vstack((rows / sigma[:, None], prior_rows))
+            rhs = np.concatenate((y / sigma, prior_rows @ prior_mu))
+    except FloatingPointError:
+        return _fit_stiff_gaussian(rows, y, variances, prior_mu, target_dim,
+                                   prior_precision, prior_covariance)
     q, r = np.linalg.qr(design, mode="reduced")
+    diag = np.abs(r.diagonal())
+    cond_est = np.abs(r).max() / max(1e-300, diag.min())
+    if r.shape[1] <= 32 and 1e2 < cond_est <= 1e4:
+        cond_est = np.linalg.cond(r)
+    if cond_est > 1e4 or not np.isfinite(cond_est):
+        return _fit_stiff_gaussian(rows, y, variances, prior_mu, target_dim,
+                                   prior_precision, prior_covariance)
     target_r = r[-target_dim:, -target_dim:]
     mu = solve_triangular(target_r, q[:, -target_dim:].T @ rhs)
     r_inv = solve_triangular(target_r, np.eye(target_dim))
     return mu, r_inv @ r_inv.T, target_r.T @ target_r
 
 
-def _whitened_records(
+def _record_arrays(
     records: Sequence[EvidenceRecord], dim: int
-) -> Tuple[np.ndarray, np.ndarray]:
-    rows = np.empty((len(records), dim), dtype=np.float64)
-    rhs = np.empty(len(records), dtype=np.float64)
-    for i, rec in enumerate(records):
-        sigma = math.sqrt(rec.sigma2)
-        rows[i] = rec.x / sigma
-        rhs[i] = rec.y / sigma
-    return rows, rhs
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    return (np.array([rec.x for rec in records]).reshape(len(records), dim),
+            np.array([rec.y for rec in records], dtype=float),
+            np.array([rec.sigma2 for rec in records], dtype=float))
 
 
 def fit_deduplicated_gaussian_posterior(
@@ -173,8 +278,8 @@ def fit_deduplicated_gaussian_posterior(
                 raise
             prior_rows = np.sqrt(np.maximum(eigvals, 0.0))[:, None] * eigvecs.T
     d = len(prior_mu)
-    obs, rhs = _whitened_records(ledger.deduplicated_unrefuted(evidence_ids), d)
-    mu, cov, prec = _fit_whitened_gaussian(obs, rhs, prior_rows, prior_rows @ prior_mu, d)
+    obs = _record_arrays(ledger.deduplicated_unrefuted(evidence_ids), d)
+    mu, cov, prec = _fit_whitened_gaussian(*obs, prior_rows, prior_mu, d, prior_precision=prior_prec)
     return mu, cov, prec, 0.0, 0.0
 
 
@@ -210,7 +315,7 @@ def fit_full_joint_node_posterior(
     """
     d = sum(group_dims)
     node_ids = set(node_evidence_ids)
-    own_rows, own_rhs = _whitened_records(ledger.deduplicated_unrefuted(node_ids), d)
+    own_rows, own_y, own_var = _record_arrays(ledger.deduplicated_unrefuted(node_ids), d)
 
     shared_groups: Dict[str, Set[int]] = {}
     for parent_ids, parent_mask in parent_specs:
@@ -235,28 +340,56 @@ def fit_full_joint_node_posterior(
     n_private = len(private_slots)
     joint_dim = n_private + d
     ancestor_rows = np.zeros((len(ancestor_data), joint_dim))
-    ancestor_rhs = np.empty(len(ancestor_data))
+    ancestor_y = np.empty(len(ancestor_data))
+    ancestor_var = np.empty(len(ancestor_data))
     for i, (rec, shared_cols, slots) in enumerate(ancestor_data):
-        sigma = math.sqrt(rec.sigma2)
-        ancestor_rows[i, n_private:][shared_cols] = rec.x[shared_cols] / sigma
-        ancestor_rows[i, slots] = rec.x[~shared_cols] / sigma
-        ancestor_rhs[i] = rec.y / sigma
+        ancestor_rows[i, n_private:][shared_cols] = rec.x[shared_cols]
+        ancestor_rows[i, slots] = rec.x[~shared_cols]
+        ancestor_y[i] = rec.y
+        ancestor_var[i] = rec.sigma2
 
     prior_rows = math.sqrt(tau_0) * np.eye(joint_dim)
-    prior_rhs = np.zeros(joint_dim)
+    prior_mu = np.zeros(joint_dim)
+    prior_cov = None
     if shared_extra_var > 0.0 and np.any(covered):
-        mu_cav, cov_cav, _ = _fit_whitened_gaussian(
-            ancestor_rows, ancestor_rhs, prior_rows, prior_rhs, d
+        if shared_extra_var * tau_0 < 1e-8:
+            # Squared QR condition threshold. A stiff cavity's small eigenvalue
+            # and its drift can both disappear when its covariance is rounded to
+            # binary64. Keep the base and drifted target in one Decimal system.
+            covered_cols = np.flatnonzero(covered)
+            k = len(covered_cols)
+            target_start = n_private + k
+            target_cols = target_start + covered_cols
+            joint = np.pad(ancestor_rows, ((0, 0), (k, 0)))
+            joint[:, :k] = joint[:, target_cols]
+            joint[:, target_cols] = 0.
+            # base - target ~ N(0, shared_extra_var) per covered coordinate
+            coupling = np.zeros((k, joint.shape[1]))
+            coupling[:, :k] = np.eye(k)
+            coupling[np.arange(k), target_cols] = -1.
+            observations = np.vstack((joint, coupling, np.pad(own_rows, ((0, 0), (target_start, 0)))))
+            outcomes = np.concatenate((ancestor_y, np.zeros(k), own_y))
+            variances = np.concatenate((ancestor_var, np.full(k, shared_extra_var), own_var))
+            # The Gaussian prior belongs to the base. Its conditional density
+            # supplies the entire prior on each drifted target coordinate.
+            diagonal = np.full(joint.shape[1], tau_0, dtype=float)
+            diagonal[target_cols] = 0.
+            mu, cov, prec = _fit_stiff_gaussian(observations, outcomes, variances, np.zeros(len(diagonal)),
+                                                d, np.diag(diagonal), None)
+            return mu, cov, prec, 0.0, 0.0
+        prior_mu, prior_cov, _ = _fit_whitened_gaussian(
+            ancestor_rows, ancestor_y, ancestor_var, prior_rows, prior_mu, d, prior_precision=tau_0
         )
-        cov_cav[covered, covered] += shared_extra_var
-        prior_rows = solve_triangular(np.linalg.cholesky(cov_cav), np.eye(d), lower=True)
-        prior_rhs = prior_rows @ mu_cav
-        obs_rows, obs_rhs = own_rows, own_rhs
+        prior_cov[covered, covered] += shared_extra_var
+        prior_rows = solve_triangular(np.linalg.cholesky(prior_cov), np.eye(d), lower=True)
+        obs_rows, obs_y, obs_var = own_rows, own_y, own_var
     else:
         own_joint = np.pad(own_rows, ((0, 0), (n_private, 0)))
         obs_rows = np.vstack((ancestor_rows, own_joint))
-        obs_rhs = np.concatenate((ancestor_rhs, own_rhs))
-    mu, cov, prec = _fit_whitened_gaussian(obs_rows, obs_rhs, prior_rows, prior_rhs, d)
+        obs_y = np.concatenate((ancestor_y, own_y))
+        obs_var = np.concatenate((ancestor_var, own_var))
+    mu, cov, prec = _fit_whitened_gaussian(obs_rows, obs_y, obs_var, prior_rows, prior_mu, d,
+                                           prior_precision=tau_0, prior_covariance=prior_cov)
     return mu, cov, prec, 0.0, 0.0
 
 
@@ -602,6 +735,13 @@ def _canonical_predicate_fingerprint(
                               _typed_value(identity)])
 
 
+def _frozen_proof_ids(values: Iterable[str]) -> FrozenSet[str]:
+    ids = tuple(value for value in values)
+    if any(type(value) is not str for value in ids):
+        raise TypeError("Proof scope and dependency IDs must be plain strings.")
+    return frozenset(ids)
+
+
 @dataclass(frozen=True, slots=True)
 class ProofCertificate:
     cert_id: str
@@ -617,8 +757,11 @@ class ProofCertificate:
     trusted_proof_token: Optional[str] = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "scope_ids", frozenset(self.scope_ids))
-        object.__setattr__(self, "dependency_cert_ids", frozenset(self.dependency_cert_ids))
+        if any(type(s) is not str for s in (self.cert_id, self.rule_id, self.contract_version,
+                                            self.proof_provenance, self.canonical_predicate_hash, self.checker_version)):
+            raise TypeError("Certificate identifiers and metadata must be plain strings.")
+        object.__setattr__(self, "scope_ids", _frozen_proof_ids(self.scope_ids))
+        object.__setattr__(self, "dependency_cert_ids", _frozen_proof_ids(self.dependency_cert_ids))
 
     def _predicate_fingerprint(self) -> str:
         if self.predicate is not None:
@@ -668,6 +811,9 @@ class ProofCarryingAuthStore:
         self._revoked_cert_ids: Set[str] = set()
         self.auth_check_ops: int = 0
 
+    def _verifier_payload(self, cert: ProofCertificate) -> bytes:
+        return cert.verifier_payload()
+
     def register(self, cert: ProofCertificate) -> None:
         if type(cert) is not ProofCertificate:
             raise TypeError("Expected an immutable proof certificate.")
@@ -677,7 +823,7 @@ class ProofCarryingAuthStore:
             key, token = self._trusted_proof_token, cert.trusted_proof_token
             if type(key) is not str or not key or type(token) is not str:
                 raise PermissionError("Certificate lacks a trusted verifier token.")
-            expected = hmac.digest(key.encode(), cert.verifier_payload(), "sha256").hex()
+            expected = hmac.digest(key.encode(), self._verifier_payload(cert), "sha256").hex()
             if not hmac.compare_digest(expected.encode(), token.encode()):
                 raise PermissionError("Invalid verifier token for this certificate.")
         self._register_checked(cert)
@@ -742,6 +888,8 @@ class ProofCarryingAuthStore:
         candidate_cert_ids: Optional[Iterable[str]] = None,
     ) -> Tuple[bool, Optional[str]]:
         """Hard pruning allowed ONLY when scope_id in S_c, contract & all deps valid, and rule fires."""
+        if type(scope_id) is not str or type(contract_version) is not str:
+            raise TypeError("Proof scope and contract version must be plain strings.")
         certs_to_check = (
             [self._certs[cid] for cid in candidate_cert_ids if cid in self._certs]
             if candidate_cert_ids is not None
@@ -783,12 +931,14 @@ class ProofCarryingAuthStore:
         over currently valid certificates sharing the EXACT SAME canonical predicate identity,
         binding explicit transitive `dependency_cert_ids`!
         """
-        if not covering_cert_ids:
+        clean_parent_scopes = _frozen_proof_ids(target_scope_ids)
+        dependencies = _frozen_proof_ids(covering_cert_ids)
+        if not dependencies:
             raise PermissionError("Promotion denied: no formal covering certificates provided.")
         covered: Set[str] = set()
         base: Optional[ProofCertificate] = None
 
-        for cid in covering_cert_ids:
+        for cid in sorted(dependencies):
             if cid not in self._certs:
                 raise PermissionError(f"Promotion denied: unknown cert_id={cid!r}")
             c = self._certs[cid]
@@ -803,16 +953,15 @@ class ProofCarryingAuthStore:
             # Registration binds each rule_id to exactly one frozen predicate.
             covered.update(c.scope_ids)
 
-        missing = target_scope_ids - covered
-        if missing:
+        if not clean_parent_scopes <= covered:
             raise PermissionError(
-                f"Promotion denied: target scopes {sorted(missing)} lack formal proof coverage!"
+                f"Promotion denied: target scopes {sorted(clean_parent_scopes - covered)} lack formal proof coverage!"
             )
         assert base is not None
         promoted = replace(
-            base, cert_id=new_cert_id, scope_ids=frozenset(target_scope_ids),
-            proof_provenance=f"coverage_union({','.join(sorted(covering_cert_ids))})",
-            dependency_cert_ids=frozenset(covering_cert_ids),
+            base, cert_id=new_cert_id, scope_ids=clean_parent_scopes,
+            proof_provenance=f"coverage_union({','.join(sorted(dependencies))})",
+            dependency_cert_ids=dependencies,
             rule_fn=_freeze_legacy_rule(base.rule_fn) if base.rule_fn is not None else None,
         )
         # All leaves passed the verifier gate and the subset proof was checked above.
@@ -1242,6 +1391,14 @@ def _logsumexp(vals: Sequence[float]) -> float:
     return float(mx + math.log(sum(math.exp(v - mx) for v in vals)))
 
 
+_TWO_PI_DEC = Decimal("6.283185307179586476925286766559005768394338798750211641949889184615632812572417997")
+
+
+def _logsumexp_dec(vals: Sequence[Decimal]) -> Decimal:
+    peak = max(vals)
+    return peak + sum((value - peak).exp() for value in vals).ln()
+
+
 def bernoulli_log_loss(p: float, y: float, eps: float = 1e-12) -> float:
     pc = min(1.0 - eps, max(eps, float(p))) if eps > 0.0 else float(p)
     yf = float(y)
@@ -1252,13 +1409,17 @@ def brier_loss(p: float, y: float) -> float:
     return float((float(p) - float(y)) ** 2)
 
 
-def gaussian_nll(mean: float, var: float, y: float) -> float:
+def gaussian_nll(mean: float, var: float, y: float, *, min_var: float = 0.0) -> float:
     """Exact Gaussian negative log-likelihood -log N(y | mean, var).
     1-exp-concave (eta = 1.0) under the predictive density mixture p_t(y) = sum_u pi_t(u) p_{u,t}(y)!
     """
-    v = max(1e-6, float(var))
+    if not all(math.isfinite(v) for v in (mean, var, y, min_var)) or var <= 0 or min_var < 0:
+        raise ValueError("Gaussian inputs must be finite, variance positive and min_var nonnegative")
+    v = max(float(var), float(min_var))
+    sigma = math.sqrt(v)
     diff = float(y) - float(mean)
-    return 0.5 * (math.log(2.0 * math.pi * v) + (diff * diff) / v)
+    z = diff / sigma if math.isfinite(diff) else float(y) / sigma - float(mean) / sigma
+    return 0.5 * (math.log(2.0 * math.pi) + math.log(v)) + (0.5 * z) * z
 
 
 def _probit_probability(mean: float, var: float) -> float:
@@ -1315,9 +1476,8 @@ class BirthTimeSpecialistAggregator:
         rho_{r, j_r} = (1 - rho) * pi_r / (j_r * (j_r + 1)),
       still summing identically to 1 - rho while preventing LCA births from diluting
       specialized leaf slot masses!
-    - Uses exact log-space Gaussian predictive-density scoring (zero IEEE-754 underflow)
-      and consistent pre-mix Bernoulli component clipping so Theorem 1 regret holds
-      unconditionally for all finite inputs.
+    - Scores the Gaussian density mixture in decimal log space and clips Bernoulli
+      components before mixing. The log-loss regret bound applies for 0 < eta <= 1.
     - Strictly rejects past-step queries (t < current_step) and supports zero-weight-change
       clock advancement on R=1 refuted observations (`step_abstain_all`).
     """
@@ -1333,10 +1493,10 @@ class BirthTimeSpecialistAggregator:
             raise ValueError(f"rho_root must be in (0, 1), got {rho_root}")
         self.rho_root: float = float(rho_root)
         if role_budgets is not None:
-            if not role_budgets or any(v <= 0.0 for v in role_budgets.values()):
+            if not role_budgets or any(not math.isfinite(v) or v <= 0.0 for v in role_budgets.values()):
                 raise ValueError("All role_budgets values must be strictly positive.")
-            tot_rb = float(sum(role_budgets.values()))
-            if abs(tot_rb - 1.0) > 1e-9:
+            tot_rb = math.fsum(role_budgets.values())
+            if tot_rb != 1.0:
                 raise ValueError(f"role_budgets must sum to 1.0, got {tot_rb}")
             self.role_budgets: Optional[Dict[str, float]] = {k: float(v) for k, v in role_budgets.items()}
             self._role_next_idx: Dict[str, int] = {k: 1 for k in role_budgets}
@@ -1346,10 +1506,13 @@ class BirthTimeSpecialistAggregator:
         self.birth_time: Dict[int, int] = {0: int(root_birth_time)}
         self.expert_role: Dict[int, str] = {0: "root"}
         self.prior_mass: Dict[int, float] = {0: self.rho_root}
-        self._has_fixed_priors = False
         # Shift every log weight by the same cumulative aggregate loss. Sleeping
         # slots then retain their excess weight, including slots awaiting birth.
-        self.log_weight: Dict[int, float] = {0: math.log(self.rho_root)}
+        with localcontext() as ctx:
+            ctx.prec = 80
+            self._log_weight_dec: Dict[int, Decimal] = {0: Decimal.from_float(self.rho_root).ln()}
+        self.log_weight: Dict[int, float] = {0: float(self._log_weight_dec[0])}
+        self._cum_regret_dec: Dict[int, Decimal] = {0: Decimal(0)}
         self.cum_loss_agg_on_active: Dict[int, float] = {0: 0.0}
         self.cum_loss_exp_on_active: Dict[int, float] = {0: 0.0}
         self.cum_regret_on_active: Dict[int, float] = {0: 0.0}
@@ -1369,18 +1532,14 @@ class BirthTimeSpecialistAggregator:
         return (1.0 - self.rho_root) * self.role_budgets[role] / float(jr * (jr + 1))
 
     def unallocated_mass(self) -> float:
-        """Reserved dynamic tail, or the remaining budget with explicit fixed priors."""
-        if self._has_fixed_priors:
-            return max(0.0, 1.0 - math.fsum(self.prior_mass.values()))
-        if self.role_budgets is None:
-            return (1.0 - self.rho_root) / self.next_birth_id
-        return math.fsum(
-            (1.0 - self.rho_root) * share / self._role_next_idx[role]
-            for role, share in self.role_budgets.items()
-        )
+        """The remaining budget, including all reserved future birth slots."""
+        return 1.0 - math.fsum(self.prior_mass.values())
 
     def total_initial_mass_check(self) -> float:
-        return math.fsum(self.prior_mass.values()) + self.unallocated_mass()
+        allocated = sum(map(Fraction.from_float, self.prior_mass.values()))
+        if allocated > 1:
+            raise ValueError("Expert allocation exceeds the total prior mass budget")
+        return float(allocated) + self.unallocated_mass()
 
     def register_expert(self, birth_time: int, *, role: str = "default") -> int:
         rho_j = self.slot_prior_mass(self.next_birth_id, role)
@@ -1391,9 +1550,7 @@ class BirthTimeSpecialistAggregator:
 
     def register_fixed_prior_expert(self, birth_time: int, prior_mass: float, *, role: str = "fixed") -> int:
         """Register a pre-allocated fixed-mass expert (e.g. permutation-invariant K4 masks)."""
-        j = self._register_prior_slot(birth_time, prior_mass, role)
-        self._has_fixed_priors = True
-        return j
+        return self._register_prior_slot(birth_time, prior_mass, role)
 
     def _register_prior_slot(self, birth_time: int, prior_mass: float, role: str) -> int:
         if birth_time < self.current_step:
@@ -1402,14 +1559,19 @@ class BirthTimeSpecialistAggregator:
             )
         if not math.isfinite(prior_mass) or prior_mass <= 0.0:
             raise ValueError("prior_mass must be finite and strictly positive")
-        if math.fsum(self.prior_mass.values()) + prior_mass > 1.0 + 1e-12:
+        prior_mass = float(prior_mass)
+        if sum(map(Fraction.from_float, self.prior_mass.values())) + Fraction.from_float(prior_mass) > 1:
             raise ValueError("Expert allocation exceeds the total prior mass budget")
         j = self.next_birth_id
         self.next_birth_id += 1
         self.birth_time[j] = int(birth_time)
         self.expert_role[j] = role
         self.prior_mass[j] = float(prior_mass)
-        self.log_weight[j] = math.log(prior_mass)
+        with localcontext() as ctx:
+            ctx.prec = 80
+            self._log_weight_dec[j] = Decimal.from_float(prior_mass).ln()
+        self.log_weight[j] = float(self._log_weight_dec[j])
+        self._cum_regret_dec[j] = Decimal(0)
         self.cum_loss_agg_on_active[j] = 0.0
         self.cum_loss_exp_on_active[j] = 0.0
         self.cum_regret_on_active[j] = 0.0
@@ -1434,9 +1596,11 @@ class BirthTimeSpecialistAggregator:
         return ids
 
     def _centered_log_weights(self, ids: Iterable[int]) -> Dict[int, float]:
-        logs = {j: self.log_weight[j] for j in ids}
+        logs = {j: self._log_weight_dec[j] for j in ids}
         peak = max(logs.values())
-        return {j: value - peak for j, value in logs.items()}
+        with localcontext() as ctx:
+            ctx.prec = 80
+            return {j: float(value - peak) for j, value in logs.items()}
 
     def awake_normalized_weights(self, awake_ids: Iterable[int], t: int) -> Dict[int, float]:
         ids = self._validate_awake_ids(awake_ids, t)
@@ -1472,14 +1636,28 @@ class BirthTimeSpecialistAggregator:
         return p_t, weights, components
 
     def _apply_awake_losses(
-        self, loss_agg: float, losses: Dict[int, float], step_diffs: Dict[int, float], eta: float
+        self, loss_agg: float, losses: Dict[int, float], step_diffs: Dict[int, Decimal], eta: Decimal
     ) -> None:
-        self.total_agg_loss += loss_agg
+        total = self.total_agg_loss + loss_agg
+        if not math.isfinite(total) or not all(map(math.isfinite, losses.values())):
+            raise ValueError("Losses must be finite")
+        updates = {}
         for j, diff in step_diffs.items():
-            self.log_weight[j] += eta * diff
-            self.cum_regret_on_active[j] += diff
-            self.cum_loss_agg_on_active[j] += loss_agg
-            self.cum_loss_exp_on_active[j] += losses[j]
+            lw = self._log_weight_dec[j] + eta * diff
+            regret = self._cum_regret_dec[j] + diff
+            agg_sum = self.cum_loss_agg_on_active[j] + loss_agg
+            exp_sum = self.cum_loss_exp_on_active[j] + losses[j]
+            if not all(map(math.isfinite, (float(lw), float(regret), agg_sum, exp_sum))):
+                raise ValueError("Updated log weights, regret and losses must be finite")
+            updates[j] = (lw, regret, agg_sum, exp_sum)
+        self.total_agg_loss = total
+        for j, (lw, regret, agg_sum, exp_sum) in updates.items():
+            self._log_weight_dec[j] = lw
+            self.log_weight[j] = float(lw)
+            self._cum_regret_dec[j] = regret
+            self.cum_regret_on_active[j] = float(regret)
+            self.cum_loss_agg_on_active[j] = agg_sum
+            self.cum_loss_exp_on_active[j] = exp_sum
             self.active_steps[j] += 1
         self.current_step += 1
 
@@ -1507,6 +1685,12 @@ class BirthTimeSpecialistAggregator:
         if t != self.current_step:
             raise ValueError(f"Expected causal step t={self.current_step}, got t={t}")
         eps = 1e-12 if loss_fn is bernoulli_log_loss else None
+        if not math.isfinite(eta) or eta <= 0 or not math.isfinite(y):
+            raise ValueError("eta must be positive and finite, and y must be finite")
+        if eps is not None and not 0 <= y <= 1:
+            raise ValueError("Bernoulli y must be in [0, 1]")
+        if not all(map(math.isfinite, awake_preds.values())):
+            raise ValueError("Predictions must be finite")
         p_t, weights, components = self._mix_predictions(awake_preds, t, eps)
         if loss_fn is bernoulli_log_loss:
             log_weights = self._centered_log_weights(weights)
@@ -1527,7 +1711,17 @@ class BirthTimeSpecialistAggregator:
         else:
             loss_agg = float(loss_fn(p_t, y))
             losses = {j: float(loss_fn(float(components[j]), y)) for j in weights}
-        self._apply_awake_losses(loss_agg, losses, {j: loss_agg - lj for j, lj in losses.items()}, eta)
+        if not math.isfinite(loss_agg) or not all(map(math.isfinite, losses.values())):
+            raise ValueError("Losses must be finite")
+        with localcontext() as ctx:
+            d_agg = Decimal.from_float(loss_agg)
+            d_losses = {j: Decimal.from_float(lj) for j, lj in losses.items()}
+            magnitude = max(v.adjusted() for v in (
+                d_agg, *d_losses.values(), *(self._log_weight_dec[j] for j in weights),
+                *(self._cum_regret_dec[j] for j in weights)))
+            ctx.prec = max(80, magnitude + 64)
+            self._apply_awake_losses(loss_agg, losses, {j: d_agg - v for j, v in d_losses.items()},
+                                     Decimal.from_float(float(eta)))
         return p_t, weights
 
     def update_gaussian_mixture(
@@ -1538,29 +1732,37 @@ class BirthTimeSpecialistAggregator:
         *,
         eta: float = 1.0,
     ) -> Tuple[float, float, Dict[int, float]]:
-        """Exact log-space Bayes / log-loss update (eta=1.0) over awake Gaussian predictive densities.
-
-        Computes log mixture density directly in log-space via log-sum-exp over
-        `log_weight[j] - gaussian_nll(m_j, v_j, y)` so IEEE-754 weight underflow NEVER
-        erases a component that dominates the observed outcome! Guarantees unconditional
-        Theorem 1 log-loss regret <= log(1/rho_j)/eta for ALL finite inputs.
-        """
+        """Score the Gaussian density mixture. eta scales each expert's excess loss."""
         if t != self.current_step:
             raise ValueError(f"Expected causal step t={self.current_step}, got t={t}")
+        if not math.isfinite(y) or not math.isfinite(eta) or eta <= 0:
+            raise ValueError("y must be finite and eta must be positive and finite")
+        if any(not (math.isfinite(m) and math.isfinite(v) and v > 0) for m, v in awake_gaussians.values()):
+            raise ValueError("Gaussian means must be finite and variances positive and finite")
         weights = self.awake_normalized_weights(awake_gaussians.keys(), t)
-        if any(not (math.isfinite(mean) and math.isfinite(var)) for mean, var in awake_gaussians.values()):
-            raise ValueError("Gaussian component means and variances must be finite")
-        mix_mean = float(sum(weights[j] * float(awake_gaussians[j][0]) for j in weights))
-        nlls = {j: gaussian_nll(*awake_gaussians[j], y) for j in weights}
-        min_nll = min(nlls.values())
-        deltas = {j: nll - min_nll for j, nll in nlls.items()}
-        log_weights = self._centered_log_weights(weights)
-        log_z_prior = _logsumexp(list(log_weights.values()))
-        log_z_rel = _logsumexp([log_weights[j] - deltas[j] for j in weights])
-        rel_loss_agg = max(0.0, log_z_prior - log_z_rel)
-        loss_agg = min_nll + rel_loss_agg
-        # Cancel the shared NLL before adding it back can round away the regret.
-        self._apply_awake_losses(loss_agg, nlls, {j: rel_loss_agg - deltas[j] for j in weights}, eta)
+        mix_mean = math.fsum(weights[j] * float(awake_gaussians[j][0]) for j in weights)
+        dec = Decimal.from_float
+        dy = dec(float(y))
+        components = {j: (dec(float(m)), dec(float(v))) for j, (m, v) in awake_gaussians.items()}
+        with localcontext() as ctx:
+            # Keep 80 digits for the finite-world scales. Enormous residuals or
+            # inherited weights need extra integer digits to retain that offset.
+            magnitude = max(2 * (1 + max(m.adjusted(), dy.adjusted())) - v.adjusted()
+                            for m, v in components.values())
+            ctx.prec = max(80, magnitude + 48,
+                           max(self._log_weight_dec[j].adjusted() for j in weights) + 64,
+                           max(self._cum_regret_dec[j].adjusted() for j in weights) + 64)
+            log_norm = {v: (_TWO_PI_DEC * v).ln() for v in {v for _, v in components.values()}}
+            nlls = {j: (log_norm[v] + (dy - m) ** 2 / v) / 2 for j, (m, v) in components.items()}
+            best = min(nlls.values())
+            deltas = {j: value - best for j, value in nlls.items()}
+            prior = _logsumexp_dec([self._log_weight_dec[j] for j in weights])
+            posterior = _logsumexp_dec([self._log_weight_dec[j] - deltas[j] for j in weights])
+            relative_loss = prior - posterior
+            loss_agg = float(best + relative_loss)
+            self._apply_awake_losses(loss_agg, {j: float(v) for j, v in nlls.items()},
+                                     {j: relative_loss - delta for j, delta in deltas.items()},
+                                     dec(float(eta)))
         return mix_mean, loss_agg, weights
 
     def active_regret(self, birth_id: int) -> float:
@@ -1573,6 +1775,60 @@ class BirthTimeSpecialistAggregator:
 # ---------------------------------------------------------------------------
 # 6. ALDD-v2 Graph (DAG & Laminar Tree) + Exact Parity FlatDynamicScopedBank
 # ---------------------------------------------------------------------------
+
+def _validate_online_observation(
+    agg: BirthTimeSpecialistAggregator, t: int, ledger: EvidenceLedger, seen: Set[str],
+    rec: Optional[EvidenceRecord], r: int, y: float, loss_fn: Callable[[float, float], float],
+) -> None:
+    if t != agg.current_step:
+        raise ValueError(f"Expected observation at step {agg.current_step}, got {t}")
+    if rec is not None:
+        if rec.evidence_id in seen:
+            raise ValueError(f"Duplicate online observation event evidence_id={rec.evidence_id!r}")
+        ledger.validate_can_add(rec)
+    if r not in (0, 1) or not math.isfinite(y):
+        raise ValueError("An observation requires a binary refutation indicator and a finite label")
+    if r == 0 and loss_fn is bernoulli_log_loss and not 0 <= y <= 1:
+        raise ValueError("Bernoulli labels must lie in [0, 1]")
+
+
+def _stage_online_score(
+    agg: BirthTimeSpecialistAggregator, predictions: Dict[int, float], r: int, y: float,
+    t: int, loss_fn: Callable[[float, float], float], eta: float,
+) -> Tuple[BirthTimeSpecialistAggregator, float, Dict[int, float]]:
+    # The aggregator's maps contain immutable numeric values and role names.
+    staged = copy(agg)
+    vars(staged).update({k: v.copy() for k, v in vars(agg).items() if isinstance(v, dict)})
+    if not all(math.isfinite(p) for p in predictions.values()):
+        raise ValueError("Online predictions must be finite")
+    if r == 0:
+        p_t, weights = staged.update(predictions, y, t, loss_fn=loss_fn, eta=eta)
+    else:
+        p_t, weights = staged.predict(predictions, t)
+        staged.step_abstain_all(t)
+    if not math.isfinite(p_t):
+        raise ValueError("Online mixture prediction must be finite")
+    return staged, p_t, weights
+
+
+def _commit_online_score(
+    agg: BirthTimeSpecialistAggregator, staged: BirthTimeSpecialistAggregator, t: int,
+    ledger: EvidenceLedger, seen: Set[str], rec: Optional[EvidenceRecord],
+) -> None:
+    # Called under the shared ledger lock. A competing writer or a reentrant
+    # callback may have committed an observation while this score was staged.
+    if agg.current_step != t:
+        raise ValueError(f"Expected observation at step {agg.current_step}, got {t}")
+    if rec is not None:
+        ledger.add(rec)
+        seen.add(rec.evidence_id)
+    vars(agg).update(vars(staged))
+
+
+_PosteriorDependencies = Tuple[
+    FrozenSet[str], FrozenSet[int], float, Tuple[Tuple[str, FrozenSet[str], FrozenSet[int]], ...]
+]
+
 
 @dataclass
 class ALDDNode:
@@ -1595,6 +1851,7 @@ class ALDDNode:
     max_grad_refuted_norm: float = 0.0
     max_fisher_refuted_norm: float = 0.0
     shared_extra_var: float = 0.0
+    _fitted_dep_digest: Optional[_PosteriorDependencies] = field(default=None, repr=False)
 
 
 class ALDDGraph:
@@ -1622,6 +1879,7 @@ class ALDDGraph:
         self.topology: str = topology
         self.tau_0: float = float(tau_0)
         self.ledger: EvidenceLedger = ledger if ledger is not None else EvidenceLedger()
+        self._observed_online_eids: Set[str] = set()
         self.auth_store: ProofCarryingAuthStore = (
             auth_store if auth_store is not None else ProofCarryingAuthStore()
         )
@@ -1629,6 +1887,7 @@ class ALDDGraph:
         self.nodes: Dict[str, ALDDNode] = {}
         self.birth_to_node: Dict[int, str] = {}
         self.struct_ops: int = 0
+        self.c_fit: int = 0
         self._node_counter: int = 0
 
         # Always create Root node u0 (birth_id = 0, empty sharing mask = diffuse prior)
@@ -1649,6 +1908,19 @@ class ALDDGraph:
         )
         self.nodes["u0_root"] = root
         self.birth_to_node[0] = "u0_root"
+        root._fitted_dep_digest = self._node_dependency_digest(root)
+
+    def _node_dependency_digest(
+        self, node: ALDDNode, parent_ids: Optional[Iterable[str]] = None,
+        shared_extra_var: Optional[float] = None,
+    ) -> _PosteriorDependencies:
+        parents = node.parents if parent_ids is None else parent_ids
+        deps = tuple(
+            (pid, frozenset(self.nodes[pid].evidence_ids), frozenset(self.nodes[pid].sharing_mask))
+            for pid in sorted(parents) if pid != "u0_root"
+        )
+        extra = node.shared_extra_var if shared_extra_var is None else shared_extra_var
+        return frozenset(node.evidence_ids), frozenset(node.sharing_mask), extra, deps
 
     def _prior_from_ancestor_and_mask(
         self,
@@ -1738,10 +2010,8 @@ class ALDDGraph:
             parents = (prior_ancestor_id,)
         else:
             parents = node.parents
-        parent_specs = [
-            (self.nodes[pid].evidence_ids, self.nodes[pid].sharing_mask)
-            for pid in sorted(parents) if pid in self.nodes and pid != "u0_root"
-        ]
+        digest = self._node_dependency_digest(node, parents, shared_extra_var)
+        parent_specs = [(eids, mask) for _, eids, mask in digest[3]]
         if node.creation_reason.startswith("lca") and not parent_specs:
             post_mu, post_cov, g_ref, f_ref = fit_shared_private_lca_posterior(
                 self.ledger, node.evidence_ids, node.sharing_mask, self.group_dims, self.tau_0
@@ -1756,6 +2026,8 @@ class ALDDGraph:
         node.posterior_cov = post_cov
         node.max_grad_refuted_norm = max(node.max_grad_refuted_norm, g_ref)
         node.max_fisher_refuted_norm = max(node.max_fisher_refuted_norm, f_ref)
+        node._fitted_dep_digest = digest
+        self.c_fit += 1
 
     def _available_node_id(self, base: str) -> str:
         nid = base
@@ -1902,7 +2174,10 @@ class ALDDGraph:
                 anchor.parents.add(ln.node_id)
                 ln.version += 1
                 staged._refit_node(ln, shared_extra_var=0.0)
-                staged._refit_node(anchor, shared_extra_var=shared_extra_var)
+                for cid in sorted(ln.children):
+                    child = editable(cid)
+                    extra = shared_extra_var if cid == anchor.node_id else child.shared_extra_var
+                    staged._refit_node(child, shared_extra_var=extra)
                 anchor.version += 1
                 return ln
 
@@ -1994,12 +2269,15 @@ class ALDDGraph:
         for nid, updated in edited.items():
             vars(self.nodes[nid]).update(vars(updated))
         self.struct_ops = staged.struct_ops
+        self.c_fit = staged.c_fit
         self._node_counter = staged._node_counter
         return self.nodes[lca_node.node_id], child_node
 
     def node_linear_predictive(self, node_id: str, x: np.ndarray, obs_sigma2: float = 1.0) -> Tuple[float, float]:
         """Exact Gaussian predictive mean and variance for node u at feature vector x."""
         node = self.nodes[node_id]
+        if node._fitted_dep_digest != self._node_dependency_digest(node):
+            self._refit_node(node)
         assert node.posterior_mu is not None and node.posterior_cov is not None
         x_arr = np.asarray(x, dtype=np.float64)
         mean = float(x_arr @ node.posterior_mu)
@@ -2048,19 +2326,27 @@ class ALDDGraph:
         eta: float = 1.0,
         obs_sigma2: float = 1.0,
     ) -> Tuple[float, Dict[int, float]]:
-        """Strictly causal predict-before-label, then update aggregator and ledger."""
-        if t != self.aggregator.current_step:
-            raise ValueError(f"Expected observation at step {self.aggregator.current_step}, got {t}")
-        p_t, _, awake_preds = self.predict_awake_mixture(
+        """Score one evidence event and publish its fit, weights and costs together."""
+        _validate_online_observation(
+            self.aggregator, t, self.ledger, self._observed_online_eids, rec, rec.r, rec.y, loss_fn
+        )
+        # A prediction can refresh a stale posterior. Keep that refresh private
+        # until the loss callback and every score have succeeded.
+        staged = copy(self)
+        staged.nodes = {nid: copy(node) for nid, node in self.nodes.items()}
+        staged.struct_ops = staged.c_fit = 0
+        _, _, awake_preds = staged.predict_awake_mixture(
             rec.x, t, awake_node_ids=awake_node_ids, mode=mode, obs_sigma2=obs_sigma2
         )
-        self.ledger.add(rec)
-        if rec.r == 0:
-            p_t, weights = self.aggregator.update(awake_preds, rec.y, t, loss_fn=loss_fn, eta=eta)
-        else:
-            # R=1 certified refuted row: zero update to main conditional predictor, advance causal clock!
-            weights = self.aggregator.awake_normalized_weights(awake_preds.keys(), t)
-            self.aggregator.step_abstain_all(t)
+        next_agg, p_t, weights = _stage_online_score(self.aggregator, awake_preds, rec.r, rec.y, t, loss_fn, eta)
+        with self.ledger._lock:
+            _commit_online_score(self.aggregator, next_agg, t, self.ledger, self._observed_online_eids, rec)
+            if staged.c_fit:
+                for nid, node in staged.nodes.items():
+                    if node.posterior_mu is not self.nodes[nid].posterior_mu:
+                        vars(self.nodes[nid]).update(vars(node))
+            self.struct_ops += staged.struct_ops
+            self.c_fit += staged.c_fit
         return p_t, weights
 
 
@@ -2087,6 +2373,7 @@ class FlatDynamicScopedBank:
         self.total_dim = int(sum(self.group_dims))
         self.tau_0 = float(tau_0)
         self.ledger = ledger
+        self._observed_online_eids: Set[str] = set()
         self.auth_store = auth_store
         self.aggregator = BirthTimeSpecialistAggregator(
             rho_root=rho_root, root_birth_time=0, role_budgets=role_budgets
@@ -2114,20 +2401,22 @@ class FlatDynamicScopedBank:
             "shared_extra_var": 0.0,
         }
         self.node_id_to_bid["u0_root"] = 0
+        self.entries[0]["_fitted_dep_digest"] = self._entry_dependency_digest(0)
+
+    def _entry_dependency_digest(self, bid: int) -> _PosteriorDependencies:
+        entry = self.entries[bid]
+        parents = []
+        for pid in sorted(entry["parent_node_ids"]):
+            if pid != "u0_root":
+                p = self.entries[self.node_id_to_bid[pid]]
+                parents.append((pid, frozenset(p["evidence_ids"]), frozenset(p["sharing_mask"])))
+        return (frozenset(entry["evidence_ids"]), frozenset(entry["sharing_mask"]),
+                entry["shared_extra_var"], tuple(parents))
 
     def _refit_flat_entry(self, bid: int) -> None:
         e = self.entries[bid]
-        self.c_fit += 1
-        if bid == 0:
-            e["mu"] = np.zeros(self.total_dim, dtype=np.float64)
-            e["cov"] = (1.0 / self.tau_0) * np.eye(self.total_dim, dtype=np.float64)
-            return
-        parent_specs = []
-        for pid in sorted(e["parent_node_ids"]):
-            if pid == "u0_root":
-                continue
-            pe = self.entries[self.node_id_to_bid[pid]]
-            parent_specs.append((pe["evidence_ids"], pe["sharing_mask"]))
+        digest = self._entry_dependency_digest(bid)
+        parent_specs = [(eids, mask) for _, eids, mask in digest[3]]
         if e["is_lca"] and not parent_specs:
             mu, cov, _, _ = fit_shared_private_lca_posterior(
                 self.ledger, e["evidence_ids"], e["sharing_mask"], self.group_dims, self.tau_0
@@ -2139,6 +2428,13 @@ class FlatDynamicScopedBank:
             )
         e["mu"] = mu
         e["cov"] = cov
+        e["_fitted_dep_digest"] = digest
+        self.c_fit += 1
+
+    def _refresh_direct_children(self, node_id: str) -> None:
+        for bid, entry in self.entries.items():
+            if node_id in entry["parent_node_ids"] and entry["_fitted_dep_digest"] != self._entry_dependency_digest(bid):
+                self._refit_flat_entry(bid)
 
     def on_node_birth(
         self,
@@ -2193,6 +2489,7 @@ class FlatDynamicScopedBank:
             e["shared_extra_var"] = float(shared_extra_var)
         self.c_graph += 1
         self._refit_flat_entry(bid)
+        self._refresh_direct_children(node_id)
 
     def on_reparent(
         self,
@@ -2209,18 +2506,21 @@ class FlatDynamicScopedBank:
         self.c_graph += len(self.entries)
         if refit:
             self._refit_flat_entry(bid)
+        self._refresh_direct_children(node_id)
 
     def node_linear_predictive(
         self, node_id: str, x: np.ndarray, obs_sigma2: float = 1.0
     ) -> Tuple[float, float]:
         bid = self.node_id_to_bid[node_id]
         e = self.entries[bid]
+        if e["_fitted_dep_digest"] != self._entry_dependency_digest(bid):
+            self._refit_flat_entry(bid)
         self.c_pred += 1
         self.flat_ops += 1
         x_arr = np.asarray(x, dtype=np.float64)
         mean = float(x_arr @ e["mu"])
         var = float(obs_sigma2 + x_arr @ e["cov"] @ x_arr)
-        return mean, max(1e-6, var) if math.isfinite(var) else var
+        return mean, var
 
     def node_prob_predictive(
         self, node_id: str, x: np.ndarray, probit_scale: float = 1.0
@@ -2249,9 +2549,11 @@ class FlatDynamicScopedBank:
             e = self.entries[node.birth_id]
             e["parent_node_ids"] = set(node.parents)
             e["evidence_ids"] = set(node.evidence_ids)
+            e["sharing_mask"] = frozenset(node.sharing_mask)
             e["shared_extra_var"] = node.shared_extra_var
             e["cert_ids"] = set(node.cert_ids)
             self._refit_flat_entry(node.birth_id)
+            self._refresh_direct_children(node.node_id)
 
     def predict_and_update_causal(
         self,
@@ -2265,25 +2567,51 @@ class FlatDynamicScopedBank:
         loss_fn: Callable[[float, float], float] = bernoulli_log_loss,
         eta: float = 1.0,
     ) -> Tuple[float, Dict[int, float]]:
+        """Score an anonymous replay step. For a ledger event use observe_and_update_causal."""
+        return self._update_online(
+            x, y, r, t, awake_birth_ids, mode, loss_fn, eta, rec=None,
+        )
+
+    def observe_and_update_causal(
+        self, rec: EvidenceRecord, t: int, *, awake_birth_ids: Optional[Iterable[int]] = None,
+        mode: str = "prob", loss_fn: Callable[[float, float], float] = bernoulli_log_loss,
+        eta: float = 1.0,
+    ) -> Tuple[float, Dict[int, float]]:
+        """Replay one identified ledger event at most once in this flat bank."""
+        return self._update_online(
+            rec.x, rec.y, rec.r, t, awake_birth_ids, mode, loss_fn, eta, rec=rec,
+        )
+
+    def _update_online(
+        self, x: np.ndarray, y: float, r: int, t: int, awake_birth_ids: Optional[Iterable[int]],
+        mode: str, loss_fn: Callable[[float, float], float], eta: float, *, rec: Optional[EvidenceRecord],
+    ) -> Tuple[float, Dict[int, float]]:
+        _validate_online_observation(
+            self.aggregator, t, self.ledger, self._observed_online_eids, rec, r, y, loss_fn
+        )
         bids = (
             list(awake_birth_ids)
             if awake_birth_ids is not None
             else [bid for bid, e in self.entries.items() if t >= e["birth_time"]]
         )
-        awake_preds: Dict[int, float] = {}
-        x_arr = np.asarray(x, dtype=np.float64)
+        staged = copy(self)
+        staged.entries = self.entries.copy()
+        staged.flat_ops = staged.c_pred = staged.c_fit = 0
+        awake_preds = {}
         for bid in bids:
-            self.c_pred += 1
-            self.flat_ops += 1
-            e = self.entries[bid]
-            mean = float(x_arr @ e["mu"])
+            entry = staged.entries[bid] = self.entries[bid].copy()
+            nid = entry["node_id"]
             if mode == "prob":
-                var = float(1.0 + x_arr @ e["cov"] @ x_arr)
-                awake_preds[bid] = _probit_probability(mean, var)
+                awake_preds[bid] = staged.node_prob_predictive(nid, x)
             else:
-                awake_preds[bid] = mean
-        if r == 0:
-            return self.aggregator.update(awake_preds, y, t, loss_fn=loss_fn, eta=eta)
-        p_t, w = self.aggregator.predict(awake_preds, t)
-        self.aggregator.step_abstain_all(t)
-        return p_t, w
+                awake_preds[bid] = staged.node_linear_predictive(nid, x)[0]
+        next_agg, p_t, weights = _stage_online_score(self.aggregator, awake_preds, r, y, t, loss_fn, eta)
+        with self.ledger._lock:
+            _commit_online_score(self.aggregator, next_agg, t, self.ledger, self._observed_online_eids, rec)
+            if staged.c_fit:
+                for bid in bids:
+                    self.entries[bid].update(staged.entries[bid])
+            self.flat_ops += staged.flat_ops
+            self.c_pred += staged.c_pred
+            self.c_fit += staged.c_fit
+        return p_t, weights

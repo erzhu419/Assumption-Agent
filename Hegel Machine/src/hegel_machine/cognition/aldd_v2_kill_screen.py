@@ -567,11 +567,9 @@ def _evaluate_sequential_stream(
                 if local_node_id is not None:
                     lnode = graph.nodes[local_node_id]
                     lnode.evidence_ids.add(eid)
-                    cost["c_fit"] += 1
                     graph._refit_node(lnode, prior_ancestor_ids=lnode.parents, shared_extra_var=0.02)
                     if k2_bank is not None:
                         k2_bank.on_evidence_attach(local_node_id, [eid], shared_extra_var=0.02)
-                        k2_cost["c_fit"] += 1
                         k2_cost["c_graph"] += 1
 
                 # 4) CAUSAL STRUCTURAL LIFT / STRIP / SPLIT AT DISCRETE CHECKPOINTS ONLY!
@@ -580,7 +578,6 @@ def _evaluate_sequential_stream(
                         scope_id=ph.domain_id, sharing_mask=frozenset(range(N_GROUPS)),
                         parent_id="u0_root", evidence_ids=cur_eids, birth_time=t_global + 1, creation_reason="origin_branch",
                     )
-                    cost["c_fit"] += 1
                     cost["c_graph"] += 1
                     local_node_id = n0.node_id
                     role0 = "leaf" if role_budgets is not None else "default"
@@ -593,7 +590,6 @@ def _evaluate_sequential_stream(
                             is_lca=False, role=role0, shared_extra_var=0.0,
                         )
                         k2_node_to_task_bid[n0.node_id] = k2_task_agg.register_expert(step + 1, role=role0)
-                        k2_cost["c_fit"] += 1
                         k2_cost["c_graph"] += len(k2_bank.entries)
                 elif p_idx > 0 and (not has_split_this_phase):
                     do_split = False
@@ -716,7 +712,6 @@ def _evaluate_sequential_stream(
                             for old_nid, old_len in pre_eids_len.items():
                                 if len(graph.nodes[old_nid].evidence_ids) != old_len:
                                     k2_bank.on_evidence_attach(old_nid, graph.nodes[old_nid].evidence_ids, shared_extra_var=0.0)
-                                    k2_cost["c_fit"] += 1
                                     k2_cost["c_graph"] += 1
                         newly_born = [
                             n for nid, n in sorted(graph.nodes.items(), key=lambda kv: kv[1].birth_id)
@@ -724,7 +719,6 @@ def _evaluate_sequential_stream(
                         ]
                         for born in newly_born:
                             is_lca_b = born.creation_reason.startswith("lca")
-                            cost["c_fit"] += 1
                             cost["c_graph"] += 1
                             role_b = ("lca" if is_lca_b else "leaf") if role_budgets is not None else "default"
                             if k2_bank is not None:
@@ -734,7 +728,6 @@ def _evaluate_sequential_stream(
                                     parent_node_ids=born.parents, evidence_ids=born.evidence_ids,
                                     is_lca=is_lca_b, role=role_b, shared_extra_var=(0.0 if is_lca_b else 0.02),
                                 )
-                                k2_cost["c_fit"] += 1
                                 k2_cost["c_graph"] += len(k2_bank.entries)
                             if (not lca_compute_only) or (not is_lca_b):
                                 node_to_task_bid[born.node_id] = task_agg.register_expert(step + 1, role=role_b)
@@ -743,12 +736,9 @@ def _evaluate_sequential_stream(
                         # A reused LCA also refreshes an anchor with the same parent IDs.
                         for nid, old_version in anchor_versions.items():
                             anchor = graph.nodes[nid]
-                            if anchor.version != old_version:
-                                cost["c_fit"] += 1
-                                if k2_bank is not None:
-                                    k2_bank.on_reparent(nid, anchor.parents, shared_extra_var=0.02)
-                                    k2_cost["c_fit"] += 1
-                                    k2_cost["c_graph"] += len(k2_bank.entries)
+                            if k2_bank is not None and anchor.version != old_version:
+                                k2_bank.on_reparent(nid, anchor.parents, shared_extra_var=0.02)
+                                k2_cost["c_graph"] += len(k2_bank.entries)
                         local_node_id = child.node_id
 
                 t_global += 1
@@ -766,13 +756,15 @@ def _evaluate_sequential_stream(
                     cost["c_bf"] += o_end
                     if not viol_end:
                         anc_end.evidence_ids.update(cur_eids)
-                        cost["c_fit"] += 1
                         graph._refit_node(anc_end, prior_ancestor_ids=anc_end.parents, shared_extra_var=0.02)
                         if k2_bank is not None:
                             k2_bank.on_evidence_attach(anc_end.node_id, cur_eids, shared_extra_var=0.02)
-                            k2_cost["c_fit"] += 1
                             k2_cost["c_graph"] += 1
 
+        # Charge every structural fit, including existing siblings refreshed by an LCA.
+        cost["c_fit"] += graph.c_fit
+        if k2_bank is not None:
+            k2_cost["c_fit"] += k2_bank.c_fit
         cost["wall_ms"] = (time.perf_counter() - t_wall0) * 1000.0
         k2_cost["wall_ms"] = cost["wall_ms"]  # Shared loop wall clock; exact op counts strictly separate!
         out: Dict[str, Any] = {
@@ -1889,7 +1881,6 @@ def evaluate_w8_semantic_evidence_reuse(
                         scope_id=f"ep_{t_idx}", sharing_mask=frozenset(range(N_GROUPS)), parent_id="u0_root",
                         evidence_ids=obs_eids, birth_time=t_idx + 1, creation_reason="w8_origin",
                     )
-                    cost["c_fit"] += 1
                     cost["c_graph"] += 1
                     if pos_sym_seen is not None:
                         node_sym_req[nd0.node_id] = set(pos_sym_seen)
@@ -1899,7 +1890,6 @@ def evaluate_w8_semantic_evidence_reuse(
                             scope_id=nd0.scope_id, sharing_mask=nd0.sharing_mask,
                             parent_node_ids=nd0.parents, evidence_ids=nd0.evidence_ids, is_lca=False,
                         )
-                        k2_cost["c_fit"] += 1
                         k2_cost["c_graph"] += len(k2_bank.entries)
                         if pos_sym_seen is not None:
                             k2_sym_req[nd0.node_id] = set(pos_sym_seen)
@@ -1924,7 +1914,6 @@ def evaluate_w8_semantic_evidence_reuse(
                     )
                     if (not viol_fs) and (not sym_conflict) and best_w >= 0.30 and best_nid != "u0_root":
                         src_n.evidence_ids.update(obs_eids)
-                        cost["c_fit"] += 1
                         graph._refit_node(src_n, prior_ancestor_ids=src_n.parents, shared_extra_var=0.05)
                         if pos_sym_seen is not None:
                             node_sym_req[src_n.node_id] = (
@@ -1932,7 +1921,6 @@ def evaluate_w8_semantic_evidence_reuse(
                             )
                         if k2_bank is not None:
                             k2_bank.on_evidence_attach(src_n.node_id, obs_eids, shared_extra_var=0.05)
-                            k2_cost["c_fit"] += 1
                             k2_cost["c_graph"] += 1
                             if pos_sym_seen is not None:
                                 k2_sym_req[src_n.node_id] = set(node_sym_req[src_n.node_id])
@@ -1950,8 +1938,6 @@ def evaluate_w8_semantic_evidence_reuse(
                                 source_node_id=src_n.node_id, stripped_groups=frozenset(strip_set),
                                 new_scope_id=f"ep_{t_idx}", new_evidence_ids=obs_eids, birth_time=t_idx + 1, shared_extra_var=0.05,
                             )
-                            cost["c_fit"] += 2
-                            cost["c_fit"] += int(src_n.version != anchor_version)
                             cost["c_graph"] += 2
                             if pos_sym_seen is not None:
                                 node_sym_req[ch.node_id] = set(pos_sym_seen)
@@ -1962,7 +1948,6 @@ def evaluate_w8_semantic_evidence_reuse(
                                 scope_id=f"ep_{t_idx}", sharing_mask=frozenset(range(N_GROUPS)), parent_id="u0_root",
                                 evidence_ids=obs_eids, birth_time=t_idx + 1, creation_reason="w8_branch", shared_extra_var=0.05,
                             )
-                            cost["c_fit"] += 1
                             cost["c_graph"] += 1
                             if pos_sym_seen is not None:
                                 node_sym_req[ch.node_id] = set(pos_sym_seen)
@@ -1970,7 +1955,6 @@ def evaluate_w8_semantic_evidence_reuse(
                             for old_nid, old_len in pre_e_len.items():
                                 if len(graph.nodes[old_nid].evidence_ids) != old_len:
                                     k2_bank.on_evidence_attach(old_nid, graph.nodes[old_nid].evidence_ids, shared_extra_var=0.0)
-                                    k2_cost["c_fit"] += 1
                                     k2_cost["c_graph"] += 1
                                 if old_nid in node_sym_req:
                                     k2_sym_req[old_nid] = set(node_sym_req[old_nid])
@@ -1982,13 +1966,11 @@ def evaluate_w8_semantic_evidence_reuse(
                                     parent_node_ids=born.parents, evidence_ids=born.evidence_ids,
                                     is_lca=is_lca_b, shared_extra_var=(0.0 if is_lca_b else 0.05),
                                 )
-                                k2_cost["c_fit"] += 1
                                 k2_cost["c_graph"] += len(k2_bank.entries)
                                 if born.node_id in node_sym_req:
                                     k2_sym_req[born.node_id] = set(node_sym_req[born.node_id])
                             if src_n.version != anchor_version:
                                 k2_bank.on_reparent(src_n.node_id, src_n.parents, shared_extra_var=0.05)
-                                k2_cost["c_fit"] += 1
                                 k2_cost["c_graph"] += len(k2_bank.entries)
             elif arm == "K1_Flat_Centered_GroupARD" and xs_ep.shape[0] > 0:
                 cost["c_fit"] += 1
@@ -2020,6 +2002,10 @@ def evaluate_w8_semantic_evidence_reuse(
                     )
                     k7b_bank.append({"intent": ep_intent, "eids": set(obs_eids), "mu": mu_n, "cov": cov_n})
 
+        # Charge every structural fit, including existing siblings refreshed by an LCA.
+        cost["c_fit"] += graph.c_fit
+        if k2_bank is not None:
+            k2_cost["c_fit"] += k2_bank.c_fit
         cost["wall_ms"] = (time.perf_counter() - t0) * 1000.0
         k2_cost["wall_ms"] = cost["wall_ms"]
         res: Dict[str, Any] = {
