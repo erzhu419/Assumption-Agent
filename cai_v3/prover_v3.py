@@ -336,21 +336,39 @@ class ProverV3:
         if self.baseline:
             # The v2 baseline owns its search loop. Certify its batch result before
             # that loop can credit a winner to the scheduler or stop searching.
+            refusals_at_revocation = None
+
+            def charge_through_now(ledger):
+                nonlocal refusals_at_revocation
+                post_ms = max(0.0, (time.perf_counter() - ledger.t_end) * 1000)
+                if ledger.account_post_win_overhead(post_ms):
+                    return True
+                refusals_at_revocation = ledger.wall_cap_refusals
+                ledger.t_end = None
+                return False
+
             def run_batch(meta, extra, row, items, proved_decls, ledger, **kwargs):
                 if ledger.attempts:
                     kwargs["batch_idx"] = ledger.attempts[-1].batch_idx + 1
                 win, failures = backend.run_batch_with_ledger(
                     meta, extra, row, items, proved_decls, ledger, **kwargs)
-                if win is not None and ledger.solved and _is_marked_win(win):
-                    if self._certify_marked_win(row, win, ledger, backend, proved_decls,
-                                                kwargs["batch_idx"], kwargs["per_req_cap_s"]):
-                        win = dict(win, tactic=ledger.win_tactic)
-                        # The baseline starts its own post-win timer on return from this batch.
-                        if not ledger.account_post_win_overhead((time.perf_counter() - ledger.t_end) * 1000):
-                            ledger.t_end = None
-                            win = None
-                    else:
-                        win = None
+                if win is None or not ledger.solved:
+                    return win, failures
+                if _is_marked_win(win):
+                    if not self._certify_marked_win(row, win, ledger, backend, proved_decls,
+                                                    kwargs["batch_idx"], kwargs["per_req_cap_s"]):
+                        return None, failures
+                    win = dict(win, tactic=ledger.win_tactic)
+                if not charge_through_now(ledger):
+                    return None, []
+
+                # v2 starts its update timer after this return. Include that
+                # handoff interval in its commit check and keep its rollback.
+                def charge_at_commit(_update_ms):
+                    del ledger.account_post_win_overhead
+                    return charge_through_now(ledger)
+
+                ledger.account_post_win_overhead = charge_at_commit
                 return win, failures
 
             baseline_backend = copy.copy(backend)
@@ -359,6 +377,9 @@ class ProverV3:
                                                  max_launched_calls, max_atoms, per_req_cap_s)
             if ledger.solved:
                 self.accepted_pairs.append((row, ledger.win_tactic))
+            elif refusals_at_revocation is not None:
+                # v2 also counts a remaining frontier at the same wall deadline.
+                ledger.wall_cap_refusals = refusals_at_revocation
             return ledger
         ledger = TheoremBudgetLedger(row["name"], wall_cap_s, max_launched_calls, max_atoms)
         frontier, bundle, preds = self._frontier(row, state)
@@ -392,6 +413,8 @@ class ProverV3:
                 break
             if win is not None and ledger.solved:
                 if self._commit(row, state, win, bundle, preds, ledger, backend, batch_idx, per_req_cap_s):
+                    break
+                if ledger.budget_exhausted():
                     break
                 batch_idx = ledger.attempts[-1].batch_idx
             start = time.perf_counter()
@@ -502,15 +525,11 @@ class ProverV3:
 
     def _commit(self, row, state, win, bundle, preds, ledger, backend, batch_idx, per_req_cap_s):
         marked = _is_marked_win(win)
-        if marked:
-            if not self._certify_marked_win(row, win, ledger, backend, self.lib.proved_decls,
-                                            batch_idx, per_req_cap_s):
-                return False
-            # mark_solved pins t_end to the perf_counter sample immediately after
-            # Lean returned. Include recording that receipt in the post-win work.
-            post_start = ledger.t_end
-        else:
-            post_start = time.perf_counter()
+        if marked and not self._certify_marked_win(row, win, ledger, backend, self.lib.proved_decls,
+                                                  batch_idx, per_req_cap_s):
+            return False
+        # An ordinary winner's verifier timestamp can precede the sibling drain.
+        post_start = ledger.t_end
         scheduler = copy.deepcopy(self.scheduler)
         macros = copy.deepcopy(self.macros)
         pivots = self.lib.pivot_u.copy()
@@ -525,7 +544,7 @@ class ProverV3:
                 macros.learn_verified(row["name"], tactic, state, bundle)
         self.lib.update_pivot_stats(tactic, solved=True, timed_out=False)
         self.lib.add_verified(row, state, tactic)
-        if ledger.account_post_win_overhead((time.perf_counter() - post_start) * 1000):
+        if ledger.account_post_win_overhead(max(0.0, (time.perf_counter() - post_start) * 1000)):
             self.scheduler = scheduler
             self.macros = macros
             return True

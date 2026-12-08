@@ -16,6 +16,8 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -116,6 +118,63 @@ def memory_directory():
             patch.object(holdout_manifest, "tempfile", Mock(NamedTemporaryFile=temporary_file)), \
             patch.object(holdout_manifest, "os", Mock(replace=replace)):
         yield MemoryPath({})
+
+
+class ConcurrentWinnerTests(unittest.TestCase):
+    def test_unmarked_winner_drains_workers_then_updates_past_300ms(self):
+        row = dict(name="drain", clean_name="drain", fq_name="drain", sig="theorem drain : 0 = 0")
+        state = dict(goal="0 = 0", primary_head="Eq")
+
+        def verify(meta, imports, row, tactic, previous, **kwargs):
+            start = time.perf_counter()
+            wins = tactic == "rfl"
+            time.sleep(.010 if wins else .260)
+            return wins, (time.perf_counter() - start) * 1000, "", False, []
+
+        for arm in ("CTMR_v3", "B0_Plus"):
+            with self.subTest(arm=arm), lean.LeanVerifierBackendV3("subprocess", 4) as backend:
+                session = ProverV3(arm, dict(imports=["import Init"]), [], {}, None)
+                owner = session.baseline or session
+                # B0's frozen scheduler receives the win, and it has no theorem library.
+                learner, method = ((owner.lib, "add_verified") if owner.lib is not None
+                                   else (owner.scheduler, "update"))
+                update = getattr(type(learner), method)
+                update_times = []
+
+                def slow_update(*args, **kwargs):
+                    started = time.perf_counter()
+                    time.sleep(.100)
+                    result = update(*args, **kwargs)
+                    update_times.append((started, time.perf_counter()))
+                    return result
+
+                with patch.object(backend, "check_tactic_verified", verify), \
+                        patch.object(type(learner), method, slow_update):
+                    ledger = session.solve_theorem(row, state, backend, wall_cap_s=.300)
+
+                (update_start, update_end), = update_times
+                deadline = ledger.t_start + ledger.wall_cap_s
+                self.assertLessEqual(update_start, deadline)
+                self.assertGreater(update_end, deadline)
+                self.assertGreaterEqual(ledger.t_end, update_end)
+                self.assertEqual(ledger.launched_calls, 4)
+                winner, = (a for a in ledger.attempts if a.tactic == "rfl")
+                last_sibling = max(a.wall_at_finish_ms for a in ledger.attempts if a.tactic != "rfl")
+                self.assertLess(winner.wall_at_finish_ms, last_sibling)
+                self.assertLessEqual(last_sibling, (update_start - ledger.t_start) * 1000)
+                self.assertEqual(winner.status, "late_ignored")
+                self.assertEqual((ledger.late_ignored_count, ledger.wall_cap_refusals), (1, 1))
+                self.assertFalse(ledger.solved)
+                self.assertIsNone(ledger.win_tactic)
+                self.assertTrue(ledger.wall_was_bound())
+                self.assertEqual(ledger.capped_time_ms(), 300.0)
+                self.assertEqual(session.accepted_pairs, [])
+                self.assertFalse(owner.scheduler.stats)
+                if owner.lib is not None:
+                    self.assertFalse(owner.lib.proved_decls)
+                    self.assertFalse(owner.lib.pivot_u)
+                if owner.macros is not None:
+                    self.assertFalse(owner.macros.macros)
 
 
 class BackendTests(unittest.TestCase):
@@ -1388,6 +1447,116 @@ class HoldoutInferenceTests(unittest.TestCase):
         for comparator in ("CTMR_v3_NoMorphism", "CTMR_v3_NoMacro"):
             with patch.dict(read_stats(contrasts["CTMR_v3_vs_" + comparator], "overall"), ci95=["0", "9"]):
                 self.assertFalse(holdout.confirmatory_gates(contrasts, True)[attribution])
+
+
+class UnmarkedWinnerTimingTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.config = holdout.configuration("a" * 64, workers=3, module_jobs=1)
+
+    def check_timing(self, arm, drain, accepted, *, handoff=0.0):
+        row = BreadthTests.row("clocked", "(h : 0 = Nat.zero) : 0 = Nat.zero")
+        state = lean.v2.parse_lean_goals("h : 0 = Nat.zero\n⊢ 0 = Nat.zero")
+        meta, extra = dict(imports=["import Init"]), ["import Init.Grind", "import Init.Omega"]
+        spec = dict(module="Fixture/Clocked.lean", label="Clocked", family="Synthetic",
+                    extra_imports=extra, targets=[row], orderings={"source": [0]})
+        prepared = (meta, [row], "\n".join(lean.build_header(meta, extra)), [state], {}, {}, None)
+
+        class RecordingSession(ProverV3):
+            def solve_theorem(self, *args, **kwargs):
+                self.ledger = super().solve_theorem(*args, **kwargs)
+                return self.ledger
+
+        session = RecordingSession(arm, meta, extra, {}, None)
+        owner = session.baseline or session
+
+        def learned_state():
+            return [vars(obj) if obj is not None else None
+                    for obj in (owner.scheduler, owner.lib, owner.macros)]
+
+        before = copy.deepcopy(learned_state())
+        worker = threading.local()
+        now = 0.0
+        completion = drain + handoff + .2
+        early_failure = "exact h" if session.baseline else "simp_all"
+
+        def verify(meta, extra, row, tactic, prior, **kwargs):
+            nonlocal now
+            # Each worker reports its own finish even if its thread runs last.
+            # The coordinator sees the latest finish after the executor joins.
+            worker.finish = {early_failure: .5, "rfl": 1.0}.get(tactic, drain)
+            if worker.finish == drain:
+                now = drain
+            return tactic == "rfl", worker.finish * 1000, "", False, []
+
+        def baseline_counter():
+            nonlocal now, handoff
+            # The first baseline clock read after the batch is its t_post.
+            if now == drain and handoff:
+                now += handoff
+                handoff = 0.0
+            return now
+
+        updates = []
+        update = type(owner.scheduler).update
+
+        def timed_update(scheduler, action, preds, solved, **kwargs):
+            nonlocal now
+            update(scheduler, action, preds, solved=solved, **kwargs)
+            updates.append(solved)
+            if solved:
+                now += .2
+
+        replay = dict(ok=True, rc=0, has_axiom_decl=False, bad_axioms=[], timed_out=False,
+                      error_tail="", replay_ms=1.0, replayed_count=int(accepted), expected_count=int(accepted))
+        backend = lean.LeanVerifierBackendV3("subprocess", n_workers=self.config["workers"])
+        certify = Mock(return_value=replay)
+        verifier = Mock(LeanVerifierBackendV3=Mock(return_value=backend), certify_full_arm_replay=certify)
+        with patch("time.perf_counter", lambda: getattr(worker, "finish", now)), \
+                patch("cai_v2.prover_engine.time", Mock(perf_counter=baseline_counter)), \
+                patch.object(backend, "check_tactic_verified", new=verify), \
+                patch.object(type(owner.scheduler), "update", new=timed_update), \
+                patch.object(runner, "ProverV3", return_value=session), \
+                patch.object(runner, "lean", verifier):
+            cell = runner.run_stream(spec, arm, self.config, prepared)
+
+        ledger = session.ledger
+        self.assertEqual([a.wall_at_finish_ms for a in ledger.attempts], [500, 1000, drain * 1000])
+        self.assertEqual([a.tactic for a in ledger.attempts[:2]], [early_failure, "rfl"])
+        self.assertEqual([a.status for a in ledger.attempts],
+                         ["failed", "proved" if accepted else "late_ignored", "completed_tail"])
+        self.assertIs(ledger.solved, accepted)
+        self.assertIs(ledger.wall_was_bound(), not accepted)
+        self.assertEqual(ledger.wall_cap_refusals, int(not accepted))
+        self.assertEqual(ledger.late_ignored_count, int(not accepted))
+        self.assertEqual(sum(a.status == "late_ignored" for a in ledger.attempts), int(not accepted))
+        self.assertEqual(ledger.win_tactic, "rfl" if accepted else None)
+        self.assertEqual(session.accepted_pairs, [(row, "rfl")] if accepted else [])
+        self.assertEqual(certify.call_args.args[2], session.accepted_pairs)
+        self.assertEqual(updates, [] if session.baseline and drain > 5 else [True])
+        self.assertEqual(handoff, 0.0)
+        if accepted:
+            self.assertAlmostEqual(ledger.elapsed_s() * 1000, completion * 1000)
+            self.assertEqual(ledger.capped_time_ms(), ledger.elapsed_s() * 1000)
+        else:
+            self.assertEqual(ledger.capped_time_ms(), 5000.0)
+            self.assertEqual(learned_state(), before)
+
+        cell["ordering"] = "source"
+        del cell["sha256"]
+        cell["sha256"] = holdout.digest(cell)
+        holdout.validate_checkpoint(cell, spec, "source", arm, self.config)
+
+    def test_unmarked_winner_drain_and_update_across_arms(self):
+        for arm in ARMS:
+            for drain, accepted in ((4.9, False), (5.1, False), (4.6, True)):
+                with self.subTest(arm=arm, drain=drain):
+                    self.check_timing(arm, drain, accepted)
+
+    def test_baseline_charges_time_between_batch_return_and_update_timer(self):
+        for handoff, accepted in ((.1, True), (.3, False)):
+            with self.subTest(handoff=handoff):
+                self.check_timing("B0_Plus", 4.6, accepted, handoff=handoff)
 
 
 if __name__ == "__main__":
