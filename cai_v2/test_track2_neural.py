@@ -665,6 +665,71 @@ def test_t7_cell_noncommit_and_retry():
     print("[PASS] T7: Transport failures leave cells retryable, claims and failed writes clean up, empty goals abort")
 
 
+def test_t8_round5_reaudit_closures():
+    # 1) Inline `by ` multiline alignment preserved (`P1-2`)
+    clean_inline, rej = sanitize_candidate_tactic("by intro h\n   exact h")
+    assert rej is None and clean_inline == "intro h\nexact h", repr(clean_inline)
+
+    # 2) Nested `have := by` unsolved goal excluded as compiling outer prefix (`P1-3`)
+    upstream = Mock()
+    wormholes = Mock()
+    res_nested = analyze_round1_backward_constraints(
+        type_info={}, upstream_idx=upstream, wormholes=wormholes,
+        round1_failures=[{"tactic": "have h : True := by\n  skip\nexact h", "raw_out": "error: unsolved goals\n⊢ True"}],
+    )
+    assert res_nested["best_cut"] is None
+
+    # 3) All-policy-rejected schema-valid round counts as 0 verified (NO resampling!) & validates (`P0-NEW-2`, `P1-8`)
+    mod = _synthetic_module()
+    context = _synthetic_context(mod)
+    arm = TRACK2_ARMS[0]
+    all_sorry_proposer = Mock(stop_event=track2.threading.Event())
+    all_sorry_proposer.propose.side_effect = lambda prompt, k, **kw: {
+        "ok": True, "error": "", "candidates": [], "rejected": [{"strategy": "s", "reason": "forbidden:sorry"}] * k,
+        "raw_candidates_returned": k, "rejected_candidates": k, "duplicate_candidates": 0, "candidates_generated": 0,
+        "physical_llm_attempts": 1, "returned_models": ["mock"], "wall_ms": 1.0, "prompt_chars": len(prompt),
+        "input_tokens": 50, "cached_input_tokens": 0, "output_tokens": 10,
+    }
+    with _synthetic_runner([mod]):
+        res0 = run_single_track2_stream(
+            mod_spec=mod, manifest_sha="fixture", arm=arm, proposer=all_sorry_proposer,
+            config=_config(), prepared_module_ctx=context,
+        )
+        ok0, reason0 = validate_track2_checkpoint(
+            res0, expected_sha="fixture", expected_config=_config(), mod_spec=mod, expected_arm=arm,
+        )
+        assert ok0 and res0["solved"] == 0 and res0["total_candidates_verified"] == 0, reason0
+        # cached_tok > in_tok MUST fail validation (`P1-8`)
+        bad_cache = copy.deepcopy(res0)
+        bad_cache["per_theorem"][0]["rounds"][0]["cached_tok"] = 999
+        bad_cache["per_theorem"][0]["cached_input_tokens"] += 999
+        bad_cache["total_cached_tokens"] += 999
+        ok_bc, _ = validate_track2_checkpoint(
+            bad_cache, expected_sha="fixture", expected_config=_config(), mod_spec=mod, expected_arm=arm,
+        )
+        assert not ok_bc
+
+    # 4) Lean LSP_BROKEN_PIPE raises VerifierTransportError instead of committing certified 0/5 loss (`P0-NEW-1`)
+    good_proposer = Mock(stop_event=track2.threading.Event())
+    good_proposer.propose.side_effect = lambda prompt, k, **kw: _mock_response(
+        prompt, [{"strategy": "direct", "tactic": "trivial"}], k
+    )
+    class _BrokenPipeBackend:
+        def __init__(self, *args, **kw): pass
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def warmup_prefix(self, *args, **kw): pass
+        def check_tactic_verified(self, *args, **kw): return (False, 5.0, "LSP_BROKEN_PIPE", True, [])
+    with _synthetic_runner([mod]), patch.object(track2, "LeanVerifierBackend", _BrokenPipeBackend):
+        with _expect_raises(track2.VerifierTransportError):
+            run_single_track2_stream(
+                mod_spec=mod, manifest_sha="fixture", arm=arm, proposer=good_proposer,
+                config=_config(), prepared_module_ctx=context,
+            )
+
+    print("[PASS] T8: LSP broken-pipe abort, zero-admissible non-resampling, inline `by`, nested cut & cached-token checks!")
+
+
 if __name__ == "__main__":
     test_t1_sanitizer_soundness()
     test_t2_checkpoint_validator_fail_closed()
@@ -673,4 +738,5 @@ if __name__ == "__main__":
     test_t5_domain_neutrality_and_exact_gate()
     test_t6_cli_isolation_and_accounting()
     test_t7_cell_noncommit_and_retry()
-    print("\nALL 7 TRACK-2 INTEGRITY TESTS PASSED!")
+    test_t8_round5_reaudit_closures()
+    print("\nALL 8 TRACK-2 INTEGRITY TESTS PASSED!")

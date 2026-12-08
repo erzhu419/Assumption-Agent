@@ -187,10 +187,13 @@ def sanitize_candidate_tactic(
             if m_first_by:
                 txt = txt[m_first_by.end():].lstrip("\r\n")
 
-    # Strip leading standalone `by` (preserving next-line indentation!)
-    m_lead_by = re.match(r"^\s*by(?:\r?\n|[ \t]+)", txt)
+    # Strip leading standalone `by` while preserving column alignment for multiline `by tac1\n   tac2`!
+    m_lead_by = re.match(r"^([ \t]*)by(\r?\n|[ \t]+)", txt)
     if m_lead_by:
-        txt = txt[m_lead_by.end():]
+        if "\n" in m_lead_by.group(2):
+            txt = txt[m_lead_by.end():]
+        else:
+            txt = m_lead_by.group(1) + (" " * (2 + len(m_lead_by.group(2)))) + txt[m_lead_by.end():]
 
     # Normalize common indentation while preserving relative sub-indents
     lines = txt.splitlines()
@@ -219,6 +222,10 @@ def sanitize_candidate_tactic(
 
 class ProposerTransportError(RuntimeError):
     """The CLI did not deliver a usable, tool-free model turn."""
+
+
+class VerifierTransportError(RuntimeError):
+    """The Lean LSP/verifier process disconnected or failed infrastructure checks."""
 
 
 class ToolIsolationViolationError(ProposerTransportError):
@@ -653,7 +660,11 @@ def analyze_round1_backward_constraints(
             carved_dead_ends.append(f"`{tac.splitlines()[0].strip()[:70]}` -> invalid dot-notation (use explicit qualified lemma name)")
 
         # 4) Exact surviving `unsolved goals` (best progress signal -> Min-Cut analysis!)
-        if errors and all(re.match(r"(?i)^unsolved goals[ \t]*(?:\n|$)", msg) for msg in errors):
+        # Require a single top-level `unsolved goals` error and no nested `:= by` subproofs that could
+        # hide an incomplete inner subgoal inside a failing outer script (`P1-3`).
+        if (errors
+                and all(re.match(r"(?i)^unsolved goals[ \t]*(?:\n|$)", msg) for msg in errors)
+                and not re.search(r":=\s*by\b", strip_lean_comments(tac))):
             goal_section = re.split(r"(?im)^unsolved goals[ \t]*$", errors[-1])[-1]
             res_st = parse_lean_goals(goal_section, type_info=type_info)
             res_goals = res_st.get("goals", [])
@@ -1051,9 +1062,10 @@ def _validate_round(log: dict, index: int, config: dict, winning_round: bool) ->
             or log.get("llm_error") != ""):
         return False
     if not (1 <= log["physical_llm_attempts"] <= 1 + config["max_retries"]
+            and log["cached_tok"] <= log["in_tok"]
             and log["raw_candidates_returned"] == config["k_per_round"]
             and log["raw_candidates_returned"] == log["candidates_generated"] + log["duplicate_candidates"] + log["rejected_candidates"]
-            and 0 < log["candidates_verified"] <= log["candidates_generated"]):
+            and log["candidates_verified"] == log["candidates_generated"]):
         return False
     models = log.get("returned_models")
     if not isinstance(models, list) or not all(_model_matches(config["model"], model) for model in models):
@@ -1261,12 +1273,12 @@ def run_single_track2_stream(
                 if resp.get("ok") is not True:
                     raise ProposerTransportError(f"Proposer failed on {row['fq_name']}: {str(resp.get('error', ''))[:240]}")
                 cands = resp["candidates"]
-                if not 1 <= len(cands) <= k_per_round:
-                    raise ProposerTransportError(f"Invalid number of verifiable candidates for {row['fq_name']}: {len(cands)}")
+                if not 0 <= len(cands) <= k_per_round or resp["raw_candidates_returned"] != k_per_round:
+                    raise ProposerTransportError(f"Invalid candidate count for {row['fq_name']}: {len(cands)}")
                 if any(not _model_matches(config["model"], model) for model in resp["returned_models"]):
                     raise ProposerTransportError(f"Unexpected returned model for {row['fq_name']}: {resp['returned_models']}")
 
-                # Verify all candidates in this round in parallel using persistent Lean pool!
+                # Verify all admissible candidates in this round in parallel using persistent Lean pool!
                 def _check_one(item: dict):
                     return backend.check_tactic_verified(
                         meta, extra_imports, row, item["tactic"],
@@ -1276,12 +1288,17 @@ def run_single_track2_stream(
                     )
 
                 t_l0 = time.perf_counter()
-                with ThreadPoolExecutor(max_workers=min(n_lean_workers, len(cands))) as ex:
-                    ver_results = list(ex.map(_check_one, cands))
+                if cands:
+                    with ThreadPoolExecutor(max_workers=min(n_lean_workers, len(cands))) as ex:
+                        ver_results = list(ex.map(_check_one, cands))
+                else:
+                    ver_results = []
                 lean_wall_ms += (time.perf_counter() - t_l0) * 1e3
 
                 rnd_attempts_log: List[dict] = []
                 for pos, (item, (ok_v, dt_v, out_v, to_v, ax_v)) in enumerate(zip(cands, ver_results)):
+                    if out_v.strip().startswith("LSP_BROKEN_PIPE"):
+                        raise VerifierTransportError(f"Lean LSP broken pipe on {row['fq_name']} candidate {pos}")
                     if ok_v and not solved:
                         solved = True
                         solved_round = rnd
@@ -1746,10 +1763,30 @@ def _run_track2_cell(
 ) -> Optional[str]:
     cp = _track2_ckpt_path(exp_dir, mod_spec["label"], arm)
     lock = cp.with_suffix(".lock")
-    try:
-        fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    except FileExistsError as exc:
-        raise RuntimeError(f"Track-2 cell already claimed: {lock}") from exc
+    fd = None
+    for _claim_try in range(2):
+        try:
+            fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            break
+        except FileExistsError as exc:
+            # Recover stale lock left behind by an abruptly killed PID (`P1-11`).
+            stale = False
+            try:
+                old_pid = int(lock.read_text(encoding="utf-8").strip())
+                if old_pid > 0:
+                    try:
+                        os.kill(old_pid, 0)
+                    except ProcessLookupError:
+                        stale = True
+                    except PermissionError:
+                        stale = False
+            except (OSError, ValueError):
+                stale = False
+            if stale and _claim_try == 0:
+                lock.unlink(missing_ok=True)
+                continue
+            raise RuntimeError(f"Track-2 cell already claimed: {lock}") from exc
+    assert fd is not None
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as claim:
             claim.write(str(os.getpid()))
