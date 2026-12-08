@@ -1,0 +1,654 @@
+{
+  "List_Perm": {
+    "n": 25,
+    "leak": "0/0",
+    "discovered_ctors": {
+      "Perm": [
+        "List.Perm.nil",
+        "List.Perm.cons",
+        "List.Perm.swap",
+        "List.Perm.trans"
+      ]
+    },
+    "arms": {
+      "B0": {
+        "solved": 7,
+        "rate": 0.28,
+        "calls_per_thm": 14.28,
+        "lean_ms_per_thm": 3388.1446497049183,
+        "py_maint_ms_per_thm": 0.25243211537599564,
+        "maint_pct": 0.007449897673751554,
+        "pruned_pivots": 0
+      },
+      "M1": {
+        "solved": 7,
+        "rate": 0.28,
+        "calls_per_thm": 15.32,
+        "lean_ms_per_thm": 3125.5811713146977,
+        "py_maint_ms_per_thm": 0.4716708022169769,
+        "maint_pct": 0.015088382251963748,
+        "pruned_pivots": 0
+      },
+      "M2": {
+        "solved": 8,
+        "rate": 0.32,
+        "calls_per_thm": 16.52,
+        "lean_ms_per_thm": 3406.9992306805216,
+        "py_maint_ms_per_thm": 0.3934692754410207,
+        "maint_pct": 0.011547517708954003,
+        "pruned_pivots": 0
+      },
+      "M3": {
+        "solved": 8,
+        "rate": 0.32,
+        "calls_per_thm": 16.36,
+        "lean_ms_per_thm": 3668.380851536058,
+        "py_maint_ms_per_thm": 0.6902499869465828,
+        "maint_pct": 0.018812663146812965,
+        "pruned_pivots": 0
+      },
+      "M4": {
+        "solved": 8,
+        "rate": 0.32,
+        "calls_per_thm": 16.36,
+        "lean_ms_per_thm": 3108.472120256629,
+        "py_maint_ms_per_thm": 0.6123522366397083,
+        "maint_pct": 0.019695580549750857,
+        "pruned_pivots": 0
+      }
+    },
+    "diffs": {
+      "M4_vs_B0": {
+        "delta_pp": 3.9999999999999982,
+        "m4_only_wins": [
+          [
+            "Perm.of_eq",
+            "simp_all [_b1_Perm_rfl]"
+          ],
+          [
+            "perm_comm",
+            "grind [_b1_Perm_rfl, _b1_Perm_of_eq, _b1_Perm_symm]"
+          ],
+          [
+            "Perm.append_right",
+            "induction p\n\u00b7 first | (rfl) | (exact _b1_Perm_rfl) | (exact List.Perm.nil ..) | (apply List.Perm.nil <;> assumption) | (exact List.Perm.cons ..) | (apply List.Perm.cons <;> assumption) | (exact List.Perm.swap ..) | (apply List.Perm.swap <;> assumption) | (exact List.Perm.trans ..) | (apply List.Perm.trans <;> assumption) | assumption | rfl | (simp_all [_b1_Perm_rfl, _b1_Perm_of_eq, _b1_Perm_symm, _b1_perm_comm]) | (simp +contextual [_b1_Perm_rfl, _b1_Perm_of_eq, _b1_Perm_symm, _b1_perm_comm])\n\u00b7 first | (exact List.Perm.nil ..) | (apply List.Perm.nil <;> assumption) | (exact List.Perm.cons ..) | (apply List.Perm.cons <;> assumption) | (exact List.Perm.swap ..) | (apply List.Perm.swap <;> assumption) | (exact List.Perm.trans ..) | (apply List.Perm.trans <;> assumption) | assumption | rfl | (simp_all [_b1_Perm_rfl, _b1_Perm_of_eq, _b1_Perm_symm, _b1_perm_comm]) | (simp +contextual [_b1_Perm_rfl, _b1_Perm_of_eq, _b1_Perm_symm, _b1_perm_comm]) | simp_all | (simp +contextual)\n\u00b7 first | (exact List.Perm.nil ..) | (apply List.Perm.nil <;> assumption) | (exact List.Perm.cons ..) | (apply List.Perm.cons <;> assumption) | (exact List.Perm.swap ..) | (apply List.Perm.swap <;> assumption) | (exact List.Perm.trans ..) | (apply List.Perm.trans <;> assumption) | assumption | rfl | (simp_all [_b1_Perm_rfl, _b1_Perm_of_eq, _b1_Perm_symm, _b1_perm_comm]) | (simp +contextual [_b1_Perm_rfl, _b1_Perm_of_eq, _b1_Perm_symm, _b1_perm_comm]) | simp_all | (simp +contextual)\n\u00b7 first | (exact List.Perm.nil ..) | (apply List.Perm.nil <;> assumption) | (exact List.Perm.cons ..) | (apply List.Perm.cons <;> assumption) | (exact List.Perm.swap ..) | (apply List.Perm.swap <;> assumption) | (exact List.Perm.trans ..) | (apply List.Perm.trans <;> assumption) | assumption | rfl | (simp_all [_b1_Perm_rfl, _b1_Perm_of_eq, _b1_Perm_symm, _b1_perm_comm]) | (simp +contextual [_b1_Perm_rfl, _b1_Perm_of_eq, _b1_Perm_symm, _b1_perm_comm]) | simp_all | (simp +contextual)"
+          ]
+        ],
+        "base_only_losses": [
+          "Perm.mem_iff",
+          "Perm.contains_eq"
+        ]
+      },
+      "M4_vs_M1": {
+        "delta_pp": 3.9999999999999982,
+        "m4_only_wins": [
+          [
+            "perm_comm",
+            "grind [_b1_Perm_rfl, _b1_Perm_of_eq, _b1_Perm_symm]"
+          ]
+        ],
+        "base_only_losses": []
+      },
+      "M4_vs_M2": {
+        "delta_pp": 0.0,
+        "m4_only_wins": [],
+        "base_only_losses": []
+      },
+      "M4_vs_M3": {
+        "delta_pp": 0.0,
+        "m4_only_wins": [],
+        "base_only_losses": []
+      }
+    }
+  },
+  "List_Pairwise": {
+    "n": 25,
+    "leak": "0/0",
+    "discovered_ctors": {
+      "Pairwise": [
+        "List.Pairwise.nil",
+        "List.Pairwise.cons"
+      ]
+    },
+    "arms": {
+      "B0": {
+        "solved": 13,
+        "rate": 0.52,
+        "calls_per_thm": 14.2,
+        "lean_ms_per_thm": 3491.3849019119516,
+        "py_maint_ms_per_thm": 0.49887987319380045,
+        "maint_pct": 0.014286840696019943,
+        "pruned_pivots": 0
+      },
+      "M1": {
+        "solved": 13,
+        "rate": 0.52,
+        "calls_per_thm": 15.04,
+        "lean_ms_per_thm": 5297.6693043950945,
+        "py_maint_ms_per_thm": 0.7608157279901206,
+        "maint_pct": 0.0143592670044018,
+        "pruned_pivots": 0
+      },
+      "M2": {
+        "solved": 13,
+        "rate": 0.52,
+        "calls_per_thm": 15.04,
+        "lean_ms_per_thm": 6090.130585329607,
+        "py_maint_ms_per_thm": 0.6439515529200435,
+        "maint_pct": 0.010572572486809543,
+        "pruned_pivots": 0
+      },
+      "M3": {
+        "solved": 15,
+        "rate": 0.6,
+        "calls_per_thm": 14.08,
+        "lean_ms_per_thm": 4042.8145261341706,
+        "py_maint_ms_per_thm": 0.7639517914503813,
+        "maint_pct": 0.018892963141951755,
+        "pruned_pivots": 0
+      },
+      "M4": {
+        "solved": 15,
+        "rate": 0.6,
+        "calls_per_thm": 14.28,
+        "lean_ms_per_thm": 3236.3143978035077,
+        "py_maint_ms_per_thm": 0.7170769572257996,
+        "maint_pct": 0.022152301045475706,
+        "pruned_pivots": 11
+      }
+    },
+    "diffs": {
+      "M4_vs_B0": {
+        "delta_pp": 7.9999999999999964,
+        "m4_only_wins": [
+          [
+            "Pairwise.and_mem",
+            "rw [_b1_Pairwise_iff_of_mem]\n\u00b7 first | (intro _h; simp_all) | (intro _h; grind) | assumption | rfl | simp_all | (simp +contextual) | omega | (cases l <;> simp_all) | grind"
+          ],
+          [
+            "Pairwise.imp_mem",
+            "grind [_b1_Pairwise_and_mem, _b1_Pairwise_iff_of_mem, _b1_Pairwise_iff, _b1_pairwise_of_forall]"
+          ]
+        ],
+        "base_only_losses": []
+      },
+      "M4_vs_M1": {
+        "delta_pp": 7.9999999999999964,
+        "m4_only_wins": [
+          [
+            "Pairwise.and_mem",
+            "rw [_b1_Pairwise_iff_of_mem]\n\u00b7 first | (intro _h; simp_all) | (intro _h; grind) | assumption | rfl | simp_all | (simp +contextual) | omega | (cases l <;> simp_all) | grind"
+          ],
+          [
+            "Pairwise.imp_mem",
+            "grind [_b1_Pairwise_and_mem, _b1_Pairwise_iff_of_mem, _b1_Pairwise_iff, _b1_pairwise_of_forall]"
+          ]
+        ],
+        "base_only_losses": []
+      },
+      "M4_vs_M2": {
+        "delta_pp": 7.9999999999999964,
+        "m4_only_wins": [
+          [
+            "Pairwise.and_mem",
+            "rw [_b1_Pairwise_iff_of_mem]\n\u00b7 first | (intro _h; simp_all) | (intro _h; grind) | assumption | rfl | simp_all | (simp +contextual) | omega | (cases l <;> simp_all) | grind"
+          ],
+          [
+            "Pairwise.imp_mem",
+            "grind [_b1_Pairwise_and_mem, _b1_Pairwise_iff_of_mem, _b1_Pairwise_iff, _b1_pairwise_of_forall]"
+          ]
+        ],
+        "base_only_losses": []
+      },
+      "M4_vs_M3": {
+        "delta_pp": 0.0,
+        "m4_only_wins": [],
+        "base_only_losses": []
+      }
+    }
+  },
+  "List_Sublist": {
+    "n": 25,
+    "leak": "0/0",
+    "discovered_ctors": {
+      "Sublist": [
+        "List.Sublist.slnil",
+        "List.Sublist.cons",
+        "List.Sublist.cons_cons"
+      ]
+    },
+    "arms": {
+      "B0": {
+        "solved": 4,
+        "rate": 0.16,
+        "calls_per_thm": 14.92,
+        "lean_ms_per_thm": 3498.250955978874,
+        "py_maint_ms_per_thm": 0.2441326412372291,
+        "maint_pct": 0.006978218778449701,
+        "pruned_pivots": 0
+      },
+      "M1": {
+        "solved": 6,
+        "rate": 0.24,
+        "calls_per_thm": 13.76,
+        "lean_ms_per_thm": 2797.357959197834,
+        "py_maint_ms_per_thm": 0.32863446744158864,
+        "maint_pct": 0.011746650542834445,
+        "pruned_pivots": 0
+      },
+      "M2": {
+        "solved": 10,
+        "rate": 0.4,
+        "calls_per_thm": 15.16,
+        "lean_ms_per_thm": 3177.9034961923026,
+        "py_maint_ms_per_thm": 0.31054743798449636,
+        "maint_pct": 0.009771130380815266,
+        "pruned_pivots": 0
+      },
+      "M3": {
+        "solved": 20,
+        "rate": 0.8,
+        "calls_per_thm": 7.68,
+        "lean_ms_per_thm": 1646.066801440902,
+        "py_maint_ms_per_thm": 0.3467686055228114,
+        "maint_pct": 0.021062059486853805,
+        "pruned_pivots": 0
+      },
+      "M4": {
+        "solved": 20,
+        "rate": 0.8,
+        "calls_per_thm": 7.68,
+        "lean_ms_per_thm": 1826.7232830496505,
+        "py_maint_ms_per_thm": 0.3089959523640573,
+        "maint_pct": 0.01691245173472475,
+        "pruned_pivots": 0
+      }
+    },
+    "diffs": {
+      "M4_vs_B0": {
+        "delta_pp": 64.0,
+        "m4_only_wins": [
+          [
+            "nil_subset",
+            "simp_all [_b1_subset_def]"
+          ],
+          [
+            "Subset.refl",
+            "simp_all [_b1_subset_def]"
+          ],
+          [
+            "Subset.trans",
+            "simp_all [_b1_subset_def]"
+          ],
+          [
+            "subset_cons_self",
+            "simp_all [_b1_subset_def, _b1_nil_subset, _b1_Subset_refl, _b1_Subset_trans]"
+          ],
+          [
+            "subset_of_cons_subset",
+            "simp_all [_b1_subset_def, _b1_nil_subset, _b1_Subset_refl, _b1_Subset_trans, _b1_subset_cons_self]"
+          ],
+          [
+            "subset_cons_of_subset",
+            "simp_all [_b1_subset_def, _b1_nil_subset, _b1_Subset_refl, _b1_Subset_trans, _b1_subset_cons_self]"
+          ],
+          [
+            "cons_subset_cons",
+            "simp_all [_b1_subset_def, _b1_nil_subset, _b1_Subset_refl, _b1_Subset_trans, _b1_subset_cons_self, _b1_subset_of_cons_subset]"
+          ],
+          [
+            "cons_subset",
+            "simp_all [_b1_subset_def, _b1_subset_cons_self, _b1_nil_subset, _b1_Subset_refl, _b1_Subset_trans, _b1_subset_of_cons_subset]"
+          ],
+          [
+            "map_subset",
+            "grind [_b1_subset_def, _b1_cons_subset, _b1_nil_subset, _b1_Subset_refl]"
+          ],
+          [
+            "filter_subset",
+            "grind [_b1_subset_def, _b1_cons_subset, _b1_nil_subset, _b1_Subset_refl]"
+          ],
+          [
+            "filterMap_subset",
+            "grind [_b1_subset_def, _b1_cons_subset, _b1_nil_subset, _b1_Subset_refl]"
+          ],
+          [
+            "subset_append_left",
+            "simp_all [_b1_subset_def]"
+          ]
+        ],
+        "base_only_losses": []
+      },
+      "M4_vs_M1": {
+        "delta_pp": 56.00000000000001,
+        "m4_only_wins": [
+          [
+            "nil_subset",
+            "simp_all [_b1_subset_def]"
+          ],
+          [
+            "Subset.refl",
+            "simp_all [_b1_subset_def]"
+          ],
+          [
+            "Subset.trans",
+            "simp_all [_b1_subset_def]"
+          ],
+          [
+            "subset_cons_self",
+            "simp_all [_b1_subset_def, _b1_nil_subset, _b1_Subset_refl, _b1_Subset_trans]"
+          ],
+          [
+            "subset_of_cons_subset",
+            "simp_all [_b1_subset_def, _b1_nil_subset, _b1_Subset_refl, _b1_Subset_trans, _b1_subset_cons_self]"
+          ],
+          [
+            "subset_cons_of_subset",
+            "simp_all [_b1_subset_def, _b1_nil_subset, _b1_Subset_refl, _b1_Subset_trans, _b1_subset_cons_self]"
+          ],
+          [
+            "cons_subset_cons",
+            "simp_all [_b1_subset_def, _b1_nil_subset, _b1_Subset_refl, _b1_Subset_trans, _b1_subset_cons_self, _b1_subset_of_cons_subset]"
+          ],
+          [
+            "map_subset",
+            "grind [_b1_subset_def, _b1_cons_subset, _b1_nil_subset, _b1_Subset_refl]"
+          ],
+          [
+            "filter_subset",
+            "grind [_b1_subset_def, _b1_cons_subset, _b1_nil_subset, _b1_Subset_refl]"
+          ],
+          [
+            "filterMap_subset",
+            "grind [_b1_subset_def, _b1_cons_subset, _b1_nil_subset, _b1_Subset_refl]"
+          ],
+          [
+            "subset_append_left",
+            "simp_all [_b1_subset_def]"
+          ],
+          [
+            "subset_append_right",
+            "simp_all [_b1_subset_def]"
+          ]
+        ],
+        "base_only_losses": [
+          "isSuffixOf_cons_nil"
+        ]
+      },
+      "M4_vs_M2": {
+        "delta_pp": 40.0,
+        "m4_only_wins": [
+          [
+            "Subset.refl",
+            "simp_all [_b1_subset_def]"
+          ],
+          [
+            "Subset.trans",
+            "simp_all [_b1_subset_def]"
+          ],
+          [
+            "subset_of_cons_subset",
+            "simp_all [_b1_subset_def, _b1_nil_subset, _b1_Subset_refl, _b1_Subset_trans, _b1_subset_cons_self]"
+          ],
+          [
+            "subset_cons_of_subset",
+            "simp_all [_b1_subset_def, _b1_nil_subset, _b1_Subset_refl, _b1_Subset_trans, _b1_subset_cons_self]"
+          ],
+          [
+            "cons_subset_cons",
+            "simp_all [_b1_subset_def, _b1_nil_subset, _b1_Subset_refl, _b1_Subset_trans, _b1_subset_cons_self, _b1_subset_of_cons_subset]"
+          ],
+          [
+            "map_subset",
+            "grind [_b1_subset_def, _b1_cons_subset, _b1_nil_subset, _b1_Subset_refl]"
+          ],
+          [
+            "filter_subset",
+            "grind [_b1_subset_def, _b1_cons_subset, _b1_nil_subset, _b1_Subset_refl]"
+          ],
+          [
+            "filterMap_subset",
+            "grind [_b1_subset_def, _b1_cons_subset, _b1_nil_subset, _b1_Subset_refl]"
+          ],
+          [
+            "subset_append_left",
+            "simp_all [_b1_subset_def]"
+          ],
+          [
+            "subset_append_right",
+            "simp_all [_b1_subset_def]"
+          ]
+        ],
+        "base_only_losses": []
+      },
+      "M4_vs_M3": {
+        "delta_pp": 0.0,
+        "m4_only_wins": [],
+        "base_only_losses": []
+      }
+    }
+  },
+  "List_Sort": {
+    "n": 25,
+    "leak": "0/0",
+    "discovered_ctors": {
+      "Pairwise": [
+        "List.Pairwise.nil",
+        "List.Pairwise.cons"
+      ],
+      "Perm": [
+        "List.Perm.nil",
+        "List.Perm.cons",
+        "List.Perm.swap",
+        "List.Perm.trans"
+      ]
+    },
+    "arms": {
+      "B0": {
+        "solved": 8,
+        "rate": 0.32,
+        "calls_per_thm": 14.96,
+        "lean_ms_per_thm": 3883.211064999923,
+        "py_maint_ms_per_thm": 0.32767590833827853,
+        "maint_pct": 0.008437559921486542,
+        "pruned_pivots": 0
+      },
+      "M1": {
+        "solved": 9,
+        "rate": 0.36,
+        "calls_per_thm": 14.2,
+        "lean_ms_per_thm": 4768.857364854775,
+        "py_maint_ms_per_thm": 0.46084838220849633,
+        "maint_pct": 0.009662772782269732,
+        "pruned_pivots": 0
+      },
+      "M2": {
+        "solved": 11,
+        "rate": 0.44,
+        "calls_per_thm": 13.24,
+        "lean_ms_per_thm": 4617.252065837383,
+        "py_maint_ms_per_thm": 0.31566458754241467,
+        "maint_pct": 0.00683616583385483,
+        "pruned_pivots": 0
+      },
+      "M3": {
+        "solved": 11,
+        "rate": 0.44,
+        "calls_per_thm": 13.08,
+        "lean_ms_per_thm": 3742.6563163427636,
+        "py_maint_ms_per_thm": 0.3826132230460644,
+        "maint_pct": 0.010221994220360601,
+        "pruned_pivots": 0
+      },
+      "M4": {
+        "solved": 8,
+        "rate": 0.32,
+        "calls_per_thm": 14.72,
+        "lean_ms_per_thm": 3255.0809164484963,
+        "py_maint_ms_per_thm": 0.4718198883347213,
+        "maint_pct": 0.01449277362545864,
+        "pruned_pivots": 3
+      }
+    },
+    "diffs": {
+      "M4_vs_B0": {
+        "delta_pp": 0.0,
+        "m4_only_wins": [],
+        "base_only_losses": []
+      },
+      "M4_vs_M1": {
+        "delta_pp": -3.9999999999999982,
+        "m4_only_wins": [],
+        "base_only_losses": [
+          "splitInTwo_snd_pairwise"
+        ]
+      },
+      "M4_vs_M2": {
+        "delta_pp": -12.0,
+        "m4_only_wins": [],
+        "base_only_losses": [
+          "splitInTwo_fst_pairwise",
+          "splitInTwo_snd_pairwise",
+          "splitInTwo_fst_le_splitInTwo_snd"
+        ]
+      },
+      "M4_vs_M3": {
+        "delta_pp": -12.0,
+        "m4_only_wins": [],
+        "base_only_losses": [
+          "splitInTwo_fst_pairwise",
+          "splitInTwo_snd_pairwise",
+          "splitInTwo_fst_le_splitInTwo_snd"
+        ]
+      }
+    }
+  },
+  "Array_Lemmas": {
+    "n": 25,
+    "leak": "0/0",
+    "discovered_ctors": {},
+    "arms": {
+      "B0": {
+        "solved": 15,
+        "rate": 0.6,
+        "calls_per_thm": 11.88,
+        "lean_ms_per_thm": 2999.211484976113,
+        "py_maint_ms_per_thm": 0.24172124918550253,
+        "maint_pct": 0.008058843814726479,
+        "pruned_pivots": 0
+      },
+      "M1": {
+        "solved": 15,
+        "rate": 0.6,
+        "calls_per_thm": 11.88,
+        "lean_ms_per_thm": 2711.3572022598237,
+        "py_maint_ms_per_thm": 0.4007626813836396,
+        "maint_pct": 0.014778703946475855,
+        "pruned_pivots": 0
+      },
+      "M2": {
+        "solved": 15,
+        "rate": 0.6,
+        "calls_per_thm": 11.76,
+        "lean_ms_per_thm": 3515.0571023393422,
+        "py_maint_ms_per_thm": 0.34282051492482424,
+        "maint_pct": 0.009751963430848493,
+        "pruned_pivots": 0
+      },
+      "M3": {
+        "solved": 15,
+        "rate": 0.6,
+        "calls_per_thm": 11.56,
+        "lean_ms_per_thm": 2781.26502253348,
+        "py_maint_ms_per_thm": 0.49832539167255163,
+        "maint_pct": 0.01791401098314995,
+        "pruned_pivots": 0
+      },
+      "M4": {
+        "solved": 15,
+        "rate": 0.6,
+        "calls_per_thm": 11.56,
+        "lean_ms_per_thm": 2396.13582105143,
+        "py_maint_ms_per_thm": 0.4268268821761012,
+        "maint_pct": 0.017809961385492058,
+        "pruned_pivots": 0
+      }
+    },
+    "diffs": {
+      "M4_vs_B0": {
+        "delta_pp": 0.0,
+        "m4_only_wins": [],
+        "base_only_losses": []
+      },
+      "M4_vs_M1": {
+        "delta_pp": 0.0,
+        "m4_only_wins": [],
+        "base_only_losses": []
+      },
+      "M4_vs_M2": {
+        "delta_pp": 0.0,
+        "m4_only_wins": [],
+        "base_only_losses": []
+      },
+      "M4_vs_M3": {
+        "delta_pp": 0.0,
+        "m4_only_wins": [],
+        "base_only_losses": []
+      }
+    }
+  },
+  "_OVERALL": {
+    "total_n": 125,
+    "arms": {
+      "B0": {
+        "solved": 47,
+        "rate": 0.376,
+        "calls_per_thm": 14.048,
+        "lean_ms_per_thm": 3452.040611514356,
+        "py_maint_ms_per_thm": 0.31296835746616125,
+        "maint_pct": 0.009065362229722165,
+        "pruned_pivots": 0
+      },
+      "M1": {
+        "solved": 50,
+        "rate": 0.4,
+        "calls_per_thm": 14.04,
+        "lean_ms_per_thm": 3740.164600404445,
+        "py_maint_ms_per_thm": 0.4845464122481644,
+        "maint_pct": 0.01295353809540024,
+        "pruned_pivots": 0
+      },
+      "M2": {
+        "solved": 57,
+        "rate": 0.456,
+        "calls_per_thm": 14.344,
+        "lean_ms_per_thm": 4161.468496075831,
+        "py_maint_ms_per_thm": 0.4012906737625599,
+        "maint_pct": 0.009642076622391556,
+        "pruned_pivots": 0
+      },
+      "M3": {
+        "solved": 69,
+        "rate": 0.552,
+        "calls_per_thm": 12.552,
+        "lean_ms_per_thm": 3176.236703597475,
+        "py_maint_ms_per_thm": 0.5363817997276783,
+        "maint_pct": 0.016884485775621984,
+        "pruned_pivots": 0
+      },
+      "M4": {
+        "solved": 66,
+        "rate": 0.528,
+        "calls_per_thm": 12.92,
+        "lean_ms_per_thm": 2764.5453077219427,
+        "py_maint_ms_per_thm": 0.5074143833480775,
+        "maint_pct": 0.018350984026146742,
+        "pruned_pivots": 14
+      }
+    },
+    "delta_M4_vs_B0_pp": 15.200000000000003,
+    "delta_M4_vs_M1_pp": 12.8,
+    "delta_M4_vs_M2_pp": 7.200000000000001,
+    "delta_M4_vs_M3_pp": -2.400000000000002
+  }
+}

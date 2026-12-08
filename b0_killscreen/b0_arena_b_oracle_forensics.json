@@ -1,0 +1,290 @@
+{
+  "List_Lemmas": {
+    "n_valid_prelude": 40,
+    "b1_from_scratch_solved": 18,
+    "b1_solve_rate": 0.45,
+    "unsolved_by_b1": 22,
+    "unsolved_referencing_earlier_same_file_thm": 8,
+    "unsolved_reusing_exact_prior_abstract_skeleton": 1,
+    "unsolved_tactic_transfer_headroom_count": 14,
+    "oracle_potential_ceiling_rate": 0.8,
+    "top_skeletons": [
+      [
+        "rfl",
+        4
+      ],
+      [
+        "by simp",
+        3
+      ],
+      [
+        "fun $V0 => nomatch l",
+        2
+      ],
+      [
+        "by cases $V0 <;> simp",
+        1
+      ],
+      [
+        "match l with | [] => rfl",
+        1
+      ],
+      [
+        "⟨$LEMMA, fun h => h ▸ rfl⟩",
+        1
+      ]
+    ],
+    "unsolved_samples": [
+      {
+        "name": "eq_nil_of_length_eq_zero",
+        "sig": "theorem _b0_eq_nil_of_length_eq_zero (_ : length l = 0) : l = []",
+        "gold": "match l with | [] => rfl",
+        "refs_earlier": [],
+        "skel_seen_before": false
+      },
+      {
+        "name": "ne_nil_of_length_eq_add_one",
+        "sig": "theorem _b0_ne_nil_of_length_eq_add_one (_ : length l = n + 1) : l ≠ []",
+        "gold": "fun _ => nomatch l",
+        "refs_earlier": [],
+        "skel_seen_before": false
+      },
+      {
+        "name": "ne_nil_of_length_pos",
+        "sig": "theorem _b0_ne_nil_of_length_pos (_ : 0 < length l) : l ≠ []",
+        "gold": "fun _ => nomatch l",
+        "refs_earlier": [],
+        "skel_seen_before": true
+      },
+      {
+        "name": "length_eq_zero_iff",
+        "sig": "theorem _b0_length_eq_zero_iff : length l = 0 ↔ l = []",
+        "gold": "⟨eq_nil_of_length_eq_zero, fun h => h ▸ rfl⟩",
+        "refs_earlier": [
+          "eq_nil_of_length_eq_zero"
+        ],
+        "skel_seen_before": false
+      },
+      {
+        "name": "eq_nil_iff_length_eq_zero",
+        "sig": "theorem _b0_eq_nil_iff_length_eq_zero : l = [] ↔ length l = 0",
+        "gold": "length_eq_zero_iff.symm",
+        "refs_earlier": [
+          "length_eq_zero_iff"
+        ],
+        "skel_seen_before": false
+      },
+      {
+        "name": "length_pos_iff_exists_mem",
+        "sig": "theorem _b0_length_pos_iff_exists_mem {l : List α} : 0 < length l ↔ ∃ a, a ∈ l",
+        "gold": "⟨exists_mem_of_length_pos, fun ⟨_, h⟩ => length_pos_of_mem h⟩",
+        "refs_earlier": [],
+        "skel_seen_before": false
+      },
+      {
+        "name": "length_pos_iff_exists_cons",
+        "sig": "theorem _b0_length_pos_iff_exists_cons :\n    ∀ {l : List α}, 0 < l.length ↔ ∃ h t, l = h :: t",
+        "gold": "⟨exists_cons_of_length_pos, fun ⟨_, _, eq⟩ => eq ▸ Nat.succ_pos _⟩",
+        "refs_earlier": [],
+        "skel_seen_before": false
+      },
+      {
+        "name": "length_eq_one_iff",
+        "sig": "theorem _b0_length_eq_one_iff {l : List α} : length l = 1 ↔ ∃ a, l = [a]",
+        "gold": "⟨fun h => match l, h with | [_], _ => ⟨_, rfl⟩, fun ⟨_, h⟩ => by simp [h]⟩",
+        "refs_earlier": [],
+        "skel_seen_before": false
+      }
+    ]
+  },
+  "Nat_Lemmas": {
+    "n_valid_prelude": 40,
+    "b1_from_scratch_solved": 28,
+    "b1_solve_rate": 0.7,
+    "unsolved_by_b1": 12,
+    "unsolved_referencing_earlier_same_file_thm": 0,
+    "unsolved_reusing_exact_prior_abstract_skeleton": 1,
+    "unsolved_tactic_transfer_headroom_count": 7,
+    "oracle_potential_ceiling_rate": 0.875,
+    "top_skeletons": [
+      [
+        "⟨fun ⟨n, h⟩ => by omega, fun h => ⟨a - 1, by omega⟩⟩",
+        2
+      ],
+      [
+        "$V5 simp only [Nat.lt_succ_iff, Nat.le_iff_lt_or_eq] constru",
+        2
+      ],
+      [
+        "rfl",
+        2
+      ],
+      [
+        "by omega",
+        2
+      ],
+      [
+        "⟨fun ⟨$V1, h, w⟩ => by cases $V1 with | zero => simp at h | ",
+        1
+      ],
+      [
+        "by simpa using forall_lt_succ_right' ($V0 := fun m _ => $V0 ",
+        1
+      ]
+    ],
+    "unsolved_samples": [
+      {
+        "name": "exists_ne_zero",
+        "sig": "theorem _b0_exists_ne_zero {P : Nat → Prop} : (∃ n, ¬ n = 0 ∧ P n) ↔ ∃ n, P (n + 1)",
+        "gold": "⟨fun ⟨n, h, w⟩ => by cases n with | zero => simp at h | succ n => exact ⟨n, w⟩,\n  fun ⟨n, w⟩ => ⟨n + 1, by simp, w⟩⟩",
+        "refs_earlier": [],
+        "skel_seen_before": false
+      },
+      {
+        "name": "exists_eq_add_one",
+        "sig": "theorem _b0_exists_eq_add_one : (∃ n, a = n + 1) ↔ 0 < a",
+        "gold": "⟨fun ⟨n, h⟩ => by omega, fun h => ⟨a - 1, by omega⟩⟩",
+        "refs_earlier": [],
+        "skel_seen_before": false
+      },
+      {
+        "name": "exists_add_one_eq",
+        "sig": "theorem _b0_exists_add_one_eq : (∃ n, n + 1 = a) ↔ 0 < a",
+        "gold": "⟨fun ⟨n, h⟩ => by omega, fun h => ⟨a - 1, by omega⟩⟩",
+        "refs_earlier": [],
+        "skel_seen_before": true
+      },
+      {
+        "name": "forall_lt_succ_right'",
+        "sig": "theorem _b0_forall_lt_succ_right' {p : (m : Nat) → (m < n + 1) → Prop} :\n    (∀ m (h : m < n + 1), p m h) ↔ (∀ m (h : m ",
+        "gold": "by\n  simp only [Nat.lt_succ_iff, Nat.le_iff_lt_or_eq]\n  constructor\n  · intro w\n  constructor\n  · intro m h\n  exact w _ (.inl h)\n  · exact w _ (.inr rfl)\n  · rintro w m (h|rfl)\n  ·",
+        "refs_earlier": [],
+        "skel_seen_before": false
+      },
+      {
+        "name": "forall_lt_succ_right",
+        "sig": "theorem _b0_forall_lt_succ_right {p : Nat → Prop} :\n    (∀ m, m < n + 1 → p m) ↔ (∀ m, m < n → p m) ∧ p n",
+        "gold": "by\n  simpa using forall_lt_succ_right' (p := fun m _ => p m)",
+        "refs_earlier": [],
+        "skel_seen_before": false
+      },
+      {
+        "name": "forall_lt_succ_left'",
+        "sig": "theorem _b0_forall_lt_succ_left' {p : (m : Nat) → (m < n + 1) → Prop} :\n    (∀ m (h : m < n + 1), p m h) ↔ p 0 (by omega",
+        "gold": "by\n  constructor\n  · intro w\n  constructor\n  · exact w 0 (by omega)\n  · intro m h\n  exact w (m + 1) (by omega)\n  · rintro ⟨h₀, h₁⟩ m h\n  cases m with\n  | zero => exact h₀\n  | succ ",
+        "refs_earlier": [],
+        "skel_seen_before": false
+      },
+      {
+        "name": "forall_lt_succ_left",
+        "sig": "theorem _b0_forall_lt_succ_left {p : Nat → Prop} :\n    (∀ m, m < n + 1 → p m) ↔ p 0 ∧ (∀ m, m < n → p (m + 1))",
+        "gold": "by\n  simpa using forall_lt_succ_left' (p := fun m _ => p m)",
+        "refs_earlier": [],
+        "skel_seen_before": false
+      },
+      {
+        "name": "exists_lt_succ_right'",
+        "sig": "theorem _b0_exists_lt_succ_right' {p : (m : Nat) → (m < n + 1) → Prop} :\n    (∃ m, ∃ (h : m < n + 1), p m h) ↔ (∃ m, ∃ (",
+        "gold": "by\n  simp only [Nat.lt_succ_iff, Nat.le_iff_lt_or_eq]\n  constructor\n  · rintro ⟨m, (h|rfl), w⟩\n  · exact .inl ⟨m, h, w⟩\n  · exact .inr w\n  · rintro (⟨m, h, w⟩ | w)\n  · exact ⟨m, by",
+        "refs_earlier": [],
+        "skel_seen_before": false
+      }
+    ]
+  },
+  "Array_Lemmas": {
+    "n_valid_prelude": 40,
+    "b1_from_scratch_solved": 18,
+    "b1_solve_rate": 0.45,
+    "unsolved_by_b1": 22,
+    "unsolved_referencing_earlier_same_file_thm": 9,
+    "unsolved_reusing_exact_prior_abstract_skeleton": 1,
+    "unsolved_tactic_transfer_headroom_count": 22,
+    "oracle_potential_ceiling_rate": 1.0,
+    "top_skeletons": [
+      [
+        "by simp",
+        9
+      ],
+      [
+        "rfl",
+        3
+      ],
+      [
+        "by cases $V0 <;> simp",
+        2
+      ],
+      [
+        "by cases xs simp",
+        2
+      ],
+      [
+        "by cases $V0; cases ys; simp",
+        1
+      ],
+      [
+        "by cases $V1 <;> simp",
+        1
+      ]
+    ],
+    "unsolved_samples": [
+      {
+        "name": "toList_inj",
+        "sig": "theorem _b0_toList_inj {xs ys : Array α} : xs.toList = ys.toList ↔ xs = ys",
+        "gold": "by\n  cases xs; cases ys; simp",
+        "refs_earlier": [],
+        "skel_seen_before": false
+      },
+      {
+        "name": "mem_toList_iff",
+        "sig": "theorem _b0_mem_toList_iff {a : α} {xs : Array α} : a ∈ xs.toList ↔ a ∈ xs",
+        "gold": "by\n  cases xs <;> simp",
+        "refs_earlier": [],
+        "skel_seen_before": false
+      },
+      {
+        "name": "eq_toArray",
+        "sig": "theorem _b0_eq_toArray : xs = List.toArray as ↔ xs.toList = as",
+        "gold": "by\n  cases xs\n  simp",
+        "refs_earlier": [],
+        "skel_seen_before": false
+      },
+      {
+        "name": "toArray_eq",
+        "sig": "theorem _b0_toArray_eq : List.toArray as = xs ↔ as = xs.toList",
+        "gold": "by\n  cases xs\n  simp",
+        "refs_earlier": [],
+        "skel_seen_before": true
+      },
+      {
+        "name": "eq_empty_of_size_eq_zero",
+        "sig": "theorem _b0_eq_empty_of_size_eq_zero (h : xs.size = 0) : xs = #[]",
+        "gold": "by\n  cases xs\n  simp_all",
+        "refs_earlier": [],
+        "skel_seen_before": false
+      },
+      {
+        "name": "ne_empty_of_size_eq_add_one",
+        "sig": "theorem _b0_ne_empty_of_size_eq_add_one (h : xs.size = n + 1) : xs ≠ #[]",
+        "gold": "by\n  cases xs\n  simpa using List.ne_nil_of_length_eq_add_one h",
+        "refs_earlier": [],
+        "skel_seen_before": false
+      },
+      {
+        "name": "ne_empty_of_size_pos",
+        "sig": "theorem _b0_ne_empty_of_size_pos (h : 0 < xs.size) : xs ≠ #[]",
+        "gold": "by\n  cases xs\n  simpa using List.ne_nil_of_length_pos h",
+        "refs_earlier": [],
+        "skel_seen_before": false
+      },
+      {
+        "name": "size_eq_zero_iff",
+        "sig": "theorem _b0_size_eq_zero_iff : xs.size = 0 ↔ xs = #[]",
+        "gold": "⟨eq_empty_of_size_eq_zero, fun h => h ▸ rfl⟩",
+        "refs_earlier": [
+          "eq_empty_of_size_eq_zero"
+        ],
+        "skel_seen_before": false
+      }
+    ]
+  }
+}

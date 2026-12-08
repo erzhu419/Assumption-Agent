@@ -1,0 +1,896 @@
+{
+  "List_Perm": {
+    "rel_path": "Init/Data/List/Perm.lean",
+    "n": 25,
+    "leak_base": "0/10",
+    "leak_grind": "0/10",
+    "has_grind": true,
+    "has_omega": true,
+    "grind_rate": 0.0,
+    "strong_b1_rate": 0.2,
+    "strong_k7d_bm25_rate": 0.2,
+    "unsolved_k7d": 20,
+    "total_refs_earlier_rate": 0.76,
+    "unsolved_refs_earlier_count": 15,
+    "unsolved_refs_earlier_rate": 0.75,
+    "med_kern_ms": 166.3089375360869,
+    "p90_kern_ms": 202.89118151413277,
+    "unsolved_samples": [
+      {
+        "name": "Perm.rfl",
+        "sig": "theorem _b0_Perm_rfl {l : List \u03b1} : l ~ l",
+        "data_vars": [
+          "l"
+        ],
+        "hyp_vars": [],
+        "gold_lines": 1,
+        "gold": ".refl _",
+        "refs_earlier": []
+      },
+      {
+        "name": "Perm.of_eq",
+        "sig": "theorem _b0_Perm_of_eq (h : l\u2081 = l\u2082) : l\u2081 ~ l\u2082",
+        "data_vars": [],
+        "hyp_vars": [
+          "h"
+        ],
+        "gold_lines": 1,
+        "gold": "h \u25b8 .rfl",
+        "refs_earlier": [
+          "Perm.rfl"
+        ]
+      },
+      {
+        "name": "Perm.symm",
+        "sig": "theorem _b0_Perm_symm {l\u2081 l\u2082 : List \u03b1} (h : l\u2081 ~ l\u2082) : l\u2082 ~ l\u2081",
+        "data_vars": [],
+        "hyp_vars": [
+          "h"
+        ],
+        "gold_lines": 6,
+        "gold": "by\n  induction h with\n  | nil => exact nil\n  | cons _ _ ih => exact cons _ ih\n  | swap => exact swap ..\n  | trans _ _ ih\u2081 ih\u2082 => exact trans ih\u2082 ih\u2081",
+        "refs_earlier": []
+      },
+      {
+        "name": "perm_comm",
+        "sig": "theorem _b0_perm_comm {l\u2081 l\u2082 : List \u03b1} : l\u2081 ~ l\u2082 \u2194 l\u2082 ~ l\u2081",
+        "data_vars": [],
+        "hyp_vars": [],
+        "gold_lines": 1,
+        "gold": "\u27e8Perm.symm, Perm.symm\u27e9",
+        "refs_earlier": [
+          "Perm.symm"
+        ]
+      },
+      {
+        "name": "Perm.congr_left",
+        "sig": "theorem _b0_Perm_congr_left {l\u2081 l\u2082 : List \u03b1} (h : l\u2081 ~ l\u2082) (l\u2083 : List \u03b1) :\n    l\u2081 ~ l\u2083 \u2194 l\u2082 ~ l\u2083",
+        "data_vars": [],
+        "hyp_vars": [
+          "h"
+        ],
+        "gold_lines": 1,
+        "gold": "\u27e8h.symm.trans, h.trans\u27e9",
+        "refs_earlier": [
+          "Perm.symm"
+        ]
+      },
+      {
+        "name": "Perm.congr_right",
+        "sig": "theorem _b0_Perm_congr_right {l\u2081 l\u2082 : List \u03b1} (h : l\u2081 ~ l\u2082) (l\u2083 : List \u03b1) :\n    l\u2083 ~ l\u2081 \u2194 l\u2083 ~ l\u2082",
+        "data_vars": [],
+        "hyp_vars": [
+          "h"
+        ],
+        "gold_lines": 1,
+        "gold": "\u27e8fun h' => h'.trans h, fun h' => h'.trans h.symm\u27e9",
+        "refs_earlier": [
+          "Perm.symm"
+        ]
+      },
+      {
+        "name": "Perm.swap'",
+        "sig": "theorem _b0_Perm_swap' (x y : \u03b1) {l\u2081 l\u2082 : List \u03b1} (p : l\u2081 ~ l\u2082) : y :: x :: l\u2081 ~ x :: y :: l\u2082",
+        "data_vars": [
+          "x",
+          "y"
+        ],
+        "hyp_vars": [
+          "p"
+        ],
+        "gold_lines": 1,
+        "gold": "(swap ..).trans <| p.cons _ |>.cons _",
+        "refs_earlier": []
+      },
+      {
+        "name": "Perm.eqv",
+        "sig": "theorem _b0_Perm_eqv (\u03b1) : Equivalence (@Perm \u03b1)",
+        "data_vars": [],
+        "hyp_vars": [],
+        "gold_lines": 1,
+        "gold": "\u27e8.refl, .symm, .trans\u27e9",
+        "refs_earlier": [
+          "Perm.symm"
+        ]
+      },
+      {
+        "name": "Perm.append_right",
+        "sig": "theorem _b0_Perm_append_right {l\u2081 l\u2082 : List \u03b1} (t\u2081 : List \u03b1) (p : l\u2081 ~ l\u2082) : l\u2081 ++ t\u2081 ~ l\u2082 ++ t\u2081",
+        "data_vars": [],
+        "hyp_vars": [
+          "p"
+        ],
+        "gold_lines": 6,
+        "gold": "by\n  induction p with\n  | nil => rfl\n  | cons _ _ ih => exact cons _ ih\n  | swap => exact swap ..\n  | trans _ _ ih\u2081 ih\u2082 => exact trans ih\u2081 ih\u2082",
+        "refs_earlier": [
+          "Perm.rfl"
+        ]
+      },
+      {
+        "name": "Perm.append",
+        "sig": "theorem _b0_Perm_append {l\u2081 l\u2082 t\u2081 t\u2082 : List \u03b1} (p\u2081 : l\u2081 ~ l\u2082) (p\u2082 : t\u2081 ~ t\u2082) : l\u2081 ++ t\u2081 ~ l\u2082 ++ t\u2082",
+        "data_vars": [],
+        "hyp_vars": [],
+        "gold_lines": 1,
+        "gold": "(p\u2081.append_right t\u2081).trans (p\u2082.append_left l\u2082)",
+        "refs_earlier": [
+          "Perm.append_right"
+        ]
+      }
+    ]
+  },
+  "List_Pairwise": {
+    "rel_path": "Init/Data/List/Pairwise.lean",
+    "n": 25,
+    "leak_base": "0/10",
+    "leak_grind": "0/10",
+    "has_grind": true,
+    "has_omega": true,
+    "grind_rate": 0.0,
+    "strong_b1_rate": 0.44,
+    "strong_k7d_bm25_rate": 0.44,
+    "unsolved_k7d": 14,
+    "total_refs_earlier_rate": 0.48,
+    "unsolved_refs_earlier_count": 9,
+    "unsolved_refs_earlier_rate": 0.6428571428571429,
+    "med_kern_ms": 162.93734399368986,
+    "p90_kern_ms": 212.70780741469935,
+    "unsolved_samples": [
+      {
+        "name": "pairwise_iff_getElem",
+        "sig": "theorem _b0_pairwise_iff_getElem {l : List \u03b1} : Pairwise R l \u2194\n    \u2200 (i j : Nat) (_hi : i < l.length) (_hj : j < l.length) (_hij : i < j), R l[i] l[j]",
+        "data_vars": [
+          "l",
+          "i",
+          "j"
+        ],
+        "hyp_vars": [
+          "_hi",
+          "_hj"
+        ],
+        "gold_lines": 9,
+        "gold": "by\n  induction l with | nil => simp | cons a l ihl =>\n  simp only [pairwise_cons, length_cons, mem_iff_getElem, ihl, forall_exists_index,\n  forall_comm (\u03b1 := \u03b1), forall_apply_eq_imp_iff]\n  refine \u27e8fun \u27e8h0, hs\u27e9 => ?_, fun h => ?_\u27e9\n  \u00b7 rintro (_ | i) (_ | j) hi hj hij <;> try contradiction\n  \u00b7 apply h0\n  \u00b7 apply hs; simpa [succ_lt_succ_iff] using hij\n  \u00b7 simpa [succ_lt_succ_iff] using And.intro (fun",
+        "refs_earlier": []
+      },
+      {
+        "name": "Pairwise.rel_getElem_of_lt",
+        "sig": "theorem _b0_Pairwise_rel_getElem_of_lt {l : List \u03b1} {i j} (hi : i < l.length) (hj : j < l.length)\n    (h : Pairwise R l) : i < j \u2192 R l[i] l[j]",
+        "data_vars": [
+          "l",
+          "i",
+          "j"
+        ],
+        "hyp_vars": [
+          "hi",
+          "hj",
+          "h"
+        ],
+        "gold_lines": 1,
+        "gold": "pairwise_iff_getElem.mp h _ _ _ _",
+        "refs_earlier": [
+          "pairwise_iff_getElem"
+        ]
+      },
+      {
+        "name": "pairwise_and_iff",
+        "sig": "theorem _b0_pairwise_and_iff : l.Pairwise (fun a b => R a b \u2227 S a b) \u2194 Pairwise R l \u2227 Pairwise S l",
+        "data_vars": [],
+        "hyp_vars": [],
+        "gold_lines": 1,
+        "gold": "\u27e8fun h => \u27e8h.imp fun h => h.1, h.imp fun h => h.2\u27e9, fun \u27e8hR, hS\u27e9 => hR.and hS\u27e9",
+        "refs_earlier": [
+          "Pairwise.and"
+        ]
+      },
+      {
+        "name": "Pairwise.and_mem",
+        "sig": "theorem _b0_Pairwise_and_mem {l : List \u03b1} :\n    Pairwise R l \u2194 Pairwise (fun x y => x \u2208 l \u2227 y \u2208 l \u2227 R x y) l",
+        "data_vars": [
+          "l"
+        ],
+        "hyp_vars": [],
+        "gold_lines": 1,
+        "gold": "Pairwise.iff_of_mem <| by simp +contextual",
+        "refs_earlier": [
+          "Pairwise.iff_of_mem"
+        ]
+      },
+      {
+        "name": "Pairwise.imp_mem",
+        "sig": "theorem _b0_Pairwise_imp_mem {l : List \u03b1} :\n    Pairwise R l \u2194 Pairwise (fun x y => x \u2208 l \u2192 y \u2208 l \u2192 R x y) l",
+        "data_vars": [
+          "l"
+        ],
+        "hyp_vars": [],
+        "gold_lines": 1,
+        "gold": "Pairwise.iff_of_mem <| by simp +contextual",
+        "refs_earlier": [
+          "Pairwise.iff_of_mem"
+        ]
+      },
+      {
+        "name": "Pairwise.forall_of_forall_of_flip",
+        "sig": "theorem _b0_Pairwise_forall_of_forall_of_flip (h\u2081 : \u2200 x \u2208 l, R x x) (h\u2082 : Pairwise R l)\n    (h\u2083 : l.Pairwise (flip R)) : \u2200 \u2983x\u2984, x \u2208 l \u2192 \u2200 \u2983y\u2984, y \u2208 l \u2192 R x y",
+        "data_vars": [],
+        "hyp_vars": [],
+        "gold_lines": 11,
+        "gold": "by\n  induction l with\n  | nil => exact forall_mem_nil _\n  | cons a l ih =>\n  rw [pairwise_cons] at h\u2082 h\u2083\n  simp only [mem_cons]\n  rintro x (rfl | hx) y (rfl | hy)\n  \u00b7 exact h\u2081 _ l.mem_cons_self\n  \u00b7 exact h\u2082.1 _ hy\n  \u00b7 exact h\u2083.1 _ hx\n  \u00b7 exact ih (fun x hx => h\u2081 _ <| mem_cons_of_mem _ hx) h\u2082.2 h\u2083.2 hx hy",
+        "refs_earlier": []
+      },
+      {
+        "name": "Pairwise.of_map",
+        "sig": "theorem _b0_Pairwise_of_map {S : \u03b2 \u2192 \u03b2 \u2192 Prop} (f : \u03b1 \u2192 \u03b2) (H : \u2200 a b : \u03b1, S (f a) (f b) \u2192 R a b)\n    (p : Pairwise S (map f l)) : Pairwise R l",
+        "data_vars": [
+          "H",
+          "f",
+          "b"
+        ],
+        "hyp_vars": [
+          "S",
+          "f",
+          "p"
+        ],
+        "gold_lines": 1,
+        "gold": "(pairwise_map.1 p).imp (H _ _)",
+        "refs_earlier": [
+          "Pairwise.imp",
+          "pairwise_map"
+        ]
+      },
+      {
+        "name": "Pairwise.map",
+        "sig": "theorem _b0_Pairwise_map {S : \u03b2 \u2192 \u03b2 \u2192 Prop} (f : \u03b1 \u2192 \u03b2) (H : \u2200 a b : \u03b1, R a b \u2192 S (f a) (f b))\n    (p : Pairwise R l) : Pairwise S (map f l)",
+        "data_vars": [
+          "f",
+          "b"
+        ],
+        "hyp_vars": [
+          "S",
+          "f",
+          "H",
+          "p"
+        ],
+        "gold_lines": 1,
+        "gold": "pairwise_map.2 <| p.imp (H _ _)",
+        "refs_earlier": [
+          "Pairwise.imp",
+          "pairwise_map"
+        ]
+      },
+      {
+        "name": "pairwise_filterMap",
+        "sig": "theorem _b0_pairwise_filterMap {f : \u03b2 \u2192 Option \u03b1} {l : List \u03b2} :\n    Pairwise R (filterMap f l) \u2194 Pairwise (fun a a' : \u03b2 => \u2200 b, f a = some b \u2192 \u2200 b', f a' = some b' \u2192 R b b') l",
+        "data_vars": [
+          "l",
+          "filterMap",
+          "f"
+        ],
+        "hyp_vars": [
+          "f"
+        ],
+        "gold_lines": 13,
+        "gold": "by\n  let _S (a a' : \u03b2) := \u2200 b, f a = some b \u2192 \u2200 b', f a' = some b' \u2192 R b b'\n  induction l with\n  | nil => simp only [filterMap, Pairwise.nil]\n  | cons a l IH => ?_\n  match e : f a with\n  | none =>\n  rw [filterMap_cons_none e, pairwise_cons]\n  simp only [e, false_implies, implies_true, true_and, IH, reduceCtorEq]\n  | some b =>\n  rw [filterMap_cons_some e]\n  simpa [IH, e] using fun _ =>\n  \u27e8fun h a h",
+        "refs_earlier": []
+      },
+      {
+        "name": "Pairwise.filterMap",
+        "sig": "theorem _b0_Pairwise_filterMap {S : \u03b2 \u2192 \u03b2 \u2192 Prop} (f : \u03b1 \u2192 Option \u03b2)\n    (H : \u2200 a a' : \u03b1, R a a' \u2192 \u2200 b, f a = some b \u2192 \u2200 b', f a' = some b' \u2192 S b b') {l : List \u03b1} (p : Pairwise R l) :\n    Pairwise S (filterMap f l)",
+        "data_vars": [
+          "l"
+        ],
+        "hyp_vars": [
+          "S",
+          "f",
+          "H",
+          "p"
+        ],
+        "gold_lines": 1,
+        "gold": "pairwise_filterMap.2 <| p.imp (H _ _)",
+        "refs_earlier": [
+          "Pairwise.imp",
+          "pairwise_filterMap"
+        ]
+      }
+    ]
+  },
+  "List_Sublist": {
+    "rel_path": "Init/Data/List/Sublist.lean",
+    "n": 25,
+    "leak_base": "0/10",
+    "leak_grind": "0/10",
+    "has_grind": true,
+    "has_omega": true,
+    "grind_rate": 0.08,
+    "strong_b1_rate": 0.16,
+    "strong_k7d_bm25_rate": 0.28,
+    "unsolved_k7d": 18,
+    "total_refs_earlier_rate": 0.24,
+    "unsolved_refs_earlier_count": 5,
+    "unsolved_refs_earlier_rate": 0.2777777777777778,
+    "med_kern_ms": 129.10925300093368,
+    "p90_kern_ms": 162.95334391179495,
+    "unsolved_samples": [
+      {
+        "name": "isPrefixOf_replicate",
+        "sig": "theorem _b0_isPrefixOf_replicate {a : \u03b1} :\n    isPrefixOf l (replicate n a) = ((l.length \u2264 n) && l.all (\u00b7 == a))",
+        "data_vars": [
+          "a"
+        ],
+        "hyp_vars": [],
+        "gold_lines": 7,
+        "gold": "by\n  induction l generalizing n with\n  | nil => simp\n  | cons _ _ ih =>\n  cases n\n  \u00b7 simp\n  \u00b7 simp [replicate_succ, isPrefixOf_cons_cons, ih, Nat.succ_le_succ_iff, Bool.and_left_comm]",
+        "refs_earlier": []
+      },
+      {
+        "name": "isSuffixOf_replicate",
+        "sig": "theorem _b0_isSuffixOf_replicate {a : \u03b1} :\n    isSuffixOf l (replicate n a) = (decide (l.length \u2264 n) && l.all (\u00b7 == a))",
+        "data_vars": [
+          "a"
+        ],
+        "hyp_vars": [],
+        "gold_lines": 2,
+        "gold": "by\n  simp [isSuffixOf, all_eq]",
+        "refs_earlier": []
+      },
+      {
+        "name": "Subset.refl",
+        "sig": "theorem _b0_Subset_refl (l : List \u03b1) : l \u2286 l",
+        "data_vars": [
+          "l"
+        ],
+        "hyp_vars": [],
+        "gold_lines": 1,
+        "gold": "fun _ i => i",
+        "refs_earlier": []
+      },
+      {
+        "name": "Subset.trans",
+        "sig": "theorem _b0_Subset_trans {l\u2081 l\u2082 l\u2083 : List \u03b1} (h\u2081 : l\u2081 \u2286 l\u2082) (h\u2082 : l\u2082 \u2286 l\u2083) : l\u2081 \u2286 l\u2083",
+        "data_vars": [],
+        "hyp_vars": [],
+        "gold_lines": 1,
+        "gold": "fun _ i => h\u2082 (h\u2081 i)",
+        "refs_earlier": []
+      },
+      {
+        "name": "subset_of_cons_subset",
+        "sig": "theorem _b0_subset_of_cons_subset {a : \u03b1} {l\u2081 l\u2082 : List \u03b1} : a :: l\u2081 \u2286 l\u2082 \u2192 l\u2081 \u2286 l\u2082",
+        "data_vars": [
+          "a"
+        ],
+        "hyp_vars": [],
+        "gold_lines": 1,
+        "gold": "fun s _ i => s (mem_cons_of_mem _ i)",
+        "refs_earlier": []
+      },
+      {
+        "name": "subset_cons_of_subset",
+        "sig": "theorem _b0_subset_cons_of_subset (a : \u03b1) {l\u2081 l\u2082 : List \u03b1} : l\u2081 \u2286 l\u2082 \u2192 l\u2081 \u2286 a :: l\u2082",
+        "data_vars": [
+          "a"
+        ],
+        "hyp_vars": [],
+        "gold_lines": 1,
+        "gold": "fun s _ i => .tail _ (s i)",
+        "refs_earlier": []
+      },
+      {
+        "name": "cons_subset_cons",
+        "sig": "theorem _b0_cons_subset_cons {l\u2081 l\u2082 : List \u03b1} (a : \u03b1) (s : l\u2081 \u2286 l\u2082) : a :: l\u2081 \u2286 a :: l\u2082",
+        "data_vars": [
+          "a",
+          "s"
+        ],
+        "hyp_vars": [],
+        "gold_lines": 1,
+        "gold": "fun _ => by simp only [mem_cons]; exact Or.imp_right (@s _)",
+        "refs_earlier": []
+      },
+      {
+        "name": "cons_subset",
+        "sig": "theorem _b0_cons_subset : a :: l \u2286 m \u2194 a \u2208 m \u2227 l \u2286 m",
+        "data_vars": [],
+        "hyp_vars": [],
+        "gold_lines": 2,
+        "gold": "by\n  simp only [subset_def, mem_cons, or_imp, forall_and, forall_eq]",
+        "refs_earlier": [
+          "subset_def"
+        ]
+      },
+      {
+        "name": "subset_nil",
+        "sig": "theorem _b0_subset_nil {l : List \u03b1} : l \u2286 [] \u2194 l = []",
+        "data_vars": [
+          "l"
+        ],
+        "hyp_vars": [],
+        "gold_lines": 1,
+        "gold": "\u27e8fun h => match l with | [] => rfl | _::_ => (nomatch h (.head ..)), fun | rfl => Subset.refl _\u27e9",
+        "refs_earlier": [
+          "Subset.refl"
+        ]
+      },
+      {
+        "name": "eq_nil_of_subset_nil",
+        "sig": "theorem _b0_eq_nil_of_subset_nil {l : List \u03b1} : l \u2286 [] \u2192 l = []",
+        "data_vars": [
+          "l"
+        ],
+        "hyp_vars": [],
+        "gold_lines": 1,
+        "gold": "subset_nil.mp",
+        "refs_earlier": [
+          "subset_nil"
+        ]
+      }
+    ]
+  },
+  "List_Sort": {
+    "rel_path": "Init/Data/List/Sort/Lemmas.lean",
+    "n": 25,
+    "leak_base": "0/10",
+    "leak_grind": "0/10",
+    "has_grind": true,
+    "has_omega": true,
+    "grind_rate": 0.0,
+    "strong_b1_rate": 0.0,
+    "strong_k7d_bm25_rate": 0.0,
+    "unsolved_k7d": 25,
+    "total_refs_earlier_rate": 0.52,
+    "unsolved_refs_earlier_count": 13,
+    "unsolved_refs_earlier_rate": 0.52,
+    "med_kern_ms": 137.69241448608227,
+    "p90_kern_ms": 187.27056767675097,
+    "unsolved_samples": [
+      {
+        "name": "splitInTwo_fst",
+        "sig": "theorem _b0_splitInTwo_fst (l : { l : List \u03b1 // l.length = n }) :\n    (splitInTwo l).1 = \u27e8l.1.take ((n+1)/2), by simp [l.2]; omega\u27e9",
+        "data_vars": [],
+        "hyp_vars": [
+          "l"
+        ],
+        "gold_lines": 2,
+        "gold": "by\n  simp [splitInTwo, splitAt_eq]",
+        "refs_earlier": []
+      },
+      {
+        "name": "splitInTwo_snd",
+        "sig": "theorem _b0_splitInTwo_snd (l : { l : List \u03b1 // l.length = n }) :\n    (splitInTwo l).2 = \u27e8l.1.drop ((n+1)/2), by simp [l.2]; omega\u27e9",
+        "data_vars": [],
+        "hyp_vars": [
+          "l"
+        ],
+        "gold_lines": 2,
+        "gold": "by\n  simp [splitInTwo, splitAt_eq]",
+        "refs_earlier": []
+      },
+      {
+        "name": "splitInTwo_fst_append_splitInTwo_snd",
+        "sig": "theorem _b0_splitInTwo_fst_append_splitInTwo_snd (l : { l : List \u03b1 // l.length = n }) : (splitInTwo l).1.1 ++ (splitInTwo l).2.1 = l.1",
+        "data_vars": [],
+        "hyp_vars": [
+          "l"
+        ],
+        "gold_lines": 2,
+        "gold": "by\n  simp",
+        "refs_earlier": []
+      },
+      {
+        "name": "splitInTwo_cons_cons_zipIdx_fst",
+        "sig": "theorem _b0_splitInTwo_cons_cons_zipIdx_fst (i : Nat) (l : List \u03b1) :\n    (splitInTwo \u27e8(a, i) :: (b, i+1) :: l.zipIdx (i+2), rfl\u27e9).1.1 =\n      (splitInTwo \u27e8a :: b :: l, rfl\u27e9).1.1.zipIdx i",
+        "data_vars": [
+          "i",
+          "l",
+          "splitInTwo"
+        ],
+        "hyp_vars": [],
+        "gold_lines": 14,
+        "gold": "by\n  simp only [length_cons, splitInTwo_fst, length_zipIdx]\n  ext1 j\n  rw [getElem?_take, getElem?_zipIdx, getElem?_take]\n  split\n  \u00b7 rw [getElem?_cons, getElem?_cons, getElem?_cons, getElem?_cons]\n  split\n  \u00b7 simp; omega\n  \u00b7 split\n  \u00b7 simp; omega\n  \u00b7 simp only [getElem?_zipIdx]\n  congr\n  ext <;> simp; omega\n  \u00b7 simp",
+        "refs_earlier": [
+          "splitInTwo_fst"
+        ]
+      },
+      {
+        "name": "splitInTwo_cons_cons_zipIdx_snd",
+        "sig": "theorem _b0_splitInTwo_cons_cons_zipIdx_snd (i : Nat) (l : List \u03b1) :\n    (splitInTwo \u27e8(a, i) :: (b, i+1) :: l.zipIdx (i+2), rfl\u27e9).2.1 =\n      (splitInTwo \u27e8a :: b :: l, rfl\u27e9).2.1.zipIdx (i+(l.length+3)/2)",
+        "data_vars": [
+          "i",
+          "l",
+          "splitInTwo"
+        ],
+        "hyp_vars": [],
+        "gold_lines": 12,
+        "gold": "by\n  simp only [length_cons, splitInTwo_snd, length_zipIdx]\n  ext1 j\n  rw [getElem?_drop, getElem?_zipIdx, getElem?_drop]\n  rw [getElem?_cons, getElem?_cons, getElem?_cons, getElem?_cons]\n  split\n  \u00b7 simp; omega\n  \u00b7 split\n  \u00b7 simp; omega\n  \u00b7 simp only [getElem?_zipIdx]\n  congr\n  ext <;> simp; omega",
+        "refs_earlier": [
+          "splitInTwo_snd"
+        ]
+      },
+      {
+        "name": "splitInTwo_fst_pairwise",
+        "sig": "theorem _b0_splitInTwo_fst_pairwise (l : { l : List \u03b1 // l.length = n }) (h : Pairwise le l.1) : Pairwise le (splitInTwo l).1.1",
+        "data_vars": [],
+        "hyp_vars": [
+          "l",
+          "h"
+        ],
+        "gold_lines": 3,
+        "gold": "by\n  rw [splitInTwo_fst]\n  exact h.take",
+        "refs_earlier": [
+          "splitInTwo_fst"
+        ]
+      },
+      {
+        "name": "splitInTwo_snd_pairwise",
+        "sig": "theorem _b0_splitInTwo_snd_pairwise (l : { l : List \u03b1 // l.length = n }) (h : Pairwise le l.1) : Pairwise le (splitInTwo l).2.1",
+        "data_vars": [],
+        "hyp_vars": [
+          "l",
+          "h"
+        ],
+        "gold_lines": 3,
+        "gold": "by\n  rw [splitInTwo_snd]\n  exact h.drop",
+        "refs_earlier": [
+          "splitInTwo_snd"
+        ]
+      },
+      {
+        "name": "splitInTwo_fst_le_splitInTwo_snd",
+        "sig": "theorem _b0_splitInTwo_fst_le_splitInTwo_snd {l : { l : List \u03b1 // l.length = n }} (h : Pairwise le l.1) :\n    \u2200 a b, a \u2208 (splitInTwo l).1.1 \u2192 b \u2208 (splitInTwo l).2.1 \u2192 le a b",
+        "data_vars": [],
+        "hyp_vars": [
+          "l",
+          "h"
+        ],
+        "gold_lines": 4,
+        "gold": "by\n  rw [splitInTwo_fst, splitInTwo_snd]\n  intro a b ma mb\n  exact h.rel_of_mem_take_of_mem_drop ma mb",
+        "refs_earlier": [
+          "splitInTwo_fst",
+          "splitInTwo_snd"
+        ]
+      },
+      {
+        "name": "cons_merge_cons",
+        "sig": "theorem _b0_cons_merge_cons (s : \u03b1 \u2192 \u03b1 \u2192 Bool) (a b l r) :\n    merge (a::l) (b::r) s = if s a b then a :: merge l (b::r) s else b :: merge (a::l) r s",
+        "data_vars": [
+          "a",
+          "b",
+          "l",
+          "r"
+        ],
+        "hyp_vars": [
+          "s"
+        ],
+        "gold_lines": 2,
+        "gold": "by\n  simp only [merge]",
+        "refs_earlier": []
+      },
+      {
+        "name": "cons_merge_cons_pos",
+        "sig": "theorem _b0_cons_merge_cons_pos (s : \u03b1 \u2192 \u03b1 \u2192 Bool) (l r) (h : s a b) :\n    merge (a::l) (b::r) s = a :: merge l (b::r) s",
+        "data_vars": [
+          "l",
+          "r",
+          "a",
+          "b"
+        ],
+        "hyp_vars": [
+          "s",
+          "h"
+        ],
+        "gold_lines": 2,
+        "gold": "by\n  rw [cons_merge_cons, ite_eq_left h]",
+        "refs_earlier": [
+          "cons_merge_cons"
+        ]
+      }
+    ]
+  },
+  "List_TakeDrop": {
+    "rel_path": "Init/Data/List/TakeDrop.lean",
+    "n": 25,
+    "leak_base": "1/10",
+    "leak_grind": "1/10",
+    "has_grind": false,
+    "has_omega": false,
+    "grind_rate": null,
+    "strong_b1_rate": 0.36,
+    "strong_k7d_bm25_rate": 0.36,
+    "unsolved_k7d": 16,
+    "total_refs_earlier_rate": 0.32,
+    "unsolved_refs_earlier_count": 6,
+    "unsolved_refs_earlier_rate": 0.375,
+    "med_kern_ms": 129.52578504336998,
+    "p90_kern_ms": 160.12342121684924,
+    "unsolved_samples": [
+      {
+        "name": "drop_of_length_le",
+        "sig": "theorem _b0_drop_of_length_le {l : List \u03b1} (h : l.length \u2264 i) : l.drop i = []",
+        "data_vars": [
+          "l"
+        ],
+        "hyp_vars": [
+          "h"
+        ],
+        "gold_lines": 1,
+        "gold": "length_eq_zero_iff.1 (length_drop .. \u25b8 Nat.sub_eq_zero_of_le h)",
+        "refs_earlier": []
+      },
+      {
+        "name": "length_lt_of_drop_ne_nil",
+        "sig": "theorem _b0_length_lt_of_drop_ne_nil {l : List \u03b1} {i} (h : drop i l \u2260 []) : i < l.length",
+        "data_vars": [
+          "l",
+          "i"
+        ],
+        "hyp_vars": [
+          "h"
+        ],
+        "gold_lines": 1,
+        "gold": "gt_of_not_le (mt drop_of_length_le h)",
+        "refs_earlier": [
+          "drop_of_length_le"
+        ]
+      },
+      {
+        "name": "take_of_length_le",
+        "sig": "theorem _b0_take_of_length_le {l : List \u03b1} (h : l.length \u2264 i) : take i l = l",
+        "data_vars": [
+          "l"
+        ],
+        "hyp_vars": [
+          "h"
+        ],
+        "gold_lines": 3,
+        "gold": "by\n  have := take_append_drop i l\n  rw [drop_of_length_le h, append_nil] at this; exact this",
+        "refs_earlier": [
+          "drop_of_length_le"
+        ]
+      },
+      {
+        "name": "lt_length_of_take_ne_self",
+        "sig": "theorem _b0_lt_length_of_take_ne_self {l : List \u03b1} {i} (h : l.take i \u2260 l) : i < l.length",
+        "data_vars": [
+          "l",
+          "i"
+        ],
+        "hyp_vars": [
+          "h"
+        ],
+        "gold_lines": 1,
+        "gold": "gt_of_not_le (mt take_of_length_le h)",
+        "refs_earlier": [
+          "take_of_length_le"
+        ]
+      },
+      {
+        "name": "getElem",
+        "sig": "theorem _b0_getElem?_take_of_lt {l : List \u03b1} {i j : Nat} (h : i < j) : (l.take j)[i]? = l[i]?",
+        "data_vars": [
+          "l",
+          "i",
+          "j"
+        ],
+        "hyp_vars": [
+          "h"
+        ],
+        "gold_lines": 11,
+        "gold": "by\n  induction j generalizing l i with\n  | zero =>\n  exact absurd h (Nat.not_lt_of_le i.zero_le)\n  | succ _ hj =>\n  cases l with\n  | nil => simp only [take_nil]\n  | cons hd tl =>\n  cases i\n  \u00b7 simp\n  \u00b7 simpa using hj (Nat.lt_of_succ_lt_succ h)",
+        "refs_earlier": []
+      },
+      {
+        "name": "getElem",
+        "sig": "theorem _b0_getElem?_take_of_succ {l : List \u03b1} {i : Nat} : (l.take (i + 1))[i]? = l[i]?",
+        "data_vars": [
+          "l",
+          "i"
+        ],
+        "hyp_vars": [],
+        "gold_lines": 1,
+        "gold": "by simp",
+        "refs_earlier": []
+      },
+      {
+        "name": "drop_add_one_eq_tail_drop",
+        "sig": "theorem _b0_drop_add_one_eq_tail_drop {l : List \u03b1} : l.drop (i + 1) = (l.drop i).tail",
+        "data_vars": [
+          "l"
+        ],
+        "hyp_vars": [],
+        "gold_lines": 2,
+        "gold": "by\n  rw [\u2190 drop_drop, drop_one]",
+        "refs_earlier": []
+      },
+      {
+        "name": "tail_drop",
+        "sig": "theorem _b0_tail_drop {l : List \u03b1} {i : Nat} : (l.drop i).tail = l.drop (i + 1)",
+        "data_vars": [
+          "l",
+          "i"
+        ],
+        "hyp_vars": [],
+        "gold_lines": 7,
+        "gold": "by\n  induction l generalizing i with\n  | nil => simp\n  | cons hd tl hl =>\n  cases i\n  \u00b7 simp\n  \u00b7 simp [hl]",
+        "refs_earlier": []
+      },
+      {
+        "name": "drop_eq_nil_iff",
+        "sig": "theorem _b0_drop_eq_nil_iff {l : List \u03b1} {i : Nat} : l.drop i = [] \u2194 l.length \u2264 i",
+        "data_vars": [
+          "l",
+          "i"
+        ],
+        "hyp_vars": [],
+        "gold_lines": 11,
+        "gold": "by\n  refine \u27e8fun h => ?_, drop_eq_nil_of_le\u27e9\n  induction i generalizing l with\n  | zero =>\n  simp only [drop] at h\n  simp [h]\n  | succ i hi =>\n  cases l\n  \u00b7 simp\n  \u00b7 simp only [drop] at h\n  simpa [Nat.succ_le_succ_iff] using hi h",
+        "refs_earlier": []
+      },
+      {
+        "name": "take_set",
+        "sig": "theorem _b0_take_set {l : List \u03b1} {i j : Nat} {a : \u03b1} :\n    (l.set j a).take i = (l.take i).set j a",
+        "data_vars": [
+          "l",
+          "i",
+          "j",
+          "a"
+        ],
+        "hyp_vars": [],
+        "gold_lines": 7,
+        "gold": "by\n  induction i generalizing l j with\n  | zero => simp\n  | succ _ hi =>\n  cases l with\n  | nil => simp\n  | cons hd tl => cases j <;> simp_all",
+        "refs_earlier": []
+      }
+    ]
+  },
+  "Array_Lemmas": {
+    "rel_path": "Init/Data/Array/Lemmas.lean",
+    "n": 25,
+    "leak_base": "0/10",
+    "leak_grind": "0/10",
+    "has_grind": true,
+    "has_omega": true,
+    "grind_rate": 0.16,
+    "strong_b1_rate": 0.44,
+    "strong_k7d_bm25_rate": 0.44,
+    "unsolved_k7d": 14,
+    "total_refs_earlier_rate": 0.24,
+    "unsolved_refs_earlier_count": 5,
+    "unsolved_refs_earlier_rate": 0.35714285714285715,
+    "med_kern_ms": 149.40741402097046,
+    "p90_kern_ms": 192.88262001937255,
+    "unsolved_samples": [
+      {
+        "name": "eq_toArray",
+        "sig": "theorem _b0_eq_toArray : xs = List.toArray as \u2194 xs.toList = as",
+        "data_vars": [],
+        "hyp_vars": [],
+        "gold_lines": 3,
+        "gold": "by\n  cases xs\n  simp",
+        "refs_earlier": []
+      },
+      {
+        "name": "toArray_eq",
+        "sig": "theorem _b0_toArray_eq : List.toArray as = xs \u2194 as = xs.toList",
+        "data_vars": [],
+        "hyp_vars": [],
+        "gold_lines": 3,
+        "gold": "by\n  cases xs\n  simp",
+        "refs_earlier": []
+      },
+      {
+        "name": "eq_empty_of_size_eq_zero",
+        "sig": "theorem _b0_eq_empty_of_size_eq_zero (h : xs.size = 0) : xs = #[]",
+        "data_vars": [],
+        "hyp_vars": [
+          "h"
+        ],
+        "gold_lines": 3,
+        "gold": "by\n  cases xs\n  simp_all",
+        "refs_earlier": []
+      },
+      {
+        "name": "ne_empty_of_size_eq_add_one",
+        "sig": "theorem _b0_ne_empty_of_size_eq_add_one (h : xs.size = n + 1) : xs \u2260 #[]",
+        "data_vars": [],
+        "hyp_vars": [
+          "h"
+        ],
+        "gold_lines": 3,
+        "gold": "by\n  cases xs\n  simpa using List.ne_nil_of_length_eq_add_one h",
+        "refs_earlier": []
+      },
+      {
+        "name": "ne_empty_of_size_pos",
+        "sig": "theorem _b0_ne_empty_of_size_pos (h : 0 < xs.size) : xs \u2260 #[]",
+        "data_vars": [],
+        "hyp_vars": [
+          "h"
+        ],
+        "gold_lines": 3,
+        "gold": "by\n  cases xs\n  simpa using List.ne_nil_of_length_pos h",
+        "refs_earlier": []
+      },
+      {
+        "name": "size_eq_zero_iff",
+        "sig": "theorem _b0_size_eq_zero_iff : xs.size = 0 \u2194 xs = #[]",
+        "data_vars": [],
+        "hyp_vars": [],
+        "gold_lines": 1,
+        "gold": "\u27e8eq_empty_of_size_eq_zero, fun h => h \u25b8 rfl\u27e9",
+        "refs_earlier": [
+          "eq_empty_of_size_eq_zero"
+        ]
+      },
+      {
+        "name": "eq_empty_iff_size_eq_zero",
+        "sig": "theorem _b0_eq_empty_iff_size_eq_zero : xs = #[] \u2194 xs.size = 0",
+        "data_vars": [],
+        "hyp_vars": [],
+        "gold_lines": 1,
+        "gold": "size_eq_zero_iff.symm",
+        "refs_earlier": [
+          "size_eq_zero_iff"
+        ]
+      },
+      {
+        "name": "size_pos_of_mem",
+        "sig": "theorem _b0_size_pos_of_mem {a : \u03b1} {xs : Array \u03b1} (h : a \u2208 xs) : 0 < xs.size",
+        "data_vars": [
+          "a",
+          "xs"
+        ],
+        "hyp_vars": [
+          "h"
+        ],
+        "gold_lines": 4,
+        "gold": "by\n  cases xs\n  simp only [List.mem_toArray] at h\n  simpa using List.length_pos_of_mem h",
+        "refs_earlier": []
+      },
+      {
+        "name": "exists_mem_of_size_pos",
+        "sig": "theorem _b0_exists_mem_of_size_pos {xs : Array \u03b1} (h : 0 < xs.size) : \u2203 a, a \u2208 xs",
+        "data_vars": [
+          "xs"
+        ],
+        "hyp_vars": [
+          "h"
+        ],
+        "gold_lines": 3,
+        "gold": "by\n  cases xs\n  simpa using List.exists_mem_of_length_pos h",
+        "refs_earlier": []
+      },
+      {
+        "name": "size_pos_iff_exists_mem",
+        "sig": "theorem _b0_size_pos_iff_exists_mem {xs : Array \u03b1} : 0 < xs.size \u2194 \u2203 a, a \u2208 xs",
+        "data_vars": [
+          "xs"
+        ],
+        "hyp_vars": [],
+        "gold_lines": 1,
+        "gold": "\u27e8exists_mem_of_size_pos, fun \u27e8_, h\u27e9 => size_pos_of_mem h\u27e9",
+        "refs_earlier": [
+          "size_pos_of_mem",
+          "exists_mem_of_size_pos"
+        ]
+      }
+    ]
+  }
+}

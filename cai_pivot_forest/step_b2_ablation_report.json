@@ -1,0 +1,1104 @@
+{
+  "List_Perm": {
+    "n": 25,
+    "leak": "0/0",
+    "upstream_theorems_indexed": 4963,
+    "arms": {
+      "B0": {
+        "solved": 7,
+        "rate": 0.28,
+        "calls_per_thm": 13.28,
+        "lean_ms_per_thm": 1961.8766846810468,
+        "py_maint_ms_per_thm": 8.92336196033284,
+        "maint_pct": 0.4527786558326887,
+        "carved_unconnected": 0,
+        "macro_wins": 0
+      },
+      "M1": {
+        "solved": 8,
+        "rate": 0.32,
+        "calls_per_thm": 15.08,
+        "lean_ms_per_thm": 2485.3708935482427,
+        "py_maint_ms_per_thm": 0.5925078061409295,
+        "maint_pct": 0.02383413230533176,
+        "carved_unconnected": 0,
+        "macro_wins": 0
+      },
+      "M2": {
+        "solved": 11,
+        "rate": 0.44,
+        "calls_per_thm": 15.4,
+        "lean_ms_per_thm": 2954.2682541464455,
+        "py_maint_ms_per_thm": 11.03960611158982,
+        "maint_pct": 0.37229207326315095,
+        "carved_unconnected": 0,
+        "macro_wins": 0
+      },
+      "M4_StepA": {
+        "solved": 17,
+        "rate": 0.68,
+        "calls_per_thm": 12.64,
+        "lean_ms_per_thm": 2833.727501735557,
+        "py_maint_ms_per_thm": 0.9333483572117984,
+        "maint_pct": 0.032926279599947664,
+        "carved_unconnected": 0,
+        "macro_wins": 0
+      },
+      "M5a_NoCarve": {
+        "solved": 17,
+        "rate": 0.68,
+        "calls_per_thm": 10.8,
+        "lean_ms_per_thm": 2121.684020832181,
+        "py_maint_ms_per_thm": 8.952723394613713,
+        "maint_pct": 0.42019004031879886,
+        "carved_unconnected": 0,
+        "macro_wins": 0
+      },
+      "M5b_Carve": {
+        "solved": 17,
+        "rate": 0.68,
+        "calls_per_thm": 10.68,
+        "lean_ms_per_thm": 2000.646712060552,
+        "py_maint_ms_per_thm": 8.776916584465653,
+        "maint_pct": 0.4367877663698047,
+        "carved_unconnected": 29,
+        "macro_wins": 0
+      },
+      "M6_TreeRSI": {
+        "solved": 17,
+        "rate": 0.68,
+        "calls_per_thm": 10.64,
+        "lean_ms_per_thm": 1777.8830278292298,
+        "py_maint_ms_per_thm": 8.088736315257847,
+        "maint_pct": 0.45290393037834487,
+        "carved_unconnected": 31,
+        "macro_wins": 3
+      }
+    },
+    "diffs": {
+      "M6_vs_B0": {
+        "delta_pp": 40.0,
+        "m6_only_wins": [
+          [
+            "Perm.of_eq",
+            "simp_all [_b1_Perm_rfl]"
+          ],
+          [
+            "perm_comm",
+            "grind [_b1_Perm_rfl, _b1_Perm_of_eq, _b1_Perm_symm]"
+          ],
+          [
+            "Perm.congr_left",
+            "constructor\n\u00b7 first | (intro _h_in0; exact List.Perm.trans (_b1_Perm_symm h) _h_in0) | (intro _h_in0; have _f := _b1_Perm_symm h; simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_of_eq]) | (intro _h_in0; have _f := _b1_Perm_symm h; simp_all; omega) | (intro _h_in0; have _f := _b1_Perm_symm _h_in0; simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_of_eq]) | (intro _h_in0; have _f := _b1_Perm_symm _h_in0; simp_all; omega) | (intro _h_in0; rw [_b1_perm_comm] at h; simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_of_eq]) | (intro _h_in0; rw [_b1_perm_comm] at h; simp_all; omega) | (apply List.Perm.trans <;> assumption) | (grind [List.Perm.trans]) | (exact List.Perm.nil) | (exact List.Perm.cons ..) | (apply List.Perm.cons <;> assumption) | (exact List.Perm.cons _ h) | (exact List.Perm.swap ..) | (apply List.Perm.swap <;> assumption) | (exact List.Perm.swap _ h) | (first | (simpa using List.mem_cons_of_mem h) | (simp only [List.mem_toArray] at h; simpa using List.mem_cons_of_mem h) | (exact List.mem_cons_of_mem h) | (simpa using List.mem_cons_of_mem) | (simpa using List.not_mem_of_not_mem_cons h) | (simp only [List.mem_toArray] at h; simpa using List.not_mem_of_not_mem_cons h) | (exact List.not_mem_of_not_mem_cons h) | (simpa using List.not_mem_of_not_mem_cons) | (simpa using List.ne_of_not_mem_cons h) | (simp only [List.mem_toArray] at h; simpa using List.ne_of_not_mem_cons h))\n\u00b7 first | (intro _h_in0; exact List.Perm.trans h _h_in0) | (intro _h_in0; have _f := _b1_Perm_symm h; simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_of_eq]) | (intro _h_in0; have _f := _b1_Perm_symm h; simp_all; omega) | (intro _h_in0; have _f := _b1_Perm_symm _h_in0; simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_of_eq]) | (intro _h_in0; have _f := _b1_Perm_symm _h_in0; simp_all; omega) | (intro _h_in0; rw [_b1_perm_comm] at h; simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_of_eq]) | (intro _h_in0; rw [_b1_perm_comm] at h; simp_all; omega) | (apply List.Perm.trans <;> assumption) | (grind [List.Perm.trans]) | (exact List.Perm.nil) | (exact List.Perm.cons ..) | (apply List.Perm.cons <;> assumption) | (exact List.Perm.cons _ h) | (exact List.Perm.swap ..) | (apply List.Perm.swap <;> assumption) | (exact List.Perm.swap _ h) | (first | (simpa using List.mem_cons_of_mem h) | (simp only [List.mem_toArray] at h; simpa using List.mem_cons_of_mem h) | (exact List.mem_cons_of_mem h) | (simpa using List.mem_cons_of_mem) | (simpa using List.not_mem_of_not_mem_cons h) | (simp only [List.mem_toArray] at h; simpa using List.not_mem_of_not_mem_cons h) | (exact List.not_mem_of_not_mem_cons h) | (simpa using List.not_mem_of_not_mem_cons) | (simpa using List.ne_of_not_mem_cons h) | (simp only [List.mem_toArray] at h; simpa using List.ne_of_not_mem_cons h))"
+          ],
+          [
+            "Perm.congr_right",
+            "grind [_b1_perm_comm, _b1_Perm_congr_left, _b1_Perm_rfl, _b1_Perm_of_eq]"
+          ],
+          [
+            "Perm.eqv",
+            "constructor\n\u00b7 first | (intro x; rfl) | (intro x; exact _b1_Perm_rfl) | (apply List.Perm.trans <;> assumption) | (grind [List.Perm.trans]) | (exact List.Perm.nil) | (exact List.Perm.cons ..) | (apply List.Perm.cons <;> assumption) | (exact List.Perm.swap ..) | (apply List.Perm.swap <;> assumption) | (intro x; apply _b1_Perm_rfl <;> simp_all) | (intro x; apply _b1_Perm_symm <;> simp_all) | (intro x; simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_congr_right, _b1_Perm_congr_left]) | (intro x; simp_all) | (intro x; grind) | assumption | rfl | (first | (simpa using forall_not_of_not_exists) | (simpa using Nat.eq_zero_of_add_eq_zero) | (simpa using Nat.exists_eq_succ_of_ne_zero) | (simpa using Nat.add_self_ne_one))\n\u00b7 first | (intro x y _h_in0; exact (_b1_Perm_symm _h_in0)) | (intro x y _h_in0; have _f := _b1_Perm_congr_left _h_in0; simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_congr_right]) | (intro x y _h_in0; have _f := _b1_Perm_congr_left _h_in0; simp_all; omega) | (intro x y _h_in0; have _f := _b1_Perm_congr_left (_b1_Perm_symm _h_in0); simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_congr_right]) | (intro x y _h_in0; have _f := _b1_Perm_congr_left (_b1_Perm_symm _h_in0); simp_all; omega) | (intro x y _h_in0; have _f := _b1_Perm_congr_right _h_in0; simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_congr_right]) | (intro x y _h_in0; have _f := _b1_Perm_congr_right _h_in0; simp_all; omega) | (intro x y _h_in0; have _f := _b1_Perm_congr_right (_b1_Perm_symm _h_in0); simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_congr_right]) | (intro x y _h_in0; have _f := _b1_Perm_congr_right (_b1_Perm_symm _h_in0); simp_all; omega) | (apply List.Perm.trans <;> assumption) | (grind [List.Perm.trans]) | (exact List.Perm.nil) | (exact List.Perm.cons ..) | (apply List.Perm.cons <;> assumption) | (exact List.Perm.swap ..) | (apply List.Perm.swap <;> assumption) | (first | (simpa using forall_not_of_not_exists) | (simpa using Nat.eq_zero_of_add_eq_zero) | (simpa using Nat.exists_eq_succ_of_ne_zero) | (simpa using Nat.add_self_ne_one))\n\u00b7 first | (intro x y z _h_in0 _h_in1; exact List.Perm.trans _h_in0 _h_in1) | (intro x y z _h_in0 _h_in1; have _f := _b1_Perm_congr_left _h_in0; simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_congr_right]) | (intro x y z _h_in0 _h_in1; have _f := _b1_Perm_congr_left _h_in0; simp_all; omega) | (intro x y z _h_in0 _h_in1; have _f := _b1_Perm_congr_left (_b1_Perm_symm _h_in0); simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_congr_right]) | (intro x y z _h_in0 _h_in1; have _f := _b1_Perm_congr_left (_b1_Perm_symm _h_in0); simp_all; omega) | (intro x y z _h_in0 _h_in1; have _f := _b1_Perm_congr_right _h_in0; simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_congr_right]) | (intro x y z _h_in0 _h_in1; have _f := _b1_Perm_congr_right _h_in0; simp_all; omega) | (intro x y z _h_in0 _h_in1; have _f := _b1_Perm_congr_right (_b1_Perm_symm _h_in0); simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_congr_right]) | (intro x y z _h_in0 _h_in1; have _f := _b1_Perm_congr_right (_b1_Perm_symm _h_in0); simp_all; omega) | (apply List.Perm.trans <;> assumption) | (grind [List.Perm.trans]) | (exact List.Perm.nil) | (exact List.Perm.cons ..) | (apply List.Perm.cons <;> assumption) | (exact List.Perm.swap ..) | (apply List.Perm.swap <;> assumption) | (first | (simpa using forall_not_of_not_exists) | (simpa using Nat.eq_zero_of_add_eq_zero) | (simpa using Nat.exists_eq_succ_of_ne_zero) | (simpa using Nat.add_self_ne_one))"
+          ],
+          [
+            "Perm.append_right",
+            "induction p\n\u00b7 first | (rfl) | (exact _b1_Perm_rfl) | (apply List.Perm.trans <;> assumption) | (grind [List.Perm.trans]) | (exact List.Perm.nil) | (exact List.Perm.cons ..) | (apply List.Perm.cons <;> assumption) | (exact List.Perm.swap ..) | (apply List.Perm.swap <;> assumption) | assumption | rfl | (simp_all [_b1_Perm_rfl, _b1_Perm_symm, _b1_Perm_of_eq, _b1_Perm_eqv, _b1_perm_comm]) | (simp +contextual [_b1_Perm_rfl, _b1_Perm_symm, _b1_Perm_of_eq, _b1_Perm_eqv, _b1_perm_comm]) | simp_all | (simp +contextual) | omega | (first | (simpa using List.empty_eq) | (simpa using List.or_nil) | (simpa using List.and_nil) | (simpa using List.nil_eq))\n\u00b7 first | (apply List.Perm.trans <;> assumption) | (grind [List.Perm.trans]) | (exact List.Perm.nil) | (exact List.Perm.cons ..) | (apply List.Perm.cons <;> assumption) | (exact List.Perm.swap ..) | (apply List.Perm.swap <;> assumption) | assumption | rfl | (simp_all [_b1_Perm_rfl, _b1_Perm_symm, _b1_Perm_of_eq, _b1_Perm_eqv, _b1_perm_comm]) | (simp +contextual [_b1_Perm_rfl, _b1_Perm_symm, _b1_Perm_of_eq, _b1_Perm_eqv, _b1_perm_comm]) | simp_all | (simp +contextual) | omega | (apply _b1_Perm_rfl <;> simp_all [_b1_Perm_rfl, _b1_Perm_symm, _b1_Perm_of_eq, _b1_Perm_eqv, _b1_perm_comm]) | (apply _b1_Perm_of_eq <;> simp_all [_b1_Perm_rfl, _b1_Perm_symm, _b1_Perm_of_eq, _b1_Perm_eqv, _b1_perm_comm])\n\u00b7 first | (apply List.Perm.trans <;> assumption) | (grind [List.Perm.trans]) | (exact List.Perm.nil) | (exact List.Perm.cons ..) | (apply List.Perm.cons <;> assumption) | (exact List.Perm.swap ..) | (apply List.Perm.swap <;> assumption) | assumption | rfl | (simp_all [_b1_Perm_rfl, _b1_Perm_symm, _b1_Perm_of_eq, _b1_Perm_eqv, _b1_perm_comm]) | (simp +contextual [_b1_Perm_rfl, _b1_Perm_symm, _b1_Perm_of_eq, _b1_Perm_eqv, _b1_perm_comm]) | simp_all | (simp +contextual) | omega | (apply _b1_Perm_rfl <;> simp_all [_b1_Perm_rfl, _b1_Perm_symm, _b1_Perm_of_eq, _b1_Perm_eqv, _b1_perm_comm]) | (apply _b1_Perm_of_eq <;> simp_all [_b1_Perm_rfl, _b1_Perm_symm, _b1_Perm_of_eq, _b1_Perm_eqv, _b1_perm_comm])\n\u00b7 first | (apply List.Perm.trans <;> assumption) | (grind [List.Perm.trans]) | (exact List.Perm.nil) | (exact List.Perm.cons ..) | (apply List.Perm.cons <;> assumption) | (exact List.Perm.swap ..) | (apply List.Perm.swap <;> assumption) | assumption | rfl | (simp_all [_b1_Perm_rfl, _b1_Perm_symm, _b1_Perm_of_eq, _b1_Perm_eqv, _b1_perm_comm]) | (simp +contextual [_b1_Perm_rfl, _b1_Perm_symm, _b1_Perm_of_eq, _b1_Perm_eqv, _b1_perm_comm]) | simp_all | (simp +contextual) | omega | (apply _b1_Perm_rfl <;> simp_all [_b1_Perm_rfl, _b1_Perm_symm, _b1_Perm_of_eq, _b1_Perm_eqv, _b1_perm_comm]) | (apply _b1_Perm_of_eq <;> simp_all [_b1_Perm_rfl, _b1_Perm_symm, _b1_Perm_of_eq, _b1_Perm_eqv, _b1_perm_comm])"
+          ],
+          [
+            "Perm.eq_nil",
+            "first | (have _f := _b1_Perm_length_eq p; simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_of_eq]) | (have _f := _b1_Perm_length_eq (_b1_Perm_symm p); simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_of_eq]) | (have _f := _b1_Perm_append_right p; simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_of_eq]) | (have _f := _b1_Perm_append_right (_b1_Perm_symm p); simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_of_eq]) | (have _f := _b1_Perm_congr_right p; simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_of_eq]) | (have _f := _b1_Perm_congr_right (_b1_Perm_symm p); simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_of_eq])"
+          ],
+          [
+            "Perm.nil_eq",
+            "first | (have _f := _b1_Perm_length_eq p; grind [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm]) | (have _f := _b1_Perm_length_eq (_b1_Perm_symm p); grind [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm]) | (have _f := _b1_Perm_eq_nil p; grind [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm]) | (have _f := _b1_Perm_eq_nil (_b1_Perm_symm p); grind [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm])"
+          ],
+          [
+            "perm_nil",
+            "constructor\n\u00b7 first | (intro _h_in0; have _f := _b1_Perm_length_eq _h_in0; simp_all [_b1_Perm_of_eq, _b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm]) | (intro _h_in0; have _f := _b1_Perm_length_eq _h_in0; simp_all; omega) | (intro _h_in0; have _f := _b1_Perm_length_eq (_b1_Perm_symm _h_in0); simp_all [_b1_Perm_of_eq, _b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm]) | (intro _h_in0; have _f := _b1_Perm_length_eq (_b1_Perm_symm _h_in0); simp_all; omega) | (intro _h_in0; have _f := _b1_Perm_congr_right _h_in0; simp_all [_b1_Perm_of_eq, _b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm]) | (intro _h_in0; have _f := _b1_Perm_congr_right _h_in0; simp_all; omega) | (intro _h_in0; have _f := _b1_Perm_congr_right (_b1_Perm_symm _h_in0); simp_all [_b1_Perm_of_eq, _b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm]) | (intro _h_in0; have _f := _b1_Perm_congr_right (_b1_Perm_symm _h_in0); simp_all; omega) | (intro _h_in0; apply _b1_Perm_of_eq <;> simp_all) | (intro _h_in0; apply _b1_Perm_rfl <;> simp_all) | (intro _h_in0; simp_all [_b1_Perm_of_eq, _b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_congr_left]) | (intro _h_in0; simp_all) | (intro _h_in0; grind) | assumption | rfl | (simp_all [_b1_Perm_of_eq, _b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_congr_left]) | (first | (simpa using List.empty_eq) | (simpa using List.or_nil) | (simpa using List.and_nil) | (simpa using List.nil_eq))\n\u00b7 first | (intro _h_in0; have _f := _b1_Perm_of_eq _h_in0; simp_all [_b1_Perm_of_eq, _b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm]) | (intro _h_in0; have _f := _b1_Perm_of_eq _h_in0; simp_all; omega) | (apply List.Perm.trans <;> assumption) | (grind [List.Perm.trans]) | (exact List.Perm.nil) | (exact List.Perm.cons ..) | (apply List.Perm.cons <;> assumption) | (exact List.Perm.swap ..) | (apply List.Perm.swap <;> assumption) | (intro _h_in0; apply _b1_Perm_of_eq <;> simp_all) | (intro _h_in0; apply _b1_Perm_rfl <;> simp_all) | (intro _h_in0; simp_all [_b1_Perm_of_eq, _b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_congr_left]) | (intro _h_in0; simp_all) | (intro _h_in0; grind) | assumption | rfl | (first | (simpa using List.empty_eq) | (simpa using List.or_nil) | (simpa using List.and_nil) | (simpa using List.nil_eq))"
+          ],
+          [
+            "nil_perm",
+            "grind [_b1_perm_nil, _b1_perm_comm, _b1_Perm_congr_left, _b1_Perm_congr_right]"
+          ],
+          [
+            "not_perm_nil_cons",
+            "simp_all [_b1_perm_nil, _b1_nil_perm, _b1_Perm_rfl, _b1_Perm_symm, _b1_Perm_append_right, _b1_Perm_of_eq]"
+          ],
+          [
+            "not_perm_cons_nil",
+            "simp_all [_b1_perm_nil, _b1_nil_perm, _b1_Perm_rfl, _b1_Perm_symm, _b1_Perm_append_right, _b1_Perm_of_eq]"
+          ]
+        ],
+        "base_only_losses": [
+          "Perm.mem_iff",
+          "Perm.contains_eq"
+        ]
+      },
+      "M6_vs_M1": {
+        "delta_pp": 36.00000000000001,
+        "m6_only_wins": [
+          [
+            "perm_comm",
+            "grind [_b1_Perm_rfl, _b1_Perm_of_eq, _b1_Perm_symm]"
+          ],
+          [
+            "Perm.congr_left",
+            "constructor\n\u00b7 first | (intro _h_in0; exact List.Perm.trans (_b1_Perm_symm h) _h_in0) | (intro _h_in0; have _f := _b1_Perm_symm h; simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_of_eq]) | (intro _h_in0; have _f := _b1_Perm_symm h; simp_all; omega) | (intro _h_in0; have _f := _b1_Perm_symm _h_in0; simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_of_eq]) | (intro _h_in0; have _f := _b1_Perm_symm _h_in0; simp_all; omega) | (intro _h_in0; rw [_b1_perm_comm] at h; simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_of_eq]) | (intro _h_in0; rw [_b1_perm_comm] at h; simp_all; omega) | (apply List.Perm.trans <;> assumption) | (grind [List.Perm.trans]) | (exact List.Perm.nil) | (exact List.Perm.cons ..) | (apply List.Perm.cons <;> assumption) | (exact List.Perm.cons _ h) | (exact List.Perm.swap ..) | (apply List.Perm.swap <;> assumption) | (exact List.Perm.swap _ h) | (first | (simpa using List.mem_cons_of_mem h) | (simp only [List.mem_toArray] at h; simpa using List.mem_cons_of_mem h) | (exact List.mem_cons_of_mem h) | (simpa using List.mem_cons_of_mem) | (simpa using List.not_mem_of_not_mem_cons h) | (simp only [List.mem_toArray] at h; simpa using List.not_mem_of_not_mem_cons h) | (exact List.not_mem_of_not_mem_cons h) | (simpa using List.not_mem_of_not_mem_cons) | (simpa using List.ne_of_not_mem_cons h) | (simp only [List.mem_toArray] at h; simpa using List.ne_of_not_mem_cons h))\n\u00b7 first | (intro _h_in0; exact List.Perm.trans h _h_in0) | (intro _h_in0; have _f := _b1_Perm_symm h; simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_of_eq]) | (intro _h_in0; have _f := _b1_Perm_symm h; simp_all; omega) | (intro _h_in0; have _f := _b1_Perm_symm _h_in0; simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_of_eq]) | (intro _h_in0; have _f := _b1_Perm_symm _h_in0; simp_all; omega) | (intro _h_in0; rw [_b1_perm_comm] at h; simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_of_eq]) | (intro _h_in0; rw [_b1_perm_comm] at h; simp_all; omega) | (apply List.Perm.trans <;> assumption) | (grind [List.Perm.trans]) | (exact List.Perm.nil) | (exact List.Perm.cons ..) | (apply List.Perm.cons <;> assumption) | (exact List.Perm.cons _ h) | (exact List.Perm.swap ..) | (apply List.Perm.swap <;> assumption) | (exact List.Perm.swap _ h) | (first | (simpa using List.mem_cons_of_mem h) | (simp only [List.mem_toArray] at h; simpa using List.mem_cons_of_mem h) | (exact List.mem_cons_of_mem h) | (simpa using List.mem_cons_of_mem) | (simpa using List.not_mem_of_not_mem_cons h) | (simp only [List.mem_toArray] at h; simpa using List.not_mem_of_not_mem_cons h) | (exact List.not_mem_of_not_mem_cons h) | (simpa using List.not_mem_of_not_mem_cons) | (simpa using List.ne_of_not_mem_cons h) | (simp only [List.mem_toArray] at h; simpa using List.ne_of_not_mem_cons h))"
+          ],
+          [
+            "Perm.congr_right",
+            "grind [_b1_perm_comm, _b1_Perm_congr_left, _b1_Perm_rfl, _b1_Perm_of_eq]"
+          ],
+          [
+            "Perm.eqv",
+            "constructor\n\u00b7 first | (intro x; rfl) | (intro x; exact _b1_Perm_rfl) | (apply List.Perm.trans <;> assumption) | (grind [List.Perm.trans]) | (exact List.Perm.nil) | (exact List.Perm.cons ..) | (apply List.Perm.cons <;> assumption) | (exact List.Perm.swap ..) | (apply List.Perm.swap <;> assumption) | (intro x; apply _b1_Perm_rfl <;> simp_all) | (intro x; apply _b1_Perm_symm <;> simp_all) | (intro x; simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_congr_right, _b1_Perm_congr_left]) | (intro x; simp_all) | (intro x; grind) | assumption | rfl | (first | (simpa using forall_not_of_not_exists) | (simpa using Nat.eq_zero_of_add_eq_zero) | (simpa using Nat.exists_eq_succ_of_ne_zero) | (simpa using Nat.add_self_ne_one))\n\u00b7 first | (intro x y _h_in0; exact (_b1_Perm_symm _h_in0)) | (intro x y _h_in0; have _f := _b1_Perm_congr_left _h_in0; simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_congr_right]) | (intro x y _h_in0; have _f := _b1_Perm_congr_left _h_in0; simp_all; omega) | (intro x y _h_in0; have _f := _b1_Perm_congr_left (_b1_Perm_symm _h_in0); simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_congr_right]) | (intro x y _h_in0; have _f := _b1_Perm_congr_left (_b1_Perm_symm _h_in0); simp_all; omega) | (intro x y _h_in0; have _f := _b1_Perm_congr_right _h_in0; simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_congr_right]) | (intro x y _h_in0; have _f := _b1_Perm_congr_right _h_in0; simp_all; omega) | (intro x y _h_in0; have _f := _b1_Perm_congr_right (_b1_Perm_symm _h_in0); simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_congr_right]) | (intro x y _h_in0; have _f := _b1_Perm_congr_right (_b1_Perm_symm _h_in0); simp_all; omega) | (apply List.Perm.trans <;> assumption) | (grind [List.Perm.trans]) | (exact List.Perm.nil) | (exact List.Perm.cons ..) | (apply List.Perm.cons <;> assumption) | (exact List.Perm.swap ..) | (apply List.Perm.swap <;> assumption) | (first | (simpa using forall_not_of_not_exists) | (simpa using Nat.eq_zero_of_add_eq_zero) | (simpa using Nat.exists_eq_succ_of_ne_zero) | (simpa using Nat.add_self_ne_one))\n\u00b7 first | (intro x y z _h_in0 _h_in1; exact List.Perm.trans _h_in0 _h_in1) | (intro x y z _h_in0 _h_in1; have _f := _b1_Perm_congr_left _h_in0; simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_congr_right]) | (intro x y z _h_in0 _h_in1; have _f := _b1_Perm_congr_left _h_in0; simp_all; omega) | (intro x y z _h_in0 _h_in1; have _f := _b1_Perm_congr_left (_b1_Perm_symm _h_in0); simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_congr_right]) | (intro x y z _h_in0 _h_in1; have _f := _b1_Perm_congr_left (_b1_Perm_symm _h_in0); simp_all; omega) | (intro x y z _h_in0 _h_in1; have _f := _b1_Perm_congr_right _h_in0; simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_congr_right]) | (intro x y z _h_in0 _h_in1; have _f := _b1_Perm_congr_right _h_in0; simp_all; omega) | (intro x y z _h_in0 _h_in1; have _f := _b1_Perm_congr_right (_b1_Perm_symm _h_in0); simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_congr_right]) | (intro x y z _h_in0 _h_in1; have _f := _b1_Perm_congr_right (_b1_Perm_symm _h_in0); simp_all; omega) | (apply List.Perm.trans <;> assumption) | (grind [List.Perm.trans]) | (exact List.Perm.nil) | (exact List.Perm.cons ..) | (apply List.Perm.cons <;> assumption) | (exact List.Perm.swap ..) | (apply List.Perm.swap <;> assumption) | (first | (simpa using forall_not_of_not_exists) | (simpa using Nat.eq_zero_of_add_eq_zero) | (simpa using Nat.exists_eq_succ_of_ne_zero) | (simpa using Nat.add_self_ne_one))"
+          ],
+          [
+            "Perm.eq_nil",
+            "first | (have _f := _b1_Perm_length_eq p; simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_of_eq]) | (have _f := _b1_Perm_length_eq (_b1_Perm_symm p); simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_of_eq]) | (have _f := _b1_Perm_append_right p; simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_of_eq]) | (have _f := _b1_Perm_append_right (_b1_Perm_symm p); simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_of_eq]) | (have _f := _b1_Perm_congr_right p; simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_of_eq]) | (have _f := _b1_Perm_congr_right (_b1_Perm_symm p); simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_of_eq])"
+          ],
+          [
+            "Perm.nil_eq",
+            "first | (have _f := _b1_Perm_length_eq p; grind [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm]) | (have _f := _b1_Perm_length_eq (_b1_Perm_symm p); grind [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm]) | (have _f := _b1_Perm_eq_nil p; grind [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm]) | (have _f := _b1_Perm_eq_nil (_b1_Perm_symm p); grind [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm])"
+          ],
+          [
+            "perm_nil",
+            "constructor\n\u00b7 first | (intro _h_in0; have _f := _b1_Perm_length_eq _h_in0; simp_all [_b1_Perm_of_eq, _b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm]) | (intro _h_in0; have _f := _b1_Perm_length_eq _h_in0; simp_all; omega) | (intro _h_in0; have _f := _b1_Perm_length_eq (_b1_Perm_symm _h_in0); simp_all [_b1_Perm_of_eq, _b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm]) | (intro _h_in0; have _f := _b1_Perm_length_eq (_b1_Perm_symm _h_in0); simp_all; omega) | (intro _h_in0; have _f := _b1_Perm_congr_right _h_in0; simp_all [_b1_Perm_of_eq, _b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm]) | (intro _h_in0; have _f := _b1_Perm_congr_right _h_in0; simp_all; omega) | (intro _h_in0; have _f := _b1_Perm_congr_right (_b1_Perm_symm _h_in0); simp_all [_b1_Perm_of_eq, _b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm]) | (intro _h_in0; have _f := _b1_Perm_congr_right (_b1_Perm_symm _h_in0); simp_all; omega) | (intro _h_in0; apply _b1_Perm_of_eq <;> simp_all) | (intro _h_in0; apply _b1_Perm_rfl <;> simp_all) | (intro _h_in0; simp_all [_b1_Perm_of_eq, _b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_congr_left]) | (intro _h_in0; simp_all) | (intro _h_in0; grind) | assumption | rfl | (simp_all [_b1_Perm_of_eq, _b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_congr_left]) | (first | (simpa using List.empty_eq) | (simpa using List.or_nil) | (simpa using List.and_nil) | (simpa using List.nil_eq))\n\u00b7 first | (intro _h_in0; have _f := _b1_Perm_of_eq _h_in0; simp_all [_b1_Perm_of_eq, _b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm]) | (intro _h_in0; have _f := _b1_Perm_of_eq _h_in0; simp_all; omega) | (apply List.Perm.trans <;> assumption) | (grind [List.Perm.trans]) | (exact List.Perm.nil) | (exact List.Perm.cons ..) | (apply List.Perm.cons <;> assumption) | (exact List.Perm.swap ..) | (apply List.Perm.swap <;> assumption) | (intro _h_in0; apply _b1_Perm_of_eq <;> simp_all) | (intro _h_in0; apply _b1_Perm_rfl <;> simp_all) | (intro _h_in0; simp_all [_b1_Perm_of_eq, _b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_congr_left]) | (intro _h_in0; simp_all) | (intro _h_in0; grind) | assumption | rfl | (first | (simpa using List.empty_eq) | (simpa using List.or_nil) | (simpa using List.and_nil) | (simpa using List.nil_eq))"
+          ],
+          [
+            "nil_perm",
+            "grind [_b1_perm_nil, _b1_perm_comm, _b1_Perm_congr_left, _b1_Perm_congr_right]"
+          ],
+          [
+            "not_perm_nil_cons",
+            "simp_all [_b1_perm_nil, _b1_nil_perm, _b1_Perm_rfl, _b1_Perm_symm, _b1_Perm_append_right, _b1_Perm_of_eq]"
+          ],
+          [
+            "not_perm_cons_nil",
+            "simp_all [_b1_perm_nil, _b1_nil_perm, _b1_Perm_rfl, _b1_Perm_symm, _b1_Perm_append_right, _b1_Perm_of_eq]"
+          ]
+        ],
+        "base_only_losses": [
+          "Perm.mem_iff"
+        ]
+      },
+      "M6_vs_M2": {
+        "delta_pp": 24.000000000000004,
+        "m6_only_wins": [
+          [
+            "Perm.eq_nil",
+            "first | (have _f := _b1_Perm_length_eq p; simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_of_eq]) | (have _f := _b1_Perm_length_eq (_b1_Perm_symm p); simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_of_eq]) | (have _f := _b1_Perm_append_right p; simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_of_eq]) | (have _f := _b1_Perm_append_right (_b1_Perm_symm p); simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_of_eq]) | (have _f := _b1_Perm_congr_right p; simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_of_eq]) | (have _f := _b1_Perm_congr_right (_b1_Perm_symm p); simp_all [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_of_eq])"
+          ],
+          [
+            "Perm.nil_eq",
+            "first | (have _f := _b1_Perm_length_eq p; grind [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm]) | (have _f := _b1_Perm_length_eq (_b1_Perm_symm p); grind [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm]) | (have _f := _b1_Perm_eq_nil p; grind [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm]) | (have _f := _b1_Perm_eq_nil (_b1_Perm_symm p); grind [_b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm])"
+          ],
+          [
+            "perm_nil",
+            "constructor\n\u00b7 first | (intro _h_in0; have _f := _b1_Perm_length_eq _h_in0; simp_all [_b1_Perm_of_eq, _b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm]) | (intro _h_in0; have _f := _b1_Perm_length_eq _h_in0; simp_all; omega) | (intro _h_in0; have _f := _b1_Perm_length_eq (_b1_Perm_symm _h_in0); simp_all [_b1_Perm_of_eq, _b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm]) | (intro _h_in0; have _f := _b1_Perm_length_eq (_b1_Perm_symm _h_in0); simp_all; omega) | (intro _h_in0; have _f := _b1_Perm_congr_right _h_in0; simp_all [_b1_Perm_of_eq, _b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm]) | (intro _h_in0; have _f := _b1_Perm_congr_right _h_in0; simp_all; omega) | (intro _h_in0; have _f := _b1_Perm_congr_right (_b1_Perm_symm _h_in0); simp_all [_b1_Perm_of_eq, _b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm]) | (intro _h_in0; have _f := _b1_Perm_congr_right (_b1_Perm_symm _h_in0); simp_all; omega) | (intro _h_in0; apply _b1_Perm_of_eq <;> simp_all) | (intro _h_in0; apply _b1_Perm_rfl <;> simp_all) | (intro _h_in0; simp_all [_b1_Perm_of_eq, _b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_congr_left]) | (intro _h_in0; simp_all) | (intro _h_in0; grind) | assumption | rfl | (simp_all [_b1_Perm_of_eq, _b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_congr_left]) | (first | (simpa using List.empty_eq) | (simpa using List.or_nil) | (simpa using List.and_nil) | (simpa using List.nil_eq))\n\u00b7 first | (intro _h_in0; have _f := _b1_Perm_of_eq _h_in0; simp_all [_b1_Perm_of_eq, _b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm]) | (intro _h_in0; have _f := _b1_Perm_of_eq _h_in0; simp_all; omega) | (apply List.Perm.trans <;> assumption) | (grind [List.Perm.trans]) | (exact List.Perm.nil) | (exact List.Perm.cons ..) | (apply List.Perm.cons <;> assumption) | (exact List.Perm.swap ..) | (apply List.Perm.swap <;> assumption) | (intro _h_in0; apply _b1_Perm_of_eq <;> simp_all) | (intro _h_in0; apply _b1_Perm_rfl <;> simp_all) | (intro _h_in0; simp_all [_b1_Perm_of_eq, _b1_Perm_rfl, _b1_perm_comm, _b1_Perm_symm, _b1_Perm_congr_left]) | (intro _h_in0; simp_all) | (intro _h_in0; grind) | assumption | rfl | (first | (simpa using List.empty_eq) | (simpa using List.or_nil) | (simpa using List.and_nil) | (simpa using List.nil_eq))"
+          ],
+          [
+            "nil_perm",
+            "grind [_b1_perm_nil, _b1_perm_comm, _b1_Perm_congr_left, _b1_Perm_congr_right]"
+          ],
+          [
+            "not_perm_nil_cons",
+            "simp_all [_b1_perm_nil, _b1_nil_perm, _b1_Perm_rfl, _b1_Perm_symm, _b1_Perm_append_right, _b1_Perm_of_eq]"
+          ],
+          [
+            "not_perm_cons_nil",
+            "simp_all [_b1_perm_nil, _b1_nil_perm, _b1_Perm_rfl, _b1_Perm_symm, _b1_Perm_append_right, _b1_Perm_of_eq]"
+          ]
+        ],
+        "base_only_losses": []
+      },
+      "M6_vs_M4_StepA": {
+        "delta_pp": 0.0,
+        "m6_only_wins": [],
+        "base_only_losses": []
+      },
+      "M6_vs_M5a_NoCarve": {
+        "delta_pp": 0.0,
+        "m6_only_wins": [],
+        "base_only_losses": []
+      },
+      "M6_vs_M5b_Carve": {
+        "delta_pp": 0.0,
+        "m6_only_wins": [],
+        "base_only_losses": []
+      }
+    }
+  },
+  "List_Pairwise": {
+    "n": 25,
+    "leak": "0/0",
+    "upstream_theorems_indexed": 2958,
+    "arms": {
+      "B0": {
+        "solved": 13,
+        "rate": 0.52,
+        "calls_per_thm": 14.32,
+        "lean_ms_per_thm": 2211.1584685440175,
+        "py_maint_ms_per_thm": 6.218420322984457,
+        "maint_pct": 0.2804403867563462,
+        "carved_unconnected": 0,
+        "macro_wins": 0
+      },
+      "M1": {
+        "solved": 13,
+        "rate": 0.52,
+        "calls_per_thm": 15.4,
+        "lean_ms_per_thm": 4886.1638038023375,
+        "py_maint_ms_per_thm": 0.7640627608634531,
+        "maint_pct": 0.015634827886272663,
+        "carved_unconnected": 0,
+        "macro_wins": 0
+      },
+      "M2": {
+        "solved": 13,
+        "rate": 0.52,
+        "calls_per_thm": 15.44,
+        "lean_ms_per_thm": 6068.220298041124,
+        "py_maint_ms_per_thm": 7.80988483922556,
+        "maint_pct": 0.1285359783305631,
+        "carved_unconnected": 0,
+        "macro_wins": 0
+      },
+      "M4_StepA": {
+        "solved": 14,
+        "rate": 0.56,
+        "calls_per_thm": 14.76,
+        "lean_ms_per_thm": 6560.514117530547,
+        "py_maint_ms_per_thm": 0.9104106365703046,
+        "maint_pct": 0.013875197872993301,
+        "carved_unconnected": 0,
+        "macro_wins": 0
+      },
+      "M5a_NoCarve": {
+        "solved": 14,
+        "rate": 0.56,
+        "calls_per_thm": 13.48,
+        "lean_ms_per_thm": 5632.822951199487,
+        "py_maint_ms_per_thm": 6.704535752069205,
+        "maint_pct": 0.11888470740823251,
+        "carved_unconnected": 0,
+        "macro_wins": 0
+      },
+      "M5b_Carve": {
+        "solved": 14,
+        "rate": 0.56,
+        "calls_per_thm": 13.32,
+        "lean_ms_per_thm": 4881.9948462815955,
+        "py_maint_ms_per_thm": 6.631172001361847,
+        "maint_pct": 0.13564490260784826,
+        "carved_unconnected": 58,
+        "macro_wins": 0
+      },
+      "M6_TreeRSI": {
+        "solved": 14,
+        "rate": 0.56,
+        "calls_per_thm": 13.24,
+        "lean_ms_per_thm": 4771.367540745996,
+        "py_maint_ms_per_thm": 6.806134674698114,
+        "maint_pct": 0.1424421784773001,
+        "carved_unconnected": 62,
+        "macro_wins": 3
+      }
+    },
+    "diffs": {
+      "M6_vs_B0": {
+        "delta_pp": 4.0000000000000036,
+        "m6_only_wins": [
+          [
+            "Pairwise.and_mem",
+            "rw [_b1_Pairwise_iff_of_mem] <;> simp_all [_b1_Pairwise_and, _b1_Pairwise_iff_of_mem, _b1_Pairwise_iff, _b1_pairwise_of_forall]"
+          ]
+        ],
+        "base_only_losses": []
+      },
+      "M6_vs_M1": {
+        "delta_pp": 4.0000000000000036,
+        "m6_only_wins": [
+          [
+            "Pairwise.and_mem",
+            "rw [_b1_Pairwise_iff_of_mem] <;> simp_all [_b1_Pairwise_and, _b1_Pairwise_iff_of_mem, _b1_Pairwise_iff, _b1_pairwise_of_forall]"
+          ]
+        ],
+        "base_only_losses": []
+      },
+      "M6_vs_M2": {
+        "delta_pp": 4.0000000000000036,
+        "m6_only_wins": [
+          [
+            "Pairwise.and_mem",
+            "rw [_b1_Pairwise_iff_of_mem] <;> simp_all [_b1_Pairwise_and, _b1_Pairwise_iff_of_mem, _b1_Pairwise_iff, _b1_pairwise_of_forall]"
+          ]
+        ],
+        "base_only_losses": []
+      },
+      "M6_vs_M4_StepA": {
+        "delta_pp": 0.0,
+        "m6_only_wins": [
+          [
+            "pairwise_map",
+            "induction l <;> simp_all"
+          ]
+        ],
+        "base_only_losses": [
+          "Pairwise.imp_mem"
+        ]
+      },
+      "M6_vs_M5a_NoCarve": {
+        "delta_pp": 0.0,
+        "m6_only_wins": [],
+        "base_only_losses": []
+      },
+      "M6_vs_M5b_Carve": {
+        "delta_pp": 0.0,
+        "m6_only_wins": [],
+        "base_only_losses": []
+      }
+    }
+  },
+  "List_Sublist": {
+    "n": 25,
+    "leak": "0/0",
+    "upstream_theorems_indexed": 2546,
+    "arms": {
+      "B0": {
+        "solved": 4,
+        "rate": 0.16,
+        "calls_per_thm": 14.04,
+        "lean_ms_per_thm": 2008.9122538780794,
+        "py_maint_ms_per_thm": 5.68486473755911,
+        "maint_pct": 0.28218370239035945,
+        "carved_unconnected": 0,
+        "macro_wins": 0
+      },
+      "M1": {
+        "solved": 6,
+        "rate": 0.24,
+        "calls_per_thm": 12.96,
+        "lean_ms_per_thm": 2125.4511681594886,
+        "py_maint_ms_per_thm": 0.4126054048538208,
+        "maint_pct": 0.019408835598248304,
+        "carved_unconnected": 0,
+        "macro_wins": 0
+      },
+      "M2": {
+        "solved": 5,
+        "rate": 0.2,
+        "calls_per_thm": 17.12,
+        "lean_ms_per_thm": 2936.9510659435764,
+        "py_maint_ms_per_thm": 7.427554097957909,
+        "maint_pct": 0.2522621937070421,
+        "carved_unconnected": 0,
+        "macro_wins": 0
+      },
+      "M4_StepA": {
+        "solved": 20,
+        "rate": 0.8,
+        "calls_per_thm": 7.68,
+        "lean_ms_per_thm": 1493.075465762522,
+        "py_maint_ms_per_thm": 0.4309558658860624,
+        "maint_pct": 0.028855307191527183,
+        "carved_unconnected": 0,
+        "macro_wins": 0
+      },
+      "M5a_NoCarve": {
+        "solved": 20,
+        "rate": 0.8,
+        "calls_per_thm": 7.36,
+        "lean_ms_per_thm": 1518.9268605527468,
+        "py_maint_ms_per_thm": 6.838821887504309,
+        "maint_pct": 0.4482222903694203,
+        "carved_unconnected": 0,
+        "macro_wins": 0
+      },
+      "M5b_Carve": {
+        "solved": 20,
+        "rate": 0.8,
+        "calls_per_thm": 7.32,
+        "lean_ms_per_thm": 1640.1218058401719,
+        "py_maint_ms_per_thm": 6.52433872455731,
+        "maint_pct": 0.3962198403155973,
+        "carved_unconnected": 11,
+        "macro_wins": 0
+      },
+      "M6_TreeRSI": {
+        "solved": 20,
+        "rate": 0.8,
+        "calls_per_thm": 6.04,
+        "lean_ms_per_thm": 1207.410223404877,
+        "py_maint_ms_per_thm": 6.497938439715654,
+        "maint_pct": 0.5352907776681985,
+        "carved_unconnected": 9,
+        "macro_wins": 9
+      }
+    },
+    "diffs": {
+      "M6_vs_B0": {
+        "delta_pp": 64.0,
+        "m6_only_wins": [
+          [
+            "nil_subset",
+            "simp_all [_b1_subset_def]"
+          ],
+          [
+            "Subset.refl",
+            "simp_all [_b1_subset_def, _b1_nil_subset]"
+          ],
+          [
+            "Subset.trans",
+            "simp_all [_b1_subset_def, _b1_nil_subset, _b1_Subset_refl]"
+          ],
+          [
+            "subset_cons_self",
+            "simp_all [_b1_subset_def, _b1_nil_subset, _b1_Subset_refl, _b1_Subset_trans]"
+          ],
+          [
+            "subset_of_cons_subset",
+            "simp_all [_b1_subset_def, _b1_nil_subset, _b1_Subset_refl, _b1_Subset_trans, _b1_subset_cons_self]"
+          ],
+          [
+            "subset_cons_of_subset",
+            "simp_all [_b1_subset_def, _b1_nil_subset, _b1_Subset_refl, _b1_Subset_trans, _b1_subset_of_cons_subset, _b1_subset_cons_self]"
+          ],
+          [
+            "cons_subset_cons",
+            "simp_all [_b1_subset_def, _b1_nil_subset, _b1_Subset_refl, _b1_Subset_trans, _b1_subset_cons_self, _b1_subset_of_cons_subset]"
+          ],
+          [
+            "cons_subset",
+            "simp_all [_b1_subset_def, _b1_nil_subset, _b1_Subset_refl, _b1_subset_cons_self, _b1_Subset_trans, _b1_subset_of_cons_subset]"
+          ],
+          [
+            "map_subset",
+            "grind [_b1_cons_subset, _b1_subset_def, _b1_nil_subset, _b1_Subset_refl]"
+          ],
+          [
+            "filter_subset",
+            "grind [_b1_cons_subset, _b1_subset_def, _b1_nil_subset, _b1_Subset_refl]"
+          ],
+          [
+            "filterMap_subset",
+            "grind [_b1_cons_subset, _b1_subset_def, _b1_nil_subset, _b1_Subset_refl]"
+          ],
+          [
+            "subset_append_left",
+            "simp_all [_b1_subset_def, _b1_subset_cons_self, _b1_cons_subset, _b1_nil_subset, _b1_Subset_refl, _b1_Subset_trans]"
+          ]
+        ],
+        "base_only_losses": []
+      },
+      "M6_vs_M1": {
+        "delta_pp": 56.00000000000001,
+        "m6_only_wins": [
+          [
+            "nil_subset",
+            "simp_all [_b1_subset_def]"
+          ],
+          [
+            "Subset.refl",
+            "simp_all [_b1_subset_def, _b1_nil_subset]"
+          ],
+          [
+            "Subset.trans",
+            "simp_all [_b1_subset_def, _b1_nil_subset, _b1_Subset_refl]"
+          ],
+          [
+            "subset_cons_self",
+            "simp_all [_b1_subset_def, _b1_nil_subset, _b1_Subset_refl, _b1_Subset_trans]"
+          ],
+          [
+            "subset_of_cons_subset",
+            "simp_all [_b1_subset_def, _b1_nil_subset, _b1_Subset_refl, _b1_Subset_trans, _b1_subset_cons_self]"
+          ],
+          [
+            "subset_cons_of_subset",
+            "simp_all [_b1_subset_def, _b1_nil_subset, _b1_Subset_refl, _b1_Subset_trans, _b1_subset_of_cons_subset, _b1_subset_cons_self]"
+          ],
+          [
+            "cons_subset_cons",
+            "simp_all [_b1_subset_def, _b1_nil_subset, _b1_Subset_refl, _b1_Subset_trans, _b1_subset_cons_self, _b1_subset_of_cons_subset]"
+          ],
+          [
+            "map_subset",
+            "grind [_b1_cons_subset, _b1_subset_def, _b1_nil_subset, _b1_Subset_refl]"
+          ],
+          [
+            "filter_subset",
+            "grind [_b1_cons_subset, _b1_subset_def, _b1_nil_subset, _b1_Subset_refl]"
+          ],
+          [
+            "filterMap_subset",
+            "grind [_b1_cons_subset, _b1_subset_def, _b1_nil_subset, _b1_Subset_refl]"
+          ],
+          [
+            "subset_append_left",
+            "simp_all [_b1_subset_def, _b1_subset_cons_self, _b1_cons_subset, _b1_nil_subset, _b1_Subset_refl, _b1_Subset_trans]"
+          ],
+          [
+            "subset_append_right",
+            "simp_all [_b1_subset_def, _b1_cons_subset, _b1_subset_cons_self, _b1_nil_subset, _b1_Subset_refl, _b1_Subset_trans]"
+          ]
+        ],
+        "base_only_losses": [
+          "isSuffixOf_cons_nil"
+        ]
+      },
+      "M6_vs_M2": {
+        "delta_pp": 60.00000000000001,
+        "m6_only_wins": [
+          [
+            "Subset.refl",
+            "simp_all [_b1_subset_def, _b1_nil_subset]"
+          ],
+          [
+            "Subset.trans",
+            "simp_all [_b1_subset_def, _b1_nil_subset, _b1_Subset_refl]"
+          ],
+          [
+            "subset_cons_self",
+            "simp_all [_b1_subset_def, _b1_nil_subset, _b1_Subset_refl, _b1_Subset_trans]"
+          ],
+          [
+            "subset_of_cons_subset",
+            "simp_all [_b1_subset_def, _b1_nil_subset, _b1_Subset_refl, _b1_Subset_trans, _b1_subset_cons_self]"
+          ],
+          [
+            "subset_cons_of_subset",
+            "simp_all [_b1_subset_def, _b1_nil_subset, _b1_Subset_refl, _b1_Subset_trans, _b1_subset_of_cons_subset, _b1_subset_cons_self]"
+          ],
+          [
+            "cons_subset_cons",
+            "simp_all [_b1_subset_def, _b1_nil_subset, _b1_Subset_refl, _b1_Subset_trans, _b1_subset_cons_self, _b1_subset_of_cons_subset]"
+          ],
+          [
+            "cons_subset",
+            "simp_all [_b1_subset_def, _b1_nil_subset, _b1_Subset_refl, _b1_subset_cons_self, _b1_Subset_trans, _b1_subset_of_cons_subset]"
+          ],
+          [
+            "map_subset",
+            "grind [_b1_cons_subset, _b1_subset_def, _b1_nil_subset, _b1_Subset_refl]"
+          ],
+          [
+            "filter_subset",
+            "grind [_b1_cons_subset, _b1_subset_def, _b1_nil_subset, _b1_Subset_refl]"
+          ],
+          [
+            "filterMap_subset",
+            "grind [_b1_cons_subset, _b1_subset_def, _b1_nil_subset, _b1_Subset_refl]"
+          ],
+          [
+            "subset_append_left",
+            "simp_all [_b1_subset_def, _b1_subset_cons_self, _b1_cons_subset, _b1_nil_subset, _b1_Subset_refl, _b1_Subset_trans]"
+          ],
+          [
+            "subset_append_right",
+            "simp_all [_b1_subset_def, _b1_cons_subset, _b1_subset_cons_self, _b1_nil_subset, _b1_Subset_refl, _b1_Subset_trans]"
+          ]
+        ],
+        "base_only_losses": []
+      },
+      "M6_vs_M4_StepA": {
+        "delta_pp": 0.0,
+        "m6_only_wins": [],
+        "base_only_losses": []
+      },
+      "M6_vs_M5a_NoCarve": {
+        "delta_pp": 0.0,
+        "m6_only_wins": [],
+        "base_only_losses": []
+      },
+      "M6_vs_M5b_Carve": {
+        "delta_pp": 0.0,
+        "m6_only_wins": [],
+        "base_only_losses": []
+      }
+    }
+  },
+  "List_Sort": {
+    "n": 25,
+    "leak": "0/0",
+    "upstream_theorems_indexed": 5145,
+    "arms": {
+      "B0": {
+        "solved": 8,
+        "rate": 0.32,
+        "calls_per_thm": 14.6,
+        "lean_ms_per_thm": 2648.8043306581676,
+        "py_maint_ms_per_thm": 14.662436239887029,
+        "maint_pct": 0.550501940632933,
+        "carved_unconnected": 0,
+        "macro_wins": 0
+      },
+      "M1": {
+        "solved": 9,
+        "rate": 0.36,
+        "calls_per_thm": 14.0,
+        "lean_ms_per_thm": 3966.1890670331195,
+        "py_maint_ms_per_thm": 0.5624689464457333,
+        "maint_pct": 0.014179586025088285,
+        "carved_unconnected": 0,
+        "macro_wins": 0
+      },
+      "M2": {
+        "solved": 11,
+        "rate": 0.44,
+        "calls_per_thm": 13.2,
+        "lean_ms_per_thm": 4552.264845196623,
+        "py_maint_ms_per_thm": 15.707555045373738,
+        "maint_pct": 0.3438627397254327,
+        "carved_unconnected": 0,
+        "macro_wins": 0
+      },
+      "M4_StepA": {
+        "solved": 11,
+        "rate": 0.44,
+        "calls_per_thm": 12.88,
+        "lean_ms_per_thm": 3631.569961789064,
+        "py_maint_ms_per_thm": 0.7296286406926811,
+        "maint_pct": 0.02008723736927093,
+        "carved_unconnected": 0,
+        "macro_wins": 0
+      },
+      "M5a_NoCarve": {
+        "solved": 12,
+        "rate": 0.48,
+        "calls_per_thm": 12.4,
+        "lean_ms_per_thm": 2640.9797034808435,
+        "py_maint_ms_per_thm": 13.57812783215195,
+        "maint_pct": 0.5115024307244399,
+        "carved_unconnected": 0,
+        "macro_wins": 0
+      },
+      "M5b_Carve": {
+        "solved": 12,
+        "rate": 0.48,
+        "calls_per_thm": 12.24,
+        "lean_ms_per_thm": 2626.7489612894133,
+        "py_maint_ms_per_thm": 14.152777497656643,
+        "maint_pct": 0.535907008193225,
+        "carved_unconnected": 43,
+        "macro_wins": 0
+      },
+      "M6_TreeRSI": {
+        "solved": 12,
+        "rate": 0.48,
+        "calls_per_thm": 11.44,
+        "lean_ms_per_thm": 2462.656920221634,
+        "py_maint_ms_per_thm": 13.546469963621348,
+        "maint_pct": 0.5470661262041111,
+        "carved_unconnected": 42,
+        "macro_wins": 5
+      }
+    },
+    "diffs": {
+      "M6_vs_B0": {
+        "delta_pp": 15.999999999999998,
+        "m6_only_wins": [
+          [
+            "splitInTwo_fst_pairwise",
+            "grind [_b1_splitInTwo_fst, _b1_splitInTwo_fst_append_splitInTwo_snd, _b1_splitInTwo_snd]"
+          ],
+          [
+            "splitInTwo_snd_pairwise",
+            "grind [_b1_splitInTwo_snd, _b1_splitInTwo_fst_append_splitInTwo_snd, _b1_splitInTwo_fst_pairwise, _b1_splitInTwo_fst]"
+          ],
+          [
+            "splitInTwo_fst_le_splitInTwo_snd",
+            "grind [_b1_splitInTwo_fst_append_splitInTwo_snd, _b1_splitInTwo_snd, _b1_splitInTwo_fst, _b1_splitInTwo_fst_pairwise]"
+          ],
+          [
+            "length_merge",
+            "induction l generalizing r\n\u00b7 simp_all\n\u00b7 induction r\n  \u00b7 simp_all\n  \u00b7 first | (rw [_b1_cons_merge_cons_pos]; split <;> simp_all <;> omega) | (rw [_b1_cons_merge_cons_pos]; split <;> simp_all) | (rw [_b1_cons_merge_cons_pos]; split <;> grind) | (rw [_b1_cons_merge_cons_neg]; split <;> simp_all <;> omega) | (rw [_b1_cons_merge_cons_neg]; split <;> simp_all) | (rw [_b1_cons_merge_cons_neg]; split <;> grind) | (rw [_b1_cons_merge_cons]; split <;> simp_all <;> omega) | (rw [_b1_cons_merge_cons]; split <;> simp_all)"
+          ]
+        ],
+        "base_only_losses": []
+      },
+      "M6_vs_M1": {
+        "delta_pp": 12.0,
+        "m6_only_wins": [
+          [
+            "splitInTwo_fst_pairwise",
+            "grind [_b1_splitInTwo_fst, _b1_splitInTwo_fst_append_splitInTwo_snd, _b1_splitInTwo_snd]"
+          ],
+          [
+            "splitInTwo_fst_le_splitInTwo_snd",
+            "grind [_b1_splitInTwo_fst_append_splitInTwo_snd, _b1_splitInTwo_snd, _b1_splitInTwo_fst, _b1_splitInTwo_fst_pairwise]"
+          ],
+          [
+            "length_merge",
+            "induction l generalizing r\n\u00b7 simp_all\n\u00b7 induction r\n  \u00b7 simp_all\n  \u00b7 first | (rw [_b1_cons_merge_cons_pos]; split <;> simp_all <;> omega) | (rw [_b1_cons_merge_cons_pos]; split <;> simp_all) | (rw [_b1_cons_merge_cons_pos]; split <;> grind) | (rw [_b1_cons_merge_cons_neg]; split <;> simp_all <;> omega) | (rw [_b1_cons_merge_cons_neg]; split <;> simp_all) | (rw [_b1_cons_merge_cons_neg]; split <;> grind) | (rw [_b1_cons_merge_cons]; split <;> simp_all <;> omega) | (rw [_b1_cons_merge_cons]; split <;> simp_all)"
+          ]
+        ],
+        "base_only_losses": []
+      },
+      "M6_vs_M2": {
+        "delta_pp": 3.9999999999999982,
+        "m6_only_wins": [
+          [
+            "length_merge",
+            "induction l generalizing r\n\u00b7 simp_all\n\u00b7 induction r\n  \u00b7 simp_all\n  \u00b7 first | (rw [_b1_cons_merge_cons_pos]; split <;> simp_all <;> omega) | (rw [_b1_cons_merge_cons_pos]; split <;> simp_all) | (rw [_b1_cons_merge_cons_pos]; split <;> grind) | (rw [_b1_cons_merge_cons_neg]; split <;> simp_all <;> omega) | (rw [_b1_cons_merge_cons_neg]; split <;> simp_all) | (rw [_b1_cons_merge_cons_neg]; split <;> grind) | (rw [_b1_cons_merge_cons]; split <;> simp_all <;> omega) | (rw [_b1_cons_merge_cons]; split <;> simp_all)"
+          ]
+        ],
+        "base_only_losses": []
+      },
+      "M6_vs_M4_StepA": {
+        "delta_pp": 3.9999999999999982,
+        "m6_only_wins": [
+          [
+            "length_merge",
+            "induction l generalizing r\n\u00b7 simp_all\n\u00b7 induction r\n  \u00b7 simp_all\n  \u00b7 first | (rw [_b1_cons_merge_cons_pos]; split <;> simp_all <;> omega) | (rw [_b1_cons_merge_cons_pos]; split <;> simp_all) | (rw [_b1_cons_merge_cons_pos]; split <;> grind) | (rw [_b1_cons_merge_cons_neg]; split <;> simp_all <;> omega) | (rw [_b1_cons_merge_cons_neg]; split <;> simp_all) | (rw [_b1_cons_merge_cons_neg]; split <;> grind) | (rw [_b1_cons_merge_cons]; split <;> simp_all <;> omega) | (rw [_b1_cons_merge_cons]; split <;> simp_all)"
+          ]
+        ],
+        "base_only_losses": []
+      },
+      "M6_vs_M5a_NoCarve": {
+        "delta_pp": 0.0,
+        "m6_only_wins": [],
+        "base_only_losses": []
+      },
+      "M6_vs_M5b_Carve": {
+        "delta_pp": 0.0,
+        "m6_only_wins": [],
+        "base_only_losses": []
+      }
+    }
+  },
+  "Array_Lemmas": {
+    "n": 25,
+    "leak": "0/0",
+    "upstream_theorems_indexed": 5221,
+    "arms": {
+      "B0": {
+        "solved": 20,
+        "rate": 0.8,
+        "calls_per_thm": 10.8,
+        "lean_ms_per_thm": 1619.4199712388217,
+        "py_maint_ms_per_thm": 8.776104075368494,
+        "maint_pct": 0.5390078141341168,
+        "carved_unconnected": 0,
+        "macro_wins": 0
+      },
+      "M1": {
+        "solved": 15,
+        "rate": 0.6,
+        "calls_per_thm": 12.04,
+        "lean_ms_per_thm": 2125.2133491029963,
+        "py_maint_ms_per_thm": 0.37431008415296674,
+        "maint_pct": 0.01760972230597667,
+        "carved_unconnected": 0,
+        "macro_wins": 0
+      },
+      "M2": {
+        "solved": 21,
+        "rate": 0.84,
+        "calls_per_thm": 10.2,
+        "lean_ms_per_thm": 2368.9084749808535,
+        "py_maint_ms_per_thm": 8.998250444419682,
+        "maint_pct": 0.3784105721308477,
+        "carved_unconnected": 0,
+        "macro_wins": 0
+      },
+      "M4_StepA": {
+        "solved": 15,
+        "rate": 0.6,
+        "calls_per_thm": 11.68,
+        "lean_ms_per_thm": 2452.365547500085,
+        "py_maint_ms_per_thm": 0.5906789493747056,
+        "maint_pct": 0.02408028904085606,
+        "carved_unconnected": 0,
+        "macro_wins": 0
+      },
+      "M5a_NoCarve": {
+        "solved": 16,
+        "rate": 0.64,
+        "calls_per_thm": 10.88,
+        "lean_ms_per_thm": 2493.393878226634,
+        "py_maint_ms_per_thm": 15.066936686635017,
+        "maint_pct": 0.6006446900449574,
+        "carved_unconnected": 0,
+        "macro_wins": 0
+      },
+      "M5b_Carve": {
+        "solved": 19,
+        "rate": 0.76,
+        "calls_per_thm": 10.76,
+        "lean_ms_per_thm": 1939.4495320506394,
+        "py_maint_ms_per_thm": 13.272608174011111,
+        "maint_pct": 0.6796977358224743,
+        "carved_unconnected": 36,
+        "macro_wins": 0
+      },
+      "M6_TreeRSI": {
+        "solved": 21,
+        "rate": 0.84,
+        "calls_per_thm": 8.48,
+        "lean_ms_per_thm": 1633.4873171080835,
+        "py_maint_ms_per_thm": 12.074344658758491,
+        "maint_pct": 0.7337521856090309,
+        "carved_unconnected": 26,
+        "macro_wins": 7
+      }
+    },
+    "diffs": {
+      "M6_vs_B0": {
+        "delta_pp": 3.9999999999999925,
+        "m6_only_wins": [
+          [
+            "size_pos_of_mem",
+            "cases xs\nfirst | (simpa using List.length_pos_of_mem h) | (simp only [List.mem_toArray] at h; simpa using List.length_pos_of_mem h) | (simpa using List.length_pos_of_mem) | (simpa using List.length_pos_iff_exists_mem h) | (simp only [List.mem_toArray] at h; simpa using List.length_pos_iff_exists_mem h) | (simpa using List.length_pos_iff_exists_mem) | (simpa using List.exists_mem_of_length_pos h) | (simp only [List.mem_toArray] at h; simpa using List.exists_mem_of_length_pos h) | (simpa using List.exists_mem_of_length_pos) | (simpa using List.length_filterMap_pos_iff h)"
+          ]
+        ],
+        "base_only_losses": []
+      },
+      "M6_vs_M1": {
+        "delta_pp": 24.0,
+        "m6_only_wins": [
+          [
+            "ne_empty_of_size_pos",
+            "cases xs\nfirst | (simpa using List.length_pos_iff h) | (simp only [List.mem_toArray] at h; simpa using List.length_pos_iff h) | (simpa using List.length_pos_iff) | (simpa using List.ne_nil_of_length_pos h) | (simp only [List.mem_toArray] at h; simpa using List.ne_nil_of_length_pos h) | (simpa using List.ne_nil_of_length_pos) | (simpa using List.ne_nil_iff_length_pos h) | (simp only [List.mem_toArray] at h; simpa using List.ne_nil_iff_length_pos h) | (simpa using List.ne_nil_iff_length_pos) | (simpa using List.ne_nil_of_length_eq_add_one h)"
+          ],
+          [
+            "size_pos_of_mem",
+            "cases xs\nfirst | (simpa using List.length_pos_of_mem h) | (simp only [List.mem_toArray] at h; simpa using List.length_pos_of_mem h) | (simpa using List.length_pos_of_mem) | (simpa using List.length_pos_iff_exists_mem h) | (simp only [List.mem_toArray] at h; simpa using List.length_pos_iff_exists_mem h) | (simpa using List.length_pos_iff_exists_mem) | (simpa using List.exists_mem_of_length_pos h) | (simp only [List.mem_toArray] at h; simpa using List.exists_mem_of_length_pos h) | (simpa using List.exists_mem_of_length_pos) | (simpa using List.length_filterMap_pos_iff h)"
+          ],
+          [
+            "exists_mem_of_size_pos",
+            "cases xs\nfirst | (simpa using List.length_pos_iff_exists_mem h) | (simp only [List.mem_toArray] at h; simpa using List.length_pos_iff_exists_mem h) | (simpa using List.length_pos_iff_exists_mem) | (simpa using List.exists_mem_of_length_pos h) | (simp only [List.mem_toArray] at h; simpa using List.exists_mem_of_length_pos h) | (simpa using List.exists_mem_of_length_pos) | (simpa using List.length_pos_of_mem h) | (simp only [List.mem_toArray] at h; simpa using List.length_pos_of_mem h) | (simpa using List.length_pos_of_mem) | (simpa using List.length_pos_iff_exists_cons h)"
+          ],
+          [
+            "size_pos_iff_exists_mem",
+            "cases xs\nfirst | (simpa using List.length_pos_iff_exists_mem) | (simpa using List.exists_mem_of_length_pos) | (simpa using List.length_pos_iff_exists_cons) | (simpa using List.length_filter_pos_iff)"
+          ],
+          [
+            "size_pos_iff",
+            "cases xs\nfirst | (simpa using List.length_pos_iff) | (simpa using List.ne_nil_iff_length_pos) | (simpa using List.ne_nil_of_length_pos) | (simpa using List.length_eq_zero_iff)"
+          ],
+          [
+            "size_eq_one_iff",
+            "cases xs\nfirst | (simpa using List.length_eq_one_iff) | (simpa using List.exists_cons_of_length_eq_add_one) | (simpa using List.length_pos_iff_exists_cons) | (simpa using List.length_pos_iff_exists_mem)"
+          ]
+        ],
+        "base_only_losses": []
+      },
+      "M6_vs_M2": {
+        "delta_pp": 0.0,
+        "m6_only_wins": [
+          [
+            "size_pos_of_mem",
+            "cases xs\nfirst | (simpa using List.length_pos_of_mem h) | (simp only [List.mem_toArray] at h; simpa using List.length_pos_of_mem h) | (simpa using List.length_pos_of_mem) | (simpa using List.length_pos_iff_exists_mem h) | (simp only [List.mem_toArray] at h; simpa using List.length_pos_iff_exists_mem h) | (simpa using List.length_pos_iff_exists_mem) | (simpa using List.exists_mem_of_length_pos h) | (simp only [List.mem_toArray] at h; simpa using List.exists_mem_of_length_pos h) | (simpa using List.exists_mem_of_length_pos) | (simpa using List.length_filterMap_pos_iff h)"
+          ]
+        ],
+        "base_only_losses": [
+          "exists_mem_of_size_eq_add_one"
+        ]
+      },
+      "M6_vs_M4_StepA": {
+        "delta_pp": 24.0,
+        "m6_only_wins": [
+          [
+            "ne_empty_of_size_pos",
+            "cases xs\nfirst | (simpa using List.length_pos_iff h) | (simp only [List.mem_toArray] at h; simpa using List.length_pos_iff h) | (simpa using List.length_pos_iff) | (simpa using List.ne_nil_of_length_pos h) | (simp only [List.mem_toArray] at h; simpa using List.ne_nil_of_length_pos h) | (simpa using List.ne_nil_of_length_pos) | (simpa using List.ne_nil_iff_length_pos h) | (simp only [List.mem_toArray] at h; simpa using List.ne_nil_iff_length_pos h) | (simpa using List.ne_nil_iff_length_pos) | (simpa using List.ne_nil_of_length_eq_add_one h)"
+          ],
+          [
+            "size_pos_of_mem",
+            "cases xs\nfirst | (simpa using List.length_pos_of_mem h) | (simp only [List.mem_toArray] at h; simpa using List.length_pos_of_mem h) | (simpa using List.length_pos_of_mem) | (simpa using List.length_pos_iff_exists_mem h) | (simp only [List.mem_toArray] at h; simpa using List.length_pos_iff_exists_mem h) | (simpa using List.length_pos_iff_exists_mem) | (simpa using List.exists_mem_of_length_pos h) | (simp only [List.mem_toArray] at h; simpa using List.exists_mem_of_length_pos h) | (simpa using List.exists_mem_of_length_pos) | (simpa using List.length_filterMap_pos_iff h)"
+          ],
+          [
+            "exists_mem_of_size_pos",
+            "cases xs\nfirst | (simpa using List.length_pos_iff_exists_mem h) | (simp only [List.mem_toArray] at h; simpa using List.length_pos_iff_exists_mem h) | (simpa using List.length_pos_iff_exists_mem) | (simpa using List.exists_mem_of_length_pos h) | (simp only [List.mem_toArray] at h; simpa using List.exists_mem_of_length_pos h) | (simpa using List.exists_mem_of_length_pos) | (simpa using List.length_pos_of_mem h) | (simp only [List.mem_toArray] at h; simpa using List.length_pos_of_mem h) | (simpa using List.length_pos_of_mem) | (simpa using List.length_pos_iff_exists_cons h)"
+          ],
+          [
+            "size_pos_iff_exists_mem",
+            "cases xs\nfirst | (simpa using List.length_pos_iff_exists_mem) | (simpa using List.exists_mem_of_length_pos) | (simpa using List.length_pos_iff_exists_cons) | (simpa using List.length_filter_pos_iff)"
+          ],
+          [
+            "size_pos_iff",
+            "cases xs\nfirst | (simpa using List.length_pos_iff) | (simpa using List.ne_nil_iff_length_pos) | (simpa using List.ne_nil_of_length_pos) | (simpa using List.length_eq_zero_iff)"
+          ],
+          [
+            "size_eq_one_iff",
+            "cases xs\nfirst | (simpa using List.length_eq_one_iff) | (simpa using List.exists_cons_of_length_eq_add_one) | (simpa using List.length_pos_iff_exists_cons) | (simpa using List.length_pos_iff_exists_mem)"
+          ]
+        ],
+        "base_only_losses": []
+      },
+      "M6_vs_M5a_NoCarve": {
+        "delta_pp": 19.999999999999996,
+        "m6_only_wins": [
+          [
+            "size_pos_of_mem",
+            "cases xs\nfirst | (simpa using List.length_pos_of_mem h) | (simp only [List.mem_toArray] at h; simpa using List.length_pos_of_mem h) | (simpa using List.length_pos_of_mem) | (simpa using List.length_pos_iff_exists_mem h) | (simp only [List.mem_toArray] at h; simpa using List.length_pos_iff_exists_mem h) | (simpa using List.length_pos_iff_exists_mem) | (simpa using List.exists_mem_of_length_pos h) | (simp only [List.mem_toArray] at h; simpa using List.exists_mem_of_length_pos h) | (simpa using List.exists_mem_of_length_pos) | (simpa using List.length_filterMap_pos_iff h)"
+          ],
+          [
+            "exists_mem_of_size_pos",
+            "cases xs\nfirst | (simpa using List.length_pos_iff_exists_mem h) | (simp only [List.mem_toArray] at h; simpa using List.length_pos_iff_exists_mem h) | (simpa using List.length_pos_iff_exists_mem) | (simpa using List.exists_mem_of_length_pos h) | (simp only [List.mem_toArray] at h; simpa using List.exists_mem_of_length_pos h) | (simpa using List.exists_mem_of_length_pos) | (simpa using List.length_pos_of_mem h) | (simp only [List.mem_toArray] at h; simpa using List.length_pos_of_mem h) | (simpa using List.length_pos_of_mem) | (simpa using List.length_pos_iff_exists_cons h)"
+          ],
+          [
+            "size_pos_iff_exists_mem",
+            "cases xs\nfirst | (simpa using List.length_pos_iff_exists_mem) | (simpa using List.exists_mem_of_length_pos) | (simpa using List.length_pos_iff_exists_cons) | (simpa using List.length_filter_pos_iff)"
+          ],
+          [
+            "size_pos_iff",
+            "cases xs\nfirst | (simpa using List.length_pos_iff) | (simpa using List.ne_nil_iff_length_pos) | (simpa using List.ne_nil_of_length_pos) | (simpa using List.length_eq_zero_iff)"
+          ],
+          [
+            "size_eq_one_iff",
+            "cases xs\nfirst | (simpa using List.length_eq_one_iff) | (simpa using List.exists_cons_of_length_eq_add_one) | (simpa using List.length_pos_iff_exists_cons) | (simpa using List.length_pos_iff_exists_mem)"
+          ]
+        ],
+        "base_only_losses": []
+      },
+      "M6_vs_M5b_Carve": {
+        "delta_pp": 7.9999999999999964,
+        "m6_only_wins": [
+          [
+            "size_pos_of_mem",
+            "cases xs\nfirst | (simpa using List.length_pos_of_mem h) | (simp only [List.mem_toArray] at h; simpa using List.length_pos_of_mem h) | (simpa using List.length_pos_of_mem) | (simpa using List.length_pos_iff_exists_mem h) | (simp only [List.mem_toArray] at h; simpa using List.length_pos_iff_exists_mem h) | (simpa using List.length_pos_iff_exists_mem) | (simpa using List.exists_mem_of_length_pos h) | (simp only [List.mem_toArray] at h; simpa using List.exists_mem_of_length_pos h) | (simpa using List.exists_mem_of_length_pos) | (simpa using List.length_filterMap_pos_iff h)"
+          ],
+          [
+            "exists_mem_of_size_pos",
+            "cases xs\nfirst | (simpa using List.length_pos_iff_exists_mem h) | (simp only [List.mem_toArray] at h; simpa using List.length_pos_iff_exists_mem h) | (simpa using List.length_pos_iff_exists_mem) | (simpa using List.exists_mem_of_length_pos h) | (simp only [List.mem_toArray] at h; simpa using List.exists_mem_of_length_pos h) | (simpa using List.exists_mem_of_length_pos) | (simpa using List.length_pos_of_mem h) | (simp only [List.mem_toArray] at h; simpa using List.length_pos_of_mem h) | (simpa using List.length_pos_of_mem) | (simpa using List.length_pos_iff_exists_cons h)"
+          ]
+        ],
+        "base_only_losses": []
+      }
+    }
+  },
+  "_OVERALL": {
+    "total_n": 125,
+    "arms": {
+      "B0": {
+        "solved": 52,
+        "rate": 0.416,
+        "calls_per_thm": 13.408,
+        "lean_ms_per_thm": 2090.0343418000266,
+        "py_maint_ms_per_thm": 8.853037467226386,
+        "maint_pct": 0.42179668879218707,
+        "carved_unconnected": 0,
+        "macro_wins": 0
+      },
+      "M1": {
+        "solved": 51,
+        "rate": 0.408,
+        "calls_per_thm": 13.896,
+        "lean_ms_per_thm": 3117.677656329237,
+        "py_maint_ms_per_thm": 0.5411910004913807,
+        "maint_pct": 0.01735577350367268,
+        "carved_unconnected": 0,
+        "macro_wins": 0
+      },
+      "M2": {
+        "solved": 61,
+        "rate": 0.488,
+        "calls_per_thm": 14.272,
+        "lean_ms_per_thm": 3776.1225876617245,
+        "py_maint_ms_per_thm": 10.196570107713342,
+        "maint_pct": 0.2693003331953731,
+        "carved_unconnected": 0,
+        "macro_wins": 0
+      },
+      "M4_StepA": {
+        "solved": 77,
+        "rate": 0.616,
+        "calls_per_thm": 11.928,
+        "lean_ms_per_thm": 3394.250518863555,
+        "py_maint_ms_per_thm": 0.7190044899471104,
+        "maint_pct": 0.021178525609764184,
+        "carved_unconnected": 0,
+        "macro_wins": 0
+      },
+      "M5a_NoCarve": {
+        "solved": 79,
+        "rate": 0.632,
+        "calls_per_thm": 10.984,
+        "lean_ms_per_thm": 2881.5614828583784,
+        "py_maint_ms_per_thm": 10.228229110594839,
+        "maint_pct": 0.3536989245193283,
+        "carved_unconnected": 0,
+        "macro_wins": 0
+      },
+      "M5b_Carve": {
+        "solved": 82,
+        "rate": 0.656,
+        "calls_per_thm": 10.864,
+        "lean_ms_per_thm": 2617.7923715044744,
+        "py_maint_ms_per_thm": 9.871562596410513,
+        "maint_pct": 0.3756782771305301,
+        "carved_unconnected": 177,
+        "macro_wins": 0
+      },
+      "M6_TreeRSI": {
+        "solved": 84,
+        "rate": 0.672,
+        "calls_per_thm": 9.968,
+        "lean_ms_per_thm": 2370.561005861964,
+        "py_maint_ms_per_thm": 9.402724810410291,
+        "maint_pct": 0.39507849171104314,
+        "carved_unconnected": 170,
+        "macro_wins": 27
+      }
+    },
+    "delta_M6_vs_B0_pp": 25.600000000000005,
+    "delta_M6_vs_M1_pp": 26.400000000000006,
+    "delta_M6_vs_M2_pp": 18.400000000000006,
+    "delta_M6_vs_M4_StepA_pp": 5.600000000000005,
+    "delta_M6_vs_M5a_NoCarve_pp": 4.0000000000000036,
+    "delta_M6_vs_M5b_Carve_pp": 1.6000000000000014
+  },
+  "_HARD4_NO_SUBLIST": {
+    "total_n": 100,
+    "arms": {
+      "B0": {
+        "solved": 48,
+        "rate": 0.48,
+        "calls_per_thm": 13.25,
+        "lean_ms_per_thm": 2110.3148637805134
+      },
+      "M1": {
+        "solved": 45,
+        "rate": 0.45,
+        "calls_per_thm": 14.13,
+        "lean_ms_per_thm": 3365.734278371674
+      },
+      "M2": {
+        "solved": 56,
+        "rate": 0.56,
+        "calls_per_thm": 13.56,
+        "lean_ms_per_thm": 3985.9154680912616
+      },
+      "M4_StepA": {
+        "solved": 57,
+        "rate": 0.57,
+        "calls_per_thm": 12.99,
+        "lean_ms_per_thm": 3869.5442821388133
+      },
+      "M5a_NoCarve": {
+        "solved": 59,
+        "rate": 0.59,
+        "calls_per_thm": 11.89,
+        "lean_ms_per_thm": 3222.2201384347863
+      },
+      "M5b_Carve": {
+        "solved": 62,
+        "rate": 0.62,
+        "calls_per_thm": 11.75,
+        "lean_ms_per_thm": 2862.21001292055
+      },
+      "M6_TreeRSI": {
+        "solved": 64,
+        "rate": 0.64,
+        "calls_per_thm": 10.95,
+        "lean_ms_per_thm": 2661.348701476236
+      }
+    },
+    "delta_M6_vs_B0_pp": 16.000000000000004,
+    "delta_M6_vs_M1_pp": 19.0,
+    "delta_M6_vs_M2_pp": 7.9999999999999964,
+    "delta_M6_vs_M4_StepA_pp": 7.000000000000006,
+    "delta_M6_vs_M5a_NoCarve_pp": 5.000000000000004,
+    "delta_M6_vs_M5b_Carve_pp": 2.0000000000000018
+  }
+}
