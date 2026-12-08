@@ -589,6 +589,285 @@ def test_t16_full_rollback_witness_disjoint_nsvars_1char_and_presets() -> None:
     print("[PASS] T16: Full atomic rollback, multi-branch witness, disjoint credit, ns-vars, 1-char rel, & Stage 2B presets verified!")
 
 
+def test_t17_runner_serialization_validator_and_cap_telemetry() -> None:
+    """T17: Closes Codex P0-1 (`AttemptRecord` serialization), P0-2 (unified fail-closed validator &
+    confirmatory gating), P0-3 (explicit cap-event telemetry incl. 961ms refusal), & P1-3 (finalized ledger)."""
+    import tempfile
+    import time as _t
+    from cai_v2.accounting import AttemptRecord, TheoremBudgetLedger
+    from cai_v2.run_stage2b_holdout import (
+        BUDGET_PROFILES,
+        _compact_theorem_record,
+        analyze_experiment,
+        validate_checkpoint,
+    )
+
+    # 1. P0-1: `_compact_theorem_record` on real `AttemptRecord` dataclass (zero `.get()` AttributeError!)
+    lg = TheoremBudgetLedger("t_demo", wall_cap_s=1.0, max_launched_calls=4)
+    lg.record_attempt(AttemptRecord(
+        batch_idx=1, pos_in_batch=0, tactic="rfl", atoms_submitted=1,
+        source_kind="base", macro_id=None, status="proved",
+        worker_elapsed_ms=12.5, wall_at_finish_ms=14.0, error_head="", axioms=[],
+    ))
+    lg.mark_solved("rfl", "base", None, [], finish_wall_ms=14.0)
+    lg.finalize()
+    rec = _compact_theorem_record(
+        lg,
+        {"name": "t_demo", "fq_name": "Demo.t_demo"},
+        {"idx": 0, "in_dev_upstream_dag": False, "in_dev_effective_header": False, "never_exposed_in_dev": True, "touches_dev_carrier_type": False, "in_track2_neural_panel": False},
+    )
+    assert rec["attempts"][0]["status"] == "proved" and rec["attempts"][0]["worker_elapsed_ms"] == 12.5
+
+    # 2. P0-3 & P1-3: 961ms wall refusal triggers `wall_was_bound()`; finalized unsolved ledger CANNOT reopen!
+    lg961 = TheoremBudgetLedger("t_961", wall_cap_s=1.0, max_launched_calls=10)
+    lg961.t_start = _t.perf_counter() - 0.961  # 39ms left <= 50ms admission guard!
+    meta_0 = {"is_module": False, "imports": ["import Init.Core"], "preamble_decls": [], "namespaces": []}
+    row_0 = {"name": "t", "clean_name": "_cv2_t", "sig": "theorem _cv2_t : True", "section_vars": []}
+    with LeanVerifierBackend(mode="subprocess", n_workers=1) as bk:
+        bk.check_tactic_verified = lambda *a, **kw: (True, 1.0, "", False, [])  # type: ignore[method-assign]
+        w, _ = bk.run_batch_with_ledger(meta_0, [], row_0, [{"tactic": "trivial", "source_kind": "base"}], [], lg961, batch_idx=1)
+        assert w is None and lg961.wall_cap_refusals == 1 and lg961.wall_was_bound() is True
+
+        # Finalized unsolved ledger with spare budget rejects any subsequent batch!
+        lg_fin = TheoremBudgetLedger("t_fin", wall_cap_s=10.0, max_launched_calls=10)
+        lg_fin.finalize()
+        w2, _ = bk.run_batch_with_ledger(meta_0, [], row_0, [{"tactic": "trivial", "source_kind": "base"}], [], lg_fin, batch_idx=1)
+        assert w2 is None and lg_fin.solved is False and lg_fin.launched_calls == 0
+
+    # 3. P0-2: Unified validator rejects wrong SHA, wrong budget, missing `replayed_count`, uncertified replay!
+    bud = dict(BUDGET_PROFILES["wall_only_5s"])
+    mod_spec = {
+        "family": "F1", "label": "M1", "module": "M1.lean",
+        "orderings": {"source": [0]},
+        "targets": [{"idx": 0, "fq_name": "M1.t0"}],
+    }
+    good_payload = {
+        "manifest_sha256": "sha_good", "family": "F1", "label": "M1", "module": "M1.lean",
+        "ordering": "source", "arm": "CTMR_Flat", "backend": "persistent", "n_workers": 4,
+        "budget": bud, "n": 1, "solved": 1,
+        "replay_certified": {"ok": True, "has_axiom_decl": False, "timed_out": False, "rc": 0, "bad_axioms": [], "replayed_count": 1, "expected_count": 1},
+        "per_theorem": [{"fq_name": "M1.t0", "solved": True}],
+    }
+    assert validate_checkpoint(good_payload, expected_sha="sha_good", expected_budget=bud, expected_backend="persistent", expected_n_workers=4, mod_spec=mod_spec, expected_ordering="source", expected_arm="CTMR_Flat")[0] is True
+    for mut_k, mut_v in [
+        ("manifest_sha256", "sha_bad"),
+        ("replay_certified", {"ok": True, "checked": 1}),  # old wrong key MUST fail!
+        ("replay_certified", {"ok": False, "replayed_count": 0, "expected_count": 1}),
+    ]:
+        bad_p = dict(good_payload)
+        bad_p[mut_k] = mut_v
+        assert validate_checkpoint(bad_p, expected_sha="sha_good", expected_budget=bud, expected_backend="persistent", expected_n_workers=4, mod_spec=mod_spec, expected_ordering="source", expected_arm="CTMR_Flat")[0] is False
+    print("[PASS] T17: AttemptRecord serialization, unified fail-closed validator, 961ms cap telemetry, & finalized-ledger guard verified!")
+
+
+def test_t18_fresh_backend_bridge_parity_and_fixed_inference() -> None:
+    """T18: Closes Codex P0-4 (1 fresh backend per stream), P0-6 (`Flat_BridgeAssist` == `CTMR` premise
+    retrieval parity incl. translated query & carrier-only candidates), & P0-7 (fixed 7-contrast family
+    + adjusted solve-rate lower-bound noninferiority rejecting -30pp time-shortcut passes!)."""
+    import json as _json
+    import tempfile
+    from unittest.mock import patch
+    import cai_v2.run_stage2b_holdout as r2b
+    from cai_v2.hegel_operators import CarrierWormholeEngine
+    from cai_v2.upstream_dag import tokenize_lean_expr
+
+    # 1. P0-6: Synthetic capture index proves CTMR & BridgeAssist receive IDENTICAL translated carrier query!
+    class CaptureIdx:
+        def __init__(self) -> None:
+            self.queries: list = []
+        def retrieve_bridges(self, outer: str, carrier: str, query: str, k: int = 6):
+            if "no_bridges" in query:
+                return []
+            return [{"name": "Wrap.size_eq_length", "lhs_tokens": tokenize_lean_expr("Wrap.size"), "rhs_tokens": tokenize_lean_expr("Carrier.length")}]
+        def retrieve(self, query: str, k: int = 6, strict_ns: str = "", exclude_substrings=()):
+            self.queries.append((strict_ns, query))
+            if "length" in query:
+                return [{"name": "Carrier.translated", "kind": "eq"}]
+            return [{"name": "Carrier.untranslated", "kind": "eq"}]
+
+    ti = {"Wrap": {"kind": "structure", "short_name": "Wrap", "carrier_type": "Carrier", "carrier_proj": "toCarrier"}}
+    st_tr = {"data_vars": ["w"], "data_types": {"w": "Wrap"}, "hyp_vars": [], "hyps": [("w", "Wrap")], "goal": "Wrap.size w = 0", "raw_constants": []}
+    idx_wh, idx_ba = CaptureIdx(), CaptureIdx()
+    t_wh = CarrierWormholeEngine(ti, idx_wh).propose_wormhole_tactics(st_tr)
+    t_ba = CarrierWormholeEngine(ti, idx_ba).propose_bridge_assist_tactics(st_tr, has_grind=True)
+    assert idx_wh.queries == idx_ba.queries, (idx_wh.queries, idx_ba.queries)
+    assert any("Carrier.translated" in x["tactic"] for x in t_wh)
+    assert any("Carrier.translated" in x["tactic"] for x in t_ba) and not any("cases w" in x["tactic"] for x in t_ba)
+    # Carrier-only candidate emitted by BridgeAssist even when bridges are absent!
+    st_nb = dict(st_tr, goal="no_bridges w = 0")
+    t_ba_nb = CarrierWormholeEngine(ti, CaptureIdx()).propose_bridge_assist_tactics(st_nb, has_grind=True)
+    assert any("Carrier.untranslated" in x["tactic"] for x in t_ba_nb), t_ba_nb
+
+    # 2. P0-7: Synthetic 20-module panel with 31% time reduction & -30pp adjusted solve LB MUST reject CTMR_Robust!
+    arms = ["B0_Plus", "Flat_Strong", "Flat_BridgeAssist", "Core_FrozenSched", "CTMR_NoWormhole", "CTMR_NoMacro", "CTMR_Flat", "CTMR_Robust"]
+    ords = ["source", "reversed", "perm_101", "perm_202", "perm_303"]
+    bud = dict(r2b.BUDGET_PROFILES["wall_only_5s"])
+    mods = []
+    for fi in range(5):
+        for mi in range(4):
+            lb = f"F{fi}_M{mi}"
+            mods.append({
+                "family": f"F{fi}", "label": lb, "module": f"{lb}.lean",
+                "orderings": {o: [0, 1] for o in ords},
+                "targets": [{"idx": 0, "fq_name": f"{lb}.t0"}, {"idx": 1, "fq_name": f"{lb}.t1"}],
+            })
+    man = {
+        "manifest_sha256": "synth_sha", "preregistered_arms": arms, "preregistered_orderings": ords,
+        "modules": mods,
+    }
+    with tempfile.TemporaryDirectory() as td:
+        exp_dir = Path(td)
+        for m in mods:
+            for o in ords:
+                for a in arms:
+                    # CTMR_Flat solves 2/2 (5000ms), CTMR_Robust solves 1/2 (3000ms -> -40% time, -50pp solve!)
+                    if a == "CTMR_Robust":
+                        svs, cap = [True, False], 3000.0
+                    elif a == "CTMR_Flat":
+                        svs, cap = [True, True], 5000.0
+                    else:
+                        svs, cap = [False, False], 5000.0
+                    s_cnt = sum(svs)
+                    cell = {
+                        "manifest_sha256": "synth_sha", "family": m["family"], "label": m["label"],
+                        "module": m["module"], "ordering": o, "arm": a, "backend": "persistent", "n_workers": 4,
+                        "budget": bud, "n": 2, "solved": s_cnt, "mean_capped_ms": cap, "mean_wall_ms": cap,
+                        "mean_launched_calls": 2.0, "mean_atoms_submitted": 4.0,
+                        "wall_bound_count": 0, "call_bound_count": 0, "atom_bound_count": 0,
+                        "replay_certified": {"ok": True, "has_axiom_decl": False, "timed_out": False, "rc": 0, "bad_axioms": [], "replayed_count": s_cnt, "expected_count": s_cnt},
+                        "per_theorem": [
+                            {"fq_name": m["targets"][i]["fq_name"], "solved": svs[i], "never_exposed_in_dev": True,
+                             "in_dev_upstream_dag": False, "in_dev_effective_header": False, "touches_dev_carrier_type": False}
+                            for i in range(2)
+                        ],
+                    }
+                    r2b._ckpt_path(exp_dir, m["label"], o, a).write_text(_json.dumps(cell), encoding="utf-8")
+        rep = r2b.analyze_experiment(man, exp_dir, arms, ords, expected_budget=bud, expected_backend="persistent", expected_n_workers=4, n_boot=500)
+        assert rep["fixed_contrast_family_size"] == 7
+        assert rep["confirmatory_eligible"] is True
+        assert rep["acceptance_gates"]["scheduler_extension_gate"]["pass"] is False, rep["acceptance_gates"]
+        assert rep["acceptance_gates"]["scheduler_extension_gate"]["verdict"] == "DEMOTE_TO_CTMR_FLAT"
+
+        # If a nonbinding call_bound_count > 0 occurs on a wall_only run, confirmatory gates MUST be withheld!
+        p0 = r2b._ckpt_path(exp_dir, "F0_M0", "source", "CTMR_Flat")
+        c0 = _json.loads(p0.read_text(encoding="utf-8"))
+        c0["call_bound_count"] = 1
+        p0.write_text(_json.dumps(c0), encoding="utf-8")
+        rep_nb = r2b.analyze_experiment(man, exp_dir, arms, ords, expected_budget=bud, expected_backend="persistent", expected_n_workers=4, n_boot=200)
+        assert rep_nb["confirmatory_eligible"] is False and not rep_nb["acceptance_gates"]
+
+    # 3. P0-4: Mocked 2-stream `run_module_holdout` creates 2 distinct fresh backends!
+    created_backends: list = []
+    class FakeBackend:
+        def __init__(self, mode="persistent", n_workers=1):
+            self.n_workers = n_workers
+            created_backends.append(self)
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def warmup_prefix(self, hdr): pass
+        def run_batch_with_ledger(self, meta, extra, row, batch, proved, ledger, batch_idx=1, **kw):
+            ledger.charge_submission(1, ["trivial"])
+            ledger.mark_solved("trivial", "base", None, [], finish_wall_ms=5.0)
+            return batch[0], []
+
+    mod_m = {
+        "family": "F1", "label": "M_MOCK", "module": "Init/Data/Nat/MinMax.lean", "extra_imports": [],
+        "orderings": {"source": [0], "reversed": [0]},
+        "targets": [{"idx": 0, "fq_name": "Mock.t0", "in_dev_upstream_dag": False, "in_dev_effective_header": False, "never_exposed_in_dev": True, "touches_dev_carrier_type": False, "in_track2_neural_panel": False}],
+    }
+    fake_row = {"name": "t0", "fq_name": "Mock.t0", "clean_name": "_cv2_t0", "sig": "theorem _cv2_t0 : True", "section_vars": []}
+    fake_st = {"data_vars": [], "data_types": {}, "hyp_vars": [], "hyps": [], "goal": "True", "primary_head": "True", "head_syms": ["True"], "bin_rel": None}
+    with tempfile.TemporaryDirectory() as td2:
+        with patch.object(r2b, "parse_file_preamble_and_theorems", return_value=({"is_module": False, "imports": [], "preamble_decls": []}, [fake_row])), \
+             patch.object(r2b, "get_initial_state", return_value=(fake_st, 1.0)), \
+             patch.object(r2b, "reflect_types_and_relations", return_value={}), \
+             patch.object(r2b, "UpstreamDAGIndex", return_value=None), \
+             patch.object(r2b, "LeanVerifierBackend", FakeBackend), \
+             patch.object(r2b, "certify_full_arm_replay", return_value={"ok": True, "has_axiom_decl": False, "timed_out": False, "rc": 0, "bad_axioms": [], "replayed_count": 1, "expected_count": 1}):
+            r2b.run_module_holdout(mod_m, "sha_m", Path(td2), ["CTMR_Flat"], ["source", "reversed"], "persistent", 1, bud)
+    assert len(created_backends) == 2 and created_backends[0] is not created_backends[1]
+    print("[PASS] T18: Fresh per-stream backend, BridgeAssist==CTMR retrieval parity, & fixed 7-contrast noninferiority inference verified!")
+
+
+def test_t19_macro_indentation_and_lightweight_rollback() -> None:
+    """T19: Closes Codex P0-8 (indentation-preserving macro witness), P1-1 (clean empty bucket deletion
+    on library rollback), & P1-2 (lightweight wormhole snapshot NEVER deep-copies `upstream_idx`)."""
+    from cai_v2.hegel_operators import CarrierWormholeEngine
+    from cai_v2.prover_engine import ContinualTheoremLibrary
+
+    # 1. P0-8: Flattened-indentation 5-line script MUST fail extraction; exact nested script succeeds & preserves indent!
+    mlib = TypedMacroLibrary()
+    st_m = {"data_vars": ["l", "r"], "data_types": {"l": "List", "r": "List"}, "hyp_vars": [],
+            "hyps": [("l", "List Nat"), ("r", "List Nat")], "goal": "Q l r", "primary_head": "Q", "head_syms": ["Q"]}
+    flattened = "induction l generalizing r\n· simp_all\n· induction r\n· simp_all\n· first | simp | rfl | omega"
+    assert mlib.extract_and_lift("flat_bad", 1, flattened, st_m, {}, set()) is None
+    nested_ok = "induction l generalizing r\n· simp_all\n· induction r\n  · simp_all\n  · first | simp | rfl | omega"
+    m_ok = mlib.extract_and_lift("nested_ok", 2, nested_ok, st_m, {}, set())
+    assert m_ok is not None and "  · $BRANCH_SPLIT_CLOSER" in m_ok.ast_template
+
+    # 2. P1-1: `rollback_theorem` deletes newly created empty `by_head` / `refl_pivots` keys!
+    lib = ContinualTheoremLibrary()
+    row_r = {"name": "r_refl", "clean_name": "_cv2_r_refl", "sig": "theorem _cv2_r_refl (x : Nat) : FooRel x x", "section_vars": []}
+    st_r = {"data_vars": ["x"], "hyp_vars": [], "hyps": [("x", "Nat")], "goal": "FooRel x x", "primary_head": "FooRel", "head_syms": ["FooRel"], "bin_rel": None}
+    lib.add_verified(row_r, st_r, "trivial")
+    assert "FooRel" in lib.by_head
+    lib.rollback_theorem("_cv2_r_refl")
+    assert "FooRel" not in lib.by_head and not lib.refl_pivots and not lib.forward_rules
+
+    # 3. P1-2: `CarrierWormholeEngine.snapshot_mutable_state` NEVER copies immutable `upstream_idx`!
+    class PoisonIdx:
+        def __deepcopy__(self, memo):
+            raise AssertionError("upstream_idx must NEVER be deep-copied during rollback snapshot!")
+    poison = PoisonIdx()
+    eng = CarrierWormholeEngine({}, poison)  # type: ignore[arg-type]
+    snap = eng.snapshot_mutable_state()
+    eng.total_wormhole_wins = 99
+    eng.restore_mutable_state(snap)
+    assert eng.total_wormhole_wins == 0 and eng.upstream_idx is poison
+    print("[PASS] T19: Indentation-preserving macro witness, clean bucket rollback, & zero-copy wormhole snapshot verified!")
+
+
+def test_t20_mincut_multiline_nested_pubsec_and_nonleading_1char() -> None:
+    """T20: Closes Codex P1-4 (multiline `rw [h]\\n  at goal` + compound `constructor; constructor`),
+    P1-5 (nested `public section` variable scoping), & P1-6 (non-leading `¬r n` 1-char reflection)."""
+    from unittest.mock import patch
+    import cai_v2.lean_backend as lb
+
+    # 1. P1-4: Multiline `rw [h]\n  at goal` is parsed as `loc="goal"`, NOT `"__GOAL__"`!
+    st_0 = {"primary_head": "Eq", "head_syms": ["Eq"], "hyps": [], "goal": "a = b"}
+    b = MinCutFailureBlanket("e20", st_0, {})
+    b.ingest_failure("rw [h]", "tactic 'rewrite' failed, did not find an occurrence of the pattern", False, st_0)
+    assert b.check_fail_certificate("rw [h]\n  at goal") is None, "Must NOT prune indented `at goal`!"
+    # Compound `constructor; constructor` failure must NOT certify `no_constructor`!
+    b2 = MinCutFailureBlanket("e20b", st_0, {})
+    b2.ingest_failure("constructor; constructor", "tactic `constructor` failed, no applicable constructor", False, st_0)
+    assert b2.no_constructor is False and b2.check_fail_certificate("constructor") is None
+
+    # 2. P1-5: Nested `namespace A; public section; variable [BEq α]; end; theorem t2` does NOT leak `[BEq α]`!
+    class FakeSrc:
+        def __init__(self, text: str): self.text = text
+        def __truediv__(self, _k: str): return self
+        def exists(self) -> bool: return True
+        def read_text(self, **_kw) -> str: return self.text
+
+    src_ps = "prelude\nimport Init.Core\nnamespace A\npublic section\nvariable [BEq α]\ntheorem t1 : True := by trivial\nend\ntheorem t2 : True := by trivial\nend A\n"
+    with patch.object(lb, "LEAN_SRC", FakeSrc(src_ps)):
+        meta_ps, rows_ps = lb.parse_file_preamble_and_theorems("test_ps.lean")
+        by_ps = {r["name"]: r for r in rows_ps}
+        assert not any("BEq" in d for d in meta_ps["preamble_decls"]), meta_ps["preamble_decls"]
+        assert by_ps["t1"]["section_vars"] == ["variable [BEq α]"]
+        assert by_ps["t2"]["section_vars"] == []
+
+    # 3. P1-6: Non-leading 1-char lowercase relation `¬r n` retained in `raw_constants` & reflected!
+    meta_r = {"is_module": False, "imports": ["import Init.Core"], "preamble_decls": ["inductive r : Nat → Prop | mk : r 0"], "namespaces": []}
+    row_r = {"name": "not_r", "clean_name": "_cv2_not_r", "sig": "theorem _cv2_not_r (n : Nat) : ¬r n", "section_vars": []}
+    st_r, _ = lb.get_initial_state(meta_r, [], row_r)
+    assert "r" in st_r.get("raw_constants", []), st_r
+    ti_r = lb.reflect_types_and_relations(meta_r, [], [st_r])
+    assert "r" in ti_r and ti_r["r"]["is_prop"] is True, ti_r
+    print("[PASS] T20: Multiline rw/constructor blanket shields, nested public section vars, & non-leading `¬r n` reflection verified!")
+
+
 if __name__ == "__main__":
     test_t1_section_instance_soundness()
     test_t2_sorry_and_admitted_dependency_gate()
@@ -606,4 +885,8 @@ if __name__ == "__main__":
     test_t14_blanket_soundness_orientation_location_using()
     test_t15_codex_pass2_edge_cases()
     test_t16_full_rollback_witness_disjoint_nsvars_1char_and_presets()
-    print("\n=== ALL 16/16 A8 INTEGRITY, SOUNDNESS & COUNTEREXAMPLE TESTS PASSED! ===")
+    test_t17_runner_serialization_validator_and_cap_telemetry()
+    test_t18_fresh_backend_bridge_parity_and_fixed_inference()
+    test_t19_macro_indentation_and_lightweight_rollback()
+    test_t20_mincut_multiline_nested_pubsec_and_nonleading_1char()
+    print("\n=== ALL 20/20 A8 INTEGRITY, SOUNDNESS & COUNTEREXAMPLE TESTS PASSED! ===")

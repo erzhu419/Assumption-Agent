@@ -86,11 +86,18 @@ class TheoremBudgetLedger:
 
         self.t_start = time.perf_counter()
         self.t_end: Optional[float] = None
+        self.finalized: bool = False
 
         # Three primary ledgers
         self.launched_calls: int = 0
         self.atoms_submitted: int = 0
         self.atoms_on_winning_path: int = 0
+
+        # Explicit cap-binding telemetry (`Codex P0-3`: tracks actual cap refusals/shortenings/truncations!)
+        self.wall_cap_refusals: int = 0
+        self.wall_cap_shortened_reqs: int = 0
+        self.call_cap_truncations: int = 0
+        self.atom_cap_truncations: int = 0
 
         # Diagnostic breakdowns (explicitly separated from true wall_clock_ms!)
         self.worker_cpu_sum_ms: float = 0.0
@@ -165,6 +172,7 @@ class TheoremBudgetLedger:
         """
         eff_ms = finish_wall_ms if finish_wall_ms is not None else ((time.perf_counter() - self.t_start) * 1e3)
         if eff_ms > self.wall_cap_s * 1e3:
+            self.wall_cap_refusals += 1
             return False
         self.solved = True
         self.win_tactic = tactic
@@ -186,6 +194,7 @@ class TheoremBudgetLedger:
             return False
         self.t_end += post_ms / 1e3
         if self.elapsed_s() > self.wall_cap_s:
+            self.wall_cap_refusals += 1
             self.solved = False
             self.win_tactic = None
             self.win_source_kind = None
@@ -201,8 +210,29 @@ class TheoremBudgetLedger:
         return True
 
     def finalize(self) -> None:
+        self.finalized = True
         if self.t_end is None:
             self.t_end = time.perf_counter()
+
+    def wall_was_bound(self) -> bool:
+        return bool(
+            self.wall_cap_refusals > 0
+            or self.wall_cap_shortened_reqs > 0
+            or self.late_ignored_count > 0
+            or ((not self.solved) and (self.elapsed_s() >= self.wall_cap_s))
+        )
+
+    def call_was_bound(self) -> bool:
+        return bool(
+            self.call_cap_truncations > 0
+            or ((not self.solved) and (self.launched_calls >= self.max_launched_calls))
+        )
+
+    def atom_was_bound(self) -> bool:
+        return bool(
+            self.atom_cap_truncations > 0
+            or (self.max_atoms is not None and (not self.solved) and (self.atoms_submitted >= self.max_atoms))
+        )
 
     def capped_time_ms(self) -> float:
         """Primary efficiency metric (6 Pro Max §B6): actual wall-clock if solved, wall_cap_ms if failed."""

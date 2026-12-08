@@ -169,7 +169,9 @@ def parse_file_preamble_and_theorems(rel_path: str, max_cands: int = 80) -> Tupl
             preamble_decls.append(s)
         elif re.match(r"^(?:(?:@\[[^\]]*\]\s*)?(?:public|private|noncomputable)\s+)*section(?:\s+([A-Za-z0-9_.]+))?\s*$", s):
             m_sec = re.match(r"^(?:(?:@\[[^\]]*\]\s*)?(?:public|private|noncomputable)\s+)*section(?:\s+([A-Za-z0-9_.]+))?\s*$", s)
-            is_pub = s in ("public section", "@[expose] public section")
+            # Only an outer top-level `public section` wraps the whole file; nested `public section`
+            # inside a namespace/section is a real local scope whose variables expire at `end`!
+            is_pub = (s in ("public section", "@[expose] public section")) and (len(scope_stack) == 0)
             scope_stack.append({"kind": "section", "name": m_sec.group(1), "is_root_pub": is_pub, "vars": []})
             if is_pub:
                 preamble_decls.append(s)
@@ -194,8 +196,8 @@ def parse_file_preamble_and_theorems(rel_path: str, max_cands: int = 80) -> Tupl
             continue
         m_sec_in = re.match(r"^(?:(?:@\[[^\]]*\]\s*)?(?:public|private|noncomputable)\s+)*section(?:\s+([A-Za-z0-9_.]+))?\s*$", s_line)
         if m_sec_in:
-            is_pub = s_line in ("public section", "@[expose] public section")
-            scope_stack.append({"kind": "section", "name": m_sec_in.group(1), "is_root_pub": is_pub, "vars": []})
+            # Any `section` appearing inside the theorem body is a local scope (never a file-wide root section).
+            scope_stack.append({"kind": "section", "name": m_sec_in.group(1), "is_root_pub": False, "vars": []})
             i += 1
             continue
         m_end_in = re.match(r"^end(?:\s+([A-Za-z0-9_.]+))?\s*$", s_line)
@@ -908,10 +910,20 @@ class LeanVerifierBackend:
         - Records EVERY worker outcome (including speculative tails alongside a winner!).
         Returns (winning_item_or_None, list_of_failures[(item, err_out, timed_out, worker_ms)]).
         """
-        if not batch_items or ledger.solved or ledger.budget_exhausted():
+        if not batch_items or ledger.solved or ledger.finalized:
+            return None, []
+        if ledger.elapsed_s() >= ledger.wall_cap_s:
+            ledger.wall_cap_refusals += 1
+            return None, []
+        if ledger.launched_calls >= ledger.max_launched_calls:
+            ledger.call_cap_truncations += 1
+            return None, []
+        if ledger.max_atoms is not None and ledger.atoms_submitted >= ledger.max_atoms:
+            ledger.atom_cap_truncations += 1
             return None, []
         rem_wall = ledger.remaining_wall_s()
         if rem_wall <= 0.05:
+            ledger.wall_cap_refusals += 1
             return None, []
 
         # Strictly enforce `max_launched_calls` & `max_atoms` inside the batch API itself
@@ -922,15 +934,19 @@ class LeanVerifierBackend:
         pending_atoms = 0
         for it in batch_items:
             if len(admitted) >= rem_calls:
+                ledger.call_cap_truncations += 1
                 break
             a_cnt = count_tactic_atoms(it["tactic"])
             if ledger.max_atoms is not None and (ledger.atoms_submitted + pending_atoms + a_cnt > ledger.max_atoms):
+                ledger.atom_cap_truncations += 1
                 continue
             admitted.append(it)
             pending_atoms += a_cnt
         if not admitted:
             return None, []
 
+        if rem_wall < per_req_cap_s:
+            ledger.wall_cap_shortened_reqs += 1
         req_timeout = min(per_req_cap_s, rem_wall)
         tactics = [it["tactic"] for it in admitted]
         atom_counts = ledger.charge_submission(len(admitted), tactics)
@@ -1135,9 +1151,17 @@ def get_initial_state(
         raw_st = parse_lean_goals(raw_out, type_info=type_info)
         raw_goal = raw_st.get("goal", "")
         raw_hyps = " ".join(vt for _, vt in raw_st.get("hyps", []))
+        local_raw_vars = {vn for vn, _ in raw_st.get("hyps", [])}
         for tok in re.findall(r"\b([A-Za-z_][A-Za-z0-9_'.?!]*)", raw_goal + " " + raw_hyps):
             short = tok.split(".")[-1]
-            if len(short) >= 2 and short not in LANG_STOP_SYMS and tok not in raw_consts:
+            # Retain 1-char non-local constants (e.g. `¬r n`) so reflection never drops 1-char relations!
+            if (
+                len(short) >= 1
+                and short not in LANG_STOP_SYMS
+                and tok not in local_raw_vars
+                and short not in local_raw_vars
+                and tok not in raw_consts
+            ):
                 raw_consts.append(tok)
         # Enrich `head_syms` with exact raw goal head constants (e.g., `Perm`, `Sublist`, `Subset`, `Array.size`!)
         for tok in re.findall(r"\b([A-Za-z_][A-Za-z0-9_'.?!]*)", raw_goal):

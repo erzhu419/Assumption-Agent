@@ -363,12 +363,27 @@ class ContinualTheoremLibrary:
         self.entries = [e for e in self.entries if e["name"] != clean_name]
         self.lemma_sides.pop(clean_name, None)
         for h in list(self.by_head.keys()):
-            self.by_head[h] = [e for e in self.by_head[h] if e["name"] != clean_name]
+            old_len = len(self.by_head[h])
+            kept = [e for e in self.by_head[h] if e["name"] != clean_name]
+            if kept:
+                self.by_head[h] = kept
+            elif old_len > 0:
+                del self.by_head[h]
         for mp in (self.symm_pivots, self.refl_pivots, self.trans_pivots):
             for k in list(mp.keys()):
-                mp[k] = [x for x in mp[k] if x != clean_name]
+                old_len = len(mp[k])
+                kept = [x for x in mp[k] if x != clean_name]
+                if kept:
+                    mp[k] = kept
+                elif old_len > 0:
+                    del mp[k]
         for k in list(self.forward_rules.keys()):
-            self.forward_rules[k] = [fr for fr in self.forward_rules[k] if fr["name"] != clean_name]
+            old_len = len(self.forward_rules[k])
+            kept = [fr for fr in self.forward_rules[k] if fr["name"] != clean_name]
+            if kept:
+                self.forward_rules[k] = kept
+            elif old_len > 0:
+                del self.forward_rules[k]
 
     def update_pivot_stats(self, tactic: str, solved: bool, timed_out: bool) -> None:
         s = tactic.strip()
@@ -699,6 +714,11 @@ class UnifiedProverSession:
 
         self.lib = ContinualTheoremLibrary() if cfg.use_continual_library else None
         self.wormholes = CarrierWormholeEngine(type_info, self.upstream_idx) if cfg.use_carrier_wormhole else None
+        self.bridge_helper = (
+            CarrierWormholeEngine(type_info, self.upstream_idx)
+            if (cfg.use_bridge_assist and not cfg.use_carrier_wormhole)
+            else None
+        )
         self.macros = TypedMacroLibrary() if cfg.use_typed_macros else None
         self.scheduler = RobustAmbiguityScheduler(mode=cfg.scheduler_mode)
 
@@ -929,7 +949,7 @@ class UnifiedProverSession:
                         3.95, "A_FWD_SAT_GRIND", source_kind="forward_sat",
                     )
 
-        # 5. Hegel Operator 2: Domain-Neutral Cross-Type Carrier Wormholes (OR Flat_BridgeAssist control!)
+        # 5. Hegel Operator 2: Domain-Neutral Cross-Type Carrier Wormholes (OR premise-matched Flat_BridgeAssist!)
         if self.wormholes is not None:
             for wh_it in self.wormholes.propose_wormhole_tactics(state):
                 push(
@@ -937,37 +957,14 @@ class UnifiedProverSession:
                     source_kind=wh_it["source_kind"], macro_id=wh_it["macro_id"],
                     extra={"wormhole_key": wh_it["wormhole_key"]},
                 )
-        elif self.cfg.use_bridge_assist and self.upstream_idx is not None:
-            # Control (`6 Pro Max` §4.4): Give ordinary `simp_all`/`grind` the exact same auto-retrieved
-            # bridge lemmas WITHOUT carrier-unpacking transport (`cases dv; simpa using <carrier_thm>`)!
-            dtypes = state.get("data_types", {})
-            raw_ctx = " ".join(rc for rc in state.get("raw_constants", []) if len(rc) >= 3 and not rc.startswith("u_"))
-            q_br = goal + " " + " ".join(vt for _, vt in state.get("hyps", [])) + " " + raw_ctx
-            b_names: List[str] = []
-            c_names: List[str] = []
-            for dv in dvs:
-                dt = dtypes.get(dv, "")
-                ti_d = self.type_info.get(dt) or self.type_info.get(dt.split(".")[-1])
-                if ti_d and ti_d.get("kind") == "structure" and ti_d.get("carrier_type"):
-                    outer_t = ti_d["short_name"]
-                    carrier_t = ti_d["carrier_type"]
-                    if carrier_t != outer_t:
-                        for b in self.upstream_idx.retrieve_bridges(outer_t, carrier_t, q_br, k=4):
-                            if b["name"] not in b_names:
-                                b_names.append(b["name"])
-                        for c in self.upstream_idx.retrieve(
-                            q_br, k=2, strict_ns=carrier_t, exclude_substrings=(outer_t.lower(),)
-                        ):
-                            if c["name"] not in c_names:
-                                c_names.append(c["name"])
-            if b_names:
-                bs = ", ".join(b_names[:4])
-                push(f"simp_all [{bs}]", 4.35, "A_BRIDGE_ASSIST_SIMP", source_kind="bridge_assist")
-                if c_names:
-                    bcs = ", ".join(b_names[:4] + c_names[:2])
-                    push(f"simp_all [{bcs}]", 4.30, "A_BRIDGE_ASSIST_SIMP_CARR", source_kind="bridge_assist")
-                if self.has_grind:
-                    push(f"grind [{bs}]", 4.25, "A_BRIDGE_ASSIST_GRIND", source_kind="bridge_assist")
+        elif self.bridge_helper is not None:
+            # Premise-matched control (`6 Pro Max` §4.4 / `Codex P0-6`): shares EXACT retrieval query,
+            # bridge-token translation, carrier selection, and caps with CTMR, WITHOUT `cases dv` unpacking!
+            for ba_it in self.bridge_helper.propose_bridge_assist_tactics(state, has_grind=self.has_grind):
+                push(
+                    ba_it["tactic"], 3.9, ba_it["macro_id"],
+                    source_kind=ba_it["source_kind"], macro_id=ba_it["macro_id"],
+                )
 
         # 6. Hegel Operator 3: Genuine Synthesized Typed Macro Bodies (ONLY when enabled!)
         # Base prior sits at `4.15` (below fast base anchors `rfl`/`simp_all`/`grind`); ONLY macros whose
@@ -1017,7 +1014,10 @@ class UnifiedProverSession:
 
             frontier.sort(key=lambda x: x["score"], reverse=True)
             rem_calls = ledger.remaining_calls()
-            batch_sz = min(backend.n_workers, rem_calls, len(frontier))
+            desired_sz = min(backend.n_workers, len(frontier))
+            if rem_calls < desired_sz:
+                ledger.call_cap_truncations += 1
+            batch_sz = min(desired_sz, rem_calls)
             popped: List[dict] = []
             rest: List[dict] = []
             from cai_v2.accounting import count_tactic_atoms
@@ -1028,6 +1028,8 @@ class UnifiedProverSession:
                     popped.append(it)
                     pending_atoms += a_cnt
                 else:
+                    if len(popped) < batch_sz and not ledger.can_submit_atoms(pending_atoms + a_cnt):
+                        ledger.atom_cap_truncations += 1
                     rest.append(it)
             frontier = rest
             if not popped:
@@ -1043,13 +1045,15 @@ class UnifiedProverSession:
 
             t_post = time.perf_counter()
             if win_item is not None and ledger.solved:
-                # Snapshot ALL mutable online learner state BEFORE tentative post-win commit so that
-                # if post-win overhead pushes total time past `wall_cap_s`, we restore BIT-FOR-BIT
-                # exact pre-commit state (`learned_state_after == learned_state_before`) while keeping
-                # spent compute & audit logs recorded!
+                # Snapshot ONLY mutable online learner state BEFORE tentative post-win commit
+                # (NEVER deepcopy immutable `upstream_idx`/`type_info` — closes Codex P1-2!)
                 snap_sched = copy.deepcopy(self.scheduler)
                 snap_macros = copy.deepcopy(self.macros)
-                snap_wh = copy.deepcopy(self.wormholes)
+                snap_wh = (
+                    self.wormholes.snapshot_mutable_state()
+                    if (self.wormholes is not None and win_item.get("wormhole_key"))
+                    else None
+                )
                 snap_piv = copy.deepcopy(self.lib.pivot_u) if self.lib is not None else None
 
                 win_tac = win_item["tactic"]
@@ -1092,7 +1096,8 @@ class UnifiedProverSession:
                     # Full atomic rollback of ALL online learner & library state!
                     self.scheduler = snap_sched
                     self.macros = snap_macros
-                    self.wormholes = snap_wh
+                    if self.wormholes is not None and snap_wh is not None:
+                        self.wormholes.restore_mutable_state(snap_wh)
                     if self.lib is not None:
                         self.lib.rollback_theorem(row["clean_name"])
                         if snap_piv is not None:
@@ -1164,6 +1169,15 @@ class UnifiedProverSession:
                             )
 
             ledger.py_overhead_ms += (time.perf_counter() - t_post) * 1e3
+
+        # Record exact cap-induced termination when non-empty frontier could not continue (`Codex P0-3`!)
+        if (not ledger.solved) and frontier:
+            if ledger.elapsed_s() >= ledger.wall_cap_s:
+                ledger.wall_cap_refusals += 1
+            if ledger.launched_calls >= ledger.max_launched_calls:
+                ledger.call_cap_truncations += 1
+            if ledger.max_atoms is not None and ledger.atoms_submitted >= ledger.max_atoms:
+                ledger.atom_cap_truncations += 1
 
         # Finalize theorem wall-clock ledger FIRST — offline post-hoc shadow diagnostic checks NEVER
         # mutate or delay the theorem's finalized wall-clock, call, or atom ledgers!

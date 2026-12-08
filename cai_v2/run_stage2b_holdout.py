@@ -1,28 +1,28 @@
 #!/usr/bin/env python3
 """Frozen Stage 2B Unseen 5-Family Holdout Confirmation Runner & Cluster-Bootstrap Analyzer.
 
-Strict Protocol Enforcement (`6 Pro Max` Round-2 §4.1–§4.8 + Zero-Leakage G0):
+Strict Protocol Enforcement (`6 Pro Max` Round-2 §4.1–§4.8 + ALL `Codex P0-1..P0-7` Closures):
   1. Loads `cai_v2/holdout_manifest_v1.json` and verifies its SHA-256 integrity hash (fail-closed).
-  2. Executes ONLY the exact 20 frozen modules × 20 frozen `fq_name` targets under the exact
-     frozen orderings (`source`, `reversed`, `perm_101`, `perm_202`, `perm_303`), with COMPLETE
-     session resets between every `(module, ordering, arm, budget)` stream.
-  3. Supports separate resource axes without truncation bias:
-       - Wall-only (`1s / 3s / 5s / 10s`, `max_calls=200` demonstrably nonbinding)
-       - Request-budget (`8 / 20 / 40`, fixed `per_req_cap_s=2.5s`, outer wall cap nonbinding)
-       - Continuity joint (`5s + 20 calls`)
-  4. Runs standalone fail-closed `certify_full_arm_replay` on EVERY `(module, ordering, arm)` stream
-     before atomically committing its compact checkpoint JSON.
-  5. Computes exact paired module-cluster bootstrap (`20,000` family-stratified + unstratified
-     replicates over 20 module clusters), Holm-Bonferroni simultaneous adjustments, LOFO breadth,
-     ordering breadth, Dev-background exposure stratification (`dev_bg=0` vs `dev_bg=1`), and
-     explicit pass/fail verdicts on all 3 preregistered Stage 2B gates.
+  2. Executes ONLY frozen named budget profiles (`wall_only_{1,3,5,10}s`, `req_budget_{8,20,40}`,
+     `continuity_joint_5s_20c`) with explicit cap-event tracking (`wall_cap_refusals`,
+     `wall_cap_shortened_reqs`, `call_cap_truncations`, `atom_cap_truncations`) and withholds
+     confirmatory gates if a required nonbinding limit affects ANY search!
+  3. Fresh, identically warmed `LeanVerifierBackend` per `(module, ordering, arm, budget)` stream
+     (ZERO cross-stream timing/document/respawn carryover!).
+  4. ONE unified fail-closed `validate_checkpoint()` validator enforced identically on commit,
+     resume, AND analysis — verifying SHA-256, cell identity, budget, backend/workers, exact target
+     ordering alignment, `replayed_count == expected_count == solved`, `rc == 0`, `has_axiom_decl == False`,
+     and full distinct preregistered arms & orderings before issuing confirmatory gates.
+  5. Fixed outcome-independent 7-contrast hypothesis family (`FIXED_CONTRAST_FAMILY`) with
+     20,000-replicate paired module-cluster bootstrap (stratified & unstratified), Holm-Bonferroni
+     p-values, simultaneous Bonferroni 95% CIs for BOTH solve rate and capped time, and adjusted
+     lower-bound noninferiority (`simul_ci_pp[0] >= -2.0 pp`) on the scheduler time branch!
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
-import math
 import os
 import random
 import sys
@@ -50,6 +50,62 @@ from cai_v2.upstream_dag import UpstreamDAGIndex
 MANIFEST_PATH = WT / "cai_v2/holdout_manifest_v1.json"
 RESULTS_ROOT = WT / "cai_v2/results_stage2b"
 
+# Frozen named budget profiles (`Codex P0-3` / `6 Pro Max` §4.5):
+# prevents accidental default wall caps on request-budget sweeps and binds nonbinding-limit assertions!
+BUDGET_PROFILES: Dict[str, dict] = {
+    "wall_only_1s": {
+        "profile": "wall_only_1s", "axis": "wall_only",
+        "wall_cap_s": 1.0, "max_calls": 200, "per_req_cap_s": 1.0, "max_atoms": None,
+        "nonbinding_limit": "call_cap",
+    },
+    "wall_only_3s": {
+        "profile": "wall_only_3s", "axis": "wall_only",
+        "wall_cap_s": 3.0, "max_calls": 200, "per_req_cap_s": 2.5, "max_atoms": None,
+        "nonbinding_limit": "call_cap",
+    },
+    "wall_only_5s": {
+        "profile": "wall_only_5s", "axis": "wall_only",
+        "wall_cap_s": 5.0, "max_calls": 200, "per_req_cap_s": 2.5, "max_atoms": None,
+        "nonbinding_limit": "call_cap",
+    },
+    "wall_only_10s": {
+        "profile": "wall_only_10s", "axis": "wall_only",
+        "wall_cap_s": 10.0, "max_calls": 200, "per_req_cap_s": 2.5, "max_atoms": None,
+        "nonbinding_limit": "call_cap",
+    },
+    "req_budget_8": {
+        "profile": "req_budget_8", "axis": "request_budget",
+        "wall_cap_s": 120.0, "max_calls": 8, "per_req_cap_s": 2.5, "max_atoms": None,
+        "nonbinding_limit": "wall_cap",
+    },
+    "req_budget_20": {
+        "profile": "req_budget_20", "axis": "request_budget",
+        "wall_cap_s": 120.0, "max_calls": 20, "per_req_cap_s": 2.5, "max_atoms": None,
+        "nonbinding_limit": "wall_cap",
+    },
+    "req_budget_40": {
+        "profile": "req_budget_40", "axis": "request_budget",
+        "wall_cap_s": 180.0, "max_calls": 40, "per_req_cap_s": 2.5, "max_atoms": None,
+        "nonbinding_limit": "wall_cap",
+    },
+    "continuity_joint_5s_20c": {
+        "profile": "continuity_joint_5s_20c", "axis": "joint",
+        "wall_cap_s": 5.0, "max_calls": 20, "per_req_cap_s": 2.5, "max_atoms": None,
+        "nonbinding_limit": None,
+    },
+}
+
+# Fixed, outcome-independent primary contrast family (`Codex P0-7`): NEVER varies with observed outcomes!
+FIXED_CONTRAST_FAMILY: Tuple[Tuple[str, str, str], ...] = (
+    ("CTMR_Flat_vs_B0_Plus", "CTMR_Flat", "B0_Plus"),
+    ("CTMR_Flat_vs_Flat_Strong", "CTMR_Flat", "Flat_Strong"),
+    ("CTMR_Flat_vs_Flat_BridgeAssist", "CTMR_Flat", "Flat_BridgeAssist"),
+    ("CTMR_Flat_vs_Core_FrozenSched", "CTMR_Flat", "Core_FrozenSched"),
+    ("CTMR_Flat_vs_CTMR_NoWormhole", "CTMR_Flat", "CTMR_NoWormhole"),
+    ("CTMR_Flat_vs_CTMR_NoMacro", "CTMR_Flat", "CTMR_NoMacro"),
+    ("Scheduler_CTMR_Robust_vs_CTMR_Flat", "CTMR_Robust", "CTMR_Flat"),
+)
+
 
 def load_verified_manifest(path: Path = MANIFEST_PATH) -> dict:
     raw = json.loads(path.read_text(encoding="utf-8"))
@@ -61,7 +117,9 @@ def load_verified_manifest(path: Path = MANIFEST_PATH) -> dict:
             f"FAIL-CLOSED manifest SHA-256 mismatch! claimed={claimed_sha} actual={actual_sha}"
         )
     if raw.get("total_families") != 5 or raw.get("total_modules") != 20 or raw.get("total_targets") != 400:
-        raise RuntimeError(f"FAIL-CLOSED manifest dimensions invalid: {raw.get('total_families')}/{raw.get('total_modules')}/{raw.get('total_targets')}")
+        raise RuntimeError(
+            f"FAIL-CLOSED manifest dimensions invalid: {raw.get('total_families')}/{raw.get('total_modules')}/{raw.get('total_targets')}"
+        )
     return raw
 
 
@@ -69,11 +127,88 @@ def _ckpt_path(exp_dir: Path, label: str, ordering: str, arm: str) -> Path:
     return exp_dir / f"{label}__{ordering}__{arm}.json"
 
 
-def _is_valid_ckpt(
-    p: Path,
+def validate_checkpoint(
+    payload: dict,
+    *,
     expected_sha: str,
     expected_budget: dict,
-    expected_n: int,
+    expected_backend: str,
+    expected_n_workers: int,
+    mod_spec: dict,
+    expected_ordering: str,
+    expected_arm: str,
+) -> Tuple[bool, str]:
+    """Single unified fail-closed checkpoint validator for commit, resume, AND analysis (`Codex P0-2`)."""
+    if not isinstance(payload, dict):
+        return False, "payload_not_dict"
+    if payload.get("manifest_sha256") != expected_sha:
+        return False, "manifest_sha256_mismatch"
+    if payload.get("family") != mod_spec["family"]:
+        return False, "family_mismatch"
+    if payload.get("label") != mod_spec["label"]:
+        return False, "label_mismatch"
+    if payload.get("module") != mod_spec["module"]:
+        return False, "module_mismatch"
+    if payload.get("ordering") != expected_ordering:
+        return False, "ordering_mismatch"
+    if payload.get("arm") != expected_arm:
+        return False, "arm_mismatch"
+    if payload.get("backend") != expected_backend:
+        return False, "backend_mismatch"
+    if payload.get("n_workers") != expected_n_workers:
+        return False, "n_workers_mismatch"
+    if payload.get("budget") != expected_budget:
+        return False, "budget_mismatch"
+
+    targets = mod_spec["targets"]
+    perm = mod_spec["orderings"].get(expected_ordering)
+    if perm is None:
+        return False, "unknown_ordering"
+    expected_n = len(targets)
+    if payload.get("n") != expected_n:
+        return False, "n_mismatch"
+
+    per_thm = payload.get("per_theorem")
+    if not isinstance(per_thm, list) or len(per_thm) != expected_n:
+        return False, "per_theorem_len_mismatch"
+    expected_fqs = [targets[idx]["fq_name"] for idx in perm]
+    actual_fqs = [r.get("fq_name") for r in per_thm if isinstance(r, dict)]
+    if actual_fqs != expected_fqs:
+        return False, "target_order_fq_mismatch"
+
+    solved = payload.get("solved")
+    row_solved = sum(1 for r in per_thm if r.get("solved") is True)
+    if solved != row_solved:
+        return False, "solved_count_mismatch"
+
+    rep = payload.get("replay_certified")
+    if not isinstance(rep, dict):
+        return False, "missing_replay_certified"
+    if rep.get("ok") is not True:
+        return False, "replay_not_ok"
+    if rep.get("has_axiom_decl", False) is not False:
+        return False, "replay_has_axiom_decl"
+    if rep.get("timed_out", False) is not False:
+        return False, "replay_timed_out"
+    if rep.get("rc", 0) != 0:
+        return False, "replay_nonzero_rc"
+    if rep.get("bad_axioms"):
+        return False, "replay_bad_axioms"
+    if rep.get("replayed_count") != solved or rep.get("expected_count") != solved:
+        return False, f"replay_counts_mismatch({rep.get('replayed_count')},{rep.get('expected_count')},{solved})"
+    return True, "ok"
+
+
+def _is_valid_ckpt(
+    p: Path,
+    *,
+    expected_sha: str,
+    expected_budget: dict,
+    expected_backend: str,
+    expected_n_workers: int,
+    mod_spec: dict,
+    expected_ordering: str,
+    expected_arm: str,
 ) -> bool:
     if not p.exists():
         return False
@@ -81,14 +216,17 @@ def _is_valid_ckpt(
         d = json.loads(p.read_text(encoding="utf-8"))
     except Exception:
         return False
-    if d.get("manifest_sha256") != expected_sha:
-        return False
-    if d.get("budget") != expected_budget:
-        return False
-    if d.get("n") != expected_n:
-        return False
-    rep = d.get("replay_certified") or {}
-    return bool(rep.get("ok") is True and rep.get("checked") == d.get("solved"))
+    ok, _ = validate_checkpoint(
+        d,
+        expected_sha=expected_sha,
+        expected_budget=expected_budget,
+        expected_backend=expected_backend,
+        expected_n_workers=expected_n_workers,
+        mod_spec=mod_spec,
+        expected_ordering=expected_ordering,
+        expected_arm=expected_arm,
+    )
+    return ok
 
 
 def _atomic_write_json(path: Path, payload: dict) -> None:
@@ -99,24 +237,29 @@ def _atomic_write_json(path: Path, payload: dict) -> None:
 
 
 def _compact_theorem_record(lg, row: dict, meta_target: dict) -> dict:
-    """Compact, lossless verification record (omits huge raw Lean error strings for disk hygiene)."""
-    compact_attempts = [
-        {
-            "tactic": a.get("tactic", "")[:220],
-            "source_kind": a.get("source_kind", ""),
-            "macro_id": a.get("macro_id", ""),
-            "ok": bool(a.get("ok")),
-            "elapsed_ms": round(float(a.get("elapsed_ms", 0.0)), 2),
-            "atoms": int(a.get("atoms_submitted", 0)),
-            "failure_class": a.get("failure_class", ""),
-        }
-        for a in lg.attempts
-    ]
+    """Compact lossless theorem & attempt record via `AttemptRecord.to_dict()` (`Codex P0-1` + `P0-3`!)."""
+    compact_attempts = []
+    for a in lg.attempts:
+        ad = a.to_dict() if hasattr(a, "to_dict") else dict(a)
+        compact_attempts.append({
+            "batch_idx": int(ad.get("batch_idx", 0)),
+            "pos_in_batch": int(ad.get("pos_in_batch", 0)),
+            "tactic": str(ad.get("tactic", ""))[:220],
+            "source_kind": str(ad.get("source_kind", "")),
+            "macro_id": ad.get("macro_id"),
+            "status": str(ad.get("status", "")),
+            "worker_elapsed_ms": round(float(ad.get("worker_elapsed_ms", 0.0)), 2),
+            "wall_at_finish_ms": round(float(ad.get("wall_at_finish_ms", 0.0)), 2),
+            "atoms_submitted": int(ad.get("atoms_submitted", 0)),
+        })
     return {
         "idx": meta_target["idx"],
         "name": row["name"],
         "fq_name": row["fq_name"],
-        "in_dev_bg": bool(meta_target.get("in_dev_upstream_background")),
+        "in_dev_upstream_dag": bool(meta_target.get("in_dev_upstream_dag")),
+        "in_dev_effective_header": bool(meta_target.get("in_dev_effective_header")),
+        "never_exposed_in_dev": bool(meta_target.get("never_exposed_in_dev")),
+        "touches_dev_carrier_type": bool(meta_target.get("touches_dev_carrier_type")),
         "in_track2": bool(meta_target.get("in_track2_neural_panel")),
         "solved": bool(lg.solved),
         "win_tactic": lg.win_tactic,
@@ -130,8 +273,14 @@ def _compact_theorem_record(lg, row: dict, meta_target: dict) -> dict:
         "atoms_on_winning_path": int(lg.atoms_on_winning_path),
         "py_overhead_ms": round(lg.py_overhead_ms, 2),
         "cert_work_ms": round(lg.cert_work_ms, 2),
-        "wall_bound": bool((not lg.solved) and (lg.elapsed_s() >= lg.wall_cap_s * 0.98)),
-        "call_bound": bool((not lg.solved) and (lg.launched_calls >= lg.max_launched_calls)),
+        "wall_cap_refusals": int(lg.wall_cap_refusals),
+        "wall_cap_shortened_reqs": int(lg.wall_cap_shortened_reqs),
+        "call_cap_truncations": int(lg.call_cap_truncations),
+        "atom_cap_truncations": int(lg.atom_cap_truncations),
+        "late_ignored": int(lg.late_ignored_count),
+        "wall_bound": bool(lg.wall_was_bound()),
+        "call_bound": bool(lg.call_was_bound()),
+        "atom_bound": bool(lg.atom_was_bound()),
         "attempts_count": len(compact_attempts),
         "attempts": compact_attempts,
     }
@@ -147,7 +296,11 @@ def run_module_holdout(
     n_workers: int,
     budget: dict,
 ) -> Tuple[str, int, int]:
-    """Run all missing `(ordering, arm)` pairs for ONE Holdout module with shared reflection/DAG setup."""
+    """Run all missing `(ordering, arm)` pairs for ONE Holdout module.
+
+    Every single `(ordering, arm)` stream runs inside its OWN fresh, identically warmed
+    `LeanVerifierBackend` so wall-clock timings carry ZERO cross-stream server/document state (`Codex P0-4`!).
+    """
     label = mod_spec["label"]
     rel_path = mod_spec["module"]
     extra_imports = list(mod_spec["extra_imports"])
@@ -158,14 +311,22 @@ def run_module_holdout(
     for ord_nm in orderings:
         for arm_nm in arms:
             cp = _ckpt_path(exp_dir, label, ord_nm, arm_nm)
-            if not _is_valid_ckpt(cp, manifest_sha, budget, n_targets):
+            if not _is_valid_ckpt(
+                cp,
+                expected_sha=manifest_sha,
+                expected_budget=budget,
+                expected_backend=backend_mode,
+                expected_n_workers=n_workers,
+                mod_spec=mod_spec,
+                expected_ordering=ord_nm,
+                expected_arm=arm_nm,
+            ):
                 pending.append((ord_nm, arm_nm))
 
     if not pending:
         print(f"  [CACHED] {label:18s} | all {len(orderings)*len(arms)} runs already certified", flush=True)
         return label, 0, len(orderings) * len(arms)
 
-    # Parse source file and match exact frozen target `fq_name`s (FAIL-CLOSED if any target missing!)
     meta, all_rows = parse_file_preamble_and_theorems(rel_path, max_cands=120)
     by_fq = {}
     for r in all_rows:
@@ -181,7 +342,7 @@ def run_module_holdout(
     has_grind = any("Init.Grind" in imp for imp in extra_imports)
     has_omega = any("Init.Omega" in imp for imp in extra_imports)
 
-    # Purely initial-state reflection (symmetric across all arms & orderings!)
+    # Purely read-only initial-state reflection & upstream index (symmetric & immutable across all arms/orderings!)
     t_prep0 = time.perf_counter()
     with ThreadPoolExecutor(max_workers=6) as ex:
         raw_states = [st for st, _ in ex.map(lambda r: get_initial_state(meta, extra_imports, r), ordered_base_rows)]
@@ -193,22 +354,22 @@ def run_module_holdout(
     prep_s = round(time.perf_counter() - t_prep0, 2)
 
     completed_now = 0
-    with LeanVerifierBackend(mode=backend_mode, n_workers=n_workers) as backend:
-        backend.warmup_prefix(prefix_hdr)
-        for ord_nm, arm_nm in pending:
-            perm = mod_spec["orderings"][ord_nm]
-            assert len(perm) == n_targets and sorted(perm) == list(range(n_targets))
-            cfg = PRESET_ARMS[arm_nm]
-            # COMPLETE RESET per (module, ordering, arm, budget) stream!
-            session = UnifiedProverSession(
-                cfg=cfg, meta=meta, extra_imports=extra_imports,
-                type_info=type_info, upstream_idx=upstream_idx,
-                has_grind=has_grind, has_omega=has_omega,
-            )
-            t_run0 = time.perf_counter()
-            ledgers = []
-            accepted_pairs: List[Tuple[dict, str]] = []
-            per_thm_rows = []
+    for ord_nm, arm_nm in pending:
+        perm = mod_spec["orderings"][ord_nm]
+        assert len(perm) == n_targets and sorted(perm) == list(range(n_targets))
+        cfg = PRESET_ARMS[arm_nm]
+        # COMPLETE RESET of BOTH Python learner state AND verifier backend per `(module, ordering, arm)` stream!
+        session = UnifiedProverSession(
+            cfg=cfg, meta=meta, extra_imports=extra_imports,
+            type_info=type_info, upstream_idx=upstream_idx,
+            has_grind=has_grind, has_omega=has_omega,
+        )
+        t_run0 = time.perf_counter()
+        ledgers = []
+        accepted_pairs: List[Tuple[dict, str]] = []
+        per_thm_rows = []
+        with LeanVerifierBackend(mode=backend_mode, n_workers=n_workers) as backend:
+            backend.warmup_prefix(prefix_hdr)
             for pos, idx in enumerate(perm):
                 row = ordered_base_rows[idx]
                 st = init_states[idx]
@@ -227,82 +388,94 @@ def run_module_holdout(
                 if lg.solved and lg.win_tactic is not None:
                     accepted_pairs.append((row, lg.win_tactic))
 
-            # MANDATORY FAIL-CLOSED G0 STANDALONE REPLAY CERTIFICATION!
-            replay = certify_full_arm_replay(meta, extra_imports, accepted_pairs, timeout_s=90.0)
-            if not replay.get("ok"):
-                raise RuntimeError(
-                    f"FAIL-CLOSED G0 REPLAY FAILED on {label}/{ord_nm}/{arm_nm}: {replay}"
-                )
+        # MANDATORY FAIL-CLOSED G0 STANDALONE REPLAY CERTIFICATION!
+        replay = certify_full_arm_replay(meta, extra_imports, accepted_pairs, timeout_s=90.0)
+        if not replay.get("ok"):
+            raise RuntimeError(f"FAIL-CLOSED G0 REPLAY FAILED on {label}/{ord_nm}/{arm_nm}: {replay}")
 
-            solved = sum(1 for lg in ledgers if lg.solved)
-            mac_summary = {}
-            if session.macros is not None:
-                mac_summary = {
-                    "macros_extracted": len(session.macros.macros),
-                    "distinct_macro_win_theorems": len(session.macros.distinct_macro_win_theorems),
-                    "direct_macro_win_theorems": len(session.macros.direct_macro_win_theorems),
-                    "rewire_win_theorems": len(session.macros.rewire_win_theorems),
-                    "synthesized_body_reuses": session.macros.synthesized_body_reuses,
-                    "rewired_aufhebung_wins": session.macros.rewired_aufhebung_wins,
-                    "macros_retired": session.macros.retired_count,
-                }
-            wh_summary = {}
-            if session.wormholes is not None:
-                wh_summary = {
-                    "wormhole_wins": session.wormholes.total_wormhole_wins,
-                    "near_miss_refinements": session.wormholes.total_near_miss_refinements,
-                    "learned_wormholes": {
-                        f"{k[0]}->{k[1]}": {"wins": v.verified_wins, "hyp_bridges": v.hyp_bridges}
-                        for k, v in session.wormholes.wormholes.items()
-                    },
-                }
-
-            payload = {
-                "manifest_sha256": manifest_sha,
-                "family": mod_spec["family"],
-                "label": label,
-                "module": rel_path,
-                "ordering": ord_nm,
-                "arm": arm_nm,
-                "backend": backend_mode,
-                "budget": budget,
-                "n": n_targets,
-                "solved": solved,
-                "rate": round(solved / max(1, n_targets), 4),
-                "mean_wall_ms": round(sum(lg.elapsed_s() * 1e3 for lg in ledgers) / n_targets, 2),
-                "mean_capped_ms": round(sum(lg.capped_time_ms() for lg in ledgers) / n_targets, 2),
-                "mean_launched_calls": round(sum(lg.launched_calls for lg in ledgers) / n_targets, 2),
-                "mean_atoms_submitted": round(sum(lg.atoms_submitted for lg in ledgers) / n_targets, 2),
-                "mean_atoms_winning": round(sum(lg.atoms_on_winning_path for lg in ledgers) / max(1, solved), 2) if solved else 0.0,
-                "mean_py_ms": round(sum(lg.py_overhead_ms for lg in ledgers) / n_targets, 2),
-                "mean_cert_ms": round(sum(lg.cert_work_ms for lg in ledgers) / n_targets, 2),
-                "wall_bound_count": sum(1 for r in per_thm_rows if r["wall_bound"]),
-                "call_bound_count": sum(1 for r in per_thm_rows if r["call_bound"]),
-                "local_splits": session.scheduler.local_splits_created,
-                "certified_pruned": session.total_certified_pruned,
-                "prep_s": prep_s,
-                "stream_wall_s": round(time.perf_counter() - t_run0, 2),
-                "replay_certified": replay,
-                "macros": mac_summary,
-                "wormholes": wh_summary,
-                "per_theorem": per_thm_rows,
+        solved = sum(1 for lg in ledgers if lg.solved)
+        mac_summary = {}
+        if session.macros is not None:
+            mac_summary = {
+                "macros_extracted": len(session.macros.macros),
+                "distinct_macro_win_theorems": len(session.macros.distinct_macro_win_theorems),
+                "direct_macro_win_theorems": len(session.macros.direct_macro_win_theorems),
+                "rewire_win_theorems": len(session.macros.rewire_win_theorems),
+                "synthesized_body_reuses": session.macros.synthesized_body_reuses,
+                "rewired_aufhebung_wins": session.macros.rewired_aufhebung_wins,
+                "macros_retired": session.macros.retired_count,
             }
-            _atomic_write_json(_ckpt_path(exp_dir, label, ord_nm, arm_nm), payload)
-            completed_now += 1
-            print(
-                f"  [DONE] {label:16s} | {ord_nm:8s} | {arm_nm:17s} | "
-                f"solve={solved:2d}/{n_targets} ({solved*100/n_targets:5.1f}%) | "
-                f"capped={payload['mean_capped_ms']:5.0f}ms | calls={payload['mean_launched_calls']:5.2f} | "
-                f"wh={wh_summary.get('wormhole_wins',0):2d} mac={mac_summary.get('distinct_macro_win_theorems',0):2d} | "
-                f"bound(w={payload['wall_bound_count']},c={payload['call_bound_count']}) | replay=OK",
-                flush=True,
-            )
+        wh_summary = {}
+        if session.wormholes is not None:
+            wh_summary = {
+                "wormhole_wins": session.wormholes.total_wormhole_wins,
+                "near_miss_refinements": session.wormholes.total_near_miss_refinements,
+                "learned_wormholes": {
+                    f"{k[0]}->{k[1]}": {"wins": v.verified_wins, "hyp_bridges": v.hyp_bridges}
+                    for k, v in session.wormholes.wormholes.items()
+                },
+            }
+
+        payload = {
+            "manifest_sha256": manifest_sha,
+            "family": mod_spec["family"],
+            "label": label,
+            "module": rel_path,
+            "ordering": ord_nm,
+            "arm": arm_nm,
+            "backend": backend_mode,
+            "n_workers": n_workers,
+            "budget": budget,
+            "n": n_targets,
+            "solved": solved,
+            "rate": round(solved / max(1, n_targets), 4),
+            "mean_wall_ms": round(sum(lg.elapsed_s() * 1e3 for lg in ledgers) / n_targets, 2),
+            "mean_capped_ms": round(sum(lg.capped_time_ms() for lg in ledgers) / n_targets, 2),
+            "mean_launched_calls": round(sum(lg.launched_calls for lg in ledgers) / n_targets, 2),
+            "mean_atoms_submitted": round(sum(lg.atoms_submitted for lg in ledgers) / n_targets, 2),
+            "mean_atoms_winning": round(sum(lg.atoms_on_winning_path for lg in ledgers) / max(1, solved), 2) if solved else 0.0,
+            "mean_py_ms": round(sum(lg.py_overhead_ms for lg in ledgers) / n_targets, 2),
+            "mean_cert_ms": round(sum(lg.cert_work_ms for lg in ledgers) / n_targets, 2),
+            "wall_bound_count": sum(1 for r in per_thm_rows if r["wall_bound"]),
+            "call_bound_count": sum(1 for r in per_thm_rows if r["call_bound"]),
+            "atom_bound_count": sum(1 for r in per_thm_rows if r["atom_bound"]),
+            "local_splits": session.scheduler.local_splits_created,
+            "certified_pruned": session.total_certified_pruned,
+            "prep_s": prep_s,
+            "stream_wall_s": round(time.perf_counter() - t_run0, 2),
+            "replay_certified": replay,
+            "macros": mac_summary,
+            "wormholes": wh_summary,
+            "per_theorem": per_thm_rows,
+        }
+        v_ok, v_reason = validate_checkpoint(
+            payload,
+            expected_sha=manifest_sha,
+            expected_budget=budget,
+            expected_backend=backend_mode,
+            expected_n_workers=n_workers,
+            mod_spec=mod_spec,
+            expected_ordering=ord_nm,
+            expected_arm=arm_nm,
+        )
+        if not v_ok:
+            raise RuntimeError(f"FAIL-CLOSED commit validation failed on {label}/{ord_nm}/{arm_nm}: {v_reason}")
+        _atomic_write_json(_ckpt_path(exp_dir, label, ord_nm, arm_nm), payload)
+        completed_now += 1
+        print(
+            f"  [DONE] {label:16s} | {ord_nm:8s} | {arm_nm:17s} | "
+            f"solve={solved:2d}/{n_targets} ({solved*100/n_targets:5.1f}%) | "
+            f"capped={payload['mean_capped_ms']:5.0f}ms | calls={payload['mean_launched_calls']:5.2f} | "
+            f"wh={wh_summary.get('wormhole_wins',0):2d} mac={mac_summary.get('distinct_macro_win_theorems',0):2d} | "
+            f"bound(w={payload['wall_bound_count']},c={payload['call_bound_count']}) | replay=OK",
+            flush=True,
+        )
 
     return label, completed_now, len(orderings) * len(arms) - len(pending)
 
 
 # ---------------------------------------------------------------------------
-# Preregistered Module-Cluster Paired Bootstrap + Holm-Bonferroni Analysis
+# Preregistered Module-Cluster Paired Bootstrap + Simultaneous Inference
 # ---------------------------------------------------------------------------
 
 def _paired_cluster_bootstrap(
@@ -341,7 +514,6 @@ def _paired_cluster_bootstrap(
     boot_means.sort()
     lo_95 = boot_means[int(0.025 * n_boot)]
     hi_95 = boot_means[int(0.975 * n_boot)]
-    # Two-sided bootstrap p-value against null delta == 0 (percentile inversion)
     p_le0 = sum(1 for x in boot_means if x <= 0.0) / n_boot
     p_ge0 = sum(1 for x in boot_means if x >= 0.0) / n_boot
     p_two = min(1.0, 2.0 * min(p_le0, p_ge0))
@@ -354,43 +526,73 @@ def _paired_cluster_bootstrap(
     }
 
 
-def analyze_experiment(manifest: dict, exp_dir: Path, arms: Sequence[str], orderings: Sequence[str], n_boot: int = 20000) -> dict:
+def analyze_experiment(
+    manifest: dict,
+    exp_dir: Path,
+    arms: Sequence[str],
+    orderings: Sequence[str],
+    *,
+    expected_budget: dict,
+    expected_backend: str = "persistent",
+    expected_n_workers: int = 4,
+    n_boot: int = 20000,
+) -> dict:
+    # Reject duplicate arms/orderings fail-closed (`Codex P0-2`)
+    if len(set(arms)) != len(arms) or len(set(orderings)) != len(orderings):
+        raise RuntimeError(f"FAIL-CLOSED duplicate arms or orderings: arms={arms}, orderings={orderings}")
+
     modules = manifest["modules"]
     fam_to_mods: Dict[str, List[str]] = defaultdict(list)
-    mod_to_fam: Dict[str, str] = {}
     for m in modules:
         fam_to_mods[m["family"]].append(m["label"])
-        mod_to_fam[m["label"]] = m["family"]
 
-    # Load all completed checkpoints
     data: Dict[Tuple[str, str, str], dict] = {}
-    missing = []
-    total_replays = 0
-    replays_ok = 0
+    invalid_cells: List[str] = []
+    total_cells = 0
+    valid_cells = 0
+    expected_sha = manifest["manifest_sha256"]
+
     for m in modules:
         lb = m["label"]
         for o in orderings:
             for a in arms:
+                total_cells += 1
                 cp = _ckpt_path(exp_dir, lb, o, a)
                 if not cp.exists():
-                    missing.append(f"{lb}/{o}/{a}")
+                    invalid_cells.append(f"{lb}/{o}/{a}:missing")
                     continue
-                d = json.loads(cp.read_text(encoding="utf-8"))
+                try:
+                    d = json.loads(cp.read_text(encoding="utf-8"))
+                except Exception as exc:
+                    invalid_cells.append(f"{lb}/{o}/{a}:json_err({exc})")
+                    continue
+                ok, reason = validate_checkpoint(
+                    d,
+                    expected_sha=expected_sha,
+                    expected_budget=expected_budget,
+                    expected_backend=expected_backend,
+                    expected_n_workers=expected_n_workers,
+                    mod_spec=m,
+                    expected_ordering=o,
+                    expected_arm=a,
+                )
+                if not ok:
+                    invalid_cells.append(f"{lb}/{o}/{a}:{reason}")
+                    continue
                 data[(lb, o, a)] = d
-                total_replays += 1
-                if (d.get("replay_certified") or {}).get("ok") is True:
-                    replays_ok += 1
+                valid_cells += 1
 
-    if missing:
-        raise RuntimeError(f"Cannot analyze incomplete experiment {exp_dir}: {len(missing)} missing checkpoints (first 5: {missing[:5]})")
+    if invalid_cells:
+        raise RuntimeError(
+            f"FAIL-CLOSED analysis rejected {len(invalid_cells)}/{total_cells} invalid/missing checkpoints "
+            f"(first 5: {invalid_cells[:5]})"
+        )
 
-    # Per-arm summary across all (module, ordering) cells
     arm_summary: Dict[str, dict] = {}
     mod_solve_rate: Dict[str, Dict[str, float]] = {a: {} for a in arms}
     mod_capped_ms: Dict[str, Dict[str, float]] = {a: {} for a in arms}
     fam_solve_rate: Dict[str, Dict[str, float]] = {a: {} for a in arms}
     ord_solve_rate: Dict[str, Dict[str, float]] = {a: {} for a in arms}
-    stratum_rates: Dict[str, Dict[str, float]] = {a: {} for a in arms}
 
     for a in arms:
         tot_solved = 0
@@ -401,11 +603,17 @@ def analyze_experiment(manifest: dict, exp_dir: Path, arms: Sequence[str], order
         sum_atoms = 0.0
         sum_wall_b = 0
         sum_call_b = 0
+        sum_atom_b = 0
         sum_wh = 0
         sum_mac = 0
         sum_rw = 0
-        dev0_s, dev0_n = 0, 0
-        dev1_s, dev1_n = 0, 0
+        strata_cnts = {
+            "never_exposed_in_dev": [0, 0],
+            "in_dev_upstream_dag": [0, 0],
+            "in_dev_effective_header": [0, 0],
+            "strict_unseen_carrier": [0, 0],
+            "shared_dev_carrier": [0, 0],
+        }
 
         for m in modules:
             lb = m["label"]
@@ -423,16 +631,27 @@ def analyze_experiment(manifest: dict, exp_dir: Path, arms: Sequence[str], order
                 sum_atoms += d["mean_atoms_submitted"] * d["n"]
                 sum_wall_b += d.get("wall_bound_count", 0)
                 sum_call_b += d.get("call_bound_count", 0)
+                sum_atom_b += d.get("atom_bound_count", 0)
                 sum_wh += (d.get("wormholes") or {}).get("wormhole_wins", 0)
                 sum_mac += (d.get("macros") or {}).get("distinct_macro_win_theorems", 0)
                 sum_rw += (d.get("macros") or {}).get("rewired_aufhebung_wins", 0)
                 for pt in d["per_theorem"]:
-                    if pt.get("in_dev_bg"):
-                        dev1_n += 1
-                        dev1_s += int(pt["solved"])
+                    sv = int(pt["solved"])
+                    if pt.get("never_exposed_in_dev"):
+                        strata_cnts["never_exposed_in_dev"][0] += sv
+                        strata_cnts["never_exposed_in_dev"][1] += 1
+                    if pt.get("in_dev_upstream_dag"):
+                        strata_cnts["in_dev_upstream_dag"][0] += sv
+                        strata_cnts["in_dev_upstream_dag"][1] += 1
+                    if pt.get("in_dev_effective_header"):
+                        strata_cnts["in_dev_effective_header"][0] += sv
+                        strata_cnts["in_dev_effective_header"][1] += 1
+                    if pt.get("touches_dev_carrier_type"):
+                        strata_cnts["shared_dev_carrier"][0] += sv
+                        strata_cnts["shared_dev_carrier"][1] += 1
                     else:
-                        dev0_n += 1
-                        dev0_s += int(pt["solved"])
+                        strata_cnts["strict_unseen_carrier"][0] += sv
+                        strata_cnts["strict_unseen_carrier"][1] += 1
             mod_solve_rate[a][lb] = sum(m_rates) / len(m_rates)
             mod_capped_ms[a][lb] = sum(m_caps) / len(m_caps)
 
@@ -442,12 +661,7 @@ def analyze_experiment(manifest: dict, exp_dir: Path, arms: Sequence[str], order
             s_o = sum(data[(m["label"], o, a)]["solved"] for m in modules)
             n_o = sum(data[(m["label"], o, a)]["n"] for m in modules)
             ord_solve_rate[a][o] = s_o / max(1, n_o)
-        stratum_rates[a] = {
-            "never_in_dev_bg_rate": round(dev0_s / max(1, dev0_n), 4),
-            "never_in_dev_bg_n": dev0_n,
-            "in_dev_bg_rate": round(dev1_s / max(1, dev1_n), 4),
-            "in_dev_bg_n": dev1_n,
-        }
+
         arm_summary[a] = {
             "solve_rate": round(tot_solved / max(1, tot_n), 4),
             "solved_total": tot_solved,
@@ -458,38 +672,40 @@ def analyze_experiment(manifest: dict, exp_dir: Path, arms: Sequence[str], order
             "mean_atoms_submitted": round(sum_atoms / max(1, tot_n), 2),
             "wall_bound_total": sum_wall_b,
             "call_bound_total": sum_call_b,
+            "atom_bound_total": sum_atom_b,
             "wormhole_wins_total": sum_wh,
             "macro_win_theorems_total": sum_mac,
             "rewire_wins_total": sum_rw,
             "by_family": {f: round(v, 4) for f, v in fam_solve_rate[a].items()},
             "by_ordering": {o: round(v, 4) for o, v in ord_solve_rate[a].items()},
-            "dev_exposure_strata": stratum_rates[a],
+            "strata": {
+                k: {"rate": round(v[0] / max(1, v[1]), 4), "solved": v[0], "n": v[1]}
+                for k, v in strata_cnts.items()
+            },
         }
 
-    # Preregistered paired comparisons (deduplicated Holm-Bonferroni + simultaneous Bonferroni CIs!)
-    principal = "CTMR_Flat"
-    flat_cands = [c for c in ("B0_Plus", "M2_Plus", "Flat_Strong", "Flat_BridgeAssist") if c in arms]
-    strongest_flat = max(flat_cands, key=lambda c: arm_summary[c]["solve_rate"]) if flat_cands else None
+    # Check nonbinding outer limit integrity (`Codex P0-3`)
+    nonbinding_limit = expected_budget.get("nonbinding_limit")
+    nonbinding_violations = 0
+    if nonbinding_limit == "call_cap":
+        nonbinding_violations = sum(s["call_bound_total"] for s in arm_summary.values())
+    elif nonbinding_limit == "wall_cap":
+        nonbinding_violations = sum(s["wall_bound_total"] for s in arm_summary.values())
+    nonbinding_ok = (nonbinding_violations == 0)
 
-    comp_specs: List[Tuple[str, str, str]] = []
-    seen_pairs: set = set()
-    if principal in arms and strongest_flat:
-        comp_specs.append(("System_vs_StrongestFlat", principal, strongest_flat))
-        seen_pairs.add((principal, strongest_flat))
-    for base in ("Flat_Strong", "Flat_BridgeAssist", "Core_FrozenSched", "CTMR_NoWormhole", "CTMR_NoMacro"):
-        if principal in arms and base in arms and (principal, base) not in seen_pairs:
-            comp_specs.append((f"CTMR_Flat_vs_{base}", principal, base))
-            seen_pairs.add((principal, base))
-    if "CTMR_Robust" in arms and principal in arms and ("CTMR_Robust", principal) not in seen_pairs:
-        comp_specs.append(("Scheduler_CTMR_Robust_vs_CTMR_Flat", "CTMR_Robust", principal))
-        seen_pairs.add(("CTMR_Robust", principal))
+    full_arms_ok = (set(arms) == set(manifest["preregistered_arms"]))
+    full_ords_ok = (set(orderings) == set(manifest["preregistered_orderings"]))
+    confirmatory_eligible = bool(full_arms_ok and full_ords_ok and nonbinding_ok and (valid_cells == total_cells))
+
+    # Fixed outcome-independent contrast family (`Codex P0-7`): ALWAYS uses exact `FIXED_CONTRAST_FAMILY`!
+    comp_specs = [(cid, a, b) for cid, a, b in FIXED_CONTRAST_FAMILY if a in arms and b in arms]
+    m_hyp = len(FIXED_CONTRAST_FAMILY)  # ALWAYS adjust for the full fixed family size (7) even on subsets!
 
     raw_comps = []
     for cid, a, b in comp_specs:
         bs_strat = _paired_cluster_bootstrap(fam_to_mods, mod_solve_rate[a], mod_solve_rate[b], n_boot=n_boot, stratified=True)
         bs_unstrat = _paired_cluster_bootstrap(fam_to_mods, mod_solve_rate[a], mod_solve_rate[b], n_boot=n_boot, stratified=False)
         bs_time = _paired_cluster_bootstrap(fam_to_mods, mod_capped_ms[a], mod_capped_ms[b], n_boot=n_boot, stratified=True)
-        # Leave-one-family-out deltas
         lofo = {}
         for drop_f in sorted(fam_to_mods.keys()):
             kept_m = [m["label"] for m in modules if m["family"] != drop_f]
@@ -506,35 +722,59 @@ def analyze_experiment(manifest: dict, exp_dir: Path, arms: Sequence[str], order
             "p_raw": round(bs_strat["p_two_sided"], 5),
             "capped_time_delta_ms": round(bs_time["point"], 2),
             "capped_time_ci95_ms": [round(bs_time["ci95_lo"], 2), round(bs_time["ci95_hi"], 2)],
+            "p_time_raw": round(bs_time["p_two_sided"], 5),
             "capped_time_reduction_pct": time_red_pct,
             "family_deltas_pp": fam_deltas,
             "lofo_deltas_pp": lofo,
             "ordering_deltas_pp": ord_deltas,
-            "_boot_sorted": bs_strat["boot_sorted"],
+            "_boot_solve": bs_strat["boot_sorted"],
+            "_boot_time": bs_time["boot_sorted"],
         })
 
-    # Holm-Bonferroni p-values + strictly conservative simultaneous Bonferroni 95% CIs (alpha / m_hyp)
-    m_hyp = len(raw_comps)
-    ranked = sorted(range(m_hyp), key=lambda i: raw_comps[i]["p_raw"])
-    running_max = 0.0
+    # Holm-Bonferroni p-values + strictly simultaneous Bonferroni 95% CIs (alpha / m_hyp) for BOTH solve AND time!
     alpha_simul = 0.05 / max(1, m_hyp)
-    for rank, idx in enumerate(ranked):
-        mult = m_hyp - rank
-        p_adj = min(1.0, max(running_max, raw_comps[idx]["p_raw"] * mult))
-        running_max = p_adj
-        bm = raw_comps[idx].pop("_boot_sorted")
+    ranked_s = sorted(range(len(raw_comps)), key=lambda i: raw_comps[i]["p_raw"])
+    rm_s = 0.0
+    for rank, idx in enumerate(ranked_s):
+        mult = max(1, m_hyp - rank)
+        p_adj = min(1.0, max(rm_s, raw_comps[idx]["p_raw"] * mult))
+        rm_s = p_adj
+        bm = raw_comps[idx].pop("_boot_solve")
         lo_adj = bm[max(0, int((alpha_simul / 2.0) * len(bm)))]
         hi_adj = bm[min(len(bm) - 1, int((1.0 - alpha_simul / 2.0) * len(bm)))]
         raw_comps[idx]["p_holm"] = round(p_adj, 5)
-        raw_comps[idx]["holm_ci_pp"] = [round(100.0 * lo_adj, 2), round(100.0 * hi_adj, 2)]
+        raw_comps[idx]["simul_ci_pp"] = [round(100.0 * lo_adj, 2), round(100.0 * hi_adj, 2)]
+
+    ranked_t = sorted(range(len(raw_comps)), key=lambda i: raw_comps[i]["p_time_raw"])
+    rm_t = 0.0
+    for rank, idx in enumerate(ranked_t):
+        mult = max(1, m_hyp - rank)
+        p_adj_t = min(1.0, max(rm_t, raw_comps[idx]["p_time_raw"] * mult))
+        rm_t = p_adj_t
+        bmt = raw_comps[idx].pop("_boot_time")
+        lo_t = bmt[max(0, int((alpha_simul / 2.0) * len(bmt)))]
+        hi_t = bmt[min(len(bmt) - 1, int((1.0 - alpha_simul / 2.0) * len(bmt)))]
+        raw_comps[idx]["p_time_holm"] = round(p_adj_t, 5)
+        raw_comps[idx]["simul_time_ci_ms"] = [round(lo_t, 2), round(hi_t, 2)]
 
     comps_by_id = {c["id"]: c for c in raw_comps}
+    flat_cands = [c for c in ("B0_Plus", "Flat_Strong", "Flat_BridgeAssist") if c in arms]
+    strongest_flat = max(flat_cands, key=lambda c: arm_summary[c]["solve_rate"]) if flat_cands else None
 
-    # Evaluate exact 3 Stage 2B acceptance gates (`6 Pro Max` §4.8)
+    # Issue confirmatory acceptance gates ONLY when `confirmatory_eligible == True`!
     gates: Dict[str, dict] = {}
-    if "System_vs_StrongestFlat" in comps_by_id:
-        sys_c = comps_by_id["System_vs_StrongestFlat"]
-        sys_pass = (sys_c["delta_pp"] >= 5.0) and (sys_c["holm_ci_pp"][0] > 0.0)
+    withheld_reasons: List[str] = []
+    if not full_arms_ok:
+        withheld_reasons.append("incomplete_preregistered_arms")
+    if not full_ords_ok:
+        withheld_reasons.append("incomplete_preregistered_orderings")
+    if not nonbinding_ok:
+        withheld_reasons.append(f"nonbinding_limit_bound({nonbinding_limit}={nonbinding_violations})")
+
+    if confirmatory_eligible and strongest_flat:
+        sys_cid = f"CTMR_Flat_vs_{strongest_flat}"
+        sys_c = comps_by_id[sys_cid]
+        sys_pass = (sys_c["delta_pp"] >= 5.0) and (sys_c["simul_ci_pp"][0] > 0.0)
         pos_fams = sum(1 for v in sys_c["family_deltas_pp"].values() if v > 0.0)
         min_fam = min(sys_c["family_deltas_pp"].values())
         lofo_pos = all(v > 0.0 for v in sys_c["lofo_deltas_pp"].values())
@@ -544,9 +784,11 @@ def analyze_experiment(manifest: dict, exp_dir: Path, arms: Sequence[str], order
         gates["system_value_gate"] = {
             "pass": sys_pass,
             "strongest_flat": strongest_flat,
+            "fixed_family_contrast": sys_cid,
+            "fixed_family_size": m_hyp,
             "delta_pp": sys_c["delta_pp"],
-            "holm_ci_lo_pp": sys_c["holm_ci_pp"][0],
-            "required": ">= +5.0 pp and Holm 95% LB > 0",
+            "simul_ci_lo_pp": sys_c["simul_ci_pp"][0],
+            "required": ">= +5.0 pp and simultaneous 95% LB > 0",
         }
         gates["breadth_gate"] = {
             "pass": breadth_pass,
@@ -556,25 +798,40 @@ def analyze_experiment(manifest: dict, exp_dir: Path, arms: Sequence[str], order
             "positive_orderings": f"{pos_ords}/{len(orderings)}",
             "min_ordering_pp": min_ord,
         }
-    if "Scheduler_CTMR_Robust_vs_CTMR_Flat" in comps_by_id:
         sc = comps_by_id["Scheduler_CTMR_Robust_vs_CTMR_Flat"]
-        sched_solve_pass = (sc["delta_pp"] >= 2.0) and (sc["holm_ci_pp"][0] > 0.0)
-        sched_time_pass = (sc["capped_time_reduction_pct"] >= 10.0) and (sc["capped_time_ci95_ms"][1] < 0.0) and (sc["delta_pp"] >= -2.0)
+        # Strict adjusted inference on BOTH solve-rate noninferiority AND time reduction (`Codex P0-7`!)
+        sched_solve_pass = (sc["delta_pp"] >= 2.0) and (sc["simul_ci_pp"][0] > 0.0)
+        sched_time_pass = (
+            (sc["capped_time_reduction_pct"] >= 10.0)
+            and (sc["simul_time_ci_ms"][1] < 0.0)
+            and (sc["simul_ci_pp"][0] >= -2.0)
+        )
         gates["scheduler_extension_gate"] = {
             "pass": bool(sched_solve_pass or sched_time_pass),
             "delta_pp": sc["delta_pp"],
-            "holm_ci_lo_pp": sc["holm_ci_pp"][0],
+            "simul_ci_lo_pp": sc["simul_ci_pp"][0],
             "capped_time_reduction_pct": sc["capped_time_reduction_pct"],
+            "simul_time_ci_hi_ms": sc["simul_time_ci_ms"][1],
+            "solve_branch_pass": sched_solve_pass,
+            "time_branch_pass": sched_time_pass,
             "verdict": "RETAIN_CTMR_ROBUST" if (sched_solve_pass or sched_time_pass) else "DEMOTE_TO_CTMR_FLAT",
         }
 
     report = {
         "exp_dir": str(exp_dir),
-        "manifest_sha256": manifest["manifest_sha256"],
+        "manifest_sha256": expected_sha,
+        "budget": expected_budget,
+        "backend": expected_backend,
+        "n_workers": expected_n_workers,
         "orderings": list(orderings),
         "arms": list(arms),
-        "replays_certified": f"{replays_ok}/{total_replays}",
-        "all_replays_ok": (replays_ok == total_replays and total_replays > 0),
+        "replays_certified": f"{valid_cells}/{total_cells}",
+        "all_replays_ok": (valid_cells == total_cells and total_cells > 0),
+        "nonbinding_limit_ok": nonbinding_ok,
+        "nonbinding_limit_violations": nonbinding_violations,
+        "confirmatory_eligible": confirmatory_eligible,
+        "gates_withheld_reasons": withheld_reasons,
+        "fixed_contrast_family_size": m_hyp,
         "strongest_flat_comparator": strongest_flat,
         "arm_summary": arm_summary,
         "paired_comparisons": raw_comps,
@@ -588,10 +845,7 @@ def analyze_experiment(manifest: dict, exp_dir: Path, arms: Sequence[str], order
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--exp-tag", type=str, required=True, help="Experiment directory name under cai_v2/results_stage2b/")
-    ap.add_argument("--wall-cap-s", type=float, default=5.0)
-    ap.add_argument("--max-calls", type=int, default=200)
-    ap.add_argument("--per-req-cap-s", type=float, default=0.0, help="0 => min(2.5, wall_cap_s)")
-    ap.add_argument("--max-atoms", type=int, default=None)
+    ap.add_argument("--profile", choices=sorted(BUDGET_PROFILES.keys()), default="wall_only_5s")
     ap.add_argument("--backend", choices=("persistent", "subprocess"), default="persistent")
     ap.add_argument("--n-workers", type=int, default=4)
     ap.add_argument("--mod-concurrency", type=int, default=2)
@@ -605,16 +859,14 @@ def main() -> None:
     manifest = load_verified_manifest(MANIFEST_PATH)
     arms = [a.strip() for a in args.arms.split(",") if a.strip()] if args.arms else list(manifest["preregistered_arms"])
     orderings = [o.strip() for o in args.orderings.split(",") if o.strip()]
+    if len(set(arms)) != len(arms):
+        raise RuntimeError(f"Duplicate arms in --arms: {arms}")
+    if len(set(orderings)) != len(orderings):
+        raise RuntimeError(f"Duplicate orderings in --orderings: {orderings}")
+
+    budget = dict(BUDGET_PROFILES[args.profile])
     exp_dir = RESULTS_ROOT / args.exp_tag
     exp_dir.mkdir(parents=True, exist_ok=True)
-
-    per_req = args.per_req_cap_s if args.per_req_cap_s > 0 else min(2.5, args.wall_cap_s)
-    budget = {
-        "wall_cap_s": float(args.wall_cap_s),
-        "max_calls": int(args.max_calls),
-        "per_req_cap_s": float(per_req),
-        "max_atoms": args.max_atoms,
-    }
 
     if not args.analyze_only:
         mods = list(manifest["modules"])
@@ -624,7 +876,7 @@ def main() -> None:
             if len(mods) != len(wanted):
                 raise RuntimeError(f"Unknown module label in --modules: {wanted}")
         print(
-            f"=== STAGE 2B FROZEN HOLDOUT [{args.exp_tag}] | sha={manifest['manifest_sha256'][:12]} | "
+            f"=== STAGE 2B FROZEN HOLDOUT [{args.exp_tag}] | profile={args.profile} | sha={manifest['manifest_sha256'][:12]} | "
             f"mods={len(mods)} | ords={len(orderings)} | arms={len(arms)} | budget={budget} ===",
             flush=True,
         )
@@ -647,35 +899,48 @@ def main() -> None:
             flush=True,
         )
 
-    # Attempt analysis if all 20 modules are present
     all_present = all(
         _ckpt_path(exp_dir, m["label"], o, a).exists()
         for m in manifest["modules"] for o in orderings for a in arms
     )
-    if all_present:
-        rep = analyze_experiment(manifest, exp_dir, arms, orderings, n_boot=args.n_boot)
+    if all_present or args.analyze_only:
+        rep = analyze_experiment(
+            manifest, exp_dir, arms, orderings,
+            expected_budget=budget,
+            expected_backend=args.backend,
+            expected_n_workers=args.n_workers,
+            n_boot=args.n_boot,
+        )
         print("-" * 110, flush=True)
-        print(f"SUMMARY [{args.exp_tag}] | replays={rep['replays_certified']} | strongest_flat={rep['strongest_flat_comparator']}", flush=True)
+        print(
+            f"SUMMARY [{args.exp_tag}] | replays={rep['replays_certified']} | "
+            f"nonbinding_ok={rep['nonbinding_limit_ok']} | confirmatory={rep['confirmatory_eligible']} | "
+            f"strongest_flat={rep['strongest_flat_comparator']}",
+            flush=True,
+        )
         for a in arms:
             s = rep["arm_summary"][a]
             print(
                 f"  {a:18s} | solve={s['solve_rate']*100:5.2f}% ({s['solved_total']:4d}/{s['target_evals_total']:4d}) | "
                 f"capped={s['mean_capped_ms']:6.0f}ms | calls={s['mean_launched_calls']:5.2f} | "
-                f"dev0={s['dev_exposure_strata']['never_in_dev_bg_rate']*100:5.1f}% | "
+                f"neverDev={s['strata']['never_exposed_in_dev']['rate']*100:5.1f}% | "
+                f"unseenCarr={s['strata']['strict_unseen_carrier']['rate']*100:5.1f}% | "
                 f"wh={s['wormhole_wins_total']:3d} mac={s['macro_win_theorems_total']:3d} | "
                 f"bound(w={s['wall_bound_total']},c={s['call_bound_total']})",
                 flush=True,
             )
-        print("PAIRED COMPARISONS (20-cluster stratified bootstrap + Holm-Bonferroni):", flush=True)
+        print("PAIRED COMPARISONS (fixed 7-contrast family, 20-cluster stratified bootstrap + simultaneous Bonferroni CIs):", flush=True)
         for c in rep["paired_comparisons"]:
             print(
                 f"  {c['id']:36s} | Δ={c['delta_pp']:+6.2f}pp | CI95={c['strat_ci95_pp']} | "
-                f"HolmCI={c['holm_ci_pp']} | p_holm={c['p_holm']:.4f} | time={c['capped_time_reduction_pct']:+5.1f}%",
+                f"SimulCI={c['simul_ci_pp']} | p_holm={c['p_holm']:.4f} | "
+                f"time={c['capped_time_reduction_pct']:+5.1f}% (SimulTimeCI={c['simul_time_ci_ms']})",
                 flush=True,
             )
-        print("GATES:", json.dumps(rep["acceptance_gates"], indent=2), flush=True)
-    elif args.analyze_only:
-        analyze_experiment(manifest, exp_dir, arms, orderings, n_boot=args.n_boot)
+        if rep["acceptance_gates"]:
+            print("GATES:", json.dumps(rep["acceptance_gates"], indent=2), flush=True)
+        else:
+            print("GATES WITHHELD:", rep["gates_withheld_reasons"], flush=True)
 
 
 if __name__ == "__main__":

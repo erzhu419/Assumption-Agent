@@ -13,9 +13,11 @@ Implements:
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import math
 import re
+import textwrap
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
@@ -196,9 +198,10 @@ class MinCutFailureBlanket:
             return "ObservedFailure"
         low = err_out.lower()
 
-        # 1. Sound Constructor Inapplicability (leading `constructor` failed at this exact state!)
-        lead_step = re.split(r"\s*(?:<;>|;)\s*", s.splitlines()[0].strip(), maxsplit=1)[0].strip()
-        if lead_step == "constructor" and ("tactic `constructor` failed" in low or "no applicable constructor" in low):
+        # 1. Sound Constructor Inapplicability:
+        #    ONLY accept a verified single-step `constructor` (no `;`, `<;>`, or newline continuations)
+        #    so a later `constructor` failure in a compound script can NEVER certify the first step!
+        if s == "constructor" and ("tactic `constructor` failed" in low or "no applicable constructor" in low):
             self.no_constructor = True
             self._add_cert("no_constructor", "constructor_inapplicable", (state.get("primary_head", ""),),
                            set(state.get("head_syms", [])))
@@ -259,9 +262,22 @@ class MinCutFailureBlanket:
         lemma_sides: Optional[Dict[str, Tuple[Set[str], Set[str]]]] = None,
     ) -> Optional[str]:
         s = tactic.strip()
-        first_line = s.splitlines()[0].strip()
-        # Leading step before `;` or `<;>`
-        lead = re.split(r"\s*(?:<;>|;)\s*", first_line, maxsplit=1)[0].strip()
+        # Extract the COMPLETE leading tactic across indented continuation lines (e.g. `rw [h]\n  at goal`)
+        # before the next top-level tactic line, bullet `·`, `;`, or `<;>`!
+        raw_lines = [ln for ln in s.splitlines() if ln.strip()]
+        if not raw_lines:
+            return None
+        base_indent = len(raw_lines[0]) - len(raw_lines[0].lstrip(" "))
+        lead_parts = [raw_lines[0].strip()]
+        for ln in raw_lines[1:]:
+            ind = len(ln) - len(ln.lstrip(" "))
+            st_ln = ln.strip()
+            if ind > base_indent and not st_ln.startswith(("·", "|", "case ")):
+                lead_parts.append(st_ln)
+            else:
+                break
+        lead_joined = " ".join(lead_parts)
+        lead = re.split(r"\s*(?:<;>|;)\s*", lead_joined, maxsplit=1)[0].strip()
 
         # 1. `constructor` applicability (sequence `constructor; ...` or `constructor <;> ...` fails if `constructor` fails!)
         if self.no_constructor and lead == "constructor":
@@ -273,7 +289,7 @@ class MinCutFailureBlanket:
             return "non_inductive_var"
 
         # 3. Exact Orientation- & Location-scoped rewrite certificate (strict B_boundary shield!)
-        rw_info = self._parse_rw_step(lead)
+        rw_info = self._parse_rw_step(lead, single_step_only=True)
         if rw_info is not None:
             lemma, ori, loc = rw_info
             if (lemma, ori, loc) in self.missing_rw_oriented:
@@ -357,6 +373,16 @@ class CarrierWormholeEngine:
         self.total_wormhole_wins: int = 0
         self.total_near_miss_refinements: int = 0
 
+    def snapshot_mutable_state(self) -> Tuple[Dict[Tuple[str, str], CarrierWormhole], int, int]:
+        """Lightweight O(wormholes) snapshot that NEVER copies immutable `upstream_idx`/`type_info` (Codex P1-2!)."""
+        return (copy.deepcopy(self.wormholes), self.total_wormhole_wins, self.total_near_miss_refinements)
+
+    def restore_mutable_state(self, snap: Tuple[Dict[Tuple[str, str], CarrierWormhole], int, int]) -> None:
+        whs, tot_w, tot_nm = snap
+        self.wormholes = whs
+        self.total_wormhole_wins = tot_w
+        self.total_near_miss_refinements = tot_nm
+
     def discover_carrier_for_var(self, var_name: str, state: dict) -> Optional[Tuple[str, str, Optional[str]]]:
         """Return (outer_type, carrier_type, carrier_proj) from `#print` reflection if var is a wrapper structure."""
         dt = state.get("data_types", {}).get(var_name, "")
@@ -370,17 +396,16 @@ class CarrierWormholeEngine:
             return None
         return ti["short_name"], ct, ti.get("carrier_proj")
 
-    def propose_wormhole_tactics(self, state: dict) -> List[dict]:
-        """Generate candidate wormhole transfer tactics for any data binder with a reflected carrier."""
-        if self.upstream_idx is None:
-            return []
-        dvs = state.get("data_vars", [])
-        hvs = state.get("hyp_vars", [])
-        out: List[dict] = []
-        seen: Set[str] = set()
+    def retrieve_carrier_premises(self, state: dict, include_learned_hyp_bridges: bool = True) -> dict:
+        """Shared deterministic retrieval for BOTH `CTMR` and `Flat_BridgeAssist` (`Codex P0-6`!).
 
-        # Multi-binder carrier unpack when >= 2 data variables share reflected carrier structures
-        # (e.g., binary extensionality/injectivity on Array, BitVec, String, ByteArray — 0 hardcoding!)
+        Guarantees 100% matched query construction, bridge-token translation, carrier-namespace retrieval,
+        hypothesis-bridge retrieval, and selection caps before rendering carrier-unpacking vs ordinary tactics!
+        """
+        if self.upstream_idx is None:
+            return {"binary": None, "per_var": [], "hyp_vars": list(state.get("hyp_vars", []))}
+        dvs = state.get("data_vars", [])
+        hvs = list(state.get("hyp_vars", []))
         carrier_vars: List[Tuple[str, str, str, Optional[str]]] = []
         for dv in dvs:
             c_info = self.discover_carrier_for_var(dv, state)
@@ -392,37 +417,25 @@ class CarrierWormholeEngine:
             if len(rc) >= 3 and not rc.startswith("u_")
         ]
         raw_ctx_str = " ".join(raw_consts)
+        base_query = state.get("goal", "") + " " + " ".join(vt for _, vt in state.get("hyps", [])) + " " + raw_ctx_str
 
+        binary_info = None
         if len(carrier_vars) >= 2:
             v0, o0, c0, _ = carrier_vars[0]
             v1, o1, c1, _ = carrier_vars[1]
-            query = state.get("goal", "") + " " + " ".join(vt for _, vt in state.get("hyps", [])) + " " + raw_ctx_str
-            bridges = self.upstream_idx.retrieve_bridges(o0, c0, query, k=3)
-            b_names = [b["name"] for b in bridges[:3]]
-            mb_alts = ["simp_all", "grind"]
-            if b_names:
-                mb_alts.insert(0, f"(simp_all [{', '.join(b_names)}])")
-            tac_bin = f"cases {v0}; cases {v1}; first | " + " | ".join(mb_alts)
-            if tac_bin not in seen:
-                seen.add(tac_bin)
-                out.append({
-                    "tactic": tac_bin,
-                    "source_kind": "wormhole",
-                    "macro_id": f"WH_BIN:{o0}->{c0}",
-                    "wormhole_key": (o0, c0),
-                    "is_probe": False,
-                })
+            bin_bridges = self.upstream_idx.retrieve_bridges(o0, c0, base_query, k=3)
+            binary_info = {
+                "v0": v0, "o0": o0, "c0": c0,
+                "v1": v1, "o1": o1, "c1": c1,
+                "bridge_names": [b["name"] for b in bin_bridges[:3]],
+            }
 
+        per_var: List[dict] = []
         for dv, outer_t, carrier_t, carrier_proj in carrier_vars[:2]:
             key = (outer_t, carrier_t)
-            wh = self.wormholes.get(key)
-
-            # Query structural bridges FIRST, then translate the carrier query using ONLY the RHS tokens
-            # of the top-3 highest-scoring discovered bridge equations + notation-stripped `raw_constants`!
-            # (100% domain-neutral morphism translation: e.g. `size -> length`, `#[] -> nil`, `#[a] -> cons nil`!)
-            query = state.get("goal", "") + " " + " ".join(vt for _, vt in state.get("hyps", [])) + " " + raw_ctx_str
-            bridges = self.upstream_idx.retrieve_bridges(outer_t, carrier_t, query, k=6)
-            q_toks = tokenize_lean_expr(query)
+            wh = self.wormholes.get(key) if include_learned_hyp_bridges else None
+            bridges = self.upstream_idx.retrieve_bridges(outer_t, carrier_t, base_query, k=6)
+            q_toks = tokenize_lean_expr(base_query)
             outer_low = outer_t.lower()
             carrier_low = carrier_t.lower()
             proj_low = carrier_proj.split(".")[-1].lower() if carrier_proj else ""
@@ -439,7 +452,6 @@ class CarrierWormholeEngine:
                         if len(lt) >= 3 and ll not in (outer_low, carrier_low, proj_low) and outer_low not in ll and not lt.startswith("OP:") and lt not in translated_extra:
                             translated_extra.append(lt)
 
-            # Strip outer-type raw tokens so BM25 searches purely in `carrier_t` namespace!
             clean_raw = [rc for rc in raw_consts if outer_low not in rc.lower()]
             carrier_query = (
                 state.get("goal", "")
@@ -450,11 +462,51 @@ class CarrierWormholeEngine:
             carrier_thms = self.upstream_idx.retrieve(
                 carrier_query, k=6, strict_ns=carrier_t, exclude_substrings=(outer_low,),
             )
-            # Targeted hyp-side bridges when a hypothesis exists
             hyp_ctx = " ".join(vt for vn, vt in state.get("hyps", []) if vn in hvs)
             hyp_bridges_q = self.upstream_idx.retrieve_bridges(outer_t, carrier_t, hyp_ctx, k=3) if hyp_ctx else []
             learned_h_bridges = list(wh.hyp_bridges[:3]) if wh is not None else []
-            all_h_bridges = list(dict.fromkeys(learned_h_bridges + [b["name"] for b in hyp_bridges_q[:2]] + [b["name"] for b in bridges[:3]]))
+            all_h_bridges = list(dict.fromkeys(
+                learned_h_bridges + [b["name"] for b in hyp_bridges_q[:2]] + [b["name"] for b in bridges[:3]]
+            ))
+            per_var.append({
+                "dv": dv, "outer_t": outer_t, "carrier_t": carrier_t, "carrier_proj": carrier_proj,
+                "key": key, "bridges": bridges, "carrier_query": carrier_query,
+                "carrier_thms": carrier_thms, "all_h_bridges": all_h_bridges,
+            })
+
+        return {"binary": binary_info, "per_var": per_var, "hyp_vars": hvs}
+
+    def propose_wormhole_tactics(self, state: dict) -> List[dict]:
+        """Generate candidate carrier-unpacking wormhole tactics using shared `retrieve_carrier_premises`."""
+        bundle = self.retrieve_carrier_premises(state, include_learned_hyp_bridges=True)
+        hvs = bundle["hyp_vars"]
+        out: List[dict] = []
+        seen: Set[str] = set()
+
+        bi = bundle["binary"]
+        if bi is not None:
+            b_names = bi["bridge_names"]
+            mb_alts = ["simp_all", "grind"]
+            if b_names:
+                mb_alts.insert(0, f"(simp_all [{', '.join(b_names)}])")
+            tac_bin = f"cases {bi['v0']}; cases {bi['v1']}; first | " + " | ".join(mb_alts)
+            if tac_bin not in seen:
+                seen.add(tac_bin)
+                out.append({
+                    "tactic": tac_bin,
+                    "source_kind": "wormhole",
+                    "macro_id": f"WH_BIN:{bi['o0']}->{bi['c0']}",
+                    "wormhole_key": (bi["o0"], bi["c0"]),
+                    "is_probe": False,
+                })
+
+        for pv in bundle["per_var"]:
+            dv = pv["dv"]
+            outer_t = pv["outer_t"]
+            carrier_t = pv["carrier_t"]
+            key = pv["key"]
+            carrier_thms = pv["carrier_thms"]
+            all_h_bridges = pv["all_h_bridges"]
 
             alts: List[str] = []
             # 1) Direct carrier theorem after `cases dv` (with Iff.mp/mpr & learned/discovered hyp bridges!)
@@ -485,6 +537,71 @@ class CarrierWormholeEngine:
                         "source_kind": "wormhole",
                         "macro_id": f"WH:{outer_t}->{carrier_t}",
                         "wormhole_key": key,
+                        "is_probe": False,
+                    })
+        return out
+
+    def propose_bridge_assist_tactics(self, state: dict, has_grind: bool = True) -> List[dict]:
+        """Exact premise-matched control (`6 Pro Max` §4.4 / `Codex P0-6`): shares IDENTICAL retrieval query,
+        bridge translation, carrier selection, and caps with `CTMR`, rendering ONLY ordinary non-unpacking
+        tactics (`simp_all` / `grind` / `simpa using`, ZERO `cases dv` carrier unpacking!).
+        """
+        bundle = self.retrieve_carrier_premises(state, include_learned_hyp_bridges=False)
+        hvs = bundle["hyp_vars"]
+        out: List[dict] = []
+        seen: Set[str] = set()
+
+        bi = bundle["binary"]
+        if bi is not None and bi["bridge_names"]:
+            bs_bin = ", ".join(bi["bridge_names"])
+            mb_alts = [f"(simp_all [{bs_bin}])"]
+            if has_grind:
+                mb_alts.append(f"(grind [{bs_bin}])")
+            tac_bin = "first | " + " | ".join(mb_alts)
+            if tac_bin not in seen:
+                seen.add(tac_bin)
+                out.append({
+                    "tactic": tac_bin,
+                    "source_kind": "bridge_assist",
+                    "macro_id": f"BA_BIN:{bi['o0']}->{bi['c0']}",
+                    "is_probe": False,
+                })
+
+        for pv in bundle["per_var"]:
+            outer_t = pv["outer_t"]
+            carrier_t = pv["carrier_t"]
+            carrier_thms = pv["carrier_thms"]
+            all_h_bridges = pv["all_h_bridges"]
+
+            alts: List[str] = []
+            # Same bridge + carrier-theorem premise access as CTMR, WITHOUT `cases dv`!
+            if all_h_bridges:
+                b_str = ", ".join(all_h_bridges[:3])
+                if carrier_thms:
+                    alts.append(f"(simp_all [{b_str}, {carrier_thms[0]['name']}])")
+                alts.append(f"(simp_all [{b_str}])")
+                if has_grind:
+                    alts.append(f"(grind [{b_str}])")
+            for ct in carrier_thms[:5]:
+                cnm = ct["name"]
+                if hvs:
+                    alts.append(f"(simpa using {cnm} {hvs[0]})")
+                    if ct["kind"] == "iff":
+                        alts.append(f"(simpa using {cnm}.mp {hvs[0]})")
+                        alts.append(f"(simpa using {cnm}.mpr {hvs[0]})")
+                    if all_h_bridges:
+                        alts.append(f"(simp only [{all_h_bridges[0]}] at {hvs[0]}; simpa using {cnm} {hvs[0]})")
+                alts.append(f"(simpa using {cnm})")
+
+            dedup_alts = list(dict.fromkeys(alts))
+            if dedup_alts:
+                tac = "first | " + " | ".join(dedup_alts[:12])
+                if tac not in seen:
+                    seen.add(tac)
+                    out.append({
+                        "tactic": tac,
+                        "source_kind": "bridge_assist",
+                        "macro_id": f"BA:{outer_t}->{carrier_t}",
                         "is_probe": False,
                     })
         return out
@@ -663,18 +780,19 @@ class TypedMacroLibrary:
             return None
 
         # Multi-branch / probe-child / wormhole / `<;> (first | ...)` AST abstraction:
-        # Compress ANY `first | ...` alternative blob (`>= 2` alternatives) into a clean canonical parameterized
-        # skeleton so bloated concrete-`first` duplicates NEVER pollute the macro library!
-        lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
-        is_first_blob = ("first |" in raw) and (raw.count(" | ") >= 2)
-        if is_first_blob and (len(lines) >= 2 or "<;>" in raw):
-            if len(lines) >= 2:
-                prefix = lines[0]
-                body_rest = "\n".join(lines[1:])
+        # Preserve EXACT relative line indentation (`Codex P0-8`!) so nested `cases`/`constructor`
+        # branch trees are NEVER flattened during extraction or witness verification!
+        raw_dedented = textwrap.dedent(win_tactic).strip("\n")
+        raw_lines = [ln.rstrip() for ln in raw_dedented.splitlines() if ln.strip()]
+        is_first_blob = ("first |" in raw_dedented) and (raw_dedented.count(" | ") >= 2)
+        if is_first_blob and (len(raw_lines) >= 2 or "<;>" in raw_dedented):
+            if len(raw_lines) >= 2:
+                prefix = raw_lines[0]
+                body_rest = "\n".join(raw_lines[1:])
             else:
-                prefix, body_rest = raw.split("<;>", 1)
-                prefix = prefix.strip()
-                body_rest = body_rest.strip()
+                prefix, body_rest = raw_dedented.split("<;>", 1)
+                prefix = prefix.rstrip()
+                body_rest = body_rest.lstrip()
             dvs = state.get("data_vars", [])
             hvs = state.get("hyp_vars", [])
             dtypes = state.get("data_types", {})
@@ -706,7 +824,7 @@ class TypedMacroLibrary:
                 p_slots.append("$H0")
 
             # Abstract the branch-closing strategy cleanly (ZERO hardcoded concrete upstream lemma names!)
-            # ALWAYS build & verify an explicit reconstruction witness `M[σ] == raw` (no silent bypasses!).
+            # ALWAYS build & verify an EXACT indentation-preserving reconstruction witness `M[σ] == raw_layout`!
             mb_subst: Dict[str, str] = {}
             if carrier_matched:
                 for dv in dvs:
@@ -723,15 +841,16 @@ class TypedMacroLibrary:
             if "$H0" in p_slots and hvs:
                 mb_subst["$H0"] = hvs[0]
 
-            if is_carrier_closer and len(lines) >= 2:
+            if is_carrier_closer and len(raw_lines) >= 2:
+                # Preserve exact relative indentation on every line of carrier closer!
                 tmpl_mb = f"{p_tmpl}\n$BRANCH_CARRIER_CLOSER"
                 p_slots.append("$BRANCH_CARRIER_CLOSER")
                 mb_subst["$BRANCH_CARRIER_CLOSER"] = body_rest
-            elif "have _f :=" in body_rest and "<;>" in raw:
+            elif "have _f :=" in body_rest and "<;>" in raw_dedented and len(raw_lines) == 1:
                 tmpl_mb = f"{p_tmpl} <;> $BRANCH_SAT_CLOSER"
                 p_slots.append("$BRANCH_SAT_CLOSER")
                 mb_subst["$BRANCH_SAT_CLOSER"] = body_rest
-            elif ("exact " in body_rest or "apply " in body_rest) and prefix.startswith(("induction ", "cases ", "constructor")) and "<;>" in raw:
+            elif ("exact " in body_rest or "apply " in body_rest) and prefix.startswith(("induction ", "cases ", "constructor")) and "<;>" in raw_dedented and len(raw_lines) == 1:
                 tmpl_mb = f"{p_tmpl} <;> $BRANCH_CTOR_CLOSER"
                 p_slots.append("$BRANCH_CTOR_CLOSER")
                 mb_subst["$BRANCH_CTOR_CLOSER"] = body_rest
@@ -739,33 +858,33 @@ class TypedMacroLibrary:
                 "induction " in body_rest
                 and "generalizing" in prefix
                 and len(dvs) >= 2
-                and len(lines) == 5
-                and lines[1] == "· simp_all"
-                and lines[2] == f"· induction {dvs[1]}"
-                and lines[3] == "· simp_all"
-                and lines[4].startswith("· ")
+                and len(raw_lines) == 5
+                and raw_lines[1] == "· simp_all"
+                and raw_lines[2] == f"· induction {dvs[1]}"
+                and raw_lines[3] == "  · simp_all"
+                and raw_lines[4].startswith("  · ")
             ):
                 tmpl_mb = f"{p_tmpl}\n· simp_all\n· induction $D1\n  · simp_all\n  · $BRANCH_SPLIT_CLOSER"
                 for sl in ("$D1", "$BRANCH_SPLIT_CLOSER"):
                     if sl not in p_slots:
                         p_slots.append(sl)
                 mb_subst["$D1"] = dvs[1]
-                mb_subst["$BRANCH_SPLIT_CLOSER"] = lines[4][2:].strip()
+                mb_subst["$BRANCH_SPLIT_CLOSER"] = raw_lines[4][4:]
             else:
                 return None
 
             if not p_slots:
                 return None
-            # Verify exact normalized reconstruction witness `M[σ] == raw` on EVERY multi-branch path!
+            # Verify EXACT layout-preserving reconstruction witness `M[σ] == raw_layout` (ZERO indent stripping!)
             recon_mb = tmpl_mb
             for sl, val in mb_subst.items():
                 recon_mb = recon_mb.replace(sl, val)
-            norm_recon = "\n".join(ln.strip() for ln in recon_mb.splitlines() if ln.strip())
-            norm_raw = "\n".join(lines)
+            norm_recon = "\n".join(ln.rstrip() for ln in recon_mb.splitlines() if ln.strip())
+            norm_raw = "\n".join(raw_lines)
             if norm_recon != norm_raw:
                 return None
             return self._register_macro_template(
-                tmpl_mb, tuple(dict.fromkeys(p_slots)), thm_name, step_idx, raw, state, type_info,
+                tmpl_mb, tuple(dict.fromkeys(p_slots)), thm_name, step_idx, norm_raw, state, type_info,
                 parent_id, aufhebung_receipt, extraction_kind="bounded_skeleton", reconstruction_witness=mb_subst,
             )
 

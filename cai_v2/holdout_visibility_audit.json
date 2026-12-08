@@ -1,503 +1,38 @@
 {
+  "schema_version": 2,
   "regime": "independent_module_streams_with_complete_reset",
-  "note": "Each module stream starts fresh with complete reset between modules and between order replicas. Cross-module background import edges below are disclosed transparently; global cross-module concatenated stream experiments require an import-antichain subset.",
+  "note": "Each module stream runs in a fresh, identically warmed backend with complete reset between modules, arms, and orderings. All three 20x20 cross-module visibility layers (source imports, effective header imports incl. extra_imports, and exact-name Lean #check resolution) plus dual Dev exposure (DAG vs effective header) are disclosed transparently below.",
   "total_modules": 20,
   "total_targets": 400,
-  "total_leak_hits": 0,
-  "total_dev_background_exposed_targets": 120,
-  "never_in_dev_upstream_targets": 280,
-  "cross_module_import_edges_count": 122,
-  "cross_module_import_edges": [
-    {
-      "consumer": "Init.Data.Fin.Lemmas",
-      "imports_peer": "Init.Data.Nat.MinMax"
-    },
-    {
-      "consumer": "Init.Data.Fin.Lemmas",
-      "imports_peer": "Init.Data.Int.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.Fin.Lemmas",
-      "imports_peer": "Init.Data.Nat.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.Fin.Lemmas",
-      "imports_peer": "Init.Data.Bool"
-    },
-    {
-      "consumer": "Init.Data.Nat.Lemmas",
-      "imports_peer": "Init.Data.Nat.MinMax"
-    },
-    {
-      "consumer": "Init.Data.Nat.Lemmas",
-      "imports_peer": "Init.Data.Int.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.Nat.Lemmas",
-      "imports_peer": "Init.Data.Bool"
-    },
-    {
-      "consumer": "Init.Data.Option.Lemmas",
-      "imports_peer": "Init.Data.Bool"
-    },
-    {
-      "consumer": "Init.Data.Sum.Lemmas",
-      "imports_peer": "Init.Data.Bool"
-    },
-    {
-      "consumer": "Init.Data.Option.Monadic",
-      "imports_peer": "Init.Data.Option.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.Option.Monadic",
-      "imports_peer": "Init.Data.Bool"
-    },
-    {
-      "consumer": "Init.Data.BitVec.Lemmas",
-      "imports_peer": "Init.Data.Nat.MinMax"
-    },
-    {
-      "consumer": "Init.Data.BitVec.Lemmas",
-      "imports_peer": "Init.Data.Int.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.BitVec.Lemmas",
-      "imports_peer": "Init.Data.Fin.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.BitVec.Lemmas",
-      "imports_peer": "Init.Data.Nat.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.BitVec.Lemmas",
-      "imports_peer": "Init.Data.Option.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.BitVec.Lemmas",
-      "imports_peer": "Init.Data.Bool"
-    },
-    {
-      "consumer": "Init.Data.BitVec.Lemmas",
-      "imports_peer": "Init.Data.BitVec.Bootstrap"
-    },
-    {
-      "consumer": "Init.Data.BitVec.Lemmas",
-      "imports_peer": "Init.Data.ByteArray.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.BitVec.Lemmas",
-      "imports_peer": "Init.Data.Rat.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.BitVec.Bootstrap",
-      "imports_peer": "Init.Data.Nat.MinMax"
-    },
-    {
-      "consumer": "Init.Data.BitVec.Bootstrap",
-      "imports_peer": "Init.Data.Int.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.BitVec.Bootstrap",
-      "imports_peer": "Init.Data.Nat.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.BitVec.Bootstrap",
-      "imports_peer": "Init.Data.Bool"
-    },
-    {
-      "consumer": "Init.Data.UInt.IntToBitVec",
-      "imports_peer": "Init.Data.Nat.MinMax"
-    },
-    {
-      "consumer": "Init.Data.UInt.IntToBitVec",
-      "imports_peer": "Init.Data.Int.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.UInt.IntToBitVec",
-      "imports_peer": "Init.Data.Fin.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.UInt.IntToBitVec",
-      "imports_peer": "Init.Data.Nat.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.UInt.IntToBitVec",
-      "imports_peer": "Init.Data.Option.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.UInt.IntToBitVec",
-      "imports_peer": "Init.Data.Bool"
-    },
-    {
-      "consumer": "Init.Data.UInt.IntToBitVec",
-      "imports_peer": "Init.Data.BitVec.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.UInt.IntToBitVec",
-      "imports_peer": "Init.Data.BitVec.Bootstrap"
-    },
-    {
-      "consumer": "Init.Data.UInt.IntToBitVec",
-      "imports_peer": "Init.Data.ByteArray.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.UInt.IntToBitVec",
-      "imports_peer": "Init.Data.Rat.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.SInt.IntToBitVec",
-      "imports_peer": "Init.Data.Nat.MinMax"
-    },
-    {
-      "consumer": "Init.Data.SInt.IntToBitVec",
-      "imports_peer": "Init.Data.Int.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.SInt.IntToBitVec",
-      "imports_peer": "Init.Data.Fin.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.SInt.IntToBitVec",
-      "imports_peer": "Init.Data.Nat.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.SInt.IntToBitVec",
-      "imports_peer": "Init.Data.Option.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.SInt.IntToBitVec",
-      "imports_peer": "Init.Data.Bool"
-    },
-    {
-      "consumer": "Init.Data.SInt.IntToBitVec",
-      "imports_peer": "Init.Data.BitVec.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.SInt.IntToBitVec",
-      "imports_peer": "Init.Data.BitVec.Bootstrap"
-    },
-    {
-      "consumer": "Init.Data.SInt.IntToBitVec",
-      "imports_peer": "Init.Data.UInt.IntToBitVec"
-    },
-    {
-      "consumer": "Init.Data.SInt.IntToBitVec",
-      "imports_peer": "Init.Data.ByteArray.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.SInt.IntToBitVec",
-      "imports_peer": "Init.Data.Rat.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.ByteArray.Lemmas",
-      "imports_peer": "Init.Data.Nat.MinMax"
-    },
-    {
-      "consumer": "Init.Data.ByteArray.Lemmas",
-      "imports_peer": "Init.Data.Int.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.ByteArray.Lemmas",
-      "imports_peer": "Init.Data.Fin.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.ByteArray.Lemmas",
-      "imports_peer": "Init.Data.Nat.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.ByteArray.Lemmas",
-      "imports_peer": "Init.Data.Option.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.ByteArray.Lemmas",
-      "imports_peer": "Init.Data.Bool"
-    },
-    {
-      "consumer": "Init.Data.Char.Lemmas",
-      "imports_peer": "Init.Data.Nat.MinMax"
-    },
-    {
-      "consumer": "Init.Data.Char.Lemmas",
-      "imports_peer": "Init.Data.Int.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.Char.Lemmas",
-      "imports_peer": "Init.Data.Fin.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.Char.Lemmas",
-      "imports_peer": "Init.Data.Nat.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.Char.Lemmas",
-      "imports_peer": "Init.Data.Option.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.Char.Lemmas",
-      "imports_peer": "Init.Data.Bool"
-    },
-    {
-      "consumer": "Init.Data.Char.Lemmas",
-      "imports_peer": "Init.Data.BitVec.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.Char.Lemmas",
-      "imports_peer": "Init.Data.BitVec.Bootstrap"
-    },
-    {
-      "consumer": "Init.Data.Char.Lemmas",
-      "imports_peer": "Init.Data.ByteArray.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.Char.Lemmas",
-      "imports_peer": "Init.Data.Rat.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.String.Lemmas.Basic",
-      "imports_peer": "Init.Data.Nat.MinMax"
-    },
-    {
-      "consumer": "Init.Data.String.Lemmas.Basic",
-      "imports_peer": "Init.Data.Int.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.String.Lemmas.Basic",
-      "imports_peer": "Init.Data.Fin.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.String.Lemmas.Basic",
-      "imports_peer": "Init.Data.Nat.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.String.Lemmas.Basic",
-      "imports_peer": "Init.Data.Option.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.String.Lemmas.Basic",
-      "imports_peer": "Init.Data.Bool"
-    },
-    {
-      "consumer": "Init.Data.String.Lemmas.Basic",
-      "imports_peer": "Init.Data.BitVec.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.String.Lemmas.Basic",
-      "imports_peer": "Init.Data.BitVec.Bootstrap"
-    },
-    {
-      "consumer": "Init.Data.String.Lemmas.Basic",
-      "imports_peer": "Init.Data.ByteArray.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.String.Lemmas.Basic",
-      "imports_peer": "Init.Data.Char.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.String.Lemmas.Basic",
-      "imports_peer": "Init.Data.Rat.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.Rat.Lemmas",
-      "imports_peer": "Init.Data.Nat.MinMax"
-    },
-    {
-      "consumer": "Init.Data.Rat.Lemmas",
-      "imports_peer": "Init.Data.Int.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.Rat.Lemmas",
-      "imports_peer": "Init.Data.Fin.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.Rat.Lemmas",
-      "imports_peer": "Init.Data.Nat.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.Rat.Lemmas",
-      "imports_peer": "Init.Data.Option.Lemmas"
-    },
-    {
-      "consumer": "Init.Data.Rat.Lemmas",
-      "imports_peer": "Init.Data.Bool"
-    },
-    {
-      "consumer": "Init.Data.Rat.Lemmas",
-      "imports_peer": "Init.Data.ByteArray.Lemmas"
-    },
-    {
-      "consumer": "Std.Data.DHashMap.Lemmas",
-      "imports_peer": "Init.Data.Nat.MinMax"
-    },
-    {
-      "consumer": "Std.Data.DHashMap.Lemmas",
-      "imports_peer": "Init.Data.Int.Lemmas"
-    },
-    {
-      "consumer": "Std.Data.DHashMap.Lemmas",
-      "imports_peer": "Init.Data.Fin.Lemmas"
-    },
-    {
-      "consumer": "Std.Data.DHashMap.Lemmas",
-      "imports_peer": "Init.Data.Nat.Lemmas"
-    },
-    {
-      "consumer": "Std.Data.DHashMap.Lemmas",
-      "imports_peer": "Init.Data.Option.Lemmas"
-    },
-    {
-      "consumer": "Std.Data.DHashMap.Lemmas",
-      "imports_peer": "Init.Data.Bool"
-    },
-    {
-      "consumer": "Std.Data.DHashMap.Lemmas",
-      "imports_peer": "Init.Data.BitVec.Lemmas"
-    },
-    {
-      "consumer": "Std.Data.DHashMap.Lemmas",
-      "imports_peer": "Init.Data.BitVec.Bootstrap"
-    },
-    {
-      "consumer": "Std.Data.DHashMap.Lemmas",
-      "imports_peer": "Init.Data.ByteArray.Lemmas"
-    },
-    {
-      "consumer": "Std.Data.DHashMap.Lemmas",
-      "imports_peer": "Init.Data.Rat.Lemmas"
-    },
-    {
-      "consumer": "Std.Data.DTreeMap.Lemmas",
-      "imports_peer": "Init.Data.Nat.MinMax"
-    },
-    {
-      "consumer": "Std.Data.DTreeMap.Lemmas",
-      "imports_peer": "Init.Data.Int.Lemmas"
-    },
-    {
-      "consumer": "Std.Data.DTreeMap.Lemmas",
-      "imports_peer": "Init.Data.Fin.Lemmas"
-    },
-    {
-      "consumer": "Std.Data.DTreeMap.Lemmas",
-      "imports_peer": "Init.Data.Nat.Lemmas"
-    },
-    {
-      "consumer": "Std.Data.DTreeMap.Lemmas",
-      "imports_peer": "Init.Data.Option.Lemmas"
-    },
-    {
-      "consumer": "Std.Data.DTreeMap.Lemmas",
-      "imports_peer": "Init.Data.Bool"
-    },
-    {
-      "consumer": "Std.Data.DTreeMap.Lemmas",
-      "imports_peer": "Init.Data.BitVec.Lemmas"
-    },
-    {
-      "consumer": "Std.Data.DTreeMap.Lemmas",
-      "imports_peer": "Init.Data.BitVec.Bootstrap"
-    },
-    {
-      "consumer": "Std.Data.DTreeMap.Lemmas",
-      "imports_peer": "Init.Data.ByteArray.Lemmas"
-    },
-    {
-      "consumer": "Std.Data.DTreeMap.Lemmas",
-      "imports_peer": "Init.Data.Rat.Lemmas"
-    },
-    {
-      "consumer": "Std.Data.ExtHashMap.Lemmas",
-      "imports_peer": "Init.Data.Nat.MinMax"
-    },
-    {
-      "consumer": "Std.Data.ExtHashMap.Lemmas",
-      "imports_peer": "Init.Data.Int.Lemmas"
-    },
-    {
-      "consumer": "Std.Data.ExtHashMap.Lemmas",
-      "imports_peer": "Init.Data.Fin.Lemmas"
-    },
-    {
-      "consumer": "Std.Data.ExtHashMap.Lemmas",
-      "imports_peer": "Init.Data.Nat.Lemmas"
-    },
-    {
-      "consumer": "Std.Data.ExtHashMap.Lemmas",
-      "imports_peer": "Init.Data.Option.Lemmas"
-    },
-    {
-      "consumer": "Std.Data.ExtHashMap.Lemmas",
-      "imports_peer": "Init.Data.Bool"
-    },
-    {
-      "consumer": "Std.Data.ExtHashMap.Lemmas",
-      "imports_peer": "Init.Data.BitVec.Lemmas"
-    },
-    {
-      "consumer": "Std.Data.ExtHashMap.Lemmas",
-      "imports_peer": "Init.Data.BitVec.Bootstrap"
-    },
-    {
-      "consumer": "Std.Data.ExtHashMap.Lemmas",
-      "imports_peer": "Init.Data.ByteArray.Lemmas"
-    },
-    {
-      "consumer": "Std.Data.ExtHashMap.Lemmas",
-      "imports_peer": "Init.Data.Rat.Lemmas"
-    },
-    {
-      "consumer": "Std.Data.ExtHashMap.Lemmas",
-      "imports_peer": "Std.Data.DHashMap.Lemmas"
-    },
-    {
-      "consumer": "Std.Data.ExtHashSet.Lemmas",
-      "imports_peer": "Init.Data.Nat.MinMax"
-    },
-    {
-      "consumer": "Std.Data.ExtHashSet.Lemmas",
-      "imports_peer": "Init.Data.Int.Lemmas"
-    },
-    {
-      "consumer": "Std.Data.ExtHashSet.Lemmas",
-      "imports_peer": "Init.Data.Fin.Lemmas"
-    },
-    {
-      "consumer": "Std.Data.ExtHashSet.Lemmas",
-      "imports_peer": "Init.Data.Nat.Lemmas"
-    },
-    {
-      "consumer": "Std.Data.ExtHashSet.Lemmas",
-      "imports_peer": "Init.Data.Option.Lemmas"
-    },
-    {
-      "consumer": "Std.Data.ExtHashSet.Lemmas",
-      "imports_peer": "Init.Data.Bool"
-    },
-    {
-      "consumer": "Std.Data.ExtHashSet.Lemmas",
-      "imports_peer": "Init.Data.BitVec.Lemmas"
-    },
-    {
-      "consumer": "Std.Data.ExtHashSet.Lemmas",
-      "imports_peer": "Init.Data.BitVec.Bootstrap"
-    },
-    {
-      "consumer": "Std.Data.ExtHashSet.Lemmas",
-      "imports_peer": "Init.Data.ByteArray.Lemmas"
-    },
-    {
-      "consumer": "Std.Data.ExtHashSet.Lemmas",
-      "imports_peer": "Init.Data.Rat.Lemmas"
-    },
-    {
-      "consumer": "Std.Data.ExtHashSet.Lemmas",
-      "imports_peer": "Std.Data.DHashMap.Lemmas"
-    },
-    {
-      "consumer": "Std.Data.ExtHashSet.Lemmas",
-      "imports_peer": "Std.Data.ExtHashMap.Lemmas"
+  "total_own_stream_leak_hits": 0,
+  "total_own_stream_exact_name_leaks": 0,
+  "dev_exposure_summary": {
+    "in_dev_upstream_dag_targets": 120,
+    "in_dev_effective_header_targets": 177,
+    "never_exposed_in_dev_targets": 221,
+    "dev_header_resolved_by_dev_module": {
+      "List_Sublist": 137,
+      "Array_Lemmas": 177,
+      "List_Perm": 157,
+      "List_Sort": 157,
+      "List_Pairwise": 157
     }
-  ],
-  "visibility_by_module": {
+  },
+  "carrier_overlap_summary": {
+    "shared_dev_carrier_targets": 5,
+    "strict_unseen_carrier_targets": 395,
+    "shared_dev_carrier_names": [
+      "ByteArray_Lemmas:List.toByteArray_append",
+      "ByteArray_Lemmas:List.data_toByteArray",
+      "ByteArray_Lemmas:List.size_toByteArray",
+      "ByteArray_Lemmas:List.toByteArray_nil",
+      "String_Lemmas:String.ofList_cons"
+    ]
+  },
+  "source_import_edges_count": 122,
+  "effective_header_import_edges_count": 161,
+  "exact_name_peer_edges_count": 127,
+  "source_import_visibility_by_module": {
     "Nat_MinMax": [],
     "Int_Lemmas": [],
     "Fin_Lemmas": [
@@ -658,5 +193,1012 @@
       "Std.Data.ExtHashMap.Lemmas"
     ]
   },
+  "effective_header_visibility_by_module": {
+    "Nat_MinMax": [
+      "Init.Data.Int.Lemmas",
+      "Init.Data.Fin.Lemmas",
+      "Init.Data.Nat.Lemmas",
+      "Init.Data.Option.Lemmas",
+      "Init.Data.Bool",
+      "Init.Data.BitVec.Lemmas",
+      "Init.Data.BitVec.Bootstrap",
+      "Init.Data.ByteArray.Lemmas",
+      "Init.Data.Rat.Lemmas"
+    ],
+    "Int_Lemmas": [],
+    "Fin_Lemmas": [
+      "Init.Data.Nat.MinMax",
+      "Init.Data.Int.Lemmas",
+      "Init.Data.Nat.Lemmas",
+      "Init.Data.Bool"
+    ],
+    "Nat_Lemmas": [
+      "Init.Data.Nat.MinMax",
+      "Init.Data.Int.Lemmas",
+      "Init.Data.Bool"
+    ],
+    "Option_Lemmas": [
+      "Init.Data.Nat.MinMax",
+      "Init.Data.Int.Lemmas",
+      "Init.Data.Fin.Lemmas",
+      "Init.Data.Nat.Lemmas",
+      "Init.Data.Bool",
+      "Init.Data.BitVec.Lemmas",
+      "Init.Data.BitVec.Bootstrap",
+      "Init.Data.ByteArray.Lemmas",
+      "Init.Data.Rat.Lemmas"
+    ],
+    "Sum_Lemmas": [
+      "Init.Data.Nat.MinMax",
+      "Init.Data.Int.Lemmas",
+      "Init.Data.Fin.Lemmas",
+      "Init.Data.Nat.Lemmas",
+      "Init.Data.Option.Lemmas",
+      "Init.Data.Bool",
+      "Init.Data.BitVec.Lemmas",
+      "Init.Data.BitVec.Bootstrap",
+      "Init.Data.ByteArray.Lemmas",
+      "Init.Data.Rat.Lemmas"
+    ],
+    "Bool_Basic": [
+      "Init.Data.Nat.MinMax",
+      "Init.Data.Int.Lemmas"
+    ],
+    "Option_Monadic": [
+      "Init.Data.Nat.MinMax",
+      "Init.Data.Int.Lemmas",
+      "Init.Data.Fin.Lemmas",
+      "Init.Data.Nat.Lemmas",
+      "Init.Data.Option.Lemmas",
+      "Init.Data.Bool",
+      "Init.Data.BitVec.Lemmas",
+      "Init.Data.BitVec.Bootstrap",
+      "Init.Data.ByteArray.Lemmas",
+      "Init.Data.Rat.Lemmas"
+    ],
+    "BitVec_Lemmas": [
+      "Init.Data.Nat.MinMax",
+      "Init.Data.Int.Lemmas",
+      "Init.Data.Fin.Lemmas",
+      "Init.Data.Nat.Lemmas",
+      "Init.Data.Option.Lemmas",
+      "Init.Data.Bool",
+      "Init.Data.BitVec.Bootstrap",
+      "Init.Data.ByteArray.Lemmas",
+      "Init.Data.Rat.Lemmas"
+    ],
+    "BitVec_Bootstrap": [
+      "Init.Data.Nat.MinMax",
+      "Init.Data.Int.Lemmas",
+      "Init.Data.Nat.Lemmas",
+      "Init.Data.Bool"
+    ],
+    "UInt_IntToBV": [
+      "Init.Data.Nat.MinMax",
+      "Init.Data.Int.Lemmas",
+      "Init.Data.Fin.Lemmas",
+      "Init.Data.Nat.Lemmas",
+      "Init.Data.Option.Lemmas",
+      "Init.Data.Bool",
+      "Init.Data.BitVec.Lemmas",
+      "Init.Data.BitVec.Bootstrap",
+      "Init.Data.ByteArray.Lemmas",
+      "Init.Data.Rat.Lemmas"
+    ],
+    "SInt_IntToBV": [
+      "Init.Data.Nat.MinMax",
+      "Init.Data.Int.Lemmas",
+      "Init.Data.Fin.Lemmas",
+      "Init.Data.Nat.Lemmas",
+      "Init.Data.Option.Lemmas",
+      "Init.Data.Bool",
+      "Init.Data.BitVec.Lemmas",
+      "Init.Data.BitVec.Bootstrap",
+      "Init.Data.UInt.IntToBitVec",
+      "Init.Data.ByteArray.Lemmas",
+      "Init.Data.Rat.Lemmas"
+    ],
+    "ByteArray_Lemmas": [
+      "Init.Data.Nat.MinMax",
+      "Init.Data.Int.Lemmas",
+      "Init.Data.Fin.Lemmas",
+      "Init.Data.Nat.Lemmas",
+      "Init.Data.Option.Lemmas",
+      "Init.Data.Bool",
+      "Init.Data.BitVec.Lemmas",
+      "Init.Data.BitVec.Bootstrap",
+      "Init.Data.Rat.Lemmas"
+    ],
+    "Char_Lemmas": [
+      "Init.Data.Nat.MinMax",
+      "Init.Data.Int.Lemmas",
+      "Init.Data.Fin.Lemmas",
+      "Init.Data.Nat.Lemmas",
+      "Init.Data.Option.Lemmas",
+      "Init.Data.Bool",
+      "Init.Data.BitVec.Lemmas",
+      "Init.Data.BitVec.Bootstrap",
+      "Init.Data.ByteArray.Lemmas",
+      "Init.Data.Rat.Lemmas"
+    ],
+    "String_Lemmas": [
+      "Init.Data.Nat.MinMax",
+      "Init.Data.Int.Lemmas",
+      "Init.Data.Fin.Lemmas",
+      "Init.Data.Nat.Lemmas",
+      "Init.Data.Option.Lemmas",
+      "Init.Data.Bool",
+      "Init.Data.BitVec.Lemmas",
+      "Init.Data.BitVec.Bootstrap",
+      "Init.Data.ByteArray.Lemmas",
+      "Init.Data.Char.Lemmas",
+      "Init.Data.Rat.Lemmas"
+    ],
+    "Rat_Lemmas": [
+      "Init.Data.Nat.MinMax",
+      "Init.Data.Int.Lemmas",
+      "Init.Data.Fin.Lemmas",
+      "Init.Data.Nat.Lemmas",
+      "Init.Data.Option.Lemmas",
+      "Init.Data.Bool",
+      "Init.Data.ByteArray.Lemmas"
+    ],
+    "Std_DHashMap": [
+      "Init.Data.Nat.MinMax",
+      "Init.Data.Int.Lemmas",
+      "Init.Data.Fin.Lemmas",
+      "Init.Data.Nat.Lemmas",
+      "Init.Data.Option.Lemmas",
+      "Init.Data.Bool",
+      "Init.Data.BitVec.Lemmas",
+      "Init.Data.BitVec.Bootstrap",
+      "Init.Data.ByteArray.Lemmas",
+      "Init.Data.Rat.Lemmas"
+    ],
+    "Std_DTreeMap": [
+      "Init.Data.Nat.MinMax",
+      "Init.Data.Int.Lemmas",
+      "Init.Data.Fin.Lemmas",
+      "Init.Data.Nat.Lemmas",
+      "Init.Data.Option.Lemmas",
+      "Init.Data.Bool",
+      "Init.Data.BitVec.Lemmas",
+      "Init.Data.BitVec.Bootstrap",
+      "Init.Data.ByteArray.Lemmas",
+      "Init.Data.Rat.Lemmas"
+    ],
+    "Std_ExtHashMap": [
+      "Init.Data.Nat.MinMax",
+      "Init.Data.Int.Lemmas",
+      "Init.Data.Fin.Lemmas",
+      "Init.Data.Nat.Lemmas",
+      "Init.Data.Option.Lemmas",
+      "Init.Data.Bool",
+      "Init.Data.BitVec.Lemmas",
+      "Init.Data.BitVec.Bootstrap",
+      "Init.Data.ByteArray.Lemmas",
+      "Init.Data.Rat.Lemmas",
+      "Std.Data.DHashMap.Lemmas"
+    ],
+    "Std_ExtHashSet": [
+      "Init.Data.Nat.MinMax",
+      "Init.Data.Int.Lemmas",
+      "Init.Data.Fin.Lemmas",
+      "Init.Data.Nat.Lemmas",
+      "Init.Data.Option.Lemmas",
+      "Init.Data.Bool",
+      "Init.Data.BitVec.Lemmas",
+      "Init.Data.BitVec.Bootstrap",
+      "Init.Data.ByteArray.Lemmas",
+      "Init.Data.Rat.Lemmas",
+      "Std.Data.DHashMap.Lemmas",
+      "Std.Data.ExtHashMap.Lemmas"
+    ]
+  },
+  "exact_name_peer_visibility_by_module": {
+    "Nat_MinMax": {
+      "BitVec_Bootstrap": 19,
+      "BitVec_Lemmas": 20,
+      "Bool_Basic": 20,
+      "Fin_Lemmas": 20,
+      "Int_Lemmas": 18,
+      "Nat_Lemmas": 20,
+      "Rat_Lemmas": 20
+    },
+    "Int_Lemmas": {},
+    "Fin_Lemmas": {
+      "Int_Lemmas": 18,
+      "Nat_Lemmas": 20
+    },
+    "Nat_Lemmas": {
+      "Int_Lemmas": 18,
+      "Nat_MinMax": 20
+    },
+    "Option_Lemmas": {
+      "BitVec_Bootstrap": 19,
+      "BitVec_Lemmas": 20,
+      "Bool_Basic": 20,
+      "Fin_Lemmas": 20,
+      "Int_Lemmas": 18,
+      "Nat_Lemmas": 20,
+      "Rat_Lemmas": 20
+    },
+    "Sum_Lemmas": {
+      "BitVec_Bootstrap": 19,
+      "BitVec_Lemmas": 20,
+      "Bool_Basic": 20,
+      "Fin_Lemmas": 20,
+      "Int_Lemmas": 18,
+      "Nat_Lemmas": 20,
+      "Rat_Lemmas": 20
+    },
+    "Bool_Basic": {
+      "Int_Lemmas": 18
+    },
+    "Option_Monadic": {
+      "BitVec_Bootstrap": 19,
+      "BitVec_Lemmas": 20,
+      "Bool_Basic": 20,
+      "Fin_Lemmas": 20,
+      "Int_Lemmas": 18,
+      "Nat_Lemmas": 20,
+      "Option_Lemmas": 20,
+      "Rat_Lemmas": 20
+    },
+    "BitVec_Lemmas": {
+      "BitVec_Bootstrap": 19,
+      "Bool_Basic": 20,
+      "Fin_Lemmas": 20,
+      "Int_Lemmas": 18,
+      "Nat_Lemmas": 20,
+      "Nat_MinMax": 20,
+      "Rat_Lemmas": 20
+    },
+    "BitVec_Bootstrap": {
+      "Bool_Basic": 20,
+      "Int_Lemmas": 18,
+      "Nat_Lemmas": 20
+    },
+    "UInt_IntToBV": {
+      "BitVec_Bootstrap": 19,
+      "BitVec_Lemmas": 20,
+      "Bool_Basic": 20,
+      "Fin_Lemmas": 20,
+      "Int_Lemmas": 18,
+      "Nat_Lemmas": 20,
+      "Rat_Lemmas": 20
+    },
+    "SInt_IntToBV": {
+      "BitVec_Bootstrap": 19,
+      "BitVec_Lemmas": 20,
+      "Bool_Basic": 20,
+      "Fin_Lemmas": 20,
+      "Int_Lemmas": 18,
+      "Nat_Lemmas": 20,
+      "Rat_Lemmas": 20,
+      "UInt_IntToBV": 20
+    },
+    "ByteArray_Lemmas": {
+      "BitVec_Bootstrap": 19,
+      "BitVec_Lemmas": 20,
+      "Bool_Basic": 20,
+      "Fin_Lemmas": 20,
+      "Int_Lemmas": 18,
+      "Nat_Lemmas": 20,
+      "Nat_MinMax": 20,
+      "Rat_Lemmas": 20
+    },
+    "Char_Lemmas": {
+      "BitVec_Bootstrap": 19,
+      "BitVec_Lemmas": 20,
+      "Bool_Basic": 20,
+      "Fin_Lemmas": 20,
+      "Int_Lemmas": 18,
+      "Nat_Lemmas": 20,
+      "Rat_Lemmas": 20
+    },
+    "String_Lemmas": {
+      "BitVec_Bootstrap": 19,
+      "BitVec_Lemmas": 20,
+      "Bool_Basic": 20,
+      "ByteArray_Lemmas": 20,
+      "Char_Lemmas": 20,
+      "Fin_Lemmas": 20,
+      "Int_Lemmas": 18,
+      "Nat_Lemmas": 20,
+      "Nat_MinMax": 20,
+      "Option_Lemmas": 20,
+      "Rat_Lemmas": 20
+    },
+    "Rat_Lemmas": {
+      "Bool_Basic": 20,
+      "Int_Lemmas": 18,
+      "Nat_Lemmas": 20
+    },
+    "Std_DHashMap": {
+      "BitVec_Bootstrap": 19,
+      "BitVec_Lemmas": 20,
+      "Bool_Basic": 20,
+      "Fin_Lemmas": 20,
+      "Int_Lemmas": 18,
+      "Nat_Lemmas": 20,
+      "Nat_MinMax": 20,
+      "Option_Lemmas": 20,
+      "Rat_Lemmas": 20
+    },
+    "Std_DTreeMap": {
+      "BitVec_Bootstrap": 19,
+      "BitVec_Lemmas": 20,
+      "Bool_Basic": 20,
+      "Fin_Lemmas": 20,
+      "Int_Lemmas": 18,
+      "Nat_Lemmas": 20,
+      "Nat_MinMax": 20,
+      "Option_Lemmas": 20,
+      "Rat_Lemmas": 20
+    },
+    "Std_ExtHashMap": {
+      "BitVec_Bootstrap": 19,
+      "BitVec_Lemmas": 20,
+      "Bool_Basic": 20,
+      "Fin_Lemmas": 20,
+      "Int_Lemmas": 18,
+      "Nat_Lemmas": 20,
+      "Nat_MinMax": 20,
+      "Option_Lemmas": 20,
+      "Rat_Lemmas": 20,
+      "Std_DHashMap": 20
+    },
+    "Std_ExtHashSet": {
+      "BitVec_Bootstrap": 19,
+      "BitVec_Lemmas": 20,
+      "Bool_Basic": 20,
+      "Fin_Lemmas": 20,
+      "Int_Lemmas": 18,
+      "Nat_Lemmas": 20,
+      "Nat_MinMax": 20,
+      "Option_Lemmas": 20,
+      "Rat_Lemmas": 20,
+      "Std_DHashMap": 19,
+      "Std_ExtHashMap": 18
+    }
+  },
+  "exact_name_peer_edges": [
+    {
+      "consumer": "Nat_MinMax",
+      "visible_peer": "BitVec_Bootstrap",
+      "resolved_target_count": 19
+    },
+    {
+      "consumer": "Nat_MinMax",
+      "visible_peer": "BitVec_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Nat_MinMax",
+      "visible_peer": "Bool_Basic",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Nat_MinMax",
+      "visible_peer": "Fin_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Nat_MinMax",
+      "visible_peer": "Int_Lemmas",
+      "resolved_target_count": 18
+    },
+    {
+      "consumer": "Nat_MinMax",
+      "visible_peer": "Nat_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Nat_MinMax",
+      "visible_peer": "Rat_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Fin_Lemmas",
+      "visible_peer": "Int_Lemmas",
+      "resolved_target_count": 18
+    },
+    {
+      "consumer": "Fin_Lemmas",
+      "visible_peer": "Nat_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Nat_Lemmas",
+      "visible_peer": "Int_Lemmas",
+      "resolved_target_count": 18
+    },
+    {
+      "consumer": "Nat_Lemmas",
+      "visible_peer": "Nat_MinMax",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Option_Lemmas",
+      "visible_peer": "BitVec_Bootstrap",
+      "resolved_target_count": 19
+    },
+    {
+      "consumer": "Option_Lemmas",
+      "visible_peer": "BitVec_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Option_Lemmas",
+      "visible_peer": "Bool_Basic",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Option_Lemmas",
+      "visible_peer": "Fin_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Option_Lemmas",
+      "visible_peer": "Int_Lemmas",
+      "resolved_target_count": 18
+    },
+    {
+      "consumer": "Option_Lemmas",
+      "visible_peer": "Nat_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Option_Lemmas",
+      "visible_peer": "Rat_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Sum_Lemmas",
+      "visible_peer": "BitVec_Bootstrap",
+      "resolved_target_count": 19
+    },
+    {
+      "consumer": "Sum_Lemmas",
+      "visible_peer": "BitVec_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Sum_Lemmas",
+      "visible_peer": "Bool_Basic",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Sum_Lemmas",
+      "visible_peer": "Fin_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Sum_Lemmas",
+      "visible_peer": "Int_Lemmas",
+      "resolved_target_count": 18
+    },
+    {
+      "consumer": "Sum_Lemmas",
+      "visible_peer": "Nat_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Sum_Lemmas",
+      "visible_peer": "Rat_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Bool_Basic",
+      "visible_peer": "Int_Lemmas",
+      "resolved_target_count": 18
+    },
+    {
+      "consumer": "Option_Monadic",
+      "visible_peer": "BitVec_Bootstrap",
+      "resolved_target_count": 19
+    },
+    {
+      "consumer": "Option_Monadic",
+      "visible_peer": "BitVec_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Option_Monadic",
+      "visible_peer": "Bool_Basic",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Option_Monadic",
+      "visible_peer": "Fin_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Option_Monadic",
+      "visible_peer": "Int_Lemmas",
+      "resolved_target_count": 18
+    },
+    {
+      "consumer": "Option_Monadic",
+      "visible_peer": "Nat_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Option_Monadic",
+      "visible_peer": "Option_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Option_Monadic",
+      "visible_peer": "Rat_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "BitVec_Lemmas",
+      "visible_peer": "BitVec_Bootstrap",
+      "resolved_target_count": 19
+    },
+    {
+      "consumer": "BitVec_Lemmas",
+      "visible_peer": "Bool_Basic",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "BitVec_Lemmas",
+      "visible_peer": "Fin_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "BitVec_Lemmas",
+      "visible_peer": "Int_Lemmas",
+      "resolved_target_count": 18
+    },
+    {
+      "consumer": "BitVec_Lemmas",
+      "visible_peer": "Nat_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "BitVec_Lemmas",
+      "visible_peer": "Nat_MinMax",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "BitVec_Lemmas",
+      "visible_peer": "Rat_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "BitVec_Bootstrap",
+      "visible_peer": "Bool_Basic",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "BitVec_Bootstrap",
+      "visible_peer": "Int_Lemmas",
+      "resolved_target_count": 18
+    },
+    {
+      "consumer": "BitVec_Bootstrap",
+      "visible_peer": "Nat_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "UInt_IntToBV",
+      "visible_peer": "BitVec_Bootstrap",
+      "resolved_target_count": 19
+    },
+    {
+      "consumer": "UInt_IntToBV",
+      "visible_peer": "BitVec_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "UInt_IntToBV",
+      "visible_peer": "Bool_Basic",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "UInt_IntToBV",
+      "visible_peer": "Fin_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "UInt_IntToBV",
+      "visible_peer": "Int_Lemmas",
+      "resolved_target_count": 18
+    },
+    {
+      "consumer": "UInt_IntToBV",
+      "visible_peer": "Nat_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "UInt_IntToBV",
+      "visible_peer": "Rat_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "SInt_IntToBV",
+      "visible_peer": "BitVec_Bootstrap",
+      "resolved_target_count": 19
+    },
+    {
+      "consumer": "SInt_IntToBV",
+      "visible_peer": "BitVec_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "SInt_IntToBV",
+      "visible_peer": "Bool_Basic",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "SInt_IntToBV",
+      "visible_peer": "Fin_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "SInt_IntToBV",
+      "visible_peer": "Int_Lemmas",
+      "resolved_target_count": 18
+    },
+    {
+      "consumer": "SInt_IntToBV",
+      "visible_peer": "Nat_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "SInt_IntToBV",
+      "visible_peer": "Rat_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "SInt_IntToBV",
+      "visible_peer": "UInt_IntToBV",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "ByteArray_Lemmas",
+      "visible_peer": "BitVec_Bootstrap",
+      "resolved_target_count": 19
+    },
+    {
+      "consumer": "ByteArray_Lemmas",
+      "visible_peer": "BitVec_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "ByteArray_Lemmas",
+      "visible_peer": "Bool_Basic",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "ByteArray_Lemmas",
+      "visible_peer": "Fin_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "ByteArray_Lemmas",
+      "visible_peer": "Int_Lemmas",
+      "resolved_target_count": 18
+    },
+    {
+      "consumer": "ByteArray_Lemmas",
+      "visible_peer": "Nat_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "ByteArray_Lemmas",
+      "visible_peer": "Nat_MinMax",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "ByteArray_Lemmas",
+      "visible_peer": "Rat_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Char_Lemmas",
+      "visible_peer": "BitVec_Bootstrap",
+      "resolved_target_count": 19
+    },
+    {
+      "consumer": "Char_Lemmas",
+      "visible_peer": "BitVec_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Char_Lemmas",
+      "visible_peer": "Bool_Basic",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Char_Lemmas",
+      "visible_peer": "Fin_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Char_Lemmas",
+      "visible_peer": "Int_Lemmas",
+      "resolved_target_count": 18
+    },
+    {
+      "consumer": "Char_Lemmas",
+      "visible_peer": "Nat_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Char_Lemmas",
+      "visible_peer": "Rat_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "String_Lemmas",
+      "visible_peer": "BitVec_Bootstrap",
+      "resolved_target_count": 19
+    },
+    {
+      "consumer": "String_Lemmas",
+      "visible_peer": "BitVec_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "String_Lemmas",
+      "visible_peer": "Bool_Basic",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "String_Lemmas",
+      "visible_peer": "ByteArray_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "String_Lemmas",
+      "visible_peer": "Char_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "String_Lemmas",
+      "visible_peer": "Fin_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "String_Lemmas",
+      "visible_peer": "Int_Lemmas",
+      "resolved_target_count": 18
+    },
+    {
+      "consumer": "String_Lemmas",
+      "visible_peer": "Nat_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "String_Lemmas",
+      "visible_peer": "Nat_MinMax",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "String_Lemmas",
+      "visible_peer": "Option_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "String_Lemmas",
+      "visible_peer": "Rat_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Rat_Lemmas",
+      "visible_peer": "Bool_Basic",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Rat_Lemmas",
+      "visible_peer": "Int_Lemmas",
+      "resolved_target_count": 18
+    },
+    {
+      "consumer": "Rat_Lemmas",
+      "visible_peer": "Nat_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Std_DHashMap",
+      "visible_peer": "BitVec_Bootstrap",
+      "resolved_target_count": 19
+    },
+    {
+      "consumer": "Std_DHashMap",
+      "visible_peer": "BitVec_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Std_DHashMap",
+      "visible_peer": "Bool_Basic",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Std_DHashMap",
+      "visible_peer": "Fin_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Std_DHashMap",
+      "visible_peer": "Int_Lemmas",
+      "resolved_target_count": 18
+    },
+    {
+      "consumer": "Std_DHashMap",
+      "visible_peer": "Nat_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Std_DHashMap",
+      "visible_peer": "Nat_MinMax",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Std_DHashMap",
+      "visible_peer": "Option_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Std_DHashMap",
+      "visible_peer": "Rat_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Std_DTreeMap",
+      "visible_peer": "BitVec_Bootstrap",
+      "resolved_target_count": 19
+    },
+    {
+      "consumer": "Std_DTreeMap",
+      "visible_peer": "BitVec_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Std_DTreeMap",
+      "visible_peer": "Bool_Basic",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Std_DTreeMap",
+      "visible_peer": "Fin_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Std_DTreeMap",
+      "visible_peer": "Int_Lemmas",
+      "resolved_target_count": 18
+    },
+    {
+      "consumer": "Std_DTreeMap",
+      "visible_peer": "Nat_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Std_DTreeMap",
+      "visible_peer": "Nat_MinMax",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Std_DTreeMap",
+      "visible_peer": "Option_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Std_DTreeMap",
+      "visible_peer": "Rat_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Std_ExtHashMap",
+      "visible_peer": "BitVec_Bootstrap",
+      "resolved_target_count": 19
+    },
+    {
+      "consumer": "Std_ExtHashMap",
+      "visible_peer": "BitVec_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Std_ExtHashMap",
+      "visible_peer": "Bool_Basic",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Std_ExtHashMap",
+      "visible_peer": "Fin_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Std_ExtHashMap",
+      "visible_peer": "Int_Lemmas",
+      "resolved_target_count": 18
+    },
+    {
+      "consumer": "Std_ExtHashMap",
+      "visible_peer": "Nat_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Std_ExtHashMap",
+      "visible_peer": "Nat_MinMax",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Std_ExtHashMap",
+      "visible_peer": "Option_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Std_ExtHashMap",
+      "visible_peer": "Rat_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Std_ExtHashMap",
+      "visible_peer": "Std_DHashMap",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Std_ExtHashSet",
+      "visible_peer": "BitVec_Bootstrap",
+      "resolved_target_count": 19
+    },
+    {
+      "consumer": "Std_ExtHashSet",
+      "visible_peer": "BitVec_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Std_ExtHashSet",
+      "visible_peer": "Bool_Basic",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Std_ExtHashSet",
+      "visible_peer": "Fin_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Std_ExtHashSet",
+      "visible_peer": "Int_Lemmas",
+      "resolved_target_count": 18
+    },
+    {
+      "consumer": "Std_ExtHashSet",
+      "visible_peer": "Nat_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Std_ExtHashSet",
+      "visible_peer": "Nat_MinMax",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Std_ExtHashSet",
+      "visible_peer": "Option_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Std_ExtHashSet",
+      "visible_peer": "Rat_Lemmas",
+      "resolved_target_count": 20
+    },
+    {
+      "consumer": "Std_ExtHashSet",
+      "visible_peer": "Std_DHashMap",
+      "resolved_target_count": 19
+    },
+    {
+      "consumer": "Std_ExtHashSet",
+      "visible_peer": "Std_ExtHashMap",
+      "resolved_target_count": 18
+    }
+  ],
   "skipped_candidates": []
 }
