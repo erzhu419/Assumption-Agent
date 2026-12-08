@@ -146,13 +146,17 @@ class MinCutFailureBlanket:
         return invalidated
 
     @staticmethod
-    def _parse_rw_step(tactic: str) -> Optional[Tuple[str, str, str]]:
+    def _parse_rw_step(tactic: str, single_step_only: bool = False) -> Optional[Tuple[str, str, str]]:
         """Parse leading `rw [← P]` or `rw [P] at h` into (lemma_name, orientation, location).
 
-        Strictly returns None for multi-lemma `rw [a, b]`, multi-location `at h1 h2`, `at *`,
-        `at h ⊢`, or `first | ...` so we NEVER conflate target/hyp locations or over-generalize!
+        - Uses sentinel `"__GOAL__"` for target location (NEVER collides with a hypothesis named `goal`!).
+        - When `single_step_only=True` (during `ingest_failure`), rejects composite `;`/`<;>`/`\n` scripts
+          so a failure in a later step can NEVER mis-certify the leading `rw` as inapplicable!
+        - Strictly rejects multi-lemma `rw [a, b]`, multi-location `at h1 h2`, `at *`, `at h ⊢`.
         """
         s = tactic.strip()
+        if single_step_only and re.search(r"(?:<;>|;|\n)", s):
+            return None
         lead = re.split(r"\s*(?:<;>|;|\n)\s*", s, maxsplit=1)[0].strip()
         m = re.fullmatch(
             r"rw\s+\[\s*(←\s*)?([A-Za-z_][A-Za-z0-9_.']*)\s*\](?:\s+at\s+([A-Za-z_][A-Za-z0-9_']*))?",
@@ -162,7 +166,7 @@ class MinCutFailureBlanket:
             return None
         ori = "rev" if m.group(1) else "fwd"
         lemma = m.group(2)
-        loc = m.group(3) if m.group(3) else "goal"
+        loc = f"HYP:{m.group(3)}" if m.group(3) else "__GOAL__"
         return lemma, ori, loc
 
     def ingest_failure(
@@ -210,11 +214,11 @@ class MinCutFailureBlanket:
             return "CertifiedInapplicable"
 
         # 3. Sound Orientation- & Location-Scoped Rewrite Pattern Absence:
-        #    - ONLY records exact `(lemma, orientation, location)`!
-        #    - ZERO orientation-free head-token heuristics (prevents pruning `rw [← h2]` when `rw [h1]` failed!).
+        #    - ONLY records exact `(lemma, orientation, location)` from PURE single-step `rw [...]`!
+        #    - ZERO orientation-free head-token heuristics and ZERO composite-step mis-attribution!
         #    - B_boundary SHIELD: NEVER certifies `rw [← P]` or `rw [P] at h` when forward goal `rw [P]` failed!
         if "did not find an occurrence of the pattern" in low:
-            rw_info = self._parse_rw_step(s)
+            rw_info = self._parse_rw_step(s, single_step_only=True)
             if rw_info is not None:
                 lemma, ori, loc = rw_info
                 self.missing_rw_oriented.add((lemma, ori, loc))
@@ -263,9 +267,9 @@ class MinCutFailureBlanket:
         if self.no_constructor and lead == "constructor":
             return "no_constructor"
 
-        # 2. Non-inductive variable certificate (ONLY without custom `using <elim>` eliminator!)
+        # 2. Non-inductive variable certificate (ONLY without custom `using <elim>` anywhere in tactic!)
         m_ind = re.match(r"^(?:cases|induction)\s+([A-Za-z_][A-Za-z0-9_']*)", lead)
-        if m_ind and m_ind.group(1) in self.non_inductive_vars and not re.search(r"\busing\b", lead):
+        if m_ind and m_ind.group(1) in self.non_inductive_vars and not re.search(r"\busing\b", s):
             return "non_inductive_var"
 
         # 3. Exact Orientation- & Location-scoped rewrite certificate (strict B_boundary shield!)

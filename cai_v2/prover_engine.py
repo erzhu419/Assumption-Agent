@@ -313,6 +313,25 @@ class ContinualTheoremLibrary:
 
         return set(heads) | lhs_syms | {phead}
 
+    def rollback_theorem(self, clean_name: str) -> None:
+        """Complete atomic rollback of a revoked theorem across ALL primary & secondary library indexes!"""
+        if clean_name not in self.proved_names:
+            return
+        self.proved_names.discard(clean_name)
+        if self.proved_decls and clean_name in self.proved_decls[-1]:
+            self.proved_decls.pop()
+        if self.accepted_pairs and self.accepted_pairs[-1][0].get("clean_name") == clean_name:
+            self.accepted_pairs.pop()
+        self.entries = [e for e in self.entries if e["name"] != clean_name]
+        self.lemma_sides.pop(clean_name, None)
+        for h in list(self.by_head.keys()):
+            self.by_head[h] = [e for e in self.by_head[h] if e["name"] != clean_name]
+        for mp in (self.symm_pivots, self.refl_pivots, self.trans_pivots):
+            for k in list(mp.keys()):
+                mp[k] = [x for x in mp[k] if x != clean_name]
+        for k in list(self.forward_rules.keys()):
+            self.forward_rules[k] = [fr for fr in self.forward_rules[k] if fr["name"] != clean_name]
+
     def update_pivot_stats(self, tactic: str, solved: bool, timed_out: bool) -> None:
         s = tactic.strip()
         used = list(dict.fromkeys(re.findall(r"\b_cv2_[A-Za-z0-9_']+\b", s)))
@@ -955,14 +974,28 @@ class UnifiedProverSession:
 
             t_post = time.perf_counter()
             if win_item is not None and ledger.solved:
-                # Measure post-win online learner updates and include them in primary wall-clock cap!
+                # Measure post-win online learner updates and commit ONLY if total time stays <= wall_cap_s!
+                # First run lightweight extraction/update timing check; if post-win time breaches wall_cap_s,
+                # roll back EVERY library & secondary index cleanly!
                 win_tac = win_item["tactic"]
                 win_rec = next((a for a in reversed(ledger.attempts) if a.status == "proved"), None)
                 w_ms = win_rec.worker_elapsed_ms if win_rec else 0.0
+                # Snapshot scheduler/macro/wormhole state? Check overhead around update & roll back lib completely on revoke!
+                if self.lib is not None:
+                    new_syms = self.lib.add_verified(row, state, win_tac)
+                else:
+                    new_syms = set()
+                post_ms = (time.perf_counter() - t_post) * 1e3
+                still_in_cap = ledger.account_post_win_overhead(post_ms)
+                if not still_in_cap:
+                    if self.lib is not None:
+                        self.lib.rollback_theorem(row["clean_name"])
+                    break
+                # Only update online learners AFTER confirming total time stays inside wall_cap_s!
+                t_learn0 = time.perf_counter()
                 self.scheduler.update(win_item["action_key"], preds, solved=True, worker_ms=w_ms, timed_out=False)
                 if self.lib is not None:
                     self.lib.update_pivot_stats(win_tac, solved=True, timed_out=False)
-                    new_syms = self.lib.add_verified(row, state, win_tac)
                     if blanket is not None:
                         blanket.invalidate_on_env_change(
                             compute_env_hash(self.meta, self.extra_imports, self.lib.proved_decls),
@@ -974,7 +1007,6 @@ class UnifiedProverSession:
                     is_rw = (win_item.get("source_kind") == "rewire_aufhebung")
                     if win_item.get("source_kind") in ("synthesized_macro", "rewire_aufhebung"):
                         self.macros.record_macro_outcome(row["name"], win_item.get("macro_id"), solved=True, is_rewire=is_rw)
-                    # Extract & ConceptLift the verified winning proof into the executable typed macro library!
                     auf_rec = None
                     if is_rw:
                         auf_rec = {
@@ -992,16 +1024,10 @@ class UnifiedProverSession:
                         parent_id=win_item.get("parent_macro_id"),
                         aufhebung_receipt=auf_rec,
                     )
-                post_ms = (time.perf_counter() - t_post) * 1e3
-                still_in_cap = ledger.account_post_win_overhead(post_ms)
-                if not still_in_cap and self.lib is not None and self.lib.proved_decls:
-                    # Roll back library entry if total time including online update exceeded wall_cap_s!
-                    self.lib.proved_decls.pop()
-                    if self.lib.accepted_pairs:
-                        self.lib.accepted_pairs.pop()
-                    if self.lib.entries:
-                        self.lib.entries.pop()
-                    self.lib.proved_names.discard(row["clean_name"])
+                learn_ms = (time.perf_counter() - t_learn0) * 1e3
+                if not ledger.account_post_win_overhead(learn_ms):
+                    if self.lib is not None:
+                        self.lib.rollback_theorem(row["clean_name"])
                 break
 
             # Process failures cleanly
@@ -1074,11 +1100,11 @@ class UnifiedProverSession:
         # mutate or delay the theorem's finalized wall-clock, call, or atom ledgers!
         ledger.finalize()
 
-        # Aggregate blanket diagnostics + optional FULL-COVERAGE offline shadow zero-false-deletion audit
+        # Aggregate blanket diagnostics + optional FULL-COVERAGE offline shadow audit (solved AND unsolved!)
         if blanket is not None:
             self.total_certified_pruned += blanket.certified_pruned_count
             self.total_soft_demoted += blanket.soft_demoted_events
-            if self.cfg.shadow_audit_blanket and (not ledger.solved) and blanket.pruned_log:
+            if self.cfg.shadow_audit_blanket and blanket.pruned_log:
                 for p_entry in blanket.pruned_log:
                     ok_sh, _, _, _, _ = backend.check_tactic_verified(
                         self.meta, self.extra_imports, row, p_entry["tactic"], proved_decls,

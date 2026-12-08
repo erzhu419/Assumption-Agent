@@ -196,44 +196,44 @@ class UpstreamDAGIndex:
                         visited.add(sub)
                         q.append((sub, depth + 1))
 
-        # Pass 2: Fail-closed UNBOUNDED transitive acyclicity guard!
-        # Walk the FULL import graph from every collected module (not truncated by `max_depth`/`max_files`)
-        # so NO module that directly or transitively imports `self.target_mod` at ANY depth is ever indexed!
+        # Pass 2: Fail-closed UNBOUNDED transitive acyclicity guard via reverse-BFS (100% cycle-safe!).
+        # Collect ALL reachable import edges without truncating by `max_depth`/`max_files`, then
+        # reverse-BFS from `self.target_mod` to taint EVERY module that can reach `target_mod`!
         imports_cache: Dict[str, List[str]] = {}
+        full_rev: Dict[str, Set[str]] = defaultdict(set)
+        scan_seen: Set[str] = set()
+        scan_q: deque[str] = deque()
         for mod, raw in collected:
-            imports_cache[mod] = _extract_clean_imports(raw)
+            imps = _extract_clean_imports(raw)
+            imports_cache[mod] = imps
+            scan_seen.add(mod)
+            scan_q.append(mod)
 
-        def _get_imports(m_name: str) -> List[str]:
-            if m_name in imports_cache:
-                return imports_cache[m_name]
-            mp = _mod_to_path(m_name)
-            if not mp.exists():
-                imports_cache[m_name] = []
-                return []
-            imps = _extract_clean_imports(mp.read_text(encoding="utf-8", errors="ignore"))
-            imports_cache[m_name] = imps
-            return imps
+        while scan_q:
+            cur_m = scan_q.popleft()
+            if cur_m in imports_cache:
+                imps = imports_cache[cur_m]
+            else:
+                mp = _mod_to_path(cur_m)
+                imps = _extract_clean_imports(mp.read_text(encoding="utf-8", errors="ignore")) if mp.exists() else []
+                imports_cache[cur_m] = imps
+            for sub in imps:
+                full_rev[sub].add(cur_m)
+                if sub not in scan_seen and sub != self.target_mod:
+                    scan_seen.add(sub)
+                    scan_q.append(sub)
 
-        # Memoized DFS reachability to `self.target_mod` across the entire reachable import graph
-        reaches_target: Dict[str, bool] = {self.target_mod: True}
-
-        def _reaches(m_name: str, stack: Set[str]) -> bool:
-            if m_name in reaches_target:
-                return reaches_target[m_name]
-            if m_name in stack:
-                return False
-            stack.add(m_name)
-            hit = False
-            for sub in _get_imports(m_name):
-                if sub == self.target_mod or _reaches(sub, stack):
-                    hit = True
-                    break
-            stack.remove(m_name)
-            reaches_target[m_name] = hit
-            return hit
+        tainted: Set[str] = {self.target_mod}
+        tq: deque[str] = deque([self.target_mod])
+        while tq:
+            cur = tq.popleft()
+            for parent_mod in full_rev.get(cur, ()):
+                if parent_mod not in tainted:
+                    tainted.add(parent_mod)
+                    tq.append(parent_mod)
 
         for mod, raw in collected:
-            if _reaches(mod, set()):
+            if mod in tainted:
                 continue
             self.indexed_modules.append(mod)
             self._index_clean_text(strip_lean_comments(raw), mod)

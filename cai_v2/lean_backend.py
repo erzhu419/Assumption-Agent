@@ -249,7 +249,8 @@ def parse_file_preamble_and_theorems(rel_path: str, max_cands: int = 80) -> Tupl
         if name.startswith("_root_."):
             fq_name = name[len("_root_."):]
         else:
-            fq_name = f"{fq_prefix}.{name}" if fq_prefix and not name.startswith(fq_prefix + ".") else name
+            # Lean 4 ALWAYS prefixes the open namespace (`namespace A; theorem A.foo` -> `A.A.foo`)!
+            fq_name = f"{fq_prefix}.{name}" if fq_prefix else name
         sec_vars = [
             v for fr in scope_stack
             if fr["kind"] == "section" and not fr["is_root_pub"]
@@ -907,7 +908,7 @@ class LeanVerifierBackend:
         - Records EVERY worker outcome (including speculative tails alongside a winner!).
         Returns (winning_item_or_None, list_of_failures[(item, err_out, timed_out, worker_ms)]).
         """
-        if not batch_items or ledger.budget_exhausted():
+        if not batch_items or ledger.solved or ledger.budget_exhausted():
             return None, []
         rem_wall = ledger.remaining_wall_s()
         if rem_wall <= 0.05:
@@ -1055,15 +1056,17 @@ def verify_module_leakage_and_eligibility(
         }
 
     def _audit_one(r: dict) -> Tuple[bool, bool, str]:
-        # 1) Fail-closed leakage check using exact fully-qualified `_root_.<fq_name>`:
-        #    ONLY passes as non-leaked when `#check` explicitly fails with `Unknown constant`/`Unknown identifier`!
+        # 1) Fail-closed leakage check using exact fully-qualified `_root_.<fq_name>` via line-pinned JSON:
+        #    ONLY passes as non-leaked when the `#check` line itself emits `unknown constant`/`unknown identifier`!
         fq_root = f"_root_.{r['fq_name']}"
-        code_chk = "\n".join(hdr + ["", f"#check @{fq_root}"]) + "\n"
-        rc, out, _, to = run_lean_subprocess(code_chk, timeout_s=5.0)
+        prefix_chk = "\n".join(hdr + [""])
+        chk_line = prefix_chk.count("\n") + 2
+        code_chk = f"{prefix_chk}\n#check @{fq_root}\n"
+        rc, diags, out, _, to = run_lean_json(code_chk, timeout_s=5.0)
         if to:
             return True, False, "leak_check_timeout_fail_closed"
-        low = out.lower()
-        explicit_unknown = ("unknown constant" in low) or ("unknown identifier" in low)
+        chk_errs = [d.get("data", "").lower() for d in diags if d.get("severity") == "error" and d.get("line") == chk_line]
+        explicit_unknown = any(("unknown constant" in m) or ("unknown identifier" in m) for m in chk_errs)
         if rc == 0 or not explicit_unknown:
             return True, False, f"leaked_or_ambiguous:{fq_root}:{out[:100]}"
         # 2) Check statement elaborates cleanly under its EXACT section variables!
@@ -1242,7 +1245,10 @@ def _parse_print_output(queried_name: str, out: str) -> Optional[dict]:
                     "name": fnm,
                     "type": fty,
                     "carrier_head": carrier,
-                    "is_prop_field": any(k in fty for k in ("Prop", "Eq ", " = ", " ≤ ", " < ", " ≠ ", "↔", "∧", "∨", "∀", "∃")),
+                    "is_prop_field": bool(
+                        re.search(r"\bProp\b", fty)
+                        or any(k in fty for k in ("Eq ", " = ", " ≤ ", " < ", " ≠ ", "↔", "∧", "∨", "∀", "∃"))
+                    ),
                 })
             else:
                 mode = None

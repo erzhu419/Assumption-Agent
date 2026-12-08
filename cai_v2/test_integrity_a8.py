@@ -442,6 +442,73 @@ def test_t14_blanket_soundness_orientation_location_using() -> None:
     print("[PASS] T14: Blanket blocks cross-orientation HEAD prune, location conflation, & `induction ... using` prune!")
 
 
+def test_t15_codex_pass2_edge_cases() -> None:
+    """Verify Codex Pass-2 synthetic edge cases: `namespace A; theorem A.foo`, cyclic DAG, rollback, `goal` hyp, multiline `using`!"""
+    from unittest.mock import patch
+    import cai_v2.lean_backend as lb
+    import cai_v2.upstream_dag as ud
+    from cai_v2.prover_engine import ContinualTheoremLibrary
+
+    class FakeSrc:
+        def __init__(self, text: str):
+            self.text = text
+        def __truediv__(self, _k: str):
+            return self
+        def exists(self) -> bool:
+            return True
+        def read_text(self, **_kw) -> str:
+            return self.text
+
+    # 1. `namespace A; theorem A.foo` resolves in Lean to `A.A.foo`!
+    src_dup_ns = "prelude\nimport Init.Core\nnamespace A\ntheorem A.foo : True := by trivial\nend A\n"
+    with patch.object(lb, "LEAN_SRC", FakeSrc(src_dup_ns)):
+        _, rows = lb.parse_file_preamble_and_theorems("test_dup_ns.lean")
+        assert rows[0]["fq_name"] == "A.A.foo", rows[0]
+
+    # 2. Cyclic upstream graph `C1 <-> C2`, `C2 -> Target` MUST taint BOTH C1 and C2!
+    mods = {
+        "C1": FakeSrc("import C2\ntheorem t1 : True := by trivial\n"),
+        "C2": FakeSrc("import C1\nimport Target\ntheorem t2 : True := by trivial\n"),
+    }
+    with patch.object(ud, "_mod_to_path", side_effect=lambda nm: mods[nm]):
+        idx = ud.UpstreamDAGIndex("Target.lean", ["import C1"], max_depth=4, max_files=10)
+        assert idx.indexed_modules == [] and idx.entries == [], (idx.indexed_modules, idx.entries)
+
+    # 3. Atomic `rollback_theorem` clears `by_head`, `lemma_sides`, `entries`, `proved_names` completely!
+    clib = ContinualTheoremLibrary()
+    row_r = {"name": "foo_eq", "clean_name": "_cv2_foo_eq", "sig": "theorem _cv2_foo_eq : foo = bar", "section_vars": []}
+    st_r = {"goal": "foo = bar", "primary_head": "Eq", "head_syms": ["Eq", "foo", "bar"], "hyps": [], "hyp_vars": [], "data_vars": [], "bin_rel": None}
+    clib.add_verified(row_r, st_r, "rfl")
+    assert "_cv2_foo_eq" in clib.retrieve_pivots(st_r)["simp"]
+    clib.rollback_theorem("_cv2_foo_eq")
+    assert clib.retrieve_pivots(st_r)["simp"] == [] and "_cv2_foo_eq" not in clib.lemma_sides and not clib.entries
+
+    # 4. Hypothesis literally named `goal`, composite `rw [h]; bad`, and multiline `induction x\n  using elim`!
+    st_g = {"goal": "P b", "hyps": [("goal", "P a"), ("h", "a = b")], "data_vars": ["x"], "hyp_vars": ["goal", "h"], "primary_head": "P", "head_syms": ["P"]}
+    bl = MinCutFailureBlanket("env_g", st_g, {})
+    bl.ingest_failure("rw [h]", "Did not find an occurrence of the pattern\n  a", False, st_g)
+    assert bl.check_fail_certificate("rw [h]; exact goal") is not None
+    assert bl.check_fail_certificate("rw [h] at goal; exact goal") is None, "Conflated target with hyp named `goal`!"
+
+    bl2 = MinCutFailureBlanket("env_g2", st_g, {})
+    bl2.ingest_failure("rw [h]; rw [missing]", "Did not find an occurrence of the pattern\n  x", False, st_g)
+    assert bl2.check_fail_certificate("rw [h]; exact goal") is None, "Composite failure poisoned leading rw!"
+
+    bl3 = MinCutFailureBlanket("env_g3", st_g, {})
+    bl3.ingest_failure("cases x", "tactic `cases` failed, target is not an inductive type", False, st_g)
+    assert bl3.check_fail_certificate("induction x\n  using myElim") is None, "Pruned multiline `induction ... using`!"
+
+    # 5. `PropData : Type` NOT misclassified as proof field & solved ledger rejects 2nd batch call!
+    info_pd = lb._parse_print_output("Wrap", "structure Wrap : Type\nfields:\n  Wrap.d : PropData\n")
+    assert info_pd is not None and info_pd["carrier_type"] == "PropData", info_pd
+    with LeanVerifierBackend(mode="subprocess", n_workers=1) as bk:
+        lg = TheoremBudgetLedger("once_test", wall_cap_s=2.0, max_launched_calls=4)
+        lg.mark_solved("rfl", "primitive", None, [], finish_wall_ms=5.0)
+        w2, f2 = bk.run_batch_with_ledger({}, [], {}, [{"tactic": "rfl"}], [], lg, 2)
+        assert w2 is None and f2 == [] and lg.launched_calls == 0
+    print("[PASS] T15: `A.A.foo`, cyclic DAG reverse-BFS, atomic rollback, hyp `goal`, multiline `using`, `PropData`, & double-batch guard verified!")
+
+
 if __name__ == "__main__":
     test_t1_section_instance_soundness()
     test_t2_sorry_and_admitted_dependency_gate()
@@ -457,4 +524,5 @@ if __name__ == "__main__":
     test_t12_section_var_fidelity_dotted_ns_deep_dag()
     test_t13_post_win_overhead_and_disjoint_macro_telemetry()
     test_t14_blanket_soundness_orientation_location_using()
-    print("\n=== ALL 14/14 A8 INTEGRITY, SOUNDNESS & COUNTEREXAMPLE TESTS PASSED! ===")
+    test_t15_codex_pass2_edge_cases()
+    print("\n=== ALL 15/15 A8 INTEGRITY, SOUNDNESS & COUNTEREXAMPLE TESTS PASSED! ===")
