@@ -664,16 +664,22 @@ def test_t17_runner_serialization_validator_and_cap_telemetry() -> None:
     zero_payload = dict(good_payload, solved=0, mean_capped_ms=5000.0, mean_wall_ms=5000.0, replay_certified=rep0, per_theorem=[zero_row])
     assert validate_checkpoint(zero_payload, expected_sha="sha_good", expected_budget=bud, expected_backend="persistent", expected_n_workers=4, mod_spec=mod_spec, expected_ordering="source", expected_arm="CTMR_Flat")[0] is True
 
-    # Missing `replay_ms`/`error_tail`, failed row tampered to 4000ms, NaN time, OR 201 calls on 200 cap MUST fail!
+    # Missing `replay_ms`/`error_tail`, noncanonical failed row (4000ms or 4999.9995ms), NaN/Inf in
+    # primary OR diagnostic/attempt fields, OR 201 calls on 200 cap MUST fail!
     tampered_fail_row = dict(good_row, solved=False, capped_time_ms=4000.0, elapsed_ms=4000.0)
+    tampered_eps_row = dict(good_row, solved=False, capped_time_ms=4999.9995, elapsed_ms=4999.9995)
     for mut_patch in [
         {"manifest_sha256": "sha_bad"},
         {"replay_certified": {"ok": True, "checked": 1}},
-        {"replay_certified": {"ok": True, "has_axiom_decl": False, "timed_out": False, "rc": 0, "bad_axioms": [], "replayed_count": 1, "expected_count": 1}},  # missing replay_ms & error_tail!
+        {"replay_certified": {"ok": True, "has_axiom_decl": False, "timed_out": False, "rc": 0, "bad_axioms": [], "replayed_count": 1, "expected_count": 1}},
         {"replay_certified": {"ok": False, "has_axiom_decl": False, "timed_out": False, "rc": 0, "bad_axioms": [], "replayed_count": 0, "expected_count": 1, "replay_ms": 1.0, "error_tail": ""}},
         {"per_theorem": [dict(good_row, call_bound=True, call_cap_truncations=1)]},
         {"solved": 0, "mean_capped_ms": 4000.0, "mean_wall_ms": 4000.0, "replay_certified": rep0, "per_theorem": [tampered_fail_row]},
+        {"solved": 0, "mean_capped_ms": 4999.9995, "mean_wall_ms": 4999.9995, "replay_certified": rep0, "per_theorem": [tampered_eps_row]},
         {"per_theorem": [dict(good_row, elapsed_ms=float("nan"))]},
+        {"per_theorem": [dict(good_row, py_overhead_ms=float("nan"))]},
+        {"mean_py_ms": float("nan")},
+        {"per_theorem": [dict(good_row, attempts=[{"worker_elapsed_ms": float("inf"), "wall_at_finish_ms": 1.0}])]},
         {"mean_launched_calls": 201.0, "per_theorem": [dict(good_row, launched_calls=201)]},
     ]:
         bad_p = dict(good_payload)
@@ -841,6 +847,77 @@ def test_t18_fresh_backend_bridge_parity_and_fixed_inference() -> None:
         rep_999 = r2b.analyze_experiment(man, exp_999, arms, ords, expected_budget=bud, expected_backend="persistent", expected_n_workers=4, n_boot=20000)
         assert rep_999["acceptance_gates"]["scheduler_extension_gate"]["pass"] is False, rep_999["acceptance_gates"]
 
+        # Exact rational solve-rate boundary tests (Codex P0-2):
+        # (a) 10/20 vs 9/20 in every cell == EXACT +5.00 pp (IEEE-754 float gives 4.999999999999998!) MUST PASS!
+        # (b) Exact family deltas (+20, +20, +20, 0, -5) pp MUST FAIL breadth (only 3/5 strictly positive)!
+        mods20 = []
+        for fi in range(5):
+            for mi in range(4):
+                lb = f"G{fi}_M{mi}"
+                mods20.append({
+                    "family": f"G{fi}", "label": lb, "module": f"{lb}.lean",
+                    "orderings": {o: list(range(20)) for o in ords},
+                    "targets": [
+                        {"idx": j, "fq_name": f"{lb}.t{j}", "never_exposed_in_dev": True, "in_dev_upstream_dag": False, "in_dev_effective_header": False, "touches_dev_carrier_type": False}
+                        for j in range(20)
+                    ],
+                })
+        man20 = dict(man, modules=mods20)
+        def _mk_cell20(m, o, a, n_sol, role=None):
+            svs20 = [j < n_sol for j in range(20)]
+            caps20 = [1000.0 if s else 5000.0 for s in svs20]
+            els20 = [1000.0 if s else 100.0 for s in svs20]
+            wh_blk = {"engine_role": role, "wormhole_wins": 3, "near_miss_refinements": 1} if role else {}
+            return {
+                "manifest_sha256": "synth_sha", "family": m["family"], "label": m["label"],
+                "module": m["module"], "ordering": o, "arm": a, "backend": "persistent", "n_workers": 4,
+                "budget": bud, "n": 20, "solved": n_sol,
+                "mean_capped_ms": sum(caps20) / 20.0, "mean_wall_ms": sum(els20) / 20.0,
+                "mean_launched_calls": 2.0, "mean_atoms_submitted": 4.0,
+                "wall_bound_count": 0, "call_bound_count": 0, "atom_bound_count": 0,
+                "wormholes": wh_blk,
+                "replay_certified": {"ok": True, "has_axiom_decl": False, "timed_out": False, "rc": 0, "bad_axioms": [], "replayed_count": n_sol, "expected_count": n_sol, "replay_ms": 5.0, "error_tail": ""},
+                "per_theorem": [
+                    {
+                        "fq_name": m["targets"][j]["fq_name"], "solved": svs20[j],
+                        "capped_time_ms": caps20[j], "elapsed_ms": els20[j],
+                        "launched_calls": 2, "atoms_submitted": 4,
+                        "wall_cap_refusals": 0, "wall_cap_shortened_reqs": 0,
+                        "call_cap_truncations": 0, "atom_cap_truncations": 0, "late_ignored": 0,
+                        "wall_bound": False, "call_bound": False, "atom_bound": False,
+                    }
+                    for j in range(20)
+                ],
+            }
+        # (a) Exact 10/20 vs 9/20 + role-aware BridgeAssist summary check!
+        st_5pp: dict = {}
+        ed_5pp = _MemPath("mem://exp_5pp", st_5pp)
+        for m in mods20:
+            for o in ords:
+                for a in arms:
+                    n_s = 10 if a in ("CTMR_Flat", "CTMR_Robust") else 9
+                    role = "bridge_assist" if a == "Flat_BridgeAssist" else ("wormhole" if a == "CTMR_Flat" else None)
+                    r2b._ckpt_path(ed_5pp, m["label"], o, a).write_text(_json.dumps(_mk_cell20(m, o, a, n_s, role=role)))
+        rep_5pp = r2b.analyze_experiment(man20, ed_5pp, arms, ords, expected_budget=bud, expected_backend="persistent", expected_n_workers=4, n_boot=20000)
+        assert rep_5pp["acceptance_gates"]["system_value_gate"]["pass"] is True, rep_5pp["acceptance_gates"]
+        assert rep_5pp["arm_summary"]["Flat_BridgeAssist"]["carrier_engine_role"] == "bridge_assist"
+        assert rep_5pp["arm_summary"]["Flat_BridgeAssist"]["bridge_assist_wins_total"] == 300
+        assert rep_5pp["arm_summary"]["Flat_BridgeAssist"]["wormhole_wins_total"] == 0
+        assert rep_5pp["arm_summary"]["CTMR_Flat"]["wormhole_wins_total"] == 300
+
+        # (b) Exact family deltas (+20, +20, +20, 0, -5) pp -> 3/5 positive -> breadth MUST FAIL!
+        st_br: dict = {}
+        ed_br = _MemPath("mem://exp_br", st_br)
+        fam_ns = {"G0": (14, 10), "G1": (14, 10), "G2": (14, 10), "G3": (10, 10), "G4": (9, 10)}
+        for m in mods20:
+            hi_s, lo_s = fam_ns[m["family"]]
+            for o in ords:
+                for a in arms:
+                    n_s = hi_s if a in ("CTMR_Flat", "CTMR_Robust") else lo_s
+                    r2b._ckpt_path(ed_br, m["label"], o, a).write_text(_json.dumps(_mk_cell20(m, o, a, n_s)))
+        rep_br = r2b.analyze_experiment(man20, ed_br, arms, ords, expected_budget=bud, expected_backend="persistent", expected_n_workers=4, n_boot=20000)
+        assert rep_br["acceptance_gates"]["breadth_gate"]["pass"] is False and rep_br["acceptance_gates"]["breadth_gate"]["positive_families"] == "3/5", rep_br["acceptance_gates"]
+
         # Non-primary profile (`continuity_joint_5s_20c`) MUST withhold confirmatory gates even with n_boot=20000!
         bud_j = dict(r2b.BUDGET_PROFILES["continuity_joint_5s_20c"])
         store_j: dict = {}
@@ -992,20 +1069,25 @@ def test_t20_mincut_multiline_nested_pubsec_and_nonleading_1char() -> None:
         warm_failed = True
     assert warm_failed
 
-    # 4. P1-2: `import all Init.Core` parses as `Init.Core`; non-unknown, fatal rc, & unrelated unknown fail closed!
+    # 4. P1-2: `import all Init.Core` parses as `Init.Core`; canonical guillemet `Option.«forall»` accepted;
+    #    non-unknown, fatal rc, inconsistent rc=0, & unrelated `Other.expected` for `Toy.expected` fail closed!
     assert bhm._extract_import_names(["import all Init.Core", "public import Init.Data.Bool"]) == ["Init.Core", "Init.Data.Bool"]
-    for stub_ret in (
-        (1, [{"severity": "error", "line": 4, "data": "(deterministic) timeout at maxHeartbeats"}], "", 1.0, False),
-        (2, [{"severity": "information", "line": 4, "data": "Foo.bar : True"}], "", 1.0, False),
-        (1, [{"severity": "error", "line": 4, "data": "Unknown constant `Unrelated.baz`"}], "", 1.0, False),
+    with patch.object(bhm, "run_lean_json", return_value=(1, [{"severity": "error", "line": 4, "data": "Unknown constant `Option.forall`"}], "", 1.0, False)):
+        res_g = bhm.probe_exact_names_in_effective_header({"is_module": False, "imports": [], "preamble_decls": []}, [], ["Option.«forall»"])
+        assert res_g == set()
+    for stub_ret, q_nm in (
+        ((1, [{"severity": "error", "line": 4, "data": "(deterministic) timeout at maxHeartbeats"}], "", 1.0, False), "Foo.bar"),
+        ((2, [{"severity": "information", "line": 4, "data": "Foo.bar : True"}], "", 1.0, False), "Foo.bar"),
+        ((0, [{"severity": "error", "line": 4, "data": "Unknown constant `Foo.bar`"}], "", 1.0, False), "Foo.bar"),
+        ((1, [{"severity": "error", "line": 4, "data": "Unknown constant `Other.expected`"}], "", 1.0, False), "Toy.expected"),
     ):
         with patch.object(bhm, "run_lean_json", return_value=stub_ret):
             raised = False
             try:
-                bhm.probe_exact_names_in_effective_header({"is_module": False, "imports": [], "preamble_decls": []}, [], ["Foo.bar"])
+                bhm.probe_exact_names_in_effective_header({"is_module": False, "imports": [], "preamble_decls": []}, [], [q_nm])
             except RuntimeError:
                 raised = True
-            assert raised, stub_ret
+            assert raised, (stub_ret, q_nm)
 
     # 5. P1-6: Non-leading 1-char lowercase relation `¬r n` retained in `raw_constants` & reflected!
     meta_r = {"is_module": False, "imports": ["import Init.Core"], "preamble_decls": ["inductive r : Nat → Prop | mk : r 0"], "namespaces": []}

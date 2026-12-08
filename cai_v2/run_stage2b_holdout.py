@@ -21,6 +21,7 @@ Strict Protocol Enforcement (`6 Pro Max` Round-2 §4.1–§4.8 + ALL `Codex P0-1
 from __future__ import annotations
 
 import argparse
+from fractions import Fraction
 import hashlib
 import json
 import math
@@ -201,6 +202,23 @@ def validate_checkpoint(
             val = r.get(fl_k)
             if not isinstance(val, (int, float)) or isinstance(val, bool) or (not math.isfinite(val)) or val < 0:
                 return False, f"row_{idx_r}_bad_{fl_k}"
+        # Finite non-negative checks on persisted diagnostic floats & attempt timings (`Codex P1`)
+        for diag_k in ("py_overhead_ms", "cert_work_ms"):
+            if diag_k in r:
+                dv = r[diag_k]
+                if not isinstance(dv, (int, float)) or isinstance(dv, bool) or (not math.isfinite(dv)) or dv < 0:
+                    return False, f"row_{idx_r}_bad_{diag_k}"
+        if "attempts" in r:
+            if not isinstance(r["attempts"], list):
+                return False, f"row_{idx_r}_attempts_not_list"
+            for a_idx, att in enumerate(r["attempts"]):
+                if not isinstance(att, dict):
+                    return False, f"row_{idx_r}_att_{a_idx}_not_dict"
+                for afl_k in ("worker_elapsed_ms", "wall_at_finish_ms"):
+                    if afl_k in att:
+                        av_a = att[afl_k]
+                        if not isinstance(av_a, (int, float)) or isinstance(av_a, bool) or (not math.isfinite(av_a)) or av_a < 0:
+                            return False, f"row_{idx_r}_att_{a_idx}_bad_{afl_k}"
         for int_k in (
             "launched_calls", "atoms_submitted", "wall_cap_refusals",
             "wall_cap_shortened_reqs", "call_cap_truncations", "atom_cap_truncations", "late_ignored",
@@ -216,11 +234,11 @@ def validate_checkpoint(
             return False, f"row_{idx_r}_launched_calls_overrun({r['launched_calls']}>{max_calls})"
         if max_atoms is not None and r["atoms_submitted"] > int(max_atoms):
             return False, f"row_{idx_r}_atoms_overrun({r['atoms_submitted']}>{max_atoms})"
-        if r["solved"] and float(r["elapsed_ms"]) > wall_cap_ms + 1e-6:
+        if r["solved"] and float(r["elapsed_ms"]) > wall_cap_ms:
             return False, f"row_{idx_r}_solved_over_wall_cap({r['elapsed_ms']}>{wall_cap_ms})"
-        # Enforce exact ledger capped-time formula (`min(elapsed, wall_cap)` if solved else `wall_cap`!)
+        # Enforce EXACT canonical ledger capped-time value (ZERO tolerance! `Codex P0-2`!)
         exp_capped = min(float(r["elapsed_ms"]), wall_cap_ms) if r["solved"] else wall_cap_ms
-        if abs(float(r["capped_time_ms"]) - exp_capped) > 1e-3:
+        if float(r["capped_time_ms"]) != exp_capped:
             return False, f"row_{idx_r}_capped_time_formula_mismatch({r['capped_time_ms']}!={exp_capped})"
         # Row-level cap-binding consistency check (exact unrounded `elapsed_ms` preserves precision!)
         must_wb = bool(
@@ -270,6 +288,11 @@ def validate_checkpoint(
         av = payload.get(agg_k)
         if not isinstance(av, (int, float)) or isinstance(av, bool) or (not math.isfinite(av)) or abs(float(av) - exp_v) > tol:
             return False, f"agg_mismatch_{agg_k}"
+    for top_diag_k in ("mean_py_ms", "mean_cert_ms", "mean_atoms_winning", "prep_s", "stream_wall_s"):
+        if top_diag_k in payload:
+            tdv = payload[top_diag_k]
+            if not isinstance(tdv, (int, float)) or isinstance(tdv, bool) or (not math.isfinite(tdv)) or tdv < 0:
+                return False, f"bad_diag_{top_diag_k}"
 
     # Require ALL NINE explicit typed replay certifier receipt fields (`Codex P0-2`!)
     rep = payload.get("replay_certified")
@@ -584,6 +607,65 @@ def run_module_holdout(
 # Preregistered Module-Cluster Paired Bootstrap + Simultaneous Inference
 # ---------------------------------------------------------------------------
 
+def _paired_cluster_bootstrap_exact(
+    fam_to_mods: Dict[str, List[str]],
+    mod_vals_a: Dict[str, Fraction],
+    mod_vals_b: Dict[str, Fraction],
+    n_boot: int = 20000,
+    seed: int = 20260419,
+    stratified: bool = True,
+) -> dict:
+    """Exact rational paired module-cluster bootstrap (`Codex P0-2` / `6 Pro Max` §4.7).
+
+    Converts module `Fraction` differences to exact integer numerators over their LCM denominator
+    so all 20,000 resamples execute in fast integer arithmetic with ZERO binary floating-point error!
+    """
+    rng = random.Random(seed)
+    all_mods = [m for ms in fam_to_mods.values() for m in ms]
+    diffs_f = {m: mod_vals_a[m] - mod_vals_b[m] for m in all_mods}
+    n_m = len(all_mods)
+    point_f = sum(diffs_f.values(), Fraction(0, 1)) / max(1, n_m)
+
+    lcm_d = 1
+    for f in diffs_f.values():
+        lcm_d = math.lcm(lcm_d, f.denominator)
+    diffs_i = {m: int(f * lcm_d) for m, f in diffs_f.items()}
+    scale_denom = max(1, n_m) * lcm_d
+
+    fams = sorted(fam_to_mods.keys())
+    boot_ints: List[int] = []
+    if stratified:
+        fam_lists = [fam_to_mods[f] for f in fams]
+        for _ in range(n_boot):
+            tot = 0
+            for ml in fam_lists:
+                k = len(ml)
+                for _j in range(k):
+                    tot += diffs_i[ml[rng.randrange(k)]]
+            boot_ints.append(tot)
+    else:
+        for _ in range(n_boot):
+            tot = 0
+            for _j in range(n_m):
+                tot += diffs_i[all_mods[rng.randrange(n_m)]]
+            boot_ints.append(tot)
+
+    boot_ints.sort()
+    lo_95 = Fraction(boot_ints[int(0.025 * n_boot)], scale_denom)
+    hi_95 = Fraction(boot_ints[int(0.975 * n_boot)], scale_denom)
+    p_le0 = sum(1 for x in boot_ints if x <= 0) / n_boot
+    p_ge0 = sum(1 for x in boot_ints if x >= 0) / n_boot
+    p_two = min(1.0, 2.0 * min(p_le0, p_ge0))
+    return {
+        "point": point_f,
+        "ci95_lo": lo_95,
+        "ci95_hi": hi_95,
+        "p_two_sided": p_two,
+        "boot_ints": boot_ints,
+        "scale_denom": scale_denom,
+    }
+
+
 def _paired_cluster_bootstrap(
     fam_to_mods: Dict[str, List[str]],
     mod_vals_a: Dict[str, float],
@@ -592,7 +674,7 @@ def _paired_cluster_bootstrap(
     seed: int = 20260419,
     stratified: bool = True,
 ) -> dict:
-    """Exact paired module-cluster bootstrap (`6 Pro Max` §4.7): resamples modules, keeping arms & orderings together."""
+    """Exact paired module-cluster bootstrap (`6 Pro Max` §4.7) for continuous endpoints (capped time ms)."""
     rng = random.Random(seed)
     all_mods = [m for ms in fam_to_mods.values() for m in ms]
     diffs = {m: mod_vals_a[m] - mod_vals_b[m] for m in all_mods}
@@ -695,10 +777,11 @@ def analyze_experiment(
         )
 
     arm_summary: Dict[str, dict] = {}
-    mod_solve_rate: Dict[str, Dict[str, float]] = {a: {} for a in arms}
+    mod_solve_rate: Dict[str, Dict[str, Fraction]] = {a: {} for a in arms}
     mod_capped_ms: Dict[str, Dict[str, float]] = {a: {} for a in arms}
-    fam_solve_rate: Dict[str, Dict[str, float]] = {a: {} for a in arms}
-    ord_solve_rate: Dict[str, Dict[str, float]] = {a: {} for a in arms}
+    fam_solve_rate: Dict[str, Dict[str, Fraction]] = {a: {} for a in arms}
+    ord_solve_rate: Dict[str, Dict[str, Fraction]] = {a: {} for a in arms}
+    wall_cap_ms_exp = float(expected_budget["wall_cap_s"]) * 1e3
 
     for a in arms:
         tot_solved = 0
@@ -711,6 +794,9 @@ def analyze_experiment(
         sum_call_b = 0
         sum_atom_b = 0
         sum_wh = 0
+        sum_ba = 0
+        sum_nm = 0
+        roles_seen: set = set()
         sum_mac = 0
         sum_rw = 0
         strata_cnts = {
@@ -723,17 +809,20 @@ def analyze_experiment(
 
         for m in modules:
             lb = m["label"]
-            m_rates = []
-            m_caps = []
+            m_rates: List[Fraction] = []
+            m_caps: List[float] = []
             targets_by_fq = {tm["fq_name"]: tm for tm in m["targets"]}
             for o in orderings:
                 d = data[(lb, o, a)]
                 # Derive ALL solve/time/cap/stratum aggregates strictly from validated row ledgers
-                # paired with frozen manifest target metadata (`Codex P0-2` + `P0-3`!)
+                # using canonical capped-time formula & exact rational solve counts (`Codex P0-2`!)
                 rows_o = d["per_theorem"]
                 n_o = len(rows_o)
                 s_o = sum(1 for pt in rows_o if pt["solved"])
-                cap_o = sum(float(pt["capped_time_ms"]) for pt in rows_o)
+                cap_o = sum(
+                    (min(float(pt["elapsed_ms"]), wall_cap_ms_exp) if pt["solved"] else wall_cap_ms_exp)
+                    for pt in rows_o
+                )
                 wal_o = sum(float(pt["elapsed_ms"]) for pt in rows_o)
                 cl_o = sum(int(pt["launched_calls"]) for pt in rows_o)
                 at_o = sum(int(pt["atoms_submitted"]) for pt in rows_o)
@@ -741,7 +830,7 @@ def analyze_experiment(
                 cb_o = sum(1 for pt in rows_o if pt["call_bound"] or pt["call_cap_truncations"] > 0)
                 ab_o = sum(1 for pt in rows_o if pt["atom_bound"] or pt["atom_cap_truncations"] > 0)
 
-                m_rates.append(s_o / n_o)
+                m_rates.append(Fraction(s_o, n_o))
                 m_caps.append(cap_o / n_o)
                 tot_solved += s_o
                 tot_n += n_o
@@ -752,7 +841,15 @@ def analyze_experiment(
                 sum_wall_b += wb_o
                 sum_call_b += cb_o
                 sum_atom_b += ab_o
-                sum_wh += (d.get("wormholes") or {}).get("wormhole_wins", 0)
+                wh_d = d.get("wormholes") or {}
+                if wh_d:
+                    role = wh_d.get("engine_role", "wormhole")
+                    roles_seen.add(role)
+                    if role == "bridge_assist":
+                        sum_ba += int(wh_d.get("wormhole_wins", 0))
+                    else:
+                        sum_wh += int(wh_d.get("wormhole_wins", 0))
+                    sum_nm += int(wh_d.get("near_miss_refinements", 0))
                 sum_mac += (d.get("macros") or {}).get("distinct_macro_win_theorems", 0)
                 sum_rw += (d.get("macros") or {}).get("rewired_aufhebung_wins", 0)
                 for pt in rows_o:
@@ -773,19 +870,20 @@ def analyze_experiment(
                     else:
                         strata_cnts["strict_unseen_carrier"][0] += sv
                         strata_cnts["strict_unseen_carrier"][1] += 1
-            mod_solve_rate[a][lb] = sum(m_rates) / len(m_rates)
+            mod_solve_rate[a][lb] = sum(m_rates, Fraction(0, 1)) / len(m_rates)
             mod_capped_ms[a][lb] = sum(m_caps) / len(m_caps)
 
         for f, mlist in sorted(fam_to_mods.items()):
-            fam_solve_rate[a][f] = sum(mod_solve_rate[a][lb] for lb in mlist) / len(mlist)
+            fam_solve_rate[a][f] = sum((mod_solve_rate[a][lb] for lb in mlist), Fraction(0, 1)) / len(mlist)
         for o in orderings:
             s_o = sum(sum(1 for pt in data[(m["label"], o, a)]["per_theorem"] if pt["solved"]) for m in modules)
             n_o = sum(len(data[(m["label"], o, a)]["per_theorem"]) for m in modules)
-            ord_solve_rate[a][o] = s_o / max(1, n_o)
+            ord_solve_rate[a][o] = Fraction(s_o, max(1, n_o))
 
+        carrier_role = sorted(roles_seen)[0] if len(roles_seen) == 1 else ("mixed" if roles_seen else "none")
         arm_summary[a] = {
             "solve_rate": round(tot_solved / max(1, tot_n), 4),
-            "_raw_solve_rate": tot_solved / max(1, tot_n),
+            "_raw_solve_rate": Fraction(tot_solved, max(1, tot_n)),
             "solved_total": tot_solved,
             "target_evals_total": tot_n,
             "mean_capped_ms": round(sum_capped / max(1, tot_n), 2),
@@ -796,11 +894,14 @@ def analyze_experiment(
             "wall_bound_total": sum_wall_b,
             "call_bound_total": sum_call_b,
             "atom_bound_total": sum_atom_b,
+            "carrier_engine_role": carrier_role,
             "wormhole_wins_total": sum_wh,
+            "bridge_assist_wins_total": sum_ba,
+            "near_miss_refinements_total": sum_nm,
             "macro_win_theorems_total": sum_mac,
             "rewire_wins_total": sum_rw,
-            "by_family": {f: round(v, 4) for f, v in fam_solve_rate[a].items()},
-            "by_ordering": {o: round(v, 4) for o, v in ord_solve_rate[a].items()},
+            "by_family": {f: round(float(v), 4) for f, v in fam_solve_rate[a].items()},
+            "by_ordering": {o: round(float(v), 4) for o, v in ord_solve_rate[a].items()},
             "strata": {
                 k: {"rate": round(v[0] / max(1, v[1]), 4), "solved": v[0], "n": v[1]}
                 for k, v in strata_cnts.items()
@@ -838,42 +939,44 @@ def analyze_experiment(
 
     raw_comps = []
     for cid, a, b in comp_specs:
-        bs_strat = _paired_cluster_bootstrap(fam_to_mods, mod_solve_rate[a], mod_solve_rate[b], n_boot=n_boot, stratified=True)
-        bs_unstrat = _paired_cluster_bootstrap(fam_to_mods, mod_solve_rate[a], mod_solve_rate[b], n_boot=n_boot, stratified=False)
+        bs_strat = _paired_cluster_bootstrap_exact(fam_to_mods, mod_solve_rate[a], mod_solve_rate[b], n_boot=n_boot, stratified=True)
+        bs_unstrat = _paired_cluster_bootstrap_exact(fam_to_mods, mod_solve_rate[a], mod_solve_rate[b], n_boot=n_boot, stratified=False)
         bs_time = _paired_cluster_bootstrap(fam_to_mods, mod_capped_ms[a], mod_capped_ms[b], n_boot=n_boot, stratified=True)
-        lofo_raw = {}
+        lofo_raw: Dict[str, Fraction] = {}
         for drop_f in sorted(fam_to_mods.keys()):
             kept_m = [m["label"] for m in modules if m["family"] != drop_f]
-            lofo_raw[drop_f] = 100.0 * sum(mod_solve_rate[a][lb] - mod_solve_rate[b][lb] for lb in kept_m) / len(kept_m)
-        fam_deltas_raw = {f: 100.0 * (fam_solve_rate[a][f] - fam_solve_rate[b][f]) for f in sorted(fam_to_mods.keys())}
-        ord_deltas_raw = {o: 100.0 * (ord_solve_rate[a][o] - ord_solve_rate[b][o]) for o in orderings}
+            lofo_raw[drop_f] = Fraction(100, 1) * sum((mod_solve_rate[a][lb] - mod_solve_rate[b][lb] for lb in kept_m), Fraction(0, 1)) / len(kept_m)
+        fam_deltas_raw: Dict[str, Fraction] = {f: Fraction(100, 1) * (fam_solve_rate[a][f] - fam_solve_rate[b][f]) for f in sorted(fam_to_mods.keys())}
+        ord_deltas_raw: Dict[str, Fraction] = {o: Fraction(100, 1) * (ord_solve_rate[a][o] - ord_solve_rate[b][o]) for o in orderings}
         base_cap_raw = arm_summary[b]["_raw_mean_capped_ms"]
         time_red_pct_raw = 100.0 * (base_cap_raw - arm_summary[a]["_raw_mean_capped_ms"]) / max(1e-9, base_cap_raw)
+        delta_pp_f = Fraction(100, 1) * bs_strat["point"]
         raw_comps.append({
             "id": cid, "arm_a": a, "arm_b": b,
-            "delta_pp": round(100.0 * bs_strat["point"], 2),
-            "strat_ci95_pp": [round(100.0 * bs_strat["ci95_lo"], 2), round(100.0 * bs_strat["ci95_hi"], 2)],
-            "unstrat_ci95_pp": [round(100.0 * bs_unstrat["ci95_lo"], 2), round(100.0 * bs_unstrat["ci95_hi"], 2)],
+            "delta_pp": round(float(delta_pp_f), 2),
+            "strat_ci95_pp": [round(float(Fraction(100, 1) * bs_strat["ci95_lo"]), 2), round(float(Fraction(100, 1) * bs_strat["ci95_hi"]), 2)],
+            "unstrat_ci95_pp": [round(float(Fraction(100, 1) * bs_unstrat["ci95_lo"]), 2), round(float(Fraction(100, 1) * bs_unstrat["ci95_hi"]), 2)],
             "p_raw": round(bs_strat["p_two_sided"], 5),
             "capped_time_delta_ms": round(bs_time["point"], 2),
             "capped_time_ci95_ms": [round(bs_time["ci95_lo"], 2), round(bs_time["ci95_hi"], 2)],
             "p_time_raw": round(bs_time["p_two_sided"], 5),
             "capped_time_reduction_pct": round(time_red_pct_raw, 2),
-            "family_deltas_pp": {k: round(v, 2) for k, v in fam_deltas_raw.items()},
-            "lofo_deltas_pp": {k: round(v, 2) for k, v in lofo_raw.items()},
-            "ordering_deltas_pp": {k: round(v, 2) for k, v in ord_deltas_raw.items()},
+            "family_deltas_pp": {k: round(float(v), 2) for k, v in fam_deltas_raw.items()},
+            "lofo_deltas_pp": {k: round(float(v), 2) for k, v in lofo_raw.items()},
+            "ordering_deltas_pp": {k: round(float(v), 2) for k, v in ord_deltas_raw.items()},
             "_raw": {
-                "delta_pp": 100.0 * bs_strat["point"],
+                "delta_pp": delta_pp_f,
                 "time_red_pct": time_red_pct_raw,
                 "fam_deltas": fam_deltas_raw,
                 "lofo_deltas": lofo_raw,
                 "ord_deltas": ord_deltas_raw,
             },
-            "_boot_solve": bs_strat["boot_sorted"],
+            "_boot_solve_ints": bs_strat["boot_ints"],
+            "_boot_solve_denom": bs_strat["scale_denom"],
             "_boot_time": bs_time["boot_sorted"],
         })
 
-    # Holm-Bonferroni p-values + strictly simultaneous Bonferroni 95% CIs (alpha / m_hyp) for BOTH solve AND time!
+    # Holm-Bonferroni p-values + strictly simultaneous Bonferroni 95% CIs (alpha / m_hyp) for BOTH solve (exact Fraction!) AND time!
     alpha_simul = 0.05 / max(1, m_hyp)
     ranked_s = sorted(range(len(raw_comps)), key=lambda i: raw_comps[i]["p_raw"])
     rm_s = 0.0
@@ -881,13 +984,14 @@ def analyze_experiment(
         mult = max(1, m_hyp - rank)
         p_adj = min(1.0, max(rm_s, raw_comps[idx]["p_raw"] * mult))
         rm_s = p_adj
-        bm = raw_comps[idx].pop("_boot_solve")
-        lo_adj = bm[max(0, int((alpha_simul / 2.0) * len(bm)))]
-        hi_adj = bm[min(len(bm) - 1, int((1.0 - alpha_simul / 2.0) * len(bm)))]
+        bm_i = raw_comps[idx].pop("_boot_solve_ints")
+        bm_d = raw_comps[idx].pop("_boot_solve_denom")
+        lo_adj_f = Fraction(100 * bm_i[max(0, int((alpha_simul / 2.0) * len(bm_i)))], bm_d)
+        hi_adj_f = Fraction(100 * bm_i[min(len(bm_i) - 1, int((1.0 - alpha_simul / 2.0) * len(bm_i)))], bm_d)
         raw_comps[idx]["p_holm"] = round(p_adj, 5)
-        raw_comps[idx]["simul_ci_pp"] = [round(100.0 * lo_adj, 2), round(100.0 * hi_adj, 2)]
-        raw_comps[idx]["_raw"]["simul_lo_pp"] = 100.0 * lo_adj
-        raw_comps[idx]["_raw"]["simul_hi_pp"] = 100.0 * hi_adj
+        raw_comps[idx]["simul_ci_pp"] = [round(float(lo_adj_f), 2), round(float(hi_adj_f), 2)]
+        raw_comps[idx]["_raw"]["simul_lo_pp"] = lo_adj_f
+        raw_comps[idx]["_raw"]["simul_hi_pp"] = hi_adj_f
 
     ranked_t = sorted(range(len(raw_comps)), key=lambda i: raw_comps[i]["p_time_raw"])
     rm_t = 0.0
@@ -926,13 +1030,19 @@ def analyze_experiment(
         sys_cid = f"CTMR_Flat_vs_{strongest_flat}"
         sys_c = comps_by_id[sys_cid]
         sr = sys_c["_raw"]
-        sys_pass = (sr["delta_pp"] >= 5.0) and (sr["simul_lo_pp"] > 0.0)
-        pos_fams = sum(1 for v in sr["fam_deltas"].values() if v > 0.0)
+        sys_pass = (sr["delta_pp"] >= Fraction(5, 1)) and (sr["simul_lo_pp"] > 0)
+        pos_fams = sum(1 for v in sr["fam_deltas"].values() if v > 0)
         min_fam_raw = min(sr["fam_deltas"].values())
-        lofo_pos = all(v > 0.0 for v in sr["lofo_deltas"].values())
-        pos_ords = sum(1 for v in sr["ord_deltas"].values() if v > 0.0)
+        lofo_pos = all(v > 0 for v in sr["lofo_deltas"].values())
+        pos_ords = sum(1 for v in sr["ord_deltas"].values() if v > 0)
         min_ord_raw = min(sr["ord_deltas"].values())
-        breadth_pass = (pos_fams >= 4) and (min_fam_raw >= -5.0) and lofo_pos and (pos_ords >= 4) and (min_ord_raw >= -2.0)
+        breadth_pass = (
+            (pos_fams >= 4)
+            and (min_fam_raw >= Fraction(-5, 1))
+            and lofo_pos
+            and (pos_ords >= 4)
+            and (min_ord_raw >= Fraction(-2, 1))
+        )
         gates["system_value_gate"] = {
             "pass": sys_pass,
             "strongest_flat": strongest_flat,
@@ -945,18 +1055,18 @@ def analyze_experiment(
         gates["breadth_gate"] = {
             "pass": breadth_pass,
             "positive_families": f"{pos_fams}/5",
-            "min_family_pp": round(min_fam_raw, 2),
+            "min_family_pp": round(float(min_fam_raw), 2),
             "all_lofo_positive": lofo_pos,
             "positive_orderings": f"{pos_ords}/{len(orderings)}",
-            "min_ordering_pp": round(min_ord_raw, 2),
+            "min_ordering_pp": round(float(min_ord_raw), 2),
         }
         sc = comps_by_id["Scheduler_CTMR_Robust_vs_CTMR_Flat"]
         scr = sc["_raw"]
-        sched_solve_pass = (scr["delta_pp"] >= 2.0) and (scr["simul_lo_pp"] > 0.0)
+        sched_solve_pass = (scr["delta_pp"] >= Fraction(2, 1)) and (scr["simul_lo_pp"] > 0)
         sched_time_pass = (
             (scr["time_red_pct"] >= 10.0)
             and (scr["simul_time_hi_ms"] < 0.0)
-            and (scr["simul_lo_pp"] >= -2.0)
+            and (scr["simul_lo_pp"] >= Fraction(-2, 1))
         )
         gates["scheduler_extension_gate"] = {
             "pass": bool(sched_solve_pass or sched_time_pass),
@@ -1084,7 +1194,7 @@ def main() -> None:
                 f"capped={s['mean_capped_ms']:6.0f}ms | calls={s['mean_launched_calls']:5.2f} | "
                 f"neverDev={s['strata']['never_exposed_in_dev']['rate']*100:5.1f}% | "
                 f"unseenCarr={s['strata']['strict_unseen_carrier']['rate']*100:5.1f}% | "
-                f"wh={s['wormhole_wins_total']:3d} mac={s['macro_win_theorems_total']:3d} | "
+                f"wh={s['wormhole_wins_total']:3d} ba={s['bridge_assist_wins_total']:3d} mac={s['macro_win_theorems_total']:3d} | "
                 f"bound(w={s['wall_bound_total']},c={s['call_bound_total']})",
                 flush=True,
             )
