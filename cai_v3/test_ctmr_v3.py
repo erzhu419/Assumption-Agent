@@ -690,6 +690,25 @@ class HarnessTests(unittest.TestCase):
         self.assertEqual([a.status for a in ledger.attempts], ["marked_hit"])
         self.assertEqual(ledger.atoms_on_winning_path, 0)
 
+    def test_call_cap_revokes_marked_win_but_keeps_failed_sibling_feedback(self):
+        item, _ = self.marked_candidate()
+        sibling = dict(tactic="rw [_cv2_prior]", action_key="A_RW_PIVOT", source_kind="continual_lib",
+                       is_probe=False, score=item["score"] + 1)
+        frontier = {candidate["tactic"]: candidate for candidate in (sibling, item)}
+        session = ProverV3("CTMR_v3", self.meta, [], {}, None)
+        state, _ = lean.get_initial_state(self.meta, [], self.split_row)
+        with patch.object(session, "_frontier", return_value=(frontier, {}, {})), \
+                lean.LeanVerifierBackendV3("subprocess", 2) as backend:
+            ledger = session.solve_theorem(self.split_row, state, backend, max_launched_calls=2)
+        self.assertEqual([(a.batch_idx, a.status) for a in ledger.attempts], [(1, "failed"), (1, "marked_hit")])
+        self.assertLess(ledger.elapsed_s(), ledger.wall_cap_s)
+        self.assertEqual((ledger.launched_calls, ledger.call_cap_truncations), (2, 1))
+        self.assertFalse(ledger.solved)
+        self.assertIsNone(ledger.win_tactic)
+        self.assertEqual(session.accepted_pairs, [])
+        self.assertEqual(session.scheduler.stats[sibling["action_key"]].n, 1)
+        self.assertLess(session.lib.pivot_score("rw", "_cv2_prior"), 0)
+
     def test_bare_check_deadlines_and_revocation_ledger(self):
         item, bare = self.marked_candidate()
         win = dict(item, verified_output=_marker_prefix(self.split_row) + "branch_1")
@@ -1533,7 +1552,7 @@ class UnmarkedWinnerTimingTests(unittest.TestCase):
         self.assertEqual(ledger.win_tactic, "rfl" if accepted else None)
         self.assertEqual(session.accepted_pairs, [(row, "rfl")] if accepted else [])
         self.assertEqual(certify.call_args.args[2], session.accepted_pairs)
-        self.assertEqual(updates, [] if session.baseline and drain > 5 else [True])
+        self.assertEqual(updates, [] if drain > 5 else [True])
         self.assertEqual(handoff, 0.0)
         if accepted:
             self.assertAlmostEqual(ledger.elapsed_s() * 1000, completion * 1000)

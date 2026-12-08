@@ -414,7 +414,7 @@ class ProverV3:
             if win is not None and ledger.solved:
                 if self._commit(row, state, win, bundle, preds, ledger, backend, batch_idx, per_req_cap_s):
                     break
-                if ledger.budget_exhausted():
+                if ledger.elapsed_s() >= ledger.wall_cap_s:
                     break
                 batch_idx = ledger.attempts[-1].batch_idx
             start = time.perf_counter()
@@ -529,6 +529,9 @@ class ProverV3:
                                                   batch_idx, per_req_cap_s):
             return False
         # An ordinary winner's verifier timestamp can precede the sibling drain.
+        if not ledger.account_post_win_overhead(max(0.0, (time.perf_counter() - ledger.t_end) * 1000)):
+            ledger.t_end = None
+            return False
         post_start = ledger.t_end
         scheduler = copy.deepcopy(self.scheduler)
         macros = copy.deepcopy(self.macros)
