@@ -138,8 +138,8 @@ def parse_file_preamble_and_theorems(rel_path: str, max_cands: int = 80) -> Tupl
                 break
         return popped
 
-    def _in_local_section() -> bool:
-        return any(fr["kind"] == "section" and not fr["is_root_pub"] for fr in scope_stack)
+    def _in_local_scope() -> bool:
+        return any((fr["kind"] == "section" and not fr["is_root_pub"]) or fr["kind"] == "namespace" for fr in scope_stack)
 
     for idx, line in enumerate(lines):
         s = line.strip()
@@ -153,9 +153,9 @@ def parse_file_preamble_and_theorems(rel_path: str, max_cands: int = 80) -> Tupl
         elif re.match(r"^(?:public\s+|meta\s+)*import\s+", s):
             imports.append(s)
         elif re.match(r"^variable\s+", s):
-            if _in_local_section():
+            if _in_local_scope():
                 for fr in reversed(scope_stack):
-                    if fr["kind"] == "section" and not fr["is_root_pub"]:
+                    if (fr["kind"] == "section" and not fr["is_root_pub"]) or fr["kind"] == "namespace":
                         fr["vars"].append(s)
                         break
             else:
@@ -205,7 +205,7 @@ def parse_file_preamble_and_theorems(rel_path: str, max_cands: int = 80) -> Tupl
             continue
         if re.match(r"^variable\s+", s_line):
             for fr in reversed(scope_stack):
-                if fr["kind"] == "section" and not fr["is_root_pub"]:
+                if (fr["kind"] == "section" and not fr["is_root_pub"]) or fr["kind"] == "namespace":
                     fr["vars"].append(s_line)
                     break
             i += 1
@@ -253,7 +253,7 @@ def parse_file_preamble_and_theorems(rel_path: str, max_cands: int = 80) -> Tupl
             fq_name = f"{fq_prefix}.{name}" if fq_prefix else name
         sec_vars = [
             v for fr in scope_stack
-            if fr["kind"] == "section" and not fr["is_root_pub"]
+            if ((fr["kind"] == "section" and not fr["is_root_pub"]) or fr["kind"] == "namespace")
             for v in fr["vars"]
         ]
         rows.append({
@@ -1174,6 +1174,10 @@ def reflect_types_and_relations(
             if h and h not in LANG_STOP_SYMS and h not in local_v:
                 cand_names.add(h)
         g = st.get("goal", "")
+        # Include leading goal head even if 1-char lowercase (e.g. `r x` where `inductive r : Nat → Prop`)!
+        g_lead = _extract_outer_type_head(g)
+        if g_lead and g_lead not in LANG_STOP_SYMS and g_lead not in local_v:
+            cand_names.add(g_lead)
         for tok in re.findall(r"\b([A-Za-z_][A-Za-z0-9_.']*)", g):
             short = tok.split(".")[-1]
             if len(short) >= 2 and short not in LANG_STOP_SYMS and tok not in local_v and short not in local_v:
@@ -1181,7 +1185,7 @@ def reflect_types_and_relations(
                     cand_names.add(tok)
         for rc in st.get("raw_constants", []):
             short = rc.split(".")[-1]
-            if len(short) >= 2 and short not in LANG_STOP_SYMS and rc not in local_v and short not in local_v:
+            if len(short) >= 1 and short not in LANG_STOP_SYMS and rc not in local_v and short not in local_v:
                 if not short.startswith("u_"):
                     cand_names.add(rc)
 

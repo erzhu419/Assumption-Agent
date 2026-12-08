@@ -509,6 +509,86 @@ def test_t15_codex_pass2_edge_cases() -> None:
     print("[PASS] T15: `A.A.foo`, cyclic DAG reverse-BFS, atomic rollback, hyp `goal`, multiline `using`, `PropData`, & double-batch guard verified!")
 
 
+def test_t16_full_rollback_witness_disjoint_nsvars_1char_and_presets() -> None:
+    """Verify ALL 7 obligations of 6 Pro Max §2.3: full learner rollback, witness check, disjoint credit, ns-local vars, 1-char rel!"""
+    import time as _t
+    from unittest.mock import patch
+    import cai_v2.lean_backend as lb
+    from cai_v2.prover_engine import PRESET_ARMS, UnifiedProverSession
+
+    class FakeSrc:
+        def __init__(self, text: str):
+            self.text = text
+        def __truediv__(self, _k: str):
+            return self
+        def exists(self) -> bool:
+            return True
+        def read_text(self, **_kw) -> str:
+            return self.text
+
+    # 1. Namespace-local `variable` inside `namespace Foo ... end Foo` MUST NOT leak to theorem after `end Foo`!
+    src_nsv = "prelude\nimport Init.Core\nnamespace Foo\nvariable [BEq α]\ntheorem inside : True := by trivial\nend Foo\ntheorem outside : True := by trivial\n"
+    with patch.object(lb, "LEAN_SRC", FakeSrc(src_nsv)):
+        meta_n, rows_n = lb.parse_file_preamble_and_theorems("test_nsv.lean")
+        assert not any("BEq" in d for d in meta_n["preamble_decls"]), meta_n["preamble_decls"]
+        by_n = {r["name"]: r for r in rows_n}
+        assert by_n["inside"]["section_vars"] == ["variable [BEq α]"]
+        assert by_n["outside"]["section_vars"] == []
+
+    # 2. One-character lowercase inductive `r : Nat → Prop` reflects cleanly!
+    meta_1c = {
+        "is_module": False, "imports": ["import Init.Core"],
+        "preamble_decls": ["inductive r : Nat → Prop | mk : r 0"], "namespaces": [],
+    }
+    st_1c = [{"hyps": [("n", "Nat")], "goal": "r n", "raw_constants": ["r"]}]
+    ti_1c = lb.reflect_types_and_relations(meta_1c, [], st_1c)
+    assert "r" in ti_1c and ti_1c["r"]["kind"] == "inductive" and ti_1c["r"]["is_prop"], ti_1c
+
+    # 3. Multi-branch macro extraction verifies witness (`extraction_kind`, `reconstruction_witness`) & rejects bogus 2-branch!
+    mlib = TypedMacroLibrary()
+    st_m = {"data_vars": ["l", "r"], "data_types": {"l": "List", "r": "List"}, "hyp_vars": ["h"],
+            "hyps": [("l", "List Nat"), ("r", "List Nat"), ("h", "P l")], "goal": "Q l r", "primary_head": "Q", "head_syms": ["Q"]}
+    bad_2b = "induction l generalizing r\n· first | simp | rfl | omega\n· induction r\n  · simp"
+    assert mlib.extract_and_lift("bad_2b", 1, bad_2b, st_m, {}, set()) is None
+    good_mb = "induction l generalizing r\n· simp_all\n· induction r\n  · simp_all\n  · first | (simp_all; split <;> grind) | (simp_all; split <;> simp_all) | omega"
+    m_ok = mlib.extract_and_lift("good_mb", 2, good_mb, st_m, {}, set())
+    assert m_ok is not None and m_ok.extraction_kind == "bounded_skeleton" and m_ok.reconstruction_witness, m_ok
+
+    # 4. Mixed repeated calls (`direct -> rewire` AND `rewire -> direct`) NEVER populate both win sets for one theorem!
+    mlib.record_macro_outcome("thm_a", m_ok.macro_id, solved=True, is_rewire=False)
+    mlib.record_macro_outcome("thm_a", m_ok.macro_id, solved=True, is_rewire=True)
+    mlib.record_macro_outcome("thm_b", "REWIRE_X", solved=True, is_rewire=True)
+    mlib.record_macro_outcome("thm_b", m_ok.macro_id, solved=True, is_rewire=False)
+    assert mlib.direct_macro_win_theorems == {"thm_a"} and mlib.rewire_win_theorems == {"thm_b"}
+    assert len(mlib.distinct_macro_win_theorems) == 2
+
+    # 5. Full atomic rollback after artificially delayed post-win online update leaves ALL learner state bit-for-bit unchanged!
+    meta_rb = {"is_module": False, "imports": ["import Init.Core"], "preamble_decls": [], "namespaces": []}
+    sess = UnifiedProverSession(PRESET_ARMS["CTMR_Robust"], meta_rb, [], {}, None, has_grind=False, has_omega=False)
+    orig_update = sess.scheduler.update
+    def slow_update(*a, **kw):
+        if kw.get("solved"):
+            _t.sleep(0.18)
+        return orig_update(*a, **kw)
+    sess.scheduler.update = slow_update  # type: ignore[method-assign]
+    row_rb = {"name": "triv", "clean_name": "_cv2_triv", "sig": "theorem _cv2_triv : True", "section_vars": []}
+    st_rb = {"data_vars": [], "data_types": {}, "hyp_vars": [], "hyps": [], "goal": "True", "primary_head": "True", "head_syms": ["True"], "bin_rel": None}
+    with LeanVerifierBackend(mode="subprocess", n_workers=1) as bk_rb:
+        def fast_ok(*a, **kw):
+            return True, 1.0, "", False, []
+        bk_rb.check_tactic_verified = fast_ok  # type: ignore[method-assign]
+        lg_rb = sess.solve_theorem(row_rb, st_rb, bk_rb, wall_cap_s=0.10, max_launched_calls=4)
+    assert lg_rb.solved is False and lg_rb.late_ignored_count == 1
+    assert len(sess.scheduler.stats) == 0, sess.scheduler.stats
+    assert sess.lib is not None and not sess.lib.entries and not sess.lib.proved_names and not sess.lib.pivot_u
+    assert sess.macros is not None and not sess.macros.macros
+
+    # 6. Pre-freeze Stage 2B confirmation presets exist & principal `CTMR_Flat` has hard pruning OFF!
+    for key in ("Flat_BridgeAssist", "Core_FrozenSched", "CTMR_Flat", "CTMR_Robust", "CTMR_NoWormhole", "CTMR_NoMacro"):
+        assert key in PRESET_ARMS and PRESET_ARMS[key].use_min_cut_blanket is False, key
+    print("[PASS] T16: Full atomic rollback, multi-branch witness, disjoint credit, ns-vars, 1-char rel, & Stage 2B presets verified!")
+
+
 if __name__ == "__main__":
     test_t1_section_instance_soundness()
     test_t2_sorry_and_admitted_dependency_gate()
@@ -525,4 +605,5 @@ if __name__ == "__main__":
     test_t13_post_win_overhead_and_disjoint_macro_telemetry()
     test_t14_blanket_soundness_orientation_location_using()
     test_t15_codex_pass2_edge_cases()
-    print("\n=== ALL 15/15 A8 INTEGRITY, SOUNDNESS & COUNTEREXAMPLE TESTS PASSED! ===")
+    test_t16_full_rollback_witness_disjoint_nsvars_1char_and_presets()
+    print("\n=== ALL 16/16 A8 INTEGRITY, SOUNDNESS & COUNTEREXAMPLE TESTS PASSED! ===")

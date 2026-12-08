@@ -17,6 +17,7 @@ ALL comparator arms execute through ONE unified engine controlled strictly by `A
 """
 from __future__ import annotations
 
+import copy
 import math
 import re
 import time
@@ -55,6 +56,7 @@ class ArmConfig:
     use_tactic_cond_pivots: bool = True
     use_min_cut_blanket: bool = False
     use_carrier_wormhole: bool = False
+    use_bridge_assist: bool = False  # Control: inject retrieved carrier bridges into ordinary simp_all/grind ONLY
     use_typed_macros: bool = False
     use_v_frozen_rewire: bool = False
     scheduler_mode: str = "flat_expected"  # "frozen" | "flat_expected" | "robust_split"
@@ -81,7 +83,43 @@ PRESET_ARMS: Dict[str, ArmConfig] = {
         name="Flat_Strong",
         use_continual_library=True, use_forward_sat=True, use_upstream=True, use_initial_upstream=True,
         use_tactic_cond_pivots=True, use_min_cut_blanket=False, use_carrier_wormhole=False,
-        use_typed_macros=False, use_v_frozen_rewire=False, scheduler_mode="flat_expected",
+        use_bridge_assist=False, use_typed_macros=False, use_v_frozen_rewire=False, scheduler_mode="flat_expected",
+    ),
+    "Flat_BridgeAssist": ArmConfig(
+        name="Flat_BridgeAssist",
+        use_continual_library=True, use_forward_sat=True, use_upstream=True, use_initial_upstream=True,
+        use_tactic_cond_pivots=True, use_min_cut_blanket=False, use_carrier_wormhole=False,
+        use_bridge_assist=True, use_typed_macros=False, use_v_frozen_rewire=False, scheduler_mode="flat_expected",
+    ),
+    "Core_FrozenSched": ArmConfig(
+        name="Core_FrozenSched",
+        use_continual_library=True, use_forward_sat=True, use_upstream=True, use_initial_upstream=True,
+        use_tactic_cond_pivots=True, use_min_cut_blanket=False, use_carrier_wormhole=True,
+        use_bridge_assist=False, use_typed_macros=True, use_v_frozen_rewire=True, scheduler_mode="frozen",
+    ),
+    "CTMR_Flat": ArmConfig(
+        name="CTMR_Flat",
+        use_continual_library=True, use_forward_sat=True, use_upstream=True, use_initial_upstream=True,
+        use_tactic_cond_pivots=True, use_min_cut_blanket=False, use_carrier_wormhole=True,
+        use_bridge_assist=False, use_typed_macros=True, use_v_frozen_rewire=True, scheduler_mode="flat_expected",
+    ),
+    "CTMR_Robust": ArmConfig(
+        name="CTMR_Robust",
+        use_continual_library=True, use_forward_sat=True, use_upstream=True, use_initial_upstream=True,
+        use_tactic_cond_pivots=True, use_min_cut_blanket=False, use_carrier_wormhole=True,
+        use_bridge_assist=False, use_typed_macros=True, use_v_frozen_rewire=True, scheduler_mode="robust_split",
+    ),
+    "CTMR_NoWormhole": ArmConfig(
+        name="CTMR_NoWormhole",
+        use_continual_library=True, use_forward_sat=True, use_upstream=True, use_initial_upstream=True,
+        use_tactic_cond_pivots=True, use_min_cut_blanket=False, use_carrier_wormhole=False,
+        use_bridge_assist=False, use_typed_macros=True, use_v_frozen_rewire=True, scheduler_mode="flat_expected",
+    ),
+    "CTMR_NoMacro": ArmConfig(
+        name="CTMR_NoMacro",
+        use_continual_library=True, use_forward_sat=True, use_upstream=True, use_initial_upstream=True,
+        use_tactic_cond_pivots=True, use_min_cut_blanket=False, use_carrier_wormhole=True,
+        use_bridge_assist=False, use_typed_macros=False, use_v_frozen_rewire=False, scheduler_mode="flat_expected",
     ),
     "Flat_Macro": ArmConfig(
         name="Flat_Macro",
@@ -891,7 +929,7 @@ class UnifiedProverSession:
                         3.95, "A_FWD_SAT_GRIND", source_kind="forward_sat",
                     )
 
-        # 5. Hegel Operator 2: Domain-Neutral Cross-Type Carrier Wormholes (ONLY when enabled!)
+        # 5. Hegel Operator 2: Domain-Neutral Cross-Type Carrier Wormholes (OR Flat_BridgeAssist control!)
         if self.wormholes is not None:
             for wh_it in self.wormholes.propose_wormhole_tactics(state):
                 push(
@@ -899,6 +937,37 @@ class UnifiedProverSession:
                     source_kind=wh_it["source_kind"], macro_id=wh_it["macro_id"],
                     extra={"wormhole_key": wh_it["wormhole_key"]},
                 )
+        elif self.cfg.use_bridge_assist and self.upstream_idx is not None:
+            # Control (`6 Pro Max` §4.4): Give ordinary `simp_all`/`grind` the exact same auto-retrieved
+            # bridge lemmas WITHOUT carrier-unpacking transport (`cases dv; simpa using <carrier_thm>`)!
+            dtypes = state.get("data_types", {})
+            raw_ctx = " ".join(rc for rc in state.get("raw_constants", []) if len(rc) >= 3 and not rc.startswith("u_"))
+            q_br = goal + " " + " ".join(vt for _, vt in state.get("hyps", [])) + " " + raw_ctx
+            b_names: List[str] = []
+            c_names: List[str] = []
+            for dv in dvs:
+                dt = dtypes.get(dv, "")
+                ti_d = self.type_info.get(dt) or self.type_info.get(dt.split(".")[-1])
+                if ti_d and ti_d.get("kind") == "structure" and ti_d.get("carrier_type"):
+                    outer_t = ti_d["short_name"]
+                    carrier_t = ti_d["carrier_type"]
+                    if carrier_t != outer_t:
+                        for b in self.upstream_idx.retrieve_bridges(outer_t, carrier_t, q_br, k=4):
+                            if b["name"] not in b_names:
+                                b_names.append(b["name"])
+                        for c in self.upstream_idx.retrieve(
+                            q_br, k=2, strict_ns=carrier_t, exclude_substrings=(outer_t.lower(),)
+                        ):
+                            if c["name"] not in c_names:
+                                c_names.append(c["name"])
+            if b_names:
+                bs = ", ".join(b_names[:4])
+                push(f"simp_all [{bs}]", 4.35, "A_BRIDGE_ASSIST_SIMP", source_kind="bridge_assist")
+                if c_names:
+                    bcs = ", ".join(b_names[:4] + c_names[:2])
+                    push(f"simp_all [{bcs}]", 4.30, "A_BRIDGE_ASSIST_SIMP_CARR", source_kind="bridge_assist")
+                if self.has_grind:
+                    push(f"grind [{bs}]", 4.25, "A_BRIDGE_ASSIST_GRIND", source_kind="bridge_assist")
 
         # 6. Hegel Operator 3: Genuine Synthesized Typed Macro Bodies (ONLY when enabled!)
         # Base prior sits at `4.15` (below fast base anchors `rfl`/`simp_all`/`grind`); ONLY macros whose
@@ -974,28 +1043,22 @@ class UnifiedProverSession:
 
             t_post = time.perf_counter()
             if win_item is not None and ledger.solved:
-                # Measure post-win online learner updates and commit ONLY if total time stays <= wall_cap_s!
-                # First run lightweight extraction/update timing check; if post-win time breaches wall_cap_s,
-                # roll back EVERY library & secondary index cleanly!
+                # Snapshot ALL mutable online learner state BEFORE tentative post-win commit so that
+                # if post-win overhead pushes total time past `wall_cap_s`, we restore BIT-FOR-BIT
+                # exact pre-commit state (`learned_state_after == learned_state_before`) while keeping
+                # spent compute & audit logs recorded!
+                snap_sched = copy.deepcopy(self.scheduler)
+                snap_macros = copy.deepcopy(self.macros)
+                snap_wh = copy.deepcopy(self.wormholes)
+                snap_piv = copy.deepcopy(self.lib.pivot_u) if self.lib is not None else None
+
                 win_tac = win_item["tactic"]
                 win_rec = next((a for a in reversed(ledger.attempts) if a.status == "proved"), None)
                 w_ms = win_rec.worker_elapsed_ms if win_rec else 0.0
-                # Snapshot scheduler/macro/wormhole state? Check overhead around update & roll back lib completely on revoke!
-                if self.lib is not None:
-                    new_syms = self.lib.add_verified(row, state, win_tac)
-                else:
-                    new_syms = set()
-                post_ms = (time.perf_counter() - t_post) * 1e3
-                still_in_cap = ledger.account_post_win_overhead(post_ms)
-                if not still_in_cap:
-                    if self.lib is not None:
-                        self.lib.rollback_theorem(row["clean_name"])
-                    break
-                # Only update online learners AFTER confirming total time stays inside wall_cap_s!
-                t_learn0 = time.perf_counter()
                 self.scheduler.update(win_item["action_key"], preds, solved=True, worker_ms=w_ms, timed_out=False)
                 if self.lib is not None:
                     self.lib.update_pivot_stats(win_tac, solved=True, timed_out=False)
+                    new_syms = self.lib.add_verified(row, state, win_tac)
                     if blanket is not None:
                         blanket.invalidate_on_env_change(
                             compute_env_hash(self.meta, self.extra_imports, self.lib.proved_decls),
@@ -1024,10 +1087,16 @@ class UnifiedProverSession:
                         parent_id=win_item.get("parent_macro_id"),
                         aufhebung_receipt=auf_rec,
                     )
-                learn_ms = (time.perf_counter() - t_learn0) * 1e3
-                if not ledger.account_post_win_overhead(learn_ms):
+                post_ms = (time.perf_counter() - t_post) * 1e3
+                if not ledger.account_post_win_overhead(post_ms):
+                    # Full atomic rollback of ALL online learner & library state!
+                    self.scheduler = snap_sched
+                    self.macros = snap_macros
+                    self.wormholes = snap_wh
                     if self.lib is not None:
                         self.lib.rollback_theorem(row["clean_name"])
+                        if snap_piv is not None:
+                            self.lib.pivot_u = snap_piv
                 break
 
             # Process failures cleanly

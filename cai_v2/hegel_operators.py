@@ -613,6 +613,8 @@ class SynthesizedMacro:
     guard_preds: Dict[str, bool] = field(default_factory=dict)
     parent_id: Optional[str] = None
     aufhebung_receipt: Optional[dict] = None
+    extraction_kind: str = "exact_anti_unify"  # "exact_anti_unify" | "bounded_skeleton"
+    reconstruction_witness: Dict[str, str] = field(default_factory=dict)
     retired: bool = False
     reuses_ok: int = 0
     reuses_fail: int = 0
@@ -704,27 +706,67 @@ class TypedMacroLibrary:
                 p_slots.append("$H0")
 
             # Abstract the branch-closing strategy cleanly (ZERO hardcoded concrete upstream lemma names!)
-            if is_carrier_closer:
+            # ALWAYS build & verify an explicit reconstruction witness `M[σ] == raw` (no silent bypasses!).
+            mb_subst: Dict[str, str] = {}
+            if carrier_matched:
+                for dv in dvs:
+                    dt = dtypes.get(dv, "")
+                    ti_d = type_info.get(dt) or type_info.get(dt.split(".")[-1])
+                    if ti_d and ti_d.get("kind") == "structure" and ti_d.get("carrier_type") and re.search(rf"\b{re.escape(dv)}\b", prefix):
+                        mb_subst["$D_CARRIER"] = dv
+                        break
+            else:
+                if "$D0" in p_slots and dvs:
+                    mb_subst["$D0"] = dvs[0]
+                if "$D1" in p_slots and len(dvs) >= 2:
+                    mb_subst["$D1"] = dvs[1]
+            if "$H0" in p_slots and hvs:
+                mb_subst["$H0"] = hvs[0]
+
+            if is_carrier_closer and len(lines) >= 2:
                 tmpl_mb = f"{p_tmpl}\n$BRANCH_CARRIER_CLOSER"
                 p_slots.append("$BRANCH_CARRIER_CLOSER")
-            elif "have _f :=" in body_rest:
+                mb_subst["$BRANCH_CARRIER_CLOSER"] = body_rest
+            elif "have _f :=" in body_rest and "<;>" in raw:
                 tmpl_mb = f"{p_tmpl} <;> $BRANCH_SAT_CLOSER"
                 p_slots.append("$BRANCH_SAT_CLOSER")
-            elif ("exact " in body_rest or "apply " in body_rest) and prefix.startswith(("induction ", "cases ", "constructor")):
+                mb_subst["$BRANCH_SAT_CLOSER"] = body_rest
+            elif ("exact " in body_rest or "apply " in body_rest) and prefix.startswith(("induction ", "cases ", "constructor")) and "<;>" in raw:
                 tmpl_mb = f"{p_tmpl} <;> $BRANCH_CTOR_CLOSER"
                 p_slots.append("$BRANCH_CTOR_CLOSER")
-            elif "induction " in body_rest and "generalizing" in prefix:
+                mb_subst["$BRANCH_CTOR_CLOSER"] = body_rest
+            elif (
+                "induction " in body_rest
+                and "generalizing" in prefix
+                and len(dvs) >= 2
+                and len(lines) == 5
+                and lines[1] == "· simp_all"
+                and lines[2] == f"· induction {dvs[1]}"
+                and lines[3] == "· simp_all"
+                and lines[4].startswith("· ")
+            ):
                 tmpl_mb = f"{p_tmpl}\n· simp_all\n· induction $D1\n  · simp_all\n  · $BRANCH_SPLIT_CLOSER"
                 for sl in ("$D1", "$BRANCH_SPLIT_CLOSER"):
                     if sl not in p_slots:
                         p_slots.append(sl)
+                mb_subst["$D1"] = dvs[1]
+                mb_subst["$BRANCH_SPLIT_CLOSER"] = lines[4][2:].strip()
             else:
                 return None
 
             if not p_slots:
                 return None
+            # Verify exact normalized reconstruction witness `M[σ] == raw` on EVERY multi-branch path!
+            recon_mb = tmpl_mb
+            for sl, val in mb_subst.items():
+                recon_mb = recon_mb.replace(sl, val)
+            norm_recon = "\n".join(ln.strip() for ln in recon_mb.splitlines() if ln.strip())
+            norm_raw = "\n".join(lines)
+            if norm_recon != norm_raw:
+                return None
             return self._register_macro_template(
-                tmpl_mb, tuple(dict.fromkeys(p_slots)), thm_name, step_idx, raw, state, type_info, parent_id, aufhebung_receipt
+                tmpl_mb, tuple(dict.fromkeys(p_slots)), thm_name, step_idx, raw, state, type_info,
+                parent_id, aufhebung_receipt, extraction_kind="bounded_skeleton", reconstruction_witness=mb_subst,
             )
 
         # Reject un-abstracted concrete `first | ...` blobs so bloated library-specific alternatives never leak in!
@@ -803,7 +845,8 @@ class TypedMacroLibrary:
             return None
 
         return self._register_macro_template(
-            tmpl, tuple(dict.fromkeys(slots)), thm_name, step_idx, raw, state, type_info, parent_id, aufhebung_receipt
+            tmpl, tuple(dict.fromkeys(slots)), thm_name, step_idx, raw, state, type_info,
+            parent_id, aufhebung_receipt, extraction_kind="exact_anti_unify", reconstruction_witness=subst,
         )
 
     def _register_macro_template(
@@ -817,6 +860,8 @@ class TypedMacroLibrary:
         type_info: Dict[str, dict],
         parent_id: Optional[str],
         aufhebung_receipt: Optional[dict],
+        extraction_kind: str = "exact_anti_unify",
+        reconstruction_witness: Optional[Dict[str, str]] = None,
     ) -> SynthesizedMacro:
         if tmpl in self._by_template:
             mid = self._by_template[tmpl]
@@ -847,6 +892,8 @@ class TypedMacroLibrary:
             guard_preds=guard,
             parent_id=parent_id,
             aufhebung_receipt=aufhebung_receipt,
+            extraction_kind=extraction_kind,
+            reconstruction_witness=dict(reconstruction_witness or {}),
         )
         self.macros[mid] = m_obj
         self._by_template[tmpl] = mid
@@ -983,19 +1030,18 @@ class TypedMacroLibrary:
     def record_macro_outcome(self, thm_name: str, macro_id: Optional[str], solved: bool, is_rewire: bool = False) -> None:
         m = self.macros.get(macro_id) if macro_id else None
         if solved:
+            # Strict mutual exclusion per theorem: mixed repeat calls can NEVER populate both sets!
+            if thm_name in self.direct_macro_win_theorems or thm_name in self.rewire_win_theorems:
+                return
             self.distinct_macro_win_theorems.add(thm_name)
             if is_rewire:
-                # Rewire wins are tracked disjointly from direct macro reuses — EVEN when `macro_id`
-                # is a newly synthesized rewire tag like `REWIRE_NESTED_IND` (never dropped or double-counted!)
-                if thm_name not in self.rewire_win_theorems:
-                    self.rewire_win_theorems.add(thm_name)
-                    self.rewired_aufhebung_wins += 1
+                self.rewire_win_theorems.add(thm_name)
+                self.rewired_aufhebung_wins += 1
             else:
                 if m is not None:
                     m.reuses_ok += 1
-                if thm_name not in self.direct_macro_win_theorems:
-                    self.direct_macro_win_theorems.add(thm_name)
-                    self.synthesized_body_reuses += 1
+                self.direct_macro_win_theorems.add(thm_name)
+                self.synthesized_body_reuses += 1
         elif m is not None and not is_rewire:
             m.reuses_fail += 1
             # Merge / Retire dominated macros that fail >= 6 times with 0 reuses!
