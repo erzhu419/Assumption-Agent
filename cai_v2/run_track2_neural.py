@@ -31,21 +31,20 @@ from __future__ import annotations
 import argparse
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass
 from fractions import Fraction
 import hashlib
 import json
 import math
 import os
 from pathlib import Path
-import random
 import re
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
 import time
-from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 WT = Path("/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-open-pivot-killscreen")
 if str(WT) not in sys.path:
@@ -57,7 +56,6 @@ from cai_v2.lean_backend import (
     LeanVerifierBackend,
     build_header,
     certify_full_arm_replay,
-    format_proved_theorem_decl,
     get_initial_state,
     parse_file_preamble_and_theorems,
     parse_lean_goals,
@@ -65,6 +63,7 @@ from cai_v2.lean_backend import (
     select_safe_extra_imports,
 )
 from cai_v2.prover_engine import ContinualTheoremLibrary
+from cai_v2 import run_stage2b_holdout
 from cai_v2.run_stage2b_holdout import (
     MANIFEST_PATH,
     _paired_cluster_bootstrap_exact,
@@ -98,7 +97,19 @@ FORBIDDEN_TACTIC_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
     ("axiom", re.compile(r"\baxiom\b")),
     ("set_option", re.compile(r"\bset_option\b")),
     ("unsafe_decl", re.compile(r"(?:^|\n)\s*(?:theorem|lemma|def|instance|local\s+instance|macro|elab|syntax|attribute|import|open|namespace)\b")),
+    ("lean_command", re.compile(r"#\s*(?:eval|print|check|reduce)\b")),
+    ("lean_namespace", re.compile(r"\b(?:(?:IO|System)\s*\.|Lean\s*\.\s*(?:Elab|Meta|Core)\b)")),
+    ("metaprogramming", re.compile(
+        r"\b(?:by_elab|run_tac|run_meta|run_cmd|include_str|include_bin|TacticM|MetaM|CoreM|"
+        r"unsafe|implemented_by|extern|macro_rules|elab_rules|declare_syntax_cat)\b"
+    )),
+    ("declaration", re.compile(
+        r"\b(?:partial|opaque|open_locale|local|scoped|universe|variable|section|end|inductive|"
+        r"structure|class|abbrev|noncomputable|private|protected)\b"
+    )),
 )
+
+MAX_CANDIDATE_BYTES = 4096
 
 _SCRUBBED_ENV_KEYS = frozenset({
     "OPENAI_API_KEY",
@@ -153,17 +164,20 @@ def sanitize_candidate_tactic(
     """
     if not isinstance(raw_tactic, str):
         return None, "not_string"
-    txt = raw_tactic.strip()
-    if not txt:
-        return None, "empty"
+    try:
+        if len(raw_tactic) > MAX_CANDIDATE_BYTES or len(raw_tactic.encode("utf-8")) > MAX_CANDIDATE_BYTES:
+            return None, "too_large"
+    except UnicodeEncodeError:
+        return None, "invalid_unicode"
+    txt = raw_tactic
     # Strip optional markdown code fences if the model wrapped the tactic
-    m_fence = re.search(r"```(?:lean4|lean)?\s*\n(.*?)```", txt, flags=re.S | re.I)
+    m_fence = re.fullmatch(r"\s*```(?:lean4?)?[ \t]*\r?\n(.*?)```\s*", txt, flags=re.S | re.I)
     if m_fence:
-        txt = m_fence.group(1).strip()
+        txt = m_fence.group(1)
 
     # Only strip a leading `theorem <allowed_name> ... := by` wrapper (NEVER slice on internal `have ... := by`!)
     m_hdr = re.match(
-        r"^\s*(?:@\[[^\]]*\]\s*)*(?:protected\s+|private\s+)?(?:theorem|lemma)\s+([^\s:\(\{\[\)\}\],;]+)",
+        r"^\s*(?:@\[[^\]]*\]\s*)*(?:theorem|lemma)\s+([^\s:\(\{\[\)\}\],;]+)",
         txt,
     )
     if m_hdr and allowed_header_names:
@@ -177,8 +191,6 @@ def sanitize_candidate_tactic(
     m_lead_by = re.match(r"^\s*by(?:\r?\n|[ \t]+)", txt)
     if m_lead_by:
         txt = txt[m_lead_by.end():]
-    if not txt.strip():
-        return None, "empty_after_strip"
 
     # Normalize common indentation while preserving relative sub-indents
     lines = txt.splitlines()
@@ -188,10 +200,8 @@ def sanitize_candidate_tactic(
         lines.pop()
     if not lines:
         return None, "empty_lines"
-    non_empty_ind = [len(ln) - len(ln.lstrip(" ")) for ln in lines if ln.strip()]
-    min_ind = min(non_empty_ind) if non_empty_ind else 0
-    norm_lines = [ln[min_ind:] if len(ln) >= min_ind else ln.lstrip(" ") for ln in lines]
-    clean = "\n".join(norm_lines).strip()
+    min_ind = min(len(ln) - len(ln.lstrip(" \t")) for ln in lines if ln.strip())
+    clean = "\n".join(ln[min_ind:].rstrip() for ln in lines)
 
     # Check forbidden patterns on comment-stripped text so comments neither hide `sorry` nor cause false rejects!
     no_comments = strip_lean_comments(clean)
@@ -207,174 +217,343 @@ def sanitize_candidate_tactic(
 # 1. Zero-Tool Ephemeral Codex CLI Generator (With Circuit Breaker & Token Accounting)
 # ---------------------------------------------------------------------------
 
-class QuotaCircuitBreakerError(RuntimeError):
-    """Raised immediately upon quota exhaustion to prevent retry storms / network leaks."""
+class ProposerTransportError(RuntimeError):
+    """The CLI did not deliver a usable, tool-free model turn."""
+
+
+class ToolIsolationViolationError(ProposerTransportError):
+    """The supposedly tool-free CLI emitted a tool activity event."""
+
+
+class QuotaCircuitBreakerError(ProposerTransportError):
+    """The shared quota stop event was set."""
+
+
+_DISABLED_CODEX_FEATURES = (
+    "plugins", "remote_plugin", "apps", "shell_tool", "unified_exec", "unified_exec_tty", "browser_use",
+    "computer_use", "view_image", "image_generation", "sleep_tool", "tool_suggest",
+    "code_mode", "code_mode_host", "goals", "memories", "hooks", "skill_search",
+    "skill_mcp_dependency_install", "multi_agent", "multi_agent_v2",
+    "request_permissions_tool", "default_mode_request_user_input", "standalone_web_search",
+)
+_CODEX_ISOLATION_ARGS = (
+    "-c", 'web_search="disabled"', "-c", "project_doc_max_bytes=0", "-c", "notify=[]",
+    "-c", 'developer_instructions=""', "-c", "skills.bundled.enabled=false",
+    "-c", "skills.include_instructions=false", "-c", "cloud.skills.enabled=false",
+    "-c", "tools.update_plan.enabled=false", "-c", "tools.experimental_request_user_input.enabled=false",
+    "-c", "suppress_unstable_features_warning=true",
+    "--enable", "skip_host_skill_discovery",
+    *(arg for feature in _DISABLED_CODEX_FEATURES for arg in ("--disable", feature)),
+)
+_TOOL_EVENT_TYPES = frozenset({
+    "command_execution", "mcp_tool_call", "file_change", "web_search", "function_call",
+    "tool_use", "tool_call", "custom_tool_call", "collab_tool_call", "dynamic_tool_call",
+    "image_generation", "image_generation_call",
+})
+_QUOTA_MARKERS = (
+    "insufficient_quota", "quota_exceeded", "rate_limit_exceeded", "usage_limit_reached",
+    "usagelimitexceeded", "usage limit", "you've hit your", "you have hit your", "upgrade to pro",
+)
+_MAX_CLI_LOG_BYTES = 4 * 1024 * 1024
+
+
+def _terminate_codex_group(proc: subprocess.Popen) -> None:
+    deadline = time.monotonic() + 2.0
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        proc.communicate()
+        return
+    try:
+        proc.communicate(timeout=2.0)
+    except subprocess.TimeoutExpired:
+        pass
+    else:
+        try:
+            os.killpg(proc.pid, 0)  # Descendants may remain after their parent and pipes exit.
+        except ProcessLookupError:
+            return
+        time.sleep(max(0.0, deadline - time.monotonic()))
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    proc.communicate()
+
+
+def _inspect_codex_events(stdout: str, usage: Counter, returned_models: List[str]) -> Tuple[str, bool]:
+    """Inspect every JSONL record, including records from failed and timed-out attempts."""
+    last_error = ""
+    completed = False
+    quota_error = False
+    for line in stdout.splitlines():
+        if not line.strip():
+            continue
+        try:
+            ev = json.loads(line)
+        except (ValueError, RecursionError):
+            last_error = "malformed Codex JSON event"
+            continue
+        if not isinstance(ev, dict) or not isinstance(ev.get("type"), str):
+            last_error = "invalid Codex event"
+            continue
+        kind = ev["type"]
+        item = ev.get("item")
+        item_kind = item.get("type") if isinstance(item, dict) else None
+        if kind.startswith("item.") and item_kind == "error":
+            msg = str(item.get("message") or "")
+            low_msg = msg.lower()
+            if any(marker in low_msg for marker in _QUOTA_MARKERS):
+                quota_error = True
+                last_error = msg[:240]
+            elif not any(w in low_msg for w in ("under-development features enabled", "unrecognized configuration settings")):
+                last_error = msg[:240]
+            continue
+        if (kind in _TOOL_EVENT_TYPES or (isinstance(item_kind, str) and item_kind in _TOOL_EVENT_TYPES)
+                or (kind.startswith("item.") and item_kind not in ("agent_message", "reasoning"))):
+            raise ToolIsolationViolationError(f"Codex tool activity: {kind}, item={item_kind}"[:240])
+        for obj in (ev, item, ev.get("response"), ev.get("turn"), ev.get("thread")):
+            if isinstance(obj, dict):
+                for model_key in ("model", "model_id", "to_model"):
+                    model = obj.get(model_key)
+                    if isinstance(model, str) and model and model not in returned_models:
+                        returned_models.append(model)
+        if kind in ("error", "turn.failed"):
+            detail = str(ev.get("error") or ev.get("message") or kind)
+            if any(marker in line.lower() for marker in _QUOTA_MARKERS):
+                quota_error = True
+            last_error = detail[:240]
+        if kind in ("turn.completed", "turn.failed"):
+            completed |= kind == "turn.completed"
+            counts = ev.get("usage") or {}
+            if not isinstance(counts, dict):
+                last_error = "invalid usage"
+                continue
+            for name in ("input_tokens", "cached_input_tokens", "output_tokens"):
+                value = counts.get(name, 0)
+                if type(value) is not int or value < 0:
+                    last_error = "invalid token count"
+                else:
+                    usage[name] += value
+    return last_error or ("" if completed else "missing turn.completed"), quota_error
+
+
+def _tool_free_catalog(proposer: CodexTacticProposer, env: dict) -> str:
+    """Read bundled metadata offline and check the same configuration without user config or auth."""
+    with tempfile.TemporaryDirectory(prefix="cai_t2_inventory_") as td:
+        root = Path(td)
+        inventory_env = dict(env, CODEX_HOME=td)
+
+        def read_inventory(args: list) -> Any:
+            cmd = [proposer.codex_bin, *_CODEX_ISOLATION_ARGS, *args]
+            rc, stdout, stderr, timed_out = proposer._run_attempt(cmd, "", inventory_env, root)
+            proposer._check_stop()
+            if rc or timed_out:
+                raise ProposerTransportError(f"Codex inventory failed: {stderr}"[:240])
+            return json.loads(stdout)
+
+        try:
+            catalog = read_inventory(["debug", "models", "--bundled"])
+            metadata = next((m for m in catalog["models"] if m["slug"] == proposer.model), None)
+            if metadata is None:
+                raise ProposerTransportError(f"No bundled Codex tool metadata for {proposer.model}")
+            # Model defaults can re-enable apply_patch, code-mode or collaboration despite feature flags.
+            metadata.update(
+                shell_type="disabled", apply_patch_tool_type=None, tool_mode=None,
+                multi_agent_version=None, experimental_supported_tools=[], node_repl_disabled=True,
+                supports_search_tool=False, multi_agent_tools_in_code_mode=False,
+            )
+            catalog_json = json.dumps({"models": [metadata]})
+            path = root / "tool_free_models.json"
+            path.write_text(catalog_json, encoding="utf-8")
+            common = ["-c", f"model_catalog_json={json.dumps(str(path))}", "-c", 'sandbox_mode="read-only"']
+            if read_inventory([*common, "mcp", "list", "--json"]) != []:
+                raise ToolIsolationViolationError("Nonempty effective Codex MCP inventory")
+            prompt_input = read_inventory([*common, "--model", proposer.model, "debug", "prompt-input", "inventory"])
+            if (not isinstance(prompt_input, list) or not prompt_input
+                    or prompt_input[-1].get("role") != "user"
+                    or prompt_input[-1].get("content") != [{"type": "input_text", "text": "inventory"}]):
+                raise ProposerTransportError("Invalid Codex prompt inventory")
+            for item in prompt_input:
+                if item.get("type") == "additional_tools" and item.get("tools") == []:
+                    continue
+                if item.get("type") != "message" or "tools" in item:
+                    raise ToolIsolationViolationError("Unexpected model-visible Codex tool inventory")
+        except (ValueError, TypeError, KeyError, AttributeError, OSError) as exc:
+            raise ProposerTransportError(f"Invalid Codex inventory: {exc}"[:240]) from exc
+        return catalog_json
 
 
 class CodexTacticProposer:
-    """Zero-tool, zero-repo-access, ephemeral structured-JSON Codex CLI client."""
+    """Ephemeral structured-JSON client using the account selected by the routing wrapper."""
 
     def __init__(
         self,
         model: str = "gpt-6-luna",
         effort: str = "low",
-        timeout_s: int = 90,
+        timeout_s: float = 90,
         max_retries: int = 2,
         codex_bin: str = CODEX_BIN,
     ) -> None:
         self.model = str(model)
         self.effort = str(effort)
-        self.timeout_s = int(timeout_s)
-        self.max_retries = max(0, int(max_retries))
+        self.timeout_s = float(timeout_s)
+        self.max_retries = max_retries
+        if not math.isfinite(self.timeout_s) or self.timeout_s <= 0:
+            raise ValueError("llm_timeout_s must be positive and finite")
+        if type(max_retries) is not int or max_retries < 0:
+            raise ValueError("max_retries must be a nonnegative integer")
         self.codex_bin = str(codex_bin)
-        self._lock = threading.Lock()
-        self.quota_tripped = False
+        self.stop_event = threading.Event()
+        self._launch_lock = threading.Lock()
+        self._catalog_lock = threading.Lock()
+        self._catalog_json: Optional[str] = None
+
+    def _check_stop(self) -> None:
+        if self.stop_event.is_set():
+            raise QuotaCircuitBreakerError("Codex quota circuit breaker tripped")
+
+    def _run_attempt(self, cmd: list, prompt: str, env: dict, cwd: Path) -> Tuple[int, str, str, bool]:
+        with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+            with self._launch_lock:
+                self._check_stop()
+                proc = subprocess.Popen(
+                    cmd, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=stdout, stderr=stderr,
+                    text=True, encoding="utf-8", start_new_session=True,
+                )
+            deadline = time.monotonic() + self.timeout_s
+            stdin: Optional[str] = prompt
+            timed_out = False
+            try:
+                while True:
+                    if max(stdout.tell(), stderr.tell()) > _MAX_CLI_LOG_BYTES:
+                        raise ProposerTransportError("Oversized Codex CLI output")
+                    remaining = deadline - time.monotonic()
+                    if self.stop_event.is_set() or remaining <= 0:
+                        _terminate_codex_group(proc)
+                        timed_out = True
+                        break
+                    try:
+                        proc.communicate(input=stdin, timeout=min(remaining, 0.5))
+                        break
+                    except subprocess.TimeoutExpired:
+                        stdin = None  # communicate resumes the first write without re-supplying the prompt.
+            except BaseException:
+                _terminate_codex_group(proc)
+                raise
+            if max(stdout.tell(), stderr.tell()) > _MAX_CLI_LOG_BYTES:
+                raise ProposerTransportError("Oversized Codex CLI output")
+            stdout.seek(0)
+            stderr.seek(0)
+            try:
+                events = stdout.read(_MAX_CLI_LOG_BYTES + 1).decode("utf-8")
+            except UnicodeDecodeError as exc:
+                raise ProposerTransportError("Invalid UTF-8 in Codex stdout") from exc
+            return proc.returncode, events, stderr.read(_MAX_CLI_LOG_BYTES + 1).decode("utf-8", "replace"), timed_out
 
     def propose(self, prompt: str, k: int = 4, allowed_header_names: Sequence[str] = ()) -> dict:
-        if self.quota_tripped:
-            raise QuotaCircuitBreakerError("Codex quota circuit breaker already tripped.")
-        schema = make_candidates_schema(k)
+        self._check_stop()
         t_start = time.perf_counter()
-        last_err = ""
-        in_tok = cached_tok = out_tok = 0
-        returned_model = self.model
-
+        usage: Counter = Counter()
+        returned_models: List[str] = []
+        env = {key: value for key, value in os.environ.items() if key not in _SCRUBBED_ENV_KEYS}
+        # The router forwards SIGTERM to its separate child session. Allow its escalation to finish first.
+        env["CODEX_ROUTER_TERM_GRACE_SEC"] = "1"
+        with self._catalog_lock:
+            self._check_stop()
+            if self._catalog_json is None:
+                self._catalog_json = _tool_free_catalog(self, env)
         with tempfile.TemporaryDirectory(prefix="cai_t2_codex_") as td:
             tdp = Path(td)
             schema_p = tdp / "schema.json"
             instr_p = tdp / "sys.txt"
             resp_p = tdp / "resp.json"
-            schema_p.write_text(json.dumps(schema), encoding="utf-8")
+            catalog_p = tdp / "tool_free_models.json"
+            catalog_p.write_text(self._catalog_json, encoding="utf-8")
+            schema_p.write_text(json.dumps(make_candidates_schema(k)), encoding="utf-8")
             instr_p.write_text(SYS_INSTR, encoding="utf-8")
 
+            # --ignore-user-config is exec-specific. Auth still uses the router-selected CODEX_HOME.
             cmd = [
-                self.codex_bin, "-a", "never",
-                "-c", "features.plugins=false",
-                "-c", "features.remote_plugin=false",
-                "exec", "--sandbox", "read-only",
+                self.codex_bin, "-a", "never", *_CODEX_ISOLATION_ARGS,
+                "exec", "--ignore-user-config", "--ignore-rules", "--sandbox", "read-only",
                 "--cd", str(tdp), "--skip-git-repo-check", "--ephemeral", "--json", "--color", "never",
-                "--output-schema", str(schema_p),
-                "--output-last-message", str(resp_p),
+                "--output-schema", str(schema_p), "--output-last-message", str(resp_p),
+                "-c", "model_catalog_json=" + json.dumps(str(catalog_p)),
                 "-c", "model_instructions_file=" + json.dumps(str(instr_p)),
-                "-c", "project_doc_max_bytes=0",
-                "-c", 'developer_instructions=""',
-                "-c", 'web_search="disabled"',
-                "-c", "mcp_servers={}",
-                "-c", "plugins={}",
-                "-c", "notify=[]",
-                "-c", "features.memories=false",
-                "-c", "features.multi_agent=false",
                 "-c", f"model_reasoning_effort={json.dumps(self.effort)}",
-                "--enable", "skip_host_skill_discovery",
             ]
-            for feat in (
-                "shell_tool", "unified_exec", "apps", "browser_use",
-                "computer_use", "skill_search", "view_image", "sleep_tool", "tool_suggest",
-            ):
-                cmd.extend(("--disable", feat))
             cmd.extend(("--model", self.model, "-"))
-
-            clean_env = {k_e: v_e for k_e, v_e in os.environ.items() if k_e not in _SCRUBBED_ENV_KEYS}
-
             for attempt in range(self.max_retries + 1):
-                if resp_p.exists():
-                    resp_p.unlink()
+                resp_p.unlink(missing_ok=True)
                 try:
-                    proc = subprocess.run(
-                        cmd,
-                        input=prompt,
-                        text=True,
-                        capture_output=True,
-                        env=clean_env,
-                        timeout=self.timeout_s,
-                    )
-                except subprocess.TimeoutExpired:
-                    last_err = f"timeout_{self.timeout_s}s"
-                    if attempt < self.max_retries:
-                        time.sleep(4.0 * (attempt + 1))
-                        continue
-                    return {
-                        "ok": False, "error": last_err, "candidates": [], "rejected": [],
-                        "wall_ms": (time.perf_counter() - t_start) * 1e3,
-                        "input_tokens": in_tok, "cached_input_tokens": cached_tok, "output_tokens": out_tok,
-                        "returned_model": returned_model, "prompt_chars": len(prompt),
-                    }
-
-                ev_errs: List[str] = []
-                for ln in proc.stdout.splitlines():
-                    s = ln.strip()
-                    if not s:
-                        continue
+                    rc, stdout, stderr, timed_out = self._run_attempt(cmd, prompt, env, tdp)
+                except OSError as exc:
+                    raise ProposerTransportError(str(exc)[:240]) from exc
+                event_error, quota = _inspect_codex_events(stdout, usage, returned_models)
+                if quota or any(marker in stderr.lower() for marker in _QUOTA_MARKERS):
+                    with self._launch_lock:
+                        self.stop_event.set()
+                    raise QuotaCircuitBreakerError((event_error or stderr or "Codex quota exhausted")[:240])
+                self._check_stop()
+                if timed_out:
+                    last_error = f"Codex timed out after {self.timeout_s}s"
+                elif rc != 0:
+                    last_error = f"Codex exit {rc}: {stderr or event_error}"[:240]
+                elif event_error:
+                    last_error = event_error
+                else:
                     try:
-                        ev = json.loads(s)
-                    except json.JSONDecodeError:
-                        continue
-                    if ev.get("model"):
-                        returned_model = str(ev["model"])
-                    if ev.get("type") == "turn.completed":
-                        u = ev.get("usage") or {}
-                        in_tok = int(u.get("input_tokens") or 0)
-                        cached_tok = int(u.get("cached_input_tokens") or 0)
-                        out_tok = int(u.get("output_tokens") or 0)
-                    elif ev.get("type") in ("error", "turn.failed"):
-                        ev_errs.append(str(ev.get("message") or ev.get("error") or ""))
-
-                if proc.returncode == 0 and resp_p.is_file():
-                    try:
+                        if resp_p.stat().st_size > (k + 1) * 65536:
+                            raise ValueError("oversized Codex response")
                         obj = json.loads(resp_p.read_text(encoding="utf-8"))
-                    except Exception as exc:
-                        last_err = f"bad_json:{exc}"
-                        if attempt < self.max_retries:
-                            time.sleep(2.0)
-                            continue
+                        if (not isinstance(obj, dict) or set(obj) != {"candidates"}
+                                or not isinstance(obj["candidates"], list) or len(obj["candidates"]) != k):
+                            raise ValueError("invalid candidate array")
+                        for item in obj["candidates"]:
+                            if (not isinstance(item, dict) or set(item) != {"strategy", "tactic"}
+                                    or not isinstance(item["strategy"], str) or not isinstance(item["tactic"], str)):
+                                raise ValueError("invalid candidate fields")
+                    except (OSError, ValueError, RecursionError) as exc:
+                        last_error = str(exc)[:240]
+                    else:
                         break
-                    cands: List[dict] = []
-                    rejected: List[dict] = []
-                    seen_tacs: Set[str] = set()
-                    for item in (obj.get("candidates") or [])[:k]:
-                        strat = str(item.get("strategy", ""))[:120]
-                        raw_t = str(item.get("tactic", ""))
-                        clean_t, rej = sanitize_candidate_tactic(raw_t, allowed_header_names=allowed_header_names)
-                        if clean_t is None:
-                            rejected.append({"strategy": strat, "reason": rej or "invalid"})
-                        elif clean_t in seen_tacs:
-                            rejected.append({"strategy": strat, "reason": "duplicate"})
-                        else:
-                            seen_tacs.add(clean_t)
-                            cands.append({"strategy": strat, "tactic": clean_t})
-                    return {
-                        "ok": True, "error": "", "candidates": cands, "rejected": rejected,
-                        "wall_ms": (time.perf_counter() - t_start) * 1e3,
-                        "input_tokens": in_tok, "cached_input_tokens": cached_tok, "output_tokens": out_tok,
-                        "returned_model": returned_model, "prompt_chars": len(prompt),
-                    }
+                if attempt < self.max_retries:
+                    self.stop_event.wait(2.0 * (attempt + 1))
+                    self._check_stop()
+            else:
+                raise ProposerTransportError(last_error)
 
-                blob = (proc.stdout + "\n" + proc.stderr + "\n" + " ".join(ev_errs)).lower()
-                last_err = f"rc={proc.returncode}:{('; '.join(ev_errs) or proc.stderr[-220:])[:240]}"
-                if any(q in blob for q in ("usage limit", "you've hit your", "you have hit your", "upgrade to pro")):
-                    with self._lock:
-                        self.quota_tripped = True
-                    raise QuotaCircuitBreakerError(f"Codex quota exhausted: {last_err}")
-                if attempt < self.max_retries and any(
-                    tok in blob for tok in ("429", "rate limit", "too many requests", "overloaded", "stream disconnected", "connection", "temporarily unavailable")
-                ):
-                    time.sleep((5.0, 15.0)[min(attempt, 1)] + random.uniform(0.5, 2.0))
-                    continue
-                break
-
-        return {
-            "ok": False, "error": last_err, "candidates": [], "rejected": [],
-            "wall_ms": (time.perf_counter() - t_start) * 1e3,
-            "input_tokens": in_tok, "cached_input_tokens": cached_tok, "output_tokens": out_tok,
-            "returned_model": returned_model, "prompt_chars": len(prompt),
-        }
+            cands = []
+            rejected = []
+            duplicates = 0
+            seen = set()
+            for item in obj["candidates"]:
+                strategy = item["strategy"][:120]
+                tactic, reason = sanitize_candidate_tactic(item["tactic"], allowed_header_names)
+                if tactic is None:
+                    rejected.append({"strategy": strategy, "reason": reason})
+                elif tactic in seen:
+                    duplicates += 1
+                else:
+                    seen.add(tactic)
+                    cands.append({"strategy": strategy, "tactic": tactic})
+            return {
+                "ok": True, "error": "", "candidates": cands, "rejected": rejected,
+                "raw_candidates_returned": len(obj["candidates"]), "rejected_candidates": len(rejected),
+                "duplicate_candidates": duplicates, "candidates_generated": len(cands),
+                "physical_llm_attempts": attempt + 1, "returned_models": returned_models,
+                "wall_ms": (time.perf_counter() - t_start) * 1e3, "prompt_chars": len(prompt),
+                "input_tokens": usage["input_tokens"], "cached_input_tokens": usage["cached_input_tokens"],
+                "output_tokens": usage["output_tokens"],
+            }
 
 
 # ---------------------------------------------------------------------------
 # 2. Backward Constraint Carving & Watergate Min-Cut Residual Analyzer (`N3`)
 # ---------------------------------------------------------------------------
 
-def _extract_concise_lean_errors(raw_out: str, max_chars: int = 320) -> str:
+def _extract_concise_lean_errors(raw_out: str, max_chars: int = 240) -> str:
     """Extract crisp error lines from Lean output (ignoring benign warnings)."""
     if not raw_out:
         return "(no diagnostic output)"
@@ -398,48 +577,20 @@ def _extract_concise_lean_errors(raw_out: str, max_chars: int = 320) -> str:
     return "\n".join(err_lines)[:max_chars]
 
 
-def _extract_prefix_residual_state(
-    meta: dict,
-    extra_imports: Sequence[str],
-    row: dict,
-    failed_tactic: str,
-    proved_decls: Sequence[str],
-    type_info: Dict[str, dict],
-    backend: LeanVerifierBackend,
-) -> Optional[Tuple[str, dict]]:
-    """For a multi-line failed tactic that did not emit `unsolved goals`, probe its longest
-    compiling prefix (at most 1 fast Lean call!) to recover the exact live goal state at the cut-point.
-    """
-    lines = [ln for ln in failed_tactic.splitlines() if ln.strip()]
-    if len(lines) < 2:
-        return None
-    # Probe prefix dropping the last line (most common cut-point: setup `cases`/`rcases`/`simp` succeeded, closer failed)
-    prefix_tac = "\n".join(lines[:-1])
-    probe_tac = f"{prefix_tac}\ntrace_state\nsorry"
-    hdr = build_header(meta, extra_imports)
-    decl = format_proved_theorem_decl(row["sig"], probe_tac, section_vars=row.get("section_vars", ()))
-    code = "\n".join(hdr + [""] + list(proved_decls) + ["", decl]) + "\n"
-    rc, out, _, to = backend.eval_code(code, timeout_s=1.5)
-    if to or rc != 0:
-        return None
-    st = parse_lean_goals(out, type_info=type_info)
-    if st.get("goals"):
-        return prefix_tac, st
-    return None
+def _format_round1_diagnostics(round1_failures: Sequence[dict]) -> str:
+    lines = ["Previous Round-1 attempts FAILED with these Lean 4.35.0 compiler errors:"]
+    for pos, failure in enumerate(round1_failures[:4], 1):
+        error = _extract_concise_lean_errors(failure["raw_out"])
+        lines.append(f"Attempt {pos}:\n```lean4\n{failure['tactic'][:220]}\n```\nLean error:\n```\n{error}\n```")
+    return "\n".join(lines)
 
 
 def analyze_round1_backward_constraints(
     *,
-    meta: dict,
-    extra_imports: Sequence[str],
-    row: dict,
-    init_state: dict,
     round1_failures: Sequence[dict],
-    proved_decls: Sequence[str],
     type_info: Dict[str, dict],
     upstream_idx: UpstreamDAGIndex,
     wormholes: CarrierWormholeEngine,
-    backend: LeanVerifierBackend,
 ) -> dict:
     """Hegel Backward Cone (`N3` Round 2):
       1. Extracts hard carved dead-ends (nonexistent constants, unavailable tactics, failed rewrites/closers);
@@ -458,26 +609,36 @@ def analyze_round1_backward_constraints(
         tac = rec["tactic"]
         raw_out = rec.get("raw_out", "")
         timed_out = bool(rec.get("timed_out", False))
-        low = raw_out.lower()
 
         if timed_out:
             lead = tac.splitlines()[0].strip()[:60]
             carved_dead_ends.append(f"TIMED OUT (too slow, avoid): `{lead}`")
             continue
 
-        # 1) Unknown constants / identifiers -> hard forbidden names
-        for m_u in re.finditer(r"unknown (?:constant|identifier)\s+[`']([^`']+)[`']", raw_out, flags=re.I):
+        # Backend diagnostics are prefixed with their severity. Ignore trace_state and #print info,
+        # including output from verified declarations earlier in the continual environment.
+        diagnostics = re.split(r"(?im)^(?:[^\n]*?:\d+:\d+:[ \t]*)?(error|info|warning):[ \t]*", raw_out)
+        errors = [msg.strip() for kind, msg in zip(diagnostics[1::2], diagnostics[2::2]) if kind.lower() == "error"]
+        error_text = "\n".join(errors)
+        low = error_text.lower()
+
+        for m_u in re.finditer(r"unknown (?:constant|identifier)\s+[`']([^`'\n]+)[`']", error_text, flags=re.I):
             nm = m_u.group(1).strip()
             if nm and nm not in seen_fc:
                 seen_fc.add(nm)
                 forbidden_consts.append(nm)
 
         # 2) Unknown tactics (e.g. Mathlib tactic hallucinated)
-        if "unknown tactic" in low or "unexpected token" in low:
-            lead_tok = tac.strip().split()[0] if tac.strip() else ""
-            if lead_tok and lead_tok not in seen_ft:
-                seen_ft.add(lead_tok)
-                forbidden_tactics.append(lead_tok)
+        for msg in errors:
+            unknown = re.match(r"unknown tactic\b(?:\s*:?\s*[`']([\w.?!']+)[`'])?", msg, flags=re.I)
+            if unknown:
+                token = unknown.group(1)
+                # With no token or position in the diagnostic, only a bare tactic is unambiguous.
+                if not token and re.fullmatch(r"[\w.?!']+", tac.strip()):
+                    token = tac.strip()
+                if token and token not in seen_ft:
+                    seen_ft.add(token)
+                    forbidden_tactics.append(token)
 
         # 3) Explicit inapplicability / dead-end signals
         if "simp made no progress" in low:
@@ -492,8 +653,9 @@ def analyze_round1_backward_constraints(
             carved_dead_ends.append(f"`{tac.splitlines()[0].strip()[:70]}` -> invalid dot-notation (use explicit qualified lemma name)")
 
         # 4) Exact surviving `unsolved goals` (best progress signal -> Min-Cut analysis!)
-        if "unsolved goals" in low:
-            res_st = parse_lean_goals(raw_out, type_info=type_info)
+        if errors and all(re.match(r"(?i)^unsolved goals[ \t]*(?:\n|$)", msg) for msg in errors):
+            goal_section = re.split(r"(?im)^unsolved goals[ \t]*$", errors[-1])[-1]
+            res_st = parse_lean_goals(goal_section, type_info=type_info)
             res_goals = res_st.get("goals", [])
             if res_goals:
                 ranked = MinCutFailureBlanket.compute_min_cut_editable_branches(res_goals)
@@ -509,29 +671,6 @@ def analyze_round1_backward_constraints(
                         "coupling": coupling,
                         "source": "unsolved_goals",
                     }
-
-    # If no Round-1 candidate emitted `unsolved goals`, probe at most 1 multi-line candidate's compiling prefix!
-    if best_cut is None:
-        for rec in round1_failures:
-            if not rec.get("timed_out") and "\n" in rec["tactic"]:
-                probed = _extract_prefix_residual_state(
-                    meta, extra_imports, row, rec["tactic"], proved_decls, type_info, backend
-                )
-                if probed is not None:
-                    pref_tac, res_st = probed
-                    res_goals = res_st.get("goals", [])
-                    if res_goals:
-                        ranked = MinCutFailureBlanket.compute_min_cut_editable_branches(res_goals)
-                        _, min_g, coupling = ranked[0]
-                        best_cut = {
-                            "rank_key": (len(res_goals), coupling),
-                            "prefix": pref_tac,
-                            "residual_goal": min_g,
-                            "n_residual_goals": len(res_goals),
-                            "coupling": coupling,
-                            "source": "prefix_cut_probe",
-                        }
-                        break
 
     # 5) Residual-targeted upstream & carrier bridge re-retrieval directly against `V_editable`!
     residual_lemmas: List[dict] = []
@@ -566,15 +705,15 @@ def analyze_round1_backward_constraints(
 # 3. Domain-Neutral Prompt Builders (Strict Arm Separation: N0 / N1 / N2 / N3)
 # ---------------------------------------------------------------------------
 
-def _available_tactics_line(extra_imports: Sequence[str]) -> str:
+def _available_tactics_line(imports: Sequence[str]) -> str:
     avail = [
         "simp", "simp_all", "simpa", "rw", "cases", "induction", "rcases", "obtain",
         "ext", "ext1", "funext", "congr", "exact", "apply", "refine", "constructor",
         "intro", "intros", "have", "by_cases", "split", "rfl", "decide", "contradiction", "assumption",
     ]
-    if any("Init.Omega" in x for x in extra_imports):
+    if any("Init.Omega" in imp.split() for imp in imports):
         avail.append("omega")
-    if any("Init.Grind" in x for x in extra_imports):
+    if any("Init.Grind" in imp.split() for imp in imports):
         avail.append("grind")
     return ", ".join(avail)
 
@@ -681,7 +820,7 @@ def build_arm_prompt(
     sv = "\n".join(row.get("section_vars", ()))
     sig_block = f"{sv}\n{row['sig']} := by\n  sorry" if sv else f"{row['sig']} := by\n  sorry"
     hyps_txt = "\n".join(f"{vn} : {vt}" for vn, vt in state.get("hyps", []))
-    avail_str = _available_tactics_line(extra_imports)
+    avail_str = _available_tactics_line([*meta["imports"], *extra_imports])
 
     parts: List[str] = [
         f"Module: {meta['module_name']} (Lean 4.35.0 Init/Std ONLY — NO Mathlib)",
@@ -737,17 +876,14 @@ def build_arm_prompt(
 
     # Round 2 additions (strictly differentiated by arm!)
     if round_idx == 2:
+        if arm in ("N1_ErrorRetry", "N2_RAG_Continual", "N3_Hegel_Bidirectional"):
+            parts.append(_format_round1_diagnostics(round1_failures))
         if arm == "N0_PlainPassK":
             parts.append(
                 f"Generate {k_cands} fresh, diverse Lean 4 tactic proof candidates exploring different strategies "
-                "(e.g. direct `simp`/`grind`/`omega`, structural `cases`/`rcases`/`ext`, or term-level `exact`)."
+                "(e.g. simplification, structural `cases`/`rcases`/`ext`, or term-level `exact`)."
             )
         elif arm in ("N1_ErrorRetry", "N2_RAG_Continual"):
-            fb_lines = ["Previous Round-1 attempts FAILED with these Lean 4.35.0 compiler errors:"]
-            for idx_f, rec in enumerate(round1_failures[:4], 1):
-                err_short = _extract_concise_lean_errors(rec.get("raw_out", ""), max_chars=240)
-                fb_lines.append(f"Attempt {idx_f}:\n```lean4\n{rec['tactic'][:220]}\n```\nLean error:\n```\n{err_short}\n```")
-            parts.append("\n".join(fb_lines))
             parts.append(f"Fix the errors above and produce {k_cands} diverse corrected tactic bodies.")
         elif arm == "N3_Hegel_Bidirectional":
             ba = backward_analysis or {}
@@ -776,12 +912,6 @@ def build_arm_prompt(
                     f"Compiling prefix (`V_frozen`):\n```lean4\n{best_cut['prefix'][:260]}\n```\n"
                     f"Exact surviving residual goal (`V_editable`) to close:\n```\n{r_hyps}\n⊢ {rg.get('goal', '')}\n```"
                 )
-            else:
-                # Include concise summary of failed Round-1 attempts so N3 never loses error info vs N1/N2!
-                for idx_f, rec in enumerate(round1_failures[:4], 1):
-                    err_short = _extract_concise_lean_errors(rec.get("raw_out", ""), max_chars=200)
-                    bc_lines.append(f"Failed R1 #{idx_f}: `{rec['tactic'][:140]}` -> {err_short}")
-
             if ba.get("residual_bridges"):
                 bc_lines.append(
                     "RESIDUAL-TARGETED CARRIER BRIDGES (for `V_editable`): "
@@ -796,11 +926,15 @@ def build_arm_prompt(
                 for rl in ba["residual_lemmas"]:
                     bc_lines.append(f"  * `{rl['name']}` : {rl['body'][:140]}")
             parts.append("\n".join(bc_lines))
-            parts.append(
-                f"Using the carved constraints and residual goal above, produce {k_cands} diverse tactic bodies: "
-                "at least 2 extending/repairing the compiling prefix on `V_editable` using the residual lemmas, "
-                "and at least 2 exploring cleanly alternative carrier/unfolding strategies avoiding all carved dead-ends."
-            )
+            request = f"Produce {k_cands} candidate tactic bodies avoiding the carved dead-ends."
+            if best_cut:
+                repair_count = max(1, k_cands // 2)
+                request += f" Base {repair_count} on the compiling prefix and close `V_editable`."
+                if k_cands > repair_count:
+                    request += f" Explore other strategies in the remaining {k_cands - repair_count}."
+            else:
+                request += " Use the Round-1 errors to explore alternative proof strategies."
+            parts.append(request)
     else:
         parts.append(f"Produce {k_cands} diverse tactic bodies (JSON `candidates`) that close the goal cleanly in Lean 4.35.0.")
 
@@ -815,94 +949,233 @@ def _track2_ckpt_path(exp_dir: Path, label: str, arm: str) -> Path:
     return exp_dir / f"{label}__{arm}.json"
 
 
+TRACK2_SCHEMA_VERSION = "track2_neural_v2"
+TRACK2_PROTOCOL_VERSION = "track2_r2_v2"
+TRACK2_WORK_COUNTERS = (
+    "physical_llm_attempts", "raw_candidates_returned", "rejected_candidates",
+    "duplicate_candidates", "candidates_generated", "candidates_verified",
+)
+
+
+def _track2_replay_mode(arm: str) -> str:
+    if arm not in TRACK2_ARMS:
+        raise ValueError(f"Unknown Track-2 arm: {arm}")
+    return "independent" if arm in TRACK2_ARMS[:2] else "cumulative"
+
+
+def _replay_header_sha256(meta: dict, extra_imports: Sequence[str]) -> str:
+    # Match the standalone certifier's header, including its replay heartbeat budget.
+    header = "\n".join(build_header(meta, extra_imports, max_heartbeats=400000))
+    return hashlib.sha256(header.encode("utf-8")).hexdigest()
+
+
+def compute_track2_pairs_sha256(
+    meta: dict, extra_imports: Sequence[str], accepted_pairs: Sequence[Tuple[dict, str]],
+    *, replay_mode: str = "cumulative",
+) -> str:
+    material = {
+        "header_sha256": _replay_header_sha256(meta, extra_imports),
+        "replay_mode": replay_mode,
+        "pairs": [
+            [r["fq_name"], r["clean_name"], r["sig"], r["section_vars"], tactic, sorted(r["win_axioms"])]
+            for r, tactic in accepted_pairs
+        ],
+    }
+    encoded = json.dumps(material, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _valid_receipt(receipt: dict, count: int) -> bool:
+    return (
+        isinstance(receipt, dict) and receipt.get("ok") is True
+        and receipt.get("has_axiom_decl") is False and receipt.get("timed_out") is False
+        and receipt.get("bad_axioms") == []
+        and _nonnegative_float(receipt.get("replay_ms")) and receipt.get("error_tail") == ""
+        and all(type(receipt.get(k)) is int and receipt[k] == n
+                for k, n in (("rc", 0), ("replayed_count", count), ("expected_count", count)))
+    )
+
+
+def certify_track2_replay(
+    meta: dict, extra_imports: Sequence[str], accepted_pairs: Sequence[Tuple[dict, str]], arm: str,
+) -> dict:
+    mode = _track2_replay_mode(arm)
+    groups = [[pair] for pair in accepted_pairs] if mode == "independent" else [accepted_pairs]
+    elapsed_ms = 0.0
+    for group in groups or [[]]:
+        receipt = certify_full_arm_replay(meta, extra_imports, group, allowed_axioms=ALLOWED_TRUST_AXIOMS, timeout_s=90.0)
+        if not _valid_receipt(receipt, len(group)):
+            raise RuntimeError(f"Track-2 replay failed for {arm}: {str(receipt)[:240]}")
+        elapsed_ms += receipt["replay_ms"]
+    return {
+        "ok": True, "has_axiom_decl": False, "timed_out": False, "rc": 0, "bad_axioms": [],
+        "replayed_count": len(accepted_pairs), "expected_count": len(accepted_pairs),
+        "replay_ms": round(elapsed_ms, 2), "error_tail": "", "replay_mode": mode,
+        "header_sha256": _replay_header_sha256(meta, extra_imports),
+        "pairs_sha256": compute_track2_pairs_sha256(meta, extra_imports, accepted_pairs, replay_mode=mode),
+    }
+
+
+def _nonnegative_int(value: Any) -> bool:
+    return type(value) is int and value >= 0
+
+
+def _nonnegative_float(value: Any) -> bool:
+    return type(value) is float and math.isfinite(value) and value >= 0
+
+
+def _valid_track2_config(config: dict) -> bool:
+    return (
+        isinstance(config, dict) and config.get("protocol_version") == TRACK2_PROTOCOL_VERSION
+        and all(isinstance(config.get(k), str) and config[k].strip() for k in ("model", "effort"))
+        and _nonnegative_float(config.get("lean_timeout_s")) and config["lean_timeout_s"] > 0
+        and all(_nonnegative_int(config.get(k)) and config[k] > 0
+                for k in ("max_rounds", "k_per_round", "lean_workers", "llm_timeout_s"))
+        and config["max_rounds"] <= 2 and _nonnegative_int(config.get("max_retries"))
+    )
+
+
+def _model_matches(requested: str, observed: str) -> bool:
+    # A family alias can resolve to its dated snapshot. Explicit snapshots must match exactly.
+    return isinstance(observed, str) and (
+        observed == requested or re.fullmatch(re.escape(requested) + r"-\d{4}-\d{2}-\d{2}", observed) is not None
+    )
+
+
+def _validate_round(log: dict, index: int, config: dict, winning_round: bool) -> bool:
+    if not isinstance(log, dict) or type(log.get("round")) is not int or log["round"] != index or log.get("llm_ok") is not True:
+        return False
+    if not all(_nonnegative_int(log.get(k)) for k in (*TRACK2_WORK_COUNTERS, "in_tok", "cached_tok", "out_tok")):
+        return False
+    if (not _nonnegative_float(log.get("llm_wall_ms")) or not _nonnegative_int(log.get("prompt_chars"))
+            or log.get("llm_error") != ""):
+        return False
+    if not (1 <= log["physical_llm_attempts"] <= 1 + config["max_retries"]
+            and log["raw_candidates_returned"] == config["k_per_round"]
+            and log["raw_candidates_returned"] == log["candidates_generated"] + log["duplicate_candidates"] + log["rejected_candidates"]
+            and 0 < log["candidates_verified"] <= log["candidates_generated"]):
+        return False
+    models = log.get("returned_models")
+    if not isinstance(models, list) or not all(_model_matches(config["model"], model) for model in models):
+        return False
+    attempts = log.get("attempts")
+    if not isinstance(attempts, list) or len(attempts) != log["candidates_verified"]:
+        return False
+    for pos, attempt in enumerate(attempts):
+        if not (isinstance(attempt, dict) and type(attempt.get("pos")) is int and attempt["pos"] == pos
+                and isinstance(attempt.get("tactic"), str) and 0 < len(attempt["tactic"]) <= 240
+                and isinstance(attempt.get("strategy"), str) and len(attempt["strategy"]) <= 80
+                and type(attempt.get("ok")) is bool and type(attempt.get("timed_out")) is bool
+                and not (attempt["ok"] and attempt["timed_out"])
+                and _nonnegative_float(attempt.get("lean_ms")) and isinstance(attempt.get("err_head"), str)
+                and len(attempt["err_head"]) <= 240):
+            return False
+    return any(attempt["ok"] for attempt in attempts) == winning_round
+
+
 def validate_track2_checkpoint(
-    payload: dict,
-    *,
-    expected_sha: str,
-    expected_config: dict,
-    mod_spec: dict,
-    expected_arm: str,
+    payload: dict, *, expected_sha: str, expected_config: dict, mod_spec: dict, expected_arm: str,
 ) -> Tuple[bool, str]:
-    """Unified fail-closed validator enforced identically on commit, resume, AND analysis."""
-    if not isinstance(payload, dict):
-        return False, "payload_not_dict"
-    if payload.get("manifest_sha256") != expected_sha:
-        return False, "manifest_sha256_mismatch"
-    if payload.get("family") != mod_spec["family"]:
-        return False, "family_mismatch"
-    if payload.get("label") != mod_spec["label"]:
-        return False, "label_mismatch"
-    if payload.get("module") != mod_spec["module"]:
-        return False, "module_mismatch"
-    if payload.get("arm") != expected_arm:
+    """Check the same source signatures, replay digest and work ledger on commit, resume and analysis."""
+    if not isinstance(payload, dict) or payload.get("schema_version") != TRACK2_SCHEMA_VERSION:
+        return False, "schema_version_mismatch"
+    if expected_arm not in TRACK2_ARMS or payload.get("arm") != expected_arm:
         return False, "arm_mismatch"
-    if payload.get("config") != expected_config:
+    if payload.get("manifest_sha256") != expected_sha or any(payload.get(k) != mod_spec[k] for k in ("family", "module", "label")):
+        return False, "manifest_or_module_mismatch"
+    config = payload.get("config")
+    if not _valid_track2_config(config) or not _valid_track2_config(expected_config) or config != expected_config:
         return False, "config_mismatch"
+    if expected_sha != "dev_smoke" and (config["max_rounds"], config["k_per_round"]) != (2, 4):
+        return False, "scored_budget_mismatch"
 
-    t2_indices = mod_spec.get("track2_neural_panel_indices") or []
-    targets = mod_spec.get("targets") or []
-    expected_fqs = [targets[idx]["fq_name"] for idx in t2_indices]
-    expected_n = len(expected_fqs)
-    if expected_n == 0:
-        return False, "empty_track2_panel"
-    if payload.get("n") != expected_n:
-        return False, "n_mismatch"
+    targets = [mod_spec["targets"][i] for i in mod_spec["track2_neural_panel_indices"]]
+    rows = payload.get("per_theorem")
+    if (not targets or type(payload.get("n")) is not int or payload["n"] != len(targets)
+            or not isinstance(rows, list) or len(rows) != len(targets)):
+        return False, "target_count_mismatch"
+    meta, parsed = parse_file_preamble_and_theorems(mod_spec["module"], max_cands=200)
+    by_fq = {r["fq_name"]: r for r in parsed}
+    pairs = []
+    for i, (row, target) in enumerate(zip(rows, targets)):
+        canonical = by_fq.get(target["fq_name"])
+        if (not isinstance(row, dict) or not canonical
+                or any(row.get(k) != canonical[k] for k in ("name", "fq_name", "clean_name", "sig", "section_vars"))
+                or any(k in target and canonical[k] != target[k] for k in ("clean_name", "sig", "section_vars"))):
+            return False, f"row_{i}_target_signature_mismatch"
+        if (type(row.get("solved")) is not bool or not _nonnegative_int(row.get("solved_round"))
+                or not _nonnegative_int(row.get("llm_calls")) or not 1 <= row["llm_calls"] <= config["max_rounds"]):
+            return False, f"row_{i}_bad_outcome"
+        calls = row["llm_calls"]
+        if row["solved_round"] != (calls if row["solved"] else 0) or (not row["solved"] and calls != config["max_rounds"]):
+            return False, f"row_{i}_inconsistent_solved_round"
+        rounds = row.get("rounds")
+        if not isinstance(rounds, list) or len(rounds) != calls or not all(
+            _validate_round(log, n, config, n == row["solved_round"]) for n, log in enumerate(rounds, 1)
+        ):
+            return False, f"row_{i}_bad_round_evidence"
+        counters = {k: k for k in TRACK2_WORK_COUNTERS}
+        counters.update(input_tokens="in_tok", cached_input_tokens="cached_tok", output_tokens="out_tok")
+        if any(not _nonnegative_int(row.get(k)) or row[k] != sum(log[v] for log in rounds) for k, v in counters.items()):
+            return False, f"row_{i}_bad_counters"
+        models = list(dict.fromkeys(model for log in rounds for model in log["returned_models"]))
+        if row.get("returned_models") != models:
+            return False, f"row_{i}_model_provenance"
+        if not all(_nonnegative_float(row.get(k)) for k in ("llm_wall_ms", "lean_wall_ms", "total_wall_ms")):
+            return False, f"row_{i}_bad_time"
+        if row["llm_wall_ms"] != round(sum(log["llm_wall_ms"] for log in rounds), 2):
+            return False, f"row_{i}_llm_time_mismatch"
+        tactic, axioms = row.get("win_tactic"), row.get("win_axioms")
+        if row["solved"]:
+            if (not isinstance(tactic, str) or not tactic.strip()
+                    or not isinstance(axioms, list) or not all(isinstance(a, str) and a in ALLOWED_TRUST_AXIOMS for a in axioms)):
+                return False, f"row_{i}_bad_winner"
+            try:
+                tactic_bytes = len(tactic.encode("utf-8"))
+            except UnicodeEncodeError:
+                return False, f"row_{i}_invalid_utf8"
+            winner = next(att for att in rounds[-1]["attempts"] if att["ok"])
+            if (tactic_bytes > MAX_CANDIDATE_BYTES or winner["tactic"] != tactic[:240]
+                    or not isinstance(row.get("win_strategy"), str) or winner["strategy"] != row["win_strategy"][:80]):
+                return False, f"row_{i}_winning_attempt_mismatch"
+            pairs.append((row, tactic))
+        elif tactic is not None or row.get("win_strategy") is not None or axioms != []:
+            return False, f"row_{i}_unexpected_winner"
 
-    per_thm = payload.get("per_theorem")
-    if not isinstance(per_thm, list) or len(per_thm) != expected_n:
-        return False, "per_theorem_len_mismatch"
-    actual_fqs = [r.get("fq_name") for r in per_thm if isinstance(r, dict)]
-    if actual_fqs != expected_fqs:
-        return False, "target_order_fq_mismatch"
+    solved = len(pairs)
+    sums = {f"total_{k}": sum(row[k] for row in rows)
+            for k in ("llm_calls", *TRACK2_WORK_COUNTERS, "input_tokens", "output_tokens")}
+    sums.update(solved=solved, solved_round1=sum(r["solved_round"] == 1 for r in rows),
+                solved_round2=sum(r["solved_round"] == 2 for r in rows),
+                total_cached_tokens=sum(row["cached_input_tokens"] for row in rows))
+    if any(type(payload.get(k)) is not int or payload[k] != v for k, v in sums.items()):
+        return False, "aggregate_mismatch"
+    if (not _nonnegative_float(payload.get("rate")) or payload["rate"] != round(solved / len(rows), 4)
+            or not _nonnegative_float(payload.get("stream_wall_s"))):
+        return False, "bad_rate_or_wall_time"
+    models = list(dict.fromkeys(model for row in rows for model in row["returned_models"]))
+    if payload.get("returned_models") != models:
+        return False, "aggregate_models_mismatch"
 
-    max_rounds = int(expected_config["max_rounds"])
-    k_per_round = int(expected_config["k_per_round"])
-    max_cands = max_rounds * k_per_round
-
-    row_solved = 0
-    for idx_r, r in enumerate(per_thm):
-        if type(r.get("solved")) is not bool:
-            return False, f"row_{idx_r}_solved_not_bool"
-        for ik in ("llm_calls", "candidates_generated", "candidates_verified", "input_tokens", "cached_input_tokens", "output_tokens"):
-            v = r.get(ik)
-            if type(v) is not int or v < 0:
-                return False, f"row_{idx_r}_bad_{ik}"
-        if r["llm_calls"] > max_rounds:
-            return False, f"row_{idx_r}_llm_calls_overrun({r['llm_calls']}>{max_rounds})"
-        if r["candidates_generated"] > max_cands:
-            return False, f"row_{idx_r}_cands_overrun({r['candidates_generated']}>{max_cands})"
-        if r["candidates_verified"] > max_cands:
-            return False, f"row_{idx_r}_verified_overrun({r['candidates_verified']}>{max_cands})"
-        for fk in ("llm_wall_ms", "lean_wall_ms", "total_wall_ms"):
-            fv = r.get(fk)
-            if not isinstance(fv, (int, float)) or isinstance(fv, bool) or (not math.isfinite(fv)) or fv < 0:
-                return False, f"row_{idx_r}_bad_{fk}"
-        if r["solved"]:
-            row_solved += 1
-            if not isinstance(r.get("win_tactic"), str) or not r["win_tactic"].strip():
-                return False, f"row_{idx_r}_missing_win_tactic"
-            ax = r.get("win_axioms")
-            if not isinstance(ax, list) or any(a not in ALLOWED_TRUST_AXIOMS for a in ax):
-                return False, f"row_{idx_r}_bad_win_axioms"
-
-    if payload.get("solved") != row_solved:
-        return False, f"solved_count_mismatch({payload.get('solved')}!={row_solved})"
-
-    rep = payload.get("replay_certified")
-    if not isinstance(rep, dict):
-        return False, "missing_replay_certified"
-    if not (
-        rep.get("ok") is True
-        and rep.get("has_axiom_decl") is False
-        and rep.get("timed_out") is False
-        and rep.get("rc") == 0
-        and rep.get("replayed_count") == row_solved
-        and rep.get("expected_count") == row_solved
-        and not rep.get("bad_axioms")
-    ):
-        return False, f"replay_failed:{rep}"
-
+    receipt = payload.get("replay_certified")
+    if not _valid_receipt(receipt, solved):
+        return False, "replay_failed"
+    mode = _track2_replay_mode(expected_arm)
+    extra_imports = mod_spec["extra_imports"]
+    if receipt.get("replay_mode") != mode or receipt.get("header_sha256") != _replay_header_sha256(meta, extra_imports):
+        return False, "replay_environment_mismatch"
+    expected_pairs_sha256 = compute_track2_pairs_sha256(meta, extra_imports, pairs, replay_mode=mode)
+    if receipt.get("pairs_sha256") != expected_pairs_sha256:
+        return False, "replay_pairs_mismatch"
     return True, "ok"
+
+
+def _require_initial_goals(target_rows: Sequence[dict], states: Sequence[dict]) -> None:
+    if len(states) != len(target_rows):
+        raise RuntimeError("FAIL-CLOSED missing initial Lean states")
+    for row, st in zip(target_rows, states):
+        if not st.get("goal", "").strip():
+            raise RuntimeError(f"FAIL-CLOSED empty initial Lean goal for {row['fq_name']}")
 
 
 def run_single_track2_stream(
@@ -917,6 +1190,8 @@ def run_single_track2_stream(
     """Execute ONE `(module, arm)` Track-2 neural stream with fresh Lean pool & standalone replay certification."""
     if arm not in TRACK2_ARMS:
         raise ValueError(f"Unknown Track-2 arm: {arm}")
+    if not _valid_track2_config(config):
+        raise ValueError("Invalid Track-2 execution config")
 
     rel_path = mod_spec["module"]
     extra_imports = list(mod_spec["extra_imports"])
@@ -924,27 +1199,18 @@ def run_single_track2_stream(
     k_per_round = int(config["k_per_round"])
     lean_timeout_s = float(config["lean_timeout_s"])
     n_lean_workers = int(config["lean_workers"])
-
-    if prepared_module_ctx is not None:
-        meta = prepared_module_ctx["meta"]
-        target_rows = prepared_module_ctx["target_rows"]
-        init_states = prepared_module_ctx["init_states"]
-        type_info = prepared_module_ctx["type_info"]
-        upstream_idx = prepared_module_ctx["upstream_idx"]
-    else:
-        meta, all_cands = parse_file_preamble_and_theorems(rel_path, max_cands=200)
-        by_fq = {r["fq_name"]: r for r in all_cands}
-        t2_indices = mod_spec["track2_neural_panel_indices"]
-        target_rows = []
-        for idx in t2_indices:
-            fq = mod_spec["targets"][idx]["fq_name"]
-            if fq not in by_fq:
-                raise RuntimeError(f"FAIL-CLOSED missing target {fq} in {rel_path}")
-            target_rows.append(by_fq[fq])
-        raw_sts = [get_initial_state(meta, extra_imports, r)[0] for r in target_rows]
-        type_info = reflect_types_and_relations(meta, extra_imports, raw_sts)
-        init_states = [get_initial_state(meta, extra_imports, r, type_info=type_info)[0] for r in target_rows]
-        upstream_idx = UpstreamDAGIndex(rel_path, meta["imports"], max_depth=4, max_files=80)
+    if manifest_sha != "dev_smoke" and (max_rounds, k_per_round) != (2, 4):
+        raise ValueError("Scored Track-2 cells require exactly 2 rounds of 4 candidates")
+    ctx = prepare_module_context(mod_spec) if prepared_module_ctx is None else prepared_module_ctx
+    meta = ctx["meta"]
+    target_rows = ctx["target_rows"]
+    init_states = ctx["init_states"]
+    type_info = ctx["type_info"]
+    upstream_idx = ctx["upstream_idx"]
+    expected_fqs = [mod_spec["targets"][i]["fq_name"] for i in mod_spec["track2_neural_panel_indices"]]
+    if not target_rows or [row["fq_name"] for row in target_rows] != expected_fqs:
+        raise RuntimeError(f"FAIL-CLOSED prepared targets do not match the selected panel in {rel_path}")
+    _require_initial_goals(target_rows, init_states)
 
     prefix_hdr = "\n".join(build_header(meta, extra_imports)) + "\n"
     lib = ContinualTheoremLibrary()
@@ -961,11 +1227,6 @@ def run_single_track2_stream(
 
         for row, st in zip(target_rows, init_states):
             t_thm0 = time.perf_counter()
-            llm_calls = 0
-            cands_gen = 0
-            cands_ver = 0
-            in_tok = cached_tok = out_tok = 0
-            llm_wall_ms = 0.0
             lean_wall_ms = 0.0
             solved = False
             solved_round = 0
@@ -978,22 +1239,6 @@ def run_single_track2_stream(
             proved_decls_snap = list(lib.proved_decls) if use_continual_env else []
 
             for rnd in range(1, max_rounds + 1):
-                if rnd == 2 and arm == "N3_Hegel_Bidirectional" and round1_failures:
-                    t_ba0 = time.perf_counter()
-                    backward_analysis = analyze_round1_backward_constraints(
-                        meta=meta,
-                        extra_imports=extra_imports,
-                        row=row,
-                        init_state=st,
-                        round1_failures=round1_failures,
-                        proved_decls=proved_decls_snap,
-                        type_info=type_info,
-                        upstream_idx=upstream_idx,
-                        wormholes=wormholes,
-                        backend=backend,
-                    )
-                    lean_wall_ms += (time.perf_counter() - t_ba0) * 1e3
-
                 prompt = build_arm_prompt(
                     arm=arm,
                     round_idx=rnd,
@@ -1013,70 +1258,68 @@ def run_single_track2_stream(
 
                 hdr_names = (row["clean_name"], row["name"], row.get("short_name", ""))
                 resp = proposer.propose(prompt, k=k_per_round, allowed_header_names=hdr_names)
-                llm_calls += 1
-                llm_wall_ms += float(resp["wall_ms"])
-                in_tok += int(resp["input_tokens"])
-                cached_tok += int(resp["cached_input_tokens"])
-                out_tok += int(resp["output_tokens"])
+                if resp.get("ok") is not True:
+                    raise ProposerTransportError(f"Proposer failed on {row['fq_name']}: {str(resp.get('error', ''))[:240]}")
                 cands = resp["candidates"]
-                cands_gen += len(cands)
+                if not 1 <= len(cands) <= k_per_round:
+                    raise ProposerTransportError(f"Invalid number of verifiable candidates for {row['fq_name']}: {len(cands)}")
+                if any(not _model_matches(config["model"], model) for model in resp["returned_models"]):
+                    raise ProposerTransportError(f"Unexpected returned model for {row['fq_name']}: {resp['returned_models']}")
 
                 # Verify all candidates in this round in parallel using persistent Lean pool!
-                t_l0 = time.perf_counter()
-                ver_results: List[Tuple[int, dict, bool, float, str, bool, List[str]]] = []
-                if cands:
-                    def _check_one(pos: int, item: dict):
-                        ok_v, dt_v, out_v, to_v, ax_v = backend.check_tactic_verified(
-                            meta, extra_imports, row, item["tactic"],
-                            proved_decls=proved_decls_snap,
-                            timeout_s=lean_timeout_s,
-                            allowed_axioms=ALLOWED_TRUST_AXIOMS,
-                        )
-                        return pos, item, ok_v, dt_v, out_v, to_v, ax_v
+                def _check_one(item: dict):
+                    return backend.check_tactic_verified(
+                        meta, extra_imports, row, item["tactic"],
+                        proved_decls=proved_decls_snap,
+                        timeout_s=lean_timeout_s,
+                        allowed_axioms=ALLOWED_TRUST_AXIOMS,
+                    )
 
-                    with ThreadPoolExecutor(max_workers=min(n_lean_workers, len(cands))) as ex:
-                        futs = [ex.submit(_check_one, pos, it) for pos, it in enumerate(cands)]
-                        ver_results = [f.result() for f in futs]
-                    ver_results.sort(key=lambda x: x[0])
+                t_l0 = time.perf_counter()
+                with ThreadPoolExecutor(max_workers=min(n_lean_workers, len(cands))) as ex:
+                    ver_results = list(ex.map(_check_one, cands))
                 lean_wall_ms += (time.perf_counter() - t_l0) * 1e3
-                cands_ver += len(ver_results)
 
                 rnd_attempts_log: List[dict] = []
-                for pos, item, ok_v, dt_v, out_v, to_v, ax_v in ver_results:
+                for pos, (item, (ok_v, dt_v, out_v, to_v, ax_v)) in enumerate(zip(cands, ver_results)):
                     if ok_v and not solved:
                         solved = True
                         solved_round = rnd
                         win_tactic = item["tactic"]
                         win_strategy = item["strategy"]
                         win_axioms = list(ax_v)
-                    elif not ok_v:
-                        if rnd == 1:
-                            round1_failures.append({
-                                "strategy": item["strategy"],
-                                "tactic": item["tactic"],
-                                "raw_out": out_v,
-                                "timed_out": to_v,
-                            })
+                    elif not ok_v and rnd == 1 and arm != "N0_PlainPassK":
+                        round1_failures.append({
+                            "tactic": item["tactic"],
+                            "raw_out": out_v,
+                            "timed_out": to_v,
+                        })
                     rnd_attempts_log.append({
                         "pos": pos,
                         "strategy": item["strategy"][:80],
                         "tactic": item["tactic"][:240],
                         "ok": bool(ok_v),
                         "timed_out": bool(to_v),
-                        "lean_ms": round(dt_v, 2),
+                        "lean_ms": round(float(dt_v), 2),
                         "err_head": "" if ok_v else _extract_concise_lean_errors(out_v, max_chars=180),
                     })
 
                 round_logs.append({
                     "round": rnd,
-                    "llm_ok": bool(resp["ok"]),
+                    "llm_ok": True,
                     "llm_error": str(resp.get("error", ""))[:180],
                     "prompt_chars": int(resp.get("prompt_chars", len(prompt))),
                     "llm_wall_ms": round(float(resp["wall_ms"]), 2),
                     "in_tok": int(resp["input_tokens"]),
                     "cached_tok": int(resp["cached_input_tokens"]),
                     "out_tok": int(resp["output_tokens"]),
-                    "rejected_count": len(resp.get("rejected", [])),
+                    "physical_llm_attempts": resp["physical_llm_attempts"],
+                    "raw_candidates_returned": resp["raw_candidates_returned"],
+                    "rejected_candidates": resp["rejected_candidates"],
+                    "duplicate_candidates": resp["duplicate_candidates"],
+                    "candidates_generated": len(cands),
+                    "candidates_verified": len(ver_results),
+                    "returned_models": list(resp["returned_models"]),
                     "attempts": rnd_attempts_log,
                     "backward_summary": (
                         {
@@ -1092,12 +1335,21 @@ def run_single_track2_stream(
                     ),
                 })
 
+                del ver_results
                 if solved:
                     break
+                if rnd == 1 and max_rounds > 1:
+                    if arm == "N3_Hegel_Bidirectional":
+                        backward_analysis = analyze_round1_backward_constraints(
+                            round1_failures=round1_failures, type_info=type_info,
+                            upstream_idx=upstream_idx, wormholes=wormholes,
+                        )
+                    for failure in round1_failures:
+                        failure["raw_out"] = _extract_concise_lean_errors(failure["raw_out"])
 
             total_wall_ms = (time.perf_counter() - t_thm0) * 1e3
             if solved and win_tactic is not None:
-                accepted_pairs.append((row, win_tactic))
+                accepted_pairs.append((dict(row, win_axioms=list(win_axioms)), win_tactic))
                 if use_continual_env:
                     lib.add_verified(row, st, win_tactic)
                 if arm == "N3_Hegel_Bidirectional":
@@ -1115,33 +1367,30 @@ def run_single_track2_stream(
                 "name": row["name"],
                 "fq_name": row["fq_name"],
                 "clean_name": row["clean_name"],
+                "sig": row["sig"],
+                "section_vars": list(row.get("section_vars", ())),
                 "solved": solved,
                 "solved_round": solved_round,
                 "win_tactic": win_tactic,
                 "win_strategy": win_strategy,
                 "win_axioms": win_axioms,
-                "llm_calls": llm_calls,
-                "candidates_generated": cands_gen,
-                "candidates_verified": cands_ver,
-                "input_tokens": in_tok,
-                "cached_input_tokens": cached_tok,
-                "output_tokens": out_tok,
-                "llm_wall_ms": round(llm_wall_ms, 2),
+                "llm_calls": len(round_logs),
+                **{key: sum(log[key] for log in round_logs) for key in TRACK2_WORK_COUNTERS},
+                "input_tokens": sum(log["in_tok"] for log in round_logs),
+                "cached_input_tokens": sum(log["cached_tok"] for log in round_logs),
+                "output_tokens": sum(log["out_tok"] for log in round_logs),
+                "returned_models": list(dict.fromkeys(model for log in round_logs for model in log["returned_models"])),
+                "llm_wall_ms": round(sum(log["llm_wall_ms"] for log in round_logs), 2),
                 "lean_wall_ms": round(lean_wall_ms, 2),
                 "total_wall_ms": round(total_wall_ms, 2),
                 "rounds": round_logs,
             })
 
     # MANDATORY G0: Standalone Clean-Environment End-to-End Replay Certifier (FAIL-CLOSED!)
-    replay = certify_full_arm_replay(meta, extra_imports, accepted_pairs, allowed_axioms=ALLOWED_TRUST_AXIOMS, timeout_s=90.0)
-    if not replay.get("ok"):
-        raise RuntimeError(
-            f"FAIL-CLOSED G0 REPLAY CERTIFIER FAILED for Track-2 {mod_spec['label']}/{arm}: {replay}"
-        )
-
+    replay = certify_track2_replay(meta, extra_imports, accepted_pairs, arm)
     solved_n = sum(1 for r in per_theorem if r["solved"])
     return {
-        "schema_version": "track2_neural_v1",
+        "schema_version": TRACK2_SCHEMA_VERSION,
         "manifest_sha256": manifest_sha,
         "family": mod_spec["family"],
         "label": mod_spec["label"],
@@ -1154,6 +1403,8 @@ def run_single_track2_stream(
         "solved_round1": sum(1 for r in per_theorem if r["solved_round"] == 1),
         "solved_round2": sum(1 for r in per_theorem if r["solved_round"] == 2),
         "total_llm_calls": sum(r["llm_calls"] for r in per_theorem),
+        **{f"total_{key}": sum(r[key] for r in per_theorem) for key in TRACK2_WORK_COUNTERS},
+        "returned_models": list(dict.fromkeys(model for r in per_theorem for model in r["returned_models"])),
         "total_input_tokens": sum(r["input_tokens"] for r in per_theorem),
         "total_cached_tokens": sum(r["cached_input_tokens"] for r in per_theorem),
         "total_output_tokens": sum(r["output_tokens"] for r in per_theorem),
@@ -1178,9 +1429,11 @@ def prepare_module_context(mod_spec: dict) -> dict:
         target_rows.append(by_fq[fq])
     with ThreadPoolExecutor(max_workers=5) as ex:
         raw_sts = [st for st, _ in ex.map(lambda r: get_initial_state(meta, extra_imports, r), target_rows)]
+    _require_initial_goals(target_rows, raw_sts)
     type_info = reflect_types_and_relations(meta, extra_imports, raw_sts)
     with ThreadPoolExecutor(max_workers=5) as ex:
         init_states = [st for st, _ in ex.map(lambda r: get_initial_state(meta, extra_imports, r, type_info=type_info), target_rows)]
+    _require_initial_goals(target_rows, init_states)
     upstream_idx = UpstreamDAGIndex(rel_path, meta["imports"], max_depth=4, max_files=80)
     return {
         "meta": meta,
@@ -1206,6 +1459,8 @@ def analyze_track2_experiment(
         raise RuntimeError(f"FAIL-CLOSED duplicate arms: {arms}")
 
     modules = manifest["modules"]
+    if not modules or not arms or any(arm not in TRACK2_ARMS for arm in arms) or n_boot < 1:
+        raise ValueError("Track-2 analysis requires selected modules, known arms and positive bootstrap count")
     expected_sha = manifest["manifest_sha256"]
     fam_to_mods: Dict[str, List[str]] = defaultdict(list)
     for m in modules:
@@ -1302,6 +1557,7 @@ def analyze_track2_experiment(
             "total_input_tokens": tot_in,
             "total_cached_tokens": tot_cached,
             "total_output_tokens": tot_out,
+            **{f"total_{k}": sum(data[(m["label"], a)][f"total_{k}"] for m in modules) for k in TRACK2_WORK_COUNTERS},
             "mean_llm_wall_ms": round(tot_llm_ms / max(1, tot_n), 1),
             "mean_lean_wall_ms": round(tot_lean_ms / max(1, tot_n), 1),
             "mean_total_wall_ms": round(tot_wall_ms / max(1, tot_n), 1),
@@ -1326,7 +1582,7 @@ def analyze_track2_experiment(
                 (mod_rate[a][m["label"]] - mod_rate[b][m["label"]] for m in modules if m["family"] != drop_f),
                 Fraction(0, 1),
             ) / sum(1 for m in modules if m["family"] != drop_f)
-            for drop_f in sorted(fam_to_mods)
+            for drop_f in sorted(fam_to_mods) if len(fam_to_mods) > 1
         }
         fam_d_raw = {f: Fraction(100, 1) * (fam_rate[a][f] - fam_rate[b][f]) for f in sorted(fam_to_mods)}
         b_ints = bs_strat["boot_ints"]
@@ -1370,7 +1626,7 @@ def analyze_track2_experiment(
             "families_positive": sum(1 for v in rc["fam_deltas_raw"].values() if v > 0),
             "min_family_delta_pp": round(float(min(rc["fam_deltas_raw"].values())), 2),
             "lofo_pp": {f: round(float(v), 2) for f, v in rc["lofo_raw"].items()},
-            "lofo_all_positive": all(v > 0 for v in rc["lofo_raw"].values()),
+            "lofo_all_positive": all(v > 0 for v in rc["lofo_raw"].values()) if rc["lofo_raw"] else None,
             "_raw": rc,
         }
 
@@ -1385,6 +1641,14 @@ def analyze_track2_experiment(
             if sp.is_file():
                 sym_found += 1
                 sd = json.loads(sp.read_text(encoding="utf-8"))
+                valid, reason = run_stage2b_holdout.validate_checkpoint(
+                    sd, expected_sha=expected_sha,
+                    expected_budget=run_stage2b_holdout.BUDGET_PROFILES["wall_only_5s"],
+                    expected_backend="persistent", expected_n_workers=4, mod_spec=m,
+                    expected_ordering="source", expected_arm="CTMR_Flat",
+                )
+                if not valid:
+                    raise RuntimeError(f"FAIL-CLOSED invalid symbolic checkpoint {sp.name}: {reason}")
                 for r in sd.get("per_theorem", []):
                     if r.get("solved"):
                         sym_solved_set.add((lb, r["fq_name"]))
@@ -1412,7 +1676,7 @@ def analyze_track2_experiment(
     # Route A Pass/Fail Gate Evaluation (exact rational comparisons — ZERO IEEE-754 boundary bugs!)
     full_arms_ok = set(arms) == set(TRACK2_ARMS)
     gates: Dict[str, Any] = {"G0_integrity_and_replay": "PASS", "full_arms_complete": full_arms_ok}
-    if full_arms_ok:
+    if full_arms_ok and len(modules) == 20:
         c_n2 = comparisons["N3_vs_N2_RAG_Continual"]["_raw"]
         c_n1 = comparisons["N3_vs_N1_ErrorRetry"]["_raw"]
         c_n0 = comparisons["N3_vs_N0_PlainPassK"]["_raw"]
@@ -1428,7 +1692,7 @@ def analyze_track2_experiment(
         gates["G3_family_breadth_ge_4_of_5"] = "PASS" if fam_pos_cnt >= 4 else "FAIL"
         gates["ROUTE_A_OVERALL"] = "PASS" if (beat_all_5pp and n2_ci_pos and fam_pos_cnt >= 4) else "FAIL"
     else:
-        gates["ROUTE_A_OVERALL"] = "INCOMPLETE_ARM_SET"
+        gates["ROUTE_A_OVERALL"] = "INCOMPLETE_MODULE_SET" if full_arms_ok else "INCOMPLETE_ARM_SET"
 
     # Strip non-JSON Fraction helpers before returning
     for a in arm_summary:
@@ -1455,6 +1719,68 @@ def analyze_track2_experiment(
 # 6. Dev-Only Smoke Runner (ZERO Holdout Touch!) & Main CLI
 # ---------------------------------------------------------------------------
 
+def _atomic_write_json(path: Path, payload: dict) -> None:
+    tmp = path.with_suffix(f".tmp.{os.getpid()}.{threading.get_ident()}")
+    try:
+        tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def _existing_checkpoint_valid(path: Path, mod_spec: dict, arm: str, manifest_sha: str, config: dict) -> bool:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, UnicodeError, json.JSONDecodeError):
+        return False
+    valid, _ = validate_track2_checkpoint(
+        payload, expected_sha=manifest_sha, expected_config=config, mod_spec=mod_spec, expected_arm=arm,
+    )
+    return valid
+
+
+def _run_track2_cell(
+    exp_dir: Path, mod_spec: dict, arm: str, manifest_sha: str, config: dict,
+    proposer: CodexTacticProposer, prepared_module_ctx: dict,
+) -> Optional[str]:
+    cp = _track2_ckpt_path(exp_dir, mod_spec["label"], arm)
+    lock = cp.with_suffix(".lock")
+    try:
+        fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError as exc:
+        raise RuntimeError(f"Track-2 cell already claimed: {lock}") from exc
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as claim:
+            claim.write(str(os.getpid()))
+        if _existing_checkpoint_valid(cp, mod_spec, arm, manifest_sha, config):
+            return None
+        if proposer.stop_event.is_set():
+            raise QuotaCircuitBreakerError("Quota breaker stopped pending Track-2 cell")
+        res = run_single_track2_stream(
+            mod_spec=mod_spec, manifest_sha=manifest_sha, arm=arm, proposer=proposer,
+            config=config, prepared_module_ctx=prepared_module_ctx,
+        )
+        valid, reason = validate_track2_checkpoint(
+            res, expected_sha=manifest_sha, expected_config=config, mod_spec=mod_spec, expected_arm=arm,
+        )
+        if not valid:
+            raise RuntimeError(f"FAIL-CLOSED post-run validation failed for {cp.name}: {reason}")
+        _atomic_write_json(cp, res)
+        return (f"{mod_spec['label']:24s} {arm:24s} | solved={res['solved']}/{res['n']} "
+                f"(R1={res['solved_round1']}, R2={res['solved_round2']}) | "
+                f"calls={res['total_llm_calls']} | wall={res['stream_wall_s']:.1f}s | replay=OK")
+    finally:
+        lock.unlink()
+
+
+def _select_labels(raw: str, available: Sequence[str], option: str) -> List[str]:
+    labels = [part.strip() for part in raw.split(",")]
+    if any(label not in available for label in labels) or len(set(labels)) != len(labels):
+        raise ValueError(f"Unknown, empty or duplicate label in {option}: {raw!r}")
+    return labels
+
+
 def run_dev_smoke(model: str, effort: str, k_per_round: int, max_rounds: int, n_per_mod: int, llm_timeout_s: int) -> None:
     """Run all 4 Track-2 arms on Dev modules ONLY (`Array_Lemmas` + `List_Sort`), 1 CLI thread."""
     dev_specs = [
@@ -1465,6 +1791,7 @@ def run_dev_smoke(model: str, effort: str, k_per_round: int, max_rounds: int, n_
     cfg = {
         "model": model, "effort": effort, "max_rounds": max_rounds,
         "k_per_round": k_per_round, "lean_timeout_s": 4.0, "lean_workers": 4,
+        "llm_timeout_s": llm_timeout_s, "max_retries": proposer.max_retries, "protocol_version": TRACK2_PROTOCOL_VERSION,
     }
     totals = {a: [0, 0, 0, 0] for a in TRACK2_ARMS}  # [solved, n, calls, out_tok]
 
@@ -1518,30 +1845,21 @@ def main() -> None:
     ap.add_argument("--max-rounds", type=int, default=2)
     ap.add_argument("--k-per-round", type=int, default=4)
     ap.add_argument("--lean-timeout-s", type=float, default=4.0)
-    ap.add_argument("--llm-timeout-s", type=int, default=0, help="Per-call Codex CLI timeout (0=auto: 240s for ultra/max/xhigh, 90s otherwise)")
+    ap.add_argument("--llm-timeout-s", type=int, help="Per-attempt timeout (default: 240s for ultra/max/xhigh, 90s otherwise)")
     ap.add_argument("--lean-workers", type=int, default=4)
     ap.add_argument("--concurrency", type=int, default=1, help="Parallel (module, arm) streams (audit scale-safety if >=2!)")
     ap.add_argument("--arms", type=str, default=",".join(TRACK2_ARMS))
-    ap.add_argument("--modules", type=str, default="", help="Optional comma-separated module labels")
+    ap.add_argument("--modules", type=str, help="Optional comma-separated module labels")
     ap.add_argument("--analyze-only", action="store_true")
     ap.add_argument("--n-boot", type=int, default=20000)
     args = ap.parse_args()
 
-    eff_llm_to = int(args.llm_timeout_s) if args.llm_timeout_s > 0 else (240 if args.effort in ("xhigh", "max", "ultra") else 90)
-
-    if args.dev_smoke:
-        run_dev_smoke(args.model, args.effort, args.k_per_round, args.max_rounds, args.dev_n, eff_llm_to)
-        return
-
-    manifest = load_verified_manifest(MANIFEST_PATH)
-    expected_sha = manifest["manifest_sha256"]
-    arms = [a.strip() for a in args.arms.split(",") if a.strip()]
-    for a in arms:
-        if a not in TRACK2_ARMS:
-            raise ValueError(f"Unknown arm: {a}")
-    mod_filter = {m.strip() for m in args.modules.split(",") if m.strip()}
-    modules = [m for m in manifest["modules"] if (not mod_filter or m["label"] in mod_filter)]
-
+    arms = _select_labels(args.arms, TRACK2_ARMS, "--arms")
+    eff_llm_to = args.llm_timeout_s
+    if eff_llm_to is None:
+        eff_llm_to = 240 if args.effort in ("xhigh", "max", "ultra") else 90
+    if args.concurrency < 1 or args.n_boot < 1 or args.dev_n < 1:
+        ap.error("concurrency, n-boot and dev-n must be positive")
     config = {
         "model": args.model,
         "effort": args.effort,
@@ -1549,120 +1867,94 @@ def main() -> None:
         "k_per_round": int(args.k_per_round),
         "lean_timeout_s": float(args.lean_timeout_s),
         "lean_workers": int(args.lean_workers),
+        "llm_timeout_s": eff_llm_to,
+        "max_retries": 2,
+        "protocol_version": TRACK2_PROTOCOL_VERSION,
     }
+    if not _valid_track2_config(config):
+        ap.error("invalid Track-2 configuration (expected positive finite budgets and 1 or 2 rounds)")
+    if args.dev_smoke:
+        if args.modules is not None or args.analyze_only:
+            ap.error("--modules and --analyze-only select Holdout checkpoints and cannot be used with --dev-smoke")
+        run_dev_smoke(args.model, args.effort, args.k_per_round, args.max_rounds, args.dev_n, eff_llm_to)
+        return
+    if (args.max_rounds, args.k_per_round) != (2, 4):
+        ap.error("scored Track-2 runs require exactly 2 rounds and 4 candidates per round")
+
+    manifest = load_verified_manifest(MANIFEST_PATH)
+    expected_sha = manifest["manifest_sha256"]
+    modules = manifest["modules"]
+    if args.modules is not None:
+        selected = _select_labels(args.modules, [m["label"] for m in modules], "--modules")
+        modules = [m for m in modules if m["label"] in selected]
 
     exp_dir = TRACK2_RESULTS_ROOT / args.exp_name
-    exp_dir.mkdir(parents=True, exist_ok=True)
-
     if not args.analyze_only:
-        proposer = CodexTacticProposer(model=args.model, effort=args.effort, timeout_s=eff_llm_to, max_retries=2)
-        pending: List[Tuple[dict, str]] = []
-        skipped = 0
-        for m in modules:
-            for a in arms:
-                cp = _track2_ckpt_path(exp_dir, m["label"], a)
-                if cp.exists():
-                    try:
-                        existing = json.loads(cp.read_text(encoding="utf-8"))
-                        ok_v, _ = validate_track2_checkpoint(
-                            existing, expected_sha=expected_sha, expected_config=config, mod_spec=m, expected_arm=a
-                        )
-                        if ok_v:
-                            skipped += 1
-                            continue
-                    except Exception:
-                        pass
-                pending.append((m, a))
+        exp_dir.mkdir(parents=True, exist_ok=True)
+        proposer = CodexTacticProposer(
+            model=args.model, effort=args.effort, timeout_s=eff_llm_to, max_retries=config["max_retries"],
+        )
+        pending = [
+            (m, arm) for m in modules for arm in arms
+            if not _existing_checkpoint_valid(_track2_ckpt_path(exp_dir, m["label"], arm), m, arm, expected_sha, config)
+        ]
+        print(f"[track2] exp={args.exp_name} | pending={len(pending)} | concurrency={args.concurrency}", flush=True)
+        needed = {m["label"] for m, _ in pending}
+        contexts = {m["label"]: prepare_module_context(m) for m in modules if m["label"] in needed}
 
+        def execute(m: dict, arm: str) -> Optional[str]:
+            return _run_track2_cell(exp_dir, m, arm, expected_sha, config, proposer, contexts[m["label"]])
+
+        if args.concurrency == 1:
+            for m, arm in pending:
+                print(execute(m, arm) or f"{m['label']}/{arm} already complete", flush=True)
+        else:
+            with ThreadPoolExecutor(max_workers=args.concurrency) as executor:
+                futures = {executor.submit(execute, m, arm) for m, arm in pending}
+                try:
+                    for future in as_completed(futures):
+                        futures.remove(future)
+                        print(future.result() or "Already complete", flush=True)
+                except QuotaCircuitBreakerError:
+                    proposer.stop_event.set()
+                    for future in futures:
+                        future.cancel()
+                    raise
+
+    summary = analyze_track2_experiment({**manifest, "modules": modules}, exp_dir, arms, config, n_boot=args.n_boot)
+    full_panel = len(modules) == 20 and len(modules) == len(manifest["modules"]) and set(arms) == set(TRACK2_ARMS)
+    filename = "_TRACK2_SUMMARY.json" if full_panel else "_TRACK2_SUMMARY_PARTIAL.json"
+    out_p = exp_dir / filename
+    _atomic_write_json(out_p, summary)
+    print(f"\n=== TRACK-2 SUMMARY ({len(modules)} MODULES, {len(arms)} ARMS) ===", flush=True)
+    for a, s in summary["arm_summary"].items():
         print(
-            f"[track2] exp={args.exp_name} | model={args.model}@{args.effort} | "
-            f"pending={len(pending)} skipped_valid={skipped} | concurrency={args.concurrency}",
+            f"  {a:24s} | {s['solve_rate']*100:5.2f}% ({s['solved_total']:3d}/{s['target_total']}) | "
+            f"R1={s['solved_round1']:2d} R2={s['solved_round2']:2d} | calls={s['total_llm_calls']:3d} | "
+            f"mean_wall={s['mean_total_wall_ms']/1000:.1f}s",
             flush=True,
         )
-
-        # Prepare per-module read-only context once for modules that have pending arms
-        needed_labels = {m["label"] for m, _ in pending}
-        mod_ctxs: Dict[str, dict] = {}
-        for m in modules:
-            if m["label"] in needed_labels:
-                mod_ctxs[m["label"]] = prepare_module_context(m)
-        print(f"[track2] Prepared read-only Lean reflection & DAG context for {len(mod_ctxs)} modules.", flush=True)
-
-        def _exec_cell(m_spec: dict, arm_nm: str) -> Tuple[str, str, dict]:
-            res = run_single_track2_stream(
-                mod_spec=m_spec,
-                manifest_sha=expected_sha,
-                arm=arm_nm,
-                proposer=proposer,
-                config=config,
-                prepared_module_ctx=mod_ctxs[m_spec["label"]],
-            )
-            ok_v, reason = validate_track2_checkpoint(
-                res, expected_sha=expected_sha, expected_config=config, mod_spec=m_spec, expected_arm=arm_nm
-            )
-            if not ok_v:
-                raise RuntimeError(f"FAIL-CLOSED post-run validation failed for {m_spec['label']}/{arm_nm}: {reason}")
-            cp = _track2_ckpt_path(exp_dir, m_spec["label"], arm_nm)
-            tmp = cp.with_suffix(f".tmp.{os.getpid()}.{threading.get_ident()}")
-            tmp.write_text(json.dumps(res, indent=2, ensure_ascii=False), encoding="utf-8")
-            os.replace(tmp, cp)
-            return m_spec["label"], arm_nm, res
-
-        done_cnt = 0
-        if args.concurrency <= 1:
-            for m_spec, arm_nm in pending:
-                lb, a, res = _exec_cell(m_spec, arm_nm)
-                done_cnt += 1
-                print(
-                    f"  [{done_cnt:02d}/{len(pending):02d}] {lb:24s} {a:24s} | "
-                    f"solved={res['solved']}/{res['n']} (R1={res['solved_round1']},R2={res['solved_round2']}) | "
-                    f"calls={res['total_llm_calls']} | wall={res['stream_wall_s']:.1f}s | replay=OK",
-                    flush=True,
-                )
-        else:
-            with ThreadPoolExecutor(max_workers=int(args.concurrency)) as ex:
-                fut_map = {ex.submit(_exec_cell, m_spec, arm_nm): (m_spec["label"], arm_nm) for m_spec, arm_nm in pending}
-                for fut in as_completed(fut_map):
-                    lb, a, res = fut.result()
-                    done_cnt += 1
-                    print(
-                        f"  [{done_cnt:02d}/{len(pending):02d}] {lb:24s} {a:24s} | "
-                        f"solved={res['solved']}/{res['n']} (R1={res['solved_round1']},R2={res['solved_round2']}) | "
-                        f"calls={res['total_llm_calls']} | wall={res['stream_wall_s']:.1f}s | replay=OK",
-                        flush=True,
-                    )
-
-    if not mod_filter:
-        summary = analyze_track2_experiment(manifest, exp_dir, arms, config, n_boot=args.n_boot)
-        out_p = exp_dir / "_TRACK2_SUMMARY.json"
-        out_p.write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
-        print("\n=== TRACK-2 FROZEN 100-TARGET SUMMARY ===", flush=True)
-        for a, s in summary["arm_summary"].items():
+    print("\n=== TRACK-2 FIXED CONTRASTS (MODULE CLUSTER BOOTSTRAP) ===", flush=True)
+    for cid, c in summary["comparisons"].items():
+        lofo = c["lofo_all_positive"] if c["lofo_all_positive"] is not None else "n/a"
+        print(
+            f"  {cid:26s} | Δ={c['delta_pp']:+6.2f} pp | CI95={c['ci95_strat_pp']} | "
+            f"SimulCI={c['simul_ci95_bonf_pp']} | p_holm={c['p_holm']:.4f} | "
+            f"fams+={c['families_positive']}/{len(c['family_deltas_pp'])} | LOFO+={lofo}",
+            flush=True,
+        )
+    if summary.get("hybrid_with_stage2b_symbolic"):
+        hs = summary["hybrid_with_stage2b_symbolic"]
+        panel_size = summary["arm_summary"][arms[0]]["target_total"]
+        print(f"\n=== HYBRID WITH STAGE-2B SYMBOLIC ({hs['symbolic_arm']}: {hs['symbolic_solved_on_track2']}/{panel_size}) ===", flush=True)
+        for a, hv in hs["by_neural_arm"].items():
             print(
-                f"  {a:24s} | {s['solve_rate']*100:5.2f}% ({s['solved_total']:3d}/{s['target_total']}) | "
-                f"R1={s['solved_round1']:2d} R2={s['solved_round2']:2d} | calls={s['total_llm_calls']:3d} | "
-                f"mean_wall={s['mean_total_wall_ms']/1000:.1f}s",
+                f"  Symbolic ∪ {a:24s} | {hv['union_solved']:3d}/{panel_size} ({hv['union_rate']*100:5.1f}%) | "
+                f"+{hv['delta_over_symbolic_pp']:.2f} pp (unique neural rescues={hv['unique_neural_rescues']})",
                 flush=True,
             )
-        print("\n=== TRACK-2 FIXED CONTRASTS (20-MODULE CLUSTER BOOTSTRAP) ===", flush=True)
-        for cid, c in summary["comparisons"].items():
-            print(
-                f"  {cid:26s} | Δ={c['delta_pp']:+6.2f} pp | CI95={c['ci95_strat_pp']} | "
-                f"SimulCI={c['simul_ci95_bonf_pp']} | p_holm={c['p_holm']:.4f} | "
-                f"fams+={c['families_positive']}/5 | LOFO+={c['lofo_all_positive']}",
-                flush=True,
-            )
-        if summary.get("hybrid_with_stage2b_symbolic"):
-            hs = summary["hybrid_with_stage2b_symbolic"]
-            print(f"\n=== HYBRID WITH STAGE-2B SYMBOLIC ({hs['symbolic_arm']}: {hs['symbolic_solved_on_track2']}/100) ===", flush=True)
-            for a, hv in hs["by_neural_arm"].items():
-                print(
-                    f"  Symbolic ∪ {a:24s} | {hv['union_solved']:3d}/100 ({hv['union_rate']*100:5.1f}%) | "
-                    f"+{hv['delta_over_symbolic_pp']:.2f} pp (unique neural rescues={hv['unique_neural_rescues']})",
-                    flush=True,
-                )
-        print(f"\nGATES: {summary['gates']}", flush=True)
-        print(f"Saved: {out_p}", flush=True)
+    print(f"\nGATES: {summary['gates']}", flush=True)
+    print(f"Saved: {out_p}", flush=True)
 
 
 if __name__ == "__main__":

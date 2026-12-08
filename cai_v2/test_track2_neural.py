@@ -1,36 +1,22 @@
 #!/usr/bin/env python3
-"""Integrity, Soundness, Accounting & Anti-Cheating Verification Suite for Track-2 Neural Runner (`cai_v2`).
-
-Zero paid LLM calls (uses deterministic mock proposer) — verifies:
-  T1. Tactic sanitizer blocks `sorry`, `admit`, `axiom`, `set_option`, and extra declarations
-      (even when hiding inside code blocks) while allowing comments mentioning the word `sorry`!
-  T2. Exact budget parity & fail-closed `validate_track2_checkpoint` rejects overrun `llm_calls`,
-      overrun `candidates_generated`, missing `win_tactic`, bad `win_axioms`, or failed `replay_certified`.
-  T3. End-to-end 4-arm stream execution (`N0`, `N1`, `N2`, `N3`) with mock proposer on live Lean 4.35.0:
-      verifies real continual declaration compounding, line-pinned `#print axioms`, standalone
-      `certify_full_arm_replay`, and strict arm prompt separation (`N0` has NO error/retrieval,
-      `N1` has error but NO retrieval, `N2` has RAG+continual+error but NO carrier/exemplars/carving,
-      `N3` has reflected carrier geometry + bridges + verified exemplars + backward Min-Cut carving!).
-  T4. Backward Min-Cut residual analyzer detects unknown constants, unavailable tactics, carved dead-ends,
-      exact `unsolved goals` residual state, AND compiling-prefix cut-point probe!
-  T5. Exact rational Route-A gate boundary check (5.0 pp exact pass, 4.99 pp fail, zero float drift) +
-      static domain-neutrality check (ZERO Holdout module names or hardcoded domain lists in `run_track2_neural.py`).
-"""
+"""Offline Track-2 regression suite using mock proposals, live Lean and in-memory checkpoints."""
 from __future__ import annotations
 
 import copy
-from fractions import Fraction
+from contextlib import contextmanager, nullcontext, redirect_stderr, redirect_stdout
+from io import BytesIO, StringIO
 import json
 import sys
-import tempfile
+from types import SimpleNamespace
+from unittest.mock import Mock, call, patch
 from pathlib import Path
 
 WT = Path("/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-open-pivot-killscreen")
 if str(WT) not in sys.path:
     sys.path.insert(0, str(WT))
 
-from cai_v2.lean_backend import LeanVerifierBackend, build_header, get_initial_state, reflect_types_and_relations
-from cai_v2.hegel_operators import CarrierWormholeEngine
+from cai_v2 import run_track2_neural as track2
+from cai_v2.lean_backend import LeanVerifierBackend, get_initial_state, reflect_types_and_relations
 from cai_v2.upstream_dag import UpstreamDAGIndex
 from cai_v2.run_track2_neural import (
     TRACK2_ARMS,
@@ -66,62 +52,24 @@ def test_t1_sanitizer_soundness() -> None:
     # Internal `have ... := by` without outer theorem wrapper stays intact!
     clean_h, _ = sanitize_candidate_tactic("have h : 1 = 1 := by rfl\nsimp [h]")
     assert clean_h == "have h : 1 = 1 := by rfl\nsimp [h]", f"Corrupted have:=by: {clean_h!r}"
+    for token in (
+        "#eval", "#print", "#check", "#reduce", "by_elab", "run_tac", "run_meta", "include_str",
+        "IO.println", "System.FilePath", "Lean.Elab", "Lean.Meta", "Lean.Core", "TacticM", "MetaM",
+        "CoreM", "unsafe", "implemented_by", "extern", "partial", "opaque", "macro_rules",
+        "declare_syntax_cat", "open_locale", "local example", "scoped example", "universe", "variable",
+        "section", "end", "inductive", "structure", "class", "abbrev", "noncomputable", "private", "protected",
+    ):
+        assert sanitize_candidate_tactic(f"first | {token}")[0] is None, token
+    assert sanitize_candidate_tactic("rfl /- run_tac and IO. -/")[0] is not None
+    body = "    intro h\n    exact h"
+    for wrapped in (body, "\n" + body + "\n", "```lean4\n" + body + "\n```"):
+        assert sanitize_candidate_tactic(wrapped) == ("intro h\nexact h", None)
+    # Multibyte Lean input distinguishes the byte budget from a character limit.
+    at_cap = "rfl --" + "α" * 2045
+    assert len(at_cap.encode()) == 4096
+    assert sanitize_candidate_tactic(at_cap)[0] is not None
+    assert sanitize_candidate_tactic(at_cap + "α")[0] is None
     print("[PASS] T1: Tactic sanitizer blocks sorry/admit/axiom/set_option/extra-decls while preserving have:=by & comments!")
-
-
-def test_t2_checkpoint_validator_fail_closed() -> None:
-    cfg = {"model": "gpt-6-luna", "effort": "low", "max_rounds": 2, "k_per_round": 4, "lean_timeout_s": 4.0, "lean_workers": 2}
-    mod_spec = {
-        "family": "F1", "label": "M1", "module": "Init/Core.lean",
-        "track2_neural_panel_indices": [0],
-        "targets": [{"fq_name": "Foo.t1"}],
-    }
-    valid_payload = {
-        "manifest_sha256": "abc123",
-        "family": "F1", "label": "M1", "module": "Init/Core.lean",
-        "arm": "N3_Hegel_Bidirectional", "config": cfg,
-        "n": 1, "solved": 1,
-        "replay_certified": {
-            "ok": True, "has_axiom_decl": False, "timed_out": False,
-            "rc": 0, "replayed_count": 1, "expected_count": 1, "bad_axioms": [],
-        },
-        "per_theorem": [{
-            "fq_name": "Foo.t1", "solved": True, "solved_round": 1,
-            "win_tactic": "rfl", "win_axioms": ["propext"],
-            "llm_calls": 1, "candidates_generated": 4, "candidates_verified": 4,
-            "input_tokens": 100, "cached_input_tokens": 0, "output_tokens": 20,
-            "llm_wall_ms": 10.0, "lean_wall_ms": 5.0, "total_wall_ms": 15.0,
-        }],
-    }
-    ok, reason = validate_track2_checkpoint(
-        valid_payload, expected_sha="abc123", expected_config=cfg, mod_spec=mod_spec, expected_arm="N3_Hegel_Bidirectional"
-    )
-    assert ok, f"Valid checkpoint rejected: {reason}"
-
-    # 1) Overrun llm_calls > max_rounds
-    bad1 = copy.deepcopy(valid_payload)
-    bad1["per_theorem"][0]["llm_calls"] = 3
-    ok1, _ = validate_track2_checkpoint(bad1, expected_sha="abc123", expected_config=cfg, mod_spec=mod_spec, expected_arm="N3_Hegel_Bidirectional")
-    assert not ok1
-
-    # 2) Disallowed trust axiom (sorryAx)
-    bad2 = copy.deepcopy(valid_payload)
-    bad2["per_theorem"][0]["win_axioms"] = ["sorryAx"]
-    ok2, _ = validate_track2_checkpoint(bad2, expected_sha="abc123", expected_config=cfg, mod_spec=mod_spec, expected_arm="N3_Hegel_Bidirectional")
-    assert not ok2
-
-    # 3) Failed replay_certified
-    bad3 = copy.deepcopy(valid_payload)
-    bad3["replay_certified"]["ok"] = False
-    ok3, _ = validate_track2_checkpoint(bad3, expected_sha="abc123", expected_config=cfg, mod_spec=mod_spec, expected_arm="N3_Hegel_Bidirectional")
-    assert not ok3
-
-    # 4) Mismatched target ordering
-    bad4 = copy.deepcopy(valid_payload)
-    bad4["per_theorem"][0]["fq_name"] = "Foo.wrong"
-    ok4, _ = validate_track2_checkpoint(bad4, expected_sha="abc123", expected_config=cfg, mod_spec=mod_spec, expected_arm="N3_Hegel_Bidirectional")
-    assert not ok4
-    print("[PASS] T2: Fail-closed Track-2 checkpoint validator rejects overruns, bad axioms, failed replays, & order drift!")
 
 
 class _MockProposer:
@@ -147,17 +95,148 @@ class _MockProposer:
                     {"strategy": "partial", "tactic": "cases xs"},
                 ]
             else:
-                cands = [{"strategy": "fixed", "tactic": "cases xs; simp"}]
+                guard = "have prev := _cv2_t1 xs"
+                if "Previously proved theorems in this module" not in prompt:
+                    guard = f"fail_if_success {guard}"
+                cands = [{"strategy": "fixed", "tactic": guard + "\ncases xs; simp"}]
         else:
             cands = [{"strategy": "fallback", "tactic": "rfl"}]
-        return {
-            "ok": True, "error": "", "candidates": cands[:k], "rejected": [],
-            "wall_ms": 1.0, "input_tokens": 50, "cached_input_tokens": 0, "output_tokens": 10,
-            "returned_model": "mock", "prompt_chars": len(prompt),
-        }
+        return _mock_response(prompt, cands[:k], k)
 
 
-def test_t3_and_t4_live_lean_arm_separation_and_backward_carving() -> None:
+def _mock_response(prompt, cands, k):
+    return {
+        "ok": True, "error": "", "candidates": cands, "rejected": [],
+        "physical_llm_attempts": 1, "raw_candidates_returned": k, "rejected_candidates": 0,
+        "duplicate_candidates": k - len(cands), "candidates_generated": len(cands),
+        "wall_ms": 1.0, "input_tokens": 50, "cached_input_tokens": 0, "output_tokens": 10,
+        "returned_models": ["mock"], "prompt_chars": len(prompt),
+    }
+
+
+def _config():
+    return {"model": "mock", "effort": "low", "max_rounds": 2, "k_per_round": 4,
+            "lean_timeout_s": 4.0, "lean_workers": 2, "llm_timeout_s": 90,
+            "max_retries": 2, "protocol_version": track2.TRACK2_PROTOCOL_VERSION}
+
+
+def _synthetic_module(family=0, module=0):
+    label = f"F{family}_M{module}"
+    return {
+        "family": f"Fam{family}", "label": label, "module": f"M/{label}.lean",
+        "extra_imports": [], "track2_neural_panel_indices": list(range(5)),
+        "targets": [
+            {"name": f"t{k}", "clean_name": f"_t{k}", "fq_name": f"{label}.t{k}",
+             "sig": f"theorem _t{k} : True", "section_vars": [], "never_exposed_in_dev": True}
+            for k in range(5)
+        ],
+    }
+
+
+def _module_meta(mod):
+    return {"module_name": mod["label"], "imports": ["import Init"], "preamble_decls": []}
+
+
+def _synthetic_replay(meta, extra_imports, accepted_pairs, **kwargs):
+    return {"ok": True, "rc": 0, "timed_out": False, "has_axiom_decl": False,
+            "expected_count": len(accepted_pairs), "replayed_count": len(accepted_pairs),
+            "bad_axioms": [], "replay_ms": 1.0, "error_tail": ""}
+
+
+def _synthetic_context(mod):
+    return {"meta": _module_meta(mod), "init_states": [{"goal": "True"} for _ in mod["targets"]],
+            "target_rows": mod["targets"], "upstream_idx": None, "type_info": {}}
+
+
+@contextmanager
+def _synthetic_runner(modules):
+    by_path = {mod["module"]: mod for mod in modules}
+
+    def parse(path, **kwargs):
+        mod = by_path[path]
+        return _module_meta(mod), mod["targets"]
+
+    with patch.object(track2, "parse_file_preamble_and_theorems", side_effect=parse), \
+         patch.object(track2, "build_arm_prompt", side_effect=lambda **kw: kw["row"]["clean_name"]), \
+         patch.object(track2, "certify_full_arm_replay", side_effect=_synthetic_replay), \
+         patch.object(track2, "LeanVerifierBackend") as backend:
+        verifier = backend.return_value.__enter__.return_value
+        verifier.check_tactic_verified.side_effect = lambda m, ei, row, tac, **kwargs: (
+            tac == "trivial", 0.5, "" if tac == "trivial" else "error: tactic failed", False, [])
+        yield
+
+
+def _synthetic_cell(mod, arm, solves):
+    def propose(prompt, k, **kwargs):
+        tactic = "trivial" if prompt in solves else "rfl"
+        return _mock_response(prompt, [{"strategy": "direct", "tactic": tactic}], k)
+
+    return run_single_track2_stream(
+        mod_spec=mod, manifest_sha="fixture", arm=arm, proposer=Mock(propose=propose),
+        config=_config(), prepared_module_ctx=_synthetic_context(mod),
+    )
+
+
+def test_t2_checkpoint_validator_fail_closed():
+    mod = _synthetic_module()
+    arm = TRACK2_ARMS[3]
+    with _synthetic_runner([mod]):
+        def validate(payload):
+            return validate_track2_checkpoint(
+                payload, expected_sha="fixture", expected_config=_config(), mod_spec=mod, expected_arm=arm,
+            )
+
+        valid = _synthetic_cell(mod, arm, {"_t0"})
+        assert validate(valid) == (True, "ok")
+        row = ("per_theorem", 0)
+        rnd = (*row, "rounds", 0)
+        cert = ("replay_certified",)
+        for path, value in (
+            (("schema_version",), "old"), (("solved",), True), (("total_llm_calls",), 99),
+            (("total_physical_llm_attempts",), 0), (("total_output_tokens",), 0),
+            (("config", "lean_workers"), True), (("config", "llm_timeout_s"), 240),
+            (("config", "max_retries"), 1), (("config", "protocol_version"), "legacy"),
+            ((*row, "solved_round"), 0), (("per_theorem", 1, "solved_round"), 2),
+            ((*row, "llm_calls"), 3), ((*row, "candidates_generated"), 5),
+            ((*row, "candidates_verified"), 2), ((*row, "input_tokens"), True),
+            ((*row, "rounds"), []), ((*rnd, "llm_ok"), False),
+            ((*row, "llm_wall_ms"), float("nan")), ((*row, "fq_name"), "other"),
+            ((*row, "clean_name"), "_other"), ((*row, "sig"), "theorem _t0 : False"),
+            ((*row, "section_vars"), ["variable (x : Nat)"]), ((*row, "win_tactic"), "exact True.intro"),
+            ((*row, "win_axioms"), ["propext"]), ((*row, "win_axioms"), ["sorryAx"]),
+            ((*cert, "ok"), False), ((*cert, "rc"), False), ((*cert, "expected_count"), True),
+            ((*cert, "pairs_sha256"), "0" * 64), ((*cert, "header_sha256"), "0" * 64),
+            ((*cert, "replay_mode"), "independent"),
+        ):
+            changed = copy.deepcopy(valid)
+            obj = changed
+            for key in path[:-1]:
+                obj = obj[key]
+            obj[path[-1]] = value
+            if path == (*row, "win_tactic"):
+                changed["per_theorem"][0]["rounds"][0]["attempts"][0]["tactic"] = value
+            result, reason = validate(changed)
+            assert not result, f"Validator accepted mutation at {path}"
+            if path == (*row, "win_tactic") or (path == (*row, "win_axioms") and value == ["propext"]):
+                assert reason == "replay_pairs_mismatch", reason
+        changed = copy.deepcopy(valid)
+        del changed["replay_certified"]["bad_axioms"]
+        assert not validate(changed)[0]
+        changed = copy.deepcopy(valid)
+        for obj in (changed, changed["per_theorem"][0], changed["per_theorem"][0]["rounds"][0]):
+            obj["returned_models"] = ["different-model"]
+        assert not validate(changed)[0]
+        # The canonical source is independent of both the saved row and its saved hash.
+        altered = copy.deepcopy(mod)
+        altered["targets"][0]["sig"] = "theorem _t0 : False"
+        with patch.object(track2, "parse_file_preamble_and_theorems", return_value=(
+            _module_meta(altered), altered["targets"],
+        )):
+            assert not validate(valid)[0]
+    print("[PASS] T2: Checkpoint accounting, protocol, model provenance and replay tamper checks")
+
+
+def test_t3_live_lean_arm_separation_and_replay() -> None:
     meta = {
         "rel_path": "Init/Data/Array/Basic.lean",
         "module_name": "Init.Data.Array.Basic",
@@ -187,18 +266,28 @@ def test_t3_and_t4_live_lean_arm_separation_and_backward_carving() -> None:
         "targets": [{"fq_name": "Mock.t1"}, {"fq_name": "Mock.t2"}],
     }
     prep = {"meta": meta, "target_rows": [row1, row2], "init_states": sts, "type_info": ti, "upstream_idx": uidx}
-    cfg = {"model": "mock", "effort": "low", "max_rounds": 2, "k_per_round": 4, "lean_timeout_s": 4.0, "lean_workers": 2}
+    cfg = _config()
 
     seen_prompts: dict[str, list[str]] = {}
     for arm in TRACK2_ARMS:
         mp = _MockProposer()
-        res = run_single_track2_stream(
-            mod_spec=mod_spec, manifest_sha="mock_sha", arm=arm,
-            proposer=mp, config=cfg, prepared_module_ctx=prep,
-        )
-        ok_v, reason = validate_track2_checkpoint(
-            res, expected_sha="mock_sha", expected_config=cfg, mod_spec=mod_spec, expected_arm=arm
-        )
+        real_eval = LeanVerifierBackend.eval_code_structured
+        with patch.object(track2, "parse_file_preamble_and_theorems", return_value=(meta, [row1, row2])), \
+             patch.object(track2, "certify_full_arm_replay", wraps=track2.certify_full_arm_replay) as replay, \
+             patch.object(LeanVerifierBackend, "eval_code", side_effect=AssertionError("extra Lean evaluation")), \
+             patch.object(LeanVerifierBackend, "eval_code_structured", autospec=True, side_effect=real_eval) as ev:
+            res = run_single_track2_stream(
+                mod_spec=mod_spec, manifest_sha="mock_sha", arm=arm,
+                proposer=mp, config=cfg, prepared_module_ctx=prep,
+            )
+            ok_v, reason = validate_track2_checkpoint(
+                res, expected_sha="mock_sha", expected_config=cfg, mod_spec=mod_spec, expected_arm=arm,
+            )
+        assert ev.call_count == res["total_candidates_verified"] == 4, (arm, ev.call_count)
+        replay_batches = [[r["fq_name"] for r, _ in call.args[2]] for call in replay.call_args_list]
+        independent = arm in TRACK2_ARMS[:2]
+        assert replay_batches == ([["Mock.t1"], ["Mock.t2"]] if independent else [["Mock.t1", "Mock.t2"]])
+        assert res["replay_certified"]["replay_mode"] == ("independent" if independent else "cumulative")
         assert ok_v, f"Arm {arm} failed validation: {reason}"
         assert res["solved"] == 2 and res["solved_round1"] == 1 and res["solved_round2"] == 1
         assert res["replay_certified"]["ok"] is True and res["replay_certified"]["replayed_count"] == 2
@@ -222,23 +311,46 @@ def test_t3_and_t4_live_lean_arm_separation_and_backward_carving() -> None:
     assert "FakeMathlib.magic_lemma" in seen_prompts["N3_Hegel_Bidirectional"][2]
     assert "BEST PARTIAL PROGRESS CUT-POINT" in seen_prompts["N3_Hegel_Bidirectional"][2]
 
-    # Also test prefix cut-point probe directly for multi-line syntax failure
-    wh = CarrierWormholeEngine(ti, uidx)
-    with LeanVerifierBackend(mode="persistent", n_workers=1) as bk:
-        ba = analyze_round1_backward_constraints(
-            meta=meta, extra_imports=[], row=row2, init_state=sts[1],
-            round1_failures=[{
-                "strategy": "multiline_fail",
-                "tactic": "cases xs\nexact UnknownFoo.bar",
-                "raw_out": "error: Unknown identifier `UnknownFoo.bar`",
-                "timed_out": False,
-            }],
-            proved_decls=[], type_info=ti, upstream_idx=uidx, wormholes=wh, backend=bk,
+    assert "grind" not in seen_prompts[TRACK2_ARMS[0]][2] and "omega" not in seen_prompts[TRACK2_ARMS[0]][2]
+    for arm in TRACK2_ARMS[1:]:
+        assert seen_prompts[arm][2].count("Lean error:") == 2
+    print("[PASS] T3: Live Lean verified all four arms, budget parity and independent/cumulative replay")
+
+
+def test_t4_backward_carving_error_isolation():
+    upstream = Mock()
+    upstream.retrieve.return_value = [{"name": "P.helper", "body": "P"}]
+    wormholes = Mock()
+    wormholes.retrieve_carrier_premises.return_value = {"per_var": [{"all_h_bridges": ["P.bridge"]}]}
+
+    def analyze(failures):
+        return analyze_round1_backward_constraints(
+            type_info={}, upstream_idx=upstream, wormholes=wormholes, round1_failures=failures,
         )
-        assert "UnknownFoo.bar" in ba["forbidden_consts"]
-        assert ba["best_cut"] is not None and ba["best_cut"]["source"] == "prefix_cut_probe"
-        assert ba["best_cut"]["prefix"] == "cases xs"
-    print("[PASS] T3 & T4: Live Lean 4-arm separation, replay certification, unknown-const carving, & prefix cut-point verified!")
+
+    bad = [{"tactic": "cases x\nexact Missing", "raw_out": (
+        "error: Unknown identifier `Missing`\nerror: unsolved goals\n⊢ Poison")}]
+    result = analyze(bad)
+    assert result["best_cut"] is None and result["forbidden_consts"] == ["Missing"]
+    upstream.retrieve.assert_not_called()
+    for diagnostic in ("unexpected token ')'", "unknown tactic", "unknown tactic `bogus`"):
+        result = analyze([{"tactic": "intro n\nbogus", "raw_out": (
+            "error: " + diagnostic + "\nerror: unsolved goals\n⊢ Poison")}])
+        assert result["best_cut"] is None and "intro" not in result["forbidden_tactics"]
+        if "`bogus`" in diagnostic:
+            assert "bogus" in result["forbidden_tactics"]
+    clean = {"tactic": "constructor", "raw_out": (
+        "info: trace_state\n⊢ EarlierGoal\nerror: unsolved goals\n⊢ FirstGoal\n"
+        "error: unsolved goals\nh : P\n⊢ CurrentGoal\ninfo: trace_state\n⊢ LaterTrace")}
+    result = analyze([*bad, clean])
+    cut = result["best_cut"]
+    assert cut["prefix"] == "constructor" and cut["n_residual_goals"] == 1
+    assert cut["residual_goal"]["goal"] == "CurrentGoal" and cut["residual_goal"]["hyps"] == [("h", "P")]
+    assert result["residual_bridges"] == ["P.bridge"] and result["residual_lemmas"] == upstream.retrieve.return_value
+    query = upstream.retrieve.call_args.args[0]
+    assert "CurrentGoal" in query and "P" in query and "EarlierGoal" not in query
+    assert wormholes.retrieve_carrier_premises.call_args.args[0] == cut["residual_goal"]
+    print("[PASS] T4: Mixed Lean errors exclude cuts and retrieval uses the final residual goal")
 
 
 def test_t5_domain_neutrality_and_exact_gate() -> None:
@@ -246,55 +358,319 @@ def test_t5_domain_neutrality_and_exact_gate() -> None:
     for forbidden in ("Nat_MinMax", "Int_Lemmas", "Fin_Lemmas", "BitVec_Lemmas", "DTreeMap", "HashMap", "List.mem_toArray"):
         assert forbidden not in src, f"Domain/Holdout hardcoding leaked into run_track2_neural.py: {forbidden}"
 
-    # Verify exact rational gate evaluation with synthetic 20-module manifest (5 families x 4 modules x 5 targets)
-    cfg = {"model": "mock", "effort": "low", "max_rounds": 2, "k_per_round": 4, "lean_timeout_s": 4.0, "lean_workers": 1}
-    mods = []
-    for fi in range(5):
-        for mi in range(4):
-            lb = f"F{fi}_M{mi}"
-            mods.append({
-                "family": f"Fam{fi}", "label": lb, "module": f"M/{lb}.lean",
-                "track2_neural_panel_indices": [0, 1, 2, 3, 4],
-                "targets": [{"fq_name": f"{lb}.t{k}", "never_exposed_in_dev": True, "touches_dev_carrier_type": False} for k in range(5)],
-            })
-    manifest = {"manifest_sha256": "sha_test", "modules": mods}
+    modules = [_synthetic_module(f, m) for f in range(5) for m in range(4)]
+    manifest = {"manifest_sha256": "fixture", "modules": modules}
+    root = Path("/in-memory-track2")
+    symbolic = root / "symbolic"
+    files = {}
+    with _synthetic_runner(modules), \
+         patch.object(track2, "STAGE2B_PRIMARY_DIR", symbolic), \
+         patch.object(Path, "is_dir", lambda path: False), \
+         patch.object(Path, "exists", lambda path: path in files), \
+         patch.object(Path, "is_file", lambda path: path in files), \
+         patch.object(Path, "read_text", lambda path, **kwargs: files[path]):
+        for i, mod in enumerate(modules):
+            for arm in TRACK2_ARMS:
+                solves = {"_t0", "_t1"}
+                if arm == TRACK2_ARMS[3] and i in (0, 4, 8, 12):
+                    solves.add("_t2")
+                files[root / f"{mod['label']}__{arm}.json"] = json.dumps(_synthetic_cell(mod, arm, solves))
+        for delta, verdict in [(4, "FAIL"), (5, "PASS")]:
+            if delta == 5:
+                mod, arm = modules[16], TRACK2_ARMS[3]
+                files[root / f"{mod['label']}__{arm}.json"] = json.dumps(_synthetic_cell(mod, arm, {"_t0", "_t1", "_t2"}))
+            report = analyze_track2_experiment(manifest, root, TRACK2_ARMS, _config(), n_boot=2000)
+            assert report["valid_checkpoints"] == 80
+            assert report["comparisons"]["N3_vs_N2_RAG_Continual"]["delta_pp"] == delta
+            assert report["gates"]["G1_beat_all_baselines_5pp"] == verdict
+            assert report["gates"]["ROUTE_A_OVERALL"] == verdict, report["gates"]
+        argv = ["track2", "--analyze-only", "--exp-name", root.name, "--n-boot", "100",
+                "--model", "mock", "--lean-workers", "2"]
+        with patch.object(track2, "TRACK2_RESULTS_ROOT", root.parent), \
+             patch.object(track2, "load_verified_manifest", return_value=manifest), \
+             patch.object(track2, "_atomic_write_json") as write, redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+            for args, name, cells in [
+                (["--modules", modules[0]["label"]], "_TRACK2_SUMMARY_PARTIAL.json", 4),
+                (["--arms", TRACK2_ARMS[0]], "_TRACK2_SUMMARY_PARTIAL.json", 20),
+                ([], "_TRACK2_SUMMARY.json", 80),
+            ]:
+                with patch.object(sys, "argv", argv + args):
+                    track2.main()
+                path, summary = write.call_args.args
+                assert path == root / name and summary["valid_checkpoints"] == cells
+            for args in (["--modules", "missing"], ["--modules", ""], ["--arms", ",".join(TRACK2_ARMS[:1] * 2)]):
+                with patch.object(sys, "argv", argv + args), _expect_raises(ValueError):
+                    track2.main()
+            for args in (["--max-rounds", "1"], ["--k-per-round", "2"], ["--lean-timeout-s", "nan"],
+                         ["--llm-timeout-s", "0"], ["--lean-workers", "0"], ["--concurrency", "0"]):
+                with patch.object(sys, "argv", argv + args), _expect_raises(SystemExit):
+                    track2.main()
+            assert write.call_count == 3
 
-    with tempfile.TemporaryDirectory() as td:
-        tdp = Path(td)
-        # N3 solves 4/5 on all 20 modules (80%), N2/N1/N0 solve 3/5 on all 20 modules (60%) -> exact +20 pp PASS!
-        for m in mods:
-            for a in TRACK2_ARMS:
-                s_cnt = 4 if a == "N3_Hegel_Bidirectional" else 3
-                rows = []
-                for k in range(5):
-                    ok = k < s_cnt
-                    rows.append({
-                        "fq_name": f"{m['label']}.t{k}", "solved": ok, "solved_round": 1 if ok else 0,
-                        "win_tactic": "rfl" if ok else None, "win_axioms": [] if ok else [],
-                        "llm_calls": 1 if ok else 2, "candidates_generated": 4 if ok else 8,
-                        "candidates_verified": 4 if ok else 8,
-                        "input_tokens": 100, "cached_input_tokens": 0, "output_tokens": 20,
-                        "llm_wall_ms": 10.0, "lean_wall_ms": 5.0, "total_wall_ms": 15.0,
-                    })
-                payload = {
-                    "manifest_sha256": "sha_test", "family": m["family"], "label": m["label"],
-                    "module": m["module"], "arm": a, "config": cfg, "n": 5, "solved": s_cnt,
-                    "replay_certified": {
-                        "ok": True, "has_axiom_decl": False, "timed_out": False,
-                        "rc": 0, "replayed_count": s_cnt, "expected_count": s_cnt, "bad_axioms": [],
-                    },
-                    "per_theorem": rows,
-                }
-                (tdp / f"{m['label']}__{a}.json").write_text(json.dumps(payload), encoding="utf-8")
-        rep = analyze_track2_experiment(manifest, tdp, TRACK2_ARMS, cfg, n_boot=2000)
-        assert rep["gates"]["ROUTE_A_OVERALL"] == "PASS", rep["gates"]
-        assert rep["comparisons"]["N3_vs_N2_RAG_Continual"]["delta_pp"] == 20.0
-    print("[PASS] T5: Zero Holdout hardcoding & exact rational Route-A gate evaluation verified!")
+        # A present but unrelated symbolic checkpoint must stop the hybrid calculation.
+        fake_symbolic = symbolic / f"{modules[0]['label']}__source__CTMR_Flat.json"
+        files[fake_symbolic] = "{}"
+        with patch.object(Path, "is_dir", lambda path: path == symbolic), \
+             patch.object(track2.run_stage2b_holdout, "validate_checkpoint",
+                          wraps=track2.run_stage2b_holdout.validate_checkpoint) as symbolic_validator:
+            with _expect_raises(RuntimeError):
+                analyze_track2_experiment(manifest, root, TRACK2_ARMS, _config(), n_boot=100)
+            symbolic_validator.assert_called_once_with(
+                {}, expected_sha="fixture", expected_budget=track2.run_stage2b_holdout.BUDGET_PROFILES["wall_only_5s"],
+                expected_backend="persistent", expected_n_workers=4, mod_spec=modules[0],
+                expected_ordering="source", expected_arm="CTMR_Flat",
+            )
+    print("[PASS] T5: Domain neutrality and Route A at +4/100 (FAIL) and +5/100 (PASS) in memory")
+
+
+@contextmanager
+def _expect_raises(error):
+    try:
+        yield
+    except error:
+        return
+    raise AssertionError(f"Expected {error.__name__}")
+
+
+@contextmanager
+def _mock_cli(attempts):
+    """Route CLI input and output through memory without spawning a router or process."""
+    files = {}
+    launches = []
+    catalog = json.dumps({"models": [{"slug": "mock", "shell_type": "disabled"}]})
+
+    def launch(cmd, **kwargs):
+        assert kwargs["start_new_session"] is True
+        assert "--ignore-user-config" in cmd and "exec" in cmd
+        assert kwargs["env"].get("CODEX_HOME") == track2.os.environ.get("CODEX_HOME")
+        catalog_setting = next(setting for setting in cmd if setting.startswith("model_catalog_json="))
+        catalog_path = Path(json.loads(catalog_setting.split("=", 1)[1]))
+        assert files[catalog_path] == catalog
+        launches.append(cmd)
+        output, response, rc = attempts[len(launches) - 1]
+        if response is not None:
+            files[Path(cmd[cmd.index("--output-last-message") + 1])] = json.dumps(response)
+        proc = Mock(returncode=rc)
+
+        def communicate(*args, **kwargs_):
+            kwargs["stdout"].write(output.encode())
+            return None, None
+
+        proc.communicate.side_effect = communicate
+        return proc
+
+    def stat(path):
+        if path not in files:
+            raise FileNotFoundError(path)
+        return SimpleNamespace(st_size=len(files[path].encode()))
+
+    with patch.object(track2, "_tool_free_catalog", return_value=catalog), \
+         patch.object(track2.tempfile, "TemporaryFile", side_effect=lambda *args, **kw: BytesIO()), \
+         patch.object(track2.tempfile, "TemporaryDirectory", return_value=nullcontext("/in-memory-cli")), \
+         patch.object(Path, "write_text", lambda path, data, **kwargs: files.__setitem__(path, data)), \
+         patch.object(Path, "exists", lambda path: path in files), \
+         patch.object(Path, "is_file", lambda path: path in files), \
+         patch.object(Path, "stat", stat), \
+         patch.object(Path, "read_text", lambda path, **kwargs: files[path]), \
+         patch.object(Path, "unlink", lambda path, **kwargs: files.pop(path, None)), \
+         patch.object(track2.subprocess, "Popen", side_effect=launch):
+        yield launches
+
+
+def _verify_catalog_preflight():
+    metadata = {
+        "slug": "mock", "shell_type": "default", "experimental_supported_tools": ["run_command"],
+        "apply_patch_tool_type": "freeform", "tool_mode": "code_mode", "multi_agent_version": "v2",
+        "node_repl_disabled": False, "supports_search_tool": True, "multi_agent_tools_in_code_mode": True,
+        "context_window": 1000,
+    }
+    bundled = {"models": [{"slug": "unrelated"}, metadata]}
+    sentinel = {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "inventory"}]}
+    cases = [
+        ("mock", [], [sentinel], None),
+        ("missing", [], [sentinel], track2.ProposerTransportError),
+        ("mock", [{"name": "inherited"}], [sentinel], track2.ToolIsolationViolationError),
+        ("mock", [], [{"type": "additional_tools", "tools": [{"name": "inherited"}]}, sentinel],
+         track2.ToolIsolationViolationError),
+        ("mock", [], [{}], track2.ProposerTransportError),
+    ]
+    for model, servers, prompt_input, error in cases:
+        proposer = track2.CodexTacticProposer(model=model)
+        results = [(0, json.dumps(reply), "", False) for reply in (bundled, servers, prompt_input)]
+        with patch.object(track2.tempfile, "TemporaryDirectory", return_value=nullcontext("/in-memory-inventory")), \
+             patch.object(Path, "write_text") as write, patch.object(proposer, "_run_attempt", side_effect=results) as cli:
+            if error:
+                with _expect_raises(error):
+                    track2._tool_free_catalog(proposer, {})
+            else:
+                catalog = track2._tool_free_catalog(proposer, {})
+                assert json.loads(catalog)["models"] == [dict(
+                    metadata, shell_type="disabled", experimental_supported_tools=[], apply_patch_tool_type=None,
+                    tool_mode=None, multi_agent_version=None, node_repl_disabled=True, supports_search_tool=False,
+                    multi_agent_tools_in_code_mode=False,
+                )]
+                assert write.call_args.args[0] == catalog
+                commands = [entry.args[0] for entry in cli.call_args_list]
+                assert commands[0][-3:] == ["debug", "models", "--bundled"]
+                assert commands[1][-3:] == ["mcp", "list", "--json"]
+                assert commands[2][-3:] == ["debug", "prompt-input", "inventory"]
+                for entry in cli.call_args_list:
+                    assert entry.args[2]["CODEX_HOME"] == "/in-memory-inventory"
+
+
+def test_t6_cli_isolation_and_accounting():
+    _verify_catalog_preflight()
+    valid = {"candidates": [
+        {"strategy": f"s{i}", "tactic": tactic} for i, tactic in enumerate(("rfl", "rfl", "sorry", "simp"))
+    ]}
+    completed = json.dumps({"type": "turn.completed", "model": "mock",
+                            "usage": {"input_tokens": 12, "cached_input_tokens": 1, "output_tokens": 5}})
+    for kind in ("command_execution", "mcp_tool_call", "file_change", "web_search", "function_call", "tool_use"):
+        event = json.dumps({"type": "item.completed", "item": {"type": kind}})
+        with _mock_cli([(completed + "\n" + event, valid, 0)]) as launches:
+            proposer = track2.CodexTacticProposer(model="mock")
+            with _expect_raises(track2.ToolIsolationViolationError):
+                proposer.propose("fixture")
+            assert len(launches) == 1
+
+    with _mock_cli([(completed, {}, 0), (completed, valid, 0)]) as launches:
+        proposer = track2.CodexTacticProposer(model="mock")
+        with patch.object(proposer.stop_event, "wait", return_value=False):
+            response = proposer.propose("fixture")
+        assert response["ok"] is True and response["physical_llm_attempts"] == len(launches) == 2
+        assert (response["input_tokens"], response["cached_input_tokens"], response["output_tokens"]) == (24, 2, 10)
+        assert response["returned_models"] == ["mock"]
+        assert (response["raw_candidates_returned"], response["rejected_candidates"],
+                response["duplicate_candidates"], response["candidates_generated"]) == (4, 1, 1, 2)
+
+    for attempt in ((completed, None, 0), (completed, {}, 0), ("invalid json", valid, 0), (completed, valid, 1)):
+        with _mock_cli([attempt]):
+            with _expect_raises(track2.ProposerTransportError):
+                track2.CodexTacticProposer(model="mock", max_retries=0).propose("fixture")
+
+    # Benign CLI advisory `item.completed` (type=error) must NOT trigger ToolIsolationViolationError,
+    # whereas a quota error inside `item.completed` (type=error) MUST trip QuotaCircuitBreakerError!
+    advisory = json.dumps({"type": "item.completed", "item": {"type": "error", "message": "Under-development features enabled: skip_host_skill_discovery."}})
+    with _mock_cli([(advisory + "\n" + completed, valid, 0)]):
+        res_adv = track2.CodexTacticProposer(model="mock").propose("fixture")
+        assert res_adv["ok"] is True and res_adv["candidates_generated"] == 2
+    quota_item = json.dumps({"type": "item.completed", "item": {"type": "error", "message": "insufficient_quota"}})
+    with _mock_cli([(quota_item, valid, 1)]):
+        with _expect_raises(track2.QuotaCircuitBreakerError):
+            track2.CodexTacticProposer(model="mock").propose("fixture")
+
+    for code in ("insufficient_quota", "quota_exceeded", "rate_limit_exceeded"):
+        failed = json.dumps({"type": "turn.failed", "error": {"code": code}})
+        with _mock_cli([(failed, valid, 1)]) as launches:
+            proposer = track2.CodexTacticProposer(model="mock")
+            with _expect_raises(track2.QuotaCircuitBreakerError):
+                proposer.propose("fixture")
+            with _expect_raises(track2.QuotaCircuitBreakerError):
+                proposer.propose("fixture")
+            assert proposer.stop_event.is_set() and len(launches) == 1
+
+    with _mock_cli([(completed, {}, 0)]) as launches:
+        proposer = track2.CodexTacticProposer(model="mock")
+
+        def cancel_during_backoff(*args, **kwargs):
+            proposer.stop_event.set()
+            return True
+
+        with patch.object(proposer.stop_event, "wait", side_effect=cancel_during_backoff):
+            with _expect_raises(track2.QuotaCircuitBreakerError):
+                proposer.propose("fixture")
+        assert len(launches) == 1
+    # A router group that ignores SIGTERM must be killed and reaped before another attempt.
+    proc = Mock(pid=42, returncode=-9)
+    proc.communicate.side_effect = [track2.subprocess.TimeoutExpired("mock", 2), ("", "")]
+    with patch.object(track2.subprocess, "Popen", return_value=proc), \
+         patch.object(track2.tempfile, "TemporaryFile", side_effect=lambda *args, **kw: BytesIO()), \
+         patch.object(track2.time, "monotonic", side_effect=[0, 2, 3]), patch.object(track2.os, "killpg") as kill:
+        proposer = track2.CodexTacticProposer(model="mock", timeout_s=1)
+        _, _, _, timed_out = proposer._run_attempt(["mock"], "fixture", {}, Path("/in-memory-cli"))
+        assert timed_out
+        assert kill.call_args_list == [call(42, track2.signal.SIGTERM), call(42, track2.signal.SIGKILL)]
+        assert proc.communicate.call_args_list == [call(timeout=2.0), call()]
+    print("[PASS] T6: Tool events abort turns and retry accounting and quota cancellation are enforced")
+
+
+def test_t7_cell_noncommit_and_retry():
+    mod = _synthetic_module()
+    context = _synthetic_context(mod)
+    arm = TRACK2_ARMS[0]
+    root = Path("/in-memory-run")
+    checkpoint = root / f"{mod['label']}__{arm}.json"
+    claim = checkpoint.with_suffix(".lock")
+    files = {}
+    proposer = Mock(stop_event=track2.threading.Event())
+
+    def acquire(path, flags, mode):
+        assert flags & track2.os.O_CREAT and flags & track2.os.O_EXCL
+        if path in files:
+            raise FileExistsError(path)
+        files[path] = ""
+        return 100
+
+    def read(path, **kwargs):
+        assert claim in files, "Checkpoint read occurred outside the claim"
+        if path not in files:
+            raise FileNotFoundError(path)
+        return files[path]
+
+    def run():
+        return track2._run_track2_cell(root, mod, arm, "fixture", _config(), proposer, context)
+
+    with _synthetic_runner([mod]), \
+         patch.object(track2.os, "open", side_effect=acquire), \
+         patch.object(track2.os, "fdopen", side_effect=lambda *args, **kw: StringIO()), \
+         patch.object(Path, "read_text", read), \
+         patch.object(Path, "write_text", lambda path, data, **kw: files.__setitem__(path, data)), \
+         patch.object(Path, "unlink", lambda path, **kw: files.pop(path)), \
+         patch.object(track2.os, "replace", side_effect=lambda src, dst: files.__setitem__(dst, files.pop(src))):
+        proposer.propose.return_value = {"ok": False, "error": "response missing"}
+        with _expect_raises(track2.ProposerTransportError):
+            run()
+        assert files == {} and proposer.propose.call_count == 1
+        files[claim] = "other holder"
+        with _expect_raises(RuntimeError):
+            run()
+        assert files == {claim: "other holder"} and proposer.propose.call_count == 1
+        del files[claim]
+        proposer.propose.side_effect = lambda prompt, k, **kw: _mock_response(
+            prompt, [{"strategy": "direct", "tactic": "trivial"}], k)
+        with patch.object(track2.os, "replace", side_effect=OSError("simulated write failure")):
+            with _expect_raises(OSError):
+                run()
+        assert files == {}
+        run()
+        assert set(files) == {checkpoint} and json.loads(files[checkpoint])["solved"] == 5
+        proposer.propose.reset_mock()
+        assert run() is None
+        proposer.propose.assert_not_called()
+
+    # Both stages of initial-state extraction and the prepared-context entry point must fail early.
+    with _synthetic_runner([mod]), patch.object(track2, "reflect_types_and_relations", return_value={}):
+        for which in ("raw", "reflected"):
+            def get_state(meta, extra_imports, row, **kw):
+                bad = row["clean_name"] == "_t2" and (("type_info" in kw) == (which == "reflected"))
+                return {"goal": "  " if bad else "True"}, ""
+            with patch.object(track2, "get_initial_state", side_effect=get_state):
+                with _expect_raises(RuntimeError):
+                    track2.prepare_module_context(mod)
+        context["init_states"][-1]["goal"] = " "
+        with _expect_raises(RuntimeError):
+            run_single_track2_stream(mod_spec=mod, manifest_sha="fixture", arm=arm, proposer=proposer,
+                                     config=_config(), prepared_module_ctx=context)
+        proposer.propose.assert_not_called()
+    print("[PASS] T7: Transport failures leave cells retryable, claims and failed writes clean up, empty goals abort")
 
 
 if __name__ == "__main__":
     test_t1_sanitizer_soundness()
     test_t2_checkpoint_validator_fail_closed()
-    test_t3_and_t4_live_lean_arm_separation_and_backward_carving()
+    test_t3_live_lean_arm_separation_and_replay()
+    test_t4_backward_carving_error_isolation()
     test_t5_domain_neutrality_and_exact_gate()
-    print("\nALL 5 TRACK-2 INTEGRITY TESTS PASSED!")
+    test_t6_cli_isolation_and_accounting()
+    test_t7_cell_noncommit_and_retry()
+    print("\nALL 7 TRACK-2 INTEGRITY TESTS PASSED!")
