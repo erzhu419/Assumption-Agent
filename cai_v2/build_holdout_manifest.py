@@ -128,6 +128,32 @@ def _extract_import_names(imp_lines: Sequence[str]) -> List[str]:
     return _extract_clean_imports("\n".join(imp_lines))
 
 
+def _split_lean_name_components(name: str) -> Tuple[str, ...]:
+    """Split a Lean 4 hierarchical identifier into structured name components preserving `«...»` segments!
+
+    So `Option.«forall»` -> `("Option", "forall")` == `Option.forall`, whereas
+    `Toy.«a.b»` -> `("Toy", "a.b")` != `("Toy", "a", "b")` (`Toy.a.b`) (`Codex P1`!).
+    """
+    s = name.strip()
+    if s.startswith("_root_."):
+        s = s[len("_root_."):]
+    parts: List[str] = []
+    buf: List[str] = []
+    in_g = False
+    for ch in s:
+        if ch == "«":
+            in_g = True
+        elif ch == "»":
+            in_g = False
+        elif ch == "." and not in_g:
+            parts.append("".join(buf))
+            buf = []
+        else:
+            buf.append(ch)
+    parts.append("".join(buf))
+    return tuple(parts)
+
+
 def probe_exact_names_in_effective_header(
     meta: dict,
     extra_imports: Sequence[str],
@@ -162,7 +188,7 @@ def probe_exact_names_in_effective_header(
             )
         err_msgs_by_line: Dict[int, List[str]] = {}
         info_msgs_by_line: Dict[int, List[str]] = {}
-        hdr_errs: List[dict] = []
+        off_query_errs: List[dict] = []
         for d in diags:
             sev = d.get("severity")
             ln = d.get("line")
@@ -170,28 +196,28 @@ def probe_exact_names_in_effective_header(
                 pos = d.get("pos") or {}
                 ln = pos.get("line")
             if not isinstance(ln, int):
+                if sev == "error":
+                    off_query_errs.append(d)
                 continue
             msg = str(d.get("data", ""))
             if sev == "error":
-                if ln <= len(hdr):
-                    hdr_errs.append(d)
+                if ln not in line_to_fq:
+                    off_query_errs.append(d)
                 else:
                     err_msgs_by_line.setdefault(ln, []).append(msg)
             elif sev == "information":
                 info_msgs_by_line.setdefault(ln, []).append(msg)
-        if hdr_errs:
-            raise RuntimeError(f"FAIL-CLOSED header error in visibility probe on {meta.get('module_name')}: {hdr_errs[:2]}")
-        # Require subprocess exit code consistent with error presence (`Codex P1-2`!)
+        if off_query_errs:
+            raise RuntimeError(f"FAIL-CLOSED header/off-query error in visibility probe on {meta.get('module_name')}: {off_query_errs[:2]}")
+        # Require subprocess exit code consistent with error presence (`Codex P1`!)
         if err_msgs_by_line and rc != 1:
             raise RuntimeError(f"FAIL-CLOSED visibility probe rc={rc} inconsistent with errors on {meta.get('module_name')}")
         if (not err_msgs_by_line) and rc != 0:
-            raise RuntimeError(f"FAIL-CLOSED visibility probe rc={rc} with zero diagnostics on {meta.get('module_name')}")
+            raise RuntimeError(f"FAIL-CLOSED visibility probe rc={rc} with zero errors on {meta.get('module_name')}")
         resolved_c: Set[str] = set()
         for ln_no, fq in line_to_fq.items():
             infos = info_msgs_by_line.get(ln_no, [])
             errs = err_msgs_by_line.get(ln_no, [])
-            # Fail-closed unambiguous per-target result (`Codex P1-2`!):
-            # Every `#check @_root_.<fq>` MUST produce EITHER clean info OR exact canonical target unknown error!
             if (not infos) and (not errs):
                 raise RuntimeError(
                     f"FAIL-CLOSED visibility probe missing diagnostic on line {ln_no} ({fq}) for {meta.get('module_name')}!"
@@ -200,7 +226,7 @@ def probe_exact_names_in_effective_header(
                 raise RuntimeError(
                     f"FAIL-CLOSED ambiguous info+error on line {ln_no} ({fq}) for {meta.get('module_name')}: {errs[:1]}"
                 )
-            fq_canon = fq.replace("«", "").replace("»", "")
+            fq_parts = _split_lean_name_components(fq)
             if errs:
                 for em in errs:
                     m_unk = re.search(r"unknown\s+(?:constant|identifier)\s+`([^`]+)`", em, re.I)
@@ -208,12 +234,9 @@ def probe_exact_names_in_effective_header(
                         raise RuntimeError(
                             f"FAIL-CLOSED unexpected error on line {ln_no} ({fq}) for {meta.get('module_name')}: {em[:160]}"
                         )
-                    reported_id = m_unk.group(1).replace("«", "").replace("»", "")
-                    if reported_id.startswith("_root_."):
-                        reported_id = reported_id[len("_root_."):]
-                    if reported_id != fq_canon:
+                    if _split_lean_name_components(m_unk.group(1)) != fq_parts:
                         raise RuntimeError(
-                            f"FAIL-CLOSED unrelated unknown identifier `{reported_id}` on line {ln_no} for `{fq_canon}`!"
+                            f"FAIL-CLOSED unrelated unknown identifier `{m_unk.group(1)}` on line {ln_no} for `{fq}`!"
                         )
             else:
                 resolved_c.add(fq)

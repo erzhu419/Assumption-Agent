@@ -847,6 +847,29 @@ def test_t18_fresh_backend_bridge_parity_and_fixed_inference() -> None:
         rep_999 = r2b.analyze_experiment(man, exp_999, arms, ords, expected_budget=bud, expected_backend="persistent", expected_n_workers=4, n_boot=20000)
         assert rep_999["acceptance_gates"]["scheduler_extension_gate"]["pass"] is False, rep_999["acceptance_gates"]
 
+        # Exact rational 10% time reduction (Codex P0): 1000.3ms vs 900.27ms == EXACT 10% (binary float gives 9.999999999999996!) MUST PASS!
+        store_10pct: dict = {}
+        exp_10pct = _MemPath("mem://exp_10pct", store_10pct)
+        for k, v in store.items():
+            if k.endswith("_SUMMARY_REPORT.json"):
+                continue
+            d = _json.loads(v)
+            if d["arm"] == "CTMR_Flat":
+                d["solved"] = 2
+                for pt in d["per_theorem"]:
+                    pt["solved"], pt["elapsed_ms"], pt["capped_time_ms"] = True, 1000.3, 1000.3
+                d["mean_capped_ms"], d["mean_wall_ms"] = 1000.3, 1000.3
+                d["replay_certified"]["replayed_count"] = d["replay_certified"]["expected_count"] = 2
+            elif d["arm"] == "CTMR_Robust":
+                d["solved"] = 2
+                for pt in d["per_theorem"]:
+                    pt["solved"], pt["elapsed_ms"], pt["capped_time_ms"] = True, 900.27, 900.27
+                d["mean_capped_ms"], d["mean_wall_ms"] = 900.27, 900.27
+                d["replay_certified"]["replayed_count"] = d["replay_certified"]["expected_count"] = 2
+            store_10pct[k.replace("mem://exp", "mem://exp_10pct")] = _json.dumps(d)
+        rep_10pct = r2b.analyze_experiment(man, exp_10pct, arms, ords, expected_budget=bud, expected_backend="persistent", expected_n_workers=4, n_boot=20000)
+        assert rep_10pct["acceptance_gates"]["scheduler_extension_gate"]["pass"] is True and rep_10pct["acceptance_gates"]["scheduler_extension_gate"]["verdict"] == "RETAIN_CTMR_ROBUST", rep_10pct["acceptance_gates"]
+
         # Exact rational solve-rate boundary tests (Codex P0-2):
         # (a) 10/20 vs 9/20 in every cell == EXACT +5.00 pp (IEEE-754 float gives 4.999999999999998!) MUST PASS!
         # (b) Exact family deltas (+20, +20, +20, 0, -5) pp MUST FAIL breadth (only 3/5 strictly positive)!
@@ -1080,6 +1103,8 @@ def test_t20_mincut_multiline_nested_pubsec_and_nonleading_1char() -> None:
         ((2, [{"severity": "information", "line": 4, "data": "Foo.bar : True"}], "", 1.0, False), "Foo.bar"),
         ((0, [{"severity": "error", "line": 4, "data": "Unknown constant `Foo.bar`"}], "", 1.0, False), "Foo.bar"),
         ((1, [{"severity": "error", "line": 4, "data": "Unknown constant `Other.expected`"}], "", 1.0, False), "Toy.expected"),
+        ((1, [{"severity": "error", "line": 4, "data": "Unknown constant `Toy.a.b`"}], "", 1.0, False), "Toy.«a.b»"),
+        ((1, [{"severity": "information", "line": 4, "data": "Toy.expected : Prop"}, {"severity": "error", "line": 5, "data": "unexpected token"}], "", 1.0, False), "Toy.expected"),
     ):
         with patch.object(bhm, "run_lean_json", return_value=stub_ret):
             raised = False

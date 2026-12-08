@@ -778,15 +778,16 @@ def analyze_experiment(
 
     arm_summary: Dict[str, dict] = {}
     mod_solve_rate: Dict[str, Dict[str, Fraction]] = {a: {} for a in arms}
-    mod_capped_ms: Dict[str, Dict[str, float]] = {a: {} for a in arms}
+    mod_capped_ms: Dict[str, Dict[str, Fraction]] = {a: {} for a in arms}
     fam_solve_rate: Dict[str, Dict[str, Fraction]] = {a: {} for a in arms}
     ord_solve_rate: Dict[str, Dict[str, Fraction]] = {a: {} for a in arms}
     wall_cap_ms_exp = float(expected_budget["wall_cap_s"]) * 1e3
+    wall_cap_ms_frac = Fraction(str(expected_budget["wall_cap_s"])) * 1000
 
     for a in arms:
         tot_solved = 0
         tot_n = 0
-        sum_capped = 0.0
+        sum_capped_f = Fraction(0, 1)
         sum_wall = 0.0
         sum_calls = 0.0
         sum_atoms = 0.0
@@ -810,17 +811,17 @@ def analyze_experiment(
         for m in modules:
             lb = m["label"]
             m_rates: List[Fraction] = []
-            m_caps: List[float] = []
+            m_caps: List[Fraction] = []
             targets_by_fq = {tm["fq_name"]: tm for tm in m["targets"]}
             for o in orderings:
                 d = data[(lb, o, a)]
                 # Derive ALL solve/time/cap/stratum aggregates strictly from validated row ledgers
-                # using canonical capped-time formula & exact rational solve counts (`Codex P0-2`!)
+                # using exact rational canonical capped-time & solve counts (`Codex P0`!)
                 rows_o = d["per_theorem"]
                 n_o = len(rows_o)
                 s_o = sum(1 for pt in rows_o if pt["solved"])
-                cap_o = sum(
-                    (min(float(pt["elapsed_ms"]), wall_cap_ms_exp) if pt["solved"] else wall_cap_ms_exp)
+                cap_o_f = sum(
+                    (min(Fraction(str(pt["elapsed_ms"])), wall_cap_ms_frac) if pt["solved"] else wall_cap_ms_frac)
                     for pt in rows_o
                 )
                 wal_o = sum(float(pt["elapsed_ms"]) for pt in rows_o)
@@ -831,10 +832,10 @@ def analyze_experiment(
                 ab_o = sum(1 for pt in rows_o if pt["atom_bound"] or pt["atom_cap_truncations"] > 0)
 
                 m_rates.append(Fraction(s_o, n_o))
-                m_caps.append(cap_o / n_o)
+                m_caps.append(cap_o_f / n_o)
                 tot_solved += s_o
                 tot_n += n_o
-                sum_capped += cap_o
+                sum_capped_f += cap_o_f
                 sum_wall += wal_o
                 sum_calls += cl_o
                 sum_atoms += at_o
@@ -871,7 +872,7 @@ def analyze_experiment(
                         strata_cnts["strict_unseen_carrier"][0] += sv
                         strata_cnts["strict_unseen_carrier"][1] += 1
             mod_solve_rate[a][lb] = sum(m_rates, Fraction(0, 1)) / len(m_rates)
-            mod_capped_ms[a][lb] = sum(m_caps) / len(m_caps)
+            mod_capped_ms[a][lb] = sum(m_caps, Fraction(0, 1)) / len(m_caps)
 
         for f, mlist in sorted(fam_to_mods.items()):
             fam_solve_rate[a][f] = sum((mod_solve_rate[a][lb] for lb in mlist), Fraction(0, 1)) / len(mlist)
@@ -881,13 +882,14 @@ def analyze_experiment(
             ord_solve_rate[a][o] = Fraction(s_o, max(1, n_o))
 
         carrier_role = sorted(roles_seen)[0] if len(roles_seen) == 1 else ("mixed" if roles_seen else "none")
+        mean_capped_f = sum_capped_f / max(1, tot_n)
         arm_summary[a] = {
             "solve_rate": round(tot_solved / max(1, tot_n), 4),
             "_raw_solve_rate": Fraction(tot_solved, max(1, tot_n)),
             "solved_total": tot_solved,
             "target_evals_total": tot_n,
-            "mean_capped_ms": round(sum_capped / max(1, tot_n), 2),
-            "_raw_mean_capped_ms": sum_capped / max(1, tot_n),
+            "mean_capped_ms": round(float(mean_capped_f), 2),
+            "_raw_mean_capped_ms": mean_capped_f,
             "mean_wall_ms": round(sum_wall / max(1, tot_n), 2),
             "mean_launched_calls": round(sum_calls / max(1, tot_n), 2),
             "mean_atoms_submitted": round(sum_atoms / max(1, tot_n), 2),
@@ -941,15 +943,16 @@ def analyze_experiment(
     for cid, a, b in comp_specs:
         bs_strat = _paired_cluster_bootstrap_exact(fam_to_mods, mod_solve_rate[a], mod_solve_rate[b], n_boot=n_boot, stratified=True)
         bs_unstrat = _paired_cluster_bootstrap_exact(fam_to_mods, mod_solve_rate[a], mod_solve_rate[b], n_boot=n_boot, stratified=False)
-        bs_time = _paired_cluster_bootstrap(fam_to_mods, mod_capped_ms[a], mod_capped_ms[b], n_boot=n_boot, stratified=True)
+        bs_time = _paired_cluster_bootstrap_exact(fam_to_mods, mod_capped_ms[a], mod_capped_ms[b], n_boot=n_boot, stratified=True)
         lofo_raw: Dict[str, Fraction] = {}
         for drop_f in sorted(fam_to_mods.keys()):
             kept_m = [m["label"] for m in modules if m["family"] != drop_f]
             lofo_raw[drop_f] = Fraction(100, 1) * sum((mod_solve_rate[a][lb] - mod_solve_rate[b][lb] for lb in kept_m), Fraction(0, 1)) / len(kept_m)
         fam_deltas_raw: Dict[str, Fraction] = {f: Fraction(100, 1) * (fam_solve_rate[a][f] - fam_solve_rate[b][f]) for f in sorted(fam_to_mods.keys())}
         ord_deltas_raw: Dict[str, Fraction] = {o: Fraction(100, 1) * (ord_solve_rate[a][o] - ord_solve_rate[b][o]) for o in orderings}
-        base_cap_raw = arm_summary[b]["_raw_mean_capped_ms"]
-        time_red_pct_raw = 100.0 * (base_cap_raw - arm_summary[a]["_raw_mean_capped_ms"]) / max(1e-9, base_cap_raw)
+        base_cap_f: Fraction = arm_summary[b]["_raw_mean_capped_ms"]
+        a_cap_f: Fraction = arm_summary[a]["_raw_mean_capped_ms"]
+        time_red_pct_f = (Fraction(100, 1) * (base_cap_f - a_cap_f) / base_cap_f) if base_cap_f > 0 else Fraction(0, 1)
         delta_pp_f = Fraction(100, 1) * bs_strat["point"]
         raw_comps.append({
             "id": cid, "arm_a": a, "arm_b": b,
@@ -957,26 +960,29 @@ def analyze_experiment(
             "strat_ci95_pp": [round(float(Fraction(100, 1) * bs_strat["ci95_lo"]), 2), round(float(Fraction(100, 1) * bs_strat["ci95_hi"]), 2)],
             "unstrat_ci95_pp": [round(float(Fraction(100, 1) * bs_unstrat["ci95_lo"]), 2), round(float(Fraction(100, 1) * bs_unstrat["ci95_hi"]), 2)],
             "p_raw": round(bs_strat["p_two_sided"], 5),
-            "capped_time_delta_ms": round(bs_time["point"], 2),
-            "capped_time_ci95_ms": [round(bs_time["ci95_lo"], 2), round(bs_time["ci95_hi"], 2)],
+            "capped_time_delta_ms": round(float(bs_time["point"]), 2),
+            "capped_time_ci95_ms": [round(float(bs_time["ci95_lo"]), 2), round(float(bs_time["ci95_hi"]), 2)],
             "p_time_raw": round(bs_time["p_two_sided"], 5),
-            "capped_time_reduction_pct": round(time_red_pct_raw, 2),
+            "capped_time_reduction_pct": round(float(time_red_pct_f), 2),
             "family_deltas_pp": {k: round(float(v), 2) for k, v in fam_deltas_raw.items()},
             "lofo_deltas_pp": {k: round(float(v), 2) for k, v in lofo_raw.items()},
             "ordering_deltas_pp": {k: round(float(v), 2) for k, v in ord_deltas_raw.items()},
             "_raw": {
                 "delta_pp": delta_pp_f,
-                "time_red_pct": time_red_pct_raw,
+                "base_cap_f": base_cap_f,
+                "a_cap_f": a_cap_f,
+                "time_red_pct": time_red_pct_f,
                 "fam_deltas": fam_deltas_raw,
                 "lofo_deltas": lofo_raw,
                 "ord_deltas": ord_deltas_raw,
             },
             "_boot_solve_ints": bs_strat["boot_ints"],
             "_boot_solve_denom": bs_strat["scale_denom"],
-            "_boot_time": bs_time["boot_sorted"],
+            "_boot_time_ints": bs_time["boot_ints"],
+            "_boot_time_denom": bs_time["scale_denom"],
         })
 
-    # Holm-Bonferroni p-values + strictly simultaneous Bonferroni 95% CIs (alpha / m_hyp) for BOTH solve (exact Fraction!) AND time!
+    # Holm-Bonferroni p-values + strictly simultaneous Bonferroni 95% CIs (alpha / m_hyp) for BOTH solve AND time (exact Fraction!)
     alpha_simul = 0.05 / max(1, m_hyp)
     ranked_s = sorted(range(len(raw_comps)), key=lambda i: raw_comps[i]["p_raw"])
     rm_s = 0.0
@@ -999,13 +1005,14 @@ def analyze_experiment(
         mult = max(1, m_hyp - rank)
         p_adj_t = min(1.0, max(rm_t, raw_comps[idx]["p_time_raw"] * mult))
         rm_t = p_adj_t
-        bmt = raw_comps[idx].pop("_boot_time")
-        lo_t = bmt[max(0, int((alpha_simul / 2.0) * len(bmt)))]
-        hi_t = bmt[min(len(bmt) - 1, int((1.0 - alpha_simul / 2.0) * len(bmt)))]
+        bmt_i = raw_comps[idx].pop("_boot_time_ints")
+        bmt_d = raw_comps[idx].pop("_boot_time_denom")
+        lo_t_f = Fraction(bmt_i[max(0, int((alpha_simul / 2.0) * len(bmt_i)))], bmt_d)
+        hi_t_f = Fraction(bmt_i[min(len(bmt_i) - 1, int((1.0 - alpha_simul / 2.0) * len(bmt_i)))], bmt_d)
         raw_comps[idx]["p_time_holm"] = round(p_adj_t, 5)
-        raw_comps[idx]["simul_time_ci_ms"] = [round(lo_t, 2), round(hi_t, 2)]
-        raw_comps[idx]["_raw"]["simul_time_lo_ms"] = lo_t
-        raw_comps[idx]["_raw"]["simul_time_hi_ms"] = hi_t
+        raw_comps[idx]["simul_time_ci_ms"] = [round(float(lo_t_f), 2), round(float(hi_t_f), 2)]
+        raw_comps[idx]["_raw"]["simul_time_lo_ms"] = lo_t_f
+        raw_comps[idx]["_raw"]["simul_time_hi_ms"] = hi_t_f
 
     comps_by_id = {c["id"]: c for c in raw_comps}
     flat_cands = [c for c in ("B0_Plus", "Flat_Strong", "Flat_BridgeAssist") if c in arms]
@@ -1063,9 +1070,11 @@ def analyze_experiment(
         sc = comps_by_id["Scheduler_CTMR_Robust_vs_CTMR_Flat"]
         scr = sc["_raw"]
         sched_solve_pass = (scr["delta_pp"] >= Fraction(2, 1)) and (scr["simul_lo_pp"] > 0)
+        # Exact rational 10% comparison: `10 * (baseline - robust) >= baseline` (`Codex P0`!)
         sched_time_pass = (
-            (scr["time_red_pct"] >= 10.0)
-            and (scr["simul_time_hi_ms"] < 0.0)
+            (scr["base_cap_f"] > 0)
+            and (10 * (scr["base_cap_f"] - scr["a_cap_f"]) >= scr["base_cap_f"])
+            and (scr["simul_time_hi_ms"] < 0)
             and (scr["simul_lo_pp"] >= Fraction(-2, 1))
         )
         gates["scheduler_extension_gate"] = {
