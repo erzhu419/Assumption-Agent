@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 from collections import Counter, deque
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 import copy
 from fractions import Fraction
 import hashlib
+import io
 import json
+import os
 from pathlib import Path
 import queue
 import random
@@ -22,13 +24,13 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from cai_v2 import upstream_dag
-from cai_v2.accounting import TheoremBudgetLedger, count_tactic_atoms
+from cai_v2.accounting import AttemptRecord, TheoremBudgetLedger, count_tactic_atoms
 from cai_v3 import build_holdout_v2_manifest as holdout_manifest
 from cai_v3 import lean_backend_v3 as lean
 from cai_v3 import run_dev_v2_killscreen as runner
 from cai_v3 import run_holdout_v2 as holdout
 from cai_v3.morphism_engine_v3 import CompositionalMacroLibrary, MorphismEngineV3
-from cai_v3.prover_v3 import ARMS, ProverV3, _annotate_shared_choices, _marker_prefix
+from cai_v3.prover_v3 import ARMS, ProverV3, _annotate_shared_choices, _compact_scripts, _marker_prefix
 
 BACKGROUND = """namespace Grain
 def measure (n : Nat) : Nat := n + 1
@@ -56,19 +58,64 @@ EQROW = dict(name="compare", fq_name="compare", clean_name="compare", section_va
              sig="theorem compare (a b : Seal) (h : a.observe = b.observe) : a = b")
 
 
-class Source:
-    """Expose an in-memory source tree to the production acyclic index."""
-    def __init__(self, files, name=None):
-        self.files, self.name = files, name
+class MemoryPath:
+    """The path operations used by source lookup and checkpoint I/O in these fixtures."""
+    def __init__(self, files, name="."):
+        self.files, self.path = files, Path(name)
 
     def __truediv__(self, name):
-        return Source(self.files, name)
+        return MemoryPath(self.files, self.path / name)
+
+    @property
+    def parent(self):
+        return MemoryPath(self.files, self.path.parent)
+
+    @property
+    def stem(self):
+        return self.path.stem
+
+    def resolve(self):
+        return self.path
 
     def exists(self):
-        return self.name in self.files
+        return str(self.path) in self.files
 
     def read_text(self, **_):
-        return self.files[self.name]
+        return self.files[str(self.path)]
+
+    def read_bytes(self):
+        return self.read_text().encode()
+
+    def write_text(self, data):
+        self.files[str(self.path)] = data
+
+    def mkdir(self, *, parents, exist_ok):
+        pass  # Directories are implicit in the file map.
+
+    def unlink(self, *, missing_ok=False):
+        if self.exists() or not missing_ok:
+            del self.files[str(self.path)]
+
+
+@contextmanager
+def memory_directory():
+    """Use the real atomic JSON encoder with an in-memory temporary file and rename."""
+    @contextmanager
+    def temporary_file(*, dir, **_):
+        with io.StringIO() as stream:
+            stream.name = dir / "fixture.tmp"
+            stream.fileno = lambda: -1
+            yield stream
+            stream.name.write_text(stream.getvalue())
+
+    def replace(src, dest):
+        dest.write_text(src.read_text())
+        src.unlink()
+
+    with patch.object(holdout_manifest, "Path", lambda path: path), \
+            patch.object(holdout_manifest, "tempfile", Mock(NamedTemporaryFile=temporary_file)), \
+            patch.object(holdout_manifest, "os", Mock(replace=replace)):
+        yield MemoryPath({})
 
 
 class BackendTests(unittest.TestCase):
@@ -158,7 +205,7 @@ class MorphismTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         files = {"Fixture/Up.lean": BACKGROUND, "Fixture/Wrong.lean": "import Fixture.Target\n" + BACKGROUND}
-        with patch.object(upstream_dag, "LEAN_SRC", Source(files)):
+        with patch.object(upstream_dag, "LEAN_SRC", MemoryPath(files)):
             cls.index = upstream_dag.UpstreamDAGIndex("Fixture/Target.lean",
                        ["import Fixture.Up", "import Fixture.Wrong"])
         raw = [lean.get_initial_state(META, [], row)[0] for row in (ROW, ROW2, EQROW)]
@@ -201,6 +248,26 @@ class MorphismTests(unittest.TestCase):
     def test_injective_both_orientations_and_nonfield_map(self):
         bundle = self.engine().retrieve_morphism_premises(self.states[2])
         self.assertEqual(set(bundle["roles"]["INJ"]), {"Seal.project_eq", "Seal.lift_eq"})
+
+    def test_negation_transport_replays_with_a_retrieved_observer(self):
+        background = """def advance (s : Seal) : Seal := ⟨s.content + 1⟩
+theorem agree {a b : Seal} : a.content = b.content ↔ a = b := Seal.lift_eq a b
+theorem differ {a : Seal} : a.content ≠ (advance a).content := by simp [advance]"""
+        meta = dict(META, preamble_decls=[BACKGROUND, background])
+        row = BreadthTests.row("distinctReadings", "(s : Seal) (_cai_nh : True) : s ≠ advance s")
+        with patch.object(upstream_dag, "LEAN_SRC", MemoryPath({"Fixture/Data.lean": background})):
+            index = upstream_dag.UpstreamDAGIndex("Fixture/Target.lean", ["import Fixture.Data"])
+        state, _ = lean.get_initial_state(meta, [], row, self.types)
+        # The v2 goal parser omits underscore-prefixed locals. Supply the binder in the interface.
+        state["hyps"].append(("_cai_nh", "True"))
+        engine = MorphismEngineV3(self.types, index)
+        bundle = engine.retrieve_morphism_premises(state)
+        self.assertIn(("agree", 1), bundle["observers"])
+        self.assertIn("differ", bundle["roles"]["P_UP"])
+        proof = "exact fun _cai_nh_ => (differ) (agree.symm.mp _cai_nh_)"
+        self.assertIn(proof, [p["tactic"] for p in engine.propose(state, bundle)])
+        receipt = lean.certify_full_arm_replay(meta, [], [(row, proof)])
+        self.assertTrue(receipt["ok"], receipt)
 
     def test_structural_iff_rejects_mismatched_observers_operands_types(self):
         e = self.engine()
@@ -269,8 +336,10 @@ class MorphismTests(unittest.TestCase):
             backend.warmup_prefix("\n".join(lean.build_header(META, [])) + "\n")
             first = session.solve_theorem(ROW, self.states[0], backend)
             self.assertTrue(first.solved)
-            self.assertIn("exact Grain.step_bound d.stamp",
-                          [a.tactic for a in first.attempts if a.status == "verified_idiom"])
+            self.assertEqual(first.win_tactic, "exact Grain.step_bound d.stamp")
+            self.assertEqual([a.tactic for a in first.attempts if a.status == "proved"], [first.win_tactic])
+            self.assertTrue(any(a.status == "marked_hit" for a in first.attempts))
+            self.assertEqual(session.accepted_pairs, [(ROW, first.win_tactic)])
             second = session.solve_theorem(ROW2, self.states[1], backend)
             self.assertEqual(second.win_source_kind, "compositional_macro")
             win = next(a for a in second.attempts if a.status == "proved")
@@ -291,7 +360,7 @@ def Tray.level (t : Tray) : Nat := Shale.level t.value"""
         meta = dict(META, preamble_decls=[BACKGROUND, new])
         dstrow = dict(name="another", clean_name="another", fq_name="another", section_vars=[],
                       sig="theorem another (v : Tray) : v.level = 2")
-        with patch.object(upstream_dag, "LEAN_SRC", Source({"Fixture/Data.lean": new})):
+        with patch.object(upstream_dag, "LEAN_SRC", MemoryPath({"Fixture/Data.lean": new})):
             idx = upstream_dag.UpstreamDAGIndex("Fixture/Target.lean", ["import Fixture.Data"])
         raw = lean.get_initial_state(meta, [], dstrow)[0]
         defs = lean.reflect_module_definitions(meta, [], [raw])
@@ -356,7 +425,7 @@ def Switch.flip : Switch → Switch
     def setUpClass(cls):
         cls.meta = dict(META, preamble_decls=[BACKGROUND, cls.background])
         files = {"Fixture/Up.lean": BACKGROUND + "\n" + cls.background}
-        with patch.object(upstream_dag, "LEAN_SRC", Source(files)):
+        with patch.object(upstream_dag, "LEAN_SRC", MemoryPath(files)):
             cls.index = upstream_dag.UpstreamDAGIndex("Fixture/Target.lean", ["import Fixture.Up"])
         statements = {
             "outer": "(a b : Shell) (h : a.core.observe = b.core.observe) : a = b",
@@ -463,8 +532,12 @@ def Switch.flip : Switch → Switch
             backend.warmup_prefix("\n".join(lean.build_header(self.meta, [])) + "\n")
             first = session.solve_theorem(self.rows["allParcels"], self.states["allParcels"], backend)
             self.assertTrue(first.solved)
-            self.assertTrue(any(a.status == "verified_idiom" and a.tactic.startswith("intro ")
-                                and "Grain.step_bound" in a.tactic for a in first.attempts))
+            self.assertEqual([a.tactic for a in first.attempts if a.status == "proved"], [first.win_tactic])
+            self.assertTrue(any(a.status == "marked_hit" for a in first.attempts))
+            self.assertTrue(first.win_tactic.startswith("intro "))
+            self.assertIn("Grain.step_bound", first.win_tactic)
+            self.assertNotRegex(first.win_tactic, r'\btrace\s+"|cai_v3_')
+            self.assertEqual(session.accepted_pairs, [(self.rows["allParcels"], first.win_tactic)])
             second = session.solve_theorem(self.rows["moreParcels"], self.states["moreParcels"], backend)
             self.assertEqual(second.win_source_kind, "compositional_macro")
             self.assertEqual(next(a.batch_idx for a in second.attempts if a.status == "proved"), 1)
@@ -524,24 +597,186 @@ def Switch.flip : Switch → Switch
 
 
 class HarnessTests(unittest.TestCase):
+    split_row = BreadthTests.row("split", "(p q : Prop) (hp : p) (hq : q) : p ∧ q")
+    meta = dict(imports=["import Init"])
+
+    def marked_candidate(self, probe_child=False):
+        marker = _marker_prefix(self.split_row)
+        if probe_child:
+            tactic, choices = _annotate_shared_choices(
+                "constructor\n· first | exact hq | exact hp\n· first | exact hq | exact hp", marker)
+            item = dict(tactic=tactic, line_idioms=choices, source_kind="probe_child")
+            bare = "constructor\n· exact hp\n· exact hq"
+        else:
+            bare = "exact ⟨hp, hq⟩"
+            scripts = ["rfl", bare]
+            item = dict(tactic=_compact_scripts(scripts, marker + "branch_"), idioms=scripts,
+                        source_kind="flat_premise")
+        item.update(action_key=item["source_kind"], macro_id=None, is_probe=False, score=10)
+        return item, bare
+
+    def test_last_call_marked_win_is_revoked(self):
+        item, _ = self.marked_candidate()
+        session = ProverV3("CTMR_v3", self.meta, [], {}, None)
+        state, _ = lean.get_initial_state(self.meta, [], self.split_row)
+        with patch.object(session, "_frontier", return_value=({item["tactic"]: item}, {}, {})), \
+                lean.LeanVerifierBackendV3("subprocess", 1) as backend:
+            ledger = session.solve_theorem(self.split_row, state, backend, max_launched_calls=1)
+        self.assertFalse(ledger.solved)
+        self.assertIsNone(ledger.win_tactic)
+        self.assertEqual(session.accepted_pairs, [])
+        self.assertFalse(session.macros.macros)
+        self.assertTrue(ledger.call_was_bound())
+        self.assertEqual(ledger.call_cap_truncations, 1)
+        self.assertEqual([a.status for a in ledger.attempts], ["marked_hit"])
+        self.assertEqual(ledger.atoms_on_winning_path, 0)
+
+    def test_bare_check_deadlines_and_revocation_ledger(self):
+        item, bare = self.marked_candidate()
+        win = dict(item, verified_output=_marker_prefix(self.split_row) + "branch_1")
+        marked_cost = count_tactic_atoms(item["tactic"])
+        # The bare check starts at 100 ms except in the wall-refusal case. Its
+        # finish time and the library update time are independently controlled.
+        cases = (
+            ("wall refusal", 4.96, 5.0, True, False, [], None, 0, ["late_ignored"]),
+            ("atom refusal", .1, .2, True, False, [], marked_cost, 0, ["marked_hit"]),
+            ("failed", .1, .2, False, False, [], None, 0, ["marked_hit", "failed"]),
+            ("timeout", .1, .2, False, True, [], None, 0, ["marked_hit", "timeout"]),
+            ("disallowed axiom", .1, .2, True, False, ["sorryAx"], None, 0, ["marked_hit", "failed"]),
+            ("late bare proof", .1, 5.01, True, False, [], None, 0, ["marked_hit", "late_ignored"]),
+            ("late learning", .1, 3.0, True, False, [], None, 2.1, ["marked_hit", "late_ignored"]),
+            ("timely learning", .1, 3.0, True, False, ["propext"], None, .25, ["marked_hit", "proved"]),
+        )
+        for case, start, finish, ok, timeout, axioms, cap, overhead, statuses in cases:
+            now = 0.0
+            with self.subTest(case=case), patch("time.perf_counter", side_effect=lambda: now):
+                session = ProverV3("CTMR_v3", self.meta, [], {}, None)
+                scheduler, macros = session.scheduler, session.macros
+                ledger = TheoremBudgetLedger("split", wall_cap_s=5.0, max_atoms=cap)
+                ledger.charge_submission(1, [item["tactic"]])
+                ledger.mark_solved(item["tactic"], item["source_kind"], None, [], 50)
+                ledger.record_attempt(AttemptRecord(1, 0, item["tactic"], marked_cost, item["source_kind"],
+                                                    None, "proved", 50, 50))
+                now = start
+
+                def check(*args, **kwargs):
+                    nonlocal now
+                    self.assertEqual(args[3], bare)
+                    self.assertAlmostEqual(kwargs["timeout_s"], 5.0 - start)
+                    now = finish
+                    return ok, (finish - start) * 1000, "", timeout, axioms
+
+                add_verified = session.lib.add_verified
+                def add(*args):
+                    nonlocal now
+                    now += overhead
+                    return add_verified(*args)
+
+                backend = Mock(check_tactic_verified=Mock(side_effect=check))
+                with patch.object(session.lib, "add_verified", side_effect=add):
+                    accepted = session._commit(self.split_row, {}, win, {}, {}, ledger, backend, 1, 5.0)
+                self.assertEqual([a.status for a in ledger.attempts], statuses)
+                self.assertEqual(ledger.launched_calls, len(statuses))
+                self.assertEqual(backend.check_tactic_verified.call_count, len(statuses) - 1)
+                self.assertEqual(ledger.atoms_submitted, sum(a.atoms_submitted for a in ledger.attempts))
+                self.assertEqual(ledger.late_ignored_count, statuses.count("late_ignored"))
+                self.assertEqual(ledger.wall_cap_refusals, statuses.count("late_ignored"))
+                self.assertEqual(ledger.atom_cap_truncations, int(case == "atom refusal"))
+                self.assertEqual(accepted, statuses[-1] == "proved")
+                self.assertEqual(ledger.solved, accepted)
+                if accepted:
+                    self.assertEqual(session.accepted_pairs, [(self.split_row, bare)])
+                    self.assertEqual(ledger.win_axioms, axioms)
+                    self.assertEqual(ledger.attempts[-1].wall_at_finish_ms, 1000 * finish)
+                    self.assertAlmostEqual(ledger.t_end, finish + overhead)
+                    self.assertAlmostEqual(ledger.py_overhead_ms, 1000 * overhead)
+                else:
+                    self.assertEqual((ledger.win_tactic, ledger.win_source_kind, ledger.win_macro_id,
+                                      ledger.win_axioms, ledger.atoms_on_winning_path, ledger.t_end),
+                                     (None, None, None, [], 0, None))
+                    self.assertEqual(session.accepted_pairs, [])
+                    self.assertEqual(session.lib.proved_decls, [])
+                    self.assertFalse(session.lib.pivot_u)
+                    self.assertIs(session.scheduler, scheduler)
+                    self.assertIs(session.macros, macros)
+
+    def test_baseline_batch_winner_also_requires_bare_recertification(self):
+        item, bare = self.marked_candidate()
+        state, _ = lean.get_initial_state(self.meta, [], self.split_row)
+        with lean.LeanVerifierBackendV3("subprocess", 1) as backend:
+            run_batch = backend.run_batch_with_ledger
+
+            def marked_batch(meta, extra, row, candidates, prior, ledger, **kwargs):
+                return run_batch(meta, extra, row, [dict(candidates[0], **item)], prior, ledger, **kwargs)
+
+            for cap, statuses in ((1, ["marked_hit"]), (2, ["marked_hit", "proved"])):
+                with self.subTest(cap=cap), patch.object(backend, "run_batch_with_ledger", side_effect=marked_batch):
+                    session = ProverV3("B0_Plus", self.meta, [], {}, None)
+                    ledger = session.solve_theorem(self.split_row, state, backend, max_launched_calls=cap)
+                    self.assertEqual([a.status for a in ledger.attempts], statuses)
+                    self.assertEqual(ledger.win_tactic, bare if cap == 2 else None)
+                    self.assertEqual(session.accepted_pairs, [(self.split_row, bare)] if cap == 2 else [])
+
     def test_verified_multibranch_idiom_uses_each_subgoal_winner(self):
-        row = dict(name="split", clean_name="split", fq_name="split", section_vars=[],
-                   sig="theorem split (p q : Prop) (hp : p) (hq : q) : p ∧ q")
-        meta = dict(imports=["import Init"])
-        state, _ = lean.get_initial_state(meta, [], row)
-        script, choices = _annotate_shared_choices(
-            "constructor\n· first | exact hq | exact hp\n· first | exact hq | exact hp", _marker_prefix(row))
-        item = dict(tactic=script, line_idioms=choices, action_key="probe_child",
-                    source_kind="probe_child", macro_id=None)
-        session = ProverV3("CTMR_v3", meta, [], {}, None)
-        ledger = TheoremBudgetLedger("split", wall_cap_s=5.0, max_launched_calls=200)
-        with lean.LeanVerifierBackendV3("subprocess", 1) as b:
-            win, _ = b.run_batch_with_ledger(meta, [], row, [item], [], ledger, 1)
-            self.assertTrue(ledger.solved)
-            session._commit(row, state, win, {}, {}, ledger, b, 1, 5.0)
-        raw = "constructor\n· exact hp\n· exact hq"
-        self.assertEqual([a.tactic for a in ledger.attempts if a.status == "verified_idiom"], [raw])
-        self.assertEqual([m.raw_win for m in session.macros.macros.values()], [raw])
+        row = self.split_row
+        state, _ = lean.get_initial_state(self.meta, [], row)
+        spec = dict(module="Fixture/Split.lean", label="Split", family="Synthetic", extra_imports=[],
+                    targets=[row], orderings={"source": [0]})
+        prepared = (self.meta, [row], "\n".join(lean.build_header(self.meta, [])) + "\n",
+                    [state], {}, {}, None)
+        config = holdout.configuration("a" * 64, workers=1, module_jobs=1)
+        for arm in ("CTMR_v3", "Flat_BridgeAssist", "Flat_Strong", "CTMR_v3_NoMorphism", "CTMR_v3_NoMacro"):
+            with self.subTest(arm=arm):
+                item, bare = self.marked_candidate(probe_child=arm in ("Flat_Strong", "CTMR_v3", "CTMR_v3_NoMorphism"))
+                session = ProverV3(arm, self.meta, [], {}, None)
+                with patch.object(session, "_frontier", return_value=({item["tactic"]: item}, {}, {})), \
+                        patch.object(runner, "ProverV3", return_value=session):
+                    cell = runner.run_stream(spec, arm, config, prepared)
+                record, = cell["per_theorem"]
+                self.assertTrue(record["solved"])
+                self.assertEqual(record["win_tactic"], bare)
+                self.assertEqual(session.accepted_pairs, [(row, bare)])
+                self.assertEqual(session.lib.proved_decls, [lean.format_proved_theorem_decl(row["sig"], bare)])
+                marked, winner = record["attempts"]
+                self.assertEqual((marked["tactic"], marked["status"]), (item["tactic"], "marked_hit"))
+                self.assertEqual((winner["tactic"], winner["status"]), (bare, "proved"))
+                self.assertEqual(winner["source_kind"], item["source_kind"])
+                self.assertEqual(winner["axioms"], record["win_axioms"])
+                self.assertEqual(record["atoms_on_winning_path"], count_tactic_atoms(bare))
+                self.assertEqual(cell["replay_certified"]["pairs_sha256"], runner.digest([[row["fq_name"], bare]]))
+                if session.macros is not None:
+                    self.assertEqual([m.raw_win for m in session.macros.macros.values()], [bare])
+                cell["ordering"] = "source"
+                del cell["sha256"]
+                cell["sha256"] = holdout.digest(cell)
+                holdout.validate_checkpoint(cell, spec, "source", arm, config)
+
+    def test_search_continues_after_a_marked_win_cannot_be_extracted(self):
+        item, bare = self.marked_candidate()
+        del item["idioms"]
+        fallback = dict(item, tactic=bare, score=1)
+        session = ProverV3("CTMR_v3", self.meta, [], {}, None)
+        state, _ = lean.get_initial_state(self.meta, [], self.split_row)
+        frontier = {candidate["tactic"]: candidate for candidate in (item, fallback)}
+        with patch.object(session, "_frontier", return_value=(frontier, {}, {})), \
+                lean.LeanVerifierBackendV3("subprocess", 1) as backend:
+            ledger = session.solve_theorem(self.split_row, state, backend)
+        self.assertEqual([a.status for a in ledger.attempts], ["marked_hit", "proved"])
+        self.assertEqual(session.accepted_pairs, [(self.split_row, bare)])
+
+    def test_constructor_probe_uses_reflected_goal_head(self):
+        background = "structure CustomConj (a b : Prop) : Prop where\n  left : a\n  right : b"
+        meta = dict(self.meta, preamble_decls=[background])
+        rows = [BreadthTests.row("both", "(a b : Prop) : CustomConj a b"),
+                BreadthTests.row("reflGoal", "(a b : Prop) : CustomConj a b = CustomConj a b"),
+                BreadthTests.row("trivialGoal", ": True")]
+        states = [lean.get_initial_state(meta, [], row)[0] for row in rows]
+        types = lean.reflect_types_and_relations(meta, [], states)
+        session = ProverV3("Flat_Strong", meta, [], types, None)
+        for row, state, expected in zip(rows, states, (True, False, False)):
+            with self.subTest(goal=state["raw_goal"]):
+                frontier, _, _ = session._frontier(row, state)
+                self.assertEqual("constructor" in frontier, expected)
 
     def test_all_arms_live_and_frontier_order(self):
         row = dict(name="clocked", clean_name="clocked", fq_name="clocked",
@@ -619,6 +854,9 @@ class HarnessTests(unittest.TestCase):
             # The manifest builder enumerates the preregistered module paths.
             if path.name not in (Path(__file__).name, "build_holdout_v2_manifest.py"):
                 self.assertIsNone(pat.search(path.read_text()), path.name)
+            if path.name in ("prover_v3.py", "morphism_engine_v3.py"):
+                for literal in ("not_" + "congr", "Equivalence ", "And "):
+                    self.assertNotIn(literal, path.read_text(), path.name)
 
     def test_hidden_probe_requires_correct_line_and_name(self):
         runner.assert_hidden("prelude\nimport Init\n", [ROW, ROW2, dict(ROW, fq_name="Escaped.«forall»")])
@@ -719,7 +957,7 @@ class HoldoutManifestTests(unittest.TestCase):
 
     def test_alias_collision_is_stable_across_parser_windows(self):
         path = "Fixture/Aliases.lean"
-        source = Source({path: "theorem A.b : True := by trivial\n"
+        source = MemoryPath({path: "theorem A.b : True := by trivial\n"
                                "theorem A_b : True := by trivial\n"
                                "namespace Other\ntheorem A_b : True := by trivial\nend Other\n"})
         with patch.object(lean.v2, "LEAN_SRC", source), patch.object(holdout_manifest, "LEAN_SRC", source):
@@ -736,8 +974,8 @@ class HoldoutManifestTests(unittest.TestCase):
         claimed = doc.pop("manifest_sha256")
         self.assertEqual(hashlib.sha256(json.dumps(doc, indent=2).encode()).hexdigest(), claimed)
         replacements = [self.dev["excluded_dev_and_sanity_modules"][0], self.dev["modules"][0]["module"]]
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "manifest.json"
+        with memory_directory() as directory:
+            path = directory / "manifest.json"
             doc["manifest_sha256"] = "0" * 64
             path.write_text(json.dumps(doc))
             with self.assertRaises(ValueError):
@@ -758,8 +996,8 @@ class HoldoutManifestTests(unittest.TestCase):
         rewritten.pop("manifest_sha256")
         rewritten["protocol_note"] = "After the freeze"
         rewritten["manifest_sha256"] = hashlib.sha256(json.dumps(rewritten, indent=2).encode()).hexdigest()
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "resealed.json"
+        with memory_directory() as directory:
+            path = directory / "resealed.json"
             path.write_text(json.dumps(rewritten))
             self.assertEqual(holdout_manifest.load_verified_manifest(path), rewritten)
             with self.assertRaises(ValueError):
@@ -768,9 +1006,14 @@ class HoldoutManifestTests(unittest.TestCase):
 
 class HoldoutCheckpointTests(unittest.TestCase):
     def setUp(self):
+        def target(name):
+            return dict(name=name, fq_name=name, clean_name="_cv2_" + name.replace(".", "_"),
+                        section_vars_count=0, never_exposed_in_dev=True, touches_dev_carrier_type=False)
         self.spec = dict(label="Toy", family=HOLDOUT_FAMILIES[0], module="Fixture/Toy.lean",
-                         targets=[{"fq_name": "Toy.first"}, {"fq_name": "Toy.second"}],
+                         targets=[target("Toy.first"), target("Toy.second")], extra_imports=[],
                          orderings={"source": [0, 1], "reversed": [1, 0]})
+        self.source_text = "import Init\ntheorem Toy.first : True := by trivial\ntheorem Toy.second : 1 = 1 := by rfl\n"
+        self.source = MemoryPath({self.spec["module"]: self.source_text})
         self.config = holdout.configuration("a" * 64, workers=4, module_jobs=4)
         rows = []
         for name, solved in (("Toy.second", True), ("Toy.first", False)):
@@ -807,6 +1050,31 @@ class HoldoutCheckpointTests(unittest.TestCase):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 self.validate(dict(self.cell, **{field: value}))
 
+    def test_configuration_binds_lean_path_and_compiled_environment(self):
+        configs = []
+        for path in ("/fixture/lean-path-a", "/fixture/lean-path-b"):
+            with patch.dict(os.environ, LEAN_PATH=path):
+                config = holdout.configuration(self.config["manifest_sha256"])
+            self.assertEqual(config["lean_path_env"], path)
+            self.assertEqual(config["lean_bin"], str(Path(lean.v2.LEAN_BIN).resolve()))
+            self.assertRegex(config["lean_bin_sha256"], r"^[0-9a-f]{64}$")
+            self.assertRegex(config["lean_env_sha256"], r"^[0-9a-f]{64}$")
+            configs.append(config)
+        self.assertNotEqual(configs[0], configs[1])
+        self.assertNotEqual(configs[0]["lean_env_sha256"], configs[1]["lean_env_sha256"])
+        self.assertNotEqual(holdout.digest(configs[0]), holdout.digest(configs[1]))
+        mismatched = dict(configs[0], lean_env_sha256=configs[1]["lean_env_sha256"])
+        body = dict(self.cell, config=mismatched)
+        with self.assertRaises(ValueError):
+            holdout.validate_checkpoint(dict(body, sha256=holdout.digest(body)), self.spec,
+                                        "reversed", "CTMR_v3", configs[0])
+        for field in ("lean_bin_sha256", "lean_env_sha256"):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                malformed = dict(configs[0], **{field: "invalid-sha"})
+                body = dict(self.cell, config=malformed)
+                holdout.validate_checkpoint(dict(body, sha256=holdout.digest(body)), self.spec,
+                                            "reversed", "CTMR_v3", malformed)
+
     def test_resealed_ledger_and_canonical_times(self):
         for index, field, value in ((0, "capped_time_ms", 10.12500001), (1, "capped_time_ms", 4999.99999999),
                                     (0, "call_bound", True), (1, "call_cap_truncations", 1),
@@ -834,10 +1102,10 @@ class HoldoutCheckpointTests(unittest.TestCase):
         bad = raw.replace('"capped_time_ms": 10.125,', '"capped_time_ms": 10.1250000000000000001,', 1)
         self.assertNotEqual(raw, bad)
         self.assertEqual(json.loads(raw), json.loads(bad))
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "rounded.json"
+        with memory_directory() as directory:
+            path = directory / "rounded.json"
             path.write_text(bad)
-            with self.assertRaises(ValueError):
+            with self.assertRaisesRegex(ValueError, "Noncanonical checkpoint number"):
                 holdout.read_checkpoint(path, self.spec, "reversed", "CTMR_v3", self.config)
 
     def test_resealed_standalone_replay(self):
@@ -849,14 +1117,30 @@ class HoldoutCheckpointTests(unittest.TestCase):
             with self.subTest(field=field, value=value), self.assertRaises(ValueError):
                 self.validate(dict(self.cell, replay_certified=dict(receipt, **{field: value})))
 
+    def test_both_checkpoint_validators_reject_resealed_marked_winners(self):
+        spec = holdout._ordered_spec(self.spec, "reversed")
+        arm = self.cell["arm"]
+        for tactic in ('trace "cai_v3_fixture"\nrfl', 'trace  "other"\nrfl', "let cai_v3_fixture := 1\nrfl"):
+            with self.subTest(tactic=tactic):
+                body = copy.deepcopy(self.cell)
+                record = body["per_theorem"][0]
+                winner, = record["attempts"]
+                record["win_tactic"] = winner["tactic"] = tactic
+                record["atoms_submitted"] = winner["atoms_submitted"] = count_tactic_atoms(tactic)
+                body["replay_certified"]["pairs_sha256"] = runner.digest([[record["fq_name"], tactic]])
+                cell = dict(body, sha256=runner.digest(body))
+                with self.assertRaises(ValueError):
+                    runner.check_cell(cell, spec, arm, self.config)
+                with self.assertRaises(ValueError):
+                    holdout.validate_checkpoint(cell, self.spec, "reversed", arm, self.config)
+
     def test_commit_resume_and_analyze_reject_the_same_invalid_cell(self):
         arms, orders = ("CTMR_v3",), ("reversed",)
         manifest = dict(manifest_sha256=self.config["manifest_sha256"], modules=[self.spec])
         invalid = copy.deepcopy(self.cell)
         invalid["per_theorem"][1]["capped_time_ms"] = 4999.99
         invalid["sha256"] = holdout.digest(invalid)
-        with tempfile.TemporaryDirectory() as folder:
-            directory = Path(folder)
+        with memory_directory() as directory, patch.object(lean.v2, "LEAN_SRC", self.source):
             path = holdout.checkpoint_path(directory, self.spec, "reversed", "CTMR_v3")
             # Only the synthetic body comes back from the mocked executor.
             with patch.object(holdout, "prepare_module", return_value=()), \
@@ -873,7 +1157,47 @@ class HoldoutCheckpointTests(unittest.TestCase):
                 valid = dict(self.cell, sha256=holdout.digest(self.cell))
                 holdout.atomic_json(path, valid)
                 holdout.run_module(self.spec, arms, orders, self.config, directory)
+                report = holdout.analyze(manifest, arms, orders, self.config, directory)
+                self.assertIs(report["independent_replay_verified"], True)
+                self.assertEqual(report["independent_replay_proofs"], valid["solved"])
             self.assertEqual(json.loads(path.read_text()), valid)
+
+    def test_resealed_false_proof_fails_live_read_resume_and_analysis(self):
+        arm, order = "CTMR_v3", "reversed"
+        self.spec["targets"][1].update(name="absurd_goal", fq_name="absurd_goal", clean_name="_cv2_absurd_goal")
+        source = self.source_text.replace("Toy.second : 1 = 1", "absurd_goal : False")
+        manifest = dict(manifest_sha256=self.config["manifest_sha256"], modules=[self.spec])
+        self.cell["per_theorem"][0]["fq_name"] = "absurd_goal"
+        self.cell["replay_certified"]["pairs_sha256"] = holdout.digest([["absurd_goal", "rfl"]])
+        self.validate(self.cell)  # The sealed ledger and its claimed success receipt are internally consistent.
+        sealed = dict(self.cell, sha256=holdout.digest(self.cell))
+        with memory_directory() as directory, \
+                patch.object(lean.v2, "LEAN_SRC", MemoryPath({self.spec["module"]: source})), \
+                patch.object(lean, "certify_full_arm_replay", wraps=lean.certify_full_arm_replay) as replay:
+            path = holdout.checkpoint_path(directory, self.spec, order, arm)
+            holdout.atomic_json(path, sealed)
+            with self.assertRaisesRegex(ValueError, "Independent Lean replay"):
+                holdout.read_checkpoint(path, self.spec, order, arm, self.config)
+            with self.assertRaisesRegex(ValueError, "Independent Lean replay"):
+                holdout.run_module(self.spec, (arm,), (order,), self.config, directory)
+            with self.assertRaisesRegex(ValueError, "Independent Lean replay"):
+                holdout.analyze(manifest, (arm,), (order,), self.config, directory)
+            self.assertEqual(replay.call_count, 3)
+            for call in replay.call_args_list:
+                (row, tactic), = call.args[2]
+                self.assertEqual((row["sig"], tactic), ("theorem _cv2_absurd_goal : False", "rfl"))
+
+    def test_empty_checkpoint_replays_its_header_in_lean(self):
+        cell = dict(per_theorem=[{"solved": False}], solved=0)
+        meta = dict(imports=["import Init"])
+        with patch.object(lean.v2, "run_lean_json", wraps=lean.v2.run_lean_json) as run:
+            holdout.verify_checkpoint_replay(cell, self.spec, replay_context=(meta, {}))
+            run.assert_called_once()
+            self.assertIn("import Init\n", run.call_args.args[0])
+            for declaration in ("#check missing_fixture_name", "axiom fixture_axiom : False"):
+                with self.subTest(declaration=declaration), self.assertRaisesRegex(ValueError, "Independent Lean replay"):
+                    context = dict(meta, preamble_decls=[declaration]), {}
+                    holdout.verify_checkpoint_replay(cell, self.spec, replay_context=context)
 
     def test_orderings_start_fresh_learners_and_verifiers(self):
         prepared = ({}, self.spec["targets"], "", [{}, {}], {}, {}, None)
@@ -894,15 +1218,14 @@ class HoldoutCheckpointTests(unittest.TestCase):
             backends.append(backend)
             return nullcontext(backend)
 
-        self.spec["extra_imports"] = []
         receipt = dict(self.cell["replay_certified"], expected_count=0, replayed_count=0)
-        with tempfile.TemporaryDirectory() as folder, \
+        with memory_directory() as directory, \
                 patch.object(holdout, "prepare_module", return_value=prepared) as prepare, \
                 patch.object(runner, "ProverV3", side_effect=learner), \
                 patch.object(lean, "LeanVerifierBackendV3", side_effect=verifier), \
                 patch.object(lean, "certify_full_arm_replay", side_effect=lambda *a, **kw: dict(receipt)):
             holdout.run_module(self.spec, ("CTMR_v3", "Flat_Strong"), ("source", "reversed"),
-                               self.config, Path(folder))
+                               self.config, directory)
             prepare.assert_called_once()
         self.assertEqual(len(sessions), 4)
         self.assertEqual(len(backends), 4)
@@ -919,7 +1242,14 @@ class HoldoutCheckpointTests(unittest.TestCase):
                   "from cai_v3.run_holdout_v2 import experiment_lock\n"
                   "with experiment_lock(Path(sys.argv[1])):\n"
                   "    print('locked', flush=True)\n    sys.stdin.readline()\n")
-        with tempfile.TemporaryDirectory() as folder:
+        try:
+            lock_directory = tempfile.TemporaryDirectory()
+        except OSError:
+            lock_directory = nullcontext(Path(__file__).resolve().parent)
+            json_directory = memory_directory()
+        else:
+            json_directory = nullcontext(Path(lock_directory.name))
+        with lock_directory as folder:
             with subprocess.Popen([sys.executable, "-B", "-c", script, folder], cwd=ROOT, text=True,
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE) as owner:
                 try:
@@ -929,8 +1259,8 @@ class HoldoutCheckpointTests(unittest.TestCase):
                 finally:
                     owner.kill()
                     owner.wait(timeout=5)
-            with holdout.experiment_lock(Path(folder)):
-                path = Path(folder) / "fixture.json"
+            with holdout.experiment_lock(Path(folder)), json_directory as directory:
+                path = directory / "fixture.json"
                 holdout.atomic_json(path, self.cell)
                 self.assertEqual(json.loads(path.read_text()), self.cell)
 

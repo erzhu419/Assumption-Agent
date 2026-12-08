@@ -10,10 +10,11 @@ import time
 
 from cai_v2.accounting import AttemptRecord, TheoremBudgetLedger, count_tactic_atoms
 from cai_v2.hegel_operators import RobustAmbiguityScheduler, extract_context_predicates
-from cai_v2.lean_backend import ALLOWED_TRUST_AXIOMS, parse_lean_goals
+from cai_v2.lean_backend import ALLOWED_TRUST_AXIOMS, extract_primary_goal_head, parse_lean_goals
 from cai_v2.prover_engine import (
     PRESET_ARMS, ContinualTheoremLibrary, UnifiedProverSession,
-    find_rel_path_tactics, peel_forall_and_implications, synthesize_generic_branch_closer,
+    _split_top_implication, find_rel_path_tactics, peel_forall_and_implications,
+    synthesize_generic_branch_closer,
 )
 from cai_v3.morphism_engine_v3 import (
     CompositionalMacroLibrary, MorphismEngineV3, conditional_guards, definition_unfold_tactics,
@@ -95,6 +96,36 @@ def _annotate_shared_choices(script, prefix):
 def _marker_prefix(row):
     ident = row.get("fq_name") or row["clean_name"]
     return "cai_v3_" + hashlib.sha256(ident.encode()).hexdigest()[:16] + "_"
+
+
+def has_trace_marker(tactic):
+    return "cai_v3_" in tactic or re.search(r'\btrace\s+"', tactic) is not None
+
+
+def _is_marked_win(win):
+    return "idioms" in win or bool(win.get("line_idioms")) or has_trace_marker(win["tactic"])
+
+
+def _is_constructor_prop_goal(state, type_info):
+    raw = state.get("raw_goal")
+    constants = state.get("raw_goal_constants") or ()
+    if raw:
+        if _split_top_implication(raw):
+            return False
+        match = re.match(r"[^\W\d][\w'!?]*(?:\.[^\W\d][\w'!?]*)*", raw.lstrip(" (@"))
+        head = match[0] if match else ""
+    else:
+        goal = state.get("goal", "")
+        head = constants[0] if constants else extract_primary_goal_head(goal)
+        first = goal.lstrip(" (@").partition(" ")[0]
+        if first.rsplit(".", 1)[-1] == head:
+            head = first
+    info = type_info.get(head, {})
+    fields = info.get("fields", ())
+    return bool(info.get("is_prop") and (
+        (info.get("kind") == "structure" and len(fields) >= 2)
+        or (info.get("kind") == "inductive" and len(info.get("constructors", ())) == 1 and fields)
+    ))
 
 
 def _bare_idiom(script):
@@ -275,7 +306,7 @@ class ProverV3:
                 tactic = f"by_cases {binder} : {guard}"
                 probe(tactic, 3.9, "P_BY_CASES")
                 push(tactic + " <;> simp_all", 4.8, "A_BY_CASES_SIMP", fixed=True)
-        if preds["is_iff"] or goal.startswith(("Equivalence ", "And ")):
+        if _is_constructor_prop_goal(state, self.type_info) or (not self.type_info and preds["is_iff"]):
             probe("constructor", 4.1, "P_CONSTR")
             push("constructor <;> simp_all", 3.4, "A_CONSTR_SIMP")
         if hvs:
@@ -303,8 +334,29 @@ class ProverV3:
             raise ValueError(f"Theorem already exposed in this stream: {identity}")
         self.exposed.add(identity)
         if self.baseline:
-            ledger = self.baseline.solve_theorem(row, state, backend, wall_cap_s, max_launched_calls,
-                                                 max_atoms, per_req_cap_s)
+            # The v2 baseline owns its search loop. Certify its batch result before
+            # that loop can credit a winner to the scheduler or stop searching.
+            def run_batch(meta, extra, row, items, proved_decls, ledger, **kwargs):
+                if ledger.attempts:
+                    kwargs["batch_idx"] = ledger.attempts[-1].batch_idx + 1
+                win, failures = backend.run_batch_with_ledger(
+                    meta, extra, row, items, proved_decls, ledger, **kwargs)
+                if win is not None and ledger.solved and _is_marked_win(win):
+                    if self._certify_marked_win(row, win, ledger, backend, proved_decls,
+                                                kwargs["batch_idx"], kwargs["per_req_cap_s"]):
+                        win = dict(win, tactic=ledger.win_tactic)
+                        # The baseline starts its own post-win timer on return from this batch.
+                        if not ledger.account_post_win_overhead((time.perf_counter() - ledger.t_end) * 1000):
+                            ledger.t_end = None
+                            win = None
+                    else:
+                        win = None
+                return win, failures
+
+            baseline_backend = copy.copy(backend)
+            baseline_backend.run_batch_with_ledger = run_batch
+            ledger = self.baseline.solve_theorem(row, state, baseline_backend, wall_cap_s,
+                                                 max_launched_calls, max_atoms, per_req_cap_s)
             if ledger.solved:
                 self.accepted_pairs.append((row, ledger.win_tactic))
             return ledger
@@ -338,10 +390,11 @@ class ProverV3:
             )
             if ledger.launched_calls == before:
                 break
-            start = time.perf_counter()
             if win is not None and ledger.solved:
-                self._commit(row, state, win, bundle, preds, ledger, backend, batch_idx, per_req_cap_s)
-                break
+                if self._commit(row, state, win, bundle, preds, ledger, backend, batch_idx, per_req_cap_s):
+                    break
+                batch_idx = ledger.attempts[-1].batch_idx
+            start = time.perf_counter()
             for item, out, timed_out, dt in failures:
                 self.scheduler.update(item["action_key"], preds, solved=False, worker_ms=dt, timed_out=timed_out)
                 self.lib.update_pivot_stats(item["tactic"], solved=False, timed_out=timed_out)
@@ -367,71 +420,117 @@ class ProverV3:
         ledger.finalize()
         return ledger
 
-    def _verified_idiom(self, row, win, ledger, backend, batch_idx, per_req_cap_s):
+    @staticmethod
+    def _winning_idiom(row, win):
         output = win.get("verified_output", "")
+        if not isinstance(output, str):
+            return None
+
         def chosen(marker, options):
+            if (not isinstance(options, (list, tuple)) or not options
+                    or any(not isinstance(opt, str) or not opt.strip() for opt in options)):
+                return None
             if len(options) == 1:
                 return options[0]
-            matches = re.findall(r"(?m)^(?:info: )?" + marker + r"(\d+)[ \t]*$", output)
-            if matches and int(matches[-1]) < len(options):
-                return options[int(matches[-1])]
+            matches = set(re.findall(r"(?m)^(?:info: )?" + re.escape(marker) + r"([0-9]+)[ \t]*$", output))
+            if len(matches) == 1:
+                index = matches.pop()
+                return next((opt for i, opt in enumerate(options) if str(i) == index), None)
             return None
 
         if "idioms" in win:
             tactic = chosen(_marker_prefix(row) + "branch_", win["idioms"])
         elif win.get("line_idioms"):
+            if not isinstance(win["line_idioms"], dict):
+                return None
             lines = win["tactic"].splitlines()
             for idx, options in win["line_idioms"].items():
+                if type(idx) is not int or not 0 <= idx < len(lines):
+                    return None
                 branch = chosen(f"{_marker_prefix(row)}line_{idx}_branch_", options)
                 if not branch:
                     return None
                 lines[idx] = ("· " if lines[idx].startswith("· ") else "") + branch
             tactic = "\n".join(lines)
         else:
-            return win["tactic"] if "first |" not in win["tactic"] else None
-        if not tactic:
-            return None
-        tactic = _bare_idiom(tactic)
+            tactic = win["tactic"]
+        return _bare_idiom(tactic) if tactic else None
+
+    def _certify_marked_win(self, row, win, ledger, backend, proved_decls, batch_idx, per_req_cap_s):
+        marked = next(a for a in reversed(ledger.attempts) if a.status == "proved")
+        marked.status = "marked_hit"
+        ledger.solved = False
+        ledger.win_tactic = ledger.win_source_kind = ledger.win_macro_id = None
+        ledger.win_axioms = []
+        ledger.atoms_on_winning_path = 0
+        ledger.t_end = None
+
+        tactic = self._winning_idiom(row, win)
+        if not tactic or has_trace_marker(tactic):
+            return False
         cost = count_tactic_atoms(tactic)
-        remaining = ledger.t_start + ledger.wall_cap_s - time.perf_counter()
-        if remaining <= 0.05 or not ledger.remaining_calls() or not ledger.can_submit_atoms(cost):
-            return None
+        remaining = ledger.remaining_wall_s()
+        if remaining <= 0.05:
+            marked.status = "late_ignored"
+            ledger.late_ignored_count += 1
+            ledger.wall_cap_refusals += 1
+            return False
+        if not ledger.remaining_calls():
+            ledger.call_cap_truncations += 1
+            return False
+        if not ledger.can_submit_atoms(cost):
+            ledger.atom_cap_truncations += 1
+            return False
+        if remaining < per_req_cap_s:
+            ledger.wall_cap_shortened_reqs += 1
         ledger.charge_submission(1, [tactic])
         ok, dt, out, timeout, axioms = backend.check_tactic_verified(
-            self.meta, self.extra_imports, row, tactic, self.lib.proved_decls,
+            self.meta, self.extra_imports, row, tactic, proved_decls,
             timeout_s=min(per_req_cap_s, remaining), allowed_axioms=ALLOWED_TRUST_AXIOMS,
         )
         elapsed = (time.perf_counter() - ledger.t_start) * 1000
-        valid = ok and elapsed <= ledger.wall_cap_s * 1000
+        if ok and not timeout and not set(axioms) - ALLOWED_TRUST_AXIOMS:
+            accepted = ledger.mark_solved(tactic, win["source_kind"], win.get("macro_id"), axioms, elapsed)
+            status = "proved" if accepted else "late_ignored"
+        else:
+            status = "timeout" if timeout else "failed"
         ledger.record_attempt(AttemptRecord(
-            batch_idx + 1, 0, tactic, cost, "idiom_verification", None,
-            "verified_idiom" if valid else "timeout" if timeout else "failed",
-            dt, elapsed, "" if valid else out[:240], axioms,
+            batch_idx + 1, 0, tactic, cost, win["source_kind"], win.get("macro_id"), status,
+            dt, elapsed, "" if status == "proved" else out[:240], axioms,
         ))
-        return tactic if valid else None
+        return ledger.solved
 
     def _commit(self, row, state, win, bundle, preds, ledger, backend, batch_idx, per_req_cap_s):
-        start = time.perf_counter()
+        marked = _is_marked_win(win)
+        if marked:
+            if not self._certify_marked_win(row, win, ledger, backend, self.lib.proved_decls,
+                                            batch_idx, per_req_cap_s):
+                return False
+            # mark_solved pins t_end to the perf_counter sample immediately after
+            # Lean returned. Include recording that receipt in the post-win work.
+            post_start = ledger.t_end
+        else:
+            post_start = time.perf_counter()
         scheduler = copy.deepcopy(self.scheduler)
         macros = copy.deepcopy(self.macros)
         pivots = self.lib.pivot_u.copy()
-        tactic = win["tactic"]
+        tactic = ledger.win_tactic
         verified = next(rec for rec in reversed(ledger.attempts) if rec.status == "proved")
         scheduler.update(win["action_key"], preds, solved=True, worker_ms=verified.worker_elapsed_ms,
                          timed_out=False)
-        if macros is not None:
-            idiom = self._verified_idiom(row, win, ledger, backend, batch_idx, per_req_cap_s)
-            if idiom:
-                if win.get("peeled"):
-                    macros.learn_verified(row["name"], idiom, state["peeled"], bundle["peeled"])
-                else:
-                    macros.learn_verified(row["name"], idiom, state, bundle)
+        if macros is not None and (marked or "first |" not in tactic):
+            if win.get("peeled"):
+                macros.learn_verified(row["name"], tactic, state["peeled"], bundle["peeled"])
+            else:
+                macros.learn_verified(row["name"], tactic, state, bundle)
         self.lib.update_pivot_stats(tactic, solved=True, timed_out=False)
         self.lib.add_verified(row, state, tactic)
-        if ledger.account_post_win_overhead((time.perf_counter() - start) * 1000):
+        if ledger.account_post_win_overhead((time.perf_counter() - post_start) * 1000):
             self.scheduler = scheduler
             self.macros = macros
-        else:
-            self.lib.rollback_theorem(row["clean_name"])
-            self.lib.pivot_u = pivots
-            self.accepted_pairs = self.lib.accepted_pairs
+            return True
+        self.lib.rollback_theorem(row["clean_name"])
+        self.lib.pivot_u = pivots
+        self.accepted_pairs = self.lib.accepted_pairs
+        ledger.t_end = None
+        return False

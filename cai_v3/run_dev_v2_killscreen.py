@@ -29,7 +29,7 @@ from cai_v2.lean_backend import (
 )
 from cai_v2.upstream_dag import UpstreamDAGIndex
 from cai_v3 import lean_backend_v3 as lean
-from cai_v3.prover_v3 import ProverV3
+from cai_v3.prover_v3 import ProverV3, has_trace_marker
 
 MANIFEST = ROOT / "cai_v2" / "holdout_manifest_v1.json"
 FROZEN_SHA = "40b4f6ae9ed375995cbd17b92021acb3e323a766d1ff73232f82fd2089870d07"
@@ -159,7 +159,8 @@ def check_cell(cell, spec, arm, config):
                 or r["capped_time_ms"] != (r["elapsed_ms"] if r["solved"] else 5000.0)):
             raise ValueError(f"Invalid three-ledger record for {r['fq_name']}")
         if r["solved"]:
-            if (not r["win_tactic"] or winners[0]["tactic"] != r["win_tactic"]
+            if (not isinstance(r["win_tactic"], str) or not r["win_tactic"] or has_trace_marker(r["win_tactic"])
+                    or winners[0]["tactic"] != r["win_tactic"]
                     or winners[0]["axioms"] != r["win_axioms"]
                     or set(r["win_axioms"]) - ALLOWED_TRUST_AXIOMS or r["elapsed_ms"] > 5000.0):
                 raise ValueError("Uncertified or late win")

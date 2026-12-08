@@ -34,7 +34,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from cai_v2.accounting import count_tactic_atoms
-from cai_v2.lean_backend import LEAN_BIN
+from cai_v2.lean_backend import ALLOWED_TRUST_AXIOMS, LEAN_BIN
 from cai_v3 import run_dev_v2_killscreen as dev
 from cai_v3.build_holdout_v2_manifest import (
     MANIFEST_PATH, atomic_write, load_verified_manifest as read_manifest, parse_candidate, payload_sha,
@@ -53,6 +53,60 @@ def load_verified_manifest(path=MANIFEST_PATH):
     if manifest["manifest_sha256"] != FROZEN_SHA:
         raise ValueError("Manifest differs from the preregistered Holdout-v2 freeze")
     return manifest
+
+
+@lru_cache(maxsize=None)
+def _cached_file_sha256(path, size, mtime_ns):
+    # Size and mtime invalidate the cache if a binary or compiled module changes.
+    sha = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            sha.update(chunk)
+    return sha.hexdigest()
+
+
+def _file_sha256(path):
+    info = path.stat()
+    return _cached_file_sha256(path, info.st_size, info.st_mtime_ns)
+
+
+def _olean_hashes(root):
+    """Include importable files under directory symlinks, under their search-path names."""
+    files = []
+
+    def visit(directory, ancestors):
+        for path in directory.iterdir():
+            if path.is_dir():
+                resolved = path.resolve(strict=True)
+                if resolved not in ancestors:
+                    visit(path, ancestors | {resolved})
+            elif path.suffix == ".olean" and path.is_file():
+                files.append((str(path.relative_to(root)), _file_sha256(path.resolve(strict=True))))
+
+    visit(root, {root})
+    return sorted(files)
+
+
+def _lean_environment():
+    binary = Path(LEAN_BIN).resolve(strict=True)
+    bin_sha = _file_sha256(binary)
+    libdir = Path(subprocess.check_output([LEAN_BIN, "--print-libdir"], text=True).strip()).resolve(strict=True)
+    raw = os.environ.get("LEAN_PATH", "")
+    entries = [Path(p).resolve() for p in raw.split(os.pathsep)] if raw else []
+    core = {}
+    for name in ("Init.olean", "Std.olean"):
+        for entry in (*entries, libdir):
+            path = entry / name
+            if path.is_file():
+                path = path.resolve(strict=True)
+                core[name] = (str(path), _file_sha256(path))
+                break
+        else:
+            raise ValueError(f"Cannot resolve compiled Lean module {name}")
+    extra = [(str(entry), _olean_hashes(entry)) for entry in entries if entry.is_dir()]
+    env_sha = digest([str(binary), bin_sha, str(libdir), raw, list(map(str, entries)), core, extra])
+    return dict(lean_bin=str(binary), lean_bin_sha256=bin_sha, lean_libdir=str(libdir),
+                lean_path_env=raw, lean_env_sha256=env_sha)
 
 
 def configuration(manifest_sha256, workers=4, module_jobs=4):
@@ -76,7 +130,7 @@ def configuration(manifest_sha256, workers=4, module_jobs=4):
         raise ValueError(f"Unexpected Lean version {version}")
     return dict(manifest_sha256=manifest_sha256, implementation_sha256=implementation,
                 lean=version, backend="persistent", workers=workers, module_jobs=module_jobs,
-                budget=dict(BUDGET))
+                budget=dict(BUDGET), **_lean_environment())
 
 
 def atomic_json(path, payload):
@@ -122,10 +176,11 @@ def validate_checkpoint(cell, spec, ordering, arm, config):
                 or digest(config) != digest(cell["config"])
                 or any(not _nonnegative_int(config[k]) or config[k] < 1 for k in ("workers", "module_jobs"))
                 or any(not re.fullmatch(r"[0-9a-f]{64}", config[k])
-                       for k in ("manifest_sha256", "implementation_sha256"))):
+                       for k in ("manifest_sha256", "implementation_sha256",
+                                 "lean_bin_sha256", "lean_env_sha256"))):
             raise ValueError("Checkpoint configuration mismatch")
         # This checks the content digest, arm/module/family identity, ordered FQ
-        # names, the proof/attempt ledger, caps, and the clean replay receipts
+        # names, the proof/attempt ledger, caps, marker-free winners and replay receipts
         # including the digest of the ordered list of accepted proofs.
         dev.check_cell(cell, _ordered_spec(spec, ordering), arm, config)
         if (any(not _nonnegative_int(cell[k]) for k in ("n", "solved", "call_bound_count"))
@@ -149,7 +204,7 @@ def validate_checkpoint(cell, spec, ordering, arm, config):
             if sum(a["status"] == "late_ignored" for a in row["attempts"]) != row["late_ignored"]:
                 raise ValueError("Inconsistent count of late attempts")
             for a in row["attempts"]:
-                if (a["status"] not in ("proved", "failed", "completed_tail", "verified_idiom",
+                if (a["status"] not in ("proved", "marked_hit", "failed", "completed_tail", "verified_idiom",
                                         "late_ignored", "timeout")
                         or not isinstance(a["tactic"], str) or not a["tactic"].strip()
                         or not _nonnegative_int(a["atoms_submitted"])
@@ -185,32 +240,60 @@ def _unique_fields(pairs):
     return obj
 
 
-def read_checkpoint(path, spec, ordering, arm, config):
+def read_checkpoint(path, spec, ordering, arm, config, *, replay_context=None):
     try:
         cell = json.loads(path.read_bytes(), parse_float=_checkpoint_number,
                           parse_constant=_checkpoint_number, object_pairs_hook=_unique_fields)
         validate_checkpoint(cell, spec, ordering, arm, config)
+        verify_checkpoint_replay(cell, spec, replay_context=replay_context)
         return cell
     except (OSError, ValueError) as exc:
         raise ValueError(f"Cannot use checkpoint {path}: {exc}") from exc
 
 
-def prepare_module(spec):
-    # Reconstruct exactly the effective header used in blind selection, including
-    # the scope of preamble commands. Only theorem interfaces reach the engine.
+def _load_replay_context(spec):
+    """Reconstruct the frozen header and select only the registered theorem interfaces."""
     meta, candidates = parse_candidate(spec["module"], max_cands=200)
     by_name = {r["fq_name"]: r for r in candidates}
     fields = ("sig", "name", "fq_name", "clean_name", "section_vars", "short_name")
     rows = []
     for target in spec["targets"]:
-        row = by_name[target["fq_name"]]
-        if (row["name"] != target["name"] or row["clean_name"] != target["clean_name"]
-                or len(row["section_vars"]) != target["section_vars_count"]):
-            raise ValueError(f"Theorem interface differs from manifest: {row['fq_name']}")
+        row = by_name.get(target["fq_name"])
+        if (row is None or row["name"] != target.get("name") or row["clean_name"] != target.get("clean_name")
+                or len(row["section_vars"]) != target.get("section_vars_count")):
+            raise ValueError(f"Theorem interface differs from manifest: {target['fq_name']}")
         rows.append({k: row[k] for k in fields})
     extra = spec["extra_imports"]
     header = "\n".join(dev.build_header(meta, extra)) + "\n"
     dev.assert_hidden(header, rows)
+    return meta, {row["fq_name"]: row for row in rows}
+
+
+def verify_checkpoint_replay(cell, spec, replay_context=None):
+    meta, by_fq = replay_context if replay_context is not None else _load_replay_context(spec)
+    proofs = [(by_fq[r["fq_name"]], r["win_tactic"]) for r in cell["per_theorem"] if r["solved"]]
+    live = dev.lean.certify_full_arm_replay(meta, spec["extra_imports"], proofs,
+                                           allowed_axioms=ALLOWED_TRUST_AXIOMS, timeout_s=90)
+    if (not isinstance(live, dict) or live.get("ok") is not True
+            or type(live.get("rc")) is not int or live["rc"] != 0
+            or live.get("has_axiom_decl") is not False or live.get("bad_axioms") != []
+            or live.get("timed_out") is not False or len(proofs) != cell["solved"]
+            or any(type(live.get(k)) is not int or live[k] != len(proofs)
+                   for k in ("replayed_count", "expected_count"))):
+        raise ValueError(f"Independent Lean replay failed for {spec['label']}: {live}")
+    if not proofs:
+        # The frozen certifier returns an empty receipt without elaborating the header.
+        header = "\n".join(dev.build_header(meta, spec["extra_imports"], max_heartbeats=400000)) + "\n"
+        rc, _, output, _, timed_out = dev.lean.run_lean_json(header, timeout_s=90)
+        if timed_out or rc != 0 or re.search(r"^\s*axiom\s+", header, re.M):
+            raise ValueError(f"Independent Lean replay failed for empty stream {spec['label']}: {output[-600:]}")
+
+
+def prepare_module(spec, replay_context=None):
+    meta, by_fq = replay_context if replay_context is not None else _load_replay_context(spec)
+    rows = [by_fq[t["fq_name"]] for t in spec["targets"]]
+    extra = spec["extra_imports"]
+    header = "\n".join(dev.build_header(meta, extra)) + "\n"
 
     def read_states(type_info=None):
         read = partial(dev.lean.get_initial_state, meta, extra, type_info=type_info)
@@ -235,14 +318,20 @@ def prepare_module(spec):
 
 def run_module(spec, arms, orderings, config, directory):
     prepared = None
+    replay_context = None
     for ordering in orderings:
         for arm in arms:
             path = checkpoint_path(directory, spec, ordering, arm)
             if path.exists():
-                read_checkpoint(path, spec, ordering, arm, config)
+                if replay_context is None:
+                    if prepared is None:
+                        replay_context = _load_replay_context(spec)
+                    else:
+                        replay_context = prepared[0], {r["fq_name"]: r for r in prepared[1]}
+                read_checkpoint(path, spec, ordering, arm, config, replay_context=replay_context)
                 continue
             if prepared is None:
-                prepared = prepare_module(spec)
+                prepared = prepare_module(spec, replay_context=replay_context)
             cell = dev.run_stream(_ordered_spec(spec, ordering), arm, config, prepared)
             cell["ordering"] = ordering
             del cell["sha256"]
@@ -264,20 +353,25 @@ def analyze(manifest, arms, orderings, config, directory):
         expected = configuration(frozen["manifest_sha256"], config["workers"], config["module_jobs"])
         if digest(config) != digest(expected):
             raise ValueError("Analysis configuration differs from the frozen run")
-    cells = {}
-    for spec in specs:
-        for ordering in orderings:
-            for arm in arms:
-                path = checkpoint_path(directory, spec, ordering, arm)
-                cell = read_checkpoint(path, spec, ordering, arm, config)
-                # Attempts and tactic strings can be large. Keep just the
-                # validated outcomes and provenance for paired analysis.
-                key = (spec["label"], ordering, arm)
-                cells[key] = dict(solved=cell["solved"], n=cell["n"], sha256=cell["sha256"],
-                                  per_theorem=[{k: r[k] for k in ("fq_name", "solved", "capped_time_ms")}
-                                               for r in cell["per_theorem"]])
+
+    def read_summary(stream):
+        spec, ordering, arm = stream
+        path = checkpoint_path(directory, spec, ordering, arm)
+        cell = read_checkpoint(path, spec, ordering, arm, config, replay_context=contexts[spec["label"]])
+        # Release large attempts and tactic strings in the worker after replay.
+        summary = dict(solved=cell["solved"], n=cell["n"], sha256=cell["sha256"],
+                       per_theorem=[{k: r[k] for k in ("fq_name", "solved", "capped_time_ms")}
+                                    for r in cell["per_theorem"]])
+        return (spec["label"], ordering, arm), summary
+
+    workers = max(1, min(16, config["module_jobs"] * config["workers"]))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        contexts = {spec["label"]: ctx for spec, ctx in zip(specs, pool.map(_load_replay_context, specs))}
+        streams = ((spec, o, a) for spec in specs for o in orderings for a in arms)
+        cells = dict(pool.map(read_summary, streams))
     report = analyze_validated_cells(specs, cells, arms, orderings, confirmatory_eligible=full)
-    report.update(config=config, checkpoint_hashes={"__".join(k): v["sha256"] for k, v in cells.items()})
+    report.update(config=config, checkpoint_hashes={"__".join(k): v["sha256"] for k, v in cells.items()},
+                  independent_replay_verified=True, independent_replay_proofs=sum(c["solved"] for c in cells.values()))
     return report
 
 

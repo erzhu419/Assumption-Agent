@@ -411,6 +411,9 @@ class MorphismEngineV3:
                     proof = f"{s['var']}.{field_name.rsplit('.', 1)[-1]}"
                     add(f"simp [{name}, {proof}]", "definition_equation", 6.78)
 
+        neg_var = "_cai_nh"
+        while neg_var in locals_:
+            neg_var += "_"
         for inj, ori in bundle["observers"]:
             forward = f"{inj}.symm" if ori else inj
             reverse = inj if ori else f"{inj}.symm"
@@ -426,7 +429,7 @@ class MorphismEngineV3:
                 for direction in ("", "← "):
                     add(f"rw [{direction}{inj}] at {h} <;> assumption", "injectivity", 6.1)
             for n in _unique(roles["CARRIER_THM"] + roles["P_CONT"] + roles["P_UP"]):
-                add(f"exact (not_congr {forward}).mpr {n}", "injectivity", 6.6)
+                add(f"exact fun {neg_var} => ({n}) ({forward}.mp {neg_var})", "injectivity", 6.6)
                 add(f"exact {n}.trans {reverse}", "injectivity", 6.6)
                 add(f"ext1; first | (simp [{inj}]) | (simpa using {n})", "injectivity", 6.5)
         for s in structures:
