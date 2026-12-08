@@ -257,6 +257,7 @@ class ContinualTheoremLibrary:
         self.forward_rules: Dict[str, List[dict]] = defaultdict(list)
         # Tactic-conditioned pivot utility (for simp vs grind vs rw_apply vs forward)
         self.pivot_u: Dict[Tuple[str, str], Tuple[int, float, int]] = defaultdict(lambda: (0, 0.0, 0))
+        self._created_index_keys: Dict[str, Dict[str, Set[str]]] = {}
 
     def add_verified(self, row: dict, state: dict, win_tactic: str) -> Set[str]:
         """Record a kernel-verified proof; returns its interface symbols for blanket invalidation."""
@@ -305,8 +306,13 @@ class ContinualTheoremLibrary:
             "goal": goal,
             "tokens": toks,
         }
+        created_keys: Dict[str, Set[str]] = {
+            "by_head": set(), "refl": set(), "symm": set(), "trans": set(), "fwd": set(),
+        }
         self.entries.append(entry)
         for h in set([phead] + heads + list(lhs_syms)):
+            if h not in self.by_head:
+                created_keys["by_head"].add(h)
             self.by_head[h].append(entry)
 
         # Algebraic relation lifting (refl / symm / trans)
@@ -315,13 +321,19 @@ class ContinualTheoremLibrary:
             rtag, gl, gr = brel
             rel_hyps = [parse_binary_rel(ty) for _, ty in state.get("hyps", [])]
             rel_hyps = [rh for rh in rel_hyps if rh is not None and rh[0] == rtag]
-            if gl == gr and len(rel_hyps) == 0 and nm not in self.refl_pivots[rtag]:
+            if gl == gr and len(rel_hyps) == 0 and nm not in self.refl_pivots.get(rtag, ()):
+                if rtag not in self.refl_pivots:
+                    created_keys["refl"].add(rtag)
                 self.refl_pivots[rtag].append(nm)
-            elif len(rel_hyps) == 1 and rel_hyps[0][1] == gr and rel_hyps[0][2] == gl and nm not in self.symm_pivots[rtag]:
+            elif len(rel_hyps) == 1 and rel_hyps[0][1] == gr and rel_hyps[0][2] == gl and nm not in self.symm_pivots.get(rtag, ()):
+                if rtag not in self.symm_pivots:
+                    created_keys["symm"].add(rtag)
                 self.symm_pivots[rtag].append(nm)
             elif len(rel_hyps) == 2:
                 (_, a1, b1), (_, a2, b2) = rel_hyps[0], rel_hyps[1]
-                if ((a1 == gl and b1 == a2 and b2 == gr) or (a2 == gl and b2 == a1 and b1 == gr)) and nm not in self.trans_pivots[rtag]:
+                if ((a1 == gl and b1 == a2 and b2 == gr) or (a2 == gl and b2 == a1 and b1 == gr)) and nm not in self.trans_pivots.get(rtag, ()):
+                    if rtag not in self.trans_pivots:
+                        created_keys["trans"].add(rtag)
                     self.trans_pivots[rtag].append(nm)
 
         # Unary forward-chaining elimination rules (`h : Prem → Conc`)
@@ -346,15 +358,19 @@ class ContinualTheoremLibrary:
                     "tokens": toks,
                 }
                 for key_h in set([ph] + [s for s in psyms if s not in ("Eq", "Iff", "Other")]):
-                    if all(x["name"] != nm for x in self.forward_rules[key_h]):
+                    if all(x["name"] != nm for x in self.forward_rules.get(key_h, ())):
+                        if key_h not in self.forward_rules:
+                            created_keys["fwd"].add(key_h)
                         self.forward_rules[key_h].append(f_rec)
 
+        self._created_index_keys[nm] = created_keys
         return set(heads) | lhs_syms | {phead}
 
     def rollback_theorem(self, clean_name: str) -> None:
-        """Complete atomic rollback of a revoked theorem across ALL primary & secondary library indexes!"""
+        """Complete atomic rollback preserving pre-existing empty buckets while removing newly created keys (`Codex P1-1`)."""
         if clean_name not in self.proved_names:
             return
+        created = self._created_index_keys.pop(clean_name, {})
         self.proved_names.discard(clean_name)
         if self.proved_decls and clean_name in self.proved_decls[-1]:
             self.proved_decls.pop()
@@ -363,27 +379,30 @@ class ContinualTheoremLibrary:
         self.entries = [e for e in self.entries if e["name"] != clean_name]
         self.lemma_sides.pop(clean_name, None)
         for h in list(self.by_head.keys()):
-            old_len = len(self.by_head[h])
             kept = [e for e in self.by_head[h] if e["name"] != clean_name]
             if kept:
                 self.by_head[h] = kept
-            elif old_len > 0:
+            elif h in created.get("by_head", ()):
                 del self.by_head[h]
-        for mp in (self.symm_pivots, self.refl_pivots, self.trans_pivots):
+            else:
+                self.by_head[h] = []
+        for mp, tag in ((self.symm_pivots, "symm"), (self.refl_pivots, "refl"), (self.trans_pivots, "trans")):
             for k in list(mp.keys()):
-                old_len = len(mp[k])
                 kept = [x for x in mp[k] if x != clean_name]
                 if kept:
                     mp[k] = kept
-                elif old_len > 0:
+                elif k in created.get(tag, ()):
                     del mp[k]
+                else:
+                    mp[k] = []
         for k in list(self.forward_rules.keys()):
-            old_len = len(self.forward_rules[k])
             kept = [fr for fr in self.forward_rules[k] if fr["name"] != clean_name]
             if kept:
                 self.forward_rules[k] = kept
-            elif old_len > 0:
+            elif k in created.get("fwd", ()):
                 del self.forward_rules[k]
+            else:
+                self.forward_rules[k] = []
 
     def update_pivot_stats(self, tactic: str, solved: bool, timed_out: bool) -> None:
         s = tactic.strip()
@@ -951,19 +970,20 @@ class UnifiedProverSession:
 
         # 5. Hegel Operator 2: Domain-Neutral Cross-Type Carrier Wormholes (OR premise-matched Flat_BridgeAssist!)
         if self.wormholes is not None:
-            for wh_it in self.wormholes.propose_wormhole_tactics(state):
+            for wh_it in self.wormholes.propose_wormhole_tactics(state, has_grind=self.has_grind):
                 push(
                     wh_it["tactic"], 3.9, wh_it["macro_id"],
                     source_kind=wh_it["source_kind"], macro_id=wh_it["macro_id"],
                     extra={"wormhole_key": wh_it["wormhole_key"]},
                 )
         elif self.bridge_helper is not None:
-            # Premise-matched control (`6 Pro Max` §4.4 / `Codex P0-6`): shares EXACT retrieval query,
-            # bridge-token translation, carrier selection, and caps with CTMR, WITHOUT `cases dv` unpacking!
+            # Premise-matched control (`6 Pro Max` §4.4 / `Codex P0-6`): shares EXACT retrieval,
+            # learned hyp-bridges, ordered alternatives, and 12-alt cap with CTMR, WITHOUT `cases dv`!
             for ba_it in self.bridge_helper.propose_bridge_assist_tactics(state, has_grind=self.has_grind):
                 push(
                     ba_it["tactic"], 3.9, ba_it["macro_id"],
                     source_kind=ba_it["source_kind"], macro_id=ba_it["macro_id"],
+                    extra={"wormhole_key": ba_it.get("wormhole_key")},
                 )
 
         # 6. Hegel Operator 3: Genuine Synthesized Typed Macro Bodies (ONLY when enabled!)
@@ -1054,6 +1074,11 @@ class UnifiedProverSession:
                     if (self.wormholes is not None and win_item.get("wormhole_key"))
                     else None
                 )
+                snap_bh = (
+                    self.bridge_helper.snapshot_mutable_state()
+                    if (self.bridge_helper is not None and win_item.get("wormhole_key"))
+                    else None
+                )
                 snap_piv = copy.deepcopy(self.lib.pivot_u) if self.lib is not None else None
 
                 win_tac = win_item["tactic"]
@@ -1070,6 +1095,8 @@ class UnifiedProverSession:
                         )
                 if self.wormholes is not None and win_item.get("wormhole_key"):
                     self.wormholes.record_wormhole_win(win_item, win_tac)
+                if self.bridge_helper is not None and win_item.get("wormhole_key"):
+                    self.bridge_helper.record_wormhole_win(win_item, win_tac)
                 if self.macros is not None:
                     is_rw = (win_item.get("source_kind") == "rewire_aufhebung")
                     if win_item.get("source_kind") in ("synthesized_macro", "rewire_aufhebung"):
@@ -1098,6 +1125,8 @@ class UnifiedProverSession:
                     self.macros = snap_macros
                     if self.wormholes is not None and snap_wh is not None:
                         self.wormholes.restore_mutable_state(snap_wh)
+                    if self.bridge_helper is not None and snap_bh is not None:
+                        self.bridge_helper.restore_mutable_state(snap_bh)
                     if self.lib is not None:
                         self.lib.rollback_theorem(row["clean_name"])
                         if snap_piv is not None:
@@ -1139,15 +1168,23 @@ class UnifiedProverSession:
                             f"CHILD_{fail_it['action_key']}", source_kind="probe_child",
                         )
 
-                        # B) Hegel Operator 2: Near-Miss Cross-Type Carrier Wormhole Refinement!
-                        if self.wormholes is not None and fail_it["tactic"].startswith("cases "):
+                        # B) Hegel Operator 2: Near-Miss Carrier Refinement (symmetric non-unpacking for BridgeAssist!)
+                        if fail_it["tactic"].startswith("cases "):
                             cvar = fail_it["tactic"].split()[1]
-                            for nm_it in self.wormholes.refine_wormhole_with_near_miss(cvar, state, res_goals):
-                                push(
-                                    nm_it["tactic"], 4.85, nm_it["macro_id"],
-                                    source_kind=nm_it["source_kind"], macro_id=nm_it["macro_id"],
-                                    extra={"wormhole_key": nm_it["wormhole_key"]},
-                                )
+                            if self.wormholes is not None:
+                                for nm_it in self.wormholes.refine_wormhole_with_near_miss(cvar, state, res_goals, unpack=True):
+                                    push(
+                                        nm_it["tactic"], 4.85, nm_it["macro_id"],
+                                        source_kind=nm_it["source_kind"], macro_id=nm_it["macro_id"],
+                                        extra={"wormhole_key": nm_it["wormhole_key"]},
+                                    )
+                            elif self.bridge_helper is not None:
+                                for nm_it in self.bridge_helper.refine_wormhole_with_near_miss(cvar, state, res_goals, unpack=False):
+                                    push(
+                                        nm_it["tactic"], 4.85, nm_it["macro_id"],
+                                        source_kind=nm_it["source_kind"], macro_id=nm_it["macro_id"],
+                                        extra={"wormhole_key": nm_it["wormhole_key"]},
+                                    )
 
                     # C) Hegel Operator 3: `V_frozen ∪̇ V_editable` Rewire on partial-progress Near-Misses!
                     if self.macros is not None and self.cfg.use_v_frozen_rewire:

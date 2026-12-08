@@ -153,11 +153,11 @@ def parse_file_preamble_and_theorems(rel_path: str, max_cands: int = 80) -> Tupl
         elif re.match(r"^(?:public\s+|meta\s+)*import\s+", s):
             imports.append(s)
         elif re.match(r"^variable\s+", s):
-            if _in_local_scope():
-                for fr in reversed(scope_stack):
-                    if (fr["kind"] == "section" and not fr["is_root_pub"]) or fr["kind"] == "namespace":
-                        fr["vars"].append(s)
-                        break
+            if scope_stack:
+                # Attach to innermost open scope (including top-level `public section`!) so if
+                # a top-level `public section` closes via `end` before later theorems, its variables
+                # expire cleanly instead of leaking into `preamble_decls` (`Codex P1-3`!).
+                scope_stack[-1]["vars"].append(s)
             else:
                 preamble_decls.append(s)
         elif re.match(r"^(?:universe|open|set_option)\s+", s):
@@ -169,8 +169,6 @@ def parse_file_preamble_and_theorems(rel_path: str, max_cands: int = 80) -> Tupl
             preamble_decls.append(s)
         elif re.match(r"^(?:(?:@\[[^\]]*\]\s*)?(?:public|private|noncomputable)\s+)*section(?:\s+([A-Za-z0-9_.]+))?\s*$", s):
             m_sec = re.match(r"^(?:(?:@\[[^\]]*\]\s*)?(?:public|private|noncomputable)\s+)*section(?:\s+([A-Za-z0-9_.]+))?\s*$", s)
-            # Only an outer top-level `public section` wraps the whole file; nested `public section`
-            # inside a namespace/section is a real local scope whose variables expire at `end`!
             is_pub = (s in ("public section", "@[expose] public section")) and (len(scope_stack) == 0)
             scope_stack.append({"kind": "section", "name": m_sec.group(1), "is_root_pub": is_pub, "vars": []})
             if is_pub:
@@ -178,7 +176,7 @@ def parse_file_preamble_and_theorems(rel_path: str, max_cands: int = 80) -> Tupl
         elif re.match(r"^end(?:\s+([A-Za-z0-9_.]+))?\s*$", s):
             m_end = re.match(r"^end(?:\s+([A-Za-z0-9_.]+))?\s*$", s)
             popped = _pop_end(m_end.group(1))
-            if any(fr["kind"] == "namespace" for fr in popped):
+            if any(fr["kind"] == "namespace" or fr.get("is_root_pub") for fr in popped):
                 preamble_decls.append(s)
 
     active_init_namespaces = [fr["name"] for fr in scope_stack if fr["kind"] == "namespace" and fr["name"]]
@@ -206,10 +204,8 @@ def parse_file_preamble_and_theorems(rel_path: str, max_cands: int = 80) -> Tupl
             i += 1
             continue
         if re.match(r"^variable\s+", s_line):
-            for fr in reversed(scope_stack):
-                if (fr["kind"] == "section" and not fr["is_root_pub"]) or fr["kind"] == "namespace":
-                    fr["vars"].append(s_line)
-                    break
+            if scope_stack:
+                scope_stack[-1]["vars"].append(s_line)
             i += 1
             continue
 
@@ -253,11 +249,7 @@ def parse_file_preamble_and_theorems(rel_path: str, max_cands: int = 80) -> Tupl
         else:
             # Lean 4 ALWAYS prefixes the open namespace (`namespace A; theorem A.foo` -> `A.A.foo`)!
             fq_name = f"{fq_prefix}.{name}" if fq_prefix else name
-        sec_vars = [
-            v for fr in scope_stack
-            if ((fr["kind"] == "section" and not fr["is_root_pub"]) or fr["kind"] == "namespace")
-            for v in fr["vars"]
-        ]
+        sec_vars = [v for fr in scope_stack for v in fr["vars"]]
         rows.append({
             "name": name,
             "fq_name": fq_name,
@@ -834,11 +826,22 @@ class LeanVerifierBackend:
                 self._pool.put(w)
 
     def warmup_prefix(self, prefix_code: str, timeout_s: float = 15.0) -> None:
-        """Warm all persistent workers on the shared module import header (amortized module startup)."""
+        """Warm all persistent workers on the shared module import header (FAIL-CLOSED on warmup failure!)."""
         if self.mode != "persistent":
             return
+
+        def _warm_one(w: _LSPWorker) -> Tuple[int, int, bool, str]:
+            rc, out, _, to = w.check_doc(prefix_code, timeout_s=timeout_s)
+            if rc != 0 or to:
+                # Retry once after respawn so a transient startup hiccup never leaves a cold worker
+                rc, out, _, to = w.check_doc(prefix_code, timeout_s=timeout_s)
+            return w.worker_id, rc, to, out[:200]
+
         with ThreadPoolExecutor(max_workers=self.n_workers) as ex:
-            list(ex.map(lambda w: w.check_doc(prefix_code, timeout_s=timeout_s), self._workers))
+            results = list(ex.map(_warm_one, self._workers))
+        failed = [(wid, rc, to, err) for wid, rc, to, err in results if rc != 0 or to]
+        if failed:
+            raise RuntimeError(f"FAIL-CLOSED persistent worker warmup_prefix failed: {failed}")
 
     def eval_code(self, code: str, timeout_s: float = 2.5) -> Tuple[int, str, float, bool]:
         if self.mode == "subprocess":
@@ -946,7 +949,7 @@ class LeanVerifierBackend:
             return None, []
 
         if rem_wall < per_req_cap_s:
-            ledger.wall_cap_shortened_reqs += 1
+            ledger.wall_cap_shortened_reqs += len(admitted)
         req_timeout = min(per_req_cap_s, rem_wall)
         tactics = [it["tactic"] for it in admitted]
         atom_counts = ledger.charge_submission(len(admitted), tactics)
@@ -1338,7 +1341,17 @@ def certify_full_arm_replay(
       - Every single accepted theorem has an explicit `#print axioms` receipt inside `allowed_axioms`!
     """
     if not accepted_pairs:
-        return {"ok": True, "replayed_count": 0, "expected_count": 0, "bad_axioms": [], "replay_ms": 0.0}
+        return {
+            "ok": True,
+            "has_axiom_decl": False,
+            "rc": 0,
+            "timed_out": False,
+            "replayed_count": 0,
+            "expected_count": 0,
+            "bad_axioms": [],
+            "replay_ms": 0.0,
+            "error_tail": "",
+        }
 
     hdr = build_header(meta, extra_imports, max_heartbeats=400000)
     chunks: List[str] = list(hdr) + [""]

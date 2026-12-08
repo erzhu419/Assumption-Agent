@@ -51,7 +51,8 @@ MANIFEST_PATH = WT / "cai_v2/holdout_manifest_v1.json"
 RESULTS_ROOT = WT / "cai_v2/results_stage2b"
 
 # Frozen named budget profiles (`Codex P0-3` / `6 Pro Max` §4.5):
-# prevents accidental default wall caps on request-budget sweeps and binds nonbinding-limit assertions!
+# Wall-only profiles set `per_req_cap_s == wall_cap_s` so remaining wall allowance is the SOLE
+# temporal governor (no artificial 2.5s request cap suppressing valid tactics within wall_cap_s!).
 BUDGET_PROFILES: Dict[str, dict] = {
     "wall_only_1s": {
         "profile": "wall_only_1s", "axis": "wall_only",
@@ -60,17 +61,17 @@ BUDGET_PROFILES: Dict[str, dict] = {
     },
     "wall_only_3s": {
         "profile": "wall_only_3s", "axis": "wall_only",
-        "wall_cap_s": 3.0, "max_calls": 200, "per_req_cap_s": 2.5, "max_atoms": None,
+        "wall_cap_s": 3.0, "max_calls": 200, "per_req_cap_s": 3.0, "max_atoms": None,
         "nonbinding_limit": "call_cap",
     },
     "wall_only_5s": {
         "profile": "wall_only_5s", "axis": "wall_only",
-        "wall_cap_s": 5.0, "max_calls": 200, "per_req_cap_s": 2.5, "max_atoms": None,
+        "wall_cap_s": 5.0, "max_calls": 200, "per_req_cap_s": 5.0, "max_atoms": None,
         "nonbinding_limit": "call_cap",
     },
     "wall_only_10s": {
         "profile": "wall_only_10s", "axis": "wall_only",
-        "wall_cap_s": 10.0, "max_calls": 200, "per_req_cap_s": 2.5, "max_atoms": None,
+        "wall_cap_s": 10.0, "max_calls": 200, "per_req_cap_s": 10.0, "max_atoms": None,
         "nonbinding_limit": "call_cap",
     },
     "req_budget_8": {
@@ -177,24 +178,106 @@ def validate_checkpoint(
         return False, "target_order_fq_mismatch"
 
     solved = payload.get("solved")
-    row_solved = sum(1 for r in per_thm if r.get("solved") is True)
+    if type(solved) is not int:
+        return False, "solved_not_int"
+
+    # Validate EVERY row's typed telemetry & cap-binding invariants (`Codex P0-2` + `P0-3`!)
+    row_solved = 0
+    row_wb = 0
+    row_cb = 0
+    row_ab = 0
+    sum_cap = 0.0
+    sum_el = 0.0
+    sum_cl = 0
+    sum_at = 0
+    wall_cap_ms = float(expected_budget["wall_cap_s"]) * 1e3
+    max_calls = int(expected_budget["max_calls"])
+    max_atoms = expected_budget.get("max_atoms")
+    for idx_r, r in enumerate(per_thm):
+        if type(r.get("solved")) is not bool:
+            return False, f"row_{idx_r}_solved_not_bool"
+        for fl_k in ("capped_time_ms", "elapsed_ms"):
+            val = r.get(fl_k)
+            if not isinstance(val, (int, float)) or isinstance(val, bool) or val < 0:
+                return False, f"row_{idx_r}_bad_{fl_k}"
+        for int_k in (
+            "launched_calls", "atoms_submitted", "wall_cap_refusals",
+            "wall_cap_shortened_reqs", "call_cap_truncations", "atom_cap_truncations", "late_ignored",
+        ):
+            val = r.get(int_k)
+            if type(val) is not int or val < 0:
+                return False, f"row_{idx_r}_bad_{int_k}"
+        for b_k in ("wall_bound", "call_bound", "atom_bound"):
+            if type(r.get(b_k)) is not bool:
+                return False, f"row_{idx_r}_bad_{b_k}"
+        # Row-level cap-binding consistency check (cannot hide a bound row behind False!)
+        must_wb = bool(
+            r["wall_cap_refusals"] > 0
+            or r["wall_cap_shortened_reqs"] > 0
+            or r["late_ignored"] > 0
+            or ((not r["solved"]) and r["elapsed_ms"] >= wall_cap_ms)
+        )
+        must_cb = bool(
+            r["call_cap_truncations"] > 0
+            or ((not r["solved"]) and r["launched_calls"] >= max_calls)
+        )
+        must_ab = bool(
+            r["atom_cap_truncations"] > 0
+            or (max_atoms is not None and (not r["solved"]) and r["atoms_submitted"] >= int(max_atoms))
+        )
+        if must_wb and not r["wall_bound"]:
+            return False, f"row_{idx_r}_wall_bound_inconsistent"
+        if must_cb and not r["call_bound"]:
+            return False, f"row_{idx_r}_call_bound_inconsistent"
+        if must_ab and not r["atom_bound"]:
+            return False, f"row_{idx_r}_atom_bound_inconsistent"
+
+        row_solved += int(r["solved"])
+        row_wb += int(r["wall_bound"])
+        row_cb += int(r["call_bound"])
+        row_ab += int(r["atom_bound"])
+        sum_cap += float(r["capped_time_ms"])
+        sum_el += float(r["elapsed_ms"])
+        sum_cl += int(r["launched_calls"])
+        sum_at += int(r["atoms_submitted"])
+
     if solved != row_solved:
         return False, "solved_count_mismatch"
+    if payload.get("wall_bound_count") != row_wb:
+        return False, "wall_bound_count_mismatch"
+    if payload.get("call_bound_count") != row_cb:
+        return False, "call_bound_count_mismatch"
+    if payload.get("atom_bound_count") != row_ab:
+        return False, "atom_bound_count_mismatch"
+    for agg_k, exp_v, tol in (
+        ("mean_capped_ms", sum_cap / expected_n, 0.1),
+        ("mean_wall_ms", sum_el / expected_n, 0.1),
+        ("mean_launched_calls", sum_cl / expected_n, 0.05),
+        ("mean_atoms_submitted", sum_at / expected_n, 0.05),
+    ):
+        av = payload.get(agg_k)
+        if not isinstance(av, (int, float)) or isinstance(av, bool) or abs(float(av) - exp_v) > tol:
+            return False, f"agg_mismatch_{agg_k}"
 
+    # Require ALL explicit typed replay certifier receipt fields (NO missing-key defaults! `Codex P0-2`)
     rep = payload.get("replay_certified")
     if not isinstance(rep, dict):
         return False, "missing_replay_certified"
     if rep.get("ok") is not True:
         return False, "replay_not_ok"
-    if rep.get("has_axiom_decl", False) is not False:
-        return False, "replay_has_axiom_decl"
-    if rep.get("timed_out", False) is not False:
-        return False, "replay_timed_out"
-    if rep.get("rc", 0) != 0:
-        return False, "replay_nonzero_rc"
-    if rep.get("bad_axioms"):
-        return False, "replay_bad_axioms"
-    if rep.get("replayed_count") != solved or rep.get("expected_count") != solved:
+    if "has_axiom_decl" not in rep or rep["has_axiom_decl"] is not False:
+        return False, "replay_has_axiom_decl_invalid"
+    if "timed_out" not in rep or rep["timed_out"] is not False:
+        return False, "replay_timed_out_invalid"
+    if "rc" not in rep or type(rep["rc"]) is not int or rep["rc"] != 0:
+        return False, "replay_rc_invalid"
+    if "bad_axioms" not in rep or not isinstance(rep["bad_axioms"], list) or len(rep["bad_axioms"]) != 0:
+        return False, "replay_bad_axioms_invalid"
+    if (
+        "replayed_count" not in rep or type(rep["replayed_count"]) is not int
+        or "expected_count" not in rep or type(rep["expected_count"]) is not int
+        or rep["replayed_count"] != solved or rep["expected_count"] != solved
+    ):
         return False, f"replay_counts_mismatch({rep.get('replayed_count')},{rep.get('expected_count')},{solved})"
     return True, "ok"
 
@@ -301,6 +384,10 @@ def run_module_holdout(
     Every single `(ordering, arm)` stream runs inside its OWN fresh, identically warmed
     `LeanVerifierBackend` so wall-clock timings carry ZERO cross-stream server/document state (`Codex P0-4`!).
     """
+    # Reject duplicate arms/orderings fail-closed at runner entry point (`Codex P0-2`)!
+    if len(set(arms)) != len(arms) or len(set(orderings)) != len(orderings):
+        raise RuntimeError(f"FAIL-CLOSED duplicate arms or orderings in run_module_holdout: arms={arms}, orderings={orderings}")
+
     label = mod_spec["label"]
     rel_path = mod_spec["module"]
     extra_imports = list(mod_spec["extra_imports"])
@@ -619,34 +706,49 @@ def analyze_experiment(
             lb = m["label"]
             m_rates = []
             m_caps = []
+            targets_by_fq = {tm["fq_name"]: tm for tm in m["targets"]}
             for o in orderings:
                 d = data[(lb, o, a)]
-                m_rates.append(d["solved"] / d["n"])
-                m_caps.append(d["mean_capped_ms"])
-                tot_solved += d["solved"]
-                tot_n += d["n"]
-                sum_capped += d["mean_capped_ms"] * d["n"]
-                sum_wall += d["mean_wall_ms"] * d["n"]
-                sum_calls += d["mean_launched_calls"] * d["n"]
-                sum_atoms += d["mean_atoms_submitted"] * d["n"]
-                sum_wall_b += d.get("wall_bound_count", 0)
-                sum_call_b += d.get("call_bound_count", 0)
-                sum_atom_b += d.get("atom_bound_count", 0)
+                # Derive ALL solve/time/cap/stratum aggregates strictly from validated row ledgers
+                # paired with frozen manifest target metadata (`Codex P0-2` + `P0-3`!)
+                rows_o = d["per_theorem"]
+                n_o = len(rows_o)
+                s_o = sum(1 for pt in rows_o if pt["solved"])
+                cap_o = sum(float(pt["capped_time_ms"]) for pt in rows_o)
+                wal_o = sum(float(pt["elapsed_ms"]) for pt in rows_o)
+                cl_o = sum(int(pt["launched_calls"]) for pt in rows_o)
+                at_o = sum(int(pt["atoms_submitted"]) for pt in rows_o)
+                wb_o = sum(1 for pt in rows_o if pt["wall_bound"] or pt["wall_cap_refusals"] > 0 or pt["wall_cap_shortened_reqs"] > 0 or pt["late_ignored"] > 0)
+                cb_o = sum(1 for pt in rows_o if pt["call_bound"] or pt["call_cap_truncations"] > 0)
+                ab_o = sum(1 for pt in rows_o if pt["atom_bound"] or pt["atom_cap_truncations"] > 0)
+
+                m_rates.append(s_o / n_o)
+                m_caps.append(cap_o / n_o)
+                tot_solved += s_o
+                tot_n += n_o
+                sum_capped += cap_o
+                sum_wall += wal_o
+                sum_calls += cl_o
+                sum_atoms += at_o
+                sum_wall_b += wb_o
+                sum_call_b += cb_o
+                sum_atom_b += ab_o
                 sum_wh += (d.get("wormholes") or {}).get("wormhole_wins", 0)
                 sum_mac += (d.get("macros") or {}).get("distinct_macro_win_theorems", 0)
                 sum_rw += (d.get("macros") or {}).get("rewired_aufhebung_wins", 0)
-                for pt in d["per_theorem"]:
+                for pt in rows_o:
                     sv = int(pt["solved"])
-                    if pt.get("never_exposed_in_dev"):
+                    mtm = targets_by_fq[pt["fq_name"]]
+                    if mtm.get("never_exposed_in_dev"):
                         strata_cnts["never_exposed_in_dev"][0] += sv
                         strata_cnts["never_exposed_in_dev"][1] += 1
-                    if pt.get("in_dev_upstream_dag"):
+                    if mtm.get("in_dev_upstream_dag"):
                         strata_cnts["in_dev_upstream_dag"][0] += sv
                         strata_cnts["in_dev_upstream_dag"][1] += 1
-                    if pt.get("in_dev_effective_header"):
+                    if mtm.get("in_dev_effective_header"):
                         strata_cnts["in_dev_effective_header"][0] += sv
                         strata_cnts["in_dev_effective_header"][1] += 1
-                    if pt.get("touches_dev_carrier_type"):
+                    if mtm.get("touches_dev_carrier_type"):
                         strata_cnts["shared_dev_carrier"][0] += sv
                         strata_cnts["shared_dev_carrier"][1] += 1
                     else:
@@ -658,8 +760,8 @@ def analyze_experiment(
         for f, mlist in sorted(fam_to_mods.items()):
             fam_solve_rate[a][f] = sum(mod_solve_rate[a][lb] for lb in mlist) / len(mlist)
         for o in orderings:
-            s_o = sum(data[(m["label"], o, a)]["solved"] for m in modules)
-            n_o = sum(data[(m["label"], o, a)]["n"] for m in modules)
+            s_o = sum(sum(1 for pt in data[(m["label"], o, a)]["per_theorem"] if pt["solved"]) for m in modules)
+            n_o = sum(len(data[(m["label"], o, a)]["per_theorem"]) for m in modules)
             ord_solve_rate[a][o] = s_o / max(1, n_o)
 
         arm_summary[a] = {
@@ -684,7 +786,7 @@ def analyze_experiment(
             },
         }
 
-    # Check nonbinding outer limit integrity (`Codex P0-3`)
+    # Check nonbinding outer limit integrity & frozen primary confirmatory settings (`Codex P0-3` + `P0-7`)
     nonbinding_limit = expected_budget.get("nonbinding_limit")
     nonbinding_violations = 0
     if nonbinding_limit == "call_cap":
@@ -693,9 +795,21 @@ def analyze_experiment(
         nonbinding_violations = sum(s["wall_bound_total"] for s in arm_summary.values())
     nonbinding_ok = (nonbinding_violations == 0)
 
+    primary_prof_name = (manifest.get("budgets") or {}).get("primary_profile", "wall_only_5s")
+    primary_profile_ok = (expected_budget == BUDGET_PROFILES.get(primary_prof_name))
+    req_boot = int((manifest.get("acceptance_gates") or {}).get("cluster_bootstrap_replicates", 20000))
+    n_boot_ok = (int(n_boot) >= req_boot)
+
     full_arms_ok = (set(arms) == set(manifest["preregistered_arms"]))
     full_ords_ok = (set(orderings) == set(manifest["preregistered_orderings"]))
-    confirmatory_eligible = bool(full_arms_ok and full_ords_ok and nonbinding_ok and (valid_cells == total_cells))
+    confirmatory_eligible = bool(
+        full_arms_ok
+        and full_ords_ok
+        and primary_profile_ok
+        and n_boot_ok
+        and nonbinding_ok
+        and (valid_cells == total_cells)
+    )
 
     # Fixed outcome-independent contrast family (`Codex P0-7`): ALWAYS uses exact `FIXED_CONTRAST_FAMILY`!
     comp_specs = [(cid, a, b) for cid, a, b in FIXED_CONTRAST_FAMILY if a in arms and b in arms]
@@ -768,6 +882,10 @@ def analyze_experiment(
         withheld_reasons.append("incomplete_preregistered_arms")
     if not full_ords_ok:
         withheld_reasons.append("incomplete_preregistered_orderings")
+    if not primary_profile_ok:
+        withheld_reasons.append(f"non_primary_profile({expected_budget.get('profile')}!={primary_prof_name})")
+    if not n_boot_ok:
+        withheld_reasons.append(f"insufficient_bootstrap_replicates({n_boot}<{req_boot})")
     if not nonbinding_ok:
         withheld_reasons.append(f"nonbinding_limit_bound({nonbinding_limit}={nonbinding_violations})")
 

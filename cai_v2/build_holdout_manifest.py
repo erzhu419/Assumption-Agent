@@ -124,12 +124,8 @@ def _transitive_imports_from_seeds(seeds: Sequence[str], cache: Dict[str, Set[st
 
 
 def _extract_import_names(imp_lines: Sequence[str]) -> List[str]:
-    names: List[str] = []
-    for ln in imp_lines:
-        m = re.match(r"^(?:public\s+|meta\s+)*import\s+([A-Za-z0-9_.]+)", ln.strip())
-        if m:
-            names.append(m.group(1))
-    return names
+    # Delegate to shared `_extract_clean_imports` so `import all Init.Core` parses as `Init.Core` (`Codex P1-5`!)
+    return _extract_clean_imports("\n".join(imp_lines))
 
 
 def probe_exact_names_in_effective_header(
@@ -163,6 +159,7 @@ def probe_exact_names_in_effective_header(
         err_lines: Set[int] = set()
         info_lines: Set[int] = set()
         hdr_errs: List[dict] = []
+        unexpected_errs: List[dict] = []
         for d in diags:
             sev = d.get("severity")
             ln = d.get("line")
@@ -175,10 +172,18 @@ def probe_exact_names_in_effective_header(
                 err_lines.add(ln)
                 if ln <= len(hdr):
                     hdr_errs.append(d)
+                else:
+                    msg_low = str(d.get("data", "")).lower()
+                    if not ("unknown constant" in msg_low or "unknown identifier" in msg_low):
+                        unexpected_errs.append(d)
             elif sev == "information":
                 info_lines.add(ln)
         if hdr_errs:
             raise RuntimeError(f"FAIL-CLOSED header error in visibility probe on {meta.get('module_name')}: {hdr_errs[:2]}")
+        if unexpected_errs:
+            raise RuntimeError(
+                f"FAIL-CLOSED non-unknown error in visibility probe on {meta.get('module_name')}: {unexpected_errs[:2]}"
+            )
         resolved_c: Set[str] = set()
         for ln_no, fq in line_to_fq.items():
             # Fail-closed completeness invariant: Lean MUST emit either info or error for every `#check`!
