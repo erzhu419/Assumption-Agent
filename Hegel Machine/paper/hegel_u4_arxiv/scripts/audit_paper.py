@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-PAPER = Path("/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-u4-perf-t2400/Hegel Machine/paper/hegel_u4_arxiv")
+PAPER = Path(__file__).resolve().parents[1]
 
 BANNED = ["dream-rsi", "dream_rsi", "the trinity", "discoveryrsi", "discovery-rsi", "tree-rsi", "tree rsi"]
 

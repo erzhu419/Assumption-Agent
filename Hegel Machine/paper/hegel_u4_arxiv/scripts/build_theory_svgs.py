@@ -19,7 +19,7 @@ from xml.sax.saxutils import escape
 import fitz
 import numpy as np
 
-BASE = Path("/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-u4-perf-t2400/Hegel Machine")
+BASE = Path(__file__).resolve().parents[3]
 FIG_DIR = BASE / "paper" / "hegel_u4_arxiv" / "figures"
 SVG_DIR = FIG_DIR / "svg_src"
 FIG_DIR.mkdir(parents=True, exist_ok=True)
@@ -139,9 +139,104 @@ def arrow_line(x1, y1, x2, y2, color=C["ink"], sw=1.7, dash="", head=7.2):
 
 def arrow_quad(x1, y1, cx, cy, x2, y2, color=C["ink"], sw=1.8, dash="", head=7.5):
     ang = math.atan2(y2 - cy, x2 - cx)
-    d = f' stroke-dasharray="{dash}"' if dash else ""
-    path = f'<path d="M {x1:.1f} {y1:.1f} Q {cx:.1f} {cy:.1f} {x2:.1f} {y2:.1f}" fill="none" stroke="{color}" stroke-width="{sw}"{d}/>'
+    if dash:
+        parts = [float(v) for v in dash.replace(" ", ",").split(",") if v]
+        d_on = parts[0] if parts else 5.0
+        d_off = parts[1] if len(parts) > 1 else 3.0
+        pts = []
+        for i in range(25):
+            t = i / 24.0
+            px = (1 - t) ** 2 * x1 + 2 * (1 - t) * t * cx + t ** 2 * x2
+            py = (1 - t) ** 2 * y1 + 2 * (1 - t) * t * cy + t ** 2 * y2
+            pts.append((px, py))
+        path = dashed_polyline(pts, color=color, sw=sw, dash_len=d_on, gap_len=d_off)
+    else:
+        path = f'<path d="M {x1:.1f} {y1:.1f} Q {cx:.1f} {cy:.1f} {x2:.1f} {y2:.1f}" fill="none" stroke="{color}" stroke-width="{sw}"/>'
     return path + "\n" + arrowhead(x2, y2, ang, color=color, size=head)
+
+
+def dashed_polyline(pts, color=C["ink"], sw=1.6, dash_len=6.0, gap_len=4.0, op=1.0):
+    """True vector dashed polyline (immune to PyMuPDF ignoring SVG stroke-dasharray)."""
+    if len(pts) < 2:
+        return ""
+    segs = []
+    oa = f' stroke-opacity="{op}"' if op < 1.0 else ""
+    drawing = True
+    rem = dash_len
+    for i in range(len(pts) - 1):
+        x1, y1 = pts[i]
+        x2, y2 = pts[i + 1]
+        seg_len = math.hypot(x2 - x1, y2 - y1)
+        if seg_len < 1e-6:
+            continue
+        pos = 0.0
+        while pos < seg_len - 1e-6:
+            step = min(rem, seg_len - pos)
+            t0 = pos / seg_len
+            t1 = (pos + step) / seg_len
+            if drawing:
+                sx0, sy0 = x1 + t0 * (x2 - x1), y1 + t0 * (y2 - y1)
+                sx1, sy1 = x1 + t1 * (x2 - x1), y1 + t1 * (y2 - y1)
+                segs.append(
+                    f'<line x1="{sx0:.1f}" y1="{sy0:.1f}" x2="{sx1:.1f}" y2="{sy1:.1f}" '
+                    f'stroke="{color}" stroke-width="{sw}"{oa} stroke-linecap="round"/>'
+                )
+            pos += step
+            rem -= step
+            if rem <= 1e-6:
+                drawing = not drawing
+                rem = dash_len if drawing else gap_len
+    return "\n".join(segs)
+
+
+def dashed_line(x1, y1, x2, y2, color=C["ink"], sw=1.6, dash_len=5.0, gap_len=3.5, op=1.0):
+    return dashed_polyline([(x1, y1), (x2, y2)], color=color, sw=sw, dash_len=dash_len, gap_len=gap_len, op=op)
+
+
+def dashed_circle(cx, cy, r, color=C["border"], sw=1.6, dash_len=6.0, gap_len=4.5, op=1.0, n_pts=96):
+    pts = [(cx + r * math.cos(2 * math.pi * i / n_pts), cy + r * math.sin(2 * math.pi * i / n_pts)) for i in range(n_pts + 1)]
+    return dashed_polyline(pts, color=color, sw=sw, dash_len=dash_len, gap_len=gap_len, op=op)
+
+
+def dashed_rect_stroke(x, y, w, h, rx=8.0, color=C["plum"], sw=1.6, dash_len=5.5, gap_len=3.5, op=1.0):
+    """True vector dashed rounded-rectangle outline (PyMuPDF-safe)."""
+    rx = min(rx, w / 2.0, h / 2.0)
+    pts = []
+    # Top edge
+    pts.append((x + rx, y))
+    pts.append((x + w - rx, y))
+    # Top-right arc
+    for k in range(1, 6):
+        a = -math.pi / 2 + (math.pi / 2) * k / 5.0
+        pts.append((x + w - rx + rx * math.cos(a), y + rx + rx * math.sin(a)))
+    # Right edge
+    pts.append((x + w, y + h - rx))
+    # Bottom-right arc
+    for k in range(1, 6):
+        a = (math.pi / 2) * k / 5.0
+        pts.append((x + w - rx + rx * math.cos(a), y + h - rx + rx * math.sin(a)))
+    # Bottom edge
+    pts.append((x + rx, y + h))
+    # Bottom-left arc
+    for k in range(1, 6):
+        a = math.pi / 2 + (math.pi / 2) * k / 5.0
+        pts.append((x + rx + rx * math.cos(a), y + h - rx + rx * math.sin(a)))
+    # Left edge
+    pts.append((x, y + rx))
+    # Top-left arc
+    for k in range(1, 6):
+        a = math.pi + (math.pi / 2) * k / 5.0
+        pts.append((x + rx + rx * math.cos(a), y + rx + rx * math.sin(a)))
+    return dashed_polyline(pts, color=color, sw=sw, dash_len=dash_len, gap_len=gap_len, op=op)
+
+
+def dashed_arrow_line(x1, y1, x2, y2, color=C["ink"], sw=1.6, dash_len=5.0, gap_len=3.2, head=6.5, op=1.0):
+    dx, dy = x2 - x1, y2 - y1
+    ang = math.atan2(dy, dx)
+    L = math.hypot(dx, dy)
+    shrink = min(head * 0.65, L * 0.3)
+    ex, ey = x2 - shrink * math.cos(ang), y2 - shrink * math.sin(ang)
+    return dashed_line(x1, y1, ex, ey, color=color, sw=sw, dash_len=dash_len, gap_len=gap_len, op=op) + "\n" + arrowhead(x2, y2, ang, color=color, size=head)
 
 
 def panel_card(x, y, w, h, badge, title, accent=C["navy"]):
@@ -273,11 +368,13 @@ def build_fig1():
     els.append(txt(416, 124, "Elevated Concept Contract  C'", size=10.4, fill=C["plum"], weight="bold"))
     els.append(txt(416, 141, "Shared parametric core & prior (μ, R)", size=8.8, fill=C["ink"]))
 
-    # Inheritance arrows
-    els.append(arrow_line(430, 154, 372, 198, color=C["plum"], sw=1.6, head=6.8))
-    els.append(arrow_line(552, 154, 610, 198, color=C["plum"], sw=1.6, head=6.8))
-    els.append(txt(386, 178, "specialize", size=8.5, fill=C["plum"], style="italic", anchor="end"))
-    els.append(txt(596, 178, "instantiate", size=8.5, fill=C["plum"], style="italic", anchor="start"))
+    # Upward Aufhebung lift (Domain A -> C') + Downward retro-relift (C' -> Domain A) + Instantiate (C' -> Domain B)
+    els.append(dashed_arrow_line(342, 199, 396, 155, color=C["terra"], sw=1.7, dash_len=4.5, gap_len=3.0, head=6.5))
+    els.append(txt(354, 174, "↑ lift", size=8.4, fill=C["terra"], weight="bold", anchor="end"))
+    els.append(arrow_line(432, 155, 384, 199, color=C["plum"], sw=1.6, head=6.6))
+    els.append(txt(417, 174, "↓ retro-relift", size=8.1, fill=C["plum"], style="italic", anchor="start"))
+    els.append(arrow_line(552, 155, 610, 199, color=C["plum"], sw=1.6, head=6.8))
+    els.append(txt(596, 177, "instantiate", size=8.4, fill=C["plum"], style="italic", anchor="start"))
 
     # Middle-Left: Domain A Law (Sage) with full-regime curve + dots
     els.append(rect(268, 200, 186, 58, fill=C["sage_bg"], stroke=C["sage"], sw=1.7, rx=8))
@@ -305,9 +402,11 @@ def build_fig1():
     els.append(pill(450, 182, 82, 18, "Wormhole w", C["sage"], C["sage"], C["white"], size=8.0))
     els.append(txt(491, 272, "Gauge & role map", size=8.0, fill=C["sage"], style="italic", anchor="middle"))
 
-    # Bottom-Left: Archived Limiting Case H0 (dashed) with low-regime curve
-    els.append(arrow_line(361, 258, 361, 294, color=C["steel"], sw=1.4, dash="4,2", head=6.0))
-    els.append(rect(268, 296, 186, 52, fill=C["surface"], stroke=C["steel_bd"], sw=1.2, rx=7, dash="4,2"))
+    # Bottom-Left: Archived Limiting Case H0 (true dashed border) with low-regime curve
+    els.append(dashed_arrow_line(361, 258, 361, 294, color=C["steel"], sw=1.4, dash_len=4.0, gap_len=2.8, head=6.0))
+    els.append(txt(369, 280, "archive limit", size=7.8, fill=C["steel"], style="italic"))
+    els.append(rect(268, 296, 186, 52, fill=C["surface"], stroke="none", sw=0, rx=7))
+    els.append(dashed_rect_stroke(268, 296, 186, 52, rx=7, color=C["steel_bd"], sw=1.3, dash_len=5.0, gap_len=3.2))
     low_only = [(t, 0.72 * (2.6 * t) / (1.0 + 2.6 * t)) for t in ts if t <= 0.58]
     els.append(mini_plot_box(
         276, 303, 52, 38, bg=C["white"], bd=C["steel_bd"],
@@ -320,6 +419,7 @@ def build_fig1():
 
     # Bottom-Right: Scoped Local Exception (Terra) with localized kick
     els.append(arrow_line(621, 258, 621, 294, color=C["terra"], sw=1.4, head=6.0))
+    els.append(txt(629, 280, "local split", size=7.8, fill=C["terra"], style="italic"))
     els.append(rect(528, 296, 186, 52, fill=C["terra_bg"], stroke=C["terra_bd"], sw=1.2, rx=7))
     els.append(mini_plot_box(
         536, 303, 52, 38, bg=C["white"], bd=C["terra_bd"],
@@ -387,25 +487,30 @@ def build_fig1():
 
     # Subtle Generation-0->1 inflection marker + descriptive callout in open wedge
     mx1, _ = pxy(3, 0)
-    els.append(f'<line x1="{mx1:.1f}" y1="{py0+4}" x2="{mx1:.1f}" y2="{py0+ph}" stroke="{C["plum_bd"]}" stroke-width="1.0" stroke-dasharray="3,2"/>')
-    els.append(rect(928, 148, 158, 34, fill=C["plum_bg"], stroke=C["plum"], sw=1.0, rx=6))
-    els.append(txt(1007, 162, "Post-Gen-0 Amortization", size=8.3, fill=C["plum"], weight="bold", anchor="middle"))
-    els.append(txt(1007, 175, "Calls/ep drops 1.00 → 0.44", size=8.0, fill=C["ink"], anchor="middle"))
-    els.append(arrow_line(928, 166, pxy(5, h_calls[5])[0] + 6, pxy(5, h_calls[5])[1] + 2, color=C["plum"], sw=1.2, head=5.5))
+    els.append(dashed_line(mx1, py0 + 4, mx1, py0 + ph, color=C["plum_bd"], sw=1.1, dash_len=4.0, gap_len=3.0))
+    els.append(txt(mx1 + 4, py0 + 13, "Gen 0 end", size=7.6, fill=C["plum"], style="italic"))
+    els.append(rect(924, 148, 164, 34, fill=C["plum_bg"], stroke=C["plum"], sw=1.0, rx=6))
+    els.append(txt(1006, 162, "Post-Gen-0 Amortization", size=8.3, fill=C["plum"], weight="bold", anchor="middle"))
+    els.append(txt(1006, 175, f"Gen-0 peak {h_calls.max():.2f} → {h_calls[-1]:.2f}", size=8.0, fill=C["ink"], anchor="middle"))
+    els.append(arrow_line(924, 166, pxy(5, h_calls[5])[0] + 6, pxy(5, h_calls[5])[1] + 2, color=C["plum"], sw=1.2, head=5.5))
 
-    # Plot the 4 real data curves (using explicit <path> + lighter tone for Archive so dash & hierarchy pop!)
+    # Plot the 4 real data curves (true vector dashes for Archive so visual hierarchy pops!)
     def draw_curve(vals, col, sw, dash="", op=1.0, hollow=False):
-        d_cmd = "M " + " L ".join(f"{pxy(i, vals[i])[0]:.1f},{pxy(i, vals[i])[1]:.1f}" for i in range(24))
-        da = f' stroke-dasharray="{dash}"' if dash else ""
-        oa = f' stroke-opacity="{op}"' if op < 1.0 else ""
-        els.append(f'<path d="{d_cmd}" fill="none" stroke="{col}" stroke-width="{sw}"{da}{oa} stroke-linecap="round"/>')
+        pts = [pxy(i, vals[i]) for i in range(24)]
+        if dash:
+            d_on, d_off = [float(v) for v in dash.split(",")]
+            els.append(dashed_polyline(pts, color=col, sw=sw, dash_len=d_on, gap_len=d_off, op=op))
+        else:
+            d_cmd = "M " + " L ".join(f"{x:.1f},{y:.1f}" for x, y in pts)
+            oa = f' stroke-opacity="{op}"' if op < 1.0 else ""
+            els.append(f'<path d="{d_cmd}" fill="none" stroke="{col}" stroke-width="{sw}"{oa} stroke-linecap="round"/>')
         ex, ey = pxy(23, vals[-1])
         fill_c = C["white"] if hollow else col
         stroke_c = col if hollow else C["white"]
         els.append(f'<circle cx="{ex:.1f}" cy="{ey:.1f}" r="3.4" fill="{fill_c}" stroke="{stroke_c}" stroke-width="1.3"/>')
 
-    draw_curve(a_calls, C["terra"], 1.5, dash="5,4", op=0.68, hollow=True)
-    draw_curve(a_zc, C["sage"], 1.5, dash="5,4", op=0.68, hollow=True)
+    draw_curve(a_calls, C["terra"], 1.6, dash="5,4", op=0.78, hollow=True)
+    draw_curve(a_zc, C["sage"], 1.6, dash="5,4", op=0.78, hollow=True)
     draw_curve(h_calls, C["terra"], 2.8)
     draw_curve(h_zc, C["sage"], 2.8)
 
@@ -431,7 +536,7 @@ def build_fig1():
 
     # Bottom takeaway strip
     els.append(rect(768, 391, 466, 20, fill=C["surface"], stroke="none", rx=4))
-    els.append(txt(1001, 405, "Real frontier scaling: zero-call closure triples while amortized LLM calls drop by 45%", size=8.9, fill=C["muted"], style="italic", anchor="middle"))
+    els.append(txt(1001, 405, "Controlled frontier scaling: zero-call closure rises 2.8× while amortized LLM calls drop 45%", size=8.7, fill=C["muted"], style="italic", anchor="middle"))
 
     save_svg_pdf_png("fig1_epistemic_rsi_overview", svg_wrap(W, H, "\n".join(els)))
 
@@ -446,8 +551,12 @@ def build_fig2():
     # Panel (a): Left — Crisp 2x2 Revision Phase Diagram
     els.append(panel_card(14, 12, 396, 496, "a", "2D Revision Phase Plane", C["navy"]))
 
-    qx, qy, qw, qh = 66, 72, 326, 286
+    qx, qy, qw, qh = 66, 80, 326, 276
     mx, my = qx + qw / 2, qy + qh / 2
+
+    # Crisp column header pills distinguishing Branch vs. Reweight
+    els.append(pill(qx + 8, 53, qw / 2 - 20, 20, "Branch (Structural)", C["plum_bg"], C["plum_bd"], C["plum"], size=8.6))
+    els.append(pill(mx + 12, 53, qw / 2 - 20, 20, "Reweight (Parametric)", C["sage_bg"], C["sage_bd"], C["sage"], size=8.6))
 
     # 4 clean quadrants
     quads = [
@@ -481,7 +590,7 @@ def build_fig2():
     els.append(txt(212, 495, "existing parametric forms fail systematically", size=9.0, fill=C["muted"], style="italic", anchor="middle"))
 
     # Panel (b): Center — 3 Miniature Visual Sketches (70% less text!)
-    els.append(panel_card(424, 12, 342, 496, "b", "Next-Layer Expansion Principles", C["plum"]))
+    els.append(panel_card(424, 12, 342, 496, "b", "Bit-MDL & Active Expansion Rules", C["plum"]))
 
     # Top single clean master equation pill (exact executed unified MDL!)
     els.append(rect(440, 56, 310, 42, fill=C["white"], stroke=C["plum_bd"], sw=1.2, rx=7))
@@ -504,20 +613,26 @@ def build_fig2():
     els.append(txt(584, 183, "or Schur rank-deficient:", size=9.0, fill=C["muted"]))
     els.append(txt(584, 202, "Do not over-split noise.", size=9.3, fill=C["sage"], weight="bold"))
 
-    # Sketch 2: Bit-Calibrated MDL Lift
+    # Sketch 2: Bit-Calibrated MDL Lift (discrete stacked code-length bar comparison)
     els.append(rect(440, 244, 310, 118, fill=C["white"], stroke=C["plum_bd"], sw=1.2, rx=8))
     els.append(txt(454, 264, "2. Bit-Calibrated MDL Lift", size=10.3, fill=C["plum"], weight="bold"))
     els.append(rect(456, 276, 114, 68, fill=C["surface"], stroke=C["border"], sw=0.8, rx=4))
-    # Energy landscape double well
-    well = "M 464 294 Q 484 328 500 306 Q 512 290 524 318 Q 540 344 562 292"
-    els.append(f'<path d="{well}" fill="none" stroke="{C["plum"]}" stroke-width="2.2"/>')
-    els.append(f'<circle cx="484" cy="312" r="3.6" fill="{C["terra"]}"/>')
-    els.append(f'<circle cx="541" cy="332" r="4.2" fill="{C["plum"]}"/>')
-    els.append(arrow_quad(488, 306, 514, 286, 537, 326, color=C["plum"], sw=1.3, dash="3,2", head=5.5))
-    els.append(txt(513, 340, "ΔJ < 0", size=8.2, fill=C["plum"], weight="bold", anchor="middle"))
-    els.append(txt(584, 298, "Shared structure lowers", size=9.3, fill=C["ink"], weight="bold"))
-    els.append(txt(584, 315, "graph + data code bits:", size=9.0, fill=C["muted"]))
-    els.append(txt(584, 334, "Compress via Concept Lift.", size=9.3, fill=C["plum"], weight="bold"))
+    # Discrete stacked bars: Local Splits (tall) vs. Concept Lift (short)
+    els.append(f'<line x1="462" y1="329" x2="564" y2="329" stroke="{C["slate"]}" stroke-width="0.9"/>')
+    # Bar 1: Local Splits = L_graph (terra, 26px) + L_NLL (slate, 16px)
+    els.append(rect(471, 303, 26, 26, fill=C["terra"], stroke="none", rx=2))
+    els.append(rect(471, 287, 26, 16, fill=C["slate"], stroke="none", rx=2))
+    els.append(txt(484, 340, "Splits", size=7.6, fill=C["terra"], weight="bold", anchor="middle"))
+    # Bar 2: Concept Lift = L_graph (plum, 15px) + L_NLL (sage, 10px)
+    els.append(rect(529, 314, 26, 15, fill=C["plum"], stroke="none", rx=2))
+    els.append(rect(529, 304, 26, 10, fill=C["sage"], stroke="none", rx=2))
+    els.append(txt(542, 340, "Lift", size=7.6, fill=C["plum"], weight="bold", anchor="middle"))
+    # Delta J < 0 arrow between tops
+    els.append(dashed_arrow_line(499, 289, 527, 304, color=C["plum"], sw=1.3, dash_len=3.0, gap_len=2.2, head=5.0))
+    els.append(txt(529, 289, "ΔJ < 0", size=7.6, fill=C["plum"], weight="bold", anchor="middle"))
+    els.append(txt(584, 296, "Shared structure lowers", size=9.3, fill=C["ink"], weight="bold"))
+    els.append(math_seq(584, 313, [("L", "italic"), ("graph", "sub"), (" + L", "norm"), ("NLL", "sub"), (" bits:", "norm")], size=9.0, fill=C["muted"]))
+    els.append(txt(584, 331, "Lift if Schur & Retain pass.", size=9.1, fill=C["plum"], weight="bold"))
 
     # Sketch 3: Disagreement-Based Active Probing
     els.append(rect(440, 376, 310, 118, fill=C["white"], stroke=C["ochre_bd"], sw=1.2, rx=8))
@@ -578,18 +693,21 @@ def build_fig2():
     els.append(arrow_line(bx1 + 12, by1 + bh - 14, bx1 + 12, by1 + 26, color=C["ink"], sw=1.1, head=5.0))
     els.append(txt(bx1 + bw - 10, by1 + bh - 3, "u", size=8.5, fill=C["muted"], anchor="end"))
     els.append(txt(bx1 + 6, by1 + 31, "y", size=8.5, fill=C["muted"], anchor="end"))
-    # True faint curve + jagged staircase (cleanly below inset header)
+    # True faint curve + jagged staircase + unseen tail u > u_max
+    umax_l = bx1 + 16 + 0.72 * 120
+    els.append(dashed_line(umax_l, by1 + 24, umax_l, by1 + bh - 14, color=C["slate"], sw=1.0, dash_len=3.0, gap_len=2.5))
+    els.append(txt(umax_l + 2, by1 + 33, "u>uₘₐₓ", size=6.8, fill=C["muted"]))
     true_l = [(bx1 + 16 + t * 120, by1 + bh - 18 - 66 * (t ** 1.65)) for t in [i / 14 for i in range(15)]]
-    els.append(f'<polyline points="{" ".join(f"{x:.1f},{y:.1f}" for x,y in true_l)}" fill="none" stroke="{C["slate"]}" stroke-width="1.4" stroke-dasharray="3,2"/>')
+    els.append(dashed_polyline(true_l, color=C["slate"], sw=1.3, dash_len=3.2, gap_len=2.5))
     stairs = [
         (bx1 + 16, by1 + bh - 20), (bx1 + 44, by1 + bh - 20),
-        (bx1 + 44, by1 + bh - 35), (bx1 + 74, by1 + bh - 35),
-        (bx1 + 74, by1 + bh - 55), (bx1 + 104, by1 + bh - 55),
-        (bx1 + 104, by1 + bh - 79), (bx1 + 136, by1 + bh - 79),
+        (bx1 + 44, by1 + bh - 33), (bx1 + 74, by1 + bh - 33),
+        (bx1 + 74, by1 + bh - 50), (bx1 + 102, by1 + bh - 50),
+        (bx1 + 136, by1 + bh - 50),
     ]
-    els.append(f'<polyline points="{" ".join(f"{x:.1f},{y:.1f}" for x,y in stairs)}" fill="none" stroke="{C["terra"]}" stroke-width="2.5"/>')
+    els.append(f'<polyline points="{" ".join(f"{x:.1f},{y:.1f}" for x,y in stairs)}" fill="none" stroke="{C["terra"]}" stroke-width="2.4"/>')
     els.append(txt(bx1 + bw / 2, by1 + 16, "Repeated Local Splits", size=9.2, fill=C["terra"], weight="bold", anchor="middle"))
-    els.append(txt(bx1 + bw / 2, by1 + bh + 16, "High MDL · Brittle Extrap.", size=8.8, fill=C["terra"], anchor="middle"))
+    els.append(txt(bx1 + bw / 2, by1 + bh + 16, "High MDL · Flat Extrap.", size=8.8, fill=C["terra"], anchor="middle"))
 
     # Center bold Plum Lift Arrow
     els.append(arrow_line(984, 374, 1044, 374, color=C["plum"], sw=3.0, head=9.0))
@@ -602,10 +720,16 @@ def build_fig2():
     els.append(arrow_line(bx2 + 12, by1 + bh - 14, bx2 + 12, by1 + 26, color=C["ink"], sw=1.1, head=5.0))
     els.append(txt(bx2 + bw - 10, by1 + bh - 3, "u", size=8.5, fill=C["muted"], anchor="end"))
     els.append(txt(bx2 + 6, by1 + 31, "y", size=8.5, fill=C["muted"], anchor="end"))
+    umax_r = bx2 + 16 + 0.72 * 120
+    els.append(dashed_line(umax_r, by1 + 24, umax_r, by1 + bh - 14, color=C["plum_bd"], sw=1.0, dash_len=3.0, gap_len=2.5))
+    els.append(txt(umax_r + 2, by1 + 33, "u>uₘₐₓ", size=6.8, fill=C["plum"]))
     true_r = [(bx2 + 16 + t * 120, by1 + bh - 18 - 66 * (t ** 1.65)) for t in [i / 16 for i in range(17)]]
-    els.append(f'<polyline points="{" ".join(f"{x:.1f},{y:.1f}" for x,y in true_r)}" fill="none" stroke="{C["plum"]}" stroke-width="2.9"/>')
-    for x, y in true_r[2::3]:
-        els.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="2.8" fill="{C["navy"]}"/>')
+    els.append(f'<polyline points="{" ".join(f"{x:.1f},{y:.1f}" for x,y in true_r)}" fill="none" stroke="{C["plum"]}" stroke-width="2.8"/>')
+    for idx_pt, (x, y) in enumerate(true_r[2::3]):
+        if x > umax_r:
+            els.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3.0" fill="{C["white"]}" stroke="{C["plum"]}" stroke-width="1.6"/>')
+        else:
+            els.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="2.8" fill="{C["navy"]}"/>')
     els.append(txt(bx2 + bw / 2, by1 + 16, "Unified Concept Law", size=9.2, fill=C["plum"], weight="bold", anchor="middle"))
     els.append(txt(bx2 + bw / 2, by1 + bh + 16, "Low MDL · Extrapolates", size=8.8, fill=C["plum"], weight="bold", anchor="middle"))
 
@@ -627,8 +751,9 @@ def build_fig3():
     els.append(panel_card(14, 12, 344, 476, "a", "Concentric Revision Blanket", C["navy"]))
     cx, cy = 186, 228
 
-    # Outer Unrelated Zone indicator + 3 concentric rings (spacious!)
-    els.append(f'<circle cx="{cx}" cy="{cy}" r="126" fill="{C["surface"]}" stroke="{C["border"]}" stroke-width="1.6" stroke-dasharray="5,4"/>')
+    # Outer Unrelated Zone indicator + 3 concentric rings (spacious, with true vector dashed outer ring!)
+    els.append(f'<circle cx="{cx}" cy="{cy}" r="126" fill="{C["surface"]}" stroke="none"/>')
+    els.append(dashed_circle(cx, cy, 126, color=C["slate"], sw=1.5, dash_len=6.0, gap_len=4.2))
     els.append(f'<circle cx="{cx}" cy="{cy}" r="88" fill="{C["steel_bg"]}" stroke="{C["steel"]}" stroke-width="1.9"/>')
     els.append(f'<circle cx="{cx}" cy="{cy}" r="45" fill="{C["terra_bg"]}" stroke="{C["terra"]}" stroke-width="2.2"/>')
 
@@ -646,96 +771,120 @@ def build_fig3():
     els.append(rect(274, 68, 68, 34, fill=C["white"], stroke=C["slate"], sw=1.1, rx=7))
     els.append(math_seq(285, 89, [("B", "italic"), ("0", "sub"), (" (0 drift)", "norm")], size=8.8, fill=C["muted"]))
 
-    # Crisp nesting & Lipschitz stopping pill (60% less text than Round 0!)
+    # Crisp nesting & Lipschitz stopping pill (centered symmetrically at x=186 with uniform italic B!)
     els.append(rect(32, 384, 308, 84, fill=C["white"], stroke=C["steel_bd"], sw=1.2, rx=8))
-    els.append(math_seq(74, 408, [
-        ("B", "italic"), ("edit", "sub"), (" ⊆ B", "norm"), ("verify", "sub"), (" ⊆ B", "norm"), ("inspect", "sub")
+    els.append(math_seq(116, 408, [
+        ("B", "italic"), ("edit", "sub"), (" ⊆ ", "norm"), ("B", "italic"), ("verify", "sub"), (" ⊆ ", "norm"), ("B", "italic"), ("inspect", "sub")
     ], size=11.0, fill=C["navy"], weight="bold"))
     els.append(txt(186, 432, "DAG Path-Sum Bound (or Guard / DAG Cut):", size=8.9, fill=C["muted"], anchor="middle"))
-    els.append(math_seq(96, 453, [
+    els.append(math_seq(122, 453, [
         ("δ", "italic"), ("w", "sub"), (" ≤ slack(w)  ⇒  Stop", "norm")
     ], size=10.4, fill=C["sage"], weight="bold"))
 
-    # Panel (b): Center — Asymmetric 3-Direction Blanket & Cut Boundaries
+    # Panel (b): Center — Asymmetric 3-Direction Blanket & Cut Boundaries (exact M->C->D1/D2/W topology + unified ring colors!)
     els.append(panel_card(372, 12, 492, 476, "b", "Asymmetric 3-Direction Blanket & Cut Boundaries", C["sage"]))
 
-    # Custom contoured Sage-Teal blanket polygon cleanly embracing Ancestor C, Conflict M, D1, D2, Peer W
-    # while carving AROUND D_exc and stopping BEFORE Family B!
-    poly = (
-        "M 526 78 C 585 68 655 76 675 112 C 690 140 698 182 770 198 "
-        "C 824 210 834 252 820 292 C 804 334 736 336 694 316 "
-        "C 662 300 632 302 606 346 C 584 384 522 394 468 380 "
-        "C 414 366 392 318 410 268 C 424 230 460 198 468 152 "
-        "C 476 108 486 84 526 78 Z"
-    )
-    els.append(f'<path d="{poly}" fill="{C["sage_bg"]}" fill-opacity="0.72" stroke="{C["sage"]}" stroke-width="2.0" stroke-dasharray="6,4"/>')
-    els.append(txt(388, 72, "Dynamic Revision", size=9.4, fill=C["sage"], weight="bold"))
-    els.append(txt(388, 85, "Blanket", size=9.4, fill=C["sage"], weight="bold"))
+    # Compact visual-grammar key matching Panel (a) concentric colors
+    els.append(rect(384, 52, 12, 10, fill=C["terra_bg"], stroke=C["terra"], sw=1.4, rx=3))
+    els.append(math_seq(400, 61, [("B", "italic"), ("edit", "sub")], size=8.4, fill=C["terra"], weight="bold"))
+    els.append(rect(430, 52, 12, 10, fill=C["steel_bg"], stroke=C["steel"], sw=1.4, rx=3))
+    els.append(math_seq(446, 61, [("B", "italic"), ("verify", "sub")], size=8.4, fill=C["steel"], weight="bold"))
+    els.append(f'<circle cx="492" cy="57" r="5.0" fill="{C["rose"]}"/>')
+    els.append(txt(492, 60.0, "×", size=7.8, fill=C["white"], weight="bold", anchor="middle"))
+    els.append(txt(501, 61, "Cut", size=8.2, fill=C["rose"], weight="bold"))
 
-    # Nodes inside blanket
-    # Shared Ancestor C (Plum, top)
-    els.append(rect(510, 90, 144, 46, fill=C["plum_bg"], stroke=C["plum"], sw=1.8, rx=8))
-    els.append(txt(582, 111, "Shared Ancestor  C", size=10.5, fill=C["plum"], weight="bold", anchor="middle"))
-    els.append(txt(582, 127, "Concept Contract core", size=8.6, fill=C["ink"], anchor="middle"))
+    # Outer B_verify closure contour (Solid Steel Blue — 100% matched to Panel a!) wrapping C, M, D1, D2, W
+    # while cleanly carving OUTSIDE Family B, D_exc, and multi-hop W2!
+    bverify_pts = [
+        (518, 74), (646, 74), (676, 92), (724, 132), (788, 174),
+        (792, 206), (786, 248), (748, 266), (674, 256), (636, 286),
+        (626, 356), (596, 376), (452, 376), (424, 344), (422, 280),
+        (380, 244), (378, 174), (428, 126), (484, 84), (518, 74),
+    ]
+    bverify_d = "M " + " L ".join(f"{x:.1f} {y:.1f}" for x, y in bverify_pts) + " Z"
+    els.append(f'<path d="{bverify_d}" fill="{C["steel_bg"]}" fill-opacity="0.72" stroke="{C["steel"]}" stroke-width="1.8" stroke-linejoin="round"/>')
 
-    # Conflict Mechanism M (Terracotta, center)
-    els.append(rect(512, 198, 140, 48, fill=C["terra_bg"], stroke=C["terra"], sw=2.1, rx=8))
-    els.append(txt(582, 219, "Conflict Node  M", size=10.8, fill=C["terra"], weight="bold", anchor="middle"))
-    els.append(txt(582, 236, "Edit trigger (Sentinel)", size=8.6, fill=C["ink"], anchor="middle"))
+    # Inner B_edit core contour (Terracotta — unified with Panel a!) wrapping Conflict M + Shared Ancestor C
+    bedit_pts = [
+        (506, 80), (650, 80), (656, 134), (566, 152), (506, 246),
+        (386, 246), (384, 178), (446, 128), (506, 80),
+    ]
+    bedit_d = "M " + " L ".join(f"{x:.1f} {y:.1f}" for x, y in bedit_pts) + " Z"
+    els.append(f'<path d="{bedit_d}" fill="{C["terra_bg"]}" fill-opacity="0.78" stroke="{C["terra"]}" stroke-width="1.6"/>')
 
-    # Upward attribution M -> C
-    els.append(arrow_line(582, 198, 582, 138, color=C["plum"], sw=2.1, head=7.5))
-    els.append(txt(590, 172, "↑ Upward lift", size=8.8, fill=C["plum"], weight="bold"))
+    # --- NODES INSIDE B_edit & B_verify ---
+    # 1. Shared Ancestor C (Plum, top-center)
+    els.append(rect(510, 86, 138, 44, fill=C["plum_bg"], stroke=C["plum"], sw=1.8, rx=8))
+    els.append(txt(579, 106, "Shared Ancestor  C", size=10.1, fill=C["plum"], weight="bold", anchor="middle"))
+    els.append(txt(579, 122, "Concept Contract core", size=8.3, fill=C["ink"], anchor="middle"))
 
-    # Downward verified peers D1, D2 (Steel)
-    els.append(rect(422, 310, 82, 44, fill=C["steel_bg"], stroke=C["steel"], sw=1.6, rx=7))
-    els.append(txt(463, 330, "Peer  D₁", size=10.2, fill=C["steel"], weight="bold", anchor="middle"))
-    els.append(txt(463, 345, "Relifted", size=8.5, fill=C["ink"], anchor="middle"))
+    # 2. Conflict Mechanism M (Terracotta, mid-left)
+    els.append(rect(390, 192, 110, 46, fill=C["white"], stroke=C["terra"], sw=2.1, rx=8))
+    els.append(txt(445, 212, "Conflict Node M", size=9.6, fill=C["terra"], weight="bold", anchor="middle"))
+    els.append(txt(445, 229, "Edit trigger", size=8.2, fill=C["ink"], anchor="middle"))
 
-    els.append(rect(520, 310, 82, 44, fill=C["steel_bg"], stroke=C["steel"], sw=1.6, rx=7))
-    els.append(txt(561, 330, "Peer  D₂", size=10.2, fill=C["steel"], weight="bold", anchor="middle"))
-    els.append(txt(561, 345, "Relifted", size=8.5, fill=C["ink"], anchor="middle"))
+    # Arrow 1: Upward attribution M -> C
+    els.append(arrow_line(466, 192, 540, 132, color=C["plum"], sw=2.1, head=7.2))
+    els.append(txt(458, 158, "1. ↑ Upward lift", size=8.2, fill=C["plum"], weight="bold", anchor="middle"))
 
-    els.append(arrow_line(542, 246, 476, 308, color=C["steel"], sw=1.8, head=7.0))
-    els.append(arrow_line(572, 246, 562, 308, color=C["steel"], sw=1.8, head=7.0))
-    els.append(txt(434, 286, "↓ Downward", size=8.8, fill=C["steel"], weight="bold"))
+    # 3. Downward verified peers D1, D2 (Steel) — descend DIRECTLY from Shared Ancestor C!
+    els.append(rect(438, 320, 80, 44, fill=C["white"], stroke=C["steel"], sw=1.6, rx=7))
+    els.append(txt(478, 340, "Peer  D₁", size=9.8, fill=C["steel"], weight="bold", anchor="middle"))
+    els.append(txt(478, 355, "Relifted", size=8.2, fill=C["ink"], anchor="middle"))
 
-    # Horizontal Wormhole Peer W (Sage, right)
-    els.append(rect(706, 218, 108, 52, fill=C["white"], stroke=C["sage"], sw=1.8, rx=8))
-    els.append(txt(760, 240, "Wormhole Peer", size=9.8, fill=C["sage"], weight="bold", anchor="middle"))
-    els.append(txt(760, 257, "W (gauge map)", size=8.8, fill=C["ink"], anchor="middle"))
-    els.append(arrow_line(652, 224, 704, 238, color=C["sage"], sw=2.1, head=7.5))
-    els.append(txt(680, 214, "→ Wormhole", size=8.6, fill=C["sage"], weight="bold", anchor="middle"))
+    els.append(rect(534, 320, 80, 44, fill=C["white"], stroke=C["steel"], sw=1.6, rx=7))
+    els.append(txt(574, 340, "Peer  D₂", size=9.8, fill=C["steel"], weight="bold", anchor="middle"))
+    els.append(txt(574, 355, "Relifted", size=8.2, fill=C["ink"], anchor="middle"))
 
-    # Guarded Local Exception D_exc OUTSIDE blanket with Crimson (x) Cut!
-    els.append(rect(632, 366, 98, 44, fill=C["ochre_bg"], stroke=C["ochre"], sw=1.4, rx=7))
-    els.append(math_seq(656, 386, [("D", "bold"), ("exc", "sub"), (" (Guard)", "norm")], size=9.4, fill=C["ochre"]))
-    els.append(txt(681, 402, "Preserved intact", size=8.2, fill=C["muted"], anchor="middle"))
-    els.append(f'<line x1="612" y1="246" x2="664" y2="366" stroke="{C["rose"]}" stroke-width="1.6" stroke-dasharray="4,3"/>')
-    els.append(f'<circle cx="639" cy="310" r="10.5" fill="{C["rose"]}"/>')
-    els.append(txt(639, 314.5, "×", size=13.5, fill=C["white"], weight="bold", anchor="middle"))
+    els.append(arrow_line(560, 130, 488, 318, color=C["steel"], sw=1.8, head=6.8))
+    els.append(arrow_line(578, 130, 574, 318, color=C["steel"], sw=1.8, head=6.8))
+    els.append(txt(524, 286, "2. ↓ Relift", size=8.4, fill=C["steel"], weight="bold", anchor="middle"))
 
-    # Unrelated Family B OUTSIDE blanket with Crimson (x) Cut!
-    els.append(rect(744, 86, 106, 62, fill=C["white"], stroke=C["slate"], sw=1.4, rx=8))
-    els.append(txt(797, 108, "Family B", size=10.4, fill=C["navy"], weight="bold", anchor="middle"))
-    els.append(txt(797, 124, "False-sharing", size=8.5, fill=C["muted"], anchor="middle"))
-    els.append(txt(797, 138, "control (0 drift)", size=8.5, fill=C["sage"], weight="bold", anchor="middle"))
-    els.append(f'<line x1="654" y1="114" x2="744" y2="114" stroke="{C["rose"]}" stroke-width="1.8" stroke-dasharray="4,3"/>')
-    els.append(f'<circle cx="700" cy="114" r="10.5" fill="{C["rose"]}"/>')
-    els.append(txt(700, 118.5, "×", size=13.5, fill=C["white"], weight="bold", anchor="middle"))
+    # 4. Horizontal Wormhole Peer W (Sage, mid-right inside B_verify) from C
+    els.append(rect(676, 192, 98, 48, fill=C["white"], stroke=C["sage"], sw=1.8, rx=8))
+    els.append(txt(725, 213, "Wormhole Peer", size=9.2, fill=C["sage"], weight="bold", anchor="middle"))
+    els.append(txt(725, 229, "W (gauge map)", size=8.2, fill=C["ink"], anchor="middle"))
+    els.append(arrow_line(634, 130, 710, 190, color=C["sage"], sw=2.0, head=7.0))
+    els.append(txt(702, 155, "3. → Wormhole", size=8.1, fill=C["sage"], weight="bold", anchor="middle"))
 
-    # Clean 1-line bottom summary (no wall of text!)
-    els.append(rect(390, 434, 456, 34, fill=C["white"], stroke=C["rose_bd"], sw=1.0, rx=7))
-    els.append(txt(618, 455, "Cut boundaries (×) block cross-family spillover while preserving guarded local exceptions", size=9.1, fill=C["navy"], weight="bold", anchor="middle"))
+    # --- CUT BOUNDARIES OUTSIDE B_verify ---
+    # Cut A: Unrelated Family B (top-right, C --x-- Family B)
+    els.append(rect(744, 78, 108, 60, fill=C["white"], stroke=C["slate"], sw=1.4, rx=8))
+    els.append(txt(798, 99, "Family B", size=10.0, fill=C["navy"], weight="bold", anchor="middle"))
+    els.append(txt(798, 115, "False-sharing", size=8.2, fill=C["muted"], anchor="middle"))
+    els.append(txt(798, 129, "control (0 drift)", size=8.2, fill=C["sage"], weight="bold", anchor="middle"))
+    els.append(dashed_line(648, 108, 744, 108, color=C["rose"], sw=1.7, dash_len=4.5, gap_len=3.0))
+    els.append(f'<circle cx="696" cy="108" r="9.5" fill="{C["rose"]}"/>')
+    els.append(txt(696, 112.0, "×", size=12.5, fill=C["white"], weight="bold", anchor="middle"))
 
-    # Panel (c): Right — Propagation Regimes Compared (Clean visual badges, zero raw decimals!)
+    # Cut B: Guarded Local Exception D_exc (bottom-right, C --x-- D_exc!)
+    els.append(rect(638, 376, 100, 44, fill=C["ochre_bg"], stroke=C["ochre"], sw=1.4, rx=7))
+    els.append(math_seq(660, 396, [("D", "bold"), ("exc", "sub"), (" (Guard)", "norm")], size=9.2, fill=C["ochre"]))
+    els.append(txt(688, 412, "Preserved intact", size=8.0, fill=C["muted"], anchor="middle"))
+    els.append(dashed_line(606, 130, 676, 376, color=C["rose"], sw=1.6, dash_len=4.5, gap_len=3.0))
+    els.append(f'<circle cx="648" cy="278" r="9.5" fill="{C["rose"]}"/>')
+    els.append(txt(648, 282.0, "×", size=12.5, fill=C["white"], weight="bold", anchor="middle"))
+
+    # Cut C: Non-transitive multi-hop wormhole cut W --x-- W2 (Eq. 4: eps_total > tau)
+    els.append(rect(764, 294, 88, 46, fill=C["surface"], stroke=C["slate"], sw=1.2, rx=7))
+    els.append(math_seq(790, 313, [("Peer W", "bold"), ("2", "sub")], size=9.0, fill=C["muted"]))
+    els.append(math_seq(774, 330, [("ε", "italic"), ("tot", "sub"), (" > τ (stop)", "norm")], size=7.7, fill=C["rose"], weight="bold"))
+    els.append(dashed_line(756, 240, 796, 294, color=C["rose"], sw=1.5, dash_len=4.0, gap_len=2.8))
+    els.append(f'<circle cx="776" cy="267" r="8.5" fill="{C["rose"]}"/>')
+    els.append(txt(776, 270.6, "×", size=11.0, fill=C["white"], weight="bold", anchor="middle"))
+
+    # Clean 1-line bottom summary
+    els.append(rect(390, 438, 456, 32, fill=C["white"], stroke=C["rose_bd"], sw=1.0, rx=7))
+    els.append(txt(618, 458, "C relifts D₁, D₂ & W; cuts (×) shield Family B, guarded exceptions, and 2-hop W₂", size=8.7, fill=C["navy"], weight="bold", anchor="middle"))
+
+    # Panel (c): Right — Propagation Regimes Compared (symbol M unified with Panel b!)
     els.append(panel_card(878, 12, 368, 476, "c", "Propagation Regimes Compared", C["steel"]))
 
     regimes = [
         (
-            "1. Global Batch Update",
+            "1. Global Overwrite",
             C["rose_bg"], C["rose_bd"], C["rose"],
-            [("A₁", C["steel"]), ("A₂", C["steel"]), ("T₀", C["terra"]), ("B₁", C["rose"]), ("B₂", C["rose"])],
+            [("A₁", C["steel"]), ("A₂", C["steel"]), ("M", C["terra"]), ("B₁", C["rose"]), ("B₂", C["rose"])],
             "All nodes overwritten globally",
             [("Forgetting: High", C["rose_bg"], C["rose"]), ("Scope: Full Graph", C["surface"], C["muted"])],
             True, False,
@@ -743,7 +892,7 @@ def build_fig3():
         (
             "2. Flat 1-Hop Archive",
             C["white"], C["border"], C["steel"],
-            [("A₁", C["slate"]), ("A₂", C["slate"]), ("T₀", C["terra"]), ("B₁", C["slate"]), ("B₂", C["slate"])],
+            [("A₁", C["slate"]), ("A₂", C["slate"]), ("M", C["terra"]), ("B₁", C["slate"]), ("B₂", C["slate"])],
             "Updates active domain only",
             [("Forgetting: Low", C["steel_bg"], C["steel"]), ("Retro-Relift: None", C["rose_bg"], C["rose"])],
             False, False,
@@ -751,7 +900,7 @@ def build_fig3():
         (
             "3. Hegel Selective Blanket",
             C["sage_bg"], C["sage"], C["sage"],
-            [("A₁", C["sage"]), ("A₂", C["sage"]), ("T₀", C["terra"]), ("B₁", C["slate"]), ("B₂", C["slate"])],
+            [("A₁", C["sage"]), ("A₂", C["sage"]), ("M", C["terra"]), ("B₁", C["slate"]), ("B₂", C["slate"])],
             "Relifts valid peers; shields Family B",
             [("Forgetting: Minimal", C["sage"], C["white"]), ("Relift: Targeted", C["plum"], C["white"])],
             False, True,
@@ -791,19 +940,19 @@ def build_fig3():
 
 
 # ============================================================================
-# FIGURE 4: Operational Aufhebung & TRUE Circular Closed-Loop Epistemic RSI
+# FIGURE 4: Operational Aufhebung & Closed-Loop Epistemic Revision Cycle
 # ============================================================================
 def build_fig4():
     W, H = 1260, 515
     els = []
 
-    # Panel (a): Left — Spacious Drag-Law Aufhebung (owns the entire left half cleanly!)
+    # Panel (a): Left — Spacious Drag-Law Aufhebung (TRUE piecewise H1 + clean unseen band!)
     els.append(panel_card(14, 12, 594, 491, "a", "Operational Hegelian Aufhebung (Drag-Law Sublation)", C["sage"]))
 
     # Top progression triad: Thesis -> Antithesis -> Synthesis
     triad = [
         (30, 56, 168, C["steel_bg"], C["steel"], "Thesis  H₀", "F = a·v", "Negate over-broad scope"),
-        (224, 56, 174, C["terra_bg"], C["terra"], "Antithesis  H₁", "Piecewise split", "Breaks in transition band"),
+        (224, 56, 174, C["terra_bg"], C["terra"], "Antithesis  H₁", "Piecewise split", "Jumps in transition band"),
         (424, 56, 170, C["sage_bg"], C["sage"], "Synthesis  H₂", "F = a·v + b·v|v|", "Preserve limits · Elevate"),
     ]
     for x, y, w, bg, col, h1, eq, sub in triad:
@@ -818,120 +967,167 @@ def build_fig4():
     px, py, pw, ph = 84, 148, 496, 286
     els.append(rect(px, py, pw, ph, fill=C["white"], stroke=C["border"], sw=1.0, rx=6))
 
-    # Shaded Transition Regime band
-    tx1, tx2 = px + pw * 0.30, px + pw * 0.64
-    els.append(rect(tx1, py + 2, tx2 - tx1, ph - 4, fill=C["sage_bg"], stroke="none", rx=0, op=0.72))
-    els.append(txt((tx1 + tx2) / 2, py + 22, "Unseen Transition Regime", size=9.8, fill=C["sage"], weight="bold", anchor="middle"))
-
-    # Axes
-    els.append(arrow_line(px, py + ph, px + pw + 8, py + ph, color=C["navy"], sw=1.5, head=6.5))
-    els.append(arrow_line(px, py + ph, px, py - 8, color=C["navy"], sw=1.5, head=6.5))
-    els.append(txt(px + pw / 2, py + ph + 30, "Flow Velocity  v", size=10.5, fill=C["ink"], weight="bold", anchor="middle"))
-    els.append(f'<text x="{px-38:.1f}" y="{py+ph/2:.1f}" font-family="{FONT}" font-size="10.5" font-weight="bold" fill="{C["ink"]}" text-anchor="middle" transform="rotate(-90 {px-38:.1f},{py+ph/2:.1f})">Drag Force  F(v)</text>')
-
-    # Plot curves: F_lin(v)=1.2v, F_quad(v)=0.9v^2, F_uni(v)=1.2v+0.9v^2 over v in [0, 1.85]
     vmax, fmax = 1.85, 5.6
     def dpt(v, fval):
         return (px + (v / vmax) * pw, py + ph - min(fval / fmax, 0.96) * ph)
 
-    vs = [vmax * i / 40 for i in range(41)]
-    lin_pts = [dpt(v, 1.2 * v) for v in vs]
-    quad_pts = [dpt(v, 0.95 * v * v) for v in vs]
-    uni_pts = [dpt(v, 1.2 * v + 0.95 * v * v) for v in vs]
+    # Shaded Unseen Transition Regime band: v in [0.58, 1.18] (ZERO observed training dots inside!)
+    tx1, _ = dpt(0.58, 0.0)
+    tx2, _ = dpt(1.18, 0.0)
+    els.append(rect(tx1, py + 2, tx2 - tx1, ph - 4, fill=C["sage_bg"], stroke="none", rx=0, op=0.72))
+    els.append(txt((tx1 + tx2) / 2, py + 20, "Unseen Transition Regime", size=9.4, fill=C["sage"], weight="bold", anchor="middle"))
 
-    els.append(f'<polyline points="{" ".join(f"{x:.1f},{y:.1f}" for x,y in lin_pts)}" fill="none" stroke="{C["steel"]}" stroke-width="2.2" stroke-dasharray="6,4"/>')
-    els.append(f'<polyline points="{" ".join(f"{x:.1f},{y:.1f}" for x,y in quad_pts)}" fill="none" stroke="{C["terra"]}" stroke-width="2.2" stroke-dasharray="6,4"/>')
+    # Axes
+    els.append(arrow_line(px, py + ph, px + pw + 8, py + ph, color=C["navy"], sw=1.5, head=6.5))
+    els.append(arrow_line(px, py + ph, px, py - 8, color=C["navy"], sw=1.5, head=6.5))
+    els.append(txt(px + pw / 2, py + ph + 28, "Flow Velocity  v", size=10.4, fill=C["ink"], weight="bold", anchor="middle"))
+    els.append(f'<text x="{px-38:.1f}" y="{py+ph/2:.1f}" font-family="{FONT}" font-size="10.4" font-weight="bold" fill="{C["ink"]}" text-anchor="middle" transform="rotate(-90 {px-38:.1f},{py+ph/2:.1f})">Drag Force  F(v)</text>')
+
+    # Plot curves:
+    # H0 (dashed steel): F_lin(v) = 1.2 v
+    # H1 (solid terra, TRUE piecewise split at v_cut=0.88):
+    #     low branch v <= 0.88: 1.2 v  (fits low-v limit)
+    #     high branch v >= 0.88: 0.889 + 1.347 v^2  (OLS fit to high-v data [1.30, 1.52, 1.72])
+    # H2 (solid bold sage): F_uni(v) = 1.2 v + 0.95 v^2
+    v_cut = 0.88
+    vs_all = [vmax * i / 48 for i in range(49)]
+    vs_lo = [v_cut * i / 20 for i in range(21)]
+    vs_hi = [v_cut + (vmax - v_cut) * i / 24 for i in range(25)]
+
+    lin_pts = [dpt(v, 1.2 * v) for v in vs_all]
+    h1_lo_pts = [dpt(v, 1.2 * v) for v in vs_lo]
+    h1_hi_pts = [dpt(v, 0.889 + 1.347 * v * v) for v in vs_hi]
+    uni_pts = [dpt(v, 1.2 * v + 0.95 * v * v) for v in vs_all]
+
+    # H0 linear limit (true vector dashed steel)
+    els.append(dashed_polyline(lin_pts, color=C["steel"], sw=2.1, dash_len=6.0, gap_len=4.0))
+    # H1 piecewise antithesis (solid terracotta, two disconnected branches!)
+    els.append(f'<polyline points="{" ".join(f"{x:.1f},{y:.1f}" for x,y in h1_lo_pts)}" fill="none" stroke="{C["terra"]}" stroke-width="2.4"/>')
+    els.append(f'<polyline points="{" ".join(f"{x:.1f},{y:.1f}" for x,y in h1_hi_pts)}" fill="none" stroke="{C["terra"]}" stroke-width="2.4"/>')
+    # H2 unified synthesis (bold sage)
     els.append(f'<polyline points="{" ".join(f"{x:.1f},{y:.1f}" for x,y in uni_pts)}" fill="none" stroke="{C["sage"]}" stroke-width="3.2"/>')
 
-    # Piecewise Antithesis H1 jump indicator at midpoint
-    v_cut = 0.88
-    jx1, jy1 = dpt(v_cut, 1.2 * v_cut)
-    jx2, jy2 = dpt(v_cut, 0.95 * v_cut * v_cut)
-    jxu, jyu = dpt(v_cut, 1.2 * v_cut + 0.95 * v_cut * v_cut)
-    els.append(f'<line x1="{jx1:.1f}" y1="{jyu:.1f}" x2="{jx1:.1f}" y2="{jy1:.1f}" stroke="{C["rose"]}" stroke-width="1.8" stroke-dasharray="3,2"/>')
-    els.append(f'<circle cx="{jxu:.1f}" cy="{jyu:.1f}" r="4.5" fill="{C["sage"]}" stroke="{C["white"]}" stroke-width="1.4"/>')
-    els.append(txt(jx1 + 8, (jyu + jy1) / 2 + 4, "Split error", size=8.8, fill=C["rose"], weight="bold", anchor="start"))
+    # Discontinuous jump at v_cut = 0.88 inside Unseen Transition Regime
+    jx, jy_lo = dpt(v_cut, 1.2 * v_cut)
+    _, jy_hi = dpt(v_cut, 0.889 + 1.347 * v_cut * v_cut)
+    els.append(dashed_line(jx, jy_hi, jx, jy_lo, color=C["rose"], sw=2.0, dash_len=3.5, gap_len=2.5))
+    els.append(f'<circle cx="{jx:.1f}" cy="{jy_lo:.1f}" r="3.8" fill="{C["white"]}" stroke="{C["terra"]}" stroke-width="1.8"/>')
+    els.append(f'<circle cx="{jx:.1f}" cy="{jy_hi:.1f}" r="3.8" fill="{C["terra"]}" stroke="{C["white"]}" stroke-width="1.2"/>')
+    els.append(txt(jx + 7, jy_hi + 22, "Jump (H₁)", size=8.5, fill=C["rose"], weight="bold", anchor="start"))
 
-    # Observed data dots along unified curve
-    for v in [0.16, 0.32, 0.48, 0.72, 1.04, 1.32, 1.56, 1.74]:
+    # Observed training dots strictly OUTSIDE the unseen transition band!
+    for v in [0.16, 0.32, 0.48, 1.30, 1.52, 1.72]:
         dx, dy = dpt(v, 1.2 * v + 0.95 * v * v)
-        els.append(f'<circle cx="{dx:.1f}" cy="{dy:.1f}" r="3.4" fill="{C["navy"]}" stroke="{C["white"]}" stroke-width="1.0"/>')
+        els.append(f'<circle cx="{dx:.1f}" cy="{dy:.1f}" r="3.6" fill="{C["navy"]}" stroke="{C["white"]}" stroke-width="1.1"/>')
 
-    # Clean direct curve labels (zero curve collisions!)
-    ux, uy = dpt(1.22, 1.2 * 1.22 + 0.95 * 1.22 * 1.22)
-    els.append(txt(ux - 22, uy - 28, "Unified Synthesis H₂", size=10.2, fill=C["sage"], weight="bold", anchor="end"))
-    els.append(txt(ux - 22, uy - 14, "(predicts transition)", size=8.8, fill=C["sage"], style="italic", anchor="end"))
+    # Unseen transition probes (hollow sage-ringed circles predicted smoothly by H2)
+    for v in [0.74, 1.04]:
+        dx, dy = dpt(v, 1.2 * v + 0.95 * v * v)
+        els.append(f'<circle cx="{dx:.1f}" cy="{dy:.1f}" r="4.0" fill="{C["white"]}" stroke="{C["sage"]}" stroke-width="2.0"/>')
 
-    lx, ly = dpt(1.78, 1.2 * 1.78)
-    els.append(txt(lx - 6, py + ph - 16, "Linear limit H₀ (preserved)", size=9.0, fill=C["steel"], weight="bold", anchor="end"))
+    # Compact dot legend top-left inside plot
+    els.append(rect(px + 8, py + 8, 146, 36, fill=C["white"], stroke=C["border"], sw=0.8, rx=5, op=0.95))
+    els.append(f'<circle cx="{px+19:.1f}" cy="{py+20:.1f}" r="3.3" fill="{C["navy"]}"/>')
+    els.append(txt(px + 28, py + 23, "Observed (low/high v)", size=7.9, fill=C["ink"]))
+    els.append(f'<circle cx="{px+19:.1f}" cy="{py+34:.1f}" r="3.5" fill="{C["white"]}" stroke="{C["sage"]}" stroke-width="1.8"/>')
+    els.append(txt(px + 28, py + 37, "Unseen probe (H₂)", size=7.9, fill=C["sage"], weight="bold"))
 
-    qx_l, qy_l = dpt(1.74, 0.95 * 1.74 * 1.74)
-    els.append(txt(qx_l - 6, qy_l - 12, "Quadratic limit", size=9.0, fill=C["terra"], weight="bold", anchor="end"))
+    # Direct curve labels (zero curve or text collisions!)
+    ux, uy = dpt(0.84, 1.2 * 0.84 + 0.95 * 0.84 * 0.84)
+    tx_h2, ty_h2 = dpt(0.74, 1.2 * 0.74 + 0.95 * 0.74 * 0.74)
+    els.append(txt(ux, uy - 98, "Unified Synthesis H₂", size=10.0, fill=C["sage"], weight="bold", anchor="middle"))
+    els.append(txt(ux, uy - 84, "(predicts transition)", size=8.6, fill=C["sage"], style="italic", anchor="middle"))
+    els.append(arrow_line(ux - 8, uy - 77, tx_h2 + 2, ty_h2 - 9, color=C["sage"], sw=1.15, head=4.8))
+
+    qx_t, qy_t = dpt(1.38, 0.889 + 1.347 * 1.38 * 1.38)
+    lx_h1, ly_h1 = dpt(1.52, 2.48)
+    els.append(txt(lx_h1, ly_h1, "Piecewise H₁", size=8.8, fill=C["terra"], weight="bold", anchor="middle"))
+    els.append(txt(lx_h1, ly_h1 + 12, "(high branch)", size=8.1, fill=C["terra"], style="italic", anchor="middle"))
+    els.append(arrow_line(lx_h1 - 8, ly_h1 - 11, qx_t + 4, qy_t + 5, color=C["terra"], sw=1.1, head=4.8))
+
+    els.append(txt(px + pw - 8, py + ph - 14, "Linear limit H₀ (preserved)", size=8.8, fill=C["steel"], weight="bold", anchor="end"))
 
     # Clean bottom summary strip
     els.append(rect(30, 466, 562, 24, fill=C["surface"], stroke="none", rx=5))
-    els.append(txt(311, 482, "H₂ reduces to H₀ at low v while absorbing high-v anomalies without discarding prior knowledge", size=9.1, fill=C["muted"], style="italic", anchor="middle"))
+    els.append(txt(311, 482, "H₂ reduces to H₀ at low v while bridging high-v anomalies without piecewise discontinuity", size=9.0, fill=C["muted"], style="italic", anchor="middle"))
 
-    # Panel (b): Right — TRUE CIRCULAR / HEXAGONAL CLOSED-LOOP EPISTEMIC RSI CYCLE
-    els.append(panel_card(622, 12, 624, 491, "b", "Closed-Loop Epistemic RSI Cycle", C["plum"]))
+    # Panel (b): Right — Closed-Loop Epistemic Revision Cycle (100% aligned with Algorithm 1!)
+    els.append(panel_card(622, 12, 624, 491, "b", "Closed-Loop Epistemic Revision Cycle", C["plum"]))
+
+    # Trust-boundary legend strip under Panel (b) header
+    els.append(rect(638, 52, 14, 10, fill=C["steel_bg"], stroke=C["steel"], sw=1.4, rx=3))
+    els.append(txt(657, 61, "Deterministic Verifier (Steps 1–3, 5–6)", size=8.2, fill=C["ink"], weight="bold"))
+    els.append(rect(886, 52, 14, 10, fill=C["plum_bg"], stroke="none", sw=0, rx=3))
+    els.append(dashed_rect_stroke(886, 52, 14, 10, rx=3, color=C["plum"], sw=1.4, dash_len=3.2, gap_len=2.0))
+    els.append(txt(905, 61, "OS-Isolated LLM Proposer (Step 4 only)", size=8.2, fill=C["plum"], weight="bold"))
 
     # Center hub of circular cycle
-    hx, hy = 876, 268
-    R_x, R_y = 178, 150
+    hx, hy = 876, 260
+    R_x, R_y = 176, 138
 
-    # Faint orbital ring guide
-    els.append(f'<ellipse cx="{hx}" cy="{hy}" rx="{R_x}" ry="{R_y}" fill="none" stroke="{C["border"]}" stroke-width="1.5" stroke-dasharray="5,4"/>')
+    # Faint orbital ring guide (true vector dashed ellipse)
+    orb_pts = [(hx + R_x * math.cos(2 * math.pi * i / 72), hy + R_y * math.sin(2 * math.pi * i / 72)) for i in range(73)]
+    els.append(dashed_polyline(orb_pts, color=C["border"], sw=1.4, dash_len=5.5, gap_len=4.0))
 
     # Central Hub Pill: (H_t, pi_t) -> (H_{t+1}, pi_{t+1})
-    els.append(rect(hx - 74, hy - 38, 148, 76, fill=C["navy"], stroke=C["plum_bd"], sw=1.8, rx=14))
-    els.append(txt(hx, hy - 14, "Living State", size=9.6, fill=C["sage_bd"], weight="bold", anchor="middle"))
-    els.append(txt(hx, hy + 8, "(Hₜ, πₜ) → (Hₜ₊₁, πₜ₊₁)", size=11.4, fill=C["white"], weight="bold", anchor="middle"))
-    els.append(txt(hx, hy + 26, "Epistemic RSI Core", size=8.6, fill="#CBD5E1", anchor="middle"))
+    els.append(rect(hx - 76, hy - 36, 152, 72, fill=C["navy"], stroke=C["plum_bd"], sw=1.8, rx=14))
+    els.append(txt(hx, hy - 13, "Living State", size=9.4, fill=C["sage_bd"], weight="bold", anchor="middle"))
+    els.append(txt(hx, hy + 8, "(Hₜ, πₜ) → (Hₜ₊₁, πₜ₊₁)", size=11.2, fill=C["white"], weight="bold", anchor="middle"))
+    els.append(txt(hx, hy + 25, "Audited Theory State", size=8.4, fill="#CBD5E1", anchor="middle"))
 
-    # 6 cycle nodes placed clockwise around the ellipse:
-    # 1: Top (90 deg), 2: Top-Right (28 deg), 3: Bottom-Right (-30 deg),
-    # 4: Bottom (-90 deg), 5: Bottom-Left (-150 deg), 6: Top-Left (150 deg)
+    # 6 cycle nodes placed clockwise — EXACT Algorithm 1 (\textsc{HegelStep}) order!
     cycle_nodes = [
-        (hx, hy - 166, 166, 52, C["steel_bg"], C["steel"], "1. Observe Stream", "Batch Oₜ = (dₜ, Xₜ, yₜ, τₜ)"),
-        (hx + 174, hy - 84, 158, 54, C["sage_bg"], C["sage"], "2. Zero-Call Check", "Retrieve active & limits"),
-        (hx + 174, hy + 84, 168, 54, C["terra_bg"], C["terra"], "3. Localize Blanket", "B_edit ⊆ B_verify ⊆ B_inspect"),
-        (hx, hy + 166, 174, 52, C["ochre_bg"], C["ochre"], "4. Route & Probe", "πₜ: Reuse / Probe / Explore"),
-        (hx - 174, hy + 84, 160, 54, C["plum_bg"], C["plum"], "5. Sublate & Lift", "Reweight, Split, Lift, Collapse"),
-        (hx - 174, hy - 84, 160, 54, C["sage_bg"], C["navy"], "6. Gate & Commit", "Retention + Schur + Min MDL"),
+        (hx, hy - 148, 174, 50, C["steel_bg"], C["steel"], "1. Observe & Rank", "Oₜ; extract B_inspect, πₜ", False),
+        (hx + 174, hy - 74, 162, 52, C["sage_bg"], C["sage"], "2. Zero-Call Check", "Retrieve active & limits", False),
+        (hx + 174, hy + 74, 168, 52, C["ochre_bg"], C["ochre"], "3. Active Probe (opt.)", "Query Qₜ on max |h₁−h₂|", False),
+        (hx, hy + 144, 188, 52, C["plum_bg"], C["plum"], "4. Propose & Sublate", "LLM AST + Aufhebung ops", True),
+        (hx - 174, hy + 74, 168, 52, C["terra_bg"], C["terra"], "5. Localize Blanket", "B_edit ⊆ B_verify ⊆ B_inspect", False),
+        (hx - 174, hy - 74, 162, 52, C["sage_bg"], C["navy"], "6. Gate & Commit", "Retention + Schur + MDL", False),
     ]
 
-    # Draw smooth clockwise arrows between adjacent nodes
+    # Smooth clockwise arrows between adjacent nodes
     arrow_pairs = [
-        (hx + 85, hy - 154, hx + 148, hy - 142, hx + 166, hy - 114, C["steel"]),
-        (hx + 186, hy - 56, hx + 200, hy, hx + 186, hy + 54, C["terra"]),
-        (hx + 164, hy + 114, hx + 146, hy + 146, hx + 90, hy + 158, C["ochre"]),
-        (hx - 90, hy + 158, hx - 146, hy + 146, hx - 164, hy + 114, C["plum"]),
-        (hx - 186, hy + 54, hx - 200, hy, hx - 186, hy - 56, C["navy"]),
-        (hx - 164, hy - 114, hx - 146, hy - 146, hx - 86, hy - 154, C["sage"]),
+        (hx + 88, hy - 138, hx + 152, hy - 128, hx + 168, hy - 102, C["steel"]),
+        (hx + 186, hy - 46, hx + 198, hy, hx + 186, hy + 46, C["ochre"]),
+        (hx + 166, hy + 102, hx + 148, hy + 132, hx + 96, hy + 140, C["plum"]),
+        (hx - 96, hy + 140, hx - 148, hy + 132, hx - 166, hy + 102, C["terra"]),
+        (hx - 186, hy + 46, hx - 198, hy, hx - 186, hy - 46, C["navy"]),
+        (hx - 166, hy - 102, hx - 148, hy - 128, hx - 89, hy - 138, C["sage"]),
     ]
     for x1, y1, cx_a, cy_a, x2, y2, col in arrow_pairs:
-        els.append(arrow_quad(x1, y1, cx_a, cy_a, x2, y2, color=col, sw=2.1, head=7.5))
+        els.append(arrow_quad(x1, y1, cx_a, cy_a, x2, y2, color=col, sw=2.1, head=7.2))
 
-    # Draw the 6 crisp nodes
-    for nx, ny, nw, nh, bg, col, title, sub in cycle_nodes:
-        els.append(rect(nx - nw / 2, ny - nh / 2, nw, nh, fill=bg, stroke=col, sw=1.6, rx=10))
-        els.append(txt(nx, ny - 5, title, size=10.3, fill=col, weight="bold", anchor="middle"))
-        if sub == "B_edit ⊆ B_verify ⊆ B_inspect":
-            # True vector subscripts AND fixed typo (B_verify, NOT B_verity!)
-            els.append(math_seq(nx - 66, ny + 15, [
-                ("B", "italic"), ("edit", "sub"), (" ⊆ B", "norm"), ("verify", "sub"), (" ⊆ B", "norm"), ("inspect", "sub")
-            ], size=9.2, fill=C["ink"]))
+    # Draw the 6 crisp nodes (Step 4 gets unmistakable dashed sandboxed proposer border + badge!)
+    for nx, ny, nw, nh, bg, col, title, sub, is_llm in cycle_nodes:
+        if is_llm:
+            els.append(rect(nx - nw / 2, ny - nh / 2, nw, nh, fill=bg, stroke="none", sw=0, rx=10))
+            els.append(dashed_rect_stroke(nx - nw / 2, ny - nh / 2, nw, nh, rx=10, color=col, sw=2.1, dash_len=5.5, gap_len=3.2))
+            els.append(pill(nx - 72, ny + nh / 2 + 5, 144, 18, "Sandboxed LLM Proposer", C["plum"], C["plum"], C["white"], size=7.8))
         else:
-            els.append(txt(nx, ny + 14, sub, size=8.8, fill=C["ink"], anchor="middle"))
+            els.append(rect(nx - nw / 2, ny - nh / 2, nw, nh, fill=bg, stroke=col, sw=1.6, rx=10))
+        els.append(txt(nx, ny - 5, title, size=10.0, fill=col, weight="bold", anchor="middle"))
+        if sub == "B_edit ⊆ B_verify ⊆ B_inspect":
+            els.append(math_seq(nx - 54, ny + 15, [
+                ("B", "italic"), ("edit", "sub"), (" ⊆ ", "norm"), ("B", "italic"), ("verify", "sub"), (" ⊆ ", "norm"), ("B", "italic"), ("inspect", "sub")
+            ], size=9.0, fill=C["ink"]))
+        elif sub == "Oₜ; extract B_inspect, πₜ":
+            els.append(math_seq(nx - 52, ny + 14, [
+                ("O", "italic"), ("t", "sub"), ("; extract ", "norm"), ("B", "italic"), ("inspect", "sub"), (", π", "norm"), ("t", "sub")
+            ], size=8.8, fill=C["ink"]))
+        else:
+            els.append(txt(nx, ny + 14, sub, size=8.6, fill=C["ink"], anchor="middle"))
 
-    # Tangent Zero-Call Fast Path exiting Node 2 -> Right Badge
-    els.append(arrow_quad(hx + 253, hy - 84, hx + 294, hy - 84, hx + 306, hy - 44, color=C["sage"], sw=2.5, head=8.0))
-    els.append(rect(hx + 252, hy - 40, 108, 72, fill=C["sage"], stroke=C["sage"], sw=1.4, rx=10))
-    els.append(txt(hx + 306, hy - 16, "Zero-Call", size=10.4, fill=C["white"], weight="bold", anchor="middle"))
-    els.append(txt(hx + 306, hy + 2, "Fast Path", size=10.4, fill=C["white"], weight="bold", anchor="middle"))
-    els.append(txt(hx + 306, hy + 20, "Saves LLM calls", size=8.3, fill=C["sage_bg"], anchor="middle"))
+    # Tangent Zero-Call Fast Path exiting Node 2 -> Right Badge + RETURN LOOP back to Step 1!
+    els.append(arrow_quad(hx + 256, hy - 74, hx + 296, hy - 74, hx + 306, hy - 36, color=C["sage"], sw=2.3, head=7.5))
+    els.append(rect(hx + 252, hy - 34, 108, 66, fill=C["sage"], stroke=C["sage"], sw=1.4, rx=10))
+    els.append(txt(hx + 306, hy - 11, "Zero-Call", size=10.2, fill=C["white"], weight="bold", anchor="middle"))
+    els.append(txt(hx + 306, hy + 6, "Fast Path", size=10.2, fill=C["white"], weight="bold", anchor="middle"))
+    els.append(txt(hx + 306, hy + 22, "Saves LLM calls", size=8.1, fill=C["sage_bg"], anchor="middle"))
+    # Clean curved return arrow from top of Zero-Call Fast Path back to Step 1 (next episode t+1)
+    els.append(arrow_quad(hx + 322, hy - 36, hx + 312, hy - 166, hx + 90, hy - 156, color=C["sage"], sw=1.7, dash="5,3", head=6.5))
+    els.append(txt(hx + 244, hy - 158, "commit & next ep t+1", size=7.8, fill=C["sage"], weight="bold", anchor="middle"))
 
-    # Generation-boundary policy update callout (accurate per Codex F4!)
+    # Generation-boundary policy update callout
     els.append(rect(640, 466, 588, 24, fill=C["plum_bg"], stroke="none", rx=5))
     els.append(txt(934, 482, "At generation boundaries, verified outcomes update policy πₜ → πₜ₊₁ alongside living theory Hₜ → Hₜ₊₁", size=9.0, fill=C["navy"], weight="bold", anchor="middle"))
 
@@ -942,8 +1138,21 @@ def build_fig4():
 # FIGURE 10: Real-World Living-Graph Anatomy (World 16 on GPT-6.2-Astra)
 # ============================================================================
 def build_fig10_real_anatomy():
-    W, H = 1260, 476
+    # Vertically stacked full-width architecture (W=680 -> 468/680 = 0.688x scale,
+    # so 10.3-12.6 px SVG text prints at crisp 7.1-8.7 pt at 468 pt / 7.3-8.9 pt at 6.66 in!)
+    W, H = 680, 824
     els = []
+
+    def card10(x, y, w, h, badge, title, accent=C["navy"]):
+        return "\n".join([
+            rect(x, y, w, h, fill=C["surface"], stroke=C["border"], sw=1.1, rx=10),
+            f'<rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="34" rx="10" fill="{C["white"]}"/>',
+            f'<rect x="{x:.1f}" y="{y+22:.1f}" width="{w:.1f}" height="12" fill="{C["white"]}"/>',
+            f'<line x1="{x:.1f}" y1="{y+34:.1f}" x2="{x+w:.1f}" y2="{y+34:.1f}" stroke="{C["border"]}" stroke-width="0.9"/>',
+            f'<circle cx="{x+19:.1f}" cy="{y+17:.1f}" r="10.0" fill="{accent}"/>',
+            txt(x + 19, y + 21.2, badge, size=11.0, fill=C["white"], weight="bold", anchor="middle"),
+            txt(x + 36, y + 21.5, title, size=12.4, fill=C["navy"], weight="bold"),
+        ])
 
     astra_path = BASE / "docs" / "evidence" / "u4_conf_stage1_gpt62_astra_ultra_n16_20261203_v2" / "u4_summary.json"
     astra_d = json.loads(astra_path.read_text(encoding="utf-8"))
@@ -993,230 +1202,240 @@ def build_fig10_real_anatomy():
     drift_gain = 100.0 * (u_h[16] - u_a[16])
 
     # ------------------------------------------------------------------
-    # Panel (a): Left — Real 24-Episode Trajectory & Cumulative Calls
+    # Panel (a): FULL-WIDTH TOP — Controlled 24-Episode Trajectory & Calls
     # ------------------------------------------------------------------
-    els.append(panel_card(
-        12, 10, 616, 456, "a",
-        f"Real 24-Episode Stream: World 16 (GPT-6.2-Astra) — {ch_tot} vs. {ca_tot} LLM Calls",
+    els.append(card10(
+        10, 8, 660, 388, "a",
+        f"Controlled 24-Episode Stream: World 16 (GPT-6.2-Astra) — {ch_tot} vs. {ca_tot} LLM Calls",
         C["navy"],
     ))
 
-    # Top plot: Per-Episode Online Utility (full [0.0, 1.06] scale cleanly contains Bare Prefix's drift crash!)
-    tx0, ty0, tw, th = 64, 56, 546, 212
+    # Full-width top legend bar (includes Bare (0.927) alongside Hegel (0.972) and Arch (0.957)!)
+    els.append(rect(24, 48, 632, 22, fill=C["white"], stroke=C["border"], sw=0.9, rx=5))
+    els.append(f'<line x1="34" y1="59" x2="50" y2="59" stroke="{C["sage"]}" stroke-width="2.5"/>')
+    els.append(txt(55, 63, f"Hegel ({uh_mean:.3f})", size=10.6, fill=C["sage"], weight="bold"))
+    els.append(dashed_line(162, 59, 178, 59, color=C["steel"], sw=1.8, dash_len=4.0, gap_len=2.5))
+    els.append(txt(183, 63, f"Arch ({ua_mean:.3f})", size=10.6, fill=C["steel"], weight="bold"))
+    els.append(dashed_line(282, 59, 298, 59, color=C["terra"], sw=1.6, dash_len=2.8, gap_len=2.2))
+    els.append(txt(303, 63, f"Bare ({ub_mean:.3f})", size=10.6, fill=C["terra"], weight="bold"))
+    els.append(f'<circle cx="408" cy="59" r="3.8" fill="{C["plum"]}"/>')
+    els.append(txt(417, 63, f"Call (#1–#{ch_tot})", size=10.6, fill=C["plum"], weight="bold"))
+    els.append(f'<rect x="518" y="53" width="11" height="11" fill="{C["sage"]}" fill-opacity="0.22" stroke="{C["sage_bd"]}" stroke-width="0.7"/>')
+    els.append(txt(534, 63, f"No-LLM ({n_zero_call_eps}/24)", size=10.6, fill=C["muted"]))
+
+    # Top strip: Episode Online Utility
+    tx0, ty0, tw, th = 68, 76, 584, 164
     els.append(rect(tx0, ty0, tw, th, fill=C["white"], stroke=C["border"], sw=0.9, rx=4))
 
-    y_lo, y_hi = -0.04, 1.08
+    y_lo, y_hi = -0.05, 1.13
     def upxy(i, val):
         clamped = max(0.0, min(y_hi, val))
         return (tx0 + (i + 0.5) / 24.0 * tw, ty0 + (1.0 - (clamped - y_lo) / (y_hi - y_lo)) * th)
 
-    # Shaded soft-mint vertical columns on Hegel's 17 zero-LLM-call episodes
     col_w = tw / 24.0
     for i, c in enumerate(calls_h_ep):
         if c == 0:
             els.append(f'<rect x="{tx0 + i*col_w:.1f}" y="{ty0+1:.1f}" width="{col_w:.1f}" height="{th-2:.1f}" fill="{C["sage"]}" fill-opacity="0.085"/>')
 
-    # Subtle horizontal gridlines
     for tick in (0.00, 0.25, 0.50, 0.75, 1.00):
         _, gy = upxy(0, tick)
         els.append(f'<line x1="{tx0}" y1="{gy:.1f}" x2="{tx0+tw}" y2="{gy:.1f}" stroke="#EDF2F7" stroke-width="0.9"/>')
-        els.append(txt(tx0 - 6, gy + 3.2, f"{tick:.2f}", size=8.2, fill=C["muted"], anchor="end"))
+        els.append(txt(tx0 - 7, gy + 3.6, f"{tick:.2f}", size=10.4, fill=C["muted"], anchor="end"))
 
-    # Curves: Bare Prefix (faint terra), Flat Archive (steel), Hegel (bold sage)
     def poly_u(vals, col, sw, dash="", op=1.0):
-        cmd = "M " + " L ".join(f"{upxy(i, vals[i])[0]:.1f},{upxy(i, vals[i])[1]:.1f}" for i in range(24))
-        da = f' stroke-dasharray="{dash}"' if dash else ""
-        oa = f' stroke-opacity="{op}"' if op < 1.0 else ""
-        els.append(f'<path d="{cmd}" fill="none" stroke="{col}" stroke-width="{sw}"{da}{oa} stroke-linecap="round" stroke-linejoin="round"/>')
+        pts = [upxy(i, vals[i]) for i in range(24)]
+        if dash:
+            d_on, d_off = [float(v) for v in dash.split(",")]
+            els.append(dashed_polyline(pts, color=col, sw=sw, dash_len=d_on, gap_len=d_off, op=op))
+        else:
+            cmd = "M " + " L ".join(f"{x:.1f},{y:.1f}" for x, y in pts)
+            oa = f' stroke-opacity="{op}"' if op < 1.0 else ""
+            els.append(f'<path d="{cmd}" fill="none" stroke="{col}" stroke-width="{sw}"{oa} stroke-linecap="round" stroke-linejoin="round"/>')
 
-    poly_u(u_b, C["terra"], 1.3, dash="3,3", op=0.62)
-    poly_u(u_a, C["steel"], 1.6, dash="5,3", op=0.82)
-    poly_u(u_h, C["sage"], 2.4)
+    poly_u(u_b, C["terra"], 1.45, dash="3,3", op=0.70)
+    poly_u(u_a, C["steel"], 1.75, dash="5,3", op=0.88)
+    poly_u(u_h, C["sage"], 2.5)
 
-    # Highlight the 7 exact LLM-call episodes with bold plum markers
+    call_idx = 0
     for i, c in enumerate(calls_h_ep):
         cx, cy = upxy(i, u_h[i])
         if c > 0:
-            els.append(f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="4.2" fill="{C["plum"]}" stroke="{C["white"]}" stroke-width="1.3"/>')
+            call_idx += 1
+            els.append(f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="4.5" fill="{C["plum"]}" stroke="{C["white"]}" stroke-width="1.3"/>')
+            if call_idx == 2:
+                dx_off, dy_off = 0.0, 15.5
+            elif call_idx == 4:
+                dx_off, dy_off = -5.5, -8.5
+            elif call_idx == 5:
+                dx_off, dy_off = 5.5, -8.5
+            elif call_idx == 6:
+                dx_off, dy_off = 14.5, 4.5
+            elif call_idx == 7:
+                dx_off, dy_off = 4.0, -8.5
+            else:
+                dx_off, dy_off = 0.0, -8.5
+            els.append(txt(cx + dx_off, cy + dy_off, f"#{call_idx}", size=10.3, fill=C["plum"], weight="bold", anchor="middle"))
         else:
-            els.append(f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="2.2" fill="{C["sage"]}"/>')
-
-    # Clean compact legend in bottom-left of top plot
-    els.append(rect(tx0 + 8, ty0 + th - 26, 370, 20, fill=C["white"], stroke=C["border"], sw=0.8, rx=4, op=0.96))
-    els.append(f'<line x1="{tx0+15}" y1="{ty0+th-16}" x2="{tx0+31}" y2="{ty0+th-16}" stroke="{C["sage"]}" stroke-width="2.4"/>')
-    els.append(txt(tx0 + 35, ty0 + th - 13, f"Hegel ({uh_mean:.3f})", size=7.8, fill=C["sage"], weight="bold"))
-    els.append(f'<circle cx="{tx0+106}" cy="{ty0+th-16}" r="3.4" fill="{C["plum"]}"/>')
-    els.append(txt(tx0 + 113, ty0 + th - 13, f"LLM call (×{ch_tot})", size=7.8, fill=C["plum"], weight="bold"))
-    els.append(f'<rect x="{tx0+176}" y="{ty0+th-21}" width="10" height="10" fill="{C["sage"]}" fill-opacity="0.20" stroke="{C["sage_bd"]}" stroke-width="0.6"/>')
-    els.append(txt(tx0 + 190, ty0 + th - 13, f"0-call ({n_zero_call_eps}/24)", size=7.8, fill=C["muted"]))
-    els.append(f'<line x1="{tx0+250}" y1="{ty0+th-16}" x2="{tx0+264}" y2="{ty0+th-16}" stroke="{C["steel"]}" stroke-width="1.6" stroke-dasharray="4,2"/>')
-    els.append(txt(tx0 + 268, ty0 + th - 13, f"Arch ({ua_mean:.3f})", size=7.7, fill=C["steel"]))
-    els.append(f'<line x1="{tx0+326}" y1="{ty0+th-16}" x2="{tx0+338}" y2="{ty0+th-16}" stroke="{C["terra"]}" stroke-width="1.3" stroke-dasharray="2,2"/>')
-    els.append(txt(tx0 + 342, ty0 + th - 13, "Bare", size=7.7, fill=C["terra"]))
+            els.append(f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="2.3" fill="{C["sage"]}"/>')
 
     # Three crisp non-overlapping turning-point callouts
-    # 1. ep 3-7 five straight zero-call episodes
-    els.append(rect(92, 134, 148, 32, fill=C["sage_bg"], stroke=C["sage"], sw=0.95, rx=5))
-    els.append(txt(166, 147, "ep 3–7: 5 straight 0-call eps", size=7.8, fill=C["sage"], weight="bold", anchor="middle"))
-    els.append(txt(166, 160, "incl. Wormhole d₀₁ (U=0.976)", size=7.5, fill=C["ink"], anchor="middle"))
-    els.append(arrow_line(192, 134, upxy(6, u_h[6])[0], upxy(6, u_h[6])[1] + 6, color=C["sage"], sw=1.1, head=5.0))
+    els.append(rect(76, 150, 184, 42, fill=C["sage_bg"], stroke=C["sage"], sw=1.0, rx=5))
+    els.append(txt(168, 167, "ep 3–7: 5 straight 0-call eps", size=10.5, fill=C["sage"], weight="bold", anchor="middle"))
+    els.append(txt(168, 184, "incl. Wormhole d₀₁ (U=0.976)", size=10.3, fill=C["ink"], anchor="middle"))
+    els.append(arrow_line(196, 150, upxy(6, u_h[6])[0], upxy(6, u_h[6])[1] + 7, color=C["sage"], sw=1.2, head=5.5))
 
-    # 2. ep 14 Sentinel Concept Lift (Call #6: c1 v1->v2; refined v2->v3 at ep 18)
-    els.append(rect(240, 178, 166, 32, fill=C["plum_bg"], stroke=C["plum"], sw=0.95, rx=5))
-    els.append(txt(323, 191, "ep 14 (Call #6): Sentinel Lift", size=7.8, fill=C["plum"], weight="bold", anchor="middle"))
-    els.append(txt(323, 204, f"c₁ v1→v2 (Cand. blanket {vr_ep14:.1f}%)", size=7.3, fill=C["ink"], anchor="middle"))
-    els.append(arrow_line(362, 178, upxy(14, u_h[14])[0] - 2, upxy(14, u_h[14])[1] + 6, color=C["plum"], sw=1.1, head=5.0))
+    els.append(rect(268, 178, 184, 42, fill=C["plum_bg"], stroke=C["plum"], sw=1.0, rx=5))
+    els.append(txt(360, 195, "ep 14 (Call #6): Sentinel Lift", size=10.5, fill=C["plum"], weight="bold", anchor="middle"))
+    els.append(txt(360, 212, f"c₁ v1→v2 (blanket {vr_ep14:.1f}%)", size=10.3, fill=C["ink"], anchor="middle"))
+    els.append(arrow_line(402, 178, upxy(14, u_h[14])[0] - 2, upxy(14, u_h[14])[1] + 7, color=C["plum"], sw=1.2, head=5.5))
 
-    # 3. ep 16 Temporal Drift (Call #7 — final call!)
-    els.append(rect(442, 168, 164, 34, fill=C["terra_bg"], stroke=C["terra"], sw=0.95, rx=5))
-    els.append(txt(524, 181, "ep 16 (Call #7, Final Call)", size=7.8, fill=C["terra"], weight="bold", anchor="middle"))
-    els.append(txt(524, 195, f"Drift +{drift_gain:.1f} pp (Cand. blkt. {vr_ep16:.1f}%)", size=7.2, fill=C["ink"], anchor="middle"))
-    els.append(arrow_line(456, 178, upxy(16, u_a[16])[0] + 4, upxy(16, u_a[16])[1] + 2, color=C["terra"], sw=1.1, head=5.0))
+    els.append(rect(482, 176, 164, 44, fill=C["terra_bg"], stroke=C["terra"], sw=1.0, rx=5))
+    els.append(txt(564, 194, "ep 16 (Call #7, Final)", size=10.5, fill=C["terra"], weight="bold", anchor="middle"))
+    els.append(txt(564, 211, f"Drift +{drift_gain:.1f} pp (blkt. {vr_ep16:.1f}%)", size=10.3, fill=C["ink"], anchor="middle"))
+    els.append(arrow_line(482, 188, upxy(16, u_a[16])[0] + 5, upxy(16, u_a[16])[1] + 2, color=C["terra"], sw=1.2, head=5.5))
 
-    # Top-right streak badge over ep 17-23
-    els.append(pill(450, 100, 154, 18, "ep 17–23: 7 no-LLM eps (5 closed)", C["sage_bg"], C["sage_bd"], C["sage"], size=7.2))
+    els.append(pill(493, 118, 158, 22, "ep 17–23: 7 no-LLM (5 closed)", C["sage_bg"], C["sage_bd"], C["sage"], size=10.2))
 
     els.append(f'<line x1="{tx0}" y1="{ty0+th}" x2="{tx0+tw}" y2="{ty0+th}" stroke="{C["navy"]}" stroke-width="1.2"/>')
     els.append(f'<line x1="{tx0}" y1="{ty0+th}" x2="{tx0}" y2="{ty0}" stroke="{C["navy"]}" stroke-width="1.2"/>')
-    els.append(f'<text x="{tx0-38:.1f}" y="{ty0+th/2:.1f}" font-family="{FONT}" font-size="8.8" font-weight="bold" fill="{C["ink"]}" text-anchor="middle" transform="rotate(-90 {tx0-38:.1f},{ty0+th/2:.1f})">Episode Online Utility</text>')
+    els.append(f'<text x="23.0" y="{ty0+th/2:.1f}" font-family="{FONT}" font-size="11.2" font-weight="bold" fill="{C["ink"]}" text-anchor="middle" transform="rotate(-90 23.0,{ty0+th/2:.1f})">Episode Online Utility</text>')
 
     # Bottom strip: Cumulative LLM Calls (0 -> 20)
-    cx0, cy0, cw, ch = 64, 294, 546, 128
+    cx0, cy0, cw, ch = 68, 250, 584, 102
     els.append(rect(cx0, cy0, cw, ch, fill=C["white"], stroke=C["border"], sw=0.9, rx=4))
 
     def cpxy(i, val):
-        return (cx0 + (i + 0.5) / 24.0 * cw, cy0 + (1.0 - val / 21.0) * ch)
+        return (cx0 + (i + 0.5) / 24.0 * cw, cy0 + (1.0 - val / 21.5) * ch)
 
     for tick in (0, 7, 14, 20):
         _, gy = cpxy(0, tick)
         els.append(f'<line x1="{cx0}" y1="{gy:.1f}" x2="{cx0+cw}" y2="{gy:.1f}" stroke="#EDF2F7" stroke-width="0.9"/>')
-        els.append(txt(cx0 - 6, gy + 3.2, f"{tick}", size=8.2, fill=C["muted"], anchor="end"))
+        els.append(txt(cx0 - 7, gy + 3.6, f"{tick}", size=10.4, fill=C["muted"], anchor="end"))
 
-    # Fill between Archive and Hegel calls
     poly_c = [cpxy(i, float(cum_a[i])) for i in range(24)] + [cpxy(i, float(cum_h[i])) for i in range(23, -1, -1)]
     els.append(f'<polygon points="{" ".join(f"{x:.1f},{y:.1f}" for x,y in poly_c)}" fill="{C["sage"]}" fill-opacity="0.11"/>')
 
     def draw_step(vals, col, sw, dash="", op=1.0):
-        cmd = "M " + " L ".join(f"{cpxy(i, float(vals[i]))[0]:.1f},{cpxy(i, float(vals[i]))[1]:.1f}" for i in range(24))
-        da = f' stroke-dasharray="{dash}"' if dash else ""
-        oa = f' stroke-opacity="{op}"' if op < 1.0 else ""
-        els.append(f'<path d="{cmd}" fill="none" stroke="{col}" stroke-width="{sw}"{da}{oa} stroke-linecap="round"/>')
+        pts = [cpxy(i, float(vals[i])) for i in range(24)]
+        if dash:
+            d_on, d_off = [float(v) for v in dash.split(",")]
+            els.append(dashed_polyline(pts, color=col, sw=sw, dash_len=d_on, gap_len=d_off, op=op))
+        else:
+            cmd = "M " + " L ".join(f"{x:.1f},{y:.1f}" for x, y in pts)
+            oa = f' stroke-opacity="{op}"' if op < 1.0 else ""
+            els.append(f'<path d="{cmd}" fill="none" stroke="{col}" stroke-width="{sw}"{oa} stroke-linecap="round"/>')
 
-    draw_step(cum_b, C["terra"], 1.5, dash="3,3", op=0.65)
-    draw_step(cum_a, C["steel"], 1.8, dash="5,3", op=0.85)
+    draw_step(cum_b, C["terra"], 1.55, dash="3,3", op=0.75)
+    draw_step(cum_a, C["steel"], 1.85, dash="5,3", op=0.90)
     draw_step(cum_h, C["sage"], 2.7)
 
-    # Highlight plateau after Call #7
     x16, y16 = cpxy(16, float(cum_h[16]))
-    els.append(f'<circle cx="{x16:.1f}" cy="{y16:.1f}" r="3.8" fill="{C["plum"]}" stroke="{C["white"]}" stroke-width="1.2"/>')
-    els.append(txt(cpxy(22, 18.5)[0] - 8, cpxy(22, 18.5)[1] - 4, f"Archive: {ca_tot} calls", size=8.0, fill=C["steel"], weight="bold", anchor="end"))
-    els.append(txt(cpxy(22, 14.5)[0] - 8, cpxy(22, 14.5)[1] + 5, f"Bare: {cb_tot}", size=7.8, fill=C["terra"], anchor="end"))
-    els.append(txt(cpxy(23, 7)[0] - 6, cpxy(23, 7)[1] - 8, f"Hegel plateaus at {ch_tot} calls (−{100*(1-ch_tot/ca_tot):.0f}%)", size=8.2, fill=C["sage"], weight="bold", anchor="end"))
+    els.append(f'<circle cx="{x16:.1f}" cy="{y16:.1f}" r="4.0" fill="{C["plum"]}" stroke="{C["white"]}" stroke-width="1.2"/>')
+    els.append(txt(cpxy(19, 18)[0] - 10, cy0 + 18, f"Archive: {ca_tot} calls", size=10.6, fill=C["steel"], weight="bold", anchor="end"))
+    els.append(txt(cpxy(23, 15)[0] - 6, cpxy(23, 15)[1] + 15, f"Bare: {cb_tot} calls", size=10.5, fill=C["terra"], weight="bold", anchor="end"))
+    els.append(txt(cpxy(23, 7)[0] - 6, cpxy(23, 7)[1] - 7, f"Hegel plateaus at {ch_tot} calls (−{100*(1-ch_tot/ca_tot):.0f}%)", size=10.7, fill=C["sage"], weight="bold", anchor="end"))
 
-    # X ticks (Episode 0..23)
     for ep_t in (0, 4, 8, 12, 16, 20, 23):
         ex, _ = cpxy(ep_t, 0)
-        els.append(txt(ex, cy0 + ch + 14, f"ep {ep_t}", size=8.0, fill=C["muted"], anchor="middle"))
+        els.append(txt(ex, cy0 + ch + 16, f"ep {ep_t}", size=10.4, fill=C["muted"], anchor="middle"))
 
     els.append(f'<line x1="{cx0}" y1="{cy0+ch}" x2="{cx0+cw}" y2="{cy0+ch}" stroke="{C["navy"]}" stroke-width="1.2"/>')
     els.append(f'<line x1="{cx0}" y1="{cy0+ch}" x2="{cx0}" y2="{cy0}" stroke="{C["navy"]}" stroke-width="1.2"/>')
-    els.append(txt(cx0 + cw / 2, cy0 + ch + 31, "Continual Episode Index (Gen 0 → Gen 5)", size=9.0, fill=C["ink"], weight="bold", anchor="middle"))
-    els.append(f'<text x="{cx0-38:.1f}" y="{cy0+ch/2:.1f}" font-family="{FONT}" font-size="8.8" font-weight="bold" fill="{C["ink"]}" text-anchor="middle" transform="rotate(-90 {cx0-38:.1f},{cy0+ch/2:.1f})">Cum. LLM Calls</text>')
+    els.append(txt(cx0 + cw / 2, cy0 + ch + 34, "Continual Episode Index (Gen 0 → Gen 5, 0-indexed)", size=11.2, fill=C["ink"], weight="bold", anchor="middle"))
+    els.append(f'<text x="23.0" y="{cy0+ch/2:.1f}" font-family="{FONT}" font-size="11.2" font-weight="bold" fill="{C["ink"]}" text-anchor="middle" transform="rotate(-90 23.0,{cy0+ch/2:.1f})">Cum. LLM Calls</text>')
 
     # ------------------------------------------------------------------
-    # Panel (b): Right — Exact Discovered Terminal Living Theory Graph
+    # Panel (b): FULL-WIDTH BOTTOM — Discovered Terminal Living Theory Graph
     # ------------------------------------------------------------------
     n_nodes = int(sh["state_snapshot"]["active_node_count"])
     n_wh = int(sh["state_snapshot"]["validated_wormhole_count"])
-    els.append(panel_card(
-        640, 10, 608, 456, "b",
+    els.append(card10(
+        10, 406, 660, 410, "b",
         f"Discovered Living Theory Graph ({n_nodes} Nodes · 2 Concepts · {n_wh} Wormholes)",
         C["sage"],
     ))
 
-    # Row 1: Concept c1 (v3) [Plum] --- X cut --- Concept c2 (v1) [Steel]
-    els.append(rect(654, 54, 344, 62, fill=C["plum_bg"], stroke=C["plum"], sw=1.8, rx=8))
-    els.append(txt(826, 73, "Elevated Concept c₁ (v3 — Family A Sublation)", size=9.4, fill=C["plum"], weight="bold", anchor="middle"))
-    els.append(txt(826, 94, "p₂ + p₀·u / (p₃ + u) + p₁·u·z + p₄·max(u − p₅, 0)²", size=8.6, fill=C["ink"], weight="bold", anchor="middle"))
-    els.append(txt(826, 109, "v1→v2 at ep 14 (Call #6); v2→v3 at ep 18 (0-call reweight)", size=7.5, fill=C["muted"], style="italic", anchor="middle"))
+    # Row 1: Concept c1 (v1->v2->v3) [Plum] --- X cut --- Concept c2 (v1) [Steel]
+    els.append(rect(22, 450, 354, 68, fill=C["plum_bg"], stroke=C["plum"], sw=1.8, rx=8))
+    els.append(txt(199, 469, "Concept c₁ (v1→v2→v3 — Family A)", size=11.5, fill=C["plum"], weight="bold", anchor="middle"))
+    els.append(txt(199, 489, "p₂ + p₀·u/(p₃ + u) + p₁·u·z + p₄·max(u − p₅, 0)²", size=11.1, fill=C["ink"], weight="bold", anchor="middle"))
+    els.append(txt(199, 507, "ep 14 Lift (Call #6, v1→v2) · ep 18 0-call reweight (v2→v3)", size=10.3, fill=C["muted"], style="italic", anchor="middle"))
 
     # Crimson Cut Boundary between c1 and c2
-    els.append(f'<line x1="998" y1="85" x2="1038" y2="85" stroke="{C["rose"]}" stroke-width="1.8" stroke-dasharray="3,2"/>')
-    els.append(f'<circle cx="1018" cy="85" r="9.0" fill="{C["rose"]}" stroke="{C["white"]}" stroke-width="1.4"/>')
-    els.append(txt(1018, 88.8, "×", size=11.0, fill=C["white"], weight="bold", anchor="middle"))
-    els.append(txt(1018, 69, "cut", size=7.6, fill=C["rose"], weight="bold", anchor="middle"))
+    els.append(dashed_line(376, 484, 414, 484, color=C["rose"], sw=1.8, dash_len=3.5, gap_len=2.5))
+    els.append(f'<circle cx="395" cy="484" r="9.0" fill="{C["rose"]}" stroke="{C["white"]}" stroke-width="1.4"/>')
+    els.append(txt(395, 488.0, "×", size=11.5, fill=C["white"], weight="bold", anchor="middle"))
+    els.append(txt(395, 468, "cut", size=10.4, fill=C["rose"], weight="bold", anchor="middle"))
 
-    els.append(rect(1038, 54, 198, 62, fill=C["steel_bg"], stroke=C["steel"], sw=1.6, rx=8))
-    els.append(txt(1137, 73, "Concept c₂ (v1 — Family B)", size=9.2, fill=C["steel"], weight="bold", anchor="middle"))
-    els.append(txt(1137, 94, "p₀ + p₁·u/(p₃+u) + p₂·u·z²", size=8.4, fill=C["ink"], weight="bold", anchor="middle"))
-    els.append(txt(1137, 109, "Decoupled false-sharing core", size=7.6, fill=C["muted"], style="italic", anchor="middle"))
+    els.append(rect(414, 450, 244, 68, fill=C["steel_bg"], stroke=C["steel"], sw=1.6, rx=8))
+    els.append(txt(536, 469, "Concept c₂ (v1 — Family B)", size=11.5, fill=C["steel"], weight="bold", anchor="middle"))
+    els.append(txt(536, 489, "p₀ + p₁·u/(p₃ + u) + p₂·u·z²", size=11.1, fill=C["ink"], weight="bold", anchor="middle"))
+    els.append(txt(536, 507, "Decoupled Family B core", size=10.3, fill=C["muted"], style="italic", anchor="middle"))
 
-    # Arrows from Row 1 to Row 2 (c1 -> Relifted peers ONLY; c2 -> Shielded Family B; NO false c1 -> re-emergence arrow!)
-    els.append(arrow_line(754, 116, 754, 146, color=C["sage"], sw=1.7, head=6.2))
-    els.append(txt(746, 134, "relift & wormholes", size=7.6, fill=C["sage"], style="italic", anchor="end"))
-    els.append(arrow_line(1137, 116, 1137, 146, color=C["steel"], sw=1.6, head=6.0))
-    els.append(txt(1145, 134, "0 spillover", size=7.6, fill=C["steel"], style="italic", anchor="start"))
+    # Row 1 -> Row 2 connectors (with honest c2 untouched (0 edit drift) label!)
+    els.append(arrow_line(118, 518, 118, 546, color=C["sage"], sw=1.7, head=6.2))
+    els.append(txt(127, 536, "relift + wormholes", size=10.4, fill=C["sage"], style="italic", anchor="start"))
+    els.append(arrow_line(466, 518, 466, 546, color=C["steel"], sw=1.6, head=6.0))
+    els.append(txt(475, 536, "c₂ untouched (0 edit drift)", size=10.4, fill=C["steel"], weight="bold", style="italic", anchor="start"))
 
     # Row 2: Three cleanly aligned boxes
-    # 2A: Retro-Relifted & Wormhole Peers (Sage)
-    els.append(rect(654, 148, 200, 88, fill=C["sage_bg"], stroke=C["sage"], sw=1.6, rx=8))
-    els.append(txt(754, 166, "Relifted & Wormhole Peers", size=9.2, fill=C["sage"], weight="bold", anchor="middle"))
-    els.append(txt(754, 184, f"d₁₄ term. relift: {sel_h['retro_relift_utility']:.3f} (Arch 0.000)", size=7.8, fill=C["ink"], weight="bold", anchor="middle"))
-    els.append(txt(754, 200, "d₀₆ sentinel · d₀₀, d₀₂, d₀₉, d₁₁", size=7.8, fill=C["ink"], anchor="middle"))
-    els.append(txt(754, 216, "Wormholes d₀₁, d₁₂ (0 calls, permuted)", size=7.7, fill=C["sage"], anchor="middle"))
-    els.append(txt(754, 229, "6 of 8 domains closed at 0 LLM calls", size=7.4, fill=C["muted"], style="italic", anchor="middle"))
+    # 2A: Relifted & Wormhole Peers (Sage)
+    els.append(rect(22, 548, 200, 88, fill=C["sage_bg"], stroke=C["sage"], sw=1.6, rx=8))
+    els.append(txt(122, 567, "Relifted & Wormhole Peers", size=11.1, fill=C["sage"], weight="bold", anchor="middle"))
+    els.append(txt(122, 586, f"d₁₄ relift: {sel_h['retro_relift_utility']:.3f} (Arch. 0.000)", size=10.4, fill=C["ink"], weight="bold", anchor="middle"))
+    els.append(txt(122, 604, "d₀₆, d₀₀, d₀₂, d₀₉, d₁₁", size=10.5, fill=C["ink"], anchor="middle"))
+    els.append(txt(122, 622, "Wormholes d₀₁, d₁₂ (6/8 at 0 calls)", size=10.3, fill=C["sage"], anchor="middle"))
 
-    # 2B: Validated Early-Law Re-Emergence Chain (Dashed Steel — exact lineage d19(early) -> d17 -> d15!)
-    els.append(rect(864, 148, 164, 88, fill=C["surface"], stroke=C["steel_bd"], sw=1.4, rx=8, dash="4,2"))
-    els.append(txt(946, 166, "Early-Law Transfer Chain", size=8.8, fill=C["navy"], weight="bold", anchor="middle"))
-    els.append(txt(946, 184, "Archived early d₁₉ → d₁₇ → d₁₅", size=7.6, fill=C["ink"], weight="bold", anchor="middle"))
-    els.append(txt(946, 201, "Superseded re-emergence:", size=7.6, fill=C["muted"], anchor="middle"))
-    els.append(txt(946, 216, f"ep 17 d₁₇ ({u_h[17]:.3f}) · ep 20 d₁₅ ({u_h[20]:.3f})", size=7.0, fill=C["steel"], weight="bold", anchor="middle"))
-    els.append(txt(946, 229, "0 LLM calls + active probe", size=7.4, fill=C["muted"], style="italic", anchor="middle"))
+    # 2B: Early-Law Re-Emergence Chain (Dashed Steel)
+    els.append(rect(230, 548, 176, 88, fill=C["surface"], stroke="none", sw=0, rx=8))
+    els.append(dashed_rect_stroke(230, 548, 176, 88, rx=8, color=C["steel_bd"], sw=1.4, dash_len=4.5, gap_len=3.0))
+    els.append(txt(318, 567, "Early-Law Re-Emergence", size=10.9, fill=C["navy"], weight="bold", anchor="middle"))
+    els.append(txt(318, 586, "d₁₉ → d₁₇ → d₁₅", size=11.2, fill=C["ink"], weight="bold", anchor="middle"))
+    els.append(txt(318, 604, f"d₁₇ ({u_h[17]:.3f}) · d₁₅ ({u_h[20]:.3f})", size=10.4, fill=C["steel"], weight="bold", anchor="middle"))
+    els.append(txt(318, 622, "0 calls + active probe", size=10.3, fill=C["muted"], style="italic", anchor="middle"))
+    # Clean dashed lineage connector down open corridor x=333 between Row-3 cards!
+    els.append(dashed_arrow_line(333, 636, 333, 730, color=C["steel"], sw=1.4, dash_len=4.0, gap_len=2.8, head=5.5))
 
-    # 2C: Shielded Family B (Steel)
-    els.append(rect(1038, 148, 198, 88, fill=C["steel_bg"], stroke=C["steel_bd"], sw=1.4, rx=8))
-    els.append(txt(1137, 166, "Shielded Family B Control", size=9.0, fill=C["steel"], weight="bold", anchor="middle"))
-    els.append(txt(1137, 185, "Domains d₁₃, d₀₅ (0-call d₀₅)", size=7.8, fill=C["ink"], anchor="middle"))
-    els.append(txt(1137, 203, f"Term. Degrad.: {sel_h['family_b_degradation']:.4f}", size=8.3, fill=C["sage"], weight="bold", anchor="middle"))
-    els.append(txt(1137, 218, f"(vs. {sel_a['family_b_degradation']:.4f} Archive)", size=7.6, fill=C["muted"], anchor="middle"))
-    els.append(txt(1137, 229, "Blanket cut shields c₂ intact", size=7.4, fill=C["muted"], style="italic", anchor="middle"))
+    # 2C: Shielded Family B Control (Steel — Term. shortfall: 0.0048 (vs. 0.0079 Arch.))
+    els.append(rect(414, 548, 244, 88, fill=C["steel_bg"], stroke=C["steel_bd"], sw=1.4, rx=8))
+    els.append(txt(536, 567, "Shielded Family B Control", size=11.1, fill=C["steel"], weight="bold", anchor="middle"))
+    els.append(txt(536, 586, "Domains d₁₃, d₀₅ (0-call d₀₅)", size=10.5, fill=C["ink"], anchor="middle"))
+    els.append(txt(536, 605, f"Term. shortfall: {sel_h['family_b_degradation']:.4f} (vs. {sel_a['family_b_degradation']:.4f} Arch.)", size=10.3, fill=C["sage"], weight="bold", anchor="middle"))
+    els.append(txt(536, 623, "Blanket cut shields c₂", size=10.3, fill=C["muted"], style="italic", anchor="middle"))
 
-    # Row 3: Guarded Local Exception d10 (Terra) + Novel Damped Wave d18 -> Wormhole d16 (Ochre)
-    els.append(arrow_line(754, 236, 754, 258, color=C["terra"], sw=1.4, head=5.8))
-    els.append(txt(762, 251, "composes c₁ + guard", size=7.4, fill=C["terra"], style="italic"))
+    # Row 2 -> Row 3 guard connector + Row 3 cards (separated by corridor x=324..342)
+    els.append(dashed_arrow_line(118, 636, 118, 660, color=C["terra"], sw=1.4, dash_len=3.5, gap_len=2.5, head=5.8))
+    els.append(f'<circle cx="118" cy="647" r="5.5" fill="{C["rose"]}"/>')
+    els.append(txt(118, 650.5, "×", size=10.3, fill=C["white"], weight="bold", anchor="middle"))
+    els.append(txt(129, 652, "c₁ + guard (shielded from relift)", size=10.3, fill=C["terra"], style="italic"))
 
-    els.append(rect(654, 260, 294, 72, fill=C["terra_bg"], stroke=C["terra"], sw=1.4, rx=8))
-    els.append(txt(801, 278, f"Guarded Exception d₁₀  ({sel_h['local_exception_utility']:.3f} vs. {sel_a['local_exception_utility']:.3f} Arch)", size=8.5, fill=C["terra"], weight="bold", anchor="middle"))
-    els.append(txt(801, 298, "c₀ + A·c₁(s·x₀, x₁) + B·x₀²·max(x₁ − t, 0)", size=8.3, fill=C["ink"], weight="bold", anchor="middle"))
-    els.append(txt(801, 316, "Call #4 (ep 8); localized guard preserved at terminal state", size=7.5, fill=C["muted"], style="italic", anchor="middle"))
+    els.append(rect(22, 662, 302, 62, fill=C["terra_bg"], stroke=C["terra"], sw=1.4, rx=8))
+    els.append(txt(173, 680, f"Guarded Exception d₁₀ ({sel_h['local_exception_utility']:.3f} vs. {sel_a['local_exception_utility']:.3f} Arch.)", size=10.8, fill=C["terra"], weight="bold", anchor="middle"))
+    els.append(txt(173, 699, "c₀ + A·c₁(s·x₀, x₁) + B·x₀²·max(x₁ − t, 0)", size=10.7, fill=C["ink"], weight="bold", anchor="middle"))
+    els.append(txt(173, 716, "ep 8 (Call #4) · local guard preserved", size=10.3, fill=C["muted"], style="italic", anchor="middle"))
 
-    els.append(rect(958, 260, 278, 72, fill=C["ochre_bg"], stroke=C["ochre"], sw=1.4, rx=8))
-    els.append(txt(1097, 278, f"Novel Wave d₁₈ ({u_h[9]:.3f}) → Wormhole d₁₆ ({u_h[13]:.3f})", size=8.1, fill=C["ochre"], weight="bold", anchor="middle"))
-    els.append(txt(1097, 298, "A·exp(−k₂·x₀)·sin(k₁·x₀) + B·x₁", size=8.3, fill=C["ink"], weight="bold", anchor="middle"))
-    els.append(txt(1097, 316, "Call #5 (ep 9) rejects sat. prior; transfers to d₁₆ at 0 calls", size=7.3, fill=C["muted"], style="italic", anchor="middle"))
+    els.append(rect(342, 662, 316, 62, fill=C["ochre_bg"], stroke=C["ochre"], sw=1.4, rx=8))
+    els.append(txt(500, 680, f"Novel Wave d₁₈ ({u_h[9]:.3f}) → Wormhole d₁₆ ({u_h[13]:.3f})", size=10.8, fill=C["ochre"], weight="bold", anchor="middle"))
+    els.append(txt(500, 699, "A·exp(−k₂·x₀)·sin(k₁·x₀) + B·x₁", size=10.8, fill=C["ink"], weight="bold", anchor="middle"))
+    els.append(txt(500, 716, "ep 9 (Call #5) · 0-call transfer to d₁₆", size=10.3, fill=C["muted"], style="italic", anchor="middle"))
 
-    # Row 4: Temporal Drift Branch d19 (Full width Navy/Slate)
-    els.append(rect(654, 344, 582, 54, fill=C["surface"], stroke=C["navy"], sw=1.4, rx=8))
-    els.append(txt(668, 364, "Temporal Drift Branch d₁₉ (Call #7, ep 16):", size=8.6, fill=C["navy"], weight="bold"))
-    els.append(txt(892, 364, "c₀ + (A + D·cₜ)·x₀/(k₁ + x₀) + (B + E·cₜ)·x₁", size=8.6, fill=C["ink"], weight="bold"))
-    els.append(txt(945, 384, f"Online Utility {u_h[16]:.3f} vs. {u_a[16]:.3f} Archive (+{drift_gain:.1f} pp)  ·  Candidate-blanket fraction: {vr_ep16:.1f}%", size=7.9, fill=C["sage"], weight="bold", anchor="middle"))
+    # Row 4: Full-width Temporal Drift Branch d19
+    els.append(rect(22, 732, 636, 40, fill=C["surface"], stroke=C["navy"], sw=1.4, rx=8))
+    els.append(txt(340, 748, "Temporal Drift d₁₉ (ep 16, Call #7):  c₀ + (A + D·cₜ)·x₀/(k₁ + x₀) + (B + E·cₜ)·x₁", size=10.9, fill=C["navy"], weight="bold", anchor="middle"))
+    els.append(txt(340, 765, f"Online {u_h[16]:.3f} vs. {u_a[16]:.3f} Arch. (+{drift_gain:.1f} pp)  ·  Candidate-blanket fraction: {vr_ep16:.1f}%", size=10.5, fill=C["sage"], weight="bold", anchor="middle"))
 
-    # Bottom KPI Summary Banner
-    els.append(rect(654, 410, 582, 44, fill=C["navy"], stroke=C["navy"], sw=1.0, rx=8))
-    els.append(txt(945, 428, f"World 16 Summary:  Online {uh_mean:.3f} (vs. {ua_mean:.3f} Arch)  ·  Terminal {tm_h:.3f} (vs. {tm_a:.3f} Arch)", size=8.9, fill=C["white"], weight="bold", anchor="middle"))
-    els.append(txt(945, 444, f"{ch_tot} vs. {ca_tot} LLM Calls (−{100*(1-ch_tot/ca_tot):.0f}%)  ·  {th_k:.0f}k vs. {ta_k:.0f}k Weighted Tokens ({ta_k/th_k:.1f}× cheaper)  ·  0 Blanket Failures", size=8.3, fill=C["sage_bg"], anchor="middle"))
+    # Row 5: Bottom KPI Summary Banner
+    els.append(rect(22, 778, 636, 32, fill=C["navy"], stroke=C["navy"], sw=1.0, rx=8))
+    els.append(txt(340, 791, f"World 16:  Online {uh_mean:.3f} (vs. {ua_mean:.3f} Arch.) · Terminal {tm_h:.3f} (vs. {tm_a:.3f}) · {ch_tot} vs. {ca_tot} Calls (−{100*(1-ch_tot/ca_tot):.0f}%)", size=10.6, fill=C["white"], weight="bold", anchor="middle"))
+    els.append(txt(340, 805, f"Weighted tokens: {th_k:.0f}k vs. {ta_k:.0f}k ({ta_k/th_k:.1f}× cheaper)  ·  0 Blanket Verification Failures", size=10.3, fill=C["sage_bg"], anchor="middle"))
 
     save_svg_pdf_png("fig10_real_world_living_graph_anatomy", svg_wrap(W, H, "\n".join(els)))
 
 
 def main():
-    build_fig1()
-    build_fig2()
-    build_fig3()
-    build_fig4()
+    # Guarded so ONLY fig10 is regenerated here (figs 1-4 are owned by build_theory_figures_v2.py).
     build_fig10_real_anatomy()
-    print("ALL 5 MAGAZINE-GRADE VECTOR SVGs BUILT (Figs 1-4 + Real-Trace Fig 10).")
+    print("BUILT VECTOR SVG+PDF+PNG FOR FIG 10 ONLY (figs 1-4 untouched).")
 
 
 if __name__ == "__main__":
