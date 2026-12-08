@@ -555,8 +555,8 @@ def build_fig2():
 
     # Q2 Top-Right: Ancestor Reweight
     ax.text(mx + 43.0, py0 + 15.5, "Ancestor Reweight", color=C["navy"], fontsize=7.8, fontweight="bold", ha="center", va="center", zorder=4)
-    ax.text(mx + 43.0, py0 + 28.5, "Update shared prior", color=C["muted_dark"], fontsize=7.2, ha="center", va="center", zorder=4)
-    ax.text(mx + 43.0, py0 + 39.5, r"$(\mu_C, R_C)$ without split", color=C["muted_dark"], fontsize=7.2, ha="center", va="center", zorder=4)
+    ax.text(mx + 43.0, py0 + 28.5, "Update shared", color=C["muted_dark"], fontsize=7.2, ha="center", va="center", zorder=4)
+    ax.text(mx + 43.0, py0 + 39.5, "parameter estimates", color=C["muted_dark"], fontsize=7.2, ha="center", va="center", zorder=4)
 
     # Q3 Bottom-Left: Local Split
     ax.text(px0 + 43.0, my + 12.0, "Local Split", color=C["terra"], fontsize=7.9, fontweight="bold", ha="center", va="center", zorder=4)
@@ -836,8 +836,8 @@ def build_fig3():
 
     # Spacious Eq. 3 + singular-primitive guard + categorical scope card (>= 7.0-7.5 pt!)
     rbox(ax, 222, 146.5, 243, 72.5, fc=C["paper"], ec=C["line"], lw=0.7, r=3.0, zorder=2)
-    ax.text(227.5, 156.5, r"$f_b(x) = A_w\,f_a(u) + b_w,\;\; u = \mathrm{diag}(s_w)P_w x + t_{0,w}$",
-            color=C["ink_dark"], fontsize=7.3, ha="left", va="center", zorder=3)
+    ax.text(227.5, 156.5, r"$(\mathcal{T}_w f_a)(x) = A_w\,f_a(u) + b_w,\; u = \mathrm{diag}(s_w)P_w x + t_{0,w}$",
+            color=C["ink_dark"], fontsize=7.15, ha="left", va="center", zorder=3)
     ax.text(227.5, 171.5, r"$g_w^{\mathrm{eff}}(x) = g_a(u) \wedge g_{v_b}(x) \wedge g_w^{\mathrm{stored}}(x)$  (Eq. 3)",
             color=C["ink_dark"], fontsize=7.4, ha="left", va="center", zorder=3)
     ax.text(227.5, 186.5, r"Singular guard: $\log(1+\xi)\;(\xi>-1),\;\sqrt{\xi}\;(\xi\geq 0)$.",

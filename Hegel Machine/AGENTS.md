@@ -10,7 +10,7 @@ This guide orients coding and research agents entering this repository.
 ## 2. Frozen Evidence & Contract Discipline
 - Treat `docs/evidence/u4_*` and `docs/evidence/u5_*` as **immutable published ledgers** backing the 474 live runs and zero-LLM scaling stress test in `paper/hegel_u4_arxiv/main.pdf`. Never overwrite frozen evidence files.
 - Always invoke Python/pytest with `PYTHONPATH=src:scripts` from the `Hegel Machine/` root.
-- Before modifying engine logic or running paid LLM campaigns, run the verified 192-test fast offline contract suite (~35s, zero LLM calls):
+- Before modifying engine logic or running paid LLM campaigns, run the verified 191-test public offline contract suite (~35s, zero LLM calls; requires Linux `bwrap` and `HEGEL_CODEX_REAL_BIN` for `test_m11_os_isolation.py`, or omit that module for 181 pure-Python offline tests):
   ```bash
   PYTHONPATH=src:scripts python3 -m pytest -q \
     tests/test_m11_core_theory_evolution.py \
@@ -19,8 +19,10 @@ This guide orients coding and research agents entering this repository.
     tests/test_u4_core_contracts.py \
     tests/test_u4_benchmark_worlds.py \
     tests/test_u5_stage_ab_protocol_and_cpu.py \
-    tests/test_u5_stage_c_context_and_regex.py
+    tests/test_u5_stage_c_context_and_regex.py \
+    --deselect=tests/test_u5_stage_ab_protocol_and_cpu.py::test_u5_cohort_manifest_reconciles_frozen_live_ledgers
   ```
+  (The single deselected test reconciles the pre-Stage-F manifest against archival local `SHA256SUMS.txt` and per-run raw receipts not bundled in the public summary-ledger release.)
 
 ## 3. Core Code Map (Where Every Paper Mechanism Lives)
 - **Living Theory Graph $\mathcal{H}_t$, Archived Limits, Obligation Ledger:** `src/hegel_machine/cognition/m11_theory_state.py`
@@ -36,4 +38,4 @@ This guide orients coding and research agents entering this repository.
 ## 4. Paper Build & Quality Gates
 - Rebuild the manuscript with `cd paper/hegel_u4_arxiv && latexmk -pdf -g -interaction=nonstopmode main.tex` (must compile with 0 errors, 0 warnings, 0 overfull boxes).
 - All 12 figures are deterministic pure-vector PDFs (`pdf.fonttype=42`, zero raster embeds) generated directly from frozen JSON ledgers.
-- Acceptance criteria are documented in `paper/hegel_u4_arxiv/PAPER_ACCEPTANCE_CONTRACT.md`.
+- Verify manuscript integrity, bibliography parity, and zero unresolved references with `PYTHONPATH=src:scripts python3 paper/hegel_u4_arxiv/scripts/audit_paper.py`.

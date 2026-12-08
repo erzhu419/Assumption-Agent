@@ -296,7 +296,7 @@ def build_fig5(p_astra, p_sol1, ep_meta):
 
     fig.text(
         0.985, 0.020,
-        "*Online 3–4 pt lag vs. Archive (−0.13) reverses by n=16 held-out probe (Fig. 6c).",
+        "*Sparse online adv.-prior lag vs. Archive (−0.13); separate Astra frozen n=16 cal.: 0.982 vs. 0.923 (Fig. 6c).",
         ha="right", va="bottom", fontsize=7.5, color=MUTED, style="italic",
     )
 
