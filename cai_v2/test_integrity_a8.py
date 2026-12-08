@@ -61,7 +61,7 @@ def test_t1_section_instance_soundness() -> None:
         real_decl = format_proved_theorem_decl(row1["sig"], "exact Subsingleton.elim a b")
         ok_bad, _, out_bad, _, _ = bk.check_tactic_verified(meta, [], row_bad, "exact _cv2_verified true false", [real_decl])
         assert not ok_bad, f"CRITICAL SOUNDNESS BUG: exploit passed! {out_bad}"
-    print("[PASS] T1: Section `[Subsingleton α]` instance preserved (Codex exploit blocked!)")
+    print("[PASS] T1: Section `[Subsingleton α]` instance preserved (Codex soundness counterexample blocked!)")
 
 
 def test_t2_sorry_and_admitted_dependency_gate() -> None:
@@ -255,6 +255,81 @@ def test_t8_standalone_replay_certifier() -> None:
     print(f"[PASS] T8: Standalone clean-environment Replay Certifier passed (2/2, 0 axiom decls, {rec['replay_ms']}ms)!")
 
 
+def test_t9_deadline_drain_and_batch_api_caps() -> None:
+    """Verify Codex Round-2 counterexamples: in-deadline win survives sibling drain & batch API enforces caps!"""
+    import time as _t
+    with LeanVerifierBackend(mode="subprocess", n_workers=2) as bk:
+        def stub(meta, extra, row, tactic, proved, **opts):
+            slow = (tactic == "slow")
+            delay = 0.28 if slow else 0.02
+            _t.sleep(delay)
+            return (not slow, delay * 1e3, "TIMEOUT" if slow else "", slow, [])
+
+        bk.check_tactic_verified = stub  # type: ignore[method-assign]
+        # 1. Fast worker wins at ~20ms <= 200ms while slow sibling drains at ~280ms -> MUST accept win!
+        lg = TheoremBudgetLedger("drain_test", wall_cap_s=0.20, max_launched_calls=4)
+        win, _ = bk.run_batch_with_ledger({}, [], {}, [{"tactic": "rfl"}, {"tactic": "slow"}], [], lg, 1)
+        s = lg.to_summary_dict()
+        assert win is not None and s["solved"] is True, s
+        assert s["wall_clock_ms"] <= 200.0 and s["drain_wait_ms"] >= 150.0, s
+        assert s["late_ignored"] == 0 and sum(1 for a in s["attempts"] if a["status"] == "proved") == 1, s
+        assert s["launched_calls"] == 2, s
+
+        # 2. Direct batch API strictly enforces max_launched_calls & max_atoms!
+        lg2 = TheoremBudgetLedger("cap_test", wall_cap_s=1.0, max_launched_calls=1, max_atoms=1)
+        bk.run_batch_with_ledger({}, [], {}, [{"tactic": "rfl; simp"}, {"tactic": "rfl"}], [], lg2, 1)
+        assert lg2.launched_calls == 1 and lg2.atoms_submitted == 1, (lg2.launched_calls, lg2.atoms_submitted)
+    print("[PASS] T9: In-deadline winner survives sibling drain & batch API strictly enforces call/atom caps!")
+
+
+def test_t10_root_fq_scopes_comments_transitive_dag() -> None:
+    """Verify Codex Round-2 parser/leakage/DAG counterexamples: `_root_.`, `namespace/end`, char `'\"'`, 2-hop cycle!"""
+    from unittest.mock import patch
+    import cai_v2.lean_backend as lb
+    import cai_v2.upstream_dag as ud
+
+    class FakeSrc:
+        def __init__(self, text: str):
+            self.text = text
+        def __truediv__(self, _k: str):
+            return self
+        def exists(self) -> bool:
+            return True
+        def read_text(self, **_kw) -> str:
+            return self.text
+
+    # 1. `_root_.Nat.add_comm` inside `namespace Extra` MUST be caught as leaked (fq_name == "Nat.add_comm")!
+    src_root = "prelude\nimport Init.Data.Nat.Basic\nnamespace Extra\ntheorem _root_.Nat.add_comm (a b : Nat) : a + b = b + a := by sorry\nend Extra\n"
+    with patch.object(lb, "LEAN_SRC", FakeSrc(src_root)):
+        meta, rows = lb.parse_file_preamble_and_theorems("test_root.lean")
+        assert rows[0]["fq_name"] == "Nat.add_comm", rows[0]
+        aud = lb.verify_module_leakage_and_eligibility(meta, rows, [])
+        assert aud["leak_hits"] == 1 and aud["eligible_rows"] == [], aud
+
+    # 2. Closed namespaces & sections track exact live scope per theorem!
+    src_sc = "prelude\nimport Init.Core\nnamespace A\nend A\nnamespace B\nsection demo\ntheorem named₂? : True := by trivial\nend demo\nend B\ntheorem outside : True := by trivial\n"
+    with patch.object(lb, "LEAN_SRC", FakeSrc(src_sc)):
+        meta_s, rows_s = lb.parse_file_preamble_and_theorems("test_scope.lean")
+        got = [(r["name"], r["fq_name"]) for r in rows_s]
+        assert got == [("named₂?", "B.named₂?"), ("outside", "outside")], got
+        assert meta_s["namespaces"] == ["B"], meta_s
+
+    # 3. `import/-comment-/Init.Core` preserves space & char literal `'\"'` does NOT swallow block comment!
+    assert ud._extract_clean_imports("import/-comment-/Init.Core") == ["Init.Core"]
+    stripped_q = ud.strip_lean_comments("def q : Char := '\"'\n/-\nimport Phantom\n-/\n")
+    assert "Phantom" not in stripped_q, repr(stripped_q)
+
+    # 4. Transitive 2-hop cycle `UpstreamA -> UpstreamB -> Target` MUST exclude UpstreamA too!
+    mods = {
+        "UpstreamA": FakeSrc("import UpstreamB\ntheorem takes : True := by trivial\n"),
+        "UpstreamB": FakeSrc("import Target\n"),
+    }
+    with patch.object(ud, "_mod_to_path", side_effect=lambda nm: mods[nm]):
+        idx = ud.UpstreamDAGIndex("Target.lean", ["import UpstreamA"])
+        assert idx.indexed_modules == [] and idx.entries == [], (idx.indexed_modules, idx.entries)
+    print("[PASS] T10: `_root_.` leakage, nested `namespace/end`, char `'\"'` comments, & transitive DAG acyclicity verified!")
+
+
 if __name__ == "__main__":
     test_t1_section_instance_soundness()
     test_t2_sorry_and_admitted_dependency_gate()
@@ -264,4 +339,6 @@ if __name__ == "__main__":
     test_t6_domain_neutral_reflection_and_zero_hardcoding()
     test_t7_typed_macros_and_robust_local_split()
     test_t8_standalone_replay_certifier()
-    print("\n=== ALL 8/8 A8 INTEGRITY, SOUNDNESS & COUNTEREXAMPLE TESTS PASSED! ===")
+    test_t9_deadline_drain_and_batch_api_caps()
+    test_t10_root_fq_scopes_comments_transitive_dag()
+    print("\n=== ALL 10/10 A8 INTEGRITY, SOUNDNESS & COUNTEREXAMPLE TESTS PASSED! ===")

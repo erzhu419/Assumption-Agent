@@ -683,7 +683,12 @@ class UnifiedProverSession:
         )
 
         # Build typed slot bindings for genuine synthesized macro instantiation
-        def_heads = [h for h in state.get("head_syms", []) if h not in ("Eq", "Iff", "Other", "Not", "Impl", "Forall", "Exists", "LE", "LT", "Mem", "TildeRel", "SubRel", "SubsetRel")]
+        local_vars = set(dvs) | set(hvs) | {vn for vn, _ in state.get("hyps", [])}
+        def_heads = [
+            h for h in state.get("head_syms", [])
+            if h not in ("Eq", "Iff", "Other", "Not", "Impl", "Forall", "Exists", "LE", "LT", "Mem", "TildeRel", "SubRel", "SubsetRel")
+            and h not in local_vars
+        ]
         intro_names, added_hyps, _ = peel_forall_and_implications(goal)
         sat_clauses = (
             self.lib.build_forward_sat_clauses(state, extra_hyps=added_hyps, max_facts=5)
@@ -927,9 +932,13 @@ class UnifiedProverSession:
             batch_sz = min(backend.n_workers, rem_calls, len(frontier))
             popped: List[dict] = []
             rest: List[dict] = []
+            from cai_v2.accounting import count_tactic_atoms
+            pending_atoms = 0
             for it in frontier:
-                if len(popped) < batch_sz and ledger.can_submit_atoms(1):
+                a_cnt = count_tactic_atoms(it["tactic"])
+                if len(popped) < batch_sz and ledger.can_submit_atoms(pending_atoms + a_cnt):
                     popped.append(it)
+                    pending_atoms += a_cnt
                 else:
                     rest.append(it)
             frontier = rest

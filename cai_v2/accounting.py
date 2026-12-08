@@ -133,8 +133,7 @@ class TheoremBudgetLedger:
     def can_submit_atoms(self, atoms: int) -> bool:
         if self.max_atoms is None:
             return True
-        # Always allow at least 1 candidate if nothing has been submitted yet, else enforce cap strictly.
-        return (self.atoms_submitted + atoms <= self.max_atoms) or (self.launched_calls == 0)
+        return self.atoms_submitted + atoms <= self.max_atoms
 
     def charge_submission(self, n_calls: int, tactics: List[str]) -> List[int]:
         """Charge launched calls & submitted atoms AT SUBMISSION TIME (never retro-discounted!)."""
@@ -155,19 +154,26 @@ class TheoremBudgetLedger:
         source_kind: str,
         macro_id: Optional[str],
         axioms: List[str],
-    ) -> None:
-        """Accept a proof ONLY if finished within wall_cap_s (late proofs are rejected!)."""
-        now = time.perf_counter()
-        if (now - self.t_start) > self.wall_cap_s:
-            self.late_ignored_count += 1
-            return
+        finish_wall_ms: Optional[float] = None,
+    ) -> bool:
+        """Accept a proof ONLY if its actual completion timestamp is within wall_cap_s!
+
+        Uses `finish_wall_ms` (measured when the winning worker returned, NOT after draining
+        irrelevant slow sibling workers in the same parallel micro-batch!). Returns True iff accepted.
+        Note: caller records `AttemptRecord(status='late_ignored')` if False, so `late_ignored_count`
+        is never double-counted and `solved == (count(status=='proved') == 1)` is a strict invariant!
+        """
+        eff_ms = finish_wall_ms if finish_wall_ms is not None else ((time.perf_counter() - self.t_start) * 1e3)
+        if eff_ms > self.wall_cap_s * 1e3:
+            return False
         self.solved = True
         self.win_tactic = tactic
         self.win_source_kind = source_kind
         self.win_macro_id = macro_id
         self.win_axioms = list(axioms)
         self.atoms_on_winning_path = count_tactic_atoms(tactic)
-        self.t_end = now
+        self.t_end = self.t_start + (eff_ms / 1e3)
+        return True
 
     def finalize(self) -> None:
         if self.t_end is None:

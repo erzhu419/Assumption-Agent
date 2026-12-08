@@ -114,7 +114,8 @@ def parse_file_preamble_and_theorems(rel_path: str, max_cands: int = 80) -> Tupl
     is_module = False
     imports: List[str] = []
     preamble_decls: List[str] = []
-    namespaces: List[str] = []
+    # Track live scope stack (`("namespace", name)` | `("section", name)`) across the ENTIRE file!
+    scope_stack: List[Tuple[str, Optional[str]]] = []
     first_thm_idx = len(lines)
 
     for idx, line in enumerate(lines):
@@ -133,16 +134,49 @@ def parse_file_preamble_and_theorems(rel_path: str, max_cands: int = 80) -> Tupl
                 preamble_decls.append(s)
         elif re.match(r"^namespace\s+([A-Za-z0-9_.]+)", s):
             ns = re.match(r"^namespace\s+([A-Za-z0-9_.]+)", s).group(1)
-            namespaces.append(ns)
+            scope_stack.append(("namespace", ns))
             preamble_decls.append(s)
-        elif s in ("public section", "@[expose] public section"):
-            preamble_decls.append(s)
+        elif re.match(r"^(?:(?:@\[[^\]]*\]\s*)?(?:public|private|noncomputable)\s+)*section(?:\s+([A-Za-z0-9_.]+))?\s*$", s):
+            m_sec = re.match(r"^(?:(?:@\[[^\]]*\]\s*)?(?:public|private|noncomputable)\s+)*section(?:\s+([A-Za-z0-9_.]+))?\s*$", s)
+            scope_stack.append(("section", m_sec.group(1)))
+            if s in ("public section", "@[expose] public section"):
+                preamble_decls.append(s)
+        elif re.match(r"^end(?:\s+([A-Za-z0-9_.]+))?\s*$", s):
+            m_end = re.match(r"^end(?:\s+([A-Za-z0-9_.]+))?\s*$", s)
+            end_nm = m_end.group(1)
+            if scope_stack:
+                kind_top, nm_top = scope_stack[-1]
+                if end_nm is None or end_nm == nm_top:
+                    scope_stack.pop()
+                    if kind_top == "namespace":
+                        preamble_decls.append(s)
 
+    active_init_namespaces = [nm for k, nm in scope_stack if k == "namespace" and nm]
     rows: List[dict] = []
     i = first_thm_idx
     n = len(lines)
     while i < n and len(rows) < max_cands:
         line = lines[i]
+        s_line = line.strip()
+        # Keep namespace/section scope accurate for every theorem in the file!
+        m_ns_in = re.match(r"^namespace\s+([A-Za-z0-9_.]+)", s_line)
+        if m_ns_in:
+            scope_stack.append(("namespace", m_ns_in.group(1)))
+            i += 1
+            continue
+        m_sec_in = re.match(r"^(?:(?:@\[[^\]]*\]\s*)?(?:public|private|noncomputable)\s+)*section(?:\s+([A-Za-z0-9_.]+))?\s*$", s_line)
+        if m_sec_in:
+            scope_stack.append(("section", m_sec_in.group(1)))
+            i += 1
+            continue
+        m_end_in = re.match(r"^end(?:\s+([A-Za-z0-9_.]+))?\s*$", s_line)
+        if m_end_in:
+            end_nm = m_end_in.group(1)
+            if scope_stack and (end_nm is None or end_nm == scope_stack[-1][1]):
+                scope_stack.pop()
+            i += 1
+            continue
+
         m = re.match(
             r"^(?:@\[[^\]]*\]\s*)*(?:protected\s+|private\s+)?(?:theorem|lemma)\s+([^\s:\(\{\[\)\}\],;]+)\s*(.*)$",
             line,
@@ -176,8 +210,12 @@ def parse_file_preamble_and_theorems(rel_path: str, max_cands: int = 80) -> Tupl
             f"theorem {clean_name}",
             lhs.strip(),
         )
-        fq_prefix = ".".join(namespaces)
-        fq_name = f"{fq_prefix}.{name}" if fq_prefix and not name.startswith(fq_prefix + ".") else name
+        cur_ns_list = [nm for k_sc, nm in scope_stack if k_sc == "namespace" and nm]
+        fq_prefix = ".".join(cur_ns_list)
+        if name.startswith("_root_."):
+            fq_name = name[len("_root_."):]
+        else:
+            fq_name = f"{fq_prefix}.{name}" if fq_prefix and not name.startswith(fq_prefix + ".") else name
         rows.append({
             "name": name,
             "fq_name": fq_name,
@@ -194,7 +232,7 @@ def parse_file_preamble_and_theorems(rel_path: str, max_cands: int = 80) -> Tupl
         "is_module": is_module,
         "imports": imports,
         "preamble_decls": preamble_decls,
-        "namespaces": namespaces,
+        "namespaces": active_init_namespaces,
     }
     return meta, rows
 
@@ -477,18 +515,20 @@ def parse_lean_goals(stdout: str, type_info: Optional[Dict[str, dict]] = None) -
 # ---------------------------------------------------------------------------
 
 def run_lean_subprocess(code: str, timeout_s: float = 2.5) -> Tuple[int, str, float, bool]:
+    """Run Lean 4.35.0 cleanly via `--stdin` (zero temp-file I/O, safe in read-only sandboxes!)."""
     t0 = time.perf_counter()
-    with tempfile.NamedTemporaryFile("w", suffix=".lean", delete=False, encoding="utf-8") as tf:
-        tf.write(code)
-        tmp = tf.name
     try:
-        r = subprocess.run([LEAN_BIN, tmp], capture_output=True, text=True, timeout=max(0.1, timeout_s))
+        r = subprocess.run(
+            [LEAN_BIN, "--stdin"],
+            input=code,
+            capture_output=True,
+            text=True,
+            timeout=max(0.1, timeout_s),
+        )
         dt = (time.perf_counter() - t0) * 1e3
         return r.returncode, (r.stdout + "\n" + r.stderr), dt, False
     except subprocess.TimeoutExpired:
         return -1, "TIMEOUT", (time.perf_counter() - t0) * 1e3, True
-    finally:
-        Path(tmp).unlink(missing_ok=True)
 
 
 class _LSPWorker:
@@ -737,9 +777,26 @@ class LeanVerifierBackend:
         if rem_wall <= 0.05:
             return None, []
 
+        # Strictly enforce `max_launched_calls` & `max_atoms` inside the batch API itself
+        # (so even direct callers can NEVER overrun call or atom caps!).
+        from cai_v2.accounting import count_tactic_atoms
+        rem_calls = ledger.remaining_calls()
+        admitted: List[dict] = []
+        pending_atoms = 0
+        for it in batch_items:
+            if len(admitted) >= rem_calls:
+                break
+            a_cnt = count_tactic_atoms(it["tactic"])
+            if ledger.max_atoms is not None and (ledger.atoms_submitted + pending_atoms + a_cnt > ledger.max_atoms):
+                continue
+            admitted.append(it)
+            pending_atoms += a_cnt
+        if not admitted:
+            return None, []
+
         req_timeout = min(per_req_cap_s, rem_wall)
-        tactics = [it["tactic"] for it in batch_items]
-        atom_counts = ledger.charge_submission(len(batch_items), tactics)
+        tactics = [it["tactic"] for it in admitted]
+        atom_counts = ledger.charge_submission(len(admitted), tactics)
 
         def _exec_one(pos: int, item: dict) -> Tuple[int, bool, float, str, bool, List[str], float]:
             ok, dt, out, to, axioms = self.check_tactic_verified(
@@ -749,9 +806,8 @@ class LeanVerifierBackend:
             wall_ms = (time.perf_counter() - ledger.t_start) * 1e3
             return pos, ok, dt, out, to, axioms, wall_ms
 
-        t_wait0 = time.perf_counter()
-        with ThreadPoolExecutor(max_workers=min(self.n_workers, len(batch_items))) as ex:
-            futs = [ex.submit(_exec_one, pos, it) for pos, it in enumerate(batch_items)]
+        with ThreadPoolExecutor(max_workers=min(self.n_workers, len(admitted))) as ex:
+            futs = [ex.submit(_exec_one, pos, it) for pos, it in enumerate(admitted)]
             results = [f.result() for f in futs]
         t_wait1 = time.perf_counter()
 
@@ -759,25 +815,35 @@ class LeanVerifierBackend:
         winning_wall_ms: Optional[float] = None
         failures: List[Tuple[dict, str, bool, float]] = []
 
-        # Pick first in-deadline winner in batch order; still record EVERY launched worker!
+        # Pick first in-deadline winner in batch order; use ACTUAL worker finish timestamp `wall_ms`
+        # so slow sibling drain NEVER invalidates an already-completed in-deadline proof!
         for pos, ok, dt, out, to, axioms, wall_ms in results:
-            it = batch_items[pos]
+            it = admitted[pos]
             in_deadline = (wall_ms <= ledger.wall_cap_s * 1e3)
             if ok and in_deadline and winning_item is None:
-                winning_item = it
-                winning_wall_ms = wall_ms
-                ledger.mark_solved(
+                accepted = ledger.mark_solved(
                     tactic=it["tactic"],
                     source_kind=it.get("source_kind", "unknown"),
                     macro_id=it.get("macro_id"),
                     axioms=axioms,
+                    finish_wall_ms=wall_ms,
                 )
-                ledger.record_attempt(AttemptRecord(
-                    batch_idx=batch_idx, pos_in_batch=pos, tactic=it["tactic"],
-                    atoms_submitted=atom_counts[pos], source_kind=it.get("source_kind", "unknown"),
-                    macro_id=it.get("macro_id"), status="proved",
-                    worker_elapsed_ms=dt, wall_at_finish_ms=wall_ms, axioms=axioms,
-                ))
+                if accepted:
+                    winning_item = it
+                    winning_wall_ms = wall_ms
+                    ledger.record_attempt(AttemptRecord(
+                        batch_idx=batch_idx, pos_in_batch=pos, tactic=it["tactic"],
+                        atoms_submitted=atom_counts[pos], source_kind=it.get("source_kind", "unknown"),
+                        macro_id=it.get("macro_id"), status="proved",
+                        worker_elapsed_ms=dt, wall_at_finish_ms=wall_ms, axioms=axioms,
+                    ))
+                else:
+                    ledger.record_attempt(AttemptRecord(
+                        batch_idx=batch_idx, pos_in_batch=pos, tactic=it["tactic"],
+                        atoms_submitted=atom_counts[pos], source_kind=it.get("source_kind", "unknown"),
+                        macro_id=it.get("macro_id"), status="late_ignored",
+                        worker_elapsed_ms=dt, wall_at_finish_ms=wall_ms, axioms=axioms,
+                    ))
             elif ok and not in_deadline:
                 ledger.record_attempt(AttemptRecord(
                     batch_idx=batch_idx, pos_in_batch=pos, tactic=it["tactic"],
@@ -786,11 +852,11 @@ class LeanVerifierBackend:
                     worker_elapsed_ms=dt, wall_at_finish_ms=wall_ms, axioms=axioms,
                 ))
             elif winning_item is not None:
-                # Speculative parallel tail that ran alongside a winner — ALWAYS logged & charged!
+                # Speculative parallel sibling that ran alongside a winner — ALWAYS logged & charged!
                 ledger.record_attempt(AttemptRecord(
                     batch_idx=batch_idx, pos_in_batch=pos, tactic=it["tactic"],
                     atoms_submitted=atom_counts[pos], source_kind=it.get("source_kind", "unknown"),
-                    macro_id=it.get("macro_id"), status="cancelled_tail",
+                    macro_id=it.get("macro_id"), status="completed_tail",
                     worker_elapsed_ms=dt, wall_at_finish_ms=wall_ms,
                     error_head=_extract_error_head(out),
                 ))

@@ -31,7 +31,11 @@ GENERIC_KEYWORDS = frozenset({
 
 
 def strip_lean_comments(text: str) -> str:
-    """Strip nested Lean 4 block comments `/- ... -/` and line comments `-- ...` while preserving newlines."""
+    """Strip nested Lean 4 block comments `/- ... -/` and line comments `-- ...` while preserving token separation.
+
+    Properly handles Lean string literals `"..."` AND character literals `'a'` / `'\\"'` so a `"` inside
+    a character literal NEVER toggles string mode, and replaces block comments with a separating space!
+    """
     out: List[str] = []
     i = 0
     n = len(text)
@@ -47,6 +51,8 @@ def strip_lean_comments(text: str) -> str:
             elif ch == "-" and nxt == "/":
                 depth -= 1
                 i += 2
+                if depth == 0:
+                    out.append(" ")
             elif ch == "\n":
                 out.append("\n")
                 i += 1
@@ -63,6 +69,18 @@ def strip_lean_comments(text: str) -> str:
                 in_str = False
             i += 1
             continue
+        # Handle Lean character literals `'c'` and escaped char literals `'\\"'`, `'\\n'`, etc.
+        # (Avoid confusing identifier prime suffixes like `x'` by requiring previous char not identifier/digit!)
+        prev = text[i - 1] if i > 0 else " "
+        if ch == "'" and not (prev.isalnum() or prev in ("_", "'")):
+            if i + 3 < n and nxt == "\\" and text[i + 3] == "'":
+                out.append(text[i:i + 4])
+                i += 4
+                continue
+            if i + 2 < n and nxt != "\n" and text[i + 2] == "'":
+                out.append(text[i:i + 3])
+                i += 3
+                continue
         if ch == '"':
             in_str = True
             out.append(ch)
@@ -150,6 +168,7 @@ class UpstreamDAGIndex:
             if m:
                 seed_mods.append(m.group(1))
 
+        # Pass 1: Collect full candidate import graph up to (max_depth, max_files)
         visited: Set[str] = {self.target_mod}
         q: deque[Tuple[str, int]] = deque()
         for sm in seed_mods:
@@ -157,6 +176,8 @@ class UpstreamDAGIndex:
                 visited.add(sm)
                 q.append((sm, 1))
 
+        collected: List[Tuple[str, str]] = []
+        rev_edges: Dict[str, Set[str]] = defaultdict(set)
         files_seen = 0
         while q and files_seen < max_files:
             mod, depth = q.popleft()
@@ -165,17 +186,32 @@ class UpstreamDAGIndex:
                 continue
             raw = p.read_text(encoding="utf-8", errors="ignore")
             sub_mods = _extract_clean_imports(raw)
-            # Fail-closed acyclicity guard: skip any module that somehow imports target_mod
-            if self.target_mod in sub_mods:
-                continue
+            for sub in sub_mods:
+                rev_edges[sub].add(mod)
             files_seen += 1
-            self.indexed_modules.append(mod)
-            self._index_clean_text(strip_lean_comments(raw), mod)
+            collected.append((mod, raw))
             if depth < max_depth:
                 for sub in sub_mods:
                     if sub not in visited:
                         visited.add(sub)
                         q.append((sub, depth + 1))
+
+        # Pass 2: Fail-closed TRANSITIVE acyclicity guard! Exclude ANY module that directly OR
+        # transitively imports `self.target_mod` (blocks 2+ hop cycles like UpstreamA -> UpstreamB -> Target!)
+        tainted: Set[str] = {self.target_mod}
+        tq: deque[str] = deque([self.target_mod])
+        while tq:
+            cur = tq.popleft()
+            for parent_mod in rev_edges.get(cur, ()):
+                if parent_mod not in tainted:
+                    tainted.add(parent_mod)
+                    tq.append(parent_mod)
+
+        for mod, raw in collected:
+            if mod in tainted:
+                continue
+            self.indexed_modules.append(mod)
+            self._index_clean_text(strip_lean_comments(raw), mod)
 
         self.n_docs = max(1, len(self.entries))
         self.avg_dl = sum(len(e["tokens"]) for e in self.entries) / self.n_docs
