@@ -153,13 +153,16 @@ def probe_exact_names_in_effective_header(
             lines.append(f"#check @_root_.{fq}")
             line_to_fq[ln_no] = fq
         code = "\n".join(lines) + "\n"
-        _, diags, _, _, timed_out = run_lean_json(code, timeout_s=timeout_s)
+        rc, diags, _, _, timed_out = run_lean_json(code, timeout_s=timeout_s)
         if timed_out:
             raise RuntimeError(f"FAIL-CLOSED visibility probe timed out on {meta.get('module_name')}")
-        err_lines: Set[int] = set()
-        info_lines: Set[int] = set()
+        if rc not in (0, 1) or (rc != 0 and not diags):
+            raise RuntimeError(
+                f"FAIL-CLOSED visibility probe abnormal exit rc={rc} (diags={len(diags)}) on {meta.get('module_name')}"
+            )
+        err_msgs_by_line: Dict[int, List[str]] = {}
+        info_msgs_by_line: Dict[int, List[str]] = {}
         hdr_errs: List[dict] = []
-        unexpected_errs: List[dict] = []
         for d in diags:
             sev = d.get("severity")
             ln = d.get("line")
@@ -168,30 +171,41 @@ def probe_exact_names_in_effective_header(
                 ln = pos.get("line")
             if not isinstance(ln, int):
                 continue
+            msg = str(d.get("data", ""))
             if sev == "error":
-                err_lines.add(ln)
                 if ln <= len(hdr):
                     hdr_errs.append(d)
                 else:
-                    msg_low = str(d.get("data", "")).lower()
-                    if not ("unknown constant" in msg_low or "unknown identifier" in msg_low):
-                        unexpected_errs.append(d)
+                    err_msgs_by_line.setdefault(ln, []).append(msg)
             elif sev == "information":
-                info_lines.add(ln)
+                info_msgs_by_line.setdefault(ln, []).append(msg)
         if hdr_errs:
             raise RuntimeError(f"FAIL-CLOSED header error in visibility probe on {meta.get('module_name')}: {hdr_errs[:2]}")
-        if unexpected_errs:
-            raise RuntimeError(
-                f"FAIL-CLOSED non-unknown error in visibility probe on {meta.get('module_name')}: {unexpected_errs[:2]}"
-            )
         resolved_c: Set[str] = set()
         for ln_no, fq in line_to_fq.items():
-            # Fail-closed completeness invariant: Lean MUST emit either info or error for every `#check`!
-            if (ln_no not in info_lines) and (ln_no not in err_lines):
+            infos = info_msgs_by_line.get(ln_no, [])
+            errs = err_msgs_by_line.get(ln_no, [])
+            # Fail-closed unambiguous per-target result (`Codex P1-2`!):
+            # Every `#check @_root_.<fq>` MUST produce EITHER clean info OR target-specific unknown error!
+            if (not infos) and (not errs):
                 raise RuntimeError(
-                    f"FAIL-CLOSED visibility probe truncated before line {ln_no} ({fq}) on {meta.get('module_name')}!"
+                    f"FAIL-CLOSED visibility probe missing diagnostic on line {ln_no} ({fq}) for {meta.get('module_name')}!"
                 )
-            if (ln_no in info_lines) and (ln_no not in err_lines):
+            if infos and errs:
+                raise RuntimeError(
+                    f"FAIL-CLOSED ambiguous info+error on line {ln_no} ({fq}) for {meta.get('module_name')}: {errs[:1]}"
+                )
+            if errs:
+                short_fq = fq.split(".")[-1]
+                for em in errs:
+                    em_low = em.lower()
+                    is_unk = ("unknown constant" in em_low) or ("unknown identifier" in em_low)
+                    mentions_target = (fq in em) or (short_fq in em)
+                    if not (is_unk and mentions_target):
+                        raise RuntimeError(
+                            f"FAIL-CLOSED unexpected/unrelated error on line {ln_no} ({fq}) for {meta.get('module_name')}: {em[:160]}"
+                        )
+            else:
                 resolved_c.add(fq)
         return resolved_c
 

@@ -289,24 +289,13 @@ class MinCutFailureBlanket:
             return "non_inductive_var"
 
         # 3. Exact Orientation- & Location-scoped rewrite certificate (strict B_boundary shield!)
-        # Decline target-only multiline `rw` certificates if ANY subsequent non-bullet line (ignoring
-        # comments) starts with `at `, since Lean's syntax parser attaches `at goal` even at same indent
-        # or across intervening comments (`Codex P1-2`!).
+        # Decline target-only `rw` certificates on ANY multiline tactic (`Codex P1-1`) so
+        # multiline `rw\n  [h]\nat goal` location attachments can NEVER be falsely pruned!
         rw_info = self._parse_rw_step(lead, single_step_only=True)
         if rw_info is not None:
             lemma, ori, loc = rw_info
-            if loc == "__GOAL__" and len(raw_lines) > 1:
-                from cai_v2.lean_backend import strip_lean_comments
-                tail_clean = strip_lean_comments("\n".join(raw_lines[1:]))
-                for tln in tail_clean.splitlines():
-                    ts = tln.strip()
-                    if not ts:
-                        continue
-                    if ts.startswith(("·", "|", "case ")):
-                        break
-                    if re.match(r"^at\b", ts):
-                        return None
-                    break
+            if loc == "__GOAL__" and ("\n" in s):
+                return None
             if (lemma, ori, loc) in self.missing_rw_oriented:
                 return "rw_missing_oriented"
         return None
@@ -717,7 +706,7 @@ class CarrierWormholeEngine:
         wh = self.wormholes[key]
         wh.verified_wins += 1
         self.total_wormhole_wins += 1
-        if item.get("source_kind") == "wormhole_nearmiss":
+        if item.get("source_kind") in ("wormhole_nearmiss", "bridge_assist_nearmiss"):
             wh.near_miss_refinements += 1
             self.total_near_miss_refinements += 1
         # Extract any bridge lemma names actually present in `simp only [...]`
@@ -794,9 +783,9 @@ class TypedMacroLibrary:
             return None
 
         # Multi-branch / probe-child / wormhole / `<;> (first | ...)` AST abstraction:
-        # Preserve EXACT verbatim lines, blank lines, and trailing spaces (`Codex P0-8` + `P1-6`!)
-        # so nested branch trees AND multiline string literals can NEVER be altered in a witness!
-        raw_dedented = textwrap.dedent(win_tactic).strip("\n")
+        # Preserve EXACT verbatim lines, blank lines, and whitespace-only lines (`Codex P0-8` + `P1-3`!)
+        # WITHOUT dedenting so multiline string literals & nested branch trees are NEVER altered!
+        raw_dedented = win_tactic.strip("\n")
         raw_lines = raw_dedented.splitlines()
         is_first_blob = ("first |" in raw_dedented) and (raw_dedented.count(" | ") >= 2)
         if is_first_blob and (len(raw_lines) >= 2 or "<;>" in raw_dedented):

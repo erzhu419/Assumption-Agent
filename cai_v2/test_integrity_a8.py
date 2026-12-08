@@ -654,28 +654,32 @@ def test_t17_runner_serialization_validator_and_cap_telemetry() -> None:
         "budget": bud, "n": 1, "solved": 1, "mean_capped_ms": 100.0, "mean_wall_ms": 100.0,
         "mean_launched_calls": 1.0, "mean_atoms_submitted": 2.0,
         "wall_bound_count": 0, "call_bound_count": 0, "atom_bound_count": 0,
-        "replay_certified": {"ok": True, "has_axiom_decl": False, "timed_out": False, "rc": 0, "bad_axioms": [], "replayed_count": 1, "expected_count": 1},
+        "replay_certified": {"ok": True, "has_axiom_decl": False, "timed_out": False, "rc": 0, "bad_axioms": [], "replayed_count": 1, "expected_count": 1, "replay_ms": 12.0, "error_tail": ""},
         "per_theorem": [good_row],
     }
     assert validate_checkpoint(good_payload, expected_sha="sha_good", expected_budget=bud, expected_backend="persistent", expected_n_workers=4, mod_spec=mod_spec, expected_ordering="source", expected_arm="CTMR_Flat")[0] is True
-    # Zero-win `certify_full_arm_replay` emits ALL required typed receipt keys!
+    # Zero-win `certify_full_arm_replay` emits ALL 9 required typed receipt keys, AND 4999.999ms unsolved passes cleanly!
     rep0 = certify_full_arm_replay(meta_0, [], [])
-    zero_row = dict(good_row, solved=False, capped_time_ms=5000.0, elapsed_ms=200.0)
-    zero_payload = dict(good_payload, solved=0, mean_capped_ms=5000.0, mean_wall_ms=200.0, replay_certified=rep0, per_theorem=[zero_row])
+    zero_row = dict(good_row, solved=False, capped_time_ms=5000.0, elapsed_ms=4999.999, wall_bound=False)
+    zero_payload = dict(good_payload, solved=0, mean_capped_ms=5000.0, mean_wall_ms=5000.0, replay_certified=rep0, per_theorem=[zero_row])
     assert validate_checkpoint(zero_payload, expected_sha="sha_good", expected_budget=bud, expected_backend="persistent", expected_n_workers=4, mod_spec=mod_spec, expected_ordering="source", expected_arm="CTMR_Flat")[0] is True
 
-    # Missing `rc`/`has_axiom_decl`/`timed_out`/`bad_axioms` OR hidden row `call_bound=True` MUST fail!
-    for mut_k, mut_v in [
-        ("manifest_sha256", "sha_bad"),
-        ("replay_certified", {"ok": True, "checked": 1}),
-        ("replay_certified", {"ok": True, "replayed_count": 1, "expected_count": 1}),  # missing rc/has_axiom_decl/etc.!
-        ("replay_certified", {"ok": False, "has_axiom_decl": False, "timed_out": False, "rc": 0, "bad_axioms": [], "replayed_count": 0, "expected_count": 1}),
-        ("per_theorem", [dict(good_row, call_bound=True, call_cap_truncations=1)]),  # hidden behind call_bound_count=0!
+    # Missing `replay_ms`/`error_tail`, failed row tampered to 4000ms, NaN time, OR 201 calls on 200 cap MUST fail!
+    tampered_fail_row = dict(good_row, solved=False, capped_time_ms=4000.0, elapsed_ms=4000.0)
+    for mut_patch in [
+        {"manifest_sha256": "sha_bad"},
+        {"replay_certified": {"ok": True, "checked": 1}},
+        {"replay_certified": {"ok": True, "has_axiom_decl": False, "timed_out": False, "rc": 0, "bad_axioms": [], "replayed_count": 1, "expected_count": 1}},  # missing replay_ms & error_tail!
+        {"replay_certified": {"ok": False, "has_axiom_decl": False, "timed_out": False, "rc": 0, "bad_axioms": [], "replayed_count": 0, "expected_count": 1, "replay_ms": 1.0, "error_tail": ""}},
+        {"per_theorem": [dict(good_row, call_bound=True, call_cap_truncations=1)]},
+        {"solved": 0, "mean_capped_ms": 4000.0, "mean_wall_ms": 4000.0, "replay_certified": rep0, "per_theorem": [tampered_fail_row]},
+        {"per_theorem": [dict(good_row, elapsed_ms=float("nan"))]},
+        {"mean_launched_calls": 201.0, "per_theorem": [dict(good_row, launched_calls=201)]},
     ]:
         bad_p = dict(good_payload)
-        bad_p[mut_k] = mut_v
-        assert validate_checkpoint(bad_p, expected_sha="sha_good", expected_budget=bud, expected_backend="persistent", expected_n_workers=4, mod_spec=mod_spec, expected_ordering="source", expected_arm="CTMR_Flat")[0] is False
-    print("[PASS] T17: AttemptRecord serialization, strict typed validator, pure wall-only budget, & finalized-ledger guard verified!")
+        bad_p.update(mut_patch)
+        assert validate_checkpoint(bad_p, expected_sha="sha_good", expected_budget=bud, expected_backend="persistent", expected_n_workers=4, mod_spec=mod_spec, expected_ordering="source", expected_arm="CTMR_Flat")[0] is False, mut_patch
+    print("[PASS] T17: AttemptRecord serialization, strict 9-field+formula validator, pure wall-only budget, & finalized-ledger guard verified!")
 
 
 def test_t18_fresh_backend_bridge_parity_and_fixed_inference() -> None:
@@ -710,11 +714,15 @@ def test_t18_fresh_backend_bridge_parity_and_fixed_inference() -> None:
     assert idx_wh.queries == idx_ba.queries, (idx_wh.queries, idx_ba.queries)
     # Strip ONLY `cases w\n` prefix from CTMR -> remainder MUST be bit-for-bit IDENTICAL to BridgeAssist!
     assert t_wh[0]["tactic"] == "cases w\n" + t_ba[0]["tactic"], (t_wh[0]["tactic"], t_ba[0]["tactic"])
-    # Symmetric near-miss residual refinement (`unpack=True` vs `unpack=False`)!
+    # Symmetric near-miss residual refinement (`unpack=True` vs `unpack=False`) + bridge_assist_nearmiss counting!
     res_g = [{"goal": "Carrier.length l = 0", "hyp_vars": ["h"], "hyps": [("h", "Wrap.size w = 0")]}]
-    nm_wh = CarrierWormholeEngine(ti, CaptureIdx()).refine_wormhole_with_near_miss("w", st_tr, res_g, unpack=True)
-    nm_ba = CarrierWormholeEngine(ti, CaptureIdx()).refine_wormhole_with_near_miss("w", st_tr, res_g, unpack=False)
+    eng_wh = CarrierWormholeEngine(ti, CaptureIdx())
+    eng_ba = CarrierWormholeEngine(ti, CaptureIdx())
+    nm_wh = eng_wh.refine_wormhole_with_near_miss("w", st_tr, res_g, unpack=True)
+    nm_ba = eng_ba.refine_wormhole_with_near_miss("w", st_tr, res_g, unpack=False)
     assert nm_wh and nm_ba and nm_wh[0]["tactic"] == "cases w\n" + nm_ba[0]["tactic"]
+    eng_ba.record_wormhole_win(nm_ba[0], nm_ba[0]["tactic"])
+    assert eng_ba.total_near_miss_refinements == 1 and eng_ba.total_wormhole_wins == 1
     # Carrier-only candidate emitted by BridgeAssist even when bridges are absent!
     st_nb = dict(st_tr, goal="no_bridges w = 0")
     t_ba_nb = CarrierWormholeEngine(ti, CaptureIdx()).propose_bridge_assist_tactics(st_nb, has_grind=True)
@@ -782,7 +790,7 @@ def test_t18_fresh_backend_bridge_parity_and_fixed_inference() -> None:
                     "budget": bud, "n": 2, "solved": s_cnt, "mean_capped_ms": mean_cap, "mean_wall_ms": mean_wal,
                     "mean_launched_calls": 2.0, "mean_atoms_submitted": 4.0,
                     "wall_bound_count": 0, "call_bound_count": 0, "atom_bound_count": 0,
-                    "replay_certified": {"ok": True, "has_axiom_decl": False, "timed_out": False, "rc": 0, "bad_axioms": [], "replayed_count": s_cnt, "expected_count": s_cnt},
+                    "replay_certified": {"ok": True, "has_axiom_decl": False, "timed_out": False, "rc": 0, "bad_axioms": [], "replayed_count": s_cnt, "expected_count": s_cnt, "replay_ms": 10.0, "error_tail": ""},
                     "per_theorem": [
                         {
                             "fq_name": m["targets"][i]["fq_name"], "solved": svs[i],
@@ -809,6 +817,29 @@ def test_t18_fresh_backend_bridge_parity_and_fixed_inference() -> None:
         assert rep["acceptance_gates"]["scheduler_extension_gate"]["pass"] is False
         assert rep["acceptance_gates"]["scheduler_extension_gate"]["verdict"] == "DEMOTE_TO_CTMR_FLAT"
         assert rep["arm_summary"]["CTMR_Flat"]["strata"]["never_exposed_in_dev"]["n"] == 200  # manifest wins over tampered row!
+
+        # Unrounded gate check (Codex P1-6): 9.999% time reduction (rounds to 10.00%) MUST NOT pass >= 10%!
+        store_999: dict = {}
+        exp_999 = _MemPath("mem://exp_999", store_999)
+        for k, v in store.items():
+            if k.endswith("_SUMMARY_REPORT.json"):
+                continue
+            d = _json.loads(v)
+            if d["arm"] == "CTMR_Flat":
+                d["solved"] = 2
+                for pt in d["per_theorem"]:
+                    pt["solved"], pt["elapsed_ms"], pt["capped_time_ms"] = True, 1000.0, 1000.0
+                d["mean_capped_ms"], d["mean_wall_ms"] = 1000.0, 1000.0
+                d["replay_certified"]["replayed_count"] = d["replay_certified"]["expected_count"] = 2
+            elif d["arm"] == "CTMR_Robust":
+                d["solved"] = 2
+                for pt in d["per_theorem"]:
+                    pt["solved"], pt["elapsed_ms"], pt["capped_time_ms"] = True, 900.01, 900.01  # 9.999% reduction!
+                d["mean_capped_ms"], d["mean_wall_ms"] = 900.01, 900.01
+                d["replay_certified"]["replayed_count"] = d["replay_certified"]["expected_count"] = 2
+            store_999[k.replace("mem://exp", "mem://exp_999")] = _json.dumps(d)
+        rep_999 = r2b.analyze_experiment(man, exp_999, arms, ords, expected_budget=bud, expected_backend="persistent", expected_n_workers=4, n_boot=20000)
+        assert rep_999["acceptance_gates"]["scheduler_extension_gate"]["pass"] is False, rep_999["acceptance_gates"]
 
         # Non-primary profile (`continuity_joint_5s_20c`) MUST withhold confirmatory gates even with n_boot=20000!
         bud_j = dict(r2b.BUDGET_PROFILES["continuity_joint_5s_20c"])
@@ -851,7 +882,7 @@ def test_t18_fresh_backend_bridge_parity_and_fixed_inference() -> None:
          patch.object(r2b, "reflect_types_and_relations", return_value={}), \
          patch.object(r2b, "UpstreamDAGIndex", return_value=None), \
          patch.object(r2b, "LeanVerifierBackend", FakeBackend), \
-         patch.object(r2b, "certify_full_arm_replay", return_value={"ok": True, "has_axiom_decl": False, "timed_out": False, "rc": 0, "bad_axioms": [], "replayed_count": 1, "expected_count": 1}):
+         patch.object(r2b, "certify_full_arm_replay", return_value={"ok": True, "has_axiom_decl": False, "timed_out": False, "rc": 0, "bad_axioms": [], "replayed_count": 1, "expected_count": 1, "replay_ms": 1.0, "error_tail": ""}):
         # Duplicate arms rejected at runner entry point!
         dup_rejected = False
         try:
@@ -914,13 +945,14 @@ def test_t20_mincut_multiline_nested_pubsec_and_nonleading_1char() -> None:
     import cai_v2.lean_backend as lb
     import cai_v2.build_holdout_manifest as bhm
 
-    # 1. P1-2: Indented, same-indent, AND comment-separated `rw [h] ... at goal` are NOT pruned by target-only cert!
+    # 1. P1-1: ALL multiline `rw` tactics (incl. `rw\n  [h]\nat goal\nexact goal`) are declined for target-only cert!
     st_0 = {"primary_head": "Eq", "head_syms": ["Eq"], "hyps": [], "goal": "a = b"}
     b = MinCutFailureBlanket("e20", st_0, {})
     b.ingest_failure("rw [h]", "tactic 'rewrite' failed, did not find an occurrence of the pattern", False, st_0)
     assert b.check_fail_certificate("rw [h]\n  at goal") is None
     assert b.check_fail_certificate("rw [h]\nat goal") is None
     assert b.check_fail_certificate("rw [h]\n-- comment\nat goal") is None
+    assert b.check_fail_certificate("rw\n  [h]\nat goal\nexact goal") is None
     # Compound `constructor; constructor` failure must NOT certify `no_constructor`!
     b2 = MinCutFailureBlanket("e20b", st_0, {})
     b2.ingest_failure("constructor; constructor", "tactic `constructor` failed, no applicable constructor", False, st_0)
@@ -960,15 +992,20 @@ def test_t20_mincut_multiline_nested_pubsec_and_nonleading_1char() -> None:
         warm_failed = True
     assert warm_failed
 
-    # 4. P1-5: `import all Init.Core` parses as `Init.Core`; non-unknown visibility probe error fails closed!
+    # 4. P1-2: `import all Init.Core` parses as `Init.Core`; non-unknown, fatal rc, & unrelated unknown fail closed!
     assert bhm._extract_import_names(["import all Init.Core", "public import Init.Data.Bool"]) == ["Init.Core", "Init.Data.Bool"]
-    with patch.object(bhm, "run_lean_json", return_value=(1, [{"severity": "error", "line": 4, "data": "(deterministic) timeout at maxHeartbeats"}], "", 1.0, False)):
-        hb_raised = False
-        try:
-            bhm.probe_exact_names_in_effective_header({"is_module": False, "imports": [], "preamble_decls": []}, [], ["Foo.bar"])
-        except RuntimeError:
-            hb_raised = True
-        assert hb_raised
+    for stub_ret in (
+        (1, [{"severity": "error", "line": 4, "data": "(deterministic) timeout at maxHeartbeats"}], "", 1.0, False),
+        (2, [{"severity": "information", "line": 4, "data": "Foo.bar : True"}], "", 1.0, False),
+        (1, [{"severity": "error", "line": 4, "data": "Unknown constant `Unrelated.baz`"}], "", 1.0, False),
+    ):
+        with patch.object(bhm, "run_lean_json", return_value=stub_ret):
+            raised = False
+            try:
+                bhm.probe_exact_names_in_effective_header({"is_module": False, "imports": [], "preamble_decls": []}, [], ["Foo.bar"])
+            except RuntimeError:
+                raised = True
+            assert raised, stub_ret
 
     # 5. P1-6: Non-leading 1-char lowercase relation `¬r n` retained in `raw_constants` & reflected!
     meta_r = {"is_module": False, "imports": ["import Init.Core"], "preamble_decls": ["inductive r : Nat → Prop | mk : r 0"], "namespaces": []}

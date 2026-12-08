@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import random
 import sys
@@ -198,7 +199,7 @@ def validate_checkpoint(
             return False, f"row_{idx_r}_solved_not_bool"
         for fl_k in ("capped_time_ms", "elapsed_ms"):
             val = r.get(fl_k)
-            if not isinstance(val, (int, float)) or isinstance(val, bool) or val < 0:
+            if not isinstance(val, (int, float)) or isinstance(val, bool) or (not math.isfinite(val)) or val < 0:
                 return False, f"row_{idx_r}_bad_{fl_k}"
         for int_k in (
             "launched_calls", "atoms_submitted", "wall_cap_refusals",
@@ -210,12 +211,23 @@ def validate_checkpoint(
         for b_k in ("wall_bound", "call_bound", "atom_bound"):
             if type(r.get(b_k)) is not bool:
                 return False, f"row_{idx_r}_bad_{b_k}"
-        # Row-level cap-binding consistency check (cannot hide a bound row behind False!)
+        # Hard-cap overrun checks (`Codex P0-2`!)
+        if r["launched_calls"] > max_calls:
+            return False, f"row_{idx_r}_launched_calls_overrun({r['launched_calls']}>{max_calls})"
+        if max_atoms is not None and r["atoms_submitted"] > int(max_atoms):
+            return False, f"row_{idx_r}_atoms_overrun({r['atoms_submitted']}>{max_atoms})"
+        if r["solved"] and float(r["elapsed_ms"]) > wall_cap_ms + 1e-6:
+            return False, f"row_{idx_r}_solved_over_wall_cap({r['elapsed_ms']}>{wall_cap_ms})"
+        # Enforce exact ledger capped-time formula (`min(elapsed, wall_cap)` if solved else `wall_cap`!)
+        exp_capped = min(float(r["elapsed_ms"]), wall_cap_ms) if r["solved"] else wall_cap_ms
+        if abs(float(r["capped_time_ms"]) - exp_capped) > 1e-3:
+            return False, f"row_{idx_r}_capped_time_formula_mismatch({r['capped_time_ms']}!={exp_capped})"
+        # Row-level cap-binding consistency check (exact unrounded `elapsed_ms` preserves precision!)
         must_wb = bool(
             r["wall_cap_refusals"] > 0
             or r["wall_cap_shortened_reqs"] > 0
             or r["late_ignored"] > 0
-            or ((not r["solved"]) and r["elapsed_ms"] >= wall_cap_ms)
+            or ((not r["solved"]) and float(r["elapsed_ms"]) >= wall_cap_ms)
         )
         must_cb = bool(
             r["call_cap_truncations"] > 0
@@ -256,10 +268,10 @@ def validate_checkpoint(
         ("mean_atoms_submitted", sum_at / expected_n, 0.05),
     ):
         av = payload.get(agg_k)
-        if not isinstance(av, (int, float)) or isinstance(av, bool) or abs(float(av) - exp_v) > tol:
+        if not isinstance(av, (int, float)) or isinstance(av, bool) or (not math.isfinite(av)) or abs(float(av) - exp_v) > tol:
             return False, f"agg_mismatch_{agg_k}"
 
-    # Require ALL explicit typed replay certifier receipt fields (NO missing-key defaults! `Codex P0-2`)
+    # Require ALL NINE explicit typed replay certifier receipt fields (`Codex P0-2`!)
     rep = payload.get("replay_certified")
     if not isinstance(rep, dict):
         return False, "missing_replay_certified"
@@ -279,6 +291,11 @@ def validate_checkpoint(
         or rep["replayed_count"] != solved or rep["expected_count"] != solved
     ):
         return False, f"replay_counts_mismatch({rep.get('replayed_count')},{rep.get('expected_count')},{solved})"
+    rm = rep.get("replay_ms")
+    if "replay_ms" not in rep or not isinstance(rm, (int, float)) or isinstance(rm, bool) or (not math.isfinite(rm)) or rm < 0:
+        return False, "replay_ms_invalid"
+    if "error_tail" not in rep or not isinstance(rep["error_tail"], str) or rep["error_tail"] != "":
+        return False, "replay_error_tail_invalid"
     return True, "ok"
 
 
@@ -349,8 +366,8 @@ def _compact_theorem_record(lg, row: dict, meta_target: dict) -> dict:
         "win_source_kind": lg.win_source_kind,
         "win_macro_id": lg.win_macro_id,
         "win_axioms": list(lg.win_axioms or []),
-        "elapsed_ms": round(lg.elapsed_s() * 1e3, 2),
-        "capped_time_ms": round(lg.capped_time_ms(), 2),
+        "elapsed_ms": float(lg.elapsed_s() * 1e3),
+        "capped_time_ms": float(lg.capped_time_ms()),
         "launched_calls": int(lg.launched_calls),
         "atoms_submitted": int(lg.atoms_submitted),
         "atoms_on_winning_path": int(lg.atoms_on_winning_path),
@@ -493,13 +510,15 @@ def run_module_holdout(
                 "macros_retired": session.macros.retired_count,
             }
         wh_summary = {}
-        if session.wormholes is not None:
+        active_carrier = session.wormholes if session.wormholes is not None else session.bridge_helper
+        if active_carrier is not None:
             wh_summary = {
-                "wormhole_wins": session.wormholes.total_wormhole_wins,
-                "near_miss_refinements": session.wormholes.total_near_miss_refinements,
+                "engine_role": "wormhole" if session.wormholes is not None else "bridge_assist",
+                "wormhole_wins": active_carrier.total_wormhole_wins,
+                "near_miss_refinements": active_carrier.total_near_miss_refinements,
                 "learned_wormholes": {
                     f"{k[0]}->{k[1]}": {"wins": v.verified_wins, "hyp_bridges": v.hyp_bridges}
-                    for k, v in session.wormholes.wormholes.items()
+                    for k, v in active_carrier.wormholes.items()
                 },
             }
 
@@ -766,9 +785,11 @@ def analyze_experiment(
 
         arm_summary[a] = {
             "solve_rate": round(tot_solved / max(1, tot_n), 4),
+            "_raw_solve_rate": tot_solved / max(1, tot_n),
             "solved_total": tot_solved,
             "target_evals_total": tot_n,
             "mean_capped_ms": round(sum_capped / max(1, tot_n), 2),
+            "_raw_mean_capped_ms": sum_capped / max(1, tot_n),
             "mean_wall_ms": round(sum_wall / max(1, tot_n), 2),
             "mean_launched_calls": round(sum_calls / max(1, tot_n), 2),
             "mean_atoms_submitted": round(sum_atoms / max(1, tot_n), 2),
@@ -820,14 +841,14 @@ def analyze_experiment(
         bs_strat = _paired_cluster_bootstrap(fam_to_mods, mod_solve_rate[a], mod_solve_rate[b], n_boot=n_boot, stratified=True)
         bs_unstrat = _paired_cluster_bootstrap(fam_to_mods, mod_solve_rate[a], mod_solve_rate[b], n_boot=n_boot, stratified=False)
         bs_time = _paired_cluster_bootstrap(fam_to_mods, mod_capped_ms[a], mod_capped_ms[b], n_boot=n_boot, stratified=True)
-        lofo = {}
+        lofo_raw = {}
         for drop_f in sorted(fam_to_mods.keys()):
             kept_m = [m["label"] for m in modules if m["family"] != drop_f]
-            lofo[drop_f] = round(100.0 * sum(mod_solve_rate[a][lb] - mod_solve_rate[b][lb] for lb in kept_m) / len(kept_m), 2)
-        fam_deltas = {f: round(100.0 * (fam_solve_rate[a][f] - fam_solve_rate[b][f]), 2) for f in sorted(fam_to_mods.keys())}
-        ord_deltas = {o: round(100.0 * (ord_solve_rate[a][o] - ord_solve_rate[b][o]), 2) for o in orderings}
-        base_cap = arm_summary[b]["mean_capped_ms"]
-        time_red_pct = round(100.0 * (base_cap - arm_summary[a]["mean_capped_ms"]) / max(1e-6, base_cap), 2)
+            lofo_raw[drop_f] = 100.0 * sum(mod_solve_rate[a][lb] - mod_solve_rate[b][lb] for lb in kept_m) / len(kept_m)
+        fam_deltas_raw = {f: 100.0 * (fam_solve_rate[a][f] - fam_solve_rate[b][f]) for f in sorted(fam_to_mods.keys())}
+        ord_deltas_raw = {o: 100.0 * (ord_solve_rate[a][o] - ord_solve_rate[b][o]) for o in orderings}
+        base_cap_raw = arm_summary[b]["_raw_mean_capped_ms"]
+        time_red_pct_raw = 100.0 * (base_cap_raw - arm_summary[a]["_raw_mean_capped_ms"]) / max(1e-9, base_cap_raw)
         raw_comps.append({
             "id": cid, "arm_a": a, "arm_b": b,
             "delta_pp": round(100.0 * bs_strat["point"], 2),
@@ -837,10 +858,17 @@ def analyze_experiment(
             "capped_time_delta_ms": round(bs_time["point"], 2),
             "capped_time_ci95_ms": [round(bs_time["ci95_lo"], 2), round(bs_time["ci95_hi"], 2)],
             "p_time_raw": round(bs_time["p_two_sided"], 5),
-            "capped_time_reduction_pct": time_red_pct,
-            "family_deltas_pp": fam_deltas,
-            "lofo_deltas_pp": lofo,
-            "ordering_deltas_pp": ord_deltas,
+            "capped_time_reduction_pct": round(time_red_pct_raw, 2),
+            "family_deltas_pp": {k: round(v, 2) for k, v in fam_deltas_raw.items()},
+            "lofo_deltas_pp": {k: round(v, 2) for k, v in lofo_raw.items()},
+            "ordering_deltas_pp": {k: round(v, 2) for k, v in ord_deltas_raw.items()},
+            "_raw": {
+                "delta_pp": 100.0 * bs_strat["point"],
+                "time_red_pct": time_red_pct_raw,
+                "fam_deltas": fam_deltas_raw,
+                "lofo_deltas": lofo_raw,
+                "ord_deltas": ord_deltas_raw,
+            },
             "_boot_solve": bs_strat["boot_sorted"],
             "_boot_time": bs_time["boot_sorted"],
         })
@@ -858,6 +886,8 @@ def analyze_experiment(
         hi_adj = bm[min(len(bm) - 1, int((1.0 - alpha_simul / 2.0) * len(bm)))]
         raw_comps[idx]["p_holm"] = round(p_adj, 5)
         raw_comps[idx]["simul_ci_pp"] = [round(100.0 * lo_adj, 2), round(100.0 * hi_adj, 2)]
+        raw_comps[idx]["_raw"]["simul_lo_pp"] = 100.0 * lo_adj
+        raw_comps[idx]["_raw"]["simul_hi_pp"] = 100.0 * hi_adj
 
     ranked_t = sorted(range(len(raw_comps)), key=lambda i: raw_comps[i]["p_time_raw"])
     rm_t = 0.0
@@ -870,12 +900,15 @@ def analyze_experiment(
         hi_t = bmt[min(len(bmt) - 1, int((1.0 - alpha_simul / 2.0) * len(bmt)))]
         raw_comps[idx]["p_time_holm"] = round(p_adj_t, 5)
         raw_comps[idx]["simul_time_ci_ms"] = [round(lo_t, 2), round(hi_t, 2)]
+        raw_comps[idx]["_raw"]["simul_time_lo_ms"] = lo_t
+        raw_comps[idx]["_raw"]["simul_time_hi_ms"] = hi_t
 
     comps_by_id = {c["id"]: c for c in raw_comps}
     flat_cands = [c for c in ("B0_Plus", "Flat_Strong", "Flat_BridgeAssist") if c in arms]
-    strongest_flat = max(flat_cands, key=lambda c: arm_summary[c]["solve_rate"]) if flat_cands else None
+    strongest_flat = max(flat_cands, key=lambda c: arm_summary[c]["_raw_solve_rate"]) if flat_cands else None
 
     # Issue confirmatory acceptance gates ONLY when `confirmatory_eligible == True`!
+    # Evaluate ALL gate predicates strictly on UNROUNDED floats (`Codex P1-6`!) and round ONLY for display!
     gates: Dict[str, dict] = {}
     withheld_reasons: List[str] = []
     if not full_arms_ok:
@@ -892,13 +925,14 @@ def analyze_experiment(
     if confirmatory_eligible and strongest_flat:
         sys_cid = f"CTMR_Flat_vs_{strongest_flat}"
         sys_c = comps_by_id[sys_cid]
-        sys_pass = (sys_c["delta_pp"] >= 5.0) and (sys_c["simul_ci_pp"][0] > 0.0)
-        pos_fams = sum(1 for v in sys_c["family_deltas_pp"].values() if v > 0.0)
-        min_fam = min(sys_c["family_deltas_pp"].values())
-        lofo_pos = all(v > 0.0 for v in sys_c["lofo_deltas_pp"].values())
-        pos_ords = sum(1 for v in sys_c["ordering_deltas_pp"].values() if v > 0.0)
-        min_ord = min(sys_c["ordering_deltas_pp"].values())
-        breadth_pass = (pos_fams >= 4) and (min_fam >= -5.0) and lofo_pos and (pos_ords >= 4) and (min_ord >= -2.0)
+        sr = sys_c["_raw"]
+        sys_pass = (sr["delta_pp"] >= 5.0) and (sr["simul_lo_pp"] > 0.0)
+        pos_fams = sum(1 for v in sr["fam_deltas"].values() if v > 0.0)
+        min_fam_raw = min(sr["fam_deltas"].values())
+        lofo_pos = all(v > 0.0 for v in sr["lofo_deltas"].values())
+        pos_ords = sum(1 for v in sr["ord_deltas"].values() if v > 0.0)
+        min_ord_raw = min(sr["ord_deltas"].values())
+        breadth_pass = (pos_fams >= 4) and (min_fam_raw >= -5.0) and lofo_pos and (pos_ords >= 4) and (min_ord_raw >= -2.0)
         gates["system_value_gate"] = {
             "pass": sys_pass,
             "strongest_flat": strongest_flat,
@@ -911,18 +945,18 @@ def analyze_experiment(
         gates["breadth_gate"] = {
             "pass": breadth_pass,
             "positive_families": f"{pos_fams}/5",
-            "min_family_pp": min_fam,
+            "min_family_pp": round(min_fam_raw, 2),
             "all_lofo_positive": lofo_pos,
             "positive_orderings": f"{pos_ords}/{len(orderings)}",
-            "min_ordering_pp": min_ord,
+            "min_ordering_pp": round(min_ord_raw, 2),
         }
         sc = comps_by_id["Scheduler_CTMR_Robust_vs_CTMR_Flat"]
-        # Strict adjusted inference on BOTH solve-rate noninferiority AND time reduction (`Codex P0-7`!)
-        sched_solve_pass = (sc["delta_pp"] >= 2.0) and (sc["simul_ci_pp"][0] > 0.0)
+        scr = sc["_raw"]
+        sched_solve_pass = (scr["delta_pp"] >= 2.0) and (scr["simul_lo_pp"] > 0.0)
         sched_time_pass = (
-            (sc["capped_time_reduction_pct"] >= 10.0)
-            and (sc["simul_time_ci_ms"][1] < 0.0)
-            and (sc["simul_ci_pp"][0] >= -2.0)
+            (scr["time_red_pct"] >= 10.0)
+            and (scr["simul_time_hi_ms"] < 0.0)
+            and (scr["simul_lo_pp"] >= -2.0)
         )
         gates["scheduler_extension_gate"] = {
             "pass": bool(sched_solve_pass or sched_time_pass),
@@ -934,6 +968,13 @@ def analyze_experiment(
             "time_branch_pass": sched_time_pass,
             "verdict": "RETAIN_CTMR_ROBUST" if (sched_solve_pass or sched_time_pass) else "DEMOTE_TO_CTMR_FLAT",
         }
+
+    # Strip internal unrounded scratch fields before JSON serialization
+    for c in raw_comps:
+        c.pop("_raw", None)
+    for a in arms:
+        arm_summary[a].pop("_raw_solve_rate", None)
+        arm_summary[a].pop("_raw_mean_capped_ms", None)
 
     report = {
         "exp_dir": str(exp_dir),

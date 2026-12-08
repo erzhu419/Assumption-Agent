@@ -892,9 +892,10 @@ class UnifiedProverSession:
             sc = base_prior + boost
             if is_probe:
                 sc = min(4.35, sc)
-            elif source_kind in ("synthesized_macro", "wormhole", "rewire_aufhebung") and ("<;>" in s or "\n" in s):
-                # Never let heavy compound `<;>` / multi-line macros preempt fast 200ms Batch #1 primitives
-                # (`rfl`/`simp_all`/`grind`); top-scoring macros launch immediately at Batch #2 slot 0!
+            elif source_kind in ("synthesized_macro", "wormhole", "bridge_assist", "rewire_aufhebung") and ("<;>" in s or "\n" in s or "first |" in s):
+                # Never let heavy compound `<;>` / multi-line / `first |` macros preempt fast 200ms
+                # Batch #1 primitives (`rfl`/`simp_all`/`grind`); applied symmetrically to BOTH
+                # `wormhole` and `bridge_assist` (`Codex P1-5`!) so scheduling priority is 100% matched!
                 sc = min(4.48, sc)
             item = {
                 "tactic": s,
