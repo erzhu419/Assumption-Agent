@@ -319,7 +319,8 @@ def test_t3_live_lean_arm_separation_and_replay() -> None:
 
 def test_t4_backward_carving_error_isolation():
     upstream = Mock()
-    upstream.retrieve.return_value = [{"name": "P.helper", "body": "P"}]
+    goal_lemma = {"name": "CurrentGoal.helper", "body": "CurrentGoal"}
+    upstream.retrieve.return_value = [{"name": "P.helper", "body": "P"}, goal_lemma]
     wormholes = Mock()
     wormholes.retrieve_carrier_premises.return_value = {"per_var": [{"all_h_bridges": ["P.bridge"]}]}
 
@@ -346,7 +347,7 @@ def test_t4_backward_carving_error_isolation():
     cut = result["best_cut"]
     assert cut["prefix"] == "constructor" and cut["n_residual_goals"] == 1
     assert cut["residual_goal"]["goal"] == "CurrentGoal" and cut["residual_goal"]["hyps"] == [("h", "P")]
-    assert result["residual_bridges"] == ["P.bridge"] and result["residual_lemmas"] == upstream.retrieve.return_value
+    assert result["residual_bridges"] == ["P.bridge"] and result["residual_lemmas"] == [goal_lemma]
     query = upstream.retrieve.call_args.args[0]
     assert "CurrentGoal" in query and "P" in query and "EarlierGoal" not in query
     assert wormholes.retrieve_carrier_premises.call_args.args[0] == cut["residual_goal"]
@@ -730,6 +731,91 @@ def test_t8_round5_reaudit_closures():
     print("[PASS] T8: LSP broken-pipe abort, zero-admissible non-resampling, inline `by`, nested cut & cached-token checks!")
 
 
+def test_t9_definition_reflection_and_signal_gate() -> None:
+    # The second theorem seeds a real definition that is visible only after the first theorem's cut.
+    mod = _synthetic_module()
+    mod["track2_neural_panel_indices"] = [0, 1]
+    rows = mod["targets"][:2]
+    rows[0]["sig"] = ("theorem _t0 (xs ys : List Nat) (le : Nat → Nat → Bool) : "
+                      "List.merge xs ys le = List.merge xs ys le")
+    rows[1]["sig"] = "theorem _t1 (xs : List Nat) : xs.reverse = xs.reverse"
+    meta = _module_meta(mod)
+    meta["imports"] = ["import Init.Prelude"]
+    mod["extra_imports"] = ["import Init"]
+    index = UpstreamDAGIndex(mod["module"], [])
+    noise = {"name": "Bool.ite_true_right", "body": "ite b true false = b"}
+    merge_rules = [{"name": f"Fixture.merge_rule_{i}", "body": "List.merge xs [] le = xs"} for i in range(6)]
+    reverse_rule = {"name": "List.reverse_reverse", "body": "xs.reverse.reverse = xs"}
+    lemmas = [noise, reverse_rule, *merge_rules]
+    for lemma in lemmas:
+        lemma["tokens"] = track2.tokenize_lean_expr(lemma["name"] + " " + lemma["body"])
+
+    with patch.object(track2, "parse_file_preamble_and_theorems", return_value=(meta, rows)), \
+         patch.object(track2, "UpstreamDAGIndex", return_value=index), \
+         patch.object(track2, "reflect_goal_definitions", wraps=track2.reflect_goal_definitions) as reflect, \
+         patch.object(track2, "run_lean_subprocess", wraps=track2.run_lean_subprocess) as probe:
+        ctx = track2.prepare_module_context(mod)
+    reflect.assert_called_once()
+    header = "\n".join(track2.build_header(meta, mod["extra_imports"]))
+    queries = []
+    for probe_call in probe.call_args_list:
+        prefix, command = probe_call.args[0].rstrip().rsplit("set_option pp.notation false in\n#print ", 1)
+        assert prefix.rstrip() == header
+        queries.append(command)
+    assert 0 < len(queries) == len(set(queries)) <= 40
+    assert {"List.merge", "List.reverse"}.issubset(queries)
+    assert set(queries).isdisjoint({"Nat", "Bool", "Eq", "le", "xs", "ys"})
+
+    defs = ctx["def_info"]
+    merge, reverse = defs["List.merge"], defs["List.reverse"]
+    assert merge == defs["merge"] and reverse == defs["reverse"]
+    assert len(merge) <= 280 and "@[irreducible]" in merge and "def List.merge" in merge
+    assert ":=" in merge and "List.merge._unary" in merge and "reverseAux" in reverse
+    assert track2._filter_high_signal_lemmas(lemmas, ctx["init_states"][0], index) == merge_rules[:5]
+    assert track2._filter_high_signal_lemmas(lemmas, {"goal": "true = false"}, index) == lemmas[:3]
+
+    partial = "suffices List.reverse (List.merge ([] : List Nat) [] le) = [] by rfl"
+    real_eval = LeanVerifierBackend.eval_code_structured
+    for arm in TRACK2_ARMS:
+        proposer = Mock()
+        tactics = iter([partial, "rfl", "rfl"])
+
+        def propose(prompt, k, **kwargs):
+            candidate = {"strategy": "fixture", "tactic": next(tactics)}
+            return _mock_response(prompt, [candidate], k)
+
+        proposer.propose.side_effect = propose
+        with patch.object(index, "retrieve", side_effect=lambda query, k: lemmas[:k]), \
+             patch.object(track2, "run_lean_subprocess", side_effect=AssertionError("per-theorem probe")) as probe, \
+             patch.object(LeanVerifierBackend, "eval_code", side_effect=AssertionError("extra Lean evaluation")), \
+             patch.object(LeanVerifierBackend, "eval_code_structured", autospec=True, side_effect=real_eval) as ev:
+            res = run_single_track2_stream(
+                mod_spec=mod, manifest_sha="fixture", arm=arm, proposer=proposer,
+                config=_config(), prepared_module_ctx=ctx,
+            )
+        probe.assert_not_called()
+        assert ev.call_count == res["total_candidates_verified"] == 3
+        assert res["solved"] == 2 and res["solved_round2"] == 1 and res["replay_certified"]["ok"]
+        first, retry, second = [c.args[0] for c in proposer.propose.call_args_list]
+        if arm == "N3_Hegel_Bidirectional":
+            for prompt in (first, retry):
+                assert prompt.count(merge) == 1 and all(rule["name"] in prompt for rule in merge_rules[:5])
+                assert merge_rules[5]["name"] not in prompt
+                assert "Optional high-signal upstream lemmas (ignore if unneeded):" in prompt
+            assert reverse not in first and retry.count(reverse) == 1
+            assert merge not in second and second.count(reverse) == 1
+            assert all(noise["name"] not in prompt for prompt in (first, retry, second))
+            summary = res["per_theorem"][0]["rounds"][1]["backward_summary"]
+            assert summary["residual_lemmas"] == [rule["name"] for rule in [reverse_rule, *merge_rules[:3]]]
+        else:
+            assert all(merge not in prompt and reverse not in prompt for prompt in (first, retry, second))
+            if arm == "N2_RAG_Continual":
+                assert all(rule["name"] in first for rule in lemmas)
+            else:
+                assert all(rule["name"] not in first for rule in lemmas)
+    print("[PASS] T9: Prep-only live definitions, four-arm Lean call parity, and initial/residual signal gates")
+
+
 if __name__ == "__main__":
     test_t1_sanitizer_soundness()
     test_t2_checkpoint_validator_fail_closed()
@@ -739,4 +825,5 @@ if __name__ == "__main__":
     test_t6_cli_isolation_and_accounting()
     test_t7_cell_noncommit_and_retry()
     test_t8_round5_reaudit_closures()
-    print("\nALL 8 TRACK-2 INTEGRITY TESTS PASSED!")
+    test_t9_definition_reflection_and_signal_gate()
+    print("\nALL 9 TRACK-2 INTEGRITY TESTS PASSED!")

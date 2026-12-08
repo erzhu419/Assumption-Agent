@@ -10,8 +10,8 @@ verified fail-closed by `manifest_sha256`), using strictly budget-matched 4-arm 
   - `N2_RAG_Continual`      : Strong RAG + Continual Stream + Self-Debug (4 + 4 with strictly acyclic
                               upstream lemmas + previously proved stream theorem signatures + raw errors)
   - `N3_Hegel_Bidirectional`: Same exact 4 + 4 neural call/candidate budget, adding:
-                              (1) Reflected Lean `#print` structure/carrier geometry (incl. multi-field
-                                  proof-carrying wrappers) + `CarrierWormholeEngine` bridges & carrier lemmas;
+                              (1) Reflected Lean `#print` definitions and structure/carrier geometry,
+                                  goal-specific upstream lemmas, and `CarrierWormholeEngine` bridges & carrier lemmas;
                               (2) In-context verified proof exemplars from earlier solved theorems in the stream;
                               (3) Backward Min-Cut constraint carving (forbidden hallucinated constants &
                                   carved dead-end tactics + exact surviving `unsolved goals` / prefix cut-point
@@ -53,6 +53,8 @@ if str(WT) not in sys.path:
 from cai_v2.hegel_operators import CarrierWormholeEngine, MinCutFailureBlanket
 from cai_v2.lean_backend import (
     ALLOWED_TRUST_AXIOMS,
+    INFIX_REL_PATTERNS,
+    LANG_STOP_SYMS,
     LeanVerifierBackend,
     build_header,
     certify_full_arm_replay,
@@ -60,6 +62,7 @@ from cai_v2.lean_backend import (
     parse_file_preamble_and_theorems,
     parse_lean_goals,
     reflect_types_and_relations,
+    run_lean_subprocess,
     select_safe_extra_imports,
 )
 from cai_v2.prover_engine import ContinualTheoremLibrary
@@ -592,6 +595,40 @@ def _format_round1_diagnostics(round1_failures: Sequence[dict]) -> str:
     return "\n".join(lines)
 
 
+_GENERIC_RETRIEVAL_TOKENS = frozenset({
+    "bool", "true", "false", "nat", "prop", "type", "ite", "dite", "fst", "snd",
+    "val", "mk", "list", "option", "subtype", "prod", "eq", "iff", "and", "or", "not",
+    "mem", "length", "size",
+})
+
+
+def _filter_high_signal_lemmas(
+    lemmas: Sequence[dict], state: dict, upstream_idx: UpstreamDAGIndex, max_k: int = 5,
+) -> List[dict]:
+    """Keep BM25 order, requiring goal-specific lexical overlap whenever available."""
+    if max_k <= 0:
+        return []
+    # Split qualified names before tokenizing so e.g. List.length cannot match as a unit.
+    components = [part for name in _goal_definition_names(state) for part in name.split(".")
+                  if part not in _REFLECTION_PRIMITIVES]
+    specific = {
+        tok for tok in tokenize_lean_expr(" ".join(components))
+        if tok.lower() not in _GENERIC_RETRIEVAL_TOKENS
+    }
+    if not specific:
+        return list(lemmas[:min(3, max_k)])
+
+    selected: List[dict] = []
+    for lemma in lemmas:
+        # Entries from upstream_idx.retrieve already carry tokens for the name and conclusion.
+        tokens = lemma.get("tokens")
+        if tokens is None:
+            tokens = tokenize_lean_expr(lemma["name"] + " " + lemma["body"])
+        if not specific.isdisjoint(tokens):
+            selected.append(lemma)
+    return selected[:max_k]
+
+
 def analyze_round1_backward_constraints(
     *,
     round1_failures: Sequence[dict],
@@ -690,7 +727,7 @@ def analyze_round1_backward_constraints(
     if best_cut is not None:
         rg = best_cut["residual_goal"]
         rg_query = rg.get("goal", "") + " " + " ".join(vt for _, vt in rg.get("hyps", []))
-        residual_lemmas = upstream_idx.retrieve(rg_query, k=6)
+        residual_lemmas = _filter_high_signal_lemmas(upstream_idx.retrieve(rg_query, k=6), rg, upstream_idx, max_k=4)
         # Check if residual state exposes carrier wrappers / bridges!
         rbundle = wormholes.retrieve_carrier_premises(rg, include_learned_hyp_bridges=True)
         for pv in rbundle.get("per_var", []):
@@ -706,7 +743,7 @@ def analyze_round1_backward_constraints(
         "forbidden_tactics": forbidden_tactics[:8],
         "carved_dead_ends": carved_dead_ends[:8],
         "best_cut": best_cut,
-        "residual_lemmas": residual_lemmas[:6],
+        "residual_lemmas": residual_lemmas,
         "residual_bridges": residual_bridges[:6],
         "residual_carrier_thms": residual_carrier_thms[:6],
     }
@@ -764,6 +801,26 @@ def _format_reflected_structure_geometry(state: dict, type_info: Dict[str, dict]
     return lines[:6]
 
 
+def _format_reflected_definitions(
+    title: str, state: dict, def_info: Dict[str, str], shown: Set[str], limit: int,
+) -> List[str]:
+    """Look up complete Lean identifiers in the module cache and show each declaration once."""
+    lines = []
+    for name in _goal_definition_names(state):
+        summary = def_info.get(name)
+        if summary and summary not in shown:
+            shown.add(summary)
+            lines.append(f"- {summary}")
+            if len(lines) == limit:
+                break
+    if not lines:
+        return []
+    if any("@[irreducible]" in line for line in lines):
+        lines.append("To unfold an @[irreducible] definition, try `simp [name]` "
+                     "or its equation lemma (`name.eq_def` if available).")
+    return [title, *lines]
+
+
 def _retrieve_continual_entries(
     lib: ContinualTheoremLibrary,
     state: dict,
@@ -819,6 +876,7 @@ def build_arm_prompt(
     row: dict,
     state: dict,
     type_info: Dict[str, dict],
+    def_info: Optional[Dict[str, str]] = None,
     upstream_idx: UpstreamDAGIndex,
     lib: ContinualTheoremLibrary,
     wormholes: CarrierWormholeEngine,
@@ -846,8 +904,12 @@ def build_arm_prompt(
         raw_consts = " ".join(state.get("raw_constants", [])[:12])
         init_query = state.get("goal", "") + " " + " ".join(vt for _, vt in state.get("hyps", [])) + " " + raw_consts
         up_lemmas = upstream_idx.retrieve(init_query, k=8)
+        lemma_heading = "Relevant strictly-upstream lemmas in scope:"
+        if arm == "N3_Hegel_Bidirectional":
+            up_lemmas = _filter_high_signal_lemmas(up_lemmas, state, upstream_idx)
+            lemma_heading = "Optional high-signal upstream lemmas (ignore if unneeded):"
         if up_lemmas:
-            lines = ["Relevant strictly-upstream lemmas in scope:"]
+            lines = [lemma_heading]
             for u in up_lemmas:
                 lines.append(f"- `{u['name']}` : {u['body'][:150]}")
             parts.append("\n".join(lines))
@@ -861,6 +923,13 @@ def build_arm_prompt(
 
     # N3 ONLY (Forward Cone): Reflected carrier/structure geometry + carrier bridges + verified proof exemplars!
     if arm == "N3_Hegel_Bidirectional":
+        shown_definitions: Set[str] = set()
+        def_info = def_info or {}
+        definition_lines = _format_reflected_definitions(
+            "Reflected upstream definitions (`#print`):", state, def_info, shown_definitions, limit=4,
+        )
+        if definition_lines:
+            parts.append("\n".join(definition_lines))
         geom_lines = _format_reflected_structure_geometry(state, type_info)
         if geom_lines:
             parts.append("Reflected Type & Carrier Structure Geometry (`#print`):\n" + "\n".join(geom_lines))
@@ -923,6 +992,9 @@ def build_arm_prompt(
                     f"Compiling prefix (`V_frozen`):\n```lean4\n{best_cut['prefix'][:260]}\n```\n"
                     f"Exact surviving residual goal (`V_editable`) to close:\n```\n{r_hyps}\n⊢ {rg.get('goal', '')}\n```"
                 )
+                bc_lines.extend(_format_reflected_definitions(
+                    "Reflected residual definitions (`#print`):", rg, def_info, shown_definitions, limit=2,
+                ))
             if ba.get("residual_bridges"):
                 bc_lines.append(
                     "RESIDUAL-TARGETED CARRIER BRIDGES (for `V_editable`): "
@@ -933,7 +1005,7 @@ def build_arm_prompt(
                 for ct in ba["residual_carrier_thms"]:
                     bc_lines.append(f"  * `{ct['name']}` : {ct['body'][:130]}")
             if ba.get("residual_lemmas"):
-                bc_lines.append("RESIDUAL-TARGETED UPSTREAM LEMMAS (retrieved specifically for the surviving goal above):")
+                bc_lines.append("Optional high-signal upstream lemmas for the residual goal (ignore if unneeded):")
                 for rl in ba["residual_lemmas"]:
                     bc_lines.append(f"  * `{rl['name']}` : {rl['body'][:140]}")
             parts.append("\n".join(bc_lines))
@@ -961,7 +1033,7 @@ def _track2_ckpt_path(exp_dir: Path, label: str, arm: str) -> Path:
 
 
 TRACK2_SCHEMA_VERSION = "track2_neural_v2"
-TRACK2_PROTOCOL_VERSION = "track2_r2_v2"
+TRACK2_PROTOCOL_VERSION = "track2_protocol_v2.1"
 TRACK2_WORK_COUNTERS = (
     "physical_llm_attempts", "raw_candidates_returned", "rejected_candidates",
     "duplicate_candidates", "candidates_generated", "candidates_verified",
@@ -1218,6 +1290,7 @@ def run_single_track2_stream(
     target_rows = ctx["target_rows"]
     init_states = ctx["init_states"]
     type_info = ctx["type_info"]
+    def_info = ctx.get("def_info", {})
     upstream_idx = ctx["upstream_idx"]
     expected_fqs = [mod_spec["targets"][i]["fq_name"] for i in mod_spec["track2_neural_panel_indices"]]
     if not target_rows or [row["fq_name"] for row in target_rows] != expected_fqs:
@@ -1260,6 +1333,7 @@ def run_single_track2_stream(
                     row=row,
                     state=st,
                     type_info=type_info,
+                    def_info=def_info,
                     upstream_idx=upstream_idx,
                     lib=lib,
                     wormholes=wormholes,
@@ -1431,11 +1505,118 @@ def run_single_track2_stream(
     }
 
 
-def prepare_module_context(mod_spec: dict) -> dict:
+_GOAL_IDENTIFIER = re.compile(r"[^\W\d][\w'?!]*(?:\.[^\W\d][\w'?!]*)*")
+_PRIMITIVE_PROJECTIONS = frozenset({
+    "HAdd.hAdd", "HMul.hMul", "HSub.hSub", "HDiv.hDiv", "HMod.hMod", "HAppend.hAppend", "LT.lt", "LE.le",
+    "BEq.beq", "OfNat.ofNat", "Prod.fst", "Prod.snd", "Subtype.val", "Membership.mem",
+})
+_REFLECTION_PRIMITIVES = (
+    LANG_STOP_SYMS | _PRIMITIVE_PROJECTIONS | {name.rsplit(".", 1)[-1] for name in _PRIMITIVE_PROJECTIONS}
+    | {"Nat", "Bool", "ite", "dite", "Ne", "_"}
+)
+_INFIX_HEAD_TAGS = {tag for _, tag in INFIX_REL_PATTERNS}
+
+
+def _goal_definition_names(state: dict, *, include_heads: bool = False) -> List[str]:
+    """Collect exact names from the unnotated state and the displayed goal, in order."""
+    hyps = state.get("hyps", [])
+    locals_ = {var for var, _ in hyps}
+    locals_.update(state.get("data_vars", []))
+    locals_.update(state.get("hyp_vars", []))
+    goal = state.get("goal", "")
+    context = "\n".join([goal, *(typ for _, typ in hyps)])
+    for binders in re.findall(r"(?:[∀∃λ]!?|\bfun\b|\blet\b)\s*[({⦃]?\s*([\w'?!]+(?:[ \t]+[\w'?!]+)*)", context):
+        locals_.update(binders.split())
+    raw = state.get("raw_constants", [])
+    raw_shorts = {name.rsplit(".", 1)[-1] for name in raw if name.partition(".")[0] not in locals_}
+    names = {}
+    tokens = [(name, False) for name in raw]
+    for match in _GOAL_IDENTIFIER.finditer(goal):
+        # A projection on a parenthesized expression has no named local receiver.
+        start = match.start()
+        field = start >= 2 and goal[start - 1] == "." and goal[start - 2] in ")]}⟩"
+        tokens.append((match.group(), field))
+    if include_heads:
+        # The unnotated goal can expose extra heads beyond the raw_constants truncation.
+        tokens.extend((head, False) for head in state.get("head_syms", []) if head not in _INFIX_HEAD_TAGS)
+    for name, field in tokens:
+        if not _GOAL_IDENTIFIER.fullmatch(name):
+            continue
+        components = name.split(".")
+        if field or components[0] in locals_:
+            fields = components if field else components[1:]
+            candidates = [part for part in fields if part not in raw_shorts]
+        else:
+            candidates = [name] if name in raw or name not in raw_shorts else []
+        for candidate in candidates:
+            if not candidate.startswith("u_") and candidate not in _REFLECTION_PRIMITIVES:
+                names[candidate] = None
+    return list(names)
+
+
+def reflect_goal_definitions(
+    meta: dict, extra_imports: Sequence[str], init_states: Sequence[dict], type_info: Dict[str, dict],
+) -> Dict[str, str]:
+    """Read compact definition bodies from the same audited header used for the initial states."""
+    names = dict.fromkeys(
+        name for state in init_states for name in _goal_definition_names(state, include_heads=True)
+        if type_info.get(name, {}).get("kind") not in {"structure", "inductive"}
+    )
+    header = "\n".join(build_header(meta, extra_imports))
+    declaration = re.compile(
+        rf"^(?P<attrs>(?:@\[[^\]\n]*\]\s*)*)(?:(?:private|protected|noncomputable|unsafe)\s+)*"
+        rf"(?P<kind>def|abbrev)\s+(?P<name>{_GOAL_IDENTIFIER.pattern})(?:\.\{{[^}}\n]*\}})?\s*:",
+        re.MULTILINE,
+    )
+
+    def read_definition(name: str) -> Optional[Tuple[str, str, str]]:
+        code = f"{header}\n\nset_option pp.notation false in\n#print {name}\n"
+        rc, output, _, timed_out = run_lean_subprocess(code, timeout_s=4.0)
+        if timed_out or rc != 0:
+            return None
+        match = declaration.search(output)
+        if not match:
+            return None
+        # Lean prints the declaration's := at the end of its type, before the body.
+        parts = re.split(r"\s+:=[ \t]*\n", output[match.end():], maxsplit=1)
+        if len(parts) == 1:
+            parts = re.split(r"\s+:=\s+", parts[0], maxsplit=1)
+        if len(parts) != 2:
+            return None
+        sig, body = (" ".join(part.split()) for part in parts)
+        sig = re.sub(r"\bautoParam (\([^()]*\)|[\w.]+) [\w.]*_auto_\d+\b", r"\1", sig)
+        full_name = match["name"]
+        tag = "@[irreducible] " if re.search(r"\birreducible\b", match["attrs"]) else ""
+        prefix = f"{tag}{match['kind']} {full_name} : "
+        # Reserve room for the body even when a dependent type is very long.
+        sig_room = max(1, 280 - len(prefix) - len(" := ") - min(130, len(body)))
+        if len(sig) > sig_room:
+            sig = sig[:sig_room - 1].rstrip() + "…"
+        summary = f"{prefix}{sig} := {body}"
+        if len(summary) > 280:
+            summary = summary[:279].rstrip() + "…"
+        return name, full_name, summary
+
+    definitions: Dict[str, str] = {}
+    short_aliases: Dict[str, Set[str]] = defaultdict(set)
+    with ThreadPoolExecutor(max_workers=6) as executor:
+        for result in executor.map(read_definition, list(names)[:40]):
+            if result:
+                queried, full_name, summary = result
+                definitions[queried] = definitions[full_name] = summary
+                short_aliases[full_name.rsplit(".", 1)[-1]].add(full_name)
+    for short, matches in short_aliases.items():
+        if len(matches) == 1:
+            definitions.setdefault(short, definitions[next(iter(matches))])
+    return definitions
+
+
+def prepare_module_context(mod_spec: dict, *, parsed_module: Optional[Tuple[dict, Sequence[dict]]] = None) -> dict:
     """Prepare shared read-only Lean reflection + upstream DAG context ONCE per module across all 4 arms."""
     rel_path = mod_spec["module"]
     extra_imports = list(mod_spec["extra_imports"])
-    meta, all_cands = parse_file_preamble_and_theorems(rel_path, max_cands=200)
+    meta, all_cands = (parse_file_preamble_and_theorems(rel_path, max_cands=200)
+                       if parsed_module is None else parsed_module)
     by_fq = {r["fq_name"]: r for r in all_cands}
     t2_indices = mod_spec["track2_neural_panel_indices"]
     target_rows = []
@@ -1451,12 +1632,14 @@ def prepare_module_context(mod_spec: dict) -> dict:
     with ThreadPoolExecutor(max_workers=5) as ex:
         init_states = [st for st, _ in ex.map(lambda r: get_initial_state(meta, extra_imports, r, type_info=type_info), target_rows)]
     _require_initial_goals(target_rows, init_states)
+    def_info = reflect_goal_definitions(meta, extra_imports, init_states, type_info)
     upstream_idx = UpstreamDAGIndex(rel_path, meta["imports"], max_depth=4, max_files=80)
     return {
         "meta": meta,
         "target_rows": target_rows,
         "init_states": init_states,
         "type_info": type_info,
+        "def_info": def_info,
         "upstream_idx": upstream_idx,
     }
 
@@ -1839,16 +2022,12 @@ def run_dev_smoke(model: str, effort: str, k_per_round: int, max_rounds: int, n_
         elig = aud["eligible_rows"]
         step = max(1, len(elig) // max(1, n_per_mod))
         picked = [elig[min(len(elig) - 1, i * step)] for i in range(n_per_mod)]
-        raw_sts = [get_initial_state(meta, extra_imports, r)[0] for r in picked]
-        ti = reflect_types_and_relations(meta, extra_imports, raw_sts)
-        sts = [get_initial_state(meta, extra_imports, r, type_info=ti)[0] for r in picked]
-        uidx = UpstreamDAGIndex(rel, meta["imports"], max_depth=4, max_files=80)
         mod_spec = {
             "family": "Dev", "label": label, "module": rel, "extra_imports": extra_imports,
             "track2_neural_panel_indices": list(range(len(picked))),
             "targets": [{"fq_name": r["fq_name"]} for r in picked],
         }
-        prep = {"meta": meta, "target_rows": picked, "init_states": sts, "type_info": ti, "upstream_idx": uidx}
+        prep = prepare_module_context(mod_spec, parsed_module=(meta, picked))
         print(f"\n=== DEV SMOKE: {label} (N={len(picked)}) ===", flush=True)
         for arm in TRACK2_ARMS:
             res = run_single_track2_stream(
