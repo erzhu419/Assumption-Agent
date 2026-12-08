@@ -148,10 +148,16 @@ class MinCutFailureBlanket:
     @staticmethod
     def _parse_rw_step(tactic: str) -> Optional[Tuple[str, str, str]]:
         """Parse leading `rw [← P]` or `rw [P] at h` into (lemma_name, orientation, location).
-        Returns None for multi-lemma `rw [a, b]` or `first | ...` so we NEVER over-generalize!
+
+        Strictly returns None for multi-lemma `rw [a, b]`, multi-location `at h1 h2`, `at *`,
+        `at h ⊢`, or `first | ...` so we NEVER conflate target/hyp locations or over-generalize!
         """
         s = tactic.strip()
-        m = re.match(r"^rw\s+\[\s*(←\s*)?([A-Za-z_][A-Za-z0-9_.']*)\s*\](?:\s+at\s+([A-Za-z_][A-Za-z0-9_']*))?", s)
+        lead = re.split(r"\s*(?:<;>|;|\n)\s*", s, maxsplit=1)[0].strip()
+        m = re.fullmatch(
+            r"rw\s+\[\s*(←\s*)?([A-Za-z_][A-Za-z0-9_.']*)\s*\](?:\s+at\s+([A-Za-z_][A-Za-z0-9_']*))?",
+            lead,
+        )
         if not m:
             return None
         ori = "rev" if m.group(1) else "fwd"
@@ -204,8 +210,8 @@ class MinCutFailureBlanket:
             return "CertifiedInapplicable"
 
         # 3. Sound Orientation- & Location-Scoped Rewrite Pattern Absence:
-        #    - Forward `rw [P]` missing pattern ONLY certifies forward `rw [P]` (and other lemmas requiring
-        #      the exact same missing pattern head in the SAME orientation & SAME location)!
+        #    - ONLY records exact `(lemma, orientation, location)`!
+        #    - ZERO orientation-free head-token heuristics (prevents pruning `rw [← h2]` when `rw [h1]` failed!).
         #    - B_boundary SHIELD: NEVER certifies `rw [← P]` or `rw [P] at h` when forward goal `rw [P]` failed!
         if "did not find an occurrence of the pattern" in low:
             rw_info = self._parse_rw_step(s)
@@ -213,13 +219,6 @@ class MinCutFailureBlanket:
                 lemma, ori, loc = rw_info
                 self.missing_rw_oriented.add((lemma, ori, loc))
                 self._add_cert("rw_missing_oriented", "rw_pattern_absent", (lemma, ori, loc), {lemma})
-                # Also extract exact missing pattern head ONLY if single-head unambiguous
-                m_pat = re.search(r"Did not find an occurrence of the pattern[^\n]*\n\s*([^\n]+)", err_out)
-                if m_pat and lemma_sides is not None:
-                    pat_heads = [h for h in extract_head_symbols(m_pat.group(1)) if h not in ("Eq", "Iff", "Other")]
-                    if len(pat_heads) == 1:
-                        # Soundness check: only record head absence for the EXACT same location!
-                        self.missing_rw_oriented.add((f"HEAD:{pat_heads[0]}", "any_head", loc))
                 return "CertifiedInapplicable"
 
         # Note: `simp_all made no progress`, `grind` failure, `induction x generalizing y` failure
@@ -264,24 +263,17 @@ class MinCutFailureBlanket:
         if self.no_constructor and lead == "constructor":
             return "no_constructor"
 
-        # 2. Non-inductive variable certificate (applies to `cases v` / `induction v` on proven non-inductive `v`)
+        # 2. Non-inductive variable certificate (ONLY without custom `using <elim>` eliminator!)
         m_ind = re.match(r"^(?:cases|induction)\s+([A-Za-z_][A-Za-z0-9_']*)", lead)
-        if m_ind and m_ind.group(1) in self.non_inductive_vars:
+        if m_ind and m_ind.group(1) in self.non_inductive_vars and not re.search(r"\busing\b", lead):
             return "non_inductive_var"
 
-        # 3. Orientation- & Location-scoped rewrite certificate (strict B_boundary shield!)
+        # 3. Exact Orientation- & Location-scoped rewrite certificate (strict B_boundary shield!)
         rw_info = self._parse_rw_step(lead)
         if rw_info is not None:
             lemma, ori, loc = rw_info
             if (lemma, ori, loc) in self.missing_rw_oriented:
                 return "rw_missing_oriented"
-            if lemma_sides is not None and lemma in lemma_sides:
-                lhs_h, rhs_h = lemma_sides[lemma]
-                # Orientation-aware side selection! Forward `rw [P]` matches LHS; reverse `rw [← P]` matches RHS!
-                req_heads = lhs_h if ori == "fwd" else rhs_h
-                for rh in req_heads:
-                    if (f"HEAD:{rh}", "any_head", loc) in self.missing_rw_oriented:
-                        return f"rw_missing_head_{ori}_{loc}"
         return None
 
     def carve_frontier(
@@ -636,10 +628,12 @@ class TypedMacroLibrary:
         self.macros: Dict[str, SynthesizedMacro] = {}
         self._by_template: Dict[str, str] = {}
         self._seq: int = 0
-        # Strict non-double-counted telemetry (6 Pro Max §A6)
-        self.distinct_macro_win_theorems: Set[str] = set()
-        self.synthesized_body_reuses: int = 0
-        self.rewired_aufhebung_wins: int = 0
+        # Strict non-double-counted disjoint telemetry (closes R1-6 completely!)
+        self.direct_macro_win_theorems: Set[str] = set()
+        self.rewire_win_theorems: Set[str] = set()
+        self.distinct_macro_win_theorems: Set[str] = set()  # Exact union: direct | rewire
+        self.synthesized_body_reuses: int = 0               # Direct `synthesized_macro` wins ONLY
+        self.rewired_aufhebung_wins: int = 0                # `rewire_aufhebung` wins ONLY (incl. fresh rewires!)
         self.retired_count: int = 0
 
     def extract_and_lift(
@@ -983,16 +977,22 @@ class TypedMacroLibrary:
         return out[:2]
 
     def record_macro_outcome(self, thm_name: str, macro_id: Optional[str], solved: bool, is_rewire: bool = False) -> None:
-        if not macro_id or macro_id not in self.macros:
-            return
-        m = self.macros[macro_id]
+        m = self.macros.get(macro_id) if macro_id else None
         if solved:
-            m.reuses_ok += 1
-            self.synthesized_body_reuses += 1
             self.distinct_macro_win_theorems.add(thm_name)
             if is_rewire:
-                self.rewired_aufhebung_wins += 1
-        else:
+                # Rewire wins are tracked disjointly from direct macro reuses — EVEN when `macro_id`
+                # is a newly synthesized rewire tag like `REWIRE_NESTED_IND` (never dropped or double-counted!)
+                if thm_name not in self.rewire_win_theorems:
+                    self.rewire_win_theorems.add(thm_name)
+                    self.rewired_aufhebung_wins += 1
+            else:
+                if m is not None:
+                    m.reuses_ok += 1
+                if thm_name not in self.direct_macro_win_theorems:
+                    self.direct_macro_win_theorems.add(thm_name)
+                    self.synthesized_body_reuses += 1
+        elif m is not None and not is_rewire:
             m.reuses_fail += 1
             # Merge / Retire dominated macros that fail >= 6 times with 0 reuses!
             if m.reuses_ok == 0 and m.reuses_fail >= 6 and not m.retired:

@@ -222,7 +222,7 @@ class ContinualTheoremLibrary:
 
     def add_verified(self, row: dict, state: dict, win_tactic: str) -> Set[str]:
         """Record a kernel-verified proof; returns its interface symbols for blanket invalidation."""
-        decl = format_proved_theorem_decl(row["sig"], win_tactic)
+        decl = format_proved_theorem_decl(row["sig"], win_tactic, section_vars=row.get("section_vars", ()))
         self.proved_decls.append(decl)
         self.accepted_pairs.append((row, win_tactic))
         nm = row["clean_name"]
@@ -955,7 +955,7 @@ class UnifiedProverSession:
 
             t_post = time.perf_counter()
             if win_item is not None and ledger.solved:
-                # Update online learners ONLY from accepted in-deadline wins!
+                # Measure post-win online learner updates and include them in primary wall-clock cap!
                 win_tac = win_item["tactic"]
                 win_rec = next((a for a in reversed(ledger.attempts) if a.status == "proved"), None)
                 w_ms = win_rec.worker_elapsed_ms if win_rec else 0.0
@@ -992,7 +992,16 @@ class UnifiedProverSession:
                         parent_id=win_item.get("parent_macro_id"),
                         aufhebung_receipt=auf_rec,
                     )
-                ledger.py_overhead_ms += (time.perf_counter() - t_post) * 1e3
+                post_ms = (time.perf_counter() - t_post) * 1e3
+                still_in_cap = ledger.account_post_win_overhead(post_ms)
+                if not still_in_cap and self.lib is not None and self.lib.proved_decls:
+                    # Roll back library entry if total time including online update exceeded wall_cap_s!
+                    self.lib.proved_decls.pop()
+                    if self.lib.accepted_pairs:
+                        self.lib.accepted_pairs.pop()
+                    if self.lib.entries:
+                        self.lib.entries.pop()
+                    self.lib.proved_names.discard(row["clean_name"])
                 break
 
             # Process failures cleanly
@@ -1061,12 +1070,16 @@ class UnifiedProverSession:
 
             ledger.py_overhead_ms += (time.perf_counter() - t_post) * 1e3
 
-        # Aggregate blanket diagnostics + optional shadow zero-false-deletion audit (NEVER enters learner!)
+        # Finalize theorem wall-clock ledger FIRST — offline post-hoc shadow diagnostic checks NEVER
+        # mutate or delay the theorem's finalized wall-clock, call, or atom ledgers!
+        ledger.finalize()
+
+        # Aggregate blanket diagnostics + optional FULL-COVERAGE offline shadow zero-false-deletion audit
         if blanket is not None:
             self.total_certified_pruned += blanket.certified_pruned_count
             self.total_soft_demoted += blanket.soft_demoted_events
             if self.cfg.shadow_audit_blanket and (not ledger.solved) and blanket.pruned_log:
-                for p_entry in blanket.pruned_log[:4]:
+                for p_entry in blanket.pruned_log:
                     ok_sh, _, _, _, _ = backend.check_tactic_verified(
                         self.meta, self.extra_imports, row, p_entry["tactic"], proved_decls,
                         timeout_s=1.5, allowed_axioms=ALLOWED_TRUST_AXIOMS,
@@ -1074,5 +1087,4 @@ class UnifiedProverSession:
                     if ok_sh:
                         self.total_shadow_false_deletions += 1
 
-        ledger.finalize()
         return ledger

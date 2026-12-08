@@ -67,6 +67,7 @@ def run_module_a9(
     max_n: int = 25,
     wall_cap_s: float = 5.0,
     max_launched_calls: int = 20,
+    max_atoms: Optional[int] = None,
     shadow_audit: bool = False,
 ) -> Tuple[str, dict]:
     t_mod0 = time.perf_counter()
@@ -113,14 +114,19 @@ def run_module_a9(
                     row, st, backend,
                     wall_cap_s=wall_cap_s,
                     max_launched_calls=max_launched_calls,
+                    max_atoms=max_atoms,
                     per_req_cap_s=min(2.5, wall_cap_s),
                 )
                 ledgers.append(lg)
                 if lg.solved and lg.win_tactic is not None:
                     accepted_pairs.append((row, lg.win_tactic))
 
-            # MANDATORY G0: Standalone Clean-Environment End-to-End Replay Certifier (ZERO axioms!)
+            # MANDATORY G0: Standalone Clean-Environment End-to-End Replay Certifier (FAIL-CLOSED!)
             replay = certify_full_arm_replay(meta, extra_imports, accepted_pairs, timeout_s=60.0)
+            if not replay.get("ok"):
+                raise RuntimeError(
+                    f"FAIL-CLOSED G0 REPLAY CERTIFIER FAILED for {label}/{arm_nm}: {replay}"
+                )
             solved = sum(1 for lg in ledgers if lg.solved)
             mean_wall = sum(lg.elapsed_s() * 1e3 for lg in ledgers) / max(1, n)
             mean_capped = sum(lg.capped_time_ms() for lg in ledgers) / max(1, n)
@@ -134,6 +140,7 @@ def run_module_a9(
                 mac_summary = {
                     "macros_extracted": len(session.macros.macros),
                     "distinct_macro_win_theorems": len(session.macros.distinct_macro_win_theorems),
+                    "direct_macro_win_theorems": len(session.macros.direct_macro_win_theorems),
                     "synthesized_body_reuses": session.macros.synthesized_body_reuses,
                     "rewired_aufhebung_wins": session.macros.rewired_aufhebung_wins,
                     "macros_retired": session.macros.retired_count,
@@ -221,6 +228,7 @@ def main() -> None:
     ap.add_argument("--backend", choices=("persistent", "subprocess"), default="persistent")
     ap.add_argument("--wall-cap-s", type=float, default=5.0)
     ap.add_argument("--max-calls", type=int, default=20)
+    ap.add_argument("--max-atoms", type=int, default=None, help="Optional hard cap on submitted tactic atoms")
     ap.add_argument("--n-workers", type=int, default=4)
     ap.add_argument("--max-n", type=int, default=25)
     ap.add_argument("--shadow-audit", action="store_true")
@@ -255,7 +263,7 @@ def main() -> None:
         futs = [
             ex.submit(
                 run_module_a9, lb, rel, arms, args.backend, args.n_workers,
-                max_n, args.wall_cap_s, args.max_calls, args.shadow_audit,
+                max_n, args.wall_cap_s, args.max_calls, args.max_atoms, args.shadow_audit,
             )
             for lb, rel in mods
         ]

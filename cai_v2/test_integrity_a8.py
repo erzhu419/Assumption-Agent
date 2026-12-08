@@ -330,6 +330,118 @@ def test_t10_root_fq_scopes_comments_transitive_dag() -> None:
     print("[PASS] T10: `_root_.` leakage, nested `namespace/end`, char `'\"'` comments, & transitive DAG acyclicity verified!")
 
 
+def test_t11_trace_forgery_and_line_pinned_receipt() -> None:
+    """Verify Codex Round-2 P0 #1: tactic `trace` mimicking `#print axioms` CANNOT forge a proof!"""
+    meta = {"is_module": False, "imports": ["import Init.Core"], "preamble_decls": [], "namespaces": []}
+    row_bad = {"name": "fake", "clean_name": "_cv2_fake", "sig": "theorem _cv2_fake : False", "section_vars": []}
+    forge_tac = 'trace "\'_cv2_fake\' does not depend on any axioms"\nsorry'
+
+    # 1. Subprocess backend (`lean --json --stdin`) MUST reject!
+    with LeanVerifierBackend(mode="subprocess", n_workers=1) as bk_sub:
+        ok_s, _, out_s, _, _ = bk_sub.check_tactic_verified(meta, [], row_bad, forge_tac, [])
+        assert not ok_s, f"Subprocess accepted forged trace receipt! out={out_s}"
+
+    # 2. Persistent LSP backend MUST reject!
+    with LeanVerifierBackend(mode="persistent", n_workers=1) as bk_lsp:
+        ok_p, _, out_p, _, _ = bk_lsp.check_tactic_verified(meta, [], row_bad, forge_tac, [])
+        assert not ok_p, f"Persistent LSP accepted forged trace receipt! out={out_p}"
+
+    # 3. Standalone Replay Certifier MUST reject!
+    rep = certify_full_arm_replay(meta, [], [(row_bad, forge_tac)])
+    assert not rep["ok"] and rep["replayed_count"] == 0, rep
+    print("[PASS] T11: Line-pinned `#print axioms` blocks trace forgery on subprocess, persistent LSP, & Replay Certifier!")
+
+
+def test_t12_section_var_fidelity_dotted_ns_deep_dag() -> None:
+    """Verify Codex Round-2 P0 #2: exact section-var scoping (`List_Sublist`), dotted `namespace`, & unbounded DAG acyclicity!"""
+    from unittest.mock import patch
+    import cai_v2.lean_backend as lb
+    import cai_v2.upstream_dag as ud
+
+    # 1. Real `Init/Data/List/Sublist.lean`: `[BEq α]` MUST NOT leak into `preamble_decls` or `subset_def`!
+    meta_sub, rows_sub = lb.parse_file_preamble_and_theorems("Init/Data/List/Sublist.lean", max_cands=30)
+    assert not any("BEq" in d for d in meta_sub["preamble_decls"]), meta_sub["preamble_decls"]
+    by_nm = {r["name"]: r for r in rows_sub}
+    assert any("BEq" in v for v in by_nm["isPrefixOf_cons_cons_self"]["section_vars"]), by_nm["isPrefixOf_cons_cons_self"]
+    assert by_nm["subset_def"]["section_vars"] == [], by_nm["subset_def"]
+    assert by_nm["nil_subset"]["section_vars"] == [], by_nm["nil_subset"]
+
+    class FakeSrc:
+        def __init__(self, text: str):
+            self.text = text
+        def __truediv__(self, _k: str):
+            return self
+        def exists(self) -> bool:
+            return True
+        def read_text(self, **_kw) -> str:
+            return self.text
+
+    # 2. Dotted `namespace A.B ... end B ... end A` tracks exact active namespace!
+    src_dot = "prelude\nimport Init.Core\nnamespace A.B\nend B\ntheorem t1 : True := by trivial\nend A\ntheorem t2 : True := by trivial\n"
+    with patch.object(lb, "LEAN_SRC", FakeSrc(src_dot)):
+        _, rows_d = lb.parse_file_preamble_and_theorems("test_dot.lean")
+        assert [(r["name"], r["fq_name"]) for r in rows_d] == [("t1", "A.t1"), ("t2", "t2")], rows_d
+
+    # 3. Deep transitive cycle beyond `max_depth=2` (U1 -> U2 -> U3 -> U4 -> Target) MUST exclude U1 & U2!
+    mods = {
+        "U1": FakeSrc("import U2\ntheorem a1 : True := by trivial\n"),
+        "U2": FakeSrc("import U3\ntheorem a2 : True := by trivial\n"),
+        "U3": FakeSrc("import U4\n"),
+        "U4": FakeSrc("import Target\n"),
+    }
+    with patch.object(ud, "_mod_to_path", side_effect=lambda nm: mods[nm]):
+        idx = ud.UpstreamDAGIndex("Target.lean", ["import U1"], max_depth=2, max_files=10)
+        assert idx.indexed_modules == [] and idx.entries == [], (idx.indexed_modules, idx.entries)
+    print("[PASS] T12: Section `[BEq α]` fidelity, dotted `namespace/end`, & unbounded transitive DAG acyclicity verified!")
+
+
+def test_t13_post_win_overhead_and_disjoint_macro_telemetry() -> None:
+    """Verify Codex Round-2 P0 #3 & #5: post-win overhead respects wall cap & macro/rewire counters are disjoint!"""
+    # 1. Delayed post-win overhead (200ms under 120ms cap) MUST revoke win & preserve invariants!
+    lg = TheoremBudgetLedger("post_cap_test", wall_cap_s=0.12, max_launched_calls=4)
+    from cai_v2.accounting import AttemptRecord
+    assert lg.mark_solved("rfl", "primitive", None, [], finish_wall_ms=10.0) is True
+    lg.record_attempt(AttemptRecord(1, 0, "rfl", 1, "primitive", None, "proved", 10.0, 10.0))
+    assert lg.account_post_win_overhead(200.0) is False
+    s = lg.to_summary_dict()
+    assert s["solved"] is False and s["late_ignored"] == 1 and sum(1 for a in s["attempts"] if a["status"] == "proved") == 0, s
+
+    # 2. Disjoint macro vs rewire telemetry (unregistered `REWIRE_NESTED_IND` counted, registered parent not double-counted!)
+    lib = TypedMacroLibrary()
+    st = {"data_vars": ["l"], "data_types": {"l": "List"}, "hyp_vars": [], "hyps": [], "goal": "P l", "primary_head": "P", "head_syms": ["P"]}
+    m = lib.extract_and_lift("seed", 1, "induction l <;> simp_all", st, {}, set())
+    assert m is not None
+    lib.record_macro_outcome("length_merge", "REWIRE_NESTED_IND", solved=True, is_rewire=True)
+    lib.record_macro_outcome("Perm.congr_right", m.macro_id, solved=True, is_rewire=True)
+    lib.record_macro_outcome("mem_merge", m.macro_id, solved=True, is_rewire=False)
+    assert len(lib.distinct_macro_win_theorems) == 3
+    assert len(lib.direct_macro_win_theorems) == 1 and lib.synthesized_body_reuses == 1
+    assert len(lib.rewire_win_theorems) == 2 and lib.rewired_aufhebung_wins == 2
+    print("[PASS] T13: Post-win wall-clock cutoff & disjoint macro/rewire telemetry verified!")
+
+
+def test_t14_blanket_soundness_orientation_location_using() -> None:
+    """Verify Codex Round-2 P0 #4: no cross-orientation `HEAD:` prune, no location conflation, no `using` prune!"""
+    st = {"goal": "P (foo 1)", "hyps": [("h1", "foo 0 = bar"), ("h2", "bar = foo 1")], "data_vars": ["x"], "hyp_vars": ["h1", "h2"], "primary_head": "P", "head_syms": ["P", "foo"]}
+    bl = MinCutFailureBlanket("env1", st, {})
+    sides = {"h1": ({"foo"}, {"bar"}), "h2": ({"bar"}, {"foo"})}
+
+    # 1. Failed forward `rw [h1]` (foo 0) MUST NOT prune reverse `rw [← h2]` (foo 1)!
+    bl.ingest_failure("rw [h1]", "Tactic `rewrite` failed: Did not find an occurrence of the pattern\n  foo 0", False, st, lemma_sides=sides)
+    assert bl.check_fail_certificate("rw [h1]; trivial", lemma_sides=sides) is not None
+    assert bl.check_fail_certificate("rw [← h2]; trivial", lemma_sides=sides) is None, "Cross-orientation HEAD prune leaked!"
+
+    # 2. Multi-location `rw [h1] at h2 ⊢` or `at *` MUST NOT conflate locations!
+    assert bl._parse_rw_step("rw [h1] at h2 ⊢") is None
+    assert bl._parse_rw_step("rw [h1] at *") is None
+
+    # 3. `cases x` failing `not an inductive` MUST NOT prune `induction x using myElim`!
+    bl.ingest_failure("cases x", "tactic `cases` failed, target is not an inductive type", False, st)
+    assert bl.check_fail_certificate("cases x; rfl") is not None
+    assert bl.check_fail_certificate("induction x using myElim") is None, "Pruned explicit custom eliminator!"
+    print("[PASS] T14: Blanket blocks cross-orientation HEAD prune, location conflation, & `induction ... using` prune!")
+
+
 if __name__ == "__main__":
     test_t1_section_instance_soundness()
     test_t2_sorry_and_admitted_dependency_gate()
@@ -341,4 +453,8 @@ if __name__ == "__main__":
     test_t8_standalone_replay_certifier()
     test_t9_deadline_drain_and_batch_api_caps()
     test_t10_root_fq_scopes_comments_transitive_dag()
-    print("\n=== ALL 10/10 A8 INTEGRITY, SOUNDNESS & COUNTEREXAMPLE TESTS PASSED! ===")
+    test_t11_trace_forgery_and_line_pinned_receipt()
+    test_t12_section_var_fidelity_dotted_ns_deep_dag()
+    test_t13_post_win_overhead_and_disjoint_macro_telemetry()
+    test_t14_blanket_soundness_orientation_location_using()
+    print("\n=== ALL 14/14 A8 INTEGRITY, SOUNDNESS & COUNTEREXAMPLE TESTS PASSED! ===")

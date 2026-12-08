@@ -175,6 +175,31 @@ class TheoremBudgetLedger:
         self.t_end = self.t_start + (eff_ms / 1e3)
         return True
 
+    def account_post_win_overhead(self, post_ms: float) -> bool:
+        """Include post-win online learner update overhead in primary wall-clock & enforce `wall_cap_s`!
+
+        Returns True if the win remains within `wall_cap_s`; otherwise revokes the win cleanly
+        (preserving `solved == (count(status=='proved') == 1)` and `late_ignored` invariants!).
+        """
+        self.py_overhead_ms += post_ms
+        if not self.solved or self.t_end is None:
+            return False
+        self.t_end += post_ms / 1e3
+        if self.elapsed_s() > self.wall_cap_s:
+            self.solved = False
+            self.win_tactic = None
+            self.win_source_kind = None
+            self.win_macro_id = None
+            self.win_axioms = []
+            self.atoms_on_winning_path = 0
+            for rec in reversed(self.attempts):
+                if rec.status == "proved":
+                    rec.status = "late_ignored"
+                    self.late_ignored_count += 1
+                    break
+            return False
+        return True
+
     def finalize(self) -> None:
         if self.t_end is None:
             self.t_end = time.perf_counter()

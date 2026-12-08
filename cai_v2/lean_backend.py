@@ -114,9 +114,32 @@ def parse_file_preamble_and_theorems(rel_path: str, max_cands: int = 80) -> Tupl
     is_module = False
     imports: List[str] = []
     preamble_decls: List[str] = []
-    # Track live scope stack (`("namespace", name)` | `("section", name)`) across the ENTIRE file!
-    scope_stack: List[Tuple[str, Optional[str]]] = []
+    # Live scope stack: each frame = {"kind": "namespace"|"section", "name": str|None, "is_root_pub": bool, "vars": List[str]}
+    scope_stack: List[dict] = []
     first_thm_idx = len(lines)
+
+    def _push_ns(ns_expr: str) -> None:
+        for seg in ns_expr.split("."):
+            if seg:
+                scope_stack.append({"kind": "namespace", "name": seg, "is_root_pub": False, "vars": []})
+
+    def _pop_end(end_nm: Optional[str]) -> List[dict]:
+        popped: List[dict] = []
+        if not scope_stack:
+            return popped
+        if end_nm is None:
+            popped.append(scope_stack.pop())
+            return popped
+        segs = [s for s in end_nm.split(".") if s]
+        for seg in reversed(segs):
+            if scope_stack and scope_stack[-1]["name"] == seg:
+                popped.append(scope_stack.pop())
+            else:
+                break
+        return popped
+
+    def _in_local_section() -> bool:
+        return any(fr["kind"] == "section" and not fr["is_root_pub"] for fr in scope_stack)
 
     for idx, line in enumerate(lines):
         s = line.strip()
@@ -129,51 +152,62 @@ def parse_file_preamble_and_theorems(rel_path: str, max_cands: int = 80) -> Tupl
             is_module = True
         elif re.match(r"^(?:public\s+|meta\s+)*import\s+", s):
             imports.append(s)
-        elif re.match(r"^(?:universe|open|variable|set_option)\s+", s):
+        elif re.match(r"^variable\s+", s):
+            if _in_local_section():
+                for fr in reversed(scope_stack):
+                    if fr["kind"] == "section" and not fr["is_root_pub"]:
+                        fr["vars"].append(s)
+                        break
+            else:
+                preamble_decls.append(s)
+        elif re.match(r"^(?:universe|open|set_option)\s+", s):
             if not any(bad in s for bad in FORBIDDEN_OPTIONS):
                 preamble_decls.append(s)
         elif re.match(r"^namespace\s+([A-Za-z0-9_.]+)", s):
             ns = re.match(r"^namespace\s+([A-Za-z0-9_.]+)", s).group(1)
-            scope_stack.append(("namespace", ns))
+            _push_ns(ns)
             preamble_decls.append(s)
         elif re.match(r"^(?:(?:@\[[^\]]*\]\s*)?(?:public|private|noncomputable)\s+)*section(?:\s+([A-Za-z0-9_.]+))?\s*$", s):
             m_sec = re.match(r"^(?:(?:@\[[^\]]*\]\s*)?(?:public|private|noncomputable)\s+)*section(?:\s+([A-Za-z0-9_.]+))?\s*$", s)
-            scope_stack.append(("section", m_sec.group(1)))
-            if s in ("public section", "@[expose] public section"):
+            is_pub = s in ("public section", "@[expose] public section")
+            scope_stack.append({"kind": "section", "name": m_sec.group(1), "is_root_pub": is_pub, "vars": []})
+            if is_pub:
                 preamble_decls.append(s)
         elif re.match(r"^end(?:\s+([A-Za-z0-9_.]+))?\s*$", s):
             m_end = re.match(r"^end(?:\s+([A-Za-z0-9_.]+))?\s*$", s)
-            end_nm = m_end.group(1)
-            if scope_stack:
-                kind_top, nm_top = scope_stack[-1]
-                if end_nm is None or end_nm == nm_top:
-                    scope_stack.pop()
-                    if kind_top == "namespace":
-                        preamble_decls.append(s)
+            popped = _pop_end(m_end.group(1))
+            if any(fr["kind"] == "namespace" for fr in popped):
+                preamble_decls.append(s)
 
-    active_init_namespaces = [nm for k, nm in scope_stack if k == "namespace" and nm]
+    active_init_namespaces = [fr["name"] for fr in scope_stack if fr["kind"] == "namespace" and fr["name"]]
     rows: List[dict] = []
     i = first_thm_idx
     n = len(lines)
     while i < n and len(rows) < max_cands:
         line = lines[i]
         s_line = line.strip()
-        # Keep namespace/section scope accurate for every theorem in the file!
+        # Keep namespace/section/variable scope exact for EVERY theorem in the file!
         m_ns_in = re.match(r"^namespace\s+([A-Za-z0-9_.]+)", s_line)
         if m_ns_in:
-            scope_stack.append(("namespace", m_ns_in.group(1)))
+            _push_ns(m_ns_in.group(1))
             i += 1
             continue
         m_sec_in = re.match(r"^(?:(?:@\[[^\]]*\]\s*)?(?:public|private|noncomputable)\s+)*section(?:\s+([A-Za-z0-9_.]+))?\s*$", s_line)
         if m_sec_in:
-            scope_stack.append(("section", m_sec_in.group(1)))
+            is_pub = s_line in ("public section", "@[expose] public section")
+            scope_stack.append({"kind": "section", "name": m_sec_in.group(1), "is_root_pub": is_pub, "vars": []})
             i += 1
             continue
         m_end_in = re.match(r"^end(?:\s+([A-Za-z0-9_.]+))?\s*$", s_line)
         if m_end_in:
-            end_nm = m_end_in.group(1)
-            if scope_stack and (end_nm is None or end_nm == scope_stack[-1][1]):
-                scope_stack.pop()
+            _pop_end(m_end_in.group(1))
+            i += 1
+            continue
+        if re.match(r"^variable\s+", s_line):
+            for fr in reversed(scope_stack):
+                if fr["kind"] == "section" and not fr["is_root_pub"]:
+                    fr["vars"].append(s_line)
+                    break
             i += 1
             continue
 
@@ -210,12 +244,17 @@ def parse_file_preamble_and_theorems(rel_path: str, max_cands: int = 80) -> Tupl
             f"theorem {clean_name}",
             lhs.strip(),
         )
-        cur_ns_list = [nm for k_sc, nm in scope_stack if k_sc == "namespace" and nm]
+        cur_ns_list = [fr["name"] for fr in scope_stack if fr["kind"] == "namespace" and fr["name"]]
         fq_prefix = ".".join(cur_ns_list)
         if name.startswith("_root_."):
             fq_name = name[len("_root_."):]
         else:
             fq_name = f"{fq_prefix}.{name}" if fq_prefix and not name.startswith(fq_prefix + ".") else name
+        sec_vars = [
+            v for fr in scope_stack
+            if fr["kind"] == "section" and not fr["is_root_pub"]
+            for v in fr["vars"]
+        ]
         rows.append({
             "name": name,
             "fq_name": fq_name,
@@ -223,6 +262,7 @@ def parse_file_preamble_and_theorems(rel_path: str, max_cands: int = 80) -> Tupl
             "short_name": name.split(".")[-1],
             "sig": sig,
             "gold": gold,
+            "section_vars": sec_vars,
         })
         i = k
 
@@ -271,22 +311,26 @@ def parse_printed_axioms(
     text: str,
     allowed_axioms: frozenset = ALLOWED_TRUST_AXIOMS,
 ) -> Tuple[bool, List[str], str]:
-    """Verify explicit `#print axioms <clean_name>` output.
+    """Verify explicit `#print axioms <clean_name>` output (anti-forgery hardened!).
 
-    Returns (axioms_valid, axioms_list, reason).
-    Fails CLOSED if `#print axioms` output is missing or mentions ANY axiom outside `allowed_axioms`!
+    Fails CLOSED if `#print axioms` output is missing, duplicated/forged (`len(matches) != 1`),
+    or mentions ANY axiom outside `allowed_axioms`!
     """
-    # Match either `'name' does not depend on any axioms` or `'...name' depends on axioms: [a, b]`
     pat_none = re.compile(rf"'(?:[^']*\.)?{re.escape(clean_name)}'\s+does not depend on any axioms")
-    if pat_none.search(text):
+    pat_dep = re.compile(rf"'(?:[^']*\.)?{re.escape(clean_name)}'\s+depends on axioms:\s*\[([^\]]*)\]")
+
+    none_ms = list(pat_none.finditer(text))
+    dep_ms = list(pat_dep.finditer(text))
+    total = len(none_ms) + len(dep_ms)
+    if total == 0:
+        return False, [], "missing_print_axioms_receipt"
+    if total > 1:
+        return False, [], f"ambiguous_or_forged_receipt:{total}"
+
+    if none_ms:
         return True, [], "ok_zero_axioms"
 
-    pat_dep = re.compile(rf"'(?:[^']*\.)?{re.escape(clean_name)}'\s+depends on axioms:\s*\[([^\]]*)\]")
-    m = pat_dep.search(text)
-    if not m:
-        return False, [], "missing_print_axioms_receipt"
-
-    raw_list = m.group(1).strip()
+    raw_list = re.sub(r"\s+", " ", dep_ms[0].group(1)).strip()
     axioms = [a.strip() for a in raw_list.split(",") if a.strip()]
     disallowed = [a for a in axioms if a not in allowed_axioms]
     if disallowed:
@@ -294,10 +338,40 @@ def parse_printed_axioms(
     return True, axioms, "ok_allowed_axioms"
 
 
-def format_proved_theorem_decl(sig: str, tactic: str) -> str:
-    """Emit a REAL kernel-checked theorem declaration (ZERO `axiom` shortcuts!)."""
+def parse_printed_axioms_at_line(
+    clean_name: str,
+    diags: Sequence[dict],
+    expected_line: int,
+    allowed_axioms: frozenset = ALLOWED_TRUST_AXIOMS,
+) -> Tuple[bool, List[str], str]:
+    """Line-pinned, severity-pinned `#print axioms` verification (100% immune to tactic `trace` forgery!).
+
+    Accepts ONLY `information`-severity diagnostics emitted at `pos.line == expected_line`
+    (the exact 1-indexed line of `#print axioms <clean_name>`), completely ignoring any
+    user `trace` output on theorem tactic lines!
+    """
+    line_msgs = [
+        d.get("data", "")
+        for d in diags
+        if d.get("severity") == "information" and d.get("line") == expected_line
+    ]
+    if not line_msgs:
+        return False, [], f"missing_receipt_at_line_{expected_line}"
+    return parse_printed_axioms(clean_name, "\n".join(line_msgs), allowed_axioms=allowed_axioms)
+
+
+def format_proved_theorem_decl(
+    sig: str,
+    tactic: str,
+    section_vars: Sequence[str] = (),
+) -> str:
+    """Emit a REAL kernel-checked theorem declaration (ZERO `axiom` shortcuts!), preserving exact section variables!"""
     tac_lines = "\n".join("  " + ln for ln in tactic.splitlines())
-    return f"{sig} := by\n{tac_lines}"
+    core = f"{sig} := by\n{tac_lines}"
+    if section_vars:
+        sv = "\n".join(section_vars)
+        return f"section\n{sv}\n{core}\nend"
+    return core
 
 
 # ---------------------------------------------------------------------------
@@ -514,6 +588,45 @@ def parse_lean_goals(stdout: str, type_info: Optional[Dict[str, dict]] = None) -
 # 4. Raw Subprocess Runner & Persistent Lean 4.35.0 LSP Server Worker Pool
 # ---------------------------------------------------------------------------
 
+def run_lean_json(code: str, timeout_s: float = 2.5) -> Tuple[int, List[dict], str, float, bool]:
+    """Run Lean 4.35.0 via `--json --stdin` returning structured diagnostics with exact 1-indexed line numbers."""
+    t0 = time.perf_counter()
+    try:
+        r = subprocess.run(
+            [LEAN_BIN, "--json", "--stdin"],
+            input=code,
+            capture_output=True,
+            text=True,
+            timeout=max(0.1, timeout_s),
+        )
+        dt = (time.perf_counter() - t0) * 1e3
+        diags: List[dict] = []
+        text_lines: List[str] = []
+        for raw_ln in r.stdout.splitlines():
+            s = raw_ln.strip()
+            if not s:
+                continue
+            try:
+                obj = json.loads(s)
+                if isinstance(obj, dict) and "data" in obj:
+                    sev = obj.get("severity", "information")
+                    pos = obj.get("pos") or {}
+                    ln_no = int(pos.get("line", -1))
+                    data = str(obj.get("data", ""))
+                    diags.append({"line": ln_no, "severity": sev, "data": data})
+                    sev_tag = "info" if sev == "information" else sev
+                    text_lines.append(f"{sev_tag}: {data}")
+                    continue
+            except json.JSONDecodeError:
+                pass
+            text_lines.append(s)
+        if r.stderr.strip():
+            text_lines.append(r.stderr.strip())
+        return r.returncode, diags, "\n".join(text_lines), dt, False
+    except subprocess.TimeoutExpired:
+        return -1, [], "TIMEOUT", (time.perf_counter() - t0) * 1e3, True
+
+
 def run_lean_subprocess(code: str, timeout_s: float = 2.5) -> Tuple[int, str, float, bool]:
     """Run Lean 4.35.0 cleanly via `--stdin` (zero temp-file I/O, safe in read-only sandboxes!)."""
     t0 = time.perf_counter()
@@ -610,8 +723,8 @@ class _LSPWorker:
                         return None
                 buf = b""
 
-    def check_doc(self, text: str, timeout_s: float = 2.5) -> Tuple[int, str, float, bool]:
-        """Evaluate full document text incrementally via LSP; auto-respawns cleanly on timeout/crash."""
+    def check_doc_structured(self, text: str, timeout_s: float = 2.5) -> Tuple[int, List[dict], str, float, bool]:
+        """Evaluate full document via LSP returning structured line-indexed diagnostics + plain text."""
         t0 = time.perf_counter()
         if self.proc is None or self.proc.poll() is not None:
             self._start()
@@ -637,27 +750,25 @@ class _LSPWorker:
             })
         except (BrokenPipeError, OSError):
             self._start()
-            return -1, "LSP_BROKEN_PIPE", (time.perf_counter() - t0) * 1e3, True
+            return -1, [], "LSP_BROKEN_PIPE", (time.perf_counter() - t0) * 1e3, True
 
         diags: List[dict] = []
         got_resp = False
         while True:
             rem_t = timeout_s - (time.perf_counter() - t0)
             if rem_t <= 0:
-                # Hard timeout: respawn worker so runaway elaboration never contaminates next call!
                 self._start()
-                return -1, "TIMEOUT", (time.perf_counter() - t0) * 1e3, True
+                return -1, [], "TIMEOUT", (time.perf_counter() - t0) * 1e3, True
             msg = self._read(timeout_s=rem_t)
             if msg is None:
                 self._start()
-                return -1, "TIMEOUT", (time.perf_counter() - t0) * 1e3, True
+                return -1, [], "TIMEOUT", (time.perf_counter() - t0) * 1e3, True
             if msg.get("method") == "textDocument/publishDiagnostics":
                 p = msg.get("params", {})
                 if p.get("uri") == self.uri and p.get("version") == ver:
                     diags = p.get("diagnostics", [])
             elif msg.get("id") == rid:
                 got_resp = True
-                # Drain any immediate trailing publishDiagnostics (10ms)
                 assert self.proc is not None and self.proc.stdout is not None
                 fd = self.proc.stdout.fileno()
                 while select.select([fd], [], [], 0.01)[0]:
@@ -670,13 +781,23 @@ class _LSPWorker:
 
         dt = (time.perf_counter() - t0) * 1e3
         has_error = any(d.get("severity") == 1 for d in diags)
+        struct_diags: List[dict] = []
         lines: List[str] = []
         for d in diags:
-            sev = {1: "error", 2: "warning", 3: "info"}.get(d.get("severity", 3), "info")
-            lines.append(f"{sev}: {d.get('message', '')}")
+            sev_num = d.get("severity", 3)
+            sev_str = {1: "error", 2: "warning", 3: "information"}.get(sev_num, "information")
+            sev_tag = "info" if sev_str == "information" else sev_str
+            ln_no = int((d.get("range") or {}).get("start", {}).get("line", -2)) + 1
+            msg_txt = str(d.get("message", ""))
+            struct_diags.append({"line": ln_no, "severity": sev_str, "data": msg_txt})
+            lines.append(f"{sev_tag}: {msg_txt}")
         out = "\n".join(lines)
         rc = 1 if (has_error or not got_resp) else 0
-        return rc, out, dt, False
+        return rc, struct_diags, out, dt, False
+
+    def check_doc(self, text: str, timeout_s: float = 2.5) -> Tuple[int, str, float, bool]:
+        rc, _, out, dt, to = self.check_doc_structured(text, timeout_s=timeout_s)
+        return rc, out, dt, to
 
     def close(self) -> None:
         if self.proc is not None:
@@ -726,6 +847,16 @@ class LeanVerifierBackend:
         finally:
             self._pool.put(w)
 
+    def eval_code_structured(self, code: str, timeout_s: float = 2.5) -> Tuple[int, List[dict], str, float, bool]:
+        if self.mode == "subprocess":
+            return run_lean_json(code, timeout_s=timeout_s)
+        assert self._pool is not None
+        w = self._pool.get()
+        try:
+            return w.check_doc_structured(code, timeout_s=timeout_s)
+        finally:
+            self._pool.put(w)
+
     def check_tactic_verified(
         self,
         meta: dict,
@@ -736,17 +867,22 @@ class LeanVerifierBackend:
         timeout_s: float = 2.5,
         allowed_axioms: frozenset = ALLOWED_TRUST_AXIOMS,
     ) -> Tuple[bool, float, str, bool, List[str]]:
-        """Check ONE tactic using REAL proof-bearing prior declarations + strict `#print axioms`!
+        """Check ONE tactic using REAL proof-bearing prior declarations + line-pinned `#print axioms`!
 
         Returns (proved_ok, worker_elapsed_ms, output_text, timed_out, axioms_list).
+        Line-pinned diagnostic checking makes tactic `trace` receipt forgery mathematically impossible!
         """
         hdr = build_header(meta, extra_imports)
-        decl = format_proved_theorem_decl(row["sig"], tactic)
-        code = "\n".join(hdr + [""] + list(proved_decls) + ["", decl, f"#print axioms {row['clean_name']}"]) + "\n"
-        rc, out, dt, timed_out = self.eval_code(code, timeout_s=timeout_s)
+        decl = format_proved_theorem_decl(row["sig"], tactic, section_vars=row.get("section_vars", ()))
+        prefix_text = "\n".join(hdr + [""] + list(proved_decls) + ["", decl])
+        expected_line = prefix_text.count("\n") + 2  # 1-indexed line of `#print axioms <clean_name>`
+        code = f"{prefix_text}\n#print axioms {row['clean_name']}\n"
+        rc, diags, out, dt, timed_out = self.eval_code_structured(code, timeout_s=timeout_s)
         if timed_out or rc != 0:
             return False, dt, out, timed_out, []
-        ax_ok, axioms, ax_reason = parse_printed_axioms(row["clean_name"], out, allowed_axioms=allowed_axioms)
+        ax_ok, axioms, ax_reason = parse_printed_axioms_at_line(
+            row["clean_name"], diags, expected_line=expected_line, allowed_axioms=allowed_axioms,
+        )
         if not ax_ok:
             return False, dt, out + f"\nAXIOM_GATE_REJECT:{ax_reason}", False, axioms
         return True, dt, out, False, axioms
@@ -919,17 +1055,20 @@ def verify_module_leakage_and_eligibility(
         }
 
     def _audit_one(r: dict) -> Tuple[bool, bool, str]:
-        # 1) Check leakage using exact fully-qualified `_root_.<fq_name>` identity (avoids homonym false hits!)
+        # 1) Fail-closed leakage check using exact fully-qualified `_root_.<fq_name>`:
+        #    ONLY passes as non-leaked when `#check` explicitly fails with `Unknown constant`/`Unknown identifier`!
         fq_root = f"_root_.{r['fq_name']}"
         code_chk = "\n".join(hdr + ["", f"#check @{fq_root}"]) + "\n"
         rc, out, _, to = run_lean_subprocess(code_chk, timeout_s=5.0)
         if to:
             return True, False, "leak_check_timeout_fail_closed"
-        unknown = ("Unknown constant" in out) or ("Unknown identifier" in out) or ("unknown constant" in out.lower())
-        if rc == 0 and not unknown:
-            return True, False, f"leaked:{fq_root}"
-        # 2) Check statement elaborates cleanly on its own (independent of any solver!)
-        code_el = "\n".join(hdr + ["", f"{r['sig']} := by sorry"]) + "\n"
+        low = out.lower()
+        explicit_unknown = ("unknown constant" in low) or ("unknown identifier" in low)
+        if rc == 0 or not explicit_unknown:
+            return True, False, f"leaked_or_ambiguous:{fq_root}:{out[:100]}"
+        # 2) Check statement elaborates cleanly under its EXACT section variables!
+        el_decl = format_proved_theorem_decl(r["sig"], "sorry", section_vars=r.get("section_vars", ()))
+        code_el = "\n".join(hdr + ["", el_decl]) + "\n"
         rc_e, out_e, _, to_e = run_lean_subprocess(code_el, timeout_s=5.0)
         if to_e or rc_e != 0:
             return False, False, f"stmt_elab_fail:{out_e[:120]}"
@@ -968,17 +1107,17 @@ def get_initial_state(
     backend: Optional[LeanVerifierBackend] = None,
 ) -> Tuple[dict, float]:
     hdr = build_header(meta, extra_imports)
-    # Emit BOTH standard state AND notation/field-stripped state in ONE Lean call (0 extra overhead!)
-    code = "\n".join(hdr + [
-        "",
-        f"{row['sig']} := by",
-        "  trace_state",
-        '  trace "===RAW_NO_NOTATION==="',
-        "  set_option pp.notation false in",
-        "  set_option pp.fieldNotation false in",
-        "  trace_state",
-        "  sorry",
-    ]) + "\n"
+    # Emit BOTH standard state AND notation/field-stripped state in ONE Lean call under EXACT section variables!
+    probe_tac = "\n".join([
+        "trace_state",
+        'trace "===RAW_NO_NOTATION==="',
+        "set_option pp.notation false in",
+        "set_option pp.fieldNotation false in",
+        "trace_state",
+        "sorry",
+    ])
+    decl = format_proved_theorem_decl(row["sig"], probe_tac, section_vars=row.get("section_vars", ()))
+    code = "\n".join(hdr + ["", decl]) + "\n"
     if backend is not None:
         _, out, dt, _ = backend.eval_code(code, timeout_s=6.0)
     else:
@@ -1026,23 +1165,27 @@ def reflect_types_and_relations(
     """
     cand_names: Set[str] = set()
     for st in raw_states:
+        local_v = {vn for vn, _ in st.get("hyps", [])}
         for _, vt in st.get("hyps", []):
             h = _extract_outer_type_head(vt)
-            if h and h[0].isupper() and h not in LANG_STOP_SYMS:
+            if h and h not in LANG_STOP_SYMS and h not in local_v:
                 cand_names.add(h)
         g = st.get("goal", "")
-        for tok in re.findall(r"\b([A-Z][A-Za-z0-9_.']*)", g):
-            if tok not in LANG_STOP_SYMS:
-                cand_names.add(tok)
+        for tok in re.findall(r"\b([A-Za-z_][A-Za-z0-9_.']*)", g):
+            short = tok.split(".")[-1]
+            if len(short) >= 2 and short not in LANG_STOP_SYMS and tok not in local_v and short not in local_v:
+                if short[0].isupper() or "." in tok:
+                    cand_names.add(tok)
         for rc in st.get("raw_constants", []):
             short = rc.split(".")[-1]
-            if short and short[0].isupper() and short not in LANG_STOP_SYMS:
-                cand_names.add(rc)
+            if len(short) >= 2 and short not in LANG_STOP_SYMS and rc not in local_v and short not in local_v:
+                if not short.startswith("u_"):
+                    cand_names.add(rc)
 
     if not cand_names:
         return {}
 
-    sorted_names = sorted(cand_names)[:45]
+    sorted_names = sorted(cand_names)[:80]
     hdr = build_header(meta, extra_imports)
 
     def _reflect_one(nm: str) -> Optional[Tuple[str, dict]]:
@@ -1099,7 +1242,7 @@ def _parse_print_output(queried_name: str, out: str) -> Optional[dict]:
                     "name": fnm,
                     "type": fty,
                     "carrier_head": carrier,
-                    "is_prop_field": any(k in fty for k in ("Prop", "IsValid", " = ", " ≤ ", " < ")),
+                    "is_prop_field": any(k in fty for k in ("Prop", "Eq ", " = ", " ≤ ", " < ", " ≠ ", "↔", "∧", "∨", "∀", "∃")),
                 })
             else:
                 mode = None
@@ -1164,21 +1307,30 @@ def certify_full_arm_replay(
         return {"ok": True, "replayed_count": 0, "expected_count": 0, "bad_axioms": [], "replay_ms": 0.0}
 
     hdr = build_header(meta, extra_imports, max_heartbeats=400000)
-    body_lines: List[str] = []
+    chunks: List[str] = list(hdr) + [""]
+    cur_line = len(chunks)  # lines accumulated so far; next appended line is `cur_line + 1`
+    expected_lines: List[Tuple[dict, int]] = []
     for row, tac in accepted_pairs:
-        body_lines.append(format_proved_theorem_decl(row["sig"], tac))
-        body_lines.append(f"#print axioms {row['clean_name']}")
-        body_lines.append("")
+        decl = format_proved_theorem_decl(row["sig"], tac, section_vars=row.get("section_vars", ()))
+        chunks.append(decl)
+        cur_line += decl.count("\n") + 1
+        chunks.append(f"#print axioms {row['clean_name']}")
+        cur_line += 1
+        expected_lines.append((row, cur_line))
+        chunks.append("")
+        cur_line += 1
 
-    full_code = "\n".join(hdr + [""] + body_lines) + "\n"
+    full_code = "\n".join(chunks) + "\n"
     # Defensive static check: zero generated `axiom ` declarations!
     has_axiom_decl = bool(re.search(r"^\s*axiom\s+", full_code, re.M))
-    rc, out, dt, timed_out = run_lean_subprocess(full_code, timeout_s=timeout_s)
+    rc, diags, out, dt, timed_out = run_lean_json(full_code, timeout_s=timeout_s)
 
     bad: List[dict] = []
     verified_cnt = 0
-    for row, _ in accepted_pairs:
-        ax_ok, axioms, reason = parse_printed_axioms(row["clean_name"], out, allowed_axioms=allowed_axioms)
+    for row, exp_ln in expected_lines:
+        ax_ok, axioms, reason = parse_printed_axioms_at_line(
+            row["clean_name"], diags, expected_line=exp_ln, allowed_axioms=allowed_axioms,
+        )
         if ax_ok:
             verified_cnt += 1
         else:
