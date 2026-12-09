@@ -10,7 +10,7 @@ This guide orients coding and research agents entering this repository.
 ## 2. Frozen Evidence & Contract Discipline
 - Treat `docs/evidence/u4_*` and `docs/evidence/u5_*` as **immutable published ledgers** backing the 474 live runs and zero-LLM scaling stress test in `paper/hegel_u4_arxiv/main.pdf`. Never overwrite frozen evidence files.
 - Always invoke Python/pytest with `PYTHONPATH=src:scripts` from the `Hegel Machine/` root.
-- Before modifying engine logic or running paid LLM campaigns, run the verified 191-test public offline contract suite (~35s, zero LLM calls; requires Linux `bwrap` and `HEGEL_CODEX_REAL_BIN` for `test_m11_os_isolation.py`, or omit that module for 181 pure-Python offline tests):
+- Before modifying engine logic or running paid LLM campaigns, run the verified 191-test public offline contract suite on Linux/WSL (~35s, zero LLM calls; requires Linux `bwrap` and `HEGEL_CODEX_REAL_BIN` for `test_m11_os_isolation.py` and two Stage C `bwrap` tests; on POSIX/Linux hosts without `bwrap`, omit `tests/test_m11_os_isolation.py` and also deselect `test_r4_bwrap_fixed_guest_sandbox_dir_kernel_preflight_and_cli_paths` and `test_r4_p1_01_host_router_sees_host_sandbox_while_guest_bwrap_sees_fixed_work` in `test_u5_stage_c_context_and_regex.py` for `179 passed, 3 deselected`):
   ```bash
   PYTHONPATH=src:scripts python3 -m pytest -q \
     tests/test_m11_core_theory_evolution.py \
@@ -36,6 +36,6 @@ This guide orients coding and research agents entering this repository.
 - **Pure-Vector Paper Figures (Figs. 1–12):** `paper/hegel_u4_arxiv/scripts/build_*.py`
 
 ## 4. Paper Build & Quality Gates
-- Rebuild the manuscript with `cd paper/hegel_u4_arxiv && latexmk -pdf -g -interaction=nonstopmode main.tex` (must compile with 0 errors, 0 warnings, 0 overfull boxes).
-- All 12 figures are deterministic pure-vector PDFs (`pdf.fonttype=42`, zero raster embeds) generated directly from frozen JSON ledgers.
+- Rebuild the manuscript with `cd paper/hegel_u4_arxiv && latexmk -pdf -g -interaction=nonstopmode main.tex` (the final pdfLaTeX/LaTeX `.log` must have 0 errors, 0 warnings, and 0 overfull boxes; full BibTeX regeneration of `main.bbl` emits 6 harmless `empty pages` notices from `elsarticle-harv` for arXiv/preprint entries while producing a byte-identical `main.bbl`).
+- All 12 figures are deterministic pure-vector PDFs (`pdf.fonttype=42`, zero raster embeds): empirical panels derive directly from frozen JSON ledgers under `docs/evidence/`, while theory panels (Figs. 2–4, including illustrative Fig. 4a) render explanatory method schematics.
 - Verify manuscript integrity, bibliography parity, and zero unresolved references with `PYTHONPATH=src:scripts python3 paper/hegel_u4_arxiv/scripts/audit_paper.py`.
