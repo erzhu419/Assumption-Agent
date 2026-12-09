@@ -2,7 +2,9 @@
 
 **Epistemic Recursive Self-Improvement Where the History of Assumptions Is the Theory Itself**
 
-**Yifan Zhang** · Central South University · `erzhu419@gmail.com`  
+**Yifan Zhang**$^{1}$, **Liang Zheng**$^{1}$, **Haoming Li**$^{2}$, **Qifan Zhang**$^{3}$  
+$^{1}$Central South University · $^{2}$Shanghai Jiao Tong University · $^{3}$Monash University Malaysia  
+Emails: `erzhu419@gmail.com`, `zhengliang@csu.edu.cn`, `lihaoming@sjtu.edu.cn`, `zhangqifan0419@gmail.com`  
 Repository: [github.com/erzhu419/Assumption-Agent](https://github.com/erzhu419/Assumption-Agent) (directory `Hegel Machine/`) · Preprint (December 2026): [`paper/hegel_u4_arxiv/main.pdf`](paper/hegel_u4_arxiv/main.pdf) · LaTeX Source: [`paper/hegel_u4_arxiv/main.tex`](paper/hegel_u4_arxiv/main.tex)
 
 ---
@@ -146,7 +148,7 @@ Primary tables and figures in Sections 5.1–5.8 and Appendices B–C are backed
 ```bibtex
 @misc{zhang2026hegelmachine,
   title  = {The Hegel Machine: Epistemic Recursive Self-Improvement Where the History of Assumptions Is the Theory Itself},
-  author = {Zhang, Yifan},
+  author = {Zhang, Yifan and Zheng, Liang and Li, Haoming and Zhang, Qifan},
   year   = {2026},
   note   = {Preprint and companion repository},
   url    = {https://github.com/erzhu419/Assumption-Agent}
