@@ -24,7 +24,7 @@ DATA = Path(__file__).resolve().parents[1] / "dual_tree_data" / "dqbf"
 SOURCE_DIR = DATA / "ramsey_repo" / "testcases" / "dqdimacs"
 DEV_DIR = DATA / "dqbf_benchmarks" / "benchmarks" / "original" / "dqbf20"
 PEDANT = DATA / "pedant_py" / "pedant"
-SEALED_SUBSTRINGS = ("succ_graph", "succinct", "clique", "hamilton", "coloring")
+SEALED_SUBSTRINGS = ("succgraph", "succ_graph", "succinct", "clique", "hamilton", "coloring")
 
 
 class InvalidCertificateError(ValueError):
@@ -418,7 +418,7 @@ def audit_splits(output_dir=None):
     report = dict(source=source, dev=dev, source_aliases=source_aliases,
                   dev_aliases=dev_aliases, selected_before_dedup=ranks,
                   n_source=len(source), n_dev=len(dev), payload_overlap=len(overlap),
-                  normalized_overlap=len(normalized), sealed_files=0)
+                  normalized_overlap=len(normalized), sealed_firewall_mode="path_and_name_guard_unopened")
     if output_dir is not None:
         destination = _allowed_path(output_dir)
         destination.mkdir(exist_ok=True, parents=True)
@@ -498,6 +498,21 @@ def _pedant_trees(inst, model_path, deadline):
         return {v: extract(v, tuple(sorted(inst.dep_tuples[v])), ()) for v in inst.outputs}
 
 
+def _verify_pedant_witness(inst, model, guard, deadline):
+    try:
+        trees = _pedant_trees(inst, model, deadline)
+        if time.monotonic() >= deadline:
+            raise TimeoutError
+        verify_complete_policy(inst, trees, guard)
+        if time.monotonic() >= deadline:
+            raise TimeoutError
+        return {"policy_verified": True, "decision_trees": trees}
+    except TimeoutError:
+        return {"policy_verified": False, "witness_status": "TIMEOUT"}
+    except (ValueError, OSError, RecursionError):
+        return {"policy_verified": False, "witness_status": "UNVERIFIED"}
+
+
 def solve_with_pedant(inst, commitments=None, timeout_s=30.0, *, with_policy=False):
     """Offline native benchmark. with_policy requests a separately checked witness."""
     start = time.monotonic()
@@ -518,20 +533,24 @@ def solve_with_pedant(inst, commitments=None, timeout_s=30.0, *, with_policy=Fal
                                     timeout=max(0.0, deadline - time.monotonic()))
             rc = result.returncode
             status = {10: "SAT", 20: "UNSAT"}.get(rc, "ERR")
+            if time.monotonic() >= deadline:
+                status = "TIMEOUT"
         except subprocess.TimeoutExpired:
             status = "TIMEOUT"
         except OSError:
             status = "ERR"
         if status == "SAT" and with_policy and inst.tseitin_verified:
-            try:
-                trees = _pedant_trees(inst, model, deadline)
-                verify_complete_policy(inst, trees, guard)
-                if time.monotonic() <= deadline:
-                    extra.update(policy_verified=True, decision_trees=trees)
-                else:
-                    extra["witness_status"] = "TIMEOUT"
-            except TimeoutError:
+            from .runtime import bounded_call
+            remaining = deadline - time.monotonic()
+            # The independent SAT miter can block in native code during replay.
+            witness, usage = bounded_call(_verify_pedant_witness, (inst, model, guard, deadline),
+                                          {}, remaining, remaining)
+            if (usage["status"] == "TIMEOUT" or time.monotonic() >= deadline or
+                    (witness and witness.get("witness_status") == "TIMEOUT")):
+                status = "TIMEOUT"
                 extra["witness_status"] = "TIMEOUT"
-            except (ValueError, OSError, RecursionError):
-                extra["witness_status"] = "UNVERIFIED"
+            elif usage["status"] != "OK":
+                status = "ERR"
+            else:
+                extra.update(witness)
     return dict(status=status, wall_s=time.monotonic()-start, rc=rc, **extra)

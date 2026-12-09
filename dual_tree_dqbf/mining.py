@@ -40,6 +40,7 @@ def mine_source(source, cpu_s=30.0, *, checkpoint=None):
     receipt = _empty_source(inst.anon_id)
     previous_guards = set()
     positive_keys = set()
+    pattern_ids = set()
     deadline = started + cpu_s
     def persist():
         receipt["mining_cpu_s"] = time.process_time() - started
@@ -67,7 +68,8 @@ def mine_source(source, cpu_s=30.0, *, checkpoint=None):
                 if check["status"] == "PROVEN_NO_SMALL":
                     for pattern in patterns:
                         certificate["pattern_ids"].append(pattern.pattern_id)
-                        if pattern.to_dict() not in receipt["patterns"]:
+                        if pattern.pattern_id not in pattern_ids:
+                            pattern_ids.add(pattern.pattern_id)
                             receipt["patterns"].append(pattern.to_dict())
             persist()
 

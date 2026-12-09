@@ -13,7 +13,7 @@ from .dqbf import (InvalidCertificateError, observation, policy_counterexample,
                    verify_complete_policy)
 from .obstructions import (CliffAntiTreeDQBF, ObstructionPattern, RowGrounder,
                            RowTransitionStep, check_small_obstruction, check_xor,
-                           propose_coupled_row, role_bindings)
+                           excluded_observations, propose_coupled_row, role_bindings)
 
 BASELINE = "Baseline_SourceFree"
 TARGET = "Target_Only_Adaptive"
@@ -23,6 +23,7 @@ PLUS = "T+_Only"
 MINUS = "T−_Only"
 SHUFFLED = "Shuffled_Donor"
 ARMS = (BASELINE, TARGET, STATIC, FULL, PLUS, MINUS, SHUFFLED)
+MAX_SNAPSHOTS = 32
 
 
 def freeze_guard(commitments):
@@ -117,61 +118,43 @@ def first_two_way(inst, grounder, row):
     return None
 
 
-def collect_dev_snapshots(inst, max_decisions=32, *, audit_branch=None, timeout_s=30.0, checkpoint=None):
-    """Walk feasible audited branches. Only the Snapshot objects cross into Stage 3."""
+def collect_dev_snapshots(inst, max_decisions=MAX_SNAPSHOTS, *, checkpoint=None):
+    """Freeze the deterministic source-free trace, retaining CEX rows on backtrack."""
     inst = inst.online_view()
-    if audit_branch is None:
-        from .offline import sibling_audit
-        audit_branch = sibling_audit
-    snapshots, audit_records = [], []
-    known, guard = [], {}
-    if checkpoint:
-        checkpoint((snapshots, audit_records))
-    while len(snapshots) < max_decisions:
+    snapshots, known, alternatives = [], [], []
+    guard = {}
+    while len(snapshots) < min(max_decisions, MAX_SNAPSHOTS):
         with RowGrounder(inst, guard) as g:
-            for w in known:
-                g.add_row(w)
-            while not g.is_unsat():
+            for row in known:
+                g.add_row(row)
+            while True:
+                if g.is_unsat():
+                    if not alternatives:
+                        return snapshots
+                    guard = alternatives.pop()
+                    break
                 trees = fit_policy(inst, g)
                 row = find_cex(inst, trees)
                 if row is None:
                     verify_complete_policy(inst, trees, guard)
-                    return snapshots, audit_records
+                    return snapshots
                 if row in known:
                     raise InvalidCertificateError("baseline policy disagrees with its training row")
-                g.add_row(row)
                 known.append(row)
+                g.add_row(row)
                 if g.is_unsat():
-                    return snapshots, audit_records
+                    continue
                 pivot = first_two_way(inst, g, row)
-                if pivot is not None:
-                    break
-            else:
-                return snapshots, audit_records
-        snap = Snapshot(tuple(known), freeze_guard(guard), pivot)
-        records = {str(bit): audit_branch(inst, {**guard, pivot: bit}, timeout_s=timeout_s)
-                   for bit in (0, 1)}
-        winners = []
-        for bit in (0, 1):
-            audit = records[str(bit)]
-            if audit["status"] == "SAT" and audit.get("trees") is not None:
-                verify_complete_policy(inst, audit["trees"], {**guard, pivot: bit})
-                audit["verified"] = True
-                winners.append(bit)
-        # A native SAT verdict suffices for a feasible descent. Eligibility
-        # requires a checked complete witness and a confirmed opposite loss.
-        feasible = [b for b in (0, 1) if records[str(b)]["status"] == "SAT"]
-        descent = (winners or feasible or [None])[0]
-        audit_records.append(dict(parent=len(snapshots), branches=records, descent_bit=descent,
-                                  eligible=any(records[str(1-b)]["status"] == "UNSAT"
-                                               for b in winners)))
-        snapshots.append(snap)
-        if checkpoint:
-            checkpoint((snapshots, audit_records))
-        if descent is None:
-            break
-        guard[pivot] = descent
-    return snapshots, audit_records
+                if pivot is None:
+                    continue
+                snapshots.append(Snapshot(tuple(known), freeze_guard(guard), pivot))
+                if checkpoint:
+                    checkpoint(snapshots)
+                descent = int(g.model_cells()[pivot])
+                alternatives.append({**guard, pivot: 1 - descent})
+                guard = {**guard, pivot: descent}
+                break
+    return snapshots
 
 
 def mine_ramsey_donor_bank(*args, **kwargs):
@@ -210,6 +193,7 @@ class _Ledger:
         if self.observe is not None:
             self.observe()
         self.result["cpu_s"] = self.elapsed
+        self.result["worker_cpu_s"] = time.process_time()
         timing = self.result["timing"]
         timing["proof_search_excluding_replay"] = max(0., sum(timing[k] for k in
             ("proof", "proof_reuse", "resolution")) - timing["proof_replay"])
@@ -292,9 +276,13 @@ def _indexed_plans(inst, patterns, arm):
 class _Branch:
     bit: int
     ground: RowGrounder
+    positive: RowGrounder | None = None
+    positive_live: bool = True
+    incoming_rows: tuple = ()
     done: bool = False
     paid: int = 0
     cpu_s: float = 0.0
+    cap_hit: bool = False
     cex: set = field(default_factory=set)
     forced: dict = field(default_factory=dict)
     hot: set = field(default_factory=set)
@@ -303,7 +291,8 @@ class _Branch:
     counts: Counter = field(default_factory=Counter)
     yields: Counter = field(default_factory=Counter)
     source_rows: dict = field(default_factory=dict)
-    forward_rows: set = field(default_factory=set)
+    feedback: dict | None = None
+    forward_rows: dict = field(default_factory=dict)
     pending_yield: int | None = None
     cursor: int = 0
     negative_left: int = 0
@@ -312,7 +301,6 @@ class _Branch:
     symbolic_rows: tuple | None = None
     node: object = None
     pending_flip: dict | None = None
-    cached_node: object = None
 
 
 def _candidate(ground, inst, fragments, ledger):
@@ -329,40 +317,60 @@ def _value(inst, output, tree, row):
     return int(tree)
 
 
-def _request_options(inst, branch, plans, ledger):
-    visited = {v: list(dict.fromkeys(observation(inst, v, row) for row in branch.ground.rows))
+def _next_request(inst, branch, plans, memo, adaptive, anchor, hot, forced, rows):
+    """Pure selection. The live and counterfactual calls share history, plans and memo."""
+    if anchor is None:
+        return None
+    visited = {v: list(dict.fromkeys(observation(inst, v, row) for row in rows))
                for v in inst.outputs}
-    options = []
-    for offset in range(min(4, len(plans))):
-        index = (branch.cursor + offset) % len(plans)
+    def option(index):
         plan = plans[index]
-        step_idx, chain = branch.chains.get(index, (0, [branch.anchor]))
+        step_idx, chain = branch.chains.get(index, (0, [anchor]))
         spec = plan.steps[step_idx]
-        anchor = chain[spec.from_step_idx]
+        request_anchor = chain[spec.from_step_idx]
         keep, diff = plan.binding[spec.keep_role], plan.binding[spec.diff_role]
-        obs = observation(inst, keep, anchor)
-        excluded = tuple(sorted(set(visited[diff][-16:])))
-        stable = tuple(sorted((c, b) for c, b in branch.forced.items() if c[0] != diff))
+        obs = observation(inst, keep, request_anchor)
+        excluded = excluded_observations(inst, diff, request_anchor, visited)
+        stable = tuple(sorted((c, b) for c, b in forced.items() if c[0] != diff))
         key = ("row_query", keep, diff, obs, excluded, stable, spec.target_polarity_hint)
         # Keep the frozen ordering for exact ties; all feedback comes from this
         # live branch. Distinct semantic keys distinguish actual solver calls.
-        live_obs = observation(inst, keep, branch.anchor)
-        score = (int((keep, obs) in branch.hot and obs == live_obs),
-                 int((keep, obs) in branch.forced),
+        live_obs = observation(inst, keep, anchor)
+        score = (int((keep, obs) in hot and obs == live_obs),
+                 int((keep, obs) in forced),
                  branch.yields[index] / max(1, branch.counts[index]))
-        options.append((index, spec, chain, step_idx, key, score, visited))
-    return options
+        return index, spec, chain, step_idx, key, score, visited
+
+    # Keep indexed priority within each window. A memoized window cannot
+    # conceal the actual next paid query in a later window.
+    fallback = None
+    for start in range(0, len(plans), 4):
+        window = [option((branch.cursor + offset) % len(plans))
+                  for offset in range(start, min(start + 4, len(plans)))]
+        fresh = [candidate for candidate in window if candidate[4] not in memo]
+        pool = fresh or window
+        selected = max(pool, key=lambda o: o[5]) if adaptive else pool[0]
+        if fresh:
+            return selected
+        if fallback is None:
+            fallback = selected
+    return fallback
 
 
-def _coupled(inst, branch, plans, ledger, adaptive, events, parent):
+def _coupled(inst, branch, plans, ledger, arm, events, parent):
     with ledger.timing("retrieval"):
-        options = _request_options(inst, branch, plans, ledger)
-        # Indexed plans can instantiate the same query. Reusing it is cheap;
-        # compare the next paid selections after removing memoized requests.
-        fresh = [o for o in options if o[4] not in ledger.memo]
-        pool = fresh or options
-        static = pool[0]
-        chosen = max(pool, key=lambda o: o[5]) if adaptive else static
+        rows = branch.ground.rows
+        chosen = _next_request(inst, branch, plans, ledger.memo, arm != STATIC,
+                               branch.anchor, branch.hot, branch.forced, rows)
+        feedback = branch.feedback
+        counter = None
+        if arm == FULL and feedback and feedback["at"] == ledger.result["paid"]:
+            # Hide only the fresh CEX and its forced-cell delta. Rank with the
+            # identical adaptive selector, including its historical yields.
+            counter = _next_request(inst, branch, plans, ledger.memo, True,
+                                    feedback["prior_anchor"], feedback["prior_hot"],
+                                    feedback["prior_forced"], [w for w in rows if w != feedback["row"]])
+        counter_paid_key = counter[4] if counter and counter[4] not in ledger.memo else None
         index, step, chain, step_idx, key, _, visited = chosen
         plan = plans[index]
     query_start = time.process_time()
@@ -372,12 +380,14 @@ def _coupled(inst, branch, plans, ledger, adaptive, events, parent):
     if paid and row is None:
         ledger.result["failed_proposals"] += 1
         ledger.result["timing"]["failed_row_proposals"] += time.process_time() - query_start
-    changed = paid and key != static[4] and plan.source is not None and adaptive
     if paid:
         branch.counts[index] += 1
+    branch.feedback = None
     branch.pending_yield = index
     branch.cursor = (branch.cursor + 1) % len(plans)
-    branch.negative_left -= 1
+    # When every plan is cached, consume that answer and return to T+.
+    # A later round will start with its own candidate and feedback.
+    branch.negative_left = branch.negative_left - 1 if paid else 0
     new = row is not None and branch.ground.add_row(row)
     if new and paid and plan.source:
         branch.source_rows[row] = plan.source
@@ -385,38 +395,50 @@ def _coupled(inst, branch, plans, ledger, adaptive, events, parent):
         branch.chains[index] = (step_idx + 1, [*chain, row])
     else:
         branch.chains.pop(index, None)
-    if changed:
-        ledger.result["tplus_to_tminus_changes"] += 1
-        if new:
-            branch.forward_rows.add(row)
-    events.append(dict(kind="coupled", parent=parent, bit=branch.bit, paid=paid,
-                       at=ledger.result["paid"], query=_digest(key),
-                       fixed_query=_digest(static[4]), changed=changed, novel=bool(new),
-                       binding=plan.binding, step=step_idx, score=chosen[5], fixed_score=static[5],
-                       row=row, anchor=chain[step.from_step_idx], pattern_id=plan.source))
+    event = dict(kind="coupled", parent=parent, bit=branch.bit, paid=paid,
+                 at=ledger.result["paid"], query=_digest(key), novel=bool(new),
+                 without_feedback_query=_digest(counter_paid_key) if counter_paid_key else None,
+                 changed=False, binding=plan.binding, step=step_idx, row=row,
+                 anchor=chain[step.from_step_idx], pattern_id=plan.source)
+    events.append(event)
+    if paid and new and counter_paid_key is not None and key != counter_paid_key:
+        event.update(feedback_row=feedback["row"], feedback_at=feedback["at"])
+        branch.forward_rows[row] = event  # Await inclusion in a checked obstruction.
     return new
 
 
-def _positive_step(inst, branch, positives, ledger, parent, parent_start, events, fixed_events):
-    trees = _candidate(branch.ground, inst, positives, ledger)
+def _choose_bit(branches, priority, *, positive=False, omit_proof=None):
+    """Pick the first live positive branch in the shared round-robin order."""
+    for offset in range(len(branches)):
+        bit = (priority + offset) % len(branches)
+        b = branches[bit]
+        if positive and not b.positive_live:
+            continue
+        if not b.done or (omit_proof is not None and b.node is omit_proof):
+            return bit
+    return None
+
+
+def _positive_step(inst, branch, positives, ledger, parent, parent_start, events,
+                   branches, priority, track_feedback):
+    trees = _candidate(branch.positive, inst, positives, ledger)
     key = ("cex", _policy_key(trees))
     start = ledger.result["paid"]
     event = dict(kind="positive_choice", parent=parent, bit=branch.bit,
                  parent_paid=start - parent_start, at=start, policy=_digest(key))
     events.append(event)
-    row, paid = ledger.query(key, "cex", lambda: find_cex(inst, trees))
-    event.update(row=row, paid=paid)
     veto = branch.pending_flip
     if veto is not None:
-        # Use only recorded concrete candidates of the frozen control. Its
-        # trace is instrumentation and never becomes arm state or solver data.
-        fixed = next((e for e in fixed_events if e["parent"] == parent and
-                      e["parent_paid"] >= veto["parent_paid"]), None)
-        if fixed and fixed["bit"] == veto["bit"]:
+        # Same queue and priority as the actual dispatch. Withhold just this
+        # checked veto, leaving every other branch decision in place.
+        without = _choose_bit(branches, priority, positive=True, omit_proof=branches[veto["bit"]].node)
+    row, paid = ledger.query(key, "cex", lambda: find_cex(inst, trees))
+    event.update(row=row, paid=paid)
+    if veto is not None:
+        if without == veto["bit"] and paid:
             ledger.result["tminus_to_tplus_changes"] += 1
-            veto["reverse_changes"] = 1
-            veto["fixed_positive"] = fixed
-            veto["next_positive"] = event.copy()
+            veto.update(reverse_changes=1, without_proof_positive=without,
+                        next_positive=event.copy(), priority_bit=priority)
         branch.pending_flip = None
     if row is None:
         # Includes dependency and current-guard checks in a fresh solver.
@@ -427,12 +449,26 @@ def _positive_step(inst, branch, positives, ledger, parent, parent_start, events
                                           trees=trees, cpu_s=ledger.elapsed))
         branch.done = True
         return False
-    if not branch.ground.add_row(row):
+    branch.feedback = None
+    if track_feedback and paid and branch.anchor is not None and row not in branch.ground.rows:
+        # Capture the channel input before adding w*. Delayed propagation of
+        # older negative rows cannot masquerade as new T+ forced cells.
+        with ledger.timing("propagation"):
+            prior_forced = branch.ground.forced_cells()
+        branch.feedback = dict(at=ledger.result["paid"], row=row,
+                               prior_anchor=branch.anchor,
+                               prior_hot=branch.hot.copy(), prior_forced=prior_forced)
+        branch.forced = prior_forced
+    if not branch.positive.add_row(row):
         raise InvalidCertificateError("candidate failed on an already fitted row")
+    if branch.positive is not branch.ground:
+        branch.ground.add_row(row)
+    branch.positive_live = not branch.positive.is_unsat()
     if paid:
         branch.cex.add(row)
     branch.anchor = row
     branch.negative_left = 2
+    branch.pending_yield = None
     # Retain the conflicting candidate until the new grounded forced cells
     # have been identified; these are the observations driving the next query.
     branch.hot = {(v, observation(inst, v, row)) for v in inst.outputs
@@ -447,7 +483,7 @@ def _positive_step(inst, branch, positives, ledger, parent, parent_start, events
     return True
 
 
-def _solve_parent(inst, snap, parent, plans, fragments, arm, ledger, dag, fixed_events):
+def _solve_parent(inst, snap, parent, plans, fragments, arm, ledger, dag):
     result, events = ledger.result, ledger.result["events"]
     parent_cpu_start = time.process_time()
     parent_start = result["paid"]
@@ -459,8 +495,15 @@ def _solve_parent(inst, snap, parent, plans, fragments, arm, ledger, dag, fixed_
         now = time.process_time()
         exposure["cpu_s"] = result["index_cpu_s"] + now - parent_cpu_start
         for b in branches:
-            extra = now - active[1] if active is not None and active[0] is b else 0.0
-            exposure["bits"][str(b.bit)] = b.cpu_s + extra
+            running = active is not None and active[0] is b
+            extra = now - active[1] if running else 0.0
+            acquired = result["paid"] - active[2] if running else 0
+            if running and (active[1] < ledger.deadline <= now or
+                            (acquired and result["paid"] == ledger.cap)):
+                b.cap_hit = True
+            exposure["bits"][str(b.bit)] = dict(cpu_s=b.cpu_s + extra, paid=b.paid + acquired,
+                                                cap_hit=b.cap_hit)
+        result["active_branch"] = dict(parent=parent, bit=active[0].bit) if active else None
 
     root = snap is None
     guard = {} if root else thaw_guard(snap.P)
@@ -470,38 +513,48 @@ def _solve_parent(inst, snap, parent, plans, fragments, arm, ledger, dag, fixed_
         for bit in range(1 if root else 2):
             init_start = time.process_time()
             commitments = guard if root else {**guard, snap.pivot_cell: bit}
-            g = RowGrounder(inst, commitments, deadline=ledger.deadline)
-            branches.append(_Branch(bit, g))
+            b = _Branch(bit, None)
+            branches.append(b)
+            active = b, init_start, result["paid"]
+            ledger.save()
+            b.ground = g = RowGrounder(inst, commitments, deadline=ledger.deadline)
+            # T+ keeps the candidate it could actually extend without T−'s
+            # verdict. An unchecked negative search row is private to T−.
+            b.positive = (g if arm in (BASELINE, PLUS) else
+                          RowGrounder(inst, commitments, deadline=ledger.deadline))
             for row in (() if root else snap.known_rows):
                 g.add_row(row)
+                if b.positive is not g:
+                    b.positive.add_row(row)
             if not root and g.is_unsat():
                 raise InvalidCertificateError("snapshot pivot was not two-way")
-            # Reapply previously verified weaker guards, charging a cache hit.
-            # Search history may reduce work but never creates a new strict hit.
-            branches[-1].cached_node = next((node for node in dag.nodes
-                                      if node.commitments.items() <= commitments.items()), None)
-            branches[-1].cpu_s += time.process_time() - init_start
-        bit = 0
+            observe()
+            b.cpu_s += time.process_time() - init_start
+            active = None
+            ledger.save()
+        priority = 0
         quantum = 0
-        while not all(b.done for b in branches):
+        while (bit := _choose_bit(branches, priority)) is not None:
             ledger.check()
             branch = branches[bit]
-            if branch.done:
-                bit = 1 - bit
-                quantum = 0
-                continue
             peer = None if root else branches[1-bit]
             g = branch.ground
             start, paid0 = time.process_time(), result["paid"]
-            active = branch, start
+            active = branch, start, paid0
+            ledger.save()
             new = False
-            move_to_peer = False
-            if branch.cached_node is not None or branch.algebraic_loss or g.is_unsat():
-                if branch.cached_node is not None:
-                    ancestor = branch.cached_node
-                    with ledger.timing("proof_reuse"):
-                        node = dag.record(ancestor.rows, g.commitments, "guard_subsumption",
-                                          parent_links=(ancestor.node_id,))
+            if branch.incoming_rows:
+                for row in branch.incoming_rows:
+                    g.add_row(row)
+                    if branch.positive is not g:
+                        branch.positive.add_row(row)
+                branch.positive_live = not branch.positive.is_unsat()
+                branch.incoming_rows = ()
+            with ledger.timing("proof_reuse"):
+                ancestor = next((n for n in dag.nodes if n.commitments.items() <= g.commitments.items()), None)
+            if ancestor is not None or branch.algebraic_loss or g.is_unsat():
+                if ancestor is not None:
+                    node = ancestor
                     result["cache_hits"] += 1
                     fresh = False
                 else:
@@ -511,8 +564,13 @@ def _solve_parent(inst, snap, parent, plans, fragments, arm, ledger, dag, fixed_
                         rows, g.commitments, provenance={"kind": "target_grounded",
                                                          "parent": parent, "bit": bit}))
                 branch.node, branch.done = node, True
-                if fresh or branch.cached_node is not None:
+                if fresh:
                     result["timing"]["proof_replay"] += node.replay_cpu_s
+                forward = [branch.forward_rows[w] for w in node.rows
+                           if fresh and w in branch.forward_rows]
+                for event in forward:
+                    event.update(changed=True, proof_node_id=node.node_id)
+                result["tplus_to_tminus_changes"] += len(forward)
                 pattern_ids = sorted({branch.source_rows[w] for w in node.rows
                                       if w in branch.source_rows})
                 veto = dict(parent=parent, bit=bit, rows=node.rows, guard=freeze_guard(node.commitments),
@@ -522,7 +580,7 @@ def _solve_parent(inst, snap, parent, plans, fragments, arm, ledger, dag, fixed_
                             distinct_cex=len(branch.cex), cpu_s=ledger.elapsed,
                             parent_cpu_s=result["index_cpu_s"] + time.process_time() - parent_cpu_start,
                             branch_cpu_s=branch.cpu_s + time.process_time() - start,
-                            forward_changes=len(set(node.rows) & branch.forward_rows),
+                            forward_changes=len(forward), forward_queries=[e["at"] for e in forward],
                             reverse_changes=0, node_id=node.node_id, parent_links=node.parent_links,
                             original_guard=freeze_guard(node.original_guard),
                             relaxed_cells=freeze_guard(node.removed_guard), provenance=node.provenance)
@@ -532,7 +590,8 @@ def _solve_parent(inst, snap, parent, plans, fragments, arm, ledger, dag, fixed_
                     result["root_proof"] = veto
                 if not node.commitments:
                     result["whole_decision"] = "UNSAT"
-                if peer is not None and peer.node is not None:
+                if (peer is not None and peer.node is not None and
+                        all(snap.pivot_cell in n.commitments for n in (node, peer.node))):
                     resolution_key = ("resolution", branch.node.node_id, peer.node.node_id, snap.pivot_cell)
                     parent_node, acquired = ledger.query(resolution_key, "resolution", lambda:
                         dag.resolve(branch.node, peer.node, snap.pivot_cell, guard))
@@ -549,14 +608,12 @@ def _solve_parent(inst, snap, parent, plans, fragments, arm, ledger, dag, fixed_
                 elif peer is not None and not peer.done:
                     # Replayable conflict rows give a legal training set on
                     # the opposite pivot. Its candidate is constructed afresh.
-                    for w in node.rows:
-                        peer.ground.add_row(w)
-                    peer.pending_flip = veto if arm == FULL and fresh and quantum < 31 else None
+                    peer.incoming_rows = node.rows
+                    peer.pending_flip = veto if arm == FULL and fresh else None
                     peer.negative_left = 0
                 ledger.save()
-                move_to_peer = True
             elif (arm not in (BASELINE, PLUS) and branch.anchor is not None and
-                  not branch.small_done and branch.pending_flip is None):
+                  not branch.small_done):
                 branch.small_done = True
                 # Online classical control is much smaller than the separate
                 # post-hoc max_k=4 audit. All negative-search arms get it.
@@ -578,45 +635,57 @@ def _solve_parent(inst, snap, parent, plans, fragments, arm, ledger, dag, fixed_
                 if branch.pending_yield is not None:
                     branch.yields[branch.pending_yield] += len(added)
                 branch.forced = forced
-                new = _coupled(inst, branch, plans, ledger, arm != STATIC, events, parent)
+                new = _coupled(inst, branch, plans, ledger, arm, events, parent)
             else:
+                # At a positive dispatch the same queue orders feasible T+
+                # candidates for the observed and counterfactual choices.
+                assert _choose_bit(branches, priority, positive=True) == bit
                 new = _positive_step(inst, branch, fragments, ledger, parent, parent_start,
-                                     events, fixed_events)
+                                     events, branches, priority, bool(plans))
             if new and arm not in (BASELINE, PLUS):
                 with ledger.timing("xor"):
                     branch.algebraic_loss = check_xor(inst, g.rows, g.commitments, deadline=ledger.deadline,
                                                       cache=ledger.xor_cache)
             if new and branch.pending_yield is not None and branch.negative_left == 0:
                 branch.pending_yield = None
+            observe()
             branch.cpu_s += time.process_time() - start
             active = None
             branch.paid += result["paid"] - paid0
             quantum += 1
-            if peer is not None and (move_to_peer or branch.done or
-                    (quantum >= 32 and not peer.done and not branch.algebraic_loss and not g.is_unsat())):
-                bit = 1 - bit
+            if peer is not None and quantum >= 32:
+                priority = 1 - priority
                 quantum = 0
+            next_bit = _choose_bit(branches, priority)
+            if next_bit is not None and next_bit != bit:
+                # Publish an idle checkpoint before entering the next sibling.
+                # A hard kill during its setup cannot be charged to this bit.
+                ledger.save()
     finally:
         observe()
+        result["active_branch"] = None
         ledger.observe = None
+        ledger.save()
         for branch in branches:
-            branch.ground.close()
+            if branch.ground is not None:
+                branch.ground.close()
+            if branch.positive is not None and branch.positive is not branch.ground:
+                branch.positive.close()
 
 
 def run_arm(inst, snapshots, arm, bank, cpu_s=60.0, max_acquisitions=256, *,
-            checkpoint=None, fixed_replay=None):
+            checkpoint=None):
     """One shared formula-arm budget for all frozen parents and both signs."""
     inst = inst.online_view()
     if arm not in ARMS:
         raise ValueError(f"unknown arm {arm}")
     result = dict(arm=arm, anon_id=inst.anon_id, cpu_s=0., paid=0, cache_hits=0,
                   invalid_certs=0, failed_proposals=0, whole_decision=None, wins=[], vetoes=[], resolved=[],
-                  events=[], parent_exposure={}, index_cpu_s=0., timing=Counter(), paid_by_kind=Counter(),
+                  events=[], parent_exposure={}, active_branch=None, index_cpu_s=0.,
+                  timing=Counter(), paid_by_kind=Counter(),
                   tplus_to_tminus_changes=0, tminus_to_tplus_changes=0, stop="EXHAUSTED")
     ledger = _Ledger(max_acquisitions, cpu_s, result, checkpoint)
     dag = CliffAntiTreeDQBF(inst, deadline=ledger.deadline)
-    fixed_events = [e for e in (fixed_replay or {}).get("events", ())
-                    if e.get("kind") == "positive_choice" and e.get("paid") is True]
     ledger.save()
     try:
         with ledger.timing("retrieval"):
@@ -624,11 +693,11 @@ def run_arm(inst, snapshots, arm, bank, cpu_s=60.0, max_acquisitions=256, *,
             fragments = bank.get("positives", []) if arm in (FULL, PLUS, STATIC, SHUFFLED) else []
         result["index_cpu_s"] = result["timing"]["retrieval"]
         if not snapshots:
-            _solve_parent(inst, None, -1, plans, fragments, arm, ledger, dag, fixed_events)
+            _solve_parent(inst, None, -1, plans, fragments, arm, ledger, dag)
         for parent, snapshot in enumerate(snapshots):
             ledger.check()
             snap = Snapshot.from_dict(snapshot) if isinstance(snapshot, dict) else snapshot
-            _solve_parent(inst, snap, parent, plans, fragments, arm, ledger, dag, fixed_events)
+            _solve_parent(inst, snap, parent, plans, fragments, arm, ledger, dag)
             ledger.save()
     except (_Exhausted, TimeoutError):
         result["stop"] = "CPU_LIMIT" if time.process_time() >= ledger.deadline else "ACQUISITION_LIMIT"

@@ -581,10 +581,16 @@ class ObstructionPattern:
                    tuple(record["committed_role_counts"]),
                    tuple(RowTransitionStep(**s) for s in record["steps"]))
 
+    def executable_signature(self):
+        # The query uses the polarity hint, but neither the source commitment
+        # counts nor the preferred commitment role affects matching or execution.
+        steps = [(s.from_step_idx, s.keep_role, s.diff_role, s.target_polarity_hint)
+                 for s in self.steps]
+        return json.dumps((self.n_roles, self.relations, steps), separators=(",", ":"))
+
     @property
     def key(self):
-        raw = json.dumps(self.to_dict(), sort_keys=True, separators=(",", ":"))
-        return sha256(raw.encode()).hexdigest()[:16]
+        return sha256(self.executable_signature().encode()).hexdigest()[:16]
 
     @property
     def pattern_id(self):
@@ -607,8 +613,9 @@ def _bfs_steps(observations, roles, guard, relation):
     edges = [[] for _ in range(n)]
     for i, j in combinations(range(n), 2):
         oi, oj = observations[i], observations[j]
-        keeps = [r for r in range(len(roles)) if oi[r] == oj[r]]
-        diffs = [r for r in range(len(roles)) if oi[r] != oj[r]]
+        common = [r for r in range(len(roles)) if oi[r] is not None and oj[r] is not None]
+        keeps = [r for r in common if oi[r] == oj[r]]
+        diffs = [r for r in common if oi[r] != oj[r]]
         for start, end in ((i, j), (j, i)):
             for a in keeps:
                 for b in diffs:
@@ -652,7 +659,7 @@ def _canonical_motif(active, deps, obs, commitments, counts):
         steps = _bfs_steps(observations, roles, commitments, rel)
         if steps:
             pattern = ObstructionPattern(len(roles), rel, tuple(counts[v] for v in roles), steps)
-            candidates.append((-len(steps), json.dumps(pattern.to_dict(), sort_keys=True), pattern))
+            candidates.append((-len(steps), pattern.executable_signature(), pattern))
     return min(candidates, key=lambda x: x[:2])[2] if candidates else None
 
 
@@ -660,23 +667,67 @@ def _equal_pairs(observations):
     return sum(count * (count-1) // 2 for count in Counter(observations).values())
 
 
+def _proof_observations(inst, rows, commitments):
+    """Identify row/output occurrences whose policy-cell ties support the refutation."""
+    # First give each row independent copies of all outputs and wires. Each
+    # assumption then ties one local output to its shared observation cell.
+    # Removing a tie leaves that output free on the row. A deletion-minimal
+    # UNSAT set of ties excludes unused outputs, including those appearing in
+    # asserted gates whose clauses are already satisfied on this core.
+    top = len(rows) * inst.nvars
+    cells, occurrences = {}, {}
+    with _new_solver() as solver:
+        for i, row in enumerate(rows):
+            offset = i * inst.nvars
+            for var, bit in zip(inst.univ, row):
+                solver.add_clause([_signed(offset + var, bit)])
+            for clause in inst.clauses:
+                solver.add_clause([_signed(offset + abs(lit), lit > 0) for lit in clause])
+            for var in inst.outputs:
+                obs = observation(inst, row, var)
+                cell = (var, obs)
+                if cell not in cells:
+                    top += 1
+                    cells[cell] = top
+                    if cell in commitments:
+                        solver.add_clause([_signed(top, commitments[cell])])
+                top += 1
+                occurrences[top] = (i, var, obs)
+                local, shared = offset + var, cells[cell]
+                solver.add_clause([-top, -local, shared])
+                solver.add_clause([-top, local, -shared])
+        if solver.solve(assumptions=list(occurrences)):
+            raise InvalidCertificateError("cannot extract a motif from a satisfiable expansion")
+        core = list(solver.get_core() or ())
+        for selector in tuple(core):
+            trial = [a for a in core if a != selector]
+            if not solver.solve(assumptions=trial):
+                core = trial
+    active = {}
+    for selector in core:
+        i, var, obs = occurrences[selector]
+        active.setdefault(var, [None] * len(rows))[i] = obs
+    return active
+
+
 def extract_patterns(inst, rows, commitments):
     """Extract the full motif and its witnessed incomparable two-role submotifs."""
-    rows = tuple(sorted(set(map(tuple, rows))))
+    rows = tuple(sorted(set(checked_row(inst, row) for row in rows)))
     if len(rows) < 2:
         return []
-    outputs = tuple(inst.outputs)
+    commitments = checked_commitments(inst, commitments)
+    obs = _proof_observations(inst, rows, commitments)
+    outputs = sorted(obs)
     deps = {v: frozenset(inst.dep_tuples[v]) for v in outputs}
-    obs = {v: [observation(inst, w, v) for w in rows] for v in outputs}
     counts = Counter(v for v, _ in commitments)
     weights = Counter()
     pairs = []
-    equalities = {v: _equal_pairs(obs[v]) for v in outputs}
     for v, other in combinations(outputs, 2):
         if _relation(deps[v], deps[other]) != "incomparable":
             continue
-        equal_both = _equal_pairs(zip(obs[v], obs[other]))
-        shared = equalities[v] + equalities[other] - 2 * equal_both
+        common = [(a, b) for a, b in zip(obs[v], obs[other]) if a is not None and b is not None]
+        shared = (_equal_pairs(a for a, _ in common) + _equal_pairs(b for _, b in common)
+                  - 2 * _equal_pairs(common))
         if shared:
             weights[v] += shared
             weights[other] += shared
@@ -715,6 +766,11 @@ def role_bindings(inst, pattern, limit=4):
     return tuple(islice(extend(()), limit))
 
 
+def excluded_observations(inst, diff, anchor_row, visited_obs):
+    history = tuple(visited_obs.get(diff, ()))
+    return tuple(sorted({observation(inst, anchor_row, diff), *history[-16:]}))
+
+
 def propose_coupled_row(inst, grounder, role_to_out, step_spec, anchor_row,
                         visited_obs, forced_map):
     """Find an observable row where flipping just the diff output changes F."""
@@ -743,7 +799,7 @@ def propose_coupled_row(inst, grounder, role_to_out, step_spec, anchor_row,
         solver.add_clause([flipped(inst.out_lit)])
         for u, b in zip(inst.dep_tuples[keep], match):
             solver.add_clause([_signed(u, b)])
-        for obs in tuple(visited_obs.get(diff, ()))[-16:]:
+        for obs in excluded_observations(inst, diff, anchor, visited_obs):
             solver.add_clause([-_signed(u, b) for u, b in zip(deps, obs)])
         for (v, obs), value in forced_map.items():
             if v != diff:
