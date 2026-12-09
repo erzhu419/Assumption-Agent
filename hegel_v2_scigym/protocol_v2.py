@@ -48,12 +48,12 @@ def load_or_create_private_panel_secret(secret_name: str = "stage05_admission_pa
     panels can NEVER be derived from committed repository code or public scaffolds!
     Returns `(secret_hex, secret_commitment_sha256)`.
     """
-    PRIVATE_ORACLE_SECRET_DIR.mkdir(parents=True, exist_ok=True)
     path = PRIVATE_ORACLE_SECRET_DIR / secret_name
     if path.exists():
         data = json.loads(path.read_text(encoding="utf-8"))
         sec = str(data["secret_hex"])
     else:
+        PRIVATE_ORACLE_SECRET_DIR.mkdir(parents=True, exist_ok=True)
         sec = os.urandom(32).hex()
         payload = {"secret_hex": sec, "commitment_sha256": hashlib.sha256(sec.encode("utf-8")).hexdigest()}
         with path.open("x", encoding="utf-8") as f:
@@ -1364,6 +1364,11 @@ def generate_fresh_hidden_panel(
         json.dumps({"secret_commitment": secret_commit, "model_id": model_id, "overrides": panel_overrides}, sort_keys=True).encode("utf-8")
     ).hexdigest()
 
+    item_condition_ids = [
+        f"hidden_item_{k}_{hashlib.sha256(json.dumps(ov, sort_keys=True).encode('utf-8')).hexdigest()[:10]}"
+        for k, ov in enumerate(panel_overrides)
+    ]
+
     out_panel: dict[str, Any] = {
         "model_id": model_id,
         "secret_commitment_sha256": secret_commit,
@@ -1373,6 +1378,7 @@ def generate_fresh_hidden_panel(
         "panel_sha256": panel_hash,
         "truth_base_conc": t_base["conc"],
         "overrides": panel_overrides,
+        "item_condition_ids": item_condition_ids,
         "truth_concs": panel_truth_concs,
     }
     if enforce_effective_disjointness:
@@ -1404,6 +1410,15 @@ def score_locked_submission(
     n_m_rp = len(t_info["rp_set"] - p_info["rp_set"])
     n_items = len(hidden_panel["overrides"])
 
+    def _hidden_item_cid(k: int, ov: dict[str, float]) -> str:
+        if "items" in hidden_panel and k < len(hidden_panel["items"]) and isinstance(hidden_panel["items"][k], dict):
+            if "condition_id" in hidden_panel["items"][k]:
+                return str(hidden_panel["items"][k]["condition_id"])
+        if "item_condition_ids" in hidden_panel and k < len(hidden_panel["item_condition_ids"]):
+            return str(hidden_panel["item_condition_ids"][k])
+        ov_digest = hashlib.sha256(json.dumps(ov, sort_keys=True).encode("utf-8")).hexdigest()[:10]
+        return f"hidden_item_{k}_{ov_digest}"
+
     def _fail_result(
         reason: str,
         valid_scaffold: bool,
@@ -1420,7 +1435,17 @@ def score_locked_submission(
             "primary_observe_smape": 1.0,
             "primary_heldout_smape": 1.0,
             "item_smapes": [1.0] * n_items,
+            "hidden_item_statuses": [
+                {
+                    "item_idx": k,
+                    "condition_id": _hidden_item_cid(k, ov),
+                    "status": "baseline_or_scaffold_failed",
+                    "smape": 1.0,
+                }
+                for k, ov in enumerate(hidden_panel["overrides"])
+            ],
             "valid_hidden_items": 0,
+            "failed_hidden_items": n_items,
             "raw_rms": raw_rms or {
                 "num_missing_rpm": n_m_rpm,
                 "num_missing_rp": n_m_rp,
@@ -1454,14 +1479,31 @@ def score_locked_submission(
         return _fail_result(f"baseline_sim_error:{type(exc).__name__}", valid_scaffold=True, raw_rms=rms)
 
     item_smapes: list[float] = []
+    hidden_item_statuses: list[dict[str, Any]] = []
     valid_items = 0
-    for ov, t_conc in zip(hidden_panel["overrides"], hidden_panel["truth_concs"]):
+    failed_items = 0
+    for k, (ov, t_conc) in enumerate(zip(hidden_panel["overrides"], hidden_panel["truth_concs"])):
+        item_cid = _hidden_item_cid(k, ov)
         try:
             p_sim = simulate_sbml(pred_xml, sedml, initial_conc_overrides=ov)
-            item_smapes.append(float(compute_trajectory_smape(t_conc, p_sim["conc"])))
+            smape_k = float(compute_trajectory_smape(t_conc, p_sim["conc"]))
+            item_smapes.append(smape_k)
             valid_items += 1
+            hidden_item_statuses.append({
+                "item_idx": k,
+                "condition_id": item_cid,
+                "status": "ok",
+                "smape": smape_k,
+            })
         except Exception:
             item_smapes.append(1.0)
+            failed_items += 1
+            hidden_item_statuses.append({
+                "item_idx": k,
+                "condition_id": item_cid,
+                "status": "sim_failed",
+                "smape": 1.0,
+            })
 
     mean_heldout = float(np.mean(item_smapes)) if item_smapes else 1.0
     return {
@@ -1475,7 +1517,9 @@ def score_locked_submission(
         "primary_observe_smape": float(obs_smape),
         "primary_heldout_smape": mean_heldout,
         "item_smapes": item_smapes,
+        "hidden_item_statuses": hidden_item_statuses,
         "valid_hidden_items": valid_items,
+        "failed_hidden_items": failed_items,
         "raw_rms": rms,
     }
 
@@ -1587,8 +1631,42 @@ def build_clock5_12_frozen_pilot_panels(
 
     if manifest_path is not None:
         mpath = Path(manifest_path)
-        mpath.parent.mkdir(parents=True, exist_ok=True)
-        mpath.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
+        if mpath.is_symlink():
+            raise RuntimeError(f"Symlinked panel manifest path is forbidden: {mpath}")
+        if mpath.exists():
+            try:
+                existing = json.loads(mpath.read_text(encoding="utf-8"))
+            except Exception as exc:
+                raise RuntimeError(f"Failed to parse existing frozen panel manifest {mpath}: {exc}") from exc
+            if not isinstance(existing, dict):
+                raise RuntimeError(f"Existing frozen panel manifest is not a JSON object: {mpath}")
+            if existing.get("secret_commitment_sha256") != clock5_12_commitment:
+                raise RuntimeError(
+                    f"Frozen panel manifest secret_commitment_sha256 mismatch at {mpath}: "
+                    f"existing={existing.get('secret_commitment_sha256')!r} != recomputed={clock5_12_commitment!r}"
+                )
+            if "pilot_assignment_sha256" in existing and existing.get("pilot_assignment_sha256") != split["assignment_sha256"]:
+                raise RuntimeError(f"Frozen panel manifest pilot_assignment_sha256 mismatch at {mpath}")
+            ex_panels = existing.get("panels")
+            if not isinstance(ex_panels, dict) or sorted(ex_panels.keys()) != pilot_models:
+                raise RuntimeError(f"Frozen panel manifest model list mismatch at {mpath}")
+            for mid in pilot_models:
+                ex_entry = ex_panels.get(mid)
+                if not isinstance(ex_entry, dict) or ex_entry.get("panel_sha256") != panels_by_model[mid]["panel_sha256"]:
+                    raise RuntimeError(
+                        f"Frozen panel manifest panel_sha256 mismatch on {mid} at {mpath}: "
+                        f"existing={ex_entry.get('panel_sha256') if isinstance(ex_entry, dict) else None!r} != "
+                        f"recomputed={panels_by_model[mid]['panel_sha256']!r}"
+                    )
+            if "manifest_sha256" in existing and existing.get("manifest_sha256") != manifest["manifest_sha256"]:
+                raise RuntimeError(
+                    f"Frozen panel manifest_sha256 tampered at {mpath}: "
+                    f"existing={existing.get('manifest_sha256')!r} != recomputed={manifest['manifest_sha256']!r}"
+                )
+        else:
+            mpath.parent.mkdir(parents=True, exist_ok=True)
+            with mpath.open("x", encoding="utf-8") as mf:
+                mf.write(json.dumps(manifest, indent=2, sort_keys=True))
 
     return {
         "secret_commitment_sha256": clock5_12_commitment,

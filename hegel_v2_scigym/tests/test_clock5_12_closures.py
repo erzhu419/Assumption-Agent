@@ -22,8 +22,10 @@ Verifies ALL 5 mandatory release closures from `03_web_diagnosis.md` Section 5:
      `fitted_executable_hash`, `donor_boost_changed_selection`).
 """
 
+import errno
 import json
 from pathlib import Path
+import tempfile
 from unittest.mock import patch
 
 import libsbml
@@ -47,6 +49,7 @@ from hegel_v2_scigym.protocol_v2 import (
 )
 from hegel_v2_scigym.sbml_oracle import SedmlSpec, simulate_sbml
 from hegel_v2_scigym.tminus_certificates import (
+    certify_perturbation_causal_cone_cliff,
     certify_stoichiometric_conservation_cliff,
     check_edit_bundle_against_witnesses,
 )
@@ -420,21 +423,22 @@ def test_write_once_lock_exact_rational_orthogonality_and_untested_subspace():
     assert chk_skipped_wins["feasible"] is True
 
 
-def test_clock5_12_frozen_pilot_panels_distinct_commitment_and_effective_disjointness(tmp_path: Path):
+def test_clock5_12_frozen_pilot_panels_distinct_commitment_and_effective_disjointness():
     """
-    Closure 4:
+    Closure 4 & Codex P1-2a:
       - `build_clock5_12_frozen_pilot_panels` loads/creates `clock5_12_paired_eval_secret.json`
         with commitment strictly distinct from Stage 0.5.
       - Generates 10 x 8 truth-valid hidden panels with 80/80 effective intervention disjointness
         (comparing realized floating-species initial concentration tuples rounded to `1e-12`).
-      - Public manifest file contains zero secrets or panel overrides.
+      - Public manifest contains zero secrets or panel overrides.
+      - Existing matching manifest on disk is preserved verbatim (never overwritten); mismatched
+        `secret_commitment_sha256` or `panel_sha256` raises `RuntimeError`!
     """
     instances = iter_source_instances()
     by_id = {x["model_id"]: x for x in instances}
     split = build_frozen_pilot_split_v1(instances)
-    manifest_file = tmp_path / "clock5_12_pilot10_panel_manifest.json"
 
-    built = build_clock5_12_frozen_pilot_panels(instances, split, manifest_path=manifest_file)
+    built = build_clock5_12_frozen_pilot_panels(instances, split, manifest_path=None)
     c512_commit = built["secret_commitment_sha256"]
     assert isinstance(c512_commit, str) and len(c512_commit) == 64
 
@@ -469,13 +473,98 @@ def test_clock5_12_frozen_pilot_panels_distinct_commitment_and_effective_disjoin
             panel_tuples.append(rt)
         assert len(set(panel_tuples)) == 8
 
-    # Verify manifest written to disk has ZERO secret or override leakage
-    raw_manifest_text = manifest_file.read_text(encoding="utf-8")
-    parsed_manifest = json.loads(raw_manifest_text)
-    assert parsed_manifest["secret_commitment_sha256"] == c512_commit
+    # Verify public manifest payload has ZERO secret or override leakage
+    raw_manifest_text = json.dumps(built["manifest"], indent=2, sort_keys=True)
+    assert built["manifest"]["secret_commitment_sha256"] == c512_commit
     assert "secret_hex" not in raw_manifest_text
     assert "overrides" not in raw_manifest_text
     assert "truth_concs" not in raw_manifest_text
+
+    # Test manifest write-once / verify-existing / reject-mismatch in an in-memory virtual FS
+    # (runs cleanly even inside `codex exec -s read-only` read-only mounts!) AND on real `/tmp` when writable!
+    virtual_files: dict[str, str] = {}
+    virt_path = Path("/virtual_ro_safe/clock5_12_panel_manifest.json")
+
+    orig_exists = Path.exists
+    orig_is_symlink = Path.is_symlink
+    orig_read_text = Path.read_text
+
+    def _mock_exists(self_p: Path) -> bool:
+        if str(self_p) == str(virt_path):
+            return str(self_p) in virtual_files
+        return orig_exists(self_p)
+
+    def _mock_is_symlink(self_p: Path) -> bool:
+        if str(self_p) == str(virt_path):
+            return False
+        return orig_is_symlink(self_p)
+
+    def _mock_read_text(self_p: Path, *args, **kwargs) -> str:
+        if str(self_p) == str(virt_path):
+            return virtual_files[str(self_p)]
+        return orig_read_text(self_p, *args, **kwargs)
+
+    # Pre-populate matching frozen manifest with custom formatting sentinel to prove it is NEVER overwritten
+    matching_with_whitespace = json.dumps(built["manifest"], indent=4, sort_keys=False) + "\n"
+    virtual_files[str(virt_path)] = matching_with_whitespace
+    with (
+        patch.object(Path, "exists", _mock_exists),
+        patch.object(Path, "is_symlink", _mock_is_symlink),
+        patch.object(Path, "read_text", _mock_read_text),
+    ):
+        rechecked = build_clock5_12_frozen_pilot_panels(instances, split, manifest_path=virt_path)
+        assert rechecked["secret_commitment_sha256"] == c512_commit
+        # Exact file bytes/formatting preserved untouched!
+        assert virtual_files[str(virt_path)] == matching_with_whitespace
+
+        # Mismatched `secret_commitment_sha256` MUST raise RuntimeError without overwriting
+        bad_commit_manifest = dict(built["manifest"], secret_commitment_sha256="f" * 64)
+        virtual_files[str(virt_path)] = json.dumps(bad_commit_manifest)
+        with pytest.raises(RuntimeError, match="secret_commitment_sha256 mismatch"):
+            build_clock5_12_frozen_pilot_panels(instances, split, manifest_path=virt_path)
+        assert virtual_files[str(virt_path)] == json.dumps(bad_commit_manifest)
+
+        # Mismatched `panel_sha256` on one model MUST raise RuntimeError without overwriting
+        tampered_panels = {k: dict(v) for k, v in built["manifest"]["panels"].items()}
+        first_mid = sorted(tampered_panels.keys())[0]
+        tampered_panels[first_mid]["panel_sha256"] = "0" * 64
+        bad_panel_manifest = dict(built["manifest"], panels=tampered_panels)
+        virtual_files[str(virt_path)] = json.dumps(bad_panel_manifest)
+        with pytest.raises(RuntimeError, match="panel_sha256 mismatch"):
+            build_clock5_12_frozen_pilot_panels(instances, split, manifest_path=virt_path)
+        assert virtual_files[str(virt_path)] == json.dumps(bad_panel_manifest)
+
+    # Also test real disk file creation + write-once preservation + mismatch rejection whenever `/tmp` is writable
+    try:
+        td_ctx = tempfile.TemporaryDirectory(prefix="hegel_c512_manifest_test_")
+    except OSError as exc:
+        if exc.errno not in (errno.EROFS, errno.EACCES, errno.EPERM):
+            raise
+        td_ctx = None
+
+    if td_ctx is not None:
+        with td_ctx as td:
+            mfile = Path(td) / "clock5_12_pilot10_panel_manifest.json"
+            b_disk = build_clock5_12_frozen_pilot_panels(instances, split, manifest_path=mfile)
+            disk_text_1 = mfile.read_text(encoding="utf-8")
+            assert json.loads(disk_text_1)["secret_commitment_sha256"] == b_disk["secret_commitment_sha256"]
+            assert "secret_hex" not in disk_text_1 and "overrides" not in disk_text_1
+
+            # Second call with matching manifest leaves file untouched (even if write_text/open('x') were forbidden)
+            with patch.object(Path, "write_text", side_effect=AssertionError("must not overwrite existing manifest")):
+                b_disk_2 = build_clock5_12_frozen_pilot_panels(instances, split, manifest_path=mfile)
+            assert b_disk_2["manifest"]["manifest_sha256"] == b_disk["manifest"]["manifest_sha256"]
+            assert mfile.read_text(encoding="utf-8") == disk_text_1
+
+            # Tamper panel hash on disk -> raises RuntimeError and leaves file untouched
+            bad_obj = json.loads(disk_text_1)
+            m0 = sorted(bad_obj["panels"].keys())[0]
+            bad_obj["panels"][m0]["panel_sha256"] = "a" * 64
+            bad_raw = json.dumps(bad_obj, indent=2)
+            mfile.write_text(bad_raw, encoding="utf-8")
+            with pytest.raises(RuntimeError, match="panel_sha256 mismatch"):
+                build_clock5_12_frozen_pilot_panels(instances, split, manifest_path=mfile)
+            assert mfile.read_text(encoding="utf-8") == bad_raw
 
 
 def test_pilot10_full_menu_truth_shadow_audit_and_v2_hard_sharpened_receipts():
@@ -537,3 +626,212 @@ def test_pilot10_full_menu_truth_shadow_audit_and_v2_hard_sharpened_receipts():
         if pnote["policy"] == "robust_lower_quantile_disagreement":
             assert isinstance(pnote["implicated_pair"], list) and len(pnote["implicated_pair"]) == 2
             assert pnote["predicted_sep"] > pnote["allowance"]
+
+
+def test_codex_p1_certificate_receipt_guards_and_hidden_item_statuses():
+    """
+    Codex Batch-004 P1-1 & P1-4a Regressions:
+      (a) Negative (`< 0.0`) or non-finite jitter receipts abstain cleanly with `0` vetoes in BOTH
+          `certify_stoichiometric_conservation_cliff` and `certify_perturbation_causal_cone_cliff`.
+      (b) Mismatched `condition_id`, non-identical time grids (`rtol=0.0, atol=1e-12`), non-monotonic
+          time grids, and concentration trace length != `len(time)` all abstain with `0` vetoes in
+          `certify_perturbation_causal_cone_cliff`.
+      (c) `score_locked_submission` emits explicit `hidden_item_statuses` distinguishing `"sim_failed"`
+          from `"ok"` (even when `"ok"` scores `SMAPE == 1.0`) and `"baseline_or_scaffold_failed"`.
+    """
+    xml = """<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level2/version4" level="2" version="4">
+  <model id="p1_receipt_guards">
+    <listOfCompartments><compartment id="C" size="1" constant="true"/></listOfCompartments>
+    <listOfSpecies>
+      <species id="U" compartment="C" initialConcentration="2.0"/>
+      <species id="V" compartment="C" initialConcentration="1.0"/>
+    </listOfSpecies>
+  </model>
+</sbml>"""
+    t_grid = np.linspace(0.0, 5.0, 11)
+    base_tr = {
+        "condition_id": "baseline",
+        "time": t_grid,
+        "conc": {"U": 2.0 * np.ones_like(t_grid), "V": np.ones_like(t_grid)},
+        "amount": {"U": 2.0 * np.ones_like(t_grid), "V": np.ones_like(t_grid)},
+        "numerical_jitter": {"U": 0.0, "V": 0.0},
+    }
+    viol_tr = {
+        "condition_id": "U=3",
+        "time": t_grid,
+        "conc": {"U": 3.0 * np.ones_like(t_grid), "V": np.ones_like(t_grid) + 2.5 * t_grid},
+        "amount": {"U": 3.0 * np.ones_like(t_grid), "V": np.ones_like(t_grid) + 2.5 * t_grid},
+        "numerical_jitter": {"U": 0.0, "V": 1e-10},
+    }
+
+    # Sanity check: well-formed nonnegative receipts DO veto this empty-graph model
+    assert certify_stoichiometric_conservation_cliff(xml, [viol_tr], require_jitter=True)["refuted"] is True
+    assert (
+        certify_perturbation_causal_cone_cliff(
+            xml,
+            base_tr,
+            [("U", "U=3", viol_tr)],
+            species_numerical_jitter={"U": 0.0, "V": 0.0},
+            pert_numerical_jitters={"U=3": {"U": 0.0, "V": 1e-10}},
+            require_jitter=True,
+        )["refuted"]
+        is True
+    )
+
+    # (a) Negative jitter MUST abstain with 0 vetoes in BOTH conservation and causal certificates!
+    neg_jit_tr = dict(viol_tr, numerical_jitter={"U": 0.0, "V": -1e-4})
+    neg_both_tr = dict(viol_tr, numerical_jitter={"U": -1e-4, "V": -1e-4})
+    for req_j in (True, False):
+        c_cons_neg = certify_stoichiometric_conservation_cliff(xml, [neg_jit_tr], require_jitter=req_j)
+        assert c_cons_neg["refuted"] is False and c_cons_neg["vetoed_invariants"] == 0
+        assert c_cons_neg["abstained_invariants"] == 1
+        c_cons_neg2 = certify_stoichiometric_conservation_cliff(xml, [neg_both_tr], require_jitter=req_j)
+        assert c_cons_neg2["refuted"] is False and c_cons_neg2["vetoed_invariants"] == 0
+        assert c_cons_neg2["abstained_invariants"] == 2
+
+        c_caus_neg_p = certify_perturbation_causal_cone_cliff(
+            xml,
+            base_tr,
+            [("U", "U=3", neg_jit_tr)],
+            species_numerical_jitter={"U": 0.0, "V": 0.0},
+            pert_numerical_jitters={"U=3": {"U": 0.0, "V": -1e-4}},
+            require_jitter=req_j,
+        )
+        assert c_caus_neg_p["refuted"] is False and c_caus_neg_p["vetoed_pairs"] == 0
+        assert c_caus_neg_p["abstained_pairs"] == 1
+
+        c_caus_neg_b = certify_perturbation_causal_cone_cliff(
+            xml,
+            dict(base_tr, numerical_jitter={"U": 0.0, "V": -1e-4}),
+            [("U", "U=3", viol_tr)],
+            species_numerical_jitter={"U": 0.0, "V": -1e-4},
+            pert_numerical_jitters={"U=3": {"U": 0.0, "V": 1e-10}},
+            require_jitter=req_j,
+        )
+        assert c_caus_neg_b["refuted"] is False and c_caus_neg_b["vetoed_pairs"] == 0
+        assert c_caus_neg_b["abstained_pairs"] == 1
+
+    # (b1) Mismatched `condition_id` (tuple vs traj, wrong species prefix, or missing key in `pert_numerical_jitters`)
+    wrong_cid_traj = dict(viol_tr, condition_id="U=1")
+    c_cid_mismatch = certify_perturbation_causal_cone_cliff(
+        xml,
+        base_tr,
+        [("U", "U=3", wrong_cid_traj)],
+        species_numerical_jitter={"U": 0.0, "V": 0.0},
+        pert_numerical_jitters={"U=3": {"U": 0.0, "V": 1e-10}, "U=1": {"U": 0.0, "V": 1e-10}},
+        require_jitter=True,
+    )
+    assert c_cid_mismatch["refuted"] is False and c_cid_mismatch["vetoed_pairs"] == 0 and c_cid_mismatch["abstained_pairs"] == 1
+
+    wrong_sp_cid_traj = dict(viol_tr, condition_id="V=3")
+    c_sp_mismatch = certify_perturbation_causal_cone_cliff(
+        xml,
+        base_tr,
+        [("U", "V=3", wrong_sp_cid_traj)],
+        species_numerical_jitter={"U": 0.0, "V": 0.0},
+        pert_numerical_jitters={"V=3": {"U": 0.0, "V": 1e-10}},
+        require_jitter=True,
+    )
+    assert c_sp_mismatch["refuted"] is False and c_sp_mismatch["vetoed_pairs"] == 0 and c_sp_mismatch["abstained_pairs"] == 1
+
+    c_missing_jit_key = certify_perturbation_causal_cone_cliff(
+        xml,
+        base_tr,
+        [("U", "U=3", viol_tr)],
+        species_numerical_jitter={"U": 0.0, "V": 0.0},
+        pert_numerical_jitters={"U=1": {"U": 0.0, "V": 1e-10}},  # missing "U=3" even though `viol_tr` embeds jitter!
+        require_jitter=True,
+    )
+    assert c_missing_jit_key["refuted"] is False and c_missing_jit_key["vetoed_pairs"] == 0 and c_missing_jit_key["abstained_pairs"] == 1
+
+    # (b2) Non-identical time grids (including large-t relative shift `1e-7` at `t=1000` rejected by `rtol=0.0, atol=1e-12`!)
+    t_large = np.linspace(0.0, 1000.0, 11)
+    t_shifted = t_large.copy()
+    t_shifted[-1] += 1e-7  # within old rtol=1e-9 (1000 * 1e-9 = 1e-6), outside exact atol=1e-12!
+    c_t_drift = certify_perturbation_causal_cone_cliff(
+        xml,
+        dict(base_tr, time=t_large),
+        [("U", "U=3", dict(viol_tr, time=t_shifted))],
+        species_numerical_jitter={"U": 0.0, "V": 0.0},
+        pert_numerical_jitters={"U=3": {"U": 0.0, "V": 1e-10}},
+        require_jitter=True,
+    )
+    assert c_t_drift["refuted"] is False and c_t_drift["vetoed_pairs"] == 0 and c_t_drift["abstained_pairs"] == 1
+
+    # (b3) Concentration trace length != `len(time)` (even when baseline and pert trace shapes equal each other!)
+    short_conc_base = {"U": np.ones(5), "V": np.ones(5)}
+    short_conc_pert = {"U": 3.0 * np.ones(5), "V": np.linspace(1.0, 10.0, 5)}
+    c_len_mismatch = certify_perturbation_causal_cone_cliff(
+        xml,
+        dict(base_tr, conc=short_conc_base),
+        [("U", "U=3", dict(viol_tr, conc=short_conc_pert))],
+        species_numerical_jitter={"U": 0.0, "V": 0.0},
+        pert_numerical_jitters={"U=3": {"U": 0.0, "V": 1e-10}},
+        require_jitter=True,
+    )
+    assert c_len_mismatch["refuted"] is False and c_len_mismatch["vetoed_pairs"] == 0 and c_len_mismatch["abstained_pairs"] == 1
+
+    # Also test when ONLY source species `U` has wrong trace length while `V` matches `len(t_grid)`
+    bad_u_pert = {"U": 3.0 * np.ones(5), "V": viol_tr["conc"]["V"]}
+    c_bad_u_len = certify_perturbation_causal_cone_cliff(
+        xml,
+        base_tr,
+        [("U", "U=3", dict(viol_tr, conc=bad_u_pert))],
+        species_numerical_jitter={"U": 0.0, "V": 0.0},
+        pert_numerical_jitters={"U=3": {"U": 0.0, "V": 1e-10}},
+        require_jitter=True,
+    )
+    assert c_bad_u_len["refuted"] is False and c_bad_u_len["vetoed_pairs"] == 0 and c_bad_u_len["abstained_pairs"] == 1
+
+    # (c) `score_locked_submission` `hidden_item_statuses` distinguishes `"ok"` (even at SMAPE=1.0) vs `"sim_failed"`
+    truth_xml, partial_xml, sed = _make_three_species_leak_truth_and_partial()
+    panel = generate_fresh_hidden_panel(
+        truth_xml, partial_xml, sed, "status_distinction_test", secret_salt="status_test_secret_0123456789abcdef"
+    )
+    # `partial_xml` has 0 reactions -> `W(t)=0, V(t)=0` on item 0 if `ov["W"]==0` (or let's force item 0 truth > 0 & pred == 0
+    # by constructing a custom panel item 0 with `W=0, V=0, U=6` so `partial_xml` keeps `W(t)==0, V(t)==0` -> SMAPE on W,V is 1.0,
+    # and force item 1 simulation to raise!)
+    cand_valid, _ = compile_typed_reactions_to_sbml(
+        partial_xml,
+        [{"reactants": ["U"], "products": [], "modifiers": [], "rate": 0.5, "kinetic_spec": {"kind": "mass_action"}}],
+    )
+    # Synthetic panel where item 0 has truth strictly positive and pred identically 0 on all species -> valid sim with SMAPE == 1.0!
+    custom_panel = dict(panel)
+    custom_panel["truth_concs"] = list(panel["truth_concs"])
+    custom_panel["truth_concs"][0] = {s: np.full_like(arr, 5.0) for s, arr in panel["truth_concs"][0].items()}
+
+    orig_sim = simulate_sbml
+    call_counter = {"item_calls": 0}
+
+    def _sim_with_one_item_failure(xml_arg, sed_arg, initial_conc_overrides=None, **kwargs):
+        if initial_conc_overrides is not None:
+            call_counter["item_calls"] += 1
+            if call_counter["item_calls"] == 1:
+                # Item 0: valid integration returning exact zeros -> SMAPE == 1.0 against positive truth!
+                res0 = orig_sim(xml_arg, sed_arg, initial_conc_overrides=initial_conc_overrides, **kwargs)
+                res0["conc"] = {s: np.zeros_like(v) for s, v in res0["conc"].items()}
+                return res0
+            if call_counter["item_calls"] == 2:
+                # Item 1: integration crash -> status == "sim_failed", SMAPE == 1.0!
+                raise RuntimeError("forced hidden item 1 integration failure")
+        return orig_sim(xml_arg, sed_arg, initial_conc_overrides=initial_conc_overrides, **kwargs)
+
+    with patch("hegel_v2_scigym.protocol_v2.simulate_sbml", side_effect=_sim_with_one_item_failure):
+        sc_mixed = score_locked_submission(truth_xml, partial_xml, cand_valid, sed, custom_panel)
+
+    assert sc_mixed["execution_ok"] is True
+    assert sc_mixed["valid_hidden_items"] == 7
+    assert sc_mixed["failed_hidden_items"] == 1
+    statuses = sc_mixed["hidden_item_statuses"]
+    assert len(statuses) == 8
+    # Both item 0 and item 1 have SMAPE == 1.0, yet item 0 is "ok" and item 1 is "sim_failed"!
+    assert statuses[0]["item_idx"] == 0 and statuses[0]["status"] == "ok" and statuses[0]["smape"] == 1.0
+    assert statuses[1]["item_idx"] == 1 and statuses[1]["status"] == "sim_failed" and statuses[1]["smape"] == 1.0
+    assert all(st["status"] == "ok" for st in statuses[2:])
+    assert all(isinstance(st["condition_id"], str) and st["condition_id"].startswith("hidden_item_") for st in statuses)
+
+    # Abstention / validation failure marks all 8 items `"baseline_or_scaffold_failed"`
+    sc_abstain = score_locked_submission(truth_xml, partial_xml, None, sed, custom_panel)
+    assert sc_abstain["valid_hidden_items"] == 0 and sc_abstain["failed_hidden_items"] == 8
+    assert all(st["status"] == "baseline_or_scaffold_failed" and st["smape"] == 1.0 for st in sc_abstain["hidden_item_statuses"])

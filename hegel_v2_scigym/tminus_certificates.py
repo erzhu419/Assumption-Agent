@@ -19,6 +19,7 @@ Implements TWO mathematically sound, 0%-false-veto HARD T- certificates + ONE ex
 """
 
 from fractions import Fraction
+import math
 from typing import Any
 import networkx as nx
 import numpy as np
@@ -194,25 +195,51 @@ def certify_stoichiometric_conservation_cliff(
         any_traj_nontrivial = False
 
         for t_idx, tr in enumerate(observed_trajs):
+            if not isinstance(tr, dict):
+                continue
             # Validate timestamps first (fail-closed on missing/NaN/non-monotonic/length-mismatched time grid!)
-            if "time" in tr:
-                t_arr = np.asarray(tr["time"], dtype=np.float64)
+            has_time = "time" in tr
+            if has_time:
+                try:
+                    t_arr = np.asarray(tr["time"], dtype=np.float64)
+                except Exception:
+                    continue
                 if t_arr.ndim != 1 or t_arr.size < 2 or not np.all(np.isfinite(t_arr)) or np.any(np.diff(t_arr) < 0.0):
                     continue
             elif require_jitter:
                 continue
             amt_map = tr.get("amount", {})
-            if not all(sp in amt_map for sp in nz_species):
+            if not isinstance(amt_map, dict) or not all(sp in amt_map for sp in nz_species):
                 continue
-            arrs = [np.asarray(amt_map[sp], dtype=np.float64) for sp in nz_species]
+            # If time grid is present, verify every supplied species trace length matches `len(t_arr)`
+            if has_time:
+                bad_len = False
+                for _m in (amt_map, tr.get("conc") if isinstance(tr.get("conc"), dict) else {}):
+                    for _arr in _m.values():
+                        try:
+                            _a = np.asarray(_arr, dtype=np.float64)
+                            if _a.ndim != 1 or _a.shape[0] != t_arr.shape[0]:
+                                bad_len = True
+                                break
+                        except Exception:
+                            bad_len = True
+                            break
+                    if bad_len:
+                        break
+                if bad_len:
+                    continue
+            try:
+                arrs = [np.asarray(amt_map[sp], dtype=np.float64) for sp in nz_species]
+            except Exception:
+                continue
             if any(a.ndim != 1 or a.size < 2 or not np.all(np.isfinite(a)) for a in arrs):
                 continue
             if len({a.shape[0] for a in arrs}) != 1:
                 continue
-            if "time" in tr and arrs[0].shape[0] != t_arr.shape[0]:
+            if has_time and arrs[0].shape[0] != t_arr.shape[0]:
                 continue
 
-            # Amount-level numerical jitter allowance (fail-closed if require_jitter=True!)
+            # Amount-level numerical jitter allowance (fail-closed on missing, negative `< 0.0`, or non-finite jitter!)
             jit_map = tr.get("numerical_jitter")
             amt_jit_bound = 0.0
             if require_jitter:
@@ -220,21 +247,46 @@ def certify_stoichiometric_conservation_cliff(
                     continue
                 unstable_traj = False
                 for sp, cw, arr in zip(nz_species, c_nz, arrs):
-                    jv = float(jit_map[sp])
+                    try:
+                        jv = float(jit_map[sp])
+                    except Exception:
+                        unstable_traj = True
+                        break
+                    if (not np.isfinite(jv)) or (jv < 0.0):
+                        unstable_traj = True
+                        break
                     vol = float(comp_vols.get(sp_comp.get(sp, ""), 1.0))
                     amt_j = jv * (vol if vol > 0.0 else 1.0)
                     sp_scale = float(np.max(np.abs(arr)))
-                    if (not np.isfinite(amt_j)) or amt_j > (abs_tol + separatrix_rel_cutoff * sp_scale):
+                    if (not np.isfinite(amt_j)) or (amt_j < 0.0) or amt_j > (abs_tol + separatrix_rel_cutoff * sp_scale):
                         unstable_traj = True
                         break
                     amt_jit_bound += abs(float(cw)) * amt_j
                 if unstable_traj:
                     continue
-            elif isinstance(jit_map, dict):
-                for sp, cw in zip(nz_species, c_nz):
-                    if sp in jit_map and np.isfinite(float(jit_map[sp])):
+            elif jit_map is not None:
+                if not isinstance(jit_map, dict):
+                    continue
+                unstable_traj = False
+                for sp, cw, arr in zip(nz_species, c_nz, arrs):
+                    if sp in jit_map:
+                        try:
+                            jv = float(jit_map[sp])
+                        except Exception:
+                            unstable_traj = True
+                            break
+                        if (not np.isfinite(jv)) or (jv < 0.0):
+                            unstable_traj = True
+                            break
                         vol = float(comp_vols.get(sp_comp.get(sp, ""), 1.0))
-                        amt_jit_bound += abs(float(cw)) * float(jit_map[sp]) * (vol if vol > 0.0 else 1.0)
+                        amt_j = jv * (vol if vol > 0.0 else 1.0)
+                        sp_scale = float(np.max(np.abs(arr)))
+                        if (not np.isfinite(amt_j)) or (amt_j < 0.0) or amt_j > (abs_tol + separatrix_rel_cutoff * sp_scale):
+                            unstable_traj = True
+                            break
+                        amt_jit_bound += abs(float(cw)) * amt_j
+                if unstable_traj:
+                    continue
 
             any_traj_tested = True
             mat = np.stack(arrs, axis=1)  # [T, |nz|]
@@ -346,23 +398,70 @@ def certify_perturbation_causal_cone_cliff(
             "num_perturbations_checked": len(single_species_perts),
         }
 
-    base_conc = base_traj["conc"]
-    base_time = np.asarray(base_traj.get("time", []), dtype=np.float64)
-    if species_numerical_jitter is None and isinstance(base_traj.get("numerical_jitter"), dict):
+    base_conc = base_traj.get("conc") if isinstance(base_traj, dict) else None
+    if not isinstance(base_conc, dict):
+        base_conc = {}
+    if isinstance(base_traj, dict) and "time" in base_traj:
+        try:
+            base_time = np.asarray(base_traj["time"], dtype=np.float64)
+            base_time_ok = (
+                base_time.ndim == 1
+                and base_time.size >= 2
+                and bool(np.all(np.isfinite(base_time)))
+                and not bool(np.any(np.diff(base_time) < 0.0))
+            )
+        except Exception:
+            base_time = np.zeros(0, dtype=np.float64)
+            base_time_ok = False
+    else:
+        base_time = np.zeros(0, dtype=np.float64)
+        base_time_ok = False
+
+    base_cid_ok = True
+    if isinstance(base_traj, dict) and "condition_id" in base_traj:
+        if base_traj.get("condition_id") != "baseline":
+            base_cid_ok = False
+    elif require_jitter:
+        base_cid_ok = False
+
+    base_traces_ok = base_time_ok and bool(base_conc)
+    if base_traces_ok:
+        for _sp_b, _yb_raw in base_conc.items():
+            try:
+                _yb_arr = np.asarray(_yb_raw, dtype=np.float64)
+                if _yb_arr.ndim != 1 or _yb_arr.shape[0] != base_time.shape[0]:
+                    base_traces_ok = False
+                    break
+            except Exception:
+                base_traces_ok = False
+                break
+
+    if species_numerical_jitter is None and base_cid_ok and isinstance(base_traj, dict) and isinstance(base_traj.get("numerical_jitter"), dict):
         species_numerical_jitter = base_traj["numerical_jitter"]
 
     # Abstain on any species potentially affected by SBML §4.12.3 random equal-priority event ordering
     base_unstable = set(info.get("nondeterministic_event_species", []))
     if species_numerical_jitter is not None:
-        for v, y_base in base_conc.items():
-            if v not in species_numerical_jitter:
-                if require_jitter:
+        if not isinstance(species_numerical_jitter, dict):
+            base_unstable.update(base_conc.keys())
+        else:
+            for v, y_base in base_conc.items():
+                if v not in species_numerical_jitter:
+                    if require_jitter:
+                        base_unstable.add(v)
+                    continue
+                try:
+                    jv = float(species_numerical_jitter[v])
+                    yb_a = np.asarray(y_base, dtype=np.float64)
+                except Exception:
                     base_unstable.add(v)
-                continue
-            jv = float(species_numerical_jitter[v])
-            v_scale = float(np.max(np.abs(y_base)))
-            if (not np.isfinite(jv)) or jv > (abs_tol + separatrix_rel_cutoff * v_scale):
-                base_unstable.add(v)
+                    continue
+                if yb_a.ndim != 1 or yb_a.size == 0 or not np.all(np.isfinite(yb_a)):
+                    base_unstable.add(v)
+                    continue
+                v_scale = float(np.max(np.abs(yb_a)))
+                if (not np.isfinite(jv)) or (jv < 0.0) or jv > (abs_tol + separatrix_rel_cutoff * v_scale):
+                    base_unstable.add(v)
     elif require_jitter:
         base_unstable.update(base_conc.keys())
 
@@ -374,59 +473,195 @@ def certify_perturbation_causal_cone_cliff(
     vacuous_pairs = 0
 
     for item in single_species_perts:
+        cid_ok = True
         if len(item) == 3:
-            u, cond_id, pert_traj = item
+            u, cond_id_raw, pert_traj = item
+            if not isinstance(cond_id_raw, str) or not cond_id_raw.strip() or cond_id_raw == "baseline":
+                cid_ok = False
+            cond_id = str(cond_id_raw)
+            traj_cid = pert_traj.get("condition_id") if isinstance(pert_traj, dict) else None
+            if require_jitter:
+                if not isinstance(traj_cid, str) or traj_cid != cond_id:
+                    cid_ok = False
+            else:
+                if traj_cid is not None and str(traj_cid) != cond_id:
+                    cid_ok = False
         else:
             u, pert_traj = item
-            cond_id = str(pert_traj.get("condition_id", u))
-        if u not in G:
+            traj_cid = pert_traj.get("condition_id") if isinstance(pert_traj, dict) else None
+            if require_jitter:
+                if not isinstance(traj_cid, str) or not traj_cid.strip() or traj_cid == "baseline":
+                    cid_ok = False
+                cond_id = str(traj_cid or "")
+            else:
+                if traj_cid is not None and (not isinstance(traj_cid, str) or not traj_cid.strip() or traj_cid == "baseline"):
+                    cid_ok = False
+                cond_id = str(traj_cid) if traj_cid is not None else str(u)
+
+        if "|" in cond_id:
+            cid_ok = False
+        if "=" in cond_id and cond_id.split("=", 1)[0] != u:
+            cid_ok = False
+        if isinstance(pert_traj, dict) and "overrides" in pert_traj:
+            ovs = pert_traj["overrides"]
+            if not isinstance(ovs, dict) or len(ovs) != 1 or u not in ovs:
+                cid_ok = False
+
+        if u not in G or not isinstance(pert_traj, dict):
             continue
         reachable = nx.descendants(G, u) | {u}
-        pert_conc = pert_traj["conc"]
-        pert_time = np.asarray(pert_traj.get("time", []), dtype=np.float64)
+        pert_conc = pert_traj.get("conc")
+        if not isinstance(pert_conc, dict):
+            pert_conc = {}
+
+        if "time" in pert_traj:
+            try:
+                pert_time = np.asarray(pert_traj["time"], dtype=np.float64)
+                pert_time_ok = (
+                    pert_time.ndim == 1
+                    and pert_time.size >= 2
+                    and bool(np.all(np.isfinite(pert_time)))
+                    and not bool(np.any(np.diff(pert_time) < 0.0))
+                )
+            except Exception:
+                pert_time = np.zeros(0, dtype=np.float64)
+                pert_time_ok = False
+        else:
+            pert_time = np.zeros(0, dtype=np.float64)
+            pert_time_ok = False
+
         times_compatible = (
-            (base_time.size == 0 and pert_time.size == 0 and not require_jitter)
-            or (
-                base_time.size > 0
-                and pert_time.shape == base_time.shape
-                and np.all(np.isfinite(base_time))
-                and np.all(np.isfinite(pert_time))
-                and np.allclose(base_time, pert_time, rtol=1e-9, atol=1e-12)
-            )
+            base_time_ok
+            and pert_time_ok
+            and (base_time.shape == pert_time.shape)
+            and bool(np.allclose(base_time, pert_time, rtol=0.0, atol=1e-12))
         )
 
-        # Look up jitter strictly by full `cond_id` first (then embedded traj jitter; fallback to `u` only if not require_jitter)
+        pert_traces_ok = pert_time_ok and bool(pert_conc)
+        if pert_traces_ok:
+            for _sp_p, _yp_raw in pert_conc.items():
+                try:
+                    _yp_arr = np.asarray(_yp_raw, dtype=np.float64)
+                    if _yp_arr.ndim != 1 or _yp_arr.shape[0] != pert_time.shape[0]:
+                        pert_traces_ok = False
+                        break
+                except Exception:
+                    pert_traces_ok = False
+                    break
+
+        # Strictly bind each perturbation's jitter receipt to its own `condition_id`!
         p_jit_map: dict[str, float] | None = None
-        if pert_numerical_jitters is not None and cond_id in pert_numerical_jitters:
-            p_jit_map = pert_numerical_jitters[cond_id]
-        elif isinstance(pert_traj.get("numerical_jitter"), dict):
-            p_jit_map = pert_traj["numerical_jitter"]
-        elif (not require_jitter) and pert_numerical_jitters is not None and u in pert_numerical_jitters:
-            p_jit_map = pert_numerical_jitters[u]
+        jit_binding_ok = True
+        if require_jitter:
+            if pert_numerical_jitters is not None:
+                if (
+                    not isinstance(pert_numerical_jitters, dict)
+                    or cond_id not in pert_numerical_jitters
+                    or not isinstance(pert_numerical_jitters[cond_id], dict)
+                ):
+                    jit_binding_ok = False
+                else:
+                    p_jit_map = pert_numerical_jitters[cond_id]
+                    emb_jit = pert_traj.get("numerical_jitter")
+                    if emb_jit is not None:
+                        if not isinstance(emb_jit, dict):
+                            jit_binding_ok = False
+                        else:
+                            for _jk, _jv in p_jit_map.items():
+                                if _jk not in emb_jit:
+                                    jit_binding_ok = False
+                                    break
+                                try:
+                                    _f1, _f2 = float(_jv), float(emb_jit[_jk])
+                                except Exception:
+                                    jit_binding_ok = False
+                                    break
+                                if (math.isnan(_f1) != math.isnan(_f2)) or (not math.isnan(_f1) and _f1 != _f2):
+                                    jit_binding_ok = False
+                                    break
+            elif isinstance(pert_traj.get("numerical_jitter"), dict):
+                p_jit_map = pert_traj["numerical_jitter"]
+            else:
+                jit_binding_ok = False
+        else:
+            if isinstance(pert_numerical_jitters, dict) and cond_id in pert_numerical_jitters and isinstance(pert_numerical_jitters[cond_id], dict):
+                p_jit_map = pert_numerical_jitters[cond_id]
+            elif isinstance(pert_traj.get("numerical_jitter"), dict):
+                p_jit_map = pert_traj["numerical_jitter"]
+            elif isinstance(pert_numerical_jitters, dict) and u in pert_numerical_jitters and isinstance(pert_numerical_jitters[u], dict):
+                p_jit_map = pert_numerical_jitters[u]
 
         for v, y_base in base_conc.items():
             if v == u or v not in pert_conc:
                 continue
             eligible_pairs += 1
-            if v in base_unstable or not times_compatible:
+            if (
+                (not base_cid_ok)
+                or (not cid_ok)
+                or (not jit_binding_ok)
+                or (not base_traces_ok)
+                or (not pert_traces_ok)
+                or (not times_compatible)
+                or (v in base_unstable)
+            ):
                 abstained_pairs += 1
                 all_abstained.add(v)
                 continue
-            y_pert = pert_conc[v]
-            if y_pert.shape != y_base.shape or not (np.all(np.isfinite(y_base)) and np.all(np.isfinite(y_pert))):
+            try:
+                y_b = np.asarray(y_base, dtype=np.float64)
+                y_pert = np.asarray(pert_conc[v], dtype=np.float64)
+            except Exception:
                 abstained_pairs += 1
                 all_abstained.add(v)
                 continue
-            scale = float(max(np.max(np.abs(y_base)), np.max(np.abs(y_pert))))
+            if (
+                y_b.ndim != 1
+                or y_pert.ndim != 1
+                or y_b.shape[0] != base_time.shape[0]
+                or y_pert.shape[0] != pert_time.shape[0]
+                or y_pert.shape != y_b.shape
+                or not (np.all(np.isfinite(y_b)) and np.all(np.isfinite(y_pert)))
+            ):
+                abstained_pairs += 1
+                all_abstained.add(v)
+                continue
+            scale = float(max(np.max(np.abs(y_b)), np.max(np.abs(y_pert))))
             if require_jitter:
                 if p_jit_map is None or v not in p_jit_map:
                     abstained_pairs += 1
                     all_abstained.add(v)
                     continue
-                jp = float(p_jit_map[v])
+                try:
+                    jp = float(p_jit_map[v])
+                except Exception:
+                    abstained_pairs += 1
+                    all_abstained.add(v)
+                    continue
             else:
-                jp = float((p_jit_map or {}).get(v, 0.0))
-            if (not np.isfinite(jp)) or jp > (abs_tol + separatrix_rel_cutoff * scale):
+                if isinstance(p_jit_map, dict) and v in p_jit_map:
+                    try:
+                        jp = float(p_jit_map[v])
+                    except Exception:
+                        abstained_pairs += 1
+                        all_abstained.add(v)
+                        continue
+                else:
+                    jp = 0.0
+            if (not np.isfinite(jp)) or (jp < 0.0) or jp > (abs_tol + separatrix_rel_cutoff * scale):
+                abstained_pairs += 1
+                all_abstained.add(v)
+                continue
+
+            if isinstance(species_numerical_jitter, dict) and v in species_numerical_jitter:
+                try:
+                    jb = float(species_numerical_jitter[v])
+                except Exception:
+                    abstained_pairs += 1
+                    all_abstained.add(v)
+                    continue
+            else:
+                jb = 0.0
+            if (not np.isfinite(jb)) or (jb < 0.0):
                 abstained_pairs += 1
                 all_abstained.add(v)
                 continue
@@ -435,10 +670,9 @@ def certify_perturbation_causal_cone_cliff(
             if v in reachable:
                 vacuous_pairs += 1
                 continue
-            diffs = np.abs(y_pert - y_base)
+            diffs = np.abs(y_pert - y_b)
             k_w = int(np.argmax(diffs))
             diff = float(diffs[k_w])
-            jb = float(species_numerical_jitter.get(v, 0.0)) if species_numerical_jitter else 0.0
             tol = abs_tol + rel_tol * scale + 20.0 * max(jb, jp)
             if diff > tol:
                 missing_paths.append({

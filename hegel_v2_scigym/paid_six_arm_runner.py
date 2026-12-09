@@ -34,7 +34,7 @@ from typing import Any, Sequence
 import libsbml
 import numpy as np
 
-from hegel_v2_scigym.llm_interface import LLMClient
+from hegel_v2_scigym.llm_interface import LLMClient, PINNED_CODEX_ACCOUNT
 from hegel_v2_scigym.protocol_v2 import (
     ExperimentBroker,
     NumericalBudget,
@@ -99,6 +99,41 @@ HARD_TMINUS_ARMS = frozenset({"Hegel_v2_NoTplus_NoActive", "Hegel_v2_Full"})
 ROBUST_ACTIVE_ARMS = frozenset({"Static_Indexed_Union", "Hegel_v2_NoTminus", "Hegel_v2_Full"})
 LLM_PROBE_CHOICE_ARMS = frozenset({"Flat_ReAct", "Flat_Reflexion"})
 
+EXPECTED_PILOT10_MODEL_IDS: tuple[str, ...] = (
+    "BIOMD0000000076",
+    "BIOMD0000000459",
+    "BIOMD0000000461",
+    "BIOMD0000000462",
+    "BIOMD0000000728",
+    "BIOMD0000000793",
+    "BIOMD0000000892",
+    "BIOMD0000000894",
+    "BIOMD0000000899",
+    "BIOMD0000000966",
+)
+
+REQUIRED_PILOT10_COMPARATORS: tuple[str, ...] = (
+    "Flat_ReAct",
+    "Flat_Reflexion",
+    "Static_Indexed_Union",
+    "Hegel_v2_NoTminus",
+    "Hegel_v2_NoTplus_NoActive",
+    "Scaffold_Only_Shortcut",
+    "Native_SINDy_B2",
+    "Classical_SINDy_Tminus",
+    "Zero_Token_Full_Twin",
+    "Classical_SINDy_Tminus_v2_Hard",
+    "Zero_Token_Full_Twin_v2_Hard",
+)
+
+REQUIRED_INTEGRITY_RECEIPT_KEYS: tuple[str, ...] = (
+    "truth_false_vetoes",
+    "uncharged_calls",
+    "deferred_scoring_enforced",
+    "distinct_secret_commitment",
+    "account_enforced",
+)
+
 
 # ---------------------------------------------------------------------------
 # 1. Information-Boundary Broker Proxy (Hides `_truth_xml` + Write-Once Lock)
@@ -145,6 +180,39 @@ class ControllerSafeBrokerProxy:
             res = broker.lock_submission(cand_xml)
             return res if isinstance(res, dict) else {"locked": True, "abstained": cand_xml is None}
 
+        def _get_baseline() -> dict[str, Any]:
+            return broker.get_baseline()
+
+        def _request_perturbation(
+            condition_id: str,
+            prospective_note: dict[str, Any] | None = None,
+        ) -> dict[str, Any] | None:
+            return broker.request_perturbation(condition_id, prospective_note=prospective_note)
+
+        def _simulate_candidate(
+            cand_xml: str,
+            overrides: dict[str, float] | None = None,
+            max_points: int = 51,
+            rtol: float = 1e-6,
+            atol: float = 1e-10,
+        ) -> dict[str, Any] | None:
+            return broker.simulate_candidate(
+                cand_xml,
+                overrides=overrides,
+                max_points=max_points,
+                rtol=rtol,
+                atol=atol,
+            )
+
+        def _get_locked_sha() -> str | None:
+            return getattr(broker, "locked_submission_sha256", None)
+
+        def _get_abstained() -> bool:
+            return bool(getattr(broker, "abstained", broker.locked_submission_xml is None and state["locked_once"]))
+
+        def _is_locked() -> bool:
+            return bool(state["locked_once"] or getattr(broker, "locked", False))
+
         self._get_partial_xml = _get_partial_xml
         self._get_sedml = _get_sedml
         self._get_budget = _get_budget
@@ -153,12 +221,12 @@ class ControllerSafeBrokerProxy:
         self._get_jitter_by_cid = _get_jitter_by_cid
         self._get_probe_log = _get_probe_log
         self._get_locked_xml = _get_locked_xml
-        self._get_locked_sha = lambda: getattr(broker, "locked_submission_sha256", None)
-        self._get_abstained = lambda: bool(getattr(broker, "abstained", broker.locked_submission_xml is None and state["locked_once"]))
-        self._is_locked = lambda: bool(state["locked_once"] or getattr(broker, "locked", False))
-        self.get_baseline = broker.get_baseline
-        self.request_perturbation = broker.request_perturbation
-        self.simulate_candidate = broker.simulate_candidate
+        self._get_locked_sha = _get_locked_sha
+        self._get_abstained = _get_abstained
+        self._is_locked = _is_locked
+        self.get_baseline = _get_baseline
+        self.request_perturbation = _request_perturbation
+        self.simulate_candidate = _simulate_candidate
         self.lock_submission = _lock_once
 
     @property
@@ -1462,6 +1530,7 @@ def build_arm_slot_prompt(
     donor_cards: Sequence[dict[str, Any]] | None = None,
     donor_instantiations_preview: Sequence[dict[str, Any]] | None = None,
     static_index_meta: dict[str, Any] | None = None,
+    prioritized_candidate_ids: Sequence[str] | None = None,
     witness_repair_clauses: Sequence[dict[str, Any]] | None = None,
     max_output_tokens_hint: int = 2000,
 ) -> str:
@@ -1479,7 +1548,14 @@ def build_arm_slot_prompt(
         if a["condition_id"] not in purchased_cids
     ]
 
-    sorted_cands = sorted([c for c in candidates if c.get("valid")], key=lambda x: x["score"])
+    valid_cands = [c for c in candidates if c.get("valid")]
+    prio_rank = {cid: idx for idx, cid in enumerate(prioritized_candidate_ids or [])}
+    sorted_cands = sorted(
+        valid_cands,
+        key=lambda x: (0, prio_rank[x["candidate_id"]], x["score"])
+        if x["candidate_id"] in prio_rank
+        else (1, 0, x["score"]),
+    )
     if arm in HARD_TMINUS_ARMS:
         elig_summaries = [_summarize_candidate_for_prompt(c, arm) for c in sorted_cands if c.get("hard_tminus", {}).get("eligible")][:8]
         repair_summaries = [_summarize_candidate_for_prompt(c, arm) for c in sorted_cands if c.get("hard_tminus", {}).get("refuted")][:6]
@@ -1677,6 +1753,8 @@ def run_paid_six_arm_episode(
     static_index_sha256: str | None = None
     static_index_perts_at_freeze: int | None = None
     static_index_specs: dict[tuple, list[dict[str, Any]]] = {}
+    static_prioritized_cids: list[str] = []
+    static_refit_out_of_index_discards = 0
     static_initial_scaffold_diag: dict[str, Any] | None = None
     if arm == "Static_Indexed_Union":
         init_cons = certify_stoichiometric_conservation_cliff(
@@ -1748,12 +1826,34 @@ def run_paid_six_arm_episode(
                 donor_prov_lookup=donor_lookup_cur,
             )
             if refitted.get("valid"):
+                if arm == "Static_Indexed_Union" and static_index_frozen:
+                    new_ek = refitted["exec_key"]
+                    if new_ek not in static_index_specs:
+                        # Zero-weight dropping altered `exec_key` outside the frozen pre-Probe-1 index -> DISCARD!
+                        nonlocal static_refit_out_of_index_discards
+                        static_refit_out_of_index_discards += 1
+                        exec_key_to_cid.pop(old_ent["exec_key"], None)
+                        candidates_by_id.pop(old_ent["candidate_id"], None)
+                        continue
+                    if new_ek != old_ent["exec_key"]:
+                        exec_key_to_cid.pop(old_ent["exec_key"], None)
+                        candidates_by_id.pop(old_ent["candidate_id"], None)
+                        existing_target_cid = exec_key_to_cid.get(new_ek)
+                        if existing_target_cid is not None:
+                            refitted["candidate_id"] = existing_target_cid
+                            candidates_by_id[existing_target_cid] = refitted
+                        else:
+                            exec_key_to_cid[new_ek] = old_ent["candidate_id"]
+                            candidates_by_id[old_ent["candidate_id"]] = refitted
+                        continue
                 candidates_by_id[old_ent["candidate_id"]] = refitted
                 exec_key_to_cid[refitted["exec_key"]] = old_ent["candidate_id"]
             else:
                 # Candidate dropped or failed on new condition; remove stale single-condition entry so scores aren't mixed!
                 exec_key_to_cid.pop(old_ent["exec_key"], None)
                 candidates_by_id.pop(old_ent["candidate_id"], None)
+        if arm == "Static_Indexed_Union" and static_prioritized_cids:
+            static_prioritized_cids[:] = [cid for cid in static_prioritized_cids if cid in candidates_by_id]
 
     donor_cards_for_prompt: list[dict[str, Any]] | None = None
     if arm in DONOR_ENABLED_ARMS and anon_bank is not None:
@@ -1888,6 +1988,11 @@ def run_paid_six_arm_episode(
                 elig_first = [c for c in sorted_for_polish if c.get("hard_tminus", {}).get("eligible")]
                 other_c = [c for c in sorted_for_polish if not c.get("hard_tminus", {}).get("eligible")]
                 polish_targets = (elig_first + other_c)[:2]
+            elif arm == "Static_Indexed_Union" and static_prioritized_cids:
+                prio_set = set(static_prioritized_cids)
+                prio_cands = [candidates_by_id[cid] for cid in static_prioritized_cids if cid in candidates_by_id]
+                rest_cands = [c for c in sorted_for_polish if c["candidate_id"] not in prio_set]
+                polish_targets = (prio_cands + rest_cands)[:2]
             else:
                 polish_targets = sorted_for_polish[:2]
             for pt in polish_targets:
@@ -1907,6 +2012,7 @@ def run_paid_six_arm_episode(
                 "frozen": static_index_frozen,
                 "static_index_sha256": static_index_sha256,
                 "indexed_candidate_count": len(static_index_specs),
+                "prioritized_candidate_ids": list(static_prioritized_cids),
                 "initial_scaffold_diagnostics": static_initial_scaffold_diag,
             }
 
@@ -1933,6 +2039,7 @@ def run_paid_six_arm_episode(
             donor_cards=donor_cards_for_prompt if arm in DONOR_ENABLED_ARMS else None,
             donor_instantiations_preview=donor_preview,
             static_index_meta=static_meta_prompt,
+            prioritized_candidate_ids=static_prioritized_cids if arm == "Static_Indexed_Union" else None,
             witness_repair_clauses=witness_clauses if arm in HARD_TMINUS_ARMS else None,
             max_output_tokens_hint=max_output_tokens_hint,
         )
@@ -1945,8 +2052,12 @@ def run_paid_six_arm_episode(
         llm_slot_logs.append({
             "slot": slot,
             "parse_ok": bool(llm_res.get("parse_ok")),
+            "cli_launches": int(llm_res.get("cli_launches", 1)),
             "input_chars": int(llm_res.get("input_chars", 0)),
             "output_chars": int(llm_res.get("output_chars", 0)),
+            "estimated_input_tokens": int(llm_res.get("estimated_input_tokens", 0)),
+            "estimated_output_tokens": int(llm_res.get("estimated_output_tokens", 0)),
+            "output_within_2000_tokens": bool(llm_res.get("output_within_2000_tokens", True)),
             "wall_sec": float(llm_res.get("wall_sec", 0.0)),
             "model": llm_res.get("model"),
             "effort": llm_res.get("effort"),
@@ -1974,6 +2085,19 @@ def run_paid_six_arm_episode(
                 "proposed_explanation": str(refl_obj.get("proposed_explanation", ""))[:240],
                 "revision": str(refl_obj.get("revision", ""))[:240],
             })
+
+        # Handle Static_Indexed_Union `prioritize_candidate_ids` on Slots 1..2
+        if arm == "Static_Indexed_Union" and slot in (1, 2) and isinstance(parsed, dict):
+            raw_prio = parsed.get("prioritize_candidate_ids")
+            if isinstance(raw_prio, list):
+                valid_prio: list[str] = []
+                for item_id in raw_prio:
+                    if isinstance(item_id, str):
+                        cid_clean = item_id.strip()
+                        if cid_clean in candidates_by_id and cid_clean not in valid_prio:
+                            valid_prio.append(cid_clean)
+                static_prioritized_cids = valid_prio
+                slot_feedback["prioritized_candidate_ids"] = list(static_prioritized_cids)
 
         # Handle LLM candidate bundle nominations on Slots 0, 1, 2
         if slot in (0, 1, 2) and isinstance(parsed, dict) and F_obs:
@@ -2241,22 +2365,32 @@ def run_paid_six_arm_episode(
 
             call_feedback_history.append(slot_feedback)
 
-            # Build ordered terminal finalist queue (LLM's selected candidate first, then scientific score rank)
+            # Build ordered terminal finalist queue (LLM's selected candidate first, then Static priority order, then scientific score rank)
             ranked_pool = sorted(
                 [c for c in candidates_by_id.values() if c.get("valid")],
                 key=lambda x: x["score"],
             )
             ordered_finalists: list[dict[str, Any]] = []
+            seen_finalist_ids: set[str] = set()
             if preferred_cid is not None and preferred_cid in candidates_by_id:
                 ordered_finalists.append(candidates_by_id[preferred_cid])
+                seen_finalist_ids.add(preferred_cid)
+            if arm == "Static_Indexed_Union" and static_prioritized_cids:
+                for p_cid in static_prioritized_cids:
+                    if p_cid in candidates_by_id and p_cid not in seen_finalist_ids:
+                        ordered_finalists.append(candidates_by_id[p_cid])
+                        seen_finalist_ids.add(p_cid)
             for c_item in ranked_pool:
-                if preferred_cid is None or c_item["candidate_id"] != preferred_cid:
+                if c_item["candidate_id"] not in seen_finalist_ids:
                     ordered_finalists.append(c_item)
+                    seen_finalist_ids.add(c_item["candidate_id"])
 
             winner: dict[str, Any] | None = None
             rejected_at_lock_by_hard_tminus: list[dict[str, Any]] = []
 
             for cand in ordered_finalists:
+                if arm == "Static_Indexed_Union" and static_index_frozen and cand["exec_key"] not in static_index_specs:
+                    continue
                 cur_cand = cand
                 if not cur_cand.get("polished") and not safe_broker.budget.exhausted():
                     pol_c, imp_c = _polish_candidate_training_admitted(safe_broker, cur_cand, max_nfev=16)  # type: ignore[arg-type]
@@ -2342,9 +2476,14 @@ def run_paid_six_arm_episode(
                 if r["prospective"].get("separation_above_allowance") and r["realized_update"].get("applicable")
             )
 
+            total_cli_launches = sum(int(s.get("cli_launches", 1)) for s in llm_slot_logs)
+
             diagnostics: dict[str, Any] = {
                 "arm": arm,
                 "llm_calls_used": len(llm_slot_logs),
+                "total_cli_launches": total_cli_launches,
+                "max_slot_estimated_input_tokens": max((int(s.get("estimated_input_tokens", 0)) for s in llm_slot_logs), default=0),
+                "all_outputs_within_2000_tokens": all(bool(s.get("output_within_2000_tokens", True)) for s in llm_slot_logs),
                 "malformed_json_slots": [s["slot"] for s in llm_slot_logs if not s["parse_ok"]],
                 "abstained": abstained,
                 "auto_scaffold_fallback": False,
@@ -2360,6 +2499,8 @@ def run_paid_six_arm_episode(
                 diagnostics["static_index_perts_used_at_freeze"] = static_index_perts_at_freeze
                 diagnostics["static_index_sha256"] = static_index_sha256
                 diagnostics["static_index_size"] = len(static_index_specs)
+                diagnostics["static_prioritized_candidate_ids"] = list(static_prioritized_cids)
+                diagnostics["static_refit_out_of_index_discards"] = static_refit_out_of_index_discards
 
             if arm in DONOR_ENABLED_ARMS:
                 diagnostics["donor_bank_sha256"] = anon_bank["bank_sha256"] if anon_bank is not None else None
@@ -2390,6 +2531,7 @@ def run_paid_six_arm_episode(
                 "abstained": abstained,
                 "num_added": len(winner["rxns"]) if winner is not None else 0,
                 "train_smape": round(float(winner["train_smape"]), 6) if winner is not None else 1.0,
+                "total_cli_launches": total_cli_launches,
                 "budget": safe_broker.budget.receipt(),
                 "probe_log": list(safe_broker.probe_log),
                 "llm_slot_logs": llm_slot_logs,
@@ -2541,31 +2683,85 @@ def evaluate_pilot10_expansion_gates(
     paid_arms: Sequence[str] = PAID_SIX_ARMS,
     matched_twin_arm: str = "Zero_Token_Full_Twin_v2_Hard",
     all_comparators: Sequence[str] | None = None,
+    expected_pilot_model_ids: Sequence[str] = EXPECTED_PILOT10_MODEL_IDS,
+    required_comparators: Sequence[str] = REQUIRED_PILOT10_COMPARATORS,
     smape_tie_tol: float = 1e-4,
     f1_tie_tol: float = 1e-12,
     integrity_flags: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
     Evaluates ALL 6 frozen Pilot-10 -> Remaining-25 expansion gates from `03_web_diagnosis.md` Section 5,
-    plus family-equal and leave-one-family-out (LOFO) robustness diagnostics across the 7 Pilot-10 families.
+    strictly failing closed (`HOLD_STOP_AT_PILOT10`) whenever:
+      (a) distinct `model_id`s do not equal the exact 10 frozen Pilot-10 BioModels (rejects duplicates/subsets),
+      (b) ANY of the 11 registered comparators (`REQUIRED_PILOT10_COMPARATORS`) or `full_arm` is missing on any model, or
+      (c) ANY explicit required integrity receipt (`truth_false_vetoes == 0`, `uncharged_calls == 0`,
+          `deferred_scoring_enforced is True`, `distinct_secret_commitment is True`, `account_enforced == "zl701465"`)
+          is missing or failing.
     Failed submissions (`F1 = 0.0, SMAPE = 1.0`) remain in EVERY denominator!
     """
-    n_models = len(pilot_records)
-    if n_models == 0:
+    n_records_input = len(pilot_records)
+    if n_records_input == 0:
         raise ValueError("pilot_records cannot be empty")
 
+    # Deduplicate by `model_id` (first occurrence kept) so duplicate records can NEVER inflate recipient counts!
+    records_by_mid: dict[str, dict[str, Any]] = {}
+    duplicate_model_ids: list[str] = []
+    for rec in pilot_records:
+        mid = str(rec.get("model_id", ""))
+        if not mid:
+            continue
+        if mid in records_by_mid:
+            duplicate_model_ids.append(mid)
+        else:
+            records_by_mid[mid] = rec
+
+    unique_records = [records_by_mid[m] for m in sorted(records_by_mid.keys())]
+    distinct_mids = set(records_by_mid.keys())
+    expected_mids = set(str(m) for m in expected_pilot_model_ids)
+    exact_pilot10_models_ok = (
+        len(expected_mids) == 10
+        and n_records_input == 10
+        and len(distinct_mids) == 10
+        and len(duplicate_model_ids) == 0
+        and distinct_mids == expected_mids
+    )
+    missing_pilot_models = sorted(expected_mids - distinct_mids)
+    unexpected_pilot_models = sorted(distinct_mids - expected_mids)
+
+    n_denom = max(len(expected_mids), len(unique_records))
+
+    # Build complete comparator set (ALWAYS includes all 11 required comparators!)
+    discovered_comps: set[str] = set()
+    for rec in unique_records:
+        for arm_name in rec.get("arms", {}).keys():
+            if arm_name != full_arm:
+                discovered_comps.add(arm_name)
+    req_comp_list = [c for c in required_comparators if c != full_arm]
     if all_comparators is None:
-        comp_set: set[str] = set()
-        for rec in pilot_records:
-            for arm_name in rec.get("arms", {}).keys():
-                if arm_name != full_arm:
-                    comp_set.add(arm_name)
-        comparators = sorted(comp_set)
+        comparators = sorted(set(req_comp_list) | discovered_comps)
     else:
-        comparators = [c for c in all_comparators if c != full_arm]
+        comparators = sorted((set(req_comp_list) | {c for c in all_comparators if c != full_arm}))
 
     if not comparators:
         raise ValueError("At least one comparator arm is required for gate evaluation")
+
+    def _has_scored_arm(rec: dict[str, Any], arm_name: str) -> bool:
+        cell = rec.get("arms", {}).get(arm_name)
+        return isinstance(cell, dict) and isinstance(cell.get("score"), dict)
+
+    full_arm_missing_models = sorted(
+        m for m in expected_mids if (m not in records_by_mid or not _has_scored_arm(records_by_mid[m], full_arm))
+    )
+    full_arm_complete_ok = exact_pilot10_models_ok and (len(full_arm_missing_models) == 0)
+
+    missing_by_required_comparator: dict[str, list[str]] = {}
+    for req_c in req_comp_list:
+        miss_m = sorted(
+            m for m in expected_mids if (m not in records_by_mid or not _has_scored_arm(records_by_mid[m], req_c))
+        )
+        if miss_m:
+            missing_by_required_comparator[req_c] = miss_m
+    all_required_comparators_complete_ok = exact_pilot10_models_ok and (len(missing_by_required_comparator) == 0)
 
     def _get_f1(rec: dict[str, Any], arm_name: str) -> float:
         sc = rec.get("arms", {}).get(arm_name, {}).get("score", {})
@@ -2581,31 +2777,37 @@ def evaluate_pilot10_expansion_gates(
         diag = cell.get("diagnostics", {})
         if diag.get("auto_scaffold_fallback", False):
             return False
-        return bool(sc.get("locked", False) and sc.get("valid_scaffold", False) and sc.get("baseline_runnable", False) and sc.get("execution_ok", False))
+        return bool(
+            sc.get("locked", False)
+            and sc.get("valid_scaffold", False)
+            and sc.get("baseline_runnable", False)
+            and sc.get("execution_ok", False)
+        )
 
     # 1. Execution gate: >= 9/10 explicitly locked, validator-passing, baseline-executable per paid arm
-    req_exec_count = math.ceil(0.9 * n_models)
+    req_exec_count = math.ceil(0.9 * n_denom)
     exec_by_arm: dict[str, dict[str, Any]] = {}
     all_checked_arms = list(dict.fromkeys(list(paid_arms) + [full_arm] + comparators))
     for a_name in all_checked_arms:
-        ok_cnt = sum(1 for r in pilot_records if _is_exec_ok(r, a_name))
-        item_statuses = {
-            r["model_id"]: {
+        ok_cnt = sum(1 for r in unique_records if _is_exec_ok(r, a_name))
+        item_statuses = {}
+        for r in unique_records:
+            sc_r = r.get("arms", {}).get(a_name, {}).get("score", {})
+            item_statuses[r["model_id"]] = {
                 "execution_ok": _is_exec_ok(r, a_name),
-                "valid_hidden_items": int(r.get("arms", {}).get(a_name, {}).get("score", {}).get("valid_hidden_items", 0)),
-                "item_smapes": list(r.get("arms", {}).get(a_name, {}).get("score", {}).get("item_smapes", [])),
+                "valid_hidden_items": int(sc_r.get("valid_hidden_items", 0)),
+                "item_smapes": list(sc_r.get("item_smapes", [])),
+                "hidden_item_statuses": list(sc_r.get("hidden_item_statuses", [])),
             }
-            for r in pilot_records
-        }
         exec_by_arm[a_name] = {
             "executable_count": ok_cnt,
-            "total_models": n_models,
-            "passes_9_of_10": ok_cnt >= req_exec_count,
+            "total_models": n_denom,
+            "passes_9_of_10": exact_pilot10_models_ok and (ok_cnt >= req_exec_count),
             "per_model_hidden_items": item_statuses,
         }
-    paid_arms_present = [a for a in paid_arms if any(a in r.get("arms", {}) for r in pilot_records)]
     gate_execution_ok = (
-        len(paid_arms_present) == len(paid_arms)
+        exact_pilot10_models_ok
+        and full_arm_complete_ok
         and all(exec_by_arm[a]["executable_count"] >= req_exec_count for a in paid_arms)
     )
 
@@ -2616,8 +2818,15 @@ def evaluate_pilot10_expansion_gates(
     median_delta_s_by_comp: dict[str, float] = {}
 
     for comp in comparators:
-        diffs_f = [_get_f1(r, full_arm) - _get_f1(r, comp) for r in pilot_records]
-        diffs_s = [_get_smape(r, comp) - _get_smape(r, full_arm) for r in pilot_records]
+        comp_complete_here = all(_has_scored_arm(r, comp) and _has_scored_arm(r, full_arm) for r in unique_records)
+        if not comp_complete_here or not unique_records:
+            delta_f_by_comp[comp] = -1.0
+            median_delta_f_by_comp[comp] = -1.0
+            delta_s_by_comp[comp] = -1.0
+            median_delta_s_by_comp[comp] = -1.0
+            continue
+        diffs_f = [_get_f1(r, full_arm) - _get_f1(r, comp) for r in unique_records]
+        diffs_s = [_get_smape(r, comp) - _get_smape(r, full_arm) for r in unique_records]
         delta_f_by_comp[comp] = float(np.mean(diffs_f))
         median_delta_f_by_comp[comp] = float(np.median(diffs_f))
         delta_s_by_comp[comp] = float(np.mean(diffs_s))
@@ -2625,21 +2834,31 @@ def evaluate_pilot10_expansion_gates(
 
     worst_f_comp = min(comparators, key=lambda c: delta_f_by_comp[c])
     min_delta_f = delta_f_by_comp[worst_f_comp]
-    gate_structural_lift_ok = min_delta_f >= 0.05
+    gate_structural_lift_ok = (
+        exact_pilot10_models_ok
+        and full_arm_complete_ok
+        and all_required_comparators_complete_ok
+        and (min_delta_f >= 0.05)
+    )
 
     worst_s_comp = min(comparators, key=lambda c: delta_s_by_comp[c])
     min_delta_s = delta_s_by_comp[worst_s_comp]
-    gate_predictive_lift_ok = min_delta_s >= 0.03
+    gate_predictive_lift_ok = (
+        exact_pilot10_models_ok
+        and full_arm_complete_ok
+        and all_required_comparators_complete_ok
+        and (min_delta_s >= 0.03)
+    )
 
     # 4. Breadth vs engine-matched Zero-Token Full Twin (>= 6/10 strict wins on F1 AND >= 6/10 strict wins on SMAPE)
-    req_strict_wins = math.ceil(0.6 * n_models)
-    twin_present = all(matched_twin_arm in r.get("arms", {}) for r in pilot_records)
+    req_strict_wins = math.ceil(0.6 * n_denom)
+    twin_present = bool(unique_records) and all(_has_scored_arm(r, matched_twin_arm) for r in unique_records)
     strict_f1_win_models: list[str] = []
     strict_smape_win_models: list[str] = []
     f1_tie_models: list[str] = []
     smape_tie_models: list[str] = []
     if twin_present:
-        for r in pilot_records:
+        for r in unique_records:
             df = _get_f1(r, full_arm) - _get_f1(r, matched_twin_arm)
             ds = _get_smape(r, matched_twin_arm) - _get_smape(r, full_arm)
             if df > f1_tie_tol:
@@ -2651,7 +2870,9 @@ def evaluate_pilot10_expansion_gates(
             elif abs(ds) <= smape_tie_tol:
                 smape_tie_models.append(r["model_id"])
     gate_breadth_ok = (
-        twin_present
+        exact_pilot10_models_ok
+        and full_arm_complete_ok
+        and twin_present
         and len(strict_f1_win_models) >= req_strict_wins
         and len(strict_smape_win_models) >= req_strict_wins
     )
@@ -2662,7 +2883,7 @@ def evaluate_pilot10_expansion_gates(
     donor_locked_recipients: list[str] = []
     active_prospective_recipients: list[str] = []
 
-    for r in pilot_records:
+    for r in unique_records:
         mid = r["model_id"]
         f_cell = r.get("arms", {}).get(full_arm, {})
         diag = f_cell.get("diagnostics", {})
@@ -2692,33 +2913,50 @@ def evaluate_pilot10_expansion_gates(
             active_prospective_recipients.append(mid)
 
     gate_mechanism_ok = (
-        len(witness_recipients) >= 3
+        exact_pilot10_models_ok
+        and len(witness_recipients) >= 3
         and len(nontrivial_witness_recipients) >= 1
         and len(donor_locked_recipients) >= 2
         and len(active_prospective_recipients) >= 2
     )
 
-    # 6. Integrity Gate
-    flags = dict(integrity_flags or {})
-    gate_integrity_ok = (
-        int(flags.get("false_truth_vetoes", 0)) == 0
+    # 6. Integrity Gate (FAIL-CLOSED: all 5 explicit receipts MUST be present and passing!)
+    flags = dict(integrity_flags) if isinstance(integrity_flags, dict) else {}
+    missing_integrity_keys = [k for k in REQUIRED_INTEGRITY_RECEIPT_KEYS if k not in flags]
+    explicit_integrity_receipts_ok = (
+        len(missing_integrity_keys) == 0
+        and type(flags.get("truth_false_vetoes")) is int
+        and flags["truth_false_vetoes"] == 0
+        and type(flags.get("uncharged_calls")) is int
+        and flags["uncharged_calls"] == 0
+        and flags.get("deferred_scoring_enforced") is True
+        and flags.get("distinct_secret_commitment") is True
+        and flags.get("account_enforced") == PINNED_CODEX_ACCOUNT
         and not bool(flags.get("hidden_score_feedback_before_lock", False))
         and not bool(flags.get("cross_arm_state_leakage", False))
-        and int(flags.get("uncharged_calls", 0)) == 0
         and int(flags.get("post_result_substitutions", 0)) == 0
-        and bool(flags.get("only_zl701465_account_used", True))
-        and bool(flags.get("fresh_secret_differs_from_stage05", True))
+    )
+
+    gate_integrity_ok = (
+        exact_pilot10_models_ok
+        and full_arm_complete_ok
+        and all_required_comparators_complete_ok
+        and explicit_integrity_receipts_ok
     )
 
     # Family-Equal & Leave-One-Family-Out (LOFO) Diagnostics across the 7 Pilot-10 family groups
-    families = sorted({str(r.get("family_id", r["model_id"])) for r in pilot_records})
+    families = sorted({str(r.get("family_id", r["model_id"])) for r in unique_records})
     family_equal_delta_f: dict[str, float] = {}
     family_equal_delta_s: dict[str, float] = {}
     for comp in comparators:
+        if not all(_has_scored_arm(r, comp) and _has_scored_arm(r, full_arm) for r in unique_records):
+            family_equal_delta_f[comp] = -1.0
+            family_equal_delta_s[comp] = -1.0
+            continue
         fam_means_f = []
         fam_means_s = []
         for fid in families:
-            f_rows = [r for r in pilot_records if str(r.get("family_id", r["model_id"])) == fid]
+            f_rows = [r for r in unique_records if str(r.get("family_id", r["model_id"])) == fid]
             fam_means_f.append(float(np.mean([_get_f1(r, full_arm) - _get_f1(r, comp) for r in f_rows])))
             fam_means_s.append(float(np.mean([_get_smape(r, comp) - _get_smape(r, full_arm) for r in f_rows])))
         family_equal_delta_f[comp] = round(float(np.mean(fam_means_f)), 6)
@@ -2726,11 +2964,25 @@ def evaluate_pilot10_expansion_gates(
 
     leave_one_family_out: dict[str, dict[str, Any]] = {}
     for omitted_fid in families:
-        kept = [r for r in pilot_records if str(r.get("family_id", r["model_id"])) != omitted_fid]
+        kept = [r for r in unique_records if str(r.get("family_id", r["model_id"])) != omitted_fid]
         if not kept:
             continue
-        lofo_df = {c: float(np.mean([_get_f1(r, full_arm) - _get_f1(r, c) for r in kept])) for c in comparators}
-        lofo_ds = {c: float(np.mean([_get_smape(r, c) - _get_smape(r, full_arm) for r in kept])) for c in comparators}
+        lofo_df = {
+            c: (
+                float(np.mean([_get_f1(r, full_arm) - _get_f1(r, c) for r in kept]))
+                if all(_has_scored_arm(r, c) and _has_scored_arm(r, full_arm) for r in kept)
+                else -1.0
+            )
+            for c in comparators
+        }
+        lofo_ds = {
+            c: (
+                float(np.mean([_get_smape(r, c) - _get_smape(r, full_arm) for r in kept]))
+                if all(_has_scored_arm(r, c) and _has_scored_arm(r, full_arm) for r in kept)
+                else -1.0
+            )
+            for c in comparators
+        }
         leave_one_family_out[omitted_fid] = {
             "n_remaining_models": len(kept),
             "min_delta_f1": round(min(lofo_df.values()), 6),
@@ -2749,12 +3001,23 @@ def evaluate_pilot10_expansion_gates(
     )
 
     return {
-        "n_models": n_models,
+        "n_models": len(unique_records),
+        "n_records_input": n_records_input,
         "n_families": len(families),
         "full_arm": full_arm,
         "matched_twin_arm": matched_twin_arm,
         "comparators_evaluated": comparators,
         "frozen_smape_tie_tolerance": smape_tie_tol,
+        "completeness_checks": {
+            "exact_pilot10_models_ok": exact_pilot10_models_ok,
+            "duplicate_model_ids": duplicate_model_ids,
+            "missing_pilot_models": missing_pilot_models,
+            "unexpected_pilot_models": unexpected_pilot_models,
+            "full_arm_complete_ok": full_arm_complete_ok,
+            "full_arm_missing_models": full_arm_missing_models,
+            "all_11_required_comparators_complete_ok": all_required_comparators_complete_ok,
+            "missing_by_required_comparator": missing_by_required_comparator,
+        },
         "gates": {
             "execution": {
                 "pass": gate_execution_ok,
@@ -2801,6 +3064,8 @@ def evaluate_pilot10_expansion_gates(
             },
             "integrity": {
                 "pass": gate_integrity_ok,
+                "explicit_integrity_receipts_ok": explicit_integrity_receipts_ok,
+                "missing_required_integrity_keys": missing_integrity_keys,
                 "flags_checked": flags,
             },
         },

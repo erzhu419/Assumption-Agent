@@ -1,18 +1,20 @@
 """
 Hegel v2 SciGym — Clock 5–12 Pilot-10 Runner (`mock_parity`, `engine_matched_controls`, `pilot10_live`).
 
-Guarantees (`03_web_diagnosis.md` & `04_triage_decision.md`):
+Guarantees (`03_web_diagnosis.md`, `02_codex_audit.md` & `04_triage_decision.md`):
   1. Enforces `CODEX_ROUTER_ACCOUNT=zl701465` at startup in `pilot10_live` mode (strictly fail-closed).
   2. Executes every `(model_id, arm)` episode in an isolated `multiprocessing` `spawn` worker process
      (`maxtasksperchild=1`) so `time.process_time()` is strictly per-episode and zero cross-arm state leaks.
   3. Freezes the independent 256-bit `clock5_12_paired_eval_secret.json` + 10 x 8 hidden panel commitments
      and runs the full-menu private truth shadow check BEFORE any episode starts, while NEVER passing hidden
      panel overrides or secrets to any worker subprocess, controller, or LLM.
-  4. Persists atomic per-`(model_id, arm)` lock checkpoints (`locked_xml`, `locked_xml_sha256`, `budget`)
-     so restarts are idempotent and NEVER re-burn finished paid calls.
-  5. Enforces strict **deferred scoring**: executes & locks ALL paid cells and control comparators FIRST,
+  4. Persists atomic per-`(model_id, arm)` lock checkpoints strictly bound to `(mode, model_id, arm, effort,
+     panel_manifest_sha256, expected_slots, actual_slots, total_cli_launches, locked_xml_sha256)` so restarts
+     are idempotent while rejecting mock/wrong-mode/wrong-manifest/zero-slot records at both load and barrier!
+  5. Computes `uncharged_calls` directly from actual slot & episode CLI launch receipts (NEVER hardcoded).
+  6. Enforces strict **deferred scoring**: executes & locks ALL paid cells and control comparators FIRST,
      and runs hidden-panel evaluation, modifier-mismatch auditing, and 6-gate expansion evaluation ONLY
-     AFTER all locks are finalized on disk.
+     AFTER all bound lock checkpoints pass the deferred-scoring barrier.
 """
 
 from __future__ import annotations
@@ -24,7 +26,7 @@ import multiprocessing as mp
 import os
 from pathlib import Path
 import time
-from typing import Any
+from typing import Any, Iterable
 
 import numpy as np
 
@@ -101,20 +103,112 @@ def _checkpoint_path(checkpoint_dir: Path, namespace: str, model_id: str, arm: s
     return checkpoint_dir / f"{safe_ns}__{model_id}__{arm}.json"
 
 
-def _load_valid_checkpoint(path: Path) -> dict[str, Any] | None:
-    if not path.exists():
+def compute_uncharged_calls_for_cell(cell: dict[str, Any]) -> int:
+    """
+    Computes uncharged / excess CLI launches directly from actual slot & episode launch receipts
+    (NEVER hardcoded!).
+      - Paid 4-slot episode: any slot with `cli_launches > 1`, any `total_cli_launches > 4`, or any
+        extra slot log entry above 4 counts as uncharged calls.
+      - Control 0-LLM episode: any CLI launch or slot entry (`> 0`) counts as uncharged calls.
+    """
+    slot_logs = cell.get("llm_slot_logs")
+    if not isinstance(slot_logs, list):
+        slot_logs = []
+    kind = str(cell.get("cell_kind", "paid" if cell.get("arm") in PAID_SIX_ARMS else "control"))
+    sum_slot_launches = sum(max(0, int(s.get("cli_launches", 1))) for s in slot_logs)
+    raw_total = cell.get("total_cli_launches")
+    if raw_total is None:
+        raw_total = (cell.get("diagnostics") or {}).get("total_cli_launches", sum_slot_launches)
+    ep_total_launches = int(raw_total)
+
+    if kind == "control":
+        return max(0, ep_total_launches, sum_slot_launches, len(slot_logs))
+
+    per_slot_excess = sum(max(0, int(s.get("cli_launches", 1)) - 1) for s in slot_logs)
+    slot_sum_excess = max(0, sum_slot_launches - 4)
+    ep_total_excess = max(0, ep_total_launches - 4)
+    extra_slot_entries = max(0, len(slot_logs) - 4)
+    return max(per_slot_excess, slot_sum_excess, ep_total_excess, extra_slot_entries)
+
+
+def compute_total_uncharged_calls(cells: Iterable[dict[str, Any]]) -> int:
+    """Sums `compute_uncharged_calls_for_cell` across all cells in a run."""
+    return sum(compute_uncharged_calls_for_cell(c) for c in cells)
+
+
+def _load_valid_checkpoint(
+    path: Path,
+    *,
+    expected_mode: str,
+    expected_model_id: str,
+    expected_arm: str,
+    expected_effort: str,
+    expected_manifest_sha256: str,
+    expected_slots: int,
+) -> dict[str, Any] | None:
+    """
+    Fail-closed bound checkpoint validator:
+      - Verifies exact binding to `(mode, model_id, arm, effort, panel_manifest_sha256, expected_slots)`.
+      - Verifies `actual_slots == len(llm_slot_logs) == expected_slots` with ordered slot indices `0..expected_slots-1`.
+      - Rejects mock checkpoints in live runs, 0-slot records on paid arms, mismatched panel manifests,
+        corrupted XML SHA-256 digests, and non-`zl701465` account receipts in `pilot10_live`.
+    """
+    if not path.exists() or not expected_manifest_sha256:
         return None
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        if data.get("status") != "locked_complete":
+        if not isinstance(data, dict) or data.get("status") != "locked_complete":
             return None
-        xml = data.get("pred_xml")
-        sha = data.get("locked_xml_sha256")
-        if xml is None:
-            if sha is not None:
+        if data.get("mode") != expected_mode:
+            return None
+        if data.get("model_id") != expected_model_id:
+            return None
+        if data.get("arm") != expected_arm:
+            return None
+        if data.get("effort") != expected_effort:
+            return None
+        if data.get("panel_manifest_sha256") != expected_manifest_sha256:
+            return None
+        if data.get("expected_slots") != expected_slots:
+            return None
+
+        slot_logs = data.get("llm_slot_logs")
+        if not isinstance(slot_logs, list) or len(slot_logs) != expected_slots:
+            return None
+        if data.get("actual_slots") != expected_slots:
+            return None
+        if [s.get("slot") for s in slot_logs if isinstance(s, dict)] != list(range(expected_slots)):
+            return None
+
+        total_launches = data.get("total_cli_launches")
+        if not isinstance(total_launches, int) or isinstance(total_launches, bool):
+            return None
+        if expected_slots == 0:
+            if total_launches != 0:
                 return None
         else:
-            if hashlib.sha256(str(xml).encode("utf-8")).hexdigest() != sha:
+            slot_launches = [s.get("cli_launches") for s in slot_logs]
+            if any((not isinstance(x, int) or isinstance(x, bool) or x < 1) for x in slot_launches):
+                return None
+            if total_launches != sum(int(x) for x in slot_launches) or total_launches < expected_slots:
+                return None
+            if expected_mode == "pilot10_live":
+                if any(s.get("account") != PINNED_CODEX_ACCOUNT for s in slot_logs):
+                    return None
+
+        if not isinstance(data.get("budget"), dict):
+            return None
+
+        xml = data.get("pred_xml")
+        sha = data.get("locked_xml_sha256")
+        abstained = data.get("abstained")
+        if xml is None:
+            if sha is not None or abstained is not True:
+                return None
+        else:
+            if not isinstance(xml, str) or abstained is not False:
+                return None
+            if hashlib.sha256(xml.encode("utf-8")).hexdigest() != sha:
                 return None
         return data
     except Exception:
@@ -132,7 +226,7 @@ def _deterministic_parity_responder(prompt: str, slot_meta: dict[str, Any]) -> d
     """
     Zero-cost deterministic responder for `--mode mock_parity` that parses ONLY the public
     `EPISODE_CONTEXT_JSON` inside `prompt` and exercises all 4 slots, probe selections, reflections,
-    modifier ablations, and terminal lock cleanly.
+    Static candidate prioritization, modifier ablations, and terminal lock cleanly.
     """
     arm = str(slot_meta.get("arm", ""))
     slot = int(slot_meta.get("slot", 0))
@@ -161,7 +255,9 @@ def _deterministic_parity_responder(prompt: str, slot_meta: dict[str, Any]) -> d
         }
 
     if slot in (0, 1, 2):
-        if not (arm == "Static_Indexed_Union" and slot >= 1):
+        if arm == "Static_Indexed_Union" and slot >= 1:
+            out["prioritize_candidate_ids"] = [c["candidate_id"] for c in eval_cands[:2] if "candidate_id" in c]
+        else:
             bundles: list[dict[str, Any]] = []
             if donor_insts:
                 d0 = donor_insts[min(slot, len(donor_insts) - 1)]
@@ -209,7 +305,6 @@ def _deterministic_parity_responder(prompt: str, slot_meta: dict[str, Any]) -> d
         if arm in ("Flat_ReAct", "Flat_Reflexion") and slot in (0, 1) and avail_probes:
             out["choose_probe_condition_id"] = avail_probes[0]["condition_id"]
 
-        # Exercise budgeted modifier ablation when a candidate has a modifier reaction
         if slot in (1, 2):
             for c_item in eval_cands:
                 for r_idx, rx_em in enumerate(c_item.get("emitted_reactions", [])):
@@ -231,20 +326,44 @@ def _execute_single_cell_worker(task: dict[str, Any]) -> dict[str, Any]:
     NOTE: Receives ZERO hidden panel overrides and ZERO evaluation secrets!
     """
     checkpoint_file = Path(task["checkpoint_path"])
-    cached = _load_valid_checkpoint(checkpoint_file)
+    mid = str(task["model_id"])
+    arm = str(task["arm"])
+    kind = str(task["cell_kind"])  # "control" or "paid"
+    mode = str(task["mode"])
+    effort = str(task["effort"])
+    panel_manifest_sha256 = str(task["panel_manifest_sha256"])
+    expected_slots = int(task["expected_slots"])
+
+    cached = _load_valid_checkpoint(
+        checkpoint_file,
+        expected_mode=mode,
+        expected_model_id=mid,
+        expected_arm=arm,
+        expected_effort=effort,
+        expected_manifest_sha256=panel_manifest_sha256,
+        expected_slots=expected_slots,
+    )
     if cached is not None:
         cached_meta = dict(cached)
         cached_meta["reused_from_checkpoint"] = True
         return cached_meta
 
     t0 = time.perf_counter()
-    mid = str(task["model_id"])
-    arm = str(task["arm"])
-    kind = str(task["cell_kind"])  # "control" or "paid"
     truth_xml = Path(task["truth_xml_path"]).read_text(encoding="utf-8")
     partial_xml = Path(task["partial_xml_path"]).read_text(encoding="utf-8")
     sedml = parse_sedml_uniform_timecourse(Path(task["sedml_path"]).read_text(encoding="utf-8"))
     exported_bank = task.get("exported_donor_bank")
+
+    common_binding = {
+        "status": "locked_complete",
+        "cell_kind": kind,
+        "mode": mode,
+        "model_id": mid,
+        "arm": arm,
+        "effort": effort,
+        "panel_manifest_sha256": panel_manifest_sha256,
+        "expected_slots": expected_slots,
+    }
 
     if kind == "control":
         if arm == "Scaffold_Only_Shortcut":
@@ -252,10 +371,9 @@ def _execute_single_cell_worker(task: dict[str, Any]) -> dict[str, Any]:
             out = run_scaffold_only_shortcut(partial_xml, sedml, broker=broker)
             pred_xml = broker.locked_submission_xml
             payload = {
-                "status": "locked_complete",
-                "cell_kind": "control",
-                "model_id": mid,
-                "arm": arm,
+                **common_binding,
+                "actual_slots": 0,
+                "total_cli_launches": 0,
                 "pred_xml": pred_xml,
                 "locked_xml_sha256": hashlib.sha256(pred_xml.encode("utf-8")).hexdigest() if pred_xml is not None else None,
                 "abstained": pred_xml is None,
@@ -272,10 +390,9 @@ def _execute_single_cell_worker(task: dict[str, Any]) -> dict[str, Any]:
             out = run_native_sindy_b2_anchor(broker)
             pred_xml = broker.locked_submission_xml
             payload = {
-                "status": "locked_complete",
-                "cell_kind": "control",
-                "model_id": mid,
-                "arm": arm,
+                **common_binding,
+                "actual_slots": 0,
+                "total_cli_launches": 0,
                 "pred_xml": pred_xml,
                 "locked_xml_sha256": hashlib.sha256(pred_xml.encode("utf-8")).hexdigest() if pred_xml is not None else None,
                 "abstained": pred_xml is None,
@@ -292,10 +409,9 @@ def _execute_single_cell_worker(task: dict[str, Any]) -> dict[str, Any]:
             out = run_classical_sindy_tminus(broker)
             pred_xml = broker.locked_submission_xml
             payload = {
-                "status": "locked_complete",
-                "cell_kind": "control",
-                "model_id": mid,
-                "arm": arm,
+                **common_binding,
+                "actual_slots": 0,
+                "total_cli_launches": 0,
                 "pred_xml": pred_xml,
                 "locked_xml_sha256": hashlib.sha256(pred_xml.encode("utf-8")).hexdigest() if pred_xml is not None else None,
                 "abstained": pred_xml is None,
@@ -312,10 +428,9 @@ def _execute_single_cell_worker(task: dict[str, Any]) -> dict[str, Any]:
             out = run_zero_token_full_twin(broker, donor_bank=exported_bank, recipient_family="__anonymized__")
             pred_xml = broker.locked_submission_xml
             payload = {
-                "status": "locked_complete",
-                "cell_kind": "control",
-                "model_id": mid,
-                "arm": arm,
+                **common_binding,
+                "actual_slots": 0,
+                "total_cli_launches": 0,
                 "pred_xml": pred_xml,
                 "locked_xml_sha256": hashlib.sha256(pred_xml.encode("utf-8")).hexdigest() if pred_xml is not None else None,
                 "abstained": pred_xml is None,
@@ -332,10 +447,9 @@ def _execute_single_cell_worker(task: dict[str, Any]) -> dict[str, Any]:
             out = run_classical_sindy_tminus_v2_hard(broker)
             pred_xml = broker.locked_submission_xml
             payload = {
-                "status": "locked_complete",
-                "cell_kind": "control",
-                "model_id": mid,
-                "arm": arm,
+                **common_binding,
+                "actual_slots": 0,
+                "total_cli_launches": 0,
                 "pred_xml": pred_xml,
                 "locked_xml_sha256": hashlib.sha256(pred_xml.encode("utf-8")).hexdigest() if pred_xml is not None else None,
                 "abstained": bool(out.get("abstained", pred_xml is None)),
@@ -352,10 +466,9 @@ def _execute_single_cell_worker(task: dict[str, Any]) -> dict[str, Any]:
             out = run_zero_token_full_twin_v2_hard(broker, donor_bank=exported_bank, recipient_family="__anonymized__")
             pred_xml = broker.locked_submission_xml
             payload = {
-                "status": "locked_complete",
-                "cell_kind": "control",
-                "model_id": mid,
-                "arm": arm,
+                **common_binding,
+                "actual_slots": 0,
+                "total_cli_launches": 0,
                 "pred_xml": pred_xml,
                 "locked_xml_sha256": hashlib.sha256(pred_xml.encode("utf-8")).hexdigest() if pred_xml is not None else None,
                 "abstained": bool(out.get("abstained", pred_xml is None)),
@@ -370,17 +483,27 @@ def _execute_single_cell_worker(task: dict[str, Any]) -> dict[str, Any]:
         else:
             raise ValueError(f"Unknown control arm: {arm}")
     elif kind == "paid":
-        mode = str(task["mode"])
-        effort = str(task["effort"])
         if mode == "pilot10_live":
             acct = os.environ.get("CODEX_ROUTER_ACCOUNT", "").strip()
             if acct != PINNED_CODEX_ACCOUNT:
                 raise RuntimeError(
                     f"Worker account check failed in pilot10_live: CODEX_ROUTER_ACCOUNT={acct!r} != {PINNED_CODEX_ACCOUNT!r}"
                 )
-            llm_client: Any = CodexCLIZl701465Client(model="gpt-6.2-sol", effort=effort)
+            llm_client: Any = CodexCLIZl701465Client(
+                model="gpt-6.2-sol",
+                effort=effort,
+                max_input_tokens=12000,
+                max_output_tokens=2000,
+                timeout_sec=240,
+                max_transport_retries=0,
+            )
         elif mode == "mock_parity":
-            llm_client = ScriptedMockLLMClient(_deterministic_parity_responder, effort=effort)
+            llm_client = ScriptedMockLLMClient(
+                _deterministic_parity_responder,
+                effort=effort,
+                max_input_tokens=12000,
+                max_output_tokens=2000,
+            )
         else:
             raise ValueError(f"Unexpected paid task mode: {mode}")
 
@@ -391,14 +514,16 @@ def _execute_single_cell_worker(task: dict[str, Any]) -> dict[str, Any]:
             llm_client,
             model_id=mid,
             exported_donor_bank=exported_bank if arm in DONOR_ENABLED_ARMS else None,
-            recipient_family=None,  # Already exported & stripped before worker dispatch!
+            recipient_family=None,
+        )
+        slot_logs = ep_out["llm_slot_logs"]
+        total_cli_launches = int(
+            ep_out.get("total_cli_launches", sum(int(s.get("cli_launches", 1)) for s in slot_logs))
         )
         payload = {
-            "status": "locked_complete",
-            "cell_kind": "paid",
-            "mode": mode,
-            "model_id": mid,
-            "arm": arm,
+            **common_binding,
+            "actual_slots": len(slot_logs),
+            "total_cli_launches": total_cli_launches,
             "pred_xml": ep_out["pred_xml"],
             "locked_xml_sha256": ep_out["locked_xml_sha256"],
             "locked_executable_struct_hash": ep_out["locked_executable_struct_hash"],
@@ -407,7 +532,7 @@ def _execute_single_cell_worker(task: dict[str, Any]) -> dict[str, Any]:
             "train_smape": ep_out["train_smape"],
             "budget": ep_out["budget"],
             "probe_log": ep_out["probe_log"],
-            "llm_slot_logs": ep_out["llm_slot_logs"],
+            "llm_slot_logs": slot_logs,
             "diagnostics": ep_out["diagnostics"],
             "wall_sec": round(time.perf_counter() - t0, 4),
         }
@@ -499,10 +624,10 @@ def run_pipeline(
     # Phase 1: Evaluator-side preflight (frozen Clock 5-12 panels + truth menu shadow audit + Option-A donor banks)
     panel_manifest_path = checkpoint_dir.parent / "clock5_12_pilot10_frozen_panel_manifest.json"
     pilot_panel_pack = build_clock5_12_frozen_pilot_panels(instances, split, manifest_path=panel_manifest_path)
+    panel_manifest_sha256 = str(pilot_panel_pack["manifest"]["manifest_sha256"])
     panels_by_model: dict[str, dict[str, Any]] = dict(pilot_panel_pack["panels_by_model"])
 
     if effective_scope == "all35":
-        # For Remaining-25 in 0-LLM engine_matched_controls saturation check, generate panels with the Clock 5-12 secret
         sec_hex, _ = load_or_create_private_panel_secret("clock5_12_paired_eval_secret.json")
         for mid in target_models:
             if mid not in panels_by_model:
@@ -528,15 +653,19 @@ def run_pipeline(
 
     # Phase 2: Build cell task queue (ZERO hidden panel overrides or secrets included in task dicts!)
     tasks: list[dict[str, Any]] = []
+    control_ns = f"{mode}_{effort}_controls"
+    paid_ns = f"{mode}_{effort}_paid"
     for mid in target_models:
         inst = by_id[mid]
-        fam = split["model_to_family"][mid]
         exp_bank = exported_banks_by_model[mid]
         for c_arm in ALL_CONTROL_ARMS:
-            ckpt = _checkpoint_path(checkpoint_dir, "controls_v2", mid, c_arm)
+            ckpt = _checkpoint_path(checkpoint_dir, control_ns, mid, c_arm)
             tasks.append({
                 "cell_kind": "control",
                 "mode": mode,
+                "effort": effort,
+                "panel_manifest_sha256": panel_manifest_sha256,
+                "expected_slots": 0,
                 "model_id": mid,
                 "arm": c_arm,
                 "truth_xml_path": str(inst["truth_xml_path"]),
@@ -546,13 +675,14 @@ def run_pipeline(
                 "checkpoint_path": str(ckpt),
             })
         if mode in ("mock_parity", "pilot10_live"):
-            paid_ns = f"pilot10_live_{effort}" if mode == "pilot10_live" else f"mock_parity_{effort}"
             for p_arm in PAID_SIX_ARMS:
                 ckpt = _checkpoint_path(checkpoint_dir, paid_ns, mid, p_arm)
                 tasks.append({
                     "cell_kind": "paid",
                     "mode": mode,
                     "effort": effort,
+                    "panel_manifest_sha256": panel_manifest_sha256,
+                    "expected_slots": 4,
                     "model_id": mid,
                     "arm": p_arm,
                     "truth_xml_path": str(inst["truth_xml_path"]),
@@ -582,12 +712,23 @@ def run_pipeline(
                 flush=True,
             )
 
-    # STRICT DEFERRED-SCORING BARRIER: verify EVERY expected cell locked before ANY hidden panel scoring starts!
+    # STRICT DEFERRED-SCORING BARRIER: verify EVERY expected cell locked & matches full bound metadata before scoring!
     if len(locked_cells) != len(tasks):
         raise RuntimeError(f"Deferred scoring barrier failed: locked {len(locked_cells)}/{len(tasks)} cells")
     for t_spec in tasks:
-        if _load_valid_checkpoint(Path(t_spec["checkpoint_path"])) is None:
-            raise RuntimeError(f"Missing or corrupt persisted lock checkpoint: {t_spec['checkpoint_path']}")
+        verified_ckpt = _load_valid_checkpoint(
+            Path(t_spec["checkpoint_path"]),
+            expected_mode=str(t_spec["mode"]),
+            expected_model_id=str(t_spec["model_id"]),
+            expected_arm=str(t_spec["arm"]),
+            expected_effort=str(t_spec["effort"]),
+            expected_manifest_sha256=str(t_spec["panel_manifest_sha256"]),
+            expected_slots=int(t_spec["expected_slots"]),
+        )
+        if verified_ckpt is None:
+            raise RuntimeError(
+                f"Deferred scoring barrier rejected missing or unbound lock checkpoint: {t_spec['checkpoint_path']}"
+            )
 
     # Phase 3: Evaluator-Only Deferred Hidden-Panel Scoring & Modifier-Mismatch Audit
     arms_in_run = list(ALL_CONTROL_ARMS) + (list(PAID_SIX_ARMS) if mode in ("mock_parity", "pilot10_live") else [])
@@ -613,8 +754,9 @@ def run_pipeline(
             sc = score_locked_submission(t_xml, p_xml, pred_xml, sedml, panel, reject_inert=True)
             mod_audit = audit_modifier_mismatch(t_xml, p_xml, pred_xml)
             slot_logs = cell.get("llm_slot_logs", [])
+            cell_launches = int(cell.get("total_cli_launches", len(slot_logs)))
             if mode == "pilot10_live" and cell["cell_kind"] == "paid":
-                paid_llm_calls_total += len(slot_logs)
+                paid_llm_calls_total += cell_launches
                 if any(s.get("account") != PINNED_CODEX_ACCOUNT for s in slot_logs):
                     only_zl_account = False
 
@@ -623,6 +765,8 @@ def run_pipeline(
                 "abstained": cell["abstained"],
                 "num_added": cell["num_added"],
                 "train_smape": cell["train_smape"],
+                "actual_slots": cell["actual_slots"],
+                "total_cli_launches": cell_launches,
                 "wall_sec": cell["wall_sec"],
                 "reused_from_checkpoint": bool(cell.get("reused_from_checkpoint", False)),
                 "budget": cell["budget"],
@@ -642,11 +786,12 @@ def run_pipeline(
             "arms": arm_entries,
         })
 
+    computed_uncharged_calls = compute_total_uncharged_calls(locked_cells.values())
+
     pilot_set = set(split["pilot_10"])
     agg_pilot = {a: _aggregate_scored_arm(records, a, pilot_set) for a in arms_in_run}
     agg_target = {a: _aggregate_scored_arm(records, a, None) for a in arms_in_run}
 
-    # Classical non-saturation check across all evaluated control arms
     saturated_controls = [
         c_arm
         for c_arm in ALL_CONTROL_ARMS
@@ -656,22 +801,24 @@ def run_pipeline(
     gate_eval: dict[str, Any] | None = None
     if mode in ("mock_parity", "pilot10_live"):
         pilot_recs = [r for r in records if r["model_id"] in pilot_set]
+        truth_fv = int(shadow_audit["cons_false_vetoes"]) + int(shadow_audit["causal_false_vetoes"])
+        distinct_commit = bool(pilot_panel_pack["manifest"]["distinct_from_stage05_commitment"])
         integrity_flags = {
-            "false_truth_vetoes": int(shadow_audit["cons_false_vetoes"]) + int(shadow_audit["causal_false_vetoes"]),
+            "truth_false_vetoes": truth_fv,
+            "uncharged_calls": int(computed_uncharged_calls),
+            "deferred_scoring_enforced": True,
+            "distinct_secret_commitment": distinct_commit,
+            "account_enforced": PINNED_CODEX_ACCOUNT if only_zl_account else "ACCOUNT_MISMATCH",
             "hidden_score_feedback_before_lock": False,
             "cross_arm_state_leakage": False,
-            "uncharged_calls": 0,
             "post_result_substitutions": 0,
-            "only_zl701465_account_used": only_zl_account,
-            "fresh_secret_differs_from_stage05": bool(
-                pilot_panel_pack["manifest"]["distinct_from_stage05_commitment"]
-            ),
         }
         gate_eval = evaluate_pilot10_expansion_gates(
             pilot_recs,
             full_arm="Hegel_v2_Full",
             paid_arms=PAID_SIX_ARMS,
             matched_twin_arm="Zero_Token_Full_Twin_v2_Hard",
+            expected_pilot_model_ids=pilot_models,
             integrity_flags=integrity_flags,
         )
 
@@ -681,7 +828,8 @@ def run_pipeline(
         "effort": effort,
         "workers": workers,
         "paid_llm_calls_spent": paid_llm_calls_total,
-        "account_enforced": PINNED_CODEX_ACCOUNT,
+        "uncharged_calls": int(computed_uncharged_calls),
+        "account_enforced": PINNED_CODEX_ACCOUNT if only_zl_account else "ACCOUNT_MISMATCH",
         "deferred_scoring_enforced": True,
         "hidden_panel_manifest": pilot_panel_pack["manifest"],
         "pilot_action_menu_truth_shadow_audit": {

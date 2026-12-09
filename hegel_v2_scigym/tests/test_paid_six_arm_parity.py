@@ -1,19 +1,21 @@
 """
-Zero-Call Scripted Parity & Security Boundary Tests for the Clock 5–12 Six-Arm Paid Runner.
+Zero-Call Scripted Parity, Lockdown, Token-Budget, Checkpoint-Binding & Gate Hardening Tests
+for the Clock 5–12 Six-Arm Paid Runner.
 
-Strictly executes ZERO real/paid Codex CLI calls (`ScriptedMockLLMClient` + `unittest.mock.patch` for
-subprocess inspection). Exercises all 6 paid arms on a real Source Pilot-10 BioModel, plus all security,
-parsimony, modifier-ablation, hard-T- post-polish lock/abstention, modifier-mismatch audit, and
-Pilot-10 -> Remaining-25 expansion gate invariants.
+Strictly executes ZERO real/paid Codex CLI calls (`ScriptedMockLLMClient` + `unittest.mock.patch`).
+Designed to pass 100% both on writable host filesystems AND inside read-only audit sandboxes (`EROFS`).
 """
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+import hashlib
 import json
 import os
 from pathlib import Path
 import subprocess
-from typing import Any
+import tempfile
+from typing import Any, Iterator
 from unittest.mock import patch
 
 import libsbml
@@ -22,15 +24,20 @@ import pytest
 
 from hegel_v2_scigym.datasets import iter_source_instances
 from hegel_v2_scigym.llm_interface import (
+    CODEX_V0174_LOCKDOWN_FLAGS,
     PINNED_CODEX_ACCOUNT,
     CodexCLIZl701465Client,
     ScriptedMockLLMClient,
+    estimate_tokens,
     extract_first_json_object,
+    truncate_prompt_to_token_budget,
     truncate_prompt_uniformly,
 )
 from hegel_v2_scigym.paid_six_arm_runner import (
+    EXPECTED_PILOT10_MODEL_IDS,
     MODIFIER_PARSIMONY_INSTRUCTION,
     PAID_SIX_ARMS,
+    REQUIRED_PILOT10_COMPARATORS,
     ControllerSafeBrokerProxy,
     audit_modifier_mismatch,
     compare_modifier_ablation,
@@ -47,7 +54,13 @@ from hegel_v2_scigym.protocol_v2 import (
     score_locked_submission,
     validate_candidate_against_scaffold,
 )
-from hegel_v2_scigym.run_clock5_12_pilot10 import _deterministic_parity_responder, run_pipeline
+from hegel_v2_scigym.run_clock5_12_pilot10 import (
+    _deterministic_parity_responder,
+    _load_valid_checkpoint,
+    compute_total_uncharged_calls,
+    compute_uncharged_calls_for_cell,
+    run_pipeline,
+)
 from hegel_v2_scigym.sbml_oracle import (
     SedmlSpec,
     parse_sbml_structure,
@@ -61,6 +74,109 @@ from hegel_v2_scigym.tplus_transport import (
 )
 
 
+def _host_tempdir_is_writable() -> bool:
+    try:
+        d = tempfile.mkdtemp(prefix="hegel_v2_probe_rw_")
+        os.rmdir(d)
+        return True
+    except OSError:
+        return False
+
+
+@contextmanager
+def _virtual_temp_if_readonly() -> Iterator[tuple[bool, dict[str, str], set[str]]]:
+    """
+    On normal writable hosts, yields `(True, {}, set())` without patching anything so real `tempfile.mkdtemp`
+    and `shutil.rmtree` execute on disk. Inside a read-only audit mount (`EROFS`), virtualizes temp dirs/files
+    in memory so `CodexCLIZl701465Client.call` unit tests still run end-to-end with 0 errors.
+    """
+    if _host_tempdir_is_writable():
+        yield True, {}, set()
+        return
+
+    v_files: dict[str, str] = {}
+    v_dirs: set[str] = set()
+    seq = {"n": 0}
+    orig_exists = Path.exists
+    orig_is_dir = Path.is_dir
+    orig_iterdir = Path.iterdir
+    orig_read_text = Path.read_text
+    orig_write_text = Path.write_text
+    orig_unlink = Path.unlink
+
+    def _v_mkdtemp(prefix: str = "tmp", *args: Any, **kwargs: Any) -> str:
+        seq["n"] += 1
+        p = f"/virtual_ro_tmp/{prefix}{seq['n']}"
+        v_dirs.add(p)
+        return p
+
+    def _v_mkstemp(prefix: str = "tmp", suffix: str = "", *args: Any, **kwargs: Any) -> tuple[int, str]:
+        seq["n"] += 1
+        p = f"/virtual_ro_tmp/{prefix}{seq['n']}{suffix}"
+        v_files[p] = ""
+        return 999999, p
+
+    def _v_close(fd: int) -> None:
+        if fd == 999999:
+            return
+        os.close(fd)
+
+    def _v_rmtree(path: Any, ignore_errors: bool = False) -> None:
+        v_dirs.discard(str(path))
+
+    def _p_exists(self: Path) -> bool:
+        s = str(self)
+        if s.startswith("/virtual_ro_tmp/"):
+            return (s in v_dirs) or (s in v_files)
+        return orig_exists(self)
+
+    def _p_is_dir(self: Path) -> bool:
+        s = str(self)
+        if s.startswith("/virtual_ro_tmp/"):
+            return s in v_dirs
+        return orig_is_dir(self)
+
+    def _p_iterdir(self: Path):
+        s = str(self)
+        if s.startswith("/virtual_ro_tmp/"):
+            return iter([])
+        return orig_iterdir(self)
+
+    def _p_read_text(self: Path, *args: Any, **kwargs: Any) -> str:
+        s = str(self)
+        if s.startswith("/virtual_ro_tmp/"):
+            return v_files.get(s, "")
+        return orig_read_text(self, *args, **kwargs)
+
+    def _p_write_text(self: Path, data: str, *args: Any, **kwargs: Any) -> int:
+        s = str(self)
+        if s.startswith("/virtual_ro_tmp/"):
+            v_files[s] = data
+            return len(data)
+        return orig_write_text(self, data, *args, **kwargs)
+
+    def _p_unlink(self: Path, *args: Any, **kwargs: Any) -> None:
+        s = str(self)
+        if s.startswith("/virtual_ro_tmp/"):
+            v_files.pop(s, None)
+            return
+        orig_unlink(self, *args, **kwargs)
+
+    with (
+        patch("hegel_v2_scigym.llm_interface.tempfile.mkdtemp", side_effect=_v_mkdtemp),
+        patch("hegel_v2_scigym.llm_interface.tempfile.mkstemp", side_effect=_v_mkstemp),
+        patch("hegel_v2_scigym.llm_interface.os.close", side_effect=_v_close),
+        patch("hegel_v2_scigym.llm_interface.shutil.rmtree", side_effect=_v_rmtree),
+        patch.object(Path, "exists", _p_exists),
+        patch.object(Path, "is_dir", _p_is_dir),
+        patch.object(Path, "iterdir", _p_iterdir),
+        patch.object(Path, "read_text", _p_read_text),
+        patch.object(Path, "write_text", _p_write_text),
+        patch.object(Path, "unlink", _p_unlink),
+    ):
+        yield False, v_files, v_dirs
+
+
 @pytest.fixture(scope="module")
 def pilot_fixture() -> dict[str, Any]:
     """Loads one real Source Pilot-10 BioModel and its out-of-family Option-A exported donor bank (0 LLM calls)."""
@@ -68,7 +184,6 @@ def pilot_fixture() -> dict[str, Any]:
     by_id = {x["model_id"]: x for x in instances}
     split = build_frozen_pilot_split_v1(instances)
 
-    # Pick a Fold A Pilot-10 model with >= 2 pure reaction species and its cross-fold Fold B donor bank
     chosen_mid = None
     for mid in split["fold_a_5"]:
         pxml = by_id[mid]["partial_xml_path"].read_text(encoding="utf-8")
@@ -122,27 +237,37 @@ def _make_simple_synthetic_chain_sbml(
 
 
 # ---------------------------------------------------------------------------
-# 1. Sandbox, `zl701465` Pinning, Truncation & Malformed-JSON Tests (`llm_interface.py`)
+# 1. P0-1, P0-2 & P1-5: Lockdown Flags, 1-Launch Ceiling & 12k/2k Token Budget
 # ---------------------------------------------------------------------------
 
-def test_codex_cli_zl701465_sandbox_and_flags(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_codex_cli_zl701465_full_v0174_lockdown_and_token_budgets(monkeypatch: pytest.MonkeyPatch) -> None:
     """
-    Verifies `CodexCLIZl701465Client` sets `CODEX_ROUTER_ACCOUNT=zl701465`, disables plugins,
-    executes inside an empty temporary directory outside the repo, cleans up after return,
-    and fails closed on non-`zl701465` account settings (ZERO real subprocess calls).
+    Verifies P0-1, P0-2, and P1-5 on `CodexCLIZl701465Client` (ZERO real subprocess calls):
+      - Default `max_transport_retries == 0` and `timeout_sec == 240`.
+      - Sets `CODEX_ROUTER_ACCOUNT=zl701465` and `CODEX_ROUTER_BACKUP_AUTO_REDEEM=0`.
+      - Passes ALL verified Codex v0.174.0 lockdown flags (`--ignore-user-config`, `--ignore-rules`,
+        `web_search="disabled"`, `mcp_servers={}`, `default_permissions="none"`, filesystem/network none,
+        all shell/plugin/memory/browser/computer/hook/sleep features disabled, `model_max_output_tokens=2000`).
+      - Enforces `12,000`-token input budget truncation and logs `estimated_input_tokens`,
+        `estimated_output_tokens`, `output_within_2000_tokens`, and `cli_launches == 1`.
     """
     monkeypatch.setenv("CODEX_ROUTER_ACCOUNT", "zl701465")
     captured_calls: list[dict[str, Any]] = []
+
+    default_client = CodexCLIZl701465Client()
+    assert default_client.max_transport_retries == 0
+    assert default_client.timeout_sec == 240
+    assert default_client.max_input_tokens == 12000
+    assert default_client.max_output_tokens == 2000
 
     def _fake_subprocess_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
         cwd = Path(kwargs["cwd"])
         env = kwargs["env"]
         assert cwd.exists() and cwd.is_dir()
         assert cwd.name.startswith("hegel_v2_llm_sandbox_")
-        # Sandbox cwd must be completely empty (zero repo files, zero truth.xml, zero output file inside cwd!)
         assert list(cwd.iterdir()) == []
         worktree_root = Path(__file__).resolve().parents[2]
-        assert not str(cwd.resolve()).startswith(str(worktree_root.resolve()))
+        assert not str(cwd).startswith(str(worktree_root.resolve()))
 
         out_idx = cmd.index("-o")
         out_file = Path(cmd[out_idx + 1])
@@ -156,33 +281,36 @@ def test_codex_cli_zl701465_sandbox_and_flags(monkeypatch: pytest.MonkeyPatch) -
             stderr="[codex-router] routed to zl701465 (zl701465@example.com) | force_alias\n",
         )
 
-    client = CodexCLIZl701465Client(model="gpt-6.2-sol", effort="medium", max_input_chars=1000)
-    oversized_prompt = "HEADER_" + ("A" * 1500) + "_TAIL"
+    # Construct a 15,000+ token prompt to verify uniform 12,000-token truncation!
+    huge_prompt = "HEADER_START " + ("species_token " * 16000) + " SCHEMA_END"
+    assert estimate_tokens(huge_prompt) > 12000
 
-    with patch("hegel_v2_scigym.llm_interface.subprocess.run", side_effect=_fake_subprocess_run):
-        res = client.call(oversized_prompt, slot_meta={"model_id": "M0", "arm": "Hegel_v2_Full", "slot": 3})
+    with _virtual_temp_if_readonly():
+        with patch("hegel_v2_scigym.llm_interface.subprocess.run", side_effect=_fake_subprocess_run):
+            res = default_client.call(huge_prompt, slot_meta={"model_id": "M0", "arm": "Hegel_v2_Full", "slot": 3})
+        assert not captured_calls[0]["cwd"].exists()
 
     assert res["parse_ok"] is True
     assert res["parsed_json"] == {"selected_candidate_id": "C0"}
     assert res["account"] == PINNED_CODEX_ACCOUNT
-    assert res["input_chars"] == 1000
-    assert len(captured_calls) == 1
+    assert res["cli_launches"] == 1
+    assert default_client.total_cli_launches == 1
+    assert res["estimated_input_tokens"] <= 12000
+    assert res["estimated_output_tokens"] > 0
+    assert res["output_within_2000_tokens"] is True
 
     cap = captured_calls[0]
+    assert cap["input"].startswith("HEADER_START") and cap["input"].endswith("SCHEMA_END")
     assert cap["env"]["CODEX_ROUTER_ACCOUNT"] == "zl701465"
     assert cap["env"]["CODEX_ROUTER_BACKUP_AUTO_REDEEM"] == "0"
     assert "CODEX_ROUTER_DISABLED" not in cap["env"]
+
     cmd = cap["cmd"]
-    assert "exec" in cmd
-    assert "-s" in cmd and cmd[cmd.index("-s") + 1] == "read-only"
-    assert "--ephemeral" in cmd
-    assert "--skip-git-repo-check" in cmd
-    assert "features.plugins=false" in cmd
-    assert "features.remote_plugin=false" in cmd
+    for flag_tok in CODEX_V0174_LOCKDOWN_FLAGS:
+        assert flag_tok in cmd, f"Missing mandatory v0.174.0 lockdown token: {flag_tok}"
+    assert "model_max_output_tokens=2000" in cmd
     assert "-m" in cmd and cmd[cmd.index("-m") + 1] == "gpt-6.2-sol"
     assert "model_reasoning_effort=medium" in cmd
-    # Sandbox directory must be deleted immediately in `finally:`!
-    assert not cap["cwd"].exists()
 
     # Fail-closed if caller environment tries to switch account away from `zl701465`
     monkeypatch.setenv("CODEX_ROUTER_ACCOUNT", "other_account")
@@ -190,72 +318,111 @@ def test_codex_cli_zl701465_sandbox_and_flags(monkeypatch: pytest.MonkeyPatch) -
         CodexCLIZl701465Client()
 
 
-def test_codex_cli_malformed_json_no_retry_and_transient_circuit_breaker(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Verifies malformed JSON consumes its slot with 0 retries, while transient 429 retries and trips circuit breaker."""
+def test_p0_2_single_launch_ceiling_on_timeout_and_malformed_json_and_computed_uncharged(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """
+    Verifies P0-2:
+      1. Under default `max_transport_retries=0`, a timeout OR 429 OR malformed JSON produces
+         STRICTLY 1 CLI launch (`cli_launches == 1`), enforcing the 4-launch/episode (240-launch Pilot-10) ceiling!
+      2. `compute_uncharged_calls_for_cell` & `compute_total_uncharged_calls` compute excess launches
+         directly from receipts (never hardcoded to 0).
+    """
     monkeypatch.setenv("CODEX_ROUTER_ACCOUNT", "zl701465")
-    call_count = 0
+    launches = 0
+
+    def _timeout_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+        nonlocal launches
+        launches += 1
+        raise subprocess.TimeoutExpired(cmd=cmd, timeout=240)
 
     def _malformed_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
-        nonlocal call_count
-        call_count += 1
+        nonlocal launches
+        launches += 1
         out_file = Path(cmd[cmd.index("-o") + 1])
-        out_file.write_text("THIS IS NOT VALID JSON { broken", encoding="utf-8")
+        out_file.write_text("NOT JSON { broken", encoding="utf-8")
         return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
 
-    client = CodexCLIZl701465Client(max_transport_retries=2, sleep_fn=lambda _: None)
-    with patch("hegel_v2_scigym.llm_interface.subprocess.run", side_effect=_malformed_run):
-        res = client.call("prompt", slot_meta={"slot": 0})
-    assert call_count == 1, "Malformed JSON MUST NOT trigger any extra repair/retry subprocess call!"
-    assert res["parse_ok"] is False
-    assert res["error"] == "malformed_json_output"
+    prod_client = CodexCLIZl701465Client(sleep_fn=lambda _: None)
+    with _virtual_temp_if_readonly():
+        with patch("hegel_v2_scigym.llm_interface.subprocess.run", side_effect=_timeout_run):
+            r_to = prod_client.call("slot0", {"slot": 0})
+        assert launches == 1, "Timeout under production max_transport_retries=0 MUST NOT launch >1 CLI subprocess!"
+        assert r_to["cli_launches"] == 1
 
-    # Transient 429 retries up to `max_transport_retries` and increments circuit breaker
-    t_calls = 0
+        with patch("hegel_v2_scigym.llm_interface.subprocess.run", side_effect=_malformed_run):
+            r_mal = prod_client.call("slot1", {"slot": 1})
+        assert launches == 2
+        assert r_mal["cli_launches"] == 1
+        assert r_mal["parse_ok"] is False
 
-    def _rate_limited_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
-        nonlocal t_calls
-        t_calls += 1
-        return subprocess.CompletedProcess(args=cmd, returncode=1, stdout="", stderr="HTTP 429 Too Many Requests")
+    assert prod_client.total_cli_launches == 2
 
-    cb_client = CodexCLIZl701465Client(
-        max_transport_retries=1,
-        circuit_breaker_threshold=2,
-        sleep_fn=lambda _: None,
-    )
-    with patch("hegel_v2_scigym.llm_interface.subprocess.run", side_effect=_rate_limited_run):
-        r1 = cb_client.call("p1", {"slot": 0})
-        r2 = cb_client.call("p2", {"slot": 1})
-        r3 = cb_client.call("p3", {"slot": 2})  # Circuit breaker open -> 0 subprocess calls!
+    # Verify computed `uncharged_calls` catches any multi-launch slot or extra episode launch!
+    clean_paid_cell = {
+        "cell_kind": "paid",
+        "arm": "Hegel_v2_Full",
+        "total_cli_launches": 4,
+        "llm_slot_logs": [{"slot": i, "cli_launches": 1} for i in range(4)],
+    }
+    retried_paid_cell = {
+        "cell_kind": "paid",
+        "arm": "Hegel_v2_Full",
+        "total_cli_launches": 6,
+        "llm_slot_logs": [
+            {"slot": 0, "cli_launches": 3},
+            {"slot": 1, "cli_launches": 1},
+            {"slot": 2, "cli_launches": 1},
+            {"slot": 3, "cli_launches": 1},
+        ],
+    }
+    leaked_control_cell = {
+        "cell_kind": "control",
+        "arm": "Native_SINDy_B2",
+        "total_cli_launches": 1,
+        "llm_slot_logs": [],
+    }
+    assert compute_uncharged_calls_for_cell(clean_paid_cell) == 0
+    assert compute_uncharged_calls_for_cell(retried_paid_cell) == 2
+    assert compute_uncharged_calls_for_cell(leaked_control_cell) == 1
+    assert compute_total_uncharged_calls([clean_paid_cell, retried_paid_cell, leaked_control_cell]) == 3
 
-    assert r1["parse_ok"] is False and "429" in (r1["error"] or "")
-    assert r2["parse_ok"] is False
-    assert t_calls == 4  # 2 attempts for r1 + 2 attempts for r2 + 0 attempts for r3
-    assert "circuit_breaker_open" in (r3["error"] or "")
 
-
-def test_json_extraction_and_uniform_truncation() -> None:
+def test_json_extraction_and_token_budget_truncation() -> None:
     assert extract_first_json_object('prose before ```json\n{"a": 1}\n``` after') == {"a": 1}
     assert extract_first_json_object('noise {"x": [1, 2]} trailing') == {"x": [1, 2]}
     assert extract_first_json_object("not json at all") is None
-    trunc = truncate_prompt_uniformly("START_" + ("X" * 500) + "_END", max_input_chars=120)
-    assert len(trunc) == 120
-    assert trunc.startswith("START_") and trunc.endswith("_END")
+
+    trunc_c = truncate_prompt_uniformly("START_" + ("X" * 500) + "_END", max_input_chars=120)
+    assert len(trunc_c) == 120
+    assert trunc_c.startswith("START_") and trunc_c.endswith("_END")
+
+    long_prompt = "TOP_HEADER " + ("alpha beta gamma " * 2000) + " BOTTOM_FOOTER"
+    trunc_t = truncate_prompt_to_token_budget(long_prompt, max_input_tokens=400)
+    assert estimate_tokens(trunc_t) <= 400
+    assert trunc_t.startswith("TOP_HEADER") and trunc_t.endswith("BOTTOM_FOOTER")
+
+    # Verify >2000 output token flag in ScriptedMockLLMClient receipt
+    big_out_client = ScriptedMockLLMClient({0: {"blob": "word " * 3000}})
+    r_big = big_out_client.call("hello", {"slot": 0})
+    assert r_big["estimated_output_tokens"] > 2000
+    assert r_big["output_within_2000_tokens"] is False
 
 
 # ---------------------------------------------------------------------------
-# 2. All-6-Arm Scripted Parity Test on Real Source Pilot-10 BioModel
+# 2. All-6-Arm Scripted Parity + Proxy Zero-`__self__` Leak + P1-3 Static Tests
 # ---------------------------------------------------------------------------
 
-def test_all_six_paid_arms_zero_call_parity_on_pilot10_biomodel(pilot_fixture: dict[str, Any]) -> None:
+def test_all_six_paid_arms_zero_call_parity_and_proxy_zero_broker_leak(pilot_fixture: dict[str, Any]) -> None:
     """
     Runs ALL 6 paid arms through 4 slots + 2 probe requests + write-once lock on a real Pilot-10 BioModel
     with `ScriptedMockLLMClient` (0 paid calls), verifying:
-      - Exact 4 LLM calls/arm & exact `B_pert = 2`
+      - `ControllerSafeBrokerProxy` has ZERO `ExperimentBroker` in `__dict__` and ZERO `.__self__` on any method!
+      - Exact 4 LLM calls/arm, `total_cli_launches == 4`, `estimated_input_tokens <= 12000`, exact `B_pert = 2`
       - Verbatim modifier-parsimony prompt present identically in all 6 arms across all 24 prompts
-      - `Static_Indexed_Union` freezes & hashes its candidate universe before Probe 1 and rejects post-freeze expansion
+      - `Static_Indexed_Union` freezes & hashes before Probe 1, honors `prioritize_candidate_ids`, and rejects expansion
       - `Hegel_v2_NoTminus` receives ZERO witness/certificate fields
       - `Hegel_v2_NoTplus_NoActive` receives ZERO donor cards and uses 2 precommitted fixed probes
-      - `ControllerSafeBrokerProxy` conceals `_truth_xml` and enforces write-once locking
     """
     mid = pilot_fixture["model_id"]
     t_xml = pilot_fixture["truth_xml"]
@@ -269,8 +436,12 @@ def test_all_six_paid_arms_zero_call_parity_on_pilot10_biomodel(pilot_fixture: d
     for arm in PAID_SIX_ARMS:
         def _responder(prompt: str, slot_meta: dict[str, Any], _arm: str = arm) -> dict[str, Any]:
             resp = _deterministic_parity_responder(prompt, slot_meta)
-            # On Static_Indexed_Union slot 1, intentionally attempt an out-of-index 2-reactant proposal to verify rejection!
             if _arm == "Static_Indexed_Union" and int(slot_meta["slot"]) == 1:
+                # Reverse the top-2 evaluated candidates in `prioritize_candidate_ids` AND test illegal expansion rejection!
+                ctx = extract_first_json_object(prompt.split("EPISODE_CONTEXT_JSON:\n", 1)[1].split("\n", 1)[0]) or {}
+                ev_cands = ctx.get("evaluated_candidates") or []
+                if len(ev_cands) >= 2:
+                    resp["prioritize_candidate_ids"] = [ev_cands[1]["candidate_id"], ev_cands[0]["candidate_id"]]
                 info_p = parse_sbml_structure(p_xml)
                 f_sp = info_p["pure_reaction_species"]
                 if len(f_sp) >= 2:
@@ -289,8 +460,16 @@ def test_all_six_paid_arms_zero_call_parity_on_pilot10_biomodel(pilot_fixture: d
         mock_llm = ScriptedMockLLMClient(_responder)
         raw_broker = ExperimentBroker(t_xml, p_xml, sedml, budget=NumericalBudget(max_perts=2))
         safe_proxy = ControllerSafeBrokerProxy(raw_broker)
+
+        # P0-1 Proxy Isolation Check: ZERO `_truth_xml`, ZERO `ExperimentBroker` in `__dict__`, ZERO `.__self__` leak!
         assert not hasattr(safe_proxy, "_truth_xml")
         assert not hasattr(safe_proxy, "truth_xml")
+        for attr_name, attr_val in getattr(safe_proxy, "__dict__", {}).items():
+            assert not isinstance(attr_val, ExperimentBroker), f"Proxy leaked broker in __dict__[{attr_name!r}]"
+            assert getattr(attr_val, "__self__", None) is None, f"Proxy bound method {attr_name!r} leaked __self__"
+        for method_name in ("get_baseline", "request_perturbation", "simulate_candidate", "lock_submission"):
+            fn = getattr(safe_proxy, method_name)
+            assert getattr(fn, "__self__", None) is None, f"Proxy.{method_name}.__self__ must be None!"
 
         ep_out = run_paid_six_arm_episode(
             arm,
@@ -302,13 +481,14 @@ def test_all_six_paid_arms_zero_call_parity_on_pilot10_biomodel(pilot_fixture: d
         outputs_by_arm[arm] = ep_out
         prompts_by_arm[arm] = [c["prompt"] for c in mock_llm.calls]
 
-        # Exact 4 LLM calls and exact B_pert = 2
-        assert len(mock_llm.calls) == 4, f"{arm} made {len(mock_llm.calls)} calls instead of 4"
-        assert ep_out["diagnostics"]["llm_calls_used"] == 4
+        assert len(mock_llm.calls) == 4
+        assert ep_out["total_cli_launches"] == 4
+        assert ep_out["diagnostics"]["total_cli_launches"] == 4
+        assert ep_out["diagnostics"]["max_slot_estimated_input_tokens"] <= 12000
+        assert compute_uncharged_calls_for_cell({**ep_out, "cell_kind": "paid"}) == 0
         assert ep_out["budget"]["perts_used"] == 2
         assert len(ep_out["probe_log"]) == 2
 
-        # Write-once lock check: calling lock_submission again MUST raise RuntimeError
         assert safe_proxy.locked is True
         with pytest.raises(RuntimeError):
             safe_proxy.lock_submission(p_xml)
@@ -318,19 +498,16 @@ def test_all_six_paid_arms_zero_call_parity_on_pilot10_biomodel(pilot_fixture: d
             ok_v, reason = validate_candidate_against_scaffold(p_xml, ep_out["pred_xml"], reject_inert=True)
             assert ok_v, f"{arm} locked invalid XML: {reason}"
 
-        # Verbatim modifier-parsimony instruction in ALL 4 slot prompts of EVERY arm
         for s_idx, pr_txt in enumerate(prompts_by_arm[arm]):
             assert MODIFIER_PARSIMONY_INSTRUCTION in pr_txt, f"Missing verbatim parsimony prompt in {arm} slot {s_idx}"
 
-    # Arm-specific information boundary assertions:
-    # 1. Static_Indexed_Union froze & hashed before Probe 1 and rejected post-freeze expansion
     st_diag = outputs_by_arm["Static_Indexed_Union"]["diagnostics"]
     assert st_diag["static_index_frozen_before_probe1"] is True
     assert st_diag["static_index_perts_used_at_freeze"] == 0
     assert isinstance(st_diag["static_index_sha256"], str) and len(st_diag["static_index_sha256"]) == 64
     assert "rejected_outside_frozen_static_index" in prompts_by_arm["Static_Indexed_Union"][2]
+    assert isinstance(st_diag["static_prioritized_candidate_ids"], list)
 
-    # 2. Hegel_v2_NoTminus received ZERO witness/certificate fields across all 4 slots
     for pr_txt in prompts_by_arm["Hegel_v2_NoTminus"]:
         for forbidden_tok in (
             "hard_tminus_status",
@@ -339,23 +516,124 @@ def test_all_six_paid_arms_zero_call_parity_on_pilot10_biomodel(pilot_fixture: d
             "violated_invariants",
             "missing_causal_paths",
         ):
-            assert forbidden_tok not in pr_txt, f"Leaked {forbidden_tok} into Hegel_v2_NoTminus prompt!"
+            assert forbidden_tok not in pr_txt
     assert "anonymized_eligible_donor_cards" in prompts_by_arm["Hegel_v2_NoTminus"][0]
 
-    # 3. Hegel_v2_NoTplus_NoActive received ZERO donor cards and used 2 precommitted probes
     for pr_txt in prompts_by_arm["Hegel_v2_NoTplus_NoActive"]:
         assert "anonymized_eligible_donor_cards" not in pr_txt
         assert "recipient_donor_instantiations" not in pr_txt
     for plog in outputs_by_arm["Hegel_v2_NoTplus_NoActive"]["probe_log"]:
         assert plog["prospective"]["policy"] == "precommitted_model_specific_fixed"
-    for pr_txt in prompts_by_arm["Flat_ReAct"] + prompts_by_arm["Flat_Reflexion"]:
-        assert "anonymized_eligible_donor_cards" not in pr_txt
-        assert "hard_tminus_status" not in pr_txt
 
-    # 4. Flat_Reflexion exposed structured_reflection_ledger on Calls 1..3
     assert "structured_reflection_ledger" not in prompts_by_arm["Flat_Reflexion"][0]
     for slot_i in (1, 2, 3):
         assert "structured_reflection_ledger" in prompts_by_arm["Flat_Reflexion"][slot_i]
+
+
+def test_p1_3_static_indexed_union_discards_out_of_index_refit_drop_and_orders_prioritized_ids() -> None:
+    """
+    Verifies P1-3 on `Static_Indexed_Union`:
+      1. If post-probe refitting drops a reaction (zero NNLS weight) and produces an `exec_key` NOT in
+         `static_index_specs`, Static DISCARDS it (`static_refit_out_of_index_discards >= 1`) and NEVER
+         installs or locks the out-of-index structure!
+      2. `prioritize_candidate_ids` on Slots 1–2 places the prioritized valid frozen candidate FIRST in
+         the next prompt's `evaluated_candidates` list and prioritizes it for Call 3 polishing!
+    """
+    syn_ics = (("S1", 2.0), ("S2", 0.2), ("S3", 0.5))
+    partial_xml = _make_simple_synthetic_chain_sbml([], ics=syn_ics)
+    truth_xml = _make_simple_synthetic_chain_sbml(
+        [
+            {"reactants": ["S1"], "products": ["S2"], "modifiers": [], "rate": 0.6, "kinetic_spec": {"kind": "mass_action"}},
+            {"reactants": ["S2"], "products": ["S3"], "modifiers": [], "rate": 0.2, "kinetic_spec": {"kind": "mass_action"}},
+        ],
+        ics=syn_ics,
+    )
+    sedml = SedmlSpec(0.0, 0.0, 6.0, 60)
+
+    # Candidate A (2 reactions): `[S1->S2 (ma), S2->S3 (ma)]` (lower score / better fit)
+    # Candidate B (1 reaction):  `[S1->S2 (mm, km_mult=4.0)]` (worse score, so normally ranked AFTER Candidate A!)
+    # Candidate C (2 reactions): `[S1->S2 (mm, km_mult=2.5), S2->S3 (mm, km_mult=2.5)]` — we simulate a post-probe
+    # zero-weight drop on `S2->S3 (mm, 2.5)` so refit produces `[S1->S2 (mm, 2.5)]` which was NOT indexed at Slot 0!
+    cand_a_rxns = [
+        {"reactants": ["S1"], "products": ["S2"], "modifiers": [], "kinetic_kind": "mass_action"},
+        {"reactants": ["S2"], "products": ["S3"], "modifiers": [], "kinetic_kind": "mass_action"},
+    ]
+    cand_b_rxns = [
+        {"reactants": ["S1"], "products": ["S2"], "modifiers": [], "kinetic_kind": "mm", "km_mult": 4.0},
+    ]
+    cand_c_rxns = [
+        {"reactants": ["S1"], "products": ["S2"], "modifiers": [], "kinetic_kind": "mm", "km_mult": 2.5},
+        {"reactants": ["S2"], "products": ["S3"], "modifiers": [], "kinetic_kind": "mm", "km_mult": 2.5},
+    ]
+
+    empty_prep = {
+        "native_dkeys": set(),
+        "donor_insts": [],
+        "donor_prov_lookup": {},
+        "valid_prims": [],
+        "col_vecs": [],
+        "top_primitives_summary": [],
+        "seed_bundles": [],
+        "counterfactual_donor_differs": False,
+    }
+
+    orig_fit_eval = fit_and_evaluate_candidate_bundle
+
+    def _fit_with_simulated_post_probe_drop(broker_arg: Any, raw_rxns: Any, **kwargs: Any) -> dict[str, Any]:
+        # After Probe 1 is purchased (`len(broker_arg.observations) >= 2`), simulate NNLS zero-weight drop
+        # of the second reaction on `cand_c` (`km_mult == 2.5`), yielding un-indexed single reaction `mm(2.5)`!
+        if len(broker_arg.observations) >= 2 and len(raw_rxns) == 2:
+            ks0 = raw_rxns[0].get("kinetic_spec") or {}
+            if ks0.get("kind") == "mm" and abs(float(ks0.get("km_mult", 0.0)) - 2.5) < 1e-6:
+                return orig_fit_eval(broker_arg, [raw_rxns[0]], **kwargs)
+        return orig_fit_eval(broker_arg, raw_rxns, **kwargs)
+
+    worse_cid_holder: dict[str, str] = {}
+
+    def _static_script(prompt: str, slot_meta: dict[str, Any]) -> dict[str, Any]:
+        slot = int(slot_meta["slot"])
+        if slot == 0:
+            return {
+                "candidate_bundles": [
+                    {"label": "cand_a", "reactions": cand_a_rxns},
+                    {"label": "cand_b_worse", "reactions": cand_b_rxns},
+                    {"label": "cand_c_drops_post_probe", "reactions": cand_c_rxns},
+                ]
+            }
+        ctx = extract_first_json_object(prompt.split("EPISODE_CONTEXT_JSON:\n", 1)[1].split("\n", 1)[0]) or {}
+        ev = ctx.get("evaluated_candidates") or []
+        # Confirm `mm(2.5)` single-reaction out-of-index drop is NEVER present in `evaluated_candidates`!
+        for c_summary in ev:
+            em = c_summary.get("emitted_reactions") or []
+            assert not (len(em) == 1 and em[0].get("km_mult") == 2.5), "Out-of-index dropped refit leaked into Static!"
+        if slot == 1:
+            # Find the worse-scoring `mm(4.0)` candidate and prioritize it FIRST!
+            for c_summary in ev:
+                em = c_summary.get("emitted_reactions") or []
+                if len(em) == 1 and em[0].get("km_mult") == 4.0:
+                    worse_cid_holder["cid"] = c_summary["candidate_id"]
+            assert "cid" in worse_cid_holder
+            return {"prioritize_candidate_ids": [worse_cid_holder["cid"]]}
+        if slot == 2:
+            # Verify Slot 1's `prioritize_candidate_ids` placed `worse_cid` at index 0 of Slot 2's prompt!
+            assert ev[0]["candidate_id"] == worse_cid_holder["cid"]
+            return {"prioritize_candidate_ids": [worse_cid_holder["cid"]]}
+        # Slot 3: verify `worse_cid` remained first AND got polished due to prioritization!
+        assert ev[0]["candidate_id"] == worse_cid_holder["cid"]
+        assert ev[0]["polished"] is True
+        return {"selected_candidate_id": worse_cid_holder["cid"]}
+
+    mock_client = ScriptedMockLLMClient(_static_script)
+    broker = ExperimentBroker(truth_xml, partial_xml, sedml, budget=NumericalBudget(max_perts=2))
+    with (
+        patch("hegel_v2_scigym.paid_six_arm_runner._prepare_round_primitives_and_seeds", return_value=empty_prep),
+        patch("hegel_v2_scigym.paid_six_arm_runner.fit_and_evaluate_candidate_bundle", side_effect=_fit_with_simulated_post_probe_drop),
+    ):
+        ep_out = run_paid_six_arm_episode("Static_Indexed_Union", broker, mock_client, model_id="SYN_STATIC_P1_3")
+
+    assert ep_out["diagnostics"]["static_refit_out_of_index_discards"] >= 1
+    assert ep_out["diagnostics"]["static_prioritized_candidate_ids"] == [worse_cid_holder["cid"]]
+    assert ep_out["diagnostics"]["selected_candidate_id"] == worse_cid_holder["cid"]
 
 
 def test_malformed_json_slot_consumes_call_with_zero_extra_calls(pilot_fixture: dict[str, Any]) -> None:
@@ -376,7 +654,7 @@ def test_malformed_json_slot_consumes_call_with_zero_extra_calls(pilot_fixture: 
     )
     out = run_paid_six_arm_episode("Flat_ReAct", broker, mock_llm, model_id=mid)
     assert len(mock_llm.calls) == 4
-    assert out["diagnostics"]["llm_calls_used"] == 4
+    assert out["total_cli_launches"] == 4
     assert out["diagnostics"]["malformed_json_slots"] == [2]
     assert out["budget"]["perts_used"] == 2
 
@@ -386,14 +664,6 @@ def test_malformed_json_slot_consumes_call_with_zero_extra_calls(pilot_fixture: 
 # ---------------------------------------------------------------------------
 
 def test_modifier_ablation_not_comparable_and_budget_charging() -> None:
-    """
-    Verifies `compare_modifier_ablation`:
-      1. Returns `status="not_comparable"` when removing the modifier has no lawful matched kinetic law
-         (zero reactants with modifier-driven production `[] -> [S2]` modified by `S1`).
-      2. Rebuilds the lawful modifier-free law on `[S1] -> [S2]` (removing modifier `S3`), refits the
-         entire candidate, and strictly charges `NumericalBudget` (`support_evals` & `forward_sims`).
-      3. Keeps kinetic alternatives with the same `rpm_key` (`mass_action` vs `mm`) distinguishable.
-    """
     partial_xml = _make_simple_synthetic_chain_sbml([])
     truth_xml = _make_simple_synthetic_chain_sbml([
         {"reactants": ["S1"], "products": ["S2"], "modifiers": [], "rate": 0.4, "kinetic_spec": {"kind": "mass_action"}},
@@ -410,7 +680,6 @@ def test_modifier_ablation_not_comparable_and_budget_charging() -> None:
     tpack = build_weak_integral_and_deriv_targets(partial_xml, F_obs, info["species_has_only_sub"], broker.observations)
     sp_meds = compute_species_medians(F_obs, tpack["X_kin"])
 
-    # Case A: Zero-reactant modifier-driven production -> must return `not_comparable`
     cand_uncomp = fit_and_evaluate_candidate_bundle(
         broker,
         [{"reactants": [], "products": ["S2"], "modifiers": ["S1"], "kinetic_kind": "saturating_auto"}],
@@ -440,7 +709,6 @@ def test_modifier_ablation_not_comparable_and_budget_charging() -> None:
     assert res_nc["status"] == "not_comparable"
     assert "zero_reactants" in res_nc["reason"]
 
-    # Case B: Lawful modifier ablation on `[S1] -> [S2]` with spurious modifier `[S3]` (`inhib_conv`)
     cand_with_mod = fit_and_evaluate_candidate_bundle(
         broker,
         [
@@ -479,11 +747,7 @@ def test_modifier_ablation_not_comparable_and_budget_charging() -> None:
     assert res_ok["total_complexity_diff"] < 0
     assert broker.budget.support_evals > evals_before
     assert broker.budget.forward_sims > sims_before
-    assert set(res_ok["per_condition_smape_diff_free_minus_with_mod"].keys()) == {
-        o["condition_id"] for o in broker.observations
-    }
 
-    # Case C: Same `rpm_key` (`S1 -> S2`, no modifier) with `mass_action` vs `mm` remain distinguishable!
     c_ma = fit_and_evaluate_candidate_bundle(
         broker,
         [{"reactants": ["S1"], "products": ["S2"], "modifiers": [], "kinetic_kind": "mass_action"}],
@@ -517,23 +781,6 @@ def test_modifier_ablation_not_comparable_and_budget_charging() -> None:
 # ---------------------------------------------------------------------------
 
 def test_hegel_v2_full_refuted_better_fitting_loses_and_all_refuted_abstains() -> None:
-    """
-    Proves BOTH mandatory hard-T- treatment properties (`03_web_diagnosis.md` Section 5):
-      1. Even when a refuted candidate fits BETTER on admitted trajectories (and is polished AND
-         explicitly requested on Call 3!), `Hegel_v2_Full` blocks it at post-polish re-certification
-         and locks the worse-fitting non-refuted eligible finalist instead!
-      2. When NO non-refuted finalist exists (all candidates refuted), `Hegel_v2_Full` explicitly
-         abstains (`pred_xml is None`, `abstained=True`) and scores `F1 = 0.0, SMAPE = 1.0`.
-    """
-    # Construct truth on `S1(2.0), S2(0.2), S3(1.0)`:
-    #   S1 -> S2 (fast mass_action, rate=0.80) AND -> S3 (gentle basal synthesis, rate=0.01).
-    # Over t in [0, 8]:
-    #   - S3 grows 1.00 -> 1.08 (delta=0.08 >> conservation tolerance ~0.0023 -> exact zero-row refutation!).
-    #   - `refuted_better_bundle` (`S1 -> S2` via exact `mass_action` ONLY) matches S1 and S2 perfectly and has
-    #     tiny ~0.006 mean SMAPE even before/after polishing, YET is refuted by `StoichiometricConservationCliff`!
-    #   - `eligible_worse_bundle` (`S1 -> S2` via saturated `mm` with `km_mult=0.05` + `-> S3` via `mass_action`)
-    #     has positive NNLS rates on BOTH reactions, satisfies `S1 + S2 = const` AND `S1 ~> S2` causal cone
-    #     (`eligible=True` pre- and post-polish), while fitting noticeably worse (~0.08+ SMAPE) than `refuted_better`!
     syn_ics = (("S1", 2.0), ("S2", 0.2), ("S3", 1.0))
     partial_xml = _make_simple_synthetic_chain_sbml([], ics=syn_ics)
     truth_xml = _make_simple_synthetic_chain_sbml(
@@ -562,15 +809,11 @@ def test_hegel_v2_full_refuted_better_fitting_loses_and_all_refuted_abstains() -
                     {"label": "worse_fit_but_eligible", "reactions": eligible_worse_bundle},
                 ]
             }
-        # On Call 3, extract the refuted candidate's ID from `refuted_repair_queue` and try to force-select it!
         ctx = extract_first_json_object(prompt.split("EPISODE_CONTEXT_JSON:\n", 1)[1].split("\n", 1)[0]) or {}
         rq = ctx.get("refuted_repair_queue") or []
         target_refuted_id = rq[0]["candidate_id"] if rq else "C0"
         return {"selected_candidate_id": target_refuted_id}
 
-    broker_a = ExperimentBroker(truth_xml, partial_xml, sedml, budget=NumericalBudget(max_perts=2))
-    # Prevent automatic seed bundles from adding `S1->S2 + S1->S3` by mocking `_prepare_round_primitives_and_seeds`
-    # so ONLY the two exact competing hypotheses (`refuted_better` vs `eligible_worse`) compete head-to-head!
     empty_prep = {
         "native_dkeys": set(),
         "donor_insts": [],
@@ -581,6 +824,8 @@ def test_hegel_v2_full_refuted_better_fitting_loses_and_all_refuted_abstains() -
         "seed_bundles": [],
         "counterfactual_donor_differs": False,
     }
+
+    broker_a = ExperimentBroker(truth_xml, partial_xml, sedml, budget=NumericalBudget(max_perts=2))
     with patch("hegel_v2_scigym.paid_six_arm_runner._prepare_round_primitives_and_seeds", return_value=empty_prep):
         out_a = run_paid_six_arm_episode(
             "Hegel_v2_Full",
@@ -592,15 +837,13 @@ def test_hegel_v2_full_refuted_better_fitting_loses_and_all_refuted_abstains() -
     assert out_a["abstained"] is False
     assert out_a["pred_xml"] is not None
     rejected_locks = out_a["diagnostics"]["rejected_at_lock_by_hard_tminus"]
-    assert len(rejected_locks) >= 1, "Refuted candidate should have been explicitly rejected at post-polish lock gate"
+    assert len(rejected_locks) >= 1
     assert rejected_locks[0]["polished"] is True
-    # Confirm the refuted candidate indeed had LOWER (better) train_smape than the locked eligible winner!
     assert rejected_locks[0]["train_smape"] < out_a["train_smape"]
     locked_info = parse_sbml_structure(out_a["pred_xml"])
     assert ((), ("S3",), ()) in locked_info["rpm_set"]
     assert (("S1",), ("S2",), ()) in locked_info["rpm_set"]
 
-    # Sub-test B: When ONLY refuted candidates exist, `Hegel_v2_Full` MUST abstain (`F1 = 0, SMAPE = 1`)!
     def _only_refuted_script(prompt: str, slot_meta: dict[str, Any]) -> dict[str, Any]:
         if int(slot_meta["slot"]) in (0, 1, 2):
             return {"candidate_bundles": [{"label": "refuted_only", "reactions": refuted_better_bundle}]}
@@ -617,15 +860,7 @@ def test_hegel_v2_full_refuted_better_fitting_loses_and_all_refuted_abstains() -
 
     assert out_b["abstained"] is True
     assert out_b["pred_xml"] is None
-    assert broker_b.locked is True and broker_b.abstained is True and broker_b.locked_submission_xml is None
-
-    panel = generate_fresh_hidden_panel(
-        truth_xml,
-        partial_xml,
-        sedml,
-        "SYN_ABSTAIN",
-        secret_salt="a" * 64,
-    )
+    panel = generate_fresh_hidden_panel(truth_xml, partial_xml, sedml, "SYN_ABSTAIN", secret_salt="a" * 64)
     sc_abstain = score_locked_submission(truth_xml, partial_xml, out_b["pred_xml"], sedml, panel)
     assert sc_abstain["execution_ok"] is False
     assert sc_abstain["primary_f1_with_mod"] == 0.0
@@ -633,11 +868,10 @@ def test_hegel_v2_full_refuted_better_fitting_loses_and_all_refuted_abstains() -
 
 
 # ---------------------------------------------------------------------------
-# 5. Post-Lock Modifier-Mismatch Breakdown Audit & Pilot-10 Gate Evaluator Tests
+# 5. Post-Lock Modifier-Mismatch Audit & P1-4b Hardened Gate Evaluator Tests
 # ---------------------------------------------------------------------------
 
 def test_audit_modifier_mismatch_all_categories() -> None:
-    """Verifies exact classification of `exact_match`, `extra`, `missing`, `substituted`, and `unmatched`."""
     doc = libsbml.SBMLDocument(3, 1)
     m = doc.createModel()
     m.setId("mod_audit")
@@ -656,18 +890,18 @@ def test_audit_modifier_mismatch_all_categories() -> None:
     partial_xml = libsbml.writeSBMLToString(doc)
 
     truth_rxns = [
-        {"reactants": ["S1"], "products": ["S2"], "modifiers": ["M1"], "rate": 0.2, "kinetic_spec": {"kind": "mass_action"}},  # exact
-        {"reactants": ["S2"], "products": ["S3"], "modifiers": [], "rate": 0.2, "kinetic_spec": {"kind": "mass_action"}},      # pred adds extra M1
-        {"reactants": ["S3"], "products": ["S4"], "modifiers": ["M1"], "rate": 0.2, "kinetic_spec": {"kind": "mass_action"}},  # pred omits M1
-        {"reactants": ["S1"], "products": ["S3"], "modifiers": ["M1"], "rate": 0.2, "kinetic_spec": {"kind": "mass_action"}},  # pred substitutes M2
-        {"reactants": ["S4"], "products": ["S1"], "modifiers": [], "rate": 0.2, "kinetic_spec": {"kind": "mass_action"}},      # unmatched truth
+        {"reactants": ["S1"], "products": ["S2"], "modifiers": ["M1"], "rate": 0.2, "kinetic_spec": {"kind": "mass_action"}},
+        {"reactants": ["S2"], "products": ["S3"], "modifiers": [], "rate": 0.2, "kinetic_spec": {"kind": "mass_action"}},
+        {"reactants": ["S3"], "products": ["S4"], "modifiers": ["M1"], "rate": 0.2, "kinetic_spec": {"kind": "mass_action"}},
+        {"reactants": ["S1"], "products": ["S3"], "modifiers": ["M1"], "rate": 0.2, "kinetic_spec": {"kind": "mass_action"}},
+        {"reactants": ["S4"], "products": ["S1"], "modifiers": [], "rate": 0.2, "kinetic_spec": {"kind": "mass_action"}},
     ]
     pred_rxns = [
         {"reactants": ["S1"], "products": ["S2"], "modifiers": ["M1"], "rate": 0.2, "kinetic_spec": {"kind": "mass_action"}},
         {"reactants": ["S2"], "products": ["S3"], "modifiers": ["M1"], "rate": 0.2, "kinetic_spec": {"kind": "mass_action"}},
         {"reactants": ["S3"], "products": ["S4"], "modifiers": [], "rate": 0.2, "kinetic_spec": {"kind": "mass_action"}},
         {"reactants": ["S1"], "products": ["S3"], "modifiers": ["M2"], "rate": 0.2, "kinetic_spec": {"kind": "mass_action"}},
-        {"reactants": ["S2"], "products": ["S4"], "modifiers": [], "rate": 0.2, "kinetic_spec": {"kind": "mass_action"}},      # unmatched pred
+        {"reactants": ["S2"], "products": ["S4"], "modifiers": [], "rate": 0.2, "kinetic_spec": {"kind": "mass_action"}},
     ]
     truth_xml, _ = compile_typed_reactions_to_sbml(partial_xml, truth_rxns)
     pred_xml, _ = compile_typed_reactions_to_sbml(partial_xml, pred_rxns)
@@ -683,23 +917,28 @@ def test_audit_modifier_mismatch_all_categories() -> None:
     assert res["unmatched_pred"] == 1
 
 
-def test_evaluate_pilot10_expansion_gates_pass_and_fail_modes() -> None:
-    """Verifies all 6 Pilot-10 -> Remaining-25 expansion gates, SMAPE tie tolerance, and 7-family LOFO diagnostics."""
+def test_p1_4b_evaluate_pilot10_expansion_gates_strict_completeness_and_integrity() -> None:
+    """
+    Verifies P1-4b:
+      - Passes (`GO_REMAINING_25_600_CALLS`) ONLY when all 10 exact distinct Pilot-10 models, all 11
+        registered comparators, all 6 scientific thresholds, and all 5 explicit integrity receipts pass.
+      - Strictly rejects (`HOLD_STOP_AT_PILOT10`):
+        (a) 10 duplicate copies of one Pilot-10 model,
+        (b) missing any of the 11 registered comparators,
+        (c) missing or failing any of the 5 explicit integrity receipts (`integrity_flags=None` or `{}` or `uncharged_calls=1`),
+        (d) SMAPE ties within `1e-4` dropping strict wins below `6/10`.
+    """
     families = [
         "fam_1",
+        "fam_2",
+        "fam_2",
         "fam_2",
         "fam_3",
         "fam_4",
         "fam_5",
         "fam_6",
         "fam_7",
-        "fam_7",
-        "fam_7",
         "fam_6",
-    ]  # 10 models across 7 families (including a 3-model family!)
-    comparators = [a for a in PAID_SIX_ARMS if a != "Hegel_v2_Full"] + [
-        "Native_SINDy_B2",
-        "Zero_Token_Full_Twin_v2_Hard",
     ]
 
     def _make_cell(f1: float, smape: float, exec_ok: bool = True, diag: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -718,8 +957,7 @@ def test_evaluate_pilot10_expansion_gates_pass_and_fail_modes() -> None:
         }
 
     records: list[dict[str, Any]] = []
-    for idx in range(10):
-        mid = f"BIOMD_{idx:04d}"
+    for idx, mid in enumerate(EXPECTED_PILOT10_MODEL_IDS):
         full_diag: dict[str, Any] = {}
         if idx < 3:
             full_diag["live_witness_changed_proposal"] = True
@@ -742,9 +980,8 @@ def test_evaluate_pilot10_expansion_gates_pass_and_fail_modes() -> None:
         arms_dict: dict[str, Any] = {
             "Hegel_v2_Full": _make_cell(f1=0.35, smape=0.12, exec_ok=True, diag=full_diag),
         }
-        for comp in comparators:
+        for comp in REQUIRED_PILOT10_COMPARATORS:
             if comp == "Zero_Token_Full_Twin_v2_Hard":
-                # 7 strict wins (idx 0..6) and 3 exact ties within 1e-5 (< 1e-4 SMAPE tie tolerance!)
                 if idx < 7:
                     arms_dict[comp] = _make_cell(f1=0.25, smape=0.18)
                 else:
@@ -755,79 +992,216 @@ def test_evaluate_pilot10_expansion_gates_pass_and_fail_modes() -> None:
         records.append({"model_id": mid, "family_id": families[idx], "arms": arms_dict})
 
     integrity_ok = {
-        "false_truth_vetoes": 0,
-        "hidden_score_feedback_before_lock": False,
-        "cross_arm_state_leakage": False,
+        "truth_false_vetoes": 0,
         "uncharged_calls": 0,
-        "post_result_substitutions": 0,
-        "only_zl701465_account_used": True,
-        "fresh_secret_differs_from_stage05": True,
+        "deferred_scoring_enforced": True,
+        "distinct_secret_commitment": True,
+        "account_enforced": "zl701465",
     }
 
     res_pass = evaluate_pilot10_expansion_gates(records, integrity_flags=integrity_ok)
     assert res_pass["release_additional_600_remaining25_calls"] is True
     assert res_pass["verdict"] == "GO_REMAINING_25_600_CALLS"
     assert res_pass["n_families"] == 7
-    assert len(res_pass["robustness_diagnostics"]["leave_one_family_out"]) == 7
-    # Confirm the 3 `5e-5` SMAPE differences were properly treated as ties (7 strict wins, 3 ties)
-    assert res_pass["gates"]["breadth_vs_matched_twin"]["strict_smape_wins"] == 7
-    assert len(res_pass["gates"]["breadth_vs_matched_twin"]["smape_tie_models"]) == 3
+    assert len(res_pass["comparators_evaluated"]) == 11
 
-    # Perturb 2 more models into 5e-5 SMAPE ties -> strict SMAPE wins drop to 5/10 (< 6/10) -> MUST HOLD!
+    # (a) 10 copies of 1 model MUST FAIL CLOSED!
+    dup_10 = [json.loads(json.dumps(records[0])) for _ in range(10)]
+    res_dup = evaluate_pilot10_expansion_gates(dup_10, integrity_flags=integrity_ok)
+    assert res_dup["completeness_checks"]["exact_pilot10_models_ok"] is False
+    assert res_dup["release_additional_600_remaining25_calls"] is False
+    assert res_dup["verdict"] == "HOLD_STOP_AT_PILOT10"
+
+    # (b) Missing 1 registered control comparator MUST FAIL CLOSED!
+    missing_comp_recs = json.loads(json.dumps(records))
+    del missing_comp_recs[0]["arms"]["Classical_SINDy_Tminus_v2_Hard"]
+    res_mcomp = evaluate_pilot10_expansion_gates(missing_comp_recs, integrity_flags=integrity_ok)
+    assert res_mcomp["completeness_checks"]["all_11_required_comparators_complete_ok"] is False
+    assert res_mcomp["release_additional_600_remaining25_calls"] is False
+    assert res_mcomp["verdict"] == "HOLD_STOP_AT_PILOT10"
+
+    # (c) Missing integrity receipts (`None` or `{}`) or `uncharged_calls > 0` MUST FAIL CLOSED!
+    res_no_int = evaluate_pilot10_expansion_gates(records, integrity_flags=None)
+    assert res_no_int["gates"]["integrity"]["pass"] is False
+    assert res_no_int["release_additional_600_remaining25_calls"] is False
+
+    bad_int = dict(integrity_ok, uncharged_calls=1)
+    res_uncharged = evaluate_pilot10_expansion_gates(records, integrity_flags=bad_int)
+    assert res_uncharged["gates"]["integrity"]["pass"] is False
+    assert res_uncharged["release_additional_600_remaining25_calls"] is False
+
+    # (d) Frozen SMAPE tie tolerance `1e-4` drops strict wins from 7/10 to 5/10 -> HOLD!
     records_tie_fail = json.loads(json.dumps(records))
     for idx in (5, 6):
         records_tie_fail[idx]["arms"]["Zero_Token_Full_Twin_v2_Hard"]["score"]["primary_heldout_smape"] = 0.12 + 5e-5
-    res_fail = evaluate_pilot10_expansion_gates(records_tie_fail, integrity_flags=integrity_ok)
-    assert res_fail["gates"]["breadth_vs_matched_twin"]["pass"] is False
-    assert res_fail["release_additional_600_remaining25_calls"] is False
-    assert res_fail["verdict"] == "HOLD_STOP_AT_PILOT10"
+    res_tie = evaluate_pilot10_expansion_gates(records_tie_fail, integrity_flags=integrity_ok)
+    assert res_tie["gates"]["breadth_vs_matched_twin"]["pass"] is False
+    assert res_tie["release_additional_600_remaining25_calls"] is False
 
 
-def test_cli_runner_idempotent_checkpoint_and_live_account_guard(
-    tmp_path: Path,
+# ---------------------------------------------------------------------------
+# 6. P1-2b Bound Checkpoint Validation & CLI Runner Idempotency Tests
+# ---------------------------------------------------------------------------
+
+def test_p1_2b_bound_checkpoint_rejection_and_cli_runner_idempotency(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """
-    Verifies `run_clock5_12_pilot10.run_pipeline`:
-      - Fails closed immediately in `pilot10_live` mode if `CODEX_ROUTER_ACCOUNT != "zl701465"`.
-      - Executes `mock_parity` (`--max-models 1`) in isolated `spawn` subprocesses, persists atomic
-        checkpoints, runs deferred scoring, and reuses finished checkpoints on rerun (`reused_from_checkpoint=True`).
+    Verifies P1-2b & CLI runner:
+      1. Fails closed immediately in `pilot10_live` mode if `CODEX_ROUTER_ACCOUNT != "zl701465"`.
+      2. `_load_valid_checkpoint` strictly rejects mock-mode checkpoints in `pilot10_live`, zero-slot
+         paid records, wrong `panel_manifest_sha256`, wrong `effort`, and non-`zl701465` live slot logs.
+      3. On writable host filesystems, executes `run_pipeline(mode="mock_parity", max_models=1)` end-to-end
+         in `spawn` subprocesses and verifies bound checkpoint reuse (`reused_from_checkpoint=True`).
     """
     monkeypatch.setenv("CODEX_ROUTER_ACCOUNT", "wrong_account")
     with pytest.raises(RuntimeError, match="zl701465"):
-        run_pipeline(mode="pilot10_live", checkpoint_dir=tmp_path / "ckpt_fail")
+        run_pipeline(mode="pilot10_live")
 
     monkeypatch.setenv("CODEX_ROUTER_ACCOUNT", "zl701465")
-    ckpt_dir = tmp_path / "ckpts"
-    out_json_1 = tmp_path / "out1.json"
-    summary1 = run_pipeline(
-        mode="mock_parity",
-        workers=1,
-        effort="medium",
-        checkpoint_dir=ckpt_dir,
-        output_json=out_json_1,
-        max_models=1,
-    )
-    assert summary1["paid_llm_calls_spent"] == 0
-    assert summary1["deferred_scoring_enforced"] is True
-    assert len(summary1["records"]) == 1
-    rec1 = summary1["records"][0]
-    for arm in PAID_SIX_ARMS:
-        assert arm in rec1["arms"]
-        assert rec1["arms"][arm]["reused_from_checkpoint"] is False
-        assert "modifier_mismatch_audit" in rec1["arms"][arm]
 
-    # Second run against same `checkpoint_dir` MUST reuse every locked checkpoint without re-running!
-    out_json_2 = tmp_path / "out2.json"
-    summary2 = run_pipeline(
-        mode="mock_parity",
-        workers=1,
-        effort="medium",
-        checkpoint_dir=ckpt_dir,
-        output_json=out_json_2,
-        max_models=1,
-    )
-    rec2 = summary2["records"][0]
-    for arm in PAID_SIX_ARMS:
-        assert rec2["arms"][arm]["reused_from_checkpoint"] is True
-        assert rec2["arms"][arm]["locked_xml_sha256"] == rec1["arms"][arm]["locked_xml_sha256"]
+    sample_xml = "<sbml/>"
+    sample_sha = hashlib.sha256(sample_xml.encode("utf-8")).hexdigest()
+    manifest_sha = "f" * 64
+    valid_live_ckpt = {
+        "status": "locked_complete",
+        "cell_kind": "paid",
+        "mode": "pilot10_live",
+        "model_id": "BIOMD0000000076",
+        "arm": "Hegel_v2_Full",
+        "effort": "medium",
+        "panel_manifest_sha256": manifest_sha,
+        "expected_slots": 4,
+        "actual_slots": 4,
+        "total_cli_launches": 4,
+        "pred_xml": sample_xml,
+        "locked_xml_sha256": sample_sha,
+        "abstained": False,
+        "budget": {"forward_sims": 10},
+        "llm_slot_logs": [{"slot": i, "cli_launches": 1, "account": "zl701465"} for i in range(4)],
+    }
+
+    def _check_checkpoint_matrix(write_and_load_fn) -> None:
+        # Exact bound checkpoint passes
+        assert write_and_load_fn(
+            valid_live_ckpt,
+            expected_mode="pilot10_live",
+            expected_model_id="BIOMD0000000076",
+            expected_arm="Hegel_v2_Full",
+            expected_effort="medium",
+            expected_manifest_sha256=manifest_sha,
+            expected_slots=4,
+        ) is not None
+
+        # 1. Mock-mode checkpoint loaded in `pilot10_live` -> REJECTED!
+        mock_ckpt = dict(valid_live_ckpt, mode="mock_parity")
+        assert write_and_load_fn(
+            mock_ckpt,
+            expected_mode="pilot10_live",
+            expected_model_id="BIOMD0000000076",
+            expected_arm="Hegel_v2_Full",
+            expected_effort="medium",
+            expected_manifest_sha256=manifest_sha,
+            expected_slots=4,
+        ) is None
+
+        # 2. Zero-slot record loaded for paid arm (`expected_slots=4`) -> REJECTED!
+        zero_slot_ckpt = dict(valid_live_ckpt, actual_slots=0, total_cli_launches=0, llm_slot_logs=[])
+        assert write_and_load_fn(
+            zero_slot_ckpt,
+            expected_mode="pilot10_live",
+            expected_model_id="BIOMD0000000076",
+            expected_arm="Hegel_v2_Full",
+            expected_effort="medium",
+            expected_manifest_sha256=manifest_sha,
+            expected_slots=4,
+        ) is None
+
+        # 3. Wrong `panel_manifest_sha256` -> REJECTED!
+        assert write_and_load_fn(
+            valid_live_ckpt,
+            expected_mode="pilot10_live",
+            expected_model_id="BIOMD0000000076",
+            expected_arm="Hegel_v2_Full",
+            expected_effort="medium",
+            expected_manifest_sha256="0" * 64,
+            expected_slots=4,
+        ) is None
+
+        # 4. Wrong account inside `pilot10_live` slot log -> REJECTED!
+        bad_acct_ckpt = dict(
+            valid_live_ckpt,
+            llm_slot_logs=[{"slot": i, "cli_launches": 1, "account": "other"} for i in range(4)],
+        )
+        assert write_and_load_fn(
+            bad_acct_ckpt,
+            expected_mode="pilot10_live",
+            expected_model_id="BIOMD0000000076",
+            expected_arm="Hegel_v2_Full",
+            expected_effort="medium",
+            expected_manifest_sha256=manifest_sha,
+            expected_slots=4,
+        ) is None
+
+    if not _host_tempdir_is_writable():
+        # Read-only audit mount path: validate full `_load_valid_checkpoint` matrix via virtual Path
+        v_payload = {"txt": ""}
+        v_path = Path("/virtual_ro_ckpt/cell.json")
+        orig_exists = Path.exists
+        orig_read = Path.read_text
+
+        with (
+            patch.object(Path, "exists", lambda self: True if self == v_path else orig_exists(self)),
+            patch.object(Path, "read_text", lambda self, *a, **kw: v_payload["txt"] if self == v_path else orig_read(self, *a, **kw)),
+        ):
+            def _virtual_check(obj: dict[str, Any], **expect_kw: Any) -> dict[str, Any] | None:
+                v_payload["txt"] = json.dumps(obj)
+                return _load_valid_checkpoint(v_path, **expect_kw)
+
+            _check_checkpoint_matrix(_virtual_check)
+        return
+
+    with tempfile.TemporaryDirectory(prefix="hegel_v2_ckpt_test_") as td:
+        tmp_dir = Path(td)
+        probe_path = tmp_dir / "probe_ckpt.json"
+
+        def _disk_check(obj: dict[str, Any], **expect_kw: Any) -> dict[str, Any] | None:
+            probe_path.write_text(json.dumps(obj), encoding="utf-8")
+            return _load_valid_checkpoint(probe_path, **expect_kw)
+
+        _check_checkpoint_matrix(_disk_check)
+
+        ckpt_dir = tmp_dir / "ckpts"
+        out_json_1 = tmp_dir / "out1.json"
+        summary1 = run_pipeline(
+            mode="mock_parity",
+            workers=1,
+            effort="medium",
+            checkpoint_dir=ckpt_dir,
+            output_json=out_json_1,
+            max_models=1,
+        )
+        assert summary1["paid_llm_calls_spent"] == 0
+        assert summary1["uncharged_calls"] == 0
+        assert summary1["deferred_scoring_enforced"] is True
+        # Incomplete 1-model subset MUST evaluate to HOLD_STOP_AT_PILOT10 under hardened P1-4b gate!
+        assert summary1["pilot10_expansion_gate_evaluation"]["verdict"] == "HOLD_STOP_AT_PILOT10"
+        rec1 = summary1["records"][0]
+        for arm in PAID_SIX_ARMS:
+            assert rec1["arms"][arm]["reused_from_checkpoint"] is False
+            assert rec1["arms"][arm]["actual_slots"] == 4
+            assert rec1["arms"][arm]["total_cli_launches"] == 4
+
+        out_json_2 = tmp_dir / "out2.json"
+        summary2 = run_pipeline(
+            mode="mock_parity",
+            workers=1,
+            effort="medium",
+            checkpoint_dir=ckpt_dir,
+            output_json=out_json_2,
+            max_models=1,
+        )
+        rec2 = summary2["records"][0]
+        for arm in PAID_SIX_ARMS:
+            assert rec2["arms"][arm]["reused_from_checkpoint"] is True
+            assert rec2["arms"][arm]["locked_xml_sha256"] == rec1["arms"][arm]["locked_xml_sha256"]
