@@ -111,7 +111,9 @@ def audit_decisions(inst, snapshots, audits, runs, native_guards, donor_ids, aud
             elapsed = veto["branch_cpu_s"]
             if timing["status"] == "TIMEOUT" and (
                     timing.get("timeout_s", 0.) < NATIVE_BRANCH_CAP_S or
-                    timing.get("wall_s", 0.) < NATIVE_BRANCH_CAP_S or elapsed >= NATIVE_BRANCH_CAP_S):
+                    timing.get("wall_s", 0.) < NATIVE_BRANCH_CAP_S or
+                    timing.get("cpu_s", 0.) < elapsed or
+                    elapsed >= NATIVE_BRANCH_CAP_S):
                 verdict["reason"] = "CENSORED_NATIVE_REFERENCE"
                 continue
             if timing["status"] == "UNSAT" and timing["cpu_s"] <= elapsed:
@@ -197,10 +199,17 @@ def score(formulas, bank, formal, cpu_cap, stage1, stage2):
     native_decided = sum(1 for f in formulas if f["native_whole"]["status"] == "UNSAT" or
                          (f["native_whole"]["status"] == "SAT" and
                           f["native_whole"].get("policy_verified") is True))
+    native_whole_censored = sum(
+        1 for f in formulas
+        if f["native_whole"]["status"] == "TIMEOUT"
+        and (f["native_whole"].get("timeout_s", cpu_cap) < cpu_cap
+             or f["native_whole"].get("wall_s", cpu_cap) < cpu_cap
+             or f["native_whole"].get("cpu_s", cpu_cap) < 0.5 * cpu_cap)
+    )
     invalid = sum(f["audit_invalid"] + sum(r["invalid_certs"] for r in f["runs"].values())
                   for f in formulas) + sum(r["invalid_certs"] for r in bank["per_source"])
     checks = {
-        "formal_gate_eligible": formal, "stage1": stage1, "stage2": stage2,
+        "formal_gate_eligible": formal and native_whole_censored == 0, "stage1": stage1, "stage2": stage2,
         "zero_invalid_certificates": invalid == 0,
         "strict_floor": full["strict"] >= 8 and len(full["formulas"]) >= 4
                         and len(full["donor_patterns"]) >= 2,
@@ -213,12 +222,13 @@ def score(formulas, bank, formal, cpu_cap, stage1, stage2):
     }
     mechanism_passed = all(checks.values())
     coverage = native_decided / len(formulas) if formulas else 0.
-    in_window = 0.15 <= coverage <= 0.65
+    in_window = native_whole_censored == 0 and (0.15 <= coverage <= 0.65)
     launch = mechanism_passed and in_window and len(full["losing_polarities"]) == 2
     return {"passed": mechanism_passed, "mechanism_passed": mechanism_passed,
-            "formal_gate_eligible": formal, "checks": checks, "arms": totals,
+            "formal_gate_eligible": formal and native_whole_censored == 0, "checks": checks, "arms": totals,
             "reason_counts": dict(Counter(e["reason"] for f in formulas for e in f["audited_decisions"])),
             "invalid_certs": invalid, "native_whole_coverage": coverage,
+            "native_whole_censored": native_whole_censored,
             "lost_whole_formulas": len(lost_whole), "lost_whole_formula_ids": lost_whole,
             "native_coverage_in_window": in_window, "native_verified_whole_decisions": native_decided,
             "end_to_end_launch_eligible": launch, "end_to_end_eligible": launch,
