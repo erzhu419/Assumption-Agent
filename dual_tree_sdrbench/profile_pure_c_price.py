@@ -78,7 +78,7 @@ def main():
                 "ge_2s_warm": tot >= 2.0,
             }
             print(
-                f"  PURE-C XOR_PACK | {name:10s} | {pname:10s} | "
+                f"  WHOLE-VOL XOR_PACK | {name:10s} | {pname:10s} | "
                 f"rep1={times[0][4]:.3f}s rep2={tot:.3f}s (pred={p:.3f} pack={pk:.3f} unpack={up:.3f} dec={dc:.3f}) | "
                 f"bytes={w:11,d} ({arr.nbytes/w:.2f}x)",
                 flush=True,
@@ -128,7 +128,7 @@ def main():
                 "ge_2s_warm": tot >= 2.0,
             }
             print(
-                f"  PURE-C RES_ZSTD | {name:10s} | {pname:10s} | "
+                f"  WHOLE-VOL RES_ZSTD | {name:10s} | {pname:10s} | "
                 f"rep1={times[0][4]:.3f}s rep2={tot:.3f}s (pred={p:.3f} shuf+z={zc:.3f} unz+un={zd:.3f} dec={dc:.3f}) | "
                 f"bytes={len(comp):11,d} ({arr.nbytes/len(comp):.2f}x)",
                 flush=True,

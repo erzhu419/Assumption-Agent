@@ -160,22 +160,36 @@ def test_codex_p0_p1_regressions():
         load_codec_lib,
     )
     from dual_tree_sdrbench.run_r8_native_challengers import (
+        decode_cond_linear_wire,
         eval_grammar_challenger,
+        serialize_augmented_grammar_wire,
         validate_cond_linear_model,
     )
+    import struct
 
     lib = load_codec_lib()
     chal_lib = load_challenger_lib()
     arr = _make_synthetic_f32_u32(shape=(4, 16, 16), seed=5)
     sha = sha256_u32_array(arr)
 
-    # P0-2: negative and zero group_size rejected cleanly in Python AND C
+    # P0-2: negative, zero, and >255 group_size rejected cleanly in Python AND C
     with pytest.raises(ValueError):
         encode_single_tile_payload(arr, 1, BACKEND_XOR_PACK, group_size=0)
     with pytest.raises(ValueError):
         encode_single_tile_payload(arr, 1, BACKEND_XOR_PACK, group_size=-4)
     with pytest.raises(ValueError):
+        encode_single_tile_payload(arr, 1, BACKEND_XOR_PACK, group_size=256)
+    with pytest.raises(ValueError):
         certify_xor_observation_cliff(arr, 1, 0, group_size=0)
+    with pytest.raises(ValueError):
+        serialize_augmented_grammar_wire((4, 16, 16), (2, 8, 8), BACKEND_XOR_PACK, [100] * 8, [b""] * 8, group_size=0)
+    res_small = np.array([1, 2, 3], dtype="<u4")
+    out_small = np.empty(32, dtype=np.uint8)
+    dec_small = np.empty(3, dtype="<u4")
+    obs_small = np.array([1, 1, 1], dtype=np.uint64)
+    assert lib.xor_pack_encode(res_small.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)), 3, out_small.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)), 256) == ctypes.c_size_t(-1).value
+    assert lib.xor_pack_decode(out_small.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)), 3, dec_small.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)), 3, 256) == ctypes.c_size_t(-1).value
+    assert lib.xor_obs_cancellation_lower_bound(res_small.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)), obs_small.ctypes.data_as(ctypes.POINTER(ctypes.c_uint64)), 3, 256, None, None, None, None) == 0
 
     # P1-2: unknown pred_id and Zstd trailing bytes rejected cleanly
     with pytest.raises(ValueError):
@@ -184,11 +198,23 @@ def test_codex_p0_p1_regressions():
     with pytest.raises(ValueError):
         decode_single_tile_payload(pl_z + b"\x00", arr.shape, 4, BACKEND_RES_ZSTD)
 
-    # P0-3 & P1-3: invalid OLS weights/thresh rejected; constant History array fits without IndexError!
+    # P0-3 & P1-3: invalid OLS weights (incl. INT32_MIN & 2**32) rejected in Python & wire decoder; constant History fits cleanly!
     with pytest.raises(ValueError):
         validate_cond_linear_model(np.zeros((4, 10), dtype=np.int32), np.zeros(1, dtype=np.int64))
     with pytest.raises(ValueError):
         validate_cond_linear_model(np.full((1, 10), 100000, dtype=np.int32), np.zeros(1, dtype=np.int64))
+    with pytest.raises(ValueError):
+        validate_cond_linear_model(np.full((1, 10), -2147483648, dtype=np.int32), np.zeros(1, dtype=np.int64))
+    with pytest.raises(ValueError):
+        validate_cond_linear_model(np.full((1, 10), 2**32, dtype=np.int64), np.zeros(1, dtype=np.int64))
+    # Wire blob carrying INT32_MIN MUST be rejected by decode_cond_linear_wire!
+    from dual_tree_sdrbench.codec_wrapper import WIRE_MAGIC
+    bad_w = np.full((1, 10), -2147483648, dtype="<i4")
+    bad_th = np.zeros(1, dtype="<i8")
+    bad_blob = struct.pack("<II", 1, 1) + bad_w.tobytes() + bad_th.tobytes()
+    bad_wire = WIRE_MAGIC + struct.pack("<BBIIIIIII", BACKEND_XOR_PACK, 16, 2, 2, 2, 2, 2, 2, 1) + struct.pack("<I", len(bad_blob)) + bad_blob + struct.pack("<I", 0)
+    with pytest.raises(ValueError):
+        decode_cond_linear_wire(lib, chal_lib, bad_wire)
     const_hist = np.full((6, 12, 12), 0x43800000, dtype="<u4")
     w4_c, th4_c = fit_history_cond_linear(const_hist, n_ctx=4, max_samples=500)
     assert w4_c.shape == (4, 10) and th4_c.shape == (3,)

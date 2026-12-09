@@ -180,17 +180,24 @@ def unpack_residuals(
 
 
 def validate_cond_linear_model(weights: np.ndarray, thresh: np.ndarray) -> tuple[np.ndarray, np.ndarray, int]:
-    """Validates shape, threshold count, and safe Q10 bounds before calling C."""
-    w = np.ascontiguousarray(weights, dtype=np.int32)
-    th = np.ascontiguousarray(thresh, dtype=np.int64)
-    if w.ndim != 2 or w.shape[0] < 1 or w.shape[1] != 10:
-        raise ValueError(f"weights must have shape (n_ctx >= 1, 10), got {w.shape}")
-    n_ctx = int(w.shape[0])
+    """Validates shape, threshold count, and safe Q10 bounds [-8192, 8192] BEFORE narrowing to int32."""
+    w_raw = np.asarray(weights)
+    th_raw = np.asarray(thresh)
+    if not np.issubdtype(w_raw.dtype, np.integer):
+        raise ValueError(f"weights must be an integer array, got dtype={w_raw.dtype}")
+    if not np.issubdtype(th_raw.dtype, np.integer):
+        raise ValueError(f"thresh must be an integer array, got dtype={th_raw.dtype}")
+    if w_raw.ndim != 2 or w_raw.shape[0] < 1 or w_raw.shape[1] != 10:
+        raise ValueError(f"weights must have shape (n_ctx >= 1, 10), got {w_raw.shape}")
+    n_ctx = int(w_raw.shape[0])
     min_th = max(1, n_ctx - 1)
-    if th.ndim != 1 or th.shape[0] < min_th:
-        raise ValueError(f"thresh must be 1D with at least {min_th} entries for n_ctx={n_ctx}, got {th.shape}")
-    if int(np.max(np.abs(w))) > 8192:
-        raise ValueError(f"weights exceed safe Q10 bound [-8192, 8192]: max_abs={int(np.max(np.abs(w)))}")
+    if th_raw.ndim != 1 or th_raw.shape[0] < min_th:
+        raise ValueError(f"thresh must be 1D with at least {min_th} entries for n_ctx={n_ctx}, got {th_raw.shape}")
+    # Direct comparison avoids np.abs(INT32_MIN) overflow AND catches out-of-range int64 values like 2**32!
+    if bool(np.any(w_raw < -8192)) or bool(np.any(w_raw > 8192)):
+        raise ValueError(f"weights exceed safe Q10 bound [-8192, 8192]: min={w_raw.min()}, max={w_raw.max()}")
+    w = np.ascontiguousarray(w_raw, dtype=np.int32)
+    th = np.ascontiguousarray(th_raw, dtype=np.int64)
     return w, th, n_ctx
 
 
@@ -395,6 +402,8 @@ def serialize_augmented_grammar_wire(
     group_size: int = DEFAULT_GROUP_SIZE,
 ) -> bytes:
     """Serializes any per-tile combination of 16 native (0..15) + 14 grammar (100..113) predictors."""
+    if group_size <= 0 or group_size > 255:
+        raise ValueError(f"group_size must be in [1, 255], got {group_size}")
     Z, Y, X = shape
     tz, ty, tx = tile_shape
     n_tiles = len(payloads)

@@ -247,7 +247,7 @@ void byte_unshuffle_u32(const uint8_t *src, uint32_t *dst, size_t n) {
  * Returns exact written byte length.
  */
 size_t xor_pack_encode(const uint32_t *res, size_t n, uint8_t *out, int group_size) {
-    if (group_size <= 0) return (size_t)-1;
+    if (group_size <= 0 || group_size > 255) return (size_t)-1;
     size_t out_pos = 0;
     for (size_t i = 0; i < n; i += (size_t)group_size) {
         size_t gl = (i + (size_t)group_size <= n) ? (size_t)group_size : (n - i);
@@ -275,7 +275,7 @@ size_t xor_pack_encode(const uint32_t *res, size_t n, uint8_t *out, int group_si
 }
 
 size_t xor_pack_decode(const uint8_t *in, size_t in_len, uint32_t *res, size_t n, int group_size) {
-    if (group_size <= 0) return (size_t)-1;
+    if (group_size <= 0 || group_size > 255) return (size_t)-1;
     size_t in_pos = 0;
     for (size_t i = 0; i < n; i += (size_t)group_size) {
         size_t gl = (i + (size_t)group_size <= n) ? (size_t)group_size : (n - i);
@@ -332,7 +332,7 @@ uint64_t xor_obs_cancellation_lower_bound(
     uint64_t coll_groups = 0;
     uint64_t best_i = 0, best_j = 0;
     uint32_t best_bits = 0;
-    if (group_size <= 0) {
+    if (group_size <= 0 || group_size > 255) {
         if (out_collision_groups) *out_collision_groups = 0;
         if (out_witness_i) *out_witness_i = 0;
         if (out_witness_j) *out_witness_j = 0;
