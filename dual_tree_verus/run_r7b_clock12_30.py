@@ -54,9 +54,21 @@ REQUIRED_KEYS = ("complete", "run_manifest_sha256", "arm", "task", "project", "d
 def compute_r7b_manifest_sha256(forks_path: Path, model: str, effort: str, service_tier: str, cap_sec: float) -> str:
     pkg = WORKTREE / "dual_tree_verus"
     pinned = {}
-    for rel in ("evaluator.py", "docking_engine.py", "r7b_engine.py", "tminus_proofs/tminus_lost_information_cliff.rs", "tminus_proofs/tminus_allocator_dual_cliffs.rs"):
+    for rel in (
+        "evaluator.py",
+        "docking_engine.py",
+        "r7b_engine.py",
+        "run_r7b_clock12_30.py",
+        "tminus_proofs/tminus_lost_information_cliff.rs",
+        "tminus_proofs/tminus_allocator_dual_cliffs.rs",
+    ):
         fp = pkg / rel
         pinned[rel] = hashlib.sha256(fp.read_bytes()).hexdigest() if fp.exists() else "MISSING"
+    for name in sorted(TASKS_META.keys()):
+        tf = TASKS_META[name]["task_file"]
+        rf = TASKS_META[name]["ref_file"]
+        pinned[f"task:{name}"] = hashlib.sha256(tf.read_bytes()).hexdigest() if tf.exists() else "MISSING"
+        pinned[f"ref:{name}"] = hashlib.sha256(rf.read_bytes()).hexdigest() if rf.exists() else "MISSING"
     pinned["forks_file"] = hashlib.sha256(forks_path.read_bytes()).hexdigest() if forks_path.exists() else "MISSING"
     payload = json.dumps(
         {"model": model, "effort": effort, "service_tier": service_tier, "cap_sec": round(float(cap_sec), 3), "pinned": pinned},
@@ -69,6 +81,12 @@ def validate_r7b_row(row: object, expected_manifest: Optional[str] = None) -> bo
     if not isinstance(row, dict) or not all(k in row for k in REQUIRED_KEYS):
         return False
     if row.get("complete") is not True:
+        return False
+    if "worker_error" in row:
+        return False
+    # Require an actual dispatched continuation proposal call (blocks synthetic/worker-error zero-dispatch rows!)
+    psec = row.get("proposal_sec")
+    if not isinstance(psec, (int, float)) or isinstance(psec, bool) or psec <= 0.0:
         return False
     if expected_manifest is not None and row.get("run_manifest_sha256") != expected_manifest:
         return False
@@ -287,9 +305,9 @@ def main():
                     )
                 except Exception as exc:
                     rec = {
-                        "complete": True, "arm": arm, "task": fork_map[fid]["task"], "project": fork_map[fid]["project"],
+                        "complete": False, "arm": arm, "task": fork_map[fid]["task"], "project": fork_map[fid]["project"],
                         "draft_id": fid, "draw_idx": draw_idx, "accepted": False, "reached_target_smt": False,
-                        "within_cap": False, "paired_par2_sec": 120.0, "verified": 0, "errors": -1,
+                        "within_cap": False, "proposal_sec": 0.0, "paired_par2_sec": 120.0, "verified": 0, "errors": -1,
                         "worker_error": f"{type(exc).__name__}: {exc}", "causal_trace": {},
                     }
                 finally:
@@ -299,7 +317,8 @@ def main():
             rec["account_slot"] = Path(acct).name
             append_jsonl_locked(jsonl_path, rec)
             with plock:
-                done_map[(arm, fid, draw_idx)] = rec
+                if validate_r7b_row(rec, expected_manifest=manifest_sha):
+                    done_map[(arm, fid, draw_idx)] = rec
                 print(
                     f"  [{arm:24s} | {fid:34s} | d{draw_idx}] acc={str(rec['accepted']):5s} "
                     f"smt={str(rec['reached_target_smt']):5s} par2={rec['paired_par2_sec']:6.2f}s "

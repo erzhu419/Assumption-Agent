@@ -73,15 +73,19 @@ def select_qualifying_fork_drafts(drafts: list[dict]) -> dict:
             selected_forks.append(reg_a[0])
             selected_forks.append(reg_b[0])
 
-    smt_gate = (proj_smt["IronKV"] >= 8) and (proj_smt["Allocator"] >= 8)
+    proj_totals = {p: len(rows) for p, rows in by_proj.items()}
+    exact_denoms = (proj_totals["IronKV"] == 10) and (proj_totals["Allocator"] == 10) and (len(drafts) == 20)
+    smt_gate = exact_denoms and (proj_smt["IronKV"] >= 8) and (proj_smt["Allocator"] >= 8)
     all_switch = all(v["within_parent_switch_ok"] for v in switch_ok.values())
     passed = smt_gate and all_switch and (len(selected_forks) == 4)
 
     stop_reasons = []
+    if not exact_denoms:
+        stop_reasons.append(f"invalid_denominator_expected_10_per_project (got {proj_totals})")
     if proj_smt["IronKV"] < 8:
-        stop_reasons.append(f"IronKV_SMT_admission_below_8_of_10 ({proj_smt['IronKV']}/10)")
+        stop_reasons.append(f"IronKV_SMT_admission_below_8_of_10 ({proj_smt['IronKV']}/{proj_totals['IronKV']})")
     if proj_smt["Allocator"] < 8:
-        stop_reasons.append(f"Allocator_SMT_admission_below_8_of_10 ({proj_smt['Allocator']}/10)")
+        stop_reasons.append(f"Allocator_SMT_admission_below_8_of_10 ({proj_smt['Allocator']}/{proj_totals['Allocator']})")
     for parent, st in switch_ok.items():
         if not st["within_parent_switch_ok"]:
             stop_reasons.append(f"no_within_parent_switch_on_{parent} (A={st['regime_A_count']}, B={st['regime_B_count']})")
@@ -110,6 +114,8 @@ def main():
 
     if args.cap_sec <= 0.0 or args.cap_sec > 30.0:
         raise SystemExit(f"ERROR: Round 7B cap_sec must be in (0, 30.0]s (got {args.cap_sec}).")
+    if args.drafts_per_parent != 5:
+        raise SystemExit(f"ERROR: Round 7B protocol freezes exactly 5 drafts per parent (10 per project, 20 total; got {args.drafts_per_parent}).")
 
     accounts = canonicalize_unique_accounts(args.accounts.split(","))
     effective_workers = max(1, min(args.max_workers, len(accounts)))

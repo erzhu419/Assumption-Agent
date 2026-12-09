@@ -41,6 +41,7 @@ from dual_tree_verus.docking_engine import (
 from dual_tree_verus.evaluator import (
     TASKS_META,
     TMINUS_DIR,
+    _strip_line_comments,
     check_candidate_immutability_and_safety,
     evaluate_candidate,
     strip_proof_zones_with_slots,
@@ -96,7 +97,7 @@ R7B_FOREIGN_BANKS = {
             ),
             "repair_guidance": (
                 "Carry the effective state inductively across [sup_lo, sup_hi) AND across unchanged post-window "
-                "runs until an unsuppressed raw change event occurs; prove `cur == spec(cursor - 1)` in the scan "
+                "runs until an unsuppressed raw change event occurs; prove `carried_state == spec(cursor - 1)` in the scan "
                 "loop invariant and separate the pre-window, inside-window, and post-window cases explicitly."
             ),
         },
@@ -163,9 +164,8 @@ R7B_FOREIGN_BANKS = {
 COMPACT_STATIC_DUAL_CLIFF_RULE_TEXT = (
     "[Verus --no-cheating Verified Compact Static Dual-Cliff Rule (`lemma_allocator_compact_static_rule`, 34 verified / 0 errors)]\n"
     "For ANY ordered/dense stream with half-open update suppression [sup_lo, sup_hi) and query q >= sup_hi:\n"
-    "  revised_state(q) == raw_state(q)  IFF an unsuppressed event occurred in [sup_hi, q];\n"
-    "  otherwise revised_state(q) == pre_window_state(sup_lo - 1) (the carried state from before sup_lo)!\n"
-    "This single rule simultaneously covers BOTH observation-loss cliffs (lost pre-window carry AND lost post-window change)."
+    "  revised_state(q) == (if exists an unsuppressed change event in [sup_hi, q] { raw_state(q) } else { pre_window_state(sup_lo - 1) }).\n"
+    "This exact conditional characterization simultaneously covers BOTH observation-loss cliffs (lost pre-window carry AND lost post-window change)."
 )
 
 
@@ -199,13 +199,31 @@ def normalize_widening_proof_indices(slot_body: str) -> str:
     return out
 
 
+def _adapt_single_slot_body(sname: str, body: str) -> str:
+    body = re.sub(r"^```[a-zA-Z]*\s*", "", body.strip())
+    body = re.sub(r"\s*```$", "", body.strip())
+    body = normalize_widening_proof_indices(body)
+    if sname in MECHANICAL_DECREASES_BY_SLOT:
+        mech_dec = MECHANICAL_DECREASES_BY_SLOT[sname]
+        body_no_comments = _strip_line_comments(body)
+        if not re.search(r"\bdecreases\b", body_no_comments):
+            if body.strip():
+                if not body_no_comments.rstrip().endswith(","):
+                    body = body.rstrip() + ","
+                body = f"{body}\n            {mech_dec}"
+            else:
+                body = f"            {mech_dec}"
+    return body
+
+
 def extract_slots_with_common_adapter(task_name: str, raw_response: str) -> str:
     """
-    Common Zero-Leak Frontend Adapter applied identically to EVERY arm in Round 7B:
-    1. Parses `<<<SLOT:NAME>>> ... <<<END_SLOT>>>` blocks (rejecting malformed prose without slots/`verus!`).
+    Common Zero-Leak Frontend Adapter applied identically to EVERY arm in Round 7B
+    (covering BOTH `<<<SLOT:...>>>` responses AND full-source `verus!` responses!):
+    1. Parses `<<<SLOT:NAME>>> ... <<<END_SLOT>>>` blocks OR extracts candidate slot chunks from a full `verus!` file.
     2. Applies strictly widening-only `usize -> int` proof-index normalization to inserted slot text.
-    3. Appends ONLY mechanical termination `decreases` clauses if a loop-invariant slot omitted `decreases`
-       (ZERO semantic invariants leaked!).
+    3. Appends ONLY mechanical termination `decreases` clauses if a loop-invariant slot omits `decreases`
+       (ignoring comments via `_strip_line_comments`; ZERO semantic invariants leaked!).
     """
     raw_bounded = (raw_response or "")[:MAX_RESPONSE_BYTES]
     task_text = TASKS_META[task_name]["task_file"].read_text(encoding="utf-8")
@@ -215,21 +233,7 @@ def extract_slots_with_common_adapter(task_name: str, raw_response: str) -> str:
     if slot_matches:
         rebuilt = task_text
         for sname in all_slots:
-            body = slot_matches.get(sname, "")
-            body = re.sub(r"^```[a-zA-Z]*\s*", "", body.strip())
-            body = re.sub(r"\s*```$", "", body.strip())
-            body = normalize_widening_proof_indices(body)
-            # Attach mechanical termination decreases clause ONLY if omitted in a loop invariant slot
-            if sname in MECHANICAL_DECREASES_BY_SLOT:
-                mech_dec = MECHANICAL_DECREASES_BY_SLOT[sname]
-                if not re.search(r"\bdecreases\b", body):
-                    if body:
-                        # Ensure trailing comma before decreases if invariant present
-                        if not body.rstrip().endswith(","):
-                            body = body.rstrip() + ","
-                        body = f"{body}\n            {mech_dec}"
-                    else:
-                        body = f"            {mech_dec}"
+            body = _adapt_single_slot_body(sname, slot_matches.get(sname, ""))
             marker1 = f"// <<< PROOF_SLOT:{sname} >>>"
             marker2 = f"/* {sname} */"
             safe_body = f"\n{body}\n" if body else "\n"
@@ -239,14 +243,33 @@ def extract_slots_with_common_adapter(task_name: str, raw_response: str) -> str:
                 rebuilt = rebuilt.replace(marker2, safe_body, 1)
         return rebuilt
 
-    # Fallback: full fenced rust/verus block (no mutation of non-slot text; fail-closed evaluator audits it!)
+    # Full-source `verus!` fallback: extract candidate slot chunks and run the EXACT same common adapter!
+    full_code = ""
     m_rust = re.findall(r"```(?:rust|verus)?\s*(.*?)```", raw_bounded, flags=re.DOTALL)
     for blk in reversed(m_rust):
         if "verus!" in blk:
-            return blk.strip()
-    if "verus!" in raw_bounded:
-        return raw_bounded.strip()
-    return ""
+            full_code = blk.strip()
+            break
+    if not full_code and "verus!" in raw_bounded:
+        full_code = raw_bounded.strip()
+    if not full_code:
+        return ""
+
+    ok_imm, _, chunks = check_candidate_immutability_and_safety(task_name, full_code)
+    if ok_imm and len(chunks) == len(all_slots):
+        rebuilt = task_text
+        for sname, raw_chunk in zip(all_slots, chunks):
+            cleaned_chunk = re.sub(r"/\*\s*PROOF_SLOT_INLINE_\d+\s*\*/", "", raw_chunk)
+            body = _adapt_single_slot_body(sname, cleaned_chunk)
+            marker1 = f"// <<< PROOF_SLOT:{sname} >>>"
+            marker2 = f"/* {sname} */"
+            safe_body = f"\n{body}\n" if body else "\n"
+            if marker1 in rebuilt:
+                rebuilt = rebuilt.replace(marker1, safe_body, 1)
+            elif marker2 in rebuilt:
+                rebuilt = rebuilt.replace(marker2, safe_body, 1)
+        return rebuilt
+    return full_code
 
 
 def build_r7b_base_prompt(task_name: str, extra_context: str = "") -> str:
@@ -343,14 +366,28 @@ def diagnose_r7b_draft(task_name: str, candidate_code: str, eval_res: dict) -> d
     proj = TASKS_META[task_name]["project"]
 
     ok_imm, _, cand_chunks = check_candidate_immutability_and_safety(task_name, candidate_code)
-    cand_only_text = "\n".join(cand_chunks) if ok_imm else ""
+    # Strip line comments BEFORE commitment scanning so comments can NEVER trigger a hard veto!
+    cand_only_text = _strip_line_comments("\n".join(cand_chunks)) if ok_imm else ""
 
     slot_ranges = _locate_slot_line_ranges(task_name, candidate_code) if ok_imm else {}
-    err_lines = [int(m) for m in re.findall(r"candidate\.rs:(\d+):", out)]
+    non_empty_slots = {
+        sname for sname, ch in zip(list_slot_names(TASKS_META[task_name]["task_file"].read_text(encoding="utf-8")), cand_chunks)
+        if _strip_line_comments(ch).strip()
+    } if ok_imm else set()
+    # Map ONLY error-primary `--> candidate.rs:LINE:COL` spans strictly inside non-empty proof slots (NO +/-2 bleed!)
+    err_lines = []
+    out_lines = out.splitlines()
+    for idx_l, ln_txt in enumerate(out_lines):
+        if ln_txt.lstrip().startswith("error"):
+            for look in range(idx_l + 1, min(len(out_lines), idx_l + 4)):
+                m_loc = re.search(r"-->\s*[^:\n]*candidate\.rs:(\d+):", out_lines[look])
+                if m_loc:
+                    err_lines.append(int(m_loc.group(1)))
+                    break
     failed_slots = []
     for ln in err_lines:
         for sname, (s0, s1) in slot_ranges.items():
-            if s0 - 2 <= ln <= s1 + 2 and sname not in failed_slots:
+            if sname in non_empty_slots and s0 <= ln <= s1 and sname not in failed_slots:
                 failed_slots.append(sname)
 
     # Candidate-only structural commitments (ZERO immutable scaffolding scanned!)
@@ -544,7 +581,7 @@ def run_r7b_paired_continuation(
     bank = get_r7b_foreign_bank(task_name)
     diag = draft_rec["diagnosis"]
     regime = diag["repair_regime"]
-    prev_draft = _format_prev_draft_excerpt(draft_rec["raw_response_text"], max_chars=3600)
+    prev_draft = _format_prev_draft_excerpt(draft_rec["raw_response_text"], max_chars=16000)
     cand1 = extract_slots_with_common_adapter(task_name, draft_rec["raw_response_text"])
 
     t0 = time.perf_counter()
@@ -692,6 +729,9 @@ def run_r7b_paired_continuation(
             if ok_tm:
                 causal_trace["tminus_to_tplus_changed_prompt"] = True
                 is_hard = bool(diag.get("candidate_commitments", {}).get("cand_naive_raw_eq", False))
+                if is_hard and (not diag.get("reached_target_smt", False) or not ok_tm):
+                    causal_trace["invalid_hard_veto"] = True
+                causal_trace["emitted_hard_veto"] = is_hard
                 lbl = "CERTIFIED HARD VETO" if is_hard else "CERTIFIED CLIFF INTERVENTION"
                 extra = (
                     f"[BIDIRECTIONAL DUAL-TREE DOCKING -> REGIME A ({lbl})]\n"

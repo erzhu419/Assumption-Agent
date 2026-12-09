@@ -105,19 +105,67 @@ def main():
         if ev["accepted"]:
             raise RuntimeError(f"STOP_SOURCE_NATIVE_SATURATION: mechanical adapter alone solved {name}!")
 
-    # 4. Verify BOTH primary executables remain OPEN even with naive carry/invariant stubs + static rule
-    open_count = sum(1 for v in phase_fixtures.values() if not v["accepted"])
-    prim_open = all(not phase_fixtures[p]["accepted"] for p in PRIMARY_PARENTS)
-    if open_count < 2 or not prim_open:
-        raise RuntimeError(f"Clock 0-5 STOP: insufficient open targets (open={open_count}, prim_open={prim_open})")
+    # 4. Real Strong Cheap Native Screen (common adapter + mechanical decreases + basic invariants + compact static rule paste!)
+    native_ports = {}
+    # IronKV naive port with basic loop bounds + cmp_properties
+    ir2_native = extract_slots_with_common_adapter(
+        "IR_sup_range_consistent_impl",
+        "<<<SLOT:LOOP_INV_1>>>\ninvariant self.valid(), n == self.lows.keys@.len(), 0 <= i <= n, 0 <= cur_owner < n, decreases n - i,\n<<<END_SLOT>>>\n"
+        "<<<SLOT:LOOP_INV_2>>>\ninvariant self.valid(), n == self.lows.keys@.len(), 0 <= i <= n, 0 <= cur_owner < n, decreases n - i,\n<<<END_SLOT>>>\n"
+        "<<<SLOT:PROOF_SLOT_INLINE_1>>>\nproof { K::cmp_properties(); }\n<<<END_SLOT>>>",
+    )
+    ev_ir2_nat = evaluate_candidate("IR_sup_range_consistent_impl", ir2_native, timeout_sec=12.0)
+    native_ports["IR_sup_range_consistent_impl"] = {"accepted": ev_ir2_nat["accepted"], "verified": ev_ir2_nat["verified"], "errors": ev_ir2_nat["errors"]}
 
-    print(f"\n>>> ROUND 7B CLOCK 0-5: PASSED 100% (4/4 refs, 4/4 named cliffs/static rule, 4/4 phase fixtures admitted to SMT & OPEN!)")
+    # Allocator static-rule paste control: pastes `lemma_allocator_compact_static_rule` + basic carry loop invariants!
+    ma_static_helpers = (
+        "pub open spec fn has_raw_change_in(mask: [u64; 8], lo: int, hi_incl: int) -> bool {\n"
+        "    exists|j: int| lo <= j <= hi_incl && raw_change_at(mask, j)\n"
+        "}\n"
+        "pub open spec fn pre_window_carry(mask: [u64; 8], sup_lo: int) -> bool {\n"
+        "    if sup_lo <= 0 { false } else { raw_bit(mask, sup_lo - 1) }\n"
+        "}\n"
+    )
+    ma1_native = extract_slots_with_common_adapter(
+        "MA_sup_any_set",
+        "<<<SLOT:MAT_INV>>>\ninvariant sup_lo <= sup_hi <= 512, 0 <= q <= 512, cur == sup_bit_rec(self.mask, sup_lo as int, sup_hi as int, (q as int) - 1), decreases 512 - q,\n<<<END_SLOT>>>\n"
+        "<<<SLOT:ANY_INV>>>\ninvariant sup_lo <= sup_hi <= 512, 0 <= i <= 8, decreases 8 - i,\n<<<END_SLOT>>>\n"
+        f"<<<SLOT:TRAILING_HELPERS>>>\n{ma_static_helpers}\n<<<END_SLOT>>>",
+    )
+    ev_ma1_nat = evaluate_candidate("MA_sup_any_set", ma1_native, timeout_sec=12.0)
+    native_ports["MA_sup_any_set"] = {"accepted": ev_ma1_nat["accepted"], "verified": ev_ma1_nat["verified"], "errors": ev_ma1_nat["errors"]}
+
+    ma2_native = extract_slots_with_common_adapter(
+        "MA_sup_create_intersect",
+        "<<<SLOT:MAT_INV>>>\ninvariant sup_lo <= sup_hi <= 512, 0 <= q <= 512, cur == sup_bit_rec(self.mask, sup_lo as int, sup_hi as int, (q as int) - 1), decreases 512 - q,\n<<<END_SLOT>>>\n"
+        "<<<SLOT:INT_INV>>>\ninvariant sup_lo <= sup_hi <= 512, 0 <= i <= 8, decreases 8 - i,\n<<<END_SLOT>>>",
+    )
+    ev_ma2_nat = evaluate_candidate("MA_sup_create_intersect", ma2_native, timeout_sec=12.0)
+    native_ports["MA_sup_create_intersect"] = {"accepted": ev_ma2_nat["accepted"], "verified": ev_ma2_nat["verified"], "errors": ev_ma2_nat["errors"]}
+
+    ir1_native = extract_slots_with_common_adapter(
+        "IR_sup_almost_all_keys_agree",
+        "<<<SLOT:TARGET_PROOF_BODY>>>\nK::cmp_properties();\n<<<END_SLOT>>>",
+    )
+    ev_ir1_nat = evaluate_candidate("IR_sup_almost_all_keys_agree", ir1_native, timeout_sec=12.0)
+    native_ports["IR_sup_almost_all_keys_agree"] = {"accepted": ev_ir1_nat["accepted"], "verified": ev_ir1_nat["verified"], "errors": ev_ir1_nat["errors"]}
+
+    for k, nv in native_ports.items():
+        print(f"  [NAT SCREEN] {k:30s} accepted={str(nv['accepted']):5s} v={nv['verified']:2d} e={nv['errors']:2d}")
+
+    open_count = sum(1 for k in TASKS_META if (not phase_fixtures[k]["accepted"]) and (not native_ports[k]["accepted"]))
+    prim_open = all((not phase_fixtures[p]["accepted"]) and (not native_ports[p]["accepted"]) for p in PRIMARY_PARENTS)
+    if open_count < 2 or not prim_open:
+        raise RuntimeError(f"Clock 0-5 STOP_SOURCE_NATIVE_SATURATION: open={open_count}, prim_open={prim_open}, native={native_ports}")
+
+    print(f"\n>>> ROUND 7B CLOCK 0-5: PASSED 100% (4/4 refs, 4/4 named cliffs/static rule, 4/4 phase fixtures SMT-admitted, {open_count}/4 OPEN after native screen!)")
     out = {
         "source_inventory": inv,
         "manifest": manifest,
         "references": ref_results,
         "named_theorems": thm_results,
         "phase_fixtures": phase_fixtures,
+        "native_screen": native_ports,
         "open_roots": open_count,
         "clock0_5_verdict": "PASS",
     }

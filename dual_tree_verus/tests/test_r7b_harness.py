@@ -39,7 +39,7 @@ def test_r7b_all_named_cliffs_and_static_rule_verify_no_cheating():
 
 
 def test_r7b_donor_banks_opposite_project_and_zero_target_id_leakage():
-    alloc_ids = ("out_mask", "pre_mask", "pre_res", "w_idx", "b_idx", "CommitMask", "sup_bit_rec", "bit_in_word")
+    alloc_ids = ("out_mask", "pre_mask", "pre_res", "w_idx", "b_idx", "CommitMask", "sup_bit_rec", "bit_in_word", "`cur ", "`cur==")
     iron_ids = ("is_active_owner_index", "cur_owner", "phase1_i", "K::cmp_properties", "DelegationMap", "sup_owner", "keys[0]")
 
     for key in ("regime_A_donor", "regime_B_donor"):
