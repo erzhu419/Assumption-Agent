@@ -779,8 +779,9 @@ def _generate_closed_loop_beam_and_rescues(
                         break
                 # Joint conservation + causal rescue bundle if BOTH certificates fired!
                 if cons_breakers and direct_hits:
-                    if cons_breakers[0][1]["rpm_key"] != direct_hits[0][1]["rpm_key"]:
-                        rescue_bundles.append([cons_breakers[0][1], direct_hits[0][1]])
+                    for _, cb_cand in cons_breakers[:2]:
+                        if cb_cand["rpm_key"] != direct_hits[0][1]["rpm_key"]:
+                            rescue_bundles.append([cb_cand, direct_hits[0][1]])
 
             # Filter rescue bundles through `check_edit_bundle_against_witnesses` (joint subspace + union reachability!)
             for bundle in rescue_bundles[:6]:
@@ -789,13 +790,13 @@ def _generate_closed_loop_beam_and_rescues(
                 chk = check_edit_bundle_against_witnesses(
                     top["xml"], bundle, c_cons, c_caus, observed_trajs=broker.observations
                 )
-                # Admit bundle ONLY if it reduces unsatisfied witnesses AND passes joint nonnegative flux compatibility
-                # whenever conservation witnesses were refuted!
+                # Admit bundle ONLY if it strictly reduces unsatisfied witnesses AND obeys the joint
+                # nonnegative integrated-flux cone whenever conservation witnesses were refuted!
                 prev_unsat = len(c_cons["violated_invariants"]) + len(c_caus["missing_causal_paths"])
                 new_unsat = chk["unsatisfied_conservation_count"] + chk["unsatisfied_causal_count"]
                 if new_unsat >= prev_unsat:
                     continue
-                if c_cons["refuted"] and (not chk["subspace_nonneg_ok"]) and chk["unsatisfied_causal_count"] >= len(c_caus["missing_causal_paths"]):
+                if c_cons["refuted"] and not chk["subspace_nonneg_ok"]:
                     continue
                 rescues_attempted += 1
                 if chk["feasible"]:

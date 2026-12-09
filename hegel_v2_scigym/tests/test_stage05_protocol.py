@@ -303,6 +303,39 @@ def test_anti_gaming_validator_strict_scorer_and_broker_slots():
     doc_cf2.getModel().getSpecies("A").setConversionFactor("cf1")
     assert validate_candidate_against_scaffold(l3_base, libsbml.writeSBMLToString(doc_cf2))[0] is False
 
+    # P1-2: Event trigger semantics (`initialValue`, `persistent`) preserved strictly!
+    ev_base = """<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version1/core" level="3" version="1">
+  <model id="ev_base">
+    <listOfCompartments><compartment id="C" size="1" constant="true"/></listOfCompartments>
+    <listOfSpecies><species id="A" compartment="C" initialConcentration="2" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/></listOfSpecies>
+    <listOfEvents>
+      <event id="e1" useValuesFromTriggerTime="true">
+        <trigger initialValue="true" persistent="true">
+          <math xmlns="http://www.w3.org/1998/Math/MathML"><apply><gt/><ci>A</ci><cn>1</cn></apply></math>
+        </trigger>
+        <listOfEventAssignments>
+          <eventAssignment variable="A"><math xmlns="http://www.w3.org/1998/Math/MathML"><cn>9</cn></math></eventAssignment>
+        </listOfEventAssignments>
+      </event>
+    </listOfEvents>
+  </model>
+</sbml>"""
+    ev_mod = ev_base.replace('initialValue="true"', 'initialValue="false"')
+    assert validate_candidate_against_scaffold(ev_base, ev_mod)[0] is False
+
+    # P1-1: Failed stiff retry MUST charge 2 forward simulations (not 1)!
+    from unittest.mock import patch
+    b_retry = ExperimentBroker(t_xml, p_xml, sed, budget=NumericalBudget(max_perts=2))
+    def _fail_both(*args, **kwargs):
+        ao = kwargs.get("attempts_out")
+        if ao is not None:
+            ao.extend([1, 1])
+        raise RuntimeError("forced double failure")
+    with patch("hegel_v2_scigym.protocol_v2.simulate_sbml", side_effect=_fail_both):
+        res_f = b_retry.simulate_candidate(p_xml)
+    assert res_f is None and b_retry.budget.forward_sims == 2
+
     # P0-6: Zero numerical budget caps MUST stop Native_SINDy_B2 AND Classical_SINDy_Tminus with 0 sims and NO locked submission!
     b_zero = ExperimentBroker(t_xml, p_xml, sed, budget=NumericalBudget(max_support_evals=0, max_compiled_structures=0, max_forward_sims=0, max_perts=2))
     out_z = run_native_sindy_b2_anchor(b_zero)

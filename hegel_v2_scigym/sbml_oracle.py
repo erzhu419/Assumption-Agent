@@ -528,11 +528,13 @@ def simulate_sbml(
     rtol: float = 1e-8,
     atol: float = 1e-12,
     allow_stiff_fallback: bool = True,
+    attempts_out: list[int] | None = None,
 ) -> dict[str, Any]:
     """
     Runs deterministic `libroadrunner` CVODE ODE simulation honoring SED-ML `initialTime`,
     `outputStartTime`, and `outputEndTime`, and returning BOTH species concentrations `[S]`
-    and physical species amounts `S`!
+    and physical species amounts `S`! If `attempts_out` is provided, appends `1` BEFORE each
+    integration attempt so callers accurately account for failed stiff retries too.
     """
     t0_wall = time.perf_counter()
     rr = roadrunner.RoadRunner(sbml_xml)
@@ -568,6 +570,8 @@ def simulate_sbml(
 
     used_stiff_fallback = False
     try:
+        if attempts_out is not None:
+            attempts_out.append(1)
         arr = _run_window()
     except Exception:
         if not allow_stiff_fallback:
@@ -583,6 +587,8 @@ def simulate_sbml(
         rr.integrator.setValue("relative_tolerance", max(1e-6, float(rtol)))
         rr.integrator.setValue("absolute_tolerance", max(1e-10, float(atol)))
         rr.integrator.setValue("maximum_num_steps", 200000)
+        if attempts_out is not None:
+            attempts_out.append(1)
         arr = _run_window()
 
     if not np.all(np.isfinite(arr)):

@@ -760,6 +760,7 @@ class ExperimentBroker:
             return self.budget._sim_cache[cache_key]
         if not self.budget.charge_forward_sim(1):
             return None
+        attempts_log: list[int] = []
         try:
             # Allow stiff fallback ONLY when at least 1 retry simulation remains in budget!
             can_retry = (self.budget.forward_sims + 1 <= self.budget.max_forward_sims) and (self.budget.cpu_sec() < self.budget.max_cpu_sec)
@@ -771,13 +772,17 @@ class ExperimentBroker:
                 rtol=rtol,
                 atol=atol,
                 allow_stiff_fallback=can_retry,
+                attempts_out=attempts_log,
             )
-            extra_attempts = max(0, int(sim.get("sim_attempts", 1)) - 1)
+            extra_attempts = max(0, max(len(attempts_log), int(sim.get("sim_attempts", 1))) - 1)
             if extra_attempts > 0 and not self.budget.charge_forward_sim(extra_attempts):
                 return None
             self.budget._sim_cache[cache_key] = sim
             return sim
         except Exception:
+            extra_failed = max(0, len(attempts_log) - 1)
+            if extra_failed > 0:
+                self.budget.charge_forward_sim(extra_failed)
             return None
 
     def lock_submission(self, cand_xml: str) -> None:
@@ -1079,14 +1084,17 @@ def validate_candidate_against_scaffold(
         out = []
         for i in range(m.getNumEvents()):
             ev = m.getEvent(i)
-            trig = libsbml.formulaToL3String(ev.getTrigger().getMath()) if (ev.isSetTrigger() and ev.getTrigger().isSetMath()) else ""
+            has_tr = bool(ev.isSetTrigger())
+            trig = libsbml.formulaToL3String(ev.getTrigger().getMath()) if (has_tr and ev.getTrigger().isSetMath()) else ""
+            tr_init = bool(ev.getTrigger().getInitialValue()) if has_tr else None
+            tr_pers = bool(ev.getTrigger().getPersistent()) if has_tr else None
             dly = libsbml.formulaToL3String(ev.getDelay().getMath()) if (ev.isSetDelay() and ev.getDelay().isSetMath()) else ""
             pri = libsbml.formulaToL3String(ev.getPriority().getMath()) if (ev.isSetPriority() and ev.getPriority().isSetMath()) else ""
             asgns = tuple(
                 (ev.getEventAssignment(j).getVariable(), libsbml.formulaToL3String(ev.getEventAssignment(j).getMath()) if ev.getEventAssignment(j).isSetMath() else "")
                 for j in range(ev.getNumEventAssignments())
             )
-            out.append((trig, dly, pri, asgns))
+            out.append((ev.getId(), bool(ev.getUseValuesFromTriggerTime()), trig, tr_init, tr_pers, dly, pri, asgns))
         return out
 
     def _fd_sig(m: libsbml.Model) -> list[tuple]:

@@ -569,11 +569,18 @@ def run_classical_sindy_challenger(
                     budget_hit = True
                     break
                 can_retry = (budget.forward_sims + 1 <= budget.max_forward_sims) and (budget.cpu_sec() < budget.max_cpu_sec)
-                sim_res = simulate_sbml(cand_xml, sedml, max_points=51, allow_stiff_fallback=can_retry)
-                extra_att = max(0, int(sim_res.get("sim_attempts", 1)) - 1)
-                if extra_att > 0 and not budget.charge_forward_sim(extra_att):
-                    budget_hit = True
-                    break
+                attempts_log: list[int] = []
+                try:
+                    sim_res = simulate_sbml(cand_xml, sedml, max_points=51, allow_stiff_fallback=can_retry, attempts_out=attempts_log)
+                    extra_att = max(0, max(len(attempts_log), int(sim_res.get("sim_attempts", 1))) - 1)
+                    if extra_att > 0 and not budget.charge_forward_sim(extra_att):
+                        budget_hit = True
+                        break
+                except Exception:
+                    extra_failed = max(0, len(attempts_log) - 1)
+                    if extra_failed > 0:
+                        budget.charge_forward_sim(extra_failed)
+                    raise
             else:
                 simulate_sbml(cand_xml, sedml, max_points=51)
             pred_xml = cand_xml
