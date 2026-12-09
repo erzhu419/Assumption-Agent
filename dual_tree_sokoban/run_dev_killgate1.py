@@ -274,8 +274,9 @@ def run(args):
             raise
         finally:
             full_cohort_run = bool(summary["screen_complete"] and len(summary["boards"]) == 40
-                                   and args.max_prefixes == 200)
-            formal_gate_eligible = full_cohort_run and not getattr(args, "allow_diagnostic_prefixes", False)
+                                   and args.max_prefixes == 200
+                                   and not getattr(args, "allow_diagnostic_prefixes", False))
+            formal_gate_eligible = full_cohort_run
             summary["full_cohort_run"] = full_cohort_run
             summary["formal_gate_eligible"] = formal_gate_eligible
             summary["gates"] = gate_results(summary["boards"], summary["unsound_prunes"],

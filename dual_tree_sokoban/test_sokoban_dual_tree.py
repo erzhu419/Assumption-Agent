@@ -455,7 +455,7 @@ def test_gate_eligibility_through_runner(monkeypatch, tmp_path, count, prefixes,
                                             else "prescribed_microban")
     complete = count == 40 and prefixes == 200 and not interrupt
     eligible = complete and not allow_extra
-    assert summary["full_cohort_run"] == complete
+    assert summary["full_cohort_run"] == eligible
     assert summary["formal_gate_eligible"] == eligible
     assert summary["gates"]["Microban"]["distinct_donor_certs"] >= 10
     expected_status = "passed" if eligible else "diagnostic_only"

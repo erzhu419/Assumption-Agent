@@ -342,6 +342,7 @@ def search(board, arm=FORWARD, bank=None, wall_s=3.0, max_expansions=50000,
     expanded = 0
     answer = None
     status = "exhausted"
+    finished = None
     while frontier.heap:
         if time.monotonic() >= deadline:
             status = "timeout"
@@ -350,7 +351,8 @@ def search(board, arm=FORWARD, bank=None, wall_s=3.0, max_expansions=50000,
         if is_solved(board, state):
             solution = replay_pushes(board, frontier.path(state))
             replay_lurd(board, solution)
-            if time.monotonic() >= deadline:
+            finished = time.monotonic()
+            if finished >= deadline:
                 status = "timeout"
                 break
             answer = solution
@@ -373,9 +375,11 @@ def search(board, arm=FORWARD, bank=None, wall_s=3.0, max_expansions=50000,
         for pushes, child in macros:
             if not seed_type(board, child):
                 frontier.add(child, state, pushes, depth + len(pushes))
+    if finished is None:
+        finished = time.monotonic()
     return dict(arm=arm, solved=answer is not None, verified=answer is not None,
                 status=status, solution=answer, nodes_expanded=expanded,
-                wall_s=time.monotonic() - started, setup_s=started - setup_start,
+                wall_s=finished - started, setup_s=started - setup_start,
                 budgets=dict(wall_s=wall_s, max_expansions=max_expansions, max_checks=max_checks,
                              checks_per_parent=checks_per_parent),
                 **ctx.stats, interventions=ctx.events, veto_records=ctx.veto_records,
