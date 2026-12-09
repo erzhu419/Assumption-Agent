@@ -36,8 +36,9 @@ def _account_lock_path(canonical_acct: str) -> Path:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--codex-home", default="/home/erzhu419/.codex-accounts/zl701465")
-    ap.add_argument("--model", default="gpt-6.2-sol")
+    ap.add_argument("--model", default="gpt-6.1-terra")
     ap.add_argument("--effort", default="low")
+    ap.add_argument("--service-tier", default="fast")
     ap.add_argument("--arm", default="Flat_Reflexion")
     ap.add_argument("--cap-sec", type=float, default=30.0)
     args = ap.parse_args()
@@ -48,7 +49,7 @@ def main():
     lock_fp = _account_lock_path(canonical_acct)
 
     print("=" * 88)
-    print(f"ROUND 7 CLOCK 5-12 MIN: 1-ACCOUNT CALIBRATION ({args.arm} | {args.model}@{args.effort} | cap={args.cap_sec}s)")
+    print(f"ROUND 7 CLOCK 5-12 MIN: 1-ACCOUNT CALIBRATION ({args.arm} | {args.model}@{args.effort} tier={args.service_tier} | cap={args.cap_sec}s)")
     print(f"Canonical account: {canonical_acct}")
     print("=" * 88, flush=True)
 
@@ -70,6 +71,7 @@ def main():
                     effort=args.effort,
                     per_ticket_cap_sec=args.cap_sec,
                     force_both_tickets=True,
+                    service_tier=args.service_tier,
                 )
                 episodes.append(ep)
                 if ep["solved"]:
@@ -102,6 +104,7 @@ def main():
         "arm": args.arm,
         "model": args.model,
         "effort": args.effort,
+        "service_tier": args.service_tier,
         "cap_sec": args.cap_sec,
         "accounts_used": 1,
         "cli_threads": 1,

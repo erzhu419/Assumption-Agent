@@ -60,7 +60,7 @@ def canonicalize_unique_accounts(raw_accounts: list[str]) -> list[str]:
     return unique
 
 
-def compute_run_manifest_sha256(model: str, effort: str, cap_sec: float) -> str:
+def compute_run_manifest_sha256(model: str, effort: str, cap_sec: float, service_tier: str = "fast") -> str:
     pkg_dir = WORKTREE / "dual_tree_verus"
     pinned_files = {}
     for rel in (
@@ -80,6 +80,7 @@ def compute_run_manifest_sha256(model: str, effort: str, cap_sec: float) -> str:
         {
             "model": model,
             "effort": effort,
+            "service_tier": service_tier,
             "cap_sec": round(float(cap_sec), 3),
             "arms_frozen": ALL_TEN_ARMS,
             "pinned_files": pinned_files,
@@ -343,8 +344,9 @@ def main():
         default="/home/erzhu419/.codex-accounts/zl701465",
         help="Comma-separated list of cleared CODEX_HOME directories (canonicalized & deduped; <=1 active worker per account).",
     )
-    ap.add_argument("--model", default="gpt-6.2-sol")
+    ap.add_argument("--model", default="gpt-6.1-terra")
     ap.add_argument("--effort", default="low")
+    ap.add_argument("--service-tier", default="fast")
     ap.add_argument("--arms", default=",".join(ALL_TEN_ARMS))
     ap.add_argument("--tasks", default=",".join(TASKS_META.keys()))
     ap.add_argument("--cap-sec", type=float, default=30.0)
@@ -366,7 +368,7 @@ def main():
             raise SystemExit(f"ERROR: unknown task {t}")
 
     effective_workers = max(1, min(args.max_workers, len(accounts)))
-    manifest_sha = compute_run_manifest_sha256(args.model, args.effort, args.cap_sec)
+    manifest_sha = compute_run_manifest_sha256(args.model, args.effort, args.cap_sec, service_tier=args.service_tier)
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -417,6 +419,7 @@ def main():
                         per_ticket_cap_sec=args.cap_sec,
                         force_both_tickets=False,
                         on_ticket_complete=_persist_ticket,
+                        service_tier=args.service_tier,
                     )
                 except Exception as exc:
                     ep = {
@@ -464,6 +467,7 @@ def main():
     summary["run_manifest_sha256"] = manifest_sha
     summary["model"] = args.model
     summary["effort"] = args.effort
+    summary["service_tier"] = args.service_tier
     summary["cap_sec"] = args.cap_sec
     summary["effective_workers"] = effective_workers
     summary["account_slots"] = [Path(a).name for a in accounts[:effective_workers]]

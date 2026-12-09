@@ -437,9 +437,10 @@ def _read_bounded_bytes(path: Path, limit: int) -> str:
 def dispatch_isolated_codex_proposal(
     prompt: str,
     account_codex_home: str,
-    model: str = "gpt-6.2-sol",
+    model: str = "gpt-6.1-terra",
     effort: str = "low",
     timeout_sec: float = 25.0,
+    service_tier: str = "fast",
 ) -> dict:
     """
     Executes ONE truly isolated ephemeral Codex CLI call via `/home/erzhu419/.local/bin/codex-real`:
@@ -482,14 +483,15 @@ def dispatch_isolated_codex_proposal(
             CODEX_REAL_BIN, "exec",
             "--ephemeral",
             "--skip-git-repo-check",
+            "--ignore-rules",
             "--sandbox", "read-only",
             "-m", model,
             "-c", f"model_reasoning_effort={effort}",
             "-c", "features.shell_tool=false",
-            "-C", sb,
-            "-o", str(out_file),
-            "-",
         ]
+        if service_tier and service_tier != "default":
+            cmd.extend(["-c", f"service_tier={service_tier}"])
+        cmd.extend(["-C", sb, "-o", str(out_file), "-"])
 
         def _preexec_codex() -> None:
             os.setsid()
@@ -594,12 +596,13 @@ def run_two_ticket_episode(
     arm: str,
     task_name: str,
     account_codex_home: str,
-    model: str = "gpt-6.2-sol",
+    model: str = "gpt-6.1-terra",
     effort: str = "low",
     per_ticket_cap_sec: float = 30.0,
     force_both_tickets: bool = False,
     proposal_fn: Optional[Callable] = None,
     on_ticket_complete: Optional[Callable[[dict], None]] = None,
+    service_tier: str = "fast",
 ) -> dict:
     """
     Runs ONE matched 2-ticket episode for `(arm, task_name)` with ONE shared monotonic
@@ -652,6 +655,11 @@ def run_two_ticket_episode(
         "published_sota_comparator_available": False,
     }
 
+    if prop_runner is dispatch_isolated_codex_proposal:
+        _call_prop = lambda pr, ac, md, ef, to: dispatch_isolated_codex_proposal(pr, ac, model=md, effort=ef, timeout_sec=to, service_tier=service_tier)
+    else:
+        _call_prop = lambda pr, ac, md, ef, to: prop_runner(pr, ac, model=md, effort=ef, timeout_sec=to)
+
     # --- TICKET 1 (single monotonic deadline!) ---
     t1_start = time.perf_counter()
     t1_deadline = t1_start + per_ticket_cap_sec
@@ -661,7 +669,7 @@ def run_two_ticket_episode(
         prop1 = {"ok": False, "rc": -1, "timed_out": True, "proposal_sec": 0.0, "prompt_bytes": len(p1.encode("utf-8")), "response_bytes": 0, "response_text": "", "stderr_tail": "CAP_EXCEEDED_BEFORE_PROPOSAL"}
         timed_out_stage_1 = "cap_exceeded"
     else:
-        prop1 = prop_runner(p1, account_codex_home, model=model, effort=effort, timeout_sec=rem_prop1)
+        prop1 = _call_prop(p1, account_codex_home, model, effort, rem_prop1)
         timed_out_stage_1 = "proposal" if prop1["timed_out"] else "none"
     cand1 = extract_slots_or_code(task_name, prop1["response_text"]) if prop1["ok"] else ""
     rem_ver1 = _stage_budget(t1_deadline, reserve_sec=0.0)
@@ -890,7 +898,7 @@ def run_two_ticket_episode(
             cand2 = ""
             eval2 = {"task": task_name, "accepted": False, "reject_reason": "deadline_exceeded_before_proposal", "verus_elapsed_sec": 0.0, "verified": 0, "errors": -1, "timed_out": True, "output_tail": "DEADLINE_BEFORE_PROPOSAL_2"}
         else:
-            prop2 = prop_runner(p2, account_codex_home, model=model, effort=effort, timeout_sec=rem_prop2)
+            prop2 = _call_prop(p2, account_codex_home, model, effort, rem_prop2)
             if prop2["timed_out"]:
                 timed_out_stage_2 = "proposal"
             cand2 = extract_slots_or_code(task_name, prop2["response_text"]) if prop2["ok"] else ""
@@ -946,6 +954,7 @@ def run_two_ticket_episode(
         "project": proj,
         "model": model,
         "effort": effort,
+        "service_tier": service_tier,
         "solved": solved,
         "tickets_used": len(tickets),
         "solve_wall_sec": solve_wall_sec,
