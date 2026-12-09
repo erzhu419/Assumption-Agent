@@ -22,22 +22,30 @@ from fractions import Fraction
 from typing import Any
 import networkx as nx
 import numpy as np
+from scipy.optimize import nnls
 
 from hegel_v2_scigym.sbml_oracle import parse_sbml_structure
 
 
-def _exact_rational_left_nullspace(S_exact: list[list[Fraction]]) -> list[np.ndarray]:
+def _exact_rational_left_nullspace(S_exact: list[list[Fraction]]) -> list[tuple[np.ndarray, list[Fraction]]]:
     """
     Computes an EXACT left-nullspace basis `{c in Q^m : c^T S_exact == 0}` via exact arbitrary-precision
     rational RREF (`fractions.Fraction`) directly on exact rational stoichiometry `S_exact`, eliminating
     BOTH float64 accumulation rounding AND ALL numerical-rank epsilon cutoffs!
+    Returns `[(c_float64, c_exact_fraction_list), ...]`.
     """
     m = len(S_exact)
     if m == 0:
         return []
     n = len(S_exact[0])
     if n == 0:
-        return [np.eye(m, dtype=np.float64)[i] for i in range(m)]
+        out = []
+        for i in range(m):
+            e_f = np.zeros(m, dtype=np.float64)
+            e_f[i] = 1.0
+            e_q = [Fraction(1) if j == i else Fraction(0) for j in range(m)]
+            out.append((e_f, e_q))
+        return out
 
     # Build A = S_exact^T of shape (n, m) directly from exact Fraction entries
     A = [[S_exact[i][j] for i in range(m)] for j in range(n)]
@@ -65,7 +73,7 @@ def _exact_rational_left_nullspace(S_exact: list[list[Fraction]]) -> list[np.nda
 
     pivot_set = set(pivot_cols)
     free_cols = [c for c in range(m) if c not in pivot_set]
-    basis: list[np.ndarray] = []
+    basis: list[tuple[np.ndarray, list[Fraction]]] = []
     for fc in free_cols:
         vec_q = [Fraction(0)] * m
         vec_q[fc] = Fraction(1)
@@ -86,7 +94,7 @@ def _exact_rational_left_nullspace(S_exact: list[list[Fraction]]) -> list[np.nda
             continue
         if not np.all(np.isfinite(c_f)):
             continue
-        basis.append(c_f)
+        basis.append((c_f, vec_norm))
     return basis
 
 
@@ -95,16 +103,26 @@ def certify_stoichiometric_conservation_cliff(
     observed_trajs: list[dict[str, Any]],
     abs_tol: float = 1e-4,
     rel_tol: float = 2e-3,
+    require_jitter: bool = False,
+    separatrix_rel_cutoff: float = 1e-3,
 ) -> dict[str, Any]:
     """
     HARD T- Certificate 1 (Stoichiometric Conservation-Law Reachability Cliff):
     Verifies exact left-nullspace conservation invariants `c^T S_A == 0` in physical species amounts `n(t)`
-    using full un-truncated float64 projections (zero support truncation, zero fake numerical-rank invariants!).
+    separating exact symbolic rational witnesses (`rational_weights`) from numerical amount-level
+    allowances. Under `require_jitter=True`, fails closed (abstains) whenever amount trajectories or
+    numerical-quality jitter receipts are missing or unstable.
+
+    Semantic Scope (Edit-Bundle Existential Rule):
+    Violation refutes `S_A` and requires any add-only completion bundle `E` to contain AT LEAST ONE
+    reaction `e in E` with `c^T s_e != 0` (orthogonal reactions `c^T s_r == 0` may legally coexist!).
     """
     info = parse_sbml_structure(sbml_xml)
     F = info["pure_reaction_species"]
     S_exact = info["stoichiometry_exact"]  # Exact list[list[Fraction]] of shape [|F|, |R|]
     n_rxns = info["num_reactions"]
+    comp_vols = info.get("comp_volumes", {})
+    sp_comp = info.get("species_comp", {})
 
     if len(F) == 0:
         return {
@@ -114,6 +132,11 @@ def certify_stoichiometric_conservation_cliff(
             "refuted": False,
             "num_pure_species": 0,
             "nullspace_dim": 0,
+            "eligible_invariants": 0,
+            "tested_invariants": 0,
+            "abstained_invariants": 0,
+            "vacuous_invariants": 0,
+            "vetoed_invariants": 0,
             "num_zero_row_violations": 0,
             "num_multi_species_violations": 0,
             "zero_row_violations": [],
@@ -125,65 +148,125 @@ def certify_stoichiometric_conservation_cliff(
     zero_row_mask = [all(v == 0 for v in S_exact[i]) for i in range(len(F))] if n_rxns > 0 else [True] * len(F)
     active_idx = [i for i in range(len(F)) if not zero_row_mask[i]]
 
-    invariant_vectors: list[tuple[str, np.ndarray]] = []
+    invariant_vectors: list[tuple[str, np.ndarray, list[Fraction]]] = []
     for i in range(len(F)):
         if zero_row_mask[i]:
-            e = np.zeros(len(F), dtype=np.float64)
-            e[i] = 1.0
-            invariant_vectors.append(("zero_row_isolation", e))
+            e_f = np.zeros(len(F), dtype=np.float64)
+            e_f[i] = 1.0
+            e_q = [Fraction(1) if j == i else Fraction(0) for j in range(len(F))]
+            invariant_vectors.append(("zero_row_isolation", e_f, e_q))
 
     if len(active_idx) > 0 and n_rxns > 0:
         S_sub_exact = [S_exact[i] for i in active_idx]
         exact_basis = _exact_rational_left_nullspace(S_sub_exact)
-        for c_sub in exact_basis:
-            c_full = np.zeros(len(F), dtype=np.float64)
-            c_full[active_idx] = c_sub
-            nz_count = int(np.sum(c_full != 0.0))
+        for c_sub_f, c_sub_q in exact_basis:
+            c_full_f = np.zeros(len(F), dtype=np.float64)
+            c_full_q = [Fraction(0)] * len(F)
+            for local_i, global_i in enumerate(active_idx):
+                c_full_f[global_i] = c_sub_f[local_i]
+                c_full_q[global_i] = c_sub_q[local_i]
+            nz_count = int(np.sum(c_full_f != 0.0))
             if nz_count == 0:
                 continue
             kind = "multi_species_conservation" if nz_count >= 2 else "zero_row_isolation"
-            invariant_vectors.append((kind, c_full))
+            invariant_vectors.append((kind, c_full_f, c_full_q))
 
     zero_row_viols = []
     multi_viols = []
+    tested_count = 0
+    abstained_count = 0
+    vacuous_count = 0
 
-    for inv_kind, c in invariant_vectors:
-        # Project FULL un-truncated vector `c` over ALL species with nonzero entry (NEVER truncate at 1e-6!)
+    for inv_kind, c, c_q in invariant_vectors:
         nz_idx = [i for i in range(len(F)) if c[i] != 0.0]
         nz_species = [F[i] for i in nz_idx]
         c_nz = c[nz_idx]
+        c_q_nz = [str(c_q[i]) for i in nz_idx]
+
         worst_dev = 0.0
         worst_tol = 0.0
         worst_signed = 0.0
         worst_traj_idx = -1
+        worst_time_idx = -1
+        worst_cid = ""
+        worst_amt_jitter = 0.0
+        any_traj_tested = False
+        any_traj_nontrivial = False
 
         for t_idx, tr in enumerate(observed_trajs):
             amt_map = tr.get("amount", {})
             if not all(sp in amt_map for sp in nz_species):
                 continue
-            mat = np.stack([amt_map[sp] for sp in nz_species], axis=1)  # [T, |nz|]
+            arrs = [np.asarray(amt_map[sp], dtype=np.float64) for sp in nz_species]
+            if any(a.ndim != 1 or a.size < 2 or not np.all(np.isfinite(a)) for a in arrs):
+                continue
+            if len({a.shape[0] for a in arrs}) != 1:
+                continue
+
+            # Amount-level numerical jitter allowance (fail-closed if require_jitter=True!)
+            jit_map = tr.get("numerical_jitter")
+            amt_jit_bound = 0.0
+            if require_jitter:
+                if not isinstance(jit_map, dict) or not all(sp in jit_map for sp in nz_species):
+                    continue
+                unstable_traj = False
+                for sp, cw, arr in zip(nz_species, c_nz, arrs):
+                    jv = float(jit_map[sp])
+                    vol = float(comp_vols.get(sp_comp.get(sp, ""), 1.0))
+                    amt_j = jv * (vol if vol > 0.0 else 1.0)
+                    sp_scale = float(np.max(np.abs(arr)))
+                    if (not np.isfinite(amt_j)) or amt_j > (abs_tol + separatrix_rel_cutoff * sp_scale):
+                        unstable_traj = True
+                        break
+                    amt_jit_bound += abs(float(cw)) * amt_j
+                if unstable_traj:
+                    continue
+            elif isinstance(jit_map, dict):
+                for sp, cw in zip(nz_species, c_nz):
+                    if sp in jit_map and np.isfinite(float(jit_map[sp])):
+                        vol = float(comp_vols.get(sp_comp.get(sp, ""), 1.0))
+                        amt_jit_bound += abs(float(cw)) * float(jit_map[sp]) * (vol if vol > 0.0 else 1.0)
+
+            any_traj_tested = True
+            mat = np.stack(arrs, axis=1)  # [T, |nz|]
             proj = mat @ c_nz
             diffs = proj - proj[0]
             k_w = int(np.argmax(np.abs(diffs)))
             dev = float(abs(diffs[k_w]))
             scale = float(np.max(np.abs(mat) @ np.abs(c_nz)))
-            tol = abs_tol + rel_tol * scale
+            if float(np.max(np.abs(mat - mat[0:1, :]))) > abs_tol:
+                any_traj_nontrivial = True
+            tol = abs_tol + rel_tol * scale + 20.0 * amt_jit_bound
             if dev > tol and dev > worst_dev:
                 worst_dev = dev
                 worst_tol = tol
                 worst_signed = float(diffs[k_w])
                 worst_traj_idx = t_idx
+                worst_time_idx = k_w
+                worst_cid = str(tr.get("condition_id", f"traj_{t_idx}"))
+                worst_amt_jitter = float(amt_jit_bound)
+
+        if not any_traj_tested:
+            abstained_count += 1
+        else:
+            tested_count += 1
+            if not any_traj_nontrivial:
+                vacuous_count += 1
 
         if worst_traj_idx >= 0:
             entry = {
                 "kind": inv_kind,
                 "support_species": nz_species,
-                "weights": [float(c[i]) for i in nz_idx],  # Exact float64 (no rounding!)
+                "weights": [float(c[i]) for i in nz_idx],
+                "rational_weights": c_q_nz,
                 "max_abs_violation": float(worst_dev),
                 "tolerance": float(worst_tol),
+                "amount_jitter_allowance": float(worst_amt_jitter),
                 "signed_delta": float(worst_signed),
                 "witness_traj_idx": worst_traj_idx,
-                "vetoed_family_rule": "all_reactions_orthogonal_to_c (c^T S_r == 0)",
+                "witness_time_idx": worst_time_idx,
+                "witness_condition_id": worst_cid,
+                "vetoed_family_rule": "edit_bundle_must_contain_some_reaction_e_with_cT_s_e_nonzero (orthogonal reactions may coexist alongside breaking edits)",
             }
             if inv_kind == "zero_row_isolation":
                 zero_row_viols.append(entry)
@@ -198,6 +281,11 @@ def certify_stoichiometric_conservation_cliff(
         "refuted": len(all_viols) > 0,
         "num_pure_species": len(F),
         "nullspace_dim": len(invariant_vectors),
+        "eligible_invariants": len(invariant_vectors),
+        "tested_invariants": tested_count,
+        "abstained_invariants": abstained_count,
+        "vacuous_invariants": vacuous_count,
+        "vetoed_invariants": len(all_viols),
         "num_zero_row_violations": len(zero_row_viols),
         "num_multi_species_violations": len(multi_viols),
         "zero_row_violations": zero_row_viols,
@@ -209,23 +297,26 @@ def certify_stoichiometric_conservation_cliff(
 def certify_perturbation_causal_cone_cliff(
     sbml_xml: str,
     base_traj: dict[str, Any],
-    single_species_perts: list[tuple[str, dict[str, Any]]],
+    single_species_perts: list[tuple],
     abs_tol: float = 1e-4,
     rel_tol: float = 2e-3,
     species_numerical_jitter: dict[str, float] | None = None,
     pert_numerical_jitters: dict[str, dict[str, float]] | None = None,
     separatrix_rel_cutoff: float = 1e-3,
+    require_jitter: bool = False,
 ) -> dict[str, Any]:
     """
     HARD T- Certificate 2 (Active Perturbation Causal-Cone Reachability Min-Cut):
-    For each active single-species perturbation `(perturbed_u, pert_traj)`, checks every observed
-    species `v` whose trajectory shifted significantly relative to `base_traj`.
+    For each active single-species perturbation `(perturbed_u, pert_traj)` (or `(u, cond_id, pert_traj)`),
+    checks every observed species `v` whose trajectory shifted significantly relative to `base_traj`.
     If `v` is NOT reachable from `u` in the complete SBML dependency graph `G_A`, EVERY model
-    lacking a directed causal path `u ~> v` has `dx_v(t)/dx_u(0) == 0` identically -> REFUTED!
+    lacking a directed causal path `u ~> v` has identical trajectory on `v` -> REFUTED!
 
-    Soundness Guard for Separatrix/Bistable ODEs:
-    Checks dual-tolerance numerical stability on BOTH the baseline trajectory AND each perturbed
-    trajectory (`pert_numerical_jitters[u]`). Abstains on any unstable species to keep 0% false vetoes.
+    Fail-Closed Soundness Guards (`require_jitter=True`):
+      - Keys perturbed jitter strictly by full `condition_id` (supporting distinct doses on same species!).
+      - Verifies identical timestamp grids between baseline and perturbed trajectories.
+      - Abstains on missing jitter receipts, unstable/separatrix species, or SBML §4.12.3 equal-priority events.
+      - Reports explicit `eligible_pairs`, `tested_pairs`, `abstained_pairs`, `vacuous_pairs`, `vetoed_pairs`.
     """
     info = parse_sbml_structure(sbml_xml)
     G = info["dependency_graph"]
@@ -235,6 +326,11 @@ def certify_perturbation_causal_cone_cliff(
             "is_hard_veto": True,
             "applicable": False,
             "refuted": False,
+            "eligible_pairs": 0,
+            "tested_pairs": 0,
+            "abstained_pairs": 0,
+            "vacuous_pairs": 0,
+            "vetoed_pairs": 0,
             "num_missing_causal_paths": 0,
             "missing_causal_paths": [],
             "abstained_unstable_species": [],
@@ -242,45 +338,110 @@ def certify_perturbation_causal_cone_cliff(
         }
 
     base_conc = base_traj["conc"]
+    base_time = np.asarray(base_traj.get("time", []), dtype=np.float64)
+    if species_numerical_jitter is None and isinstance(base_traj.get("numerical_jitter"), dict):
+        species_numerical_jitter = base_traj["numerical_jitter"]
+
     # Abstain on any species potentially affected by SBML §4.12.3 random equal-priority event ordering
     base_unstable = set(info.get("nondeterministic_event_species", []))
-    if species_numerical_jitter:
+    if species_numerical_jitter is not None:
         for v, y_base in base_conc.items():
-            jv = float(species_numerical_jitter.get(v, 0.0))
+            if v not in species_numerical_jitter:
+                if require_jitter:
+                    base_unstable.add(v)
+                continue
+            jv = float(species_numerical_jitter[v])
             v_scale = float(np.max(np.abs(y_base)))
             if (not np.isfinite(jv)) or jv > (abs_tol + separatrix_rel_cutoff * v_scale):
                 base_unstable.add(v)
+    elif require_jitter:
+        base_unstable.update(base_conc.keys())
 
     all_abstained = set(base_unstable)
     missing_paths = []
-    for u, pert_traj in single_species_perts:
+    eligible_pairs = 0
+    tested_pairs = 0
+    abstained_pairs = 0
+    vacuous_pairs = 0
+
+    for item in single_species_perts:
+        if len(item) == 3:
+            u, cond_id, pert_traj = item
+        else:
+            u, pert_traj = item
+            cond_id = str(pert_traj.get("condition_id", u))
         if u not in G:
             continue
         reachable = nx.descendants(G, u) | {u}
         pert_conc = pert_traj["conc"]
-        p_jit_map = (pert_numerical_jitters or {}).get(u, {})
+        pert_time = np.asarray(pert_traj.get("time", []), dtype=np.float64)
+        times_compatible = (
+            (base_time.size == 0 and pert_time.size == 0 and not require_jitter)
+            or (
+                base_time.size > 0
+                and pert_time.shape == base_time.shape
+                and np.all(np.isfinite(base_time))
+                and np.all(np.isfinite(pert_time))
+                and np.allclose(base_time, pert_time, rtol=1e-9, atol=1e-12)
+            )
+        )
+
+        # Look up jitter strictly by full `cond_id` first (then embedded traj jitter; fallback to `u` only if not require_jitter)
+        p_jit_map: dict[str, float] | None = None
+        if pert_numerical_jitters is not None and cond_id in pert_numerical_jitters:
+            p_jit_map = pert_numerical_jitters[cond_id]
+        elif isinstance(pert_traj.get("numerical_jitter"), dict):
+            p_jit_map = pert_traj["numerical_jitter"]
+        elif (not require_jitter) and pert_numerical_jitters is not None and u in pert_numerical_jitters:
+            p_jit_map = pert_numerical_jitters[u]
+
         for v, y_base in base_conc.items():
-            if v == u or v in base_unstable or v not in pert_conc:
+            if v == u or v not in pert_conc:
                 continue
-            y_pert = pert_conc[v]
-            if y_pert.shape != y_base.shape:
-                continue
-            scale = float(max(np.max(np.abs(y_base)), np.max(np.abs(y_pert))))
-            # Check perturbed-replicate numerical stability too!
-            jp = float(p_jit_map.get(v, 0.0))
-            if (not np.isfinite(jp)) or jp > (abs_tol + separatrix_rel_cutoff * scale):
+            eligible_pairs += 1
+            if v in base_unstable or not times_compatible:
+                abstained_pairs += 1
                 all_abstained.add(v)
                 continue
-            diff = float(np.max(np.abs(y_pert - y_base)))
+            y_pert = pert_conc[v]
+            if y_pert.shape != y_base.shape or not (np.all(np.isfinite(y_base)) and np.all(np.isfinite(y_pert))):
+                abstained_pairs += 1
+                all_abstained.add(v)
+                continue
+            scale = float(max(np.max(np.abs(y_base)), np.max(np.abs(y_pert))))
+            if require_jitter:
+                if p_jit_map is None or v not in p_jit_map:
+                    abstained_pairs += 1
+                    all_abstained.add(v)
+                    continue
+                jp = float(p_jit_map[v])
+            else:
+                jp = float((p_jit_map or {}).get(v, 0.0))
+            if (not np.isfinite(jp)) or jp > (abs_tol + separatrix_rel_cutoff * scale):
+                abstained_pairs += 1
+                all_abstained.add(v)
+                continue
+
+            tested_pairs += 1
+            if v in reachable:
+                vacuous_pairs += 1
+                continue
+            diffs = np.abs(y_pert - y_base)
+            k_w = int(np.argmax(diffs))
+            diff = float(diffs[k_w])
             jb = float(species_numerical_jitter.get(v, 0.0)) if species_numerical_jitter else 0.0
             tol = abs_tol + rel_tol * scale + 20.0 * max(jb, jp)
-            if diff > tol and v not in reachable:
+            if diff > tol:
                 missing_paths.append({
                     "perturbed_source": u,
                     "affected_target": v,
+                    "condition_id": cond_id,
+                    "witness_time_idx": k_w,
                     "max_abs_shift": float(diff),
                     "tolerance": float(tol),
-                    "vetoed_family_rule": f"all_topologies_without_directed_path({u} ~> {v})",
+                    "baseline_jitter": float(jb),
+                    "perturbed_jitter": float(jp),
+                    "vetoed_family_rule": f"edit_bundle_union_must_establish_directed_path({u} ~> {v})",
                 })
 
     return {
@@ -288,11 +449,171 @@ def certify_perturbation_causal_cone_cliff(
         "is_hard_veto": True,
         "applicable": True,
         "refuted": len(missing_paths) > 0,
+        "eligible_pairs": eligible_pairs,
+        "tested_pairs": tested_pairs,
+        "abstained_pairs": abstained_pairs,
+        "vacuous_pairs": vacuous_pairs,
+        "vetoed_pairs": len(missing_paths),
         "num_missing_causal_paths": len(missing_paths),
         "missing_causal_paths": missing_paths,
         "abstained_unstable_species": sorted(all_abstained),
         "num_perturbations_checked": len(single_species_perts),
     }
+
+
+def check_edit_bundle_against_witnesses(
+    sbml_xml: str,
+    added_rxns: list[dict[str, Any]],
+    cons_cert: dict[str, Any] | None = None,
+    causal_cert: dict[str, Any] | None = None,
+    observed_trajs: list[dict[str, Any]] | None = None,
+    subspace_rel_tol: float = 0.08,
+) -> dict[str, Any]:
+    """
+    Joint Edit-Bundle Rescue Verifier (`03_web_diagnosis.md` Section 1 & Section 2):
+      1. Conservation Existential Bundle Rule: for EVERY violated invariant `c` in `cons_cert`,
+         requires `exists e in E: c^T s_e != 0` (explicitly PERMITTING orthogonal edits `c^T s_r == 0`
+         to coexist alongside conservation-breaking edits!).
+      2. Joint Left-Nullspace Subspace & Nonnegative Integrated-Flux Filter:
+         Stacks observed amount increments `D` across admitted time windows & conditions and tests
+         whether `col(Q^T D) subset col(Q^T S_E)` under nonnegative integrated fluxes (`nnls`),
+         where `Q` spans the exact left nullspace of current `S_A`!
+      3. Causal-Cone Union Reachability:
+         Builds the dependency graph of `A union E` (allowing multi-edge chains `u -> w -> v`!) and
+         verifies every missing causal path `u ~> v` in `causal_cert` is connected on the union.
+    """
+    info = parse_sbml_structure(sbml_xml)
+    F = info["pure_reaction_species"]
+    f_idx = {s: i for i, s in enumerate(F)}
+    n_e = len(added_rxns)
+
+    # Build added stoichiometry matrix S_E on F (shape [|F|, |E|])
+    S_E = np.zeros((len(F), n_e), dtype=np.float64)
+    for col_i, rx in enumerate(added_rxns):
+        for sp in rx.get("reactants", []):
+            if sp in f_idx:
+                S_E[f_idx[sp], col_i] -= 1.0
+        for sp in rx.get("products", []):
+            if sp in f_idx:
+                S_E[f_idx[sp], col_i] += 1.0
+
+    # 1. Existential conservation check per violated invariant
+    cons_viols = (cons_cert or {}).get("violated_invariants", [])
+    unsat_cons = 0
+    for v in cons_viols:
+        sup = v["support_species"]
+        wts = v["weights"]
+        c_vec = np.zeros(len(F), dtype=np.float64)
+        for sp, w in zip(sup, wts):
+            if sp in f_idx:
+                c_vec[f_idx[sp]] = float(w)
+        if n_e == 0 or float(np.max(np.abs(c_vec @ S_E))) <= 1e-12:
+            unsat_cons += 1
+    cons_existential_ok = (unsat_cons == 0)
+
+    # 2. Joint left-nullspace subspace & nonnegative integrated-flux compatibility: col(Q^T D) <= col(Q^T S_E)
+    subspace_ok = True
+    subspace_rel_res = 0.0
+    if len(F) > 0 and cons_viols and observed_trajs:
+        Q_rows = []
+        for v in cons_viols:
+            c_vec = np.zeros(len(F), dtype=np.float64)
+            for sp, w in zip(v["support_species"], v["weights"]):
+                if sp in f_idx:
+                    c_vec[f_idx[sp]] = float(w)
+            nrm = float(np.linalg.norm(c_vec))
+            if nrm > 0.0:
+                Q_rows.append(c_vec / nrm)
+        if Q_rows:
+            Q = np.vstack(Q_rows)  # [q, |F|]
+            M = Q @ S_E  # [q, |E|]
+            worst_rel = 0.0
+            for tr in observed_trajs:
+                amt = tr.get("amount", {})
+                if not all(sp in amt for sp in F):
+                    continue
+                mat = np.stack([np.asarray(amt[sp], dtype=np.float64) for sp in F], axis=1)  # [T, |F|]
+                T = mat.shape[0]
+                if T < 3:
+                    continue
+                mid = T // 2
+                for a_i, b_i in ((0, mid), (mid, T - 1), (0, T - 1)):
+                    d_vec = mat[b_i] - mat[a_i]
+                    y_k = Q @ d_vec
+                    y_norm = float(np.linalg.norm(y_k))
+                    scale_k = float(np.max(np.abs(mat) @ np.abs(Q.T)))
+                    if y_norm <= 1e-4 + 2e-3 * scale_k:
+                        continue
+                    if n_e == 0:
+                        worst_rel = 1.0
+                        continue
+                    _, rnorm = nnls(M, y_k)
+                    rel = float(rnorm / max(y_norm, 1e-12))
+                    if rel > worst_rel:
+                        worst_rel = rel
+            subspace_rel_res = worst_rel
+            subspace_ok = (worst_rel <= subspace_rel_tol)
+
+    # 3. Union causal-cone reachability on G(A union E)
+    G_union = info["dependency_graph"].copy()
+    for rx in added_rxns:
+        r_in = set(rx.get("reactants", [])) | set(rx.get("modifiers", []))
+        r_out = set(rx.get("reactants", [])) | set(rx.get("products", []))
+        if rx.get("reversible", False):
+            r_in |= set(rx.get("products", []))
+        for src in r_in:
+            for dst in r_out:
+                if src != dst:
+                    G_union.add_edge(src, dst)
+
+    missing_paths = (causal_cert or {}).get("missing_causal_paths", [])
+    unsat_paths = 0
+    for mp in missing_paths:
+        u = mp["perturbed_source"]
+        v = mp["affected_target"]
+        if u not in G_union or v not in G_union or not nx.has_path(G_union, u, v):
+            unsat_paths += 1
+    causal_union_ok = (unsat_paths == 0)
+
+    feasible = cons_existential_ok and causal_union_ok
+    return {
+        "feasible": feasible,
+        "cons_existential_ok": cons_existential_ok,
+        "unsatisfied_conservation_count": unsat_cons,
+        "subspace_nonneg_ok": subspace_ok,
+        "subspace_rel_residual": round(subspace_rel_res, 6),
+        "causal_union_ok": causal_union_ok,
+        "unsatisfied_causal_count": unsat_paths,
+        "bundle_size": n_e,
+    }
+
+
+def classify_repair_minimality(
+    sbml_xml: str,
+    added_rxns: list[dict[str, Any]],
+    cons_cert: dict[str, Any] | None,
+    causal_cert: dict[str, Any] | None,
+    exhausted_smaller_cardinalities: bool = False,
+) -> str:
+    """
+    Honestly labels a witness-satisfying repair bundle per `03_web_diagnosis.md`:
+      - `infeasible`: fails existential conservation or union causal reachability.
+      - `minimum_cardinality`: feasible AND every strictly smaller cardinality was exhaustively excluded.
+      - `inclusion_minimal`: feasible AND deleting any single edit breaks feasibility.
+      - `feasible`: feasible, but neither smaller-cardinality exhaustion nor inclusion-minimality holds.
+    """
+    chk = check_edit_bundle_against_witnesses(sbml_xml, added_rxns, cons_cert, causal_cert)
+    if not chk["feasible"]:
+        return "infeasible"
+    if exhausted_smaller_cardinalities:
+        return "minimum_cardinality"
+    if len(added_rxns) <= 1:
+        return "inclusion_minimal"
+    for i in range(len(added_rxns)):
+        sub = added_rxns[:i] + added_rxns[i + 1 :]
+        if check_edit_bundle_against_witnesses(sbml_xml, sub, cons_cert, causal_cert)["feasible"]:
+            return "feasible"
+    return "inclusion_minimal"
 
 
 def diagnose_observability_ambiguity(
