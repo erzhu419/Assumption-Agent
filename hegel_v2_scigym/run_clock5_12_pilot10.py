@@ -524,7 +524,6 @@ def _run_cell_with_broker(task: dict[str, Any], broker: Any) -> dict[str, Any]:
     else:
         raise ValueError(f"Unknown cell_kind: {kind}")
 
-    _atomic_write_json(checkpoint_file, payload)
     out_meta = dict(payload)
     out_meta["reused_from_checkpoint"] = False
     return out_meta
@@ -665,7 +664,8 @@ def run_pipeline(
         src_bank = bank_b if mid in fold_a_set else (bank_a if mid in fold_b_set else bank_pilot10)
         exported_banks_by_model[mid] = export_recipient_bank(src_bank, recipient_family=fam)
 
-    launch_ledger_path = checkpoint_dir / f"{mode}_{effort}_cli_launch_ledger.jsonl"
+    # Fixed global Pilot-10 live 240-launch ledger path (independent of `--effort` and `--checkpoint-dir`!)
+    launch_ledger_path = DEFAULT_EXEC_DIR / "pilot10_live_global_cli_launch_ledger.jsonl"
     max_global_launches = 240 if mode == "pilot10_live" else None
 
     # Phase 2: Build cell task queue (ZERO truth_xml, ZERO hidden panel overrides, ZERO secrets sent to workers!)
@@ -834,11 +834,23 @@ def run_pipeline(
                     conn.close()
                     del active[conn]
                     key = (t_spec["model_id"], t_spec["arm"])
+                    if not p_broker.locked:
+                        raise RuntimeError(
+                            f"Parent-oracle lock missing for {key}: worker finished without calling write-once lock_submission!"
+                        )
                     if p_broker.locked_submission_sha256 != cell_res.get("locked_xml_sha256"):
                         raise RuntimeError(
                             f"Parent-oracle lock SHA mismatch for {key}: "
                             f"oracle={p_broker.locked_submission_sha256!r} != worker={cell_res.get('locked_xml_sha256')!r}"
                         )
+                    if bool(p_broker.abstained) != bool(cell_res.get("abstained")):
+                        raise RuntimeError(
+                            f"Parent-oracle abstention mismatch for {key}: "
+                            f"oracle={p_broker.abstained!r} != worker={cell_res.get('abstained')!r}"
+                        )
+                    # Parent-ONLY atomic checkpoint write AFTER confirming parent write-once lock & digest match!
+                    ckpt_payload = {k: v for k, v in cell_res.items() if k != "reused_from_checkpoint"}
+                    _atomic_write_json(Path(t_spec["checkpoint_path"]), ckpt_payload)
                     reused_flags[key] = False
                     parent_locked_shas[key] = p_broker.locked_submission_sha256
                     idx_done += 1
