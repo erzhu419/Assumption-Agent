@@ -93,40 +93,6 @@ _TIKTOKEN_PROBED = False
 class LLMClient(Protocol):
     """Uniform slot-metered LLM client interface shared identically across all 6 paid arms."""
 
-    def _reserve_global_launch_slot(self, slot_meta: dict[str, Any]) -> tuple[bool, int]:
-        """
-        Atomically reserves and records one live CLI launch in the append-only persistent ledger
-        BEFORE spawning `codex exec`, strictly enforcing `max_global_launches` (e.g. 240) across
-        all concurrent workers, circuit-breaker trips, crashes, and restarts!
-        """
-        if self.launch_ledger_path is None:
-            return True, self.total_cli_launches + 1
-        self.launch_ledger_path.parent.mkdir(parents=True, exist_ok=True)
-        with self.launch_ledger_path.open("a+", encoding="utf-8") as fh:
-            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
-            try:
-                fh.seek(0)
-                existing = sum(1 for ln in fh if ln.strip())
-                if self.max_global_launches is not None and existing >= self.max_global_launches:
-                    return False, existing
-                rec = {
-                    "ts": round(time.time(), 3),
-                    "pid": os.getpid(),
-                    "account": PINNED_CODEX_ACCOUNT,
-                    "model": self.model,
-                    "effort": self.effort,
-                    "model_id": slot_meta.get("model_id"),
-                    "arm": slot_meta.get("arm"),
-                    "slot": slot_meta.get("slot"),
-                }
-                fh.seek(0, os.SEEK_END)
-                fh.write(json.dumps(rec, sort_keys=True) + "\n")
-                fh.flush()
-                os.fsync(fh.fileno())
-                return True, existing + 1
-            finally:
-                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
-
     def call(self, prompt: str, slot_meta: dict[str, Any]) -> dict[str, Any]:
         ...
 
@@ -358,6 +324,7 @@ class CodexCLIZl701465Client:
         sleep_fn: Callable[[float], None] = time.sleep,
         launch_ledger_path: str | Path | None = None,
         max_global_launches: int | None = None,
+        reserve_slot_fn: Callable[[dict[str, Any]], tuple[bool, int]] | None = None,
     ) -> None:
         if effort not in ("low", "medium", "high", "xhigh"):
             raise ValueError(f"Unsupported reasoning effort: {effort!r}")
@@ -386,6 +353,7 @@ class CodexCLIZl701465Client:
         self._sleep_fn = sleep_fn
         self.launch_ledger_path = Path(launch_ledger_path) if launch_ledger_path is not None else None
         self.max_global_launches = int(max_global_launches) if max_global_launches is not None else None
+        self._reserve_slot_fn = reserve_slot_fn
 
         self.consecutive_transport_failures = 0
         self.total_calls = 0
@@ -429,7 +397,19 @@ class CodexCLIZl701465Client:
         Atomically reserves and records one live CLI launch in the append-only persistent ledger
         BEFORE spawning `codex exec`, strictly enforcing `max_global_launches` (e.g. 240) across
         all concurrent workers, circuit-breaker trips, crashes, and restarts!
+        When `self._reserve_slot_fn` is provided (v2.1 out-of-process parent IPC RPC), the worker
+        delegates ledger reservation strictly to the parent process without ever receiving the ledger path!
         """
+        if self._reserve_slot_fn is not None:
+            ok_r, cnt_r = self._reserve_slot_fn({
+                "account": PINNED_CODEX_ACCOUNT,
+                "model": self.model,
+                "effort": self.effort,
+                "episode_handle": slot_meta.get("episode_handle") or slot_meta.get("model_id"),
+                "arm": slot_meta.get("arm"),
+                "slot": slot_meta.get("slot"),
+            })
+            return bool(ok_r), int(cnt_r)
         if self.launch_ledger_path is None:
             return True, self.total_cli_launches + 1
         self.launch_ledger_path.parent.mkdir(parents=True, exist_ok=True)
@@ -446,7 +426,8 @@ class CodexCLIZl701465Client:
                     "account": PINNED_CODEX_ACCOUNT,
                     "model": self.model,
                     "effort": self.effort,
-                    "model_id": slot_meta.get("model_id"),
+                    "episode_handle": slot_meta.get("episode_handle") or slot_meta.get("model_id"),
+                    "model_id": slot_meta.get("model_id") or slot_meta.get("episode_handle"),
                     "arm": slot_meta.get("arm"),
                     "slot": slot_meta.get("slot"),
                 }
@@ -684,40 +665,6 @@ class ScriptedMockLLMClient:
                     val = self.script[key]
                     return val(effective_prompt, slot_meta) if callable(val) else val
         return {}
-
-    def _reserve_global_launch_slot(self, slot_meta: dict[str, Any]) -> tuple[bool, int]:
-        """
-        Atomically reserves and records one live CLI launch in the append-only persistent ledger
-        BEFORE spawning `codex exec`, strictly enforcing `max_global_launches` (e.g. 240) across
-        all concurrent workers, circuit-breaker trips, crashes, and restarts!
-        """
-        if self.launch_ledger_path is None:
-            return True, self.total_cli_launches + 1
-        self.launch_ledger_path.parent.mkdir(parents=True, exist_ok=True)
-        with self.launch_ledger_path.open("a+", encoding="utf-8") as fh:
-            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
-            try:
-                fh.seek(0)
-                existing = sum(1 for ln in fh if ln.strip())
-                if self.max_global_launches is not None and existing >= self.max_global_launches:
-                    return False, existing
-                rec = {
-                    "ts": round(time.time(), 3),
-                    "pid": os.getpid(),
-                    "account": PINNED_CODEX_ACCOUNT,
-                    "model": self.model,
-                    "effort": self.effort,
-                    "model_id": slot_meta.get("model_id"),
-                    "arm": slot_meta.get("arm"),
-                    "slot": slot_meta.get("slot"),
-                }
-                fh.seek(0, os.SEEK_END)
-                fh.write(json.dumps(rec, sort_keys=True) + "\n")
-                fh.flush()
-                os.fsync(fh.fileno())
-                return True, existing + 1
-            finally:
-                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
 
     def call(self, prompt: str, slot_meta: dict[str, Any]) -> dict[str, Any]:
         t0 = time.perf_counter()

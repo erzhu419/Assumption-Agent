@@ -1125,12 +1125,17 @@ def _ast_is_provably_nonnegative(
     return False
 
 
-def _detect_signed_flux_reaction_indices(sbml_xml: str, info: dict[str, Any]) -> list[int]:
+def _detect_signed_flux_reaction_indices(
+    sbml_xml: str,
+    info: dict[str, Any],
+    observed_trajs: list[dict[str, Any]] | None = None,
+) -> list[int]:
     """
     Identifies all reaction column indices `r_i` that can exhibit negative flux (`v_{r_i}(t) < 0`):
-      1. `reversible="true"` in SBML, OR
+      1. `reversible="true"` in SBML (or dynamic `<stoichiometryMath>`), OR
       2. Kinetic-law MathML AST is NOT provably nonnegative (e.g., contains `AST_MINUS`, unary minus,
-         negative constants/parameters, `ln`/`log`, etc., as in BioModels `0760`, `0821`, `0910`).
+         negative constants/parameters, `ln`/`log`, or species/parameters targeted by non-nonnegative
+         `InitialAssignment`/`Rule`/`Event` overrides, closing Pass 2 P1!).
     """
     doc = libsbml.readSBMLFromString(sbml_xml)
     model = doc.getModel() if doc is not None else None
@@ -1144,28 +1149,60 @@ def _detect_signed_flux_reaction_indices(sbml_xml: str, info: dict[str, Any]) ->
             bvars = [fd.getArgument(k).getName() for k in range(fd.getNumArguments())]
             func_defs[fd.getId()] = (bvars, fd.getBody())
 
-    dynamic_or_assigned: set[str] = set()
+    rate_or_event_vars: set[str] = set()
+    assignment_rule_targets: set[str] = set()
+    ia_targets: set[str] = set()
     for i in range(model.getNumRules()):
         r = model.getRule(i)
         if not r.isAlgebraic() and r.getVariable():
-            dynamic_or_assigned.add(r.getVariable())
+            if r.isAssignment():
+                assignment_rule_targets.add(r.getVariable())
+            else:
+                rate_or_event_vars.add(r.getVariable())
     for i in range(model.getNumInitialAssignments()):
         sym = model.getInitialAssignment(i).getSymbol()
         if sym:
-            dynamic_or_assigned.add(sym)
+            ia_targets.add(sym)
     for i in range(model.getNumEvents()):
         ev = model.getEvent(i)
         for j in range(ev.getNumEventAssignments()):
             v = ev.getEventAssignment(j).getVariable()
             if v:
-                dynamic_or_assigned.add(v)
+                rate_or_event_vars.add(v)
+
+    dynamic_or_assigned = rate_or_event_vars | assignment_rule_targets | ia_targets
+
+    obs_negative_syms: set[str] = set()
+    if observed_trajs:
+        for tr in observed_trajs:
+            if not isinstance(tr, dict):
+                continue
+            for dict_key in ("overrides", "realized_initial_conc", "initial_conc"):
+                mp = tr.get(dict_key)
+                if isinstance(mp, dict):
+                    for k_sym, v_val in mp.items():
+                        try:
+                            if float(v_val) < -1e-12:
+                                obs_negative_syms.add(str(k_sym))
+                        except Exception:
+                            pass
+            for arr_key in ("amount", "conc"):
+                mp_arr = tr.get(arr_key)
+                if isinstance(mp_arr, dict):
+                    for k_sym, arr_val in mp_arr.items():
+                        try:
+                            arr_np = np.asarray(arr_val, dtype=np.float64)
+                            if arr_np.size > 0 and float(np.nanmin(arr_np)) < -1e-9:
+                                obs_negative_syms.add(str(k_sym))
+                        except Exception:
+                            pass
 
     base_nonneg_syms: set[str] = set()
     for i in range(model.getNumCompartments()):
         c = model.getCompartment(i)
         cid = c.getId()
         sz = float(c.getSize()) if c.isSetSize() else 1.0
-        if cid and (cid not in dynamic_or_assigned) and math.isfinite(sz) and sz >= 0.0:
+        if cid and (cid not in dynamic_or_assigned) and (cid not in obs_negative_syms) and math.isfinite(sz) and sz >= 0.0:
             base_nonneg_syms.add(cid)
 
     for i in range(model.getNumSpecies()):
@@ -1173,29 +1210,49 @@ def _detect_signed_flux_reaction_indices(sbml_xml: str, info: dict[str, Any]) ->
         sid = s.getId()
         ic_ok = (not s.isSetInitialConcentration()) or (float(s.getInitialConcentration()) >= 0.0)
         ia_ok = (not s.isSetInitialAmount()) or (float(s.getInitialAmount()) >= 0.0)
-        if sid and ic_ok and ia_ok:
+        if sid and (sid not in dynamic_or_assigned) and (sid not in obs_negative_syms) and ic_ok and ia_ok:
             base_nonneg_syms.add(sid)
 
     for i in range(model.getNumParameters()):
         p = model.getParameter(i)
         pid = p.getId()
-        if pid and (pid not in dynamic_or_assigned) and p.isSetValue():
+        if pid and (pid not in dynamic_or_assigned) and (pid not in obs_negative_syms) and p.isSetValue():
             pv = float(p.getValue())
             if math.isfinite(pv) and pv >= 0.0:
                 base_nonneg_syms.add(pid)
 
-    # Second pass: certify InitialAssignments / AssignmentRules whose RHS is provably nonnegative
-    for _ in range(2):
+    # Fixed-point pass: certify InitialAssignments / AssignmentRules whose governing RHS is provably nonnegative
+    max_prop_passes = model.getNumInitialAssignments() + model.getNumRules() + 4
+    for _ in range(max_prop_passes):
+        changed_nn = False
         for i in range(model.getNumInitialAssignments()):
             ia = model.getInitialAssignment(i)
             sym = ia.getSymbol()
-            if sym and ia.isSetMath() and _ast_is_provably_nonnegative(ia.getMath(), base_nonneg_syms, func_defs):
+            if (
+                sym
+                and (sym not in rate_or_event_vars)
+                and (sym not in assignment_rule_targets)
+                and (sym not in obs_negative_syms)
+                and (sym not in base_nonneg_syms)
+                and ia.isSetMath()
+                and _ast_is_provably_nonnegative(ia.getMath(), base_nonneg_syms, func_defs)
+            ):
                 base_nonneg_syms.add(sym)
+                changed_nn = True
         for i in range(model.getNumRules()):
             ru = model.getRule(i)
             if ru.isAssignment() and ru.getVariable() and ru.isSetMath():
-                if _ast_is_provably_nonnegative(ru.getMath(), base_nonneg_syms, func_defs):
-                    base_nonneg_syms.add(ru.getVariable())
+                sym_r = ru.getVariable()
+                if (
+                    (sym_r not in rate_or_event_vars)
+                    and (sym_r not in obs_negative_syms)
+                    and (sym_r not in base_nonneg_syms)
+                    and _ast_is_provably_nonnegative(ru.getMath(), base_nonneg_syms, func_defs)
+                ):
+                    base_nonneg_syms.add(sym_r)
+                    changed_nn = True
+        if not changed_nn:
+            break
 
     signed_indices: list[int] = []
     for r_i in range(model.getNumReactions()):
@@ -1203,7 +1260,10 @@ def _detect_signed_flux_reaction_indices(sbml_xml: str, info: dict[str, Any]) ->
         if bool(rxn.getReversible()):
             signed_indices.append(r_i)
             continue
-        if not rxn.isSetKineticLaw() or not rxn.getKineticLaw().isSetMath():
+        has_stoich_math = any(rxn.getReactant(j).isSetStoichiometryMath() for j in range(rxn.getNumReactants())) or any(
+            rxn.getProduct(j).isSetStoichiometryMath() for j in range(rxn.getNumProducts())
+        )
+        if has_stoich_math or (not rxn.isSetKineticLaw()) or (not rxn.getKineticLaw().isSetMath()):
             signed_indices.append(r_i)
             continue
         kl = rxn.getKineticLaw()
@@ -1273,7 +1333,7 @@ def check_stoichiometric_subspace_feasibility(
         for r_i, rinfo in enumerate(info.get("reactions", []))
         if bool(rinfo.get("reversible", False))
     ]
-    signed_indices = _detect_signed_flux_reaction_indices(sbml_xml, info)
+    signed_indices = _detect_signed_flux_reaction_indices(sbml_xml, info, observed_trajs=observed_trajs)
     if n_rxns == 0:
         S_cone = np.zeros((len(F), 0), dtype=np.float64)
     elif signed_indices:
@@ -1443,60 +1503,92 @@ def verify_witness_repair_minimality(
         )
         return bool(res.get("feasible", False))
 
-    def _invoke_check(trial_rxns: list[dict[str, Any]]) -> bool:
-        if check_fn is None:
-            return _default_check(trial_rxns)
+    def _invoke_check_tristate(trial_rxns: list[dict[str, Any]]) -> tuple[str, str]:
         try:
-            sig = inspect.signature(check_fn)
-            params = [
-                p for p in sig.parameters.values()
-                if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
-            ]
-            has_varargs = any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in sig.parameters.values())
-            if len(params) == 1 and not has_varargs:
-                raw = check_fn(trial_rxns)
-            elif len(params) == 2 and not has_varargs:
-                raw = check_fn(trial_rxns, observations)
+            if check_fn is None:
+                raw = _default_check(trial_rxns)
             else:
-                first_name = params[0].name.lower() if params else ""
-                if "xml" in first_name:
-                    raw = check_fn(partial_xml, trial_rxns, observations)
-                else:
-                    raw = check_fn(trial_rxns, partial_xml, observations)
-        except TypeError:
-            raw = check_fn(trial_rxns)
+                try:
+                    sig = inspect.signature(check_fn)
+                    params = [
+                        p for p in sig.parameters.values()
+                        if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+                    ]
+                    has_varargs = any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in sig.parameters.values())
+                    if len(params) == 1 and not has_varargs:
+                        raw = check_fn(trial_rxns)
+                    elif len(params) == 2 and not has_varargs:
+                        raw = check_fn(trial_rxns, observations)
+                    else:
+                        first_name = params[0].name.lower() if params else ""
+                        if "xml" in first_name:
+                            raw = check_fn(partial_xml, trial_rxns, observations)
+                        else:
+                            raw = check_fn(trial_rxns, partial_xml, observations)
+                except TypeError:
+                    raw = check_fn(trial_rxns)
+        except Exception as exc:
+            return ("inconclusive", f"exception:{type(exc).__name__}")
 
+        if raw is None:
+            return ("inconclusive", "check_fn_returned_none")
         if isinstance(raw, bool):
-            return raw
+            return ("resolves", "ok") if raw else ("does_not_resolve", "ok")
+        if isinstance(raw, str):
+            low_s = raw.strip().lower()
+            if low_s in ("inconclusive", "error", "failed", "sim_failed", "fit_failed", "budget_exhausted"):
+                return ("inconclusive", low_s)
+            if low_s in ("true", "resolves", "resolved"):
+                return ("resolves", "ok")
+            if low_s in ("false", "not_resolved", "does_not_resolve"):
+                return ("does_not_resolve", "ok")
+            return ("inconclusive", f"unknown_str:{low_s}")
         if isinstance(raw, dict):
+            if (
+                raw.get("minimality_inconclusive") is True
+                or raw.get("inconclusive") is True
+                or raw.get("eval_failed") is True
+                or raw.get("sim_failed") is True
+                or raw.get("budget_exhausted") is True
+            ):
+                return ("inconclusive", str(raw.get("reason", "dict_inconclusive")))
+            for validity_key in ("fit_ok", "eval_ok", "ok", "valid"):
+                if validity_key in raw and not bool(raw[validity_key]):
+                    return ("inconclusive", str(raw.get("reason", f"{validity_key}_false")))
             if "resolved" in raw:
-                return bool(raw["resolved"])
+                return ("resolves", "ok") if bool(raw["resolved"]) else ("does_not_resolve", "ok")
             if "hard_tminus" in raw and isinstance(raw["hard_tminus"], dict):
-                return bool(raw.get("valid", True)) and bool(raw["hard_tminus"].get("eligible", False))
+                return ("resolves", "ok") if bool(raw["hard_tminus"].get("eligible", False)) else ("does_not_resolve", "ok")
             if "eligible" in raw:
-                return bool(raw["eligible"])
+                return ("resolves", "ok") if bool(raw["eligible"]) else ("does_not_resolve", "ok")
             if "feasible" in raw:
-                return bool(raw["feasible"])
+                return ("resolves", "ok") if bool(raw["feasible"]) else ("does_not_resolve", "ok")
             if "refuted" in raw:
-                return not bool(raw["refuted"])
+                return ("resolves", "ok") if (not bool(raw["refuted"])) else ("does_not_resolve", "ok")
             if "valid" in raw:
-                return bool(raw["valid"])
-        return bool(raw)
+                return ("resolves", "ok")
+            return ("inconclusive", "unrecognized_dict_return")
+        return ("inconclusive", f"unexpected_return_type:{type(raw).__name__}")
 
-    child_ok = _invoke_check(child_list)
-    if not child_ok:
+    child_outcome, _ = _invoke_check_tristate(child_list)
+    if child_outcome != "resolves":
+        child_inconc = (child_outcome == "inconclusive")
         return {
             "is_minimal": False,
+            "minimality_inconclusive": child_inconc,
+            "inconclusive_subedits": 1 if child_inconc else 0,
             "child_resolves_witness": False,
             "edit_cardinality": k,
             "proper_subedits_tested": 0,
             "minimal_counterexample_subedit": None,
-            "minimality_scope": "child_failed_verification",
+            "minimality_scope": "child_inconclusive" if child_inconc else "child_failed_verification",
         }
 
     if k == 0:
         return {
             "is_minimal": False,
+            "minimality_inconclusive": False,
+            "inconclusive_subedits": 0,
             "child_resolves_witness": True,
             "edit_cardinality": 0,
             "proper_subedits_tested": 0,
@@ -1506,24 +1598,31 @@ def verify_witness_repair_minimality(
 
     tested = 0
     counterexample: list[int] | None = None
+    inconclusive_count = 0
 
     if k <= exhaustive_max_edit_size:
         scope = "exact_all_proper_subsets"
         sizes_to_test = list(range(0, k))
     else:
-        scope = "drop_one_inclusion_subsets"
-        sizes_to_test = [0, k - 1]
+        scope = "empty_singletons_and_drop_one"
+        sizes_to_test = sorted({s for s in (0, 1, k - 1) if 0 <= s < k})
 
     for sub_sz in sizes_to_test:
         for sub_tuple in itertools.combinations(edit_indices, sub_sz):
             sub_keep = set(sub_tuple)
             trial = [r for idx, r in enumerate(child_list) if (idx not in edit_set) or (idx in sub_keep)]
             tested += 1
-            if _invoke_check(trial) and counterexample is None:
+            sub_outcome, _ = _invoke_check_tristate(trial)
+            if sub_outcome == "resolves" and counterexample is None:
                 counterexample = list(sub_tuple)
+            elif sub_outcome == "inconclusive":
+                inconclusive_count += 1
 
+    minimality_inconclusive = inconclusive_count > 0
     return {
-        "is_minimal": counterexample is None,
+        "is_minimal": (counterexample is None) and (not minimality_inconclusive),
+        "minimality_inconclusive": minimality_inconclusive,
+        "inconclusive_subedits": inconclusive_count,
         "child_resolves_witness": True,
         "edit_cardinality": k,
         "proper_subedits_tested": tested,

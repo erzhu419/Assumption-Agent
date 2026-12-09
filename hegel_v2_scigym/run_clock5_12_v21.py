@@ -1,38 +1,46 @@
 """
 Hegel v2.1 SciGym — Clock 5–12 Out-of-Process IPC Pipe Oracle Runner (`zero_paid_admission`, `pilot10b_live`).
 
-Security, Hygiene & Admission Guarantees (`03_web_diagnosis.md` Q2/Q3 & `04_triage_decision.md`):
+Architecture: Counterexample-Driven Dialectical Synthesis (`T-` Hard Falsification & Minimal Witness Repair
++ Residual-Focused Joint Multi-Reaction Native Synthesis + Decision-Relevant Active Crucial Experiments
+under Reflective Incumbent-Challenger Control; cross-model `T+` donor transfer permanently cut).
+
+Security, Hygiene & Admission Guarantees (`03_web_diagnosis.md`, `02_codex_audit.md` Pass 2, `ROADMAP.md`):
   1. Out-of-process `multiprocessing` (`spawn`) IPC pipe oracle:
      - Worker processes receive ZERO `truth_xml`, ZERO `truth_xml_path`, ZERO hidden panel overrides,
-       ZERO private evaluation secrets, AND ZERO public `BIOMD` accessions or original SBML species /
-       compartment / parameter / reaction identifiers!
-     - Parent evaluator wraps every paid episode in `OpaqueEpisodeRelabeler` BEFORE spawning the worker,
-       serves ONLY relabeled `partial_xml`, relabeled `action_menu`, and relabeled `observations` over
-       the OS pipe, unmaps locked `pred_xml` strictly inside the parent evaluator AFTER write-once lock,
-       audits ZERO identifier leaks across all rendered prompts, action menus, and receipts, and writes
-       atomic bound checkpoints strictly from the parent process!
+       ZERO private evaluation secrets, ZERO `launch_ledger_path`, AND ZERO public `BIOMD` accessions or
+       original SBML species / compartment / parameter / reaction identifiers!
+     - Workers `os.chdir` into an isolated empty tempdir (or `/` when `/tmp` is read-only) BEFORE installing
+       the irreversible `sys.addaudithook` filesystem guard, so workers NEVER execute inside the repository!
+     - Task creation and worker scheduling follow the private-HMAC salted `EPISODE_01..EPISODE_N` permutation
+       (NEVER sorted `BIOMD` accession order!).
+     - Parent evaluator wraps every cell across all 12 arms in `OpaqueEpisodeRelabeler` BEFORE spawning the
+       worker, serves ONLY relabeled `partial_xml`, relabeled `action_menu`, and relabeled `observations`
+       over the OS pipe, enforces pre-dispatch `verify_prompt_zero_leak` and `reserve_live_launch_slot` RPCs,
+       unmaps locked `pred_xml` strictly inside the parent evaluator AFTER write-once lock, and writes
+       full-payload HMAC-SHA256 authenticated checkpoints strictly from the parent process!
   2. `--mode zero_paid_admission` (0 paid LLM calls! Default mode):
-     - Runs the 100% synthetic architectural-leverage suite (`run_v21_synthetic_admission_suite`),
+     - Runs the 100% synthetic Dialectical architectural-leverage suite (`run_v21_synthetic_admission_suite`),
      - Verifies the frozen outcome-independent whole-family `10A / 10B / Final-15` split (`10 + 10 + 15 = 35`,
        ZERO family overlap) and fresh v2.1 hidden-panel secret commitments (`0` Dev/Sealed bytes on disk),
-     - Builds and audits the frozen v2.1 connected 2-reaction donor bank strictly from out-of-family
-       Pilot-10A public trajectories (`baseline, probe_1, probe_2` ONLY — `0` truth XML, `0` hidden scores)
-       + synthetic donor fixtures,
      - Runs v2.1 engine-matched zero-token hard controls (`Classical_SINDy_Tminus_v21_Hard`,
        `Zero_Token_Full_Twin_v21_Hard`) + historical controls on Pilot-10A verifying non-saturation and
-       `0` truth false vetoes across all Pilot-10A menu actions,
-     - Executes full 6-arm scripted mock parity on Pilot-10A verifying `0` paid calls, `0` identifier leaks,
-       `0` stale finalists, `0` mid-object truncations, `< 7,000` input tokens, and deferred scoring!
+       `0` truth false vetoes (conservation, causal cone, and signed flux cone) across all Pilot-10A menu actions,
+     - Executes full 6-arm (`V21_PAID_SIX_ARMS`) scripted mock parity on Pilot-10A verifying `0` paid calls,
+       `0` identifier leaks, `0` stale finalists, `0` mid-object truncations, `< 7,000` input tokens, and
+       deferred scoring!
   3. `--mode pilot10b_live`:
      - STRICTLY gated behind `--authorize-pilot10b-spend` (default `False` — refuses to launch without it!),
      - Strictly pins `CODEX_ROUTER_ACCOUNT=zl701465` and `CODEX_ROUTER_BACKUP_AUTO_REDEEM=0`,
-     - Uses a dedicated `240`-launch global ledger:
+     - Uses a dedicated `240`-launch parent-managed global ledger with exact `(episode_handle, arm, slot)`
+       per-slot reconciliation:
        `workflow/04_execution/clock5_12_v21_pilot10b/pilot10b_live_global_cli_launch_ledger.jsonl`.
 """
 
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import hashlib
 import hmac
 import inspect
@@ -44,6 +52,7 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
+import threading
 import time
 import traceback
 from typing import Any, Iterable, Sequence
@@ -58,7 +67,6 @@ from hegel_v2_scigym.llm_interface import (
     ScriptedMockLLMClient,
 )
 from hegel_v2_scigym.paid_six_arm_runner import (
-    PAID_SIX_ARMS,
     PipeOracleBrokerClient,
     audit_modifier_mismatch,
 )
@@ -79,10 +87,10 @@ from hegel_v2_scigym.run_clock5_12_pilot10 import (
 from hegel_v2_scigym.sbml_oracle import parse_sedml_uniform_timecourse
 from hegel_v2_scigym.tplus_transport import export_recipient_bank, extract_donor_bank_zero_llm
 from hegel_v2_scigym.v21_six_arm_runner import (
-    DONOR_ENABLED_ARMS,
     HARD_TMINUS_ARMS,
     LLM_PROBE_CHOICE_ARMS,
     REFLECTIVE_INCUMBENT_ARMS,
+    STATIC_PREPROBE1_ARMS,
     V21_ACTIVE_ABS_ERR_FLOOR,
     V21_ACTIVE_REL_ERR_FLOOR,
     V21_ACTIVE_SHORTLIST_CAP,
@@ -94,6 +102,7 @@ from hegel_v2_scigym.v21_six_arm_runner import (
     V21_HARD_MAX_INPUT_TOKENS,
     V21_HISTORICAL_STAGE05_CONTROLS,
     V21_MAX_OUTPUT_TOKENS,
+    V21_PAID_SIX_ARMS,
     V21_RESERVE_COMPILED_STRUCTS,
     V21_RESERVE_FORWARD_SIMS,
     V21_RESERVE_SUPPORT_EVALS,
@@ -122,6 +131,7 @@ V21_CHECKPOINT_HMAC_SECRET_NAME = "v21_checkpoint_hmac_secret.json"
 DEFAULT_V21_ZERO_PAID_DIR = WORKTREE / "workflow" / "04_execution" / "clock5_12_v21_zero_paid"
 DEFAULT_V21_PILOT10B_DIR = WORKTREE / "workflow" / "04_execution" / "clock5_12_v21_pilot10b"
 PILOT10B_GLOBAL_LEDGER_PATH = DEFAULT_V21_PILOT10B_DIR / "pilot10b_live_global_cli_launch_ledger.jsonl"
+_PARENT_LAUNCH_LEDGER_LOCK = threading.Lock()
 
 _FORBIDDEN_RELEASE_MANIFEST_KEYS: frozenset[str] = frozenset({
     "secret_hex",
@@ -135,6 +145,9 @@ _FORBIDDEN_RELEASE_MANIFEST_KEYS: frozenset[str] = frozenset({
     "donor_family",
     "panels_by_model",
     "recipient_family_bank_sha256",
+    "frozen_v21_motif_bank",
+    "anonymized_motifs",
+    "tplus_motif_admission_rules",
 })
 
 
@@ -184,10 +197,12 @@ def build_salted_episode_handle_map(
 
 class V21PipeOracleBrokerClient(PipeOracleBrokerClient):
     """
-    Extends `PipeOracleBrokerClient` with `verify_prompt_zero_leak(prompt_text, receipts)` so the
-    worker asks the parent pipe oracle to audit ZERO original `BIOMD` / species / compartment /
-    reaction / parameter leaks BEFORE any `llm_client.call()` is dispatched (zero original IDs ever
-    enter worker memory!).
+    Extends `PipeOracleBrokerClient` with:
+      1. `verify_prompt_zero_leak(prompt_text, receipts)` so the worker asks the parent pipe oracle to
+         audit ZERO original `BIOMD` / species / compartment / reaction / parameter leaks BEFORE any
+         `llm_client.call()` is dispatched (zero original IDs ever enter worker memory!).
+      2. `reserve_live_launch_slot(launch_meta)` so live global CLI launch-slot accounting happens
+         strictly in the parent process (`launch_ledger_path` NEVER enters worker memory!).
     """
 
     def verify_prompt_zero_leak(self, prompt_text: str, receipts: Any = None) -> dict[str, Any]:
@@ -197,6 +212,62 @@ class V21PipeOracleBrokerClient(PipeOracleBrokerClient):
             err = resp.get("error", "leak_detected") if isinstance(resp, dict) else repr(resp)
             raise RuntimeError(f"Parent pre-dispatch zero-leak RPC rejected prompt: {err}")
         return resp
+
+    def reserve_live_launch_slot(self, launch_meta: dict[str, Any]) -> tuple[bool, int]:
+        self._conn.send(("reserve_live_launch_slot", dict(launch_meta or {})))
+        resp = self._conn.recv()
+        if not isinstance(resp, dict) or not resp.get("ok"):
+            err = resp.get("error", "launch_slot_reservation_failed") if isinstance(resp, dict) else repr(resp)
+            raise RuntimeError(f"Parent live-launch slot reservation RPC failed: {err}")
+        return bool(resp.get("allowed", False)), int(resp.get("count", 0))
+
+
+def _parent_reserve_global_launch_slot(
+    *,
+    launch_ledger_path: Path,
+    max_global_launches: int,
+    episode_handle: str,
+    arm: str,
+    slot: int,
+    model: str,
+    effort: str,
+) -> tuple[bool, int]:
+    """
+    Atomically reserves 1 live CLI launch slot strictly inside the parent evaluator process so
+    workers never receive `launch_ledger_path` or observe cross-episode launch logs!
+    """
+    with _PARENT_LAUNCH_LEDGER_LOCK:
+        launch_ledger_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            import fcntl as _fcntl
+        except ImportError:
+            _fcntl = None  # type: ignore[assignment]
+        with open(launch_ledger_path, "a+", encoding="utf-8") as fh:
+            if _fcntl is not None:
+                _fcntl.flock(fh.fileno(), _fcntl.LOCK_EX)
+            try:
+                fh.seek(0)
+                existing = sum(1 for line in fh if line.strip())
+                if existing >= max_global_launches:
+                    return False, existing
+                entry = {
+                    "ts": datetime.now(timezone.utc).isoformat(),
+                    "account": PINNED_CODEX_ACCOUNT,
+                    "episode_handle": str(episode_handle),
+                    "model_id": str(episode_handle),
+                    "arm": str(arm),
+                    "slot": int(slot),
+                    "model": str(model),
+                    "effort": str(effort),
+                }
+                fh.seek(0, os.SEEK_END)
+                fh.write(json.dumps(entry) + "\n")
+                fh.flush()
+                os.fsync(fh.fileno())
+                return True, existing + 1
+            finally:
+                if _fcntl is not None:
+                    _fcntl.flock(fh.fileno(), _fcntl.LOCK_UN)
 
 
 _WORKER_FORBIDDEN_PATH_TOKENS: tuple[str, ...] = (
@@ -208,6 +279,7 @@ _WORKER_FORBIDDEN_PATH_TOKENS: tuple[str, ...] = (
     "scigym_sealed",
     "frozen_panel_manifest",
     "v21_frozen_release_manifest.json",
+    "pilot10b_live_global_cli_launch_ledger",
 )
 
 
@@ -264,24 +336,18 @@ def build_v21_frozen_release_manifest_payload(
     *,
     v21_split: dict[str, Any],
     v21_panel_manifest: dict[str, Any],
-    frozen_v21_bank_raw: dict[str, Any],
 ) -> dict[str, Any]:
     """
-    Constructs the deterministic, non-secret `v21_frozen_release_manifest.json` payload committing:
+    Constructs the deterministic, non-secret `v21_frozen_release_manifest.json` payload committing
+    the clean v2.1 Dialectical Synthesis architecture (NO cross-model `T+` donor bank):
       1. `frozen_v21_source_split` (`10A / 10B / Final-15` + `model_to_family` + `split_sha256`),
       2. `v21_eval_panel_commitment` (`manifest_sha256` + `secret_commitment_sha256` ONLY — zero raw secrets
          or hidden panel conditions/overrides!),
-      3. `frozen_v21_motif_bank` (anonymized `donor_identities_stripped=True` connected 2-reaction bank +
-         `bank_sha256` + per-family out-of-family `recipient_family_bank_sha256`),
-      4. `frozen_v21_thresholds_and_stopping_rules` (`abs_tol=0.03, rel_tol=0.35`,
-         `DEFAULT_MOTIF_ADMISSION_MARGIN=0.02`, `NumericalBudget`, Pilot-10B & Final-15 gate rules).
+      3. `v21_paid_six_arms` (`V21_PAID_SIX_ARMS`) & `tplus_cross_model_transfer_enabled: False`,
+      4. `frozen_v21_thresholds_and_stopping_rules` (`abs_tol=0.03, rel_tol=0.35`, full `2^k` mixed-corner
+         uncertainty up to `k=4`, residual-focused joint native synthesis rules, `NumericalBudget`,
+         Pilot-10B & Final-15 gate rules).
     """
-    from hegel_v2_scigym.v21_tplus_motifs import (
-        DEFAULT_MOTIF_ADMISSION_MARGIN,
-        audit_motif_bank_zero_leak,
-        export_v21_recipient_motif_bank,
-    )
-
     pilot_10a = sorted(str(m) for m in (v21_split.get("pilot_10a") or v21_split.get("pilot_10") or []))
     pilot_10b = sorted(str(m) for m in v21_split["pilot_10b"])
     final_15 = sorted(str(m) for m in v21_split["final_15"])
@@ -292,11 +358,6 @@ def build_v21_frozen_release_manifest_payload(
     if (fam_10a & fam_10b) or (fam_10a & fam_f15) or (fam_10b & fam_f15):
         raise RuntimeError("Family overlap detected when building v2.1 frozen release manifest!")
 
-    global_anon_bank = export_v21_recipient_motif_bank(frozen_v21_bank_raw, recipient_family=None)
-    leak_chk = audit_motif_bank_zero_leak(global_anon_bank)
-    if not global_anon_bank.get("donor_identities_stripped") or not leak_chk.get("zero_leak_ok"):
-        raise RuntimeError(f"Anonymized motif bank failed zero-leak check for release manifest: {leak_chk}")
-
     b_ref = NumericalBudget(max_perts=2)
     distinct_commit = bool(
         v21_panel_manifest.get(
@@ -306,8 +367,11 @@ def build_v21_frozen_release_manifest_payload(
     )
 
     core_payload: dict[str, Any] = {
-        "schema_version": "hegel_v21_frozen_release_manifest_v1",
+        "schema_version": "hegel_v21_frozen_release_manifest_v2_dialectical",
         "version": "v2.1",
+        "architecture": "counterexample_driven_dialectical_synthesis_no_tplus",
+        "tplus_cross_model_transfer_enabled": False,
+        "v21_paid_six_arms": list(V21_PAID_SIX_ARMS),
         "source_inventory_commitment": {
             "source_count": 35,
             "dev_and_sealed_zero_bytes_on_disk": True,
@@ -329,15 +393,6 @@ def build_v21_frozen_release_manifest_payload(
             "distinct_from_prior_commitments": distinct_commit,
             "eval_models_committed": len(pilot_10b) + len(final_15),
         },
-        "frozen_v21_motif_bank": {
-            "schema_version": str(global_anon_bank.get("schema_version", "hegel_v21_connected_two_reaction_bank_v1")),
-            "bank_sha256": str(global_anon_bank["bank_sha256"]),
-            "global_anonymized_bank_sha256": str(frozen_v21_bank_raw["global_anonymized_bank_sha256"]),
-            "donor_identities_stripped": True,
-            "num_unique_motifs": int(frozen_v21_bank_raw["num_unique_motifs"]),
-            "single_reaction_entries_count": int(frozen_v21_bank_raw["single_reaction_entries_count"]),
-            "anonymized_motifs": list(global_anon_bank["motifs"]),
-        },
         "frozen_v21_thresholds_and_stopping_rules": {
             "pinned_codex_account": PINNED_CODEX_ACCOUNT,
             "pilot10b_global_cli_launch_cap": 240,
@@ -356,12 +411,13 @@ def build_v21_frozen_release_manifest_payload(
                 "abs_err_floor": float(V21_ACTIVE_ABS_ERR_FLOOR),
                 "rel_err_floor": float(V21_ACTIVE_REL_ERR_FLOOR),
                 "uncertainty_factors": [float(x) for x in V21_UNCERTAINTY_FACTORS],
+                "mixed_corner_full_2_pow_k_up_to": 4,
+                "persistent_prospective_veto": True,
             },
-            "tplus_motif_admission_rules": {
-                "default_motif_admission_margin": float(DEFAULT_MOTIF_ADMISSION_MARGIN),
-                "connected_two_reaction_only": True,
-                "same_family_excluded": True,
-                "donor_identities_stripped": True,
+            "residual_focused_joint_native_rules": {
+                "residual_rms_rel_threshold": 0.10,
+                "km_mults": [0.5, 1.0, 2.0, 4.0],
+                "joint_connected_two_reaction_pairs": True,
             },
             "numerical_budget": {
                 "max_support_evals": int(b_ref.max_support_evals),
@@ -386,13 +442,19 @@ def verify_v21_frozen_release_manifest_or_raise(
     expected_manifest: dict[str, Any],
 ) -> dict[str, Any]:
     """
-    Fail-closed verifier checking that `manifest_on_disk` contains ZERO secrets/overrides, passes
-    internal SHA-256 integrity, and matches every live SHA-256 commitment (`split`, `panel_manifest`,
-    `secret_commitment`, `motif_bank`, `thresholds`, and `release_manifest_sha256`).
+    Fail-closed verifier checking that `manifest_on_disk` contains ZERO secrets/overrides/donor banks,
+    passes internal SHA-256 integrity, and matches every live SHA-256 commitment (`split`, `panel_manifest`,
+    `secret_commitment`, `v21_paid_six_arms`, `thresholds`, and `release_manifest_sha256`).
     """
     if not isinstance(manifest_on_disk, dict):
         raise RuntimeError("Frozen v2.1 release manifest on disk is not a JSON object!")
     _assert_zero_secret_or_override_keys(manifest_on_disk)
+    if manifest_on_disk.get("tplus_cross_model_transfer_enabled") is not False:
+        raise RuntimeError("Frozen v2.1 release manifest must set tplus_cross_model_transfer_enabled=False!")
+    if list(manifest_on_disk.get("v21_paid_six_arms") or []) != list(V21_PAID_SIX_ARMS):
+        raise RuntimeError(
+            f"Frozen v2.1 release manifest paid arms mismatch: {manifest_on_disk.get('v21_paid_six_arms')!r} != {list(V21_PAID_SIX_ARMS)!r}"
+        )
 
     claimed_sha = str(manifest_on_disk.get("release_manifest_sha256", ""))
     recomputed_disk_sha = _compute_release_manifest_core_sha256(manifest_on_disk)
@@ -402,6 +464,16 @@ def verify_v21_frozen_release_manifest_or_raise(
         )
 
     checks = [
+        (
+            "schema_version",
+            manifest_on_disk.get("schema_version"),
+            expected_manifest["schema_version"],
+        ),
+        (
+            "architecture",
+            manifest_on_disk.get("architecture"),
+            expected_manifest["architecture"],
+        ),
         (
             "split_sha256",
             manifest_on_disk.get("frozen_v21_source_split", {}).get("split_sha256"),
@@ -416,11 +488,6 @@ def verify_v21_frozen_release_manifest_or_raise(
             "secret_commitment_sha256",
             manifest_on_disk.get("v21_eval_panel_commitment", {}).get("secret_commitment_sha256"),
             expected_manifest["v21_eval_panel_commitment"]["secret_commitment_sha256"],
-        ),
-        (
-            "motif_bank_sha256",
-            manifest_on_disk.get("frozen_v21_motif_bank", {}).get("bank_sha256"),
-            expected_manifest["frozen_v21_motif_bank"]["bank_sha256"],
         ),
         (
             "release_manifest_sha256",
@@ -439,7 +506,7 @@ def verify_v21_frozen_release_manifest_or_raise(
         "split_sha256": expected_manifest["frozen_v21_source_split"]["split_sha256"],
         "panel_manifest_sha256": expected_manifest["v21_eval_panel_commitment"]["manifest_sha256"],
         "secret_commitment_sha256": expected_manifest["v21_eval_panel_commitment"]["secret_commitment_sha256"],
-        "motif_bank_sha256": expected_manifest["frozen_v21_motif_bank"]["bank_sha256"],
+        "tplus_cross_model_transfer_enabled": False,
     }
 
 
@@ -447,7 +514,6 @@ def ensure_or_verify_v21_frozen_release_manifest(
     *,
     v21_split: dict[str, Any],
     v21_panel_manifest: dict[str, Any],
-    frozen_v21_bank_raw: dict[str, Any],
     manifest_path: Path = V21_FROZEN_RELEASE_MANIFEST_PATH,
     require_existing: bool = False,
     allow_overwrite_in_zero_paid: bool = False,
@@ -463,7 +529,6 @@ def ensure_or_verify_v21_frozen_release_manifest(
     expected = build_v21_frozen_release_manifest_payload(
         v21_split=v21_split,
         v21_panel_manifest=v21_panel_manifest,
-        frozen_v21_bank_raw=frozen_v21_bank_raw,
     )
     if manifest_path.exists():
         loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -506,34 +571,14 @@ def _checkpoint_path(checkpoint_dir: Path, namespace: str, model_id: str, arm: s
 
 def _compute_v21_checkpoint_hmac(ckpt_obj: dict[str, Any], hmac_secret_hex: str) -> str:
     """
-    Computes parent-only HMAC-SHA256 authenticating all critical checkpoint bindings so an unverified
-    or fabricated checkpoint file cannot pass `_load_valid_v21_checkpoint` on resume (Closing P0-13!).
+    Computes parent-only HMAC-SHA256 over the ENTIRE canonical checkpoint payload (excluding only
+    `parent_checkpoint_hmac_sha256` itself) so tampering with ANY field (`diagnostics`, `llm_slot_logs`,
+    token counts, `probe_log`, `budget`, `episode_handle`, `pred_xml`, etc.) invalidates the HMAC
+    (Closing Codex Pass 2 P0-13a!).
     """
-    bound_view = {
-        "version": ckpt_obj.get("version"),
-        "status": ckpt_obj.get("status"),
-        "cell_kind": ckpt_obj.get("cell_kind"),
-        "mode": ckpt_obj.get("mode"),
-        "model_id": ckpt_obj.get("model_id"),
-        "episode_handle": ckpt_obj.get("episode_handle"),
-        "arm": ckpt_obj.get("arm"),
-        "effort": ckpt_obj.get("effort"),
-        "release_manifest_sha256": ckpt_obj.get("release_manifest_sha256"),
-        "motif_bank_sha256": ckpt_obj.get("motif_bank_sha256"),
-        "panel_manifest_sha256": ckpt_obj.get("panel_manifest_sha256"),
-        "expected_slots": ckpt_obj.get("expected_slots"),
-        "actual_slots": ckpt_obj.get("actual_slots"),
-        "total_cli_launches": ckpt_obj.get("total_cli_launches"),
-        "live_cli_launches": ckpt_obj.get("live_cli_launches"),
-        "mock_slot_calls": ckpt_obj.get("mock_slot_calls"),
-        "locked_xml_sha256": ckpt_obj.get("locked_xml_sha256"),
-        "relabeled_locked_xml_sha256": ckpt_obj.get("relabeled_locked_xml_sha256"),
-        "abstained": ckpt_obj.get("abstained"),
-        "parent_lock_confirmed": ckpt_obj.get("parent_lock_confirmed"),
-        "parent_predispatch_prompt_audits": ckpt_obj.get("parent_predispatch_prompt_audits"),
-        "parent_zero_identifier_leak_audit": ckpt_obj.get("parent_zero_identifier_leak_audit"),
-    }
-    msg_bytes = json.dumps(bound_view, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    raw_payload = {k: v for k, v in ckpt_obj.items() if k != "parent_checkpoint_hmac_sha256"}
+    canonical_obj = json.loads(json.dumps(raw_payload))
+    msg_bytes = json.dumps(canonical_obj, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hmac.new(bytes.fromhex(hmac_secret_hex), msg_bytes, hashlib.sha256).hexdigest()
 
 
@@ -542,21 +587,22 @@ def _load_valid_v21_checkpoint(
     *,
     expected_mode: str,
     expected_model_id: str,
+    expected_episode_handle: str,
     expected_arm: str,
     expected_effort: str,
     expected_manifest_sha256: str,
     expected_release_manifest_sha256: str,
-    expected_motif_bank_sha256: str,
     expected_partial_xml: str,
     hmac_secret_hex: str,
     expected_slots: int,
 ) -> dict[str, Any] | None:
     """
-    Fail-closed parent-authenticated v2.1 checkpoint validator (Closing Codex P0-13 & P2!):
-      - Verifies binding to `(version=="v2.1", mode, model_id, arm, effort, release_manifest_sha256,
-        motif_bank_sha256, panel_manifest_sha256, expected_slots)`.
-      - Verifies constant-time `parent_checkpoint_hmac_sha256` against private `hmac_secret_hex`
-        AND `parent_lock_confirmed is True`.
+    Fail-closed parent-authenticated v2.1 checkpoint validator (Closing Codex Pass 2 P0-13a/b & P2!):
+      - Verifies binding to `(version=="v2.1", mode, model_id, episode_handle, arm, effort,
+        release_manifest_sha256, panel_manifest_sha256, expected_slots)` so a single-model `EPISODE_01`
+        smoke checkpoint CANNOT be reused when resuming a full cohort!
+      - Verifies constant-time full-payload `parent_checkpoint_hmac_sha256` against private
+        `hmac_secret_hex` AND `parent_lock_confirmed is True`.
       - Requires parent-only `parent_zero_identifier_leak_audit` (`passed is True, leak_count == 0`,
         NEVER falling back to worker diagnostics!) and `parent_predispatch_prompt_audits == expected_slots`.
       - Enforces distinct `live_cli_launches` (`0` in `zero_paid_admission`) vs `mock_slot_calls`
@@ -566,6 +612,7 @@ def _load_valid_v21_checkpoint(
     """
     if (
         not path.exists()
+        or not expected_episode_handle
         or not expected_manifest_sha256
         or not expected_release_manifest_sha256
         or not hmac_secret_hex
@@ -584,6 +631,8 @@ def _load_valid_v21_checkpoint(
             return None
         if data.get("model_id") != expected_model_id:
             return None
+        if data.get("episode_handle") != expected_episode_handle:
+            return None
         if data.get("arm") != expected_arm:
             return None
         if data.get("effort") != expected_effort:
@@ -591,8 +640,6 @@ def _load_valid_v21_checkpoint(
         if data.get("panel_manifest_sha256") != expected_manifest_sha256:
             return None
         if data.get("release_manifest_sha256") != expected_release_manifest_sha256:
-            return None
-        if data.get("motif_bank_sha256") != expected_motif_bank_sha256:
             return None
         if data.get("expected_slots") != expected_slots:
             return None
@@ -696,13 +743,13 @@ def reconcile_v21_live_launch_ledger(
     max_global_launches: int = 240,
 ) -> dict[str, Any]:
     """
-    Fail-closed live CLI launch-ledger reconciliation (Closing Codex P0-13!):
+    Fail-closed per-slot live CLI launch-ledger reconciliation (Closing Codex Pass 2 P0-13c!):
       - Requires `launch_ledger_path` to EXIST on disk in `pilot10b_live`.
-      - Reconciles BOTH global total lines (`ledger_lines >= reported_paid_launches` and `<= max_global_launches`)
-        AND per-`(episode_handle, arm)` launch counts against accepted checkpoints!
-      - Any missing file, malformed JSON line, global shortfall, per-cell shortfall, excess above
-        `reported_paid_launches`, excess above `max_global_launches`, or non-`zl701465` account entry
-        is strictly charged to `uncharged_calls` / `only_zl_account=False` and sets `reconciled_ok=False`!
+      - Reconciles exact `(episode_handle, arm, int(slot))` per-slot launch counts against accepted
+        checkpoints (`llm_slot_logs`) as well as global totals (`<= max_global_launches`)!
+      - Rejects missing/non-int `slot` fields, duplicate slot-0 rows masking missing slot-1 rows,
+        any per-slot shortfall or excess, global shortfall/excess, cap excess, or non-`zl701465`
+        account entries — charging all discrepancies to `uncharged_calls` (`reconciled_ok=False`)!
     """
     cells_list = list(verified_cells)
     paid_cells = [c for c in cells_list if c.get("cell_kind") == "paid"]
@@ -721,6 +768,7 @@ def reconcile_v21_live_launch_ledger(
         }
 
     raw_lines = [ln for ln in launch_ledger_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    ledger_counts_by_slot: dict[tuple[str, str, int], int] = {}
     ledger_counts_by_cell: dict[tuple[str, str], int] = {}
     malformed_lines = 0
     only_zl = True
@@ -733,30 +781,94 @@ def reconcile_v21_live_launch_ledger(
                 continue
             if obj.get("account") != PINNED_CODEX_ACCOUNT:
                 only_zl = False
-            ep_h = str(obj.get("model_id") or obj.get("episode_handle") or "")
-            arm_n = str(obj.get("arm") or "")
+            ep_h = str(obj.get("episode_handle") or obj.get("model_id") or "").strip()
+            arm_n = str(obj.get("arm") or "").strip()
+            raw_slot = obj.get("slot")
+            if (
+                not ep_h
+                or not arm_n
+                or not isinstance(raw_slot, int)
+                or isinstance(raw_slot, bool)
+                or raw_slot < 0
+            ):
+                malformed_lines += 1
+                continue
+            s_idx = int(raw_slot)
+            ledger_counts_by_slot[(ep_h, arm_n, s_idx)] = ledger_counts_by_slot.get((ep_h, arm_n, s_idx), 0) + 1
             ledger_counts_by_cell[(ep_h, arm_n)] = ledger_counts_by_cell.get((ep_h, arm_n), 0) + 1
         except Exception:
             malformed_lines += 1
 
-    ledger_lines = len(raw_lines)
-    global_shortfall = max(0, reported_paid - ledger_lines)
+    expected_by_slot: dict[tuple[str, str, int], int] = {}
     per_cell_shortfall = 0
+    malformed_checkpoint_slots = 0
+    cell_slot_mismatch = 0
+
     for pc in paid_cells:
-        c_key = (str(pc.get("episode_handle", "")), str(pc.get("arm", "")))
+        ep_h = str(pc.get("episode_handle", "")).strip()
+        arm_n = str(pc.get("arm", "")).strip()
         c_rep = int(pc.get("live_cli_launches", pc.get("total_cli_launches", 0)))
-        c_led = ledger_counts_by_cell.get(c_key, 0)
+        c_led = ledger_counts_by_cell.get((ep_h, arm_n), 0)
         if c_led < c_rep:
             per_cell_shortfall += (c_rep - c_led)
 
+        slot_logs = pc.get("llm_slot_logs")
+        if isinstance(slot_logs, list) and slot_logs:
+            seen_slots_in_cell: set[int] = set()
+            slot_sum_for_cell = 0
+            for idx_s, s_log in enumerate(slot_logs):
+                if not isinstance(s_log, dict):
+                    malformed_checkpoint_slots += 1
+                    continue
+                s_val = s_log.get("slot", idx_s)
+                s_live = s_log.get("live_cli_launches", s_log.get("cli_launches", 0))
+                if (
+                    not isinstance(s_val, int)
+                    or isinstance(s_val, bool)
+                    or s_val < 0
+                    or s_val in seen_slots_in_cell
+                    or not isinstance(s_live, int)
+                    or isinstance(s_live, bool)
+                    or s_live < 0
+                ):
+                    malformed_checkpoint_slots += 1
+                    continue
+                seen_slots_in_cell.add(int(s_val))
+                slot_sum_for_cell += int(s_live)
+                s_key = (ep_h, arm_n, int(s_val))
+                expected_by_slot[s_key] = expected_by_slot.get(s_key, 0) + int(s_live)
+            if slot_sum_for_cell != c_rep:
+                cell_slot_mismatch += abs(c_rep - slot_sum_for_cell)
+        elif c_rep > 0:
+            malformed_checkpoint_slots += c_rep
+
+    all_slot_keys = set(expected_by_slot.keys()) | set(ledger_counts_by_slot.keys())
+    slot_shortfall = sum(max(0, expected_by_slot.get(k, 0) - ledger_counts_by_slot.get(k, 0)) for k in all_slot_keys)
+    slot_excess = sum(max(0, ledger_counts_by_slot.get(k, 0) - expected_by_slot.get(k, 0)) for k in all_slot_keys)
+
+    ledger_lines = len(raw_lines)
+    valid_ledger_lines = sum(ledger_counts_by_slot.values())
+    global_shortfall = max(0, reported_paid - valid_ledger_lines)
     global_excess = max(0, ledger_lines - reported_paid)
     cap_excess = max(0, ledger_lines - max_global_launches)
-    discrepancy = max(global_shortfall, per_cell_shortfall) + max(global_excess, cap_excess) + malformed_lines
+
+    discrepancy = (
+        max(global_shortfall, per_cell_shortfall, slot_shortfall)
+        + max(global_excess, slot_excess)
+        + cap_excess
+        + malformed_lines
+        + malformed_checkpoint_slots
+        + cell_slot_mismatch
+    )
     total_uncharged = max(base_uncharged, discrepancy)
     reconciled_ok = (
         malformed_lines == 0
+        and malformed_checkpoint_slots == 0
+        and cell_slot_mismatch == 0
         and global_shortfall == 0
         and per_cell_shortfall == 0
+        and slot_shortfall == 0
+        and slot_excess == 0
         and global_excess == 0
         and cap_excess == 0
         and only_zl
@@ -765,11 +877,16 @@ def reconcile_v21_live_launch_ledger(
         "reconciled_ok": reconciled_ok,
         "reason": "ok" if reconciled_ok else "ledger_discrepancy_detected",
         "ledger_lines": ledger_lines,
+        "valid_slot_ledger_lines": valid_ledger_lines,
         "reported_paid_launches": reported_paid,
         "global_shortfall": global_shortfall,
         "per_cell_shortfall": per_cell_shortfall,
+        "slot_shortfall": slot_shortfall,
+        "slot_excess": slot_excess,
         "global_excess": global_excess,
+        "cap_excess": cap_excess,
         "malformed_lines": malformed_lines,
+        "malformed_checkpoint_slots": malformed_checkpoint_slots,
         "uncharged_calls": int(total_uncharged),
         "only_zl_account": only_zl,
     }
@@ -780,8 +897,8 @@ def _v21_deterministic_parity_responder(prompt: str, slot_meta: dict[str, Any]) 
     Zero-paid deterministic responder for `--mode zero_paid_admission` mock parity:
       - Verifies zero `BIOMD` leak and zero `TRUNCATION_MARKER` inside `prompt`.
       - Strict `json.loads` of `EPISODE_CONTEXT_JSON` (proving zero mid-object truncation).
-      - Exercises all 4 slots, shared reflective ledger, Static candidate prioritization,
-        connected 2-reaction donor proposals, boundary/reversible native primitives, and terminal lock!
+      - Exercises all 4 slots, shared reflective ledger, Static_PreProbe1_Union candidate prioritization,
+        connected 2-reaction joint native synthesis + 1-reaction parsimony rivals, and terminal lock!
     """
     if "BIOMD" in prompt.upper():
         raise RuntimeError("Mock responder caught BIOMD identifier leak in rendered v2.1 prompt!")
@@ -802,7 +919,6 @@ def _v21_deterministic_parity_responder(prompt: str, slot_meta: dict[str, Any]) 
     all_cards = ([inc_card] if inc_card else []) + list(chal_cards) + list(extra_cards)
 
     prims = ctx.get("top_common_primitives") or []
-    motif_cards = ctx.get("retrieved_donor_motif_cards") or []
     avail_probes = ctx.get("available_legal_probes") or []
     pure_sp = (ctx.get("public_scaffold") or {}).get("pure_reaction_species") or []
     bound_sp = (ctx.get("public_scaffold") or {}).get("boundary_species") or []
@@ -812,20 +928,25 @@ def _v21_deterministic_parity_responder(prompt: str, slot_meta: dict[str, Any]) 
         out["reflection"] = {
             "incumbent_prediction_check": f"slot_{slot}_checked_current_digest_{str(ctx.get('admitted_condition_digest', ''))[:8]}",
             "conflicting_observation": "baseline_or_probe_residual",
-            "challenger_justification": "compare_connected_edit_and_single_reaction_parsimony",
+            "challenger_justification": "compare_joint_native_pair_and_single_reaction_parsimony",
             "revision_decision": "test_challenger" if slot in (0, 1) else "retain_incumbent",
         }
 
     if slot in (0, 1, 2):
-        if arm == "Static_Indexed_Union" and slot >= 1:
+        if arm in STATIC_PREPROBE1_ARMS and slot >= 1:
             out["prioritize_candidate_ids"] = [c["candidate_id"] for c in all_cards[:2] if isinstance(c, dict) and "candidate_id" in c]
         else:
             bundles: list[dict[str, Any]] = []
-            if motif_cards:
-                mc = motif_cards[min(slot, len(motif_cards) - 1)]
-                prop_edit = mc.get("proposed_two_reaction_edit") or []
-                if len(prop_edit) == 2:
-                    rx_pair = [
+            if len(prims) >= 2:
+                pa = prims[slot % len(prims)]
+                pb = prims[(slot + 1) % len(prims)]
+                bundles.append({
+                    "label": f"mock_joint_2rxn_native_s{slot}",
+                    "role": "challenger",
+                    "parent_candidate_id": inc_card["candidate_id"] if inc_card else "scaffold",
+                    "explains_observation": "coupled_residual",
+                    "prospective_contrast": "joint_pair_vs_incumbent",
+                    "reactions": [
                         {
                             "reactants": r["reactants"],
                             "products": r["products"],
@@ -833,16 +954,9 @@ def _v21_deterministic_parity_responder(prompt: str, slot_meta: dict[str, Any]) 
                             "kinetic_kind": r["kinetic_kind"],
                             "km_mult": r.get("km_mult", 1.0),
                         }
-                        for r in prop_edit
-                    ]
-                    bundles.append({
-                        "label": f"mock_2rxn_motif_s{slot}",
-                        "role": "challenger",
-                        "parent_candidate_id": inc_card["candidate_id"] if inc_card else "scaffold",
-                        "explains_observation": "coupled_residual",
-                        "prospective_contrast": "motif_vs_incumbent",
-                        "reactions": rx_pair,
-                    })
+                        for r in (pa, pb)
+                    ],
+                })
             if prims:
                 p0 = prims[min(slot, len(prims) - 1)]
                 bundles.append({
@@ -915,10 +1029,10 @@ def _v21_deterministic_parity_responder(prompt: str, slot_meta: dict[str, Any]) 
     return out
 
 
-def _run_v21_worker_cell_with_broker(task: dict[str, Any], pipe_broker: PipeOracleBrokerClient) -> dict[str, Any]:
+def _run_v21_worker_cell_with_broker(task: dict[str, Any], pipe_broker: V21PipeOracleBrokerClient) -> dict[str, Any]:
     """
     Runs inside the isolated `spawn` worker subprocess (`0` truth_xml, `0` hidden panels,
-    `0` original BioModels accessions or species names on paid cells!).
+    `0` launch_ledger_path, `0` original BioModels accessions or species names!).
     """
     kind = str(task["cell_kind"])
     arm = str(task["arm"])
@@ -926,7 +1040,6 @@ def _run_v21_worker_cell_with_broker(task: dict[str, Any], pipe_broker: PipeOrac
     effort = str(task["effort"])
     episode_handle = str(task["episode_handle"])
     exported_v20_bank = task.get("exported_v20_donor_bank")
-    exported_v21_bank = task.get("exported_v21_motif_bank")
 
     t0 = time.perf_counter()
     if kind == "control":
@@ -937,6 +1050,8 @@ def _run_v21_worker_cell_with_broker(task: dict[str, Any], pipe_broker: PipeOrac
                 "arm": arm,
                 "actual_slots": 0,
                 "total_cli_launches": 0,
+                "live_cli_launches": 0,
+                "mock_slot_calls": 0,
                 "worker_locked_sha256": pipe_broker.locked_submission_sha256,
                 "abstained": pipe_broker.locked_submission_xml is None,
                 "num_added": int(out.get("num_added", 0)),
@@ -955,6 +1070,8 @@ def _run_v21_worker_cell_with_broker(task: dict[str, Any], pipe_broker: PipeOrac
                 "arm": arm,
                 "actual_slots": 0,
                 "total_cli_launches": 0,
+                "live_cli_launches": 0,
+                "mock_slot_calls": 0,
                 "worker_locked_sha256": pipe_broker.locked_submission_sha256,
                 "abstained": pipe_broker.locked_submission_xml is None,
                 "num_added": int(out.get("num_added", 0)),
@@ -973,6 +1090,8 @@ def _run_v21_worker_cell_with_broker(task: dict[str, Any], pipe_broker: PipeOrac
                 "arm": arm,
                 "actual_slots": 0,
                 "total_cli_launches": 0,
+                "live_cli_launches": 0,
+                "mock_slot_calls": 0,
                 "worker_locked_sha256": pipe_broker.locked_submission_sha256,
                 "abstained": pipe_broker.locked_submission_xml is None,
                 "num_added": int(out.get("num_added", 0)),
@@ -991,6 +1110,8 @@ def _run_v21_worker_cell_with_broker(task: dict[str, Any], pipe_broker: PipeOrac
                 "arm": arm,
                 "actual_slots": 0,
                 "total_cli_launches": 0,
+                "live_cli_launches": 0,
+                "mock_slot_calls": 0,
                 "worker_locked_sha256": pipe_broker.locked_submission_sha256,
                 "abstained": pipe_broker.locked_submission_xml is None,
                 "num_added": int(out.get("num_added", 0)),
@@ -1009,6 +1130,8 @@ def _run_v21_worker_cell_with_broker(task: dict[str, Any], pipe_broker: PipeOrac
                 "arm": arm,
                 "actual_slots": 0,
                 "total_cli_launches": 0,
+                "live_cli_launches": 0,
+                "mock_slot_calls": 0,
                 "worker_locked_sha256": pipe_broker.locked_submission_sha256,
                 "abstained": bool(out.get("abstained", pipe_broker.locked_submission_xml is None)),
                 "num_added": int(out.get("num_added", 0)),
@@ -1021,11 +1144,7 @@ def _run_v21_worker_cell_with_broker(task: dict[str, Any], pipe_broker: PipeOrac
                 "wall_sec": round(time.perf_counter() - t0, 4),
             }
         if arm == "Zero_Token_Full_Twin_v21_Hard":
-            out = run_zero_token_full_twin_v21_hard(
-                pipe_broker,
-                donor_bank=exported_v21_bank,
-                recipient_family=None,
-            )
+            out = run_zero_token_full_twin_v21_hard(pipe_broker)
             return {
                 "cell_kind": kind,
                 "arm": arm,
@@ -1062,8 +1181,9 @@ def _run_v21_worker_cell_with_broker(task: dict[str, Any], pipe_broker: PipeOrac
                 max_output_tokens=V21_MAX_OUTPUT_TOKENS,
                 timeout_sec=240,
                 max_transport_retries=0,
-                launch_ledger_path=task.get("launch_ledger_path"),
-                max_global_launches=int(task.get("max_global_launches", 240)),
+                launch_ledger_path=None,
+                max_global_launches=int(task.get("max_global_launches") or 240),
+                reserve_slot_fn=pipe_broker.reserve_live_launch_slot,
             )
         elif mode == "zero_paid_admission":
             llm_client = ScriptedMockLLMClient(
@@ -1082,8 +1202,6 @@ def _run_v21_worker_cell_with_broker(task: dict[str, Any], pipe_broker: PipeOrac
             episode_handle=episode_handle,
             original_model_id=None,
             relabeler=None,  # Already relabeled out-of-process by parent evaluator!
-            exported_donor_bank=exported_v21_bank if arm in DONOR_ENABLED_ARMS else None,
-            recipient_family=None,
             target_max_input_tokens=V21_TARGET_MAX_INPUT_TOKENS,
             max_output_tokens_hint=V21_MAX_OUTPUT_TOKENS,
         )
@@ -1113,11 +1231,15 @@ def _run_v21_worker_cell_with_broker(task: dict[str, Any], pipe_broker: PipeOrac
 
 def _execute_v21_cell_over_pipe(worker_task_opaque: dict[str, Any], child_conn: Any) -> None:
     """
-    Isolated `spawn` worker entry point:
-      - Runs inside an isolated empty sandbox directory (`os.chdir`) when `/tmp` is writable,
+    Isolated `spawn` worker entry point (Closing Codex Pass 2 P0-1!):
+      - Changes working directory into an isolated empty tempdir (`os.chdir(worker_sandbox_dir)`),
+        or strictly `os.chdir("/")` whenever `/tmp` is read-only (`EROFS`), verifying
+        `Path.cwd().resolve() != WORKTREE.resolve()` BEFORE installing the audit hook so workers
+        NEVER inherit or execute inside the repository working directory!
       - Installs `install_v21_worker_filesystem_audit_hook()` blocking ANY runtime access to
-        `truth.xml`, `00_private_oracle_secrets`, frozen manifests, or corpus directories,
-      - Uses `V21PipeOracleBrokerClient` enforcing pre-dispatch `verify_prompt_zero_leak` RPC!
+        `truth.xml`, `00_private_oracle_secrets`, frozen manifests, launch ledgers, or corpus directories,
+      - Uses `V21PipeOracleBrokerClient` enforcing pre-dispatch `verify_prompt_zero_leak` and
+        parent-managed `reserve_live_launch_slot` RPCs!
     """
     worker_sandbox_dir: str | None = None
     try:
@@ -1126,6 +1248,9 @@ def _execute_v21_cell_over_pipe(worker_task_opaque: dict[str, Any], child_conn: 
             os.chdir(worker_sandbox_dir)
         except OSError:
             worker_sandbox_dir = None
+            os.chdir("/")
+        if Path.cwd().resolve() == WORKTREE.resolve():
+            raise RuntimeError("Worker failed to leave repository working directory before execution!")
         install_v21_worker_filesystem_audit_hook()
 
         max_perts = 0 if worker_task_opaque["arm"] == "Scaffold_Only_Shortcut" else 2
@@ -1209,24 +1334,25 @@ def _execute_cells_out_of_process_and_score(
     panels_by_model: dict[str, dict[str, Any]],
     panel_manifest_sha256: str,
     release_manifest_sha256: str,
-    global_motif_bank_sha256: str,
     hmac_secret_hex: str,
     exported_v20_banks_by_model: dict[str, dict[str, Any]],
-    exported_v21_banks_by_model: dict[str, dict[str, Any]],
     checkpoint_dir: Path,
     launch_ledger_path: Path | None,
     max_global_launches: int | None,
 ) -> dict[str, Any]:
     """
     Executes `(model_id, arm)` tasks across isolated `spawn` IPC pipe workers with:
-      - Private-HMAC salted `episode_handle` permutation (`build_salted_episode_handle_map`),
+      - Private-HMAC salted `episode_handle` permutation (`build_salted_episode_handle_map`) AND
+        non-accession task scheduling sorted strictly by `(episode_handle, arm_idx)` (Closing P0-2!),
       - Parent-side `OpaqueEpisodeRelabeler` wrapping on ALL 12 arms (`100%` of workers — ZERO workers
         ever receive unwrapped SBML IDs or skip parent zero-leak auditing!),
-      - Pre-dispatch `verify_prompt_zero_leak` parent RPC BEFORE every `llm_client.call()`,
+      - Pre-dispatch `verify_prompt_zero_leak` and parent-managed `reserve_live_launch_slot` RPCs
+        (`launch_ledger_path` NEVER enters worker memory!),
       - Parent-only SBML unmapping AFTER write-once lock,
-      - Parent-only HMAC-SHA256 authenticated checkpoints + full SBML scaffold validation on resume!
+      - Parent-only full-payload HMAC-SHA256 authenticated checkpoints + `expected_episode_handle`
+        binding + full SBML scaffold validation on resume!
     """
-    paid_set = set(PAID_SIX_ARMS)
+    paid_set = set(V21_PAID_SIX_ARMS)
     control_ns = f"v21_{mode}_{effort}_controls"
     paid_ns = f"v21_{mode}_{effort}_paid"
 
@@ -1235,9 +1361,11 @@ def _execute_cells_out_of_process_and_score(
         mode=mode,
         hmac_secret_hex=hmac_secret_hex,
     )
+    # Schedule strictly in opaque `EPISODE_01 .. EPISODE_N` order, NEVER sorted `BIOMD` accession order!
+    ordered_mids_by_handle = sorted(target_models, key=lambda m: episode_handles_by_mid[m])
 
     parent_model_cache: dict[str, tuple[str, str, Any]] = {}
-    for mid in target_models:
+    for mid in ordered_mids_by_handle:
         inst = by_id[mid]
         parent_model_cache[mid] = (
             inst["truth_xml_path"].read_text(encoding="utf-8"),
@@ -1246,33 +1374,23 @@ def _execute_cells_out_of_process_and_score(
         )
 
     tasks: list[dict[str, Any]] = []
-    for mid in target_models:
+    for mid in ordered_mids_by_handle:
         for arm in arms_to_run:
             is_paid = arm in paid_set
             ns = paid_ns if is_paid else control_ns
             ckpt = _checkpoint_path(checkpoint_dir, ns, mid, arm)
-            worker_v21_bank: dict[str, Any] | None = None
-            if arm in DONOR_ENABLED_ARMS or arm == "Zero_Token_Full_Twin_v21_Hard":
-                worker_v21_bank = dict(exported_v21_banks_by_model[mid])
-                worker_v21_bank.pop("exported_for_recipient_family", None)
-                worker_v21_bank.pop("disjoint_excluded_families", None)
-                worker_v21_bank["same_family_excluded"] = True
-                worker_v21_bank["donor_identities_stripped"] = True
             tasks.append({
                 "cell_kind": "paid" if is_paid else "control",
                 "mode": mode,
                 "effort": effort,
                 "panel_manifest_sha256": panel_manifest_sha256,
                 "release_manifest_sha256": release_manifest_sha256,
-                "motif_bank_sha256": global_motif_bank_sha256,
                 "expected_slots": 4 if is_paid else 0,
                 "model_id": mid,
                 "episode_handle": episode_handles_by_mid[mid],
                 "arm": arm,
                 "exported_v20_donor_bank": exported_v20_banks_by_model[mid] if arm == "Zero_Token_Full_Twin" else None,
-                "exported_v21_motif_bank": worker_v21_bank,
                 "checkpoint_path": str(ckpt),
-                "launch_ledger_path": str(launch_ledger_path) if (is_paid and mode == "pilot10b_live" and launch_ledger_path) else None,
                 "max_global_launches": max_global_launches if (is_paid and mode == "pilot10b_live") else None,
             })
 
@@ -1287,11 +1405,11 @@ def _execute_cells_out_of_process_and_score(
             Path(t_spec["checkpoint_path"]),
             expected_mode=str(t_spec["mode"]),
             expected_model_id=str(t_spec["model_id"]),
+            expected_episode_handle=str(t_spec["episode_handle"]),
             expected_arm=str(t_spec["arm"]),
             expected_effort=str(t_spec["effort"]),
             expected_manifest_sha256=str(t_spec["panel_manifest_sha256"]),
             expected_release_manifest_sha256=release_manifest_sha256,
-            expected_motif_bank_sha256=global_motif_bank_sha256,
             expected_partial_xml=p_xml_for_ckpt,
             hmac_secret_hex=hmac_secret_hex,
             expected_slots=int(t_spec["expected_slots"]),
@@ -1336,7 +1454,7 @@ def _execute_cells_out_of_process_and_score(
             worker_partial_xml = _get_relabeled_partial_xml(relabeler)
             worker_action_menu = _map_action_menu_opaque(relabeler, p_broker.action_menu)
 
-            # Strip `model_id` and `checkpoint_path` from worker payload so worker NEVER sees `BIOMD000000xxxx`!
+            # Strip `model_id`, `checkpoint_path`, and `launch_ledger_path` from worker payload!
             worker_task_opaque = {
                 "cell_kind": t_spec["cell_kind"],
                 "mode": t_spec["mode"],
@@ -1347,8 +1465,6 @@ def _execute_cells_out_of_process_and_score(
                 "sedml": sed_t,
                 "action_menu": worker_action_menu,
                 "exported_v20_donor_bank": t_spec["exported_v20_donor_bank"],
-                "exported_v21_motif_bank": t_spec["exported_v21_motif_bank"],
-                "launch_ledger_path": t_spec["launch_ledger_path"],
                 "max_global_launches": t_spec["max_global_launches"],
             }
 
@@ -1363,6 +1479,7 @@ def _execute_cells_out_of_process_and_score(
                 "worker_action_menu": worker_action_menu,
                 "relabeled_locked_sha256": None,
                 "parent_predispatch_audits": 0,
+                "reserved_live_slots": set(),
                 "task": t_spec,
             }
 
@@ -1453,6 +1570,31 @@ def _execute_cells_out_of_process_and_score(
                         raise RuntimeError(
                             f"Parent pre-dispatch zero-leak RPC blocked prompt before LLM call on {t_spec['model_id']}::{t_spec['arm']}: {exc}"
                         ) from exc
+                elif op == "reserve_live_launch_slot":
+                    _, req_meta = msg
+                    if t_spec["cell_kind"] != "paid" or mode != "pilot10b_live" or launch_ledger_path is None:
+                        conn.send({"ok": False, "error": "live_launch_not_authorized_for_cell"})
+                        continue
+                    raw_slot = req_meta.get("slot") if isinstance(req_meta, dict) else None
+                    exp_s = int(t_spec["expected_slots"])
+                    if not isinstance(raw_slot, int) or isinstance(raw_slot, bool) or raw_slot < 0 or raw_slot >= exp_s:
+                        conn.send({"ok": False, "error": f"invalid_slot_index:{raw_slot!r}"})
+                        continue
+                    if int(raw_slot) in slot_info["reserved_live_slots"]:
+                        conn.send({"ok": False, "error": f"duplicate_slot_reservation:{raw_slot}"})
+                        continue
+                    allowed_l, count_l = _parent_reserve_global_launch_slot(
+                        launch_ledger_path=launch_ledger_path,
+                        max_global_launches=int(max_global_launches or 240),
+                        episode_handle=str(t_spec["episode_handle"]),
+                        arm=str(t_spec["arm"]),
+                        slot=int(raw_slot),
+                        model=str((req_meta or {}).get("model") or "gpt-6.2-sol"),
+                        effort=str(t_spec["effort"]),
+                    )
+                    if allowed_l:
+                        slot_info["reserved_live_slots"].add(int(raw_slot))
+                    conn.send({"ok": True, "allowed": bool(allowed_l), "count": int(count_l)})
                 elif op == "lock_submission":
                     _, worker_xml, _ = msg
                     slot_info["relabeled_locked_sha256"] = (
@@ -1522,7 +1664,6 @@ def _execute_cells_out_of_process_and_score(
                         "arm": t_spec["arm"],
                         "effort": t_spec["effort"],
                         "release_manifest_sha256": release_manifest_sha256,
-                        "motif_bank_sha256": global_motif_bank_sha256,
                         "panel_manifest_sha256": t_spec["panel_manifest_sha256"],
                         "expected_slots": exp_slots,
                         "actual_slots": int(cell_res["actual_slots"]),
@@ -1590,11 +1731,11 @@ def _execute_cells_out_of_process_and_score(
             Path(t_spec["checkpoint_path"]),
             expected_mode=str(t_spec["mode"]),
             expected_model_id=str(t_spec["model_id"]),
+            expected_episode_handle=str(t_spec["episode_handle"]),
             expected_arm=str(t_spec["arm"]),
             expected_effort=str(t_spec["effort"]),
             expected_manifest_sha256=str(t_spec["panel_manifest_sha256"]),
             expected_release_manifest_sha256=release_manifest_sha256,
-            expected_motif_bank_sha256=global_motif_bank_sha256,
             expected_partial_xml=p_xml_for_ckpt,
             hmac_secret_hex=hmac_secret_hex,
             expected_slots=int(t_spec["expected_slots"]),
@@ -1678,7 +1819,6 @@ def _execute_cells_out_of_process_and_score(
             "episode_handle": episode_handles_by_mid[mid],
             "family_id": fam,
             "split_role": model_to_split_role.get(mid, "unknown"),
-            "exported_v21_motif_bank_sha256": exported_v21_banks_by_model[mid]["bank_sha256"],
             "panel_sha256": panel["panel_sha256"],
             "arms": arm_entries,
         })
@@ -1762,11 +1902,6 @@ def run_v21_pipeline(
     t0_all = time.perf_counter()
     from hegel_v2_scigym import protocol_v2 as pv2
     from hegel_v2_scigym.v21_synthetic_admission import run_v21_synthetic_admission_suite
-    from hegel_v2_scigym.v21_tplus_motifs import (
-        audit_motif_bank_zero_leak,
-        build_frozen_v21_motif_bank,
-        export_v21_recipient_motif_bank,
-    )
 
     exec_dir = DEFAULT_V21_PILOT10B_DIR if mode == "pilot10b_live" else DEFAULT_V21_ZERO_PAID_DIR
     eff_ckpt_dir = checkpoint_dir if checkpoint_dir is not None else (exec_dir / "checkpoints")
@@ -1797,34 +1932,18 @@ def run_v21_pipeline(
     v21_panel_manifest_path = DEFAULT_V21_PILOT10B_DIR / "clock5_12_v21_eval_frozen_panel_manifest.json"
     v21_panel_pack = _call_build_v21_frozen_eval_panels(instances, v21_split, v21_panel_manifest_path)
 
-    # 3. Build frozen v2.1 connected 2-reaction donor bank strictly from Pilot-10A public trajectories + synthetic donors
+    # 3. Freeze or strictly verify deterministic non-secret `v21_frozen_release_manifest.json` (NO T+ donor bank!)
     fold_a_set = set(split_v1["fold_a_5"])
-    fold_b_set = set(split_v1["fold_b_5"])
-    pilot10a_instances = [by_id[m] for m in pilot_10a]
-    frozen_v21_bank_raw = build_frozen_v21_motif_bank(
-        donor_instances=pilot10a_instances,
-        model_to_family=model_to_family,
-        include_default_synthetic_donors=True,
-    )
-    global_anon_audit = audit_motif_bank_zero_leak(
-        export_v21_recipient_motif_bank(frozen_v21_bank_raw, recipient_family=None)
-    )
-    if not global_anon_audit["zero_leak_ok"]:
-        raise RuntimeError(f"v2.1 frozen motif bank failed zero-leak audit: {global_anon_audit}")
-
-    # 3b. Freeze or strictly verify deterministic non-secret `v21_frozen_release_manifest.json`!
     hmac_secret_hex = _load_or_create_v21_checkpoint_hmac_secret()
     v21_manifest_for_commit = v21_panel_pack.get("manifest", v21_panel_pack)
     release_manifest_receipt = ensure_or_verify_v21_frozen_release_manifest(
         v21_split=v21_split,
         v21_panel_manifest=v21_manifest_for_commit,
-        frozen_v21_bank_raw=frozen_v21_bank_raw,
         manifest_path=release_manifest_path,
         require_existing=(mode == "pilot10b_live"),
         allow_overwrite_in_zero_paid=(mode == "zero_paid_admission" and max_models is None),
     )
     release_manifest_sha = str(release_manifest_receipt["release_manifest_sha256"])
-    global_motif_bank_sha = str(release_manifest_receipt["motif_bank_sha256"])
 
     # Historical v2.0 Stage-0.5 donor bank (strictly for historical `Zero_Token_Full_Twin` control fidelity)
     v20_bank_a = extract_donor_bank_zero_llm([by_id[m] for m in split_v1["fold_a_5"]], model_to_family)
@@ -1837,7 +1956,7 @@ def run_v21_pipeline(
     )
 
     if mode == "zero_paid_admission":
-        # Run 100% synthetic zero-paid architectural-leverage suite
+        # Run 100% synthetic zero-paid Dialectical architectural-leverage suite
         syn_report: dict[str, Any] | None = None
         if not skip_synthetic_in_smoke:
             syn_out_path = eff_ckpt_dir.parent / "v21_synthetic_admission_report.json"
@@ -1850,24 +1969,23 @@ def run_v21_pipeline(
         p10a_panel_pack = build_clock5_12_frozen_pilot_panels(instances, split_v1, manifest_path=p10a_manifest_path)
         p10a_manifest_sha = str(p10a_panel_pack["manifest"]["manifest_sha256"])
         shadow_audit = shadow_check_pilot_action_menu_against_truth(instances, split_v1)
+        cone_fv = int(shadow_audit.get("cone_false_vetoes", shadow_audit.get("flux_cone_false_vetoes", 0)))
         truth_fv = (
             int(shadow_audit["cons_false_vetoes"])
             + int(shadow_audit["causal_false_vetoes"])
-            + int(shadow_audit.get("flux_cone_false_vetoes", 0))
+            + cone_fv
         )
         if truth_fv != 0:
             raise RuntimeError(f"Truth false vetoes detected on Pilot-10A action menu: {truth_fv}")
 
         target_models = pilot_10a[: max(1, int(max_models))] if max_models is not None else pilot_10a
         exp_v20_by_mid: dict[str, dict[str, Any]] = {}
-        exp_v21_by_mid: dict[str, dict[str, Any]] = {}
         for mid in target_models:
             fam = model_to_family[mid]
             src_v20 = v20_bank_b if mid in fold_a_set else v20_bank_a
             exp_v20_by_mid[mid] = export_recipient_bank(src_v20, recipient_family=fam)
-            exp_v21_by_mid[mid] = export_v21_recipient_motif_bank(frozen_v21_bank_raw, recipient_family=fam)
 
-        arms_to_run = list(V21_ALL_CONTROL_ARMS) + list(PAID_SIX_ARMS)
+        arms_to_run = list(V21_ALL_CONTROL_ARMS) + list(V21_PAID_SIX_ARMS)
         print(
             f"[Clock5-12 v2.1] Mode=zero_paid_admission (0 paid calls!) | Pilot-10A models={len(target_models)} | "
             f"Arms={len(arms_to_run)} ({len(target_models) * len(arms_to_run)} cells) | Workers={workers}",
@@ -1885,10 +2003,8 @@ def run_v21_pipeline(
             panels_by_model=p10a_panel_pack["panels_by_model"],
             panel_manifest_sha256=p10a_manifest_sha,
             release_manifest_sha256=release_manifest_sha,
-            global_motif_bank_sha256=global_motif_bank_sha,
             hmac_secret_hex=hmac_secret_hex,
             exported_v20_banks_by_model=exp_v20_by_mid,
-            exported_v21_banks_by_model=exp_v21_by_mid,
             checkpoint_dir=eff_ckpt_dir,
             launch_ledger_path=None,
             max_global_launches=None,
@@ -1917,6 +2033,9 @@ def run_v21_pipeline(
         v21_manifest_obj = v21_panel_pack.get("manifest", v21_panel_pack)
         summary = {
             "version": "v2.1",
+            "architecture": "counterexample_driven_dialectical_synthesis_no_tplus",
+            "tplus_cross_model_transfer_enabled": False,
+            "v21_paid_six_arms": list(V21_PAID_SIX_ARMS),
             "stage": "clock5_12_v21_zero_paid_admission",
             "mode": mode,
             "effort": effort,
@@ -1948,20 +2067,14 @@ def run_v21_pipeline(
                     )
                 ),
             },
-            "frozen_v21_motif_bank_summary": {
-                "global_anonymized_bank_sha256": frozen_v21_bank_raw["global_anonymized_bank_sha256"],
-                "num_donor_bundles": frozen_v21_bank_raw["num_donor_bundles"],
-                "num_unique_motifs": frozen_v21_bank_raw["num_unique_motifs"],
-                "single_reaction_entries_count": frozen_v21_bank_raw["single_reaction_entries_count"],
-                "zero_leak_ok": global_anon_audit["zero_leak_ok"],
-            },
             "synthetic_architectural_leverage_admission": syn_report,
             "pilot10a_truth_shadow_audit": {
                 "models_checked": shadow_audit["models_checked"],
                 "total_actions_checked": shadow_audit["total_actions_checked"],
                 "cons_false_vetoes": shadow_audit["cons_false_vetoes"],
                 "causal_false_vetoes": shadow_audit["causal_false_vetoes"],
-                "flux_cone_false_vetoes": int(shadow_audit.get("flux_cone_false_vetoes", 0)),
+                "cone_false_vetoes": cone_fv,
+                "flux_cone_false_vetoes": cone_fv,
                 "truth_false_vetoes_total": truth_fv,
             },
             "hygiene_verification": {
@@ -2025,23 +2138,20 @@ def run_v21_pipeline(
     }
 
     exp_v20_10b = {mid: export_recipient_bank(v20_merged_bank, recipient_family=model_to_family[mid]) for mid in pilot_10b}
-    exp_v21_10b = {
-        mid: export_v21_recipient_motif_bank(frozen_v21_bank_raw, recipient_family=model_to_family[mid])
-        for mid in pilot_10b
-    }
 
     # Truth shadow check across Pilot-10B action menu
     shadow_10b = shadow_check_pilot_action_menu_against_truth(
         instances,
         {"pilot_10": pilot_10b, "model_to_family": model_to_family},
     )
+    cone_fv_10b = int(shadow_10b.get("cone_false_vetoes", shadow_10b.get("flux_cone_false_vetoes", 0)))
     truth_fv_10b = (
         int(shadow_10b["cons_false_vetoes"])
         + int(shadow_10b["causal_false_vetoes"])
-        + int(shadow_10b.get("flux_cone_false_vetoes", 0))
+        + cone_fv_10b
     )
 
-    arms_to_run = list(V21_ALL_CONTROL_ARMS) + list(PAID_SIX_ARMS)
+    arms_to_run = list(V21_ALL_CONTROL_ARMS) + list(V21_PAID_SIX_ARMS)
     run_10b = _execute_cells_out_of_process_and_score(
         mode=mode,
         effort=effort,
@@ -2054,10 +2164,8 @@ def run_v21_pipeline(
         panels_by_model=panels_10b,
         panel_manifest_sha256=v21_manifest_sha,
         release_manifest_sha256=release_manifest_sha,
-        global_motif_bank_sha256=global_motif_bank_sha,
         hmac_secret_hex=hmac_secret_hex,
         exported_v20_banks_by_model=exp_v20_10b,
-        exported_v21_banks_by_model=exp_v21_10b,
         checkpoint_dir=eff_ckpt_dir,
         launch_ledger_path=PILOT10B_GLOBAL_LEDGER_PATH,
         max_global_launches=240,

@@ -18,7 +18,7 @@ import os
 from pathlib import Path
 import re
 import time
-from typing import Any
+from typing import Any, Sequence
 
 import libsbml
 import numpy as np
@@ -966,6 +966,7 @@ def _probe_reaction_nontrivial_and_modifier_sensitive(
     cand_xml: str,
     rxn_idx: int,
     rxn_id: str,
+    dyn_assignment_rules: Sequence[tuple[str, Any]] = (),
 ) -> tuple[bool, str]:
     """
     Numerically probes the reaction's kinetic law at 8 strictly-positive irrational-ratio floating-species states
@@ -978,7 +979,8 @@ def _probe_reaction_nontrivial_and_modifier_sensitive(
             return False, f"unused_declared_modifier:{rxn_id}:{mod_sp}"
 
     rng = np.random.default_rng(1337000 + rxn_idx)
-    fixed_keys = set(local_p.keys()) | set(comp_vals.keys()) | set(fixed_species_vals.keys())
+    dyn_ar_targets = {sym for sym, _ in dyn_assignment_rules}
+    fixed_keys = set(local_p.keys()) | set(comp_vals.keys()) | set(fixed_species_vals.keys()) | dyn_ar_targets
     var_syms = sorted((used_syms - fixed_keys) | (set(declared_modifiers) - fixed_keys))
     base_envs: list[dict[str, float]] = []
     base_vals: list[float] = []
@@ -989,6 +991,23 @@ def _probe_reaction_nontrivial_and_modifier_sensitive(
         env.update(local_p)
         for vs in var_syms:
             env[vs] = float(rng.uniform(0.37, 4.91))
+        if dyn_assignment_rules:
+            ar_ok = True
+            for _ar_pass in range(len(dyn_assignment_rules) + 1):
+                ar_changed = False
+                for ar_sym, ar_math in dyn_assignment_rules:
+                    ar_v = _eval_sbml_ast_numeric(ar_math, env, func_defs)
+                    if ar_v is None or not math.isfinite(ar_v):
+                        ar_ok = False
+                        break
+                    if ar_sym not in env or abs(ar_v - env[ar_sym]) > 1e-18:
+                        ar_changed = True
+                    env[ar_sym] = ar_v
+                if (not ar_ok) or (not ar_changed):
+                    break
+            if not ar_ok or any(s not in env for s in dyn_ar_targets):
+                ast_eval_ok = False
+                break
         val = _eval_sbml_ast_numeric(ast, env, func_defs)
         if val is None or not math.isfinite(val):
             ast_eval_ok = False
@@ -1284,21 +1303,28 @@ def validate_candidate_against_scaffold(
             else:
                 fixed_species_vals[sid] = 0.0
 
-    # Propagate static InitialAssignments & static AssignmentRules onto fixed parameters/species
+    # Propagate arbitrary-depth static InitialAssignments & static AssignmentRules onto fixed compartments/parameters/species (Pass 2 P0-4)
     static_env = dict(comp_vals)
     static_env.update(param_vals)
     static_env.update(fixed_species_vals)
-    for _ in range(2):
+    max_static_passes = cm.getNumInitialAssignments() + cm.getNumRules() + 4
+    for _ in range(max_static_passes):
+        changed_static = False
         for i in range(cm.getNumInitialAssignments()):
             ia = cm.getInitialAssignment(i)
             sym = ia.getSymbol()
             if sym and (sym not in dynamic_scaffold_vars) and ia.isSetMath():
                 iv = _eval_sbml_ast_numeric(ia.getMath(), static_env, func_defs)
                 if iv is not None and math.isfinite(iv):
+                    prev_iv = static_env.get(sym)
+                    if prev_iv is None or abs(iv - prev_iv) > 1e-18:
+                        changed_static = True
                     static_env[sym] = iv
                     if sym in p_param_ids or cm.getParameter(sym) is not None:
                         param_vals[sym] = iv
-                    elif sym in fixed_species_vals:
+                    elif sym in comp_vals or cm.getCompartment(sym) is not None:
+                        comp_vals[sym] = iv
+                    elif sym in fixed_species_vals or cm.getSpecies(sym) is not None:
                         fixed_species_vals[sym] = iv
         for i in range(cm.getNumRules()):
             ru = cm.getRule(i)
@@ -1306,11 +1332,58 @@ def validate_candidate_against_scaffold(
             if ru.isAssignment() and sym and (sym not in dynamic_scaffold_vars) and ru.isSetMath():
                 rv = _eval_sbml_ast_numeric(ru.getMath(), static_env, func_defs)
                 if rv is not None and math.isfinite(rv):
+                    prev_rv = static_env.get(sym)
+                    if prev_rv is None or abs(rv - prev_rv) > 1e-18:
+                        changed_static = True
                     static_env[sym] = rv
                     if sym in p_param_ids or cm.getParameter(sym) is not None:
                         param_vals[sym] = rv
-                    elif cm.getSpecies(sym) is not None:
+                    elif sym in comp_vals or cm.getCompartment(sym) is not None:
+                        comp_vals[sym] = rv
+                    elif sym in fixed_species_vals or cm.getSpecies(sym) is not None:
                         fixed_species_vals[sym] = rv
+        if not changed_static:
+            break
+
+    # Cross-check static InitialAssignments / AssignmentRules via authoritative RoadRunner t=0 evaluation
+    if cm.getNumInitialAssignments() > 0 or cm.getNumRules() > 0:
+        try:
+            rr_static = roadrunner.RoadRunner(cand_xml)
+            for cid_s in list(comp_vals.keys()):
+                if cid_s not in dynamic_scaffold_vars:
+                    cv_rr = float(rr_static[cid_s])
+                    if math.isfinite(cv_rr):
+                        comp_vals[cid_s] = cv_rr
+                        static_env[cid_s] = cv_rr
+            for i_p in range(cm.getNumParameters()):
+                pid_s = cm.getParameter(i_p).getId()
+                if pid_s and (pid_s not in dynamic_scaffold_vars):
+                    pv_rr = float(rr_static[pid_s])
+                    if math.isfinite(pv_rr):
+                        param_vals[pid_s] = pv_rr
+                        static_env[pid_s] = pv_rr
+            for i_s in range(cm.getNumSpecies()):
+                sp_s = cm.getSpecies(i_s)
+                sid_s = sp_s.getId()
+                if sid_s and (sid_s in fixed_species_vals) and (sid_s not in dynamic_scaffold_vars):
+                    sv_rr = (
+                        float(rr_static.model[sid_s])
+                        if sp_s.getHasOnlySubstanceUnits()
+                        else float(rr_static.model[f"[{sid_s}]"])
+                    )
+                    if math.isfinite(sv_rr):
+                        fixed_species_vals[sid_s] = sv_rr
+                        static_env[sid_s] = sv_rr
+        except Exception:
+            pass
+
+    dyn_assignment_rules: list[tuple[str, Any]] = []
+    for i in range(cm.getNumRules()):
+        ru = cm.getRule(i)
+        sym_ar = "" if ru.isAlgebraic() else ru.getVariable()
+        if ru.isAssignment() and sym_ar and (sym_ar in dynamic_scaffold_vars) and ru.isSetMath():
+            if not _ast_uses_time_or_piecewise(ru.getMath()):
+                dyn_assignment_rules.append((sym_ar, ru.getMath()))
 
     added_rxn_records: list[tuple[str, int, Any, dict[str, float], dict[str, float]]] = []
 
@@ -1338,7 +1411,17 @@ def validate_candidate_against_scaffold(
         declared_mods = [rxn.getModifier(j).getSpecies() for j in range(rxn.getNumModifiers())]
         if reject_inert and (not is_retained):
             ok_p, p_reason = _probe_reaction_nontrivial_and_modifier_sensitive(
-                ast, used_syms, declared_mods, local_p, comp_vals, fixed_species_vals, func_defs, cand_xml, i, rid
+                ast,
+                used_syms,
+                declared_mods,
+                local_p,
+                comp_vals,
+                fixed_species_vals,
+                func_defs,
+                cand_xml,
+                i,
+                rid,
+                dyn_assignment_rules=dyn_assignment_rules,
             )
             if not ok_p:
                 return False, p_reason
@@ -1368,8 +1451,13 @@ def validate_candidate_against_scaffold(
     if reject_inert and len(added_rxn_records) >= 2 and floating_sp_list:
         K_net = 8
         rng_net = np.random.default_rng(20261210)
+        dyn_ar_net_targets = {sym for sym, _ in dyn_assignment_rules}
         shared_float_draws = [
-            {sp: float(rng_net.uniform(0.37, 4.91)) for sp in floating_sp_list if sp not in fixed_species_vals}
+            {
+                sp: float(rng_net.uniform(0.37, 4.91))
+                for sp in floating_sp_list
+                if (sp not in fixed_species_vals) and (sp not in dyn_ar_net_targets)
+            }
             for _ in range(K_net)
         ]
         f_sp_idx = {sp: idx for idx, sp in enumerate(floating_sp_list)}
@@ -1388,7 +1476,21 @@ def validate_candidate_against_scaffold(
                 env_k.update(fixed_species_vals)
                 env_k.update(f_draw)
                 env_k.update(lp_a)
-                vk = _eval_sbml_ast_numeric(ast_a, env_k, func_defs)
+                ar_net_ok = True
+                if dyn_assignment_rules:
+                    for _ar_p in range(len(dyn_assignment_rules) + 1):
+                        ar_ch = False
+                        for ar_sym, ar_math in dyn_assignment_rules:
+                            ar_v = _eval_sbml_ast_numeric(ar_math, env_k, func_defs)
+                            if ar_v is None or not math.isfinite(ar_v):
+                                ar_net_ok = False
+                                break
+                            if ar_sym not in env_k or abs(ar_v - env_k[ar_sym]) > 1e-18:
+                                ar_ch = True
+                            env_k[ar_sym] = ar_v
+                        if (not ar_net_ok) or (not ar_ch):
+                            break
+                vk = _eval_sbml_ast_numeric(ast_a, env_k, func_defs) if ar_net_ok else None
                 if vk is None or not math.isfinite(vk):
                     if rr_net is None:
                         try:
@@ -1991,9 +2093,11 @@ def shadow_check_pilot_action_menu_against_truth(
         "cons_false_vetoes": cons_false_vetoes,
         "causal_false_vetoes": causal_false_vetoes,
         "cone_false_vetoes": cone_false_vetoes,
+        "flux_cone_false_vetoes": cone_false_vetoes,
         "cons_denominators": cons_denominators,
         "causal_denominators": causal_denominators,
         "cone_denominators": cone_denominators,
+        "flux_cone_denominators": cone_denominators,
         "per_model": per_model,
     }
 

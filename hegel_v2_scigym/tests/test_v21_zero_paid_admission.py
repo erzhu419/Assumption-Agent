@@ -52,7 +52,6 @@ from hegel_v2_scigym.llm_interface import (
 )
 from hegel_v2_scigym.paid_six_arm_runner import (
     MODIFIER_PARSIMONY_INSTRUCTION,
-    PAID_SIX_ARMS,
 )
 from hegel_v2_scigym.protocol_v2 import (
     ExperimentBroker,
@@ -102,6 +101,7 @@ from hegel_v2_scigym.v21_six_arm_runner import (
     REFLECTIVE_INCUMBENT_ARMS,
     REQUIRED_V21_COMPARATORS,
     V21_HARD_MAX_INPUT_TOKENS,
+    V21_PAID_SIX_ARMS,
     V21CurrentConditionArchive,
     _compute_all_species_medians,
     _construct_relabeler,
@@ -850,7 +850,7 @@ def test_07_maximal_size_schema_aware_prompt_rendering_under_7k_zero_truncation(
     stress_abl = [{"candidate_id": f"C{i}", "reaction_idx": 0, "mean_smape_diff": 0.04} for i in range(12)]
     stress_hist = [{"slot": i, "parse_ok": True, "evaluated_bundles": [{"candidate_id": f"C{j}"} for j in range(6)]} for i in range(4)]
 
-    for arm in PAID_SIX_ARMS:
+    for arm in V21_PAID_SIX_ARMS:
         prompt, telem = render_v21_schema_aware_prompt(
             arm=arm,
             slot=2,
@@ -868,8 +868,7 @@ def test_07_maximal_size_schema_aware_prompt_rendering_under_7k_zero_truncation(
             purchased_probe_outcomes=[{"slot": 0, "condition_id": "S1=1.5"}, {"slot": 1, "condition_id": "S2=1.5"}],
             call_feedback_history=stress_hist,
             reflection_ledger=stress_refl,
-            donor_motif_cards=stress_motifs,
-            static_index_meta={"frozen": True, "static_index_sha256": "a" * 64} if arm == "Static_Indexed_Union" else None,
+            static_index_meta={"frozen": True, "static_index_sha256": "a" * 64} if arm == "Static_PreProbe1_Union" else None,
             refuted_repair_candidates=refuted_all,
             witness_repair_clauses=stress_wclauses,
             ablation_history=stress_abl,
@@ -892,10 +891,7 @@ def test_07_maximal_size_schema_aware_prompt_rendering_under_7k_zero_truncation(
             assert "structured_reflection_ledger" in ctx_parsed and len(ctx_parsed["structured_reflection_ledger"]) >= 2
         else:
             assert "structured_reflection_ledger" not in ctx_parsed
-        if arm in DONOR_ENABLED_ARMS:
-            assert len(ctx_parsed["retrieved_donor_motif_cards"]) <= 2
-        else:
-            assert "retrieved_donor_motif_cards" not in ctx_parsed
+        assert "retrieved_donor_motif_cards" not in ctx_parsed
 
 
 # ---------------------------------------------------------------------------
@@ -1093,14 +1089,27 @@ def test_09_decision_relevant_active_probing_shortlist_and_indistinguishable_fal
         assert req_field in note_pos and note_pos[req_field] is not None
 
     new_obs = broker.request_perturbation(act_pos["condition_id"], prospective_note=note_pos)
+    d1 = compute_admitted_condition_digest(broker.observations)
+    inc_d1_fit = fit_and_evaluate_v21_candidate_bundle(
+        broker, [rx_inc], F_obs=sp_names, allowed_species=sp_names, boundary_species=[], sp_meds=meds8,
+        existing_rpm=set(), current_digest=d1, arm="Hegel_v2_Full", candidate_id="C_inc", source_tag="refit",
+    )
+    chal_d1_fit = fit_and_evaluate_v21_candidate_bundle(
+        broker, [rx_chal], F_obs=sp_names, allowed_species=sp_names, boundary_species=[], sp_meds=meds8,
+        existing_rpm=set(), current_digest=d1, arm="Hegel_v2_Full", candidate_id="C_chal", source_tag="refit",
+    )
     upd_pos = evaluate_v21_prospective_probe_after_refit(
         new_obs,
         note_pos,
         ctx_pos,
         pre_refit_incumbent_exec_hash=inc_ent["exec_hash"],
-        post_refit_incumbent_exec_hash=chal_ent["exec_hash"],
+        post_refit_incumbent_exec_hash=chal_d1_fit["exec_hash"],
+        post_refit_pair_entries=(inc_d1_fit, chal_d1_fit),
+        arm="Hegel_v2_Full",
+        current_digest=d1,
     )
     assert upd_pos["applicable"] is True
+    assert upd_pos["probe_flipped_pair_decision"] is True
     assert upd_pos["structural_decision_changed_after_refit"] is True
     assert upd_pos["prospective_prediction_error"]["challenger_err"] < upd_pos["prospective_prediction_error"]["incumbent_err"]
 
@@ -1120,7 +1129,6 @@ def test_09_decision_relevant_active_probing_shortlist_and_indistinguishable_fal
     assert rx_decl_b is not None
     rx_decl_b["rate"] = 0.45
     decl_b_xml, decl_b_pids = compile_v21_reactions_to_sbml(partial8, [rx_decl_b])
-    d1 = compute_admitted_condition_digest(broker.observations)
     inc_d1 = dict(inc_ent, admitted_condition_digest=d1)
     indist_ent = {
         **inc_d1,
@@ -1150,17 +1158,20 @@ def test_09_decision_relevant_active_probing_shortlist_and_indistinguishable_fal
 
 def test_10_full_v21_synthetic_admission_architectural_leverage_suite() -> None:
     """
-    Runs the complete 100% synthetic, zero-BioModels, zero-paid-LLM architectural-leverage benchmark:
-      - Family 1 & Family 2 connected 2-reaction donor motifs pass prospective Donor `probe_2` admission
-        AND beat BOTH their refitted proper subedits AND matched-budget native rival on Recipient's
-        prospectively withheld condition!
+    Runs the complete 100% synthetic, zero-BioModels, zero-paid-LLM Dialectical architectural-leverage benchmark:
+      - Family 1 (`hard_tminus_falsification_and_witness_repair`): `Hegel_v2_Dialectical` beats `Ablation_NoTminus`!
+      - Family 2 (`active_crucial_experiment_disambiguation`): `Hegel_v2_Dialectical` beats `Ablation_NoActive`!
       - Negative Control 1 (`incumbent_already_correct`): retains incumbent (`challenger_displaced_incumbent == False`)!
-      - Negative Control 2 (`observationally_indistinguishable`): triggers `active_probe_status == "indistinguishable_fallback"`!
+      - Negative Control 2 (`observationally_indistinguishable`): triggers `active_probe_status == "indistinguishable_fallback"`
+        across all 4 fixtures (including mixed-corner `1.15/0.85` `1.70*B`)!
     """
     report = run_v21_synthetic_admission_suite(output_path=None)
     assert report["all_passed"] is True, f"Synthetic architectural-leverage admission failed: {report}"
+    assert report["architecture"] == "counterexample_driven_dialectical_synthesis_no_tplus"
     assert report["family_1"]["passed"] is True
+    assert report["family_1"]["holdout_smape_dialectical"] + 0.05 < report["family_1"]["holdout_smape_ablation_notminus"]
     assert report["family_2"]["passed"] is True
+    assert report["family_2"]["holdout_smape_dialectical"] + 0.05 < report["family_2"]["holdout_smape_ablation_noactive"]
 
     neg1 = report["neg_control_incumbent_correct"]
     assert neg1["passed"] is True
@@ -1169,6 +1180,7 @@ def test_10_full_v21_synthetic_admission_architectural_leverage_suite() -> None:
     neg2 = report["neg_control_indistinguishable"]
     assert neg2["passed"] is True
     assert neg2["active_probe_status"] == "indistinguishable_fallback"
+    assert neg2["subcase_mixed_corner_1p70_boundary"]["passed"] is True
 
 
 # ---------------------------------------------------------------------------
@@ -1257,11 +1269,11 @@ def test_12_full_six_arm_mock_parity_and_spend_gate_through_run_clock5_12_v21(
                 "diagnostics": {"auto_scaffold_fallback": False},
             }
         arms_d["Hegel_v2_Full"] = {
+            "relabeled_locked_xml_sha256": "2" * 64,
+            "locked_xml_sha256": "2" * 64,
             "score": {"locked": True, "valid_scaffold": True, "baseline_runnable": True, "execution_ok": True, "primary_f1_with_mod": 0.32, "primary_heldout_smape": 0.14},
             "diagnostics": {
                 "auto_scaffold_fallback": False,
-                "donor_motifs_tried": 2 if idx < 3 else 0,
-                "donor_bank_sha256": "b" * 64,
                 "witness_repair_receipts": [
                     {
                         "parent_exec_hash": "p_hash",
@@ -1273,24 +1285,16 @@ def test_12_full_six_arm_mock_parity_and_spend_gate_through_run_clock5_12_v21(
                         "proposed_edit_prefit_sha256": "3" * 64,
                         "specific_constraint_resolved_post_refit": True,
                         "is_minimal": True,
+                        "minimality_inconclusive": False,
                         "nontrivial_on_nonempty_parent": True,
                         "proper_subedits_tested": 2,
                         "displaced_incumbent": True,
                         "survived_lock": True,
+                        "lock_lineage_verified": True,
+                        "locked_winner_xml_sha256": "2" * 64,
+                        "lock_xml_lineage_chain": ["2" * 64],
                     }
                 ] if idx < 4 else [],
-                "locked_donor_receipts": [
-                    {
-                        "motif_id": "m_01",
-                        "bank_verified_motif_id": True,
-                        "donor_bank_sha256": "b" * 64,
-                        "whole_two_reaction_motif_retained": True,
-                        "matched_reaction_exec_keys_count": 2,
-                        "donor_identities_stripped": True,
-                        "survived_lock": True,
-                        "fitted_executable_hash": "c_hash",
-                    }
-                ] if idx < 3 else [],
                 "active_probe_receipts": [
                     {
                         "active_probe_status": "discriminating_probe_selected",
@@ -1357,10 +1361,10 @@ def test_12_full_six_arm_mock_parity_and_spend_gate_through_run_clock5_12_v21(
                 "status": "locked_complete",
                 "mode": "zero_paid_admission",
                 "model_id": "BIOMD0000000459",
+                "episode_handle": "EPISODE_01",
                 "arm": "Hegel_v2_Full",
                 "effort": "medium",
                 "release_manifest_sha256": "c" * 64,
-                "motif_bank_sha256": "d" * 64,
                 "panel_manifest_sha256": "a" * 64,
                 "expected_slots": 4,
                 "actual_slots": 4,
@@ -1394,11 +1398,11 @@ def test_12_full_six_arm_mock_parity_and_spend_gate_through_run_clock5_12_v21(
                 v_p,
                 expected_mode="zero_paid_admission",
                 expected_model_id="BIOMD0000000459",
+                expected_episode_handle="EPISODE_01",
                 expected_arm="Hegel_v2_Full",
                 expected_effort="medium",
                 expected_manifest_sha256="a" * 64,
                 expected_release_manifest_sha256="c" * 64,
-                expected_motif_bank_sha256="d" * 64,
                 expected_partial_xml=scaf_ro,
                 hmac_secret_hex=hmac_sec_ro,
                 expected_slots=4,
@@ -1430,7 +1434,7 @@ def test_12_full_six_arm_mock_parity_and_spend_gate_through_run_clock5_12_v21(
         assert s1["hygiene_verification"]["truth_false_vetoes"] == 0
 
         rec1 = s1["records"][0]
-        for arm in PAID_SIX_ARMS:
+        for arm in V21_PAID_SIX_ARMS:
             cell = rec1["arms"][arm]
             assert cell["reused_from_checkpoint"] is False
             assert cell["actual_slots"] == 4
@@ -1453,7 +1457,7 @@ def test_12_full_six_arm_mock_parity_and_spend_gate_through_run_clock5_12_v21(
             skip_synthetic_in_smoke=True,
         )
         rec2 = s2["records"][0]
-        for arm in PAID_SIX_ARMS:
+        for arm in V21_PAID_SIX_ARMS:
             assert rec2["arms"][arm]["reused_from_checkpoint"] is True
             assert rec2["arms"][arm]["locked_xml_sha256"] == rec1["arms"][arm]["locked_xml_sha256"]
 
@@ -1467,23 +1471,13 @@ def test_13_frozen_release_manifest_commitment_zero_secret_and_tamper_rejection(
     Verifies `hegel_v2_scigym/v21_frozen_release_manifest.json` commitment & fail-closed verification:
       1. Commits `frozen_v21_source_split` (`10A/10B/Final-15` + `split_sha256`),
          `v21_eval_panel_commitment` (`manifest_sha256` + `secret_commitment_sha256` ONLY — zero secrets/overrides),
-         `frozen_v21_motif_bank` (anonymized `donor_identities_stripped=True` connected 2-reaction bank + `bank_sha256`),
-         and exact frozen v2.1 thresholds/stopping rules (`0.03`, `0.35`, `0.02`, `NumericalBudget`, gate rules).
-      2. Fails closed (`RuntimeError`) if any SHA-256 commitment is tampered with or if any secret/override key is injected.
+         `v21_paid_six_arms` (`V21_PAID_SIX_ARMS`), `tplus_cross_model_transfer_enabled: False` (ZERO donor bank!),
+         and exact frozen v2.1 thresholds/stopping rules (`0.03`, `0.35`, mixed-corner `2^k`, `NumericalBudget`, gate rules).
+      2. Fails closed (`RuntimeError`) if any SHA-256 commitment is tampered with or if any secret/override/donor key is injected.
       3. Verifies against committed `V21_FROZEN_RELEASE_MANIFEST_PATH` on disk without mutating it.
     """
-    from hegel_v2_scigym.v21_tplus_motifs import build_frozen_v21_motif_bank
-
     instances = iter_source_instances()
-    by_id = {x["model_id"]: x for x in instances}
     v21_split = build_frozen_v21_source_split(instances)
-    p10a = sorted(v21_split.get("pilot_10a") or v21_split.get("pilot_10"))
-    m2f = dict(v21_split["model_to_family"])
-    bank_raw = build_frozen_v21_motif_bank(
-        donor_instances=[by_id[m] for m in p10a],
-        model_to_family=m2f,
-        include_default_synthetic_donors=True,
-    )
 
     if V21_FROZEN_RELEASE_MANIFEST_PATH.exists():
         disk_manifest = json.loads(V21_FROZEN_RELEASE_MANIFEST_PATH.read_text(encoding="utf-8"))
@@ -1498,17 +1492,19 @@ def test_13_frozen_release_manifest_commitment_zero_secret_and_tamper_rejection(
     expected = build_v21_frozen_release_manifest_payload(
         v21_split=v21_split,
         v21_panel_manifest=panel_commit,
-        frozen_v21_bank_raw=bank_raw,
     )
     assert len(expected["release_manifest_sha256"]) == 64
-    assert expected["frozen_v21_motif_bank"]["donor_identities_stripped"] is True
-    assert expected["frozen_v21_motif_bank"]["single_reaction_entries_count"] == 0
+    assert expected["architecture"] == "counterexample_driven_dialectical_synthesis_no_tplus"
+    assert expected["tplus_cross_model_transfer_enabled"] is False
+    assert expected["v21_paid_six_arms"] == list(V21_PAID_SIX_ARMS)
+    assert "frozen_v21_motif_bank" not in expected
     rules = expected["frozen_v21_thresholds_and_stopping_rules"]
     assert rules["active_probing_and_challenger_rules"]["challenger_abs_tol"] == 0.03
     assert rules["active_probing_and_challenger_rules"]["challenger_rel_tol"] == 0.35
-    assert rules["tplus_motif_admission_rules"]["default_motif_admission_margin"] == 0.02
+    assert rules["active_probing_and_challenger_rules"]["mixed_corner_full_2_pow_k_up_to"] == 4
+    assert rules["residual_focused_joint_native_rules"]["residual_rms_rel_threshold"] == 0.10
 
-    # Ensure ZERO raw secrets, hidden panel conditions, or per-recipient-family donor inversion hashes appear
+    # Ensure ZERO raw secrets, hidden panel conditions, or T+ donor bank keys appear
     blob = json.dumps(expected, sort_keys=True)
     for forbidden_key in (
         '"secret_hex"',
@@ -1517,6 +1513,7 @@ def test_13_frozen_release_manifest_commitment_zero_secret_and_tamper_rejection(
         '"truth_xml"',
         '"donor_model_id"',
         '"recipient_family_bank_sha256"',
+        '"frozen_v21_motif_bank"',
     ):
         assert forbidden_key not in blob
 
@@ -1525,9 +1522,9 @@ def test_13_frozen_release_manifest_commitment_zero_secret_and_tamper_rejection(
         assert ver["verified"] is True
         assert ver["release_manifest_sha256"] == expected["release_manifest_sha256"]
 
-    # Tampering with `bank_sha256` or injecting `"secret_hex"` MUST fail closed!
+    # Tampering with `split_sha256` or injecting `"secret_hex"` or `"frozen_v21_motif_bank"` MUST fail closed!
     tampered_sha = json.loads(blob)
-    tampered_sha["frozen_v21_motif_bank"]["bank_sha256"] = "0" * 64
+    tampered_sha["frozen_v21_source_split"]["split_sha256"] = "0" * 64
     with pytest.raises(RuntimeError):
         verify_v21_frozen_release_manifest_or_raise(tampered_sha, expected)
 
@@ -1536,6 +1533,11 @@ def test_13_frozen_release_manifest_commitment_zero_secret_and_tamper_rejection(
     with pytest.raises(RuntimeError, match="Forbidden secret"):
         verify_v21_frozen_release_manifest_or_raise(tampered_secret, expected)
 
+    tampered_donor = json.loads(blob)
+    tampered_donor["frozen_v21_motif_bank"] = {"motifs": []}
+    with pytest.raises(RuntimeError, match="Forbidden secret"):
+        verify_v21_frozen_release_manifest_or_raise(tampered_donor, expected)
+
     if _host_tempdir_is_writable():
         with tempfile.TemporaryDirectory(prefix="hegel_v21_rel_missing_") as td:
             missing_p = Path(td) / "nonexistent_release_manifest.json"
@@ -1543,7 +1545,6 @@ def test_13_frozen_release_manifest_commitment_zero_secret_and_tamper_rejection(
                 ensure_or_verify_v21_frozen_release_manifest(
                     v21_split=v21_split,
                     v21_panel_manifest=panel_commit,
-                    frozen_v21_bank_raw=bank_raw,
                     manifest_path=missing_p,
                     require_existing=True,
                 )
@@ -1570,17 +1571,52 @@ def test_14_predispatch_zero_leak_rpc_permuted_handles_and_worker_audit_hook() -
     ordered_by_handle = [mid for mid, _ in sorted(hmap.items(), key=lambda kv: kv[1])]
     assert ordered_by_handle != sorted(sample_mids)
 
-    # Worker runtime path guard blocks truth.xml, secrets, corpus dirs, and frozen manifests
+    # Worker runtime path guard blocks truth.xml, secrets, corpus dirs, frozen manifests, AND parent launch ledger!
     for blocked in (
         "/workspace/workflow/00_private_oracle_secrets/v21_checkpoint_hmac_secret.json",
         "/workspace/data/scigym_source/BIOMD0000000459/truth.xml",
         "/workspace/data/scigym_dev/model_01.xml",
         "/workspace/hegel_v2_scigym/v21_frozen_release_manifest.json",
+        "/workspace/workflow/04_execution/clock5_12_v21_pilot10b/pilot10b_live_global_cli_launch_ledger.jsonl",
     ):
         with pytest.raises(PermissionError, match="blocked"):
             _check_worker_path_allowed_or_raise(blocked, "open")
     # Normal temporary / library paths are allowed
     _check_worker_path_allowed_or_raise("/tmp/roadrunner_cache_01.tmp", "open")
+
+    # P0-1 Pass 2: When `tempfile.mkdtemp` raises `OSError` (read-only `/tmp`), `_execute_v21_cell_over_pipe` MUST `os.chdir("/")`!
+    import hegel_v2_scigym.run_clock5_12_v21 as r21_mod
+    chdir_calls: list[str] = []
+    with (
+        patch.object(r21_mod.tempfile, "mkdtemp", side_effect=OSError("EROFS: Read-only file system")),
+        patch.object(r21_mod.os, "chdir", side_effect=lambda p: chdir_calls.append(str(p))),
+        patch.object(r21_mod.Path, "cwd", return_value=Path("/")),
+        patch.object(r21_mod, "install_v21_worker_filesystem_audit_hook", lambda: None),
+        patch.object(r21_mod, "_run_v21_worker_cell_with_broker", return_value={"done": True}),
+    ):
+        class _DummyConn:
+            def send(self, _m: Any) -> None:
+                pass
+            def close(self) -> None:
+                pass
+        r21_mod._execute_v21_cell_over_pipe(
+            {"arm": "Scaffold_Only_Shortcut", "partial_xml": "<sbml/>", "sedml": None, "action_menu": []},
+            _DummyConn(),
+        )
+    assert chdir_calls == ["/"], f"Read-only /tmp worker MUST fallback to os.chdir('/'), got {chdir_calls}"
+
+    # P0-2 Pass 2: `CodexCLIZl701465Client` with `launch_ledger_path=None` delegates slot reservation strictly to `reserve_slot_fn`!
+    from hegel_v2_scigym.llm_interface import CodexCLIZl701465Client
+    rpc_seen: list[dict[str, Any]] = []
+    cli_rpc = CodexCLIZl701465Client(
+        launch_ledger_path=None,
+        max_global_launches=240,
+        reserve_slot_fn=lambda meta: (rpc_seen.append(dict(meta)) or True, 17),
+    )
+    assert cli_rpc.launch_ledger_path is None
+    allowed_r, cnt_r = cli_rpc._reserve_global_launch_slot({"episode_handle": "EPISODE_04", "arm": "Hegel_v2_Full", "slot": 2})
+    assert allowed_r is True and cnt_r == 17
+    assert len(rpc_seen) == 1 and rpc_seen[0]["episode_handle"] == "EPISODE_04" and rpc_seen[0]["slot"] == 2
 
     # Pre-dispatch leak gate blocks BEFORE `llm_client.call()` is ever invoked!
     partial_xml = _make_v21_scaffold_sbml(
@@ -1790,11 +1826,12 @@ def test_16_static_indexed_union_rejects_post_fit_pruned_out_of_index_replay() -
     import hegel_v2_scigym.v21_six_arm_runner as runner_mod
     with patch.object(runner_mod, "_screen_and_build_v21_native_seeds", lambda *a, **kw: ([], [], {"valid_prims": [], "col_vecs": [], "col_norms": [], "tpack": None})):
         ep_static = run_v21_paid_six_arm_episode(
-            "Static_Indexed_Union",
+            "Static_PreProbe1_Union",
             broker,
             ScriptedMockLLMClient(_static_probe_responder),
             episode_handle="EPISODE_01",
         )
+    assert ep_static["arm"] == "Static_PreProbe1_Union"
     frozen_count = int(ep_static["diagnostics"]["static_index_size"])
     # Every candidate evaluated/locked in Slots 1..3 MUST belong strictly to the pre-Probe-1 frozen index!
     assert frozen_count >= 1
@@ -1805,21 +1842,19 @@ def test_16_static_indexed_union_rejects_post_fit_pruned_out_of_index_replay() -
 
 
 # ---------------------------------------------------------------------------
-# 17. Codex Audit Regression: P0-10 & P0-7 (Forged LLM Provenance Stripped & Unfiltered Bank Rejected)
+# 17. Codex Audit Regression: P0-10 & No-T+ Sanitization (Forged LLM Provenance Stripped Everywhere)
 # ---------------------------------------------------------------------------
 
 def test_17_forged_llm_transport_provenance_stripped_and_rejected() -> None:
     """
-    Verifies P0-10 & P0-7:
-      1. P0-10 (Codex's exact counterexample): Running `Hegel_v2_Full` with an empty `anon_motif_bank`
-         while the LLM response injects `transport_provenance={"motif_id": "forged_m99", ...}` on two
-         reactions `[S0 -> S1, S1 -> S2]` MUST strip the untrusted provenance (`donor_motifs_retained == 0`,
-         `locked_donor_receipts == []`)!
-      2. Even if only 1 of 2 reactions from a genuine retrieved motif survives fitting, `donor_motifs_retained`
-         MUST be `0` (`matched_reaction_exec_keys_count == 2` required for connected 2-reaction retention!).
-      3. P0-7: Passing a globally stripped bank (`same_family_excluded` missing/False) to `Hegel_v2_Full`
-         with `recipient_family_id` set MUST raise `ValueError` fail-closed!
+    Verifies P0-10 & complete T+ removal (`DONOR_ENABLED_ARMS == frozenset()`):
+      1. `DONOR_ENABLED_ARMS` is empty across all 6 paid arms in `V21_PAID_SIX_ARMS`.
+      2. Even if an LLM response injects `transport_provenance={"motif_id": "forged_m99", ...}` and
+         `donor_motif_id="forged_m99"` on reactions `[S0 -> S1, S1 -> S2]`, ALL untrusted provenance
+         metadata is stripped before fitting, prompt serialization, and `witness_repair_receipts`
+         (`"forged_motif_999"` NEVER appears in diagnostics or receipts!).
     """
+    assert len(DONOR_ENABLED_ARMS) == 0
     scaf = _make_v21_scaffold_sbml([("S0", 3.0, False), ("S1", 0.5, False), ("S2", 0.1, False)])
     sedml = SedmlSpec(0.0, 0.0, 5.0, 35)
     sp_meds = {"S0": 1.5, "S1": 0.5, "S2": 0.2}
@@ -1837,31 +1872,7 @@ def test_17_forged_llm_transport_provenance_stripped_and_rejected() -> None:
     rx2["rate"] = 0.35
     truth_xml, _ = compile_v21_reactions_to_sbml(scaf, [rx1, rx2])
 
-    # 1. P0-7: Unfiltered global bank with `donor_identities_stripped=True` but no `same_family_excluded=True` MUST fail closed!
-    b_unfiltered = ExperimentBroker(truth_xml, scaf, sedml, budget=NumericalBudget(max_perts=2))
-    unfiltered_global_bank = {
-        "donor_identities_stripped": True,
-        "bank_sha256": "e" * 64,
-        "motifs": [{"motif_id": "m_leak"}],
-    }
-    with pytest.raises(ValueError, match="globally stripped donor bank"):
-        run_v21_paid_six_arm_episode(
-            "Hegel_v2_Full",
-            b_unfiltered,
-            ScriptedMockLLMClient(_v21_deterministic_parity_responder),
-            exported_donor_bank=unfiltered_global_bank,
-            recipient_family="fam_target",
-        )
-
-    # 2. P0-10: Empty verified bank + forged `transport_provenance` in LLM JSON -> stripped & 0 donor receipts!
     b_forged = ExperimentBroker(truth_xml, scaf, sedml, budget=NumericalBudget(max_perts=2))
-    empty_verified_bank = {
-        "donor_identities_stripped": True,
-        "same_family_excluded": True,
-        "exported_for_recipient_family": "fam_target",
-        "bank_sha256": "f" * 64,
-        "motifs": [],
-    }
 
     def _forging_responder(p: str, meta: dict[str, Any]) -> dict[str, Any]:
         slot_i = int(meta.get("slot", 0))
@@ -1873,8 +1884,8 @@ def test_17_forged_llm_transport_provenance_stripped_and_rejected() -> None:
                 {
                     "label": "forged_donor_claim",
                     "reactions": [
-                        {"reactants": ["S0"], "products": ["S1"], "declared_modifiers": [], "kinetic_kind": "mass_action", "transport_provenance": forged_prov},
-                        {"reactants": ["S1"], "products": ["S2"], "declared_modifiers": [], "kinetic_kind": "mass_action", "transport_provenance": forged_prov},
+                        {"reactants": ["S0"], "products": ["S1"], "declared_modifiers": [], "kinetic_kind": "mass_action", "donor_motif_id": "forged_motif_999", "transport_provenance": forged_prov},
+                        {"reactants": ["S1"], "products": ["S2"], "declared_modifiers": [], "kinetic_kind": "mass_action", "donor_motif_id": "forged_motif_999", "transport_provenance": forged_prov},
                     ],
                 }
             ],
@@ -1885,12 +1896,12 @@ def test_17_forged_llm_transport_provenance_stripped_and_rejected() -> None:
         "Hegel_v2_Full",
         b_forged,
         ScriptedMockLLMClient(_forging_responder),
-        exported_donor_bank=empty_verified_bank,
-        recipient_family="fam_target",
+        episode_handle="EPISODE_03",
     )
-    assert ep_forged["diagnostics"]["donor_motifs_tried"] == 0
-    assert ep_forged["diagnostics"]["donor_motifs_retained"] == 0
-    assert ep_forged["diagnostics"]["locked_donor_receipts"] == []
+    diag_blob = json.dumps(ep_forged["diagnostics"], sort_keys=True)
+    assert "forged_motif_999" not in diag_blob
+    assert "locked_donor_receipts" not in ep_forged["diagnostics"]
+    assert "donor_motifs_retained" not in ep_forged["diagnostics"]
 
 
 # ---------------------------------------------------------------------------
@@ -1962,11 +1973,11 @@ def test_18_exact_rational_witness_resolution_refitted_subedits_and_strict_displ
             for c in REQUIRED_V21_COMPARATORS
         }
         arms_d["Hegel_v2_Full"] = {
+            "relabeled_locked_xml_sha256": "2" * 64,
+            "locked_xml_sha256": "2" * 64,
             "score": {"locked": True, "valid_scaffold": True, "baseline_runnable": True, "execution_ok": True, "primary_f1_with_mod": 0.35, "primary_heldout_smape": 0.12},
             "diagnostics": {
                 "auto_scaffold_fallback": False,
-                "donor_motifs_tried": 1,
-                "donor_bank_sha256": "b" * 64,
                 "witness_repair_receipts": [{
                     "parent_exec_hash": "p", "child_exec_hash": "c", "child_xml_sha256": "2" * 64,
                     "named_witness": named_total_mass_witness,
@@ -1974,15 +1985,13 @@ def test_18_exact_rational_witness_resolution_refitted_subedits_and_strict_displ
                     "proposed_edit_prefit_sha256": "3" * 64,
                     "specific_constraint_resolved_post_refit": True,
                     "is_minimal": False,  # <-- Non-minimal!
+                    "minimality_inconclusive": False,
                     "nontrivial_on_nonempty_parent": True,
                     "proper_subedits_tested": 2,
                     "displaced_incumbent": True,
                     "survived_lock": True,
-                }],
-                "locked_donor_receipts": [{
-                    "motif_id": "m1", "bank_verified_motif_id": True, "donor_bank_sha256": "b" * 64,
-                    "whole_two_reaction_motif_retained": True, "matched_reaction_exec_keys_count": 2,
-                    "donor_identities_stripped": True, "survived_lock": True, "fitted_executable_hash": "c",
+                    "lock_lineage_verified": True,
+                    "locked_winner_xml_sha256": "2" * 64,
                 }],
                 "active_probe_receipts": [{
                     "active_probe_status": "discriminating_probe_selected",
@@ -2164,10 +2173,10 @@ def test_20_checkpoint_hmac_sbml_validation_ledger_reconciliation_and_extreme_pr
         "status": "locked_complete",
         "mode": "zero_paid_admission",
         "model_id": "BIOMD0000000459",
+        "episode_handle": "EPISODE_01",
         "arm": "Hegel_v2_Full",
         "effort": "medium",
         "release_manifest_sha256": "1" * 64,
-        "motif_bank_sha256": "2" * 64,
         "panel_manifest_sha256": "3" * 64,
         "expected_slots": 4,
         "actual_slots": 4,
@@ -2199,9 +2208,10 @@ def test_20_checkpoint_hmac_sbml_validation_ledger_reconciliation_and_extreme_pr
         v_store["txt"] = json.dumps(base_ckpt)
         assert _load_valid_v21_checkpoint(
             v_path, expected_mode="zero_paid_admission", expected_model_id="BIOMD0000000459",
+            expected_episode_handle="EPISODE_01",
             expected_arm="Hegel_v2_Full", expected_effort="medium",
             expected_manifest_sha256="3" * 64, expected_release_manifest_sha256="1" * 64,
-            expected_motif_bank_sha256="2" * 64, expected_partial_xml=scaf,
+            expected_partial_xml=scaf,
             hmac_secret_hex=hmac_key, expected_slots=4,
         ) is not None
 
@@ -2211,9 +2221,10 @@ def test_20_checkpoint_hmac_sbml_validation_ledger_reconciliation_and_extreme_pr
         v_store["txt"] = json.dumps(bad_sbml)
         assert _load_valid_v21_checkpoint(
             v_path, expected_mode="zero_paid_admission", expected_model_id="BIOMD0000000459",
+            expected_episode_handle="EPISODE_01",
             expected_arm="Hegel_v2_Full", expected_effort="medium",
             expected_manifest_sha256="3" * 64, expected_release_manifest_sha256="1" * 64,
-            expected_motif_bank_sha256="2" * 64, expected_partial_xml=scaf,
+            expected_partial_xml=scaf,
             hmac_secret_hex=hmac_key, expected_slots=4,
         ) is None
 
@@ -2222,27 +2233,36 @@ def test_20_checkpoint_hmac_sbml_validation_ledger_reconciliation_and_extreme_pr
         v_store["txt"] = json.dumps(forged_hmac)
         assert _load_valid_v21_checkpoint(
             v_path, expected_mode="zero_paid_admission", expected_model_id="BIOMD0000000459",
+            expected_episode_handle="EPISODE_01",
             expected_arm="Hegel_v2_Full", expected_effort="medium",
             expected_manifest_sha256="3" * 64, expected_release_manifest_sha256="1" * 64,
-            expected_motif_bank_sha256="2" * 64, expected_partial_xml=scaf,
+            expected_partial_xml=scaf,
             hmac_secret_hex=hmac_key, expected_slots=4,
         ) is None
 
     # 3. P0-13b: Live launch ledger reconciliation detects missing file AND shortfall!
     fake_paid_cells = [
-        {"cell_kind": "paid", "episode_handle": "EPISODE_01", "arm": "Hegel_v2_Full", "live_cli_launches": 4, "total_cli_launches": 4, "llm_slot_logs": [{"cli_launches": 1}] * 4},
-        {"cell_kind": "paid", "episode_handle": "EPISODE_01", "arm": "Flat_ReAct", "live_cli_launches": 4, "total_cli_launches": 4, "llm_slot_logs": [{"cli_launches": 1}] * 4},
+        {
+            "cell_kind": "paid", "episode_handle": "EPISODE_01", "arm": "Hegel_v2_Full",
+            "live_cli_launches": 4, "total_cli_launches": 4,
+            "llm_slot_logs": [{"slot": i, "cli_launches": 1, "live_cli_launches": 1} for i in range(4)],
+        },
+        {
+            "cell_kind": "paid", "episode_handle": "EPISODE_01", "arm": "Flat_ReAct",
+            "live_cli_launches": 4, "total_cli_launches": 4,
+            "llm_slot_logs": [{"slot": i, "cli_launches": 1, "live_cli_launches": 1} for i in range(4)],
+        },
     ]
     rec_missing = reconcile_v21_live_launch_ledger(fake_paid_cells, Path("/nonexistent_v21_ledger/missing.jsonl"))
     assert rec_missing["reconciled_ok"] is False
     assert rec_missing["uncharged_calls"] >= 8
 
     v_ledger = Path("/virtual_p013/ledger.jsonl")
-    # Shortfall: only 5 ledger lines for 8 reported launches!
+    # Shortfall: only 5 ledger lines (`slots 0..3` for Full + `slot 0` for ReAct) for 8 reported launches!
     shortfall_lines = "\n".join(
-        json.dumps({"account": PINNED_CODEX_ACCOUNT, "model_id": "EPISODE_01", "arm": "Hegel_v2_Full"})
-        for _ in range(4)
-    ) + "\n" + json.dumps({"account": PINNED_CODEX_ACCOUNT, "model_id": "EPISODE_01", "arm": "Flat_ReAct"})
+        json.dumps({"account": PINNED_CODEX_ACCOUNT, "episode_handle": "EPISODE_01", "arm": "Hegel_v2_Full", "slot": s})
+        for s in range(4)
+    ) + "\n" + json.dumps({"account": PINNED_CODEX_ACCOUNT, "episode_handle": "EPISODE_01", "arm": "Flat_ReAct", "slot": 0})
     with (
         patch.object(Path, "exists", lambda self: True if self == v_ledger else orig_ex(self)),
         patch.object(Path, "read_text", lambda self, *a, **kw: shortfall_lines if self == v_ledger else orig_rd(self, *a, **kw)),
@@ -2250,6 +2270,7 @@ def test_20_checkpoint_hmac_sbml_validation_ledger_reconciliation_and_extreme_pr
         rec_short = reconcile_v21_live_launch_ledger(fake_paid_cells, v_ledger)
         assert rec_short["reconciled_ok"] is False
         assert rec_short["global_shortfall"] == 3
+        assert rec_short["slot_shortfall"] == 3
         assert rec_short["uncharged_calls"] >= 3
 
     # 4. P1-2: Oversized 1,800-char CJK strings in cards compress cleanly `< 7,000` tokens across ALL 6 arms!
@@ -2271,10 +2292,9 @@ def test_20_checkpoint_hmac_sbml_validation_ledger_reconciliation_and_extreme_pr
     }
     chal_1 = dict(big_ent, candidate_id="C1", score=0.07)
     chal_2 = dict(big_ent, candidate_id="C2", score=0.08)
-    huge_donor_cards = [{"motif_id": cjk_blob, "role_mapping": {"R0": cjk_blob}, "note": cjk_blob}] * 2
     huge_refl = [{"slot": s, "hypothesis_role": cjk_blob, "reflection_note": cjk_blob} for s in range(4)]
 
-    for arm_name in PAID_SIX_ARMS:
+    for arm_name in V21_PAID_SIX_ARMS:
         p_txt, p_tel = render_v21_schema_aware_prompt(
             arm=arm_name,
             slot=2,
@@ -2292,11 +2312,660 @@ def test_20_checkpoint_hmac_sbml_validation_ledger_reconciliation_and_extreme_pr
             purchased_probe_outcomes=[{"condition_id": "p1", "summary": cjk_blob}] * 4,
             call_feedback_history=[{"slot": 0, "feedback": cjk_blob}] * 4,
             reflection_ledger=huge_refl,
-            donor_motif_cards=huge_donor_cards,
         )
         assert TRUNCATION_MARKER not in p_txt
         assert int(p_tel["estimated_input_tokens"]) < V21_HARD_MAX_INPUT_TOKENS
         ctx_json = p_txt.split("EPISODE_CONTEXT_JSON:\n", 1)[1].split("\n\nRETURN ONLY ONE JSON OBJECT", 1)[0]
         parsed_obj = json.loads(ctx_json)
         assert parsed_obj["episode_handle"] == "EPISODE_01"
+
+
+# ---------------------------------------------------------------------------
+# 21. Codex Pass 2 Regressions (Pillar 1): Notes Stripping, 4-Hop InitialAssignment, Negative Boundary Sign & 5-Edit Minimality
+# ---------------------------------------------------------------------------
+
+def test_21_codex_pass2_pillar1_notes_stripping_initial_assignment_chains_and_5edit_minimality() -> None:
+    """
+    Verifies Codex Pass 2 Pillar-1 fixes (`P0-2`, `P0-4`, `P0-5`, `P0-11`):
+      1. `<notes>` containing `OriginalAlphaSpecies` on `<listOfSpecies>` is completely stripped by
+         `OpaqueEpisodeRelabeler` (`"OriginalAlphaSpecies" not in rel.relabeled_partial_xml`).
+      2. 4-hop `InitialAssignment` chain (`Q = p1, p1 = p2, p2 = p3, p3 = 0.0`, while `Q` is declared `1.0`)
+         causes `validate_candidate_against_scaffold(..., reject_inert=True)` to reject `A -> B` at `0.5 * A * Q`.
+      3. Boundary species `Q` declared `1.0` with `InitialAssignment Q = -1.0` on `A -> B` at `0.5 * A * Q`
+         has flipped effective rate sign so `check_stoichiometric_subspace_feasibility` incurs `0` false vetoes!
+      4. 5-edit `verify_witness_repair_minimality` where singleton edit `#3` alone resolves the witness
+         returns `is_minimal is False` (`minimality_scope == "empty_singletons_and_drop_one"`).
+    """
+    # 1. Container `<listOfSpecies>` `<notes>` stripping
+    doc_n = libsbml.SBMLDocument(3, 1)
+    m_n = doc_n.createModel()
+    m_n.setId("BIOMD0000000777")
+    c_n = m_n.createCompartment()
+    c_n.setId("comp_secret")
+    c_n.setConstant(True)
+    c_n.setSize(1.0)
+    for sid, ic in (("OriginalAlphaSpecies", 2.0), ("OriginalBetaSpecies", 0.5)):
+        sp = m_n.createSpecies()
+        sp.setId(sid)
+        sp.setCompartment("comp_secret")
+        sp.setInitialConcentration(ic)
+        sp.setHasOnlySubstanceUnits(False)
+        sp.setBoundaryCondition(False)
+        sp.setConstant(False)
+    los = m_n.getListOfSpecies()
+    los.setNotes("<body xmlns='http://www.w3.org/1999/xhtml'><p>Secret container note about OriginalAlphaSpecies</p></body>")
+    xml_with_container_note = libsbml.writeSBMLToString(doc_n)
+    assert "OriginalAlphaSpecies" in xml_with_container_note
+
+    from hegel_v2_scigym.v21_six_arm_runner import _get_relabeled_partial_xml
+    rel = _construct_relabeler(
+        xml_with_container_note,
+        original_model_id="BIOMD0000000777",
+        episode_handle="EPISODE_05",
+        action_menu=[],
+    )
+    rel_xml = _get_relabeled_partial_xml(rel)
+    assert "OriginalAlphaSpecies" not in rel_xml
+    assert "OriginalBetaSpecies" not in rel_xml
+    assert "BIOMD" not in rel_xml.upper()
+
+    # 2. 4-hop `InitialAssignment` chain (`Q = p1 = p2 = p3 = 0.0` despite declared `1.0`) -> inert `0.5 * A * Q` rejected!
+    doc_ia = libsbml.SBMLDocument(3, 1)
+    m_ia = doc_ia.createModel()
+    m_ia.setId("ia_4hop")
+    c_ia = m_ia.createCompartment()
+    c_ia.setId("c0")
+    c_ia.setConstant(True)
+    c_ia.setSize(1.0)
+    for sid, ic, is_b in (("A", 2.0, False), ("B", 0.2, False), ("Q", 1.0, True)):
+        sp = m_ia.createSpecies()
+        sp.setId(sid)
+        sp.setCompartment("c0")
+        sp.setInitialConcentration(ic)
+        sp.setHasOnlySubstanceUnits(False)
+        sp.setBoundaryCondition(is_b)
+        sp.setConstant(False)
+    for pid, pval in (("p1", 1.0), ("p2", 1.0), ("p3", 0.0)):
+        par = m_ia.createParameter()
+        par.setId(pid)
+        par.setConstant(True)
+        par.setValue(pval)
+    for sym, expr in (("Q", "p1"), ("p1", "p2"), ("p2", "p3")):
+        ia = m_ia.createInitialAssignment()
+        ia.setSymbol(sym)
+        ia.setMath(libsbml.parseL3Formula(expr))
+    scaf_4hop = libsbml.writeSBMLToString(doc_ia)
+
+    doc_cand_4hop = libsbml.readSBMLFromString(scaf_4hop)
+    m_c4 = doc_cand_4hop.getModel()
+    rx_c4 = m_c4.createReaction()
+    rx_c4.setId("rx_inert_q")
+    rx_c4.setReversible(False)
+    rx_c4.setFast(False)
+    sr4 = rx_c4.createReactant()
+    sr4.setSpecies("A")
+    sr4.setStoichiometry(1.0)
+    sr4.setConstant(True)
+    pr4 = rx_c4.createProduct()
+    pr4.setSpecies("B")
+    pr4.setStoichiometry(1.0)
+    pr4.setConstant(True)
+    mr4 = rx_c4.createModifier()
+    mr4.setSpecies("Q")
+    kl4 = rx_c4.createKineticLaw()
+    kl4.setMath(libsbml.parseL3Formula("0.5 * A * Q"))
+    cand_4hop_xml = libsbml.writeSBMLToString(doc_cand_4hop)
+
+    ok_4hop, msg_4hop = validate_candidate_against_scaffold(scaf_4hop, cand_4hop_xml, reject_inert=True)
+    assert ok_4hop is False, f"4-hop zero InitialAssignment Q=0 reaction MUST be rejected as inert, got: {msg_4hop}"
+
+    # 3. Boundary species `Q` declared `+1.0` with `InitialAssignment Q = -1.0` on `A -> B` (`0.5 * A * Q` < 0 -> `dA/dt > 0`)!
+    doc_neg_q = libsbml.SBMLDocument(3, 1)
+    m_nq = doc_neg_q.createModel()
+    m_nq.setId("ia_neg_q")
+    c_nq = m_nq.createCompartment()
+    c_nq.setId("c0")
+    c_nq.setConstant(True)
+    c_nq.setSize(1.0)
+    for sid, ic, is_b in (("A", 1.5, False), ("B", 3.0, False), ("Q", 1.0, True)):
+        sp = m_nq.createSpecies()
+        sp.setId(sid)
+        sp.setCompartment("c0")
+        sp.setInitialConcentration(ic)
+        sp.setHasOnlySubstanceUnits(False)
+        sp.setBoundaryCondition(is_b)
+        sp.setConstant(False)
+    ia_nq = m_nq.createInitialAssignment()
+    ia_nq.setSymbol("Q")
+    ia_nq.setMath(libsbml.parseL3Formula("-1.0"))
+    rx_nq = m_nq.createReaction()
+    rx_nq.setId("rx_neg_q")
+    rx_nq.setReversible(False)
+    rx_nq.setFast(False)
+    sr_nq = rx_nq.createReactant()
+    sr_nq.setSpecies("A")
+    sr_nq.setStoichiometry(1.0)
+    sr_nq.setConstant(True)
+    pr_nq = rx_nq.createProduct()
+    pr_nq.setSpecies("B")
+    pr_nq.setStoichiometry(1.0)
+    pr_nq.setConstant(True)
+    mr_nq = rx_nq.createModifier()
+    mr_nq.setSpecies("Q")
+    kl_nq = rx_nq.createKineticLaw()
+    kl_nq.setMath(libsbml.parseL3Formula("0.5 * A * Q"))
+    neg_q_xml = libsbml.writeSBMLToString(doc_neg_q)
+
+    sedml_nq = SedmlSpec(0.0, 0.0, 1.5, 25)
+    sim_nq = simulate_sbml(neg_q_xml, sedml_nq)
+    obs_nq = {
+        "condition_id": "baseline",
+        "overrides": {},
+        "time": sim_nq["time"],
+        "floating_species": ["A", "B"],
+        "conc": sim_nq["conc"],
+        "amount": {k: v.copy() for k, v in sim_nq["conc"].items()},
+        "numerical_jitter": {"A": 1e-9, "B": 1e-9},
+    }
+    cone_nq = check_stoichiometric_subspace_feasibility(neg_q_xml, [obs_nq])
+    assert cone_nq.get("refuted", False) is False and cone_nq.get("status") != "violated", (
+        f"InitialAssignment Q=-1 lawful trajectory incurred false flux-cone veto: {cone_nq}"
+    )
+
+    # 4. 5-edit `verify_witness_repair_minimality` checks ALL singletons + drop-1 (`k >= 5`), catching singleton `#3`!
+    five_edits = [{"id": f"e{i}"} for i in range(5)]
+    min_5 = verify_witness_repair_minimality(
+        [],
+        five_edits,
+        list(range(5)),
+        neg_q_xml,
+        [obs_nq],
+        check_fn=lambda sub: any(x["id"] == "e3" for x in sub),
+    )
+    assert min_5["is_minimal"] is False
+    assert min_5["minimality_scope"] == "empty_singletons_and_drop_one"
+    assert min_5["minimal_counterexample_subedit"] == [3]
+
+
+# ---------------------------------------------------------------------------
+# 22. Codex Pass 2 Regressions (Pillar 2): Archived T+ Fail-Closed Guards
+# ---------------------------------------------------------------------------
+
+def test_22_codex_pass2_archived_tplus_fail_closed_guards() -> None:
+    """
+    Verifies Codex Pass 2 archived `v21_tplus_motifs.py` fail-closed security guards (`P0-6` & `P0-7`):
+      1. `extract_and_admit_v21_motifs_from_donor` strictly rejects a pre-purchased non-callable
+         `probe2_obs={...}` dict (`status == "rejected_non_lazy_probe2"`, `num_admitted == 0`).
+      2. `export_v21_recipient_motif_bank` rejects bogus non-64-hex `bank_level_donor_family_commitments=["bogus"]`
+         AND rejects unauthenticated 64-hex commitments with `ValueError`.
+    """
+    from hegel_v2_scigym.v21_tplus_motifs import (
+        export_v21_recipient_motif_bank,
+        extract_and_admit_v21_motifs_from_donor,
+    )
+
+    scaf = _make_v21_scaffold_sbml([("S0", 3.0, False), ("S1", 0.5, False), ("S2", 0.1, False)])
+    sedml = SedmlSpec(0.0, 0.0, 4.0, 25)
+    sp = ["S0", "S1", "S2"]
+    meds = {"S0": 1.5, "S1": 0.5, "S2": 0.2}
+    r1, _ = normalize_v21_reaction_spec(
+        {"reactants": ["S0"], "products": ["S1"], "declared_modifiers": [], "kinetic_kind": "mass_action"},
+        sp, sp, [], meds, set(),
+    )
+    r2, _ = normalize_v21_reaction_spec(
+        {"reactants": ["S1"], "products": ["S2"], "declared_modifiers": [], "kinetic_kind": "mass_action"},
+        sp, sp, [], meds, set(),
+    )
+    assert r1 is not None and r2 is not None
+    r1["rate"], r2["rate"] = 0.5, 0.4
+    truth_xml, _ = compile_v21_reactions_to_sbml(scaf, [r1, r2])
+
+    broker = ExperimentBroker(truth_xml, scaf, sedml, budget=NumericalBudget(max_perts=2))
+    b_obs = broker.get_baseline()
+    p1_obs = broker.request_perturbation(broker.action_menu[0]["condition_id"])
+    p2_obs_dict = broker.request_perturbation(broker.action_menu[1]["condition_id"])
+    assert p1_obs is not None and p2_obs_dict is not None
+
+    out_nonlazy = extract_and_admit_v21_motifs_from_donor(
+        scaf,
+        b_obs,
+        p1_obs,
+        p2_obs_dict,  # <-- Pre-purchased dict instead of post-commit callable!
+        sedml,
+        donor_family="fam_test",
+    )
+    assert out_nonlazy["status"] == "rejected_non_lazy_probe2"
+    assert out_nonlazy["committed_before_probe2"] is False
+    assert out_nonlazy["num_admitted"] == 0
+    assert out_nonlazy["admitted_motifs"] == []
+
+    with pytest.raises(ValueError, match="Malformed commitment entry"):
+        export_v21_recipient_motif_bank(
+            {
+                "donor_identities_stripped": True,
+                "motifs": [],
+                "bank_level_donor_family_commitments": ["bogus"],
+            },
+            recipient_family="fam_recipient",
+        )
+
+    with pytest.raises(ValueError, match="missing or unauthenticated donor family commitments"):
+        export_v21_recipient_motif_bank(
+            {
+                "donor_identities_stripped": True,
+                "motifs": [],
+                "bank_level_donor_family_commitments": ["0" * 64],
+            },
+            recipient_family="fam_recipient",
+        )
+
+
+# ---------------------------------------------------------------------------
+# 23. Codex Pass 2 Regressions (Pillar 3): P0-11 & P0-12 (Subedit Failure, Lineage, Mixed Corner 1.70*B, Persistent Veto)
+# ---------------------------------------------------------------------------
+
+def test_23_codex_pass2_p011_and_p012_minimality_lineage_mixed_corners_and_persistent_veto() -> None:
+    """
+    Verifies Codex Pass 2 `P0-11` & `P0-12`:
+      1. Failed proper-subedit simulation (`simulate_candidate` returning `None` during subedit refit)
+         fails closed with `is_minimal is False` and `minimality_inconclusive is True`!
+      2. `evaluate_v21_pilot10b_gates` strictly rejects witness receipts when `displaced_incumbent is False`
+         OR when `child_xml_sha256` mismatches `locked_winner_xml_sha256` without a verified `lock_xml_lineage_chain`!
+      3. Codex's exact mixed-corner `1.15 / 0.85` counterexample (`X(0)=1`, fixed boundary `B=1`,
+         unit source+sink vs `1.70 * B` source) returns `active_probe_status == "indistinguishable_fallback"`!
+      4. Persistent prospective veto: once challenger `C1` loses a prospective probe check against `C0`,
+         `(C0_hash, C1_hash)` in `vetoed_challenger_pairs` permanently blocks `C1` from displacing `C0`!
+      5. Passing a failed incumbent refit `(None, chal_d1)` to `evaluate_v21_prospective_probe_after_refit`
+         returns `probe_flipped_pair_decision is False`!
+    """
+    # 1. P0-11a: Proper-subedit simulation failure fails closed (`is_minimal=False, minimality_inconclusive=True`)
+    scaf = _make_v21_scaffold_sbml([("A", 4.0, False), ("B", 0.2, False), ("C", 0.0, False)])
+    sedml = SedmlSpec(0.0, 0.0, 5.0, 35)
+    sp = ["A", "B", "C"]
+    meds = {"A": 2.0, "B": 1.0, "C": 1.0}
+    r_ab, _ = normalize_v21_reaction_spec(
+        {"reactants": ["A"], "products": ["B"], "declared_modifiers": [], "kinetic_kind": "mass_action"},
+        sp, sp, [], meds, set(),
+    )
+    r_bc, _ = normalize_v21_reaction_spec(
+        {"reactants": ["B"], "products": ["C"], "declared_modifiers": [], "kinetic_kind": "mass_action"},
+        sp, sp, [], meds, set(),
+    )
+    r_bsink, _ = normalize_v21_reaction_spec(
+        {"reactants": ["B"], "products": [], "declared_modifiers": [], "kinetic_kind": "mass_action"},
+        sp, sp, [], meds, set(),
+    )
+    assert r_ab is not None and r_bc is not None and r_bsink is not None
+    r_ab["rate"], r_bc["rate"], r_bsink["rate"] = 0.5, 0.4, 0.3
+
+    truth_xml, _ = compile_v21_reactions_to_sbml(scaf, [r_ab, r_bc, r_bsink])
+    broker = ExperimentBroker(truth_xml, scaf, sedml, budget=NumericalBudget(max_perts=2))
+    broker.get_baseline()
+    d0 = compute_admitted_condition_digest(broker.observations)
+
+    parent_ent = fit_and_evaluate_v21_candidate_bundle(
+        broker, [r_ab], F_obs=sp, allowed_species=sp, boundary_species=[], sp_meds=meds,
+        existing_rpm=set(), current_digest=d0, arm="Hegel_v2_Full", candidate_id="C_p", source_tag="p",
+    )
+    child_ent = fit_and_evaluate_v21_candidate_bundle(
+        broker, [r_ab, r_bc, r_bsink], F_obs=sp, allowed_species=sp, boundary_species=[], sp_meds=meds,
+        existing_rpm=set(), current_digest=d0, arm="Hegel_v2_Full", candidate_id="C_c", source_tag="c",
+    )
+    ws = _extract_named_witnesses_from_cert(parent_ent["hard_tminus"])
+    assert ws
+
+    with patch.object(broker, "simulate_candidate", lambda *a, **kw: None):
+        rec_inconc = build_sharpened_witness_repair_receipt(
+            broker,
+            slot=1,
+            origin="test_subedit_fail_closed",
+            parent_entry=parent_ent,
+            child_entry=child_ent,
+            named_witness=ws[0],
+            proposed_edit_before_fit=[
+                dict(r_bc, donor_motif_id="made_up_motif", transport_provenance={"motif_id": "made_up_motif"}),
+                dict(r_bsink, transport_provenance={"motif_id": "made_up_motif"}),
+            ],
+            check_minimality=True,
+        )
+    assert rec_inconc is not None
+    assert rec_inconc["is_minimal"] is False
+    assert rec_inconc["minimality_inconclusive"] is True
+    prefit_blob = json.dumps(rec_inconc["proposed_edit_before_fit"], sort_keys=True)
+    assert "made_up_motif" not in prefit_blob
+    assert "donor_motif_id" not in prefit_blob
+    assert "transport_provenance" not in prefit_blob
+
+    # 2. P0-11b: Gate 5 requires BOTH `displaced_incumbent=True` AND verified XML lock lineage!
+    mids = [f"M_{i:02d}" for i in range(10)]
+    int_ok = {
+        "truth_false_vetoes": 0, "uncharged_calls": 0, "identifier_leak_count": 0,
+        "stale_finalist_count": 0, "mid_object_truncation_count": 0,
+        "deferred_scoring_enforced": True, "distinct_secret_commitment": True,
+        "account_enforced": PINNED_CODEX_ACCOUNT,
+    }
+    for bad_case in ("not_displaced", "unverified_xml_lineage"):
+        recs_case = []
+        for idx, mid in enumerate(mids):
+            arms_c: dict[str, Any] = {
+                c: {
+                    "score": {"locked": True, "valid_scaffold": True, "baseline_runnable": True, "execution_ok": True, "primary_f1_with_mod": 0.2, "primary_heldout_smape": 0.25},
+                    "diagnostics": {"auto_scaffold_fallback": False},
+                }
+                for c in REQUIRED_V21_COMPARATORS
+            }
+            arms_c["Hegel_v2_Full"] = {
+                "relabeled_locked_xml_sha256": "9" * 64,
+                "locked_xml_sha256": "9" * 64,
+                "score": {"locked": True, "valid_scaffold": True, "baseline_runnable": True, "execution_ok": True, "primary_f1_with_mod": 0.35, "primary_heldout_smape": 0.12},
+                "diagnostics": {
+                    "auto_scaffold_fallback": False,
+                    "witness_repair_receipts": [{
+                        "parent_exec_hash": "p", "child_exec_hash": "c", "child_xml_sha256": "2" * 64,
+                        "named_witness": ws[0],
+                        "proposed_edit_before_fit": [{"reactants": ["B"], "products": ["C"]}],
+                        "proposed_edit_prefit_sha256": "3" * 64,
+                        "specific_constraint_resolved_post_refit": True,
+                        "is_minimal": True,
+                        "minimality_inconclusive": False,
+                        "nontrivial_on_nonempty_parent": True,
+                        "proper_subedits_tested": 2,
+                        "displaced_incumbent": (bad_case != "not_displaced"),
+                        "survived_lock": True,
+                        "lock_lineage_verified": True,
+                        "locked_winner_xml_sha256": "9" * 64,
+                        "lock_xml_lineage_chain": ["8" * 64, "9" * 64] if bad_case == "unverified_xml_lineage" else ["2" * 64, "9" * 64],
+                    }],
+                    "active_probe_receipts": [{
+                        "active_probe_status": "discriminating_probe_selected",
+                        "prospective": {"disputed_dependency": {"id": 1}, "target_observable": "A", "time_window": [0.0, 2.0], "incumbent_pred": {"m": 1.0}, "challenger_pred": {"m": 2.0}},
+                        "realized_update": {"prospective_prediction_error": {"incumbent_err": 0.2, "challenger_err": 0.02}, "probe_flipped_pair_decision": True},
+                    }],
+                },
+                "modifier_mismatch_audit": {"num_missing_truth_rpm": 2, "exact_match": 1, "details": []},
+            }
+            recs_case.append({"model_id": mid, "family_id": f"f_{idx}", "arms": arms_c})
+        g_bad = evaluate_v21_pilot10b_gates(recs_case, expected_model_ids=mids, scope="pilot_10b", integrity_flags=int_ok)
+        assert g_bad["gates"]["mechanism_receipts"]["qualified_witness_repair_count"] == 0, f"Failed on {bad_case}"
+
+    # 3. P0-12a: Codex's exact `1.15/0.85 = 1.3529` vs `0.85/1.15 * 1.70 = 1.2565` mixed-corner counterexample!
+    scaf_mc = _make_v21_scaffold_sbml([("X", 1.0, False), ("B", 1.0, True)])
+    sedml_mc = SedmlSpec(0.0, 0.0, 10.0, 80)
+    meds_mc = {"X": 1.0, "B": 1.0}
+    rx_in_u, _ = normalize_v21_reaction_spec(
+        {"reactants": [], "products": ["X"], "declared_modifiers": [], "kinetic_kind": "mass_action"},
+        ["X", "B"], ["X"], ["B"], meds_mc, set(),
+    )
+    rx_in_b, _ = normalize_v21_reaction_spec(
+        {"reactants": ["B"], "products": ["X"], "declared_modifiers": [], "kinetic_kind": "mass_action"},
+        ["X", "B"], ["X"], ["B"], meds_mc, set(),
+    )
+    rx_out_x, _ = normalize_v21_reaction_spec(
+        {"reactants": ["X"], "products": [], "declared_modifiers": [], "kinetic_kind": "mass_action"},
+        ["X", "B"], ["X"], ["B"], meds_mc, set(),
+    )
+    assert rx_in_u is not None and rx_in_b is not None and rx_out_x is not None
+    inc_mc_rxns = [dict(rx_in_u, rate=1.0), dict(rx_out_x, rate=1.0)]
+    chal_mc_rxns = [dict(rx_in_b, rate=1.70), dict(rx_out_x, rate=1.0)]
+    inc_mc_xml, inc_mc_pids = compile_v21_reactions_to_sbml(scaf_mc, inc_mc_rxns)
+    chal_mc_xml, chal_mc_pids = compile_v21_reactions_to_sbml(scaf_mc, chal_mc_rxns)
+
+    b_mc = ExperimentBroker(inc_mc_xml, scaf_mc, sedml_mc, budget=NumericalBudget(max_perts=2))
+    b_mc.get_baseline()
+    d_mc = compute_admitted_condition_digest(b_mc.observations)
+    inc_mc_ent = {
+        "candidate_id": "C0", "valid": True, "admitted_condition_digest": d_mc,
+        "rxns": inc_mc_rxns, "xml": inc_mc_xml, "xml_sha256": "a" * 64, "added_pids": inc_mc_pids,
+        "exec_key": make_v21_bundle_exec_key(inc_mc_rxns), "exec_hash": v21_bundle_exec_hash(inc_mc_rxns),
+        "train_smape": 0.0, "score": 0.004, "num_reactions": 2, "num_modifiers_total": 0,
+        "hard_tminus": {"eligible": True, "refuted": False},
+    }
+    chal_mc_ent = {
+        "candidate_id": "C1", "valid": True, "admitted_condition_digest": d_mc,
+        "rxns": chal_mc_rxns, "xml": chal_mc_xml, "xml_sha256": "b" * 64, "added_pids": chal_mc_pids,
+        "exec_key": make_v21_bundle_exec_key(chal_mc_rxns), "exec_hash": v21_bundle_exec_hash(chal_mc_rxns),
+        "train_smape": 0.02, "score": 0.024, "num_reactions": 2, "num_modifiers_total": 0,
+        "hard_tminus": {"eligible": True, "refuted": False},
+    }
+    _, note_mc, ctx_mc = select_v21_incumbent_challenger_active_probe(
+        b_mc, incumbent=inc_mc_ent, candidates=[inc_mc_ent, chal_mc_ent], current_digest=d_mc
+    )
+    assert note_mc["active_probe_status"] == "indistinguishable_fallback"
+    assert ctx_mc is None
+
+    # 4. P0-12b: Persistent prospective veto blocks displacement on later slots even without a fresh probe check!
+    inc_s2 = dict(inc_mc_ent, admitted_condition_digest="d2", train_smape=0.09, score=0.094)
+    chal_s2 = dict(chal_mc_ent, admitted_condition_digest="d2", train_smape=0.05, score=0.054)
+    vetoed_set = {(inc_s2["exec_hash"], chal_s2["exec_hash"])}
+    rep_vetoed = evaluate_challenger_earns_replacement(
+        inc_s2,
+        chal_s2,
+        arm="Hegel_v2_Full",
+        current_digest="d2",
+        prospective_probe_check=None,
+        vetoed_challenger_pairs=vetoed_set,
+    )
+    assert rep_vetoed["challenger_displaced_incumbent"] is False
+    assert rep_vetoed["reason"] == "challenger_persistently_vetoed_by_prior_prospective_probe"
+
+    # 5. P0-12c: Failed incumbent refit `(None, chal_s2)` MUST return `probe_flipped_pair_decision is False`!
+    t_g = np.linspace(0.0, 5.0, 20)
+    fake_obs_f = {"condition_id": "p1", "floating_species": ["X"], "time": t_g, "conc": {"X": np.ones(20) * 1.5}}
+    sim_i_f = {"time": t_g, "conc": {"X": np.ones(20) * 1.0}}
+    sim_c_f = {"time": t_g, "conc": {"X": np.ones(20) * 1.5}}
+    upd_failed_inc = evaluate_v21_prospective_probe_after_refit(
+        fake_obs_f,
+        {"active_probe_status": "discriminating_probe_selected", "separation_above_allowance": True},
+        {"incumbent": inc_mc_ent, "challenger": chal_mc_ent, "nominal_sims": (sim_i_f, sim_c_f), "target_observable": "X", "time_window": [0.0, 5.0]},
+        pre_refit_incumbent_exec_hash=inc_mc_ent["exec_hash"],
+        post_refit_incumbent_exec_hash=chal_s2["exec_hash"],
+        post_refit_pair_entries=(None, chal_s2),
+        arm="Hegel_v2_Full",
+        current_digest="d2",
+    )
+    assert upd_failed_inc["probe_flipped_pair_decision"] is False
+    assert upd_failed_inc["incumbent_refit_valid"] is False
+
+
+# ---------------------------------------------------------------------------
+# 24. Codex Pass 2 Regressions (Pillar 3): Full-Payload HMAC, Episode-Handle Binding, Per-Slot Ledger & 400-Species Prompt
+# ---------------------------------------------------------------------------
+
+def test_24_codex_pass2_full_hmac_episode_handle_slot_ledger_and_400sp_prompt() -> None:
+    """
+    Verifies Codex Pass 2 `P0-13` & `P1-2`:
+      1. Full-payload checkpoint HMAC rejects mutating `diagnostics` or `llm_slot_logs` token counts
+         while reusing the old `parent_checkpoint_hmac_sha256`!
+      2. `_load_valid_v21_checkpoint` rejects a valid signed `EPISODE_01` smoke checkpoint when
+         resuming a full cohort where `expected_episode_handle="EPISODE_10"`!
+      3. `reconcile_v21_live_launch_ledger` rejects two duplicate `slot: 0` rows against a checkpoint
+         reporting `slots 0 and 1` (`reconciled_ok is False`, `uncharged_calls >= 2`), and passes when
+         exact `(episode_handle, arm, slot)` rows match!
+      4. Valid `400`-floating-species scaffold (`S0..S399`) with baseline observation renders cleanly
+         `< 7,000` estimated input tokens with valid JSON and `0` mid-object truncations across ALL 6 arms!
+    """
+    scaf = _make_v21_scaffold_sbml([("S0", 2.0, False), ("S1", 0.5, False)])
+    rx_ok, _ = normalize_v21_reaction_spec(
+        {"reactants": ["S0"], "products": ["S1"], "declared_modifiers": [], "kinetic_kind": "mass_action"},
+        ["S0", "S1"], ["S0", "S1"], [], {"S0": 1.0, "S1": 1.0}, set(),
+    )
+    assert rx_ok is not None
+    rx_ok["rate"] = 0.35
+    valid_xml, _ = compile_v21_reactions_to_sbml(scaf, [rx_ok])
+    hmac_key = "12" * 32
+
+    ckpt_ok: dict[str, Any] = {
+        "version": "v2.1",
+        "status": "locked_complete",
+        "mode": "zero_paid_admission",
+        "model_id": "BIOMD0000000459",
+        "episode_handle": "EPISODE_01",
+        "arm": "Hegel_v2_Full",
+        "effort": "medium",
+        "release_manifest_sha256": "1" * 64,
+        "panel_manifest_sha256": "3" * 64,
+        "expected_slots": 4,
+        "actual_slots": 4,
+        "total_cli_launches": 0,
+        "live_cli_launches": 0,
+        "mock_slot_calls": 4,
+        "pred_xml": valid_xml,
+        "locked_xml_sha256": hashlib.sha256(valid_xml.encode("utf-8")).hexdigest(),
+        "relabeled_locked_xml_sha256": hashlib.sha256(valid_xml.encode("utf-8")).hexdigest(),
+        "abstained": False,
+        "parent_lock_confirmed": True,
+        "parent_predispatch_prompt_audits": 4,
+        "parent_zero_identifier_leak_audit": {"passed": True, "leak_count": 0, "audited_prompts": 4},
+        "llm_slot_logs": [
+            {
+                "slot": i, "cli_launches": 0, "live_cli_launches": 0, "mock_slot_calls": 1,
+                "is_mock_backend": True, "estimated_input_tokens": 1900, "zero_mid_object_truncation": True,
+            }
+            for i in range(4)
+        ],
+        "diagnostics": {"stale_finalist_count": 0, "mid_object_truncation_count": 0, "witness_repair_receipts": []},
+    }
+    ckpt_ok["parent_checkpoint_hmac_sha256"] = _compute_v21_checkpoint_hmac(ckpt_ok, hmac_key)
+
+    v_store = {"txt": ""}
+    v_path = Path("/virtual_pass2_p013/ckpt.json")
+    orig_ex, orig_rd = Path.exists, Path.read_text
+    with (
+        patch.object(Path, "exists", lambda self: True if self == v_path else orig_ex(self)),
+        patch.object(Path, "read_text", lambda self, *a, **kw: v_store["txt"] if self == v_path else orig_rd(self, *a, **kw)),
+    ):
+        # 2. Valid signed `EPISODE_01` checkpoint MUST be rejected when `expected_episode_handle="EPISODE_10"`!
+        v_store["txt"] = json.dumps(ckpt_ok)
+        assert _load_valid_v21_checkpoint(
+            v_path, expected_mode="zero_paid_admission", expected_model_id="BIOMD0000000459",
+            expected_episode_handle="EPISODE_10",
+            expected_arm="Hegel_v2_Full", expected_effort="medium",
+            expected_manifest_sha256="3" * 64, expected_release_manifest_sha256="1" * 64,
+            expected_partial_xml=scaf, hmac_secret_hex=hmac_key, expected_slots=4,
+        ) is None
+
+        # 1a. Mutating `diagnostics` without re-signing with private HMAC MUST fail!
+        tampered_diag = json.loads(json.dumps(ckpt_ok))
+        tampered_diag["diagnostics"]["witness_repair_receipts"] = [{"forged": True}]
+        v_store["txt"] = json.dumps(tampered_diag)
+        assert _load_valid_v21_checkpoint(
+            v_path, expected_mode="zero_paid_admission", expected_model_id="BIOMD0000000459",
+            expected_episode_handle="EPISODE_01",
+            expected_arm="Hegel_v2_Full", expected_effort="medium",
+            expected_manifest_sha256="3" * 64, expected_release_manifest_sha256="1" * 64,
+            expected_partial_xml=scaf, hmac_secret_hex=hmac_key, expected_slots=4,
+        ) is None
+
+        # 1b. Mutating `llm_slot_logs[0]["estimated_input_tokens"]` without re-signing MUST fail!
+        tampered_slots = json.loads(json.dumps(ckpt_ok))
+        tampered_slots["llm_slot_logs"][0]["estimated_input_tokens"] = 1234
+        v_store["txt"] = json.dumps(tampered_slots)
+        assert _load_valid_v21_checkpoint(
+            v_path, expected_mode="zero_paid_admission", expected_model_id="BIOMD0000000459",
+            expected_episode_handle="EPISODE_01",
+            expected_arm="Hegel_v2_Full", expected_effort="medium",
+            expected_manifest_sha256="3" * 64, expected_release_manifest_sha256="1" * 64,
+            expected_partial_xml=scaf, hmac_secret_hex=hmac_key, expected_slots=4,
+        ) is None
+
+    # 3. Per-slot launch ledger reconciliation: two duplicate `slot: 0` rows vs `slots 0 and 1` MUST fail!
+    cell_two_slots = [{
+        "cell_kind": "paid",
+        "episode_handle": "EPISODE_02",
+        "arm": "Hegel_v2_Full",
+        "live_cli_launches": 2,
+        "total_cli_launches": 2,
+        "llm_slot_logs": [
+            {"slot": 0, "cli_launches": 1, "live_cli_launches": 1},
+            {"slot": 1, "cli_launches": 1, "live_cli_launches": 1},
+            {"slot": 2, "cli_launches": 0, "live_cli_launches": 0},
+            {"slot": 3, "cli_launches": 0, "live_cli_launches": 0},
+        ],
+    }]
+    v_led = Path("/virtual_pass2_p013/ledger.jsonl")
+    dup_slot0_txt = "\n".join([
+        json.dumps({"account": PINNED_CODEX_ACCOUNT, "episode_handle": "EPISODE_02", "arm": "Hegel_v2_Full", "slot": 0}),
+        json.dumps({"account": PINNED_CODEX_ACCOUNT, "episode_handle": "EPISODE_02", "arm": "Hegel_v2_Full", "slot": 0}),
+    ])
+    exact_slots_txt = "\n".join([
+        json.dumps({"account": PINNED_CODEX_ACCOUNT, "episode_handle": "EPISODE_02", "arm": "Hegel_v2_Full", "slot": 0}),
+        json.dumps({"account": PINNED_CODEX_ACCOUNT, "episode_handle": "EPISODE_02", "arm": "Hegel_v2_Full", "slot": 1}),
+    ])
+    led_store = {"txt": dup_slot0_txt}
+    with (
+        patch.object(Path, "exists", lambda self: True if self == v_led else orig_ex(self)),
+        patch.object(Path, "read_text", lambda self, *a, **kw: led_store["txt"] if self == v_led else orig_rd(self, *a, **kw)),
+    ):
+        rec_dup = reconcile_v21_live_launch_ledger(cell_two_slots, v_led)
+        assert rec_dup["reconciled_ok"] is False
+        assert rec_dup["slot_excess"] == 1 and rec_dup["slot_shortfall"] == 1
+        assert rec_dup["uncharged_calls"] >= 2
+
+        led_store["txt"] = exact_slots_txt
+        rec_exact = reconcile_v21_live_launch_ledger(cell_two_slots, v_led)
+        assert rec_exact["reconciled_ok"] is True
+        assert rec_exact["uncharged_calls"] == 0
+
+    # 4. P1-2: 400-floating-species scaffold (`S0..S399`) renders `< 7,000` tokens with valid JSON across all 6 arms!
+    sp400 = [f"S{i}" for i in range(400)]
+    t400 = np.linspace(0.0, 5.0, 21)
+    obs400 = [{
+        "condition_id": "baseline",
+        "overrides": {},
+        "time": t400,
+        "floating_species": sp400,
+        "conc": {s: np.linspace(1.0 + 0.01 * (i % 10), 0.2, 21) for i, s in enumerate(sp400)},
+        "amount": {s: np.linspace(1.0 + 0.01 * (i % 10), 0.2, 21) for i, s in enumerate(sp400)},
+    }]
+    dig400 = compute_admitted_condition_digest(obs400)
+    scaf_summ_400 = {
+        "floating_species": sp400,
+        "pure_reaction_species": sp400,
+        "boundary_species": [f"B{i}" for i in range(40)],
+        "constant_species": [],
+        "species_comp": {s: "C0" for s in sp400},
+        "species_has_only_sub": {s: False for s in sp400},
+        "comp_volumes": {"C0": 1.0},
+        "initial_values": {s: 1.0 for s in sp400},
+        "num_retained_reactions": 0,
+        "retained_reactions": [],
+    }
+    menu400 = [{"condition_id": f"{s}=0.5", "species": s, "dose": 0.5, "overrides": {s: 0.5}} for s in sp400[:60]]
+    inc400 = {
+        "candidate_id": "C0",
+        "valid": True,
+        "admitted_condition_digest": dig400,
+        "exec_hash": "a" * 16,
+        "source_tag": "native_400sp",
+        "emitted_support": [{"reactants": ["S0"], "products": ["S1"], "declared_modifiers": [], "kinetic_kind": "mass_action"}],
+        "train_smape": 0.05,
+        "per_condition_smape": {"baseline": 0.05},
+        "per_species_smape": {s: 0.05 for s in sp400},
+        "score": 0.054,
+        "hard_tminus": {"eligible": True, "refuted": False},
+    }
+    for arm_400 in V21_PAID_SIX_ARMS:
+        p400, tel400 = render_v21_schema_aware_prompt(
+            arm=arm_400,
+            slot=0,
+            episode_handle="EPISODE_01",
+            current_digest=dig400,
+            scaffold_summary=scaf_summ_400,
+            observations=obs400,
+            action_menu=menu400,
+            budget_receipt={"forward_sims": 10, "max_forward_sims": 2048},
+            incumbent_entry=inc400,
+            challenger_entries=[],
+            challenger_notes={},
+            archive_candidates=[inc400],
+            top_primitives=[],
+            purchased_probe_outcomes=[],
+            call_feedback_history=[],
+        )
+        assert TRUNCATION_MARKER not in p400
+        assert int(tel400["estimated_input_tokens"]) < V21_HARD_MAX_INPUT_TOKENS
+        body400 = p400.split("EPISODE_CONTEXT_JSON:\n", 1)[1].split("\n", 1)[0]
+        parsed400 = json.loads(body400)
+        assert parsed400["public_scaffold"]["total_floating_species_count"] == 400
+
 

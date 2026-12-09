@@ -48,6 +48,7 @@ from __future__ import annotations
 from fractions import Fraction
 import hashlib
 import inspect
+import itertools
 import json
 import math
 import re
@@ -117,12 +118,37 @@ V21_RESERVE_FORWARD_SIMS = 160
 V21_RESERVE_COMPILED_STRUCTS = 14
 V21_RESERVE_SUPPORT_EVALS = 240
 
-DONOR_ENABLED_ARMS = frozenset({"Static_Indexed_Union", "Hegel_v2_NoTminus", "Hegel_v2_Full"})
-HARD_TMINUS_ARMS = frozenset({"Hegel_v2_NoTplus_NoActive", "Hegel_v2_Full"})
-DECISION_ACTIVE_ARMS = frozenset({"Static_Indexed_Union", "Hegel_v2_NoTminus", "Hegel_v2_Full"})
-LLM_PROBE_CHOICE_ARMS = frozenset({"Flat_ReAct", "Flat_Reflexion"})
-REFLECTIVE_INCUMBENT_ARMS = frozenset(
-    {"Flat_Reflexion", "Hegel_v2_NoTminus", "Hegel_v2_NoTplus_NoActive", "Hegel_v2_Full"}
+# Clean v2.1 6-Arm Paid Matrix (`ROADMAP_UPDATE` — cross-model T+ donor transfer permanently cut):
+V21_PAID_SIX_ARMS: tuple[str, ...] = (
+    "Flat_ReAct",
+    "Flat_Reflexion",
+    "Static_PreProbe1_Union",
+    "Hegel_v2_NoTminus",
+    "Hegel_v2_NoActive",
+    "Hegel_v2_Full",
+)
+_V21_LEGACY_ARM_ALIASES: dict[str, str] = {
+    "Static_Indexed_Union": "Static_PreProbe1_Union",
+    "Hegel_v2_NoTplus_NoActive": "Hegel_v2_NoActive",
+}
+
+
+def canonicalize_v21_arm_name(arm: str) -> str:
+    """Normalizes legacy v2.0 arm aliases onto the clean v2.1 dialectical 6-arm names."""
+    a_str = str(arm)
+    return _V21_LEGACY_ARM_ALIASES.get(a_str, a_str)
+
+
+DONOR_ENABLED_ARMS: frozenset[str] = frozenset()
+STATIC_PREPROBE1_ARMS: frozenset[str] = frozenset({"Static_PreProbe1_Union", "Static_Indexed_Union"})
+PASSIVE_PROBE_ARMS: frozenset[str] = frozenset({"Hegel_v2_NoActive", "Hegel_v2_NoTplus_NoActive"})
+HARD_TMINUS_ARMS: frozenset[str] = frozenset({"Hegel_v2_NoActive", "Hegel_v2_NoTplus_NoActive", "Hegel_v2_Full"})
+DECISION_ACTIVE_ARMS: frozenset[str] = frozenset(
+    {"Static_PreProbe1_Union", "Static_Indexed_Union", "Hegel_v2_NoTminus", "Hegel_v2_Full"}
+)
+LLM_PROBE_CHOICE_ARMS: frozenset[str] = frozenset({"Flat_ReAct", "Flat_Reflexion"})
+REFLECTIVE_INCUMBENT_ARMS: frozenset[str] = frozenset(
+    {"Flat_Reflexion", "Hegel_v2_NoTminus", "Hegel_v2_NoActive", "Hegel_v2_NoTplus_NoActive", "Hegel_v2_Full"}
 )
 
 V21_HISTORICAL_STAGE05_CONTROLS: tuple[str, ...] = (
@@ -140,9 +166,9 @@ V21_ALL_CONTROL_ARMS: tuple[str, ...] = V21_HISTORICAL_STAGE05_CONTROLS + V21_EN
 REQUIRED_V21_COMPARATORS: tuple[str, ...] = (
     "Flat_ReAct",
     "Flat_Reflexion",
-    "Static_Indexed_Union",
+    "Static_PreProbe1_Union",
     "Hegel_v2_NoTminus",
-    "Hegel_v2_NoTplus_NoActive",
+    "Hegel_v2_NoActive",
     "Scaffold_Only_Shortcut",
     "Native_SINDy_B2",
     "Classical_SINDy_Tminus",
@@ -174,7 +200,6 @@ V21_FROZEN_GATE_SPECS: dict[str, dict[str, Any]] = {
         "f1_tie_tol": 1e-12,
         "min_witness_repair_models": 3,
         "min_nontrivial_witness_repair_models": 1,
-        "min_donor_retention_models": 2,
         "min_active_discrimination_models": 2,
     },
     "final_15": {
@@ -187,7 +212,6 @@ V21_FROZEN_GATE_SPECS: dict[str, dict[str, Any]] = {
         "f1_tie_tol": 1e-12,
         "min_witness_repair_models": 4,
         "min_nontrivial_witness_repair_models": 2,
-        "min_donor_retention_models": 3,
         "min_active_discrimination_models": 3,
     },
     "pooled_25": {
@@ -200,24 +224,18 @@ V21_FROZEN_GATE_SPECS: dict[str, dict[str, Any]] = {
         "f1_tie_tol": 1e-12,
         "min_witness_repair_models": 7,
         "min_nontrivial_witness_repair_models": 3,
-        "min_donor_retention_models": 5,
         "min_active_discrimination_models": 5,
     },
 }
 
 
 # ---------------------------------------------------------------------------
-# Lazy / Direct Imports for Pillar-1 (`v21_compiler`) & Pillar-2 (`v21_tplus_motifs`)
+# Lazy / Direct Imports for Pillar-1 (`v21_compiler`)
 # ---------------------------------------------------------------------------
 
 def _load_v21_compiler():
     from hegel_v2_scigym import v21_compiler
     return v21_compiler
-
-
-def _load_v21_tplus():
-    from hegel_v2_scigym import v21_tplus_motifs
-    return v21_tplus_motifs
 
 
 def _call_verify_witness_repair_minimality(
@@ -877,9 +895,14 @@ class V21CurrentConditionArchive:
             })
             return reg, True
 
-        # Exact same executable support survived on the new condition digest -> preserve `old_cid` unless `new_ek` already mapped
+        # Exact same executable support survived on the new condition digest -> preserve `old_cid` & XML lineage chain!
         upd = dict(refitted_entry)
         upd["candidate_id"] = self.exec_key_to_cid.get(new_ek, old_cid)
+        prev_chain = list(old_entry.get("lineage_xml_sha256s") or ([str(old_entry["xml_sha256"])] if old_entry.get("xml_sha256") else []))
+        cur_sha = str(upd.get("xml_sha256") or "")
+        if cur_sha and cur_sha not in prev_chain:
+            prev_chain.append(cur_sha)
+        upd["lineage_xml_sha256s"] = prev_chain
         reg = self.register(upd)
         return reg, False
 
@@ -978,11 +1001,6 @@ def serialize_v21_reaction_for_prompt(rx: dict[str, Any]) -> dict[str, Any]:
         out["fitted_rate"] = float(f"{float(rx['rate']):.6g}")
     if "rate_rev" in rx and rx["rate_rev"] is not None:
         out["fitted_rate_rev"] = float(f"{float(rx['rate_rev']):.6g}")
-    if rx.get("transport_provenance"):
-        pv = rx["transport_provenance"]
-        mid_val = pv.get("motif_id") or pv.get("template_hash")
-        if mid_val:
-            out["donor_motif_id"] = str(mid_val)[:48]
     return out
 
 
@@ -1064,15 +1082,13 @@ def fit_and_evaluate_v21_candidate_bundle(
     candidate_id: str,
     source_tag: str,
     exporter_policy: str = "preserve",
-    donor_motif_provenance: dict[str, Any] | None = None,
-    allow_inline_provenance: bool = False,
     allow_use_reserved_budget: bool = False,
 ) -> dict[str, Any]:
     """
     Uniform v2.1 Shared Numerical Adapter across ALL 6 paid arms & v2.1 engine-matched controls:
       1. Normalizes each reaction via `normalize_v21_reaction_spec` (decoupled stoichiometry w/ multiplicity,
          `kinetic_spec`, `declared_modifiers`, boundary species participants, reversible reactions,
-         and optional `shared_param_group`).
+         and optional `shared_param_group`; strips any untrusted provenance keys).
       2. Deduplicates by `make_v21_reaction_exec_key`.
       3. Calls `fit_v21_reaction_bundle` charging `broker.budget` (`simulate_fn` + `charge_support_fn`).
       4. Stamps the resulting candidate with `(exec_key, exec_hash, admitted_condition_digest=current_digest)`.
@@ -1092,15 +1108,14 @@ def fit_and_evaluate_v21_candidate_bundle(
     rejected_schema: list[dict[str, Any]] = []
     unique_defs: list[dict[str, Any]] = []
     seen_rk: set[tuple] = set()
-    prov_by_rk: dict[tuple, dict[str, Any]] = {}
 
     for idx_r, raw_rx in enumerate(raw_reactions):
         if not isinstance(raw_rx, dict):
             rejected_schema.append({"reaction_idx": idx_r, "reason": "non_dict_reaction"})
             continue
         clean_raw = dict(raw_rx)
-        if not allow_inline_provenance:
-            clean_raw.pop("transport_provenance", None)
+        clean_raw.pop("transport_provenance", None)
+        clean_raw.pop("donor_motif_id", None)
         norm_rx, status = comp.normalize_v21_reaction_spec(
             clean_raw,
             allowed_species,
@@ -1114,20 +1129,12 @@ def fit_and_evaluate_v21_candidate_bundle(
             rejected_schema.append({"reaction_idx": idx_r, "reason": status})
             continue
         norm_rx = dict(norm_rx)
-        if not allow_inline_provenance:
-            norm_rx.pop("transport_provenance", None)
+        norm_rx.pop("transport_provenance", None)
+        norm_rx.pop("donor_motif_id", None)
         rk = comp.make_v21_reaction_exec_key(norm_rx)
         if rk in seen_rk:
             continue
         seen_rk.add(rk)
-        pv = (
-            (clean_raw.get("transport_provenance") or norm_rx.get("transport_provenance"))
-            if allow_inline_provenance
-            else None
-        ) or donor_motif_provenance
-        if pv is not None:
-            norm_rx["transport_provenance"] = dict(pv)
-            prov_by_rk[rk] = dict(pv)
         unique_defs.append(norm_rx)
 
     if not unique_defs:
@@ -1181,11 +1188,8 @@ def fit_and_evaluate_v21_candidate_bundle(
         )
     ]
     for fr in fitted_rxns:
-        if not allow_inline_provenance and donor_motif_provenance is None:
-            fr.pop("transport_provenance", None)
-        rk = comp.make_v21_reaction_exec_key(fr)
-        if "transport_provenance" not in fr and rk in prov_by_rk:
-            fr["transport_provenance"] = dict(prov_by_rk[rk])
+        fr.pop("transport_provenance", None)
+        fr.pop("donor_motif_id", None)
 
     surviving_rks = {comp.make_v21_reaction_exec_key(r) for r in fitted_rxns}
     dropped_zero = [
@@ -1289,9 +1293,8 @@ def fit_and_evaluate_v21_candidate_bundle(
         "num_modifiers_total": total_mods,
         "score": sci_score,
         "polished": False,
+        "lineage_xml_sha256s": [hashlib.sha256(cand_xml.encode("utf-8")).hexdigest()],
     }
-    if donor_motif_provenance is not None:
-        entry["donor_motif_provenance"] = dict(donor_motif_provenance)
     if arm in HARD_TMINUS_ARMS:
         entry["hard_tminus"] = certify_v21_hard_tminus_on_broker(broker, cand_xml)
     return entry
@@ -1425,9 +1428,14 @@ def polish_v21_candidate_training_admitted(
                     r["rate"] = pid_to_val[r["param_id"]]
                 if r.get("rev_param_id") in pid_to_val:
                     r["rate_rev"] = pid_to_val[r["rev_param_id"]]
+            new_xml_sha = hashlib.sha256(cand_xml.encode("utf-8")).hexdigest()
+            prev_chain = list(entry.get("lineage_xml_sha256s") or ([str(entry["xml_sha256"])] if entry.get("xml_sha256") else []))
+            if new_xml_sha not in prev_chain:
+                prev_chain.append(new_xml_sha)
             updated = dict(entry)
             updated["xml"] = cand_xml
-            updated["xml_sha256"] = hashlib.sha256(cand_xml.encode("utf-8")).hexdigest()
+            updated["xml_sha256"] = new_xml_sha
+            updated["lineage_xml_sha256s"] = prev_chain
             updated["rxns"] = new_rxns
             updated["emitted_support"] = [serialize_v21_reaction_for_prompt(r) for r in new_rxns]
             updated["train_smape"] = new_smape
@@ -1525,10 +1533,10 @@ def _summarize_v21_observations_for_prompt(
 
 def _sanitize_card_reaction(rx_ser: dict[str, Any]) -> dict[str, Any]:
     out = dict(rx_ser)
+    out.pop("transport_provenance", None)
+    out.pop("donor_motif_id", None)
     if "shared_param_group" in out and out["shared_param_group"] is not None:
         out["shared_param_group"] = str(out["shared_param_group"])[:24]
-    if "donor_motif_id" in out and out["donor_motif_id"] is not None:
-        out["donor_motif_id"] = str(out["donor_motif_id"])[:48]
     return out
 
 
@@ -1685,7 +1693,7 @@ def render_v21_schema_aware_prompt(
         }
 
     if slot in (0, 1, 2):
-        if arm == "Static_Indexed_Union" and slot >= 1:
+        if arm in STATIC_PREPROBE1_ARMS and slot >= 1:
             schema_fields["prioritize_candidate_ids"] = ["C0", "C1"]
         else:
             schema_fields["candidate_bundles"] = [
@@ -1722,7 +1730,7 @@ def render_v21_schema_aware_prompt(
             "ID of current-condition candidate to lock (retain incumbent unless a challenger earned replacement; "
             "must have eligible_to_lock=true in hard-T- arms)"
         )
-        if arm != "Static_Indexed_Union":
+        if arm not in STATIC_PREPROBE1_ARMS:
             schema_fields["final_edit_reactions"] = []
         schema_fields["ablate_modifiers"] = []
 
@@ -1741,7 +1749,7 @@ def render_v21_schema_aware_prompt(
         f"- Archive hygiene: ONLY candidates fitted on the exact current `admitted_condition_digest` are eligible. "
         f"Make any challenger EARN incumbent replacement on committed predictions and current-condition residuals.\n"
     )
-    if arm == "Static_Indexed_Union" and slot >= 1:
+    if arm in STATIC_PREPROBE1_ARMS and slot >= 1:
         header += (
             "- STATIC INDEX RULE: Candidate universe was frozen before Probe 1 (`static_index_sha256`). "
             "Re-rank/select strictly within frozen current-condition candidates.\n"
@@ -1767,8 +1775,8 @@ def render_v21_schema_aware_prompt(
         "live_witness_repair_clauses": 0,
         "structured_reflection_ledger": 0,
         "available_legal_probes": 0,
-        "retrieved_donor_motif_cards": 0,
         "scaffold_retained_reactions": 0,
+        "scaffold_secondary_species": 0,
         "observation_secondary_species": 0,
         "purchased_probe_outcomes": 0,
         "challenger_candidates": 0,
@@ -1803,13 +1811,6 @@ def render_v21_schema_aware_prompt(
     if arm in REFLECTIVE_INCUMBENT_ARMS:
         omitted_entries["structured_reflection_ledger"] += max(0, len(raw_refl) - len(keep_refl))
 
-    # At most 1 donor motif card per challenger slot (= max 2 connected 2-reaction motif cards!)
-    max_motif_cards = max(1, min(2, len(capped_challengers) if capped_challengers else 2))
-    raw_motifs = list(donor_motif_cards or [])
-    keep_motifs = list(raw_motifs[:max_motif_cards]) if arm in DONOR_ENABLED_ARMS else []
-    if arm in DONOR_ENABLED_ARMS:
-        omitted_entries["retrieved_donor_motif_cards"] += max(0, len(raw_motifs) - len(keep_motifs))
-
     # Start with full legal probes if <= 16, else species-balanced shortlist of 12
     keep_probes = list(raw_avail_probes) if len(raw_avail_probes) <= 16 else list(shortlist_probes)
     omitted_entries["available_legal_probes"] += max(0, len(raw_avail_probes) - len(keep_probes))
@@ -1820,14 +1821,55 @@ def render_v21_schema_aware_prompt(
     raw_ret_rxns = list(scaffold_summary.get("retained_reactions") or [])
     keep_ret_rxns_cap = len(raw_ret_rxns)
     obs_sp_cap: int | None = None
+    scaffold_sp_cap: int | None = None
     compact_cand_sp = False
     cand_rxn_cap: int | None = None
+
+    # Build deterministic priority ordering of species (highest incumbent residuals / trajectory span / probed first)
+    inc_sp_res = dict((incumbent_entry or {}).get("per_species_smape") or {})
+    base_conc_map = dict(observations[0].get("conc") or {}) if observations else {}
+
+    def _sp_priority_key(sp_id: str) -> tuple[float, float, str]:
+        res_v = float(inc_sp_res.get(sp_id, 0.0))
+        arr = base_conc_map.get(sp_id)
+        span_v = float(np.ptp(arr)) if arr is not None and len(arr) > 0 else 0.0
+        return (-res_v, -span_v, str(sp_id))
 
     def _assemble_context() -> dict[str, Any]:
         scaf = dict(scaffold_summary)
         if keep_ret_rxns_cap < len(raw_ret_rxns):
             scaf["retained_reactions"] = list(raw_ret_rxns[:keep_ret_rxns_cap])
             scaf["omitted_retained_reactions_count"] = len(raw_ret_rxns) - keep_ret_rxns_cap
+
+        omitted_scaf_sp = 0
+        if scaffold_sp_cap is not None:
+            raw_pure = [str(s) for s in (scaf.get("pure_reaction_species") or [])]
+            raw_bnd = [str(s) for s in (scaf.get("boundary_species") or [])]
+            raw_flt = [str(s) for s in (scaf.get("floating_species") or [])]
+            raw_cst = [str(s) for s in (scaf.get("constant_species") or [])]
+            prio_pure = sorted(raw_pure, key=_sp_priority_key)[:scaffold_sp_cap]
+            prio_bnd = sorted(raw_bnd)[: max(4, scaffold_sp_cap // 2)]
+            kept_sp_set = set(prio_pure) | set(prio_bnd)
+            if len(raw_pure) > len(prio_pure):
+                omitted_scaf_sp += len(raw_pure) - len(prio_pure)
+                scaf["pure_reaction_species"] = sorted(prio_pure)
+                scaf["total_pure_reaction_species_count"] = len(raw_pure)
+                scaf["omitted_pure_reaction_species_count"] = len(raw_pure) - len(prio_pure)
+            if len(raw_bnd) > len(prio_bnd):
+                omitted_scaf_sp += len(raw_bnd) - len(prio_bnd)
+                scaf["boundary_species"] = prio_bnd
+                scaf["total_boundary_species_count"] = len(raw_bnd)
+                scaf["omitted_boundary_species_count"] = len(raw_bnd) - len(prio_bnd)
+            if len(raw_flt) > scaffold_sp_cap:
+                scaf["floating_species"] = [s for s in raw_flt if s in kept_sp_set][:scaffold_sp_cap]
+                scaf["total_floating_species_count"] = len(raw_flt)
+            if len(raw_cst) > max(4, scaffold_sp_cap // 2):
+                scaf["constant_species"] = raw_cst[: max(4, scaffold_sp_cap // 2)]
+                scaf["total_constant_species_count"] = len(raw_cst)
+            for map_k in ("species_comp", "species_has_only_sub", "initial_values"):
+                if isinstance(scaf.get(map_k), dict) and len(scaf[map_k]) > len(kept_sp_set):
+                    scaf[map_k] = {k: v for k, v in scaf[map_k].items() if k in kept_sp_set}
+        omitted_entries["scaffold_secondary_species"] = omitted_scaf_sp
 
         obs_summ, omitted_obs_sp = _summarize_v21_observations_for_prompt(
             keep_obs, max_species_detail=obs_sp_cap
@@ -1883,9 +1925,7 @@ def render_v21_schema_aware_prompt(
         }
         if arm in REFLECTIVE_INCUMBENT_ARMS:
             ctx["structured_reflection_ledger"] = keep_refl
-        if arm in DONOR_ENABLED_ARMS:
-            ctx["retrieved_donor_motif_cards"] = keep_motifs
-        if arm == "Static_Indexed_Union" and static_index_meta is not None:
+        if arm in STATIC_PREPROBE1_ARMS and static_index_meta is not None:
             ctx["static_frozen_index"] = static_index_meta
         if arm in HARD_TMINUS_ARMS:
             ctx["refuted_repair_queue"] = [
@@ -1947,10 +1987,6 @@ def render_v21_schema_aware_prompt(
             keep_prims.pop()
             omitted_entries["top_common_primitives"] += 1
             dropped_something = True
-        elif len(keep_motifs) > 1:
-            keep_motifs.pop()
-            omitted_entries["retrieved_donor_motif_cards"] += 1
-            dropped_something = True
         elif keep_ret_rxns_cap > 8:
             step_drop = max(1, keep_ret_rxns_cap - max(8, keep_ret_rxns_cap // 2))
             keep_ret_rxns_cap -= step_drop
@@ -1961,6 +1997,9 @@ def render_v21_schema_aware_prompt(
             dropped_something = True
         elif obs_sp_cap is None or obs_sp_cap > 6:
             obs_sp_cap = 10 if obs_sp_cap is None else max(6, obs_sp_cap - 2)
+            dropped_something = True
+        elif scaffold_sp_cap is None and len(scaffold_summary.get("pure_reaction_species") or []) > 48:
+            scaffold_sp_cap = 48
             dropped_something = True
         elif keep_ret_rxns_cap > 0:
             omitted_entries["scaffold_retained_reactions"] += keep_ret_rxns_cap
@@ -1978,10 +2017,6 @@ def render_v21_schema_aware_prompt(
             keep_wclauses.pop()
             omitted_entries["live_witness_repair_clauses"] += 1
             dropped_something = True
-        elif keep_motifs:
-            keep_motifs.pop()
-            omitted_entries["retrieved_donor_motif_cards"] += 1
-            dropped_something = True
         elif len(keep_refl) > 1:
             keep_refl.pop(0)
             omitted_entries["structured_reflection_ledger"] += 1
@@ -1992,6 +2027,15 @@ def render_v21_schema_aware_prompt(
             dropped_something = True
         elif obs_sp_cap is None or obs_sp_cap > 2:
             obs_sp_cap = 4 if obs_sp_cap is None else max(2, obs_sp_cap - 2)
+            dropped_something = True
+        elif (
+            (scaffold_sp_cap is None or scaffold_sp_cap > 8)
+            and (
+                len(scaffold_summary.get("pure_reaction_species") or []) > 8
+                or len(scaffold_summary.get("floating_species") or []) > 8
+            )
+        ):
+            scaffold_sp_cap = 32 if scaffold_sp_cap is None else max(8, scaffold_sp_cap // 2)
             dropped_something = True
         elif cand_rxn_cap is None or cand_rxn_cap > 2:
             cand_rxn_cap = 8 if cand_rxn_cap is None else max(2, cand_rxn_cap // 2)
@@ -2081,19 +2125,20 @@ def evaluate_challenger_earns_replacement(
     arm: str,
     current_digest: str,
     prospective_probe_check: dict[str, Any] | None = None,
+    vetoed_challenger_pairs: set[tuple[str, str]] | None = None,
 ) -> dict[str, Any]:
     """
-    Enforces "Make the incumbent earn its replacement" (`03_web_diagnosis.md` Q2.1 & Neg-Control 1):
+    Enforces "Make the incumbent earn its replacement" (`03_web_diagnosis.md` Q2.1, Neg-Control 1, & P0-12):
       - Challenger MUST be valid on `current_digest` and structurally distinct from `incumbent`.
       - In hard-T- arms, a refuted challenger NEVER displaces an eligible incumbent, whereas an eligible
         challenger ALWAYS displaces a refuted incumbent!
+      - Persistent prospective veto (P0-12): once an applicable prospective check vetoes `(inc_exec_hash, chal_exec_hash)`,
+        that challenger CANNOT displace that incumbent on later slots unless the incumbent itself is refuted!
       - Otherwise, challenger earns replacement ONLY IF:
           (a) It did NOT lose a prospective probe check against the incumbent by > 0.01 SMAPE, AND
           (b) Either it reduces current-condition `train_smape` by MORE than the complexity parsimony margin
               `0.005 * max(0, delta_rxns) + 0.0025 * max(0, delta_mods) + 1e-3`, OR it achieves strictly
               lower structural complexity (`delta_rxns < 0` or `delta_mods < 0`) within `0.003` SMAPE!
-      - Guarantees Negative Control 1 (`incumbent_already_correct`): when the incumbent already reproduces
-        the trajectory (`train_smape ~ 0`), a bloated transferred edit (`delta_rxns > 0`) CANNOT displace it!
     """
     if challenger is None or not challenger.get("valid"):
         return {"challenger_displaced_incumbent": False, "reason": "invalid_challenger"}
@@ -2114,6 +2159,14 @@ def evaluate_challenger_earns_replacement(
     if challenger["exec_key"] == incumbent["exec_key"]:
         return {"challenger_displaced_incumbent": False, "reason": "identical_executable_structure"}
 
+    inc_eh = str(incumbent.get("exec_hash", ""))
+    chal_eh = str(challenger.get("exec_hash", ""))
+    if vetoed_challenger_pairs is not None and (inc_eh, chal_eh) in vetoed_challenger_pairs:
+        return {
+            "challenger_displaced_incumbent": False,
+            "reason": "challenger_persistently_vetoed_by_prior_prospective_probe",
+        }
+
     if prospective_probe_check is not None:
         inner_chk = (
             prospective_probe_check.get("prospective_prediction_error")
@@ -2125,14 +2178,16 @@ def evaluate_challenger_earns_replacement(
             or (isinstance(inner_chk, dict) and inner_chk.get("applicable", True) and "incumbent_err" in inner_chk)
         )
         if is_app and isinstance(inner_chk, dict):
+            contested_inc_hash = inner_chk.get("contested_incumbent_exec_hash")
             contested_chal_hash = inner_chk.get("contested_challenger_exec_hash")
             contested_chal_cid = inner_chk.get("contested_challenger_id")
+            applies_to_this_inc = contested_inc_hash is None or inc_eh == str(contested_inc_hash)
             applies_to_this_chal = (
                 contested_chal_hash is None
-                or str(challenger.get("exec_hash", "")) == str(contested_chal_hash)
+                or chal_eh == str(contested_chal_hash)
                 or (contested_chal_cid is not None and str(challenger.get("candidate_id", "")) == str(contested_chal_cid))
             )
-            if applies_to_this_chal:
+            if applies_to_this_inc and applies_to_this_chal:
                 inc_p_err = inner_chk.get("incumbent_err")
                 chal_p_err = inner_chk.get("challenger_err")
                 if (
@@ -2140,6 +2195,8 @@ def evaluate_challenger_earns_replacement(
                     and isinstance(chal_p_err, (int, float))
                     and float(chal_p_err) > float(inc_p_err) + 0.01
                 ):
+                    if vetoed_challenger_pairs is not None and inc_eh and chal_eh:
+                        vetoed_challenger_pairs.add((inc_eh, chal_eh))
                     return {
                         "challenger_displaced_incumbent": False,
                         "reason": "challenger_failed_prospective_probe_prediction",
@@ -2190,6 +2247,61 @@ def _describe_disputed_dependency(incumbent: dict[str, Any], challenger: dict[st
         "incumbent_only_reactions": inc_only[:4],
         "challenger_only_reactions": chal_only[:4],
     }
+
+
+def _scale_xml_rates_per_param(sbml_xml: str, pid_to_factor: dict[str, float]) -> str | None:
+    """
+    Scales multiple rate parameters simultaneously by individual factors `{pid: factor}` in one XML copy,
+    checking both global `Model` parameters and local `KineticLaw` parameters, and failing closed (`None`)
+    if ANY requested parameter ID is missing, unset, or non-finite!
+    """
+    if not pid_to_factor:
+        return sbml_xml
+    doc = libsbml.readSBMLFromString(sbml_xml)
+    model = doc.getModel() if doc is not None else None
+    if model is None:
+        return None
+    matched: set[str] = set()
+    for i in range(model.getNumParameters()):
+        p = model.getParameter(i)
+        pid = p.getId()
+        if pid in pid_to_factor:
+            if not p.isSetValue():
+                return None
+            nv = float(p.getValue()) * float(pid_to_factor[pid])
+            if not math.isfinite(nv):
+                return None
+            if p.setValue(nv) != libsbml.LIBSBML_OPERATION_SUCCESS:
+                return None
+            matched.add(pid)
+    for r_i in range(model.getNumReactions()):
+        rx = model.getReaction(r_i)
+        if not rx.isSetKineticLaw():
+            continue
+        kl = rx.getKineticLaw()
+        for j in range(kl.getNumLocalParameters()):
+            lp = kl.getLocalParameter(j)
+            lpid = lp.getId()
+            if lpid in pid_to_factor:
+                if not lp.isSetValue():
+                    return None
+                nv = float(lp.getValue()) * float(pid_to_factor[lpid])
+                if not math.isfinite(nv) or lp.setValue(nv) != libsbml.LIBSBML_OPERATION_SUCCESS:
+                    return None
+                matched.add(lpid)
+        for j in range(kl.getNumParameters()):
+            lp = kl.getParameter(j)
+            lpid = lp.getId()
+            if lpid in pid_to_factor and lpid not in matched:
+                if not lp.isSetValue():
+                    return None
+                nv = float(lp.getValue()) * float(pid_to_factor[lpid])
+                if not math.isfinite(nv) or lp.setValue(nv) != libsbml.LIBSBML_OPERATION_SUCCESS:
+                    return None
+                matched.add(lpid)
+    if matched != set(pid_to_factor.keys()):
+        return None
+    return libsbml.writeSBMLToString(doc)
 
 
 def select_v21_incumbent_challenger_active_probe(
@@ -2340,27 +2452,78 @@ def select_v21_incumbent_challenger_active_probe(
 
     def _build_ens(ent: dict[str, Any]) -> list[tuple[bool, str]] | None:
         """
-        Builds an independent per-rate parameter-uncertainty ensemble (`{0.85, 1.15}` perturbation on EACH
-        individual added rate parameter, plus joint `{0.85, 1.15}` corners when `len(pids) >= 2`).
-        Fails closed (`returns None`) if any scaled XML fails to construct!
+        Builds a mixed-corner per-rate parameter-uncertainty ensemble (Closing Codex Pass 2 P0-12!):
+          - For `1 <= k <= 4` added rate parameters: enumerates ALL `2^k` mixed `{0.85, 1.15}^k` corners
+            (including `1.15/0.85` and `0.85/1.15` antagonistic production/sink equilibria!).
+          - For `k > 4` added rate parameters: includes all `2*k` single-rate `{0.85, 1.15}` perturbations,
+            uniform `0.85` & `1.15` corners, alternating mixed corners, AND species-sign antagonistic
+            corners (`1.15` on positive net stoichiometry vs `0.85` on negative net stoichiometry and vice versa).
+          - Fails closed (`returns None`) if ANY scaled XML fails to construct!
         """
         pids = _infer_rate_pids(ent)
         out_e: list[tuple[bool, str]] = [(True, str(ent["xml"]))]
         if not pids:
             return out_e
-        pert_factors = [fac for fac in V21_UNCERTAINTY_FACTORS if abs(float(fac) - 1.0) >= 1e-9]
-        for pid in pids:
-            for fac in pert_factors:
-                sx = _scale_xml_rates(str(ent["xml"]), [pid], float(fac))
-                if sx is None:
-                    return None
-                out_e.append((False, sx))
-        if len(pids) >= 2:
-            for fac in pert_factors:
-                sx_all = _scale_xml_rates(str(ent["xml"]), pids, float(fac))
-                if sx_all is None:
-                    return None
-                out_e.append((False, sx_all))
+        lo_f = min(float(x) for x in V21_UNCERTAINTY_FACTORS)
+        hi_f = max(float(x) for x in V21_UNCERTAINTY_FACTORS)
+        k_n = len(pids)
+        seen_assignments: set[tuple[float, ...]] = {tuple(1.0 for _ in pids)}
+        corner_assignments: list[tuple[float, ...]] = []
+
+        def _add_corner(vec: Sequence[float]) -> None:
+            tup = tuple(round(float(v), 6) for v in vec)
+            if tup not in seen_assignments:
+                seen_assignments.add(tup)
+                corner_assignments.append(tup)
+
+        if k_n <= 4:
+            for corner in itertools.product((lo_f, hi_f), repeat=k_n):
+                _add_corner(corner)
+        else:
+            for i_p in range(k_n):
+                for fac in (lo_f, hi_f):
+                    v_1 = [1.0] * k_n
+                    v_1[i_p] = fac
+                    _add_corner(v_1)
+            _add_corner([lo_f] * k_n)
+            _add_corner([hi_f] * k_n)
+            _add_corner([lo_f if idx_p % 2 == 0 else hi_f for idx_p in range(k_n)])
+            _add_corner([hi_f if idx_p % 2 == 0 else lo_f for idx_p in range(k_n)])
+
+            # Species-sign antagonistic corners (`+1.15` on producers, `0.85` on consumers, and vice versa)
+            pid_to_pos = {pid: idx_p for idx_p, pid in enumerate(pids)}
+            sp_signs: dict[str, dict[int, int]] = {}
+            for r in (ent.get("rxns") or []):
+                p_fwd = r.get("param_id")
+                p_rev = r.get("rev_param_id")
+                net_sp: dict[str, int] = {}
+                for it in (r.get("products") or []):
+                    sp_nm = str(it[0]) if isinstance(it, (list, tuple)) else str(it)
+                    mult = int(it[1]) if isinstance(it, (list, tuple)) and len(it) > 1 else 1
+                    net_sp[sp_nm] = net_sp.get(sp_nm, 0) + mult
+                for it in (r.get("reactants") or []):
+                    sp_nm = str(it[0]) if isinstance(it, (list, tuple)) else str(it)
+                    mult = int(it[1]) if isinstance(it, (list, tuple)) and len(it) > 1 else 1
+                    net_sp[sp_nm] = net_sp.get(sp_nm, 0) - mult
+                for sp_nm, sgn in net_sp.items():
+                    if sgn == 0:
+                        continue
+                    if p_fwd in pid_to_pos:
+                        sp_signs.setdefault(sp_nm, {})[pid_to_pos[p_fwd]] = 1 if sgn > 0 else -1
+                    if p_rev in pid_to_pos:
+                        sp_signs.setdefault(sp_nm, {})[pid_to_pos[p_rev]] = -1 if sgn > 0 else 1
+            for sp_nm in sorted(sp_signs.keys())[:4]:
+                smap = sp_signs[sp_nm]
+                if len(set(smap.values())) >= 2:
+                    _add_corner([hi_f if smap.get(i_p, 0) > 0 else (lo_f if smap.get(i_p, 0) < 0 else 1.0) for i_p in range(k_n)])
+                    _add_corner([lo_f if smap.get(i_p, 0) > 0 else (hi_f if smap.get(i_p, 0) < 0 else 1.0) for i_p in range(k_n)])
+
+        for tup in corner_assignments:
+            p_map = {pid: fac for pid, fac in zip(pids, tup) if abs(fac - 1.0) >= 1e-9}
+            sx = _scale_xml_rates_per_param(str(ent["xml"]), p_map)
+            if sx is None:
+                return None
+            out_e.append((False, sx))
         return out_e
 
     inc_ens = _build_ens(inc)
@@ -2659,34 +2822,58 @@ def evaluate_v21_prospective_probe_after_refit(
         "favored_hypothesis": favored,
     }
 
+    inc_refit_valid = False
+    chal_refit_valid = False
+    pair_flipped = False
     if post_refit_pair_entries is not None and current_digest is not None:
         p_inc_post, p_chal_post = post_refit_pair_entries
-        if p_chal_post is not None:
+        inc_refit_valid = bool(
+            p_inc_post is not None
+            and p_inc_post.get("valid") is True
+            and str(p_inc_post.get("admitted_condition_digest", "")) == str(current_digest)
+        )
+        chal_refit_valid = bool(
+            p_chal_post is not None
+            and p_chal_post.get("valid") is True
+            and str(p_chal_post.get("admitted_condition_digest", "")) == str(current_digest)
+        )
+        if p_chal_post is not None and chal_refit_valid:
             prosp_err_payload["contested_challenger_id"] = p_chal_post.get("candidate_id")
             prosp_err_payload["contested_challenger_exec_hash"] = p_chal_post.get("exec_hash")
-        pair_verdict = evaluate_challenger_earns_replacement(
-            p_inc_post,
-            p_chal_post,
-            arm=arm,
-            current_digest=current_digest,
-            prospective_probe_check=prosp_err_payload,
-        )
-        pair_flipped = bool(pair_verdict["challenger_displaced_incumbent"])
-    else:
-        pair_flipped = bool(
-            pre_refit_incumbent_exec_hash == inc_pre.get("exec_hash")
-            and post_refit_incumbent_exec_hash == chal_pre.get("exec_hash")
-        )
+        # P0-12: Require BOTH incumbent and challenger refits to succeed AND contested challenger to win global lead!
+        if inc_refit_valid and chal_refit_valid and p_inc_post is not None and p_chal_post is not None:
+            pair_verdict = evaluate_challenger_earns_replacement(
+                p_inc_post,
+                p_chal_post,
+                arm=arm,
+                current_digest=current_digest,
+                prospective_probe_check=prosp_err_payload,
+            )
+            chal_post_hash = str(p_chal_post.get("exec_hash", ""))
+            pair_flipped = bool(
+                pair_verdict["challenger_displaced_incumbent"]
+                and chal_post_hash
+                and (
+                    post_refit_incumbent_exec_hash is None
+                    or str(post_refit_incumbent_exec_hash) == chal_post_hash
+                )
+            )
 
     return {
         "applicable": True,
         "condition_id": new_obs["condition_id"],
         "active_probe_status": prospective_note.get("active_probe_status", "discriminating_probe_selected"),
         "prospective_prediction_error": prosp_err_payload,
+        "incumbent_refit_valid": inc_refit_valid,
+        "challenger_refit_valid": chal_refit_valid,
         "probe_flipped_pair_decision": pair_flipped,
         "any_incumbent_hash_changed_after_refit": any_inc_hash_change,
         "structural_decision_changed_after_refit": pair_flipped,
     }
+
+
+# Alias for Pillar-2 synthetic admission parity (`0` policy duplication!)
+select_v21_incumbent_challenger_probe = select_v21_incumbent_challenger_active_probe
 
 
 # ---------------------------------------------------------------------------
@@ -2850,8 +3037,9 @@ def build_sharpened_witness_repair_receipt(
         if comp.make_v21_reaction_exec_key(r) not in parent_rks
     ]
 
-    min_info = {
+    min_info: dict[str, Any] = {
         "is_minimal": False,
+        "minimality_inconclusive": False,
         "proper_subedits_tested": 0,
         "minimal_counterexample_subedit": None,
         "minimality_scope": "not_checked",
@@ -2867,8 +3055,9 @@ def build_sharpened_witness_repair_receipt(
         allowed_loc = sorted(set(F_obs_loc) | set(bound_loc))
         meds_loc = _compute_all_species_medians(allowed_loc, broker.observations, broker.partial_xml)
         rpm_loc = p_info_loc["rpm_set"]
+        subedit_failures = {"count": 0}
 
-        def _subedit_resolves(trial_rxns: Sequence[dict[str, Any]]) -> bool:
+        def _subedit_resolves(trial_rxns: Sequence[dict[str, Any]]) -> bool | None:
             if not trial_rxns:
                 ht_p = certify_v21_hard_tminus_on_broker(broker, broker.partial_xml)
                 return verify_specific_witness_resolved_post_refit(
@@ -2879,7 +3068,16 @@ def build_sharpened_witness_repair_receipt(
                     named_witness, child_ht, child_xml=child_xml
                 )
             if broker.budget.exhausted():
-                return True  # Fail-closed on minimality if budget runs out mid-check (`is_minimal -> False`)
+                subedit_failures["count"] += 1
+                return None
+            sim_failed_this_subedit = {"failed": False}
+
+            def _guarded_sim_fn(xml_s: str, overrides: dict[str, float] | None = None, max_points: int = 51) -> Any:
+                out_s = broker.simulate_candidate(xml_s, overrides=overrides, max_points=max_points)
+                if out_s is None:
+                    sim_failed_this_subedit["failed"] = True
+                return out_s
+
             try:
                 sub_fit = comp.fit_v21_reaction_bundle(
                     broker,
@@ -2891,20 +3089,34 @@ def build_sharpened_witness_repair_receipt(
                     meds_loc,
                     rpm_loc,
                     sedml=broker.sedml,
-                    simulate_fn=broker.simulate_candidate,
+                    simulate_fn=_guarded_sim_fn,
                     charge_support_fn=broker.budget.charge_support_eval,
                     hard_tminus_check=False,
                     polish=False,
                 )
+                if sim_failed_this_subedit["failed"] or broker.budget.exhausted():
+                    subedit_failures["count"] += 1
+                    return None
                 txml = sub_fit.get("xml") or sub_fit.get("sbml_xml")
-                if not sub_fit.get("valid", sub_fit.get("ok", False)) or not txml:
-                    return False
+                is_sub_valid = bool(sub_fit.get("valid", sub_fit.get("ok", False)))
+                if not is_sub_valid or not txml:
+                    fail_reason = str(sub_fit.get("reason", ""))
+                    # Genuine NNLS collapse to all-zero weights evaluates identically to empty `partial_xml`
+                    if fail_reason in ("all_terms_zero_weight", "empty_post_nnls", "no_positive_nnls_terms"):
+                        ht_p = certify_v21_hard_tminus_on_broker(broker, broker.partial_xml)
+                        return verify_specific_witness_resolved_post_refit(
+                            named_witness, ht_p, child_xml=broker.partial_xml
+                        )
+                    # Any simulation/compile/budget failure MUST fail closed (NEVER certify `is_minimal=True`!)
+                    subedit_failures["count"] += 1
+                    return None
                 ht_t = certify_v21_hard_tminus_on_broker(broker, str(txml))
                 return verify_specific_witness_resolved_post_refit(
                     named_witness, ht_t, child_xml=str(txml)
                 )
             except Exception:
-                return False
+                subedit_failures["count"] += 1
+                return None
 
         min_res = _call_verify_witness_repair_minimality(
             parent_entry["rxns"],
@@ -2912,13 +3124,20 @@ def build_sharpened_witness_repair_receipt(
             added_indices,
             broker.partial_xml,
             broker.observations,
-            _subedit_resolves,
+            _subedit_resolves,  # type: ignore[arg-type]
         )
+        inconclusive = bool(subedit_failures["count"] > 0 or min_res.get("minimality_inconclusive", False))
         min_info = {
-            "is_minimal": bool(min_res.get("is_minimal", False)),
+            "is_minimal": False if inconclusive else bool(min_res.get("is_minimal", False)),
+            "minimality_inconclusive": inconclusive,
+            "subedit_fit_failures": int(subedit_failures["count"]),
             "proper_subedits_tested": int(min_res.get("proper_subedits_tested", 0)),
             "minimal_counterexample_subedit": min_res.get("minimal_counterexample_subedit"),
-            "minimality_scope": str(min_res.get("minimality_scope", "admitted_observations_refitted_subedits")),
+            "minimality_scope": (
+                "inconclusive_subedit_fit_failed"
+                if inconclusive
+                else str(min_res.get("minimality_scope", "admitted_observations_refitted_subedits"))
+            ),
         }
 
     prop_ser = [serialize_v21_reaction_for_prompt(r) for r in proposed_edit_before_fit]
@@ -2956,12 +3175,14 @@ def build_sharpened_witness_repair_receipt(
         "child_post_refit_eligible": bool(child_ht.get("eligible", False)),
         "claimed_minimal_rescue": bool(min_info["is_minimal"]),
         "is_minimal": bool(min_info["is_minimal"]),
+        "minimality_inconclusive": bool(min_info.get("minimality_inconclusive", False)),
         "proper_subedits_tested": int(min_info["proper_subedits_tested"]),
-        "minimal_counterexample_subedit": min_res.get("minimal_counterexample_subedit") if (check_minimality and added_indices and not broker.budget.exhausted()) else None,
+        "minimal_counterexample_subedit": min_info.get("minimal_counterexample_subedit"),
         "minimality_scope": str(min_info["minimality_scope"]),
         "nontrivial_on_nonempty_parent": nontrivial,
         "displaced_incumbent": False,
         "survived_lock": False,
+        "lock_lineage_verified": False,
     }
 
 
@@ -3440,99 +3661,233 @@ def _screen_and_build_v21_native_seeds(
     return (top_summ, seeds, screen_pack) if return_screen_pack else (top_summ, seeds)
 
 
-def _retrieve_connected_motifs_for_recipient(
+def _build_v21_residual_focused_joint_native_seeds(
     broker: Any,
     *,
-    anon_motif_bank: dict[str, Any] | None,
-    incumbent_entry: dict[str, Any] | None,
     F_obs: Sequence[str],
     allowed_species: Sequence[str],
     boundary_species: Sequence[str],
     sp_meds: dict[str, float],
     existing_rpm: set[Any],
-    hard_tminus: dict[str, Any] | None,
-    max_motifs: int = 2,
-) -> tuple[list[dict[str, Any]], list[tuple[dict[str, Any], list[dict[str, Any]]]]]:
+    incumbent_entry: dict[str, Any] | None,
+    screen_pack: dict[str, Any] | None,
+    exporter_policy: str = "preserve",
+    residual_rms_rel_threshold: float = 0.10,
+    km_mults: Sequence[float] = (0.5, 1.0, 2.0, 4.0),
+    max_joint_pairs: int = 3,
+    max_singletons: int = 2,
+) -> list[tuple[str, list[dict[str, Any]]]]:
     """
-    Retrieves at most `max_motifs` (`<= 2`, 1 per challenger slot) connected 2-reaction donor motifs
-    from `v21_tplus_motifs.retrieve_v21_recipient_motifs`, returning `(prompt_motif_cards, instantiated_edit_pairs)`.
+    Uniform v2.1 Residual-Focused Joint Multi-Reaction Native Synthesis shared across ALL 6 paid arms
+    and BOTH engine-matched v2.1 hard controls (`ROADMAP_UPDATE` & Codex Pass 2 P0-8):
+      1. Computes normalized derivative-residual RMS per species (`rms_i = sqrt(mean((r_i / scale_i)^2))`)
+         relative to `incumbent_entry` (or `partial_xml` when no incumbent exists yet) and keeps ONLY
+         active residual species with `rms_i >= 0.10 * max_rms` (capped to top-5 on >6-species networks
+         to preserve support-eval headroom).
+      2. Expands saturating laws (`mm`, `hill_act`, `hill_rep`, `inhib_conv`, `hill_mod_conv`,
+         `saturating_auto`) over `km_mult in (0.5, 1.0, 2.0, 4.0)`, charging every new design-column
+         evaluation strictly to `broker.budget.charge_support_eval(1)`.
+      3. Screens joint connected 2-reaction pairs + top singletons against residual vector `y_res` and
+         returns up to `max_joint_pairs` connected pairs + `max_singletons` singletons (`base_rxns + edit`).
     """
-    if anon_motif_bank is None or not F_obs or not _budget_has_exploratory_headroom(broker.budget):
-        return [], []
-    try:
-        tp_mod = _load_v21_tplus()
-    except ImportError:
-        return [], []
+    comp = _load_v21_compiler()
+    if not F_obs or not _budget_has_exploratory_headroom(broker.budget):
+        return []
+    tpack = (screen_pack or {}).get("tpack")
+    if tpack is None:
+        return []
+    y_joint = tpack["y_joint"]
+    R_deriv = tpack["R_deriv"]
+    if y_joint.size < 3 or float(np.dot(y_joint, y_joint)) < 1e-12:
+        return []
 
-    fn = getattr(tp_mod, "retrieve_v21_recipient_motifs", None)
-    if not callable(fn):
-        return [], []
+    base_rxns = list(incumbent_entry["rxns"]) if (incumbent_entry is not None and len(incumbent_entry.get("rxns", [])) <= 6) else []
 
-    cons_cert = (hard_tminus or {}).get("cons_cert") if isinstance(hard_tminus, dict) else None
-    causal_cert = (hard_tminus or {}).get("causal_cert") if isinstance(hard_tminus, dict) else None
-    try:
-        retrieved = fn(
-            anon_motif_bank,
-            broker.partial_xml,
-            broker.observations,
-            cons_cert=cons_cert,
-            causal_cert=causal_cert,
-            incumbent_rxns=incumbent_entry["rxns"] if incumbent_entry else None,
-            sedml=broker.sedml,
-            broker=broker,
-            max_motifs=max_motifs,
-            require_hard_tminus=(hard_tminus is not None),
-        )
-    except TypeError:
-        retrieved = fn(anon_motif_bank, broker.partial_xml, broker.observations, max_motifs=max_motifs)
+    # 1. Normalized derivative-residual RMS per floating species (`>= 10%` of max)
+    f_list = list(F_obs)
+    rms_by_sp: dict[str, float] = {}
+    if R_deriv.ndim == 2 and R_deriv.shape[1] == len(f_list) and R_deriv.shape[0] >= 2:
+        # Subtract incumbent's linear contribution on derivative block if available
+        R_eff = R_deriv.copy()
+        if base_rxns:
+            base_cols = []
+            for br in base_rxns:
+                try:
+                    cf, cr = comp._build_unnormalized_design_columns_for_rx(br, tpack)
+                    if cf is not None and cf.shape == y_joint.shape:
+                        base_cols.append(cf[: R_deriv.size])
+                    if cr is not None and cr.shape == y_joint.shape:
+                        base_cols.append(cr[: R_deriv.size])
+                except Exception:
+                    pass
+            if base_cols:
+                B_d = np.column_stack(base_cols)
+                w_bd, _ = nnls(B_d, R_deriv.ravel())
+                R_eff = (R_deriv.ravel() - B_d @ w_bd).reshape(R_deriv.shape)
+        for idx_s, sp in enumerate(f_list):
+            col_d = R_deriv[:, idx_s]
+            res_d = R_eff[:, idx_s]
+            sc_d = float(np.sqrt(np.mean(col_d ** 2))) + 1e-4
+            rms_by_sp[sp] = float(np.sqrt(np.mean((res_d / sc_d) ** 2)))
+    else:
+        for sp in f_list:
+            rms_by_sp[sp] = 1.0
 
-    items = (
-        retrieved.get("instantiations", retrieved.get("motifs", []))
-        if isinstance(retrieved, dict)
-        else list(retrieved or [])
+    max_rms = max(rms_by_sp.values(), default=0.0)
+    cutoff = float(residual_rms_rel_threshold) * max_rms
+    active_pure = [
+        sp for sp in sorted(f_list, key=lambda s: (-rms_by_sp.get(s, 0.0), s))
+        if rms_by_sp.get(sp, 0.0) >= cutoff
+    ] or list(f_list)
+    focus_pure = active_pure[:5] if len(active_pure) > 5 else active_pure
+
+    # 2. Build focused library over `focus_pure` and expand saturating templates over `km_mult in {0.5, 1, 2, 4}`
+    focus_base = build_v21_native_primitive_library(
+        focus_pure,
+        boundary_species,
+        sp_meds,
+        existing_rpm,
+        observations=broker.observations,
+        exporter_policy=exporter_policy,
     )
-    cards: list[dict[str, Any]] = []
-    inst_pairs: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
+    existing_map: dict[tuple, tuple[dict[str, Any], np.ndarray]] = {}
+    if screen_pack and screen_pack.get("valid_prims") and screen_pack.get("col_vecs"):
+        for vp, cv in zip(screen_pack["valid_prims"], screen_pack["col_vecs"]):
+            existing_map[comp.make_v21_reaction_exec_key(vp)] = (vp, cv)
 
-    for item in items[:max_motifs]:
-        if not isinstance(item, dict):
-            continue
-        rxns = (
-            item.get("motif_reactions")
-            or item.get("reactions")
-            or item.get("rxns")
-            or item.get("instantiated_reactions")
-            or []
-        )
-        if len(rxns) != 2:
-            continue
-        motif_id = str(item.get("motif_id") or item.get("template_hash") or item.get("motif_hash") or "")
-        role_map = dict(item.get("role_binding") or item.get("role_mapping") or {})
-        trig_sig = item.get("trigger_residual_signature") or item.get("recipient_residual_signature")
-        base_prov = dict(item.get("transport_provenance") or {})
-        prov = {
-            **base_prov,
-            "motif_id": motif_id,
-            "role_mapping": role_map,
-            "role_binding": role_map,
-            "connected_two_reaction_motif": True,
-            "donor_identities_stripped": True,
-            "trigger_residual_signature": trig_sig,
-        }
-        tagged_rxns = []
-        for r in rxns:
-            rc = dict(r)
-            rc["transport_provenance"] = dict(prov)
-            tagged_rxns.append(rc)
-        card = dict(item.get("motif_card_for_prompt") or {})
-        card.update({
-            "motif_id": motif_id,
-            "role_mapping": role_map,
-            "proposed_two_reaction_edit": [serialize_v21_reaction_for_prompt(r) for r in tagged_rxns],
-        })
-        cards.append(card)
-        inst_pairs.append((prov, tagged_rxns))
-    return cards, inst_pairs
+    foc_prims: list[dict[str, Any]] = []
+    foc_cols: list[np.ndarray] = []
+    foc_sp_sets: list[set[str]] = []
+    seen_fk: set[tuple] = set()
+    focus_allowed = sorted(set(focus_pure) | set(boundary_species))
+
+    for rx in focus_base:
+        kspec = dict(rx.get("kinetic_spec") or {})
+        kind = str(kspec.get("kind", "mass_action"))
+        mults_to_try = (1.0,) if kind in ("mass_action", "reversible_mass_action") else tuple(km_mults)
+        for mult in mults_to_try:
+            m_val = float(mult)
+            if kind in ("mass_action", "reversible_mass_action"):
+                cand_rx = rx
+            else:
+                ks_new = dict(kspec, km_mult=m_val)
+                if kind == "mm":
+                    ks_new["km"] = sp_meds.get(str(ks_new["denom_var"]), 1.0) * m_val
+                elif kind in ("hill_act", "hill_rep"):
+                    ks_new["km2"] = (sp_meds.get(str(ks_new["var"]), 1.0) * m_val) ** 2
+                elif kind == "saturating_auto":
+                    ks_new["km"] = sp_meds.get(str(ks_new["var"]), 1.0) * m_val
+                elif kind == "inhib_conv":
+                    ks_new["km"] = sp_meds.get(str(ks_new["mod_var"]), 1.0) * m_val
+                elif kind == "hill_mod_conv":
+                    ks_new["km2"] = (sp_meds.get(str(ks_new["mod_var"]), 1.0) * m_val) ** 2
+                raw_v = {
+                    "reactants": rx.get("reactants", []),
+                    "products": rx.get("products", []),
+                    "declared_modifiers": rx.get("declared_modifiers", []),
+                    "kinetic_spec": ks_new,
+                    "reversible": bool(rx.get("reversible", False)),
+                }
+                cand_rx, _ = comp.normalize_v21_reaction_spec(
+                    raw_v, focus_allowed, focus_pure, list(boundary_species), sp_meds, existing_rpm, exporter_policy=exporter_policy
+                )
+                if cand_rx is None:
+                    continue
+            rk = comp.make_v21_reaction_exec_key(cand_rx)
+            if rk in seen_fk:
+                continue
+            seen_fk.add(rk)
+            if rk in existing_map:
+                cv = existing_map[rk][1]
+            else:
+                n_full_lib = max(len(existing_map), len(F_obs) * 100)
+                rem_full_screens = max(0, int(getattr(broker.budget, "max_perts", 2)) - int(getattr(broker.budget, "perts_used", 0)))
+                min_sup_headroom = max(320, rem_full_screens * n_full_lib + V21_RESERVE_SUPPORT_EVALS + 64)
+                if not _budget_has_exploratory_headroom(broker.budget) or (
+                    broker.budget.support_evals + min_sup_headroom > broker.budget.max_support_evals
+                ):
+                    break
+                if not broker.budget.charge_support_eval(1):
+                    break
+                try:
+                    cf, _ = comp._build_unnormalized_design_columns_for_rx(cand_rx, tpack)
+                except Exception:
+                    continue
+                if cf is None or cf.shape != y_joint.shape or not np.all(np.isfinite(cf)):
+                    continue
+                nrm = float(np.linalg.norm(cf))
+                if nrm <= 1e-12:
+                    continue
+                cv = cf / nrm
+            sp_touch = (
+                _sp_set_from_pairs(cand_rx.get("reactants"))
+                | _sp_set_from_pairs(cand_rx.get("products"))
+                | set(cand_rx.get("declared_modifiers", []))
+                | set(comp.extract_v21_kinetic_species(cand_rx.get("kinetic_spec", {})))
+            )
+            foc_prims.append(cand_rx)
+            foc_cols.append(cv)
+            foc_sp_sets.append(sp_touch)
+
+    if not foc_prims:
+        return []
+
+    A_foc = np.column_stack(foc_cols)
+    base_rks = {comp.make_v21_reaction_exec_key(r) for r in base_rxns}
+    base_idxs = [i for i, r in enumerate(foc_prims) if comp.make_v21_reaction_exec_key(r) in base_rks]
+    if base_idxs:
+        w_b, _ = nnls(A_foc[:, base_idxs], y_joint)
+        y_res = y_joint - A_foc[:, base_idxs] @ w_b
+    else:
+        y_res = y_joint
+    res_e2 = float(np.dot(y_res, y_res))
+    if res_e2 <= 1e-12:
+        return []
+
+    corrs = A_foc.T @ y_res
+    for idx_b in base_idxs:
+        corrs[idx_b] = -1e9
+    beam_idxs = [int(i) for i in np.argsort(-corrs)[:18] if corrs[int(i)] > 1e-9]
+    if not beam_idxs:
+        return []
+
+    out_bundles: list[tuple[str, list[dict[str, Any]]]] = []
+    seen_bek: set[tuple] = set()
+
+    # 3a. Top joint connected 2-reaction pairs
+    scored_pairs: list[tuple[float, int, int]] = []
+    for pos_a, i_a in enumerate(beam_idxs[:12]):
+        for i_b in beam_idxs[pos_a + 1 : 14]:
+            if not (foc_sp_sets[i_a] & foc_sp_sets[i_b]):
+                continue
+            rp_a = (tuple(foc_prims[i_a].get("reactants", [])), tuple(foc_prims[i_a].get("products", [])))
+            rp_b = (tuple(foc_prims[i_b].get("reactants", [])), tuple(foc_prims[i_b].get("products", [])))
+            if rp_a == rp_b:
+                continue
+            w_pair, rn_pair = nnls(A_foc[:, [i_a, i_b]], y_res)
+            if float(w_pair[0]) <= 1e-8 or float(w_pair[1]) <= 1e-8:
+                continue
+            r2_pair = 1.0 - float(rn_pair * rn_pair) / res_e2
+            if r2_pair > 0.01:
+                scored_pairs.append((r2_pair, i_a, i_b))
+    scored_pairs.sort(key=lambda t: (-t[0], t[1], t[2]))
+
+    for p_rank, (_, i_a, i_b) in enumerate(scored_pairs[:max_joint_pairs]):
+        b_rxns = [dict(r) for r in base_rxns] + [dict(foc_prims[i_a]), dict(foc_prims[i_b])]
+        ek_b = comp.make_v21_bundle_exec_key(b_rxns)
+        if ek_b not in seen_bek:
+            seen_bek.add(ek_b)
+            out_bundles.append((f"residual_focused_joint_pair_{p_rank}", b_rxns))
+
+    # 3b. Top residual-focused singletons (including tuned `km_mult` variants!)
+    for s_rank, i_s in enumerate(beam_idxs[:max_singletons]):
+        b_rxns = [dict(r) for r in base_rxns] + [dict(foc_prims[i_s])]
+        ek_b = comp.make_v21_bundle_exec_key(b_rxns)
+        if ek_b not in seen_bek:
+            seen_bek.add(ek_b)
+            out_bundles.append((f"residual_focused_singleton_{s_rank}", b_rxns))
+
+    return out_bundles
 
 
 def _sp_set_from_pairs(items: Any) -> set[str]:
@@ -4215,25 +4570,25 @@ def run_v21_paid_six_arm_episode(
     episode_handle: str = "EPISODE_01",
     original_model_id: str | None = None,
     relabeler: Any | None = None,
-    exported_donor_bank: dict[str, Any] | None = None,
-    recipient_family: str | None = None,
     exporter_policy: str = "preserve",
     target_max_input_tokens: int = V21_TARGET_MAX_INPUT_TOKENS,
     max_output_tokens_hint: int = V21_MAX_OUTPUT_TOKENS,
 ) -> dict[str, Any]:
     """
-    Executes ONE `(episode_handle, arm)` episode through the v2.1 4-slot Incumbent-Challenger protocol:
-      - P1-1: Wraps `broker` in `OpaqueEpisodeBrokerWrapper` BEFORE building any prompt; audits ZERO
-        identifier leaks on EVERY rendered prompt, action menu, and receipt!
+    Executes ONE `(episode_handle, arm)` episode through the v2.1 4-slot Dialectical Incumbent-Challenger protocol
+    (NO cross-model T+ donor bank — `ROADMAP_UPDATE` & Codex Pass 2 P0-8):
+      - P1-1 / P0-1 / P0-2: Wraps `broker` in `OpaqueEpisodeBrokerWrapper` BEFORE building any prompt; audits ZERO
+        identifier leaks BEFORE every `llm_client.call()`!
       - P1-2: Keys all candidate fits in `V21CurrentConditionArchive` by `(exec_hash, admitted_condition_digest)`,
         invalidating dropped-term keys on refit and refitting incumbent + challengers FIRST within reserved budget!
-      - Schema-Aware `< 7,000` token prompt rendering with ZERO mid-object truncations.
-      - P1-4a/b/c: Shared reflective ledger on `Flat_Reflexion`, `NoTminus`, `NoTplus_NoActive`, `Full`;
-        connected 2-reaction donor retrieval on `Static`, `NoTminus`, `Full`; sharpened T- attribution;
-        and incumbent-vs-challenger active probing with calibrated abs+rel tolerance & fallback.
+      - Schema-Aware `< 7,000` token prompt rendering with ZERO mid-object truncations (including >400-species scaffolds).
+      - Uniform Residual-Focused Joint Multi-Reaction Native Synthesis (`rms >= 0.10 * max_rms`, `km_mult in {0.5,1,2,4}`),
+        shared reflective ledger, sharpened fail-closed T- witness attribution, and full mixed-corner active probing
+        with persistent prospective prediction vetoes.
     """
-    if arm not in PAID_SIX_ARMS:
-        raise ValueError(f"Unknown paid arm {arm!r}; expected one of {PAID_SIX_ARMS}")
+    canon_arm = canonicalize_v21_arm_name(arm)
+    if canon_arm not in V21_PAID_SIX_ARMS:
+        raise ValueError(f"Unknown v2.1 paid arm {arm!r}; expected one of {V21_PAID_SIX_ARMS}")
     if "BIOMD" in str(episode_handle).upper():
         raise RuntimeError(f"Opaque episode_handle MUST NOT contain BIOMD: got {episode_handle!r}")
 
@@ -4261,53 +4616,6 @@ def run_v21_paid_six_arm_episode(
             episode_handle=episode_handle,
             unmap_for_underlying_broker_lock=True,
         )
-
-    # Anonymize connected 2-reaction donor bank & enforce strict out-of-family exclusion (Closing P0-7!)
-    anon_bank: dict[str, Any] | None = None
-    if arm in DONOR_ENABLED_ARMS and exported_donor_bank is not None:
-        tp_mod = _load_v21_tplus()
-        if exported_donor_bank.get("donor_identities_stripped"):
-            if recipient_family is not None:
-                # Re-validate via `export_v21_recipient_motif_bank` so globally stripped banks CANNOT bypass family exclusion!
-                exp_for = exported_donor_bank.get("exported_for_recipient_family")
-                disjoint_fams = exported_donor_bank.get("disjoint_excluded_families") or []
-                if exp_for == recipient_family or (
-                    exported_donor_bank.get("same_family_excluded") is True and recipient_family in disjoint_fams
-                ):
-                    anon_bank = exported_donor_bank
-                else:
-                    if (
-                        "exported_for_recipient_family" not in exported_donor_bank
-                        and not disjoint_fams
-                        and not exported_donor_bank.get("bank_level_donor_family_commitments")
-                    ):
-                        raise ValueError(
-                            "Cannot certify out-of-family exclusion on globally stripped donor bank without family provenance!"
-                        )
-                    anon_bank = tp_mod.export_v21_recipient_motif_bank(
-                        exported_donor_bank, recipient_family=recipient_family
-                    )
-                    if anon_bank.get("same_family_excluded") is not True or (
-                        anon_bank.get("exported_for_recipient_family") not in (None, recipient_family)
-                    ):
-                        raise ValueError("Cannot certify out-of-family exclusion on globally stripped donor bank!")
-            else:
-                if exported_donor_bank.get("same_family_excluded") is not True:
-                    raise ValueError(
-                        "Pre-exported donor bank passed without recipient_family MUST certify same_family_excluded=True!"
-                    )
-                anon_bank = exported_donor_bank
-        else:
-            if not recipient_family:
-                raise ValueError("recipient_family is required when passing an un-exported donor bank")
-            anon_bank = tp_mod.export_v21_recipient_motif_bank(exported_donor_bank, recipient_family=recipient_family)
-
-    valid_bank_motif_ids: set[str] = {
-        str(m.get("motif_id") or m.get("template_hash") or "")
-        for m in ((anon_bank or {}).get("motifs") or [])
-        if isinstance(m, dict)
-    } - {""}
-    verified_retrieved_motifs_by_id: dict[str, dict[str, Any]] = {}
 
     base_obs = opaque_broker.get_baseline()
     info = parse_sbml_structure(opaque_broker.partial_xml)
@@ -4369,7 +4677,7 @@ def run_v21_paid_six_arm_episode(
     challenger_notes: dict[str, dict[str, Any]] = {}
     incumbent_displacement_log: list[dict[str, Any]] = []
 
-    # Static_Indexed_Union frozen state (built & hashed strictly BEFORE Probe 1!)
+    # Static_PreProbe1_Union frozen state (built & hashed strictly BEFORE Probe 1 — NO donor bank!)
     static_index_frozen = False
     static_index_sha256: str | None = None
     static_index_perts_at_freeze: int | None = None
@@ -4385,14 +4693,16 @@ def run_v21_paid_six_arm_episode(
     purchased_probe_outcomes: list[dict[str, Any]] = []
     active_probe_receipts: list[dict[str, Any]] = []
     witness_repair_receipts: list[dict[str, Any]] = []
-    donor_motifs_tried = 0
+    vetoed_challenger_pairs: set[tuple[str, str]] = set()
+    residual_joint_bundles_evaluated = 0
+    screen_pack_by_digest: dict[str, dict[str, Any]] = {}
 
     def _sync_incumbent_and_challengers(
         prospective_check: dict[str, Any] | None = None,
     ) -> None:
         nonlocal incumbent_cid, challenger_cids
         cur_list = archive.get_current_candidates()
-        if arm == "Static_Indexed_Union" and static_index_frozen:
+        if arm in STATIC_PREPROBE1_ARMS and static_index_frozen:
             cur_list = [c for c in cur_list if c["exec_key"] in static_index_specs]
         if arm in HARD_TMINUS_ARMS:
             elig_list = [c for c in cur_list if c.get("hard_tminus", {}).get("eligible")]
@@ -4406,7 +4716,7 @@ def run_v21_paid_six_arm_episode(
             return
 
         inc_ent = archive.get_by_cid_current(incumbent_cid)
-        if inc_ent is not None and arm == "Static_Indexed_Union" and static_index_frozen and inc_ent["exec_key"] not in static_index_specs:
+        if inc_ent is not None and arm in STATIC_PREPROBE1_ARMS and static_index_frozen and inc_ent["exec_key"] not in static_index_specs:
             inc_ent = None
         if inc_ent is None:
             # Prefer a simple parsimonious candidate (`native_simple_incumbent` or best score) as initial incumbent
@@ -4414,11 +4724,11 @@ def run_v21_paid_six_arm_episode(
             inc_ent = simple_pool[0] if simple_pool else pool[0]
             incumbent_cid = inc_ent["candidate_id"]
 
-        # Test whether any current challenger EARNS incumbent replacement!
+        # Test whether any current challenger EARNS incumbent replacement (enforcing persistent prospective vetoes)!
         ordered_candidates = [archive.get_by_cid_current(cid) for cid in challenger_cids]
         ordered_candidates = [
             c for c in ordered_candidates
-            if c is not None and (not (arm == "Static_Indexed_Union" and static_index_frozen) or c["exec_key"] in static_index_specs)
+            if c is not None and (not (arm in STATIC_PREPROBE1_ARMS and static_index_frozen) or c["exec_key"] in static_index_specs)
         ] + [
             c for c in pool if c["candidate_id"] != incumbent_cid and c["candidate_id"] not in challenger_cids
         ]
@@ -4431,6 +4741,7 @@ def run_v21_paid_six_arm_episode(
                 arm=arm,
                 current_digest=archive.current_digest,
                 prospective_probe_check=prospective_check,
+                vetoed_challenger_pairs=vetoed_challenger_pairs,
             )
             if verdict["challenger_displaced_incumbent"]:
                 old_id = inc_ent["candidate_id"]
@@ -4449,17 +4760,19 @@ def run_v21_paid_six_arm_episode(
                     "reason": verdict["reason"],
                 })
                 if old_exec_hash != inc_ent["exec_hash"]:
+                    inc_chain = set(inc_ent.get("lineage_xml_sha256s") or [inc_ent["xml_sha256"]])
                     for wr in witness_repair_receipts:
-                        if wr.get("child_xml_sha256") == inc_ent["xml_sha256"] or wr["child_exec_hash"] == inc_ent["exec_hash"]:
+                        if wr.get("child_xml_sha256") in inc_chain and wr["child_exec_hash"] == inc_ent["exec_hash"]:
                             wr["displaced_incumbent"] = True
                             wr["displaced_prior_incumbent_exec_hash"] = old_exec_hash
                 break
 
-        # Refresh top <= 2 structurally distinct challengers against current incumbent
+        # Refresh top <= 2 structurally distinct non-vetoed challengers against current incumbent
         new_chals: list[str] = []
         seen_ek = {inc_ent["exec_key"]} if inc_ent is not None else set()
+        inc_eh_now = str(inc_ent["exec_hash"]) if inc_ent is not None else ""
         for c in pool:
-            if c["exec_key"] not in seen_ek:
+            if c["exec_key"] not in seen_ek and (inc_eh_now, str(c["exec_hash"])) not in vetoed_challenger_pairs:
                 seen_ek.add(c["exec_key"])
                 new_chals.append(c["candidate_id"])
                 if c["candidate_id"] not in challenger_notes:
@@ -4478,7 +4791,7 @@ def run_v21_paid_six_arm_episode(
     for slot in range(4):
         cur_digest = compute_admitted_condition_digest(opaque_broker.observations)
         sp_meds = _compute_all_species_medians(allowed_species, opaque_broker.observations, opaque_broker.partial_xml)
-        allow_new = not (arm == "Static_Indexed_Union" and static_index_frozen)
+        allow_new = not (arm in STATIC_PREPROBE1_ARMS and static_index_frozen)
 
         native_lib = (
             build_v21_native_primitive_library(
@@ -4502,8 +4815,10 @@ def run_v21_paid_six_arm_episode(
                 return_screen_pack=True,
             )
             if (slot in (0, 1, 2) and allow_new and F_obs)
-            else ([], [], None)
+            else ([], [], screen_pack_by_digest.get(cur_digest))
         )
+        if screen_pack is not None and screen_pack.get("valid_prims"):
+            screen_pack_by_digest[cur_digest] = screen_pack
 
         # Evaluate native incumbent + native single-reaction add/delete challengers within exploratory headroom
         if slot in (0, 1, 2) and allow_new and F_obs:
@@ -4556,71 +4871,44 @@ def run_v21_paid_six_arm_episode(
                             "parent_id": inc_now["candidate_id"],
                         }
 
-        # Connected 2-reaction T+ motif retrieval (at most 1 motif card per challenger slot!)
-        motif_cards_prompt: list[dict[str, Any]] = []
-        if arm in DONOR_ENABLED_ARMS and anon_bank is not None and F_obs:
+        # Uniform Residual-Focused Joint Multi-Reaction Native Synthesis across ALL 6 paid arms!
+        if slot in (0, 1, 2) and allow_new and F_obs and _budget_has_exploratory_headroom(opaque_broker.budget):
             inc_now = archive.get_by_cid_current(incumbent_cid)
-            ht_now = inc_now.get("hard_tminus") if (inc_now and arm in HARD_TMINUS_ARMS) else None
-            motif_cards_prompt, motif_insts = _retrieve_connected_motifs_for_recipient(
+            joint_seeds = _build_v21_residual_focused_joint_native_seeds(
                 opaque_broker,
-                anon_motif_bank=anon_bank,
-                incumbent_entry=inc_now,
                 F_obs=F_obs,
                 allowed_species=allowed_species,
                 boundary_species=boundary_species,
                 sp_meds=sp_meds,
                 existing_rpm=info["rpm_set"],
-                hard_tminus=ht_now,
-                max_motifs=2,
+                incumbent_entry=inc_now,
+                screen_pack=screen_pack,
+                exporter_policy=exporter_policy,
             )
-            donor_motifs_tried += len(motif_insts)
-            for m_prov, m_rxns in motif_insts:
-                mid_reg = str(m_prov.get("motif_id") or "")
-                if mid_reg and mid_reg in valid_bank_motif_ids and len(m_rxns) == 2:
-                    norm_pair_rks: set[tuple] = set()
-                    for mr_raw in m_rxns:
-                        nr_m, _ = comp.normalize_v21_reaction_spec(
-                            mr_raw, allowed_species, F_obs, boundary_species, sp_meds, info["rpm_set"], exporter_policy=exporter_policy
-                        )
-                        if nr_m is not None:
-                            norm_pair_rks.add(comp.make_v21_reaction_exec_key(nr_m))
-                    if len(norm_pair_rks) == 2:
-                        verified_retrieved_motifs_by_id[mid_reg] = {
-                            "prov": dict(m_prov),
-                            "reaction_exec_keys": frozenset(norm_pair_rks),
-                        }
-            if slot in (0, 1, 2) and allow_new:
-                base_rxns = list(inc_now["rxns"]) if (inc_now is not None and len(inc_now["rxns"]) <= 4) else []
-                for m_prov, m_rxns in motif_insts:
-                    if not _budget_has_exploratory_headroom(opaque_broker.budget):
-                        break
-                    # Evaluate BOTH standalone 2-reaction motif AND incumbent + 2-reaction joint edit
-                    for tag_suffix, cand_rxns in (("motif_standalone", m_rxns), ("incumbent_plus_motif", base_rxns + m_rxns)):
-                        if not cand_rxns or not _budget_has_exploratory_headroom(opaque_broker.budget):
-                            continue
-                        m_ent = fit_and_evaluate_v21_candidate_bundle(
-                            opaque_broker,
-                            cand_rxns,
-                            F_obs=F_obs,
-                            allowed_species=allowed_species,
-                            boundary_species=boundary_species,
-                            sp_meds=sp_meds,
-                            existing_rpm=info["rpm_set"],
-                            current_digest=archive.current_digest,
-                            arm=arm,
-                            candidate_id=archive.next_cid(),
-                            source_tag=f"tplus_2rxn_{tag_suffix}:{m_prov.get('motif_id', '')[:10]}",
-                            exporter_policy=exporter_policy,
-                            donor_motif_provenance=None,
-                            allow_inline_provenance=True,
-                        )
-                        if m_ent.get("valid"):
-                            reg_m = archive.register(m_ent)
-                            challenger_notes[reg_m["candidate_id"]] = {
-                                "role": "connected_2rxn_donor_challenger",
-                                "parent_id": inc_now["candidate_id"] if inc_now else "scaffold",
-                                "motif_id": m_prov.get("motif_id"),
-                            }
+            for j_tag, j_rxns in joint_seeds:
+                if not _budget_has_exploratory_headroom(opaque_broker.budget):
+                    break
+                j_ent = fit_and_evaluate_v21_candidate_bundle(
+                    opaque_broker,
+                    j_rxns,
+                    F_obs=F_obs,
+                    allowed_species=allowed_species,
+                    boundary_species=boundary_species,
+                    sp_meds=sp_meds,
+                    existing_rpm=info["rpm_set"],
+                    current_digest=archive.current_digest,
+                    arm=arm,
+                    candidate_id=archive.next_cid(),
+                    source_tag=j_tag,
+                    exporter_policy=exporter_policy,
+                )
+                residual_joint_bundles_evaluated += 1
+                if j_ent.get("valid"):
+                    reg_j = archive.register(j_ent)
+                    challenger_notes[reg_j["candidate_id"]] = {
+                        "role": "residual_focused_joint_native_challenger",
+                        "parent_id": inc_now["candidate_id"] if inc_now else "scaffold",
+                    }
 
         # Hard T- arms ONLY: iterative multi-step sharpened witness closure & subedit minimality check
         witness_clauses_prompt: list[dict[str, Any]] = []
@@ -4692,7 +4980,7 @@ def run_v21_paid_six_arm_episode(
                 "indexed_candidate_count": len(static_index_specs),
                 "prioritized_candidate_ids": list(static_prioritized_cids),
             }
-            if arm == "Static_Indexed_Union"
+            if arm in STATIC_PREPROBE1_ARMS
             else None
         )
 
@@ -4703,7 +4991,7 @@ def run_v21_paid_six_arm_episode(
 
         archive_for_prompt = [
             c for c in archive.get_current_candidates()
-            if not (arm == "Static_Indexed_Union" and static_index_frozen) or c["exec_key"] in static_index_specs
+            if not (arm in STATIC_PREPROBE1_ARMS and static_index_frozen) or c["exec_key"] in static_index_specs
         ]
 
         prompt_str, prompt_telemetry = render_v21_schema_aware_prompt(
@@ -4723,9 +5011,8 @@ def run_v21_paid_six_arm_episode(
             purchased_probe_outcomes=purchased_probe_outcomes,
             call_feedback_history=call_feedback_history,
             reflection_ledger=reflection_ledger if arm in REFLECTIVE_INCUMBENT_ARMS else None,
-            donor_motif_cards=motif_cards_prompt if arm in DONOR_ENABLED_ARMS else None,
             static_index_meta=static_meta_prompt,
-            prioritized_candidate_ids=static_prioritized_cids if arm == "Static_Indexed_Union" else None,
+            prioritized_candidate_ids=static_prioritized_cids if arm in STATIC_PREPROBE1_ARMS else None,
             refuted_repair_candidates=refuted_current if arm in HARD_TMINUS_ARMS else None,
             witness_repair_clauses=witness_clauses_prompt if arm in HARD_TMINUS_ARMS else None,
             ablation_history=ablation_history,
@@ -4820,8 +5107,8 @@ def run_v21_paid_six_arm_episode(
                 )[:120],
             })
 
-        # Static_Indexed_Union `prioritize_candidate_ids` on Slots 1..2
-        if arm == "Static_Indexed_Union" and slot in (1, 2) and isinstance(parsed, dict):
+        # Static_PreProbe1_Union `prioritize_candidate_ids` on Slots 1..2
+        if arm in STATIC_PREPROBE1_ARMS and slot in (1, 2) and isinstance(parsed, dict):
             raw_prio = parsed.get("prioritize_candidate_ids")
             if isinstance(raw_prio, list):
                 valid_prio = []
@@ -4853,7 +5140,7 @@ def run_v21_paid_six_arm_episode(
                     if not isinstance(rx_list, list) or not rx_list:
                         continue
 
-                    if arm == "Static_Indexed_Union" and static_index_frozen:
+                    if arm in STATIC_PREPROBE1_ARMS and static_index_frozen:
                         norm_prev = []
                         ok_all = True
                         for r_raw in rx_list:
@@ -4884,27 +5171,16 @@ def run_v21_paid_six_arm_episode(
                         candidate_id=archive.next_cid(),
                         source_tag=f"llm_slot{slot}:{b_label}",
                         exporter_policy=exporter_policy,
-                        allow_inline_provenance=False,
                     )
                     if ent.get("valid"):
-                        # P0-9: Enforce Static_Indexed_Union frozen index AFTER fitting too (catches zero-weight drops)!
-                        if arm == "Static_Indexed_Union" and static_index_frozen and ent["exec_key"] not in static_index_specs:
+                        # P0-9: Enforce Static_PreProbe1_Union frozen index AFTER fitting too (catches zero-weight drops)!
+                        if arm in STATIC_PREPROBE1_ARMS and static_index_frozen and ent["exec_key"] not in static_index_specs:
                             static_refit_out_of_index_discards += 1
                             slot_feedback["rejected_bundles"].append({
                                 "label": b_label,
                                 "reason": "rejected_post_fit_pruned_outside_frozen_static_index",
                             })
                             continue
-
-                        # Server-side ONLY provenance tagging when BOTH reactions of a bank-retrieved 2-rxn motif survive!
-                        if arm in DONOR_ENABLED_ARMS and verified_retrieved_motifs_by_id:
-                            ent_rks = {comp.make_v21_reaction_exec_key(r) for r in ent["rxns"]}
-                            for v_mid, v_meta in verified_retrieved_motifs_by_id.items():
-                                req_rks = v_meta["reaction_exec_keys"]
-                                if len(req_rks) == 2 and req_rks.issubset(ent_rks):
-                                    for r_fit in ent["rxns"]:
-                                        if comp.make_v21_reaction_exec_key(r_fit) in req_rks and "transport_provenance" not in r_fit:
-                                            r_fit["transport_provenance"] = dict(v_meta["prov"])
 
                         reg = archive.register(ent)
                         challenger_notes[reg["candidate_id"]] = {
@@ -4954,8 +5230,8 @@ def run_v21_paid_six_arm_episode(
 
         _sync_incumbent_and_challengers()
 
-        # Static_Indexed_Union: FREEZE & HASH candidate universe strictly BEFORE Probe 1!
-        if arm == "Static_Indexed_Union" and slot == 0 and not static_index_frozen:
+        # Static_PreProbe1_Union: FREEZE & HASH candidate universe strictly BEFORE Probe 1!
+        if arm in STATIC_PREPROBE1_ARMS and slot == 0 and not static_index_frozen:
             for base_ent in archive.get_current_candidates():
                 static_index_specs[base_ent["exec_key"]] = [dict(r) for r in base_ent["rxns"]]
             canonical_index_hashes = sorted(
@@ -4992,7 +5268,7 @@ def run_v21_paid_six_arm_episode(
                     ),
                 }
                 new_obs = opaque_broker.request_perturbation(chosen_cid, prospective_note=prosp_note)
-            elif arm == "Hegel_v2_NoTplus_NoActive":
+            elif arm in PASSIVE_PROBE_ARMS:
                 pre_cid = precommitted_probes[slot]["condition_id"] if slot < len(precommitted_probes) else ""
                 prosp_note = {"policy": "precommitted_episode_fixed", "slot": slot}
                 new_obs = opaque_broker.request_perturbation(pre_cid, prospective_note=prosp_note)
@@ -5037,14 +5313,14 @@ def run_v21_paid_six_arm_episode(
                 sp_meds_post = _compute_all_species_medians(
                     allowed_species, opaque_broker.observations, opaque_broker.partial_xml
                 )
-                max_refit = len(old_to_refit) if arm == "Static_Indexed_Union" else min(len(old_to_refit), 10)
+                max_refit = len(old_to_refit) if arm in STATIC_PREPROBE1_ARMS else min(len(old_to_refit), 10)
                 id_remap: dict[str, str] = {}
 
                 for idx_rf, old_ent in enumerate(old_to_refit[:max_refit]):
                     if opaque_broker.budget.exhausted():
                         break
                     # Top 4 (incumbent + up to 2 challengers + 1 rival) are ALWAYS allowed to use reserved refit budget!
-                    use_reserve = (idx_rf < 4) or (arm == "Static_Indexed_Union")
+                    use_reserve = (idx_rf < 4) or (arm in STATIC_PREPROBE1_ARMS)
                     refitted = fit_and_evaluate_v21_candidate_bundle(
                         opaque_broker,
                         old_ent["rxns"],
@@ -5058,11 +5334,9 @@ def run_v21_paid_six_arm_episode(
                         candidate_id=old_ent["candidate_id"],
                         source_tag=old_ent["source_tag"],
                         exporter_policy=exporter_policy,
-                        donor_motif_provenance=None,
-                        allow_inline_provenance=True,
                         allow_use_reserved_budget=use_reserve,
                     )
-                    if arm == "Static_Indexed_Union" and static_index_frozen and refitted.get("valid"):
+                    if arm in STATIC_PREPROBE1_ARMS and static_index_frozen and refitted.get("valid"):
                         if refitted["exec_key"] not in static_index_specs:
                             static_refit_out_of_index_discards += 1
                             archive.invalidated_exec_keys.append({
@@ -5085,7 +5359,7 @@ def run_v21_paid_six_arm_episode(
 
                 incumbent_cid = id_remap.get(incumbent_cid or "")
                 challenger_cids = [id_remap[c] for c in challenger_cids if c in id_remap]
-                if arm == "Static_Indexed_Union" and static_prioritized_cids:
+                if arm in STATIC_PREPROBE1_ARMS and static_prioritized_cids:
                     static_prioritized_cids = [id_remap[c] for c in static_prioritized_cids if c in id_remap]
                 if pair_ctx is not None:
                     post_refit_pair_ents = (
@@ -5109,9 +5383,22 @@ def run_v21_paid_six_arm_episode(
                 arm=arm,
                 current_digest=archive.current_digest,
             )
-            _sync_incumbent_and_challengers(
-                prospective_check=prelim_upd.get("prospective_prediction_error") if prelim_upd.get("applicable") else None
-            )
+            prosp_err_now = prelim_upd.get("prospective_prediction_error") if prelim_upd.get("applicable") else None
+            # P0-12: Explicitly record persistent prospective veto even if challenger wasn't immediately tested in loop
+            if isinstance(prosp_err_now, dict) and prosp_err_now.get("applicable"):
+                c_inc_eh = str(prosp_err_now.get("contested_incumbent_exec_hash") or "")
+                c_chal_eh = str(prosp_err_now.get("contested_challenger_exec_hash") or "")
+                i_e = prosp_err_now.get("incumbent_err")
+                c_e = prosp_err_now.get("challenger_err")
+                if (
+                    c_inc_eh
+                    and c_chal_eh
+                    and isinstance(i_e, (int, float))
+                    and isinstance(c_e, (int, float))
+                    and float(c_e) > float(i_e) + 0.01
+                ):
+                    vetoed_challenger_pairs.add((c_inc_eh, c_chal_eh))
+            _sync_incumbent_and_challengers(prospective_check=prosp_err_now)
             post_inc = archive.get_by_cid_current(incumbent_cid)
             post_probe_inc_hash = post_inc["exec_hash"] if post_inc else None
 
@@ -5157,7 +5444,7 @@ def run_v21_paid_six_arm_episode(
                 if (
                     isinstance(raw_final_rxns, list)
                     and len(raw_final_rxns) > 0
-                    and arm != "Static_Indexed_Union"
+                    and arm not in STATIC_PREPROBE1_ARMS
                     and F_obs
                     and not opaque_broker.budget.exhausted()
                 ):
@@ -5186,8 +5473,7 @@ def run_v21_paid_six_arm_episode(
             final_digest = compute_admitted_condition_digest(opaque_broker.observations)
             current_pool = archive.get_current_candidates(current_digest=final_digest)
 
-            # Enforce incumbent retention at lock: if LLM selected a challenger that did NOT earn replacement
-            # over a valid, eligible incumbent, place `incumbent` ahead unless `preferred_cid` earned replacement!
+            # Enforce incumbent retention & persistent prospective vetoes at lock (P0-12)!
             inc_final = archive.get_by_cid_current(incumbent_cid, current_digest=final_digest)
             pref_final = archive.get_by_cid_current(preferred_cid, current_digest=final_digest)
 
@@ -5203,13 +5489,30 @@ def run_v21_paid_six_arm_episode(
                 seen_fids.add(ent_f["candidate_id"])
 
             if pref_final is not None and inc_final is not None and pref_final["candidate_id"] != inc_final["candidate_id"]:
-                if arm in REFLECTIVE_INCUMBENT_ARMS:
+                is_persistently_vetoed = (
+                    str(inc_final.get("exec_hash", "")),
+                    str(pref_final.get("exec_hash", "")),
+                ) in vetoed_challenger_pairs
+                if is_persistently_vetoed:
+                    _push_finalist(inc_final)
+                elif arm in REFLECTIVE_INCUMBENT_ARMS or arm in DECISION_ACTIVE_ARMS:
                     rep_v = evaluate_challenger_earns_replacement(
-                        inc_final, pref_final, arm=arm, current_digest=final_digest
+                        inc_final,
+                        pref_final,
+                        arm=arm,
+                        current_digest=final_digest,
+                        vetoed_challenger_pairs=vetoed_challenger_pairs,
                     )
                     if rep_v["challenger_displaced_incumbent"]:
+                        old_eh_f = str(inc_final["exec_hash"])
                         _push_finalist(pref_final)
                         _push_finalist(inc_final)
+                        if old_eh_f != str(pref_final["exec_hash"]):
+                            pref_chain = set(pref_final.get("lineage_xml_sha256s") or [pref_final["xml_sha256"]])
+                            for wr in witness_repair_receipts:
+                                if wr.get("child_xml_sha256") in pref_chain and wr["child_exec_hash"] == pref_final["exec_hash"]:
+                                    wr["displaced_incumbent"] = True
+                                    wr["displaced_prior_incumbent_exec_hash"] = old_eh_f
                     else:
                         _push_finalist(inc_final)
                         _push_finalist(pref_final)
@@ -5220,9 +5523,12 @@ def run_v21_paid_six_arm_episode(
                 _push_finalist(pref_final)
                 _push_finalist(inc_final)
 
-            if arm == "Static_Indexed_Union" and static_prioritized_cids:
+            if arm in STATIC_PREPROBE1_ARMS and static_prioritized_cids:
                 for p_cid in static_prioritized_cids:
-                    _push_finalist(archive.get_by_cid_current(p_cid, current_digest=final_digest))
+                    p_ent = archive.get_by_cid_current(p_cid, current_digest=final_digest)
+                    if p_ent is not None and inc_final is not None and (str(inc_final["exec_hash"]), str(p_ent["exec_hash"])) in vetoed_challenger_pairs:
+                        continue
+                    _push_finalist(p_ent)
 
             for c_item in current_pool:
                 _push_finalist(c_item)
@@ -5230,13 +5536,24 @@ def run_v21_paid_six_arm_episode(
             winner: dict[str, Any] | None = None
             rejected_at_lock_by_hard_tminus: list[dict[str, Any]] = []
 
+            polished_finalists_tried = 0
             for cand in ordered_finalists:
                 if str(cand.get("admitted_condition_digest", "")) != final_digest:
                     continue
-                if arm == "Static_Indexed_Union" and static_index_frozen and cand["exec_key"] not in static_index_specs:
+                if arm in STATIC_PREPROBE1_ARMS and static_index_frozen and cand["exec_key"] not in static_index_specs:
+                    continue
+                if arm in HARD_TMINUS_ARMS and bool((cand.get("hard_tminus") or {}).get("refuted", False)):
+                    rejected_at_lock_by_hard_tminus.append({
+                        "candidate_id": cand["candidate_id"],
+                        "exec_hash": cand["exec_hash"],
+                        "train_smape": round(float(cand["train_smape"]), 6),
+                        "num_violated_invariants": int((cand.get("hard_tminus") or {}).get("num_violated_invariants", 0)),
+                        "num_missing_causal_paths": int((cand.get("hard_tminus") or {}).get("num_missing_causal_paths", 0)),
+                    })
                     continue
                 cur_cand = cand
-                if not cur_cand.get("polished") and not opaque_broker.budget.exhausted():
+                if not cur_cand.get("polished") and polished_finalists_tried < 2 and not opaque_broker.budget.exhausted():
+                    polished_finalists_tried += 1
                     pol_c, imp_c = polish_v21_candidate_training_admitted(
                         opaque_broker,
                         cur_cand,
@@ -5325,39 +5642,26 @@ def run_v21_paid_six_arm_episode(
                 canonical_structure_hash(locked_relabeled_xml) if locked_relabeled_xml is not None else None
             )
 
-            # Finalize `survived_lock` ONLY (NEVER set `displaced_incumbent=True` merely from locking — P0-11!)
-            winner_rks = (
-                {comp.make_v21_reaction_exec_key(r) for r in winner["rxns"]}
+            # Finalize `survived_lock` strictly via exact XML SHA-256 or verified refit/polish lineage chain (P0-11!)
+            winner_lineage_shas: list[str] = (
+                list(winner.get("lineage_xml_sha256s") or ([winner["xml_sha256"]] if winner.get("xml_sha256") else []))
                 if winner is not None
-                else set()
+                else []
             )
+            if relabeled_locked_sha256 and relabeled_locked_sha256 not in winner_lineage_shas and winner is not None:
+                winner_lineage_shas.append(relabeled_locked_sha256)
+            winner_lineage_set = set(winner_lineage_shas)
             for wr in witness_repair_receipts:
-                if winner is not None and wr["child_exec_hash"] == winner["exec_hash"]:
+                if (
+                    winner is not None
+                    and relabeled_locked_sha256 is not None
+                    and wr["child_exec_hash"] == winner["exec_hash"]
+                    and wr.get("child_xml_sha256") in winner_lineage_set
+                ):
                     wr["survived_lock"] = True
                     wr["locked_winner_xml_sha256"] = relabeled_locked_sha256
-
-            # Connected 2-reaction donor retention receipts on locked winner (P0-10: strictly verified against frozen bank!)
-            locked_donor_receipts: list[dict[str, Any]] = []
-            if winner is not None and arm in DONOR_ENABLED_ARMS and anon_bank is not None:
-                for mid_k, v_meta in sorted(verified_retrieved_motifs_by_id.items()):
-                    if mid_k not in valid_bank_motif_ids:
-                        continue
-                    req_rks = v_meta["reaction_exec_keys"]
-                    if len(req_rks) == 2 and req_rks.issubset(winner_rks):
-                        pv0 = v_meta["prov"]
-                        locked_donor_receipts.append({
-                            "motif_id": mid_k,
-                            "donor_bank_sha256": anon_bank.get("bank_sha256"),
-                            "bank_verified_motif_id": True,
-                            "role_mapping": dict(pv0.get("role_mapping") or {}),
-                            "retained_reaction_count": 2,
-                            "matched_reaction_exec_keys_count": 2,
-                            "whole_two_reaction_motif_retained": True,
-                            "donor_identities_stripped": True,
-                            "fitted_executable_hash": locked_exec_hash,
-                            "relabeled_locked_xml_sha256": relabeled_locked_sha256,
-                            "survived_lock": True,
-                        })
+                    wr["lock_xml_lineage_chain"] = list(winner_lineage_shas)
+                    wr["lock_lineage_verified"] = True
 
             discriminating_probe_count = sum(
                 1
@@ -5371,14 +5675,18 @@ def run_v21_paid_six_arm_episode(
 
             diagnostics: dict[str, Any] = {
                 "version": "v2.1",
+                "architecture": "counterexample_driven_dialectical_synthesis_no_tplus",
                 "episode_handle": episode_handle,
                 "arm": arm,
+                "canonical_arm": canon_arm,
                 "final_admitted_condition_digest": final_digest,
                 "winner_admitted_condition_digest": winner["admitted_condition_digest"] if winner else None,
                 "stale_finalist_count": 0,
                 "quarantined_stale_entries_count": len(archive.quarantined_stale_entries),
                 "invalidated_exec_keys_count": len(archive.invalidated_exec_keys),
                 "invalidated_exec_keys": list(archive.invalidated_exec_keys),
+                "residual_joint_bundles_evaluated": residual_joint_bundles_evaluated,
+                "persistent_prospective_vetoes_count": len(vetoed_challenger_pairs),
                 "llm_calls_used": len(llm_slot_logs),
                 "total_cli_launches": total_cli_launches,
                 "live_cli_launches": total_live_cli_launches,
@@ -5399,7 +5707,7 @@ def run_v21_paid_six_arm_episode(
                 "reflection_entries_count": len(reflection_ledger),
             }
 
-            if arm == "Static_Indexed_Union":
+            if arm in STATIC_PREPROBE1_ARMS:
                 diagnostics["static_index_frozen_before_probe1"] = static_index_frozen
                 diagnostics["static_index_perts_used_at_freeze"] = static_index_perts_at_freeze
                 diagnostics["static_index_sha256"] = static_index_sha256
@@ -5407,28 +5715,26 @@ def run_v21_paid_six_arm_episode(
                 diagnostics["static_prioritized_candidate_ids"] = list(static_prioritized_cids)
                 diagnostics["static_refit_out_of_index_discards"] = static_refit_out_of_index_discards
 
-            if arm in DONOR_ENABLED_ARMS:
-                diagnostics["donor_bank_sha256"] = anon_bank.get("bank_sha256") if anon_bank else None
-                diagnostics["same_family_excluded"] = True
-                diagnostics["donor_identities_stripped"] = True
-                diagnostics["donor_motifs_tried"] = donor_motifs_tried
-                diagnostics["donor_motifs_retained"] = len(locked_donor_receipts)
-                diagnostics["locked_donor_receipts"] = locked_donor_receipts
-
             if arm in HARD_TMINUS_ARMS:
                 diagnostics["witness_repair_receipts"] = witness_repair_receipts
                 diagnostics["qualified_witness_repair"] = any(
-                    wr["specific_constraint_resolved_post_refit"]
+                    wr["specific_constraint_resolved_post_refit"] is True
                     and wr.get("is_minimal") is True
-                    and (wr["displaced_incumbent"] or wr["survived_lock"])
+                    and not bool(wr.get("minimality_inconclusive", False))
+                    and wr.get("displaced_incumbent") is True
+                    and wr.get("survived_lock") is True
+                    and wr.get("lock_lineage_verified") is True
                     for wr in witness_repair_receipts
                 )
                 diagnostics["nontrivial_witness_repair_on_nonempty_draft"] = any(
-                    wr["specific_constraint_resolved_post_refit"]
+                    wr["specific_constraint_resolved_post_refit"] is True
                     and wr.get("is_minimal") is True
+                    and not bool(wr.get("minimality_inconclusive", False))
                     and int(wr.get("proper_subedits_tested", 0)) >= 1
-                    and wr["nontrivial_on_nonempty_parent"]
-                    and (wr["displaced_incumbent"] or wr["survived_lock"])
+                    and wr["nontrivial_on_nonempty_parent"] is True
+                    and wr.get("displaced_incumbent") is True
+                    and wr.get("survived_lock") is True
+                    and wr.get("lock_lineage_verified") is True
                     for wr in witness_repair_receipts
                 )
                 diagnostics["rejected_at_lock_by_hard_tminus"] = rejected_at_lock_by_hard_tminus
@@ -5502,18 +5808,17 @@ def run_v21_paid_six_arm_episode(
 def _run_v21_hard_zero_token_core(
     broker: Any,
     *,
-    use_donor_motifs: bool,
-    anon_motif_bank: dict[str, Any] | None = None,
+    use_active_probing: bool,
     exporter_policy: str = "preserve",
 ) -> dict[str, Any]:
     """
-    Shared closed-loop engine for `run_classical_sindy_tminus_v21_hard` (`use_donor_motifs=False`)
-    and `run_zero_token_full_twin_v21_hard` (`use_donor_motifs=True`) built on:
+    Shared closed-loop engine for `run_classical_sindy_tminus_v21_hard` (`use_active_probing=False`)
+    and `run_zero_token_full_twin_v21_hard` (`use_active_probing=True`) built on:
       - v2.1 decoupled compiler (`v21_compiler.py`), boundary species, reversible reactions,
+      - Uniform Residual-Focused Joint Multi-Reaction Native Synthesis (`rms >= 0.10 * max_rms`, `km_mult in {0.5,1,2,4}`),
       - `V21CurrentConditionArchive` (current-condition ranking & dropped-term invalidation),
-      - Hard T- certificates (`require_jitter=True`, reversible signed flux cone `[S, -S_rev]`),
-      - Connected 2-reaction donor retrieval (`v21_tplus_motifs.py`, twin only),
-      - Decision-relevant incumbent-vs-challenger active probing (`B_pert = 2`).
+      - Hard T- certificates (`require_jitter=True`, AST-signed flux cone `[S, -S_signed]`),
+      - Decision-relevant incumbent-vs-challenger active probing under full mixed-corner per-rate uncertainty (`B_pert = 2`, twin).
     """
     base_obs = broker.get_baseline()
     if broker.budget.exhausted():
@@ -5570,7 +5875,8 @@ def _run_v21_hard_zero_token_core(
     challenger_cids: list[str] = []
     witness_receipts: list[dict[str, Any]] = []
     active_receipts: list[dict[str, Any]] = []
-    motifs_tried = 0
+    vetoed_pairs_ctrl: set[tuple[str, str]] = set()
+    joint_evaluated_ctrl = 0
 
     for round_i in range(broker.budget.max_perts + 1):
         sp_meds = _compute_all_species_medians(allowed_species, broker.observations, broker.partial_xml)
@@ -5610,44 +5916,40 @@ def _run_v21_hard_zero_token_core(
             if ent.get("valid"):
                 archive.register(ent)
 
-        if use_donor_motifs and anon_motif_bank is not None:
+        if _budget_has_exploratory_headroom(broker.budget):
             cur_list = archive.get_current_candidates()
             inc_tmp = archive.get_by_cid_current(incumbent_cid) or (cur_list[0] if cur_list else None)
-            _, motif_insts = _retrieve_connected_motifs_for_recipient(
+            joint_seeds_c = _build_v21_residual_focused_joint_native_seeds(
                 broker,
-                anon_motif_bank=anon_motif_bank,
-                incumbent_entry=inc_tmp,
                 F_obs=F_obs,
                 allowed_species=allowed_species,
                 boundary_species=boundary_species,
                 sp_meds=sp_meds,
                 existing_rpm=info["rpm_set"],
-                hard_tminus=inc_tmp.get("hard_tminus") if inc_tmp else None,
-                max_motifs=2,
+                incumbent_entry=inc_tmp,
+                screen_pack=screen_pack,
+                exporter_policy=exporter_policy,
             )
-            motifs_tried += len(motif_insts)
-            base_rxns = list(inc_tmp["rxns"]) if (inc_tmp and len(inc_tmp["rxns"]) <= 6) else []
-            for m_prov, m_rxns in motif_insts:
-                for sfx, crx in (("twin_motif", m_rxns), ("twin_inc_plus_motif", base_rxns + m_rxns)):
-                    if not crx or not _budget_has_exploratory_headroom(broker.budget):
-                        continue
-                    ment = fit_and_evaluate_v21_candidate_bundle(
-                        broker,
-                        crx,
-                        F_obs=F_obs,
-                        allowed_species=allowed_species,
-                        boundary_species=boundary_species,
-                        sp_meds=sp_meds,
-                        existing_rpm=info["rpm_set"],
-                        current_digest=archive.current_digest,
-                        arm="Hegel_v2_Full",
-                        candidate_id=archive.next_cid(),
-                        source_tag=f"{sfx}:{m_prov.get('motif_id', '')[:10]}",
-                        exporter_policy=exporter_policy,
-                        donor_motif_provenance=m_prov,
-                    )
-                    if ment.get("valid"):
-                        archive.register(ment)
+            for j_tag, j_rxns in joint_seeds_c:
+                if not _budget_has_exploratory_headroom(broker.budget):
+                    break
+                jent = fit_and_evaluate_v21_candidate_bundle(
+                    broker,
+                    j_rxns,
+                    F_obs=F_obs,
+                    allowed_species=allowed_species,
+                    boundary_species=boundary_species,
+                    sp_meds=sp_meds,
+                    existing_rpm=info["rpm_set"],
+                    current_digest=archive.current_digest,
+                    arm="Hegel_v2_Full",
+                    candidate_id=archive.next_cid(),
+                    source_tag=j_tag,
+                    exporter_policy=exporter_policy,
+                )
+                joint_evaluated_ctrl += 1
+                if jent.get("valid"):
+                    archive.register(jent)
 
         # Iterative multi-step witness-closure rescues on refuted current candidates
         _, new_ctrl_wrecs = _run_v21_witness_closure_on_refuted_parents(
@@ -5678,19 +5980,25 @@ def _run_v21_hard_zero_token_core(
         for c_cand in pool_cur:
             if inc_ent and c_cand["candidate_id"] != inc_ent["candidate_id"]:
                 rv = evaluate_challenger_earns_replacement(
-                    inc_ent, c_cand, arm="Hegel_v2_Full", current_digest=archive.current_digest
+                    inc_ent,
+                    c_cand,
+                    arm="Hegel_v2_Full",
+                    current_digest=archive.current_digest,
+                    vetoed_challenger_pairs=vetoed_pairs_ctrl,
                 )
                 if rv["challenger_displaced_incumbent"]:
                     inc_ent = c_cand
                     incumbent_cid = c_cand["candidate_id"]
                     break
         challenger_cids = [
-            c["candidate_id"] for c in pool_cur if inc_ent and c["exec_key"] != inc_ent["exec_key"]
+            c["candidate_id"]
+            for c in pool_cur
+            if inc_ent and c["exec_key"] != inc_ent["exec_key"] and (str(inc_ent["exec_hash"]), str(c["exec_hash"])) not in vetoed_pairs_ctrl
         ][:2]
 
         if round_i < broker.budget.max_perts:
             pre_hash = inc_ent["exec_hash"] if inc_ent else None
-            if use_donor_motifs:
+            if use_active_probing:
                 act, note, pctx = select_v21_incumbent_challenger_active_probe(
                     broker,
                     incumbent=inc_ent if (inc_ent and inc_ent.get("hard_tminus", {}).get("eligible")) else (elig_cur[0] if elig_cur else None),
@@ -5706,9 +6014,13 @@ def _run_v21_hard_zero_token_core(
                 pctx = None
             new_obs = broker.request_perturbation(act["condition_id"], prospective_note=note)
 
+            c_inc_pre = pctx["incumbent"]["candidate_id"] if pctx is not None else None
+            c_chal_pre = pctx["challenger"]["candidate_id"] if pctx is not None else None
+            post_pair_ctrl: tuple[dict[str, Any] | None, dict[str, Any] | None] | None = None
+
             new_digest = compute_admitted_condition_digest(broker.observations)
             if new_digest != archive.current_digest:
-                prio_ids = [cid for cid in ([incumbent_cid] + challenger_cids) if cid is not None]
+                prio_ids = [cid for cid in ([incumbent_cid, c_inc_pre, c_chal_pre] + challenger_cids) if cid is not None]
                 old_entries = archive.snapshot_for_refit_and_advance_digest(new_digest, priority_cids=prio_ids)
                 sp_meds_p = _compute_all_species_medians(allowed_species, broker.observations, broker.partial_xml)
                 remap: dict[str, str] = {}
@@ -5728,8 +6040,6 @@ def _run_v21_hard_zero_token_core(
                         candidate_id=o_ent["candidate_id"],
                         source_tag=o_ent["source_tag"],
                         exporter_policy=exporter_policy,
-                        donor_motif_provenance=None,
-                        allow_inline_provenance=True,
                         allow_use_reserved_budget=(idx_o < 4),
                     )
                     reg_o, _ = archive.register_refitted_candidate(o_ent, rf)
@@ -5739,6 +6049,11 @@ def _run_v21_hard_zero_token_core(
                 remap = {old_c: new_c for old_c, new_c in remap.items() if new_c in archive.active_by_cid}
                 incumbent_cid = remap.get(incumbent_cid or "")
                 challenger_cids = [remap[c] for c in challenger_cids if c in remap]
+                if pctx is not None:
+                    post_pair_ctrl = (
+                        archive.get_by_cid_current(remap.get(c_inc_pre or "")),
+                        archive.get_by_cid_current(remap.get(c_chal_pre or "")),
+                    )
 
             post_inc = archive.get_by_cid_current(incumbent_cid)
             upd = evaluate_v21_prospective_probe_after_refit(
@@ -5747,7 +6062,18 @@ def _run_v21_hard_zero_token_core(
                 pctx,
                 pre_refit_incumbent_exec_hash=pre_hash,
                 post_refit_incumbent_exec_hash=post_inc["exec_hash"] if post_inc else None,
+                post_refit_pair_entries=post_pair_ctrl,
+                arm="Hegel_v2_Full",
+                current_digest=archive.current_digest,
             )
+            p_err_c = upd.get("prospective_prediction_error") if upd.get("applicable") else None
+            if isinstance(p_err_c, dict) and p_err_c.get("applicable"):
+                ci_h = str(p_err_c.get("contested_incumbent_exec_hash") or "")
+                cc_h = str(p_err_c.get("contested_challenger_exec_hash") or "")
+                ie_v = p_err_c.get("incumbent_err")
+                ce_v = p_err_c.get("challenger_err")
+                if ci_h and cc_h and isinstance(ie_v, (int, float)) and isinstance(ce_v, (int, float)) and float(ce_v) > float(ie_v) + 0.01:
+                    vetoed_pairs_ctrl.add((ci_h, cc_h))
             active_receipts.append({"round": round_i, "prospective": note, "realized_update": upd})
 
     # Terminal current-condition selection, polishing & post-polish hard T- re-certification
@@ -5793,9 +6119,10 @@ def _run_v21_hard_zero_token_core(
             "probe_log": list(broker.probe_log),
             "diagnostics": {
                 "version": "v2.1",
+                "architecture": "counterexample_driven_dialectical_synthesis_no_tplus",
                 "hard_tminus_enforced": True,
                 "stale_finalist_count": 0,
-                "donor_motifs_tried": motifs_tried,
+                "residual_joint_bundles_evaluated": joint_evaluated_ctrl,
                 "witness_repair_receipts": witness_receipts,
                 "active_probe_receipts": active_receipts,
             },
@@ -5813,11 +6140,12 @@ def _run_v21_hard_zero_token_core(
         "probe_log": list(broker.probe_log),
         "diagnostics": {
             "version": "v2.1",
+            "architecture": "counterexample_driven_dialectical_synthesis_no_tplus",
             "hard_tminus_enforced": True,
             "final_admitted_condition_digest": final_digest,
             "stale_finalist_count": 0,
             "invalidated_exec_keys_count": len(archive.invalidated_exec_keys),
-            "donor_motifs_tried": motifs_tried,
+            "residual_joint_bundles_evaluated": joint_evaluated_ctrl,
             "witness_repair_receipts": witness_receipts,
             "active_probe_receipts": active_receipts,
         },
@@ -5826,43 +6154,12 @@ def _run_v21_hard_zero_token_core(
 
 def run_classical_sindy_tminus_v21_hard(broker: Any) -> dict[str, Any]:
     """Engine-matched v2.1 hard-T- classical zero-token control (`Classical_SINDy_Tminus_v21_Hard`)."""
-    return _run_v21_hard_zero_token_core(broker, use_donor_motifs=False, anon_motif_bank=None)
+    return _run_v21_hard_zero_token_core(broker, use_active_probing=False)
 
 
-def run_zero_token_full_twin_v21_hard(
-    broker: Any,
-    donor_bank: dict[str, Any] | None = None,
-    recipient_family: str | None = None,
-) -> dict[str, Any]:
-    """Engine-matched v2.1 hard-T- zero-token twin (`Zero_Token_Full_Twin_v21_Hard`)."""
-    anon_bank: dict[str, Any] | None = None
-    if donor_bank is not None:
-        tp_mod = _load_v21_tplus()
-        if donor_bank.get("donor_identities_stripped"):
-            if recipient_family is not None and recipient_family != "__anonymized__":
-                exp_for = donor_bank.get("exported_for_recipient_family")
-                disjoint_fams = donor_bank.get("disjoint_excluded_families") or []
-                if exp_for == recipient_family or (
-                    donor_bank.get("same_family_excluded") is True and recipient_family in disjoint_fams
-                ):
-                    anon_bank = donor_bank
-                else:
-                    if (
-                        "exported_for_recipient_family" not in donor_bank
-                        and not disjoint_fams
-                        and not donor_bank.get("bank_level_donor_family_commitments")
-                    ):
-                        raise ValueError("Cannot certify out-of-family exclusion on globally stripped donor bank!")
-                    anon_bank = tp_mod.export_v21_recipient_motif_bank(donor_bank, recipient_family=recipient_family)
-            else:
-                if donor_bank.get("same_family_excluded") is not True:
-                    raise ValueError("Pre-exported donor bank MUST certify same_family_excluded=True!")
-                anon_bank = donor_bank
-        else:
-            if not recipient_family or recipient_family == "__anonymized__":
-                raise ValueError("Explicit recipient_family is required when passing an un-exported donor bank")
-            anon_bank = tp_mod.export_v21_recipient_motif_bank(donor_bank, recipient_family=recipient_family)
-    return _run_v21_hard_zero_token_core(broker, use_donor_motifs=True, anon_motif_bank=anon_bank)
+def run_zero_token_full_twin_v21_hard(broker: Any) -> dict[str, Any]:
+    """Engine-matched v2.1 hard-T- zero-token dialectical twin (`Zero_Token_Full_Twin_v21_Hard` — NO donor bank!)."""
+    return _run_v21_hard_zero_token_core(broker, use_active_probing=True)
 
 
 # ---------------------------------------------------------------------------
@@ -5875,7 +6172,7 @@ def evaluate_v21_pilot10b_gates(
     expected_model_ids: Sequence[str],
     scope: str = "pilot_10b",
     full_arm: str = "Hegel_v2_Full",
-    paid_arms: Sequence[str] = PAID_SIX_ARMS,
+    paid_arms: Sequence[str] = V21_PAID_SIX_ARMS,
     matched_twin_arm: str = "Zero_Token_Full_Twin_v21_Hard",
     required_comparators: Sequence[str] = REQUIRED_V21_COMPARATORS,
     integrity_flags: dict[str, Any] | None = None,
@@ -6023,8 +6320,9 @@ def evaluate_v21_pilot10b_gates(
 
     # Stronger v2.1 Mechanism Receipts + P2-corrected reporting breakdowns
     witness_models: list[str] = []
+    # Stronger v2.1 Dialectical Mechanism Receipts (NO T+ donor bank — `ROADMAP_UPDATE` & Codex Pass 2 P0-11/P0-12!)
+    witness_models: list[str] = []
     nontrivial_witness_models: list[str] = []
-    donor_models: list[str] = []
     active_disc_models: list[str] = []
     probe_confirmations = 0
     probe_flips = 0
@@ -6038,6 +6336,7 @@ def evaluate_v21_pilot10b_gates(
         mid = str(r["model_id"])
         f_cell = r.get("arms", {}).get(full_arm, {})
         diag = f_cell.get("diagnostics", {})
+        cell_locked_sha = str(f_cell.get("relabeled_locked_xml_sha256") or f_cell.get("locked_xml_sha256") or "")
 
         # P2-1: Distinct `(R,P)` backbones vs paired modifier-aware records
         ma = f_cell.get("modifier_mismatch_audit") or {}
@@ -6062,42 +6361,43 @@ def evaluate_v21_pilot10b_gates(
         distinct_rp_total += len(truth_rps)
         distinct_rp_recovered_full += len(truth_rps & pred_rps)
 
-        # Stronger witness repair check (P0-11: requires `is_minimal == True`, prefit & XML hashes, and tested proper subedits)
+        # Stronger witness repair check (P0-11: requires `is_minimal == True`, `not minimality_inconclusive`,
+        # `specific_constraint_resolved_post_refit == True`, `displaced_incumbent == True`, AND `survived_lock == True`
+        # with exact XML SHA-256 or verified refit/polish lineage chain matching the locked submission!)
         w_recs = diag.get("witness_repair_receipts", [])
-        qualified_w = [
-            wr
-            for wr in w_recs
-            if wr.get("parent_exec_hash")
-            and wr.get("child_exec_hash")
-            and wr.get("child_xml_sha256")
-            and wr.get("named_witness")
-            and wr.get("proposed_edit_before_fit") is not None
-            and wr.get("proposed_edit_prefit_sha256")
-            and wr.get("specific_constraint_resolved_post_refit") is True
-            and wr.get("is_minimal") is True
-            and (wr.get("displaced_incumbent") is True or wr.get("survived_lock") is True)
-        ]
+        qualified_w = []
+        for wr in w_recs:
+            wr_locked_sha = str(wr.get("locked_winner_xml_sha256") or "")
+            chain = wr.get("lock_xml_lineage_chain")
+            lineage_ok = bool(
+                wr.get("lock_lineage_verified") is True
+                and wr_locked_sha
+                and (not cell_locked_sha or wr_locked_sha == cell_locked_sha)
+                and (
+                    wr.get("child_xml_sha256") == wr_locked_sha
+                    or (isinstance(chain, list) and wr.get("child_xml_sha256") in chain and chain[-1] == wr_locked_sha)
+                )
+            )
+            if (
+                wr.get("parent_exec_hash")
+                and wr.get("child_exec_hash")
+                and wr.get("child_xml_sha256")
+                and wr.get("named_witness")
+                and wr.get("proposed_edit_before_fit") is not None
+                and wr.get("proposed_edit_prefit_sha256")
+                and wr.get("specific_constraint_resolved_post_refit") is True
+                and wr.get("is_minimal") is True
+                and not bool(wr.get("minimality_inconclusive", False))
+                and wr.get("displaced_incumbent") is True
+                and wr.get("survived_lock") is True
+                and lineage_ok
+            ):
+                qualified_w.append(wr)
+
         if qualified_w:
             witness_models.append(mid)
         if any(wr.get("nontrivial_on_nonempty_parent") and int(wr.get("proper_subedits_tested", 0)) >= 1 for wr in qualified_w):
             nontrivial_witness_models.append(mid)
-
-        # Stronger connected 2-reaction donor retention check (P0-10: requires bank-verified motif ID & both reactions!)
-        d_recs = diag.get("locked_donor_receipts", [])
-        if (
-            int(diag.get("donor_motifs_tried", 0)) >= 1
-            and diag.get("donor_bank_sha256")
-            and any(
-                dr.get("whole_two_reaction_motif_retained") is True
-                and dr.get("bank_verified_motif_id") is True
-                and int(dr.get("matched_reaction_exec_keys_count", 0)) == 2
-                and dr.get("donor_identities_stripped") is True
-                and dr.get("survived_lock") is True
-                and dr.get("fitted_executable_hash")
-                for dr in d_recs
-            )
-        ):
-            donor_models.append(mid)
 
         # Stronger non-fallback active discrimination check + P2-2 / P0-12 pair-specific flip breakdown
         a_recs = diag.get("active_probe_receipts", [])
@@ -6131,7 +6431,6 @@ def evaluate_v21_pilot10b_gates(
         exact_models_ok
         and len(witness_models) >= int(spec["min_witness_repair_models"])
         and len(nontrivial_witness_models) >= int(spec["min_nontrivial_witness_repair_models"])
-        and len(donor_models) >= int(spec["min_donor_retention_models"])
         and len(active_disc_models) >= int(spec["min_active_discrimination_models"])
     )
 
@@ -6267,15 +6566,12 @@ def evaluate_v21_pilot10b_gates(
                 "required_minima": {
                     "witness_repair_models": spec["min_witness_repair_models"],
                     "nontrivial_witness_repair_models": spec["min_nontrivial_witness_repair_models"],
-                    "donor_retention_models": spec["min_donor_retention_models"],
                     "active_discrimination_models": spec["min_active_discrimination_models"],
                 },
                 "qualified_witness_repair_count": len(witness_models),
                 "qualified_witness_repair_models": witness_models,
                 "nontrivial_witness_repair_count": len(nontrivial_witness_models),
                 "nontrivial_witness_repair_models": nontrivial_witness_models,
-                "connected_2rxn_donor_retained_count": len(donor_models),
-                "connected_2rxn_donor_retained_models": donor_models,
                 "non_fallback_active_discrimination_count": len(active_disc_models),
                 "non_fallback_active_discrimination_models": active_disc_models,
             },

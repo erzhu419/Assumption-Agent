@@ -2188,8 +2188,40 @@ def _opaque_natural_key(sym: str) -> tuple[str, int, str]:
     return (sym, 0, sym)
 
 
+_SYMBOL_BEARING_SBASE_TYPES: tuple[type, ...] = tuple(
+    t
+    for t in (
+        getattr(libsbml, "Model", None),
+        getattr(libsbml, "UnitDefinition", None),
+        getattr(libsbml, "FunctionDefinition", None),
+        getattr(libsbml, "CompartmentType", None),
+        getattr(libsbml, "SpeciesType", None),
+        getattr(libsbml, "Compartment", None),
+        getattr(libsbml, "Species", None),
+        getattr(libsbml, "Parameter", None),
+        getattr(libsbml, "LocalParameter", None),
+        getattr(libsbml, "Reaction", None),
+        getattr(libsbml, "SimpleSpeciesReference", None),
+        getattr(libsbml, "Event", None),
+    )
+    if t is not None
+)
+
+_RESERVED_SBML_XML_TOKENS: frozenset[str] = frozenset({
+    "sbml", "model", "compartment", "species", "parameter", "reaction", "unit",
+    "math", "apply", "times", "plus", "minus", "divide", "power", "lambda", "bvar",
+    "ci", "cn", "sep", "true", "false", "constant", "reversible", "fast",
+    "size", "value", "level", "version", "xmlns", "stoichiometry", "units",
+    "kind", "exponent", "scale", "multiplier", "initialConcentration", "initialAmount",
+    "boundaryCondition", "hasOnlySubstanceUnits", "spatialDimensions", "substanceUnits",
+    "timeUnits", "volumeUnits", "areaUnits", "lengthUnits", "extentUnits", "conversionFactor",
+    "kineticLaw", "trigger", "delay", "priority", "initialValue", "persistent",
+    "useValuesFromTriggerTime", "variable", "symbol", "outside", "xml", "encoding",
+})
+
+
 def _strip_sbase_metadata(obj: Any) -> None:
-    for fn in ("unsetName", "unsetNotes", "unsetAnnotation", "unsetMetaId", "unsetSBOTerm"):
+    for fn in ("unsetName", "unsetNotes", "unsetAnnotation", "unsetMetaId", "unsetSBOTerm", "unsetMessage"):
         if hasattr(obj, fn):
             try:
                 getattr(obj, fn)()
@@ -2197,13 +2229,54 @@ def _strip_sbase_metadata(obj: Any) -> None:
                 pass
 
 
+def _strip_all_doc_metadata(doc: libsbml.SBMLDocument) -> None:
+    """
+    Tree-wide metadata scrubber closing Pass 2 P0-1:
+      - Iterates `doc`, `model`, and EVERY `SBase` in `doc.getListOfAllElements()` (including
+        all `<listOf*>` containers, rules, initialAssignments, constraints, kineticLaws, units, etc.).
+      - Unsets `name`, `notes`, `annotation`, `metaid`, `sboTerm`, `message`, and any optional L3V2
+        `id` attributes on non-symbol containers.
+    """
+    _strip_sbase_metadata(doc)
+    m = doc.getModel()
+    if m is not None:
+        _strip_sbase_metadata(m)
+    all_els = doc.getListOfAllElements()
+    if all_els is not None:
+        for idx in range(all_els.getSize()):
+            el = all_els.get(idx)
+            if el is None:
+                continue
+            _strip_sbase_metadata(el)
+            if not isinstance(el, _SYMBOL_BEARING_SBASE_TYPES):
+                if hasattr(el, "isSetIdAttribute") and el.isSetIdAttribute():
+                    try:
+                        el.unsetIdAttribute()
+                    except Exception:
+                        pass
+                if hasattr(el, "isSetId") and el.isSetId():
+                    try:
+                        el.unsetId()
+                    except Exception:
+                        pass
+
+
 def _rename_ast_symbols(
     node: libsbml.ASTNode | None,
     sym_map: dict[str, str],
     func_map: dict[str, str] | None = None,
+    *,
+    strip_ast_attrs: bool = False,
 ) -> None:
     if node is None:
         return
+    if strip_ast_attrs:
+        for fn in ("unsetId", "unsetClass", "unsetStyle"):
+            if hasattr(node, fn):
+                try:
+                    getattr(node, fn)()
+                except Exception:
+                    pass
     t = node.getType()
     if t == libsbml.AST_NAME:
         nm = node.getName()
@@ -2214,7 +2287,7 @@ def _rename_ast_symbols(
         if fn and fn in func_map:
             _check_sbml_ok(node.setName(func_map[fn]), f"AST.renameFunc({fn})")
     for i in range(node.getNumChildren()):
-        _rename_ast_symbols(node.getChild(i), sym_map, func_map)
+        _rename_ast_symbols(node.getChild(i), sym_map, func_map, strip_ast_attrs=strip_ast_attrs)
 
 
 class OpaqueEpisodeRelabeler:
@@ -2410,11 +2483,36 @@ class OpaqueEpisodeRelabeler:
             for oid, rid in lp_mp.items():
                 if len(oid) >= 3 and oid != rid:
                     all_orig_tokens.add(oid)
+        all_els_init = doc.getListOfAllElements()
+        if all_els_init is not None:
+            for idx_el in range(all_els_init.getSize()):
+                el_init = all_els_init.get(idx_el)
+                if el_init is not None and not isinstance(el_init, _SYMBOL_BEARING_SBASE_TYPES):
+                    if hasattr(el_init, "isSetIdAttribute") and el_init.isSetIdAttribute():
+                        cid_attr = str(el_init.getIdAttribute()).strip()
+                        if len(cid_attr) >= 3 and cid_attr not in _RESERVED_SBML_XML_TOKENS:
+                            all_orig_tokens.add(cid_attr)
         self._forbidden_orig_ids: tuple[str, ...] = tuple(sorted(all_orig_tokens))
 
         self._cid_orig_to_rel: dict[str, str] = {"baseline": "baseline"}
         self._cid_rel_to_orig: dict[str, str] = {"baseline": "baseline"}
         self.relabeled_partial_xml: str = self.map_sbml_xml(partial_xml)
+        low_rel_xml = self.relabeled_partial_xml.lower()
+        for forbidden_tag in ("<notes", "<annotation", "<message", "<!--"):
+            if forbidden_tag in low_rel_xml:
+                raise RuntimeError(
+                    f"OpaqueEpisodeRelabeler failed to strip {forbidden_tag!r} from relabeled_partial_xml"
+                )
+        non_tag_blob = re.sub(
+            r"</?[A-Za-z_][A-Za-z0-9_:.-]*|\b[A-Za-z_][A-Za-z0-9_:.-]*\s*=",
+            " ",
+            self.relabeled_partial_xml,
+        )
+        self_aud = self.audit_zero_identifier_leak(non_tag_blob)
+        if not self_aud["passed"]:
+            raise RuntimeError(
+                f"OpaqueEpisodeRelabeler self-audit failed on relabeled_partial_xml: {self_aud['leaks']}"
+            )
         self.relabeled_action_menu: list[dict[str, Any]] | None = (
             self.map_action_menu(action_menu) if action_menu is not None else None
         )
@@ -2457,7 +2555,7 @@ class OpaqueEpisodeRelabeler:
         """Relabels an SBML XML document into opaque identifiers and canonicalizes species/compartment order."""
         doc = libsbml.readSBMLFromString(orig_xml)
         _validate_sbml_doc(doc)
-        _strip_sbase_metadata(doc)
+        _strip_all_doc_metadata(doc)
         m = doc.getModel()
         _strip_sbase_metadata(m)
         _check_sbml_ok(m.setId("M_opaque"), "model.setId(M_opaque)")
@@ -2485,7 +2583,7 @@ class OpaqueEpisodeRelabeler:
                 mc = fd.getMath().deepCopy()
                 local_map = dict(self._orig_to_rel)
                 local_map.update(self._fd_bvar_fwd.get(rel_fd, {}))
-                _rename_ast_symbols(mc, local_map, self._fd_orig_to_rel)
+                _rename_ast_symbols(mc, local_map, self._fd_orig_to_rel, strip_ast_attrs=True)
                 _check_sbml_ok(fd.setMath(mc), "fd.setMath")
 
         if hasattr(m, "getNumCompartmentTypes"):
@@ -2564,7 +2662,7 @@ class OpaqueEpisodeRelabeler:
                 _check_sbml_ok(ia.setSymbol(self._orig_to_rel[ia.getSymbol()]), "ia.setSymbol")
             if ia.isSetMath():
                 mc = ia.getMath().deepCopy()
-                _rename_ast_symbols(mc, self._orig_to_rel, self._fd_orig_to_rel)
+                _rename_ast_symbols(mc, self._orig_to_rel, self._fd_orig_to_rel, strip_ast_attrs=True)
                 _check_sbml_ok(ia.setMath(mc), "ia.setMath")
 
         for i in range(m.getNumRules()):
@@ -2574,8 +2672,16 @@ class OpaqueEpisodeRelabeler:
                 _check_sbml_ok(ru.setVariable(self._orig_to_rel[ru.getVariable()]), "rule.setVariable")
             if ru.isSetMath():
                 mc = ru.getMath().deepCopy()
-                _rename_ast_symbols(mc, self._orig_to_rel, self._fd_orig_to_rel)
+                _rename_ast_symbols(mc, self._orig_to_rel, self._fd_orig_to_rel, strip_ast_attrs=True)
                 _check_sbml_ok(ru.setMath(mc), "rule.setMath")
+
+        for i in range(m.getNumConstraints()):
+            con = m.getConstraint(i)
+            _strip_sbase_metadata(con)
+            if con.isSetMath():
+                mc = con.getMath().deepCopy()
+                _rename_ast_symbols(mc, self._orig_to_rel, self._fd_orig_to_rel, strip_ast_attrs=True)
+                _check_sbml_ok(con.setMath(mc), "constraint.setMath")
 
         # Relabel and reorder retained reactions by R0, R1, ... so swapping retained reactions in XML
         # produces 100% identical opaque XML and prompt scaffold_summary order!
@@ -2596,7 +2702,7 @@ class OpaqueEpisodeRelabeler:
                 if sr.isSetStoichiometryMath() and sr.getStoichiometryMath().isSetMath():
                     _strip_sbase_metadata(sr.getStoichiometryMath())
                     smc = sr.getStoichiometryMath().getMath().deepCopy()
-                    _rename_ast_symbols(smc, self._orig_to_rel, self._fd_orig_to_rel)
+                    _rename_ast_symbols(smc, self._orig_to_rel, self._fd_orig_to_rel, strip_ast_attrs=True)
                     _check_sbml_ok(sr.getStoichiometryMath().setMath(smc), "sr.setStoichMath")
             for j in range(r.getNumProducts()):
                 pr = r.getProduct(j)
@@ -2608,7 +2714,7 @@ class OpaqueEpisodeRelabeler:
                 if pr.isSetStoichiometryMath() and pr.getStoichiometryMath().isSetMath():
                     _strip_sbase_metadata(pr.getStoichiometryMath())
                     smc = pr.getStoichiometryMath().getMath().deepCopy()
-                    _rename_ast_symbols(smc, self._orig_to_rel, self._fd_orig_to_rel)
+                    _rename_ast_symbols(smc, self._orig_to_rel, self._fd_orig_to_rel, strip_ast_attrs=True)
                     _check_sbml_ok(pr.getStoichiometryMath().setMath(smc), "pr.setStoichMath")
             for j in range(r.getNumModifiers()):
                 mr = r.getModifier(j)
@@ -2637,7 +2743,7 @@ class OpaqueEpisodeRelabeler:
                     mc = kl.getMath().deepCopy()
                     rxn_sym_map = dict(self._orig_to_rel)
                     rxn_sym_map.update(lp_map)  # Local params shadow global symbols in SBML
-                    _rename_ast_symbols(mc, rxn_sym_map, self._fd_orig_to_rel)
+                    _rename_ast_symbols(mc, rxn_sym_map, self._fd_orig_to_rel, strip_ast_attrs=True)
                     _check_sbml_ok(kl.setMath(mc), "kl.setMath")
             rxn_clones.append(r)
         while m.getNumReactions() > 0:
@@ -2654,17 +2760,17 @@ class OpaqueEpisodeRelabeler:
             if ev.isSetTrigger() and ev.getTrigger().isSetMath():
                 _strip_sbase_metadata(ev.getTrigger())
                 mc = ev.getTrigger().getMath().deepCopy()
-                _rename_ast_symbols(mc, self._orig_to_rel, self._fd_orig_to_rel)
+                _rename_ast_symbols(mc, self._orig_to_rel, self._fd_orig_to_rel, strip_ast_attrs=True)
                 _check_sbml_ok(ev.getTrigger().setMath(mc), "ev.trigger.setMath")
             if ev.isSetDelay() and ev.getDelay().isSetMath():
                 _strip_sbase_metadata(ev.getDelay())
                 mc = ev.getDelay().getMath().deepCopy()
-                _rename_ast_symbols(mc, self._orig_to_rel, self._fd_orig_to_rel)
+                _rename_ast_symbols(mc, self._orig_to_rel, self._fd_orig_to_rel, strip_ast_attrs=True)
                 _check_sbml_ok(ev.getDelay().setMath(mc), "ev.delay.setMath")
             if ev.isSetPriority() and ev.getPriority().isSetMath():
                 _strip_sbase_metadata(ev.getPriority())
                 mc = ev.getPriority().getMath().deepCopy()
-                _rename_ast_symbols(mc, self._orig_to_rel, self._fd_orig_to_rel)
+                _rename_ast_symbols(mc, self._orig_to_rel, self._fd_orig_to_rel, strip_ast_attrs=True)
                 _check_sbml_ok(ev.getPriority().setMath(mc), "ev.priority.setMath")
             for j in range(ev.getNumEventAssignments()):
                 ea = ev.getEventAssignment(j)
@@ -2673,10 +2779,13 @@ class OpaqueEpisodeRelabeler:
                     _check_sbml_ok(ea.setVariable(self._orig_to_rel[ea.getVariable()]), "ea.setVariable")
                 if ea.isSetMath():
                     mc = ea.getMath().deepCopy()
-                    _rename_ast_symbols(mc, self._orig_to_rel, self._fd_orig_to_rel)
+                    _rename_ast_symbols(mc, self._orig_to_rel, self._fd_orig_to_rel, strip_ast_attrs=True)
                     _check_sbml_ok(ea.setMath(mc), "ea.setMath")
 
+        _strip_all_doc_metadata(doc)
         out_xml = libsbml.writeSBMLToString(doc)
+        if "<!--" in out_xml:
+            out_xml = re.sub(r"<!--.*?-->", "", out_xml, flags=re.DOTALL)
         _validate_sbml_doc(libsbml.readSBMLFromString(out_xml))
         return out_xml
 
