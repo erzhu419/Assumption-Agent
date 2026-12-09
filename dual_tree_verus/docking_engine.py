@@ -390,7 +390,11 @@ def build_base_prompt(task_name: str, extra_context: str = "") -> str:
     slots = list_slot_names(task_text)
     slot_spec = "\n".join(f"<<<SLOT:{s}>>>\n...your Verus proof code...\n<<<END_SLOT>>>" for s in slots)
     prompt = f"""You are a Verus 0.2025.12 (rustc 1.91.0) formal verification proof engineer.
-Complete ONLY the proof slots in the immutable Verus file below so that `verus --no-cheating` verifies ALL functions with 0 errors.
+Complete ONLY the proof slots in the immutable Verus file below so that an external Verus verifier (`verus --no-cheating`) will verify ALL functions with 0 errors.
+
+HARNESS NOTE (IMPORTANT):
+- This is an offline single-turn proof-proposal step: you do NOT have shell/compiler access, and an external automated Verus harness will splice and verify your output immediately after your reply.
+- ALWAYS output your best complete `<<<SLOT:...>>>` proof blocks directly; NEVER abstain or refuse due to lacking a local compiler.
 
 HARD IMMUTABILITY & SOUNDNESS RULES:
 - Provide ONLY code for the designated proof slots: {slots}.
