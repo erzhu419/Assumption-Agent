@@ -188,12 +188,20 @@ def validate_episode_row(row: object, expected_manifest_sha256: Optional[str] = 
         if not isinstance(acc, bool):
             return False
         if acc:
+            # Contradiction guard: an accepted ticket MUST NOT be timed out or over cap or zero verified!
+            if tk.get("timed_out") is True or tk.get("within_cap") is False:
+                return False
+            if int(tk.get("verified", 1)) < 1:
+                return False
             any_acc = True
     if solved != any_acc:
         return False
     if not solved and abs(float(par2) - 120.0) > 1e-6:
         return False
-    if solved and float(par2) >= 120.0:
+    if solved and (float(par2) <= 0.0 or float(par2) >= 120.0):
+        return False
+    # Causal trace consistency: Ticket-2 docking intervention cannot be claimed on a 1-ticket episode!
+    if tickets_used < 2 and (ct.get("tplus_to_tminus_triggered") or ct.get("tminus_to_tplus_changed_prompt")):
         return False
     return True
 

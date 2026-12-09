@@ -88,10 +88,13 @@ def test_export_and_slot_extraction_immutability():
         task_text = meta["task_file"].read_text(encoding="utf-8")
         slots = list_slot_names(task_text)
         assert len(slots) >= 2
+        # Splicing harmless empty comments into slots MUST preserve immutability
         fake_resp = "\n".join(f"<<<SLOT:{s}>>>\n// empty\n<<<END_SLOT>>>" for s in slots)
         rebuilt = extract_slots_or_code(name, fake_resp)
         ok, reason, _ = check_candidate_immutability_and_safety(name, rebuilt)
         assert ok, f"Legit empty slot splice failed on {name}: {reason}"
+        # Malformed prose without slot blocks or `verus!` MUST return empty string (never bare task!)
+        assert extract_slots_or_code(name, "Sorry, I cannot complete this proof.") == ""
 
 
 def test_security_bypass_mutants_rejected_statically():

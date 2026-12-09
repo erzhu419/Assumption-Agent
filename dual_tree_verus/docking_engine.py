@@ -216,24 +216,26 @@ FOREIGN_DONORS = {
     },
 }
 
-def get_shuffled_donor_for_task(task_name: str, ticket_idx: int) -> dict:
+def get_shuffled_donor_for_task(task_name: str, ticket_idx: int, live_tags: Optional[list[str]] = None) -> dict:
     """
-    Interface-type and frequency-matched donor shuffle (seed 2405):
-    Draws from the real cross-project donor pool with deterministically permuted (mismatched)
-    obligation-to-context links — preserving donor format, frequency, and verification domain
-    while breaking true T+->T- obligation alignment!
+    Opposite-project, interface-type and frequency-matched donor shuffle (seed 2405):
+    Draws STRICTLY from the opposite project's foreign donor bank (preserving opposite-project
+    firewall and donor frequency), while breaking live T+->T- obligation alignment by selecting
+    the LEAST-matching donor (or fixed opposite permutation on Ticket 1) with zero live T- replay!
     """
     bank = get_foreign_donor_bank(task_name)
-    # Seed 2405 cyclic shift: ticket 1 gets D2 (advisory framing), ticket 2 gets swapped role donor
-    # from the SAME project (breaking cross-project alignment) or opposite index without replay!
-    proj = TASKS_META[task_name]["project"]
-    other_pool = FOREIGN_DONORS["IronKV_History"]["donors"] if proj == "IronKV" else FOREIGN_DONORS["Allocator_History"]["donors"]
-    # Combine real donors in a deterministic seed-2405 permutation mismatched to live T+ obligations
-    perm = [bank["donors"][1], other_pool[1]]
-    picked = perm[(ticket_idx - 1) % len(perm)]
+    donors = bank["donors"]
+    if live_tags:
+        # Deliberately mismatch live T+ obligation tags (worst-overlap opposite-project donor!)
+        picked = min(donors, key=lambda d: len(set(d["trigger_tags"]) & set(live_tags)))
+    else:
+        # Ticket 1 deterministic seed-2405 pick across opposite-project donors (preserves D1/D2 frequency across tasks)
+        idx = (sum(ord(c) for c in task_name) + 2405 + ticket_idx) % len(donors)
+        picked = donors[idx]
     return {
         "id": f"SHUF2405_{picked['id']}",
-        "witness_summary": f"[Shuffled-context donor seed 2405] {picked['witness_summary']}",
+        "source_project": bank["source_project"],
+        "witness_summary": f"[Shuffled opposite-project donor seed 2405] {picked['witness_summary']}",
         "repair_guidance": picked["repair_guidance"],
     }
 
@@ -247,15 +249,12 @@ def get_foreign_donor_bank(task_name: str) -> dict:
 
 def check_target_suppression_premises(task_name: str, diag1: Optional[dict] = None) -> tuple[bool, dict]:
     """
-    Verifies BOTH target-side semantic premises AND live candidate-sketch dependency before
-    transferring a certified `T-` interval-suppression cliff:
-    1) Target source defines half-open interval suppression (`KeyIterator::between(sup_lo, ..., sup_hi)`
-       or `sup_lo <= q < sup_hi`) AND carry-past-window recurrence (`is_active_owner_index`/`sup_owner`
-       or `sup_bit_rec`/`raw_change_at`).
-    2) Target-local executable distinguishing witness confirms ordinary != suppressed post-window.
-    3) When `diag1` is supplied (post-Ticket 1), confirms Attempt 1 actually failed on a semantic
-       obligation (`bleed_through_boundary`, `postcondition_gap`, `loop_invariant_step`, or
-       `naive_raw_eq_assumption`) rather than pure syntax error!
+    Verifies target-side semantic premises AND distinguishes:
+    - `sketch_hard_veto_ok`: candidate literally committed a refuted raw-equality assumption
+      (`naive_raw_eq_assumption`) -> authorizes certified HARD VETO.
+    - `target_law_ok` & `distinguishing_witness_ok` & `semantic_obligation_ok`: target defines
+      half-open interval suppression and failed on a suppression/postcondition/loop-step obligation
+      (not pure `assert(false)` or syntax error) -> authorizes CERTIFIED CLIFF GUIDANCE.
     """
     task_text = TASKS_META[task_name]["task_file"].read_text(encoding="utf-8")
     has_ironkv_law = (
@@ -269,19 +268,25 @@ def check_target_suppression_premises(task_name: str, diag1: Optional[dict] = No
         and "pub open spec fn sup_bit_rec" in task_text
     )
     target_law_ok = has_ironkv_law or has_alloc_law
-    # Executable distinguishing witness check on target's spec family
     witness_ok = bool(run_target_local_executable_witness(task_name))
-    sketch_dep_ok = True
+    semantic_obligation_ok = True
+    sketch_hard_veto_ok = False
     if diag1 is not None:
-        sem_tags = {"bleed_through_boundary", "postcondition_gap", "loop_invariant_step"}
-        sketch_dep_ok = bool(set(diag1.get("tags", [])) & sem_tags) or bool(
-            diag1.get("commitments", {}).get("naive_raw_eq_assumption", False)
+        tags = set(diag1.get("tags", []))
+        err_ex = diag1.get("error_excerpt", "")
+        sketch_hard_veto_ok = bool(diag1.get("commitments", {}).get("naive_raw_eq_assumption", False))
+        semantic_obligation_ok = (
+            sketch_hard_veto_ok
+            or ("bleed_through_boundary" in tags)
+            or ("loop_invariant_step" in tags)
+            or ("postcondition not satisfied" in err_ex)
         )
-    ok = target_law_ok and witness_ok and sketch_dep_ok
+    ok = target_law_ok and witness_ok and semantic_obligation_ok
     return ok, {
         "target_law_ok": target_law_ok,
         "distinguishing_witness_ok": witness_ok,
-        "sketch_dependency_ok": sketch_dep_ok,
+        "semantic_obligation_ok": semantic_obligation_ok,
+        "sketch_hard_veto_ok": sketch_hard_veto_ok,
     }
 
 
@@ -369,7 +374,8 @@ def extract_slots_or_code(task_name: str, raw_response: str) -> str:
 
     if "verus!" in raw_bounded:
         return raw_bounded.strip()
-    return task_text
+    # Malformed prose without slot blocks or `verus!` code MUST return empty (never substitute bare task!)
+    return ""
 
 
 def list_slot_names(task_text: str) -> list[str]:
@@ -763,9 +769,9 @@ def run_two_ticket_episode(
                 f"[Your Attempt 1 Slot Draft]\n{prev_draft}"
             )
         elif arm == "Shuffled_Donor":
-            p1_d = get_shuffled_donor_for_task(task_name, ticket_idx=2)
+            p1_d = get_shuffled_donor_for_task(task_name, ticket_idx=2, live_tags=diag1["tags"])
             t2_extra = (
-                f"[Shuffled Donor {p1_d['id']}]\n{p1_d['witness_summary']}\n{p1_d['repair_guidance']}\n\n"
+                f"[Shuffled Donor {p1_d['id']} (from {p1_d['source_project']})]\n{p1_d['witness_summary']}\n{p1_d['repair_guidance']}\n\n"
                 f"[Attempt 1 Verus Error]\n{diag1['error_excerpt']}\n\n"
                 f"[Your Attempt 1 Slot Draft]\n{prev_draft}"
             )
@@ -839,13 +845,18 @@ def run_two_ticket_episode(
 
             if best_d["claim_tier"] == "hard_veto_certified" and ok_tm and prem_ok:
                 causal_trace["tminus_to_tplus_changed_prompt"] = True
+                mode_label = (
+                    "CERTIFIED HARD VETO (COMMITTED RAW-EQ VIOLATION)"
+                    if prem_detail["sketch_hard_veto_ok"]
+                    else "CERTIFIED CLIFF GUIDANCE (TARGET SEMANTIC GAP)"
+                )
                 t2_extra = (
-                    f"[BIDIRECTIONAL DUAL-TREE DOCKING INTERVENTION (CERTIFIED HARD VETO)]\n"
+                    f"[BIDIRECTIONAL DUAL-TREE DOCKING INTERVENTION ({mode_label})]\n"
                     f"- Live T+ Frontier: verified={diag1['verified_count']}, open_tags={diag1['tags']}, cliff_distance={diag1['cliff_distance']}\n"
                     f"- Missing structural commitments (min-cut diagnosis): {diag1['missing_commitments']}\n"
                     f"- Certified Foreign T- Cliff ({best_d['id']} from {foreign_bank['source_project']}, "
                     f"theorem={thm}, Verus --no-cheating=True in {tm_sec:.2f}s, target_premises={prem_detail}):\n"
-                    f"  * REFUTED ASSUMPTION (HARD VETO): {best_d['refuted_assumption']}\n"
+                    f"  * REFUTED BOUNDARY ASSUMPTION: {best_d['refuted_assumption']}\n"
                     f"  * MACHINE-VERIFIED WITNESS: {best_d['witness_summary']}\n"
                     f"  * REQUIRED ABSTRACT REPAIR ACTION: {best_d['repair_guidance']}\n\n"
                     f"[Attempt 1 Exact Verus Error]\n{diag1['error_excerpt']}\n\n"

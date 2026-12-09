@@ -619,7 +619,7 @@ def run_verus_code(code: str, timeout_sec: float = 25.0) -> dict:
                     preexec_fn=_preexec_verus,
                 )
                 try:
-                    proc.wait(timeout=max(0.5, timeout_sec))
+                    proc.wait(timeout=max(0.05, timeout_sec))
                 except subprocess.TimeoutExpired:
                     try:
                         os.killpg(proc.pid, signal.SIGKILL)
