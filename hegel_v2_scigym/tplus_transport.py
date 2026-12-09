@@ -445,7 +445,6 @@ def lift_reaction_to_typed_morphism(
     return {
         "template_hash": template_hash,
         "donor_family": donor_family,
-        "gain_bucket": "high" if probe2_gain >= 0.08 else "moderate",
         **canonical_obj,
     }
 
@@ -522,9 +521,12 @@ def _fit_rxn_subset_joint(
     F_obs: list[str],
     sp_to_idx: dict[str, int],
     target_pack: dict[str, Any],
+    budget: Any | None = None,
 ) -> tuple[list[dict[str, Any]], float]:
-    """Fits nonnegative rates jointly on `[deriv; integral]` targets via NNLS; returns `(fitted_rxns, rel_r2)`."""
+    """Fits nonnegative rates jointly on `[deriv; integral]` targets via NNLS; charges `budget` when supplied."""
     if not rxn_defs:
+        return [], 0.0
+    if budget is not None and not budget.charge_support_eval(len(rxn_defs)):
         return [], 0.0
     cols = []
     norms = []
@@ -726,6 +728,35 @@ def extract_donor_bank_zero_llm(
     }
 
 
+def export_recipient_bank(
+    bank: dict[str, Any],
+    recipient_family: str,
+) -> dict[str, Any]:
+    """
+    Curation boundary between donor bank extraction and recipient inference:
+      - Excludes all morphisms whose internal `donor_family == recipient_family`.
+      - Deduplicates identical structural templates (`template_hash`) across donors.
+      - Strips ALL donor/family identifiers (`donor_family`, `donor_summaries`, etc.) so ZERO
+        donor identity can survive across the transport boundary!
+    """
+    seen: dict[str, dict[str, Any]] = {}
+    for m in bank.get("morphisms", []):
+        if m.get("donor_family") == recipient_family:
+            continue
+        th = m["template_hash"]
+        if th not in seen:
+            seen[th] = {k: v for k, v in m.items() if k != "donor_family"}
+    anon_morphs = [seen[th] for th in sorted(seen.keys())]
+    exp_hash = hashlib.sha256(json.dumps(anon_morphs, sort_keys=True).encode("utf-8")).hexdigest()
+    return {
+        "bank_sha256": exp_hash,
+        "num_morphisms": len(anon_morphs),
+        "same_family_excluded": True,
+        "donor_identities_stripped": True,
+        "morphisms": anon_morphs,
+    }
+
+
 def instantiate_morphisms_for_recipient(
     bank: dict[str, Any],
     recipient_family: str,
@@ -736,12 +767,15 @@ def instantiate_morphisms_for_recipient(
     max_instantiations: int = 160,
 ) -> list[dict[str, Any]]:
     """
-    Matches eligible out-of-family typed morphisms (`donor_family != recipient_family`) onto recipient
-    species respecting compartment-equality and `hasOnlySubstanceUnits` types, instantiating FRESH
-    parameters from recipient's own `X_kin` scales (NEVER copying donor coefficients!).
-    Deduplicates equivalent symmetric mappings and records full transport provenance!
+    Matches eligible out-of-family typed morphisms onto recipient species respecting compartment-equality
+    and `hasOnlySubstanceUnits` types, instantiating FRESH parameters from recipient's own `X_kin` scales
+    (NEVER copying donor coefficients!). Supports pre-anonymized banks from `export_recipient_bank` as well
+    as raw curated banks (filtering `donor_family != recipient_family` if present).
     """
-    eligible = [m for m in bank["morphisms"] if m["donor_family"] != recipient_family]
+    if bank.get("donor_identities_stripped"):
+        eligible = list(bank.get("morphisms", []))
+    else:
+        eligible = [m for m in bank.get("morphisms", []) if m.get("donor_family") != recipient_family]
     if not eligible or not F_obs:
         return []
 
@@ -822,8 +856,7 @@ def instantiate_morphisms_for_recipient(
                     "kinetic_spec": kspec,
                     "transport_provenance": {
                         "template_hash": th,
-                        "donor_family": m["donor_family"],
-                        "recipient_family_excluded": recipient_family,
+                        "same_family_excluded": True,
                         "role_mapping": dict(cur),
                         "kinetic_kind": kind,
                     },

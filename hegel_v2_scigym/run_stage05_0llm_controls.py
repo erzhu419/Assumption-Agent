@@ -4,9 +4,10 @@ Hegel v2 SciGym — Stage 0.5 Deterministic 0-LLM Closed-Loop Control & Admissio
 Executes ZERO paid LLM calls and strictly touches ONLY the 35 verified Source BioModels (0 Dev/Sealed bytes!).
 Implements ALL requirements from `6.2 Astra Pro` Max's `03_web_diagnosis.md`:
   1. Verifies Source-only inventory (SHA-256) & freezes family-disjoint `6/2/2` two-fold pilot split.
-  2. Builds fresh private 8-intervention hidden admission panels (`STAGE05_ADMISSION_PANEL_SALT`, excluding
-     training-menu collisions) and verifies 35/35 truth self-score (`F1 = 1.0, SMAPE < 1e-6`) + `0/35`
-     strict `require_jitter=True` truth false vetoes (with explicit eligible/tested/abstained/vacuous counts).
+  2. Builds fresh private 8-intervention hidden admission panels using a 256-bit private CSPRNG secret
+     stored outside Git (`workflow/00_private_oracle_secrets/`, excluding training-menu collisions) and
+     verifies 35/35 truth self-score (`F1 = 1.0, SMAPE < 1e-6`) + `0/35` strict `require_jitter=True`
+     truth false vetoes (with explicit eligible/tested/abstained/vacuous counts).
   3. Builds leak-free 0-LLM out-of-family T+ typed donor banks:
      - `Fold A` bank (5 donors, <= 10 donor probes) -> serves `Fold B` recipients,
      - `Fold B` bank (5 donors, <= 10 donor probes) -> serves `Fold A` recipients,
@@ -30,11 +31,11 @@ import numpy as np
 
 from hegel_v2_scigym.datasets import audit_source_only_inventory, iter_source_instances
 from hegel_v2_scigym.protocol_v2 import (
-    STAGE05_ADMISSION_PANEL_SALT,
     ExperimentBroker,
     NumericalBudget,
     build_frozen_pilot_split_v1,
     generate_fresh_hidden_panel,
+    load_or_create_private_panel_secret,
     score_locked_submission,
     scrub_and_relabel_sbml,
 )
@@ -43,7 +44,7 @@ from hegel_v2_scigym.tminus_certificates import (
     certify_perturbation_causal_cone_cliff,
     certify_stoichiometric_conservation_cliff,
 )
-from hegel_v2_scigym.tplus_transport import extract_donor_bank_zero_llm
+from hegel_v2_scigym.tplus_transport import export_recipient_bank, extract_donor_bank_zero_llm
 from hegel_v2_scigym.zero_llm_controls import (
     run_classical_sindy_tminus,
     run_native_sindy_b2_anchor,
@@ -115,6 +116,7 @@ def main() -> None:
     print("=" * 108)
 
     inv = audit_source_only_inventory(verify_sha256=True)
+    panel_secret, secret_commitment_sha256 = load_or_create_private_panel_secret("stage05_admission_panel_secret.json")
     instances = iter_source_instances()
     by_id = {x["model_id"]: x for x in instances}
     split = build_frozen_pilot_split_v1(instances)
@@ -157,8 +159,8 @@ def main() -> None:
         p_xml = inst["partial_xml_path"].read_text(encoding="utf-8")
         sedml = parse_sedml_uniform_timecourse(inst["sedml_path"].read_text(encoding="utf-8"))
 
-        # Fresh 8-intervention hidden admission panel (excluding exact training-menu collisions)
-        panel = generate_fresh_hidden_panel(t_xml, p_xml, sedml, mid, salt=STAGE05_ADMISSION_PANEL_SALT)
+        # Fresh 8-intervention hidden admission panel derived from private 256-bit CSPRNG secret outside Git!
+        panel = generate_fresh_hidden_panel(t_xml, p_xml, sedml, mid, secret_salt=panel_secret)
 
         # Verify truth self-score (`F1 = 1.0, SMAPE < 1e-6`, allowing upstream constant-zero treatment params on truth self-check)
         truth_sc = score_locked_submission(t_xml, p_xml, t_xml, sedml, panel, reject_inert=False)
@@ -248,7 +250,8 @@ def main() -> None:
 
         t0 = time.perf_counter()
         b4 = ExperimentBroker(t_xml, p_xml, sedml, budget=NumericalBudget(max_perts=2))
-        out4 = run_zero_token_full_twin(b4, donor_bank=elig_bank, recipient_family=fam)
+        exported_bank = export_recipient_bank(elig_bank, recipient_family=fam)
+        out4 = run_zero_token_full_twin(b4, donor_bank=exported_bank, recipient_family=fam)
         sc4 = score_locked_submission(t_xml, p_xml, b4.locked_submission_xml, sedml, panel, reject_inert=True)
         w4 = round(time.perf_counter() - t0, 4)
 
@@ -339,13 +342,32 @@ def main() -> None:
     summary = {
         "stage": "stage05_0llm_closed_loop_controls",
         "paid_llm_calls_spent": 0,
-        "hidden_panel_salt": STAGE05_ADMISSION_PANEL_SALT,
+        "hidden_panel_secret_commitment_sha256": secret_commitment_sha256,
         "inventory": inv,
         "frozen_pilot_split": split,
         "donor_banks": {
-            "fold_a_bank": {k: v for k, v in bank_a.items() if k != "morphisms"},
-            "fold_b_bank": {k: v for k, v in bank_b.items() if k != "morphisms"},
-            "pilot10_bank": {k: v for k, v in bank_pilot10.items() if k != "morphisms"},
+            "fold_a_bank": {
+                "bank_sha256": bank_a["bank_sha256"],
+                "num_donors": bank_a["num_donors"],
+                "total_donor_perturbations": bank_a["total_donor_perturbations"],
+                "num_morphisms": bank_a["num_morphisms"],
+                "exported_unique_templates": len({m["template_hash"] for m in bank_a["morphisms"]}),
+            },
+            "fold_b_bank": {
+                "bank_sha256": bank_b["bank_sha256"],
+                "num_donors": bank_b["num_donors"],
+                "total_donor_perturbations": bank_b["total_donor_perturbations"],
+                "num_morphisms": bank_b["num_morphisms"],
+                "exported_unique_templates": len({m["template_hash"] for m in bank_b["morphisms"]}),
+            },
+            "pilot10_bank": {
+                "bank_sha256": bank_pilot10["bank_sha256"],
+                "num_donors": bank_pilot10["num_donors"],
+                "total_donor_perturbations": bank_pilot10["total_donor_perturbations"],
+                "num_morphisms": bank_pilot10["num_morphisms"],
+                "exported_unique_templates": len({m["template_hash"] for m in bank_pilot10["morphisms"]}),
+            },
+            "donor_identities_stripped_before_transport": True,
             "fold_a_recipients_retaining_donor_edit": fold_a_donor_inst_models,
             "fold_b_recipients_retaining_donor_edit": fold_b_donor_inst_models,
             "bank_build_wall_sec": bank_wall,

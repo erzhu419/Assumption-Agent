@@ -600,6 +600,7 @@ def simulate_sbml(
         "amount": amount,
         "initial_conc": init_conc,
         "used_stiff_fallback": used_stiff_fallback,
+        "sim_attempts": 2 if used_stiff_fallback else 1,
         "wall_sec": round(time.perf_counter() - t0_wall, 4),
     }
 

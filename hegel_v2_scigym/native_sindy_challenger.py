@@ -359,11 +359,17 @@ def run_classical_sindy_challenger(
     max_active_species: int = 10,
     pert_overrides: list[dict[str, float]] | None = None,
     polish_ode: bool = False,
+    budget: Any | None = None,
+    struct_hash_fn: Any | None = None,
 ) -> dict[str, Any]:
     """
     Runs classical non-LLM Greedy-NNLS Mass-Action + MM + Hill Discovery on `partial_xml` + `observed_trajs`.
+    When `budget` is provided, strictly charges EVERY support evaluation, structural compile, forward
+    simulation, and retry attempt BEFORE executing it, failing closed if the budget is exhausted.
     """
     t0 = time.perf_counter()
+    if budget is not None and budget.exhausted():
+        return {"pred_xml": None, "num_added": 0, "num_candidates_searched": 0, "deriv_r2": 0.0, "polish_sec": 0.0, "polish_status": "budget_exhausted", "budget_exhausted": True, "wall_sec": round(time.perf_counter() - t0, 4)}
     info = parse_sbml_structure(partial_xml)
     F = info["pure_reaction_species"]
     has_only_sub = info["species_has_only_sub"]
@@ -409,6 +415,8 @@ def run_classical_sindy_challenger(
     ) -> None:
         key = (tuple(sorted(set(reactants))), tuple(sorted(set(products))), tuple(sorted(set(modifiers))))
         if key in existing_rpm:
+            return
+        if budget is not None and not budget.charge_support_eval(1):
             return
         if not np.all(np.isfinite(flux_vec)) or np.max(np.abs(flux_vec)) < 1e-12:
             return
@@ -526,9 +534,13 @@ def run_classical_sindy_challenger(
     final_r2 = 0.0
     final_added_pids: list[str] = []
     final_kept_idxs: list[int] = []
+    budget_hit = False
     for k in range(len(chosen_sel_idxs), 0, -1):
         try:
             sub_idxs = chosen_sel_idxs[:k]
+            if budget is not None and not budget.charge_support_eval(len(sub_idxs)):
+                budget_hit = True
+                break
             w_sub, _ = nnls(A_mat[:, sub_idxs], y_vec)
             kept_rxns = []
             kept_idxs = []
@@ -551,7 +563,19 @@ def run_classical_sindy_challenger(
             if not kept_rxns:
                 continue
             cand_xml, added_pids = _build_sbml_with_added_reactions(partial_xml, kept_rxns)
-            simulate_sbml(cand_xml, sedml, max_points=51)
+            if budget is not None:
+                sh = struct_hash_fn(cand_xml) if struct_hash_fn is not None else str(hash(cand_xml))
+                if not budget.charge_compile(sh) or not budget.charge_forward_sim(1):
+                    budget_hit = True
+                    break
+                can_retry = (budget.forward_sims + 1 <= budget.max_forward_sims) and (budget.cpu_sec() < budget.max_cpu_sec)
+                sim_res = simulate_sbml(cand_xml, sedml, max_points=51, allow_stiff_fallback=can_retry)
+                extra_att = max(0, int(sim_res.get("sim_attempts", 1)) - 1)
+                if extra_att > 0 and not budget.charge_forward_sim(extra_att):
+                    budget_hit = True
+                    break
+            else:
+                simulate_sbml(cand_xml, sedml, max_points=51)
             pred_xml = cand_xml
             final_added = len(kept_rxns)
             final_added_pids = added_pids
@@ -561,6 +585,18 @@ def run_classical_sindy_challenger(
             break
         except Exception:
             continue
+
+    if budget is not None and budget_hit and final_added == 0:
+        return {
+            "pred_xml": None,
+            "num_added": 0,
+            "num_candidates_searched": len(cand_defs),
+            "deriv_r2": 0.0,
+            "polish_sec": 0.0,
+            "polish_status": "budget_exhausted",
+            "budget_exhausted": True,
+            "wall_sec": round(time.perf_counter() - t0, 4),
+        }
 
     polish_sec = 0.0
     polish_status = "disabled"

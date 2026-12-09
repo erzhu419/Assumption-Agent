@@ -194,6 +194,13 @@ def certify_stoichiometric_conservation_cliff(
         any_traj_nontrivial = False
 
         for t_idx, tr in enumerate(observed_trajs):
+            # Validate timestamps first (fail-closed on missing/NaN/non-monotonic/length-mismatched time grid!)
+            if "time" in tr:
+                t_arr = np.asarray(tr["time"], dtype=np.float64)
+                if t_arr.ndim != 1 or t_arr.size < 2 or not np.all(np.isfinite(t_arr)) or np.any(np.diff(t_arr) < 0.0):
+                    continue
+            elif require_jitter:
+                continue
             amt_map = tr.get("amount", {})
             if not all(sp in amt_map for sp in nz_species):
                 continue
@@ -201,6 +208,8 @@ def certify_stoichiometric_conservation_cliff(
             if any(a.ndim != 1 or a.size < 2 or not np.all(np.isfinite(a)) for a in arrs):
                 continue
             if len({a.shape[0] for a in arrs}) != 1:
+                continue
+            if "time" in tr and arrs[0].shape[0] != t_arr.shape[0]:
                 continue
 
             # Amount-level numerical jitter allowance (fail-closed if require_jitter=True!)
@@ -511,28 +520,43 @@ def check_edit_bundle_against_witnesses(
             unsat_cons += 1
     cons_existential_ok = (unsat_cons == 0)
 
-    # 2. Joint left-nullspace subspace & nonnegative integrated-flux compatibility: col(Q^T D) <= col(Q^T S_E)
+    # 2. Joint left-nullspace subspace & nonnegative integrated-flux compatibility on FULL exact left nullspace Q:
+    #    col(Q^T D) <= col(Q^T S_E) under nonnegative integrated fluxes (`nnls`)!
     subspace_ok = True
     subspace_rel_res = 0.0
     if len(F) > 0 and cons_viols and observed_trajs:
-        Q_rows = []
-        for v in cons_viols:
-            c_vec = np.zeros(len(F), dtype=np.float64)
-            for sp, w in zip(v["support_species"], v["weights"]):
-                if sp in f_idx:
-                    c_vec[f_idx[sp]] = float(w)
-            nrm = float(np.linalg.norm(c_vec))
-            if nrm > 0.0:
-                Q_rows.append(c_vec / nrm)
+        S_exact = info["stoichiometry_exact"]
+        n_rxns_cur = info["num_reactions"]
+        zero_mask = [all(v == 0 for v in S_exact[i]) for i in range(len(F))] if n_rxns_cur > 0 else [True] * len(F)
+        active_idx = [i for i in range(len(F)) if not zero_mask[i]]
+        Q_rows: list[np.ndarray] = []
+        for i in range(len(F)):
+            if zero_mask[i]:
+                e = np.zeros(len(F), dtype=np.float64)
+                e[i] = 1.0
+                Q_rows.append(e)
+        if active_idx and n_rxns_cur > 0:
+            for c_sub_f, _ in _exact_rational_left_nullspace([S_exact[i] for i in active_idx]):
+                c_full = np.zeros(len(F), dtype=np.float64)
+                c_full[active_idx] = c_sub_f
+                nrm = float(np.linalg.norm(c_full))
+                if nrm > 0.0:
+                    Q_rows.append(c_full / nrm)
         if Q_rows:
-            Q = np.vstack(Q_rows)  # [q, |F|]
-            M = Q @ S_E  # [q, |E|]
+            Q = np.vstack(Q_rows)  # [q_full, |F|] spanning FULL exact left nullspace of S_A!
+            M = Q @ S_E  # [q_full, |E|]
             worst_rel = 0.0
             for tr in observed_trajs:
+                if "time" in tr:
+                    t_arr = np.asarray(tr["time"], dtype=np.float64)
+                    if t_arr.ndim != 1 or t_arr.size < 3 or not np.all(np.isfinite(t_arr)) or np.any(np.diff(t_arr) < 0.0):
+                        continue
                 amt = tr.get("amount", {})
                 if not all(sp in amt for sp in F):
                     continue
                 mat = np.stack([np.asarray(amt[sp], dtype=np.float64) for sp in F], axis=1)  # [T, |F|]
+                if not np.all(np.isfinite(mat)):
+                    continue
                 T = mat.shape[0]
                 if T < 3:
                     continue
@@ -575,7 +599,7 @@ def check_edit_bundle_against_witnesses(
             unsat_paths += 1
     causal_union_ok = (unsat_paths == 0)
 
-    feasible = cons_existential_ok and causal_union_ok
+    feasible = cons_existential_ok and causal_union_ok and subspace_ok
     return {
         "feasible": feasible,
         "cons_existential_ok": cons_existential_ok,
@@ -594,15 +618,16 @@ def classify_repair_minimality(
     cons_cert: dict[str, Any] | None,
     causal_cert: dict[str, Any] | None,
     exhausted_smaller_cardinalities: bool = False,
+    observed_trajs: list[dict[str, Any]] | None = None,
 ) -> str:
     """
     Honestly labels a witness-satisfying repair bundle per `03_web_diagnosis.md`:
-      - `infeasible`: fails existential conservation or union causal reachability.
+      - `infeasible`: fails existential conservation, joint nonnegative flux compatibility, or union causal reachability.
       - `minimum_cardinality`: feasible AND every strictly smaller cardinality was exhaustively excluded.
       - `inclusion_minimal`: feasible AND deleting any single edit breaks feasibility.
       - `feasible`: feasible, but neither smaller-cardinality exhaustion nor inclusion-minimality holds.
     """
-    chk = check_edit_bundle_against_witnesses(sbml_xml, added_rxns, cons_cert, causal_cert)
+    chk = check_edit_bundle_against_witnesses(sbml_xml, added_rxns, cons_cert, causal_cert, observed_trajs=observed_trajs)
     if not chk["feasible"]:
         return "infeasible"
     if exhausted_smaller_cardinalities:
@@ -611,7 +636,7 @@ def classify_repair_minimality(
         return "inclusion_minimal"
     for i in range(len(added_rxns)):
         sub = added_rxns[:i] + added_rxns[i + 1 :]
-        if check_edit_bundle_against_witnesses(sbml_xml, sub, cons_cert, causal_cert)["feasible"]:
+        if check_edit_bundle_against_witnesses(sbml_xml, sub, cons_cert, causal_cert, observed_trajs=observed_trajs)["feasible"]:
             return "feasible"
     return "inclusion_minimal"
 

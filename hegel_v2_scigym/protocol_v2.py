@@ -13,12 +13,15 @@ from dataclasses import dataclass, field
 import hashlib
 import json
 import math
+import os
+from pathlib import Path
 import re
 import time
 from typing import Any
 
 import libsbml
 import numpy as np
+import roadrunner
 
 from hegel_v2_scigym.sbml_oracle import (
     SedmlSpec,
@@ -31,10 +34,36 @@ from hegel_v2_scigym.sbml_oracle import (
     simulate_sbml,
 )
 
-# Separate domain salts so Stage 0.5 admission screen and later paired evaluation NEVER share hidden draws!
-STAGE05_ADMISSION_PANEL_SALT = "hegel_v2_scigym_stage05_admission_panel_v1"
-PAIRED_EVAL_PANEL_SALT = "hegel_v2_scigym_paired_eval_panel_v1"
+# Public domain salt ONLY for deterministic Source-only pilot/fold stratification (never used for hidden panels!).
 PILOT_ASSIGNMENT_SALT = "hegel_v2_scigym_pilot_6_2_2_split_v1"
+
+WORKTREE_ROOT = Path(__file__).resolve().parent.parent
+PRIVATE_ORACLE_SECRET_DIR = WORKTREE_ROOT / "workflow" / "00_private_oracle_secrets"
+
+
+def load_or_create_private_panel_secret(secret_name: str = "stage05_admission_panel_secret.json") -> tuple[str, str]:
+    """
+    Loads or generates a 256-bit CSPRNG private oracle secret stored strictly outside tracked Git
+    (`workflow/00_private_oracle_secrets/`, ignored by `.git/info/exclude`) so hidden evaluation
+    panels can NEVER be derived from committed repository code or public scaffolds!
+    Returns `(secret_hex, secret_commitment_sha256)`.
+    """
+    PRIVATE_ORACLE_SECRET_DIR.mkdir(parents=True, exist_ok=True)
+    path = PRIVATE_ORACLE_SECRET_DIR / secret_name
+    if path.exists():
+        data = json.loads(path.read_text(encoding="utf-8"))
+        sec = str(data["secret_hex"])
+    else:
+        sec = os.urandom(32).hex()
+        payload = {"secret_hex": sec, "commitment_sha256": hashlib.sha256(sec.encode("utf-8")).hexdigest()}
+        with path.open("x", encoding="utf-8") as f:
+            f.write(json.dumps(payload, indent=2))
+        try:
+            os.chmod(path, 0o600)
+        except Exception:
+            pass
+    commit_sha = hashlib.sha256(sec.encode("utf-8")).hexdigest()
+    return sec, commit_sha
 
 
 # ---------------------------------------------------------------------------
@@ -336,7 +365,9 @@ def build_public_family_groups(instances: list[dict[str, Any]]) -> dict[str, Any
     model_to_family: dict[str, str] = {}
     for root in sorted(groups_map.keys()):
         members = sorted(groups_map[root])
-        fid = f"fam_{'_'.join(m[-4:] for m in members)}"
+        # Opaque non-reversible hashed family token (NEVER embeds BioModels numeric IDs!)
+        fam_digest = hashlib.sha256(f"{PILOT_ASSIGNMENT_SALT}|family|{','.join(members)}".encode("utf-8")).hexdigest()[:10]
+        fid = f"fam_{fam_digest}"
         scounts = {"1-3": 0, "4-5": 0, ">=6": 0}
         for m in members:
             scounts[meta[m]["stratum"]] += 1
@@ -490,6 +521,45 @@ def build_legal_action_menu(partial_xml: str, sedml: SedmlSpec) -> list[dict[str
 # 5. Budgeted Fail-Closed ExperimentBroker
 # ---------------------------------------------------------------------------
 
+def canonical_structure_hash(sbml_xml: str) -> str:
+    """
+    Hashes the canonical reaction-network STRUCTURE (reactants, products, modifiers, and parameter-value-
+    normalized kinetic AST structure) so `compiled_structures` counts distinct compiled topologies
+    independently of numeric parameter values!
+    """
+    try:
+        doc = libsbml.readSBMLFromString(sbml_xml)
+        m = doc.getModel() if doc is not None else None
+        if m is None:
+            return hashlib.sha256(sbml_xml.encode("utf-8")).hexdigest()[:16]
+        param_ids = {m.getParameter(i).getId() for i in range(m.getNumParameters())}
+
+        def _norm_ast(node) -> str:
+            if node is None:
+                return ""
+            t = node.getType()
+            if t == libsbml.AST_NAME:
+                nm = node.getName() or ""
+                return "<P>" if nm in param_ids else f"V:{nm}"
+            if node.isNumber():
+                return "<NUM>"
+            ch = ",".join(_norm_ast(node.getChild(i)) for i in range(node.getNumChildren()))
+            return f"T{int(t)}({ch})"
+
+        rx_sigs = []
+        for i in range(m.getNumReactions()):
+            r = m.getReaction(i)
+            rs = tuple(sorted((r.getReactant(j).getSpecies(), float(r.getReactant(j).getStoichiometry())) for j in range(r.getNumReactants())))
+            ps = tuple(sorted((r.getProduct(j).getSpecies(), float(r.getProduct(j).getStoichiometry())) for j in range(r.getNumProducts())))
+            ms = tuple(sorted(r.getModifier(j).getSpecies() for j in range(r.getNumModifiers())))
+            ast_s = _norm_ast(r.getKineticLaw().getMath()) if (r.isSetKineticLaw() and r.getKineticLaw().isSetMath()) else ""
+            rx_sigs.append((rs, ps, ms, bool(r.getReversible()), ast_s))
+        rx_sigs.sort()
+        return hashlib.sha256(json.dumps(rx_sigs, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+    except Exception:
+        return hashlib.sha256(sbml_xml.encode("utf-8")).hexdigest()[:16]
+
+
 @dataclass
 class NumericalBudget:
     max_support_evals: int = 4096
@@ -504,38 +574,42 @@ class NumericalBudget:
     cache_hits: int = 0
     perts_used: int = 0
     start_wall: float = field(default_factory=time.perf_counter)
+    start_cpu: float = field(default_factory=time.process_time)
     _compiled_hashes: set[str] = field(default_factory=set)
     _sim_cache: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def elapsed_sec(self) -> float:
         return time.perf_counter() - self.start_wall
 
+    def cpu_sec(self) -> float:
+        return time.process_time() - self.start_cpu
+
     def exhausted(self) -> bool:
         return (
             self.support_evals >= self.max_support_evals
             or self.compiled_structures >= self.max_compiled_structures
             or self.forward_sims >= self.max_forward_sims
-            or self.elapsed_sec() >= self.max_cpu_sec
+            or self.cpu_sec() >= self.max_cpu_sec
         )
 
     def charge_support_eval(self, n: int = 1) -> bool:
-        if self.elapsed_sec() >= self.max_cpu_sec or self.support_evals + n > self.max_support_evals:
+        if self.cpu_sec() >= self.max_cpu_sec or self.support_evals + n > self.max_support_evals:
             return False
         self.support_evals += n
         return True
 
-    def charge_compile(self, xml_hash: str) -> bool:
-        if xml_hash in self._compiled_hashes:
+    def charge_compile(self, struct_hash: str) -> bool:
+        if struct_hash in self._compiled_hashes:
             self.cache_hits += 1
             return True
-        if self.elapsed_sec() >= self.max_cpu_sec or self.compiled_structures + 1 > self.max_compiled_structures:
+        if self.cpu_sec() >= self.max_cpu_sec or self.compiled_structures + 1 > self.max_compiled_structures:
             return False
-        self._compiled_hashes.add(xml_hash)
+        self._compiled_hashes.add(struct_hash)
         self.compiled_structures += 1
         return True
 
     def charge_forward_sim(self, n: int = 1) -> bool:
-        if self.elapsed_sec() >= self.max_cpu_sec or self.forward_sims + n > self.max_forward_sims:
+        if self.cpu_sec() >= self.max_cpu_sec or self.forward_sims + n > self.max_forward_sims:
             return False
         self.forward_sims += n
         return True
@@ -551,6 +625,7 @@ class NumericalBudget:
             "cache_hits": self.cache_hits,
             "perts_used": self.perts_used,
             "max_perts": self.max_perts,
+            "cpu_sec": round(self.cpu_sec(), 4),
             "wall_sec": round(self.elapsed_sec(), 4),
             "max_cpu_sec": self.max_cpu_sec,
         }
@@ -673,10 +748,11 @@ class ExperimentBroker:
         rtol: float = 1e-6,
         atol: float = 1e-10,
     ) -> dict[str, Any] | None:
-        """Budget-charged candidate-side forward simulation (counts compiles, sims, and failures!)."""
-        xml_hash = hashlib.sha256(cand_xml.encode("utf-8")).hexdigest()[:16]
-        if not self.budget.charge_compile(xml_hash):
+        """Budget-charged candidate-side forward simulation (counts structural compiles, sims, retries, and failures!)."""
+        struct_hash = canonical_structure_hash(cand_xml)
+        if not self.budget.charge_compile(struct_hash):
             return None
+        xml_hash = hashlib.sha256(cand_xml.encode("utf-8")).hexdigest()[:16]
         cid = make_condition_id(overrides)
         cache_key = f"{xml_hash}|{cid}|{max_points}|{rtol}"
         if cache_key in self.budget._sim_cache:
@@ -685,6 +761,8 @@ class ExperimentBroker:
         if not self.budget.charge_forward_sim(1):
             return None
         try:
+            # Allow stiff fallback ONLY when at least 1 retry simulation remains in budget!
+            can_retry = (self.budget.forward_sims + 1 <= self.budget.max_forward_sims) and (self.budget.cpu_sec() < self.budget.max_cpu_sec)
             sim = simulate_sbml(
                 cand_xml,
                 self.sedml,
@@ -692,7 +770,11 @@ class ExperimentBroker:
                 max_points=max_points,
                 rtol=rtol,
                 atol=atol,
+                allow_stiff_fallback=can_retry,
             )
+            extra_attempts = max(0, int(sim.get("sim_attempts", 1)) - 1)
+            if extra_attempts > 0 and not self.budget.charge_forward_sim(extra_attempts):
+                return None
             self.budget._sim_cache[cache_key] = sim
             return sim
         except Exception:
@@ -726,23 +808,183 @@ def _ast_uses_time_or_piecewise(node) -> bool:
     return any(_ast_uses_time_or_piecewise(node.getChild(i)) for i in range(node.getNumChildren()))
 
 
-def _ast_is_identically_zero(node, param_vals: dict[str, float]) -> bool:
-    """Detects inert zero-rate kinetic laws (literal 0, zero parameter, or product with a zero factor)."""
-    if node is None:
-        return True
+def _eval_sbml_ast_numeric(
+    node,
+    env: dict[str, float],
+    func_defs: dict[str, tuple[list[str], Any]],
+    depth: int = 0,
+) -> float | None:
+    """Evaluates an SBML MathML AST at a strictly-positive numeric probe state (catches `U-U`, `0*V`, etc.)."""
+    if node is None or depth > 32:
+        return None
+    t = node.getType()
     if node.isNumber():
-        val = float(node.getReal() if node.isReal() else node.getInteger())
-        return abs(val) <= 1e-30
-    if node.getType() == libsbml.AST_NAME:
+        if t == libsbml.AST_INTEGER:
+            return float(node.getInteger())
+        if t == libsbml.AST_RATIONAL:
+            d = float(node.getDenominator())
+            return (float(node.getNumerator()) / d) if d != 0.0 else None
+        return float(node.getReal())
+    if t == libsbml.AST_CONSTANT_E:
+        return math.e
+    if t == libsbml.AST_CONSTANT_PI:
+        return math.pi
+    if t == libsbml.AST_NAME:
         nm = node.getName()
-        if nm in param_vals and abs(param_vals[nm]) <= 1e-30:
-            return True
-        return False
-    if node.getType() == libsbml.AST_TIMES:
-        return any(_ast_is_identically_zero(node.getChild(i), param_vals) for i in range(node.getNumChildren()))
-    if node.getType() == libsbml.AST_DIVIDE and node.getNumChildren() >= 1:
-        return _ast_is_identically_zero(node.getChild(0), param_vals)
-    return False
+        return float(env[nm]) if nm in env else None
+    n_ch = node.getNumChildren()
+    if t == libsbml.AST_FUNCTION:
+        fn_name = node.getName()
+        if fn_name not in func_defs:
+            return None
+        bvars, body = func_defs[fn_name]
+        if len(bvars) != n_ch:
+            return None
+        args = [_eval_sbml_ast_numeric(node.getChild(i), env, func_defs, depth + 1) for i in range(n_ch)]
+        if any(a is None or not math.isfinite(a) for a in args):
+            return None
+        sub_env = dict(env)
+        for bv, av in zip(bvars, args):
+            sub_env[bv] = av
+        return _eval_sbml_ast_numeric(body, sub_env, func_defs, depth + 1)
+
+    vals = [_eval_sbml_ast_numeric(node.getChild(i), env, func_defs, depth + 1) for i in range(n_ch)]
+    if any(v is None or not math.isfinite(v) for v in vals):
+        return None
+    try:
+        if t == libsbml.AST_PLUS:
+            return float(sum(vals))
+        if t == libsbml.AST_MINUS:
+            return float(-vals[0]) if n_ch == 1 else float(vals[0] - vals[1])
+        if t == libsbml.AST_TIMES:
+            acc = 1.0
+            for v in vals:
+                acc *= v
+            return float(acc)
+        if t == libsbml.AST_DIVIDE and n_ch == 2:
+            return float(vals[0] / vals[1]) if abs(vals[1]) > 1e-300 else None
+        if t in (libsbml.AST_POWER, libsbml.AST_FUNCTION_POWER) and n_ch == 2:
+            return float(vals[0] ** vals[1])
+        if t == libsbml.AST_FUNCTION_EXP and n_ch == 1:
+            return float(math.exp(min(vals[0], 300.0)))
+        if t == libsbml.AST_FUNCTION_LN and n_ch == 1 and vals[0] > 0.0:
+            return float(math.log(vals[0]))
+        if t == libsbml.AST_FUNCTION_LOG:
+            if n_ch == 1 and vals[0] > 0.0:
+                return float(math.log10(vals[0]))
+            if n_ch == 2 and vals[0] > 0.0 and vals[1] > 0.0 and vals[0] != 1.0:
+                return float(math.log(vals[1], vals[0]))
+        if t == libsbml.AST_FUNCTION_ABS and n_ch == 1:
+            return float(abs(vals[0]))
+        if t == libsbml.AST_FUNCTION_ROOT:
+            if n_ch == 1 and vals[0] >= 0.0:
+                return float(math.sqrt(vals[0]))
+            if n_ch == 2 and vals[0] != 0.0 and vals[1] >= 0.0:
+                return float(vals[1] ** (1.0 / vals[0]))
+        if t == libsbml.AST_FUNCTION_SIN and n_ch == 1:
+            return float(math.sin(vals[0]))
+        if t == libsbml.AST_FUNCTION_COS and n_ch == 1:
+            return float(math.cos(vals[0]))
+        if t == libsbml.AST_FUNCTION_TAN and n_ch == 1:
+            return float(math.tan(vals[0]))
+        if t == libsbml.AST_FUNCTION_SINH and n_ch == 1:
+            return float(math.sinh(min(vals[0], 300.0)))
+        if t == libsbml.AST_FUNCTION_COSH and n_ch == 1:
+            return float(math.cosh(min(vals[0], 300.0)))
+        if t == libsbml.AST_FUNCTION_TANH and n_ch == 1:
+            return float(math.tanh(vals[0]))
+        if t == libsbml.AST_FUNCTION_MAX and n_ch >= 1:
+            return float(max(vals))
+        if t == libsbml.AST_FUNCTION_MIN and n_ch >= 1:
+            return float(min(vals))
+    except Exception:
+        return None
+    return None
+
+
+def _probe_reaction_nontrivial_and_modifier_sensitive(
+    ast,
+    used_syms: set[str],
+    declared_modifiers: list[str],
+    local_p: dict[str, float],
+    comp_vals: dict[str, float],
+    func_defs: dict[str, tuple[list[str], Any]],
+    cand_xml: str,
+    rxn_idx: int,
+    rxn_id: str,
+) -> tuple[bool, str]:
+    """
+    Numerically probes the reaction's kinetic law at 8 strictly-positive irrational-ratio states:
+      - Rejects ANY identically zero expression (e.g. `0`, `0*U`, `U-U`, `sin(U)^2+cos(U)^2-1`)!
+      - Rejects ANY declared modifier whose perturbation leaves the kinetic law invariant
+        (catches BOTH syntactically absent modifiers AND fake references like `0*V` or `V-V`)!
+    """
+    for mod_sp in declared_modifiers:
+        if mod_sp not in used_syms:
+            return False, f"unused_declared_modifier:{rxn_id}:{mod_sp}"
+
+    rng = np.random.default_rng(1337000 + rxn_idx)
+    var_syms = sorted((used_syms - set(local_p.keys()) - set(comp_vals.keys())) | set(declared_modifiers))
+    base_envs: list[dict[str, float]] = []
+    base_vals: list[float] = []
+    ast_eval_ok = True
+    for _ in range(8):
+        env = dict(comp_vals)
+        env.update(local_p)
+        for vs in var_syms:
+            env[vs] = float(rng.uniform(0.37, 4.91))
+        val = _eval_sbml_ast_numeric(ast, env, func_defs)
+        if val is None or not math.isfinite(val):
+            ast_eval_ok = False
+            break
+        base_envs.append(env)
+        base_vals.append(val)
+
+    if ast_eval_ok:
+        max_base = max((abs(v) for v in base_vals), default=0.0)
+        if max_base <= 1e-15:
+            return False, f"inert_zero_reaction:{rxn_id}"
+        for mod_sp in declared_modifiers:
+            max_delta = 0.0
+            for env, bv in zip(base_envs, base_vals):
+                p_env = dict(env)
+                p_env[mod_sp] = env[mod_sp] * 2.718281828
+                pv = _eval_sbml_ast_numeric(ast, p_env, func_defs)
+                if pv is not None and math.isfinite(pv):
+                    max_delta = max(max_delta, abs(pv - bv))
+            if max_delta <= 1e-14 * max(1.0, max_base):
+                return False, f"unused_or_inert_modifier:{rxn_id}:{mod_sp}"
+        return True, "ok"
+
+    # Fallback via RoadRunner compiled reaction rate evaluation for exotic MathML constructs
+    try:
+        rr = roadrunner.RoadRunner(cand_xml)
+        fids = list(rr.model.getFloatingSpeciesIds())
+        rr_base_vals = []
+        rr_states = []
+        for _ in range(6):
+            st = {s: float(rng.uniform(0.37, 4.91)) for s in fids}
+            for s, v in st.items():
+                rr.model[s] = v
+            rr_states.append(st)
+            rr_base_vals.append(float(rr.model.getReactionRates()[rxn_idx]))
+        max_base = max((abs(v) for v in rr_base_vals), default=0.0)
+        if max_base <= 1e-15:
+            return False, f"inert_zero_reaction:{rxn_id}"
+        for mod_sp in declared_modifiers:
+            if mod_sp not in fids:
+                continue
+            max_delta = 0.0
+            for st, bv in zip(rr_states, rr_base_vals):
+                for s, v in st.items():
+                    rr.model[s] = v * 2.718281828 if s == mod_sp else v
+                pv = float(rr.model.getReactionRates()[rxn_idx])
+                max_delta = max(max_delta, abs(pv - bv))
+            if max_delta <= 1e-14 * max(1.0, max_base):
+                return False, f"unused_or_inert_modifier:{rxn_id}:{mod_sp}"
+        return True, "ok"
+    except Exception:
+        return False, f"unverifiable_kinetic_law:{rxn_id}"
 
 
 def validate_candidate_against_scaffold(
@@ -754,10 +996,10 @@ def validate_candidate_against_scaffold(
     Strict uniform candidate validator applied identically to ALL arms:
       1. Passes full libSBML structural + overdetermination validation (`_validate_sbml_doc`).
       2. Preserves ALL public scaffold compartments, sizes, species IDs, boundary/constant flags,
-         initial amounts/concentrations, rules, initialAssignments, and events identically (blocks
-         cheat trajectories encoded in rules/events or initial-condition tampering!).
-      3. Bans inert scoring-only reactions (missing/zero kinetic law or zero rate factor) and
-         bans unused declared modifiers (every declared modifier MUST appear in the reaction's kinetic law AST!).
+         EXACT unrounded initial amounts/concentrations, exact existing parameters, rules,
+         initialAssignments, events, FunctionDefinition bodies, and retained partial reactions!
+      3. Bans inert scoring-only reactions (including algebraic cancellations like `U - U`),
+         time-indexed/piecewise cheat kinetic laws, and unused or inert declared modifiers (like `0 * V`)!
     """
     try:
         p_doc = libsbml.readSBMLFromString(partial_xml)
@@ -770,7 +1012,7 @@ def validate_candidate_against_scaffold(
     pm = p_doc.getModel()
     cm = c_doc.getModel()
 
-    # Check compartments preserved
+    # Exact float equality on compartments (no rounding!)
     p_comps = {
         pm.getCompartment(i).getId(): (
             float(pm.getCompartment(i).getSize()) if pm.getCompartment(i).isSetSize() else None,
@@ -787,14 +1029,15 @@ def validate_candidate_against_scaffold(
     }
     if p_comps != c_comps:
         return False, "scaffold_compartments_modified"
+    comp_vals = {cid: sz for cid, (sz, _) in c_comps.items() if sz is not None}
 
-    # Check species & initial values preserved
+    # Exact unrounded species & initial values preserved (no round(..., 10) loophole!)
     def _sp_sig(model: libsbml.Model) -> dict[str, tuple]:
         sig = {}
         for i in range(model.getNumSpecies()):
             s = model.getSpecies(i)
-            ic = round(float(s.getInitialConcentration()), 10) if s.isSetInitialConcentration() else None
-            ia = round(float(s.getInitialAmount()), 10) if s.isSetInitialAmount() else None
+            ic = float(s.getInitialConcentration()) if s.isSetInitialConcentration() else None
+            ia = float(s.getInitialAmount()) if s.isSetInitialAmount() else None
             sig[s.getId()] = (
                 s.getCompartment(),
                 bool(s.getBoundaryCondition()),
@@ -808,7 +1051,7 @@ def validate_candidate_against_scaffold(
     if _sp_sig(pm) != _sp_sig(cm):
         return False, "scaffold_species_or_ics_modified"
 
-    # Check rules, initialAssignments, and events are preserved identically (prevents rule/event trajectory cheating!)
+    # Check rules, initialAssignments, events, and FunctionDefinition bodies preserved identically!
     def _rules_sig(m: libsbml.Model) -> list[tuple]:
         return [
             (
@@ -842,19 +1085,36 @@ def validate_candidate_against_scaffold(
             out.append((trig, dly, pri, asgns))
         return out
 
+    def _fd_sig(m: libsbml.Model) -> list[tuple]:
+        return [
+            (
+                m.getFunctionDefinition(i).getId(),
+                libsbml.formulaToL3String(m.getFunctionDefinition(i).getMath()) if m.getFunctionDefinition(i).isSetMath() else "",
+            )
+            for i in range(m.getNumFunctionDefinitions())
+        ]
+
     if _rules_sig(cm) != _rules_sig(pm):
         return False, "scaffold_rules_modified"
     if _ev_sig(cm) != _ev_sig(pm):
         return False, "scaffold_events_modified"
     if _ia_sig(cm) != _ia_sig(pm):
         return False, "scaffold_ia_modified"
-    if cm.getNumFunctionDefinitions() != pm.getNumFunctionDefinitions():
+    if _fd_sig(cm) != _fd_sig(pm):
         return False, "scaffold_function_defs_modified"
 
-    # Gather parameter values (preserve existing partial parameters & ensure newly added parameters are finite constants)
+    # Extract parsed FunctionDefinitions for AST numeric probing
+    func_defs: dict[str, tuple[list[str], Any]] = {}
+    for i in range(cm.getNumFunctionDefinitions()):
+        fd = cm.getFunctionDefinition(i)
+        if fd.isSetMath():
+            bvars = [fd.getArgument(k).getName() for k in range(fd.getNumArguments())]
+            func_defs[fd.getId()] = (bvars, fd.getBody())
+
+    # Exact unrounded parameter preservation (no round(..., 10) loophole!)
     p_param_sigs = {
         pm.getParameter(i).getId(): (
-            round(float(pm.getParameter(i).getValue()), 10) if pm.getParameter(i).isSetValue() else None,
+            float(pm.getParameter(i).getValue()) if pm.getParameter(i).isSetValue() else None,
             bool(pm.getParameter(i).getConstant()),
         )
         for i in range(pm.getNumParameters())
@@ -870,7 +1130,7 @@ def validate_candidate_against_scaffold(
                 return False, f"nonfinite_parameter:{pid}"
             param_vals[pid] = v
         if pid in p_param_ids:
-            csig = (round(float(p.getValue()), 10) if p.isSetValue() else None, bool(p.getConstant()))
+            csig = (float(p.getValue()) if p.isSetValue() else None, bool(p.getConstant()))
             if csig != p_param_sigs[pid]:
                 return False, f"scaffold_parameter_modified:{pid}"
         elif not p.getConstant():
@@ -879,12 +1139,38 @@ def validate_candidate_against_scaffold(
         if cm.getParameter(pid) is None:
             return False, f"scaffold_parameter_deleted:{pid}"
 
-    # Check every reaction for non-inert kinetic law, no time-indexed cheat table, and used modifiers
-    p_rxn_ids = {pm.getReaction(i).getId() for i in range(pm.getNumReactions())}
+    # Verify ALL retained partial.xml reactions are preserved verbatim (blocks rewriting retained reactions or local params!)
+    def _rxn_exact_sig(r: libsbml.Reaction) -> tuple:
+        rs = tuple((r.getReactant(j).getSpecies(), float(r.getReactant(j).getStoichiometry())) for j in range(r.getNumReactants()))
+        ps = tuple((r.getProduct(j).getSpecies(), float(r.getProduct(j).getStoichiometry())) for j in range(r.getNumProducts()))
+        ms = tuple(r.getModifier(j).getSpecies() for j in range(r.getNumModifiers()))
+        if r.isSetKineticLaw():
+            kl_r = r.getKineticLaw()
+            f_str = libsbml.formulaToL3String(kl_r.getMath()) if kl_r.isSetMath() else ""
+            lps = tuple(
+                (kl_r.getLocalParameter(j).getId(), float(kl_r.getLocalParameter(j).getValue()) if kl_r.getLocalParameter(j).isSetValue() else None)
+                for j in range(kl_r.getNumLocalParameters())
+            )
+            klps = tuple(
+                (kl_r.getParameter(j).getId(), float(kl_r.getParameter(j).getValue()) if kl_r.getParameter(j).isSetValue() else None)
+                for j in range(kl_r.getNumParameters())
+            )
+        else:
+            f_str, lps, klps = "", (), ()
+        return (rs, ps, ms, bool(r.getReversible()), f_str, lps, klps)
+
+    p_rxn_sigs = {pm.getReaction(i).getId(): _rxn_exact_sig(pm.getReaction(i)) for i in range(pm.getNumReactions())}
+    for prid, psig in p_rxn_sigs.items():
+        crxn = cm.getReaction(prid)
+        if crxn is None or _rxn_exact_sig(crxn) != psig:
+            return False, f"scaffold_retained_reaction_modified:{prid}"
+
+    # Check every reaction for non-inert kinetic law (`U-U` caught!), no time/piecewise cheat, and active modifiers (`0*V` caught!)
     for i in range(cm.getNumReactions()):
         rxn = cm.getReaction(i)
+        rid = rxn.getId()
         if not rxn.isSetKineticLaw() or not rxn.getKineticLaw().isSetMath():
-            return False, f"missing_kinetic_law:{rxn.getId()}"
+            return False, f"missing_kinetic_law:{rid}"
         kl = rxn.getKineticLaw()
         local_p = dict(param_vals)
         for j in range(kl.getNumLocalParameters()):
@@ -896,15 +1182,21 @@ def validate_candidate_against_scaffold(
             if lp.isSetValue():
                 local_p[lp.getId()] = float(lp.getValue())
         ast = kl.getMath()
-        if reject_inert and _ast_is_identically_zero(ast, local_p):
-            return False, f"inert_zero_reaction:{rxn.getId()}"
-        if reject_inert and (rxn.getId() not in p_rxn_ids) and _ast_uses_time_or_piecewise(ast):
-            return False, f"time_indexed_cheat_kinetic_law:{rxn.getId()}"
+        is_retained = rid in p_rxn_sigs
+        if reject_inert and (not is_retained) and _ast_uses_time_or_piecewise(ast):
+            return False, f"time_indexed_cheat_kinetic_law:{rid}"
         used_syms = _collect_ast_names_local(ast)
-        for j in range(rxn.getNumModifiers()):
-            mod_sp = rxn.getModifier(j).getSpecies()
-            if mod_sp not in used_syms:
-                return False, f"unused_declared_modifier:{rxn.getId()}:{mod_sp}"
+        declared_mods = [rxn.getModifier(j).getSpecies() for j in range(rxn.getNumModifiers())]
+        if reject_inert and (not is_retained):
+            ok_p, p_reason = _probe_reaction_nontrivial_and_modifier_sensitive(
+                ast, used_syms, declared_mods, local_p, comp_vals, func_defs, cand_xml, i, rid
+            )
+            if not ok_p:
+                return False, p_reason
+        else:
+            for mod_sp in declared_mods:
+                if mod_sp not in used_syms:
+                    return False, f"unused_declared_modifier:{rid}:{mod_sp}"
 
     return True, "ok"
 
@@ -918,16 +1210,19 @@ def generate_fresh_hidden_panel(
     partial_xml: str,
     sedml: SedmlSpec,
     model_id: str,
-    salt: str = STAGE05_ADMISSION_PANEL_SALT,
+    secret_salt: str,
     n_target: int = 8,
     n_draws: int = 32,
 ) -> dict[str, Any]:
     """
-    Draws up to `n_draws` committed joint initial-condition interventions using an independent
-    domain-separated per-model seed, EXCLUDING exact collisions with the public training action menu
-    (including on the 1-floating-species model!), and keeps the first `n_target` truth-valid panels.
-    Fails closed (`RuntimeError`) if fewer than `n_target` truth-valid interventions succeed!
+    Draws up to `n_draws` committed joint initial-condition interventions using a PRIVATE caller-supplied
+    256-bit `secret_salt` (NEVER hardcoded in committed code!), EXCLUDING exact collisions with the public
+    training action menu (including on the 1-floating-species model!), and keeps the first `n_target`
+    truth-valid panels. Fails closed (`RuntimeError`) if `< n_target` truth-valid interventions succeed!
     """
+    if not secret_salt or len(secret_salt) < 16:
+        raise ValueError("A non-empty private `secret_salt` (>=16 chars) is required for hidden panel generation")
+
     t_base = simulate_sbml(truth_xml, sedml)
     fids = list(t_base["floating_species"])
     base_ic = dict(t_base["initial_conc"])
@@ -947,7 +1242,7 @@ def generate_fresh_hidden_panel(
         return False
 
     seed_int = int.from_bytes(
-        hashlib.sha256(f"{salt}|{model_id}".encode("utf-8")).digest()[:8],
+        hashlib.sha256(f"{secret_salt}|{model_id}".encode("utf-8")).digest()[:8],
         byteorder="big",
         signed=False,
     )
@@ -984,13 +1279,14 @@ def generate_fresh_hidden_panel(
             f"Hidden panel admission failed on {model_id}: only {len(panel_overrides)}/{n_target} valid in {n_draws} draws"
         )
 
+    secret_commit = hashlib.sha256(secret_salt.encode("utf-8")).hexdigest()
     panel_hash = hashlib.sha256(
-        json.dumps({"salt": salt, "model_id": model_id, "overrides": panel_overrides}, sort_keys=True).encode("utf-8")
+        json.dumps({"secret_commitment": secret_commit, "model_id": model_id, "overrides": panel_overrides}, sort_keys=True).encode("utf-8")
     ).hexdigest()
 
     return {
         "model_id": model_id,
-        "salt": salt,
+        "secret_commitment_sha256": secret_commit,
         "n_target": n_target,
         "draws_attempted": len(valid_mask),
         "valid_mask": valid_mask,
@@ -1013,6 +1309,7 @@ def score_locked_submission(
     Strict single-submission scorer implementing exact `03_web_diagnosis.md` rules:
       - Missing / un-locked / validator-failing / baseline-unrunnable submission receives
         PRIMARY `F1 = 0.0`, `observe_smape = 1.0`, `heldout_smape = 1.0`!
+      - Explicitly records `valid_scaffold` directly from validator status (never inferred from substrings!).
       - Raw RMS and unrounded confusion-count F1 are preserved separately.
       - Every failed hidden-panel simulation incurs exact `1.0` for that item; all 8 item scores are preserved.
     """
@@ -1022,10 +1319,14 @@ def score_locked_submission(
     n_m_rp = len(t_info["rp_set"] - p_info["rp_set"])
     n_items = len(hidden_panel["overrides"])
 
-    def _fail_result(reason: str, raw_rms: dict[str, Any] | None = None) -> dict[str, Any]:
+    def _fail_result(
+        reason: str,
+        valid_scaffold: bool,
+        raw_rms: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         return {
             "locked": pred_xml is not None,
-            "valid_scaffold": False if "invalid" in reason or "scaffold" in reason or "inert" in reason or "unused" in reason else True,
+            "valid_scaffold": bool(valid_scaffold),
             "baseline_runnable": False,
             "execution_ok": False,
             "failure_reason": reason,
@@ -1044,11 +1345,11 @@ def score_locked_submission(
         }
 
     if pred_xml is None:
-        return _fail_result("no_locked_submission")
+        return _fail_result("no_locked_submission", valid_scaffold=False)
 
     ok_val, val_reason = validate_candidate_against_scaffold(partial_xml, pred_xml, reject_inert=reject_inert)
     if not ok_val:
-        return _fail_result(val_reason)
+        return _fail_result(val_reason, valid_scaffold=False)
 
     rms = evaluate_reaction_recovery(truth_xml, partial_xml, pred_xml)
 
@@ -1065,7 +1366,7 @@ def score_locked_submission(
         pred_base = simulate_sbml(pred_xml, sedml)
         obs_smape = compute_trajectory_smape(hidden_panel["truth_base_conc"], pred_base["conc"])
     except Exception as exc:
-        return _fail_result(f"baseline_sim_error:{type(exc).__name__}", raw_rms=rms)
+        return _fail_result(f"baseline_sim_error:{type(exc).__name__}", valid_scaffold=True, raw_rms=rms)
 
     item_smapes: list[float] = []
     valid_items = 0

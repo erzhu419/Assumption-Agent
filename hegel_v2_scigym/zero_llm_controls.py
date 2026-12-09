@@ -25,6 +25,7 @@ from hegel_v2_scigym.native_sindy_challenger import (
 )
 from hegel_v2_scigym.protocol_v2 import (
     ExperimentBroker,
+    canonical_structure_hash,
     validate_candidate_against_scaffold,
 )
 from hegel_v2_scigym.sbml_oracle import (
@@ -129,7 +130,8 @@ def run_scaffold_only_shortcut(
     # Enforce compact cap cleanly by keeping symmetric prefix groups
     pred_xml, _ = compile_typed_reactions_to_sbml(partial_xml, rxns)
     if broker is not None:
-        broker.budget.charge_compile(hashlib.sha256(pred_xml.encode("utf-8")).hexdigest()[:16])
+        if not broker.budget.charge_compile(canonical_structure_hash(pred_xml)):
+            return {"pred_xml": None, "num_added": 0, "status": "budget_exhausted"}
         broker.lock_submission(pred_xml)
     return {"pred_xml": pred_xml, "num_added": len(rxns), "status": "ok"}
 
@@ -157,8 +159,16 @@ def _pick_precommitted_probes(action_menu: list[dict[str, Any]], k: int = 2) -> 
 
 
 def run_native_sindy_b2_anchor(broker: ExperimentBroker) -> dict[str, Any]:
-    """Reruns the audited open-loop `run_classical_sindy_challenger` under exact paired `B_pert = 2`."""
+    """Reruns the audited open-loop `run_classical_sindy_challenger` under exact paired `B_pert = 2` & strict budget."""
     broker.get_baseline()
+    if broker.budget.exhausted():
+        return {
+            "pred_xml": None,
+            "num_added": 0,
+            "deriv_r2": 0.0,
+            "budget": broker.budget.receipt(),
+            "probe_log": list(broker.probe_log),
+        }
     pre_acts = _pick_precommitted_probes(broker.action_menu, k=broker.budget.max_perts)
     pert_ovs: list[dict[str, float]] = []
     for act in pre_acts:
@@ -173,14 +183,28 @@ def run_native_sindy_b2_anchor(broker: ExperimentBroker) -> dict[str, Any]:
         max_new_rxns=8,
         pert_overrides=pert_ovs,
         polish_ode=False,
+        budget=broker.budget,
+        struct_hash_fn=canonical_structure_hash,
     )
-    # Accurately charge candidate dictionary search + internal simulation verification to broker budget!
-    broker.budget.charge_support_eval(max(1, int(out.get("num_candidates_searched", 1))))
-    if int(out.get("num_added", 0)) > 0:
-        broker.budget.charge_forward_sim(1)
-    pred_xml = out["pred_xml"]
-    # Charge compile & baseline verification against broker budget
-    broker.simulate_candidate(pred_xml, overrides=None, max_points=51)
+    pred_xml = out.get("pred_xml")
+    if pred_xml is None or out.get("budget_exhausted"):
+        return {
+            "pred_xml": None,
+            "num_added": 0,
+            "deriv_r2": 0.0,
+            "budget": broker.budget.receipt(),
+            "probe_log": list(broker.probe_log),
+        }
+    # If zero reactions were added, ensure compiling/verifying partial is strictly budgeted too
+    if int(out.get("num_added", 0)) == 0:
+        if broker.simulate_candidate(pred_xml, overrides=None, max_points=51) is None:
+            return {
+                "pred_xml": None,
+                "num_added": 0,
+                "deriv_r2": 0.0,
+                "budget": broker.budget.receipt(),
+                "probe_log": list(broker.probe_log),
+            }
     broker.lock_submission(pred_xml)
     return {
         "pred_xml": pred_xml,
@@ -307,6 +331,8 @@ def _polish_candidate_training_admitted(
     n_res_total = len(obs_vecs) * n_pts * len(fids)
 
     import roadrunner
+    if not broker.budget.charge_compile(canonical_structure_hash(sbml_xml)):
+        return entry, False
     rr = roadrunner.RoadRunner(sbml_xml)
     selections = ["time"] + [f"[{s}]" for s in fids]
     base_init_c = {s: float(rr.model[f"init([{s}])"]) for s in fids}
@@ -529,7 +555,7 @@ def _generate_closed_loop_beam_and_rescues(
     y_joint = tpack["y_joint"]
     y2 = float(np.dot(y_joint, y_joint))
     if y2 < 1e-12 or tpack["X_kin"].shape[0] < 3:
-        return prev_beam, {"tminus_rescues_attempted": 0, "tminus_rescues_improved": 0, "donor_tried": 0, "donor_retained": 0}
+        return prev_beam, {"tminus_rescues_attempted": 0, "tminus_rescues_improved": 0, "live_witness_changed_proposal": False, "rescue_minimality_labels": [], "donor_tried": 0, "donor_retained": 0, "retained_template_hashes": []}
 
     # Build base classical library (+ merge out-of-family T+ donor instantiations if provided!)
     base_lib = _build_donor_candidate_library(F_obs, tpack["X_kin"], existing_rpm)
@@ -564,8 +590,9 @@ def _generate_closed_loop_beam_and_rescues(
             valid_cands.append(cd)
             col_vecs.append(res[0])
             col_norms.append(res[1])
+    # Preserve already-budgeted previous beam candidates if current round hits budget exhaustion!
     if not valid_cands:
-        return prev_beam, {"tminus_rescues_attempted": 0, "tminus_rescues_improved": 0, "donor_tried": donor_tried_count, "donor_retained": 0}
+        return prev_beam, {"tminus_rescues_attempted": 0, "tminus_rescues_improved": 0, "live_witness_changed_proposal": False, "rescue_minimality_labels": [], "donor_tried": donor_tried_count, "donor_retained": 0, "retained_template_hashes": []}
 
     A_joint = np.column_stack(col_vecs)
     n_deriv = tpack["R_deriv"].size
@@ -612,7 +639,7 @@ def _generate_closed_loop_beam_and_rescues(
             cur_err2 = ne2
             cur_res = y_use - A_use[:, sel] @ w_t
         defs = [valid_cands[j] for j in sel]
-        fitted, _ = _fit_rxn_subset_joint(defs, F_obs, sp_to_idx, tpack)
+        fitted, _ = _fit_rxn_subset_joint(defs, F_obs, sp_to_idx, tpack, budget=broker.budget)
         # Preserve `transport_provenance` cleanly on fitted reactions!
         prov_by_key = {(d["rpm_key"], d["kinetic_spec"]["kind"]): d.get("transport_provenance") for d in defs}
         for fr in fitted:
@@ -624,7 +651,7 @@ def _generate_closed_loop_beam_and_rescues(
     # Candidate pool: re-score previous beam with newly refitted rates + 4 diverse OMP proposals
     proposals: list[list[dict[str, Any]]] = []
     for pb in prev_beam:
-        refit_pb, _ = _fit_rxn_subset_joint(pb["rxns"], F_obs, sp_to_idx, tpack)
+        refit_pb, _ = _fit_rxn_subset_joint(pb["rxns"], F_obs, sp_to_idx, tpack, budget=broker.budget)
         if refit_pb:
             prov_map = {(d["rpm_key"], d["kinetic_spec"]["kind"]): d.get("transport_provenance") for d in pb["rxns"]}
             for fr in refit_pb:
@@ -644,7 +671,7 @@ def _generate_closed_loop_beam_and_rescues(
         # Drop lowest-weight reaction as a parsimonious alternative
         min_i = int(np.argmin([r["rate"] for r in base_p0]))
         pruned_defs = [r for k, r in enumerate(base_p0) if k != min_i]
-        refit_pr, _ = _fit_rxn_subset_joint(pruned_defs, F_obs, sp_to_idx, tpack)
+        refit_pr, _ = _fit_rxn_subset_joint(pruned_defs, F_obs, sp_to_idx, tpack, budget=broker.budget)
         if refit_pr:
             proposals.append(refit_pr)
 
@@ -660,6 +687,8 @@ def _generate_closed_loop_beam_and_rescues(
 
     beam.sort(key=lambda x: x["score"])
     beam = beam[:4]
+    if not beam and prev_beam:
+        beam = list(prev_beam)
 
     # LIVE T- CERTIFICATE CLOSED-LOOP RESCUE ON TOP BEAM DRAFT!
     rescues_attempted = 0
@@ -760,14 +789,17 @@ def _generate_closed_loop_beam_and_rescues(
                 chk = check_edit_bundle_against_witnesses(
                     top["xml"], bundle, c_cons, c_caus, observed_trajs=broker.observations
                 )
-                # Admit bundle if it reduces unsatisfied witnesses (even partially on multi-cliff models!)
+                # Admit bundle ONLY if it reduces unsatisfied witnesses AND passes joint nonnegative flux compatibility
+                # whenever conservation witnesses were refuted!
                 prev_unsat = len(c_cons["violated_invariants"]) + len(c_caus["missing_causal_paths"])
                 new_unsat = chk["unsatisfied_conservation_count"] + chk["unsatisfied_causal_count"]
                 if new_unsat >= prev_unsat:
                     continue
+                if c_cons["refuted"] and (not chk["subspace_nonneg_ok"]) and chk["unsatisfied_causal_count"] >= len(c_caus["missing_causal_paths"]):
+                    continue
                 rescues_attempted += 1
                 if chk["feasible"]:
-                    lbl = classify_repair_minimality(top["xml"], bundle, c_cons, c_caus)
+                    lbl = classify_repair_minimality(top["xml"], bundle, c_cons, c_caus, observed_trajs=broker.observations)
                     rescue_minimality_labels.append(lbl)
 
                 # Test BOTH adding bundle alongside existing reactions (preserving orthogonal reactions!)
@@ -777,7 +809,7 @@ def _generate_closed_loop_beam_and_rescues(
                     min_i = int(np.argmin([r["rate"] for r in top["rxns"]]))
                     combined_defs = [r for k, r in enumerate(top["rxns"]) if k != min_i] + list(bundle)
 
-                refit_comb, _ = _fit_rxn_subset_joint(combined_defs, F_obs, sp_to_idx, tpack)
+                refit_comb, _ = _fit_rxn_subset_joint(combined_defs, F_obs, sp_to_idx, tpack, budget=broker.budget)
                 if not refit_comb:
                     continue
                 prov_map = {(d["rpm_key"], d["kinetic_spec"]["kind"]): d.get("transport_provenance") for d in combined_defs}
@@ -810,6 +842,8 @@ def _generate_closed_loop_beam_and_rescues(
             ent["score"] = ent["train_smape"] + 0.004 * len(ent["rxns"]) + 0.015 * ent["tminus_unsat"]
     beam.sort(key=lambda x: x["score"])
     beam = beam[:4]
+    if not beam and prev_beam:
+        beam = list(prev_beam)
 
     donor_retained = 0
     retained_templates: list[str] = []
@@ -880,6 +914,20 @@ def run_classical_sindy_tminus(broker: ExperimentBroker) -> dict[str, Any]:
         new_beam.sort(key=lambda x: x["score"])
         beam = new_beam
 
+    if not beam and broker.budget.exhausted():
+        return {
+            "pred_xml": None,
+            "num_added": 0,
+            "train_smape": 1.0,
+            "polished_admitted": False,
+            "budget": broker.budget.receipt(),
+            "probe_log": list(broker.probe_log),
+            "diagnostics": {
+                "tminus_rescues_attempted": tot_resc_att,
+                "tminus_rescues_improved": tot_resc_imp,
+                "live_witness_changed_proposal": any_witness_change,
+            },
+        }
     final_xml = beam[0]["xml"] if beam else broker.partial_xml
     final_added = len(beam[0]["rxns"]) if beam else 0
     broker.lock_submission(final_xml)
@@ -971,6 +1019,25 @@ def run_zero_token_full_twin(
         last_donor_retained = sum(1 for rx in beam[0]["rxns"] if rx.get("transport_provenance") is not None)
         last_templates = sorted({rx["transport_provenance"]["template_hash"] for rx in beam[0]["rxns"] if rx.get("transport_provenance") is not None})
 
+    if not beam and broker.budget.exhausted():
+        return {
+            "pred_xml": None,
+            "num_added": 0,
+            "train_smape": 1.0,
+            "polished_admitted": False,
+            "budget": broker.budget.receipt(),
+            "probe_log": list(broker.probe_log),
+            "diagnostics": {
+                "donor_bank_sha256": donor_bank["bank_sha256"],
+                "same_family_excluded": True,
+                "donor_instantiations_tried": last_donor_tried,
+                "donor_instantiations_retained": 0,
+                "retained_template_hashes": [],
+                "tminus_rescues_attempted": tot_resc_att,
+                "tminus_rescues_improved": tot_resc_imp,
+                "live_witness_changed_proposal": any_witness_change,
+            },
+        }
     final_xml = beam[0]["xml"] if beam else broker.partial_xml
     final_added = len(beam[0]["rxns"]) if beam else 0
     broker.lock_submission(final_xml)
@@ -983,7 +1050,7 @@ def run_zero_token_full_twin(
         "probe_log": list(broker.probe_log),
         "diagnostics": {
             "donor_bank_sha256": donor_bank["bank_sha256"],
-            "recipient_family_excluded": recipient_family,
+            "same_family_excluded": True,
             "donor_instantiations_tried": last_donor_tried,
             "donor_instantiations_retained": last_donor_retained,
             "retained_template_hashes": last_templates,
