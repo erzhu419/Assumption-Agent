@@ -408,7 +408,9 @@ def test_codex_r2_p0_and_p1_regressions():
 </sbml>"""
     t_arr = np.linspace(0.0, 1.0, 21)
     analytic_traj = {"time": t_arr, "floating_species": ["A", "B"], "amount": {"A": t_arr.copy(), "B": t_arr.copy()}, "conc": {"A": t_arr.copy(), "B": t_arr.copy()}}
+    rr_cancel_traj = simulate_sbml(cancel_xml, sed1)
     assert certify_stoichiometric_conservation_cliff(cancel_xml, [analytic_traj])["refuted"] is False
+    assert certify_stoichiometric_conservation_cliff(cancel_xml, [rr_cancel_traj])["refuted"] is False
 
     # R2 P0-3: Simultaneous equal-priority events MUST abstain cleanly (0% false causal veto!)
     tie_xml = """<?xml version="1.0" encoding="UTF-8"?>
@@ -460,6 +462,13 @@ def test_codex_r2_p0_and_p1_regressions():
     ev_no_ev = evaluate_candidate_sbml(ev_win_xml, ev_win_xml, libsbml.writeSBMLToString(no_ev_doc), sed_win, n_heldout_perts=1)
     assert abs(ev_no_ev["observe_smape"] - 0.5) < 1e-5
 
+    # R2 P0-4b: Off-grid interior event `time == 1.53125` inside `[1.5, 3.0]` MUST be caught too!
+    ev_in_xml = ev_win_xml.replace("<cn>1</cn>", "<cn>1.53125</cn>")
+    tr_in = simulate_sbml(ev_in_xml, sed_win)
+    assert tr_in["conc"]["B"][0] == 1.0 and np.allclose(tr_in["conc"]["B"][1:], 3.0, atol=1e-6)
+    ev_in_miss = evaluate_candidate_sbml(ev_in_xml, ev_in_xml, libsbml.writeSBMLToString(no_ev_doc), sed_win, n_heldout_perts=1)
+    assert abs(ev_in_miss["observe_smape"] - (15.0 / 16.0) * 0.5) < 1e-5 and ev_in_miss["heldout_perturb_smape"] > 0.2
+
     # R2 P0-5: Overflow-safe SMAPE at 1e308 / +/-9e307 (no 0.0 underflow, no NaN!)
     s_pos = compute_trajectory_smape({"x": np.array([1e308])}, {"x": np.array([9e307])})
     s_neg = compute_trajectory_smape({"x": np.array([1e308])}, {"x": np.array([-9e307])})
@@ -485,6 +494,57 @@ def test_codex_r2_p0_and_p1_regressions():
     assert ev_bad["pred_runnable"] is False
     assert ev_bad["rms_with_modifiers"]["f1"] == 0.0
     assert ev_bad["observe_smape"] == 1.0 and ev_bad["heldout_perturb_smape"] == 1.0
+
+    # R2 P0-6b: Overdetermined SBML (error 10601: assignmentRule + algebraicRule on same variable) MUST return F1=0, runnable=False!
+    overdet_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level2/version4" level="2" version="4">
+  <model id="overdet_m">
+    <listOfCompartments><compartment id="C" size="1" constant="true"/></listOfCompartments>
+    <listOfSpecies><species id="A" compartment="C" initialConcentration="2"/></listOfSpecies>
+    <listOfRules>
+      <assignmentRule variable="A"><math xmlns="http://www.w3.org/1998/Math/MathML"><cn>2</cn></math></assignmentRule>
+      <algebraicRule><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><minus/><ci>A</ci><cn>2</cn></apply></math></algebraicRule>
+    </listOfRules>
+    <listOfReactions>
+      <reaction id="r1" reversible="false">
+        <listOfReactants><speciesReference species="A" stoichiometry="1"/></listOfReactants>
+        <kineticLaw><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><times/><cn>0.5</cn><ci>A</ci></apply></math></kineticLaw>
+      </reaction>
+    </listOfReactions>
+  </model>
+</sbml>"""
+    good_partial_doc = libsbml.readSBMLFromString(good_xml)
+    good_partial_doc.getModel().removeReaction("r1")
+    ev_overdet = evaluate_candidate_sbml(good_xml, libsbml.writeSBMLToString(good_partial_doc), overdet_xml, sed1, n_heldout_perts=1)
+    assert ev_overdet["pred_runnable"] is False
+    assert ev_overdet["rms_with_modifiers"]["f1"] == 0.0 and ev_overdet["rms_without_modifiers"]["f1"] == 0.0
+    assert ev_overdet["observe_smape"] == 1.0 and ev_overdet["heldout_perturb_smape"] == 1.0
+
+    # R2 P1-4b: L3V2 SINDy build succeeds cleanly without `setFast` rc=-2!
+    l3v2_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">
+  <model id="l3v2_m">
+    <listOfCompartments><compartment id="C" size="1" constant="true"/></listOfCompartments>
+    <listOfSpecies>
+      <species id="A" compartment="C" initialConcentration="4" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/>
+      <species id="B" compartment="C" initialConcentration="0" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/>
+    </listOfSpecies>
+    <listOfReactions>
+      <reaction id="r1" reversible="false">
+        <listOfReactants><speciesReference species="A" stoichiometry="1" constant="true"/></listOfReactants>
+        <listOfProducts><speciesReference species="B" stoichiometry="1" constant="true"/></listOfProducts>
+        <kineticLaw><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><times/><cn>0.5</cn><ci>A</ci></apply></math></kineticLaw>
+      </reaction>
+    </listOfReactions>
+  </model>
+</sbml>"""
+    l3v2_doc = libsbml.readSBMLFromString(l3v2_xml)
+    l3v2_doc.getModel().removeReaction("r1")
+    l3v2_partial = libsbml.writeSBMLToString(l3v2_doc)
+    b_l3v2 = simulate_sbml(l3v2_xml, sed1)
+    out_l3v2 = run_classical_sindy_challenger(l3v2_partial, sed1, [b_l3v2], max_new_rxns=2, pert_overrides=[], polish_ode=True)
+    assert out_l3v2["num_added"] >= 1
+    assert evaluate_candidate_sbml(l3v2_xml, l3v2_partial, out_l3v2["pred_xml"], sed1, n_heldout_perts=1)["observe_smape"] < 0.05
 
     # R2 P1-1, P1-3, P1-4: Retained reactions + pre-existing `k_sindy_0` untouched + species named `avogadro`!
     avo_xml = """<?xml version="1.0" encoding="UTF-8"?>

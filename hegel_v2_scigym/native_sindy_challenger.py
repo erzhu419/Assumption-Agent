@@ -108,15 +108,20 @@ def _collect_all_model_ids(model: libsbml.Model) -> set[str]:
     return ids
 
 
+def _check_sbml_ok(rc: int, label: str) -> None:
+    if rc != libsbml.LIBSBML_OPERATION_SUCCESS:
+        raise ValueError(f"libSBML setter failed ({label}, rc={rc})")
+
+
 def _ast_name(sym: str) -> libsbml.ASTNode:
     n = libsbml.ASTNode(libsbml.AST_NAME)
-    n.setName(sym)
+    _check_sbml_ok(n.setName(sym), f"AST.setName({sym})")
     return n
 
 
 def _ast_num(val: float) -> libsbml.ASTNode:
     n = libsbml.ASTNode(libsbml.AST_REAL)
-    n.setValue(float(val))
+    _check_sbml_ok(n.setValue(float(val)), f"AST.setValue({val})")
     return n
 
 
@@ -126,18 +131,18 @@ def _ast_prod(nodes: list[libsbml.ASTNode]) -> libsbml.ASTNode:
     acc = nodes[0]
     for nxt in nodes[1:]:
         mul = libsbml.ASTNode(libsbml.AST_TIMES)
-        mul.addChild(acc)
-        mul.addChild(nxt)
+        _check_sbml_ok(mul.addChild(acc), "AST.times.addChild(0)")
+        _check_sbml_ok(mul.addChild(nxt), "AST.times.addChild(1)")
         acc = mul
     return acc
 
 
 def _ast_pow2(sym: str) -> libsbml.ASTNode:
     pw = libsbml.ASTNode(libsbml.AST_POWER)
-    pw.addChild(_ast_name(sym))
+    _check_sbml_ok(pw.addChild(_ast_name(sym)), "AST.pow.addChild(0)")
     n2 = libsbml.ASTNode(libsbml.AST_INTEGER)
-    n2.setValue(2)
-    pw.addChild(n2)
+    _check_sbml_ok(n2.setValue(2), "AST.int.setValue(2)")
+    _check_sbml_ok(pw.addChild(n2), "AST.pow.addChild(1)")
     return pw
 
 
@@ -155,35 +160,30 @@ def _build_kinetic_ast(pid: str, rx: dict[str, Any]) -> libsbml.ASTNode:
         num_syms = [pid] + list(spec["num_vars"])
         num = _ast_prod([_ast_name(s) for s in num_syms])
         den = libsbml.ASTNode(libsbml.AST_PLUS)
-        den.addChild(_ast_num(float(spec["km"])))
-        den.addChild(_ast_name(spec["denom_var"]))
+        _check_sbml_ok(den.addChild(_ast_num(float(spec["km"]))), "AST.mm.den.addChild(0)")
+        _check_sbml_ok(den.addChild(_ast_name(spec["denom_var"])), "AST.mm.den.addChild(1)")
         div = libsbml.ASTNode(libsbml.AST_DIVIDE)
-        div.addChild(num)
-        div.addChild(den)
+        _check_sbml_ok(div.addChild(num), "AST.mm.div.addChild(0)")
+        _check_sbml_ok(div.addChild(den), "AST.mm.div.addChild(1)")
         return div
     if kind == "hill_rep":
         den = libsbml.ASTNode(libsbml.AST_PLUS)
-        den.addChild(_ast_num(float(spec["km2"])))
-        den.addChild(_ast_pow2(spec["var"]))
+        _check_sbml_ok(den.addChild(_ast_num(float(spec["km2"]))), "AST.hrep.den.addChild(0)")
+        _check_sbml_ok(den.addChild(_ast_pow2(spec["var"])), "AST.hrep.den.addChild(1)")
         div = libsbml.ASTNode(libsbml.AST_DIVIDE)
-        div.addChild(_ast_name(pid))
-        div.addChild(den)
+        _check_sbml_ok(div.addChild(_ast_name(pid)), "AST.hrep.div.addChild(0)")
+        _check_sbml_ok(div.addChild(den), "AST.hrep.div.addChild(1)")
         return div
     if kind == "hill_act":
         num = _ast_prod([_ast_name(pid), _ast_pow2(spec["var"])])
         den = libsbml.ASTNode(libsbml.AST_PLUS)
-        den.addChild(_ast_num(float(spec["km2"])))
-        den.addChild(_ast_pow2(spec["var"]))
+        _check_sbml_ok(den.addChild(_ast_num(float(spec["km2"]))), "AST.hact.den.addChild(0)")
+        _check_sbml_ok(den.addChild(_ast_pow2(spec["var"])), "AST.hact.den.addChild(1)")
         div = libsbml.ASTNode(libsbml.AST_DIVIDE)
-        div.addChild(num)
-        div.addChild(den)
+        _check_sbml_ok(div.addChild(num), "AST.hact.div.addChild(0)")
+        _check_sbml_ok(div.addChild(den), "AST.hact.div.addChild(1)")
         return div
     raise ValueError(f"Unknown kinetic_spec kind: {kind}")
-
-
-def _check_sbml_ok(rc: int, label: str) -> None:
-    if rc != libsbml.LIBSBML_OPERATION_SUCCESS:
-        raise ValueError(f"libSBML setter failed ({label}, rc={rc})")
 
 
 def _build_sbml_with_added_reactions(
@@ -196,6 +196,7 @@ def _build_sbml_with_added_reactions(
         raise ValueError("Invalid partial_xml")
     model = doc.getModel()
     level = int(doc.getLevel())
+    version = int(doc.getVersion())
     used_ids = _collect_all_model_ids(model)
     added_param_ids: list[str] = []
 
@@ -219,7 +220,8 @@ def _build_sbml_with_added_reactions(
         r = model.createReaction()
         _check_sbml_ok(r.setId(rid), f"rxn.setId({rid})")
         _check_sbml_ok(r.setReversible(False), f"rxn.setReversible({rid})")
-        if level >= 3:
+        # `fast` attribute exists in SBML L3V1 (removed in L3V2 where setFast returns rc=-2)
+        if level == 3 and version == 1:
             _check_sbml_ok(r.setFast(False), f"rxn.setFast({rid})")
 
         for sp in rx["reactants"]:
@@ -286,7 +288,7 @@ def polish_sindy_rates_ode(
     fids = fit_trajs[0]["floating_species"]
     n_pts = min(sedml.number_of_steps + 1, 51)
     target_t = np.linspace(sedml.output_start_time, sedml.output_end_time, n_pts, dtype=np.float64)
-    full_times = build_windowed_sim_times(sbml_xml, sedml, n_pts)
+    win_grid = build_windowed_sim_times(sbml_xml, sedml, n_pts)
 
     obs_vecs = []
     scales = []
@@ -316,8 +318,9 @@ def polish_sindy_rates_ode(
                 rr.reset()
                 for pid, kv in zip(k_ids, ks):
                     rr.model[pid] = float(kv)
-                if full_times is not None:
-                    sim = np.asarray(rr.simulate(times=full_times, selections=selections), dtype=np.float64)[-n_pts:, 1:]
+                if win_grid is not None:
+                    full_times, out_indices = win_grid
+                    sim = np.asarray(rr.simulate(times=full_times, selections=selections), dtype=np.float64)[out_indices, 1:]
                 else:
                     sim = np.asarray(
                         rr.simulate(sedml.output_start_time, sedml.output_end_time, n_pts, selections=selections),
@@ -337,7 +340,7 @@ def polish_sindy_rates_ode(
         if float(np.sum(opt.fun ** 2)) < init_cost:
             best_ks = np.exp(np.clip(opt.x, -18.0, 12.0))
             for pid, kv in zip(k_ids, best_ks):
-                model.getParameter(pid).setValue(float(kv))
+                _check_sbml_ok(model.getParameter(pid).setValue(float(kv)), f"polish.setValue({pid})")
             cand_xml = libsbml.writeSBMLToString(doc)
             simulate_sbml(cand_xml, sedml, max_points=51)
             return cand_xml, round(time.perf_counter() - t0, 4), "improved"
@@ -520,6 +523,7 @@ def run_classical_sindy_challenger(
     final_added = 0
     final_r2 = 0.0
     final_added_pids: list[str] = []
+    final_kept_idxs: list[int] = []
     for k in range(len(chosen_sel_idxs), 0, -1):
         try:
             sub_idxs = chosen_sel_idxs[:k]
@@ -549,6 +553,7 @@ def run_classical_sindy_challenger(
             pred_xml = cand_xml
             final_added = len(kept_rxns)
             final_added_pids = added_pids
+            final_kept_idxs = kept_idxs
             emitted_res = y_vec - A_mat[:, kept_idxs] @ np.asarray(kept_w, dtype=np.float64)
             final_r2 = round(max(0.0, 1.0 - float(np.dot(emitted_res, emitted_res)) / max(y_norm2, 1e-12)), 4)
             break
@@ -566,6 +571,16 @@ def run_classical_sindy_challenger(
             max_nfev=30,
             param_ids=final_added_pids,
         )
+        # Recompute `deriv_r2` directly from the returned XML's exact parameter values!
+        if polish_status == "improved" and final_kept_idxs:
+            pdoc = libsbml.readSBMLFromString(pred_xml)
+            pmod = pdoc.getModel()
+            pol_w = np.asarray(
+                [float(pmod.getParameter(pid).getValue()) * cand_defs[s_idx]["col_norm"] for pid, s_idx in zip(final_added_pids, final_kept_idxs)],
+                dtype=np.float64,
+            )
+            pol_res = y_vec - A_mat[:, final_kept_idxs] @ pol_w
+            final_r2 = round(max(0.0, 1.0 - float(np.dot(pol_res, pol_res)) / max(y_norm2, 1e-12)), 4)
 
     return {
         "pred_xml": pred_xml,
