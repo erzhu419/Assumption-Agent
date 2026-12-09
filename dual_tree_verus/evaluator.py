@@ -635,7 +635,10 @@ def run_verus_code(code: str, timeout_sec: float = 25.0) -> dict:
                         "verified": 0,
                         "errors": -1,
                         "entire_crate": False,
+                        "encountered_vir_error": True,
                         "verified_functions": [],
+                        "attempted_functions": [],
+                        "failed_functions": [],
                         "timed_out": True,
                         "output_tail": "VERUS_TIMEOUT",
                     }
@@ -644,31 +647,40 @@ def run_verus_code(code: str, timeout_sec: float = 25.0) -> dict:
             stderr_txt = _read_bounded_file(err_fp, MAX_IO_BYTES)
             parsed = _extract_verus_json(stdout_txt)
             verified_fns: list[str] = []
+            attempted_fns: list[str] = []
+            failed_fns: list[str] = []
             entire_crate = False
             verified = 0
             errors = -1
             verus_success = False
+            encountered_vir_error = True
             if parsed is not None:
                 vr = parsed.get("verification-results", {})
                 verified = int(vr.get("verified", 0))
                 errors = int(vr.get("errors", -1))
                 entire_crate = bool(vr.get("is-verifying-entire-crate", False))
+                encountered_vir_error = bool(vr.get("encountered-vir-error", False))
                 verus_success = (
                     bool(vr.get("success", False))
                     and not bool(vr.get("encountered-error", True))
-                    and not bool(vr.get("encountered-vir-error", True))
+                    and not encountered_vir_error
                 )
                 smt = parsed.get("times-ms", {}).get("smt", {})
                 for mod in smt.get("smt-run-module-times", []) or []:
                     for fb in mod.get("function-breakdown", []) or []:
-                        if fb.get("success") is True and isinstance(fb.get("function"), str):
-                            verified_fns.append(fb["function"].split("::")[-1])
+                        if isinstance(fb.get("function"), str):
+                            fn_base = fb["function"].split("::")[-1]
+                            attempted_fns.append(fn_base)
+                            if fb.get("success") is True:
+                                verified_fns.append(fn_base)
+                            else:
+                                failed_fns.append(fn_base)
             else:
                 m = re.search(r"verification results::\s*(\d+)\s+verified,\s*(\d+)\s+errors", stdout_txt + "\n" + stderr_txt)
                 if m:
                     verified = int(m.group(1))
                     errors = int(m.group(2))
-            diag_tail = (stderr_txt.strip() + "\n" + (stdout_txt if parsed is None else "")).strip()[-1500:]
+            diag_tail = (stderr_txt.strip() + "\n" + (stdout_txt if parsed is None else "")).strip()[-2200:]
             if not diag_tail and parsed is not None:
                 diag_tail = f"verus_json: success={verus_success}, verified={verified}, errors={errors}, entire={entire_crate}"
             return {
@@ -677,8 +689,11 @@ def run_verus_code(code: str, timeout_sec: float = 25.0) -> dict:
                 "verified": verified,
                 "errors": errors,
                 "entire_crate": entire_crate,
+                "encountered_vir_error": encountered_vir_error,
                 "verus_success": verus_success,
                 "verified_functions": sorted(set(verified_fns)),
+                "attempted_functions": sorted(set(attempted_fns)),
+                "failed_functions": sorted(set(failed_fns)),
                 "timed_out": False,
                 "output_tail": diag_tail,
             }
@@ -689,8 +704,11 @@ def run_verus_code(code: str, timeout_sec: float = 25.0) -> dict:
                 "verified": 0,
                 "errors": -1,
                 "entire_crate": False,
+                "encountered_vir_error": True,
                 "verus_success": False,
                 "verified_functions": [],
+                "attempted_functions": [],
+                "failed_functions": [],
                 "timed_out": False,
                 "output_tail": f"VERUS_OS_ERROR: {exc}",
             }
@@ -725,7 +743,10 @@ def evaluate_candidate(task_name: str, candidate_code: str, timeout_sec: float =
             "verus_elapsed_sec": 0.0,
             "verified": 0,
             "errors": -1,
+            "encountered_vir_error": True,
             "verified_functions": [],
+            "attempted_functions": [],
+            "failed_functions": [],
             "timed_out": False,
             "output_tail": f"IMMUTABILITY_OR_SAFETY_REJECT: {imm_reason}",
         }
@@ -758,7 +779,10 @@ def evaluate_candidate(task_name: str, candidate_code: str, timeout_sec: float =
         "verus_elapsed_sec": vres["elapsed_sec"],
         "verified": vres["verified"],
         "errors": vres["errors"],
+        "encountered_vir_error": vres.get("encountered_vir_error", False),
         "verified_functions": vres["verified_functions"],
+        "attempted_functions": vres.get("attempted_functions", []),
+        "failed_functions": vres.get("failed_functions", []),
         "timed_out": vres["timed_out"],
         "output_tail": vres["output_tail"],
     }
