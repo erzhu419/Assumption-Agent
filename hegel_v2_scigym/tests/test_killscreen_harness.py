@@ -249,10 +249,12 @@ def test_codex_p0_1_to_6_soundness_regressions():
     <listOfCompartments><compartment id="C" size="1" constant="true"/></listOfCompartments>
     <listOfSpecies>
       <species id="U" compartment="C" initialConcentration="1"/>
+      <species id="X" compartment="C" initialConcentration="0"/>
       <species id="B" compartment="C" initialConcentration="0"/>
     </listOfSpecies>
     <listOfReactions>
       <reaction id="r1" reversible="false">
+        <listOfProducts><speciesReference species="X" stoichiometry="1"/></listOfProducts>
         <listOfModifiers><modifierSpeciesReference species="U"/></listOfModifiers>
         <kineticLaw><math xmlns="http://www.w3.org/1998/Math/MathML"><ci>U</ci></math></kineticLaw>
       </reaction>
@@ -290,7 +292,7 @@ def test_codex_p0_1_to_6_soundness_regressions():
 </sbml>"""
     assert parse_sbml_structure(ev_comp_xml)["dependency_graph"].has_edge("U", "B")
 
-    # Dynamic conversionFactor controlled by U MUST create U -> B edge in causal graph!
+    # InitialAssignment-driven conversionFactor controlled by U MUST create U -> B edge in causal graph!
     cf_causal_xml = """<?xml version="1.0" encoding="UTF-8"?>
 <sbml xmlns="http://www.sbml.org/sbml/level3/version1/core" level="3" version="1">
   <model id="cf_causal">
@@ -299,10 +301,10 @@ def test_codex_p0_1_to_6_soundness_regressions():
       <species id="U" compartment="C" initialAmount="1" hasOnlySubstanceUnits="true" boundaryCondition="false" constant="false"/>
       <species id="B" compartment="C" initialAmount="0" hasOnlySubstanceUnits="true" boundaryCondition="false" constant="false" conversionFactor="cf_b"/>
     </listOfSpecies>
-    <listOfParameters><parameter id="cf_b" value="1" constant="false"/></listOfParameters>
-    <listOfRules>
-      <assignmentRule variable="cf_b"><math xmlns="http://www.w3.org/1998/Math/MathML"><ci>U</ci></math></assignmentRule>
-    </listOfRules>
+    <listOfParameters><parameter id="cf_b" value="1" constant="true"/></listOfParameters>
+    <listOfInitialAssignments>
+      <initialAssignment symbol="cf_b"><math xmlns="http://www.w3.org/1998/Math/MathML"><ci>U</ci></math></initialAssignment>
+    </listOfInitialAssignments>
     <listOfReactions>
       <reaction id="r1" reversible="false" fast="false">
         <listOfProducts><speciesReference species="B" stoichiometry="1" constant="true"/></listOfProducts>
@@ -356,3 +358,164 @@ def test_sindy_nonunit_compartment_volume_alignment_and_separatrix_0435():
     pjit = {"id_9z5o": estimate_trajectory_numerical_jitter(t_xml, sed435, pert, initial_conc_overrides={"id_9z5o": 1.0})}
     c_causal = certify_perturbation_causal_cone_cliff(t_xml, b435, [("id_9z5o", pert)], species_numerical_jitter=jit, pert_numerical_jitters=pjit)
     assert c_causal["refuted"] is False and len(c_causal["abstained_unstable_species"]) >= 2
+
+
+def test_codex_r2_p0_and_p1_regressions():
+    """Verifies all 6 R2 P0s (L1 denom, exact Fraction accum, tied events, windowed event, SMAPE overflow, invalid XML) & P1s."""
+    # R2 P0-1: SBML Level 1 stoichiometric denominator (A -> 1/2 B) MUST NOT falsely veto!
+    l1_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level1" level="1" version="2">
+  <model name="l1_denom">
+    <listOfCompartments><compartment name="C" volume="1"/></listOfCompartments>
+    <listOfSpecies>
+      <species name="A" compartment="C" initialAmount="10"/>
+      <species name="B" compartment="C" initialAmount="0"/>
+    </listOfSpecies>
+    <listOfReactions>
+      <reaction name="r1" reversible="false">
+        <listOfReactants><speciesReference species="A" stoichiometry="1"/></listOfReactants>
+        <listOfProducts><speciesReference species="B" stoichiometry="1" denominator="2"/></listOfProducts>
+        <kineticLaw formula="2"/>
+      </reaction>
+    </listOfReactions>
+  </model>
+</sbml>"""
+    sed1 = SedmlSpec(0.0, 0.0, 1.0, 20)
+    tr_l1 = simulate_sbml(l1_xml, sed1)
+    assert certify_stoichiometric_conservation_cliff(l1_xml, [tr_l1])["refuted"] is False
+
+    # R2 P0-2: Exact Fraction accumulation on A -> 1e-16 A + A + 1e-16 B at flux 1e16 (zero float64 cancellation!)
+    cancel_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">
+  <model id="cancel_stoich">
+    <listOfCompartments><compartment id="C" size="1" constant="true"/></listOfCompartments>
+    <listOfSpecies>
+      <species id="A" compartment="C" initialAmount="0" hasOnlySubstanceUnits="true" boundaryCondition="false" constant="false"/>
+      <species id="B" compartment="C" initialAmount="0" hasOnlySubstanceUnits="true" boundaryCondition="false" constant="false"/>
+    </listOfSpecies>
+    <listOfReactions>
+      <reaction id="r1" reversible="false">
+        <listOfReactants><speciesReference species="A" stoichiometry="1" constant="true"/></listOfReactants>
+        <listOfProducts>
+          <speciesReference species="A" stoichiometry="1e-16" constant="true"/>
+          <speciesReference species="A" stoichiometry="1" constant="true"/>
+          <speciesReference species="B" stoichiometry="1e-16" constant="true"/>
+        </listOfProducts>
+        <kineticLaw><math xmlns="http://www.w3.org/1998/Math/MathML"><cn>1e16</cn></math></kineticLaw>
+      </reaction>
+    </listOfReactions>
+  </model>
+</sbml>"""
+    t_arr = np.linspace(0.0, 1.0, 21)
+    analytic_traj = {"time": t_arr, "floating_species": ["A", "B"], "amount": {"A": t_arr.copy(), "B": t_arr.copy()}, "conc": {"A": t_arr.copy(), "B": t_arr.copy()}}
+    assert certify_stoichiometric_conservation_cliff(cancel_xml, [analytic_traj])["refuted"] is False
+
+    # R2 P0-3: Simultaneous equal-priority events MUST abstain cleanly (0% false causal veto!)
+    tie_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version1/core" level="3" version="1">
+  <model id="tie_ev">
+    <listOfCompartments><compartment id="C" size="1" constant="true"/></listOfCompartments>
+    <listOfSpecies>
+      <species id="U" compartment="C" initialAmount="1" hasOnlySubstanceUnits="true" boundaryCondition="false" constant="false"/>
+      <species id="B" compartment="C" initialAmount="0" hasOnlySubstanceUnits="true" boundaryCondition="false" constant="false"/>
+    </listOfSpecies>
+    <listOfEvents>
+      <event id="e1" useValuesFromTriggerTime="true">
+        <trigger initialValue="true" persistent="true"><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><geq/><csymbol encoding="text" definitionURL="http://www.sbml.org/sbml/symbols/time">time</csymbol><cn>0.5</cn></apply></math></trigger>
+        <listOfEventAssignments><eventAssignment variable="B"><math xmlns="http://www.w3.org/1998/Math/MathML"><cn>2</cn></math></eventAssignment></listOfEventAssignments>
+      </event>
+      <event id="e2" useValuesFromTriggerTime="true">
+        <trigger initialValue="true" persistent="true"><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><geq/><csymbol encoding="text" definitionURL="http://www.sbml.org/sbml/symbols/time">time</csymbol><cn>0.5</cn></apply></math></trigger>
+        <listOfEventAssignments><eventAssignment variable="B"><math xmlns="http://www.w3.org/1998/Math/MathML"><cn>4</cn></math></eventAssignment></listOfEventAssignments>
+      </event>
+    </listOfEvents>
+  </model>
+</sbml>"""
+    b_tie = {"time": t_arr, "floating_species": ["U", "B"], "conc": {"U": np.ones_like(t_arr), "B": np.where(t_arr >= 0.5, 2.0, 0.0)}}
+    p_tie = {"time": t_arr, "floating_species": ["U", "B"], "conc": {"U": 2.0 * np.ones_like(t_arr), "B": np.where(t_arr >= 0.5, 4.0, 0.0)}}
+    c_tie = certify_perturbation_causal_cone_cliff(tie_xml, b_tie, [("U", p_tie)])
+    assert c_tie["refuted"] is False and "B" in c_tie["abstained_unstable_species"]
+
+    # R2 P0-4: Windowed integration [1.5, 3.0] with initialTime=0 MUST catch time==1 event!
+    ev_win_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version1/core" level="3" version="1">
+  <model id="ev_win">
+    <listOfCompartments><compartment id="C" size="1" constant="true"/></listOfCompartments>
+    <listOfSpecies>
+      <species id="B" compartment="C" initialAmount="1" hasOnlySubstanceUnits="true" boundaryCondition="false" constant="false"/>
+    </listOfSpecies>
+    <listOfEvents>
+      <event id="e1" useValuesFromTriggerTime="true">
+        <trigger initialValue="true" persistent="true"><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><eq/><csymbol encoding="text" definitionURL="http://www.sbml.org/sbml/symbols/time">time</csymbol><cn>1</cn></apply></math></trigger>
+        <listOfEventAssignments><eventAssignment variable="B"><math xmlns="http://www.w3.org/1998/Math/MathML"><cn>3</cn></math></eventAssignment></listOfEventAssignments>
+      </event>
+    </listOfEvents>
+  </model>
+</sbml>"""
+    sed_win = SedmlSpec(0.0, 1.5, 3.0, 15)
+    tr_win = simulate_sbml(ev_win_xml, sed_win)
+    assert np.allclose(tr_win["conc"]["B"], 3.0, atol=1e-6)
+    no_ev_doc = libsbml.readSBMLFromString(ev_win_xml)
+    no_ev_doc.getModel().removeEvent("e1")
+    ev_no_ev = evaluate_candidate_sbml(ev_win_xml, ev_win_xml, libsbml.writeSBMLToString(no_ev_doc), sed_win, n_heldout_perts=1)
+    assert abs(ev_no_ev["observe_smape"] - 0.5) < 1e-5
+
+    # R2 P0-5: Overflow-safe SMAPE at 1e308 / +/-9e307 (no 0.0 underflow, no NaN!)
+    s_pos = compute_trajectory_smape({"x": np.array([1e308])}, {"x": np.array([9e307])})
+    s_neg = compute_trajectory_smape({"x": np.array([1e308])}, {"x": np.array([-9e307])})
+    assert abs(s_pos - (0.1 / 1.9)) < 1e-6
+    assert np.isfinite(s_neg) and abs(s_neg - 1.0) < 1e-6
+
+    # R2 P0-6: Invalid SBML attribute `reversible="banana"` MUST return pred_runnable=False, F1=0, SMAPE=1!
+    good_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level2/version4" level="2" version="4">
+  <model id="good_m">
+    <listOfCompartments><compartment id="C" size="1" constant="true"/></listOfCompartments>
+    <listOfSpecies><species id="A" compartment="C" initialConcentration="2"/></listOfSpecies>
+    <listOfReactions>
+      <reaction id="r1" reversible="false">
+        <listOfReactants><speciesReference species="A" stoichiometry="1"/></listOfReactants>
+        <kineticLaw><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><times/><cn>0.5</cn><ci>A</ci></apply></math></kineticLaw>
+      </reaction>
+    </listOfReactions>
+  </model>
+</sbml>"""
+    bad_attr_xml = good_xml.replace('reversible="false"', 'reversible="banana"')
+    ev_bad = evaluate_candidate_sbml(good_xml, good_xml, bad_attr_xml, sed1, n_heldout_perts=1)
+    assert ev_bad["pred_runnable"] is False
+    assert ev_bad["rms_with_modifiers"]["f1"] == 0.0
+    assert ev_bad["observe_smape"] == 1.0 and ev_bad["heldout_perturb_smape"] == 1.0
+
+    # R2 P1-1, P1-3, P1-4: Retained reactions + pre-existing `k_sindy_0` untouched + species named `avogadro`!
+    avo_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version1/core" level="3" version="1">
+  <model id="avo_m">
+    <listOfCompartments><compartment id="C" size="1" constant="true"/></listOfCompartments>
+    <listOfSpecies>
+      <species id="avogadro" compartment="C" initialConcentration="4" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/>
+      <species id="B" compartment="C" initialConcentration="0" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/>
+    </listOfSpecies>
+    <listOfParameters><parameter id="k_sindy_0" value="0.2" constant="true"/></listOfParameters>
+    <listOfReactions>
+      <reaction id="r_keep" reversible="false" fast="false">
+        <listOfReactants><speciesReference species="avogadro" stoichiometry="1" constant="true"/></listOfReactants>
+        <kineticLaw><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><times/><ci>k_sindy_0</ci><ci>avogadro</ci></apply></math></kineticLaw>
+      </reaction>
+      <reaction id="r_miss" reversible="false" fast="false">
+        <listOfReactants><speciesReference species="avogadro" stoichiometry="1" constant="true"/></listOfReactants>
+        <listOfProducts><speciesReference species="B" stoichiometry="1" constant="true"/></listOfProducts>
+        <kineticLaw><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><times/><cn>0.8</cn><ci>avogadro</ci></apply></math></kineticLaw>
+      </reaction>
+    </listOfReactions>
+  </model>
+</sbml>"""
+    avo_doc = libsbml.readSBMLFromString(avo_xml)
+    avo_doc.getModel().removeReaction("r_miss")
+    avo_partial = libsbml.writeSBMLToString(avo_doc)
+    sed_avo = SedmlSpec(0.0, 0.0, 5.0, 50)
+    b_avo = simulate_sbml(avo_xml, sed_avo)
+    out_avo = run_classical_sindy_challenger(avo_partial, sed_avo, [b_avo], max_new_rxns=4, pert_overrides=[], polish_ode=True)
+    res_doc = libsbml.readSBMLFromString(out_avo["pred_xml"])
+    assert abs(res_doc.getModel().getParameter("k_sindy_0").getValue() - 0.2) < 1e-12
+    ev_avo = evaluate_candidate_sbml(avo_xml, avo_partial, out_avo["pred_xml"], sed_avo, n_heldout_perts=2)
+    assert ev_avo["pred_runnable"] is True and ev_avo["observe_smape"] < 0.05

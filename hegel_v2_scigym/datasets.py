@@ -40,9 +40,13 @@ def extract_source_only_if_needed() -> dict:
     file, creates the frozen split manifest, writes ONLY the 35 Source BioModels, and deletes the
     temp parquet immediately.
     """
+    if MANIFEST_PATH.is_symlink():
+        raise RuntimeError(f"Symlinked manifest path is forbidden: {MANIFEST_PATH}")
     if MANIFEST_PATH.exists():
         return audit_source_only_inventory(verify_sha256=True)
 
+    if DATA_ROOT.is_symlink() or SOURCE_DIR.is_symlink():
+        raise RuntimeError(f"Symlinked data directory is forbidden: {DATA_ROOT}")
     SOURCE_DIR.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="scigym_extract_") as td:
         pq_path = Path(td) / "small.parquet"
@@ -113,12 +117,15 @@ def extract_source_only_if_needed() -> dict:
             "reserved_sealed_small_models": sealed_small_names,
             "source_file_sha256": source_file_shas,
         }
-        MANIFEST_PATH.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+        with MANIFEST_PATH.open("x", encoding="utf-8") as mf:
+            mf.write(json.dumps(manifest, indent=2))
 
     return audit_source_only_inventory(verify_sha256=True)
 
 
 def load_split_manifest() -> dict:
+    if MANIFEST_PATH.is_symlink():
+        raise RuntimeError(f"Symlinked manifest path is forbidden: {MANIFEST_PATH}")
     if not MANIFEST_PATH.exists():
         raise RuntimeError(f"Split manifest not found: {MANIFEST_PATH}")
     return json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
@@ -127,6 +134,8 @@ def load_split_manifest() -> dict:
 def audit_source_only_inventory(verify_sha256: bool = True) -> dict:
     """Dynamically verifies ONLY the 35 Source folders exist, zero symlinks, and ZERO Dev/Sealed/parquet files exist."""
     manifest = load_split_manifest()
+    if not DATA_ROOT.exists() or DATA_ROOT.is_symlink():
+        raise RuntimeError(f"Missing or symlinked data root: {DATA_ROOT}")
     if not SOURCE_DIR.exists() or SOURCE_DIR.is_symlink():
         raise RuntimeError(f"Missing or symlinked Source dir: {SOURCE_DIR}")
 

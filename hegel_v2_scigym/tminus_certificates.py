@@ -26,20 +26,21 @@ import numpy as np
 from hegel_v2_scigym.sbml_oracle import parse_sbml_structure
 
 
-def _exact_rational_left_nullspace(S: np.ndarray) -> list[np.ndarray]:
+def _exact_rational_left_nullspace(S_exact: list[list[Fraction]]) -> list[np.ndarray]:
     """
-    Computes an EXACT left-nullspace basis `{c in Q^m : c^T S == 0}` via exact arbitrary-precision
-    rational RREF (`fractions.Fraction`) on `S^T`, eliminating ALL numerical-rank epsilon cutoffs!
-    Even stoichiometric entries like `1e-16` or `1e-100` are treated with exact non-zero rank.
+    Computes an EXACT left-nullspace basis `{c in Q^m : c^T S_exact == 0}` via exact arbitrary-precision
+    rational RREF (`fractions.Fraction`) directly on exact rational stoichiometry `S_exact`, eliminating
+    BOTH float64 accumulation rounding AND ALL numerical-rank epsilon cutoffs!
     """
-    m, n = S.shape
+    m = len(S_exact)
     if m == 0:
         return []
+    n = len(S_exact[0])
     if n == 0:
         return [np.eye(m, dtype=np.float64)[i] for i in range(m)]
 
-    # Build A = S^T of shape (n, m) in exact Fraction arithmetic
-    A = [[Fraction(str(float(S[i, j]))) for i in range(m)] for j in range(n)]
+    # Build A = S_exact^T of shape (n, m) directly from exact Fraction entries
+    A = [[S_exact[i][j] for i in range(m)] for j in range(n)]
     pivot_cols: list[int] = []
     row = 0
     for col in range(m):
@@ -102,7 +103,8 @@ def certify_stoichiometric_conservation_cliff(
     """
     info = parse_sbml_structure(sbml_xml)
     F = info["pure_reaction_species"]
-    S = info["stoichiometry_matrix"]  # shape [|F|, |R|]
+    S_exact = info["stoichiometry_exact"]  # Exact list[list[Fraction]] of shape [|F|, |R|]
+    n_rxns = info["num_reactions"]
 
     if len(F) == 0:
         return {
@@ -119,8 +121,8 @@ def certify_stoichiometric_conservation_cliff(
             "violated_invariants": [],
         }
 
-    # Exact zero-row detection (no epsilon cutoff that could mistake 1e-13 stoichiometry for zero!)
-    zero_row_mask = np.all(S == 0.0, axis=1) if S.shape[1] > 0 else np.ones(len(F), dtype=bool)
+    # Exact rational zero-row detection (zero float64 cancellation or epsilon cutoff!)
+    zero_row_mask = [all(v == 0 for v in S_exact[i]) for i in range(len(F))] if n_rxns > 0 else [True] * len(F)
     active_idx = [i for i in range(len(F)) if not zero_row_mask[i]]
 
     invariant_vectors: list[tuple[str, np.ndarray]] = []
@@ -130,9 +132,9 @@ def certify_stoichiometric_conservation_cliff(
             e[i] = 1.0
             invariant_vectors.append(("zero_row_isolation", e))
 
-    if len(active_idx) > 0 and S.shape[1] > 0:
-        S_sub = S[active_idx, :]
-        exact_basis = _exact_rational_left_nullspace(S_sub)
+    if len(active_idx) > 0 and n_rxns > 0:
+        S_sub_exact = [S_exact[i] for i in active_idx]
+        exact_basis = _exact_rational_left_nullspace(S_sub_exact)
         for c_sub in exact_basis:
             c_full = np.zeros(len(F), dtype=np.float64)
             c_full[active_idx] = c_sub
@@ -240,7 +242,8 @@ def certify_perturbation_causal_cone_cliff(
         }
 
     base_conc = base_traj["conc"]
-    base_unstable = set()
+    # Abstain on any species potentially affected by SBML §4.12.3 random equal-priority event ordering
+    base_unstable = set(info.get("nondeterministic_event_species", []))
     if species_numerical_jitter:
         for v, y_base in base_conc.items():
             jv = float(species_numerical_jitter.get(v, 0.0))

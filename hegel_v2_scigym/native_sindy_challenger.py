@@ -12,6 +12,7 @@ Fixes all unit, API, reset, and time-grid subtleties:
    parallel reaction signatures, and reports `deriv_r2` on the final kept reaction prefix.
 """
 
+import math
 import time
 from typing import Any
 
@@ -20,32 +21,27 @@ import numpy as np
 import roadrunner
 from scipy.optimize import least_squares, nnls
 
-from hegel_v2_scigym.sbml_oracle import SedmlSpec, parse_sbml_structure, simulate_sbml
+from hegel_v2_scigym.sbml_oracle import SedmlSpec, build_windowed_sim_times, parse_sbml_structure, simulate_sbml
 
 
 def _eval_partial_rates_at_states(partial_xml: str, floating_ids: list[str], trajs: list[dict[str, Any]]) -> np.ndarray:
-    """Evaluates exact partial-model `dn_i/dt` at interior observed states using singular RoadRunner API."""
+    """Evaluates exact partial-model `dn_i/dt` at interior observed states via RoadRunner `sid'` amount-rate access."""
     rr = roadrunner.RoadRunner(partial_xml)
-    rr_fids = list(rr.model.getFloatingSpeciesIds())
-    fid_to_rr = {s: idx for idx, s in enumerate(rr_fids)}
-    rate_fn = (
-        rr.model.getFloatingSpeciesAmountRate
-        if hasattr(rr.model, "getFloatingSpeciesAmountRate")
-        else rr.model.getFloatingSpeciesAmountRates
-    )
+    rr_fids = set(rr.model.getFloatingSpeciesIds())
     rows = []
     for tr in trajs:
-        T = len(tr["time"])
+        t = tr["time"]
+        T = len(t)
         if T < 5:
             continue
         amt = tr["amount"]
         idxs = np.linspace(2, T - 3, min(40, T - 4), dtype=int)
         for ti in idxs:
+            rr.model.setTime(float(t[ti]))
             for sid in floating_ids:
-                if sid in fid_to_rr:
+                if sid in rr_fids:
                     rr.model[sid] = float(amt[sid][ti])
-            rates = rate_fn()
-            r_vec = [float(rates[fid_to_rr[sid]]) if sid in fid_to_rr else 0.0 for sid in floating_ids]
+            r_vec = [float(rr.model[f"{sid}'"]) if sid in rr_fids else 0.0 for sid in floating_ids]
             rows.append(r_vec)
     return np.asarray(rows, dtype=np.float64)
 
@@ -101,6 +97,9 @@ def _collect_all_model_ids(model: libsbml.Model) -> set[str]:
         for j in range(rx.getNumProducts()):
             if rx.getProduct(j).getId():
                 ids.add(rx.getProduct(j).getId())
+        for j in range(rx.getNumModifiers()):
+            if rx.getModifier(j).getId():
+                ids.add(rx.getModifier(j).getId())
     for i in range(model.getNumFunctionDefinitions()):
         ids.add(model.getFunctionDefinition(i).getId())
     for i in range(model.getNumEvents()):
@@ -109,17 +108,96 @@ def _collect_all_model_ids(model: libsbml.Model) -> set[str]:
     return ids
 
 
+def _ast_name(sym: str) -> libsbml.ASTNode:
+    n = libsbml.ASTNode(libsbml.AST_NAME)
+    n.setName(sym)
+    return n
+
+
+def _ast_num(val: float) -> libsbml.ASTNode:
+    n = libsbml.ASTNode(libsbml.AST_REAL)
+    n.setValue(float(val))
+    return n
+
+
+def _ast_prod(nodes: list[libsbml.ASTNode]) -> libsbml.ASTNode:
+    if len(nodes) == 1:
+        return nodes[0]
+    acc = nodes[0]
+    for nxt in nodes[1:]:
+        mul = libsbml.ASTNode(libsbml.AST_TIMES)
+        mul.addChild(acc)
+        mul.addChild(nxt)
+        acc = mul
+    return acc
+
+
+def _ast_pow2(sym: str) -> libsbml.ASTNode:
+    pw = libsbml.ASTNode(libsbml.AST_POWER)
+    pw.addChild(_ast_name(sym))
+    n2 = libsbml.ASTNode(libsbml.AST_INTEGER)
+    n2.setValue(2)
+    pw.addChild(n2)
+    return pw
+
+
+def _build_kinetic_ast(pid: str, rx: dict[str, Any]) -> libsbml.ASTNode:
+    """
+    Constructs exact SBML MathML AST directly via `AST_NAME` nodes (never `parseL3Formula`), so valid
+    species IDs like `"avogadro"`, `"time"`, `"pi"`, or `"inf"` are NEVER mangled into built-in csymbols!
+    """
+    spec = rx.get("kinetic_spec") or {"kind": "mass_action"}
+    kind = spec["kind"]
+    if kind == "mass_action":
+        syms = [pid] + list(rx["reactants"]) + list(rx["modifiers"])
+        return _ast_prod([_ast_name(s) for s in syms])
+    if kind == "mm":
+        num_syms = [pid] + list(spec["num_vars"])
+        num = _ast_prod([_ast_name(s) for s in num_syms])
+        den = libsbml.ASTNode(libsbml.AST_PLUS)
+        den.addChild(_ast_num(float(spec["km"])))
+        den.addChild(_ast_name(spec["denom_var"]))
+        div = libsbml.ASTNode(libsbml.AST_DIVIDE)
+        div.addChild(num)
+        div.addChild(den)
+        return div
+    if kind == "hill_rep":
+        den = libsbml.ASTNode(libsbml.AST_PLUS)
+        den.addChild(_ast_num(float(spec["km2"])))
+        den.addChild(_ast_pow2(spec["var"]))
+        div = libsbml.ASTNode(libsbml.AST_DIVIDE)
+        div.addChild(_ast_name(pid))
+        div.addChild(den)
+        return div
+    if kind == "hill_act":
+        num = _ast_prod([_ast_name(pid), _ast_pow2(spec["var"])])
+        den = libsbml.ASTNode(libsbml.AST_PLUS)
+        den.addChild(_ast_num(float(spec["km2"])))
+        den.addChild(_ast_pow2(spec["var"]))
+        div = libsbml.ASTNode(libsbml.AST_DIVIDE)
+        div.addChild(num)
+        div.addChild(den)
+        return div
+    raise ValueError(f"Unknown kinetic_spec kind: {kind}")
+
+
+def _check_sbml_ok(rc: int, label: str) -> None:
+    if rc != libsbml.LIBSBML_OPERATION_SUCCESS:
+        raise ValueError(f"libSBML setter failed ({label}, rc={rc})")
+
+
 def _build_sbml_with_added_reactions(
     partial_xml: str,
     reactions: list[dict[str, Any]],
-) -> str:
-    """Adds discovered elementary/nonlinear reactions to `partial_xml` cleanly via libsbml."""
+) -> tuple[str, list[str]]:
+    """Adds discovered elementary/nonlinear reactions cleanly via libsbml, returning `(xml, added_param_ids)`."""
     doc = libsbml.readSBMLFromString(partial_xml)
     if doc is None or doc.getModel() is None:
         raise ValueError("Invalid partial_xml")
     model = doc.getModel()
     level = int(doc.getLevel())
     used_ids = _collect_all_model_ids(model)
+    added_param_ids: list[str] = []
 
     def _fresh_id(prefix: str, idx: int) -> str:
         cand = f"{prefix}_{idx}"
@@ -131,46 +209,40 @@ def _build_sbml_with_added_reactions(
     for idx, rx in enumerate(reactions):
         rid = _fresh_id("sindy_rxn", idx)
         pid = _fresh_id("k_sindy", idx)
+        added_param_ids.append(pid)
 
         param = model.createParameter()
-        if param.setId(pid) != libsbml.LIBSBML_OPERATION_SUCCESS:
-            raise ValueError(f"Failed to set parameter ID {pid}")
-        param.setValue(float(rx["rate"]))
-        param.setConstant(True)
+        _check_sbml_ok(param.setId(pid), f"param.setId({pid})")
+        _check_sbml_ok(param.setValue(float(rx["rate"])), f"param.setValue({pid})")
+        _check_sbml_ok(param.setConstant(True), f"param.setConstant({pid})")
 
         r = model.createReaction()
-        if r.setId(rid) != libsbml.LIBSBML_OPERATION_SUCCESS:
-            raise ValueError(f"Failed to set reaction ID {rid}")
-        r.setReversible(False)
+        _check_sbml_ok(r.setId(rid), f"rxn.setId({rid})")
+        _check_sbml_ok(r.setReversible(False), f"rxn.setReversible({rid})")
         if level >= 3:
-            r.setFast(False)
+            _check_sbml_ok(r.setFast(False), f"rxn.setFast({rid})")
 
         for sp in rx["reactants"]:
             sr = r.createReactant()
-            sr.setSpecies(sp)
-            sr.setStoichiometry(1.0)
+            _check_sbml_ok(sr.setSpecies(sp), f"reactant.setSpecies({sp})")
+            _check_sbml_ok(sr.setStoichiometry(1.0), f"reactant.setStoichiometry({sp})")
             if level >= 3:
-                sr.setConstant(True)
+                _check_sbml_ok(sr.setConstant(True), f"reactant.setConstant({sp})")
         for sp in rx["products"]:
             sp_ref = r.createProduct()
-            sp_ref.setSpecies(sp)
-            sp_ref.setStoichiometry(1.0)
+            _check_sbml_ok(sp_ref.setSpecies(sp), f"product.setSpecies({sp})")
+            _check_sbml_ok(sp_ref.setStoichiometry(1.0), f"product.setStoichiometry({sp})")
             if level >= 3:
-                sp_ref.setConstant(True)
+                _check_sbml_ok(sp_ref.setConstant(True), f"product.setConstant({sp})")
         for sp in rx["modifiers"]:
             mr = r.createModifier()
-            mr.setSpecies(sp)
+            _check_sbml_ok(mr.setSpecies(sp), f"modifier.setSpecies({sp})")
 
-        terms = [pid] + list(rx["reactants"]) + list(rx["modifiers"])
-        formula = rx.get("formula_template", " * ".join(terms)).replace("{k}", pid)
         kl = r.createKineticLaw()
-        ast = libsbml.parseL3Formula(formula)
-        if ast is None:
-            raise ValueError(f"Failed to parse formula: {formula}")
-        if kl.setMath(ast) != libsbml.LIBSBML_OPERATION_SUCCESS:
-            raise ValueError(f"Failed to attach MathML for formula: {formula}")
+        ast = _build_kinetic_ast(pid, rx)
+        _check_sbml_ok(kl.setMath(ast), f"kl.setMath({rid})")
 
-    return libsbml.writeSBMLToString(doc)
+    return libsbml.writeSBMLToString(doc), added_param_ids
 
 
 def polish_sindy_rates_ode(
@@ -179,21 +251,30 @@ def polish_sindy_rates_ode(
     observed_trajs: list[dict[str, Any]],
     pert_overrides: list[dict[str, float]],
     max_nfev: int = 30,
+    param_ids: list[str] | None = None,
 ) -> tuple[str, float, str]:
     """
     Trajectory-space nonlinear ODE parameter polishing (`scipy.optimize.least_squares` on `libroadrunner`)
-    using `rr.resetToOrigin()` (zero cross-run state carry) and exact `np.interp` time-grid alignment!
+    optimizing ONLY explicitly provided `param_ids` (never touching pre-existing model parameters!),
+    using `rr.resetToOrigin()`, single-call continuous event-safe integration, and exact `np.interp`.
     """
     t0 = time.perf_counter()
     doc = libsbml.readSBMLFromString(sbml_xml)
     model = doc.getModel()
     k_ids = []
     k_init = []
-    for i in range(model.getNumParameters()):
-        p = model.getParameter(i)
-        if p.getId().startswith("k_sindy_"):
-            k_ids.append(p.getId())
-            k_init.append(max(float(p.getValue()), 1e-8))
+    if param_ids is not None:
+        for pid in param_ids:
+            p = model.getParameter(pid)
+            if p is not None:
+                k_ids.append(pid)
+                k_init.append(max(float(p.getValue()), 1e-8))
+    else:
+        for i in range(model.getNumParameters()):
+            p = model.getParameter(i)
+            if p.getId().startswith("k_sindy_"):
+                k_ids.append(p.getId())
+                k_init.append(max(float(p.getValue()), 1e-8))
     if not k_ids or not observed_trajs:
         return sbml_xml, 0.0, "skipped_no_params"
     if len(pert_overrides) != max(0, len(observed_trajs) - 1):
@@ -205,8 +286,8 @@ def polish_sindy_rates_ode(
     fids = fit_trajs[0]["floating_species"]
     n_pts = min(sedml.number_of_steps + 1, 51)
     target_t = np.linspace(sedml.output_start_time, sedml.output_end_time, n_pts, dtype=np.float64)
+    full_times = build_windowed_sim_times(sbml_xml, sedml, n_pts)
 
-    # Interpolate observed trajectories onto the EXACT target simulation time grid `target_t`!
     obs_vecs = []
     scales = []
     for tr in fit_trajs:
@@ -235,12 +316,13 @@ def polish_sindy_rates_ode(
                 rr.reset()
                 for pid, kv in zip(k_ids, ks):
                     rr.model[pid] = float(kv)
-                if sedml.output_start_time > sedml.initial_time:
-                    rr.simulate(sedml.initial_time, sedml.output_start_time, 2)
-                sim = np.asarray(
-                    rr.simulate(sedml.output_start_time, sedml.output_end_time, n_pts, selections=selections),
-                    dtype=np.float64,
-                )[:, 1:]
+                if full_times is not None:
+                    sim = np.asarray(rr.simulate(times=full_times, selections=selections), dtype=np.float64)[-n_pts:, 1:]
+                else:
+                    sim = np.asarray(
+                        rr.simulate(sedml.output_start_time, sedml.output_end_time, n_pts, selections=selections),
+                        dtype=np.float64,
+                    )[:, 1:]
                 if sim.shape != mat_obs.shape or not np.all(np.isfinite(sim)):
                     return np.full(n_res_total, 10.0, dtype=np.float64)
                 chunks.append(((sim - mat_obs) / global_scale[None, :]).ravel())
@@ -283,8 +365,8 @@ def run_classical_sindy_challenger(
     if len(F) == 0 or not observed_trajs:
         return {"pred_xml": partial_xml, "num_added": 0, "deriv_r2": 0.0, "polish_sec": 0.0, "polish_status": "skipped", "wall_sec": round(time.perf_counter() - t0, 4)}
 
-    # Keep only pure-reaction species present in observed trajectories AND avoid reserved SBML symbol `"time"`!
-    F_obs = [s for s in F if s != "time" and all(s in tr["amount"] and s in tr["conc"] for tr in observed_trajs)]
+    # Keep all pure-reaction species present in observed trajectories (direct AST_NAME handles any valid SBML ID!)
+    F_obs = [s for s in F if all(s in tr["amount"] and s in tr["conc"] for tr in observed_trajs)]
     if not F_obs:
         return {"pred_xml": partial_xml, "num_added": 0, "deriv_r2": 0.0, "polish_sec": 0.0, "polish_status": "skipped", "wall_sec": round(time.perf_counter() - t0, 4)}
 
@@ -318,7 +400,7 @@ def run_classical_sindy_challenger(
         modifiers: list[str],
         stoich_pairs: list[tuple[int, float]],
         flux_vec: np.ndarray,
-        formula_template: str | None = None,
+        kinetic_spec: dict[str, Any] | None = None,
     ) -> None:
         key = (tuple(sorted(set(reactants))), tuple(sorted(set(products))), tuple(sorted(set(modifiers))))
         if key in existing_rpm:
@@ -332,14 +414,13 @@ def run_classical_sindy_challenger(
         norm = float(np.linalg.norm(flat))
         if norm < 1e-12:
             return
-        default_terms = ["{k}"] + list(reactants) + list(modifiers)
         cand_defs.append({
             "reactants": reactants,
             "products": products,
             "modifiers": modifiers,
             "rpm_key": key,
             "col_norm": norm,
-            "formula_template": formula_template or " * ".join(default_terms),
+            "kinetic_spec": kinetic_spec or {"kind": "mass_action"},
         })
         cand_cols.append(flat / norm)
 
@@ -352,7 +433,7 @@ def run_classical_sindy_challenger(
         _add_cand([si], [], [], [(i, -1.0)], xi)
         for km_mult in (0.25, 1.0):
             km = sp_meds[i] * km_mult
-            _add_cand([si], [], [], [(i, -1.0)], xi / (km + xi), f"({{k}} * {si}) / ({km:.6g} + {si})")
+            _add_cand([si], [], [], [(i, -1.0)], xi / (km + xi), {"kind": "mm", "num_vars": [si], "km": km, "denom_var": si})
 
     for i in active_order:
         si = F_obs[i]
@@ -363,9 +444,9 @@ def run_classical_sindy_challenger(
                 continue
             sj = F_obs[j]
             _add_cand([si], [sj], [], [(i, -1.0), (j, 1.0)], xi)
-            _add_cand([si], [sj], [], [(i, -1.0), (j, 1.0)], xi / (km_i + xi), f"({{k}} * {si}) / ({km_i:.6g} + {si})")
-            _add_cand([], [sj], [si], [(j, 1.0)], 1.0 / (km_i ** 2 + xi ** 2), f"{{k}} / ({km_i ** 2:.6g} + {si}^2)")
-            _add_cand([], [sj], [si], [(j, 1.0)], (xi ** 2) / (km_i ** 2 + xi ** 2), f"({{k}} * {si}^2) / ({km_i ** 2:.6g} + {si}^2)")
+            _add_cand([si], [sj], [], [(i, -1.0), (j, 1.0)], xi / (km_i + xi), {"kind": "mm", "num_vars": [si], "km": km_i, "denom_var": si})
+            _add_cand([], [sj], [si], [(j, 1.0)], 1.0 / (km_i ** 2 + xi ** 2), {"kind": "hill_rep", "km2": km_i ** 2, "var": si})
+            _add_cand([], [sj], [si], [(j, 1.0)], (xi ** 2) / (km_i ** 2 + xi ** 2), {"kind": "hill_act", "km2": km_i ** 2, "var": si})
 
     top6 = active_order[:6]
     for i in top6:
@@ -383,7 +464,7 @@ def run_classical_sindy_challenger(
                 sk = F_obs[k]
                 xk = np.maximum(X_kin[:, k], 0.0)
                 _add_cand([si], [sj], [sk], [(i, -1.0), (j, 1.0)], xi * xk)
-                _add_cand([si], [sj], [sk], [(i, -1.0), (j, 1.0)], (xi * xk) / (km_i + xi), f"({{k}} * {si} * {sk}) / ({km_i:.6g} + {si})")
+                _add_cand([si], [sj], [sk], [(i, -1.0), (j, 1.0)], (xi * xk) / (km_i + xi), {"kind": "mm", "num_vars": [si, sk], "km": km_i, "denom_var": si})
                 if i < j:
                     _add_cand([si, sj], [sk], [], [(i, -1.0), (j, -1.0), (k, 1.0)], xi * xj)
                     _add_cand([sk], [si, sj], [], [(k, -1.0), (i, 1.0), (j, 1.0)], xk)
@@ -424,7 +505,6 @@ def run_classical_sindy_challenger(
         cur_err2 = new_err2
         cur_res = y_vec - A_mat[:, selected] @ cur_weights
 
-    chosen_rxns = []
     chosen_sel_idxs = []
     for s_idx, w_val in zip(selected, cur_weights):
         if w_val <= 1e-9:
@@ -432,27 +512,45 @@ def run_classical_sindy_challenger(
         cdef = cand_defs[s_idx]
         phys_rate = float(w_val / cdef["col_norm"])
         if phys_rate > 1e-12 and np.isfinite(phys_rate):
-            chosen_rxns.append({
-                "reactants": cdef["reactants"],
-                "products": cdef["products"],
-                "modifiers": cdef["modifiers"],
-                "rate": phys_rate,
-                "formula_template": cdef["formula_template"],
-            })
             chosen_sel_idxs.append(s_idx)
 
-    # Verify assembled SBML simulates cleanly without stiff blow-up and compute exact `deriv_r2` on KEPT prefix!
+    # Verify assembled SBML simulates cleanly without stiff blow-up; refit NNLS on kept prefix so emitted XML
+    # rates and reported `deriv_r2` match identically!
     pred_xml = partial_xml
     final_added = 0
     final_r2 = 0.0
-    for k in range(len(chosen_rxns), 0, -1):
+    final_added_pids: list[str] = []
+    for k in range(len(chosen_sel_idxs), 0, -1):
         try:
-            cand_xml = _build_sbml_with_added_reactions(partial_xml, chosen_rxns[:k])
+            sub_idxs = chosen_sel_idxs[:k]
+            w_sub, _ = nnls(A_mat[:, sub_idxs], y_vec)
+            kept_rxns = []
+            kept_idxs = []
+            kept_w = []
+            for s_idx, w_val in zip(sub_idxs, w_sub):
+                if w_val <= 1e-9:
+                    continue
+                cdef = cand_defs[s_idx]
+                phys_rate = float(w_val / cdef["col_norm"])
+                if phys_rate > 1e-12 and np.isfinite(phys_rate):
+                    kept_rxns.append({
+                        "reactants": cdef["reactants"],
+                        "products": cdef["products"],
+                        "modifiers": cdef["modifiers"],
+                        "rate": phys_rate,
+                        "kinetic_spec": cdef["kinetic_spec"],
+                    })
+                    kept_idxs.append(s_idx)
+                    kept_w.append(float(w_val))
+            if not kept_rxns:
+                continue
+            cand_xml, added_pids = _build_sbml_with_added_reactions(partial_xml, kept_rxns)
             simulate_sbml(cand_xml, sedml, max_points=51)
             pred_xml = cand_xml
-            final_added = k
-            _, kept_res = nnls(A_mat[:, chosen_sel_idxs[:k]], y_vec)
-            final_r2 = round(max(0.0, 1.0 - float(kept_res ** 2) / max(y_norm2, 1e-12)), 4)
+            final_added = len(kept_rxns)
+            final_added_pids = added_pids
+            emitted_res = y_vec - A_mat[:, kept_idxs] @ np.asarray(kept_w, dtype=np.float64)
+            final_r2 = round(max(0.0, 1.0 - float(np.dot(emitted_res, emitted_res)) / max(y_norm2, 1e-12)), 4)
             break
         except Exception:
             continue
@@ -461,7 +559,12 @@ def run_classical_sindy_challenger(
     polish_status = "disabled"
     if polish_ode and final_added > 0:
         pred_xml, polish_sec, polish_status = polish_sindy_rates_ode(
-            pred_xml, sedml, observed_trajs, pert_overrides if pert_overrides is not None else [], max_nfev=30
+            pred_xml,
+            sedml,
+            observed_trajs,
+            pert_overrides if pert_overrides is not None else [],
+            max_nfev=30,
+            param_ids=final_added_pids,
         )
 
     return {

@@ -7,6 +7,8 @@ and empty-target RMS convention, handles SED-ML `initialTime < outputStartTime` 
 a complete order-independent SBML symbol dependency graph for 0%-false-veto soundness!
 """
 
+from fractions import Fraction
+import math
 import time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
@@ -46,22 +48,49 @@ def parse_sedml_uniform_timecourse(sedml_xml: str) -> SedmlSpec:
     return SedmlSpec(0.0, 0.0, 10.0, 100)
 
 
+def _validate_sbml_doc(doc: libsbml.SBMLDocument) -> None:
+    """Rejects malformed or schema/structurally invalid SBML documents while permitting harmless unit/SBO warnings."""
+    if doc is None or doc.getModel() is None:
+        raise ValueError("Invalid SBML XML: failed to parse model")
+    if (
+        doc.getNumErrors(libsbml.LIBSBML_SEV_ERROR) > 0
+        or doc.getNumErrors(libsbml.LIBSBML_SEV_FATAL) > 0
+    ):
+        err = doc.getError(0).getMessage().strip() if doc.getNumErrors() > 0 else "parse error"
+        raise ValueError(f"Invalid SBML XML parse error: {err[:160]}")
+    doc.setConsistencyChecks(libsbml.LIBSBML_CAT_UNITS_CONSISTENCY, False)
+    doc.setConsistencyChecks(libsbml.LIBSBML_CAT_MODELING_PRACTICE, False)
+    doc.setConsistencyChecks(libsbml.LIBSBML_CAT_SBO_CONSISTENCY, False)
+    doc.setConsistencyChecks(libsbml.LIBSBML_CAT_OVERDETERMINED_MODEL, False)
+    doc.checkConsistency()
+    n_err = doc.getNumErrors(libsbml.LIBSBML_SEV_ERROR) + doc.getNumErrors(libsbml.LIBSBML_SEV_FATAL)
+    if n_err > 0:
+        for i in range(doc.getNumErrors()):
+            e = doc.getError(i)
+            if e.getSeverity() >= libsbml.LIBSBML_SEV_ERROR:
+                raise ValueError(f"Invalid SBML document (err {e.getErrorId()}): {e.getMessage().strip()[:160]}")
+        raise ValueError("Invalid SBML document")
+
+
 def parse_sbml_structure(sbml_xml: str) -> dict[str, Any]:
     """
-    Parses an SBML document via libsbml into exact, sound structural components:
+    Parses and validates an SBML document via libsbml into exact, sound structural components:
       - floating_species: non-boundary, non-constant species
       - pure_reaction_species: floating species governed purely by static reaction stoichiometry
         (excludes boundary, constant, rule/event targets, AlgebraicRule models, species/model
         conversionFactor, L2 StoichiometryMath, and rule/event/IA/non-constant SpeciesReference stoichiometry!)
-      - stoichiometry_matrix S on pure_reaction_species (exact float64, shape [|F|, |R|])
+      - stoichiometry_exact: EXACT rational (`fractions.Fraction`) matrix on pure_reaction_species
+        (honors SBML Level 1 stoichiometric denominators and eliminates float64 accumulation rounding!)
+      - stoichiometry_matrix: float64 view of `stoichiometry_exact` (shape [|F|, |R|])
       - complete order-independent directed species dependency graph G via unified symbol graph `sym_G`
         (covers rules, InitialAssignments, Events incl. delay/priority, Reactions incl. reaction-ID
-        references in kinetic laws, and compartment-size couplings!)
+        references in kinetic laws, compartment-size couplings, and conversionFactor couplings!)
+      - nondeterministic_event_species: species potentially affected by SBML §4.12.3 random tie-breaking
+        when `num_events >= 2`
       - canonical deterministic reaction signatures (`rp_set`, `rpm_set`)
     """
     doc = libsbml.readSBMLFromString(sbml_xml)
-    if doc is None or doc.getModel() is None:
-        raise ValueError("Invalid SBML XML: failed to parse model")
+    _validate_sbml_doc(doc)
     model = doc.getModel()
     sbml_level = int(doc.getLevel())
 
@@ -187,11 +216,21 @@ def parse_sbml_structure(sbml_xml: str) -> dict[str, Any]:
                 return True
         return False
 
+    def _exact_ref_stoich(ref) -> Fraction | None:
+        """Returns exact rational stoichiometry (honoring SBML Level 1 denominator!), or None if invalid."""
+        num = Fraction(str(float(ref.getStoichiometry()))) if ref.isSetStoichiometry() else Fraction(1)
+        if sbml_level == 1:
+            denom = int(ref.getDenominator())
+            if denom <= 0:
+                return None
+            return num / Fraction(denom)
+        return num
+
     for r_i in range(n_rxns):
         rxn = model.getReaction(r_i)
         rid = rxn.getId() or f"__rxn_{r_i}"
-        r_reactants = []
-        r_products = []
+        r_reactants: list[tuple[str, Fraction]] = []
+        r_products: list[tuple[str, Fraction]] = []
         r_modifiers = []
         affected_species = set()
         rxn_stoich_syms = set()
@@ -199,8 +238,11 @@ def parse_sbml_structure(sbml_xml: str) -> dict[str, Any]:
         for j in range(rxn.getNumReactants()):
             ref = rxn.getReactant(j)
             sp = ref.getSpecies()
-            stoich = float(ref.getStoichiometry()) if ref.isSetStoichiometry() else 1.0
-            r_reactants.append((sp, stoich))
+            stoich_q = _exact_ref_stoich(ref)
+            if stoich_q is None:
+                non_static_stoich_species.add(sp)
+                stoich_q = Fraction(1)
+            r_reactants.append((sp, stoich_q))
             affected_species.add(sp)
             if _ref_has_nonstatic_stoich(ref):
                 non_static_stoich_species.add(sp)
@@ -212,8 +254,11 @@ def parse_sbml_structure(sbml_xml: str) -> dict[str, Any]:
         for j in range(rxn.getNumProducts()):
             ref = rxn.getProduct(j)
             sp = ref.getSpecies()
-            stoich = float(ref.getStoichiometry()) if ref.isSetStoichiometry() else 1.0
-            r_products.append((sp, stoich))
+            stoich_q = _exact_ref_stoich(ref)
+            if stoich_q is None:
+                non_static_stoich_species.add(sp)
+                stoich_q = Fraction(1)
+            r_products.append((sp, stoich_q))
             affected_species.add(sp)
             if _ref_has_nonstatic_stoich(ref):
                 non_static_stoich_species.add(sp)
@@ -266,6 +311,18 @@ def parse_sbml_structure(sbml_xml: str) -> dict[str, Any]:
                 if dst in all_species_set and dst != src:
                     G.add_edge(src, dst)
 
+    # SBML L3 Core §4.12.3: When >= 2 events exist, simultaneous equal-priority events execute in random order.
+    # Mark all event-modified variables and their downstream species in `sym_G` as potentially nondeterministic!
+    nondet_event_species: set[str] = set()
+    if model.getNumEvents() >= 2:
+        for ev_var in event_modified_vars:
+            if ev_var in all_species_set:
+                nondet_event_species.add(ev_var)
+            if ev_var in sym_G:
+                for dst in nx.descendants(sym_G, ev_var):
+                    if dst in all_species_set:
+                        nondet_event_species.add(dst)
+
     rule_modified_species = rule_modified_vars & all_species_set
     event_modified_species = event_modified_vars & all_species_set
     floating_species = [s for s in all_species_ids if s not in boundary_species and s not in constant_species]
@@ -279,15 +336,16 @@ def parse_sbml_structure(sbml_xml: str) -> dict[str, Any]:
     ]
     pure_idx = {s: idx for idx, s in enumerate(pure_reaction_species)}
 
-    # Build exact stoichiometry matrix S on pure_reaction_species
-    S = np.zeros((len(pure_reaction_species), n_rxns), dtype=np.float64)
+    # Build EXACT rational stoichiometry matrix `S_exact` directly in `Fraction` (zero float64 cancellation!)
+    S_exact: list[list[Fraction]] = [[Fraction(0) for _ in range(n_rxns)] for _ in range(len(pure_reaction_species))]
     for r_i, rinfo in enumerate(reactions_info):
-        for sp, stoich in rinfo["reactants"]:
+        for sp, stoich_q in rinfo["reactants"]:
             if sp in pure_idx:
-                S[pure_idx[sp], r_i] -= stoich
-        for sp, stoich in rinfo["products"]:
+                S_exact[pure_idx[sp]][r_i] -= stoich_q
+        for sp, stoich_q in rinfo["products"]:
             if sp in pure_idx:
-                S[pure_idx[sp], r_i] += stoich
+                S_exact[pure_idx[sp]][r_i] += stoich_q
+    S = np.asarray([[float(v) for v in row] for row in S_exact], dtype=np.float64).reshape((len(pure_reaction_species), n_rxns))
 
     return {
         "all_species": all_species_ids,
@@ -297,12 +355,14 @@ def parse_sbml_structure(sbml_xml: str) -> dict[str, Any]:
         "constant_species": sorted(constant_species),
         "rule_modified_species": sorted(rule_modified_species),
         "event_modified_species": sorted(event_modified_species),
+        "nondeterministic_event_species": sorted(nondet_event_species),
         "conv_factor_species": sorted(conv_factor_species),
         "non_static_stoich_species": sorted(non_static_stoich_species),
         "has_algebraic_rule": has_algebraic_rule,
         "num_reactions": n_rxns,
         "num_rules": model.getNumRules(),
         "num_events": model.getNumEvents(),
+        "stoichiometry_exact": S_exact,
         "stoichiometry_matrix": S,
         "dependency_graph": G,
         "symbol_dependency_graph": sym_G,
@@ -313,6 +373,61 @@ def parse_sbml_structure(sbml_xml: str) -> dict[str, Any]:
         "species_has_only_sub": species_has_only_sub,
         "comp_volumes": comp_volumes,
     }
+
+
+def _extract_event_time_breakpoints(sbml_xml: str, t_min: float, t_max: float) -> list[float]:
+    """Extracts any numeric constant time thresholds inside SBML event triggers in `(t_min, t_max)`."""
+    doc = libsbml.readSBMLFromString(sbml_xml)
+    if doc is None or doc.getModel() is None:
+        return []
+    model = doc.getModel()
+    if model.getNumEvents() == 0:
+        return []
+    pts: set[float] = set()
+
+    def _walk(node) -> None:
+        if node is None:
+            return
+        if node.getNumChildren() == 2:
+            c0, c1 = node.getChild(0), node.getChild(1)
+            if c0.getType() == libsbml.AST_NAME_TIME and c1.isNumber():
+                v = float(c1.getReal() if c1.isReal() else c1.getInteger())
+                if t_min < v < t_max:
+                    pts.add(v)
+            elif c1.getType() == libsbml.AST_NAME_TIME and c0.isNumber():
+                v = float(c0.getReal() if c0.isReal() else c0.getInteger())
+                if t_min < v < t_max:
+                    pts.add(v)
+        for ch_i in range(node.getNumChildren()):
+            _walk(node.getChild(ch_i))
+
+    for i in range(model.getNumEvents()):
+        ev = model.getEvent(i)
+        if ev.isSetTrigger() and ev.getTrigger().isSetMath():
+            _walk(ev.getTrigger().getMath())
+    return sorted(pts)
+
+
+def build_windowed_sim_times(sbml_xml: str, sedml: SedmlSpec, n_pts: int) -> np.ndarray | None:
+    """
+    When `output_start_time > initial_time`, constructs ONE continuous simulation time grid covering
+    `[initial_time, output_start_time)` at the exact output step `dt` (plus any explicit event time
+    breakpoints) followed by the exact `n_pts` output grid `[output_start_time, output_end_time]`.
+    Returns `None` when `output_start_time <= initial_time`.
+    """
+    if sedml.output_start_time <= sedml.initial_time:
+        return None
+    out_times = np.linspace(sedml.output_start_time, sedml.output_end_time, n_pts, dtype=np.float64)
+    dt = (sedml.output_end_time - sedml.output_start_time) / max(1, n_pts - 1)
+    n_pre = min(max(1, int(round((sedml.output_start_time - sedml.initial_time) / max(dt, 1e-12)))), 2000)
+    pre_times = np.linspace(sedml.initial_time, sedml.output_start_time, n_pre + 1, dtype=np.float64)[:-1]
+    ev_pts = _extract_event_time_breakpoints(sbml_xml, sedml.initial_time, sedml.output_start_time)
+    if ev_pts:
+        pre_times = np.unique(np.concatenate([pre_times, np.asarray(ev_pts, dtype=np.float64)]))
+    pre_times = pre_times[pre_times < sedml.output_start_time - 1e-12]
+    if pre_times.size == 0 or pre_times[0] > sedml.initial_time + 1e-12:
+        pre_times = np.concatenate([[sedml.initial_time], pre_times])
+    return np.concatenate([pre_times, out_times])
 
 
 def simulate_sbml(
@@ -349,9 +464,12 @@ def simulate_sbml(
     selections = ["time"] + [f"[{s}]" for s in floating_ids] + list(floating_ids)
     n_pts = min(sedml.number_of_steps + 1, max_points)
 
+    full_times = build_windowed_sim_times(sbml_xml, sedml, n_pts)
+
     def _run_window() -> np.ndarray:
-        if sedml.output_start_time > sedml.initial_time:
-            rr.simulate(sedml.initial_time, sedml.output_start_time, 2)
+        if full_times is not None:
+            arr_full = np.asarray(rr.simulate(times=full_times, selections=selections), dtype=np.float64)
+            return arr_full[-n_pts:]
         return np.asarray(
             rr.simulate(sedml.output_start_time, sedml.output_end_time, n_pts, selections=selections),
             dtype=np.float64,
@@ -444,9 +562,13 @@ def compute_trajectory_smape(true_conc: dict[str, np.ndarray], pred_conc: dict[s
         if y_pred.shape != y_true.shape or not np.all(np.isfinite(y_pred)):
             smapes.append(1.0)
             continue
-        num = np.abs(y_pred - y_true)
-        den = np.abs(y_pred) + np.abs(y_true)
-        ratio = np.where(den > 0.0, num / np.where(den > 0.0, den, 1.0), 0.0)
+        # Overflow- and underflow-safe scaling by m = max(|p|, |t|) into [-1, 1]
+        m = np.maximum(np.abs(y_pred), np.abs(y_true))
+        safe_m = np.where(m > 0.0, m, 1.0)
+        p_s = y_pred / safe_m
+        t_s = y_true / safe_m
+        den = np.abs(p_s) + np.abs(t_s)
+        ratio = np.where(m > 0.0, np.abs(p_s - t_s) / np.where(m > 0.0, den, 1.0), 0.0)
         smapes.append(float(np.mean(ratio)))
     return float(np.mean(smapes))
 
