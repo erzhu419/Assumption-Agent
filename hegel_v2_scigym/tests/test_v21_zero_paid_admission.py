@@ -2968,4 +2968,56 @@ def test_24_codex_pass2_full_hmac_episode_handle_slot_ledger_and_400sp_prompt() 
         parsed400 = json.loads(body400)
         assert parsed400["public_scaffold"]["total_floating_species_count"] == 400
 
+    # 5. Also verify mixed small-floating + huge boundary/compartment scaffolds `(2, 398, 1)` & `(8, 392, 400)`!
+    for n_flt, n_bnd, n_comp in ((2, 398, 1), (8, 392, 400)):
+        flts = [f"S{i}" for i in range(n_flt)]
+        bnds = [f"B{i}" for i in range(n_bnd)]
+        all_s = flts + bnds
+        comps = [f"C{i}" for i in range(n_comp)]
+        obs_m = [{
+            "condition_id": "baseline",
+            "overrides": {},
+            "time": t400,
+            "floating_species": flts,
+            "conc": {s: np.linspace(1.0, 0.2, 21) for s in flts},
+            "amount": {s: np.linspace(1.0, 0.2, 21) for s in flts},
+        }]
+        dig_m = compute_admitted_condition_digest(obs_m)
+        scaf_m = {
+            "floating_species": flts,
+            "pure_reaction_species": flts,
+            "boundary_species": bnds,
+            "constant_species": bnds[:50],
+            "species_comp": {s: comps[i % n_comp] for i, s in enumerate(all_s)},
+            "species_has_only_sub": {s: False for s in all_s},
+            "comp_volumes": {c: 1.0 for c in comps},
+            "initial_values": {s: 1.0 for s in all_s},
+            "num_retained_reactions": 0,
+            "retained_reactions": [],
+        }
+        inc_m = dict(inc400, admitted_condition_digest=dig_m, per_species_smape={s: 0.05 for s in flts})
+        for arm_m in V21_PAID_SIX_ARMS:
+            pm, telm = render_v21_schema_aware_prompt(
+                arm=arm_m,
+                slot=0,
+                episode_handle="EPISODE_01",
+                current_digest=dig_m,
+                scaffold_summary=scaf_m,
+                observations=obs_m,
+                action_menu=[{"condition_id": f"{flts[0]}=0.5", "species": flts[0], "dose": 0.5, "overrides": {flts[0]: 0.5}}],
+                budget_receipt={"forward_sims": 10, "max_forward_sims": 2048},
+                incumbent_entry=inc_m,
+                challenger_entries=[],
+                challenger_notes={},
+                archive_candidates=[inc_m],
+                top_primitives=[],
+                purchased_probe_outcomes=[],
+                call_feedback_history=[],
+            )
+            assert TRUNCATION_MARKER not in pm
+            assert int(telm["estimated_input_tokens"]) < V21_HARD_MAX_INPUT_TOKENS
+            bodym = pm.split("EPISODE_CONTEXT_JSON:\n", 1)[1].split("\n", 1)[0]
+            assert isinstance(json.loads(bodym), dict)
+
+
 

@@ -1869,6 +1869,24 @@ def render_v21_schema_aware_prompt(
             for map_k in ("species_comp", "species_has_only_sub", "initial_values"):
                 if isinstance(scaf.get(map_k), dict) and len(scaf[map_k]) > len(kept_sp_set):
                     scaf[map_k] = {k: v for k, v in scaf[map_k].items() if k in kept_sp_set}
+            if isinstance(scaf.get("comp_volumes"), dict):
+                raw_comps = scaf["comp_volumes"]
+                comp_cap = max(4, scaffold_sp_cap // 2)
+                if len(raw_comps) > comp_cap:
+                    kept_comps = set(
+                        str(v) for v in (scaf.get("species_comp") or {}).values()
+                    )
+                    ordered_comps = [c for c in sorted(raw_comps) if c in kept_comps]
+                    if len(ordered_comps) < comp_cap:
+                        for c in sorted(raw_comps):
+                            if c not in kept_comps:
+                                ordered_comps.append(c)
+                                if len(ordered_comps) >= comp_cap:
+                                    break
+                    kept_comp_list = ordered_comps[:comp_cap]
+                    scaf["comp_volumes"] = {c: raw_comps[c] for c in kept_comp_list}
+                    scaf["total_compartments_count"] = len(raw_comps)
+                    omitted_scaf_sp += len(raw_comps) - len(kept_comp_list)
         omitted_entries["scaffold_secondary_species"] = omitted_scaf_sp
 
         obs_summ, omitted_obs_sp = _summarize_v21_observations_for_prompt(
@@ -1998,7 +2016,14 @@ def render_v21_schema_aware_prompt(
         elif obs_sp_cap is None or obs_sp_cap > 6:
             obs_sp_cap = 10 if obs_sp_cap is None else max(6, obs_sp_cap - 2)
             dropped_something = True
-        elif scaffold_sp_cap is None and len(scaffold_summary.get("pure_reaction_species") or []) > 48:
+        elif scaffold_sp_cap is None and max(
+            len(scaffold_summary.get("pure_reaction_species") or []),
+            len(scaffold_summary.get("floating_species") or []),
+            len(scaffold_summary.get("boundary_species") or []),
+            len(scaffold_summary.get("constant_species") or []),
+            len(scaffold_summary.get("initial_values") or {}),
+            len(scaffold_summary.get("comp_volumes") or {}),
+        ) > 48:
             scaffold_sp_cap = 48
             dropped_something = True
         elif keep_ret_rxns_cap > 0:
@@ -2030,10 +2055,14 @@ def render_v21_schema_aware_prompt(
             dropped_something = True
         elif (
             (scaffold_sp_cap is None or scaffold_sp_cap > 8)
-            and (
-                len(scaffold_summary.get("pure_reaction_species") or []) > 8
-                or len(scaffold_summary.get("floating_species") or []) > 8
-            )
+            and max(
+                len(scaffold_summary.get("pure_reaction_species") or []),
+                len(scaffold_summary.get("floating_species") or []),
+                len(scaffold_summary.get("boundary_species") or []),
+                len(scaffold_summary.get("constant_species") or []),
+                len(scaffold_summary.get("initial_values") or {}),
+                len(scaffold_summary.get("comp_volumes") or {}),
+            ) > 8
         ):
             scaffold_sp_cap = 32 if scaffold_sp_cap is None else max(8, scaffold_sp_cap // 2)
             dropped_something = True
