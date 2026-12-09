@@ -1,6 +1,7 @@
 import hashlib
 import json
 import subprocess
+import sys
 import tempfile
 import time
 from collections import deque
@@ -47,6 +48,10 @@ def test_split_audit_and_seal(monkeypatch):
     assert audit["overlaps_after_dedup"] == {"source_dev": 0, "source_sealed": 0, "dev_sealed": 0}
     assert len(donors) == len({canonicalize(b) for b in donors})
     assert {canonicalize(b) for b in donors}.isdisjoint(canonicalize(b) for b in dev)
+    assert audit["dev_boards"] == [
+        dict(pack=b.pack_name, level_id=b.level_id, d4_hash=canonicalize(b),
+             sha256_selection_key=hashlib.sha256(f"{b.pack_name}:{b.level_id}".encode()).hexdigest(),
+             n_boxes=len(b.initial_boxes), height=b.height, width=b.width) for b in dev]
     for pack, size in ((engine.DEV_PACKS[0], 30), (engine.DEV_PACKS[1], 108)):
         expected_ids = sorted(range(1, size + 1), key=lambda i:
                               hashlib.sha256(f"{pack}:{i}".encode("utf-8")).hexdigest())[:20]
@@ -72,12 +77,11 @@ def test_split_audit_and_seal(monkeypatch):
                 operation()
 
 
-def test_xsb_normalization_and_validation():
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "synthetic.xsb"
-        path.write_text("; First\n   ######\n   #@-$.#\n   ######\n\n"
-                        "; Second\n#######\n#@_$.##   #*#\n#######\n", encoding="utf-8")
-        a, b = engine.parse_xsb_file(path, "synthetic")
+def test_xsb_normalization_and_validation(monkeypatch):
+    xsb = ("; First\n   ######\n   #@-$.#\n   ######\n\n"
+           "; Second\n#######\n#@_$.##   #*#\n#######\n")
+    monkeypatch.setattr(Path, "read_text", lambda self, encoding: xsb)
+    a, b = engine.parse_xsb_file("synthetic.xsb", "synthetic")
     assert (a.title, b.title, a.level_id, b.level_id) == ("First", "Second", 1, 2)
     assert (a.width, a.height, len(a.floor)) == (6, 3, 4)
     assert engine.canonical_board_hash_d4(a) == engine.canonical_board_hash_d4(b)
@@ -368,8 +372,8 @@ def test_real_donor_veto_changes_next_sibling_macro():
     bank = donor.mine_donor_banks(boards, workers=1)
     board = boards[2]
     # A reachable Microban 3 parent. The flat box indices refer to its cropped XSB.
-    prefix = ((24, "L"), (23, "L"), (22, "L"), (21, "D"), (33, "U"),
-              (24, "L"), (23, "L"), (22, "L"), (21, "R"))
+    prefix = ((24, "L"), (23, "L"), (22, "L"), (21, "R"), (22, "D"),
+              (33, "U"), (24, "L"), (23, "L"), (22, "L"), (21, "D"))
     parent = board.initial_state
     for push in prefix:
         parent = dict(engine.legal_pushes(board, parent))[push]
@@ -393,12 +397,80 @@ def test_real_donor_veto_changes_next_sibling_macro():
     pytest.fail("a reachable veto failed to displace the scheduled check with a sibling macro")
 
 
-def test_exact_gate_threshold_and_unsound_stop(monkeypatch):
+def test_exact_gate_threshold():
     rows = [dict(hits={group: [{"cert_id": str(2*i+j)} for j in range(2)]
                        for group in gate.COHORTS}) for i in range(5)]
-    assert all(g["passed"] for g in gate.gate_results(rows, 0).values())
-    assert not any(g["passed"] for g in gate.gate_results(rows[:-1], 0).values())
-    assert not any(g["passed"] for g in gate.gate_results(rows, 1).values())
+    empty = {"hits": {group: [] for group in gate.COHORTS}}
+    complete = rows + [empty] * 35
+    assert all(g["passed"] for g in gate.gate_results(complete, 0, formal_gate_eligible=True).values())
+    assert not any(g["passed"] for g in gate.gate_results(rows[:-1] + [empty] * 36, 0,
+                                                          formal_gate_eligible=True).values())
+    assert not any(g["passed"] for g in gate.gate_results(complete, 1, formal_gate_eligible=True).values())
+
+
+@pytest.mark.parametrize("count,prefixes,allow_extra,augmented,interrupt", [
+    (5, 200, False, False, False), (40, 199, False, False, False),
+    (40, 201, True, True, False), (40, 200, True, False, False),
+    (40, 200, False, False, True), (40, 200, False, False, False),
+])
+def test_gate_eligibility_through_runner(monkeypatch, tmp_path, count, prefixes,
+                                         allow_extra, augmented, interrupt):
+    # Simulate threshold-satisfying hits and a comparison failure after all 40
+    # screen rows have been written. No native solves or board searches run here.
+    boards = [SimpleNamespace(pack_name="dev", level_id=i) for i in range(40)]
+    monkeypatch.setattr(gate, "audit_splits", lambda: ([], boards, {}))
+    bank = SimpleNamespace(stats={})
+    def mine(donors, include):
+        assert include == augmented
+        return bank
+
+    monkeypatch.setattr(gate, "mine_donor_banks", mine)
+    monkeypatch.setattr(gate, "save_donor_bank", lambda bank, cache: cache.write_text("{}"))
+
+    def screen(board, bank, args, emit):
+        hits = [{"cert_id": f"{board.level_id}-{j}"} for j in range(2)]
+        return {"hits": {cohort: hits for cohort in gate.COHORTS}}
+
+    monkeypatch.setattr(gate, "screen_board", screen)
+    argv = ["gate", "--max-dev-boards", str(count), "--max-prefixes", str(prefixes),
+            "--output-dir", str(tmp_path)]
+    if allow_extra:
+        argv.append("--allow-diagnostic-prefixes")
+    if augmented:
+        argv.append("--include-microban-ii")
+    if not interrupt:
+        argv.append("--skip-7arm")
+    monkeypatch.setattr(sys, "argv", argv)
+    if interrupt:
+        def stop(*args, **kwargs):
+            raise RuntimeError("comparison interrupted")
+        monkeypatch.setattr(gate, "search", stop)
+        with pytest.raises(RuntimeError, match="comparison interrupted"):
+            gate.main()
+    else:
+        gate.main()
+    summary = json.loads((tmp_path / "dev_killgate1_summary.json").read_text())
+    assert summary["config"]["include_microban_ii"] == augmented
+    assert summary["donor_cohort_mode"] == ("sensitivity_augmented_microban_ii" if augmented
+                                            else "prescribed_microban")
+    complete = count == 40 and prefixes == 200 and not interrupt
+    eligible = complete and not allow_extra
+    assert summary["full_cohort_run"] == complete
+    assert summary["formal_gate_eligible"] == eligible
+    assert summary["gates"]["Microban"]["distinct_donor_certs"] >= 10
+    expected_status = "passed" if eligible else "diagnostic_only"
+    assert summary["gates"]["Microban"]["status"] == expected_status
+    assert summary["status"] == ("incomplete" if interrupt else expected_status)
+    assert summary["gates"]["Microban"]["passed"] == eligible
+    assert summary["gates"][gate.COHORTS[1]]["passed"] == (eligible and augmented)
+
+
+def test_overlong_prefix_screen_requires_explicit_diagnostic_flag():
+    with pytest.raises(ValueError, match="--allow-diagnostic-prefixes"):
+        gate.run(SimpleNamespace(max_dev_boards=40, max_prefixes=201))
+
+
+def test_verified_sanity_win_stops_screen(monkeypatch):
 
     board = engine.board_from_rows(["#######", "#. $ @#", "#     #", "#######"])
     parent = board.initial_state
@@ -418,3 +490,310 @@ def test_exact_gate_threshold_and_unsound_stop(monkeypatch):
     kind, data = events[-1]
     assert kind == "unsound_prune"
     assert engine.is_solved(board, engine.replay_lurd(board, data["sanity"]["solution"], child))
+
+
+@pytest.fixture
+def screen_lane():
+    board = engine.board_from_rows(["############", "#          #", "#          #",
+                                    "#   $   . @#", "#          #", "#          #",
+                                    "############"])
+    return board
+
+
+def _walk_prefix(board, directions):
+    state = board.initial_state
+    pushes = []
+    for direction in directions:
+        push = (state.boxes[0], direction)
+        state = dict(engine.legal_pushes(board, state))[push]
+        pushes.append(push)
+    return state, tuple(pushes), engine.legal_pushes(board, state)
+
+
+def _plant_screen(monkeypatch, board, prefixes, vetoes, strict_vetoes, native_wins):
+    cert = SimpleNamespace(cert_id="planted", proof={"local_proof_rank": 3})
+    tree = SimpleNamespace(match=lambda b, state, moved: [cert] if state in vetoes else [])
+    bank = SimpleNamespace(tree=tree, sources_for=lambda _: (("Microban", 1),))
+    monkeypatch.setattr(gate, "forward_branching_prefixes", lambda b, limit: prefixes)
+    monkeypatch.setattr(gate, "min_seed_distance_at_least_3",
+                        lambda b, state: (state in strict_vetoes, {}))
+
+    def fake_native(b, state, budget, procs):
+        if procs == 4 and state in native_wins:
+            box, = state.boxes
+            goal, = b.goals
+            solution = engine.replay_pushes(b, [(pos, "R") for pos in range(box, goal)], state)
+            return dict(solved=True, verified=True, status="solved", solution=solution, wall_s=0.25)
+        return dict(solved=False, verified=False, status="timeout", solution="", wall_s=0.5)
+
+    monkeypatch.setattr(gate, "solve_state_with_soksolv", fake_native)
+    args = SimpleNamespace(max_prefixes=len(prefixes), sibling_timeout_s=8, veto_sanity_timeout_s=3,
+                           include_microban_ii=False)
+    events = []
+    return events, lambda: gate.screen_board(board, bank, args,
+                                              lambda kind, **data: events.append((kind, data)))
+
+
+def test_parent_first_replays_suffix_and_reuses_intermediate_parent(monkeypatch, screen_lane):
+    board = screen_lane
+    parent = board.initial_state
+    prefixes = [_walk_prefix(board, path) for path in ("", "R")]
+    vetoes = {_walk_prefix(board, path)[0] for path in ("U", "D", "RU")}
+    events, run_screen = _plant_screen(monkeypatch, board, prefixes, vetoes, vetoes, {parent})
+    result = run_screen()
+
+    calls = [d for kind, d in events if kind == "native_call"]
+    assert [(c["role"], c["timeout_s"], c["procs"]) for c in calls] == [
+        ("sanity", 3, 2), ("parent", 8, 4), ("sanity", 3, 2), ("sanity", 3, 2)]
+    assert result["native_calls"] == len(calls) == len({c["call_id"] for c in calls})
+    assert result["native_wall_s"] == sum(c["result"]["wall_s"] for c in calls)
+    assert result["unsound_prunes"] == 0
+    assert not result["hits"]["Microban+MicrobanII"]
+    assert len(result["hits"]["Microban"]) == 2
+    witnessed = [d for kind, d in events if kind == "veto" and "sibling_witness" in d]
+    assert [d["parent_probe"]["status"] for d in witnessed] == ["solved", "verified_suffix"]
+    for (_, _, children), d in zip(prefixes, witnessed):
+        witness = d["sibling_witness"]
+        assert witness["push"][1] == "R" and d["push"] != witness["push"]
+        assert witness["call_id"] == calls[1]["call_id"]
+        sibling = dict(children)[witness["push"]]
+        assert engine.is_solved(board, engine.replay_lurd(board, witness["solution"], sibling))
+
+
+@pytest.mark.parametrize("winning_role", ["parent", "sibling"])
+def test_new_native_path_intersects_prior_intermediate_veto(monkeypatch, screen_lane, winning_role):
+    board = screen_lane
+    original = _walk_prefix(board, "")
+    earlier_prefix = _walk_prefix(board, "RRU")
+    prior_veto = _walk_prefix(board, "RR")[0]
+    current_veto = _walk_prefix(board, "U")[0]
+    winning_start = original[0] if winning_role == "parent" else _walk_prefix(board, "R")[0]
+    events, run_screen = _plant_screen(monkeypatch, board, [earlier_prefix, original],
+                                       {prior_veto, current_veto}, {current_veto}, {winning_start})
+    with pytest.raises(gate.UnsoundPruneError):
+        run_screen()
+    assert not any(kind == "strict_hit" for kind, _ in events)
+    assert events[-2][0] == "native_call" and events[-2][1]["role"] == winning_role
+    kind, data = events[-1]
+    assert kind == "unsound_prune" and data["prefix_index"] == 0 and data["unsound_prunes"] == 1
+    assert data["boxes"] == prior_veto.boxes and data["sanity"]["status"] == "timeout"
+    assert data["winning_witness"]["call_id"] == events[-2][1]["call_id"]
+    assert engine.is_solved(board, engine.replay_lurd(board, data["winning_witness"]["solution"], prior_veto))
+
+
+@pytest.mark.parametrize("later_path", ["R", "RR", "RRRR"])
+def test_new_veto_intersects_cached_win_before_sanity(monkeypatch, screen_lane, later_path):
+    board = screen_lane
+    first_veto = _walk_prefix(board, "U")[0]
+    later_veto = _walk_prefix(board, later_path)[0]
+    # Approach the vetoed cell from above, including the solved endpoint case.
+    later_prefix = _walk_prefix(board, later_path + "U")
+    events, run_screen = _plant_screen(monkeypatch, board, [_walk_prefix(board, ""), later_prefix],
+                                       {first_veto, later_veto}, {first_veto}, {board.initial_state})
+    with pytest.raises(gate.UnsoundPruneError):
+        run_screen()
+    record = events[-1][1]
+    assert events[-1][0] == "unsound_prune" and record["boxes"] == later_veto.boxes
+    assert [d["role"] for kind, d in events if kind == "native_call"] == ["sanity", "parent"]
+    assert engine.is_solved(board, engine.replay_lurd(board, record["winning_witness"]["solution"], later_veto))
+
+
+def test_parent_win_through_veto_stops_before_sibling_credit(monkeypatch, screen_lane):
+    board = screen_lane
+    veto = _walk_prefix(board, "R")[0]
+    events, run_screen = _plant_screen(monkeypatch, board, [_walk_prefix(board, "")],
+                                       {veto}, {veto}, {board.initial_state})
+    with pytest.raises(gate.UnsoundPruneError):
+        run_screen()
+    assert events[-1][0] == "unsound_prune" and events[-1][1]["boxes"] == veto.boxes
+    assert not any(kind == "strict_hit" for kind, _ in events)
+
+
+def test_failed_parent_probes_only_top_two_and_skips_known_failures(monkeypatch, screen_lane):
+    board = screen_lane
+    prefix = _walk_prefix(board, "")
+    vetoes = {_walk_prefix(board, path)[0] for path in ("L", "D")}
+    events, run_screen = _plant_screen(monkeypatch, board, [prefix], vetoes, vetoes, set())
+    result = run_screen()
+    veto_records = [d for kind, d in events if kind == "veto"]
+    assert len(veto_records) == 2 and not result["verified_sibling_edges"]
+    for record in veto_records:
+        top_two = sorted(((act, state) for act, state in prefix[2] if act != record["push"]),
+                         key=lambda pair: (engine.heuristic(board, pair[1]), pair[0]))[:2]
+        assert [a["push"] for a in record["sibling_attempts"]] == [p for p, _ in top_two]
+    calls = [d for kind, d in events if kind == "native_call"]
+    assert [c["role"] for c in calls] == ["sanity", "parent", "sibling", "sibling", "sanity"]
+    assert veto_records[1]["parent_probe"]["cached"]
+    assert all(a["status"] == "skipped_dead_or_timed_out" for a in veto_records[1]["sibling_attempts"])
+
+
+def test_macro_requires_target_goal_for_in_window_tag():
+    source = engine.board_from_rows(["#########", "#@ $ .  #", "#########"])
+    target = engine.board_from_rows(["#########", "#@ $  . #", "#########"])
+    first = (source.initial_boxes[0], "R")
+    macros = donor._mine_macros(source, engine.trace_lurd(source, "rRR"))
+    index = donor.MacroIndex(macros)
+    [(mid, parked)] = index.candidates(source, source.initial_state, first)
+    assert engine.is_solved(source, donor.replay_macro(source, source.initial_state, parked))
+    [(target_mid, moved_goal)] = index.candidates(target, target.initial_state, first)
+    assert target_mid == mid and moved_goal == parked
+    end = target.initial_state
+    for push in moved_goal:
+        end = dict(engine.legal_pushes(target, end))[push]
+    assert donor.replay_macro(target, target.initial_state, moved_goal) is None
+
+    # A different donor contract ends its two pushes outside the window.
+    exiting = donor.MacroIndex(donor._mine_macros(target, engine.trace_lurd(target, "rRRR")))
+    assert any(donor.replay_macro(target, target.initial_state, placement) == end
+               for _, placement in exiting.candidates(target, target.initial_state, first)
+               if placement.pushes == parked.pushes)
+
+
+@pytest.mark.parametrize("tamper,reason", [
+    ("three_boxes_on_microban_1", "donor extraction box configuration"),
+    ("donor_hash", "D4 hash mismatch"),
+    ("prime_attribution", "validated raw lineage"),
+    ("unrelated_raw_lineage", "invalid prime certificate derivation"),
+])
+def test_donor_origin_bound_to_live_microban_and_prime_lineage(tmp_path, tamper, reason):
+    donors = engine.parse_xsb_file(engine.LEVELS_DIR / "Microban.xsb", "Microban")[:2]
+    one, two = donors
+    assert len(one.initial_boxes) == 2
+    # A real reachable three-tag raw extraction on Microban 2.
+    state = two.initial_state
+    for push in ((27, "R"), (28, "D")):
+        state = dict(engine.legal_pushes(two, state))[push]
+    assert len(state.boxes) == 3
+    manifest = [(b.pack_name, b.level_id, engine.canonical_board_hash_d4(b)) for b in donors]
+    source = (two.pack_name, two.level_id)
+    raw, witnesses = [], {}
+    for tracked in (state.boxes, (34,)):
+        patch = pc.make_patch(two, state, 2, 2, 4, 4, tracked)
+        cert = pc.certify_patch(patch, *source, minimize=False)
+        assert cert is not None
+        raw.append(cert)
+        witnesses[cert.cert_id] = [dict(source_pack=two.pack_name, donor_board_id=two.level_id,
+                                        donor_d4_hash=manifest[1][2], state_boxes=state.boxes,
+                                        player_comp_min=state.player_comp_min, top=2, left=2,
+                                        h=4, w=4, tracked_global_ids=tracked)]
+    prime = pc.minimize_cert(raw[0])
+    prime = replace(prime, patch=pc.oriented_patch(prime.patch, 1))
+    lineage = [(raw[0].cert_id, prime.cert_id)]
+    bank = donor.DonorBank([], raw, [prime], lineage, {c.cert_id: [source] for c in [*raw, prime]},
+                           manifest, {}, False, witnesses)
+    cache = tmp_path / "donor_bank.json"
+    donor.save_donor_bank(bank, cache)
+    assert donor.load_donor_bank(cache, donors, False).links == tuple(lineage)
+    data = json.loads(cache.read_text())
+    data.pop("digest")
+    record = data["raw"][0]
+    witness = record["witnesses"][0]
+    if tamper == "three_boxes_on_microban_1":
+        record["donor_board_id"] = one.level_id
+        data["sources"][record["cert_id"]] = [[one.pack_name, one.level_id]]
+        witness.update(donor_board_id=one.level_id, donor_d4_hash=manifest[0][2],
+                       state_boxes=[19, 20, 21], tracked_global_ids=[19, 20, 21])
+    elif tamper == "donor_hash":
+        witness["donor_d4_hash"] = manifest[0][2]
+    elif tamper == "prime_attribution":
+        data["prime"][0]["donor_board_id"] = one.level_id
+        data["sources"][prime.cert_id] = [[one.pack_name, one.level_id]]
+    else:
+        data["prime"][0]["raw_cert_ids"] = [raw[1].cert_id]
+    data["digest"] = hashlib.sha256(donor._json_bytes(data)).hexdigest()
+    cache.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match=reason):
+        donor.load_donor_bank(cache, donors, False)
+
+
+@pytest.mark.parametrize("arm", [dt.STATIC, dt.ADAPTIVE])
+def test_union_refits_prove_and_reuse_target_veto(arm, monkeypatch):
+    board = engine.board_from_rows(["#######", "# $  .#", "#  @  #", "#######"])
+    parent = board.initial_state
+    push, child = next((p, c) for p, c in engine.legal_pushes(board, parent) if p[1] == "L")
+    target = pc.make_patch(board, child, 0, 0, 4, 4, child.boxes)
+    sig = pc.patch_signature(target)
+    # Both donor windows require an extra wall. Refitting either yields exactly
+    # the same actual target corner, which has an exhaustive dead proof.
+    certs = [pc.certify_patch(replace(target, walls=target.walls | {cell}), minimize=False)
+             for cell in ((2, 1), (2, 2))]
+    tree = pc.CliffAntiTree(certs)
+    assert all(tree.guard_misses(board, child, cert.patch, 0, 0) == 1 for cert in certs)
+    placements = [(cert, cert.patch, 0, 0) for cert in certs]
+    monkeypatch.setattr(tree, "candidates", lambda *args: placements)
+    bank = SimpleNamespace(tree=tree, macro_index=donor.MacroIndex([]))
+    ctx = dt.Docking(board, arm, bank, time.monotonic()+10, max_checks=6, per_parent=3)
+    for _ in range(2):
+        vetoed, _ = ctx.run(parent, [(push, child)])
+        assert vetoed == {push}
+        assert ctx.veto_records[-1]["cert_id"] == sig
+    assert ctx.stats["target_proofs"] == ctx.stats["target_cache_hits"] == 1
+    assert ctx.stats["checks"] == ctx.stats["guard_checks"] + 2 <= 6
+    assert ctx.stats["tplus_to_tminus_refinements"] == 0
+    assert ctx.refinements == {sig: True}
+
+
+def test_only_adaptive_macro_promotes_matching_refit(monkeypatch):
+    board = engine.board_from_rows(["########", "#. $ @##", "#    ###", "########"])
+    parent = board.initial_state
+    children = engine.legal_pushes(board, parent)
+    left, child = next((p, c) for p, c in children if p[1] == "L")
+    target = pc.make_patch(board, child, 0, 0, 4, 6, child.boxes)
+    # Ignoring the target goal makes this complete closed room dead. On the
+    # target, the leftward macro places the box on precisely that goal.
+    cert = pc.certify_patch(replace(target, non_goals=target.non_goals | {(1, 1)}), minimize=False)
+    tree = pc.CliffAntiTree([cert])
+    assert tree.guard_misses(board, child, cert.patch, 0, 0) == 1
+    monkeypatch.setattr(tree, "candidates", lambda b, s, m: [(cert, cert.patch, 0, 0)] if s == child else [])
+    macro = donor.Macro.from_pushes((((0, 0), "L"), ((0, -1), "L")), "Microban", 1)
+    bank = SimpleNamespace(tree=tree, macro_index=donor.MacroIndex([macro]))
+    for arm in (dt.STATIC, dt.ADAPTIVE):
+        ctx = dt.Docking(board, arm, bank, time.monotonic()+10, max_checks=3, per_parent=3)
+        vetoed, extensions = ctx.run(parent, children)
+        assert not vetoed and any(engine.is_solved(board, state) for _, state in extensions)
+        assert ctx.stats["checks"] == 3 and ctx.stats["guard_checks"] == 1
+        if arm == dt.STATIC:
+            assert ctx.stats["macro_checks"] == 2 and ctx.stats["target_proofs"] == 0
+            assert not ctx.events
+        else:
+            assert ctx.stats["macro_checks"] == ctx.stats["target_proofs"] == 1
+            assert ctx.stats["tplus_to_tminus_refinements"] == 1
+            event, = ctx.events
+            assert (event["macro"], event["action"], event["donor_cert"], event["target_patch"],
+                    event["dead"]) == (macro.macro_id, left, cert.cert_id, pc.patch_signature(target), False)
+
+
+def test_deadline_expires_during_final_replay(monkeypatch):
+    board = engine.board_from_rows(["#####", "#@$.#", "#####"])
+    clock = SimpleNamespace(now=0)
+    monkeypatch.setattr(dt, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    replay = dt.replay_lurd
+
+    def delayed_replay(board, solution):
+        state = replay(board, solution)
+        assert engine.is_solved(board, state)
+        clock.now = 1
+        return state
+
+    monkeypatch.setattr(dt, "replay_lurd", delayed_replay)
+    run = dt.search(board, wall_s=1)
+    assert run["wall_s"] == 1 and run["status"] == "timeout"
+    assert not run["solved"] and not run["verified"] and run["solution"] is None
+
+
+def test_docking_stops_during_candidate_enumeration(monkeypatch):
+    board = engine.board_from_rows(["#####", "#@$.#", "#####"])
+    parent = board.initial_state
+    children = engine.legal_pushes(board, parent)
+    clock = SimpleNamespace(now=0)
+    monkeypatch.setattr(dt, "time", SimpleNamespace(monotonic=lambda: clock.now))
+
+    def slow_candidates(*args):
+        yield "first"
+        clock.now = 1
+        yield "late"
+        pytest.fail("enumeration continued after the deadline")
+
+    monkeypatch.setattr(dt, "candidate_patches", slow_candidates)
+    ctx = dt.Docking(board, dt.TARGET, donor.DonorBank.empty(), 1, max_checks=10, per_parent=10)
+    assert [job.payload for job in ctx.jobs(parent, children, None)] == [("first",)]

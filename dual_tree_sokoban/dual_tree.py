@@ -1,8 +1,9 @@
 """Paired push searches. All arms share primitive transitions, seeds and frontier."""
-from collections import Counter, defaultdict
+from bisect import insort
+from collections import Counter
 from dataclasses import dataclass
 from heapq import heappop, heappush
-from itertools import count, islice
+from itertools import count
 import time
 
 from .engine import (guard_unsealed, heuristic, is_solved, legal_pushes,
@@ -122,39 +123,49 @@ class Docking:
     def available(self):
         return self.stats["checks"] < self.max_checks and time.monotonic() < self.deadline
 
-    def patch_check(self, patch):
-        key = patch_signature(patch)
+    def patch_check(self, patch, key):
         if key in self.refinements:
             self.stats["target_cache_hits"] += 1
-            return self.refinements[key]
+            return self.refinements[key], 1
         self.stats["target_proofs"] += 1
         result = verify_relaxed_dead(patch, deadline=self.deadline)
         self.proof_outcomes[result["status"]] += 1
         if result["dead"] or result.get("witness") is not None:
             self.refinements[key] = result["dead"]
-        return result["dead"]
+        return result["dead"], result["states_seen"]
 
     def jobs(self, parent, children, tree):
         board, arm = self.board, self.arm
         positives = arm in (POSITIVE, STATIC, ADAPTIVE)
         per_action = min(self.per_parent, self.max_checks - self.stats["checks"])
+
+        def bounded(candidates):
+            iterator = iter(candidates)
+            for _ in range(per_action):
+                if time.monotonic() >= self.deadline:
+                    return
+                candidate = next(iterator, None)
+                if candidate is None or time.monotonic() >= self.deadline:
+                    return
+                yield candidate
+
         for push, child in children:
             if not self.available():
                 break
             moved = moved_cell(board, push)
             if positives:
                 macros = self.bank.macro_index.candidates(board, parent, push)
-                for mid, seq in islice(macros, per_action):
-                    seq = tuple(seq)
-                    yield Job("macro", push, (mid, seq), _macro_interface(board, seq), (seq,))
+                for mid, macro in bounded(macros):
+                    seq = macro.pushes
+                    yield Job("macro", push, (mid, seq), _macro_interface(board, seq), (macro,))
             if tree is not None:
-                for n, (cert, patch, top, left) in enumerate(islice(
-                        tree.candidates(board, child, moved), per_action)):
+                for n, (cert, patch, top, left) in enumerate(bounded(
+                        tree.candidates(board, child, moved))):
                     interface = _tracked_cells(board, patch, top, left)
                     yield Job("guard", push, (cert.cert_id, top, left, n),
                               interface, (cert, patch, top, left))
             if arm == TARGET:
-                for n, patch in enumerate(islice(candidate_patches(board, child, moved), per_action)):
+                for n, patch in enumerate(bounded(candidate_patches(board, child, moved))):
                     yield Job("target", push, (n,), (moved,), (patch,))
 
     def run(self, parent, children):
@@ -167,7 +178,9 @@ class Docking:
             tree = self.bank.raw_tree if arm == FLAT else self.bank.tree
         jobs = list(self.jobs(parent, children, tree))
         vetoed, macros = set(), []
-        near = defaultdict(list)
+        # A D4-equivalent target proof may be proposed by multiple placed guards.
+        # Keep the interfaces that can trigger it while charging one check per push.
+        refit_guards = {}
         live = Counter(key for job in jobs if job.kind == "macro" for key in _shared_guards(job.interface))
 
         # Every eligible child carries one live primitive push prefix in addition
@@ -178,14 +191,23 @@ class Docking:
                 patch = job.payload[1]
                 estimate = 3 + patch.masks[2].bit_count()
             elif job.kind == "macro":
-                estimate = 12 * len(job.payload[0])
+                estimate = 12 * len(job.payload[0].pushes)
+            elif job.kind == "refit":
+                patch, = job.payload
+                # Four possible push directions per initial cell and tag.
+                estimate = 4 * patch.h * patch.w * len(job.interface)
             else:
                 estimate = 100000
-            cost = self.work_cost.get((job.kind, job.key[0]), estimate) if arm == ADAPTIVE else estimate
-            return (-(1 + live[job.interface]) / cost, job.kind, job.key, job.action)
+            demand, cost = live[job.interface], estimate
+            if arm == ADAPTIVE:
+                cost = self.work_cost.get((job.kind, job.key[0]), estimate)
+                if job.kind == "refit":
+                    demand = max(live[i] for i in refit_guards[job.action, job.key[1]])
+            return (-(1 + demand) / cost, job.kind, job.key, job.action)
 
         jobs.sort(key=score)
         promote = None
+        triggered_refit = None
         local_checks = 0
 
         def veto(push, cert_id):
@@ -216,7 +238,11 @@ class Docking:
             nominal = jobs[0]
             if arm in (STATIC, ADAPTIVE) and local_checks % 4 == 3:
                 nominal = next((j for j in jobs if j.kind == "macro"), nominal)
-            if promote is not None:
+            trigger = None
+            if triggered_refit is not None:
+                job, trigger = triggered_refit
+                triggered_refit = None
+            elif promote is not None:
                 job, lost, released, cert_id = promote
                 promote = None
                 if nominal is not job:
@@ -227,10 +253,9 @@ class Docking:
                                             cert_id=cert_id, macro_id=job.key[0],
                                             live_after=sum(j.kind == "macro" for j in jobs),
                                             live_before=sum(j.kind == "macro" for j in jobs) + released))
-                jobs.remove(job)
             else:
                 job = nominal
-                jobs.remove(job)
+            jobs.remove(job)
             push, child = job.action, nodes[job.action]
             measured_work = None
             started = time.perf_counter_ns()
@@ -243,53 +268,56 @@ class Docking:
                 self.stats["guard_predicates"] += measured_work
                 if not misses:
                     veto(push, cert.cert_id)
-                elif arm == ADAPTIVE and misses == 1:
-                    near[push].append((cert, patch, top, left))
-            elif job.kind == "target":
-                if self.patch_check(job.payload[0]):
-                    veto(push, patch_signature(job.payload[0]))
+                elif arm in (STATIC, ADAPTIVE) and misses == 1:
+                    target = make_patch(board, child, top, left, patch.h, patch.w, job.interface)
+                    if target is not None:
+                        sig = patch_signature(target)
+                        if (push, sig) in refit_guards:
+                            refit_guards[push, sig].setdefault(job.interface, cert.cert_id)
+                        else:
+                            refit_guards[push, sig] = {job.interface: cert.cert_id}
+                            refit = Job("refit", push, (cert.cert_id, sig), job.interface, (target,))
+                            if arm == STATIC:
+                                insort(jobs, refit, key=score)
+                            else:
+                                jobs.append(refit)
+            elif job.kind in ("target", "refit"):
+                patch, = job.payload
+                sig = job.key[1] if job.kind == "refit" else patch_signature(patch)
+                dead, measured_work = self.patch_check(patch, sig)
+                if trigger is not None:
+                    macro_id, donor_id = trigger
+                    self.stats["tplus_to_tminus_refinements"] += 1
+                    self.events.append(dict(kind="tplus_to_tminus", macro=macro_id,
+                                            donor_cert=donor_id, target_patch=sig,
+                                            action=push, dead=dead, parent_boxes=parent.boxes,
+                                            player=parent.player_comp_min))
+                if dead:
+                    veto(push, sig)
             else:
                 self.stats["macro_checks"] += 1
-                seq, = job.payload
-                result = replay_macro(board, parent, seq)
+                macro, = job.payload
+                result = replay_macro(board, parent, macro)
                 if arm == ADAPTIVE:
                     for key in _shared_guards(job.interface):
                         live[key] -= 1
                 if result is not None:
                     self.stats["macros_replayed"] += 1
-                    macros.append((push, seq, result))
-                    # The positive maneuver supplies an actual reachable interface.
-                    # Refit the donor's failed guard to the same window on the target.
-                    if arm == ADAPTIVE and near[push] and local_checks < self.per_parent and self.available():
-                        for cert, old, top, left in near[push]:
-                            ids = _tracked_cells(board, old, top, left)
-                            if not set(ids).intersection(job.interface):
-                                continue
-                            patch = make_patch(board, child, top, left, old.h, old.w, ids)
-                            if patch is None:
-                                continue
-                            key = patch_signature(patch)
-                            self.stats["checks"] += 1
-                            local_checks += 1
-                            if key in self.refinements:
-                                self.stats["target_cache_hits"] += 1
-                                if self.refinements[key]:
-                                    veto(push, key)
-                                break
-                            self.stats["tplus_to_tminus_refinements"] += 1
-                            dead = self.patch_check(patch)
-                            self.events.append(dict(kind="tplus_to_tminus", macro=job.key[0],
-                                                    donor_cert=cert.cert_id, target_patch=key,
-                                                    action=push, dead=dead,
-                                                    parent_boxes=parent.boxes, player=parent.player_comp_min))
-                            if dead:
-                                veto(push, key)
-                            break
+                    macros.append((push, macro.pushes, result))
+                    if arm == ADAPTIVE:
+                        interfaces = _shared_guards(job.interface)
+                        pending = (j for j in jobs if j.kind == "refit" and j.action == push
+                                   and any(i in refit_guards[push, j.key[1]] for i in interfaces))
+                        refit = min(pending, key=score, default=None)
+                        if refit is not None:
+                            donors = refit_guards[push, refit.key[1]]
+                            donor_id = next(donors[i] for i in interfaces if i in donors)
+                            triggered_refit = (refit, (job.key[0], donor_id))
             elapsed = max(1, time.perf_counter_ns() - started)
             cost_key = (job.kind, job.key[0])
             self.stats["check_ns"] += elapsed
             if arm == ADAPTIVE and measured_work is not None:
-                # Measured guard predicates give a reproducible check-cost unit.
+                # Predicates and verifier states give reproducible work measurements.
                 previous = self.work_cost.get(cost_key, measured_work)
                 self.work_cost[cost_key] = (previous * 3 + measured_work) / 4
         return vetoed, [(seq, state) for push, seq, state in macros if push not in vetoed]
@@ -320,8 +348,12 @@ def search(board, arm=FORWARD, bank=None, wall_s=3.0, max_expansions=50000,
             break
         depth, state = frontier.pop()
         if is_solved(board, state):
-            answer = replay_pushes(board, frontier.path(state))
-            replay_lurd(board, answer)
+            solution = replay_pushes(board, frontier.path(state))
+            replay_lurd(board, solution)
+            if time.monotonic() >= deadline:
+                status = "timeout"
+                break
+            answer = solution
             status = "solved"
             break
         if expanded >= max_expansions:
@@ -332,6 +364,9 @@ def search(board, arm=FORWARD, bank=None, wall_s=3.0, max_expansions=50000,
         expanded += 1
         children = [(p, c) for p, c in legal_pushes(board, state) if not seed_type(board, c)]
         vetoed, macros = ctx.run(state, children)
+        if time.monotonic() >= deadline:
+            status = "timeout"
+            break
         for push, child in children:
             if push not in vetoed:
                 frontier.add(child, state, (push,), depth + 1)

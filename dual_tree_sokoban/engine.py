@@ -227,17 +227,20 @@ def canonical_board_hash_d4(board):
 
 def audit_splits(levels_dir=LEVELS_DIR):
     levels_dir = Path(levels_dir)
-    dev, donors = [], []
+    dev, dev_receipts, donors = [], [], []
     dev_counts, sealed_counts, source_counts = {}, {}, {}
     for pack in DEV_PACKS:
         boards = parse_xsb_file(levels_dir / (pack + ".xsb"), pack)
-        selected = sorted(boards, key=lambda b: hashlib.sha256(
-            f"{pack}:{b.level_id}".encode("utf-8")).hexdigest())[:20]
+        keys = {b.level_id: hashlib.sha256(f"{pack}:{b.level_id}".encode()).hexdigest() for b in boards}
+        selected = sorted(boards, key=lambda b: keys[b.level_id])[:20]
         if len(selected) != 20:
             raise ValueError("expected twenty selected Dev boards per pack")
         dev.extend(selected)
+        dev_receipts.extend(dict(pack=pack, level_id=b.level_id, sha256_selection_key=keys[b.level_id],
+                                 d4_hash=canonical_board_hash_d4(b), n_boxes=len(b.initial_boxes),
+                                 height=b.height, width=b.width) for b in selected)
         dev_counts[pack] = len(selected)
-    dev_hashes = {canonical_board_hash_d4(b) for b in dev}
+    dev_hashes = {record["d4_hash"] for record in dev_receipts}
 
     sealed_hashes = set()
     for pack in sorted(SEALED_TARGET_PACKS):
@@ -281,7 +284,7 @@ def audit_splits(levels_dir=LEVELS_DIR):
         "excluded_source_duplicates": excluded["duplicate"], "excluded_source_dev": excluded["dev"],
         "excluded_source_sealed": excluded["sealed"], "dev_counts": dev_counts,
         "sealed_counts": sealed_counts, "overlaps_after_dedup": overlaps,
-        "dev_boards": [{"pack_name": b.pack_name, "level_id": b.level_id} for b in dev],
+        "dev_boards": dev_receipts,
     }
     return donors, dev, audit
 
