@@ -965,6 +965,8 @@ def test_08_sharpened_tminus_witness_attribution_and_proper_subedit_minimality()
     assert rec_min["child_exec_hash"] == child_min["exec_hash"]
     assert rec_min["specific_constraint_resolved_post_refit"] is True
     assert rec_min["is_minimal"] is True
+    assert rec_min["exhaustive_minimality_proven"] is True
+    assert rec_min["minimality_scope"] == "exact_all_proper_subsets"
     assert rec_min["proper_subedits_tested"] >= 1
 
     # 2. Non-minimal 2-reaction edit `[r12, r0_sink]` -> proper subedit `[r12]` already resolves `target_w`!
@@ -1173,6 +1175,26 @@ def test_10_full_v21_synthetic_admission_architectural_leverage_suite() -> None:
     assert report["family_2"]["passed"] is True
     assert report["family_2"]["holdout_smape_dialectical"] + 0.05 < report["family_2"]["holdout_smape_ablation_noactive"]
 
+    family2 = report["family_2"]
+    first, second = family2["active_probe_receipts"]
+    assert first["condition_id"] == "Z_mod=0.5"
+    assert first["realized"]["probe_flipped_pair_decision"] is True
+    prediction = first["realized"]["prospective_prediction_error"]
+    assert first["tournament_winner_exec_hash"] == prediction["post_refit_challenger_exec_hash"]
+    assert first["tournament_winner_exec_hash"] == second["pre_probe_incumbent_exec_hash"] == family2["locked_exec_hash"]
+    by_hash = {c["exec_hash"]: c for c in family2["baseline_native_discoveries"]}
+    inc = by_hash[prediction["contested_incumbent_exec_hash"]]
+    chal = by_hash[prediction["contested_challenger_exec_hash"]]
+    for candidate in (inc, chal):
+        assert candidate["source"].startswith("residual_focused_joint_pair_")
+        assert candidate["hard_tminus_eligible"] is True
+    assert is_challenger_competitively_fitting(inc["train_smape"], chal["train_smape"])
+    assert first["committed_pair_exec_hashes"] == [inc["exec_hash"], chal["exec_hash"]]
+    assert inc["exec_hash"] == family2["noactive_locked_exec_hash"]
+    assert inc["support"] != chal["support"]
+    assert family2["dialectical_lock_verified_ok"] and family2["noactive_lock_verified_ok"]
+    assert family2["f1_with_modifiers_dialectical"] > family2["f1_with_modifiers_ablation_noactive"]
+
     neg1 = report["neg_control_incumbent_correct"]
     assert neg1["passed"] is True
     assert neg1["challenger_displaced_incumbent"] is False
@@ -1180,7 +1202,74 @@ def test_10_full_v21_synthetic_admission_architectural_leverage_suite() -> None:
     neg2 = report["neg_control_indistinguishable"]
     assert neg2["passed"] is True
     assert neg2["active_probe_status"] == "indistinguishable_fallback"
-    assert neg2["subcase_mixed_corner_1p70_boundary"]["passed"] is True
+    mixed = neg2["subcase_mixed_corner_1p70_boundary"]
+    assert mixed["passed"] and mixed["contested_challenger_id"] == "CD_chal"
+    assert mixed["complete_ensemble_actions"] > 0
+    assert mixed["incumbent_ensemble_size"] == mixed["challenger_ensemble_size"] == 5
+    assert mixed["baseline_incumbent_smape"] > 0
+    assert abs(mixed["baseline_incumbent_smape"] - mixed["baseline_challenger_smape"]) < 0.03
+    assert is_challenger_competitively_fitting(mixed["baseline_incumbent_smape"], mixed["baseline_challenger_smape"])
+
+
+def test_family2_baseline_discovery_requires_runtime_native_screen(monkeypatch) -> None:
+    from hegel_v2_scigym import v21_six_arm_runner as runner, v21_synthetic_admission as synth
+
+    fix = synth.get_synthetic_family2_fixtures()
+    broker = ExperimentBroker(fix["truth_xml"], fix["partial_xml"], fix["sedml"])
+    broker.get_baseline()
+    monkeypatch.setattr(runner, "_build_v21_residual_focused_joint_native_seeds", lambda *a, **kw: [])
+    archive, incumbent = synth._discover_family2_baseline_archive(broker)
+    assert [e["candidate_id"] for e in archive.get_current_candidates()] == [incumbent["candidate_id"]]
+    assert incumbent["rxns"] == []
+
+
+def test_family2_denied_tournament_replacement_cannot_earn_flip(monkeypatch) -> None:
+    from hegel_v2_scigym import v21_synthetic_admission as synth
+
+    # Leave the real pair scorer intact but withhold replacement in the global
+    # tournament when a prediction is applicable. A pre-supplied winning hash
+    # would incorrectly give the first probe credit here.
+    tournament = synth.evaluate_challenger_earns_replacement
+    def keep_incumbent_on_contest(inc, chal, **kwargs):
+        if kwargs.get("prospective_probe_check"):
+            return {"challenger_displaced_incumbent": False}
+        return tournament(inc, chal, **kwargs)
+
+    monkeypatch.setattr(synth, "evaluate_challenger_earns_replacement", keep_incumbent_on_contest)
+    result = synth.run_synthetic_family2_active_crucial_experiment()
+    first = result["active_probe_receipts"][0]
+    assert first["condition_id"] == "Z_mod=0.5"
+    assert first["realized"]["applicable"] is True
+    assert first["tournament_winner_exec_hash"] == first["pre_probe_incumbent_exec_hash"]
+    assert not first["realized"]["probe_flipped_pair_decision"]
+    assert not result["passed"]
+
+
+def test_incumbent_residual_is_zero_on_unequal_species_scales() -> None:
+    from hegel_v2_scigym import v21_six_arm_runner as runner
+    from hegel_v2_scigym.v21_compiler import build_v21_weak_integral_and_deriv_targets
+    from hegel_v2_scigym.v21_synthetic_admission import _build_synthetic_sbml_l3v1
+
+    # The retained source and a missing constant conversion give A'=-1, B'=10.
+    species = [("A", 10.0, False), ("B", 1.0, False)]
+    source = ("src", [], [("B", 1)], [], "9", False)
+    conversion = ("conv", [("A", 1)], [("B", 1)], [], "1", False)
+    partial = _build_synthetic_sbml_l3v1("two_species", "v", 1.0, species, [], [source])
+    truth = _build_synthetic_sbml_l3v1("two_species", "v", 1.0, species, [], [source, conversion])
+    broker = ExperimentBroker(truth, partial, SedmlSpec(0.0, 0.0, 2.0, 40))
+    broker.get_baseline()
+    pack = build_v21_weak_integral_and_deriv_targets(partial, ["A", "B"], [], broker.observations)
+    assert pack["sp_scales_d"][1] > 9 * pack["sp_scales_d"][0]
+    incumbent = {"reactants": [("A", 1)], "products": [("B", 1)],
+                 "kinetic_spec": {"kind": "mass_action", "kinetic_terms": []}}
+    physical, joint = runner._residual_after_incumbent_fit(pack, [incumbent])
+    np.testing.assert_allclose(physical, 0.0, atol=1e-9)
+    np.testing.assert_allclose(joint, 0.0, atol=1e-9)
+    assert runner._build_v21_residual_focused_joint_native_seeds(
+        broker, F_obs=["A", "B"], allowed_species=["A", "B"], boundary_species=[],
+        sp_meds={"A": 9.0, "B": 11.0}, existing_rpm=set(),
+        incumbent_entry={"rxns": [incumbent]}, screen_pack={"tpack": pack},
+    ) == []
 
 
 # ---------------------------------------------------------------------------
@@ -1285,6 +1374,8 @@ def test_12_full_six_arm_mock_parity_and_spend_gate_through_run_clock5_12_v21(
                         "proposed_edit_prefit_sha256": "3" * 64,
                         "specific_constraint_resolved_post_refit": True,
                         "is_minimal": True,
+                        "exhaustive_minimality_proven": True,
+                        "minimality_scope": "exact_all_proper_subsets",
                         "minimality_inconclusive": False,
                         "nontrivial_on_nonempty_parent": True,
                         "proper_subedits_tested": 2,
@@ -1365,6 +1456,7 @@ def test_12_full_six_arm_mock_parity_and_spend_gate_through_run_clock5_12_v21(
                 "arm": "Hegel_v2_Full",
                 "effort": "medium",
                 "release_manifest_sha256": "c" * 64,
+                "executable_code_sha256": "e" * 64,
                 "panel_manifest_sha256": "a" * 64,
                 "expected_slots": 4,
                 "actual_slots": 4,
@@ -1403,6 +1495,7 @@ def test_12_full_six_arm_mock_parity_and_spend_gate_through_run_clock5_12_v21(
                 expected_effort="medium",
                 expected_manifest_sha256="a" * 64,
                 expected_release_manifest_sha256="c" * 64,
+                expected_executable_code_sha256="e" * 64,
                 expected_partial_xml=scaf_ro,
                 hmac_secret_hex=hmac_sec_ro,
                 expected_slots=4,
@@ -1548,6 +1641,97 @@ def test_13_frozen_release_manifest_commitment_zero_secret_and_tamper_rejection(
                     manifest_path=missing_p,
                     require_existing=True,
                 )
+
+
+def test_executable_code_edit_invalidates_manifest_and_signed_checkpoint(tmp_path, monkeypatch):
+    from hegel_v2_scigym import run_clock5_12_v21 as pipeline
+
+    # Compute the real release payload against a temporary package so the checkout stays untouched.
+    module = tmp_path / "runner.py"
+    module.write_bytes(b"RATE = 1\n")
+    (tmp_path / "__init__.py").write_bytes(b"")
+    monkeypatch.setattr(pipeline, "__file__", str(module))
+    manifest_inputs = {
+        "v21_split": {"pilot_10a": [], "pilot_10b": [], "final_15": [], "model_to_family": {}},
+        "v21_panel_manifest": {"manifest_sha256": "a" * 64, "secret_commitment_sha256": "b" * 64},
+    }
+    before = build_v21_frozen_release_manifest_payload(**manifest_inputs)
+    for dirname in ("tests", "__pycache__"):
+        (tmp_path / dirname).mkdir()
+        (tmp_path / dirname / "ignored.py").write_bytes(b"ignored")
+    assert build_v21_frozen_release_manifest_payload(**manifest_inputs) == before
+
+    module.write_bytes(b"RATE = 2\n")
+    after = build_v21_frozen_release_manifest_payload(**manifest_inputs)
+    assert before["executable_code_sha256"] != after["executable_code_sha256"]
+    assert before["release_manifest_sha256"] != after["release_manifest_sha256"]
+    with pytest.raises(RuntimeError, match="executable_code_sha256"):
+        verify_v21_frozen_release_manifest_or_raise(before, after)
+
+    key = "12" * 32
+    checkpoint = {
+        "version": "v2.1", "status": "locked_complete", "parent_lock_confirmed": True,
+        "mode": "zero_paid_admission", "model_id": "M", "episode_handle": "EPISODE_01",
+        "arm": "Scaffold_Only_Shortcut", "effort": "medium", "panel_manifest_sha256": "a" * 64,
+        "release_manifest_sha256": before["release_manifest_sha256"],
+        "executable_code_sha256": before["executable_code_sha256"],
+        "llm_slot_logs": [], "expected_slots": 0, "actual_slots": 0,
+        "total_cli_launches": 0, "live_cli_launches": 0, "mock_slot_calls": 0,
+        "abstained": True, "pred_xml": None, "locked_xml_sha256": None,
+        "parent_zero_identifier_leak_audit": {"passed": True, "leak_count": 0},
+    }
+    checkpoint["parent_checkpoint_hmac_sha256"] = _compute_v21_checkpoint_hmac(checkpoint, key)
+    path = tmp_path / "checkpoint.json"
+    path.write_text(json.dumps(checkpoint), encoding="utf-8")
+    verify = {
+        "expected_mode": checkpoint["mode"], "expected_model_id": "M",
+        "expected_episode_handle": "EPISODE_01", "expected_arm": checkpoint["arm"],
+        "expected_effort": "medium", "expected_manifest_sha256": checkpoint["panel_manifest_sha256"],
+        "expected_release_manifest_sha256": before["release_manifest_sha256"],
+        "expected_executable_code_sha256": before["executable_code_sha256"],
+        "expected_partial_xml": _make_v21_scaffold_sbml([("A", 1.0, False)]),
+        "expected_slots": 0, "hmac_secret_hex": key,
+    }
+    assert _load_valid_v21_checkpoint(path, **verify) == checkpoint
+    verify["expected_executable_code_sha256"] = after["executable_code_sha256"]
+    assert _load_valid_v21_checkpoint(path, **verify) is None
+    verify["expected_release_manifest_sha256"] = after["release_manifest_sha256"]
+    assert _load_valid_v21_checkpoint(path, **verify) is None
+
+
+def test_parent_reservation_rejects_duplicate_before_launch_across_resume(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from hegel_v2_scigym.llm_interface import CodexCLIZl701465Client
+    from hegel_v2_scigym.run_clock5_12_v21 import _parent_reserve_global_launch_slot
+
+    ledger = tmp_path / "launches.jsonl"
+    kwargs = {
+        "launch_ledger_path": ledger, "max_global_launches": 4,
+        "episode_handle": "EPISODE_01", "arm": "Hegel_v2_Full",
+        "slot": 0, "model": "mock", "effort": "medium",
+    }
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = [pool.submit(_parent_reserve_global_launch_slot, **kwargs) for _ in range(4)]
+        receipts = [f.result() for f in futures]
+    denied = {"admitted": False, "reason": "duplicate_slot_already_reserved", "count": 1}
+    assert sum(r["admitted"] for r in receipts) == 1
+    assert receipts.count(denied) == 3
+
+    # The first worker died without a checkpoint. A new reservation only sees the durable ledger.
+    first_row = ledger.read_bytes()
+    assert _parent_reserve_global_launch_slot(**kwargs) == denied
+    assert ledger.read_bytes() == first_row
+    for changes in ({"slot": 1}, {"arm": "Direct_Trajectory"}, {"episode_handle": "EPISODE_02"}):
+        assert _parent_reserve_global_launch_slot(**(kwargs | changes))["admitted"] is True
+    assert _parent_reserve_global_launch_slot(**kwargs)["reason"] == "duplicate_slot_already_reserved"
+    assert _parent_reserve_global_launch_slot(**(kwargs | {"slot": 2}))["reason"] == "global_launch_ceiling_reached"
+    assert len(ledger.read_text().splitlines()) == 4
+
+    client = CodexCLIZl701465Client()
+    meta = {"episode_handle": "EPISODE_01", "arm": "Hegel_v2_Full", "slot": 0}
+    assert client._reserve_global_launch_slot(meta) == (True, 1)
+    assert client._reserve_global_launch_slot(dict(meta, slot="0")) == (False, 1)
+    assert client._reserve_global_launch_slot(dict(meta, slot=1)) == (True, 2)
 
 
 # ---------------------------------------------------------------------------
@@ -2131,6 +2315,103 @@ def test_19_independent_per_rate_uncertainty_prospective_veto_and_pair_flip() ->
     assert realized["any_incumbent_hash_changed_after_refit"] is True
 
 
+def test_prospective_loss_survives_both_rekeyed_refits() -> None:
+    grid = np.array([0., 1., 2.])
+    obs = {"condition_id": "probe", "time": grid, "floating_species": ["X", "Y"],
+           "conc": {"X": np.ones(3), "Y": np.ones(3)}}
+    miss = {"time": grid, "conc": {"X": np.full(3, 2.), "Y": np.full(3, 2.)}}
+
+    def entry(name, support, digest, smape):
+        return {"candidate_id": name, "valid": True, "exec_key": (support,), "exec_hash": support,
+                "admitted_condition_digest": digest, "train_smape": smape,
+                "hard_tminus": {"eligible": True}, "num_reactions": 1, "num_modifiers_total": 0}
+
+    inc0 = entry("C0", "inc-old", "baseline", .01)
+    chal0 = entry("C1", "chal-old", "baseline", .02)
+    inc1 = entry("C2", "inc-new", "p1", .11)
+    chal1 = entry("C3", "chal-new", "p1", .08)
+    vetoes = set()
+    ctx = {"incumbent": inc0, "challenger": chal0, "nominal_sims": (obs, miss),
+           "time_window": [0., 2.], "target_observable": "X"}
+    note = {"separation_above_allowance": True}
+    receipt = evaluate_v21_prospective_probe_after_refit(
+        obs, note, ctx,
+        pre_refit_incumbent_exec_hash=inc0["exec_hash"], post_refit_incumbent_exec_hash=chal1["exec_hash"],
+        post_refit_pair_entries=(inc1, chal1), current_digest="p1", vetoed_challenger_pairs=vetoes,
+    )
+    error = receipt["prospective_prediction_error"]
+    assert error["incumbent_err"] == 0.0 and error["challenger_err"] == pytest.approx(1/3, abs=1e-6)
+    assert not receipt["probe_flipped_pair_decision"]
+    expected = {(inc["exec_hash"], chal["exec_hash"]) for inc in (inc0, inc1) for chal in (chal0, chal1)}
+    assert vetoes == expected
+    from_check = set()
+    assert not evaluate_challenger_earns_replacement(
+        inc1, chal1, arm="Hegel_v2_Full", current_digest="p1",
+        prospective_probe_check=receipt, vetoed_challenger_pairs=from_check,
+    )["challenger_displaced_incumbent"]
+    assert from_check == expected
+    for inc_hash, chal_hash in expected:
+        assert not evaluate_challenger_earns_replacement(
+            dict(inc1, exec_hash=inc_hash), dict(chal1, exec_hash=chal_hash),
+            arm="Hegel_v2_Full", current_digest="p1", vetoed_challenger_pairs=vetoes,
+        )["challenger_displaced_incumbent"]
+    stale_vetoes = set()
+    stale = evaluate_v21_prospective_probe_after_refit(
+        obs, note, ctx,
+        pre_refit_incumbent_exec_hash=inc0["exec_hash"], post_refit_incumbent_exec_hash=None,
+        post_refit_pair_entries=(dict(inc1, admitted_condition_digest="baseline"), None),
+        current_digest="p1", vetoed_challenger_pairs=stale_vetoes,
+    )
+    assert not stale["probe_flipped_pair_decision"]
+    assert stale_vetoes == {(inc0["exec_hash"], chal0["exec_hash"])}
+
+
+@pytest.mark.parametrize("true_challenger", [True, False])
+def test_hard_twin_credits_actual_replacement_and_locks_retained_incumbent(monkeypatch, true_challenger):
+    from hegel_v2_scigym import v21_six_arm_runner as runner
+
+    # Isolate the tournament from library search. The refitted challenger has the better
+    # archive score in both cases; real committed trajectories decide whether it is vetoed.
+    scaf = _make_v21_scaffold_sbml([("A", 2., False), ("B", .5, False), ("Q", 2., True)])
+    seeds = []
+    xmls = {}
+    for tag, mods, rate in (("incumbent", [], .1), ("challenger", ["Q"], .6)):
+        rx, _ = normalize_v21_reaction_spec(
+            {"reactants": ["A"], "products": ["B"], "declared_modifiers": mods, "kinetic_kind": "mass_action"},
+            ["A", "B", "Q"], ["A", "B"], ["Q"], {"A": 2., "B": .5, "Q": 2.}, set(),
+        )
+        bundle = [dict(rx, rate=rate)]
+        seeds.append((tag, bundle))
+        xmls[tag] = compile_v21_reactions_to_sbml(scaf, bundle)
+
+    truth = xmls["challenger" if true_challenger else "incumbent"][0]
+    broker = ExperimentBroker(truth, scaf, SedmlSpec(0., 0., 4., 40), budget=NumericalBudget(max_perts=1))
+
+    def fit(broker, rxns, *, current_digest, source_tag, candidate_id, **kwargs):
+        smapes = (.01, .02) if len(broker.observations) == 1 else (.11, .05)
+        score = smapes[int(source_tag == "challenger")]
+        xml, pids = xmls[source_tag]
+        return {"candidate_id": candidate_id, "valid": True, "source_tag": source_tag,
+                "exec_key": make_v21_bundle_exec_key(rxns), "exec_hash": v21_bundle_exec_hash(rxns),
+                "admitted_condition_digest": current_digest, "train_smape": score, "score": score,
+                "hard_tminus": {"eligible": True}, "num_reactions": 1,
+                "num_modifiers_total": int(source_tag == "challenger"), "rxns": rxns,
+                "xml": xml, "xml_sha256": hashlib.sha256(xml.encode()).hexdigest(), "added_pids": pids}
+
+    monkeypatch.setattr(runner, "_screen_and_build_v21_native_seeds", lambda *a, **kw: (None, seeds, {}))
+    monkeypatch.setattr(runner, "_build_v21_residual_focused_joint_native_seeds", lambda *a, **kw: [])
+    monkeypatch.setattr(runner, "_run_v21_witness_closure_on_refuted_parents", lambda *a, **kw: ([], []))
+    monkeypatch.setattr(runner, "fit_and_evaluate_v21_candidate_bundle", fit)
+    with patch.object(runner, "polish_v21_candidate_training_admitted", side_effect=lambda b, e, **kw: (e, False)) as polisher:
+        result = runner.run_zero_token_full_twin_v21_hard(broker)
+    update = result["diagnostics"]["active_probe_receipts"][0]["realized_update"]
+    assert update["applicable"]
+    assert update["probe_flipped_pair_decision"] is true_challenger
+    assert polisher.call_count == 1 and polisher.call_args.args[1]["xml"] == truth
+    assert result["pred_xml"] == truth
+    assert result["lock_receipt"]["locked_submission_sha256"] == hashlib.sha256(truth.encode()).hexdigest()
+
+
 # ---------------------------------------------------------------------------
 # 20. Codex Audit Regression: P0-13, P1-2, P2 (Checkpoint HMAC & SBML Check, Ledger Reconciliation, Extreme Prompt Trim)
 # ---------------------------------------------------------------------------
@@ -2177,6 +2458,7 @@ def test_20_checkpoint_hmac_sbml_validation_ledger_reconciliation_and_extreme_pr
         "arm": "Hegel_v2_Full",
         "effort": "medium",
         "release_manifest_sha256": "1" * 64,
+        "executable_code_sha256": "e" * 64,
         "panel_manifest_sha256": "3" * 64,
         "expected_slots": 4,
         "actual_slots": 4,
@@ -2211,6 +2493,7 @@ def test_20_checkpoint_hmac_sbml_validation_ledger_reconciliation_and_extreme_pr
             expected_episode_handle="EPISODE_01",
             expected_arm="Hegel_v2_Full", expected_effort="medium",
             expected_manifest_sha256="3" * 64, expected_release_manifest_sha256="1" * 64,
+            expected_executable_code_sha256="e" * 64,
             expected_partial_xml=scaf,
             hmac_secret_hex=hmac_key, expected_slots=4,
         ) is not None
@@ -2224,6 +2507,7 @@ def test_20_checkpoint_hmac_sbml_validation_ledger_reconciliation_and_extreme_pr
             expected_episode_handle="EPISODE_01",
             expected_arm="Hegel_v2_Full", expected_effort="medium",
             expected_manifest_sha256="3" * 64, expected_release_manifest_sha256="1" * 64,
+            expected_executable_code_sha256="e" * 64,
             expected_partial_xml=scaf,
             hmac_secret_hex=hmac_key, expected_slots=4,
         ) is None
@@ -2236,6 +2520,7 @@ def test_20_checkpoint_hmac_sbml_validation_ledger_reconciliation_and_extreme_pr
             expected_episode_handle="EPISODE_01",
             expected_arm="Hegel_v2_Full", expected_effort="medium",
             expected_manifest_sha256="3" * 64, expected_release_manifest_sha256="1" * 64,
+            expected_executable_code_sha256="e" * 64,
             expected_partial_xml=scaf,
             hmac_secret_hex=hmac_key, expected_slots=4,
         ) is None
@@ -2324,6 +2609,64 @@ def test_20_checkpoint_hmac_sbml_validation_ledger_reconciliation_and_extreme_pr
 # 21. Codex Pass 2 Regressions (Pillar 1): Notes Stripping, 4-Hop InitialAssignment, Negative Boundary Sign & 5-Edit Minimality
 # ---------------------------------------------------------------------------
 
+def test_layout_preserves_required_extension_id_on_metadata_scrub() -> None:
+    from hegel_v2_scigym.v21_compiler import _strip_all_doc_metadata
+
+    namespaces = libsbml.SBMLNamespaces(3, 1)
+    namespaces.addPkgNamespace("layout", 1)
+    doc = libsbml.SBMLDocument(namespaces)
+    doc.setPackageRequired("layout", False)
+    layout = doc.createModel().getPlugin("layout").createLayout()
+    layout.setId("requiredLayout")
+    layout.setName("original layout name")
+    dims = libsbml.Dimensions(3, 1, 1)
+    dims.setWidth(1.0)
+    dims.setHeight(1.0)
+    layout.setDimensions(dims)
+    _strip_all_doc_metadata(doc)
+    replay = libsbml.readSBMLFromString(libsbml.writeSBMLToString(doc))
+    assert replay.getModel().getPlugin("layout").getLayout(0).getId() == "requiredLayout"
+    assert "original layout name" not in libsbml.writeSBMLToString(replay)
+    assert replay.checkConsistency() == 0
+
+
+@pytest.mark.parametrize("target", ["boundary_species", "parameter"])
+@pytest.mark.parametrize("initial,derivative,active", [
+    (0.0, "0", False), (0.0, "A - A", False), (1.0, "0", True), (0.0, "A", True),
+])
+def test_rate_rule_inertness_uses_resolved_initial_value(target, initial, derivative, active) -> None:
+    species = [("A", 2.0, False), ("B", 0.2, False)]
+    if target == "boundary_species":
+        species.append(("Q", 3.0, True))
+    doc = libsbml.readSBMLFromString(_make_v21_scaffold_sbml(species))
+    model = doc.getModel()
+    if target == "parameter":
+        param = model.createParameter()
+        param.setId("Q")
+        param.setValue(3.0)
+        param.setConstant(False)
+    ia = model.createInitialAssignment()
+    ia.setSymbol("Q")
+    ia.setMath(libsbml.parseL3Formula(str(initial)))
+    rule = model.createRateRule()
+    rule.setVariable("Q")
+    rule.setMath(libsbml.parseL3Formula(derivative))
+    scaffold = libsbml.writeSBMLToString(doc)
+    reaction = model.createReaction()
+    reaction.setId("conversion")
+    reaction.setReversible(False)
+    reaction.setFast(False)
+    for ref, sid in ((reaction.createReactant(), "A"), (reaction.createProduct(), "B")):
+        ref.setSpecies(sid)
+        ref.setConstant(True)
+        ref.setStoichiometry(1)
+    if target == "boundary_species":
+        reaction.createModifier().setSpecies("Q")
+    reaction.createKineticLaw().setMath(libsbml.parseL3Formula("0.5 * A * Q"))
+    ok, reason = validate_candidate_against_scaffold(scaffold, libsbml.writeSBMLToString(doc))
+    assert (ok, reason) == (active, "ok" if active else "inert_zero_reaction:conversion")
+
+
 def test_21_codex_pass2_pillar1_notes_stripping_initial_assignment_chains_and_5edit_minimality() -> None:
     """
     Verifies Codex Pass 2 Pillar-1 fixes (`P0-2`, `P0-4`, `P0-5`, `P0-11`):
@@ -2333,8 +2676,7 @@ def test_21_codex_pass2_pillar1_notes_stripping_initial_assignment_chains_and_5e
          causes `validate_candidate_against_scaffold(..., reject_inert=True)` to reject `A -> B` at `0.5 * A * Q`.
       3. Boundary species `Q` declared `1.0` with `InitialAssignment Q = -1.0` on `A -> B` at `0.5 * A * Q`
          has flipped effective rate sign so `check_stoichiometric_subspace_feasibility` incurs `0` false vetoes!
-      4. 5-edit `verify_witness_repair_minimality` where singleton edit `#3` alone resolves the witness
-         returns `is_minimal is False` (`minimality_scope == "empty_singletons_and_drop_one"`).
+      4. An exhaustive five-edit check finds a resolving pair even when every drop-one subset fails.
     """
     # 1. Container `<listOfSpecies>` `<notes>` stripping
     doc_n = libsbml.SBMLDocument(3, 1)
@@ -2472,7 +2814,7 @@ def test_21_codex_pass2_pillar1_notes_stripping_initial_assignment_chains_and_5e
         f"InitialAssignment Q=-1 lawful trajectory incurred false flux-cone veto: {cone_nq}"
     )
 
-    # 4. 5-edit `verify_witness_repair_minimality` checks ALL singletons + drop-1 (`k >= 5`), catching singleton `#3`!
+    # A nonmonotone refit resolves only the full bundle and one two-edit subset.
     five_edits = [{"id": f"e{i}"} for i in range(5)]
     min_5 = verify_witness_repair_minimality(
         [],
@@ -2480,11 +2822,21 @@ def test_21_codex_pass2_pillar1_notes_stripping_initial_assignment_chains_and_5e
         list(range(5)),
         neg_q_xml,
         [obs_nq],
-        check_fn=lambda sub: any(x["id"] == "e3" for x in sub),
+        check_fn=lambda sub: len(sub) == 5 or [x["id"] for x in sub] == ["e1", "e3"],
     )
     assert min_5["is_minimal"] is False
-    assert min_5["minimality_scope"] == "empty_singletons_and_drop_one"
-    assert min_5["minimal_counterexample_subedit"] == [3]
+    assert min_5["minimality_scope"] == "exact_all_proper_subsets"
+    assert min_5["exhaustive_minimality_proven"] is True
+    assert min_5["proper_subedits_tested"] == 31
+    assert min_5["minimal_counterexample_subedit"] == [1, 3]
+
+    six_edits = five_edits + [{"id": "e5"}]
+    sampled = verify_witness_repair_minimality(
+        [], six_edits, list(range(6)), neg_q_xml, [obs_nq], check_fn=lambda sub: len(sub) == 6
+    )
+    assert sampled["minimality_scope"] == "sampled_proper_subsets_not_exhaustive"
+    assert sampled["exhaustive_minimality_proven"] is False
+    assert sampled["is_minimal"] is False
 
 
 # ---------------------------------------------------------------------------
@@ -2644,7 +2996,7 @@ def test_23_codex_pass2_p011_and_p012_minimality_lineage_mixed_corners_and_persi
         "deferred_scoring_enforced": True, "distinct_secret_commitment": True,
         "account_enforced": PINNED_CODEX_ACCOUNT,
     }
-    for bad_case in ("not_displaced", "unverified_xml_lineage"):
+    for bad_case in ("not_displaced", "unverified_xml_lineage", "sampled", "missing_exhaustive_proof"):
         recs_case = []
         for idx, mid in enumerate(mids):
             arms_c: dict[str, Any] = {
@@ -2668,6 +3020,8 @@ def test_23_codex_pass2_p011_and_p012_minimality_lineage_mixed_corners_and_persi
                         "specific_constraint_resolved_post_refit": True,
                         "is_minimal": True,
                         "minimality_inconclusive": False,
+                        "exhaustive_minimality_proven": bad_case != "missing_exhaustive_proof",
+                        "minimality_scope": "sampled_proper_subsets_not_exhaustive" if bad_case == "sampled" else "exact_all_proper_subsets",
                         "nontrivial_on_nonempty_parent": True,
                         "proper_subedits_tested": 2,
                         "displaced_incumbent": (bad_case != "not_displaced"),
@@ -2803,6 +3157,7 @@ def test_24_codex_pass2_full_hmac_episode_handle_slot_ledger_and_400sp_prompt() 
         "arm": "Hegel_v2_Full",
         "effort": "medium",
         "release_manifest_sha256": "1" * 64,
+        "executable_code_sha256": "e" * 64,
         "panel_manifest_sha256": "3" * 64,
         "expected_slots": 4,
         "actual_slots": 4,
@@ -2841,6 +3196,7 @@ def test_24_codex_pass2_full_hmac_episode_handle_slot_ledger_and_400sp_prompt() 
             expected_episode_handle="EPISODE_10",
             expected_arm="Hegel_v2_Full", expected_effort="medium",
             expected_manifest_sha256="3" * 64, expected_release_manifest_sha256="1" * 64,
+            expected_executable_code_sha256="e" * 64,
             expected_partial_xml=scaf, hmac_secret_hex=hmac_key, expected_slots=4,
         ) is None
 
@@ -2853,6 +3209,7 @@ def test_24_codex_pass2_full_hmac_episode_handle_slot_ledger_and_400sp_prompt() 
             expected_episode_handle="EPISODE_01",
             expected_arm="Hegel_v2_Full", expected_effort="medium",
             expected_manifest_sha256="3" * 64, expected_release_manifest_sha256="1" * 64,
+            expected_executable_code_sha256="e" * 64,
             expected_partial_xml=scaf, hmac_secret_hex=hmac_key, expected_slots=4,
         ) is None
 
@@ -2865,6 +3222,7 @@ def test_24_codex_pass2_full_hmac_episode_handle_slot_ledger_and_400sp_prompt() 
             expected_episode_handle="EPISODE_01",
             expected_arm="Hegel_v2_Full", expected_effort="medium",
             expected_manifest_sha256="3" * 64, expected_release_manifest_sha256="1" * 64,
+            expected_executable_code_sha256="e" * 64,
             expected_partial_xml=scaf, hmac_secret_hex=hmac_key, expected_slots=4,
         ) is None
 
@@ -3017,7 +3375,14 @@ def test_24_codex_pass2_full_hmac_episode_handle_slot_ledger_and_400sp_prompt() 
             assert TRUNCATION_MARKER not in pm
             assert int(telm["estimated_input_tokens"]) < V21_HARD_MAX_INPUT_TOKENS
             bodym = pm.split("EPISODE_CONTEXT_JSON:\n", 1)[1].split("\n", 1)[0]
-            assert isinstance(json.loads(bodym), dict)
+            displayed = json.loads(bodym)["public_scaffold"]
+            displayed_map = displayed["species_comp"]
+            assert set(displayed_map.values()) <= set(displayed["comp_volumes"])
+            for species_key in ("floating_species", "pure_reaction_species", "boundary_species", "constant_species"):
+                for species in displayed[species_key]:
+                    comp = scaf_m["species_comp"][species]
+                    assert displayed_map[species] == comp
+                    assert displayed["comp_volumes"][comp] == scaf_m["comp_volumes"][comp]
 
 
 

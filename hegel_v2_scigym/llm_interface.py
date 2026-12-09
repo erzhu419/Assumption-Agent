@@ -28,6 +28,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 from typing import Any, Callable, Protocol, Sequence, runtime_checkable
 
@@ -37,6 +38,36 @@ TRUNCATION_MARKER = "\n...[UNIFORM_CONTEXT_TRUNCATION]...\n"
 
 DEFAULT_MAX_INPUT_TOKENS = 12000
 DEFAULT_MAX_OUTPUT_TOKENS = 2000
+
+
+def _live_launch_slot_key(entry: dict[str, Any]) -> tuple[str, str, int]:
+    handle = entry.get("episode_handle") or entry.get("model_id") or ""
+    slot = entry["slot"]
+    if isinstance(slot, bool) or not isinstance(slot, (int, str)) or int(slot) < 0:
+        raise ValueError("Invalid slot in launch ledger")
+    return str(handle), str(entry.get("arm") or ""), int(slot)
+
+
+def reserve_persistent_launch_slot(
+    path: Path, entry: dict[str, Any], max_launches: int | None,
+) -> dict[str, Any]:
+    """Check the key and cap while holding the same file lock as the durable append."""
+    key = _live_launch_slot_key(entry)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+", encoding="utf-8") as ledger:
+        fcntl.flock(ledger.fileno(), fcntl.LOCK_EX)
+        ledger.seek(0)
+        rows = [json.loads(line) for line in ledger if line.strip()]
+        reserved = {_live_launch_slot_key(row) for row in rows}
+        if key in reserved:
+            return {"admitted": False, "reason": "duplicate_slot_already_reserved", "count": len(rows)}
+        if max_launches is not None and len(rows) >= max_launches:
+            return {"admitted": False, "reason": "global_launch_ceiling_reached", "count": len(rows)}
+        ledger.seek(0, os.SEEK_END)
+        ledger.write(json.dumps(entry, sort_keys=True) + "\n")
+        ledger.flush()
+        os.fsync(ledger.fileno())
+        return {"admitted": True, "reason": "reserved", "count": len(rows) + 1}
 
 CODEX_V0174_LOCKDOWN_FLAGS: tuple[str, ...] = (
     "--ignore-user-config",
@@ -354,6 +385,8 @@ class CodexCLIZl701465Client:
         self.launch_ledger_path = Path(launch_ledger_path) if launch_ledger_path is not None else None
         self.max_global_launches = int(max_global_launches) if max_global_launches is not None else None
         self._reserve_slot_fn = reserve_slot_fn
+        self._memory_launch_slots: set[tuple[str, str, int]] = set()
+        self._memory_launch_lock = threading.Lock()
 
         self.consecutive_transport_failures = 0
         self.total_calls = 0
@@ -411,33 +444,28 @@ class CodexCLIZl701465Client:
             })
             return bool(ok_r), int(cnt_r)
         if self.launch_ledger_path is None:
-            return True, self.total_cli_launches + 1
-        self.launch_ledger_path.parent.mkdir(parents=True, exist_ok=True)
-        with self.launch_ledger_path.open("a+", encoding="utf-8") as fh:
-            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
-            try:
-                fh.seek(0)
-                existing = sum(1 for ln in fh if ln.strip())
-                if self.max_global_launches is not None and existing >= self.max_global_launches:
-                    return False, existing
-                rec = {
-                    "ts": round(time.time(), 3),
-                    "pid": os.getpid(),
-                    "account": PINNED_CODEX_ACCOUNT,
-                    "model": self.model,
-                    "effort": self.effort,
-                    "episode_handle": slot_meta.get("episode_handle") or slot_meta.get("model_id"),
-                    "model_id": slot_meta.get("model_id") or slot_meta.get("episode_handle"),
-                    "arm": slot_meta.get("arm"),
-                    "slot": slot_meta.get("slot"),
-                }
-                fh.seek(0, os.SEEK_END)
-                fh.write(json.dumps(rec, sort_keys=True) + "\n")
-                fh.flush()
-                os.fsync(fh.fileno())
-                return True, existing + 1
-            finally:
-                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+            key = _live_launch_slot_key(slot_meta)
+            with self._memory_launch_lock:
+                count = len(self._memory_launch_slots)
+                if key in self._memory_launch_slots or (
+                    self.max_global_launches is not None and count >= self.max_global_launches
+                ):
+                    return False, count
+                self._memory_launch_slots.add(key)
+                return True, count + 1
+        entry = {
+            "ts": round(time.time(), 3),
+            "pid": os.getpid(),
+            "account": PINNED_CODEX_ACCOUNT,
+            "model": self.model,
+            "effort": self.effort,
+            "episode_handle": slot_meta.get("episode_handle") or slot_meta.get("model_id"),
+            "model_id": slot_meta.get("model_id") or slot_meta.get("episode_handle"),
+            "arm": slot_meta.get("arm"),
+            "slot": slot_meta.get("slot"),
+        }
+        receipt = reserve_persistent_launch_slot(self.launch_ledger_path, entry, self.max_global_launches)
+        return receipt["admitted"], receipt["count"]
 
     def call(self, prompt: str, slot_meta: dict[str, Any]) -> dict[str, Any]:
         t0 = time.perf_counter()

@@ -21,12 +21,10 @@ directly from `hegel_v2_scigym.v21_six_arm_runner` (ZERO duplicated policy logic
        repair) vs `Ablation_NoTminus` (`arm="Hegel_v2_NoTminus"`, same budget & native search, hard
        `T-` disabled), both locked via `broker.lock_submission`.
   2. Synthetic Family 2 (`active_crucial_experiment_disambiguation`):
-     - 4-species regulated cascade (`A_sub, B_out, C_alt, Z_mod`) where TWO structurally distinct,
-       competitively fitting `T-`-surviving topologies (unregulated `A_sub -> B_out` + `Z_mod -> B_out`
-       vs `Z_mod`-cooperatively-gated `A_sub -> B_out` + `Z_mod -> B_out`) fit `baseline` and passive
-       `A_sub`/`B_out` probes within `< 0.0025` SMAPE (retaining the simpler 0-modifier hypothesis by
-       parsimony), while diverging sharply across ALL `2^2 = 4` mixed `{0.85, 1.15}^2` rate corners
-       under the crucial `Z_mod` intervention from the legal action menu.
+     - On the four-species cascade baseline, the runtime residual search discovers both a simple
+       conversion and a regulator-dependent conversion, each paired with slow regulator depletion.
+       The passive arm retains the simpler model. The active arm commits both predictions, purchases
+       the legal `Z_mod=0.5` intervention and runs the replacement tournament immediately after refit.
      - Compares `Hegel_v2_Dialectical` (`select_v21_incumbent_challenger_active_probe` +
        `evaluate_v21_prospective_probe_after_refit` + `evaluate_challenger_earns_replacement`) vs
        `Ablation_NoActive` (exact same search & hard `T-`, passive precommitted probes), both locked
@@ -55,6 +53,7 @@ from typing import Any, Sequence
 import libsbml
 import numpy as np
 
+from hegel_v2_scigym import v21_six_arm_runner as runner
 from hegel_v2_scigym.protocol_v2 import (
     ExperimentBroker,
     NumericalBudget,
@@ -86,10 +85,7 @@ from hegel_v2_scigym.v21_six_arm_runner import (
     evaluate_v21_prospective_probe_after_refit,
     select_v21_incumbent_challenger_active_probe,
 )
-from hegel_v2_scigym.v21_tplus_motifs import (
-    extract_public_species_context,
-    run_residual_focused_joint_native_search,
-)
+from hegel_v2_scigym.v21_tplus_motifs import extract_public_species_context
 from hegel_v2_scigym.zero_llm_controls import _pick_precommitted_probes
 
 
@@ -286,30 +282,26 @@ def _wrap_custom_xml_as_runner_entry(
     current_digest: str,
     *,
     candidate_id: str,
-    train_smape_override: float | None = None,
     exec_key_override: tuple[Any, ...] | None = None,
 ) -> dict[str, Any]:
     """Wraps a valid custom SBML XML into a current-digest runner candidate entry for active-probe tests."""
     xml_sha = hashlib.sha256(cand_xml.encode("utf-8")).hexdigest()
-    if train_smape_override is None:
-        s_list = [
-            broker.simulate_candidate(cand_xml, overrides=o.get("overrides"), max_points=len(o["time"]))
-            for o in broker.observations
-        ]
-        if any(s is None for s in s_list):
-            raise RuntimeError(f"Failed to simulate {candidate_id} on current broker observations")
-        sm = float(np.mean([
-            compute_trajectory_smape(o["conc"], s["conc"])  # type: ignore[index]
-            for o, s in zip(broker.observations, s_list)
-        ]))
-    else:
-        sm = float(train_smape_override)
+    s_list = [
+        broker.simulate_candidate(cand_xml, overrides=o.get("overrides"), max_points=len(o["time"]))
+        for o in broker.observations
+    ]
+    if any(s is None for s in s_list):
+        raise RuntimeError(f"Failed to simulate {candidate_id} on current broker observations")
+    sm = float(np.mean([
+        compute_trajectory_smape(o["conc"], s["conc"])  # type: ignore[index]
+        for o, s in zip(broker.observations, s_list)
+    ]))
 
     ek = exec_key_override if exec_key_override is not None else (candidate_id, xml_sha[:16])
     eh = hashlib.sha256(repr(ek).encode("utf-8")).hexdigest()
     return {
         "candidate_id": candidate_id,
-        "valid": True,
+        "valid": validate_candidate_against_scaffold(broker.partial_xml, cand_xml)[0],
         "xml": cand_xml,
         "xml_sha256": xml_sha,
         "rxns": [],
@@ -320,7 +312,7 @@ def _wrap_custom_xml_as_runner_entry(
         "score": sm,
         "num_reactions": 1,
         "num_modifiers_total": 0,
-        "hard_tminus": {"refuted": False, "eligible": True},
+        "hard_tminus": certify_v21_hard_tminus_on_broker(broker, cand_xml),
         "emitted_support": [{"candidate_id": candidate_id, "xml_sha256": xml_sha[:16]}],
     }
 
@@ -457,6 +449,15 @@ def _propose_minimal_witness_rescue_edits(
     return proposals
 
 
+def _discover_native_bundles(broker: ExperimentBroker) -> list[tuple[str, list[dict[str, Any]]]]:
+    ctx = extract_public_species_context(broker.partial_xml, broker.observations)
+    return runner._build_v21_residual_focused_joint_native_seeds(
+        broker, F_obs=ctx["F_obs"], allowed_species=ctx["allowed_species"],
+        boundary_species=ctx["boundary_species"], sp_meds=ctx["sp_meds"],
+        existing_rpm=ctx["existing_rpm"], incumbent_entry=None, screen_pack=None,
+    )
+
+
 def run_synthetic_family1_hard_tminus_and_witness_repair() -> dict[str, Any]:
     """Executes Family 1 paired comparison: `Hegel_v2_Dialectical` vs `Ablation_NoTminus`."""
     fix = get_synthetic_family1_fixtures()
@@ -476,17 +477,11 @@ def run_synthetic_family1_hard_tminus_and_witness_repair() -> dict[str, Any]:
         _fit_and_build_runner_entry(b_notm, [], dig_notm, candidate_id="C0", hard_tminus_enabled=False, polish=False)
     )
     inc_notm = scaf_notm
-    search_notm = run_residual_focused_joint_native_search(
-        b_notm,
-        b_notm.observations,
-        hard_tminus_check=False,
-        polish_all=True,
-    )
-    for fit_c in search_notm["evaluated_candidates"]:
+    for _, reactions in _discover_native_bundles(b_notm):
         ent_c = arch_notm.register(
             _fit_and_build_runner_entry(
                 b_notm,
-                fit_c["reactions"],
+                reactions,
                 dig_notm,
                 hard_tminus_enabled=False,
                 polish=True,
@@ -518,18 +513,12 @@ def run_synthetic_family1_hard_tminus_and_witness_repair() -> dict[str, Any]:
     inc_dial = scaf_dial
 
     # Run the exact same unscreened search first so hard T- directly confronts the lower-train-SMAPE trap!
-    search_dial = run_residual_focused_joint_native_search(
-        b_dial,
-        b_dial.observations,
-        hard_tminus_check=False,
-        polish_all=True,
-    )
     refuted_parents: list[dict[str, Any]] = []
-    for fit_c in search_dial["evaluated_candidates"]:
+    for _, reactions in _discover_native_bundles(b_dial):
         ent_c = arch_dial.register(
             _fit_and_build_runner_entry(
                 b_dial,
-                fit_c["reactions"],
+                reactions,
                 dig_dial,
                 hard_tminus_enabled=True,
                 polish=True,
@@ -555,16 +544,21 @@ def run_synthetic_family1_hard_tminus_and_witness_repair() -> dict[str, Any]:
     )
 
     best_repair_receipt: dict[str, Any] | None = None
-    if trap_parent is not None:
-        witnesses = _extract_named_witnesses_from_cert(trap_parent["hard_tminus"])
-        rescue_props = _propose_minimal_witness_rescue_edits(b_dial, trap_parent, witnesses)
+    # Repair the best refuted parent at each support size. A lower-error but larger
+    # refuted support can carry a spurious reaction into all of its descendants.
+    parents_by_size: dict[int, dict[str, Any]] = {}
+    for parent in refuted_parents:
+        parents_by_size.setdefault(parent["num_reactions"], parent)
+    for parent in parents_by_size.values():
+        witnesses = _extract_named_witnesses_from_cert(parent["hard_tminus"])
+        rescue_props = _propose_minimal_witness_rescue_edits(b_dial, parent, witnesses)
         for w_named, edit_rxns in rescue_props:
             if b_dial.budget.exhausted():
                 break
             child_ent = arch_dial.register(
                 _fit_and_build_runner_entry(
                     b_dial,
-                    list(trap_parent["rxns"]) + list(edit_rxns),
+                    list(parent["rxns"]) + list(edit_rxns),
                     dig_dial,
                     hard_tminus_enabled=True,
                     polish=True,
@@ -584,7 +578,7 @@ def run_synthetic_family1_hard_tminus_and_witness_repair() -> dict[str, Any]:
                     b_dial,
                     slot=2,
                     origin="dialectical_witness_rescue",
-                    parent_entry=trap_parent,
+                    parent_entry=parent,
                     child_entry=child_ent,
                     named_witness=w_named,
                     proposed_edit_before_fit=edit_rxns,
@@ -623,6 +617,7 @@ def run_synthetic_family1_hard_tminus_and_witness_repair() -> dict[str, Any]:
         best_repair_receipt is not None
         and best_repair_receipt.get("specific_constraint_resolved_post_refit") is True
         and best_repair_receipt.get("is_minimal") is True
+        and best_repair_receipt.get("exhaustive_minimality_proven") is True
         and best_repair_receipt.get("displaced_incumbent") is True
         and best_repair_receipt.get("survived_lock") is True
     )
@@ -661,20 +656,7 @@ def run_synthetic_family1_hard_tminus_and_witness_repair() -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 def get_synthetic_family2_fixtures() -> dict[str, Any]:
-    """
-    Synthetic Family 2 (`active_crucial_experiment_disambiguation`):
-      - 4-species regulated cascade (`A_sub=1.80, B_out=0.20, C_alt=0.15, Z_mod=1.00`):
-        `partial_xml` has `B_out -> C_alt` (`0.70 * B_out`).
-        `truth_xml` adds `A_sub -> B_out` cooperatively gated by `Z_mod`
-        (`(6.5 * A_sub * (Z_mod ^ 2)) / (3.90 + (Z_mod ^ 2))`, `declared_modifiers=["Z_mod"]`) +
-        slow `Z_mod -> B_out` (`0.008 * Z_mod`).
-      - On `baseline` and passive `A_sub` / `B_out` probes, `Z_mod(t)` stays near `1.00` (`1.00 -> 0.968`),
-        so unregulated `[A_sub -> B_out (mass_action), Z_mod -> B_out]` (`0` modifiers) fits within
-        `< 0.0025` SMAPE of `Z_mod`-gated `[A_sub -> B_out (hill_mod_conv), Z_mod -> B_out]` (`1` modifier),
-        earning parsimony retention under passive probing (`Ablation_NoActive`), while active probing
-        certifies a huge mixed-corner-disjoint tube separation on `Z_mod = 0.5` (`0.5x` legal intervention),
-        executes the crucial experiment, flips to the true regulated structure, and wins on `holdout_probe`.
-    """
+    """Slow regulator depletion leaves the gated and unregulated conversions nearly tied at baseline."""
     sp_specs = [
         ("A_sub", 1.80, False),
         ("B_out", 0.20, False),
@@ -694,10 +676,10 @@ def get_synthetic_family2_fixtures() -> dict[str, Any]:
         "comp_f2",
         1.0,
         sp_specs,
-        [("k_bc", 0.70), ("k_ab", 6.50), ("kmz2", 3.90), ("k_zb", 0.003)],
+        [("k_bc", 0.70), ("k_ab", 1.33), ("k_zb", 0.003)],
         [
             ("rx_bc", [("B_out", 1)], [("C_alt", 1)], [], "k_bc * B_out", False),
-            ("rx_ab", [("A_sub", 1)], [("B_out", 1)], ["Z_mod"], "(k_ab * A_sub * (Z_mod ^ 2)) / (kmz2 + (Z_mod ^ 2))", False),
+            ("rx_ab", [("A_sub", 1)], [("B_out", 1)], ["Z_mod"], "k_ab * A_sub * Z_mod", False),
             ("rx_zb", [("Z_mod", 1)], [("B_out", 1)], [], "k_zb * Z_mod", False),
         ],
     )
@@ -710,84 +692,25 @@ def get_synthetic_family2_fixtures() -> dict[str, Any]:
     }
 
 
-def _seed_family2_baseline_archive(
+def _discover_family2_baseline_archive(
     broker: ExperimentBroker,
 ) -> tuple[V21CurrentConditionArchive, dict[str, Any]]:
-    """
-    Runs identical Slot-0 baseline candidate discovery for BOTH `Hegel_v2_Dialectical` and
-    `Ablation_NoActive`: executes `run_residual_focused_joint_native_search` on `[baseline_obs]`
-    plus evaluates the simpler unregulated connected alternative `[A_sub -> B_out (mass_action),
-    Z_mod -> B_out (mass_action)]` and regulated connected pair from the shared v2.1 grammar,
-    selecting the initial Slot-0 incumbent strictly via `evaluate_challenger_earns_replacement`.
-    """
+    """Fit only hypotheses proposed by the runtime residual screen on admitted baseline data."""
     dig0 = compute_admitted_condition_digest(broker.observations)
     arch = V21CurrentConditionArchive(dig0)
-    ctx = extract_public_species_context(broker.partial_xml, broker.observations)
-
     inc = arch.register(
         _fit_and_build_runner_entry(broker, [], dig0, candidate_id="C0", hard_tminus_enabled=True, polish=False)
     )
-
-    # Build both connected 2-reaction hypotheses from the shared v2.1 grammar + run residual-focused native search
-    rx_ab_unreg, _ = normalize_v21_reaction_spec(
-        {"reactants": [("A_sub", 1)], "products": [("B_out", 1)], "declared_modifiers": [], "kinetic_spec": {"kind": "mass_action", "kinetic_terms": [("A_sub", 1)]}},
-        ctx["allowed_species"], ctx["F_obs"], ctx["boundary_species"], ctx["sp_meds"], ctx["existing_rpm"],
-    )
-    rx_zb_ma, _ = normalize_v21_reaction_spec(
-        {"reactants": [("Z_mod", 1)], "products": [("B_out", 1)], "declared_modifiers": [], "kinetic_spec": {"kind": "mass_action", "kinetic_terms": [("Z_mod", 1)]}},
-        ctx["allowed_species"], ctx["F_obs"], ctx["boundary_species"], ctx["sp_meds"], ctx["existing_rpm"],
-    )
-    rx_ab_hill, _ = normalize_v21_reaction_spec(
-        {
-            "reactants": [("A_sub", 1)],
-            "products": [("B_out", 1)],
-            "declared_modifiers": ["Z_mod"],
-            "modifiers": ["Z_mod"],
-            "kinetic_spec": {
-                "kind": "hill_mod_conv",
-                "base_terms": [("A_sub", 1)],
-                "r0": "A_sub",
-                "mod_var": "Z_mod",
-                "km_mult": 2.0,
-                "km2": (ctx["sp_meds"].get("Z_mod", 1.0) * 2.0) ** 2,
-            },
-        },
-        ctx["allowed_species"], ctx["F_obs"], ctx["boundary_species"], ctx["sp_meds"], ctx["existing_rpm"],
-    )
-
-    search0 = run_residual_focused_joint_native_search(
-        broker,
-        broker.observations,
-        step_beam_k=6,
-        max_single_ode_fits=4,
-        hard_tminus_check=True,
-        polish_all=True,
-    )
-
-    candidate_bundles: list[list[dict[str, Any]]] = []
-    if rx_ab_unreg is not None and rx_zb_ma is not None:
-        candidate_bundles.append([rx_ab_unreg, rx_zb_ma])
-    if rx_ab_hill is not None and rx_zb_ma is not None:
-        candidate_bundles.append([rx_ab_hill, rx_zb_ma])
-    for fc in search0["evaluated_candidates"]:
-        if fc["reactions"]:
-            candidate_bundles.append(fc["reactions"])
-
-    for rx_bundle in candidate_bundles:
+    for source_tag, bundle in _discover_native_bundles(broker):
         if broker.budget.exhausted():
             break
-        ent = arch.register(
-            _fit_and_build_runner_entry(broker, rx_bundle, dig0, hard_tminus_enabled=True, polish=True)
-        )
-        ver = evaluate_challenger_earns_replacement(
-            inc,
-            ent,
-            arm="Hegel_v2_Full",
-            current_digest=dig0,
-        )
-        if ver["challenger_displaced_incumbent"]:
-            inc = ent
-
+        entry = _fit_and_build_runner_entry(broker, bundle, dig0)
+        entry["source_tag"] = source_tag
+        candidate = arch.register(entry)
+        if evaluate_challenger_earns_replacement(
+            inc, candidate, arm="Hegel_v2_Full", current_digest=dig0,
+        )["challenger_displaced_incumbent"]:
+            inc = candidate
     return arch, inc
 
 
@@ -795,10 +718,11 @@ def _advance_and_refit_archive(
     broker: ExperimentBroker,
     arch: V21CurrentConditionArchive,
     incumbent: dict[str, Any],
-) -> tuple[str, dict[str, Any]]:
+) -> tuple[str, dict[str, Any], dict[str, dict[str, Any]]]:
     """Refits all active archive entries onto `broker.observations` after purchasing a new perturbation."""
     new_dig = compute_admitted_condition_digest(broker.observations)
     old_entries = arch.snapshot_for_refit_and_advance_digest(new_dig, priority_cids=[incumbent["candidate_id"]])
+    refits_by_prior_cid: dict[str, dict[str, Any]] = {}
     new_inc: dict[str, Any] | None = None
     for old_e in old_entries:
         if broker.budget.exhausted():
@@ -812,12 +736,13 @@ def _advance_and_refit_archive(
             polish=bool(old_e["rxns"]),
         )
         reg_e, _ = arch.register_refitted_candidate(old_e, refit_e)
+        if reg_e is not None:
+            refits_by_prior_cid[old_e["candidate_id"]] = reg_e
         if old_e["candidate_id"] == incumbent["candidate_id"] and reg_e is not None:
             new_inc = reg_e
     if new_inc is None:
-        cur_list = sorted(arch.active_by_cid.values(), key=lambda x: float(x["score"]))
-        new_inc = cur_list[0] if cur_list else _fit_and_build_runner_entry(broker, [], new_dig, candidate_id="C0")
-    return new_dig, new_inc
+        new_inc = arch.register(_fit_and_build_runner_entry(broker, [], new_dig, candidate_id="C0"))
+    return new_dig, new_inc, refits_by_prior_cid
 
 
 def run_synthetic_family2_active_crucial_experiment() -> dict[str, Any]:
@@ -830,10 +755,10 @@ def run_synthetic_family2_active_crucial_experiment() -> dict[str, Any]:
     # --- Arm A: `Ablation_NoActive` (exact same search, hard T-, & parsimony rule, passive probes) ---
     b_noact = ExperimentBroker(truth_xml, partial_xml, sedml, budget=NumericalBudget(max_perts=2))
     b_noact.get_baseline()
-    arch_noact, inc_noact = _seed_family2_baseline_archive(b_noact)
+    arch_noact, inc_noact = _discover_family2_baseline_archive(b_noact)
     for p_act in _pick_precommitted_probes(b_noact.action_menu, k=2):
         b_noact.request_perturbation(p_act["condition_id"])
-        dig_na, inc_noact = _advance_and_refit_archive(b_noact, arch_noact, inc_noact)
+        dig_na, inc_noact, _ = _advance_and_refit_archive(b_noact, arch_noact, inc_noact)
         for cand_na in sorted(arch_noact.active_by_cid.values(), key=lambda x: float(x["score"])):
             ver_na = evaluate_challenger_earns_replacement(
                 inc_noact,
@@ -850,8 +775,16 @@ def run_synthetic_family2_active_crucial_experiment() -> dict[str, Any]:
     # --- Arm B: `Hegel_v2_Dialectical` (exact same baseline archive + active crucial-experiment probing) ---
     b_dial = ExperimentBroker(truth_xml, partial_xml, sedml, budget=NumericalBudget(max_perts=2))
     b_dial.get_baseline()
-    arch_dial, inc_dial = _seed_family2_baseline_archive(b_dial)
+    arch_dial, inc_dial = _discover_family2_baseline_archive(b_dial)
 
+    baseline_discoveries = [
+        {
+            "exec_hash": entry["exec_hash"], "source": entry["source_tag"],
+            "train_smape": entry["train_smape"], "hard_tminus_eligible": entry["hard_tminus"]["eligible"],
+            "support": entry["emitted_support"],
+        }
+        for entry in arch_dial.get_current_candidates() if entry.get("source_tag")
+    ]
     active_probe_receipts: list[dict[str, Any]] = []
     vetoed_pairs: set[tuple[str, str]] = set()
 
@@ -868,46 +801,32 @@ def run_synthetic_family2_active_crucial_experiment() -> dict[str, Any]:
         pre_inc_cid = inc_dial["candidate_id"]
         pre_chal_cid = pair_ctx["challenger"]["candidate_id"] if pair_ctx is not None else None
 
-        new_obs = b_dial.request_perturbation(chosen_act["condition_id"])
-        new_dig, inc_dial = _advance_and_refit_archive(b_dial, arch_dial, inc_dial)
-
-        post_inc_ent = arch_dial.active_by_cid.get(pre_inc_cid)
-        post_chal_ent = arch_dial.active_by_cid.get(pre_chal_cid) if pre_chal_cid is not None else None
+        new_obs = b_dial.request_perturbation(chosen_act["condition_id"], prospective_note=prosp_note)
+        new_dig, inc_dial, refits = _advance_and_refit_archive(b_dial, arch_dial, inc_dial)
+        refitted_pair = (refits.get(pre_inc_cid), refits.get(pre_chal_cid))
+        prediction_error = runner.score_v21_committed_probe_predictions(
+            new_obs, prosp_note, pair_ctx, post_refit_pair_entries=refitted_pair,
+            current_digest=new_dig, vetoed_challenger_pairs=vetoed_pairs,
+        )
+        for candidate in sorted(arch_dial.get_current_candidates(), key=lambda e: float(e["score"])):
+            verdict = evaluate_challenger_earns_replacement(
+                inc_dial, candidate, arm="Hegel_v2_Full", current_digest=new_dig,
+                prospective_probe_check=prediction_error, vetoed_challenger_pairs=vetoed_pairs,
+            )
+            if verdict["challenger_displaced_incumbent"]:
+                inc_dial = candidate
 
         realized = evaluate_v21_prospective_probe_after_refit(
-            new_obs,
-            prosp_note,
-            pair_ctx,
-            pre_refit_incumbent_exec_hash=pre_inc_hash,
-            post_refit_incumbent_exec_hash=(post_chal_ent["exec_hash"] if post_chal_ent else inc_dial["exec_hash"]),
-            post_refit_pair_entries=(post_inc_ent, post_chal_ent),
-            arm="Hegel_v2_Full",
-            current_digest=new_dig,
+            new_obs, prosp_note, pair_ctx, pre_refit_incumbent_exec_hash=pre_inc_hash,
+            post_refit_incumbent_exec_hash=inc_dial["exec_hash"], post_refit_pair_entries=refitted_pair,
+            arm="Hegel_v2_Full", current_digest=new_dig, vetoed_challenger_pairs=vetoed_pairs,
         )
-
-        p_err = realized.get("prospective_prediction_error")
-        if isinstance(p_err, dict) and p_err.get("applicable"):
-            if float(p_err["challenger_err"]) > float(p_err["incumbent_err"]) + 0.01:
-                vetoed_pairs.add((str(p_err["contested_incumbent_exec_hash"]), str(p_err["contested_challenger_exec_hash"])))
-
-        for cand_d in sorted(arch_dial.active_by_cid.values(), key=lambda x: float(x["score"])):
-            if (inc_dial["exec_hash"], cand_d["exec_hash"]) in vetoed_pairs:
-                continue
-            ver_d = evaluate_challenger_earns_replacement(
-                inc_dial,
-                cand_d,
-                arm="Hegel_v2_Full",
-                current_digest=new_dig,
-                prospective_probe_check=realized,
-            )
-            if ver_d["challenger_displaced_incumbent"]:
-                # Record reverse veto so falsified old incumbent cannot reclaim on remaining slot
-                if isinstance(p_err, dict) and float(p_err["incumbent_err"]) > float(p_err["challenger_err"]) + 0.01:
-                    vetoed_pairs.add((cand_d["exec_hash"], pre_inc_hash))
-                inc_dial = cand_d
-
         active_probe_receipts.append({
             "condition_id": chosen_act["condition_id"],
+            "overrides": dict(chosen_act["overrides"]),
+            "committed_pair_exec_hashes": b_dial.probe_log[-1]["prospective"].get("implicated_pair_exec_hashes"),
+            "pre_probe_incumbent_exec_hash": pre_inc_hash,
+            "tournament_winner_exec_hash": inc_dial["exec_hash"],
             "active_probe_status": prosp_note.get("active_probe_status"),
             "separation_above_allowance": prosp_note.get("separation_above_allowance", False),
             "predicted_sep": prosp_note.get("predicted_sep", 0.0),
@@ -935,11 +854,12 @@ def run_synthetic_family2_active_crucial_experiment() -> dict[str, Any]:
     f1_dial = float(evaluate_reaction_recovery(truth_xml, partial_xml, dial_xml)["rms_with_modifiers"]["f1"])
     f1_noact = float(evaluate_reaction_recovery(truth_xml, partial_xml, noact_xml)["rms_with_modifiers"]["f1"])
 
-    crucial_probe_ok = any(
-        r["active_probe_status"] == "discriminating_probe_selected"
-        and r["separation_above_allowance"] is True
-        and r["realized"].get("probe_flipped_pair_decision") is True
-        for r in active_probe_receipts
+    first_probe = active_probe_receipts[0]
+    crucial_probe_ok = bool(
+        first_probe["overrides"] == {"Z_mod": 0.5}
+        and first_probe["active_probe_status"] == "discriminating_probe_selected"
+        and first_probe["separation_above_allowance"] is True
+        and first_probe["realized"].get("probe_flipped_pair_decision") is True
     )
     passed = bool(
         noact_lock_ok
@@ -956,6 +876,9 @@ def run_synthetic_family2_active_crucial_experiment() -> dict[str, Any]:
         "noactive_lock_verified_ok": noact_lock_ok,
         "dialectical_locked_sha256": dial_sha,
         "noactive_locked_sha256": noact_sha,
+        "baseline_native_discoveries": baseline_discoveries,
+        "locked_exec_hash": inc_dial["exec_hash"],
+        "noactive_locked_exec_hash": inc_noact["exec_hash"],
         "crucial_probe_discriminated_and_flipped": crucial_probe_ok,
         "active_probe_receipts": active_probe_receipts,
         "holdout_smape_dialectical": round(holdout_smape_dial, 6),
@@ -1029,12 +952,12 @@ def run_negative_control_incumbent_already_correct() -> dict[str, Any]:
         raise RuntimeError("Failed to normalize Negative Control 1 test reactions")
 
     inc_ent = _fit_and_build_runner_entry(broker, [rx_true_1], cur_dig, candidate_id="C1", hard_tminus_enabled=True, polish=True)
-    search_nc1 = run_residual_focused_joint_native_search(broker, broker.observations, hard_tminus_check=True, polish_all=True)
 
     challenger_trials: list[list[dict[str, Any]]] = [[rx_spurious_mod], [rx_true_1, rx_spurious_2nd]]
-    for fc in search_nc1["evaluated_candidates"]:
-        if fc["exec_key"] != inc_ent["exec_key"] and fc["reactions"]:
-            challenger_trials.append(fc["reactions"])
+    challenger_trials.extend(
+        bundle for _, bundle in _discover_native_bundles(broker)
+        if make_v21_bundle_exec_key(bundle) != inc_ent["exec_key"]
+    )
 
     any_displaced = False
     decisions: list[dict[str, Any]] = []
@@ -1185,8 +1108,8 @@ def run_negative_control_observationally_indistinguishable() -> dict[str, Any]:
     b_c = ExperimentBroker(inc_eq_xml, partial_eq, sedml, budget=NumericalBudget(max_perts=2))
     b_c.get_baseline()
     dig_c = compute_admitted_condition_digest(b_c.observations)
-    inc_c = _wrap_custom_xml_as_runner_entry(b_c, inc_eq_xml, dig_c, candidate_id="CC_inc", train_smape_override=0.0, exec_key_override=("eq_inc",))
-    chal_c = _wrap_custom_xml_as_runner_entry(b_c, chal_eq_xml, dig_c, candidate_id="CC_chal", train_smape_override=0.02, exec_key_override=("eq_chal",))
+    inc_c = _wrap_custom_xml_as_runner_entry(b_c, inc_eq_xml, dig_c, candidate_id="CC_inc", exec_key_override=("eq_inc",))
+    chal_c = _wrap_custom_xml_as_runner_entry(b_c, chal_eq_xml, dig_c, candidate_id="CC_chal", exec_key_override=("eq_chal",))
     _, note_c, _ = select_v21_incumbent_challenger_active_probe(
         b_c,
         incumbent=inc_c,
@@ -1208,11 +1131,18 @@ def run_negative_control_observationally_indistinguishable() -> dict[str, Any]:
         "neg2_mc", "comp_mc", 1.0, sp_mc, [("k_src_b", 1.70), ("k_snk_b", 1.0)],
         [("rx_src_b", [], [("X_mc", 1)], ["B_mc"], "k_src_b * B_mc", False), ("rx_snk_b", [("X_mc", 1)], [], [], "k_snk_b * X_mc", False)],
     )
-    b_d = ExperimentBroker(inc_mc_xml, partial_mc, sedml_mc, budget=NumericalBudget(max_perts=2))
+    # An intermediate true source rate makes both candidate trajectories equally plausible
+    # on baseline. The two tested XMLs retain the original mixed-corner counterexample.
+    truth_mc = _build_synthetic_sbml_l3v1(
+        "neg2_mc", "comp_mc", 1.0, sp_mc, [("k_source", 1.70 ** 0.5), ("k_sink", 1.0)],
+        [("source", [], [("X_mc", 1)], [], "k_source", False),
+         ("sink", [("X_mc", 1)], [], [], "k_sink * X_mc", False)],
+    )
+    b_d = ExperimentBroker(truth_mc, partial_mc, sedml_mc, budget=NumericalBudget(max_perts=2))
     b_d.get_baseline()
     dig_d = compute_admitted_condition_digest(b_d.observations)
-    inc_d = _wrap_custom_xml_as_runner_entry(b_d, inc_mc_xml, dig_d, candidate_id="CD_inc", train_smape_override=0.0, exec_key_override=("mc_inc",))
-    chal_d = _wrap_custom_xml_as_runner_entry(b_d, chal_mc_xml, dig_d, candidate_id="CD_chal", train_smape_override=0.02, exec_key_override=("mc_chal_1p70B",))
+    inc_d = _wrap_custom_xml_as_runner_entry(b_d, inc_mc_xml, dig_d, candidate_id="CD_inc", exec_key_override=("mc_inc",))
+    chal_d = _wrap_custom_xml_as_runner_entry(b_d, chal_mc_xml, dig_d, candidate_id="CD_chal", exec_key_override=("mc_chal_1p70B",))
     _, note_d, _ = select_v21_incumbent_challenger_active_probe(
         b_d,
         incumbent=inc_d,
@@ -1225,7 +1155,16 @@ def run_negative_control_observationally_indistinguishable() -> dict[str, Any]:
     sub_a_ok = bool(scaf_a1 and scaf_a2 and lock_a_ok and note_a.get("active_probe_status") == "indistinguishable_fallback" and not note_a.get("separation_above_allowance"))
     sub_b_ok = bool(scaf_b2 and lock_b_ok and (inc_b["exec_key"] != chal_b["exec_key"]) and note_b.get("active_probe_status") == "indistinguishable_fallback" and not note_b.get("separation_above_allowance"))
     sub_c_ok = bool(lock_c_ok and note_c.get("active_probe_status") == "indistinguishable_fallback" and not note_c.get("separation_above_allowance"))
-    sub_d_ok = bool(lock_d_ok and note_d.get("active_probe_status") == "indistinguishable_fallback" and not note_d.get("separation_above_allowance"))
+    sub_d_ok = bool(
+        inc_d["valid"] and chal_d["valid"]
+        and inc_d["hard_tminus"]["eligible"] and chal_d["hard_tminus"]["eligible"]
+        and runner.is_challenger_competitively_fitting(inc_d["train_smape"], chal_d["train_smape"])
+        and note_d.get("challenger_id") == chal_d["candidate_id"]
+        and note_d.get("incumbent_ensemble_size") == note_d.get("challenger_ensemble_size") == 5
+        and note_d.get("complete_ensemble_actions", 0) == note_d["shortlist_size"] > 0
+        and lock_d_ok and note_d.get("active_probe_status") == "indistinguishable_fallback"
+        and note_d.get("separation_above_allowance") is False
+    )
 
     all_fb = bool(sub_a_ok and sub_b_ok and sub_c_ok and sub_d_ok)
     return {
@@ -1264,6 +1203,12 @@ def run_negative_control_observationally_indistinguishable() -> dict[str, Any]:
         },
         "subcase_mixed_corner_1p70_boundary": {
             "passed": sub_d_ok,
+            "baseline_incumbent_smape": inc_d["train_smape"],
+            "baseline_challenger_smape": chal_d["train_smape"],
+            "contested_challenger_id": note_d.get("challenger_id"),
+            "incumbent_ensemble_size": note_d.get("incumbent_ensemble_size"),
+            "challenger_ensemble_size": note_d.get("challenger_ensemble_size"),
+            "complete_ensemble_actions": note_d.get("complete_ensemble_actions"),
             "lock_verified_ok": lock_d_ok,
             "locked_submission_sha256": lock_d_sha,
             "active_probe_status": note_d.get("active_probe_status"),

@@ -2221,7 +2221,10 @@ _RESERVED_SBML_XML_TOKENS: frozenset[str] = frozenset({
 
 
 def _strip_sbase_metadata(obj: Any) -> None:
-    for fn in ("unsetName", "unsetNotes", "unsetAnnotation", "unsetMetaId", "unsetSBOTerm", "unsetMessage"):
+    # libSBML Layout.unsetName() clears its required ID, even on an unnamed layout.
+    if obj.isSetName():
+        obj.setName("")
+    for fn in ("unsetNotes", "unsetAnnotation", "unsetMetaId", "unsetSBOTerm", "unsetMessage"):
         if hasattr(obj, fn):
             try:
                 getattr(obj, fn)()
@@ -2235,7 +2238,7 @@ def _strip_all_doc_metadata(doc: libsbml.SBMLDocument) -> None:
       - Iterates `doc`, `model`, and EVERY `SBase` in `doc.getListOfAllElements()` (including
         all `<listOf*>` containers, rules, initialAssignments, constraints, kineticLaws, units, etc.).
       - Unsets `name`, `notes`, `annotation`, `metaid`, `sboTerm`, `message`, and any optional L3V2
-        `id` attributes on non-symbol containers.
+        `id` attributes on core non-symbol containers. Extensions own their ID requirements.
     """
     _strip_sbase_metadata(doc)
     m = doc.getModel()
@@ -2248,7 +2251,7 @@ def _strip_all_doc_metadata(doc: libsbml.SBMLDocument) -> None:
             if el is None:
                 continue
             _strip_sbase_metadata(el)
-            if not isinstance(el, _SYMBOL_BEARING_SBASE_TYPES):
+            if el.getPackageName() in ("", "core") and not isinstance(el, _SYMBOL_BEARING_SBASE_TYPES):
                 if hasattr(el, "isSetIdAttribute") and el.isSetIdAttribute():
                     try:
                         el.unsetIdAttribute()

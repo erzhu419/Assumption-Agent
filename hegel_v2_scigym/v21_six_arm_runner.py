@@ -1849,7 +1849,6 @@ def render_v21_schema_aware_prompt(
             raw_cst = [str(s) for s in (scaf.get("constant_species") or [])]
             prio_pure = sorted(raw_pure, key=_sp_priority_key)[:scaffold_sp_cap]
             prio_bnd = sorted(raw_bnd)[: max(4, scaffold_sp_cap // 2)]
-            kept_sp_set = set(prio_pure) | set(prio_bnd)
             if len(raw_pure) > len(prio_pure):
                 omitted_scaf_sp += len(raw_pure) - len(prio_pure)
                 scaf["pure_reaction_species"] = sorted(prio_pure)
@@ -1861,13 +1860,16 @@ def render_v21_schema_aware_prompt(
                 scaf["total_boundary_species_count"] = len(raw_bnd)
                 scaf["omitted_boundary_species_count"] = len(raw_bnd) - len(prio_bnd)
             if len(raw_flt) > scaffold_sp_cap:
-                scaf["floating_species"] = [s for s in raw_flt if s in kept_sp_set][:scaffold_sp_cap]
+                scaf["floating_species"] = sorted(raw_flt, key=_sp_priority_key)[:scaffold_sp_cap]
                 scaf["total_floating_species_count"] = len(raw_flt)
             if len(raw_cst) > max(4, scaffold_sp_cap // 2):
                 scaf["constant_species"] = raw_cst[: max(4, scaffold_sp_cap // 2)]
                 scaf["total_constant_species_count"] = len(raw_cst)
+            kept_sp_set = set(prio_pure) | set(prio_bnd)
+            kept_sp_set.update(scaf.get("floating_species") or [])
+            kept_sp_set.update(scaf.get("constant_species") or [])
             for map_k in ("species_comp", "species_has_only_sub", "initial_values"):
-                if isinstance(scaf.get(map_k), dict) and len(scaf[map_k]) > len(kept_sp_set):
+                if isinstance(scaf.get(map_k), dict):
                     scaf[map_k] = {k: v for k, v in scaf[map_k].items() if k in kept_sp_set}
             if isinstance(scaf.get("comp_volumes"), dict):
                 raw_comps = scaf["comp_volumes"]
@@ -1883,7 +1885,7 @@ def render_v21_schema_aware_prompt(
                                 ordered_comps.append(c)
                                 if len(ordered_comps) >= comp_cap:
                                     break
-                    kept_comp_list = ordered_comps[:comp_cap]
+                    kept_comp_list = ordered_comps
                     scaf["comp_volumes"] = {c: raw_comps[c] for c in kept_comp_list}
                     scaf["total_compartments_count"] = len(raw_comps)
                     omitted_scaf_sp += len(raw_comps) - len(kept_comp_list)
@@ -2147,6 +2149,50 @@ def is_challenger_competitively_fitting(
     return chal <= inc + float(abs_tol) + float(rel_tol) * inc + 1e-12
 
 
+def _prospective_veto_pairs(
+    error: dict[str, Any],
+    *,
+    incumbent_hash: str | None = None,
+    challenger_hash: str | None = None,
+) -> set[tuple[str, str]]:
+    """Bind a lost prediction to the committed and valid refitted structures."""
+    inc_err = error.get("incumbent_err")
+    chal_err = error.get("challenger_err")
+    if not (
+        error.get("applicable", True)
+        and isinstance(inc_err, (float, int))
+        and isinstance(chal_err, (float, int))
+        and chal_err > inc_err + 0.01
+    ):
+        return set()
+    inc_hashes = {error.get("contested_incumbent_exec_hash"), error.get("post_refit_incumbent_exec_hash")} - {None, ""}
+    chal_hashes = {error.get("contested_challenger_exec_hash"), error.get("post_refit_challenger_exec_hash")} - {None, ""}
+    # Unkeyed checks from callers comparing a single pair apply to that pair.
+    if not inc_hashes and incumbent_hash:
+        inc_hashes.add(incumbent_hash)
+    if not chal_hashes and challenger_hash:
+        chal_hashes.add(challenger_hash)
+    return {(inc, chal) for inc in inc_hashes for chal in chal_hashes}
+
+
+def _carry_prospective_vetoes_across_refits(
+    vetoes: set[tuple[str, str]],
+    old_entries: Sequence[dict[str, Any]],
+    refitted_ids: dict[str, str],
+    archive: V21CurrentConditionArchive,
+) -> None:
+    """Preserve earlier vetoes through later purchases, including fallback probes."""
+    refitted_hashes = {}
+    for entry in old_entries:
+        refitted = archive.get_by_cid_current(refitted_ids.get(entry["candidate_id"]))
+        if refitted is not None:
+            refitted_hashes[entry["exec_hash"]] = refitted["exec_hash"]
+    for inc, chal in vetoes.copy():
+        inc_refit = refitted_hashes.get(inc, inc)
+        chal_refit = refitted_hashes.get(chal, chal)
+        vetoes.update(((inc, chal_refit), (inc_refit, chal), (inc_refit, chal_refit)))
+
+
 def evaluate_challenger_earns_replacement(
     incumbent: dict[str, Any] | None,
     challenger: dict[str, Any] | None,
@@ -2160,9 +2206,9 @@ def evaluate_challenger_earns_replacement(
     Enforces "Make the incumbent earn its replacement" (`03_web_diagnosis.md` Q2.1, Neg-Control 1, & P0-12):
       - Challenger MUST be valid on `current_digest` and structurally distinct from `incumbent`.
       - In hard-T- arms, a refuted challenger NEVER displaces an eligible incumbent, whereas an eligible
-        challenger ALWAYS displaces a refuted incumbent!
+        challenger can displace a refuted incumbent if it passes its applicable prospective checks.
       - Persistent prospective veto (P0-12): once an applicable prospective check vetoes `(inc_exec_hash, chal_exec_hash)`,
-        that challenger CANNOT displace that incumbent on later slots unless the incumbent itself is refuted!
+        that challenger cannot displace that incumbent on later slots or after support-changing refits.
       - Otherwise, challenger earns replacement ONLY IF:
           (a) It did NOT lose a prospective probe check against the incumbent by > 0.01 SMAPE, AND
           (b) Either it reduces current-condition `train_smape` by MORE than the complexity parsimony margin
@@ -2182,56 +2228,33 @@ def evaluate_challenger_earns_replacement(
     if incumbent is None or not incumbent.get("valid") or str(incumbent.get("admitted_condition_digest", "")) != str(current_digest):
         return {"challenger_displaced_incumbent": True, "reason": "no_valid_current_incumbent"}
 
-    if arm in HARD_TMINUS_ARMS and not bool(incumbent.get("hard_tminus", {}).get("eligible", False)):
-        return {"challenger_displaced_incumbent": True, "reason": "incumbent_refuted_by_hard_tminus"}
-
-    if challenger["exec_key"] == incumbent["exec_key"]:
-        return {"challenger_displaced_incumbent": False, "reason": "identical_executable_structure"}
-
     inc_eh = str(incumbent.get("exec_hash", ""))
     chal_eh = str(challenger.get("exec_hash", ""))
+    if prospective_probe_check is not None:
+        error = prospective_probe_check.get("prospective_prediction_error", prospective_probe_check)
+        if isinstance(error, dict):
+            lost_pairs = _prospective_veto_pairs(error, incumbent_hash=inc_eh, challenger_hash=chal_eh)
+            if vetoed_challenger_pairs is not None:
+                vetoed_challenger_pairs.update(lost_pairs)
+            if (inc_eh, chal_eh) in lost_pairs:
+                return {
+                    "challenger_displaced_incumbent": False,
+                    "reason": "challenger_failed_prospective_probe_prediction",
+                    "incumbent_prospective_err": round(float(error["incumbent_err"]), 6),
+                    "challenger_prospective_err": round(float(error["challenger_err"]), 6),
+                }
+
     if vetoed_challenger_pairs is not None and (inc_eh, chal_eh) in vetoed_challenger_pairs:
         return {
             "challenger_displaced_incumbent": False,
             "reason": "challenger_persistently_vetoed_by_prior_prospective_probe",
         }
 
-    if prospective_probe_check is not None:
-        inner_chk = (
-            prospective_probe_check.get("prospective_prediction_error")
-            if isinstance(prospective_probe_check.get("prospective_prediction_error"), dict)
-            else prospective_probe_check
-        )
-        is_app = bool(
-            prospective_probe_check.get("applicable", False)
-            or (isinstance(inner_chk, dict) and inner_chk.get("applicable", True) and "incumbent_err" in inner_chk)
-        )
-        if is_app and isinstance(inner_chk, dict):
-            contested_inc_hash = inner_chk.get("contested_incumbent_exec_hash")
-            contested_chal_hash = inner_chk.get("contested_challenger_exec_hash")
-            contested_chal_cid = inner_chk.get("contested_challenger_id")
-            applies_to_this_inc = contested_inc_hash is None or inc_eh == str(contested_inc_hash)
-            applies_to_this_chal = (
-                contested_chal_hash is None
-                or chal_eh == str(contested_chal_hash)
-                or (contested_chal_cid is not None and str(challenger.get("candidate_id", "")) == str(contested_chal_cid))
-            )
-            if applies_to_this_inc and applies_to_this_chal:
-                inc_p_err = inner_chk.get("incumbent_err")
-                chal_p_err = inner_chk.get("challenger_err")
-                if (
-                    isinstance(inc_p_err, (int, float))
-                    and isinstance(chal_p_err, (int, float))
-                    and float(chal_p_err) > float(inc_p_err) + 0.01
-                ):
-                    if vetoed_challenger_pairs is not None and inc_eh and chal_eh:
-                        vetoed_challenger_pairs.add((inc_eh, chal_eh))
-                    return {
-                        "challenger_displaced_incumbent": False,
-                        "reason": "challenger_failed_prospective_probe_prediction",
-                        "incumbent_prospective_err": round(float(inc_p_err), 6),
-                        "challenger_prospective_err": round(float(chal_p_err), 6),
-                    }
+    if arm in HARD_TMINUS_ARMS and not bool(incumbent.get("hard_tminus", {}).get("eligible", False)):
+        return {"challenger_displaced_incumbent": True, "reason": "incumbent_refuted_by_hard_tminus"}
+
+    if challenger["exec_key"] == incumbent["exec_key"]:
+        return {"challenger_displaced_incumbent": False, "reason": "identical_executable_structure"}
 
     inc_sm = float(incumbent["train_smape"])
     chal_sm = float(challenger["train_smape"])
@@ -2581,6 +2604,7 @@ def select_v21_incumbent_challenger_active_probe(
     best_obs_sp = fids[0]
     best_win: list[float] = [float(base["time"][0]), float(base["time"][-1])]
     best_nom_sims: tuple[dict[str, Any], dict[str, Any]] | None = None
+    complete_ensemble_actions = 0
     sims_per_act = len(inc_ens) + len(chal_ens)
     sim_ceiling = max(36, broker.budget.max_forward_sims - V21_RESERVE_FORWARD_SIMS)
 
@@ -2638,6 +2662,8 @@ def select_v21_incumbent_challenger_active_probe(
         if ens_failed_closed or nom_inc_sim is None or nom_chal_sim is None or sim_grid is None:
             continue
 
+        complete_ensemble_actions += 1
+
         # Evaluate separation surviving within-hypothesis `{0.85, 1.0, 1.15}` uncertainty tube AND error floor!
         for s in fids:
             if not inc_traces[s] or not chal_traces[s]:
@@ -2690,6 +2716,9 @@ def select_v21_incumbent_challenger_active_probe(
                 "active_probe_status": "indistinguishable_fallback",
                 "separation_above_allowance": False,
                 "predicted_sep": 0.0,
+                "incumbent_ensemble_size": len(inc_ens),
+                "challenger_ensemble_size": len(chal_ens),
+                "complete_ensemble_actions": complete_ensemble_actions,
                 "abs_err_floor": abs_err_floor,
                 "rel_err_floor": rel_err_floor,
                 "incumbent_id": inc["candidate_id"],
@@ -2768,35 +2797,18 @@ def select_v21_incumbent_challenger_active_probe(
     return best_act, prospective_note, pair_ctx
 
 
-def evaluate_v21_prospective_probe_after_refit(
+def score_v21_committed_probe_predictions(
     new_obs: dict[str, Any] | None,
     prospective_note: dict[str, Any],
     pair_ctx: dict[str, Any] | None,
     *,
-    pre_refit_incumbent_exec_hash: str | None,
-    post_refit_incumbent_exec_hash: str | None,
-    post_refit_pair_entries: tuple[dict[str, Any] | None, dict[str, Any] | None] | None = None,
-    arm: str = "Hegel_v2_Full",
-    current_digest: str | None = None,
-) -> dict[str, Any]:
-    """
-    Computes post-purchase & post-refit `prospective_prediction_error` (`applicable=True`,
-    `incumbent_err`, `challenger_err`), `probe_flipped_pair_decision: bool` (strictly comparing the
-    contested `(incumbent, challenger)` pair's pre-purchase vs post-refit ordering so an unrelated
-    third candidate NEVER registers as a probe flip!), AND `structural_decision_changed_after_refit`.
-    """
-    any_inc_hash_change = bool(
-        pre_refit_incumbent_exec_hash != post_refit_incumbent_exec_hash
-    )
+    post_refit_pair_entries: tuple[dict[str, Any] | None, dict[str, Any] | None] | None,
+    current_digest: str | None,
+    vetoed_challenger_pairs: set[tuple[str, str]] | None = None,
+) -> dict[str, Any] | None:
+    """Score the committed simulations before replacement and persist an applicable veto."""
     if new_obs is None or pair_ctx is None or not prospective_note.get("separation_above_allowance"):
-        return {
-            "applicable": False,
-            "active_probe_status": prospective_note.get("active_probe_status", "fallback"),
-            "prospective_prediction_error": None,
-            "probe_flipped_pair_decision": False,
-            "any_incumbent_hash_changed_after_refit": any_inc_hash_change,
-            "structural_decision_changed_after_refit": False,
-        }
+        return None
 
     inc_pre = pair_ctx["incumbent"]
     chal_pre = pair_ctx["challenger"]
@@ -2851,42 +2863,60 @@ def evaluate_v21_prospective_probe_after_refit(
         "favored_hypothesis": favored,
     }
 
-    inc_refit_valid = False
-    chal_refit_valid = False
+    inc_post, chal_post = post_refit_pair_entries or (None, None)
+    for role, entry in (("incumbent", inc_post), ("challenger", chal_post)):
+        valid = (
+            entry is not None and entry.get("valid") is True
+            and current_digest is not None and entry.get("admitted_condition_digest") == current_digest
+        )
+        prosp_err_payload[f"post_refit_{role}_exec_hash"] = entry.get("exec_hash") if valid else None
+    if vetoed_challenger_pairs is not None:
+        vetoed_challenger_pairs.update(_prospective_veto_pairs(prosp_err_payload))
+    return prosp_err_payload
+
+
+def evaluate_v21_prospective_probe_after_refit(
+    new_obs: dict[str, Any] | None,
+    prospective_note: dict[str, Any],
+    pair_ctx: dict[str, Any] | None,
+    *,
+    pre_refit_incumbent_exec_hash: str | None,
+    post_refit_incumbent_exec_hash: str | None,
+    post_refit_pair_entries: tuple[dict[str, Any] | None, dict[str, Any] | None] | None = None,
+    arm: str = "Hegel_v2_Full",
+    current_digest: str | None = None,
+    vetoed_challenger_pairs: set[tuple[str, str]] | None = None,
+) -> dict[str, Any]:
+    """Credit the probed pair only if its challenger earned replacement and won the tournament."""
+    any_inc_hash_change = pre_refit_incumbent_exec_hash != post_refit_incumbent_exec_hash
+    prosp_err_payload = score_v21_committed_probe_predictions(
+        new_obs, prospective_note, pair_ctx,
+        post_refit_pair_entries=post_refit_pair_entries, current_digest=current_digest,
+        vetoed_challenger_pairs=vetoed_challenger_pairs,
+    )
+    if prosp_err_payload is None:
+        return {
+            "applicable": False,
+            "active_probe_status": prospective_note.get("active_probe_status", "fallback"),
+            "prospective_prediction_error": None,
+            "probe_flipped_pair_decision": False,
+            "any_incumbent_hash_changed_after_refit": any_inc_hash_change,
+            "structural_decision_changed_after_refit": False,
+        }
+    inc_refit_valid = bool(prosp_err_payload["post_refit_incumbent_exec_hash"])
+    chal_refit_valid = bool(prosp_err_payload["post_refit_challenger_exec_hash"])
     pair_flipped = False
-    if post_refit_pair_entries is not None and current_digest is not None:
+    if (
+        inc_refit_valid and chal_refit_valid
+        and pre_refit_incumbent_exec_hash == prosp_err_payload["contested_incumbent_exec_hash"]
+        and post_refit_incumbent_exec_hash == prosp_err_payload["post_refit_challenger_exec_hash"]
+    ):
         p_inc_post, p_chal_post = post_refit_pair_entries
-        inc_refit_valid = bool(
-            p_inc_post is not None
-            and p_inc_post.get("valid") is True
-            and str(p_inc_post.get("admitted_condition_digest", "")) == str(current_digest)
+        pair_verdict = evaluate_challenger_earns_replacement(
+            p_inc_post, p_chal_post, arm=arm, current_digest=current_digest,
+            prospective_probe_check=prosp_err_payload, vetoed_challenger_pairs=vetoed_challenger_pairs,
         )
-        chal_refit_valid = bool(
-            p_chal_post is not None
-            and p_chal_post.get("valid") is True
-            and str(p_chal_post.get("admitted_condition_digest", "")) == str(current_digest)
-        )
-        if p_chal_post is not None and chal_refit_valid:
-            prosp_err_payload["contested_challenger_id"] = p_chal_post.get("candidate_id")
-            prosp_err_payload["contested_challenger_exec_hash"] = p_chal_post.get("exec_hash")
-        # P0-12: Require BOTH incumbent and challenger refits to succeed AND contested challenger to win global lead!
-        if inc_refit_valid and chal_refit_valid and p_inc_post is not None and p_chal_post is not None:
-            pair_verdict = evaluate_challenger_earns_replacement(
-                p_inc_post,
-                p_chal_post,
-                arm=arm,
-                current_digest=current_digest,
-                prospective_probe_check=prosp_err_payload,
-            )
-            chal_post_hash = str(p_chal_post.get("exec_hash", ""))
-            pair_flipped = bool(
-                pair_verdict["challenger_displaced_incumbent"]
-                and chal_post_hash
-                and (
-                    post_refit_incumbent_exec_hash is None
-                    or str(post_refit_incumbent_exec_hash) == chal_post_hash
-                )
-            )
+        pair_flipped = pair_verdict["challenger_displaced_incumbent"]
 
     return {
         "applicable": True,
@@ -3068,6 +3098,7 @@ def build_sharpened_witness_repair_receipt(
 
     min_info: dict[str, Any] = {
         "is_minimal": False,
+        "exhaustive_minimality_proven": False,
         "minimality_inconclusive": False,
         "proper_subedits_tested": 0,
         "minimal_counterexample_subedit": None,
@@ -3158,6 +3189,7 @@ def build_sharpened_witness_repair_receipt(
         inconclusive = bool(subedit_failures["count"] > 0 or min_res.get("minimality_inconclusive", False))
         min_info = {
             "is_minimal": False if inconclusive else bool(min_res.get("is_minimal", False)),
+            "exhaustive_minimality_proven": not inconclusive and min_res.get("exhaustive_minimality_proven") is True,
             "minimality_inconclusive": inconclusive,
             "subedit_fit_failures": int(subedit_failures["count"]),
             "proper_subedits_tested": int(min_res.get("proper_subedits_tested", 0)),
@@ -3204,6 +3236,7 @@ def build_sharpened_witness_repair_receipt(
         "child_post_refit_eligible": bool(child_ht.get("eligible", False)),
         "claimed_minimal_rescue": bool(min_info["is_minimal"]),
         "is_minimal": bool(min_info["is_minimal"]),
+        "exhaustive_minimality_proven": min_info["exhaustive_minimality_proven"],
         "minimality_inconclusive": bool(min_info.get("minimality_inconclusive", False)),
         "proper_subedits_tested": int(min_info["proper_subedits_tested"]),
         "minimal_counterexample_subedit": min_info.get("minimal_counterexample_subedit"),
@@ -3213,6 +3246,15 @@ def build_sharpened_witness_repair_receipt(
         "survived_lock": False,
         "lock_lineage_verified": False,
     }
+
+
+def _has_exhaustive_minimality_proof(receipt: dict[str, Any]) -> bool:
+    return (
+        receipt.get("is_minimal") is True
+        and receipt.get("exhaustive_minimality_proven") is True
+        and receipt.get("minimality_scope") == "exact_all_proper_subsets"
+        and not receipt.get("minimality_inconclusive", False)
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -3690,6 +3732,28 @@ def _screen_and_build_v21_native_seeds(
     return (top_summ, seeds, screen_pack) if return_screen_pack else (top_summ, seeds)
 
 
+def _residual_after_incumbent_fit(
+    tpack: dict[str, Any],
+    incumbent_reactions: Sequence[dict[str, Any]],
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return the physical derivative residual and the scaled joint screening residual."""
+    comp = _load_v21_compiler()
+    y = tpack["y_joint"]
+    deriv = tpack["R_deriv"]
+    cols = []
+    for rx in incumbent_reactions:
+        for col in comp._build_unnormalized_design_columns_for_rx(rx, tpack):
+            if col is not None and col.shape == y.shape and np.all(np.isfinite(col)):
+                cols.append(col)
+    if not cols:
+        return deriv, y
+    # Each column and y use identical species scales for both target blocks.
+    design = np.column_stack(cols)
+    weights, _ = nnls(design, y)
+    residual = y - design @ weights
+    return residual[:deriv.size].reshape(deriv.shape) * tpack["sp_scales_d"], residual
+
+
 def _build_v21_residual_focused_joint_native_seeds(
     broker: Any,
     *,
@@ -3724,51 +3788,24 @@ def _build_v21_residual_focused_joint_native_seeds(
         return []
     tpack = (screen_pack or {}).get("tpack")
     if tpack is None:
-        return []
+        tpack = comp.build_v21_weak_integral_and_deriv_targets(
+            broker.partial_xml, F_obs, boundary_species, broker.observations,
+        )
     y_joint = tpack["y_joint"]
-    R_deriv = tpack["R_deriv"]
     if y_joint.size < 3 or float(np.dot(y_joint, y_joint)) < 1e-12:
         return []
 
     base_rxns = list(incumbent_entry["rxns"]) if (incumbent_entry is not None and len(incumbent_entry.get("rxns", [])) <= 6) else []
 
-    # 1. Normalized derivative-residual RMS per floating species (`>= 10%` of max)
-    f_list = list(F_obs)
-    rms_by_sp: dict[str, float] = {}
-    if R_deriv.ndim == 2 and R_deriv.shape[1] == len(f_list) and R_deriv.shape[0] >= 2:
-        # Subtract incumbent's linear contribution on derivative block if available
-        R_eff = R_deriv.copy()
-        if base_rxns:
-            base_cols = []
-            for br in base_rxns:
-                try:
-                    cf, cr = comp._build_unnormalized_design_columns_for_rx(br, tpack)
-                    if cf is not None and cf.shape == y_joint.shape:
-                        base_cols.append(cf[: R_deriv.size])
-                    if cr is not None and cr.shape == y_joint.shape:
-                        base_cols.append(cr[: R_deriv.size])
-                except Exception:
-                    pass
-            if base_cols:
-                B_d = np.column_stack(base_cols)
-                w_bd, _ = nnls(B_d, R_deriv.ravel())
-                R_eff = (R_deriv.ravel() - B_d @ w_bd).reshape(R_deriv.shape)
-        for idx_s, sp in enumerate(f_list):
-            col_d = R_deriv[:, idx_s]
-            res_d = R_eff[:, idx_s]
-            sc_d = float(np.sqrt(np.mean(col_d ** 2))) + 1e-4
-            rms_by_sp[sp] = float(np.sqrt(np.mean((res_d / sc_d) ** 2)))
-    else:
-        for sp in f_list:
-            rms_by_sp[sp] = 1.0
-
-    max_rms = max(rms_by_sp.values(), default=0.0)
-    cutoff = float(residual_rms_rel_threshold) * max_rms
-    active_pure = [
-        sp for sp in sorted(f_list, key=lambda s: (-rms_by_sp.get(s, 0.0), s))
-        if rms_by_sp.get(sp, 0.0) >= cutoff
-    ] or list(f_list)
-    focus_pure = active_pure[:5] if len(active_pure) > 5 else active_pure
+    residual_deriv, y_res = _residual_after_incumbent_fit(tpack, base_rxns)
+    res_e2 = float(np.dot(y_res, y_res))
+    if res_e2 <= 1e-12 or not residual_deriv.size:
+        return []
+    rms = np.sqrt(np.mean((residual_deriv / tpack["sp_scales_d"]) ** 2, axis=0))
+    rms_by_sp = dict(zip(F_obs, rms))
+    cutoff = float(residual_rms_rel_threshold) * max(rms)
+    active_pure = sorted((sp for sp in F_obs if rms_by_sp[sp] >= cutoff), key=lambda sp: (-rms_by_sp[sp], sp))
+    focus_pure = active_pure[:5]
 
     # 2. Build focused library over `focus_pure` and expand saturating templates over `km_mult in {0.5, 1, 2, 4}`
     focus_base = build_v21_native_primitive_library(
@@ -3864,15 +3901,6 @@ def _build_v21_residual_focused_joint_native_seeds(
     A_foc = np.column_stack(foc_cols)
     base_rks = {comp.make_v21_reaction_exec_key(r) for r in base_rxns}
     base_idxs = [i for i, r in enumerate(foc_prims) if comp.make_v21_reaction_exec_key(r) in base_rks]
-    if base_idxs:
-        w_b, _ = nnls(A_foc[:, base_idxs], y_joint)
-        y_res = y_joint - A_foc[:, base_idxs] @ w_b
-    else:
-        y_res = y_joint
-    res_e2 = float(np.dot(y_res, y_res))
-    if res_e2 <= 1e-12:
-        return []
-
     corrs = A_foc.T @ y_res
     for idx_b in base_idxs:
         corrs[idx_b] = -1e9
@@ -3885,8 +3913,15 @@ def _build_v21_residual_focused_joint_native_seeds(
 
     # 3a. Top joint connected 2-reaction pairs
     scored_pairs: list[tuple[float, int, int]] = []
-    for pos_a, i_a in enumerate(beam_idxs[:12]):
-        for i_b in beam_idxs[pos_a + 1 : 14]:
+    for i_a in beam_idxs[:12]:
+        # Rank partners on what the first reaction leaves unexplained. Two individually
+        # similar high-correlation columns otherwise crowd complementary reactions out.
+        remainder = y_res - A_foc[:, i_a] * corrs[i_a]
+        partner_corrs = A_foc.T @ remainder
+        for i_b in np.argsort(-partner_corrs)[:14]:
+            i_b = int(i_b)
+            if i_a == i_b or i_b in base_idxs or partner_corrs[i_b] <= 1e-9:
+                continue
             if not (foc_sp_sets[i_a] & foc_sp_sets[i_b]):
                 continue
             rp_a = (tuple(foc_prims[i_a].get("reactants", [])), tuple(foc_prims[i_a].get("products", [])))
@@ -3901,12 +3936,22 @@ def _build_v21_residual_focused_joint_native_seeds(
                 scored_pairs.append((r2_pair, i_a, i_b))
     scored_pairs.sort(key=lambda t: (-t[0], t[1], t[2]))
 
-    for p_rank, (_, i_a, i_b) in enumerate(scored_pairs[:max_joint_pairs]):
+    seen_topologies: set[tuple] = set()
+    for _, i_a, i_b in scored_pairs:
+        if len(out_bundles) >= max_joint_pairs:
+            break
+        # Different Km or reverse parameterizations of one declared topology should
+        # not consume the entire bounded ODE-fit beam.
+        topology = tuple(sorted((
+            tuple(foc_prims[i]["reactants"]), tuple(foc_prims[i]["products"]),
+            tuple(foc_prims[i]["declared_modifiers"]),
+        ) for i in (i_a, i_b)))
+        if topology in seen_topologies:
+            continue
+        seen_topologies.add(topology)
         b_rxns = [dict(r) for r in base_rxns] + [dict(foc_prims[i_a]), dict(foc_prims[i_b])]
-        ek_b = comp.make_v21_bundle_exec_key(b_rxns)
-        if ek_b not in seen_bek:
-            seen_bek.add(ek_b)
-            out_bundles.append((f"residual_focused_joint_pair_{p_rank}", b_rxns))
+        seen_bek.add(comp.make_v21_bundle_exec_key(b_rxns))
+        out_bundles.append((f"residual_focused_joint_pair_{len(out_bundles)}", b_rxns))
 
     # 3b. Top residual-focused singletons (including tuned `km_mult` variants!)
     for s_rank, i_s in enumerate(beam_idxs[:max_singletons]):
@@ -5386,6 +5431,7 @@ def run_v21_paid_six_arm_episode(
                 archive.rebuild_exec_key_index()
                 id_remap = {old_c: new_c for old_c, new_c in id_remap.items() if new_c in archive.active_by_cid}
 
+                _carry_prospective_vetoes_across_refits(vetoed_challenger_pairs, old_to_refit, id_remap, archive)
                 incumbent_cid = id_remap.get(incumbent_cid or "")
                 challenger_cids = [id_remap[c] for c in challenger_cids if c in id_remap]
                 if arm in STATIC_PREPROBE1_ARMS and static_prioritized_cids:
@@ -5402,31 +5448,11 @@ def run_v21_paid_six_arm_episode(
                 )
 
             # Evaluate prospective probe prediction errors BEFORE updating incumbent replacement, then update!
-            prelim_upd = evaluate_v21_prospective_probe_after_refit(
-                new_obs,
-                prosp_note,
-                pair_ctx,
-                pre_refit_incumbent_exec_hash=pre_probe_inc_hash,
-                post_refit_incumbent_exec_hash=pre_probe_inc_hash,
-                post_refit_pair_entries=post_refit_pair_ents,
-                arm=arm,
-                current_digest=archive.current_digest,
+            prosp_err_now = score_v21_committed_probe_predictions(
+                new_obs, prosp_note, pair_ctx,
+                post_refit_pair_entries=post_refit_pair_ents, current_digest=archive.current_digest,
+                vetoed_challenger_pairs=vetoed_challenger_pairs,
             )
-            prosp_err_now = prelim_upd.get("prospective_prediction_error") if prelim_upd.get("applicable") else None
-            # P0-12: Explicitly record persistent prospective veto even if challenger wasn't immediately tested in loop
-            if isinstance(prosp_err_now, dict) and prosp_err_now.get("applicable"):
-                c_inc_eh = str(prosp_err_now.get("contested_incumbent_exec_hash") or "")
-                c_chal_eh = str(prosp_err_now.get("contested_challenger_exec_hash") or "")
-                i_e = prosp_err_now.get("incumbent_err")
-                c_e = prosp_err_now.get("challenger_err")
-                if (
-                    c_inc_eh
-                    and c_chal_eh
-                    and isinstance(i_e, (int, float))
-                    and isinstance(c_e, (int, float))
-                    and float(c_e) > float(i_e) + 0.01
-                ):
-                    vetoed_challenger_pairs.add((c_inc_eh, c_chal_eh))
             _sync_incumbent_and_challengers(prospective_check=prosp_err_now)
             post_inc = archive.get_by_cid_current(incumbent_cid)
             post_probe_inc_hash = post_inc["exec_hash"] if post_inc else None
@@ -5440,6 +5466,7 @@ def run_v21_paid_six_arm_episode(
                 post_refit_pair_entries=post_refit_pair_ents,
                 arm=arm,
                 current_digest=archive.current_digest,
+                vetoed_challenger_pairs=vetoed_challenger_pairs,
             )
             if opaque_broker.probe_log:
                 opaque_broker.probe_log[-1]["realized_update"] = realized_upd
@@ -5514,6 +5541,11 @@ def run_v21_paid_six_arm_episode(
                     return
                 if str(ent_f.get("admitted_condition_digest", "")) != final_digest:
                     raise RuntimeError("Stale candidate attempted to enter terminal finalist queue!")
+                if (
+                    inc_final is not None and ent_f["exec_hash"] != inc_final["exec_hash"]
+                    and (inc_final["exec_hash"], ent_f["exec_hash"]) in vetoed_challenger_pairs
+                ):
+                    return
                 ordered_finalists.append(ent_f)
                 seen_fids.add(ent_f["candidate_id"])
 
@@ -5748,8 +5780,7 @@ def run_v21_paid_six_arm_episode(
                 diagnostics["witness_repair_receipts"] = witness_repair_receipts
                 diagnostics["qualified_witness_repair"] = any(
                     wr["specific_constraint_resolved_post_refit"] is True
-                    and wr.get("is_minimal") is True
-                    and not bool(wr.get("minimality_inconclusive", False))
+                    and _has_exhaustive_minimality_proof(wr)
                     and wr.get("displaced_incumbent") is True
                     and wr.get("survived_lock") is True
                     and wr.get("lock_lineage_verified") is True
@@ -5757,8 +5788,7 @@ def run_v21_paid_six_arm_episode(
                 )
                 diagnostics["nontrivial_witness_repair_on_nonempty_draft"] = any(
                     wr["specific_constraint_resolved_post_refit"] is True
-                    and wr.get("is_minimal") is True
-                    and not bool(wr.get("minimality_inconclusive", False))
+                    and _has_exhaustive_minimality_proof(wr)
                     and int(wr.get("proper_subedits_tested", 0)) >= 1
                     and wr["nontrivial_on_nonempty_parent"] is True
                     and wr.get("displaced_incumbent") is True
@@ -5907,6 +5937,41 @@ def _run_v21_hard_zero_token_core(
     vetoed_pairs_ctrl: set[tuple[str, str]] = set()
     joint_evaluated_ctrl = 0
 
+    def _select_control_incumbent(
+        prospective_check: dict[str, Any] | None = None,
+    ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+        nonlocal incumbent_cid, challenger_cids
+        elig_cur = [c for c in archive.get_current_candidates() if c.get("hard_tminus", {}).get("eligible")]
+        pool_cur = elig_cur if elig_cur else archive.get_current_candidates()
+        inc_ent = archive.get_by_cid_current(incumbent_cid)
+        if inc_ent is None and pool_cur:
+            inc_ent = pool_cur[0]
+            incumbent_cid = inc_ent["candidate_id"]
+        ordered = pool_cur
+        if use_active_probing:
+            priority = {cid: rank for rank, cid in enumerate(challenger_cids)}
+            ordered = sorted(pool_cur, key=lambda c: priority.get(c["candidate_id"], len(priority)))
+        for c_cand in ordered:
+            if inc_ent and c_cand["candidate_id"] != inc_ent["candidate_id"]:
+                rv = evaluate_challenger_earns_replacement(
+                    inc_ent,
+                    c_cand,
+                    arm="Hegel_v2_Full",
+                    current_digest=archive.current_digest,
+                    prospective_probe_check=prospective_check,
+                    vetoed_challenger_pairs=vetoed_pairs_ctrl,
+                )
+                if rv["challenger_displaced_incumbent"]:
+                    inc_ent = c_cand
+                    incumbent_cid = c_cand["candidate_id"]
+                    break
+        challenger_cids = [
+            c["candidate_id"]
+            for c in pool_cur
+            if inc_ent and c["exec_key"] != inc_ent["exec_key"] and (str(inc_ent["exec_hash"]), str(c["exec_hash"])) not in vetoed_pairs_ctrl
+        ][:2]
+        return inc_ent, elig_cur
+
     for round_i in range(broker.budget.max_perts + 1):
         sp_meds = _compute_all_species_medians(allowed_species, broker.observations, broker.partial_xml)
         native_lib = build_v21_native_primitive_library(
@@ -5999,31 +6064,7 @@ def _run_v21_hard_zero_token_core(
         )
         witness_receipts.extend(new_ctrl_wrecs)
 
-        # Update incumbent & challengers on current digest
-        elig_cur = [c for c in archive.get_current_candidates() if c.get("hard_tminus", {}).get("eligible")]
-        pool_cur = elig_cur if elig_cur else archive.get_current_candidates()
-        inc_ent = archive.get_by_cid_current(incumbent_cid)
-        if inc_ent is None and pool_cur:
-            inc_ent = pool_cur[0]
-            incumbent_cid = inc_ent["candidate_id"]
-        for c_cand in pool_cur:
-            if inc_ent and c_cand["candidate_id"] != inc_ent["candidate_id"]:
-                rv = evaluate_challenger_earns_replacement(
-                    inc_ent,
-                    c_cand,
-                    arm="Hegel_v2_Full",
-                    current_digest=archive.current_digest,
-                    vetoed_challenger_pairs=vetoed_pairs_ctrl,
-                )
-                if rv["challenger_displaced_incumbent"]:
-                    inc_ent = c_cand
-                    incumbent_cid = c_cand["candidate_id"]
-                    break
-        challenger_cids = [
-            c["candidate_id"]
-            for c in pool_cur
-            if inc_ent and c["exec_key"] != inc_ent["exec_key"] and (str(inc_ent["exec_hash"]), str(c["exec_hash"])) not in vetoed_pairs_ctrl
-        ][:2]
+        inc_ent, elig_cur = _select_control_incumbent()
 
         if round_i < broker.budget.max_perts:
             pre_hash = inc_ent["exec_hash"] if inc_ent else None
@@ -6076,6 +6117,7 @@ def _run_v21_hard_zero_token_core(
                         remap[o_ent["candidate_id"]] = reg_o["candidate_id"]
                 archive.rebuild_exec_key_index()
                 remap = {old_c: new_c for old_c, new_c in remap.items() if new_c in archive.active_by_cid}
+                _carry_prospective_vetoes_across_refits(vetoed_pairs_ctrl, old_entries, remap, archive)
                 incumbent_cid = remap.get(incumbent_cid or "")
                 challenger_cids = [remap[c] for c in challenger_cids if c in remap]
                 if pctx is not None:
@@ -6084,33 +6126,34 @@ def _run_v21_hard_zero_token_core(
                         archive.get_by_cid_current(remap.get(c_chal_pre or "")),
                     )
 
+            if use_active_probing:
+                prospective_error = score_v21_committed_probe_predictions(
+                    new_obs, note, pctx,
+                    post_refit_pair_entries=post_pair_ctrl, current_digest=archive.current_digest,
+                    vetoed_challenger_pairs=vetoed_pairs_ctrl,
+                )
+                _select_control_incumbent(prospective_error)
+
             post_inc = archive.get_by_cid_current(incumbent_cid)
             upd = evaluate_v21_prospective_probe_after_refit(
-                new_obs,
-                note,
-                pctx,
+                new_obs, note, pctx,
                 pre_refit_incumbent_exec_hash=pre_hash,
                 post_refit_incumbent_exec_hash=post_inc["exec_hash"] if post_inc else None,
-                post_refit_pair_entries=post_pair_ctrl,
-                arm="Hegel_v2_Full",
-                current_digest=archive.current_digest,
+                post_refit_pair_entries=post_pair_ctrl, arm="Hegel_v2_Full",
+                current_digest=archive.current_digest, vetoed_challenger_pairs=vetoed_pairs_ctrl,
             )
-            p_err_c = upd.get("prospective_prediction_error") if upd.get("applicable") else None
-            if isinstance(p_err_c, dict) and p_err_c.get("applicable"):
-                ci_h = str(p_err_c.get("contested_incumbent_exec_hash") or "")
-                cc_h = str(p_err_c.get("contested_challenger_exec_hash") or "")
-                ie_v = p_err_c.get("incumbent_err")
-                ce_v = p_err_c.get("challenger_err")
-                if ci_h and cc_h and isinstance(ie_v, (int, float)) and isinstance(ce_v, (int, float)) and float(ce_v) > float(ie_v) + 0.01:
-                    vetoed_pairs_ctrl.add((ci_h, cc_h))
             active_receipts.append({"round": round_i, "prospective": note, "realized_update": upd})
 
     # Terminal current-condition selection, polishing & post-polish hard T- re-certification
     final_digest = compute_admitted_condition_digest(broker.observations)
-    elig_finalists = [
-        c for c in archive.get_current_candidates(current_digest=final_digest)
-        if c.get("hard_tminus", {}).get("eligible")
-    ]
+    if use_active_probing:
+        retained = archive.get_by_cid_current(incumbent_cid, current_digest=final_digest)
+        elig_finalists = [retained] if retained and retained.get("hard_tminus", {}).get("eligible") else []
+    else:
+        elig_finalists = [
+            c for c in archive.get_current_candidates(current_digest=final_digest)
+            if c.get("hard_tminus", {}).get("eligible")
+        ]
     winner: dict[str, Any] | None = None
     polished_admitted = False
 
@@ -6415,8 +6458,7 @@ def evaluate_v21_pilot10b_gates(
                 and wr.get("proposed_edit_before_fit") is not None
                 and wr.get("proposed_edit_prefit_sha256")
                 and wr.get("specific_constraint_resolved_post_refit") is True
-                and wr.get("is_minimal") is True
-                and not bool(wr.get("minimality_inconclusive", False))
+                and _has_exhaustive_minimality_proof(wr)
                 and wr.get("displaced_incumbent") is True
                 and wr.get("survived_lock") is True
                 and lineage_ok

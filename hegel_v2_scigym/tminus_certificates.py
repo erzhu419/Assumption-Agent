@@ -1453,7 +1453,6 @@ def verify_witness_repair_minimality(
     observations: list[dict[str, Any]],
     check_fn: Callable[..., Any] | None = None,
     *,
-    exhaustive_max_edit_size: int = 4,
     cons_cert: dict[str, Any] | None = None,
     causal_cert: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
@@ -1575,6 +1574,7 @@ def verify_witness_repair_minimality(
         child_inconc = (child_outcome == "inconclusive")
         return {
             "is_minimal": False,
+            "exhaustive_minimality_proven": False,
             "minimality_inconclusive": child_inconc,
             "inconclusive_subedits": 1 if child_inconc else 0,
             "child_resolves_witness": False,
@@ -1587,6 +1587,7 @@ def verify_witness_repair_minimality(
     if k == 0:
         return {
             "is_minimal": False,
+            "exhaustive_minimality_proven": False,
             "minimality_inconclusive": False,
             "inconclusive_subedits": 0,
             "child_resolves_witness": True,
@@ -1600,12 +1601,12 @@ def verify_witness_repair_minimality(
     counterexample: list[int] | None = None
     inconclusive_count = 0
 
-    if k <= exhaustive_max_edit_size:
+    if k <= 5:
         scope = "exact_all_proper_subsets"
-        sizes_to_test = list(range(0, k))
+        sizes_to_test = range(k)
     else:
-        scope = "empty_singletons_and_drop_one"
-        sizes_to_test = sorted({s for s in (0, 1, k - 1) if 0 <= s < k})
+        scope = "sampled_proper_subsets_not_exhaustive"
+        sizes_to_test = (0, 1, k - 1)
 
     for sub_sz in sizes_to_test:
         for sub_tuple in itertools.combinations(edit_indices, sub_sz):
@@ -1619,8 +1620,10 @@ def verify_witness_repair_minimality(
                 inconclusive_count += 1
 
     minimality_inconclusive = inconclusive_count > 0
+    exhaustive = k <= 5 and not minimality_inconclusive
     return {
-        "is_minimal": (counterexample is None) and (not minimality_inconclusive),
+        "is_minimal": exhaustive and counterexample is None,
+        "exhaustive_minimality_proven": exhaustive,
         "minimality_inconclusive": minimality_inconclusive,
         "inconclusive_subedits": inconclusive_count,
         "child_resolves_witness": True,

@@ -981,7 +981,8 @@ def _probe_reaction_nontrivial_and_modifier_sensitive(
     rng = np.random.default_rng(1337000 + rxn_idx)
     dyn_ar_targets = {sym for sym, _ in dyn_assignment_rules}
     fixed_keys = set(local_p.keys()) | set(comp_vals.keys()) | set(fixed_species_vals.keys()) | dyn_ar_targets
-    var_syms = sorted((used_syms - fixed_keys) | (set(declared_modifiers) - fixed_keys))
+    rule_inputs = set().union(*(_collect_ast_names_local(expr) for _, expr in dyn_assignment_rules))
+    var_syms = sorted((used_syms | set(declared_modifiers) | rule_inputs) - fixed_keys)
     base_envs: list[dict[str, float]] = []
     base_vals: list[float] = []
     ast_eval_ok = True
@@ -1041,7 +1042,7 @@ def _probe_reaction_nontrivial_and_modifier_sensitive(
         rr_base_vals = []
         rr_states = []
         for _ in range(6):
-            st = {s: float(rng.uniform(0.37, 4.91)) for s in fids}
+            st = {s: float(rng.uniform(0.37, 4.91)) for s in fids if s not in fixed_species_vals}
             for b, bv0 in init_bids.items():
                 rr.model[b] = bv0
             for s, v in st.items():
@@ -1262,120 +1263,99 @@ def validate_candidate_against_scaffold(
     }
     floating_sp_list = sorted(floating_sp_set)
 
-    # Identify genuinely fixed constant/boundary species values on the actual scaffold (P0-4a)
-    dynamic_scaffold_vars: set[str] = set(floating_sp_set)
-    for i in range(cm.getNumRules()):
-        ru = cm.getRule(i)
-        if ru.isRate() and ru.getVariable():
-            dynamic_scaffold_vars.add(ru.getVariable())
-    for i in range(cm.getNumEvents()):
-        ev = cm.getEvent(i)
-        for j in range(ev.getNumEventAssignments()):
-            v_ea = ev.getEventAssignment(j).getVariable()
-            if v_ea:
-                dynamic_scaffold_vars.add(v_ea)
-    for _ in range(cm.getNumRules() + 1):
-        changed_dyn = False
-        for i in range(cm.getNumRules()):
-            ru = cm.getRule(i)
-            if ru.isAssignment() and ru.getVariable() and ru.getVariable() not in dynamic_scaffold_vars and ru.isSetMath():
-                r_ast = ru.getMath()
-                r_syms = _collect_ast_names_local(r_ast)
-                if _ast_uses_time_or_piecewise(r_ast) or bool(r_syms & dynamic_scaffold_vars):
-                    dynamic_scaffold_vars.add(ru.getVariable())
-                    changed_dyn = True
-        if not changed_dyn:
+    # Resolve the initial state before deciding which rule-governed symbols can vary.
+    initial = {**comp_vals, **param_vals}
+    for species in cm.getListOfSpecies():
+        sid = species.getId()
+        volume = comp_vals.get(species.getCompartment(), 1.0) or 1.0
+        if species.isSetInitialConcentration():
+            concentration = float(species.getInitialConcentration())
+            initial[sid] = concentration * volume if species.getHasOnlySubstanceUnits() else concentration
+        elif species.isSetInitialAmount():
+            amount = float(species.getInitialAmount())
+            initial[sid] = amount if species.getHasOnlySubstanceUnits() else amount / volume
+        else:
+            initial[sid] = 0.0
+
+    assignment_rules = {
+        rule.getVariable(): rule.getMath() for rule in cm.getListOfRules() if rule.isAssignment()
+    }
+    rate_rules = {
+        rule.getVariable(): rule.getMath() for rule in cm.getListOfRules() if rule.isRate()
+    }
+    initial_exprs = {ia.getSymbol(): ia.getMath() for ia in cm.getListOfInitialAssignments()}
+    initial_exprs.update(assignment_rules)
+    for _ in range(len(initial_exprs) + 1):
+        changed = False
+        for sym, expr in initial_exprs.items():
+            val = _eval_sbml_ast_numeric(expr, initial, func_defs)
+            if val is not None and math.isfinite(val) and val != initial.get(sym):
+                initial[sym] = val
+                changed = True
+        if not changed:
             break
 
-    fixed_species_vals: dict[str, float] = {}
-    for i in range(cm.getNumSpecies()):
-        s = cm.getSpecies(i)
-        sid = s.getId()
-        if (s.getBoundaryCondition() or s.getConstant()) and (sid not in dynamic_scaffold_vars):
-            c_sz = comp_vals.get(s.getCompartment(), 1.0)
-            c_sz_pos = c_sz if (c_sz is not None and c_sz > 0.0) else 1.0
-            if s.isSetInitialConcentration():
-                ic_v = float(s.getInitialConcentration())
-                fixed_species_vals[sid] = (ic_v * c_sz_pos) if s.getHasOnlySubstanceUnits() else ic_v
-            elif s.isSetInitialAmount():
-                ia_v = float(s.getInitialAmount())
-                fixed_species_vals[sid] = ia_v if s.getHasOnlySubstanceUnits() else (ia_v / c_sz_pos)
-            else:
-                fixed_species_vals[sid] = 0.0
-
-    # Propagate arbitrary-depth static InitialAssignments & static AssignmentRules onto fixed compartments/parameters/species (Pass 2 P0-4)
-    static_env = dict(comp_vals)
-    static_env.update(param_vals)
-    static_env.update(fixed_species_vals)
-    max_static_passes = cm.getNumInitialAssignments() + cm.getNumRules() + 4
-    for _ in range(max_static_passes):
-        changed_static = False
-        for i in range(cm.getNumInitialAssignments()):
-            ia = cm.getInitialAssignment(i)
-            sym = ia.getSymbol()
-            if sym and (sym not in dynamic_scaffold_vars) and ia.isSetMath():
-                iv = _eval_sbml_ast_numeric(ia.getMath(), static_env, func_defs)
-                if iv is not None and math.isfinite(iv):
-                    prev_iv = static_env.get(sym)
-                    if prev_iv is None or abs(iv - prev_iv) > 1e-18:
-                        changed_static = True
-                    static_env[sym] = iv
-                    if sym in p_param_ids or cm.getParameter(sym) is not None:
-                        param_vals[sym] = iv
-                    elif sym in comp_vals or cm.getCompartment(sym) is not None:
-                        comp_vals[sym] = iv
-                    elif sym in fixed_species_vals or cm.getSpecies(sym) is not None:
-                        fixed_species_vals[sym] = iv
-        for i in range(cm.getNumRules()):
-            ru = cm.getRule(i)
-            sym = "" if ru.isAlgebraic() else ru.getVariable()
-            if ru.isAssignment() and sym and (sym not in dynamic_scaffold_vars) and ru.isSetMath():
-                rv = _eval_sbml_ast_numeric(ru.getMath(), static_env, func_defs)
-                if rv is not None and math.isfinite(rv):
-                    prev_rv = static_env.get(sym)
-                    if prev_rv is None or abs(rv - prev_rv) > 1e-18:
-                        changed_static = True
-                    static_env[sym] = rv
-                    if sym in p_param_ids or cm.getParameter(sym) is not None:
-                        param_vals[sym] = rv
-                    elif sym in comp_vals or cm.getCompartment(sym) is not None:
-                        comp_vals[sym] = rv
-                    elif sym in fixed_species_vals or cm.getSpecies(sym) is not None:
-                        fixed_species_vals[sym] = rv
-        if not changed_static:
-            break
-
-    # Cross-check static InitialAssignments / AssignmentRules via authoritative RoadRunner t=0 evaluation
-    if cm.getNumInitialAssignments() > 0 or cm.getNumRules() > 0:
+    if initial_exprs or rate_rules:
         try:
             rr_static = roadrunner.RoadRunner(cand_xml)
-            for cid_s in list(comp_vals.keys()):
-                if cid_s not in dynamic_scaffold_vars:
-                    cv_rr = float(rr_static[cid_s])
-                    if math.isfinite(cv_rr):
-                        comp_vals[cid_s] = cv_rr
-                        static_env[cid_s] = cv_rr
-            for i_p in range(cm.getNumParameters()):
-                pid_s = cm.getParameter(i_p).getId()
-                if pid_s and (pid_s not in dynamic_scaffold_vars):
-                    pv_rr = float(rr_static[pid_s])
-                    if math.isfinite(pv_rr):
-                        param_vals[pid_s] = pv_rr
-                        static_env[pid_s] = pv_rr
-            for i_s in range(cm.getNumSpecies()):
-                sp_s = cm.getSpecies(i_s)
-                sid_s = sp_s.getId()
-                if sid_s and (sid_s in fixed_species_vals) and (sid_s not in dynamic_scaffold_vars):
-                    sv_rr = (
-                        float(rr_static.model[sid_s])
-                        if sp_s.getHasOnlySubstanceUnits()
-                        else float(rr_static.model[f"[{sid_s}]"])
-                    )
-                    if math.isfinite(sv_rr):
-                        fixed_species_vals[sid_s] = sv_rr
-                        static_env[sid_s] = sv_rr
+            for sym in initial:
+                species = cm.getSpecies(sym)
+                selection = f"[{sym}]" if species is not None and not species.getHasOnlySubstanceUnits() else sym
+                val = float(rr_static[selection])
+                if math.isfinite(val):
+                    initial[sym] = val
         except Exception:
-            pass
+            pass  # Use the MathML-resolved initial values if the simulator cannot evaluate them.
+
+    event_targets = {
+        assignment.getVariable()
+        for event in cm.getListOfEvents()
+        for assignment in event.getListOfEventAssignments()
+    }
+    # Keep event targets dynamic even when their continuous derivative is zero.
+    independent_vars = (floating_sp_set - assignment_rules.keys() - rate_rules.keys()) | event_targets
+    varying_rates = set(rate_rules)
+    while True:
+        dynamic_scaffold_vars = independent_vars | varying_rates
+        for _ in range(len(assignment_rules)):
+            dynamic_assignments = {
+                sym for sym, expr in assignment_rules.items()
+                if _ast_uses_time_or_piecewise(expr) or _collect_ast_names_local(expr) & dynamic_scaffold_vars
+            }
+            if dynamic_assignments <= dynamic_scaffold_vars:
+                break
+            dynamic_scaffold_vars.update(dynamic_assignments)
+
+        # Remove constant rate-rule targets and re-evaluate their dependents.
+        fixed_targets = set()
+        for sym in sorted(varying_rates - event_targets):
+            expr = rate_rules[sym]
+            variable_inputs = sorted(_collect_ast_names_local(expr) & dynamic_scaffold_vars)
+            rng_rule = np.random.default_rng(1337000)
+            for _ in range(8):
+                env = dict(initial)
+                for name in variable_inputs:
+                    env[name] = float(rng_rule.uniform(0.37, 4.91))
+                if _eval_sbml_ast_numeric(expr, env, func_defs) != 0.0:
+                    break
+            else:
+                fixed_targets.add(sym)
+        if not fixed_targets:
+            break
+        varying_rates.difference_update(fixed_targets)
+
+    fixed_species_vals = {
+        sp.getId(): initial[sp.getId()] for sp in cm.getListOfSpecies()
+        if sp.getId() not in dynamic_scaffold_vars
+    }
+    comp_vals = {
+        c.getId(): initial[c.getId()] for c in cm.getListOfCompartments()
+        if c.getId() in initial and c.getId() not in dynamic_scaffold_vars
+    }
+    param_vals = {
+        p.getId(): initial[p.getId()] for p in cm.getListOfParameters()
+        if p.getId() in initial and p.getId() not in dynamic_scaffold_vars
+    }
 
     dyn_assignment_rules: list[tuple[str, Any]] = []
     for i in range(cm.getNumRules()):
@@ -1455,8 +1435,7 @@ def validate_candidate_against_scaffold(
         shared_float_draws = [
             {
                 sp: float(rng_net.uniform(0.37, 4.91))
-                for sp in floating_sp_list
-                if (sp not in fixed_species_vals) and (sp not in dyn_ar_net_targets)
+                for sp in sorted(dynamic_scaffold_vars - dyn_ar_net_targets)
             }
             for _ in range(K_net)
         ]

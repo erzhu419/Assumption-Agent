@@ -52,7 +52,6 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
-import threading
 import time
 import traceback
 from typing import Any, Iterable, Sequence
@@ -65,6 +64,7 @@ from hegel_v2_scigym.llm_interface import (
     TRUNCATION_MARKER,
     CodexCLIZl701465Client,
     ScriptedMockLLMClient,
+    reserve_persistent_launch_slot,
 )
 from hegel_v2_scigym.paid_six_arm_runner import (
     PipeOracleBrokerClient,
@@ -131,7 +131,6 @@ V21_CHECKPOINT_HMAC_SECRET_NAME = "v21_checkpoint_hmac_secret.json"
 DEFAULT_V21_ZERO_PAID_DIR = WORKTREE / "workflow" / "04_execution" / "clock5_12_v21_zero_paid"
 DEFAULT_V21_PILOT10B_DIR = WORKTREE / "workflow" / "04_execution" / "clock5_12_v21_pilot10b"
 PILOT10B_GLOBAL_LEDGER_PATH = DEFAULT_V21_PILOT10B_DIR / "pilot10b_live_global_cli_launch_ledger.jsonl"
-_PARENT_LAUNCH_LEDGER_LOCK = threading.Lock()
 
 _FORBIDDEN_RELEASE_MANIFEST_KEYS: frozenset[str] = frozenset({
     "secret_hex",
@@ -219,7 +218,9 @@ class V21PipeOracleBrokerClient(PipeOracleBrokerClient):
         if not isinstance(resp, dict) or not resp.get("ok"):
             err = resp.get("error", "launch_slot_reservation_failed") if isinstance(resp, dict) else repr(resp)
             raise RuntimeError(f"Parent live-launch slot reservation RPC failed: {err}")
-        return bool(resp.get("allowed", False)), int(resp.get("count", 0))
+        if resp.get("reason") == "duplicate_slot_already_reserved":
+            raise RuntimeError("duplicate_slot_already_reserved")
+        return bool(resp["admitted"]), int(resp["count"])
 
 
 def _parent_reserve_global_launch_slot(
@@ -231,43 +232,19 @@ def _parent_reserve_global_launch_slot(
     slot: int,
     model: str,
     effort: str,
-) -> tuple[bool, int]:
-    """
-    Atomically reserves 1 live CLI launch slot strictly inside the parent evaluator process so
-    workers never receive `launch_ledger_path` or observe cross-episode launch logs!
-    """
-    with _PARENT_LAUNCH_LEDGER_LOCK:
-        launch_ledger_path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            import fcntl as _fcntl
-        except ImportError:
-            _fcntl = None  # type: ignore[assignment]
-        with open(launch_ledger_path, "a+", encoding="utf-8") as fh:
-            if _fcntl is not None:
-                _fcntl.flock(fh.fileno(), _fcntl.LOCK_EX)
-            try:
-                fh.seek(0)
-                existing = sum(1 for line in fh if line.strip())
-                if existing >= max_global_launches:
-                    return False, existing
-                entry = {
-                    "ts": datetime.now(timezone.utc).isoformat(),
-                    "account": PINNED_CODEX_ACCOUNT,
-                    "episode_handle": str(episode_handle),
-                    "model_id": str(episode_handle),
-                    "arm": str(arm),
-                    "slot": int(slot),
-                    "model": str(model),
-                    "effort": str(effort),
-                }
-                fh.seek(0, os.SEEK_END)
-                fh.write(json.dumps(entry) + "\n")
-                fh.flush()
-                os.fsync(fh.fileno())
-                return True, existing + 1
-            finally:
-                if _fcntl is not None:
-                    _fcntl.flock(fh.fileno(), _fcntl.LOCK_UN)
+) -> dict[str, Any]:
+    """Reserve a paid slot against the parent-owned ledger before authorizing a launch."""
+    entry = {
+        "ts": datetime.now(timezone.utc).isoformat(),
+        "account": PINNED_CODEX_ACCOUNT,
+        "episode_handle": episode_handle,
+        "model_id": episode_handle,
+        "arm": arm,
+        "slot": slot,
+        "model": model,
+        "effort": effort,
+    }
+    return reserve_persistent_launch_slot(launch_ledger_path, entry, max_global_launches)
 
 
 _WORKER_FORBIDDEN_PATH_TOKENS: tuple[str, ...] = (
@@ -332,6 +309,16 @@ def _compute_release_manifest_core_sha256(core_obj: dict[str, Any]) -> str:
     return hashlib.sha256(canonical_bytes).hexdigest()
 
 
+def _compute_executable_code_sha256() -> str:
+    """Hash sorted package module names and source bytes with unambiguous length prefixes."""
+    digest = hashlib.sha256()
+    for path in sorted(Path(__file__).resolve().parent.glob("*.py")):
+        for field in (path.name.encode("utf-8"), path.read_bytes()):
+            digest.update(len(field).to_bytes(8, "big"))
+            digest.update(field)
+    return digest.hexdigest()
+
+
 def build_v21_frozen_release_manifest_payload(
     *,
     v21_split: dict[str, Any],
@@ -368,6 +355,7 @@ def build_v21_frozen_release_manifest_payload(
 
     core_payload: dict[str, Any] = {
         "schema_version": "hegel_v21_frozen_release_manifest_v2_dialectical",
+        "executable_code_sha256": _compute_executable_code_sha256(),
         "version": "v2.1",
         "architecture": "counterexample_driven_dialectical_synthesis_no_tplus",
         "tplus_cross_model_transfer_enabled": False,
@@ -465,6 +453,11 @@ def verify_v21_frozen_release_manifest_or_raise(
 
     checks = [
         (
+            "executable_code_sha256",
+            manifest_on_disk.get("executable_code_sha256"),
+            expected_manifest["executable_code_sha256"],
+        ),
+        (
             "schema_version",
             manifest_on_disk.get("schema_version"),
             expected_manifest["schema_version"],
@@ -503,6 +496,7 @@ def verify_v21_frozen_release_manifest_or_raise(
     return {
         "verified": True,
         "release_manifest_sha256": claimed_sha,
+        "executable_code_sha256": expected_manifest["executable_code_sha256"],
         "split_sha256": expected_manifest["frozen_v21_source_split"]["split_sha256"],
         "panel_manifest_sha256": expected_manifest["v21_eval_panel_commitment"]["manifest_sha256"],
         "secret_commitment_sha256": expected_manifest["v21_eval_panel_commitment"]["secret_commitment_sha256"],
@@ -592,6 +586,7 @@ def _load_valid_v21_checkpoint(
     expected_effort: str,
     expected_manifest_sha256: str,
     expected_release_manifest_sha256: str,
+    expected_executable_code_sha256: str,
     expected_partial_xml: str,
     hmac_secret_hex: str,
     expected_slots: int,
@@ -615,6 +610,7 @@ def _load_valid_v21_checkpoint(
         or not expected_episode_handle
         or not expected_manifest_sha256
         or not expected_release_manifest_sha256
+        or not expected_executable_code_sha256
         or not hmac_secret_hex
         or not expected_partial_xml
     ):
@@ -640,6 +636,8 @@ def _load_valid_v21_checkpoint(
         if data.get("panel_manifest_sha256") != expected_manifest_sha256:
             return None
         if data.get("release_manifest_sha256") != expected_release_manifest_sha256:
+            return None
+        if data.get("executable_code_sha256") != expected_executable_code_sha256:
             return None
         if data.get("expected_slots") != expected_slots:
             return None
@@ -1334,6 +1332,7 @@ def _execute_cells_out_of_process_and_score(
     panels_by_model: dict[str, dict[str, Any]],
     panel_manifest_sha256: str,
     release_manifest_sha256: str,
+    executable_code_sha256: str,
     hmac_secret_hex: str,
     exported_v20_banks_by_model: dict[str, dict[str, Any]],
     checkpoint_dir: Path,
@@ -1410,6 +1409,7 @@ def _execute_cells_out_of_process_and_score(
             expected_effort=str(t_spec["effort"]),
             expected_manifest_sha256=str(t_spec["panel_manifest_sha256"]),
             expected_release_manifest_sha256=release_manifest_sha256,
+            expected_executable_code_sha256=executable_code_sha256,
             expected_partial_xml=p_xml_for_ckpt,
             hmac_secret_hex=hmac_secret_hex,
             expected_slots=int(t_spec["expected_slots"]),
@@ -1479,7 +1479,6 @@ def _execute_cells_out_of_process_and_score(
                 "worker_action_menu": worker_action_menu,
                 "relabeled_locked_sha256": None,
                 "parent_predispatch_audits": 0,
-                "reserved_live_slots": set(),
                 "task": t_spec,
             }
 
@@ -1580,10 +1579,7 @@ def _execute_cells_out_of_process_and_score(
                     if not isinstance(raw_slot, int) or isinstance(raw_slot, bool) or raw_slot < 0 or raw_slot >= exp_s:
                         conn.send({"ok": False, "error": f"invalid_slot_index:{raw_slot!r}"})
                         continue
-                    if int(raw_slot) in slot_info["reserved_live_slots"]:
-                        conn.send({"ok": False, "error": f"duplicate_slot_reservation:{raw_slot}"})
-                        continue
-                    allowed_l, count_l = _parent_reserve_global_launch_slot(
+                    reservation = _parent_reserve_global_launch_slot(
                         launch_ledger_path=launch_ledger_path,
                         max_global_launches=int(max_global_launches or 240),
                         episode_handle=str(t_spec["episode_handle"]),
@@ -1592,9 +1588,7 @@ def _execute_cells_out_of_process_and_score(
                         model=str((req_meta or {}).get("model") or "gpt-6.2-sol"),
                         effort=str(t_spec["effort"]),
                     )
-                    if allowed_l:
-                        slot_info["reserved_live_slots"].add(int(raw_slot))
-                    conn.send({"ok": True, "allowed": bool(allowed_l), "count": int(count_l)})
+                    conn.send({"ok": True, **reservation})
                 elif op == "lock_submission":
                     _, worker_xml, _ = msg
                     slot_info["relabeled_locked_sha256"] = (
@@ -1664,6 +1658,7 @@ def _execute_cells_out_of_process_and_score(
                         "arm": t_spec["arm"],
                         "effort": t_spec["effort"],
                         "release_manifest_sha256": release_manifest_sha256,
+                        "executable_code_sha256": executable_code_sha256,
                         "panel_manifest_sha256": t_spec["panel_manifest_sha256"],
                         "expected_slots": exp_slots,
                         "actual_slots": int(cell_res["actual_slots"]),
@@ -1736,6 +1731,7 @@ def _execute_cells_out_of_process_and_score(
             expected_effort=str(t_spec["effort"]),
             expected_manifest_sha256=str(t_spec["panel_manifest_sha256"]),
             expected_release_manifest_sha256=release_manifest_sha256,
+            expected_executable_code_sha256=executable_code_sha256,
             expected_partial_xml=p_xml_for_ckpt,
             hmac_secret_hex=hmac_secret_hex,
             expected_slots=int(t_spec["expected_slots"]),
@@ -1869,7 +1865,8 @@ def run_v21_pipeline(
     Main entry point for `run_clock5_12_v21.py`:
       - `--mode zero_paid_admission` (0 paid calls!): executes synthetic architectural-leverage suite,
         frozen `10A / 10B / Final-15` whole-family split & fresh panel commitment verification,
-        frozen v2.1 connected 2-reaction donor bank build (0 truth XML / 0 hidden scores),
+        anonymized v2.0 donor bank for the historical Stage 0.5 twin control only
+        (v2.1 sets `tplus_cross_model_transfer_enabled=False`),
         v2.1 engine-matched controls + non-saturation check on Pilot-10A, and 6-arm mock parity on Pilot-10A!
       - `--mode pilot10b_live`: STRICTLY gated behind `authorize_pilot10b_spend=True` and
         `CODEX_ROUTER_ACCOUNT=zl701465` (`CODEX_ROUTER_BACKUP_AUTO_REDEEM=0`), with dedicated
@@ -1959,8 +1956,12 @@ def run_v21_pipeline(
         # Run 100% synthetic zero-paid Dialectical architectural-leverage suite
         syn_report: dict[str, Any] | None = None
         if not skip_synthetic_in_smoke:
-            syn_out_path = eff_ckpt_dir.parent / "v21_synthetic_admission_report.json"
-            syn_report = run_v21_synthetic_admission_suite(output_path=syn_out_path)
+            syn_dir = eff_ckpt_dir.parent if checkpoint_dir is not None else (
+                exec_dir.parent / "clock5_12_v21_zero_paid_admission"
+            )
+            syn_report = run_v21_synthetic_admission_suite()
+            syn_report["release_manifest_sha256"] = release_manifest_sha
+            _atomic_write_json(syn_dir / "v21_synthetic_admission_report.json", syn_report)
             if not syn_report.get("all_passed", False):
                 raise RuntimeError(f"v2.1 synthetic architectural-leverage admission FAILED: {syn_report}")
 
@@ -2003,6 +2004,7 @@ def run_v21_pipeline(
             panels_by_model=p10a_panel_pack["panels_by_model"],
             panel_manifest_sha256=p10a_manifest_sha,
             release_manifest_sha256=release_manifest_sha,
+            executable_code_sha256=release_manifest_receipt["executable_code_sha256"],
             hmac_secret_hex=hmac_secret_hex,
             exported_v20_banks_by_model=exp_v20_by_mid,
             checkpoint_dir=eff_ckpt_dir,
@@ -2164,6 +2166,7 @@ def run_v21_pipeline(
         panels_by_model=panels_10b,
         panel_manifest_sha256=v21_manifest_sha,
         release_manifest_sha256=release_manifest_sha,
+        executable_code_sha256=release_manifest_receipt["executable_code_sha256"],
         hmac_secret_hex=hmac_secret_hex,
         exported_v20_banks_by_model=exp_v20_10b,
         checkpoint_dir=eff_ckpt_dir,
