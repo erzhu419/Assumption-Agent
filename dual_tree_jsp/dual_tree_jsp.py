@@ -12,7 +12,7 @@ from .instances import (JSPInstance, PACKAGE, SOURCE, guard_name, guard_unsealed
                         load_instance, verify_schedule)
 from .policies import POLICY_NAMES, run_policy
 from .propagator import classical_fixpoint
-from .resolution import (InvalidBoundError, extract_fragments, proof_from_dict,
+from .resolution import (InvalidBoundError, extract_proof_structure, proof_from_dict,
                          verify_resolution_proof)
 from .scheduling import (Schedule, _critical_structure, _removals,
                          extract_incumbent_and_blocks, solve_under_partial_order)
@@ -47,13 +47,16 @@ def _mining_params(time_limit_s, blocks_per_instance, max_checks):
                 max_checks=max_checks, seed=42, incumbent_workers=4)
 
 
-def block_receipt(inst, block):
+def block_receipt(inst, block, diagnostics):
     guard_unsealed(inst)
     return dict(source_name=inst.name, source_hash=inst.sha256,
+                block_id=_identity((inst.sha256, block.critical_block)),
                 deadline=block.deadline, critical_block=list(block.critical_block),
                 base_arcs=sorted(block.base_arcs), removed_arcs=sorted(block.removed_arcs),
                 incumbent_starts=list(block.incumbent.starts),
-                incumbent_makespan=block.incumbent.makespan)
+                incumbent_makespan=block.incumbent.makespan,
+                best_incumbent_makespan=diagnostics["best_incumbent_makespan"],
+                incumbent_trace_summary=diagnostics["incumbent_trace_summary"])
 
 
 def mine_jsp_donor_bank(instances=SOURCE, *, time_limit_s=5., blocks_per_instance=16,
@@ -83,8 +86,9 @@ def mine_jsp_donor_bank(instances=SOURCE, *, time_limit_s=5., blocks_per_instanc
             result = run_policy(inst, block, "Generic_Target_Only", max_checks=max_checks)
             checks += result["checks"]
             if result["hit"]:
-                receipt = block_receipt(inst, block)
+                receipt = block_receipt(inst, block, extraction.diagnostics)
                 receipt.update(proof=result["proof"], fragments=result["fragments"],
+                               cross_branch=result["cross_branch"],
                                depth=result["depth"], checks=result["checks"])
                 receipt["source_id"] = _identity(receipt)
                 bank["records"].append(receipt)
@@ -97,8 +101,13 @@ def mine_jsp_donor_bank(instances=SOURCE, *, time_limit_s=5., blocks_per_instanc
     return bank
 
 
-def _verify_source_receipt(receipt, inst):
+def _verify_source_receipt(receipt, inst, max_checks):
     guard_unsealed(inst)
+    checks = receipt.get("checks")
+    if type(max_checks) is not int or not 0 < max_checks <= 256:
+        raise ValueError("invalid source check cap")
+    if type(checks) is not int or not 0 < checks <= max_checks:
+        raise InvalidBoundError("source discovery checks outside the integer check cap")
     if receipt["source_hash"] != inst.sha256 or receipt["source_id"] != _identity(
             {k: v for k, v in receipt.items() if k != "source_id"}):
         raise InvalidBoundError("source proof identity mismatch")
@@ -116,8 +125,10 @@ def _verify_source_receipt(receipt, inst):
     proof = proof_from_dict(receipt["proof"])
     depth, _ = verify_resolution_proof(inst, base, deadline, proof, min_depth=2)
     root = classical_fixpoint(inst, base, deadline)
-    fragments = extract_fragments(inst, proof, root, deadline, receipt["critical_block"], starts)
-    if depth != receipt["depth"] or _identity(fragments) != _identity(receipt["fragments"]):
+    fragments, cross_branch = extract_proof_structure(
+        inst, proof, root, deadline, receipt["critical_block"], starts)
+    if (depth != receipt["depth"] or _identity(fragments) != _identity(receipt["fragments"])
+            or _identity(cross_branch) != _identity(receipt.get("cross_branch"))):
         raise InvalidBoundError("source fragment mismatch")
     if solve_under_partial_order(inst, base, deadline).status != "INFEASIBLE":
         raise InvalidBoundError("source CP-SAT did not confirm refutation")
@@ -139,13 +150,24 @@ def load_or_mine_bank(path, time_limit_s, blocks_per_instance, max_checks):
         if bank["sources"][name]["sha256"] != load_instance(name).sha256:
             raise ValueError("donor cache benchmark mismatch")
     ids = set()
+    critical_blocks = set()
     counts = Counter()
     for receipt in bank["records"]:
         name = receipt["source_name"]
         guard_name(name)
         if name not in SOURCE or receipt["source_id"] in ids:
             raise ValueError("invalid source proof provenance")
-        _verify_source_receipt(receipt, load_instance(name))
+        key = (name, tuple(receipt["critical_block"]))
+        if key in critical_blocks:
+            raise ValueError("duplicate source critical block")
+        critical_blocks.add(key)
+        diagnostics = bank["sources"][name]["extraction"]
+        if (receipt["block_id"] != _identity((receipt["source_hash"], key[1]))
+                or receipt["incumbent_makespan"] != receipt["best_incumbent_makespan"]
+                or receipt["best_incumbent_makespan"] != diagnostics["best_incumbent_makespan"]
+                or receipt["incumbent_trace_summary"] != diagnostics["incumbent_trace_summary"]):
+            raise ValueError("source receipt does not match its extraction")
+        _verify_source_receipt(receipt, load_instance(name), max_checks)
         ids.add(receipt["source_id"])
         counts[name] += 1
     if any(counts[n] != bank["sources"][n]["hits"] for n in SOURCE):
@@ -165,7 +187,8 @@ def evaluate_instance(inst, bank, *, time_limit_s, blocks_per_instance, max_chec
                                     bank=bank if name == "Donor_DualTree_Skeleton" else None,
                                     max_checks=max_checks)
                    for name in POLICY_NAMES}
-        rows.append(dict(block_id=_identity(sorted(block.removed_arcs)), **block_receipt(inst, block),
+        rows.append(dict(**block_receipt(inst, block, extraction.diagnostics),
                          eligible_pairs=len(block.eligible_pairs), common_checks=len(block.initial_probes),
                          policies=results))
-    return dict(name=inst.name, sha256=inst.sha256, extraction=extraction.diagnostics, blocks=rows)
+    return dict(name=inst.name, sha256=inst.sha256, extraction=extraction.diagnostics,
+                evaluation_complete=True, blocks=rows)

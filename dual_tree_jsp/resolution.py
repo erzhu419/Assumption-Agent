@@ -253,8 +253,8 @@ class StructuralContext:
         return skeleton, order
 
 
-def extract_fragments(inst, proof, root_fixpoint, deadline, critical_block, starts):
-    """Extract one fragment per live child of an independently verified proof."""
+def extract_proof_structure(inst, proof, root_fixpoint, deadline, critical_block, starts):
+    """Describe the root-to-child fragments and the relation between child pivots."""
     guard_unsealed(inst)
     if not isinstance(proof, SplitRefutation) or root_fixpoint.infeasible:
         raise InvalidBoundError("a live root split is required")
@@ -268,4 +268,19 @@ def extract_fragments(inst, proof, root_fixpoint, deadline, critical_block, star
                             root_follows_incumbent=bool(starts[arc[0]] < starts[arc[1]])))
     if not out:
         raise InvalidBoundError("no second pivot in proof")
-    return out
+    cross_branch = None
+    if len(out) == 2:
+        left, right = proof.left_child.pivot, proof.right_child.pivot
+        # Label the branches by the incumbent so reversing the root exchanges
+        # tree positions without changing the directed job-chain relation.
+        first, second = (left, right) if out[0]["root_follows_incumbent"] else (right, left)
+        relation, order = ctx.describe(first, second)
+        cross_branch = dict(same_second_pivot=(left == right),
+                            skeleton=relation.as_record(), positive_order=list(order))
+    return out, cross_branch
+
+
+def extract_fragments(inst, proof, root_fixpoint, deadline, critical_block, starts):
+    """Extract one fragment per live child of an independently verified proof."""
+    fragments, _ = extract_proof_structure(inst, proof, root_fixpoint, deadline, critical_block, starts)
+    return fragments

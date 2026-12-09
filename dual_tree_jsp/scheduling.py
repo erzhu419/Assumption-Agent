@@ -279,17 +279,17 @@ def _admit(inst, full, removed, critical_block, schedule, max_checks, diag):
 
 def extract_incumbent_and_blocks(inst, time_limit_s=5.0, blocks_per_instance=16, max_checks=256):
     guard_unsealed(inst)
-    if time_limit_s <= 0 or not 1 <= blocks_per_instance <= 16 or not 1 <= max_checks <= 256:
+    if (time_limit_s <= 0 or not 1 <= blocks_per_instance <= 16
+            or type(max_checks) is not int or not 1 <= max_checks <= 256):
         raise ValueError("invalid incumbent time, block count or check cap")
     started = time.process_time()
     wall_start = time.monotonic()
-    diag = dict(incumbents=0, noncritical_incumbents=0, critical_blocks=0, candidates=0,
+    diag = dict(requested_blocks_per_instance=blocks_per_instance,
+                noncritical_incumbents=0, critical_blocks=0, candidates=0,
                 duplicate_removals=0, closed_by_classical=0, closure_reasons={},
                 insufficient_live_pairs=0, eligibility_budget_exhausted=0, fixpoint_calls=0,
                 solver_wall_s=0.0, solver_cpu_s=0.0, solver_statuses=[])
-    selected, traces = [], []
-    accepted_removals = set()
-    attempted = {}
+    traces = []
     solver_allowance = time_limit_s
     for restart in range(3):
         if solver_allowance <= 0.01:
@@ -301,32 +301,48 @@ def extract_incumbent_and_blocks(inst, time_limit_s=5.0, blocks_per_instance=16,
         diag["solver_statuses"].append(status)
         solver_allowance -= elapsed
         traces.extend(trace)
-        diag["incumbents"] += len(trace)
-        for schedule in reversed(trace):
-            order, full, critical = _critical_structure(inst, schedule)
-            seen = attempted.setdefault((full, schedule.makespan), set())
-            diag["critical_blocks"] += len(critical)
-            if not critical:
-                diag["noncritical_incumbents"] += 1
-            for block in critical:
-                for removed in _removals(inst, order, block):
-                    if removed in seen or removed in accepted_removals:
-                        diag["duplicate_removals"] += 1
-                        continue
-                    seen.add(removed)
-                    diag["candidates"] += 1
-                    task = _admit(inst, full, removed, block, schedule, max_checks, diag)
-                    if task is not None:
-                        accepted_removals.add(removed)
-                        selected.append(task)
-                        if len(selected) == blocks_per_instance:
-                            break
-                if len(selected) == blocks_per_instance:
+
+    # All restarts share one incumbent deadline. Only best witnesses can supply
+    # blocks so every receipt can replay its guard and best_U - 1 together.
+    best = min((s.makespan for s in traces), default=None)
+    diag["incumbents"] = len(traces)
+    diag["best_incumbent_makespan"] = best
+    diag["incumbent_trace_summary"] = [traces[0].makespan if traces else None, best, len(traces)]
+    selected = []
+    accepted_blocks = set()
+    accepted_removals = set()
+    attempted = {}
+    for schedule in traces:
+        if schedule.makespan != best:
+            continue
+        order, full, critical = _critical_structure(inst, schedule)
+        seen = attempted.setdefault(full, set())
+        diag["critical_blocks"] += len(critical)
+        if not critical:
+            diag["noncritical_incumbents"] += 1
+        for critical_block in critical:
+            block = tuple(critical_block)
+            if block in accepted_blocks:
+                continue
+            for removed in _removals(inst, order, block):
+                if removed in seen or removed in accepted_removals:
+                    diag["duplicate_removals"] += 1
+                    continue
+                seen.add(removed)
+                diag["candidates"] += 1
+                task = _admit(inst, full, removed, block, schedule, max_checks, diag)
+                if task is not None:
+                    accepted_blocks.add(block)
+                    accepted_removals.add(removed)
+                    selected.append(task)
                     break
             if len(selected) == blocks_per_instance:
                 break
         if len(selected) == blocks_per_instance:
             break
+    diag["extraction_complete"] = bool(traces)
+    diag["distinct_critical_blocks_accepted"] = len(accepted_blocks)
+    diag["surviving_distinct_blocks"] = len(accepted_blocks)
     diag["accepted"] = len(selected)
     diag["common_checks_per_accepted_block"] = [len(b.initial_probes) for b in selected]
     diag["eligibility_rejected"] = diag["insufficient_live_pairs"] + diag["eligibility_budget_exhausted"]

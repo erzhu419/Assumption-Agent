@@ -12,7 +12,7 @@ from ortools.sat.python import cp_model
 import pytest
 
 from . import policies, propagator, resolution, scheduling
-from .dual_tree_jsp import evaluate_instance, mine_jsp_donor_bank
+from .dual_tree_jsp import _identity, _verify_source_receipt, evaluate_instance, mine_jsp_donor_bank
 from .instances import (DEV, DEV_SANITY, SEALED_TARGET_INSTANCES, SOURCE, audit_splits,
                         load_instance, parse_jsp_file, verify_schedule)
 from .propagator import classical_fixpoint, classical_lower_bound
@@ -79,6 +79,71 @@ def _oracle(inst, arcs, deadline, violation=None):
     status = solver.solve(model)
     assert status in (cp_model.INFEASIBLE, cp_model.OPTIMAL)
     return status == cp_model.OPTIMAL
+
+
+@pytest.mark.parametrize("cap", [255.5, 256.0, True, False, 0, 257])
+def test_policy_and_extraction_reject_invalid_check_caps(cap):
+    inst = load_instance("ft06")
+    with pytest.raises(ValueError):
+        policies.run_policy(inst, None, policies.GENERIC, max_checks=cap)
+    with pytest.raises(ValueError):
+        extract_incumbent_and_blocks(inst, max_checks=cap)
+
+
+@pytest.mark.parametrize("checks", [0, -1, 10, 9.0, True, False, None])
+def test_source_receipt_requires_integer_discovery_checks_within_mining_cap(checks):
+    inst = load_instance("ft06")
+    receipt = dict(source_hash=inst.sha256, checks=checks)
+    receipt["source_id"] = _identity(receipt)
+    with pytest.raises(InvalidBoundError, match="discovery checks"):
+        _verify_source_receipt(receipt, inst, max_checks=9)
+
+
+def test_distinct_donor_child_pivots_do_not_match_one_reused_target_pivot():
+    inst = load_instance("ft06")
+    base = frozenset({(3, 11), (21, 3), (32, 14), (32, 23), (34, 5)})
+    deadline = 56
+    root_pivot, distinct, reused = (1, 19), (12, 24), (8, 26)
+    witness = solve_under_partial_order(inst, base, deadline + 1).schedule
+    root = classical_fixpoint(inst, base, deadline)
+
+    def child(arc, pivot):
+        leaves = []
+        for direction in (pivot, pivot[::-1]):
+            path = frozenset({arc, direction})
+            fp = classical_fixpoint(inst, base | path, deadline)
+            leaves.append(LeafRefutation(path, deadline, fp.proven_lb, fp.reason))
+        return SplitRefutation(pivot, *leaves, min(leaf.proven_lb for leaf in leaves))
+
+    left, right = child(root_pivot, distinct), child(root_pivot[::-1], reused)
+    proof = SplitRefutation(root_pivot, left, right, min(left.proven_lb, right.proven_lb))
+    assert verify_resolution_proof(inst, base, deadline, proof, min_depth=2) == (2, 57)
+    fragments, relation = resolution.extract_proof_structure(
+        inst, proof, root, deadline, root_pivot, witness.starts)
+    assert not relation["same_second_pivot"] and relation["skeleton"]["job_chain_couplings"]
+    receipt = dict(source_id="distinct", fragments=fragments, cross_branch=relation)
+
+    # Both second pivots remain distinct, but exchanging them reverses a job-chain coupling.
+    exchanged = replace(proof, left_child=child(root_pivot, reused),
+                         right_child=child(root_pivot[::-1], distinct))
+    assert verify_resolution_proof(inst, base, deadline, exchanged, min_depth=2) == (2, 57)
+    other_fragments, other_relation = resolution.extract_proof_structure(
+        inst, exchanged, root, deadline, root_pivot, witness.starts)
+    assert other_fragments == fragments and not other_relation["same_second_pivot"]
+    sources = policies._BankIndex({"records": [receipt]})
+    whole, positive = policies._whole_keys(other_fragments, other_relation)
+    assert whole not in sources.whole_proofs and positive not in sources.whole_positive
+
+    block = RelaxedBlock(base, frozenset(), root_pivot, deadline, witness, (root_pivot, reused),
+                         root, {frozenset(): root}, 0.)
+    target = policies.run_policy(inst, block, policies.DONOR, bank={"records": [receipt]})
+    assert target["hit"] and target["cp_status"] == "INFEASIBLE"
+    assert target["fragments"] == fragments and target["cross_branch"]["same_second_pivot"]
+    assert not target["source_matched"] and target["positive_source_ids"] == []
+
+    matching = dict(source_id="reused", fragments=target["fragments"], cross_branch=target["cross_branch"])
+    matched = policies.run_policy(inst, block, policies.DONOR, bank={"records": [receipt, matching]})
+    assert matched["source_ids"] == matched["positive_source_ids"] == ["reused"]
 
 
 @pytest.mark.parametrize("name", ["ft06", "abz5"])
@@ -243,6 +308,11 @@ def test_schedule_verification_and_cp_witness():
 @pytest.mark.parametrize("name", ["ft06", "abz5"])
 def test_three_matched_policies_cap_and_accounting(name, monkeypatch):
     inst = load_instance(name)
+    # Supply a verified witness with two surviving blocks so this exercises all arms.
+    starts, span = _greedy(inst, random.Random(42))
+    trace = [Schedule(tuple(starts), span)]
+    monkeypatch.setattr(scheduling, "_incumbent_trace",
+                        lambda inst, seconds, restart: (trace, "FEASIBLE", seconds))
     calls = []
     def counted(inst, arcs, deadline):
         calls.append(deadline)
@@ -251,11 +321,15 @@ def test_three_matched_policies_cap_and_accounting(name, monkeypatch):
         monkeypatch.setattr(mod, "classical_fixpoint", counted)
     row = evaluate_instance(inst, {"records": []}, time_limit_s=1., blocks_per_instance=2, max_checks=256)
     diag = row["extraction"]
-    assert len(row["blocks"]) == 2
+    assert len({tuple(b["critical_block"]) for b in row["blocks"]}) == len(row["blocks"]) == 2
+    assert row["evaluation_complete"] and diag["extraction_complete"]
+    assert diag["distinct_critical_blocks_accepted"] == diag["surviving_distinct_blocks"] == 2
     assert diag["candidates"] == diag["accepted"] + diag["eligibility_rejected"] + diag["closed_by_classical"]
     expected = diag["fixpoint_calls"]
     for block in row["blocks"]:
         assert 4 <= len(block["removed_arcs"]) <= 8 and block["eligible_pairs"] >= 2
+        assert block["incumbent_trace_summary"] == [span, span, 1]
+        assert block["deadline"] + 1 == block["best_incumbent_makespan"] == span
         assert verify_schedule(inst, block["incumbent_starts"], block["deadline"]+1)
         for policy, res in block["policies"].items():
             common = block["common_checks"]
@@ -401,33 +475,214 @@ def test_four_corner_proof_and_input_cycle():
     assert verify_resolution_proof(inst, cycle, 1000, proof_from_dict(data)) == (0, fp.proven_lb)
 
 
-def test_formal_gate_counts_and_tied_check_indices():
-    # Arithmetic-only fixtures. No development instance is loaded or solved.
-    def row(name, hit_count):
-        blocks = []
-        for j in range(16):
-            arms = {}
-            for policy in policies.POLICY_NAMES:
-                hit = policy == policies.DONOR and j < hit_count
-                arms[policy] = dict(hit=hit, source_matched=hit, cpu_s=1., checks=12,
-                                    hit_check=12 if hit else None, depth=2 if hit else None,
-                                    invalid_bounds=0, first_shaving_check=None)
-            blocks.append(dict(block_id=str(j), common_checks=5, policies=arms))
-        return dict(name=name, blocks=blocks)
-    rows = [row(name, 2 if i < 4 else 0) for i, name in enumerate(DEV)]
+def _gate_row(name, hit_count=0, block_count=16):
+    """Arithmetic-only receipts. No development benchmark is loaded or solved."""
+    blocks = []
+    for j in range(block_count):
+        arms = {}
+        for policy in policies.POLICY_NAMES:
+            hit = policy == policies.DONOR and j < hit_count
+            arms[policy] = dict(hit=hit, source_matched=hit, cpu_s=1.25, initial_cpu_s=.25,
+                                checks=12 if hit else 16, hit_check=12 if hit else None,
+                                depth=2 if hit else None, invalid_bounds=0, first_shaving_check=None)
+        blocks.append(dict(block_id=str(j), critical_block=[2*j, 2*j+1], common_checks=5,
+                           deadline=54, incumbent_makespan=55, best_incumbent_makespan=55,
+                           incumbent_trace_summary=[57, 55, 2], policies=arms))
+    return dict(name=name, evaluation_complete=True, blocks=blocks,
+                extraction=dict(extraction_complete=True, requested_blocks_per_instance=16,
+                                accepted=block_count, distinct_critical_blocks_accepted=block_count,
+                                surviving_distinct_blocks=block_count, best_incumbent_makespan=55,
+                                incumbent_trace_summary=[57, 55, 2], closed_by_classical=20, cpu_s=8.))
+
+
+def test_formal_gate_thresholds_and_complete_cohort():
+    rows = [_gate_row(name, 2 if i < 4 else 0) for i, name in enumerate(DEV)]
     result = summarize(rows, 16, 256, 1.25)
     assert result["formal_gate_eligible"] and result["passed"]
-    assert result["donor_distinct_hits"] == 8 and result["donor_distinct_instances"] == 4
+    assert result["donor_useful_hits"] == result["donor_raw_hits"] == 8
+    assert result["donor_useful_instances"] == 4
     assert result["donor_before_shaving_and_target_only_blocks"] == 8
-    rows[0]["blocks"][0]["policies"][policies.GENERIC]["first_shaving_check"] = 12
-    assert summarize(rows, 16, 256, 1.25)["donor_before_shaving_and_target_only_blocks"] == 7
-    rows[0]["blocks"][1]["policies"][policies.DONOR]["first_shaving_check"] = 6
-    assert summarize(rows, 16, 256, 1.25)["donor_before_shaving_and_target_only_blocks"] == 6
-    sanity = summarize(rows + [row("abz5", 16)], 16, 256, 1.25)
-    assert not sanity["formal_gate_eligible"] and sanity["donor_distinct_hits"] == 8
-    for block in rows[0]["blocks"][:5]:
-        block["policies"][policies.GENERIC].update(hit=True, hit_check=12, depth=2)
-    assert not summarize(rows, 16, 256, 1.25)["passed"]  # 8 hits < 2 x 5, matched CPU
+    sanity = summarize(rows + [_gate_row("abz5", 16)], 16, 256, 1.25)
+    assert not sanity["formal_gate_eligible"] and sanity["donor_useful_hits"] == 8
+    assert not summarize(rows[:-1], 16, 256, 1.25)["formal_gate_eligible"]
+    fewer_instances = [_gate_row(name, 4 if i < 2 else 0) for i, name in enumerate(DEV)]
+    assert not summarize(fewer_instances, 16, 256, 1.25)["passed"]
+    arms = rows[0]["blocks"][0]["policies"]
+    arms[policies.DONOR]["source_matched"] = False
+    unmatched = summarize(rows, 16, 256, 1.25)
+    assert unmatched["donor_raw_hits"] == 8 and unmatched["donor_useful_hits"] == 7
+    assert not unmatched["passed"]
+    arms[policies.DONOR]["source_matched"] = True
+    arms[policies.RANDOM]["invalid_bounds"] = 1
+    assert not summarize(rows, 16, 256, 1.25)["passed"]
+    arms[policies.RANDOM]["invalid_bounds"] = 0
     rows[0]["blocks"].pop()
     assert not summarize(rows, 16, 256, 1.25)["formal_gate_eligible"]
-    assert not summarize([row(name, 0) for name in DEV], 16, 256, 1.25)["passed"]
+
+
+def test_eight_donor_hits_beaten_by_generic_shaving_fail_gate():
+    rows = [_gate_row(name, 2 if i < 4 else 0) for i, name in enumerate(DEV)]
+    for row in rows[:4]:
+        for block in row["blocks"][:2]:
+            block["policies"][policies.GENERIC]["first_shaving_check"] = 9
+    result = summarize(rows, 16, 256, 0)
+    assert result["formal_gate_eligible"] and not result["passed"]
+    assert result["donor_raw_hits"] == 8
+    assert result["donor_useful_hits"] == result["donor_useful_instances"] == 0
+    assert result["useful_hits_per_cpu_s"] == result["policies"][policies.DONOR]["hits_per_cpu_s"] == 0
+
+
+@pytest.mark.parametrize("arm,event", [(policies.DONOR, "first_shaving_check"),
+                                       (policies.RANDOM, "first_shaving_check"),
+                                       (policies.GENERIC, "first_shaving_check"),
+                                       (policies.GENERIC, "hit_check")])
+def test_only_strictly_earlier_donor_refutations_count(arm, event):
+    rows = [_gate_row(name, 2 if i < 4 else 0) for i, name in enumerate(DEV)]
+    outcome = rows[0]["blocks"][0]["policies"][arm]
+    if event == "hit_check":
+        outcome.update(hit=True, depth=2)
+    for check, useful in ((11, 7), (12, 7), (13, 8)):
+        if arm == policies.DONOR and check == 13:
+            # A donor arm terminates at its hit on check 12.
+            continue
+        if event == "hit_check":
+            outcome["checks"] = check
+        outcome[event] = check
+        result = summarize(rows, 16, 256, 0)
+        assert result["donor_useful_hits"] == useful
+        assert result["passed"] == (useful == 8)
+
+
+@pytest.mark.parametrize("control", [policies.GENERIC, policies.RANDOM])
+def test_formal_gate_uses_shared_extraction_cpu_once_for_each_arm(control):
+    rows = [_gate_row(name, 2 if i < 4 else 0) for i, name in enumerate(DEV)]
+    for row in rows:
+        for block in row["blocks"]:
+            block["policies"][policies.DONOR]["cpu_s"] = 1.
+    controls = rows[0]["blocks"][2:7]
+    for block in controls[:4]:
+        block["policies"][control].update(hit=True, hit_check=16, depth=2)
+    assert summarize(rows, 16, 256, 100.)["passed"]
+    controls[4]["policies"][control].update(hit=True, hit_check=16, depth=2)
+    result = summarize(rows, 16, 256, 100.)
+    # With just policy CPU the donor would pass (8/96 >= 2 * 5/128).
+    # Extraction adds 64 seconds per arm, including each block's .25s preparation.
+    assert result["shared_extraction_cpu_s"] == 64
+    for arm, t in result["policies"].items():
+        hits = {policies.DONOR: 8, control: 5}.get(arm, 0)
+        policy_cpu = 96 if arm == policies.DONOR else 128
+        assert t["policy_only_cpu_s"] == policy_cpu
+        assert t["total_including_extraction_cpu_s"] == policy_cpu + 64
+        assert t["policy_only_hits_per_cpu_s"] == hits / policy_cpu
+        assert t["hits_per_cpu_s"] == t["total_including_extraction_hits_per_cpu_s"] == hits / (policy_cpu + 64)
+    assert result["useful_hits_per_cpu_s"] == 8 / 160
+    assert result["best_control_hits_per_cpu_s"] == 5 / 192
+    assert result["formal_gate_eligible"] and not result["passed"]
+
+
+def test_full_extraction_with_zero_survivors_is_eligible_and_fails_gate():
+    rows = [_gate_row(name, block_count=0) for name in DEV]
+    result = summarize(rows, 16, 256, 0)
+    assert result["formal_gate_eligible"] and not result["passed"]
+    assert result["closed_by_classical_total"] == 20 * len(DEV)
+    assert result["donor_raw_hits"] == result["donor_useful_hits"] == result["donor_useful_instances"] == 0
+    assert all(t["total_including_extraction_cpu_s"] == 64 and t["hits_per_cpu_s"] == 0
+               for t in result["policies"].values())
+    fewer_survivors = [_gate_row(name, hit_count=2, block_count=2) for name in DEV[:4]] + rows[4:]
+    assert summarize(fewer_survivors, 16, 256, 0)["passed"]
+    rows[0]["extraction"]["requested_blocks_per_instance"] = 1
+    assert not summarize(rows, 16, 256, 0)["formal_gate_eligible"]
+    rows[0]["extraction"]["requested_blocks_per_instance"] = 16
+    rows[0]["extraction"]["extraction_complete"] = False
+    assert not summarize(rows, 16, 256, 0)["formal_gate_eligible"]
+    rows[0]["extraction"]["extraction_complete"] = True
+    rows[0]["evaluation_complete"] = False
+    assert not summarize(rows, 16, 256, 0)["formal_gate_eligible"]
+
+
+def test_gate_rejects_two_receipts_for_the_same_critical_block():
+    rows = [_gate_row(name, 2 if i < 4 else 0) for i, name in enumerate(DEV)]
+    blocks = rows[0]["blocks"]
+    blocks[1]["critical_block"] = blocks[0]["critical_block"]
+    with pytest.raises(ValueError, match="duplicate"):
+        summarize(rows, 16, 256, 0)
+
+
+@pytest.mark.parametrize("field,stale", [("deadline", 56), ("best_incumbent_makespan", 57),
+                                         ("incumbent_trace_summary", [57, 57, 1])])
+def test_stale_block_receipt_is_ineligible(field, stale):
+    rows = [_gate_row(name, 2) for name in DEV]
+    rows[0]["blocks"][0][field] = stale
+    result = summarize(rows, 16, 256, 0)
+    assert not result["formal_gate_eligible"] and not result["passed"]
+
+
+class TestCriticalBlockExtraction:
+    @pytest.fixture
+    def incumbent(self):
+        # This verified FT06 order has three critical blocks and many overlapping windows.
+        inst = load_instance("ft06")
+        schedule = Schedule((5, 6, 16, 22, 42, 49, 0, 8, 13, 28, 38, 48, 0, 5, 9, 18, 27,
+                             30, 8, 13, 22, 29, 37, 45, 13, 22, 25, 38, 48, 52, 13, 16, 19,
+                             28, 45, 49), 55)
+        assert verify_schedule(inst, schedule.starts, schedule.makespan)
+        return inst, schedule
+
+    def test_admits_one_surviving_window_per_critical_block(self, monkeypatch, incumbent):
+        from types import SimpleNamespace
+        from . import dual_tree_jsp as harness
+
+        inst, schedule = incumbent
+        order, _, critical = scheduling._critical_structure(inst, schedule)
+        assert len(critical) == 3
+        assert all(len(set(scheduling._removals(inst, order, b))) > 1 for b in critical)
+        monkeypatch.setattr(scheduling, "_incumbent_trace",
+                            lambda *args: ([schedule, schedule], "OPTIMAL", 1.))
+        # Close the first window, then let every later candidate and orientation survive.
+        closed = SimpleNamespace(infeasible=True, reason="longest_path")
+        live = SimpleNamespace(infeasible=False, deduced_arcs=frozenset())
+        first = iter([closed])
+        monkeypatch.setattr(scheduling, "classical_fixpoint", lambda *args: next(first, live))
+        monkeypatch.setattr(harness, "run_policy", lambda *args, **kwargs: {})
+
+        row = evaluate_instance(inst, {"records": []}, time_limit_s=1., blocks_per_instance=16,
+                                max_checks=256)
+        diagnostics, receipts = row["extraction"], row["blocks"]
+        assert diagnostics["closed_by_classical"] == 1
+        assert diagnostics["distinct_critical_blocks_accepted"] == 3
+        assert diagnostics["surviving_distinct_blocks"] == 3
+        assert len(receipts) == len({r["block_id"] for r in receipts}) == 3
+        assert {tuple(r["critical_block"]) for r in receipts} == set(critical)
+        assert all(r["best_incumbent_makespan"] == 55 and r["deadline"] == 54 and
+                   r["incumbent_trace_summary"] == [55, 55, 2] for r in receipts)
+
+    def test_best_restart_closes_all_windows(self, monkeypatch, incumbent):
+        inst, best = incumbent
+        starts, span = _greedy(inst, random.Random(42))
+        old = Schedule(tuple(starts), span)
+        assert span > best.makespan
+        traces = iter(([old], [best]))
+        monkeypatch.setattr(scheduling, "_incumbent_trace", lambda *args: (next(traces), "FEASIBLE", .5))
+        deadlines = []
+
+        def counted(inst, arcs, deadline):
+            deadlines.append(deadline)
+            return classical_fixpoint(inst, arcs, deadline)
+
+        monkeypatch.setattr(scheduling, "classical_fixpoint", counted)
+
+        result = extract_incumbent_and_blocks(inst, time_limit_s=1., blocks_per_instance=1)
+        diagnostics = result.diagnostics
+        assert diagnostics["incumbent_trace_summary"] == [span, 55, 2]
+        assert diagnostics["best_incumbent_makespan"] == 55
+        assert set(deadlines) == {54}
+        assert diagnostics["closed_by_classical"] == diagnostics["candidates"] == len(deadlines)
+        assert diagnostics["extraction_complete"]
+        assert diagnostics["surviving_distinct_blocks"] == len(result.blocks) == 0
+
+    def test_no_incumbent_means_incomplete_extraction(self, monkeypatch):
+        monkeypatch.setattr(scheduling, "_incumbent_trace", lambda *args: ([], "UNKNOWN", 1.))
+        result = extract_incumbent_and_blocks(load_instance("ft06"), time_limit_s=1.)
+        assert result.diagnostics["incumbent_trace_summary"] == [None, None, 0]
+        assert not result.diagnostics["extraction_complete"]
+        assert result.diagnostics["surviving_distinct_blocks"] == 0

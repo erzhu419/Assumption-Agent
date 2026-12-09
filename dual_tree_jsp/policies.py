@@ -10,7 +10,7 @@ from .instances import guard_unsealed
 from .propagator import classical_fixpoint
 from .resolution import (
     InvalidBoundError, LeafRefutation, ProofSkeleton, SplitRefutation,
-    StructuralContext, extract_fragments, is_unresolved, order_closure,
+    StructuralContext, extract_proof_structure, is_unresolved, order_closure,
     proof_to_dict, verify_resolution_proof,
 )
 from .scheduling import solve_under_partial_order
@@ -31,6 +31,21 @@ def _key(fragment):
     return ProofSkeleton(*(_frozen(record[f.name]) for f in fields(ProofSkeleton)))
 
 
+def _whole_keys(fragments, cross_branch):
+    branches = []
+    positive_branches = []
+    for fragment in fragments:
+        branch = (_key(fragment), fragment["root_follows_incumbent"])
+        branches.append(branch)
+        positive_branches.append((*branch, tuple(fragment["positive_order"])))
+    relation = positive_order = None
+    if cross_branch is not None:
+        relation = (cross_branch["same_second_pivot"], _key(cross_branch))
+        positive_order = tuple(cross_branch["positive_order"])
+    return ((tuple(sorted(branches)), relation),
+            (tuple(sorted(positive_branches)), relation, positive_order))
+
+
 class _BankIndex:
     def __init__(self, bank):
         self.support = defaultdict(set)
@@ -40,17 +55,14 @@ class _BankIndex:
         self.role_shapes = set()
         for receipt in (bank or {}).get("records", ()):
             source_id = receipt["source_id"]
-            keys, positive_keys = [], []
             for fragment in receipt["fragments"]:
                 key = _key(fragment)
-                branch = fragment["root_follows_incumbent"]
-                keys.append((key, branch))
-                positive_keys.append((key, branch, tuple(fragment["positive_order"])))
                 self.support[key].add(source_id)
                 self.positive_support[key, tuple(fragment["positive_order"])].add(source_id)
                 self.role_shapes.add((key.same_machine, key.block_roles))
-            self.whole_proofs[tuple(sorted(keys))].add(source_id)
-            self.whole_positive[tuple(sorted(positive_keys))].add(source_id)
+            whole, positive = _whole_keys(receipt["fragments"], receipt.get("cross_branch"))
+            self.whole_proofs[whole].add(source_id)
+            self.whole_positive[positive].add(source_id)
 
 
 def _random_pairs(pairs, seed):
@@ -148,7 +160,7 @@ class _Ledger:
             self.closed_singles.add(arc)
 
     def charge(self):
-        if self.checks == self.limit:
+        if self.checks >= self.limit:
             raise _BudgetSpent
         self.checks += 1
 
@@ -232,7 +244,7 @@ class _PivotSearch:
 def run_policy(inst, block, policy, bank=None, max_checks=256, seed=42):
     """Replay a complete certificate inside this arm's cap, then obtain an exact CP decision."""
     guard_unsealed(inst)
-    if policy not in POLICY_NAMES or not 0 < max_checks <= 256:
+    if policy not in POLICY_NAMES or type(max_checks) is not int or not 0 < max_checks <= 256:
         raise ValueError("invalid policy or check cap")
     if block.root.infeasible:
         raise ValueError("expected a live block")
@@ -249,7 +261,7 @@ def run_policy(inst, block, policy, bank=None, max_checks=256, seed=42):
         candidates = _generic_pairs(pairs, ctx)
     result = dict(policy=policy, hit=False, depth=None, proven_lb=None, hit_check=None,
                   source_matched=False, source_ids=[], positive_source_ids=[],
-                  fragments=[], proof=None, invalid_bounds=0, cp_status=None,
+                  fragments=[], cross_branch=None, proof=None, invalid_bounds=0, cp_status=None,
                   status="eligible_pairs_exhausted", initial_checks=ledger.initial,
                   initial_cpu_s=block.initial_cpu_s, replay_cpu_s=0.0, cp_cpu_s=0.0)
     search = _PivotSearch(inst, block, ledger)
@@ -272,17 +284,16 @@ def run_policy(inst, block, policy, bank=None, max_checks=256, seed=42):
                 raise InvalidBoundError("exact CP-SAT found a schedule below the claimed bound")
             if decision.status != "INFEASIBLE":
                 raise RuntimeError(f"CP-SAT did not confirm a proof: {decision.status}")
-            fragments = extract_fragments(inst, proof, block.root, block.deadline,
-                                          block.critical_block, block.incumbent.starts)
+            fragments, cross_branch = extract_proof_structure(
+                inst, proof, block.root, block.deadline, block.critical_block, block.incumbent.starts)
             source_ids, positive_ids = set(), set()
             if index is not None:
-                keys = [(_key(f), f["root_follows_incumbent"]) for f in fragments]
-                source_ids = index.whole_proofs.get(tuple(sorted(keys)), set())
-                positive_keys = [(*k, tuple(f["positive_order"])) for k, f in zip(keys, fragments)]
-                positive_ids = index.whole_positive.get(tuple(sorted(positive_keys)), set())
+                whole, positive = _whole_keys(fragments, cross_branch)
+                source_ids = index.whole_proofs.get(whole, set())
+                positive_ids = index.whole_positive.get(positive, set())
             data = proof_to_dict(proof)
             result.update(hit=True, depth=depth, proven_lb=data["proven_lb"], hit_check=ledger.checks,
-                          fragments=fragments, proof=data, source_ids=sorted(source_ids),
+                          fragments=fragments, cross_branch=cross_branch, proof=data, source_ids=sorted(source_ids),
                           source_matched=bool(source_ids), positive_source_ids=sorted(positive_ids),
                           cp_status=decision.status, status="verified")
             break
