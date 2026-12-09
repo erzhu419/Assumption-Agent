@@ -1,33 +1,92 @@
 """
-Hegel v2 SciGym — Exact Machine-Checkable T- Universal Anti-Tree Certificates.
+Hegel v2 SciGym — Exact Machine-Checkable T- Universal Anti-Tree Certificates & Soft Diagnostic.
 
-Implements THREE mathematically sound, trajectory-conditioned T- certificates over SBML ODE models:
-1. `StoichiometricConservationCliff` (Exact Stoichiometric Support Min-Cut):
-   - Let F be pure-reaction-governed floating species (excluding boundary, constant, rule/event targets).
-   - For any left-nullspace vector `c` with `c^T S_A == 0`, EVERY kinetic law `v(x)` inside
-     stoichiometry `S_A` preserves `c^T n(t) == c^T n(0)` in physical species amounts!
-   - Violation `max_t |c^T (n(t) - n(0))| > tol` provably refutes ALL kinetic laws inside `S_A`
-     AND outwardly refutes EVERY reaction extension `r` orthogonal to `c` (`c^T S_r == 0`),
-     emitting the exact minimal stoichiometric rescue cut (leaking species subset & flux direction)!
-   - Cleanly distinguishes `zero_row_isolation` (`|supp(c)| == 1`) vs `multi_species_conservation` (`|supp(c)| >= 2`).
-2. `PerturbationCausalConeCliff` (Active Perturbation Reachability Min-Cut):
-   - Let `G_A` be the complete directed species-dependency graph of model `A` (including reactants,
-     reversible products, modifiers, and ALL transitive `<ci>` symbols in kinetic laws, rules, and events).
-   - If active perturbation `change_initial_concentration(u)` shifts observed species `v` beyond tolerance,
-     then EVERY model where `v` is NOT reachable from `u` in `G_A` satisfies `dx_v(t)/dx_u(0) == 0`
-     identically for ALL kinetics & ALL parameters!
-   - Outwardly refutes all disconnected topology extensions and emits exact missing causal bridges `(u, v)`.
-3. `ObservabilityAmbiguityCliff` (Hegel v6 §6.0 Representation-Insufficiency Lower Bound):
-   - Given a proposed kinetic-regulator variable subset `T` for predicting derivative `dn_i/dt`,
-     checks colliding state pairs `(t1, t2)` where `||x_T(t1) - x_T(t2)|| <= delta` yet
-     `|dn_i/dt(t1) - dn_i/dt(t2)| > eps`, certifying that view `T` is missing a causal regulator/modifier!
+Implements TWO mathematically sound, 0%-false-veto HARD T- certificates + ONE explicitly soft diagnostic:
+1. `StoichiometricConservationCliff` (HARD VETO, Exact Stoichiometric Support Min-Cut):
+   - Operates strictly on pure static-stoichiometry floating species F (excluding boundary, constant,
+     rule/event targets, AlgebraicRule models, conversionFactor species, and non-static stoichiometry).
+   - Uses exact zero-row detection (`S[i, :] == 0.0`), EXACT arbitrary-precision rational RREF
+     left-nullspace (`fractions.Fraction`, zero numerical-rank epsilon cutoff!), and FULL un-truncated
+     float64 projection `N(t) @ c` with full-precision witness weights so extreme stoichiometric scales
+     (e.g. `1e-16`, `1e-11`, or `1e-7`) can NEVER invent false invariants or break exact conservation!
+2. `PerturbationCausalConeCliff` (HARD VETO, Active Perturbation Reachability Min-Cut):
+   - Uses complete, order-independent transitive SBML dependency graph `G_A` (rules, InitialAssignments,
+     Events incl. delay/priority, Reactions incl. reaction-ID references, and compartment couplings).
+   - Abstains safely on numerically unstable/separatrix species via dual-tolerance checks on BOTH
+     baseline AND perturbed trajectories!
+3. `diagnose_observability_ambiguity` (`is_hard_veto=False` SOFT DIAGNOSTIC):
+   - Hegel v6 §6.0 finite-radius state-ambiguity regulator hint (explicitly NOT a hard veto).
 """
 
+from fractions import Fraction
 from typing import Any
 import networkx as nx
 import numpy as np
 
 from hegel_v2_scigym.sbml_oracle import parse_sbml_structure
+
+
+def _exact_rational_left_nullspace(S: np.ndarray) -> list[np.ndarray]:
+    """
+    Computes an EXACT left-nullspace basis `{c in Q^m : c^T S == 0}` via exact arbitrary-precision
+    rational RREF (`fractions.Fraction`) on `S^T`, eliminating ALL numerical-rank epsilon cutoffs!
+    Even stoichiometric entries like `1e-16` or `1e-100` are treated with exact non-zero rank.
+    """
+    m, n = S.shape
+    if m == 0:
+        return []
+    if n == 0:
+        return [np.eye(m, dtype=np.float64)[i] for i in range(m)]
+
+    # Build A = S^T of shape (n, m) in exact Fraction arithmetic
+    A = [[Fraction(str(float(S[i, j]))) for i in range(m)] for j in range(n)]
+    pivot_cols: list[int] = []
+    row = 0
+    for col in range(m):
+        pivot = None
+        for r in range(row, n):
+            if A[r][col] != 0:
+                pivot = r
+                break
+        if pivot is None:
+            continue
+        A[row], A[pivot] = A[pivot], A[row]
+        pv = A[row][col]
+        A[row] = [val / pv for val in A[row]]
+        for r in range(n):
+            if r != row and A[r][col] != 0:
+                factor = A[r][col]
+                A[r] = [A[r][c_i] - factor * A[row][c_i] for c_i in range(m)]
+        pivot_cols.append(col)
+        row += 1
+        if row == n:
+            break
+
+    pivot_set = set(pivot_cols)
+    free_cols = [c for c in range(m) if c not in pivot_set]
+    basis: list[np.ndarray] = []
+    for fc in free_cols:
+        vec_q = [Fraction(0)] * m
+        vec_q[fc] = Fraction(1)
+        for r_idx, pc in enumerate(pivot_cols):
+            if A[r_idx][fc] != 0:
+                vec_q[pc] = -A[r_idx][fc]
+        max_abs = max((abs(v) for v in vec_q), default=Fraction(0))
+        if max_abs == 0:
+            continue
+        # Canonical sign: largest-magnitude entry positive, exact scaling before float64 conversion
+        vec_norm = [v / max_abs for v in vec_q]
+        k_max = max(range(m), key=lambda idx: abs(vec_norm[idx]))
+        if vec_norm[k_max] < 0:
+            vec_norm = [-v for v in vec_norm]
+        c_f = np.asarray([float(v) for v in vec_norm], dtype=np.float64)
+        # Ensure non-zero rational entries didn't underflow to 0.0 in float64
+        if any((vec_norm[i] != 0 and c_f[i] == 0.0) for i in range(m)):
+            continue
+        if not np.all(np.isfinite(c_f)):
+            continue
+        basis.append(c_f)
+    return basis
 
 
 def certify_stoichiometric_conservation_cliff(
@@ -37,9 +96,9 @@ def certify_stoichiometric_conservation_cliff(
     rel_tol: float = 2e-3,
 ) -> dict[str, Any]:
     """
-    T- Certificate 1 (Stoichiometric Conservation-Law Reachability Cliff):
-    Checks left-nullspace conservation invariants `c^T S_A == 0` in physical species amounts `n(t)`
-    across all observed trajectories (`observe()` + any active perturbations).
+    HARD T- Certificate 1 (Stoichiometric Conservation-Law Reachability Cliff):
+    Verifies exact left-nullspace conservation invariants `c^T S_A == 0` in physical species amounts `n(t)`
+    using full un-truncated float64 projections (zero support truncation, zero fake numerical-rank invariants!).
     """
     info = parse_sbml_structure(sbml_xml)
     F = info["pure_reaction_species"]
@@ -48,25 +107,20 @@ def certify_stoichiometric_conservation_cliff(
     if len(F) == 0:
         return {
             "certificate_type": "stoichiometric_conservation_cliff",
+            "is_hard_veto": True,
             "applicable": False,
             "refuted": False,
             "num_pure_species": 0,
             "nullspace_dim": 0,
+            "num_zero_row_violations": 0,
+            "num_multi_species_violations": 0,
             "zero_row_violations": [],
             "multi_species_violations": [],
             "violated_invariants": [],
         }
 
-    # Compute exact orthonormal basis of left nullspace ker(S^T) via SVD!
-    if S.shape[1] == 0:
-        C_basis = np.eye(len(F), dtype=np.float64)
-    else:
-        U, sv, _ = np.linalg.svd(S, full_matrices=True)
-        rank = int(np.sum(sv > 1e-10 * max(1.0, float(sv[0])))) if sv.size > 0 else 0
-        C_basis = U[:, rank:].T  # shape [null_dim, |F|]
-
-    # Prefer interpretable sparse canonical vectors: explicitly isolate zero-rows first, then remaining multi-species invariants!
-    zero_row_mask = (np.sum(np.abs(S), axis=1) < 1e-12) if S.shape[1] > 0 else np.ones(len(F), dtype=bool)
+    # Exact zero-row detection (no epsilon cutoff that could mistake 1e-13 stoichiometry for zero!)
+    zero_row_mask = np.all(S == 0.0, axis=1) if S.shape[1] > 0 else np.ones(len(F), dtype=bool)
     active_idx = [i for i in range(len(F)) if not zero_row_mask[i]]
 
     invariant_vectors: list[tuple[str, np.ndarray]] = []
@@ -78,23 +132,24 @@ def certify_stoichiometric_conservation_cliff(
 
     if len(active_idx) > 0 and S.shape[1] > 0:
         S_sub = S[active_idx, :]
-        U_sub, sv_sub, _ = np.linalg.svd(S_sub, full_matrices=True)
-        r_sub = int(np.sum(sv_sub > 1e-10 * max(1.0, float(sv_sub[0])))) if sv_sub.size > 0 else 0
-        for col in range(r_sub, U_sub.shape[1]):
+        exact_basis = _exact_rational_left_nullspace(S_sub)
+        for c_sub in exact_basis:
             c_full = np.zeros(len(F), dtype=np.float64)
-            c_full[active_idx] = U_sub[:, col]
-            # Normalize L2 = 1 and deterministic sign (largest-magnitude entry positive)
-            k_max = int(np.argmax(np.abs(c_full)))
-            if c_full[k_max] < 0:
-                c_full = -c_full
-            invariant_vectors.append(("multi_species_conservation", c_full))
+            c_full[active_idx] = c_sub
+            nz_count = int(np.sum(c_full != 0.0))
+            if nz_count == 0:
+                continue
+            kind = "multi_species_conservation" if nz_count >= 2 else "zero_row_isolation"
+            invariant_vectors.append((kind, c_full))
 
     zero_row_viols = []
     multi_viols = []
 
     for inv_kind, c in invariant_vectors:
-        supp_idx = [i for i in range(len(F)) if abs(c[i]) > 1e-6]
-        supp_species = [F[i] for i in supp_idx]
+        # Project FULL un-truncated vector `c` over ALL species with nonzero entry (NEVER truncate at 1e-6!)
+        nz_idx = [i for i in range(len(F)) if c[i] != 0.0]
+        nz_species = [F[i] for i in nz_idx]
+        c_nz = c[nz_idx]
         worst_dev = 0.0
         worst_tol = 0.0
         worst_signed = 0.0
@@ -102,15 +157,14 @@ def certify_stoichiometric_conservation_cliff(
 
         for t_idx, tr in enumerate(observed_trajs):
             amt_map = tr.get("amount", {})
-            if not all(sp in amt_map for sp in supp_species):
+            if not all(sp in amt_map for sp in nz_species):
                 continue
-            mat = np.stack([amt_map[sp] for sp in supp_species], axis=1)  # [T, |supp|]
-            c_sub = c[supp_idx]
-            proj = mat @ c_sub
+            mat = np.stack([amt_map[sp] for sp in nz_species], axis=1)  # [T, |nz|]
+            proj = mat @ c_nz
             diffs = proj - proj[0]
             k_w = int(np.argmax(np.abs(diffs)))
             dev = float(abs(diffs[k_w]))
-            scale = float(np.max(np.abs(mat) @ np.abs(c_sub)))
+            scale = float(np.max(np.abs(mat) @ np.abs(c_nz)))
             tol = abs_tol + rel_tol * scale
             if dev > tol and dev > worst_dev:
                 worst_dev = dev
@@ -121,11 +175,11 @@ def certify_stoichiometric_conservation_cliff(
         if worst_traj_idx >= 0:
             entry = {
                 "kind": inv_kind,
-                "support_species": supp_species,
-                "weights": [round(float(c[i]), 6) for i in supp_idx],
-                "max_abs_violation": round(worst_dev, 8),
-                "tolerance": round(worst_tol, 8),
-                "signed_delta": round(worst_signed, 8),
+                "support_species": nz_species,
+                "weights": [float(c[i]) for i in nz_idx],  # Exact float64 (no rounding!)
+                "max_abs_violation": float(worst_dev),
+                "tolerance": float(worst_tol),
+                "signed_delta": float(worst_signed),
                 "witness_traj_idx": worst_traj_idx,
                 "vetoed_family_rule": "all_reactions_orthogonal_to_c (c^T S_r == 0)",
             }
@@ -137,10 +191,11 @@ def certify_stoichiometric_conservation_cliff(
     all_viols = zero_row_viols + multi_viols
     return {
         "certificate_type": "stoichiometric_conservation_cliff",
+        "is_hard_veto": True,
         "applicable": True,
         "refuted": len(all_viols) > 0,
         "num_pure_species": len(F),
-        "nullspace_dim": int(C_basis.shape[0]),
+        "nullspace_dim": len(invariant_vectors),
         "num_zero_row_violations": len(zero_row_viols),
         "num_multi_species_violations": len(multi_viols),
         "zero_row_violations": zero_row_viols,
@@ -156,74 +211,83 @@ def certify_perturbation_causal_cone_cliff(
     abs_tol: float = 1e-4,
     rel_tol: float = 2e-3,
     species_numerical_jitter: dict[str, float] | None = None,
+    pert_numerical_jitters: dict[str, dict[str, float]] | None = None,
     separatrix_rel_cutoff: float = 1e-3,
 ) -> dict[str, Any]:
     """
-    T- Certificate 2 (Active Perturbation Causal-Cone Reachability Min-Cut):
+    HARD T- Certificate 2 (Active Perturbation Causal-Cone Reachability Min-Cut):
     For each active single-species perturbation `(perturbed_u, pert_traj)`, checks every observed
     species `v` whose trajectory shifted significantly relative to `base_traj`.
     If `v` is NOT reachable from `u` in the complete SBML dependency graph `G_A`, EVERY model
     lacking a directed causal path `u ~> v` has `dx_v(t)/dx_u(0) == 0` identically -> REFUTED!
 
     Soundness Guard for Separatrix/Bistable ODEs:
-    When `species_numerical_jitter` (from a black-box dual-tolerance replicate check on the
-    unperturbed trajectory) shows `jitter(v) > abs_tol + separatrix_rel_cutoff * scale(v)`,
-    trajectory `v` sits on a numerically unstable separatrix/bifurcation and is excluded from
-    deterministic causal-cone refutation to preserve 0% false vetoes.
+    Checks dual-tolerance numerical stability on BOTH the baseline trajectory AND each perturbed
+    trajectory (`pert_numerical_jitters[u]`). Abstains on any unstable species to keep 0% false vetoes.
     """
     info = parse_sbml_structure(sbml_xml)
     G = info["dependency_graph"]
     if info["has_algebraic_rule"]:
         return {
             "certificate_type": "perturbation_causal_cone_cliff",
+            "is_hard_veto": True,
             "applicable": False,
             "refuted": False,
+            "num_missing_causal_paths": 0,
             "missing_causal_paths": [],
             "abstained_unstable_species": [],
             "num_perturbations_checked": len(single_species_perts),
         }
 
     base_conc = base_traj["conc"]
-    unstable_species = set()
+    base_unstable = set()
     if species_numerical_jitter:
         for v, y_base in base_conc.items():
             jv = float(species_numerical_jitter.get(v, 0.0))
             v_scale = float(np.max(np.abs(y_base)))
             if (not np.isfinite(jv)) or jv > (abs_tol + separatrix_rel_cutoff * v_scale):
-                unstable_species.add(v)
+                base_unstable.add(v)
 
+    all_abstained = set(base_unstable)
     missing_paths = []
     for u, pert_traj in single_species_perts:
         if u not in G:
             continue
         reachable = nx.descendants(G, u) | {u}
         pert_conc = pert_traj["conc"]
+        p_jit_map = (pert_numerical_jitters or {}).get(u, {})
         for v, y_base in base_conc.items():
-            if v == u or v in unstable_species or v not in pert_conc:
+            if v == u or v in base_unstable or v not in pert_conc:
                 continue
             y_pert = pert_conc[v]
             if y_pert.shape != y_base.shape:
                 continue
-            diff = float(np.max(np.abs(y_pert - y_base)))
             scale = float(max(np.max(np.abs(y_base)), np.max(np.abs(y_pert))))
-            jit = float(species_numerical_jitter.get(v, 0.0)) if species_numerical_jitter else 0.0
-            tol = abs_tol + rel_tol * scale + 20.0 * jit
+            # Check perturbed-replicate numerical stability too!
+            jp = float(p_jit_map.get(v, 0.0))
+            if (not np.isfinite(jp)) or jp > (abs_tol + separatrix_rel_cutoff * scale):
+                all_abstained.add(v)
+                continue
+            diff = float(np.max(np.abs(y_pert - y_base)))
+            jb = float(species_numerical_jitter.get(v, 0.0)) if species_numerical_jitter else 0.0
+            tol = abs_tol + rel_tol * scale + 20.0 * max(jb, jp)
             if diff > tol and v not in reachable:
                 missing_paths.append({
                     "perturbed_source": u,
                     "affected_target": v,
-                    "max_abs_shift": round(diff, 8),
-                    "tolerance": round(tol, 8),
+                    "max_abs_shift": float(diff),
+                    "tolerance": float(tol),
                     "vetoed_family_rule": f"all_topologies_without_directed_path({u} ~> {v})",
                 })
 
     return {
         "certificate_type": "perturbation_causal_cone_cliff",
+        "is_hard_veto": True,
         "applicable": True,
         "refuted": len(missing_paths) > 0,
         "num_missing_causal_paths": len(missing_paths),
         "missing_causal_paths": missing_paths,
-        "abstained_unstable_species": sorted(unstable_species),
+        "abstained_unstable_species": sorted(all_abstained),
         "num_perturbations_checked": len(single_species_perts),
     }
 

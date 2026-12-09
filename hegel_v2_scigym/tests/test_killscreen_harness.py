@@ -1,10 +1,11 @@
-"""Offline unit & mutant soundness tests for Hegel v2 SciGym Kill-Screen harness."""
+"""Offline unit, mutant soundness, and Codex P0/P1 regression tests for Hegel v2 SciGym Kill-Screen."""
 
 import libsbml
 import numpy as np
 import pytest
 
 from hegel_v2_scigym.datasets import audit_source_only_inventory, iter_source_instances
+from hegel_v2_scigym.native_sindy_challenger import run_classical_sindy_challenger
 from hegel_v2_scigym.sbml_oracle import (
     SedmlSpec,
     compute_trajectory_smape,
@@ -23,13 +24,6 @@ from hegel_v2_scigym.tminus_certificates import (
 
 
 def _make_two_compartment_conservation_sbml(include_leak: bool = False) -> str:
-    """
-    Constructs a 2-compartment SBML model with UNEQUAL volumes (V1=1.0, V2=5.0):
-      A (in V1) -> B (in V2) with rate k1 * A
-      Optionally adds leak B -> (degradation) with rate k2 * B.
-    Physical AMOUNT n_A + n_B = V1*[A] + V2*[B] is EXACTLY conserved when include_leak=False,
-    even though concentration [A] + [B] is NOT conserved!
-    """
     leak_xml = """
       <reaction id="r_leak" reversible="false">
         <listOfReactants><speciesReference species="B" stoichiometry="1"/></listOfReactants>
@@ -68,10 +62,6 @@ def _make_two_compartment_conservation_sbml(include_leak: bool = False) -> str:
 
 
 def _make_modifier_chain_sbml(include_mod_edge: bool = True) -> str:
-    """
-    3-species model: E catalyzes A -> B via rate k1 * A * E (when include_mod_edge=True).
-    When include_mod_edge=False, rate is k1 * A (stoichiometry A -> B unchanged, E disconnected!).
-    """
     mod_block = "<listOfModifiers><modifierSpeciesReference species=\"E\"/></listOfModifiers>" if include_mod_edge else ""
     kl_math = (
         "<apply><times/><ci>k1</ci><ci>A</ci><ci>E</ci></apply>"
@@ -115,23 +105,15 @@ def test_multicompartment_amount_conservation_exactness_and_refutation():
     closed_xml = _make_two_compartment_conservation_sbml(include_leak=False)
     leaking_xml = _make_two_compartment_conservation_sbml(include_leak=True)
 
-    # 1. On true closed 2-compartment data (V1=1, V2=5): amount conservation MUST NOT falsely veto!
     tr_closed = simulate_sbml(closed_xml, sed)
     c_sound = certify_stoichiometric_conservation_cliff(closed_xml, [tr_closed])
-    assert c_sound["applicable"] is True
-    assert c_sound["refuted"] is False
-    assert c_sound["nullspace_dim"] == 1
+    assert c_sound["applicable"] is True and c_sound["refuted"] is False and c_sound["nullspace_dim"] == 1
 
-    # 2. On leaking ground-truth data: closed hypothesis MUST be refuted by multi-species conservation cliff!
     tr_leak = simulate_sbml(leaking_xml, sed)
     c_ref = certify_stoichiometric_conservation_cliff(closed_xml, [tr_leak])
-    assert c_ref["refuted"] is True
-    assert c_ref["num_multi_species_violations"] == 1
+    assert c_ref["refuted"] is True and c_ref["num_multi_species_violations"] == 1
     assert set(c_ref["multi_species_violations"][0]["support_species"]) == {"A", "B"}
-
-    # 3. Ground truth leaking model MUST pass conservation check cleanly (0 false vetoes!)
-    c_leak_sound = certify_stoichiometric_conservation_cliff(leaking_xml, [tr_leak])
-    assert c_leak_sound["refuted"] is False
+    assert certify_stoichiometric_conservation_cliff(leaking_xml, [tr_leak])["refuted"] is False
 
 
 def test_causal_cone_catches_missing_modifier_and_respects_truth():
@@ -142,82 +124,235 @@ def test_causal_cone_catches_missing_modifier_and_respects_truth():
     base = simulate_sbml(true_xml, sed)
     pert_E = simulate_sbml(true_xml, sed, initial_conc_overrides={"E": 3.0})
 
-    # Ground truth MUST NOT be vetoed!
-    c_true = certify_perturbation_causal_cone_cliff(true_xml, base, [("E", pert_E)])
-    assert c_true["refuted"] is False
-
-    # Wrong model (missing modifier E) has exact stoichiometry -> Conservation PASSES, Causal-Cone REFUTES!
+    assert certify_perturbation_causal_cone_cliff(true_xml, base, [("E", pert_E)])["refuted"] is False
     assert certify_stoichiometric_conservation_cliff(wrong_xml, [base, pert_E])["refuted"] is False
     c_wrong = certify_perturbation_causal_cone_cliff(wrong_xml, base, [("E", pert_E)])
     assert c_wrong["refuted"] is True
     missing_pairs = {(p["perturbed_source"], p["affected_target"]) for p in c_wrong["missing_causal_paths"]}
     assert ("E", "A") in missing_pairs and ("E", "B") in missing_pairs
 
-    # Soft observability ambiguity diagnostic also flags missing modifier E on view=["A"]!
     diag = diagnose_observability_ambiguity([base, pert_E], target_species="A", view_species=["A"])
-    assert diag["is_hard_veto"] is False
-    assert diag["flagged"] is True
+    assert diag["is_hard_veto"] is False and diag["flagged"] is True
 
 
-def test_fixed_perturbation_evaluator_catches_wrong_perturbed_dynamics():
-    """Regression test against upstream SciGym's `self.true_traj` bug!"""
-    sed = SedmlSpec(0.0, 0.0, 10.0, 100)
+def test_fixed_perturbation_evaluator_and_smape_rms_p0_regressions():
+    """Regressions for P0-7 (initialTime<outputStartTime), P0-8 ([0,1] SMAPE), P0-9 (empty RMS=0), P0-10 (bad XML)."""
+    # P0-8: exact [0, 1] SMAPE including 0 vs 1e-13 -> 1.0, and 0 vs 0 -> 0.0
+    assert compute_trajectory_smape({"A": np.array([0.0])}, {"A": np.array([1e-13])}) == 1.0
+    assert compute_trajectory_smape({"A": np.array([0.0])}, {"A": np.array([0.0])}) == 0.0
+    assert abs(compute_trajectory_smape({"A": np.array([1.0])}, {"A": np.array([3.0])}) - 0.5) < 1e-12
+
+    # P0-9: empty target returns precision=recall=f1=0.0 matching upstream SciGym
     true_xml = _make_modifier_chain_sbml(include_mod_edge=True)
-    # Construct a model matching baseline (where E=1.0 -> k1*A*1 == k1*A!) PERFECTLY, yet failing when E is perturbed!
-    fake_base_match_xml = _make_modifier_chain_sbml(include_mod_edge=False)
+    rms_empty = evaluate_reaction_recovery(true_xml, true_xml, true_xml)
+    assert rms_empty["rms_with_modifiers"]["f1"] == 0.0
+    assert rms_empty["rms_without_modifiers"]["f1"] == 0.0
 
-    ev = evaluate_candidate_sbml(true_xml, fake_base_match_xml, fake_base_match_xml, sed, n_heldout_perts=4)
-    # Baseline observe matches identically (SMAPE == 0.0), YET held-out perturbations MUST catch the error (> 0.05)!
-    assert ev["observe_smape"] < 1e-6
-    assert ev["heldout_perturb_smape"] > 0.05
+    # P0-10: unparseable XML returns pred_runnable=False, SMAPE=1.0 cleanly without raising!
+    sed = SedmlSpec(0.0, 0.0, 10.0, 100)
+    bad_ev = evaluate_candidate_sbml(true_xml, _make_modifier_chain_sbml(False), "<not valid xml", sed, n_heldout_perts=2)
+    assert bad_ev["pred_runnable"] is False
+    assert bad_ev["observe_smape"] == 1.0 and bad_ev["heldout_perturb_smape"] == 1.0
+
+    # Fixed perturbed-truth evaluator catches baseline-matching fake model
+    fake_xml = _make_modifier_chain_sbml(include_mod_edge=False)
+    ev = evaluate_candidate_sbml(true_xml, fake_xml, fake_xml, sed, n_heldout_perts=4)
+    assert ev["observe_smape"] < 1e-6 and ev["heldout_perturb_smape"] > 0.02
+
+    # P0-7: SED-ML initialTime=0 < outputStartTime=5 advances state before t=5!
+    decay_xml = _make_two_compartment_conservation_sbml(include_leak=False)
+    sed_delay = SedmlSpec(0.0, 5.0, 10.0, 50)
+    tr_d = simulate_sbml(decay_xml, sed_delay)
+    assert abs(tr_d["time"][0] - 5.0) < 1e-9
+    # A(t) = 10 * exp(-0.5 * 5) ≈ 0.82085 (NOT untouched 10.0!)
+    assert abs(tr_d["amount"]["A"][0] - 10.0 * np.exp(-2.5)) < 1e-3
 
 
-def test_separatrix_bistable_biomodel_0435_abstains_soundly():
-    """Verifies BIOMD0000000435 symmetric toggle-switch separatrix abstains cleanly with 0 false vetoes."""
-    inst = next(x for x in iter_source_instances() if x["model_id"] == "BIOMD0000000435")
-    t_xml = inst["truth_xml_path"].read_text(encoding="utf-8")
-    sed = parse_sedml_uniform_timecourse(inst["sedml_path"].read_text(encoding="utf-8"))
-    base = simulate_sbml(t_xml, sed)
-    jit = estimate_trajectory_numerical_jitter(t_xml, sed, base)
-    pert = simulate_sbml(t_xml, sed, initial_conc_overrides={"id_9z5o": 1.0})
-    c_causal = certify_perturbation_causal_cone_cliff(t_xml, base, [("id_9z5o", pert)], species_numerical_jitter=jit)
-    assert c_causal["refuted"] is False
-    assert len(c_causal["abstained_unstable_species"]) >= 2
+def test_codex_p0_1_to_6_soundness_regressions():
+    """Regressions for P0-1 (conversionFactor/IA stoich), P0-2 (1e-11 stoich), P0-3 (1e-7 stoich), P0-4/5/6 (causal graph)."""
+    sed = SedmlSpec(0.0, 0.0, 5.0, 50)
 
-
-def test_initial_assignment_causal_dependency_and_sindy_smoke():
-    """Verifies InitialAssignment dependencies appear in dependency graph G and SINDy challenger runs cleanly."""
-    from hegel_v2_scigym.native_sindy_challenger import run_classical_sindy_challenger
-
-    ia_xml = """<?xml version="1.0" encoding="UTF-8"?>
-<sbml xmlns="http://www.sbml.org/sbml/level2/version4" level="2" version="4">
-  <model id="ia_test">
-    <listOfCompartments><compartment id="C" size="1.0" constant="true"/></listOfCompartments>
+    # P0-1: L3 conversionFactor excludes species cleanly -> 0 false vetoes!
+    cf_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version1/core" level="3" version="1">
+  <model id="cf_test">
+    <listOfCompartments><compartment id="C" size="1" constant="true"/></listOfCompartments>
     <listOfSpecies>
-      <species id="U" compartment="C" initialConcentration="2.0"/>
-      <species id="V" compartment="C" initialConcentration="0.0"/>
+      <species id="A" compartment="C" initialAmount="10" hasOnlySubstanceUnits="true" boundaryCondition="false" constant="false"/>
+      <species id="B" compartment="C" initialAmount="0" hasOnlySubstanceUnits="true" boundaryCondition="false" constant="false" conversionFactor="cfB"/>
     </listOfSpecies>
-    <listOfInitialAssignments>
-      <initialAssignment symbol="V">
-        <math xmlns="http://www.w3.org/1998/Math/MathML"><apply><times/><cn>3.0</cn><ci>U</ci></apply></math>
-      </initialAssignment>
-    </listOfInitialAssignments>
+    <listOfParameters>
+      <parameter id="cfB" value="2" constant="true"/>
+      <parameter id="k1" value="0.5" constant="true"/>
+    </listOfParameters>
+    <listOfReactions>
+      <reaction id="r1" reversible="false" fast="false">
+        <listOfReactants><speciesReference species="A" stoichiometry="1" constant="true"/></listOfReactants>
+        <listOfProducts><speciesReference species="B" stoichiometry="1" constant="true"/></listOfProducts>
+        <kineticLaw><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><times/><ci>k1</ci><ci>A</ci></apply></math></kineticLaw>
+      </reaction>
+    </listOfReactions>
   </model>
 </sbml>"""
-    st = parse_sbml_structure(ia_xml)
-    assert st["dependency_graph"].has_edge("U", "V")
+    tr_cf = simulate_sbml(cf_xml, sed)
+    assert certify_stoichiometric_conservation_cliff(cf_xml, [tr_cf])["refuted"] is False
 
-    # Smoke test SINDy challenger + ODE polish on simple 2-species A -> B decay!
-    sed = SedmlSpec(0.0, 0.0, 5.0, 50)
-    truth_xml = _make_two_compartment_conservation_sbml(include_leak=False)
-    doc = libsbml.readSBMLFromString(truth_xml)
+    # P0-2: Tiny nonzero stoichiometry 1e-11 with large flux 1e11 MUST NOT invent a false invariant!
+    tiny_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level2/version4" level="2" version="4">
+  <model id="tiny_stoich">
+    <listOfCompartments><compartment id="C" size="1" constant="true"/></listOfCompartments>
+    <listOfSpecies><species id="A" compartment="C" initialAmount="0" hasOnlySubstanceUnits="true"/></listOfSpecies>
+    <listOfParameters><parameter id="v" value="1e11" constant="true"/></listOfParameters>
+    <listOfReactions>
+      <reaction id="r1" reversible="false">
+        <listOfProducts><speciesReference species="A" stoichiometry="1e-11"/></listOfProducts>
+        <kineticLaw><math xmlns="http://www.w3.org/1998/Math/MathML"><ci>v</ci></math></kineticLaw>
+      </reaction>
+    </listOfReactions>
+  </model>
+</sbml>"""
+    tr_tiny = simulate_sbml(tiny_xml, sed)
+    assert certify_stoichiometric_conservation_cliff(tiny_xml, [tr_tiny])["refuted"] is False
+
+    # P0-2b: Even 1e-16 stoichiometry with 1e16 flux MUST NOT invent a nullspace invariant (exact rational RREF!)
+    tiny16_xml = tiny_xml.replace('stoichiometry="1e-11"', 'stoichiometry="1e-16"').replace('value="1e11"', 'value="1e16"')
+    tr_tiny16 = simulate_sbml(tiny16_xml, sed)
+    assert certify_stoichiometric_conservation_cliff(tiny16_xml, [tr_tiny16])["refuted"] is False
+
+    # P0-3: A -> 1e-7 B with A(0)=1e7 MUST NOT truncate weight A and falsely veto!
+    scale_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level2/version4" level="2" version="4">
+  <model id="scale_stoich">
+    <listOfCompartments><compartment id="C" size="1" constant="true"/></listOfCompartments>
+    <listOfSpecies>
+      <species id="A" compartment="C" initialAmount="1e7" hasOnlySubstanceUnits="true"/>
+      <species id="B" compartment="C" initialAmount="0" hasOnlySubstanceUnits="true"/>
+    </listOfSpecies>
+    <listOfParameters><parameter id="k" value="1.0" constant="true"/></listOfParameters>
+    <listOfReactions>
+      <reaction id="r1" reversible="false">
+        <listOfReactants><speciesReference species="A" stoichiometry="1"/></listOfReactants>
+        <listOfProducts><speciesReference species="B" stoichiometry="1e-7"/></listOfProducts>
+        <kineticLaw><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><times/><ci>k</ci><ci>A</ci></apply></math></kineticLaw>
+      </reaction>
+    </listOfReactions>
+  </model>
+</sbml>"""
+    tr_scale = simulate_sbml(scale_xml, sed)
+    assert certify_stoichiometric_conservation_cliff(scale_xml, [tr_scale])["refuted"] is False
+
+    # P0-4: Reaction-ID dependency (r2 reads r1 rate) MUST create U -> B edge!
+    rid_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level2/version4" level="2" version="4">
+  <model id="rxn_id_dep">
+    <listOfCompartments><compartment id="C" size="1" constant="true"/></listOfCompartments>
+    <listOfSpecies>
+      <species id="U" compartment="C" initialConcentration="1"/>
+      <species id="B" compartment="C" initialConcentration="0"/>
+    </listOfSpecies>
+    <listOfReactions>
+      <reaction id="r1" reversible="false">
+        <listOfModifiers><modifierSpeciesReference species="U"/></listOfModifiers>
+        <kineticLaw><math xmlns="http://www.w3.org/1998/Math/MathML"><ci>U</ci></math></kineticLaw>
+      </reaction>
+      <reaction id="r2" reversible="false">
+        <listOfProducts><speciesReference species="B" stoichiometry="1"/></listOfProducts>
+        <kineticLaw><math xmlns="http://www.w3.org/1998/Math/MathML"><ci>r1</ci></math></kineticLaw>
+      </reaction>
+    </listOfReactions>
+  </model>
+</sbml>"""
+    assert parse_sbml_structure(rid_xml)["dependency_graph"].has_edge("U", "B")
+
+    # P0-5 & P0-6: Order-independent events, delay/priority, AND compartment event coupling -> U -> B edge!
+    ev_comp_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version1/core" level="3" version="1">
+  <model id="ev_comp_dep">
+    <listOfCompartments><compartment id="C1" size="1" constant="true"/><compartment id="C2" size="1" constant="false"/></listOfCompartments>
+    <listOfSpecies>
+      <species id="U" compartment="C1" initialConcentration="1" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/>
+      <species id="B" compartment="C2" initialConcentration="1" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/>
+    </listOfSpecies>
+    <listOfParameters><parameter id="p_late" value="1" constant="false"/></listOfParameters>
+    <listOfEvents>
+      <event id="e_early" useValuesFromTriggerTime="true">
+        <trigger initialValue="true" persistent="true"><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><gt/><csymbol encoding="text" definitionURL="http://www.sbml.org/sbml/symbols/time">time</csymbol><cn>1</cn></apply></math></trigger>
+        <listOfEventAssignments><eventAssignment variable="C2"><math xmlns="http://www.w3.org/1998/Math/MathML"><ci>p_late</ci></math></eventAssignment></listOfEventAssignments>
+      </event>
+      <event id="e_late" useValuesFromTriggerTime="true">
+        <trigger initialValue="true" persistent="true"><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><gt/><csymbol encoding="text" definitionURL="http://www.sbml.org/sbml/symbols/time">time</csymbol><cn>0.5</cn></apply></math></trigger>
+        <delay><math xmlns="http://www.w3.org/1998/Math/MathML"><ci>U</ci></math></delay>
+        <listOfEventAssignments><eventAssignment variable="p_late"><math xmlns="http://www.w3.org/1998/Math/MathML"><cn>2</cn></math></eventAssignment></listOfEventAssignments>
+      </event>
+    </listOfEvents>
+  </model>
+</sbml>"""
+    assert parse_sbml_structure(ev_comp_xml)["dependency_graph"].has_edge("U", "B")
+
+    # Dynamic conversionFactor controlled by U MUST create U -> B edge in causal graph!
+    cf_causal_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version1/core" level="3" version="1">
+  <model id="cf_causal">
+    <listOfCompartments><compartment id="C" size="1" constant="true"/></listOfCompartments>
+    <listOfSpecies>
+      <species id="U" compartment="C" initialAmount="1" hasOnlySubstanceUnits="true" boundaryCondition="false" constant="false"/>
+      <species id="B" compartment="C" initialAmount="0" hasOnlySubstanceUnits="true" boundaryCondition="false" constant="false" conversionFactor="cf_b"/>
+    </listOfSpecies>
+    <listOfParameters><parameter id="cf_b" value="1" constant="false"/></listOfParameters>
+    <listOfRules>
+      <assignmentRule variable="cf_b"><math xmlns="http://www.w3.org/1998/Math/MathML"><ci>U</ci></math></assignmentRule>
+    </listOfRules>
+    <listOfReactions>
+      <reaction id="r1" reversible="false" fast="false">
+        <listOfProducts><speciesReference species="B" stoichiometry="1" constant="true"/></listOfProducts>
+        <kineticLaw><math xmlns="http://www.w3.org/1998/Math/MathML"><cn>1</cn></math></kineticLaw>
+      </reaction>
+    </listOfReactions>
+  </model>
+</sbml>"""
+    assert parse_sbml_structure(cf_causal_xml)["dependency_graph"].has_edge("U", "B")
+
+
+def test_sindy_nonunit_compartment_volume_alignment_and_separatrix_0435():
+    """Verifies P1-2 (V=5 conversion recovers exact rate ~0.5, SMAPE < 0.05) & BIOMD0000000435 abstention."""
+    # P1-2: V=5 compartment conversion A -> B with rate 0.5 * [A]
+    v5_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level2/version4" level="2" version="4">
+  <model id="v5_test">
+    <listOfCompartments><compartment id="C" size="5.0" constant="true"/></listOfCompartments>
+    <listOfSpecies>
+      <species id="A" compartment="C" initialConcentration="4.0"/>
+      <species id="B" compartment="C" initialConcentration="0.0"/>
+    </listOfSpecies>
+    <listOfParameters><parameter id="k1" value="0.5" constant="true"/></listOfParameters>
+    <listOfReactions>
+      <reaction id="r_ab" reversible="false">
+        <listOfReactants><speciesReference species="A" stoichiometry="1"/></listOfReactants>
+        <listOfProducts><speciesReference species="B" stoichiometry="1"/></listOfProducts>
+        <kineticLaw><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><times/><ci>k1</ci><ci>A</ci></apply></math></kineticLaw>
+      </reaction>
+    </listOfReactions>
+  </model>
+</sbml>"""
+    sed = SedmlSpec(0.0, 0.0, 10.0, 100)
+    doc = libsbml.readSBMLFromString(v5_xml)
     doc.getModel().removeReaction("r_ab")
     partial_xml = libsbml.writeSBMLToString(doc)
-    base = simulate_sbml(truth_xml, sed)
-    p1 = simulate_sbml(truth_xml, sed, initial_conc_overrides={"A": 15.0})
-    out = run_classical_sindy_challenger(partial_xml, sed, [base, p1], max_new_rxns=4, pert_overrides=[{"A": 15.0}], polish_ode=True)
-    assert out["num_added"] >= 1
-    ev = evaluate_candidate_sbml(truth_xml, partial_xml, out["pred_xml"], sed, n_heldout_perts=2)
+    base = simulate_sbml(v5_xml, sed)
+    p1 = simulate_sbml(v5_xml, sed, initial_conc_overrides={"A": 6.0})
+    out = run_classical_sindy_challenger(partial_xml, sed, [base, p1], max_new_rxns=4, pert_overrides=[{"A": 6.0}], polish_ode=True)
+    ev = evaluate_candidate_sbml(v5_xml, partial_xml, out["pred_xml"], sed, n_heldout_perts=3)
     assert ev["pred_runnable"] is True
-    assert ev["observe_smape"] < 0.2
+    assert ev["observe_smape"] < 0.05 and ev["heldout_perturb_smape"] < 0.05
 
+    # BIOMD0000000435 symmetric toggle-switch separatrix abstains cleanly
+    inst = next(x for x in iter_source_instances() if x["model_id"] == "BIOMD0000000435")
+    t_xml = inst["truth_xml_path"].read_text(encoding="utf-8")
+    sed435 = parse_sedml_uniform_timecourse(inst["sedml_path"].read_text(encoding="utf-8"))
+    b435 = simulate_sbml(t_xml, sed435)
+    jit = estimate_trajectory_numerical_jitter(t_xml, sed435, b435)
+    pert = simulate_sbml(t_xml, sed435, initial_conc_overrides={"id_9z5o": 1.0})
+    pjit = {"id_9z5o": estimate_trajectory_numerical_jitter(t_xml, sed435, pert, initial_conc_overrides={"id_9z5o": 1.0})}
+    c_causal = certify_perturbation_causal_cone_cliff(t_xml, b435, [("id_9z5o", pert)], species_numerical_jitter=jit, pert_numerical_jitters=pjit)
+    assert c_causal["refuted"] is False and len(c_causal["abstained_unstable_species"]) >= 2

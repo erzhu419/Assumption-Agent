@@ -8,6 +8,7 @@ Split Contract (immutable hash-order partition of the 137 `h4duan/scigym-sbml` `
   - Reserved Sealed-Large (`213` models): `large` parquet is NEVER downloaded!
 
 Immediately deletes the temporary `small` parquet file after extracting ONLY the 35 Source folders.
+Refuses to overwrite an existing frozen `split_manifest_v1.json`.
 """
 
 import hashlib
@@ -26,7 +27,6 @@ SMALL_PARQUET_URL = "https://huggingface.co/datasets/h4duan/scigym-sbml/resolve/
 SPLIT_SALT = "hegel_v2_scigym_split_v1"
 N_SOURCE = 35
 N_DEV = 45
-# Remaining 137 - 35 - 45 = 57 -> sealed_small; all 213 `large` -> sealed_large (never downloaded!)
 
 
 def _split_key(folder_name: str) -> str:
@@ -35,13 +35,13 @@ def _split_key(folder_name: str) -> str:
 
 def extract_source_only_if_needed() -> dict:
     """
-    Downloads `small` parquet to a temp file, freezes deterministic Source/Dev/Sealed manifest,
-    writes ONLY the 35 Source BioModels to `SOURCE_DIR`, and deletes the temp parquet immediately!
+    If frozen manifest already exists, validates Source inventory with full SHA-256 verification
+    (never mutates or overwrites a frozen manifest). Otherwise downloads `small` parquet to a temp
+    file, creates the frozen split manifest, writes ONLY the 35 Source BioModels, and deletes the
+    temp parquet immediately.
     """
-    if MANIFEST_PATH.exists() and SOURCE_DIR.exists():
-        inv = audit_source_only_inventory()
-        if inv["exact_source_inventory_match"]:
-            return inv
+    if MANIFEST_PATH.exists():
+        return audit_source_only_inventory(verify_sha256=True)
 
     SOURCE_DIR.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="scigym_extract_") as td:
@@ -65,7 +65,6 @@ def extract_source_only_if_needed() -> dict:
 
         n_rows = table.num_rows
         folder_names = [str(table["folder_name"][i].as_py()) for i in range(n_rows)]
-        # Deterministic unbiased hash permutation across all 137 BioModels
         order = sorted(range(n_rows), key=lambda idx: (_split_key(folder_names[idx]), folder_names[idx]))
 
         source_idxs = order[:N_SOURCE]
@@ -94,7 +93,6 @@ def extract_source_only_if_needed() -> dict:
                 "truth_sedml_sha256": hashlib.sha256(sedml.encode("utf-8")).hexdigest(),
             }
 
-        # Verify zero extra directories exist in SOURCE_DIR
         for child in list(SOURCE_DIR.iterdir()):
             if child.name not in source_set:
                 raise RuntimeError(f"Unexpected non-source entry in {SOURCE_DIR}: {child.name}")
@@ -116,7 +114,6 @@ def extract_source_only_if_needed() -> dict:
             "source_file_sha256": source_file_shas,
         }
         MANIFEST_PATH.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-        # Temp parquet is automatically deleted on TemporaryDirectory exit!
 
     return audit_source_only_inventory(verify_sha256=True)
 
@@ -127,14 +124,18 @@ def load_split_manifest() -> dict:
     return json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
 
 
-def audit_source_only_inventory(verify_sha256: bool = False) -> dict:
-    """Dynamically verifies ONLY the 35 Source folders exist and ZERO Dev/Sealed/parquet files exist."""
+def audit_source_only_inventory(verify_sha256: bool = True) -> dict:
+    """Dynamically verifies ONLY the 35 Source folders exist, zero symlinks, and ZERO Dev/Sealed/parquet files exist."""
     manifest = load_split_manifest()
-    if not SOURCE_DIR.exists():
-        raise RuntimeError(f"Missing Source dir: {SOURCE_DIR}")
+    if not SOURCE_DIR.exists() or SOURCE_DIR.is_symlink():
+        raise RuntimeError(f"Missing or symlinked Source dir: {SOURCE_DIR}")
 
-    # Check entire DATA_ROOT for any parquet files or reserved Dev/Sealed model IDs
-    all_files = [p for p in DATA_ROOT.rglob("*") if p.is_file()]
+    all_entries = list(DATA_ROOT.rglob("*"))
+    if any(p.is_symlink() for p in all_entries):
+        syms = [str(p) for p in all_entries if p.is_symlink()]
+        raise RuntimeError(f"Symlink entries are forbidden under {DATA_ROOT}: {syms[:10]}")
+
+    all_files = [p for p in all_entries if p.is_file()]
     if any(p.suffix.lower() == ".parquet" for p in all_files):
         raise RuntimeError(f"Raw parquet file left on disk under {DATA_ROOT}!")
 
@@ -147,14 +148,13 @@ def audit_source_only_inventory(verify_sha256: bool = False) -> dict:
     if actual_folders != expected_source:
         raise RuntimeError(f"Source inventory mismatch: actual={len(actual_folders)} expected={len(expected_source)}")
 
-    # Verify exact 3 files per source folder and zero stray files anywhere under DATA_ROOT
-    expected_file_set = set()
+    expected_rel_set = set()
     for fname in expected_source:
         for fn in ("truth.xml", "partial.xml", "truth.sedml"):
             fp = SOURCE_DIR / fname / fn
-            if not fp.exists():
-                raise RuntimeError(f"Missing required Source file: {fp}")
-            expected_file_set.add(fp.resolve())
+            if not fp.exists() or fp.is_symlink():
+                raise RuntimeError(f"Missing or symlinked required Source file: {fp}")
+            expected_rel_set.add(str(fp.relative_to(DATA_ROOT)))
             if verify_sha256:
                 digest = hashlib.sha256(fp.read_bytes()).hexdigest()
                 key = fn.replace(".", "_") + "_sha256"
@@ -162,9 +162,9 @@ def audit_source_only_inventory(verify_sha256: bool = False) -> dict:
                 if digest != exp:
                     raise RuntimeError(f"SHA-256 mismatch on {fp}: {digest} != {exp}")
 
-    actual_file_set = {p.resolve() for p in all_files}
-    if actual_file_set != expected_file_set:
-        extra = sorted(str(p) for p in (actual_file_set - expected_file_set))
+    actual_rel_set = {str(p.relative_to(DATA_ROOT)) for p in all_files}
+    if actual_rel_set != expected_rel_set:
+        extra = sorted(actual_rel_set - expected_rel_set)
         raise RuntimeError(f"Unexpected extra files under {DATA_ROOT}: {extra[:10]}")
 
     return {
