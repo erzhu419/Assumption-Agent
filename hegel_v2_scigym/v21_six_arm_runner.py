@@ -1868,6 +1868,15 @@ def render_v21_schema_aware_prompt(
             kept_sp_set = set(prio_pure) | set(prio_bnd)
             kept_sp_set.update(scaf.get("floating_species") or [])
             kept_sp_set.update(scaf.get("constant_species") or [])
+            for ret_rx in (scaf.get("retained_reactions") or []):
+                if not isinstance(ret_rx, dict):
+                    continue
+                for role_k in ("reactants", "products", "modifiers"):
+                    for item in (ret_rx.get(role_k) or []):
+                        if isinstance(item, (list, tuple)) and item:
+                            kept_sp_set.add(str(item[0]))
+                        elif isinstance(item, str):
+                            kept_sp_set.add(item)
             for map_k in ("species_comp", "species_has_only_sub", "initial_values"):
                 if isinstance(scaf.get(map_k), dict):
                     scaf[map_k] = {k: v for k, v in scaf[map_k].items() if k in kept_sp_set}

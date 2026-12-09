@@ -1643,25 +1643,76 @@ def test_13_frozen_release_manifest_commitment_zero_secret_and_tamper_rejection(
                 )
 
 
-def test_executable_code_edit_invalidates_manifest_and_signed_checkpoint(tmp_path, monkeypatch):
+def test_executable_code_edit_invalidates_manifest_and_signed_checkpoint(monkeypatch):
     from hegel_v2_scigym import run_clock5_12_v21 as pipeline
 
-    # Compute the real release payload against a temporary package so the checkout stays untouched.
-    module = tmp_path / "runner.py"
-    module.write_bytes(b"RATE = 1\n")
-    (tmp_path / "__init__.py").write_bytes(b"")
-    monkeypatch.setattr(pipeline, "__file__", str(module))
+    # Pure in-memory virtual package & checkpoint store (zero disk writes, read-only sandbox safe).
+    class _VirtualFile:
+        def __init__(self, name: str, store: dict[str, bytes]) -> None:
+            self.name = name
+            self._store = store
+
+        def __lt__(self, other: "_VirtualFile") -> bool:
+            return self.name < other.name
+
+        def read_bytes(self) -> bytes:
+            return self._store[self.name]
+
+        def read_text(self, encoding: str = "utf-8") -> str:
+            return self._store[self.name].decode(encoding)
+
+        def exists(self) -> bool:
+            return self.name in self._store
+
+        def is_symlink(self) -> bool:
+            return False
+
+    class _VirtualDir:
+        def __init__(self, store: dict[str, bytes]) -> None:
+            self._store = store
+
+        def glob(self, pattern: str):
+            assert pattern == "*.py"
+            return [
+                _VirtualFile(k, self._store)
+                for k in sorted(self._store)
+                if "/" not in k and k.endswith(".py")
+            ]
+
+    class _VirtualScriptPath:
+        def __init__(self, store: dict[str, bytes]) -> None:
+            self._store = store
+
+        def resolve(self) -> "_VirtualScriptPath":
+            return self
+
+        @property
+        def parent(self) -> _VirtualDir:
+            return _VirtualDir(self._store)
+
+    vstore: dict[str, bytes] = {
+        "runner.py": b"RATE = 1\n",
+        "__init__.py": b"",
+    }
+    real_path_cls = pipeline.Path
+
+    def _patched_path(arg: Any) -> Any:
+        if str(arg) == "__virtual_pkg__/runner.py":
+            return _VirtualScriptPath(vstore)
+        return real_path_cls(arg)
+
+    monkeypatch.setattr(pipeline, "__file__", "__virtual_pkg__/runner.py")
+    monkeypatch.setattr(pipeline, "Path", _patched_path)
     manifest_inputs = {
         "v21_split": {"pilot_10a": [], "pilot_10b": [], "final_15": [], "model_to_family": {}},
         "v21_panel_manifest": {"manifest_sha256": "a" * 64, "secret_commitment_sha256": "b" * 64},
     }
     before = build_v21_frozen_release_manifest_payload(**manifest_inputs)
-    for dirname in ("tests", "__pycache__"):
-        (tmp_path / dirname).mkdir()
-        (tmp_path / dirname / "ignored.py").write_bytes(b"ignored")
+    vstore["tests/ignored.py"] = b"ignored"
+    vstore["__pycache__/ignored.py"] = b"ignored"
     assert build_v21_frozen_release_manifest_payload(**manifest_inputs) == before
 
-    module.write_bytes(b"RATE = 2\n")
+    vstore["runner.py"] = b"RATE = 2\n"
     after = build_v21_frozen_release_manifest_payload(**manifest_inputs)
     assert before["executable_code_sha256"] != after["executable_code_sha256"]
     assert before["release_manifest_sha256"] != after["release_manifest_sha256"]
@@ -1681,8 +1732,8 @@ def test_executable_code_edit_invalidates_manifest_and_signed_checkpoint(tmp_pat
         "parent_zero_identifier_leak_audit": {"passed": True, "leak_count": 0},
     }
     checkpoint["parent_checkpoint_hmac_sha256"] = _compute_v21_checkpoint_hmac(checkpoint, key)
-    path = tmp_path / "checkpoint.json"
-    path.write_text(json.dumps(checkpoint), encoding="utf-8")
+    vstore["checkpoint.json"] = json.dumps(checkpoint).encode("utf-8")
+    vckpt = _VirtualFile("checkpoint.json", vstore)
     verify = {
         "expected_mode": checkpoint["mode"], "expected_model_id": "M",
         "expected_episode_handle": "EPISODE_01", "expected_arm": checkpoint["arm"],
@@ -1692,19 +1743,87 @@ def test_executable_code_edit_invalidates_manifest_and_signed_checkpoint(tmp_pat
         "expected_partial_xml": _make_v21_scaffold_sbml([("A", 1.0, False)]),
         "expected_slots": 0, "hmac_secret_hex": key,
     }
-    assert _load_valid_v21_checkpoint(path, **verify) == checkpoint
+    assert _load_valid_v21_checkpoint(vckpt, **verify) == checkpoint  # type: ignore[arg-type]
     verify["expected_executable_code_sha256"] = after["executable_code_sha256"]
-    assert _load_valid_v21_checkpoint(path, **verify) is None
+    assert _load_valid_v21_checkpoint(vckpt, **verify) is None  # type: ignore[arg-type]
     verify["expected_release_manifest_sha256"] = after["release_manifest_sha256"]
-    assert _load_valid_v21_checkpoint(path, **verify) is None
+    assert _load_valid_v21_checkpoint(vckpt, **verify) is None  # type: ignore[arg-type]
 
 
-def test_parent_reservation_rejects_duplicate_before_launch_across_resume(tmp_path):
+def test_parent_reservation_rejects_duplicate_before_launch_across_resume(monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
+    import io
+    import threading
+    from hegel_v2_scigym import llm_interface as llm_mod
     from hegel_v2_scigym.llm_interface import CodexCLIZl701465Client
     from hegel_v2_scigym.run_clock5_12_v21 import _parent_reserve_global_launch_slot
 
-    ledger = tmp_path / "launches.jsonl"
+    # Pure in-memory file-like ledger + threading lock (read-only sandbox safe, tests real reserve_persistent_launch_slot).
+    buf_lock = threading.Lock()
+    ledger_state = {"text": ""}
+
+    class _VirtualHandle:
+        def __init__(self) -> None:
+            self._sio = io.StringIO(ledger_state["text"])
+            self._locked = False
+
+        def __enter__(self) -> "_VirtualHandle":
+            return self
+
+        def __exit__(self, exc_type, exc, tb) -> None:
+            if self._locked:
+                ledger_state["text"] = self._sio.getvalue()
+                buf_lock.release()
+                self._locked = False
+
+        def fileno(self) -> int:
+            return id(self)
+
+        def seek(self, offset: int, whence: int = 0) -> int:
+            if offset == 0 and whence == 0:
+                self._sio = io.StringIO(ledger_state["text"])
+                return self._sio.seek(0)
+            return self._sio.seek(offset, whence)
+
+        def __iter__(self):
+            return iter(self._sio)
+
+        def write(self, data: str) -> int:
+            return self._sio.write(data)
+
+        def flush(self) -> None:
+            ledger_state["text"] = self._sio.getvalue()
+
+    handles: dict[int, _VirtualHandle] = {}
+
+    class _VirtualParent:
+        def mkdir(self, parents: bool = False, exist_ok: bool = False) -> None:
+            return None
+
+    class _VirtualLedgerPath:
+        parent = _VirtualParent()
+
+        def open(self, mode: str = "a+", encoding: str = "utf-8") -> _VirtualHandle:
+            h = _VirtualHandle()
+            handles[id(h)] = h
+            return h
+
+        def read_bytes(self) -> bytes:
+            return ledger_state["text"].encode("utf-8")
+
+        def read_text(self, encoding: str = "utf-8") -> str:
+            return ledger_state["text"]
+
+    def _fake_flock(fd: int, op: int) -> None:
+        h = handles[fd]
+        buf_lock.acquire()
+        h._locked = True
+        h._sio = io.StringIO(ledger_state["text"])
+
+    monkeypatch.setattr(llm_mod.fcntl, "flock", _fake_flock)
+    monkeypatch.setattr(llm_mod.os, "fsync", lambda _fd: None)
+
+    ledger = _VirtualLedgerPath()
     kwargs = {
         "launch_ledger_path": ledger, "max_global_launches": 4,
         "episode_handle": "EPISODE_01", "arm": "Hegel_v2_Full",
@@ -3350,8 +3469,15 @@ def test_24_codex_pass2_full_hmac_episode_handle_slot_ledger_and_400sp_prompt() 
             "species_has_only_sub": {s: False for s in all_s},
             "comp_volumes": {c: 1.0 for c in comps},
             "initial_values": {s: 1.0 for s in all_s},
-            "num_retained_reactions": 0,
-            "retained_reactions": [],
+            "num_retained_reactions": 1,
+            "retained_reactions": [
+                {
+                    "id": "R_ret_0",
+                    "reactants": [flts[0]],
+                    "products": [flts[1]],
+                    "modifiers": [bnds[-1]],
+                }
+            ],
         }
         inc_m = dict(inc400, admitted_condition_digest=dig_m, per_species_smape={s: 0.05 for s in flts})
         for arm_m in V21_PAID_SIX_ARMS:
@@ -3383,6 +3509,71 @@ def test_24_codex_pass2_full_hmac_episode_handle_slot_ledger_and_400sp_prompt() 
                     comp = scaf_m["species_comp"][species]
                     assert displayed_map[species] == comp
                     assert displayed["comp_volumes"][comp] == scaf_m["comp_volumes"][comp]
+            for ret_rx in displayed.get("retained_reactions", []):
+                for role_k in ("reactants", "products", "modifiers"):
+                    for sp_item in ret_rx.get(role_k, []):
+                        sp_name = sp_item[0] if isinstance(sp_item, (list, tuple)) else sp_item
+                        comp = scaf_m["species_comp"][sp_name]
+                        assert displayed_map[sp_name] == comp
+                        assert displayed["comp_volumes"][comp] == scaf_m["comp_volumes"][comp]
+
+
+def test_25_synthetic_refit_carries_prospective_vetoes_across_support_changes(monkeypatch) -> None:
+    """Verifies P0-2 closure in `v21_synthetic_admission._advance_and_refit_archive`: support-changing refits preserve vetoes."""
+    from hegel_v2_scigym import v21_synthetic_admission as synth
+
+    fix = synth.get_synthetic_family2_fixtures()
+    broker = ExperimentBroker(
+        fix["truth_xml"], fix["partial_xml"], fix["sedml"], budget=NumericalBudget(max_perts=2)
+    )
+    broker.get_baseline()
+    dig0 = compute_admitted_condition_digest(broker.observations)
+    arch = V21CurrentConditionArchive(dig0)
+
+    e_inc_old = {
+        "candidate_id": "C0", "valid": True, "admitted_condition_digest": dig0,
+        "exec_key": ("inc_old",), "exec_hash": "1" * 16, "rxns": [{"id": "r_inc"}],
+        "xml": fix["partial_xml"], "xml_sha256": "a" * 64, "train_smape": 0.10, "score": 0.10,
+        "hard_tminus": {"eligible": True, "refuted": False}, "emitted_support": [], "source_tag": "inc",
+    }
+    e_chal_old = {
+        "candidate_id": "C1", "valid": True, "admitted_condition_digest": dig0,
+        "exec_key": ("chal_old",), "exec_hash": "2" * 16, "rxns": [{"id": "r_chal"}],
+        "xml": fix["partial_xml"], "xml_sha256": "b" * 64, "train_smape": 0.08, "score": 0.08,
+        "hard_tminus": {"eligible": True, "refuted": False}, "emitted_support": [], "source_tag": "chal",
+    }
+    arch.register(e_inc_old)
+    arch.register(e_chal_old)
+
+    vetoed_pairs: set[tuple[str, str]] = {("1" * 16, "2" * 16)}
+    broker.request_perturbation(broker.action_menu[0]["condition_id"])
+
+    def _fake_refit(b, rxns, new_dig, *, candidate_id, hard_tminus_enabled=True, polish=False):
+        if candidate_id == "C0":
+            return dict(
+                e_inc_old, admitted_condition_digest=new_dig,
+                exec_key=("inc_new",), exec_hash="3" * 16, train_smape=0.11, score=0.11,
+            )
+        return dict(
+            e_chal_old, admitted_condition_digest=new_dig,
+            exec_key=("chal_new",), exec_hash="4" * 16, train_smape=0.05, score=0.05,
+        )
+
+    monkeypatch.setattr(synth, "_fit_and_build_runner_entry", _fake_refit)
+    new_dig, new_inc, refits = synth._advance_and_refit_archive(
+        broker, arch, e_inc_old, vetoed_pairs=vetoed_pairs,
+    )
+    assert new_inc["exec_hash"] == "3" * 16
+    assert refits["C1"]["exec_hash"] == "4" * 16
+    assert ("3" * 16, "4" * 16) in vetoed_pairs
+
+    verdict = evaluate_challenger_earns_replacement(
+        new_inc, refits["C1"], arm="Hegel_v2_Full", current_digest=new_dig,
+        vetoed_challenger_pairs=vetoed_pairs,
+    )
+    assert verdict["challenger_displaced_incumbent"] is False
+    assert "veto" in verdict["reason"]
+
 
 
 

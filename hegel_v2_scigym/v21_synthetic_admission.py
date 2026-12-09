@@ -718,11 +718,14 @@ def _advance_and_refit_archive(
     broker: ExperimentBroker,
     arch: V21CurrentConditionArchive,
     incumbent: dict[str, Any],
+    *,
+    vetoed_pairs: set[tuple[str, str]] | None = None,
 ) -> tuple[str, dict[str, Any], dict[str, dict[str, Any]]]:
     """Refits all active archive entries onto `broker.observations` after purchasing a new perturbation."""
     new_dig = compute_admitted_condition_digest(broker.observations)
     old_entries = arch.snapshot_for_refit_and_advance_digest(new_dig, priority_cids=[incumbent["candidate_id"]])
     refits_by_prior_cid: dict[str, dict[str, Any]] = {}
+    id_remap: dict[str, str] = {}
     new_inc: dict[str, Any] | None = None
     for old_e in old_entries:
         if broker.budget.exhausted():
@@ -738,8 +741,13 @@ def _advance_and_refit_archive(
         reg_e, _ = arch.register_refitted_candidate(old_e, refit_e)
         if reg_e is not None:
             refits_by_prior_cid[old_e["candidate_id"]] = reg_e
+            id_remap[old_e["candidate_id"]] = reg_e["candidate_id"]
         if old_e["candidate_id"] == incumbent["candidate_id"] and reg_e is not None:
             new_inc = reg_e
+    arch.rebuild_exec_key_index()
+    id_remap = {old_c: new_c for old_c, new_c in id_remap.items() if new_c in arch.active_by_cid}
+    if vetoed_pairs is not None:
+        runner._carry_prospective_vetoes_across_refits(vetoed_pairs, old_entries, id_remap, arch)
     if new_inc is None:
         new_inc = arch.register(_fit_and_build_runner_entry(broker, [], new_dig, candidate_id="C0"))
     return new_dig, new_inc, refits_by_prior_cid
@@ -802,7 +810,9 @@ def run_synthetic_family2_active_crucial_experiment() -> dict[str, Any]:
         pre_chal_cid = pair_ctx["challenger"]["candidate_id"] if pair_ctx is not None else None
 
         new_obs = b_dial.request_perturbation(chosen_act["condition_id"], prospective_note=prosp_note)
-        new_dig, inc_dial, refits = _advance_and_refit_archive(b_dial, arch_dial, inc_dial)
+        new_dig, inc_dial, refits = _advance_and_refit_archive(
+            b_dial, arch_dial, inc_dial, vetoed_pairs=vetoed_pairs,
+        )
         refitted_pair = (refits.get(pre_inc_cid), refits.get(pre_chal_cid))
         prediction_error = runner.score_v21_committed_probe_predictions(
             new_obs, prosp_note, pair_ctx, post_refit_pair_entries=refitted_pair,
