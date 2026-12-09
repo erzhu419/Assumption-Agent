@@ -337,13 +337,20 @@ def _locate_slot_line_ranges(task_name: str, candidate_code: str) -> dict[str, t
     ranges: dict[str, tuple[int, int]] = {}
     pos = candidate_code.find(imm_segs[0].strip()) + len(imm_segs[0].strip())
     for idx, (sname, chunk) in enumerate(zip(slot_names, chunks)):
-        start_line = candidate_code.count("\n", 0, pos) + 1
+        # Narrow span strictly to non-whitespace lines INSIDE chunk so adjacent immutable `while` lines never overlap!
+        lead_ws = len(chunk) - len(chunk.lstrip())
+        trail_ws = len(chunk) - len(chunk.rstrip())
+        if lead_ws < len(chunk):
+            inner_start = pos + lead_ws
+            inner_end = pos + len(chunk) - trail_ws
+            start_line = candidate_code.count("\n", 0, inner_start) + 1
+            end_line = candidate_code.count("\n", 0, max(inner_start, inner_end - 1)) + 1
+            ranges[sname] = (start_line, end_line)
         end_pos = pos + len(chunk)
-        end_line = candidate_code.count("\n", 0, end_pos) + 1
-        ranges[sname] = (start_line, end_line)
         if idx + 1 < len(imm_segs):
             seg_next = imm_segs[idx + 1].strip()
-            pos = end_pos + len(seg_next)
+            nxt = candidate_code.find(seg_next, end_pos)
+            pos = (nxt + len(seg_next)) if nxt != -1 else end_pos
     return ranges
 
 
@@ -581,7 +588,7 @@ def run_r7b_paired_continuation(
     bank = get_r7b_foreign_bank(task_name)
     diag = draft_rec["diagnosis"]
     regime = diag["repair_regime"]
-    prev_draft = _format_prev_draft_excerpt(draft_rec["raw_response_text"], max_chars=16000)
+    prev_draft = _format_prev_draft_excerpt(draft_rec["raw_response_text"], max_chars=48000)
     cand1 = extract_slots_with_common_adapter(task_name, draft_rec["raw_response_text"])
 
     t0 = time.perf_counter()
@@ -728,11 +735,10 @@ def run_r7b_paired_continuation(
             causal_trace["selected_donor_id"] = d_a["id"]
             if ok_tm:
                 causal_trace["tminus_to_tplus_changed_prompt"] = True
-                is_hard = bool(diag.get("candidate_commitments", {}).get("cand_naive_raw_eq", False))
-                if is_hard and (not diag.get("reached_target_smt", False) or not ok_tm):
-                    causal_trace["invalid_hard_veto"] = True
-                causal_trace["emitted_hard_veto"] = is_hard
-                lbl = "CERTIFIED HARD VETO" if is_hard else "CERTIFIED CLIFF INTERVENTION"
+                # Never claim a hard veto from regex alone; hard vetoes require a checked sketch-dependence bridge!
+                causal_trace["emitted_hard_veto"] = False
+                causal_trace["invalid_hard_veto"] = False
+                lbl = "CERTIFIED CLIFF INTERVENTION (ADVISORY)"
                 extra = (
                     f"[BIDIRECTIONAL DUAL-TREE DOCKING -> REGIME A ({lbl})]\n"
                     f"- Verified T+ Frontier: {diag['verified_functions']} | Failing Functions: {diag['failed_functions']} | Failing Slots: {diag['failed_slots']}\n"
@@ -801,11 +807,15 @@ def run_r7b_paired_continuation(
     wall = round(time.perf_counter() - t0, 4)
     if wall > cap_sec and timed_out_stage == "none":
         timed_out_stage = "cap_exceeded"
-    accepted = bool(ev2["accepted"]) and (timed_out_stage == "none")
+    launch_failed = isinstance(prop.get("stderr_tail"), str) and (
+        "CODEX_OS_ERROR:" in prop["stderr_tail"] or "MISSING_AUTH_JSON:" in prop["stderr_tail"]
+    )
+    accepted = bool(ev2["accepted"]) and (timed_out_stage == "none") and (not launch_failed)
     paired_par2 = round(draft_rec["joint_sec"] + wall, 4) if accepted else 120.0
 
     return {
-        "complete": True,
+        "complete": not launch_failed,
+        "launch_error": prop["stderr_tail"] if launch_failed else None,
         "arm": arm,
         "task": task_name,
         "project": proj,

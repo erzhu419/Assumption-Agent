@@ -82,7 +82,10 @@ def validate_r7b_row(row: object, expected_manifest: Optional[str] = None) -> bo
         return False
     if row.get("complete") is not True:
         return False
-    if "worker_error" in row:
+    if "worker_error" in row or row.get("launch_error"):
+        return False
+    rej = row.get("reject_reason") or ""
+    if isinstance(rej, str) and ("CODEX_OS_ERROR" in rej or "MISSING_AUTH_JSON" in rej):
         return False
     # Require an actual dispatched continuation proposal call (blocks synthetic/worker-error zero-dispatch rows!)
     psec = row.get("proposal_sec")

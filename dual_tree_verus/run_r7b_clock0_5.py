@@ -117,30 +117,37 @@ def main():
     ev_ir2_nat = evaluate_candidate("IR_sup_range_consistent_impl", ir2_native, timeout_sec=12.0)
     native_ports["IR_sup_range_consistent_impl"] = {"accepted": ev_ir2_nat["accepted"], "verified": ev_ir2_nat["verified"], "errors": ev_ir2_nat["errors"]}
 
-    # Allocator static-rule paste control: pastes `lemma_allocator_compact_static_rule` + basic carry loop invariants!
-    ma_static_helpers = (
-        "pub open spec fn has_raw_change_in(mask: [u64; 8], lo: int, hi_incl: int) -> bool {\n"
-        "    exists|j: int| lo <= j <= hi_incl && raw_change_at(mask, j)\n"
-        "}\n"
-        "pub open spec fn pre_window_carry(mask: [u64; 8], sup_lo: int) -> bool {\n"
-        "    if sup_lo <= 0 { false } else { raw_bit(mask, sup_lo - 1) }\n"
-        "}\n"
+    # Allocator static-rule paste control: pastes AND invokes the full proved `lemma_allocator_compact_static_rule`!
+    dual_cliff_src = (TMINUS_DIR / "tminus_allocator_dual_cliffs.rs").read_text(encoding="utf-8")
+    m_rule_start = dual_cliff_src.find("pub open spec fn has_raw_change_in")
+    m_rule_end = dual_cliff_src.find("/// Cliff 1:")
+    ma_static_rule_body = dual_cliff_src[m_rule_start:m_rule_end].strip()
+    ma_static_call_inline = (
+        "proof {\n"
+        "    if sup_hi <= q {\n"
+        "        lemma_allocator_compact_static_rule(self.mask, sup_lo as int, sup_hi as int, q as int);\n"
+        "    }\n"
+        "}"
     )
     ma1_native = extract_slots_with_common_adapter(
         "MA_sup_any_set",
         "<<<SLOT:MAT_INV>>>\ninvariant sup_lo <= sup_hi <= 512, 0 <= q <= 512, cur == sup_bit_rec(self.mask, sup_lo as int, sup_hi as int, (q as int) - 1), decreases 512 - q,\n<<<END_SLOT>>>\n"
+        f"<<<SLOT:PROOF_SLOT_INLINE_4>>>\n{ma_static_call_inline}\n<<<END_SLOT>>>\n"
         "<<<SLOT:ANY_INV>>>\ninvariant sup_lo <= sup_hi <= 512, 0 <= i <= 8, decreases 8 - i,\n<<<END_SLOT>>>\n"
-        f"<<<SLOT:TRAILING_HELPERS>>>\n{ma_static_helpers}\n<<<END_SLOT>>>",
+        f"<<<SLOT:TRAILING_HELPERS>>>\n{ma_static_rule_body}\n<<<END_SLOT>>>",
     )
-    ev_ma1_nat = evaluate_candidate("MA_sup_any_set", ma1_native, timeout_sec=12.0)
-    native_ports["MA_sup_any_set"] = {"accepted": ev_ma1_nat["accepted"], "verified": ev_ma1_nat["verified"], "errors": ev_ma1_nat["errors"]}
+    ev_ma1_nat = evaluate_candidate("MA_sup_any_set", ma1_native, timeout_sec=15.0)
+    native_ports["MA_sup_any_set"] = {
+        "accepted": ev_ma1_nat["accepted"], "verified": ev_ma1_nat["verified"], "errors": ev_ma1_nat["errors"],
+        "static_rule_verified": "lemma_allocator_compact_static_rule" in ev_ma1_nat["verified_functions"],
+    }
 
     ma2_native = extract_slots_with_common_adapter(
         "MA_sup_create_intersect",
         "<<<SLOT:MAT_INV>>>\ninvariant sup_lo <= sup_hi <= 512, 0 <= q <= 512, cur == sup_bit_rec(self.mask, sup_lo as int, sup_hi as int, (q as int) - 1), decreases 512 - q,\n<<<END_SLOT>>>\n"
-        "<<<SLOT:INT_INV>>>\ninvariant sup_lo <= sup_hi <= 512, 0 <= i <= 8, decreases 8 - i,\n<<<END_SLOT>>>",
+        "<<<SLOT:INT_INV>>>\ninvariant sup_lo <= sup_hi <= 512, 0 <= i <= 8, forall|q: int| 0 <= q < 512 ==> raw_bit(a.mask, q) == sup_bit_rec(self.mask, sup_lo as int, sup_hi as int, q), decreases 8 - i,\n<<<END_SLOT>>>",
     )
-    ev_ma2_nat = evaluate_candidate("MA_sup_create_intersect", ma2_native, timeout_sec=12.0)
+    ev_ma2_nat = evaluate_candidate("MA_sup_create_intersect", ma2_native, timeout_sec=15.0)
     native_ports["MA_sup_create_intersect"] = {"accepted": ev_ma2_nat["accepted"], "verified": ev_ma2_nat["verified"], "errors": ev_ma2_nat["errors"]}
 
     ir1_native = extract_slots_with_common_adapter(
