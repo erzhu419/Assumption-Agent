@@ -23,6 +23,7 @@ import inspect
 import itertools
 import math
 from typing import Any, Callable, Sequence
+import libsbml
 import networkx as nx
 import numpy as np
 from scipy.optimize import nnls
@@ -756,6 +757,7 @@ def check_edit_bundle_against_witnesses(
         for col_i, rx in enumerate(added_rxns)
         if bool(rx.get("reversible", False))
         or (isinstance(rx.get("kinetic_spec"), dict) and rx["kinetic_spec"].get("kind") == "reversible_mass_action")
+        or (rx.get("rate") is not None and float(rx.get("rate", 1.0)) < 0.0)
     ]
     S_E_cone = np.hstack([S_E, -S_E[:, rev_e_cols]]) if (n_e > 0 and rev_e_cols) else S_E
 
@@ -1054,6 +1056,180 @@ def diagnose_observability_ambiguity(
     }
 
 
+def _ast_is_provably_nonnegative(
+    node: libsbml.ASTNode | None,
+    nonneg_syms: set[str],
+    func_defs: dict[str, tuple[list[str], Any]],
+    depth: int = 0,
+) -> bool:
+    """
+    Structural induction check certifying `f(X; theta) >= 0` on the nonnegative orthant:
+      - Returns `True` ONLY when every leaf is a nonnegative numeric constant, `e`/`pi`, or symbol in
+        `nonneg_syms`, combined exclusively via `+`, `*`, `/`, `pow(nonneg, _)`, `pow(_, even_int)`,
+        `exp`, `abs`, `cosh`, `root`, or nonnegativity-preserving `FunctionDefinition` calls.
+      - Returns `False` whenever the AST contains `AST_MINUS` (subtraction or unary minus), negative
+        constants/parameters, `ln`/`log`, trigonometric/`sinh`/`tanh`, `piecewise`, or unknown symbols,
+        causing `check_stoichiometric_subspace_feasibility` to include both `+s` and `-s` in the flux cone!
+    """
+    if node is None or depth > 32:
+        return False
+    t = node.getType()
+    if node.isNumber():
+        if t == libsbml.AST_INTEGER:
+            return int(node.getInteger()) >= 0
+        if t == libsbml.AST_RATIONAL:
+            d = float(node.getDenominator())
+            return d != 0.0 and (float(node.getNumerator()) / d) >= 0.0
+        val = float(node.getReal())
+        return math.isfinite(val) and val >= 0.0
+    if t in (libsbml.AST_CONSTANT_E, libsbml.AST_CONSTANT_PI):
+        return True
+    if t == libsbml.AST_NAME:
+        return (node.getName() or "") in nonneg_syms
+
+    n_ch = node.getNumChildren()
+    if t in (libsbml.AST_PLUS, libsbml.AST_TIMES):
+        return n_ch >= 1 and all(
+            _ast_is_provably_nonnegative(node.getChild(i), nonneg_syms, func_defs, depth + 1)
+            for i in range(n_ch)
+        )
+    if t == libsbml.AST_DIVIDE and n_ch == 2:
+        return (
+            _ast_is_provably_nonnegative(node.getChild(0), nonneg_syms, func_defs, depth + 1)
+            and _ast_is_provably_nonnegative(node.getChild(1), nonneg_syms, func_defs, depth + 1)
+        )
+    if t in (libsbml.AST_POWER, libsbml.AST_FUNCTION_POWER) and n_ch == 2:
+        c0, c1 = node.getChild(0), node.getChild(1)
+        if c1.getType() == libsbml.AST_INTEGER and (int(c1.getInteger()) % 2 == 0):
+            return True
+        return _ast_is_provably_nonnegative(c0, nonneg_syms, func_defs, depth + 1)
+    if t in (libsbml.AST_FUNCTION_EXP, libsbml.AST_FUNCTION_ABS, libsbml.AST_FUNCTION_COSH) and n_ch == 1:
+        return True
+    if t == libsbml.AST_FUNCTION_ROOT:
+        if n_ch == 1:
+            return _ast_is_provably_nonnegative(node.getChild(0), nonneg_syms, func_defs, depth + 1)
+        if n_ch == 2:
+            return _ast_is_provably_nonnegative(node.getChild(1), nonneg_syms, func_defs, depth + 1)
+    if t == libsbml.AST_FUNCTION:
+        fn_nm = node.getName() or ""
+        if fn_nm in func_defs:
+            bvars, body = func_defs[fn_nm]
+            if len(bvars) == n_ch and body is not None:
+                arg_nonneg = {
+                    bv
+                    for bv, idx_a in zip(bvars, range(n_ch))
+                    if _ast_is_provably_nonnegative(node.getChild(idx_a), nonneg_syms, func_defs, depth + 1)
+                }
+                sub_nonneg = (nonneg_syms - set(bvars)) | arg_nonneg
+                return _ast_is_provably_nonnegative(body, sub_nonneg, func_defs, depth + 1)
+    return False
+
+
+def _detect_signed_flux_reaction_indices(sbml_xml: str, info: dict[str, Any]) -> list[int]:
+    """
+    Identifies all reaction column indices `r_i` that can exhibit negative flux (`v_{r_i}(t) < 0`):
+      1. `reversible="true"` in SBML, OR
+      2. Kinetic-law MathML AST is NOT provably nonnegative (e.g., contains `AST_MINUS`, unary minus,
+         negative constants/parameters, `ln`/`log`, etc., as in BioModels `0760`, `0821`, `0910`).
+    """
+    doc = libsbml.readSBMLFromString(sbml_xml)
+    model = doc.getModel() if doc is not None else None
+    if model is None:
+        return [r_i for r_i, rinfo in enumerate(info.get("reactions", [])) if bool(rinfo.get("reversible", False))]
+
+    func_defs: dict[str, tuple[list[str], Any]] = {}
+    for i in range(model.getNumFunctionDefinitions()):
+        fd = model.getFunctionDefinition(i)
+        if fd.isSetMath():
+            bvars = [fd.getArgument(k).getName() for k in range(fd.getNumArguments())]
+            func_defs[fd.getId()] = (bvars, fd.getBody())
+
+    dynamic_or_assigned: set[str] = set()
+    for i in range(model.getNumRules()):
+        r = model.getRule(i)
+        if not r.isAlgebraic() and r.getVariable():
+            dynamic_or_assigned.add(r.getVariable())
+    for i in range(model.getNumInitialAssignments()):
+        sym = model.getInitialAssignment(i).getSymbol()
+        if sym:
+            dynamic_or_assigned.add(sym)
+    for i in range(model.getNumEvents()):
+        ev = model.getEvent(i)
+        for j in range(ev.getNumEventAssignments()):
+            v = ev.getEventAssignment(j).getVariable()
+            if v:
+                dynamic_or_assigned.add(v)
+
+    base_nonneg_syms: set[str] = set()
+    for i in range(model.getNumCompartments()):
+        c = model.getCompartment(i)
+        cid = c.getId()
+        sz = float(c.getSize()) if c.isSetSize() else 1.0
+        if cid and (cid not in dynamic_or_assigned) and math.isfinite(sz) and sz >= 0.0:
+            base_nonneg_syms.add(cid)
+
+    for i in range(model.getNumSpecies()):
+        s = model.getSpecies(i)
+        sid = s.getId()
+        ic_ok = (not s.isSetInitialConcentration()) or (float(s.getInitialConcentration()) >= 0.0)
+        ia_ok = (not s.isSetInitialAmount()) or (float(s.getInitialAmount()) >= 0.0)
+        if sid and ic_ok and ia_ok:
+            base_nonneg_syms.add(sid)
+
+    for i in range(model.getNumParameters()):
+        p = model.getParameter(i)
+        pid = p.getId()
+        if pid and (pid not in dynamic_or_assigned) and p.isSetValue():
+            pv = float(p.getValue())
+            if math.isfinite(pv) and pv >= 0.0:
+                base_nonneg_syms.add(pid)
+
+    # Second pass: certify InitialAssignments / AssignmentRules whose RHS is provably nonnegative
+    for _ in range(2):
+        for i in range(model.getNumInitialAssignments()):
+            ia = model.getInitialAssignment(i)
+            sym = ia.getSymbol()
+            if sym and ia.isSetMath() and _ast_is_provably_nonnegative(ia.getMath(), base_nonneg_syms, func_defs):
+                base_nonneg_syms.add(sym)
+        for i in range(model.getNumRules()):
+            ru = model.getRule(i)
+            if ru.isAssignment() and ru.getVariable() and ru.isSetMath():
+                if _ast_is_provably_nonnegative(ru.getMath(), base_nonneg_syms, func_defs):
+                    base_nonneg_syms.add(ru.getVariable())
+
+    signed_indices: list[int] = []
+    for r_i in range(model.getNumReactions()):
+        rxn = model.getReaction(r_i)
+        if bool(rxn.getReversible()):
+            signed_indices.append(r_i)
+            continue
+        if not rxn.isSetKineticLaw() or not rxn.getKineticLaw().isSetMath():
+            signed_indices.append(r_i)
+            continue
+        kl = rxn.getKineticLaw()
+        rxn_nonneg = set(base_nonneg_syms)
+        for j in range(kl.getNumLocalParameters()):
+            lp = kl.getLocalParameter(j)
+            lpid = lp.getId()
+            if lpid:
+                if lp.isSetValue() and math.isfinite(float(lp.getValue())) and float(lp.getValue()) >= 0.0:
+                    rxn_nonneg.add(lpid)
+                else:
+                    rxn_nonneg.discard(lpid)
+        for j in range(kl.getNumParameters()):
+            lp = kl.getParameter(j)
+            lpid = lp.getId()
+            if lpid:
+                if lp.isSetValue() and math.isfinite(float(lp.getValue())) and float(lp.getValue()) >= 0.0:
+                    rxn_nonneg.add(lpid)
+                else:
+                    rxn_nonneg.discard(lpid)
+        if not _ast_is_provably_nonnegative(kl.getMath(), rxn_nonneg, func_defs):
+            signed_indices.append(r_i)
+
+    return signed_indices
+
+
 def check_stoichiometric_subspace_feasibility(
     sbml_xml: str,
     observed_trajs: list[dict[str, Any]],
@@ -1063,12 +1239,11 @@ def check_stoichiometric_subspace_feasibility(
     separatrix_rel_cutoff: float = 1e-3,
 ) -> dict[str, Any]:
     """
-    Reversible-Aware Signed Stoichiometric Flux-Cone Verifier (`03_web_diagnosis.md` Q2.4):
-      - Inspects `info["reactions"]` for `reversible=True`: for every reversible reaction column `s`,
-        includes BOTH `+s` and `-s` in the NNLS cone basis `S_cone = [S, -S_rev]` so lawful reversible
-        trajectories with sign-changing net rates incur **0 false vetoes**, while irreversible reactions
-        remain strictly one-sided (`v >= 0`) and unlawful mass leaks or wrong-way irreversible models
-        are genuinely refuted!
+    Reversible- & Subtraction-Aware Signed Stoichiometric Flux-Cone Verifier (`03_web_diagnosis.md` Q2.4 & P0-5):
+      - Includes BOTH `+s` and `-s` in the NNLS cone basis `S_cone = [S, -S_signed]` whenever a reaction
+        has `reversible=True` OR a kinetic-law MathML AST that is not provably nonnegative (e.g. `AST_MINUS`
+        or `ln(...)`), guaranteeing **0 false vetoes** across all BioModels while keeping strictly nonnegative
+        irreversible reactions one-sided (`+s`) so wrong-way irreversible models and mass leaks are refuted!
     """
     info = parse_sbml_structure(sbml_xml)
     F = info["pure_reaction_species"]
@@ -1086,6 +1261,7 @@ def check_stoichiometric_subspace_feasibility(
             "subspace_rel_residual": 0.0,
             "num_reactions": info["num_reactions"],
             "num_reversible_reactions": 0,
+            "num_signed_reactions": 0,
             "cone_columns": 0,
             "worst_window": None,
         }
@@ -1097,10 +1273,11 @@ def check_stoichiometric_subspace_feasibility(
         for r_i, rinfo in enumerate(info.get("reactions", []))
         if bool(rinfo.get("reversible", False))
     ]
+    signed_indices = _detect_signed_flux_reaction_indices(sbml_xml, info)
     if n_rxns == 0:
         S_cone = np.zeros((len(F), 0), dtype=np.float64)
-    elif rev_indices:
-        S_cone = np.hstack([S, -S[:, rev_indices]])
+    elif signed_indices:
+        S_cone = np.hstack([S, -S[:, signed_indices]])
     else:
         S_cone = S
 
@@ -1202,6 +1379,7 @@ def check_stoichiometric_subspace_feasibility(
         "subspace_rel_residual": round(worst_rel, 6),
         "num_reactions": n_rxns,
         "num_reversible_reactions": len(rev_indices),
+        "num_signed_reactions": len(signed_indices),
         "cone_columns": int(S_cone.shape[1]),
         "worst_window": worst_win,
     }

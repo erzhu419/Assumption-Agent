@@ -390,6 +390,8 @@ class CodexCLIZl701465Client:
         self.consecutive_transport_failures = 0
         self.total_calls = 0
         self.total_cli_launches = 0
+        self.live_cli_launches = 0
+        self.mock_slot_calls = 0
         self.total_transport_retries = 0
         self.call_history: list[dict[str, Any]] = []
 
@@ -474,6 +476,9 @@ class CodexCLIZl701465Client:
                 "parsed_json": None,
                 "parse_ok": False,
                 "cli_launches": 0,
+                "live_cli_launches": 0,
+                "mock_slot_calls": 0,
+                "is_mock_backend": False,
                 "input_chars": input_chars,
                 "output_chars": 0,
                 "estimated_input_tokens": est_in_tokens,
@@ -506,6 +511,7 @@ class CodexCLIZl701465Client:
                 cmd = self._build_command(out_path)
                 launches_this_call += 1
                 self.total_cli_launches += 1
+                self.live_cli_launches += 1
                 proc = subprocess.run(
                     cmd,
                     input=effective_prompt,
@@ -550,6 +556,9 @@ class CodexCLIZl701465Client:
                         "parsed_json": parsed,
                         "parse_ok": parse_ok,
                         "cli_launches": launches_this_call,
+                        "live_cli_launches": launches_this_call,
+                        "mock_slot_calls": 0,
+                        "is_mock_backend": False,
                         "input_chars": input_chars,
                         "output_chars": len(raw_text),
                         "estimated_input_tokens": est_in_tokens,
@@ -600,6 +609,9 @@ class CodexCLIZl701465Client:
             "parsed_json": None,
             "parse_ok": False,
             "cli_launches": launches_this_call,
+            "live_cli_launches": launches_this_call,
+            "mock_slot_calls": 0,
+            "is_mock_backend": False,
             "input_chars": input_chars,
             "output_chars": len(raw_text),
             "estimated_input_tokens": est_in_tokens,
@@ -641,6 +653,8 @@ class ScriptedMockLLMClient:
         self.effort = effort
         self.account = account
         self.total_cli_launches = 0
+        self.live_cli_launches = 0
+        self.mock_slot_calls = 0
         self.calls: list[dict[str, Any]] = []
         self._seq_cursor = 0
 
@@ -714,6 +728,7 @@ class ScriptedMockLLMClient:
         )
         est_in_tokens = estimate_tokens(effective_prompt)
         self.total_cli_launches += 1
+        self.mock_slot_calls += 1
         payload = self._resolve_payload(effective_prompt, slot_meta)
         if isinstance(payload, str):
             raw_text = payload
@@ -735,6 +750,9 @@ class ScriptedMockLLMClient:
             "parsed_json": parsed,
             "parse_ok": parse_ok,
             "cli_launches": 1,
+            "live_cli_launches": 0,
+            "mock_slot_calls": 1,
+            "is_mock_backend": True,
             "input_chars": len(effective_prompt),
             "output_chars": len(raw_text),
             "estimated_input_tokens": est_in_tokens,

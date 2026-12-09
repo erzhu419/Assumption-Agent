@@ -11,6 +11,7 @@ Hegel v2 SciGym — Stage 0.5 Hardened Protocol v2:
 
 from dataclasses import dataclass, field
 import hashlib
+import itertools
 import json
 import math
 import os
@@ -960,28 +961,31 @@ def _probe_reaction_nontrivial_and_modifier_sensitive(
     declared_modifiers: list[str],
     local_p: dict[str, float],
     comp_vals: dict[str, float],
+    fixed_species_vals: dict[str, float],
     func_defs: dict[str, tuple[list[str], Any]],
     cand_xml: str,
     rxn_idx: int,
     rxn_id: str,
 ) -> tuple[bool, str]:
     """
-    Numerically probes the reaction's kinetic law at 8 strictly-positive irrational-ratio states:
-      - Rejects ANY identically zero expression (e.g. `0`, `0*U`, `U-U`, `sin(U)^2+cos(U)^2-1`)!
-      - Rejects ANY declared modifier whose perturbation leaves the kinetic law invariant
-        (catches BOTH syntactically absent modifiers AND fake references like `0*V` or `V-V`)!
+    Numerically probes the reaction's kinetic law at 8 strictly-positive irrational-ratio floating-species states
+    while holding constant/boundary scaffold species fixed at their ACTUAL scaffold values:
+      - Rejects ANY identically zero expression (including `0`, `0*U`, `U-U`, AND `0.5*A*Q` when scaffold `Q == 0`)!
+      - Rejects ANY declared modifier whose perturbation leaves the kinetic law invariant on the actual scaffold!
     """
     for mod_sp in declared_modifiers:
         if mod_sp not in used_syms:
             return False, f"unused_declared_modifier:{rxn_id}:{mod_sp}"
 
     rng = np.random.default_rng(1337000 + rxn_idx)
-    var_syms = sorted((used_syms - set(local_p.keys()) - set(comp_vals.keys())) | set(declared_modifiers))
+    fixed_keys = set(local_p.keys()) | set(comp_vals.keys()) | set(fixed_species_vals.keys())
+    var_syms = sorted((used_syms - fixed_keys) | (set(declared_modifiers) - fixed_keys))
     base_envs: list[dict[str, float]] = []
     base_vals: list[float] = []
     ast_eval_ok = True
     for _ in range(8):
         env = dict(comp_vals)
+        env.update(fixed_species_vals)
         env.update(local_p)
         for vs in var_syms:
             env[vs] = float(rng.uniform(0.37, 4.91))
@@ -1008,16 +1012,19 @@ def _probe_reaction_nontrivial_and_modifier_sensitive(
                 return False, f"unused_or_inert_modifier:{rxn_id}:{mod_sp}"
         return True, "ok"
 
-    # Fallback via RoadRunner compiled reaction rate evaluation for exotic MathML constructs
+    # Fallback via RoadRunner compiled reaction rate evaluation (randomizing ONLY floating species;
+    # keeping constant/boundary species at their actual scaffold values!)
     try:
         rr = roadrunner.RoadRunner(cand_xml)
         fids = list(rr.model.getFloatingSpeciesIds())
         bids = list(rr.model.getBoundarySpeciesIds())
-        all_sids = fids + bids
+        init_bids = {b: float(rr.model[b]) for b in bids}
         rr_base_vals = []
         rr_states = []
         for _ in range(6):
-            st = {s: float(rng.uniform(0.37, 4.91)) for s in all_sids}
+            st = {s: float(rng.uniform(0.37, 4.91)) for s in fids}
+            for b, bv0 in init_bids.items():
+                rr.model[b] = bv0
             for s, v in st.items():
                 rr.model[s] = v
             rr_states.append(st)
@@ -1025,11 +1032,14 @@ def _probe_reaction_nontrivial_and_modifier_sensitive(
         max_base = max((abs(v) for v in rr_base_vals), default=0.0)
         if max_base <= 1e-15:
             return False, f"inert_zero_reaction:{rxn_id}"
+        all_sids_set = set(fids) | set(bids)
         for mod_sp in declared_modifiers:
-            if mod_sp not in all_sids:
+            if mod_sp not in all_sids_set:
                 continue
             max_delta = 0.0
             for st, bv in zip(rr_states, rr_base_vals):
+                for b, bv0 in init_bids.items():
+                    rr.model[b] = bv0 * 2.718281828 if b == mod_sp else bv0
                 for s, v in st.items():
                     rr.model[s] = v * 2.718281828 if s == mod_sp else v
                 pv = float(rr.model.getReactionRates()[rxn_idx])
@@ -1231,8 +1241,80 @@ def validate_candidate_against_scaffold(
         for i in range(cm.getNumSpecies())
         if (not cm.getSpecies(i).getBoundaryCondition()) and (not cm.getSpecies(i).getConstant())
     }
+    floating_sp_list = sorted(floating_sp_set)
 
-    # Check every reaction for non-inert kinetic law (`U-U` caught!), no time/piecewise cheat, and active modifiers (`0*V` caught!)
+    # Identify genuinely fixed constant/boundary species values on the actual scaffold (P0-4a)
+    dynamic_scaffold_vars: set[str] = set(floating_sp_set)
+    for i in range(cm.getNumRules()):
+        ru = cm.getRule(i)
+        if ru.isRate() and ru.getVariable():
+            dynamic_scaffold_vars.add(ru.getVariable())
+    for i in range(cm.getNumEvents()):
+        ev = cm.getEvent(i)
+        for j in range(ev.getNumEventAssignments()):
+            v_ea = ev.getEventAssignment(j).getVariable()
+            if v_ea:
+                dynamic_scaffold_vars.add(v_ea)
+    for _ in range(cm.getNumRules() + 1):
+        changed_dyn = False
+        for i in range(cm.getNumRules()):
+            ru = cm.getRule(i)
+            if ru.isAssignment() and ru.getVariable() and ru.getVariable() not in dynamic_scaffold_vars and ru.isSetMath():
+                r_ast = ru.getMath()
+                r_syms = _collect_ast_names_local(r_ast)
+                if _ast_uses_time_or_piecewise(r_ast) or bool(r_syms & dynamic_scaffold_vars):
+                    dynamic_scaffold_vars.add(ru.getVariable())
+                    changed_dyn = True
+        if not changed_dyn:
+            break
+
+    fixed_species_vals: dict[str, float] = {}
+    for i in range(cm.getNumSpecies()):
+        s = cm.getSpecies(i)
+        sid = s.getId()
+        if (s.getBoundaryCondition() or s.getConstant()) and (sid not in dynamic_scaffold_vars):
+            c_sz = comp_vals.get(s.getCompartment(), 1.0)
+            c_sz_pos = c_sz if (c_sz is not None and c_sz > 0.0) else 1.0
+            if s.isSetInitialConcentration():
+                ic_v = float(s.getInitialConcentration())
+                fixed_species_vals[sid] = (ic_v * c_sz_pos) if s.getHasOnlySubstanceUnits() else ic_v
+            elif s.isSetInitialAmount():
+                ia_v = float(s.getInitialAmount())
+                fixed_species_vals[sid] = ia_v if s.getHasOnlySubstanceUnits() else (ia_v / c_sz_pos)
+            else:
+                fixed_species_vals[sid] = 0.0
+
+    # Propagate static InitialAssignments & static AssignmentRules onto fixed parameters/species
+    static_env = dict(comp_vals)
+    static_env.update(param_vals)
+    static_env.update(fixed_species_vals)
+    for _ in range(2):
+        for i in range(cm.getNumInitialAssignments()):
+            ia = cm.getInitialAssignment(i)
+            sym = ia.getSymbol()
+            if sym and (sym not in dynamic_scaffold_vars) and ia.isSetMath():
+                iv = _eval_sbml_ast_numeric(ia.getMath(), static_env, func_defs)
+                if iv is not None and math.isfinite(iv):
+                    static_env[sym] = iv
+                    if sym in p_param_ids or cm.getParameter(sym) is not None:
+                        param_vals[sym] = iv
+                    elif sym in fixed_species_vals:
+                        fixed_species_vals[sym] = iv
+        for i in range(cm.getNumRules()):
+            ru = cm.getRule(i)
+            sym = "" if ru.isAlgebraic() else ru.getVariable()
+            if ru.isAssignment() and sym and (sym not in dynamic_scaffold_vars) and ru.isSetMath():
+                rv = _eval_sbml_ast_numeric(ru.getMath(), static_env, func_defs)
+                if rv is not None and math.isfinite(rv):
+                    static_env[sym] = rv
+                    if sym in p_param_ids or cm.getParameter(sym) is not None:
+                        param_vals[sym] = rv
+                    elif cm.getSpecies(sym) is not None:
+                        fixed_species_vals[sym] = rv
+
+    added_rxn_records: list[tuple[str, int, Any, dict[str, float], dict[str, float]]] = []
+
+    # Check every reaction for non-inert kinetic law (`U-U` & `0.5*A*Q_zero` caught!), no time/piecewise cheat, and active modifiers (`0*V` caught!)
     for i in range(cm.getNumReactions()):
         rxn = cm.getReaction(i)
         rid = rxn.getId()
@@ -1256,7 +1338,7 @@ def validate_candidate_against_scaffold(
         declared_mods = [rxn.getModifier(j).getSpecies() for j in range(rxn.getNumModifiers())]
         if reject_inert and (not is_retained):
             ok_p, p_reason = _probe_reaction_nontrivial_and_modifier_sensitive(
-                ast, used_syms, declared_mods, local_p, comp_vals, func_defs, cand_xml, i, rid
+                ast, used_syms, declared_mods, local_p, comp_vals, fixed_species_vals, func_defs, cand_xml, i, rid
             )
             if not ok_p:
                 return False, p_reason
@@ -1275,10 +1357,69 @@ def validate_candidate_against_scaffold(
                     floating_net[sp] = floating_net.get(sp, 0.0) + st
             if not any(abs(v) > 1e-15 for v in floating_net.values()):
                 return False, f"inert_zero_floating_stoichiometry:{rid}"
+            added_rxn_records.append((rid, i, ast, local_p, floating_net))
         else:
             for mod_sp in declared_mods:
                 if mod_sp not in used_syms:
                     return False, f"unused_declared_modifier:{rid}:{mod_sp}"
+
+    # P0-4b: Net ODE cancellation check across subsets of newly added reactions
+    # (catches opposite conversions with equal rates like `A -> B` and `B -> A` both at `0.5*A`!)
+    if reject_inert and len(added_rxn_records) >= 2 and floating_sp_list:
+        K_net = 8
+        rng_net = np.random.default_rng(20261210)
+        shared_float_draws = [
+            {sp: float(rng_net.uniform(0.37, 4.91)) for sp in floating_sp_list if sp not in fixed_species_vals}
+            for _ in range(K_net)
+        ]
+        f_sp_idx = {sp: idx for idx, sp in enumerate(floating_sp_list)}
+        F_mats: list[np.ndarray] = []
+        rr_net: Any = None
+        eval_all_ok = True
+
+        for rid_a, r_idx_a, ast_a, lp_a, f_net_a in added_rxn_records:
+            stoich_vec = np.zeros(len(floating_sp_list), dtype=np.float64)
+            for sp_k, st_v in f_net_a.items():
+                if sp_k in f_sp_idx:
+                    stoich_vec[f_sp_idx[sp_k]] = float(st_v)
+            rates_k = np.zeros(K_net, dtype=np.float64)
+            for k_i, f_draw in enumerate(shared_float_draws):
+                env_k = dict(comp_vals)
+                env_k.update(fixed_species_vals)
+                env_k.update(f_draw)
+                env_k.update(lp_a)
+                vk = _eval_sbml_ast_numeric(ast_a, env_k, func_defs)
+                if vk is None or not math.isfinite(vk):
+                    if rr_net is None:
+                        try:
+                            rr_net = roadrunner.RoadRunner(cand_xml)
+                        except Exception:
+                            eval_all_ok = False
+                            break
+                    try:
+                        for sp_d, val_d in f_draw.items():
+                            rr_net.model[sp_d] = val_d
+                        vk = float(rr_net.model.getReactionRates()[r_idx_a])
+                    except Exception:
+                        eval_all_ok = False
+                        break
+                rates_k[k_i] = float(vk)
+            if not eval_all_ok:
+                break
+            F_mats.append(rates_k[:, None] * stoich_vec[None, :])
+
+        if eval_all_ok and len(F_mats) == len(added_rxn_records):
+            m_add = len(F_mats)
+            subset_sizes = list(range(2, m_add + 1)) if m_add <= 10 else sorted({2, 3, m_add})
+            for sub_sz in subset_sizes:
+                for sub_idxs in itertools.combinations(range(m_add), sub_sz):
+                    max_indiv = max(float(np.max(np.abs(F_mats[a]))) for a in sub_idxs)
+                    net_mat = F_mats[sub_idxs[0]].copy()
+                    for a in sub_idxs[1:]:
+                        net_mat = net_mat + F_mats[a]
+                    if float(np.max(np.abs(net_mat))) <= 1e-12 * max(1.0, max_indiv):
+                        canc_ids = ",".join(added_rxn_records[a][0] for a in sub_idxs)
+                        return False, f"inert_net_cancelling_reactions:{canc_ids}"
 
     return True, "ok"
 
@@ -1714,12 +1855,14 @@ def shadow_check_pilot_action_menu_against_truth(
 ) -> dict[str, Any]:
     """
     Evaluator-only preflight soundness audit: privately simulates ALL legal menu actions for every
-    Pilot-10 model against `truth.xml` (with `require_jitter=True`) and runs BOTH hard certificates
-    (`StoichiometricConservationCliff` + `PerturbationCausalConeCliff`), verifying `0` false vetoes.
+    target model against `truth.xml` (with `require_jitter=True`) and runs ALL THREE hard T- checks
+    (`StoichiometricConservationCliff` + `PerturbationCausalConeCliff` + `check_stoichiometric_subspace_feasibility`),
+    verifying `0` false vetoes across conservation, causal cone, and signed flux cone!
     """
     from hegel_v2_scigym.tminus_certificates import (
         certify_perturbation_causal_cone_cliff,
         certify_stoichiometric_conservation_cliff,
+        check_stoichiometric_subspace_feasibility,
     )
 
     by_id = {x["model_id"]: x for x in instances}
@@ -1728,6 +1871,7 @@ def shadow_check_pilot_action_menu_against_truth(
     total_actions_checked = 0
     cons_false_vetoes = 0
     causal_false_vetoes = 0
+    cone_false_vetoes = 0
     cons_denominators = {
         "eligible": 0,
         "tested": 0,
@@ -1742,6 +1886,13 @@ def shadow_check_pilot_action_menu_against_truth(
         "abstained": 0,
         "vacuous": 0,
         "nonvacuous_tested": 0,
+        "vetoed": 0,
+    }
+    cone_denominators = {
+        "eligible": 0,
+        "tested": 0,
+        "untested": 0,
+        "windows_tested": 0,
         "vetoed": 0,
     }
     per_model: list[dict[str, Any]] = []
@@ -1777,10 +1928,14 @@ def shadow_check_pilot_action_menu_against_truth(
             pert_numerical_jitters=b_truth.jitter_by_cid,
             require_jitter=True,
         )
+        tc_cone = check_stoichiometric_subspace_feasibility(t_xml, b_truth.observations)
+
         if tc_cons["refuted"] or tc_cons["vetoed_invariants"] > 0:
             cons_false_vetoes += max(1, int(tc_cons["vetoed_invariants"]))
         if tc_caus["refuted"] or tc_caus["vetoed_pairs"] > 0:
             causal_false_vetoes += max(1, int(tc_caus["vetoed_pairs"]))
+        if tc_cone["refuted"]:
+            cone_false_vetoes += 1
 
         cons_nonvac = max(0, int(tc_cons["tested_invariants"]) - int(tc_cons["vacuous_invariants"]))
         caus_nonvac = max(0, int(tc_caus["tested_pairs"]) - int(tc_caus["vacuous_pairs"]))
@@ -1799,23 +1954,35 @@ def shadow_check_pilot_action_menu_against_truth(
         causal_denominators["nonvacuous_tested"] += caus_nonvac
         causal_denominators["vetoed"] += int(tc_caus["vetoed_pairs"])
 
+        if tc_cone["applicable"]:
+            cone_denominators["eligible"] += 1
+            if tc_cone["status"] == "untested":
+                cone_denominators["untested"] += 1
+            else:
+                cone_denominators["tested"] += 1
+                cone_denominators["windows_tested"] += int(tc_cone["windows_tested"])
+            if tc_cone["refuted"]:
+                cone_denominators["vetoed"] += 1
+
         per_model.append({
             "model_id": mid,
             "menu_actions_total": len(b_truth.action_menu),
             "menu_actions_checked": actions_here,
             "cons_refuted": bool(tc_cons["refuted"]),
             "causal_refuted": bool(tc_caus["refuted"]),
+            "cone_refuted": bool(tc_cone["refuted"]),
             "cons_tested": int(tc_cons["tested_invariants"]),
             "cons_nonvacuous": cons_nonvac,
             "causal_tested": int(tc_caus["tested_pairs"]),
             "causal_nonvacuous": caus_nonvac,
             "causal_abstained": int(tc_caus["abstained_pairs"]),
+            "cone_windows_tested": int(tc_cone["windows_tested"]),
         })
 
-    if cons_false_vetoes != 0 or causal_false_vetoes != 0:
+    if cons_false_vetoes != 0 or causal_false_vetoes != 0 or cone_false_vetoes != 0:
         raise AssertionError(
-            f"Pilot-10 full-menu truth shadow check detected false vetoes: "
-            f"cons={cons_false_vetoes}, causal={causal_false_vetoes}"
+            f"Full-menu truth shadow check detected false vetoes: "
+            f"cons={cons_false_vetoes}, causal={causal_false_vetoes}, cone={cone_false_vetoes}"
         )
 
     return {
@@ -1823,8 +1990,10 @@ def shadow_check_pilot_action_menu_against_truth(
         "total_actions_checked": total_actions_checked,
         "cons_false_vetoes": cons_false_vetoes,
         "causal_false_vetoes": causal_false_vetoes,
+        "cone_false_vetoes": cone_false_vetoes,
         "cons_denominators": cons_denominators,
         "causal_denominators": causal_denominators,
+        "cone_denominators": cone_denominators,
         "per_model": per_model,
     }
 

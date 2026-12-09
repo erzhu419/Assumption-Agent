@@ -70,6 +70,8 @@ V21_SUPPORTED_EXPORTER_POLICIES: tuple[str, ...] = (
     "include_kinetic_participants",
 )
 
+_SHARED_PARAM_GROUP_RE = re.compile(r"^[A-Za-z0-9_]{1,24}$")
+
 _SBML_BASE_UNITS: frozenset[str] = frozenset({
     "ampere",
     "avogadro",
@@ -593,11 +595,15 @@ def normalize_v21_reaction_spec(
         return None, "already_in_partial_scaffold"
 
     raw_grp = raw_rx.get("shared_param_group")
-    if raw_grp is None:
+    if raw_grp is None or (isinstance(raw_grp, str) and raw_grp.strip() == ""):
         shared_grp: str | None = None
+    elif not isinstance(raw_grp, str):
+        return None, "invalid_shared_param_group"
     else:
-        grp_s = str(raw_grp).strip()
-        shared_grp = grp_s if grp_s else None
+        grp_s = raw_grp.strip()
+        if not _SHARED_PARAM_GROUP_RE.match(grp_s):
+            return None, "invalid_shared_param_group"
+        shared_grp = grp_s
 
     is_rev = (kind == "reversible_mass_action")
     norm_rx: dict[str, Any] = {
@@ -972,7 +978,7 @@ def compile_v21_reactions_to_sbml(
         used_ids.add(cand)
         return cand
 
-    seen_exec_keys: set[tuple] = set()
+    seen_kinetic_keys: set[tuple] = set()
     for idx, raw_rx in enumerate(reactions):
         rx = apply_v21_exporter_policy(raw_rx, exporter_policy) if exporter_policy is not None else copy.deepcopy(raw_rx)
         reactants = _as_stoich_pairs(rx.get("reactants", []))
@@ -1030,10 +1036,12 @@ def compile_v21_reactions_to_sbml(
         rx["declared_modifiers"] = mods
         rx["modifiers"] = list(mods)
 
-        ekey = make_v21_reaction_exec_key(rx)
-        if ekey in seen_exec_keys:
+        # Deduplicate strictly on declaration-independent canonical kinetic identity so rewriting
+        # `<listOfModifiers>` under any `exporter_policy` NEVER alters the compiled ODE system!
+        kkey = make_v21_reaction_kinetic_key(rx)
+        if kkey in seen_kinetic_keys:
             continue
-        seen_exec_keys.add(ekey)
+        seen_kinetic_keys.add(kkey)
 
         grp = str(rx["shared_param_group"]).strip() if rx.get("shared_param_group") else ""
         if grp:
@@ -1826,7 +1834,7 @@ def fit_v21_reaction_bundle(
     rejected_schema: list[dict[str, Any]] = []
     dropped_dup: list[dict[str, Any]] = []
     unique_defs: list[dict[str, Any]] = []
-    seen_pre_ekeys: set[tuple] = set()
+    seen_pre_kkeys: set[tuple] = set()
 
     for idx_r, raw_rx in enumerate(rxns):
         norm_rx, st = normalize_v21_reaction_spec(
@@ -1841,11 +1849,11 @@ def fit_v21_reaction_bundle(
         if norm_rx is None:
             rejected_schema.append({"reaction_idx": idx_r, "reason": st})
             continue
-        ek = make_v21_reaction_exec_key(norm_rx)
-        if ek in seen_pre_ekeys:
-            dropped_dup.append({"reaction_idx": idx_r, "reason": "duplicate_exec_key_in_bundle", "reaction": serialize_v21_reaction_for_prompt(norm_rx)})
+        kk = make_v21_reaction_kinetic_key(norm_rx)
+        if kk in seen_pre_kkeys:
+            dropped_dup.append({"reaction_idx": idx_r, "reason": "duplicate_kinetic_key_in_bundle", "reaction": serialize_v21_reaction_for_prompt(norm_rx)})
             continue
-        seen_pre_ekeys.add(ek)
+        seen_pre_kkeys.add(kk)
         unique_defs.append(norm_rx)
 
     pre_fit_exec_key = make_v21_bundle_exec_key(unique_defs)
@@ -2151,13 +2159,15 @@ def fit_v21_reaction_bundle(
             require_jitter=req_jit,
         )
         c_cone = check_stoichiometric_subspace_feasibility(cand_xml, obs_list)
-        refuted = bool(c_cons.get("refuted", False) or c_caus.get("refuted", False))
+        cone_refuted = bool(c_cone.get("refuted", False))
+        refuted = bool(c_cons.get("refuted", False) or c_caus.get("refuted", False) or cone_refuted)
         out["hard_tminus"] = {
             "refuted": refuted,
             "eligible": not refuted,
             "cons_cert": c_cons,
             "causal_cert": c_caus,
             "flux_cone": c_cone,
+            "flux_cone_refuted": cone_refuted,
             "num_violated_invariants": int(len(c_cons.get("violated_invariants", []))),
             "num_zero_row_violations": int(c_cons.get("num_zero_row_violations", 0)),
             "num_multi_species_violations": int(c_cons.get("num_multi_species_violations", 0)),
@@ -2263,27 +2273,40 @@ class OpaqueEpisodeRelabeler:
             if m.getUnitDefinition(i).getId() and m.getUnitDefinition(i).getId() not in _SBML_BASE_UNITS
         ]
         orig_fds = [m.getFunctionDefinition(i).getId() for i in range(m.getNumFunctionDefinitions()) if m.getFunctionDefinition(i).getId()]
+        orig_cts = [m.getCompartmentType(i).getId() for i in range(m.getNumCompartmentTypes()) if m.getCompartmentType(i).getId()] if hasattr(m, "getNumCompartmentTypes") else []
+        orig_sts = [m.getSpeciesType(i).getId() for i in range(m.getNumSpeciesTypes()) if m.getSpeciesType(i).getId()] if hasattr(m, "getNumSpeciesTypes") else []
         orig_comps = [m.getCompartment(i).getId() for i in range(m.getNumCompartments()) if m.getCompartment(i).getId()]
         orig_sps = [m.getSpecies(i).getId() for i in range(m.getNumSpecies()) if m.getSpecies(i).getId()]
         orig_params = [m.getParameter(i).getId() for i in range(m.getNumParameters()) if m.getParameter(i).getId()]
         orig_rxns = [m.getReaction(i).getId() for i in range(m.getNumReactions()) if m.getReaction(i).getId()]
+        self._orig_retained_rxn_order: list[str] = list(orig_rxns)
         orig_evs = [m.getEvent(i).getId() for i in range(m.getNumEvents()) if m.getEvent(i).getId()]
 
         orig_srs: list[str] = []
+        orig_mrs: list[str] = []
         for i in range(m.getNumReactions()):
             r = m.getReaction(i)
             for j in range(r.getNumReactants()):
-                if r.getReactant(j).getId():
+                if r.getReactant(j).isSetId() and r.getReactant(j).getId():
                     orig_srs.append(r.getReactant(j).getId())
             for j in range(r.getNumProducts()):
-                if r.getProduct(j).getId():
+                if r.getProduct(j).isSetId() and r.getProduct(j).getId():
                     orig_srs.append(r.getProduct(j).getId())
+            for j in range(r.getNumModifiers()):
+                if r.getModifier(j).isSetId() and r.getModifier(j).getId():
+                    orig_mrs.append(r.getModifier(j).getId())
 
         self._ud_orig_to_rel = {oid: f"U{k}" for k, oid in enumerate(_order_by_hash("ud", orig_uds))}
         self._ud_rel_to_orig = {v: k for k, v in self._ud_orig_to_rel.items()}
 
         self._fd_orig_to_rel = {oid: f"FD{k}" for k, oid in enumerate(_order_by_hash("fd", orig_fds))}
         self._fd_rel_to_orig = {v: k for k, v in self._fd_orig_to_rel.items()}
+
+        self._ct_orig_to_rel = {oid: f"CT{k}" for k, oid in enumerate(_order_by_hash("ct", orig_cts))}
+        self._ct_rel_to_orig = {v: k for k, v in self._ct_orig_to_rel.items()}
+
+        self._st_orig_to_rel = {oid: f"ST{k}" for k, oid in enumerate(_order_by_hash("st", orig_sts))}
+        self._st_rel_to_orig = {v: k for k, v in self._st_orig_to_rel.items()}
 
         self._comp_orig_to_rel = {oid: f"C{k}" for k, oid in enumerate(_order_by_hash("comp", orig_comps))}
         self._comp_rel_to_orig = {v: k for k, v in self._comp_orig_to_rel.items()}
@@ -2303,15 +2326,21 @@ class OpaqueEpisodeRelabeler:
         self._sr_orig_to_rel = {oid: f"SR{k}" for k, oid in enumerate(_order_by_hash("sr", orig_srs))}
         self._sr_rel_to_orig = {v: k for k, v in self._sr_orig_to_rel.items()}
 
-        # Unified global SId maps (SBML global SId namespace is disjoint across comp/sp/param/rxn/ev/sr)
+        self._mr_orig_to_rel = {oid: f"MR{k}" for k, oid in enumerate(_order_by_hash("mr", orig_mrs))}
+        self._mr_rel_to_orig = {v: k for k, v in self._mr_orig_to_rel.items()}
+
+        # Unified global SId maps (SBML global SId namespace is disjoint across comp/sp/param/rxn/ev/sr/mr/ct/st)
         self._orig_to_rel: dict[str, str] = {}
         for mp in (
+            self._ct_orig_to_rel,
+            self._st_orig_to_rel,
             self._comp_orig_to_rel,
             self._species_orig_to_rel,
             self._param_orig_to_rel,
             self._rxn_orig_to_rel,
             self._ev_orig_to_rel,
             self._sr_orig_to_rel,
+            self._mr_orig_to_rel,
         ):
             self._orig_to_rel.update(mp)
         self._rel_to_orig: dict[str, str] = {v: k for k, v in self._orig_to_rel.items()}
@@ -2360,14 +2389,21 @@ class OpaqueEpisodeRelabeler:
         for mp in (
             self._ud_orig_to_rel,
             self._fd_orig_to_rel,
+            self._ct_orig_to_rel,
+            self._st_orig_to_rel,
             self._comp_orig_to_rel,
             self._species_orig_to_rel,
             self._param_orig_to_rel,
             self._rxn_orig_to_rel,
             self._ev_orig_to_rel,
             self._sr_orig_to_rel,
+            self._mr_orig_to_rel,
         ):
             for oid, rid in mp.items():
+                if len(oid) >= 3 and oid != rid:
+                    all_orig_tokens.add(oid)
+        for bv_mp in self._fd_bvar_fwd.values():
+            for oid, rid in bv_mp.items():
                 if len(oid) >= 3 and oid != rid:
                     all_orig_tokens.add(oid)
         for lp_mp in self._rxn_lparam_fwd.values():
@@ -2452,6 +2488,19 @@ class OpaqueEpisodeRelabeler:
                 _rename_ast_symbols(mc, local_map, self._fd_orig_to_rel)
                 _check_sbml_ok(fd.setMath(mc), "fd.setMath")
 
+        if hasattr(m, "getNumCompartmentTypes"):
+            for i in range(m.getNumCompartmentTypes()):
+                ct = m.getCompartmentType(i)
+                _strip_sbase_metadata(ct)
+                if ct.getId() in self._ct_orig_to_rel:
+                    _check_sbml_ok(ct.setId(self._ct_orig_to_rel[ct.getId()]), "ct.setId")
+        if hasattr(m, "getNumSpeciesTypes"):
+            for i in range(m.getNumSpeciesTypes()):
+                st_obj = m.getSpeciesType(i)
+                _strip_sbase_metadata(st_obj)
+                if st_obj.getId() in self._st_orig_to_rel:
+                    _check_sbml_ok(st_obj.setId(self._st_orig_to_rel[st_obj.getId()]), "st.setId")
+
         # Relabel and reorder compartments by C0, C1, ...
         comp_clones = []
         for i in range(m.getNumCompartments()):
@@ -2461,6 +2510,8 @@ class OpaqueEpisodeRelabeler:
                 _check_sbml_ok(c.setId(self._comp_orig_to_rel[c.getId()]), "comp.setId")
             if c.isSetOutside() and c.getOutside() in self._comp_orig_to_rel:
                 _check_sbml_ok(c.setOutside(self._comp_orig_to_rel[c.getOutside()]), "comp.setOutside")
+            if hasattr(c, "isSetCompartmentType") and c.isSetCompartmentType() and c.getCompartmentType() in self._ct_orig_to_rel:
+                _check_sbml_ok(c.setCompartmentType(self._ct_orig_to_rel[c.getCompartmentType()]), "comp.setCT")
             self._remap_unit_attr(c, "getUnits", "isSetUnits", "setUnits", self._ud_orig_to_rel)
             comp_clones.append(c)
         while m.getNumCompartments() > 0:
@@ -2478,6 +2529,8 @@ class OpaqueEpisodeRelabeler:
                 _check_sbml_ok(s.setId(self._species_orig_to_rel[s.getId()]), "species.setId")
             if s.getCompartment() in self._comp_orig_to_rel:
                 _check_sbml_ok(s.setCompartment(self._comp_orig_to_rel[s.getCompartment()]), "species.setCompartment")
+            if hasattr(s, "isSetSpeciesType") and s.isSetSpeciesType() and s.getSpeciesType() in self._st_orig_to_rel:
+                _check_sbml_ok(s.setSpeciesType(self._st_orig_to_rel[s.getSpeciesType()]), "species.setST")
             if s.isSetConversionFactor() and s.getConversionFactor() in self._orig_to_rel:
                 _check_sbml_ok(s.setConversionFactor(self._orig_to_rel[s.getConversionFactor()]), "species.setCF")
             self._remap_unit_attr(s, "getSubstanceUnits", "isSetSubstanceUnits", "setSubstanceUnits", self._ud_orig_to_rel)
@@ -2524,8 +2577,11 @@ class OpaqueEpisodeRelabeler:
                 _rename_ast_symbols(mc, self._orig_to_rel, self._fd_orig_to_rel)
                 _check_sbml_ok(ru.setMath(mc), "rule.setMath")
 
+        # Relabel and reorder retained reactions by R0, R1, ... so swapping retained reactions in XML
+        # produces 100% identical opaque XML and prompt scaffold_summary order!
+        rxn_clones = []
         for i in range(m.getNumReactions()):
-            r = m.getReaction(i)
+            r = m.getReaction(i).clone()
             _strip_sbase_metadata(r)
             rel_rid = self._rxn_orig_to_rel.get(r.getId(), r.getId())
             if r.getId() in self._rxn_orig_to_rel:
@@ -2533,28 +2589,32 @@ class OpaqueEpisodeRelabeler:
             for j in range(r.getNumReactants()):
                 sr = r.getReactant(j)
                 _strip_sbase_metadata(sr)
-                if sr.getId() and sr.getId() in self._sr_orig_to_rel:
+                if sr.isSetId() and sr.getId() in self._sr_orig_to_rel:
                     _check_sbml_ok(sr.setId(self._sr_orig_to_rel[sr.getId()]), "sr.setId")
                 if sr.getSpecies() in self._species_orig_to_rel:
                     _check_sbml_ok(sr.setSpecies(self._species_orig_to_rel[sr.getSpecies()]), "sr.setSpecies")
                 if sr.isSetStoichiometryMath() and sr.getStoichiometryMath().isSetMath():
+                    _strip_sbase_metadata(sr.getStoichiometryMath())
                     smc = sr.getStoichiometryMath().getMath().deepCopy()
                     _rename_ast_symbols(smc, self._orig_to_rel, self._fd_orig_to_rel)
                     _check_sbml_ok(sr.getStoichiometryMath().setMath(smc), "sr.setStoichMath")
             for j in range(r.getNumProducts()):
                 pr = r.getProduct(j)
                 _strip_sbase_metadata(pr)
-                if pr.getId() and pr.getId() in self._sr_orig_to_rel:
+                if pr.isSetId() and pr.getId() in self._sr_orig_to_rel:
                     _check_sbml_ok(pr.setId(self._sr_orig_to_rel[pr.getId()]), "pr.setId")
                 if pr.getSpecies() in self._species_orig_to_rel:
                     _check_sbml_ok(pr.setSpecies(self._species_orig_to_rel[pr.getSpecies()]), "pr.setSpecies")
                 if pr.isSetStoichiometryMath() and pr.getStoichiometryMath().isSetMath():
+                    _strip_sbase_metadata(pr.getStoichiometryMath())
                     smc = pr.getStoichiometryMath().getMath().deepCopy()
                     _rename_ast_symbols(smc, self._orig_to_rel, self._fd_orig_to_rel)
                     _check_sbml_ok(pr.getStoichiometryMath().setMath(smc), "pr.setStoichMath")
             for j in range(r.getNumModifiers()):
                 mr = r.getModifier(j)
                 _strip_sbase_metadata(mr)
+                if mr.isSetId() and mr.getId() in self._mr_orig_to_rel:
+                    _check_sbml_ok(mr.setId(self._mr_orig_to_rel[mr.getId()]), "mr.setId")
                 if mr.getSpecies() in self._species_orig_to_rel:
                     _check_sbml_ok(mr.setSpecies(self._species_orig_to_rel[mr.getSpecies()]), "mr.setSpecies")
             if r.isSetKineticLaw():
@@ -2579,6 +2639,12 @@ class OpaqueEpisodeRelabeler:
                     rxn_sym_map.update(lp_map)  # Local params shadow global symbols in SBML
                     _rename_ast_symbols(mc, rxn_sym_map, self._fd_orig_to_rel)
                     _check_sbml_ok(kl.setMath(mc), "kl.setMath")
+            rxn_clones.append(r)
+        while m.getNumReactions() > 0:
+            m.removeReaction(0)
+        rxn_clones.sort(key=lambda r_obj: _opaque_natural_key(r_obj.getId()))
+        for r_obj in rxn_clones:
+            _check_sbml_ok(m.addReaction(r_obj), "model.addReaction")
 
         for i in range(m.getNumEvents()):
             ev = m.getEvent(i)
@@ -2679,12 +2745,25 @@ class OpaqueEpisodeRelabeler:
                 _rename_ast_symbols(mc, local_inv, self._fd_rel_to_orig)
                 _check_sbml_ok(fd.setMath(mc), "unmap.fd.setMath")
 
+        if hasattr(m, "getNumCompartmentTypes"):
+            for i in range(m.getNumCompartmentTypes()):
+                ct = m.getCompartmentType(i)
+                if ct.getId() in self._ct_rel_to_orig:
+                    _check_sbml_ok(ct.setId(self._ct_rel_to_orig[ct.getId()]), "unmap.ct.setId")
+        if hasattr(m, "getNumSpeciesTypes"):
+            for i in range(m.getNumSpeciesTypes()):
+                st_obj = m.getSpeciesType(i)
+                if st_obj.getId() in self._st_rel_to_orig:
+                    _check_sbml_ok(st_obj.setId(self._st_rel_to_orig[st_obj.getId()]), "unmap.st.setId")
+
         for i in range(m.getNumCompartments()):
             c = m.getCompartment(i)
             if c.getId() in self._comp_rel_to_orig:
                 _check_sbml_ok(c.setId(self._comp_rel_to_orig[c.getId()]), "unmap.comp.setId")
             if c.isSetOutside() and c.getOutside() in self._comp_rel_to_orig:
                 _check_sbml_ok(c.setOutside(self._comp_rel_to_orig[c.getOutside()]), "unmap.comp.setOutside")
+            if hasattr(c, "isSetCompartmentType") and c.isSetCompartmentType() and c.getCompartmentType() in self._ct_rel_to_orig:
+                _check_sbml_ok(c.setCompartmentType(self._ct_rel_to_orig[c.getCompartmentType()]), "unmap.comp.setCT")
             self._remap_unit_attr(c, "getUnits", "isSetUnits", "setUnits", self._ud_rel_to_orig)
 
         for i in range(m.getNumSpecies()):
@@ -2693,6 +2772,8 @@ class OpaqueEpisodeRelabeler:
                 _check_sbml_ok(s.setId(self._species_rel_to_orig[s.getId()]), "unmap.species.setId")
             if s.getCompartment() in self._comp_rel_to_orig:
                 _check_sbml_ok(s.setCompartment(self._comp_rel_to_orig[s.getCompartment()]), "unmap.species.setComp")
+            if hasattr(s, "isSetSpeciesType") and s.isSetSpeciesType() and s.getSpeciesType() in self._st_rel_to_orig:
+                _check_sbml_ok(s.setSpeciesType(self._st_rel_to_orig[s.getSpeciesType()]), "unmap.species.setST")
             if s.isSetConversionFactor() and s.getConversionFactor() in inv_sym_map:
                 _check_sbml_ok(s.setConversionFactor(inv_sym_map[s.getConversionFactor()]), "unmap.species.setCF")
             self._remap_unit_attr(s, "getSubstanceUnits", "isSetSubstanceUnits", "setSubstanceUnits", self._ud_rel_to_orig)
@@ -2749,6 +2830,8 @@ class OpaqueEpisodeRelabeler:
                     _check_sbml_ok(pr.getStoichiometryMath().setMath(smc), "unmap.pr.setStoichMath")
             for j in range(r.getNumModifiers()):
                 mr = r.getModifier(j)
+                if mr.isSetId() and mr.getId() in self._mr_rel_to_orig:
+                    _check_sbml_ok(mr.setId(self._mr_rel_to_orig[mr.getId()]), "unmap.mr.setId")
                 if mr.getSpecies() in self._species_rel_to_orig:
                     _check_sbml_ok(mr.setSpecies(self._species_rel_to_orig[mr.getSpecies()]), "unmap.mr.setSpecies")
             if r.isSetKineticLaw():
@@ -2770,6 +2853,18 @@ class OpaqueEpisodeRelabeler:
                     rxn_inv.update(lp_inv)
                     _rename_ast_symbols(mc, rxn_inv, self._fd_rel_to_orig)
                     _check_sbml_ok(kl.setMath(mc), "unmap.kl.setMath")
+
+        # Restore original retained reaction order followed by newly added reactions
+        if self._orig_retained_rxn_order and m.getNumReactions() > 1:
+            orig_pos = {rid: idx for idx, rid in enumerate(self._orig_retained_rxn_order)}
+            unmapped_clones = [(i, m.getReaction(i).clone()) for i in range(m.getNumReactions())]
+            while m.getNumReactions() > 0:
+                m.removeReaction(0)
+            unmapped_clones.sort(
+                key=lambda pair: (0, orig_pos[pair[1].getId()]) if pair[1].getId() in orig_pos else (1, pair[0])
+            )
+            for _, r_obj in unmapped_clones:
+                _check_sbml_ok(m.addReaction(r_obj), "unmap.model.addReaction")
 
         for i in range(m.getNumEvents()):
             ev = m.getEvent(i)

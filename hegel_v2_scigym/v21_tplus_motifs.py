@@ -36,10 +36,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
+import itertools
 import json
 import math
 import re
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 
 import libsbml
 import networkx as nx
@@ -55,6 +56,7 @@ from hegel_v2_scigym.protocol_v2 import (
     NumericalBudget,
     build_frozen_pilot_split_v1,
     build_public_family_groups,
+    canonical_structure_hash,
     validate_candidate_against_scaffold,
 )
 from hegel_v2_scigym.sbml_oracle import (
@@ -95,6 +97,7 @@ VALID_RESIDUAL_PATTERNS: tuple[str, ...] = (
     "autocatalytic_self_limitation",
 )
 _ROLE_ID_RE = re.compile(r"^R\d+$")
+_BANK_DONOR_FAM_COMMIT_SALT: str = "hegel_v21_bank_donor_family_commit_v1"
 _FORBIDDEN_EXPORT_KEYS: frozenset[str] = frozenset({
     "donor_id",
     "donor_model_id",
@@ -914,8 +917,38 @@ def _reaction_screen_columns(
 
 
 # ---------------------------------------------------------------------------
-# 5. Size-Matched Greedy 2-Reaction Native Rival (1-at-a-Time Same Budget)
+# 5. Matched-Budget Joint-Pair + Singleton 2-Reaction Native Rival (P0-8)
 # ---------------------------------------------------------------------------
+
+def _make_budgeted_simulate_fn(
+    sedml: SedmlSpec,
+    budget: NumericalBudget | None,
+) -> Callable[[str, dict[str, float] | None, int], dict[str, Any] | None] | None:
+    """Wraps `simulate_sbml` so EVERY structural compile and forward integration charges `budget` fail-closed."""
+    if budget is None:
+        return None
+
+    def _sim_fn(xml_str: str, ov: dict[str, float] | None, n_pts: int) -> dict[str, Any] | None:
+        s_hash = canonical_structure_hash(xml_str)
+        if not budget.charge_compile(s_hash):
+            return None
+        xml_hash = hashlib.sha256(xml_str.encode("utf-8")).hexdigest()[:16]
+        ov_part = "|".join(f"{k}={float(v):.12g}" for k, v in sorted((ov or {}).items())) or "baseline"
+        ckey = f"v21_tp|{xml_hash}|{ov_part}|{n_pts}"
+        if ckey in budget._sim_cache:
+            budget.cache_hits += 1
+            return budget._sim_cache[ckey]
+        if not budget.admit_and_charge_forward_sim(1):
+            return None
+        try:
+            res = simulate_sbml(xml_str, sedml, initial_conc_overrides=ov, max_points=n_pts)
+            budget._sim_cache[ckey] = res
+            return res
+        except Exception:
+            return None
+
+    return _sim_fn
+
 
 def fit_matched_budget_native_2rxn_rival(
     broker_or_partial_xml: Any,
@@ -930,15 +963,33 @@ def fit_matched_budget_native_2rxn_rival(
     base_rxns: Sequence[dict[str, Any]] | None = None,
     single_lib: Sequence[dict[str, Any]] | None = None,
     step_beam_k: int = 6,
+    max_single_ode_fits: int = 4,
+    search_mode: str = "joint_connected_pairs_plus_singletons",
     hard_tminus_check: bool = False,
+    polish_all: bool | None = None,
+    budget: NumericalBudget | None = None,
 ) -> dict[str, Any]:
     """
-    Fits a size-matched 2-reaction native rival via sequential greedy 1-reaction-at-a-time selection
-    on `observations` (evaluating top `step_beam_k` single reactions in Step 1 by full ODE simulation,
-    committing the best single reaction `r*_1`, then evaluating top `step_beam_k` second reactions
-    `[r*_1, r_2]` in Step 2 by full ODE simulation).
+    Fair Matched-Budget 2-Reaction Native Rival (`03_web_diagnosis.md` Q2.4 & Codex P0-8):
+      - Uses the FULL v2.1 reaction dictionary (`max_species_for_3way = max(5, len(F_obs))`).
+      - Default `search_mode="joint_connected_pairs_plus_singletons"` (used on ALL Recipient counterfactuals):
+        runs JOINT 2-reaction connected pair screening (`_discover_connected_2rxn_candidates_on_train`,
+        NEVER handicapped to fixing a greedy singleton first!) alongside top single-reaction fits.
+      - Optional `search_mode="sequential_1at_a_time"` (used ONLY on Donor extraction to verify that an
+        admitted connected 2-reaction motif is non-decomposable into sequential 1-reaction additions):
+        evaluates top `step_beam_k` singletons in step 1 (all polished), then top `step_beam_k` second
+        reactions on top of the best step-1 reaction (all polished).
+      - Polishes EVERY evaluated candidate identically (`polish=do_polish`) when polishing is enabled,
+        charging EVERY support eval, compile, and forward simulation to `budget`.
     """
-    partial_xml = broker_or_partial_xml if isinstance(broker_or_partial_xml, str) else broker_or_partial_xml.partial_xml
+    is_broker = not isinstance(broker_or_partial_xml, str)
+    partial_xml = broker_or_partial_xml.partial_xml if is_broker else str(broker_or_partial_xml)
+    eff_budget = budget if budget is not None else (getattr(broker_or_partial_xml, "budget", None) if is_broker else None)
+    eff_sed = sedml if sedml is not None else getattr(broker_or_partial_xml, "sedml", SedmlSpec(0.0, 0.0, 10.0, 100))
+    sim_fn = None if is_broker else _make_budgeted_simulate_fn(eff_sed, eff_budget)
+    sup_fn = (eff_budget.charge_support_eval if (eff_budget is not None and not is_broker) else None)
+    do_polish = (not is_broker) if polish_all is None else bool(polish_all)
+
     base_list = list(base_rxns or [])
     ctx = extract_public_species_context(partial_xml, observations)
 
@@ -949,6 +1000,7 @@ def fit_matched_budget_native_2rxn_rival(
             boundary_species=boundary_species,
             sp_meds=sp_meds,
             existing_rpm=existing_rpm,
+            max_species_for_3way=max(5, len(F_obs)),
         )
 
     base_fit_raw = fit_v21_reaction_bundle(
@@ -960,156 +1012,249 @@ def fit_matched_budget_native_2rxn_rival(
         list(boundary_species),
         sp_meds,
         existing_rpm,
-        sedml=sedml,
+        sedml=eff_sed,
+        simulate_fn=sim_fn,
+        charge_support_fn=sup_fn,
         hard_tminus_check=hard_tminus_check,
-    ) if base_list else None
-    if base_fit_raw is not None:
-        best_overall = _unpack_v21_fit(base_fit_raw, partial_xml)
-    else:
-        # Compute 0-reaction partial_xml SMAPE on observations
-        smapes_0 = []
-        eff_sed = sedml if sedml is not None else getattr(broker_or_partial_xml, "sedml", SedmlSpec(0.0, 0.0, 10.0, 100))
-        for obs in observations:
-            sim0 = simulate_sbml(partial_xml, eff_sed, initial_conc_overrides=obs.get("overrides"), max_points=len(obs["time"]))
-            smapes_0.append(compute_trajectory_smape(obs["conc"], sim0["conc"]))
-        best_overall = {
-            "valid": True,
-            "reactions": [],
-            "sbml_xml": partial_xml,
-            "train_smape": float(np.mean(smapes_0)) if smapes_0 else 1.0,
-            "exec_key": make_v21_bundle_exec_key([]),
-            "exec_hash": v21_bundle_exec_hash([]),
-            "per_species_residuals": {},
-            "hard_tminus_ok": True,
-            "reason": "empty_scaffold",
+        polish=do_polish if base_list else False,
+    )
+    best_overall = _unpack_v21_fit(base_fit_raw, partial_xml)
+    if not best_overall["valid"]:
+        return {
+            **best_overall,
+            "native_search_mode": search_mode,
+            "pair_ode_fits_evaluated": 0,
+            "single_ode_fits_evaluated": 0,
+            "bundle_fits_evaluated": 0,
+            "budget_exhausted": bool(eff_budget is not None and eff_budget.exhausted()),
         }
 
     screen_pack = _build_v21_linear_screen_pack(partial_xml, ctx, observations, base_reactions=base_list)
     y = screen_pack["y_joint"]
     y2 = float(np.dot(y, y))
     if y2 < 1e-12 or not single_lib:
-        return {**best_overall, "step1_choice": None, "bundle_fits_evaluated": 0}
+        return {
+            **best_overall,
+            "native_search_mode": search_mode,
+            "pair_ode_fits_evaluated": 0,
+            "single_ode_fits_evaluated": 0,
+            "bundle_fits_evaluated": 0,
+            "budget_exhausted": False,
+        }
 
-    # Screen all single reactions by 1-reaction NNLS explained variance on `y`
-    cand_cols: list[tuple[int, list[np.ndarray], float]] = []
-    for idx_c, rx in enumerate(single_lib):
-        cols = _reaction_screen_columns(rx, screen_pack)
-        if cols is None:
-            continue
-        if len(cols) == 1:
-            proj = max(0.0, float(np.dot(cols[0], y)))
-            r2_1 = (proj * proj) / y2
-        else:
-            A_c = np.column_stack(cols)
-            _, rn = nnls(A_c, y)
-            r2_1 = max(0.0, 1.0 - float(rn * rn) / y2)
-        if r2_1 > 1e-6:
-            cand_cols.append((idx_c, cols, r2_1))
+    if eff_budget is not None and not eff_budget.charge_support_eval(min(len(single_lib), 64)):
+        return {
+            **best_overall,
+            "valid": False,
+            "reason": "support_budget_exhausted_in_native_screen",
+            "native_search_mode": search_mode,
+            "pair_ode_fits_evaluated": 0,
+            "single_ode_fits_evaluated": 0,
+            "bundle_fits_evaluated": 0,
+            "budget_exhausted": True,
+        }
 
-    if not cand_cols:
-        return {**best_overall, "step1_choice": None, "bundle_fits_evaluated": 0}
+    pair_fits = 0
+    single_fits = 0
+    budget_hit = False
 
-    cand_cols.sort(key=lambda item: (-item[2], item[0]))
-    bundle_fits = 0
+    if search_mode == "sequential_1at_a_time":
+        # Sequential 1-at-a-time 2-reaction search (every step-1 & step-2 candidate polished identically!)
+        cand_s1: list[tuple[float, int]] = []
+        for idx_c, rx in enumerate(single_lib):
+            cols = _reaction_screen_columns(rx, screen_pack)
+            if cols is None:
+                continue
+            if len(cols) == 1:
+                proj = max(0.0, float(np.dot(cols[0], y)))
+                r2_1 = (proj * proj) / y2
+            else:
+                _, rn = nnls(np.column_stack(cols), y)
+                r2_1 = max(0.0, 1.0 - float(rn * rn) / y2)
+            if r2_1 > 1e-6:
+                cand_s1.append((r2_1, idx_c))
+        cand_s1.sort(key=lambda t: (-t[0], t[1]))
 
-    # Greedy Step 1: evaluate top `step_beam_k` single reactions by full joint fit + ODE forward simulation
-    best_step1: dict[str, Any] | None = None
-    best_step1_idx: int = -1
-    best_step1_cols: list[np.ndarray] = []
+        best_step1: dict[str, Any] | None = None
+        best_step1_rx: dict[str, Any] | None = None
+        for _, idx_c in cand_s1[:step_beam_k]:
+            if eff_budget is not None and eff_budget.exhausted():
+                budget_hit = True
+                break
+            rx1 = single_lib[idx_c]
+            raw_1 = fit_v21_reaction_bundle(
+                broker_or_partial_xml,
+                base_list + [rx1],
+                list(observations),
+                list(F_obs),
+                list(allowed_species),
+                list(boundary_species),
+                sp_meds,
+                existing_rpm,
+                sedml=eff_sed,
+                simulate_fn=sim_fn,
+                charge_support_fn=sup_fn,
+                hard_tminus_check=hard_tminus_check,
+                polish=do_polish,
+            )
+            fit_1 = _unpack_v21_fit(raw_1, partial_xml)
+            if raw_1.get("reason") in ("budget_exhausted_before_fit", "support_budget_exhausted", "simulation_failed_or_budget_exhausted") and (eff_budget is not None and eff_budget.exhausted()):
+                budget_hit = True
+                break
+            single_fits += 1
+            if not fit_1["valid"] or (hard_tminus_check and not fit_1["hard_tminus_ok"]):
+                continue
+            if fit_1["train_smape"] < best_overall["train_smape"] - 1e-9:
+                best_overall = fit_1
+            if best_step1 is None or fit_1["train_smape"] < best_step1["train_smape"] - 1e-9:
+                best_step1 = fit_1
+                best_step1_rx = rx1
 
-    for idx_c, cols_c, _ in cand_cols[:step_beam_k]:
-        rx_c = single_lib[idx_c]
-        raw_fit = fit_v21_reaction_bundle(
-            broker_or_partial_xml,
-            base_list + [rx_c],
-            list(observations),
-            list(F_obs),
-            list(allowed_species),
-            list(boundary_species),
-            sp_meds,
-            existing_rpm,
-            sedml=sedml,
-            hard_tminus_check=hard_tminus_check,
+        if not budget_hit and best_step1 is not None and best_step1_rx is not None:
+            step1_rxns = list(best_step1["reactions"]) if len(best_step1["reactions"]) == len(base_list) + 1 else (base_list + [best_step1_rx])
+            spack2 = _build_v21_linear_screen_pack(partial_xml, ctx, observations, base_reactions=step1_rxns)
+            y_2 = spack2["y_joint"]
+            y2_2 = float(np.dot(y_2, y_2))
+            if y2_2 >= 1e-12:
+                used_keys = {make_v21_reaction_exec_key(r) for r in step1_rxns}
+                cand_s2: list[tuple[float, int]] = []
+                for idx_c, rx2 in enumerate(single_lib):
+                    if make_v21_reaction_exec_key(rx2) in used_keys:
+                        continue
+                    cols2 = _reaction_screen_columns(rx2, spack2)
+                    if cols2 is None:
+                        continue
+                    if len(cols2) == 1:
+                        proj2 = max(0.0, float(np.dot(cols2[0], y_2)))
+                        r2_2 = (proj2 * proj2) / y2_2
+                    else:
+                        _, rn2 = nnls(np.column_stack(cols2), y_2)
+                        r2_2 = max(0.0, 1.0 - float(rn2 * rn2) / y2_2)
+                    if r2_2 > 1e-6:
+                        cand_s2.append((r2_2, idx_c))
+                cand_s2.sort(key=lambda t: (-t[0], t[1]))
+
+                for _, idx_c in cand_s2[:step_beam_k]:
+                    if eff_budget is not None and eff_budget.exhausted():
+                        budget_hit = True
+                        break
+                    raw_2 = fit_v21_reaction_bundle(
+                        broker_or_partial_xml,
+                        step1_rxns + [single_lib[idx_c]],
+                        list(observations),
+                        list(F_obs),
+                        list(allowed_species),
+                        list(boundary_species),
+                        sp_meds,
+                        existing_rpm,
+                        sedml=eff_sed,
+                        simulate_fn=sim_fn,
+                        charge_support_fn=sup_fn,
+                        hard_tminus_check=hard_tminus_check,
+                        polish=do_polish,
+                    )
+                    fit_2 = _unpack_v21_fit(raw_2, partial_xml)
+                    if raw_2.get("reason") in ("budget_exhausted_before_fit", "support_budget_exhausted", "simulation_failed_or_budget_exhausted") and (eff_budget is not None and eff_budget.exhausted()):
+                        budget_hit = True
+                        break
+                    pair_fits += 1
+                    if not fit_2["valid"] or (hard_tminus_check and not fit_2["hard_tminus_ok"]):
+                        continue
+                    if fit_2["train_smape"] < best_overall["train_smape"] - 1e-9:
+                        best_overall = fit_2
+    else:
+        # 1. Joint 2-reaction connected pair screening (top `step_beam_k` pairs evaluated with full polishing!)
+        joint_pairs = _discover_connected_2rxn_candidates_on_train(
+            single_lib,
+            screen_pack,
+            max_candidates=max(1, int(step_beam_k)),
         )
-        bundle_fits += 1
-        fit_u = _unpack_v21_fit(raw_fit, partial_xml)
-        if not fit_u["valid"]:
-            continue
-        if best_step1 is None or fit_u["train_smape"] < best_step1["train_smape"] - 1e-9:
-            best_step1 = fit_u
-            best_step1_idx = idx_c
-            best_step1_cols = cols_c
 
-    if best_step1 is None:
-        return {**best_overall, "step1_choice": None, "bundle_fits_evaluated": bundle_fits}
+        for rx_a, rx_b, _, _ in joint_pairs[:step_beam_k]:
+            if eff_budget is not None and eff_budget.exhausted():
+                budget_hit = True
+                break
+            raw_p = fit_v21_reaction_bundle(
+                broker_or_partial_xml,
+                base_list + [rx_a, rx_b],
+                list(observations),
+                list(F_obs),
+                list(allowed_species),
+                list(boundary_species),
+                sp_meds,
+                existing_rpm,
+                sedml=eff_sed,
+                simulate_fn=sim_fn,
+                charge_support_fn=sup_fn,
+                hard_tminus_check=hard_tminus_check,
+                polish=do_polish,
+            )
+            fit_p = _unpack_v21_fit(raw_p, partial_xml)
+            if raw_p.get("reason") in ("budget_exhausted_before_fit", "support_budget_exhausted", "simulation_failed_or_budget_exhausted") and (eff_budget is not None and eff_budget.exhausted()):
+                budget_hit = True
+                break
+            pair_fits += 1
+            if not fit_p["valid"]:
+                continue
+            if hard_tminus_check and not fit_p["hard_tminus_ok"]:
+                continue
+            if fit_p["train_smape"] < best_overall["train_smape"] - 1e-9:
+                best_overall = fit_p
 
-    if best_step1["train_smape"] < best_overall["train_smape"]:
-        best_overall = best_step1
-
-    # Greedy Step 2: holding `r*_1` fixed, rank remaining single reactions by 2-reaction joint NNLS gain
-    r1_rx = single_lib[best_step1_idx]
-    r1_ek = make_v21_reaction_exec_key(r1_rx)
-    step2_scored: list[tuple[int, float]] = []
-    for idx_c, cols_c, _ in cand_cols:
-        if idx_c == best_step1_idx:
-            continue
-        if make_v21_reaction_exec_key(single_lib[idx_c]) == r1_ek:
-            continue
-        A_pair = np.column_stack(best_step1_cols + cols_c)
-        w_p, rn_p = nnls(A_pair, y)
-        # Require positive weight on the newly added reaction
-        if np.max(w_p[len(best_step1_cols):]) <= 1e-9:
-            continue
-        r2_pair = max(0.0, 1.0 - float(rn_p * rn_p) / y2)
-        step2_scored.append((idx_c, r2_pair))
-
-    step2_scored.sort(key=lambda item: (-item[1], item[0]))
-    for idx_c2, _ in step2_scored[:step_beam_k]:
-        rx_c2 = single_lib[idx_c2]
-        raw_fit2 = fit_v21_reaction_bundle(
-            broker_or_partial_xml,
-            base_list + [r1_rx, rx_c2],
-            list(observations),
-            list(F_obs),
-            list(allowed_species),
-            list(boundary_species),
-            sp_meds,
-            existing_rpm,
-            sedml=sedml,
-            hard_tminus_check=hard_tminus_check,
-        )
-        bundle_fits += 1
-        fit_u2 = _unpack_v21_fit(raw_fit2, partial_xml)
-        if not fit_u2["valid"]:
-            continue
-        if hard_tminus_check and not fit_u2["hard_tminus_ok"]:
-            continue
-        if fit_u2["train_smape"] < best_overall["train_smape"] - 1e-9:
-            best_overall = fit_u2
-
-    # Polish the winning native rival symmetrically when evaluating offline (`isinstance(broker_or_partial_xml, str)`)
-    if isinstance(broker_or_partial_xml, str) and best_overall["reactions"]:
-        pol_nat = fit_v21_reaction_bundle(
-            broker_or_partial_xml,
-            best_overall["reactions"],
-            list(observations),
-            list(F_obs),
-            list(allowed_species),
-            list(boundary_species),
-            sp_meds,
-            existing_rpm,
-            sedml=sedml,
-            hard_tminus_check=hard_tminus_check,
-            polish=True,
-        )
-        pol_nat_u = _unpack_v21_fit(pol_nat, partial_xml)
-        if pol_nat_u["valid"] and pol_nat_u["train_smape"] <= best_overall["train_smape"]:
-            best_overall = pol_nat_u
+        # 2. Also evaluate top `max_single_ode_fits` singletons (with identical polishing) so 1-rxn solutions compete fairly
+        if not budget_hit and max_single_ode_fits > 0:
+            cand_1: list[tuple[float, int]] = []
+            for idx_c, rx in enumerate(single_lib):
+                cols = _reaction_screen_columns(rx, screen_pack)
+                if cols is None:
+                    continue
+                if len(cols) == 1:
+                    proj = max(0.0, float(np.dot(cols[0], y)))
+                    r2_1 = (proj * proj) / y2
+                else:
+                    _, rn = nnls(np.column_stack(cols), y)
+                    r2_1 = max(0.0, 1.0 - float(rn * rn) / y2)
+                if r2_1 > 1e-6:
+                    cand_1.append((r2_1, idx_c))
+            cand_1.sort(key=lambda t: (-t[0], t[1]))
+            for _, idx_c in cand_1[:max_single_ode_fits]:
+                if eff_budget is not None and eff_budget.exhausted():
+                    budget_hit = True
+                    break
+                raw_1 = fit_v21_reaction_bundle(
+                    broker_or_partial_xml,
+                    base_list + [single_lib[idx_c]],
+                    list(observations),
+                    list(F_obs),
+                    list(allowed_species),
+                    list(boundary_species),
+                    sp_meds,
+                    existing_rpm,
+                    sedml=eff_sed,
+                    simulate_fn=sim_fn,
+                    charge_support_fn=sup_fn,
+                    hard_tminus_check=hard_tminus_check,
+                    polish=do_polish,
+                )
+                fit_1 = _unpack_v21_fit(raw_1, partial_xml)
+                if raw_1.get("reason") in ("budget_exhausted_before_fit", "support_budget_exhausted", "simulation_failed_or_budget_exhausted") and (eff_budget is not None and eff_budget.exhausted()):
+                    budget_hit = True
+                    break
+                single_fits += 1
+                if not fit_1["valid"]:
+                    continue
+                if hard_tminus_check and not fit_1["hard_tminus_ok"]:
+                    continue
+                if fit_1["train_smape"] < best_overall["train_smape"] - 1e-9:
+                    best_overall = fit_1
 
     return {
         **best_overall,
-        "step1_choice": r1_rx,
-        "bundle_fits_evaluated": bundle_fits,
+        "native_search_mode": search_mode,
+        "pair_ode_fits_evaluated": pair_fits,
+        "single_ode_fits_evaluated": single_fits,
+        "bundle_fits_evaluated": pair_fits + single_fits,
+        "budget_exhausted": budget_hit or bool(eff_budget is not None and eff_budget.exhausted()),
     }
 
 
@@ -1291,7 +1436,8 @@ def materialize_motif_for_role_binding(
     """
     m_obj = motif if isinstance(motif, ConnectedTwoReactionMotif) else ConnectedTwoReactionMotif.from_dict(motif)
     out_rxns: list[dict[str, Any]] = []
-    grp_tag = f"grp_{m_obj.motif_id}" if m_obj.has_shared_param_group else None
+    clean_mid_tok = re.sub(r"[^A-Za-z0-9_]", "", m_obj.motif_id)[-12:] or "m0"
+    grp_tag = f"grp_{clean_mid_tok}" if m_obj.has_shared_param_group else None
 
     for arx in m_obj.reactions:
         reactants = [(role_map[str(r)], int(mult)) for r, mult in arx["reactants"]]
@@ -1500,27 +1646,29 @@ def extract_and_admit_v21_motifs_from_donor(
     partial_xml: str,
     baseline_obs: dict[str, Any],
     probe1_obs: dict[str, Any],
-    probe2_obs: dict[str, Any],
+    probe2_obs: Callable[[], dict[str, Any] | None] | dict[str, Any] | None,
     sedml: SedmlSpec,
     *,
     donor_family: str = "unknown_family",
     donor_origin: str = "pilot_10a",
     margin_tol: float = DEFAULT_MOTIF_ADMISSION_MARGIN,
-    max_connected_candidates: int = 12,
+    max_connected_candidates: int = 6,
     native_step_beam_k: int = 6,
     budget: NumericalBudget | None = None,
 ) -> dict[str, Any]:
     """
-    Strict Prospective Donor Admission Gate (`03_web_diagnosis.md` Q2.4):
-      1. Fits candidate connected 2-reaction edits, ALL proper subbundles (`empty`, `rx0_only`, `rx1_only`),
-         AND a size-matched greedy 2-reaction native rival strictly on `(baseline_obs, probe1_obs)` ONLY
-         (ZERO access to `probe2_obs`, ZERO `truth_xml`, ZERO reference signatures, ZERO hidden scores!).
-      2. Commits all fitted SBML XMLs & SHA-256 hashes BEFORE evaluating on held-back `probe2_obs`.
-      3. Admits a motif ONLY IF:
-         - Both reactions survive fitting (`len(reactions) == 2`), compile cleanly, pass anti-gaming
-           `validate_candidate_against_scaffold`, and pass hard T- on `(baseline_obs, probe1_obs)`, AND
-         - On held-back `probe2_obs`, `probe2_smape_whole` improves over EVERY refitted proper subbundle
-           AND over the size-matched native rival by `>= margin_tol` (`0.02`).
+    Strict Two-Phase Prospective Donor Admission Gate (`03_web_diagnosis.md` Q2.4 & Codex P0-6):
+      1. Phase 1 (BEFORE `probe2_obs` is purchased/acquired):
+         - Fits candidate connected 2-reaction edits, ALL proper subbundles (`empty`, `rx0_only`, `rx1_only`),
+           AND a fair matched-budget joint-pair native rival strictly on `(baseline_obs, probe1_obs)`.
+         - Charges `budget` on EVERY compile, support eval, and forward simulation.
+         - Commits immutable `commit_package_sha256` binding `whole_xml_sha256`, all 3 `subbundle_xml_sha256s`
+           (`empty`, `rx0_only`, `rx1_only`), and `native_rival_xml_sha256`.
+      2. Phase 2 (AFTER commit):
+         - Invokes `probe2_obs()` callable ONLY AFTER `commit_package_sha256` is frozen!
+         - Fails CLOSED (`admitted = False`, `rejection_reason = "comparator_failed:..."`) if ANY proper
+           subbundle OR the native rival failed to fit, ran out of budget, or raised/failed on `probe_2`
+           (NEVER substitutes `1.0` or skips a comparator!).
     """
     train_obs = [baseline_obs, probe1_obs]
     ctx = extract_public_species_context(partial_xml, train_obs)
@@ -1539,6 +1687,9 @@ def extract_and_admit_v21_motifs_from_donor(
             "admitted_motifs": [],
             "admission_receipts": [],
         }
+
+    sim_fn = _make_budgeted_simulate_fn(sedml, budget)
+    sup_fn = (budget.charge_support_eval if budget is not None else None)
 
     # Pre-edit hard T- certificates & pre-edit residual signature strictly on `(baseline_obs, probe1_obs)`!
     cons_pre = certify_stoichiometric_conservation_cliff(partial_xml, train_obs)
@@ -1561,10 +1712,29 @@ def extract_and_admit_v21_motifs_from_donor(
         boundary_species=boundary_species,
         sp_meds=sp_meds,
         existing_rpm=existing_rpm,
+        max_species_for_3way=max(5, len(F_obs)),
     )
     screen_pack = _build_v21_linear_screen_pack(partial_xml, ctx, train_obs)
 
-    # 1. Fit size-matched greedy 2-reaction native rival strictly on `(baseline_obs, probe1_obs)`!
+    # 0. Verify 0-reaction empty baseline subbundle on `(baseline_obs, probe1_obs)` under `budget`
+    empty_raw = fit_v21_reaction_bundle(
+        partial_xml,
+        [],
+        train_obs,
+        F_obs,
+        allowed_species,
+        boundary_species,
+        sp_meds,
+        existing_rpm,
+        sedml=sedml,
+        simulate_fn=sim_fn,
+        charge_support_fn=sup_fn,
+    )
+    empty_fit = _unpack_v21_fit(empty_raw, partial_xml)
+    empty_xml_sha = hashlib.sha256(partial_xml.encode("utf-8")).hexdigest()
+
+    # 1. Fit size-matched sequential 1-at-a-time 2-reaction native rival strictly on `(baseline_obs, probe1_obs)`
+    #    (with symmetric `polish_all=True` under `budget`) to test Donor non-decomposability!
     native_rival_fit = fit_matched_budget_native_2rxn_rival(
         partial_xml,
         train_obs,
@@ -1576,7 +1746,15 @@ def extract_and_admit_v21_motifs_from_donor(
         sedml=sedml,
         single_lib=single_lib,
         step_beam_k=native_step_beam_k,
+        search_mode="sequential_1at_a_time",
         hard_tminus_check=False,
+        polish_all=True,
+        budget=budget,
+    )
+    native_train_ok = bool(
+        empty_fit["valid"]
+        and native_rival_fit["valid"]
+        and (not native_rival_fit.get("budget_exhausted", False))
     )
     native_rival_xml = native_rival_fit["sbml_xml"]
     native_rival_sha = hashlib.sha256(native_rival_xml.encode("utf-8")).hexdigest()
@@ -1587,6 +1765,15 @@ def extract_and_admit_v21_motifs_from_donor(
         screen_pack,
         max_candidates=max_connected_candidates,
     )
+
+    def _check_subbundle_fit_ok(sub_raw: dict[str, Any], sub_u: dict[str, Any]) -> tuple[bool, str, str]:
+        """Returns `(ok, xml_to_commit, failure_reason)`; zero-weight collapse commits `partial_xml` cleanly."""
+        if sub_u["valid"]:
+            return True, sub_u["sbml_xml"], "ok"
+        reason = str(sub_raw.get("reason", "subbundle_failed"))
+        if reason == "all_reactions_zero_weight" and (budget is None or not budget.exhausted()):
+            return True, partial_xml, "ok_zero_weight_collapse"
+        return False, partial_xml, f"subbundle_fit_failed:{reason}"
 
     committed_bundles: list[dict[str, Any]] = []
     for rx0_def, rx1_def, r2_screen, syn_screen in pair_candidates:
@@ -1602,24 +1789,17 @@ def extract_and_admit_v21_motifs_from_donor(
             sp_meds,
             existing_rpm,
             sedml=sedml,
+            simulate_fn=sim_fn,
+            charge_support_fn=sup_fn,
             hard_tminus_check=True,
-            charge_support_fn=(budget.charge_support_eval if budget is not None else None),
         )
         whole_fit = _unpack_v21_fit(raw_whole, partial_xml)
         if not whole_fit["valid"] or len(whole_fit["reactions"]) != 2:
             continue
 
         scaf_ok, _ = validate_candidate_against_scaffold(partial_xml, whole_fit["sbml_xml"])
-        cons_w = certify_stoichiometric_conservation_cliff(whole_fit["sbml_xml"], train_obs)
-        causal_w = (
-            certify_perturbation_causal_cone_cliff(whole_fit["sbml_xml"], baseline_obs, perts_train)
-            if perts_train
-            else {"refuted": False}
-        )
-        hard_tminus_ok = bool(not cons_w.get("refuted", False) and not causal_w.get("refuted", False))
+        hard_tminus_ok = bool(whole_fit["hard_tminus_ok"])
 
-        # Symmetrically polish `whole_fit` AND its proper subbundles on `(baseline, probe_1)` ONLY
-        # (strictly before `probe2_obs`!) whenever `whole_fit` passes scaffold + hard T- checks.
         do_polish = bool(scaf_ok and hard_tminus_ok)
         if do_polish:
             pol_whole_raw = fit_v21_reaction_bundle(
@@ -1632,13 +1812,16 @@ def extract_and_admit_v21_motifs_from_donor(
                 sp_meds,
                 existing_rpm,
                 sedml=sedml,
+                simulate_fn=sim_fn,
+                charge_support_fn=sup_fn,
                 hard_tminus_check=True,
                 polish=True,
-                charge_support_fn=(budget.charge_support_eval if budget is not None else None),
             )
             pol_whole = _unpack_v21_fit(pol_whole_raw, partial_xml)
             if pol_whole["valid"] and len(pol_whole["reactions"]) == 2 and pol_whole["hard_tminus_ok"]:
                 whole_fit = pol_whole
+            elif budget is not None and budget.exhausted():
+                break
 
         # Refit BOTH non-empty proper subbundles `{rx0}` and `{rx1}` independently on `(baseline, probe_1)`!
         sub0_raw = fit_v21_reaction_bundle(
@@ -1651,8 +1834,9 @@ def extract_and_admit_v21_motifs_from_donor(
             sp_meds,
             existing_rpm,
             sedml=sedml,
+            simulate_fn=sim_fn,
+            charge_support_fn=sup_fn,
             polish=do_polish,
-            charge_support_fn=(budget.charge_support_eval if budget is not None else None),
         )
         sub1_raw = fit_v21_reaction_bundle(
             partial_xml,
@@ -1664,47 +1848,110 @@ def extract_and_admit_v21_motifs_from_donor(
             sp_meds,
             existing_rpm,
             sedml=sedml,
+            simulate_fn=sim_fn,
+            charge_support_fn=sup_fn,
             polish=do_polish,
-            charge_support_fn=(budget.charge_support_eval if budget is not None else None),
         )
         sub0_fit = _unpack_v21_fit(sub0_raw, partial_xml)
         sub1_fit = _unpack_v21_fit(sub1_raw, partial_xml)
+        sub0_ok, sub0_xml, sub0_reason = _check_subbundle_fit_ok(sub0_raw, sub0_fit)
+        sub1_ok, sub1_xml, sub1_reason = _check_subbundle_fit_ok(sub1_raw, sub1_fit)
+
+        sub_shas = {
+            "empty": empty_xml_sha,
+            "rx0_only": hashlib.sha256(sub0_xml.encode("utf-8")).hexdigest(),
+            "rx1_only": hashlib.sha256(sub1_xml.encode("utf-8")).hexdigest(),
+        }
+        whole_sha = hashlib.sha256(whole_fit["sbml_xml"].encode("utf-8")).hexdigest()
 
         committed_bundles.append({
             "rx0_def": rx0_def,
             "rx1_def": rx1_def,
             "whole_fit": whole_fit,
-            "whole_xml_sha256": hashlib.sha256(whole_fit["sbml_xml"].encode("utf-8")).hexdigest(),
-            "sub0_fit": sub0_fit,
-            "sub1_fit": sub1_fit,
+            "whole_xml_sha256": whole_sha,
+            "sub0_ok": sub0_ok,
+            "sub0_xml": sub0_xml,
+            "sub0_reason": sub0_reason,
+            "sub1_ok": sub1_ok,
+            "sub1_xml": sub1_xml,
+            "sub1_reason": sub1_reason,
+            "subbundle_xml_sha256s": sub_shas,
+            "train_comparators_ok": bool(native_train_ok and sub0_ok and sub1_ok),
             "scaf_ok": scaf_ok,
             "hard_tminus_ok": hard_tminus_ok,
             "r2_screen": round(float(r2_screen), 6),
             "synergy_screen": round(float(syn_screen), 6),
         })
 
-    # === PROSPECTIVE COMMIT BARRIER ===
-    # All candidate models, proper subbundles, and the size-matched native rival are now frozen
-    # BEFORE `probe2_obs` is ever simulated or inspected!
+    # === PROSPECTIVE CRYPTOGRAPHIC COMMIT BARRIER ===
+    # Freeze all whole, subbundle, and native-rival XML SHA-256 digests BEFORE acquiring `probe2_obs`!
+    commit_manifest = {
+        "native_rival_xml_sha256": native_rival_sha,
+        "native_train_ok": native_train_ok,
+        "empty_xml_sha256": empty_xml_sha,
+        "candidates": [
+            {
+                "whole_xml_sha256": b["whole_xml_sha256"],
+                "subbundle_xml_sha256s": b["subbundle_xml_sha256s"],
+                "train_comparators_ok": b["train_comparators_ok"],
+            }
+            for b in committed_bundles
+        ],
+    }
+    commit_package_sha256 = hashlib.sha256(
+        json.dumps(commit_manifest, sort_keys=True).encode("utf-8")
+    ).hexdigest()
 
-    p2_overrides = probe2_obs.get("overrides")
-    p2_npts = len(probe2_obs["time"])
+    probe2_lazy_after_commit = callable(probe2_obs)
+    actual_probe2 = probe2_obs() if callable(probe2_obs) else probe2_obs
+    if not isinstance(actual_probe2, dict) or "conc" not in actual_probe2 or "time" not in actual_probe2:
+        return {
+            "status": "missing_or_failed_probe2",
+            "donor_family": donor_family,
+            "donor_origin": donor_origin,
+            "commit_package_sha256": commit_package_sha256,
+            "committed_before_probe2": probe2_lazy_after_commit,
+            "admitted_motifs": [],
+            "admission_receipts": [],
+        }
 
-    def _eval_probe2_smape(xml_str: str) -> float:
-        if budget is not None and not budget.charge_forward_sim(1):
-            return 1.0
+    p2_overrides = actual_probe2.get("overrides")
+    p2_npts = len(actual_probe2["time"])
+
+    def _eval_probe2_smape_strict(xml_str: str) -> tuple[float | None, str]:
+        """Strictly evaluates `xml_str` on `actual_probe2`; returns `(None, err)` on ANY failure (NEVER `1.0`!)."""
+        if budget is not None:
+            if not budget.charge_compile(canonical_structure_hash(xml_str)):
+                return None, "probe2_compile_budget_exhausted"
+            if not budget.admit_and_charge_forward_sim(1):
+                return None, "probe2_sim_budget_exhausted"
         try:
             sim = simulate_sbml(xml_str, sedml, initial_conc_overrides=p2_overrides, max_points=p2_npts)
-            return float(compute_trajectory_smape(probe2_obs["conc"], sim["conc"]))
-        except Exception:
-            return 1.0
+            conc_pred = sim.get("conc", {})
+            if not conc_pred or any(sp not in conc_pred or not np.all(np.isfinite(conc_pred[sp])) for sp in actual_probe2["conc"]):
+                return None, "probe2_nonfinite_or_missing_species"
+            val = float(compute_trajectory_smape(actual_probe2["conc"], conc_pred))
+            if not math.isfinite(val):
+                return None, "probe2_nonfinite_smape"
+            return val, "ok"
+        except Exception as exc:
+            return None, f"probe2_sim_error:{type(exc).__name__}"
 
-    probe2_smape_empty = _eval_probe2_smape(partial_xml)
-    probe2_smape_native = _eval_probe2_smape(native_rival_xml)
+    probe2_smape_empty, err_empty = _eval_probe2_smape_strict(partial_xml)
+    probe2_smape_native, err_native = (
+        _eval_probe2_smape_strict(native_rival_xml) if native_train_ok else (None, "native_rival_train_failed")
+    )
 
-    admitted_motifs: list[dict[str, Any]] = []
-    seen_motif_ids: set[str] = set()
-    admission_receipts: list[dict[str, Any]] = []
+    def _donor_pair_stoich_backbone_key(rx_a: dict[str, Any], rx_b: dict[str, Any]) -> frozenset[Any]:
+        def _one_stoich(rx: dict[str, Any]) -> tuple[Any, Any]:
+            r_t = tuple(sorted((sp, int(m)) for sp, m in _unpack_stoich_list(rx.get("reactants", []))))
+            p_t = tuple(sorted((sp, int(m)) for sp, m in _unpack_stoich_list(rx.get("products", []))))
+            return (r_t, p_t)
+
+        return frozenset((_one_stoich(rx_a), _one_stoich(rx_b)))
+
+    evaluated_candidates: list[dict[str, Any]] = []
+    best_by_backbone: dict[frozenset[Any], tuple[float, float, str, int]] = {}
 
     for item in committed_bundles:
         whole_fit = item["whole_fit"]
@@ -1721,63 +1968,147 @@ def extract_and_admit_v21_motifs_from_donor(
         except ValueError:
             continue
 
-        p2_whole = _eval_probe2_smape(whole_fit["sbml_xml"])
-        p2_sub0 = _eval_probe2_smape(item["sub0_fit"]["sbml_xml"]) if item["sub0_fit"]["valid"] else probe2_smape_empty
-        p2_sub1 = _eval_probe2_smape(item["sub1_fit"]["sbml_xml"]) if item["sub1_fit"]["valid"] else probe2_smape_empty
-        p2_best_sub = float(min(probe2_smape_empty, p2_sub0, p2_sub1))
-
-        margin_sub = float(p2_best_sub - p2_whole)
-        margin_nat = float(probe2_smape_native - p2_whole)
-        admitted = bool(
-            item["scaf_ok"]
-            and item["hard_tminus_ok"]
-            and (margin_sub >= margin_tol)
-            and (margin_nat >= margin_tol)
+        p2_whole, err_whole = _eval_probe2_smape_strict(whole_fit["sbml_xml"])
+        p2_sub0, err_sub0 = (
+            _eval_probe2_smape_strict(item["sub0_xml"]) if item["sub0_ok"] else (None, item["sub0_reason"])
+        )
+        p2_sub1, err_sub1 = (
+            _eval_probe2_smape_strict(item["sub1_xml"]) if item["sub1_ok"] else (None, item["sub1_reason"])
         )
 
-        receipt = {
-            "motif_id": motif.motif_id,
-            "committed_before_probe2": True,
-            "whole_xml_sha256": item["whole_xml_sha256"],
-            "native_rival_xml_sha256": native_rival_sha,
-            "compile_and_scaffold_ok": bool(item["scaf_ok"]),
-            "hard_tminus_ok": bool(item["hard_tminus_ok"]),
-            "train_smape_whole": round(float(whole_fit["train_smape"]), 6),
-            "train_smape_native_rival": round(float(native_rival_fit["train_smape"]), 6),
-            "probe2_smape_whole": round(p2_whole, 6),
-            "probe2_smape_subbundles": {
-                "empty": round(probe2_smape_empty, 6),
-                "rx0_only": round(p2_sub0, 6),
-                "rx1_only": round(p2_sub1, 6),
+        all_comp_ok = bool(
+            item["train_comparators_ok"]
+            and (probe2_smape_empty is not None)
+            and (probe2_smape_native is not None)
+            and (p2_sub0 is not None)
+            and (p2_sub1 is not None)
+        )
+
+        if all_comp_ok and p2_whole is not None:
+            p2_best_sub: float | None = float(min(probe2_smape_empty, p2_sub0, p2_sub1))  # type: ignore[arg-type]
+            margin_sub: float | None = float(p2_best_sub - p2_whole)
+            margin_nat: float | None = float(probe2_smape_native - p2_whole)  # type: ignore[operator]
+        else:
+            p2_best_sub = None
+            margin_sub = None
+            margin_nat = None
+
+        rejection_reason: str | None = None
+        if not item["scaf_ok"]:
+            rejection_reason = "scaffold_validation_failed"
+        elif not item["hard_tminus_ok"]:
+            rejection_reason = "hard_tminus_refuted_on_train"
+        elif not all_comp_ok:
+            comp_errs = [
+                e for e in (
+                    None if native_train_ok else "native_train",
+                    None if item["sub0_ok"] else item["sub0_reason"],
+                    None if item["sub1_ok"] else item["sub1_reason"],
+                    None if err_empty == "ok" else f"empty:{err_empty}",
+                    None if err_native == "ok" else f"native:{err_native}",
+                    None if err_sub0 == "ok" else f"rx0:{err_sub0}",
+                    None if err_sub1 == "ok" else f"rx1:{err_sub1}",
+                )
+                if e is not None
+            ]
+            rejection_reason = f"comparator_failed:{','.join(comp_errs)}"
+        elif p2_whole is None:
+            rejection_reason = f"whole_probe2_failed:{err_whole}"
+        elif margin_sub is None or margin_sub < margin_tol:
+            rejection_reason = "insufficient_margin_vs_proper_subbundle"
+        elif margin_nat is None or margin_nat < margin_tol:
+            rejection_reason = "insufficient_margin_vs_native_rival"
+
+        qualifies = bool(
+            rejection_reason is None
+            and item["scaf_ok"]
+            and item["hard_tminus_ok"]
+            and all_comp_ok
+            and (p2_whole is not None)
+            and (margin_sub is not None and margin_sub >= margin_tol)
+            and (margin_nat is not None and margin_nat >= margin_tol)
+        )
+        bb_key = _donor_pair_stoich_backbone_key(f_rx0, f_rx1)
+        idx_ev = len(evaluated_candidates)
+        if qualifies and p2_whole is not None:
+            rank_t = (float(p2_whole), float(whole_fit["train_smape"]), motif.motif_id, idx_ev)
+            prev_best = best_by_backbone.get(bb_key)
+            if prev_best is None or rank_t < prev_best:
+                best_by_backbone[bb_key] = rank_t
+
+        evaluated_candidates.append({
+            "idx": idx_ev,
+            "bb_key": bb_key,
+            "motif": motif,
+            "qualifies": qualifies,
+            "rejection_reason": rejection_reason,
+            "margin_sub": margin_sub,
+            "margin_nat": margin_nat,
+            "receipt": {
+                "motif_id": motif.motif_id,
+                "committed_before_probe2": bool(probe2_lazy_after_commit),
+                "commit_package_sha256": commit_package_sha256,
+                "whole_xml_sha256": item["whole_xml_sha256"],
+                "subbundle_xml_sha256s": dict(item["subbundle_xml_sha256s"]),
+                "native_rival_xml_sha256": native_rival_sha,
+                "compile_and_scaffold_ok": bool(item["scaf_ok"]),
+                "hard_tminus_ok": bool(item["hard_tminus_ok"]),
+                "all_comparators_succeeded": all_comp_ok,
+                "train_smape_whole": round(float(whole_fit["train_smape"]), 6),
+                "train_smape_native_rival": round(float(native_rival_fit["train_smape"]), 6),
+                "probe2_smape_whole": round(p2_whole, 6) if p2_whole is not None else None,
+                "probe2_smape_subbundles": {
+                    "empty": round(probe2_smape_empty, 6) if probe2_smape_empty is not None else None,
+                    "rx0_only": round(p2_sub0, 6) if p2_sub0 is not None else None,
+                    "rx1_only": round(p2_sub1, 6) if p2_sub1 is not None else None,
+                },
+                "probe2_smape_best_subbundle": round(p2_best_sub, 6) if p2_best_sub is not None else None,
+                "probe2_smape_native_rival": round(probe2_smape_native, 6) if probe2_smape_native is not None else None,
+                "margin_tol": float(margin_tol),
+                "margin_vs_subbundle": round(margin_sub, 6) if margin_sub is not None else None,
+                "margin_vs_native": round(margin_nat, 6) if margin_nat is not None else None,
+                "rejection_reason": rejection_reason,
+                "admitted": False,
             },
-            "probe2_smape_best_subbundle": round(p2_best_sub, 6),
-            "probe2_smape_native_rival": round(probe2_smape_native, 6),
-            "margin_tol": float(margin_tol),
-            "margin_vs_subbundle": round(margin_sub, 6),
-            "margin_vs_native": round(margin_nat, 6),
-            "admitted": admitted,
-        }
+        })
+
+    admitted_motifs: list[dict[str, Any]] = []
+    seen_motif_ids: set[str] = set()
+    admission_receipts: list[dict[str, Any]] = []
+
+    for ev in evaluated_candidates:
+        receipt = ev["receipt"]
+        admitted = False
+        if ev["qualifies"]:
+            win_tuple = best_by_backbone.get(ev["bb_key"])
+            if win_tuple is not None and win_tuple[3] == ev["idx"]:
+                admitted = True
+            else:
+                receipt["rejection_reason"] = "dominated_on_donor_probe2_by_same_backbone_winner"
+        receipt["admitted"] = admitted
         admission_receipts.append(receipt)
 
+        motif = ev["motif"]
         if admitted and motif.motif_id not in seen_motif_ids:
             seen_motif_ids.add(motif.motif_id)
             admitted_motifs.append({
                 "motif": motif.to_dict(),
                 "pre_export_donor_family": donor_family,
                 "pre_export_donor_origin": donor_origin,
-                "pre_export_admission_margin_subbundle": round(margin_sub, 6),
-                "pre_export_admission_margin_native": round(margin_nat, 6),
+                "pre_export_admission_margin_subbundle": round(float(ev["margin_sub"]), 6),
+                "pre_export_admission_margin_native": round(float(ev["margin_nat"]), 6),
             })
 
-    # Order admitted entries deterministically by `motif_id`
     admitted_motifs.sort(key=lambda e: e["motif"]["motif_id"])
     return {
         "status": "ok",
         "donor_family": donor_family,
         "donor_origin": donor_origin,
+        "commit_package_sha256": commit_package_sha256,
+        "committed_before_probe2": bool(probe2_lazy_after_commit),
         "pre_edit_trigger_signature": base_trigger_sig,
-        "probe2_smape_empty": round(probe2_smape_empty, 6),
-        "probe2_smape_native_rival": round(probe2_smape_native, 6),
+        "probe2_smape_empty": round(probe2_smape_empty, 6) if probe2_smape_empty is not None else None,
+        "probe2_smape_native_rival": round(probe2_smape_native, 6) if probe2_smape_native is not None else None,
         "num_candidates_tested": len(admission_receipts),
         "num_admitted": len(admitted_motifs),
         "admitted_motifs": admitted_motifs,
@@ -1786,12 +2117,20 @@ def extract_and_admit_v21_motifs_from_donor(
 
 
 # ---------------------------------------------------------------------------
-# 8. Anonymization, Out-of-Family Export & Zero-Leak Auditor
+# 8. Anonymization, Out-of-Family Export & Zero-Leak Auditor (P0-7)
 # ---------------------------------------------------------------------------
+
+def _donor_family_commitment(bank_sha256: str, family_id: str) -> str:
+    return hashlib.sha256(
+        f"{_BANK_DONOR_FAM_COMMIT_SALT}|{bank_sha256}|{family_id}".encode("utf-8")
+    ).hexdigest()
+
 
 def audit_motif_bank_zero_leak(
     anon_bank: dict[str, Any],
     forbidden_tokens: Sequence[str] = (),
+    *,
+    require_same_family_excluded: bool = False,
 ) -> dict[str, Any]:
     """
     Verifies that an exported recipient motif bank contains:
@@ -1803,7 +2142,9 @@ def audit_motif_bank_zero_leak(
     violations: list[str] = []
     if not anon_bank.get("donor_identities_stripped"):
         violations.append("donor_identities_stripped_flag_false")
-    if not anon_bank.get("same_family_excluded"):
+    if (require_same_family_excluded or anon_bank.get("exported_for_recipient_family_sha256") is not None) and (
+        not anon_bank.get("same_family_excluded")
+    ):
         violations.append("same_family_excluded_flag_false")
 
     motifs = anon_bank.get("motifs", [])
@@ -1825,7 +2166,7 @@ def audit_motif_bank_zero_leak(
         except Exception as exc:
             violations.append(f"invalid_connected_2rxn_motif[{idx_m}]:{exc}")
 
-    serialized = json.dumps(motifs, sort_keys=True)
+    serialized = json.dumps(anon_bank, sort_keys=True)
     if "BIOMD" in serialized.upper():
         violations.append("biomd_accession_leak_in_serialized_bank")
     if "fam_" in serialized:
@@ -1847,66 +2188,147 @@ def export_v21_recipient_motif_bank(
     recipient_family: str | None = None,
 ) -> dict[str, Any]:
     """
-    Anonymization & out-of-family curation boundary (`03_web_diagnosis.md` Q2.4):
-      - Enforces strict `donor_family != recipient_family`.
-      - Strips ALL donor IDs, family IDs, origin tags, fitted values, and outcome scores.
-      - Validates every exported motif via `ConnectedTwoReactionMotif.from_dict` and `audit_motif_bank_zero_leak`.
-      - Produces deterministic `bank_sha256` shared identically by `Hegel_v2_Full`, `Hegel_v2_NoTminus`,
-        and `Static_Indexed_Union`.
+    Anonymization & Strict Out-of-Family Curation Boundary (`03_web_diagnosis.md` Q2.4 & Codex P0-7):
+      - Raw bank -> filters `pre_export_donor_family != recipient_family`, strips all donor/family/origin
+        metadata, and records bank-level non-invertible donor-family SHA-256 commitments (NEVER per-motif!).
+      - Already-stripped bank -> NEVER blindly stamps `same_family_excluded=True`! When `recipient_family`
+        is supplied, requires EITHER matching `exported_for_recipient_family_sha256` OR a valid
+        `bank_level_donor_family_commitments` list proving `recipient_family` contributed ZERO motifs to
+        the bank; otherwise raises `ValueError` fail-closed!
     """
     if raw_bank.get("donor_identities_stripped") and "motifs" in raw_bank and "entries" not in raw_bank:
-        # Already anonymized bank: re-verify & return deterministic copy
+        raw_motifs_in = raw_bank.get("motifs", [])
+        raw_commits = raw_bank.get("bank_level_donor_family_commitments")
+        commits_list = [str(c) for c in raw_commits] if isinstance(raw_commits, list) else None
+        has_legacy_scoped_fam = (
+            recipient_family is not None
+            and raw_bank.get("same_family_excluded") is True
+            and raw_bank.get("exported_for_recipient_family") == recipient_family
+        )
+
+        # Fail closed BEFORE schema parsing if `recipient_family` is requested on a stripped bank
+        # lacking both a scoped commitment and bank-level donor-family commitments (Codex P0-7).
+        if (
+            recipient_family is not None
+            and not has_legacy_scoped_fam
+            and raw_bank.get("exported_for_recipient_family_sha256") is None
+            and (commits_list is None or (len(raw_motifs_in) > 0 and len(commits_list) == 0))
+        ):
+            raise ValueError(
+                "Cannot certify out-of-family exclusion (exclude_family_id) on globally stripped bank without donor family metadata"
+            )
+
         dedup_already: dict[str, dict[str, Any]] = {}
-        for m in raw_bank.get("motifs", []):
+        for m in raw_motifs_in:
             m_obj = ConnectedTwoReactionMotif.from_dict(m)
             dedup_already[m_obj.motif_id] = m_obj.to_dict()
         ordered_m = [dedup_already[mid] for mid in sorted(dedup_already.keys())]
         sha = hashlib.sha256(json.dumps(ordered_m, sort_keys=True).encode("utf-8")).hexdigest()
-        out = {
+
+        if recipient_family is None:
+            same_excl = bool(
+                raw_bank.get("same_family_excluded", False)
+                and (
+                    raw_bank.get("exported_for_recipient_family_sha256") is not None
+                    or "exported_for_recipient_family" in raw_bank
+                )
+            )
+            rec_sha: str | None = (
+                str(raw_bank["exported_for_recipient_family_sha256"])
+                if (same_excl and raw_bank.get("exported_for_recipient_family_sha256") is not None)
+                else None
+            )
+        else:
+            req_commit = _donor_family_commitment(sha, recipient_family)
+            already_scoped = bool(
+                has_legacy_scoped_fam
+                or (
+                    raw_bank.get("same_family_excluded") is True
+                    and raw_bank.get("exported_for_recipient_family_sha256") == req_commit
+                )
+            )
+            if already_scoped:
+                same_excl = True
+                rec_sha = req_commit
+            else:
+                if commits_list is None or (len(ordered_m) > 0 and len(commits_list) == 0):
+                    raise ValueError(
+                        "Cannot certify out-of-family exclusion (exclude_family_id) on globally stripped bank without donor family metadata"
+                    )
+                if req_commit in commits_list:
+                    raise ValueError(
+                        f"Cannot certify out-of-family exclusion (exclude_family_id) on stripped bank: recipient_family {recipient_family!r} "
+                        "contributed to this bank and cannot be filtered post-anonymization"
+                    )
+                same_excl = True
+                rec_sha = req_commit
+
+        out: dict[str, Any] = {
             "schema_version": V21_MOTIF_BANK_SCHEMA_VERSION,
             "bank_sha256": sha,
             "num_motifs": len(ordered_m),
-            "same_family_excluded": True,
+            "same_family_excluded": same_excl,
+            "exported_for_recipient_family_sha256": rec_sha,
             "donor_identities_stripped": True,
             "single_reaction_entries_count": 0,
             "control_type": str(raw_bank.get("control_type", "genuine_bank")),
             "motifs": ordered_m,
         }
-        chk = audit_motif_bank_zero_leak(out)
+        if same_excl:
+            out["exported_for_recipient_family"] = None
+        if commits_list is not None:
+            out["bank_level_donor_family_commitments"] = sorted(set(commits_list))
+        chk = audit_motif_bank_zero_leak(out, require_same_family_excluded=(recipient_family is not None))
         if not chk["zero_leak_ok"]:
             raise RuntimeError(f"Motif bank zero-leak audit failed: {chk['violations']}")
         return out
 
     entries = raw_bank.get("entries", [])
+    source_donor_fams: set[str] = {str(f) for f in (raw_bank.get("all_donor_families") or []) if f}
     dedup: dict[str, dict[str, Any]] = {}
+    included_donor_fams: set[str] = set()
     for ent in entries:
         d_fam = ent.get("pre_export_donor_family")
+        if d_fam:
+            source_donor_fams.add(str(d_fam))
         if recipient_family is not None and d_fam == recipient_family:
             continue
+        if d_fam:
+            included_donor_fams.add(str(d_fam))
         m_obj = ConnectedTwoReactionMotif.from_dict(ent["motif"])
         if m_obj.motif_id not in dedup:
             dedup[m_obj.motif_id] = m_obj.to_dict()
 
     exported = [dedup[mid] for mid in sorted(dedup.keys())]
     bank_sha = hashlib.sha256(json.dumps(exported, sort_keys=True).encode("utf-8")).hexdigest()
-    exported_bank = {
+    eff_fams = included_donor_fams if included_donor_fams else (
+        source_donor_fams - ({recipient_family} if recipient_family is not None else set())
+    )
+    fam_commits = sorted(_donor_family_commitment(bank_sha, f) for f in eff_fams)
+    rec_commit = _donor_family_commitment(bank_sha, recipient_family) if recipient_family is not None else None
+
+    exported_bank: dict[str, Any] = {
         "schema_version": V21_MOTIF_BANK_SCHEMA_VERSION,
         "bank_sha256": bank_sha,
         "num_motifs": len(exported),
-        "same_family_excluded": True,
+        "same_family_excluded": bool(recipient_family is not None),
+        "exported_for_recipient_family_sha256": rec_commit,
+        "bank_level_donor_family_commitments": fam_commits,
         "donor_identities_stripped": True,
         "single_reaction_entries_count": 0,
         "control_type": "genuine_bank",
         "motifs": exported,
     }
-    audit = audit_motif_bank_zero_leak(exported_bank)
+    if recipient_family is not None:
+        exported_bank["exported_for_recipient_family"] = None
+    audit = audit_motif_bank_zero_leak(exported_bank, require_same_family_excluded=(recipient_family is not None))
     if not audit["zero_leak_ok"]:
         raise RuntimeError(f"Motif bank export failed zero-leak audit: {audit['violations']}")
     return exported_bank
 
 
 # ---------------------------------------------------------------------------
-# 9. Shuffled-Bank Control, Recipient Retrieval & Counterfactual Evaluation
+# 9. Kinetics-Preserving Shuffled-Bank Control, Retrieval & Counterfactuals (P1-3)
 # ---------------------------------------------------------------------------
 
 def build_shuffled_bank_control(
@@ -1914,11 +2336,18 @@ def build_shuffled_bank_control(
     seed: int = 20261210,
 ) -> dict[str, Any]:
     """
-    Constructs a matched-size shuffled-bank control (`03_web_diagnosis.md` Q2.4):
-      - Permutes reaction kinetic templates / trigger residual signatures and swaps role targets
-        deterministically under `seed` while keeping valid 2-reaction connected syntax.
+    Constructs a matched-size, 100% KINETICS-PRESERVING shuffled-bank control (`03_web_diagnosis.md` Q2.4 & Codex P1-3):
+      - Preserves EVERY reaction's exact `abstract_kinetic_spec["kind"]` (`mm`, `hill_act`, `hill_rep`,
+        `inhib_conv`, `hill_mod_conv`, `saturating_auto`, `reversible_mass_action`, `mass_action`),
+        exact `km_mult`, exact exponents, stoichiometric multiplicities, and `reversible` flag!
+      - Permutes ONLY the inter-reaction role wiring (stoichiometric vs regulator role mapping) and
+        cross-motif `trigger_residual_signature` under `seed`.
     """
-    clean_bank = export_v21_recipient_motif_bank(anon_bank)
+    clean_bank = (
+        anon_bank
+        if (anon_bank.get("donor_identities_stripped") and "entries" not in anon_bank)
+        else export_v21_recipient_motif_bank(anon_bank, recipient_family=None)
+    )
     src_motifs = [ConnectedTwoReactionMotif.from_dict(m) for m in clean_bank["motifs"]]
     if not src_motifs:
         return {**clean_bank, "control_type": "shuffled_bank"}
@@ -1928,49 +2357,87 @@ def build_shuffled_bank_control(
     sig_perm = rng.permutation(n_m).tolist()
     shuffled_dicts: dict[str, dict[str, Any]] = {}
 
+    def _remap_abstract_kspec_preserving_kind(
+        ak_old: dict[str, Any],
+        stoich_perm: dict[str, str],
+        reg_perm: dict[str, str],
+    ) -> dict[str, Any]:
+        kind = str(ak_old["kind"])
+        ak_new: dict[str, Any] = {"kind": kind}
+        if "km_mult" in ak_old:
+            ak_new["km_mult"] = float(ak_old["km_mult"])
+
+        def _map_t(items: Sequence[Any], pmap: dict[str, str]) -> list[list[Any]]:
+            return [[pmap[str(it[0])], int(it[1])] for it in items]
+
+        if kind == "mass_action":
+            ak_new["kinetic_role_terms"] = _map_t(ak_old.get("kinetic_role_terms", []), reg_perm)
+        elif kind == "reversible_mass_action":
+            ft = _map_t(ak_old.get("fwd_role_terms", []), stoich_perm)
+            rt = _map_t(ak_old.get("rev_role_terms", []), reg_perm)
+            if ft == rt and ak_old.get("rev_role_terms"):
+                rt = _map_t(ak_old.get("rev_role_terms", []), stoich_perm)
+            ak_new["fwd_role_terms"] = ft
+            ak_new["rev_role_terms"] = rt
+        elif kind == "mm":
+            ak_new["num_role_terms"] = _map_t(ak_old.get("num_role_terms", []), stoich_perm)
+            ak_new["denom_role"] = reg_perm[str(ak_old["denom_role"])]
+        elif kind in ("hill_act", "hill_rep", "saturating_auto"):
+            ak_new["base_role_terms"] = _map_t(ak_old.get("base_role_terms", []), stoich_perm)
+            ak_new["var_role"] = reg_perm[str(ak_old["var_role"])]
+        elif kind in ("inhib_conv", "hill_mod_conv"):
+            bt = _map_t(ak_old.get("base_role_terms", [[ak_old["r0_role"], 1]]), stoich_perm)
+            ak_new["base_role_terms"] = bt
+            ak_new["r0_role"] = stoich_perm[str(ak_old["r0_role"])]
+            ak_new["mod_role"] = reg_perm[str(ak_old["mod_role"])]
+        return ak_new
+
     for idx, m_obj in enumerate(src_motifs):
         roles = list(m_obj.roles)
         pure_roles = [r for r in roles if m_obj.role_types[r] == "pure_floating"]
-        # Rotate pure_floating roles cyclically so reaction-0 / reaction-1 couplings wire differently
         if len(pure_roles) >= 2:
-            shifted = pure_roles[1:] + pure_roles[:1]
-            r_perm = {old_r: new_r for old_r, new_r in zip(pure_roles, shifted)}
+            shifted_1 = pure_roles[1:] + pure_roles[:1]
+            shifted_2 = pure_roles[-1:] + pure_roles[:-1]
+            s_perm = {old_r: new_r for old_r, new_r in zip(pure_roles, shifted_1)}
+            k_perm = {old_r: new_r for old_r, new_r in zip(pure_roles, shifted_2)}
         else:
-            r_perm = {}
+            s_perm = {}
+            k_perm = {}
         for r in roles:
-            r_perm.setdefault(r, r)
+            s_perm.setdefault(r, r)
+            k_perm.setdefault(r, r)
 
-        def _remap_arx(arx: dict[str, Any], flip_kind: bool) -> dict[str, Any]:
-            new_r = [[r_perm[str(r)], int(mult)] for r, mult in arx["reactants"]]
-            new_p = [[r_perm[str(r)], int(mult)] for r, mult in arx["products"]]
-            # Swap reactants & products on the second reaction when non-empty to disrupt donor mechanism
-            if flip_kind and new_r and new_p:
+        def _remap_arx(arx: dict[str, Any], swap_dir: bool) -> dict[str, Any]:
+            new_r = [[s_perm[str(r)], int(mult)] for r, mult in arx["reactants"]]
+            new_p = [[s_perm[str(r)], int(mult)] for r, mult in arx["products"]]
+            if swap_dir and new_r and new_p:
                 new_r, new_p = new_p, new_r
-            ak_old = dict(arx["abstract_kinetic_spec"])
+            ak_new = _remap_abstract_kspec_preserving_kind(
+                arx["abstract_kinetic_spec"],
+                stoich_perm=s_perm,
+                reg_perm=k_perm,
+            )
             r_set = {x[0] for x in new_r}
             p_set = {x[0] for x in new_p}
-            # Replace specialized kinetic law with plain mass_action on the remapped reactants
-            ak_new = {
-                "kind": "mass_action",
-                "kinetic_role_terms": [[x[0], 1] for x in new_r],
-            }
-            k_roles = [x[0] for x in ak_new["kinetic_role_terms"]]
-            d_mods = [rk for rk in k_roles if rk not in (r_set | p_set)]
+            kin_roles = _collect_kinetic_spec_species(ak_new)
+            ext_mods = [rk for rk in kin_roles if rk not in (r_set | p_set)]
+            prev_decl = [k_perm[str(r)] for r in arx.get("declared_modifier_roles", [])]
+            d_mods = sorted(set(ext_mods) | {rk for rk in prev_decl if rk in kin_roles})
             return {
                 "reactants": new_r,
                 "products": new_p,
                 "declared_modifier_roles": d_mods,
-                "reversible": False,
+                "reversible": bool(arx.get("reversible", False)),
                 "shared_param_group": arx.get("shared_param_group"),
                 "abstract_kinetic_spec": ak_new,
             }
 
-        srx0 = _remap_arx(m_obj.reactions[0], flip_kind=False)
-        srx1 = _remap_arx(m_obj.reactions[1], flip_kind=True)
+        srx0 = _remap_arx(m_obj.reactions[0], swap_dir=False)
+        srx1 = _remap_arx(m_obj.reactions[1], swap_dir=True)
         shared_r = tuple(sorted(_roles_in_abstract_reaction(srx0) & _roles_in_abstract_reaction(srx1)))
         if not shared_r and not m_obj.has_shared_param_group:
-            srx1["declared_modifier_roles"] = [pure_roles[0]]
-            srx1["abstract_kinetic_spec"]["kinetic_role_terms"].append([pure_roles[0], 1])
+            # Ensure connectedness while still preserving exact kinetic law kinds
+            srx1 = _remap_arx(m_obj.reactions[1], swap_dir=False)
             shared_r = tuple(sorted(_roles_in_abstract_reaction(srx0) & _roles_in_abstract_reaction(srx1)))
 
         perm_sig = dict(src_motifs[sig_perm[(idx + 1) % n_m]].trigger_residual_signature)
@@ -1995,7 +2462,7 @@ def build_shuffled_bank_control(
         "schema_version": V21_MOTIF_BANK_SCHEMA_VERSION,
         "bank_sha256": sha,
         "num_motifs": len(ordered),
-        "same_family_excluded": True,
+        "same_family_excluded": bool(clean_bank.get("same_family_excluded", False)),
         "donor_identities_stripped": True,
         "single_reaction_entries_count": 0,
         "control_type": "shuffled_bank",
@@ -2044,6 +2511,7 @@ def retrieve_v21_recipient_motifs(
     max_ode_fits_per_motif: int = 3,
     require_hard_tminus: bool = True,
     exporter_policy: str = "preserve",
+    polish: bool | None = None,
 ) -> list[dict[str, Any]]:
     """
     Matches the recipient's current pre-edit residual signature + active hard T- witnesses against
@@ -2054,11 +2522,14 @@ def retrieve_v21_recipient_motifs(
     if max_motifs <= 0:
         return []
 
-    bank = (
-        anon_bank
-        if (anon_bank.get("donor_identities_stripped") and "entries" not in anon_bank)
-        else export_v21_recipient_motif_bank(anon_bank, recipient_family=recipient_family)
-    )
+    if (
+        recipient_family is not None
+        or not anon_bank.get("donor_identities_stripped")
+        or "entries" in anon_bank
+    ):
+        bank = export_v21_recipient_motif_bank(anon_bank, recipient_family=recipient_family)
+    else:
+        bank = anon_bank
     motifs_raw = bank.get("motifs", [])
     if not motifs_raw:
         return []
@@ -2107,10 +2578,14 @@ def retrieve_v21_recipient_motifs(
         if "affected_target" in mp:
             witness_species.add(mp["affected_target"])
 
-    # Prioritize witness-implicated & highest-residual recipient species (capped at top 6 for bounded enumeration)
+    # Prioritize highest-residual + witness-implicated recipient species (capped at top 6 for bounded enumeration)
+    sp_priority = {
+        sp: float(res_scores.get(sp, 0.0)) + (0.25 if sp in witness_species else 0.0)
+        for sp in F_obs
+    }
     ranked_pure = sorted(
         F_obs,
-        key=lambda sp: (-(1.0 if sp in witness_species else 0.0), -res_scores.get(sp, 0.0), sp),
+        key=lambda sp: (-sp_priority[sp], sp),
     )[:6]
     ranked_bnd = sorted(boundary_species)
 
@@ -2145,16 +2620,18 @@ def retrieve_v21_recipient_motifs(
 
     for sig_compat, m_obj in ranked_motifs:
         roles = list(m_obj.roles)
-        bindings: list[dict[str, str]] = []
+        raw_bindings: list[tuple[float, tuple[str, ...], dict[str, str]]] = []
 
         def _enum_roles(idx_r: int, cur: dict[str, str], used: set[str]) -> None:
-            if len(bindings) >= max_role_bindings_per_motif:
+            if len(raw_bindings) >= 512:
                 return
             if idx_r == len(roles):
                 for ra, rb in m_obj.same_comp_pairs:
                     if sp_comp.get(cur[ra]) != sp_comp.get(cur[rb]):
                         return
-                bindings.append(dict(cur))
+                tot_prio = sum(sp_priority.get(cur[r], 0.0) for r in roles if m_obj.role_types[r] == "pure_floating")
+                tie_key = tuple(cur[r] for r in roles)
+                raw_bindings.append((tot_prio, tie_key, dict(cur)))
                 return
             r_id = roles[idx_r]
             pool = ranked_bnd if m_obj.role_types[r_id] == "boundary" else ranked_pure
@@ -2171,8 +2648,10 @@ def retrieve_v21_recipient_motifs(
                 del cur[r_id]
 
         _enum_roles(0, {}, set())
-        if not bindings:
+        if not raw_bindings:
             continue
+        raw_bindings.sort(key=lambda item: (-item[0], item[1]))
+        bindings = [item[2] for item in raw_bindings[:max_role_bindings_per_motif]]
 
         # Fast 2-column linear NNLS prescreen across all enumerated role bindings (0 ODE sims!)
         screened_bindings: list[tuple[float, bool, dict[str, str], list[dict[str, Any]]]] = []
@@ -2255,7 +2734,7 @@ def retrieve_v21_recipient_motifs(
                     existing_rpm,
                     sedml=eff_sed,
                     hard_tminus_check=require_hard_tminus,
-                    polish=(broker is None),
+                    polish=((broker is None) if polish is None else bool(polish)),
                 )
                 cand_u = _unpack_v21_fit(raw_fit, partial_xml)
                 if not cand_u["valid"]:
@@ -2350,14 +2829,17 @@ def evaluate_motif_vs_subedits_and_native(
     base_rxns: Sequence[dict[str, Any]] | None = None,
     native_step_beam_k: int = 6,
     margin_tol: float = DEFAULT_MOTIF_ADMISSION_MARGIN,
-    hard_tminus_check: bool = False,
+    hard_tminus_check: bool = True,
+    locked_whole_xml: str | None = None,
+    native_budget: NumericalBudget | None = None,
 ) -> dict[str, Any]:
     """
     Counterfactually verifies a transferred connected 2-reaction motif `[rx0, rx1]` against:
       1. ALL refitted proper subedits (`base_only`, `base + [rx0]`, `base + [rx1]`), AND
-      2. A matched-budget greedy 2-reaction native rival,
-    all fitted strictly on the EXACT SAME `admitted_observations`, and evaluated both on
-    `admitted_observations` and (when supplied) prospectively withheld `withheld_observations`.
+      2. A fair matched-budget JOINT-PAIR 2-reaction native rival (under `native_budget`),
+    all fitted strictly on the EXACT SAME `admitted_observations` with symmetric polishing, and
+    evaluated both on `admitted_observations` and prospectively withheld `withheld_observations`
+    (scoring the exact `locked_whole_xml` when supplied!).
     """
     if len(motif_reactions) != 2:
         raise ValueError(f"evaluate_motif_vs_subedits_and_native expects 2 motif reactions, got {len(motif_reactions)}")
@@ -2372,18 +2854,6 @@ def evaluate_motif_vs_subedits_and_native(
     existing_rpm = ctx["existing_rpm"]
 
     def _fit_subset(rx_sub: list[dict[str, Any]]) -> dict[str, Any]:
-        if not rx_sub:
-            smapes = []
-            for obs in obs_list:
-                sim = simulate_sbml(partial_xml, sedml, initial_conc_overrides=obs.get("overrides"), max_points=len(obs["time"]))
-                smapes.append(compute_trajectory_smape(obs["conc"], sim["conc"]))
-            return {
-                "valid": True,
-                "reactions": [],
-                "sbml_xml": partial_xml,
-                "train_smape": float(np.mean(smapes)) if smapes else 1.0,
-                "exec_hash": v21_bundle_exec_hash([]),
-            }
         raw = fit_v21_reaction_bundle(
             partial_xml,
             rx_sub,
@@ -2394,13 +2864,14 @@ def evaluate_motif_vs_subedits_and_native(
             sp_meds,
             existing_rpm,
             sedml=sedml,
-            hard_tminus_check=hard_tminus_check,
-            polish=True,
+            hard_tminus_check=hard_tminus_check if rx_sub else False,
+            polish=bool(rx_sub),
         )
         return _unpack_v21_fit(raw, partial_xml)
 
     rx0, rx1 = dict(motif_reactions[0]), dict(motif_reactions[1])
     fit_whole = _fit_subset(base_list + [rx0, rx1])
+    whole_eval_xml = locked_whole_xml if locked_whole_xml is not None else fit_whole["sbml_xml"]
     fit_base = _fit_subset(base_list)
     fit_sub0 = _fit_subset(base_list + [rx0])
     fit_sub1 = _fit_subset(base_list + [rx1])
@@ -2416,31 +2887,44 @@ def evaluate_motif_vs_subedits_and_native(
         base_rxns=base_list,
         step_beam_k=native_step_beam_k,
         hard_tminus_check=hard_tminus_check,
+        polish_all=True,
+        budget=native_budget,
     )
 
-    def _eval_on_set(xml_str: str, eval_obs: Sequence[dict[str, Any]]) -> float:
+    def _eval_on_set_strict(xml_str: str, eval_obs: Sequence[dict[str, Any]]) -> float | None:
         vals = []
         for eo in eval_obs:
             try:
                 sim = simulate_sbml(xml_str, sedml, initial_conc_overrides=eo.get("overrides"), max_points=len(eo["time"]))
-                vals.append(compute_trajectory_smape(eo["conc"], sim["conc"]))
+                v = float(compute_trajectory_smape(eo["conc"], sim["conc"]))
+                if not math.isfinite(v):
+                    return None
+                vals.append(v)
             except Exception:
-                vals.append(1.0)
-        return float(np.mean(vals)) if vals else 1.0
+                return None
+        return float(np.mean(vals)) if vals else None
+
+    train_whole_sm = _eval_on_set_strict(whole_eval_xml, obs_list) if locked_whole_xml is not None else fit_whole["train_smape"]
+    if train_whole_sm is None:
+        train_whole_sm = 1.0
 
     train_best_sub = float(min(
         fit_base["train_smape"],
-        fit_sub0["train_smape"] if fit_sub0["valid"] else 1.0,
-        fit_sub1["train_smape"] if fit_sub1["valid"] else 1.0,
+        fit_sub0["train_smape"] if fit_sub0["valid"] else fit_base["train_smape"],
+        fit_sub1["train_smape"] if fit_sub1["valid"] else fit_base["train_smape"],
     ))
 
     result: dict[str, Any] = {
         "whole_valid_2rxn": bool(fit_whole["valid"] and len(fit_whole["reactions"]) >= len(base_list) + 2),
-        "whole_sbml_xml": fit_whole["sbml_xml"],
+        "whole_sbml_xml": whole_eval_xml,
+        "whole_xml_sha256": hashlib.sha256(whole_eval_xml.encode("utf-8")).hexdigest(),
         "whole_exec_hash": fit_whole["exec_hash"],
         "native_rival_sbml_xml": fit_native["sbml_xml"],
         "native_rival_exec_hash": fit_native["exec_hash"],
-        "train_smape_whole": round(float(fit_whole["train_smape"]), 6),
+        "native_search_mode": fit_native.get("native_search_mode"),
+        "native_pair_ode_fits_evaluated": fit_native.get("pair_ode_fits_evaluated", 0),
+        "native_single_ode_fits_evaluated": fit_native.get("single_ode_fits_evaluated", 0),
+        "train_smape_whole": round(float(train_whole_sm), 6),
         "train_smape_subedits": {
             "base_only": round(float(fit_base["train_smape"]), 6),
             "rx0_only": round(float(fit_sub0["train_smape"]), 6) if fit_sub0["valid"] else None,
@@ -2451,28 +2935,43 @@ def evaluate_motif_vs_subedits_and_native(
     }
 
     if withheld_observations:
-        w_whole = _eval_on_set(fit_whole["sbml_xml"], withheld_observations) if fit_whole["valid"] else 1.0
-        w_base = _eval_on_set(fit_base["sbml_xml"], withheld_observations)
-        w_sub0 = _eval_on_set(fit_sub0["sbml_xml"], withheld_observations) if fit_sub0["valid"] else w_base
-        w_sub1 = _eval_on_set(fit_sub1["sbml_xml"], withheld_observations) if fit_sub1["valid"] else w_base
-        w_best_sub = float(min(w_base, w_sub0, w_sub1))
-        w_native = _eval_on_set(fit_native["sbml_xml"], withheld_observations) if fit_native["valid"] else 1.0
+        w_whole = _eval_on_set_strict(whole_eval_xml, withheld_observations) if fit_whole["valid"] else None
+        w_base = _eval_on_set_strict(fit_base["sbml_xml"], withheld_observations)
+        w_sub0 = _eval_on_set_strict(fit_sub0["sbml_xml"], withheld_observations) if fit_sub0["valid"] else w_base
+        w_sub1 = _eval_on_set_strict(fit_sub1["sbml_xml"], withheld_observations) if fit_sub1["valid"] else w_base
+        w_native = _eval_on_set_strict(fit_native["sbml_xml"], withheld_observations) if fit_native["valid"] else None
 
-        m_sub = float(w_best_sub - w_whole)
-        m_nat = float(w_native - w_whole)
+        comps_ok = bool(
+            w_whole is not None
+            and w_base is not None
+            and w_sub0 is not None
+            and w_sub1 is not None
+            and w_native is not None
+            and not fit_native.get("budget_exhausted", False)
+        )
+        if comps_ok:
+            w_best_sub = float(min(w_base, w_sub0, w_sub1))  # type: ignore[arg-type]
+            m_sub = float(w_best_sub - w_whole)  # type: ignore[operator]
+            m_nat = float(w_native - w_whole)  # type: ignore[operator]
+        else:
+            w_best_sub = 0.0
+            m_sub = -1.0
+            m_nat = -1.0
+
         result.update({
-            "withheld_smape_whole": round(w_whole, 6),
+            "all_comparators_succeeded": comps_ok,
+            "withheld_smape_whole": round(float(w_whole), 6) if w_whole is not None else None,
             "withheld_smape_subedits": {
-                "base_only": round(w_base, 6),
-                "rx0_only": round(w_sub0, 6),
-                "rx1_only": round(w_sub1, 6),
+                "base_only": round(float(w_base), 6) if w_base is not None else None,
+                "rx0_only": round(float(w_sub0), 6) if w_sub0 is not None else None,
+                "rx1_only": round(float(w_sub1), 6) if w_sub1 is not None else None,
             },
-            "withheld_smape_best_subedit": round(w_best_sub, 6),
-            "withheld_smape_native_rival": round(w_native, 6),
-            "margin_vs_best_subedit": round(m_sub, 6),
-            "margin_vs_native_rival": round(m_nat, 6),
-            "beats_all_subedits": bool(result["whole_valid_2rxn"] and m_sub >= margin_tol),
-            "beats_native_rival": bool(result["whole_valid_2rxn"] and m_nat >= margin_tol),
+            "withheld_smape_best_subedit": round(w_best_sub, 6) if comps_ok else None,
+            "withheld_smape_native_rival": round(float(w_native), 6) if w_native is not None else None,
+            "margin_vs_best_subedit": round(m_sub, 6) if comps_ok else None,
+            "margin_vs_native_rival": round(m_nat, 6) if comps_ok else None,
+            "beats_all_subedits": bool(comps_ok and result["whole_valid_2rxn"] and m_sub >= margin_tol),
+            "beats_native_rival": bool(comps_ok and result["whole_valid_2rxn"] and m_nat >= margin_tol),
         })
 
     return result
@@ -2571,21 +3070,72 @@ def build_species_balanced_action_shortlist(
     return shortlist
 
 
-def _scale_added_rate_parameters_xml(partial_xml: str, cand_xml: str, scale: float) -> str:
-    if abs(scale - 1.0) < 1e-12:
-        return cand_xml
+def _build_independent_rate_perturbation_xmls(
+    partial_xml: str,
+    cand_xml: str,
+    rate_pert_factors: Sequence[float] = (0.85, 1.0, 1.15),
+) -> list[str]:
+    """
+    Constructs independent per-rate-parameter uncertainty ensemble XMLs (Codex P0-12):
+      - Index `0` is ALWAYS the exact nominal `cand_xml` (`1.0` on all added parameters).
+      - Perturbs each newly added reaction rate `<parameter>` INDEPENDENTLY (Cartesian product
+        across `{low, 1.0, high}` when `n_added <= 2`, and single-parameter axis perturbations
+        plus all-low / all-high / alternating corners when `n_added > 2`).
+    """
     p_doc = libsbml.readSBMLFromString(partial_xml)
     c_doc = libsbml.readSBMLFromString(cand_xml)
     if p_doc is None or c_doc is None or p_doc.getModel() is None or c_doc.getModel() is None:
-        return cand_xml
+        return [cand_xml]
     pm = p_doc.getModel()
     cm = c_doc.getModel()
     orig_pids = {pm.getParameter(i).getId() for i in range(pm.getNumParameters())}
-    for i in range(cm.getNumParameters()):
-        par = cm.getParameter(i)
-        if par.getId() not in orig_pids and par.isSetValue():
-            par.setValue(float(par.getValue()) * float(scale))
-    return libsbml.writeSBMLToString(c_doc)
+    added_pids = [
+        cm.getParameter(i).getId()
+        for i in range(cm.getNumParameters())
+        if cm.getParameter(i).getId() not in orig_pids and cm.getParameter(i).isSetValue()
+    ]
+    if not added_pids:
+        return [cand_xml]
+
+    non_unit = [float(f) for f in rate_pert_factors if abs(float(f) - 1.0) > 1e-12]
+    if not non_unit:
+        return [cand_xml]
+    f_low, f_high = min(non_unit), max(non_unit)
+    k_n = len(added_pids)
+
+    scale_vectors: list[tuple[float, ...]] = [tuple(1.0 for _ in range(k_n))]
+    seen_vecs: set[tuple[float, ...]] = {scale_vectors[0]}
+
+    def _add_vec(v: tuple[float, ...]) -> None:
+        rv = tuple(round(x, 6) for x in v)
+        if rv not in seen_vecs:
+            seen_vecs.add(rv)
+            scale_vectors.append(v)
+
+    if k_n <= 2:
+        for prod_v in itertools.product((f_low, 1.0, f_high), repeat=k_n):
+            _add_vec(tuple(float(x) for x in prod_v))
+    else:
+        for idx_p in range(k_n):
+            for fv in (f_low, f_high):
+                vec = [1.0] * k_n
+                vec[idx_p] = fv
+                _add_vec(tuple(vec))
+        _add_vec(tuple(f_low for _ in range(k_n)))
+        _add_vec(tuple(f_high for _ in range(k_n)))
+        _add_vec(tuple(f_low if (i % 2 == 0) else f_high for i in range(k_n)))
+        _add_vec(tuple(f_high if (i % 2 == 0) else f_low for i in range(k_n)))
+
+    out_xmls: list[str] = [cand_xml]
+    for s_vec in scale_vectors[1:]:
+        d_copy = c_doc.clone()
+        m_copy = d_copy.getModel()
+        for pid, mult in zip(added_pids, s_vec):
+            par = m_copy.getParameter(pid)
+            if par is not None and par.isSetValue():
+                par.setValue(float(par.getValue()) * float(mult))
+        out_xmls.append(libsbml.writeSBMLToString(d_copy))
+    return out_xmls
 
 
 def select_v21_incumbent_challenger_probe(
@@ -2658,9 +3208,9 @@ def select_v21_incumbent_challenger_probe(
     base_jit = base_obs.get("numerical_jitter") or {}
     base_scales = {sp: max(float(np.max(np.abs(base_obs["conc"][sp]))), 1e-4) for sp in fids}
 
-    inc_xmls = [_scale_added_rate_parameters_xml(partial_xml, incumbent_fit["sbml_xml"], f) for f in rate_pert_factors]
-    chal_xmls = [_scale_added_rate_parameters_xml(partial_xml, challenger_fit["sbml_xml"], f) for f in rate_pert_factors]
-    nom_idx = list(rate_pert_factors).index(1.0) if 1.0 in rate_pert_factors else len(rate_pert_factors) // 2
+    inc_xmls = _build_independent_rate_perturbation_xmls(partial_xml, incumbent_fit["sbml_xml"], rate_pert_factors)
+    chal_xmls = _build_independent_rate_perturbation_xmls(partial_xml, challenger_fit["sbml_xml"], rate_pert_factors)
+    nom_idx = 0
 
     def _sim_cand(xml_s: str, ov: dict[str, float]) -> dict[str, Any] | None:
         if broker is not None and hasattr(broker, "simulate_candidate"):
@@ -2767,8 +3317,13 @@ def select_v21_incumbent_challenger_probe(
 # 11. Frozen Source (Pilot-10A) + Independent Synthetic Donor Bank Builder
 # ---------------------------------------------------------------------------
 
-def _select_two_public_donor_probes(broker: ExperimentBroker) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    """Deterministically purchases 2 distinct-species legal probes using zero truth knowledge."""
+def _prepare_public_donor_probe1_and_lazy_probe2(
+    broker: ExperimentBroker,
+) -> tuple[dict[str, Any] | None, Callable[[], dict[str, Any] | None] | None]:
+    """
+    Purchases ONLY `probe_1` upfront and returns a lazy `purchase_probe2_fn` closure so `probe_2`
+    literally does not exist in memory until AFTER Phase-1 fitting & SHA-256 commit (`P0-6`)!
+    """
     chosen: list[dict[str, Any]] = []
     seen_sp: set[str] = set()
     for act in broker.action_menu:
@@ -2782,9 +3337,11 @@ def _select_two_public_donor_probes(broker: ExperimentBroker) -> tuple[dict[str,
             break
         if act not in chosen:
             chosen.append(act)
-    p1 = broker.request_perturbation(chosen[0]["condition_id"]) if len(chosen) >= 1 else None
-    p2 = broker.request_perturbation(chosen[1]["condition_id"]) if len(chosen) >= 2 else None
-    return p1, p2
+    if len(chosen) < 2:
+        return None, None
+    p1 = broker.request_perturbation(chosen[0]["condition_id"])
+    p2_cid = chosen[1]["condition_id"]
+    return p1, (lambda: broker.request_perturbation(p2_cid))
 
 
 def build_frozen_v21_motif_bank(
@@ -2798,8 +3355,9 @@ def build_frozen_v21_motif_bank(
 ) -> dict[str, Any]:
     """
     Builds the frozen v2.1 connected 2-reaction donor bank strictly from:
-      1. Out-of-family Pilot-10A trajectories (`baseline, probe_1, probe_2` ONLY — ZERO `truth_xml`
-         passed into `extract_and_admit_v21_motifs_from_donor`, ZERO reference signatures, ZERO hidden scores!),
+      1. Out-of-family Pilot-10A trajectories (`baseline, probe_1` upfront + lazy `purchase_probe2_fn`
+         invoked strictly AFTER Phase-1 commit — ZERO `truth_xml` passed into admission, ZERO reference
+         signatures, ZERO hidden scores!),
       2. Independent synthetic donor fixtures (`donor_origin="synthetic_fixture"`, stripped on export!).
     """
     bundles: list[dict[str, Any]] = list(donor_trajectory_bundles or [])
@@ -2821,14 +3379,13 @@ def build_frozen_v21_motif_bank(
             sed_spec = parse_sedml_uniform_timecourse(inst["sedml_path"].read_text(encoding="utf-8"))
             broker = ExperimentBroker(t_xml, p_xml, sed_spec, budget=NumericalBudget(max_perts=2))
             base = broker.get_baseline()
-            p1, p2 = _select_two_public_donor_probes(broker)
-            # Notice: `t_xml` is NEVER included in the donor trajectory bundle!
-            if p1 is not None and p2 is not None:
+            p1, lazy_p2 = _prepare_public_donor_probe1_and_lazy_probe2(broker)
+            if p1 is not None and lazy_p2 is not None:
                 bundles.append({
                     "partial_xml": p_xml,
                     "baseline_obs": base,
                     "probe1_obs": p1,
-                    "probe2_obs": p2,
+                    "purchase_probe2_fn": lazy_p2,
                     "sedml": sed_spec,
                     "donor_family": fam,
                     "donor_origin": "pilot_10a",
@@ -2841,15 +3398,19 @@ def build_frozen_v21_motif_bank(
         bundles.extend(build_synthetic_donor_trajectory_bundles())
 
     all_entries: list[dict[str, Any]] = []
+    all_donor_families: set[str] = set()
     donor_reports: list[dict[str, Any]] = []
     for bnd in bundles:
+        d_fam = str(bnd.get("donor_family", "unknown_family"))
+        all_donor_families.add(d_fam)
+        p2_arg = bnd["purchase_probe2_fn"] if "purchase_probe2_fn" in bnd else bnd["probe2_obs"]
         adm = extract_and_admit_v21_motifs_from_donor(
             partial_xml=bnd["partial_xml"],
             baseline_obs=bnd["baseline_obs"],
             probe1_obs=bnd["probe1_obs"],
-            probe2_obs=bnd["probe2_obs"],
+            probe2_obs=p2_arg,
             sedml=bnd["sedml"],
-            donor_family=str(bnd.get("donor_family", "unknown_family")),
+            donor_family=d_fam,
             donor_origin=str(bnd.get("donor_origin", "pilot_10a")),
             margin_tol=margin_tol,
         )
@@ -2858,13 +3419,19 @@ def build_frozen_v21_motif_bank(
             "donor_family": adm["donor_family"],
             "donor_origin": adm["donor_origin"],
             "status": adm["status"],
+            "committed_before_probe2": adm.get("committed_before_probe2", False),
+            "commit_package_sha256": adm.get("commit_package_sha256"),
             "num_candidates_tested": adm.get("num_candidates_tested", 0),
             "num_admitted": adm.get("num_admitted", 0),
             "admission_receipts": adm.get("admission_receipts", []),
         })
 
     all_entries.sort(key=lambda e: (e["motif"]["motif_id"], e["pre_export_donor_family"]))
-    global_export = export_v21_recipient_motif_bank({"entries": all_entries}, recipient_family=None)
+    raw_payload = {
+        "entries": all_entries,
+        "all_donor_families": sorted(all_donor_families),
+    }
+    global_export = export_v21_recipient_motif_bank(raw_payload, recipient_family=None)
     return {
         "schema_version": V21_MOTIF_BANK_SCHEMA_VERSION,
         "margin_tol": float(margin_tol),
@@ -2873,6 +3440,7 @@ def build_frozen_v21_motif_bank(
         "num_unique_motifs": global_export["num_motifs"],
         "global_anonymized_bank_sha256": global_export["bank_sha256"],
         "single_reaction_entries_count": 0,
+        "all_donor_families": sorted(all_donor_families),
         "entries": all_entries,
         "donor_reports": donor_reports,
     }
