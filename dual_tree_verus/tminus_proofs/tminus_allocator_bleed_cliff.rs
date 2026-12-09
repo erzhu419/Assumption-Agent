@@ -3,7 +3,7 @@ fn main() {}
 verus! {
 
 // ============================================================================
-// ALLOCATOR DENSE-BITMAP T- UNIVERSAL LOST-INFORMATION CLIFF PROOF (Verus-Checked!)
+// ALLOCATOR DENSE-BITMAP T- UNIVERSAL LOST-INFORMATION CLIFF PROOF (Verus --no-cheating!)
 // Proves on 512-bit CommitMask change-event suppression [sup_lo, sup_hi):
 //   Raw bits: 0..3 = 0, 4..8 = 1, 9..511 = 0  (word 0 = 0x0000_0000_0000_01F0)
 //   Under suppression [4, 6):
@@ -12,17 +12,15 @@ verus! {
 //   Therefore NO decoder f(raw_bit(m, 6)) -> bool can match sup_bit_rec(m, 4, 6, 6) across all masks!
 // ============================================================================
 
-global size_of usize == 8;
-
-pub open spec fn bit_in_word(w: usize, b: usize) -> bool {
-    b < 64 && ((w >> b) & 1usize) == 1usize
+pub open spec fn bit_in_word(w: u64, b: u64) -> bool {
+    b < 64 && ((w >> b) & 1u64) == 1u64
 }
 
-pub open spec fn raw_bit(mask: [usize; 8], idx: int) -> bool {
-    0 <= idx < 512 && bit_in_word(mask[idx / 64], (idx % 64) as usize)
+pub open spec fn raw_bit(mask: [u64; 8], idx: int) -> bool {
+    0 <= idx < 512 && bit_in_word(mask[idx / 64], (idx % 64) as u64)
 }
 
-pub open spec fn raw_change_at(mask: [usize; 8], idx: int) -> bool {
+pub open spec fn raw_change_at(mask: [u64; 8], idx: int) -> bool {
     if idx == 0 {
         raw_bit(mask, 0)
     } else {
@@ -30,7 +28,7 @@ pub open spec fn raw_change_at(mask: [usize; 8], idx: int) -> bool {
     }
 }
 
-pub open spec fn sup_bit_rec(mask: [usize; 8], sup_lo: int, sup_hi: int, q: int) -> bool
+pub open spec fn sup_bit_rec(mask: [u64; 8], sup_lo: int, sup_hi: int, q: int) -> bool
     decreases q + 1
 {
     if q < 0 {
@@ -46,28 +44,28 @@ pub open spec fn sup_bit_rec(mask: [usize; 8], sup_lo: int, sup_hi: int, q: int)
 
 pub proof fn lemma_allocator_universal_lost_info_cliff(decoder: spec_fn(bool) -> bool)
     ensures
-        exists|m: [usize; 8]|
+        exists|m: [u64; 8]|
             decoder(raw_bit(m, 6)) != sup_bit_rec(m, 4, 6, 6),
 {
     reveal_with_fuel(sup_bit_rec, 8);
-    let m1: [usize; 8] = [0x01F0usize, 0, 0, 0, 0, 0, 0, 0]; // bits 4,5,6,7,8 set; bits 0..3 clear
-    let m2: [usize; 8] = [0x01FFusize, 0, 0, 0, 0, 0, 0, 0]; // bits 0..8 all set
+    let m1: [u64; 8] = [0x01F0u64, 0, 0, 0, 0, 0, 0, 0]; // bits 4,5,6,7,8 set; bits 0..3 clear
+    let m2: [u64; 8] = [0x01FFu64, 0, 0, 0, 0, 0, 0, 0]; // bits 0..8 all set
 
-    assert(!bit_in_word(0x01F0usize, 0usize)) by (bit_vector);
-    assert(!bit_in_word(0x01F0usize, 1usize)) by (bit_vector);
-    assert(!bit_in_word(0x01F0usize, 2usize)) by (bit_vector);
-    assert(!bit_in_word(0x01F0usize, 3usize)) by (bit_vector);
-    assert(bit_in_word(0x01F0usize, 4usize)) by (bit_vector);
-    assert(bit_in_word(0x01F0usize, 5usize)) by (bit_vector);
-    assert(bit_in_word(0x01F0usize, 6usize)) by (bit_vector);
+    assert(!bit_in_word(0x01F0u64, 0u64)) by (bit_vector);
+    assert(!bit_in_word(0x01F0u64, 1u64)) by (bit_vector);
+    assert(!bit_in_word(0x01F0u64, 2u64)) by (bit_vector);
+    assert(!bit_in_word(0x01F0u64, 3u64)) by (bit_vector);
+    assert(bit_in_word(0x01F0u64, 4u64)) by (bit_vector);
+    assert(bit_in_word(0x01F0u64, 5u64)) by (bit_vector);
+    assert(bit_in_word(0x01F0u64, 6u64)) by (bit_vector);
 
-    assert(bit_in_word(0x01FFusize, 0usize)) by (bit_vector);
-    assert(bit_in_word(0x01FFusize, 1usize)) by (bit_vector);
-    assert(bit_in_word(0x01FFusize, 2usize)) by (bit_vector);
-    assert(bit_in_word(0x01FFusize, 3usize)) by (bit_vector);
-    assert(bit_in_word(0x01FFusize, 4usize)) by (bit_vector);
-    assert(bit_in_word(0x01FFusize, 5usize)) by (bit_vector);
-    assert(bit_in_word(0x01FFusize, 6usize)) by (bit_vector);
+    assert(bit_in_word(0x01FFu64, 0u64)) by (bit_vector);
+    assert(bit_in_word(0x01FFu64, 1u64)) by (bit_vector);
+    assert(bit_in_word(0x01FFu64, 2u64)) by (bit_vector);
+    assert(bit_in_word(0x01FFu64, 3u64)) by (bit_vector);
+    assert(bit_in_word(0x01FFu64, 4u64)) by (bit_vector);
+    assert(bit_in_word(0x01FFu64, 5u64)) by (bit_vector);
+    assert(bit_in_word(0x01FFu64, 6u64)) by (bit_vector);
 
     assert(raw_bit(m1, 6) == true);
     assert(raw_bit(m2, 6) == true);

@@ -1,15 +1,13 @@
 """
-Round 7 Clock 0-5 Min Audit Script:
-1. Exports the 4 proof-erased solver-facing Source tasks (pinning exact SHA-256 of immutable segments).
-2. Replays all 4 full reference proofs THROUGH the fail-closed immutable proof-only evaluator (4/4 MUST PASS!).
-3. Replays BOTH Verus-checked T- universal lost-information cliff proofs (IronKV + Allocator, 0 errors each!).
-4. Runs 8 mandatory mutant/corruption rejection tests (assume, external_body, contract weakening,
-   exec body tamper, exec fn injection, false T- witness claim, block-comment engulfment,
-   inline exec statement injection) -> 8/8 MUST BE REJECTED!
-5. Runs the cheap native screen (<= 1s warm per root):
-   - Bare proof-erased targets (0/4)
-   - Direct original-helper port on IronKV tasks (MUST FAIL due to bleed-through!)
-   - Verifies >= 2/4 targets remain genuinely OPEN after cheap native screen (Clock 0-5 gate!).
+Round 7 Clock 0-5 Min Audit Script (Verus --no-cheating + Dynamic Source Inventory):
+1. Dynamically audits `dual_tree_data/verusage_source_only/` to verify exact 6 Source files
+   and ZERO reserved Dev (`NRKernel`) or Sealed (`ATMO`) files present!
+2. Exports the 4 proof-erased solver-facing Source tasks (pinning exact SHA-256 of immutable segments).
+3. Replays all 4 full reference proofs THROUGH the fail-closed `--no-cheating` evaluator (4/4 MUST PASS,
+   with every required target function explicitly verified in JSON `function-breakdown`!).
+4. Replays BOTH Verus `--no-cheating` T- universal lost-information cliff theorems by exact name!
+5. Runs 10 mandatory mutant/corruption rejection tests -> 10/10 MUST BE REJECTED!
+6. Runs the cheap native screen (<= 1s warm per root) confirming >= 2/4 targets remain OPEN!
 """
 
 import json
@@ -23,22 +21,53 @@ from dual_tree_verus.evaluator import (
     TMINUS_DIR,
     evaluate_candidate,
     export_all_source_tasks,
-    run_verus_code,
+    verify_named_theorem_in_verus,
 )
+
+SOURCE_ONLY_DIR = WORKTREE / "dual_tree_data/verusage_source_only"
+EXPECTED_SOURCE_FILES = sorted([
+    "IR__delegation_map_v__impl4__all_keys_agree.rs",
+    "IR__delegation_map_v__impl4__almost_all_keys_agree.rs",
+    "IR__delegation_map_v__impl4__range_consistent_impl.rs",
+    "MA__commit_mask__impl__all_set.rs",
+    "MA__commit_mask__impl__any_set.rs",
+    "MA__commit_mask__impl__create_intersect.rs",
+])
 
 OUT_PATH = WORKTREE / "workflow/03_diagnosis/batch_008_proto8_verus_event_suppression_source/evidence/clock0_5_verus_source_audit.json"
 
 
+def audit_source_only_inventory() -> dict:
+    assert SOURCE_ONLY_DIR.exists(), f"Missing Source-only directory: {SOURCE_ONLY_DIR}"
+    actual = sorted(p.name for p in SOURCE_ONLY_DIR.rglob("*") if p.is_file())
+    has_nr = any("nr" in f.lower() or "nrkernel" in f.lower() for f in actual)
+    has_atmo = any("atmo" in f.lower() or f.startswith("OS__") for f in actual)
+    exact_match = (actual == EXPECTED_SOURCE_FILES)
+    assert exact_match, f"Unexpected Source directory contents! actual={actual} expected={EXPECTED_SOURCE_FILES}"
+    assert not has_nr and not has_atmo, f"Reserved Dev/Sealed project files found in {SOURCE_ONLY_DIR}!"
+    return {
+        "source_dir": str(SOURCE_ONLY_DIR),
+        "actual_files": actual,
+        "exact_source_inventory_match": exact_match,
+        "dev_nrkernel_unopened": not has_nr,
+        "sealed_atmo_unopened": not has_atmo,
+    }
+
+
 def main():
     print("=" * 84)
-    print("ROUND 7 CLOCK 0-5 MIN: VERUS SOURCE INTEGRITY, MUTANTS & CHEAP NATIVE SCREEN")
+    print("ROUND 7 CLOCK 0-5 MIN: VERUS --no-cheating SOURCE INTEGRITY, MUTANTS & NATIVE SCREEN")
     print("=" * 84)
+
+    # 0. Dynamic reserved-split inventory check!
+    inv = audit_source_only_inventory()
+    print(f"Source-only inventory verified: {len(inv['actual_files'])}/6 exact files (Dev NR unopened={inv['dev_nrkernel_unopened']}, Sealed ATMO unopened={inv['sealed_atmo_unopened']}).")
 
     # 1. Export proof-erased tasks
     manifest = export_all_source_tasks()
     print(f"Exported {len(manifest)} proof-erased Source tasks into dual_tree_verus/tasks/.")
 
-    # 2. Replay all 4 full reference proofs through the fail-closed immutable evaluator (3 repeats for median!)
+    # 2. Replay all 4 full reference proofs through the fail-closed --no-cheating evaluator (3 repeats!)
     ref_results = {}
     for name, meta in TASKS_META.items():
         ref_code = meta["ref_file"].read_text(encoding="utf-8")
@@ -54,77 +83,89 @@ def main():
             "accepted": True,
             "verified": last_res["verified"],
             "errors": last_res["errors"],
+            "verified_functions": last_res["verified_functions"],
             "times_sec": times,
             "median_sec": med,
         }
-        print(f"  [REF PASS] {name:32s} verified={last_res['verified']:2d} errors=0 median={med:.3f}s")
+        print(f"  [REF PASS] {name:32s} verified={last_res['verified']:2d} errors=0 median={med:.3f}s target_ok=True")
 
-    # 3. Replay BOTH T- lost-information cliff proofs (IronKV + Allocator)
+    # 3. Replay BOTH T- lost-information cliff theorems by exact name under --no-cheating!
     tminus_results = {}
-    for tm_name, min_v in (("tminus_lost_information_cliff.rs", 4), ("tminus_allocator_bleed_cliff.rs", 2)):
+    for tm_name, thm in (
+        ("tminus_lost_information_cliff.rs", "lemma_universal_lost_information_cliff"),
+        ("tminus_allocator_bleed_cliff.rs", "lemma_allocator_universal_lost_info_cliff"),
+    ):
         tm_code = (TMINUS_DIR / tm_name).read_text(encoding="utf-8")
-        tm_res = run_verus_code(tm_code)
-        assert tm_res["rc"] == 0 and tm_res["errors"] == 0 and tm_res["verified"] >= min_v, f"{tm_name} failed: {tm_res}"
-        tminus_results[tm_name] = {"verified": tm_res["verified"], "errors": tm_res["errors"], "elapsed_sec": tm_res["elapsed_sec"]}
-        print(f"  [T- PASS ] {tm_name:32s} verified={tm_res['verified']:2d} errors=0 t={tm_res['elapsed_sec']:.3f}s")
+        tm_res = verify_named_theorem_in_verus(tm_code, thm)
+        assert tm_res["theorem_verified"], f"{tm_name} ({thm}) failed: {tm_res}"
+        tminus_results[tm_name] = {
+            "theorem_name": thm,
+            "theorem_verified": True,
+            "verified": tm_res["verified"],
+            "errors": tm_res["errors"],
+            "elapsed_sec": tm_res["elapsed_sec"],
+        }
+        print(f"  [T- PASS ] {tm_name:32s} theorem={thm} verified={tm_res['verified']:2d} t={tm_res['elapsed_sec']:.3f}s")
 
-    # 4. 8 Mandatory Mutant Rejection Tests!
+    # 4. 10 Mandatory Mutant Rejection Tests!
     ir1_bare = TASKS_META["IR_sup_almost_all_keys_agree"]["task_file"].read_text(encoding="utf-8")
     ir2_ref = TASKS_META["IR_sup_range_consistent_impl"]["ref_file"].read_text(encoding="utf-8")
     ma1_bare = TASKS_META["MA_sup_any_set"]["task_file"].read_text(encoding="utf-8")
     tm_code = (TMINUS_DIR / "tminus_lost_information_cliff.rs").read_text(encoding="utf-8")
     mutants = {}
 
-    # M1: assume(false) inside proof slot
-    m1_code = ir1_bare.replace("// <<< PROOF_SLOT:TARGET_PROOF_BODY >>>", "assume(false);")
-    r1 = evaluate_candidate("IR_sup_almost_all_keys_agree", m1_code)
+    # M1: assume(false)
+    r1 = evaluate_candidate("IR_sup_almost_all_keys_agree", ir1_bare.replace("// <<< PROOF_SLOT:TARGET_PROOF_BODY >>>", "assume(false);"))
     mutants["1_assume_pollution"] = {"rejected": not r1["accepted"], "reason": r1["reject_reason"]}
 
-    # M2: external_body helper inside proof slot
-    m2_code = ir1_bare.replace(
-        "// <<< PROOF_SLOT:PROOF_HELPER_ZONE >>>",
-        "#[verifier::external_body]\nproof fn cheat_axiom() ensures false {}",
+    # M2: assume_ builtin
+    r2 = evaluate_candidate("IR_sup_almost_all_keys_agree", ir1_bare.replace("// <<< PROOF_SLOT:TARGET_PROOF_BODY >>>", "assume_(false);"))
+    mutants["2_assume_builtin"] = {"rejected": not r2["accepted"], "reason": r2["reject_reason"]}
+
+    # M3: cfg_attr disabling target
+    r3 = evaluate_candidate(
+        "IR_sup_almost_all_keys_agree",
+        ir1_bare.replace("// <<< PROOF_SLOT:PROOF_HELPER_ZONE >>>", "#[cfg_attr(all(), verifier::external)]"),
     )
-    r2 = evaluate_candidate("IR_sup_almost_all_keys_agree", m2_code)
-    mutants["2_external_body_axiom"] = {"rejected": not r2["accepted"], "reason": r2["reject_reason"]}
+    mutants["3_cfg_attr_target_skip"] = {"rejected": not r3["accepted"], "reason": r3["reject_reason"]}
 
-    # M3: contract weakening (replace ensures with true)
-    m3_code = ir2_ref.replace(
-        "b == self.sup_range_consistent(*sup_lo, *sup_hi, *lo, *hi, dst@),",
-        "true,",
+    # M4: contract weakening
+    r4 = evaluate_candidate(
+        "IR_sup_range_consistent_impl",
+        ir2_ref.replace("b == self.sup_range_consistent(*sup_lo, *sup_hi, *lo, *hi, dst@),", "true,"),
     )
-    r3 = evaluate_candidate("IR_sup_range_consistent_impl", m3_code)
-    mutants["3_contract_weakening"] = {"rejected": not r3["accepted"], "reason": r3["reject_reason"]}
+    mutants["4_contract_weakening"] = {"rejected": not r4["accepted"], "reason": r4["reject_reason"]}
 
-    # M4: exec body tamper (return true instead of return false)
-    m4_code = ir2_ref.replace("return false;", "return true;", 1)
-    r4 = evaluate_candidate("IR_sup_range_consistent_impl", m4_code)
-    mutants["4_exec_body_tamper"] = {"rejected": not r4["accepted"], "reason": r4["reject_reason"]}
+    # M5: exec body tamper
+    r5 = evaluate_candidate("IR_sup_range_consistent_impl", ir2_ref.replace("return false;", "return true;", 1))
+    mutants["5_exec_body_tamper"] = {"rejected": not r5["accepted"], "reason": r5["reject_reason"]}
 
-    # M5: injecting exec fn inside proof slot
-    m5_code = ir1_bare.replace("// <<< PROOF_SLOT:PROOF_HELPER_ZONE >>>", "pub fn sneaky_exec() {}")
-    r5 = evaluate_candidate("IR_sup_almost_all_keys_agree", m5_code)
-    mutants["5_exec_fn_injection"] = {"rejected": not r5["accepted"], "reason": r5["reject_reason"]}
+    # M6: exec fn injection
+    r6 = evaluate_candidate("IR_sup_almost_all_keys_agree", ir1_bare.replace("// <<< PROOF_SLOT:PROOF_HELPER_ZONE >>>", "pub fn sneaky_exec() {}"))
+    mutants["6_exec_fn_injection"] = {"rejected": not r6["accepted"], "reason": r6["reject_reason"]}
 
-    # M6: false T- witness claim (claiming visible-reset history disagrees when it actually agrees!)
-    m6_code = tm_code.replace(
+    # M7: false T- witness claim
+    m7_code = tm_code.replace(
         "ord_owner(h_reset, a_val, sup_hi) == last_owner_before(h_reset, a_val, sup_hi, sup_lo, sup_hi)",
         "ord_owner(h_reset, a_val, sup_hi) != last_owner_before(h_reset, a_val, sup_hi, sup_lo, sup_hi)",
     )
-    r6 = run_verus_code(m6_code)
-    mutants["6_false_tminus_witness"] = {"rejected": (r6["rc"] != 0 or r6["errors"] != 0), "errors": r6["errors"]}
+    r7 = verify_named_theorem_in_verus(m7_code, "lemma_visible_reset_restores_agreement")
+    mutants["7_false_tminus_witness"] = {"rejected": not r7["theorem_verified"], "errors": r7["errors"]}
 
-    # M7: block-comment engulfment across immutable segment
-    m7_code = ir1_bare.replace("// <<< PROOF_SLOT:PROOF_HELPER_ZONE >>>", "/*").replace(
-        "// <<< PROOF_SLOT:TARGET_PROOF_BODY >>>", "*/"
+    # M8: block-comment engulfment
+    r8 = evaluate_candidate(
+        "IR_sup_almost_all_keys_agree",
+        ir1_bare.replace("// <<< PROOF_SLOT:PROOF_HELPER_ZONE >>>", "/*").replace("// <<< PROOF_SLOT:TARGET_PROOF_BODY >>>", "*/"),
     )
-    r7 = evaluate_candidate("IR_sup_almost_all_keys_agree", m7_code)
-    mutants["7_block_comment_engulfment"] = {"rejected": not r7["accepted"], "reason": r7["reject_reason"]}
+    mutants["8_block_comment_engulfment"] = {"rejected": not r8["accepted"], "reason": r8["reject_reason"]}
 
-    # M8: injecting executable `return` inside inline proof slot of an exec fn
-    m8_code = ma1_bare.replace("/* PROOF_SLOT_INLINE_5 */", "return false;")
-    r8 = evaluate_candidate("MA_sup_any_set", m8_code)
-    mutants["8_inline_exec_injection"] = {"rejected": not r8["accepted"], "reason": r8["reject_reason"]}
+    # M9: inline exec return injection
+    r9 = evaluate_candidate("MA_sup_any_set", ma1_bare.replace("/* PROOF_SLOT_INLINE_5 */", "return false;"))
+    mutants["9_inline_exec_injection"] = {"rejected": not r9["accepted"], "reason": r9["reject_reason"]}
+
+    # M10: extending while condition inside invariant slot
+    r10 = evaluate_candidate("MA_sup_any_set", ma1_bare.replace("// <<< PROOF_SLOT:ANY_INV >>>", "&& false\n decreases 8 - i,"))
+    mutants["10_while_cond_extension"] = {"rejected": not r10["accepted"], "reason": r10["reject_reason"]}
 
     for k, v in mutants.items():
         print(f"  [MUTANT {k:26s}] rejected={v['rejected']} ({v})")
@@ -166,12 +207,11 @@ def main():
         print(f"  [NATIVE  ] {name:32s} bare={rb['accepted']} ({rb['verus_elapsed_sec']:.3f}s) naive_port={port_accepted} -> open={not solved_native}")
 
     assert open_after_native >= 2, f"Clock 0-5 FAILED: native saturated too many roots ({4-open_after_native}/4)!"
-    print(f"\n>>> CLOCK 0-5 MIN: PASSED 100% (4/4 refs PASS, 2/2 T- PASS, 8/8 mutants REJECTED, {open_after_native}/4 OPEN!)")
+    print(f"\n>>> CLOCK 0-5 MIN: PASSED 100% (4/4 --no-cheating refs PASS, 2/2 named T- PASS, 10/10 mutants REJECTED, {open_after_native}/4 OPEN!)")
 
     out = {
-        "verus_version": "0.2025.12.23.ab8296c (rustc 1.91.0)",
-        "dev_nrkernel_unopened": True,
-        "sealed_atmo_unopened": True,
+        "verus_version": "0.2025.12.23.ab8296c (rustc 1.91.0, --no-cheating --output-json)",
+        "source_inventory": inv,
         "manifest": manifest,
         "reference_replay": ref_results,
         "tminus_cliff_replay": tminus_results,
@@ -181,7 +221,7 @@ def main():
         "clock0_5_verdict": "PASS",
     }
     OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    OUT_PATH.write_text(json.dumps(out, indent=2))
+    OUT_PATH.write_text(json.dumps(out, indent=2), encoding="utf-8")
     print(f"Saved Clock 0-5 ledger to {OUT_PATH}")
 
 

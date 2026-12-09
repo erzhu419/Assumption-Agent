@@ -4,20 +4,18 @@ verus! {
 
 // ============================================================================
 // TASK 4: Allocator CommitMask `sup_create_intersect` under Interval Change-Event Suppression [sup_lo, sup_hi)
-// Derived from VeruSAGE-Bench `MA__commit_mask__impl__create_intersect.rs`
+// Derived from VeruSAGE-Bench `MA__commit_mask__impl__create_intersect.rs` (Verus --no-cheating clean!)
 // ============================================================================
 
-global size_of usize == 8;
-
-pub open spec fn bit_in_word(w: usize, b: usize) -> bool {
-    b < 64 && ((w >> b) & 1usize) == 1usize
+pub open spec fn bit_in_word(w: u64, b: u64) -> bool {
+    b < 64 && ((w >> b) & 1u64) == 1u64
 }
 
-pub open spec fn raw_bit(mask: [usize; 8], idx: int) -> bool {
-    0 <= idx < 512 && bit_in_word(mask[idx / 64], (idx % 64) as usize)
+pub open spec fn raw_bit(mask: [u64; 8], idx: int) -> bool {
+    0 <= idx < 512 && bit_in_word(mask[idx / 64], (idx % 64) as u64)
 }
 
-pub open spec fn raw_change_at(mask: [usize; 8], idx: int) -> bool {
+pub open spec fn raw_change_at(mask: [u64; 8], idx: int) -> bool {
     if idx == 0 {
         raw_bit(mask, 0)
     } else {
@@ -25,7 +23,7 @@ pub open spec fn raw_change_at(mask: [usize; 8], idx: int) -> bool {
     }
 }
 
-pub open spec fn sup_bit_rec(mask: [usize; 8], sup_lo: int, sup_hi: int, q: int) -> bool
+pub open spec fn sup_bit_rec(mask: [u64; 8], sup_lo: int, sup_hi: int, q: int) -> bool
     decreases q + 1
 {
     if q < 0 {
@@ -40,7 +38,7 @@ pub open spec fn sup_bit_rec(mask: [usize; 8], sup_lo: int, sup_hi: int, q: int)
 }
 
 pub struct CommitMask {
-    pub mask: [usize; 8],
+    pub mask: [u64; 8],
 }
 
 impl CommitMask {
@@ -59,7 +57,7 @@ impl CommitMask {
             forall|q: int| 0 <= q < 512 ==>
                 raw_bit(out.mask, q) == sup_bit_rec(self.mask, sup_lo as int, sup_hi as int, q),
     {
-        let mut out_mask: [usize; 8] = [0usize; 8];
+        let mut out_mask: [u64; 8] = [0u64; 8];
         /* PROOF_SLOT_INLINE_1 */
         let mut cur: bool = false;
         let mut q: usize = 0;
@@ -67,14 +65,14 @@ impl CommitMask {
 // <<< PROOF_SLOT:MAT_INV >>>
         {
             let w_idx: usize = q / 64;
-            let b_idx: usize = q % 64;
-            let rb: bool = ((self.mask[w_idx] >> b_idx) & 1usize) == 1usize;
+            let b_idx: u64 = (q % 64) as u64;
+            let rb: bool = ((self.mask[w_idx] >> b_idx) & 1u64) == 1u64;
             let prev_rb: bool = if q == 0 {
                 false
             } else {
                 let pw: usize = (q - 1) / 64;
-                let pb: usize = (q - 1) % 64;
-                ((self.mask[pw] >> pb) & 1usize) == 1usize
+                let pb: u64 = ((q - 1) % 64) as u64;
+                ((self.mask[pw] >> pb) & 1u64) == 1u64
             };
             let next_cur: bool = if sup_lo <= q && q < sup_hi {
                 cur
@@ -85,7 +83,7 @@ impl CommitMask {
             };
             let old_word = out_mask[w_idx];
             if next_cur {
-                let new_word: usize = old_word | (1usize << b_idx);
+                let new_word: u64 = old_word | (1u64 << b_idx);
                 /* PROOF_SLOT_INLINE_2 */
                 let ghost pre_mask = out_mask;
                 out_mask.set(w_idx, new_word);

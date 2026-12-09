@@ -4,20 +4,18 @@ verus! {
 
 // ============================================================================
 // TASK 4: Allocator CommitMask `sup_create_intersect` under Interval Change-Event Suppression [sup_lo, sup_hi)
-// Derived from VeruSAGE-Bench `MA__commit_mask__impl__create_intersect.rs`
+// Derived from VeruSAGE-Bench `MA__commit_mask__impl__create_intersect.rs` (Verus --no-cheating clean!)
 // ============================================================================
 
-global size_of usize == 8;
-
-pub open spec fn bit_in_word(w: usize, b: usize) -> bool {
-    b < 64 && ((w >> b) & 1usize) == 1usize
+pub open spec fn bit_in_word(w: u64, b: u64) -> bool {
+    b < 64 && ((w >> b) & 1u64) == 1u64
 }
 
-pub open spec fn raw_bit(mask: [usize; 8], idx: int) -> bool {
-    0 <= idx < 512 && bit_in_word(mask[idx / 64], (idx % 64) as usize)
+pub open spec fn raw_bit(mask: [u64; 8], idx: int) -> bool {
+    0 <= idx < 512 && bit_in_word(mask[idx / 64], (idx % 64) as u64)
 }
 
-pub open spec fn raw_change_at(mask: [usize; 8], idx: int) -> bool {
+pub open spec fn raw_change_at(mask: [u64; 8], idx: int) -> bool {
     if idx == 0 {
         raw_bit(mask, 0)
     } else {
@@ -25,7 +23,7 @@ pub open spec fn raw_change_at(mask: [usize; 8], idx: int) -> bool {
     }
 }
 
-pub open spec fn sup_bit_rec(mask: [usize; 8], sup_lo: int, sup_hi: int, q: int) -> bool
+pub open spec fn sup_bit_rec(mask: [u64; 8], sup_lo: int, sup_hi: int, q: int) -> bool
     decreases q + 1
 {
     if q < 0 {
@@ -40,7 +38,7 @@ pub open spec fn sup_bit_rec(mask: [usize; 8], sup_lo: int, sup_hi: int, q: int)
 }
 
 pub struct CommitMask {
-    pub mask: [usize; 8],
+    pub mask: [u64; 8],
 }
 
 impl CommitMask {
@@ -59,10 +57,10 @@ impl CommitMask {
             forall|q: int| 0 <= q < 512 ==>
                 raw_bit(out.mask, q) == sup_bit_rec(self.mask, sup_lo as int, sup_hi as int, q),
     {
-        let mut out_mask: [usize; 8] = [0usize; 8];
+        let mut out_mask: [u64; 8] = [0u64; 8];
         proof {
-            assert forall|b: usize| b < 64usize implies !bit_in_word(0usize, b) by {
-                assert(((0usize >> b) & 1usize) != 1usize) by (bit_vector) requires b < 64usize;
+            assert forall|b: u64| b < 64u64 implies !bit_in_word(0u64, b) by {
+                assert(((0u64 >> b) & 1u64) != 1u64) by (bit_vector) requires b < 64u64;
             };
         }
         let mut cur: bool = false;
@@ -80,14 +78,14 @@ impl CommitMask {
 // <<< MAT_INV_END >>>
         {
             let w_idx: usize = q / 64;
-            let b_idx: usize = q % 64;
-            let rb: bool = ((self.mask[w_idx] >> b_idx) & 1usize) == 1usize;
+            let b_idx: u64 = (q % 64) as u64;
+            let rb: bool = ((self.mask[w_idx] >> b_idx) & 1u64) == 1u64;
             let prev_rb: bool = if q == 0 {
                 false
             } else {
                 let pw: usize = (q - 1) / 64;
-                let pb: usize = (q - 1) % 64;
-                ((self.mask[pw] >> pb) & 1usize) == 1usize
+                let pb: u64 = ((q - 1) % 64) as u64;
+                ((self.mask[pw] >> pb) & 1u64) == 1u64
             };
             let next_cur: bool = if sup_lo <= q && q < sup_hi {
                 cur
@@ -98,14 +96,14 @@ impl CommitMask {
             };
             let old_word = out_mask[w_idx];
             if next_cur {
-                let new_word: usize = old_word | (1usize << b_idx);
+                let new_word: u64 = old_word | (1u64 << b_idx);
                 proof {
                     assert(bit_in_word(new_word, b_idx)) by (bit_vector)
-                        requires new_word == old_word | (1usize << b_idx), b_idx < 64usize;
-                    assert forall|ob: usize| ob < 64usize && ob != b_idx implies
+                        requires new_word == old_word | (1u64 << b_idx), b_idx < 64u64;
+                    assert forall|ob: u64| ob < 64u64 && ob != b_idx implies
                         bit_in_word(new_word, ob) == bit_in_word(old_word, ob) by {
-                        assert(((new_word >> ob) & 1usize) == ((old_word >> ob) & 1usize)) by (bit_vector)
-                            requires new_word == old_word | (1usize << b_idx), b_idx < 64usize, ob < 64usize, ob != b_idx;
+                        assert(((new_word >> ob) & 1u64) == ((old_word >> ob) & 1u64)) by (bit_vector)
+                            requires new_word == old_word | (1u64 << b_idx), b_idx < 64u64, ob < 64u64, ob != b_idx;
                     };
                 }
                 let ghost pre_mask = out_mask;
@@ -116,7 +114,7 @@ impl CommitMask {
                         raw_bit(out_mask, j) == sup_bit_rec(self.mask, sup_lo as int, sup_hi as int, j) by {
                         assert(raw_bit(pre_mask, j) == sup_bit_rec(self.mask, sup_lo as int, sup_hi as int, j));
                         if j / 64 == (w_idx as int) {
-                            let ob: usize = (j % 64) as usize;
+                            let ob: u64 = (j % 64) as u64;
                             assert(ob != b_idx);
                             assert(bit_in_word(new_word, ob) == bit_in_word(old_word, ob));
                             assert(raw_bit(out_mask, j) == raw_bit(pre_mask, j));
@@ -128,7 +126,7 @@ impl CommitMask {
                     assert forall|j: int| ((q as int) + 1) <= j < 512 implies !raw_bit(out_mask, j) by {
                         assert(!raw_bit(pre_mask, j));
                         if j / 64 == (w_idx as int) {
-                            let ob: usize = (j % 64) as usize;
+                            let ob: u64 = (j % 64) as u64;
                             assert(ob != b_idx);
                             assert(bit_in_word(new_word, ob) == bit_in_word(old_word, ob));
                             assert(raw_bit(out_mask, j) == raw_bit(pre_mask, j));
@@ -190,12 +188,12 @@ impl CommitMask {
                 assert forall|q: int| (i as int) * 64 <= q < ((i as int) + 1) * 64 implies
                     raw_bit(res.mask, q) == (sup_bit_rec(self.mask, sup_lo as int, sup_hi as int, q)
                         && sup_bit_rec(other.mask, sup_lo as int, sup_hi as int, q)) by {
-                    let k: usize = (q % 64) as usize;
+                    let k: u64 = (q % 64) as u64;
                     assert(q / 64 == (i as int));
                     assert(raw_bit(a.mask, q) == sup_bit_rec(self.mask, sup_lo as int, sup_hi as int, q));
                     assert(raw_bit(b.mask, q) == sup_bit_rec(other.mask, sup_lo as int, sup_hi as int, q));
                     assert(bit_in_word(cw, k) == (bit_in_word(aw, k) && bit_in_word(bw, k))) by (bit_vector)
-                        requires cw == (aw & bw), k < 64usize;
+                        requires cw == (aw & bw), k < 64u64;
                 };
             }
             i = i + 1;

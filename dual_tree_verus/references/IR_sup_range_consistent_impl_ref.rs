@@ -29,11 +29,41 @@ impl EndPoint {
         AbstractEndPoint { id: self.id@ }
     }
 
-    #[verifier::external_body]
     pub fn eq_id(&self, other: &Self) -> (b: bool)
         ensures b == (self@ == other@)
     {
-        unimplemented!()
+        if self.id.len() != other.id.len() {
+            proof {
+                assert(self.id@.len() != other.id@.len());
+                assert(self@ != other@);
+            }
+            return false;
+        }
+        let n = self.id.len();
+        let mut i: usize = 0;
+        while i < n
+            invariant
+                n == self.id@.len(),
+                n == other.id@.len(),
+                0 <= i <= n,
+                forall|j: int| 0 <= j < i ==> self.id@[j] == other.id@[j],
+            decreases n - i,
+        {
+            if self.id[i] != other.id[i] {
+                proof {
+                    assert(self.id@[i as int] != other.id@[i as int]);
+                    assert(self.id@ != other.id@);
+                    assert(self@ != other@);
+                }
+                return false;
+            }
+            i = i + 1;
+        }
+        proof {
+            assert(self.id@ =~= other.id@);
+            assert(self@ == other@);
+        }
+        true
     }
 }
 
@@ -113,32 +143,42 @@ impl<K: KeyTrait + VerusClone> KeyIterator<K> {
         !ki.lt_spec(lhs) && ki.lt_spec(rhs)
     }
 
-    #[verifier::external_body]
     pub fn lt(&self, other: &Self) -> (b: bool)
         ensures b == self.lt_spec(*other)
     {
-        unimplemented!()
+        match (&self.k, &other.k) {
+            (Some(sk), None) => true,
+            (Some(sk), Some(ok)) => sk.cmp(ok).is_lt(),
+            _ => false,
+        }
     }
 
-    #[verifier::external_body]
     pub fn key_between(lhs: &Self, k: &K, rhs: &Self) -> (b: bool)
         ensures b == KeyIterator::between(*lhs, KeyIterator::new_spec(*k), *rhs)
     {
-        unimplemented!()
+        let not_lt_lhs = match &lhs.k {
+            None => false,
+            Some(lk) => !k.cmp(lk).is_lt(),
+        };
+        not_lt_lhs && Self::key_lt_iter(k, rhs)
     }
 
-    #[verifier::external_body]
     pub fn key_le_iter(k: &K, rhs: &Self) -> (b: bool)
         ensures b == (!rhs.lt_spec(KeyIterator::new_spec(*k)))
     {
-        unimplemented!()
+        match &rhs.k {
+            None => true,
+            Some(rk) => !rk.cmp(k).is_lt(),
+        }
     }
 
-    #[verifier::external_body]
     pub fn key_lt_iter(k: &K, rhs: &Self) -> (b: bool)
         ensures b == KeyIterator::new_spec(*k).lt_spec(*rhs)
     {
-        unimplemented!()
+        match &rhs.k {
+            None => true,
+            Some(rk) => k.cmp(rk).is_lt(),
+        }
     }
 }
 
@@ -156,12 +196,11 @@ impl<K: KeyTrait + VerusClone> StrictlyOrderedVec<K> {
         self.v.len()
     }
 
-    #[verifier::external_body]
     pub fn index(&self, i: usize) -> (k: &K)
         requires i < self@.len()
         ensures *k == self@[i as int]
     {
-        unimplemented!()
+        &self.v[i]
     }
 }
 

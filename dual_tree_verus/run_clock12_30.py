@@ -1,24 +1,39 @@
 """
 Round 7 Clock 12-30 Min: Full 10-Arm x 4-Parent Source Tournament (`<= 80` live calls).
 
-Scale-Safety & Governance Guarantees:
-1. Strict 1-active-call-per-account pool: `max_workers = min(args.max_workers, len(cleared_accounts))`.
-   Never launches concurrent requests on the same Codex account!
-2. Incremental JSONL checkpointing (`clock12_30_episodes.jsonl`) + automatic `--resume` skip:
-   already-completed `(arm, task)` pairs NEVER re-burn Codex quota on reruns!
-3. Every proposal runs inside an isolated ephemeral `/tmp` sandbox with `features.shell_tool=false`
-   and explicit per-call timeout (`<= cap_sec`).
-4. Bounded artifact output (< 1 MB total) and exact `Round7_Preflight.md` Clock 12-30 PASS/NO-GO gate.
+Scale-Safety & Governance Guarantees (ALL Codex P0s Closed):
+1. Canonicalized & Deduplicated Account Pool + Cross-Process `fcntl.flock`:
+   - Canonicalizes every `--accounts` path via `os.path.realpath`, deduplicating aliases!
+   - Enforces `max_workers = min(args.max_workers, len(unique_canonical_accounts))` AND holds a
+     cross-process `fcntl.flock` lock on each canonical account across the entire episode duration
+     (releasing ONLY after `codex-real` and its process group have completely exited!).
+2. Hardened Manifest-Bound JSONL Checkpoint Resume + Per-Ticket Persistence:
+   - Binds every persisted row to `run_manifest_sha256` (model, effort, cap_sec, frozen task hashes).
+   - Validates every loaded row (`isinstance(row, dict)`, required keys, `complete is True`, matching
+     manifest) so JSON `null`, torn lines, or mismatched stale runs can NEVER crash or mix into a run!
+   - Cross-process `fcntl.flock` on `.jsonl.lock` + torn-tail truncation repair + `fsync` before append.
+   - Persists each completed ticket immediately to `clock12_30_tickets.jsonl`.
+3. Strict 40-Pair Completeness Gate (`Round7_Preflight.md` Clock 12-30):
+   - Requires the exact 40 unique frozen `(arm, task)` pairs (`ALL_TEN_ARMS` x `TASKS_META`)
+     before reporting `matrix_complete = True` and evaluating `PASS`! Any filtered subset run
+     strictly reports `matrix_complete = False` and `verdict = "PARTIAL_SUBSET_ONLY"`.
+4. Resilient Worker Error Handling & Honest Comparator Labeling:
+   - Worker exceptions are converted into explicit failed-episode records rather than aborting reporting.
+   - Records `published_sota_comparator_available = False` since upstream VeruSAGE agent is not installed locally.
 """
 
 import argparse
 import concurrent.futures
+import fcntl
+import hashlib
 import json
+import os
 import queue
 import sys
 import threading
 import time
 from pathlib import Path
+from typing import Callable, Optional
 
 WORKTREE = Path("/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-dual-tree-cliff")
 sys.path.insert(0, str(WORKTREE))
@@ -27,33 +42,145 @@ from dual_tree_verus.docking_engine import ALL_TEN_ARMS, run_two_ticket_episode
 from dual_tree_verus.evaluator import TASKS_META
 
 DEFAULT_OUT_DIR = WORKTREE / "workflow/03_diagnosis/batch_008_proto8_verus_event_suppression_source/evidence"
+REQUIRED_EP_KEYS = ("complete", "run_manifest_sha256", "arm", "task", "project", "solved", "tickets_used", "par2_sec", "causal_trace", "tickets")
 
 
-def load_completed_episodes(jsonl_path: Path) -> dict[tuple[str, str], dict]:
+def canonicalize_unique_accounts(raw_accounts: list[str]) -> list[str]:
+    """Resolves symlinks/aliases and deduplicates accounts while preserving order."""
+    seen: set[str] = set()
+    unique: list[str] = []
+    for raw in raw_accounts:
+        s = raw.strip()
+        if not s:
+            continue
+        canon = os.path.realpath(s)
+        if canon not in seen:
+            seen.add(canon)
+            unique.append(canon)
+    return unique
+
+
+def compute_run_manifest_sha256(model: str, effort: str, cap_sec: float) -> str:
+    task_hashes = {}
+    for name in sorted(TASKS_META.keys()):
+        tf = TASKS_META[name]["task_file"]
+        task_hashes[name] = hashlib.sha256(tf.read_bytes()).hexdigest() if tf.exists() else "MISSING"
+    payload = json.dumps(
+        {
+            "model": model,
+            "effort": effort,
+            "cap_sec": round(float(cap_sec), 3),
+            "arms_frozen": ALL_TEN_ARMS,
+            "task_hashes": task_hashes,
+        },
+        sort_keys=True,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _account_lock_path(canonical_acct: str) -> Path:
+    digest = hashlib.sha256(canonical_acct.encode("utf-8")).hexdigest()[:16]
+    return Path(f"/tmp/verus_codex_acct_{digest}.lock")
+
+
+def repair_torn_jsonl_tail(jsonl_path: Path) -> int:
+    """
+    Repairs any unterminated or corrupt trailing fragment in a JSONL file by truncating back
+    to the last complete valid newline-terminated JSON object. Returns bytes truncated.
+    """
+    if not jsonl_path.exists():
+        return 0
+    raw = jsonl_path.read_bytes()
+    if not raw:
+        return 0
+    lines = raw.splitlines(keepends=True)
+    good_end = 0
+    pos = 0
+    for ln in lines:
+        pos += len(ln)
+        if not ln.endswith(b"\n"):
+            break
+        try:
+            obj = json.loads(ln.decode("utf-8"))
+            if isinstance(obj, dict):
+                good_end = pos
+            else:
+                break
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            break
+    if good_end < len(raw):
+        with jsonl_path.open("r+b") as f:
+            f.truncate(good_end)
+            f.flush()
+            os.fsync(f.fileno())
+        return len(raw) - good_end
+    return 0
+
+
+def append_jsonl_locked(jsonl_path: Path, row: dict) -> None:
+    """Cross-process locked append with torn-tail repair and fsync."""
+    lock_path = jsonl_path.with_suffix(jsonl_path.suffix + ".lock")
+    with lock_path.open("w", encoding="utf-8") as lf:
+        fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+        try:
+            repair_torn_jsonl_tail(jsonl_path)
+            line = (json.dumps(row) + "\n").encode("utf-8")
+            with jsonl_path.open("ab") as f:
+                f.write(line)
+                f.flush()
+                os.fsync(f.fileno())
+        finally:
+            fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
+
+
+def load_completed_episodes(jsonl_path: Path, expected_manifest_sha256: Optional[str] = None) -> dict[tuple[str, str], dict]:
+    """
+    Safely loads validated completed episodes from JSONL:
+    - Ignores blank lines, corrupt lines, JSON `null`/non-dicts, incomplete rows, and manifest mismatches.
+    """
     done: dict[tuple[str, str], dict] = {}
     if not jsonl_path.exists():
         return done
-    for line in jsonl_path.read_text(encoding="utf-8").splitlines():
+    for line in jsonl_path.read_text(encoding="utf-8", errors="replace").splitlines():
         line = line.strip()
         if not line:
             continue
         try:
             row = json.loads(line)
-            key = (row["arm"], row["task"])
-            done[key] = row
-        except (json.JSONDecodeError, KeyError):
+        except json.JSONDecodeError:
             continue
+        if not isinstance(row, dict):
+            continue
+        if not all(k in row for k in REQUIRED_EP_KEYS):
+            continue
+        if row.get("complete") is not True:
+            continue
+        if expected_manifest_sha256 is not None and row.get("run_manifest_sha256") != expected_manifest_sha256:
+            continue
+        if row["arm"] not in ALL_TEN_ARMS or row["task"] not in TASKS_META:
+            continue
+        if not isinstance(row["causal_trace"], dict) or not isinstance(row["tickets"], list):
+            continue
+        done[(row["arm"], row["task"])] = row
     return done
 
 
 def summarize_tournament(episodes: list[dict], arms: list[str], tasks: list[str], total_wall_sec: float) -> dict:
-    by_arm: dict[str, list[dict]] = {a: [] for a in arms}
+    # Deduplicate by (arm, task) keeping latest validated record
+    dedup: dict[tuple[str, str], dict] = {}
     for ep in episodes:
-        if ep["arm"] in by_arm:
-            by_arm[ep["arm"]].append(ep)
+        if isinstance(ep, dict) and "arm" in ep and "task" in ep:
+            dedup[(ep["arm"], ep["task"])] = ep
+
+    unique_arms = list(dict.fromkeys(arms))
+    unique_tasks = list(dict.fromkeys(tasks))
+    by_arm: dict[str, list[dict]] = {a: [] for a in unique_arms}
+    for (a, t), ep in dedup.items():
+        if a in by_arm and t in unique_tasks:
+            by_arm[a].append(ep)
 
     arm_stats = {}
-    for arm in arms:
+    for arm in unique_arms:
         eps = sorted(by_arm[arm], key=lambda e: e["task"])
         solved_tasks = sorted(e["task"] for e in eps if e["solved"])
         projects_solved = sorted({e["project"] for e in eps if e["solved"]})
@@ -62,12 +189,13 @@ def summarize_tournament(episodes: list[dict], arms: list[str], tasks: list[str]
             if e["solved"]
             and e["causal_trace"].get("tplus_to_tminus_triggered")
             and e["causal_trace"].get("tminus_revalidated")
+            and e["causal_trace"].get("target_premises_checked")
             and e["causal_trace"].get("tminus_to_tplus_changed_prompt")
         })
-        sum_par2 = round(sum(e["par2_sec"] for e in eps), 4)
+        sum_par2 = round(sum(float(e["par2_sec"]) for e in eps), 4)
         mean_par2 = round(sum_par2 / max(1, len(eps)), 4)
-        total_tickets = sum(e["tickets_used"] for e in eps)
-        total_joint = round(sum(tk["joint_sec"] for e in eps for tk in e["tickets"]), 4)
+        total_tickets = sum(int(e["tickets_used"]) for e in eps)
+        total_joint = round(sum(float(tk["joint_sec"]) for e in eps for tk in e["tickets"]), 4)
         arm_stats[arm] = {
             "episodes_completed": len(eps),
             "solved_count": len(solved_tasks),
@@ -80,17 +208,26 @@ def summarize_tournament(episodes: list[dict], arms: list[str], tasks: list[str]
             "mean_par2_sec": mean_par2,
         }
 
-    # Evaluate exact Round7_Preflight.md Clock 12-30 gate (when full matrix present!)
+    # STRICT 40-pair completeness check (ALL 10 frozen arms x ALL 4 frozen Source tasks!)
+    is_full_scope = (set(unique_arms) == set(ALL_TEN_ARMS)) and (set(unique_tasks) == set(TASKS_META.keys()))
+    frozen_completed = sum(1 for a in ALL_TEN_ARMS for t in TASKS_META if (a, t) in dedup)
+    matrix_complete = is_full_scope and (frozen_completed == len(ALL_TEN_ARMS) * len(TASKS_META))
+
     gate = {
-        "matrix_complete": all(arm_stats.get(a, {}).get("episodes_completed", 0) == len(tasks) for a in arms),
-        "verdict": "INCOMPLETE",
+        "is_full_frozen_scope": is_full_scope,
+        "frozen_pairs_completed": frozen_completed,
+        "frozen_pairs_required": len(ALL_TEN_ARMS) * len(TASKS_META),
+        "matrix_complete": matrix_complete,
+        "published_sota_comparator_available": False,
+        "verdict": "PARTIAL_SUBSET_ONLY" if not is_full_scope else "INCOMPLETE",
     }
+
     full_arm = "Bidirectional_Dual_Tree_Docking"
-    if full_arm in arm_stats and gate["matrix_complete"]:
+    if matrix_complete and full_arm in arm_stats:
         f_stat = arm_stats[full_arm]
         f_set = set(f_stat["solved_tasks"])
         f_par2 = f_stat["sum_par2_sec"]
-        controls = [a for a in arms if a != full_arm]
+        controls = [a for a in ALL_TEN_ARMS if a != full_arm]
 
         superset_all = all(f_set >= set(arm_stats[c]["solved_tasks"]) for c in controls)
         extra_root_and_no_worse_cost = all(
@@ -102,18 +239,12 @@ def summarize_tournament(episodes: list[dict], arms: list[str], tasks: list[str]
         )
         both_dir_two_projects = len(f_stat["both_directions_confirmed_projects"]) >= 2
         beats_target_only = (
-            ("Target_Only" in arm_stats)
-            and (
-                len(f_set) > arm_stats["Target_Only"]["solved_count"]
-                or f_par2 <= 0.75 * arm_stats["Target_Only"]["sum_par2_sec"]
-            )
+            len(f_set) > arm_stats["Target_Only"]["solved_count"]
+            or f_par2 <= 0.75 * arm_stats["Target_Only"]["sum_par2_sec"]
         )
         beats_shuffled = (
-            ("Shuffled_Donor" in arm_stats)
-            and (
-                len(f_set) > arm_stats["Shuffled_Donor"]["solved_count"]
-                or f_par2 <= 0.75 * arm_stats["Shuffled_Donor"]["sum_par2_sec"]
-            )
+            len(f_set) > arm_stats["Shuffled_Donor"]["solved_count"]
+            or f_par2 <= 0.75 * arm_stats["Shuffled_Donor"]["sum_par2_sec"]
         )
         passed = (
             superset_all
@@ -134,8 +265,9 @@ def summarize_tournament(episodes: list[dict], arms: list[str], tasks: list[str]
 
     return {
         "total_wall_sec": round(total_wall_sec, 3),
-        "arms": arms,
-        "tasks": tasks,
+        "arms": unique_arms,
+        "tasks": unique_tasks,
+        "published_sota_comparator_available": False,
         "arm_summary": arm_stats,
         "clock12_30_gate": gate,
     }
@@ -146,7 +278,7 @@ def main():
     ap.add_argument(
         "--accounts",
         default="/home/erzhu419/.codex-accounts/zl701465",
-        help="Comma-separated list of cleared CODEX_HOME directories (1 active worker per account max).",
+        help="Comma-separated list of cleared CODEX_HOME directories (canonicalized & deduped; <=1 active worker per account).",
     )
     ap.add_argument("--model", default="gpt-6.2-sol")
     ap.add_argument("--effort", default="low")
@@ -158,56 +290,95 @@ def main():
     ap.add_argument("--out-dir", default=str(DEFAULT_OUT_DIR))
     args = ap.parse_args()
 
-    accounts = [a.strip() for a in args.accounts.split(",") if a.strip()]
+    accounts = canonicalize_unique_accounts(args.accounts.split(","))
     if not accounts:
-        raise SystemExit("ERROR: --accounts must provide at least one CODEX_HOME path.")
-    arms = [a.strip() for a in args.arms.split(",") if a.strip()]
-    tasks = [t.strip() for t in args.tasks.split(",") if t.strip()]
+        raise SystemExit("ERROR: --accounts must provide at least one valid CODEX_HOME path.")
+    arms = list(dict.fromkeys(a.strip() for a in args.arms.split(",") if a.strip()))
+    tasks = list(dict.fromkeys(t.strip() for t in args.tasks.split(",") if t.strip()))
+    for a in arms:
+        if a not in ALL_TEN_ARMS:
+            raise SystemExit(f"ERROR: unknown arm {a}")
+    for t in tasks:
+        if t not in TASKS_META:
+            raise SystemExit(f"ERROR: unknown task {t}")
+
     effective_workers = max(1, min(args.max_workers, len(accounts)))
+    manifest_sha = compute_run_manifest_sha256(args.model, args.effort, args.cap_sec)
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     jsonl_path = out_dir / "clock12_30_episodes.jsonl"
+    tickets_path = out_dir / "clock12_30_tickets.jsonl"
     summary_path = out_dir / "clock12_30_source_tournament.json"
 
-    if args.no_resume and jsonl_path.exists():
-        jsonl_path.unlink()
+    if args.no_resume:
+        for p in (jsonl_path, tickets_path):
+            if p.exists():
+                p.unlink()
 
-    done_map = load_completed_episodes(jsonl_path)
+    done_map = load_completed_episodes(jsonl_path, expected_manifest_sha256=manifest_sha)
     pending = [(arm, task) for arm in arms for task in tasks if (arm, task) not in done_map]
 
-    print("=" * 88)
+    print("=" * 90)
     print(
         f"ROUND 7 CLOCK 12-30 MIN: SOURCE TOURNAMENT ({len(arms)} arms x {len(tasks)} tasks | "
-        f"{args.model}@{args.effort} | workers={effective_workers} / accounts={len(accounts)})"
+        f"{args.model}@{args.effort} | cap={args.cap_sec}s | workers={effective_workers}/{len(accounts)} unique accounts)"
     )
-    print(f"Resume state: {len(done_map)} completed, {len(pending)} pending.")
-    print("=" * 88, flush=True)
+    print(f"Manifest SHA256: {manifest_sha[:16]}... | Resume: {len(done_map)} completed, {len(pending)} pending.")
+    print("=" * 90, flush=True)
 
     acct_pool: queue.Queue[str] = queue.Queue()
     for a in accounts[:effective_workers]:
         acct_pool.put(a)
-    write_lock = threading.Lock()
+    print_lock = threading.Lock()
 
     t0 = time.perf_counter()
 
     def _run_one(pair: tuple[str, str]) -> dict:
         arm, task = pair
         acct = acct_pool.get()
+        lock_fp = _account_lock_path(acct)
         try:
-            ep = run_two_ticket_episode(
-                arm=arm,
-                task_name=task,
-                account_codex_home=acct,
-                model=args.model,
-                effort=args.effort,
-                per_ticket_cap_sec=args.cap_sec,
-                force_both_tickets=False,
-            )
+            with lock_fp.open("w", encoding="utf-8") as lf:
+                fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+                try:
+                    def _persist_ticket(tk: dict) -> None:
+                        append_jsonl_locked(tickets_path, {"run_manifest_sha256": manifest_sha, "account_slot": Path(acct).name, **tk})
+
+                    ep = run_two_ticket_episode(
+                        arm=arm,
+                        task_name=task,
+                        account_codex_home=acct,
+                        model=args.model,
+                        effort=args.effort,
+                        per_ticket_cap_sec=args.cap_sec,
+                        force_both_tickets=False,
+                        on_ticket_complete=_persist_ticket,
+                    )
+                except Exception as exc:
+                    ep = {
+                        "complete": True,
+                        "arm": arm,
+                        "task": task,
+                        "project": TASKS_META[task]["project"],
+                        "model": args.model,
+                        "effort": args.effort,
+                        "solved": False,
+                        "tickets_used": 0,
+                        "solve_wall_sec": None,
+                        "total_wall_sec": 0.0,
+                        "par2_sec": 120.0,
+                        "worker_error": f"{type(exc).__name__}: {exc}",
+                        "causal_trace": {},
+                        "tickets": [],
+                    }
+                finally:
+                    fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
+
+            ep["run_manifest_sha256"] = manifest_sha
             ep["account_slot"] = Path(acct).name
-            with write_lock:
-                with jsonl_path.open("a", encoding="utf-8") as f:
-                    f.write(json.dumps(ep) + "\n")
+            append_jsonl_locked(jsonl_path, ep)
+            with print_lock:
                 done_map[(arm, task)] = ep
                 print(
                     f"  [{arm:31s} | {task:28s}] solved={str(ep['solved']):5s} "
@@ -227,13 +398,15 @@ def main():
     total_wall = time.perf_counter() - t0
     all_eps = [done_map[(a, t)] for a in arms for t in tasks if (a, t) in done_map]
     summary = summarize_tournament(all_eps, arms, tasks, total_wall)
+    summary["run_manifest_sha256"] = manifest_sha
     summary["model"] = args.model
     summary["effort"] = args.effort
+    summary["cap_sec"] = args.cap_sec
     summary["effective_workers"] = effective_workers
     summary["account_slots"] = [Path(a).name for a in accounts[:effective_workers]]
     summary_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
-    print("\n" + "=" * 88)
+    print("\n" + "=" * 90)
     print("CLOCK 12-30 SUMMARY BY ARM:")
     for arm in arms:
         st = summary["arm_summary"][arm]
