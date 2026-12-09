@@ -95,8 +95,10 @@ def _make_modifier_stripped_draft(truth_xml: str) -> tuple[str | None, list[tupl
         if node is None:
             return
         if node.getType() == libsbml.AST_NAME and node.getName() in targets:
-            node.setType(libsbml.AST_REAL)
-            node.setValue(1.0)
+            if node.setType(libsbml.AST_REAL) != libsbml.LIBSBML_OPERATION_SUCCESS:
+                raise ValueError("Failed to set AST_REAL type during modifier stripping")
+            if node.setValue(1.0) != libsbml.LIBSBML_OPERATION_SUCCESS:
+                raise ValueError("Failed to set AST value 1.0 during modifier stripping")
             return
         for k in range(node.getNumChildren()):
             _replace_symbol_with_one(node.getChild(k), targets)

@@ -412,6 +412,35 @@ def test_codex_r2_p0_and_p1_regressions():
     assert certify_stoichiometric_conservation_cliff(cancel_xml, [analytic_traj])["refuted"] is False
     assert certify_stoichiometric_conservation_cliff(cancel_xml, [rr_cancel_traj])["refuted"] is False
 
+    # R4 P0-2: (eps, eps, 1) vs (1, eps, eps) at eps=2^-53, flux=1e16 -> excluded by universal float64 guard -> 0 false vetoes!
+    eps = repr(2.0 ** -53)
+    eps_xml = f"""<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">
+  <model id="eps_cancel">
+    <listOfCompartments><compartment id="C" size="1" constant="true"/></listOfCompartments>
+    <listOfSpecies>
+      <species id="A" compartment="C" initialAmount="4" hasOnlySubstanceUnits="true" boundaryCondition="false" constant="false"/>
+    </listOfSpecies>
+    <listOfReactions>
+      <reaction id="r1" reversible="false">
+        <listOfReactants>
+          <speciesReference species="A" stoichiometry="{eps}" constant="true"/>
+          <speciesReference species="A" stoichiometry="{eps}" constant="true"/>
+          <speciesReference species="A" stoichiometry="1" constant="true"/>
+        </listOfReactants>
+        <listOfProducts>
+          <speciesReference species="A" stoichiometry="1" constant="true"/>
+          <speciesReference species="A" stoichiometry="{eps}" constant="true"/>
+          <speciesReference species="A" stoichiometry="{eps}" constant="true"/>
+        </listOfProducts>
+        <kineticLaw><math xmlns="http://www.w3.org/1998/Math/MathML"><cn>1e16</cn></math></kineticLaw>
+      </reaction>
+    </listOfReactions>
+  </model>
+</sbml>"""
+    tr_eps = simulate_sbml(eps_xml, sed1)
+    assert certify_stoichiometric_conservation_cliff(eps_xml, [tr_eps])["refuted"] is False
+
     # R2 P0-3: Simultaneous equal-priority events MUST abstain cleanly (0% false causal veto!)
     tie_xml = """<?xml version="1.0" encoding="UTF-8"?>
 <sbml xmlns="http://www.sbml.org/sbml/level3/version1/core" level="3" version="1">
@@ -468,6 +497,39 @@ def test_codex_r2_p0_and_p1_regressions():
     assert tr_in["conc"]["B"][0] == 1.0 and np.allclose(tr_in["conc"]["B"][1:], 3.0, atol=1e-6)
     ev_in_miss = evaluate_candidate_sbml(ev_in_xml, ev_in_xml, libsbml.writeSBMLToString(no_ev_doc), sed_win, n_heldout_perts=1)
     assert abs(ev_in_miss["observe_smape"] - (15.0 / 16.0) * 0.5) < 1e-5 and ev_in_miss["heldout_perturb_smape"] > 0.2
+
+    # R4 P0-4a: Distinct equality breakpoint `1.625000000001` near grid point `1.625` MUST NOT be fuzzy-dropped!
+    sed_12 = SedmlSpec(1.5, 1.5, 3.0, 12)  # dt = 0.125 -> grid includes 1.625
+    ev_near_xml = ev_win_xml.replace("<cn>1</cn>", "<cn>1.625000000001</cn>")
+    tr_near = simulate_sbml(ev_near_xml, sed_12)
+    assert tr_near["conc"]["B"][0] == 1.0 and tr_near["conc"]["B"][1] == 1.0 and np.allclose(tr_near["conc"]["B"][2:], 3.0, atol=1e-6)
+    ev_near_miss = evaluate_candidate_sbml(ev_near_xml, ev_near_xml, libsbml.writeSBMLToString(no_ev_doc), sed_12, n_heldout_perts=1)
+    assert ev_near_miss["observe_smape"] > 0.35 and ev_near_miss["heldout_perturb_smape"] > 0.2
+
+    # R4 P0-4b: Constant parameter `when` overwritten by InitialAssignment (2.03125 -> 1.53125) MUST fire at 1.53125!
+    ev_ia_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version1/core" level="3" version="1">
+  <model id="ev_ia">
+    <listOfCompartments><compartment id="C" size="1" constant="true"/></listOfCompartments>
+    <listOfSpecies>
+      <species id="B" compartment="C" initialAmount="1" hasOnlySubstanceUnits="true" boundaryCondition="false" constant="false"/>
+    </listOfSpecies>
+    <listOfParameters><parameter id="when" value="2.03125" constant="true"/></listOfParameters>
+    <listOfInitialAssignments>
+      <initialAssignment symbol="when"><math xmlns="http://www.w3.org/1998/Math/MathML"><cn>1.53125</cn></math></initialAssignment>
+    </listOfInitialAssignments>
+    <listOfEvents>
+      <event id="e1" useValuesFromTriggerTime="true">
+        <trigger initialValue="true" persistent="true"><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><eq/><csymbol encoding="text" definitionURL="http://www.sbml.org/sbml/symbols/time">time</csymbol><ci>when</ci></apply></math></trigger>
+        <listOfEventAssignments><eventAssignment variable="B"><math xmlns="http://www.w3.org/1998/Math/MathML"><cn>3</cn></math></eventAssignment></listOfEventAssignments>
+      </event>
+    </listOfEvents>
+  </model>
+</sbml>"""
+    tr_ia_ev = simulate_sbml(ev_ia_xml, sed_win)
+    assert tr_ia_ev["conc"]["B"][0] == 1.0 and np.allclose(tr_ia_ev["conc"]["B"][1:], 3.0, atol=1e-6)
+    ev_ia_miss = evaluate_candidate_sbml(ev_ia_xml, ev_ia_xml, libsbml.writeSBMLToString(no_ev_doc), sed_win, n_heldout_perts=1)
+    assert abs(ev_ia_miss["observe_smape"] - (15.0 / 16.0) * 0.5) < 1e-5 and ev_ia_miss["heldout_perturb_smape"] > 0.2
 
     # R2 P0-5: Overflow-safe SMAPE at 1e308 / +/-9e307 (no 0.0 underflow, no NaN!)
     s_pos = compute_trajectory_smape({"x": np.array([1e308])}, {"x": np.array([9e307])})

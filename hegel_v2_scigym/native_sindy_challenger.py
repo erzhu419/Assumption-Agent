@@ -288,7 +288,8 @@ def polish_sindy_rates_ode(
     fids = fit_trajs[0]["floating_species"]
     n_pts = min(sedml.number_of_steps + 1, 51)
     target_t = np.linspace(sedml.output_start_time, sedml.output_end_time, n_pts, dtype=np.float64)
-    win_grid = build_windowed_sim_times(sbml_xml, sedml, n_pts)
+    has_events = model.getNumEvents() > 0
+    needs_win_grid = (sedml.output_start_time > sedml.initial_time) or has_events
 
     obs_vecs = []
     scales = []
@@ -318,6 +319,7 @@ def polish_sindy_rates_ode(
                 rr.reset()
                 for pid, kv in zip(k_ids, ks):
                     rr.model[pid] = float(kv)
+                win_grid = build_windowed_sim_times(sbml_xml, sedml, n_pts, rr=rr) if needs_win_grid else None
                 if win_grid is not None:
                     full_times, out_indices = win_grid
                     sim = np.asarray(rr.simulate(times=full_times, selections=selections), dtype=np.float64)[out_indices, 1:]

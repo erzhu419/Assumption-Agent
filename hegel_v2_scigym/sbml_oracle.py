@@ -301,8 +301,11 @@ def parse_sbml_structure(sbml_xml: str) -> dict[str, Any]:
             "modifiers": r_modifiers,
         })
 
-        # Guard against order-dependent float64 stoichiometric cancellation inside ODE compilers
-        # (e.g. `A -> 1e-16 A + A` where RoadRunner's float64 sum yields 0.0 instead of exact 1e-16).
+        # Universal float64 summation exactness guard for multi-reference species inside one reaction:
+        # In IEEE-754 float64, a multi-term sum is guaranteed exact & invariant to C++/LLVM compiler
+        # summation order ONLY if (a) it is a 2-term exact opposite pair `{x, -x}`, OR (b) every term
+        # is an exact integer with total magnitude <= 10^12 (< 2^53). Any other multi-term combination
+        # (e.g. `(2^-53, 2^-53, 1)` vs `(1, 2^-53, 2^-53)`) can lose precision in RoadRunner -> exclude!
         per_sp_terms: dict[str, list[Fraction]] = {}
         for sp, stoich_q in r_reactants:
             per_sp_terms.setdefault(sp, []).append(-stoich_q)
@@ -310,19 +313,12 @@ def parse_sbml_structure(sbml_xml: str) -> dict[str, Any]:
             per_sp_terms.setdefault(sp, []).append(stoich_q)
         for sp, terms in per_sp_terms.items():
             if len(terms) > 1:
-                net_q = sum(terms, Fraction(0))
-                abs_q = sum((abs(t) for t in terms), Fraction(0))
-                f_fwd = 0.0
-                for t in terms:
-                    f_fwd += float(t)
-                f_rev = 0.0
-                for t in reversed(terms):
-                    f_rev += float(t)
-                if (
-                    f_fwd != float(net_q)
-                    or f_rev != float(net_q)
-                    or (net_q != 0 and abs(net_q) < Fraction(1, 10**12) * abs_q)
-                ):
+                is_exact_opp_pair = (len(terms) == 2 and (terms[0] + terms[1] == 0))
+                is_safe_int_sum = (
+                    all(t.denominator == 1 for t in terms)
+                    and sum((abs(t) for t in terms), Fraction(0)) <= 10**12
+                )
+                if not (is_exact_opp_pair or is_safe_int_sum):
                     non_static_stoich_species.add(sp)
 
     # Project exact transitive reachability of `sym_G` onto species-level `dependency_graph` G!
@@ -398,19 +394,51 @@ def parse_sbml_structure(sbml_xml: str) -> dict[str, Any]:
     }
 
 
-def _extract_event_time_breakpoints(sbml_xml: str, t_min: float, t_max: float) -> list[float]:
-    """Extracts any constant numeric or parameter time thresholds inside SBML event triggers in `(t_min, t_max)`."""
+def _extract_event_time_breakpoints(
+    sbml_xml: str,
+    t_min: float,
+    t_max: float,
+    rr: roadrunner.RoadRunner | None = None,
+) -> list[float]:
+    """
+    Extracts any constant numeric or post-initialization parameter time thresholds inside SBML event
+    triggers strictly in `(t_min, t_max)`. When `rr` is supplied, reads evaluated post-InitialAssignment
+    parameter values directly from `rr.model` rather than pre-initialization XML defaults!
+    """
     doc = libsbml.readSBMLFromString(sbml_xml)
     if doc is None or doc.getModel() is None:
         return []
     model = doc.getModel()
     if model.getNumEvents() == 0:
         return []
+    dynamic_vars: set[str] = set()
+    for i in range(model.getNumRules()):
+        r = model.getRule(i)
+        if not r.isAlgebraic() and r.getVariable():
+            dynamic_vars.add(r.getVariable())
+    for i in range(model.getNumEvents()):
+        ev = model.getEvent(i)
+        for j in range(ev.getNumEventAssignments()):
+            v = ev.getEventAssignment(j).getVariable()
+            if v:
+                dynamic_vars.add(v)
+
     param_vals: dict[str, float] = {}
     for i in range(model.getNumParameters()):
         p = model.getParameter(i)
-        if p.getConstant() and p.isSetValue():
-            param_vals[p.getId()] = float(p.getValue())
+        pid = p.getId()
+        if not pid or pid in dynamic_vars:
+            continue
+        if rr is not None:
+            try:
+                val = float(rr.model[pid])
+                if math.isfinite(val):
+                    param_vals[pid] = val
+                    continue
+            except Exception:
+                pass
+        if p.isSetValue():
+            param_vals[pid] = float(p.getValue())
     pts: set[float] = set()
 
     def _node_const_val(node) -> float | None:
@@ -443,21 +471,27 @@ def _extract_event_time_breakpoints(sbml_xml: str, t_min: float, t_max: float) -
     return sorted(pts)
 
 
-def build_windowed_sim_times(sbml_xml: str, sedml: SedmlSpec, n_pts: int) -> tuple[np.ndarray, np.ndarray] | None:
+def build_windowed_sim_times(
+    sbml_xml: str,
+    sedml: SedmlSpec,
+    n_pts: int,
+    rr: roadrunner.RoadRunner | None = None,
+) -> tuple[np.ndarray, np.ndarray] | None:
     """
     Constructs ONE continuous simulation time grid `(full_times, out_indices)` whenever either
     `output_start_time > initial_time` OR the model has explicit event trigger time breakpoints
     anywhere inside `(initial_time, output_end_time)`. Preserves exact uniform output step `dt`
-    during warm-up even on non-integral intervals, and returns exact indices for the requested
-    `n_pts` output grid `[output_start_time, output_end_time]`.
+    during warm-up even on non-integral intervals, NEVER fuzzy-drops explicit event breakpoints
+    (deduplicating event breakpoints by exact float64 equality via `np.unique`), and returns exact
+    indices for the requested `n_pts` output grid `[output_start_time, output_end_time]`.
     """
-    ev_pts = _extract_event_time_breakpoints(sbml_xml, sedml.initial_time, sedml.output_end_time)
+    ev_pts = _extract_event_time_breakpoints(sbml_xml, sedml.initial_time, sedml.output_end_time, rr=rr)
     if sedml.output_start_time <= sedml.initial_time and not ev_pts:
         return None
 
     out_times = np.linspace(sedml.output_start_time, sedml.output_end_time, n_pts, dtype=np.float64)
-    tol_t = 1e-12 * max(1.0, abs(sedml.output_end_time), abs(sedml.initial_time))
-    extra: list[float] = []
+    tol_pre = 1e-12 * max(1.0, abs(sedml.output_end_time), abs(sedml.initial_time))
+    pre_pts: list[float] = []
 
     if sedml.output_start_time > sedml.initial_time:
         dt = (sedml.output_end_time - sedml.output_start_time) / max(1, n_pts - 1)
@@ -466,28 +500,22 @@ def build_windowed_sim_times(sbml_xml: str, sedml: SedmlSpec, n_pts: int) -> tup
             k = 0
             while True:
                 tk = sedml.initial_time + k * dt
-                if tk >= sedml.output_start_time - tol_t:
+                if tk >= sedml.output_start_time - tol_pre:
                     break
-                extra.append(float(tk))
+                pre_pts.append(float(tk))
                 k += 1
         else:
-            extra.extend(np.linspace(sedml.initial_time, sedml.output_start_time, 2001, dtype=np.float64)[:-1].tolist())
+            pre_pts.extend(np.linspace(sedml.initial_time, sedml.output_start_time, 2001, dtype=np.float64)[:-1].tolist())
 
-    extra.extend(ev_pts)
-    # Deduplicate extra points and drop any already coinciding with `out_times`
-    clean_extra: list[float] = []
-    for val in sorted(extra):
-        if val < sedml.initial_time - tol_t or val > sedml.output_end_time + tol_t:
-            continue
-        if np.any(np.abs(out_times - val) <= tol_t):
-            continue
-        if clean_extra and abs(val - clean_extra[-1]) <= tol_t:
-            continue
-        clean_extra.append(val)
-
-    if not clean_extra:
+    # Exact float64 union of out_times, pre_pts, and ALL explicit ev_pts (never fuzzy-drop ev_pts!)
+    parts = [out_times]
+    if pre_pts:
+        parts.append(np.asarray(pre_pts, dtype=np.float64))
+    if ev_pts:
+        parts.append(np.asarray(ev_pts, dtype=np.float64))
+    full_times = np.unique(np.concatenate(parts))
+    if full_times.size == out_times.size and np.array_equal(full_times, out_times):
         return None
-    full_times = np.sort(np.concatenate([out_times, np.asarray(clean_extra, dtype=np.float64)]))
     out_indices = np.searchsorted(full_times, out_times)
     return full_times, out_indices
 
@@ -526,7 +554,7 @@ def simulate_sbml(
     selections = ["time"] + [f"[{s}]" for s in floating_ids] + list(floating_ids)
     n_pts = min(sedml.number_of_steps + 1, max_points)
 
-    win_grid = build_windowed_sim_times(sbml_xml, sedml, n_pts)
+    win_grid = build_windowed_sim_times(sbml_xml, sedml, n_pts, rr=rr)
 
     def _run_window() -> np.ndarray:
         if win_grid is not None:
