@@ -39,12 +39,14 @@ from hegel_v2_scigym.protocol_v2 import (
     ExperimentBroker,
     NumericalBudget,
     canonical_structure_hash,
+    make_condition_id,
     validate_candidate_against_scaffold,
 )
 from hegel_v2_scigym.sbml_oracle import (
     SedmlSpec,
     compute_trajectory_smape,
     parse_sbml_structure,
+    simulate_sbml,
 )
 from hegel_v2_scigym.tminus_certificates import (
     certify_perturbation_causal_cone_cliff,
@@ -138,6 +140,125 @@ REQUIRED_INTEGRITY_RECEIPT_KEYS: tuple[str, ...] = (
 # ---------------------------------------------------------------------------
 # 1. Information-Boundary Broker Proxy (Hides `_truth_xml` + Write-Once Lock)
 # ---------------------------------------------------------------------------
+
+class PipeOracleBrokerClient:
+    """
+    Out-of-process OS-pipe oracle client: the controller subprocess NEVER receives `truth_xml`,
+    `truth_xml_path`, private evaluation secrets, or any `ExperimentBroker` object (not even in
+    Python closures!). Only `get_baseline`, `request_perturbation`, and `lock_submission` cross
+    the IPC pipe to the parent evaluator process; candidate-side ODE simulations run locally
+    strictly on `cand_xml` under the episode's `NumericalBudget`.
+    """
+
+    def __init__(
+        self,
+        conn: Any,
+        *,
+        partial_xml: str,
+        sedml: SedmlSpec,
+        action_menu: list[dict[str, Any]],
+        budget: NumericalBudget,
+    ) -> None:
+        self._conn = conn
+        self.partial_xml = partial_xml
+        self.sedml = sedml
+        self.action_menu = list(action_menu)
+        self.budget = budget
+        self.observations: list[dict[str, Any]] = []
+        self.jitter_by_cid: dict[str, dict[str, float]] = {}
+        self.probe_log: list[dict[str, Any]] = []
+        self.locked_submission_xml: str | None = None
+        self.locked_submission_sha256: str | None = None
+        self.locked_budget_receipt: dict[str, Any] | None = None
+        self.locked: bool = False
+        self.abstained: bool = False
+        self._baseline_cached: dict[str, Any] | None = None
+
+    def get_baseline(self) -> dict[str, Any]:
+        if self._baseline_cached is not None:
+            return self._baseline_cached
+        self._conn.send(("get_baseline",))
+        reply = self._conn.recv()
+        if not isinstance(reply, dict) or not reply.get("ok"):
+            raise RuntimeError(f"Oracle pipe get_baseline failed: {reply}")
+        obs = reply["obs"]
+        self._baseline_cached = obs
+        self.observations = list(reply["observations"])
+        self.jitter_by_cid = dict(reply["jitter_by_cid"])
+        return obs
+
+    def request_perturbation(
+        self,
+        condition_id: str,
+        prospective_note: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | None:
+        self._conn.send(("request_perturbation", str(condition_id), prospective_note))
+        reply = self._conn.recv()
+        if not isinstance(reply, dict) or not reply.get("ok"):
+            raise RuntimeError(f"Oracle pipe request_perturbation failed: {reply}")
+        self.budget.perts_used = int(reply["perts_used"])
+        self.observations = list(reply["observations"])
+        self.jitter_by_cid = dict(reply["jitter_by_cid"])
+        self.probe_log = list(reply["probe_log"])
+        return reply["obs"]
+
+    def simulate_candidate(
+        self,
+        cand_xml: str,
+        overrides: dict[str, float] | None = None,
+        max_points: int = 51,
+        rtol: float = 1e-6,
+        atol: float = 1e-10,
+    ) -> dict[str, Any] | None:
+        struct_hash = canonical_structure_hash(cand_xml)
+        if not self.budget.charge_compile(struct_hash):
+            return None
+        xml_hash = hashlib.sha256(cand_xml.encode("utf-8")).hexdigest()[:16]
+        cid = make_condition_id(overrides)
+        cache_key = f"{xml_hash}|{cid}|{max_points}|{rtol}|{atol}"
+        if cache_key in self.budget._sim_cache:
+            self.budget.cache_hits += 1
+            return self.budget._sim_cache[cache_key]
+        if not self.budget.admit_and_charge_forward_sim(1):
+            return None
+
+        def _pre_attempt(attempt_num: int) -> bool:
+            if attempt_num == 1:
+                return True
+            return self.budget.admit_and_charge_forward_sim(1)
+
+        try:
+            sim = simulate_sbml(
+                cand_xml,
+                self.sedml,
+                initial_conc_overrides=overrides,
+                max_points=max_points,
+                rtol=rtol,
+                atol=atol,
+                allow_stiff_fallback=True,
+                pre_attempt_cb=_pre_attempt,
+            )
+            self.budget._sim_cache[cache_key] = sim
+            return sim
+        except Exception:
+            return None
+
+    def lock_submission(self, cand_xml: str | None) -> dict[str, Any]:
+        if self.locked:
+            raise RuntimeError("Submission already locked")
+        self.locked = True
+        self.abstained = cand_xml is None
+        self.locked_submission_xml = cand_xml
+        self.locked_submission_sha256 = (
+            hashlib.sha256(cand_xml.encode("utf-8")).hexdigest() if cand_xml is not None else None
+        )
+        self.locked_budget_receipt = self.budget.receipt()
+        self._conn.send(("lock_submission", cand_xml, self.locked_budget_receipt))
+        reply = self._conn.recv()
+        if not isinstance(reply, dict) or not reply.get("ok"):
+            raise RuntimeError(f"Oracle pipe lock_submission failed: {reply}")
+        return dict(reply["receipt"])
+
 
 class ControllerSafeBrokerProxy:
     """
@@ -1670,7 +1791,7 @@ def build_arm_slot_prompt(
 
 def run_paid_six_arm_episode(
     arm: str,
-    broker: ExperimentBroker | ControllerSafeBrokerProxy,
+    broker: ExperimentBroker | ControllerSafeBrokerProxy | PipeOracleBrokerClient,
     llm_client: LLMClient,
     *,
     model_id: str,
@@ -1685,7 +1806,11 @@ def run_paid_six_arm_episode(
     if arm not in PAID_SIX_ARMS:
         raise ValueError(f"Unknown paid arm {arm!r}; expected one of {PAID_SIX_ARMS}")
 
-    safe_broker = broker if isinstance(broker, ControllerSafeBrokerProxy) else ControllerSafeBrokerProxy(broker)
+    safe_broker: Any = (
+        broker
+        if isinstance(broker, (ControllerSafeBrokerProxy, PipeOracleBrokerClient))
+        else ControllerSafeBrokerProxy(broker)
+    )
 
     # Enforce strict donor-bank anonymization boundary if a raw bank was passed
     anon_bank: dict[str, Any] | None = None

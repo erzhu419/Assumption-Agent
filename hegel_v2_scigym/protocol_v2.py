@@ -1645,7 +1645,7 @@ def build_clock5_12_frozen_pilot_panels(
                     f"Frozen panel manifest secret_commitment_sha256 mismatch at {mpath}: "
                     f"existing={existing.get('secret_commitment_sha256')!r} != recomputed={clock5_12_commitment!r}"
                 )
-            if "pilot_assignment_sha256" in existing and existing.get("pilot_assignment_sha256") != split["assignment_sha256"]:
+            if existing.get("pilot_assignment_sha256") != split["assignment_sha256"]:
                 raise RuntimeError(f"Frozen panel manifest pilot_assignment_sha256 mismatch at {mpath}")
             ex_panels = existing.get("panels")
             if not isinstance(ex_panels, dict) or sorted(ex_panels.keys()) != pilot_models:
@@ -1658,10 +1658,19 @@ def build_clock5_12_frozen_pilot_panels(
                         f"existing={ex_entry.get('panel_sha256') if isinstance(ex_entry, dict) else None!r} != "
                         f"recomputed={panels_by_model[mid]['panel_sha256']!r}"
                     )
-            if "manifest_sha256" in existing and existing.get("manifest_sha256") != manifest["manifest_sha256"]:
+            if "manifest_sha256" not in existing or not isinstance(existing.get("manifest_sha256"), str):
+                raise RuntimeError(f"Frozen panel manifest missing manifest_sha256 at {mpath}")
+            ex_body = {k: v for k, v in existing.items() if k != "manifest_sha256"}
+            rehashed_existing = hashlib.sha256(json.dumps(ex_body, sort_keys=True).encode("utf-8")).hexdigest()
+            if existing["manifest_sha256"] != rehashed_existing:
                 raise RuntimeError(
-                    f"Frozen panel manifest_sha256 tampered at {mpath}: "
-                    f"existing={existing.get('manifest_sha256')!r} != recomputed={manifest['manifest_sha256']!r}"
+                    f"Frozen panel manifest internal digest mismatch at {mpath}: "
+                    f"declared={existing['manifest_sha256']!r} != actual={rehashed_existing!r}"
+                )
+            if existing["manifest_sha256"] != manifest["manifest_sha256"] or existing != manifest:
+                raise RuntimeError(
+                    f"Frozen panel manifest content mismatch at {mpath}: "
+                    f"existing_sha={existing['manifest_sha256']!r} != recomputed_sha={manifest['manifest_sha256']!r}"
                 )
         else:
             mpath.parent.mkdir(parents=True, exist_ok=True)

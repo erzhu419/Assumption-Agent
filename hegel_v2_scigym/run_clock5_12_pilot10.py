@@ -23,9 +23,11 @@ import argparse
 import hashlib
 import json
 import multiprocessing as mp
+import multiprocessing.connection as mp_conn
 import os
 from pathlib import Path
 import time
+import traceback
 from typing import Any, Iterable
 
 import numpy as np
@@ -40,6 +42,7 @@ from hegel_v2_scigym.llm_interface import (
 from hegel_v2_scigym.paid_six_arm_runner import (
     DONOR_ENABLED_ARMS,
     PAID_SIX_ARMS,
+    PipeOracleBrokerClient,
     audit_modifier_mismatch,
     evaluate_pilot10_expansion_gates,
     run_paid_six_arm_episode,
@@ -188,9 +191,12 @@ def _load_valid_checkpoint(
                 return None
         else:
             slot_launches = [s.get("cli_launches") for s in slot_logs]
-            if any((not isinstance(x, int) or isinstance(x, bool) or x < 1) for x in slot_launches):
+            # Strictly 0 (circuit-breaker skipped) or 1 (single launch) per slot; NEVER > 1 and NEVER > expected_slots!
+            if any((not isinstance(x, int) or isinstance(x, bool) or x < 0 or x > 1) for x in slot_launches):
                 return None
-            if total_launches != sum(int(x) for x in slot_launches) or total_launches < expected_slots:
+            if total_launches != sum(int(x) for x in slot_launches):
+                return None
+            if total_launches < 0 or total_launches > expected_slots:
                 return None
             if expected_mode == "pilot10_live":
                 if any(s.get("account") != PINNED_CODEX_ACCOUNT for s in slot_logs):
@@ -320,10 +326,10 @@ def _deterministic_parity_responder(prompt: str, slot_meta: dict[str, Any]) -> d
     return out
 
 
-def _execute_single_cell_worker(task: dict[str, Any]) -> dict[str, Any]:
+def _run_cell_with_broker(task: dict[str, Any], broker: Any) -> dict[str, Any]:
     """
-    Isolated `spawn` worker process entry point for a single `(model_id, arm)` episode.
-    NOTE: Receives ZERO hidden panel overrides and ZERO evaluation secrets!
+    Executes a single `(model_id, arm)` episode strictly through `broker` (either out-of-process
+    `PipeOracleBrokerClient` with ZERO `truth_xml` in this process, or a direct broker in unit tests).
     """
     checkpoint_file = Path(task["checkpoint_path"])
     mid = str(task["model_id"])
@@ -333,27 +339,11 @@ def _execute_single_cell_worker(task: dict[str, Any]) -> dict[str, Any]:
     effort = str(task["effort"])
     panel_manifest_sha256 = str(task["panel_manifest_sha256"])
     expected_slots = int(task["expected_slots"])
-
-    cached = _load_valid_checkpoint(
-        checkpoint_file,
-        expected_mode=mode,
-        expected_model_id=mid,
-        expected_arm=arm,
-        expected_effort=effort,
-        expected_manifest_sha256=panel_manifest_sha256,
-        expected_slots=expected_slots,
-    )
-    if cached is not None:
-        cached_meta = dict(cached)
-        cached_meta["reused_from_checkpoint"] = True
-        return cached_meta
-
-    t0 = time.perf_counter()
-    truth_xml = Path(task["truth_xml_path"]).read_text(encoding="utf-8")
-    partial_xml = Path(task["partial_xml_path"]).read_text(encoding="utf-8")
-    sedml = parse_sedml_uniform_timecourse(Path(task["sedml_path"]).read_text(encoding="utf-8"))
+    partial_xml = str(task["partial_xml"])
+    sedml = task["sedml"]
     exported_bank = task.get("exported_donor_bank")
 
+    t0 = time.perf_counter()
     common_binding = {
         "status": "locked_complete",
         "cell_kind": kind,
@@ -367,7 +357,6 @@ def _execute_single_cell_worker(task: dict[str, Any]) -> dict[str, Any]:
 
     if kind == "control":
         if arm == "Scaffold_Only_Shortcut":
-            broker = ExperimentBroker(truth_xml, partial_xml, sedml, budget=NumericalBudget(max_perts=0))
             out = run_scaffold_only_shortcut(partial_xml, sedml, broker=broker)
             pred_xml = broker.locked_submission_xml
             payload = {
@@ -386,7 +375,6 @@ def _execute_single_cell_worker(task: dict[str, Any]) -> dict[str, Any]:
                 "wall_sec": round(time.perf_counter() - t0, 4),
             }
         elif arm == "Native_SINDy_B2":
-            broker = ExperimentBroker(truth_xml, partial_xml, sedml, budget=NumericalBudget(max_perts=2))
             out = run_native_sindy_b2_anchor(broker)
             pred_xml = broker.locked_submission_xml
             payload = {
@@ -405,7 +393,6 @@ def _execute_single_cell_worker(task: dict[str, Any]) -> dict[str, Any]:
                 "wall_sec": round(time.perf_counter() - t0, 4),
             }
         elif arm == "Classical_SINDy_Tminus":
-            broker = ExperimentBroker(truth_xml, partial_xml, sedml, budget=NumericalBudget(max_perts=2))
             out = run_classical_sindy_tminus(broker)
             pred_xml = broker.locked_submission_xml
             payload = {
@@ -424,7 +411,6 @@ def _execute_single_cell_worker(task: dict[str, Any]) -> dict[str, Any]:
                 "wall_sec": round(time.perf_counter() - t0, 4),
             }
         elif arm == "Zero_Token_Full_Twin":
-            broker = ExperimentBroker(truth_xml, partial_xml, sedml, budget=NumericalBudget(max_perts=2))
             out = run_zero_token_full_twin(broker, donor_bank=exported_bank, recipient_family="__anonymized__")
             pred_xml = broker.locked_submission_xml
             payload = {
@@ -443,7 +429,6 @@ def _execute_single_cell_worker(task: dict[str, Any]) -> dict[str, Any]:
                 "wall_sec": round(time.perf_counter() - t0, 4),
             }
         elif arm == "Classical_SINDy_Tminus_v2_Hard":
-            broker = ExperimentBroker(truth_xml, partial_xml, sedml, budget=NumericalBudget(max_perts=2))
             out = run_classical_sindy_tminus_v2_hard(broker)
             pred_xml = broker.locked_submission_xml
             payload = {
@@ -462,7 +447,6 @@ def _execute_single_cell_worker(task: dict[str, Any]) -> dict[str, Any]:
                 "wall_sec": round(time.perf_counter() - t0, 4),
             }
         elif arm == "Zero_Token_Full_Twin_v2_Hard":
-            broker = ExperimentBroker(truth_xml, partial_xml, sedml, budget=NumericalBudget(max_perts=2))
             out = run_zero_token_full_twin_v2_hard(broker, donor_bank=exported_bank, recipient_family="__anonymized__")
             pred_xml = broker.locked_submission_xml
             payload = {
@@ -496,6 +480,8 @@ def _execute_single_cell_worker(task: dict[str, Any]) -> dict[str, Any]:
                 max_output_tokens=2000,
                 timeout_sec=240,
                 max_transport_retries=0,
+                launch_ledger_path=task.get("launch_ledger_path"),
+                max_global_launches=task.get("max_global_launches", 240),
             )
         elif mode == "mock_parity":
             llm_client = ScriptedMockLLMClient(
@@ -507,7 +493,6 @@ def _execute_single_cell_worker(task: dict[str, Any]) -> dict[str, Any]:
         else:
             raise ValueError(f"Unexpected paid task mode: {mode}")
 
-        broker = ExperimentBroker(truth_xml, partial_xml, sedml, budget=NumericalBudget(max_perts=2))
         ep_out = run_paid_six_arm_episode(
             arm,
             broker,
@@ -543,6 +528,35 @@ def _execute_single_cell_worker(task: dict[str, Any]) -> dict[str, Any]:
     out_meta = dict(payload)
     out_meta["reused_from_checkpoint"] = False
     return out_meta
+
+
+def _execute_single_cell_over_pipe(task_no_truth: dict[str, Any], child_conn: Any) -> None:
+    """
+    Isolated `spawn` child process entry point: receives ZERO `truth_xml`, ZERO `truth_xml_path`,
+    ZERO hidden panel overrides, and ZERO evaluation secrets! Communicates with the parent
+    evaluator's `ExperimentBroker` strictly over `child_conn`.
+    """
+    try:
+        max_perts = 0 if task_no_truth["arm"] == "Scaffold_Only_Shortcut" else 2
+        pipe_broker = PipeOracleBrokerClient(
+            child_conn,
+            partial_xml=str(task_no_truth["partial_xml"]),
+            sedml=task_no_truth["sedml"],
+            action_menu=list(task_no_truth["action_menu"]),
+            budget=NumericalBudget(max_perts=max_perts),
+        )
+        out_meta = _run_cell_with_broker(task_no_truth, pipe_broker)
+        child_conn.send(("done", out_meta))
+    except BaseException:
+        try:
+            child_conn.send(("error", traceback.format_exc()))
+        except Exception:
+            pass
+    finally:
+        try:
+            child_conn.close()
+        except Exception:
+            pass
 
 
 def _aggregate_scored_arm(records: list[dict[str, Any]], arm_key: str, subset_ids: set[str] | None = None) -> dict[str, Any]:
@@ -651,7 +665,10 @@ def run_pipeline(
         src_bank = bank_b if mid in fold_a_set else (bank_a if mid in fold_b_set else bank_pilot10)
         exported_banks_by_model[mid] = export_recipient_bank(src_bank, recipient_family=fam)
 
-    # Phase 2: Build cell task queue (ZERO hidden panel overrides or secrets included in task dicts!)
+    launch_ledger_path = checkpoint_dir / f"{mode}_{effort}_cli_launch_ledger.jsonl"
+    max_global_launches = 240 if mode == "pilot10_live" else None
+
+    # Phase 2: Build cell task queue (ZERO truth_xml, ZERO hidden panel overrides, ZERO secrets sent to workers!)
     tasks: list[dict[str, Any]] = []
     control_ns = f"{mode}_{effort}_controls"
     paid_ns = f"{mode}_{effort}_paid"
@@ -668,7 +685,6 @@ def run_pipeline(
                 "expected_slots": 0,
                 "model_id": mid,
                 "arm": c_arm,
-                "truth_xml_path": str(inst["truth_xml_path"]),
                 "partial_xml_path": str(inst["partial_xml_path"]),
                 "sedml_path": str(inst["sedml_path"]),
                 "exported_donor_bank": exp_bank if "Full_Twin" in c_arm else None,
@@ -685,36 +701,176 @@ def run_pipeline(
                     "expected_slots": 4,
                     "model_id": mid,
                     "arm": p_arm,
-                    "truth_xml_path": str(inst["truth_xml_path"]),
                     "partial_xml_path": str(inst["partial_xml_path"]),
                     "sedml_path": str(inst["sedml_path"]),
                     "exported_donor_bank": exp_bank if p_arm in DONOR_ENABLED_ARMS else None,
                     "checkpoint_path": str(ckpt),
+                    "launch_ledger_path": str(launch_ledger_path) if mode == "pilot10_live" else None,
+                    "max_global_launches": max_global_launches,
                 })
 
     print(
         f"[Clock5-12] Mode={mode} | Scope={effective_scope} ({len(target_models)} models) | "
-        f"Total cells={len(tasks)} | Workers={workers} (spawn, maxtasksperchild=1)",
+        f"Total cells={len(tasks)} | Workers={workers} (out-of-process IPC pipe oracle, spawn)",
         flush=True,
     )
 
-    locked_cells: dict[tuple[str, str], dict[str, Any]] = {}
-    ctx_mp = mp.get_context("spawn")
-    with ctx_mp.Pool(processes=workers, maxtasksperchild=1) as pool:
-        for idx_done, cell_res in enumerate(pool.imap_unordered(_execute_single_cell_worker, tasks), 1):
-            key = (cell_res["model_id"], cell_res["arm"])
-            locked_cells[key] = cell_res
-            tag = "CKPT" if cell_res.get("reused_from_checkpoint") else "LOCK"
+    # Pre-cache parent-side truth/partial/sedml strings (STRICTLY IN PARENT EVALUATOR PROCESS!)
+    parent_model_cache: dict[str, tuple[str, str, Any]] = {}
+    for mid in target_models:
+        inst = by_id[mid]
+        parent_model_cache[mid] = (
+            inst["truth_xml_path"].read_text(encoding="utf-8"),
+            inst["partial_xml_path"].read_text(encoding="utf-8"),
+            parse_sedml_uniform_timecourse(inst["sedml_path"].read_text(encoding="utf-8")),
+        )
+
+    reused_flags: dict[tuple[str, str], bool] = {}
+    parent_locked_shas: dict[tuple[str, str], str | None] = {}
+    pending_tasks: list[dict[str, Any]] = []
+    idx_done = 0
+
+    for t_spec in tasks:
+        ckpt_cached = _load_valid_checkpoint(
+            Path(t_spec["checkpoint_path"]),
+            expected_mode=str(t_spec["mode"]),
+            expected_model_id=str(t_spec["model_id"]),
+            expected_arm=str(t_spec["arm"]),
+            expected_effort=str(t_spec["effort"]),
+            expected_manifest_sha256=str(t_spec["panel_manifest_sha256"]),
+            expected_slots=int(t_spec["expected_slots"]),
+        )
+        if ckpt_cached is not None:
+            key = (t_spec["model_id"], t_spec["arm"])
+            reused_flags[key] = True
+            parent_locked_shas[key] = ckpt_cached["locked_xml_sha256"]
+            idx_done += 1
             print(
-                f"  [{idx_done:3d}/{len(tasks):3d}] {tag} {cell_res['model_id']} :: {cell_res['arm']:30s} | "
-                f"abstained={str(cell_res['abstained']):5s} added={cell_res['num_added']:2d} "
-                f"sims={cell_res['budget']['forward_sims']:4d} wall={cell_res['wall_sec']:.2f}s",
+                f"  [{idx_done:3d}/{len(tasks):3d}] CKPT {t_spec['model_id']} :: {t_spec['arm']:30s} | "
+                f"abstained={str(ckpt_cached['abstained']):5s} added={ckpt_cached['num_added']:2d} "
+                f"sims={ckpt_cached['budget']['forward_sims']:4d} wall={ckpt_cached['wall_sec']:.2f}s",
                 flush=True,
             )
+        else:
+            pending_tasks.append(t_spec)
 
-    # STRICT DEFERRED-SCORING BARRIER: verify EVERY expected cell locked & matches full bound metadata before scoring!
-    if len(locked_cells) != len(tasks):
-        raise RuntimeError(f"Deferred scoring barrier failed: locked {len(locked_cells)}/{len(tasks)} cells")
+    # Execute pending tasks in isolated `spawn` child processes communicating with parent-side `ExperimentBroker` over OS pipes
+    ctx_mp = mp.get_context("spawn")
+    active: dict[Any, dict[str, Any]] = {}
+    queue_idx = 0
+
+    def _launch_next_worker() -> None:
+        nonlocal queue_idx
+        while len(active) < workers and queue_idx < len(pending_tasks):
+            t_spec = pending_tasks[queue_idx]
+            queue_idx += 1
+            mid_t = str(t_spec["model_id"])
+            arm_t = str(t_spec["arm"])
+            t_xml, p_xml, sed_t = parent_model_cache[mid_t]
+            max_p = 0 if arm_t == "Scaffold_Only_Shortcut" else 2
+            p_broker = ExperimentBroker(t_xml, p_xml, sed_t, budget=NumericalBudget(max_perts=max_p))
+            parent_conn, child_conn = ctx_mp.Pipe(duplex=True)
+            worker_task = {
+                k: v for k, v in t_spec.items() if k not in ("partial_xml_path", "sedml_path", "truth_xml_path")
+            }
+            worker_task["partial_xml"] = p_xml
+            worker_task["sedml"] = sed_t
+            worker_task["action_menu"] = list(p_broker.action_menu)
+            proc = ctx_mp.Process(target=_execute_single_cell_over_pipe, args=(worker_task, child_conn))
+            proc.start()
+            child_conn.close()
+            active[parent_conn] = {
+                "proc": proc,
+                "broker": p_broker,
+                "task": t_spec,
+            }
+
+    try:
+        _launch_next_worker()
+        while active:
+            ready = mp_conn.wait(list(active.keys()), timeout=0.05)
+            for conn in ready:
+                slot_info = active.get(conn)
+                if slot_info is None:
+                    continue
+                p_broker = slot_info["broker"]
+                t_spec = slot_info["task"]
+                proc = slot_info["proc"]
+                try:
+                    msg = conn.recv()
+                except EOFError:
+                    proc.join(timeout=5.0)
+                    conn.close()
+                    del active[conn]
+                    raise RuntimeError(f"Worker exited prematurely without locking for {t_spec['model_id']}::{t_spec['arm']}")
+
+                op = msg[0]
+                if op == "get_baseline":
+                    obs = p_broker.get_baseline()
+                    conn.send({
+                        "ok": True,
+                        "obs": obs,
+                        "observations": list(p_broker.observations),
+                        "jitter_by_cid": dict(p_broker.jitter_by_cid),
+                    })
+                elif op == "request_perturbation":
+                    _, req_cid, req_note = msg
+                    obs = p_broker.request_perturbation(str(req_cid), prospective_note=req_note)
+                    conn.send({
+                        "ok": True,
+                        "obs": obs,
+                        "perts_used": int(p_broker.budget.perts_used),
+                        "observations": list(p_broker.observations),
+                        "jitter_by_cid": dict(p_broker.jitter_by_cid),
+                        "probe_log": list(p_broker.probe_log),
+                    })
+                elif op == "lock_submission":
+                    _, cand_xml_l, _ = msg
+                    lrec = p_broker.lock_submission(cand_xml_l)
+                    conn.send({"ok": True, "receipt": lrec})
+                elif op == "done":
+                    _, cell_res = msg
+                    proc.join(timeout=10.0)
+                    conn.close()
+                    del active[conn]
+                    key = (t_spec["model_id"], t_spec["arm"])
+                    if p_broker.locked_submission_sha256 != cell_res.get("locked_xml_sha256"):
+                        raise RuntimeError(
+                            f"Parent-oracle lock SHA mismatch for {key}: "
+                            f"oracle={p_broker.locked_submission_sha256!r} != worker={cell_res.get('locked_xml_sha256')!r}"
+                        )
+                    reused_flags[key] = False
+                    parent_locked_shas[key] = p_broker.locked_submission_sha256
+                    idx_done += 1
+                    print(
+                        f"  [{idx_done:3d}/{len(tasks):3d}] LOCK {cell_res['model_id']} :: {cell_res['arm']:30s} | "
+                        f"abstained={str(cell_res['abstained']):5s} added={cell_res['num_added']:2d} "
+                        f"sims={cell_res['budget']['forward_sims']:4d} wall={cell_res['wall_sec']:.2f}s",
+                        flush=True,
+                    )
+                    _launch_next_worker()
+                elif op == "error":
+                    _, tb_str = msg
+                    proc.join(timeout=5.0)
+                    conn.close()
+                    del active[conn]
+                    raise RuntimeError(f"Worker failed for {t_spec['model_id']}::{t_spec['arm']}:\n{tb_str}")
+                else:
+                    raise RuntimeError(f"Unknown oracle pipe op: {op!r}")
+    finally:
+        for conn, slot_info in list(active.items()):
+            try:
+                slot_info["proc"].terminate()
+                slot_info["proc"].join(timeout=2.0)
+            except Exception:
+                pass
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    # STRICT DEFERRED-SCORING BARRIER: load & verify EVERY bound checkpoint directly from disk; score ONLY disk-verified data!
+    verified_locked_cells: dict[tuple[str, str], dict[str, Any]] = {}
     for t_spec in tasks:
         verified_ckpt = _load_valid_checkpoint(
             Path(t_spec["checkpoint_path"]),
@@ -729,8 +885,20 @@ def run_pipeline(
             raise RuntimeError(
                 f"Deferred scoring barrier rejected missing or unbound lock checkpoint: {t_spec['checkpoint_path']}"
             )
+        key = (str(t_spec["model_id"]), str(t_spec["arm"]))
+        if key in parent_locked_shas and verified_ckpt["locked_xml_sha256"] != parent_locked_shas[key]:
+            raise RuntimeError(
+                f"Deferred scoring barrier digest mismatch for {key}: "
+                f"disk={verified_ckpt['locked_xml_sha256']!r} != oracle={parent_locked_shas[key]!r}"
+            )
+        verified_ckpt_copy = dict(verified_ckpt)
+        verified_ckpt_copy["reused_from_checkpoint"] = bool(reused_flags.get(key, False))
+        verified_locked_cells[key] = verified_ckpt_copy
 
-    # Phase 3: Evaluator-Only Deferred Hidden-Panel Scoring & Modifier-Mismatch Audit
+    if len(verified_locked_cells) != len(tasks):
+        raise RuntimeError(f"Deferred scoring barrier failed: verified {len(verified_locked_cells)}/{len(tasks)} cells")
+
+    # Phase 3: Evaluator-Only Deferred Hidden-Panel Scoring & Modifier-Mismatch Audit (STRICTLY FROM DISK-VERIFIED CHECKPOINTS!)
     arms_in_run = list(ALL_CONTROL_ARMS) + (list(PAID_SIX_ARMS) if mode in ("mock_parity", "pilot10_live") else [])
     records: list[dict[str, Any]] = []
     paid_llm_calls_total = 0
@@ -739,9 +907,7 @@ def run_pipeline(
     for mid in target_models:
         inst = by_id[mid]
         fam = split["model_to_family"][mid]
-        t_xml = inst["truth_xml_path"].read_text(encoding="utf-8")
-        p_xml = inst["partial_xml_path"].read_text(encoding="utf-8")
-        sedml = parse_sedml_uniform_timecourse(inst["sedml_path"].read_text(encoding="utf-8"))
+        t_xml, p_xml, sedml = parent_model_cache[mid]
         panel = panels_by_model[mid]
 
         split_role = (
@@ -749,7 +915,7 @@ def run_pipeline(
         )
         arm_entries: dict[str, Any] = {}
         for a_name in arms_in_run:
-            cell = locked_cells[(mid, a_name)]
+            cell = verified_locked_cells[(mid, a_name)]
             pred_xml = cell["pred_xml"]
             sc = score_locked_submission(t_xml, p_xml, pred_xml, sedml, panel, reject_inert=True)
             mod_audit = audit_modifier_mismatch(t_xml, p_xml, pred_xml)
@@ -786,7 +952,16 @@ def run_pipeline(
             "arms": arm_entries,
         })
 
-    computed_uncharged_calls = compute_total_uncharged_calls(locked_cells.values())
+    ledger_total_launches = 0
+    if mode == "pilot10_live" and launch_ledger_path.exists():
+        ledger_total_launches = sum(1 for ln in launch_ledger_path.read_text(encoding="utf-8").splitlines() if ln.strip())
+    computed_uncharged_calls = compute_total_uncharged_calls(verified_locked_cells.values())
+    if mode == "pilot10_live":
+        computed_uncharged_calls = max(
+            computed_uncharged_calls,
+            max(0, ledger_total_launches - paid_llm_calls_total),
+            max(0, ledger_total_launches - 240),
+        )
 
     pilot_set = set(split["pilot_10"])
     agg_pilot = {a: _aggregate_scored_arm(records, a, pilot_set) for a in arms_in_run}

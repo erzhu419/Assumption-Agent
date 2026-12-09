@@ -19,6 +19,7 @@ Security, Token-Budget & Call-Ceiling Guarantees (`03_web_diagnosis.md`, `02_cod
 
 from __future__ import annotations
 
+import fcntl
 import json
 import math
 import os
@@ -92,6 +93,40 @@ _TIKTOKEN_PROBED = False
 class LLMClient(Protocol):
     """Uniform slot-metered LLM client interface shared identically across all 6 paid arms."""
 
+    def _reserve_global_launch_slot(self, slot_meta: dict[str, Any]) -> tuple[bool, int]:
+        """
+        Atomically reserves and records one live CLI launch in the append-only persistent ledger
+        BEFORE spawning `codex exec`, strictly enforcing `max_global_launches` (e.g. 240) across
+        all concurrent workers, circuit-breaker trips, crashes, and restarts!
+        """
+        if self.launch_ledger_path is None:
+            return True, self.total_cli_launches + 1
+        self.launch_ledger_path.parent.mkdir(parents=True, exist_ok=True)
+        with self.launch_ledger_path.open("a+", encoding="utf-8") as fh:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            try:
+                fh.seek(0)
+                existing = sum(1 for ln in fh if ln.strip())
+                if self.max_global_launches is not None and existing >= self.max_global_launches:
+                    return False, existing
+                rec = {
+                    "ts": round(time.time(), 3),
+                    "pid": os.getpid(),
+                    "account": PINNED_CODEX_ACCOUNT,
+                    "model": self.model,
+                    "effort": self.effort,
+                    "model_id": slot_meta.get("model_id"),
+                    "arm": slot_meta.get("arm"),
+                    "slot": slot_meta.get("slot"),
+                }
+                fh.seek(0, os.SEEK_END)
+                fh.write(json.dumps(rec, sort_keys=True) + "\n")
+                fh.flush()
+                os.fsync(fh.fileno())
+                return True, existing + 1
+            finally:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
     def call(self, prompt: str, slot_meta: dict[str, Any]) -> dict[str, Any]:
         ...
 
@@ -115,14 +150,17 @@ def _get_tiktoken_encoding() -> Any:
 def estimate_tokens(text: str) -> int:
     """
     Deterministic token estimator: uses `tiktoken` (`o200k_base` / `cl100k_base`) when installed,
-    otherwise the conservative upper-bound `max(ceil(len(text) / 3.0), len(re.findall(r"\\S+", text)))`.
+    otherwise a strictly conservative upper bound counting every alphanumeric word AND every
+    punctuation/symbol token (`[A-Za-z0-9_]+|[^\\sA-Za-z0-9_]`) as well as `ceil(len(text) / 3.0)`
+    so dense numeric/JSON punctuation (e.g. `1,2,3,...`) is never undercounted.
     """
     if not text:
         return 0
     enc = _get_tiktoken_encoding()
     if enc is not None:
         return len(enc.encode(text))
-    return max(math.ceil(len(text) / 3.0), len(_NON_WS_TOKEN_RE.findall(text)))
+    gran_tokens = len(re.findall(r"[A-Za-z0-9_]+|[^\sA-Za-z0-9_]", text))
+    return max(math.ceil(len(text) / 3.0), gran_tokens)
 
 
 def truncate_prompt_uniformly(prompt: str, max_input_chars: int = 44000) -> str:
@@ -180,7 +218,7 @@ def truncate_prompt_to_token_budget(prompt: str, max_input_tokens: int = DEFAULT
         return cand_small
 
     lo = 1
-    hi = min(len(prompt), max_input_tokens * 3)
+    hi = len(prompt)
     best = ""
     while lo <= hi:
         mid = (lo + hi) // 2
@@ -318,6 +356,8 @@ class CodexCLIZl701465Client:
         codex_bin: str = DEFAULT_CODEX_BIN,
         backoff_schedule_sec: Sequence[float] = (2.0, 6.0),
         sleep_fn: Callable[[float], None] = time.sleep,
+        launch_ledger_path: str | Path | None = None,
+        max_global_launches: int | None = None,
     ) -> None:
         if effort not in ("low", "medium", "high", "xhigh"):
             raise ValueError(f"Unsupported reasoning effort: {effort!r}")
@@ -344,6 +384,8 @@ class CodexCLIZl701465Client:
         self.codex_bin = str(codex_bin)
         self.backoff_schedule_sec = tuple(float(x) for x in backoff_schedule_sec)
         self._sleep_fn = sleep_fn
+        self.launch_ledger_path = Path(launch_ledger_path) if launch_ledger_path is not None else None
+        self.max_global_launches = int(max_global_launches) if max_global_launches is not None else None
 
         self.consecutive_transport_failures = 0
         self.total_calls = 0
@@ -379,6 +421,40 @@ class CodexCLIZl701465Client:
             str(out_path),
             "-",
         ]
+
+    def _reserve_global_launch_slot(self, slot_meta: dict[str, Any]) -> tuple[bool, int]:
+        """
+        Atomically reserves and records one live CLI launch in the append-only persistent ledger
+        BEFORE spawning `codex exec`, strictly enforcing `max_global_launches` (e.g. 240) across
+        all concurrent workers, circuit-breaker trips, crashes, and restarts!
+        """
+        if self.launch_ledger_path is None:
+            return True, self.total_cli_launches + 1
+        self.launch_ledger_path.parent.mkdir(parents=True, exist_ok=True)
+        with self.launch_ledger_path.open("a+", encoding="utf-8") as fh:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            try:
+                fh.seek(0)
+                existing = sum(1 for ln in fh if ln.strip())
+                if self.max_global_launches is not None and existing >= self.max_global_launches:
+                    return False, existing
+                rec = {
+                    "ts": round(time.time(), 3),
+                    "pid": os.getpid(),
+                    "account": PINNED_CODEX_ACCOUNT,
+                    "model": self.model,
+                    "effort": self.effort,
+                    "model_id": slot_meta.get("model_id"),
+                    "arm": slot_meta.get("arm"),
+                    "slot": slot_meta.get("slot"),
+                }
+                fh.seek(0, os.SEEK_END)
+                fh.write(json.dumps(rec, sort_keys=True) + "\n")
+                fh.flush()
+                os.fsync(fh.fileno())
+                return True, existing + 1
+            finally:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
 
     def call(self, prompt: str, slot_meta: dict[str, Any]) -> dict[str, Any]:
         t0 = time.perf_counter()
@@ -418,6 +494,10 @@ class CodexCLIZl701465Client:
         launches_this_call = 0
 
         for attempt in range(self.max_transport_retries + 1):
+            admitted_global, global_count = self._reserve_global_launch_slot(slot_meta)
+            if not admitted_global:
+                last_err = f"global_launch_ceiling_reached({global_count}/{self.max_global_launches})"
+                break
             sandbox_dir = tempfile.mkdtemp(prefix="hegel_v2_llm_sandbox_")
             out_fd, out_path_str = tempfile.mkstemp(prefix="hegel_v2_llm_out_", suffix=".txt")
             os.close(out_fd)
@@ -455,8 +535,15 @@ class CodexCLIZl701465Client:
                     self.consecutive_transport_failures = 0
                     raw_text = candidate_text
                     est_out_tokens = estimate_tokens(raw_text)
-                    parsed = extract_first_json_object(raw_text)
-                    parse_ok = parsed is not None
+                    within_out = est_out_tokens <= self.max_output_tokens
+                    if not within_out:
+                        parsed = None
+                        parse_ok = False
+                        err_msg: str | None = f"output_token_limit_exceeded({est_out_tokens}>{self.max_output_tokens})"
+                    else:
+                        parsed = extract_first_json_object(raw_text)
+                        parse_ok = parsed is not None
+                        err_msg = None if parse_ok else "malformed_json_output"
                     wall = round(time.perf_counter() - t0, 4)
                     res = {
                         "raw_text": raw_text,
@@ -467,12 +554,12 @@ class CodexCLIZl701465Client:
                         "output_chars": len(raw_text),
                         "estimated_input_tokens": est_in_tokens,
                         "estimated_output_tokens": est_out_tokens,
-                        "output_within_2000_tokens": est_out_tokens <= self.max_output_tokens,
+                        "output_within_2000_tokens": within_out,
                         "wall_sec": wall,
                         "model": self.model,
                         "effort": self.effort,
                         "account": PINNED_CODEX_ACCOUNT,
-                        "error": None if parse_ok else "malformed_json_output",
+                        "error": err_msg,
                     }
                     self.call_history.append(
                         {"slot_meta": dict(slot_meta), "result_meta": {k: v for k, v in res.items() if k != "raw_text"}}
@@ -584,6 +671,40 @@ class ScriptedMockLLMClient:
                     return val(effective_prompt, slot_meta) if callable(val) else val
         return {}
 
+    def _reserve_global_launch_slot(self, slot_meta: dict[str, Any]) -> tuple[bool, int]:
+        """
+        Atomically reserves and records one live CLI launch in the append-only persistent ledger
+        BEFORE spawning `codex exec`, strictly enforcing `max_global_launches` (e.g. 240) across
+        all concurrent workers, circuit-breaker trips, crashes, and restarts!
+        """
+        if self.launch_ledger_path is None:
+            return True, self.total_cli_launches + 1
+        self.launch_ledger_path.parent.mkdir(parents=True, exist_ok=True)
+        with self.launch_ledger_path.open("a+", encoding="utf-8") as fh:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            try:
+                fh.seek(0)
+                existing = sum(1 for ln in fh if ln.strip())
+                if self.max_global_launches is not None and existing >= self.max_global_launches:
+                    return False, existing
+                rec = {
+                    "ts": round(time.time(), 3),
+                    "pid": os.getpid(),
+                    "account": PINNED_CODEX_ACCOUNT,
+                    "model": self.model,
+                    "effort": self.effort,
+                    "model_id": slot_meta.get("model_id"),
+                    "arm": slot_meta.get("arm"),
+                    "slot": slot_meta.get("slot"),
+                }
+                fh.seek(0, os.SEEK_END)
+                fh.write(json.dumps(rec, sort_keys=True) + "\n")
+                fh.flush()
+                os.fsync(fh.fileno())
+                return True, existing + 1
+            finally:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
     def call(self, prompt: str, slot_meta: dict[str, Any]) -> dict[str, Any]:
         t0 = time.perf_counter()
         effective_prompt = _enforce_input_budgets(
@@ -599,8 +720,15 @@ class ScriptedMockLLMClient:
         else:
             raw_text = json.dumps(payload, sort_keys=True)
         est_out_tokens = estimate_tokens(raw_text)
-        parsed = extract_first_json_object(raw_text)
-        parse_ok = parsed is not None
+        within_out = est_out_tokens <= self.max_output_tokens
+        if not within_out:
+            parsed = None
+            parse_ok = False
+            err_msg_m: str | None = f"output_token_limit_exceeded({est_out_tokens}>{self.max_output_tokens})"
+        else:
+            parsed = extract_first_json_object(raw_text)
+            parse_ok = parsed is not None
+            err_msg_m = None if parse_ok else "malformed_json_output"
         wall = round(time.perf_counter() - t0, 6)
         res = {
             "raw_text": raw_text,
@@ -611,12 +739,12 @@ class ScriptedMockLLMClient:
             "output_chars": len(raw_text),
             "estimated_input_tokens": est_in_tokens,
             "estimated_output_tokens": est_out_tokens,
-            "output_within_2000_tokens": est_out_tokens <= self.max_output_tokens,
+            "output_within_2000_tokens": within_out,
             "wall_sec": wall,
             "model": self.model,
             "effort": self.effort,
             "account": self.account,
-            "error": None if parse_ok else "malformed_json_output",
+            "error": err_msg_m,
         }
         self.calls.append({
             "slot_meta": dict(slot_meta),

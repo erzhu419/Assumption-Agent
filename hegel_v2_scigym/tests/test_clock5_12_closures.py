@@ -538,7 +538,7 @@ def test_clock5_12_frozen_pilot_panels_distinct_commitment_and_effective_disjoin
     try:
         td_ctx = tempfile.TemporaryDirectory(prefix="hegel_c512_manifest_test_")
     except OSError as exc:
-        if exc.errno not in (errno.EROFS, errno.EACCES, errno.EPERM):
+        if exc.errno not in (errno.EROFS, errno.EACCES, errno.EPERM, errno.ENOENT):
             raise
         td_ctx = None
 

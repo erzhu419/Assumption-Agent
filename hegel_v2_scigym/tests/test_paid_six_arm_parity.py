@@ -402,11 +402,19 @@ def test_json_extraction_and_token_budget_truncation() -> None:
     assert estimate_tokens(trunc_t) <= 400
     assert trunc_t.startswith("TOP_HEADER") and trunc_t.endswith("BOTTOM_FOOTER")
 
-    # Verify >2000 output token flag in ScriptedMockLLMClient receipt
+    # Conservative granular punctuation/digit token count: 15,000 digit+comma pairs MUST count as >= 30,000 tokens
+    dense_nums = "1," * 15000
+    assert estimate_tokens(dense_nums) >= 30000
+    trunc_dense = truncate_prompt_to_token_budget(dense_nums, max_input_tokens=12000)
+    assert estimate_tokens(trunc_dense) <= 12000
+
+    # Verify >2000 output token cap is STRICTLY ENFORCED (rejected as parse_ok=False, parsed_json=None!)
     big_out_client = ScriptedMockLLMClient({0: {"blob": "word " * 3000}})
     r_big = big_out_client.call("hello", {"slot": 0})
     assert r_big["estimated_output_tokens"] > 2000
     assert r_big["output_within_2000_tokens"] is False
+    assert r_big["parse_ok"] is False and r_big["parsed_json"] is None
+    assert "output_token_limit_exceeded" in str(r_big["error"])
 
 
 # ---------------------------------------------------------------------------
@@ -1135,6 +1143,48 @@ def test_p1_2b_bound_checkpoint_rejection_and_cli_runner_idempotency(
         )
         assert write_and_load_fn(
             bad_acct_ckpt,
+            expected_mode="pilot10_live",
+            expected_model_id="BIOMD0000000076",
+            expected_arm="Hegel_v2_Full",
+            expected_effort="medium",
+            expected_manifest_sha256=manifest_sha,
+            expected_slots=4,
+        ) is None
+
+        # 5. Circuit-breaker terminal 4-slot episode `[1,1,1,0]` -> ACCEPTED (never re-run on resume!)
+        cb_ckpt = dict(
+            valid_live_ckpt,
+            total_cli_launches=3,
+            llm_slot_logs=[
+                {"slot": 0, "cli_launches": 1, "account": "zl701465"},
+                {"slot": 1, "cli_launches": 1, "account": "zl701465"},
+                {"slot": 2, "cli_launches": 1, "account": "zl701465"},
+                {"slot": 3, "cli_launches": 0, "account": "zl701465"},
+            ],
+        )
+        assert write_and_load_fn(
+            cb_ckpt,
+            expected_mode="pilot10_live",
+            expected_model_id="BIOMD0000000076",
+            expected_arm="Hegel_v2_Full",
+            expected_effort="medium",
+            expected_manifest_sha256=manifest_sha,
+            expected_slots=4,
+        ) is not None
+
+        # 6. Overrun 5-launch checkpoint (`total_cli_launches > expected_slots`) -> REJECTED!
+        over_ckpt = dict(
+            valid_live_ckpt,
+            total_cli_launches=5,
+            llm_slot_logs=[
+                {"slot": 0, "cli_launches": 2, "account": "zl701465"},
+                {"slot": 1, "cli_launches": 1, "account": "zl701465"},
+                {"slot": 2, "cli_launches": 1, "account": "zl701465"},
+                {"slot": 3, "cli_launches": 1, "account": "zl701465"},
+            ],
+        )
+        assert write_and_load_fn(
+            over_ckpt,
             expected_mode="pilot10_live",
             expected_model_id="BIOMD0000000076",
             expected_arm="Hegel_v2_Full",
