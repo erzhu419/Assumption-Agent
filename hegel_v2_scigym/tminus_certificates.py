@@ -496,33 +496,66 @@ def check_edit_bundle_against_witnesses(
     f_idx = {s: i for i, s in enumerate(F)}
     n_e = len(added_rxns)
 
-    # Build added stoichiometry matrix S_E on F (shape [|F|, |E|])
-    S_E = np.zeros((len(F), n_e), dtype=np.float64)
-    for col_i, rx in enumerate(added_rxns):
-        for sp in rx.get("reactants", []):
-            if sp in f_idx:
-                S_E[f_idx[sp], col_i] -= 1.0
-        for sp in rx.get("products", []):
-            if sp in f_idx:
-                S_E[f_idx[sp], col_i] += 1.0
+    def _unpack_sp_stoich(item: Any) -> tuple[str, Fraction]:
+        if isinstance(item, (tuple, list)) and len(item) >= 2:
+            sp_name, st_val = str(item[0]), item[1]
+            st_q = st_val if isinstance(st_val, Fraction) else Fraction(str(float(st_val)))
+            return sp_name, st_q
+        return str(item), Fraction(1)
 
-    # 1. Existential conservation check per violated invariant
+    # Build added stoichiometry matrix on F in BOTH exact Fraction (`S_E_exact`) and float64 (`S_E`)
+    S_E_exact: list[list[Fraction]] = [[Fraction(0) for _ in range(n_e)] for _ in range(len(F))]
+    for col_i, rx in enumerate(added_rxns):
+        for item in rx.get("reactants", []):
+            sp, st_q = _unpack_sp_stoich(item)
+            if sp in f_idx:
+                S_E_exact[f_idx[sp]][col_i] -= st_q
+        for item in rx.get("products", []):
+            sp, st_q = _unpack_sp_stoich(item)
+            if sp in f_idx:
+                S_E_exact[f_idx[sp]][col_i] += st_q
+    S_E = np.asarray([[float(v) for v in row] for row in S_E_exact], dtype=np.float64).reshape((len(F), n_e))
+
+    def _witness_rational_weights(v_entry: dict[str, Any]) -> list[Fraction]:
+        sup_list = v_entry["support_species"]
+        raw_rw = v_entry.get("rational_weights")
+        raw_fw = v_entry.get("weights", [0.0] * len(sup_list))
+        if raw_rw is not None and len(raw_rw) == len(sup_list):
+            parsed_q: list[Fraction] = []
+            for rw, fw in zip(raw_rw, raw_fw):
+                try:
+                    if isinstance(rw, Fraction):
+                        parsed_q.append(rw)
+                    elif isinstance(rw, (int, str)):
+                        parsed_q.append(Fraction(rw))
+                    else:
+                        parsed_q.append(Fraction(float(rw)).limit_denominator(10**6))
+                except Exception:
+                    parsed_q.append(Fraction(float(fw)).limit_denominator(10**6))
+            return parsed_q
+        return [Fraction(float(w)).limit_denominator(10**6) for w in raw_fw]
+
+    # 1. Exact rational existential conservation check per violated invariant (`c_vec_q @ S_E_exact != 0`)
     cons_viols = (cons_cert or {}).get("violated_invariants", [])
     unsat_cons = 0
     for v in cons_viols:
         sup = v["support_species"]
-        wts = v["weights"]
-        c_vec = np.zeros(len(F), dtype=np.float64)
-        for sp, w in zip(sup, wts):
+        wts_q = _witness_rational_weights(v)
+        c_q_by_row: dict[int, Fraction] = {}
+        for sp, w_q in zip(sup, wts_q):
             if sp in f_idx:
-                c_vec[f_idx[sp]] = float(w)
-        if n_e == 0 or float(np.max(np.abs(c_vec @ S_E))) <= 1e-12:
+                c_q_by_row[f_idx[sp]] = c_q_by_row.get(f_idx[sp], Fraction(0)) + w_q
+        breaks_inv = any(
+            sum((w_q * S_E_exact[row_i][col_i] for row_i, w_q in c_q_by_row.items()), Fraction(0)) != 0
+            for col_i in range(n_e)
+        )
+        if n_e == 0 or not breaks_inv:
             unsat_cons += 1
     cons_existential_ok = (unsat_cons == 0)
 
     # 2. Joint left-nullspace subspace & nonnegative integrated-flux compatibility on FULL exact left nullspace Q:
     #    col(Q^T D) <= col(Q^T S_E) under nonnegative integrated fluxes (`nnls`)!
-    subspace_ok = True
+    windows_tested = 0
     subspace_rel_res = 0.0
     if len(F) > 0 and cons_viols and observed_trajs:
         S_exact = info["stoichiometry_exact"]
@@ -568,23 +601,39 @@ def check_edit_bundle_against_witnesses(
                     scale_k = float(np.max(np.abs(mat) @ np.abs(Q.T)))
                     if y_norm <= 1e-4 + 2e-3 * scale_k:
                         continue
+                    windows_tested += 1
                     if n_e == 0:
-                        worst_rel = 1.0
+                        worst_rel = max(worst_rel, 1.0)
                         continue
                     _, rnorm = nnls(M, y_k)
                     rel = float(rnorm / max(y_norm, 1e-12))
                     if rel > worst_rel:
                         worst_rel = rel
             subspace_rel_res = worst_rel
-            subspace_ok = (worst_rel <= subspace_rel_tol)
+
+    if not cons_viols:
+        subspace_status = "ok"
+        subspace_nonneg_ok: bool | None = True
+    elif windows_tested == 0:
+        subspace_status = "untested"
+        subspace_nonneg_ok = None
+    elif subspace_rel_res <= subspace_rel_tol:
+        subspace_status = "ok"
+        subspace_nonneg_ok = True
+    else:
+        subspace_status = "violated"
+        subspace_nonneg_ok = False
 
     # 3. Union causal-cone reachability on G(A union E)
     G_union = info["dependency_graph"].copy()
     for rx in added_rxns:
-        r_in = set(rx.get("reactants", [])) | set(rx.get("modifiers", []))
-        r_out = set(rx.get("reactants", [])) | set(rx.get("products", []))
+        r_reacts = {_unpack_sp_stoich(x)[0] for x in rx.get("reactants", [])}
+        r_prods = {_unpack_sp_stoich(x)[0] for x in rx.get("products", [])}
+        r_mods = {str(x) for x in rx.get("modifiers", [])}
+        r_in = r_reacts | r_mods
+        r_out = r_reacts | r_prods
         if rx.get("reversible", False):
-            r_in |= set(rx.get("products", []))
+            r_in |= r_prods
         for src in r_in:
             for dst in r_out:
                 if src != dst:
@@ -599,12 +648,16 @@ def check_edit_bundle_against_witnesses(
             unsat_paths += 1
     causal_union_ok = (unsat_paths == 0)
 
-    feasible = cons_existential_ok and causal_union_ok and subspace_ok
+    hard_feasible = cons_existential_ok and causal_union_ok
+    feasible = hard_feasible and (subspace_status != "violated")
     return {
         "feasible": feasible,
+        "hard_feasible": hard_feasible,
         "cons_existential_ok": cons_existential_ok,
         "unsatisfied_conservation_count": unsat_cons,
-        "subspace_nonneg_ok": subspace_ok,
+        "subspace_status": subspace_status,
+        "subspace_nonneg_ok": subspace_nonneg_ok,
+        "windows_tested": windows_tested,
         "subspace_rel_residual": round(subspace_rel_res, 6),
         "causal_union_ok": causal_union_ok,
         "unsatisfied_causal_count": unsat_paths,

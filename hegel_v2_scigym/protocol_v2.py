@@ -608,11 +608,16 @@ class NumericalBudget:
         self.compiled_structures += 1
         return True
 
-    def charge_forward_sim(self, n: int = 1) -> bool:
+    def admit_and_charge_forward_sim(self, n: int = 1) -> bool:
+        if n < 0:
+            raise ValueError("n must be non-negative")
         if self.cpu_sec() >= self.max_cpu_sec or self.forward_sims + n > self.max_forward_sims:
             return False
         self.forward_sims += n
         return True
+
+    def charge_forward_sim(self, n: int = 1) -> bool:
+        return self.admit_and_charge_forward_sim(n)
 
     def receipt(self) -> dict[str, Any]:
         return {
@@ -658,7 +663,11 @@ class ExperimentBroker:
         self._purchased_cids: set[str] = set()
         self.observations: list[dict[str, Any]] = []
         self.jitter_by_cid: dict[str, dict[str, float]] = {}
+        self.locked: bool = False
+        self.abstained: bool = False
         self.locked_submission_xml: str | None = None
+        self.locked_submission_sha256: str | None = None
+        self.locked_budget_receipt: dict[str, Any] | None = None
         self.probe_log: list[dict[str, Any]] = []
         self._baseline_loaded = False
 
@@ -754,16 +763,25 @@ class ExperimentBroker:
             return None
         xml_hash = hashlib.sha256(cand_xml.encode("utf-8")).hexdigest()[:16]
         cid = make_condition_id(overrides)
-        cache_key = f"{xml_hash}|{cid}|{max_points}|{rtol}"
+        cache_key = f"{xml_hash}|{cid}|{max_points}|{rtol}|{atol}"
         if cache_key in self.budget._sim_cache:
             self.budget.cache_hits += 1
             return self.budget._sim_cache[cache_key]
-        if not self.budget.charge_forward_sim(1):
+        if not self.budget.admit_and_charge_forward_sim(1):
             return None
+        charged_attempts = 1
         attempts_log: list[int] = []
+
+        def _pre_attempt(attempt_num: int) -> bool:
+            nonlocal charged_attempts
+            if attempt_num <= 1:
+                return True
+            if self.budget.admit_and_charge_forward_sim(1):
+                charged_attempts += 1
+                return True
+            return False
+
         try:
-            # Allow stiff fallback ONLY when at least 1 retry simulation remains in budget!
-            can_retry = (self.budget.forward_sims + 1 <= self.budget.max_forward_sims) and (self.budget.cpu_sec() < self.budget.max_cpu_sec)
             sim = simulate_sbml(
                 cand_xml,
                 self.sedml,
@@ -771,22 +789,50 @@ class ExperimentBroker:
                 max_points=max_points,
                 rtol=rtol,
                 atol=atol,
-                allow_stiff_fallback=can_retry,
+                allow_stiff_fallback=True,
                 attempts_out=attempts_log,
+                pre_attempt_cb=_pre_attempt,
             )
-            extra_attempts = max(0, max(len(attempts_log), int(sim.get("sim_attempts", 1))) - 1)
-            if extra_attempts > 0 and not self.budget.charge_forward_sim(extra_attempts):
+            extra_attempts = max(0, max(len(attempts_log), int(sim.get("sim_attempts", 1))) - charged_attempts)
+            if extra_attempts > 0 and not self.budget.admit_and_charge_forward_sim(extra_attempts):
                 return None
             self.budget._sim_cache[cache_key] = sim
             return sim
         except Exception:
-            extra_failed = max(0, len(attempts_log) - 1)
+            extra_failed = max(0, len(attempts_log) - charged_attempts)
             if extra_failed > 0:
-                self.budget.charge_forward_sim(extra_failed)
+                self.budget.admit_and_charge_forward_sim(extra_failed)
             return None
 
-    def lock_submission(self, cand_xml: str) -> None:
-        self.locked_submission_xml = cand_xml
+    def lock_submission(self, cand_xml: str | None) -> dict[str, Any]:
+        """
+        Strictly write-once terminal submission lock:
+          - Calling `lock_submission` a second time raises `RuntimeError("Submission already locked")`.
+          - `cand_xml=None` records explicit abstention (`locked=True`, `abstained=True`).
+          - `cand_xml: str` freezes `locked_submission_xml`, `locked_submission_sha256`, and `locked_budget_receipt`.
+        """
+        if self.locked:
+            raise RuntimeError("Submission already locked")
+        if cand_xml is None:
+            self.locked = True
+            self.abstained = True
+            self.locked_submission_xml = None
+            self.locked_submission_sha256 = None
+            self.locked_budget_receipt = self.budget.receipt()
+        else:
+            if not isinstance(cand_xml, str):
+                raise TypeError(f"cand_xml must be str or None, got {type(cand_xml).__name__}")
+            self.locked = True
+            self.abstained = False
+            self.locked_submission_xml = cand_xml
+            self.locked_submission_sha256 = hashlib.sha256(cand_xml.encode("utf-8")).hexdigest()
+            self.locked_budget_receipt = self.budget.receipt()
+        return {
+            "locked": self.locked,
+            "abstained": self.abstained,
+            "locked_submission_sha256": self.locked_submission_sha256,
+            "locked_budget_receipt": dict(self.locked_budget_receipt),
+        }
 
 
 # ---------------------------------------------------------------------------
@@ -1225,12 +1271,15 @@ def generate_fresh_hidden_panel(
     secret_salt: str,
     n_target: int = 8,
     n_draws: int = 32,
+    enforce_effective_disjointness: bool = False,
 ) -> dict[str, Any]:
     """
     Draws up to `n_draws` committed joint initial-condition interventions using a PRIVATE caller-supplied
     256-bit `secret_salt` (NEVER hardcoded in committed code!), EXCLUDING exact collisions with the public
     training action menu (including on the 1-floating-species model!), and keeps the first `n_target`
-    truth-valid panels. Fails closed (`RuntimeError`) if `< n_target` truth-valid interventions succeed!
+    truth-valid panels. When `enforce_effective_disjointness=True`, also verifies realized post-reset
+    floating-species initial concentration tuples rounded to `1e-12` against baseline + all legal menu
+    interventions and across accepted panel items. Fails closed (`RuntimeError`) if `< n_target` succeed!
     """
     if not secret_salt or len(secret_salt) < 16:
         raise ValueError("A non-empty private `secret_salt` (>=16 chars) is required for hidden panel generation")
@@ -1239,6 +1288,9 @@ def generate_fresh_hidden_panel(
     fids = list(t_base["floating_species"])
     base_ic = dict(t_base["initial_conc"])
 
+    def _realized_ic_tuple(sim_res: dict[str, Any]) -> tuple[float, ...]:
+        return tuple(round(float(sim_res["initial_conc"][s]), 12) for s in fids)
+
     # Collect exact training-menu override dicts to forbid collisions!
     menu = build_legal_action_menu(partial_xml, sedml)
     forbidden_vecs: list[dict[str, float]] = [dict(base_ic)]
@@ -1246,6 +1298,13 @@ def generate_fresh_hidden_panel(
         vec = dict(base_ic)
         vec.update(act["overrides"])
         forbidden_vecs.append(vec)
+
+    training_realized_tuples: set[tuple[float, ...]] = set()
+    if enforce_effective_disjointness:
+        training_realized_tuples.add(_realized_ic_tuple(t_base))
+        for act in menu:
+            sim_act = simulate_sbml(truth_xml, sedml, initial_conc_overrides=act["overrides"])
+            training_realized_tuples.add(_realized_ic_tuple(sim_act))
 
     def _collides_with_menu(ov: dict[str, float]) -> bool:
         for fv in forbidden_vecs:
@@ -1263,6 +1322,8 @@ def generate_fresh_hidden_panel(
     valid_mask: list[bool] = []
     panel_overrides: list[dict[str, float]] = []
     panel_truth_concs: list[dict[str, np.ndarray]] = []
+    seen_panel_tuples: set[tuple[float, ...]] = set()
+    effective_disjoint_count = 0
 
     for draw_idx in range(n_draws):
         ov: dict[str, float] = {}
@@ -1278,9 +1339,16 @@ def generate_fresh_hidden_panel(
             continue
         try:
             sim_t = simulate_sbml(truth_xml, sedml, initial_conc_overrides=ov)
+            rtup = _realized_ic_tuple(sim_t)
+            if enforce_effective_disjointness and (rtup in training_realized_tuples or rtup in seen_panel_tuples):
+                valid_mask.append(False)
+                continue
             valid_mask.append(True)
             panel_overrides.append(ov)
             panel_truth_concs.append(sim_t["conc"])
+            seen_panel_tuples.add(rtup)
+            if (not enforce_effective_disjointness) or (rtup not in training_realized_tuples):
+                effective_disjoint_count += 1
             if len(panel_overrides) == n_target:
                 break
         except Exception:
@@ -1296,7 +1364,7 @@ def generate_fresh_hidden_panel(
         json.dumps({"secret_commitment": secret_commit, "model_id": model_id, "overrides": panel_overrides}, sort_keys=True).encode("utf-8")
     ).hexdigest()
 
-    return {
+    out_panel: dict[str, Any] = {
         "model_id": model_id,
         "secret_commitment_sha256": secret_commit,
         "n_target": n_target,
@@ -1307,6 +1375,11 @@ def generate_fresh_hidden_panel(
         "overrides": panel_overrides,
         "truth_concs": panel_truth_concs,
     }
+    if enforce_effective_disjointness:
+        out_panel["training_menu_size"] = len(menu)
+        out_panel["effective_disjoint_count"] = effective_disjoint_count
+        out_panel["unique_realized_items"] = len(seen_panel_tuples)
+    return out_panel
 
 
 def score_locked_submission(
@@ -1404,4 +1477,242 @@ def score_locked_submission(
         "item_smapes": item_smapes,
         "valid_hidden_items": valid_items,
         "raw_rms": rms,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 8. Clock 5-12 Independent Frozen Pilot-10 Evaluator & Full-Menu Shadow Audit
+# ---------------------------------------------------------------------------
+
+def _load_stage05_commitment_if_present() -> str | None:
+    """Reads the historical Stage 0.5 secret commitment SHA-256 if present on disk."""
+    stage05_secret_path = PRIVATE_ORACLE_SECRET_DIR / "stage05_admission_panel_secret.json"
+    if stage05_secret_path.exists():
+        data = json.loads(stage05_secret_path.read_text(encoding="utf-8"))
+        if "commitment_sha256" in data:
+            return str(data["commitment_sha256"])
+        if "secret_hex" in data:
+            return hashlib.sha256(str(data["secret_hex"]).encode("utf-8")).hexdigest()
+    stage05_ev_path = (
+        WORKTREE_ROOT
+        / "workflow"
+        / "03_diagnosis"
+        / "batch_002_stage05_0llm_controls"
+        / "evidence"
+        / "scigym_stage05_0llm_controls.json"
+    )
+    if stage05_ev_path.exists():
+        try:
+            ev = json.loads(stage05_ev_path.read_text(encoding="utf-8"))
+            if "hidden_panel_secret_commitment_sha256" in ev:
+                return str(ev["hidden_panel_secret_commitment_sha256"])
+        except Exception:
+            pass
+    return None
+
+
+def build_clock5_12_frozen_pilot_panels(
+    instances: list[dict[str, Any]],
+    split: dict[str, Any],
+    manifest_path: Path | str | None = None,
+) -> dict[str, Any]:
+    """
+    Builds the independent Clock 5-12 frozen Pilot-10 (10 x 8) evaluation panels:
+      - Loads/creates fresh 256-bit secret `clock5_12_paired_eval_secret.json` outside Git.
+      - Verifies `clock5_12_commitment != stage05_commitment` when Stage 0.5 commitment is present.
+      - Enforces effective intervention disjointness against baseline + all legal menu actions
+        by comparing realized post-reset floating-species initial concentration tuples rounded to `1e-12`.
+      - Writes strictly PUBLIC manifest (commitment hash + 10 panel hashes + disjointness counts;
+        NEVER secret hex or panel overrides!) to `manifest_path` if supplied.
+    """
+    secret_hex, clock5_12_commitment = load_or_create_private_panel_secret("clock5_12_paired_eval_secret.json")
+    stage05_commitment = _load_stage05_commitment_if_present()
+    if stage05_commitment is not None:
+        assert clock5_12_commitment != stage05_commitment, (
+            "Clock 5-12 paired evaluation secret commitment MUST differ from Stage 0.5 commitment!"
+        )
+
+    by_id = {x["model_id"]: x for x in instances}
+    pilot_models = sorted(split["pilot_10"])
+    panels_by_model: dict[str, dict[str, Any]] = {}
+
+    for mid in pilot_models:
+        inst = by_id[mid]
+        t_xml = inst["truth_xml_path"].read_text(encoding="utf-8")
+        p_xml = inst["partial_xml_path"].read_text(encoding="utf-8")
+        sedml = parse_sedml_uniform_timecourse(inst["sedml_path"].read_text(encoding="utf-8"))
+        panel = generate_fresh_hidden_panel(
+            t_xml,
+            p_xml,
+            sedml,
+            mid,
+            secret_salt=secret_hex,
+            n_target=8,
+            n_draws=32,
+            enforce_effective_disjointness=True,
+        )
+        if panel["effective_disjoint_count"] != 8 or panel["unique_realized_items"] != 8:
+            raise RuntimeError(
+                f"Effective intervention disjointness failed on {mid}: "
+                f"disjoint={panel['effective_disjoint_count']}, unique={panel['unique_realized_items']}"
+            )
+        panels_by_model[mid] = panel
+
+    manifest: dict[str, Any] = {
+        "stage": "clock5_12_pilot10_frozen_panels",
+        "secret_name": "clock5_12_paired_eval_secret.json",
+        "secret_commitment_sha256": clock5_12_commitment,
+        "stage05_commitment_checked": stage05_commitment is not None,
+        "distinct_from_stage05_commitment": (
+            (clock5_12_commitment != stage05_commitment) if stage05_commitment is not None else True
+        ),
+        "pilot_assignment_sha256": split["assignment_sha256"],
+        "num_models": len(pilot_models),
+        "n_target_per_model": 8,
+        "total_hidden_items": sum(p["n_target"] for p in panels_by_model.values()),
+        "total_effective_disjoint_items": sum(p["effective_disjoint_count"] for p in panels_by_model.values()),
+        "panels": {
+            mid: {
+                "panel_sha256": panels_by_model[mid]["panel_sha256"],
+                "n_target": panels_by_model[mid]["n_target"],
+                "draws_attempted": panels_by_model[mid]["draws_attempted"],
+                "training_menu_size": panels_by_model[mid]["training_menu_size"],
+                "effective_disjoint_count": panels_by_model[mid]["effective_disjoint_count"],
+                "unique_realized_items": panels_by_model[mid]["unique_realized_items"],
+            }
+            for mid in pilot_models
+        },
+    }
+    manifest["manifest_sha256"] = hashlib.sha256(json.dumps(manifest, sort_keys=True).encode("utf-8")).hexdigest()
+
+    if manifest_path is not None:
+        mpath = Path(manifest_path)
+        mpath.parent.mkdir(parents=True, exist_ok=True)
+        mpath.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
+
+    return {
+        "secret_commitment_sha256": clock5_12_commitment,
+        "panels_by_model": panels_by_model,
+        "manifest": manifest,
+    }
+
+
+def shadow_check_pilot_action_menu_against_truth(
+    instances: list[dict[str, Any]],
+    split: dict[str, Any],
+) -> dict[str, Any]:
+    """
+    Evaluator-only preflight soundness audit: privately simulates ALL legal menu actions for every
+    Pilot-10 model against `truth.xml` (with `require_jitter=True`) and runs BOTH hard certificates
+    (`StoichiometricConservationCliff` + `PerturbationCausalConeCliff`), verifying `0` false vetoes.
+    """
+    from hegel_v2_scigym.tminus_certificates import (
+        certify_perturbation_causal_cone_cliff,
+        certify_stoichiometric_conservation_cliff,
+    )
+
+    by_id = {x["model_id"]: x for x in instances}
+    pilot_models = sorted(split["pilot_10"])
+
+    total_actions_checked = 0
+    cons_false_vetoes = 0
+    causal_false_vetoes = 0
+    cons_denominators = {
+        "eligible": 0,
+        "tested": 0,
+        "abstained": 0,
+        "vacuous": 0,
+        "nonvacuous_tested": 0,
+        "vetoed": 0,
+    }
+    causal_denominators = {
+        "eligible": 0,
+        "tested": 0,
+        "abstained": 0,
+        "vacuous": 0,
+        "nonvacuous_tested": 0,
+        "vetoed": 0,
+    }
+    per_model: list[dict[str, Any]] = []
+
+    for mid in pilot_models:
+        inst = by_id[mid]
+        t_xml = inst["truth_xml_path"].read_text(encoding="utf-8")
+        p_xml = inst["partial_xml_path"].read_text(encoding="utf-8")
+        sedml = parse_sedml_uniform_timecourse(inst["sedml_path"].read_text(encoding="utf-8"))
+
+        b_truth = ExperimentBroker(
+            t_xml,
+            p_xml,
+            sedml,
+            budget=NumericalBudget(max_perts=max(1, len(build_legal_action_menu(p_xml, sedml)))),
+        )
+        base_t = b_truth.get_baseline()
+        t_perts = []
+        actions_here = 0
+        for act in b_truth.action_menu:
+            ob = b_truth.request_perturbation(act["condition_id"])
+            if ob is not None:
+                actions_here += 1
+                t_perts.append((act["species"], act["condition_id"], ob))
+        total_actions_checked += actions_here
+
+        tc_cons = certify_stoichiometric_conservation_cliff(t_xml, b_truth.observations, require_jitter=True)
+        tc_caus = certify_perturbation_causal_cone_cliff(
+            t_xml,
+            base_t,
+            t_perts,
+            species_numerical_jitter=b_truth.jitter_by_cid["baseline"],
+            pert_numerical_jitters=b_truth.jitter_by_cid,
+            require_jitter=True,
+        )
+        if tc_cons["refuted"] or tc_cons["vetoed_invariants"] > 0:
+            cons_false_vetoes += max(1, int(tc_cons["vetoed_invariants"]))
+        if tc_caus["refuted"] or tc_caus["vetoed_pairs"] > 0:
+            causal_false_vetoes += max(1, int(tc_caus["vetoed_pairs"]))
+
+        cons_nonvac = max(0, int(tc_cons["tested_invariants"]) - int(tc_cons["vacuous_invariants"]))
+        caus_nonvac = max(0, int(tc_caus["tested_pairs"]) - int(tc_caus["vacuous_pairs"]))
+
+        cons_denominators["eligible"] += int(tc_cons["eligible_invariants"])
+        cons_denominators["tested"] += int(tc_cons["tested_invariants"])
+        cons_denominators["abstained"] += int(tc_cons["abstained_invariants"])
+        cons_denominators["vacuous"] += int(tc_cons["vacuous_invariants"])
+        cons_denominators["nonvacuous_tested"] += cons_nonvac
+        cons_denominators["vetoed"] += int(tc_cons["vetoed_invariants"])
+
+        causal_denominators["eligible"] += int(tc_caus["eligible_pairs"])
+        causal_denominators["tested"] += int(tc_caus["tested_pairs"])
+        causal_denominators["abstained"] += int(tc_caus["abstained_pairs"])
+        causal_denominators["vacuous"] += int(tc_caus["vacuous_pairs"])
+        causal_denominators["nonvacuous_tested"] += caus_nonvac
+        causal_denominators["vetoed"] += int(tc_caus["vetoed_pairs"])
+
+        per_model.append({
+            "model_id": mid,
+            "menu_actions_total": len(b_truth.action_menu),
+            "menu_actions_checked": actions_here,
+            "cons_refuted": bool(tc_cons["refuted"]),
+            "causal_refuted": bool(tc_caus["refuted"]),
+            "cons_tested": int(tc_cons["tested_invariants"]),
+            "cons_nonvacuous": cons_nonvac,
+            "causal_tested": int(tc_caus["tested_pairs"]),
+            "causal_nonvacuous": caus_nonvac,
+            "causal_abstained": int(tc_caus["abstained_pairs"]),
+        })
+
+    if cons_false_vetoes != 0 or causal_false_vetoes != 0:
+        raise AssertionError(
+            f"Pilot-10 full-menu truth shadow check detected false vetoes: "
+            f"cons={cons_false_vetoes}, causal={causal_false_vetoes}"
+        )
+
+    return {
+        "models_checked": len(pilot_models),
+        "total_actions_checked": total_actions_checked,
+        "cons_false_vetoes": cons_false_vetoes,
+        "causal_false_vetoes": causal_false_vetoes,
+        "cons_denominators": cons_denominators,
+        "causal_denominators": causal_denominators,
+        "per_model": per_model,
     }

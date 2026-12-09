@@ -12,7 +12,7 @@ import math
 import time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Callable
 
 import libsbml
 import networkx as nx
@@ -529,12 +529,15 @@ def simulate_sbml(
     atol: float = 1e-12,
     allow_stiff_fallback: bool = True,
     attempts_out: list[int] | None = None,
+    pre_attempt_cb: Callable[[int], bool] | None = None,
 ) -> dict[str, Any]:
     """
     Runs deterministic `libroadrunner` CVODE ODE simulation honoring SED-ML `initialTime`,
     `outputStartTime`, and `outputEndTime`, and returning BOTH species concentrations `[S]`
-    and physical species amounts `S`! If `attempts_out` is provided, appends `1` BEFORE each
-    integration attempt so callers accurately account for failed stiff retries too.
+    and physical species amounts `S`!
+    - If `pre_attempt_cb` is provided, calls `pre_attempt_cb(1)` BEFORE attempt 1 and `pre_attempt_cb(2)`
+      BEFORE attempt 2; if `pre_attempt_cb(2)` returns `False`, skips stiff fallback and re-raises attempt 1's error!
+    - If `attempts_out` is provided, appends `1` BEFORE each integration attempt.
     """
     t0_wall = time.perf_counter()
     rr = roadrunner.RoadRunner(sbml_xml)
@@ -569,12 +572,16 @@ def simulate_sbml(
         )
 
     used_stiff_fallback = False
+    if pre_attempt_cb is not None and not pre_attempt_cb(1):
+        raise RuntimeError("Simulation attempt 1 not admitted by pre_attempt_cb")
     try:
         if attempts_out is not None:
             attempts_out.append(1)
         arr = _run_window()
     except Exception:
         if not allow_stiff_fallback:
+            raise
+        if pre_attempt_cb is not None and not pre_attempt_cb(2):
             raise
         used_stiff_fallback = True
         rr.resetToOrigin()

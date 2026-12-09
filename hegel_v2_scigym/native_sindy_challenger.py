@@ -565,21 +565,39 @@ def run_classical_sindy_challenger(
             cand_xml, added_pids = _build_sbml_with_added_reactions(partial_xml, kept_rxns)
             if budget is not None:
                 sh = struct_hash_fn(cand_xml) if struct_hash_fn is not None else str(hash(cand_xml))
-                if not budget.charge_compile(sh) or not budget.charge_forward_sim(1):
+                admit_fn = getattr(budget, "admit_and_charge_forward_sim", budget.charge_forward_sim)
+                if not budget.charge_compile(sh) or not admit_fn(1):
                     budget_hit = True
                     break
-                can_retry = (budget.forward_sims + 1 <= budget.max_forward_sims) and (budget.cpu_sec() < budget.max_cpu_sec)
+                charged_attempts = 1
                 attempts_log: list[int] = []
+
+                def _pre_attempt(attempt_num: int) -> bool:
+                    nonlocal charged_attempts
+                    if attempt_num <= 1:
+                        return True
+                    if admit_fn(1):
+                        charged_attempts += 1
+                        return True
+                    return False
+
                 try:
-                    sim_res = simulate_sbml(cand_xml, sedml, max_points=51, allow_stiff_fallback=can_retry, attempts_out=attempts_log)
-                    extra_att = max(0, max(len(attempts_log), int(sim_res.get("sim_attempts", 1))) - 1)
-                    if extra_att > 0 and not budget.charge_forward_sim(extra_att):
+                    sim_res = simulate_sbml(
+                        cand_xml,
+                        sedml,
+                        max_points=51,
+                        allow_stiff_fallback=True,
+                        attempts_out=attempts_log,
+                        pre_attempt_cb=_pre_attempt,
+                    )
+                    extra_att = max(0, max(len(attempts_log), int(sim_res.get("sim_attempts", 1))) - charged_attempts)
+                    if extra_att > 0 and not admit_fn(extra_att):
                         budget_hit = True
                         break
                 except Exception:
-                    extra_failed = max(0, len(attempts_log) - 1)
+                    extra_failed = max(0, len(attempts_log) - charged_attempts)
                     if extra_failed > 0:
-                        budget.charge_forward_sim(extra_failed)
+                        admit_fn(extra_failed)
                     raise
             else:
                 simulate_sbml(cand_xml, sedml, max_points=51)
