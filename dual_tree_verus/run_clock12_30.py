@@ -61,17 +61,28 @@ def canonicalize_unique_accounts(raw_accounts: list[str]) -> list[str]:
 
 
 def compute_run_manifest_sha256(model: str, effort: str, cap_sec: float) -> str:
-    task_hashes = {}
+    pkg_dir = WORKTREE / "dual_tree_verus"
+    pinned_files = {}
+    for rel in (
+        "evaluator.py",
+        "docking_engine.py",
+        "tminus_proofs/tminus_lost_information_cliff.rs",
+        "tminus_proofs/tminus_allocator_bleed_cliff.rs",
+    ):
+        fp = pkg_dir / rel
+        pinned_files[rel] = hashlib.sha256(fp.read_bytes()).hexdigest() if fp.exists() else "MISSING"
     for name in sorted(TASKS_META.keys()):
         tf = TASKS_META[name]["task_file"]
-        task_hashes[name] = hashlib.sha256(tf.read_bytes()).hexdigest() if tf.exists() else "MISSING"
+        rf = TASKS_META[name]["ref_file"]
+        pinned_files[f"task:{name}"] = hashlib.sha256(tf.read_bytes()).hexdigest() if tf.exists() else "MISSING"
+        pinned_files[f"ref:{name}"] = hashlib.sha256(rf.read_bytes()).hexdigest() if rf.exists() else "MISSING"
     payload = json.dumps(
         {
             "model": model,
             "effort": effort,
             "cap_sec": round(float(cap_sec), 3),
             "arms_frozen": ALL_TEN_ARMS,
-            "task_hashes": task_hashes,
+            "pinned_files": pinned_files,
         },
         sort_keys=True,
     )
@@ -85,8 +96,9 @@ def _account_lock_path(canonical_acct: str) -> Path:
 
 def repair_torn_jsonl_tail(jsonl_path: Path) -> int:
     """
-    Repairs any unterminated or corrupt trailing fragment in a JSONL file by truncating back
-    to the last complete valid newline-terminated JSON object. Returns bytes truncated.
+    Repairs ONLY a trailing unterminated or corrupt line at the end of a JSONL file without
+    ever discarding valid newline-terminated episode rows that appear after an interior bad line!
+    Returns bytes truncated.
     """
     if not jsonl_path.exists():
         return 0
@@ -94,27 +106,26 @@ def repair_torn_jsonl_tail(jsonl_path: Path) -> int:
     if not raw:
         return 0
     lines = raw.splitlines(keepends=True)
-    good_end = 0
-    pos = 0
-    for ln in lines:
-        pos += len(ln)
-        if not ln.endswith(b"\n"):
-            break
-        try:
-            obj = json.loads(ln.decode("utf-8"))
-            if isinstance(obj, dict):
-                good_end = pos
-            else:
-                break
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            break
-    if good_end < len(raw):
+    # Trim strictly from the END only while the trailing line is unterminated or unparseable JSON dict
+    drop_bytes = 0
+    while lines:
+        last = lines[-1]
+        if last.endswith(b"\n"):
+            try:
+                obj = json.loads(last.decode("utf-8"))
+                if isinstance(obj, dict):
+                    break
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                pass
+        drop_bytes += len(last)
+        lines.pop()
+    if drop_bytes > 0:
+        new_len = len(raw) - drop_bytes
         with jsonl_path.open("r+b") as f:
-            f.truncate(good_end)
+            f.truncate(new_len)
             f.flush()
             os.fsync(f.fileno())
-        return len(raw) - good_end
-    return 0
+    return drop_bytes
 
 
 def append_jsonl_locked(jsonl_path: Path, row: dict) -> None:
@@ -133,10 +144,64 @@ def append_jsonl_locked(jsonl_path: Path, row: dict) -> None:
             fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
 
 
+def validate_episode_row(row: object, expected_manifest_sha256: Optional[str] = None) -> bool:
+    """Strict structural & accounting validation of one episode record (blocks 0-ticket or forged rows!)."""
+    if not isinstance(row, dict):
+        return False
+    if not all(k in row for k in REQUIRED_EP_KEYS):
+        return False
+    if row.get("complete") is not True:
+        return False
+    if expected_manifest_sha256 is not None and row.get("run_manifest_sha256") != expected_manifest_sha256:
+        return False
+    arm = row.get("arm")
+    task = row.get("task")
+    if not isinstance(arm, str) or arm not in ALL_TEN_ARMS:
+        return False
+    if not isinstance(task, str) or task not in TASKS_META:
+        return False
+    if row.get("project") != TASKS_META[task]["project"]:
+        return False
+    solved = row.get("solved")
+    tickets_used = row.get("tickets_used")
+    par2 = row.get("par2_sec")
+    tickets = row.get("tickets")
+    ct = row.get("causal_trace")
+    if not isinstance(solved, bool) or not isinstance(tickets_used, int) or isinstance(tickets_used, bool):
+        return False
+    if tickets_used not in (1, 2):
+        return False
+    if not isinstance(tickets, list) or len(tickets) != tickets_used:
+        return False
+    if not isinstance(ct, dict):
+        return False
+    if not isinstance(par2, (int, float)) or isinstance(par2, bool) or par2 < 0:
+        return False
+    any_acc = False
+    for tk in tickets:
+        if not isinstance(tk, dict):
+            return False
+        jsec = tk.get("joint_sec")
+        acc = tk.get("accepted")
+        if not isinstance(jsec, (int, float)) or isinstance(jsec, bool) or jsec < 0:
+            return False
+        if not isinstance(acc, bool):
+            return False
+        if acc:
+            any_acc = True
+    if solved != any_acc:
+        return False
+    if not solved and abs(float(par2) - 120.0) > 1e-6:
+        return False
+    if solved and float(par2) >= 120.0:
+        return False
+    return True
+
+
 def load_completed_episodes(jsonl_path: Path, expected_manifest_sha256: Optional[str] = None) -> dict[tuple[str, str], dict]:
     """
-    Safely loads validated completed episodes from JSONL:
-    - Ignores blank lines, corrupt lines, JSON `null`/non-dicts, incomplete rows, and manifest mismatches.
+    Safely loads strictly validated completed episodes from JSONL.
+    Ignores blank lines, corrupt lines, JSON `null`, non-string keys, 0-ticket rows, and manifest mismatches.
     """
     done: dict[tuple[str, str], dict] = {}
     if not jsonl_path.exists():
@@ -149,27 +214,17 @@ def load_completed_episodes(jsonl_path: Path, expected_manifest_sha256: Optional
             row = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if not isinstance(row, dict):
-            continue
-        if not all(k in row for k in REQUIRED_EP_KEYS):
-            continue
-        if row.get("complete") is not True:
-            continue
-        if expected_manifest_sha256 is not None and row.get("run_manifest_sha256") != expected_manifest_sha256:
-            continue
-        if row["arm"] not in ALL_TEN_ARMS or row["task"] not in TASKS_META:
-            continue
-        if not isinstance(row["causal_trace"], dict) or not isinstance(row["tickets"], list):
+        if not validate_episode_row(row, expected_manifest_sha256=expected_manifest_sha256):
             continue
         done[(row["arm"], row["task"])] = row
     return done
 
 
 def summarize_tournament(episodes: list[dict], arms: list[str], tasks: list[str], total_wall_sec: float) -> dict:
-    # Deduplicate by (arm, task) keeping latest validated record
+    # Deduplicate by (arm, task) keeping ONLY strictly validated episode records!
     dedup: dict[tuple[str, str], dict] = {}
     for ep in episodes:
-        if isinstance(ep, dict) and "arm" in ep and "task" in ep:
+        if validate_episode_row(ep, expected_manifest_sha256=None):
             dedup[(ep["arm"], ep["task"])] = ep
 
     unique_arms = list(dict.fromkeys(arms))

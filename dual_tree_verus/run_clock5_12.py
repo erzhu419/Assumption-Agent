@@ -41,6 +41,8 @@ def main():
     ap.add_argument("--arm", default="Flat_Reflexion")
     ap.add_argument("--cap-sec", type=float, default=30.0)
     args = ap.parse_args()
+    if args.cap_sec <= 0.0 or args.cap_sec > 30.0:
+        raise SystemExit(f"ERROR: Round 7 frozen per-ticket cap must be in (0, 30.0]s (got {args.cap_sec}).")
 
     canonical_acct = os.path.realpath(args.codex_home)
     lock_fp = _account_lock_path(canonical_acct)
@@ -74,7 +76,14 @@ def main():
                     solved_cnt += 1
                 for tk in ep["tickets"]:
                     total_quotes += 1
-                    if tk["within_cap"] and (3.0 <= tk["joint_sec"] <= args.cap_sec):
+                    is_valid_quote = (
+                        bool(tk.get("within_cap"))
+                        and tk.get("timed_out_stage") == "none"
+                        and (3.0 <= float(tk.get("joint_sec", 0.0)) <= args.cap_sec)
+                        and int(tk.get("response_bytes", 0)) > 0
+                        and float(tk.get("verus_sec", 0.0)) > 0.0
+                    )
+                    if is_valid_quote:
                         valid_in_price_window += 1
                 t1, t2 = ep["tickets"][0], ep["tickets"][1]
                 print(

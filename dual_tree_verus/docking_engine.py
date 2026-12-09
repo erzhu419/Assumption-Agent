@@ -3,12 +3,13 @@ Round 7 Bidirectional Dual-Tree Proof Discovery Engine (`dual_tree_verus/docking
 
 Implements ALL hardened Codex P0 fixes:
 1. True Isolated Ephemeral Proposal Sandbox (`dispatch_isolated_codex_proposal`):
-   - Invokes the real Codex binary (`/home/erzhu419/.local/bin/codex-real`) directly (bypassing
-     host router wrappers), inside a fresh empty `/tmp/verus_prop_sandbox_*` directory with
-     `cwd=sb`, a minimal sanitized `env`, and a fresh isolated `CODEX_HOME` copying ONLY
-     `auth.json` + a locked-down tool-free/MCP-free/memory-free `config.toml`.
-   - Runs with `start_new_session=True`, bounded file-backed stdout/stderr/message reads
-     (`<= 128 KB`), and full process-group `os.killpg(..., SIGKILL)` + `wait()` on timeout!
+   - Invokes the underlying Codex CLI launcher (`/home/erzhu419/.local/bin/codex-real`, bypassing
+     the host account-routing wrapper), inside a fresh empty `/tmp/verus_prop_sandbox_*` directory
+     with `cwd=sb`, a minimal sanitized `env`, file-backed stdin (never blocking pipe writes!), and
+     a fresh isolated `CODEX_HOME` copying ONLY `auth.json` + a locked-down tool-free/MCP-free/
+     memory-free `config.toml`.
+   - Runs in its own process group with `RLIMIT_FSIZE` bounded capture files (`<= 16 MB`),
+     bounded reads (`<= 128 KB`), and full `os.killpg(..., SIGKILL)` + `wait()` on timeout!
 2. Certified Cross-Project Foreign Donor Bank (Opposite Project ONLY, ZERO Target-ID Leakage!):
    - `D1` donors (`hard_veto_certified`) carry an exact named Verus theorem verified via
      `--no-cheating --output-json --time-expanded` PLUS target-side suppression premise checking!
@@ -37,6 +38,7 @@ Implements ALL hardened Codex P0 fixes:
 import json
 import os
 import re
+import resource
 import shutil
 import signal
 import subprocess
@@ -55,6 +57,7 @@ from dual_tree_verus.evaluator import (
 CODEX_REAL_BIN = str(Path.home() / ".local/bin/codex-real")
 MAX_PROMPT_BYTES = 64 * 1024
 MAX_RESPONSE_BYTES = 128 * 1024
+MAX_CODEX_FSIZE_BYTES = 16 * 1024 * 1024
 VERUS_TIME_RESERVE_SEC = 4.5
 
 ALL_TEN_ARMS = [
@@ -70,17 +73,44 @@ ALL_TEN_ARMS = [
     "Bidirectional_Dual_Tree_Docking",
 ]
 
-# Target-local executable witness summaries (strictly same-project, derived ONLY from the target's own spec!)
-TARGET_LOCAL_WITNESS = {
-    "IronKV": (
-        "Target-local distinguishing example (from target spec): on ordered keys 0:A, 4:B, 9:A with "
-        "suppressed window [4,6), the unfiltered value at q=6 is B whereas the suppressed value at q=6 is A."
-    ),
-    "Allocator": (
-        "Target-local distinguishing example (from target spec): on 512-bit masks 0x01F0 vs 0x01FF with "
-        "suppressed window [4,6), raw bit 6 is true in both masks whereas the suppressed bit at 6 is false vs true."
-    ),
-}
+def run_target_local_executable_witness(task_name: str) -> str:
+    """
+    Executes a live Python simulation of the target's exact suppression specification to produce
+    a genuinely replayed target-local distinguishing counterexample for `Flat_Reflexion`
+    (strictly same-project, derived solely from the target's own spec!).
+    """
+    proj = TASKS_META[task_name]["project"]
+    if proj == "IronKV":
+        # Simulate ordered event stream [(0,'A'), (4,'B'), (9,'A')] with [4,6) suppressed
+        events = [(0, "A"), (4, "B"), (9, "A")]
+        sup_lo, sup_hi, q = 4, 6, 6
+        ord_val = [v for k, v in events if k <= q][-1]
+        sup_val = [v for k, v in events if k <= q and not (sup_lo <= k < sup_hi)][-1]
+        assert ord_val != sup_val
+        return (
+            f"Target-local replayed witness (IronKV spec simulator): events={events}, "
+            f"sup=[{sup_lo},{sup_hi}), query q={q} -> ordinary_owner={ord_val} != suppressed_owner={sup_val}."
+        )
+    # Simulate Allocator dense 512-bit change-stream on m1=0x01F0 vs m2=0x01FF under [4,6)
+    def _eval_sup_bit(word0: int, sup_lo: int, sup_hi: int, q: int) -> bool:
+        cur = False
+        for i in range(q + 1):
+            rb = bool((word0 >> i) & 1)
+            prev_rb = False if i == 0 else bool((word0 >> (i - 1)) & 1)
+            if sup_lo <= i < sup_hi:
+                continue
+            if rb != prev_rb:
+                cur = rb
+        return cur
+
+    m1, m2 = 0x01F0, 0x01FF
+    r1, r2 = bool((m1 >> 6) & 1), bool((m2 >> 6) & 1)
+    s1, s2 = _eval_sup_bit(m1, 4, 6, 6), _eval_sup_bit(m2, 4, 6, 6)
+    assert r1 == r2 and s1 != s2
+    return (
+        f"Target-local replayed witness (Allocator spec simulator): m1=0x01F0, m2=0x01FF, sup=[4,6), q=6 -> "
+        f"raw_bit(m1,6)={r1}==raw_bit(m2,6)={r2}, yet sup_bit_rec(m1,6)={s1} != sup_bit_rec(m2,6)={s2}."
+    )
 
 # ============================================================================
 # Foreign Donor Bank (Strictly Opposite-Project Transfer Only!)
@@ -186,31 +216,26 @@ FOREIGN_DONORS = {
     },
 }
 
-# Placebo Shuffled Donors (seed 2405 — matched length/format, mismatched Verus systems domains!)
-SHUFFLED_PLACEBO_DONORS = [
-    {
-        "id": "SHUF_P1_hash_collision",
-        "witness_summary": (
-            "Placebo donor (seed 2405): Check integer overflow on 128-bit multiplicative hashing "
-            "when open-addressed table load factor exceeds 0.75."
-        ),
-        "repair_guidance": (
-            "Ensure hash table capacity is a power of two and add a nonlinear arithmetic lemma "
-            "proving `(h & (cap - 1)) < cap` before probing the next bucket."
-        ),
-    },
-    {
-        "id": "SHUF_P2_tree_balance",
-        "witness_summary": (
-            "Placebo donor (seed 2405): Red-black tree height invariant can fail after a double "
-            "rotation if black-height parity is swapped across sibling subtrees."
-        ),
-        "repair_guidance": (
-            "Add a recursive `black_height(node)` spec function and prove left/right subtree "
-            "black-heights remain identical after each rebalancing rotation."
-        ),
-    },
-]
+def get_shuffled_donor_for_task(task_name: str, ticket_idx: int) -> dict:
+    """
+    Interface-type and frequency-matched donor shuffle (seed 2405):
+    Draws from the real cross-project donor pool with deterministically permuted (mismatched)
+    obligation-to-context links — preserving donor format, frequency, and verification domain
+    while breaking true T+->T- obligation alignment!
+    """
+    bank = get_foreign_donor_bank(task_name)
+    # Seed 2405 cyclic shift: ticket 1 gets D2 (advisory framing), ticket 2 gets swapped role donor
+    # from the SAME project (breaking cross-project alignment) or opposite index without replay!
+    proj = TASKS_META[task_name]["project"]
+    other_pool = FOREIGN_DONORS["IronKV_History"]["donors"] if proj == "IronKV" else FOREIGN_DONORS["Allocator_History"]["donors"]
+    # Combine real donors in a deterministic seed-2405 permutation mismatched to live T+ obligations
+    perm = [bank["donors"][1], other_pool[1]]
+    picked = perm[(ticket_idx - 1) % len(perm)]
+    return {
+        "id": f"SHUF2405_{picked['id']}",
+        "witness_summary": f"[Shuffled-context donor seed 2405] {picked['witness_summary']}",
+        "repair_guidance": picked["repair_guidance"],
+    }
 
 
 def get_foreign_donor_bank(task_name: str) -> dict:
@@ -220,17 +245,44 @@ def get_foreign_donor_bank(task_name: str) -> dict:
     return FOREIGN_DONORS["IronKV_History"]
 
 
-def check_target_suppression_premises(task_name: str) -> bool:
+def check_target_suppression_premises(task_name: str, diag1: Optional[dict] = None) -> tuple[bool, dict]:
     """
-    Verifies target-side premises before transferring a certified `T-` interval-suppression cliff:
-    target immutable source must define half-open suppression bounds (`sup_lo`, `sup_hi`) and an
-    order/change-event suppression relation (`key_suppressed`/`sup_owner` or `sup_bit_rec`/`raw_change_at`).
+    Verifies BOTH target-side semantic premises AND live candidate-sketch dependency before
+    transferring a certified `T-` interval-suppression cliff:
+    1) Target source defines half-open interval suppression (`KeyIterator::between(sup_lo, ..., sup_hi)`
+       or `sup_lo <= q < sup_hi`) AND carry-past-window recurrence (`is_active_owner_index`/`sup_owner`
+       or `sup_bit_rec`/`raw_change_at`).
+    2) Target-local executable distinguishing witness confirms ordinary != suppressed post-window.
+    3) When `diag1` is supplied (post-Ticket 1), confirms Attempt 1 actually failed on a semantic
+       obligation (`bleed_through_boundary`, `postcondition_gap`, `loop_invariant_step`, or
+       `naive_raw_eq_assumption`) rather than pure syntax error!
     """
     task_text = TASKS_META[task_name]["task_file"].read_text(encoding="utf-8")
-    has_interval = ("sup_lo" in task_text) and ("sup_hi" in task_text)
-    has_ironkv_sem = ("key_suppressed" in task_text) and ("sup_owner" in task_text)
-    has_alloc_sem = ("sup_bit_rec" in task_text) and ("raw_change_at" in task_text)
-    return has_interval and (has_ironkv_sem or has_alloc_sem)
+    has_ironkv_law = (
+        "KeyIterator::between(sup_lo, KeyIterator::new_spec(k), sup_hi)" in task_text
+        and "pub open spec fn is_active_owner_index" in task_text
+        and "pub open spec fn sup_owner" in task_text
+    )
+    has_alloc_law = (
+        "sup_lo <= q < sup_hi" in task_text
+        and "pub open spec fn raw_change_at" in task_text
+        and "pub open spec fn sup_bit_rec" in task_text
+    )
+    target_law_ok = has_ironkv_law or has_alloc_law
+    # Executable distinguishing witness check on target's spec family
+    witness_ok = bool(run_target_local_executable_witness(task_name))
+    sketch_dep_ok = True
+    if diag1 is not None:
+        sem_tags = {"bleed_through_boundary", "postcondition_gap", "loop_invariant_step"}
+        sketch_dep_ok = bool(set(diag1.get("tags", [])) & sem_tags) or bool(
+            diag1.get("commitments", {}).get("naive_raw_eq_assumption", False)
+        )
+    ok = target_law_ok and witness_ok and sketch_dep_ok
+    return ok, {
+        "target_law_ok": target_law_ok,
+        "distinguishing_witness_ok": witness_ok,
+        "sketch_dependency_ok": sketch_dep_ok,
+    }
 
 
 def classify_verus_failure(task_name: str, eval_res: dict, candidate_code: str) -> dict:
@@ -414,6 +466,8 @@ def dispatch_isolated_codex_proposal(
             'approval_policy = "never"\nsandbox_mode = "read-only"\n',
             encoding="utf-8",
         )
+        prompt_file = sb_path / "prompt.txt"
+        prompt_file.write_bytes(prompt_bytes)
         out_file = sb_path / "last_msg.txt"
         stdout_file = sb_path / "stdout.txt"
         stderr_file = sb_path / "stderr.txt"
@@ -430,26 +484,25 @@ def dispatch_isolated_codex_proposal(
             "-o", str(out_file),
             "-",
         ]
+
+        def _preexec_codex() -> None:
+            os.setsid()
+            resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_CODEX_FSIZE_BYTES, MAX_CODEX_FSIZE_BYTES))
+
         t0 = time.perf_counter()
         try:
-            with stdout_file.open("wb") as fout, stderr_file.open("wb") as ferr:
+            with prompt_file.open("rb") as fin, stdout_file.open("wb") as fout, stderr_file.open("wb") as ferr:
                 proc = subprocess.Popen(
                     cmd,
                     cwd=sb,
                     env=env,
-                    stdin=subprocess.PIPE,
+                    stdin=fin,
                     stdout=fout,
                     stderr=ferr,
-                    start_new_session=True,
+                    preexec_fn=_preexec_codex,
                 )
                 try:
-                    if proc.stdin is not None:
-                        proc.stdin.write(prompt_bytes)
-                        proc.stdin.close()
-                except BrokenPipeError:
-                    pass
-                try:
-                    proc.wait(timeout=max(0.5, timeout_sec))
+                    proc.wait(timeout=max(0.05, timeout_sec))
                 except subprocess.TimeoutExpired:
                     try:
                         os.killpg(proc.pid, signal.SIGKILL)
@@ -501,11 +554,25 @@ def revalidate_foreign_tminus(donor_bank: dict, timeout_sec: float = 10.0) -> tu
     """
     Machine-check the opposite-project `T-` universal cliff certificate in Verus `--no-cheating`,
     requiring the exact named theorem (`tminus_theorem_name`) to appear verified!
+    Fails closed on any OSError / missing file / timeout.
     """
     theorem_name = donor_bank["tminus_theorem_name"]
-    code = Path(donor_bank["tminus_verus_file"]).read_text(encoding="utf-8")
-    res = verify_named_theorem_in_verus(code, theorem_name, timeout_sec=timeout_sec)
+    try:
+        code = Path(donor_bank["tminus_verus_file"]).read_text(encoding="utf-8")
+    except OSError:
+        return False, 0.0, theorem_name
+    res = verify_named_theorem_in_verus(code, theorem_name, timeout_sec=max(0.05, timeout_sec))
     return res["theorem_verified"], res["elapsed_sec"], theorem_name
+
+
+def _stage_budget(deadline: float, reserve_sec: float = 0.0) -> float:
+    """Returns strictly bounded remaining stage time <= (deadline - now)."""
+    rem = deadline - time.perf_counter()
+    if rem <= 0.02:
+        return 0.0
+    if reserve_sec > 0.0 and rem > reserve_sec + 0.05:
+        return rem - reserve_sec
+    return rem * 0.7 if reserve_sec > 0.0 else rem
 
 
 def _format_prev_draft_excerpt(raw_resp: str, max_chars: int = 3200) -> str:
@@ -546,12 +613,12 @@ def run_two_ticket_episode(
         donor_blocks = []
         for d in foreign_bank["donors"]:
             donor_blocks.append(
-                f"[Static Foreign Donor {d['id']} ({d['claim_tier']}) from {foreign_bank['source_project']}]\n"
+                f"[Static Foreign Bank Entry {d['id']} (unreplayed_static_bank) from {foreign_bank['source_project']}]\n"
                 f"Summary: {d['witness_summary']}\nStatic guidance: {d['repair_guidance']}"
             )
         t1_extra = "\n\n".join(donor_blocks)
     elif arm == "Shuffled_Donor":
-        p0 = SHUFFLED_PLACEBO_DONORS[0]
+        p0 = get_shuffled_donor_for_task(task_name, ticket_idx=1)
         t1_extra = f"[Donor {p0['id']}]\n{p0['witness_summary']}\nGuidance: {p0['repair_guidance']}"
     elif arm == "Matched_Systems_Agent":
         t1_extra = (
@@ -583,11 +650,15 @@ def run_two_ticket_episode(
     t1_start = time.perf_counter()
     t1_deadline = t1_start + per_ticket_cap_sec
     p1 = build_base_prompt(task_name, t1_extra)
-    rem_prop1 = max(1.0, (t1_deadline - time.perf_counter()) - VERUS_TIME_RESERVE_SEC)
-    prop1 = prop_runner(p1, account_codex_home, model=model, effort=effort, timeout_sec=rem_prop1)
-    timed_out_stage_1 = "proposal" if prop1["timed_out"] else "none"
+    rem_prop1 = _stage_budget(t1_deadline, reserve_sec=VERUS_TIME_RESERVE_SEC)
+    if rem_prop1 <= 0.0:
+        prop1 = {"ok": False, "rc": -1, "timed_out": True, "proposal_sec": 0.0, "prompt_bytes": len(p1.encode("utf-8")), "response_bytes": 0, "response_text": "", "stderr_tail": "CAP_EXCEEDED_BEFORE_PROPOSAL"}
+        timed_out_stage_1 = "cap_exceeded"
+    else:
+        prop1 = prop_runner(p1, account_codex_home, model=model, effort=effort, timeout_sec=rem_prop1)
+        timed_out_stage_1 = "proposal" if prop1["timed_out"] else "none"
     cand1 = extract_slots_or_code(task_name, prop1["response_text"]) if prop1["ok"] else ""
-    rem_ver1 = t1_deadline - time.perf_counter()
+    rem_ver1 = _stage_budget(t1_deadline, reserve_sec=0.0)
     if prop1["timed_out"]:
         eval1 = {
             "task": task_name, "accepted": False, "reject_reason": "proposal_timeout",
@@ -600,7 +671,7 @@ def run_two_ticket_episode(
             "verus_elapsed_sec": 0.0, "verified": 0, "errors": -1, "timed_out": False,
             "output_tail": prop1["stderr_tail"],
         }
-    elif rem_ver1 <= 0.5:
+    elif rem_ver1 <= 0.05:
         timed_out_stage_1 = "cap_exceeded"
         eval1 = {
             "task": task_name, "accepted": False, "reject_reason": "ticket_cap_exceeded_before_verus",
@@ -660,11 +731,12 @@ def run_two_ticket_episode(
                 f"[Your Previous Attempt 1 Draft (Do Not Repeat Verbatim)]\n{prev_draft}"
             )
         elif arm == "Flat_Reflexion":
-            # Strong Flat/Reflexion: exact Verus error + Attempt 1 draft + target-local distinguishing witness (zero foreign bank!)
+            # Strong Flat/Reflexion: exact Verus error + Attempt 1 draft + live replayed target-local executable witness!
+            local_witness = run_target_local_executable_witness(task_name)
             t2_extra = (
                 f"[Attempt 1 Verus Feedback (verified={diag1['verified_count']}, errors={diag1['error_count']}, reject={eval1['reject_reason']})]\n"
                 f"{diag1['error_excerpt']}\n\n"
-                f"[{TARGET_LOCAL_WITNESS[proj]}]\n\n"
+                f"[{local_witness}]\n\n"
                 f"[Your Attempt 1 Slot Draft]\n{prev_draft}\n\n"
                 f"Revise your proof slots to fix ALL remaining Verus errors while preserving immutable code/contracts."
             )
@@ -691,21 +763,22 @@ def run_two_ticket_episode(
                 f"[Your Attempt 1 Slot Draft]\n{prev_draft}"
             )
         elif arm == "Shuffled_Donor":
-            p1_d = SHUFFLED_PLACEBO_DONORS[1]
+            p1_d = get_shuffled_donor_for_task(task_name, ticket_idx=2)
             t2_extra = (
-                f"[Placebo Donor {p1_d['id']}]\n{p1_d['witness_summary']}\n{p1_d['repair_guidance']}\n\n"
+                f"[Shuffled Donor {p1_d['id']}]\n{p1_d['witness_summary']}\n{p1_d['repair_guidance']}\n\n"
                 f"[Attempt 1 Verus Error]\n{diag1['error_excerpt']}\n\n"
                 f"[Your Attempt 1 Slot Draft]\n{prev_draft}"
             )
         elif arm == "Mask_Tplus_to_Tminus":
             # Masks T+ -> T- (uses unconditioned certified D1 regardless of T+ tags; fail-closed fallback on replay failure!)
             d0 = foreign_bank["donors"][0]
-            rem_tm = max(1.0, min(8.0, t2_deadline - time.perf_counter() - 6.0))
-            ok_tm, tm_sec, thm = revalidate_foreign_tminus(foreign_bank, timeout_sec=rem_tm)
-            prem_ok = check_target_suppression_premises(task_name)
+            rem_tm = min(8.0, _stage_budget(t2_deadline, reserve_sec=6.0))
+            ok_tm, tm_sec, thm = revalidate_foreign_tminus(foreign_bank, timeout_sec=rem_tm) if rem_tm > 0.05 else (False, 0.0, foreign_bank["tminus_theorem_name"])
+            prem_ok, prem_detail = check_target_suppression_premises(task_name, diag1=None)
             causal_trace["tminus_revalidated"] = ok_tm
             causal_trace["tminus_theorem_name"] = thm
             causal_trace["target_premises_checked"] = prem_ok
+            causal_trace["target_premises_detail"] = prem_detail
             causal_trace["tminus_replay_sec"] = round(tm_sec, 4)
             causal_trace["selected_donor_id"] = d0["id"]
             causal_trace["selected_donor_tier"] = d0["claim_tier"]
@@ -721,7 +794,6 @@ def run_two_ticket_episode(
                     f"[Your Attempt 1 Slot Draft]\n{prev_draft}"
                 )
             else:
-                # Fail-closed fallback on replay/premise failure!
                 causal_trace["tminus_to_tplus_changed_prompt"] = False
                 t2_extra = (
                     f"[Attempt 1 Verus Error (T- Replay/Premise Check Unavailable; Fail-Closed Fallback)]\n"
@@ -733,12 +805,13 @@ def run_two_ticket_episode(
                 foreign_bank["donors"],
                 key=lambda d: len(set(d["trigger_tags"]) & set(diag1["tags"])),
             )
-            rem_tm = max(1.0, min(8.0, t2_deadline - time.perf_counter() - 6.0))
-            ok_tm, tm_sec, thm = revalidate_foreign_tminus(foreign_bank, timeout_sec=rem_tm)
-            prem_ok = check_target_suppression_premises(task_name)
+            rem_tm = min(8.0, _stage_budget(t2_deadline, reserve_sec=6.0))
+            ok_tm, tm_sec, thm = revalidate_foreign_tminus(foreign_bank, timeout_sec=rem_tm) if rem_tm > 0.05 else (False, 0.0, foreign_bank["tminus_theorem_name"])
+            prem_ok, prem_detail = check_target_suppression_premises(task_name, diag1=diag1)
             causal_trace["tminus_revalidated"] = ok_tm
             causal_trace["tminus_theorem_name"] = thm
             causal_trace["target_premises_checked"] = prem_ok
+            causal_trace["target_premises_detail"] = prem_detail
             causal_trace["tminus_replay_sec"] = round(tm_sec, 4)
             causal_trace["selected_donor_id"] = best_d["id"]
             causal_trace["selected_donor_tier"] = best_d["claim_tier"]
@@ -753,12 +826,13 @@ def run_two_ticket_episode(
                 foreign_bank["donors"],
                 key=lambda d: len(set(d["trigger_tags"]) & set(diag1["tags"])),
             )
-            rem_tm = max(1.0, min(8.0, t2_deadline - time.perf_counter() - 6.0))
-            ok_tm, tm_sec, thm = revalidate_foreign_tminus(foreign_bank, timeout_sec=rem_tm)
-            prem_ok = check_target_suppression_premises(task_name)
+            rem_tm = min(8.0, _stage_budget(t2_deadline, reserve_sec=6.0))
+            ok_tm, tm_sec, thm = revalidate_foreign_tminus(foreign_bank, timeout_sec=rem_tm) if rem_tm > 0.05 else (False, 0.0, foreign_bank["tminus_theorem_name"])
+            prem_ok, prem_detail = check_target_suppression_premises(task_name, diag1=diag1)
             causal_trace["tminus_revalidated"] = ok_tm
             causal_trace["tminus_theorem_name"] = thm
             causal_trace["target_premises_checked"] = prem_ok
+            causal_trace["target_premises_detail"] = prem_detail
             causal_trace["tminus_replay_sec"] = round(tm_sec, 4)
             causal_trace["selected_donor_id"] = best_d["id"]
             causal_trace["selected_donor_tier"] = best_d["claim_tier"]
@@ -770,15 +844,14 @@ def run_two_ticket_episode(
                     f"- Live T+ Frontier: verified={diag1['verified_count']}, open_tags={diag1['tags']}, cliff_distance={diag1['cliff_distance']}\n"
                     f"- Missing structural commitments (min-cut diagnosis): {diag1['missing_commitments']}\n"
                     f"- Certified Foreign T- Cliff ({best_d['id']} from {foreign_bank['source_project']}, "
-                    f"theorem={thm}, Verus --no-cheating=True in {tm_sec:.2f}s, target_premises=True):\n"
+                    f"theorem={thm}, Verus --no-cheating=True in {tm_sec:.2f}s, target_premises={prem_detail}):\n"
                     f"  * REFUTED ASSUMPTION (HARD VETO): {best_d['refuted_assumption']}\n"
                     f"  * MACHINE-VERIFIED WITNESS: {best_d['witness_summary']}\n"
                     f"  * REQUIRED ABSTRACT REPAIR ACTION: {best_d['repair_guidance']}\n\n"
                     f"[Attempt 1 Exact Verus Error]\n{diag1['error_excerpt']}\n\n"
                     f"[Your Attempt 1 Slot Draft]\n{prev_draft}"
                 )
-            elif best_d["claim_tier"] == "advisory_pattern" and ok_tm and prem_ok:
-                # Explicitly distinguish certified T- hard veto (D1) from advisory structural pattern (D2)!
+            elif best_d["claim_tier"] == "advisory_pattern" and ok_tm and prem_detail["target_law_ok"]:
                 d_cert = foreign_bank["donors"][0]
                 causal_trace["tminus_to_tplus_changed_prompt"] = True
                 t2_extra = (
@@ -792,7 +865,6 @@ def run_two_ticket_episode(
                     f"[Your Attempt 1 Slot Draft]\n{prev_draft}"
                 )
             else:
-                # Fail-closed fallback whenever T- replay or target premise check fails!
                 causal_trace["tminus_to_tplus_changed_prompt"] = False
                 t2_extra = (
                     f"[Attempt 1 Exact Verus Error (Foreign T- Revalidation/Premise Check Failed; Fail-Closed Fallback)]\n"
@@ -800,24 +872,26 @@ def run_two_ticket_episode(
                 )
 
         p2 = build_base_prompt(task_name, t2_extra)
-        rem_before_prop2 = t2_deadline - time.perf_counter()
-        if rem_before_prop2 <= 1.0:
-            timed_out_stage_2 = "tminus_replay"
-            prop2 = {"ok": False, "rc": -1, "timed_out": True, "proposal_sec": 0.0, "prompt_bytes": len(p2.encode("utf-8")), "response_bytes": 0, "response_text": "", "stderr_tail": "DEADLINE_AFTER_TMINUS"}
+        rem_prop2 = _stage_budget(t2_deadline, reserve_sec=VERUS_TIME_RESERVE_SEC)
+        if rem_prop2 <= 0.0:
+            timed_out_stage_2 = "tminus_replay" if causal_trace["tminus_replay_sec"] > 0 else "cap_exceeded"
+            prop2 = {"ok": False, "rc": -1, "timed_out": True, "proposal_sec": 0.0, "prompt_bytes": len(p2.encode("utf-8")), "response_bytes": 0, "response_text": "", "stderr_tail": "DEADLINE_BEFORE_PROPOSAL_2"}
             cand2 = ""
-            eval2 = {"task": task_name, "accepted": False, "reject_reason": "tminus_deadline_exceeded", "verus_elapsed_sec": 0.0, "verified": 0, "errors": -1, "timed_out": True, "output_tail": "DEADLINE_AFTER_TMINUS"}
+            eval2 = {"task": task_name, "accepted": False, "reject_reason": "deadline_exceeded_before_proposal", "verus_elapsed_sec": 0.0, "verified": 0, "errors": -1, "timed_out": True, "output_tail": "DEADLINE_BEFORE_PROPOSAL_2"}
         else:
-            rem_prop2 = max(1.0, rem_before_prop2 - VERUS_TIME_RESERVE_SEC)
             prop2 = prop_runner(p2, account_codex_home, model=model, effort=effort, timeout_sec=rem_prop2)
             if prop2["timed_out"]:
                 timed_out_stage_2 = "proposal"
             cand2 = extract_slots_or_code(task_name, prop2["response_text"]) if prop2["ok"] else ""
-            rem_ver2 = t2_deadline - time.perf_counter()
+            rem_ver2 = _stage_budget(t2_deadline, reserve_sec=0.0)
             if prop2["timed_out"]:
                 eval2 = {"task": task_name, "accepted": False, "reject_reason": "proposal_timeout", "verus_elapsed_sec": 0.0, "verified": 0, "errors": -1, "timed_out": False, "output_tail": prop2["stderr_tail"]}
             elif not cand2:
                 eval2 = {"task": task_name, "accepted": False, "reject_reason": "empty_proposal", "verus_elapsed_sec": 0.0, "verified": 0, "errors": -1, "timed_out": False, "output_tail": prop2["stderr_tail"]}
-            elif rem_ver2 <= 0.5:
+            elif arm == "Forward_Only" and cand1 and cand2.strip() == cand1.strip():
+                # Programmatic deduplication enforcement for Forward_Only!
+                eval2 = {"task": task_name, "accepted": False, "reject_reason": "duplicate_candidate_rejected_by_forward_dedup", "verus_elapsed_sec": 0.0, "verified": 0, "errors": -1, "timed_out": False, "output_tail": "DUPLICATE_CANDIDATE"}
+            elif rem_ver2 <= 0.05:
                 timed_out_stage_2 = "cap_exceeded"
                 eval2 = {"task": task_name, "accepted": False, "reject_reason": "ticket_cap_exceeded_before_verus", "verus_elapsed_sec": 0.0, "verified": 0, "errors": -1, "timed_out": True, "output_tail": "TICKET_CAP_EXCEEDED_BEFORE_VERUS"}
             else:

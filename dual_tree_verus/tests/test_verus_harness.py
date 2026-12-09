@@ -76,7 +76,8 @@ def test_opposite_project_donor_firewall_and_zero_target_identifier_leakage():
     for name, meta in TASKS_META.items():
         bank = get_foreign_donor_bank(name)
         assert bank["source_project"] != meta["project"], f"Same-project donor leak on {name}!"
-        assert check_target_suppression_premises(name) is True
+        prem_ok, prem_detail = check_target_suppression_premises(name)
+        assert prem_ok is True and prem_detail["target_law_ok"] and prem_detail["distinguishing_witness_ok"]
         ok, dt, thm = revalidate_foreign_tminus(bank)
         assert ok and dt < 10.0 and thm == bank["tminus_theorem_name"]
 
@@ -115,6 +116,7 @@ def test_security_bypass_mutants_rejected_statically():
         ("while_cond_extend", "MA_sup_any_set", ma1_bare.replace("// <<< PROOF_SLOT:ANY_INV >>>", "&& false\ndecreases 8 - i,")),
         ("inline_exec_return", "MA_sup_any_set", ma1_bare.replace("/* PROOF_SLOT_INLINE_5 */", "return false;")),
         ("inv_semicolon", "MA_sup_any_set", ma1_bare.replace("// <<< PROOF_SLOT:ANY_INV >>>", "invariant true;")),
+        ("helper_non_proof_item", "IR_sup_almost_all_keys_agree", ir1_bare.replace("// <<< PROOF_SLOT:PROOF_HELPER_ZONE >>>", "const X: usize = 1;")),
     ]
     for label, task, code in cases:
         ok, reason, _ = check_candidate_immutability_and_safety(task, code)
@@ -159,9 +161,22 @@ def test_fail_closed_tminus_fallback_and_monotonic_cap_in_memory(monkeypatch):
             "prompt_bytes": len(prompt), "response_bytes": 0, "response_text": "", "stderr_tail": "CODEX_TIMEOUT_KILLPG",
         }
 
-    ep_to = run_two_ticket_episode("Best_of_2", "IR_sup_almost_all_keys_agree", "/tmp", per_ticket_cap_sec=6.0, proposal_fn=timeout_prop)
+    ep_to = run_two_ticket_episode("Best_of_2", "IR_sup_almost_all_keys_agree", "/tmp", per_ticket_cap_sec=0.2, proposal_fn=timeout_prop)
     assert ep_to["tickets"][0]["timed_out_stage"] == "proposal"
     assert ep_to["tickets"][0]["within_cap"] is False
+    # Proposal timeout allowance MUST NEVER exceed the 0.2s ticket cap!
+    assert ep_to["tickets"][0]["proposal_sec"] <= 0.2
+
+    # Forward_Only MUST programmatically reject identical duplicate Ticket 2 candidate!
+    def dup_prop(prompt, acct, model="m", effort="low", timeout_sec=10.0):
+        return {
+            "ok": True, "rc": 0, "timed_out": False, "proposal_sec": 0.05,
+            "prompt_bytes": len(prompt), "response_bytes": 25,
+            "response_text": "<<<SLOT:TARGET_PROOF_BODY>>>\nassert(true);\n<<<END_SLOT>>>",
+            "stderr_tail": "",
+        }
+    ep_fwd = run_two_ticket_episode("Forward_Only", "IR_sup_almost_all_keys_agree", "/tmp", per_ticket_cap_sec=15.0, proposal_fn=dup_prop)
+    assert ep_fwd["tickets"][1]["reject_reason"] == "duplicate_candidate_rejected_by_forward_dedup"
 
 
 def test_account_alias_dedup_torn_tail_resume_and_partial_matrix_gate():
@@ -192,26 +207,35 @@ def test_account_alias_dedup_torn_tail_resume_and_partial_matrix_gate():
                 "target_premises_checked": True,
                 "tminus_to_tplus_changed_prompt": True,
             },
-            "tickets": [{"joint_sec": 9.0}, {"joint_sec": 9.5}],
+            "tickets": [{"joint_sec": 9.0, "accepted": False}, {"joint_sec": 9.5, "accepted": True}],
         }
-        # Write good row + JSON null + stale manifest row + unterminated corrupt tail!
-        stale_row = dict(good_row, task="MA_sup_any_set", run_manifest_sha256="deadbeef")
+        # Write good row + JSON null + list-valued task row + 0-ticket fake row + valid row AFTER null + corrupt tail!
+        stale_row = dict(good_row, task="MA_sup_any_set", project="Allocator", run_manifest_sha256="deadbeef")
+        bad_list_task = dict(good_row, task=["not_a_string"])
+        zero_ticket_fake = dict(good_row, task="MA_sup_create_intersect", project="Allocator", tickets_used=0, tickets=[])
+        after_null_good = dict(good_row, arm="Forward_Only")
         jp.write_text(
             json.dumps(good_row) + "\n"
             + "null\n"
+            + json.dumps(bad_list_task) + "\n"
+            + json.dumps(zero_ticket_fake) + "\n"
             + json.dumps(stale_row) + "\n"
+            + json.dumps(after_null_good) + "\n"
             + '{"partial_torn_line": true',
             encoding="utf-8",
         )
-        # Loading must NOT crash on `null` or torn tail, and MUST reject stale manifest row!
+        # Loading must NOT crash on `null` or list-valued task, MUST reject 0-ticket & stale rows, AND keep row after null!
         loaded = load_completed_episodes(jp, expected_manifest_sha256=manifest)
-        assert list(loaded.keys()) == [("Bidirectional_Dual_Tree_Docking", "IR_sup_almost_all_keys_agree")]
+        assert ("Bidirectional_Dual_Tree_Docking", "IR_sup_almost_all_keys_agree") in loaded
+        assert ("Forward_Only", "IR_sup_almost_all_keys_agree") in loaded
+        assert len(loaded) == 2
 
-        # Appending via append_jsonl_locked MUST repair torn tail so subsequent row is preserved!
+        # Appending via append_jsonl_locked MUST repair ONLY the torn tail while keeping the valid row after interior null!
         row2 = dict(good_row, task="MA_sup_any_set", project="Allocator")
         append_jsonl_locked(jp, row2)
         loaded2 = load_completed_episodes(jp, expected_manifest_sha256=manifest)
         assert ("Bidirectional_Dual_Tree_Docking", "IR_sup_almost_all_keys_agree") in loaded2
+        assert ("Forward_Only", "IR_sup_almost_all_keys_agree") in loaded2
         assert ("Bidirectional_Dual_Tree_Docking", "MA_sup_any_set") in loaded2
 
         # Partial subset run (e.g. 2 arms x 2 tasks) MUST NEVER report PASS!

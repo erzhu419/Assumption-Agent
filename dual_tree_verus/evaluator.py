@@ -37,6 +37,7 @@ import hashlib
 import json
 import os
 import re
+import resource
 import signal
 import subprocess
 import tempfile
@@ -52,6 +53,7 @@ TMINUS_DIR = WORKTREE / "dual_tree_verus/tminus_proofs"
 
 MAX_CANDIDATE_BYTES = 128 * 1024
 MAX_IO_BYTES = 256 * 1024
+MAX_VERUS_FSIZE_BYTES = 16 * 1024 * 1024
 MAX_ALIGN_STEPS = 2000
 
 ALLOWED_ATTRIBUTES = {"#![auto]", "#[trigger]"}
@@ -329,6 +331,67 @@ def _check_inline_exec_slot_only_proof_or_ghost(code_clean: str) -> bool:
     return True
 
 
+def _check_helper_slot_only_proof_or_spec_fns(code_clean: str) -> bool:
+    """
+    Inside `PROOF_HELPER_ZONE` / `TRAILING_HELPERS`, verify EVERY top-level item at brace depth 0
+    is strictly a `proof fn ... { ... }` or `spec fn ... { ... }` definition (with optional
+    `pub`/`open`/`closed`/`broadcast`/`uninterp` modifiers).
+    """
+    s = code_clean.strip()
+    if not s:
+        return True
+    i = 0
+    n = len(s)
+    header_pat = re.compile(
+        r"(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:open|closed|uninterp|broadcast)\s+)*(?:proof|spec)\s+fn\s+[A-Za-z_][A-Za-z0-9_]*"
+    )
+    while i < n:
+        while i < n and s[i].isspace():
+            i += 1
+        if i >= n:
+            break
+        m = header_pat.match(s, i)
+        if not m:
+            return False
+        j = m.end()
+        # Scan until top-level `{` (function body) or `;` (uninterp spec fn)
+        paren_depth = 0
+        bracket_depth = 0
+        found_body = False
+        while j < n:
+            ch = s[j]
+            if ch == "(":
+                paren_depth += 1
+            elif ch == ")":
+                paren_depth -= 1
+            elif ch == "[":
+                bracket_depth += 1
+            elif ch == "]":
+                bracket_depth -= 1
+            elif ch == "{" and paren_depth == 0 and bracket_depth == 0:
+                depth = 1
+                j += 1
+                while j < n and depth > 0:
+                    if s[j] == "{":
+                        depth += 1
+                    elif s[j] == "}":
+                        depth -= 1
+                    j += 1
+                if depth != 0:
+                    return False
+                found_body = True
+                break
+            elif ch == ";" and paren_depth == 0 and bracket_depth == 0:
+                j += 1
+                found_body = True
+                break
+            j += 1
+        if not found_body:
+            return False
+        i = j
+    return True
+
+
 def _audit_single_slot_chunk(c_idx: int, slot_name: str, raw_chunk: str) -> tuple[bool, str]:
     """Audits one inserted proof slot chunk for structural containment and soundness."""
     # Allow untouched bare placeholder `/* PROOF_SLOT_INLINE_k */` only
@@ -382,6 +445,9 @@ def _audit_single_slot_chunk(c_idx: int, slot_name: str, raw_chunk: str) -> tupl
     if slot_name.startswith("PROOF_SLOT_INLINE_"):
         if not _check_inline_exec_slot_only_proof_or_ghost(chunk_clean):
             return False, f"forbidden_exec_stmt_in_inline_slot_{c_idx}"
+    elif slot_name in ("PROOF_HELPER_ZONE", "TRAILING_HELPERS"):
+        if not _check_helper_slot_only_proof_or_spec_fns(chunk_clean):
+            return False, f"forbidden_non_proof_item_in_helper_slot_{c_idx}"
     elif "INV" in slot_name:
         s_inv = chunk_clean.strip()
         if s_inv:
@@ -455,6 +521,10 @@ def check_candidate_immutability_and_safety(task_name: str, candidate_code: str)
             f = candidate_code.find(seg, search_from)
             if f == -1:
                 break
+            steps[0] += 1
+            if steps[0] > MAX_ALIGN_STEPS:
+                _record_reject(n_segs + 1, "alignment_step_budget_exceeded")
+                return False, []
             found_any = True
             raw_chunk = candidate_code[cur_pos:f]
             ok_slot, reason_slot = _audit_single_slot_chunk(idx - 1, slot_name, raw_chunk)
@@ -533,6 +603,11 @@ def run_verus_code(code: str, timeout_sec: float = 25.0) -> dict:
         ]
         t0 = time.perf_counter()
         proc = None
+
+        def _preexec_verus() -> None:
+            os.setsid()
+            resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_VERUS_FSIZE_BYTES, MAX_VERUS_FSIZE_BYTES))
+
         try:
             with out_fp.open("wb") as fout, err_fp.open("wb") as ferr:
                 proc = subprocess.Popen(
@@ -541,7 +616,7 @@ def run_verus_code(code: str, timeout_sec: float = 25.0) -> dict:
                     env=env,
                     stdout=fout,
                     stderr=ferr,
-                    start_new_session=True,
+                    preexec_fn=_preexec_verus,
                 )
                 try:
                     proc.wait(timeout=max(0.5, timeout_sec))

@@ -38,16 +38,19 @@ OUT_PATH = WORKTREE / "workflow/03_diagnosis/batch_008_proto8_verus_event_suppre
 
 
 def audit_source_only_inventory() -> dict:
-    assert SOURCE_ONLY_DIR.exists(), f"Missing Source-only directory: {SOURCE_ONLY_DIR}"
-    actual = sorted(p.name for p in SOURCE_ONLY_DIR.rglob("*") if p.is_file())
-    has_nr = any("nr" in f.lower() or "nrkernel" in f.lower() for f in actual)
-    has_atmo = any("atmo" in f.lower() or f.startswith("OS__") for f in actual)
-    exact_match = (actual == EXPECTED_SOURCE_FILES)
-    assert exact_match, f"Unexpected Source directory contents! actual={actual} expected={EXPECTED_SOURCE_FILES}"
-    assert not has_nr and not has_atmo, f"Reserved Dev/Sealed project files found in {SOURCE_ONLY_DIR}!"
+    if not SOURCE_ONLY_DIR.exists():
+        raise RuntimeError(f"Missing Source-only directory: {SOURCE_ONLY_DIR}")
+    actual_rel = sorted(str(p.relative_to(SOURCE_ONLY_DIR)) for p in SOURCE_ONLY_DIR.rglob("*") if p.is_file())
+    has_nr = any("nr" in f.lower() or "nrkernel" in f.lower() for f in actual_rel)
+    has_atmo = any("atmo" in f.lower() or Path(f).name.startswith("OS__") for f in actual_rel)
+    exact_match = (actual_rel == EXPECTED_SOURCE_FILES)
+    if not exact_match:
+        raise RuntimeError(f"Unexpected Source directory contents! actual={actual_rel} expected={EXPECTED_SOURCE_FILES}")
+    if has_nr or has_atmo:
+        raise RuntimeError(f"Reserved Dev/Sealed project files found in {SOURCE_ONLY_DIR}!")
     return {
         "source_dir": str(SOURCE_ONLY_DIR),
-        "actual_files": actual,
+        "actual_files": actual_rel,
         "exact_source_inventory_match": exact_match,
         "dev_nrkernel_unopened": not has_nr,
         "sealed_atmo_unopened": not has_atmo,
