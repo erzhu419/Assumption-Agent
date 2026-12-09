@@ -129,6 +129,10 @@ def encode_single_tile_payload(
     zstd_cctx: zstd.ZstdCompressor | None = None,
 ) -> bytes:
     """Encodes ONE contiguous 3D uint32 tile into its raw compressed payload bytes."""
+    if group_size <= 0 or group_size > 255:
+        raise ValueError(f"group_size must be in [1, 255], got {group_size}")
+    if int(pred_id) not in PREDICTOR_NAMES:
+        raise ValueError(f"Unknown predictor ID: {pred_id}")
     lib = load_codec_lib()
     t = np.ascontiguousarray(tile_u32, dtype="<u4")
     nz, ny, nx = t.shape
@@ -150,6 +154,8 @@ def encode_single_tile_payload(
             out.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)),
             int(group_size),
         )
+        if written == ctypes.c_size_t(-1).value:
+            raise ValueError(f"XOR_PACK encode failed for group_size={group_size}")
         return bytes(memoryview(out)[:written])
     elif backend == BACKEND_RES_ZSTD:
         shuf = np.empty(4 * n, dtype=np.uint8)
@@ -158,7 +164,7 @@ def encode_single_tile_payload(
             shuf.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)),
             n,
         )
-        cctx = zstd_cctx or zstd.ZstdCompressor(level=3, threads=1)
+        cctx = zstd_cctx or zstd.ZstdCompressor(level=3, threads=0)
         return cctx.compress(memoryview(shuf))
     raise ValueError(f"Unknown backend: {backend}")
 
@@ -172,6 +178,10 @@ def decode_single_tile_payload(
     zstd_dctx: zstd.ZstdDecompressor | None = None,
 ) -> np.ndarray:
     """Independent decoder for ONE 3D tile strictly from its compressed payload bytes."""
+    if group_size <= 0 or group_size > 255:
+        raise ValueError(f"group_size must be in [1, 255], got {group_size}")
+    if int(pred_id) not in PREDICTOR_NAMES:
+        raise ValueError(f"Unknown predictor ID in wire archive: {pred_id}")
     lib = load_codec_lib()
     nz, ny, nx = shape
     n = nz * ny * nx
@@ -189,7 +199,10 @@ def decode_single_tile_payload(
             raise ValueError(f"XOR_PACK wire decode failure: consumed={consumed}, payload_len={buf.size}")
     elif backend == BACKEND_RES_ZSTD:
         dctx = zstd_dctx or zstd.ZstdDecompressor()
-        raw = dctx.decompress(payload, max_output_size=4 * n)
+        dobj = dctx.decompressobj()
+        raw = dobj.decompress(payload)
+        if not dobj.eof or dobj.unused_data:
+            raise ValueError(f"RES_ZSTD frame incomplete or trailing bytes detected: eof={dobj.eof}, trailing={len(dobj.unused_data)}")
         if len(raw) != 4 * n:
             raise ValueError(f"RES_ZSTD decompressed length mismatch: {len(raw)} != {4 * n}")
         buf = np.frombuffer(raw, dtype=np.uint8)
@@ -227,7 +240,7 @@ def encode_tiled_archive(
     coords = iter_tile_coords(arr_u32.shape, tile_shape)
     if len(tile_pred_ids) != len(coords):
         raise ValueError(f"Expected {len(coords)} tile pred_ids, got {len(tile_pred_ids)}")
-    cctx = zstd.ZstdCompressor(level=3, threads=1) if backend == BACKEND_RES_ZSTD else None
+    cctx = zstd.ZstdCompressor(level=3, threads=0) if backend == BACKEND_RES_ZSTD else None
 
     payloads: list[bytes] = []
     lengths: list[int] = []

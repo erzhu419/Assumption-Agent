@@ -43,10 +43,17 @@ def certify_support_reachability_cliff(
     If refuted, grows the refuted support family outward (`A_0 -> A_max`) by absorbing
     the cheapest tiles outside `A` while `header_bytes + sum_{t not in A_max} cost[t] > budget_bytes`
     still holds, certifying every subset of `A_max` is impossible!
+    Also computes the exact minimal rescue cut outside BOTH `A_0` and `A_max` (or `rescue_feasible=False`
+    when `header_bytes > budget_bytes`).
     """
-    n_tiles = len(tile_costs)
+    if header_bytes < 0 or budget_bytes < 0:
+        raise ValueError(f"header_bytes and budget_bytes must be nonnegative: {header_bytes}, {budget_bytes}")
+    if any(int(c) < 0 for c in tile_costs):
+        raise ValueError("tile_costs must be nonnegative")
+    costs = [int(c) for c in tile_costs]
+    n_tiles = len(costs)
     base_A = {int(t) for t in editable_tiles if 0 <= int(t) < n_tiles}
-    fixed_outside_A = sum(tile_costs[t] for t in range(n_tiles) if t not in base_A)
+    fixed_outside_A = sum(costs[t] for t in range(n_tiles) if t not in base_A)
     lb_A = header_bytes + fixed_outside_A
     refuted = lb_A > budget_bytes
 
@@ -54,12 +61,12 @@ def certify_support_reachability_cliff(
     widening_steps = 0
     if refuted:
         # Sort tiles outside A by ASCENDING cost so we maximize the number of refuted tiles!
-        outside_sorted = sorted((t for t in range(n_tiles) if t not in base_A), key=lambda t: tile_costs[t])
+        outside_sorted = sorted((t for t in range(n_tiles) if t not in base_A), key=lambda t: costs[t])
         cur_fixed = fixed_outside_A
         for t in outside_sorted:
-            if header_bytes + (cur_fixed - tile_costs[t]) > budget_bytes:
+            if header_bytes + (cur_fixed - costs[t]) > budget_bytes:
                 widened_A.add(t)
-                cur_fixed -= tile_costs[t]
+                cur_fixed -= costs[t]
                 widening_steps += 1
             else:
                 break
@@ -67,16 +74,24 @@ def certify_support_reachability_cliff(
     else:
         lb_widened = lb_A
 
-    # Minimal rescue cut: minimum number of highest-cost tiles outside base_A needed to unlock feasibility!
-    needed_reduction = max(0, lb_A - budget_bytes)
-    outside_desc = sorted((t for t in range(n_tiles) if t not in base_A), key=lambda t: tile_costs[t], reverse=True)
-    rescue_tiles = []
-    acc_saved = 0
-    for t in outside_desc:
-        if acc_saved >= needed_reduction:
-            break
-        rescue_tiles.append(t)
-        acc_saved += tile_costs[t]
+    def _compute_rescue_cut(support_set: set[int], lb_val: int) -> dict:
+        if header_bytes > budget_bytes:
+            return {"feasible": False, "tile_count": None, "tiles": [], "max_bytes": 0}
+        needed = max(0, lb_val - budget_bytes)
+        outside_desc = sorted((t for t in range(n_tiles) if t not in support_set), key=lambda t: costs[t], reverse=True)
+        picked = []
+        acc = 0
+        for t in outside_desc:
+            if acc >= needed:
+                break
+            picked.append(t)
+            acc += costs[t]
+        if acc < needed:
+            return {"feasible": False, "tile_count": None, "tiles": [], "max_bytes": acc}
+        return {"feasible": True, "tile_count": len(picked), "tiles": picked[:16], "max_bytes": acc}
+
+    rescue_init = _compute_rescue_cut(base_A, lb_A)
+    rescue_widened = _compute_rescue_cut(widened_A, lb_widened)
 
     return {
         "certificate_type": "support_reachability_min_cut",
@@ -89,9 +104,12 @@ def certify_support_reachability_cliff(
         "widened_refuted_support_size": len(widened_A),
         "widening_steps": widening_steps,
         "widened_lower_bound_bytes": lb_widened,
-        "minimal_rescue_tile_count": len(rescue_tiles),
-        "minimal_rescue_tiles": rescue_tiles[:16],
-        "minimal_rescue_max_bytes": acc_saved,
+        "rescue_feasible": rescue_widened["feasible"],
+        "minimal_rescue_tile_count": rescue_widened["tile_count"],
+        "minimal_rescue_tiles": rescue_widened["tiles"],
+        "minimal_rescue_max_bytes": rescue_widened["max_bytes"],
+        "minimal_rescue_from_initial": rescue_init,
+        "minimal_rescue_from_widened": rescue_widened,
     }
 
 
@@ -106,6 +124,10 @@ def certify_xor_observation_cliff(
     Computes exact information-theoretic payload byte lower bound over ALL functions f(O)
     AND ALL coarser observations O' = h(O) on 3D array `arr_u32` under `XOR_PACK` (G=16)!
     """
+    if group_size <= 0 or group_size > 255:
+        raise ValueError(f"group_size must be in [1, 255], got {group_size}")
+    if base_pred_id not in PREDICTOR_NAMES:
+        raise ValueError(f"Unknown base_pred_id: {base_pred_id}")
     lib = load_codec_lib()
     t0 = time.perf_counter()
     a = np.ascontiguousarray(arr_u32, dtype="<u4")
@@ -128,6 +150,8 @@ def certify_xor_observation_cliff(
         tmp_out.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)),
         int(group_size),
     ))
+    if zero_corr_bytes == ctypes.c_size_t(-1).value:
+        raise RuntimeError("xor_pack_encode failed")
     # 3. Extract discrete observable key O_i for every position
     obs = np.empty(n, dtype=np.uint64)
     lib.extract_tile_obs(
@@ -152,16 +176,16 @@ def certify_xor_observation_cliff(
     ))
     dt = time.perf_counter() - t0
     wi, wj = int(wit_i.value), int(wit_j.value)
+    wbits = int(wit_bits.value)
     # Double-check witness pair directly in Python (distinct indices in the SAME packing group!)
-    if int(wit_bits.value) > 0:
-        witness_verified = (
-            (wi != wj)
-            and (wi // group_size == wj // group_size)
-            and (int(obs[wi]) == int(obs[wj]))
-            and (int(base_res[wi] ^ base_res[wj]).bit_length() == int(wit_bits.value))
-        )
-    else:
-        witness_verified = (int(wit_bits.value) == 0)
+    has_nonzero_witness = (wbits > 0)
+    witness_verified = bool(
+        has_nonzero_witness
+        and (wi != wj)
+        and (wi // group_size == wj // group_size)
+        and (int(obs[wi]) == int(obs[wj]))
+        and (int(base_res[wi] ^ base_res[wj]).bit_length() == wbits)
+    )
     max_possible_saving_pct = round(100.0 * max(0, zero_corr_bytes - lb_bytes) / max(1, zero_corr_bytes), 4)
     return {
         "certificate_type": "xor_observation_cancellation_lower_bound",
@@ -178,12 +202,13 @@ def certify_xor_observation_cliff(
         "collision_groups": int(coll_groups.value),
         "total_groups": (n + group_size - 1) // group_size,
         "witness_pair": {
-            "idx_i": wi,
-            "idx_j": wj,
-            "obs_key": int(obs[wi]),
-            "base_res_i": int(base_res[wi]),
-            "base_res_j": int(base_res[wj]),
-            "xor_diff_bits": int(wit_bits.value),
+            "has_nonzero_witness": has_nonzero_witness,
+            "idx_i": wi if has_nonzero_witness else None,
+            "idx_j": wj if has_nonzero_witness else None,
+            "obs_key": int(obs[wi]) if has_nonzero_witness else None,
+            "base_res_i": int(base_res[wi]) if has_nonzero_witness else None,
+            "base_res_j": int(base_res[wj]) if has_nonzero_witness else None,
+            "xor_diff_bits": wbits,
             "verified": witness_verified,
         },
         "elapsed_sec": round(dt, 4),

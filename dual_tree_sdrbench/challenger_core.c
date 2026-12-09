@@ -38,6 +38,12 @@ static inline uint32_t f32_to_u32(float f) {
 
 static inline int64_t abs64(int64_t v) { return v < 0 ? -v : v; }
 
+/* Portable exact floor division by 1024 (avoids implementation-defined negative right shift!) */
+static inline int64_t floor_div_1024(int64_t v) {
+    if (v >= 0) return v / 1024;
+    return -(((-v) + 1023) / 1024);
+}
+
 static inline uint32_t eval_grammar_pred(
     int gid,
     uint32_t W, uint32_t N, uint32_t NW,
@@ -216,6 +222,12 @@ static inline int select_grad_ctx(int64_t fw, int64_t fn, int64_t fnw, int n_ctx
     return c;
 }
 
+static inline int64_t clamp_q10_w(int32_t w) {
+    if (w > 8192) return 8192;
+    if (w < -8192) return -8192;
+    return (int64_t)w;
+}
+
 void encode_tile_cond_linear(
     const uint32_t *src, uint32_t *res,
     int nz, int ny, int nx,
@@ -223,6 +235,7 @@ void encode_tile_cond_linear(
     const int64_t *thresh,     /* n_ctx - 1 thresholds */
     int n_ctx, int force_xor_raw
 ) {
+    if (n_ctx < 1) return;
     size_t plane = (size_t)ny * (size_t)nx;
     for (int z = 0; z < nz; ++z) {
         for (int y = 0; y < ny; ++y) {
@@ -243,17 +256,17 @@ void encode_tile_cond_linear(
                 int64_t fw = (int64_t)f2u(W), fn = (int64_t)f2u(N), fnw = (int64_t)f2u(NW);
                 int ctx = select_grad_ctx(fw, fn, fnw, n_ctx, thresh);
                 const int32_t *w = weights_10 + (size_t)ctx * 10;
-                int64_t acc = (int64_t)w[9]
-                    + (int64_t)w[0] * (fn - fw)
-                    + (int64_t)w[1] * (fnw - fw)
-                    + (int64_t)w[2] * ((int64_t)f2u(U) - fw)
-                    + (int64_t)w[3] * ((int64_t)f2u(UW) - fw)
-                    + (int64_t)w[4] * ((int64_t)f2u(UN) - fw)
-                    + (int64_t)w[5] * ((int64_t)f2u(UNW) - fw)
-                    + (int64_t)w[6] * ((int64_t)f2u(W2) - fw)
-                    + (int64_t)w[7] * ((int64_t)f2u(N2) - fw)
-                    + (int64_t)w[8] * ((int64_t)f2u(U2) - fw);
-                uint32_t p_f2u = (uint32_t)(fw + ((acc + 512) >> 10));
+                int64_t acc = clamp_q10_w(w[9])
+                    + clamp_q10_w(w[0]) * (fn - fw)
+                    + clamp_q10_w(w[1]) * (fnw - fw)
+                    + clamp_q10_w(w[2]) * ((int64_t)f2u(U) - fw)
+                    + clamp_q10_w(w[3]) * ((int64_t)f2u(UW) - fw)
+                    + clamp_q10_w(w[4]) * ((int64_t)f2u(UN) - fw)
+                    + clamp_q10_w(w[5]) * ((int64_t)f2u(UNW) - fw)
+                    + clamp_q10_w(w[6]) * ((int64_t)f2u(W2) - fw)
+                    + clamp_q10_w(w[7]) * ((int64_t)f2u(N2) - fw)
+                    + clamp_q10_w(w[8]) * ((int64_t)f2u(U2) - fw);
+                uint32_t p_f2u = (uint32_t)(fw + floor_div_1024(acc + 512));
                 uint32_t cur = src[idx];
                 if (!force_xor_raw) {
                     res[idx] = (uint32_t)(f2u(cur) - p_f2u);
@@ -272,6 +285,7 @@ void decode_tile_cond_linear(
     const int64_t *thresh,
     int n_ctx, int force_xor_raw
 ) {
+    if (n_ctx < 1) return;
     size_t plane = (size_t)ny * (size_t)nx;
     for (int z = 0; z < nz; ++z) {
         for (int y = 0; y < ny; ++y) {
@@ -292,17 +306,17 @@ void decode_tile_cond_linear(
                 int64_t fw = (int64_t)f2u(W), fn = (int64_t)f2u(N), fnw = (int64_t)f2u(NW);
                 int ctx = select_grad_ctx(fw, fn, fnw, n_ctx, thresh);
                 const int32_t *w = weights_10 + (size_t)ctx * 10;
-                int64_t acc = (int64_t)w[9]
-                    + (int64_t)w[0] * (fn - fw)
-                    + (int64_t)w[1] * (fnw - fw)
-                    + (int64_t)w[2] * ((int64_t)f2u(U) - fw)
-                    + (int64_t)w[3] * ((int64_t)f2u(UW) - fw)
-                    + (int64_t)w[4] * ((int64_t)f2u(UN) - fw)
-                    + (int64_t)w[5] * ((int64_t)f2u(UNW) - fw)
-                    + (int64_t)w[6] * ((int64_t)f2u(W2) - fw)
-                    + (int64_t)w[7] * ((int64_t)f2u(N2) - fw)
-                    + (int64_t)w[8] * ((int64_t)f2u(U2) - fw);
-                uint32_t p_f2u = (uint32_t)(fw + ((acc + 512) >> 10));
+                int64_t acc = clamp_q10_w(w[9])
+                    + clamp_q10_w(w[0]) * (fn - fw)
+                    + clamp_q10_w(w[1]) * (fnw - fw)
+                    + clamp_q10_w(w[2]) * ((int64_t)f2u(U) - fw)
+                    + clamp_q10_w(w[3]) * ((int64_t)f2u(UW) - fw)
+                    + clamp_q10_w(w[4]) * ((int64_t)f2u(UN) - fw)
+                    + clamp_q10_w(w[5]) * ((int64_t)f2u(UNW) - fw)
+                    + clamp_q10_w(w[6]) * ((int64_t)f2u(W2) - fw)
+                    + clamp_q10_w(w[7]) * ((int64_t)f2u(N2) - fw)
+                    + clamp_q10_w(w[8]) * ((int64_t)f2u(U2) - fw);
+                uint32_t p_f2u = (uint32_t)(fw + floor_div_1024(acc + 512));
                 if (!force_xor_raw) {
                     dst[idx] = u2f((uint32_t)(res[idx] + p_f2u));
                 } else {

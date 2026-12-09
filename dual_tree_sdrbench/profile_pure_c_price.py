@@ -1,4 +1,4 @@
-"""Pure-C zero-copy single-threaded host price calibration (zero Python tile slicing inflation!)."""
+"""Whole-volume single-threaded C-core host price calibration (no per-tile Python slicing; Zstd uses threads=0 synchronous single-threaded mode and allocates one Python bytes buffer for compressed/decompressed output)."""
 
 import ctypes
 import json
@@ -17,7 +17,7 @@ OUT_PATH = WORKTREE / "workflow/03_diagnosis/batch_010_proto10_sdrbench_lossless
 def main():
     lib = load_codec_lib()
     print("=" * 96)
-    print("PURE-C ZERO-COPY SINGLE-THREADED HOST PRICE AUDIT (2 REPEATS EACH, BIT-EXACT VERIFIED)")
+    print("WHOLE-VOLUME SINGLE-THREADED C-CORE HOST PRICE AUDIT (threads=0, 2 REPEATS EACH, BIT-EXACT)")
     print("=" * 96, flush=True)
     report = {"XOR_PACK": {}, "RES_ZSTD": {}}
     for name in ("CESM_ATM_T", "NYX_BARYON"):
@@ -31,7 +31,7 @@ def main():
         max_len = ((n + 15) // 16) + 4 * n + 16
         out = np.empty(max_len, dtype=np.uint8)
         shuf = np.empty(4 * n, dtype=np.uint8)
-        cctx = zstd.ZstdCompressor(level=3, threads=1)
+        cctx = zstd.ZstdCompressor(level=3, threads=0)
         dctx = zstd.ZstdDecompressor()
 
         for pid, pname in ((1, "PREV_X_XOR"), (16, "LOR2D_XOR"), (17, "LOR3D_XOR")):

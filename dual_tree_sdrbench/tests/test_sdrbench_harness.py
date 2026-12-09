@@ -116,9 +116,20 @@ def test_tminus_support_reachability_min_cut_soundness_and_widening():
     assert sc["widened_refuted_support_size"] > 1
     assert sc["widened_lower_bound_bytes"] > budget
     # Adding the minimal rescue tiles to {0} MUST unlock feasibility (<= budget)!
-    rescued = {0} | set(sc["minimal_rescue_tiles"])
+    rescued = {0} | set(sc["minimal_rescue_from_initial"]["tiles"])
     fixed_after_rescue = sum(tile_costs[t] for t in range(len(tile_costs)) if t not in rescued)
     assert header + fixed_after_rescue <= budget
+    # P0-1 regression: impossible header > budget MUST report rescue_feasible=False & tile_count=None!
+    sc_imp = certify_support_reachability_cliff([2, 3, 4], header_bytes=10, budget_bytes=5, editable_tiles=set())
+    assert sc_imp["refuted"] is True
+    assert sc_imp["rescue_feasible"] is False
+    assert sc_imp["minimal_rescue_tile_count"] is None
+    # P0-1 regression: widened support rescue cut on [2, 3, 4], header=0, budget=3, init=empty
+    # Widened A_max adds tile 0 (cost 2, fixed=7>3) and tile 1 (cost 3, fixed=4>3) -> 2 tiles; rescue from widened needs ONLY 1 tile (tile 2, cost 4)!
+    sc_w = certify_support_reachability_cliff([2, 3, 4], header_bytes=0, budget_bytes=3, editable_tiles=set())
+    assert sc_w["widened_refuted_support_size"] == 2
+    assert sc_w["minimal_rescue_from_widened"]["tile_count"] == 1
+    assert sc_w["minimal_rescue_from_initial"]["tile_count"] == 2
 
 
 def test_tminus_xor_obs_lower_bound_soundness_and_lattice_monotonicity():
@@ -135,6 +146,57 @@ def test_tminus_xor_obs_lower_bound_soundness_and_lattice_monotonicity():
     assert c1["universal_lower_bound_bytes"] >= c0["universal_lower_bound_bytes"] >= c4["universal_lower_bound_bytes"]
     assert c1["witness_pair"]["verified"] is True
     assert c0["witness_pair"]["verified"] is True
+    # P1-1 regression: constant array with 0-bit collisions must NOT mark dummy (0,0) as verified witness!
+    const_arr = np.zeros((2, 8, 8), dtype="<u4")
+    c_zero = certify_xor_observation_cliff(const_arr, base_pred_id=1, obs_mode=0)
+    assert c_zero["witness_pair"]["has_nonzero_witness"] is False
+    assert c_zero["witness_pair"]["verified"] is False
+
+
+def test_codex_p0_p1_regressions():
+    from dual_tree_sdrbench.codec_wrapper import (
+        decode_single_tile_payload,
+        encode_single_tile_payload,
+        load_codec_lib,
+    )
+    from dual_tree_sdrbench.run_r8_native_challengers import (
+        eval_grammar_challenger,
+        validate_cond_linear_model,
+    )
+
+    lib = load_codec_lib()
+    chal_lib = load_challenger_lib()
+    arr = _make_synthetic_f32_u32(shape=(4, 16, 16), seed=5)
+    sha = sha256_u32_array(arr)
+
+    # P0-2: negative and zero group_size rejected cleanly in Python AND C
+    with pytest.raises(ValueError):
+        encode_single_tile_payload(arr, 1, BACKEND_XOR_PACK, group_size=0)
+    with pytest.raises(ValueError):
+        encode_single_tile_payload(arr, 1, BACKEND_XOR_PACK, group_size=-4)
+    with pytest.raises(ValueError):
+        certify_xor_observation_cliff(arr, 1, 0, group_size=0)
+
+    # P1-2: unknown pred_id and Zstd trailing bytes rejected cleanly
+    with pytest.raises(ValueError):
+        encode_single_tile_payload(arr, 99, BACKEND_XOR_PACK)
+    pl_z = encode_single_tile_payload(arr, 4, BACKEND_RES_ZSTD)
+    with pytest.raises(ValueError):
+        decode_single_tile_payload(pl_z + b"\x00", arr.shape, 4, BACKEND_RES_ZSTD)
+
+    # P0-3 & P1-3: invalid OLS weights/thresh rejected; constant History array fits without IndexError!
+    with pytest.raises(ValueError):
+        validate_cond_linear_model(np.zeros((4, 10), dtype=np.int32), np.zeros(1, dtype=np.int64))
+    with pytest.raises(ValueError):
+        validate_cond_linear_model(np.full((1, 10), 100000, dtype=np.int32), np.zeros(1, dtype=np.int64))
+    const_hist = np.full((6, 12, 12), 0x43800000, dtype="<u4")
+    w4_c, th4_c = fit_history_cond_linear(const_hist, n_ctx=4, max_samples=500)
+    assert w4_c.shape == (4, 10) and th4_c.shape == (3,)
+
+    # P0-5 & P0-6: grammar challenger serializes & decodes augmented (16+14) union independently!
+    gr = eval_grammar_challenger(lib, chal_lib, arr, sha, (2, 8, 8), BACKEND_XOR_PACK)
+    assert gr["exact_bit_match"] is True
+    assert gr["augmented_16plus14_union_bytes"] <= gr["per_tile_grammar_union_bytes"]
 
 
 def test_xor_pack_decode_rejects_bad_group_size_and_nonzero_padding():

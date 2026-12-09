@@ -109,7 +109,7 @@ def compute_16method_native_union(arr_u32: np.ndarray, arr_sha: str, tile_shape:
     best_sizes = []
     win_counts: dict[str, int] = {}
     import zstandard as zstd
-    cctx = zstd.ZstdCompressor(level=3, threads=1) if backend == BACKEND_RES_ZSTD else None
+    cctx = zstd.ZstdCompressor(level=3, threads=0) if backend == BACKEND_RES_ZSTD else None
     for (z0, z1, y0, y1, x0, x1) in coords:
         tile = np.ascontiguousarray(arr_u32[z0:z1, y0:y1, x0:x1], dtype="<u4")
         best_p, best_sz = 0, 1 << 60
@@ -151,8 +151,8 @@ def main():
     print("ROUND 8 CLOCK 0-5 MIN: SDRBENCH LOSSLESS PREDICTOR DETERMINISTIC SOURCE AUDIT (0 LLM CALLS)")
     print("=" * 92, flush=True)
 
-    # 1. Inventory + compile C core
-    inv = audit_sdrbench_source_only_inventory()
+    # 1. Inventory (full SHA-256 verification!) + compile C core
+    inv = audit_sdrbench_source_only_inventory(verify_sha256=True)
     load_codec_lib()
     print(f"Inventory OK: {inv['actual_files']} (Dev Miranda unopened, Sealed SCALE-LETKF unopened).", flush=True)
 
@@ -251,13 +251,18 @@ def main():
             arr, sha, tshape = fields[name]
             u = compute_16method_native_union(arr, sha, tshape, backend)
             native_unions[bname][name] = {k: v for k, v in u.items() if k not in ("tile_payload_bytes", "tile_pred_ids")}
-            # Test T- Certificate 1: narrow support (first 10% of tiles) vs budget B_f = floor(0.995 * S_f)
-            # Wait: against `B_f = floor(0.995 * S_f)`, a 0-byte oracle on 10% of tiles CAN save >0.5% if those tiles >0.5% of total!
-            # Test a narrow 1-tile edit (e.g. tile 0 alone when tile 0 < 0.5% of archive) vs a 5-tile edit!
-            tile_costs = u["tile_payload_bytes"]
-            # Pick smallest 2 tiles -> guaranteed < 0.5% of archive on 64/125 tiles? Let's test!
-            cheapest_1 = {int(np.argmin(tile_costs))}
-            sc = certify_support_reachability_cliff(tile_costs, u["header_bytes"], u["budget_0995_bytes"], cheapest_1)
+            # Test T- Certificate 1 on a REAL natural draft (`F2U_LORENZO_2D` / `F2U_LORENZO_2D_XOR`)
+            # whose archive cost exceeds B_f = floor(0.995 * S_f), verifying real outward support cliff!
+            n_tiles = u["num_tiles"]
+            draft_pid = 16 if backend == BACKEND_XOR_PACK else 7
+            draft_rt = roundtrip_verify_archive(arr, sha, tshape, [draft_pid] * n_tiles, backend)
+            assert draft_rt["exact_bit_match"]
+            draft_costs = draft_rt["tile_payload_bytes"]
+            # Pick narrow 1-tile editable support (cheapest tile in draft) -> strictly refuted against B_f!
+            narrow_1 = {int(np.argmin(draft_costs))}
+            sc = certify_support_reachability_cliff(draft_costs, draft_rt["header_bytes"], u["budget_0995_bytes"], narrow_1)
+            sc["draft_predictor"] = PREDICTOR_NAMES[draft_pid]
+            sc["draft_archive_bytes"] = draft_rt["archive_bytes"]
             support_certs[bname][name] = sc
             print(
                 f"  [{bname:8s} | {name:10s}] S_f={u['archive_bytes']:11,d}B ({arr.nbytes/u['archive_bytes']:.2f}x) "
@@ -266,8 +271,9 @@ def main():
                 flush=True,
             )
             print(
-                f"    [T- Support Min-Cut] 1-tile refuted={sc['refuted']} widened={sc['initial_support_size']}->{sc['widened_refuted_support_size']}/{u['num_tiles']} tiles "
-                f"min_rescue_tiles={sc['minimal_rescue_tile_count']} (max_save={sc['minimal_rescue_max_bytes']:,d}B)",
+                f"    [T- Support Min-Cut on {PREDICTOR_NAMES[draft_pid]} draft ({draft_rt['archive_bytes']:,d}B > B_f)] "
+                f"1-tile refuted={sc['refuted']} widened={sc['initial_support_size']}->{sc['widened_refuted_support_size']}/{n_tiles} tiles "
+                f"min_rescue_from_widened={sc['minimal_rescue_tile_count']} (max_save={sc['minimal_rescue_max_bytes']:,d}B)",
                 flush=True,
             )
 
