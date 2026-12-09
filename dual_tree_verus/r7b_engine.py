@@ -588,7 +588,7 @@ def run_r7b_paired_continuation(
     bank = get_r7b_foreign_bank(task_name)
     diag = draft_rec["diagnosis"]
     regime = diag["repair_regime"]
-    prev_draft = _format_prev_draft_excerpt(draft_rec["raw_response_text"], max_chars=48000)
+    prev_draft = (draft_rec["raw_response_text"] or "").strip() or "(empty or timed out)"
     cand1 = extract_slots_with_common_adapter(task_name, draft_rec["raw_response_text"])
 
     t0 = time.perf_counter()

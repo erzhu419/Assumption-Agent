@@ -55,7 +55,7 @@ from dual_tree_verus.evaluator import (
 )
 
 CODEX_REAL_BIN = str(Path.home() / ".local/bin/codex-real")
-MAX_PROMPT_BYTES = 64 * 1024
+MAX_PROMPT_BYTES = 192 * 1024
 MAX_RESPONSE_BYTES = 128 * 1024
 MAX_CODEX_FSIZE_BYTES = 16 * 1024 * 1024
 VERUS_TIME_RESERVE_SEC = 4.5
