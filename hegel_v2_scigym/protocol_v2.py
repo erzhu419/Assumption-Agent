@@ -1031,7 +1031,10 @@ def validate_candidate_against_scaffold(
         return False, "scaffold_compartments_modified"
     comp_vals = {cid: sz for cid, (sz, _) in c_comps.items() if sz is not None}
 
-    # Exact unrounded species & initial values preserved (no round(..., 10) loophole!)
+    if (pm.getConversionFactor() or "") != (cm.getConversionFactor() or ""):
+        return False, "scaffold_model_conversion_factor_modified"
+
+    # Exact unrounded species, conversionFactor, & initial values preserved (no round(..., 10) loophole!)
     def _sp_sig(model: libsbml.Model) -> dict[str, tuple]:
         sig = {}
         for i in range(model.getNumSpecies()):
@@ -1043,6 +1046,7 @@ def validate_candidate_against_scaffold(
                 bool(s.getBoundaryCondition()),
                 bool(s.getConstant()),
                 bool(s.getHasOnlySubstanceUnits()),
+                s.getConversionFactor() or "",
                 ic,
                 ia,
             )

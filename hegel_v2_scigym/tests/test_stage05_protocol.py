@@ -283,6 +283,26 @@ def test_anti_gaming_validator_strict_scorer_and_broker_slots():
     r_mod = base_with_fd_rxn.replace("<apply><times/><ci>k0</ci><ci>A</ci></apply>", "<piecewise><piece><cn>5</cn><apply><lt/><csymbol encoding=\"text\" definitionURL=\"http://www.sbml.org/sbml/symbols/time\">time</csymbol><cn>1</cn></apply></piece><otherwise><cn>1</cn></otherwise></piecewise>")
     assert validate_candidate_against_scaffold(base_with_fd_rxn, r_mod)[0] is False
 
+    # SBML L3 model/species conversionFactor modification rejected
+    l3_base = """<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version1/core" level="3" version="1">
+  <model id="cf_base">
+    <listOfCompartments><compartment id="C" size="1" constant="true"/></listOfCompartments>
+    <listOfSpecies><species id="A" compartment="C" initialConcentration="2" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/></listOfSpecies>
+    <listOfParameters><parameter id="k0" value="1.0" constant="true"/></listOfParameters>
+  </model>
+</sbml>"""
+    doc_cf = libsbml.readSBMLFromString(l3_base)
+    p_cf = doc_cf.getModel().createParameter()
+    p_cf.setId("cf0"); p_cf.setValue(0.0); p_cf.setConstant(True)
+    doc_cf.getModel().setConversionFactor("cf0")
+    assert validate_candidate_against_scaffold(l3_base, libsbml.writeSBMLToString(doc_cf))[0] is False
+    doc_cf2 = libsbml.readSBMLFromString(l3_base)
+    p_cf2 = doc_cf2.getModel().createParameter()
+    p_cf2.setId("cf1"); p_cf2.setValue(2.0); p_cf2.setConstant(True)
+    doc_cf2.getModel().getSpecies("A").setConversionFactor("cf1")
+    assert validate_candidate_against_scaffold(l3_base, libsbml.writeSBMLToString(doc_cf2))[0] is False
+
     # P0-6: Zero numerical budget caps MUST stop Native_SINDy_B2 AND Classical_SINDy_Tminus with 0 sims and NO locked submission!
     b_zero = ExperimentBroker(t_xml, p_xml, sed, budget=NumericalBudget(max_support_evals=0, max_compiled_structures=0, max_forward_sims=0, max_perts=2))
     out_z = run_native_sindy_b2_anchor(b_zero)
@@ -292,6 +312,18 @@ def test_anti_gaming_validator_strict_scorer_and_broker_slots():
     out_z2 = run_classical_sindy_tminus(b_zero2)
     assert out_z2["pred_xml"] is None and b_zero2.locked_submission_xml is None
     assert b_zero2.budget.forward_sims == 0 and b_zero2.budget.compiled_structures == 0
+    # Rate-rule-only model (no pure-reaction species) under zero budget MUST also fail closed with no locked submission!
+    rr_only = """<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version1/core" level="3" version="1">
+  <model id="rr_only">
+    <listOfCompartments><compartment id="C" size="1" constant="true"/></listOfCompartments>
+    <listOfSpecies><species id="U" compartment="C" initialConcentration="2" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/></listOfSpecies>
+    <listOfRules><rateRule variable="U"><math xmlns="http://www.w3.org/1998/Math/MathML"><cn>0</cn></math></rateRule></listOfRules>
+  </model>
+</sbml>"""
+    b_rr = ExperimentBroker(rr_only, rr_only, SedmlSpec(0.0, 0.0, 1.0, 10), budget=NumericalBudget(max_support_evals=0, max_compiled_structures=0, max_forward_sims=0, max_perts=2))
+    out_rr = run_classical_sindy_tminus(b_rr)
+    assert out_rr["pred_xml"] is None and b_rr.locked_submission_xml is None and b_rr.budget.compiled_structures == 0
 
     # Broker fail-closed slot cap: duplicate & illegal probes still consume slots!
     broker = ExperimentBroker(t_xml, p_xml, sed, budget=NumericalBudget(max_perts=2))

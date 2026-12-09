@@ -877,11 +877,25 @@ def run_classical_sindy_tminus(broker: ExperimentBroker) -> dict[str, Any]:
         and strictly training-admitted nonlinear ODE polishing!
     """
     base = broker.get_baseline()
+    if broker.budget.exhausted():
+        return {
+            "pred_xml": None,
+            "num_added": 0,
+            "train_smape": 1.0,
+            "polished_admitted": False,
+            "budget": broker.budget.receipt(),
+            "probe_log": list(broker.probe_log),
+            "diagnostics": {
+                "tminus_rescues_attempted": 0,
+                "tminus_rescues_improved": 0,
+                "live_witness_changed_proposal": False,
+            },
+        }
     info = parse_sbml_structure(broker.partial_xml)
     F_obs = [s for s in info["pure_reaction_species"] if s in base["amount"] and s in base["conc"]]
     if not F_obs:
         broker.lock_submission(broker.partial_xml)
-        return {"pred_xml": broker.partial_xml, "num_added": 0, "budget": broker.budget.receipt(), "diagnostics": {}}
+        return {"pred_xml": broker.partial_xml, "num_added": 0, "train_smape": 1.0, "polished_admitted": False, "budget": broker.budget.receipt(), "probe_log": list(broker.probe_log), "diagnostics": {}}
 
     beam: list[dict[str, Any]] = []
     tot_resc_att, tot_resc_imp = 0, 0
@@ -965,11 +979,30 @@ def run_zero_token_full_twin(
       - Training-admitted nonlinear ODE polishing!
     """
     base = broker.get_baseline()
+    if broker.budget.exhausted():
+        return {
+            "pred_xml": None,
+            "num_added": 0,
+            "train_smape": 1.0,
+            "polished_admitted": False,
+            "budget": broker.budget.receipt(),
+            "probe_log": list(broker.probe_log),
+            "diagnostics": {
+                "donor_bank_sha256": donor_bank["bank_sha256"],
+                "same_family_excluded": True,
+                "donor_instantiations_tried": 0,
+                "donor_instantiations_retained": 0,
+                "retained_template_hashes": [],
+                "tminus_rescues_attempted": 0,
+                "tminus_rescues_improved": 0,
+                "live_witness_changed_proposal": False,
+            },
+        }
     info = parse_sbml_structure(broker.partial_xml)
     F_obs = [s for s in info["pure_reaction_species"] if s in base["amount"] and s in base["conc"]]
     if not F_obs:
         broker.lock_submission(broker.partial_xml)
-        return {"pred_xml": broker.partial_xml, "num_added": 0, "budget": broker.budget.receipt(), "diagnostics": {}}
+        return {"pred_xml": broker.partial_xml, "num_added": 0, "train_smape": 1.0, "polished_admitted": False, "budget": broker.budget.receipt(), "probe_log": list(broker.probe_log), "diagnostics": {"donor_bank_sha256": donor_bank["bank_sha256"], "same_family_excluded": True}}
 
     beam: list[dict[str, Any]] = []
     tot_resc_att, tot_resc_imp = 0, 0
