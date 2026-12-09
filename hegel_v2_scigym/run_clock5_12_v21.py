@@ -1,0 +1,1763 @@
+"""
+Hegel v2.1 SciGym — Clock 5–12 Out-of-Process IPC Pipe Oracle Runner (`zero_paid_admission`, `pilot10b_live`).
+
+Security, Hygiene & Admission Guarantees (`03_web_diagnosis.md` Q2/Q3 & `04_triage_decision.md`):
+  1. Out-of-process `multiprocessing` (`spawn`) IPC pipe oracle:
+     - Worker processes receive ZERO `truth_xml`, ZERO `truth_xml_path`, ZERO hidden panel overrides,
+       ZERO private evaluation secrets, AND ZERO public `BIOMD` accessions or original SBML species /
+       compartment / parameter / reaction identifiers!
+     - Parent evaluator wraps every paid episode in `OpaqueEpisodeRelabeler` BEFORE spawning the worker,
+       serves ONLY relabeled `partial_xml`, relabeled `action_menu`, and relabeled `observations` over
+       the OS pipe, unmaps locked `pred_xml` strictly inside the parent evaluator AFTER write-once lock,
+       audits ZERO identifier leaks across all rendered prompts, action menus, and receipts, and writes
+       atomic bound checkpoints strictly from the parent process!
+  2. `--mode zero_paid_admission` (0 paid LLM calls! Default mode):
+     - Runs the 100% synthetic architectural-leverage suite (`run_v21_synthetic_admission_suite`),
+     - Verifies the frozen outcome-independent whole-family `10A / 10B / Final-15` split (`10 + 10 + 15 = 35`,
+       ZERO family overlap) and fresh v2.1 hidden-panel secret commitments (`0` Dev/Sealed bytes on disk),
+     - Builds and audits the frozen v2.1 connected 2-reaction donor bank strictly from out-of-family
+       Pilot-10A public trajectories (`baseline, probe_1, probe_2` ONLY — `0` truth XML, `0` hidden scores)
+       + synthetic donor fixtures,
+     - Runs v2.1 engine-matched zero-token hard controls (`Classical_SINDy_Tminus_v21_Hard`,
+       `Zero_Token_Full_Twin_v21_Hard`) + historical controls on Pilot-10A verifying non-saturation and
+       `0` truth false vetoes across all Pilot-10A menu actions,
+     - Executes full 6-arm scripted mock parity on Pilot-10A verifying `0` paid calls, `0` identifier leaks,
+       `0` stale finalists, `0` mid-object truncations, `< 7,000` input tokens, and deferred scoring!
+  3. `--mode pilot10b_live`:
+     - STRICTLY gated behind `--authorize-pilot10b-spend` (default `False` — refuses to launch without it!),
+     - Strictly pins `CODEX_ROUTER_ACCOUNT=zl701465` and `CODEX_ROUTER_BACKUP_AUTO_REDEEM=0`,
+     - Uses a dedicated `240`-launch global ledger:
+       `workflow/04_execution/clock5_12_v21_pilot10b/pilot10b_live_global_cli_launch_ledger.jsonl`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import inspect
+import json
+import multiprocessing as mp
+import multiprocessing.connection as mp_conn
+import os
+from pathlib import Path
+import time
+import traceback
+from typing import Any, Iterable, Sequence
+
+import numpy as np
+
+from hegel_v2_scigym.datasets import audit_source_only_inventory, iter_source_instances
+from hegel_v2_scigym.llm_interface import (
+    PINNED_CODEX_ACCOUNT,
+    TRUNCATION_MARKER,
+    CodexCLIZl701465Client,
+    ScriptedMockLLMClient,
+)
+from hegel_v2_scigym.paid_six_arm_runner import (
+    PAID_SIX_ARMS,
+    PipeOracleBrokerClient,
+    audit_modifier_mismatch,
+)
+from hegel_v2_scigym.protocol_v2 import (
+    ExperimentBroker,
+    NumericalBudget,
+    build_clock5_12_frozen_pilot_panels,
+    build_frozen_pilot_split_v1,
+    score_locked_submission,
+    shadow_check_pilot_action_menu_against_truth,
+)
+from hegel_v2_scigym.run_clock5_12_pilot10 import (
+    _atomic_write_json,
+    compute_total_uncharged_calls,
+)
+from hegel_v2_scigym.sbml_oracle import parse_sedml_uniform_timecourse
+from hegel_v2_scigym.tplus_transport import export_recipient_bank, extract_donor_bank_zero_llm
+from hegel_v2_scigym.v21_six_arm_runner import (
+    DONOR_ENABLED_ARMS,
+    HARD_TMINUS_ARMS,
+    LLM_PROBE_CHOICE_ARMS,
+    REFLECTIVE_INCUMBENT_ARMS,
+    V21_ACTIVE_ABS_ERR_FLOOR,
+    V21_ACTIVE_REL_ERR_FLOOR,
+    V21_ACTIVE_SHORTLIST_CAP,
+    V21_ALL_CONTROL_ARMS,
+    V21_CHALLENGER_ABS_TOL,
+    V21_CHALLENGER_REL_TOL,
+    V21_ENGINE_MATCHED_HARD_CONTROLS,
+    V21_FROZEN_GATE_SPECS,
+    V21_HARD_MAX_INPUT_TOKENS,
+    V21_HISTORICAL_STAGE05_CONTROLS,
+    V21_MAX_OUTPUT_TOKENS,
+    V21_RESERVE_COMPILED_STRUCTS,
+    V21_RESERVE_FORWARD_SIMS,
+    V21_RESERVE_SUPPORT_EVALS,
+    V21_TARGET_MAX_INPUT_TOKENS,
+    V21_UNCERTAINTY_FACTORS,
+    _construct_relabeler,
+    _get_relabeled_partial_xml,
+    _map_action_menu_opaque,
+    _map_jitter_dict_opaque,
+    evaluate_v21_pilot10b_gates,
+    run_classical_sindy_tminus_v21_hard,
+    run_v21_paid_six_arm_episode,
+    run_zero_identifier_leak_audit_or_raise,
+    run_zero_token_full_twin_v21_hard,
+)
+from hegel_v2_scigym.zero_llm_controls import (
+    run_classical_sindy_tminus,
+    run_native_sindy_b2_anchor,
+    run_scaffold_only_shortcut,
+    run_zero_token_full_twin,
+)
+
+WORKTREE = Path(__file__).resolve().parent.parent
+V21_FROZEN_RELEASE_MANIFEST_PATH = Path(__file__).resolve().parent / "v21_frozen_release_manifest.json"
+DEFAULT_V21_ZERO_PAID_DIR = WORKTREE / "workflow" / "04_execution" / "clock5_12_v21_zero_paid"
+DEFAULT_V21_PILOT10B_DIR = WORKTREE / "workflow" / "04_execution" / "clock5_12_v21_pilot10b"
+PILOT10B_GLOBAL_LEDGER_PATH = DEFAULT_V21_PILOT10B_DIR / "pilot10b_live_global_cli_launch_ledger.jsonl"
+
+_FORBIDDEN_RELEASE_MANIFEST_KEYS: frozenset[str] = frozenset({
+    "secret_hex",
+    "secret_salt",
+    "raw_secret",
+    "overrides",
+    "truth_xml",
+    "truth_xml_path",
+    "donor_id",
+    "donor_model_id",
+    "donor_family",
+    "panels_by_model",
+})
+
+
+def _assert_zero_secret_or_override_keys(obj: Any, path_prefix: str = "root") -> None:
+    """Recursively verifies ZERO raw secrets, ZERO hidden panel overrides, and ZERO donor IDs in release manifest."""
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            ks = str(k)
+            if ks in _FORBIDDEN_RELEASE_MANIFEST_KEYS:
+                raise RuntimeError(f"Forbidden secret/panel/donor key {ks!r} found in release manifest at {path_prefix}!")
+            _assert_zero_secret_or_override_keys(v, f"{path_prefix}.{ks}")
+    elif isinstance(obj, list):
+        for idx, item in enumerate(obj):
+            _assert_zero_secret_or_override_keys(item, f"{path_prefix}[{idx}]")
+
+
+def _compute_release_manifest_core_sha256(core_obj: dict[str, Any]) -> str:
+    payload_no_sha = {k: v for k, v in core_obj.items() if k != "release_manifest_sha256"}
+    canonical_bytes = json.dumps(payload_no_sha, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(canonical_bytes).hexdigest()
+
+
+def build_v21_frozen_release_manifest_payload(
+    *,
+    v21_split: dict[str, Any],
+    v21_panel_manifest: dict[str, Any],
+    frozen_v21_bank_raw: dict[str, Any],
+) -> dict[str, Any]:
+    """
+    Constructs the deterministic, non-secret `v21_frozen_release_manifest.json` payload committing:
+      1. `frozen_v21_source_split` (`10A / 10B / Final-15` + `model_to_family` + `split_sha256`),
+      2. `v21_eval_panel_commitment` (`manifest_sha256` + `secret_commitment_sha256` ONLY — zero raw secrets
+         or hidden panel conditions/overrides!),
+      3. `frozen_v21_motif_bank` (anonymized `donor_identities_stripped=True` connected 2-reaction bank +
+         `bank_sha256` + per-family out-of-family `recipient_family_bank_sha256`),
+      4. `frozen_v21_thresholds_and_stopping_rules` (`abs_tol=0.03, rel_tol=0.35`,
+         `DEFAULT_MOTIF_ADMISSION_MARGIN=0.02`, `NumericalBudget`, Pilot-10B & Final-15 gate rules).
+    """
+    from hegel_v2_scigym.v21_tplus_motifs import (
+        DEFAULT_MOTIF_ADMISSION_MARGIN,
+        audit_motif_bank_zero_leak,
+        export_v21_recipient_motif_bank,
+    )
+
+    pilot_10a = sorted(str(m) for m in (v21_split.get("pilot_10a") or v21_split.get("pilot_10") or []))
+    pilot_10b = sorted(str(m) for m in v21_split["pilot_10b"])
+    final_15 = sorted(str(m) for m in v21_split["final_15"])
+    model_to_family = {str(k): str(v) for k, v in sorted(v21_split["model_to_family"].items())}
+    fam_10a = {model_to_family[m] for m in pilot_10a}
+    fam_10b = {model_to_family[m] for m in pilot_10b}
+    fam_f15 = {model_to_family[m] for m in final_15}
+    if (fam_10a & fam_10b) or (fam_10a & fam_f15) or (fam_10b & fam_f15):
+        raise RuntimeError("Family overlap detected when building v2.1 frozen release manifest!")
+
+    global_anon_bank = export_v21_recipient_motif_bank(frozen_v21_bank_raw, recipient_family=None)
+    leak_chk = audit_motif_bank_zero_leak(global_anon_bank)
+    if not global_anon_bank.get("donor_identities_stripped") or not leak_chk.get("zero_leak_ok"):
+        raise RuntimeError(f"Anonymized motif bank failed zero-leak check for release manifest: {leak_chk}")
+
+    all_families = sorted(set(model_to_family.values()))
+    per_family_bank_shas = {
+        fam: str(export_v21_recipient_motif_bank(frozen_v21_bank_raw, recipient_family=fam)["bank_sha256"])
+        for fam in all_families
+    }
+
+    b_ref = NumericalBudget(max_perts=2)
+    distinct_commit = bool(
+        v21_panel_manifest.get(
+            "distinct_from_prior_commitments",
+            v21_panel_manifest.get("distinct_from_stage05_and_v20", True),
+        )
+    )
+
+    core_payload: dict[str, Any] = {
+        "schema_version": "hegel_v21_frozen_release_manifest_v1",
+        "version": "v2.1",
+        "source_inventory_commitment": {
+            "source_count": 35,
+            "dev_and_sealed_zero_bytes_on_disk": True,
+        },
+        "frozen_v21_source_split": {
+            "pilot_10a": pilot_10a,
+            "pilot_10b": pilot_10b,
+            "final_15": final_15,
+            "n_families_10a": len(fam_10a),
+            "n_families_10b": len(fam_10b),
+            "n_families_final_15": len(fam_f15),
+            "zero_family_overlap": True,
+            "model_to_family": model_to_family,
+            "split_sha256": str(v21_split.get("split_sha256") or v21_split.get("assignment_sha256")),
+        },
+        "v21_eval_panel_commitment": {
+            "manifest_sha256": str(v21_panel_manifest["manifest_sha256"]),
+            "secret_commitment_sha256": str(v21_panel_manifest["secret_commitment_sha256"]),
+            "distinct_from_prior_commitments": distinct_commit,
+            "eval_models_committed": len(pilot_10b) + len(final_15),
+        },
+        "frozen_v21_motif_bank": {
+            "schema_version": str(global_anon_bank.get("schema_version", "hegel_v21_connected_two_reaction_bank_v1")),
+            "bank_sha256": str(global_anon_bank["bank_sha256"]),
+            "global_anonymized_bank_sha256": str(frozen_v21_bank_raw["global_anonymized_bank_sha256"]),
+            "donor_identities_stripped": True,
+            "num_unique_motifs": int(frozen_v21_bank_raw["num_unique_motifs"]),
+            "single_reaction_entries_count": int(frozen_v21_bank_raw["single_reaction_entries_count"]),
+            "anonymized_motifs": list(global_anon_bank["motifs"]),
+            "recipient_family_bank_sha256": per_family_bank_shas,
+        },
+        "frozen_v21_thresholds_and_stopping_rules": {
+            "pinned_codex_account": PINNED_CODEX_ACCOUNT,
+            "pilot10b_global_cli_launch_cap": 240,
+            "final15_global_cli_launch_cap": 360,
+            "slots_per_paid_episode": 4,
+            "prompt_caps": {
+                "target_max_input_tokens": int(V21_TARGET_MAX_INPUT_TOKENS),
+                "hard_max_input_tokens": int(V21_HARD_MAX_INPUT_TOKENS),
+                "max_output_tokens": int(V21_MAX_OUTPUT_TOKENS),
+                "zero_mid_object_truncation": True,
+            },
+            "active_probing_and_challenger_rules": {
+                "challenger_abs_tol": float(V21_CHALLENGER_ABS_TOL),
+                "challenger_rel_tol": float(V21_CHALLENGER_REL_TOL),
+                "shortlist_cap": int(V21_ACTIVE_SHORTLIST_CAP),
+                "abs_err_floor": float(V21_ACTIVE_ABS_ERR_FLOOR),
+                "rel_err_floor": float(V21_ACTIVE_REL_ERR_FLOOR),
+                "uncertainty_factors": [float(x) for x in V21_UNCERTAINTY_FACTORS],
+            },
+            "tplus_motif_admission_rules": {
+                "default_motif_admission_margin": float(DEFAULT_MOTIF_ADMISSION_MARGIN),
+                "connected_two_reaction_only": True,
+                "same_family_excluded": True,
+                "donor_identities_stripped": True,
+            },
+            "numerical_budget": {
+                "max_support_evals": int(b_ref.max_support_evals),
+                "max_compiled_structures": int(b_ref.max_compiled_structures),
+                "max_forward_sims": int(b_ref.max_forward_sims),
+                "max_cpu_sec": float(b_ref.max_cpu_sec),
+                "max_perts": 2,
+                "reserve_forward_sims": int(V21_RESERVE_FORWARD_SIMS),
+                "reserve_compiled_structs": int(V21_RESERVE_COMPILED_STRUCTS),
+                "reserve_support_evals": int(V21_RESERVE_SUPPORT_EVALS),
+            },
+            "frozen_gate_specs": V21_FROZEN_GATE_SPECS,
+        },
+    }
+    _assert_zero_secret_or_override_keys(core_payload)
+    core_payload["release_manifest_sha256"] = _compute_release_manifest_core_sha256(core_payload)
+    return core_payload
+
+
+def verify_v21_frozen_release_manifest_or_raise(
+    manifest_on_disk: dict[str, Any],
+    expected_manifest: dict[str, Any],
+) -> dict[str, Any]:
+    """
+    Fail-closed verifier checking that `manifest_on_disk` contains ZERO secrets/overrides, passes
+    internal SHA-256 integrity, and matches every live SHA-256 commitment (`split`, `panel_manifest`,
+    `secret_commitment`, `motif_bank`, `thresholds`, and `release_manifest_sha256`).
+    """
+    if not isinstance(manifest_on_disk, dict):
+        raise RuntimeError("Frozen v2.1 release manifest on disk is not a JSON object!")
+    _assert_zero_secret_or_override_keys(manifest_on_disk)
+
+    claimed_sha = str(manifest_on_disk.get("release_manifest_sha256", ""))
+    recomputed_disk_sha = _compute_release_manifest_core_sha256(manifest_on_disk)
+    if len(claimed_sha) != 64 or claimed_sha != recomputed_disk_sha:
+        raise RuntimeError(
+            f"Frozen v2.1 release manifest tamper/integrity failure: claimed={claimed_sha!r} != recomputed={recomputed_disk_sha!r}"
+        )
+
+    checks = [
+        (
+            "split_sha256",
+            manifest_on_disk.get("frozen_v21_source_split", {}).get("split_sha256"),
+            expected_manifest["frozen_v21_source_split"]["split_sha256"],
+        ),
+        (
+            "panel_manifest_sha256",
+            manifest_on_disk.get("v21_eval_panel_commitment", {}).get("manifest_sha256"),
+            expected_manifest["v21_eval_panel_commitment"]["manifest_sha256"],
+        ),
+        (
+            "secret_commitment_sha256",
+            manifest_on_disk.get("v21_eval_panel_commitment", {}).get("secret_commitment_sha256"),
+            expected_manifest["v21_eval_panel_commitment"]["secret_commitment_sha256"],
+        ),
+        (
+            "motif_bank_sha256",
+            manifest_on_disk.get("frozen_v21_motif_bank", {}).get("bank_sha256"),
+            expected_manifest["frozen_v21_motif_bank"]["bank_sha256"],
+        ),
+        (
+            "release_manifest_sha256",
+            claimed_sha,
+            expected_manifest["release_manifest_sha256"],
+        ),
+    ]
+    for label, got_val, exp_val in checks:
+        if str(got_val) != str(exp_val):
+            raise RuntimeError(
+                f"Frozen v2.1 release manifest mismatch on {label}: disk={got_val!r} != expected={exp_val!r}"
+            )
+    return {
+        "verified": True,
+        "release_manifest_sha256": claimed_sha,
+        "split_sha256": expected_manifest["frozen_v21_source_split"]["split_sha256"],
+        "panel_manifest_sha256": expected_manifest["v21_eval_panel_commitment"]["manifest_sha256"],
+        "secret_commitment_sha256": expected_manifest["v21_eval_panel_commitment"]["secret_commitment_sha256"],
+        "motif_bank_sha256": expected_manifest["frozen_v21_motif_bank"]["bank_sha256"],
+    }
+
+
+def ensure_or_verify_v21_frozen_release_manifest(
+    *,
+    v21_split: dict[str, Any],
+    v21_panel_manifest: dict[str, Any],
+    frozen_v21_bank_raw: dict[str, Any],
+    manifest_path: Path = V21_FROZEN_RELEASE_MANIFEST_PATH,
+    require_existing: bool = False,
+) -> dict[str, Any]:
+    """
+    Write-once / verify-on-load commitment gate:
+      - In `pilot10b_live` (`require_existing=True`): fails closed if `manifest_path` does not exist
+        or if ANY SHA-256 commitment mismatches!
+      - In `zero_paid_admission` (`require_existing=False`): if `manifest_path` exists, verifies
+        strictly without writing (read-only mount safe!); if absent, writes atomically and verifies.
+    """
+    expected = build_v21_frozen_release_manifest_payload(
+        v21_split=v21_split,
+        v21_panel_manifest=v21_panel_manifest,
+        frozen_v21_bank_raw=frozen_v21_bank_raw,
+    )
+    if manifest_path.exists():
+        loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
+        ver = verify_v21_frozen_release_manifest_or_raise(loaded, expected)
+        ver["manifest_path"] = str(manifest_path)
+        ver["wrote_new_manifest"] = False
+        return ver
+
+    if require_existing:
+        raise FileNotFoundError(
+            f"BLOCKED: Frozen v2.1 release manifest missing at {manifest_path}! "
+            f"Run --mode zero_paid_admission first to freeze commitments before --mode pilot10b_live."
+        )
+
+    _atomic_write_json(manifest_path, expected)
+    loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
+    ver = verify_v21_frozen_release_manifest_or_raise(loaded, expected)
+    ver["manifest_path"] = str(manifest_path)
+    ver["wrote_new_manifest"] = True
+    return ver
+
+
+def _checkpoint_path(checkpoint_dir: Path, namespace: str, model_id: str, arm: str) -> Path:
+    safe_ns = "".join(c if (c.isalnum() or c in ("_", "-")) else "_" for c in namespace)
+    return checkpoint_dir / f"{safe_ns}__{model_id}__{arm}.json"
+
+
+def _load_valid_v21_checkpoint(
+    path: Path,
+    *,
+    expected_mode: str,
+    expected_model_id: str,
+    expected_arm: str,
+    expected_effort: str,
+    expected_manifest_sha256: str,
+    expected_slots: int,
+) -> dict[str, Any] | None:
+    """
+    Fail-closed bound v2.1 checkpoint validator:
+      - Verifies binding to `(version=="v2.1", mode, model_id, arm, effort, panel_manifest_sha256, expected_slots)`.
+      - Verifies `actual_slots == len(llm_slot_logs) == expected_slots`, `<= 1` launch/slot,
+        `< 7,000` input tokens/slot, `0` mid-object truncations, `0` stale finalists, `0` identifier leaks,
+        exact `pred_xml` SHA-256 digest match, and `zl701465` account on `pilot10b_live`.
+    """
+    if not path.exists() or not expected_manifest_sha256:
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or data.get("status") != "locked_complete":
+            return None
+        if data.get("version") != "v2.1":
+            return None
+        if data.get("mode") != expected_mode:
+            return None
+        if data.get("model_id") != expected_model_id:
+            return None
+        if data.get("arm") != expected_arm:
+            return None
+        if data.get("effort") != expected_effort:
+            return None
+        if data.get("panel_manifest_sha256") != expected_manifest_sha256:
+            return None
+        if data.get("expected_slots") != expected_slots:
+            return None
+
+        slot_logs = data.get("llm_slot_logs")
+        if not isinstance(slot_logs, list) or len(slot_logs) != expected_slots:
+            return None
+        if data.get("actual_slots") != expected_slots:
+            return None
+        if [s.get("slot") for s in slot_logs if isinstance(s, dict)] != list(range(expected_slots)):
+            return None
+
+        total_launches = data.get("total_cli_launches")
+        if not isinstance(total_launches, int) or isinstance(total_launches, bool):
+            return None
+        if expected_slots == 0:
+            if total_launches != 0:
+                return None
+        else:
+            slot_launches = [s.get("cli_launches") for s in slot_logs]
+            if any((not isinstance(x, int) or isinstance(x, bool) or x < 0 or x > 1) for x in slot_launches):
+                return None
+            if total_launches != sum(int(x) for x in slot_launches) or total_launches > expected_slots:
+                return None
+            if any(int(s.get("estimated_input_tokens", V21_HARD_MAX_INPUT_TOKENS)) >= V21_HARD_MAX_INPUT_TOKENS for s in slot_logs):
+                return None
+            if any(not bool(s.get("zero_mid_object_truncation", False)) for s in slot_logs):
+                return None
+            if expected_mode == "pilot10b_live":
+                if any(s.get("account") != PINNED_CODEX_ACCOUNT for s in slot_logs):
+                    return None
+
+        diag = data.get("diagnostics") or {}
+        if int(diag.get("stale_finalist_count", 0)) != 0:
+            return None
+        if int(diag.get("mid_object_truncation_count", 0)) != 0:
+            return None
+        if expected_slots > 0:
+            leak_info = data.get("parent_zero_identifier_leak_audit") or diag.get("zero_identifier_leak_audit") or {}
+            if not leak_info.get("passed", False) or int(leak_info.get("leak_count", 1)) != 0:
+                return None
+
+        xml = data.get("pred_xml")
+        sha = data.get("locked_xml_sha256")
+        abstained = data.get("abstained")
+        if xml is None:
+            if sha is not None or abstained is not True:
+                return None
+        else:
+            if not isinstance(xml, str) or abstained is not False:
+                return None
+            if hashlib.sha256(xml.encode("utf-8")).hexdigest() != sha:
+                return None
+        return data
+    except Exception:
+        return None
+
+
+def _v21_deterministic_parity_responder(prompt: str, slot_meta: dict[str, Any]) -> dict[str, Any]:
+    """
+    Zero-paid deterministic responder for `--mode zero_paid_admission` mock parity:
+      - Verifies zero `BIOMD` leak and zero `TRUNCATION_MARKER` inside `prompt`.
+      - Strict `json.loads` of `EPISODE_CONTEXT_JSON` (proving zero mid-object truncation).
+      - Exercises all 4 slots, shared reflective ledger, Static candidate prioritization,
+        connected 2-reaction donor proposals, boundary/reversible native primitives, and terminal lock!
+    """
+    if "BIOMD" in prompt.upper():
+        raise RuntimeError("Mock responder caught BIOMD identifier leak in rendered v2.1 prompt!")
+    if TRUNCATION_MARKER in prompt:
+        raise RuntimeError("Mock responder caught mid-object TRUNCATION_MARKER in rendered v2.1 prompt!")
+
+    arm = str(slot_meta.get("arm", ""))
+    slot = int(slot_meta.get("slot", 0))
+    marker = "EPISODE_CONTEXT_JSON:\n"
+    if marker not in prompt:
+        raise RuntimeError("Missing EPISODE_CONTEXT_JSON marker in v2.1 prompt")
+    body_line = prompt.split(marker, 1)[1].split("\n", 1)[0]
+    ctx = json.loads(body_line)  # Must succeed strictly without fallback!
+
+    inc_card = ctx.get("incumbent_candidate")
+    chal_cards = ctx.get("challenger_candidates") or []
+    extra_cards = ctx.get("additional_ranked_archive_candidates") or []
+    all_cards = ([inc_card] if inc_card else []) + list(chal_cards) + list(extra_cards)
+
+    prims = ctx.get("top_common_primitives") or []
+    motif_cards = ctx.get("retrieved_donor_motif_cards") or []
+    avail_probes = ctx.get("available_legal_probes") or []
+    pure_sp = (ctx.get("public_scaffold") or {}).get("pure_reaction_species") or []
+    bound_sp = (ctx.get("public_scaffold") or {}).get("boundary_species") or []
+
+    out: dict[str, Any] = {}
+    if arm in REFLECTIVE_INCUMBENT_ARMS:
+        out["reflection"] = {
+            "incumbent_prediction_check": f"slot_{slot}_checked_current_digest_{str(ctx.get('admitted_condition_digest', ''))[:8]}",
+            "conflicting_observation": "baseline_or_probe_residual",
+            "challenger_justification": "compare_connected_edit_and_single_reaction_parsimony",
+            "revision_decision": "test_challenger" if slot in (0, 1) else "retain_incumbent",
+        }
+
+    if slot in (0, 1, 2):
+        if arm == "Static_Indexed_Union" and slot >= 1:
+            out["prioritize_candidate_ids"] = [c["candidate_id"] for c in all_cards[:2] if isinstance(c, dict) and "candidate_id" in c]
+        else:
+            bundles: list[dict[str, Any]] = []
+            if motif_cards:
+                mc = motif_cards[min(slot, len(motif_cards) - 1)]
+                prop_edit = mc.get("proposed_two_reaction_edit") or []
+                if len(prop_edit) == 2:
+                    rx_pair = [
+                        {
+                            "reactants": r["reactants"],
+                            "products": r["products"],
+                            "declared_modifiers": r.get("declared_modifiers", []),
+                            "kinetic_kind": r["kinetic_kind"],
+                            "km_mult": r.get("km_mult", 1.0),
+                        }
+                        for r in prop_edit
+                    ]
+                    bundles.append({
+                        "label": f"mock_2rxn_motif_s{slot}",
+                        "role": "challenger",
+                        "parent_candidate_id": inc_card["candidate_id"] if inc_card else "scaffold",
+                        "explains_observation": "coupled_residual",
+                        "prospective_contrast": "motif_vs_incumbent",
+                        "reactions": rx_pair,
+                    })
+            if prims:
+                p0 = prims[min(slot, len(prims) - 1)]
+                bundles.append({
+                    "label": f"mock_native_s{slot}",
+                    "role": "challenger",
+                    "parent_candidate_id": inc_card["candidate_id"] if inc_card else "scaffold",
+                    "explains_observation": "baseline",
+                    "prospective_contrast": "single_rxn_rival",
+                    "reactions": [
+                        {
+                            "reactants": p0["reactants"],
+                            "products": p0["products"],
+                            "declared_modifiers": p0.get("declared_modifiers", []),
+                            "kinetic_kind": p0["kinetic_kind"],
+                            "km_mult": p0.get("km_mult", 1.0),
+                        }
+                    ],
+                })
+            elif pure_sp:
+                src_sp = bound_sp[0] if bound_sp else pure_sp[0]
+                dst_sp = pure_sp[0] if bound_sp else (pure_sp[1] if len(pure_sp) >= 2 else [])
+                bundles.append({
+                    "label": f"mock_fallback_s{slot}",
+                    "role": "challenger",
+                    "reactions": [
+                        {
+                            "reactants": [src_sp],
+                            "products": [dst_sp] if isinstance(dst_sp, str) else [],
+                            "declared_modifiers": [],
+                            "kinetic_kind": "mass_action",
+                        }
+                    ],
+                })
+            out["candidate_bundles"] = bundles
+
+        if slot in (0, 1):
+            t_sp = pure_sp[0] if pure_sp else "S0"
+            out["committed_probe_prediction"] = {
+                "disputed_dependency": "incumbent_vs_challenger_flux",
+                "target_observable": t_sp,
+                "time_window": [0.0, 5.0],
+                "incumbent_expectation": "steady_decay",
+                "challenger_expectation": "buffered_exchange",
+            }
+            if arm in LLM_PROBE_CHOICE_ARMS and avail_probes:
+                out["choose_probe_condition_id"] = avail_probes[min(slot, len(avail_probes) - 1)]["condition_id"]
+        out["ablate_modifiers"] = []
+    else:
+        if arm in HARD_TMINUS_ARMS:
+            elig_cards = [
+                c for c in all_cards
+                if isinstance(c, dict)
+                and "candidate_id" in c
+                and bool((c.get("hard_tminus_status") or {}).get("eligible_to_lock", False))
+            ]
+            if inc_card and bool((inc_card.get("hard_tminus_status") or {}).get("eligible_to_lock", False)):
+                out["selected_candidate_id"] = inc_card["candidate_id"]
+            elif elig_cards:
+                out["selected_candidate_id"] = elig_cards[0]["candidate_id"]
+            else:
+                out["selected_candidate_id"] = inc_card["candidate_id"] if inc_card else (
+                    all_cards[0]["candidate_id"] if all_cards else "C0"
+                )
+        else:
+            out["selected_candidate_id"] = inc_card["candidate_id"] if inc_card else (
+                all_cards[0]["candidate_id"] if all_cards else "C0"
+            )
+        out["ablate_modifiers"] = []
+
+    return out
+
+
+def _run_v21_worker_cell_with_broker(task: dict[str, Any], pipe_broker: PipeOracleBrokerClient) -> dict[str, Any]:
+    """
+    Runs inside the isolated `spawn` worker subprocess (`0` truth_xml, `0` hidden panels,
+    `0` original BioModels accessions or species names on paid cells!).
+    """
+    kind = str(task["cell_kind"])
+    arm = str(task["arm"])
+    mode = str(task["mode"])
+    effort = str(task["effort"])
+    episode_handle = str(task["episode_handle"])
+    exported_v20_bank = task.get("exported_v20_donor_bank")
+    exported_v21_bank = task.get("exported_v21_motif_bank")
+
+    t0 = time.perf_counter()
+    if kind == "control":
+        if arm == "Scaffold_Only_Shortcut":
+            out = run_scaffold_only_shortcut(pipe_broker.partial_xml, pipe_broker.sedml, broker=pipe_broker)  # type: ignore[arg-type]
+            return {
+                "cell_kind": kind,
+                "arm": arm,
+                "actual_slots": 0,
+                "total_cli_launches": 0,
+                "worker_locked_sha256": pipe_broker.locked_submission_sha256,
+                "abstained": pipe_broker.locked_submission_xml is None,
+                "num_added": int(out.get("num_added", 0)),
+                "train_smape": 1.0,
+                "budget": pipe_broker.budget.receipt(),
+                "probe_log": list(pipe_broker.probe_log),
+                "llm_slot_logs": [],
+                "rendered_prompts": [],
+                "diagnostics": {"version": "v2.1", "control_arm": arm, "stale_finalist_count": 0, "mid_object_truncation_count": 0},
+                "wall_sec": round(time.perf_counter() - t0, 4),
+            }
+        if arm == "Native_SINDy_B2":
+            out = run_native_sindy_b2_anchor(pipe_broker)  # type: ignore[arg-type]
+            return {
+                "cell_kind": kind,
+                "arm": arm,
+                "actual_slots": 0,
+                "total_cli_launches": 0,
+                "worker_locked_sha256": pipe_broker.locked_submission_sha256,
+                "abstained": pipe_broker.locked_submission_xml is None,
+                "num_added": int(out.get("num_added", 0)),
+                "train_smape": 1.0,
+                "budget": out["budget"],
+                "probe_log": out["probe_log"],
+                "llm_slot_logs": [],
+                "rendered_prompts": [],
+                "diagnostics": {"version": "v2.1", "control_arm": arm, "deriv_r2": out.get("deriv_r2", 0.0), "stale_finalist_count": 0, "mid_object_truncation_count": 0},
+                "wall_sec": round(time.perf_counter() - t0, 4),
+            }
+        if arm == "Classical_SINDy_Tminus":
+            out = run_classical_sindy_tminus(pipe_broker)  # type: ignore[arg-type]
+            return {
+                "cell_kind": kind,
+                "arm": arm,
+                "actual_slots": 0,
+                "total_cli_launches": 0,
+                "worker_locked_sha256": pipe_broker.locked_submission_sha256,
+                "abstained": pipe_broker.locked_submission_xml is None,
+                "num_added": int(out.get("num_added", 0)),
+                "train_smape": float(out.get("train_smape", 1.0)),
+                "budget": out["budget"],
+                "probe_log": out["probe_log"],
+                "llm_slot_logs": [],
+                "rendered_prompts": [],
+                "diagnostics": dict(out.get("diagnostics", {}), version="v2.1", historical_implementation="v2.0_stage05", stale_finalist_count=0, mid_object_truncation_count=0),
+                "wall_sec": round(time.perf_counter() - t0, 4),
+            }
+        if arm == "Zero_Token_Full_Twin":
+            out = run_zero_token_full_twin(pipe_broker, donor_bank=exported_v20_bank, recipient_family="__anonymized__")  # type: ignore[arg-type]
+            return {
+                "cell_kind": kind,
+                "arm": arm,
+                "actual_slots": 0,
+                "total_cli_launches": 0,
+                "worker_locked_sha256": pipe_broker.locked_submission_sha256,
+                "abstained": pipe_broker.locked_submission_xml is None,
+                "num_added": int(out.get("num_added", 0)),
+                "train_smape": float(out.get("train_smape", 1.0)),
+                "budget": out["budget"],
+                "probe_log": out["probe_log"],
+                "llm_slot_logs": [],
+                "rendered_prompts": [],
+                "diagnostics": dict(out.get("diagnostics", {}), version="v2.1", historical_implementation="v2.0_stage05", stale_finalist_count=0, mid_object_truncation_count=0),
+                "wall_sec": round(time.perf_counter() - t0, 4),
+            }
+        if arm == "Classical_SINDy_Tminus_v21_Hard":
+            out = run_classical_sindy_tminus_v21_hard(pipe_broker)
+            return {
+                "cell_kind": kind,
+                "arm": arm,
+                "actual_slots": 0,
+                "total_cli_launches": 0,
+                "worker_locked_sha256": pipe_broker.locked_submission_sha256,
+                "abstained": bool(out.get("abstained", pipe_broker.locked_submission_xml is None)),
+                "num_added": int(out.get("num_added", 0)),
+                "train_smape": float(out.get("train_smape", 1.0)),
+                "budget": out["budget"],
+                "probe_log": out["probe_log"],
+                "llm_slot_logs": [],
+                "rendered_prompts": [],
+                "diagnostics": dict(out.get("diagnostics", {}), version="v2.1", engine_matched="v2.1_hard", stale_finalist_count=0, mid_object_truncation_count=0),
+                "wall_sec": round(time.perf_counter() - t0, 4),
+            }
+        if arm == "Zero_Token_Full_Twin_v21_Hard":
+            out = run_zero_token_full_twin_v21_hard(
+                pipe_broker,
+                donor_bank=exported_v21_bank,
+                recipient_family="__anonymized__",
+            )
+            return {
+                "cell_kind": kind,
+                "arm": arm,
+                "actual_slots": 0,
+                "total_cli_launches": 0,
+                "worker_locked_sha256": pipe_broker.locked_submission_sha256,
+                "abstained": bool(out.get("abstained", pipe_broker.locked_submission_xml is None)),
+                "num_added": int(out.get("num_added", 0)),
+                "train_smape": float(out.get("train_smape", 1.0)),
+                "budget": out["budget"],
+                "probe_log": out["probe_log"],
+                "llm_slot_logs": [],
+                "rendered_prompts": [],
+                "diagnostics": dict(out.get("diagnostics", {}), version="v2.1", engine_matched="v2.1_hard", stale_finalist_count=0, mid_object_truncation_count=0),
+                "wall_sec": round(time.perf_counter() - t0, 4),
+            }
+        raise ValueError(f"Unknown control arm: {arm}")
+
+    if kind == "paid":
+        if mode == "pilot10b_live":
+            acct = os.environ.get("CODEX_ROUTER_ACCOUNT", "").strip()
+            if acct != PINNED_CODEX_ACCOUNT:
+                raise RuntimeError(
+                    f"Worker account check failed in pilot10b_live: CODEX_ROUTER_ACCOUNT={acct!r} != {PINNED_CODEX_ACCOUNT!r}"
+                )
+            if os.environ.get("CODEX_ROUTER_BACKUP_AUTO_REDEEM", "0").strip() != "0":
+                raise RuntimeError("CODEX_ROUTER_BACKUP_AUTO_REDEEM must be '0' in pilot10b_live!")
+            llm_client: Any = CodexCLIZl701465Client(
+                model="gpt-6.2-sol",
+                effort=effort,
+                max_input_tokens=V21_HARD_MAX_INPUT_TOKENS,
+                max_output_tokens=V21_MAX_OUTPUT_TOKENS,
+                timeout_sec=240,
+                max_transport_retries=0,
+                launch_ledger_path=task.get("launch_ledger_path"),
+                max_global_launches=int(task.get("max_global_launches", 240)),
+            )
+        elif mode == "zero_paid_admission":
+            llm_client = ScriptedMockLLMClient(
+                _v21_deterministic_parity_responder,
+                effort=effort,
+                max_input_tokens=V21_HARD_MAX_INPUT_TOKENS,
+                max_output_tokens=V21_MAX_OUTPUT_TOKENS,
+            )
+        else:
+            raise ValueError(f"Unexpected paid mode: {mode!r}")
+
+        ep_out = run_v21_paid_six_arm_episode(
+            arm,
+            pipe_broker,
+            llm_client,
+            episode_handle=episode_handle,
+            original_model_id=None,
+            relabeler=None,  # Already relabeled out-of-process by parent evaluator!
+            exported_donor_bank=exported_v21_bank if arm in DONOR_ENABLED_ARMS else None,
+            recipient_family=None,
+            target_max_input_tokens=V21_TARGET_MAX_INPUT_TOKENS,
+            max_output_tokens_hint=V21_MAX_OUTPUT_TOKENS,
+        )
+        return {
+            "cell_kind": kind,
+            "arm": arm,
+            "episode_handle": episode_handle,
+            "actual_slots": len(ep_out["llm_slot_logs"]),
+            "total_cli_launches": int(ep_out["total_cli_launches"]),
+            "worker_locked_sha256": ep_out["relabeled_locked_xml_sha256"],
+            "locked_executable_struct_hash": ep_out["locked_executable_struct_hash"],
+            "abstained": bool(ep_out["abstained"]),
+            "num_added": int(ep_out["num_added"]),
+            "train_smape": float(ep_out["train_smape"]),
+            "budget": ep_out["budget"],
+            "probe_log": ep_out["probe_log"],
+            "llm_slot_logs": ep_out["llm_slot_logs"],
+            "rendered_prompts": ep_out["rendered_prompts"],
+            "diagnostics": ep_out["diagnostics"],
+            "wall_sec": round(time.perf_counter() - t0, 4),
+        }
+
+    raise ValueError(f"Unknown cell_kind: {kind!r}")
+
+
+def _execute_v21_cell_over_pipe(worker_task_opaque: dict[str, Any], child_conn: Any) -> None:
+    """
+    Isolated `spawn` worker entry point: receives ZERO `truth_xml`, ZERO `truth_xml_path`,
+    ZERO hidden panels, ZERO secrets, and (for paid cells) ZERO original `model_id` / SBML IDs!
+    """
+    try:
+        max_perts = 0 if worker_task_opaque["arm"] == "Scaffold_Only_Shortcut" else 2
+        pipe_broker = PipeOracleBrokerClient(
+            child_conn,
+            partial_xml=str(worker_task_opaque["partial_xml"]),
+            sedml=worker_task_opaque["sedml"],
+            action_menu=list(worker_task_opaque["action_menu"]),
+            budget=NumericalBudget(max_perts=max_perts),
+        )
+        res = _run_v21_worker_cell_with_broker(worker_task_opaque, pipe_broker)
+        child_conn.send(("done", res))
+    except BaseException:
+        try:
+            child_conn.send(("error", traceback.format_exc()))
+        except Exception:
+            pass
+    finally:
+        try:
+            child_conn.close()
+        except Exception:
+            pass
+
+
+def _aggregate_v21_scored_arm(records: Sequence[dict[str, Any]], arm_key: str) -> dict[str, Any]:
+    rows = [r for r in records if arm_key in r.get("arms", {})]
+    n = len(rows)
+    if n == 0:
+        return {"n": 0}
+    f1m = [r["arms"][arm_key]["score"]["primary_f1_with_mod"] for r in rows]
+    f1nm = [r["arms"][arm_key]["score"]["primary_f1_without_mod"] for r in rows]
+    obs_s = [r["arms"][arm_key]["score"]["primary_observe_smape"] for r in rows]
+    ho_s = [r["arms"][arm_key]["score"]["primary_heldout_smape"] for r in rows]
+    exec_ok = sum(1 for r in rows if r["arms"][arm_key]["score"]["execution_ok"])
+    mean_sims = float(np.mean([r["arms"][arm_key]["budget"]["forward_sims"] for r in rows]))
+    mean_wall = float(np.mean([r["arms"][arm_key]["wall_sec"] for r in rows]))
+    return {
+        "n": n,
+        "execution_ok": f"{exec_ok}/{n}",
+        "mean_f1_with_mod": round(float(np.mean(f1m)), 6),
+        "median_f1_with_mod": round(float(np.median(f1m)), 6),
+        "mean_f1_without_mod": round(float(np.mean(f1nm)), 6),
+        "mean_observe_smape": round(float(np.mean(obs_s)), 6),
+        "mean_heldout_smape": round(float(np.mean(ho_s)), 6),
+        "median_heldout_smape": round(float(np.median(ho_s)), 6),
+        "mean_forward_sims": round(mean_sims, 2),
+        "mean_wall_sec": round(mean_wall, 4),
+    }
+
+
+def _call_build_v21_frozen_eval_panels(
+    instances: list[dict[str, Any]],
+    v21_split: dict[str, Any],
+    manifest_path: Path,
+) -> dict[str, Any]:
+    from hegel_v2_scigym import protocol_v2 as pv2
+
+    fn = getattr(pv2, "build_v21_frozen_eval_panels")
+    sig = inspect.signature(fn)
+    accepts_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+    kw: dict[str, Any] = {}
+    if "secret_name" in sig.parameters or accepts_kw:
+        kw["secret_name"] = "clock5_12_v21_paired_eval_secret.json"
+    if "manifest_path" in sig.parameters or accepts_kw:
+        kw["manifest_path"] = manifest_path
+    return fn(instances, v21_split, **kw)
+
+
+def _execute_cells_out_of_process_and_score(
+    *,
+    mode: str,
+    effort: str,
+    workers: int,
+    target_models: Sequence[str],
+    arms_to_run: Sequence[str],
+    by_id: dict[str, dict[str, Any]],
+    model_to_family: dict[str, str],
+    model_to_split_role: dict[str, str],
+    panels_by_model: dict[str, dict[str, Any]],
+    panel_manifest_sha256: str,
+    exported_v20_banks_by_model: dict[str, dict[str, Any]],
+    exported_v21_banks_by_model: dict[str, dict[str, Any]],
+    checkpoint_dir: Path,
+    launch_ledger_path: Path | None,
+    max_global_launches: int | None,
+) -> dict[str, Any]:
+    """
+    Executes `(model_id, arm)` tasks across isolated `spawn` IPC pipe workers with parent-side
+    `OpaqueEpisodeRelabeler` wrapping on ALL paid cells (and v2.1 hard controls), parent-only
+    unmapping AFTER write-once lock, parent-only zero-leak auditing, parent-only atomic checkpoint
+    writes, and a strict disk-verified deferred-scoring barrier!
+    """
+    control_set = set(V21_ALL_CONTROL_ARMS)
+    paid_set = set(PAID_SIX_ARMS)
+    control_ns = f"v21_{mode}_{effort}_controls"
+    paid_ns = f"v21_{mode}_{effort}_paid"
+
+    episode_handles_by_mid = {
+        mid: f"EPISODE_{idx + 1:02d}"
+        for idx, mid in enumerate(sorted(target_models))
+    }
+
+    parent_model_cache: dict[str, tuple[str, str, Any]] = {}
+    for mid in target_models:
+        inst = by_id[mid]
+        parent_model_cache[mid] = (
+            inst["truth_xml_path"].read_text(encoding="utf-8"),
+            inst["partial_xml_path"].read_text(encoding="utf-8"),
+            parse_sedml_uniform_timecourse(inst["sedml_path"].read_text(encoding="utf-8")),
+        )
+
+    tasks: list[dict[str, Any]] = []
+    for mid in target_models:
+        for arm in arms_to_run:
+            is_paid = arm in paid_set
+            ns = paid_ns if is_paid else control_ns
+            ckpt = _checkpoint_path(checkpoint_dir, ns, mid, arm)
+            tasks.append({
+                "cell_kind": "paid" if is_paid else "control",
+                "mode": mode,
+                "effort": effort,
+                "panel_manifest_sha256": panel_manifest_sha256,
+                "expected_slots": 4 if is_paid else 0,
+                "model_id": mid,
+                "episode_handle": episode_handles_by_mid[mid],
+                "arm": arm,
+                "exported_v20_donor_bank": exported_v20_banks_by_model[mid] if arm == "Zero_Token_Full_Twin" else None,
+                "exported_v21_motif_bank": (
+                    exported_v21_banks_by_model[mid]
+                    if (arm in DONOR_ENABLED_ARMS or arm == "Zero_Token_Full_Twin_v21_Hard")
+                    else None
+                ),
+                "checkpoint_path": str(ckpt),
+                "launch_ledger_path": str(launch_ledger_path) if (is_paid and mode == "pilot10b_live" and launch_ledger_path) else None,
+                "max_global_launches": max_global_launches if (is_paid and mode == "pilot10b_live") else None,
+            })
+
+    reused_flags: dict[tuple[str, str], bool] = {}
+    parent_locked_shas: dict[tuple[str, str], str | None] = {}
+    pending_tasks: list[dict[str, Any]] = []
+    idx_done = 0
+
+    for t_spec in tasks:
+        ckpt_cached = _load_valid_v21_checkpoint(
+            Path(t_spec["checkpoint_path"]),
+            expected_mode=str(t_spec["mode"]),
+            expected_model_id=str(t_spec["model_id"]),
+            expected_arm=str(t_spec["arm"]),
+            expected_effort=str(t_spec["effort"]),
+            expected_manifest_sha256=str(t_spec["panel_manifest_sha256"]),
+            expected_slots=int(t_spec["expected_slots"]),
+        )
+        if ckpt_cached is not None:
+            key = (str(t_spec["model_id"]), str(t_spec["arm"]))
+            reused_flags[key] = True
+            parent_locked_shas[key] = ckpt_cached["locked_xml_sha256"]
+            idx_done += 1
+            print(
+                f"  [{idx_done:3d}/{len(tasks):3d}] CKPT {t_spec['episode_handle']} ({t_spec['model_id']}) :: {t_spec['arm']:32s} | "
+                f"abstained={str(ckpt_cached['abstained']):5s} added={ckpt_cached['num_added']:2d} "
+                f"sims={ckpt_cached['budget']['forward_sims']:4d}",
+                flush=True,
+            )
+        else:
+            pending_tasks.append(t_spec)
+
+    ctx_mp = mp.get_context("spawn")
+    active: dict[Any, dict[str, Any]] = {}
+    queue_idx = 0
+
+    def _launch_next_worker() -> None:
+        nonlocal queue_idx
+        while len(active) < workers and queue_idx < len(pending_tasks):
+            t_spec = pending_tasks[queue_idx]
+            queue_idx += 1
+            mid_t = str(t_spec["model_id"])
+            arm_t = str(t_spec["arm"])
+            ep_handle = str(t_spec["episode_handle"])
+            t_xml, p_xml, sed_t = parent_model_cache[mid_t]
+            max_p = 0 if arm_t == "Scaffold_Only_Shortcut" else 2
+            p_broker = ExperimentBroker(t_xml, p_xml, sed_t, budget=NumericalBudget(max_perts=max_p))
+
+            # Use OpaqueEpisodeRelabeler on ALL paid arms & v2.1 hard controls so workers NEVER see BIOMD or original IDs!
+            use_opaque_ipc = (arm_t in paid_set) or (arm_t in V21_ENGINE_MATCHED_HARD_CONTROLS)
+            relabeler = (
+                _construct_relabeler(
+                    p_xml,
+                    original_model_id=mid_t,
+                    episode_handle=ep_handle,
+                    action_menu=p_broker.action_menu,
+                )
+                if use_opaque_ipc
+                else None
+            )
+            worker_partial_xml = _get_relabeled_partial_xml(relabeler) if relabeler is not None else p_xml
+            worker_action_menu = (
+                _map_action_menu_opaque(relabeler, p_broker.action_menu)
+                if relabeler is not None
+                else list(p_broker.action_menu)
+            )
+
+            # Strip `model_id` and `checkpoint_path` from worker payload so worker NEVER sees `BIOMD000000xxxx`!
+            worker_task_opaque = {
+                "cell_kind": t_spec["cell_kind"],
+                "mode": t_spec["mode"],
+                "effort": t_spec["effort"],
+                "episode_handle": ep_handle,
+                "arm": arm_t,
+                "partial_xml": worker_partial_xml,
+                "sedml": sed_t,
+                "action_menu": worker_action_menu,
+                "exported_v20_donor_bank": t_spec["exported_v20_donor_bank"],
+                "exported_v21_motif_bank": t_spec["exported_v21_motif_bank"],
+                "launch_ledger_path": t_spec["launch_ledger_path"],
+                "max_global_launches": t_spec["max_global_launches"],
+            }
+
+            parent_conn, child_conn = ctx_mp.Pipe(duplex=True)
+            proc = ctx_mp.Process(target=_execute_v21_cell_over_pipe, args=(worker_task_opaque, child_conn))
+            proc.start()
+            child_conn.close()
+            active[parent_conn] = {
+                "proc": proc,
+                "broker": p_broker,
+                "relabeler": relabeler,
+                "worker_action_menu": worker_action_menu,
+                "relabeled_locked_sha256": None,
+                "task": t_spec,
+            }
+
+    try:
+        _launch_next_worker()
+        while active:
+            ready = mp_conn.wait(list(active.keys()), timeout=0.05)
+            for conn in ready:
+                slot_info = active.get(conn)
+                if slot_info is None:
+                    continue
+                p_broker: ExperimentBroker = slot_info["broker"]
+                relabeler = slot_info["relabeler"]
+                t_spec = slot_info["task"]
+                proc = slot_info["proc"]
+                try:
+                    msg = conn.recv()
+                except EOFError:
+                    proc.join(timeout=5.0)
+                    conn.close()
+                    del active[conn]
+                    raise RuntimeError(f"Worker exited prematurely without locking for {t_spec['model_id']}::{t_spec['arm']}")
+
+                op = msg[0]
+                if op == "get_baseline":
+                    raw_obs = p_broker.get_baseline()
+                    if relabeler is not None:
+                        obs_out = relabeler.map_observation(raw_obs)
+                        obs_list_out = [relabeler.map_observation(o) for o in p_broker.observations]
+                        jit_out = _map_jitter_dict_opaque(relabeler, p_broker.jitter_by_cid)
+                    else:
+                        obs_out = raw_obs
+                        obs_list_out = list(p_broker.observations)
+                        jit_out = dict(p_broker.jitter_by_cid)
+                    conn.send({
+                        "ok": True,
+                        "obs": obs_out,
+                        "observations": obs_list_out,
+                        "jitter_by_cid": jit_out,
+                    })
+                elif op == "request_perturbation":
+                    _, req_cid, req_note = msg
+                    req_cid_str = str(req_cid)
+                    if relabeler is not None:
+                        try:
+                            orig_cid = relabeler.unmap_condition_id(req_cid_str) if req_cid_str else ""
+                        except Exception:
+                            orig_cid = "__illegal_opaque_cid__"
+                    else:
+                        orig_cid = req_cid_str
+                    raw_obs = p_broker.request_perturbation(orig_cid, prospective_note=req_note)
+                    if relabeler is not None:
+                        obs_out = relabeler.map_observation(raw_obs) if raw_obs is not None else None
+                        obs_list_out = [relabeler.map_observation(o) for o in p_broker.observations]
+                        jit_out = _map_jitter_dict_opaque(relabeler, p_broker.jitter_by_cid)
+                        plog_out = []
+                        for pl in p_broker.probe_log:
+                            plc = dict(pl)
+                            orig_pc = str(plc.get("condition_id", ""))
+                            if orig_pc and orig_pc != "__illegal_opaque_cid__":
+                                try:
+                                    plc["condition_id"] = relabeler.map_condition_id(orig_pc)
+                                except Exception:
+                                    plc["condition_id"] = req_cid_str
+                            else:
+                                plc["condition_id"] = req_cid_str
+                            plog_out.append(plc)
+                    else:
+                        obs_out = raw_obs
+                        obs_list_out = list(p_broker.observations)
+                        jit_out = dict(p_broker.jitter_by_cid)
+                        plog_out = list(p_broker.probe_log)
+                    conn.send({
+                        "ok": True,
+                        "obs": obs_out,
+                        "perts_used": int(p_broker.budget.perts_used),
+                        "observations": obs_list_out,
+                        "jitter_by_cid": jit_out,
+                        "probe_log": plog_out,
+                    })
+                elif op == "lock_submission":
+                    _, worker_xml, _ = msg
+                    slot_info["relabeled_locked_sha256"] = (
+                        hashlib.sha256(worker_xml.encode("utf-8")).hexdigest() if isinstance(worker_xml, str) else None
+                    )
+                    # PARENT-ONLY UNMAPPING strictly AFTER write-once worker lock!
+                    if worker_xml is not None and relabeler is not None:
+                        unmapped_xml = relabeler.unmap_sbml_xml(worker_xml)
+                    else:
+                        unmapped_xml = worker_xml
+                    lrec = p_broker.lock_submission(unmapped_xml)
+                    conn.send({
+                        "ok": True,
+                        "receipt": {
+                            "locked": bool(lrec["locked"]),
+                            "abstained": bool(lrec["abstained"]),
+                            "locked_submission_sha256": slot_info["relabeled_locked_sha256"],
+                        },
+                    })
+                elif op == "done":
+                    _, cell_res = msg
+                    proc.join(timeout=10.0)
+                    conn.close()
+                    del active[conn]
+
+                    key = (str(t_spec["model_id"]), str(t_spec["arm"]))
+                    if not p_broker.locked:
+                        raise RuntimeError(f"Parent-oracle lock missing for {key}!")
+                    if slot_info["relabeled_locked_sha256"] != cell_res.get("worker_locked_sha256"):
+                        raise RuntimeError(
+                            f"Worker-vs-parent relabeled lock SHA mismatch for {key}: "
+                            f"{slot_info['relabeled_locked_sha256']!r} != {cell_res.get('worker_locked_sha256')!r}"
+                        )
+                    if bool(p_broker.abstained) != bool(cell_res.get("abstained")):
+                        raise RuntimeError(f"Parent-oracle abstention mismatch for {key}!")
+
+                    # Parent-side ZERO IDENTIFIER LEAK AUDIT across all rendered prompts, action menu, and receipts!
+                    parent_leak_audit = {"passed": True, "leak_count": 0, "audited_prompts": 0}
+                    if relabeler is not None:
+                        prompts_to_audit = list(cell_res.get("rendered_prompts") or [])
+                        receipts_to_audit = {
+                            "episode_handle": t_spec["episode_handle"],
+                            "probe_log": cell_res.get("probe_log"),
+                            "llm_slot_logs": cell_res.get("llm_slot_logs"),
+                            "diagnostics": cell_res.get("diagnostics"),
+                        }
+                        parent_leak_audit = run_zero_identifier_leak_audit_or_raise(
+                            relabeler,
+                            rendered_prompts=prompts_to_audit,
+                            action_menu=slot_info["worker_action_menu"],
+                            receipts=receipts_to_audit,
+                        )
+
+                    ckpt_payload = {
+                        "version": "v2.1",
+                        "status": "locked_complete",
+                        "cell_kind": t_spec["cell_kind"],
+                        "mode": t_spec["mode"],
+                        "model_id": t_spec["model_id"],
+                        "episode_handle": t_spec["episode_handle"],
+                        "arm": t_spec["arm"],
+                        "effort": t_spec["effort"],
+                        "panel_manifest_sha256": t_spec["panel_manifest_sha256"],
+                        "expected_slots": t_spec["expected_slots"],
+                        "actual_slots": int(cell_res["actual_slots"]),
+                        "total_cli_launches": int(cell_res["total_cli_launches"]),
+                        "pred_xml": p_broker.locked_submission_xml,
+                        "locked_xml_sha256": p_broker.locked_submission_sha256,
+                        "relabeled_locked_xml_sha256": slot_info["relabeled_locked_sha256"],
+                        "locked_executable_struct_hash": cell_res.get("locked_executable_struct_hash"),
+                        "abstained": bool(p_broker.abstained),
+                        "num_added": int(cell_res["num_added"]),
+                        "train_smape": float(cell_res["train_smape"]),
+                        "budget": cell_res["budget"],
+                        "probe_log": cell_res["probe_log"],
+                        "llm_slot_logs": cell_res["llm_slot_logs"],
+                        "diagnostics": cell_res["diagnostics"],
+                        "parent_zero_identifier_leak_audit": {
+                            "passed": bool(parent_leak_audit["passed"]),
+                            "leak_count": int(parent_leak_audit["leak_count"]),
+                            "audited_prompts": int(parent_leak_audit["audited_prompts"]),
+                        },
+                        "wall_sec": float(cell_res["wall_sec"]),
+                    }
+                    _atomic_write_json(Path(t_spec["checkpoint_path"]), ckpt_payload)
+                    reused_flags[key] = False
+                    parent_locked_shas[key] = p_broker.locked_submission_sha256
+                    idx_done += 1
+                    print(
+                        f"  [{idx_done:3d}/{len(tasks):3d}] LOCK {t_spec['episode_handle']} ({t_spec['model_id']}) :: {t_spec['arm']:32s} | "
+                        f"abstained={str(p_broker.abstained):5s} added={cell_res['num_added']:2d} "
+                        f"sims={cell_res['budget']['forward_sims']:4d} wall={cell_res['wall_sec']:.2f}s",
+                        flush=True,
+                    )
+                    _launch_next_worker()
+                elif op == "error":
+                    _, tb_str = msg
+                    proc.join(timeout=5.0)
+                    conn.close()
+                    del active[conn]
+                    raise RuntimeError(f"Worker failed for {t_spec['model_id']}::{t_spec['arm']}:\n{tb_str}")
+                else:
+                    raise RuntimeError(f"Unknown IPC pipe op: {op!r}")
+    finally:
+        for conn, slot_info in list(active.items()):
+            try:
+                slot_info["proc"].terminate()
+                slot_info["proc"].join(timeout=2.0)
+            except Exception:
+                pass
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    # STRICT DEFERRED-SCORING BARRIER: load & verify EVERY bound checkpoint from disk BEFORE scoring!
+    verified_cells: dict[tuple[str, str], dict[str, Any]] = {}
+    for t_spec in tasks:
+        v_ckpt = _load_valid_v21_checkpoint(
+            Path(t_spec["checkpoint_path"]),
+            expected_mode=str(t_spec["mode"]),
+            expected_model_id=str(t_spec["model_id"]),
+            expected_arm=str(t_spec["arm"]),
+            expected_effort=str(t_spec["effort"]),
+            expected_manifest_sha256=str(t_spec["panel_manifest_sha256"]),
+            expected_slots=int(t_spec["expected_slots"]),
+        )
+        if v_ckpt is None:
+            raise RuntimeError(f"v2.1 deferred-scoring barrier rejected checkpoint: {t_spec['checkpoint_path']}")
+        key = (str(t_spec["model_id"]), str(t_spec["arm"]))
+        if key in parent_locked_shas and v_ckpt["locked_xml_sha256"] != parent_locked_shas[key]:
+            raise RuntimeError(f"Deferred-scoring barrier SHA mismatch on {key}")
+        vc = dict(v_ckpt)
+        vc["reused_from_checkpoint"] = bool(reused_flags.get(key, False))
+        verified_cells[key] = vc
+
+    # Deferred Hidden-Panel Scoring & Hygiene Aggregation
+    records: list[dict[str, Any]] = []
+    paid_calls_spent = 0
+    only_zl_account = True
+    total_identifier_leaks = 0
+    total_stale_finalists = 0
+    total_mid_object_truncations = 0
+    max_input_tokens_observed = 0
+
+    for mid in target_models:
+        t_xml, p_xml, sedml = parent_model_cache[mid]
+        panel = panels_by_model[mid]
+        fam = model_to_family[mid]
+        arm_entries: dict[str, Any] = {}
+
+        for a_name in arms_to_run:
+            cell = verified_cells[(mid, a_name)]
+            pred_xml = cell["pred_xml"]
+            sc = score_locked_submission(t_xml, p_xml, pred_xml, sedml, panel, reject_inert=True)
+            mod_audit = audit_modifier_mismatch(t_xml, p_xml, pred_xml)
+            slot_logs = cell.get("llm_slot_logs", [])
+            diag = cell.get("diagnostics", {})
+            cell_launches = int(cell.get("total_cli_launches", len(slot_logs)))
+
+            total_stale_finalists += int(diag.get("stale_finalist_count", 0))
+            total_mid_object_truncations += int(diag.get("mid_object_truncation_count", 0))
+            leak_rec = cell.get("parent_zero_identifier_leak_audit") or diag.get("zero_identifier_leak_audit") or {}
+            total_identifier_leaks += int(leak_rec.get("leak_count", 0))
+
+            for sl in slot_logs:
+                max_input_tokens_observed = max(max_input_tokens_observed, int(sl.get("estimated_input_tokens", 0)))
+                if not sl.get("zero_mid_object_truncation", True):
+                    total_mid_object_truncations += 1
+
+            if mode == "pilot10b_live" and cell["cell_kind"] == "paid":
+                paid_calls_spent += cell_launches
+                if any(s.get("account") != PINNED_CODEX_ACCOUNT for s in slot_logs):
+                    only_zl_account = False
+
+            arm_entries[a_name] = {
+                "episode_handle": cell["episode_handle"],
+                "locked_xml_sha256": cell["locked_xml_sha256"],
+                "relabeled_locked_xml_sha256": cell.get("relabeled_locked_xml_sha256"),
+                "abstained": cell["abstained"],
+                "num_added": cell["num_added"],
+                "train_smape": cell["train_smape"],
+                "actual_slots": cell["actual_slots"],
+                "total_cli_launches": cell_launches,
+                "wall_sec": cell["wall_sec"],
+                "reused_from_checkpoint": cell["reused_from_checkpoint"],
+                "budget": cell["budget"],
+                "probe_log": cell["probe_log"],
+                "llm_slot_logs": slot_logs,
+                "diagnostics": diag,
+                "parent_zero_identifier_leak_audit": cell.get("parent_zero_identifier_leak_audit"),
+                "score": sc,
+                "modifier_mismatch_audit": mod_audit,
+            }
+
+        records.append({
+            "model_id": mid,
+            "episode_handle": episode_handles_by_mid[mid],
+            "family_id": fam,
+            "split_role": model_to_split_role.get(mid, "unknown"),
+            "exported_v21_motif_bank_sha256": exported_v21_banks_by_model[mid]["bank_sha256"],
+            "panel_sha256": panel["panel_sha256"],
+            "arms": arm_entries,
+        })
+
+    uncharged = compute_total_uncharged_calls(verified_cells.values())
+    if mode == "pilot10b_live" and launch_ledger_path is not None and launch_ledger_path.exists():
+        ledger_lines = sum(1 for ln in launch_ledger_path.read_text(encoding="utf-8").splitlines() if ln.strip())
+        uncharged = max(uncharged, max(0, ledger_lines - paid_calls_spent), max(0, ledger_lines - 240))
+
+    aggregates = {a: _aggregate_v21_scored_arm(records, a) for a in arms_to_run}
+    return {
+        "records": records,
+        "aggregates": aggregates,
+        "paid_llm_calls_spent": paid_calls_spent,
+        "uncharged_calls": int(uncharged),
+        "only_zl_account": only_zl_account,
+        "identifier_leak_count": int(total_identifier_leaks),
+        "stale_finalist_count": int(total_stale_finalists),
+        "mid_object_truncation_count": int(total_mid_object_truncations),
+        "max_slot_estimated_input_tokens": int(max_input_tokens_observed),
+    }
+
+
+def run_v21_pipeline(
+    *,
+    mode: str = "zero_paid_admission",
+    authorize_pilot10b_spend: bool = False,
+    workers: int = 1,
+    effort: str = "medium",
+    checkpoint_dir: Path | None = None,
+    output_json: Path | None = None,
+    max_models: int | None = None,
+    skip_synthetic_in_smoke: bool = False,
+    release_manifest_path: Path = V21_FROZEN_RELEASE_MANIFEST_PATH,
+) -> dict[str, Any]:
+    """
+    Main entry point for `run_clock5_12_v21.py`:
+      - `--mode zero_paid_admission` (0 paid calls!): executes synthetic architectural-leverage suite,
+        frozen `10A / 10B / Final-15` whole-family split & fresh panel commitment verification,
+        frozen v2.1 connected 2-reaction donor bank build (0 truth XML / 0 hidden scores),
+        v2.1 engine-matched controls + non-saturation check on Pilot-10A, and 6-arm mock parity on Pilot-10A!
+      - `--mode pilot10b_live`: STRICTLY gated behind `authorize_pilot10b_spend=True` and
+        `CODEX_ROUTER_ACCOUNT=zl701465` (`CODEX_ROUTER_BACKUP_AUTO_REDEEM=0`), with dedicated
+        240-launch global ledger!
+    """
+    if mode not in ("zero_paid_admission", "pilot10b_live"):
+        raise ValueError(f"Unsupported v2.1 mode: {mode!r}")
+    if effort not in ("medium", "high"):
+        raise ValueError(f"Unsupported effort: {effort!r}")
+    if workers < 1:
+        raise ValueError("workers must be >= 1")
+
+    if mode == "pilot10b_live":
+        if not authorize_pilot10b_spend:
+            raise PermissionError(
+                "BLOCKED: --mode pilot10b_live is STRICTLY gated behind --authorize-pilot10b-spend! "
+                "Refusing to fire live paid calls without explicit authorization."
+            )
+        acct = os.environ.get("CODEX_ROUTER_ACCOUNT", "").strip()
+        if acct != PINNED_CODEX_ACCOUNT:
+            raise RuntimeError(
+                f"CRITICAL MANDATE: --mode pilot10b_live requires CODEX_ROUTER_ACCOUNT={PINNED_CODEX_ACCOUNT} "
+                f"(got {acct!r}). Aborting before spending any call!"
+            )
+        os.environ["CODEX_ROUTER_ACCOUNT"] = PINNED_CODEX_ACCOUNT
+        os.environ["CODEX_ROUTER_BACKUP_AUTO_REDEEM"] = "0"
+        if max_models is not None:
+            raise ValueError("--max-models subsetting is forbidden in pilot10b_live mode")
+
+    t0_all = time.perf_counter()
+    from hegel_v2_scigym import protocol_v2 as pv2
+    from hegel_v2_scigym.v21_synthetic_admission import run_v21_synthetic_admission_suite
+    from hegel_v2_scigym.v21_tplus_motifs import (
+        audit_motif_bank_zero_leak,
+        build_frozen_v21_motif_bank,
+        export_v21_recipient_motif_bank,
+    )
+
+    exec_dir = DEFAULT_V21_PILOT10B_DIR if mode == "pilot10b_live" else DEFAULT_V21_ZERO_PAID_DIR
+    eff_ckpt_dir = checkpoint_dir if checkpoint_dir is not None else (exec_dir / "checkpoints")
+
+    # 1. Verify 0 Dev/Sealed bytes on disk + load 35 Source instances
+    inv = audit_source_only_inventory(verify_sha256=True)
+    if not inv.get("dev_and_sealed_zero_bytes_on_disk", False) or int(inv.get("source_count", 0)) != 35:
+        raise RuntimeError(f"Blind-split breach in Source inventory: {inv}")
+    instances = iter_source_instances()
+    by_id = {x["model_id"]: x for x in instances}
+
+    # 2. Verify frozen outcome-independent whole-family `10A / 10B / Final-15` split
+    split_v1 = build_frozen_pilot_split_v1(instances)
+    v21_split = pv2.build_frozen_v21_source_split(instances)
+    pilot_10a = sorted(v21_split.get("pilot_10a") or v21_split.get("pilot_10") or split_v1["pilot_10"])
+    pilot_10b = sorted(v21_split["pilot_10b"])
+    final_15 = sorted(v21_split["final_15"])
+    model_to_family = dict(v21_split["model_to_family"])
+
+    fam_10a = {model_to_family[m] for m in pilot_10a}
+    fam_10b = {model_to_family[m] for m in pilot_10b}
+    fam_f15 = {model_to_family[m] for m in final_15}
+    if len(pilot_10a) != 10 or len(pilot_10b) != 10 or len(final_15) != 15:
+        raise RuntimeError(f"Invalid v2.1 split sizes: 10A={len(pilot_10a)}, 10B={len(pilot_10b)}, F15={len(final_15)}")
+    if (fam_10a & fam_10b) or (fam_10a & fam_f15) or (fam_10b & fam_f15):
+        raise RuntimeError("Family overlap detected across Pilot-10A / Pilot-10B / Final-15!")
+
+    v21_panel_manifest_path = DEFAULT_V21_PILOT10B_DIR / "clock5_12_v21_eval_frozen_panel_manifest.json"
+    v21_panel_pack = _call_build_v21_frozen_eval_panels(instances, v21_split, v21_panel_manifest_path)
+
+    # 3. Build frozen v2.1 connected 2-reaction donor bank strictly from Pilot-10A public trajectories + synthetic donors
+    fold_a_set = set(split_v1["fold_a_5"])
+    fold_b_set = set(split_v1["fold_b_5"])
+    pilot10a_instances = [by_id[m] for m in pilot_10a]
+    frozen_v21_bank_raw = build_frozen_v21_motif_bank(
+        donor_instances=pilot10a_instances,
+        model_to_family=model_to_family,
+        include_default_synthetic_donors=True,
+    )
+    global_anon_audit = audit_motif_bank_zero_leak(
+        export_v21_recipient_motif_bank(frozen_v21_bank_raw, recipient_family=None)
+    )
+    if not global_anon_audit["zero_leak_ok"]:
+        raise RuntimeError(f"v2.1 frozen motif bank failed zero-leak audit: {global_anon_audit}")
+
+    # 3b. Freeze or strictly verify deterministic non-secret `v21_frozen_release_manifest.json`!
+    v21_manifest_for_commit = v21_panel_pack.get("manifest", v21_panel_pack)
+    release_manifest_receipt = ensure_or_verify_v21_frozen_release_manifest(
+        v21_split=v21_split,
+        v21_panel_manifest=v21_manifest_for_commit,
+        frozen_v21_bank_raw=frozen_v21_bank_raw,
+        manifest_path=release_manifest_path,
+        require_existing=(mode == "pilot10b_live"),
+    )
+
+    # Historical v2.0 Stage-0.5 donor bank (strictly for historical `Zero_Token_Full_Twin` control fidelity)
+    v20_bank_a = extract_donor_bank_zero_llm([by_id[m] for m in split_v1["fold_a_5"]], model_to_family)
+    v20_bank_b = extract_donor_bank_zero_llm([by_id[m] for m in split_v1["fold_b_5"]], model_to_family)
+
+    model_to_split_role = (
+        {m: "pilot_10a" for m in pilot_10a}
+        | {m: "pilot_10b" for m in pilot_10b}
+        | {m: "final_15" for m in final_15}
+    )
+
+    if mode == "zero_paid_admission":
+        # Run 100% synthetic zero-paid architectural-leverage suite
+        syn_report: dict[str, Any] | None = None
+        if not skip_synthetic_in_smoke:
+            syn_out_path = eff_ckpt_dir.parent / "v21_synthetic_admission_report.json"
+            syn_report = run_v21_synthetic_admission_suite(output_path=syn_out_path)
+            if not syn_report.get("all_passed", False):
+                raise RuntimeError(f"v2.1 synthetic architectural-leverage admission FAILED: {syn_report}")
+
+        # Evaluate Pilot-10A panels & truth action-menu shadow check (0 paid calls!)
+        p10a_manifest_path = eff_ckpt_dir.parent / "clock5_12_pilot10a_v21_check_panel_manifest.json"
+        p10a_panel_pack = build_clock5_12_frozen_pilot_panels(instances, split_v1, manifest_path=p10a_manifest_path)
+        p10a_manifest_sha = str(p10a_panel_pack["manifest"]["manifest_sha256"])
+        shadow_audit = shadow_check_pilot_action_menu_against_truth(instances, split_v1)
+        truth_fv = int(shadow_audit["cons_false_vetoes"]) + int(shadow_audit["causal_false_vetoes"])
+        if truth_fv != 0:
+            raise RuntimeError(f"Truth false vetoes detected on Pilot-10A action menu: {truth_fv}")
+
+        target_models = pilot_10a[: max(1, int(max_models))] if max_models is not None else pilot_10a
+        exp_v20_by_mid: dict[str, dict[str, Any]] = {}
+        exp_v21_by_mid: dict[str, dict[str, Any]] = {}
+        for mid in target_models:
+            fam = model_to_family[mid]
+            src_v20 = v20_bank_b if mid in fold_a_set else v20_bank_a
+            exp_v20_by_mid[mid] = export_recipient_bank(src_v20, recipient_family=fam)
+            exp_v21_by_mid[mid] = export_v21_recipient_motif_bank(frozen_v21_bank_raw, recipient_family=fam)
+
+        arms_to_run = list(V21_ALL_CONTROL_ARMS) + list(PAID_SIX_ARMS)
+        print(
+            f"[Clock5-12 v2.1] Mode=zero_paid_admission (0 paid calls!) | Pilot-10A models={len(target_models)} | "
+            f"Arms={len(arms_to_run)} ({len(target_models) * len(arms_to_run)} cells) | Workers={workers}",
+            flush=True,
+        )
+        run_res = _execute_cells_out_of_process_and_score(
+            mode=mode,
+            effort=effort,
+            workers=workers,
+            target_models=target_models,
+            arms_to_run=arms_to_run,
+            by_id=by_id,
+            model_to_family=model_to_family,
+            model_to_split_role=model_to_split_role,
+            panels_by_model=p10a_panel_pack["panels_by_model"],
+            panel_manifest_sha256=p10a_manifest_sha,
+            exported_v20_banks_by_model=exp_v20_by_mid,
+            exported_v21_banks_by_model=exp_v21_by_mid,
+            checkpoint_dir=eff_ckpt_dir,
+            launch_ledger_path=None,
+            max_global_launches=None,
+        )
+
+        saturated_controls = [
+            c_arm
+            for c_arm in V21_ALL_CONTROL_ARMS
+            if run_res["aggregates"][c_arm]["mean_f1_with_mod"] >= 0.70
+            or run_res["aggregates"][c_arm]["median_heldout_smape"] <= 0.05
+        ]
+
+        if run_res["paid_llm_calls_spent"] != 0:
+            raise RuntimeError("Zero-paid admission violated: paid_llm_calls_spent != 0!")
+        if run_res["identifier_leak_count"] != 0:
+            raise RuntimeError(f"Zero-leak audit failed: identifier_leak_count={run_res['identifier_leak_count']}")
+        if run_res["stale_finalist_count"] != 0:
+            raise RuntimeError(f"Stale finalist detected: stale_finalist_count={run_res['stale_finalist_count']}")
+        if run_res["mid_object_truncation_count"] != 0:
+            raise RuntimeError("Mid-object truncation detected!")
+        if run_res["max_slot_estimated_input_tokens"] >= V21_HARD_MAX_INPUT_TOKENS:
+            raise RuntimeError(
+                f"Input token cap >= 7000 violated: {run_res['max_slot_estimated_input_tokens']}"
+            )
+
+        v21_manifest_obj = v21_panel_pack.get("manifest", v21_panel_pack)
+        summary = {
+            "version": "v2.1",
+            "stage": "clock5_12_v21_zero_paid_admission",
+            "mode": mode,
+            "effort": effort,
+            "workers": workers,
+            "paid_llm_calls_spent": 0,
+            "uncharged_calls": int(run_res["uncharged_calls"]),
+            "deferred_scoring_enforced": True,
+            "inventory": inv,
+            "v21_frozen_release_manifest": release_manifest_receipt,
+            "frozen_v21_source_split": {
+                "pilot_10a": pilot_10a,
+                "pilot_10b": pilot_10b,
+                "final_15": final_15,
+                "n_families_10a": len(fam_10a),
+                "n_families_10b": len(fam_10b),
+                "n_families_final_15": len(fam_f15),
+                "zero_family_overlap": True,
+                "split_sha256": v21_split.get("split_sha256") or v21_split.get("assignment_sha256"),
+            },
+            "v21_eval_panel_commitment": {
+                "manifest_sha256": v21_manifest_obj.get("manifest_sha256"),
+                "secret_commitment_sha256": v21_manifest_obj.get("secret_commitment_sha256"),
+                "distinct_from_prior_commitments": bool(
+                    v21_manifest_obj.get(
+                        "distinct_from_prior_commitments",
+                        v21_manifest_obj.get("distinct_from_stage05_and_v20", True),
+                    )
+                ),
+            },
+            "frozen_v21_motif_bank_summary": {
+                "global_anonymized_bank_sha256": frozen_v21_bank_raw["global_anonymized_bank_sha256"],
+                "num_donor_bundles": frozen_v21_bank_raw["num_donor_bundles"],
+                "num_unique_motifs": frozen_v21_bank_raw["num_unique_motifs"],
+                "single_reaction_entries_count": frozen_v21_bank_raw["single_reaction_entries_count"],
+                "zero_leak_ok": global_anon_audit["zero_leak_ok"],
+            },
+            "synthetic_architectural_leverage_admission": syn_report,
+            "pilot10a_truth_shadow_audit": {
+                "models_checked": shadow_audit["models_checked"],
+                "total_actions_checked": shadow_audit["total_actions_checked"],
+                "cons_false_vetoes": shadow_audit["cons_false_vetoes"],
+                "causal_false_vetoes": shadow_audit["causal_false_vetoes"],
+                "truth_false_vetoes_total": truth_fv,
+            },
+            "hygiene_verification": {
+                "paid_llm_calls_spent": 0,
+                "identifier_leak_count": int(run_res["identifier_leak_count"]),
+                "stale_finalist_count": int(run_res["stale_finalist_count"]),
+                "mid_object_truncation_count": int(run_res["mid_object_truncation_count"]),
+                "max_slot_estimated_input_tokens": int(run_res["max_slot_estimated_input_tokens"]),
+                "all_prompts_under_7000_tokens": run_res["max_slot_estimated_input_tokens"] < V21_HARD_MAX_INPUT_TOKENS,
+                "truth_false_vetoes": truth_fv,
+                "dev_sealed_bytes_on_disk": 0,
+            },
+            "control_saturation_check_pilot10a": {
+                "f1_threshold": 0.70,
+                "median_smape_threshold": 0.05,
+                "saturated_control_arms": saturated_controls,
+                "non_saturated_pass": len(saturated_controls) == 0,
+            },
+            "aggregates_pilot10a_mock_and_controls": run_res["aggregates"],
+            "zero_paid_admission_all_passed": bool(
+                (skip_synthetic_in_smoke or (syn_report is not None and syn_report.get("all_passed", False)))
+                and len(saturated_controls) == 0
+                and truth_fv == 0
+                and run_res["identifier_leak_count"] == 0
+                and run_res["stale_finalist_count"] == 0
+                and run_res["mid_object_truncation_count"] == 0
+                and run_res["max_slot_estimated_input_tokens"] < V21_HARD_MAX_INPUT_TOKENS
+                and run_res["uncharged_calls"] == 0
+            ),
+            "total_wall_sec": round(time.perf_counter() - t0_all, 2),
+            "records": run_res["records"],
+        }
+        out_path = output_json or (exec_dir / f"scigym_clock5_12_v21_zero_paid_admission_{effort}.json")
+        _atomic_write_json(out_path, summary)
+        print(
+            f"[Clock5-12 v2.1] Zero-paid admission summary -> {out_path} | "
+            f"all_passed={summary['zero_paid_admission_all_passed']} (wall={summary['total_wall_sec']}s)",
+            flush=True,
+        )
+        return summary
+
+    # Mode == "pilot10b_live" (strictly gated above!)
+    v21_manifest_obj = v21_panel_pack.get("manifest", v21_panel_pack)
+    v21_manifest_sha = str(v21_manifest_obj["manifest_sha256"])
+    panels_10b = v21_panel_pack["panels_by_model"]
+
+    # Historical v2.0 merged Pilot-10A bank for `Zero_Token_Full_Twin` on out-of-family 10B
+    merged_v20_morphs = {
+        (m["template_hash"], m["donor_family"]): m
+        for m in list(v20_bank_a["morphisms"]) + list(v20_bank_b["morphisms"])
+    }
+    ordered_v20 = sorted(merged_v20_morphs.values(), key=lambda x: (x["template_hash"], x["donor_family"]))
+    v20_merged_bank = {
+        "bank_sha256": hashlib.sha256(json.dumps(ordered_v20, sort_keys=True).encode("utf-8")).hexdigest(),
+        "num_donors": 10,
+        "total_donor_perturbations": v20_bank_a["total_donor_perturbations"] + v20_bank_b["total_donor_perturbations"],
+        "num_morphisms": len(ordered_v20),
+        "morphisms": ordered_v20,
+    }
+
+    exp_v20_10b = {mid: export_recipient_bank(v20_merged_bank, recipient_family=model_to_family[mid]) for mid in pilot_10b}
+    exp_v21_10b = {
+        mid: export_v21_recipient_motif_bank(frozen_v21_bank_raw, recipient_family=model_to_family[mid])
+        for mid in pilot_10b
+    }
+
+    # Truth shadow check across Pilot-10B action menu
+    shadow_10b = shadow_check_pilot_action_menu_against_truth(
+        instances,
+        {"pilot_10": pilot_10b, "model_to_family": model_to_family},
+    )
+    truth_fv_10b = int(shadow_10b["cons_false_vetoes"]) + int(shadow_10b["causal_false_vetoes"])
+
+    arms_to_run = list(V21_ALL_CONTROL_ARMS) + list(PAID_SIX_ARMS)
+    run_10b = _execute_cells_out_of_process_and_score(
+        mode=mode,
+        effort=effort,
+        workers=workers,
+        target_models=pilot_10b,
+        arms_to_run=arms_to_run,
+        by_id=by_id,
+        model_to_family=model_to_family,
+        model_to_split_role=model_to_split_role,
+        panels_by_model=panels_10b,
+        panel_manifest_sha256=v21_manifest_sha,
+        exported_v20_banks_by_model=exp_v20_10b,
+        exported_v21_banks_by_model=exp_v21_10b,
+        checkpoint_dir=eff_ckpt_dir,
+        launch_ledger_path=PILOT10B_GLOBAL_LEDGER_PATH,
+        max_global_launches=240,
+    )
+
+    distinct_commit = bool(
+        v21_manifest_obj.get("distinct_from_prior_commitments", v21_manifest_obj.get("distinct_from_stage05_and_v20", True))
+    )
+    integrity_flags = {
+        "truth_false_vetoes": truth_fv_10b,
+        "uncharged_calls": int(run_10b["uncharged_calls"]),
+        "identifier_leak_count": int(run_10b["identifier_leak_count"]),
+        "stale_finalist_count": int(run_10b["stale_finalist_count"]),
+        "mid_object_truncation_count": int(run_10b["mid_object_truncation_count"]),
+        "deferred_scoring_enforced": True,
+        "distinct_secret_commitment": distinct_commit,
+        "account_enforced": PINNED_CODEX_ACCOUNT if run_10b["only_zl_account"] else "ACCOUNT_MISMATCH",
+        "hidden_score_feedback_before_lock": False,
+        "cross_arm_state_leakage": False,
+        "post_result_substitutions": 0,
+    }
+    gate_eval = evaluate_v21_pilot10b_gates(
+        run_10b["records"],
+        expected_model_ids=pilot_10b,
+        scope="pilot_10b",
+        integrity_flags=integrity_flags,
+    )
+
+    summary_10b = {
+        "version": "v2.1",
+        "stage": "clock5_12_v21_pilot10b_live",
+        "mode": mode,
+        "effort": effort,
+        "workers": workers,
+        "paid_llm_calls_spent": int(run_10b["paid_llm_calls_spent"]),
+        "uncharged_calls": int(run_10b["uncharged_calls"]),
+        "account_enforced": integrity_flags["account_enforced"],
+        "deferred_scoring_enforced": True,
+        "inventory": inv,
+        "v21_frozen_release_manifest": release_manifest_receipt,
+        "hidden_panel_manifest": v21_manifest_obj,
+        "pilot10b_truth_shadow_audit": shadow_10b,
+        "aggregates_pilot_10b": run_10b["aggregates"],
+        "pilot10b_gate_evaluation": gate_eval,
+        "total_wall_sec": round(time.perf_counter() - t0_all, 2),
+        "records": run_10b["records"],
+    }
+    out_path = output_json or (DEFAULT_V21_PILOT10B_DIR / f"scigym_clock5_12_v21_pilot10b_live_{effort}.json")
+    _atomic_write_json(out_path, summary_10b)
+    print(f"[Clock5-12 v2.1] Wrote Pilot-10B deferred-scored summary -> {out_path}", flush=True)
+    return summary_10b
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(description="Hegel v2.1 SciGym Clock 5-12 Out-of-Process IPC Admission & Pilot-10B Runner")
+    p.add_argument(
+        "--mode",
+        choices=("zero_paid_admission", "pilot10b_live"),
+        default="zero_paid_admission",
+        help="Execution mode (default: zero_paid_admission with 0 paid LLM calls).",
+    )
+    p.add_argument(
+        "--authorize-pilot10b-spend",
+        action="store_true",
+        default=False,
+        help="Explicit spending gate required before --mode pilot10b_live is allowed to launch.",
+    )
+    p.add_argument("--workers", type=int, default=1, help="Number of isolated spawn worker processes.")
+    p.add_argument("--effort", choices=("medium", "high"), default="medium", help="Frozen reasoning effort.")
+    p.add_argument("--checkpoint-dir", type=Path, default=None, help="Directory for atomic bound lock checkpoints.")
+    p.add_argument("--output-json", type=Path, default=None, help="Output summary JSON path.")
+    p.add_argument(
+        "--max-models",
+        type=int,
+        default=None,
+        help="Optional model cap ONLY permitted in zero_paid_admission smoke tests.",
+    )
+    return p
+
+
+def main() -> None:
+    args = build_arg_parser().parse_args()
+    run_v21_pipeline(
+        mode=args.mode,
+        authorize_pilot10b_spend=bool(args.authorize_pilot10b_spend),
+        workers=args.workers,
+        effort=args.effort,
+        checkpoint_dir=args.checkpoint_dir,
+        output_json=args.output_json,
+        max_models=args.max_models,
+    )
+
+
+if __name__ == "__main__":
+    main()

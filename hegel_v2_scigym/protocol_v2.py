@@ -36,6 +36,7 @@ from hegel_v2_scigym.sbml_oracle import (
 
 # Public domain salt ONLY for deterministic Source-only pilot/fold stratification (never used for hidden panels!).
 PILOT_ASSIGNMENT_SALT = "hegel_v2_scigym_pilot_6_2_2_split_v1"
+V21_SPLIT_SALT = "hegel_v2_scigym_v21_10b_final15_v1"
 
 WORKTREE_ROOT = Path(__file__).resolve().parent.parent
 PRIVATE_ORACLE_SECRET_DIR = WORKTREE_ROOT / "workflow" / "00_private_oracle_secrets"
@@ -1011,10 +1012,12 @@ def _probe_reaction_nontrivial_and_modifier_sensitive(
     try:
         rr = roadrunner.RoadRunner(cand_xml)
         fids = list(rr.model.getFloatingSpeciesIds())
+        bids = list(rr.model.getBoundarySpeciesIds())
+        all_sids = fids + bids
         rr_base_vals = []
         rr_states = []
         for _ in range(6):
-            st = {s: float(rng.uniform(0.37, 4.91)) for s in fids}
+            st = {s: float(rng.uniform(0.37, 4.91)) for s in all_sids}
             for s, v in st.items():
                 rr.model[s] = v
             rr_states.append(st)
@@ -1023,7 +1026,7 @@ def _probe_reaction_nontrivial_and_modifier_sensitive(
         if max_base <= 1e-15:
             return False, f"inert_zero_reaction:{rxn_id}"
         for mod_sp in declared_modifiers:
-            if mod_sp not in fids:
+            if mod_sp not in all_sids:
                 continue
             max_delta = 0.0
             for st, bv in zip(rr_states, rr_base_vals):
@@ -1223,6 +1226,12 @@ def validate_candidate_against_scaffold(
         if crxn is None or _rxn_exact_sig(crxn) != psig:
             return False, f"scaffold_retained_reaction_modified:{prid}"
 
+    floating_sp_set = {
+        cm.getSpecies(i).getId()
+        for i in range(cm.getNumSpecies())
+        if (not cm.getSpecies(i).getBoundaryCondition()) and (not cm.getSpecies(i).getConstant())
+    }
+
     # Check every reaction for non-inert kinetic law (`U-U` caught!), no time/piecewise cheat, and active modifiers (`0*V` caught!)
     for i in range(cm.getNumReactions()):
         rxn = cm.getReaction(i)
@@ -1251,6 +1260,21 @@ def validate_candidate_against_scaffold(
             )
             if not ok_p:
                 return False, p_reason
+            floating_net: dict[str, float] = {}
+            for j in range(rxn.getNumReactants()):
+                sr = rxn.getReactant(j)
+                sp = sr.getSpecies()
+                if sp in floating_sp_set:
+                    st = float(sr.getStoichiometry()) if sr.isSetStoichiometry() else 1.0
+                    floating_net[sp] = floating_net.get(sp, 0.0) - st
+            for j in range(rxn.getNumProducts()):
+                pr = rxn.getProduct(j)
+                sp = pr.getSpecies()
+                if sp in floating_sp_set:
+                    st = float(pr.getStoichiometry()) if pr.isSetStoichiometry() else 1.0
+                    floating_net[sp] = floating_net.get(sp, 0.0) + st
+            if not any(abs(v) > 1e-15 for v in floating_net.values()):
+                return False, f"inert_zero_floating_stoichiometry:{rid}"
         else:
             for mod_sp in declared_mods:
                 if mod_sp not in used_syms:
@@ -1802,4 +1826,307 @@ def shadow_check_pilot_action_menu_against_truth(
         "cons_denominators": cons_denominators,
         "causal_denominators": causal_denominators,
         "per_model": per_model,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 9. Hegel v2.1 Frozen Whole-Family `10A / 10B / Final-15` Source Split & Eval Panels
+# ---------------------------------------------------------------------------
+
+def build_frozen_v21_source_split(
+    instances: list[dict[str, Any]],
+    target_10b_size: int = 10,
+) -> dict[str, Any]:
+    """
+    Outcome-independent whole-family v2.1 Source split (`03_web_diagnosis.md` Q3):
+      - Keeps `pilot_10a` (`build_frozen_pilot_split_v1(instances)["pilot_10"]`, 10 models) fixed.
+      - Partitions `remaining_25` into intact public family groups `pilot_10b` (10 models) and
+        `final_15` (15 models) using domain-separated SHA-256 hash order (`V21_SPLIT_SALT`)
+        balanced across public floating-species strata (`1-3`, `4-5`, `>=6`).
+      - Asserts ZERO family overlap and ZERO model overlap across `pilot_10a`, `pilot_10b`, and `final_15`.
+    """
+    fg = build_public_family_groups(instances)
+    sp_10a = build_frozen_pilot_split_v1(instances)
+    pilot_10a = list(sp_10a["pilot_10"])
+    rem_25 = list(sp_10a["remaining_25"])
+    rem_fam_set = set(sp_10a["remaining_families"])
+
+    rem_fams = [f for f in fg["families"] if f["family_id"] in rem_fam_set]
+    total_rem_models = sum(int(f["size"]) for f in rem_fams)
+    if total_rem_models < target_10b_size:
+        raise ValueError(f"Insufficient remaining models ({total_rem_models}) for target_10b_size={target_10b_size}")
+
+    def _v21_fam_hash(fid: str) -> str:
+        return hashlib.sha256(f"{V21_SPLIT_SALT}|{fid}".encode("utf-8")).hexdigest()
+
+    ordered_rem_fams = sorted(rem_fams, key=lambda f: (_v21_fam_hash(f["family_id"]), f["family_id"]))
+
+    # Compute largest-remainder proportional stratum targets for `pilot_10b`
+    strata_keys = ("1-3", "4-5", ">=6")
+    rem_strata_totals = {
+        s: sum(int(f["strata_counts"][s]) for f in ordered_rem_fams)
+        for s in strata_keys
+    }
+    raw_quotas = {s: (rem_strata_totals[s] * target_10b_size) / max(1, total_rem_models) for s in strata_keys}
+    floor_quotas = {s: int(math.floor(raw_quotas[s])) for s in strata_keys}
+    shortfall = target_10b_size - sum(floor_quotas.values())
+    rem_order = sorted(strata_keys, key=lambda s: (-(raw_quotas[s] - floor_quotas[s]), s))
+    for k_i in range(shortfall):
+        floor_quotas[rem_order[k_i]] += 1
+    target_vec = (floor_quotas["1-3"], floor_quotas["4-5"], floor_quotas[">=6"])
+
+    # Exact whole-family DFS in deterministic SHA-256 hash order (minimizing L1 stratum deviation, 0 on Source-35!)
+    n_f = len(ordered_rem_fams)
+    best_l1: int | None = None
+    best_indices: tuple[int, ...] | None = None
+
+    def _dfs_10b(idx: int, cur_n: int, c0: int, c1: int, c2: int, picked: list[int]) -> None:
+        nonlocal best_l1, best_indices
+        if best_l1 == 0:
+            return
+        if cur_n == target_10b_size:
+            l1 = abs(c0 - target_vec[0]) + abs(c1 - target_vec[1]) + abs(c2 - target_vec[2])
+            cand_tup = tuple(picked)
+            if best_l1 is None or l1 < best_l1 or (l1 == best_l1 and (best_indices is None or cand_tup < best_indices)):
+                best_l1 = l1
+                best_indices = cand_tup
+            return
+        if idx == n_f or cur_n > target_10b_size:
+            return
+        # Prune if remaining families cannot reach target_10b_size
+        max_avail = sum(int(ordered_rem_fams[j]["size"]) for j in range(idx, n_f))
+        if cur_n + max_avail < target_10b_size:
+            return
+        f = ordered_rem_fams[idx]
+        sc = f["strata_counts"]
+        picked.append(idx)
+        _dfs_10b(idx + 1, cur_n + int(f["size"]), c0 + int(sc["1-3"]), c1 + int(sc["4-5"]), c2 + int(sc[">=6"]), picked)
+        picked.pop()
+        _dfs_10b(idx + 1, cur_n, c0, c1, c2, picked)
+
+    _dfs_10b(0, 0, 0, 0, 0, [])
+    if best_indices is None:
+        raise RuntimeError(f"Unable to partition remaining families into whole-family subset of size {target_10b_size}")
+
+    picked_set = set(best_indices)
+    fams_10b = [ordered_rem_fams[i] for i in range(n_f) if i in picked_set]
+    fams_15 = [ordered_rem_fams[i] for i in range(n_f) if i not in picked_set]
+
+    pilot_10b = sorted(m for f in fams_10b for m in f["members"])
+    final_15 = sorted(m for f in fams_15 for m in f["members"])
+
+    fam_10a = {fg["model_to_family"][m] for m in pilot_10a}
+    fam_10b = {fg["model_to_family"][m] for m in pilot_10b}
+    fam_15 = {fg["model_to_family"][m] for m in final_15}
+
+    assert len(fam_10a & fam_10b) == 0, "Family overlap between pilot_10a and pilot_10b!"
+    assert len(fam_10a & fam_15) == 0, "Family overlap between pilot_10a and final_15!"
+    assert len(fam_10b & fam_15) == 0, "Family overlap between pilot_10b and final_15!"
+    assert len(set(pilot_10a) & set(pilot_10b)) == 0
+    assert len(set(pilot_10a) & set(final_15)) == 0
+    assert len(set(pilot_10b) & set(final_15)) == 0
+    assert sorted(pilot_10b + final_15) == rem_25
+    assert len(pilot_10b) == target_10b_size
+    assert len(final_15) == total_rem_models - target_10b_size
+
+    # Verify every public family is assigned in whole to a single partition
+    for fam in fg["families"]:
+        f_members = set(fam["members"])
+        in_a = bool(f_members & set(pilot_10a))
+        in_b = bool(f_members & set(pilot_10b))
+        in_f = bool(f_members & set(final_15))
+        assert (int(in_a) + int(in_b) + int(in_f)) == 1, f"Family {fam['family_id']} split across partitions!"
+
+    payload: dict[str, Any] = {
+        "salt": V21_SPLIT_SALT,
+        "pilot_10a_salt": PILOT_ASSIGNMENT_SALT,
+        "pilot_10a_assignment_sha256": sp_10a["assignment_sha256"],
+        "pilot_10a": pilot_10a,
+        "pilot_10": pilot_10a,
+        "fold_a_5": list(sp_10a["fold_a_5"]),
+        "fold_b_5": list(sp_10a["fold_b_5"]),
+        "pilot_10b": pilot_10b,
+        "final_15": final_15,
+        "remaining_25": rem_25,
+        "pilot_10a_families": sorted(fam_10a),
+        "pilot_10b_families": sorted(fam_10b),
+        "final_15_families": sorted(fam_15),
+        "model_to_family": dict(fg["model_to_family"]),
+        "strata_counts_pilot_10a": dict(sp_10a["strata_counts_pilot"]),
+        "strata_counts_pilot_10b": {
+            s: sum(1 for m in pilot_10b if fg["model_meta"][m]["stratum"] == s)
+            for s in strata_keys
+        },
+        "strata_counts_final_15": {
+            s: sum(1 for m in final_15 if fg["model_meta"][m]["stratum"] == s)
+            for s in strata_keys
+        },
+        "target_strata_pilot_10b": {s: target_vec[idx] for idx, s in enumerate(strata_keys)},
+        "strata_l1_deviation_10b": int(best_l1 or 0),
+        "zero_family_overlap": True,
+    }
+    digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
+    payload["assignment_sha256"] = digest
+    payload["v21_split_sha256"] = digest
+    return payload
+
+
+def _load_clock5_12_v20_commitment_if_present() -> str | None:
+    """Reads the historical Clock 5-12 v2.0 Pilot-10A secret commitment SHA-256 if present on disk."""
+    v20_secret_path = PRIVATE_ORACLE_SECRET_DIR / "clock5_12_paired_eval_secret.json"
+    if v20_secret_path.exists():
+        data = json.loads(v20_secret_path.read_text(encoding="utf-8"))
+        if "commitment_sha256" in data:
+            return str(data["commitment_sha256"])
+        if "secret_hex" in data:
+            return hashlib.sha256(str(data["secret_hex"]).encode("utf-8")).hexdigest()
+    v20_manifest_path = (
+        WORKTREE_ROOT
+        / "workflow"
+        / "04_execution"
+        / "clock5_12_pilot10"
+        / "frozen_pilot10_panel_manifest.json"
+    )
+    if v20_manifest_path.exists():
+        try:
+            mf = json.loads(v20_manifest_path.read_text(encoding="utf-8"))
+            if "secret_commitment_sha256" in mf:
+                return str(mf["secret_commitment_sha256"])
+        except Exception:
+            pass
+    return None
+
+
+def build_v21_frozen_eval_panels(
+    instances: list[dict[str, Any]],
+    split_manifest: dict[str, Any],
+    secret_name: str = "clock5_12_v21_paired_eval_secret.json",
+    manifest_path: Path | str | None = None,
+    splits_to_build: tuple[str, ...] = ("pilot_10b", "final_15"),
+    n_target: int = 8,
+    n_draws: int = 32,
+) -> dict[str, Any]:
+    """
+    Generates fresh 256-bit independent paired hidden evaluation panels for `pilot_10b` and `final_15`:
+      - Loads/creates CSPRNG 256-bit secret `secret_name` strictly outside tracked Git.
+      - Verifies secret commitment is distinct from BOTH Stage 0.5 AND Clock 5-12 v2.0 secrets!
+      - Enforces effective intervention disjointness (`enforce_effective_disjointness=True`) against
+        baseline + all legal public action-menu interventions on every model.
+      - Writes/verifies strictly PUBLIC commitment manifest (zero secret hex, zero panel overrides!)
+        at `manifest_path` when supplied.
+    """
+    secret_hex, v21_commitment = load_or_create_private_panel_secret(secret_name)
+    stage05_commitment = _load_stage05_commitment_if_present()
+    v20_commitment = _load_clock5_12_v20_commitment_if_present()
+
+    if stage05_commitment is not None:
+        assert v21_commitment != stage05_commitment, (
+            "v2.1 paired evaluation secret commitment MUST differ from Stage 0.5 commitment!"
+        )
+    if v20_commitment is not None:
+        assert v21_commitment != v20_commitment, (
+            "v2.1 paired evaluation secret commitment MUST differ from Clock 5-12 v2.0 commitment!"
+        )
+
+    by_id = {x["model_id"]: x for x in instances}
+    target_models: list[str] = []
+    split_membership: dict[str, str] = {}
+    for sp_key in splits_to_build:
+        for mid in sorted(split_manifest.get(sp_key, [])):
+            if mid not in split_membership:
+                target_models.append(mid)
+                split_membership[mid] = sp_key
+    target_models.sort()
+
+    panels_by_model: dict[str, dict[str, Any]] = {}
+    for mid in target_models:
+        inst = by_id[mid]
+        t_xml = inst["truth_xml_path"].read_text(encoding="utf-8")
+        p_xml = inst["partial_xml_path"].read_text(encoding="utf-8")
+        sedml = parse_sedml_uniform_timecourse(inst["sedml_path"].read_text(encoding="utf-8"))
+        panel = generate_fresh_hidden_panel(
+            t_xml,
+            p_xml,
+            sedml,
+            mid,
+            secret_salt=secret_hex,
+            n_target=n_target,
+            n_draws=n_draws,
+            enforce_effective_disjointness=True,
+        )
+        if panel["effective_disjoint_count"] != n_target or panel["unique_realized_items"] != n_target:
+            raise RuntimeError(
+                f"v2.1 effective intervention disjointness failed on {mid}: "
+                f"disjoint={panel['effective_disjoint_count']}, unique={panel['unique_realized_items']}"
+            )
+        panels_by_model[mid] = panel
+
+    split_sha = str(split_manifest.get("v21_split_sha256", split_manifest.get("assignment_sha256", "")))
+    manifest: dict[str, Any] = {
+        "stage": "clock5_12_v21_frozen_panels",
+        "secret_name": secret_name,
+        "secret_commitment_sha256": v21_commitment,
+        "stage05_commitment_checked": stage05_commitment is not None,
+        "distinct_from_stage05_commitment": (
+            (v21_commitment != stage05_commitment) if stage05_commitment is not None else True
+        ),
+        "clock5_12_v20_commitment_checked": v20_commitment is not None,
+        "distinct_from_clock5_12_v20_commitment": (
+            (v21_commitment != v20_commitment) if v20_commitment is not None else True
+        ),
+        "v21_split_sha256": split_sha,
+        "splits_included": list(splits_to_build),
+        "num_models": len(target_models),
+        "n_target_per_model": n_target,
+        "total_hidden_items": sum(p["n_target"] for p in panels_by_model.values()),
+        "total_effective_disjoint_items": sum(p["effective_disjoint_count"] for p in panels_by_model.values()),
+        "panels": {
+            mid: {
+                "split": split_membership[mid],
+                "panel_sha256": panels_by_model[mid]["panel_sha256"],
+                "n_target": panels_by_model[mid]["n_target"],
+                "draws_attempted": panels_by_model[mid]["draws_attempted"],
+                "training_menu_size": panels_by_model[mid]["training_menu_size"],
+                "effective_disjoint_count": panels_by_model[mid]["effective_disjoint_count"],
+                "unique_realized_items": panels_by_model[mid]["unique_realized_items"],
+            }
+            for mid in target_models
+        },
+    }
+    manifest["manifest_sha256"] = hashlib.sha256(json.dumps(manifest, sort_keys=True).encode("utf-8")).hexdigest()
+
+    if manifest_path is not None:
+        mpath = Path(manifest_path)
+        if mpath.is_symlink():
+            raise RuntimeError(f"Symlinked v2.1 panel manifest path is forbidden: {mpath}")
+        if mpath.exists():
+            existing = json.loads(mpath.read_text(encoding="utf-8"))
+            if not isinstance(existing, dict):
+                raise RuntimeError(f"Existing v2.1 panel manifest is not a JSON object: {mpath}")
+            ex_body = {k: v for k, v in existing.items() if k != "manifest_sha256"}
+            rehashed = hashlib.sha256(json.dumps(ex_body, sort_keys=True).encode("utf-8")).hexdigest()
+            if existing.get("manifest_sha256") != rehashed or existing != manifest:
+                raise RuntimeError(
+                    f"Frozen v2.1 panel manifest mismatch at {mpath}: "
+                    f"existing={existing.get('manifest_sha256')!r} != recomputed={manifest['manifest_sha256']!r}"
+                )
+        else:
+            mpath.parent.mkdir(parents=True, exist_ok=True)
+            with mpath.open("x", encoding="utf-8") as mf:
+                mf.write(json.dumps(manifest, indent=2, sort_keys=True))
+
+    return {
+        "secret_commitment_sha256": v21_commitment,
+        "panels_by_model": panels_by_model,
+        "pilot_10b_panels": {
+            mid: panels_by_model[mid]
+            for mid in sorted(split_manifest.get("pilot_10b", []))
+            if mid in panels_by_model
+        },
+        "final_15_panels": {
+            mid: panels_by_model[mid]
+            for mid in sorted(split_manifest.get("final_15", []))
+            if mid in panels_by_model
+        },
+        "manifest": manifest,
     }

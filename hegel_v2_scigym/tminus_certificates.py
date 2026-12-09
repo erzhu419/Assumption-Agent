@@ -19,8 +19,10 @@ Implements TWO mathematically sound, 0%-false-veto HARD T- certificates + ONE ex
 """
 
 from fractions import Fraction
+import inspect
+import itertools
 import math
-from typing import Any
+from typing import Any, Callable, Sequence
 import networkx as nx
 import numpy as np
 from scipy.optimize import nnls
@@ -749,6 +751,13 @@ def check_edit_bundle_against_witnesses(
             if sp in f_idx:
                 S_E_exact[f_idx[sp]][col_i] += st_q
     S_E = np.asarray([[float(v) for v in row] for row in S_E_exact], dtype=np.float64).reshape((len(F), n_e))
+    rev_e_cols = [
+        col_i
+        for col_i, rx in enumerate(added_rxns)
+        if bool(rx.get("reversible", False))
+        or (isinstance(rx.get("kinetic_spec"), dict) and rx["kinetic_spec"].get("kind") == "reversible_mass_action")
+    ]
+    S_E_cone = np.hstack([S_E, -S_E[:, rev_e_cols]]) if (n_e > 0 and rev_e_cols) else S_E
 
     def _witness_rational_weights(v_entry: dict[str, Any]) -> list[Fraction]:
         sup_list = v_entry["support_species"]
@@ -811,7 +820,7 @@ def check_edit_bundle_against_witnesses(
                     Q_rows.append(c_full / nrm)
         if Q_rows:
             Q = np.vstack(Q_rows)  # [q_full, |F|] spanning FULL exact left nullspace of S_A!
-            M = Q @ S_E  # [q_full, |E|]
+            M = Q @ S_E_cone  # [q_full, |E| + |E_rev|] signed flux cone basis!
             worst_rel = 0.0
             for tr in observed_trajs:
                 if "time" in tr:
@@ -859,14 +868,32 @@ def check_edit_bundle_against_witnesses(
         subspace_nonneg_ok = False
 
     # 3. Union causal-cone reachability on G(A union E)
+    def _rx_kinetic_syms(rx_d: dict[str, Any]) -> set[str]:
+        ks = rx_d.get("kinetic_spec")
+        if not isinstance(ks, dict):
+            return set()
+        out_s: set[str] = set()
+        for list_k in ("kinetic_terms", "fwd_terms", "rev_terms", "num_terms", "base_terms", "num_vars"):
+            if isinstance(ks.get(list_k), (list, tuple)):
+                for it in ks[list_k]:
+                    out_s.add(_unpack_sp_stoich(it)[0])
+        for str_k in ("denom_var", "var", "mod_var", "r0"):
+            if ks.get(str_k):
+                out_s.add(str(ks[str_k]))
+        return out_s
+
     G_union = info["dependency_graph"].copy()
     for rx in added_rxns:
         r_reacts = {_unpack_sp_stoich(x)[0] for x in rx.get("reactants", [])}
         r_prods = {_unpack_sp_stoich(x)[0] for x in rx.get("products", [])}
-        r_mods = {str(x) for x in rx.get("modifiers", [])}
+        raw_m = rx.get("declared_modifiers") if rx.get("declared_modifiers") is not None else rx.get("modifiers", [])
+        r_mods = {str(x) for x in raw_m} | _rx_kinetic_syms(rx)
+        is_rev_rx = bool(rx.get("reversible", False)) or (
+            isinstance(rx.get("kinetic_spec"), dict) and rx["kinetic_spec"].get("kind") == "reversible_mass_action"
+        )
         r_in = r_reacts | r_mods
         r_out = r_reacts | r_prods
-        if rx.get("reversible", False):
+        if is_rev_rx:
             r_in |= r_prods
         for src in r_in:
             for dst in r_out:
@@ -1024,4 +1051,304 @@ def diagnose_observability_ambiguity(
             "point_2": {"traj_idx": meta[j_w][0], "time": round(meta[j_w][1], 5), "deriv": round(float(D[j_w]), 6)},
             "norm_state_dist": round(float(diff_x[i_w, j_w]), 6),
         } if flagged else None,
+    }
+
+
+def check_stoichiometric_subspace_feasibility(
+    sbml_xml: str,
+    observed_trajs: list[dict[str, Any]],
+    rel_tol: float = 0.08,
+    abs_tol: float = 1e-4,
+    window_rel_tol: float = 2e-3,
+    separatrix_rel_cutoff: float = 1e-3,
+) -> dict[str, Any]:
+    """
+    Reversible-Aware Signed Stoichiometric Flux-Cone Verifier (`03_web_diagnosis.md` Q2.4):
+      - Inspects `info["reactions"]` for `reversible=True`: for every reversible reaction column `s`,
+        includes BOTH `+s` and `-s` in the NNLS cone basis `S_cone = [S, -S_rev]` so lawful reversible
+        trajectories with sign-changing net rates incur **0 false vetoes**, while irreversible reactions
+        remain strictly one-sided (`v >= 0`) and unlawful mass leaks or wrong-way irreversible models
+        are genuinely refuted!
+    """
+    info = parse_sbml_structure(sbml_xml)
+    F = info["pure_reaction_species"]
+    if len(F) == 0 or info["has_algebraic_rule"]:
+        return {
+            "certificate_type": "stoichiometric_subspace_flux_cone",
+            "applicable": False,
+            "feasible": True,
+            "refuted": False,
+            "status": "not_applicable",
+            "subspace_status": "not_applicable",
+            "subspace_nonneg_ok": None,
+            "windows_tested": 0,
+            "max_rel_residual": 0.0,
+            "subspace_rel_residual": 0.0,
+            "num_reactions": info["num_reactions"],
+            "num_reversible_reactions": 0,
+            "cone_columns": 0,
+            "worst_window": None,
+        }
+
+    S = info["stoichiometry_matrix"]  # [|F|, |R|]
+    n_rxns = info["num_reactions"]
+    rev_indices = [
+        r_i
+        for r_i, rinfo in enumerate(info.get("reactions", []))
+        if bool(rinfo.get("reversible", False))
+    ]
+    if n_rxns == 0:
+        S_cone = np.zeros((len(F), 0), dtype=np.float64)
+    elif rev_indices:
+        S_cone = np.hstack([S, -S[:, rev_indices]])
+    else:
+        S_cone = S
+
+    comp_vols = info.get("comp_volumes", {})
+    sp_comp = info.get("species_comp", {})
+    windows_tested = 0
+    worst_rel = 0.0
+    worst_win: dict[str, Any] | None = None
+
+    for tr_idx, tr in enumerate(observed_trajs):
+        if not isinstance(tr, dict):
+            continue
+        if "time" in tr:
+            try:
+                t_arr = np.asarray(tr["time"], dtype=np.float64)
+            except Exception:
+                continue
+            if t_arr.ndim != 1 or t_arr.size < 3 or not np.all(np.isfinite(t_arr)) or np.any(np.diff(t_arr) < 0.0):
+                continue
+        amt = tr.get("amount", {})
+        if not isinstance(amt, dict) or not all(sp in amt for sp in F):
+            continue
+        try:
+            mat = np.stack([np.asarray(amt[sp], dtype=np.float64) for sp in F], axis=1)
+        except Exception:
+            continue
+        if mat.ndim != 2 or mat.shape[0] < 3 or not np.all(np.isfinite(mat)):
+            continue
+
+        jit_map = tr.get("numerical_jitter")
+        jit_norm = 0.0
+        if isinstance(jit_map, dict):
+            unstable = False
+            j_sq = 0.0
+            for col_f, sp in enumerate(F):
+                if sp in jit_map:
+                    try:
+                        jv = float(jit_map[sp])
+                    except Exception:
+                        unstable = True
+                        break
+                    vol = float(comp_vols.get(sp_comp.get(sp, ""), 1.0))
+                    amt_j = jv * (vol if vol > 0.0 else 1.0)
+                    sp_scale = float(np.max(np.abs(mat[:, col_f])))
+                    if (not math.isfinite(amt_j)) or amt_j < 0.0 or amt_j > (abs_tol + separatrix_rel_cutoff * sp_scale):
+                        unstable = True
+                        break
+                    j_sq += amt_j * amt_j
+            if unstable:
+                continue
+            jit_norm = math.sqrt(j_sq)
+
+        T = mat.shape[0]
+        mid = T // 2
+        scale_k = float(np.max(np.abs(mat))) * math.sqrt(max(1, len(F)))
+        noise_floor = abs_tol + window_rel_tol * scale_k + 20.0 * jit_norm
+
+        for a_i, b_i in ((0, mid), (mid, T - 1), (0, T - 1)):
+            d_vec = mat[b_i] - mat[a_i]
+            d_norm = float(np.linalg.norm(d_vec))
+            if d_norm <= noise_floor:
+                continue
+            windows_tested += 1
+            if S_cone.shape[1] == 0:
+                rel = 1.0
+            else:
+                _, rnorm = nnls(S_cone, d_vec)
+                eff_res = max(0.0, float(rnorm) - 20.0 * jit_norm)
+                rel = float(eff_res / max(d_norm, 1e-12))
+            if rel > worst_rel:
+                worst_rel = rel
+                worst_win = {
+                    "traj_idx": tr_idx,
+                    "condition_id": str(tr.get("condition_id", f"traj_{tr_idx}")),
+                    "window": [int(a_i), int(b_i)],
+                    "rel_residual": round(rel, 6),
+                }
+
+    if windows_tested == 0:
+        status = "untested"
+        nonneg_ok: bool | None = None
+    elif worst_rel <= rel_tol:
+        status = "ok"
+        nonneg_ok = True
+    else:
+        status = "violated"
+        nonneg_ok = False
+
+    return {
+        "certificate_type": "stoichiometric_subspace_flux_cone",
+        "applicable": True,
+        "feasible": status != "violated",
+        "refuted": status == "violated",
+        "status": status,
+        "subspace_status": status,
+        "subspace_nonneg_ok": nonneg_ok,
+        "windows_tested": windows_tested,
+        "max_rel_residual": round(worst_rel, 6),
+        "subspace_rel_residual": round(worst_rel, 6),
+        "num_reactions": n_rxns,
+        "num_reversible_reactions": len(rev_indices),
+        "cone_columns": int(S_cone.shape[1]),
+        "worst_window": worst_win,
+    }
+
+
+def verify_witness_repair_minimality(
+    parent_rxns: Sequence[dict[str, Any]],
+    child_rxns: Sequence[dict[str, Any]],
+    added_edit_indices: Sequence[int] | None,
+    partial_xml: str,
+    observations: list[dict[str, Any]],
+    check_fn: Callable[..., Any] | None = None,
+    *,
+    exhaustive_max_edit_size: int = 4,
+    cons_cert: dict[str, Any] | None = None,
+    causal_cert: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """
+    Sharpened Witness-Repair Proper-Subedit Minimality Verifier (`03_web_diagnosis.md` Q2.3):
+      - Explicitly tests proper subedits of the claimed rescue edit (`added_edit_indices` inside `child_rxns`)
+        on the EXACT same `observations` via `check_fn` (or `check_edit_bundle_against_witnesses` fallback).
+      - Returns:
+          `{"is_minimal": bool, "proper_subedits_tested": int,
+            "minimal_counterexample_subedit": list[int] | None, "minimality_scope": str, ...}`.
+    """
+    child_list = list(child_rxns)
+    parent_list = list(parent_rxns)
+
+    if added_edit_indices is None:
+        p_reprs = {repr(r) for r in parent_list}
+        edit_indices = [i for i, r in enumerate(child_list) if repr(r) not in p_reprs]
+    else:
+        edit_indices = sorted({int(i) for i in added_edit_indices if 0 <= int(i) < len(child_list)})
+
+    edit_set = set(edit_indices)
+    k = len(edit_indices)
+
+    def _default_check(trial_rxns: list[dict[str, Any]]) -> bool:
+        from hegel_v2_scigym.v21_compiler import compile_v21_reactions_to_sbml
+
+        base_rxns = [r for idx, r in enumerate(child_list) if idx not in edit_set]
+        parent_xml, _ = compile_v21_reactions_to_sbml(partial_xml, base_rxns) if base_rxns else (partial_xml, [])
+        c_cons_loc = cons_cert
+        c_caus_loc = causal_cert
+        if c_cons_loc is None and observations:
+            c_cons_loc = certify_stoichiometric_conservation_cliff(parent_xml, observations, require_jitter=False)
+        if c_caus_loc is None and len(observations) >= 2:
+            perts = []
+            for ob in observations[1:]:
+                ovs = ob.get("overrides") or {}
+                if len(ovs) == 1:
+                    perts.append((next(iter(ovs.keys())), str(ob.get("condition_id", "")), ob))
+            c_caus_loc = certify_perturbation_causal_cone_cliff(parent_xml, observations[0], perts, require_jitter=False)
+        added_trial = [r for r in trial_rxns if r not in base_rxns]
+        res = check_edit_bundle_against_witnesses(
+            parent_xml,
+            added_trial,
+            cons_cert=c_cons_loc,
+            causal_cert=c_caus_loc,
+            observed_trajs=observations,
+        )
+        return bool(res.get("feasible", False))
+
+    def _invoke_check(trial_rxns: list[dict[str, Any]]) -> bool:
+        if check_fn is None:
+            return _default_check(trial_rxns)
+        try:
+            sig = inspect.signature(check_fn)
+            params = [
+                p for p in sig.parameters.values()
+                if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+            ]
+            has_varargs = any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in sig.parameters.values())
+            if len(params) == 1 and not has_varargs:
+                raw = check_fn(trial_rxns)
+            elif len(params) == 2 and not has_varargs:
+                raw = check_fn(trial_rxns, observations)
+            else:
+                first_name = params[0].name.lower() if params else ""
+                if "xml" in first_name:
+                    raw = check_fn(partial_xml, trial_rxns, observations)
+                else:
+                    raw = check_fn(trial_rxns, partial_xml, observations)
+        except TypeError:
+            raw = check_fn(trial_rxns)
+
+        if isinstance(raw, bool):
+            return raw
+        if isinstance(raw, dict):
+            if "resolved" in raw:
+                return bool(raw["resolved"])
+            if "hard_tminus" in raw and isinstance(raw["hard_tminus"], dict):
+                return bool(raw.get("valid", True)) and bool(raw["hard_tminus"].get("eligible", False))
+            if "eligible" in raw:
+                return bool(raw["eligible"])
+            if "feasible" in raw:
+                return bool(raw["feasible"])
+            if "refuted" in raw:
+                return not bool(raw["refuted"])
+            if "valid" in raw:
+                return bool(raw["valid"])
+        return bool(raw)
+
+    child_ok = _invoke_check(child_list)
+    if not child_ok:
+        return {
+            "is_minimal": False,
+            "child_resolves_witness": False,
+            "edit_cardinality": k,
+            "proper_subedits_tested": 0,
+            "minimal_counterexample_subedit": None,
+            "minimality_scope": "child_failed_verification",
+        }
+
+    if k == 0:
+        return {
+            "is_minimal": False,
+            "child_resolves_witness": True,
+            "edit_cardinality": 0,
+            "proper_subedits_tested": 0,
+            "minimal_counterexample_subedit": None,
+            "minimality_scope": "empty_edit",
+        }
+
+    tested = 0
+    counterexample: list[int] | None = None
+
+    if k <= exhaustive_max_edit_size:
+        scope = "exact_all_proper_subsets"
+        sizes_to_test = list(range(0, k))
+    else:
+        scope = "drop_one_inclusion_subsets"
+        sizes_to_test = [0, k - 1]
+
+    for sub_sz in sizes_to_test:
+        for sub_tuple in itertools.combinations(edit_indices, sub_sz):
+            sub_keep = set(sub_tuple)
+            trial = [r for idx, r in enumerate(child_list) if (idx not in edit_set) or (idx in sub_keep)]
+            tested += 1
+            if _invoke_check(trial) and counterexample is None:
+                counterexample = list(sub_tuple)
+
+    return {
+        "is_minimal": counterexample is None,
+        "child_resolves_witness": True,
+        "edit_cardinality": k,
+        "proper_subedits_tested": tested,
+        "minimal_counterexample_subedit": counterexample,
+        "minimality_scope": scope,
     }
