@@ -134,7 +134,7 @@ def validate_cli_pin(effort: str = "medium") -> dict:
 
 
 def live_response(prompt: str, *, model: str = MODEL, effort: str = "medium",
-                  timeout: float = 180) -> LLMResponse:
+                  timeout: float = 300) -> LLMResponse:
     assert model != "gpt-6.2-astra", "gpt-6.2-astra is prohibited"
     if model != MODEL:
         raise ValueError(f"Only {MODEL} is configured for HA-Hegel")

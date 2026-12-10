@@ -77,20 +77,34 @@ def _run_arm(theorem: dict, arm: str, mode: str, turns: int, effort: str,
         if mode == "mock":
             response = LLMResponse(_MOCK_TACTICS[(turn - 1) % len(_MOCK_TACTICS)],
                                    dict.fromkeys(USAGE_KEYS, 0), 0.0)
+            cli_error = None
         else:
-            response = live_response(prompt, effort=effort)
+            try:
+                response = live_response(prompt, effort=effort)
+                cli_error = None
+            except (TimeoutError, RuntimeError) as error:
+                response = LLMResponse("", dict.fromkeys(USAGE_KEYS, 0), 0.0)
+                cli_error = str(error)[:2500]
         proof_body = ""
-        try:
-            proof_body = extract_proof_body(response.text)
-        except ValueError as error:
-            message = str(error)[:2500]
+        if cli_error is not None:
             result = LeanVerifyResult(
-                proved=False, timed_out=False, verified_have_count=0, raw_output=message,
-                errors=[dict(line=None, col=None, category="syntax", message=message,
-                             unsolved_goal_snippet="")],
+                proved=False, timed_out="timed out" in cli_error.lower(), verified_have_count=0,
+                raw_output=cli_error,
+                errors=[dict(line=None, col=None, category="timeout" if "timed out" in cli_error.lower() else "other",
+                             message=cli_error, unsolved_goal_snippet="")],
             )
         else:
-            result = check_proof(theorem["header"], theorem["formal_statement"], proof_body)
+            try:
+                proof_body = extract_proof_body(response.text)
+            except ValueError as error:
+                message = str(error)[:2500]
+                result = LeanVerifyResult(
+                    proved=False, timed_out=False, verified_have_count=0, raw_output=message,
+                    errors=[dict(line=None, col=None, category="syntax", message=message,
+                                 unsolved_goal_snippet="")],
+                )
+            else:
+                result = check_proof(theorem["header"], theorem["formal_statement"], proof_body)
         attempt = dict(turn=turn, response=response.text, proof_body=proof_body,
                        usage=response.usage, elapsed_sec=response.elapsed_sec,
                        verification=asdict(result))
@@ -151,8 +165,26 @@ def run_experiment(*, out_dir: Path, mode: str = "mock", arms: tuple[str, ...] =
     check_proof = cache(verify_proof) if mode == "mock" else verify_proof
     for index, theorem in enumerate(cohort, 1):
         for arm in arms:
+            out_path = out_dir / f"{index:03d}-{arm}.json"
+            if out_path.is_file():
+                record = json.loads(out_path.read_text(encoding="utf-8"))
+                if record.get("theorem_id") == theorem["id"] and record.get("arm") == arm and record.get("attempts"):
+                    if arm == "ha_hegel":
+                        last_att = record["attempts"][-1]
+                        v = last_att["verification"]
+                        record_theorem_outcome(
+                            tree, theorem["domain_tags"],
+                            LeanVerifyResult(
+                                proved=v["proved"], timed_out=v["timed_out"],
+                                verified_have_count=v["verified_have_count"],
+                                raw_output=v["raw_output"], errors=v["errors"],
+                            ),
+                            last_att.get("proof_body", ""),
+                        )
+                    records.append(record)
+                    continue
             record = _run_arm(theorem, arm, mode, turns, effort, tree, check_proof)
-            _write_json(out_dir / f"{index:03d}-{arm}.json", record)
+            _write_json(out_path, record)
             records.append(record)
 
     rows = _leaderboard(records, arms, n_theorems)
