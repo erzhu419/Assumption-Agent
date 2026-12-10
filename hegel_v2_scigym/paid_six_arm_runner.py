@@ -199,7 +199,14 @@ class PipeOracleBrokerClient:
         self.budget.perts_used = int(reply["perts_used"])
         self.observations = list(reply["observations"])
         self.jitter_by_cid = dict(reply["jitter_by_cid"])
-        self.probe_log = list(reply["probe_log"])
+        synced_log = list(reply["probe_log"])
+        # The parent records purchases. Only the worker observes the post-refit tournament.
+        for old_row, synced_row in zip(self.probe_log, synced_log):
+            if (old_row["slot"], old_row["condition_id"]) == (synced_row["slot"], synced_row["condition_id"]):
+                for field in ("realized_update", "post_probe_winner_exec_key", "current_condition_digest"):
+                    if field in old_row:
+                        synced_row[field] = old_row[field]
+        self.probe_log = synced_log
         return reply["obs"]
 
     def simulate_candidate(

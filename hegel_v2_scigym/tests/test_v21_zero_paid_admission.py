@@ -30,13 +30,15 @@ Designed to pass 100% both on writable host filesystems AND inside read-only aud
 
 from __future__ import annotations
 
+from copy import deepcopy
 import hashlib
 import json
 import os
 from pathlib import Path
 import tempfile
+from copy import deepcopy
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import libsbml
 import numpy as np
@@ -53,6 +55,7 @@ from hegel_v2_scigym.llm_interface import (
 )
 from hegel_v2_scigym.paid_six_arm_runner import (
     MODIFIER_PARSIMONY_INSTRUCTION,
+    PipeOracleBrokerClient,
 )
 from hegel_v2_scigym.protocol_v2 import (
     ExperimentBroker,
@@ -464,6 +467,7 @@ def test_02_executable_key_invalidation_on_refit_zero_weight_drop() -> None:
     reg_new, altered = archive.register_refitted_candidate(to_refit[0], refitted)
     assert altered is True
     assert reg_new is not None
+    assert reg_new["lineage_xml_sha256s"] == [old_ent["xml_sha256"], refitted["xml_sha256"]]
     assert old_ek not in archive.exec_key_to_cid, "Old 2-reaction exec_key MUST be invalidated!"
     assert "C0" not in archive.active_by_cid, "Old candidate_id alias C0 MUST NOT survive support drop!"
     assert reg_new["exec_key"] in archive.exec_key_to_cid
@@ -1312,6 +1316,9 @@ def test_10_family1_production_witness_repair_and_ablation_margin(synthetic_suit
     assert family1["holdout_smape_improvement_over_notminus"] >= 0.10
     receipt = family1["witness_repair_receipt"]
     assert receipt in production_episodes["Hegel_v2_Full"]["diagnostics"]["witness_repair_receipts"]
+    chain = receipt["lock_xml_lineage_chain"]
+    assert receipt["child_xml_sha256"] in chain
+    assert chain[-1] == production_episodes["Hegel_v2_Full"]["relabeled_locked_xml_sha256"]
     assert receipt["minimality_scope"] == "exact_all_proper_subsets"
     assert all(receipt[field] is True for field in (
         "parent_preserving_additive", "predeclared_parent_and_witness_bound",
@@ -1623,6 +1630,91 @@ def _passing_v21_gate_inputs(n_models=10, *, active_favored="challenger"):
         **dict.fromkeys(V21_PANEL_CHECK_FIELDS, True),
     }
     return fake_records, mids_10b, int_ok
+
+
+@pytest.mark.parametrize("changed_identity", [{}, {"slot": 9}, {"condition_id": "other-probe"}],
+                         ids=["matching-purchase", "different-slot", "different-condition"])
+def test_pipe_probe_sync_after_fallback_reconciles_first_active_purchase(changed_identity):
+    records, mids, flags = _passing_v21_gate_inputs()
+    for record in records[:5]:
+        full = record["arms"]["Hegel_v2_Full"]
+        first, = full["probe_log"]
+        parent_fields = ("slot", "condition_id", "prospective", "status")
+        parent_first = {key: first[key] for key in parent_fields}
+        fallback_note = {"active_probe_status": "indistinguishable_fallback"}
+        parent_second = {"slot": 2, "condition_id": "P2", "prospective": fallback_note, "status": "ok"}
+        observations = [{"condition_id": row["condition_id"]} for row in (parent_first, parent_second)]
+        conn = Mock()
+        conn.recv.side_effect = [
+            {"ok": True, "obs": observations[i - 1], "observations": observations[:i],
+             "jitter_by_cid": {}, "perts_used": i, "probe_log": deepcopy([parent_first, parent_second][:i])}
+            for i in (1, 2)
+        ]
+        client = PipeOracleBrokerClient(conn, partial_xml="", sedml=SedmlSpec(0., 0., 1., 4),
+                                        action_menu=[], budget=NumericalBudget())
+        client.request_perturbation(first["condition_id"], first["prospective"])
+        client.probe_log[0].update(deepcopy(first))
+        # Only the three worker outcome fields may survive a parent refresh on the same purchase.
+        client.probe_log[0].update(status="worker-copy", prospective={}, **changed_identity)
+        obs = client.request_perturbation("P2", fallback_note)
+        assert client.probe_log == [parent_first if changed_identity else first, parent_second]
+
+        winner = first["post_probe_winner_exec_key"]
+        fallback = evaluate_v21_prospective_probe_after_refit(
+            obs, fallback_note, None, pre_refit_incumbent_exec_hash=winner,
+            post_refit_incumbent_exec_hash=winner, current_digest="after-P2",
+        )
+        client.probe_log[1].update(realized_update=fallback, post_probe_winner_exec_key=winner,
+                                   current_condition_digest=fallback["current_condition_digest"])
+        full["probe_log"] = client.probe_log
+        full["diagnostics"]["active_probe_receipts"].append({
+            "slot": 1, "condition_id": "P2", "prospective": fallback_note, "realized_update": fallback,
+            "active_probe_status": fallback_note["active_probe_status"], "post_probe_winner_exec_key": winner,
+            "active_discrimination_qualified": False, "active_outcome_kind": fallback["active_outcome_kind"],
+        })
+    report = evaluate_v21_pilot10b_gates(records, expected_model_ids=mids, integrity_flags=flags)
+    assert report["p2_reporting_diagnostics"]["active_probe_breakdown_full"]["fallbacks"] == 5
+    assert report["gates"]["mechanism_receipts"]["qualified_active_models"] == ([] if changed_identity else mids[:5])
+    assert report["verdict"] == ("HOLD_CLOSE_V21_AT_PILOT10B" if changed_identity else "GO_FINAL_15_360_CALLS")
+
+
+def test_pipe_probe_episode_returns_both_worker_annotated_rows():
+    from hegel_v2_scigym.v21_synthetic_admission import get_synthetic_family2_fixtures
+
+    fixture = get_synthetic_family2_fixtures()
+    parent = ExperimentBroker(fixture["truth_xml"], fixture["partial_xml"], fixture["sedml"])
+    conn = Mock()
+
+    def receive_parent_reply():
+        op, *args = conn.send.call_args.args[0]
+        if op == "lock_submission":
+            return {"ok": True, "receipt": parent.lock_submission(args[0])}
+        if op == "get_baseline":
+            obs = parent.get_baseline()
+        else:
+            assert op == "request_perturbation"
+            obs = parent.request_perturbation(*args)
+        return deepcopy({"ok": True, "obs": obs, "observations": parent.observations,
+                         "perts_used": parent.budget.perts_used, "jitter_by_cid": parent.jitter_by_cid,
+                         "probe_log": parent.probe_log})
+
+    conn.recv.side_effect = receive_parent_reply
+    worker = PipeOracleBrokerClient(conn, partial_xml=parent.partial_xml, sedml=parent.sedml,
+                                    action_menu=parent.action_menu, budget=NumericalBudget())
+    llm = ScriptedMockLLMClient(_v21_deterministic_parity_responder, effort="medium",
+                                max_input_tokens=V21_HARD_MAX_INPUT_TOKENS, max_output_tokens=2000)
+    episode = run_v21_paid_six_arm_episode("Hegel_v2_Full", worker, llm)
+    assert parent.locked and episode["live_cli_launches"] == 0 and episode["mock_slot_calls"] == 4
+    receipts = episode["diagnostics"]["active_probe_receipts"]
+    assert len(receipts) == len(episode["probe_log"]) == len(parent.probe_log) == 2
+    for i, (row, receipt, purchase) in enumerate(zip(episode["probe_log"], receipts, parent.probe_log), 1):
+        assert row["slot"] == i and row["status"] == "ok"
+        assert row["condition_id"] == receipt["condition_id"] == purchase["condition_id"]
+        assert row["prospective"] == receipt["prospective"] == purchase["prospective"]
+        assert "realized_update" not in purchase
+        assert row["realized_update"] == receipt["realized_update"]
+        assert row["post_probe_winner_exec_key"] == receipt["post_probe_winner_exec_key"]
+        assert row["current_condition_digest"] == receipt["realized_update"]["current_condition_digest"]
 
 
 def test_12_full_six_arm_mock_parity_and_spend_gate_through_run_clock5_12_v21(
@@ -4031,6 +4123,68 @@ def test_active_gate_rechecks_realized_comparison_and_tournament(favored, winner
         assert report["verdict"].startswith("HOLD")
 
 
+@pytest.mark.parametrize(("path", "replacement"), [
+    pytest.param(("prospective",), ..., id="missing-commitment"),
+    pytest.param(("prospective",), None, id="null-commitment"),
+    pytest.param(("prospective",), {}, id="empty-commitment"),
+    pytest.param(("prospective", "target_window"), [2.0, 3.0], id="target-window"),
+    pytest.param(("prospective", "time_window"), [2.0, 3.0], id="time-window"),
+    pytest.param(("prospective", "time_window"), [False, True], id="non-numeric-window-alias"),
+    pytest.param(("prospective", "target_observable"), "Y", id="target-observable"),
+    pytest.param(("prospective", "allowance"), 0.02, id="allowance"),
+    pytest.param(("prospective", "pre_probe_condition_digest"), "other-baseline", id="pre-probe-digest"),
+    pytest.param(("prospective", "challenger_pred", "predicted_trace_sha256"), "a" * 64, id="prediction"),
+    pytest.param(("realized_update", "pre_probe_incumbent_exec_key"), "other-incumbent", id="pre-probe-incumbent"),
+    pytest.param(("realized_update", "prospective_prediction_error", "challenger_err"), 0.1, id="error"),
+    pytest.param(("realized_update", "refits", "incumbent", "post_refit_exec_key"), "other-refit", id="refit"),
+    pytest.param(("realized_update", "refits", "incumbent", "refit_ok"), 1, id="nonboolean-refit"),
+    pytest.param(("current_condition_digest",), "other-condition", id="contradictory-row-digest"),
+])
+def test_active_gate_requires_exact_broker_commitment_and_realized_update(path, replacement):
+    records, mids, flags = _passing_v21_gate_inputs()
+    baseline = evaluate_v21_pilot10b_gates(records, expected_model_ids=mids, integrity_flags=flags)
+    assert baseline["gates"]["mechanism_receipts"]["qualified_active_models"] == mids[:5]
+    assert baseline["verdict"] == "GO_FINAL_15_360_CALLS"
+
+    for record in records[:5]:
+        full = record["arms"]["Hegel_v2_Full"]
+        # Isolate the broker copy so the diagnostic receipt stays valid.
+        row = deepcopy(full["probe_log"][0])
+        full["probe_log"][0] = row
+        parent = row
+        for key in path[:-1]:
+            parent = parent[key]
+        if replacement is ...:
+            del parent[path[-1]]
+        else:
+            parent[path[-1]] = replacement
+
+    report = evaluate_v21_pilot10b_gates(records, expected_model_ids=mids, integrity_flags=flags)
+    mechanism = report["gates"]["mechanism_receipts"]
+    assert mechanism["qualified_active_models"] == []
+    assert mechanism["inconclusive_active_probe_count"] == 5
+    assert report["verdict"] == "HOLD_CLOSE_V21_AT_PILOT10B"
+
+
+@pytest.mark.parametrize("field", [
+    "target_window", "time_window", "target_observable", "action", "incumbent_exec_key", "challenger_exec_key",
+    "pre_probe_condition_digest", "predicted_separation", "predicted_sep", "allowance", "incumbent_pred",
+    "challenger_pred",
+])
+def test_active_gate_rejects_required_commitment_missing_from_both_records(field):
+    records, mids, flags = _passing_v21_gate_inputs()
+    for record in records[:5]:
+        full = record["arms"]["Hegel_v2_Full"]
+        note = full["diagnostics"]["active_probe_receipts"][0]["prospective"]
+        del note[field]
+        full["probe_log"][0]["prospective"] = dict(note)
+    report = evaluate_v21_pilot10b_gates(records, expected_model_ids=mids, integrity_flags=flags)
+    mechanism = report["gates"]["mechanism_receipts"]
+    assert mechanism["qualified_active_models"] == []
+    assert mechanism["inconclusive_active_probe_count"] == 5
+    assert report["verdict"] == "HOLD_CLOSE_V21_AT_PILOT10B"
+
+
 @pytest.mark.parametrize("defect", ["action", "pair", "window", "allowance", "within_tolerance", "stale_refit",
                                     "missing_post_refit_key", "nonfinite_target_error", "wrong_winner", "unqualified_flag"])
 def test_spoofed_active_receipt_cannot_bypass_evidence_checks(defect):
@@ -4065,7 +4219,7 @@ def test_spoofed_active_receipt_cannot_bypass_evidence_checks(defect):
 
 
 def test_archive_register_preserves_refit_xml_lineage_on_reregistration() -> None:
-    """Re-registering the same executable structure on the same digest never clobbers prior refit XML lineage."""
+    """Only collisions on identical realized XML can combine separate derivations."""
     arch = V21CurrentConditionArchive("d0")
     ek = (("S0",), ("S1",), (), "mass_action")
     eh = "a" * 64
@@ -4092,14 +4246,16 @@ def test_archive_register_preserves_refit_xml_lineage_on_reregistration() -> Non
     assert kept["xml_sha256"] == "2" * 64
     assert kept["lineage_xml_sha256s"] == ["1" * 64, "2" * 64]
 
-    # Strictly-better re-registration merges prior lineage rather than dropping Slot-0 SHA.
+    # A better independent fit of the same structure has its own realized XML.
     dup_better = {
         "candidate_id": "C10", "valid": True, "admitted_condition_digest": "d1",
         "exec_key": ek, "exec_hash": eh, "xml_sha256": "4" * 64, "score": 0.02,
     }
     updated = arch.register(dup_better)
     assert updated["xml_sha256"] == "4" * 64
-    assert updated["lineage_xml_sha256s"] == ["1" * 64, "2" * 64, "4" * 64]
+    assert updated["lineage_xml_sha256s"] == ["4" * 64]
+    assert "1" * 64 not in updated["lineage_xml_sha256s"]
+    assert "2" * 64 not in updated["lineage_xml_sha256s"]
 
     # Codex R5 P1-2: Equal-score incoming refit collision merges repair's Slot-0 SHA BEFORE early return!
     arch2 = V21CurrentConditionArchive("d1")
@@ -4117,6 +4273,58 @@ def test_archive_register_preserves_refit_xml_lineage_on_reregistration() -> Non
     assert kept2["candidate_id"] == "C2"
     # Active/locked SHA MUST stay at the end of the merged lineage chain for gate verification (Codex R5 Pass 2 P1-2)!
     assert kept2["lineage_xml_sha256s"] == ["7" * 64, "8" * 64]
+    better_same_xml = dict(pruned_first, score=0.02, lineage_xml_sha256s=["6" * 64, "8" * 64])
+    replacement = arch2.register(better_same_xml)
+    assert replacement["score"] == 0.02
+    assert replacement["lineage_xml_sha256s"] == ["7" * 64, "6" * 64, "8" * 64]
+
+
+def test_archive_better_refit_preserves_own_lineage_through_collision() -> None:
+    arch = V21CurrentConditionArchive("d0")
+    context = {"exec_key": ("S0->S1",), "exec_hash": "a" * 64, "valid": True}
+    first, second, independent = ("1" * 64, "2" * 64, "3" * 64)
+    old = arch.register(dict(
+        context, candidate_id="C1", admitted_condition_digest="d0", xml_sha256=second,
+        lineage_xml_sha256s=[first, second], score=0.04,
+    ))
+    arch.snapshot_for_refit_and_advance_digest("d1")
+    arch.register(dict(context, candidate_id="C2", admitted_condition_digest="d1", xml_sha256=independent, score=0.04))
+
+    # This refit of C1 returns to an earlier exact XML on the new condition.
+    refitted = dict(context, admitted_condition_digest="d1", xml_sha256=first, score=0.02)
+    winner, support_changed = arch.register_refitted_candidate(old, refitted)
+    assert winner is not None and not support_changed
+    assert winner["lineage_xml_sha256s"] == [first, second, first]
+
+
+def test_archive_independent_winner_lineage_cannot_satisfy_third_gate_witness() -> None:
+    records, mids, flags = _passing_v21_gate_inputs()
+    for record in records[3:]:
+        record["arms"]["Hegel_v2_Full"]["diagnostics"]["witness_repair_receipts"] = []
+    baseline = evaluate_v21_pilot10b_gates(records, expected_model_ids=mids, integrity_flags=flags)
+    assert baseline["gates"]["mechanism_receipts"]["qualified_witness_repair_models"] == mids[:3]
+    assert baseline["verdict"] == "GO_FINAL_15_360_CALLS"
+
+    cell = records[2]["arms"]["Hegel_v2_Full"]
+    receipt, = cell["diagnostics"]["witness_repair_receipts"]
+    arch = V21CurrentConditionArchive("d1")
+    fit_context = {
+        "exec_key": ("S0->S1",), "exec_hash": receipt["child_exec_hash"],
+        "valid": True, "admitted_condition_digest": "d1",
+    }
+    arch.register(dict(fit_context, candidate_id="C1", xml_sha256=receipt["child_xml_sha256"], score=0.04))
+    winner = arch.register(dict(fit_context, candidate_id="C2", xml_sha256="4" * 64, score=0.02))
+    assert winner["xml_sha256"] == "4" * 64
+    cell["locked_xml_sha256"] = cell["relabeled_locked_xml_sha256"] = winner["xml_sha256"]
+    receipt["locked_winner_xml_sha256"] = winner["xml_sha256"]
+    receipt["lock_xml_lineage_chain"] = winner["lineage_xml_sha256s"]
+
+    report = evaluate_v21_pilot10b_gates(records, expected_model_ids=mids, integrity_flags=flags)
+    mechanism = report["gates"]["mechanism_receipts"]
+    assert mechanism["qualified_witness_repair_models"] == mids[:2]
+    assert mechanism["qualified_witness_repair_count"] == 2
+    assert mechanism["qualified_active_models"] == mids[:5]
+    assert report["verdict"] == "HOLD_CLOSE_V21_AT_PILOT10B"
 
 
 @pytest.mark.parametrize("contradiction", [

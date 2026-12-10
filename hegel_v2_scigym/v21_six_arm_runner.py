@@ -752,6 +752,15 @@ def compute_admitted_condition_digest(observations: Sequence[dict[str, Any]]) ->
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def _derived_xml_lineage(parent: dict[str, Any], new_sha: str) -> list[str]:
+    """Record the source and result of a refit or polish in derivation order."""
+    chain = list(parent.get("lineage_xml_sha256s") or [])
+    for sha in (parent.get("xml_sha256"), new_sha):
+        if sha and (not chain or chain[-1] != sha):
+            chain.append(sha)
+    return chain
+
+
 class V21CurrentConditionArchive:
     """
     Enforces P1-2 current-condition archive invariants:
@@ -798,37 +807,25 @@ class V21CurrentConditionArchive:
             existing_ent = self.active_by_cid.get(existing_cid)
             entry = dict(entry)
             entry["candidate_id"] = existing_cid
-            merged_chain: list[str] = []
-            if existing_ent is not None and str(existing_ent.get("exec_hash", "")) == eh:
-                merged_chain = list(
-                    existing_ent.get("lineage_xml_sha256s")
-                    or ([str(existing_ent["xml_sha256"])] if existing_ent.get("xml_sha256") else [])
+            entry_sha = str(entry.get("xml_sha256") or "")
+            if entry_sha and not entry.get("lineage_xml_sha256s"):
+                entry["lineage_xml_sha256s"] = [entry_sha]
+            if existing_ent is not None:
+                keep_existing = (
+                    existing_ent.get("admitted_condition_digest") == self.current_digest
+                    and float(existing_ent["score"]) <= float(entry["score"]) + 1e-12
                 )
-                for sha_item in list(
-                    entry.get("lineage_xml_sha256s")
-                    or ([str(entry["xml_sha256"])] if entry.get("xml_sha256") else [])
-                ):
-                    if sha_item and sha_item not in merged_chain:
-                        merged_chain.append(sha_item)
-            if (
-                existing_ent is not None
-                and existing_ent.get("admitted_condition_digest") == self.current_digest
-                and float(existing_ent["score"]) <= float(entry["score"]) + 1e-12
-            ):
-                # Keep better-or-equal fit of the exact same executable structure on the exact same digest.
-                # Merge incoming verified refit/repair XML lineage ONLY when both entries produced the exact
-                # same realized XML (`xml_sha256` match), keeping the active `xml_sha256` LAST in the chain!
-                cur_sha = str(existing_ent.get("xml_sha256", ""))
-                if merged_chain and cur_sha and str(entry.get("xml_sha256", "")) == cur_sha:
-                    existing_ent["lineage_xml_sha256s"] = [s for s in merged_chain if s != cur_sha] + [cur_sha]
-                return existing_ent
-            if merged_chain:
-                new_sha = str(entry.get("xml_sha256", ""))
-                entry["lineage_xml_sha256s"] = (
-                    [s for s in merged_chain if s != new_sha] + [new_sha]
-                    if new_sha
-                    else merged_chain
-                )
+                existing_sha = str(existing_ent.get("xml_sha256") or "")
+                if existing_sha and existing_sha == entry_sha and str(existing_ent.get("exec_hash", "")) == eh:
+                    # Both derivations end at these exact XML bytes.
+                    winner = existing_ent if keep_existing else entry
+                    shas = dict.fromkeys([
+                        *(existing_ent.get("lineage_xml_sha256s") or []),
+                        *entry["lineage_xml_sha256s"],
+                    ])
+                    winner["lineage_xml_sha256s"] = [s for s in shas if s and s != existing_sha] + [existing_sha]
+                if keep_existing:
+                    return existing_ent
             self.active_by_cid[existing_cid] = entry
             self.history_by_composite_key[(eh, self.current_digest)] = entry
             return entry
@@ -916,6 +913,8 @@ class V21CurrentConditionArchive:
 
         new_ek = refitted_entry["exec_key"]
         new_eh = str(refitted_entry["exec_hash"])
+        upd = dict(refitted_entry)
+        upd["lineage_xml_sha256s"] = _derived_xml_lineage(old_entry, str(upd.get("xml_sha256") or ""))
         if new_ek != old_ek:
             # Support changed / zero-weight reaction dropped -> invalidate old exec_key AND old cid alias!
             if self.exec_key_to_cid.get(old_ek) == old_cid:
@@ -923,7 +922,6 @@ class V21CurrentConditionArchive:
             if self.active_by_cid.get(old_cid, {}).get("exec_key") == old_ek:
                 self.active_by_cid.pop(old_cid, None)
             target_cid = self.exec_key_to_cid.get(new_ek) or self.next_cid()
-            upd = dict(refitted_entry)
             upd["candidate_id"] = target_cid
             reg = self.register(upd)
             self.invalidated_exec_keys.append({
@@ -936,14 +934,8 @@ class V21CurrentConditionArchive:
             })
             return reg, True
 
-        # Exact same executable support survived on the new condition digest -> preserve `old_cid` & XML lineage chain!
-        upd = dict(refitted_entry)
+        # The same executable support can retain its previous candidate ID.
         upd["candidate_id"] = self.exec_key_to_cid.get(new_ek, old_cid)
-        prev_chain = list(old_entry.get("lineage_xml_sha256s") or ([str(old_entry["xml_sha256"])] if old_entry.get("xml_sha256") else []))
-        cur_sha = str(upd.get("xml_sha256") or "")
-        if cur_sha and cur_sha not in prev_chain:
-            prev_chain.append(cur_sha)
-        upd["lineage_xml_sha256s"] = prev_chain
         reg = self.register(upd)
         return reg, False
 
@@ -1427,13 +1419,10 @@ def polish_v21_candidate_training_admitted(
                 if r.get("rev_param_id") in pid_to_val:
                     r["rate_rev"] = pid_to_val[r["rev_param_id"]]
             new_xml_sha = hashlib.sha256(cand_xml.encode("utf-8")).hexdigest()
-            prev_chain = list(entry.get("lineage_xml_sha256s") or ([str(entry["xml_sha256"])] if entry.get("xml_sha256") else []))
-            if new_xml_sha not in prev_chain:
-                prev_chain.append(new_xml_sha)
             updated = dict(entry)
             updated["xml"] = cand_xml
             updated["xml_sha256"] = new_xml_sha
-            updated["lineage_xml_sha256s"] = prev_chain
+            updated["lineage_xml_sha256s"] = _derived_xml_lineage(entry, new_xml_sha)
             updated["rxns"] = new_rxns
             updated["emitted_support"] = [serialize_v21_reaction_for_prompt(r) for r in new_rxns]
             updated["train_smape"] = new_smape
@@ -2824,6 +2813,18 @@ def _favored_by_smape(errors: dict[str, float]) -> str:
     if abs(gap) <= V21_ACTIVE_COMPARISON_TIE_TOL:
         return "tie"
     return "challenger" if gap > 0 else "incumbent"
+
+
+def _probe_log_record_matches(logged: Any, expected: dict[str, Any]) -> bool:
+    """Match the complete checkpoint record, including the JSON types of nested values."""
+    if not isinstance(logged, dict):
+        return False
+    try:
+        # Dict equality alone treats a time window of [False, True] as [0.0, 1.0].
+        return (logged == expected and json.dumps(logged, sort_keys=True, allow_nan=False)
+                == json.dumps(expected, sort_keys=True, allow_nan=False))
+    except (TypeError, ValueError):
+        return False
 
 
 def _valid_probe_commitment(note: dict[str, Any], condition_id: str | None) -> bool:
@@ -6661,23 +6662,10 @@ def evaluate_v21_pilot10b_gates(
                 inconclusive_probe_count += 1
                 continue
             pl_entry = pl_matches[0]
-            pl_upd = pl_entry.get("realized_update")
-            pl_prosp = pl_entry.get("prospective")
-            pl_winner = pl_entry.get("post_probe_winner_exec_key", expected_winner)
-            if (not isinstance(pl_upd, dict)
-                    or pl_winner != expected_winner
-                    or pl_upd.get("current_condition_digest") != post_digest
-                    or pl_upd.get("post_probe_winner_exec_key") != expected_winner
-                    or pl_upd.get("active_outcome_kind") != outcome
-                    or pl_upd.get("active_discrimination_qualified") is not True
-                    or pl_upd.get("probe_flipped_pair_decision") is not (outcome == "qualified_challenger_flip")):
-                inconclusive_probe_count += 1
-                continue
-            if isinstance(pl_prosp, dict) and (
-                pl_prosp.get("action") != prospective.get("action")
-                or pl_prosp.get("incumbent_exec_key") != prospective.get("incumbent_exec_key")
-                or pl_prosp.get("challenger_exec_key") != prospective.get("challenger_exec_key")
-            ):
+            if (not _probe_log_record_matches(pl_entry.get("prospective"), prospective)
+                    or not _probe_log_record_matches(pl_entry.get("realized_update"), update)
+                    or pl_entry.get("post_probe_winner_exec_key", expected_winner) != expected_winner
+                    or pl_entry.get("current_condition_digest", post_digest) != post_digest):
                 inconclusive_probe_count += 1
                 continue
 
