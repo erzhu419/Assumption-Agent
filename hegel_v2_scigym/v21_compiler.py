@@ -617,16 +617,18 @@ def normalize_v21_reaction_spec(
         "rp_key": (r_tup, p_tup),
         "rpm_key": rpm_key,
     }
-    if "rate" in raw_rx and raw_rx["rate"] is not None:
+    rate = raw_rx.get("rate", raw_rx.get("fitted_rate"))
+    if rate is not None:
         try:
-            rv = float(raw_rx["rate"])
+            rv = float(rate)
             if math.isfinite(rv) and rv >= 0.0:
                 norm_rx["rate"] = rv
         except Exception:
             pass
-    if is_rev and "rate_rev" in raw_rx and raw_rx["rate_rev"] is not None:
+    rate_rev = raw_rx.get("rate_rev", raw_rx.get("fitted_rate_rev"))
+    if is_rev and rate_rev is not None:
         try:
-            rrv = float(raw_rx["rate_rev"])
+            rrv = float(rate_rev)
             if math.isfinite(rrv) and rrv >= 0.0:
                 norm_rx["rate_rev"] = rrv
         except Exception:
@@ -716,17 +718,17 @@ def serialize_v21_reaction_for_prompt(rx: dict[str, Any]) -> dict[str, Any]:
     elif kind == "mm":
         clean_kspec["num_terms"] = [[s, int(e)] for s, e in _as_stoich_pairs(kspec.get("num_terms", []))]
         clean_kspec["denom_var"] = str(kspec["denom_var"])
-        clean_kspec["km_mult"] = round(float(kspec.get("km_mult", 1.0)), 4)
+        clean_kspec["km_mult"] = float(kspec.get("km_mult", 1.0))
     elif kind in ("hill_act", "hill_rep", "saturating_auto"):
         bt = _as_stoich_pairs(kspec.get("base_terms", []))
         if bt:
             clean_kspec["base_terms"] = [[s, int(e)] for s, e in bt]
         clean_kspec["var"] = str(kspec["var"])
-        clean_kspec["km_mult"] = round(float(kspec.get("km_mult", 1.0)), 4)
+        clean_kspec["km_mult"] = float(kspec.get("km_mult", 1.0))
     elif kind in ("inhib_conv", "hill_mod_conv"):
         clean_kspec["base_terms"] = [[s, int(e)] for s, e in _as_stoich_pairs(kspec.get("base_terms", []))]
         clean_kspec["mod_var"] = str(kspec["mod_var"])
-        clean_kspec["km_mult"] = round(float(kspec.get("km_mult", 1.0)), 4)
+        clean_kspec["km_mult"] = float(kspec.get("km_mult", 1.0))
 
     out: dict[str, Any] = {
         "reactants": [[s, int(st)] for s, st in _as_stoich_pairs(rx.get("reactants", []))],
@@ -738,9 +740,9 @@ def serialize_v21_reaction_for_prompt(rx: dict[str, Any]) -> dict[str, Any]:
     if rx.get("shared_param_group"):
         out["shared_param_group"] = str(rx["shared_param_group"])
     if "rate" in rx and rx["rate"] is not None:
-        out["fitted_rate"] = float(f"{float(rx['rate']):.6g}")
+        out["fitted_rate"] = float(rx["rate"])
     if out["reversible"] and "rate_rev" in rx and rx["rate_rev"] is not None:
-        out["fitted_rate_rev"] = float(f"{float(rx['rate_rev']):.6g}")
+        out["fitted_rate_rev"] = float(rx["rate_rev"])
     if isinstance(rx.get("transport_provenance"), dict):
         pv = rx["transport_provenance"]
         out["motif_hash"] = pv.get("motif_hash", pv.get("template_hash"))

@@ -94,6 +94,7 @@ from hegel_v2_scigym.tminus_certificates import (
     check_stoichiometric_subspace_feasibility,
 )
 from hegel_v2_scigym.tplus_transport import build_weak_integral_and_deriv_targets
+from hegel_v2_scigym.v21_compiler import serialize_v21_reaction_for_prompt
 from hegel_v2_scigym.zero_llm_controls import _pick_precommitted_probes, _scale_xml_rates
 
 
@@ -110,6 +111,8 @@ V21_CHALLENGER_REL_TOL = 0.35
 V21_ACTIVE_SHORTLIST_CAP = 12
 V21_ACTIVE_ABS_ERR_FLOOR = 1e-3
 V21_ACTIVE_REL_ERR_FLOOR = 1e-2
+V21_ACTIVE_COMPARISON_GOVERNING_METRIC = "target_window_observable_smape"
+V21_ACTIVE_COMPARISON_TIE_TOL = 1e-4
 V21_UNCERTAINTY_FACTORS: tuple[float, ...] = (0.85, 1.0, 1.15)
 
 # Explicit budget reservation so incumbent + top challengers are ALWAYS refitted first after new probes
@@ -177,6 +180,14 @@ REQUIRED_V21_COMPARATORS: tuple[str, ...] = (
     "Zero_Token_Full_Twin_v21_Hard",
 )
 
+V21_FROZEN_EFFORT = "medium"
+V21_PANEL_CHECK_FIELDS = (
+    "stage05_commitment_checked",
+    "distinct_from_stage05_commitment",
+    "clock5_12_v20_commitment_checked",
+    "distinct_from_clock5_12_v20_commitment",
+)
+
 REQUIRED_V21_INTEGRITY_KEYS: tuple[str, ...] = (
     "truth_false_vetoes",
     "uncharged_calls",
@@ -186,6 +197,12 @@ REQUIRED_V21_INTEGRITY_KEYS: tuple[str, ...] = (
     "deferred_scoring_enforced",
     "distinct_secret_commitment",
     "account_enforced",
+    "launch_ledger_reconciled",
+    "effort",
+    "hidden_score_feedback_before_lock",
+    "cross_arm_state_leakage",
+    "post_result_substitutions",
+    *V21_PANEL_CHECK_FIELDS,
 )
 
 # Frozen Gate Specs for Pilot-10B (10 models, 240 calls) and Scaled Final-15 (15 models, 360 calls)
@@ -784,10 +801,24 @@ class V21CurrentConditionArchive:
             if (
                 existing_ent is not None
                 and existing_ent.get("admitted_condition_digest") == self.current_digest
-                and float(existing_ent["score"]) < float(entry["score"]) - 1e-12
+                and float(existing_ent["score"]) <= float(entry["score"]) + 1e-12
             ):
-                # Keep better-polished fit of the exact same executable structure on the exact same digest
+                # Keep better-or-equal fit of the exact same executable structure on the exact same digest
+                # so prior verified refit/polish XML lineage is never clobbered by identical-score re-registration.
                 return existing_ent
+            if existing_ent is not None and str(existing_ent.get("exec_hash", "")) == eh:
+                merged_chain = list(
+                    existing_ent.get("lineage_xml_sha256s")
+                    or ([str(existing_ent["xml_sha256"])] if existing_ent.get("xml_sha256") else [])
+                )
+                for sha_item in list(
+                    entry.get("lineage_xml_sha256s")
+                    or ([str(entry["xml_sha256"])] if entry.get("xml_sha256") else [])
+                ):
+                    if sha_item and sha_item not in merged_chain:
+                        merged_chain.append(sha_item)
+                if merged_chain:
+                    entry["lineage_xml_sha256s"] = merged_chain
             self.active_by_cid[existing_cid] = entry
             self.history_by_composite_key[(eh, self.current_digest)] = entry
             return entry
@@ -960,49 +991,6 @@ class V21CurrentConditionArchive:
 # ---------------------------------------------------------------------------
 # 3. Shared v2.1 Compiler Adapter, Polisher & Hard T- Certification
 # ---------------------------------------------------------------------------
-
-def serialize_v21_reaction_for_prompt(rx: dict[str, Any]) -> dict[str, Any]:
-    """Serializes a v2.1 decoupled reaction dictionary cleanly for prompt & receipt JSON."""
-    kspec = rx.get("kinetic_spec") or {"kind": rx.get("kinetic_kind", "mass_action")}
-    kind = str(kspec.get("kind", "mass_action"))
-
-    def _fmt_stoich(items: Any) -> list[Any]:
-        out_s: list[Any] = []
-        for it in (items or []):
-            if isinstance(it, (list, tuple)) and len(it) == 2:
-                sp, mult = str(it[0]), int(it[1])
-                out_s.append([sp, mult] if mult != 1 else sp)
-            else:
-                out_s.append(str(it))
-        return out_s
-
-    declared_mods = list(rx.get("declared_modifiers", rx.get("modifiers", [])))
-    out: dict[str, Any] = {
-        "reactants": _fmt_stoich(rx.get("reactants", [])),
-        "products": _fmt_stoich(rx.get("products", [])),
-        "declared_modifiers": declared_mods,
-        "kinetic_kind": kind,
-    }
-    if "kinetic_terms" in kspec:
-        out["kinetic_terms"] = [[str(sp), int(e)] for sp, e in kspec["kinetic_terms"]]
-    if kind == "reversible_mass_action":
-        if "fwd_terms" in kspec:
-            out["fwd_terms"] = [[str(sp), int(e)] for sp, e in kspec["fwd_terms"]]
-        if "rev_terms" in kspec:
-            out["rev_terms"] = [[str(sp), int(e)] for sp, e in kspec["rev_terms"]]
-    if kind not in ("mass_action", "reversible_mass_action"):
-        out["km_mult"] = round(float(kspec.get("km_mult", 1.0)), 4)
-        for k_role in ("denom_var", "var", "mod_var", "r0"):
-            if k_role in kspec:
-                out[k_role] = kspec[k_role]
-    if rx.get("shared_param_group"):
-        out["shared_param_group"] = str(rx["shared_param_group"])[:24]
-    if "rate" in rx:
-        out["fitted_rate"] = float(f"{float(rx['rate']):.6g}")
-    if "rate_rev" in rx and rx["rate_rev"] is not None:
-        out["fitted_rate_rev"] = float(f"{float(rx['rate_rev']):.6g}")
-    return out
-
 
 def certify_v21_hard_tminus_on_broker(
     broker: Any,
@@ -1714,6 +1702,8 @@ def render_v21_schema_aware_prompt(
                     ],
                 }
             ]
+        if arm in HARD_TMINUS_ARMS and "candidate_bundles" in schema_fields:
+            schema_fields["candidate_bundles"][0]["witness_id"] = "For witness repair, copy witness_key for the named parent_candidate_id"
         if slot in (0, 1):
             schema_fields["committed_probe_prediction"] = {
                 "disputed_dependency": "structural difference tested",
@@ -1724,7 +1714,6 @@ def render_v21_schema_aware_prompt(
             }
             if arm in LLM_PROBE_CHOICE_ARMS:
                 schema_fields["choose_probe_condition_id"] = "one condition_id from available_legal_probes"
-        schema_fields["ablate_modifiers"] = []
     else:
         schema_fields["selected_candidate_id"] = (
             "ID of current-condition candidate to lock (retain incumbent unless a challenger earned replacement; "
@@ -1732,7 +1721,6 @@ def render_v21_schema_aware_prompt(
         )
         if arm not in STATIC_PREPROBE1_ARMS:
             schema_fields["final_edit_reactions"] = []
-        schema_fields["ablate_modifiers"] = []
 
     header = (
         f"You are scientific discovery controller `{arm}` on opaque SBML ODE completion episode `{episode_handle}` "
@@ -2704,6 +2692,8 @@ def select_v21_incumbent_challenger_active_probe(
             cuts = [(0, max(2, n_t // 3)), (n_t // 3, max(n_t // 3 + 2, (2 * n_t) // 3)), ((2 * n_t) // 3, n_t)]
             for w0, w1 in cuts:
                 w1_c = min(n_t, max(w0 + 1, w1))
+                if w0 >= w1_c or not sim_grid[w0] < sim_grid[w1_c - 1]:
+                    continue
                 win_gap = float(np.mean(tube_gap[w0:w1_c]))
                 win_floor = float(np.mean(err_floor[w0:w1_c]))
                 if win_gap > win_floor:
@@ -2714,7 +2704,7 @@ def select_v21_incumbent_challenger_active_probe(
                         best_floor_at_peak = win_floor
                         best_act = act
                         best_obs_sp = s
-                        best_win = [round(float(sim_grid[w0]), 4), round(float(sim_grid[w1_c - 1]), 4)]
+                        best_win = [float(sim_grid[w0]), float(sim_grid[w1_c - 1])]
                         best_nom_sims = (nom_inc_sim, nom_chal_sim)
 
     if best_act is None or best_nom_sims is None or best_margin_ratio <= 1.0:
@@ -2741,9 +2731,7 @@ def select_v21_incumbent_challenger_active_probe(
 
     sim_inc, sim_chal = best_nom_sims
     t_arr = sim_inc["time"]
-    mask_w = (t_arr >= best_win[0] - 1e-9) & (t_arr <= best_win[1] + 1e-9)
-    if not np.any(mask_w):
-        mask_w = np.ones_like(t_arr, dtype=bool)
+    mask_w = (t_arr >= best_win[0]) & (t_arr <= best_win[1])
 
     c_inc_sp = np.asarray(sim_inc["conc"][best_obs_sp], dtype=np.float64)
     c_chal_sp = np.asarray(sim_chal["conc"][best_obs_sp], dtype=np.float64)
@@ -2780,8 +2768,14 @@ def select_v21_incumbent_challenger_active_probe(
         "policy": "v21_incumbent_challenger_active",
         "active_probe_status": "discriminating_probe_selected",
         "separation_above_allowance": True,
-        "predicted_sep": round(best_surv_sep, 6),
-        "allowance": round(best_floor_at_peak, 6),
+        "action": best_act["condition_id"],
+        "incumbent_exec_key": inc["exec_hash"],
+        "challenger_exec_key": chal["exec_hash"],
+        "pre_probe_condition_digest": current_digest,
+        "target_window": best_win,
+        "predicted_separation": best_surv_sep,
+        "predicted_sep": best_surv_sep,
+        "allowance": best_floor_at_peak,
         "separation_to_floor_ratio": round(best_margin_ratio, 4),
         "incumbent_ensemble_size": len(inc_ens),
         "challenger_ensemble_size": len(chal_ens),
@@ -2806,6 +2800,61 @@ def select_v21_incumbent_challenger_active_probe(
     return best_act, prospective_note, pair_ctx
 
 
+def _active_number(value: Any) -> bool:
+    return type(value) is int or (type(value) is float and math.isfinite(value))
+
+
+def _active_window(window: Any) -> bool:
+    return (isinstance(window, (list, tuple)) and len(window) == 2
+            and all(_active_number(t) for t in window) and window[0] < window[1])
+
+
+def _favored_by_smape(errors: dict[str, float]) -> str:
+    gap = errors["incumbent"] - errors["challenger"]
+    if abs(gap) <= V21_ACTIVE_COMPARISON_TIE_TOL:
+        return "tie"
+    return "challenger" if gap > 0 else "incumbent"
+
+
+def _valid_probe_commitment(note: dict[str, Any], condition_id: str | None) -> bool:
+    roles = ("incumbent", "challenger")
+    keys = [note.get(f"{role}_exec_key") for role in roles]
+    if (note.get("active_probe_status") != "discriminating_probe_selected"
+            or not isinstance(condition_id, str) or not condition_id or note.get("action") != condition_id
+            or not isinstance(note.get("target_observable"), str) or not note["target_observable"].strip()
+            or not _active_window(note.get("target_window")) or note.get("time_window") != note["target_window"]
+            or not note.get("disputed_dependency") or note.get("separation_above_allowance") is not True
+            or not _active_number(note.get("predicted_separation")) or not _active_number(note.get("allowance"))
+            or not note["predicted_separation"] > note["allowance"] >= 0
+            or note.get("predicted_sep") != note["predicted_separation"]
+            or keys[0] == keys[1] or note.get("implicated_pair_exec_hashes") != keys):
+        return False
+    for role, key in zip(roles, keys):
+        prediction = note.get(f"{role}_pred")
+        if (not isinstance(key, str) or not key.strip() or not isinstance(prediction, dict)
+                or prediction.get("exec_hash") != key or prediction.get("target_observable") != note["target_observable"]
+                or not isinstance(prediction.get("predicted_trace_sha256"), str)
+                or not re.fullmatch(r"[0-9a-f]{64}", prediction["predicted_trace_sha256"])):
+            return False
+    return True
+
+
+def _probe_refit_receipts(
+    entries: tuple[dict[str, Any] | None, dict[str, Any] | None] | None,
+    current_digest: str | None,
+) -> dict[str, dict[str, Any]]:
+    refits = {}
+    for role, entry in zip(("incumbent", "challenger"), entries or (None, None)):
+        entry = entry or {}
+        key = entry.get("exec_hash")
+        digest = entry.get("admitted_condition_digest")
+        ok = bool(entry.get("valid") is True and current_digest and digest == current_digest
+                  and isinstance(key, str) and key.strip())
+        refits[role] = {"refit_ok": ok, "post_refit_exec_key": key if ok else None,
+                        "admitted_condition_digest": digest}
+    return refits
+
+
 def score_v21_committed_probe_predictions(
     new_obs: dict[str, Any] | None,
     prospective_note: dict[str, Any],
@@ -2815,73 +2864,112 @@ def score_v21_committed_probe_predictions(
     current_digest: str | None,
     vetoed_challenger_pairs: set[tuple[str, str]] | None = None,
 ) -> dict[str, Any] | None:
-    """Score the committed simulations before replacement and persist an applicable veto."""
-    if new_obs is None or pair_ctx is None or not prospective_note.get("separation_above_allowance"):
+    """Score each pre-purchase trajectory on its committed target and on the whole trace."""
+    if new_obs is None or pair_ctx is None or not _valid_probe_commitment(prospective_note, new_obs.get("condition_id")):
+        return None
+    target = prospective_note["target_observable"]
+    window = prospective_note["target_window"]
+    roles = ("incumbent", "challenger")
+    if (target != pair_ctx.get("target_observable") or window != pair_ctx.get("time_window")
+            or any(prospective_note[f"{role}_exec_key"] != pair_ctx[role].get("exec_hash")
+                   or prospective_note.get("pre_probe_condition_digest") != pair_ctx[role].get("admitted_condition_digest")
+                   for role in roles)):
         return None
 
-    inc_pre = pair_ctx["incumbent"]
-    chal_pre = pair_ctx["challenger"]
-    sim_inc, sim_chal = pair_ctx["nominal_sims"]
-    target_sp = str(pair_ctx["target_observable"])
-    t_win = pair_ctx["time_window"]
-
-    obs_inc = {sid: np.interp(sim_inc["time"], new_obs["time"], new_obs["conc"][sid]) for sid in new_obs["floating_species"]}
-    obs_chal = {sid: np.interp(sim_chal["time"], new_obs["time"], new_obs["conc"][sid]) for sid in new_obs["floating_species"]}
-    inc_err = float(compute_trajectory_smape(obs_inc, sim_inc["conc"]))
-    chal_err = float(compute_trajectory_smape(obs_chal, sim_chal["conc"]))
-
-    t_sim = sim_inc["time"]
-    w_mask = (t_sim >= float(t_win[0]) - 1e-9) & (t_sim <= float(t_win[1]) + 1e-9)
-    if not np.any(w_mask):
-        w_mask = np.ones_like(t_sim, dtype=bool)
-
-    if target_sp in obs_inc and target_sp in sim_inc["conc"]:
-        t_inc_err = float(
-            compute_trajectory_smape(
-                {target_sp: obs_inc[target_sp][w_mask]},
-                {target_sp: np.asarray(sim_inc["conc"][target_sp])[w_mask]},
-            )
+    target_errors, whole_errors = {}, {}
+    for role, sim in zip(roles, pair_ctx["nominal_sims"]):
+        grid = np.asarray(sim["time"])
+        mask = (grid >= window[0]) & (grid <= window[1])
+        observations = {s: np.interp(grid, new_obs["time"], new_obs["conc"][s])
+                        for s in new_obs["floating_species"]}
+        if (target not in observations or not np.any(mask)
+                or any(s not in sim["conc"] or np.shape(sim["conc"][s]) != grid.shape
+                       or not np.all(np.isfinite(sim["conc"][s])) or not np.all(np.isfinite(y))
+                       for s, y in observations.items())):
+            return None
+        trace = np.asarray(sim["conc"][target], dtype=np.float64)
+        trace_digest = hashlib.sha256(np.round(trace, 10).tobytes()).hexdigest()
+        if trace_digest != prospective_note[f"{role}_pred"]["predicted_trace_sha256"]:
+            return None
+        whole_errors[role] = compute_trajectory_smape(observations, sim["conc"])
+        target_errors[role] = compute_trajectory_smape(
+            {target: observations[target][mask]}, {target: trace[mask]},
         )
-        t_chal_err = float(
-            compute_trajectory_smape(
-                {target_sp: obs_chal[target_sp][w_mask]},
-                {target_sp: np.asarray(sim_chal["conc"][target_sp])[w_mask]},
-            )
-        )
-    else:
-        t_inc_err, t_chal_err = inc_err, chal_err
 
-    if abs(inc_err - chal_err) <= 1e-4:
-        favored = "tie"
-    elif chal_err < inc_err:
-        favored = "challenger"
-    else:
-        favored = "incumbent"
-
-    prosp_err_payload: dict[str, Any] = {
+    favored = _favored_by_smape(target_errors)
+    whole_favored = _favored_by_smape(whole_errors)
+    refits = _probe_refit_receipts(post_refit_pair_entries, current_digest)
+    error = {
         "applicable": True,
-        "contested_incumbent_id": inc_pre.get("candidate_id"),
-        "contested_challenger_id": chal_pre.get("candidate_id"),
-        "contested_incumbent_exec_hash": inc_pre.get("exec_hash"),
-        "contested_challenger_exec_hash": chal_pre.get("exec_hash"),
-        "incumbent_err": round(inc_err, 6),
-        "challenger_err": round(chal_err, 6),
-        "target_observable": target_sp,
-        "target_window_incumbent_err": round(t_inc_err, 6),
-        "target_window_challenger_err": round(t_chal_err, 6),
+        "active_comparison_governing_metric": V21_ACTIVE_COMPARISON_GOVERNING_METRIC,
+        V21_ACTIVE_COMPARISON_GOVERNING_METRIC: target_errors,
+        "whole_trajectory_smape": whole_errors,
+        "window_vs_whole_discordant": {favored, whole_favored} == {"incumbent", "challenger"},
         "favored_hypothesis": favored,
+        "target_observable": target,
+        "target_window": window,
     }
+    for role in roles:
+        error[f"contested_{role}_id"] = pair_ctx[role].get("candidate_id")
+        error[f"contested_{role}_exec_hash"] = pair_ctx[role]["exec_hash"]
+        error[f"post_refit_{role}_exec_hash"] = refits[role]["post_refit_exec_key"]
+        error[f"{role}_err"] = target_errors[role]
+        error[f"target_window_{role}_err"] = target_errors[role]
 
-    inc_post, chal_post = post_refit_pair_entries or (None, None)
-    for role, entry in (("incumbent", inc_post), ("challenger", chal_post)):
-        valid = (
-            entry is not None and entry.get("valid") is True
-            and current_digest is not None and entry.get("admitted_condition_digest") == current_digest
-        )
-        prosp_err_payload[f"post_refit_{role}_exec_hash"] = entry.get("exec_hash") if valid else None
+    # A prediction loss still vetoes its original committed pair even if a refit failed.
     if vetoed_challenger_pairs is not None:
-        vetoed_challenger_pairs.update(_prospective_veto_pairs(prosp_err_payload))
-    return prosp_err_payload
+        vetoed_challenger_pairs.update(_prospective_veto_pairs(error))
+    if not all(refit["refit_ok"] for refit in refits.values()):
+        return None
+    return error
+
+
+def _active_outcome_kind(prospective: dict[str, Any], realized: dict[str, Any]) -> str:
+    """Derive credit from the committed probe, both current refits and the tournament winner."""
+    if prospective.get("separation_above_allowance") is False:
+        return "inconclusive_fallback"
+    if not _valid_probe_commitment(prospective, realized.get("condition_id")):
+        return "inconclusive_invalid_commitment"
+    current_digest = realized.get("current_condition_digest")
+    refits = realized.get("refits")
+    roles = ("incumbent", "challenger")
+    if (not current_digest or not prospective.get("pre_probe_condition_digest")
+            or current_digest == prospective["pre_probe_condition_digest"] or not isinstance(refits, dict)):
+        return "inconclusive_refit_failed"
+    for role in roles:
+        refit = refits.get(role)
+        if (not isinstance(refit, dict) or refit.get("refit_ok") is not True
+                or realized.get(f"{role}_refit_valid") is not True
+                or refit.get("admitted_condition_digest") != current_digest
+                or not isinstance(refit.get("post_refit_exec_key"), str) or not refit["post_refit_exec_key"].strip()):
+            return "inconclusive_refit_failed"
+    error = realized.get("prospective_prediction_error")
+    if (not isinstance(error, dict) or realized.get("applicable") is not True or error.get("applicable") is not True
+            or error.get("active_comparison_governing_metric") != V21_ACTIVE_COMPARISON_GOVERNING_METRIC
+            or error.get("target_observable") != prospective["target_observable"]
+            or error.get("target_window") != prospective["target_window"]
+            or any(error.get(f"contested_{role}_exec_hash") != prospective[f"{role}_exec_key"]
+                   or error.get(f"post_refit_{role}_exec_hash") != refits[role]["post_refit_exec_key"] for role in roles)):
+        return "inconclusive_invalid_comparison"
+    window = error.get(V21_ACTIVE_COMPARISON_GOVERNING_METRIC)
+    whole = error.get("whole_trajectory_smape")
+    if not all(isinstance(metric, dict) and all(_active_number(metric.get(r)) and 0 <= metric[r] <= 1 for r in roles)
+               for metric in (window, whole)):
+        return "inconclusive_invalid_comparison"
+    favored = _favored_by_smape(window)
+    discordant = {favored, _favored_by_smape(whole)} == set(roles)
+    if favored == "tie":
+        return "inconclusive_tie"
+    if (error.get("favored_hypothesis") != favored or error.get("window_vs_whole_discordant") is not discordant
+            or any(error.get(f"{role}_err") != window[role] or error.get(f"target_window_{role}_err") != window[role]
+                   for role in roles)):
+        return "inconclusive_invalid_comparison"
+    if (realized.get("pre_probe_incumbent_exec_key") != prospective["incumbent_exec_key"]
+            or refits["incumbent"]["post_refit_exec_key"] == refits["challenger"]["post_refit_exec_key"]
+            or realized.get("post_probe_winner_exec_key") != refits[favored]["post_refit_exec_key"]
+            or realized.get("probe_flipped_pair_decision") is not (favored == "challenger")):
+        return "inconclusive_tournament_mismatch"
+    return "qualified_challenger_flip" if favored == "challenger" else "qualified_incumbent_confirmation"
 
 
 def evaluate_v21_prospective_probe_after_refit(
@@ -2896,48 +2984,41 @@ def evaluate_v21_prospective_probe_after_refit(
     current_digest: str | None = None,
     vetoed_challenger_pairs: set[tuple[str, str]] | None = None,
 ) -> dict[str, Any]:
-    """Credit the probed pair only if its challenger earned replacement and won the tournament."""
-    any_inc_hash_change = pre_refit_incumbent_exec_hash != post_refit_incumbent_exec_hash
-    prosp_err_payload = score_v21_committed_probe_predictions(
+    """Resolve the pair only when the governing comparison and tournament agree."""
+    error = score_v21_committed_probe_predictions(
         new_obs, prospective_note, pair_ctx,
         post_refit_pair_entries=post_refit_pair_entries, current_digest=current_digest,
         vetoed_challenger_pairs=vetoed_challenger_pairs,
     )
-    if prosp_err_payload is None:
-        return {
-            "applicable": False,
-            "active_probe_status": prospective_note.get("active_probe_status", "fallback"),
-            "prospective_prediction_error": None,
-            "probe_flipped_pair_decision": False,
-            "any_incumbent_hash_changed_after_refit": any_inc_hash_change,
-            "structural_decision_changed_after_refit": False,
-        }
-    inc_refit_valid = bool(prosp_err_payload["post_refit_incumbent_exec_hash"])
-    chal_refit_valid = bool(prosp_err_payload["post_refit_challenger_exec_hash"])
+    refits = _probe_refit_receipts(post_refit_pair_entries, current_digest)
     pair_flipped = False
-    if (
-        inc_refit_valid and chal_refit_valid
-        and pre_refit_incumbent_exec_hash == prosp_err_payload["contested_incumbent_exec_hash"]
-        and post_refit_incumbent_exec_hash == prosp_err_payload["post_refit_challenger_exec_hash"]
-    ):
-        p_inc_post, p_chal_post = post_refit_pair_entries
-        pair_verdict = evaluate_challenger_earns_replacement(
-            p_inc_post, p_chal_post, arm=arm, current_digest=current_digest,
-            prospective_probe_check=prosp_err_payload, vetoed_challenger_pairs=vetoed_challenger_pairs,
-        )
-        pair_flipped = pair_verdict["challenger_displaced_incumbent"]
+    if (error is not None and pre_refit_incumbent_exec_hash == error["contested_incumbent_exec_hash"]
+            and post_refit_incumbent_exec_hash == error["post_refit_challenger_exec_hash"]):
+        inc, chal = post_refit_pair_entries
+        pair_flipped = evaluate_challenger_earns_replacement(
+            inc, chal, arm=arm, current_digest=current_digest, prospective_probe_check=error,
+            vetoed_challenger_pairs=vetoed_challenger_pairs,
+        )["challenger_displaced_incumbent"]
 
-    return {
-        "applicable": True,
-        "condition_id": new_obs["condition_id"],
-        "active_probe_status": prospective_note.get("active_probe_status", "discriminating_probe_selected"),
-        "prospective_prediction_error": prosp_err_payload,
-        "incumbent_refit_valid": inc_refit_valid,
-        "challenger_refit_valid": chal_refit_valid,
+    realized = {
+        "applicable": error is not None,
+        "condition_id": new_obs["condition_id"] if new_obs else None,
+        "active_probe_status": prospective_note.get("active_probe_status", "fallback"),
+        "prospective_prediction_error": error,
+        "current_condition_digest": current_digest,
+        "refits": refits,
+        "incumbent_refit_valid": refits["incumbent"]["refit_ok"],
+        "challenger_refit_valid": refits["challenger"]["refit_ok"],
+        "pre_probe_incumbent_exec_key": pre_refit_incumbent_exec_hash,
+        "post_probe_winner_exec_key": post_refit_incumbent_exec_hash,
         "probe_flipped_pair_decision": pair_flipped,
-        "any_incumbent_hash_changed_after_refit": any_inc_hash_change,
+        "any_incumbent_hash_changed_after_refit": pre_refit_incumbent_exec_hash != post_refit_incumbent_exec_hash,
         "structural_decision_changed_after_refit": pair_flipped,
     }
+    outcome = _active_outcome_kind(prospective_note, realized)
+    realized["active_outcome_kind"] = outcome
+    realized["active_discrimination_qualified"] = outcome in ("qualified_challenger_flip", "qualified_incumbent_confirmation")
+    return realized
 
 
 # Alias for Pillar-2 synthetic admission parity (`0` policy duplication!)
@@ -2950,7 +3031,7 @@ select_v21_incumbent_challenger_probe = select_v21_incumbent_challenger_active_p
 
 def _extract_named_witnesses_from_cert(hard_tminus: dict[str, Any]) -> list[dict[str, Any]]:
     """Extracts canonical named witnesses from a refuted candidate's hard T- certificate."""
-    if not hard_tminus.get("refuted"):
+    if hard_tminus.get("refuted") is not True:
         return []
     out: list[dict[str, Any]] = []
     c_cons = hard_tminus.get("cons_cert") or {}
@@ -2959,7 +3040,7 @@ def _extract_named_witnesses_from_cert(hard_tminus: dict[str, Any]) -> list[dict
     for v in c_cons.get("violated_invariants", []):
         sup = [str(s) for s in v.get("support_species", [])]
         rw = [str(w) for w in v.get("rational_weights", [])]
-        w_key = f"cons|{v.get('kind')}|{','.join(sup)}|{','.join(rw)}"
+        w_key = f"cons|{v.get('witness_condition_id', '')}|{v.get('kind')}|{','.join(sup)}|{','.join(rw)}"
         out.append({
             "witness_key": w_key,
             "witness_type": str(v.get("kind", "conservation_violation")),
@@ -2972,7 +3053,7 @@ def _extract_named_witnesses_from_cert(hard_tminus: dict[str, Any]) -> list[dict
     for mp in c_caus.get("missing_causal_paths", []):
         u = str(mp.get("perturbed_source", ""))
         tgt = str(mp.get("affected_target", ""))
-        w_key = f"causal|{u}->{tgt}"
+        w_key = f"causal|{mp.get('condition_id', '')}|{u}->{tgt}"
         out.append({
             "witness_key": w_key,
             "witness_type": "missing_causal_path",
@@ -2984,16 +3065,42 @@ def _extract_named_witnesses_from_cert(hard_tminus: dict[str, Any]) -> list[dict
         })
     if hard_tminus.get("flux_cone_refuted"):
         c_cone = hard_tminus.get("flux_cone_cert") or {}
+        window = c_cone.get("worst_window") or {}
+        t_start, t_end = window.get("t_start"), window.get("t_end")
+        species = window.get("support_species")
+        condition = window.get("condition_id")
+        if not (window.get("violated") is True and condition and species
+                and t_start is not None and t_end is not None and t_start < t_end):
+            return out
         out.append({
-            "witness_key": "flux_cone|nonnegative_subspace_infeasible",
+            "witness_key": f"flux_cone|{condition}|{t_start}|{t_end}|{','.join(species)}",
             "witness_type": "flux_cone_infeasibility",
+            "condition_id": condition, "t_start": t_start, "t_end": t_end, "support_species": species,
             "max_rel_residual": round(float(c_cone.get("max_rel_residual", c_cone.get("subspace_rel_residual", 1.0))), 6),
             "repair_requirement": "add_reverse_or_reversible_flux_direction",
         })
     return out
 
 
-def verify_specific_witness_resolved_post_refit(
+def _flux_witness_resolution(named_witness: dict[str, Any], child_hard_tminus: dict[str, Any]) -> bool | None:
+    """None means the exact parent measurement has no evaluated child window."""
+    cone = child_hard_tminus.get("flux_cone_cert") or {}
+    if cone.get("status") not in ("pass", "ok", "violated"):
+        return None
+    start, end = named_witness.get("t_start"), named_witness.get("t_end")
+    if (not named_witness.get("condition_id") or not named_witness.get("support_species")
+            or not isinstance(start, (int, float)) or not isinstance(end, (int, float)) or not start < end):
+        return None
+    for window in cone.get("window_evaluations", []):
+        if all(window.get(field) == named_witness[field] for field in ("condition_id", "t_start", "t_end", "support_species")):
+            if window.get("tested") is True and window.get("violated") is False and window.get("status") == "pass":
+                return True
+            if window.get("tested") is True and window.get("violated") is True:
+                return False
+    return None
+
+
+def _witness_resolved_by_child(
     named_witness: dict[str, Any],
     child_hard_tminus: dict[str, Any],
     *,
@@ -3007,17 +3114,11 @@ def verify_specific_witness_resolved_post_refit(
         basis-string equality (which can change when an unrelated conservation subspace splits!).
       - Causal witness `(u, v)`: directly tests `nx.has_path(G_child, u, v)` in `child_xml`'s live
         dependency graph AND absence of `(u, v)` from `child_hard_tminus["causal_cert"]`.
-      - Flux-cone witness: verifies `not child_hard_tminus["flux_cone_refuted"]`.
+      - Flux-cone witness: verifies the same condition, time interval and species vector.
     """
     wtype = str(named_witness.get("witness_type", ""))
     if wtype == "flux_cone_infeasibility":
-        c_cone = child_hard_tminus.get("flux_cone_cert") or {}
-        return not bool(
-            child_hard_tminus.get("flux_cone_refuted", False)
-            or c_cone.get("refuted", False)
-            or c_cone.get("status") == "violated"
-            or (c_cone.get("feasible") is False)
-        )
+        return _flux_witness_resolution(named_witness, child_hard_tminus) is True
 
     if wtype == "missing_causal_path":
         u = str(named_witness.get("perturbed_source", ""))
@@ -3073,6 +3174,38 @@ def verify_specific_witness_resolved_post_refit(
     return True
 
 
+verify_specific_witness_resolved_post_refit = _witness_resolved_by_child
+
+
+def _predeclared_llm_repair(
+    proposal: Any, archive: V21CurrentConditionArchive,
+) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    """Bind only an explicitly named current refuted parent and its own witness before fitting."""
+    if not isinstance(proposal, dict):
+        return None
+    parent_id = proposal.get("parent_candidate_id", proposal.get("parent_cid"))
+    witness_id = proposal.get("witness_id")
+    if not isinstance(parent_id, str) or not parent_id or not isinstance(witness_id, str) or not witness_id:
+        return None
+    parent = archive.get_by_cid_current(parent_id)
+    if parent is None or parent["candidate_id"] != parent_id:
+        return None
+    for witness in _extract_named_witnesses_from_cert(parent.get("hard_tminus") or {}):
+        if witness["witness_key"] == witness_id:
+            return parent, witness
+    return None
+
+
+def _edit_cards_sha256(cards: list[dict]) -> str:
+    payload = json.dumps(cards, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _prefit_edit_commitment(reactions: Sequence[dict[str, Any]]) -> tuple[list[dict], str]:
+    cards = [serialize_v21_reaction_for_prompt(r) for r in reactions]
+    return cards, _edit_cards_sha256(cards)
+
+
 def build_sharpened_witness_repair_receipt(
     broker: Any,
     *,
@@ -3082,6 +3215,9 @@ def build_sharpened_witness_repair_receipt(
     child_entry: dict[str, Any],
     named_witness: dict[str, Any],
     proposed_edit_before_fit: Sequence[dict[str, Any]],
+    predeclared_parent_cid: str,
+    predeclared_witness_id: str,
+    prefit_commitment: tuple[list[dict], str] | None = None,
     check_minimality: bool = True,
 ) -> dict[str, Any] | None:
     """
@@ -3100,10 +3236,20 @@ def build_sharpened_witness_repair_receipt(
         return None
 
     parent_rks = {comp.make_v21_reaction_exec_key(r) for r in parent_entry["rxns"]}
+    child_rks = {comp.make_v21_reaction_exec_key(r) for r in child_entry["rxns"]}
+    prop_ser, prop_prefit_sha = prefit_commitment or _prefit_edit_commitment(proposed_edit_before_fit)
+    proposed_rks = {comp.make_v21_reaction_exec_key(r) for r in prop_ser}
+    parent_bound = bool(
+        predeclared_parent_cid and predeclared_parent_cid == parent_entry["candidate_id"]
+        and predeclared_witness_id and predeclared_witness_id == named_witness.get("witness_key")
+        and named_witness in _extract_named_witnesses_from_cert(parent_entry.get("hard_tminus") or {})
+    )
     added_indices = [
         idx for idx, r in enumerate(child_entry["rxns"])
         if comp.make_v21_reaction_exec_key(r) not in parent_rks
     ]
+    parent_preserved = bool(parent_rks < child_rks and 1 <= len(added_indices) <= 5)
+    committed_additions = bool(child_rks - parent_rks <= proposed_rks)
 
     min_info: dict[str, Any] = {
         "is_minimal": False,
@@ -3113,7 +3259,7 @@ def build_sharpened_witness_repair_receipt(
         "minimal_counterexample_subedit": None,
         "minimality_scope": "not_checked",
     }
-    if check_minimality and added_indices and not broker.budget.exhausted():
+    if check_minimality and parent_preserved and parent_bound and committed_additions and not broker.budget.exhausted():
         p_info_loc = parse_sbml_structure(broker.partial_xml)
         base_obs_loc = broker.observations[0] if broker.observations else {"amount": {}, "conc": {}}
         F_obs_loc = sorted(
@@ -3126,12 +3272,15 @@ def build_sharpened_witness_repair_receipt(
         rpm_loc = p_info_loc["rpm_set"]
         subedit_failures = {"count": 0}
 
+        def _resolution(ht: dict[str, Any], xml: str) -> bool | None:
+            if named_witness.get("witness_type") == "flux_cone_infeasibility":
+                return _flux_witness_resolution(named_witness, ht)
+            return verify_specific_witness_resolved_post_refit(named_witness, ht, child_xml=xml)
+
         def _subedit_resolves(trial_rxns: Sequence[dict[str, Any]]) -> bool | None:
             if not trial_rxns:
                 ht_p = certify_v21_hard_tminus_on_broker(broker, broker.partial_xml)
-                return verify_specific_witness_resolved_post_refit(
-                    named_witness, ht_p, child_xml=broker.partial_xml
-                )
+                return _resolution(ht_p, broker.partial_xml)
             if list(trial_rxns) == list(child_entry["rxns"]):
                 return verify_specific_witness_resolved_post_refit(
                     named_witness, child_ht, child_xml=child_xml
@@ -3171,18 +3320,18 @@ def build_sharpened_witness_repair_receipt(
                 if not is_sub_valid or not txml:
                     fail_reason = str(sub_fit.get("reason", ""))
                     # Genuine NNLS collapse to all-zero weights evaluates identically to empty `partial_xml`
-                    if fail_reason in ("all_terms_zero_weight", "empty_post_nnls", "no_positive_nnls_terms"):
+                    if not parent_rks and fail_reason in ("all_terms_zero_weight", "empty_post_nnls", "no_positive_nnls_terms"):
                         ht_p = certify_v21_hard_tminus_on_broker(broker, broker.partial_xml)
-                        return verify_specific_witness_resolved_post_refit(
-                            named_witness, ht_p, child_xml=broker.partial_xml
-                        )
+                        return _resolution(ht_p, broker.partial_xml)
                     # Any simulation/compile/budget failure MUST fail closed (NEVER certify `is_minimal=True`!)
                     subedit_failures["count"] += 1
                     return None
+                refitted_rks = {comp.make_v21_reaction_exec_key(r) for r in sub_fit["rxns"]}
+                if not parent_rks <= refitted_rks:
+                    subedit_failures["count"] += 1
+                    return None
                 ht_t = certify_v21_hard_tminus_on_broker(broker, str(txml))
-                return verify_specific_witness_resolved_post_refit(
-                    named_witness, ht_t, child_xml=str(txml)
-                )
+                return _resolution(ht_t, str(txml))
             except Exception:
                 subedit_failures["count"] += 1
                 return None
@@ -3210,10 +3359,6 @@ def build_sharpened_witness_repair_receipt(
             ),
         }
 
-    prop_ser = [serialize_v21_reaction_for_prompt(r) for r in proposed_edit_before_fit]
-    prop_prefit_sha = hashlib.sha256(
-        json.dumps(prop_ser, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
     parent_xml_sha = str(
         parent_entry.get("xml_sha256")
         or hashlib.sha256(str(parent_entry.get("xml", "")).encode("utf-8")).hexdigest()
@@ -3231,6 +3376,12 @@ def build_sharpened_witness_repair_receipt(
         "slot": int(slot),
         "origin": str(origin),
         "parent_candidate_id": parent_entry["candidate_id"],
+        "predeclared_parent_cid": predeclared_parent_cid,
+        "predeclared_witness_id": predeclared_witness_id,
+        "predeclared_parent_and_witness_bound": parent_bound,
+        "parent_preserving_additive": parent_preserved,
+        "added_reaction_count": len(added_indices),
+        "witness_repair_gate_qualified": False,
         "child_candidate_id": child_entry["candidate_id"],
         "parent_exec_hash": str(parent_entry["exec_hash"]),
         "child_exec_hash": str(child_entry["exec_hash"]),
@@ -3257,12 +3408,37 @@ def build_sharpened_witness_repair_receipt(
     }
 
 
-def _has_exhaustive_minimality_proof(receipt: dict[str, Any]) -> bool:
-    return (
-        receipt.get("is_minimal") is True
-        and receipt.get("exhaustive_minimality_proven") is True
+def _qualified_locked_witness_repair(receipt: dict[str, Any], locked_sha: str | None) -> bool:
+    additions = receipt.get("added_reaction_count")
+    chain = receipt.get("lock_xml_lineage_chain")
+    child_sha = receipt.get("child_xml_sha256")
+    witness = receipt.get("named_witness")
+    cards = receipt.get("proposed_edit_before_fit")
+    if not isinstance(cards, list) or not cards or not all(isinstance(card, dict) for card in cards):
+        return False
+    try:
+        prefit_sha = _edit_cards_sha256(cards)
+    except (TypeError, ValueError):
+        return False
+    return bool(
+        type(additions) is int and 1 <= additions <= 5
+        and receipt.get("proper_subedits_tested") == 2**additions - 1
+        and receipt.get("parent_preserving_additive") is True
+        and receipt.get("predeclared_parent_and_witness_bound") is True
+        and receipt.get("predeclared_parent_cid")
+        and receipt["predeclared_parent_cid"] == receipt.get("parent_candidate_id")
+        and isinstance(witness, dict) and witness.get("witness_key")
+        and receipt.get("predeclared_witness_id") == witness["witness_key"]
+        and receipt.get("parent_exec_hash") and receipt.get("child_exec_hash")
+        and prefit_sha == receipt.get("proposed_edit_prefit_sha256")
+        and receipt.get("specific_constraint_resolved_post_refit") is True
+        and receipt.get("is_minimal") is True and receipt.get("exhaustive_minimality_proven") is True
         and receipt.get("minimality_scope") == "exact_all_proper_subsets"
-        and not receipt.get("minimality_inconclusive", False)
+        and receipt.get("minimality_inconclusive") is False
+        and receipt.get("displaced_incumbent") is True and receipt.get("survived_lock") is True
+        and receipt.get("lock_lineage_verified") is True
+        and locked_sha and locked_sha == receipt.get("locked_winner_xml_sha256") and child_sha
+        and (child_sha == locked_sha or (isinstance(chain, list) and child_sha in chain and chain[-1] == locked_sha))
     )
 
 
@@ -4172,40 +4348,8 @@ def _propose_v21_witness_rescues(
             # on `parent_xml` and propose primitives whose stoichiometry `s_col` aligns positively with `worst_cone_res`!
             F_p = p_info["pure_reaction_species"]
             f_p_idx = {sp: idx for idx, sp in enumerate(F_p)}
-            S_p = p_info["stoichiometry_matrix"]
-            rev_p = [ri for ri, rinfo in enumerate(p_info.get("reactions", [])) if bool(rinfo.get("reversible", False))]
-            if S_p.shape[1] == 0:
-                S_p_cone = np.zeros((len(F_p), 0), dtype=np.float64)
-            elif rev_p:
-                S_p_cone = np.hstack([S_p, -S_p[:, rev_p]])
-            else:
-                S_p_cone = S_p
-
-            worst_cone_res = np.zeros(len(F_p), dtype=np.float64)
-            worst_cone_rel = -1.0
-            for tr in broker.observations:
-                amt = tr.get("amount", {})
-                if not isinstance(amt, dict) or not all(sp in amt for sp in F_p):
-                    continue
-                mat = np.stack([np.asarray(amt[sp], dtype=np.float64) for sp in F_p], axis=1)
-                T_m = mat.shape[0]
-                if T_m < 3:
-                    continue
-                mid_m = T_m // 2
-                for a_i, b_i in ((0, mid_m), (mid_m, T_m - 1), (0, T_m - 1)):
-                    d_vec = mat[b_i] - mat[a_i]
-                    d_nrm = float(np.linalg.norm(d_vec))
-                    if d_nrm <= 1e-6:
-                        continue
-                    if S_p_cone.shape[1] == 0:
-                        r_vec = d_vec
-                    else:
-                        w_c, _ = nnls(S_p_cone, d_vec)
-                        r_vec = d_vec - S_p_cone @ w_c
-                    rel_c = float(np.linalg.norm(r_vec) / d_nrm)
-                    if rel_c > worst_cone_rel:
-                        worst_cone_rel = rel_c
-                        worst_cone_res = r_vec
+            measured_window = ht["flux_cone_cert"]["worst_window"]
+            worst_cone_res = np.array([measured_window["residual_by_species"][sp] for sp in F_p])
 
             cone_cands: list[tuple[float, int, np.ndarray]] = []
             for j, cd in enumerate(valid_prims):
@@ -4224,7 +4368,7 @@ def _propose_v21_witness_rescues(
                 is_rev = prim_io[j][2]
                 proj = float(np.dot(s_col, worst_cone_res))
                 eff_proj = abs(proj) if is_rev else proj
-                if worst_cone_rel > 0.0 and eff_proj <= 1e-9:
+                if eff_proj <= 1e-9:
                     continue
                 align_sc = (eff_proj / s_nrm) + 0.25 * float(res_corrs[j]) + 0.1 * float(raw_corrs[j]) + (0.15 if is_rev else 0.0)
                 cone_cands.append((align_sc, j, s_col))
@@ -4345,7 +4489,10 @@ def _run_v21_witness_closure_on_refuted_parents(
     new_receipts: list[dict[str, Any]] = []
 
     if refuted_parents:
-        witness_clauses_prompt = _extract_named_witnesses_from_cert(refuted_parents[0]["hard_tminus"])
+        witness_clauses_prompt = [
+            dict(w, parent_candidate_id=refuted_parents[0]["candidate_id"])
+            for w in _extract_named_witnesses_from_cert(refuted_parents[0]["hard_tminus"])
+        ]
 
     valid_prims = list(eff_pack.get("valid_prims") or [])
     col_vecs = list(eff_pack.get("col_vecs") or [])
@@ -4365,6 +4512,9 @@ def _run_v21_witness_closure_on_refuted_parents(
     ) -> dict[str, Any] | None:
         if not cand_rxns or not _has_budget():
             return None
+        parent_id = base_parent["candidate_id"]
+        witness_id = target_witness["witness_key"] if target_witness else ""
+        prefit_commitment = _prefit_edit_commitment(ed_rxns)
         r_ent = fit_and_evaluate_v21_candidate_bundle(
             broker,
             cand_rxns,
@@ -4383,7 +4533,7 @@ def _run_v21_witness_closure_on_refuted_parents(
         if not r_ent.get("valid"):
             return None
         reg_r = archive.register(r_ent)
-        if target_witness is not None and base_parent.get("valid"):
+        if target_witness is not None and base_parent.get("valid") and reg_r["xml_sha256"] == r_ent["xml_sha256"]:
             parent_rks = {comp.make_v21_reaction_exec_key(r) for r in base_parent.get("rxns", [])}
             added_cnt = sum(1 for r in reg_r["rxns"] if comp.make_v21_reaction_exec_key(r) not in parent_rks)
             w_rec = build_sharpened_witness_repair_receipt(
@@ -4393,10 +4543,13 @@ def _run_v21_witness_closure_on_refuted_parents(
                 parent_entry=base_parent,
                 child_entry=reg_r,
                 named_witness=target_witness,
+                predeclared_parent_cid=parent_id,
+                predeclared_witness_id=witness_id,
+                prefit_commitment=prefit_commitment,
                 proposed_edit_before_fit=ed_rxns,
                 check_minimality=(
                     added_cnt == 1
-                    or (2 <= added_cnt <= 3 and bool(reg_r.get("hard_tminus", {}).get("eligible")) and _has_budget())
+                    or (2 <= added_cnt <= 5 and bool(reg_r.get("hard_tminus", {}).get("eligible")) and _has_budget())
                 ),
             )
             if w_rec is not None:
@@ -4547,29 +4700,6 @@ def _run_v21_witness_closure_on_refuted_parents(
                 break
             cur_ent = best_next
 
-        # Also record end-to-end receipt against `orig_parent` if multi-step closure reached a different child
-        if cur_ent["candidate_id"] != orig_parent["candidate_id"]:
-            orig_rks = {comp.make_v21_reaction_exec_key(r) for r in orig_parent["rxns"]}
-            net_added = [r for r in cur_ent["rxns"] if comp.make_v21_reaction_exec_key(r) not in orig_rks]
-            if net_added:
-                for nw_orig in _extract_named_witnesses_from_cert(orig_parent["hard_tminus"]):
-                    w_e2e = build_sharpened_witness_repair_receipt(
-                        broker,
-                        slot=slot,
-                        origin=f"{origin}_closure",
-                        parent_entry=orig_parent,
-                        child_entry=cur_ent,
-                        named_witness=nw_orig,
-                        proposed_edit_before_fit=net_added,
-                        check_minimality=(
-                            len(net_added) == 1
-                            or (2 <= len(net_added) <= 3 and bool(cur_ent.get("hard_tminus", {}).get("eligible")) and _has_budget())
-                        ),
-                    )
-                    if w_e2e is not None:
-                        new_receipts.append(w_e2e)
-                        break
-
         if any(c.get("hard_tminus", {}).get("eligible") for c in archive.get_current_candidates()):
             break
 
@@ -4613,16 +4743,11 @@ def _run_v21_witness_closure_on_refuted_parents(
                         batch_add.append(dict(r))
             if not batch_add:
                 break
-            ref_p_for_receipt = refuted_parents[0] if refuted_parents else virtual_cur
             reg_clean = _eval_and_record(
-                ref_p_for_receipt,
+                virtual_cur,
                 list(virtual_cur["rxns"]) + batch_add,
                 batch_add,
-                (
-                    _extract_named_witnesses_from_cert(ref_p_for_receipt["hard_tminus"])[0]
-                    if (refuted_parents and _extract_named_witnesses_from_cert(refuted_parents[0]["hard_tminus"]))
-                    else c_pairs[0][0]
-                ),
+                c_pairs[0][0],
                 f"witness_clean_slate_s{c_step}",
             )
             if reg_clean is None:
@@ -5024,7 +5149,10 @@ def run_v21_paid_six_arm_episode(
                 if c.get("hard_tminus", {}).get("refuted")
             ]
             if not witness_clauses_prompt and refuted_current:
-                witness_clauses_prompt = _extract_named_witnesses_from_cert(refuted_current[0]["hard_tminus"])
+                witness_clauses_prompt = [
+                    dict(w, parent_candidate_id=refuted_current[0]["candidate_id"])
+                    for w in _extract_named_witnesses_from_cert(refuted_current[0]["hard_tminus"])
+                ]
 
         _sync_incumbent_and_challengers()
 
@@ -5213,11 +5341,11 @@ def run_v21_paid_six_arm_episode(
                     if isinstance(b_item, dict):
                         rx_list = b_item.get("reactions", [])
                         b_label = str(b_item.get("label", f"llm_s{slot}_b{b_idx}"))[:48]
-                        parent_ref_id = str(b_item.get("parent_candidate_id", incumbent_cid or ""))
+                        parent_ref_id = str(b_item.get("parent_candidate_id", b_item.get("parent_cid")) or "")
                     elif isinstance(b_item, list):
                         rx_list = b_item
                         b_label = f"llm_s{slot}_b{b_idx}"
-                        parent_ref_id = incumbent_cid or ""
+                        parent_ref_id = ""
                     else:
                         continue
                     if not isinstance(rx_list, list) or not rx_list:
@@ -5240,6 +5368,20 @@ def run_v21_paid_six_arm_episode(
                                 "reason": "rejected_outside_frozen_static_index",
                             })
                             continue
+
+                    repair_binding = _predeclared_llm_repair(b_item, archive) if arm in HARD_TMINUS_ARMS else None
+                    proposed_additions = []
+                    if repair_binding is not None:
+                        ref_parent, witness = repair_binding
+                        parent_keys = {comp.make_v21_reaction_exec_key(r) for r in ref_parent["rxns"]}
+                        for raw in rx_list:
+                            norm, _ = comp.normalize_v21_reaction_spec(
+                                raw, allowed_species, F_obs, boundary_species, sp_meds,
+                                info["rpm_set"], exporter_policy=exporter_policy,
+                            )
+                            if norm is not None and comp.make_v21_reaction_exec_key(norm) not in parent_keys:
+                                proposed_additions.append(norm)
+                        prefit_commitment = _prefit_edit_commitment(proposed_additions)
 
                     ent = fit_and_evaluate_v21_candidate_bundle(
                         opaque_broker,
@@ -5268,7 +5410,7 @@ def run_v21_paid_six_arm_episode(
                         reg = archive.register(ent)
                         challenger_notes[reg["candidate_id"]] = {
                             "role": str(b_item.get("role", "challenger")) if isinstance(b_item, dict) else "challenger",
-                            "parent_id": parent_ref_id or incumbent_cid,
+                            "parent_id": parent_ref_id or None,
                             "explains_observation": str(b_item.get("explains_observation", ""))[:80] if isinstance(b_item, dict) else "",
                             "prospective_contrast": str(b_item.get("prospective_contrast", ""))[:120] if isinstance(b_item, dict) else "",
                         }
@@ -5278,33 +5420,17 @@ def run_v21_paid_six_arm_episode(
                             "train_smape": round(float(reg["train_smape"]), 6),
                         })
 
-                        # Check sharpened witness attribution if parent (or top refuted draft) had a named witness!
-                        if arm in HARD_TMINUS_ARMS and refuted_current:
-                            ref_parent = archive.get_by_cid_current(parent_ref_id)
-                            if ref_parent is None or not ref_parent.get("hard_tminus", {}).get("refuted"):
-                                ref_parent = refuted_current[0]
-                            p_rks = {comp.make_v21_reaction_exec_key(r) for r in ref_parent["rxns"]}
-                            prop_norms = []
-                            for r_raw in rx_list:
-                                nr, _ = comp.normalize_v21_reaction_spec(
-                                    r_raw, allowed_species, F_obs, boundary_species, sp_meds, info["rpm_set"], exporter_policy=exporter_policy
-                                )
-                                if nr is not None and comp.make_v21_reaction_exec_key(nr) not in p_rks:
-                                    prop_norms.append(nr)
-                            for nw_p in _extract_named_witnesses_from_cert(ref_parent["hard_tminus"]):
-                                w_rec = build_sharpened_witness_repair_receipt(
-                                    opaque_broker,
-                                    slot=slot,
-                                    origin="llm_proposal",
-                                    parent_entry=ref_parent,
-                                    child_entry=reg,
-                                    named_witness=nw_p,
-                                    proposed_edit_before_fit=prop_norms or reg["rxns"],
-                                    check_minimality=True,
-                                )
-                                if w_rec is not None:
-                                    witness_repair_receipts.append(w_rec)
-                                    break
+                        if repair_binding is not None and reg["xml_sha256"] == ent["xml_sha256"]:
+                            w_rec = build_sharpened_witness_repair_receipt(
+                                opaque_broker, slot=slot, origin="llm_proposal",
+                                parent_entry=ref_parent, child_entry=reg, named_witness=witness,
+                                predeclared_parent_cid=ref_parent["candidate_id"],
+                                predeclared_witness_id=witness["witness_key"],
+                                prefit_commitment=prefit_commitment,
+                                proposed_edit_before_fit=proposed_additions,
+                            )
+                            if w_rec is not None:
+                                witness_repair_receipts.append(w_rec)
                     else:
                         slot_feedback["rejected_bundles"].append({
                             "label": b_label,
@@ -5486,6 +5612,9 @@ def run_v21_paid_six_arm_episode(
                     "active_probe_status": prosp_note.get("active_probe_status", "fallback"),
                     "prospective": prosp_note,
                     "realized_update": realized_upd,
+                    "active_discrimination_qualified": realized_upd["active_discrimination_qualified"],
+                    "active_outcome_kind": realized_upd["active_outcome_kind"],
+                    "post_probe_winner_exec_key": post_probe_inc_hash,
                 })
             purchased_probe_outcomes.append({
                 "slot": slot,
@@ -5732,12 +5861,12 @@ def run_v21_paid_six_arm_episode(
                     wr["locked_winner_xml_sha256"] = relabeled_locked_sha256
                     wr["lock_xml_lineage_chain"] = list(winner_lineage_shas)
                     wr["lock_lineage_verified"] = True
+                    wr["witness_repair_gate_qualified"] = _qualified_locked_witness_repair(wr, relabeled_locked_sha256)
 
             discriminating_probe_count = sum(
                 1
                 for r in active_probe_receipts
-                if r.get("active_probe_status") == "discriminating_probe_selected"
-                and r.get("realized_update", {}).get("applicable")
+                if r.get("active_discrimination_qualified") is True
             )
             total_live_cli_launches = sum(int(s.get("live_cli_launches", s.get("cli_launches", 0))) for s in llm_slot_logs)
             total_mock_slot_calls = sum(int(s.get("mock_slot_calls", 0)) for s in llm_slot_logs)
@@ -5787,22 +5916,9 @@ def run_v21_paid_six_arm_episode(
 
             if arm in HARD_TMINUS_ARMS:
                 diagnostics["witness_repair_receipts"] = witness_repair_receipts
-                diagnostics["qualified_witness_repair"] = any(
-                    wr["specific_constraint_resolved_post_refit"] is True
-                    and _has_exhaustive_minimality_proof(wr)
-                    and wr.get("displaced_incumbent") is True
-                    and wr.get("survived_lock") is True
-                    and wr.get("lock_lineage_verified") is True
-                    for wr in witness_repair_receipts
-                )
+                diagnostics["qualified_witness_repair"] = any(wr["witness_repair_gate_qualified"] for wr in witness_repair_receipts)
                 diagnostics["nontrivial_witness_repair_on_nonempty_draft"] = any(
-                    wr["specific_constraint_resolved_post_refit"] is True
-                    and _has_exhaustive_minimality_proof(wr)
-                    and int(wr.get("proper_subedits_tested", 0)) >= 1
-                    and wr["nontrivial_on_nonempty_parent"] is True
-                    and wr.get("displaced_incumbent") is True
-                    and wr.get("survived_lock") is True
-                    and wr.get("lock_lineage_verified") is True
+                    wr["witness_repair_gate_qualified"] and wr["nontrivial_on_nonempty_parent"]
                     for wr in witness_repair_receipts
                 )
                 diagnostics["rejected_at_lock_by_hard_tminus"] = rejected_at_lock_by_hard_tminus
@@ -6151,7 +6267,13 @@ def _run_v21_hard_zero_token_core(
                 post_refit_pair_entries=post_pair_ctrl, arm="Hegel_v2_Full",
                 current_digest=archive.current_digest, vetoed_challenger_pairs=vetoed_pairs_ctrl,
             )
-            active_receipts.append({"round": round_i, "prospective": note, "realized_update": upd})
+            active_receipts.append({
+                "round": round_i, "condition_id": upd["condition_id"], "active_probe_status": upd["active_probe_status"],
+                "prospective": note, "realized_update": upd,
+                "active_discrimination_qualified": upd["active_discrimination_qualified"],
+                "active_outcome_kind": upd["active_outcome_kind"],
+                "post_probe_winner_exec_key": post_inc["exec_hash"] if post_inc else None,
+            })
 
     # Terminal current-condition selection, polishing & post-polish hard T- re-certification
     final_digest = compute_admitted_condition_digest(broker.observations)
@@ -6262,17 +6384,12 @@ def evaluate_v21_pilot10b_gates(
     Evaluates the frozen v2.1 gates (`03_web_diagnosis.md` Q3) for `pilot_10b` (10 models, releasing
     360 Final-15 calls ONLY on 6/6 PASS), `final_15` (15 models, scaled receipt minima frozen alongside 10B),
     or `pooled_25` (25 models):
-      1. Execution: `>= 9/10` (`14/15` on Final-15) per paid arm.
-      2. Structural Lift: model-mean paired delta `>= +0.05` official modifier-aware F1 vs ALL 11 comparators.
-      3. Predictive Lift: model-mean paired delta `>= +0.03` hidden SMAPE vs ALL 11 comparators.
-      4. Breadth vs Matched v2.1 Hard Twin: `>= 6/10` (`9/15` on Final-15) strict wins on EACH endpoint (`1e-4` SMAPE tie tol).
-      5. Stronger Mechanism Receipts:
-         - Witness repair: immutable parent/child exec hashes, named witness, pre-fit edit,
-           `specific_constraint_resolved_post_refit == True`, AND (`displaced_incumbent` OR `survived_lock`),
-           including nontrivial multi-species/causal repair on nonempty parent with tested proper subedits.
-         - Donor retention: connected 2-reaction motif retained in locked submission (`whole_two_reaction_motif_retained`).
-         - Active discrimination: `active_probe_status == "discriminating_probe_selected"` (non-fallback!)
-           with pre-purchase commitments and post-refit `prospective_prediction_error` + `structural_decision_changed_after_refit` logged.
+      1. Execution: each registered arm clears its scope's floor on explicit ITT scores.
+      2. Structural lift: paired mean official modifier-aware F1 gain >= +0.05 vs each comparator.
+      3. Predictive lift: paired mean hidden SMAPE reduction >= +0.03 vs each comparator.
+      4. Breadth: strict wins on both endpoints vs the registered hard twin.
+      5. Mechanism: predeclared additive minimal repairs surviving lock and resolved prospective
+         comparisons linked to the post-probe tournament winner.
       6. Integrity: 0 false vetoes, 0 uncharged calls, 0 identifier leaks, 0 stale finalists,
          0 mid-object truncations, deferred scoring, distinct secret commitment, `zl701465` account.
       Also reports P2-corrected distinct `(R,P)` backbones vs paired modifier records, active probe
@@ -6301,57 +6418,72 @@ def evaluate_v21_pilot10b_gates(
         and seen_mids == expected_mids
     )
 
-    discovered_comps = {
-        arm_name
-        for rec in unique_records
-        for arm_name in rec.get("arms", {}).keys()
-        if arm_name != full_arm
-    }
-    req_comp_list = [c for c in required_comparators if c != full_arm]
-    comparators = sorted(set(req_comp_list) | discovered_comps)
+    registered_arms = V21_PAID_SIX_ARMS + V21_ALL_CONTROL_ARMS
+    comparators = list(REQUIRED_V21_COMPARATORS)
+    exact_arms_ok = (
+        full_arm == "Hegel_v2_Full"
+        and matched_twin_arm == "Zero_Token_Full_Twin_v21_Hard"
+        and set(required_comparators) == set(comparators)
+        and set(paid_arms) == set(V21_PAID_SIX_ARMS)
+        and all(isinstance(r.get("arms"), dict) and set(r["arms"]) == set(registered_arms)
+                for r in unique_records)
+    )
 
-    def _has_scored(rec: dict[str, Any], a: str) -> bool:
-        cell = rec.get("arms", {}).get(a)
-        return isinstance(cell, dict) and isinstance(cell.get("score"), dict)
+    def _endpoint(score: dict, official: str, alias: str, scorer_field: str) -> float | None:
+        if official not in score and alias not in score:
+            return None
+        values = [score[key] for key in (official, alias, scorer_field) if key in score]
+        if not values or any(type(v) not in (int, float) or not 0 <= v <= 1 for v in values):
+            return None
+        return values[0] if all(v == values[0] for v in values) else None
 
-    full_complete_ok = exact_models_ok and all(_has_scored(records_by_mid[m], full_arm) for m in expected_mids if m in records_by_mid)
-    missing_by_comp = {
-        c: sorted(m for m in expected_mids if (m not in records_by_mid or not _has_scored(records_by_mid[m], c)))
-        for c in req_comp_list
-    }
-    missing_by_comp = {k: v for k, v in missing_by_comp.items() if v}
-    all_comps_complete_ok = exact_models_ok and (len(missing_by_comp) == 0)
+    endpoints: dict[tuple[str, str], tuple[float, float]] = {}
+    missing_or_malformed: dict[str, list[str]] = {}
+    for arm in registered_arms:
+        for mid in sorted(expected_mids):
+            cells = records_by_mid.get(mid, {}).get("arms")
+            cell = cells.get(arm) if isinstance(cells, dict) else None
+            sc = cell.get("score") if isinstance(cell, dict) else None
+            if isinstance(sc, dict) and type(sc.get("execution_ok")) is bool:
+                f1 = _endpoint(sc, "official_f1_with_modifiers", "f1_with_mod", "primary_f1_with_mod")
+                smape = _endpoint(sc, "official_hidden_smape", "hidden_smape", "primary_heldout_smape")
+                if f1 is not None and smape is not None and (sc["execution_ok"] or (f1, smape) == (0.0, 1.0)):
+                    endpoints[mid, arm] = (f1, smape)
+                    continue
+            missing_or_malformed.setdefault(arm, []).append(mid)
 
-    def _get_f1(rec: dict[str, Any], a: str) -> float:
-        return float(rec.get("arms", {}).get(a, {}).get("score", {}).get("primary_f1_with_mod", 0.0))
+    def _has_scored(rec: dict, arm: str) -> bool:
+        return (str(rec["model_id"]), arm) in endpoints
 
-    def _get_smape(rec: dict[str, Any], a: str) -> float:
-        return float(rec.get("arms", {}).get(a, {}).get("score", {}).get("primary_heldout_smape", 1.0))
+    def _get_f1(rec: dict, arm: str) -> float:
+        return endpoints[str(rec["model_id"]), arm][0]
 
-    def _is_exec_ok(rec: dict[str, Any], a: str) -> bool:
-        cell = rec.get("arms", {}).get(a, {})
-        sc = cell.get("score", {})
-        diag = cell.get("diagnostics", {})
-        if diag.get("auto_scaffold_fallback", False):
+    def _get_smape(rec: dict, arm: str) -> float:
+        return endpoints[str(rec["model_id"]), arm][1]
+
+    full_complete_ok = exact_models_ok and full_arm not in missing_or_malformed
+    missing_by_comp = {c: missing_or_malformed[c] for c in comparators if c in missing_or_malformed}
+    all_comps_complete_ok = exact_models_ok and exact_arms_ok and not missing_by_comp
+
+    def _is_exec_ok(rec: dict, arm: str) -> bool:
+        if not _has_scored(rec, arm):
             return False
-        return bool(
-            sc.get("locked", False)
-            and sc.get("valid_scaffold", False)
-            and sc.get("baseline_runnable", False)
-            and sc.get("execution_ok", False)
-        )
+        cell = rec["arms"][arm]
+        return (not cell.get("diagnostics", {}).get("auto_scaffold_fallback", False)
+                and all(cell["score"].get(key) is True
+                        for key in ("locked", "valid_scaffold", "baseline_runnable", "execution_ok")))
 
     req_exec = int(spec["required_execution_per_arm"])
     exec_by_arm = {
-        a: {
-            "executable_count": sum(1 for r in unique_records if _is_exec_ok(r, a)),
+        arm: {
+            "executable_count": sum(_is_exec_ok(r, arm) for r in unique_records),
             "required": req_exec,
             "total_models": int(spec["n_models"]),
         }
-        for a in dict.fromkeys(list(paid_arms) + [full_arm] + comparators)
+        for arm in registered_arms
     }
-    gate_execution_ok = exact_models_ok and full_complete_ok and all(
-        exec_by_arm[a]["executable_count"] >= req_exec for a in paid_arms
+    gate_execution_ok = full_complete_ok and all_comps_complete_ok and all(
+        counts["executable_count"] >= req_exec for counts in exec_by_arm.values()
     )
 
     delta_f_by_comp: dict[str, float] = {}
@@ -6383,7 +6515,9 @@ def evaluate_v21_pilot10b_gates(
     req_wins = int(spec["required_strict_wins_vs_twin"])
     f1_tol = float(spec["f1_tie_tol"])
     sm_tol = float(spec["smape_tie_tol"])
-    twin_ok = bool(unique_records) and all(_has_scored(r, matched_twin_arm) for r in unique_records)
+    twin_ok = bool(unique_records) and all(
+        _has_scored(r, matched_twin_arm) and _has_scored(r, full_arm) for r in unique_records
+    )
     f1_wins, sm_wins, f1_ties, sm_ties = [], [], [], []
     if twin_ok:
         for r in unique_records:
@@ -6399,12 +6533,13 @@ def evaluate_v21_pilot10b_gates(
                 sm_ties.append(r["model_id"])
     gate_breadth_ok = exact_models_ok and full_complete_ok and twin_ok and len(f1_wins) >= req_wins and len(sm_wins) >= req_wins
 
-    # Stronger v2.1 Mechanism Receipts + P2-corrected reporting breakdowns
-    witness_models: list[str] = []
     # Stronger v2.1 Dialectical Mechanism Receipts (NO T+ donor bank — `ROADMAP_UPDATE` & Codex Pass 2 P0-11/P0-12!)
     witness_models: list[str] = []
     nontrivial_witness_models: list[str] = []
     active_disc_models: list[str] = []
+    active_flip_models: list[str] = []
+    active_confirmation_models: list[str] = []
+    inconclusive_probe_count = 0
     probe_confirmations = 0
     probe_flips = 0
     probe_fallbacks = 0
@@ -6415,7 +6550,10 @@ def evaluate_v21_pilot10b_gates(
 
     for r in unique_records:
         mid = str(r["model_id"])
-        f_cell = r.get("arms", {}).get(full_arm, {})
+        cells = r.get("arms")
+        f_cell = cells.get(full_arm) if isinstance(cells, dict) else None
+        if not isinstance(f_cell, dict):
+            continue
         diag = f_cell.get("diagnostics", {})
         cell_locked_sha = str(f_cell.get("relabeled_locked_xml_sha256") or f_cell.get("locked_xml_sha256") or "")
 
@@ -6446,66 +6584,51 @@ def evaluate_v21_pilot10b_gates(
         # `specific_constraint_resolved_post_refit == True`, `displaced_incumbent == True`, AND `survived_lock == True`
         # with exact XML SHA-256 or verified refit/polish lineage chain matching the locked submission!)
         w_recs = diag.get("witness_repair_receipts", [])
-        qualified_w = []
-        for wr in w_recs:
-            wr_locked_sha = str(wr.get("locked_winner_xml_sha256") or "")
-            chain = wr.get("lock_xml_lineage_chain")
-            lineage_ok = bool(
-                wr.get("lock_lineage_verified") is True
-                and wr_locked_sha
-                and (not cell_locked_sha or wr_locked_sha == cell_locked_sha)
-                and (
-                    wr.get("child_xml_sha256") == wr_locked_sha
-                    or (isinstance(chain, list) and wr.get("child_xml_sha256") in chain and chain[-1] == wr_locked_sha)
-                )
-            )
-            if (
-                wr.get("parent_exec_hash")
-                and wr.get("child_exec_hash")
-                and wr.get("child_xml_sha256")
-                and wr.get("named_witness")
-                and wr.get("proposed_edit_before_fit") is not None
-                and wr.get("proposed_edit_prefit_sha256")
-                and wr.get("specific_constraint_resolved_post_refit") is True
-                and _has_exhaustive_minimality_proof(wr)
-                and wr.get("displaced_incumbent") is True
-                and wr.get("survived_lock") is True
-                and lineage_ok
-            ):
-                qualified_w.append(wr)
+        qualified_w = [
+            wr for wr in w_recs if isinstance(wr, dict)
+            and wr.get("witness_repair_gate_qualified") is True
+            and _qualified_locked_witness_repair(wr, cell_locked_sha)
+        ]
 
         if qualified_w:
             witness_models.append(mid)
         if any(wr.get("nontrivial_on_nonempty_parent") and int(wr.get("proper_subedits_tested", 0)) >= 1 for wr in qualified_w):
             nontrivial_witness_models.append(mid)
 
-        # Stronger non-fallback active discrimination check + P2-2 / P0-12 pair-specific flip breakdown
-        a_recs = diag.get("active_probe_receipts", [])
-        model_has_disc = False
-        for ar in a_recs:
-            st = ar.get("active_probe_status") or ar.get("prospective", {}).get("active_probe_status", "")
-            pr = ar.get("prospective") or {}
-            ru = ar.get("realized_update") or {}
-            flip_flag = ru.get("probe_flipped_pair_decision", ru.get("structural_decision_changed_after_refit"))
-            if (
-                st == "discriminating_probe_selected"
-                and pr.get("disputed_dependency")
-                and pr.get("target_observable")
-                and pr.get("time_window")
-                and pr.get("incumbent_pred")
-                and pr.get("challenger_pred")
-                and isinstance(ru.get("prospective_prediction_error"), dict)
-                and isinstance(flip_flag, bool)
-            ):
-                model_has_disc = True
-                if flip_flag:
-                    probe_flips += 1
-                else:
-                    probe_confirmations += 1
-            else:
+        model_outcomes = set()
+        receipts = diag.get("active_probe_receipts", [])
+        for receipt in receipts if isinstance(receipts, list) else [None]:
+            prospective = receipt.get("prospective") if isinstance(receipt, dict) else None
+            update = receipt.get("realized_update") if isinstance(receipt, dict) else None
+            if not isinstance(prospective, dict) or not isinstance(update, dict):
+                inconclusive_probe_count += 1
+                continue
+            if prospective.get("active_probe_status") != "discriminating_probe_selected":
                 probe_fallbacks += 1
-        if model_has_disc:
+            outcome = _active_outcome_kind(prospective, update)
+            if (receipt.get("condition_id") != prospective.get("action")
+                    or receipt.get("active_probe_status") != "discriminating_probe_selected"
+                    or receipt.get("active_discrimination_qualified") is not True
+                    or receipt.get("active_outcome_kind") != outcome
+                    or receipt.get("post_probe_winner_exec_key") != update.get("post_probe_winner_exec_key")
+                    or update.get("active_discrimination_qualified") is not True
+                    or update.get("active_outcome_kind") != outcome):
+                inconclusive_probe_count += 1
+                continue
+            if outcome == "qualified_challenger_flip":
+                probe_flips += 1
+            elif outcome == "qualified_incumbent_confirmation":
+                probe_confirmations += 1
+            else:
+                inconclusive_probe_count += 1
+                continue
+            model_outcomes.add(outcome)
+        if model_outcomes:
             active_disc_models.append(mid)
+        if "qualified_challenger_flip" in model_outcomes:
+            active_flip_models.append(mid)
+        if "qualified_incumbent_confirmation" in model_outcomes:
+            active_confirmation_models.append(mid)
 
     gate_mechanism_ok = (
         exact_models_ok
@@ -6531,9 +6654,13 @@ def evaluate_v21_pilot10b_gates(
         and flags.get("deferred_scoring_enforced") is True
         and flags.get("distinct_secret_commitment") is True
         and flags.get("account_enforced") == PINNED_CODEX_ACCOUNT
-        and not bool(flags.get("hidden_score_feedback_before_lock", False))
-        and not bool(flags.get("cross_arm_state_leakage", False))
-        and int(flags.get("post_result_substitutions", 0)) == 0
+        and flags.get("launch_ledger_reconciled") is True
+        and all(flags.get(key) is True for key in V21_PANEL_CHECK_FIELDS)
+        and flags.get("effort") == V21_FROZEN_EFFORT
+        and flags.get("hidden_score_feedback_before_lock") is False
+        and flags.get("cross_arm_state_leakage") is False
+        and type(flags.get("post_result_substitutions")) is int
+        and flags["post_result_substitutions"] == 0
     )
     gate_integrity_ok = exact_models_ok and full_complete_ok and all_comps_complete_ok and integrity_receipts_ok
 
@@ -6559,24 +6686,18 @@ def evaluate_v21_pilot10b_gates(
         kept = [r for r in unique_records if str(r.get("family_id", r["model_id"])) != omit_fid]
         if not kept:
             continue
-        ldf = {
-            c: float(np.mean([_get_f1(r, full_arm) - _get_f1(r, c) for r in kept]))
-            if all(_has_scored(r, c) and _has_scored(r, full_arm) for r in kept)
-            else -1.0
-            for c in comparators
-        }
-        lds = {
-            c: float(np.mean([_get_smape(r, c) - _get_smape(r, full_arm) for r in kept]))
-            if all(_has_scored(r, c) and _has_scored(r, full_arm) for r in kept)
-            else -1.0
-            for c in comparators
-        }
+        paired = [c for c in comparators if all(_has_scored(r, c) and _has_scored(r, full_arm) for r in kept)]
+        ldf = {c: float(np.mean([_get_f1(r, full_arm) - _get_f1(r, c) for r in kept])) for c in paired}
+        lds = {c: float(np.mean([_get_smape(r, c) - _get_smape(r, full_arm) for r in kept])) for c in paired}
+        complete = len(paired) == len(comparators)
         lofo[omit_fid] = {
             "n_remaining_models": len(kept),
-            "min_delta_f1": round(min(ldf.values()), 6),
-            "worst_f1_comparator": min(ldf, key=lambda c: ldf[c]),
-            "min_delta_smape": round(min(lds.values()), 6),
-            "worst_smape_comparator": min(lds, key=lambda c: lds[c]),
+            "mean_delta_f1_vs_hard_twin": round(ldf[matched_twin_arm], 6) if matched_twin_arm in ldf else None,
+            "mean_delta_smape_vs_hard_twin": round(lds[matched_twin_arm], 6) if matched_twin_arm in lds else None,
+            "min_delta_f1": round(min(ldf.values()), 6) if complete else None,
+            "worst_f1_comparator": min(ldf, key=ldf.get) if complete else None,
+            "min_delta_smape": round(min(lds.values()), 6) if complete else None,
+            "worst_smape_comparator": min(lds, key=lds.get) if complete else None,
         }
 
     all_pass = (
@@ -6611,6 +6732,8 @@ def evaluate_v21_pilot10b_gates(
             "full_arm_complete_ok": full_complete_ok,
             "all_11_required_comparators_complete_ok": all_comps_complete_ok,
             "missing_by_required_comparator": missing_by_comp,
+            "exact_registered_arms_ok": exact_arms_ok,
+            "missing_or_malformed_scores": missing_or_malformed,
         },
         "gates": {
             "execution": {"pass": gate_execution_ok, "required_per_arm": req_exec, "by_arm": exec_by_arm},
@@ -6652,6 +6775,10 @@ def evaluate_v21_pilot10b_gates(
                 "qualified_witness_repair_models": witness_models,
                 "nontrivial_witness_repair_count": len(nontrivial_witness_models),
                 "nontrivial_witness_repair_models": nontrivial_witness_models,
+                "qualified_active_models": active_disc_models,
+                "qualified_active_challenger_flip_models": active_flip_models,
+                "qualified_active_incumbent_confirmation_models": active_confirmation_models,
+                "inconclusive_active_probe_count": inconclusive_probe_count,
                 "non_fallback_active_discrimination_count": len(active_disc_models),
                 "non_fallback_active_discrimination_models": active_disc_models,
             },
@@ -6673,6 +6800,7 @@ def evaluate_v21_pilot10b_gates(
                 "fallbacks": probe_fallbacks,
             },
         },
+        "leave_one_family_out_diagnostics": lofo,
         "robustness_diagnostics": {
             "family_equal_mean_delta_f1": family_equal_df,
             "family_equal_mean_delta_smape": family_equal_ds,

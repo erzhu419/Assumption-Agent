@@ -101,11 +101,17 @@ from hegel_v2_scigym.v21_six_arm_runner import (
     REFLECTIVE_INCUMBENT_ARMS,
     REQUIRED_V21_COMPARATORS,
     V21_HARD_MAX_INPUT_TOKENS,
+    V21_ALL_CONTROL_ARMS,
     V21_PAID_SIX_ARMS,
+    V21_PANEL_CHECK_FIELDS,
     V21CurrentConditionArchive,
     _compute_all_species_medians,
     _construct_relabeler,
+    _prefit_edit_commitment,
+    serialize_v21_reaction_for_prompt,
     _extract_named_witnesses_from_cert,
+    _predeclared_llm_repair,
+    _witness_resolved_by_child,
     build_sharpened_witness_repair_receipt,
     build_species_balanced_action_shortlist,
     build_v21_native_primitive_library,
@@ -164,6 +170,108 @@ def _make_v21_scaffold_sbml(
 # ---------------------------------------------------------------------------
 # 1. Current-Condition Archive Ranking (Closing P1-2a)
 # ---------------------------------------------------------------------------
+
+def test_parent_deleting_repair_has_no_minimality_or_gate_credit():
+    species = ["u", "v", "w", "z"]
+    scaffold = _make_v21_scaffold_sbml([(s, 1.0, False) for s in species])
+    def edge(a, b):
+        r, _ = normalize_v21_reaction_spec(
+            {"reactants": [a], "products": [b]}, species, species, [], {}, set(),
+        )
+        assert r is not None
+        return dict(r, rate=1.0)
+    parent, additions = [edge("w", "v")], [edge("u", "w"), edge("w", "z"), edge("z", "v")]
+    parent_ht = {"refuted": True, "causal_cert": {"missing_causal_paths": [
+        {"condition_id": "perturb-u", "perturbed_source": "u", "affected_target": "v"}
+    ]}}
+    witness, = _extract_named_witnesses_from_cert(parent_ht)
+    child_xml, _ = compile_v21_reactions_to_sbml(scaffold, additions)
+    receipt = build_sharpened_witness_repair_receipt(
+        None, slot=0, origin="llm_proposal",
+        parent_entry={"candidate_id": "C0", "rxns": parent, "exec_hash": "parent", "hard_tminus": parent_ht},
+        child_entry={"candidate_id": "C1", "rxns": additions, "exec_hash": "child", "xml": child_xml,
+                     "hard_tminus": {"refuted": False, "eligible": True}},
+        named_witness=witness, predeclared_parent_cid="C0", predeclared_witness_id=witness["witness_key"],
+        proposed_edit_before_fit=additions,
+    )
+    assert receipt["specific_constraint_resolved_post_refit"] and receipt["predeclared_parent_and_witness_bound"]
+    assert receipt["parent_preserving_additive"] is False
+    assert receipt["is_minimal"] is False and receipt["witness_repair_gate_qualified"] is False
+    result = verify_witness_repair_minimality(parent, additions, [0, 1, 2], scaffold, [], lambda trial: True)
+    assert result["is_minimal"] is False and result["proper_subedits_tested"] == 0
+
+    # Refit changes rates. Every subset must start from the actual original parent.
+    refitted = [dict(parent[0], rate=10.0)] + additions
+    trials = []
+    def evaluate(trial):
+        trials.append(trial)
+        return len(trial) == 4
+    proof = verify_witness_repair_minimality(parent, refitted, [1, 2, 3], scaffold, [], evaluate)
+    assert proof["is_minimal"] and proof["proper_subedits_tested"] == 7
+    assert all(trial[0] is parent[0] for trial in trials[1:])
+
+
+@pytest.mark.parametrize("missing_field", ["predeclared_parent_and_witness_bound", "parent_preserving_additive"])
+def test_gate_rejects_unbound_or_replacement_witness_receipts(missing_field):
+    records, mids, flags = _passing_v21_gate_inputs()
+    for record in records:
+        for receipt in record["arms"]["Hegel_v2_Full"]["diagnostics"]["witness_repair_receipts"]:
+            receipt[missing_field] = False
+    result = evaluate_v21_pilot10b_gates(records, expected_model_ids=mids, scope="pilot_10b", integrity_flags=flags)
+    assert result["gates"]["mechanism_receipts"]["qualified_witness_repair_count"] == 0
+    assert result["gates"]["mechanism_receipts"]["pass"] is False
+
+
+def test_gate_rehashes_the_actual_prefit_reaction_cards():
+    records, mids, flags = _passing_v21_gate_inputs()
+    args = dict(expected_model_ids=mids, scope="pilot_10b", integrity_flags=flags)
+    before = evaluate_v21_pilot10b_gates(records, **args)
+    assert before["gates"]["mechanism_receipts"]["qualified_witness_repair_count"] == 7
+    for record in records:
+        for receipt in record["arms"]["Hegel_v2_Full"]["diagnostics"]["witness_repair_receipts"]:
+            original, = receipt["proposed_edit_before_fit"]
+            receipt["proposed_edit_before_fit"] = [dict(original, declared_modifiers=["S1"])]
+    after = evaluate_v21_pilot10b_gates(records, **args)
+    assert after["gates"]["mechanism_receipts"]["qualified_witness_repair_count"] == 0
+    assert after["gates"]["mechanism_receipts"]["pass"] is False
+
+
+def test_paid_proposal_witness_binding_requires_explicit_refuted_parent_and_own_witness():
+    archive = V21CurrentConditionArchive("current")
+    parent = {"candidate_id": "refuted", "valid": True, "admitted_condition_digest": "current", "hard_tminus": {
+        "refuted": True, "causal_cert": {"missing_causal_paths": [
+            {"condition_id": "dose", "perturbed_source": "u", "affected_target": "v"},
+        ]},
+    }}
+    archive.active_by_cid = {"refuted": parent, "eligible": {
+        "candidate_id": "eligible", "valid": True, "admitted_condition_digest": "current", "hard_tminus": {"eligible": True},
+    }}
+    witness, = _extract_named_witnesses_from_cert(parent["hard_tminus"])
+    bindings = {"parent_candidate_id": "refuted", "witness_id": witness["witness_key"]}
+    assert _predeclared_llm_repair(bindings, archive) == (parent, witness)
+    for invalid in ({}, {"witness_id": witness["witness_key"]}, dict(bindings, parent_candidate_id="missing"),
+                    dict(bindings, parent_candidate_id="eligible"), dict(bindings, witness_id="other")):
+        assert _predeclared_llm_repair(invalid, archive) is None
+
+
+def test_flux_witness_resolution_requires_passing_same_condition_window_and_species():
+    scaffold = _make_v21_scaffold_sbml([("u", 2.0, False), ("v", 1.0, False)])
+    species = ["u", "v"]
+    rx, _ = normalize_v21_reaction_spec({"reactants": ["v"], "products": ["u"]}, species, species, [], {}, set())
+    parent_xml, _ = compile_v21_reactions_to_sbml(scaffold, [dict(rx, rate=1.0)])
+    obs = {"condition_id": "dose", "time": [1., 2., 4.], "amount": {"u": [2., 1., 0.], "v": [1., 2., 3.]}}
+    cone = check_stoichiometric_subspace_feasibility(parent_xml, [obs])
+    witness, = _extract_named_witnesses_from_cert({"refuted": True, "flux_cone_refuted": True, "flux_cone_cert": cone})
+    assert witness["condition_id"] == "dose" and witness["t_start"] < witness["t_end"]
+    correct_rx, _ = normalize_v21_reaction_spec({"reactants": ["u"], "products": ["v"]}, species, species, [], {}, set())
+    child_xml, _ = compile_v21_reactions_to_sbml(scaffold, [dict(correct_rx, rate=1.0)])
+    child = check_stoichiometric_subspace_feasibility(child_xml, [obs])
+    assert _witness_resolved_by_child(witness, {"flux_cone_cert": child})
+    assert not _witness_resolved_by_child(witness, {"flux_cone_cert": dict(child, status="untested")})
+    assert not _witness_resolved_by_child(witness, {"flux_cone_cert": dict(child, window_evaluations=[])})
+    for change in ({"condition_id": "different"}, {"t_end": 9.}, {"support_species": ["u"]}):
+        assert not _witness_resolved_by_child(dict(witness, **change), {"flux_cone_cert": child})
+
 
 def test_01_current_condition_archive_ranking_quarantines_stale_fits() -> None:
     """
@@ -957,6 +1065,7 @@ def test_08_sharpened_tminus_witness_attribution_and_proper_subedit_minimality()
         parent_entry=parent_ent,
         child_entry=child_min,
         named_witness=target_w,
+        predeclared_parent_cid=parent_ent["candidate_id"], predeclared_witness_id=target_w["witness_key"],
         proposed_edit_before_fit=[r12],
         check_minimality=True,
     )
@@ -985,6 +1094,7 @@ def test_08_sharpened_tminus_witness_attribution_and_proper_subedit_minimality()
         parent_entry=parent_ent,
         child_entry=bloated_child,
         named_witness=target_w,
+        predeclared_parent_cid=parent_ent["candidate_id"], predeclared_witness_id=target_w["witness_key"],
         proposed_edit_before_fit=[r12, r0_sink],
         check_minimality=True,
     )
@@ -1158,20 +1268,60 @@ def test_09_decision_relevant_active_probing_shortlist_and_indistinguishable_fal
 # 10. Full Zero-Paid Synthetic Architectural-Leverage Suite (Criterion #2)
 # ---------------------------------------------------------------------------
 
-def test_10_full_v21_synthetic_admission_architectural_leverage_suite() -> None:
-    """
-    Runs the complete 100% synthetic, zero-BioModels, zero-paid-LLM Dialectical architectural-leverage benchmark:
-      - Family 1 (`hard_tminus_falsification_and_witness_repair`): `Hegel_v2_Dialectical` beats `Ablation_NoTminus`!
-      - Family 2 (`active_crucial_experiment_disambiguation`): `Hegel_v2_Dialectical` beats `Ablation_NoActive`!
-      - Negative Control 1 (`incumbent_already_correct`): retains incumbent (`challenger_displaced_incumbent == False`)!
-      - Negative Control 2 (`observationally_indistinguishable`): triggers `active_probe_status == "indistinguishable_fallback"`
-        across all 4 fixtures (including mixed-corner `1.15/0.85` `1.70*B`)!
-    """
-    report = run_v21_synthetic_admission_suite(output_path=None)
-    assert report["all_passed"] is True, f"Synthetic architectural-leverage admission failed: {report}"
+@pytest.fixture(scope="module")
+def synthetic_suite_and_episodes():
+    """Capture the unmodified production episodes while the synthetic acceptance suite runs."""
+    from hegel_v2_scigym import v21_six_arm_runner as runner
+    from hegel_v2_scigym.llm_interface import ScriptedMockLLMClient
+
+    production_episodes = {}
+    run_episode = runner.run_v21_paid_six_arm_episode
+
+    def observe_episode(arm, broker, client, **kwargs):
+        assert isinstance(client, ScriptedMockLLMClient)
+        assert client.effort == "medium"
+        assert client.max_input_tokens == runner.V21_HARD_MAX_INPUT_TOKENS
+        assert client.max_output_tokens == runner.V21_MAX_OUTPUT_TOKENS
+        episode = run_episode(arm, broker, client, **kwargs)
+        production_episodes[arm] = episode
+        return episode
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(runner, "run_v21_paid_six_arm_episode", observe_episode)
+        report = run_v21_synthetic_admission_suite(output_path=None)
+    return report, production_episodes
+
+
+def test_10_family1_production_witness_repair_and_ablation_margin(synthetic_suite_and_episodes) -> None:
+    report, production_episodes = synthetic_suite_and_episodes
     assert report["architecture"] == "counterexample_driven_dialectical_synthesis_no_tplus"
-    assert report["family_1"]["passed"] is True
-    assert report["family_1"]["holdout_smape_dialectical"] + 0.05 < report["family_1"]["holdout_smape_ablation_notminus"]
+    family1 = report["family_1"]
+    assert set(production_episodes) == {"Hegel_v2_Full", "Hegel_v2_NoTminus"}
+    for arm, episode in production_episodes.items():
+        result = family1["episodes"][arm]
+        assert result["lock_verified"] and result["prompt_caps_pass"]
+        assert result["relabeled_locked_xml_sha256"] == episode["relabeled_locked_xml_sha256"]
+        assert result["actual_slots"] == result["mock_slot_calls"] == 4
+        assert result["live_cli_launches"] == 0
+        budget = result["budget_receipt"]
+        assert (budget["max_support_evals"], budget["max_compiled_structures"],
+                budget["max_forward_sims"], budget["max_cpu_sec"]) == (4096, 128, 2048, 180.0)
+    assert family1["f1_with_modifiers_dialectical"] == 1.0
+    assert family1["f1_with_modifiers_ablation_notminus"] < 1.0
+    assert family1["holdout_smape_improvement_over_notminus"] >= 0.10
+    receipt = family1["witness_repair_receipt"]
+    assert receipt in production_episodes["Hegel_v2_Full"]["diagnostics"]["witness_repair_receipts"]
+    assert receipt["minimality_scope"] == "exact_all_proper_subsets"
+    assert all(receipt[field] is True for field in (
+        "parent_preserving_additive", "predeclared_parent_and_witness_bound",
+        "is_minimal", "exhaustive_minimality_proven", "witness_repair_gate_qualified",
+        "displaced_incumbent", "survived_lock", "lock_lineage_verified",
+    ))
+    assert family1["passed"] and report["all_passed"]
+
+
+def test_10_family2_and_negative_synthetic_controls(synthetic_suite_and_episodes) -> None:
+    report, _ = synthetic_suite_and_episodes
     assert report["family_2"]["passed"] is True
     assert report["family_2"]["holdout_smape_dialectical"] + 0.05 < report["family_2"]["holdout_smape_ablation_noactive"]
 
@@ -1179,6 +1329,8 @@ def test_10_full_v21_synthetic_admission_architectural_leverage_suite() -> None:
     first, second = family2["active_probe_receipts"]
     assert first["condition_id"] == "Z_mod=0.5"
     assert first["realized"]["probe_flipped_pair_decision"] is True
+    assert first["active_discrimination_qualified"] is True
+    assert first["active_outcome_kind"] == "qualified_challenger_flip"
     prediction = first["realized"]["prospective_prediction_error"]
     assert first["tournament_winner_exec_hash"] == prediction["post_refit_challenger_exec_hash"]
     assert first["tournament_winner_exec_hash"] == second["pre_probe_incumbent_exec_hash"] == family2["locked_exec_hash"]
@@ -1326,6 +1478,130 @@ def test_11_frozen_whole_family_10b_final15_split_and_fresh_panel_commitment() -
 # 12. Full 6-Arm Mock Parity, Spend Gate & Gate Evaluator Smoke Test
 # ---------------------------------------------------------------------------
 
+def _test_probe_commitment(ctx, condition_id):
+    note = {
+        "active_probe_status": "discriminating_probe_selected",
+        "action": condition_id,
+        "pre_probe_condition_digest": ctx["incumbent"]["admitted_condition_digest"],
+        "target_observable": ctx["target_observable"],
+        "target_window": ctx["time_window"], "time_window": ctx["time_window"],
+        "implicated_pair_exec_hashes": [ctx[r]["exec_hash"] for r in ("incumbent", "challenger")],
+        "separation_above_allowance": True,
+        "predicted_sep": 0.2, "predicted_separation": 0.2, "allowance": 0.01,
+        "disputed_dependency": {"observable": ctx["target_observable"]},
+    }
+    for role, sim in zip(("incumbent", "challenger"), ctx["nominal_sims"]):
+        key = ctx[role]["exec_hash"]
+        note[f"{role}_exec_key"] = key
+        trace = np.asarray(sim["conc"][ctx["target_observable"]], dtype=np.float64)
+        note[f"{role}_pred"] = {"exec_hash": key, "target_observable": ctx["target_observable"],
+                                "predicted_trace_sha256": hashlib.sha256(np.round(trace, 10).tobytes()).hexdigest()}
+    return note
+
+
+def _test_active_receipt(favored="challenger", *, winner=None, failed_refits=False):
+    # The target-window winner loses on Y and the remainder of X's trajectory.
+    grid = np.arange(4, dtype=float)
+    obs = {"condition_id": "P1", "time": grid, "floating_species": ["X", "Y"],
+           "conc": {"X": np.ones(4), "Y": np.ones(4)}}
+    hits_window = {"time": grid, "conc": {"X": np.array([1., 1., 10., 10.]), "Y": np.full(4, 10.)}}
+    misses_window = {"time": grid, "conc": {"X": np.array([2., 2., 1., 1.]), "Y": np.ones(4)}}
+    sims = (misses_window, hits_window) if favored == "challenger" else (hits_window, misses_window)
+    if favored == "tie":
+        sims = (hits_window, hits_window)
+    entries = [{"exec_hash": role, "exec_key": (role,), "candidate_id": role,
+                "admitted_condition_digest": "baseline"} for role in ("incumbent", "challenger")]
+    ctx = {"incumbent": entries[0], "challenger": entries[1], "nominal_sims": sims,
+           "target_observable": "X", "time_window": [0., 1.]}
+    note = _test_probe_commitment(ctx, "P1")
+    refits = tuple(dict(e, valid=not failed_refits, exec_hash=None if failed_refits else e["exec_hash"] + "-refit",
+                        admitted_condition_digest="after-P1", hard_tminus={"eligible": True},
+                        train_smape=smape, num_reactions=1, num_modifiers_total=0)
+                   for e, smape in zip(entries, (.11, .08)))
+    update = evaluate_v21_prospective_probe_after_refit(
+        obs, note, ctx, pre_refit_incumbent_exec_hash="incumbent",
+        post_refit_incumbent_exec_hash=winner or (favored + "-refit"), post_refit_pair_entries=refits,
+        current_digest="after-P1",
+    )
+    return {"active_probe_status": note["active_probe_status"], "condition_id": "P1",
+            "prospective": note, "realized_update": update,
+            "post_probe_winner_exec_key": winner or (favored + "-refit"),
+            "active_outcome_kind": update["active_outcome_kind"],
+            "active_discrimination_qualified": update["active_discrimination_qualified"]}
+
+
+def _passing_v21_gate_inputs(n_models=10):
+    edit, edit_sha = _prefit_edit_commitment([{
+        "reactants": ["S0"], "products": ["S1"], "kinetic_spec": {"kind": "mass_action", "kinetic_terms": [["S0", 1]]}
+    }])
+    mids_10b = [f"M_{i:02d}" for i in range(n_models)]
+    fake_records = []
+    for idx, mid in enumerate(mids_10b):
+        arms_d: dict[str, Any] = {}
+        for comp in REQUIRED_V21_COMPARATORS:
+            arms_d[comp] = {
+                "score": {"locked": True, "valid_scaffold": True, "baseline_runnable": True, "execution_ok": True, "official_f1_with_modifiers": 0.20, "official_hidden_smape": 0.25},
+                "diagnostics": {"auto_scaffold_fallback": False},
+            }
+        arms_d["Hegel_v2_Full"] = {
+            "relabeled_locked_xml_sha256": "2" * 64,
+            "locked_xml_sha256": "2" * 64,
+            "score": {"locked": True, "valid_scaffold": True, "baseline_runnable": True, "execution_ok": True, "official_f1_with_modifiers": 0.32, "official_hidden_smape": 0.14},
+            "diagnostics": {
+                "auto_scaffold_fallback": False,
+                "witness_repair_receipts": [
+                    {
+                        "predeclared_parent_and_witness_bound": True,
+                        "predeclared_parent_cid": "C0", "parent_candidate_id": "C0",
+                        "predeclared_witness_id": "causal|probe|S0->S1",
+                        "parent_preserving_additive": True, "added_reaction_count": 1,
+                        "witness_repair_gate_qualified": True,
+                        "parent_exec_hash": "p_hash",
+                        "child_exec_hash": "c_hash",
+                        "parent_xml_sha256": "1" * 64,
+                        "child_xml_sha256": "2" * 64,
+                        "named_witness": {"witness_type": "missing_causal_path", "witness_key": "causal|probe|S0->S1"},
+                        "proposed_edit_before_fit": edit,
+                        "proposed_edit_prefit_sha256": edit_sha,
+                        "specific_constraint_resolved_post_refit": True,
+                        "is_minimal": True,
+                        "exhaustive_minimality_proven": True,
+                        "minimality_scope": "exact_all_proper_subsets",
+                        "minimality_inconclusive": False,
+                        "nontrivial_on_nonempty_parent": True,
+                        "proper_subedits_tested": 1,
+                        "displaced_incumbent": True,
+                        "survived_lock": True,
+                        "lock_lineage_verified": True,
+                        "locked_winner_xml_sha256": "2" * 64,
+                        "lock_xml_lineage_chain": ["2" * 64],
+                    }
+                ] if idx < 7 else [],
+                "active_probe_receipts": [_test_active_receipt()] if idx < 5 else [],
+            },
+            "modifier_mismatch_audit": {"num_missing_truth_rpm": 2, "exact_match": 1, "details": []},
+        }
+        fake_records.append({"model_id": mid, "family_id": f"fam_{idx // 2}", "arms": arms_d})
+
+    int_ok = {
+        "truth_false_vetoes": 0,
+        "uncharged_calls": 0,
+        "identifier_leak_count": 0,
+        "stale_finalist_count": 0,
+        "mid_object_truncation_count": 0,
+        "deferred_scoring_enforced": True,
+        "distinct_secret_commitment": True,
+        "account_enforced": PINNED_CODEX_ACCOUNT,
+        "launch_ledger_reconciled": True,
+        "effort": "medium",
+        "hidden_score_feedback_before_lock": False,
+        "cross_arm_state_leakage": False,
+        "post_result_substitutions": 0,
+        **dict.fromkeys(V21_PANEL_CHECK_FIELDS, True),
+    }
+    return fake_records, mids_10b, int_ok
+
+
 def test_12_full_six_arm_mock_parity_and_spend_gate_through_run_clock5_12_v21(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1348,77 +1624,7 @@ def test_12_full_six_arm_mock_parity_and_spend_gate_through_run_clock5_12_v21(
     monkeypatch.setenv("CODEX_ROUTER_ACCOUNT", PINNED_CODEX_ACCOUNT)
 
     # 3. Verify `evaluate_v21_pilot10b_gates` fail-closed behavior & scaled Final-15 spec presence
-    mids_10b = [f"M_{i:02d}" for i in range(10)]
-    fake_records = []
-    for idx, mid in enumerate(mids_10b):
-        arms_d: dict[str, Any] = {}
-        for comp in REQUIRED_V21_COMPARATORS:
-            arms_d[comp] = {
-                "score": {"locked": True, "valid_scaffold": True, "baseline_runnable": True, "execution_ok": True, "primary_f1_with_mod": 0.20, "primary_heldout_smape": 0.25},
-                "diagnostics": {"auto_scaffold_fallback": False},
-            }
-        arms_d["Hegel_v2_Full"] = {
-            "relabeled_locked_xml_sha256": "2" * 64,
-            "locked_xml_sha256": "2" * 64,
-            "score": {"locked": True, "valid_scaffold": True, "baseline_runnable": True, "execution_ok": True, "primary_f1_with_mod": 0.32, "primary_heldout_smape": 0.14},
-            "diagnostics": {
-                "auto_scaffold_fallback": False,
-                "witness_repair_receipts": [
-                    {
-                        "parent_exec_hash": "p_hash",
-                        "child_exec_hash": "c_hash",
-                        "parent_xml_sha256": "1" * 64,
-                        "child_xml_sha256": "2" * 64,
-                        "named_witness": {"witness_type": "missing_causal_path"},
-                        "proposed_edit_before_fit": [{"reactants": ["S0"], "products": ["S1"]}],
-                        "proposed_edit_prefit_sha256": "3" * 64,
-                        "specific_constraint_resolved_post_refit": True,
-                        "is_minimal": True,
-                        "exhaustive_minimality_proven": True,
-                        "minimality_scope": "exact_all_proper_subsets",
-                        "minimality_inconclusive": False,
-                        "nontrivial_on_nonempty_parent": True,
-                        "proper_subedits_tested": 2,
-                        "displaced_incumbent": True,
-                        "survived_lock": True,
-                        "lock_lineage_verified": True,
-                        "locked_winner_xml_sha256": "2" * 64,
-                        "lock_xml_lineage_chain": ["2" * 64],
-                    }
-                ] if idx < 4 else [],
-                "active_probe_receipts": [
-                    {
-                        "active_probe_status": "discriminating_probe_selected",
-                        "prospective": {
-                            "disputed_dependency": {"incumbent_id": "C0"},
-                            "target_observable": "S1",
-                            "time_window": [0.0, 3.0],
-                            "incumbent_pred": {"window_mean": 0.2},
-                            "challenger_pred": {"window_mean": 0.8},
-                        },
-                        "realized_update": {
-                            "applicable": True,
-                            "prospective_prediction_error": {"incumbent_err": 0.3, "challenger_err": 0.04},
-                            "probe_flipped_pair_decision": True,
-                            "structural_decision_changed_after_refit": True,
-                        },
-                    }
-                ] if idx < 3 else [],
-            },
-            "modifier_mismatch_audit": {"num_missing_truth_rpm": 2, "exact_match": 1, "details": []},
-        }
-        fake_records.append({"model_id": mid, "family_id": f"fam_{idx}", "arms": arms_d})
-
-    int_ok = {
-        "truth_false_vetoes": 0,
-        "uncharged_calls": 0,
-        "identifier_leak_count": 0,
-        "stale_finalist_count": 0,
-        "mid_object_truncation_count": 0,
-        "deferred_scoring_enforced": True,
-        "distinct_secret_commitment": True,
-        "account_enforced": PINNED_CODEX_ACCOUNT,
-    }
+    fake_records, mids_10b, int_ok = _passing_v21_gate_inputs()
     g_pass = evaluate_v21_pilot10b_gates(fake_records, expected_model_ids=mids_10b, scope="pilot_10b", integrity_flags=int_ok)
     assert g_pass["all_gates_pass"] is True and g_pass["verdict"] == "GO_FINAL_15_360_CALLS"
     assert g_pass["frozen_final15_gate_spec"]["required_execution_per_arm"] == 14
@@ -1555,6 +1761,153 @@ def test_12_full_six_arm_mock_parity_and_spend_gate_through_run_clock5_12_v21(
             assert rec2["arms"][arm]["locked_xml_sha256"] == rec1["arms"][arm]["locked_xml_sha256"]
 
 
+
+@pytest.mark.parametrize("scope,n,minimum", [("pilot_10b", 10, 9), ("final_15", 15, 14), ("pooled_25", 25, 23)])
+@pytest.mark.parametrize("arm", V21_ALL_CONTROL_ARMS)
+def test_execution_floor_for_every_zero_token_arm(scope, n, minimum, arm):
+    records, mids, flags = _passing_v21_gate_inputs(n)
+    for rec in records[minimum:]:
+        rec["arms"][arm]["score"].update(execution_ok=False, official_f1_with_modifiers=0.0, official_hidden_smape=1.0)
+    at_floor = evaluate_v21_pilot10b_gates(records, expected_model_ids=mids, scope=scope, integrity_flags=flags)
+    assert at_floor["all_gates_pass"]
+    records[minimum - 1]["arms"][arm]["score"].update(
+        execution_ok=False, official_f1_with_modifiers=0.0, official_hidden_smape=1.0
+    )
+    below = evaluate_v21_pilot10b_gates(records, expected_model_ids=mids, scope=scope, integrity_flags=flags)
+    assert below["gates"]["execution"]["by_arm"][arm]["executable_count"] == minimum - 1
+    assert below["completeness_checks"]["missing_or_malformed_scores"] == {}
+    assert below["gates"]["execution"]["pass"] is False and "HOLD" in below["verdict"]
+
+
+@pytest.mark.parametrize("bad_score", [
+    None, {}, [], {"execution_ok": True},
+    {"execution_ok": True, "primary_f1_with_mod": 0.5, "primary_heldout_smape": 0.2},
+    {"execution_ok": True, "f1_with_mod": 0.5, "hidden_smape": 0.2, "primary_heldout_smape": 0.5},
+    {"execution_ok": True, "f1_with_mod": float("nan"), "hidden_smape": 0.5},
+    {"execution_ok": True, "f1_with_mod": 0.5, "hidden_smape": float("inf")},
+    {"execution_ok": True, "f1_with_mod": True, "hidden_smape": 0.5},
+    {"execution_ok": True, "f1_with_mod": 0.5, "hidden_smape": "0.5"},
+    {"execution_ok": 1, "f1_with_mod": 0.5, "hidden_smape": 0.5},
+    {"f1_with_mod": 0.5, "hidden_smape": 0.5},
+    {"execution_ok": False, "f1_with_mod": 0.5, "hidden_smape": 1.0},
+    {"execution_ok": True, "f1_with_mod": 0.5, "official_f1_with_modifiers": 0.1, "hidden_smape": 0.5},
+])
+@pytest.mark.parametrize("arm", ["Hegel_v2_Full", "Zero_Token_Full_Twin_v21_Hard"])
+def test_missing_or_malformed_scores_hold(bad_score, arm):
+    records, mids, flags = _passing_v21_gate_inputs()
+    cell = records[0]["arms"][arm]
+    if bad_score is None:
+        del cell["score"]
+    else:
+        cell["score"] = bad_score
+    result = evaluate_v21_pilot10b_gates(records, expected_model_ids=mids, integrity_flags=flags)
+    assert result["completeness_checks"]["missing_or_malformed_scores"] == {arm: [mids[0]]}
+    assert result["gates"]["execution"]["pass"] is False
+    assert result["gates"]["integrity"]["pass"] is False and "HOLD" in result["verdict"]
+
+
+@pytest.mark.parametrize("field", [*V21_PANEL_CHECK_FIELDS, "launch_ledger_reconciled"])
+@pytest.mark.parametrize("value", [None, False, 1])
+def test_gate_requires_individual_affirmative_integrity_receipts(field, value):
+    records, mids, flags = _passing_v21_gate_inputs()
+    if value is None:
+        del flags[field]
+    else:
+        flags[field] = value
+    result = evaluate_v21_pilot10b_gates(records, expected_model_ids=mids, integrity_flags=flags)
+    assert result["gates"]["integrity"]["pass"] is False and "HOLD" in result["verdict"]
+    if field in V21_PANEL_CHECK_FIELDS:
+        panel = {k: flags[k] for k in V21_PANEL_CHECK_FIELDS if k in flags}
+        panel.update(manifest_sha256="m", secret_commitment_sha256="s", distinct_from_prior_commitments=True)
+        built = build_v21_frozen_release_manifest_payload(
+            v21_split={"model_to_family": {}, "pilot_10b": [], "final_15": []},
+            v21_panel_manifest=panel,
+        )["v21_eval_panel_commitment"]
+        assert built[field] is False and built["distinct_from_prior_commitments"] is False
+
+
+def test_effort_is_frozen_before_launch_and_in_gate():
+    with pytest.raises(ValueError, match="frozen effort"):
+        run_v21_pipeline(mode="pilot10b_live", effort="high", authorize_pilot10b_spend=True)
+    records, mids, flags = _passing_v21_gate_inputs()
+    for effort in (None, "high"):
+        flags["effort"] = effort
+        result = evaluate_v21_pilot10b_gates(records, expected_model_ids=mids, integrity_flags=flags)
+        assert result["gates"]["integrity"]["pass"] is False and "HOLD" in result["verdict"]
+
+
+def test_gate_reports_five_paired_leave_one_family_out_contrasts():
+    records, mids, flags = _passing_v21_gate_inputs()
+    twin = "Zero_Token_Full_Twin_v21_Hard"
+    for r in records[:2]:
+        r["arms"][twin]["score"]["official_f1_with_modifiers"] = 0.3
+        r["arms"]["Flat_ReAct"]["score"]["official_hidden_smape"] = 0.2
+    for r in records:
+        sc = r["arms"]["Hegel_v2_Full"]["score"]
+        sc["f1_with_mod"] = sc.pop("official_f1_with_modifiers")
+        sc["hidden_smape"] = sc.pop("official_hidden_smape")
+    result = evaluate_v21_pilot10b_gates(records, expected_model_ids=mids, integrity_flags=flags)
+    assert result["all_gates_pass"]
+    folds = result["leave_one_family_out_diagnostics"]
+    assert set(folds) == {r["family_id"] for r in records}
+    for family, fold in folds.items():
+        assert fold["n_remaining_models"] == 8
+        assert fold["mean_delta_f1_vs_hard_twin"] == pytest.approx(0.12 if family == "fam_0" else 0.095)
+        assert fold["mean_delta_smape_vs_hard_twin"] == pytest.approx(0.11)
+        assert fold["min_delta_smape"] == pytest.approx(0.11 if family == "fam_0" else 0.0975)
+        if family != "fam_0":
+            assert fold["worst_f1_comparator"] == twin and fold["worst_smape_comparator"] == "Flat_ReAct"
+
+
+@pytest.mark.parametrize("arm", V21_PAID_SIX_ARMS)
+def test_rendered_prompt_contract_has_no_inert_ablation_action(arm):
+    for slot in range(4):
+        prompt, _ = render_v21_schema_aware_prompt(
+            arm=arm, slot=slot, episode_handle="EPISODE_01", current_digest="digest",
+            scaffold_summary={"pure_reaction_species": ["S0"]}, observations=[], action_menu=[],
+            budget_receipt={}, incumbent_entry=None, challenger_entries=[], challenger_notes={},
+            archive_candidates=[], top_primitives=[], purchased_probe_outcomes=[], call_feedback_history=[],
+        )
+        assert "ablate_modifiers" not in prompt
+
+
+@pytest.mark.parametrize("kind", V21_SUPPORTED_KINETIC_KINDS)
+def test_lossless_runner_reaction_cards_and_prefit_commitments(kind):
+    cards, hashes, exec_keys = [], [], []
+    for exponent in (1, 2):
+        terms = [["B", exponent]]
+        if kind == "mass_action":
+            fields = {"kinetic_terms": terms}
+        elif kind == "reversible_mass_action":
+            fields = {"fwd_terms": terms, "rev_terms": [["P", 2]]}
+        elif kind == "mm":
+            fields = {"num_terms": terms, "denom_var": "B"}
+        elif kind in ("inhib_conv", "hill_mod_conv"):
+            fields = {"base_terms": terms, "mod_var": "B"}
+        else:
+            fields = {"base_terms": terms, "var": "B"}
+        raw = {
+            "reactants": [["B", 2]], "products": ["P"], "declared_modifiers": ["B"],
+            "kinetic_spec": {"kind": kind, "km_mult": 1.23456789, **fields},
+            "shared_param_group": "coupled", "rate": 0.123456789123,
+            "rate_rev": 0.321987654321,
+        }
+        args = (["B", "P"], ["P"], ["B"], {"B": 2.0}, set())
+        rx, reason = normalize_v21_reaction_spec(raw, *args)
+        assert rx is not None, reason
+        card = serialize_v21_reaction_for_prompt(rx)
+        rendered, digest = _prefit_edit_commitment([rx])
+        assert rendered == [card]
+        assert digest == hashlib.sha256(json.dumps(rendered, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        rebuilt, reason = normalize_v21_reaction_spec(json.loads(json.dumps(card)), *args)
+        assert rebuilt == rx, reason
+        assert make_v21_reaction_exec_key(rebuilt) == make_v21_reaction_exec_key(rx)
+        cards.append(card)
+        hashes.append(digest)
+        exec_keys.append(make_v21_reaction_exec_key(rx))
+    assert exec_keys[0] != exec_keys[1] and cards[0] != cards[1] and hashes[0] != hashes[1]
+
+
 # ---------------------------------------------------------------------------
 # 13. Frozen Non-Secret Release Manifest Commitment & Tamper Rejection
 # ---------------------------------------------------------------------------
@@ -1592,6 +1945,10 @@ def test_13_frozen_release_manifest_commitment_zero_secret_and_tamper_rejection(
     assert expected["v21_paid_six_arms"] == list(V21_PAID_SIX_ARMS)
     assert "frozen_v21_motif_bank" not in expected
     rules = expected["frozen_v21_thresholds_and_stopping_rules"]
+    assert rules["frozen_effort"] == "medium"
+    assert set(rules["execution_floor_arms"]) == set(V21_PAID_SIX_ARMS + V21_ALL_CONTROL_ARMS)
+    assert rules["active_probing_and_challenger_rules"]["active_comparison_governing_metric"] == "target_window_observable_smape"
+    assert rules["active_probing_and_challenger_rules"]["active_comparison_tie_tol"] == 1e-4
     assert rules["active_probing_and_challenger_rules"]["challenger_abs_tol"] == 0.03
     assert rules["active_probing_and_challenger_rules"]["challenger_rel_tol"] == 0.35
     assert rules["active_probing_and_challenger_rules"]["mixed_corner_full_2_pow_k_up_to"] == 4
@@ -2270,7 +2627,7 @@ def test_18_exact_rational_witness_resolution_refitted_subedits_and_strict_displ
     for idx, mid in enumerate(mids):
         arms_d: dict[str, Any] = {
             c: {
-                "score": {"locked": True, "valid_scaffold": True, "baseline_runnable": True, "execution_ok": True, "primary_f1_with_mod": 0.2, "primary_heldout_smape": 0.25},
+                "score": {"locked": True, "valid_scaffold": True, "baseline_runnable": True, "execution_ok": True, "official_f1_with_modifiers": 0.2, "official_hidden_smape": 0.25},
                 "diagnostics": {"auto_scaffold_fallback": False},
             }
             for c in REQUIRED_V21_COMPARATORS
@@ -2278,7 +2635,7 @@ def test_18_exact_rational_witness_resolution_refitted_subedits_and_strict_displ
         arms_d["Hegel_v2_Full"] = {
             "relabeled_locked_xml_sha256": "2" * 64,
             "locked_xml_sha256": "2" * 64,
-            "score": {"locked": True, "valid_scaffold": True, "baseline_runnable": True, "execution_ok": True, "primary_f1_with_mod": 0.35, "primary_heldout_smape": 0.12},
+            "score": {"locked": True, "valid_scaffold": True, "baseline_runnable": True, "execution_ok": True, "official_f1_with_modifiers": 0.35, "official_hidden_smape": 0.12},
             "diagnostics": {
                 "auto_scaffold_fallback": False,
                 "witness_repair_receipts": [{
@@ -2396,10 +2753,6 @@ def test_19_independent_per_rate_uncertainty_prospective_veto_and_pair_flip() ->
     }
     sim_inc_nom = {"time": t_grid, "conc": {"X": np.ones(20) * 1.0, "Y": np.ones(20) * 0.5}}
     sim_chal_nom = {"time": t_grid, "conc": {"X": np.ones(20) * 2.0, "Y": np.ones(20) * 0.5}}
-    fake_pros = {
-        "active_probe_status": "discriminating_probe_selected",
-        "separation_above_allowance": True,
-    }
     fake_pair_ctx = {
         "incumbent": inc_ent,
         "challenger": chal_ent,
@@ -2413,7 +2766,7 @@ def test_19_independent_per_rate_uncertainty_prospective_veto_and_pair_flip() ->
     chal_d1 = dict(chal_ent, admitted_condition_digest="d1", train_smape=0.08, score=0.092, hard_tminus=elig_ht)
     realized = evaluate_v21_prospective_probe_after_refit(
         fake_obs,
-        fake_pros,
+        _test_probe_commitment(fake_pair_ctx, fake_obs["condition_id"]),
         fake_pair_ctx,
         pre_refit_incumbent_exec_hash=inc_ent["exec_hash"],
         post_refit_incumbent_exec_hash="unrelated_third_candidate_hash",
@@ -2452,7 +2805,7 @@ def test_prospective_loss_survives_both_rekeyed_refits() -> None:
     vetoes = set()
     ctx = {"incumbent": inc0, "challenger": chal0, "nominal_sims": (obs, miss),
            "time_window": [0., 2.], "target_observable": "X"}
-    note = {"separation_above_allowance": True}
+    note = _test_probe_commitment(ctx, obs["condition_id"])
     receipt = evaluate_v21_prospective_probe_after_refit(
         obs, note, ctx,
         pre_refit_incumbent_exec_hash=inc0["exec_hash"], post_refit_incumbent_exec_hash=chal1["exec_hash"],
@@ -3093,6 +3446,7 @@ def test_23_codex_pass2_p011_and_p012_minimality_lineage_mixed_corners_and_persi
             parent_entry=parent_ent,
             child_entry=child_ent,
             named_witness=ws[0],
+            predeclared_parent_cid=parent_ent["candidate_id"], predeclared_witness_id=ws[0]["witness_key"],
             proposed_edit_before_fit=[
                 dict(r_bc, donor_motif_id="made_up_motif", transport_provenance={"motif_id": "made_up_motif"}),
                 dict(r_bsink, transport_provenance={"motif_id": "made_up_motif"}),
@@ -3115,12 +3469,13 @@ def test_23_codex_pass2_p011_and_p012_minimality_lineage_mixed_corners_and_persi
         "deferred_scoring_enforced": True, "distinct_secret_commitment": True,
         "account_enforced": PINNED_CODEX_ACCOUNT,
     }
+    edit, edit_sha = _prefit_edit_commitment([r_bc])
     for bad_case in ("not_displaced", "unverified_xml_lineage", "sampled", "missing_exhaustive_proof"):
         recs_case = []
         for idx, mid in enumerate(mids):
             arms_c: dict[str, Any] = {
                 c: {
-                    "score": {"locked": True, "valid_scaffold": True, "baseline_runnable": True, "execution_ok": True, "primary_f1_with_mod": 0.2, "primary_heldout_smape": 0.25},
+                    "score": {"locked": True, "valid_scaffold": True, "baseline_runnable": True, "execution_ok": True, "official_f1_with_modifiers": 0.2, "official_hidden_smape": 0.25},
                     "diagnostics": {"auto_scaffold_fallback": False},
                 }
                 for c in REQUIRED_V21_COMPARATORS
@@ -3128,21 +3483,26 @@ def test_23_codex_pass2_p011_and_p012_minimality_lineage_mixed_corners_and_persi
             arms_c["Hegel_v2_Full"] = {
                 "relabeled_locked_xml_sha256": "9" * 64,
                 "locked_xml_sha256": "9" * 64,
-                "score": {"locked": True, "valid_scaffold": True, "baseline_runnable": True, "execution_ok": True, "primary_f1_with_mod": 0.35, "primary_heldout_smape": 0.12},
+                "score": {"locked": True, "valid_scaffold": True, "baseline_runnable": True, "execution_ok": True, "official_f1_with_modifiers": 0.35, "official_hidden_smape": 0.12},
                 "diagnostics": {
                     "auto_scaffold_fallback": False,
                     "witness_repair_receipts": [{
+                        "predeclared_parent_and_witness_bound": True,
+                        "predeclared_parent_cid": "C0", "parent_candidate_id": "C0",
+                        "predeclared_witness_id": ws[0]["witness_key"],
+                        "parent_preserving_additive": True, "added_reaction_count": 1,
+                        "witness_repair_gate_qualified": True,
                         "parent_exec_hash": "p", "child_exec_hash": "c", "child_xml_sha256": "2" * 64,
                         "named_witness": ws[0],
-                        "proposed_edit_before_fit": [{"reactants": ["B"], "products": ["C"]}],
-                        "proposed_edit_prefit_sha256": "3" * 64,
+                        "proposed_edit_before_fit": edit,
+                        "proposed_edit_prefit_sha256": edit_sha,
                         "specific_constraint_resolved_post_refit": True,
                         "is_minimal": True,
                         "minimality_inconclusive": False,
                         "exhaustive_minimality_proven": bad_case != "missing_exhaustive_proof",
                         "minimality_scope": "sampled_proper_subsets_not_exhaustive" if bad_case == "sampled" else "exact_all_proper_subsets",
                         "nontrivial_on_nonempty_parent": True,
-                        "proper_subedits_tested": 2,
+                        "proper_subedits_tested": 1,
                         "displaced_incumbent": (bad_case != "not_displaced"),
                         "survived_lock": True,
                         "lock_lineage_verified": True,
@@ -3502,6 +3862,7 @@ def test_24_codex_pass2_full_hmac_episode_handle_slot_ledger_and_400sp_prompt() 
             assert int(telm["estimated_input_tokens"]) < V21_HARD_MAX_INPUT_TOKENS
             bodym = pm.split("EPISODE_CONTEXT_JSON:\n", 1)[1].split("\n", 1)[0]
             displayed = json.loads(bodym)["public_scaffold"]
+            assert displayed["retained_reactions"] == scaf_m["retained_reactions"]
             displayed_map = displayed["species_comp"]
             assert set(displayed_map.values()) <= set(displayed["comp_volumes"])
             for species_key in ("floating_species", "pure_reaction_species", "boundary_species", "constant_species"):
@@ -3576,4 +3937,118 @@ def test_25_synthetic_refit_carries_prospective_vetoes_across_support_changes(mo
 
 
 
+
+
+
+@pytest.mark.parametrize(("favored", "winner", "failed_refits", "outcome"), [
+    ("incumbent", "incumbent-refit", False, "qualified_incumbent_confirmation"),
+    ("challenger", "challenger-refit", False, "qualified_challenger_flip"),
+    ("tie", "incumbent-refit", True, "inconclusive_refit_failed"),
+    ("tie", "incumbent-refit", False, "inconclusive_tie"),
+    ("incumbent", "unrelated-third", False, "inconclusive_tournament_mismatch"),
+    ("challenger", "incumbent-refit", False, "inconclusive_tournament_mismatch"),
+])
+def test_active_gate_rechecks_realized_comparison_and_tournament(favored, winner, failed_refits, outcome):
+    receipt = _test_active_receipt(favored, winner=winner, failed_refits=failed_refits)
+    update = receipt["realized_update"]
+    assert update["active_outcome_kind"] == outcome
+    qualified = outcome.startswith("qualified_")
+    assert update["active_discrimination_qualified"] is qualified
+    error = update["prospective_prediction_error"]
+    if failed_refits:
+        assert error is None and not update["applicable"] and not update["probe_flipped_pair_decision"]
+        # Inject the review's tied error payload into a failed-refit receipt.
+        update["prospective_prediction_error"] = _test_active_receipt("tie")["realized_update"]["prospective_prediction_error"]
+    elif favored != "tie":
+        assert error["favored_hypothesis"] == favored
+        assert error["window_vs_whole_discordant"] is True
+        assert error["target_window_observable_smape"][favored] == 0
+        assert error["whole_trajectory_smape"][favored] > .5
+    if not qualified:
+        # An affirmative producer claim must never override the underlying receipt.
+        for layer in (receipt, update):
+            layer.update(active_discrimination_qualified=True, active_outcome_kind="qualified_incumbent_confirmation")
+    records, mids, flags = _passing_v21_gate_inputs()
+    for record in records:
+        record["arms"]["Hegel_v2_Full"]["diagnostics"]["active_probe_receipts"] = [receipt]
+    report = evaluate_v21_pilot10b_gates(records, expected_model_ids=mids, integrity_flags=flags)
+    gate = report["gates"]["mechanism_receipts"]
+    assert gate["qualified_active_models"] == (mids if qualified else [])
+    assert gate["qualified_active_challenger_flip_models"] == (mids if qualified and favored == "challenger" else [])
+    assert gate["qualified_active_incumbent_confirmation_models"] == (mids if qualified and favored == "incumbent" else [])
+    assert gate["inconclusive_active_probe_count"] == (0 if qualified else len(mids))
+    assert report["all_gates_pass"] is qualified
+    if not qualified:
+        assert report["verdict"].startswith("HOLD")
+
+
+@pytest.mark.parametrize("defect", ["action", "pair", "window", "allowance", "within_tolerance", "stale_refit",
+                                    "missing_post_refit_key", "nonfinite_target_error", "wrong_winner", "unqualified_flag"])
+def test_spoofed_active_receipt_cannot_bypass_evidence_checks(defect):
+    records, mids, flags = _passing_v21_gate_inputs()
+    for record in records:
+        for receipt in record["arms"]["Hegel_v2_Full"]["diagnostics"]["active_probe_receipts"]:
+            note, update = receipt["prospective"], receipt["realized_update"]
+            error = update["prospective_prediction_error"]
+            if defect == "action":
+                del note["action"]
+            elif defect == "pair":
+                note["incumbent_exec_key"] = note["challenger_exec_key"]
+            elif defect == "window":
+                note["target_window"] = [2.0, 1.0]
+            elif defect == "allowance":
+                note["allowance"] = note["predicted_separation"]
+            elif defect == "within_tolerance":
+                error["target_window_observable_smape"] = {"incumbent": 0.0001, "challenger": 0.}
+            elif defect == "stale_refit":
+                update["refits"]["incumbent"]["admitted_condition_digest"] = note["pre_probe_condition_digest"]
+            elif defect == "missing_post_refit_key":
+                update["refits"]["challenger"]["post_refit_exec_key"] = ""
+            elif defect == "nonfinite_target_error":
+                error["target_window_observable_smape"]["challenger"] = float("nan")
+            elif defect == "wrong_winner":
+                update["post_probe_winner_exec_key"] = "unrelated-third"
+            else:
+                update["active_discrimination_qualified"] = False
+    result = evaluate_v21_pilot10b_gates(records, expected_model_ids=mids, integrity_flags=flags)
+    assert result["gates"]["mechanism_receipts"]["qualified_active_models"] == []
+    assert result["verdict"].startswith("HOLD")
+
+
+def test_archive_register_preserves_refit_xml_lineage_on_reregistration() -> None:
+    """Re-registering the same executable structure on the same digest never clobbers prior refit XML lineage."""
+    arch = V21CurrentConditionArchive("d0")
+    ek = (("S0",), ("S1",), (), "mass_action")
+    eh = "a" * 64
+    e0 = {
+        "candidate_id": "C0", "valid": True, "admitted_condition_digest": "d0",
+        "exec_key": ek, "exec_hash": eh, "xml_sha256": "1" * 64, "score": 0.05,
+    }
+    reg0 = arch.register(e0)
+    arch.snapshot_for_refit_and_advance_digest("d1")
+    e1 = {
+        "candidate_id": "C0", "valid": True, "admitted_condition_digest": "d1",
+        "exec_key": ek, "exec_hash": eh, "xml_sha256": "2" * 64, "score": 0.04,
+    }
+    reg1, altered = arch.register_refitted_candidate(reg0, e1)
+    assert not altered and reg1 is not None
+    assert reg1["lineage_xml_sha256s"] == ["1" * 64, "2" * 64]
+
+    # Equal-score re-registration keeps existing entry and lineage intact.
+    dup_eq = {
+        "candidate_id": "C9", "valid": True, "admitted_condition_digest": "d1",
+        "exec_key": ek, "exec_hash": eh, "xml_sha256": "3" * 64, "score": 0.04,
+    }
+    kept = arch.register(dup_eq)
+    assert kept["xml_sha256"] == "2" * 64
+    assert kept["lineage_xml_sha256s"] == ["1" * 64, "2" * 64]
+
+    # Strictly-better re-registration merges prior lineage rather than dropping Slot-0 SHA.
+    dup_better = {
+        "candidate_id": "C10", "valid": True, "admitted_condition_digest": "d1",
+        "exec_key": ek, "exec_hash": eh, "xml_sha256": "4" * 64, "score": 0.02,
+    }
+    updated = arch.register(dup_better)
+    assert updated["xml_sha256"] == "4" * 64
+    assert updated["lineage_xml_sha256s"] == ["1" * 64, "2" * 64, "4" * 64]
 

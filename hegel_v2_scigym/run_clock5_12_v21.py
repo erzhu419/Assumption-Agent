@@ -93,12 +93,16 @@ from hegel_v2_scigym.v21_six_arm_runner import (
     STATIC_PREPROBE1_ARMS,
     V21_ACTIVE_ABS_ERR_FLOOR,
     V21_ACTIVE_REL_ERR_FLOOR,
+    V21_ACTIVE_COMPARISON_GOVERNING_METRIC,
+    V21_ACTIVE_COMPARISON_TIE_TOL,
     V21_ACTIVE_SHORTLIST_CAP,
     V21_ALL_CONTROL_ARMS,
     V21_CHALLENGER_ABS_TOL,
     V21_CHALLENGER_REL_TOL,
     V21_ENGINE_MATCHED_HARD_CONTROLS,
     V21_FROZEN_GATE_SPECS,
+    V21_FROZEN_EFFORT,
+    V21_PANEL_CHECK_FIELDS,
     V21_HARD_MAX_INPUT_TOKENS,
     V21_HISTORICAL_STAGE05_CONTROLS,
     V21_MAX_OUTPUT_TOKENS,
@@ -319,6 +323,16 @@ def _compute_executable_code_sha256() -> str:
     return digest.hexdigest()
 
 
+def _public_panel_commitment(manifest: dict[str, Any]) -> dict[str, Any]:
+    checks = {key: manifest.get(key) is True for key in V21_PANEL_CHECK_FIELDS}
+    return {
+        "manifest_sha256": manifest["manifest_sha256"],
+        "secret_commitment_sha256": manifest["secret_commitment_sha256"],
+        **checks,
+        "distinct_from_prior_commitments": all(checks.values()),
+    }
+
+
 def build_v21_frozen_release_manifest_payload(
     *,
     v21_split: dict[str, Any],
@@ -346,13 +360,6 @@ def build_v21_frozen_release_manifest_payload(
         raise RuntimeError("Family overlap detected when building v2.1 frozen release manifest!")
 
     b_ref = NumericalBudget(max_perts=2)
-    distinct_commit = bool(
-        v21_panel_manifest.get(
-            "distinct_from_prior_commitments",
-            v21_panel_manifest.get("distinct_from_stage05_and_v20", True),
-        )
-    )
-
     core_payload: dict[str, Any] = {
         "schema_version": "hegel_v21_frozen_release_manifest_v2_dialectical",
         "executable_code_sha256": _compute_executable_code_sha256(),
@@ -376,12 +383,12 @@ def build_v21_frozen_release_manifest_payload(
             "split_sha256": str(v21_split.get("split_sha256") or v21_split.get("assignment_sha256")),
         },
         "v21_eval_panel_commitment": {
-            "manifest_sha256": str(v21_panel_manifest["manifest_sha256"]),
-            "secret_commitment_sha256": str(v21_panel_manifest["secret_commitment_sha256"]),
-            "distinct_from_prior_commitments": distinct_commit,
+            **_public_panel_commitment(v21_panel_manifest),
             "eval_models_committed": len(pilot_10b) + len(final_15),
         },
         "frozen_v21_thresholds_and_stopping_rules": {
+            "frozen_effort": V21_FROZEN_EFFORT,
+            "execution_floor_arms": list(V21_PAID_SIX_ARMS + V21_ALL_CONTROL_ARMS),
             "pinned_codex_account": PINNED_CODEX_ACCOUNT,
             "pilot10b_global_cli_launch_cap": 240,
             "final15_global_cli_launch_cap": 360,
@@ -401,6 +408,8 @@ def build_v21_frozen_release_manifest_payload(
                 "uncertainty_factors": [float(x) for x in V21_UNCERTAINTY_FACTORS],
                 "mixed_corner_full_2_pow_k_up_to": 4,
                 "persistent_prospective_veto": True,
+                "active_comparison_governing_metric": V21_ACTIVE_COMPARISON_GOVERNING_METRIC,
+                "active_comparison_tie_tol": V21_ACTIVE_COMPARISON_TIE_TOL,
             },
             "residual_focused_joint_native_rules": {
                 "residual_rms_rel_threshold": 0.10,
@@ -890,7 +899,7 @@ def reconcile_v21_live_launch_ledger(
     }
 
 
-def _v21_deterministic_parity_responder(prompt: str, slot_meta: dict[str, Any]) -> dict[str, Any]:
+def _v21_deterministic_parity_responder(prompt: str, _slot_meta: dict[str, Any]) -> dict[str, Any]:
     """
     Zero-paid deterministic responder for `--mode zero_paid_admission` mock parity:
       - Verifies zero `BIOMD` leak and zero `TRUNCATION_MARKER` inside `prompt`.
@@ -903,20 +912,23 @@ def _v21_deterministic_parity_responder(prompt: str, slot_meta: dict[str, Any]) 
     if TRUNCATION_MARKER in prompt:
         raise RuntimeError("Mock responder caught mid-object TRUNCATION_MARKER in rendered v2.1 prompt!")
 
-    arm = str(slot_meta.get("arm", ""))
-    slot = int(slot_meta.get("slot", 0))
     marker = "EPISODE_CONTEXT_JSON:\n"
     if marker not in prompt:
         raise RuntimeError("Missing EPISODE_CONTEXT_JSON marker in v2.1 prompt")
     body_line = prompt.split(marker, 1)[1].split("\n", 1)[0]
-    ctx = json.loads(body_line)  # Must succeed strictly without fallback!
+    ctx = json.loads(body_line)
+    arm = ctx["arm"]
+    slot = ctx["slot"]
 
     inc_card = ctx.get("incumbent_candidate")
     chal_cards = ctx.get("challenger_candidates") or []
     extra_cards = ctx.get("additional_ranked_archive_candidates") or []
     all_cards = ([inc_card] if inc_card else []) + list(chal_cards) + list(extra_cards)
 
-    prims = ctx.get("top_common_primitives") or []
+    prims = [
+        {key: value for key, value in primitive.items() if key != "residual_corr"}
+        for primitive in ctx.get("top_common_primitives", [])
+    ]
     avail_probes = ctx.get("available_legal_probes") or []
     pure_sp = (ctx.get("public_scaffold") or {}).get("pure_reaction_species") or []
     bound_sp = (ctx.get("public_scaffold") or {}).get("boundary_species") or []
@@ -944,16 +956,7 @@ def _v21_deterministic_parity_responder(prompt: str, slot_meta: dict[str, Any]) 
                     "parent_candidate_id": inc_card["candidate_id"] if inc_card else "scaffold",
                     "explains_observation": "coupled_residual",
                     "prospective_contrast": "joint_pair_vs_incumbent",
-                    "reactions": [
-                        {
-                            "reactants": r["reactants"],
-                            "products": r["products"],
-                            "declared_modifiers": r.get("declared_modifiers", []),
-                            "kinetic_kind": r["kinetic_kind"],
-                            "km_mult": r.get("km_mult", 1.0),
-                        }
-                        for r in (pa, pb)
-                    ],
+                    "reactions": [pa, pb],
                 })
             if prims:
                 p0 = prims[min(slot, len(prims) - 1)]
@@ -963,15 +966,7 @@ def _v21_deterministic_parity_responder(prompt: str, slot_meta: dict[str, Any]) 
                     "parent_candidate_id": inc_card["candidate_id"] if inc_card else "scaffold",
                     "explains_observation": "baseline",
                     "prospective_contrast": "single_rxn_rival",
-                    "reactions": [
-                        {
-                            "reactants": p0["reactants"],
-                            "products": p0["products"],
-                            "declared_modifiers": p0.get("declared_modifiers", []),
-                            "kinetic_kind": p0["kinetic_kind"],
-                            "km_mult": p0.get("km_mult", 1.0),
-                        }
-                    ],
+                    "reactions": [p0],
                 })
             elif pure_sp:
                 src_sp = bound_sp[0] if bound_sp else pure_sp[0]
@@ -1001,7 +996,6 @@ def _v21_deterministic_parity_responder(prompt: str, slot_meta: dict[str, Any]) 
             }
             if arm in LLM_PROBE_CHOICE_ARMS and avail_probes:
                 out["choose_probe_condition_id"] = avail_probes[min(slot, len(avail_probes) - 1)]["condition_id"]
-        out["ablate_modifiers"] = []
     else:
         if arm in HARD_TMINUS_ARMS:
             elig_cards = [
@@ -1022,7 +1016,8 @@ def _v21_deterministic_parity_responder(prompt: str, slot_meta: dict[str, Any]) 
             out["selected_candidate_id"] = inc_card["candidate_id"] if inc_card else (
                 all_cards[0]["candidate_id"] if all_cards else "C0"
             )
-        out["ablate_modifiers"] = []
+        if arm not in STATIC_PREPROBE1_ARMS:
+            out["final_edit_reactions"] = []
 
     return out
 
@@ -1165,6 +1160,8 @@ def _run_v21_worker_cell_with_broker(task: dict[str, Any], pipe_broker: V21PipeO
 
     if kind == "paid":
         if mode == "pilot10b_live":
+            if effort != V21_FROZEN_EFFORT:
+                raise ValueError(f"Pilot-10B live requires frozen effort {V21_FROZEN_EFFORT!r}")
             acct = os.environ.get("CODEX_ROUTER_ACCOUNT", "").strip()
             if acct != PINNED_CODEX_ACCOUNT:
                 raise RuntimeError(
@@ -1765,6 +1762,8 @@ def _execute_cells_out_of_process_and_score(
             cell = verified_cells[(mid, a_name)]
             pred_xml = cell["pred_xml"]
             sc = score_locked_submission(t_xml, p_xml, pred_xml, sedml, panel, reject_inert=True)
+            sc["official_f1_with_modifiers"] = sc["primary_f1_with_mod"]
+            sc["official_hidden_smape"] = sc["primary_heldout_smape"]
             mod_audit = audit_modifier_mismatch(t_xml, p_xml, pred_xml)
             slot_logs = cell.get("llm_slot_logs", [])
             diag = cell.get("diagnostics", {})
@@ -1885,6 +1884,8 @@ def run_v21_pipeline(
                 "BLOCKED: --mode pilot10b_live is STRICTLY gated behind --authorize-pilot10b-spend! "
                 "Refusing to fire live paid calls without explicit authorization."
             )
+        if effort != V21_FROZEN_EFFORT:
+            raise ValueError(f"Pilot-10B live requires frozen effort {V21_FROZEN_EFFORT!r}")
         acct = os.environ.get("CODEX_ROUTER_ACCOUNT", "").strip()
         if acct != PINNED_CODEX_ACCOUNT:
             raise RuntimeError(
@@ -1933,6 +1934,9 @@ def run_v21_pipeline(
     fold_a_set = set(split_v1["fold_a_5"])
     hmac_secret_hex = _load_or_create_v21_checkpoint_hmac_secret()
     v21_manifest_for_commit = v21_panel_pack.get("manifest", v21_panel_pack)
+    panel_commitment = _public_panel_commitment(v21_manifest_for_commit)
+    if mode == "pilot10b_live" and not panel_commitment["distinct_from_prior_commitments"]:
+        raise RuntimeError("Pilot-10B requires successful Stage 0.5 and v2.0 panel commitment comparisons")
     release_manifest_receipt = ensure_or_verify_v21_frozen_release_manifest(
         v21_split=v21_split,
         v21_panel_manifest=v21_manifest_for_commit,
@@ -1962,8 +1966,6 @@ def run_v21_pipeline(
             syn_report = run_v21_synthetic_admission_suite()
             syn_report["release_manifest_sha256"] = release_manifest_sha
             _atomic_write_json(syn_dir / "v21_synthetic_admission_report.json", syn_report)
-            if not syn_report.get("all_passed", False):
-                raise RuntimeError(f"v2.1 synthetic architectural-leverage admission FAILED: {syn_report}")
 
         # Evaluate Pilot-10A panels & truth action-menu shadow check (0 paid calls!)
         p10a_manifest_path = eff_ckpt_dir.parent / "clock5_12_pilot10a_v21_check_panel_manifest.json"
@@ -2032,7 +2034,6 @@ def run_v21_pipeline(
                 f"Input token cap >= 7000 violated: {run_res['max_slot_estimated_input_tokens']}"
             )
 
-        v21_manifest_obj = v21_panel_pack.get("manifest", v21_panel_pack)
         summary = {
             "version": "v2.1",
             "architecture": "counterexample_driven_dialectical_synthesis_no_tplus",
@@ -2059,16 +2060,7 @@ def run_v21_pipeline(
                 "zero_family_overlap": True,
                 "split_sha256": v21_split.get("split_sha256") or v21_split.get("assignment_sha256"),
             },
-            "v21_eval_panel_commitment": {
-                "manifest_sha256": v21_manifest_obj.get("manifest_sha256"),
-                "secret_commitment_sha256": v21_manifest_obj.get("secret_commitment_sha256"),
-                "distinct_from_prior_commitments": bool(
-                    v21_manifest_obj.get(
-                        "distinct_from_prior_commitments",
-                        v21_manifest_obj.get("distinct_from_stage05_and_v20", True),
-                    )
-                ),
-            },
+            "v21_eval_panel_commitment": panel_commitment,
             "synthetic_architectural_leverage_admission": syn_report,
             "pilot10a_truth_shadow_audit": {
                 "models_checked": shadow_audit["models_checked"],
@@ -2100,6 +2092,7 @@ def run_v21_pipeline(
             "aggregates_pilot10a_mock_and_controls": run_res["aggregates"],
             "zero_paid_admission_all_passed": bool(
                 (skip_synthetic_in_smoke or (syn_report is not None and syn_report.get("all_passed", False)))
+                and panel_commitment["distinct_from_prior_commitments"]
                 and len(saturated_controls) == 0
                 and truth_fv == 0
                 and run_res["identifier_leak_count"] == 0
@@ -2118,6 +2111,8 @@ def run_v21_pipeline(
             f"all_passed={summary['zero_paid_admission_all_passed']} (wall={summary['total_wall_sec']}s)",
             flush=True,
         )
+        if syn_report is not None and syn_report.get("all_passed") is not True:
+            raise RuntimeError(f"Synthetic admission failed; zero-paid parity and failure evidence saved to {out_path}")
         return summary
 
     # Mode == "pilot10b_live" (strictly gated above!)
@@ -2174,19 +2169,18 @@ def run_v21_pipeline(
         max_global_launches=240,
     )
 
-    distinct_commit = bool(
-        v21_manifest_obj.get("distinct_from_prior_commitments", v21_manifest_obj.get("distinct_from_stage05_and_v20", True))
-    )
     ledger_rec = run_10b.get("launch_ledger_reconciliation") or {}
     integrity_flags = {
         "truth_false_vetoes": truth_fv_10b,
         "uncharged_calls": int(run_10b["uncharged_calls"]),
-        "launch_ledger_reconciled": bool(ledger_rec.get("reconciled_ok", False)),
+        "launch_ledger_reconciled": ledger_rec.get("reconciled_ok") is True,
+        "effort": effort,
+        **{key: panel_commitment[key] for key in V21_PANEL_CHECK_FIELDS},
         "identifier_leak_count": int(run_10b["identifier_leak_count"]),
         "stale_finalist_count": int(run_10b["stale_finalist_count"]),
         "mid_object_truncation_count": int(run_10b["mid_object_truncation_count"]),
         "deferred_scoring_enforced": True,
-        "distinct_secret_commitment": distinct_commit,
+        "distinct_secret_commitment": panel_commitment["distinct_from_prior_commitments"],
         "account_enforced": PINNED_CODEX_ACCOUNT if run_10b["only_zl_account"] else "ACCOUNT_MISMATCH",
         "hidden_score_feedback_before_lock": False,
         "cross_arm_state_leakage": False,
@@ -2211,6 +2205,7 @@ def run_v21_pipeline(
         "deferred_scoring_enforced": True,
         "inventory": inv,
         "v21_frozen_release_manifest": release_manifest_receipt,
+        "v21_eval_panel_commitment": panel_commitment,
         "hidden_panel_manifest": v21_manifest_obj,
         "pilot10b_truth_shadow_audit": shadow_10b,
         "aggregates_pilot_10b": run_10b["aggregates"],

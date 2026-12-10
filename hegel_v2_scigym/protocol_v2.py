@@ -2320,11 +2320,11 @@ def build_v21_frozen_eval_panels(
         "secret_commitment_sha256": v21_commitment,
         "stage05_commitment_checked": stage05_commitment is not None,
         "distinct_from_stage05_commitment": (
-            (v21_commitment != stage05_commitment) if stage05_commitment is not None else True
+            (v21_commitment != stage05_commitment) if stage05_commitment is not None else False
         ),
         "clock5_12_v20_commitment_checked": v20_commitment is not None,
         "distinct_from_clock5_12_v20_commitment": (
-            (v21_commitment != v20_commitment) if v20_commitment is not None else True
+            (v21_commitment != v20_commitment) if v20_commitment is not None else False
         ),
         "v21_split_sha256": split_sha,
         "splits_included": list(splits_to_build),

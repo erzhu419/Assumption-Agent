@@ -1324,6 +1324,7 @@ def check_stoichiometric_subspace_feasibility(
             "num_signed_reactions": 0,
             "cone_columns": 0,
             "worst_window": None,
+            "window_evaluations": [],
         }
 
     S = info["stoichiometry_matrix"]  # [|F|, |R|]
@@ -1346,10 +1347,12 @@ def check_stoichiometric_subspace_feasibility(
     windows_tested = 0
     worst_rel = 0.0
     worst_win: dict[str, Any] | None = None
+    evaluations: list[dict[str, Any]] = []
 
     for tr_idx, tr in enumerate(observed_trajs):
         if not isinstance(tr, dict):
             continue
+        t_arr = None
         if "time" in tr:
             try:
                 t_arr = np.asarray(tr["time"], dtype=np.float64)
@@ -1365,6 +1368,8 @@ def check_stoichiometric_subspace_feasibility(
         except Exception:
             continue
         if mat.ndim != 2 or mat.shape[0] < 3 or not np.all(np.isfinite(mat)):
+            continue
+        if t_arr is not None and len(t_arr) != len(mat):
             continue
 
         jit_map = tr.get("numerical_jitter")
@@ -1403,18 +1408,28 @@ def check_stoichiometric_subspace_feasibility(
             windows_tested += 1
             if S_cone.shape[1] == 0:
                 rel = 1.0
+                residual = d_vec
             else:
-                _, rnorm = nnls(S_cone, d_vec)
+                weights, rnorm = nnls(S_cone, d_vec)
                 eff_res = max(0.0, float(rnorm) - 20.0 * jit_norm)
                 rel = float(eff_res / max(d_norm, 1e-12))
-            if rel > worst_rel:
+                residual = d_vec - S_cone @ weights
+            result = {
+                "traj_idx": tr_idx,
+                "condition_id": str(tr.get("condition_id", "")),
+                "window": [int(a_i), int(b_i)],
+                "t_start": float(t_arr[a_i]) if t_arr is not None else None,
+                "t_end": float(t_arr[b_i]) if t_arr is not None else None,
+                "support_species": sorted(F),
+                "rel_residual": round(rel, 6),
+                "tested": True,
+                "violated": bool(rel > rel_tol),
+                "status": "violated" if rel > rel_tol else "pass",
+            }
+            evaluations.append(result)
+            if worst_win is None or rel > worst_rel:
                 worst_rel = rel
-                worst_win = {
-                    "traj_idx": tr_idx,
-                    "condition_id": str(tr.get("condition_id", f"traj_{tr_idx}")),
-                    "window": [int(a_i), int(b_i)],
-                    "rel_residual": round(rel, 6),
-                }
+                worst_win = dict(result, residual_by_species=dict(zip(F, map(float, residual))))
 
     if windows_tested == 0:
         status = "untested"
@@ -1442,6 +1457,7 @@ def check_stoichiometric_subspace_feasibility(
         "num_signed_reactions": len(signed_indices),
         "cone_columns": int(S_cone.shape[1]),
         "worst_window": worst_win,
+        "window_evaluations": evaluations,
     }
 
 
@@ -1466,21 +1482,29 @@ def verify_witness_repair_minimality(
     """
     child_list = list(child_rxns)
     parent_list = list(parent_rxns)
+    from hegel_v2_scigym.v21_compiler import make_v21_reaction_exec_key
+
+    parent_keys = [make_v21_reaction_exec_key(r) for r in parent_list]
 
     if added_edit_indices is None:
-        p_reprs = {repr(r) for r in parent_list}
-        edit_indices = [i for i, r in enumerate(child_list) if repr(r) not in p_reprs]
+        edit_indices = [i for i, r in enumerate(child_list) if make_v21_reaction_exec_key(r) not in parent_keys]
     else:
         edit_indices = sorted({int(i) for i in added_edit_indices if 0 <= int(i) < len(child_list)})
 
     edit_set = set(edit_indices)
     k = len(edit_indices)
+    kept_keys = [make_v21_reaction_exec_key(r) for i, r in enumerate(child_list) if i not in edit_set]
+    if sorted(parent_keys) != sorted(kept_keys):
+        return {
+            "is_minimal": False, "exhaustive_minimality_proven": False, "minimality_inconclusive": False,
+            "proper_subedits_tested": 0, "edit_cardinality": k, "minimal_counterexample_subedit": None,
+            "parent_preserving_additive": False, "minimality_scope": "parent_reactions_removed_or_replaced",
+        }
 
     def _default_check(trial_rxns: list[dict[str, Any]]) -> bool:
         from hegel_v2_scigym.v21_compiler import compile_v21_reactions_to_sbml
 
-        base_rxns = [r for idx, r in enumerate(child_list) if idx not in edit_set]
-        parent_xml, _ = compile_v21_reactions_to_sbml(partial_xml, base_rxns) if base_rxns else (partial_xml, [])
+        parent_xml, _ = compile_v21_reactions_to_sbml(partial_xml, parent_list) if parent_list else (partial_xml, [])
         c_cons_loc = cons_cert
         c_caus_loc = causal_cert
         if c_cons_loc is None and observations:
@@ -1492,7 +1516,7 @@ def verify_witness_repair_minimality(
                 if len(ovs) == 1:
                     perts.append((next(iter(ovs.keys())), str(ob.get("condition_id", "")), ob))
             c_caus_loc = certify_perturbation_causal_cone_cliff(parent_xml, observations[0], perts, require_jitter=False)
-        added_trial = [r for r in trial_rxns if r not in base_rxns]
+        added_trial = [r for r in trial_rxns if make_v21_reaction_exec_key(r) not in parent_keys]
         res = check_edit_bundle_against_witnesses(
             parent_xml,
             added_trial,
@@ -1610,8 +1634,7 @@ def verify_witness_repair_minimality(
 
     for sub_sz in sizes_to_test:
         for sub_tuple in itertools.combinations(edit_indices, sub_sz):
-            sub_keep = set(sub_tuple)
-            trial = [r for idx, r in enumerate(child_list) if (idx not in edit_set) or (idx in sub_keep)]
+            trial = parent_list + [child_list[i] for i in sub_tuple]
             tested += 1
             sub_outcome, _ = _invoke_check_tristate(trial)
             if sub_outcome == "resolves" and counterexample is None:
