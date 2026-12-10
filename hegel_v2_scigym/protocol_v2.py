@@ -1774,15 +1774,33 @@ def score_locked_submission(
 # 8. Clock 5-12 Independent Frozen Pilot-10 Evaluator & Full-Menu Shadow Audit
 # ---------------------------------------------------------------------------
 
+def _valid_sha256_hex(val: Any) -> str | None:
+    """Returns canonical lowercase 64-char hex SHA-256 string or None if missing/malformed."""
+    if not isinstance(val, str):
+        return None
+    s = val.strip().lower()
+    if len(s) != 64 or any(ch not in "0123456789abcdef" for ch in s):
+        return None
+    return s
+
+
 def _load_stage05_commitment_if_present() -> str | None:
-    """Reads the historical Stage 0.5 secret commitment SHA-256 if present on disk."""
+    """Reads the historical Stage 0.5 secret commitment SHA-256 if present and valid on disk."""
     stage05_secret_path = PRIVATE_ORACLE_SECRET_DIR / "stage05_admission_panel_secret.json"
     if stage05_secret_path.exists():
-        data = json.loads(stage05_secret_path.read_text(encoding="utf-8"))
-        if "commitment_sha256" in data:
-            return str(data["commitment_sha256"])
-        if "secret_hex" in data:
-            return hashlib.sha256(str(data["secret_hex"]).encode("utf-8")).hexdigest()
+        try:
+            data = json.loads(stage05_secret_path.read_text(encoding="utf-8"))
+        except Exception:
+            data = None
+        if isinstance(data, dict):
+            if "commitment_sha256" in data:
+                valid = _valid_sha256_hex(data.get("commitment_sha256"))
+                if valid is not None:
+                    return valid
+            if "secret_hex" in data:
+                raw_sec = data.get("secret_hex")
+                if isinstance(raw_sec, str) and len(raw_sec.strip()) >= 32:
+                    return hashlib.sha256(raw_sec.strip().encode("utf-8")).hexdigest()
     stage05_ev_path = (
         WORKTREE_ROOT
         / "workflow"
@@ -1794,8 +1812,10 @@ def _load_stage05_commitment_if_present() -> str | None:
     if stage05_ev_path.exists():
         try:
             ev = json.loads(stage05_ev_path.read_text(encoding="utf-8"))
-            if "hidden_panel_secret_commitment_sha256" in ev:
-                return str(ev["hidden_panel_secret_commitment_sha256"])
+            if isinstance(ev, dict) and "hidden_panel_secret_commitment_sha256" in ev:
+                valid = _valid_sha256_hex(ev.get("hidden_panel_secret_commitment_sha256"))
+                if valid is not None:
+                    return valid
         except Exception:
             pass
     return None
@@ -2224,14 +2244,22 @@ def build_frozen_v21_source_split(
 
 
 def _load_clock5_12_v20_commitment_if_present() -> str | None:
-    """Reads the historical Clock 5-12 v2.0 Pilot-10A secret commitment SHA-256 if present on disk."""
+    """Reads the historical Clock 5-12 v2.0 Pilot-10A secret commitment SHA-256 if present and valid on disk."""
     v20_secret_path = PRIVATE_ORACLE_SECRET_DIR / "clock5_12_paired_eval_secret.json"
     if v20_secret_path.exists():
-        data = json.loads(v20_secret_path.read_text(encoding="utf-8"))
-        if "commitment_sha256" in data:
-            return str(data["commitment_sha256"])
-        if "secret_hex" in data:
-            return hashlib.sha256(str(data["secret_hex"]).encode("utf-8")).hexdigest()
+        try:
+            data = json.loads(v20_secret_path.read_text(encoding="utf-8"))
+        except Exception:
+            data = None
+        if isinstance(data, dict):
+            if "commitment_sha256" in data:
+                valid = _valid_sha256_hex(data.get("commitment_sha256"))
+                if valid is not None:
+                    return valid
+            if "secret_hex" in data:
+                raw_sec = data.get("secret_hex")
+                if isinstance(raw_sec, str) and len(raw_sec.strip()) >= 32:
+                    return hashlib.sha256(raw_sec.strip().encode("utf-8")).hexdigest()
     v20_manifest_path = (
         WORKTREE_ROOT
         / "workflow"
@@ -2242,8 +2270,10 @@ def _load_clock5_12_v20_commitment_if_present() -> str | None:
     if v20_manifest_path.exists():
         try:
             mf = json.loads(v20_manifest_path.read_text(encoding="utf-8"))
-            if "secret_commitment_sha256" in mf:
-                return str(mf["secret_commitment_sha256"])
+            if isinstance(mf, dict) and "secret_commitment_sha256" in mf:
+                valid = _valid_sha256_hex(mf.get("secret_commitment_sha256"))
+                if valid is not None:
+                    return valid
         except Exception:
             pass
     return None

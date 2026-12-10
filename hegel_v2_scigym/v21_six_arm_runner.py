@@ -798,14 +798,7 @@ class V21CurrentConditionArchive:
             existing_ent = self.active_by_cid.get(existing_cid)
             entry = dict(entry)
             entry["candidate_id"] = existing_cid
-            if (
-                existing_ent is not None
-                and existing_ent.get("admitted_condition_digest") == self.current_digest
-                and float(existing_ent["score"]) <= float(entry["score"]) + 1e-12
-            ):
-                # Keep better-or-equal fit of the exact same executable structure on the exact same digest
-                # so prior verified refit/polish XML lineage is never clobbered by identical-score re-registration.
-                return existing_ent
+            merged_chain: list[str] = []
             if existing_ent is not None and str(existing_ent.get("exec_hash", "")) == eh:
                 merged_chain = list(
                     existing_ent.get("lineage_xml_sha256s")
@@ -817,8 +810,19 @@ class V21CurrentConditionArchive:
                 ):
                     if sha_item and sha_item not in merged_chain:
                         merged_chain.append(sha_item)
-                if merged_chain:
-                    entry["lineage_xml_sha256s"] = merged_chain
+            if (
+                existing_ent is not None
+                and existing_ent.get("admitted_condition_digest") == self.current_digest
+                and float(existing_ent["score"]) <= float(entry["score"]) + 1e-12
+            ):
+                # Keep better-or-equal fit of the exact same executable structure on the exact same digest.
+                # Merge incoming verified refit/repair XML lineage ONLY when both entries produced the exact
+                # same realized XML (`xml_sha256` match), preventing unkept XMLs from claiming lock lineage!
+                if merged_chain and str(entry.get("xml_sha256", "")) == str(existing_ent.get("xml_sha256", "")):
+                    existing_ent["lineage_xml_sha256s"] = merged_chain
+                return existing_ent
+            if merged_chain:
+                entry["lineage_xml_sha256s"] = merged_chain
             self.active_by_cid[existing_cid] = entry
             self.history_by_composite_key[(eh, self.current_digest)] = entry
             return entry
@@ -4907,6 +4911,9 @@ def run_v21_paid_six_arm_episode(
 
     def _sync_incumbent_and_challengers(
         prospective_check: dict[str, Any] | None = None,
+        *,
+        tournament_phase: str = "slot_sync",
+        probe_condition_id: str | None = None,
     ) -> None:
         nonlocal incumbent_cid, challenger_cids
         cur_list = archive.get_current_candidates()
@@ -4959,6 +4966,8 @@ def run_v21_paid_six_arm_episode(
                 incumbent_cid = chal_cand["candidate_id"]
                 incumbent_displacement_log.append({
                     "digest": archive.current_digest,
+                    "phase": tournament_phase,
+                    "condition_id": probe_condition_id,
                     "old_incumbent_id": old_id,
                     "old_incumbent_exec_hash": old_exec_hash,
                     "old_incumbent_xml_sha256": old_xml_sha,
@@ -5588,7 +5597,11 @@ def run_v21_paid_six_arm_episode(
                 post_refit_pair_entries=post_refit_pair_ents, current_digest=archive.current_digest,
                 vetoed_challenger_pairs=vetoed_challenger_pairs,
             )
-            _sync_incumbent_and_challengers(prospective_check=prosp_err_now)
+            _sync_incumbent_and_challengers(
+                prospective_check=prosp_err_now,
+                tournament_phase="post_probe_tournament",
+                probe_condition_id=(new_obs["condition_id"] if new_obs else None),
+            )
             post_inc = archive.get_by_cid_current(incumbent_cid)
             post_probe_inc_hash = post_inc["exec_hash"] if post_inc else None
 
@@ -5605,6 +5618,8 @@ def run_v21_paid_six_arm_episode(
             )
             if opaque_broker.probe_log:
                 opaque_broker.probe_log[-1]["realized_update"] = realized_upd
+                opaque_broker.probe_log[-1]["post_probe_winner_exec_key"] = post_probe_inc_hash
+                opaque_broker.probe_log[-1]["current_condition_digest"] = archive.current_digest
             if arm in DECISION_ACTIVE_ARMS:
                 active_probe_receipts.append({
                     "slot": slot,
@@ -6597,6 +6612,8 @@ def evaluate_v21_pilot10b_gates(
 
         model_outcomes = set()
         receipts = diag.get("active_probe_receipts", [])
+        disp_log = diag.get("incumbent_displacement_log")
+        probe_log = f_cell.get("probe_log") if isinstance(f_cell.get("probe_log"), list) else diag.get("probe_log")
         for receipt in receipts if isinstance(receipts, list) else [None]:
             prospective = receipt.get("prospective") if isinstance(receipt, dict) else None
             update = receipt.get("realized_update") if isinstance(receipt, dict) else None
@@ -6612,16 +6629,76 @@ def evaluate_v21_pilot10b_gates(
                     or receipt.get("active_outcome_kind") != outcome
                     or receipt.get("post_probe_winner_exec_key") != update.get("post_probe_winner_exec_key")
                     or update.get("active_discrimination_qualified") is not True
-                    or update.get("active_outcome_kind") != outcome):
+                    or update.get("active_outcome_kind") != outcome
+                    or outcome not in ("qualified_challenger_flip", "qualified_incumbent_confirmation")):
                 inconclusive_probe_count += 1
                 continue
+
+            # Codex Round 5 P0 closure: reconcile active-probe receipt with BOTH `probe_log` AND
+            # `incumbent_displacement_log` so a contradictory/unrelated tournament winner NEVER earns credit!
+            post_digest = update.get("current_condition_digest")
+            expected_winner = update.get("post_probe_winner_exec_key")
+            inc_refit_key = (update.get("refits") or {}).get("incumbent", {}).get("post_refit_exec_key")
+            inc_keys_allowed = {prospective.get("incumbent_exec_key"), inc_refit_key} - {None, ""}
+
+            if not isinstance(disp_log, list) or not isinstance(probe_log, list):
+                inconclusive_probe_count += 1
+                continue
+
+            pl_matches = [
+                p for p in probe_log
+                if isinstance(p, dict)
+                and p.get("condition_id") == receipt.get("condition_id")
+                and p.get("status", "ok") == "ok"
+            ]
+            if len(pl_matches) != 1:
+                inconclusive_probe_count += 1
+                continue
+            pl_entry = pl_matches[0]
+            pl_upd = pl_entry.get("realized_update")
+            pl_prosp = pl_entry.get("prospective")
+            pl_winner = pl_entry.get("post_probe_winner_exec_key", expected_winner)
+            if (not isinstance(pl_upd, dict)
+                    or pl_winner != expected_winner
+                    or pl_upd.get("current_condition_digest") != post_digest
+                    or pl_upd.get("post_probe_winner_exec_key") != expected_winner
+                    or pl_upd.get("active_outcome_kind") != outcome
+                    or pl_upd.get("active_discrimination_qualified") is not True
+                    or pl_upd.get("probe_flipped_pair_decision") is not (outcome == "qualified_challenger_flip")):
+                inconclusive_probe_count += 1
+                continue
+            if isinstance(pl_prosp, dict) and (
+                pl_prosp.get("action") != prospective.get("action")
+                or pl_prosp.get("incumbent_exec_key") != prospective.get("incumbent_exec_key")
+                or pl_prosp.get("challenger_exec_key") != prospective.get("challenger_exec_key")
+            ):
+                inconclusive_probe_count += 1
+                continue
+
+            digest_disps = [
+                d for d in disp_log
+                if isinstance(d, dict) and d.get("digest") == post_digest
+            ]
+            immediate_probe_disps = [
+                d for d in digest_disps
+                if d.get("phase") == "post_probe_tournament"
+                or (d.get("phase") is None and d.get("condition_id") in (None, receipt.get("condition_id")))
+            ]
             if outcome == "qualified_challenger_flip":
+                if (len(immediate_probe_disps) != 1
+                        or immediate_probe_disps[0].get("new_incumbent_exec_hash") != expected_winner
+                        or immediate_probe_disps[0].get("old_incumbent_exec_hash") not in inc_keys_allowed):
+                    inconclusive_probe_count += 1
+                    continue
                 probe_flips += 1
-            elif outcome == "qualified_incumbent_confirmation":
-                probe_confirmations += 1
             else:
-                inconclusive_probe_count += 1
-                continue
+                if any(
+                    d.get("new_incumbent_exec_hash") != expected_winner
+                    for d in immediate_probe_disps
+                ):
+                    inconclusive_probe_count += 1
+                    continue
+                probe_confirmations += 1
             model_outcomes.add(outcome)
         if model_outcomes:
             active_disc_models.append(mid)

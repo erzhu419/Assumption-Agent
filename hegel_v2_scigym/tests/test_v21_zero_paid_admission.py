@@ -1543,12 +1543,34 @@ def _passing_v21_gate_inputs(n_models=10):
                 "score": {"locked": True, "valid_scaffold": True, "baseline_runnable": True, "execution_ok": True, "official_f1_with_modifiers": 0.20, "official_hidden_smape": 0.25},
                 "diagnostics": {"auto_scaffold_fallback": False},
             }
+        act_rec = _test_active_receipt() if idx < 5 else None
         arms_d["Hegel_v2_Full"] = {
             "relabeled_locked_xml_sha256": "2" * 64,
             "locked_xml_sha256": "2" * 64,
             "score": {"locked": True, "valid_scaffold": True, "baseline_runnable": True, "execution_ok": True, "official_f1_with_modifiers": 0.32, "official_hidden_smape": 0.14},
+            "probe_log": [
+                {
+                    "slot": 1,
+                    "condition_id": act_rec["condition_id"],
+                    "status": "ok",
+                    "prospective": act_rec["prospective"],
+                    "realized_update": act_rec["realized_update"],
+                    "post_probe_winner_exec_key": act_rec["post_probe_winner_exec_key"],
+                    "current_condition_digest": act_rec["realized_update"]["current_condition_digest"],
+                }
+            ] if act_rec is not None else [],
             "diagnostics": {
                 "auto_scaffold_fallback": False,
+                "incumbent_displacement_log": [
+                    {
+                        "digest": act_rec["realized_update"]["current_condition_digest"],
+                        "phase": "post_probe_tournament",
+                        "condition_id": act_rec["condition_id"],
+                        "old_incumbent_exec_hash": "incumbent-refit",
+                        "new_incumbent_exec_hash": act_rec["post_probe_winner_exec_key"],
+                        "reason": "earned_current_condition_fit_improvement",
+                    }
+                ] if act_rec is not None else [],
                 "witness_repair_receipts": [
                     {
                         "predeclared_parent_and_witness_bound": True,
@@ -1577,7 +1599,7 @@ def _passing_v21_gate_inputs(n_models=10):
                         "lock_xml_lineage_chain": ["2" * 64],
                     }
                 ] if idx < 7 else [],
-                "active_probe_receipts": [_test_active_receipt()] if idx < 5 else [],
+                "active_probe_receipts": [act_rec] if act_rec is not None else [],
             },
             "modifier_mismatch_audit": {"num_missing_truth_rpm": 2, "exact_match": 1, "details": []},
         }
@@ -3970,7 +3992,33 @@ def test_active_gate_rechecks_realized_comparison_and_tournament(favored, winner
             layer.update(active_discrimination_qualified=True, active_outcome_kind="qualified_incumbent_confirmation")
     records, mids, flags = _passing_v21_gate_inputs()
     for record in records:
-        record["arms"]["Hegel_v2_Full"]["diagnostics"]["active_probe_receipts"] = [receipt]
+        full_cell = record["arms"]["Hegel_v2_Full"]
+        full_cell["diagnostics"]["active_probe_receipts"] = [receipt]
+        full_cell["probe_log"] = [
+            {
+                "slot": 1,
+                "condition_id": receipt["condition_id"],
+                "status": "ok",
+                "prospective": receipt["prospective"],
+                "realized_update": receipt["realized_update"],
+                "post_probe_winner_exec_key": receipt["post_probe_winner_exec_key"],
+                "current_condition_digest": receipt["realized_update"]["current_condition_digest"],
+            }
+        ]
+        full_cell["diagnostics"]["incumbent_displacement_log"] = (
+            [
+                {
+                    "digest": receipt["realized_update"]["current_condition_digest"],
+                    "phase": "post_probe_tournament",
+                    "condition_id": receipt["condition_id"],
+                    "old_incumbent_exec_hash": "incumbent-refit",
+                    "new_incumbent_exec_hash": receipt["post_probe_winner_exec_key"],
+                    "reason": "earned_current_condition_fit_improvement",
+                }
+            ]
+            if outcome == "qualified_challenger_flip"
+            else []
+        )
     report = evaluate_v21_pilot10b_gates(records, expected_model_ids=mids, integrity_flags=flags)
     gate = report["gates"]["mechanism_receipts"]
     assert gate["qualified_active_models"] == (mids if qualified else [])
@@ -4051,4 +4099,130 @@ def test_archive_register_preserves_refit_xml_lineage_on_reregistration() -> Non
     updated = arch.register(dup_better)
     assert updated["xml_sha256"] == "4" * 64
     assert updated["lineage_xml_sha256s"] == ["1" * 64, "2" * 64, "4" * 64]
+
+    # Codex R5 P1-2: Equal-score incoming refit collision merges repair's Slot-0 SHA BEFORE early return!
+    arch2 = V21CurrentConditionArchive("d1")
+    pruned_first = {
+        "candidate_id": "C2", "valid": True, "admitted_condition_digest": "d1",
+        "exec_key": ek, "exec_hash": eh, "xml_sha256": "8" * 64, "score": 0.04,
+    }
+    arch2.register(pruned_first)
+    repair_refit_same_score = {
+        "candidate_id": "C5", "valid": True, "admitted_condition_digest": "d1",
+        "exec_key": ek, "exec_hash": eh, "xml_sha256": "8" * 64, "score": 0.04,
+        "lineage_xml_sha256s": ["7" * 64, "8" * 64],
+    }
+    kept2 = arch2.register(repair_refit_same_score)
+    assert kept2["candidate_id"] == "C2"
+    assert "7" * 64 in kept2["lineage_xml_sha256s"]
+    assert "8" * 64 in kept2["lineage_xml_sha256s"]
+
+
+@pytest.mark.parametrize("contradiction", [
+    "displacement_third_winner",
+    "displacement_missing_for_flip",
+    "probe_log_third_winner",
+    "probe_log_missing",
+    "confirmation_contradicted_by_displacement",
+])
+def test_r5_p0_active_receipt_contradicting_tournament_logs_returns_hold(contradiction: str) -> None:
+    """Codex R5 P0 regression: internally consistent active receipts contradicted by probe/displacement logs MUST HOLD."""
+    records, mids, flags = _passing_v21_gate_inputs()
+    for record in records:
+        full = record["arms"]["Hegel_v2_Full"]
+        if not full["diagnostics"]["active_probe_receipts"]:
+            continue
+        if contradiction == "displacement_third_winner":
+            full["diagnostics"]["incumbent_displacement_log"][0]["new_incumbent_exec_hash"] = "unrelated-third-winner"
+        elif contradiction == "displacement_missing_for_flip":
+            full["diagnostics"]["incumbent_displacement_log"] = []
+        elif contradiction == "probe_log_third_winner":
+            full["probe_log"][0]["post_probe_winner_exec_key"] = "unrelated-third-winner"
+            full["probe_log"][0]["realized_update"] = dict(
+                full["probe_log"][0]["realized_update"], post_probe_winner_exec_key="unrelated-third-winner"
+            )
+        elif contradiction == "probe_log_missing":
+            full["probe_log"] = []
+        elif contradiction == "confirmation_contradicted_by_displacement":
+            conf = _test_active_receipt("incumbent")
+            full["diagnostics"]["active_probe_receipts"] = [conf]
+            full["probe_log"] = [{
+                "slot": 1, "condition_id": conf["condition_id"], "status": "ok",
+                "prospective": conf["prospective"], "realized_update": conf["realized_update"],
+                "post_probe_winner_exec_key": conf["post_probe_winner_exec_key"],
+            }]
+            full["diagnostics"]["incumbent_displacement_log"] = [{
+                "digest": conf["realized_update"]["current_condition_digest"],
+                "old_incumbent_exec_hash": "incumbent-refit",
+                "new_incumbent_exec_hash": "unrelated-third-winner",
+                "reason": "earned_current_condition_fit_improvement",
+            }]
+    report = evaluate_v21_pilot10b_gates(records, expected_model_ids=mids, integrity_flags=flags)
+    assert report["gates"]["mechanism_receipts"]["qualified_active_models"] == []
+    assert report["all_gates_pass"] is False
+    assert report["verdict"].startswith("HOLD")
+
+
+def test_r5_p1_reversible_six_external_kinetic_species_rejected_and_four_roundtrips() -> None:
+    """Codex R5 P1-1 regression: reversible reactions exceeding the 4-modifier cap fail pass 1 rather than round-trip."""
+    all_sp = ["S0", "S1", "E1", "E2", "E3", "E4", "E5", "E6"]
+    meds = {s: 1.0 for s in all_sp}
+    rx_six = {
+        "reactants": ["S0"],
+        "products": ["S1"],
+        "reversible": True,
+        "kinetic_spec": {
+            "kind": "reversible_mass_action",
+            "fwd_terms": [["E1", 1], ["E2", 1], ["E3", 1]],
+            "rev_terms": [["E4", 1], ["E5", 1], ["E6", 1]],
+        },
+        "declared_modifiers": [],
+    }
+    norm6, status6 = normalize_v21_reaction_spec(rx_six, all_sp, all_sp, [], meds, set())
+    assert norm6 is None and status6 == "modifier_arity_exceeds_cap"
+
+    # A legal 4-modifier reversible reaction (2 external forward + 2 external reverse) normalizes and round-trips cleanly.
+    rx_four = {
+        "reactants": ["S0"],
+        "products": ["S1"],
+        "reversible": True,
+        "kinetic_spec": {
+            "kind": "reversible_mass_action",
+            "fwd_terms": [["E1", 1], ["E2", 1]],
+            "rev_terms": [["E3", 1], ["E4", 1]],
+        },
+        "declared_modifiers": [],
+    }
+    norm4, status4 = normalize_v21_reaction_spec(rx_four, all_sp, all_sp, [], meds, set())
+    assert norm4 is not None and status4 == "ok" and len(norm4["declared_modifiers"]) == 4
+    card4 = serialize_v21_reaction_for_prompt(norm4)
+    rt4, status_rt4 = normalize_v21_reaction_spec(card4, all_sp, all_sp, [], meds, set())
+    assert rt4 is not None and status_rt4 == "ok"
+    assert make_v21_reaction_exec_key(rt4) == make_v21_reaction_exec_key(norm4)
+
+
+def test_r5_p1_malformed_or_null_historical_commitments_rejected(monkeypatch) -> None:
+    """Codex R5 P1-3 regression: JSON null / 'None' / malformed historical commitments MUST return None (not checked)."""
+    from hegel_v2_scigym import protocol_v2 as pv2
+
+    assert pv2._valid_sha256_hex(None) is None
+    assert pv2._valid_sha256_hex("None") is None
+    assert pv2._valid_sha256_hex("abc123") is None
+    assert pv2._valid_sha256_hex("z" * 64) is None
+    assert pv2._valid_sha256_hex("a" * 64) == "a" * 64
+
+    bad_payloads = [
+        json.dumps({"commitment_sha256": None}),
+        json.dumps({"commitment_sha256": "None"}),
+        json.dumps({"secret_hex": None}),
+        json.dumps({"hidden_panel_secret_commitment_sha256": None}),
+        json.dumps({"secret_commitment_sha256": None}),
+        "{malformed-json",
+    ]
+    for raw_bad in bad_payloads:
+        monkeypatch.setattr(Path, "exists", lambda self: True)
+        monkeypatch.setattr(Path, "read_text", lambda self, encoding="utf-8", _p=raw_bad: _p)
+        assert pv2._load_stage05_commitment_if_present() is None
+        assert pv2._load_clock5_12_v20_commitment_if_present() is None
+
 

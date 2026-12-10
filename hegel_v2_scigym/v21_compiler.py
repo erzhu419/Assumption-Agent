@@ -587,6 +587,8 @@ def normalize_v21_reaction_spec(
     )
     if declared_mods is None:
         return None, mod_status
+    if len(declared_mods) > 4:
+        return None, "modifier_arity_exceeds_cap"
 
     r_tup = tuple(sp for sp, _ in reactants)
     p_tup = tuple(sp for sp, _ in products)
