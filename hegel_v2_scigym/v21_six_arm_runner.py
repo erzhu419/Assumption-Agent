@@ -817,12 +817,18 @@ class V21CurrentConditionArchive:
             ):
                 # Keep better-or-equal fit of the exact same executable structure on the exact same digest.
                 # Merge incoming verified refit/repair XML lineage ONLY when both entries produced the exact
-                # same realized XML (`xml_sha256` match), preventing unkept XMLs from claiming lock lineage!
-                if merged_chain and str(entry.get("xml_sha256", "")) == str(existing_ent.get("xml_sha256", "")):
-                    existing_ent["lineage_xml_sha256s"] = merged_chain
+                # same realized XML (`xml_sha256` match), keeping the active `xml_sha256` LAST in the chain!
+                cur_sha = str(existing_ent.get("xml_sha256", ""))
+                if merged_chain and cur_sha and str(entry.get("xml_sha256", "")) == cur_sha:
+                    existing_ent["lineage_xml_sha256s"] = [s for s in merged_chain if s != cur_sha] + [cur_sha]
                 return existing_ent
             if merged_chain:
-                entry["lineage_xml_sha256s"] = merged_chain
+                new_sha = str(entry.get("xml_sha256", ""))
+                entry["lineage_xml_sha256s"] = (
+                    [s for s in merged_chain if s != new_sha] + [new_sha]
+                    if new_sha
+                    else merged_chain
+                )
             self.active_by_cid[existing_cid] = entry
             self.history_by_composite_key[(eh, self.current_digest)] = entry
             return entry
@@ -5862,8 +5868,8 @@ def run_v21_paid_six_arm_episode(
                 if winner is not None
                 else []
             )
-            if relabeled_locked_sha256 and relabeled_locked_sha256 not in winner_lineage_shas and winner is not None:
-                winner_lineage_shas.append(relabeled_locked_sha256)
+            if relabeled_locked_sha256 and winner is not None:
+                winner_lineage_shas = [s for s in winner_lineage_shas if s != relabeled_locked_sha256] + [relabeled_locked_sha256]
             winner_lineage_set = set(winner_lineage_shas)
             for wr in witness_repair_receipts:
                 if (
@@ -6679,22 +6685,29 @@ def evaluate_v21_pilot10b_gates(
                 d for d in disp_log
                 if isinstance(d, dict) and d.get("digest") == post_digest
             ]
-            immediate_probe_disps = [
+            # Codex R5 Pass 2 P0 closure:
+            # 1. Any displacement naming `receipt["condition_id"]` on `post_digest` (even if labeled `slot_sync`)
+            #    MUST be reconciled so a same-condition third winner cannot hide behind `phase="slot_sync"`.
+            # 2. Any `post_probe_tournament` displacement on `post_digest` MUST match `receipt["condition_id"]`
+            #    (a displacement naming a DIFFERENT probe condition cannot validate this receipt!).
+            # 3. Un-tagged displacements (`phase is None and condition_id is None`) on `post_digest` are reconciled.
+            same_cond_disps = [
                 d for d in digest_disps
-                if d.get("phase") == "post_probe_tournament"
-                or (d.get("phase") is None and d.get("condition_id") in (None, receipt.get("condition_id")))
+                if d.get("condition_id") == receipt.get("condition_id")
+                or (d.get("phase") is None and d.get("condition_id") is None)
             ]
             if outcome == "qualified_challenger_flip":
-                if (len(immediate_probe_disps) != 1
-                        or immediate_probe_disps[0].get("new_incumbent_exec_hash") != expected_winner
-                        or immediate_probe_disps[0].get("old_incumbent_exec_hash") not in inc_keys_allowed):
+                if (len(same_cond_disps) != 1
+                        or same_cond_disps[0].get("phase") not in ("post_probe_tournament", None)
+                        or same_cond_disps[0].get("new_incumbent_exec_hash") != expected_winner
+                        or same_cond_disps[0].get("old_incumbent_exec_hash") not in inc_keys_allowed):
                     inconclusive_probe_count += 1
                     continue
                 probe_flips += 1
             else:
                 if any(
                     d.get("new_incumbent_exec_hash") != expected_winner
-                    for d in immediate_probe_disps
+                    for d in same_cond_disps
                 ):
                     inconclusive_probe_count += 1
                     continue

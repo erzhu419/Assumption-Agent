@@ -4114,16 +4114,19 @@ def test_archive_register_preserves_refit_xml_lineage_on_reregistration() -> Non
     }
     kept2 = arch2.register(repair_refit_same_score)
     assert kept2["candidate_id"] == "C2"
-    assert "7" * 64 in kept2["lineage_xml_sha256s"]
-    assert "8" * 64 in kept2["lineage_xml_sha256s"]
+    # Active/locked SHA MUST stay at the end of the merged lineage chain for gate verification (Codex R5 Pass 2 P1-2)!
+    assert kept2["lineage_xml_sha256s"] == ["7" * 64, "8" * 64]
 
 
 @pytest.mark.parametrize("contradiction", [
     "displacement_third_winner",
     "displacement_missing_for_flip",
+    "displacement_different_condition_for_flip",
+    "displacement_slot_sync_same_condition_third_winner",
     "probe_log_third_winner",
     "probe_log_missing",
     "confirmation_contradicted_by_displacement",
+    "confirmation_contradicted_by_slot_sync_same_condition",
 ])
 def test_r5_p0_active_receipt_contradicting_tournament_logs_returns_hold(contradiction: str) -> None:
     """Codex R5 P0 regression: internally consistent active receipts contradicted by probe/displacement logs MUST HOLD."""
@@ -4136,6 +4139,17 @@ def test_r5_p0_active_receipt_contradicting_tournament_logs_returns_hold(contrad
             full["diagnostics"]["incumbent_displacement_log"][0]["new_incumbent_exec_hash"] = "unrelated-third-winner"
         elif contradiction == "displacement_missing_for_flip":
             full["diagnostics"]["incumbent_displacement_log"] = []
+        elif contradiction == "displacement_different_condition_for_flip":
+            full["diagnostics"]["incumbent_displacement_log"][0]["condition_id"] = "DIFFERENT_PROBE"
+        elif contradiction == "displacement_slot_sync_same_condition_third_winner":
+            full["diagnostics"]["incumbent_displacement_log"].append({
+                "digest": full["diagnostics"]["incumbent_displacement_log"][0]["digest"],
+                "phase": "slot_sync",
+                "condition_id": full["diagnostics"]["active_probe_receipts"][0]["condition_id"],
+                "old_incumbent_exec_hash": "incumbent-refit",
+                "new_incumbent_exec_hash": "unrelated-third-winner",
+                "reason": "earned_current_condition_fit_improvement",
+            })
         elif contradiction == "probe_log_third_winner":
             full["probe_log"][0]["post_probe_winner_exec_key"] = "unrelated-third-winner"
             full["probe_log"][0]["realized_update"] = dict(
@@ -4143,7 +4157,7 @@ def test_r5_p0_active_receipt_contradicting_tournament_logs_returns_hold(contrad
             )
         elif contradiction == "probe_log_missing":
             full["probe_log"] = []
-        elif contradiction == "confirmation_contradicted_by_displacement":
+        elif contradiction in ("confirmation_contradicted_by_displacement", "confirmation_contradicted_by_slot_sync_same_condition"):
             conf = _test_active_receipt("incumbent")
             full["diagnostics"]["active_probe_receipts"] = [conf]
             full["probe_log"] = [{
@@ -4151,12 +4165,16 @@ def test_r5_p0_active_receipt_contradicting_tournament_logs_returns_hold(contrad
                 "prospective": conf["prospective"], "realized_update": conf["realized_update"],
                 "post_probe_winner_exec_key": conf["post_probe_winner_exec_key"],
             }]
-            full["diagnostics"]["incumbent_displacement_log"] = [{
+            disp_item = {
                 "digest": conf["realized_update"]["current_condition_digest"],
                 "old_incumbent_exec_hash": "incumbent-refit",
                 "new_incumbent_exec_hash": "unrelated-third-winner",
                 "reason": "earned_current_condition_fit_improvement",
-            }]
+            }
+            if contradiction == "confirmation_contradicted_by_slot_sync_same_condition":
+                disp_item["phase"] = "slot_sync"
+                disp_item["condition_id"] = conf["condition_id"]
+            full["diagnostics"]["incumbent_displacement_log"] = [disp_item]
     report = evaluate_v21_pilot10b_gates(records, expected_model_ids=mids, integrity_flags=flags)
     assert report["gates"]["mechanism_receipts"]["qualified_active_models"] == []
     assert report["all_gates_pass"] is False
@@ -4215,6 +4233,8 @@ def test_r5_p1_malformed_or_null_historical_commitments_rejected(monkeypatch) ->
         json.dumps({"commitment_sha256": None}),
         json.dumps({"commitment_sha256": "None"}),
         json.dumps({"secret_hex": None}),
+        json.dumps({"secret_hex": "not-valid-hex-secret-of-length-greater-than-32-chars!!"}),
+        json.dumps({"secret_hex": "a" * 64, "commitment_sha256": "b" * 64}),  # Stale cached digest mismatch!
         json.dumps({"hidden_panel_secret_commitment_sha256": None}),
         json.dumps({"secret_commitment_sha256": None}),
         "{malformed-json",
