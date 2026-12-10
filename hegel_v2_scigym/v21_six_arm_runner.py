@@ -6685,29 +6685,33 @@ def evaluate_v21_pilot10b_gates(
                 d for d in disp_log
                 if isinstance(d, dict) and d.get("digest") == post_digest
             ]
-            # Codex R5 Pass 2 P0 closure:
-            # 1. Any displacement naming `receipt["condition_id"]` on `post_digest` (even if labeled `slot_sync`)
-            #    MUST be reconciled so a same-condition third winner cannot hide behind `phase="slot_sync"`.
-            # 2. Any `post_probe_tournament` displacement on `post_digest` MUST match `receipt["condition_id"]`
-            #    (a displacement naming a DIFFERENT probe condition cannot validate this receipt!).
-            # 3. Un-tagged displacements (`phase is None and condition_id is None`) on `post_digest` are reconciled.
-            same_cond_disps = [
+            # A tournament row on this digest can contradict the receipt even if it names another condition.
+            condition_id = receipt.get("condition_id")
+            probe_tournament_disps = [
                 d for d in digest_disps
-                if d.get("condition_id") == receipt.get("condition_id")
+                if d.get("phase") == "post_probe_tournament"
+                or d.get("condition_id") == condition_id
                 or (d.get("phase") is None and d.get("condition_id") is None)
             ]
             if outcome == "qualified_challenger_flip":
-                if (len(same_cond_disps) != 1
-                        or same_cond_disps[0].get("phase") not in ("post_probe_tournament", None)
-                        or same_cond_disps[0].get("new_incumbent_exec_hash") != expected_winner
-                        or same_cond_disps[0].get("old_incumbent_exec_hash") not in inc_keys_allowed):
+                if len(probe_tournament_disps) != 1:
+                    inconclusive_probe_count += 1
+                    continue
+                disp = probe_tournament_disps[0]
+                phase = disp.get("phase")
+                allowed_conditions = (condition_id,) if phase == "post_probe_tournament" else (condition_id, None)
+                if (phase not in ("post_probe_tournament", None)
+                        or disp.get("condition_id") not in allowed_conditions
+                        or disp.get("old_incumbent_exec_hash") not in inc_keys_allowed
+                        or disp.get("new_incumbent_exec_hash") != expected_winner):
                     inconclusive_probe_count += 1
                     continue
                 probe_flips += 1
             else:
                 if any(
                     d.get("new_incumbent_exec_hash") != expected_winner
-                    for d in same_cond_disps
+                    or d.get("condition_id") not in (condition_id, None)
+                    for d in probe_tournament_disps
                 ):
                     inconclusive_probe_count += 1
                     continue

@@ -43,6 +43,7 @@ import numpy as np
 import pytest
 import roadrunner
 
+from hegel_v2_scigym import protocol_v2 as pv2
 from hegel_v2_scigym.datasets import audit_source_only_inventory, iter_source_instances
 from hegel_v2_scigym.llm_interface import (
     PINNED_CODEX_ACCOUNT,
@@ -1530,7 +1531,7 @@ def _test_active_receipt(favored="challenger", *, winner=None, failed_refits=Fal
             "active_discrimination_qualified": update["active_discrimination_qualified"]}
 
 
-def _passing_v21_gate_inputs(n_models=10):
+def _passing_v21_gate_inputs(n_models=10, *, active_favored="challenger"):
     edit, edit_sha = _prefit_edit_commitment([{
         "reactants": ["S0"], "products": ["S1"], "kinetic_spec": {"kind": "mass_action", "kinetic_terms": [["S0", 1]]}
     }])
@@ -1543,7 +1544,7 @@ def _passing_v21_gate_inputs(n_models=10):
                 "score": {"locked": True, "valid_scaffold": True, "baseline_runnable": True, "execution_ok": True, "official_f1_with_modifiers": 0.20, "official_hidden_smape": 0.25},
                 "diagnostics": {"auto_scaffold_fallback": False},
             }
-        act_rec = _test_active_receipt() if idx < 5 else None
+        act_rec = _test_active_receipt(active_favored) if idx < 5 else None
         arms_d["Hegel_v2_Full"] = {
             "relabeled_locked_xml_sha256": "2" * 64,
             "locked_xml_sha256": "2" * 64,
@@ -1570,7 +1571,7 @@ def _passing_v21_gate_inputs(n_models=10):
                         "new_incumbent_exec_hash": act_rec["post_probe_winner_exec_key"],
                         "reason": "earned_current_condition_fit_improvement",
                     }
-                ] if act_rec is not None else [],
+                ] if act_rec is not None and act_rec["active_outcome_kind"] == "qualified_challenger_flip" else [],
                 "witness_repair_receipts": [
                     {
                         "predeclared_parent_and_witness_bound": True,
@@ -4181,6 +4182,34 @@ def test_r5_p0_active_receipt_contradicting_tournament_logs_returns_hold(contrad
     assert report["verdict"].startswith("HOLD")
 
 
+@pytest.mark.parametrize(("favored", "foreign_winner"), [
+    pytest.param("challenger", "unrelated-third-winner", id="flip-extra-tournament-third-winner"),
+    pytest.param("incumbent", "unrelated-third-winner", id="confirmation-sole-tournament-third-winner"),
+    pytest.param("incumbent", "incumbent-refit", id="confirmation-sole-tournament-matching-winner"),
+])
+def test_r5_p0_other_condition_tournament_on_receipt_digest_forces_hold(favored, foreign_winner) -> None:
+    records, mids, flags = _passing_v21_gate_inputs(active_favored=favored)
+    baseline = evaluate_v21_pilot10b_gates(records, expected_model_ids=mids, integrity_flags=flags)
+    assert baseline["gates"]["mechanism_receipts"]["qualified_active_models"] == mids[:5]
+    assert baseline["verdict"] == "GO_FINAL_15_360_CALLS"
+
+    for record in records:
+        diag = record["arms"]["Hegel_v2_Full"]["diagnostics"]
+        for receipt in diag["active_probe_receipts"]:
+            diag["incumbent_displacement_log"].append({
+                "digest": receipt["realized_update"]["current_condition_digest"],
+                "phase": "post_probe_tournament",
+                "condition_id": "DIFFERENT_PROBE",
+                "old_incumbent_exec_hash": "incumbent-refit",
+                "new_incumbent_exec_hash": foreign_winner,
+            })
+    report = evaluate_v21_pilot10b_gates(records, expected_model_ids=mids, integrity_flags=flags)
+    mechanism = report["gates"]["mechanism_receipts"]
+    assert mechanism["qualified_active_models"] == []
+    assert mechanism["inconclusive_active_probe_count"] == 5
+    assert report["verdict"] == "HOLD_CLOSE_V21_AT_PILOT10B"
+
+
 def test_r5_p1_reversible_six_external_kinetic_species_rejected_and_four_roundtrips() -> None:
     """Codex R5 P1-1 regression: reversible reactions exceeding the 4-modifier cap fail pass 1 rather than round-trip."""
     all_sp = ["S0", "S1", "E1", "E2", "E3", "E4", "E5", "E6"]
@@ -4221,8 +4250,6 @@ def test_r5_p1_reversible_six_external_kinetic_species_rejected_and_four_roundtr
 
 def test_r5_p1_malformed_or_null_historical_commitments_rejected(monkeypatch) -> None:
     """Codex R5 P1-3 regression: JSON null / 'None' / malformed historical commitments MUST return None (not checked)."""
-    from hegel_v2_scigym import protocol_v2 as pv2
-
     assert pv2._valid_sha256_hex(None) is None
     assert pv2._valid_sha256_hex("None") is None
     assert pv2._valid_sha256_hex("abc123") is None
@@ -4246,3 +4273,69 @@ def test_r5_p1_malformed_or_null_historical_commitments_rejected(monkeypatch) ->
         assert pv2._load_clock5_12_v20_commitment_if_present() is None
 
 
+_V20_PUBLIC_MANIFEST = (
+    pv2.WORKTREE_ROOT / "workflow/04_execution/clock5_12_pilot10/clock5_12_pilot10_frozen_panel_manifest.json"
+)
+_STAGE05_PUBLIC_EVIDENCE = (
+    pv2.WORKTREE_ROOT / "workflow/03_diagnosis/batch_002_stage05_0llm_controls/evidence/scigym_stage05_0llm_controls.json"
+)
+
+
+@pytest.fixture
+def historical_json_files(monkeypatch):
+    files = {}
+    monkeypatch.setattr(Path, "exists", lambda path: path in files)
+    monkeypatch.setattr(Path, "read_text", lambda path, encoding="utf-8": json.dumps(files[path]))
+    return files
+
+
+@pytest.mark.parametrize(("secret", "hashed_text", "valid"), [
+    pytest.param("AB" * 32, "ab" * 32, False, id="uppercase-secret-lowercase-digest"),
+    pytest.param("AB" * 32, "AB" * 32, True, id="uppercase-secret-literal-digest"),
+    pytest.param(" " + "ab" * 32, "ab" * 32, False, id="leading-space"),
+])
+def test_r5_p1_secret_commitment_hashes_exact_hex_text(historical_json_files, secret, hashed_text, valid) -> None:
+    digest = hashlib.sha256(hashed_text.encode("utf-8")).hexdigest()
+    path = pv2.PRIVATE_ORACLE_SECRET_DIR / "clock5_12_paired_eval_secret.json"
+    historical_json_files[path] = {"secret_hex": secret, "commitment_sha256": digest}
+    assert pv2._load_clock5_12_v20_commitment_if_present() == (digest if valid else None)
+
+
+@pytest.mark.parametrize(("loader", "secret_name", "public_path", "field"), [
+    pytest.param(pv2._load_clock5_12_v20_commitment_if_present, "clock5_12_paired_eval_secret.json",
+                 _V20_PUBLIC_MANIFEST, "secret_commitment_sha256", id="v20-production-manifest"),
+    pytest.param(pv2._load_stage05_commitment_if_present, "stage05_admission_panel_secret.json",
+                 _STAGE05_PUBLIC_EVIDENCE, "hidden_panel_secret_commitment_sha256", id="stage05-evidence"),
+])
+@pytest.mark.parametrize("public_value", ["f" * 64, None], ids=["disagrees", "malformed"])
+def test_r5_p1_private_secret_checked_against_public_evidence(
+    historical_json_files, loader, secret_name, public_path, field, public_value,
+) -> None:
+    secret = "ab" * 32
+    historical_json_files[pv2.PRIVATE_ORACLE_SECRET_DIR / secret_name] = {"secret_hex": secret}
+    assert loader() == hashlib.sha256(secret.encode("utf-8")).hexdigest()
+    historical_json_files[public_path] = {field: public_value}
+    assert loader() is None
+
+
+def test_r5_p1_v20_public_manifests_must_agree_without_private_secret(historical_json_files) -> None:
+    legacy_path = _V20_PUBLIC_MANIFEST.with_name("frozen_pilot10_panel_manifest.json")
+    historical_json_files[legacy_path] = {"secret_commitment_sha256": "a" * 64}
+    assert pv2._load_clock5_12_v20_commitment_if_present() == "a" * 64
+    historical_json_files[_V20_PUBLIC_MANIFEST] = {"secret_commitment_sha256": "a" * 64}
+    assert pv2._load_clock5_12_v20_commitment_if_present() == "a" * 64
+    historical_json_files[legacy_path] = {"secret_commitment_sha256": "b" * 64}
+    assert pv2._load_clock5_12_v20_commitment_if_present() is None
+
+
+def test_r5_p1_checkout_historical_commitments_verified_and_distinct_from_v21() -> None:
+    v21_manifest = json.loads(V21_FROZEN_RELEASE_MANIFEST_PATH.read_text(encoding="utf-8"))
+    v21_commitment = v21_manifest["v21_eval_panel_commitment"]["secret_commitment_sha256"]
+    for commitment, path, field in (
+        (pv2._load_stage05_commitment_if_present(), _STAGE05_PUBLIC_EVIDENCE, "hidden_panel_secret_commitment_sha256"),
+        (pv2._load_clock5_12_v20_commitment_if_present(), _V20_PUBLIC_MANIFEST, "secret_commitment_sha256"),
+    ):
+        assert isinstance(commitment, str) and len(commitment) == 64
+        assert all(ch in "0123456789abcdef" for ch in commitment)
+        assert commitment == json.loads(path.read_text(encoding="utf-8"))[field]
+        assert commitment != v21_commitment
