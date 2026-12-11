@@ -722,6 +722,8 @@ def _reconcile_wire_usage(
     """Cross-check wire usage against CLI receipts and recover single-shot usage on blocked follow-ups."""
     if not isinstance(attestation, Mapping):
         return turn_receipts, usage_conflict, False
+    if attestation.get("requested_model_on_wire") is not None and attestation.get("wire_observation_complete") is False:
+        return turn_receipts, True, False
     if attestation.get("wire_usage_conflict"):
         return turn_receipts, True, False
     raw_wire = attestation.get("wire_usage")
@@ -1081,7 +1083,7 @@ class LiveCodexProposer(ProposerBackend):
                         if gate is None:
                             gate = OneResponse(self.model, self.reasoning_effort, key)
                         attempt = self._run_attempt(request, prompt, env, tmp_dir, gate)
-                        attempt["transport_attestation"] = dict(gate.attestation)
+                        attempt["transport_attestation"] = gate.snapshot_attestation()
                     except (OSError, UnicodeError) as exc:
                         raise failure(ProposerInfraError, f"CLI infrastructure failure: {exc}", index - 1) from exc
                     turn_receipts, usage_conflict = _codex_turn_usage(attempt["transcript"])

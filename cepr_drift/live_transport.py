@@ -52,13 +52,19 @@ class OneResponse:
         self.reasoning_effort = reasoning_effort
         self.lock = threading.Lock()
         self.sent = False
+        self.done = threading.Event()
         self.attestation = {
             "attempt_key": list(attempt_key),
             "requested_model_on_wire": None, "requested_effort_on_wire": None,
             "served_model": None, "provider_request_id": None,
             "effort_attestation_scope": "requested_on_wire",
             "blocked_second_request": False, "wire_usage": None, "wire_usage_conflict": False,
+            "wire_observation_complete": False,
         }
+
+    def snapshot_attestation(self):
+        with self.lock:
+            return dict(self.attestation)
 
     def prepare(self, body, headers):
         if self.model not in PILOT_MODELS or body.get("model") != self.model:
@@ -115,19 +121,24 @@ class OneResponse:
                 client.send_error(422, "Provider input count unavailable or over budget")
                 return
             upstream.request("POST", path, data, forwarded)
-            self.attestation.update(requested_model_on_wire=body["model"],
-                                    requested_effort_on_wire=body["reasoning"]["effort"])
+            with self.lock:
+                self.attestation.update(requested_model_on_wire=body["model"],
+                                        requested_effort_on_wire=body["reasoning"]["effort"])
             response = upstream.getresponse()
-            self.attestation["provider_request_id"] = response.getheader("x-request-id") or response.getheader("request-id")
-            self.attestation["served_model"] = (response.getheader("openai-model") or response.getheader("x-served-model")
-                                                or response.getheader("x-openai-model") or response.getheader("x-model"))
+            with self.lock:
+                self.attestation["provider_request_id"] = response.getheader("x-request-id") or response.getheader("request-id")
+                self.attestation["served_model"] = (response.getheader("openai-model") or response.getheader("x-served-model")
+                                                    or response.getheader("x-openai-model") or response.getheader("x-model"))
             content_type = response.getheader("Content-Type", "text/event-stream")
             client.send_response(response.status)
             client.send_header("Content-Type", content_type)
             client.end_headers()
             self._forward_body(response, content_type, client.wfile)
+            with self.lock:
+                self.attestation["wire_observation_complete"] = True
         finally:
             upstream.close()
+            self.done.set()
 
     def _observe_event(self, data):
         try:
@@ -140,21 +151,22 @@ class OneResponse:
         envelope = obj.get("response", obj)
         if not isinstance(envelope, dict):
             return
-        if isinstance(envelope.get("model"), str) and envelope["model"]:
-            self.attestation["served_model"] = envelope["model"]
-        if obj.get("type") not in (None, "response.completed", "response.incomplete", "response.failed"):
-            return
-        if "usage" in envelope and envelope["usage"] is not None:
-            usage = envelope["usage"]
-            if not isinstance(usage, dict):
-                self.attestation["wire_usage_conflict"] = True
-            else:
-                previous = self.attestation["wire_usage"]
-                if previous is None:
-                    self.attestation["wire_usage"] = usage.copy()
-                # Dict equality would accept a changed token count such as true in place of 1.
-                elif json.dumps(previous, sort_keys=True) != json.dumps(usage, sort_keys=True):
+        with self.lock:
+            if isinstance(envelope.get("model"), str) and envelope["model"]:
+                self.attestation["served_model"] = envelope["model"]
+            if obj.get("type") not in (None, "response.completed", "response.incomplete", "response.failed"):
+                return
+            if "usage" in envelope and envelope["usage"] is not None:
+                usage = envelope["usage"]
+                if not isinstance(usage, dict):
                     self.attestation["wire_usage_conflict"] = True
+                else:
+                    previous = self.attestation["wire_usage"]
+                    if previous is None:
+                        self.attestation["wire_usage"] = usage.copy()
+                    # Dict equality would accept a changed token count such as true in place of 1.
+                    elif json.dumps(previous, sort_keys=True) != json.dumps(usage, sort_keys=True):
+                        self.attestation["wire_usage_conflict"] = True
 
     def _forward_body(self, response, content_type, output):
         if "application/json" in content_type.lower():
@@ -217,3 +229,5 @@ def bounded_provider(cmd, timeout, gate):
         finally:
             server.shutdown()
             thread.join()
+            if gate.sent:
+                gate.done.wait(timeout=min(2.0, timeout))

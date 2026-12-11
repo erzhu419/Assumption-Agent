@@ -478,7 +478,8 @@ def test_reserved_tier_attestation_survives_settlement_and_resume(
     expected = {"attempt_key": settled["attempt_key"], "requested_model_on_wire": "gpt-6.2-astra",
                 "requested_effort_on_wire": "ultra", "effort_attestation_scope": "requested_on_wire",
                 "served_model": served_model, "provider_request_id": response_headers.get("x-request-id"),
-                "blocked_second_request": False, "wire_usage": None, "wire_usage_conflict": False}
+                "blocked_second_request": False, "wire_usage": None, "wire_usage_conflict": False,
+                "wire_observation_complete": True}
     assert settled["transport_attestation"] == expected
     assert report["provenance"]["transport_attestations"] == [expected]
     assert run_benchmark(**options)["provenance"]["transport_attestations"] == [expected]
@@ -628,6 +629,77 @@ def test_wire_fallback_requires_block_and_valid_evidence(
     assert report["spend"]["unreconciled_reservations_proxy"] == ATTEMPT_ALLOWANCE
     assert run_benchmark(**live_stream, checkpoint_jsonl=path)["evidence_sha256"] == report["evidence_sha256"]
     cli.assert_called_once()
+
+
+def test_incomplete_wire_observation_retains_reservation_even_with_valid_cli_receipt(
+        tmp_path, monkeypatch, live_stream):
+    def run_cli(cmd, *, gate, **kwargs):
+        with gate.lock:
+            gate.sent = True
+            gate.attestation.update(
+                requested_model_on_wire=gate.model,
+                requested_effort_on_wire=gate.reasoning_effort,
+                served_model=gate.model,
+                wire_usage={"input_tokens": 13, "output_tokens": 2},
+                wire_observation_complete=False,
+            )
+        return _result(0)
+
+    cli = Mock(side_effect=run_cli)
+    monkeypatch.setattr("cepr_drift.proposers._run_codex", cli)
+    path = tmp_path / "incomplete-wire.jsonl"
+    report = run_benchmark(**live_stream, checkpoint_jsonl=path)
+    assert report["status"] == "halted_integrity_failure" and not report["integrity_ok"]
+    [attempt] = _read_journal(path, episodes=1, attempts=1)
+    assert attempt["usage_conflict"] is True
+    assert attempt["transport_attestation"]["wire_observation_complete"] is False
+    assert report["spend"]["unreconciled_usage_attempts"] == 1
+    assert report["spend"]["unreconciled_reservations_proxy"] == ATTEMPT_ALLOWANCE
+    cli.assert_called_once()
+
+
+def test_bounded_provider_waits_for_delayed_terminal_wire_event(monkeypatch):
+    import threading
+    from cepr_drift.live_transport import bounded_provider
+
+    gate = OneResponse("gpt-6.2-sol", "medium", ("arm", "rule_repo", "1C_micro_repo", 0, 0, 1))
+    second_chunk_released = threading.Event()
+    first_chunk_sent = threading.Event()
+
+    class DelayedSSE:
+        status = 200
+        getheader = {"Content-Type": "text/event-stream"}.get
+
+        def __iter__(self):
+            yield b'event: response.completed\n'
+            yield b'data: {"type":"response.completed","response":{"model":"gpt-6.2-sol","usage":{"input_tokens":13,"output_tokens":2}}}\n'
+            yield b'\n'
+            first_chunk_sent.set()
+            second_chunk_released.wait(timeout=1.0)
+            yield b'event: response.completed\n'
+            yield b'data: {"type":"response.completed","response":{"model":"gpt-6.2-sol","usage":[]}}\n'
+            yield b'\n'
+
+    upstream = Mock()
+    upstream.getresponse.return_value = DelayedSSE()
+    monkeypatch.setattr("cepr_drift.live_transport.HTTPSConnection", Mock(return_value=upstream))
+    handler_thread = threading.Thread(
+        target=gate.dispatch,
+        args=(
+            {"model": "gpt-6.2-sol", "reasoning": {"effort": "medium"}, "input": "hi"},
+            {"Authorization": "Bearer mock-oauth", "ChatGPT-Account-ID": "acct-1"},
+            5.0,
+            Mock(wfile=BytesIO()),
+        ),
+        daemon=True,
+    )
+    with bounded_provider(["codex", "exec"], 5.0, gate):
+        handler_thread.start()
+        assert first_chunk_sent.wait(timeout=1.0)
+        threading.Timer(0.05, second_chunk_released.set).start()
+    snapshot = gate.snapshot_attestation()
+    assert snapshot["wire_observation_complete"] is True
+    assert snapshot["wire_usage_conflict"] is True
 
 
 @pytest.mark.parametrize("status, receipt, allowed", [
