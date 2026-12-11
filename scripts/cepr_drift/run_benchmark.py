@@ -22,6 +22,8 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--model", default="gpt-6.2-sol", help="Model for live_llm mode.")
     parser.add_argument("--reasoning-effort", default="medium", help="Reasoning effort for live_llm mode.")
+    parser.add_argument("--proposer-timeout-sec", type=float,
+                        help="Live timeout per attempt in seconds (default 300 for xhigh/max/ultra, 120 otherwise).")
     parser.add_argument("--checkpoint-jsonl", type=Path, help="Append completed episodes and resume a matching run.")
     parser.add_argument("--rearm-circuit-breaker", action="store_true", help="Resume a checkpoint after its failure circuit has opened.")
     parser.add_argument("--max-consecutive-infra-failures", type=int, default=5)
@@ -31,7 +33,8 @@ def main() -> None:
     report = run_benchmark(
         tracks=args.tracks, max_live_calls=args.max_live_calls, max_spend_proxy=args.max_spend_proxy,
         mode=args.mode, suites=args.suites, arms=arms, seed=args.seed,
-        model=args.model, reasoning_effort=args.reasoning_effort, checkpoint_jsonl=args.checkpoint_jsonl,
+        model=args.model, reasoning_effort=args.reasoning_effort, proposer_timeout_sec=args.proposer_timeout_sec,
+        checkpoint_jsonl=args.checkpoint_jsonl,
         max_consecutive_infra_failures=args.max_consecutive_infra_failures, rearm_circuit_breaker=args.rearm_circuit_breaker,
     )
     json_path, md_path = write_reports(report, args.out)

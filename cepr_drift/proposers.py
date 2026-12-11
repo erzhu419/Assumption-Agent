@@ -108,7 +108,9 @@ def pack_synthesis_prompt(view, active, targets, instruction, sections, *, survi
         "Implement the declared public functions as deterministic sandboxed Python. "
         "Arguments and results are plain data. Call peers via "
         "call_component(component_id, function_name, *args) or their declared module imports. "
-        "No I/O, network, external tools or persistent state. Return one JSON object "
+        "No I/O, network, external tools, persistent state, classes, generator functions (yield), "
+        "leading-underscore names (_helper), or reflection builtins (type, getattr, format). "
+        "Use isinstance for type checks. Return one JSON object "
         'of shape {"edits":{"component_id":"Python source"}}. Omit unchanged components. '
         f"Editable keys: {', '.join(targets)}. {instruction}"
     )

@@ -58,6 +58,19 @@ def _read_journal(path, *, episodes, attempts):
     return usage
 
 
+@pytest.mark.parametrize(("effort", "override", "expected"), [
+    ("medium", None, 120.0), ("xhigh", None, 300.0), ("max", None, 300.0),
+    ("ultra", None, 300.0), ("max", 415.5, 415.5),
+])
+def test_live_proposer_timeout_reaches_process(tmp_path, monkeypatch, live_stream, effort, override, expected):
+    process = Mock(return_value=_result(0))
+    monkeypatch.setattr("cepr_drift.proposers._run_process", process)
+    options = {**live_stream, "max_live_calls": 1, "checkpoint_jsonl": tmp_path / "timeout.jsonl"}
+    run_benchmark(**options, reasoning_effort=effort, proposer_timeout_sec=override)
+    process.assert_called_once()
+    assert process.call_args.kwargs["timeout"] == expected
+
+
 def test_partial_live_resume_never_reissues_completed_calls(tmp_path, monkeypatch, live_stream):
     path = tmp_path / "journal.jsonl"
     mocked = Mock(side_effect=[_result(0), _result(1), KeyboardInterrupt()])
@@ -69,7 +82,7 @@ def test_partial_live_resume_never_reissues_completed_calls(tmp_path, monkeypatc
         f.write(b'{"torn":')
     mocked.reset_mock(side_effect=True)
     mocked.side_effect = [_result(i) for i in range(3, 7)]
-    resumed = run_benchmark(**live_stream, checkpoint_jsonl=path)
+    resumed = run_benchmark(**live_stream, checkpoint_jsonl=path, proposer_timeout_sec=180.0)
     mocked.assert_not_called()
     assert resumed["spend"]["unreconciled_reservations_proxy"] == ATTEMPT_ALLOWANCE
     assert resumed["episodes"][2]["failure_category"] == "provider_transport_outage"

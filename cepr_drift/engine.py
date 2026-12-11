@@ -406,6 +406,8 @@ class HegelCEPREngine:
             return self._result(active, observed, decision, account)
         if not view.public_train_cases:
             if not self._history:
+                if self.enable_support_gate:
+                    return self._fallback(view, active, account, "OUT_OF_SUPPORT", "No verified field policy")
                 return self._result(active, replace(observed, passed=False, soft_score=0.,
                                     trace_summary="No verified field policy"), "REFUTED", account)
             if self.enable_support_gate and decision != "IN_SUPPORT":
@@ -453,6 +455,7 @@ class HegelCEPREngine:
         return self._attempt_repairs(view, proposer, account, active, observed, diagnostic, targets)
 
     def _attempt_repairs(self, view, proposer, account, active, observed, diagnostic, targets):
+        draft = dict(active)
         last = observed
         incumbent_unsafe = not observed.hard_safe
         merge = False
@@ -462,12 +465,12 @@ class HegelCEPREngine:
             prior_edges.update((key, partner) for partner in node.coupled_components if key != partner)
         for attempt in range(MAX_ATTEMPTS):
             response = propose_update(
-                view, proposer, account, active, targets,
+                view, proposer, account, draft, targets,
                 verdict=last, diagnostics=diagnostic,
                 attempt_idx=attempt, allow_coupled_merge=merge,
                 proposal_kind="patch" if self.enable_blanket_cutoff else "global_rewrite",
                 role="prop" if self._history else "solve")
-            candidate = {**active, **response.proposed_components}
+            candidate = {**draft, **response.proposed_components}
             changed = tuple(sorted(k for k in candidate if active[k] != candidate[k]))
             # A sparse edit can name any public component. Follow its downstream
             # edges before executing the local check, including independent modules.
@@ -484,6 +487,7 @@ class HegelCEPREngine:
                 # existing dependency graph connects revision targets.
                 merge = bool(self._history) and any(a != b and a in targets and b in targets
                             for a, b in (*prior_edges, *last.dynamic_edges))
+                draft = candidate
                 continue
             cut = ()
             if self._history and len(changed) >= 2:
@@ -507,6 +511,7 @@ class HegelCEPREngine:
             if diagnostic.get("unavailable"):
                 return self._fallback(view, active, account, "REFUTED", "Repair verification unavailable")
             if diagnostic:
+                draft = candidate
                 continue
             if self._route(graph, view.observable_contexts)[1] != candidate:
                 break
@@ -515,10 +520,12 @@ class HegelCEPREngine:
             if not gate.passed:
                 if gate.reason == "anchor_verification_unavailable":
                     return self._fallback(view, active, account, "REFUTED")
-                commit_retention_updates(self.anchors, self._graph.nodes, gate, view.step_idx,
+                # Keep corroborated anchor evidence while leaving the deployed graph intact.
+                commit_retention_updates(self.anchors, {}, gate, view.step_idx,
                                          batch_digest=view.input_digest(),
                                          observation_digests=view.observation_digests())
                 diagnostic = {"source": "retention", "reason": gate.reason, "hard_violations": gate.hard_breaches}
+                draft = candidate
                 continue
             evidence = self._withdraw(graph, view, active, cut, last) if cut else None
             if cut and evidence is None:

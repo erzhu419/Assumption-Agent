@@ -14,7 +14,7 @@ from cepr_drift.proposers import ControlledProposer, LiveCodexProposer, Proposal
 from cepr_drift.suites import QUEUE_COMPONENT
 from cepr_drift.suites.op_plan import build_op_plan_suite
 from cepr_drift.suites.rule_repo import build_rule_repo_suite
-from cepr_drift.types import HypothesisNode, LogicalGuard, TokenUsage, VerifierVerdict, validate_withdrawal_ticket
+from cepr_drift.types import HypothesisNode, LogicalGuard, TokenUsage, VerifierVerdict, canonical_sha256, validate_withdrawal_ticket
 
 
 def check(ok, signature="rule:mismatch", *, hard_safe=True):
@@ -52,11 +52,67 @@ def test_learned_arms_can_retry_under_identical_public_contract(agent_type, sour
     first, second = backend.requests
     assert [r.attempt_idx for r in backend.requests] == [0, 1]
     assert all(r.public_view.val_slice_verifier is view.val_slice_verifier for r in backend.requests)
+    assert second.active_components == {"rule": "partial"}
     assert second.diagnostics["source"] == source
     assert result.public_verdict.passed and result.cost_entry.context_budget_cap == 6500
     assert not result.withdrawal_count
     if agent_type is HegelCEPREngine:
+        assert second.last_verdict == view.public_verifier(second.active_components)
         assert not first.allow_coupled_merge and not second.allow_coupled_merge
+
+
+def test_sparse_retries_require_withdrawal_for_all_edits_since_the_incumbent():
+    cut = ("filter_eval", "query_planner")
+
+    class SplitRepair(ControlledProposer):
+        def propose(self, request):
+            # Submit the known two-component repair one component at a time.
+            response = super().propose(replace(request, allow_coupled_merge=True))
+            key = cut[request.attempt_idx]
+            return replace(response, proposed_components={key: response.proposed_components[key]})
+
+    engine = HegelCEPREngine()
+    proposer = ControlledProposer()
+    for batch in build_rule_repo_suite()["1C_micro_repo"]:
+        if batch.event_type.startswith("E4"):
+            break
+        engine.run_episode(batch.public_view, proposer)
+    view = batch.public_view
+    incumbent = engine._route(engine._graph, view.observable_contexts)[1]
+    result = engine.run_episode(view, SplitRepair())
+    assert result.public_verdict.passed and result.cost_entry.proposer_attempts == 2
+    assert result.withdrawal_count == 1
+    ticket = engine.withdrawal_tickets[-1]
+    assert ticket.withdrawn_cut == cut
+    failure = engine.receipt_store[ticket.rho_fail]
+    assert failure.node_digest == canonical_sha256(incumbent)
+    assert failure.verdict == view.public_verifier(incumbent)
+
+
+def test_retention_veto_retries_the_screened_draft_and_falls_back_to_the_incumbent():
+    engine = HegelCEPREngine()
+    bootstrap = replace(single_rule(), public_verifier=lambda c: check(True), val_slice_verifier=None)
+    engine.run_episode(bootstrap, Repair([]))
+    learned = replace(bootstrap, step_idx=1, public_train_cases=({"input": 2},),
+                      public_verifier=lambda c: check(c["rule"] == "fit"))
+    engine.run_episode(learned, Repair([{"rule": "fit"}]))
+    graph = engine._graph.copy()
+
+    def fallback(components):
+        assert components == {"rule": "fit"}
+        return {"rule": "stop"}
+
+    drift = replace(learned, step_idx=2, public_train_cases=({"input": 3},),
+                    public_verifier=lambda c: check(c["rule"] == "draft", hard_safe=c["rule"] != "fit"),
+                    safe_fallback=fallback)
+    proposer = Repair([{"rule": "draft"}, {}])
+    result = engine.run_episode(drift, proposer)
+    first, retry = proposer.requests
+    assert first.active_components == {"rule": "fit"} and retry.active_components == {"rule": "draft"}
+    assert retry.diagnostics["source"] == "retention" and retry.last_verdict == check(True)
+    assert result.used_fallback_or_probe and result.components == {"rule": "stop"}
+    assert engine._graph == graph
+    assert engine.anchors[-1].conflict_steps == {2}
 
 
 def test_failed_hard_revalidation_cannot_extend_support_or_return_refuted_code():
@@ -79,7 +135,7 @@ def test_failed_hard_revalidation_cannot_extend_support_or_return_refuted_code()
     assert engine.anchors == anchors and engine._graph.digest(engine._seed, True) == graph
 
 
-def test_all_live_arms_render_identical_rewiring_instructions_and_edit_schema(monkeypatch, simulated_provider_wire):
+def test_all_live_arms_render_identical_execution_abi_and_edit_schema(monkeypatch, simulated_provider_wire):
     batch = build_rule_repo_suite()["1A_etl_api"][0]
     view = batch.public_view
     seed = dict(view.seed_components)
@@ -105,6 +161,10 @@ def test_all_live_arms_render_identical_rewiring_instructions_and_edit_schema(mo
 
     first, schema = delivery[0]
     assert len(delivery) == 10 and all(pair == (first, schema) for pair in delivery)
+    restrictions = first.split("No ", 1)[1].split(".", 1)[0]
+    for rule in ("classes", "yield", "leading-underscore names", "_helper", "type", "getattr", "format"):
+        assert rule in restrictions
+    assert "Use isinstance for type checks" in first
     assert "Cross-component rewiring is allowed on every attempt." in first
     assert "Return sparse edits. Omitted components retain their current implementation." in first
     editable = sorted(seed)
@@ -134,15 +194,23 @@ def test_split_dispatch_never_combines_a_rewire_with_stale_partner():
     assert classify_three_way_routing({"a":[a], "b":[b]}, ctx)[1] == {"a":a, "b":b}
 
 
-def test_only_a_learned_grid_envelope_activates_the_ood_probe():
+def test_empty_history_grid_field_uses_temporary_probe_fallback():
     stream = build_op_plan_suite()["2B_interactive_plan_drift"]
     stress = next(b for b in stream if b.is_ood)
     bootstrap = stream[0].public_view
     direct = replace(stress.public_view, seed_components=bootstrap.seed_components)
     assert direct.probe_interface and direct.safe_fallback
-    cold = HegelCEPREngine().run_episode(direct, ControlledProposer())
-    assert cold.routing_decision == "REFUTED" and not cold.used_fallback_or_probe
-    assert direct.probe_interface.probes_used == 0
+    engine = HegelCEPREngine()
+    cold = engine.run_episode(direct, Repair([]))
+    assert cold.routing_decision == "OUT_OF_SUPPORT" and cold.used_fallback_or_probe
+    assert cold.chosen_action == "probe_assisted_fallback" and direct.probe_interface.probes_used > 0
+    assert "No verified field policy" in cold.public_verdict.trace_summary
+    assert stress.private_oracle(cold.components).hard_safe
+    assert not engine.anchors and not engine.nodes_by_component
+
+
+def test_learned_grid_envelope_routes_field_batches():
+    stream = build_op_plan_suite()["2B_interactive_plan_drift"]
     learned = HegelCEPREngine()
     backend = ControlledProposer()
     for batch in stream:

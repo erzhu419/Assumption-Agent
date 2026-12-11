@@ -391,7 +391,7 @@ def _without_timings(value):
 def run_benchmark(
     mode: str = "controlled_proposer", suites: Sequence[str] = tuple(SUITES),
     arms: Sequence[str] = DEFAULT_ARMS, seed: int = 42, *,
-    model: str = "gpt-6.2-sol", reasoning_effort: str = "medium",
+    model: str = "gpt-6.2-sol", reasoning_effort: str = "medium", proposer_timeout_sec: float | None = None,
     checkpoint_jsonl: Path | str | None = None, max_consecutive_infra_failures: int = 5,
     rearm_circuit_breaker: bool = False, tracks: Sequence[str] | None = None,
     max_live_calls: int | None = None, max_spend_proxy: int | None = None,
@@ -404,6 +404,8 @@ def run_benchmark(
         raise ValueError("max_consecutive_infra_failures must be positive")
     if mode == "live_llm" and (max_live_calls is None or max_spend_proxy is None or checkpoint_jsonl is None):
         raise ValueError("Live blocks require max_live_calls, max_spend_proxy and checkpoint_jsonl")
+    if proposer_timeout_sec is None:
+        proposer_timeout_sec = 300.0 if reasoning_effort in {"xhigh", "max", "ultra"} else 120.0
     for cap in (max_live_calls, max_spend_proxy):
         if cap is not None and (type(cap) is not int or cap < 0):
             raise ValueError("Live ceilings must be nonnegative integers")
@@ -440,7 +442,8 @@ def run_benchmark(
                     clear_compilation_cache()
                     agent = _new_agent(arm)
                     backend = (ControlledProposer() if mode == "controlled_proposer" else
-                               LiveCodexProposer(model=model, reasoning_effort=reasoning_effort))
+                               LiveCodexProposer(model=model, reasoning_effort=reasoning_effort,
+                                                 timeout_sec=proposer_timeout_sec))
                     labels = {"arm_name": arm, "suite_name": suite, "track_name": track}
                     # Complete tracks carry their terminal evidence. Partial tracks replay
                     # only the online controller using the stored proposal journal.

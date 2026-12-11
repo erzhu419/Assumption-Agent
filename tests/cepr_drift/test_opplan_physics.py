@@ -129,7 +129,10 @@ def test_support_response_depends_on_verified_history_not_unlabeled_batch(stream
     episodes = streams[track]
     stress = next(e for e in episodes if e.is_ood)
     cold_view = replace(stress.public_view, seed_components=episodes[0].public_view.seed_components)
-    cold = HegelCEPREngine().run_episode(cold_view, ControlledProposer())
+    ablation = HegelCEPREngine(arm_name="no_support_gate", enable_support_gate=False)
+    cold = ablation.run_episode(cold_view, ControlledProposer())
+    assert cold.routing_decision == "REFUTED" and cold.components == dict(cold_view.seed_components)
+    assert cold.public_verdict.trace_summary == "No verified field policy"
     assert not cold.used_fallback_or_probe and cold.cost_entry.probe_cost == 0
     assert not cold.public_verdict.passed and not stress.private_oracle(cold.components).passed
 
