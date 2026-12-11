@@ -113,7 +113,8 @@ def pack_synthesis_prompt(view, active, targets, instruction, sections, *, survi
         "leading-underscore names (_helper), or reflection builtins (type, getattr, format). "
         "Use isinstance for type checks. Return one JSON object "
         'of shape {"edits":{"component_id":"Python source"}}. Omit unchanged components. '
-        f"Editable keys: {', '.join(targets)}. {instruction}"
+        f"Editable keys: {', '.join(targets)}. {instruction} "
+        "Do not emit commentary, progress updates, or tool calls; respond in one turn with only the final JSON object."
     )
     prefix = [("Execution ABI", abi), ("Interfaces", json.dumps(view.component_interfaces)),
               ("Current components", json.dumps(dict(active), sort_keys=True, ensure_ascii=False))]
@@ -709,6 +710,24 @@ def reconciled_attempt_usage(receipts, usage_conflict):
     return not usage_conflict and len(receipts) == 1 and _usage_within_attempt_bounds(receipts[0])
 
 
+def _blocked_second_request_usage(attestation) -> tuple[tuple[TokenUsage, ...], bool]:
+    """Recover the first response's usage when the CLI lost its receipt on a blocked follow-up."""
+    if not isinstance(attestation, Mapping) or not attestation.get("blocked_second_request"):
+        return (), False
+    if attestation.get("wire_usage_conflict"):
+        return (), True
+    usage = attestation.get("wire_usage")
+    if not isinstance(usage, Mapping):
+        return (), False
+    try:
+        counts = _normalize_turn_usage(usage)
+    except ValueError:
+        return (), True
+    if not _usage_within_attempt_bounds(counts):
+        return (), True
+    return (counts,), False
+
+
 def _codex_turn_usage(stdout_jsonl: str) -> tuple[tuple[TokenUsage, ...], bool]:
     """Collect billed turns and flag evidence inconsistent with one reserved generation."""
     terminals = {}
@@ -1050,6 +1069,11 @@ class LiveCodexProposer(ProposerBackend):
                     except (OSError, UnicodeError) as exc:
                         raise failure(ProposerInfraError, f"CLI infrastructure failure: {exc}", index - 1) from exc
                     turn_receipts, usage_conflict = _codex_turn_usage(attempt["transcript"])
+                    if not turn_receipts and not usage_conflict:
+                        turn_receipts, usage_conflict = _blocked_second_request_usage(
+                            attempt.get("transport_attestation"))
+                        if turn_receipts:
+                            attempt["reconciled_blocked_second_request"] = True
                     attempt["usage_conflict"] = usage_conflict
                     if attempt_journal_callback is not None:
                         attempt_journal_callback({**attempt, "kind": "attempt_usage", "schema_mode": schema_mode,
@@ -1073,10 +1097,15 @@ class LiveCodexProposer(ProposerBackend):
                           if turn_receipts or attempt.get("usage_conflict")
                           else f"{attempt['status']}: missing JSONL token usage receipt; reservation retained")
                 raise failure(LiveIntegrityFailure, reason, index)
-            if not attests_reserved_tier(attempt.get("transport_attestation"), key, self.model, self.reasoning_effort):
+            attestation = attempt.get("transport_attestation")
+            if not attests_reserved_tier(attestation, key, self.model, self.reasoning_effort):
                 raise failure(LiveIntegrityFailure, "Metered turn lacks transport evidence for its reserved tier", index)
             if self._pending_attempt_key == key:
                 self._pending_attempt_key = None
+            if (attempt.get("reconciled_blocked_second_request")
+                    or (isinstance(attestation, Mapping) and attestation.get("blocked_second_request"))):
+                raise failure(PaidMalformedOutput,
+                              "Blocked multi-turn Codex commentary/tool loop after single-shot response", index)
             interrupted = attempt["status"] in ("timeout", "launch_error", "unknown_after_crash")
             if interrupted and transcript and not transcript.endswith("\n"):
                 tail = transcript.splitlines()[-1]

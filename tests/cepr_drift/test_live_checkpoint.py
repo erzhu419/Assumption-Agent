@@ -477,10 +477,147 @@ def test_reserved_tier_attestation_survives_settlement_and_resume(
     assert reservation["attempt_key"] == settled["attempt_key"]
     expected = {"attempt_key": settled["attempt_key"], "requested_model_on_wire": "gpt-6.2-astra",
                 "requested_effort_on_wire": "ultra", "effort_attestation_scope": "requested_on_wire",
-                "served_model": served_model, "provider_request_id": response_headers.get("x-request-id")}
+                "served_model": served_model, "provider_request_id": response_headers.get("x-request-id"),
+                "blocked_second_request": False, "wire_usage": None, "wire_usage_conflict": False}
     assert settled["transport_attestation"] == expected
     assert report["provenance"]["transport_attestations"] == [expected]
     assert run_benchmark(**options)["provenance"]["transport_attestations"] == [expected]
+    cli.assert_called_once()
+
+
+@pytest.fixture
+def dispatch_stream(monkeypatch):
+    upstream = Mock()
+    connect = Mock(return_value=upstream)
+    monkeypatch.setattr("cepr_drift.live_transport.HTTPSConnection", connect)
+
+    def dispatch(gate, usages, *, blocked):
+        frames = []
+        for usage in usages:
+            response = {"id": "resp-first", "model": gate.model, "status": "completed"}
+            if usage is not None:
+                response["usage"] = usage
+            event = {"type": "response.completed", "response": response}
+            frames.append("event: response.completed\r\ndata: " + json.dumps(event) + "\r\n\r\n")
+        body = ("".join(frames) + "data: [DONE]\r\n\r\n").encode()
+        provider = BytesIO(body)
+        provider.status = 200
+        provider.getheader = {"Content-Type": "text/event-stream", "x-request-id": "req-first"}.get
+        upstream.getresponse.return_value = provider
+        wire = {"model": gate.model, "reasoning": {"effort": gate.reasoning_effort}, "input": "fixture"}
+        headers = {"Authorization": "Bearer mock-oauth", "ChatGPT-Account-ID": "fixture"}
+        client = Mock(wfile=BytesIO())
+        connect.reset_mock()
+        gate.dispatch(wire, headers, 10, client)
+        assert client.wfile.getvalue() == body
+        if blocked:
+            with pytest.raises(ValueError, match="already dispatched"):
+                gate.dispatch(wire, headers, 10, client)
+        connect.assert_called_once_with("chatgpt.com", timeout=10)
+        upstream.request.assert_called_once()
+        assert upstream.request.call_args.args[1] == "/backend-api/codex/responses"
+
+    return dispatch
+
+
+def _cli_followup_failed(usage=None):
+    message = {"type": "item.completed", "item": {"type": "agent_message", "text": "I’ll use the floor trials."}}
+    failed = {"type": "turn.failed", "error": {"message": "400 Bad Request"}}
+    if usage is not None:
+        failed["usage"] = usage
+    return subprocess.CompletedProcess([], 1, json.dumps(message) + "\n" + json.dumps(failed), "")
+
+
+@pytest.mark.parametrize("cli_has_receipt", [False, True])
+def test_blocked_followup_settles_first_generation_and_replays(
+        tmp_path, monkeypatch, live_stream, dispatch_stream, cli_has_receipt):
+    wire_usage = {"input_tokens": 101, "input_tokens_details": {"cached_tokens": 38}, "output_tokens": 9,
+                  "output_tokens_details": {"reasoning_tokens": 6}, "total_tokens": 110}
+
+    def run_cli(cmd, *, gate, input, **kwargs):
+        abi = input.split("\n\n### Interfaces\n", 1)[0]
+        assert abi.endswith("Do not emit commentary, progress updates, or tool calls; "
+                            "respond in one turn with only the final JSON object.")
+        if gate.attestation["attempt_key"][3] == 1:
+            dispatch_stream(gate, [{"input_tokens": 13, "output_tokens": 2}], blocked=False)
+            return _result(1)
+        dispatch_stream(gate, [wire_usage], blocked=True)
+        return _cli_followup_failed(wire_usage if cli_has_receipt else None)
+
+    cli = Mock(side_effect=run_cli)
+    monkeypatch.setattr("cepr_drift.proposers._run_codex", cli)
+    path = tmp_path / "followup.jsonl"
+    report = run_benchmark(**live_stream, checkpoint_jsonl=path)
+    assert report["integrity_ok"] and report["status"] == "completed"
+    attempts = _read_journal(path, episodes=7, attempts=7)
+    assert cli.call_count == report["spend"]["live_launches"] == len(attempts)
+    assert report["spend"]["unreconciled_reservations_proxy"] == report["spend"]["unreconciled_usage_attempts"] == 0
+    blocked_cost = 63 + 3 + 4 * 9
+    assert report["spend"]["receipted_spend_proxy"] == 6 * blocked_cost + 21
+    assert report["provenance"]["transport_attestations"] == [a["transport_attestation"] for a in attempts]
+    for index, (attempt, episode) in enumerate(zip(attempts, report["episodes"])):
+        if index == 1:
+            assert "reconciled_blocked_second_request" not in attempt
+            assert episode["private_completed_pass"]
+            continue
+        assert attempt.get("reconciled_blocked_second_request", False) is (not cli_has_receipt)
+        assert attempt["usage_conflict"] is False
+        assert attempt["usage"] == [{"uncached_input": 63, "cached_input": 38, "output": 9}]
+        attestation = attempt["transport_attestation"]
+        assert attestation["wire_usage"] == wire_usage and attestation["wire_usage_conflict"] is False
+        assert attestation["blocked_second_request"] is True
+        assert episode["failure_category"] == "paid_malformed_output" and episode["integrity_ok"]
+        assert not episode["private_verdict"]["is_infra_error"] and not episode["private_completed_pass"]
+        cost = episode["cost_entry"]
+        assert cost["proposer_attempts"] == cost["llm_calls"] == 1 and cost["unmetered_attempts"] == 0
+        assert cost["total_cost"] == blocked_cost
+
+    cli.reset_mock()
+    assert run_benchmark(**live_stream, checkpoint_jsonl=path)["evidence_sha256"] == report["evidence_sha256"]
+    # Stop the copy at the durable final attempt receipt, before its episode is recorded.
+    partial = tmp_path / "attempt-only.jsonl"
+    partial.write_bytes(b"".join(path.read_bytes().splitlines(keepends=True)[:-1]))
+    restored = run_benchmark(**live_stream, checkpoint_jsonl=partial)
+    assert restored["content_sha256"] == report["content_sha256"]
+    assert run_benchmark(**live_stream, checkpoint_jsonl=partial)["evidence_sha256"] == restored["evidence_sha256"]
+    cli.assert_not_called()
+
+
+@pytest.mark.parametrize(("usages", "blocked", "cli_usage", "wire_conflict"), [
+    pytest.param([None], True, None, False, id="missing-wire-usage"),
+    pytest.param([{"input_tokens": 10, "output_tokens": 1}, {"input_tokens": 10, "output_tokens": 2}],
+                 True, None, True, id="contradictory-terminal-events"),
+    pytest.param([{"input_tokens": 10, "output_tokens": 2}, {"input_tokens": 10, "output_tokens": 2.0}],
+                 True, None, True, id="non-integer-terminal-duplicate"),
+    pytest.param([{"input_tokens": 65_537, "output_tokens": 1}], True, None, False, id="input-over-cap"),
+    pytest.param([{"input_tokens": 12, "output_tokens": 8193}], True, None, False, id="output-over-cap"),
+    pytest.param([{"input_tokens": 12, "output_tokens": True}], True, None, False, id="invalid-wire-count"),
+    pytest.param([{"input_tokens": 12, "output_tokens": 1}], False, None, False, id="no-blocked-followup"),
+    pytest.param([{"input_tokens": 12, "output_tokens": 1}], True, {"input_tokens": -1, "output_tokens": 1},
+                 False, id="cli-usage-conflict"),
+])
+def test_wire_fallback_requires_block_and_valid_evidence(
+        tmp_path, monkeypatch, live_stream, dispatch_stream, usages, blocked, cli_usage, wire_conflict):
+    def run_cli(cmd, *, gate, **kwargs):
+        dispatch_stream(gate, usages, blocked=blocked)
+        return _cli_followup_failed(cli_usage)
+
+    cli = Mock(side_effect=run_cli)
+    monkeypatch.setattr("cepr_drift.proposers._run_codex", cli)
+    path = tmp_path / "unresolved.jsonl"
+    report = run_benchmark(**live_stream, checkpoint_jsonl=path)
+    assert report["status"] == "halted_integrity_failure" and not report["integrity_ok"]
+    [attempt] = _read_journal(path, episodes=1, attempts=1)
+    assert attempt["usage"] == [] and "reconciled_blocked_second_request" not in attempt
+    attestation = attempt["transport_attestation"]
+    assert attestation["blocked_second_request"] is blocked
+    assert attestation["wire_usage"] == usages[0] and attestation["wire_usage_conflict"] is wire_conflict
+    if blocked and usages[0] is not None:
+        assert attempt["usage_conflict"] is True
+    assert report["spend"]["live_launches"] == report["spend"]["unreconciled_usage_attempts"] == 1
+    assert report["spend"]["unreconciled_reservations_proxy"] == ATTEMPT_ALLOWANCE
+    assert report["spend"]["receipted_spend_proxy"] == 0
+    assert run_benchmark(**live_stream, checkpoint_jsonl=path)["evidence_sha256"] == report["evidence_sha256"]
     cli.assert_called_once()
 
 

@@ -57,6 +57,7 @@ class OneResponse:
             "requested_model_on_wire": None, "requested_effort_on_wire": None,
             "served_model": None, "provider_request_id": None,
             "effort_attestation_scope": "requested_on_wire",
+            "blocked_second_request": False, "wire_usage": None, "wire_usage_conflict": False,
         }
 
     def prepare(self, body, headers):
@@ -95,6 +96,7 @@ class OneResponse:
                 forwarded[key] = headers[key]
         with self.lock:
             if self.sent:
+                self.attestation["blocked_second_request"] = True
                 raise ValueError("Provider request already dispatched for this launch")
             self.sent = True
         return host, path, json.dumps(body).encode(), forwarded
@@ -127,21 +129,34 @@ class OneResponse:
         finally:
             upstream.close()
 
-    def _observe_model(self, data):
+    def _observe_event(self, data):
         try:
             obj = json.loads(data)
         except (ValueError, UnicodeError):
             return
-        if isinstance(obj, dict):
-            # A JSON response is the envelope itself. Responses SSE events nest it.
-            envelope = obj.get("response", obj)
-            if isinstance(envelope, dict) and isinstance(envelope.get("model"), str) and envelope["model"]:
-                self.attestation["served_model"] = envelope["model"]
+        if not isinstance(obj, dict):
+            return
+        # A JSON response is the envelope itself. Responses SSE events nest it.
+        envelope = obj.get("response", obj)
+        if not isinstance(envelope, dict):
+            return
+        if isinstance(envelope.get("model"), str) and envelope["model"]:
+            self.attestation["served_model"] = envelope["model"]
+        if obj.get("type") not in (None, "response.completed", "response.incomplete", "response.failed"):
+            return
+        usage = envelope.get("usage")
+        if isinstance(usage, dict):
+            previous = self.attestation["wire_usage"]
+            if previous is None:
+                self.attestation["wire_usage"] = usage.copy()
+            # Dict equality would accept a changed token count such as true in place of 1.
+            elif json.dumps(previous, sort_keys=True) != json.dumps(usage, sort_keys=True):
+                self.attestation["wire_usage_conflict"] = True
 
     def _forward_body(self, response, content_type, output):
         if "application/json" in content_type.lower():
             body = response.read()
-            self._observe_model(body)
+            self._observe_event(body)
             output.write(body)
         elif "text/event-stream" in content_type.lower():
             event_data = []
@@ -150,11 +165,11 @@ class OneResponse:
                 if field.startswith(b"data:"):
                     event_data.append(field[5:].lstrip(b" "))
                 elif not field and event_data:
-                    self._observe_model(b"\n".join(event_data))
+                    self._observe_event(b"\n".join(event_data))
                     event_data.clear()
                 output.write(line)
             if event_data:
-                self._observe_model(b"\n".join(event_data))
+                self._observe_event(b"\n".join(event_data))
         else:
             while chunk := response.read1(65536):
                 output.write(chunk)
