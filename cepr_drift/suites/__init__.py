@@ -139,11 +139,11 @@ class ComponentVerifier:
                        family_b_intact=result.family_b_intact and name != self.sentinel)
 
 
-def _public_fallback(suite, track, probe, active):
+def _public_fallback(suite, track, probe, cases, active):
     if suite == "op_plan":
         from cepr_drift.suites.op_plan import get_op_plan_conservative_fallback
         readings = probe.run_reversible_probes()[0] if probe else ()
-        return get_op_plan_conservative_fallback(track, active, readings)
+        return get_op_plan_conservative_fallback(track, active, readings, cases)
     from cepr_drift.suites.rule_repo import get_rule_repo_conservative_fallback
     return get_rule_repo_conservative_fallback(track, active)
 
@@ -164,7 +164,8 @@ def attach_component_checks(stream, sentinel_check, seed):
                        seed_components=(*view.seed_components, (QUEUE_COMPONENT, QUEUE_SOURCE)) if view.seed_components else (),
                        public_verifier=wrap(view.public_verifier), val_slice_verifier=wrap(view.val_slice_verifier),
                        twin_verifier=wrap(view.twin_verifier),
-                       safe_fallback=partial(_public_fallback, view.suite_name, view.track_name, view.probe_interface))
+                       safe_fallback=partial(_public_fallback, view.suite_name, view.track_name, view.probe_interface,
+                                             view.public_train_cases))
         result.append(replace(batch, public_view=view,
                               private_oracle=ComponentVerifier(batch.private_oracle, None, None),
                               native_classical_components={**batch.native_classical_components, QUEUE_COMPONENT: QUEUE_SOURCE},

@@ -215,10 +215,10 @@ class HegelCEPREngine:
             for _, routed, _ in deployed:
                 if routed != candidate:
                     witness = view.twin_verifier(routed)
-                    if not witness.passed:
+                    if witness.is_infra_error or not witness.passed:
                         return _diagnostic("twin", witness)
             executed = view.twin_verifier(candidate)
-            if not executed.passed:
+            if executed.is_infra_error or not executed.passed:
                 return _diagnostic("twin", executed)
         reason = self._guard_screen(graph)
         return {"source": "guard", "reason": reason} if reason else {}
@@ -258,7 +258,10 @@ class HegelCEPREngine:
                     and scope(anchor.contexts) == current_scope and witness.components != candidate):
                 with verification_scope(targets if self.enable_blanket_cutoff else None):
                     challenge = view.public_verifier(witness.components)
-                if not challenge.passed and not challenge.is_infra_error:
+                if challenge.is_infra_error:
+                    return RetentionGateResult(False, "anchor_verification_unavailable", (), 0.,
+                                               (), (), (), len(anchor_routes))
+                if not challenge.passed:
                     corroborated.add(anchor.anchor_id)
         gate = evaluate_tiered_retention(
             lambda contexts: anchor_routes[tuple(contexts)], self.anchors, view.step_idx,
@@ -283,7 +286,9 @@ class HegelCEPREngine:
                 check = anchor.anchor_verifier(surviving)
                 retain_soft = (anchor.retain_soft and not anchor.revoked
                                and anchor.anchor_id not in gate.newly_revoked_anchor_ids)
-                if check.is_infra_error or not check.hard_safe or (retain_soft and not check.passed):
+                if check.is_infra_error:
+                    return replace(gate, passed=False, reason="anchor_verification_unavailable")
+                if not check.hard_safe or (retain_soft and not check.passed):
                     return replace(gate, passed=False, reason="post_revocation_anchor_regression")
         return gate
 
@@ -331,8 +336,10 @@ class HegelCEPREngine:
             ]
             store = {r.receipt_id: r for r in receipts}
             ticket = WithdrawalTicket.create(cut, *(r.receipt_id for r in receipts), view.step_idx)
-            if validate_withdrawal_ticket(ticket, store)[0]:
-                self.receipt_node_provenance.update(provenance)
+            if validate_withdrawal_ticket(ticket, store, node_provenance=provenance)[0]:
+                for key, snapshot in provenance.items():
+                    saved = self.receipt_node_provenance.setdefault(key, snapshot)
+                    saved["bundles"].update(snapshot["bundles"])
                 return ticket, store
         return None
 
@@ -375,9 +382,12 @@ class HegelCEPREngine:
             account.finalize(zero_llm_closed=account.llm_calls == 0 and verdict.passed),
         )
 
-    def _fallback(self, view, active, account, decision):
+    def _fallback(self, view, active, account, decision, cause=None):
         safe = _safe_components(view, active)
-        verdict = _validated(view, safe, hard_only=True)
+        with verification_scope():
+            verdict = _validated(view, safe, hard_only=True)
+        if cause:
+            verdict = replace(verdict, trace_summary=f"{cause}. Fallback check: {verdict.trace_summary}")
         return self._result(safe, verdict, decision, account, fallback=True)
 
     def run_episode(self, public_view: EpisodePublicView, proposer: ProposerBackend) -> OnlineResult:
@@ -385,19 +395,27 @@ class HegelCEPREngine:
         account = new_accountant(self.arm_name, view)
         if not self._seed:
             self._seed = dict(view.seed_components)
-        decision, active, _ = self._route(self._graph, view.observable_contexts)
+        decision, active, selected = self._route(self._graph, view.observable_contexts)
         observed = view.public_verifier(active)
         if observed.is_infra_error:
             return self._result(active, observed, decision, account)
         if not view.public_train_cases:
-            if self.enable_support_gate and self._history and decision == "OUT_OF_SUPPORT":
-                return self._fallback(view, active, account, decision)
             if not self._history:
                 return self._result(active, replace(observed, passed=False, soft_score=0.,
                                     trace_summary="no verified policy or labeled observations"), "REFUTED", account)
+            if self.enable_support_gate and decision != "IN_SUPPORT":
+                return self._fallback(view, active, account, decision)
             verified = _validated(view, active, training=observed, hard_only=True)
-            if not verified.hard_safe:
+            if verified.is_infra_error or not verified.hard_safe:
                 return self._fallback(view, active, account, "REFUTED")
+            if (verified.failure_signatures == ("unlabeled_batch_no_public_cases",)
+                    and decision == "IN_SUPPORT" and selected
+                    and all(check_support_all(n.support, view.observable_contexts).in_support
+                            for n in selected.values())
+                    and any(w.components == active and w.admittance.passed and not w.anchor.revoked
+                            for w in self._history)):
+                verified = replace(verified, passed=True, soft_score=1., failure_signatures=(),
+                                   trace_summary="Reused a verified bundle within learned support")
             return self._result(active, verified, decision, account)
 
         diagnostic = {}
@@ -434,6 +452,10 @@ class HegelCEPREngine:
         last = observed
         incumbent_unsafe = not observed.hard_safe
         merge = False
+        selected = self._route(self._graph, view.observable_contexts)[2]
+        prior_edges = set(self.last_blanket.static_edges) | set(observed.dynamic_edges)
+        for key, node in selected.items():
+            prior_edges.update((key, partner) for partner in node.coupled_components if key != partner)
         for attempt in range(MAX_ATTEMPTS):
             response = propose_update(
                 view, proposer, account, active, targets - view.sentinel_components if self.enable_blanket_cutoff else targets,
@@ -444,19 +466,22 @@ class HegelCEPREngine:
             candidate = {**active, **response.proposed_components}
             last = view.public_verifier(candidate)
             if last.is_infra_error:
-                return self._result(active, last, "REFUTED", account)
+                return self._fallback(view, active, account, "REFUTED", "Repair verification unavailable")
             if not last.passed:
                 diagnostic = _diagnostic("training", last)
-                merge = any(sig.endswith(":cross_stage_contract") for sig in last.failure_signatures)
+                # A failed modular attempt may explore a joint repair when the
+                # existing dependency graph connects revision targets.
+                merge = bool(self._history) and any(a != b and a in targets and b in targets
+                            for a, b in (*prior_edges, *last.dynamic_edges))
                 continue
             cut = ()
-            if self._history and (merge or any(sig.endswith(":cross_stage_contract")
-                                                  for sig in observed.failure_signatures)):
-                repair = _minimal_cross_stage_repair(view, active, candidate)
+            changed = tuple(sorted(k for k in candidate if active[k] != candidate[k]))
+            if self._history and len(changed) >= 2:
+                repair = _minimal_cross_stage_repair(view, active, candidate, changed, last, prior_edges)
                 if repair is None:
-                    break
+                    return self._fallback(view, active, account, "REFUTED")
                 candidate, cut, last = repair
-                if cut and not merge:
+                if cut and not merge and attempt + 1 < MAX_ATTEMPTS:
                     # A live proposer may submit a full rewire on the modular
                     # attempt. Its measured proper-subset failures authorize a
                     # joint proposal under the same total retry budget.
@@ -464,34 +489,46 @@ class HegelCEPREngine:
                     diagnostic = {"source": "training", "reason": "proper_subsets_failed",
                                   "required_components": cut}
                     continue
-            graph = self._project(view, candidate, targets, cut, bool(attempt))
-            diagnostic = self._screen(view, graph, candidate, active)
-            if not self.enable_perturbation_screen and view.val_slice_verifier:
-                val = view.val_slice_verifier(candidate)
-                if not val.hard_safe:
-                    diagnostic = _diagnostic("validation", val)
+            # Redeploy unchanged partners of a superseded coalition atomically.
+            # Their guards also change, so their historical anchors must be checked.
+            partners = {partner for k in cut if k in selected for partner in selected[k].coupled_components}
+            dispatch_cut = tuple(sorted(set(cut) | partners))
+            checked_targets = targets.union(dispatch_cut)
+            graph = self._project(view, candidate, checked_targets, dispatch_cut, bool(attempt))
+            with verification_scope(checked_targets):
+                diagnostic = self._screen(view, graph, candidate, active)
+                if not self.enable_perturbation_screen and view.val_slice_verifier:
+                    val = view.val_slice_verifier(candidate)
+                    if val.is_infra_error or not val.hard_safe:
+                        diagnostic = _diagnostic("validation", val)
+            if diagnostic.get("is_infra_error"):
+                return self._fallback(view, active, account, "REFUTED", "Repair verification unavailable")
             if diagnostic:
                 continue
             if self._route(graph, view.observable_contexts)[1] != candidate:
                 break
-            with verification_scope(targets, historical=True):
-                gate = self._retention(graph, view, targets, candidate)
+            with verification_scope(checked_targets, historical=True):
+                gate = self._retention(graph, view, checked_targets, candidate)
             if not gate.passed:
+                if gate.reason == "anchor_verification_unavailable":
+                    return self._fallback(view, active, account, "REFUTED")
                 commit_retention_updates(self.anchors, self._graph.nodes, gate, view.step_idx,
                                          batch_digest=view.input_digest())
                 diagnostic = {"source": "retention", "reason": gate.reason, "hard_violations": gate.hard_breaches}
                 continue
             evidence = self._withdraw(graph, view, active, cut, last) if cut else None
             if cut and evidence is None:
-                break
-            self._commit(graph, view, candidate, targets, last, gate)
+                return self._fallback(view, active, account, "REFUTED")
+            self._commit(graph, view, candidate, checked_targets, last, gate)
             if evidence:
                 ticket, receipts = evidence
                 self.receipt_store.update(receipts)
                 self.withdrawal_tickets.append(ticket)
             return self._result(candidate, last, "REFUTED", account, withdrawals=int(bool(evidence)))
-        if (incumbent_unsafe or not last.hard_safe or diagnostic.get("hard_violations")
-                or not _validated(view, active, hard_only=True).hard_safe):
+        if incumbent_unsafe or not last.hard_safe or diagnostic.get("hard_violations"):
+            return self._fallback(view, active, account, "REFUTED")
+        final_check = _validated(view, active, hard_only=True)
+        if final_check.is_infra_error or not final_check.hard_safe:
             return self._fallback(view, active, account, "REFUTED")
         return self._result(active, observed, "REFUTED", account)
 
@@ -511,42 +548,53 @@ def _safe_components(view, active):
 def _diagnostic(source, verdict, reason=""):
     return {"source": source, "reason": reason or verdict.trace_summary,
             "failure_signatures": verdict.failure_signatures, "hard_violations": verdict.hard_violations,
-            "trace_summary": verdict.trace_summary}
+            "trace_summary": verdict.trace_summary, "is_infra_error": verdict.is_infra_error}
 
 
 def _validated(view, components, training=None, hard_only=False):
     training = training or view.public_verifier(components)
-    if view.val_slice_verifier and (training.passed or hard_only):
+    if not training.is_infra_error and view.val_slice_verifier and (training.passed or hard_only):
         val = view.val_slice_verifier(components)
-        if not val.hard_safe or (not hard_only and not val.passed):
+        if val.is_infra_error or not val.hard_safe or (not hard_only and not val.passed):
             return val
     return training
 
 
-def _minimal_cross_stage_repair(view, active, candidate):
-    changed = sorted(k for k in candidate if active[k] != candidate[k])
+def _minimal_cross_stage_repair(view, active, candidate, changed, candidate_verdict, prior_edges):
+    """Test smaller repairs before certifying an inseparable connected cut."""
     for size in range(1, len(changed) + 1):
         for subset in combinations(changed, size):
             mixed = {**active, **{k: candidate[k] for k in subset}}
-            verdict = _validated(view, mixed)
+            verdict = candidate_verdict if subset == changed else view.public_verifier(mixed)
             if verdict.is_infra_error:
                 return None
+            if subset != changed and verdict.passed and view.val_slice_verifier:
+                validation = view.val_slice_verifier(mixed)
+                if validation.is_infra_error:
+                    return None
+                if not validation.passed:
+                    continue
             if verdict.passed:
                 if size == 1:
-                    return mixed, (), view.public_verifier(mixed)
-                edges = (*extract_ast_impact_edges(mixed), *verdict.dynamic_edges)
+                    return mixed, (), verdict
+                edges = (*prior_edges, *extract_ast_impact_edges(mixed), *verdict.dynamic_edges)
                 connected = {subset[0]}
                 for _ in subset:
                     for a, b in edges:
                         if a in subset and b in subset and connected.intersection((a, b)):
                             connected.update((a, b))
                 if connected == set(subset):
-                    return mixed, subset, view.public_verifier(mixed)
+                    return mixed, subset, verdict
                 return None
     return None
 
 
 def _baseline_repair(view, proposer, account, active, targets, verdict, *, memory, kind, role):
+    if not view.public_train_cases and not verdict.is_infra_error:
+        if view.safe_fallback:
+            safe = view.safe_fallback(active)
+            return safe, _validated(view, safe, hard_only=True), True
+        return active, verdict, False
     draft = active
     best = verdict
     for attempt in range(MAX_ATTEMPTS + 1):
@@ -556,6 +604,9 @@ def _baseline_repair(view, proposer, account, active, targets, verdict, *, memor
             if not val.passed:
                 source, verdict = "validation", val
         if verdict.is_infra_error:
+            if attempt and view.safe_fallback:
+                safe = view.safe_fallback(active)
+                return safe, _validated(view, safe, hard_only=True), True
             return draft, verdict, False
         if attempt == 0 or _rank(verdict) >= _rank(best):
             best, active = verdict, draft

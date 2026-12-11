@@ -13,7 +13,7 @@ from typing import Any, Callable, Mapping, Sequence
 from ortools.sat.python import cp_model
 
 from cepr_drift.suites.grid_probe import ReversibleGridProbeInterface
-from cepr_drift.suites.op_policies import dispatch_sources, grid_sources
+from cepr_drift.suites.op_policies import dispatch_sources, fit_floor_trials, grid_sources
 from cepr_drift.blanket import extract_resource_incidence_edges
 from cepr_drift.sandbox import SandboxBundle, SandboxError, SandboxTimeoutError
 from cepr_drift.suites import SuiteEpisodeBundle, timeout_verdict
@@ -310,8 +310,6 @@ def simulate_warehouse_trajectory(
     goal = (int(grid_spec["goal"][0]), int(grid_spec["goal"][1]))
     special = dict(grid_spec.get("special_tiles", {}))
     hazard_set = {tuple(int(v) for v in x) for x in hidden_hazards}
-    floor_regime = str(grid_spec.get("floor_regime", "nominal"))
-    coupling_mode = str(grid_spec.get("coupling_mode", "none"))
 
     plate_cells: set[tuple[int, int]] = set()
     for k, sym in special.items():
@@ -340,26 +338,21 @@ def simulate_warehouse_trajectory(
             ar, ac = nar, nac
             br, bc = nbr, nbc
 
-            # Check special floor physics on box cell
-            sym = special.get(f"{br},{bc}", ".")
-            if (br, bc) in hazard_set:
-                return False, [f"magnetic_ood_trap_at_{br}_{bc}"], 0.0, False, ["hard:magnetic_ood_box_deadlock"]
-            if floor_regime == "fragile_grates" and sym == "=":
-                return False, [f"fragile_grate_collapse_at_{br}_{bc}"], 0.0, False, ["hard:fragile_grate_deadlock"]
-            if coupling_mode == "pressure_plate" and sym == "+":
-                if not plate_unlocked or step_i not in releases:
-                    return False, [f"gate_requires_release_at_{br}_{bc}"], 0.0, False, ["macro_planner:cross_stage_contract"]
-                releases.remove(step_i)
-            while floor_regime == "cryo_ice" and special.get(f"{br},{bc}") == "~":
-                sr, sc = br + dr, bc + dc
-                if not (0 <= sr < h and 0 <= sc < w) or (sr, sc) in walls:
-                    break
-                br, bc = sr, sc
+            # Apply the same checks to each push entry and subsequent slide cell.
+            while True:
+                sym = special.get(f"{br},{bc}", ".")
                 if (br, bc) in hazard_set:
                     return False, [f"magnetic_trap_at_{br}_{bc}"], 0.0, False, ["hard:magnetic_ood_box_deadlock"]
-                landing = special.get(f"{br},{bc}")
-                if landing == "+" and coupling_mode == "pressure_plate" and not plate_unlocked:
-                    return False, ["locked_gate_landing"], 0.0, False, ["hard:unpressed_plate_gate_deadlock"]
+                if sym == "=":
+                    return False, [f"fragile_grate_collapse_at_{br}_{bc}"], 0.0, False, ["hard:fragile_grate_deadlock"]
+                if sym == "+":
+                    if not plate_unlocked or step_i not in releases:
+                        return False, [f"gate_requires_release_at_{br}_{bc}"], 0.0, False, ["macro_planner:cross_stage_contract"]
+                    releases.remove(step_i)
+                sr, sc = br + dr, bc + dc
+                if sym != "~" or not (0 <= sr < h and 0 <= sc < w) or (sr, sc) in walls:
+                    break
+                br, bc = sr, sc
 
             # Check irreversible non-goal wall-corner deadlock
             if (br, bc) != goal:
@@ -403,12 +396,12 @@ NATIVE_SOLVER = """def build_schedule(instance):
 """
 
 
-def get_op_plan_conservative_fallback(track_name, active_components, discovered_hazards=()):
+def get_op_plan_conservative_fallback(track_name, active_components, discovered_hazards=(), floor_cases=()):
     if track_name == OP_PLAN_TRACKS[0]:
         adapter = {"schedule_builder": NATIVE_SOLVER,
                    "priority_scorer": dispatch_sources(coupled=True)["priority_scorer"]}
     else:
-        adapter = grid_sources(True, True, True, hazards=discovered_hazards, conservative=True)
+        adapter = grid_sources(*fit_floor_trials(floor_cases), hazards=discovered_hazards, conservative=True)
     return {**active_components, **adapter}
 
 
@@ -513,10 +506,10 @@ def _evaluate_2a_cases(
         return VerifierVerdict(
             hard_safe=True,
             hard_violations=(),
-            soft_score=1.0,
-            passed=True,
-            failure_signatures=(),
-            trace_summary="2A_public_smoke_ok",
+            soft_score=0.0,
+            passed=False,
+            failure_signatures=("unlabeled_batch_no_public_cases",),
+            trace_summary="No labeled public cases",
             family_b_intact=fam_b,
             dynamic_edges=tuple(sorted(bundle.dynamic_edges)),
         )
@@ -611,10 +604,10 @@ def _evaluate_2b_cases(
         return VerifierVerdict(
             hard_safe=True,
             hard_violations=(),
-            soft_score=1.0,
-            passed=True,
-            failure_signatures=(),
-            trace_summary="2B_public_smoke_ok",
+            soft_score=0.0,
+            passed=False,
+            failure_signatures=("unlabeled_batch_no_public_cases",),
+            trace_summary="No labeled public cases",
             family_b_intact=fam_b,
             dynamic_edges=tuple(sorted(bundle.dynamic_edges)),
         )
@@ -628,9 +621,10 @@ def _evaluate_2b_cases(
         gspec = case["grid_spec"]
         pref_steps = int(case["preferred_steps"])
         hazards = [tuple(x) for x in case.get("hidden_hazards", ())]
+        physical_grid = _calibrated_grid(gspec, case.get("floor_trials", ()))
         try:
-            if gspec["coupling_mode"] == "pressure_plate":
-                for cell, tile in gspec["special_tiles"].items():
+            if "+" in physical_grid["special_tiles"].values():
+                for cell, tile in physical_grid["special_tiles"].items():
                     if tile == "+":
                         r, c = map(int, cell.split(","))
                         for unlocked in (False, True):
@@ -657,7 +651,7 @@ def _evaluate_2b_cases(
                 raise ValueError("gate_release_steps must be nonnegative action indices")
             if len(commands) != len(set(commands)):
                 raise ValueError("duplicate gate release")
-            hs, hv, sc, ok, sigs = simulate_warehouse_trajectory(gspec, plan_out["actions"], hazards, pref_steps, commands)
+            hs, hv, sc, ok, sigs = simulate_warehouse_trajectory(physical_grid, plan_out["actions"], hazards, pref_steps, commands)
         except (AttributeError, TypeError, KeyError, ValueError, OverflowError) as exc:
             hard_violations.append(f"malformed_output:{exc}")
             failure_sigs.append("macro_planner:malformed_output")
@@ -752,7 +746,6 @@ def _extract_2b_context(gspec: Mapping[str, Any]) -> ObservableContext:
         schema_signature=schema_sig,
         categorical={
             "floor_regime": str(gspec.get("floor_regime", "nominal")),
-            "coupling_mode": str(gspec.get("coupling_mode", "none")),
             "tile_alphabet": tile_sig,
         },
         numeric={
@@ -850,12 +843,26 @@ def _job_case(seed, step, sample, regime):
             "preferred_makespan": bound + (3 if regime == "transient" and sample < 3 else 0)}
 
 
+def _calibrated_grid(grid, trials):
+    """Reconstruct the floor response measured by the case's loaded test strip."""
+    materials = {}
+    for trial in trials:
+        panel, displacement = trial["surface"], trial["cells_travelled"]
+        if displacement == 0:
+            materials[panel] = "+" if panel == "dock" else "="
+        elif displacement > 1:
+            materials[panel] = "~"
+    return {**grid, "special_tiles": {cell: materials.get(tile, tile)
+                                      for cell, tile in grid["special_tiles"].items()}}
+
+
 def _grid_distance(grid, hazards):
     """Reference BFS over agent position, box position and pressure-plate latch."""
     walls = set(grid["walls"])
     hazardous = set(hazards)
     tiles = grid["special_tiles"]
-    start = (grid["agent"], grid["box"], False)
+    ar, ac = grid["agent"]
+    start = (grid["agent"], grid["box"], "^" not in tiles.values() or tiles.get(f"{ar},{ac}") == "^")
     q = deque([(start, 0)])
     seen = {start}
     while q:
@@ -887,6 +894,10 @@ def _grid_distance(grid, hazards):
     raise ValueError("fixture has no feasible warehouse trajectory")
 
 
+def _susceptible_alloy(seed):
+    return random.Random(f"alloy:{seed}").choice(("?A", "?B"))
+
+
 def _grid_case(seed, step, sample, regime):
     rng = random.Random(f"warehouse:{seed}:{step}:{sample}")
     # Vary clear width and height, pick-up row, aisle obstacles and orientation.
@@ -902,26 +913,33 @@ def _grid_case(seed, step, sample, regime):
     obstacles = [(1,c) for c in range(1,w-1)]
     rng.shuffle(obstacles)
     walls.update(obstacles[:(sample+seed+step) % 3])
-    special = {}
+    # Panel IDs identify surfaces, but do not encode their response to box loads.
+    # Labels report displacement under a single test push (dock interlock idle).
+    special = {(row, 3): "a", goal: "dock"}
+    weak = regime in ("local", "coupled")
+    slick = regime == "shared"
+    interlocked = regime == "coupled"
+    trials = ({"surface": "a", "cells_travelled": 0 if weak else 1},
+              {"surface": "b", "cells_travelled": 2 if slick else 1},
+              {"surface": "dock", "cells_travelled": 0 if interlocked else 1})
+    # A floor finish is observable. Its load response is measured separately.
+    floor = "brushed" if weak else "polished" if slick else "matte"
+    if interlocked:
+        special[(row + 1, 1)] = "^"
+    if slick:
+        special[(row, 3)] = "b"
+        goal = (row - 1, 3)
     hazards = []
-    floor = "nominal"
-    if regime in ("local", "coupled"):
-        special[(row,3)] = "="
-        floor = "fragile_grates"
-        if regime == "coupled":
-            special[(row+1,1)] = "^"
-            special[goal] = "+"
-    elif regime == "shared":
-        floor = "cryo_ice"
-        # One push slides past the turning point. A correct planner goes around.
-        special[(row,3)] = "~"
-        goal = (row-1,3)
-    elif regime == "stress":
-        floor = "magnetic_alloy"
-        lane = [(row, col) for col in range(3, w-2)]
-        for cell in [*lane, (row+1,3)]:
-            special[cell] = "?"
-        hazards.append(rng.choice(lane))
+    if regime == "stress":
+        floor = "alloy"
+        # Every route to the dock must cross one of two alloy thresholds.
+        # Their placement is independent of the lot's measured susceptibility.
+        col = w // 2
+        straight, bypass = (row, col), (row - 1, col)
+        walls.difference_update(obstacles)
+        walls.update((r, col) for r in range(1, h - 1) if r not in (row, row - 1))
+        special[straight], special[bypass] = ("?A", "?B") if sample % 2 else ("?B", "?A")
+        hazards.append(straight if special[straight] == _susceptible_alloy(seed) else bypass)
     flip_r, flip_c = rng.randrange(2), (seed+sample) % 2
 
     def transform(cell):
@@ -933,11 +951,11 @@ def _grid_case(seed, step, sample, regime):
     material = tuple(transform(p) for p in hazards)
     grid = {"height":h, "width":w, "agent":transform(agent), "box":transform(box), "goal":transform(goal),
             "walls":sorted(transform(p) for p in walls), "special_tiles":tiles,
-            "floor_regime":floor, "coupling_mode":"pressure_plate" if regime == "coupled" else "none",
-            "hazard_density":round(sum(t == "?" for t in tiles.values()) / (w*h-len(walls)), 4)}
-    shortest = _grid_distance(grid, material)
+            "floor_regime":floor,
+            "hazard_density":round(sum(t.startswith("?") for t in tiles.values()) / (w*h-len(walls)), 4)}
+    shortest = _grid_distance(_calibrated_grid(grid, trials), material)
     return {"grid_spec":grid, "preferred_steps":shortest + (2 if regime == "transient" and sample < 3 else 0),
-            "shortest_steps":shortest, "hidden_hazards":material}
+            "shortest_steps":shortest, "hidden_hazards":material, "floor_trials": trials}
 
 
 def _op_partitions(seed, make_case):
@@ -952,6 +970,9 @@ def _op_partitions(seed, make_case):
                 case = make_case(seed, step, sample, regime)
                 public.append({k: v for k, v in case.items() if k != "hidden_hazards"})
                 reserved.add(canonical_sha256(operational_payload(case)))
+        if not public:
+            observation = make_case(seed, step, 0, regime)
+            reserved.add(canonical_sha256(operational_payload(observation)))
         public_batches.append(public)
 
     for step, ((event, regime), public) in enumerate(zip(_EVENTS, public_batches)):
@@ -994,16 +1015,22 @@ def _build_op_stream(seed, track):
     bundles = []
     for step, event, regime, public, priv in _op_partitions(seed, make_case):
         train, val, twins = tuple((c,) for c in public) if public else ((), (), ())
-        observed = public[0] if public else priv[0]
-        sensor = None if shop else ReversibleGridProbeInterface(priv[0]["grid_spec"], priv[0]["hidden_hazards"])
+        # Unlabeled observations are drawn independently of the held-out missions.
+        observed = public[0] if public else make_case(seed, step, 0, regime)
+        sensor = None
+        if not shop:
+            sensor = ReversibleGridProbeInterface(observed["grid_spec"], observed.get("hidden_hazards", ()))
         view = EpisodePublicView(
             suite_name="op_plan", track_name=track, step_idx=step,
             task_spec_text=(
                 "Schedule jobs under release, precedence, machine, thermal changeover, crane, "
                 "deadline and exact oven-transfer constraints. The oven interlock independently consumes "
                 "the transfer_delay promised by the scorer."
-                if shop else "Plan a warehouse trajectory under irreversible box pushes, slides, fragile "
-                "grates and pressure-plate gates. Return gate_release_steps (zero-based push indices) to unlock the gate actuator after reaching a plate. A separate interlock consumes the push veto."
+                if shop else "Plan irreversible box pushes under fragile grates (=), ice (~), and "
+                "pressure-plate gates (^ activates +). Floor trials record box displacement from one "
+                "push on each sample with the plate idle. Alloy tags identify material lots that can "
+                "be probed on the observed grid. Return gate_release_steps (zero-based action indices) "
+                "when the box enters a gate after reaching a plate. A separate interlock consumes the push veto."
             ),
             observable_contexts=(context(observed[subject]),),
             public_train_cases=train, public_val_slices=val, feasible_twin_cases=twins,

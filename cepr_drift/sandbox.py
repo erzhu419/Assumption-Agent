@@ -19,6 +19,7 @@ import statistics
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from types import CodeType, MappingProxyType
@@ -84,10 +85,32 @@ FORBIDDEN_BUILTINS: frozenset[str] = frozenset(
         "dir",
         "memoryview",
         "type",
+        "object",
+        "super",
+        "format",
     }
 )
 
-FORBIDDEN_ATTR_PREFIXES: tuple[str, ...] = ("__",)
+# Only the synchronous, data-processing subset of Python is part of the ABI.
+# An unreviewed grammar node (including one added by a newer interpreter)
+# therefore fails closed. In particular, class patterns can perform implicit
+# attribute reads without creating an Attribute node.
+_DATA_AST_NODES = frozenset({
+    ast.Module, ast.FunctionDef, ast.arguments, ast.arg, ast.Return, ast.Assign,
+    ast.AnnAssign, ast.AugAssign, ast.NamedExpr, ast.For, ast.While, ast.If,
+    ast.Raise, ast.Try, ast.ExceptHandler, ast.Assert, ast.Import, ast.ImportFrom,
+    ast.alias, ast.Expr, ast.Pass, ast.Break, ast.Continue, ast.BoolOp, ast.BinOp,
+    ast.UnaryOp, ast.Lambda, ast.IfExp, ast.Dict, ast.Set, ast.ListComp, ast.SetComp,
+    ast.DictComp, ast.GeneratorExp, ast.comprehension, ast.Compare, ast.Call,
+    ast.keyword, ast.FormattedValue, ast.JoinedStr, ast.Constant, ast.Attribute,
+    ast.Subscript, ast.Starred, ast.Name, ast.List, ast.Tuple, ast.Slice,
+    ast.Load, ast.Store, ast.And, ast.Or, ast.Add, ast.Sub, ast.Mult, ast.Div,
+    ast.Mod, ast.Pow, ast.LShift, ast.RShift, ast.BitOr, ast.BitXor, ast.BitAnd,
+    ast.FloorDiv, ast.Invert, ast.Not, ast.UAdd, ast.USub, ast.Eq, ast.NotEq,
+    ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.Is, ast.IsNot, ast.In, ast.NotIn,
+    ast.Match, ast.match_case, ast.MatchValue, ast.MatchSingleton, ast.MatchSequence,
+    ast.MatchMapping, ast.MatchStar, ast.MatchAs, ast.MatchOr,
+})
 
 
 class SandboxError(RuntimeError):
@@ -176,28 +199,37 @@ def validate_ast_safety(code: str, allowed_peer_modules: frozenset[str] = frozen
     except SyntaxError as exc:
         raise SandboxError(f"SyntaxError in candidate code: {exc}") from exc
 
+    modules = WHITELISTED_MODULES.keys() | allowed_peer_modules
     for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                root = alias.name.split(".")[0]
-                if root not in WHITELISTED_MODULES and root not in allowed_peer_modules:
-                    raise SandboxSecurityError(f"Disallowed import: {alias.name!r}")
-        elif isinstance(node, ast.ImportFrom):
-            if node.level != 0 or not node.module:
-                raise SandboxSecurityError("Relative ImportFrom is disallowed")
-            if any(n.name.startswith("_") or n.name == "*" for n in node.names):
-                raise SandboxSecurityError("Private and wildcard imports are disallowed")
-            root = node.module.split(".")[0]
-            if root not in WHITELISTED_MODULES and root not in allowed_peer_modules:
-                raise SandboxSecurityError(f"Disallowed from-import: {node.module!r}")
-        elif isinstance(node, ast.Attribute):
-            if node.attr.startswith("_") or isinstance(node.ctx, (ast.Store, ast.Del)) or node.attr in {"format", "format_map"}:
-                raise SandboxSecurityError(f"Disallowed attribute access or assignment: {node.attr!r}")
-        elif isinstance(node, ast.Name):
-            if node.id in FORBIDDEN_BUILTINS:
-                raise SandboxSecurityError(f"Forbidden builtin reference: {node.id!r}")
-            if node.id.startswith("__"):
-                raise SandboxSecurityError(f"Dunder identifier {node.id!r} is disallowed")
+        if type(node) not in _DATA_AST_NODES:
+            raise SandboxSecurityError(f"Unsupported Python syntax: {type(node).__name__}")
+        # In this grammar every raw string field outside Constant is an
+        # identifier (aliases, exception names, pattern captures, keywords,
+        # etc.). Expression children are checked independently by ast.walk.
+        if not isinstance(node, ast.Constant):
+            for _, value in ast.iter_fields(node):
+                if not isinstance(value, str):
+                    continue
+                if value == "_" and isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+                    continue
+                if not value.isidentifier() or value.startswith("_") or value in FORBIDDEN_BUILTINS:
+                    raise SandboxSecurityError(f"Disallowed identifier: {value!r}")
+        if isinstance(node, ast.Import) and any(alias.name not in modules for alias in node.names):
+            raise SandboxSecurityError("Disallowed module import")
+        if isinstance(node, ast.ImportFrom) and (node.level or node.module not in modules):
+            raise SandboxSecurityError("Disallowed module import")
+        if isinstance(node, ast.Attribute) and (not isinstance(node.ctx, ast.Load) or node.attr == "format_map"):
+            raise SandboxSecurityError(f"Disallowed attribute: {node.attr!r}")
+        if isinstance(node, ast.Call) and not isinstance(node.func, (ast.Name, ast.Attribute, ast.Lambda)):
+            raise SandboxSecurityError("Indirect call expression outside candidate ABI")
+        if isinstance(node, ast.FormattedValue) and node.format_spec is not None:
+            if any(not isinstance(part, ast.Constant) for part in node.format_spec.values):
+                raise SandboxSecurityError("Nested format expressions are disallowed")
+        if isinstance(node, (ast.Subscript, ast.MatchMapping)):
+            keys = (node.slice,) if isinstance(node, ast.Subscript) else node.keys
+            if any(isinstance(key, ast.Constant) and isinstance(key.value, str)
+                   and key.value.startswith("_") for key in keys):
+                raise SandboxSecurityError("Private subscript key")
 
     return tree
 
@@ -213,6 +245,21 @@ class _LoopTickInjector(ast.NodeTransformer):
                 keywords=[],
             )
         )
+
+    def visit_Attribute(self, node: ast.Attribute) -> ast.expr:
+        return ast.copy_location(ast.Call(
+            func=ast.Name(id="_sandbox_attribute", ctx=ast.Load()),
+            args=[self.visit(node.value), ast.Constant(node.attr)], keywords=[],
+        ), node)
+
+    def visit_Subscript(self, node: ast.Subscript) -> ast.expr:
+        self.generic_visit(node)
+        if isinstance(node.ctx, ast.Load):
+            return ast.copy_location(ast.Call(
+                func=ast.Name(id="_sandbox_item", ctx=ast.Load()),
+                args=[node.value, node.slice], keywords=[],
+            ), node)
+        return node
 
     def visit_For(self, node: ast.For) -> ast.For:
         self.generic_visit(node)
@@ -270,6 +317,35 @@ class _PeerModuleProxy:
             return _traced_call
         self._edge_sink.add((self._callee_id, self._caller_id))
         return target
+
+
+# Public names on interpreter objects (e.g. traceback frames) can also
+# perform reflection. Resolve candidate attribute reads on these receivers
+# only. Peer and library exports retain their own symbol allowlists.
+_DATA_TYPES = frozenset({
+    bool, int, float, str, bytes, tuple, list, dict, set, frozenset, range,
+    collections.deque, collections.Counter, collections.defaultdict, re.Match, re.Pattern,
+})
+_INDEXABLE_TYPES = frozenset({
+    str, bytes, tuple, list, dict, range, collections.deque, collections.Counter,
+    collections.defaultdict, re.Match,
+})
+
+
+def _sandbox_attribute(value, name):
+    if type(value) in (_ModuleExports, _PeerModuleProxy):
+        return getattr(value, name)
+    receiver = value if type(value) is type else type(value)
+    if (receiver in _DATA_TYPES and hasattr(receiver, name)
+            and name not in {"encode", "decode", "format", "format_map", "mro"}):
+        return getattr(value, name)
+    raise SandboxSecurityError(f"Attribute outside data ABI: {name!r}")
+
+
+def _sandbox_item(value, key):
+    if type(value) not in _INDEXABLE_TYPES or (isinstance(key, str) and key.startswith("_")):
+        raise SandboxSecurityError("Subscript outside data ABI")
+    return value[key]
 
 
 class _WorkerBundle:
@@ -370,6 +446,8 @@ class _WorkerBundle:
             comp_builtins["__import__"] = _make_peer_aware_import(peer_proxies)
             ns["__builtins__"] = comp_builtins
             ns["_sandbox_tick"] = self._sandbox_tick
+            ns["_sandbox_attribute"] = _sandbox_attribute
+            ns["_sandbox_item"] = _sandbox_item
             if self._native_solver is not None:
                 ns["solve_jssp_cpsat"] = self._native_solver
 
@@ -417,6 +495,7 @@ class _WorkerBundle:
             raise SandboxError(f"Runtime exception in {component_id}.{fn_name}: {exc}") from exc
 
 _MAX_FRAME = 16 * 1024 * 1024
+_CPU_TIMING = struct.Struct("!QQ")
 _local = threading.local()
 
 
@@ -469,24 +548,30 @@ def _send_json(fd, value, deadline=None):
         view = view[written:]
 
 
-def _terminate_worker(process):
-    if process.poll() is None:
-        process.kill()
-    process.wait()
-    process.stdin.close()
-    process.stdout.close()
+def _terminate_worker(process, workdir):
+    try:
+        if process.poll() is None:
+            process.kill()
+        process.wait()
+        process.stdin.close()
+        process.stdout.close()
+    finally:
+        workdir.cleanup()
 
 
 class _Worker:
     def __init__(self):
+        workdir = tempfile.TemporaryDirectory(prefix="cepr-drift-worker-")
         try:
             self.process = MeteredChildProcess(
                 [sys.executable, "-I", "-S", str(Path(__file__).with_name("_sandbox_worker.py"))],
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd="/", env={},
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                cwd=workdir.name, env={"PATH": "", "LC_ALL": "C"}, close_fds=True,
             )
         except OSError as exc:
+            workdir.cleanup()
             raise SandboxError("Could not launch isolated interpreter") from exc
-        self.close = weakref.finalize(self, _terminate_worker, self.process)
+        self.close = weakref.finalize(self, _terminate_worker, self.process, workdir)
         self.reader = self.process.stdout.fileno()
         self.writer = self.process.stdin.fileno()
         os.set_blocking(self.writer, False)
@@ -546,7 +631,12 @@ class _Worker:
                     result = _receive_json(self.reader, deadline)
                 if not isinstance(result, dict) or "request" in result:
                     raise SandboxError("Unexpected sandbox response frame")
-                self._charge_until(result["cpu_total"])
+                # The footer follows the complete JSON payload. The worker
+                # can only measure its response serialization after that send.
+                start, end = _CPU_TIMING.unpack(_receive(self.reader, _CPU_TIMING.size, deadline))
+                result["cpu_sec"] = (end - start) / 1e9
+                charge_subprocess_cpu(result["cpu_sec"])
+                self.cpu_watermark = end / 1e9
                 result["used_native_solver"] = used_solver
                 result["native_solver_result"] = solver_result
             except (TimeoutError, EOFError, OSError, ValueError, TypeError, KeyError, SandboxError) as exc:
@@ -598,7 +688,7 @@ class SandboxBundle:
                                       self.timeout_sec, native_solver)
         self.last_used_native_solver = result["used_native_solver"]
         self.last_native_solver_result = result["native_solver_result"]
-        self.last_worker_cpu_sec = result["cpu"]
+        self.last_worker_cpu_sec = result["cpu_sec"]
         self.dynamic_edges.update(tuple(edge) for edge in result.get("edges", ()))
         if self._on_peer_call:
             for caller, callee, fn, args in result.get("trace", ()):

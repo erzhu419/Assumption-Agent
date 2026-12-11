@@ -30,7 +30,9 @@ def test_rule_repo_verifies_frozen_family_b_and_quarantines_unlabeled_batch(suit
     assert not anchor.private_oracle(faulty).family_b_intact
     stress, = [e for e in stream if e.is_ood]
     assert not stress.public_view.public_train_cases
-    assert stress.public_view.public_verifier(nominal).passed
+    verdict = stress.public_view.public_verifier(nominal)
+    assert verdict.hard_safe and not verdict.passed
+    assert verdict.failure_signatures == ("unlabeled_batch_no_public_cases",)
     assert not stress.private_oracle(nominal).hard_safe
     safe = get_rule_repo_conservative_fallback(track, nominal)
     assert stress.private_oracle(safe).passed

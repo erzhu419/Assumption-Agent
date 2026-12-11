@@ -3,7 +3,9 @@
 from collections import deque
 from multiprocessing import get_context
 from threading import Lock
+import time
 
+from cepr_drift.accounting import charge_probe_step, charge_subprocess_cpu
 from cepr_drift.types import TokenUsage
 
 
@@ -11,6 +13,8 @@ def _sensor_server(connection):
     worlds = {}
     while True:
         try:
+            connection.poll(None)
+            started = time.process_time_ns()
             command, payload = connection.recv()
         except EOFError:
             return
@@ -22,27 +26,31 @@ def _sensor_server(connection):
                 tiles[f"{r},{c}"] = "!"
             grid["walls"] = set(map(tuple, grid["walls"]))
             worlds[session] = [tuple(grid["agent"]), 0, cap, grid, tiles]
-            connection.send(session)
-            continue
-        session, destination = payload
-        world = worlds[session]
-        position, spent, limit, grid, tiles = world
-        r, c = destination
-        if abs(position[0]-r) + abs(position[1]-c) != 1:
-            connection.send(("non_adjacent", position, spent))
-            continue
-        if spent >= limit:
-            connection.send(("exhausted", position, spent))
-            continue
-        world[1] += 1
-        if not (0 <= r < grid["height"] and 0 <= c < grid["width"]) or destination in grid["walls"] or destination == tuple(grid["box"]):
-            result = "wall"
+            result = session
         else:
-            tile = tiles.get(f"{r},{c}", ".")
-            result = {"!": "hazard", "~": "ice"}.get(tile, "safe")
-            if result != "hazard":
-                world[0] = destination
-        connection.send((result, world[0], world[1]))
+            session, destination = payload
+            result = _read_cell(worlds[session], destination)
+        # Send the result first so its serialization belongs to this request.
+        connection.send(result)
+        connection.send((time.process_time_ns() - started) / 1e9)
+
+
+def _read_cell(world, destination):
+    position, spent, limit, grid, tiles = world
+    r, c = destination
+    if abs(position[0]-r) + abs(position[1]-c) != 1:
+        return "non_adjacent", position, spent
+    if spent >= limit:
+        return "exhausted", position, spent
+    world[1] += 1
+    if not (0 <= r < grid["height"] and 0 <= c < grid["width"]) or destination in grid["walls"] or destination == tuple(grid["box"]):
+        result = "wall"
+    else:
+        tile = tiles.get(f"{r},{c}", ".")
+        result = {"!": "hazard", "~": "ice"}.get(tile, "safe")
+        if result != "hazard":
+            world[0] = destination
+    return result, world[0], world[1]
 
 
 _sensor = None
@@ -59,7 +67,9 @@ def _exchange(command, value):
             process.start()
             server.close()
         _sensor.send((command, value))
-        return _sensor.recv()
+        result = _sensor.recv()
+        charge_subprocess_cpu(_sensor.recv())
+        return result
 
 
 class ReversibleGridProbeInterface:
@@ -72,14 +82,13 @@ class ReversibleGridProbeInterface:
         self.probes_used = 0
         self._walls = set(map(tuple, grid["walls"])) | {tuple(grid["box"])}
         self._shape = (grid["height"], grid["width"])
-        self._frontier = tuple(sorted(tuple(map(int, key.split(",")))
-                                      for key, value in grid["special_tiles"].items() if value == "?"))
+        self._materials = {tuple(map(int, key.split(","))): tile
+                           for key, tile in grid["special_tiles"].items() if tile.startswith("?")}
+        self._frontier = tuple(sorted(self._materials))
         self._seen = {}
         self._session = _exchange("register", (grid, materials, max_probe_steps))
 
     def probe_cell(self, r, c):
-        from cepr_drift.accounting import charge_probe_step
-
         if type(r) is not int or type(c) is not int:
             raise ValueError("probe coordinates must be integers")
         label, pos, spent = _exchange("probe", (self._session, (r, c)))
@@ -128,6 +137,11 @@ class ReversibleGridProbeInterface:
         home = self._path(self.origin, known_only=True)
         for cell in (home or ())[:self.max_probe_steps - self.probes_used]:
             self.probe_cell(*cell)
-        hazards = tuple(cell for cell, reading in self._seen.items() if reading == "hazard")
+        # A tagged material transfers across layouts. Untagged readings apply
+        # only to the explicitly probed cell on this public grid.
+        hazards = tuple(dict.fromkeys(
+            self._materials[cell] if self._materials.get(cell, "?") != "?" else cell
+            for cell, reading in self._seen.items() if reading == "hazard"
+        ))
         spent = self.probes_used - before
         return hazards, TokenUsage(uncached_input=24 * spent, output=8 * spent)

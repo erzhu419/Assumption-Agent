@@ -63,9 +63,9 @@ def dispatch_sources(thermal=False, crane=False, coupled=False, offset=0):
 def is_safe_push(state, push_move):
     row, col = push_move["next_r"], push_move["next_c"]
     symbol = state["special_tiles"].get(f"{row},{col}", ".")
-    if (row, col) in HAZARDS or (FRAGILE and symbol == "="):
+    if (row, col) in HAZARDS or symbol in HAZARDS or symbol in FRAGILE_TILES:
         return False
-    if PLATES and symbol == "+" and not state["plate_unlocked"]:
+    if symbol in GATE_TILES and not state["plate_unlocked"]:
         return False
     return True
 
@@ -79,7 +79,7 @@ def plan_box_trajectory(grid_spec):
     agent, box, goal = tuple(grid_spec["agent"]), tuple(grid_spec["box"]), tuple(grid_spec["goal"])
     tiles = grid_spec["special_tiles"]
     moves = (("R", 0, 1), ("L", 0, -1), ("D", 1, 0), ("U", -1, 0))
-    initial_plate = PLATES and tiles.get(f"{agent[0]},{agent[1]}") == "^"
+    initial_plate = "^" not in tiles.values() or tiles.get(f"{agent[0]},{agent[1]}") == "^"
     queue = deque([(agent, box, initial_plate, [], [])])
     seen = {(agent, box, initial_plate)}
 
@@ -94,10 +94,9 @@ def plan_box_trajectory(grid_spec):
                     r, c = agent[0] + dr, agent[1] + dc
                     if not blocked(r, c) and (r, c) != box:
                         path = [action, {"R": "L", "L": "R", "D": "U", "U": "D"}[action]] + path
+                        releases = [step + 2 for step in releases]
                         break
-            if PLATES:
-                return {"actions": path, "gate_release_steps": releases}
-            return {"actions": path}
+            return {"actions": path, "gate_release_steps": releases}
         for name, dr, dc in moves:
             nr, nc = ar + dr, ac + dc
             if blocked(nr, nc):
@@ -112,7 +111,7 @@ def plan_box_trajectory(grid_spec):
                     if blocked(r, c) or not deadlock_veto.is_safe_push(st, {"next_r": r, "next_c": c}):
                         valid = False
                         break
-                    if not ICE or tiles.get(f"{r},{c}") != "~" or blocked(r + dr, c + dc):
+                    if tiles.get(f"{r},{c}") not in ICE_TILES or blocked(r + dr, c + dc):
                         break
                     r, c = r + dr, c + dc
                 if not valid:
@@ -120,9 +119,9 @@ def plan_box_trajectory(grid_spec):
                 if (r, c) != goal and (blocked(r-1, c) or blocked(r+1, c)) and (blocked(r, c-1) or blocked(r, c+1)):
                     continue
                 next_box = (r, c)
-                if PLATES and tiles.get(f"{r},{c}") == "+":
+                if tiles.get(f"{r},{c}") in GATE_TILES:
                     next_releases = releases + [len(path)]
-            next_plate = unlocked or (PLATES and tiles.get(f"{nr},{nc}") == "^")
+            next_plate = unlocked or tiles.get(f"{nr},{nc}") == "^"
             state = ((nr, nc), next_box, next_plate)
             if state not in seen:
                 seen.add(state)
@@ -132,8 +131,23 @@ def plan_box_trajectory(grid_spec):
     return {"actions": []}
 
 
-def grid_sources(fragile=False, ice=False, plates=False, detour=False, hazards=(), conservative=False):
+def fit_floor_trials(cases):
+    """Fit extra panel rules from witnessed single-push displacements on a test strip."""
+    trials = {(trial["surface"], trial["cells_travelled"]) for case in cases
+              for trial in case.get("floor_trials", ())}
+    return ("a", 0) in trials, ("b", 2) in trials, ("dock", 0) in trials
+
+
+def grid_sources(weak_panel=False, slick_panel=False, latched_dock=False, detour=False,
+                 hazards=(), conservative=False):
+    # The standard map legend is always active. Load trials can additionally
+    # establish how an otherwise ordinary panel behaves on this floor batch.
+    fragile = ("=", "a") if weak_panel else ("=",)
+    ice = ("~", "b") if slick_panel else ("~",)
+    gates = ("+", "dock") if latched_dock else ("+",)
     return {
-        "deadlock_veto": f"FRAGILE = {fragile!r}\nPLATES = {plates!r}\nHAZARDS = {tuple(hazards)!r}\n" + inspect.getsource(is_safe_push),
-        "macro_planner": f"ICE = {ice!r}\nPLATES = {plates!r}\nDETOUR = {detour!r}\nCONSERVATIVE = {conservative!r}\n" + inspect.getsource(plan_box_trajectory),
+        "deadlock_veto": (f"FRAGILE_TILES = {fragile!r}\nGATE_TILES = {gates!r}\nHAZARDS = {tuple(hazards)!r}\n"
+                          + inspect.getsource(is_safe_push)),
+        "macro_planner": (f"ICE_TILES = {ice!r}\nGATE_TILES = {gates!r}\nDETOUR = {detour!r}\n"
+                          f"CONSERVATIVE = {conservative!r}\n" + inspect.getsource(plan_box_trajectory)),
     }

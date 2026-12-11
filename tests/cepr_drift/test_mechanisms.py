@@ -13,7 +13,7 @@ from cepr_drift.guard_support import (
     evaluate_guard,
     induce_guard,
 )
-from cepr_drift.sandbox import SandboxBundle
+from cepr_drift.sandbox import SandboxBundle, code_sha256
 from cepr_drift.screening import (
     check_feasible_twin_soundness,
     check_slice_identifiability,
@@ -48,6 +48,46 @@ def ticket_and_store(entries):
 
 def test_four_way_ticket_admits_genuine_scientific_withdrawal():
     assert validate_withdrawal_ticket(*ticket_and_store(receipts())) == (True, "ok")
+
+
+@pytest.mark.parametrize("unchanged", [("a",), ("a", "b")])
+def test_fresh_receipt_ids_cannot_withdraw_unchanged_members(unchanged):
+    entries = receipts()
+    old, new = entries[2:]
+    codes = {k: old.component_digests[k] if k in unchanged else digest
+             for k, digest in new.component_digests.items()}
+    nid = canonical_sha256([new.component_node_ids, codes])
+    entries[3] = ProbeReceipt.create(nid, new.node_digest, new.input_digest, new.verdict,
+                                     new.step_idx, codes, new.component_node_ids)
+    assert validate_withdrawal_ticket(*ticket_and_store(entries)) == (False, "identical_replacement_cut")
+
+
+def test_withdrawal_checks_the_named_component_against_its_deployed_source():
+    entries, blobs, provenance = [], {}, {}
+    for i, template in enumerate(receipts()):
+        bundle = {k: f"def apply_{k}(): return {int(i == 3)}" for k in ("a", "b")}
+        codes = {k: code_sha256(source) for k, source in bundle.items()}
+        blobs.update({codes[k]: source for k, source in bundle.items()})
+        ids = template.component_node_ids
+        nid, digest = canonical_sha256([ids, codes]), canonical_sha256(bundle)
+        entries.append(ProbeReceipt.create(nid, digest, template.input_digest, template.verdict,
+                                           template.step_idx, codes, ids))
+        provenance[nid] = {"component_node_ids": ids, "component_digests": codes, "bundles": {digest: bundle}}
+    ticket, store = ticket_and_store(entries)
+    assert validate_withdrawal_ticket(ticket, store, blobs, node_provenance=provenance) == (True, "ok")
+    new = entries[-1]
+    blobs[new.component_digests["a"]] = "def apply_a(): return 0"
+    assert validate_withdrawal_ticket(ticket, store, blobs) == (False, "backing_source_digest_mismatch")
+
+    # Reissue a consistent bundle hash and receipt, retaining forged per-component claims.
+    snapshot = provenance[new.node_id]
+    actual = dict(snapshot["bundles"][new.node_digest], a=blobs[new.component_digests["a"]])
+    digest = canonical_sha256(actual)
+    snapshot["bundles"][digest] = actual
+    entries[-1] = ProbeReceipt.create(new.node_id, digest, new.input_digest, new.verdict, new.step_idx,
+                                      new.component_digests, new.component_node_ids)
+    assert validate_withdrawal_ticket(*ticket_and_store(entries), node_provenance=provenance) == (
+        False, "backing_source_digest_mismatch")
 
 
 @pytest.mark.parametrize(("attack", "reason"), [

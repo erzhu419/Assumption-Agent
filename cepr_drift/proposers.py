@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
+from contextlib import ExitStack
+from dataclasses import asdict, dataclass, field
 import json
 import os
 from pathlib import Path
@@ -606,15 +607,15 @@ class ControlledProposer(ProposerBackend):
         return {**request.active_components, **changes}, tuple(changes) if coupled else ()
 
     def _synthesize_2b_interactive(self, request: ProposalRequest):
-        from cepr_drift.suites.op_policies import grid_sources
+        from cepr_drift.suites.op_policies import fit_floor_trials, grid_sources
 
         cases = request.public_view.public_train_cases
         if not cases:
             return dict(request.active_components), ()
-        observed_symbols = {symbol for case in cases for symbol in case["grid_spec"]["special_tiles"].values()}
-        coupled = request.allow_coupled_merge and {"^", "+"} <= observed_symbols
+        weak_panel, slick_panel, latched_dock = fit_floor_trials(cases)
+        coupled = request.allow_coupled_merge and latched_dock
         residuals = sorted(c["preferred_steps"] - c["shortest_steps"] for c in cases)
-        changes = grid_sources("=" in observed_symbols, "~" in observed_symbols,
+        changes = grid_sources(weak_panel, slick_panel,
                                coupled, residuals[len(residuals) // 2] == 2)
         return {**request.active_components, **changes}, tuple(changes) if coupled else ()
 
@@ -738,19 +739,30 @@ def _require_text_only_turn(stdout_jsonl: str) -> None:
 
 
 def _run_codex(cmd, *, input, timeout, env, cwd):
-    with MeteredChildProcess(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                         text=True, env=env, cwd=cwd, start_new_session=True) as proc:
+    def snapshot(file):
+        # Detached descendants can still hold the file and append after the deadline.
+        # Read only bytes present at this instant without moving their shared file offset.
+        fd = file.fileno()
+        return os.pread(fd, os.fstat(fd).st_size, 0).decode(errors="replace")
+
+    with (tempfile.TemporaryFile(dir=cwd) as stdin, tempfile.TemporaryFile(dir=cwd) as stdout,
+          tempfile.TemporaryFile(dir=cwd) as stderr):
+        stdin.write(input.encode("utf-8"))
+        stdin.seek(0)
+        proc = MeteredChildProcess(cmd, stdin=stdin, stdout=stdout, stderr=stderr,
+                                   env=env, cwd=cwd, start_new_session=True)
         try:
-            stdout, stderr = proc.communicate(input, timeout=timeout)
-        except subprocess.TimeoutExpired as exc:
+            proc.wait(timeout=timeout)
+        except BaseException as exc:
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-            stdout, stderr = proc.communicate()
-            exc.stdout, exc.stderr, exc.cpu_sec = stdout, stderr, proc.cpu_sec
+            proc.wait(timeout=1.0)
+            if isinstance(exc, subprocess.TimeoutExpired):
+                exc.stdout, exc.stderr, exc.cpu_sec = snapshot(stdout), snapshot(stderr), proc.cpu_sec
             raise
-        result = subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
+        result = subprocess.CompletedProcess(cmd, proc.returncode, snapshot(stdout), snapshot(stderr))
         result.cpu_sec = proc.cpu_sec
         return result
 
@@ -767,6 +779,7 @@ class LiveCodexProposer(ProposerBackend):
         codex_bin: str = "codex",
         codex_home: Optional[str] = None,
         working_dir: Optional[str] = None,
+        attempt_journal_callback: Optional[Callable[[dict], None]] = None,
     ) -> None:
         if timeout_sec <= 0 or timeout_sec > 600.0:
             raise ValueError(f"timeout_sec must be in (0, 600], got {timeout_sec}")
@@ -779,6 +792,7 @@ class LiveCodexProposer(ProposerBackend):
         self.codex_bin = str(codex_bin)
         self.codex_home = codex_home
         self.working_dir = working_dir
+        self.attempt_journal_callback = attempt_journal_callback
         self._supports_schema = True
 
     @property
@@ -796,110 +810,152 @@ class LiveCodexProposer(ProposerBackend):
             [("Public context and feedback", request.budgeted_context)],
         )[0]
 
-    def propose(self, request: ProposalRequest) -> ProposalResponse:
+    def _run_attempt(self, request, prompt, env, tmp_dir):
+        out_msg_file = Path(tmp_dir) / "last_message.txt"
+        schema_path = Path(tmp_dir) / "response.schema.json"
+        component_schema = {"type": "object", "additionalProperties": False,
+                            "properties": {k: {"type": "string"} for k in request.target_components},
+                            "required": list(request.target_components)}
+        schema_path.write_text(json.dumps({"type": "object", "additionalProperties": False,
+                                          "properties": {"components": component_schema},
+                                          "required": ["components"]}))
+        cmd: list[str] = [
+            self.codex_bin,
+            "exec",
+            "--json",
+            "--ephemeral",
+            "--skip-git-repo-check",
+            "--ignore-user-config",
+            "--enable", "skip_host_skill_discovery",
+            "--disable", "shell_tool",
+            "--disable", "unified_exec",
+            "--disable", "view_image",
+            "--disable", "js_repl",
+            "-c", 'web_search="disabled"',
+            "-c", "project_doc_max_bytes=0",
+            "-s",
+            "read-only",
+            "-m",
+            self.model,
+            "-c",
+            f'model_reasoning_effort="{self.reasoning_effort}"',
+            "-o",
+            str(out_msg_file),
+        ]
+        if self._supports_schema:
+            cmd.extend(["--output-schema", str(schema_path)])
+        cmd.extend(["-C", tmp_dir, "-"])
+        try:
+            proc = _run_codex(cmd, input=prompt, timeout=self.timeout_sec, env=env, cwd=tmp_dir)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            partial = getattr(exc, "stdout", "") or ""
+            transcript = partial.decode(errors="replace") if isinstance(partial, bytes) else partial
+            timed_out = isinstance(exc, subprocess.TimeoutExpired)
+            return {"status": "timeout" if timed_out else "launch_error", "transcript": transcript,
+                    "error": f"Codex CLI timed out after {self.timeout_sec}s" if timed_out else str(exc),
+                    "cpu_sec": getattr(exc, "cpu_sec", 0.0)}
+
+        stderr = proc.stderr or ""
+        attempt = {"status": "exited" if proc.returncode else "completed", "returncode": proc.returncode,
+                   "transcript": proc.stdout or "", "stderr": stderr[-400:],
+                   "cpu_sec": getattr(proc, "cpu_sec", 0.0)}
+        if proc.returncode:
+            attempt["schema_unsupported"] = "--output-schema" in stderr and any(
+                phrase in stderr.lower() for phrase in ("unexpected argument", "unrecognized argument", "unknown option")
+            )
+        else:
+            try:
+                attempt["last_message"] = out_msg_file.read_text(encoding="utf-8")
+            except FileNotFoundError:
+                pass  # The transcript itself contains the last message on older CLIs.
+            except (OSError, UnicodeError) as exc:
+                attempt["message_error"] = str(exc)
+        return attempt
+
+    def propose(self, request: ProposalRequest, *, attempt_key_prefix=None, recorded_attempts=(),
+                attempt_journal_callback=None) -> ProposalResponse:
         prompt = self._build_prompt(request)
         env = dict(os.environ)
         if self.codex_home:
             env["CODEX_HOME"] = self.codex_home
+        if attempt_journal_callback is None:
+            attempt_journal_callback = self.attempt_journal_callback
+        if attempt_key_prefix is None:
+            attempt_key_prefix = (request.suite_name, request.track_name, request.step_idx, request.attempt_idx)
 
         receipts = []
         total_cpu = 0.0
         unmetered = 0
-        last_err = ""
-        attempted = 0
-        try:
-            for attempt in range(1, self.max_retries + 2):
-                with tempfile.TemporaryDirectory(prefix="cepr_codex_", dir=self.working_dir) as tmp_dir:
-                    out_msg_file = Path(tmp_dir) / "last_message.txt"
-                    schema_path = Path(tmp_dir) / "response.schema.json"
-                    component_schema = {"type": "object", "additionalProperties": False,
-                                        "properties": {k: {"type": "string"} for k in request.target_components},
-                                        "required": list(request.target_components)}
-                    schema_path.write_text(json.dumps({"type": "object", "additionalProperties": False,
-                                                      "properties": {"components": component_schema},
-                                                      "required": ["components"]}))
-                    cmd: list[str] = [
-                        self.codex_bin,
-                        "exec",
-                        "--json",
-                        "--ephemeral",
-                        "--skip-git-repo-check",
-                        "--ignore-user-config",
-                        "--enable", "skip_host_skill_discovery",
-                        "--disable", "shell_tool",
-                        "--disable", "unified_exec",
-                        "--disable", "view_image",
-                        "--disable", "js_repl",
-                        "-c", 'web_search="disabled"',
-                        "-c", "project_doc_max_bytes=0",
-                        "-s",
-                        "read-only",
-                        "-m",
-                        self.model,
-                        "-c",
-                        f'model_reasoning_effort="{self.reasoning_effort}"',
-                        "-o",
-                        str(out_msg_file),
-                    ]
-                    if self._supports_schema:
-                        cmd.extend(["--output-schema", str(schema_path)])
-                    cmd.extend(["-C", tmp_dir, "-"])
+        for index in range(1, self.max_retries + 2):
+            if index <= len(recorded_attempts):
+                attempt = recorded_attempts[index - 1]
+                turn_receipts = tuple(TokenUsage(**entry) for entry in attempt["usage"])
+            else:
+                with ExitStack() as cleanup:
                     try:
-                        proc = _run_codex(cmd, input=prompt, timeout=self.timeout_sec, env=env, cwd=tmp_dir)
-                        transcript = proc.stdout or ""
-                        cpu = getattr(proc, "cpu_sec", 0.0)
-                    except (subprocess.TimeoutExpired, OSError) as exc:
-                        partial = getattr(exc, "stdout", "") or ""
-                        transcript = partial.decode(errors="replace") if isinstance(partial, bytes) else partial
-                        proc = None
-                        cpu = getattr(exc, "cpu_sec", 0.0)
-                        last_err = f"Codex CLI timed out after {self.timeout_sec}s" if isinstance(exc, subprocess.TimeoutExpired) else str(exc)
-                    # Meter before transcript validation, retry, output extraction, or failure.
-                    turn_receipts = _codex_usage_receipts(transcript)
-                    attempted += 1
-                    total_cpu += cpu
-                    receipts.extend(turn_receipts)
-                    unmetered += int(not turn_receipts)
-                    if request.on_attempt is not None:
-                        request.on_attempt(turn_receipts, cpu)
-                    if proc is None:
-                        # A kill can split the final event; validate all complete preceding events.
-                        if transcript and not transcript.endswith("\n"):
-                            tail = transcript.splitlines()[-1]
-                            try:
-                                json.loads(tail)
-                            except json.JSONDecodeError:
-                                transcript = transcript[:transcript.rfind(tail)]
-                    try:
-                        _require_text_only_turn(transcript)
-                    except ProposerInfraError as exc:
-                        raise ProposerInfraError(str(exc), receipts, attempt, unmetered, total_cpu) from exc
-                    if proc is None:
-                        continue
-                    if proc.returncode:
-                        stderr = proc.stderr or ""
-                        if not turn_receipts and "--output-schema" in stderr and any(
-                            phrase in stderr.lower() for phrase in ("unexpected argument", "unrecognized argument", "unknown option")
-                        ):
-                            self._supports_schema = False
-                        last_err = f"Codex CLI exited with code {proc.returncode}: {stderr[-400:]}"
-                        continue
-                    if not turn_receipts:
-                        last_err = "missing JSONL token usage receipt for completed turn"
-                        continue
-                    try:
-                        msg = out_msg_file.read_text(encoding="utf-8") if out_msg_file.exists() else _last_agent_message(transcript)
-                        components = extract_json_components(msg)
-                        filtered = {k: v for k, v in components.items() if k in request.target_components}
-                        if not filtered:
-                            raise ProposerError("Codex response contained none of the requested components")
-                    except (OSError, UnicodeError, ProposerError) as exc:
-                        last_err = str(exc)
-                        continue
-                    return ProposalResponse(filtered, sum(receipts, TokenUsage()), msg, self.mode,
-                                            subprocess_cpu_sec=total_cpu, call_receipts=tuple(receipts),
-                                            attempts=attempt, unmetered_attempts=unmetered)
+                        tmp_dir = cleanup.enter_context(
+                            tempfile.TemporaryDirectory(prefix="cepr_codex_", dir=self.working_dir)
+                        )
+                        attempt = self._run_attempt(request, prompt, env, tmp_dir)
+                    except (OSError, UnicodeError) as exc:
+                        raise ProposerInfraError(f"CLI infrastructure failure: {exc}", receipts, index - 1,
+                                                 unmetered, total_cpu) from exc
+                    turn_receipts = _codex_usage_receipts(attempt["transcript"])
+                    if attempt_journal_callback is not None:
+                        # Persist before cleanup, controller callbacks, validation or retry.
+                        attempt_journal_callback({**attempt, "kind": "attempt_usage",
+                                                  "attempt_key": [*attempt_key_prefix, index],
+                                                  "usage": [asdict(receipt) for receipt in turn_receipts]})
 
-        except (OSError, UnicodeError) as exc:
-            raise ProposerInfraError(f"CLI infrastructure failure: {exc}", receipts, attempted, unmetered, total_cpu) from exc
-        raise ProposerInfraError(f"LiveCodexProposer failed after {attempt} attempts: {last_err}", receipts, attempt, unmetered, total_cpu)
+            receipts.extend(turn_receipts)
+            total_cpu += attempt["cpu_sec"]
+            unmetered += int(not turn_receipts)
+            if request.on_attempt is not None:
+                request.on_attempt(turn_receipts, attempt["cpu_sec"])
+
+            transcript = attempt["transcript"]
+            interrupted = attempt["status"] in ("timeout", "launch_error")
+            if interrupted and transcript and not transcript.endswith("\n"):
+                # The kill can split the final JSON event.
+                tail = transcript.splitlines()[-1]
+                try:
+                    json.loads(tail)
+                except json.JSONDecodeError:
+                    transcript = transcript[:transcript.rfind(tail)]
+            try:
+                _require_text_only_turn(transcript)
+            except ProposerInfraError as exc:
+                raise ProposerInfraError(str(exc), receipts, index, unmetered, total_cpu) from exc
+
+            if interrupted:
+                last_err = attempt["error"]
+                continue
+            if attempt["returncode"]:
+                stderr = attempt["stderr"]
+                if not turn_receipts and attempt["schema_unsupported"]:
+                    self._supports_schema = False
+                last_err = f"Codex CLI exited with code {attempt['returncode']}: {stderr}"
+                continue
+            if not turn_receipts:
+                last_err = "missing JSONL token usage receipt for completed turn"
+                continue
+            if "message_error" in attempt:
+                last_err = attempt["message_error"]
+                continue
+            msg = attempt.get("last_message")
+            if msg is None:
+                msg = _last_agent_message(transcript)
+            try:
+                components = extract_json_components(msg)
+                filtered = {k: v for k, v in components.items() if k in request.target_components}
+                if not filtered:
+                    raise ProposerError("Codex response contained none of the requested components")
+            except ProposerError as exc:
+                last_err = str(exc)
+                continue
+            return ProposalResponse(filtered, sum(receipts, TokenUsage()), msg, self.mode,
+                                    subprocess_cpu_sec=total_cpu, call_receipts=tuple(receipts),
+                                    attempts=index, unmetered_attempts=unmetered)
+
+        raise ProposerInfraError(f"LiveCodexProposer failed after {index} attempts: {last_err}", receipts,
+                                 index, unmetered, total_cpu)

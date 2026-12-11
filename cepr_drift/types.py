@@ -372,8 +372,13 @@ class WithdrawalTicket:
 def validate_withdrawal_ticket(
     ticket: WithdrawalTicket,
     receipt_store: Mapping[str, ProbeReceipt],
+    backing_sources: Mapping[str, str] | None = None,
+    *,
+    node_provenance: Mapping[str, Mapping] | None = None,
 ) -> tuple[bool, str]:
-    """Validate 4-way withdrawal soundness: distinct receipts, digest consistency, zero infra errors."""
+    """Check the four receipts and, when supplied, their source blobs or deployed snapshots."""
+    from cepr_drift.sandbox import code_sha256
+
     ids = (ticket.rho_prior, ticket.rho_pres, ticket.rho_fail, ticket.rho_new)
     if len(set(ids)) != 4:
         return False, "duplicate_probe_receipt_ids"
@@ -407,6 +412,24 @@ def validate_withdrawal_ticket(
         return False, "preserved_cut_component_mismatch"
     if any(r_new.component_digests[k] == r_fail.component_digests[k] for k in cut):
         return False, "identical_replacement_cut"
+    for receipt in receipts:
+        if backing_sources is not None:
+            for digest in receipt.component_digests.values():
+                source = backing_sources.get(digest)
+                if not isinstance(source, str) or code_sha256(source) != digest:
+                    return False, "backing_source_digest_mismatch"
+        if node_provenance is not None:
+            snapshot = node_provenance.get(receipt.node_id, {})
+            if (snapshot.get("component_node_ids") != receipt.component_node_ids
+                    or snapshot.get("component_digests") != receipt.component_digests):
+                return False, "backing_node_mismatch"
+            bundle = snapshot.get("bundles", {}).get(receipt.node_digest)
+            if not isinstance(bundle, Mapping) or canonical_sha256(bundle) != receipt.node_digest:
+                return False, "backing_bundle_digest_mismatch"
+            for component, digest in receipt.component_digests.items():
+                source = bundle.get(component)
+                if not isinstance(source, str) or code_sha256(source) != digest:
+                    return False, "backing_source_digest_mismatch"
 
     # 1. Same prior modular cut must be tested in rho_prior (passed) and rho_fail (failed).
     if r_prior.node_digest != r_fail.node_digest:
@@ -580,9 +603,9 @@ class EpisodePublicView:
     def input_digest(self) -> str:
         # Confirmation identity is the observed operational input, independent
         # of annotations, expected labels, batch order and order-insensitive rows.
-        inputs = [operational_payload(case) for case in self.public_train_cases]
-        return canonical_sha256([self.suite_name, self.track_name, sorted(map(canonical_sha256, inputs)),
-                                 [] if inputs else sorted(c.digest() for c in self.observable_contexts)])
+        inputs = {canonical_sha256(operational_payload(case)) for case in self.public_train_cases}
+        contexts = set() if inputs else {c.digest() for c in self.observable_contexts}
+        return canonical_sha256([self.suite_name, self.track_name, sorted(inputs), sorted(contexts)])
 
 
 def operational_payload(case: Any) -> Any:

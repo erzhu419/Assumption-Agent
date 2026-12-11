@@ -2,8 +2,12 @@
 
 from dataclasses import replace
 import json
+import os
 from pathlib import Path
+import signal
 import subprocess
+import sys
+import time
 from unittest.mock import Mock
 
 import pytest
@@ -180,6 +184,37 @@ def test_live_timeout_and_retry_cap(monkeypatch, request_data):
     assert mocked.call_count == 3
     with pytest.raises(ValueError, match="max_retries"):
         LiveCodexProposer(max_retries=4)
+
+
+def test_timeout_returns_while_separate_session_holds_cli_outputs(tmp_path, request_data):
+    pid_file = tmp_path / "detached.pid"
+    wrapper = tmp_path / "mock-routed-codex"
+    wrapper.write_text(
+        f"#!{sys.executable}\n"
+        "import os, subprocess, sys, time\n"
+        "from pathlib import Path\n"
+        "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(2)'], start_new_session=True)\n"
+        f"Path({str(pid_file)!r}).write_text(str(p.pid))\n"
+        f"print({_completed()!r}, flush=True)\n"
+        "p.wait()\n"
+    )
+    wrapper.chmod(0o700)
+    live = LiveCodexProposer(codex_bin=str(wrapper), timeout_sec=0.15, max_retries=0)
+    try:
+        start = time.monotonic()
+        with pytest.raises(ProposerInfraError, match="timed out") as failure:
+            live.propose(request_data)
+        elapsed = time.monotonic() - start
+        pid = int(pid_file.read_text())
+        assert os.getsid(pid) == pid  # The separate-session output holder survived the wrapper.
+        assert failure.value.call_receipts == (TokenUsage(3, 7, 2),)
+        assert elapsed < 0.35
+    finally:
+        if pid_file.exists():
+            try:
+                os.kill(int(pid_file.read_text()), signal.SIGKILL)
+            except ProcessLookupError:
+                pass
 
 
 def test_only_distinct_completed_turns_can_be_billed():

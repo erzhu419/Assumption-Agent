@@ -41,6 +41,8 @@ def check_slice_identifiability(
         )
 
     cand_verdict = val_slice_verifier(candidate_components)
+    if cand_verdict.is_infra_error:
+        return IdentifiabilityResult(False, "validation_unavailable", 0., 0., 0., cand_verdict)
     if not cand_verdict.hard_safe:
         return IdentifiabilityResult(
             passed=False,
@@ -72,6 +74,9 @@ def check_slice_identifiability(
         )
 
     base_verdict = val_slice_verifier(parent_or_baseline_components)
+    if base_verdict.is_infra_error:
+        return IdentifiabilityResult(False, "validation_unavailable", cand_verdict.soft_score,
+                                     0., 0., base_verdict)
     delta = cand_verdict.soft_score - base_verdict.soft_score
 
     if delta < -1e-6:
@@ -315,7 +320,10 @@ def evaluate_tiered_retention(
             if fresh and corroborated:
                 newly_conflicted.append(anchor.anchor_id)
                 projected_conflicts.add(int(current_step))
-            if len(projected_conflicts) >= revocation_conflict_threshold:
+            confirmations = len(projected_conflicts)
+            if batch_digest is not None:
+                confirmations = min(confirmations, len(anchor.conflict_batch_digests) + int(fresh and corroborated))
+            if confirmations >= revocation_conflict_threshold:
                 newly_revoked_anchors.append(anchor.anchor_id)
                 for nid in anchor.owning_node_ids:
                     if nid not in newly_revoked_nodes:

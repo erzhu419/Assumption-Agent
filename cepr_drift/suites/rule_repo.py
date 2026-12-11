@@ -418,9 +418,11 @@ def _evaluate_cases(track_name, components, cases, check_sentinel):
     except SandboxError as exc:
         return VerifierVerdict(False, (f"compile_error:{exc}",), 0.0, False,
                                ("sandbox_compile_error",), str(exc), family_b_intact=False)
+    if not cases:
+        failures.append("unlabeled_batch_no_public_cases")
     passed = not failures and not violations
     return VerifierVerdict(
-        not violations, tuple(violations), 0.0 if violations else sum(scores) / len(scores) if scores else 1.0,
+        not violations, tuple(violations), 0.0 if violations else sum(scores) / len(scores) if scores else 0.0,
         passed, tuple(failures), f"{track_name} matched {scores.count(1.0)}/{len(cases)}",
         family_b_intact=fam_b, dynamic_edges=tuple(sorted(bundle.dynamic_edges)),
         safe_abstention=bool(cases) and abstentions == len(cases) and passed,

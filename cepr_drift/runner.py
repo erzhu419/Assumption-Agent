@@ -178,7 +178,8 @@ def _track_evidence(agent, labels):
         return {"retention": [], "withdrawals": []}
     withdrawals = []
     for ticket in agent.withdrawal_tickets:
-        valid, reason = validate_withdrawal_ticket(ticket, agent.receipt_store)
+        valid, reason = validate_withdrawal_ticket(ticket, agent.receipt_store,
+                                                  node_provenance=agent.receipt_node_provenance)
         if not valid:
             raise AssertionError(f"Invalid recorded withdrawal ticket: {reason}")
         ids = (ticket.rho_prior, ticket.rho_pres, ticket.rho_fail, ticket.rho_new)
@@ -257,7 +258,7 @@ def run_benchmark(
     if max_consecutive_infra_failures < 1:
         raise ValueError("max_consecutive_infra_failures must be positive")
     provenance = _provenance(suites, mode, seed)
-    manifest = {"checkpoint_version": 2, "max_consecutive_infra_failures": max_consecutive_infra_failures,
+    manifest = {"checkpoint_version": 3, "max_consecutive_infra_failures": max_consecutive_infra_failures,
                 **provenance, "arms": list(arms), "suites": list(suites),
                 "model": model if mode == "live_llm" else None,
                 "reasoning_effort": reasoning_effort if mode == "live_llm" else None}
@@ -302,14 +303,18 @@ def run_benchmark(
                             records.append(row)
                             streak = entry["consecutive_infra_failures"]
                             if streak >= max_consecutive_infra_failures:
-                                if index == len(journal.entries) - 1 and not rearm_circuit_breaker:
+                                if (index == len(journal.entries) - 1 and not rearm_circuit_breaker
+                                        and not journal.pending_attempts):
                                     evidence = entry["terminal"]
                                     stopped = True
                                     break
                                 streak = 0
                             continue
-                        proposer = ProposalJournal(backend) if checkpoint_jsonl else backend
+                        episode_key = (arm, suite, track, view.step_idx)
+                        proposer = journal.resume_episode(backend, episode_key) if checkpoint_jsonl else backend
                         row = _evaluate(bundle, agent, proposer, labels)
+                        if checkpoint_jsonl and proposer.pending:
+                            raise ValueError("Interrupted checkpoint has unused proposal attempts")
                         records.append(row)
                         streak = streak + 1 if row["private_verdict"]["is_infra_error"] else 0
                         stopped = streak >= max_consecutive_infra_failures
@@ -329,7 +334,7 @@ def run_benchmark(
                     withdrawals.extend(evidence["withdrawals"])
                     if stopped:
                         break
-        if len(journal.entries) > len(records):
+        if len(journal.entries) > len(records) or journal.pending_attempts:
             raise ValueError("Checkpoint has unexpected extra episodes")
     if sum(r["withdrawal_count"] for r in records) != len(withdrawals):
         raise AssertionError("Withdrawal ledger count disagrees with episode records")

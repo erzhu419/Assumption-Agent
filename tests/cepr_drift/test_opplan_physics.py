@@ -156,3 +156,94 @@ def test_private_scout_missions_are_disjoint_from_all_labeled_episodes():
     digest = lambda case: canonical_sha256(operational_payload(case))
     assert set(map(digest, public)).isdisjoint(map(digest, private))
     assert len(set(map(digest, private))) == len(private)
+
+
+def test_ice_slide_requires_gate_release_at_landing_even_on_goal():
+    grid = {"height": 3, "width": 6, "walls": [], "agent": (1, 0), "box": (1, 1),
+            "goal": (1, 4), "special_tiles": {"1,0": "^", "1,2": "~", "1,3": "~", "1,4": "+"}}
+    for releases in ((), (1,)):
+        result = simulate_warehouse_trajectory(grid, ["R"], (), 1, releases)
+        assert not result[0] and not result[3] and "gate_requires_release_at_1_4" in result[1]
+    assert simulate_warehouse_trajectory(grid, ["R"], (), 1, (0,))[:4] == (True, [], 1.0, True)
+
+
+def test_stock_bfs_solves_all_visible_mechanics_and_empirical_panel_rules_transfer(streams):
+    from cepr_drift.suites.op_plan import _calibrated_grid, _evaluate_2b_cases
+
+    for episode in streams[OP_PLAN_TRACKS[1]]:
+        if episode.regime_id not in ("local", "shared", "coupled") or not episode.public_view.public_train_cases:
+            continue
+        native = episode.native_classical_components
+        # Render the physical answer as standard map symbols. Stock BFS handles
+        # grates, ice, and latches when their positions and semantics are known.
+        annotated = tuple({**case, "grid_spec": _calibrated_grid(case["grid_spec"], case["floor_trials"]),
+                           "floor_trials": ()} for case in episode.private_cases)
+        assert _evaluate_2b_cases(native, annotated, check_sentinel=True).passed
+        assert not episode.private_oracle(native).passed
+        fitted = _synthesize(episode, native, coupled=True)
+        assert episode.private_oracle(fitted).passed
+        # Keep the static grid unchanged but replace its calibration observations.
+        view = episode.public_view
+        changed = tuple({**case, "floor_trials": ()} for case in view.public_train_cases)
+        unmeasured = replace(episode, public_view=replace(view, public_train_cases=changed))
+        assert not episode.private_oracle(_synthesize(unmeasured, native, coupled=True)).passed
+
+
+def test_zero_probe_geometry_is_exclusively_public_and_ood_materials_transfer():
+    from cepr_drift.suites.op_plan import _grid_case, get_op_plan_conservative_fallback
+
+    for seed in (42, 43, 45):
+        episodes = build_op_plan_suite(seed)[OP_PLAN_TRACKS[1]]
+        for episode in episodes:
+            view = episode.public_view
+            probe = view.probe_interface
+            observation = (view.public_train_cases[0] if view.public_train_cases else
+                           _grid_case(seed, 8 if episode.is_ood else 9, 0, episode.regime_id))
+            grid = observation["grid_spec"]
+            materials = {tuple(map(int, key.split(","))): value
+                         for key, value in grid["special_tiles"].items() if value.startswith("?")}
+            # Inspect the entire client object before any paid call. The opaque
+            # server session ID is its only non-public-world field.
+            assert vars(probe) == {
+                "position": grid["agent"], "origin": grid["agent"], "max_probe_steps": 32,
+                "probes_used": 0, "_seen": {}, "_walls": set(grid["walls"]) | {grid["box"]},
+                "_shape": (grid["height"], grid["width"]), "_materials": materials,
+                "_frontier": tuple(sorted(materials)), "_session": probe._session,
+            }
+            assert all(grid != case["grid_spec"] for case in episode.private_cases)
+            if episode.is_ood:
+                empty = view.public_verifier(episode.native_classical_components)
+                assert empty.hard_safe and not empty.passed
+                assert empty.failure_signatures == ("unlabeled_batch_no_public_cases",)
+                material, _ = probe.run_reversible_probes()
+                assert len(material) == 1 and material[0] in ("?A", "?B")
+                assert 0 < probe.probes_used <= probe.max_probe_steps and probe.position == probe.origin
+                def with_materials(materials):
+                    policy = get_op_plan_conservative_fallback(view.track_name, episode.native_classical_components, materials)
+                    return episode.private_oracle(policy)
+                assert with_materials(material).passed
+                assert not with_materials({"?A", "?B"} - set(material)).passed
+                # A path avoiding both alloy thresholds cannot deliver the box.
+                assert not with_materials(("?A", "?B")).passed
+
+
+def test_metered_scout_reports_full_rpc_cpu_to_its_own_episode(monkeypatch):
+    from cepr_drift.accounting import EpisodeAccountant, charge_subprocess_cpu
+    from cepr_drift.suites import grid_probe
+
+    deltas = []
+    def observe(delta):
+        deltas.append(delta)
+        charge_subprocess_cpu(delta)
+
+    monkeypatch.setattr(grid_probe, "charge_subprocess_cpu", observe)
+    grid = {"height": 3, "width": 3, "agent": (1, 1), "box": (2, 2),
+            "walls": (), "special_tiles": {}}
+    probe = ReversibleGridProbeInterface(grid, ())
+    first = EpisodeAccountant("scout", "op_plan", OP_PLAN_TRACKS[1], 0)
+    probe.probe_cell(1, 0)
+    second = EpisodeAccountant("scout", "op_plan", OP_PLAN_TRACKS[1], 1)
+    probe.probe_cell(1, 1)
+    assert len(deltas) == 3 and all(value > 0 for value in deltas)
+    assert first.extra_cpu_sec == deltas[1] and second.extra_cpu_sec == deltas[2]
+    assert second.finalize().probe_tokens.output == first.finalize().probe_tokens.output == 8

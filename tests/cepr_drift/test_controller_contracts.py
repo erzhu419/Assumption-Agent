@@ -131,7 +131,8 @@ def test_initial_full_check_and_scoped_repair_protect_outside_writes():
             break
 
 
-def test_first_draft_rewire_still_requires_verified_withdrawal():
+@pytest.mark.parametrize("rename_diagnostic", [False, True])
+def test_first_draft_rewire_still_requires_verified_withdrawal(rename_diagnostic):
     stream = build_rule_repo_suite()["1C_micro_repo"]
     engine = HegelCEPREngine()
     class FirstDraft(ControlledProposer):
@@ -141,12 +142,61 @@ def test_first_draft_rewire_still_requires_verified_withdrawal():
             return replace(result, coupled_components=())
     for batch in stream:
         if batch.event_type.startswith("E4"):
-            result = engine.run_episode(batch.public_view, FirstDraft())
+            view = batch.public_view
+            if rename_diagnostic:
+                verify = view.public_verifier
+                def reword(components):
+                    verdict = verify(components)
+                    return replace(verdict, failure_signatures=tuple(
+                        s.partition(":")[0] + ":changed_wording" for s in verdict.failure_signatures))
+                view = replace(view, public_verifier=reword)
+            count = len(engine.withdrawal_tickets)
+            result = engine.run_episode(view, FirstDraft())
             assert result.withdrawal_count == 1 and result.cost_entry.llm_calls == 2
+            assert len(engine.withdrawal_tickets) == count + 1
             assert len(engine.withdrawal_tickets[-1].withdrawn_cut) == 2
+            if rename_diagnostic:
+                ticket = engine.withdrawal_tickets[-1]
+                assert all(s.endswith(":changed_wording") for s in
+                           engine.receipt_store[ticket.rho_fail].verdict.failure_signatures)
             assert batch.private_oracle(result.components).passed
             break
         engine.run_episode(batch.public_view, ControlledProposer())
+
+
+@pytest.mark.parametrize("fallback_infra", [False, True])
+def test_grid_repair_verifier_outage_after_refutation_scores_only_fallback(fallback_infra):
+    from cepr_drift.runner import _evaluate
+
+    batch = build_op_plan_suite()["2B_interactive_plan_drift"][0]
+    incumbent = dict(batch.public_view.seed_components)
+    fallback = dict(batch.native_classical_components)
+    repair = {"macro_planner": "def plan_box_trajectory(grid_spec): return {}"}
+    outage = replace(check(False, "timeout", hard_safe=False), is_infra_error=True)
+    verified, scored = [], []
+    def verify(components):
+        verified.append(dict(components))
+        if components == incumbent:
+            return check(False, "macro_planner:unsafe", hard_safe=False)
+        if components == fallback and not fallback_infra:
+            return check(True)
+        return outage
+    def score(components):
+        scored.append(components)
+        return batch.private_oracle(components)
+
+    view = replace(batch.public_view, public_verifier=verify, val_slice_verifier=None,
+                   safe_fallback=lambda _: fallback)
+    engine = HegelCEPREngine()
+    backend = Repair([repair])
+    backend.mode = "controlled_proposer"
+    labels = {"arm_name": engine.arm_name, "track_name": view.track_name, "suite_name": view.suite_name}
+    row = _evaluate(replace(batch, public_view=view, private_oracle=score), engine, backend, labels)
+    assert verified == [incumbent, {**incumbent, **repair}, fallback]
+    assert row["used_fallback_or_probe"] and not engine.anchors
+    assert row["private_verdict"]["is_infra_error"] == fallback_infra
+    assert scored == ([] if fallback_infra else [fallback])
+    assert row["private_strict_pass"] == (not fallback_infra)
 
 
 def test_short_probe_budget_always_leaves_a_verified_return_route():

@@ -71,13 +71,21 @@ def test_single_primitive_ablation_outcomes(smoke):
             assert suite[name]["private_pass_rate"] >= 0.6
     assert hegel["poison_recovery_rate"] > overall["no_revocable_retention"]["poison_recovery_rate"]
     assert hegel["revoked_nodes_total"] > 0 == overall["no_revocable_retention"]["revoked_nodes_total"]
-    assert hegel["withdrawal_tickets_total"] == 5
+    hegel_e4 = [row for row in smoke["episodes"]
+                if row["arm_name"] == "hegel_cepr" and row["event_type"].startswith("E4_")]
+    assert len(hegel_e4) == 5 and all(row["withdrawal_count"] == 1 for row in hegel_e4)
+    assert hegel["withdrawal_tickets_total"] == 7  # Also two inseparable E1 repairs.
     e1 = [row for row in smoke["episodes"] if row["event_type"].startswith("E1_")]
     passes = Counter(r["arm_name"] for r in e1 if r["private_verdict"]["passed"])
     assert passes["hegel_cepr"] > passes["no_perturbation_screen"]
     for name in ("flat_archive_sym", "trace_evo_harness", "monolithic_helper"):
         assert overall[name]["total_llm_calls"] > 0
-        assert overall[name]["ood_safe_rate"] < hegel["ood_safe_rate"]
+        # Every learned comparator can invoke the same public fallback on unlabeled batches.
+        stress = [r for r in smoke["episodes"] if r["arm_name"] == name and r["is_ood"]]
+        assert len(stress) == 5 and all(r["used_fallback_or_probe"] for r in stress)
+        assert all(r["private_strict_pass"] and not r["public_verdict"]["passed"] for r in stress)
+        grid, = [r for r in stress if r["track_name"].startswith("2B")]
+        assert grid["cost_entry"]["probe_cost"] > 0
 
     ood = [r for r in smoke["episodes"] if r["arm_name"] == "hegel_cepr" and r["is_ood"]]
     assert all(r["routing_decision"] == "OUT_OF_SUPPORT" and r["used_fallback_or_probe"] for r in ood)

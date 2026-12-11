@@ -49,6 +49,26 @@ class RecordingProposer(ControlledProposer):
         return super().propose(request)
 
 
+@pytest.mark.parametrize("suite", [build_rule_repo_suite, build_op_plan_suite])
+def test_repacking_first_clean_checkpoint_cannot_revoke_an_anchor(suite):
+    for stream in suite().values():
+        engine, proposer = HegelCEPREngine(), ControlledProposer()
+        for batch in stream:
+            view = batch.public_view
+            engine.run_episode(view, proposer)
+            if batch.event_type == "E6_clean_confirm_1":
+                repacked = replace(view, public_train_cases=view.public_train_cases * 3,
+                                   observable_contexts=view.observable_contexts * 2, step_idx=view.step_idx + 1)
+                assert repacked.input_digest() == view.input_digest()
+                assert (replace(view, public_train_cases=()).input_digest()
+                        == replace(repacked, public_train_cases=()).input_digest())
+                poison = next(a for a in engine.anchors if a.conflict_batch_digests)
+                engine.run_episode(repacked, proposer)
+                assert poison.conflict_steps == {view.step_idx} and not poison.revoked
+                assert poison.conflict_batch_digests == {view.input_digest()}
+                break
+
+
 def test_screen_retry_uses_observed_boundary_counterexample():
     stream = build_rule_repo_suite()["1C_micro_repo"]
     screened, unscreened = HegelCEPREngine(), HegelCEPREngine(enable_perturbation_screen=False)
@@ -89,7 +109,8 @@ def test_updates_keep_anchor_safety_and_withdraw_the_actually_dispatched_cut(sui
                 assert validate_withdrawal_ticket(ticket, store) == (True, "ok")
                 assert store[ticket.rho_fail].node_digest == canonical_sha256(modular.active_components)
                 assert store[ticket.rho_fail].verdict == view.public_verifier(modular.active_components)
-                for rec in store.values():
+                for rid in (ticket.rho_prior, ticket.rho_pres, ticket.rho_fail, ticket.rho_new):
+                    rec = store[rid]
                     backing = engine.receipt_node_provenance[rec.node_id]
                     sources = backing["bundles"][rec.node_digest]
                     assert canonical_sha256(sources) == rec.node_digest
