@@ -245,6 +245,7 @@ class RetentionAnchor:
     revoked: bool = False
     retain_soft: bool = True
     conflict_batch_digests: set[str] = field(default_factory=set)
+    conflict_observation_digests: set[str] = field(default_factory=set)
 
 
 @dataclass(frozen=True)
@@ -271,6 +272,7 @@ def evaluate_tiered_retention(
     blanket_components: Optional[frozenset[str]] = None,
     corroborated_anchor_ids: Optional[frozenset[str]] = None,
     batch_digest: Optional[str] = None,
+    observation_digests: Optional[frozenset[str]] = None,
 ) -> RetentionGateResult:
     """Enforce 0% hard-safety regression while allowing soft_risk_budget and >=2-batch poisoning revocation."""
     hard_breaches: list[str] = []
@@ -314,7 +316,12 @@ def evaluate_tiered_retention(
                     anchors_checked=checked,
                 )
 
-            fresh = batch_digest is None or batch_digest not in anchor.conflict_batch_digests
+            fresh_batch = batch_digest is None or batch_digest not in anchor.conflict_batch_digests
+            fresh_obs = (
+                observation_digests is None
+                or bool(set(observation_digests) - anchor.conflict_observation_digests)
+            )
+            fresh = fresh_batch and fresh_obs
             corroborated = corroborated_anchor_ids is None or anchor.anchor_id in corroborated_anchor_ids
             projected_conflicts = anchor.conflict_steps.copy()
             if fresh and corroborated:
@@ -374,6 +381,7 @@ def commit_retention_updates(
     gate_result: RetentionGateResult,
     current_step: int,
     batch_digest: Optional[str] = None,
+    observation_digests: Optional[frozenset[str]] = None,
 ) -> int:
     """Apply conflict tracking and formal 'revoked_poisoned' status transitions in-place."""
     # Independently verified contradictions remain evidence when the risk
@@ -392,6 +400,8 @@ def commit_retention_updates(
             anchor.conflict_steps.add(int(current_step))
             if batch_digest is not None:
                 anchor.conflict_batch_digests.add(batch_digest)
+            if observation_digests is not None:
+                anchor.conflict_observation_digests.update(observation_digests)
         if anchor.anchor_id in revoked_anchor_set:
             anchor.revoked = True
         for nid in anchor.owning_node_ids:

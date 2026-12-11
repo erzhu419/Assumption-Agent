@@ -600,6 +600,13 @@ class EpisodePublicView:
         check_keys((self.observable_contexts, self.twin_contexts, self.public_train_cases,
                     self.public_val_slices, self.feasible_twin_cases))
 
+    def observation_digests(self) -> frozenset[str]:
+        """Canonical per-observation digests independent of annotations, labels, and row order."""
+        inputs = {canonical_sha256(operational_payload(case)) for case in self.public_train_cases}
+        if inputs:
+            return frozenset(inputs)
+        return frozenset(c.digest() for c in self.observable_contexts)
+
     def input_digest(self) -> str:
         # Confirmation identity is the observed operational input, independent
         # of annotations, expected labels, batch order and order-insensitive rows.

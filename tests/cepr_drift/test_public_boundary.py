@@ -78,7 +78,7 @@ def test_online_sources_access_only_public_metadata_and_do_not_key_off_step():
 def test_online_arms_and_controlled_proposer_ignore_shifted_clock():
     from cepr_drift.runner import BASELINES
     view = build_rule_repo_suite()["1A_etl_api"][0].public_view
-    public_fields = {f.name for f in fields(view)} | {"input_digest"}
+    public_fields = {f.name for f in fields(view)} | {"input_digest", "observation_digests"}
 
     class AuditedView:
         def __init__(self, wrapped):

@@ -268,6 +268,7 @@ class HegelCEPREngine:
             enable_revocable_retention=self.enable_revocable_retention,
             blanket_components=frozenset(targets), corroborated_anchor_ids=frozenset(corroborated),
             batch_digest=view.input_digest(),
+            observation_digests=view.observation_digests(),
         )
         if not gate.passed or not gate.newly_revoked_node_ids:
             return gate
@@ -347,7 +348,8 @@ class HegelCEPREngine:
                 targets: frozenset[str], verdict: VerifierVerdict, gate: RetentionGateResult) -> None:
         before = {n.node_id for nodes in self._graph.nodes.values() for n in nodes}
         digest = view.input_digest()
-        commit_retention_updates(self.anchors, graph.nodes, gate, view.step_idx, batch_digest=digest)
+        commit_retention_updates(self.anchors, graph.nodes, gate, view.step_idx,
+                                 batch_digest=digest, observation_digests=view.observation_digests())
         owners = tuple(n.node_id for ns in graph.nodes.values() for n in ns if n.node_id not in before)
         verify_slice = view.val_slice_verifier
         # A hard invariant witnessed on a previously checked slice also survives
@@ -513,7 +515,8 @@ class HegelCEPREngine:
                 if gate.reason == "anchor_verification_unavailable":
                     return self._fallback(view, active, account, "REFUTED")
                 commit_retention_updates(self.anchors, self._graph.nodes, gate, view.step_idx,
-                                         batch_digest=view.input_digest())
+                                         batch_digest=view.input_digest(),
+                                         observation_digests=view.observation_digests())
                 diagnostic = {"source": "retention", "reason": gate.reason, "hard_violations": gate.hard_breaches}
                 continue
             evidence = self._withdraw(graph, view, active, cut, last) if cut else None

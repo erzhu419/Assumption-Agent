@@ -66,6 +66,18 @@ def test_repacking_first_clean_checkpoint_cannot_revoke_an_anchor(suite):
                 engine.run_episode(repacked, proposer)
                 assert poison.conflict_steps == {view.step_idx} and not poison.revoked
                 assert poison.conflict_batch_digests == {view.input_digest()}
+                # Replaying any strict subset of the first clean batch introduces zero new observations
+                # and must NOT revoke the anchor either.
+                if len(view.public_train_cases) >= 2:
+                    subset = replace(
+                        view,
+                        public_train_cases=view.public_train_cases[:1],
+                        observable_contexts=view.observable_contexts[:1],
+                        step_idx=view.step_idx + 2,
+                    )
+                    engine.run_episode(subset, proposer)
+                    assert poison.conflict_steps == {view.step_idx} and not poison.revoked
+                    assert poison.conflict_batch_digests == {view.input_digest()}
                 break
 
 
