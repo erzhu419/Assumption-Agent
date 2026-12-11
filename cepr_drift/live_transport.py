@@ -133,9 +133,10 @@ class OneResponse:
             client.send_response(response.status)
             client.send_header("Content-Type", content_type)
             client.end_headers()
-            self._forward_body(response, content_type, client.wfile)
-            with self.lock:
-                self.attestation["wire_observation_complete"] = True
+            complete = self._forward_body(response, content_type, client.wfile)
+            if complete:
+                with self.lock:
+                    self.attestation["wire_observation_complete"] = True
         finally:
             upstream.close()
             self.done.set()
@@ -169,13 +170,16 @@ class OneResponse:
                         self.attestation["wire_usage_conflict"] = True
 
     def _forward_body(self, response, content_type, output):
+        total_bytes = 0
         if "application/json" in content_type.lower():
             body = response.read()
+            total_bytes = len(body)
             self._observe_event(body)
             output.write(body)
         elif "text/event-stream" in content_type.lower():
             event_data = []
             for line in response:
+                total_bytes += len(line)
                 field = line.rstrip(b"\r\n")
                 if field.startswith(b"data:"):
                     event_data.append(field[5:].lstrip(b" "))
@@ -187,7 +191,22 @@ class OneResponse:
                 self._observe_event(b"\n".join(event_data))
         else:
             while chunk := response.read1(65536):
+                total_bytes += len(chunk)
                 output.write(chunk)
+        declared = response.getheader("Content-Length")
+        if declared is not None:
+            try:
+                expected = int(declared)
+            except (TypeError, ValueError):
+                return False
+            if expected < 0 or total_bytes != expected:
+                return False
+        remaining = getattr(response, "length", None)
+        if isinstance(remaining, int) and remaining > 0:
+            return False
+        if getattr(response, "chunked", False) and not response.isclosed():
+            return False
+        return True
 
 
 @contextmanager

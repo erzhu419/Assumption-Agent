@@ -702,6 +702,54 @@ def test_bounded_provider_waits_for_delayed_terminal_wire_event(monkeypatch):
     assert snapshot["wire_usage_conflict"] is True
 
 
+def test_truncated_content_length_sse_retains_reservation(tmp_path, monkeypatch, live_stream):
+    from http.client import HTTPResponse
+
+    class FakeSocket:
+        def __init__(self, raw: bytes):
+            self._bio = BytesIO(raw)
+
+        def makefile(self, mode):
+            return self._bio
+
+    first_event = (
+        b'event: response.completed\n'
+        b'data: {"type":"response.completed","response":{"model":"gpt-6.2-sol","usage":{"input_tokens":13,"output_tokens":2}}}\n\n'
+    )
+    truncated_raw = (
+        b"HTTP/1.1 200 OK\r\n"
+        b"Content-Type: text/event-stream\r\n"
+        + f"Content-Length: {len(first_event) + 64}\r\n\r\n".encode()
+        + first_event
+    )
+    resp = HTTPResponse(FakeSocket(truncated_raw))
+    resp.begin()
+    upstream = Mock()
+    upstream.getresponse.return_value = resp
+    monkeypatch.setattr("cepr_drift.live_transport.HTTPSConnection", Mock(return_value=upstream))
+
+    def run_cli(cmd, *, gate, **kwargs):
+        gate.dispatch(
+            {"model": gate.model, "reasoning": {"effort": gate.reasoning_effort}, "input": "hi"},
+            {"Authorization": "Bearer mock-oauth", "ChatGPT-Account-ID": "acct-1"},
+            kwargs["timeout"],
+            Mock(wfile=BytesIO()),
+        )
+        return _result(0)
+
+    cli = Mock(side_effect=run_cli)
+    monkeypatch.setattr("cepr_drift.proposers._run_codex", cli)
+    path = tmp_path / "truncated-sse.jsonl"
+    report = run_benchmark(**live_stream, checkpoint_jsonl=path)
+    assert report["status"] == "halted_integrity_failure" and not report["integrity_ok"]
+    [attempt] = _read_journal(path, episodes=1, attempts=1)
+    assert attempt["usage_conflict"] is True
+    assert attempt["transport_attestation"]["wire_observation_complete"] is False
+    assert report["spend"]["unreconciled_usage_attempts"] == 1
+    assert report["spend"]["unreconciled_reservations_proxy"] == ATTEMPT_ALLOWANCE
+    cli.assert_called_once()
+
+
 @pytest.mark.parametrize("status, receipt, allowed", [
     (200, {"object": "response.input_tokens", "input_tokens": 65536}, True),
     (200, {"object": "response.input_tokens", "input_tokens": 65537}, False),
