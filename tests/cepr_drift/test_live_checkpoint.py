@@ -638,3 +638,37 @@ def test_chatgpt_codex_oauth_route_skips_nonexistent_input_tokens_and_attests_ti
     assert gate.attestation["requested_effort_on_wire"] == "medium"
     assert gate.attestation["served_model"] == "gpt-6.2-sol"
     assert gate.attestation["provider_request_id"] == "req-codex-oauth"
+
+
+def test_benign_skip_host_skill_discovery_warning_allowed_while_real_errors_and_actions_rejected():
+    from cepr_drift.proposers import PaidMalformedOutput, _validate_text_only_turn
+
+    benign_transcript = "\n".join([
+        json.dumps({"type": "thread.started", "thread_id": "t1"}),
+        json.dumps({
+            "type": "item.completed",
+            "item": {
+                "id": "item_0",
+                "type": "error",
+                "message": "Under-development features enabled: skip_host_skill_discovery. To suppress this warning...",
+            },
+        }),
+        json.dumps({"type": "turn.started"}),
+        json.dumps({"type": "item.completed", "item": {"id": "item_1", "type": "agent_message", "text": "{\"edits\":{}}"}}),
+        json.dumps({"type": "turn.completed", "usage": {"input_tokens": 10, "output_tokens": 5}}),
+    ])
+    assert _validate_text_only_turn(benign_transcript) is False
+
+    unexpected_error_item = json.dumps({
+        "type": "item.completed",
+        "item": {"id": "item_0", "type": "error", "message": "tool invocation failed"},
+    })
+    with pytest.raises(PaidMalformedOutput, match="External or unknown Codex action rejected"):
+        _validate_text_only_turn(unexpected_error_item)
+
+    command_item = json.dumps({
+        "type": "item.completed",
+        "item": {"id": "item_1", "type": "command_execution", "command": "ls"},
+    })
+    with pytest.raises(PaidMalformedOutput, match="External or unknown Codex action rejected"):
+        _validate_text_only_turn(command_item)

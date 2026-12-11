@@ -814,6 +814,15 @@ def _output_limit_error(diagnostic: str) -> bool:
     return bool(re.search(r"\b(max(?:imum)? (?:number of )?tokens?|token limit)\b", text))
 
 
+def _is_benign_cli_warning_item(item: dict) -> bool:
+    msg = item.get("message")
+    return (
+        isinstance(msg, str)
+        and set(item.keys()).issubset({"id", "type", "message"})
+        and msg.startswith("Under-development features enabled: skip_host_skill_discovery.")
+    )
+
+
 def _validate_text_only_turn(stdout_jsonl: str) -> bool:
     """Reject action items and detect output limits in provider diagnostics."""
     limited = False
@@ -830,6 +839,8 @@ def _validate_text_only_turn(stdout_jsonl: str) -> bool:
         if event_type in {"item.started", "item.updated", "item.completed"}:
             item = event.get("item")
             kind = item.get("type") if isinstance(item, dict) else None
+            if kind == "error" and _is_benign_cli_warning_item(item):
+                continue
             if kind not in {"reasoning", "agent_message"}:
                 raise PaidMalformedOutput(f"External or unknown Codex action rejected: {kind!r}")
         elif event_type in {"turn.completed", "turn.failed", "error"}:
@@ -942,6 +953,7 @@ class LiveCodexProposer(ProposerBackend):
             "--skip-git-repo-check",
             "--ignore-user-config",
             "--enable", "skip_host_skill_discovery",
+            "-c", "suppress_unstable_features_warning=true",
             "--disable", "shell_tool",
             "--disable", "unified_exec",
             "--disable", "view_image",
