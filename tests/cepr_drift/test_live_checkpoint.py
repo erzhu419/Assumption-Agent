@@ -611,3 +611,30 @@ def test_output_limit_error_with_context_wording_classified_as_paid_malformed():
     assert _output_limit_error("max_output_tokens exceeded while completing context") is True
     assert _output_limit_error("context length exceeded on input prompt") is False
     assert _output_limit_error("rate limit 429 exceeded") is False
+
+
+def test_chatgpt_codex_oauth_route_skips_nonexistent_input_tokens_and_attests_tier(monkeypatch):
+    provider = BytesIO(b'event: response.created\ndata: {"response":{"model":"gpt-6.2-sol"}}\n\ndata: [DONE]\n\n')
+    provider.status = 200
+    provider.getheader = {"Content-Type": "text/event-stream", "x-request-id": "req-codex-oauth"}.get
+    upstream = Mock()
+    upstream.getresponse.return_value = provider
+    connect = Mock(return_value=upstream)
+    monkeypatch.setattr("cepr_drift.live_transport.HTTPSConnection", connect)
+
+    key = ("hegel_cepr", "rule_repo", "1C_micro_repo", 0, 0, 1)
+    gate = OneResponse("gpt-6.2-sol", "medium", key)
+    client = Mock(wfile=BytesIO())
+    gate.dispatch(
+        {"model": "gpt-6.2-sol", "reasoning": {"effort": "medium"}, "max_output_tokens": 99999, "input": "hi"},
+        {"Authorization": "Bearer mock-oauth-jwt", "ChatGPT-Account-ID": "acct-1"},
+        10,
+        client,
+    )
+    assert [call.args[1] for call in upstream.request.call_args_list] == ["/backend-api/codex/responses"]
+    sent_body = json.loads(upstream.request.call_args_list[0].args[2])
+    assert "max_output_tokens" not in sent_body and sent_body["tools"] == []
+    assert gate.attestation["requested_model_on_wire"] == "gpt-6.2-sol"
+    assert gate.attestation["requested_effort_on_wire"] == "medium"
+    assert gate.attestation["served_model"] == "gpt-6.2-sol"
+    assert gate.attestation["provider_request_id"] == "req-codex-oauth"

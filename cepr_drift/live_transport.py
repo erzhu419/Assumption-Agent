@@ -78,7 +78,14 @@ class OneResponse:
             raise ValueError("Stateful provider inputs cannot be counted atomically")
         # Synthesis uses a single, text-only request. Hosted tools could expand the
         # input after preflight and start extra paid generations inside one response.
-        body.update(max_output_tokens=MAX_PROVIDER_OUTPUT_TOKENS, tools=[])
+        # OpenAI Platform API supports max_output_tokens + /input_tokens preflight;
+        # ChatGPT Codex OAuth backend rejects max_output_tokens and has no /input_tokens route
+        # (enforced via MAX_REQUEST_BYTES preflight + strict post-receipt token bounds).
+        if host == "api.openai.com":
+            body.update(max_output_tokens=MAX_PROVIDER_OUTPUT_TOKENS, tools=[])
+        else:
+            body.update(tools=[])
+            body.pop("max_output_tokens", None)
         body.pop("tool_choice", None)
         forwarded = {"Authorization": auth, "Content-Type": "application/json", "Accept": "text/event-stream"}
         if account:
@@ -96,9 +103,13 @@ class OneResponse:
         host, path, data, forwarded = self.prepare(body, headers)
         upstream = HTTPSConnection(host, timeout=timeout)
         try:
-            try:
-                count_before_generation(upstream, path, data, forwarded)
-            except (ValueError, AttributeError, TypeError):
+            if host == "api.openai.com":
+                try:
+                    count_before_generation(upstream, path, data, forwarded)
+                except (ValueError, AttributeError, TypeError):
+                    client.send_error(422, "Provider input count unavailable or over budget")
+                    return
+            elif len(data) > MAX_REQUEST_BYTES:
                 client.send_error(422, "Provider input count unavailable or over budget")
                 return
             upstream.request("POST", path, data, forwarded)
