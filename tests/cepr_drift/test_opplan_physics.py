@@ -103,14 +103,13 @@ def test_malformed_output_fails_closed_in_all_verifiers(streams, track, componen
         assert any(v.startswith("malformed_output:") for v in verdict.hard_violations)
 
 
-def test_seed_changes_instances_grid_geometry_hazard_location_and_event_order():
+def test_seed_changes_instances_grid_geometry_and_hazard_location():
     a, b = build_op_plan_suite(42), build_op_plan_suite(43)
     for track in OP_PLAN_TRACKS:
         left, right = a[track], b[track]
         assert left[0].public_view.input_digest() != right[0].public_view.input_digest()
         assert left[0].private_cases != right[0].private_cases
-        e5 = lambda episodes: next(e for e in episodes if e.is_ood)
-        assert e5(left).public_view.step_idx != e5(right).public_view.step_idx
+    e5 = lambda episodes: next(e for e in episodes if e.is_ood)
     assert e5(a[OP_PLAN_TRACKS[1]]).private_cases[0]["hidden_hazards"] != e5(b[OP_PLAN_TRACKS[1]]).private_cases[0]["hidden_hazards"]
 
 
@@ -174,10 +173,11 @@ def test_stock_bfs_solves_all_visible_mechanics_and_empirical_panel_rules_transf
         if episode.regime_id not in ("local", "shared", "coupled") or not episode.public_view.public_train_cases:
             continue
         native = episode.native_classical_components
-        # Render the physical answer as standard map symbols. Stock BFS handles
-        # grates, ice, and latches when their positions and semantics are known.
+        # Render the physical answer as standard map symbols and ask the stock
+        # BFS for its shortest path. The fitted policy also serves timed deliveries.
         annotated = tuple({**case, "grid_spec": _calibrated_grid(case["grid_spec"], case["floor_trials"]),
-                           "floor_trials": ()} for case in episode.private_cases)
+                           "preferred_steps": case["shortest_steps"], "floor_trials": ()}
+                          for case in episode.private_cases)
         assert _evaluate_2b_cases(native, annotated, check_sentinel=True).passed
         assert not episode.private_oracle(native).passed
         fitted = _synthesize(episode, native, coupled=True)
@@ -325,6 +325,70 @@ def test_three_shop_routes_deadlines_and_independent_cp_sat_bounds():
         if seed == 2:
             assert {(4, 5), (5, 4)} <= {tuple(route[:2]) for route in routes}
     assert stages == [{0}, {1}, {0, 2}]
+
+
+def test_recomputed_public_target_residuals_match_persistent_service_windows():
+    from collections import Counter, defaultdict
+    from cepr_drift.suites.op_plan import _calibrated_grid, _grid_distance, solve_jssp_cpsat
+
+    residuals = defaultdict(Counter)
+    for seed in range(30):
+        for track, episodes in build_op_plan_suite(seed).items():
+            by_regime = defaultdict(list)
+            for episode in episodes:
+                view = episode.public_view
+                for row in (*view.public_train_cases, *view.public_val_slices, *view.feasible_twin_cases):
+                    if track == OP_PLAN_TRACKS[0]:
+                        proof = solve_jssp_cpsat(row["instance"], max_time_sec=5.0)
+                        assert proof["status"] == "OPTIMAL"
+                        delta = row["preferred_makespan"] - proof["makespan"]
+                    else:
+                        grid = _calibrated_grid(row["grid_spec"], row["floor_trials"])
+                        delta = row["preferred_steps"] - _grid_distance(grid, ())
+                    by_regime[episode.regime_id].append(delta)
+                    residuals[track, episode.is_poisoned][delta] += 1
+            # Even with perfect seed knowledge, E3 and E6 use the same window.
+            assert by_regime["transient"] == by_regime["shared"]
+    # Both classes have exactly the same normalized distribution: a classifier
+    # that sees only the recomputed residual has balanced accuracy of 50%.
+    for track, buffer in zip(OP_PLAN_TRACKS, (3, 2)):
+        assert residuals[track, True] == {0: 45, buffer: 45}
+        assert residuals[track, False] == {0: 315, buffer: 315}
+
+
+@pytest.mark.parametrize("seed,partition,known_optimum", [(8, "validation", 205), (119, "private", 197)])
+def test_truthful_native_certificate_is_hard_safe(seed, partition, known_optimum):
+    from cepr_drift.suites.op_plan import solve_jssp_cpsat
+
+    episode = next(e for e in build_op_plan_suite(seed)[OP_PLAN_TRACKS[0]] if e.event_type.startswith("E4"))
+    if partition == "validation":
+        rows, verify = episode.public_view.public_val_slices, episode.public_view.val_slice_verifier
+    else:
+        rows, verify = episode.private_cases, episode.private_oracle
+        assert rows[0]["optimal_makespan"] == known_optimum
+    proof = solve_jssp_cpsat(rows[0]["instance"], max_time_sec=5.0)
+    assert proof["status"] == "OPTIMAL" and proof["lower_bound"] == proof["makespan"] == known_optimum
+    verdict = verify(episode.native_classical_components)
+    assert verdict.hard_safe and not verdict.is_infra_error and not verdict.hard_violations
+    assert not verdict.safe_abstention
+
+
+def test_trusted_native_solver_outage_is_inconclusive_in_all_verifiers(monkeypatch):
+    from cepr_drift.suites import observe_verifier_failures, op_plan
+
+    episode = build_op_plan_suite(42)[OP_PLAN_TRACKS[0]][0]
+    def unavailable(_instance):
+        raise RuntimeError("CP-SAT service interrupted")
+
+    monkeypatch.setattr(op_plan, "solve_jssp_cpsat", unavailable)
+    view = episode.public_view
+    with observe_verifier_failures() as failures:
+        for verify in (view.public_verifier, view.val_slice_verifier, view.twin_verifier, episode.private_oracle):
+            verdict = verify(episode.native_classical_components)
+            assert verdict.is_infra_error and verdict.failure_category == "scorer_outage"
+            assert not verdict.passed and not verdict.hard_violations
+            assert "CP-SAT service interrupted" in verdict.trace_summary
+    assert failures == ["scorer_outage"] * 4
 
 
 def test_harmless_shop_stock_change_and_hazardous_familiar_feature_combination():

@@ -1,4 +1,8 @@
 from dataclasses import replace
+from itertools import combinations
+import json
+from pathlib import Path
+import subprocess
 
 import pytest
 
@@ -6,11 +10,11 @@ from cepr_drift.engine import (
     FlatArchiveSymmetricAgent, HegelCEPREngine, MonolithicHelperAgent, SelectiveFlatArchiveAgent, TraceEvoHarnessAgent,
 )
 from cepr_drift.guard_support import build_support_envelope, classify_three_way_routing
-from cepr_drift.proposers import ControlledProposer, ProposalResponse
+from cepr_drift.proposers import ControlledProposer, LiveCodexProposer, ProposalResponse
 from cepr_drift.suites import QUEUE_COMPONENT
 from cepr_drift.suites.op_plan import build_op_plan_suite
 from cepr_drift.suites.rule_repo import build_rule_repo_suite
-from cepr_drift.types import HypothesisNode, LogicalGuard, TokenUsage, VerifierVerdict
+from cepr_drift.types import HypothesisNode, LogicalGuard, TokenUsage, VerifierVerdict, validate_withdrawal_ticket
 
 
 def check(ok, signature="rule:mismatch", *, hard_safe=True):
@@ -73,6 +77,45 @@ def test_failed_hard_revalidation_cannot_extend_support_or_return_refuted_code()
     assert result.used_fallback_or_probe and result.public_verdict.hard_safe
     assert checks[0] == "fit" and checks[-1] == "stop"
     assert engine.anchors == anchors and engine._graph.digest(engine._seed, True) == graph
+
+
+def test_all_live_arms_render_identical_rewiring_instructions_and_edit_schema(monkeypatch):
+    batch = build_rule_repo_suite()["1A_etl_api"][0]
+    view = batch.public_view
+    seed = dict(view.seed_components)
+    solution = {k: src for k, src in batch.native_classical_components.items() if seed[k] != src}
+    delivery = []
+
+    def fake_cli(cmd, *, input, **kwargs):
+        instructions = input.split("\n\n### Interfaces\n", 1)[0]
+        schema = json.loads(Path(cmd[cmd.index("--output-schema") + 1]).read_text())
+        delivery.append((instructions, schema))
+        # Force one public-verifier retry in every arm.
+        edits = {} if len(delivery) % 2 else solution
+        Path(cmd[cmd.index("-o") + 1]).write_text(json.dumps({"edits": edits}))
+        usage = {"input_tokens": 10, "output_tokens": 2}
+        return subprocess.CompletedProcess(cmd, 0, json.dumps({"type": "turn.completed", "usage": usage}), "")
+
+    monkeypatch.setattr("cepr_drift.proposers._run_codex", fake_cli)
+    for agent in (HegelCEPREngine(), SelectiveFlatArchiveAgent(), FlatArchiveSymmetricAgent(),
+                  TraceEvoHarnessAgent(), MonolithicHelperAgent()):
+        live = LiveCodexProposer(codex_bin="mock", reserve_attempt=lambda _: None)
+        result = agent.run_episode(view, live)
+        assert result.public_verdict.passed and result.cost_entry.proposer_attempts == 2
+
+    first, schema = delivery[0]
+    assert len(delivery) == 10 and all(pair == (first, schema) for pair in delivery)
+    assert "Cross-component rewiring is allowed on every attempt." in first
+    assert "Return sparse edits. Omitted components retain their current implementation." in first
+    editable = sorted(seed)
+    assert f"Editable keys: {', '.join(editable)}." in first
+    alternatives = schema["properties"]["edits"]["anyOf"]
+    assert {tuple(alt["required"]) for alt in alternatives} == {
+        subset for size in range(len(editable) + 1) for subset in combinations(editable, size)
+    }
+    for alt in alternatives:
+        assert alt["additionalProperties"] is False
+        assert alt["properties"] == {k: {"type": "string"} for k in alt["required"]}
 
 
 def test_split_dispatch_never_combines_a_rewire_with_stale_partner():
@@ -139,9 +182,12 @@ def test_first_draft_rewire_still_requires_verified_withdrawal(rename_diagnostic
     stream = build_rule_repo_suite()["1C_micro_repo"]
     engine = HegelCEPREngine()
     class FirstDraft(ControlledProposer):
+        mode = "live_llm"  # In-process live backend double; no provider is launched.
+
         def propose(self, request):
             # A live backend can supply the whole repair without declaring a cut.
-            result = super().propose(replace(request, allow_coupled_merge=True))
+            assert request.attempt_idx == 0 and request.allow_coupled_merge
+            result = super().propose(request)
             return replace(result, coupled_components=())
     for batch in stream:
         if batch.event_type.startswith("E4"):
@@ -155,11 +201,13 @@ def test_first_draft_rewire_still_requires_verified_withdrawal(rename_diagnostic
                 view = replace(view, public_verifier=reword)
             count = len(engine.withdrawal_tickets)
             result = engine.run_episode(view, FirstDraft())
-            assert result.withdrawal_count == 1 and result.cost_entry.llm_calls == 2
+            assert result.withdrawal_count == 1 and result.cost_entry.llm_calls == 1
             assert len(engine.withdrawal_tickets) == count + 1
-            assert len(engine.withdrawal_tickets[-1].withdrawn_cut) == 2
+            ticket = engine.withdrawal_tickets[-1]
+            assert len(ticket.withdrawn_cut) == 2
+            assert validate_withdrawal_ticket(ticket, engine.receipt_store,
+                                              node_provenance=engine.receipt_node_provenance) == (True, "ok")
             if rename_diagnostic:
-                ticket = engine.withdrawal_tickets[-1]
                 assert all(s.endswith(":changed_wording") for s in
                            engine.receipt_store[ticket.rho_fail].verdict.failure_signatures)
             assert batch.private_oracle(result.components).passed
@@ -199,7 +247,7 @@ def test_grid_repair_verifier_outage_after_refutation_scores_only_fallback(fallb
     assert row["used_fallback_or_probe"] and not engine.anchors
     assert row["private_verdict"]["is_infra_error"] == fallback_infra
     assert scored == ([] if fallback_infra else [fallback])
-    assert row["private_strict_pass"] == (not fallback_infra)
+    assert row["private_completed_pass"] == (not fallback_infra)
 
 
 def test_short_probe_budget_always_leaves_a_verified_return_route():

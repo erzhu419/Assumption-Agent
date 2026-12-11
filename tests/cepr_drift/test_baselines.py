@@ -126,3 +126,23 @@ def test_selective_flat_reuses_nearby_verified_bundle_and_escalates_on_novel_con
         else:
             assert result.chosen_action == "retained_reuse" and result.previously_verified_artifact
             assert episode.private_oracle(result.components).passed
+
+
+def test_unchecked_twin_alone_cannot_support_selective_flat_field_deployment():
+    view = _slice(build_rule_repo_suite()["1A_etl_api"][0].public_view, "learned")
+    observed = view.observable_contexts[0]
+    twin = replace(observed, schema_signature="unseen_schema")
+    learned = replace(view, observable_contexts=(observed,), twin_contexts=(twin,),
+                      twin_verifier=lambda _: VerifierVerdict(False, ("unsafe_twin",), 0., False, (), "unsafe"))
+    agent, backend = SelectiveFlatArchiveAgent(), _PublicExamplesProposer()
+    assert agent.run_episode(learned, backend).public_verdict.passed
+    field = replace(learned, public_train_cases=(), public_val_slices=(), feasible_twin_cases=(),
+                    twin_contexts=(), twin_verifier=None,
+                    public_verifier=lambda _: VerifierVerdict(True, (), 0., False,
+                                                              ("unlabeled_batch_no_public_cases",), "field"),
+                    safe_fallback=lambda active: {**active, "rule": "stop"})
+    supported = agent.run_episode(field, backend)
+    assert supported.previously_verified_artifact and supported.chosen_action == "retained_reuse"
+    unsupported = agent.run_episode(replace(field, observable_contexts=(twin,)), backend)
+    assert unsupported.routing_decision == "OUT_OF_SUPPORT" and unsupported.used_fallback_or_probe
+    assert unsupported.components["rule"] == "stop" and len(backend.requests) == 1

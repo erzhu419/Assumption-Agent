@@ -114,7 +114,7 @@ _DATA_AST_NODES = frozenset({
 
 
 class ScorerUnavailable(RuntimeError):
-    """The evaluator failed to start or communicate with its interpreter."""
+    """A trusted evaluator service or interpreter is unavailable."""
 
 
 class SandboxError(RuntimeError):
@@ -609,6 +609,7 @@ class _Worker:
             message["retire"] = self.retired
             self.retired = []
             message["allow_solver"] = native_solver is not None
+            solver_failure = None
             try:
                 _send_json(self.writer, message, deadline)
                 result = _receive_json(self.reader, deadline)
@@ -631,7 +632,10 @@ class _Worker:
                             solver_result = native_solver(original)
                             reply = {"result": solver_result}
                         except Exception as exc:
-                            reply = {"error": f"Native solver failure: {exc}"}
+                            # Drain the worker's terminal frame even if candidate code
+                            # catches this error. Its answer cannot certify the turn.
+                            solver_failure = exc
+                            reply = {"error": "Native solver unavailable"}
                     _send_json(self.writer, reply, deadline)
                     # The only subsequent frame allowed is the terminal response.
                     result = _receive_json(self.reader, deadline)
@@ -650,6 +654,8 @@ class _Worker:
                 # On an interrupted RPC there is no reply. wait4 accounts the
                 # outstanding work on precisely this interpreter's PID.
                 self._charge_until(self.process.cpu_sec)
+                if solver_failure is not None:
+                    raise ScorerUnavailable(f"Native solver failure: {solver_failure}") from solver_failure
                 if isinstance(exc, TimeoutError) or self.process.returncode == -signal.SIGXCPU:
                     raise SandboxTimeoutError(f"Worker exceeded {timeout:g}s deadline") from exc
                 if isinstance(exc, (EOFError, OSError)):
@@ -659,6 +665,8 @@ class _Worker:
                 self.close()
                 self._charge_until(self.process.cpu_sec)
                 raise
+            if solver_failure is not None:
+                raise ScorerUnavailable(f"Native solver failure: {solver_failure}") from solver_failure
             if "error" in result:
                 kind = {"MemoryError": SandboxTimeoutError, "RecursionError": SandboxTimeoutError,
                         "SandboxTimeoutError": SandboxTimeoutError, "SandboxSecurityError": SandboxSecurityError,

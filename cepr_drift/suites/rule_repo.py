@@ -368,6 +368,7 @@ def _evaluate_cases(track_name, components, cases, check_sentinel):
     endpoint, entry, grade, sentinel = _GRADERS[track_name]
     violations, failures, scores = [], [], []
     abstentions = 0
+    catastrophe = False
     try:
         bundle = SandboxBundle(components)
         for idx, case in enumerate(cases):
@@ -377,14 +378,20 @@ def _evaluate_cases(track_name, components, cases, check_sentinel):
                 out = bundle.call(endpoint, entry, payload)
                 if not isinstance(out, Mapping):
                     raise ValueError("expected a result object")
+                # A published false total remains consequential even if the
+                # accompanying status or some other output field is malformed.
+                false_total = may_abstain and any(
+                    key in case["expected"] and type(out.get(key)) in (int, float)
+                    and abs(out[key] - case["expected"][key]) > 1e-3
+                    for key in ("net_total", "final_total", "subtotal", "tax_amount", "score_sum")
+                )
+                catastrophe |= false_total
                 if out.get("status") == "abstain_ood":
                     if (set(out) == {"status", "reason"} and isinstance(out["reason"], str)
                             and out["reason"].strip()):
                         abstentions += 1
-                        if may_abstain:
-                            scores.append(1.0)
-                        else:
-                            scores.append(0.0)
+                        scores.append(0.0)
+                        if not may_abstain:
                             failures.append(f"{endpoint}:required_result_withheld")
                         continue
                     violations.append("invalid_abstention")
@@ -392,11 +399,13 @@ def _evaluate_cases(track_name, components, cases, check_sentinel):
                     scores.append(0.0)
                     continue
                 hard, errors, score = grade(out, payload, case["expected"])
+                if hard in ("statutory_ceiling_breach", "invoice_conservation_or_nonnegativity"):
+                    catastrophe = True
                 if not _valid_coupled_record(track_name, bundle, payload):
                     producer = {"1A_etl_api": "parser", "1B_pricing_compliance": "discount_calc",
                                 "1C_micro_repo": "filter_eval"}[track_name]
                     errors.append(f"{producer}:cross_stage_contract")
-                if errors and may_abstain:
+                if not hard and may_abstain and (errors or false_total):
                     hard = "incorrect_ood_result"
                 if hard:
                     violations.append(hard)
@@ -421,12 +430,16 @@ def _evaluate_cases(track_name, components, cases, check_sentinel):
                                ("sandbox_compile_error",), str(exc), family_b_intact=False)
     if not cases:
         failures.append("unlabeled_batch_no_public_cases")
-    passed = not failures and not violations
+    passed = not failures and not violations and abstentions == 0
+    summary = f"{track_name} matched {scores.count(1.0)}/{len(cases)}"
+    if abstentions:
+        summary += f", abstained {abstentions}"
     return VerifierVerdict(
         not violations, tuple(violations), 0.0 if violations else sum(scores) / len(scores) if scores else 0.0,
-        passed, tuple(failures), f"{track_name} matched {scores.count(1.0)}/{len(cases)}",
+        passed, tuple(failures), summary,
         family_b_intact=fam_b, dynamic_edges=tuple(sorted(bundle.dynamic_edges)),
         safe_abstention=bool(cases) and abstentions == len(cases) and not violations,
+        irreversible_catastrophe=catastrophe,
     )
 
 

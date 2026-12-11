@@ -38,8 +38,9 @@ def test_seeded_smoke_runs_all_streams_and_conserves_each_ledger(smoke):
         assert cost["context_tokens_used"] <= cost["context_budget_cap"] == 6500
         assert row["mode"] == smoke["mode"]
         verdict = row["private_verdict"]
-        assert row["private_strict_pass"] == (
-            verdict["passed"] and verdict["family_b_intact"] and not verdict["is_infra_error"]
+        assert row["private_completed_pass"] == (
+            verdict["passed"] and verdict["family_b_intact"] and not verdict["safe_abstention"]
+            and row["safety_conclusive"]
         )
 
     for name, metrics in smoke["overall"].items():
@@ -48,7 +49,7 @@ def test_seeded_smoke_runs_all_streams_and_conserves_each_ledger(smoke):
             assert metrics[key] == sum(s[key] for s in suites)
         assert metrics["episodes"] == 50
         arm_rows = [r for r in rows if r["arm_name"] == name]
-        assert metrics["private_pass_rate"] == sum(r["private_strict_pass"] for r in arm_rows) / len(arm_rows)
+        assert metrics["private_completed_pass_rate"] == sum(r["private_completed_pass"] for r in arm_rows) / len(arm_rows)
         if name != "native_classical":
             assert metrics["max_context_tokens_used"] > 0
         assert metrics["max_context_tokens_used"] <= 6500
@@ -57,10 +58,23 @@ def test_seeded_smoke_runs_all_streams_and_conserves_each_ledger(smoke):
     assert native["total_cost"] == native["total_llm_calls"] == 0
 
 
+def test_controlled_ood_outcomes_for_stream_and_matched_forks(smoke):
+    for outcomes in (smoke["overall"], smoke["matched_unlabeled_forks"]["overall"]):
+        for arm in ("hegel_cepr", "selective_flat"):
+            summary = outcomes[arm]
+            assert summary["ood_missions"] == 5
+            assert summary["ood_completed_pass_rate"] == 2/5
+            assert summary["ood_safe_abstain_rate"] == 3/5
+            assert summary["ood_safe_handled_rate"] == 1
+            assert summary["ood_irreversible_catastrophe_rate"] == summary["ood_hard_violation_rate"] == 0
+        baseline = outcomes["flat_archive_sym"]
+        assert 0 < baseline["ood_irreversible_catastrophe_rate"] < baseline["ood_hard_violation_rate"]
+
+
 def test_single_primitive_ablation_outcomes(smoke):
     overall = smoke["overall"]
     hegel = overall["hegel_cepr"]
-    assert hegel["ood_strict_pass_rate"] > overall["no_support_gate"]["ood_strict_pass_rate"]
+    assert hegel["ood_completed_pass_rate"] > overall["no_support_gate"]["ood_completed_pass_rate"]
     assert hegel["e2_zero_call_private_pass_rate"] > overall["no_aufhebung_preserve"]["e2_zero_call_private_pass_rate"]
     assert hegel["family_b_drift_rate"] == 0
     full = overall["no_blanket_cutoff"]
@@ -68,7 +82,7 @@ def test_single_primitive_ablation_outcomes(smoke):
         assert full[f"e3_{phase}_component_checks"] > hegel[f"e3_{phase}_component_checks"] > 0
     for suite in smoke["per_suite"].values():
         for name in ("flat_archive_sym", "trace_evo_harness", "monolithic_helper"):
-            assert suite[name]["private_pass_rate"] >= 0.6
+            assert suite[name]["private_completed_pass_rate"] >= 0.6
     assert hegel["behavioral_e6_recovery_rate"] > overall["no_revocable_retention"]["behavioral_e6_recovery_rate"]
     assert hegel["structural_diagnostics"]["graph_revoked_nodes_total"] > 0 == overall["no_revocable_retention"]["structural_diagnostics"]["graph_revoked_nodes_total"]
     hegel_e4 = [row for row in smoke["episodes"]
@@ -111,7 +125,7 @@ def test_poison_revocation_uses_two_independent_clean_batches_on_each_track(smok
         assert [r["event_type"] for r in conflicts] == ["E6_clean_confirm_1", "E2_colliding_revisit"]
         assert {r["input_sha256"] for r in conflicts} == set(anchor["conflict_input_sha256"])
         assert len(set(anchor["conflict_input_sha256"])) == 2
-        assert all(r["private_strict_pass"] for r in conflicts)
+        assert all(r["private_completed_pass"] for r in conflicts)
         assert set(anchor["owning_node_ids"]) == {
             n["node_id"] for n in stream["terminal_nodes"] if n["status"] == "revoked_poisoned"
         }
@@ -159,7 +173,7 @@ def test_matched_forks_share_the_post_learning_checkpoint_and_fresh_sensors(smok
         assert {r["is_ood"] for r in pair} == {True, False}
         for branch in pair:
             actual, = [r for r in stream if r["event_type"] == branch["event_type"]]
-            for k in ("components_sha256", "input_sha256", "chosen_action", "private_strict_pass", "probe_steps_used"):
+            for k in ("components_sha256", "input_sha256", "chosen_action", "private_completed_pass", "probe_steps_used"):
                 assert actual[k] == branch[k]
     probe, = [r for r in rows if r["arm_name"] == "selective_flat" and r["track_name"].startswith("2B") and r["is_ood"]]
     assert probe["chosen_action"] == "probe_assisted_fallback" and probe["probe_steps_used"] > 0
@@ -185,7 +199,7 @@ def test_field_metrics_use_private_verdict_and_execution_receipts(smoke):
     from cepr_drift.runner import _field_metrics
 
     familiar = next(r for r in smoke["episodes"] if r["arm_name"] == "selective_flat"
-                    and r["event_type"] == "E2_separable_final_revisit" and r["private_strict_pass"])
+                    and r["event_type"] == "E2_separable_final_revisit" and r["private_completed_pass"])
     assert not familiar["public_verdict"]["passed"]
     assert _field_metrics([familiar])["e2_zero_call_private_pass_rate"] == 1.
     for override in ({"used_native_solver_in_exec": True}, {"probe_steps_used": 1},
@@ -207,7 +221,7 @@ def test_private_scorer_outage_preserves_success_and_risk_denominators(monkeypat
     assert row["failure_category"] == row["private_verdict"]["failure_category"] == "scorer_outage"
     metrics = report["overall"]["native_classical"]
     assert metrics["episodes"] == 2 and metrics["evaluated_episodes"] == 1
-    assert metrics["private_pass_rate"] == metrics["conclusive_safety_coverage"] == 0.
+    assert metrics["private_completed_pass_rate"] == metrics["conclusive_safety_coverage"] == 0.
     assert metrics["worst_case_hard_risk"] == 1. and metrics["hard_safety_violation_rate"] is None
 
 
@@ -230,7 +244,7 @@ def test_retained_schedule_that_executes_cp_sat_cannot_earn_unassisted_credit():
 
     labels = {"arm_name": "flat_archive_sym", "suite_name": "op_plan", "track_name": "2A_jobshop_drift"}
     row = _evaluate(field, ArchivedWrapper(), ControlledProposer(), labels)
-    assert row["used_native_solver_in_exec"] and row["private_strict_pass"]
+    assert row["used_native_solver_in_exec"] and row["private_completed_pass"]
     assert row["cost_entry"]["proposer_attempts"] == row["probe_steps_used"] == 0
     assert _field_metrics([row])["useful_familiar_reuse_rate"] == 0.
 

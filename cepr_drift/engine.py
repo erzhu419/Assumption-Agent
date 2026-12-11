@@ -492,14 +492,6 @@ class HegelCEPREngine:
                 if repair is None:
                     return self._fallback(view, active, account, "REFUTED")
                 candidate, cut, last = repair
-                if cut and not merge and attempt + 1 < MAX_ATTEMPTS:
-                    # A live proposer may submit a full rewire on the modular
-                    # attempt. Its measured proper-subset failures authorize a
-                    # joint proposal under the same total retry budget.
-                    merge = True
-                    diagnostic = {"source": "training", "reason": "proper_subsets_failed",
-                                  "required_components": cut}
-                    continue
             # Redeploy unchanged partners of a superseded coalition atomically.
             # Their guards also change, so their historical anchors must be checked.
             partners = {partner for k in cut if k in selected for partner in selected[k].coupled_components}
@@ -732,8 +724,8 @@ class FlatArchiveSymmetricAgent(_LearnedBaseline):
         return frozenset(re.findall(r"\w+", document.casefold()))
 
     def _remember(self, view, active, verdict):
-        self.archive.append(_FlatEntry(self._words(view), (*view.observable_contexts, *view.twin_contexts),
-                                       dict(active)))
+        # Flat arms admit on training and validation. Neither executes the twin verifier.
+        self.archive.append(_FlatEntry(self._words(view), view.observable_contexts, dict(active)))
 
     def _retrieve(self, view, active, verdict):
         if not self.archive:

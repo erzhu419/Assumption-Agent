@@ -38,6 +38,8 @@ def main() -> None:
     print(summary_tables(report["overall"]))
     print(f"\n{len(report['episodes'])} episodes · {args.mode} · SHA-256 {report['evidence_sha256']}")
     print(f"{json_path}\n{md_path}")
+    if report["status"] == "halted_integrity_failure":
+        raise SystemExit("Live usage integrity failed. Partial evidence saved.")
     if report["status"] == "budget_exhausted":
         raise SystemExit("Live budget exhausted. Partial evidence saved.")
     if report["status"] == "circuit_open":

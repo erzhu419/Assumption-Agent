@@ -16,7 +16,8 @@ import tempfile
 from typing import Any, Callable, Mapping, Optional, Sequence
 
 from cepr_drift.accounting import MeteredChildProcess, SymmetricContextBudget, estimate_text_tokens
-from cepr_drift.live_transport import bounded_provider, PILOT_MODELS
+from cepr_drift.live_transport import (bounded_provider, MAX_PROVIDER_INPUT_TOKENS,
+                                       MAX_PROVIDER_OUTPUT_TOKENS, PILOT_MODELS)
 from cepr_drift.types import EpisodePublicView, TokenUsage, VerifierVerdict
 
 
@@ -662,10 +663,11 @@ class ControlledProposer(ProposerBackend):
         return {**request.active_components, **changes}, tuple(changes) if coupled else ()
 
 
-def _codex_usage_receipts(stdout_jsonl: str) -> tuple[TokenUsage, ...]:
-    """Read completed-turn counts, keeping each receipt for per-call cache rounding."""
-    receipts = []
-    seen = set()
+def _codex_turn_usage(stdout_jsonl: str) -> tuple[tuple[TokenUsage, ...], bool]:
+    """Collect billed turns and flag evidence inconsistent with one reserved generation."""
+    terminals = {}
+    event_keys = {}
+    conflict = False
     turn = 0
     anonymous_turn_id = None
     for line in stdout_jsonl.splitlines():
@@ -682,19 +684,23 @@ def _codex_usage_receipts(stdout_jsonl: str) -> tuple[TokenUsage, ...]:
         if kind == "turn.started":
             turn += 1
             anonymous_turn_id = turn_id
-        if kind != "turn.completed":
+        if kind not in ("turn.completed", "turn.failed"):
             continue
         # A repeated event id can appear after a replayed start. A single
         # provider turn can also be echoed with a different event id.
         event_id = event.get("event_id") or event.get("id")
-        keys = {("event", str(event_id))} if event_id is not None else set()
         turn_id = turn_id if turn_id is not None else anonymous_turn_id
         if turn_id is not None:
-            keys.add(("turn", str(turn_id)))
-        elif turn or not keys:
-            keys.add(("anonymous", turn))
-        if seen.intersection(keys):
-            continue
+            key = ("turn", str(turn_id))
+        elif event_id is not None and str(event_id) in event_keys:
+            key = event_keys[str(event_id)]
+        elif turn or event_id is None:
+            key = ("anonymous", turn)
+        else:
+            key = ("event", str(event_id))
+        if event_id is not None:
+            event_keys[str(event_id)] = key
+        previous = terminals.setdefault(key, None)
         usage = event.get("usage")
         if not isinstance(usage, Mapping):
             msg = event.get("msg")
@@ -717,14 +723,19 @@ def _codex_usage_receipts(stdout_jsonl: str) -> tuple[TokenUsage, ...]:
             counts = TokenUsage(uncached_input=uncached, cached_input=cached, output=output)
         except (TypeError, ValueError):
             continue
-        seen.update(keys)
-        receipts.append(counts)
-    return tuple(receipts)
+        if previous is None:
+            terminals[key] = counts
+        elif previous != counts:
+            conflict = True
+        if (counts.output > MAX_PROVIDER_OUTPUT_TOKENS or
+                counts.uncached_input + counts.cached_input > MAX_PROVIDER_INPUT_TOKENS):
+            conflict = True
+    return tuple(usage for usage in terminals.values() if usage is not None), conflict or len(terminals) > 1
 
 
 def parse_codex_jsonl_usage(stdout_jsonl: str) -> Optional[TokenUsage]:
     """Sum usage from valid Codex JSONL receipts, or return None if absent."""
-    receipts = _codex_usage_receipts(stdout_jsonl)
+    receipts, _ = _codex_turn_usage(stdout_jsonl)
     return sum(receipts, TokenUsage()) if receipts else None
 
 
@@ -759,8 +770,17 @@ def _last_agent_message(stdout_jsonl: str) -> str:
     return ""
 
 
-def _require_text_only_turn(stdout_jsonl: str) -> None:
-    """Fail closed on action items, including unknown future Codex item types."""
+def _output_limit_error(diagnostic: str) -> bool:
+    text = diagnostic.lower().replace("_", " ").replace("-", " ")
+    if re.search(r"\b(input|context|rate|quota|per minute|per day|tpm|429)\b", text):
+        return False
+    return bool(re.search(r"\b(max(?:imum)? (?:number of )?(?:output |completion )?tokens?"
+                          r"|output (?:tokens? )?(?:limit|cap|length)|token limit)\b", text))
+
+
+def _validate_text_only_turn(stdout_jsonl: str) -> bool:
+    """Reject action items and detect output limits in provider diagnostics."""
+    limited = False
     for line in stdout_jsonl.splitlines():
         if not line.strip():
             continue
@@ -776,8 +796,12 @@ def _require_text_only_turn(stdout_jsonl: str) -> None:
             kind = item.get("type") if isinstance(item, dict) else None
             if kind not in {"reasoning", "agent_message"}:
                 raise PaidMalformedOutput(f"External or unknown Codex action rejected: {kind!r}")
-        elif event_type not in {"thread.started", "turn.started", "turn.completed", "turn.failed", "error"}:
+        elif event_type in {"turn.completed", "turn.failed", "error"}:
+            diagnostic = [event.get(k) for k in ("message", "error", "reason", "incomplete_details")]
+            limited |= event.get("finish_reason") == "length" or _output_limit_error(json.dumps(diagnostic))
+        elif event_type not in {"thread.started", "turn.started"}:
             raise ProposerInfraError(f"Unknown event in live proposer transcript: {event_type!r}")
+    return limited
 
 
 def _run_codex(cmd, *, input, timeout, env, cwd):
@@ -974,7 +998,8 @@ class LiveCodexProposer(ProposerBackend):
                         attempt = self._run_attempt(request, prompt, env, tmp_dir)
                     except (OSError, UnicodeError) as exc:
                         raise failure(ProposerInfraError, f"CLI infrastructure failure: {exc}", index - 1) from exc
-                    turn_receipts = _codex_usage_receipts(attempt["transcript"])
+                    turn_receipts, usage_conflict = _codex_turn_usage(attempt["transcript"])
+                    attempt["usage_conflict"] = usage_conflict
                     if attempt_journal_callback is not None:
                         attempt_journal_callback({**attempt, "kind": "attempt_usage", "schema_mode": schema_mode,
                                                   "attempt_key": list(key),
@@ -992,6 +1017,8 @@ class LiveCodexProposer(ProposerBackend):
             if msg is None:
                 msg = _last_agent_message(transcript)
             output_bytes += len(msg.encode())
+            if attempt.get("usage_conflict"):
+                raise failure(ProposerInfraError, "Provider turn evidence exceeds or contradicts its reservation", index)
             interrupted = attempt["status"] in ("timeout", "launch_error", "unknown_after_crash")
             if interrupted and transcript and not transcript.endswith("\n"):
                 tail = transcript.splitlines()[-1]
@@ -1000,12 +1027,15 @@ class LiveCodexProposer(ProposerBackend):
                 except json.JSONDecodeError:
                     transcript = transcript[:transcript.rfind(tail)]
             try:
-                _require_text_only_turn(transcript)
+                output_limited = _validate_text_only_turn(transcript)
             except ProposerError as exc:
                 kind = PaidMalformedOutput if turn_receipts and isinstance(exc, PaidMalformedOutput) else ProposerInfraError
                 raise failure(kind, str(exc), index) from exc
             if attempt["status"] == "unknown_after_crash":
                 raise failure(ProposerInfraError, "Interrupted launch without a receipt; reservation retained", index)
+            if turn_receipts and (output_limited or
+                    (attempt.get("returncode") and _output_limit_error(attempt["stderr"]))):
+                raise failure(PaidMalformedOutput, "Metered response truncated at the output token limit", index)
             if interrupted:
                 last_err = attempt["error"]
                 continue

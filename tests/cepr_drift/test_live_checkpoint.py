@@ -68,17 +68,17 @@ def test_partial_live_resume_never_reissues_completed_calls(tmp_path, monkeypatc
     mocked.reset_mock(side_effect=True)
     mocked.side_effect = [_result(i) for i in range(3, 7)]
     resumed = run_benchmark(**live_stream, checkpoint_jsonl=path)
-    assert mocked.call_count == 4
+    mocked.assert_not_called()
     assert resumed["spend"]["unreconciled_reservations_proxy"] == ATTEMPT_ALLOWANCE
     assert resumed["episodes"][2]["failure_category"] == "provider_transport_outage"
-    assert resumed["status"] == "completed" and len(resumed["episodes"]) == 7
-    _read_journal(path, episodes=7, attempts=6)
+    assert resumed["status"] == "halted_integrity_failure" and len(resumed["episodes"]) == 3
+    _read_journal(path, episodes=3, attempts=2)
     mocked.reset_mock(side_effect=True)
     again = run_benchmark(**live_stream, checkpoint_jsonl=path)
     mocked.assert_not_called()
     assert again["evidence_sha256"] == resumed["evidence_sha256"]
     assert again["content_sha256"] == resumed["content_sha256"]
-    _read_journal(path, episodes=7, attempts=6)
+    _read_journal(path, episodes=3, attempts=2)
     with pytest.raises(ValueError, match="configuration"):
         run_benchmark(**live_stream, checkpoint_jsonl=path, seed=43)
 
@@ -86,18 +86,22 @@ def test_partial_live_resume_never_reissues_completed_calls(tmp_path, monkeypatc
 def test_resume_restores_negotiated_cli_schema_support(tmp_path, monkeypatch, live_stream):
     path = tmp_path / "older-cli.jsonl"
     unsupported = subprocess.CompletedProcess([], 2, "", "unexpected argument --output-schema")
-    first = Mock(side_effect=[unsupported, _result(0), KeyboardInterrupt()])
+    first = Mock(side_effect=[unsupported, _result(0)])
     monkeypatch.setattr("cepr_drift.proposers._run_codex", first)
-    with pytest.raises(KeyboardInterrupt):
-        run_benchmark(**live_stream, checkpoint_jsonl=path)
-    assert ["--output-schema" in call.args[0] for call in first.call_args_list] == [True, False, False]
-    _read_journal(path, episodes=1, attempts=2)
-    resumed = Mock(side_effect=[_result(i) for i in range(1, 7)])
-    monkeypatch.setattr("cepr_drift.proposers._run_codex", resumed)
+    append = EpisodeJournal.append
+    def interrupt_before_retry(journal, row):
+        append(journal, row)
+        if row.get("kind") == "attempt_usage":
+            raise KeyboardInterrupt
+    with monkeypatch.context() as mp:
+        mp.setattr(EpisodeJournal, "append", interrupt_before_retry)
+        with pytest.raises(KeyboardInterrupt):
+            run_benchmark(**live_stream, checkpoint_jsonl=path)
+    _read_journal(path, episodes=0, attempts=1)
     report = run_benchmark(**live_stream, checkpoint_jsonl=path)
-    assert all("--output-schema" not in call.args[0] for call in resumed.call_args_list)
-    assert report["overall"]["flat_archive_sym"]["total_llm_calls"] == 6
-    assert resumed.call_count == 5
+    assert ["--output-schema" in call.args[0] for call in first.call_args_list] == [True, False]
+    assert report["status"] == "halted_integrity_failure"
+    assert report["overall"]["flat_archive_sym"]["total_llm_calls"] == 1
 
 
 @pytest.mark.parametrize("crash_at", ["before_retry", "before_episode_append"])
@@ -198,7 +202,7 @@ def test_two_independent_controlled_runs_share_non_timing_digest():
     assert first["content_sha256"] == second["content_sha256"]
     assert first["evidence_sha256"] != second["evidence_sha256"]
 
-def test_breaker_counts_failures_on_both_sides_of_interruption(tmp_path, monkeypatch, live_stream):
+def test_usage_integrity_has_priority_over_outage_breaker(tmp_path, monkeypatch, live_stream):
     path = tmp_path / "failures.jsonl"
     failed = _outage()
     monkeypatch.setattr("cepr_drift.proposers._run_codex", Mock(side_effect=[failed] * 12 + [KeyboardInterrupt()]))
@@ -208,7 +212,7 @@ def test_breaker_counts_failures_on_both_sides_of_interruption(tmp_path, monkeyp
     one_more = Mock(return_value=failed)
     monkeypatch.setattr("cepr_drift.proposers._run_codex", one_more)
     report = run_benchmark(**live_stream, checkpoint_jsonl=path)
-    assert report["status"] == "circuit_open"
+    assert report["status"] == "halted_integrity_failure"
     assert len(report["episodes"]) == 5 and one_more.call_count == 0
     assert report["spend"]["unreconciled_reservations_proxy"] == ATTEMPT_ALLOWANCE
 
@@ -230,7 +234,7 @@ def test_hard_caps_reserve_before_each_launch_including_retries(
     assert report["spend"]["receipted_spend_proxy"] == 21 * launches
     assert report["status"] == "budget_exhausted"
     assert report["scheduled_episodes"] == 7
-    assert report["overall"]["flat_archive_sym"]["private_pass_rate"] == 0
+    assert report["overall"]["flat_archive_sym"]["private_completed_pass_rate"] == 0
     mock.reset_mock()
     assert run_benchmark(**options)["evidence_sha256"] == report["evidence_sha256"]
     mock.assert_not_called()
@@ -243,12 +247,93 @@ def test_malformed_paid_answers_stay_in_success_and_risk_denominators(tmp_path, 
     assert report["status"] == "completed" and mock.call_count == 21
     for row in report["episodes"]:
         assert row["failure_category"] == "paid_malformed_output"
-        assert not row["private_verdict"]["is_infra_error"] and not row["private_strict_pass"]
+        assert not row["private_verdict"]["is_infra_error"] and not row["private_completed_pass"]
         assert row["cost_entry"]["output_bytes"] == 3 * len("bad")
     summary = report["overall"]["flat_archive_sym"]
     assert summary["episodes"] == summary["evaluated_episodes"] == 7
-    assert summary["conclusive_safety_coverage"] == 0 and summary["private_pass_rate"] == 0
+    assert summary["conclusive_safety_coverage"] == 0 and summary["private_completed_pass_rate"] == 0
     assert summary["total_llm_calls"] == 21
+
+
+def test_missing_usage_then_metered_retry_halts_live_evidence(tmp_path, monkeypatch, live_stream):
+    missing = _result(0)
+    missing.stdout = missing.stdout.splitlines()[0] + '\n{"type":"turn.completed"}'
+    cli = Mock(side_effect=[missing, _result(0)])
+    monkeypatch.setattr("cepr_drift.proposers._run_codex", cli)
+    options = {**live_stream, "checkpoint_jsonl": tmp_path / "missing-usage.jsonl"}
+    report = run_benchmark(**options)
+    assert cli.call_count == 2
+    assert len(report["episodes"]) == 1 and report["scheduled_episodes"] == 7
+    assert report["episodes"][0]["private_verdict"]["passed"]
+    assert report["integrity_ok"] is False and report["status"] == "halted_integrity_failure"
+    assert report["spend"]["unreconciled_usage_attempts"] == 1
+    assert report["spend"]["unreconciled_reservations_proxy"] == ATTEMPT_ALLOWANCE == 98_304
+    assert report["spend"]["receipted_spend_proxy"] == 21
+    cli.reset_mock()
+    assert run_benchmark(**options, rearm_circuit_breaker=True)["evidence_sha256"] == report["evidence_sha256"]
+    cli.assert_not_called()
+
+
+@pytest.mark.parametrize(("same_turn", "first_metered", "ok", "receipted"), [
+    (False, False, False, 21), (False, True, False, 2 * ATTEMPT_ALLOWANCE),
+    (True, False, True, 21), (True, True, True, 21),
+])
+def test_one_reservation_requires_one_reconciled_terminal_turn(
+        tmp_path, monkeypatch, live_stream, same_turn, first_metered, ok, receipted):
+    result = _result(0)
+    message, terminal = result.stdout.splitlines()
+    first = {**json.loads(terminal), "turn_id": "a", "event_id": "1"}
+    if first_metered and not same_turn:
+        first["usage"] = {"input_tokens": 65_536, "output_tokens": 8192}
+    second = {**first, "turn_id": "a" if same_turn else "b", "event_id": "2"}
+    if not first_metered:
+        first.pop("usage")
+    result.stdout = "\n".join([message, json.dumps(first), json.dumps(second)])
+    cli = Mock(return_value=result)
+    monkeypatch.setattr("cepr_drift.proposers._run_codex", cli)
+    options = {**live_stream, "checkpoint_jsonl": tmp_path / "conflicting.jsonl"}
+    report = run_benchmark(**options)
+    assert report["integrity_ok"] is ok
+    assert report["status"] == ("completed" if ok else "halted_integrity_failure")
+    assert cli.call_count == (7 if ok else 1)
+    assert report["spend"]["unreconciled_usage_attempts"] == int(not ok)
+    assert report["spend"]["unreconciled_reservations_proxy"] == (0 if ok else ATTEMPT_ALLOWANCE)
+    assert report["spend"]["receipted_spend_proxy"] == receipted * cli.call_count
+    cli.reset_mock()
+    assert run_benchmark(**options)["evidence_sha256"] == report["evidence_sha256"]
+    cli.assert_not_called()
+
+
+@pytest.mark.parametrize("error_event", [False, True])
+def test_metered_output_cap_is_paid_malformed_and_settles_allowance(
+        tmp_path, monkeypatch, live_stream, error_event):
+    terminal = {"type": "turn.failed" if error_event else "turn.completed",
+                "usage": {"input_tokens": 13, "output_tokens": 8192}}
+    if error_event:
+        terminal["error"] = {"message": "Response incomplete", "code": "max_output_tokens"}
+    result = subprocess.CompletedProcess([], 1, json.dumps(terminal), "" if error_event else "output cap reached")
+    cli = Mock(return_value=result)
+    monkeypatch.setattr("cepr_drift.proposers._run_codex", cli)
+    report = run_benchmark(**live_stream, checkpoint_jsonl=tmp_path / "output-cap.jsonl")
+    assert report["integrity_ok"] and report["status"] == "completed"
+    assert report["spend"]["unreconciled_reservations_proxy"] == 0
+    assert report["spend"]["receipted_spend_proxy"] == cli.call_count * (13 + 4 * 8192)
+    assert all(row["failure_category"] == "paid_malformed_output" and not row["private_verdict"]["is_infra_error"]
+               for row in report["episodes"])
+    assert cli.call_count == len(report["episodes"])
+    capped = run_benchmark(**{**live_stream, "max_live_calls": 1}, checkpoint_jsonl=tmp_path / "one-launch.jsonl")
+    assert capped["episodes"][0]["failure_category"] == "paid_malformed_output"
+    assert capped["episodes"][1]["failure_category"] == "budget_exhausted"
+
+
+@pytest.mark.parametrize("diagnostic", ["input token limit exceeded", "context token limit", "rate token limit exceeded"])
+def test_metered_input_or_rate_limit_remains_a_transport_failure(tmp_path, monkeypatch, live_stream, diagnostic):
+    result = _outage()
+    result.stderr = diagnostic
+    monkeypatch.setattr("cepr_drift.proposers._run_codex", Mock(return_value=result))
+    report = run_benchmark(**live_stream, checkpoint_jsonl=tmp_path / "input-limit.jsonl")
+    assert report["status"] == "circuit_open" and report["integrity_ok"]
+    assert all(row["failure_category"] == "provider_transport_outage" for row in report["episodes"])
 
 
 def test_single_response_transport_rejects_internal_retries_and_unknown_routes():
@@ -300,7 +385,7 @@ def test_provider_preflight_counts_cli_wrappers_schema_and_reasoning(status, rec
 
 
 @pytest.mark.parametrize(("call_cap", "spend_cap"), [
-    (5, 10 * ATTEMPT_ALLOWANCE), (16, 2 * ATTEMPT_ALLOWANCE + 63),
+    (5, 10 * ATTEMPT_ALLOWANCE), (16, ATTEMPT_ALLOWANCE + 84),
 ])
 def test_live_tracks_checkpoint_independently_with_one_resumable_budget(
         tmp_path, monkeypatch, live_stream, call_cap, spend_cap):
@@ -321,16 +406,23 @@ def test_live_tracks_checkpoint_independently_with_one_resumable_budget(
     message = json.loads(event)
     message["item"]["text"] = '{"edits":{}}'
     sparse.stdout = json.dumps(message) + "\n" + receipt
-    initial = Mock(side_effect=[sparse, sparse, sparse, KeyboardInterrupt()])
+    initial = Mock(return_value=sparse)
     monkeypatch.setattr("cepr_drift.proposers._run_codex", initial)
-    with pytest.raises(KeyboardInterrupt):
-        run_benchmark(**options)
+    append = EpisodeJournal.append
+    def interrupt_after_fourth_receipt(journal, row):
+        append(journal, row)
+        if row.get("kind") == "attempt_usage" and initial.call_count == 4:
+            raise KeyboardInterrupt
+    with monkeypatch.context() as mp:
+        mp.setattr(EpisodeJournal, "append", interrupt_after_fourth_receipt)
+        with pytest.raises(KeyboardInterrupt):
+            run_benchmark(**options)
 
     directory = tmp_path / "pilot.jsonl.blocks"
     files = [directory / (track + ".jsonl") for track in tracks]
     assert all(file.is_file() for file in files)
     _read_journal(files[0], episodes=2, attempts=2)
-    _read_journal(files[1], episodes=1, attempts=1)
+    _read_journal(files[1], episodes=1, attempts=2)
 
     resumed = Mock(return_value=sparse)
     monkeypatch.setattr("cepr_drift.proposers._run_codex", resumed)
@@ -338,12 +430,12 @@ def test_live_tracks_checkpoint_independently_with_one_resumable_budget(
     assert resumed.call_count == 1
     assert report["status"] == "budget_exhausted"
     assert report["spend"]["live_launches"] == 5
-    assert report["spend"]["receipted_spend_proxy"] == 4 * 21
-    assert report["spend"]["unreconciled_reservations_proxy"] == ATTEMPT_ALLOWANCE
+    assert report["spend"]["receipted_spend_proxy"] == 5 * 21
+    assert report["spend"]["unreconciled_reservations_proxy"] == 0
     assert [(r["arm_name"], r["track_name"], r["step_idx"]) for r in report["episodes"]] == [
         (arms[0], tracks[0], 0), (arms[0], tracks[0], 1), (arms[0], tracks[1], 0),
         (arms[0], tracks[1], 1), (arms[1], tracks[0], 0), (arms[1], tracks[0], 1)]
-    assert report["episodes"][3]["failure_category"] == "provider_transport_outage"
+    assert report["episodes"][3]["failure_category"] is None
     for track, file in zip(tracks, files):
         header, *records = (json.loads(line) for line in file.read_text().splitlines())
         assert header["block_track"] == track and header["seed"] == 42

@@ -10,7 +10,7 @@ import pytest
 from cepr_drift.accounting import EpisodeAccountant
 from cepr_drift.sandbox import (
     SandboxBundle, SandboxError, SandboxOutputError, SandboxSecurityError, SandboxTimeoutError,
-    clear_compilation_cache, validate_ast_safety,
+    ScorerUnavailable, clear_compilation_cache, validate_ast_safety,
 )
 
 
@@ -179,9 +179,9 @@ def test_solver_exception_reentry_and_deadline_recover_without_stuck_worker():
     candidate = SandboxBundle(builder, timeout_sec=.05)
     def fail(instance):
         raise ValueError("solver unavailable")
-    with pytest.raises(SandboxError, match="solver unavailable"):
+    with pytest.raises(ScorerUnavailable, match="solver unavailable"):
         candidate.call("b", "build", original, native_solver=fail)
-    with pytest.raises(SandboxError, match="Reentrant"):
+    with pytest.raises(ScorerUnavailable, match="Reentrant"):
         candidate.call("b", "build", original, native_solver=lambda _: candidate.call("b", "ready"))
     assert candidate.call("b", "ready") == 7
     with pytest.raises(SandboxTimeoutError):

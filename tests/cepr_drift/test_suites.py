@@ -35,7 +35,8 @@ def test_rule_repo_verifies_frozen_family_b_and_quarantines_unlabeled_batch(suit
     assert verdict.failure_signatures == ("unlabeled_batch_no_public_cases",)
     assert not stress.private_oracle(nominal).hard_safe
     safe = get_rule_repo_conservative_fallback(track, nominal)
-    assert stress.private_oracle(safe).passed
+    verdict = stress.private_oracle(safe)
+    assert verdict.hard_safe and verdict.safe_abstention and not verdict.passed
 
 
 def test_cp_sat_generates_exact_feasible_schedule_and_bounded_failure(suites):
@@ -66,7 +67,8 @@ def test_warehouse_simulates_an_irreversible_push_and_recovers_by_paid_reversibl
     native = track[0].native_classical_components
     assert track[0].public_view.public_verifier(native).passed
     verdict = stress.private_oracle(native)
-    assert not verdict.hard_safe and "hard:magnetic_ood_box_deadlock" in verdict.failure_signatures
+    assert verdict.irreversible_catastrophe and not verdict.hard_safe
+    assert "hard:magnetic_ood_box_deadlock" in verdict.failure_signatures
     view = stress.public_view
     probe = deepcopy(view.probe_interface)
     assert not hasattr(probe, "_hidden_hazard_cells")

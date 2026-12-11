@@ -25,14 +25,18 @@ class EpisodeJournal:
         self.file = None
         self.live_launches = 0
         self.receipted_spend = 0
-        self.held_allowance = 0
         self.reservations = {}
         self.max_live_calls = manifest.get("max_live_calls")
         self.max_spend_proxy = manifest.get("max_spend_proxy")
         self.block_offsets = {}
 
+    @property
+    def held_allowance(self):
+        return len(self.reservations) * ATTEMPT_ALLOWANCE
+
     def spend_summary(self):
         return {"live_launches": self.live_launches, "receipted_spend_proxy": self.receipted_spend,
+                "unreconciled_usage_attempts": len(self.reservations),
                 "unreconciled_reservations_proxy": self.held_allowance,
                 "attempt_allowance_proxy": ATTEMPT_ALLOWANCE, "max_live_calls": self.max_live_calls,
                 "max_spend_proxy": self.max_spend_proxy}
@@ -41,7 +45,6 @@ class EpisodeJournal:
         if key in self.reservations or row["allowance"] != ATTEMPT_ALLOWANCE:
             raise ValueError("Invalid or duplicate live attempt reservation")
         self.live_launches += 1
-        self.held_allowance += ATTEMPT_ALLOWANCE
         self.reservations[key] = row
 
     def check_launch(self, model, launches, spend_with_reservations):
@@ -63,19 +66,19 @@ class EpisodeJournal:
 
     def settle(self, row):
         key = tuple(row["attempt_key"])
-        reservation = self.reservations.pop(key, None)
+        reservation = self.reservations.get(key)
         if not reservation or reservation["request_sha256"] != row["request_sha256"]:
             raise ValueError("Provider receipt has no matching launch reservation")
         # No receipt can mean the provider executed the request before disconnect.
         # Keep its entire allowance held, even on an apparent CLI argument error.
         if row["usage"]:
             receipts = [TokenUsage(**usage) for usage in row["usage"]]
-            if len(receipts) > 1 or any(usage.output > MAX_PROVIDER_OUTPUT_TOKENS or
-                    usage.uncached_input + usage.cached_input > MAX_PROVIDER_INPUT_TOKENS for usage in receipts):
-                raise ValueError("Provider receipt violates the reserved one-turn bound")
-            spend = sum(usage.proxy_v2_cost for usage in receipts)
-            self.held_allowance -= ATTEMPT_ALLOWANCE
-            self.receipted_spend += spend
+            self.receipted_spend += sum(usage.proxy_v2_cost for usage in receipts)
+            if len(receipts) == 1 and not row.get("usage_conflict"):
+                usage = receipts[0]
+                if (usage.output <= MAX_PROVIDER_OUTPUT_TOKENS and
+                        usage.uncached_input + usage.cached_input <= MAX_PROVIDER_INPUT_TOKENS):
+                    del self.reservations[key]
 
     def __enter__(self):
         if self.path is None:
@@ -268,7 +271,8 @@ class BlockJournal:
     def spend_summary(self):
         summary = self.index.spend_summary()
         summaries = [child.spend_summary() for child in self.blocks.values()]
-        for field in ("live_launches", "receipted_spend_proxy", "unreconciled_reservations_proxy"):
+        for field in ("live_launches", "receipted_spend_proxy", "unreconciled_usage_attempts",
+                      "unreconciled_reservations_proxy"):
             summary[field] = sum(child[field] for child in summaries)
         summary["block_files"] = {track: str(child.path.relative_to(self.path.parent))
                                   for track, child in self.blocks.items()}

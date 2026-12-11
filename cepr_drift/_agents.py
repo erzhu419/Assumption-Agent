@@ -55,12 +55,10 @@ def propose_update(
 ) -> ProposalResponse:
     """Meter the entire prompt, including source, retrieval, examples and feedback."""
     target_ids = tuple(sorted(active))
-    focus = tuple(sorted(set(targets)))
     instruction = (
         f"Synthesize deterministic Python for {view.suite_name}/{view.track_name}. "
-        f"Repair focus: {', '.join(focus)} ({proposal_kind}). "
-        f"Cross-component rewiring allowed: {allow_coupled_merge}. "
-        'Return sparse edits. Omitted components retain their current implementation.'
+        "Cross-component rewiring is allowed on every attempt. "
+        "Return sparse edits. Omitted components retain their current implementation."
     )
     trace = ""
     if verdict is not None:
@@ -85,6 +83,7 @@ def propose_update(
     sections = []
     try:
         prompt, used = pack_synthesis_prompt(view, active, target_ids, instruction, [
+            ("Repair focus", ", ".join(sorted(set(targets)))),
             ("Validation diagnostics", _serialize(diagnostics) if diagnostics else ""),
             *priority_examples,
             ("Revision feedback", feedback),
@@ -100,7 +99,7 @@ def propose_update(
 
         request = ProposalRequest(
             view.suite_name, view.track_name, view.step_idx, target_ids, dict(active), view, prompt,
-            last_verdict=verdict, attempt_idx=attempt_idx, allow_coupled_merge=allow_coupled_merge,
+            last_verdict=verdict, attempt_idx=attempt_idx, allow_coupled_merge=live or allow_coupled_merge,
             proposal_kind=proposal_kind, prompt_is_complete=True, diagnostics=diagnostics or {},
             on_attempt=on_attempt,
         )

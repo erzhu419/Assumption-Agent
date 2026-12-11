@@ -280,6 +280,7 @@ class VerifierVerdict:
     dynamic_edges: tuple[tuple[str, str], ...] = ()
     safe_abstention: bool = False
     failure_category: str | None = None
+    irreversible_catastrophe: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "hard_violations", tuple(str(x) for x in self.hard_violations))

@@ -1,5 +1,7 @@
 from copy import deepcopy
 from dataclasses import replace
+from collections import Counter, defaultdict
+from itertools import combinations
 
 import pytest
 
@@ -65,7 +67,7 @@ def test_confirmations_require_distinct_operational_evidence_after_normalization
         assert clean.input_digest() == replace(clean, public_train_cases=tuple(mutated)).input_digest()
 
 
-def test_op_plan_seeds_change_durations_orders_grid_geometry_and_event_positions():
+def test_op_plan_seeds_change_durations_orders_and_grid_geometry():
     a, b = build_op_plan_suite(42), build_op_plan_suite(43)
     for track in a:
         ea = {e.event_type: e for e in a[track]}
@@ -75,7 +77,6 @@ def test_op_plan_seeds_change_durations_orders_grid_geometry_and_event_positions
             assert _fingerprints(left.private_cases) != _fingerprints(right.private_cases)
             if left.public_view.public_train_cases:
                 assert _fingerprints(left.public_view.public_train_cases) != _fingerprints(right.public_view.public_train_cases)
-        assert ea["E5_ood_support_stress"].public_view.step_idx != eb["E5_ood_support_stress"].public_view.step_idx
     shops = [suite["2A_jobshop_drift"][0].public_view.public_train_cases[0]["instance"] for suite in (a, b)]
     for field in ("duration", "machine"):
         left, right = [[op[field] for job in instance["jobs"] for op in job["ops"]] for instance in shops]
@@ -85,16 +86,68 @@ def test_op_plan_seeds_change_durations_orders_grid_geometry_and_event_positions
     assert stress[0]["grid_spec"]["walls"] != stress[1]["grid_spec"]["walls"]
 
 
-def test_unlabeled_metadata_cannot_predict_subtype():
-    from collections import Counter, defaultdict
+def _prefix_features(track, prefix, seed):
+    row = prefix.public_train_cases[0]
+    # Give the classifier even the seed parity formerly recoverable via price.
+    if track.startswith("1A"):
+        return seed % 2, row["input"]["records"][0]["amt"]
+    if track.startswith("1B"):
+        return seed % 2, row["input"]["items"][0]["price"]
+    if track.startswith("1C"):
+        return seed % 2, row["input"]["rows"][1]["score"]
+    if track.startswith("2A"):
+        return seed % 2, row["instance"]["num_machines"], row["instance"]["num_jobs"]
+    panels = row["grid_spec"]["special_tiles"].values()
+    return (seed % 2, seed % 3, any(tile.startswith("?") for tile in panels),
+            *(trial["surface"] for trial in row["floor_trials"][:2]))
 
+
+def _prefix_classifier_scores(rows):
+    # The empirical majority is a ceiling for ANY lookup on the joint signature.
+    cells = defaultdict(Counter)
+    for seed, slot, features, ancillary, label in rows:
+        cells[slot, features][label] += 1
+    ceiling = sum(max(counts.values()) for counts in cells.values())
+    # Also hold out both missions of one seed. Evaluate every feature subset,
+    # including position alone. When a joint cell is unseen, use all training
+    # examples agreeing on the largest number of factors. Ties get chance credit.
+    held_out_rows = [(seed, slot, features + ancillary, label) for seed, slot, features, ancillary, label in rows]
+    scores = [len(rows) / 2]  # A constant subtype prediction always gets one of each seed's two slots right.
+    indices = range(len(held_out_rows[0][2]))
+    for count in range(len(indices) + 1):
+        for selected in combinations(indices, count):
+            correct = 0.
+            for seed, slot, features, label in held_out_rows:
+                votes = defaultdict(Counter)
+                for other_seed, other_slot, other_features, other_label in held_out_rows:
+                    if seed != other_seed and slot == other_slot:
+                        distance = sum(features[i] != other_features[i] for i in selected)
+                        votes[distance][other_label] += 1
+                nearest = votes[min(votes)]
+                correct += .5 if nearest[True] == nearest[False] else float(nearest[label] > nearest[not label])
+            scores.append(correct)
+    return ceiling, max(scores)
+
+
+def test_field_position_and_public_prefix_cannot_predict_subtype():
     observations = defaultdict(Counter)
+    decisions = defaultdict(list)
     for seed in range(20):
         for track, stream in (build_rule_repo_suite(seed) | build_op_plan_suite(seed)).items():
             field = [b for b in stream if not b.public_view.public_train_cases]
             assert len(field) == 2 and {b.is_ood for b in field} == {False, True}
+            anchor = stream[0].public_view
+            prefix = _prefix_features(track, anchor, seed)
             for batch in field:
                 view = batch.public_view
+                ancillary = ()
+                if track.startswith("1"):
+                    ancillary = (any("delivery_tag" in ctx.keys for ctx in view.observable_contexts),)
+                elif track.startswith("2A"):
+                    instance = anchor.public_train_cases[0]["instance"]
+                    inlet_time = instance["jobs"][0]["ops"][0]["duration"] if instance["num_machines"] == 5 else None
+                    ancillary = (inlet_time,)
+                decisions[track].append((seed, view.step_idx, prefix, ancillary, batch.is_ood))
                 assert len(view.observable_contexts) == 2
                 # Joint metadata signature, including optionality, descriptor-key
                 # missingness, episode position, and presence of every public interface.
@@ -108,6 +161,10 @@ def test_unlabeled_metadata_cannot_predict_subtype():
     correct = sum(max(counts.values()) for counts in observations.values())
     total = sum(counts.total() for counts in observations.values())
     assert total == 200 and correct == total // 2
+    scores = {track: _prefix_classifier_scores(rows) for track, rows in decisions.items()}
+    assert len(scores) == 5 and all(len(rows) == 40 for rows in decisions.values())
+    assert all(max(pair) / 40 <= .60 for pair in scores.values()), scores
+    assert sum(max(pair) for pair in scores.values()) / total <= .58, scores
 
 
 def test_private_operational_fixtures_are_seed_diverse_on_every_track():

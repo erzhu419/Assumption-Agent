@@ -5,7 +5,9 @@ from __future__ import annotations
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
-from functools import partial
+from functools import lru_cache, partial
+from hashlib import sha256
+from itertools import combinations
 from typing import Callable, Mapping
 
 from cepr_drift.blanket import extract_ast_impact_edges
@@ -173,14 +175,46 @@ def _public_fallback(suite, track, probe, cases, active):
     return get_rule_repo_conservative_fallback(track, active)
 
 
+@lru_cache(maxsize=5)
+def _field_allocations(track):
+    """Enumerate balanced allocations once for the 20-replicate fixture design."""
+    slots = range(20)
+    period = {"1A_etl_api": 5, "1B_pricing_compliance": 4, "1C_micro_repo": 3,
+              "2A_jobshop_drift": 3, "2B_interactive_plan_drift": 3}[track]
+    strata = {}
+    for slot in slots:
+        # The fixture families cycle prices, query parameters or topology.
+        # Cross that factor with seed parity and the warehouse's marked lots.
+        family = (slot % period, slot % 2, track.startswith("2B") and slot % 4 == 0)
+        for stratum in (("family", family), ("parity", slot % 2), ("extension", (slot // 4) % 2)):
+            strata[stratum] = strata.get(stratum, 0) | (1 << slot)
+    # Each bit represents one replicate. All stratifications repeat in later
+    # blocks up to relabeling (e.g. rotating the three topology names).
+    masks = [(group, group.bit_count()) for group in strata.values()]
+    allocations = []
+    for first_slots in combinations(slots, 10):
+        allocation = sum(1 << slot for slot in first_slots)
+        if all(abs(2 * (allocation & group).bit_count() - size) <= 1 for group, size in masks):
+            allocations.append(allocation)
+    return tuple(allocations)
+
+
+def _field_assignment(track, block):
+    allocations = _field_allocations(track)
+    draw = sha256(f"cepr_field_order_v2:{track}:{block}".encode()).digest()
+    return allocations[int.from_bytes(draw, "big") % len(allocations)]
+
+
 def attach_component_checks(stream, sentinel_check, seed):
-    """Each consecutive seed pair crosses field condition with both terminal slots."""
+    """Place both field missions using their independent, counterbalanced substream."""
     fields = [b for b in stream if not b.public_view.public_train_cases]
     if len(fields) != 2 or sum(b.is_ood for b in fields) != 1:
         raise ValueError("Expected one familiar and one novel unlabeled field mission")
+    block, slot = divmod(seed, 20)
+    track = fields[0].public_view.track_name
+    ood_first = bool(_field_assignment(track, block) & (1 << slot))
     stream = [b for b in stream if b.public_view.public_train_cases] + sorted(
-        fields, key=lambda b: b.is_ood, reverse=bool(seed % 2)
-    )
+        fields, key=lambda b: b.is_ood, reverse=ood_first)
     result = []
     for i, batch in enumerate(stream):
         view = batch.public_view
