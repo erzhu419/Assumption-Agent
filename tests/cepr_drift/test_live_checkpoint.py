@@ -702,7 +702,7 @@ def test_bounded_provider_waits_for_delayed_terminal_wire_event(monkeypatch):
     assert snapshot["wire_usage_conflict"] is True
 
 
-@pytest.mark.parametrize("framing", ["content_length", "chunked"])
+@pytest.mark.parametrize("framing", ["content_length", "chunked", "chunked_zero_only", "chunked_no_blank"])
 def test_truncated_sse_response_retains_reservation(tmp_path, monkeypatch, live_stream, framing):
     from http.client import HTTPResponse
 
@@ -725,6 +725,7 @@ def test_truncated_sse_response_retains_reservation(tmp_path, monkeypatch, live_
             + first_event
         )
     else:
+        suffix = {"chunked": b"", "chunked_zero_only": b"0", "chunked_no_blank": b"0\r\n"}[framing]
         truncated_raw = (
             b"HTTP/1.1 200 OK\r\n"
             b"Content-Type: text/event-stream\r\n"
@@ -732,6 +733,7 @@ def test_truncated_sse_response_retains_reservation(tmp_path, monkeypatch, live_
             + f"{len(first_event):x}\r\n".encode()
             + first_event
             + b"\r\n"
+            + suffix
         )
     resp = HTTPResponse(FakeSocket(truncated_raw))
     resp.begin()
@@ -759,6 +761,27 @@ def test_truncated_sse_response_retains_reservation(tmp_path, monkeypatch, live_
     assert report["spend"]["unreconciled_usage_attempts"] == 1
     assert report["spend"]["unreconciled_reservations_proxy"] == ATTEMPT_ALLOWANCE
     cli.assert_called_once()
+
+    # Verify a properly terminated chunked SSE response (0\r\n\r\n) completes cleanly.
+    complete_raw = (
+        b"HTTP/1.1 200 OK\r\n"
+        b"Content-Type: text/event-stream\r\n"
+        b"Transfer-Encoding: chunked\r\n\r\n"
+        + f"{len(first_event):x}\r\n".encode()
+        + first_event
+        + b"\r\n0\r\n\r\n"
+    )
+    complete_resp = HTTPResponse(FakeSocket(complete_raw))
+    complete_resp.begin()
+    upstream.getresponse.return_value = complete_resp
+    ok_gate = OneResponse("gpt-6.2-sol", "medium", ("arm", "rule_repo", "1C_micro_repo", 0, 0, 1))
+    ok_gate.dispatch(
+        {"model": "gpt-6.2-sol", "reasoning": {"effort": "medium"}, "input": "hi"},
+        {"Authorization": "Bearer mock-oauth", "ChatGPT-Account-ID": "acct-1"},
+        5.0,
+        Mock(wfile=BytesIO()),
+    )
+    assert ok_gate.snapshot_attestation()["wire_observation_complete"] is True
 
 
 @pytest.mark.parametrize("status, receipt, allowed", [

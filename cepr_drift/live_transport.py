@@ -44,6 +44,26 @@ def count_before_generation(connection, path, data, headers):
         raise ValueError("Missing or over-budget provider input token count")
 
 
+class _ChunkTrailerTracker:
+    """Wrap HTTPResponse.fp for chunked streams so premature EOF in the final chunk/trailer is detected."""
+
+    def __init__(self, fp):
+        self._fp = fp
+        self.eof_in_readline = False
+        self.last_line = b""
+
+    def readline(self, *args, **kwargs):
+        line = self._fp.readline(*args, **kwargs)
+        if not line:
+            self.eof_in_readline = True
+        else:
+            self.last_line = line
+        return line
+
+    def __getattr__(self, name):
+        return getattr(self._fp, name)
+
+
 class OneResponse:
     """Admit at most one request even if the CLI retries internally or in parallel."""
 
@@ -171,6 +191,10 @@ class OneResponse:
 
     def _forward_body(self, response, content_type, output):
         total_bytes = 0
+        trailer_tracker = None
+        if getattr(response, "chunked", False) and getattr(response, "fp", None) is not None:
+            trailer_tracker = _ChunkTrailerTracker(response.fp)
+            response.fp = trailer_tracker
         try:
             if "application/json" in content_type.lower():
                 body = response.read()
@@ -223,8 +247,12 @@ class OneResponse:
         remaining = getattr(response, "length", None)
         if isinstance(remaining, int) and remaining > 0:
             return False
-        if getattr(response, "chunked", False) and not response.isclosed():
-            return False
+        if getattr(response, "chunked", False):
+            if not response.isclosed():
+                return False
+            if trailer_tracker is not None and (
+                    trailer_tracker.eof_in_readline or trailer_tracker.last_line not in (b"\r\n", b"\n")):
+                return False
         return True
 
 
