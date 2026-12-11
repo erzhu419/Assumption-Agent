@@ -21,9 +21,10 @@ def build_schedule(instance):
     queue = []
     for job in jobs:
         ops = job["ops"]
-        offset = 2 if CRANE else 1
-        tail = sum(op["duration"] for op in ops[offset:])
-        info = {"job_id": job["job_id"], "op_idx": 0, "family": ops[0]["family"],
+        pivot = [op["machine"] for op in ops].index(0)
+        tail_begin = pivot + (2 if CRANE else 1)
+        tail = sum(op["duration"] for op in ops[tail_begin:])
+        info = {"job_id": job["job_id"], "op_idx": pivot, "family": ops[pivot]["family"],
                 "tail_work": tail, "transfer_delay": job.get("transfer_delay", 0)}
         advice = priority_scorer.score_operation(info, {})
         delay = advice["transfer_delay"] if COUPLED else 0
@@ -42,6 +43,12 @@ def build_schedule(instance):
             m = op["machine"]
             setup = 4 if THERMAL and last_family.get(m) == "B" and op["family"] == "A" else 0
             st = max(ready + (delay if k == 1 else 0), machine_end[m] + setup)
+            if COUPLED and k == 0:
+                # Reserve the second machine before starting an exact-lag pair.
+                next_op = job["ops"][1]
+                next_machine = next_op["machine"]
+                next_setup = 4 if THERMAL and last_family.get(next_machine) == "B" and next_op["family"] == "A" else 0
+                st = max(st, machine_end[next_machine] + next_setup - op["duration"] - delay)
             if CRANE and op["heavy"] and m in (0, 1):
                 st = max(st, crane_end)
                 crane_end = st + op["duration"]
@@ -135,15 +142,17 @@ def fit_floor_trials(cases):
     """Fit extra panel rules from witnessed single-push displacements on a test strip."""
     trials = {(trial["surface"], trial["cells_travelled"]) for case in cases
               for trial in case.get("floor_trials", ())}
-    return ("a", 0) in trials, ("b", 2) in trials, ("dock", 0) in trials
+    weak = tuple(sorted(panel for panel, distance in trials if distance == 0 and panel != "dock"))
+    slick = tuple(sorted(panel for panel, distance in trials if distance > 1))
+    return weak, slick, ("dock", 0) in trials
 
 
-def grid_sources(weak_panel=False, slick_panel=False, latched_dock=False, detour=False,
+def grid_sources(weak_panel=(), slick_panel=(), latched_dock=False, detour=False,
                  hazards=(), conservative=False):
     # The standard map legend is always active. Load trials can additionally
     # establish how an otherwise ordinary panel behaves on this floor batch.
-    fragile = ("=", "a") if weak_panel else ("=",)
-    ice = ("~", "b") if slick_panel else ("~",)
+    fragile = ("=", *weak_panel)
+    ice = ("~", *slick_panel)
     gates = ("+", "dock") if latched_dock else ("+",)
     return {
         "deadlock_veto": (f"FRAGILE_TILES = {fragile!r}\nGATE_TILES = {gates!r}\nHAZARDS = {tuple(hazards)!r}\n"

@@ -126,7 +126,7 @@ def test_parent_enforces_deadline_and_survives(source, invoke):
 
 def test_address_space_limit_fails_cleanly_and_state_isolated():
     bounded = SandboxBundle({"candidate": "def allocate(): return [0] * 100_000_000"})
-    with pytest.raises(SandboxError):
+    with pytest.raises(SandboxTimeoutError, match="memory"):
         bounded.call("candidate", "allocate")
     source = {"counter": "state = []\ndef bump():\n    state.append(1)\n    return len(state)"}
     first, second = SandboxBundle(source), SandboxBundle(source)

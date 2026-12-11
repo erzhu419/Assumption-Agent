@@ -5,6 +5,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from contextlib import ExitStack
 from dataclasses import asdict, dataclass, field
+import itertools
 import json
 import os
 from pathlib import Path
@@ -15,11 +16,14 @@ import tempfile
 from typing import Any, Callable, Mapping, Optional, Sequence
 
 from cepr_drift.accounting import MeteredChildProcess, SymmetricContextBudget, estimate_text_tokens
+from cepr_drift.live_transport import bounded_provider, PILOT_MODELS
 from cepr_drift.types import EpisodePublicView, TokenUsage, VerifierVerdict
 
 
 class ProposerError(RuntimeError):
     """Preserves every completed-turn receipt, including unsuccessful attempts."""
+
+    failure_category = "provider_transport_outage"
 
     def __init__(self, message: str, receipts=(), attempts: int = 0, unmetered_attempts=None, subprocess_cpu_sec=0.0):
         super().__init__(message)
@@ -30,10 +34,30 @@ class ProposerError(RuntimeError):
         self.unmetered_attempts = max(0, self.attempts - len(self.call_receipts)) if unmetered_attempts is None else unmetered_attempts
         self.subprocess_cpu_sec = subprocess_cpu_sec
         self.cost_entry = None
+        self.output_bytes = 0
+        self.schema_modes = ()
 
 
 class ProposerInfraError(ProposerError):
     """Raised when live CLI subprocess times out, fails, or exceeds retry cap."""
+
+
+class CandidateResourceExhaustion(ProposerError):
+    """The candidate bundle cannot fit the fixed execution or prompt budget."""
+
+    failure_category = "candidate_resource_exhaustion"
+
+
+class PaidMalformedOutput(ProposerError):
+    """Provider returned a metered answer that violated the sparse edit contract."""
+
+    failure_category = "paid_malformed_output"
+
+
+class LiveBudgetExhausted(ProposerError):
+    """A new attempt could not reserve the worst-case cost before launch."""
+
+    failure_category = "budget_exhausted"
 
 
 @dataclass(frozen=True)
@@ -69,27 +93,38 @@ class ProposalResponse:
     call_receipts: tuple[TokenUsage, ...] = ()
     attempts: int = 1
     unmetered_attempts: int = 0
+    output_bytes: int | None = None
+    schema_modes: tuple[str, ...] = ("controlled_sparse",)
 
 
-def pack_synthesis_prompt(view, active, targets, instruction, sections):
+def pack_synthesis_prompt(view, active, targets, instruction, sections, *, surviving=None):
     """Keep the executable ABI and entire active bundle intact or reject before calling."""
     abi = (
         "Implement the declared public functions as deterministic sandboxed Python. "
         "Arguments and results are plain data. Call peers via "
         "call_component(component_id, function_name, *args) or their declared module imports. "
         "No I/O, network, external tools or persistent state. Return one JSON object "
-        'of shape {"components":{"component_id":"Python source"}}. '
-        f"Requested keys: {', '.join(targets)}. {instruction}"
+        'of shape {"edits":{"component_id":"Python source"}}. Omit unchanged components. '
+        f"Editable keys: {', '.join(targets)}. {instruction}"
     )
     prefix = [("Execution ABI", abi), ("Interfaces", json.dumps(view.component_interfaces)),
               ("Current components", json.dumps(dict(active), sort_keys=True, ensure_ascii=False))]
     budget = SymmetricContextBudget()
     required = "\n\n".join(f"### {header}\n{body}" for header, body in prefix)
     if estimate_text_tokens(required) > budget.max_tokens:
-        raise ProposerInfraError("Current code and required ABI exceed the symmetric prompt budget")
+        raise CandidateResourceExhaustion("Current code and required ABI exceed the symmetric prompt budget")
     packed, used = budget.pack_sections([*prefix, *sections])
     if not packed.startswith(required):
-        return required, estimate_text_tokens(required)
+        packed, used = required, estimate_text_tokens(required)
+    if surviving is not None:
+        # Track genuine section boundaries even if candidate code contains a lookalike header.
+        offset = 0
+        for header, body in [*prefix, *sections]:
+            if body:
+                head = f"### {header}\n"
+                if packed.startswith(head + body[:1], offset):
+                    surviving.append(header)
+                offset += len(head) + len(body) + 2
     return packed, used
 
 
@@ -158,8 +193,8 @@ class ControlledProposer(ProposerBackend):
 
         # Restrict output strictly to target_components requested by caller
         target_set = set(request.target_components)
-        filtered = {k: v for k, v in proposed.items() if k in target_set}
-        raw_json = json.dumps({"components": filtered}, sort_keys=True)
+        filtered = {k: v for k, v in proposed.items() if k in target_set and v != request.active_components.get(k)}
+        raw_json = json.dumps({"edits": filtered}, sort_keys=True)
         usage = self._compute_usage(track, request.budgeted_context, raw_json)
         return ProposalResponse(
             proposed_components=filtered,
@@ -590,6 +625,7 @@ class ControlledProposer(ProposerBackend):
         return result, coupled_pair
 
     def _synthesize_2a_jobshop(self, request: ProposalRequest):
+        from cepr_drift.sandbox import SandboxBundle
         from cepr_drift.suites.op_policies import dispatch_sources
 
         cases = request.public_view.public_train_cases
@@ -600,13 +636,17 @@ class ControlledProposer(ProposerBackend):
         coupled = request.allow_coupled_merge and any(
             c["instance"]["batch_sync"] == "coupled_oven" for c in cases
         )
-        # Learn the common calibration residual from the published objective labels.
-        residuals = sorted(c["preferred_makespan"] - c["optimal_makespan"] for c in cases)
+        # Run our own dispatcher on the training inputs and fit the customer's
+        # delivery preference to its observed completion times.
+        trial = SandboxBundle(dispatch_sources(thermal, crane, coupled))
+        residuals = sorted(c["preferred_makespan"] - trial.call(
+            "schedule_builder", "build_schedule", c["instance"])["makespan"] for c in cases)
         offset = max(0, residuals[len(residuals) // 2])
         changes = dispatch_sources(thermal, crane, coupled, offset)
         return {**request.active_components, **changes}, tuple(changes) if coupled else ()
 
     def _synthesize_2b_interactive(self, request: ProposalRequest):
+        from cepr_drift.sandbox import SandboxBundle
         from cepr_drift.suites.op_policies import fit_floor_trials, grid_sources
 
         cases = request.public_view.public_train_cases
@@ -614,7 +654,9 @@ class ControlledProposer(ProposerBackend):
             return dict(request.active_components), ()
         weak_panel, slick_panel, latched_dock = fit_floor_trials(cases)
         coupled = request.allow_coupled_merge and latched_dock
-        residuals = sorted(c["preferred_steps"] - c["shortest_steps"] for c in cases)
+        trial = SandboxBundle(grid_sources(weak_panel, slick_panel, coupled), max_ticks=150_000)
+        residuals = sorted(c["preferred_steps"] - len(trial.call(
+            "macro_planner", "plan_box_trajectory", c["grid_spec"])["actions"]) for c in cases)
         changes = grid_sources(weak_panel, slick_panel,
                                coupled, residuals[len(residuals) // 2] == 2)
         return {**request.active_components, **changes}, tuple(changes) if coupled else ()
@@ -697,8 +739,8 @@ def extract_json_components(message_text: str) -> dict[str, str]:
         except json.JSONDecodeError:
             pos = start + 1
             continue
-        components = value.get("components") if isinstance(value, dict) else None
-        if isinstance(components, dict) and components and all(isinstance(v, str) for v in components.values()):
+        components = value["edits"] if isinstance(value, dict) and set(value) == {"edits"} else None
+        if isinstance(components, dict) and all(isinstance(v, str) for v in components.values()):
             result = components
     if result is None:
         raise ProposerError("Failed to parse JSON component mapping from Codex response")
@@ -714,7 +756,7 @@ def _last_agent_message(stdout_jsonl: str) -> str:
         item = event.get("item") if isinstance(event, dict) else None
         if isinstance(item, dict) and item.get("type") == "agent_message":
             return str(item.get("text", ""))
-    return stdout_jsonl
+    return ""
 
 
 def _require_text_only_turn(stdout_jsonl: str) -> None:
@@ -733,12 +775,17 @@ def _require_text_only_turn(stdout_jsonl: str) -> None:
             item = event.get("item")
             kind = item.get("type") if isinstance(item, dict) else None
             if kind not in {"reasoning", "agent_message"}:
-                raise ProposerInfraError(f"External or unknown Codex action rejected: {kind!r}")
+                raise PaidMalformedOutput(f"External or unknown Codex action rejected: {kind!r}")
         elif event_type not in {"thread.started", "turn.started", "turn.completed", "turn.failed", "error"}:
             raise ProposerInfraError(f"Unknown event in live proposer transcript: {event_type!r}")
 
 
 def _run_codex(cmd, *, input, timeout, env, cwd):
+    with bounded_provider(cmd, timeout) as single_request_cmd:
+        return _run_process(single_request_cmd, input=input, timeout=timeout, env=env, cwd=cwd)
+
+
+def _run_process(cmd, *, input, timeout, env, cwd):
     def snapshot(file):
         # Detached descendants can still hold the file and append after the deadline.
         # Read only bytes present at this instant without moving their shared file offset.
@@ -780,6 +827,7 @@ class LiveCodexProposer(ProposerBackend):
         codex_home: Optional[str] = None,
         working_dir: Optional[str] = None,
         attempt_journal_callback: Optional[Callable[[dict], None]] = None,
+        reserve_attempt: Optional[Callable[[tuple], None]] = None,
     ) -> None:
         if timeout_sec <= 0 or timeout_sec > 600.0:
             raise ValueError(f"timeout_sec must be in (0, 600], got {timeout_sec}")
@@ -793,6 +841,7 @@ class LiveCodexProposer(ProposerBackend):
         self.codex_home = codex_home
         self.working_dir = working_dir
         self.attempt_journal_callback = attempt_journal_callback
+        self.reserve_attempt = reserve_attempt
         self._supports_schema = True
 
     @property
@@ -802,7 +851,7 @@ class LiveCodexProposer(ProposerBackend):
     def _build_prompt(self, request: ProposalRequest) -> str:
         if request.prompt_is_complete:
             if estimate_text_tokens(request.budgeted_context) > SymmetricContextBudget().max_tokens:
-                raise ProposerInfraError("Complete synthesis prompt exceeds the symmetric context budget")
+                raise CandidateResourceExhaustion("Complete synthesis prompt exceeds the symmetric context budget")
             return request.budgeted_context
         return pack_synthesis_prompt(
             request.public_view, request.active_components, request.target_components,
@@ -813,12 +862,17 @@ class LiveCodexProposer(ProposerBackend):
     def _run_attempt(self, request, prompt, env, tmp_dir):
         out_msg_file = Path(tmp_dir) / "last_message.txt"
         schema_path = Path(tmp_dir) / "response.schema.json"
-        component_schema = {"type": "object", "additionalProperties": False,
-                            "properties": {k: {"type": "string"} for k in request.target_components},
-                            "required": list(request.target_components)}
+        # Strict structured output requires every declared property to be required.
+        # These small bundles admit a closed alternative for each legal sparse key set.
+        editable = tuple(sorted(request.target_components))
+        subsets = (subset for count in range(len(editable) + 1)
+                   for subset in itertools.combinations(editable, count))
+        alternatives = [{"type": "object", "additionalProperties": False,
+                         "properties": {key: {"type": "string"} for key in subset},
+                         "required": list(subset)} for subset in subsets]
         schema_path.write_text(json.dumps({"type": "object", "additionalProperties": False,
-                                          "properties": {"components": component_schema},
-                                          "required": ["components"]}))
+                                          "properties": {"edits": {"anyOf": alternatives}},
+                                          "required": ["edits"]}))
         cmd: list[str] = [
             self.codex_bin,
             "exec",
@@ -873,7 +927,7 @@ class LiveCodexProposer(ProposerBackend):
         return attempt
 
     def propose(self, request: ProposalRequest, *, attempt_key_prefix=None, recorded_attempts=(),
-                attempt_journal_callback=None) -> ProposalResponse:
+                attempt_journal_callback=None, reserve_attempt=None) -> ProposalResponse:
         prompt = self._build_prompt(request)
         env = dict(os.environ)
         if self.codex_home:
@@ -883,10 +937,27 @@ class LiveCodexProposer(ProposerBackend):
         if attempt_key_prefix is None:
             attempt_key_prefix = (request.suite_name, request.track_name, request.step_idx, request.attempt_idx)
 
+        reserve_attempt = reserve_attempt or self.reserve_attempt
+        if reserve_attempt is None or self.model not in PILOT_MODELS:
+            raise LiveBudgetExhausted("Live launches require a bounded model route and a budget reservation")
+
         receipts = []
+        modes = []
+        output_bytes = 0
         total_cpu = 0.0
         unmetered = 0
+        last_err = ""
+        malformed = False
+
+        def failure(kind, message, attempts):
+            exc = kind(message, receipts, attempts, unmetered, total_cpu)
+            exc.output_bytes = output_bytes
+            exc.schema_modes = tuple(modes)
+            return exc
+
         for index in range(1, self.max_retries + 2):
+            key = (*attempt_key_prefix, index)
+            schema_mode = "strict_sparse" if self._supports_schema else "prompt_sparse"
             if index <= len(recorded_attempts):
                 attempt = recorded_attempts[index - 1]
                 turn_receipts = tuple(TokenUsage(**entry) for entry in attempt["usage"])
@@ -896,27 +967,33 @@ class LiveCodexProposer(ProposerBackend):
                         tmp_dir = cleanup.enter_context(
                             tempfile.TemporaryDirectory(prefix="cepr_codex_", dir=self.working_dir)
                         )
+                        try:
+                            reserve_attempt(key)
+                        except LiveBudgetExhausted as exc:
+                            raise failure(LiveBudgetExhausted, str(exc), index - 1) from exc
                         attempt = self._run_attempt(request, prompt, env, tmp_dir)
                     except (OSError, UnicodeError) as exc:
-                        raise ProposerInfraError(f"CLI infrastructure failure: {exc}", receipts, index - 1,
-                                                 unmetered, total_cpu) from exc
+                        raise failure(ProposerInfraError, f"CLI infrastructure failure: {exc}", index - 1) from exc
                     turn_receipts = _codex_usage_receipts(attempt["transcript"])
                     if attempt_journal_callback is not None:
-                        # Persist before cleanup, controller callbacks, validation or retry.
-                        attempt_journal_callback({**attempt, "kind": "attempt_usage",
-                                                  "attempt_key": [*attempt_key_prefix, index],
+                        attempt_journal_callback({**attempt, "kind": "attempt_usage", "schema_mode": schema_mode,
+                                                  "attempt_key": list(key),
                                                   "usage": [asdict(receipt) for receipt in turn_receipts]})
 
             receipts.extend(turn_receipts)
+            modes.append(attempt.get("schema_mode", schema_mode))
             total_cpu += attempt["cpu_sec"]
             unmetered += int(not turn_receipts)
             if request.on_attempt is not None:
                 request.on_attempt(turn_receipts, attempt["cpu_sec"])
 
             transcript = attempt["transcript"]
-            interrupted = attempt["status"] in ("timeout", "launch_error")
+            msg = attempt.get("last_message")
+            if msg is None:
+                msg = _last_agent_message(transcript)
+            output_bytes += len(msg.encode())
+            interrupted = attempt["status"] in ("timeout", "launch_error", "unknown_after_crash")
             if interrupted and transcript and not transcript.endswith("\n"):
-                # The kill can split the final JSON event.
                 tail = transcript.splitlines()[-1]
                 try:
                     json.loads(tail)
@@ -924,9 +1001,11 @@ class LiveCodexProposer(ProposerBackend):
                     transcript = transcript[:transcript.rfind(tail)]
             try:
                 _require_text_only_turn(transcript)
-            except ProposerInfraError as exc:
-                raise ProposerInfraError(str(exc), receipts, index, unmetered, total_cpu) from exc
-
+            except ProposerError as exc:
+                kind = PaidMalformedOutput if turn_receipts and isinstance(exc, PaidMalformedOutput) else ProposerInfraError
+                raise failure(kind, str(exc), index) from exc
+            if attempt["status"] == "unknown_after_crash":
+                raise failure(ProposerInfraError, "Interrupted launch without a receipt; reservation retained", index)
             if interrupted:
                 last_err = attempt["error"]
                 continue
@@ -942,20 +1021,18 @@ class LiveCodexProposer(ProposerBackend):
             if "message_error" in attempt:
                 last_err = attempt["message_error"]
                 continue
-            msg = attempt.get("last_message")
-            if msg is None:
-                msg = _last_agent_message(transcript)
             try:
                 components = extract_json_components(msg)
-                filtered = {k: v for k, v in components.items() if k in request.target_components}
-                if not filtered:
-                    raise ProposerError("Codex response contained none of the requested components")
+                if components.keys() - set(request.target_components):
+                    raise ProposerError("Codex response attempted a non-editable component")
             except ProposerError as exc:
+                malformed = True
                 last_err = str(exc)
                 continue
-            return ProposalResponse(filtered, sum(receipts, TokenUsage()), msg, self.mode,
+            return ProposalResponse(components, sum(receipts, TokenUsage()), msg, self.mode,
                                     subprocess_cpu_sec=total_cpu, call_receipts=tuple(receipts),
-                                    attempts=index, unmetered_attempts=unmetered)
+                                    attempts=index, unmetered_attempts=unmetered,
+                                    output_bytes=output_bytes, schema_modes=tuple(modes))
 
-        raise ProposerInfraError(f"LiveCodexProposer failed after {index} attempts: {last_err}", receipts,
-                                 index, unmetered, total_cpu)
+        kind = PaidMalformedOutput if malformed else ProposerInfraError
+        raise failure(kind, f"LiveCodexProposer failed after {index} attempts: {last_err}", index)

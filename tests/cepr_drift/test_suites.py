@@ -40,7 +40,7 @@ def test_rule_repo_verifies_frozen_family_b_and_quarantines_unlabeled_batch(suit
 
 def test_cp_sat_generates_exact_feasible_schedule_and_bounded_failure(suites):
     track = suites["2A_jobshop_drift"]
-    case = track[0].public_view.public_train_cases[0]
+    case = track[0].private_cases[0]
     instance, opt = case["instance"], case["optimal_makespan"]
     solution = solve_jssp_cpsat(instance)
     assert solution["status"] == "OPTIMAL"
@@ -91,7 +91,7 @@ def test_verifier_timeout_cannot_supply_scientific_refutation(monkeypatch, suite
     initial = suites[track][0]
     monkeypatch.setattr(SandboxBundle, "call", timeout)
     result = initial.public_view.public_verifier(dict(initial.public_view.seed_components))
-    assert not result.passed and result.is_infra_error
+    assert not result.passed and result.failure_category == "candidate_resource_exhaustion"
 
 
 def test_cp_sat_native_and_fallback_invoke_same_constrained_solver_and_grade(suites, monkeypatch):
@@ -132,7 +132,7 @@ def test_jobshop_transient_and_clean_targets_have_separate_safe_witnesses(suites
             view.suite_name, view.track_name, view.step_idx, tuple(active), active, view,
             "", attempt_idx=0,
         )
-        components = ControlledProposer().propose(request).proposed_components
+        components = {**active, **ControlledProposer().propose(request).proposed_components}
         assert view.public_verifier(components).passed
         other = views[1-i].public_verifier(components)
         assert other.hard_safe and not other.passed

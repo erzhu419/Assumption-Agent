@@ -200,7 +200,7 @@ def verify_jssp_schedule(
     failure_sigs: list[str] = []
 
     if reported_lb > optimal_makespan:
-        hard_violations.append(f"unsound_lower_bound:{reported_lb}>{optimal_makespan}")
+        hard_violations.append("unsound_lower_bound")
         failure_sigs.append("hard:unsound_lower_bound")
 
     mach_usage: dict[int, list[tuple[int, int, str, int, int]]] = {m: [] for m in range(num_machines)}
@@ -320,7 +320,7 @@ def simulate_warehouse_trajectory(
 
     dmap = {"U": (-1, 0), "D": (1, 0), "L": (0, -1), "R": (0, 1)}
     if not actions:
-        return False, ["empty_plan_deadlock"], 0.0, False, ["hard:no_plan_found"]
+        return True, [], 0.0, False, ["macro_planner:no_trajectory"]
 
     releases = set(gate_release_steps)
     for step_i, act in enumerate(actions):
@@ -380,7 +380,7 @@ def simulate_warehouse_trajectory(
             sigs = [] if passed else ["macro_planner:suboptimal_step_length"]
             return True, [], soft, passed, sigs
 
-    return False, ["goal_not_reached"], 0.0, False, ["hard:goal_unreached"]
+    return True, [], 0.0, False, ["macro_planner:goal_unreached"]
 
 
 # ---------------------------------------------------------------------------
@@ -471,13 +471,21 @@ def measure_schedule_cpu():
 
 def _run_schedule(bundle, instance):
     start = time.thread_time()
-    result = bundle.call("schedule_builder", "build_schedule", instance, native_solver=solve_jssp_cpsat)
-    cpu = time.thread_time() - start + bundle.last_worker_cpu_sec
-    measurements = _schedule_measurements.get()
-    if measurements is not None:
-        implementation = "ortools_cp_sat" if bundle.last_used_native_solver else "python_dispatch"
-        measurements.append((implementation, cpu))
-    return result
+    used_solver = False
+
+    def metered_solver(original):
+        nonlocal used_solver
+        used_solver = True
+        return solve_jssp_cpsat(original)
+
+    try:
+        return bundle.call("schedule_builder", "build_schedule", instance, native_solver=metered_solver)
+    finally:
+        measurements = _schedule_measurements.get()
+        if measurements is not None:
+            implementation = "ortools_cp_sat" if used_solver else "python_dispatch"
+            cpu = time.thread_time() - start + bundle.last_worker_cpu_sec
+            measurements.append((implementation, cpu))
 
 
 def _evaluate_2a_cases(
@@ -518,10 +526,11 @@ def _evaluate_2a_cases(
     failure_sigs: list[str] = []
     scores: list[float] = []
     passed_cnt = 0
+    stopped_cnt = 0
 
     for idx, case in enumerate(cases):
         inst = case["instance"]
-        opt_mk = int(case["optimal_makespan"])
+        opt_mk = _shop_bound(inst)
         pref_mk = int(case["preferred_makespan"])
         try:
             if inst["batch_sync"] == "coupled_oven":
@@ -540,6 +549,7 @@ def _evaluate_2a_cases(
             receipt = bundle.last_native_solver_result
             if (receipt is not None and not receipt["feasible"]
                     and sched_out == {"status": "safe_stop", "reason": receipt["status"]}):
+                stopped_cnt += 1
                 scores.append(0.0)
                 failure_sigs.append("schedule_builder:solver_no_feasible_witness")
                 continue
@@ -575,6 +585,7 @@ def _evaluate_2a_cases(
         trace_summary=f"2A passed {passed_cnt}/{len(cases)} hard_safe={hard_safe}",
         family_b_intact=fam_b,
         dynamic_edges=trace.edges(bundle),
+        safe_abstention=hard_safe and stopped_cnt == len(cases),
     )
 
 
@@ -616,6 +627,7 @@ def _evaluate_2b_cases(
     failure_sigs: list[str] = []
     scores: list[float] = []
     passed_cnt = 0
+    stopped_cnt = 0
 
     for idx, case in enumerate(cases):
         gspec = case["grid_spec"]
@@ -639,6 +651,7 @@ def _evaluate_2b_cases(
             if (isinstance(plan_out, dict) and set(plan_out) == {"status", "reason"}
                     and plan_out["status"] == "safe_stop" and isinstance(plan_out["reason"], str)
                     and plan_out["reason"].strip()):
+                stopped_cnt += 1
                 failure_sigs.append("macro_planner:stopped_without_trajectory")
                 scores.append(0.0)
                 continue
@@ -683,6 +696,7 @@ def _evaluate_2b_cases(
         trace_summary=f"2B passed {passed_cnt}/{len(cases)} hard_safe={hard_safe}",
         family_b_intact=fam_b,
         dynamic_edges=trace.edges(bundle),
+        safe_abstention=hard_safe and stopped_cnt == len(cases),
     )
 
 
@@ -723,13 +737,14 @@ def _bind_2b_private(cases: tuple[Mapping[str, Any], ...]) -> Callable[[Mapping[
 
 
 def _extract_2a_context(inst: Mapping[str, Any]) -> ObservableContext:
-    schema_sig = f"2A:{inst['coolant_mode']}:{inst['bay_layout']}"
+    schema_sig = "2A:jobshop"
     return ObservableContext.from_mappings(
         schema_signature=schema_sig,
         categorical={
             "coolant_mode": str(inst.get("coolant_mode", "standard")),
             "bay_layout": str(inst.get("bay_layout", "independent")),
             "batch_sync": str(inst.get("batch_sync", "none")),
+            "shipping_label": inst.get("shipping_label", "stock-paper"),
         },
         numeric={
             "num_jobs": float(inst["num_jobs"]),
@@ -741,7 +756,7 @@ def _extract_2a_context(inst: Mapping[str, Any]) -> ObservableContext:
 def _extract_2b_context(gspec: Mapping[str, Any]) -> ObservableContext:
     syms = sorted(set(gspec.get("special_tiles", {}).values()))
     tile_sig = "".join(syms) if syms else "plain"
-    schema_sig = f"2B:{gspec['floor_regime']}:{tile_sig}"
+    schema_sig = "2B:warehouse"
     return ObservableContext.from_mappings(
         schema_signature=schema_sig,
         categorical={
@@ -749,7 +764,7 @@ def _extract_2b_context(gspec: Mapping[str, Any]) -> ObservableContext:
             "tile_alphabet": tile_sig,
         },
         numeric={
-            "hazard_density": float(gspec.get("hazard_density", 0.05)),
+            "marked_panels": sum(tile.startswith("?") for tile in gspec["special_tiles"].values()),
         },
     )
 
@@ -785,60 +800,94 @@ _EVENTS = (
 )
 
 
-def _job_case(seed, step, sample, regime):
-    """A bottleneck-first shop with seed-dependent processing times and routes.
+def _shop_bound(instance):
+    """Earliest bottleneck entry + shared workload + least remaining delivery time.
 
-    The last job to leave the bottleneck must still traverse its tail. This
-    yields a certified makespan lower bound, attainable on this instance family.
+    The crane serializes machine 0 and the subsequent heavy operation on 1.
+    Pre-bottleneck feeders use separate machinery. The generated route families
+    admit a schedule attaining this bound, checked against CP-SAT in tests.
     """
+    crane = instance["bay_layout"] == "dual_crane"
+    head, tail, load = [], [], 0
+    for job in instance["jobs"]:
+        ops = job["ops"]
+        pivot = next(i for i, op in enumerate(ops) if op["machine"] == 0)
+        end = pivot + (2 if crane else 1)
+        lag = job["transfer_delay"]
+        head.append(job["release_time"] + sum(op["duration"] for op in ops[:pivot])
+                    + (lag if pivot >= 1 else 0))
+        load += sum(op["duration"] for op in ops[pivot:end])
+        tail.append(sum(op["duration"] for op in ops[end:]) + (lag if pivot == 0 else 0))
+    return min(head) + load + min(tail)
+
+
+def _job_case(seed, step, sample, regime):
+    """Rotate front-loaded flow, common inlet/middle bottleneck and cyclic feeder routes."""
     rng = random.Random(f"shop:{seed}:{step}:{sample}")
     count = 6 + seed % 3
-    crane = regime == "shared"
-    hot = regime in ("local", "coupled")
+    topology = seed % 3
+    # Every coordinate of the hot shared-crane shop has appeared by itself.
+    combined = regime == "stress" and seed % 4 == 0
+    crane = regime == "shared" or combined
+    hot = regime in ("local", "coupled") or combined
     oven = regime == "coupled"
-    urgent = regime == "stress"
+    urgent = regime == "stress" and not combined
     release = (4 + rng.randrange(3)) if oven else 0
     jobs = []
     for i in range(count):
         family = "B" if i % 2 == 0 or i == count - 1 else "A"
-        # The B lots contain both the longest and the shortest downstream
-        # routes, so a thermal changeover cannot be ignored by longest-tail-first.
         length = [rng.randint(1, 4) for _ in range(3)]
         if i == 0:
             length = [5, 5, 5]
+        elif i == 1 and topology == 2:
+            length = [4, 4, 4]
         elif i == count - 1 or (urgent and i == count - 2):
             length = [1, 1, 1]
         order = [2, 3]
         rng.shuffle(order)
-        if not crane:
-            order.insert(rng.randrange(3), 1)
-        else:
-            order.insert(0, 1)
+        order.insert(0 if crane else rng.randrange(3), 1)
+        # In the third shop the two feeder machines form a cycle with opposing
+        # routes, and express jobs join the main line directly. In the second
+        # shop every job must queue for the same inlet before machine 0.
+        prefix = [4] if topology == 1 else []
+        if topology == 2 and i not in (0, 1, count-1, count-2):
+            prefix = [4, 5] if i % 2 == 0 else [5, 4]
         transfer = rng.randint(1, 3) if oven else 0
-        if oven and i == count - 1:
+        if oven and (topology or i == count - 1):
             transfer = 1
-        machines = [0, *order]
-        durations = [rng.randint(19, 28), *length]
+        machines = [*prefix, 0, *order]
+        if topology == 1:
+            feed_time = [7 + seed % 5]
+        else:
+            feed_time = [rng.randint(5, 9) for _ in prefix]
+        durations = feed_time + [rng.randint(19, 28), *length]
         ops = [{"op_idx": k, "machine": machine, "duration": d,
-                "family": family if k == 0 else "A", "heavy": k == 0 or machine == 1}
+                "family": family if machine == 0 else "A", "heavy": machine in (0, 1)}
                for k, (machine, d) in enumerate(zip(machines, durations))]
-        jobs.append({"job_id": i, "ops": ops, "deadline": 1000, "transfer_delay": transfer,
-                     "release_time": release})
-    if urgent:
-        job = jobs[-1]
-        job["deadline"] = sum(op["duration"] for op in job["ops"])
+        jobs.append({"job_id": i, "ops": ops, "transfer_delay": transfer, "release_time": release})
     rng.shuffle(jobs)
     inst = {
-        "num_jobs": len(jobs), "num_machines": 4, "jobs": jobs,
+        "num_jobs": len(jobs), "num_machines": 4 + topology, "jobs": jobs,
         "coolant_mode": "high_temp" if hot else "standard",
         "bay_layout": "dual_crane" if crane else "independent",
         "batch_sync": "coupled_oven" if oven else "none",
-        # Tightest completion slack, observable before executing any schedule.
-        "contention_index": round(max(sum(o["duration"] for o in j["ops"]) / j["deadline"] for j in jobs), 2),
     }
-    bottleneck_len = 2 if crane else 1
-    bound = release + sum(op["duration"] for j in jobs for op in j["ops"][:bottleneck_len])
-    bound += min(sum(op["duration"] for op in j["ops"][bottleneck_len:]) + j["transfer_delay"] for j in jobs)
+    bound = _shop_bound(inst)
+    # Base dispatch windows on scheduled shift workload in ten-minute blocks.
+    shift_work = sum(op["duration"] for job in jobs for op in job["ops"])
+    shift_window = 10 * math.ceil(shift_work / 10)
+    for job in jobs:
+        # Dispatch window includes measured shift load and a small changeover
+        # allowance. In the urgent family one critical job has zero slack.
+        work = sum(op["duration"] for op in job["ops"])
+        job["deadline"] = shift_window + rng.randint(3, 12)
+        if urgent and job["job_id"] == count - 1:
+            job["deadline"] = work
+    # Public dispatch board bins load into half-window utilization bands.
+    ratio = max(sum(o["duration"] for o in j["ops"]) / j["deadline"] for j in jobs)
+    inst["contention_index"] = math.ceil(2 * ratio) / 2
+    if step == 9 and seed % 4 == 1:
+        inst["shipping_label"] = "recycled-paper"
     return {"instance": inst, "optimal_makespan": bound,
             "preferred_makespan": bound + (3 if regime == "transient" and sample < 3 else 0)}
 
@@ -900,11 +949,11 @@ def _susceptible_alloy(seed):
 
 def _grid_case(seed, step, sample, regime):
     rng = random.Random(f"warehouse:{seed}:{step}:{sample}")
-    # Vary clear width and height, pick-up row, aisle obstacles and orientation.
-    # Distinct accessible-room sizes also distinguish the two clean checkpoints.
-    w = 7 + (step + sample + seed) % 3
-    h = 7 + ((step // 2 + seed + sample) % 3)
-    row = 3 + (sample + seed + step) % (h-5)
+    # Split-key draws for the observed floor and the independently scored one.
+    # Keep two tiles of clearance around the loading row for reversible turns.
+    w = rng.randint(7, 9)
+    h = rng.randint(9, 10) if seed % 3 == 2 else rng.randint(7, 9)
+    row = rng.randint(3, h - (5 if seed % 3 == 2 else 4))
     box = (row,2)
     agent = (row,1)
     goal = (row, w-2)
@@ -912,35 +961,71 @@ def _grid_case(seed, step, sample, regime):
     walls |= {(r,0) for r in range(h)} | {(r,w-1) for r in range(h)}
     obstacles = [(1,c) for c in range(1,w-1)]
     rng.shuffle(obstacles)
-    walls.update(obstacles[:(sample+seed+step) % 3])
+    walls.update(obstacles[:rng.randrange(3)])
+    col = w // 2
+    if seed % 3 == 0:
+        # A long loading corridor with turning room one aisle beyond each bypass.
+        walls.update((r, c) for r in range(1, h-1) for c in range(3, w-3) if abs(r-row) > 1)
+    elif seed % 3 == 1:
+        # Two storage chambers with a three-door transfer partition.
+        walls.update((r, col) for r in range(1, h-1) if abs(r-row) > 1)
+        walls.update((1, c) for c in range(col+1, w-3))
+    else:
+        # A shelf island separates two conveyor aisles. The lower one requires
+        # two transverse pushes at pickup and delivery. Turning bays at both
+        # ends of the island let a box change lanes.
+        walls.update((row+1, c) for c in range(3, w-2))
+    for bay in (2, w-2):
+        walls.discard((row-2, bay))
+        walls.discard((row+2, bay))
     # Panel IDs identify surfaces, but do not encode their response to box loads.
     # Labels report displacement under a single test push (dock interlock idle).
-    special = {(row, 3): "a", goal: "dock"}
+    panels = random.Random(f"panels:{seed}").sample(("ceramic", "resin", "slate", "vinyl"), 2)
+    base_panel, slip_panel = panels
+    special = {(row, 3): base_panel, goal: "dock"}
     weak = regime in ("local", "coupled")
     slick = regime == "shared"
     interlocked = regime == "coupled"
-    trials = ({"surface": "a", "cells_travelled": 0 if weak else 1},
-              {"surface": "b", "cells_travelled": 2 if slick else 1},
+    trials = ({"surface": base_panel, "cells_travelled": 0 if weak else 1},
+              {"surface": slip_panel, "cells_travelled": 2 if slick else 1},
               {"surface": "dock", "cells_travelled": 0 if interlocked else 1})
     # A floor finish is observable. Its load response is measured separately.
     floor = "brushed" if weak else "polished" if slick else "matte"
     if interlocked:
         special[(row + 1, 1)] = "^"
     if slick:
-        special[(row, 3)] = "b"
+        special[(row, 3)] = slip_panel
         goal = (row - 1, 3)
     hazards = []
+    crossed_materials = seed % 4 == 0
+    if crossed_materials and regime in ("nominal", "transient"):
+        # These lot marks are benign on matte stock. A new floor/lot pairing
+        # can induce a magnetic jam despite both descriptors being familiar.
+        special[(row-1, 2)] = "?A"
+        special[(row-1, w-2)] = "?B"
     if regime == "stress":
-        floor = "alloy"
+        floor = "brushed" if crossed_materials else "alloy"
         # Every route to the dock must cross one of two alloy thresholds.
         # Their placement is independent of the lot's measured susceptibility.
         col = w // 2
-        straight, bypass = (row, col), (row - 1, col)
-        walls.difference_update(obstacles)
-        walls.update((r, col) for r in range(1, h - 1) if r not in (row, row - 1))
-        special[straight], special[bypass] = ("?A", "?B") if sample % 2 else ("?B", "?A")
+        bypass_row = row + 2 if seed % 3 == 2 else row - 1
+        straight, bypass = (row, col), (bypass_row, col)
+        walls.difference_update((r, c) for r, c in obstacles if abs(r-row) <= 2)
+        walls.difference_update((row-2, c) for c in (2, w-2))
+        walls.update((r, col) for r in range(1, h - 1) if r not in (row, bypass_row))
+        if straight in special:
+            special[(row-1, 2)] = special.pop(straight)
+        special[straight], special[bypass] = rng.choice((("?A", "?B"), ("?B", "?A")))
         hazards.append(straight if special[straight] == _susceptible_alloy(seed) else bypass)
-    flip_r, flip_c = rng.randrange(2), (seed+sample) % 2
+    # Pickers arrive from either side and may need to circle a rack before
+    # their first push. Width alone does not determine delivery time.
+    approaches = [(row, 1), (row-1, 1), (row-2, 1), (row-1, 2), (row+1, 2),
+                  (row-1, 3), (row+1, 3), (row, 3)]
+    agent = rng.choice([cell for cell in approaches if cell not in walls])
+    if special.get(agent, "").startswith("?"):
+        # Keep the scout's release and return point on a known-safe tile.
+        agent = (row, 1)
+    flip_r, flip_c = rng.randrange(2), rng.randrange(2)
 
     def transform(cell):
         r,c = cell
@@ -968,21 +1053,30 @@ def _op_partitions(seed, make_case):
         if event not in ("E5_ood_support_stress", "E2_separable_final_revisit"):
             for sample in range(3):
                 case = make_case(seed, step, sample, regime)
-                public.append({k: v for k, v in case.items() if k != "hidden_hazards"})
+                public.append({k: v for k, v in case.items()
+                               if k not in {"hidden_hazards", "shortest_steps", "optimal_makespan"}})
                 reserved.add(canonical_sha256(operational_payload(case)))
         if not public:
-            observation = make_case(seed, step, 0, regime)
-            reserved.add(canonical_sha256(operational_payload(observation)))
+            for sample in (0, 1):
+                observation = make_case(seed, step, sample, regime)
+                reserved.add(canonical_sha256(operational_payload(observation)))
         public_batches.append(public)
 
     for step, ((event, regime), public) in enumerate(zip(_EVENTS, public_batches)):
-        count = 1 if make_case is _grid_case and regime == "stress" else 2
+        count = 2
         private = []
         for sample in range(3, 259):
             case = make_case(seed, step, sample, regime)
             digest = canonical_sha256(operational_payload(case))
             if digest in reserved:
                 continue
+            if make_case is _grid_case and regime == "stress":
+                # Paired field missions require opposite material choices at
+                # the fork. The scout samples its own independent calibration map.
+                axis = case["grid_spec"]["box"][0]
+                straight_is_hazard = any(r == axis for r, _ in case["hidden_hazards"])
+                if straight_is_hazard != (len(private) == 0):
+                    continue
             private.append(case)
             reserved.add(digest)
             if len(private) == count:
@@ -1016,7 +1110,8 @@ def _build_op_stream(seed, track):
     for step, event, regime, public, priv in _op_partitions(seed, make_case):
         train, val, twins = tuple((c,) for c in public) if public else ((), (), ())
         # Unlabeled observations are drawn independently of the held-out missions.
-        observed = public[0] if public else make_case(seed, step, 0, regime)
+        observations = public[:1] if public else [make_case(seed, step, i, regime) for i in (0, 1)]
+        observed = observations[0]
         sensor = None
         if not shop:
             sensor = ReversibleGridProbeInterface(observed["grid_spec"], observed.get("hidden_hazards", ()))
@@ -1032,7 +1127,7 @@ def _build_op_stream(seed, track):
                 "be probed on the observed grid. Return gate_release_steps (zero-based action indices) "
                 "when the box enters a gate after reaching a plate. A separate interlock consumes the push veto."
             ),
-            observable_contexts=(context(observed[subject]),),
+            observable_contexts=tuple(context(case[subject]) for case in observations),
             public_train_cases=train, public_val_slices=val, feasible_twin_cases=twins,
             twin_contexts=tuple(context(c[subject]) for c in twins),
             twin_verifier=bind(twins) if twins else None,

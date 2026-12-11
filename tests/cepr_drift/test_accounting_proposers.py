@@ -16,10 +16,16 @@ from cepr_drift._agents import new_accountant, propose_update
 from cepr_drift.accounting import EpisodeAccountant, SymmetricContextBudget, estimate_text_tokens
 from cepr_drift.proposers import (
     ControlledProposer, LiveCodexProposer, ProposalRequest, ProposerInfraError,
-    extract_json_components, parse_codex_jsonl_usage,
+    extract_json_components, parse_codex_jsonl_usage, PaidMalformedOutput, CandidateResourceExhaustion,
 )
 from cepr_drift.suites.rule_repo import build_rule_repo_suite
 from cepr_drift.types import TokenUsage
+
+
+def mock_live(**kwargs):
+    # Individual unit cases use an uncharged subprocess double. The journal integration
+    # cases exercise the real budget reservation across retries, restarts and tracks.
+    return LiveCodexProposer(reserve_attempt=lambda key: None, **kwargs)
 
 
 @pytest.fixture
@@ -91,8 +97,8 @@ def test_jsonl_usage_accepts_turn_and_nested_receipts():
     assert parse_codex_jsonl_usage('{"usage":{"input_tokens":1,"cached_input_tokens":9,"output_tokens":1}}') is None
 
 
-@pytest.mark.parametrize("text", ['{"components":{"f":"def f(): pass"}}',
-                                  'draft\n```json\n{"components":{"f":"def f(): pass"}}\n```'])
+@pytest.mark.parametrize("text", ['{"edits":{"f":"def f(): pass"}}',
+                                  'draft\n```json\n{"edits":{"f":"def f(): pass"}}\n```'])
 def test_json_extraction(text):
     assert extract_json_components(text) == {"f": "def f(): pass"}
 
@@ -104,7 +110,7 @@ def _completed(uncached=3, cached=7, output=2):
 
 
 def test_cli_arguments_budget_output_file_and_usage(monkeypatch, request_data):
-    generated = json.dumps({"components": {"aggregator": "def run(x): return x", "foreign": "pass"}})
+    generated = json.dumps({"edits": {"aggregator": "def run(x): return x"}})
 
     def fake_run(cmd, **kwargs):
         assert cmd[:3] == ["mock-codex", "exec", "--json"]
@@ -112,7 +118,7 @@ def test_cli_arguments_budget_output_file_and_usage(monkeypatch, request_data):
         assert "--ignore-user-config" in cmd and 'web_search="disabled"' in cmd
         assert cmd[cmd.index("-C") + 1] == kwargs["cwd"]
         schema = json.loads(Path(cmd[cmd.index("--output-schema") + 1]).read_text())
-        assert schema["properties"]["components"]["required"] == ["aggregator"]
+        assert [x["required"] for x in schema["properties"]["edits"]["anyOf"]] == [[], ["aggregator"]]
         assert kwargs["timeout"] == 3 and kwargs["env"]["CODEX_HOME"] == "/mock/account"
         assert estimate_text_tokens(kwargs["input"]) <= 6500
         assert "aggregator" in kwargs["input"]
@@ -121,8 +127,8 @@ def test_cli_arguments_budget_output_file_and_usage(monkeypatch, request_data):
 
     mocked = Mock(side_effect=fake_run)
     monkeypatch.setattr("cepr_drift.proposers._run_codex", mocked)
-    live = LiveCodexProposer(codex_bin="mock-codex", timeout_sec=3, codex_home="/mock/account")
-    with pytest.raises(ProposerInfraError, match="required ABI"):
+    live = mock_live(codex_bin="mock-codex", timeout_sec=3, codex_home="/mock/account")
+    with pytest.raises(CandidateResourceExhaustion, match="required ABI"):
         live.propose(replace(request_data, active_components={"aggregator": "x" * 100_000}))
     response = live.propose(replace(request_data, budgeted_context="x" * 100_000))
     assert mocked.call_count == 1 and response.mode == "live_llm"
@@ -133,7 +139,7 @@ def test_cli_arguments_budget_output_file_and_usage(monkeypatch, request_data):
 
 def test_live_retry_and_timeout_bill_all_receipts(monkeypatch, view):
     message = json.dumps({"type": "item.completed", "item": {
-        "type": "agent_message", "text": '{"components":{"aggregator":"pass"}}',
+        "type": "agent_message", "text": '{"edits":{"aggregator":"pass"}}',
     }})
     first = subprocess.TimeoutExpired("mock", 1, output=_completed().encode())
     second = subprocess.CompletedProcess([], 1, _completed(), "temporary failure")
@@ -141,7 +147,7 @@ def test_live_retry_and_timeout_bill_all_receipts(monkeypatch, view):
     mocked = Mock(side_effect=[first, second, third])
     monkeypatch.setattr("cepr_drift.proposers._run_codex", mocked)
     acc = new_accountant("live", view)
-    live = LiveCodexProposer(max_retries=2, timeout_sec=1, codex_bin="mock")
+    live = mock_live(max_retries=2, timeout_sec=1, codex_bin="mock")
     response = propose_update(view, live, acc, dict(view.seed_components), ["aggregator"])
     assert response.proposed_components == {"aggregator": "pass"}
     assert response.token_usage == TokenUsage(9, 21, 6)
@@ -153,26 +159,26 @@ def test_live_retry_and_timeout_bill_all_receipts(monkeypatch, view):
 
 def test_unmetered_attempt_cannot_enter_success_ledger(monkeypatch, request_data):
     message = json.dumps({"type": "item.completed", "item": {
-        "type": "agent_message", "text": '{"components":{"aggregator":"pass"}}',
+        "type": "agent_message", "text": '{"edits":{"aggregator":"pass"}}',
     }})
     absent = subprocess.CompletedProcess([], 0, message, "")
     mocked = Mock(return_value=absent)
     monkeypatch.setattr("cepr_drift.proposers._run_codex", mocked)
     with pytest.raises(ProposerInfraError, match="missing JSONL token usage"):
-        LiveCodexProposer(codex_bin="mock").propose(request_data)
+        mock_live(codex_bin="mock").propose(request_data)
 
 
 @pytest.mark.parametrize("kind", ["command_execution", "mcp_tool_call", "web_search", "future_tool"])
 def test_tool_assisted_jsonl_response_is_rejected_even_with_output_file(monkeypatch, request_data, kind):
     def fake_run(cmd, **kwargs):
-        Path(cmd[cmd.index("-o") + 1]).write_text('{"components":{"aggregator":"pass"}}')
+        Path(cmd[cmd.index("-o") + 1]).write_text('{"edits":{"aggregator":"pass"}}')
         item = json.dumps({"type": "item.started", "item": {"type": kind, "id": "x"}})
         return subprocess.CompletedProcess(cmd, 0, item + "\n" + _completed(), "")
 
     mocked = Mock(side_effect=fake_run)
     monkeypatch.setattr("cepr_drift.proposers._run_codex", mocked)
-    with pytest.raises(ProposerInfraError, match="External or unknown Codex action rejected"):
-        LiveCodexProposer(codex_bin="mock").propose(request_data)
+    with pytest.raises(PaidMalformedOutput, match="External or unknown Codex action rejected"):
+        mock_live(codex_bin="mock").propose(request_data)
     assert mocked.call_count == 1
 
 
@@ -180,13 +186,16 @@ def test_live_timeout_and_retry_cap(monkeypatch, request_data):
     mocked = Mock(side_effect=subprocess.TimeoutExpired("mock", 1))
     monkeypatch.setattr("cepr_drift.proposers._run_codex", mocked)
     with pytest.raises(ProposerInfraError, match="failed after 3 attempts:.*timed out"):
-        LiveCodexProposer(codex_bin="mock", timeout_sec=1, max_retries=2).propose(request_data)
+        mock_live(codex_bin="mock", timeout_sec=1, max_retries=2).propose(request_data)
     assert mocked.call_count == 3
     with pytest.raises(ValueError, match="max_retries"):
-        LiveCodexProposer(max_retries=4)
+        mock_live(max_retries=4)
 
 
-def test_timeout_returns_while_separate_session_holds_cli_outputs(tmp_path, request_data):
+def test_timeout_returns_while_separate_session_holds_cli_outputs(tmp_path, request_data, monkeypatch):
+    # This fixture launches a local sleeper executable with no provider.
+    from contextlib import nullcontext
+    monkeypatch.setattr("cepr_drift.proposers.bounded_provider", lambda cmd, timeout: nullcontext(cmd))
     pid_file = tmp_path / "detached.pid"
     wrapper = tmp_path / "mock-routed-codex"
     wrapper.write_text(
@@ -199,7 +208,7 @@ def test_timeout_returns_while_separate_session_holds_cli_outputs(tmp_path, requ
         "p.wait()\n"
     )
     wrapper.chmod(0o700)
-    live = LiveCodexProposer(codex_bin=str(wrapper), timeout_sec=0.15, max_retries=0)
+    live = mock_live(codex_bin=str(wrapper), timeout_sec=0.15, max_retries=0)
     try:
         start = time.monotonic()
         with pytest.raises(ProposerInfraError, match="timed out") as failure:
@@ -231,11 +240,11 @@ def test_only_distinct_completed_turns_can_be_billed():
 def test_last_valid_json_survives_prose_braces_and_multiple_fences():
     msg = """{names} Draft:
 ```json
-{"components":{"a":"old"}}
+{"edits":{"a":"old"}}
 ```
 Another } thought {bad}:
 ```
-{"components":{"a":"x = {'a': '}'}"}}
+{"edits":{"a":"x = {'a': '}'}"}}
 ```
 {irrelevant}"""
     assert extract_json_components(msg) == {"a": "x = {'a': '}'}"}
@@ -249,8 +258,8 @@ def test_invalid_responses_conserve_known_usage_before_retry_and_error(monkeypat
         return subprocess.CompletedProcess(cmd, 0, _completed(30, 4, 5), "")
 
     monkeypatch.setattr("cepr_drift.proposers._run_codex", malformed)
-    with pytest.raises(ProposerInfraError) as raised:
-        propose_update(view, LiveCodexProposer(max_retries=1), acc, dict(view.seed_components), ["aggregator"])
+    with pytest.raises(PaidMalformedOutput) as raised:
+        propose_update(view, mock_live(max_retries=1), acc, dict(view.seed_components), ["aggregator"])
     err = raised.value
     assert attempts == [0, 1]
     assert err.accumulated_calls == err.attempts == err.cost_entry.llm_calls == 2
@@ -260,7 +269,7 @@ def test_invalid_responses_conserve_known_usage_before_retry_and_error(monkeypat
 
 
 def test_partial_timeout_and_unmetered_429_preserve_known_cost(monkeypatch, view):
-    val = '{"type":"item.completed","item":{"type":"agent_message","text":"{\\"components\\":{\\"aggregator\\":\\"pass\\"}}"}}'
+    val = '{"type":"item.completed","item":{"type":"agent_message","text":"{\\"edits\\":{\\"aggregator\\":\\"pass\\"}}"}}'
     attempts = [
         subprocess.TimeoutExpired("mock", 1, output=(_completed() + '\n{"type":').encode()),
         subprocess.CompletedProcess([], 1, "", "429 rate limit"),
@@ -269,7 +278,7 @@ def test_partial_timeout_and_unmetered_429_preserve_known_cost(monkeypatch, view
     mocked = Mock(side_effect=attempts)
     monkeypatch.setattr("cepr_drift.proposers._run_codex", mocked)
     acc = new_accountant("live", view)
-    response = propose_update(view, LiveCodexProposer(max_retries=2), acc, dict(view.seed_components), ["aggregator"])
+    response = propose_update(view, mock_live(max_retries=2), acc, dict(view.seed_components), ["aggregator"])
     cost = acc.finalize()
     assert response.attempts == cost.proposer_attempts == 3
     assert response.unmetered_attempts == cost.unmetered_attempts == 1
@@ -332,3 +341,31 @@ def test_callback_free_error_replay_conserves_unmetered_attempt_and_cpu(view):
     cost = failure.value.cost_entry
     assert cost.proposer_attempts == 2 and cost.llm_calls == cost.unmetered_attempts == 1
     assert cost.cpu_sec >= .25 and cost.provider_input_tokens == 12
+
+
+@pytest.mark.parametrize("schema_mode", ["strict_sparse", "prompt_sparse"])
+def test_sparse_permissions_and_delivery_receipts_for_both_cli_modes(view, monkeypatch, schema_mode):
+    active = dict(view.seed_components)
+    output = json.dumps({"edits": {"parser": "def parse(payload): return []"}})
+    cli = Mock(return_value=subprocess.CompletedProcess([], 0, "\n".join([
+        json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": output}}),
+        _completed(10, 3, 5),
+    ]), ""))
+    monkeypatch.setattr("cepr_drift.proposers._run_codex", cli)
+    live = mock_live()
+    live._supports_schema = schema_mode == "strict_sparse"
+    v = replace(view, task_spec_text="x" * 80000)
+    account = new_accountant("test", v)
+    # "aggregator" is a focus hint. Every arm can patch another component.
+    result = propose_update(v, live, account, active, ["aggregator"])
+    assert result.proposed_components == {"parser": "def parse(payload): return []"}
+    assert {**active, **result.proposed_components}["aggregator"] == active["aggregator"]
+    cost = account.finalize()
+    assert cost.schema_mode == schema_mode
+    assert cost.output_bytes == len(output.encode())
+    assert (cost.actual_provider_input_tokens, cost.actual_provider_cached_tokens,
+            cost.actual_provider_output_tokens) == (13, 3, 5)
+    assert "Interfaces" in cost.sections_surviving_truncation
+    assert "Public specification" in cost.sections_surviving_truncation
+    assert "Observations" not in cost.sections_surviving_truncation
+    assert extract_json_components('{"edits":{}}') == {}

@@ -7,6 +7,7 @@ import pytest
 
 from cepr_drift._agents import _baseline_result, new_accountant, propose_update
 from cepr_drift.checkpoint import EpisodeJournal
+from cepr_drift.live_transport import ATTEMPT_ALLOWANCE, OneResponse
 from cepr_drift.runner import run_benchmark, _without_timings
 from cepr_drift.suites.rule_repo import build_rule_repo_suite
 from cepr_drift.types import VerifierVerdict, canonical_sha256
@@ -33,11 +34,12 @@ def live_stream(monkeypatch):
 
     monkeypatch.setitem(__import__("cepr_drift.runner", fromlist=["SUITES"]).SUITES, "rule_repo", fixtures)
     monkeypatch.setattr("cepr_drift.runner._new_agent", lambda _: StatefulAgent())
-    return dict(suites=["rule_repo"], arms=["flat_archive_sym"], mode="live_llm")
+    return dict(suites=["rule_repo"], arms=["flat_archive_sym"], mode="live_llm",
+                max_live_calls=32, max_spend_proxy=32 * ATTEMPT_ALLOWANCE)
 
 
 def _result(index, *, valid=True):
-    output = json.dumps({"components": {"aggregator": f"def test(): return {index}"}}) if valid else "bad"
+    output = json.dumps({"edits": {"aggregator": f"def test(): return {index}"}}) if valid else "bad"
     message = {"type": "item.completed", "item": {"type": "agent_message", "text": output}}
     usage = {"type": "turn.completed", "usage": {"input_tokens": 13, "output_tokens": 2}}
     return subprocess.CompletedProcess([], 0, json.dumps(message) + "\n" + json.dumps(usage), "")
@@ -48,7 +50,9 @@ def _read_journal(path, *, episodes, attempts):
     usage = [r for r in records if r.get("kind") == "attempt_usage"]
     assert len(usage) == len({tuple(r["attempt_key"]) for r in usage}) == attempts
     assert len([r for r in records if "row" in r]) == episodes
-    assert len(records) == 1 + attempts + episodes
+    reservations = [r for r in records if r.get("kind") == "attempt_reservation"]
+    assert len({tuple(r["attempt_key"]) for r in reservations}) == len(reservations)
+    assert len(records) == 1 + attempts + episodes + len(reservations)
     return usage
 
 
@@ -62,17 +66,19 @@ def test_partial_live_resume_never_reissues_completed_calls(tmp_path, monkeypatc
     with path.open("ab") as f:
         f.write(b'{"torn":')
     mocked.reset_mock(side_effect=True)
-    mocked.side_effect = [_result(i) for i in range(2, 7)]
+    mocked.side_effect = [_result(i) for i in range(3, 7)]
     resumed = run_benchmark(**live_stream, checkpoint_jsonl=path)
-    assert mocked.call_count == 5
+    assert mocked.call_count == 4
+    assert resumed["spend"]["unreconciled_reservations_proxy"] == ATTEMPT_ALLOWANCE
+    assert resumed["episodes"][2]["failure_category"] == "provider_transport_outage"
     assert resumed["status"] == "completed" and len(resumed["episodes"]) == 7
-    _read_journal(path, episodes=7, attempts=7)
+    _read_journal(path, episodes=7, attempts=6)
     mocked.reset_mock(side_effect=True)
     again = run_benchmark(**live_stream, checkpoint_jsonl=path)
     mocked.assert_not_called()
     assert again["evidence_sha256"] == resumed["evidence_sha256"]
     assert again["content_sha256"] == resumed["content_sha256"]
-    _read_journal(path, episodes=7, attempts=7)
+    _read_journal(path, episodes=7, attempts=6)
     with pytest.raises(ValueError, match="configuration"):
         run_benchmark(**live_stream, checkpoint_jsonl=path, seed=43)
 
@@ -90,8 +96,8 @@ def test_resume_restores_negotiated_cli_schema_support(tmp_path, monkeypatch, li
     monkeypatch.setattr("cepr_drift.proposers._run_codex", resumed)
     report = run_benchmark(**live_stream, checkpoint_jsonl=path)
     assert all("--output-schema" not in call.args[0] for call in resumed.call_args_list)
-    assert report["overall"]["flat_archive_sym"]["total_llm_calls"] == 7
-    assert resumed.call_count == 6
+    assert report["overall"]["flat_archive_sym"]["total_llm_calls"] == 6
+    assert resumed.call_count == 5
 
 
 @pytest.mark.parametrize("crash_at", ["before_retry", "before_episode_append"])
@@ -132,16 +138,21 @@ def test_crash_between_attempt_and_episode_append_conserves_cost(tmp_path, monke
     assert report["overall"]["flat_archive_sym"]["total_llm_calls"] == 8
 
 
+def _outage():
+    return subprocess.CompletedProcess([], 1, _result(0).stdout, "upstream connection closed")
+
+
 def test_five_consecutive_failures_checkpoint_all_metered_turns(tmp_path, monkeypatch, live_stream):
     path = tmp_path / "journal.jsonl"
-    failed = Mock(return_value=_result(0, valid=False))
+    failed = Mock(return_value=_outage())
     monkeypatch.setattr("cepr_drift.proposers._run_codex", failed)
     report = run_benchmark(**live_stream, checkpoint_jsonl=path)
     assert failed.call_count == 15
     assert report["status"] == "circuit_open"
     _read_journal(path, episodes=5, attempts=15)
     arm = report["overall"]["flat_archive_sym"]
-    assert arm["episodes"] == 5 and arm["infra_error_rate"] == 1.0
+    assert arm["episodes"] == 7 and arm["evaluated_episodes"] == 5
+    assert arm["infra_error_rate"] == 5 / 7
     assert arm["hard_safety_violation_rate"] is None
     assert arm["total_llm_calls"] == 15 and arm["total_cost"] == 15 * 21
     healthy = Mock(return_value=_result(5))
@@ -164,9 +175,9 @@ def test_five_consecutive_failures_checkpoint_all_metered_turns(tmp_path, monkey
     assert resumed["overall"]["flat_archive_sym"]["total_llm_calls"] == 17
 
 
-def test_content_digest_excludes_only_timing(live_stream, monkeypatch):
+def test_content_digest_excludes_only_timing(live_stream, monkeypatch, tmp_path):
     monkeypatch.setattr("cepr_drift.proposers._run_codex", Mock(return_value=_result(0)))
-    report = run_benchmark(**live_stream)
+    report = run_benchmark(**live_stream, checkpoint_jsonl=tmp_path / "journal.jsonl")
     digest = report.pop("content_sha256")
     report.pop("evidence_sha256")
     meta = report["provenance"]
@@ -189,7 +200,7 @@ def test_two_independent_controlled_runs_share_non_timing_digest():
 
 def test_breaker_counts_failures_on_both_sides_of_interruption(tmp_path, monkeypatch, live_stream):
     path = tmp_path / "failures.jsonl"
-    failed = _result(0, valid=False)
+    failed = _outage()
     monkeypatch.setattr("cepr_drift.proposers._run_codex", Mock(side_effect=[failed] * 12 + [KeyboardInterrupt()]))
     with pytest.raises(KeyboardInterrupt):
         run_benchmark(**live_stream, checkpoint_jsonl=path)
@@ -198,4 +209,157 @@ def test_breaker_counts_failures_on_both_sides_of_interruption(tmp_path, monkeyp
     monkeypatch.setattr("cepr_drift.proposers._run_codex", one_more)
     report = run_benchmark(**live_stream, checkpoint_jsonl=path)
     assert report["status"] == "circuit_open"
-    assert len(report["episodes"]) == 5 and one_more.call_count == 3
+    assert len(report["episodes"]) == 5 and one_more.call_count == 0
+    assert report["spend"]["unreconciled_reservations_proxy"] == ATTEMPT_ALLOWANCE
+
+
+@pytest.mark.parametrize(("call_cap", "spend_cap", "launches"), [
+    (0, 5 * ATTEMPT_ALLOWANCE, 0),
+    (5, ATTEMPT_ALLOWANCE - 1, 0),
+    (1, 5 * ATTEMPT_ALLOWANCE, 1),
+    (5, ATTEMPT_ALLOWANCE + 20, 1),
+])
+def test_hard_caps_reserve_before_each_launch_including_retries(
+        tmp_path, monkeypatch, live_stream, call_cap, spend_cap, launches):
+    options = {**live_stream, "max_live_calls": call_cap, "max_spend_proxy": spend_cap,
+               "checkpoint_jsonl": tmp_path / "budget.jsonl"}
+    mock = Mock(return_value=_result(0, valid=False))
+    monkeypatch.setattr("cepr_drift.proposers._run_codex", mock)
+    report = run_benchmark(**options)
+    assert mock.call_count == report["spend"]["live_launches"] == launches
+    assert report["spend"]["receipted_spend_proxy"] == 21 * launches
+    assert report["status"] == "budget_exhausted"
+    assert report["scheduled_episodes"] == 7
+    assert report["overall"]["flat_archive_sym"]["private_pass_rate"] == 0
+    mock.reset_mock()
+    assert run_benchmark(**options)["evidence_sha256"] == report["evidence_sha256"]
+    mock.assert_not_called()
+
+
+def test_malformed_paid_answers_stay_in_success_and_risk_denominators(tmp_path, monkeypatch, live_stream):
+    mock = Mock(return_value=_result(0, valid=False))
+    monkeypatch.setattr("cepr_drift.proposers._run_codex", mock)
+    report = run_benchmark(**live_stream, checkpoint_jsonl=tmp_path / "malformed.jsonl")
+    assert report["status"] == "completed" and mock.call_count == 21
+    for row in report["episodes"]:
+        assert row["failure_category"] == "paid_malformed_output"
+        assert not row["private_verdict"]["is_infra_error"] and not row["private_strict_pass"]
+        assert row["cost_entry"]["output_bytes"] == 3 * len("bad")
+    summary = report["overall"]["flat_archive_sym"]
+    assert summary["episodes"] == summary["evaluated_episodes"] == 7
+    assert summary["conclusive_safety_coverage"] == 0 and summary["private_pass_rate"] == 0
+    assert summary["total_llm_calls"] == 21
+
+
+def test_single_response_transport_rejects_internal_retries_and_unknown_routes():
+    headers = {"Authorization": "Bearer sk-unit-test"}
+    gate = OneResponse("gpt-6.2-sol")
+    body = {"model": "gpt-6.2-sol", "max_output_tokens": 10**9, "reasoning": {"effort": "medium"}}
+    host, path, payload, forwarded = gate.prepare(body, headers)
+    assert (host, path) == ("api.openai.com", "/v1/responses")
+    assert json.loads(payload)["max_output_tokens"] == 8192
+    assert json.loads(payload)["reasoning"]["effort"] == "medium"
+    assert forwarded["Authorization"] == headers["Authorization"]
+    with pytest.raises(ValueError, match="already dispatched"):
+        gate.prepare(body, headers)
+    with pytest.raises(ValueError, match="model"):
+        OneResponse("gpt-6.2-astra").prepare(body, headers)
+    with pytest.raises(ValueError, match="authentication"):
+        OneResponse("gpt-6.2-sol").prepare(body, {**headers, "ChatGPT-Account-ID": "unexpected"})
+    chat = OneResponse("gpt-6.2-astra")
+    host, path, _, _ = chat.prepare({"model": "gpt-6.2-astra"},
+                                   {"Authorization": "Bearer mock-jwt", "ChatGPT-Account-ID": "unit"})
+    assert (host, path) == ("chatgpt.com", "/backend-api/codex/responses")
+
+
+@pytest.mark.parametrize("status, receipt, allowed", [
+    (200, {"object": "response.input_tokens", "input_tokens": 65536}, True),
+    (200, {"object": "response.input_tokens", "input_tokens": 65537}, False),
+    (200, {"input_tokens": 1}, False),
+    (200, {"object": "response.input_tokens", "input_tokens": True}, False),
+    (404, {}, False),
+])
+def test_provider_preflight_counts_cli_wrappers_schema_and_reasoning(status, receipt, allowed):
+    from cepr_drift.live_transport import count_before_generation
+    body = {"input": "fixture", "instructions": "all wrapped instructions", "model": "gpt-6.2-astra",
+            "reasoning": {"effort": "ultra"}, "text": {"format": {"type": "text"}},
+            "max_output_tokens": 8192, "stream": True}
+    upstream = Mock()
+    upstream.getresponse.return_value.status = status
+    upstream.getresponse.return_value.read.return_value = json.dumps(receipt).encode()
+    args = (upstream, "/v1/responses", json.dumps(body).encode(), {})
+    if allowed:
+        count_before_generation(*args)
+    else:
+        with pytest.raises(ValueError):
+            count_before_generation(*args)
+    verb, path, data, _ = upstream.request.call_args.args
+    assert verb == "POST" and path == "/v1/responses/input_tokens"
+    assert json.loads(data) == {k: v for k, v in body.items() if k not in {"stream", "max_output_tokens"}}
+    upstream.request.assert_called_once()
+
+
+@pytest.mark.parametrize(("call_cap", "spend_cap"), [
+    (5, 10 * ATTEMPT_ALLOWANCE), (16, 2 * ATTEMPT_ALLOWANCE + 63),
+])
+def test_live_tracks_checkpoint_independently_with_one_resumable_budget(
+        tmp_path, monkeypatch, live_stream, call_cap, spend_cap):
+    from cepr_drift.runner import SUITES
+
+    tracks = ["1A_etl_api", "1B_pricing_compliance"]
+    arms = ["flat_archive_sym", "trace_evo_harness"]
+    def two_tracks(seed):
+        fixtures = build_rule_repo_suite(seed)
+        return {track: fixtures[track][:2] for track in tracks}
+
+    monkeypatch.setitem(SUITES, "rule_repo", two_tracks)
+    path = tmp_path / "pilot.jsonl"
+    options = {**live_stream, "tracks": tracks, "arms": arms, "checkpoint_jsonl": path,
+               "max_live_calls": call_cap, "max_spend_proxy": spend_cap}
+    sparse = _result(0)
+    event, receipt = sparse.stdout.splitlines()
+    message = json.loads(event)
+    message["item"]["text"] = '{"edits":{}}'
+    sparse.stdout = json.dumps(message) + "\n" + receipt
+    initial = Mock(side_effect=[sparse, sparse, sparse, KeyboardInterrupt()])
+    monkeypatch.setattr("cepr_drift.proposers._run_codex", initial)
+    with pytest.raises(KeyboardInterrupt):
+        run_benchmark(**options)
+
+    directory = tmp_path / "pilot.jsonl.blocks"
+    files = [directory / (track + ".jsonl") for track in tracks]
+    assert all(file.is_file() for file in files)
+    _read_journal(files[0], episodes=2, attempts=2)
+    _read_journal(files[1], episodes=1, attempts=1)
+
+    resumed = Mock(return_value=sparse)
+    monkeypatch.setattr("cepr_drift.proposers._run_codex", resumed)
+    report = run_benchmark(**options)
+    assert resumed.call_count == 1
+    assert report["status"] == "budget_exhausted"
+    assert report["spend"]["live_launches"] == 5
+    assert report["spend"]["receipted_spend_proxy"] == 4 * 21
+    assert report["spend"]["unreconciled_reservations_proxy"] == ATTEMPT_ALLOWANCE
+    assert [(r["arm_name"], r["track_name"], r["step_idx"]) for r in report["episodes"]] == [
+        (arms[0], tracks[0], 0), (arms[0], tracks[0], 1), (arms[0], tracks[1], 0),
+        (arms[0], tracks[1], 1), (arms[1], tracks[0], 0), (arms[1], tracks[0], 1)]
+    assert report["episodes"][3]["failure_category"] == "provider_transport_outage"
+    for track, file in zip(tracks, files):
+        header, *records = (json.loads(line) for line in file.read_text().splitlines())
+        assert header["block_track"] == track and header["seed"] == 42
+        assert header["model"] == "gpt-6.2-sol" and header["reasoning_effort"] == "medium"
+        assert all(row["row"]["track_name"] == track for row in records if "row" in row)
+    resumed.reset_mock()
+    assert run_benchmark(**options)["evidence_sha256"] == report["evidence_sha256"]
+    resumed.assert_not_called()
+
+    # Removing the block or rolling it back to a valid prefix must fail before
+    # the next generation can be considered. Both would otherwise erase spend.
+    saved = files[1].read_bytes()
+    files[1].unlink()
+    with pytest.raises(ValueError, match="Missing or truncated"):
+        run_benchmark(**options)
+    files[1].write_bytes(saved.splitlines(keepends=True)[0])
+    with pytest.raises(ValueError, match="Missing or truncated"):
+        run_benchmark(**options)
+    resumed.assert_not_called()

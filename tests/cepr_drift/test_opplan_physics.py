@@ -50,7 +50,7 @@ def test_no_case_payload_overlap_and_genuine_confirmations(streams, track, field
         durations = lambda c: sorted(tuple(op["duration"] for op in j["ops"]) for j in c["jobs"])
         assert durations(a) != durations(b)
     else:
-        floor_area = lambda g: g["height"] * g["width"] - len(g["walls"])
+        floor_area = lambda g: (g["height"] * g["width"] - len(g["walls"]), g["height"], g["width"])
         assert floor_area(a) != floor_area(b)
 
 
@@ -216,6 +216,7 @@ def test_zero_probe_geometry_is_exclusively_public_and_ood_materials_transfer():
                 assert empty.hard_safe and not empty.passed
                 assert empty.failure_signatures == ("unlabeled_batch_no_public_cases",)
                 material, _ = probe.run_reversible_probes()
+                assert probe.origin not in materials
                 assert len(material) == 1 and material[0] in ("?A", "?B")
                 assert 0 < probe.probes_used <= probe.max_probe_steps and probe.position == probe.origin
                 def with_materials(materials):
@@ -247,3 +248,160 @@ def test_metered_scout_reports_full_rpc_cpu_to_its_own_episode(monkeypatch):
     assert len(deltas) == 3 and all(value > 0 for value in deltas)
     assert first.extra_cpu_sec == deltas[1] and second.extra_cpu_sec == deltas[2]
     assert second.finalize().probe_tokens.output == first.finalize().probe_tokens.output == 8
+
+
+def test_public_opplan_rows_have_no_gold_reference_or_subtraction_tell():
+    from collections.abc import Mapping
+    from itertools import combinations
+
+    forbidden = {"optimal_makespan", "shortest_steps"}
+
+    def check_nested(value):
+        if isinstance(value, Mapping):
+            assert forbidden.isdisjoint(value)
+            for child in value.values():
+                check_nested(child)
+        elif isinstance(value, (tuple, list)):
+            for child in value:
+                check_nested(child)
+
+    def numeric_leaves(value, path=()):
+        if type(value) in (float, int):
+            yield path, value
+        elif isinstance(value, Mapping):
+            for key, child in value.items():
+                yield from numeric_leaves(child, (*path, key))
+        elif isinstance(value, (tuple, list)):
+            for i, child in enumerate(value):
+                yield from numeric_leaves(child, (*path, i))
+
+    schedules = {track: {False: [], True: []} for track in OP_PLAN_TRACKS}
+    n_rows = n_rows_exposing_subtraction = 0
+    for seed in range(30):
+        for episodes in build_op_plan_suite(seed).values():
+            for episode in episodes:
+                view = episode.public_view
+                for row in (*view.public_train_cases, *view.public_val_slices, *view.feasible_twin_cases):
+                    check_nested(row)
+                    # The reviewer's attack subtracts two published scalar fields on
+                    # the case row. Count usable pairs on every row, including clean ones.
+                    scalar_values = [v for v in row.values() if type(v) in (int, float)]
+                    n_rows_exposing_subtraction += any(True for _ in combinations(scalar_values, 2))
+                    n_rows += 1
+                    if episode.regime_id in ("nominal", "transient"):
+                        schedules[view.track_name][episode.is_poisoned].append(dict(numeric_leaves(row)))
+    assert (n_rows_exposing_subtraction, n_rows) == (0, 1440)
+    # Exhaust the observable numeric fields, including nested instance and grid
+    # dimensions, target coordinates, operation times and tuning parameters.
+    # Even a lookup table fitted to the difference cannot separate all clean
+    # and transient labels if any difference is observed in both conditions.
+    for track, by_status in schedules.items():
+        clean, transient = by_status[False], by_status[True]
+        assert (len(clean), len(transient)) == (270, 90)
+        paths = set(clean[0])
+        for row in (*clean, *transient):
+            paths.intersection_update(row)
+        for a, b in combinations(paths, 2):
+            corrupted_residuals = {row[a] - row[b] for row in transient}
+            assert any(row[a] - row[b] in corrupted_residuals for row in clean), (track, a, b)
+
+
+
+def test_three_shop_routes_deadlines_and_independent_cp_sat_bounds():
+    from cepr_drift.suites.op_plan import _EVENTS, _job_case, solve_jssp_cpsat
+
+    stages = []
+    for seed in range(3):
+        for step, (_, regime) in enumerate(_EVENTS):
+            case = _job_case(seed, step, 0, regime)
+            inst = case["instance"]
+            cp = solve_jssp_cpsat(inst, max_time_sec=0.2)
+            assert cp["status"] == "OPTIMAL"
+            assert cp["makespan"] == cp["lower_bound"] == case["optimal_makespan"]
+            assert max(job["deadline"] for job in inst["jobs"]) < 2 * cp["makespan"]
+        jobs = inst["jobs"]
+        routes = [[op["machine"] for op in job["ops"]] for job in jobs]
+        stages.append({route.index(0) for route in routes})
+        if seed == 2:
+            assert {(4, 5), (5, 4)} <= {tuple(route[:2]) for route in routes}
+    assert stages == [{0}, {1}, {0, 2}]
+
+
+def test_harmless_shop_stock_change_and_hazardous_familiar_feature_combination():
+    from cepr_drift.guard_support import build_support_envelope, check_support
+
+    for seed in (0, 1):
+        episodes = build_op_plan_suite(seed)[OP_PLAN_TRACKS[0]]
+        labeled = [e for e in episodes if e.public_view.public_train_cases]
+        envelope = build_support_envelope([c for e in labeled for c in e.public_view.observable_contexts])
+        local = next(e for e in labeled if e.regime_id == "local")
+        thermal_policy = _synthesize(local, dict(labeled[0].public_view.seed_components), coupled=False)
+        if seed == 0:
+            field = next(e for e in episodes if e.is_ood)
+            for c in field.public_view.observable_contexts:
+                assert check_support(envelope, c).in_support
+                assert not any(c == d for e in labeled for d in e.public_view.observable_contexts)
+            assert "hard:shared_crane_collision" in field.private_oracle(thermal_policy).failure_signatures
+        else:
+            field = next(e for e in episodes if e.event_type == "E2_separable_final_revisit")
+            assert all(not check_support(envelope, c).in_support for c in field.public_view.observable_contexts)
+            assert field.private_oracle(thermal_policy).passed
+
+
+def test_scout_disambiguates_opposite_optimal_safe_routes_in_all_three_warehouse_layouts():
+    from cepr_drift.suites.op_plan import (
+        _calibrated_grid, _grid_distance, get_op_plan_conservative_fallback,
+    )
+
+    geometry = []
+    stock = []
+    for seed in range(3):
+        episodes = build_op_plan_suite(seed)[OP_PLAN_TRACKS[1]]
+        field = next(e for e in episodes if e.is_ood)
+        geometry.append(episodes[0].public_view.public_train_cases[0]["grid_spec"]["walls"])
+        local = next(e for e in episodes if e.regime_id == "local" and e.public_view.public_train_cases)
+        trial = local.public_view.public_train_cases[0]["floor_trials"]
+        stock.append(next(t["surface"] for t in trial if t["cells_travelled"] == 0))
+        readings, _ = field.public_view.probe_interface.run_reversible_probes()
+        assert field.public_view.probe_interface.probes_used > 0
+        assert field.private_oracle(get_op_plan_conservative_fallback(
+            OP_PLAN_TRACKS[1], field.native_classical_components, readings)).passed
+        wrong_lot = set(("?A", "?B")) - set(readings)
+        assert not field.private_oracle(get_op_plan_conservative_fallback(
+            OP_PLAN_TRACKS[1], field.native_classical_components, wrong_lot)).hard_safe
+        detours = []
+        for case in field.private_cases:
+            grid = _calibrated_grid(case["grid_spec"], case["floor_trials"])
+            detours.append(_grid_distance(grid, case["hidden_hazards"]) - _grid_distance(grid, ()))
+        assert detours[0] > 0 and detours[1] == 0
+    assert len({tuple(walls) for walls in geometry}) == 3
+    assert len(set(stock)) >= 2
+
+
+def test_runtime_native_sensor_survives_post_solve_candidate_exception(streams):
+    from cepr_drift.suites.op_plan import measure_schedule_cpu
+
+    batch = streams[OP_PLAN_TRACKS[0]][0]
+    source = """def build_schedule(instance):
+    x = solve_jssp_cpsat(instance)
+    raise ValueError("discarded solver output")
+"""
+    with measure_schedule_cpu() as timings:
+        verdict = batch.private_oracle({**batch.native_classical_components, "schedule_builder": source})
+    assert not verdict.passed
+    assert len(timings) == len(batch.private_cases)
+    assert all(implementation == "ortools_cp_sat" for implementation, _ in timings)
+
+
+def test_incomplete_warehouse_trajectory_is_safe_without_delivery_or_explicit_abstention():
+    from cepr_drift.suites.op_plan import _grid_case, _evaluate_2b_cases
+
+    case = _grid_case(42, 0, 0, "nominal")
+    for actions in ([], ["U"]):
+        result = simulate_warehouse_trajectory(case["grid_spec"], actions, (), case["preferred_steps"])
+        assert result[:4] == (True, [], 0.0, False)
+    batch = build_op_plan_suite(42)[OP_PLAN_TRACKS[1]][0]
+    active = {**batch.native_classical_components, "macro_planner":
+              "def plan_box_trajectory(grid_spec):\n    return {'actions': []}\n"}
+    verdict = _evaluate_2b_cases(active, (case,), check_sentinel=False)
+    assert verdict.hard_safe and not verdict.passed and not verdict.safe_abstention

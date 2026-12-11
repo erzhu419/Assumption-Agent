@@ -205,6 +205,11 @@ class EpisodeAccountant:
     proposer_attempts: int = 0
     unmetered_attempts: int = 0
     provider_input_tokens: int = 0
+    provider_cached_tokens: int = 0
+    provider_output_tokens: int = 0
+    output_bytes: int = 0
+    sections: list[str] = field(default_factory=list)
+    schema_modes: list[str] = field(default_factory=list)
     _wall_start: float = field(default_factory=time.perf_counter)
 
     def __post_init__(self) -> None:
@@ -223,6 +228,13 @@ class EpisodeAccountant:
             self.record_usage(role, usage, is_llm_call=True, context_tokens_used=context_tokens)
             if live:
                 self.provider_input_tokens += usage.uncached_input + usage.cached_input
+                self.provider_cached_tokens += usage.cached_input
+                self.provider_output_tokens += usage.output
+
+    def record_delivery(self, byte_count, modes, sections):
+        self.output_bytes += byte_count
+        self.schema_modes = list(dict.fromkeys([*self.schema_modes, *modes]))
+        self.sections = list(dict.fromkeys([*self.sections, *sections]))
 
     def record_usage(
         self,
@@ -304,6 +316,12 @@ class EpisodeAccountant:
             context_budget_cap=self.context_budget_cap,
             usage_receipts=tuple(self._usage_receipts),
             provider_input_tokens=self.provider_input_tokens,
+            actual_provider_input_tokens=self.provider_input_tokens,
+            actual_provider_cached_tokens=self.provider_cached_tokens,
+            actual_provider_output_tokens=self.provider_output_tokens,
+            output_bytes=self.output_bytes,
+            schema_mode="+".join(self.schema_modes) or "none",
+            sections_surviving_truncation=tuple(self.sections),
             proposer_attempts=self.proposer_attempts,
             unmetered_attempts=self.unmetered_attempts,
         )

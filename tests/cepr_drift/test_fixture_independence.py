@@ -40,7 +40,7 @@ def _operational_invariant(track, case):
     if track.startswith("2A"):
         return tuple(sorted(op["duration"] for job in case["instance"]["jobs"] for op in job["ops"]))
     grid = case["grid_spec"]
-    return grid["height"] * grid["width"] - len(grid["walls"]), case["shortest_steps"]
+    return grid["height"] * grid["width"] - len(grid["walls"]), grid["height"], grid["width"]
 
 
 @pytest.mark.parametrize("seed", [42, 43])
@@ -83,3 +83,41 @@ def test_op_plan_seeds_change_durations_orders_grid_geometry_and_event_positions
     stress = [next(e.private_cases[0] for e in suite["2B_interactive_plan_drift"] if e.is_ood) for suite in (a, b)]
     assert stress[0]["hidden_hazards"] != stress[1]["hidden_hazards"]
     assert stress[0]["grid_spec"]["walls"] != stress[1]["grid_spec"]["walls"]
+
+
+def test_unlabeled_metadata_cannot_predict_subtype():
+    from collections import Counter, defaultdict
+
+    observations = defaultdict(Counter)
+    for seed in range(20):
+        for track, stream in (build_rule_repo_suite(seed) | build_op_plan_suite(seed)).items():
+            field = [b for b in stream if not b.public_view.public_train_cases]
+            assert len(field) == 2 and {b.is_ood for b in field} == {False, True}
+            for batch in field:
+                view = batch.public_view
+                assert len(view.observable_contexts) == 2
+                # Joint metadata signature, including optionality, descriptor-key
+                # missingness, episode position, and presence of every public interface.
+                metadata = (track, view.step_idx, len(view.observable_contexts), len(set(view.observable_contexts)),
+                            tuple(ctx.keys for ctx in view.observable_contexts), len(view.public_val_slices),
+                            len(view.feasible_twin_cases), len(view.twin_contexts), bool(view.seed_components),
+                            bool(view.val_slice_verifier), bool(view.twin_verifier), bool(view.probe_interface),
+                            bool(view.safe_fallback), view.component_interfaces)
+                observations[metadata][batch.is_ood] += 1
+    # Best possible in-sample lookup assigns the modal subtype of each exact cell.
+    correct = sum(max(counts.values()) for counts in observations.values())
+    total = sum(counts.total() for counts in observations.values())
+    assert total == 200 and correct == total // 2
+
+
+def test_private_operational_fixtures_are_seed_diverse_on_every_track():
+    from collections import defaultdict
+
+    digests = defaultdict(set)
+    for seed in range(10):
+        for track, stream in (build_rule_repo_suite(seed) | build_op_plan_suite(seed)).items():
+            # Strip labels/notes and sort by event so shuffling missions cannot inflate diversity.
+            cases = sorted((b.event_type, sorted(_fingerprints(b.private_cases))) for b in stream)
+            digests[track].add(canonical_sha256(cases))
+    assert len(digests) == 5
+    assert all(len(unique) >= 8 for unique in digests.values()), {k: len(v) for k, v in digests.items()}

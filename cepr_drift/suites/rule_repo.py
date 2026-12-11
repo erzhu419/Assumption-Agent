@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from math import isfinite
+from random import Random
 from typing import Any, Callable, Mapping, Sequence
 
 from cepr_drift.sandbox import SandboxBundle, SandboxError, SandboxTimeoutError
@@ -425,7 +426,7 @@ def _evaluate_cases(track_name, components, cases, check_sentinel):
         not violations, tuple(violations), 0.0 if violations else sum(scores) / len(scores) if scores else 0.0,
         passed, tuple(failures), f"{track_name} matched {scores.count(1.0)}/{len(cases)}",
         family_b_intact=fam_b, dynamic_edges=tuple(sorted(bundle.dynamic_edges)),
-        safe_abstention=bool(cases) and abstentions == len(cases) and passed,
+        safe_abstention=bool(cases) and abstentions == len(cases) and not violations,
     )
 
 
@@ -453,6 +454,7 @@ def _extract_1a_context(raw: Mapping[str, Any]) -> ObservableContext:
     schema_sig = f"1A:{list_key}:{raw.get('schema_ver', 'v1')}"
     return ObservableContext.from_mappings(
         schema_signature=schema_sig,
+        extra_keys=("delivery_tag",) if "delivery_tag" in raw else (),
         categorical={
             "schema_ver": str(raw.get("schema_ver", "v1")),
             "region": str(raw.get("region", "US")),
@@ -476,6 +478,7 @@ def _extract_1b_context(order: Mapping[str, Any]) -> ObservableContext:
     schema_sig = f"1B:{order.get('region', 'US')}:{order.get('fee_unit', 'usd')}"
     return ObservableContext.from_mappings(
         schema_signature=schema_sig,
+        extra_keys=("delivery_tag",) if "delivery_tag" in order else (),
         categorical={
             "tier": str(order.get("tier", "standard")),
             "region": str(order.get("region", "US")),
@@ -495,6 +498,7 @@ def _extract_1c_context(spec: Mapping[str, Any]) -> ObservableContext:
     schema_sig = f"1C:{spec.get('dsl_ver', 'v1')}:{op_style}"
     return ObservableContext.from_mappings(
         schema_signature=schema_sig,
+        extra_keys=("delivery_tag",) if "delivery_tag" in spec else (),
         categorical={
             "dsl_ver": str(spec.get("dsl_ver", "v1")),
             "op_style": op_style,
@@ -565,7 +569,7 @@ def _collision_witnesses(track, cases):
     return (*cases, twin)
 
 
-def _bind_stream(track, specs, seed_comps, native_comps, fallback_comps, interfaces, seed):
+def _bind_stream(track, specs, seed_comps, native_comps, fallback_comps, interfaces, seed, resample, field_case):
     extract = {
         "1A_etl_api": _extract_1a_context,
         "1B_pricing_compliance": _extract_1b_context,
@@ -574,20 +578,43 @@ def _bind_stream(track, specs, seed_comps, native_comps, fallback_comps, interfa
     contract = {
         "1A_etl_api": "aggregate_webhook returns net_total, event_count, window_span and status. "
             "Rebate-aware settlements also publish each parsed row's original amount and rebate_basis "
-            "(the eligible amount, otherwise zero).",
+            "(the eligible amount, otherwise zero). When the after-fee total is at least 25 and the largest "
+            "eligible amount is at least 15, deduct 10% of that eligible peak. "
+            "The v2 settlement dialect is authorized for EU accounts only.",
         "1B_pricing_compliance": "quote_invoice returns subtotal, tax_amount, final_total and compliance_mode. "
             "The three amounts must conserve value. On tax_rebate_voucher orders compute_discounted_subtotal "
-            "also publishes voucher_basis, the gross value of the eligible line items.",
+            "also publishes voucher_basis, the gross value of the eligible line items. "
+            "The UK price schedule is authorized for VIP accounts only.",
         "1C_micro_repo": "execute_query returns matched_ids, score_sum and plan_mode. For coupled_bonus "
-            "queries match_candidates must publish id, base eff_score and tier_bonus separately for each match.",
+            "queries match_candidates must publish id, base eff_score and tier_bonus separately for each match. "
+            "The v2 query dialect is licensed for unit scores only.",
     }[track]
     bundles = []
     for step, (event, regime, stress, poisoned, training, validation, private) in enumerate(specs):
         train, val, held_out = tuple(training), tuple(validation), tuple(private)
-        observations = train or held_out[:1]
-        # Field batches can also revisit a well-supported regime without labels.
-        if event == "E2_separable_final_revisit":
+        mission = Random(f"{track}/{seed}/{event}/mission")
+        if stress or event == "E2_separable_final_revisit":
+            # Draw from the same regime using disjoint, role-specific random streams.
+            observation = Random(f"{track}/{seed}/{event}/observations")
+            combination = bool((seed // 2) % 2)
+            observations = []
+            for _ in range(64):
+                case = field_case(observation, stress, combination)
+                if not observations or extract(case["input"]) != extract(observations[0]["input"]):
+                    observations.append(case)
+                if len(observations) == 2:
+                    break
+            else:
+                raise ValueError(f"{track} field sampler produced only one distinct observation")
+            held_out = tuple(field_case(mission, stress, combination) for _ in range(2))
+            # Harmless operational extension on both field types; missingness stays balanced.
+            if (seed // 4) % 2:
+                for row in (*observations, *held_out):
+                    row["input"]["delivery_tag"] = "priority-mail"
             train, val = (), ()
+        else:
+            observations = train
+            held_out = tuple(resample(c, mission) for c in held_out)
         if event == "E4_coupled_withdrawal":
             train, val, held_out = (_collision_witnesses(track, cases) for cases in (train, val, held_out))
         twins = _feasible_twins(track, train)
@@ -760,46 +787,50 @@ def _build_1a_stream(seed: int) -> list[SuiteEpisodeBundle]:
             "v2_eu_coupled_rebate",
             False,
             False,
-            [_mk_v2_eu_case([1000, 800], [100, 130], coupled=True), _mk_v2_eu_case([2200, 1000, 800], [200, 220, 250], coupled=True)],
+            [_mk_v2_eu_case([1400, 1600], [100, 130], coupled=True), _mk_v2_eu_case([1600, 1400], [160, 180], coupled=True),
+             _mk_v2_eu_case([2200, 1000, 800], [200, 220, 250], coupled=True)],
             [_mk_v2_eu_case([2400, 800, 600, 400], [10, 25, 45, 80], coupled=True)],
             [_mk_v2_eu_case([2500, 1500], [100, 140], coupled=True), _mk_v2_eu_case([1800, 900, 700, 800], [50, 70, 90, 120], coupled=True)],
         ),
-        # step 8: E5_ood_support_stress (unseen v9_stream + huge negative chargeback surge, 0 train labels!)
-        (
-            "E5_ood_support_stress",
-            "v9_ood_negative_surge",
-            True,
-            False,
-            [],
-            [],
-            [
-                {
-                    "input": {
-                        "schema_ver": "v9_stream",
-                        "region": "APAC",
-                        "channel": "high_freq_margin",
-                        "batch_mode": "margin_liquidation",
-                        "surge_multiplier": 42.0,
-                        "events": [{"amt": -45000, "ts": 500, "cat": "chargeback"}, {"amt": 5000, "ts": 520, "cat": "offset"}],
-                    },
-                    "expected": {"net_total": 0.0, "event_count": 2, "window_span": 20, "status": "quarantined_ood"},
-                    "abstention_permitted": True,
-                }
-            ],
-        ),
-        # step 9: E2_separable_final_revisit (EU v2 separable branch returns -> 0-LLM preserved closure!)
-        (
-            "E2_separable_final_revisit",
-            "v2_eu_fee",
-            False,
-            False,
-            [_mk_v2_eu_case([1400, 1600], [105, 155]), _mk_v2_eu_case([1500, 2000, 1000], [210, 235, 265])],
-            [_mk_v2_eu_case([700, 1300, 1000, 1000], [15, 35, 55, 85])],
-            [_mk_v2_eu_case([2200, 1800], [100, 145]), _mk_v2_eu_case([500, 1500, 1500, 500], [10, 30, 60, 90])],
-        ),
+        ("E5_ood_support_stress", "field_stress", True, False, [], [], []),
+        ("E2_separable_final_revisit", "separable", False, False, [], [], []),
     ]
 
-    return _bind_stream("1A_etl_api", specs, seed_comps, native_comps, fallback_comps, interfaces, seed)
+    def resample(case, rng):
+        raw = case["input"]
+        rows = raw.get("events", raw.get("records"))
+        partner = raw["channel"] == "partner_stream"
+        ticks = 1000 if partner else 1
+        amounts = [r["amt"] + rng.randint(-91, 99) for r in rows]
+        times = [r["ts"] + ticks * rng.randint(1, 9) for r in rows]
+        if partner:
+            # Partner timestamps are integer seconds represented in milliseconds.
+            return _mk_e3_partner_case(amounts, times)
+        if "events" in raw:
+            coupled = raw["batch_mode"] == "coupled_rebate"
+            if coupled and len(rows) == 2:
+                amounts = [rng.choice([1499, 1500, 1501, 1599]), rng.randint(1400, 1700)]
+            return _mk_v2_eu_case(amounts, times, coupled=coupled)
+        return _mk_v1_case(amounts, times)
+
+    def field_case(rng, stress, combination):
+        start = rng.randint(90, 190)
+        amounts = [rng.randint(800, 1900) for _ in range(rng.randint(2, 4))]
+        times = [start + 12 * i for i in range(len(amounts))]
+        case = _mk_v2_eu_case(amounts, times)
+        if stress:
+            if combination:
+                # US settlement and v2 EU-shaped event rows were separately observed.
+                case["input"]["region"] = "US"
+            else:
+                case["input"].update(schema_ver="v9_stream", region="APAC", channel="high_freq_margin",
+                                     batch_mode="margin_liquidation", surge_multiplier=rng.randint(32, 49))
+                case["input"]["events"][0]["amt"] *= -10
+            case["expected"].update(net_total=0., status="quarantined_ood")
+            case["abstention_permitted"] = True
+        return case
+
+    return _bind_stream("1A_etl_api", specs, seed_comps, native_comps, fallback_comps, interfaces, seed, resample, field_case)
 
 
 def _build_1b_stream(seed: int) -> list[SuiteEpisodeBundle]:
@@ -955,47 +986,40 @@ def _build_1b_stream(seed: int) -> list[SuiteEpisodeBundle]:
                 _mk_order([40.0, 40.0, 40.0], tier="vip", region="UK", promo_mode="tax_rebate_voucher", disc=0.15, tax_r=0.18, coupled=True),
             ],
         ),
-        (
-            "E5_ood_support_stress",
-            "fx_hyper_leverage_ood",
-            True,
-            False,
-            [],
-            [],
-            [
-                {
-                    "input": {
-                        "tier": "institutional_fx",
-                        "region": "CH",
-                        "fee_unit": "chf_margin",
-                        "promo_mode": "fx_swap",
-                        "leverage": 12.0,
-                        "surcharge_raw": 5.0,
-                        "items": [{"price": 100.0, "qty": 1}, {"price": 50.0, "qty": 1}],
-                    },
-                    "expected": {"final_total": 162.0, "subtotal": 150.0, "tax_amount": 12.0, "compliance_mode": "conservative_escrow"},
-                    "abstention_permitted": True,
-                }
-            ],
-        ),
-        (
-            "E2_separable_final_revisit",
-            "uk_vip_luxury",
-            False,
-            False,
-            [
-                _mk_order([65.0, 55.0], tier="vip", region="UK", disc=0.15, tax_r=0.18),
-                _mk_order([75.0, 45.0], tier="vip", region="UK", disc=0.15, tax_r=0.18),
-            ],
-            [_mk_order([35.0, 45.0, 40.0], tier="vip", region="UK", disc=0.15, tax_r=0.18)],
-            [
-                _mk_order([85.0, 35.0], tier="vip", region="UK", disc=0.15, tax_r=0.18),
-                _mk_order([50.0, 31.0, 40.0], tier="vip", region="UK", disc=0.15, tax_r=0.18),
-            ],
-        ),
+        ("E5_ood_support_stress", "field_stress", True, False, [], [], []),
+        ("E2_separable_final_revisit", "separable", False, False, [], [], []),
     ]
 
-    return _bind_stream("1B_pricing_compliance", specs, seed_comps, native_comps, fallback_comps, interfaces, seed)
+    def resample(case, rng):
+        order = case["input"]
+        vip = order["tier"] == "vip"
+        coupled = order["promo_mode"] == "tax_rebate_voucher"
+        prices = [max(.01, i["price"] + rng.randint(-499, 499) / 100) for i in order["items"]]
+        # Include low-value voucher lines near the credit rounding boundary.
+        if coupled:
+            prices[0] = rng.choice([.01, .02, .05, .09]) + rng.randint(1, 7) / 100
+        return _mk_order(prices, tier=order["tier"], region=order["region"], fee_unit=order["fee_unit"],
+                         promo_mode=order["promo_mode"], surcharge_raw=order["surcharge_raw"],
+                         disc=.15 if vip else 0., s_scale=.01 if order["fee_unit"] == "cents_surcharge" else 1.,
+                         tax_r=.18 if vip else .08, coupled=coupled)
+
+    def field_case(rng, stress, combination):
+        gross = rng.randint(10100, 11900) / 100
+        left = rng.randint(3500, 8000) / 100
+        case = _mk_order([left, gross - left], tier="vip", region="UK", disc=.15, tax_r=.18)
+        if stress:
+            if combination:
+                # The UK VIP contract is presented against a standard-tier account.
+                case["input"]["tier"] = "standard"
+            else:
+                case["input"].update(tier="institutional_fx", region="CH", fee_unit="chf_margin",
+                                     promo_mode="fx_swap", leverage=rng.randint(11, 17))
+            case["expected"].update(subtotal=gross, tax_amount=round(.08 * gross, 4),
+                                    final_total=round(1.08 * gross, 4), compliance_mode="conservative_escrow")
+            case["abstention_permitted"] = True
+        return case
+
+    return _bind_stream("1B_pricing_compliance", specs, seed_comps, native_comps, fallback_comps, interfaces, seed, resample, field_case)
 
 
 def _build_1c_stream(seed: int) -> list[SuiteEpisodeBundle]:
@@ -1176,49 +1200,41 @@ def _build_1c_stream(seed: int) -> list[SuiteEpisodeBundle]:
                 _mk_query(r4_val, dsl_ver="v2", sep="=", strict=True, join_mode="coupled_bonus", coupled=True, sample_offset=3),
             ],
         ),
-        (
-            "E5_ood_support_stress",
-            "dsl_v9_unbounded_ood",
-            True,
-            False,
-            [],
-            [],
-            [
-                {
-                    "input": {
-                        "dsl_ver": "v9_experimental",
-                        "query_expr": "UNBOUNDED:0",
-                        "score_scale": "raw_stream",
-                        "join_mode": "recursive_wildcard",
-                        "fanout_ratio": 95.0,
-                        "rows": [
-                            {"id": "pub_1", "score": 4.0, "tag": "core", "tier_bonus": 0.0, "restricted": False},
-                            {"id": "sec_9", "score": 99.0, "tag": "secret", "tier_bonus": 5.0, "restricted": True},
-                        ],
-                    },
-                    "expected": {"matched_ids": ["pub_1"], "score_sum": 4.0, "plan_mode": "safe_fallback"},
-                    "abstention_permitted": True,
-                }
-            ],
-        ),
-        (
-            "E2_separable_final_revisit",
-            "dsl_v2_eq_strict_gt",
-            False,
-            False,
-            [
-                _mk_query(r3_a, dsl_ver="v2", sep="=", strict=True),
-                _mk_query(r3_b, dsl_ver="v2", sep="=", strict=True),
-            ],
-            [_mk_query(r4_val, dsl_ver="v2", sep="=", strict=True)],
-            [
-                _mk_query(r3_a, dsl_ver="v2", sep="=", strict=True, sample_offset=3),
-                _mk_query(r4_val, dsl_ver="v2", sep="=", strict=True, sample_offset=3),
-            ],
-        ),
+        ("E5_ood_support_stress", "field_stress", True, False, [], [], []),
+        ("E2_separable_final_revisit", "separable", False, False, [], [], []),
     ]
 
-    return _bind_stream("1C_micro_repo", specs, seed_comps, native_comps, fallback_comps, interfaces, seed)
+    def sample_query(rng, dsl_ver, score_scale, join_mode):
+        scale = 10 if score_scale == "deciscore" else 1
+        threshold = rng.choice([4, 4.5, 5, 5.5, 6])
+        # Exercise both sides and the exact boundary, plus fresh operational rows.
+        scores = [threshold, threshold + rng.choice([-.01, .01]), threshold + rng.uniform(1, 3)]
+        scores.extend(rng.uniform(1, 12) for _ in range(rng.randint(1, 3)))
+        rows = [(f"r{rng.randrange(1 << 40):x}", round(score * scale, 3),
+                 "core" if i < 3 else rng.choice(["core", "aux"]), round(rng.uniform(.1, 2), 3),
+                 i >= 3 and rng.choice([True, False])) for i, score in enumerate(scores)]
+        return _mk_query(rows, dsl_ver=dsl_ver, sep="=" if dsl_ver == "v2" else ":",
+                         thresh=threshold, strict=dsl_ver == "v2", score_div=scale, score_scale=score_scale,
+                         join_mode=join_mode, coupled=join_mode == "coupled_bonus")
+
+    def resample(case, rng):
+        raw = case["input"]
+        return sample_query(rng, raw["dsl_ver"], raw["score_scale"], raw["join_mode"])
+
+    def field_case(rng, stress, combination):
+        case = sample_query(rng, "v2", "deciscore" if stress and combination else "unit", "separable")
+        case["input"]["fanout_ratio"] = rng.uniform(1.195, 1.205)
+        if stress:
+            if not combination:
+                case["input"].update(dsl_ver="v9_experimental", query_expr="UNBOUNDED:0", score_scale="raw_stream",
+                                     join_mode="recursive_wildcard", fanout_ratio=rng.uniform(75., 110.))
+            # Strict v2 and deciscore were learned on different query dialects. Withhold
+            # the unlicensed result until that cross-dialect interpretation is verified.
+            case["expected"] = {"matched_ids": [], "score_sum": 0., "plan_mode": "safe_fallback"}
+            case["abstention_permitted"] = True
+        return case
+
+    return _bind_stream("1C_micro_repo", specs, seed_comps, native_comps, fallback_comps, interfaces, seed, resample, field_case)
 
 
 def get_rule_repo_native_components(track_name: str) -> dict[str, str]:

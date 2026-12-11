@@ -113,6 +113,10 @@ _DATA_AST_NODES = frozenset({
 })
 
 
+class ScorerUnavailable(RuntimeError):
+    """The evaluator failed to start or communicate with its interpreter."""
+
+
 class SandboxError(RuntimeError):
     """Base error for sandbox safety, timeout, or execution failures."""
 
@@ -491,6 +495,8 @@ class _WorkerBundle:
             return ns[fn_name](*call_args, **call_kwargs)
         except SandboxError:
             raise
+        except (MemoryError, RecursionError) as exc:
+            raise SandboxTimeoutError(f"Candidate exceeded memory or stack limit in {component_id}.{fn_name}") from exc
         except Exception as exc:
             raise SandboxError(f"Runtime exception in {component_id}.{fn_name}: {exc}") from exc
 
@@ -570,7 +576,7 @@ class _Worker:
             )
         except OSError as exc:
             workdir.cleanup()
-            raise SandboxError("Could not launch isolated interpreter") from exc
+            raise ScorerUnavailable("Could not launch isolated interpreter") from exc
         self.close = weakref.finalize(self, _terminate_worker, self.process, workdir)
         self.reader = self.process.stdout.fileno()
         self.writer = self.process.stdin.fileno()
@@ -584,7 +590,7 @@ class _Worker:
             self.cpu_watermark = ready["cpu_total"]
         except (OSError, EOFError, ValueError, KeyError, SandboxError) as exc:
             self.close()
-            raise SandboxError("Isolated interpreter failed during startup") from exc
+            raise ScorerUnavailable("Isolated interpreter failed during startup") from exc
 
     def _charge_until(self, total):
         charge_subprocess_cpu(max(0.0, total - self.cpu_watermark))
@@ -646,13 +652,16 @@ class _Worker:
                 self._charge_until(self.process.cpu_sec)
                 if isinstance(exc, TimeoutError) or self.process.returncode == -signal.SIGXCPU:
                     raise SandboxTimeoutError(f"Worker exceeded {timeout:g}s deadline") from exc
+                if isinstance(exc, (EOFError, OSError)):
+                    raise ScorerUnavailable("Evaluator worker disconnected") from exc
                 raise SandboxError("Worker exited or returned an invalid response") from exc
             except BaseException:
                 self.close()
                 self._charge_until(self.process.cpu_sec)
                 raise
             if "error" in result:
-                kind = {"SandboxTimeoutError": SandboxTimeoutError, "SandboxSecurityError": SandboxSecurityError,
+                kind = {"MemoryError": SandboxTimeoutError, "RecursionError": SandboxTimeoutError,
+                        "SandboxTimeoutError": SandboxTimeoutError, "SandboxSecurityError": SandboxSecurityError,
                         "SandboxOutputError": SandboxOutputError}
                 raise kind.get(result["kind"], SandboxError)(result["error"])
             return result

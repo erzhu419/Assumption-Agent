@@ -33,6 +33,7 @@ __all__ = [
     "VerifierVerdict",
     "WithdrawalTicket",
     "FlatArchiveSymmetricAgent",
+    "SelectiveFlatArchiveAgent",
     "HegelCEPREngine",
     "MonolithicHelperAgent",
     "NativeClassicalAgent",
@@ -48,7 +49,7 @@ def __getattr__(name: str):
 
         return run_benchmark
     if name in {
-        "FlatArchiveSymmetricAgent", "HegelCEPREngine", "MonolithicHelperAgent",
+        "SelectiveFlatArchiveAgent", "FlatArchiveSymmetricAgent", "HegelCEPREngine", "MonolithicHelperAgent",
         "NativeClassicalAgent", "TraceEvoHarnessAgent",
     }:
         from cepr_drift import engine

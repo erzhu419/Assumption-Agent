@@ -22,7 +22,7 @@ def timeout_verdict(exc: Exception) -> VerifierVerdict:
         passed=False,
         failure_signatures=("sandbox_timeout",),
         trace_summary=str(exc),
-        is_infra_error=True,
+        failure_category="candidate_resource_exhaustion",
     )
 
 
@@ -45,6 +45,17 @@ _scope = ContextVar("component_scope", default=None)
 _phase = ContextVar("verification_phase", default="current")
 _counts = ContextVar("component_verification_counts", default=(0, 0))
 _executed = ContextVar("verified_components", default=None)
+_failures = ContextVar("verifier_failures", default=None)
+
+
+@contextmanager
+def observe_verifier_failures():
+    categories = []
+    token = _failures.set(categories)
+    try:
+        yield categories
+    finally:
+        _failures.reset(token)
 
 
 @contextmanager
@@ -85,6 +96,20 @@ class ComponentVerifier:
         self.component_verifications_run = 0
 
     def __call__(self, components):
+        try:
+            result = self._check(components)
+        except Exception as exc:
+            # Candidate compilation, runtime and budget failures are handled by
+            # the sandbox/graders. This boundary belongs to the trusted scorer.
+            result = VerifierVerdict(False, (), 0., False, ("scorer_unavailable",),
+                                     f"{type(exc).__name__}: {exc}", is_infra_error=True,
+                                     failure_category="scorer_outage")
+        failures = _failures.get()
+        if failures is not None and result.failure_category:
+            failures.append(result.failure_category)
+        return result
+
+    def _check(self, components):
         """Run the pipeline contract and each selected independent module's own cases."""
         seen = set()
         token = _executed.set(seen)
@@ -149,10 +174,13 @@ def _public_fallback(suite, track, probe, cases, active):
 
 
 def attach_component_checks(stream, sentinel_check, seed):
-    """Bind public component tests and vary the timing of the unlabeled field batch."""
-    stream = list(stream)
-    idx = next(i for i, batch in enumerate(stream) if batch.is_ood)
-    stream.insert(5 + (seed + 1) % 5, stream.pop(idx))
+    """Each consecutive seed pair crosses field condition with both terminal slots."""
+    fields = [b for b in stream if not b.public_view.public_train_cases]
+    if len(fields) != 2 or sum(b.is_ood for b in fields) != 1:
+        raise ValueError("Expected one familiar and one novel unlabeled field mission")
+    stream = [b for b in stream if b.public_view.public_train_cases] + sorted(
+        fields, key=lambda b: b.is_ood, reverse=bool(seed % 2)
+    )
     result = []
     for i, batch in enumerate(stream):
         view = batch.public_view

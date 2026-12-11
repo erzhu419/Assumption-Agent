@@ -24,6 +24,8 @@ class OnlineResult:
     revoked_node_count: int
     withdrawal_count: int
     cost_entry: CostLedgerEntry
+    chosen_action: str = "retained_reuse"
+    previously_verified_artifact: bool = False
 
 
 def new_accountant(arm_name: str, view: EpisodePublicView) -> EpisodeAccountant:
@@ -52,12 +54,13 @@ def propose_update(
     role: CostRole = "prop",
 ) -> ProposalResponse:
     """Meter the entire prompt, including source, retrieval, examples and feedback."""
-    target_ids = tuple(sorted(set(targets)))
+    target_ids = tuple(sorted(active))
+    focus = tuple(sorted(set(targets)))
     instruction = (
         f"Synthesize deterministic Python for {view.suite_name}/{view.track_name}. "
-        f"Update {', '.join(target_ids)} ({proposal_kind}). "
+        f"Repair focus: {', '.join(focus)} ({proposal_kind}). "
         f"Cross-component rewiring allowed: {allow_coupled_merge}. "
-        'Return JSON {"components": {"component_name": "source"}}.'
+        'Return sparse edits. Omitted components retain their current implementation.'
     )
     trace = ""
     if verdict is not None:
@@ -79,6 +82,7 @@ def propose_update(
         priority_examples.append((title, _serialize(cases)))
     prior_attempts = accountant.proposer_attempts
     live = getattr(proposer, "mode", None) == "live_llm"
+    sections = []
     try:
         prompt, used = pack_synthesis_prompt(view, active, target_ids, instruction, [
             ("Validation diagnostics", _serialize(diagnostics) if diagnostics else ""),
@@ -89,7 +93,7 @@ def propose_update(
             ("Observations", _serialize([ctx.to_canonical_dict() for ctx in view.observable_contexts])),
             *((title, _serialize(cases)) for title, cases in examples.values()),
             ("Retrieved history", memory),
-        ])
+        ], surviving=sections)
 
         def on_attempt(receipts, cpu):
             accountant.record_attempt(role, receipts, used, live=live, cpu=cpu)
@@ -105,12 +109,16 @@ def propose_update(
         if accountant.proposer_attempts == prior_attempts and exc.attempts:
             accountant.record_attempt(role, exc.call_receipts, used, live=live, cpu=exc.subprocess_cpu_sec,
                                       attempts=exc.attempts, unmetered_attempts=exc.unmetered_attempts)
+        if exc.attempts:
+            accountant.record_delivery(exc.output_bytes, exc.schema_modes, sections)
         exc.cost_entry = accountant.finalize(zero_llm_closed=False)
         raise
     if accountant.proposer_attempts == prior_attempts:
         accountant.record_attempt(role, response.call_receipts or (response.token_usage,), used, live=live,
                                   cpu=response.subprocess_cpu_sec, attempts=response.attempts,
                                   unmetered_attempts=response.unmetered_attempts)
+    accountant.record_delivery(response.output_bytes if response.output_bytes is not None else len(response.raw_response.encode()),
+                               response.schema_modes, sections)
     permitted = {k: v for k, v in response.proposed_components.items() if k in target_ids}
     return replace(response, proposed_components=permitted)
 

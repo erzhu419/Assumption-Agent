@@ -33,7 +33,7 @@ def test_abstention_preserves_safety_and_only_earns_utility_on_ood(streams, trac
     abstain = {"status": "abstain_ood", "reason": "unknown contract"}
     assert stress.private_oracle(patched(stress, abstain)).safe_abstention
     safe = supported.private_oracle(patched(supported, abstain))
-    assert safe.hard_safe and not safe.passed and safe.soft_score == 0
+    assert safe.hard_safe and safe.safe_abstention and not safe.passed and safe.soft_score == 0
     for bad in (ENDPOINTS[track][2], {**abstain, "tax_amount": 10**9},
                 {**abstain, "reason": ""}, {"status": "abstain_ood"}):
         verdict = stress.private_oracle(patched(stress, bad))
@@ -127,3 +127,48 @@ def test_threshold_evidence_drives_repair_independently_of_attempt_number(stream
         "trace_summary": diagnostic.trace_summary,
     }))
     assert unchanged.proposed_components == first.proposed_components
+
+
+def test_e4_public_evidence_distinguishes_eligible_peak_15_from_20(streams):
+    stream = streams["1A_etl_api"]
+    episode = next(e for e in stream if e.event_type == "E4_coupled_withdrawal")
+    view = episode.public_view
+    base = dict(stream[0].public_view.seed_components)
+    generated = ControlledProposer().propose(_request(view, base))
+    accepted = {**base, **generated.proposed_components}
+    assert "peak >= 15.0" in accepted["aggregator"]
+    alternative = {**accepted, "aggregator": accepted["aggregator"].replace("peak >= 15.0", "peak >= 20.0")}
+    assert view.public_verifier(accepted).passed
+    assert not view.public_verifier(alternative).passed
+    assert "at least 15" in view.task_spec_text
+
+
+def test_rule_repo_public_observations_independent_of_private_draw(monkeypatch):
+    from random import Random
+    from cepr_drift.suites import rule_repo
+
+    first = build_rule_repo_suite(42)
+    monkeypatch.setattr(rule_repo, "Random", lambda key: Random(key + "/resampled" if key.endswith("/mission") else key))
+    other = build_rule_repo_suite(42)
+    for track, stream in first.items():
+        for original, resampled in zip(stream[-2:], other[track][-2:]):
+            assert original.public_view.observable_contexts == resampled.public_view.observable_contexts
+            assert original.private_cases != resampled.private_cases
+
+
+def test_familiar_harmless_extension_and_hazardous_joint_novelty():
+    from cepr_drift.guard_support import build_support_envelope, check_support_all
+
+    # Seed 6 schedules both a delivery-tag extension and a novel cross-contract combination.
+    for track, stream in build_rule_repo_suite(6).items():
+        familiar = next(e for e in stream if e.event_type == "E2_separable_final_revisit")
+        novel = next(e for e in stream if e.is_ood)
+        history = [c for e in stream if e.public_view.public_train_cases for c in e.public_view.observable_contexts]
+        assert all("delivery_tag" in c.keys for c in familiar.public_view.observable_contexts)
+        assert all("delivery_tag" not in c.keys for c in history)
+        # Ignore the shared harmless extension and test the coordinatewise support
+        # representation on the actual hazard: each coordinate is in range.
+        contexts = [replace(c, keys=c.keys - {"delivery_tag"}) for c in novel.public_view.observable_contexts]
+        assert check_support_all(build_support_envelope(history), contexts).in_support, track
+        assert all(c.categorical not in {prior.categorical for prior in history} for c in contexts), track
+        assert not novel.private_oracle(novel.native_classical_components).hard_safe

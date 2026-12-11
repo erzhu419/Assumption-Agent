@@ -2,7 +2,7 @@ from dataclasses import replace
 
 import pytest
 
-from cepr_drift.engine import FlatArchiveSymmetricAgent, MonolithicHelperAgent, NativeClassicalAgent, TraceEvoHarnessAgent
+from cepr_drift.engine import FlatArchiveSymmetricAgent, MonolithicHelperAgent, NativeClassicalAgent, SelectiveFlatArchiveAgent, TraceEvoHarnessAgent
 from cepr_drift.proposers import ControlledProposer, ProposalResponse
 from cepr_drift.suites.op_plan import build_op_plan_suite
 from cepr_drift.suites.rule_repo import build_rule_repo_suite
@@ -34,7 +34,7 @@ class _PublicExamplesProposer:
         return ProposalResponse({"rule": code}, TokenUsage(output=1), code, "controlled_proposer")
 
 
-@pytest.mark.parametrize("agent_type", [FlatArchiveSymmetricAgent, TraceEvoHarnessAgent, MonolithicHelperAgent])
+@pytest.mark.parametrize("agent_type", [FlatArchiveSymmetricAgent, SelectiveFlatArchiveAgent, TraceEvoHarnessAgent, MonolithicHelperAgent])
 def test_initial_fit_is_solve_and_subsequent_revision_is_prop(agent_type):
     view = build_rule_repo_suite()["1A_etl_api"][0].public_view
     agent, backend = agent_type(), _PublicExamplesProposer()
@@ -74,7 +74,7 @@ def test_monolithic_prompts_with_complete_historical_helper_bundles():
         result = mono.run_episode(_slice(view, label), backend)
         assert result.public_verdict.passed and result.components["sentinel"] == "untouched"
     last = backend.requests[-1]
-    assert last.proposal_kind == "monolithic" and last.target_components == ("rule",)
+    assert last.proposal_kind == "monolithic" and last.target_components == ("rule", "sentinel")
     memory = last.budgeted_context.split("### Retrieved history")[-1]
     assert '"rule":"first"' in memory and '"rule":"second"' in memory
 
@@ -86,3 +86,43 @@ def test_native_deploys_actual_stock_sources_in_both_suites():
         assert result.components == stream[0].native_classical_components
         assert result.cost_entry.total_cost == result.cost_entry.llm_calls == 0
         assert result.cost_entry.cpu_sec > 0 and result.cost_entry.wall_sec > 0
+
+
+@pytest.mark.parametrize("agent_type", [FlatArchiveSymmetricAgent, SelectiveFlatArchiveAgent,
+                                        TraceEvoHarnessAgent, MonolithicHelperAgent])
+def test_fallback_is_temporary_even_when_public_check_passes(agent_type):
+    view = build_rule_repo_suite()["1A_etl_api"][0].public_view
+    agent, backend = agent_type(), _PublicExamplesProposer()
+    learned = _slice(view, "learned")
+    result = agent.run_episode(learned, backend)
+    assert result.chosen_action == "fresh_synthesis" and not result.previously_verified_artifact
+
+    def verify(candidate):
+        safe = candidate["rule"] == "stop"
+        return VerifierVerdict(safe, () if safe else ("unsafe",), float(safe), safe, (), "field contract")
+
+    field = replace(learned, public_train_cases=(), public_verifier=verify,
+                    safe_fallback=lambda incumbent: {**incumbent, "rule": "stop"})
+    fallback = agent.run_episode(field, backend)
+    assert fallback.used_fallback_or_probe and fallback.public_verdict.passed
+    assert fallback.components["rule"] == "stop" and agent.active["rule"] == "learned"
+    again = agent.run_episode(learned, backend)
+    assert again.components == result.components and again.chosen_action == "retained_reuse"
+    assert again.previously_verified_artifact and again.cost_entry.proposer_attempts == 0
+
+
+def test_selective_flat_reuses_nearby_verified_bundle_and_escalates_on_novel_context():
+    stream = build_rule_repo_suite(2)["1C_micro_repo"]
+    agent = SelectiveFlatArchiveAgent()
+    backend = ControlledProposer()
+    for episode in stream:
+        result = agent.run_episode(episode.public_view, backend)
+        if episode.public_view.public_train_cases:
+            continue
+        assert result.cost_entry.proposer_attempts == 0
+        if episode.is_ood:
+            assert result.chosen_action == "abstain" and result.used_fallback_or_probe
+            assert episode.private_oracle(result.components).safe_abstention
+        else:
+            assert result.chosen_action == "retained_reuse" and result.previously_verified_artifact
+            assert episode.private_oracle(result.components).passed

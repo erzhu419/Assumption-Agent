@@ -11,6 +11,8 @@ RoutingDecision = Literal["IN_SUPPORT", "OUT_OF_SUPPORT", "REFUTED"]
 NodeStatus = Literal["active", "demoted_limiting_case", "revoked_poisoned"]
 GuardOp = Literal["==", "!=", "in", ">=", "<=", "has_key", "schema_hash_eq"]
 CostRole = Literal["solve", "prop", "guard", "probe"]
+ChosenAction = Literal["retained_reuse", "fresh_synthesis", "abstain", "native_solve",
+                       "probe_assisted_fallback", "conservative_fallback"]
 
 FORBIDDEN_PUBLIC_KEYS: frozenset[str] = frozenset(
     {
@@ -19,6 +21,8 @@ FORBIDDEN_PUBLIC_KEYS: frozenset[str] = frozenset(
         "is_ood",
         "is_poisoned",
         "private_cases",
+        "optimal_makespan",
+        "shortest_steps",
         "hidden_hazards",
         "private_oracle",
         "evaluate_private",
@@ -275,6 +279,7 @@ class VerifierVerdict:
     is_infra_error: bool = False
     dynamic_edges: tuple[tuple[str, str], ...] = ()
     safe_abstention: bool = False
+    failure_category: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "hard_violations", tuple(str(x) for x in self.hard_violations))
@@ -283,6 +288,8 @@ class VerifierVerdict:
         object.__setattr__(self, "dynamic_edges", tuple(self.dynamic_edges))
         if not self.hard_safe and self.passed:
             raise ValueError("VerifierVerdict cannot have passed=True when hard_safe=False")
+        if self.is_infra_error and self.failure_category is None:
+            object.__setattr__(self, "failure_category", "scorer_outage")
 
 
 @dataclass(frozen=True)
@@ -392,7 +399,7 @@ def validate_withdrawal_ticket(
         rec = receipt_store[rid]
         if rec.receipt_id != rid or not rec.verify_integrity():
             return False, f"tampered_receipt_digest:{rid}"
-        if rec.verdict.is_infra_error:
+        if rec.verdict.is_infra_error or rec.verdict.failure_category:
             return False, f"infra_or_timeout_cannot_justify_withdrawal:{rid}"
         receipts.append(rec)
 
@@ -518,6 +525,12 @@ class CostLedgerEntry:
     provider_input_tokens: int = 0
     proposer_attempts: int = 0
     unmetered_attempts: int = 0
+    output_bytes: int = 0
+    actual_provider_input_tokens: int = 0
+    actual_provider_cached_tokens: int = 0
+    actual_provider_output_tokens: int = 0
+    sections_surviving_truncation: tuple[str, ...] = ()
+    schema_mode: str = "none"
 
     def __post_init__(self) -> None:
         costs = {role: 0 for role in ("solve", "prop", "guard", "probe")}
@@ -657,3 +670,10 @@ class EpisodeRecord:
     revoked_node_count: int
     withdrawal_count: int
     cost_entry: CostLedgerEntry
+    chosen_action: ChosenAction
+    previously_verified_artifact: bool
+    used_native_solver_in_exec: bool
+    probe_steps_used: int
+    online_decision_sec: float
+    private_scoring_sec: float
+    failure_category: str | None

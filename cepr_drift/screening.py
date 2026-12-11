@@ -41,7 +41,7 @@ def check_slice_identifiability(
         )
 
     cand_verdict = val_slice_verifier(candidate_components)
-    if cand_verdict.is_infra_error:
+    if cand_verdict.is_infra_error or cand_verdict.failure_category == "candidate_resource_exhaustion":
         return IdentifiabilityResult(False, "validation_unavailable", 0., 0., 0., cand_verdict)
     if not cand_verdict.hard_safe:
         return IdentifiabilityResult(
@@ -74,7 +74,7 @@ def check_slice_identifiability(
         )
 
     base_verdict = val_slice_verifier(parent_or_baseline_components)
-    if base_verdict.is_infra_error:
+    if base_verdict.is_infra_error or base_verdict.failure_category == "candidate_resource_exhaustion":
         return IdentifiabilityResult(False, "validation_unavailable", cand_verdict.soft_score,
                                      0., 0., base_verdict)
     delta = cand_verdict.soft_score - base_verdict.soft_score
@@ -290,7 +290,7 @@ def evaluate_tiered_retention(
         routed_bundle = eval_bundle_for_contexts_fn(anchor.contexts)
         verdict = anchor.anchor_verifier(routed_bundle)
 
-        if verdict.is_infra_error:
+        if verdict.is_infra_error or verdict.failure_category == "candidate_resource_exhaustion":
             return RetentionGateResult(False, "anchor_verification_unavailable", (), 0.0,
                                        (), (), (), checked)
         if not verdict.hard_safe:

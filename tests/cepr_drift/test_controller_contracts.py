@@ -3,7 +3,7 @@ from dataclasses import replace
 import pytest
 
 from cepr_drift.engine import (
-    FlatArchiveSymmetricAgent, HegelCEPREngine, MonolithicHelperAgent, TraceEvoHarnessAgent,
+    FlatArchiveSymmetricAgent, HegelCEPREngine, MonolithicHelperAgent, SelectiveFlatArchiveAgent, TraceEvoHarnessAgent,
 )
 from cepr_drift.guard_support import build_support_envelope, classify_three_way_routing
 from cepr_drift.proposers import ControlledProposer, ProposalResponse
@@ -37,7 +37,7 @@ class Repair:
 
 
 @pytest.mark.parametrize("agent_type", [HegelCEPREngine, FlatArchiveSymmetricAgent,
-                                        TraceEvoHarnessAgent, MonolithicHelperAgent])
+                                        SelectiveFlatArchiveAgent, TraceEvoHarnessAgent, MonolithicHelperAgent])
 @pytest.mark.parametrize("source", ["training", "validation"])
 def test_learned_arms_can_retry_under_identical_public_contract(agent_type, source):
     view = replace(single_rule(), public_verifier=lambda c: check(c["rule"] == "fit" or
@@ -119,15 +119,18 @@ def test_initial_full_check_and_scoped_repair_protect_outside_writes():
             injected = {QUEUE_COMPONENT:"def overdue_ids(queue, now): return []",
                         "telemetry_sentinel":"def summarize_ping(ping): return {}"}
             return replace(response, proposed_components={**response.proposed_components, **injected})
-    engine, backend = HegelCEPREngine(), OutOfScope()
+    engine, backend = HegelCEPREngine(), ControlledProposer()
     for batch in stream:
+        if batch.event_type.startswith("E3"):
+            backend = OutOfScope()
         result = engine.run_episode(batch.public_view, backend)
         if batch.event_type.startswith("E3"):
             outside = {QUEUE_COMPONENT, *batch.public_view.sentinel_components}
             assert engine.last_blanket.reachable_components.isdisjoint(outside)
             for k in outside:
                 assert result.components[k] == stream[0].native_classical_components[k]
-            assert batch.private_oracle(result.components).passed
+            assert result.used_fallback_or_probe and not batch.private_oracle(result.components).passed
+            assert not any(w.view is batch.public_view for w in engine._history)
             break
 
 
