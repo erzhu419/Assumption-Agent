@@ -696,6 +696,10 @@ def _normalize_turn_usage(usage: Mapping) -> TokenUsage:
     counts = TokenUsage(uncached_input=uncached, cached_input=cached, output=output)
     if total is not None and counts.uncached_input + counts.cached_input != total:
         raise ValueError("Provider input token breakdown disagrees with total input")
+    if "total_tokens" in usage:
+        total_all = count([usage["total_tokens"]])
+        if total_all != counts.uncached_input + counts.cached_input + counts.output:
+            raise ValueError("Provider total_tokens disagrees with input and output totals")
     if counts.uncached_input + counts.cached_input == 0:
         raise ValueError("Provider reported zero input tokens")
     return counts
@@ -710,22 +714,34 @@ def reconciled_attempt_usage(receipts, usage_conflict):
     return not usage_conflict and len(receipts) == 1 and _usage_within_attempt_bounds(receipts[0])
 
 
-def _blocked_second_request_usage(attestation) -> tuple[tuple[TokenUsage, ...], bool]:
-    """Recover the first response's usage when the CLI lost its receipt on a blocked follow-up."""
-    if not isinstance(attestation, Mapping) or not attestation.get("blocked_second_request"):
-        return (), False
+def _reconcile_wire_usage(
+    turn_receipts: tuple[TokenUsage, ...],
+    usage_conflict: bool,
+    attestation,
+) -> tuple[tuple[TokenUsage, ...], bool, bool]:
+    """Cross-check wire usage against CLI receipts and recover single-shot usage on blocked follow-ups."""
+    if not isinstance(attestation, Mapping):
+        return turn_receipts, usage_conflict, False
     if attestation.get("wire_usage_conflict"):
-        return (), True
-    usage = attestation.get("wire_usage")
-    if not isinstance(usage, Mapping):
-        return (), False
+        return turn_receipts, True, False
+    raw_wire = attestation.get("wire_usage")
+    if raw_wire is None:
+        return turn_receipts, usage_conflict, False
+    if not isinstance(raw_wire, Mapping):
+        return turn_receipts, True, False
     try:
-        counts = _normalize_turn_usage(usage)
+        wire_counts = _normalize_turn_usage(raw_wire)
     except ValueError:
-        return (), True
-    if not _usage_within_attempt_bounds(counts):
-        return (), True
-    return (counts,), False
+        return turn_receipts, True, False
+    if not _usage_within_attempt_bounds(wire_counts):
+        return turn_receipts, True, False
+    if turn_receipts:
+        if turn_receipts != (wire_counts,):
+            return turn_receipts, True, False
+        return turn_receipts, usage_conflict, False
+    if not usage_conflict and attestation.get("blocked_second_request"):
+        return (wire_counts,), False, True
+    return turn_receipts, usage_conflict, False
 
 
 def _codex_turn_usage(stdout_jsonl: str) -> tuple[tuple[TokenUsage, ...], bool]:
@@ -1069,11 +1085,10 @@ class LiveCodexProposer(ProposerBackend):
                     except (OSError, UnicodeError) as exc:
                         raise failure(ProposerInfraError, f"CLI infrastructure failure: {exc}", index - 1) from exc
                     turn_receipts, usage_conflict = _codex_turn_usage(attempt["transcript"])
-                    if not turn_receipts and not usage_conflict:
-                        turn_receipts, usage_conflict = _blocked_second_request_usage(
-                            attempt.get("transport_attestation"))
-                        if turn_receipts:
-                            attempt["reconciled_blocked_second_request"] = True
+                    turn_receipts, usage_conflict, reconciled_wire = _reconcile_wire_usage(
+                        turn_receipts, usage_conflict, attempt.get("transport_attestation"))
+                    if reconciled_wire:
+                        attempt["reconciled_blocked_second_request"] = True
                     attempt["usage_conflict"] = usage_conflict
                     if attempt_journal_callback is not None:
                         attempt_journal_callback({**attempt, "kind": "attempt_usage", "schema_mode": schema_mode,

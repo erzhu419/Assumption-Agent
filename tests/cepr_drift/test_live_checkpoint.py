@@ -595,6 +595,15 @@ def test_blocked_followup_settles_first_generation_and_replays(
     pytest.param([{"input_tokens": 12, "output_tokens": 1}], False, None, False, id="no-blocked-followup"),
     pytest.param([{"input_tokens": 12, "output_tokens": 1}], True, {"input_tokens": -1, "output_tokens": 1},
                  False, id="cli-usage-conflict"),
+    pytest.param([{"input_tokens": 10, "output_tokens": 2}, []], True, None, True, id="wire-type-change-dict-then-list"),
+    pytest.param([[], {"input_tokens": 10, "output_tokens": 2}], True, None, True, id="wire-type-change-list-then-dict"),
+    pytest.param([{"input_tokens": 10, "output_tokens": 2, "total_tokens": 13}], True, None, False, id="wire-total-tokens-mismatch"),
+    pytest.param([{"input_tokens": 10, "output_tokens": 2}, {"input_tokens": 10, "output_tokens": 3}],
+                 True, {"input_tokens": 10, "output_tokens": 2}, True, id="cli-receipt-cannot-mask-wire-conflict"),
+    pytest.param([{"input_tokens": 10, "output_tokens": 8193}],
+                 True, {"input_tokens": 10, "output_tokens": 2}, False, id="cli-receipt-cannot-mask-over-budget-wire"),
+    pytest.param([{"input_tokens": 10, "output_tokens": 4}],
+                 True, {"input_tokens": 10, "output_tokens": 2}, False, id="cli-receipt-disagrees-with-wire"),
 ])
 def test_wire_fallback_requires_block_and_valid_evidence(
         tmp_path, monkeypatch, live_stream, dispatch_stream, usages, blocked, cli_usage, wire_conflict):
@@ -608,15 +617,15 @@ def test_wire_fallback_requires_block_and_valid_evidence(
     report = run_benchmark(**live_stream, checkpoint_jsonl=path)
     assert report["status"] == "halted_integrity_failure" and not report["integrity_ok"]
     [attempt] = _read_journal(path, episodes=1, attempts=1)
-    assert attempt["usage"] == [] and "reconciled_blocked_second_request" not in attempt
+    assert "reconciled_blocked_second_request" not in attempt
     attestation = attempt["transport_attestation"]
     assert attestation["blocked_second_request"] is blocked
-    assert attestation["wire_usage"] == usages[0] and attestation["wire_usage_conflict"] is wire_conflict
-    if blocked and usages[0] is not None:
+    expected_wire = next((u for u in usages if isinstance(u, dict)), None)
+    assert attestation["wire_usage"] == expected_wire and attestation["wire_usage_conflict"] is wire_conflict
+    if blocked and (expected_wire is not None or wire_conflict):
         assert attempt["usage_conflict"] is True
     assert report["spend"]["live_launches"] == report["spend"]["unreconciled_usage_attempts"] == 1
     assert report["spend"]["unreconciled_reservations_proxy"] == ATTEMPT_ALLOWANCE
-    assert report["spend"]["receipted_spend_proxy"] == 0
     assert run_benchmark(**live_stream, checkpoint_jsonl=path)["evidence_sha256"] == report["evidence_sha256"]
     cli.assert_called_once()
 

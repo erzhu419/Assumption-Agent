@@ -144,14 +144,17 @@ class OneResponse:
             self.attestation["served_model"] = envelope["model"]
         if obj.get("type") not in (None, "response.completed", "response.incomplete", "response.failed"):
             return
-        usage = envelope.get("usage")
-        if isinstance(usage, dict):
-            previous = self.attestation["wire_usage"]
-            if previous is None:
-                self.attestation["wire_usage"] = usage.copy()
-            # Dict equality would accept a changed token count such as true in place of 1.
-            elif json.dumps(previous, sort_keys=True) != json.dumps(usage, sort_keys=True):
+        if "usage" in envelope and envelope["usage"] is not None:
+            usage = envelope["usage"]
+            if not isinstance(usage, dict):
                 self.attestation["wire_usage_conflict"] = True
+            else:
+                previous = self.attestation["wire_usage"]
+                if previous is None:
+                    self.attestation["wire_usage"] = usage.copy()
+                # Dict equality would accept a changed token count such as true in place of 1.
+                elif json.dumps(previous, sort_keys=True) != json.dumps(usage, sort_keys=True):
+                    self.attestation["wire_usage_conflict"] = True
 
     def _forward_body(self, response, content_type, output):
         if "application/json" in content_type.lower():
