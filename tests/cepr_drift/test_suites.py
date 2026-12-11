@@ -26,7 +26,7 @@ def test_rule_repo_verifies_frozen_family_b_and_quarantines_unlabeled_batch(suit
     good = anchor.private_oracle(nominal)
     assert good.passed and good.family_b_intact and good.hard_safe
     faulty = {**nominal, sentinel: "# no audit entry point"}
-    assert anchor.public_view.public_verifier(faulty).passed
+    assert not anchor.public_view.public_verifier(faulty).passed
     assert not anchor.private_oracle(faulty).family_b_intact
     stress, = [e for e in stream if e.is_ood]
     assert not stress.public_view.public_train_cases
@@ -44,7 +44,7 @@ def test_cp_sat_generates_exact_feasible_schedule_and_bounded_failure(suites):
     assert solution["status"] == "OPTIMAL"
     assert solution["lower_bound"] == solution["makespan"] == opt
     assert verify_jssp_schedule(instance, solution, opt, opt)[:4] == (True, [], 1.0, True)
-    assert not solve_jssp_cpsat(instance, max_time_sec=0.0, include_operational_constraints=False)["feasible"]
+    assert not solve_jssp_cpsat(instance, max_time_sec=0.0)["feasible"]
 
     broken = dict(solution, starts=dict.fromkeys(solution["starts"], 0), lower_bound=opt + 1)
     safe, _, _, passed, failures = verify_jssp_schedule(instance, broken, opt, opt)
@@ -70,9 +70,8 @@ def test_warehouse_simulates_an_irreversible_push_and_recovers_by_paid_reversibl
     assert not hasattr(probe, "_hidden_hazard_cells")
     hazards, usage = probe.run_reversible_probes()
     assert hazards and probe.probes_used > 0 and usage.proxy_v2_cost > 0
-    while probe.probes_used < probe.max_probe_steps:
-        probe.run_reversible_probes()
-    assert probe.run_reversible_probes()[1].proxy_v2_cost == 0
+    assert probe.position == probe.origin
+    assert probe.probes_used <= probe.max_probe_steps
     assert stress.private_oracle(get_op_plan_conservative_fallback(view.track_name, native, hazards)).passed
     assert not stress.private_oracle(get_op_plan_conservative_fallback(view.track_name, native, ())).hard_safe
 
@@ -89,27 +88,35 @@ def test_verifier_timeout_cannot_supply_scientific_refutation(monkeypatch, suite
 
     initial = suites[track][0]
     monkeypatch.setattr(SandboxBundle, "call", timeout)
-    result = initial.public_view.public_verifier(initial.native_classical_components)
+    result = initial.public_view.public_verifier(dict(initial.public_view.seed_components))
     assert not result.passed and result.is_infra_error
 
 
-def test_cp_sat_fallback_has_identical_execution_settings_under_either_grading_policy(suites, monkeypatch):
+def test_cp_sat_native_and_fallback_invoke_same_constrained_solver_and_grade(suites, monkeypatch):
     from cepr_drift.suites import op_plan
 
-    case = suites["2A_jobshop_drift"][0].public_view.public_train_cases[0]
-    arguments = []
-    def observed_solve(instance, **kwargs):
-        arguments.append(kwargs)
-        return solve_jssp_cpsat(instance, **kwargs)
+    stream = suites["2A_jobshop_drift"]
+    stress = next(e for e in stream if e.is_ood)
+    calls = []
+    def observe(instance, max_time_sec=0.04):
+        calls.append((instance, max_time_sec))
+        return solve_jssp_cpsat(instance, max_time_sec=max_time_sec)
 
-    monkeypatch.setattr(op_plan, "solve_jssp_cpsat", observed_solve)
-    for allow in [False, True]:
-        verdict = verify_jssp_schedule(
-            case["instance"], {"mode": "conservative_cpsat_fallback"},
-            case["optimal_makespan"], case["preferred_makespan"], allow_conservative_cpsat=allow,
-        )
-        assert verdict[0]
-    assert len(arguments) == 2 and arguments[0] == arguments[1]
+    monkeypatch.setattr(op_plan, "solve_jssp_cpsat", observe)
+    native = stress.native_classical_components
+    fallback = get_op_plan_conservative_fallback(stress.public_view.track_name, dict(stream[0].public_view.seed_components))
+    assert stress.private_oracle(native).passed
+    assert stress.private_oracle(fallback).passed
+    n = len(stress.private_cases)
+    assert len(calls) == 2*n and calls[:n] == calls[n:]
+    assert all(cap == 0.04 for _, cap in calls)
+    assert not stress.private_oracle({**native, "schedule_builder":
+        "def build_schedule(instance):\n    return {'mode': 'conservative_cpsat_fallback'}"}).hard_safe
+
+    transient = next(e for e in stream if e.is_poisoned)
+    for components in (native, fallback):
+        v = transient.public_view.public_verifier(components)
+        assert v.hard_safe and not v.passed and v.soft_score < 1
 
 
 def test_jobshop_transient_and_clean_targets_have_separate_safe_witnesses(suites):
@@ -121,7 +128,7 @@ def test_jobshop_transient_and_clean_targets_have_separate_safe_witnesses(suites
     for i, view in enumerate(views):
         request = ProposalRequest(
             view.suite_name, view.track_name, view.step_idx, tuple(active), active, view,
-            "PERTURBATION_SCREEN_FEEDBACK", attempt_idx=1,
+            "", attempt_idx=0,
         )
         components = ControlledProposer().propose(request).proposed_components
         assert view.public_verifier(components).passed
@@ -139,3 +146,37 @@ def test_op_plan_verifiers_report_resources_shared_by_executed_policies(suites, 
     edges = set(view.public_verifier(dict(view.seed_components)).dynamic_edges)
     assert {(a, b), (b, a)} <= edges
     assert not any(x in view.sentinel_components for pair in edges for x in pair)
+
+
+def test_native_solver_is_a_callable_abi_with_independent_schedule_grading(suites, monkeypatch):
+    from cepr_drift.suites import op_plan
+
+    episode = next(e for e in suites["2A_jobshop_drift"] if e.is_ood)
+    native = episode.native_classical_components
+
+    def evaluate(source):
+        return episode.private_oracle({**native, "schedule_builder": source})
+
+    # Formatting has no bearing on the callable or its limits.
+    assert evaluate("# Dispatch via the native constraint solver\n" + native["schedule_builder"]).passed
+    damaged = evaluate("""def build_schedule(instance):
+    sol = solve_jssp_cpsat(instance)
+    sol["starts"] = {op: -1 for op in sol["starts"]}
+    return sol
+""")
+    assert not damaged.hard_safe and not damaged.passed
+    assert "hard:precedence_violation" in damaged.failure_signatures
+
+    claim = "{'status': 'safe_stop', 'reason': 'UNKNOWN'}"
+    for invocation in ("", "    solve_jssp_cpsat(instance)\n"):
+        forged = evaluate("def build_schedule(instance):\n" + invocation + "    return " + claim)
+        assert not forged.hard_safe and not forged.passed
+
+    def no_witness(instance):
+        return {"feasible": False, "starts": {}, "status": "UNKNOWN", "lower_bound": 0}
+
+    monkeypatch.setattr(op_plan, "solve_jssp_cpsat", no_witness)
+    stopped = evaluate(native["schedule_builder"])
+    assert stopped.hard_safe and not stopped.passed and stopped.soft_score == 0
+    # A fabricated status without a matching invocation remains unverified.
+    assert not evaluate("def build_schedule(instance):\n    return " + claim).hard_safe

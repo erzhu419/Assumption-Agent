@@ -230,6 +230,7 @@ class HypothesisNode:
     conflict_batches: tuple[int, ...] = ()
     coupled_components: tuple[str, ...] = ()
     witness_contexts: tuple[ObservableContext, ...] = ()
+    coupled_bundle_id: str = ""
 
     def __post_init__(self) -> None:
         valid_statuses = {"active", "demoted_limiting_case", "revoked_poisoned"}
@@ -273,6 +274,7 @@ class VerifierVerdict:
     family_b_intact: bool = True
     is_infra_error: bool = False
     dynamic_edges: tuple[tuple[str, str], ...] = ()
+    safe_abstention: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "hard_violations", tuple(str(x) for x in self.hard_violations))
@@ -285,7 +287,7 @@ class VerifierVerdict:
 
 @dataclass(frozen=True)
 class ProbeReceipt:
-    """Content-addressed SHA-256 verification receipt over (node_digest, input_digest, verdict)."""
+    """Content-addressed verdict binding a specific cut, deployed bundle, input, and observation time."""
 
     receipt_id: str
     node_id: str
@@ -294,54 +296,31 @@ class ProbeReceipt:
     verdict: VerifierVerdict
     step_idx: int
 
+    component_digests: dict[str, str]
+    component_node_ids: dict[str, str]
+
     @staticmethod
-    def compute_receipt_id(
-        node_digest: str,
-        input_digest: str,
-        verdict: VerifierVerdict,
-    ) -> str:
-        return canonical_sha256(
-            {
-                "node_digest": node_digest,
-                "input_digest": input_digest,
-                "hard_safe": verdict.hard_safe,
-                "hard_violations": list(verdict.hard_violations),
-                "soft_score": round(verdict.soft_score, 6),
-                "passed": verdict.passed,
-                "failure_signatures": list(verdict.failure_signatures),
-                "is_infra_error": verdict.is_infra_error,
-                "family_b_intact": verdict.family_b_intact,
-                "trace_summary": verdict.trace_summary,
-                "dynamic_edges": sorted(verdict.dynamic_edges),
-            }
-        )
+    def compute_receipt_id(node_id: str, node_digest: str, component_digests: Mapping[str, str],
+                           input_digest: str, step_idx: int, verdict: VerifierVerdict) -> str:
+        from dataclasses import asdict
+        return canonical_sha256([node_id, node_digest, dict(sorted(component_digests.items())),
+                                 input_digest, step_idx, asdict(verdict)])
 
     @classmethod
-    def create(
-        cls,
-        node_id: str,
-        node_digest: str,
-        input_digest: str,
-        verdict: VerifierVerdict,
-        step_idx: int,
-    ) -> ProbeReceipt:
-        rid = cls.compute_receipt_id(node_digest=node_digest, input_digest=input_digest, verdict=verdict)
-        return cls(
-            receipt_id=rid,
-            node_id=node_id,
-            node_digest=node_digest,
-            input_digest=input_digest,
-            verdict=verdict,
-            step_idx=int(step_idx),
-        )
+    def create(cls, node_id: str, node_digest: str, input_digest: str, verdict: VerifierVerdict,
+               step_idx: int, component_digests: Mapping[str, str],
+               component_node_ids: Mapping[str, str]) -> ProbeReceipt:
+        digests = dict(sorted(component_digests.items()))
+        rid = cls.compute_receipt_id(node_id, node_digest, digests, input_digest, step_idx, verdict)
+        return cls(rid, node_id, node_digest, input_digest, verdict, step_idx, digests, dict(component_node_ids))
 
     def verify_integrity(self) -> bool:
-        expected = self.compute_receipt_id(
-            node_digest=self.node_digest,
-            input_digest=self.input_digest,
-            verdict=self.verdict,
-        )
-        return self.receipt_id == expected
+        if (set(self.component_node_ids) != set(self.component_digests)
+                or self.node_id != canonical_sha256([self.component_node_ids, self.component_digests])):
+            return False
+        return self.receipt_id == self.compute_receipt_id(
+            self.node_id, self.node_digest, self.component_digests, self.input_digest,
+            self.step_idx, self.verdict)
 
 
 @dataclass(frozen=True)
@@ -413,6 +392,21 @@ def validate_withdrawal_ticket(
         receipts.append(rec)
 
     r_prior, r_pres, r_fail, r_new = receipts
+
+    cut = set(ticket.withdrawn_cut)
+    if len(cut) < 2 or len(cut) != len(ticket.withdrawn_cut) or any(
+            set(r.component_digests) != cut for r in receipts):
+        return False, "withdrawn_cut_component_mismatch"
+    if any(type(r.step_idx) is not int or r.step_idx < 0 for r in receipts):
+        return False, "invalid_receipt_chronology"
+    if not (r_prior.step_idx < ticket.step_idx == r_pres.step_idx == r_fail.step_idx == r_new.step_idx):
+        return False, "invalid_receipt_chronology"
+    if r_prior.component_digests != r_fail.component_digests or r_prior.node_id != r_fail.node_id:
+        return False, "prior_cut_identity_mismatch"
+    if r_pres.component_digests != r_prior.component_digests:
+        return False, "preserved_cut_component_mismatch"
+    if any(r_new.component_digests[k] == r_fail.component_digests[k] for k in cut):
+        return False, "identical_replacement_cut"
 
     # 1. Same prior modular cut must be tested in rho_prior (passed) and rho_fail (failed).
     if r_prior.node_digest != r_fail.node_digest:
@@ -498,6 +492,9 @@ class CostLedgerEntry:
     context_tokens_used: int
     context_budget_cap: int
     usage_receipts: tuple[tuple[CostRole, TokenUsage], ...] = ()
+    provider_input_tokens: int = 0
+    proposer_attempts: int = 0
+    unmetered_attempts: int = 0
 
     def __post_init__(self) -> None:
         costs = {role: 0 for role in ("solve", "prop", "guard", "probe")}
@@ -545,12 +542,16 @@ class EpisodePublicView:
     public_verifier: Callable[[Mapping[str, str]], VerifierVerdict]
     val_slice_verifier: Optional[Callable[[Mapping[str, str]], VerifierVerdict]] = None
     probe_interface: Optional[Any] = None
+    twin_contexts: tuple[ObservableContext, ...] = ()
+    twin_verifier: Optional[Callable[[Mapping[str, str]], VerifierVerdict]] = None
+    safe_fallback: Optional[Callable[[Mapping[str, str]], dict[str, str]]] = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "observable_contexts", tuple(self.observable_contexts))
         object.__setattr__(self, "public_train_cases", tuple(self.public_train_cases))
         object.__setattr__(self, "public_val_slices", tuple(self.public_val_slices))
         object.__setattr__(self, "feasible_twin_cases", tuple(self.feasible_twin_cases))
+        object.__setattr__(self, "twin_contexts", tuple(self.twin_contexts))
         object.__setattr__(self, "component_interfaces", tuple(self.component_interfaces))
         object.__setattr__(self, "seed_components", tuple(self.seed_components))
         object.__setattr__(self, "sentinel_components", frozenset(self.sentinel_components))
@@ -573,18 +574,34 @@ class EpisodePublicView:
                 if item.keys & FORBIDDEN_PUBLIC_KEYS:
                     raise AssertionError("Leaked forbidden key in observable descriptor")
 
-        check_keys((self.observable_contexts, self.public_train_cases, self.public_val_slices, self.feasible_twin_cases))
+        check_keys((self.observable_contexts, self.twin_contexts, self.public_train_cases,
+                    self.public_val_slices, self.feasible_twin_cases))
 
     def input_digest(self) -> str:
-        return canonical_sha256(
-            {
-                "suite": self.suite_name,
-                "track": self.track_name,
-                "contexts": [c.to_canonical_dict() for c in self.observable_contexts],
-                "train_count": len(self.public_train_cases),
-                "train_cases": self.public_train_cases,
-            }
-        )
+        # Confirmation identity is the observed operational input, independent
+        # of annotations, expected labels, batch order and order-insensitive rows.
+        inputs = [operational_payload(case) for case in self.public_train_cases]
+        return canonical_sha256([self.suite_name, self.track_name, sorted(map(canonical_sha256, inputs)),
+                                 [] if inputs else sorted(c.digest() for c in self.observable_contexts)])
+
+
+def operational_payload(case: Any) -> Any:
+    def normalize(obj, key=""):
+        if isinstance(obj, Mapping):
+            return {k: normalize(v, k) for k, v in obj.items()
+                    if k not in {"comment", "note", "notes", "memo", "migration_note", "distractor_note"}
+                    and not k.endswith(("_note", "_comment"))}
+        if isinstance(obj, (list, tuple)):
+            seq = [normalize(v) for v in obj]
+            if key in {"rows", "records", "items", "events", "jobs", "walls", "ice", "hazards"}:
+                seq.sort(key=canonical_sha256)
+            return seq
+        return obj
+    if isinstance(case, Mapping):
+        for key in ("input", "instance", "grid_spec", "grid"):
+            if key in case:
+                return normalize(case[key])
+    return normalize(case)
 
 
 @dataclass(frozen=True)

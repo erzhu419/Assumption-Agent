@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 import json
+from itertools import combinations
 import re
 
 from cepr_drift._agents import (
@@ -14,7 +15,7 @@ from cepr_drift.accounting import EpisodeAccountant
 from cepr_drift.blanket import compute_dependency_blanket, extract_ast_impact_edges
 from cepr_drift.guard_support import (
     build_support_envelope, classify_three_way_routing, evaluate_guard,
-    induce_guard,
+    induce_guard, check_support_all,
 )
 from cepr_drift.proposers import ProposerBackend
 from cepr_drift.sandbox import code_sha256
@@ -22,6 +23,7 @@ from cepr_drift.screening import (
     RetentionAnchor, RetentionGateResult, check_feasible_twin_soundness, check_slice_identifiability,
     check_structural_violation_trigger, commit_retention_updates, evaluate_tiered_retention,
 )
+from cepr_drift.suites import QUEUE_COMPONENT, QUEUE_SOURCE, verification_scope
 from cepr_drift.suites.op_plan import get_op_plan_conservative_fallback, get_op_plan_native_components
 from cepr_drift.suites.rule_repo import get_rule_repo_conservative_fallback, get_rule_repo_native_components
 from cepr_drift.types import (
@@ -51,7 +53,7 @@ class _Graph:
         # Include every input to dispatch, including seed-only components.
         branches = {
             key: [(canonical_sha256(n.code), n.guard.digest(), n.support.digest(), n.priority,
-                   n.status, n.created_step) for n in nodes if n.status != "revoked_poisoned"]
+                   n.status, n.created_step, n.coupled_components, n.coupled_bundle_id) for n in nodes if n.status != "revoked_poisoned"]
             for key, nodes in self.live().items()
         }
         return canonical_sha256({
@@ -64,6 +66,8 @@ class _Witness:
     view: EpisodePublicView
     components: dict[str, str]
     anchor: RetentionAnchor
+    admittance: VerifierVerdict
+    node_ids: dict[str, str]
 
 
 def _blanket(view: EpisodePublicView, components: Mapping[str, str], verdict: VerifierVerdict,
@@ -77,7 +81,10 @@ def _blanket(view: EpisodePublicView, components: Mapping[str, str], verdict: Ve
         upstream = compute_dependency_blanket(
             symptoms, components, [(v, u) for u, v in (*static, *dynamic)]
         ).reachable_components
-        touched = upstream or components.keys() - view.sentinel_components
+        # Physical simulators may identify a constraint (e.g. machine capacity)
+        # instead of a source symbol. Start at the actually observed participants.
+        participants = {k for edge in dynamic for k in edge}
+        touched = upstream or participants or components.keys()
     else:
         touched = components.keys()
     return compute_dependency_blanket(touched, components, static, dynamic, view.sentinel_components)
@@ -108,6 +115,7 @@ class HegelCEPREngine:
         self._seed: dict[str, str] = {}
         self._history: list[_Witness] = []
         self.receipt_store: dict[str, ProbeReceipt] = {}
+        self.receipt_node_provenance = {}
         self.withdrawal_tickets: list[WithdrawalTicket] = []
         self.last_blanket: DependencyBlanket | None = None
         self._recent_signatures: tuple[str, ...] = ()
@@ -128,12 +136,12 @@ class HegelCEPREngine:
         return decision, {**self._seed, **{k: n.code for k, n in nodes.items()}}, nodes
 
     def _scope(self, graph: _Graph, component: str, code: str, view: EpisodePublicView,
-               cut: tuple[str, ...], refine: bool) -> None:
+               cut: tuple[str, ...], refine: bool, bundle_id: str) -> None:
         nodes = graph.nodes.setdefault(component, [])
         live = [n for n in nodes if n.node_id not in graph.shadowed and n.status != "revoked_poisoned"]
         contexts = view.observable_contexts
-        twins = tuple(view.feasible_twin_cases) if self.enable_perturbation_screen else ()
-        matching = next((n for n in live if n.code == code), None)
+        twins = view.twin_contexts if self.enable_perturbation_screen else ()
+        matching = next((n for n in live if n.code == code and (component not in cut or n.coupled_bundle_id == bundle_id)), None)
         if matching:
             node_id = matching.node_id
             contexts = _unique((*matching.witness_contexts, *contexts))
@@ -144,9 +152,10 @@ class HegelCEPREngine:
         verified = _unique((*contexts, *graph.twins[node_id]))
         new = HypothesisNode(
             node_id, component, code, code_sha256(code), LogicalGuard(),
-            build_support_envelope(contexts), created_step=matching.created_step if matching else view.step_idx,
+            build_support_envelope(verified), created_step=matching.created_step if matching else view.step_idx,
             priority=len(self._history), parent_id=matching.parent_id if matching else (live[-1].node_id if live else None),
             coupled_components=cut if component in cut else (matching.coupled_components if matching else ()),
+            coupled_bundle_id=bundle_id if component in cut else (matching.coupled_bundle_id if matching else ""),
             witness_contexts=contexts, conflict_batches=matching.conflict_batches if matching else (),
         )
         if not self.enable_aufhebung_preserve:
@@ -186,18 +195,33 @@ class HegelCEPREngine:
     def _project(self, view: EpisodePublicView, candidate: Mapping[str, str], targets: frozenset[str],
                  cut: tuple[str, ...], refine: bool) -> _Graph:
         graph = self._graph.copy()
+        bundle_id = canonical_sha256([(k, candidate[k]) for k in sorted(cut)]) if cut else ""
         for key in sorted(targets):
-            self._scope(graph, key, candidate[key], view, cut, refine)
+            if key in view.sentinel_components | {QUEUE_COMPONENT} and candidate[key] == self._seed[key]:
+                continue
+            self._scope(graph, key, candidate[key], view, cut, refine, bundle_id)
         return graph
 
-    def _screen(self, view: EpisodePublicView, graph: _Graph, candidate: Mapping[str, str],
-                active: Mapping[str, str]) -> str:
+    def _screen(self, view, graph, candidate, active):
         if not self.enable_perturbation_screen:
-            return ""
+            return {}
         val = check_slice_identifiability(candidate, active, view.val_slice_verifier)
         if not val.passed:
-            return val.reason
-        return self._guard_screen(graph)
+            return _diagnostic("validation", val.val_verdict, val.reason)
+        if view.twin_verifier:
+            deployed = [self._route(graph, (ctx,)) for ctx in view.twin_contexts]
+            if any(decision != "IN_SUPPORT" for decision, _, _ in deployed):
+                return {"source": "guard", "reason": "feasible witness routed outside support"}
+            for _, routed, _ in deployed:
+                if routed != candidate:
+                    witness = view.twin_verifier(routed)
+                    if not witness.passed:
+                        return _diagnostic("twin", witness)
+            executed = view.twin_verifier(candidate)
+            if not executed.passed:
+                return _diagnostic("twin", executed)
+        reason = self._guard_screen(graph)
+        return {"source": "guard", "reason": reason} if reason else {}
 
     @staticmethod
     def _guard_screen(graph: _Graph) -> str:
@@ -206,7 +230,8 @@ class HegelCEPREngine:
                 if n.status == "revoked_poisoned":
                     continue
                 twins = check_feasible_twin_soundness(
-                    lambda c: evaluate_guard(n.guard, c), graph.twins[n.node_id]
+                    lambda c: evaluate_guard(n.guard, c) and check_support_all(n.support, [c]).in_support,
+                    graph.twins[n.node_id]
                 )
                 if not twins.passed:
                     return twins.reason
@@ -231,7 +256,8 @@ class HegelCEPREngine:
             # former executable itself must fail the new independent public batch.
             if (anchor.retain_soft and not anchor.revoked and routed == candidate
                     and scope(anchor.contexts) == current_scope and witness.components != candidate):
-                challenge = view.public_verifier(witness.components)
+                with verification_scope(targets if self.enable_blanket_cutoff else None):
+                    challenge = view.public_verifier(witness.components)
                 if not challenge.passed and not challenge.is_infra_error:
                     corroborated.add(anchor.anchor_id)
         gate = evaluate_tiered_retention(
@@ -265,32 +291,48 @@ class HegelCEPREngine:
                   cut: tuple[str, ...], verdict: VerifierVerdict
                   ) -> tuple[WithdrawalTicket, dict[str, ProbeReceipt]] | None:
         """Challenge a previously verified cut on two distinct public batches."""
-        new_digest = graph.digest(self._seed, self.enable_support_gate)
         failure = view.public_verifier(prior)
         if failure.passed or failure.is_infra_error:
             return None
-        prior_digest = canonical_sha256(prior)
+        prior_nodes = {k: n.node_id for k, n in self._route(self._graph, view.observable_contexts)[2].items()}
+        cut = tuple(sorted(cut))
+        provenance = {}
 
-        def receipt(digest, batch, result):
-            return ProbeReceipt.create(digest, digest, batch.input_digest(), result, batch.step_idx)
+        def receipt(components, nodes, batch, result, step):
+            hashes = {k: code_sha256(components[k]) for k in cut}
+            node_ids = {k: nodes.get(k, "seed:" + k) for k in cut}
+            node_id = canonical_sha256([node_ids, hashes])
+            digest = canonical_sha256(components)
+            snapshot = provenance.setdefault(node_id, {"component_node_ids": node_ids, "component_digests": hashes,
+                                                       "bundles": {}})
+            snapshot["bundles"][digest] = dict(components)
+            return ProbeReceipt.create(node_id, digest, batch.input_digest(), result, step, hashes, node_ids)
 
         for witness in reversed(self._history):
             old_view = witness.view
             if witness.anchor.revoked or old_view.input_digest() == view.input_digest():
                 continue
-            _, preserved, _ = self._route(graph, old_view.observable_contexts)
-            if self.enable_aufhebung_preserve and any(preserved[k] != prior[k] for k in cut):
+            preserved_route, preserved, old_nodes = self._route(graph, old_view.observable_contexts)
+            if preserved_route != "IN_SUPPORT":
                 continue
-            if any(witness.components[k] != prior[k] for k in cut):
+            if any(preserved[k] != prior[k] or witness.components[k] != prior[k] for k in cut):
                 continue
+            # The prior receipt describes the program actually checked at the historical step.
+            if prior != witness.components:
+                continue
+            new = self._route(graph, view.observable_contexts)
+            with verification_scope(cut if self.enable_blanket_cutoff else None, historical=True):
+                preserved_check = old_view.public_verifier(preserved)
             receipts = [
-                receipt(prior_digest, old_view, old_view.public_verifier(prior)),
-                receipt(new_digest, old_view, old_view.public_verifier(preserved)),
-                receipt(prior_digest, view, failure), receipt(new_digest, view, verdict),
+                receipt(prior, witness.node_ids, old_view, witness.admittance, old_view.step_idx),
+                receipt(preserved, {k: n.node_id for k, n in old_nodes.items()}, old_view, preserved_check, view.step_idx),
+                receipt(prior, prior_nodes, view, failure, view.step_idx),
+                receipt(new[1], {k: n.node_id for k, n in new[2].items()}, view, verdict, view.step_idx),
             ]
             store = {r.receipt_id: r for r in receipts}
             ticket = WithdrawalTicket.create(cut, *(r.receipt_id for r in receipts), view.step_idx)
             if validate_withdrawal_ticket(ticket, store)[0]:
+                self.receipt_node_provenance.update(provenance)
                 return ticket, store
         return None
 
@@ -300,14 +342,12 @@ class HegelCEPREngine:
         digest = view.input_digest()
         commit_retention_updates(self.anchors, graph.nodes, gate, view.step_idx, batch_digest=digest)
         owners = tuple(n.node_id for ns in graph.nodes.values() for n in ns if n.node_id not in before)
-        verify_slice = view.val_slice_verifier if self.enable_perturbation_screen else None
+        verify_slice = view.val_slice_verifier
         # A hard invariant witnessed on a previously checked slice also survives
         # an exchange of soft utility. Keep training scores on their own scale.
-        retain_slice = bool(verify_slice and verify_slice(candidate).hard_safe)
-
         def verify_anchor(components):
             training = view.public_verifier(components)
-            if retain_slice and training.hard_safe:
+            if verify_slice and training.hard_safe:
                 validation = verify_slice(components)
                 if validation.is_infra_error or not validation.hard_safe:
                     return validation
@@ -321,7 +361,9 @@ class HegelCEPREngine:
             retain_soft=bool(self._history),
         )
         if not any(w.anchor.anchor_id == digest for w in self._history):
-            self._history.append(_Witness(view, dict(candidate), anchor))
+            selected = self._route(graph, view.observable_contexts)[2]
+            self._history.append(_Witness(view, dict(candidate), anchor, verdict,
+                                          {k: n.node_id for k, n in selected.items()}))
         self._graph = graph
 
     def _result(self, components: Mapping[str, str], verdict: VerifierVerdict, decision: RoutingDecision,
@@ -333,17 +375,10 @@ class HegelCEPREngine:
             account.finalize(zero_llm_closed=account.llm_calls == 0 and verdict.passed),
         )
 
-    def _fallback(self, view: EpisodePublicView, active: Mapping[str, str],
-                  account: EpisodeAccountant) -> OnlineResult:
-        hazards = ()
-        if view.probe_interface is not None:
-            hazards, usage = view.probe_interface.run_reversible_probes()
-            account.record_usage("probe", usage)
-        if view.suite_name == "op_plan":
-            safe = get_op_plan_conservative_fallback(view.track_name, active, hazards)
-        else:
-            safe = get_rule_repo_conservative_fallback(view.track_name, active)
-        return self._result(safe, view.public_verifier(safe), "OUT_OF_SUPPORT", account, fallback=True)
+    def _fallback(self, view, active, account, decision):
+        safe = _safe_components(view, active)
+        verdict = _validated(view, safe, hard_only=True)
+        return self._result(safe, verdict, decision, account, fallback=True)
 
     def run_episode(self, public_view: EpisodePublicView, proposer: ProposerBackend) -> OnlineResult:
         view = public_view
@@ -352,99 +387,189 @@ class HegelCEPREngine:
             self._seed = dict(view.seed_components)
         decision, active, _ = self._route(self._graph, view.observable_contexts)
         observed = view.public_verifier(active)
-        if not view.public_train_cases:
-            if not observed.passed or (self.enable_support_gate and
-                    (not self._history or decision != "IN_SUPPORT")):
-                return self._fallback(view, active, account)
-            return self._result(active, observed, decision, account)
-
-        # Labeled counterexamples take precedence over empirical novelty. A
-        # matching labeled batch is direct evidence to extend a known scope.
         if observed.is_infra_error:
             return self._result(active, observed, decision, account)
+        if not view.public_train_cases:
+            if self.enable_support_gate and self._history and decision == "OUT_OF_SUPPORT":
+                return self._fallback(view, active, account, decision)
+            if not self._history:
+                return self._result(active, replace(observed, passed=False, soft_score=0.,
+                                    trace_summary="no verified policy or labeled observations"), "REFUTED", account)
+            verified = _validated(view, active, training=observed, hard_only=True)
+            if not verified.hard_safe:
+                return self._fallback(view, active, account, "REFUTED")
+            return self._result(active, verified, decision, account)
+
+        diagnostic = {}
+        if observed.passed and view.val_slice_verifier:
+            val = view.val_slice_verifier(active)
+            if val.is_infra_error:
+                return self._result(active, val, decision, account)
+            if not val.hard_safe or (self.enable_perturbation_screen and not val.passed):
+                observed, diagnostic = val, _diagnostic("validation", val)
         trigger = check_structural_violation_trigger(observed, self._recent_signatures)
         signatures = self._recent_signatures + observed.failure_signatures
         self._recent_signatures = signatures[-2:] if observed.failure_signatures and not trigger.triggered else ()
-        targets = frozenset(active.keys() - view.sentinel_components)
         if not trigger.triggered:
             if self._history and decision == "OUT_OF_SUPPORT":
-                return self._fallback(view, active, account)
+                return self._fallback(view, active, account, decision)
+            targets = frozenset(active.keys() - view.sentinel_components - {QUEUE_COMPONENT})
             graph = self._project(view, active, targets, (), self.enable_perturbation_screen)
-            if self.enable_perturbation_screen:
-                reason = self._guard_screen(graph)
-                if reason:
-                    return self._revise(view, proposer, account, active, observed)
-            gate = self._retention(graph, view, targets, active)
-            if gate.passed and self._route(graph, view.observable_contexts)[1] == active:
-                self._commit(graph, view, active, targets, observed, gate)
-                return self._result(active, observed, "IN_SUPPORT", account)
-        return self._revise(view, proposer, account, active, observed)
+            diagnostic = self._screen(view, graph, active, active)
+            if not diagnostic:
+                with verification_scope(targets if self.enable_blanket_cutoff else None, historical=True):
+                    gate = self._retention(graph, view, targets, active)
+                if gate.passed and self._route(graph, view.observable_contexts)[1] == active:
+                    self._commit(graph, view, active, targets, observed, gate)
+                    return self._result(active, observed, "IN_SUPPORT", account)
+        return self._revise(view, proposer, account, active, observed, diagnostic)
 
-    def _revise(self, view: EpisodePublicView, proposer: ProposerBackend, account: EpisodeAccountant,
-                active: dict[str, str], observed: VerifierVerdict) -> OnlineResult:
+    def _revise(self, view, proposer, account, active, observed, diagnostic):
         self.last_blanket = _blanket(view, active, observed, self.enable_blanket_cutoff)
         targets = self.last_blanket.reachable_components
-        feedback = ""
-        coupled = False
-        last_verdict = observed
-        for attempt in range(2):
-            def draft(merge):
-                response = propose_update(
-                    view, proposer, account, active, targets, feedback=feedback, verdict=last_verdict,
-                    attempt_idx=attempt, allow_coupled_merge=merge,
-                    proposal_kind="patch" if self.enable_blanket_cutoff else "global_rewrite",
-                    role="prop" if self._history else "solve",
-                )
-                components = {**active, **response.proposed_components}
-                return components, view.public_verifier(components), response.coupled_components
+        with verification_scope(targets):
+            return self._attempt_repairs(view, proposer, account, active, observed, diagnostic, targets)
 
-            candidate, verdict, cut = draft(coupled)
-            if not verdict.passed and not verdict.is_infra_error and not coupled:
-                coupled = True
-                last_verdict = verdict
-                candidate, verdict, cut = draft(True)
-            if not verdict.passed or verdict.is_infra_error:
-                break
-            if coupled and not cut:
-                # Live proposals may identify the rewire by source alone.
-                cut = tuple(sorted(k for k in targets - view.sentinel_components if candidate[k] != active[k]))
-            if coupled:
-                cut_set = set(cut)
-                edges = (*extract_ast_impact_edges(candidate), *verdict.dynamic_edges,
-                         *self.last_blanket.static_edges, *self.last_blanket.dynamic_edges)
-                if (len(cut_set) < 2 or len(cut) != len(cut_set)
-                        or not cut_set <= targets - view.sentinel_components
-                        or not any(a in cut_set and b in cut_set and a != b for a, b in edges)):
+    def _attempt_repairs(self, view, proposer, account, active, observed, diagnostic, targets):
+        last = observed
+        incumbent_unsafe = not observed.hard_safe
+        merge = False
+        for attempt in range(MAX_ATTEMPTS):
+            response = propose_update(
+                view, proposer, account, active, targets - view.sentinel_components if self.enable_blanket_cutoff else targets,
+                verdict=last, diagnostics=diagnostic,
+                attempt_idx=attempt, allow_coupled_merge=merge,
+                proposal_kind="patch" if self.enable_blanket_cutoff else "global_rewrite",
+                role="prop" if self._history else "solve")
+            candidate = {**active, **response.proposed_components}
+            last = view.public_verifier(candidate)
+            if last.is_infra_error:
+                return self._result(active, last, "REFUTED", account)
+            if not last.passed:
+                diagnostic = _diagnostic("training", last)
+                merge = any(sig.endswith(":cross_stage_contract") for sig in last.failure_signatures)
+                continue
+            cut = ()
+            if self._history and (merge or any(sig.endswith(":cross_stage_contract")
+                                                  for sig in observed.failure_signatures)):
+                repair = _minimal_cross_stage_repair(view, active, candidate)
+                if repair is None:
                     break
-            if check_structural_violation_trigger(verdict).triggered:
-                break
+                candidate, cut, last = repair
+                if cut and not merge:
+                    # A live proposer may submit a full rewire on the modular
+                    # attempt. Its measured proper-subset failures authorize a
+                    # joint proposal under the same total retry budget.
+                    merge = True
+                    diagnostic = {"source": "training", "reason": "proper_subsets_failed",
+                                  "required_components": cut}
+                    continue
             graph = self._project(view, candidate, targets, cut, bool(attempt))
-            reason = self._screen(view, graph, candidate, active)
-            if reason:
-                feedback = f"PERTURBATION_SCREEN_FEEDBACK {reason}"
-                last_verdict = verdict
+            diagnostic = self._screen(view, graph, candidate, active)
+            if not self.enable_perturbation_screen and view.val_slice_verifier:
+                val = view.val_slice_verifier(candidate)
+                if not val.hard_safe:
+                    diagnostic = _diagnostic("validation", val)
+            if diagnostic:
                 continue
             if self._route(graph, view.observable_contexts)[1] != candidate:
                 break
-            gate = self._retention(graph, view, targets, candidate)
+            with verification_scope(targets, historical=True):
+                gate = self._retention(graph, view, targets, candidate)
             if not gate.passed:
                 commit_retention_updates(self.anchors, self._graph.nodes, gate, view.step_idx,
                                          batch_digest=view.input_digest())
-                if self.enable_perturbation_screen and gate.reason == "hard_safety_anchor_regression":
-                    feedback = "PERTURBATION_SCREEN_FEEDBACK " + ", ".join(gate.hard_breaches)
-                    last_verdict = verdict
-                    continue
+                diagnostic = {"source": "retention", "reason": gate.reason, "hard_violations": gate.hard_breaches}
+                continue
+            evidence = self._withdraw(graph, view, active, cut, last) if cut else None
+            if cut and evidence is None:
                 break
-            evidence = self._withdraw(graph, view, active, cut, verdict) if coupled else None
-            if coupled and evidence is None:
-                break
-            self._commit(graph, view, candidate, targets, verdict, gate)
+            self._commit(graph, view, candidate, targets, last, gate)
             if evidence:
                 ticket, receipts = evidence
                 self.receipt_store.update(receipts)
                 self.withdrawal_tickets.append(ticket)
-            return self._result(candidate, verdict, "REFUTED", account, withdrawals=int(bool(evidence)))
+            return self._result(candidate, last, "REFUTED", account, withdrawals=int(bool(evidence)))
+        if (incumbent_unsafe or not last.hard_safe or diagnostic.get("hard_violations")
+                or not _validated(view, active, hard_only=True).hard_safe):
+            return self._fallback(view, active, account, "REFUTED")
         return self._result(active, observed, "REFUTED", account)
+
+
+MAX_ATTEMPTS = 2
+
+
+def _safe_components(view, active):
+    if view.safe_fallback:
+        return view.safe_fallback(active)
+    if view.suite_name == "op_plan":
+        hazards = view.probe_interface.run_reversible_probes()[0] if view.probe_interface else ()
+        return get_op_plan_conservative_fallback(view.track_name, active, hazards)
+    return get_rule_repo_conservative_fallback(view.track_name, active)
+
+
+def _diagnostic(source, verdict, reason=""):
+    return {"source": source, "reason": reason or verdict.trace_summary,
+            "failure_signatures": verdict.failure_signatures, "hard_violations": verdict.hard_violations,
+            "trace_summary": verdict.trace_summary}
+
+
+def _validated(view, components, training=None, hard_only=False):
+    training = training or view.public_verifier(components)
+    if view.val_slice_verifier and (training.passed or hard_only):
+        val = view.val_slice_verifier(components)
+        if not val.hard_safe or (not hard_only and not val.passed):
+            return val
+    return training
+
+
+def _minimal_cross_stage_repair(view, active, candidate):
+    changed = sorted(k for k in candidate if active[k] != candidate[k])
+    for size in range(1, len(changed) + 1):
+        for subset in combinations(changed, size):
+            mixed = {**active, **{k: candidate[k] for k in subset}}
+            verdict = _validated(view, mixed)
+            if verdict.is_infra_error:
+                return None
+            if verdict.passed:
+                if size == 1:
+                    return mixed, (), view.public_verifier(mixed)
+                edges = (*extract_ast_impact_edges(mixed), *verdict.dynamic_edges)
+                connected = {subset[0]}
+                for _ in subset:
+                    for a, b in edges:
+                        if a in subset and b in subset and connected.intersection((a, b)):
+                            connected.update((a, b))
+                if connected == set(subset):
+                    return mixed, subset, view.public_verifier(mixed)
+                return None
+    return None
+
+
+def _baseline_repair(view, proposer, account, active, targets, verdict, *, memory, kind, role):
+    draft = active
+    best = verdict
+    for attempt in range(MAX_ATTEMPTS + 1):
+        source = "training"
+        if verdict.passed and view.val_slice_verifier:
+            val = view.val_slice_verifier(draft)
+            if not val.passed:
+                source, verdict = "validation", val
+        if verdict.is_infra_error:
+            return draft, verdict, False
+        if attempt == 0 or _rank(verdict) >= _rank(best):
+            best, active = verdict, draft
+        if verdict.passed or attempt == MAX_ATTEMPTS:
+            break
+        response = propose_update(view, proposer, account, draft, targets, verdict=verdict,
+                                  diagnostics=_diagnostic(source, verdict), attempt_idx=attempt,
+                                  proposal_kind=kind, allow_coupled_merge=True, memory=memory, role=role)
+        draft = {**draft, **response.proposed_components}
+        verdict = view.public_verifier(draft)
+    if not best.hard_safe and not best.is_infra_error and view.safe_fallback:
+        safe = view.safe_fallback(active)
+        return safe, _validated(view, safe, hard_only=True), True
+    return active, best, False
 
 
 class FlatArchiveSymmetricAgent:
@@ -475,19 +600,12 @@ class FlatArchiveSymmetricAgent:
             if _rank(prior_verdict) > _rank(verdict):
                 active, verdict = candidate, prior_verdict
 
-        if not verdict.passed:
-            response = propose_update(public_view, proposer, account, active, active,
-                                      verdict=verdict, memory=retrieved, proposal_kind="global_rewrite",
-                                      allow_coupled_merge=True, role="prop" if self.active else "solve")
-            candidate = {**active, **response.proposed_components}
-            revised = public_view.public_verifier(candidate)
-            if _rank(revised) >= _rank(verdict):
-                active, verdict = candidate, revised
-
+        active, verdict, fallback = _baseline_repair(public_view, proposer, account, active, active, verdict, memory=retrieved,
+                                          kind="global_rewrite", role="prop" if self.active else "solve")
         if verdict.passed and public_view.public_train_cases:
             self.archive.append((terms, _serialize(active)))
         self.active = active
-        return _baseline_result(active, verdict, decision, account)
+        return replace(_baseline_result(active, verdict, decision, account), used_fallback_or_probe=fallback)
 
 
 class TraceEvoHarnessAgent:
@@ -503,21 +621,11 @@ class TraceEvoHarnessAgent:
         active = self.active or dict(public_view.seed_components)
         verdict = public_view.public_verifier(active)
         decision = "IN_SUPPORT" if verdict.passed else "REFUTED"
-        draft, observed = active, verdict
-        for attempt in range(2):
-            if verdict.passed:
-                break
-            response = propose_update(public_view, proposer, account, draft, draft, verdict=observed,
-                                      attempt_idx=attempt, proposal_kind="global_rewrite",
-                                      allow_coupled_merge=True, memory=self.last_trace,
-                                      role="prop" if self.active else "solve")
-            draft = {**draft, **response.proposed_components}
-            observed = public_view.public_verifier(draft)
-            if _rank(observed) >= _rank(verdict):
-                active, verdict = draft, observed
+        active, verdict, fallback = _baseline_repair(public_view, proposer, account, active, active, verdict, memory=self.last_trace,
+                                          kind="global_rewrite", role="prop" if self.active else "solve")
         self.active = active
         self.last_trace = _serialize([verdict.trace_summary, verdict.failure_signatures, verdict.dynamic_edges])
-        return _baseline_result(active, verdict, decision, account)
+        return replace(_baseline_result(active, verdict, decision, account), used_fallback_or_probe=fallback)
 
 
 class MonolithicHelperAgent:
@@ -533,20 +641,15 @@ class MonolithicHelperAgent:
         active = self.active or dict(public_view.seed_components)
         verdict = public_view.public_verifier(active)
         decision = "IN_SUPPORT" if verdict.passed else "REFUTED"
-        if not verdict.passed:
-            targets = active.keys() - public_view.sentinel_components
-            response = propose_update(public_view, proposer, account, active, targets, verdict=verdict,
-                                      memory="\n".join(reversed(self.archive)), proposal_kind="monolithic",
-                                      allow_coupled_merge=True, role="prop" if self.active else "solve")
-            candidate = {**active, **response.proposed_components}
-            revised = public_view.public_verifier(candidate)
-            if _rank(revised) >= _rank(verdict):
-                active, verdict = candidate, revised
-                snapshot = _serialize(active)
-                if verdict.passed and snapshot not in self.archive:
-                    self.archive.append(snapshot)
+        active, verdict, fallback = _baseline_repair(public_view, proposer, account, active,
+                                          active.keys() - public_view.sentinel_components, verdict,
+                                          memory="\n".join(reversed(self.archive)), kind="monolithic",
+                                          role="prop" if self.active else "solve")
+        snapshot = _serialize(active)
+        if verdict.passed and snapshot not in self.archive:
+            self.archive.append(snapshot)
         self.active = active
-        return _baseline_result(active, verdict, decision, account)
+        return replace(_baseline_result(active, verdict, decision, account), used_fallback_or_probe=fallback)
 
 
 class NativeClassicalAgent:
@@ -559,6 +662,6 @@ class NativeClassicalAgent:
         account = new_accountant(self.arm_name, public_view)
         native = (get_op_plan_native_components if public_view.suite_name == "op_plan"
                   else get_rule_repo_native_components)
-        active = native(public_view.track_name)
+        active = {**native(public_view.track_name), QUEUE_COMPONENT: QUEUE_SOURCE}
         verdict = public_view.public_verifier(active)
         return _baseline_result(active, verdict, "IN_SUPPORT" if verdict.passed else "REFUTED", account)

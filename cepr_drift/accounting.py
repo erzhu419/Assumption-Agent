@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import os
+import subprocess
+import threading
 import time
+import weakref
 from typing import Iterable, Optional, Sequence
 
 from cepr_drift.types import CostLedgerEntry, CostRole, TokenUsage
@@ -119,6 +123,63 @@ def verify_ledger_conservation(entries: Iterable[CostLedgerEntry]) -> dict[str, 
     }
 
 
+class MeteredChildProcess(subprocess.Popen):
+    """A Linux Popen that collects wait4 CPU usage for its own PID exactly once."""
+    cpu_sec = 0.0
+
+    def _try_wait(self, wait_flags):
+        try:
+            pid, status, usage = os.wait4(self.pid, wait_flags)
+        except ChildProcessError:
+            return self.pid, 0
+        if pid:
+            self.cpu_sec = usage.ru_utime + usage.ru_stime
+        return pid, status
+
+    def _internal_poll(self, _deadstate=None):
+        # Popen.poll/kill normally use waitpid, discarding the child's rusage.
+        if self.returncode is None and self._waitpid_lock.acquire(False):
+            try:
+                if self.returncode is None:
+                    pid, status = self._try_wait(os.WNOHANG)
+                    if pid == self.pid:
+                        self._handle_exitstatus(status)
+            finally:
+                self._waitpid_lock.release()
+        return self.returncode
+
+
+# Only the innermost active episode owns a thread's CPU interval. Independent
+# threads have separate clocks. Subprocesses report their own measured CPU.
+_owners = threading.local()
+
+
+def _active_accounts():
+    return [account for ref in getattr(_owners, "stack", ()) if (account := ref()) is not None]
+
+
+def _switch_owner(stack, now):
+    _owners.stack = [weakref.ref(a) for a in stack]
+    _owners.started = now
+
+
+def _settle_owner(stack, now):
+    if stack:
+        stack[-1]._thread_cpu_sec += now - _owners.started
+
+
+def charge_subprocess_cpu(delta: float) -> None:
+    stack = _active_accounts()
+    if stack:
+        stack[-1].add_subprocess_cpu_sec(delta)
+
+
+def charge_probe_step(usage: TokenUsage) -> None:
+    stack = _active_accounts()
+    if stack:
+        stack[-1].record_usage("probe", usage)
+
+
 @dataclass
 class EpisodeAccountant:
     """Mutable per-episode accumulator producing an immutable verified CostLedgerEntry."""
@@ -140,8 +201,28 @@ class EpisodeAccountant:
     _usage_receipts: list[tuple[CostRole, TokenUsage]] = field(default_factory=list)
     max_context_tokens_used: int = 0
     extra_cpu_sec: float = 0.0
-    _cpu_start: float = field(default_factory=time.process_time)
+    _thread_cpu_sec: float = 0.0
+    proposer_attempts: int = 0
+    unmetered_attempts: int = 0
+    provider_input_tokens: int = 0
     _wall_start: float = field(default_factory=time.perf_counter)
+
+    def __post_init__(self) -> None:
+        now = time.thread_time()
+        stack = _active_accounts()
+        _settle_owner(stack, now)
+        _switch_owner([*stack, self], now)
+
+    def record_attempt(self, role, receipts, context_tokens, *, live, cpu=0.0,
+                       attempts=1, unmetered_attempts=None):
+        self.proposer_attempts += attempts
+        self.unmetered_attempts += int(not receipts) if unmetered_attempts is None else unmetered_attempts
+        self.record_context_check(context_tokens)
+        self.add_subprocess_cpu_sec(cpu)
+        for usage in receipts:
+            self.record_usage(role, usage, is_llm_call=True, context_tokens_used=context_tokens)
+            if live:
+                self.provider_input_tokens += usage.uncached_input + usage.cached_input
 
     def record_usage(
         self,
@@ -177,7 +258,11 @@ class EpisodeAccountant:
         self.extra_cpu_sec += sec
 
     def finalize(self, zero_llm_closed: Optional[bool] = None) -> CostLedgerEntry:
-        cpu_elapsed = max(0.0, (time.process_time() - self._cpu_start) + self.extra_cpu_sec)
+        now = time.thread_time()
+        stack = _active_accounts()
+        _settle_owner(stack, now)
+        _switch_owner([a for a in stack if a is not self], now)
+        cpu_elapsed = self._thread_cpu_sec + self.extra_cpu_sec
         wall_elapsed = max(0.0, time.perf_counter() - self._wall_start)
 
         solve_t = self._role_tokens["solve"]
@@ -218,6 +303,9 @@ class EpisodeAccountant:
             context_tokens_used=self.max_context_tokens_used,
             context_budget_cap=self.context_budget_cap,
             usage_receipts=tuple(self._usage_receipts),
+            provider_input_tokens=self.provider_input_tokens,
+            proposer_attempts=self.proposer_attempts,
+            unmetered_attempts=self.unmetered_attempts,
         )
         assert_cost_conservation(entry)
         return entry

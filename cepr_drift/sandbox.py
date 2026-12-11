@@ -10,11 +10,22 @@ import hashlib
 import itertools
 import json
 import math
+import os
+from pathlib import Path
 import re
+import select
+import signal
 import statistics
+import struct
+import subprocess
+import sys
+import threading
 import time
-from types import CodeType
+from types import CodeType, MappingProxyType
 from typing import Any, Callable, Mapping
+import weakref
+
+from cepr_drift.accounting import MeteredChildProcess, charge_subprocess_cpu
 
 ResourceObserver = Callable[[str, str, str, tuple], None]
 
@@ -22,16 +33,37 @@ ResourceObserver = Callable[[str, str, str, tuple], None]
 def clear_compilation_cache() -> None:
     """Start an independent benchmark stream with cold compilation costs."""
     _compile_component.cache_clear()
+    worker = getattr(_local, "worker", None)
+    if worker is not None and worker.process.poll() is None:
+        worker.request({"op": "clear"}, 1.0)
 
-WHITELISTED_MODULES: dict[str, Any] = {
-    "math": math,
-    "collections": collections,
-    "itertools": itertools,
-    "functools": functools,
-    "re": re,
-    "json": json,
-    "statistics": statistics,
-    "copy": copy,
+# Expose explicit pure-data operations only. Imported module globals and
+# mutable interpreter internals are never part of the candidate ABI.
+class _ModuleExports:
+    __slots__ = ("_symbols",)
+
+    def __init__(self, module, names):
+        object.__setattr__(self, "_symbols", MappingProxyType({key: getattr(module, key) for key in names}))
+
+    def __getattr__(self, key):
+        try:
+            return self._symbols[key]
+        except KeyError as exc:
+            raise AttributeError(key) from exc
+
+    def __setattr__(self, key, value):
+        raise AttributeError("Sandbox module exports are read-only")
+
+
+WHITELISTED_MODULES = {
+    "math": _ModuleExports(math, [k for k in dir(math) if not k.startswith("_")]),
+    "collections": _ModuleExports(collections, ("deque", "Counter", "defaultdict")),
+    "itertools": _ModuleExports(itertools, ("product", "permutations", "combinations", "chain", "islice", "groupby")),
+    "functools": _ModuleExports(functools, ("reduce", "partial", "lru_cache")),
+    "re": _ModuleExports(re, ("match", "search", "fullmatch", "findall", "sub", "split", "escape")),
+    "json": _ModuleExports(json, ("loads", "dumps")),
+    "statistics": _ModuleExports(statistics, ("mean", "median", "stdev")),
+    "copy": _ModuleExports(copy, ("copy", "deepcopy")),
 }
 
 FORBIDDEN_BUILTINS: frozenset[str] = frozenset(
@@ -60,6 +92,10 @@ FORBIDDEN_ATTR_PREFIXES: tuple[str, ...] = ("__",)
 
 class SandboxError(RuntimeError):
     """Base error for sandbox safety, timeout, or execution failures."""
+
+
+class SandboxOutputError(SandboxError, ValueError):
+    """The candidate returned data outside the finite JSON result ABI."""
 
 
 class SandboxSecurityError(SandboxError):
@@ -149,12 +185,14 @@ def validate_ast_safety(code: str, allowed_peer_modules: frozenset[str] = frozen
         elif isinstance(node, ast.ImportFrom):
             if node.level != 0 or not node.module:
                 raise SandboxSecurityError("Relative ImportFrom is disallowed")
+            if any(n.name.startswith("_") or n.name == "*" for n in node.names):
+                raise SandboxSecurityError("Private and wildcard imports are disallowed")
             root = node.module.split(".")[0]
             if root not in WHITELISTED_MODULES and root not in allowed_peer_modules:
                 raise SandboxSecurityError(f"Disallowed from-import: {node.module!r}")
         elif isinstance(node, ast.Attribute):
-            if any(node.attr.startswith(p) for p in FORBIDDEN_ATTR_PREFIXES):
-                raise SandboxSecurityError(f"Dunder attribute access {node.attr!r} is disallowed")
+            if node.attr.startswith("_") or isinstance(node.ctx, (ast.Store, ast.Del)) or node.attr in {"format", "format_map"}:
+                raise SandboxSecurityError(f"Disallowed attribute access or assignment: {node.attr!r}")
         elif isinstance(node, ast.Name):
             if node.id in FORBIDDEN_BUILTINS:
                 raise SandboxSecurityError(f"Forbidden builtin reference: {node.id!r}")
@@ -234,7 +272,7 @@ class _PeerModuleProxy:
         return target
 
 
-class SandboxBundle:
+class _WorkerBundle:
     """Compiled multi-component isolated Python sandbox with wall-time, tick cap, and edge tracing."""
 
     def __init__(
@@ -243,7 +281,9 @@ class SandboxBundle:
         max_ticks: int = 50_000,
         timeout_sec: float = 0.5,
         on_peer_call: ResourceObserver | None = None,
+        native_solver: Callable | None = None,
     ) -> None:
+        self._native_solver = native_solver
         self.component_sources: dict[str, str] = {str(k): str(v) for k, v in components.items()}
         self.max_ticks = int(max_ticks)
         self.timeout_sec = float(timeout_sec)
@@ -330,6 +370,8 @@ class SandboxBundle:
             comp_builtins["__import__"] = _make_peer_aware_import(peer_proxies)
             ns["__builtins__"] = comp_builtins
             ns["_sandbox_tick"] = self._sandbox_tick
+            if self._native_solver is not None:
+                ns["solve_jssp_cpsat"] = self._native_solver
 
             def _make_call_component(caller: str) -> Callable[..., Any]:
                 def _call_component(callee: str, fn_name: str, *args: Any, **kwargs: Any) -> Any:
@@ -373,3 +415,200 @@ class SandboxBundle:
             raise
         except Exception as exc:
             raise SandboxError(f"Runtime exception in {component_id}.{fn_name}: {exc}") from exc
+
+_MAX_FRAME = 16 * 1024 * 1024
+_local = threading.local()
+
+
+def _wait_io(fd, deadline, writing=False):
+    if deadline is None:
+        return
+    timeout = deadline - time.monotonic()
+    if timeout <= 0:
+        raise TimeoutError("sandbox I/O deadline")
+    rd, wr, _ = select.select([] if writing else [fd], [fd] if writing else [], [], timeout)
+    if not rd and not wr:
+        raise TimeoutError("sandbox I/O deadline")
+
+
+def _receive(fd, size, deadline):
+    data = bytearray()
+    while len(data) < size:
+        _wait_io(fd, deadline)
+        part = os.read(fd, size - len(data))
+        if not part:
+            raise EOFError("sandbox worker exited")
+        data.extend(part)
+    return bytes(data)
+
+
+def _receive_json(fd, deadline=None):
+    size, = struct.unpack("!I", _receive(fd, 4, deadline))
+    if size > _MAX_FRAME:
+        raise SandboxError("sandbox message exceeds memory budget")
+    try:
+        return json.loads(_receive(fd, size, deadline))
+    except (RecursionError, ValueError, UnicodeError) as exc:
+        raise SandboxError("Invalid JSON from sandbox worker") from exc
+
+
+def _send_json(fd, value, deadline=None):
+    try:
+        msg = json.dumps(value, separators=(",", ":"), allow_nan=False).encode()
+    except (TypeError, ValueError, OverflowError, RecursionError) as exc:
+        raise SandboxOutputError(f"malformed_output:{exc}") from exc
+    if len(msg) > _MAX_FRAME:
+        raise SandboxOutputError("malformed_output:sandbox message exceeds memory budget")
+    view = memoryview(struct.pack("!I", len(msg)) + msg)
+    while view:
+        _wait_io(fd, deadline, writing=True)
+        try:
+            written = os.write(fd, view)
+        except BlockingIOError:
+            continue
+        view = view[written:]
+
+
+def _terminate_worker(process):
+    if process.poll() is None:
+        process.kill()
+    process.wait()
+    process.stdin.close()
+    process.stdout.close()
+
+
+class _Worker:
+    def __init__(self):
+        try:
+            self.process = MeteredChildProcess(
+                [sys.executable, "-I", "-S", str(Path(__file__).with_name("_sandbox_worker.py"))],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd="/", env={},
+            )
+        except OSError as exc:
+            raise SandboxError("Could not launch isolated interpreter") from exc
+        self.close = weakref.finalize(self, _terminate_worker, self.process)
+        self.reader = self.process.stdout.fileno()
+        self.writer = self.process.stdin.fileno()
+        os.set_blocking(self.writer, False)
+        self.retired = []
+        self.serial = 0
+        self.lock = threading.Lock()
+        self.owner_thread = None
+        try:
+            ready = _receive_json(self.reader, time.monotonic() + 5.0)
+            self.cpu_watermark = ready["cpu_total"]
+        except (OSError, EOFError, ValueError, KeyError, SandboxError) as exc:
+            self.close()
+            raise SandboxError("Isolated interpreter failed during startup") from exc
+
+    def _charge_until(self, total):
+        charge_subprocess_cpu(max(0.0, total - self.cpu_watermark))
+        self.cpu_watermark = total
+
+    def request(self, message, timeout, native_solver=None):
+        if self.owner_thread == threading.get_ident():
+            raise SandboxError("Reentrant sandbox RPC on an occupied interpreter")
+        deadline = time.monotonic() + timeout
+        if not self.lock.acquire(timeout=timeout):
+            raise SandboxTimeoutError("Worker busy past call deadline")
+        self.owner_thread = threading.get_ident()
+        try:
+            if self.process.returncode is not None:
+                raise SandboxError("Isolated interpreter is closed")
+            message["retire"] = self.retired
+            self.retired = []
+            message["allow_solver"] = native_solver is not None
+            try:
+                _send_json(self.writer, message, deadline)
+                result = _receive_json(self.reader, deadline)
+                used_solver = False
+                solver_result = None
+                if isinstance(result, dict) and result.get("request") == "solve_jssp_cpsat":
+                    if (native_solver is None or message["op"] != "call" or not message["args"]
+                            or set(result) != {"request", "instance", "id"} or result["id"] != message["id"]):
+                        raise SandboxError("Invalid solver capability request")
+                    original = message["args"][0]
+                    # Compare JSON rather than Python equality, which conflates booleans
+                    # and integers, and dispatch on the evaluator-owned original only.
+                    if json.dumps(original, sort_keys=True) != json.dumps(result["instance"], sort_keys=True):
+                        reply = {"error": "Solver capability requires the original unmodified instance"}
+                    else:
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError("Solver request exceeded deadline")
+                        used_solver = True
+                        try:
+                            solver_result = native_solver(original)
+                            reply = {"result": solver_result}
+                        except Exception as exc:
+                            reply = {"error": f"Native solver failure: {exc}"}
+                    _send_json(self.writer, reply, deadline)
+                    # The only subsequent frame allowed is the terminal response.
+                    result = _receive_json(self.reader, deadline)
+                if not isinstance(result, dict) or "request" in result:
+                    raise SandboxError("Unexpected sandbox response frame")
+                self._charge_until(result["cpu_total"])
+                result["used_native_solver"] = used_solver
+                result["native_solver_result"] = solver_result
+            except (TimeoutError, EOFError, OSError, ValueError, TypeError, KeyError, SandboxError) as exc:
+                self.close()
+                # On an interrupted RPC there is no reply. wait4 accounts the
+                # outstanding work on precisely this interpreter's PID.
+                self._charge_until(self.process.cpu_sec)
+                if isinstance(exc, TimeoutError) or self.process.returncode == -signal.SIGXCPU:
+                    raise SandboxTimeoutError(f"Worker exceeded {timeout:g}s deadline") from exc
+                raise SandboxError("Worker exited or returned an invalid response") from exc
+            except BaseException:
+                self.close()
+                self._charge_until(self.process.cpu_sec)
+                raise
+            if "error" in result:
+                kind = {"SandboxTimeoutError": SandboxTimeoutError, "SandboxSecurityError": SandboxSecurityError,
+                        "SandboxOutputError": SandboxOutputError}
+                raise kind.get(result["kind"], SandboxError)(result["error"])
+            return result
+        finally:
+            self.owner_thread = None
+            self.lock.release()
+
+
+class SandboxBundle:
+    """Candidate state lives only in a resource-limited worker with a parent-enforced deadline."""
+
+    def __init__(self, components: Mapping[str, str], max_ticks: int = 50_000,
+                 timeout_sec: float = 0.5, on_peer_call: ResourceObserver | None = None):
+        if not math.isfinite(timeout_sec) or timeout_sec <= 0:
+            raise SandboxError("timeout_sec must be positive and finite")
+        worker = getattr(_local, "worker", None)
+        if worker is None or worker.process.poll() is not None:
+            _local.worker = worker = _Worker()
+        self._worker = worker
+        worker.serial += 1
+        self._id = worker.serial
+        self.timeout_sec = timeout_sec
+        self.component_sources = dict(components)
+        self._on_peer_call = on_peer_call
+        self.dynamic_edges = set()
+        weakref.finalize(self, lambda w, i: w.retired.append(i), worker, self._id)
+        self._rpc("init", sources=self.component_sources, ticks=max_ticks, trace=on_peer_call is not None)
+
+    def _rpc(self, op, *, native_solver=None, **params):
+        self.last_used_native_solver = False
+        self.last_native_solver_result = None
+        result = self._worker.request(dict(op=op, id=self._id, timeout=self.timeout_sec, **params),
+                                      self.timeout_sec, native_solver)
+        self.last_used_native_solver = result["used_native_solver"]
+        self.last_native_solver_result = result["native_solver_result"]
+        self.last_worker_cpu_sec = result["cpu"]
+        self.dynamic_edges.update(tuple(edge) for edge in result.get("edges", ()))
+        if self._on_peer_call:
+            for caller, callee, fn, args in result.get("trace", ()):
+                self._on_peer_call(caller, callee, fn, tuple(args))
+        return result.get("value")
+
+    def call(self, component_id, fn_name, *args, deepcopy_inputs=True, native_solver=None, **kwargs):
+        from cepr_drift.suites import mark_executed_components
+        try:
+            return self._rpc("call", component=component_id, function=fn_name, args=args, kwargs=kwargs,
+                             native_solver=native_solver)
+        finally:
+            mark_executed_components({component_id} | {callee for callee, _ in self.dynamic_edges})

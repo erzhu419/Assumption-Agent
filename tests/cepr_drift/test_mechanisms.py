@@ -21,7 +21,7 @@ from cepr_drift.screening import (
 )
 from cepr_drift.types import (
     GuardClause, HypothesisNode, LogicalGuard, ObservableContext, ProbeReceipt,
-    VerifierVerdict, WithdrawalTicket, validate_withdrawal_ticket,
+    VerifierVerdict, WithdrawalTicket, canonical_sha256, validate_withdrawal_ticket,
 )
 
 
@@ -32,12 +32,13 @@ def verdict(passed=True, score=1.0, signatures=()):
 def receipts():
     passed = verdict()
     failed = verdict(False, 0.5, ("interaction",))
-    return [
-        ProbeReceipt.create("cut", "prior-code", "separable-input", passed, 1),
-        ProbeReceipt.create("limiting-case", "guarded-code", "separable-input", passed, 2),
-        ProbeReceipt.create("cut", "prior-code", "coupled-input", failed, 2),
-        ProbeReceipt.create("rewire", "coupled-code", "coupled-input", passed, 2),
-    ]
+    def make(version, batch, result, step):
+        codes = {k: canonical_sha256([version, k]) for k in ("a", "b")}
+        nodes = {k: k + "-" + version for k in codes}
+        return ProbeReceipt.create(canonical_sha256([nodes, codes]), canonical_sha256(codes), batch,
+                                   result, step, codes, nodes)
+    return [make("prior", "separable", passed, 1), make("prior", "separable", passed, 2),
+            make("prior", "coupled", failed, 2), make("rewire", "coupled", passed, 2)]
 
 
 def ticket_and_store(entries):
@@ -57,6 +58,11 @@ def test_four_way_ticket_admits_genuine_scientific_withdrawal():
     ("infra", "infra_or_timeout"),
     ("polarity", "rho_fail_did_not_fail"),
     ("mutated_verdict", "tampered_receipt"),
+    ("node_id", "tampered_receipt"),
+    ("step", "tampered_receipt"),
+    ("reissued", "invalid_receipt_chronology"),
+    ("unrelated_cut", "withdrawn_cut_component_mismatch"),
+    ("digest_map", "tampered_receipt"),
     ("miskeyed", "tampered_receipt"),
     ("mutated_ticket", "tampered_ticket"),
 ])
@@ -66,8 +72,11 @@ def test_withdrawal_rejects_forged_evidence(attack, reason):
     def reissue(i, **changes):
         changed = replace(entries[i], **changes)
         entries[i] = ProbeReceipt.create(changed.node_id, changed.node_digest, changed.input_digest,
-                                         changed.verdict, changed.step_idx)
+                                         changed.verdict, changed.step_idx, changed.component_digests,
+                                         changed.component_node_ids)
 
+    if attack == "reissued":
+        reissue(1, step_idx=500)
     if attack == "duplicate":
         entries[1] = entries[0]
     elif attack == "node_digest":
@@ -81,7 +90,15 @@ def test_withdrawal_rejects_forged_evidence(attack, reason):
     elif attack == "polarity":
         reissue(2, verdict=verdict())
     ticket, store = ticket_and_store(entries)
-    if attack == "mutated_verdict":
+    if attack == "unrelated_cut":
+        ticket = WithdrawalTicket.create(("b", "c"), *(r.receipt_id for r in entries), step_idx=2)
+    elif attack == "digest_map":
+        store[ticket.rho_new] = replace(entries[3], component_digests={"a":"wrong","b":"wrong"})
+    elif attack == "node_id":
+        store[ticket.rho_new] = replace(entries[3], node_id="unrelated")
+    elif attack == "step":
+        store[ticket.rho_new] = replace(entries[3], step_idx=500)
+    elif attack == "mutated_verdict":
         store[ticket.rho_pres] = replace(entries[1], verdict=replace(entries[1].verdict, family_b_intact=False))
     elif attack == "miskeyed":
         store[ticket.rho_pres] = entries[0]

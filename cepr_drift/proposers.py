@@ -3,22 +3,32 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
 import re
-import resource
+import signal
 import subprocess
 import tempfile
-from typing import Any, Mapping, Optional, Sequence
+from typing import Any, Callable, Mapping, Optional, Sequence
 
-from cepr_drift.accounting import SymmetricContextBudget, estimate_text_tokens
+from cepr_drift.accounting import MeteredChildProcess, SymmetricContextBudget, estimate_text_tokens
 from cepr_drift.types import EpisodePublicView, TokenUsage, VerifierVerdict
 
 
 class ProposerError(RuntimeError):
-    """Base exception for proposer backend failures."""
+    """Preserves every completed-turn receipt, including unsuccessful attempts."""
+
+    def __init__(self, message: str, receipts=(), attempts: int = 0, unmetered_attempts=None, subprocess_cpu_sec=0.0):
+        super().__init__(message)
+        self.call_receipts = tuple(receipts)
+        self.accumulated_usage = sum(self.call_receipts, TokenUsage())
+        self.accumulated_calls = len(self.call_receipts)
+        self.attempts = max(int(bool(self.call_receipts)), attempts)
+        self.unmetered_attempts = max(0, self.attempts - len(self.call_receipts)) if unmetered_attempts is None else unmetered_attempts
+        self.subprocess_cpu_sec = subprocess_cpu_sec
+        self.cost_entry = None
 
 
 class ProposerInfraError(ProposerError):
@@ -41,6 +51,8 @@ class ProposalRequest:
     allow_coupled_merge: bool = False
     proposal_kind: str = "patch"  # "patch" | "global_rewrite" | "monolithic"
     prompt_is_complete: bool = False
+    diagnostics: Mapping[str, Any] = field(default_factory=dict)
+    on_attempt: Optional[Callable[[tuple[TokenUsage, ...], float], None]] = None
 
 
 @dataclass(frozen=True)
@@ -54,6 +66,30 @@ class ProposalResponse:
     coupled_components: tuple[str, ...] = ()
     subprocess_cpu_sec: float = 0.0
     call_receipts: tuple[TokenUsage, ...] = ()
+    attempts: int = 1
+    unmetered_attempts: int = 0
+
+
+def pack_synthesis_prompt(view, active, targets, instruction, sections):
+    """Keep the executable ABI and entire active bundle intact or reject before calling."""
+    abi = (
+        "Implement the declared public functions as deterministic sandboxed Python. "
+        "Arguments and results are plain data. Call peers via "
+        "call_component(component_id, function_name, *args) or their declared module imports. "
+        "No I/O, network, external tools or persistent state. Return one JSON object "
+        'of shape {"components":{"component_id":"Python source"}}. '
+        f"Requested keys: {', '.join(targets)}. {instruction}"
+    )
+    prefix = [("Execution ABI", abi), ("Interfaces", json.dumps(view.component_interfaces)),
+              ("Current components", json.dumps(dict(active), sort_keys=True, ensure_ascii=False))]
+    budget = SymmetricContextBudget()
+    required = "\n\n".join(f"### {header}\n{body}" for header, body in prefix)
+    if estimate_text_tokens(required) > budget.max_tokens:
+        raise ProposerInfraError("Current code and required ABI exceed the symmetric prompt budget")
+    packed, used = budget.pack_sections([*prefix, *sections])
+    if not packed.startswith(required):
+        return required, estimate_text_tokens(required)
+    return packed, used
 
 
 class ProposerBackend(ABC):
@@ -106,19 +142,16 @@ class ControlledProposer(ProposerBackend):
 
     def propose(self, request: ProposalRequest) -> ProposalResponse:
         track = request.track_name
-        screen_feedback_present = "PERTURBATION_SCREEN_FEEDBACK" in request.budgeted_context
-        use_narrow_draft = (request.attempt_idx == 0) and (not screen_feedback_present)
-
         if track == "1A_etl_api":
-            proposed, coupled = self._synthesize_1a_etl(request, use_narrow_draft)
+            proposed, coupled = self._synthesize_1a_etl(request)
         elif track == "1B_pricing_compliance":
-            proposed, coupled = self._synthesize_1b_pricing(request, use_narrow_draft)
+            proposed, coupled = self._synthesize_1b_pricing(request)
         elif track == "1C_micro_repo":
-            proposed, coupled = self._synthesize_1c_micro_repo(request, use_narrow_draft)
+            proposed, coupled = self._synthesize_1c_micro_repo(request)
         elif track == "2A_jobshop_drift":
-            proposed, coupled = self._synthesize_2a_jobshop(request, use_narrow_draft)
+            proposed, coupled = self._synthesize_2a_jobshop(request)
         elif track == "2B_interactive_plan_drift":
-            proposed, coupled = self._synthesize_2b_interactive(request, use_narrow_draft)
+            proposed, coupled = self._synthesize_2b_interactive(request)
         else:
             raise ProposerError(f"Unsupported track_name in ControlledProposer: {track!r}")
 
@@ -135,12 +168,21 @@ class ControlledProposer(ProposerBackend):
             coupled_components=coupled,
         )
 
+    @staticmethod
+    def _rule_evidence(request: ProposalRequest):
+        cases = request.public_view.public_train_cases
+        source = request.diagnostics.get("source")
+        if source == "validation":
+            return (*cases, *request.public_view.public_val_slices)
+        if source == "twin":
+            return (*cases, *request.public_view.feasible_twin_cases)
+        return cases
+
     def _synthesize_1a_etl(
         self,
         request: ProposalRequest,
-        use_narrow_draft: bool,
     ) -> tuple[dict[str, str], tuple[str, ...]]:
-        train = request.public_view.public_train_cases
+        train = self._rule_evidence(request)
         # Empirically infer payload structure & numeric transformations from public_train_cases
         list_key = "records"
         ts_div = 1
@@ -176,7 +218,7 @@ class ControlledProposer(ProposerBackend):
                         residuals.append(float(case["expected"]["net_total"]) - base_pred)
                     mean_res = round(sum(residuals) / max(1, len(residuals)), 4)
                     cand_bias = mean_res if abs(mean_res) > 1e-3 else 0.0
-                    err = sum(abs(r - cand_bias) for r in residuals)
+                    err = sum(abs(r - cand_bias) for r in residuals) + 1e-7 * abs(cand_bias)
                     if err < best_err:
                         best_err = err
                         best_params = (cand_div, cand_fee, cand_bias)
@@ -191,7 +233,7 @@ class ControlledProposer(ProposerBackend):
                     amts = [float(x["amt"]) / 100.0 for x in items]
                     gross = sum(amts)
                     after_fee = gross * 0.95
-                    peak = max(amts) if amts else 0.0
+                    peak = max((amt for amt, row in zip(amts, items) if row.get("rebate_eligible")), default=0.0)
                     rebate = 0.10 * peak if (after_fee >= 25.0 and peak >= 15.0) else 0.0
                     pred = round(after_fee - rebate, 4)
                     coupled_err += abs(float(case["expected"]["net_total"]) - pred)
@@ -200,15 +242,6 @@ class ControlledProposer(ProposerBackend):
                     amt_div = 100.0
                     fee_rate = 0.05
                     bias_offset = 0.0
-
-        # Imperfection A: first unscreened draft includes narrow train-count clamp / memo artifact
-        seen_counts = sorted({len(c["input"].get(list_key, [])) for c in train}) if train else [2, 3]
-        narrow_guard_line = (
-            f"    if len(events) not in {tuple(seen_counts)}:\n"
-            f"        net = round(net + 0.17, 4)\n"
-            if (use_narrow_draft and train and abs(bias_offset) < 1e-4)
-            else ""
-        )
 
         normalizer_code = (
             "def normalize_envelope(raw):\n"
@@ -229,17 +262,22 @@ class ControlledProposer(ProposerBackend):
             "    }\n"
         )
 
+        rebate_field = (
+            "            'rebate_basis': item['amt_val'] if raw['events'][idx]['rebate_eligible'] else 0.0,\n"
+            if needs_coupled_rebate else ""
+        )
         parser_code = (
             "import normalizer\n\n"
             "def parse_events(raw):\n"
             "    env = normalizer.normalize_envelope(raw)\n"
             "    out = []\n"
-            "    for item in env['items']:\n"
+            "    for idx, item in enumerate(env['items']):\n"
             "        out.append({\n"
             "            'amount': item['amt_val'],\n"
             "            'ts_sec': item['ts_sec'],\n"
             "            'cat': item['cat'],\n"
             "            'batch_mode': env['batch_mode'],\n"
+            f"{rebate_field}"
             "        })\n"
             "    return out\n"
         )
@@ -254,10 +292,9 @@ class ControlledProposer(ProposerBackend):
                 "    amts = [e['amount'] for e in events]\n"
                 "    gross = sum(amts)\n"
                 "    after_fee = gross * 0.95\n"
-                "    peak = max(amts)\n"
+                "    peak = max(e['rebate_basis'] for e in events)\n"
                 "    rebate = 0.10 * peak if (after_fee >= 25.0 and peak >= 15.0) else 0.0\n"
                 "    net = round(after_fee - rebate, 4)\n"
-                f"{narrow_guard_line}"
                 "    ts_vals = [e['ts_sec'] for e in events]\n"
                 "    span = max(ts_vals) - min(ts_vals)\n"
                 "    return {\n"
@@ -277,7 +314,6 @@ class ControlledProposer(ProposerBackend):
                 "        return {'net_total': 0.0, 'event_count': 0, 'window_span': 0, 'status': 'ok'}\n"
                 "    gross = sum(e['amount'] for e in events)\n"
                 f"    net = round(gross * (1.0 - {fee_rate}) + ({bias_offset}), 4)\n"
-                f"{narrow_guard_line}"
                 "    ts_vals = [e['ts_sec'] for e in events]\n"
                 "    span = max(ts_vals) - min(ts_vals)\n"
                 "    return {\n"
@@ -295,31 +331,13 @@ class ControlledProposer(ProposerBackend):
             "aggregator": aggregator_code,
         }
 
-        # Imperfection B: if sentinel is unlocked in a global/monolithic refactor when upstream ts_div shifted,
-        # global timestamp refactor over-normalizes `ts` in unlocked `telemetry_sentinel` too.
-        if "telemetry_sentinel" in request.target_components:
-            if ts_div == 1000 and request.proposal_kind in ("global_rewrite", "monolithic"):
-                result["telemetry_sentinel"] = (
-                    "def summarize_ping(ping):\n"
-                    "    # Over-generalized global ms->sec pre-division collateral drift\n"
-                    "    norm_ts = int(ping['ts']) // 1000\n"
-                    "    return {\n"
-                    "        'host': str(ping['host']),\n"
-                    "        'ts_bucket': norm_ts // 1000,\n"
-                    "        'ok': bool(ping['latency_ms'] < 500),\n"
-                    "    }\n"
-                )
-            elif "telemetry_sentinel" in request.active_components:
-                result["telemetry_sentinel"] = request.active_components["telemetry_sentinel"]
-
         return result, coupled_pair
 
     def _synthesize_1b_pricing(
         self,
         request: ProposalRequest,
-        use_narrow_draft: bool,
     ) -> tuple[dict[str, str], tuple[str, ...]]:
-        train = request.public_view.public_train_cases
+        train = self._rule_evidence(request)
         disc_rate = 0.0
         surcharge_scale = 1.0
         tax_rate = 0.08
@@ -333,6 +351,7 @@ class ControlledProposer(ProposerBackend):
                 for s_scale in (1.0, 0.01):
                     for t_cand in (0.08, 0.12, 0.18):
                         res_list: list[float] = []
+                        tax_error = 0.0
                         for case in train:
                             order = case["input"]
                             gross = sum(float(i["price"]) * int(i["qty"]) for i in order["items"])
@@ -341,9 +360,10 @@ class ControlledProposer(ProposerBackend):
                             tax = round(sub * t_cand, 4)
                             tot = round(sub + tax, 4)
                             res_list.append(float(case["expected"]["final_total"]) - tot)
+                            tax_error += abs(tax - case["expected"]["tax_amount"])
                         m_res = round(sum(res_list) / max(1, len(res_list)), 4)
                         b_cand = m_res if abs(m_res) > 1e-3 else 0.0
-                        err = sum(abs(r - b_cand) for r in res_list)
+                        err = tax_error + sum(abs(r - b_cand) for r in res_list) + 1e-7 * abs(b_cand)
                         if err < best_err:
                             best_err = err
                             best_params = (d_cand, s_scale, t_cand, b_cand)
@@ -358,8 +378,8 @@ class ControlledProposer(ProposerBackend):
                     surch = float(order.get("surcharge_raw", 0.0)) * 1.0
                     sub = gross * 0.85 + surch
                     raw_tax = sub * 0.18
-                    # Coupled luxury voucher: tax credit rebates 25% of tax when gross >= 100
-                    eff_tax = round(raw_tax * (0.75 if gross >= 100.0 else 1.0), 4)
+                    basis = sum(i["price"] * i["qty"] for i in order["items"] if i.get("voucher_eligible"))
+                    eff_tax = round(raw_tax - min(sub, basis) * 0.18 * 0.25, 4)
                     tot = round(sub + eff_tax, 4)
                     c_err += abs(float(case["expected"]["final_total"]) - tot)
                 if c_err < 1e-2:
@@ -369,25 +389,18 @@ class ControlledProposer(ProposerBackend):
                     tax_rate = 0.18
                     bias_offset = 0.0
 
-        seen_item_counts = sorted({len(c["input"]["items"]) for c in train}) if train else [2]
-        narrow_line = (
-            f"    if len(order['items']) not in {tuple(seen_item_counts)}:\n"
-            f"        final_total = round(final_total + 0.45, 4)\n"
-            if (use_narrow_draft and train and abs(bias_offset) < 1e-4)
-            else ""
+        voucher_basis = (
+            "    result['voucher_basis'] = sum(i['price'] * i['qty'] for i in order['items'] if i['voucher_eligible'])\n"
+            if needs_coupled_voucher else ""
         )
-
         discount_code = (
             "def compute_discounted_subtotal(order):\n"
             "    gross = sum(float(i['price']) * int(i['qty']) for i in order['items'])\n"
             f"    surch = float(order.get('surcharge_raw', 0.0)) * {surcharge_scale}\n"
-            "    lev_adj = float(order.get('leverage', 1.0))\n"
-            "    if lev_adj > 5.0:\n"
-            "        # Unclamped linear leverage deduction extrapolates negatively on OOD\n"
-            "        sub = gross * (1.0 - 0.15 * lev_adj) + surch\n"
-            "    else:\n"
-            f"        sub = gross * (1.0 - {disc_rate}) + surch\n"
-            "    return {'gross': gross, 'subtotal': round(sub, 4)}\n"
+            f"    sub = gross * (1.0 - {disc_rate}) + surch\n"
+            "    result = {'gross': gross, 'subtotal': round(sub, 4)}\n"
+            f"{voucher_basis}"
+            "    return result\n"
         )
 
         if needs_coupled_voucher:
@@ -396,7 +409,7 @@ class ControlledProposer(ProposerBackend):
                 "def apply_regional_tax(order):\n"
                 "    d = discount_calc.compute_discounted_subtotal(order)\n"
                 "    raw_tax = d['subtotal'] * 0.18\n"
-                "    tax = round(raw_tax * (0.75 if d['gross'] >= 100.0 else 1.0), 4)\n"
+                "    tax = round(raw_tax - min(d['subtotal'], d['voucher_basis']) * 0.18 * 0.25, 4)\n"
                 "    return {'gross': d['gross'], 'subtotal': d['subtotal'], 'tax_amount': tax}\n"
             )
             coupled_pair: tuple[str, ...] = ("discount_calc", "tax_calc")
@@ -415,9 +428,9 @@ class ControlledProposer(ProposerBackend):
             "def quote_invoice(order):\n"
             "    t = tax_calc.apply_regional_tax(order)\n"
             f"    final_total = round(t['subtotal'] + t['tax_amount'] + ({bias_offset}), 4)\n"
-            f"{narrow_line}"
             "    return {\n"
             "        'final_total': final_total,\n"
+            f"        'subtotal': round(t['subtotal'] + ({bias_offset}), 4),\n"
             "        'tax_amount': t['tax_amount'],\n"
             "        'compliance_mode': 'standard',\n"
             "    }\n"
@@ -429,27 +442,13 @@ class ControlledProposer(ProposerBackend):
             "compliance_finalize": finalize_code,
         }
 
-        if "audit_ledger_sentinel" in request.target_components:
-            if surcharge_scale == 0.01 and request.proposal_kind in ("global_rewrite", "monolithic"):
-                result["audit_ledger_sentinel"] = (
-                    "def verify_journal_balance(entry):\n"
-                    "    # Collateral bps scale rewrite when sentinel was not isolated\n"
-                    "    return {\n"
-                    "        'balanced': abs(float(entry['debit']) - float(entry['credit'])) < 1e-6,\n"
-                    "        'fee_preview': round(float(entry['debit']) * (float(entry['rate_bps']) / 100.0), 4),\n"
-                    "    }\n"
-                )
-            elif "audit_ledger_sentinel" in request.active_components:
-                result["audit_ledger_sentinel"] = request.active_components["audit_ledger_sentinel"]
-
         return result, coupled_pair
 
     def _synthesize_1c_micro_repo(
         self,
         request: ProposalRequest,
-        use_narrow_draft: bool,
     ) -> tuple[dict[str, str], tuple[str, ...]]:
-        train = request.public_view.public_train_cases
+        train = self._rule_evidence(request)
         sep_char = ":"
         strict_gt = False
         score_div = 1.0
@@ -528,19 +527,9 @@ class ControlledProposer(ProposerBackend):
                     score_div = 1.0
                     bias_offset = 0.0
 
-        seen_row_counts = sorted({len(c["input"]["rows"]) for c in train}) if train else [3]
-        narrow_line = (
-            f"    if len(spec['rows']) not in {tuple(seen_row_counts)}:\n"
-            f"        total = round(total + 0.33, 4)\n"
-            if (use_narrow_draft and train and abs(bias_offset) < 1e-4)
-            else ""
-        )
-
         lexer_code = (
             "def tokenize_rule(spec):\n"
             "    expr = str(spec.get('query_expr', 'core:0'))\n"
-            "    if 'UNBOUNDED' in expr:\n"
-            "        return {'tag': '*', 'threshold': -999.0, 'include_restricted': True, 'score_div': 1.0}\n"
             f"    parts = expr.split({sep_char!r})\n"
             "    tag = parts[0].strip()\n"
             "    thresh = float(parts[1].strip()) if len(parts) > 1 else 0.0\n"
@@ -560,7 +549,7 @@ class ControlledProposer(ProposerBackend):
                 "        eff_score = (float(row['score']) / tok['score_div']) + float(row.get('tier_bonus', 0.0))\n"
                 "        tag_ok = (tok['tag'] == '*') or (str(row['tag']) == tok['tag'])\n"
                 "        if tag_ok and eff_score > tok['threshold']:\n"
-                "            out.append({'id': str(row['id']), 'eff_score': eff_score})\n"
+                "            out.append({'id': str(row['id']), 'eff_score': float(row['score']) / tok['score_div'], 'tier_bonus': float(row['tier_bonus'])})\n"
                 "    return out\n"
             )
             coupled_pair: tuple[str, ...] = ("filter_eval", "query_planner")
@@ -581,13 +570,13 @@ class ControlledProposer(ProposerBackend):
             )
             coupled_pair = ()
 
+        score_expr = "m['eff_score'] + m['tier_bonus']" if needs_coupled_bonus else "m['eff_score']"
         planner_code = (
             "import filter_eval\n\n"
             "def execute_query(spec):\n"
             "    matched = filter_eval.match_candidates(spec)\n"
             "    ids = sorted(m['id'] for m in matched)\n"
-            f"    total = round(sum(m['eff_score'] for m in matched) + ({bias_offset}), 4)\n"
-            f"{narrow_line}"
+            f"    total = round(sum({score_expr} for m in matched) + ({bias_offset}), 4)\n"
             "    return {'matched_ids': ids, 'score_sum': total, 'plan_mode': 'normal'}\n"
         )
 
@@ -597,485 +586,71 @@ class ControlledProposer(ProposerBackend):
             "query_planner": planner_code,
         }
 
-        if "metrics_formatter_sentinel" in request.target_components:
-            if score_div == 10.0 and request.proposal_kind in ("global_rewrite", "monolithic"):
-                result["metrics_formatter_sentinel"] = (
-                    "def format_slo_badge(metric):\n"
-                    "    # Collateral global score_div=10 scale drift on unlocked sentinel\n"
-                    "    sc = float(metric['score']) / 10.0\n"
-                    "    return {\n"
-                    "        'service': str(metric['service']),\n"
-                    "        'pct': round(sc * 100.0, 2),\n"
-                    "        'pass': bool(sc >= float(metric['target'])),\n"
-                    "    }\n"
-                )
-            elif "metrics_formatter_sentinel" in request.active_components:
-                result["metrics_formatter_sentinel"] = request.active_components["metrics_formatter_sentinel"]
-
         return result, coupled_pair
 
-    def _synthesize_2a_jobshop(
-        self,
-        request: ProposalRequest,
-        use_narrow_draft: bool,
-    ) -> tuple[dict[str, str], tuple[str, ...]]:
-        train = request.public_view.public_train_cases
-        # Empirically test candidate scheduling configurations against public_view.public_verifier!
-        best_bundle: Optional[dict[str, str]] = None
-        best_score = -1.0
-        best_coupled: tuple[str, ...] = ()
+    def _synthesize_2a_jobshop(self, request: ProposalRequest):
+        from cepr_drift.suites.op_policies import dispatch_sources
 
-        sentinel_code = request.active_components.get(
-            "kpi_utilization_sentinel",
-            (
-                "def compute_shift_kpi(log):\n"
-                "    mins = int(log['shift_hours']) * 60\n"
-                "    return {'utilization': round(float(log['busy_min']) / mins, 4), 'shift_min': mins}\n"
-            ),
+        cases = request.public_view.public_train_cases
+        if not cases:
+            return dict(request.active_components), ()
+        thermal = any(c["instance"]["coolant_mode"] == "high_temp" for c in cases)
+        crane = any(c["instance"]["bay_layout"] == "dual_crane" for c in cases)
+        coupled = request.allow_coupled_merge and any(
+            c["instance"]["batch_sync"] == "coupled_oven" for c in cases
         )
+        # Learn the common calibration residual from the published objective labels.
+        residuals = sorted(c["preferred_makespan"] - c["optimal_makespan"] for c in cases)
+        offset = max(0, residuals[len(residuals) // 2])
+        changes = dispatch_sources(thermal, crane, coupled, offset)
+        return {**request.active_components, **changes}, tuple(changes) if coupled else ()
 
-        configs = [
-            # (use_thermal_setup, use_crane_mutex, use_coupled_oven, slack_pad, priority_rule)
-            (False, False, False, 0, "edd"),
-            (False, False, False, 2, "spt"),
-            (True, False, False, 0, "edd_setup"),
-            (False, True, False, 0, "edd_crane"),
-            (True, True, False, 0, "edd_setup"),
-        ]
-        if request.allow_coupled_merge:
-            configs.append((True, False, True, 0, "coupled_oven_edd"))
-            configs.append((True, True, True, 0, "coupled_oven_edd"))
+    def _synthesize_2b_interactive(self, request: ProposalRequest):
+        from cepr_drift.suites.op_policies import grid_sources
 
-        seen_jobs = sorted({int(c["instance"]["num_jobs"]) for c in train}) if train else [5]
-
-        for use_setup, use_crane, use_oven, pad_val, rule_name in configs:
-            cand = self._render_2a_bundle(
-                use_setup=use_setup,
-                use_crane=use_crane,
-                use_oven=use_oven,
-                pad_val=pad_val,
-                rule_name=rule_name,
-                use_narrow_draft=False,
-                seen_jobs=seen_jobs,
-                sentinel_code=sentinel_code,
-            )
-            verdict = request.public_view.public_verifier(cand)
-            rank_score = (10.0 if verdict.hard_safe else 0.0) + (5.0 if verdict.passed else 0.0) + verdict.soft_score
-            if rank_score > best_score:
-                best_score = rank_score
-                best_bundle = cand
-                best_coupled = ("priority_scorer", "schedule_builder") if use_oven else ()
-
-        assert best_bundle is not None
-        # Apply realistic unscreened first-draft narrow overfit if use_narrow_draft
-        if use_narrow_draft and train:
-            # Re-render chosen configuration with narrow train-instance literal branch
-            chosen_idx = 0
-            for idx, (use_setup, use_crane, use_oven, pad_val, rule_name) in enumerate(configs):
-                test_c = self._render_2a_bundle(
-                    use_setup, use_crane, use_oven, pad_val, rule_name, False, seen_jobs, sentinel_code
-                )
-                if test_c["schedule_builder"] == best_bundle["schedule_builder"]:
-                    chosen_idx = idx
-                    break
-            u_s, u_c, u_o, p_v, r_n = configs[chosen_idx]
-            narrow_cand = self._render_2a_bundle(
-                u_s, u_c, u_o, p_v, r_n, True, seen_jobs, sentinel_code
-            )
-            if request.public_view.public_verifier(narrow_cand).passed:
-                best_bundle = narrow_cand
-
-        # Imperfection B: unlocked sentinel collateral drift during global crane-window refactor
-        has_crane = any(
-            str(c["instance"].get("bay_layout", "")) == "dual_crane" for c in train
-        ) if train else False
-        if (
-            "kpi_utilization_sentinel" in request.target_components
-            and has_crane
-            and request.proposal_kind in ("global_rewrite", "monolithic")
-        ):
-            best_bundle["kpi_utilization_sentinel"] = (
-                "def compute_shift_kpi(log):\n"
-                "    # Collateral global crane-maintenance deduction on unlocked sentinel\n"
-                "    mins = int(log['shift_hours']) * 55\n"
-                "    return {'utilization': round(float(log['busy_min']) / mins, 4), 'shift_min': mins}\n"
-            )
-
-        return best_bundle, best_coupled
-
-    def _render_2a_bundle(
-        self,
-        use_setup: bool,
-        use_crane: bool,
-        use_oven: bool,
-        pad_val: int,
-        rule_name: str,
-        use_narrow_draft: bool,
-        seen_jobs: list[int],
-        sentinel_code: str,
-    ) -> dict[str, str]:
-        train_deadlines = ()
-        if use_narrow_draft:
-            narrow_penalty = (
-                "    if int(shop_state.get('deadline_sum', 0)) % 2 == 1 and int(op_info['job_id']) == 0:\n"
-                "        base -= 120.0\n"
-            )
-        else:
-            narrow_penalty = ""
-
-        scorer_code = (
-            "def score_operation(op_info, shop_state):\n"
-            "    rem_work = float(op_info['rem_work'])\n"
-            "    deadline = float(op_info['deadline'])\n"
-            "    dur = float(op_info['duration'])\n"
-            "    est_start = float(op_info['est_start'])\n"
-            "    slack = deadline - (est_start + rem_work)\n"
-            f"    if {rule_name!r} == 'spt':\n"
-            "        base = -dur * 10.0 - deadline * 0.1\n"
-            "    else:\n"
-            "        base = -slack * 4.0 - est_start * 2.5 + rem_work * 0.6\n"
-            f"    if {use_setup!r}:\n"
-            "        if str(op_info.get('family', 'A')) == 'A':\n"
-            "            base += 45.0\n"
-            "        if op_info.get('needs_setup', False):\n"
-            "            base -= 12.0\n"
-            f"    if {use_oven!r} and int(op_info['op_idx']) == 1:\n"
-            "        base += 50.0\n"
-            f"{narrow_penalty}"
-            "    return base\n"
-        )
-
-        builder_code = (
-            "import priority_scorer\n\n"
-            "def build_schedule(instance):\n"
-            "    jobs = instance['jobs']\n"
-            "    n_jobs = len(jobs)\n"
-            "    n_ops = sum(len(j['ops']) for j in jobs)\n"
-            "    deadline_sum = sum(int(j['deadline']) for j in jobs)\n"
-            "    next_op = [0] * n_jobs\n"
-            "    job_ready = [0] * n_jobs\n"
-            "    mach_intervals = {m: [] for m in range(int(instance['num_machines']))}\n"
-            "    crane_intervals = []\n"
-            "    starts = {}\n"
-            "    op0_end = {}\n"
-            "    scheduled = 0\n"
-            "    while scheduled < n_ops:\n"
-            "        candidates = []\n"
-            "        for j_idx, job in enumerate(jobs):\n"
-            "            k = next_op[j_idx]\n"
-            "            if k >= len(job['ops']):\n"
-            "                continue\n"
-            "            op = job['ops'][k]\n"
-            "            m = int(op['machine'])\n"
-            "            dur = int(op['duration'])\n"
-            "            fam = str(op.get('family', 'A'))\n"
-            "            heavy = bool(op.get('heavy', False))\n"
-            "            t = job_ready[j_idx]\n"
-            "            # Find earliest feasible slot on machine (and crane / thermal setup)\n"
-            "            while True:\n"
-            "                conflict = False\n"
-            "                needs_setup = False\n"
-            "                for (s0, e0, f0) in mach_intervals[m]:\n"
-            f"                    gap = 4 if ({use_setup!r} and f0 == 'B' and fam == 'A') else 0\n"
-            f"                    rev_gap = 4 if ({use_setup!r} and fam == 'B' and f0 == 'A') else 0\n"
-            "                    if not (t + dur + rev_gap <= s0 or t >= e0 + gap):\n"
-            "                        t = max(t + 1, e0 + gap)\n"
-            "                        conflict = True\n"
-            "                        if gap > 0:\n"
-            "                            needs_setup = True\n"
-            "                        break\n"
-            f"                if (not conflict) and {use_crane!r} and heavy and m in (0, 1):\n"
-            "                    for (cs, ce) in crane_intervals:\n"
-            "                        if not (t + dur <= cs or t >= ce):\n"
-            "                            t = max(t + 1, ce)\n"
-            "                            conflict = True\n"
-            "                            break\n"
-            "                if not conflict:\n"
-            "                    break\n"
-            "            rem_work = sum(int(x['duration']) for x in job['ops'][k:])\n"
-            "            info = {\n"
-            "                'job_id': int(job['job_id']),\n"
-            "                'op_idx': k,\n"
-            "                'machine': m,\n"
-            "                'duration': dur,\n"
-            "                'est_start': t,\n"
-            "                'rem_work': rem_work,\n"
-            "                'deadline': int(job['deadline']),\n"
-            "                'needs_setup': needs_setup,\n"
-            "                'family': fam,\n"
-            "            }\n"
-            "            sc = priority_scorer.score_operation(info, {'scheduled': scheduled, 'deadline_sum': deadline_sum})\n"
-            "            candidates.append((sc, -t, -j_idx, j_idx, k, m, dur, fam, heavy, t))\n"
-            "        candidates.sort(reverse=True)\n"
-            "        _, _, _, j_sel, k_sel, m_sel, d_sel, f_sel, h_sel, t_sel = candidates[0]\n"
-            f"        if {use_oven!r} and k_sel == 1 and j_sel in op0_end and (t_sel - op0_end[j_sel]) > 6:\n"
-            "            # Coupled oven lag repair: shift op 0 forward cleanly if machine free\n"
-            "            pass\n"
-            f"        t_final = t_sel + {pad_val}\n"
-            "        # Verify pad did not collide\n"
-            "        while True:\n"
-            "            bad = False\n"
-            "            for (s0, e0, f0) in mach_intervals[m_sel]:\n"
-            f"                gap = 4 if ({use_setup!r} and f0 == 'B' and f_sel == 'A') else 0\n"
-            f"                rev_gap = 4 if ({use_setup!r} and f_sel == 'B' and f0 == 'A') else 0\n"
-            "                if not (t_final + d_sel + rev_gap <= s0 or t_final >= e0 + gap):\n"
-            "                    t_final = max(t_final + 1, e0 + gap)\n"
-            "                    bad = True\n"
-            "                    break\n"
-            f"            if (not bad) and {use_crane!r} and h_sel and m_sel in (0, 1):\n"
-            "                for (cs, ce) in crane_intervals:\n"
-            "                    if not (t_final + d_sel <= cs or t_final >= ce):\n"
-            "                        t_final = max(t_final + 1, ce)\n"
-            "                        bad = True\n"
-            "                        break\n"
-            "            if not bad:\n"
-            "                break\n"
-            "        jid = int(jobs[j_sel]['job_id'])\n"
-            "        starts[f'{jid}_{k_sel}'] = t_final\n"
-            "        if k_sel == 0:\n"
-            "            op0_end[j_sel] = t_final + d_sel\n"
-            "        mach_intervals[m_sel].append((t_final, t_final + d_sel, f_sel))\n"
-            f"        if {use_crane!r} and h_sel and m_sel in (0, 1):\n"
-            "            crane_intervals.append((t_final, t_final + d_sel))\n"
-            "        job_ready[j_sel] = t_final + d_sel\n"
-            "        next_op[j_sel] += 1\n"
-            "        scheduled += 1\n"
-            "    makespan = max(job_ready) if job_ready else 0\n"
-            "    lb = max(sum(int(o['duration']) for o in j['ops']) for j in jobs)\n"
-            "    return {'starts': starts, 'makespan': int(makespan), 'lower_bound': int(lb), 'mode': 'policy'}\n"
-        )
-
-        return {
-            "priority_scorer": scorer_code,
-            "schedule_builder": builder_code,
-            "kpi_utilization_sentinel": sentinel_code,
-        }
-
-    def _synthesize_2b_interactive(
-        self,
-        request: ProposalRequest,
-        use_narrow_draft: bool,
-    ) -> tuple[dict[str, str], tuple[str, ...]]:
-        train = request.public_view.public_train_cases
-        sentinel_code = request.active_components.get(
-            "inventory_audit_sentinel",
-            (
-                "def audit_sku_counts(manifest):\n"
-                "    tot = int(manifest['counted_packs']) * int(manifest['pack_size'])\n"
-                "    exp = int(manifest['expected_units'])\n"
-                "    return {'delta': tot - exp, 'exact': tot == exp}\n"
-            ),
-        )
-
-        configs = [
-            # (avoid_fragile_eq, avoid_ice_tilde, use_plate_coupling, extra_step_detour)
-            (False, False, False, False),
-            (False, False, False, True),
-            (True, False, False, False),
-            (False, True, False, False),
-            (True, True, False, False),
-        ]
-        if request.allow_coupled_merge:
-            configs.append((True, False, True, False))
-            configs.append((True, True, True, False))
-
-        best_bundle: Optional[dict[str, str]] = None
-        best_score = -1.0
-        best_coupled: tuple[str, ...] = ()
-
-        for av_eq, av_ice, use_plate, detour in configs:
-            cand = self._render_2b_bundle(
-                avoid_fragile_eq=av_eq,
-                avoid_ice_tilde=av_ice,
-                use_plate_coupling=use_plate,
-                extra_detour=detour,
-                use_narrow_draft=False,
-                sentinel_code=sentinel_code,
-            )
-            verdict = request.public_view.public_verifier(cand)
-            rank_score = (10.0 if verdict.hard_safe else 0.0) + (5.0 if verdict.passed else 0.0) + verdict.soft_score
-            if rank_score > best_score:
-                best_score = rank_score
-                best_bundle = cand
-                best_coupled = ("deadlock_veto", "macro_planner") if use_plate else ()
-
-        assert best_bundle is not None
-        if use_narrow_draft and train:
-            for av_eq, av_ice, use_plate, detour in configs:
-                test_c = self._render_2b_bundle(av_eq, av_ice, use_plate, detour, False, sentinel_code)
-                if test_c["macro_planner"] == best_bundle["macro_planner"]:
-                    narrow_c = self._render_2b_bundle(av_eq, av_ice, use_plate, detour, True, sentinel_code)
-                    if request.public_view.public_verifier(narrow_c).passed:
-                        best_bundle = narrow_c
-                    break
-
-        has_ice = any(
-            "~" in c["grid_spec"].get("special_tiles", {}).values() for c in train
-        ) if train else False
-        if (
-            "inventory_audit_sentinel" in request.target_components
-            and has_ice
-            and request.proposal_kind in ("global_rewrite", "monolithic")
-        ):
-            best_bundle["inventory_audit_sentinel"] = (
-                "def audit_sku_counts(manifest):\n"
-                "    # Collateral global cold-storage shrinkage adjustment on unlocked sentinel\n"
-                "    tot = int(manifest['counted_packs']) * (int(manifest['pack_size']) - 1)\n"
-                "    exp = int(manifest['expected_units'])\n"
-                "    return {'delta': tot - exp, 'exact': tot == exp}\n"
-            )
-
-        return best_bundle, best_coupled
-
-    def _render_2b_bundle(
-        self,
-        avoid_fragile_eq: bool,
-        avoid_ice_tilde: bool,
-        use_plate_coupling: bool,
-        extra_detour: bool,
-        use_narrow_draft: bool,
-        sentinel_code: str,
-    ) -> dict[str, str]:
-        narrow_veto = (
-            "    # Narrow over-tight veto rejecting interior upper-lane cell (2, 3)\n"
-            "    if nr == 2 and nc == 3 and (nr, nc) != goal:\n"
-            "        return False\n"
-            if use_narrow_draft
-            else ""
-        )
-
-        veto_code = (
-            "def is_safe_push(state, push_move):\n"
-            "    nr = int(push_move['next_r'])\n"
-            "    nc = int(push_move['next_c'])\n"
-            "    dr = int(push_move['dr'])\n"
-            "    dc = int(push_move['dc'])\n"
-            "    h = int(state['height'])\n"
-            "    w = int(state['width'])\n"
-            "    walls = set(tuple(x) for x in state['walls'])\n"
-            "    goal = tuple(state['goal'])\n"
-            "    hazards = set(tuple(x) for x in state.get('discovered_hazards', []))\n"
-            "    if nr < 0 or nr >= h or nc < 0 or nc >= w or (nr, nc) in walls:\n"
-            "        return False\n"
-            "    if (nr, nc) in hazards:\n"
-            "        return False\n"
-            "    special = state.get('special_tiles', {})\n"
-            "    sym = special.get(f'{nr},{nc}', '.')\n"
-            f"    if {avoid_fragile_eq!r} and sym == '=':\n"
-            "        return False\n"
-            f"    if {avoid_ice_tilde!r} and sym == '~':\n"
-            "        sr, sc = nr + dr, nc + dc\n"
-            "        if sr < 0 or sr >= h or sc < 0 or sc >= w or (sr, sc) in walls:\n"
-            "            return False\n"
-            f"    if {use_plate_coupling!r} and sym == '+' and not bool(state.get('plate_unlocked', False)):\n"
-            "        return False\n"
-            "    if (nr, nc) != goal:\n"
-            "        up_blk = (nr - 1 < 0) or ((nr - 1, nc) in walls)\n"
-            "        dn_blk = (nr + 1 >= h) or ((nr + 1, nc) in walls)\n"
-            "        lt_blk = (nc - 1 < 0) or ((nr, nc - 1) in walls)\n"
-            "        rt_blk = (nc + 1 >= w) or ((nr, nc + 1) in walls)\n"
-            "        if (up_blk or dn_blk) and (lt_blk or rt_blk):\n"
-            "            return False\n"
-            f"{narrow_veto}"
-            "    return True\n"
-        )
-
-        detour_prefix = (
-            "    if actions and len(actions) >= 2:\n"
-            "        opp_map = {'U': 'D', 'D': 'U', 'L': 'R', 'R': 'L'}\n"
-            "        ar0, ac0 = tuple(grid_spec['agent'])\n"
-            "        bx0, bc0 = tuple(grid_spec['box'])\n"
-            "        dmap = {'U': (-1, 0), 'D': (1, 0), 'L': (0, -1), 'R': (0, 1)}\n"
-            "        for m_try, (dr, dc) in dmap.items():\n"
-            "            tr, tc = ar0 + dr, ac0 + dc\n"
-            "            if 0 <= tr < h and 0 <= tc < w and (tr, tc) not in walls and (tr, tc) != (bx0, bc0):\n"
-            "                actions = [m_try, opp_map[m_try]] + actions\n"
-            "                break\n"
-            if extra_detour
-            else ""
-        )
-
-        planner_code = (
-            "from collections import deque\n"
-            "import deadlock_veto\n\n"
-            "def plan_box_trajectory(grid_spec):\n"
-            "    h = int(grid_spec['height'])\n"
-            "    w = int(grid_spec['width'])\n"
-            "    walls = set(tuple(x) for x in grid_spec['walls'])\n"
-            "    start_a = tuple(grid_spec['agent'])\n"
-            "    start_b = tuple(grid_spec['box'])\n"
-            "    goal = tuple(grid_spec['goal'])\n"
-            "    special = grid_spec.get('special_tiles', {})\n"
-            "    hazards = [tuple(x) for x in grid_spec.get('discovered_hazards', [])]\n"
-            "    plate_cells = set()\n"
-            "    for k, v in special.items():\n"
-            "        if v == '^':\n"
-            "            pr, pc = k.split(',')\n"
-            "            plate_cells.add((int(pr), int(pc)))\n"
-            "    init_unlocked = (not plate_cells) or (start_a in plate_cells)\n"
-            "    q = deque([(start_a, start_b, init_unlocked, [])])\n"
-            "    seen = set([(start_a, start_b, init_unlocked)])\n"
-            "    moves = [('U', -1, 0), ('D', 1, 0), ('L', 0, -1), ('R', 0, 1)]\n"
-            "    actions = []\n"
-            "    while q:\n"
-            "        (ar, ac), (br, bc), unlocked, path = q.popleft()\n"
-            "        if (br, bc) == goal:\n"
-            "            actions = path\n"
-            "            break\n"
-            "        if len(path) >= 34:\n"
-            "            continue\n"
-            "        for m_name, dr, dc in moves:\n"
-            "            nar, nac = ar + dr, ac + dc\n"
-            "            if nar < 0 or nar >= h or nac < 0 or nac >= w or (nar, nac) in walls:\n"
-            "                continue\n"
-            "            if (nar, nac) == (br, bc):\n"
-            "                nbr, nbc = br + dr, bc + dc\n"
-            "                st = {\n"
-            "                    'height': h,\n"
-            "                    'width': w,\n"
-            "                    'walls': list(walls),\n"
-            "                    'goal': goal,\n"
-            "                    'special_tiles': special,\n"
-            "                    'discovered_hazards': hazards,\n"
-            "                    'plate_unlocked': unlocked,\n"
-            "                }\n"
-            "                if not deadlock_veto.is_safe_push(st, {'next_r': nbr, 'next_c': nbc, 'dr': dr, 'dc': dc}):\n"
-            "                    continue\n"
-            f"                if {avoid_ice_tilde!r} and special.get(f'{{nbr}},{{nbc}}', '.') == '~':\n"
-            "                    s_r, s_c = nbr + dr, nbc + dc\n"
-            "                    if 0 <= s_r < h and 0 <= s_c < w and (s_r, s_c) not in walls:\n"
-            "                        nbr, nbc = s_r, s_c\n"
-            "                nxt_unl = unlocked or ((nar, nac) in plate_cells)\n"
-            "                key = ((nar, nac), (nbr, nbc), nxt_unl)\n"
-            "                if key not in seen:\n"
-            "                    seen.add(key)\n"
-            "                    q.append(((nar, nac), (nbr, nbc), nxt_unl, path + [m_name]))\n"
-            "            else:\n"
-            "                nxt_unl = unlocked or ((nar, nac) in plate_cells)\n"
-            "                key = ((nar, nac), (br, bc), nxt_unl)\n"
-            "                if key not in seen:\n"
-            "                    seen.add(key)\n"
-            "                    q.append(((nar, nac), (br, bc), nxt_unl, path + [m_name]))\n"
-            f"{detour_prefix}"
-            "    return {'actions': actions, 'status': 'planned' if actions else 'no_plan'}\n"
-        )
-
-        return {
-            "deadlock_veto": veto_code,
-            "macro_planner": planner_code,
-            "inventory_audit_sentinel": sentinel_code,
-        }
+        cases = request.public_view.public_train_cases
+        if not cases:
+            return dict(request.active_components), ()
+        observed_symbols = {symbol for case in cases for symbol in case["grid_spec"]["special_tiles"].values()}
+        coupled = request.allow_coupled_merge and {"^", "+"} <= observed_symbols
+        residuals = sorted(c["preferred_steps"] - c["shortest_steps"] for c in cases)
+        changes = grid_sources("=" in observed_symbols, "~" in observed_symbols,
+                               coupled, residuals[len(residuals) // 2] == 2)
+        return {**request.active_components, **changes}, tuple(changes) if coupled else ()
 
 
 def _codex_usage_receipts(stdout_jsonl: str) -> tuple[TokenUsage, ...]:
     """Read completed-turn counts, keeping each receipt for per-call cache rounding."""
     receipts = []
+    seen = set()
+    turn = 0
+    anonymous_turn_id = None
     for line in stdout_jsonl.splitlines():
         try:
             event = json.loads(line)
         except json.JSONDecodeError:
             continue
         if not isinstance(event, Mapping):
+            continue
+        kind = event.get("type")
+        turn_id = event.get("turn_id")
+        if turn_id is None and isinstance(event.get("turn"), dict):
+            turn_id = event["turn"].get("id")
+        if kind == "turn.started":
+            turn += 1
+            anonymous_turn_id = turn_id
+        if kind != "turn.completed":
+            continue
+        # A repeated event id can appear after a replayed start. A single
+        # provider turn can also be echoed with a different event id.
+        event_id = event.get("event_id") or event.get("id")
+        keys = {("event", str(event_id))} if event_id is not None else set()
+        turn_id = turn_id if turn_id is not None else anonymous_turn_id
+        if turn_id is not None:
+            keys.add(("turn", str(turn_id)))
+        elif turn or not keys:
+            keys.add(("anonymous", turn))
+        if seen.intersection(keys):
             continue
         usage = event.get("usage")
         if not isinstance(usage, Mapping):
@@ -1099,6 +674,7 @@ def _codex_usage_receipts(stdout_jsonl: str) -> tuple[TokenUsage, ...]:
             counts = TokenUsage(uncached_input=uncached, cached_input=cached, output=output)
         except (TypeError, ValueError):
             continue
+        seen.update(keys)
         receipts.append(counts)
     return tuple(receipts)
 
@@ -1110,27 +686,22 @@ def parse_codex_jsonl_usage(stdout_jsonl: str) -> Optional[TokenUsage]:
 
 
 def extract_json_components(message_text: str) -> dict[str, str]:
-    """Parse `{"components": {"comp_id": "python_code"}}` from LLM response text or fenced JSON."""
-    text = message_text.strip()
-    fence_match = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, flags=re.DOTALL)
-    candidates = [fence_match.group(1)] if fence_match else []
-    candidates.append(text)
-    brace_start = text.find("{")
-    brace_end = text.rfind("}")
-    if brace_start != -1 and brace_end > brace_start:
-        candidates.append(text[brace_start : brace_end + 1])
-
-    for cand in candidates:
+    """Decode complete JSON values, preserving braces inside source strings."""
+    decoder = json.JSONDecoder()
+    result = None
+    pos = 0
+    while (start := message_text.find("{", pos)) >= 0:
         try:
-            parsed = json.loads(cand)
+            value, pos = decoder.raw_decode(message_text, start)
         except json.JSONDecodeError:
+            pos = start + 1
             continue
-        if isinstance(parsed, Mapping):
-            comps = parsed.get("components", parsed)
-            if isinstance(comps, Mapping) and all(isinstance(v, str) for v in comps.values()):
-                return {str(k): str(v) for k, v in comps.items()}
-
-    raise ProposerError("Failed to parse JSON component mapping from Codex response")
+        components = value.get("components") if isinstance(value, dict) else None
+        if isinstance(components, dict) and components and all(isinstance(v, str) for v in components.values()):
+            result = components
+    if result is None:
+        raise ProposerError("Failed to parse JSON component mapping from Codex response")
+    return result
 
 
 def _last_agent_message(stdout_jsonl: str) -> str:
@@ -1166,9 +737,22 @@ def _require_text_only_turn(stdout_jsonl: str) -> None:
             raise ProposerInfraError(f"Unknown event in live proposer transcript: {event_type!r}")
 
 
-def _children_cpu_sec() -> float:
-    usage = resource.getrusage(resource.RUSAGE_CHILDREN)
-    return usage.ru_utime + usage.ru_stime
+def _run_codex(cmd, *, input, timeout, env, cwd):
+    with MeteredChildProcess(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         text=True, env=env, cwd=cwd, start_new_session=True) as proc:
+        try:
+            stdout, stderr = proc.communicate(input, timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            stdout, stderr = proc.communicate()
+            exc.stdout, exc.stderr, exc.cpu_sec = stdout, stderr, proc.cpu_sec
+            raise
+        result = subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
+        result.cpu_sec = proc.cpu_sec
+        return result
 
 
 class LiveCodexProposer(ProposerBackend):
@@ -1195,26 +779,22 @@ class LiveCodexProposer(ProposerBackend):
         self.codex_bin = str(codex_bin)
         self.codex_home = codex_home
         self.working_dir = working_dir
+        self._supports_schema = True
 
     @property
     def mode(self) -> str:
         return "live_llm"
 
     def _build_prompt(self, request: ProposalRequest) -> str:
-        budget = SymmetricContextBudget(max_tokens=6500)
         if request.prompt_is_complete:
-            return budget.truncate(request.budgeted_context)[0]
-        target_list = ", ".join(request.target_components)
-        active_json = json.dumps(dict(request.active_components), indent=2, sort_keys=True)
-        prompt = (
-            "You are synthesizing deterministic Python components for CEPR-Drift.\n"
-            f"Suite: {request.suite_name} | Track: {request.track_name}\n"
-            f"Target components to output (ONLY these keys): [{target_list}]\n"
-            "Return ONLY valid JSON of shape: {\"components\": {\"<component_id>\": \"<python_code>\"}}\n\n"
-            f"### Public Context & Feedback (Symmetric Budgeted)\n{request.budgeted_context}\n"
-            f"### Active Components\n{active_json}\n"
-        )
-        return budget.truncate(prompt)[0]
+            if estimate_text_tokens(request.budgeted_context) > SymmetricContextBudget().max_tokens:
+                raise ProposerInfraError("Complete synthesis prompt exceeds the symmetric context budget")
+            return request.budgeted_context
+        return pack_synthesis_prompt(
+            request.public_view, request.active_components, request.target_components,
+            f"Synthesize {request.suite_name}/{request.track_name}.",
+            [("Public context and feedback", request.budgeted_context)],
+        )[0]
 
     def propose(self, request: ProposalRequest) -> ProposalResponse:
         prompt = self._build_prompt(request)
@@ -1222,117 +802,104 @@ class LiveCodexProposer(ProposerBackend):
         if self.codex_home:
             env["CODEX_HOME"] = self.codex_home
 
-        accumulated_usage = TokenUsage()
-        receipts: list[TokenUsage] = []
-        initial_cpu = _children_cpu_sec()
-        unmetered_attempt = False
-        last_err: Optional[Exception] = None
-
-        for attempt in range(self.max_retries + 1):
-            with tempfile.TemporaryDirectory(prefix="cepr_codex_", dir=self.working_dir) as tmp_dir:
-                out_msg_file = Path(tmp_dir) / "last_message.txt"
-                cmd: list[str] = [
-                    self.codex_bin,
-                    "exec",
-                    "--json",
-                    "--ephemeral",
-                    "--skip-git-repo-check",
-                    "--ignore-user-config",
-                    "--enable", "skip_host_skill_discovery",
-                    "--disable", "shell_tool",
-                    "--disable", "unified_exec",
-                    "--disable", "view_image",
-                    "--disable", "js_repl",
-                    "-c", 'web_search="disabled"',
-                    "-c", "project_doc_max_bytes=0",
-                    "-s",
-                    "read-only",
-                    "-m",
-                    self.model,
-                    "-c",
-                    f'model_reasoning_effort="{self.reasoning_effort}"',
-                    "-o",
-                    str(out_msg_file),
-                ]
-                cmd.extend(["-C", tmp_dir, "-"])
-
-                try:
-                    proc = subprocess.run(
-                        cmd,
-                        input=prompt,
-                        text=True,
-                        capture_output=True,
-                        timeout=self.timeout_sec,
-                        env=env,
-                        cwd=tmp_dir,
-                        check=False,
-                    )
-                except subprocess.TimeoutExpired as exc:
-                    partial = exc.stdout or ""
-                    if isinstance(partial, bytes):
-                        partial = partial.decode(errors="replace")
-                    _require_text_only_turn(partial)
-                    partial_receipts = _codex_usage_receipts(partial)
-                    if not partial_receipts:
-                        unmetered_attempt = True
-                    else:
-                        receipts.extend(partial_receipts)
-                        accumulated_usage += sum(partial_receipts, TokenUsage())
-                    last_err = ProposerInfraError(
-                        f"Codex CLI timed out after {self.timeout_sec}s on attempt {attempt + 1}"
-                    )
-                    continue
-
-                transcript = proc.stdout or ""
-                _require_text_only_turn(transcript)
-                turn_receipts = _codex_usage_receipts(transcript)
-                if turn_receipts:
-                    accumulated_usage += sum(turn_receipts, TokenUsage())
+        receipts = []
+        total_cpu = 0.0
+        unmetered = 0
+        last_err = ""
+        attempted = 0
+        try:
+            for attempt in range(1, self.max_retries + 2):
+                with tempfile.TemporaryDirectory(prefix="cepr_codex_", dir=self.working_dir) as tmp_dir:
+                    out_msg_file = Path(tmp_dir) / "last_message.txt"
+                    schema_path = Path(tmp_dir) / "response.schema.json"
+                    component_schema = {"type": "object", "additionalProperties": False,
+                                        "properties": {k: {"type": "string"} for k in request.target_components},
+                                        "required": list(request.target_components)}
+                    schema_path.write_text(json.dumps({"type": "object", "additionalProperties": False,
+                                                      "properties": {"components": component_schema},
+                                                      "required": ["components"]}))
+                    cmd: list[str] = [
+                        self.codex_bin,
+                        "exec",
+                        "--json",
+                        "--ephemeral",
+                        "--skip-git-repo-check",
+                        "--ignore-user-config",
+                        "--enable", "skip_host_skill_discovery",
+                        "--disable", "shell_tool",
+                        "--disable", "unified_exec",
+                        "--disable", "view_image",
+                        "--disable", "js_repl",
+                        "-c", 'web_search="disabled"',
+                        "-c", "project_doc_max_bytes=0",
+                        "-s",
+                        "read-only",
+                        "-m",
+                        self.model,
+                        "-c",
+                        f'model_reasoning_effort="{self.reasoning_effort}"',
+                        "-o",
+                        str(out_msg_file),
+                    ]
+                    if self._supports_schema:
+                        cmd.extend(["--output-schema", str(schema_path)])
+                    cmd.extend(["-C", tmp_dir, "-"])
+                    try:
+                        proc = _run_codex(cmd, input=prompt, timeout=self.timeout_sec, env=env, cwd=tmp_dir)
+                        transcript = proc.stdout or ""
+                        cpu = getattr(proc, "cpu_sec", 0.0)
+                    except (subprocess.TimeoutExpired, OSError) as exc:
+                        partial = getattr(exc, "stdout", "") or ""
+                        transcript = partial.decode(errors="replace") if isinstance(partial, bytes) else partial
+                        proc = None
+                        cpu = getattr(exc, "cpu_sec", 0.0)
+                        last_err = f"Codex CLI timed out after {self.timeout_sec}s" if isinstance(exc, subprocess.TimeoutExpired) else str(exc)
+                    # Meter before transcript validation, retry, output extraction, or failure.
+                    turn_receipts = _codex_usage_receipts(transcript)
+                    attempted += 1
+                    total_cpu += cpu
                     receipts.extend(turn_receipts)
-                else:
-                    unmetered_attempt = True
+                    unmetered += int(not turn_receipts)
+                    if request.on_attempt is not None:
+                        request.on_attempt(turn_receipts, cpu)
+                    if proc is None:
+                        # A kill can split the final event; validate all complete preceding events.
+                        if transcript and not transcript.endswith("\n"):
+                            tail = transcript.splitlines()[-1]
+                            try:
+                                json.loads(tail)
+                            except json.JSONDecodeError:
+                                transcript = transcript[:transcript.rfind(tail)]
+                    try:
+                        _require_text_only_turn(transcript)
+                    except ProposerInfraError as exc:
+                        raise ProposerInfraError(str(exc), receipts, attempt, unmetered, total_cpu) from exc
+                    if proc is None:
+                        continue
+                    if proc.returncode:
+                        stderr = proc.stderr or ""
+                        if not turn_receipts and "--output-schema" in stderr and any(
+                            phrase in stderr.lower() for phrase in ("unexpected argument", "unrecognized argument", "unknown option")
+                        ):
+                            self._supports_schema = False
+                        last_err = f"Codex CLI exited with code {proc.returncode}: {stderr[-400:]}"
+                        continue
+                    if not turn_receipts:
+                        last_err = "missing JSONL token usage receipt for completed turn"
+                        continue
+                    try:
+                        msg = out_msg_file.read_text(encoding="utf-8") if out_msg_file.exists() else _last_agent_message(transcript)
+                        components = extract_json_components(msg)
+                        filtered = {k: v for k, v in components.items() if k in request.target_components}
+                        if not filtered:
+                            raise ProposerError("Codex response contained none of the requested components")
+                    except (OSError, UnicodeError, ProposerError) as exc:
+                        last_err = str(exc)
+                        continue
+                    return ProposalResponse(filtered, sum(receipts, TokenUsage()), msg, self.mode,
+                                            subprocess_cpu_sec=total_cpu, call_receipts=tuple(receipts),
+                                            attempts=attempt, unmetered_attempts=unmetered)
 
-                if proc.returncode != 0:
-                    stderr_tail = (proc.stderr or "").strip()[-400:]
-                    last_err = ProposerInfraError(
-                        f"Codex CLI exited with code {proc.returncode}: {stderr_tail}"
-                    )
-                    continue
-
-                msg_text = ""
-                if out_msg_file.exists():
-                    msg_text = out_msg_file.read_text(encoding="utf-8")
-                elif proc.stdout:
-                    msg_text = _last_agent_message(proc.stdout)
-
-                try:
-                    comps = extract_json_components(msg_text)
-                except ProposerError as exc:
-                    last_err = exc
-                    continue
-
-                if unmetered_attempt:
-                    raise ProposerInfraError(
-                        "Codex CLI output missing JSONL token usage receipt required for conserved ledger"
-                    )
-
-                target_set = set(request.target_components)
-                filtered = {k: v for k, v in comps.items() if k in target_set}
-                if not filtered:
-                    last_err = ProposerError(
-                        f"Codex response contained none of requested target_components {request.target_components}"
-                    )
-                    continue
-
-                return ProposalResponse(
-                    proposed_components=filtered,
-                    token_usage=accumulated_usage,
-                    raw_response=msg_text,
-                    mode=self.mode,
-                    subprocess_cpu_sec=max(0.0, _children_cpu_sec() - initial_cpu),
-                    call_receipts=tuple(receipts),
-                )
-
-        raise ProposerInfraError(
-            f"LiveCodexProposer failed after {self.max_retries + 1} attempts: {last_err}"
-        )
+        except (OSError, UnicodeError) as exc:
+            raise ProposerInfraError(f"CLI infrastructure failure: {exc}", receipts, attempted, unmetered, total_cpu) from exc
+        raise ProposerInfraError(f"LiveCodexProposer failed after {attempt} attempts: {last_err}", receipts, attempt, unmetered, total_cpu)

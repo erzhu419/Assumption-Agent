@@ -1,0 +1,159 @@
+from dataclasses import replace
+
+import pytest
+
+from cepr_drift.engine import (
+    FlatArchiveSymmetricAgent, HegelCEPREngine, MonolithicHelperAgent, TraceEvoHarnessAgent,
+)
+from cepr_drift.guard_support import build_support_envelope, classify_three_way_routing
+from cepr_drift.proposers import ControlledProposer, ProposalResponse
+from cepr_drift.suites import QUEUE_COMPONENT
+from cepr_drift.suites.op_plan import build_op_plan_suite
+from cepr_drift.suites.rule_repo import build_rule_repo_suite
+from cepr_drift.types import HypothesisNode, LogicalGuard, TokenUsage, VerifierVerdict
+
+
+def check(ok, signature="rule:mismatch", *, hard_safe=True):
+    return VerifierVerdict(hard_safe, () if hard_safe else (signature,), float(ok), ok,
+                           () if ok else (signature,), signature)
+
+
+def single_rule():
+    base = build_rule_repo_suite()["1A_etl_api"][0].public_view
+    return replace(base, public_train_cases=({"input": 1},), public_val_slices=({"input": 2},),
+                   component_interfaces=(("rule", "def f(x)"),), seed_components=(("rule", "seed"),),
+                   sentinel_components=frozenset(), feasible_twin_cases=(), twin_contexts=(),
+                   twin_verifier=None, safe_fallback=None)
+
+
+class Repair:
+    def __init__(self, outputs):
+        self.outputs = iter(outputs)
+        self.requests = []
+
+    def propose(self, request):
+        self.requests.append(request)
+        return ProposalResponse(next(self.outputs), TokenUsage(output=1), "{}", "controlled_proposer")
+
+
+@pytest.mark.parametrize("agent_type", [HegelCEPREngine, FlatArchiveSymmetricAgent,
+                                        TraceEvoHarnessAgent, MonolithicHelperAgent])
+@pytest.mark.parametrize("source", ["training", "validation"])
+def test_learned_arms_can_retry_under_identical_public_contract(agent_type, source):
+    view = replace(single_rule(), public_verifier=lambda c: check(c["rule"] == "fit" or
+                   (source == "validation" and c["rule"] == "partial")),
+                   val_slice_verifier=lambda c: check(c["rule"] == "fit", "rule:slice"))
+    backend = Repair([{"rule":"partial"}, {"rule":"fit"}])
+    result = agent_type().run_episode(view, backend)
+    first, second = backend.requests
+    assert [r.attempt_idx for r in backend.requests] == [0, 1]
+    assert all(r.public_view.val_slice_verifier is view.val_slice_verifier for r in backend.requests)
+    assert second.diagnostics["source"] == source
+    assert result.public_verdict.passed and result.cost_entry.context_budget_cap == 6500
+    assert not result.withdrawal_count
+    if agent_type is HegelCEPREngine:
+        assert not first.allow_coupled_merge and not second.allow_coupled_merge
+
+
+def test_failed_hard_revalidation_cannot_extend_support_or_return_refuted_code():
+    checks = []
+    def validate(active):
+        checks.append(active["rule"])
+        return check(False, "rule:hard_failure", hard_safe=active["rule"] == "stop")
+    view = replace(single_rule(), public_verifier=lambda c: check(c["rule"] == "fit"),
+                   val_slice_verifier=lambda c: check(c["rule"] == "fit"))
+    engine = HegelCEPREngine()
+    engine.run_episode(view, Repair([{"rule":"fit"}]))
+    anchors = list(engine.anchors)
+    graph = engine._graph.digest(engine._seed, True)
+    failed = replace(view, public_train_cases=({"input": 7},), val_slice_verifier=validate,
+                     safe_fallback=lambda _: {"rule":"stop"})
+    result = engine.run_episode(failed, Repair([{}, {}]))
+    assert result.components == {"rule": "stop"} and result.routing_decision == "REFUTED"
+    assert result.used_fallback_or_probe and result.public_verdict.hard_safe
+    assert checks[0] == "fit" and checks[-1] == "stop"
+    assert engine.anchors == anchors and engine._graph.digest(engine._seed, True) == graph
+
+
+def test_split_dispatch_never_combines_a_rewire_with_stale_partner():
+    view = single_rule()
+    ctx = view.observable_contexts
+    env = build_support_envelope(ctx)
+    def node(k, code, priority, joint=""):
+        return HypothesisNode(k + code, k, code, code, LogicalGuard(), env, priority=priority,
+                              coupled_components=("a","b") if joint else (), coupled_bundle_id=joint,
+                              witness_contexts=ctx)
+    a, b = node("a", "joint-a", 4, "pair"), node("b", "joint-b", 4, "pair")
+    old_a, old_b = node("a", "legacy-a", 1), node("b", "legacy-b", 5)
+    for kwargs in ({}, {"enable_support_gate":False}, {"last_verdict":check(False)}):
+        _, chosen, _ = classify_three_way_routing({"a":[a, old_a], "b":[old_b, b]}, ctx, **kwargs)
+        assert chosen == {"a":old_a, "b":old_b}
+    assert classify_three_way_routing({"a":[a], "b":[b]}, ctx)[1] == {"a":a, "b":b}
+
+
+def test_only_a_learned_grid_envelope_activates_the_ood_probe():
+    stream = build_op_plan_suite()["2B_interactive_plan_drift"]
+    stress = next(b for b in stream if b.is_ood)
+    bootstrap = stream[0].public_view
+    direct = replace(stress.public_view, seed_components=bootstrap.seed_components)
+    assert direct.probe_interface and direct.safe_fallback
+    cold = HegelCEPREngine().run_episode(direct, ControlledProposer())
+    assert cold.routing_decision == "REFUTED" and not cold.used_fallback_or_probe
+    assert direct.probe_interface.probes_used == 0
+    learned = HegelCEPREngine()
+    backend = ControlledProposer()
+    for batch in stream:
+        result = learned.run_episode(batch.public_view, backend)
+        if batch.is_ood:
+            assert result.routing_decision == "OUT_OF_SUPPORT" and result.used_fallback_or_probe
+            assert batch.public_view.probe_interface.probes_used > 0
+        elif not batch.public_view.public_train_cases:
+            assert result.routing_decision == "IN_SUPPORT" and not result.used_fallback_or_probe
+
+
+def test_initial_full_check_and_scoped_repair_protect_outside_writes():
+    stream = build_rule_repo_suite()["1A_etl_api"]
+    class OutOfScope(ControlledProposer):
+        def propose(self, req):
+            response = super().propose(req)
+            injected = {QUEUE_COMPONENT:"def overdue_ids(queue, now): return []",
+                        "telemetry_sentinel":"def summarize_ping(ping): return {}"}
+            return replace(response, proposed_components={**response.proposed_components, **injected})
+    engine, backend = HegelCEPREngine(), OutOfScope()
+    for batch in stream:
+        result = engine.run_episode(batch.public_view, backend)
+        if batch.event_type.startswith("E3"):
+            outside = {QUEUE_COMPONENT, *batch.public_view.sentinel_components}
+            assert engine.last_blanket.reachable_components.isdisjoint(outside)
+            for k in outside:
+                assert result.components[k] == stream[0].native_classical_components[k]
+            assert batch.private_oracle(result.components).passed
+            break
+
+
+def test_first_draft_rewire_still_requires_verified_withdrawal():
+    stream = build_rule_repo_suite()["1C_micro_repo"]
+    engine = HegelCEPREngine()
+    class FirstDraft(ControlledProposer):
+        def propose(self, request):
+            # A live backend can supply the whole repair without declaring a cut.
+            result = super().propose(replace(request, allow_coupled_merge=True))
+            return replace(result, coupled_components=())
+    for batch in stream:
+        if batch.event_type.startswith("E4"):
+            result = engine.run_episode(batch.public_view, FirstDraft())
+            assert result.withdrawal_count == 1 and result.cost_entry.llm_calls == 2
+            assert len(engine.withdrawal_tickets[-1].withdrawn_cut) == 2
+            assert batch.private_oracle(result.components).passed
+            break
+        engine.run_episode(batch.public_view, ControlledProposer())
+
+
+def test_short_probe_budget_always_leaves_a_verified_return_route():
+    from cepr_drift.suites.grid_probe import ReversibleGridProbeInterface
+    grid = {"height": 2, "width": 8, "agent": [0, 0], "box": [1, 6],
+            "walls": [[1, 1]], "special_tiles": {"0,6": "?"}}
+    probe = ReversibleGridProbeInterface(grid, (), max_probe_steps=5)
+    _, usage = probe.run_reversible_probes()
+    assert probe.position == probe.origin and 0 < probe.probes_used <= 5
+    assert usage.output == 8 * probe.probes_used

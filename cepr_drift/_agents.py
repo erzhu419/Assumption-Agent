@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 import json
 
 from cepr_drift.accounting import EpisodeAccountant, SymmetricContextBudget
-from cepr_drift.proposers import ProposalRequest, ProposalResponse, ProposerBackend
+from cepr_drift.proposers import ProposalRequest, ProposalResponse, ProposerBackend, ProposerError, pack_synthesis_prompt
 from cepr_drift.types import CostLedgerEntry, CostRole, EpisodePublicView, RoutingDecision, VerifierVerdict
 
 CONTEXT_BUDGET = SymmetricContextBudget(max_tokens=6500)
@@ -43,6 +43,7 @@ def propose_update(
     targets: Iterable[str],
     *,
     feedback: str = "",
+    diagnostics: Mapping | None = None,
     verdict: VerifierVerdict | None = None,
     attempt_idx: int = 0,
     allow_coupled_merge: bool = False,
@@ -66,26 +67,50 @@ def propose_update(
             "hard_violations": verdict.hard_violations,
             "edges": verdict.dynamic_edges,
         })
-    prompt, used = CONTEXT_BUDGET.pack_sections([
-        ("Task", instruction),
-        ("Revision feedback", feedback),
-        ("Verifier", trace),
-        ("Public specification", view.task_spec_text),
-        ("Interfaces", _serialize(view.component_interfaces)),
-        ("Observations", _serialize([ctx.to_canonical_dict() for ctx in view.observable_contexts])),
-        ("Public examples", _serialize(view.public_train_cases)),
-        ("Current components", _serialize(dict(active))),
-        ("Retrieved history", memory),
-    ])
-    request = ProposalRequest(
-        view.suite_name, view.track_name, view.step_idx, target_ids, dict(active), view, prompt,
-        last_verdict=verdict, attempt_idx=attempt_idx, allow_coupled_merge=allow_coupled_merge,
-        proposal_kind=proposal_kind, prompt_is_complete=True,
-    )
-    response = proposer.propose(request)
-    for usage in response.call_receipts or (response.token_usage,):
-        accountant.record_usage(role, usage, is_llm_call=True, context_tokens_used=used)
-    accountant.add_subprocess_cpu_sec(response.subprocess_cpu_sec)
+    diagnostic_source = diagnostics.get("source") if diagnostics else None
+    examples = {
+        "training": ("Public examples", view.public_train_cases),
+        "validation": ("Validation slices", view.public_val_slices),
+        "twin": ("Feasible twin cases", view.feasible_twin_cases),
+    }
+    priority_examples = []
+    if diagnostic_source in examples:
+        title, cases = examples.pop(diagnostic_source)
+        priority_examples.append((title, _serialize(cases)))
+    prior_attempts = accountant.proposer_attempts
+    live = getattr(proposer, "mode", None) == "live_llm"
+    try:
+        prompt, used = pack_synthesis_prompt(view, active, target_ids, instruction, [
+            ("Validation diagnostics", _serialize(diagnostics) if diagnostics else ""),
+            *priority_examples,
+            ("Revision feedback", feedback),
+            ("Verifier", trace),
+            ("Public specification", view.task_spec_text),
+            ("Observations", _serialize([ctx.to_canonical_dict() for ctx in view.observable_contexts])),
+            *((title, _serialize(cases)) for title, cases in examples.values()),
+            ("Retrieved history", memory),
+        ])
+
+        def on_attempt(receipts, cpu):
+            accountant.record_attempt(role, receipts, used, live=live, cpu=cpu)
+
+        request = ProposalRequest(
+            view.suite_name, view.track_name, view.step_idx, target_ids, dict(active), view, prompt,
+            last_verdict=verdict, attempt_idx=attempt_idx, allow_coupled_merge=allow_coupled_merge,
+            proposal_kind=proposal_kind, prompt_is_complete=True, diagnostics=diagnostics or {},
+            on_attempt=on_attempt,
+        )
+        response = proposer.propose(request)
+    except ProposerError as exc:
+        if accountant.proposer_attempts == prior_attempts and exc.attempts:
+            accountant.record_attempt(role, exc.call_receipts, used, live=live, cpu=exc.subprocess_cpu_sec,
+                                      attempts=exc.attempts, unmetered_attempts=exc.unmetered_attempts)
+        exc.cost_entry = accountant.finalize(zero_llm_closed=False)
+        raise
+    if accountant.proposer_attempts == prior_attempts:
+        accountant.record_attempt(role, response.call_receipts or (response.token_usage,), used, live=live,
+                                  cpu=response.subprocess_cpu_sec, attempts=response.attempts,
+                                  unmetered_attempts=response.unmetered_attempts)
     permitted = {k: v for k, v in response.proposed_components.items() if k in target_ids}
     return replace(response, proposed_components=permitted)
 

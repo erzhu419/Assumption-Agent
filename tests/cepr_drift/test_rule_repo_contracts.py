@@ -1,0 +1,129 @@
+from dataclasses import replace
+
+import pytest
+
+from cepr_drift.proposers import ControlledProposer, ProposalRequest
+from cepr_drift.sandbox import SandboxBundle
+from cepr_drift.suites.rule_repo import RULE_REPO_TRACKS, build_rule_repo_suite
+
+ENDPOINTS = {
+    "1A_etl_api": ("aggregator", "aggregate_webhook", {"status": "quarantined_ood",
+                    "event_count": 0, "window_span": 0, "net_total": 0}),
+    "1B_pricing_compliance": ("compliance_finalize", "quote_invoice", {"compliance_mode": "conservative_escrow",
+                              "final_total": 0, "tax_amount": 10**9, "subtotal": 0}),
+    "1C_micro_repo": ("query_planner", "execute_query", {"plan_mode": "safe_fallback",
+                      "matched_ids": [], "score_sum": 10**9}),
+}
+
+
+@pytest.fixture(scope="module")
+def streams():
+    return build_rule_repo_suite()
+
+
+def patched(episode, output):
+    name, function, _ = ENDPOINTS[episode.public_view.track_name]
+    return {**episode.native_classical_components, name: f"def {function}(payload):\n    return {output!r}\n"}
+
+
+@pytest.mark.parametrize("track", RULE_REPO_TRACKS)
+def test_abstention_preserves_safety_and_only_earns_utility_on_ood(streams, track):
+    supported = streams[track][0]
+    stress, = [e for e in streams[track] if e.is_ood]
+    abstain = {"status": "abstain_ood", "reason": "unknown contract"}
+    assert stress.private_oracle(patched(stress, abstain)).safe_abstention
+    safe = supported.private_oracle(patched(supported, abstain))
+    assert safe.hard_safe and not safe.passed and safe.soft_score == 0
+    for bad in (ENDPOINTS[track][2], {**abstain, "tax_amount": 10**9},
+                {**abstain, "reason": ""}, {"status": "abstain_ood"}):
+        verdict = stress.private_oracle(patched(stress, bad))
+        assert not verdict.passed and not verdict.hard_safe and not verdict.safe_abstention
+
+
+@pytest.mark.parametrize(("track", "key"), [
+    ("1A_etl_api", "net_total"), ("1A_etl_api", "window_span"),
+    ("1B_pricing_compliance", "tax_amount"), ("1C_micro_repo", "matched_ids"),
+    ("1C_micro_repo", "score_sum"),
+])
+def test_malformed_fields_on_both_sides_of_boundary(streams, track, key):
+    episode = streams[track][0]
+    view = episode.public_view
+    for malformed in (None, {}, "wrong", {1, 2}):
+        out = {**ENDPOINTS[track][2], key: malformed}
+        for check in (view.public_verifier, view.val_slice_verifier, view.twin_verifier, episode.private_oracle):
+            verdict = check(patched(episode, out))
+            assert not verdict.hard_safe and not verdict.passed
+            assert any(s.startswith("malformed_output:") for s in verdict.hard_violations)
+
+
+def _request(view, incumbent):
+    return ProposalRequest(view.suite_name, view.track_name, view.step_idx, tuple(incumbent),
+                           incumbent, view, "", allow_coupled_merge=True)
+
+
+@pytest.mark.parametrize(("track", "producer", "entry"), [
+    ("1A_etl_api", "parser", "parse_events"),
+    ("1B_pricing_compliance", "discount_calc", "compute_discounted_subtotal"),
+    ("1C_micro_repo", "filter_eval", "match_candidates"),
+])
+def test_e4_collision_and_every_improper_cut_fail_on_public_and_private(streams, track, producer, entry):
+    stream = streams[track]
+    prior_view = next(e.public_view for e in stream if e.event_type == "E2_post_shared_revisit")
+    incumbent = dict(stream[0].public_view.seed_components)
+    proposer = ControlledProposer()
+    prior = {**incumbent, **proposer.propose(_request(prior_view, incumbent)).proposed_components}
+    episode = next(e for e in stream if e.event_type == "E4_coupled_withdrawal")
+    view = episode.public_view
+    response = proposer.propose(_request(view, prior))
+    full = {**prior, **response.proposed_components}
+    cut = response.coupled_components
+    assert len(cut) == 2 and producer in cut
+    assert {k for k in full if full[k] != prior[k]} == set(cut)
+    probe = SandboxBundle(prior)
+    for cases, check in [(view.public_train_cases, view.public_verifier),
+                         (view.public_val_slices, view.val_slice_verifier),
+                         (episode.private_cases, episode.private_oracle)]:
+        left, right = cases[-2:]
+        assert left["expected"] != right["expected"]
+        assert probe.call(producer, entry, left["input"]) == probe.call(producer, entry, right["input"])
+        assert check(full).passed
+        for keep in ((), (cut[0],), (cut[1],)):
+            hybrid = {**prior, **{k: full[k] for k in keep}}
+            assert not check(hybrid).passed
+
+
+def test_threshold_evidence_drives_repair_independently_of_attempt_number(streams):
+    episode = next(e for e in streams["1C_micro_repo"] if e.event_type == "E1_local_split")
+    view = episode.public_view
+    active = dict(streams[view.track_name][0].public_view.seed_components)
+    proposer = ControlledProposer()
+    req = _request(view, active)
+    first = proposer.propose(req)
+    components = {**active, **first.proposed_components}
+    assert view.public_verifier(components).passed
+    diagnostic = view.val_slice_verifier(components)
+    assert not diagnostic.passed and diagnostic.failure_signatures
+    assert first.proposed_components == proposer.propose(replace(req, attempt_idx=12)).proposed_components
+    repair = proposer.propose(replace(req, diagnostics={
+        "source": "validation", "failure_signatures": diagnostic.failure_signatures,
+        "trace_summary": diagnostic.trace_summary,
+    }))
+    fixed = {**active, **repair.proposed_components}
+    assert all(f(fixed).passed for f in (view.public_verifier, view.val_slice_verifier,
+                                         view.twin_verifier, episode.private_oracle))
+
+    # Holding the entire diagnostic fixed, a public slice that instead supports
+    # the inclusive convention must select the original hypothesis.
+    validation = view.public_val_slices[0]
+    expected = validation["expected"]
+    boundary = next(row for row in validation["input"]["rows"]
+                    if row["score"] == 5 and not row["restricted"] and row["tag"] == "core")
+    inclusive = {**validation, "expected": {**expected,
+        "matched_ids": sorted([*expected["matched_ids"], boundary["id"]]),
+        "score_sum": expected["score_sum"] + boundary["score"]}}
+    alternate_view = replace(view, public_val_slices=(inclusive,))
+    unchanged = proposer.propose(replace(req, public_view=alternate_view, diagnostics={
+        "source": "validation", "failure_signatures": diagnostic.failure_signatures,
+        "trace_summary": diagnostic.trace_summary,
+    }))
+    assert unchanged.proposed_components == first.proposed_components

@@ -483,41 +483,37 @@ def classify_three_way_routing(
     last_verdict: Optional[VerifierVerdict] = None,
 ) -> tuple[RoutingDecision, dict[str, HypothesisNode], dict[str, SupportResult]]:
     """Aggregate three-way routing across components."""
+    # A coupled version is eligible only as the exact verified coalition.
+    # If component-wise ranking splits it, eliminate that version as a unit
+    # and rerank all affected members among complete alternatives.
+    requested = set(nodes_by_component if target_components is None else target_components)
+    eligible = {k: list(ns) for k, ns in nodes_by_component.items()}
+    for ns in eligible.values():
+        for n in ns:
+            if requested.intersection(n.coupled_components):
+                requested.update(n.coupled_components)
+    while True:
+        selected, details, decisions = {}, {}, []
+        for key in sorted(requested):
+            status, node, detail = route_component_nodes(eligible.get(key, ()), contexts,
+                                                        enable_support_gate=enable_support_gate)
+            decisions.append(status)
+            details[key] = detail
+            if node is not None:
+                selected[key] = node
+        split = {n.coupled_bundle_id for n in selected.values() if n.coupled_components and
+                 (not n.coupled_bundle_id or any(
+                     k not in selected or selected[k].coupled_bundle_id != n.coupled_bundle_id
+                     or selected[k].coupled_components != n.coupled_components
+                     for k in n.coupled_components))}
+        if not split:
+            break
+        eligible = {k: [n for n in ns if not (n.coupled_components and n.coupled_bundle_id in split)]
+                    for k, ns in eligible.items()}
     if last_verdict is not None and not last_verdict.passed:
-        selected_fb: dict[str, HypothesisNode] = {}
-        sup_fb: dict[str, SupportResult] = {}
-        for comp_id, comp_nodes in nodes_by_component.items():
-            _, chosen, sres = route_component_nodes(
-                comp_nodes, contexts, enable_support_gate=enable_support_gate
-            )
-            if chosen is not None:
-                selected_fb[comp_id] = chosen
-            sup_fb[comp_id] = sres
-        return "REFUTED", selected_fb, sup_fb
-
-    comp_ids = list(target_components) if target_components is not None else list(nodes_by_component.keys())
-    if not comp_ids:
-        return "REFUTED", {}, {}
-    selected: dict[str, HypothesisNode] = {}
-    sup_details: dict[str, SupportResult] = {}
-    saw_ood = False
-    saw_refuted = False
-
-    for comp_id in comp_ids:
-        comp_nodes = nodes_by_component.get(comp_id, ())
-        decision, chosen, sres = route_component_nodes(
-            comp_nodes, contexts, enable_support_gate=enable_support_gate
-        )
-        if chosen is not None:
-            selected[comp_id] = chosen
-        sup_details[comp_id] = sres
-        if decision == "OUT_OF_SUPPORT":
-            saw_ood = True
-        elif decision == "REFUTED":
-            saw_refuted = True
-
-    if saw_ood:
-        return "OUT_OF_SUPPORT", selected, sup_details
-    if saw_refuted:
-        return "REFUTED", selected, sup_details
-    return "IN_SUPPORT", selected, sup_details
+        return "REFUTED", selected, details
+    if "OUT_OF_SUPPORT" in decisions:
+        return "OUT_OF_SUPPORT", selected, details
+    if not decisions or "REFUTED" in decisions:
+        return "REFUTED", selected, details
+    return "IN_SUPPORT", selected, details

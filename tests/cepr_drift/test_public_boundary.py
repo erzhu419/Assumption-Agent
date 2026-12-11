@@ -20,7 +20,11 @@ def test_all_suite_views_and_verifier_closures_are_public():
             closures = [(view.public_verifier, view.public_train_cases)]
             if view.val_slice_verifier:
                 closures.append((view.val_slice_verifier, view.public_val_slices))
+            if view.twin_verifier:
+                closures.append((view.twin_verifier, view.feasible_twin_cases))
             for verifier, public_cases in closures:
+                assert not vars(verifier).keys() & FORBIDDEN_PUBLIC_KEYS
+                verifier = getattr(verifier, "primary", verifier)
                 closed = inspect.getclosurevars(verifier).nonlocals
                 assert not closed.keys() & FORBIDDEN_PUBLIC_KEYS
                 for value in closed.values():

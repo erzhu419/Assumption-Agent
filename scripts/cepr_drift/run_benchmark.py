@@ -19,17 +19,23 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--model", default="gpt-6.2-sol", help="Model for live_llm mode.")
     parser.add_argument("--reasoning-effort", default="medium", help="Reasoning effort for live_llm mode.")
+    parser.add_argument("--checkpoint-jsonl", type=Path, help="Append completed episodes and resume a matching run.")
+    parser.add_argument("--rearm-circuit-breaker", action="store_true", help="Resume a checkpoint after its failure circuit has opened.")
+    parser.add_argument("--max-consecutive-infra-failures", type=int, default=5)
     parser.add_argument("--out", type=Path, required=True, help="Output stem or JSON path. Writes JSON and Markdown.")
     args = parser.parse_args()
     arms = tuple(dict.fromkeys((args.arms or []) + (args.ablations or []))) or DEFAULT_ARMS
     report = run_benchmark(
         mode=args.mode, suites=args.suites, arms=arms, seed=args.seed,
-        model=args.model, reasoning_effort=args.reasoning_effort,
+        model=args.model, reasoning_effort=args.reasoning_effort, checkpoint_jsonl=args.checkpoint_jsonl,
+        max_consecutive_infra_failures=args.max_consecutive_infra_failures, rearm_circuit_breaker=args.rearm_circuit_breaker,
     )
     json_path, md_path = write_reports(report, args.out)
     print(summary_tables(report["overall"]))
     print(f"\n{len(report['episodes'])} episodes · {args.mode} · SHA-256 {report['evidence_sha256']}")
     print(f"{json_path}\n{md_path}")
+    if report["status"] == "circuit_open":
+        raise SystemExit("Consecutive infrastructure failure limit reached. Partial evidence saved.")
 
 
 if __name__ == "__main__":

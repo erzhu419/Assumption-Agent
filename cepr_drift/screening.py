@@ -412,6 +412,7 @@ def commit_retention_updates(
                     priority=node.priority,
                     conflict_batches=merged_conflicts,
                     coupled_components=node.coupled_components,
+                    coupled_bundle_id=node.coupled_bundle_id,
                     witness_contexts=node.witness_contexts,
                 )
     return revoked_count

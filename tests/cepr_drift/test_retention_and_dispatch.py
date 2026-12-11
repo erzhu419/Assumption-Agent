@@ -49,25 +49,20 @@ class RecordingProposer(ControlledProposer):
         return super().propose(request)
 
 
-def test_screen_retry_receives_feedback_and_ablation_skips_validation(monkeypatch):
-    public = build_rule_repo_suite()["1A_etl_api"][0].public_view
-    proposer = RecordingProposer()
-    screened = HegelCEPREngine().run_episode(public, proposer)
-    assert screened.public_verdict.passed and public.val_slice_verifier(screened.components).passed
-    first, retry = proposer.requests
-    assert first.attempt_idx == 0 and retry.attempt_idx == 1
-    assert "PERTURBATION_SCREEN_FEEDBACK" in retry.budgeted_context
-    assert screened.cost_entry.solve_cost == screened.cost_entry.total_cost > 0
-
-    def forbidden(*unused):
-        pytest.fail("screening executed in leave-one-out arm")
-
-    monkeypatch.setattr("cepr_drift.engine.check_feasible_twin_soundness", forbidden)
-    unscreened = HegelCEPREngine(enable_perturbation_screen=False).run_episode(
-        replace(public, val_slice_verifier=forbidden), RecordingProposer()
-    )
-    assert unscreened.public_verdict.passed and not public.val_slice_verifier(unscreened.components).passed
-    assert unscreened.cost_entry.llm_calls == 1
+def test_screen_retry_uses_observed_boundary_counterexample():
+    stream = build_rule_repo_suite()["1C_micro_repo"]
+    screened, unscreened = HegelCEPREngine(), HegelCEPREngine(enable_perturbation_screen=False)
+    for episode in stream:
+        a, b = RecordingProposer(), RecordingProposer()
+        result = screened.run_episode(episode.public_view, a)
+        ablated = unscreened.run_episode(episode.public_view, b)
+        if episode.event_type.startswith("E1_"):
+            first, retry = a.requests
+            assert (first.attempt_idx, retry.attempt_idx) == (0, 1)
+            assert retry.diagnostics["source"] == "validation" and retry.diagnostics["failure_signatures"]
+            assert episode.private_oracle(result.components).passed
+            assert len(b.requests) == 1 and not episode.private_oracle(ablated.components).passed
+            break
 
 
 @pytest.mark.parametrize("suite", [build_rule_repo_suite, build_op_plan_suite])
@@ -94,7 +89,13 @@ def test_updates_keep_anchor_safety_and_withdraw_the_actually_dispatched_cut(sui
                 assert validate_withdrawal_ticket(ticket, store) == (True, "ok")
                 assert store[ticket.rho_fail].node_digest == canonical_sha256(modular.active_components)
                 assert store[ticket.rho_fail].verdict == view.public_verifier(modular.active_components)
-                assert store[ticket.rho_pres].node_digest == store[ticket.rho_new].node_digest
+                for rec in store.values():
+                    backing = engine.receipt_node_provenance[rec.node_id]
+                    sources = backing["bundles"][rec.node_digest]
+                    assert canonical_sha256(sources) == rec.node_digest
+                    assert rec.component_node_ids == backing["component_node_ids"]
+                    from cepr_drift.sandbox import code_sha256
+                    assert rec.component_digests == {k: code_sha256(sources[k]) for k in ticket.withdrawn_cut}
                 assert result.withdrawal_count == 1
             if batch.event_type == "E2_colliding_revisit":
                 assert result.cost_entry.zero_llm_closed

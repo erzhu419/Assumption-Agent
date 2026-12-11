@@ -82,7 +82,7 @@ def test_jsonl_usage_accepts_turn_and_nested_receipts():
         '{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":80,"output_tokens":7}}',
         '{"msg":{"usage":{"prompt_tokens":22,"prompt_tokens_details":{"cached_tokens":2},"completion_tokens":4}}}',
     ))
-    assert parse_codex_jsonl_usage(stream) == TokenUsage(40, 82, 11)
+    assert parse_codex_jsonl_usage(stream) == TokenUsage(20, 80, 7)
     assert parse_codex_jsonl_usage('{"usage":{}}\n{}\n[]') is None
     assert parse_codex_jsonl_usage('{"usage":{"input_tokens":1,"cached_input_tokens":9,"output_tokens":1}}') is None
 
@@ -107,7 +107,8 @@ def test_cli_arguments_budget_output_file_and_usage(monkeypatch, request_data):
         assert cmd[cmd.index("-s") + 1] == "read-only"
         assert "--ignore-user-config" in cmd and 'web_search="disabled"' in cmd
         assert cmd[cmd.index("-C") + 1] == kwargs["cwd"]
-        assert list(Path(kwargs["cwd"]).iterdir()) == []
+        schema = json.loads(Path(cmd[cmd.index("--output-schema") + 1]).read_text())
+        assert schema["properties"]["components"]["required"] == ["aggregator"]
         assert kwargs["timeout"] == 3 and kwargs["env"]["CODEX_HOME"] == "/mock/account"
         assert estimate_text_tokens(kwargs["input"]) <= 6500
         assert "aggregator" in kwargs["input"]
@@ -115,9 +116,11 @@ def test_cli_arguments_budget_output_file_and_usage(monkeypatch, request_data):
         return subprocess.CompletedProcess(cmd, 0, _completed(), "")
 
     mocked = Mock(side_effect=fake_run)
-    monkeypatch.setattr(subprocess, "run", mocked)
+    monkeypatch.setattr("cepr_drift.proposers._run_codex", mocked)
     live = LiveCodexProposer(codex_bin="mock-codex", timeout_sec=3, codex_home="/mock/account")
-    response = live.propose(replace(request_data, active_components={"aggregator": "x" * 100_000}))
+    with pytest.raises(ProposerInfraError, match="required ABI"):
+        live.propose(replace(request_data, active_components={"aggregator": "x" * 100_000}))
+    response = live.propose(replace(request_data, budgeted_context="x" * 100_000))
     assert mocked.call_count == 1 and response.mode == "live_llm"
     assert response.proposed_components == {"aggregator": "def run(x): return x"}
     assert response.call_receipts == (TokenUsage(3, 7, 2),)
@@ -132,7 +135,7 @@ def test_live_retry_and_timeout_bill_all_receipts(monkeypatch, view):
     second = subprocess.CompletedProcess([], 1, _completed(), "temporary failure")
     third = subprocess.CompletedProcess([], 0, message + "\n" + _completed(), "")
     mocked = Mock(side_effect=[first, second, third])
-    monkeypatch.setattr(subprocess, "run", mocked)
+    monkeypatch.setattr("cepr_drift.proposers._run_codex", mocked)
     acc = new_accountant("live", view)
     live = LiveCodexProposer(max_retries=2, timeout_sec=1, codex_bin="mock")
     response = propose_update(view, live, acc, dict(view.seed_components), ["aggregator"])
@@ -150,7 +153,7 @@ def test_unmetered_attempt_cannot_enter_success_ledger(monkeypatch, request_data
     }})
     absent = subprocess.CompletedProcess([], 0, message, "")
     mocked = Mock(return_value=absent)
-    monkeypatch.setattr(subprocess, "run", mocked)
+    monkeypatch.setattr("cepr_drift.proposers._run_codex", mocked)
     with pytest.raises(ProposerInfraError, match="missing JSONL token usage"):
         LiveCodexProposer(codex_bin="mock").propose(request_data)
 
@@ -163,7 +166,7 @@ def test_tool_assisted_jsonl_response_is_rejected_even_with_output_file(monkeypa
         return subprocess.CompletedProcess(cmd, 0, item + "\n" + _completed(), "")
 
     mocked = Mock(side_effect=fake_run)
-    monkeypatch.setattr(subprocess, "run", mocked)
+    monkeypatch.setattr("cepr_drift.proposers._run_codex", mocked)
     with pytest.raises(ProposerInfraError, match="External or unknown Codex action rejected"):
         LiveCodexProposer(codex_bin="mock").propose(request_data)
     assert mocked.call_count == 1
@@ -171,9 +174,126 @@ def test_tool_assisted_jsonl_response_is_rejected_even_with_output_file(monkeypa
 
 def test_live_timeout_and_retry_cap(monkeypatch, request_data):
     mocked = Mock(side_effect=subprocess.TimeoutExpired("mock", 1))
-    monkeypatch.setattr(subprocess, "run", mocked)
+    monkeypatch.setattr("cepr_drift.proposers._run_codex", mocked)
     with pytest.raises(ProposerInfraError, match="failed after 3 attempts:.*timed out"):
         LiveCodexProposer(codex_bin="mock", timeout_sec=1, max_retries=2).propose(request_data)
     assert mocked.call_count == 3
     with pytest.raises(ValueError, match="max_retries"):
         LiveCodexProposer(max_retries=4)
+
+
+def test_only_distinct_completed_turns_can_be_billed():
+    terminal = json.loads(_completed())
+    a = dict(terminal, turn_id="a", event_id="1")
+    b = dict(terminal, turn_id="b", event_id="2")
+    events = [dict(a, type="thread.started"), dict(a, type="item.completed"), a,
+              dict(a, event_id="again"), b, b]
+    assert parse_codex_jsonl_usage("\n".join(map(json.dumps, events))) == TokenUsage(6, 14, 4)
+    assert parse_codex_jsonl_usage("\n".join(map(json.dumps, events[:2]))) is None
+    assert parse_codex_jsonl_usage(_completed() + "\n" + _completed()) == TokenUsage(3, 7, 2)
+
+
+def test_last_valid_json_survives_prose_braces_and_multiple_fences():
+    msg = """{names} Draft:
+```json
+{"components":{"a":"old"}}
+```
+Another } thought {bad}:
+```
+{"components":{"a":"x = {'a': '}'}"}}
+```
+{irrelevant}"""
+    assert extract_json_components(msg) == {"a": "x = {'a': '}'}"}
+
+
+def test_invalid_responses_conserve_known_usage_before_retry_and_error(monkeypatch, view):
+    acc = new_accountant("live", view)
+    attempts = []
+    def malformed(cmd, **kwargs):
+        attempts.append(acc.llm_calls)
+        return subprocess.CompletedProcess(cmd, 0, _completed(30, 4, 5), "")
+
+    monkeypatch.setattr("cepr_drift.proposers._run_codex", malformed)
+    with pytest.raises(ProposerInfraError) as raised:
+        propose_update(view, LiveCodexProposer(max_retries=1), acc, dict(view.seed_components), ["aggregator"])
+    err = raised.value
+    assert attempts == [0, 1]
+    assert err.accumulated_calls == err.attempts == err.cost_entry.llm_calls == 2
+    assert err.accumulated_usage == err.cost_entry.prop_tokens == TokenUsage(60, 8, 10)
+    assert err.cost_entry.prop_cost == 100
+    assert err.cost_entry.provider_input_tokens == 68
+
+
+def test_partial_timeout_and_unmetered_429_preserve_known_cost(monkeypatch, view):
+    val = '{"type":"item.completed","item":{"type":"agent_message","text":"{\\"components\\":{\\"aggregator\\":\\"pass\\"}}"}}'
+    attempts = [
+        subprocess.TimeoutExpired("mock", 1, output=(_completed() + '\n{"type":').encode()),
+        subprocess.CompletedProcess([], 1, "", "429 rate limit"),
+        subprocess.CompletedProcess([], 0, val + "\n" + _completed(24000, 1001, 5), ""),
+    ]
+    mocked = Mock(side_effect=attempts)
+    monkeypatch.setattr("cepr_drift.proposers._run_codex", mocked)
+    acc = new_accountant("live", view)
+    response = propose_update(view, LiveCodexProposer(max_retries=2), acc, dict(view.seed_components), ["aggregator"])
+    cost = acc.finalize()
+    assert response.attempts == cost.proposer_attempts == 3
+    assert response.unmetered_attempts == cost.unmetered_attempts == 1
+    assert cost.llm_calls == 2
+    assert cost.provider_input_tokens == 25_011
+    assert 0 < cost.context_tokens_used <= 6500
+    assert cost.prop_cost == TokenUsage(3, 7, 2).proxy_v2_cost + TokenUsage(24000, 1001, 5).proxy_v2_cost
+
+
+def test_overlapping_accountants_own_disjoint_thread_intervals(monkeypatch):
+    from cepr_drift.accounting import charge_subprocess_cpu
+    clock = iter([0.0, 2.0, 7.0, 11.0])
+    monkeypatch.setattr("cepr_drift.accounting.time.thread_time", lambda: next(clock))
+    outer = EpisodeAccountant("outer", "s", "t", 0)
+    inner = EpisodeAccountant("inner", "s", "t", 0)
+    charge_subprocess_cpu(3.0)
+    assert inner.finalize().cpu_sec == 8.0
+    assert outer.finalize().cpu_sec == 6.0
+
+
+def test_abi_and_full_source_survive_large_history_and_spec(monkeypatch, view):
+    backend = Mock()
+    backend.mode = "controlled_proposer"
+    from cepr_drift.proposers import ProposalResponse
+    backend.propose.return_value = ProposalResponse({}, TokenUsage(), "", backend.mode)
+    source = {"aggregator": "def f(): return 'TAIL_REQUIRED'"}
+    v = replace(view, task_spec_text="X" * 70_000)
+    acc = new_accountant("learned", v)
+    propose_update(v, backend, acc, source, source, memory="H" * 40_000, diagnostics={"kind": "validation"})
+    prompt = backend.propose.call_args.args[0].budgeted_context
+    assert prompt.index("Execution ABI") < prompt.index("Interfaces") < prompt.index("TAIL_REQUIRED")
+    assert prompt.index("TAIL_REQUIRED") < prompt.index("Public specification")
+    assert acc.finalize().context_tokens_used <= 6500
+
+
+@pytest.mark.parametrize(("source", "cases_attr", "heading"), [
+    ("twin", "feasible_twin_cases", "Feasible twin cases"),
+    ("validation", "public_val_slices", "Validation slices"),
+])
+def test_failed_validation_payload_has_head_priority(view, source, cases_attr, heading):
+    backend = ControlledProposer()
+    backend.propose = Mock(wraps=backend.propose)
+    v = replace(view, task_spec_text="optional context " * 5000)
+    acc = new_accountant("public", v)
+    propose_update(v, backend, acc, dict(v.seed_components), ["aggregator"], diagnostics={"source": source})
+    prompt = backend.propose.call_args.args[0].budgeted_context
+    from cepr_drift._agents import _serialize
+    evidence = _serialize(getattr(v, cases_attr))
+    assert prompt.index("Current components") < prompt.index(heading) < prompt.index(evidence, prompt.index(heading))
+    assert prompt.index(evidence, prompt.index(heading)) < prompt.index("Public specification")
+    acc.finalize()
+
+
+def test_callback_free_error_replay_conserves_unmetered_attempt_and_cpu(view):
+    backend = Mock(mode="live_llm")
+    backend.propose.side_effect = ProposerInfraError("429 then invalid response", (TokenUsage(10, 2, 3),), 2, 1, .25)
+    acc = new_accountant("live", view)
+    with pytest.raises(ProposerInfraError) as failure:
+        propose_update(view, backend, acc, dict(view.seed_components), ["aggregator"])
+    cost = failure.value.cost_entry
+    assert cost.proposer_attempts == 2 and cost.llm_calls == cost.unmetered_attempts == 1
+    assert cost.cpu_sec >= .25 and cost.provider_input_tokens == 12

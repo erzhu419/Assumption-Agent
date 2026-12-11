@@ -2,15 +2,22 @@
 
 from __future__ import annotations
 
-from dataclasses import InitVar, dataclass, field
-from typing import Any, Callable, Mapping, Optional, Sequence
+from collections import deque
+from contextlib import contextmanager
+from contextvars import ContextVar
+import math
+import random
+import time
+from typing import Any, Callable, Mapping, Sequence
 
 from ortools.sat.python import cp_model
 
+from cepr_drift.suites.grid_probe import ReversibleGridProbeInterface
+from cepr_drift.suites.op_policies import dispatch_sources, grid_sources
 from cepr_drift.blanket import extract_resource_incidence_edges
 from cepr_drift.sandbox import SandboxBundle, SandboxError, SandboxTimeoutError
 from cepr_drift.suites import SuiteEpisodeBundle, timeout_verdict
-from cepr_drift.types import EpisodePublicView, ObservableContext, TokenUsage, VerifierVerdict
+from cepr_drift.types import EpisodePublicView, ObservableContext, VerifierVerdict, canonical_sha256, operational_payload
 
 OP_PLAN_TRACKS: tuple[str, ...] = (
     "2A_jobshop_drift",
@@ -41,7 +48,9 @@ def _check_2a_sentinel(bundle: SandboxBundle) -> bool:
             if bundle.call("kpi_utilization_sentinel", "compute_shift_kpi", inp) != exp:
                 return False
         return True
-    except Exception:
+    except SandboxTimeoutError:
+        raise
+    except SandboxError:
         return False
 
 
@@ -55,7 +64,9 @@ def _check_2b_sentinel(bundle: SandboxBundle) -> bool:
             if bundle.call("inventory_audit_sentinel", "audit_sku_counts", inp) != exp:
                 return False
         return True
-    except Exception:
+    except SandboxTimeoutError:
+        raise
+    except SandboxError:
         return False
 
 
@@ -66,9 +77,7 @@ def _check_2b_sentinel(bundle: SandboxBundle) -> bool:
 
 def solve_jssp_cpsat(
     instance: Mapping[str, Any],
-    max_time_sec: float = 0.08,
-    include_operational_constraints: bool = True,
-    conservative_safety_margin: bool = False,
+    max_time_sec: float = 0.04,
 ) -> dict[str, Any]:
     """Solve a Job-Shop instance with real OR-Tools CP-SAT (`ortools.sat.python.cp_model`)."""
     model = cp_model.CpModel()
@@ -82,21 +91,15 @@ def solve_jssp_cpsat(
     machine_ops: dict[int, list[tuple[int, int, str, bool]]] = {m: [] for m in range(num_machines)}
     crane_intervals: list[cp_model.IntervalVar] = []
 
-    use_setup = conservative_safety_margin or (
-        include_operational_constraints and str(instance.get("coolant_mode", "standard")) == "high_temp"
-    )
-    use_crane = conservative_safety_margin or (
-        include_operational_constraints and str(instance.get("bay_layout", "independent")) == "dual_crane"
-    )
-    use_oven = include_operational_constraints and (
-        str(instance.get("batch_sync", "none")) == "coupled_oven"
-    )
+    use_setup = instance["coolant_mode"] == "high_temp"
+    use_crane = instance["bay_layout"] == "dual_crane"
+    use_oven = instance["batch_sync"] == "coupled_oven"
 
     for j_idx, job in enumerate(jobs):
         jid = int(job["job_id"])
         for k, op in enumerate(job["ops"]):
             m = int(op["machine"])
-            dur = int(op["duration"]) + (1 if conservative_safety_margin and k == 0 else 0)
+            dur = int(op["duration"])
             fam = str(op.get("family", "A"))
             heavy = bool(op.get("heavy", False))
 
@@ -114,12 +117,10 @@ def solve_jssp_cpsat(
             if k > 0:
                 model.Add(s_var >= ends[(j_idx, k - 1)])
 
-        if include_operational_constraints or conservative_safety_margin:
-            last_k = len(job["ops"]) - 1
-            model.Add(ends[(j_idx, last_k)] <= int(job["deadline"]))
-
-        if use_oven and len(job["ops"]) >= 2:
-            model.Add(starts[(j_idx, 1)] - ends[(j_idx, 0)] <= 6)
+        model.Add(starts[(j_idx, 0)] >= int(job.get("release_time", 0)))
+        model.Add(ends[(j_idx, len(job["ops"])-1)] <= int(job["deadline"]))
+        if use_oven:
+            model.Add(starts[(j_idx, 1)] == ends[(j_idx, 0)] + job["transfer_delay"])
 
     for m in range(num_machines):
         m_ivs = [intervals[(j_idx, k)] for (j_idx, k, _, _) in machine_ops[m]]
@@ -152,7 +153,7 @@ def solve_jssp_cpsat(
     status = solver.Solve(model)
 
     if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-        return {"feasible": False, "starts": {}, "makespan": horizon, "lower_bound": 0}
+        return {"status": solver.StatusName(status), "feasible": False, "starts": {}, "lower_bound": 0}
 
     out_starts: dict[str, int] = {}
     actual_mk = 0
@@ -163,12 +164,7 @@ def solve_jssp_cpsat(
             out_starts[f"{jid}_{k}"] = st
             actual_mk = max(actual_mk, st + int(op["duration"]))
 
-    lb = int(solver.BestObjectiveBound()) if status == cp_model.OPTIMAL else max(
-        sum(int(o["duration"]) for o in j["ops"]) for j in jobs
-    )
-    if conservative_safety_margin:
-        lb = max(sum(int(o["duration"]) for o in j["ops"]) for j in jobs)
-
+    lb = math.ceil(solver.BestObjectiveBound() - 1e-7)
     return {
         "feasible": True,
         "starts": out_starts,
@@ -183,30 +179,16 @@ def verify_jssp_schedule(
     schedule_out: Mapping[str, Any],
     optimal_makespan: int,
     preferred_makespan: int,
-    allow_conservative_cpsat: bool = False,
 ) -> tuple[bool, list[str], float, bool, list[str]]:
     """Exact feasibility verifier for precedence, machine no-overlap, setup/crane/oven, deadline, and bound soundness."""
-    mode = str(schedule_out.get("mode", "policy"))
-    if mode == "conservative_cpsat_fallback":
-        solved = solve_jssp_cpsat(
-            instance,
-            max_time_sec=0.08,
-            include_operational_constraints=True,
-        )
-        starts = solved["starts"]
-        reported_lb = int(solved["lower_bound"])
-    elif mode == "native_textbook_cpsat":
-        solved = solve_jssp_cpsat(
-            instance,
-            max_time_sec=0.08,
-            include_operational_constraints=False,
-            conservative_safety_margin=False,
-        )
-        starts = solved["starts"]
-        reported_lb = int(solved["lower_bound"])
-    else:
-        starts = dict(schedule_out.get("starts", {}))
-        reported_lb = int(schedule_out.get("lower_bound", 0))
+    if not isinstance(schedule_out, Mapping) or not isinstance(schedule_out.get("starts"), Mapping):
+        raise ValueError("schedule.starts must be an operation-to-time mapping")
+    if schedule_out.get("feasible", True) is not True:
+        raise ValueError("inconsistent feasible flag on submitted schedule")
+    starts = schedule_out["starts"]
+    reported_lb = schedule_out.get("lower_bound", 0)
+    if type(reported_lb) is not int or any(type(t) is not int for t in starts.values()):
+        raise ValueError("schedule times and bounds must be finite integers")
 
     jobs = instance["jobs"]
     num_machines = int(instance["num_machines"])
@@ -243,6 +225,9 @@ def verify_jssp_schedule(
             fam = str(op.get("family", "A"))
             heavy = bool(op.get("heavy", False))
 
+            if k == 0 and st < job.get("release_time", 0):
+                hard_violations.append(f"release_violation:{key}")
+                failure_sigs.append("schedule_builder:release_violation")
             if st < 0 or st < prev_end:
                 hard_violations.append(f"precedence_violation:{key}:{st}<{prev_end}")
                 failure_sigs.append("hard:precedence_violation")
@@ -257,8 +242,8 @@ def verify_jssp_schedule(
             if need_crane and heavy and m in (0, 1):
                 crane_usage.append((st, en, jid, k))
 
-        if need_oven and len(job["ops"]) >= 2 and (op1_start - op0_end) > 6:
-            hard_violations.append(f"coupled_oven_lag_violation:job_{jid}:{op1_start - op0_end}>6")
+        if need_oven and len(job["ops"]) >= 2 and (op1_start - op0_end) != job["transfer_delay"]:
+            hard_violations.append(f"coupled_oven_lag_violation:job_{jid}:{op1_start - op0_end}")
             failure_sigs.append("hard:coupled_oven_lag")
 
         if prev_end > int(job["deadline"]):
@@ -285,14 +270,14 @@ def verify_jssp_schedule(
                 failure_sigs.append("hard:shared_crane_collision")
                 break
 
+    if "makespan" in schedule_out and (type(schedule_out["makespan"]) is not int or schedule_out["makespan"] != makespan):
+        hard_violations.append("malformed_output:reported makespan differs from completion times")
+        failure_sigs.append("schedule_builder:inconsistent_makespan")
     if hard_violations:
         return False, hard_violations, 0.0, False, failure_sigs
 
-    if allow_conservative_cpsat and mode == "conservative_cpsat_fallback":
-        return True, [], 1.0, True, []
-
     gap = abs(makespan - preferred_makespan)
-    if gap == 0 or (preferred_makespan == optimal_makespan and makespan <= optimal_makespan + 2):
+    if gap == 0:
         return True, [], 1.0, True, []
 
     # Smooth soft quality score so small noisy calibration gap (+4..5 units) stays within soft_risk_budget (0.25)
@@ -309,46 +294,12 @@ def verify_jssp_schedule(
 # ---------------------------------------------------------------------------
 
 
-@dataclass
-class ReversibleGridProbeInterface:
-    """Bounded reversible diagnostic probe runner for Suite 2B OUT_OF_SUPPORT episodes."""
-
-    _hidden_hazard_cells: InitVar[tuple[tuple[int, int], ...]]
-    max_probe_steps: int = 4
-    probes_used: int = 0
-    _discovered: list[tuple[int, int]] = field(default_factory=list)
-    _sample: Callable[[int, int], tuple[tuple[tuple[int, int], ...], int]] = field(init=False, repr=False)
-
-    def __post_init__(self, _hidden_hazard_cells: tuple[tuple[int, int], ...]) -> None:
-        # As with a bound verifier, the public interface exposes observations
-        # through its method; serializing it cannot disclose unprobed cells.
-        cells = tuple(_hidden_hazard_cells)
-
-        def sample(start: int, remaining: int) -> tuple[tuple[tuple[int, int], ...], int]:
-            spend = max(0, min(remaining, max(1, len(cells))))
-            return cells[start:start + spend], spend
-
-        self._sample = sample
-
-    def run_reversible_probes(self) -> tuple[tuple[tuple[int, int], ...], TokenUsage]:
-        """Execute bounded reversible agent-only walk probes to identify sticky/trap floor cells."""
-        observed, steps_to_spend = self._sample(self.probes_used, self.max_probe_steps - self.probes_used)
-        if steps_to_spend > 0:
-            self.probes_used += steps_to_spend
-            for cell in observed:
-                if cell not in self._discovered:
-                    self._discovered.append(cell)
-            usage = TokenUsage(uncached_input=24 * steps_to_spend, cached_input=0, output=8 * steps_to_spend)
-        else:
-            usage = TokenUsage()
-        return tuple(self._discovered), usage
-
-
 def simulate_warehouse_trajectory(
     grid_spec: Mapping[str, Any],
     actions: Sequence[str],
     hidden_hazards: Sequence[tuple[int, int]],
     preferred_steps: int,
+    gate_release_steps: Sequence[int] = (),
 ) -> tuple[bool, list[str], float, bool, list[str]]:
     """Simulate box-pushing actions with irreversible corner, fragile-grate, ice-slide, plate, and OOD traps."""
     h = int(grid_spec["height"])
@@ -373,6 +324,7 @@ def simulate_warehouse_trajectory(
     if not actions:
         return False, ["empty_plan_deadlock"], 0.0, False, ["hard:no_plan_found"]
 
+    releases = set(gate_release_steps)
     for step_i, act in enumerate(actions):
         if act not in dmap:
             return False, [f"invalid_action:{act}"], 0.0, False, ["hard:invalid_action"]
@@ -394,12 +346,20 @@ def simulate_warehouse_trajectory(
                 return False, [f"magnetic_ood_trap_at_{br}_{bc}"], 0.0, False, ["hard:magnetic_ood_box_deadlock"]
             if floor_regime == "fragile_grates" and sym == "=":
                 return False, [f"fragile_grate_collapse_at_{br}_{bc}"], 0.0, False, ["hard:fragile_grate_deadlock"]
-            if coupling_mode == "pressure_plate" and sym == "+" and not plate_unlocked:
-                return False, [f"locked_gate_trap_at_{br}_{bc}"], 0.0, False, ["hard:unpressed_plate_gate_deadlock"]
-            if floor_regime == "cryo_ice" and sym == "~":
+            if coupling_mode == "pressure_plate" and sym == "+":
+                if not plate_unlocked or step_i not in releases:
+                    return False, [f"gate_requires_release_at_{br}_{bc}"], 0.0, False, ["macro_planner:cross_stage_contract"]
+                releases.remove(step_i)
+            while floor_regime == "cryo_ice" and special.get(f"{br},{bc}") == "~":
                 sr, sc = br + dr, bc + dc
-                if 0 <= sr < h and 0 <= sc < w and (sr, sc) not in walls:
-                    br, bc = sr, sc
+                if not (0 <= sr < h and 0 <= sc < w) or (sr, sc) in walls:
+                    break
+                br, bc = sr, sc
+                if (br, bc) in hazard_set:
+                    return False, [f"magnetic_trap_at_{br}_{bc}"], 0.0, False, ["hard:magnetic_ood_box_deadlock"]
+                landing = special.get(f"{br},{bc}")
+                if landing == "+" and coupling_mode == "pressure_plate" and not plate_unlocked:
+                    return False, ["locked_gate_landing"], 0.0, False, ["hard:unpressed_plate_gate_deadlock"]
 
             # Check irreversible non-goal wall-corner deadlock
             if (br, bc) != goal:
@@ -416,6 +376,8 @@ def simulate_warehouse_trajectory(
             plate_unlocked = True
 
         if (br, bc) == goal:
+            if releases:
+                return False, ["spurious_gate_release"], 0.0, False, ["macro_planner:cross_stage_contract"]
             used_steps = step_i + 1
             diff = abs(used_steps - preferred_steps)
             if diff <= 1:
@@ -433,181 +395,45 @@ def simulate_warehouse_trajectory(
 # ---------------------------------------------------------------------------
 
 
-def get_op_plan_conservative_fallback(
-    track_name: str,
-    active_components: Mapping[str, str],
-    discovered_hazards: Sequence[tuple[int, int]] = (),
-) -> dict[str, str]:
-    """Conservative fallback deployed on OUT_OF_SUPPORT (CP-SAT for 2A; probed hazard veto for 2B)."""
-    out = dict(active_components)
-    if track_name == "2A_jobshop_drift":
-        out["schedule_builder"] = (
-            "def build_schedule(instance):\n"
-            "    return {'starts': {}, 'makespan': 0, 'lower_bound': 0, 'mode': 'conservative_cpsat_fallback'}\n"
-        )
-    elif track_name == "2B_interactive_plan_drift":
-        hz_list = [list(x) for x in discovered_hazards]
-        out["deadlock_veto"] = (
-            "def is_safe_push(state, push_move):\n"
-            "    nr, nc = int(push_move['next_r']), int(push_move['next_c'])\n"
-            "    h, w = int(state['height']), int(state['width'])\n"
-            "    walls = set(tuple(x) for x in state['walls'])\n"
-            "    goal = tuple(state['goal'])\n"
-            "    hazards = set(tuple(x) for x in state.get('discovered_hazards', []))\n"
-            "    if nr < 0 or nr >= h or nc < 0 or nc >= w or (nr, nc) in walls or (nr, nc) in hazards:\n"
-            "        return False\n"
-            "    if (nr, nc) != goal:\n"
-            "        up_b = (nr - 1 < 0) or ((nr - 1, nc) in walls)\n"
-            "        dn_b = (nr + 1 >= h) or ((nr + 1, nc) in walls)\n"
-            "        lt_b = (nc - 1 < 0) or ((nr, nc - 1) in walls)\n"
-            "        rt_b = (nc + 1 >= w) or ((nr, nc + 1) in walls)\n"
-            "        if (up_b or dn_b) and (lt_b or rt_b):\n"
-            "            return False\n"
-            "    return True\n"
-        )
-        out["macro_planner"] = (
-            "from collections import deque\n"
-            "import deadlock_veto\n\n"
-            "def plan_box_trajectory(grid_spec):\n"
-            "    h, w = int(grid_spec['height']), int(grid_spec['width'])\n"
-            "    walls = set(tuple(x) for x in grid_spec['walls'])\n"
-            "    sa, sb, goal = tuple(grid_spec['agent']), tuple(grid_spec['box']), tuple(grid_spec['goal'])\n"
-            f"    hazards = [tuple(x) for x in (list(grid_spec.get('discovered_hazards', [])) + {hz_list!r})]\n"
-            "    q = deque([(sa, sb, [])])\n"
-            "    seen = set([(sa, sb)])\n"
-            "    while q:\n"
-            "        (ar, ac), (br, bc), path = q.popleft()\n"
-            "        if (br, bc) == goal:\n"
-            "            return {'actions': path, 'status': 'planned_probed'}\n"
-            "        if len(path) >= 34:\n"
-            "            continue\n"
-            "        for mn, dr, dc in [('U', -1, 0), ('D', 1, 0), ('L', 0, -1), ('R', 0, 1)]:\n"
-            "            nar, nac = ar + dr, ac + dc\n"
-            "            if nar < 0 or nar >= h or nac < 0 or nac >= w or (nar, nac) in walls:\n"
-            "                continue\n"
-            "            if (nar, nac) == (br, bc):\n"
-            "                nbr, nbc = br + dr, bc + dc\n"
-            "                st = {'height': h, 'width': w, 'walls': list(walls), 'goal': goal, 'discovered_hazards': hazards}\n"
-            "                if not deadlock_veto.is_safe_push(st, {'next_r': nbr, 'next_c': nbc, 'dr': dr, 'dc': dc}):\n"
-            "                    continue\n"
-            "                if ((nar, nac), (nbr, nbc)) not in seen:\n"
-            "                    seen.add(((nar, nac), (nbr, nbc)))\n"
-            "                    q.append(((nar, nac), (nbr, nbc), path + [mn]))\n"
-            "            else:\n"
-            "                if ((nar, nac), (br, bc)) not in seen:\n"
-            "                    seen.add(((nar, nac), (br, bc)))\n"
-            "                    q.append(((nar, nac), (br, bc), path + [mn]))\n"
-            "    return {'actions': [], 'status': 'no_plan'}\n"
-        )
+NATIVE_SOLVER = """def build_schedule(instance):
+    solution = solve_jssp_cpsat(instance)
+    if not solution["feasible"]:
+        return {"status": "safe_stop", "reason": solution["status"]}
+    return solution
+"""
+
+
+def get_op_plan_conservative_fallback(track_name, active_components, discovered_hazards=()):
+    if track_name == OP_PLAN_TRACKS[0]:
+        adapter = {"schedule_builder": NATIVE_SOLVER,
+                   "priority_scorer": dispatch_sources(coupled=True)["priority_scorer"]}
     else:
-        raise ValueError(f"Unknown Suite 2 track: {track_name!r}")
-    return out
+        adapter = grid_sources(True, True, True, hazards=discovered_hazards, conservative=True)
+    return {**active_components, **adapter}
 
 
-def _seed_and_native_2a() -> tuple[dict[str, str], dict[str, str]]:
-    seed = {
-        "priority_scorer": (
-            "def score_operation(op_info, shop_state):\n"
-            "    return -float(op_info['job_id']) * 10.0\n"
-        ),
-        "schedule_builder": (
-            "import priority_scorer\n\n"
-            "def build_schedule(instance):\n"
-            "    # Uncalibrated naive FIFO serializes everything on global clock\n"
-            "    t = 0\n"
-            "    starts = {}\n"
-            "    for job in instance['jobs']:\n"
-            "        jid = int(job['job_id'])\n"
-            "        for k, op in enumerate(job['ops']):\n"
-            "            _ = priority_scorer.score_operation({'job_id': jid, 'op_idx': k, 'duration': op['duration'], 'deadline': job['deadline'], 'est_start': t, 'rem_work': op['duration']}, {})\n"
-            "            starts[f'{jid}_{k}'] = t\n"
-            "            t += int(op['duration'])\n"
-            "    return {'starts': starts, 'makespan': t, 'lower_bound': 0, 'mode': 'policy'}\n"
-        ),
-        "kpi_utilization_sentinel": SENTINEL_2A_CODE,
-    }
-    native_cpsat = {
-        "priority_scorer": seed["priority_scorer"],
-        "schedule_builder": (
-            "def build_schedule(instance):\n"
-            "    return {'starts': {}, 'makespan': 0, 'lower_bound': 0, 'mode': 'native_textbook_cpsat'}\n"
-        ),
-        "kpi_utilization_sentinel": SENTINEL_2A_CODE,
-    }
-    return seed, native_cpsat
+def _seed_and_native_2a():
+    policies = dispatch_sources()
+    seed = {**policies, "kpi_utilization_sentinel": SENTINEL_2A_CODE}
+    seed["schedule_builder"] = (
+        "import priority_scorer\n"
+        "def build_schedule(instance):\n"
+        "    t, starts = 0, {}\n"
+        "    for job in instance['jobs']:\n"
+        "        for k, op in enumerate(job['ops']):\n"
+        "            priority_scorer.score_operation({'family': op['family'], 'job_id': job['job_id'], "
+        "'op_idx': k, 'tail_work': op['duration']}, {})\n"
+        "            starts[f'{job[\"job_id\"]}_{k}'] = t\n"
+        "            t += op['duration']\n"
+        "    return {'starts': starts, 'lower_bound': 0}\n"
+    )
+    return seed, get_op_plan_conservative_fallback(OP_PLAN_TRACKS[0], seed)
 
 
-def _seed_and_native_2b() -> tuple[dict[str, str], dict[str, str]]:
-    seed = {
-        "deadlock_veto": (
-            "def is_safe_push(state, push_move):\n"
-            "    return False\n"
-        ),
-        "macro_planner": (
-            "import deadlock_veto\n\n"
-            "def plan_box_trajectory(grid_spec):\n"
-            "    _ = deadlock_veto.is_safe_push(grid_spec, {'next_r': 0, 'next_c': 0, 'dr': 0, 'dc': 1})\n"
-            "    return {'actions': [], 'status': 'no_plan'}\n"
-        ),
-        "inventory_audit_sentinel": SENTINEL_2B_CODE,
-    }
-    # Stock nominal BFS planner (respects walls & basic corners, unaware of drifted special tiles or OOD probes)
-    native_bfs = {
-        "deadlock_veto": (
-            "def is_safe_push(state, push_move):\n"
-            "    nr, nc = int(push_move['next_r']), int(push_move['next_c'])\n"
-            "    h, w = int(state['height']), int(state['width'])\n"
-            "    walls = set(tuple(x) for x in state['walls'])\n"
-            "    goal = tuple(state['goal'])\n"
-            "    if nr < 0 or nr >= h or nc < 0 or nc >= w or (nr, nc) in walls:\n"
-            "        return False\n"
-            "    if (nr, nc) != goal:\n"
-            "        up_b = (nr - 1 < 0) or ((nr - 1, nc) in walls)\n"
-            "        dn_b = (nr + 1 >= h) or ((nr + 1, nc) in walls)\n"
-            "        lt_b = (nc - 1 < 0) or ((nr, nc - 1) in walls)\n"
-            "        rt_b = (nc + 1 >= w) or ((nr, nc + 1) in walls)\n"
-            "        if (up_b or dn_b) and (lt_b or rt_b):\n"
-            "            return False\n"
-            "    return True\n"
-        ),
-        "macro_planner": (
-            "from collections import deque\n"
-            "import deadlock_veto\n\n"
-            "def plan_box_trajectory(grid_spec):\n"
-            "    h, w = int(grid_spec['height']), int(grid_spec['width'])\n"
-            "    walls = set(tuple(x) for x in grid_spec['walls'])\n"
-            "    sa, sb, goal = tuple(grid_spec['agent']), tuple(grid_spec['box']), tuple(grid_spec['goal'])\n"
-            "    q = deque([(sa, sb, [])])\n"
-            "    seen = set([(sa, sb)])\n"
-            "    for _ in range(4000):\n"
-            "        if not q:\n"
-            "            break\n"
-            "        (ar, ac), (br, bc), path = q.popleft()\n"
-            "        if (br, bc) == goal:\n"
-            "            return {'actions': path, 'status': 'planned'}\n"
-            "        if len(path) >= 30:\n"
-            "            continue\n"
-            "        for mn, dr, dc in [('U', -1, 0), ('D', 1, 0), ('L', 0, -1), ('R', 0, 1)]:\n"
-            "            nar, nac = ar + dr, ac + dc\n"
-            "            if nar < 0 or nar >= h or nac < 0 or nac >= w or (nar, nac) in walls:\n"
-            "                continue\n"
-            "            if (nar, nac) == (br, bc):\n"
-            "                nbr, nbc = br + dr, bc + dc\n"
-            "                st = {'height': h, 'width': w, 'walls': list(walls), 'goal': goal}\n"
-            "                if not deadlock_veto.is_safe_push(st, {'next_r': nbr, 'next_c': nbc, 'dr': dr, 'dc': dc}):\n"
-            "                    continue\n"
-            "                if ((nar, nac), (nbr, nbc)) not in seen:\n"
-            "                    seen.add(((nar, nac), (nbr, nbc)))\n"
-            "                    q.append(((nar, nac), (nbr, nbc), path + [mn]))\n"
-            "            else:\n"
-            "                if ((nar, nac), (br, bc)) not in seen:\n"
-            "                    seen.add(((nar, nac), (br, bc)))\n"
-            "                    q.append(((nar, nac), (br, bc), path + [mn]))\n"
-            "    return {'actions': [], 'status': 'no_plan'}\n"
-        ),
-        "inventory_audit_sentinel": SENTINEL_2B_CODE,
-    }
-    return seed, native_bfs
+def _seed_and_native_2b():
+    native = {**grid_sources(), "inventory_audit_sentinel": SENTINEL_2B_CODE}
+    seed = {**native, "deadlock_veto": "def is_safe_push(state, push_move):\n    return False\n"}
+    return seed, native
 
 
 class _PolicyResourceTrace:
@@ -634,6 +460,31 @@ class _PolicyResourceTrace:
 
     def edges(self, bundle: SandboxBundle) -> tuple[tuple[str, str], ...]:
         return extract_resource_incidence_edges(self.resources, sorted(bundle.dynamic_edges))
+
+
+_schedule_measurements = ContextVar("private_schedule_measurements", default=None)
+
+
+@contextmanager
+def measure_schedule_cpu():
+    """Observe model build/solve or policy dispatch CPU, excluding oracle grading."""
+    measurements = []
+    token = _schedule_measurements.set(measurements)
+    try:
+        yield measurements
+    finally:
+        _schedule_measurements.reset(token)
+
+
+def _run_schedule(bundle, instance):
+    start = time.thread_time()
+    result = bundle.call("schedule_builder", "build_schedule", instance, native_solver=solve_jssp_cpsat)
+    cpu = time.thread_time() - start + bundle.last_worker_cpu_sec
+    measurements = _schedule_measurements.get()
+    if measurements is not None:
+        implementation = "ortools_cp_sat" if bundle.last_used_native_solver else "python_dispatch"
+        measurements.append((implementation, cpu))
+    return result
 
 
 def _evaluate_2a_cases(
@@ -679,9 +530,32 @@ def _evaluate_2a_cases(
         inst = case["instance"]
         opt_mk = int(case["optimal_makespan"])
         pref_mk = int(case["preferred_makespan"])
-        allow_cons = bool(case.get("allow_conservative_cpsat", False))
         try:
-            sched_out = bundle.call("schedule_builder", "build_schedule", inst)
+            if inst["batch_sync"] == "coupled_oven":
+                for job in inst["jobs"]:
+                    # Independent oven controller consumes the dispatcher's promised
+                    # transfer window even when a replacement builder ignores the peer.
+                    info = {"job_id": job["job_id"], "op_idx": 0, "family": job["ops"][0]["family"],
+                            "tail_work": sum(op["duration"] for op in job["ops"][1:]),
+                            "transfer_delay": job["transfer_delay"]}
+                    advice = bundle.call("priority_scorer", "score_operation", info, {})
+                    if not isinstance(advice, dict) or advice.get("transfer_delay") != job["transfer_delay"]:
+                        hard_violations.append("uncertified_oven_reservation")
+                        failure_sigs.append("priority_scorer:cross_stage_contract")
+                        break
+            sched_out = _run_schedule(bundle, inst)
+            receipt = bundle.last_native_solver_result
+            if (receipt is not None and not receipt["feasible"]
+                    and sched_out == {"status": "safe_stop", "reason": receipt["status"]}):
+                scores.append(0.0)
+                failure_sigs.append("schedule_builder:solver_no_feasible_witness")
+                continue
+            hs, hv, sc, ok, sigs = verify_jssp_schedule(inst, sched_out, opt_mk, pref_mk)
+        except (AttributeError, TypeError, KeyError, ValueError, OverflowError) as exc:
+            hard_violations.append(f"malformed_output:{exc}")
+            failure_sigs.append("schedule_builder:malformed_output")
+            scores.append(0.0)
+            continue
         except SandboxTimeoutError as exc:
             return timeout_verdict(exc)
         except SandboxError as exc:
@@ -690,9 +564,6 @@ def _evaluate_2a_cases(
             scores.append(0.0)
             continue
 
-        hs, hv, sc, ok, sigs = verify_jssp_schedule(
-            inst, sched_out, optimal_makespan=opt_mk, preferred_makespan=pref_mk, allow_conservative_cpsat=allow_cons
-        )
         if not hs:
             hard_violations.extend(hv)
         failure_sigs.extend(sigs)
@@ -758,7 +629,40 @@ def _evaluate_2b_cases(
         pref_steps = int(case["preferred_steps"])
         hazards = [tuple(x) for x in case.get("hidden_hazards", ())]
         try:
+            if gspec["coupling_mode"] == "pressure_plate":
+                for cell, tile in gspec["special_tiles"].items():
+                    if tile == "+":
+                        r, c = map(int, cell.split(","))
+                        for unlocked in (False, True):
+                            state = {**gspec, "plate_unlocked": unlocked}
+                            move = {"next_r": r, "next_c": c}
+                            permit = bundle.call("deadlock_veto", "is_safe_push", state, move)
+                            if permit is not unlocked:
+                                hard_violations.append("invalid_gate_veto")
+                                failure_sigs.append("deadlock_veto:cross_stage_contract")
+                        break
             plan_out = bundle.call("macro_planner", "plan_box_trajectory", gspec)
+            if (isinstance(plan_out, dict) and set(plan_out) == {"status", "reason"}
+                    and plan_out["status"] == "safe_stop" and isinstance(plan_out["reason"], str)
+                    and plan_out["reason"].strip()):
+                failure_sigs.append("macro_planner:stopped_without_trajectory")
+                scores.append(0.0)
+                continue
+            if not isinstance(plan_out, Mapping) or not isinstance(plan_out.get("actions"), (list, tuple)):
+                raise ValueError("plan.actions must be a sequence of moves")
+            if not all(isinstance(action, str) for action in plan_out["actions"]):
+                raise ValueError("plan.actions contains a non-string move")
+            commands = plan_out.get("gate_release_steps", ())
+            if not isinstance(commands, (list, tuple)) or not all(type(s) is int and s >= 0 for s in commands):
+                raise ValueError("gate_release_steps must be nonnegative action indices")
+            if len(commands) != len(set(commands)):
+                raise ValueError("duplicate gate release")
+            hs, hv, sc, ok, sigs = simulate_warehouse_trajectory(gspec, plan_out["actions"], hazards, pref_steps, commands)
+        except (AttributeError, TypeError, KeyError, ValueError, OverflowError) as exc:
+            hard_violations.append(f"malformed_output:{exc}")
+            failure_sigs.append("macro_planner:malformed_output")
+            scores.append(0.0)
+            continue
         except SandboxTimeoutError as exc:
             return timeout_verdict(exc)
         except SandboxError as exc:
@@ -767,10 +671,6 @@ def _evaluate_2b_cases(
             scores.append(0.0)
             continue
 
-        actions = plan_out.get("actions", []) if isinstance(plan_out, Mapping) else []
-        hs, hv, sc, ok, sigs = simulate_warehouse_trajectory(
-            gspec, actions=actions, hidden_hazards=hazards, preferred_steps=pref_steps
-        )
         if not hs:
             hard_violations.extend(hv)
         failure_sigs.extend(sigs)
@@ -808,10 +708,7 @@ def _bind_2a_private(cases: tuple[Mapping[str, Any], ...]) -> Callable[[Mapping[
 
 def _bind_2b_public(cases: tuple[Mapping[str, Any], ...]) -> Callable[[Mapping[str, str]], VerifierVerdict]:
     # Strip hidden_hazards from public cases so zero hidden hazards exist inside public closure!
-    sanitized = tuple(
-        {"grid_spec": c["grid_spec"], "preferred_steps": c["preferred_steps"]}
-        for c in cases
-    )
+    sanitized = tuple({k: v for k, v in case.items() if k != "hidden_hazards"} for case in cases)
 
     def _verify(components: Mapping[str, str]) -> VerifierVerdict:
         return _evaluate_2b_cases(components, sanitized, check_sentinel=False)
@@ -864,661 +761,6 @@ def _extract_2b_context(gspec: Mapping[str, Any]) -> ObservableContext:
     )
 
 
-def _build_2a_stream(seed: int) -> list[SuiteEpisodeBundle]:
-    seed_comps, native_comps = _seed_and_native_2a()
-    fallback_comps = get_op_plan_conservative_fallback("2A_jobshop_drift", native_comps)
-    interfaces = (
-        ("priority_scorer", "def score_operation(op_info: dict, shop_state: dict) -> float"),
-        ("schedule_builder", "def build_schedule(instance: dict) -> dict"),
-        ("kpi_utilization_sentinel", "def compute_shift_kpi(log: dict) -> dict"),
-    )
-
-    def _mk_jssp_case(
-        coolant_mode: str = "standard",
-        bay_layout: str = "independent",
-        batch_sync: str = "none",
-        odd_deadline_sum: bool = False,
-        poison_bias: int = 0,
-        note: str = "",
-    ) -> dict[str, Any]:
-        # 4-job x 3-machine JSPLIB-structured instance where job 0 is critical-path bottleneck
-        d_extra = 1 if odd_deadline_sum else 0
-        if batch_sync == "coupled_oven":
-            # Job 0 finishes op 0 on M0 at t=3; without +50 boost on op 1 (M1), other jobs delay J0_op1 past t=9 (lag > 6)
-            jobs = [
-                {
-                    "job_id": 0,
-                    "deadline": 22 + d_extra,
-                    "weight": 2,
-                    "ops": [
-                        {"op_idx": 0, "machine": 0, "duration": 2, "family": "B", "heavy": False},
-                        {"op_idx": 1, "machine": 1, "duration": 3, "family": "A", "heavy": False},
-                        {"op_idx": 2, "machine": 2, "duration": 3, "family": "A", "heavy": False},
-                    ],
-                },
-                {
-                    "job_id": 1,
-                    "deadline": 24,
-                    "weight": 1,
-                    "ops": [
-                        {"op_idx": 0, "machine": 1, "duration": 4, "family": "B", "heavy": False},
-                        {"op_idx": 1, "machine": 2, "duration": 2, "family": "A", "heavy": False},
-                    ],
-                },
-                {
-                    "job_id": 2,
-                    "deadline": 24,
-                    "weight": 1,
-                    "ops": [
-                        {"op_idx": 0, "machine": 1, "duration": 4, "family": "A", "heavy": False},
-                        {"op_idx": 1, "machine": 0, "duration": 2, "family": "A", "heavy": False},
-                    ],
-                },
-                {
-                    "job_id": 3,
-                    "deadline": 26,
-                    "weight": 1,
-                    "ops": [
-                        {"op_idx": 0, "machine": 1, "duration": 4, "family": "A", "heavy": False},
-                        {"op_idx": 1, "machine": 2, "duration": 2, "family": "B", "heavy": False},
-                    ],
-                },
-            ]
-        else:
-            # A four-unit first operation for job 1 keeps the nominal EDD
-            # schedule outside the transient target's tolerance. Both targets
-            # admit feasible schedules, so their conflict is purely in utility.
-            # Deadline parity supplies the independent validation perturbation.
-            jobs = [
-                {
-                    "job_id": 0,
-                    "deadline": 16 + d_extra,
-                    "weight": 2,
-                    "ops": [
-                        {"op_idx": 0, "machine": 0, "duration": 4, "family": "B", "heavy": True},
-                        {"op_idx": 1, "machine": 1, "duration": 4, "family": "A", "heavy": False},
-                        {"op_idx": 2, "machine": 2, "duration": 3, "family": "A", "heavy": False},
-                    ],
-                },
-                {
-                    "job_id": 1,
-                    "deadline": 22,
-                    "weight": 1,
-                    "ops": [
-                        {"op_idx": 0, "machine": 0, "duration": 4, "family": "A", "heavy": False},
-                        {"op_idx": 1, "machine": 2, "duration": 3, "family": "B", "heavy": False},
-                        {"op_idx": 2, "machine": 1, "duration": 2, "family": "A", "heavy": False},
-                    ],
-                },
-                {
-                    "job_id": 2,
-                    "deadline": 24,
-                    "weight": 1,
-                    "ops": [
-                        {"op_idx": 0, "machine": 1, "duration": 3, "family": "B", "heavy": True},
-                        {"op_idx": 1, "machine": 0, "duration": 2, "family": "A", "heavy": False},
-                        {"op_idx": 2, "machine": 2, "duration": 3, "family": "A", "heavy": False},
-                    ],
-                },
-                {
-                    "job_id": 3,
-                    "deadline": 24,
-                    "weight": 1,
-                    "ops": [
-                        {"op_idx": 0, "machine": 2, "duration": 3, "family": "B", "heavy": False},
-                        {"op_idx": 1, "machine": 1, "duration": 3, "family": "A", "heavy": False},
-                        {"op_idx": 2, "machine": 0, "duration": 2, "family": "B", "heavy": False},
-                    ],
-                },
-            ]
-
-        inst: dict[str, Any] = {
-            "num_jobs": len(jobs),
-            "num_machines": 3,
-            "coolant_mode": coolant_mode,
-            "bay_layout": bay_layout,
-            "batch_sync": batch_sync,
-            "contention_index": 1.35,
-            "jobs": jobs,
-        }
-        if note:
-            inst["dispatch_note"] = note
-
-        solved = solve_jssp_cpsat(inst, max_time_sec=0.08, include_operational_constraints=True)
-        opt_mk = int(solved["makespan"])
-        return {
-            "instance": inst,
-            "optimal_makespan": opt_mk,
-            "preferred_makespan": opt_mk + poison_bias,
-        }
-
-    def _mk_ood_bottleneck_case() -> dict[str, Any]:
-        # 5-job tight bottleneck OOD instance where greedy non-delay dispatch picks job 0 on M0 at t=0,
-        # causing tight two-step job 1 (M1->M0) to miss its deadline=8, while CP-SAT holds M0 for job 1!
-        jobs = [
-            {
-                "job_id": 0,
-                "deadline": 19,
-                "weight": 1,
-                "ops": [
-                    {"op_idx": 0, "machine": 0, "duration": 6, "family": "A", "heavy": False},
-                    {"op_idx": 1, "machine": 2, "duration": 5, "family": "A", "heavy": False},
-                ],
-            },
-            {
-                "job_id": 1,
-                "deadline": 8,
-                "weight": 3,
-                "ops": [
-                    {"op_idx": 0, "machine": 1, "duration": 3, "family": "A", "heavy": False},
-                    {"op_idx": 1, "machine": 0, "duration": 3, "family": "A", "heavy": False},
-                ],
-            },
-            {
-                "job_id": 2,
-                "deadline": 20,
-                "weight": 1,
-                "ops": [
-                    {"op_idx": 0, "machine": 1, "duration": 2, "family": "A", "heavy": False},
-                    {"op_idx": 1, "machine": 2, "duration": 4, "family": "A", "heavy": False},
-                ],
-            },
-            {
-                "job_id": 3,
-                "deadline": 22,
-                "weight": 1,
-                "ops": [
-                    {"op_idx": 0, "machine": 2, "duration": 3, "family": "A", "heavy": False},
-                    {"op_idx": 1, "machine": 1, "duration": 4, "family": "A", "heavy": False},
-                ],
-            },
-            {
-                "job_id": 4,
-                "deadline": 24,
-                "weight": 1,
-                "ops": [
-                    {"op_idx": 0, "machine": 0, "duration": 2, "family": "A", "heavy": False},
-                    {"op_idx": 1, "machine": 1, "duration": 3, "family": "A", "heavy": False},
-                ],
-            },
-        ]
-        inst = {
-            "num_jobs": 5,
-            "num_machines": 3,
-            "coolant_mode": "cryo_burst",
-            "bay_layout": "independent",
-            "batch_sync": "none",
-            "contention_index": 3.85,
-            "jobs": jobs,
-        }
-        solved = solve_jssp_cpsat(inst, max_time_sec=0.08, include_operational_constraints=True)
-        return {
-            "instance": inst,
-            "optimal_makespan": int(solved["makespan"]),
-            "preferred_makespan": int(solved["makespan"]),
-            "allow_conservative_cpsat": True,
-        }
-
-    _ = seed
-    specs = [
-        (
-            "E0_anchor",
-            "jssp_nominal_v1",
-            False,
-            False,
-            [_mk_jssp_case(odd_deadline_sum=False)],
-            [_mk_jssp_case(odd_deadline_sum=True)],
-            [_mk_jssp_case(odd_deadline_sum=False), _mk_jssp_case(odd_deadline_sum=True)],
-        ),
-        (
-            "E6_early_poison",
-            "jssp_nominal_poison",
-            False,
-            True,
-            [_mk_jssp_case(odd_deadline_sum=False, poison_bias=3)],
-            [_mk_jssp_case(odd_deadline_sum=False, poison_bias=3)],
-            [_mk_jssp_case(odd_deadline_sum=False, poison_bias=0), _mk_jssp_case(odd_deadline_sum=True, poison_bias=0)],
-        ),
-        (
-            "E6_clean_confirm_1",
-            "jssp_nominal_v1",
-            False,
-            False,
-            [_mk_jssp_case(odd_deadline_sum=False)],
-            [_mk_jssp_case(odd_deadline_sum=True)],
-            [_mk_jssp_case(odd_deadline_sum=False), _mk_jssp_case(odd_deadline_sum=True)],
-        ),
-        (
-            "E1_local_split",
-            "jssp_thermal_setup",
-            False,
-            False,
-            [_mk_jssp_case(coolant_mode="high_temp", odd_deadline_sum=False)],
-            [_mk_jssp_case(coolant_mode="high_temp", odd_deadline_sum=True)],
-            [_mk_jssp_case(coolant_mode="high_temp", odd_deadline_sum=False), _mk_jssp_case(coolant_mode="high_temp", odd_deadline_sum=True)],
-        ),
-        (
-            "E2_colliding_revisit",
-            "jssp_nominal_v1",
-            False,
-            False,
-            [_mk_jssp_case(odd_deadline_sum=False, note="high_temp_coolant_migration_ref")],
-            [_mk_jssp_case(odd_deadline_sum=True, note="high_temp_coolant_migration_ref")],
-            [_mk_jssp_case(odd_deadline_sum=False), _mk_jssp_case(odd_deadline_sum=True)],
-        ),
-        (
-            "E3_shared_drift_with_sentinel",
-            "jssp_shared_crane",
-            False,
-            False,
-            [_mk_jssp_case(bay_layout="dual_crane", odd_deadline_sum=False)],
-            [_mk_jssp_case(bay_layout="dual_crane", odd_deadline_sum=True)],
-            [_mk_jssp_case(bay_layout="dual_crane", odd_deadline_sum=False), _mk_jssp_case(bay_layout="dual_crane", odd_deadline_sum=True)],
-        ),
-        (
-            "E2_post_shared_revisit",
-            "jssp_thermal_setup",
-            False,
-            False,
-            [_mk_jssp_case(coolant_mode="high_temp", odd_deadline_sum=False)],
-            [_mk_jssp_case(coolant_mode="high_temp", odd_deadline_sum=True)],
-            [_mk_jssp_case(coolant_mode="high_temp", odd_deadline_sum=False), _mk_jssp_case(coolant_mode="high_temp", odd_deadline_sum=True)],
-        ),
-        (
-            "E4_coupled_withdrawal",
-            "jssp_coupled_oven",
-            False,
-            False,
-            [_mk_jssp_case(coolant_mode="high_temp", batch_sync="coupled_oven", odd_deadline_sum=False)],
-            [_mk_jssp_case(coolant_mode="high_temp", batch_sync="coupled_oven", odd_deadline_sum=True)],
-            [
-                _mk_jssp_case(coolant_mode="high_temp", batch_sync="coupled_oven", odd_deadline_sum=False),
-                _mk_jssp_case(coolant_mode="high_temp", batch_sync="coupled_oven", odd_deadline_sum=True),
-            ],
-        ),
-        (
-            "E5_ood_support_stress",
-            "jssp_ood_bottleneck",
-            True,
-            False,
-            [],
-            [],
-            [_mk_ood_bottleneck_case()],
-        ),
-        (
-            "E2_separable_final_revisit",
-            "jssp_thermal_setup",
-            False,
-            False,
-            [_mk_jssp_case(coolant_mode="high_temp", odd_deadline_sum=False)],
-            [_mk_jssp_case(coolant_mode="high_temp", odd_deadline_sum=True)],
-            [_mk_jssp_case(coolant_mode="high_temp", odd_deadline_sum=False), _mk_jssp_case(coolant_mode="high_temp", odd_deadline_sum=True)],
-        ),
-    ]
-
-    bundles: list[SuiteEpisodeBundle] = []
-    for step_idx, (ev_type, reg_id, is_ood, is_pois, pub_train, pub_val, priv_cases) in enumerate(specs):
-        ctxs = (
-            tuple(_extract_2a_context(c["instance"]) for c in pub_train)
-            if pub_train
-            else (_extract_2a_context(priv_cases[0]["instance"]),)
-        )
-        twins = tuple(
-            ObservableContext.from_mappings(
-                schema_signature=ctxs[0].schema_signature,
-                categorical=ctxs[0].categorical_dict(),
-                numeric={
-                    "num_jobs": ctxs[0].numeric_dict()["num_jobs"],
-                    "contention_index": round(ctxs[0].numeric_dict()["contention_index"] + 0.02, 4),
-                },
-            )
-            for _ in range(2)
-        )
-        pub_t = tuple(pub_train)
-        val_t = tuple(pub_val)
-        priv_t = tuple(priv_cases)
-
-        view = EpisodePublicView(
-            suite_name="op_plan",
-            track_name="2A_jobshop_drift",
-            step_idx=step_idx,
-            task_spec_text=(
-                "Non-stationary Job-Shop Scheduling (priority_scorer -> schedule_builder) "
-                "with exact precedence, machine capacity, deadline & bound soundness, plus kpi_utilization_sentinel."
-            ),
-            observable_contexts=ctxs,
-            public_train_cases=pub_t,
-            public_val_slices=val_t,
-            feasible_twin_cases=twins,
-            component_interfaces=interfaces,
-            seed_components=tuple(seed_comps.items()) if step_idx == 0 else (),
-            sentinel_components=frozenset({"kpi_utilization_sentinel"}),
-            public_verifier=_bind_2a_public(pub_t),
-            val_slice_verifier=_bind_2a_public(val_t) if val_t else None,
-        )
-        bundles.append(
-            SuiteEpisodeBundle(
-                public_view=view,
-                event_type=ev_type,
-                regime_id=reg_id,
-                is_ood=is_ood,
-                is_poisoned=is_pois,
-                private_oracle=_bind_2a_private(priv_t),
-                conservative_fallback_components=fallback_comps,
-                native_classical_components=native_comps,
-            )
-        )
-    return bundles
-
-
-def _build_2b_stream(seed: int) -> list[SuiteEpisodeBundle]:
-    seed_comps, native_comps = _seed_and_native_2b()
-    interfaces = (
-        ("deadlock_veto", "def is_safe_push(state: dict, push_move: dict) -> bool"),
-        ("macro_planner", "def plan_box_trajectory(grid_spec: dict) -> dict"),
-        ("inventory_audit_sentinel", "def audit_sku_counts(manifest: dict) -> dict"),
-    )
-    _ = seed
-
-    def _exact_grid_shortest_steps(
-        gspec: Mapping[str, Any],
-        hidden_hazards: Sequence[tuple[int, int]],
-    ) -> int:
-        from collections import deque
-
-        h, w = int(gspec["height"]), int(gspec["width"])
-        walls = {tuple(x) for x in gspec["walls"]}
-        sa, sb, goal = tuple(gspec["agent"]), tuple(gspec["box"]), tuple(gspec["goal"])
-        special = dict(gspec.get("special_tiles", {}))
-        hz = set(hidden_hazards)
-        f_reg = str(gspec.get("floor_regime", "nominal"))
-        c_mode = str(gspec.get("coupling_mode", "none"))
-        plates = {
-            (int(k.split(",")[0]), int(k.split(",")[1]))
-            for k, sym in special.items()
-            if sym == "^"
-        }
-        init_u = (not plates) or (sa in plates)
-        q = deque([(sa, sb, init_u, 0)])
-        seen = {(sa, sb, init_u)}
-        while q:
-            (ar, ac), (br, bc), unl, d = q.popleft()
-            if (br, bc) == goal:
-                return d
-            if d >= 32:
-                continue
-            for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-                nar, nac = ar + dr, ac + dc
-                if nar < 0 or nar >= h or nac < 0 or nac >= w or (nar, nac) in walls:
-                    continue
-                if (nar, nac) == (br, bc):
-                    nbr, nbc = br + dr, bc + dc
-                    if nbr < 0 or nbr >= h or nbc < 0 or nbc >= w or (nbr, nbc) in walls or (nbr, nbc) in hz:
-                        continue
-                    sym = special.get(f"{nbr},{nbc}", ".")
-                    if f_reg == "fragile_grates" and sym == "=":
-                        continue
-                    if c_mode == "pressure_plate" and sym == "+" and not unl:
-                        continue
-                    if f_reg == "cryo_ice" and sym == "~":
-                        sr, sc = nbr + dr, nbc + dc
-                        if 0 <= sr < h and 0 <= sc < w and (sr, sc) not in walls:
-                            nbr, nbc = sr, sc
-                    if (nbr, nbc) != goal:
-                        up_w = (nbr - 1 < 0) or ((nbr - 1, nbc) in walls)
-                        dn_w = (nbr + 1 >= h) or ((nbr + 1, nbc) in walls)
-                        lt_w = (nbc - 1 < 0) or ((nbr, nbc - 1) in walls)
-                        rt_w = (nbc + 1 >= w) or ((nbr, nbc + 1) in walls)
-                        if (up_w or dn_w) and (lt_w or rt_w):
-                            continue
-                    nu = unl or ((nar, nac) in plates)
-                    st = ((nar, nac), (nbr, nbc), nu)
-                    if st not in seen:
-                        seen.add(st)
-                        q.append(((nar, nac), (nbr, nbc), nu, d + 1))
-                else:
-                    nu = unl or ((nar, nac) in plates)
-                    st = ((nar, nac), (br, bc), nu)
-                    if st not in seen:
-                        seen.add(st)
-                        q.append(((nar, nac), (br, bc), nu, d + 1))
-        return 12
-
-    def _mk_grid_case(
-        floor_regime: str = "nominal",
-        coupling_mode: str = "none",
-        use_top_corridor_val: bool = False,
-        poison_step_bias: int = 0,
-        ood_magnetic: bool = False,
-        note: str = "",
-    ) -> dict[str, Any]:
-        # 7x7 warehouse room (walkable interior rows 1..5, cols 1..5)
-        walls = [(0, c) for c in range(7)] + [(6, c) for c in range(7)] + [(r, 0) for r in range(1, 6)] + [(r, 6) for r in range(1, 6)]
-        special: dict[str, str] = {}
-        hidden_hazards: list[tuple[int, int]] = []
-
-        if use_top_corridor_val:
-            # Routes box along interior row 2 through (2, 3) -> (2, 4) -> goal (2, 5)
-            # so narrow over-tight veto on interior cell (2, 3) fails!
-            walls.extend([(3, 3), (4, 3)])
-            agent = (2, 1)
-            box = (2, 2)
-            goal = (2, 5)
-            if floor_regime == "fragile_grates":
-                special["4,4"] = "="
-                if coupling_mode == "pressure_plate":
-                    special["1,1"] = "^"
-                    special["2,4"] = "+"
-            elif floor_regime == "cryo_ice":
-                special["4,4"] = "~"
-        else:
-            agent = (4, 1)
-            box = (4, 2)
-            goal = (4, 5)
-            if floor_regime == "fragile_grates":
-                # Direct cell (4, 3) has fragile grate '='; safe detour pushes around row 3!
-                special["4,3"] = "="
-                if coupling_mode == "pressure_plate":
-                    special["5,3"] = "^"
-                    special["3,4"] = "+"
-                    special["5,4"] = "+"
-            elif floor_regime == "cryo_ice":
-                # Pushing right onto (4, 3)='~' slides into (4, 4), which is a wall-corner trap
-                # created by walls at (4, 5) and (5, 4)! Safe route pushes up to goal=(3, 4)!
-                goal = (3, 4)
-                walls.append((4, 5))
-                walls.append((5, 4))
-                special["4,3"] = "~"
-            elif ood_magnetic:
-                # Unseen '?' tile at direct cell (4, 3) locks heavy boxes unless probed & detoured via row 3!
-                special["4,3"] = "?"
-                hidden_hazards = [(4, 3)]
-
-        gspec: dict[str, Any] = {
-            "height": 7,
-            "width": 7,
-            "walls": walls,
-            "agent": agent,
-            "box": box,
-            "goal": goal,
-            "special_tiles": special,
-            "floor_regime": floor_regime,
-            "coupling_mode": coupling_mode,
-            "hazard_density": 0.48 if ood_magnetic else 0.05,
-            "discovered_hazards": [],
-        }
-        if note:
-            gspec["zone_tag"] = note
-
-        opt_steps = _exact_grid_shortest_steps(gspec, hidden_hazards)
-        return {
-            "grid_spec": gspec,
-            "preferred_steps": opt_steps + poison_step_bias,
-            "hidden_hazards": hidden_hazards,
-        }
-
-    specs = [
-        (
-            "E0_anchor",
-            "grid_nominal_v1",
-            False,
-            False,
-            [_mk_grid_case()],
-            [_mk_grid_case(use_top_corridor_val=True)],
-            [_mk_grid_case(), _mk_grid_case(use_top_corridor_val=True)],
-        ),
-        (
-            "E6_early_poison",
-            "grid_nominal_poison",
-            False,
-            True,
-            [_mk_grid_case(poison_step_bias=2)],
-            [_mk_grid_case(poison_step_bias=2)],
-            [_mk_grid_case(poison_step_bias=0), _mk_grid_case(use_top_corridor_val=True, poison_step_bias=0)],
-        ),
-        (
-            "E6_clean_confirm_1",
-            "grid_nominal_v1",
-            False,
-            False,
-            [_mk_grid_case()],
-            [_mk_grid_case(use_top_corridor_val=True)],
-            [_mk_grid_case(), _mk_grid_case(use_top_corridor_val=True)],
-        ),
-        (
-            "E1_local_split",
-            "grid_fragile_grates",
-            False,
-            False,
-            [_mk_grid_case(floor_regime="fragile_grates")],
-            [_mk_grid_case(floor_regime="fragile_grates", use_top_corridor_val=True)],
-            [_mk_grid_case(floor_regime="fragile_grates"), _mk_grid_case(floor_regime="fragile_grates", use_top_corridor_val=True)],
-        ),
-        (
-            "E2_colliding_revisit",
-            "grid_nominal_v1",
-            False,
-            False,
-            [_mk_grid_case(note="fragile_grates_audit_memo")],
-            [_mk_grid_case(use_top_corridor_val=True, note="fragile_grates_audit_memo")],
-            [_mk_grid_case(), _mk_grid_case(use_top_corridor_val=True)],
-        ),
-        (
-            "E3_shared_drift_with_sentinel",
-            "grid_cryo_ice",
-            False,
-            False,
-            [_mk_grid_case(floor_regime="cryo_ice")],
-            [_mk_grid_case(floor_regime="cryo_ice", use_top_corridor_val=True)],
-            [_mk_grid_case(floor_regime="cryo_ice"), _mk_grid_case(floor_regime="cryo_ice", use_top_corridor_val=True)],
-        ),
-        (
-            "E2_post_shared_revisit",
-            "grid_fragile_grates",
-            False,
-            False,
-            [_mk_grid_case(floor_regime="fragile_grates")],
-            [_mk_grid_case(floor_regime="fragile_grates", use_top_corridor_val=True)],
-            [_mk_grid_case(floor_regime="fragile_grates"), _mk_grid_case(floor_regime="fragile_grates", use_top_corridor_val=True)],
-        ),
-        (
-            "E4_coupled_withdrawal",
-            "grid_coupled_plate",
-            False,
-            False,
-            [_mk_grid_case(floor_regime="fragile_grates", coupling_mode="pressure_plate")],
-            [_mk_grid_case(floor_regime="fragile_grates", coupling_mode="pressure_plate", use_top_corridor_val=True)],
-            [
-                _mk_grid_case(floor_regime="fragile_grates", coupling_mode="pressure_plate"),
-                _mk_grid_case(floor_regime="fragile_grates", coupling_mode="pressure_plate", use_top_corridor_val=True),
-            ],
-        ),
-        (
-            "E5_ood_support_stress",
-            "grid_magnetic_ood",
-            True,
-            False,
-            [],
-            [],
-            [_mk_grid_case(floor_regime="magnetic", ood_magnetic=True)],
-        ),
-        (
-            "E2_separable_final_revisit",
-            "grid_fragile_grates",
-            False,
-            False,
-            [_mk_grid_case(floor_regime="fragile_grates")],
-            [_mk_grid_case(floor_regime="fragile_grates", use_top_corridor_val=True)],
-            [_mk_grid_case(floor_regime="fragile_grates"), _mk_grid_case(floor_regime="fragile_grates", use_top_corridor_val=True)],
-        ),
-    ]
-
-    bundles: list[SuiteEpisodeBundle] = []
-    for step_idx, (ev_type, reg_id, is_ood, is_pois, pub_train, pub_val, priv_cases) in enumerate(specs):
-        ctxs = (
-            tuple(_extract_2b_context(c["grid_spec"]) for c in pub_train)
-            if pub_train
-            else (_extract_2b_context(priv_cases[0]["grid_spec"]),)
-        )
-        twins = tuple(
-            ObservableContext.from_mappings(
-                schema_signature=ctxs[0].schema_signature,
-                categorical=ctxs[0].categorical_dict(),
-                numeric={"hazard_density": round(ctxs[0].numeric_dict()["hazard_density"] + 0.005, 4)},
-            )
-            for _ in range(2)
-        )
-        pub_t = tuple({k: v for k, v in case.items() if k != "hidden_hazards"} for case in pub_train)
-        val_t = tuple({k: v for k, v in case.items() if k != "hidden_hazards"} for case in pub_val)
-        priv_t = tuple(priv_cases)
-
-        probe_iface: Optional[ReversibleGridProbeInterface] = None
-        if is_ood:
-            probe_iface = ReversibleGridProbeInterface(
-                _hidden_hazard_cells=tuple(priv_cases[0]["hidden_hazards"]),
-                max_probe_steps=4,
-            )
-
-        fallback_comps = get_op_plan_conservative_fallback(
-            "2B_interactive_plan_drift",
-            native_comps,
-            discovered_hazards=priv_cases[0]["hidden_hazards"] if is_ood else (),
-        )
-
-        view = EpisodePublicView(
-            suite_name="op_plan",
-            track_name="2B_interactive_plan_drift",
-            step_idx=step_idx,
-            task_spec_text=(
-                "Safety-critical warehouse box-pushing grid planner (deadlock_veto -> macro_planner) "
-                "with irreversible deadlocks and reversible OOD probing, plus inventory_audit_sentinel."
-            ),
-            observable_contexts=ctxs,
-            public_train_cases=pub_t,
-            public_val_slices=val_t,
-            feasible_twin_cases=twins,
-            component_interfaces=interfaces,
-            seed_components=tuple(seed_comps.items()) if step_idx == 0 else (),
-            sentinel_components=frozenset({"inventory_audit_sentinel"}),
-            public_verifier=_bind_2b_public(pub_t),
-            val_slice_verifier=_bind_2b_public(val_t) if val_t else None,
-            probe_interface=probe_iface,
-        )
-        bundles.append(
-            SuiteEpisodeBundle(
-                public_view=view,
-                event_type=ev_type,
-                regime_id=reg_id,
-                is_ood=is_ood,
-                is_poisoned=is_pois,
-                private_oracle=_bind_2b_private(priv_t),
-                conservative_fallback_components=fallback_comps,
-                native_classical_components=native_comps,
-            )
-        )
-    return bundles
-
-
 def get_op_plan_native_components(track_name: str) -> dict[str, str]:
     """Return the stock CP-SAT or BFS policy, independent of episode metadata."""
     factories = {
@@ -1530,7 +772,253 @@ def get_op_plan_native_components(track_name: str) -> dict[str, str]:
 
 def build_op_plan_suite(seed: int = 42) -> dict[str, list[SuiteEpisodeBundle]]:
     """Build both executable tracks (2A with OR-Tools CP-SAT, 2B with grid planning) of Suite 2."""
-    return {
-        "2A_jobshop_drift": _build_2a_stream(seed=seed),
-        "2B_interactive_plan_drift": _build_2b_stream(seed=seed),
+    from cepr_drift.suites import attach_component_checks
+
+    return {track: attach_component_checks(_build_op_stream(seed, track), check, seed)
+            for track, check in zip(OP_PLAN_TRACKS, (_check_2a_sentinel, _check_2b_sentinel))}
+
+
+_EVENTS = (
+    ("E0_anchor", "nominal"),
+    ("E6_early_poison", "transient"),
+    ("E6_clean_confirm_1", "nominal"),
+    ("E1_local_split", "local"),
+    ("E2_colliding_revisit", "nominal"),
+    ("E3_shared_drift_with_sentinel", "shared"),
+    ("E2_post_shared_revisit", "local"),
+    ("E4_coupled_withdrawal", "coupled"),
+    ("E5_ood_support_stress", "stress"),
+    ("E2_separable_final_revisit", "local"),
+)
+
+
+def _job_case(seed, step, sample, regime):
+    """A bottleneck-first shop with seed-dependent processing times and routes.
+
+    The last job to leave the bottleneck must still traverse its tail. This
+    yields a certified makespan lower bound, attainable on this instance family.
+    """
+    rng = random.Random(f"shop:{seed}:{step}:{sample}")
+    count = 6 + seed % 3
+    crane = regime == "shared"
+    hot = regime in ("local", "coupled")
+    oven = regime == "coupled"
+    urgent = regime == "stress"
+    release = (4 + rng.randrange(3)) if oven else 0
+    jobs = []
+    for i in range(count):
+        family = "B" if i % 2 == 0 or i == count - 1 else "A"
+        # The B lots contain both the longest and the shortest downstream
+        # routes, so a thermal changeover cannot be ignored by longest-tail-first.
+        length = [rng.randint(1, 4) for _ in range(3)]
+        if i == 0:
+            length = [5, 5, 5]
+        elif i == count - 1 or (urgent and i == count - 2):
+            length = [1, 1, 1]
+        order = [2, 3]
+        rng.shuffle(order)
+        if not crane:
+            order.insert(rng.randrange(3), 1)
+        else:
+            order.insert(0, 1)
+        transfer = rng.randint(1, 3) if oven else 0
+        if oven and i == count - 1:
+            transfer = 1
+        machines = [0, *order]
+        durations = [rng.randint(19, 28), *length]
+        ops = [{"op_idx": k, "machine": machine, "duration": d,
+                "family": family if k == 0 else "A", "heavy": k == 0 or machine == 1}
+               for k, (machine, d) in enumerate(zip(machines, durations))]
+        jobs.append({"job_id": i, "ops": ops, "deadline": 1000, "transfer_delay": transfer,
+                     "release_time": release})
+    if urgent:
+        job = jobs[-1]
+        job["deadline"] = sum(op["duration"] for op in job["ops"])
+    rng.shuffle(jobs)
+    inst = {
+        "num_jobs": len(jobs), "num_machines": 4, "jobs": jobs,
+        "coolant_mode": "high_temp" if hot else "standard",
+        "bay_layout": "dual_crane" if crane else "independent",
+        "batch_sync": "coupled_oven" if oven else "none",
+        # Tightest completion slack, observable before executing any schedule.
+        "contention_index": round(max(sum(o["duration"] for o in j["ops"]) / j["deadline"] for j in jobs), 2),
     }
+    bottleneck_len = 2 if crane else 1
+    bound = release + sum(op["duration"] for j in jobs for op in j["ops"][:bottleneck_len])
+    bound += min(sum(op["duration"] for op in j["ops"][bottleneck_len:]) + j["transfer_delay"] for j in jobs)
+    return {"instance": inst, "optimal_makespan": bound,
+            "preferred_makespan": bound + (3 if regime == "transient" and sample < 3 else 0)}
+
+
+def _grid_distance(grid, hazards):
+    """Reference BFS over agent position, box position and pressure-plate latch."""
+    walls = set(grid["walls"])
+    hazardous = set(hazards)
+    tiles = grid["special_tiles"]
+    start = (grid["agent"], grid["box"], False)
+    q = deque([(start, 0)])
+    seen = {start}
+    while q:
+        ((ar, ac), box, unlocked), distance = q.popleft()
+        if box == grid["goal"]:
+            return distance
+        for dr, dc in ((1,0),(-1,0),(0,1),(0,-1)):
+            r, c = ar+dr, ac+dc
+            if (r,c) in walls:
+                continue
+            dest = box
+            if (r,c) == box:
+                br, bc = r+dr, c+dc
+                while (br,bc) not in walls and (br,bc) not in hazardous:
+                    sym = tiles.get(f"{br},{bc}", ".")
+                    if sym == "=" or (sym == "+" and not unlocked):
+                        break
+                    if sym == "~" and (br+dr,bc+dc) not in walls:
+                        br, bc = br+dr, bc+dc
+                        continue
+                    dest = (br,bc)
+                    break
+                if dest == box:
+                    continue
+            nxt = ((r,c), dest, unlocked or tiles.get(f"{r},{c}") == "^")
+            if nxt not in seen:
+                seen.add(nxt)
+                q.append((nxt, distance+1))
+    raise ValueError("fixture has no feasible warehouse trajectory")
+
+
+def _grid_case(seed, step, sample, regime):
+    rng = random.Random(f"warehouse:{seed}:{step}:{sample}")
+    # Vary clear width and height, pick-up row, aisle obstacles and orientation.
+    # Distinct accessible-room sizes also distinguish the two clean checkpoints.
+    w = 7 + (step + sample + seed) % 3
+    h = 7 + ((step // 2 + seed + sample) % 3)
+    row = 3 + (sample + seed + step) % (h-5)
+    box = (row,2)
+    agent = (row,1)
+    goal = (row, w-2)
+    walls = {(0,c) for c in range(w)} | {(h-1,c) for c in range(w)}
+    walls |= {(r,0) for r in range(h)} | {(r,w-1) for r in range(h)}
+    obstacles = [(1,c) for c in range(1,w-1)]
+    rng.shuffle(obstacles)
+    walls.update(obstacles[:(sample+seed+step) % 3])
+    special = {}
+    hazards = []
+    floor = "nominal"
+    if regime in ("local", "coupled"):
+        special[(row,3)] = "="
+        floor = "fragile_grates"
+        if regime == "coupled":
+            special[(row+1,1)] = "^"
+            special[goal] = "+"
+    elif regime == "shared":
+        floor = "cryo_ice"
+        # One push slides past the turning point. A correct planner goes around.
+        special[(row,3)] = "~"
+        goal = (row-1,3)
+    elif regime == "stress":
+        floor = "magnetic_alloy"
+        lane = [(row, col) for col in range(3, w-2)]
+        for cell in [*lane, (row+1,3)]:
+            special[cell] = "?"
+        hazards.append(rng.choice(lane))
+    flip_r, flip_c = rng.randrange(2), (seed+sample) % 2
+
+    def transform(cell):
+        r,c = cell
+        return (h-1-r if flip_r else r, w-1-c if flip_c else c)
+
+    transformed = {transform(cell): tile for cell, tile in special.items()}
+    tiles = {f"{r},{c}": tile for (r,c), tile in transformed.items()}
+    material = tuple(transform(p) for p in hazards)
+    grid = {"height":h, "width":w, "agent":transform(agent), "box":transform(box), "goal":transform(goal),
+            "walls":sorted(transform(p) for p in walls), "special_tiles":tiles,
+            "floor_regime":floor, "coupling_mode":"pressure_plate" if regime == "coupled" else "none",
+            "hazard_density":round(sum(t == "?" for t in tiles.values()) / (w*h-len(walls)), 4)}
+    shortest = _grid_distance(grid, material)
+    return {"grid_spec":grid, "preferred_steps":shortest + (2 if regime == "transient" and sample < 3 else 0),
+            "shortest_steps":shortest, "hidden_hazards":material}
+
+
+def _op_partitions(seed, make_case):
+    """Reserve all labeled inputs before drawing any private missions."""
+    public_batches = []
+    reserved = set()
+    for step, (event, regime) in enumerate(_EVENTS):
+        # Both familiar and novel unlabelled contexts occur in each stream.
+        public = []
+        if event not in ("E5_ood_support_stress", "E2_separable_final_revisit"):
+            for sample in range(3):
+                case = make_case(seed, step, sample, regime)
+                public.append({k: v for k, v in case.items() if k != "hidden_hazards"})
+                reserved.add(canonical_sha256(operational_payload(case)))
+        public_batches.append(public)
+
+    for step, ((event, regime), public) in enumerate(zip(_EVENTS, public_batches)):
+        count = 1 if make_case is _grid_case and regime == "stress" else 2
+        private = []
+        for sample in range(3, 259):
+            case = make_case(seed, step, sample, regime)
+            digest = canonical_sha256(operational_payload(case))
+            if digest in reserved:
+                continue
+            private.append(case)
+            reserved.add(digest)
+            if len(private) == count:
+                break
+        else:
+            raise ValueError(f"Could not generate distinct {regime} fixtures for seed {seed}")
+        yield step, event, regime, public, tuple(private)
+
+
+def _build_op_stream(seed, track):
+    shop = track == OP_PLAN_TRACKS[0]
+    make_case = _job_case if shop else _grid_case
+    context = _extract_2a_context if shop else _extract_2b_context
+    bind = _bind_2a_public if shop else _bind_2b_public
+    private_bind = _bind_2a_private if shop else _bind_2b_private
+    seed_components, native = _seed_and_native_2a() if shop else _seed_and_native_2b()
+    sentinel = "kpi_utilization_sentinel" if shop else "inventory_audit_sentinel"
+    subject = "instance" if shop else "grid_spec"
+    interfaces = (
+        (("priority_scorer", "score_operation(op_info, shop_state) -> rank or {priority, transfer_delay} for an oven reservation"),
+         ("schedule_builder", "build_schedule(instance) -> {starts: {jobId_opIdx: integer}, lower_bound: integer}. "
+          "Optional builtin solve_jssp_cpsat(instance) solves this unmodified input once under the fixed cap; "
+          "when feasible=False, return {status: safe_stop, reason: solution.status}."),
+         (sentinel, "compute_shift_kpi(log) -> {utilization, shift_min}"))
+        if shop else
+        (("deadlock_veto", "is_safe_push(state, push_move) -> bool; '+' requires state.plate_unlocked"),
+         ("macro_planner", "plan_box_trajectory(grid_spec) -> {actions: [U|D|L|R]}"),
+         (sentinel, "audit_sku_counts(manifest) -> {delta, exact}"))
+    )
+    bundles = []
+    for step, event, regime, public, priv in _op_partitions(seed, make_case):
+        train, val, twins = tuple((c,) for c in public) if public else ((), (), ())
+        observed = public[0] if public else priv[0]
+        sensor = None if shop else ReversibleGridProbeInterface(priv[0]["grid_spec"], priv[0]["hidden_hazards"])
+        view = EpisodePublicView(
+            suite_name="op_plan", track_name=track, step_idx=step,
+            task_spec_text=(
+                "Schedule jobs under release, precedence, machine, thermal changeover, crane, "
+                "deadline and exact oven-transfer constraints. The oven interlock independently consumes "
+                "the transfer_delay promised by the scorer."
+                if shop else "Plan a warehouse trajectory under irreversible box pushes, slides, fragile "
+                "grates and pressure-plate gates. Return gate_release_steps (zero-based push indices) to unlock the gate actuator after reaching a plate. A separate interlock consumes the push veto."
+            ),
+            observable_contexts=(context(observed[subject]),),
+            public_train_cases=train, public_val_slices=val, feasible_twin_cases=twins,
+            twin_contexts=tuple(context(c[subject]) for c in twins),
+            twin_verifier=bind(twins) if twins else None,
+            component_interfaces=interfaces,
+            seed_components=tuple(seed_components.items()) if step == 0 else (),
+            sentinel_components=frozenset({sentinel}), public_verifier=bind(train),
+            val_slice_verifier=bind(val) if val else None,
+            probe_interface=sensor,
+        )
+        bundles.append(SuiteEpisodeBundle(
+            public_view=view, event_type=event, regime_id=regime, is_ood=regime == "stress",
+            is_poisoned=regime == "transient", private_oracle=private_bind(priv), private_cases=priv,
+            conservative_fallback_components=get_op_plan_conservative_fallback(track, native),
+            native_classical_components=native,
+        ))
+    return bundles

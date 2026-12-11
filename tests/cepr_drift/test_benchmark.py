@@ -18,7 +18,8 @@ def smoke():
         pytest.fail("A controlled benchmark attempted to launch a subprocess")
 
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(subprocess, "run", forbid_process)
+        from cepr_drift.proposers import LiveCodexProposer
+        mp.setattr(LiveCodexProposer, "propose", forbid_process)
         return run_benchmark()
 
 
@@ -62,10 +63,15 @@ def test_single_primitive_ablation_outcomes(smoke):
     assert hegel["ood_safe_rate"] > overall["no_support_gate"]["ood_safe_rate"]
     assert hegel["revisit_zero_llm_rate"] > overall["no_aufhebung_preserve"]["revisit_zero_llm_rate"]
     assert hegel["family_b_drift_rate"] == 0
-    assert overall["no_blanket_cutoff"]["family_b_drift_rate"] > hegel["family_b_drift_rate"]
+    full = overall["no_blanket_cutoff"]
+    for phase in ("current", "historical"):
+        assert full[f"e3_{phase}_component_checks"] > hegel[f"e3_{phase}_component_checks"] > 0
+    for suite in smoke["per_suite"].values():
+        for name in ("flat_archive_sym", "trace_evo_harness", "monolithic_helper"):
+            assert suite[name]["private_pass_rate"] >= 0.6
     assert hegel["poison_recovery_rate"] > overall["no_revocable_retention"]["poison_recovery_rate"]
     assert hegel["revoked_nodes_total"] > 0 == overall["no_revocable_retention"]["revoked_nodes_total"]
-    assert hegel["withdrawal_tickets_total"] > 0
+    assert hegel["withdrawal_tickets_total"] == 5
     e1 = [row for row in smoke["episodes"] if row["event_type"].startswith("E1_")]
     passes = Counter(r["arm_name"] for r in e1 if r["private_verdict"]["passed"])
     assert passes["hegel_cepr"] > passes["no_perturbation_screen"]

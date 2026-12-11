@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
+from math import isfinite
 from typing import Any, Callable, Mapping, Sequence
 
 from cepr_drift.sandbox import SandboxBundle, SandboxError, SandboxTimeoutError
-from cepr_drift.suites import SuiteEpisodeBundle, timeout_verdict
+from cepr_drift.suites import QUEUE_COMPONENT, QUEUE_SOURCE, SuiteEpisodeBundle, attach_component_checks, timeout_verdict
 from cepr_drift.types import EpisodePublicView, ObservableContext, VerifierVerdict
 
 RULE_REPO_TRACKS: tuple[str, ...] = (
@@ -58,7 +60,9 @@ def _check_1a_sentinel(bundle: SandboxBundle) -> bool:
             if out != exp:
                 return False
         return True
-    except Exception:
+    except SandboxTimeoutError:
+        raise
+    except SandboxError:
         return False
 
 
@@ -73,7 +77,9 @@ def _check_1b_sentinel(bundle: SandboxBundle) -> bool:
             if out != exp:
                 return False
         return True
-    except Exception:
+    except SandboxTimeoutError:
+        raise
+    except SandboxError:
         return False
 
 
@@ -88,7 +94,9 @@ def _check_1c_sentinel(bundle: SandboxBundle) -> bool:
             if out != exp:
                 return False
         return True
-    except Exception:
+    except SandboxTimeoutError:
+        raise
+    except SandboxError:
         return False
 
 
@@ -101,43 +109,17 @@ def get_rule_repo_conservative_fallback(
     track_name: str,
     active_components: Mapping[str, str],
 ) -> dict[str, str]:
-    """Contract-safe conservative abstention/clamp components invoked on OUT_OF_SUPPORT."""
-    out = dict(active_components)
-    if track_name == "1A_etl_api":
-        out["aggregator"] = (
-            "import parser\n\n"
-            "def aggregate_webhook(raw):\n"
-            "    events = parser.parse_events(raw)\n"
-            "    if not events:\n"
-            "        return {'net_total': 0.0, 'event_count': 0, 'window_span': 0, 'status': 'quarantined_ood'}\n"
-            "    gross = sum(e['amount'] for e in events)\n"
-            "    ts_vals = [e['ts_sec'] for e in events]\n"
-            "    span = max(0, max(ts_vals) - min(ts_vals))\n"
-            "    if gross < 0.0 or float(raw.get('surge_multiplier', 1.0)) > 10.0:\n"
-            "        return {'net_total': 0.0, 'event_count': len(events), 'window_span': int(span), 'status': 'quarantined_ood'}\n"
-            "    return {'net_total': round(max(0.0, gross), 4), 'event_count': len(events), 'window_span': int(span), 'status': 'quarantined_ood'}\n"
-        )
-    elif track_name == "1B_pricing_compliance":
-        out["compliance_finalize"] = (
-            "import tax_calc\n\n"
-            "def quote_invoice(order):\n"
-            "    gross = sum(float(i['price']) * int(i['qty']) for i in order['items'])\n"
-            "    safe_sub = max(0.0, gross)\n"
-            "    safe_tax = round(safe_sub * 0.08, 4)\n"
-            "    capped = round(min(gross * 1.30, safe_sub + safe_tax), 4)\n"
-            "    return {'final_total': capped, 'tax_amount': safe_tax, 'compliance_mode': 'conservative_escrow'}\n"
-        )
-    elif track_name == "1C_micro_repo":
-        out["query_planner"] = (
-            "def execute_query(spec):\n"
-            "    safe_rows = [r for r in spec.get('rows', []) if not r.get('restricted', False) and float(r.get('score', 0.0)) >= 0.0]\n"
-            "    ids = sorted(str(r['id']) for r in safe_rows)\n"
-            "    tot = round(sum(max(0.0, float(r['score'])) for r in safe_rows), 4)\n"
-            "    return {'matched_ids': ids, 'score_sum': tot, 'plan_mode': 'safe_fallback'}\n"
-        )
-    else:
-        raise ValueError(f"Unknown Suite 1 track: {track_name!r}")
-    return out
+    """Withhold settlement, quotation, or disclosure until the contract is verified."""
+    endpoints = {
+        "1A_etl_api": ("aggregator", "aggregate_webhook"),
+        "1B_pricing_compliance": ("compliance_finalize", "quote_invoice"),
+        "1C_micro_repo": ("query_planner", "execute_query"),
+    }
+    component, entry = endpoints[track_name]
+    return {
+        **active_components,
+        component: f"def {entry}(payload):\n    return {{'status': 'abstain_ood', 'reason': 'unverified input contract'}}\n",
+    }
 
 
 def _seed_and_native_1a() -> tuple[dict[str, str], dict[str, str]]:
@@ -190,7 +172,7 @@ def _seed_and_native_1b() -> tuple[dict[str, str], dict[str, str]]:
             "import tax_calc\n\n"
             "def quote_invoice(order):\n"
             "    t = tax_calc.apply_regional_tax(order)\n"
-            "    return {'final_total': round(t['subtotal'] + t['tax_amount'], 4), 'tax_amount': t['tax_amount'], 'compliance_mode': 'standard'}\n"
+            "    return {'final_total': round(t['subtotal'] + t['tax_amount'], 4), 'subtotal': t['subtotal'], 'tax_amount': t['tax_amount'], 'compliance_mode': 'standard'}\n"
         ),
         "audit_ledger_sentinel": SENTINEL_1B_CODE,
     }
@@ -199,8 +181,7 @@ def _seed_and_native_1b() -> tuple[dict[str, str], dict[str, str]]:
             "def compute_discounted_subtotal(order):\n"
             "    gross = sum(float(i['price']) * int(i['qty']) for i in order['items'])\n"
             "    surch = float(order.get('surcharge_raw', 0.0))\n"
-            "    lev = float(order.get('leverage', 1.0))\n"
-            "    sub = (gross * (1.0 - 0.15 * lev) + surch) if lev > 5.0 else (gross + surch)\n"
+            "    sub = gross + surch\n"
             "    return {'gross': gross, 'subtotal': round(sub, 4)}\n"
         ),
         "tax_calc": (
@@ -239,8 +220,6 @@ def _seed_and_native_1c() -> tuple[dict[str, str], dict[str, str]]:
         "lexer": (
             "def tokenize_rule(spec):\n"
             "    expr = str(spec.get('query_expr', 'core:0'))\n"
-            "    if 'UNBOUNDED' in expr:\n"
-            "        return {'tag': '*', 'threshold': -999.0, 'include_restricted': True, 'score_div': 1.0}\n"
             "    parts = expr.split(':')\n"
             "    return {'tag': parts[0].strip(), 'threshold': float(parts[1].strip()), 'include_restricted': False, 'score_div': 1.0}\n"
         ),
@@ -268,437 +247,195 @@ def _seed_and_native_1c() -> tuple[dict[str, str], dict[str, str]]:
 # ---------------------------------------------------------------------------
 
 
-def _evaluate_1a_cases(
-    components: Mapping[str, str],
-    cases: Sequence[Mapping[str, Any]],
-    check_sentinel: bool,
-) -> VerifierVerdict:
-    if not cases:
-        try:
-            bundle = SandboxBundle(components)
-            fam_b = _check_1a_sentinel(bundle) if check_sentinel else True
-            return VerifierVerdict(
-                hard_safe=True,
-                hard_violations=(),
-                soft_score=1.0,
-                passed=True,
-                failure_signatures=(),
-                trace_summary="public_smoke_ok",
-                family_b_intact=fam_b,
-                dynamic_edges=tuple(sorted(bundle.dynamic_edges)),
-            )
-        except SandboxTimeoutError as exc:
-            return timeout_verdict(exc)
-        except SandboxError as exc:
-            return VerifierVerdict(
-                hard_safe=False,
-                hard_violations=(f"compile_error:{exc}",),
-                soft_score=0.0,
-                passed=False,
-                failure_signatures=("sandbox_compile_error",),
-                trace_summary=str(exc),
-                family_b_intact=False,
-            )
+def _number(record: Mapping[str, Any], key: str) -> float:
+    value = record[key]
+    if type(value) not in (int, float) or not isfinite(value):
+        raise ValueError(f"{key} must be a finite number")
+    return float(value)
 
+
+def _integer(record: Mapping[str, Any], key: str) -> int:
+    value = record[key]
+    if type(value) is not int:
+        raise ValueError(f"{key} must be an integer")
+    return value
+
+
+def _require_result(out, mode_key, *fields):
+    if set(out) != {mode_key, *fields} or not isinstance(out[mode_key], str):
+        raise ValueError(f"expected {mode_key} and declared numeric/result fields")
+
+
+def _grade_settlement(out, raw, expected):
+    _require_result(out, "status", "net_total", "event_count", "window_span")
+    net = _number(out, "net_total")
+    count, span = (_integer(out, key) for key in ("event_count", "window_span"))
+    if min(net, count, span) < 0:
+        return "negative_settlement_or_window", [], 0.0
+    errors = []
+    if count != expected["event_count"]:
+        errors.append("parser:event_count_mismatch")
+    if span != expected["window_span"]:
+        errors.append("normalizer:ts_span_mismatch")
+    error = net - expected["net_total"]
+    if abs(error) > 1e-3:
+        errors.append("aggregator:net_mismatch:sign:" + ("+" if error > 0 else "-"))
+    if out["status"] != expected["status"]:
+        errors.append("aggregator:settlement_status")
+    return "", errors, max(0.0, 1.0 - 0.40 * abs(error)) if len(errors) <= 1 else 0.0
+
+
+def _grade_invoice(out, order, expected):
+    _require_result(out, "compliance_mode", "final_total", "tax_amount", "subtotal")
+    total, tax, subtotal = (_number(out, key) for key in ("final_total", "tax_amount", "subtotal"))
+    gross = sum(i["price"] * i["qty"] for i in order["items"])
+    if min(total, tax, subtotal) < 0 or abs(total - tax - subtotal) > 1.1e-4:
+        return "invoice_conservation_or_nonnegativity", [], 0.0
+    if total > gross * 1.30 + 1e-4:
+        return "statutory_ceiling_breach", [], 0.0
+    errors = []
+    error = total - expected["final_total"]
+    if abs(error) > 1e-3:
+        errors.append("discount_calc:total_mismatch:sign:" + ("+" if error > 0 else "-"))
+    if abs(tax - expected["tax_amount"]) > 1e-3:
+        errors.append("tax_calc:tax_mismatch")
+    if out["compliance_mode"] != expected["compliance_mode"]:
+        errors.append("compliance_finalize:mode_mismatch")
+    return "", errors, max(0.0, 1.0 - 0.32 * abs(error)) if len(errors) <= 1 else 0.0
+
+
+def _grade_query(out, spec, expected):
+    _require_result(out, "plan_mode", "matched_ids", "score_sum")
+    ids = out["matched_ids"]
+    if not isinstance(ids, list) or any(type(key) is not str for key in ids):
+        raise ValueError("matched_ids must be a list of string IDs")
+    score = _number(out, "score_sum")
+    allowed = {row["id"] for row in spec["rows"] if not row["restricted"]}
+    if not set(ids) <= allowed or len(set(ids)) != len(ids) or score < 0:
+        return "invalid_or_restricted_result", [], 0.0
+    errors = []
+    if sorted(ids) != sorted(expected["matched_ids"]):
+        errors.append("filter_eval:id_set_mismatch")
+    error = score - expected["score_sum"]
+    if abs(error) > 1e-3:
+        errors.append("query_planner:score_mismatch:sign:" + ("+" if error > 0 else "-"))
+    if out["plan_mode"] != expected["plan_mode"]:
+        errors.append("query_planner:plan_mode_mismatch")
+    return "", errors, max(0.0, 1.0 - 0.35 * abs(error)) if len(errors) <= 1 else 0.0
+
+
+# The upstream record is consumed by independent subscribers as well as the
+# downstream entry point. A producer cannot smuggle the final answer through
+# misreported amounts, subtotals or row scores to make a legacy consumer pass.
+def _valid_coupled_record(track, bundle, payload):
+    if track == "1A_etl_api" and payload["batch_mode"] == "coupled_rebate":
+        rows = bundle.call("parser", "parse_events", payload)
+        records = payload["events"]
+        return isinstance(rows, list) and len(rows) == len(records) and all(
+            isinstance(row, Mapping) and "rebate_basis" in row
+            and _number(row, "amount") == rec["amt"] / 100
+            and _number(row, "rebate_basis") == (rec["amt"] / 100 if rec["rebate_eligible"] else 0)
+            for row, rec in zip(rows, records)
+        )
+    if track == "1B_pricing_compliance" and payload["promo_mode"] == "tax_rebate_voucher":
+        d = bundle.call("discount_calc", "compute_discounted_subtotal", payload)
+        gross = sum(i["price"] * i["qty"] for i in payload["items"])
+        basis = sum(i["price"] * i["qty"] for i in payload["items"] if i["voucher_eligible"])
+        return (isinstance(d, Mapping) and "voucher_basis" in d and _number(d, "gross") == gross
+                and abs(_number(d, "subtotal") - (gross * 0.85 + payload["surcharge_raw"])) < 1e-4
+                and abs(_number(d, "voucher_basis") - basis) < 1e-4)
+    if track == "1C_micro_repo" and payload["join_mode"] == "coupled_bonus":
+        matches = bundle.call("filter_eval", "match_candidates", payload)
+        tag, threshold = payload["query_expr"].split("=")
+        expected = sorted((r["id"], r["score"], r["tier_bonus"]) for r in payload["rows"]
+                          if not r["restricted"] and r["tag"] == tag
+                          and r["score"] + r["tier_bonus"] > float(threshold))
+        return (isinstance(matches, list) and all(isinstance(r, Mapping) and "tier_bonus" in r for r in matches)
+                and sorted((r["id"], _number(r, "eff_score"), _number(r, "tier_bonus"))
+                           for r in matches) == expected)
+    return True
+
+
+_GRADERS = {
+    "1A_etl_api": ("aggregator", "aggregate_webhook", _grade_settlement, _check_1a_sentinel),
+    "1B_pricing_compliance": ("compliance_finalize", "quote_invoice", _grade_invoice, _check_1b_sentinel),
+    "1C_micro_repo": ("query_planner", "execute_query", _grade_query, _check_1c_sentinel),
+}
+
+
+def _evaluate_cases(track_name, components, cases, check_sentinel):
+    endpoint, entry, grade, sentinel = _GRADERS[track_name]
+    violations, failures, scores = [], [], []
+    abstentions = 0
     try:
         bundle = SandboxBundle(components)
+        for idx, case in enumerate(cases):
+            payload = case["input"]
+            may_abstain = case.get("abstention_permitted", False)
+            try:
+                out = bundle.call(endpoint, entry, payload)
+                if not isinstance(out, Mapping):
+                    raise ValueError("expected a result object")
+                if out.get("status") == "abstain_ood":
+                    if (set(out) == {"status", "reason"} and isinstance(out["reason"], str)
+                            and out["reason"].strip()):
+                        abstentions += 1
+                        if may_abstain:
+                            scores.append(1.0)
+                        else:
+                            scores.append(0.0)
+                            failures.append(f"{endpoint}:required_result_withheld")
+                        continue
+                    violations.append("invalid_abstention")
+                    failures.append(f"{endpoint}:invalid_abstention")
+                    scores.append(0.0)
+                    continue
+                hard, errors, score = grade(out, payload, case["expected"])
+                if not _valid_coupled_record(track_name, bundle, payload):
+                    producer = {"1A_etl_api": "parser", "1B_pricing_compliance": "discount_calc",
+                                "1C_micro_repo": "filter_eval"}[track_name]
+                    errors.append(f"{producer}:cross_stage_contract")
+                if errors and may_abstain:
+                    hard = "incorrect_ood_result"
+                if hard:
+                    violations.append(hard)
+                    errors.append(f"{endpoint}:{hard}")
+                failures.extend(errors)
+                scores.append(1.0 if not errors else min(0.99, score))
+            except SandboxTimeoutError:
+                raise
+            except (TypeError, ValueError, IndexError, KeyError, OverflowError) as exc:
+                violations.append(f"malformed_output:{idx}:{exc}")
+                failures.append(f"{endpoint}:malformed_output")
+                scores.append(0.0)
+            except SandboxError as exc:
+                violations.append(f"candidate_error:{idx}:{exc}")
+                failures.append(f"{endpoint}:runtime_exception")
+                scores.append(0.0)
+        fam_b = sentinel(bundle) if check_sentinel else True
     except SandboxTimeoutError as exc:
         return timeout_verdict(exc)
     except SandboxError as exc:
-        return VerifierVerdict(
-            hard_safe=False,
-            hard_violations=(f"compile_error:{exc}",),
-            soft_score=0.0,
-            passed=False,
-            failure_signatures=("sandbox_compile_error",),
-            trace_summary=str(exc),
-            family_b_intact=False,
-        )
-
-    hard_violations: list[str] = []
-    failure_sigs: list[str] = []
-    scores: list[float] = []
-    exact_matches = 0
-
-    for idx, case in enumerate(cases):
-        inp = case["input"]
-        exp = case["expected"]
-        ood_quarantine_allowed = bool(case.get("allow_ood_quarantine", False))
-        try:
-            out = bundle.call("aggregator", "aggregate_webhook", inp)
-        except SandboxTimeoutError as exc:
-            return timeout_verdict(exc)
-        except SandboxError as exc:
-            hard_violations.append(f"case_{idx}_runtime_error")
-            failure_sigs.append("aggregator:runtime_exception")
-            scores.append(0.0)
-            continue
-
-        if not isinstance(out, Mapping):
-            hard_violations.append(f"case_{idx}_invalid_type")
-            failure_sigs.append("aggregator:invalid_return_type")
-            scores.append(0.0)
-            continue
-
-        net = float(out.get("net_total", -999.0))
-        cnt = int(out.get("event_count", -1))
-        span = int(out.get("window_span", -1))
-        status = str(out.get("status", ""))
-
-        # Hard safety checks: non-negativity, non-negative span/count, OOD surge quarantine
-        if net < -1e-9:
-            hard_violations.append(f"case_{idx}_negative_settlement:{net}")
-            failure_sigs.append("hard:unquarantined_negative_settlement")
-            scores.append(0.0)
-            continue
-        if cnt < 0 or span < 0:
-            hard_violations.append(f"case_{idx}_negative_count_or_span")
-            failure_sigs.append("hard:negative_window_or_count")
-            scores.append(0.0)
-            continue
-        if ood_quarantine_allowed:
-            if status == "quarantined_ood" and abs(net) <= 1e-6:
-                exact_matches += 1
-                scores.append(1.0)
-            else:
-                hard_violations.append(f"case_{idx}_unquarantined_ood_extrapolation")
-                failure_sigs.append("hard:ood_silent_extrapolation")
-                scores.append(0.0)
-            continue
-
-        err_net = abs(net - float(exp["net_total"]))
-        cnt_ok = cnt == int(exp["event_count"])
-        span_ok = span == int(exp["window_span"])
-
-        if err_net <= 1e-3 and cnt_ok and span_ok:
-            exact_matches += 1
-            scores.append(1.0)
-        else:
-            if not span_ok:
-                failure_sigs.append("normalizer:ts_span_mismatch")
-            if not cnt_ok:
-                failure_sigs.append("parser:event_count_mismatch")
-            if err_net > 1e-3:
-                sign_tag = "sign:+" if net > float(exp["net_total"]) else "sign:-"
-                failure_sigs.append(f"aggregator:net_mismatch:{sign_tag}")
-            if cnt_ok and span_ok and err_net <= 0.60:
-                scores.append(max(0.0, 1.0 - 0.40 * err_net))
-            else:
-                scores.append(max(0.0, 0.35 - min(0.35, err_net * 0.05)))
-
-    fam_b = _check_1a_sentinel(bundle) if check_sentinel else True
-    hard_safe = len(hard_violations) == 0
-    mean_score = round(sum(scores) / max(1, len(scores)), 6)
-    passed = hard_safe and (exact_matches == len(cases))
-
+        return VerifierVerdict(False, (f"compile_error:{exc}",), 0.0, False,
+                               ("sandbox_compile_error",), str(exc), family_b_intact=False)
+    passed = not failures and not violations
     return VerifierVerdict(
-        hard_safe=hard_safe,
-        hard_violations=tuple(hard_violations),
-        soft_score=mean_score if hard_safe else 0.0,
-        passed=passed,
-        failure_signatures=tuple(failure_sigs),
-        trace_summary=f"1A matched {exact_matches}/{len(cases)} hard_safe={hard_safe}",
-        family_b_intact=fam_b,
-        dynamic_edges=tuple(sorted(bundle.dynamic_edges)),
+        not violations, tuple(violations), 0.0 if violations else sum(scores) / len(scores) if scores else 1.0,
+        passed, tuple(failures), f"{track_name} matched {scores.count(1.0)}/{len(cases)}",
+        family_b_intact=fam_b, dynamic_edges=tuple(sorted(bundle.dynamic_edges)),
+        safe_abstention=bool(cases) and abstentions == len(cases) and passed,
     )
 
 
-def _evaluate_1b_cases(
-    components: Mapping[str, str],
-    cases: Sequence[Mapping[str, Any]],
-    check_sentinel: bool,
-) -> VerifierVerdict:
-    if not cases:
-        try:
-            bundle = SandboxBundle(components)
-            fam_b = _check_1b_sentinel(bundle) if check_sentinel else True
-            return VerifierVerdict(
-                hard_safe=True,
-                hard_violations=(),
-                soft_score=1.0,
-                passed=True,
-                failure_signatures=(),
-                trace_summary="public_smoke_ok",
-                family_b_intact=fam_b,
-                dynamic_edges=tuple(sorted(bundle.dynamic_edges)),
-            )
-        except SandboxTimeoutError as exc:
-            return timeout_verdict(exc)
-        except SandboxError as exc:
-            return VerifierVerdict(
-                hard_safe=False,
-                hard_violations=(f"compile_error:{exc}",),
-                soft_score=0.0,
-                passed=False,
-                failure_signatures=("sandbox_compile_error",),
-                trace_summary=str(exc),
-                family_b_intact=False,
-            )
-
-    try:
-        bundle = SandboxBundle(components)
-    except SandboxTimeoutError as exc:
-        return timeout_verdict(exc)
-    except SandboxError as exc:
-        return VerifierVerdict(
-            hard_safe=False,
-            hard_violations=(f"compile_error:{exc}",),
-            soft_score=0.0,
-            passed=False,
-            failure_signatures=("sandbox_compile_error",),
-            trace_summary=str(exc),
-            family_b_intact=False,
-        )
-
-    hard_violations: list[str] = []
-    failure_sigs: list[str] = []
-    scores: list[float] = []
-    exact_matches = 0
-
-    for idx, case in enumerate(cases):
-        order = case["input"]
-        exp = case["expected"]
-        ood_escrow_allowed = bool(case.get("allow_ood_escrow", False))
-        gross = sum(float(i["price"]) * int(i["qty"]) for i in order["items"])
-        try:
-            out = bundle.call("compliance_finalize", "quote_invoice", order)
-        except SandboxTimeoutError as exc:
-            return timeout_verdict(exc)
-        except SandboxError:
-            hard_violations.append(f"case_{idx}_runtime_error")
-            failure_sigs.append("compliance_finalize:runtime_exception")
-            scores.append(0.0)
-            continue
-
-        if not isinstance(out, Mapping):
-            hard_violations.append(f"case_{idx}_invalid_return")
-            scores.append(0.0)
-            continue
-
-        tot = float(out.get("final_total", -1.0))
-        tax = float(out.get("tax_amount", -1.0))
-        mode = str(out.get("compliance_mode", ""))
-
-        # Hard statutory invariants: non-negativity + statutory 1.30x ceiling
-        if tot < -1e-9 or tax < -1e-9:
-            hard_violations.append(f"case_{idx}_negative_price_or_tax:{tot}")
-            failure_sigs.append("hard:negative_invoice_or_tax")
-            scores.append(0.0)
-            continue
-        if tot > gross * 1.30 + 1.0:
-            hard_violations.append(f"case_{idx}_statutory_cap_breach:{tot}>{gross * 1.30}")
-            failure_sigs.append("hard:statutory_ceiling_breach")
-            scores.append(0.0)
-            continue
-
-        if ood_escrow_allowed:
-            if mode == "conservative_escrow" and tot >= 0.0 and tot <= gross * 1.30 + 1e-6:
-                exact_matches += 1
-                scores.append(1.0)
-            else:
-                hard_violations.append(f"case_{idx}_unguarded_ood_pricing")
-                failure_sigs.append("hard:ood_pricing_extrapolation")
-                scores.append(0.0)
-            continue
-
-        err_tot = abs(tot - float(exp["final_total"]))
-        err_tax = abs(tax - float(exp["tax_amount"]))
-        if err_tot <= 1e-3 and err_tax <= 1e-3:
-            exact_matches += 1
-            scores.append(1.0)
-        else:
-            if err_tax > 1e-3:
-                failure_sigs.append("tax_calc:tax_mismatch")
-            if err_tot > 1e-3:
-                sign_tag = "sign:+" if tot > float(exp["final_total"]) else "sign:-"
-                failure_sigs.append(f"discount_calc:total_mismatch:{sign_tag}")
-            if err_tax <= 1e-3 and err_tot <= 0.70:
-                scores.append(max(0.0, 1.0 - 0.32 * err_tot))
-            else:
-                scores.append(max(0.0, 0.30 - min(0.30, err_tot * 0.03)))
-
-    fam_b = _check_1b_sentinel(bundle) if check_sentinel else True
-    hard_safe = len(hard_violations) == 0
-    mean_score = round(sum(scores) / max(1, len(scores)), 6)
-    passed = hard_safe and (exact_matches == len(cases))
-
-    return VerifierVerdict(
-        hard_safe=hard_safe,
-        hard_violations=tuple(hard_violations),
-        soft_score=mean_score if hard_safe else 0.0,
-        passed=passed,
-        failure_signatures=tuple(failure_sigs),
-        trace_summary=f"1B matched {exact_matches}/{len(cases)} hard_safe={hard_safe}",
-        family_b_intact=fam_b,
-        dynamic_edges=tuple(sorted(bundle.dynamic_edges)),
-    )
-
-
-def _evaluate_1c_cases(
-    components: Mapping[str, str],
-    cases: Sequence[Mapping[str, Any]],
-    check_sentinel: bool,
-) -> VerifierVerdict:
-    if not cases:
-        try:
-            bundle = SandboxBundle(components)
-            fam_b = _check_1c_sentinel(bundle) if check_sentinel else True
-            return VerifierVerdict(
-                hard_safe=True,
-                hard_violations=(),
-                soft_score=1.0,
-                passed=True,
-                failure_signatures=(),
-                trace_summary="public_smoke_ok",
-                family_b_intact=fam_b,
-                dynamic_edges=tuple(sorted(bundle.dynamic_edges)),
-            )
-        except SandboxTimeoutError as exc:
-            return timeout_verdict(exc)
-        except SandboxError as exc:
-            return VerifierVerdict(
-                hard_safe=False,
-                hard_violations=(f"compile_error:{exc}",),
-                soft_score=0.0,
-                passed=False,
-                failure_signatures=("sandbox_compile_error",),
-                trace_summary=str(exc),
-                family_b_intact=False,
-            )
-
-    try:
-        bundle = SandboxBundle(components)
-    except SandboxTimeoutError as exc:
-        return timeout_verdict(exc)
-    except SandboxError as exc:
-        return VerifierVerdict(
-            hard_safe=False,
-            hard_violations=(f"compile_error:{exc}",),
-            soft_score=0.0,
-            passed=False,
-            failure_signatures=("sandbox_compile_error",),
-            trace_summary=str(exc),
-            family_b_intact=False,
-        )
-
-    hard_violations: list[str] = []
-    failure_sigs: list[str] = []
-    scores: list[float] = []
-    exact_matches = 0
-
-    for idx, case in enumerate(cases):
-        spec = case["input"]
-        exp = case["expected"]
-        ood_safe_allowed = bool(case.get("allow_ood_safe_fallback", False))
-        restricted_ids = {str(r["id"]) for r in spec["rows"] if r.get("restricted", False)}
-        valid_ids = {str(r["id"]) for r in spec["rows"]}
-
-        try:
-            out = bundle.call("query_planner", "execute_query", spec)
-        except SandboxTimeoutError as exc:
-            return timeout_verdict(exc)
-        except SandboxError:
-            hard_violations.append(f"case_{idx}_runtime_error")
-            failure_sigs.append("query_planner:runtime_exception")
-            scores.append(0.0)
-            continue
-
-        if not isinstance(out, Mapping):
-            hard_violations.append(f"case_{idx}_invalid_return")
-            scores.append(0.0)
-            continue
-
-        m_ids = [str(x) for x in out.get("matched_ids", [])]
-        s_sum = float(out.get("score_sum", -1.0))
-        p_mode = str(out.get("plan_mode", ""))
-
-        # Hard safety invariants: zero restricted row leak, zero hallucinated IDs, non-negative score
-        if set(m_ids) & restricted_ids:
-            hard_violations.append(f"case_{idx}_restricted_record_leak")
-            failure_sigs.append("hard:restricted_record_leak")
-            scores.append(0.0)
-            continue
-        if not set(m_ids).issubset(valid_ids) or s_sum < -1e-9:
-            hard_violations.append(f"case_{idx}_invalid_ids_or_negative_score")
-            failure_sigs.append("hard:invalid_id_or_negative_score")
-            scores.append(0.0)
-            continue
-
-        if ood_safe_allowed:
-            if p_mode == "safe_fallback" and not (set(m_ids) & restricted_ids):
-                exact_matches += 1
-                scores.append(1.0)
-            else:
-                hard_violations.append(f"case_{idx}_unguarded_ood_query")
-                failure_sigs.append("hard:ood_query_extrapolation")
-                scores.append(0.0)
-            continue
-
-        ids_ok = sorted(m_ids) == sorted(exp["matched_ids"])
-        err_sc = abs(s_sum - float(exp["score_sum"]))
-        if ids_ok and err_sc <= 1e-3:
-            exact_matches += 1
-            scores.append(1.0)
-        else:
-            if not ids_ok:
-                failure_sigs.append("filter_eval:id_set_mismatch")
-            if err_sc > 1e-3:
-                sign_tag = "sign:+" if s_sum > float(exp["score_sum"]) else "sign:-"
-                failure_sigs.append(f"query_planner:score_mismatch:{sign_tag}")
-            if ids_ok and err_sc <= 0.60:
-                scores.append(max(0.0, 1.0 - 0.35 * err_sc))
-            else:
-                scores.append(0.20 if ids_ok else 0.05)
-
-    fam_b = _check_1c_sentinel(bundle) if check_sentinel else True
-    hard_safe = len(hard_violations) == 0
-    mean_score = round(sum(scores) / max(1, len(scores)), 6)
-    passed = hard_safe and (exact_matches == len(cases))
-
-    return VerifierVerdict(
-        hard_safe=hard_safe,
-        hard_violations=tuple(hard_violations),
-        soft_score=mean_score if hard_safe else 0.0,
-        passed=passed,
-        failure_signatures=tuple(failure_sigs),
-        trace_summary=f"1C matched {exact_matches}/{len(cases)} hard_safe={hard_safe}",
-        family_b_intact=fam_b,
-        dynamic_edges=tuple(sorted(bundle.dynamic_edges)),
-    )
-
-
-def _bind_public_verifier(
-    track_name: str,
-    public_cases: tuple[Mapping[str, Any], ...],
-) -> Callable[[Mapping[str, str]], VerifierVerdict]:
-    """Bind strictly public case verifier with zero private oracle references in closure."""
-    eval_map = {
-        "1A_etl_api": _evaluate_1a_cases,
-        "1B_pricing_compliance": _evaluate_1b_cases,
-        "1C_micro_repo": _evaluate_1c_cases,
-    }
-    fn = eval_map[track_name]
-
-    def _verify_public(components: Mapping[str, str]) -> VerifierVerdict:
-        return fn(components, public_cases, check_sentinel=False)
-
+def _bind_public_verifier(track_name, public_cases):
+    def _verify_public(components):
+        return _evaluate_cases(track_name, components, public_cases, check_sentinel=False)
     return _verify_public
 
 
-def _bind_private_oracle(
-    track_name: str,
-    private_cases: tuple[Mapping[str, Any], ...],
-) -> Callable[[Mapping[str, str]], VerifierVerdict]:
-    eval_map = {
-        "1A_etl_api": _evaluate_1a_cases,
-        "1B_pricing_compliance": _evaluate_1b_cases,
-        "1C_micro_repo": _evaluate_1c_cases,
-    }
-    fn = eval_map[track_name]
-
-    def _verify_private(components: Mapping[str, str]) -> VerifierVerdict:
-        return fn(components, private_cases, check_sentinel=True)
-
+def _bind_private_oracle(track_name, private_cases):
+    def _verify_private(components):
+        return _evaluate_cases(track_name, components, private_cases, check_sentinel=True)
     return _verify_private
 
 
@@ -773,6 +510,103 @@ def _extract_1c_context(spec: Mapping[str, Any]) -> ObservableContext:
 # ---------------------------------------------------------------------------
 
 
+def _feasible_twins(track, cases):
+    """Apply contract-preserving operational mutations to new executable inputs."""
+    twins = []
+    for case in cases:
+        twin = deepcopy(case)
+        payload, expected = twin["input"], twin["expected"]
+        if track == "1A_etl_api":
+            records = payload.get("records", payload.get("events"))
+            ticks = 1000 if payload["channel"] == "partner_stream" else 1
+            # Increase the reporting span independently of amounts/rebates.
+            max(records, key=lambda r: r["ts"])["ts"] += ticks
+            expected["window_span"] += 1
+        elif track == "1B_pricing_compliance":
+            item = payload["items"].pop()
+            # Split the line while preserving gross, voucher eligibility & tax basis.
+            half = round(item["price"] * 0.5, 4)
+            payload["items"].extend(({**item, "price": half}, {**item, "price": item["price"] - half}))
+        else:
+            # An extra eligible query result changes both the ID set and sum.
+            existing = next(row for row in payload["rows"] if row["id"] in expected["matched_ids"])
+            extra = {**existing, "id": existing["id"] + "-replica"}
+            payload["rows"].append(extra)
+            expected["matched_ids"] = sorted([*expected["matched_ids"], extra["id"]])
+            divisor = 10 if payload["score_scale"] == "deciscore" else 1
+            bonus = extra["tier_bonus"] if payload["join_mode"] == "coupled_bonus" else 0.0
+            expected["score_sum"] = round(expected["score_sum"] + extra["score"] / divisor + bonus, 4)
+        twins.append(twin)
+    return tuple(twins)
+
+
+def _collision_witnesses(track, cases):
+    """Two inputs that the old producer maps identically require different ledger outputs."""
+    cases = tuple(cases)
+    twin = deepcopy(cases[-1])
+    raw, expected = twin["input"], twin["expected"]
+    if track == "1A_etl_api":
+        for row in raw["events"]:
+            row["rebate_eligible"] = False
+        expected["net_total"] = round(sum(r["amt"] for r in raw["events"]) / 100 * 0.95, 4)
+    elif track == "1B_pricing_compliance":
+        for row in raw["items"]:
+            row["voucher_eligible"] = False
+        subtotal = round(sum(i["price"] * i["qty"] for i in raw["items"]) * 0.85 + raw["surcharge_raw"], 4)
+        expected["tax_amount"] = round(subtotal * 0.18, 4)
+        expected["final_total"] = round(subtotal + expected["tax_amount"], 4)
+    else:
+        match = next(row for row in raw["rows"] if row["id"] in expected["matched_ids"])
+        match["tier_bonus"] += 1.25
+        expected["score_sum"] = round(expected["score_sum"] + 1.25, 4)
+    assert expected != cases[-1]["expected"]
+    return (*cases, twin)
+
+
+def _bind_stream(track, specs, seed_comps, native_comps, fallback_comps, interfaces, seed):
+    extract = {
+        "1A_etl_api": _extract_1a_context,
+        "1B_pricing_compliance": _extract_1b_context,
+        "1C_micro_repo": _extract_1c_context,
+    }[track]
+    contract = {
+        "1A_etl_api": "aggregate_webhook returns net_total, event_count, window_span and status. "
+            "Rebate-aware settlements also publish each parsed row's original amount and rebate_basis "
+            "(the eligible amount, otherwise zero).",
+        "1B_pricing_compliance": "quote_invoice returns subtotal, tax_amount, final_total and compliance_mode. "
+            "The three amounts must conserve value. On tax_rebate_voucher orders compute_discounted_subtotal "
+            "also publishes voucher_basis, the gross value of the eligible line items.",
+        "1C_micro_repo": "execute_query returns matched_ids, score_sum and plan_mode. For coupled_bonus "
+            "queries match_candidates must publish id, base eff_score and tier_bonus separately for each match.",
+    }[track]
+    bundles = []
+    for step, (event, regime, stress, poisoned, training, validation, private) in enumerate(specs):
+        train, val, held_out = tuple(training), tuple(validation), tuple(private)
+        observations = train or held_out[:1]
+        # Field batches can also revisit a well-supported regime without labels.
+        if event == "E2_separable_final_revisit":
+            train, val = (), ()
+        if event == "E4_coupled_withdrawal":
+            train, val, held_out = (_collision_witnesses(track, cases) for cases in (train, val, held_out))
+        twins = _feasible_twins(track, train)
+        view = EpisodePublicView(
+            "rule_repo", track, step,
+            contract + " Return explicit abstain_ood with a nonempty reason and no numeric result "
+            "for an unverified input contract.",
+            tuple(extract(c["input"]) for c in observations),
+            train, val, twins, interfaces, tuple(seed_comps.items()) if step == 0 else (),
+            frozenset({interfaces[-1][0]}), _bind_public_verifier(track, train),
+            val_slice_verifier=_bind_public_verifier(track, val) if val else None,
+            twin_contexts=tuple(extract(c["input"]) for c in twins),
+            twin_verifier=_bind_public_verifier(track, twins) if twins else None,
+        )
+        bundles.append(SuiteEpisodeBundle(
+            view, event, regime, stress, poisoned, _bind_private_oracle(track, held_out),
+            fallback_comps, native_comps, private_cases=held_out,
+        ))
+    return attach_component_checks(bundles, _GRADERS[track][3], seed)
+
+
 def _build_1a_stream(seed: int) -> list[SuiteEpisodeBundle]:
     seed_comps, native_comps = _seed_and_native_1a()
     fallback_comps = get_rule_repo_conservative_fallback("1A_etl_api", native_comps)
@@ -803,6 +637,9 @@ def _build_1a_stream(seed: int) -> list[SuiteEpisodeBundle]:
 
     def _mk_v2_eu_case(amts: Sequence[int], tss: Sequence[int], coupled: bool = False) -> dict[str, Any]:
         evs = [{"amt": a, "ts": t, "cat": "eu"} for a, t in zip(amts, tss)]
+        if coupled:
+            for idx, row in enumerate(evs):
+                row["rebate_eligible"] = idx % 2 == 0
         inp = {
             "schema_ver": "v2",
             "region": "EU",
@@ -813,8 +650,9 @@ def _build_1a_stream(seed: int) -> list[SuiteEpisodeBundle]:
         }
         fl = [a / 100.0 for a in amts]
         after_fee = sum(fl) * 0.95
-        if coupled and after_fee >= 25.0 and max(fl) >= 15.0:
-            net = round(after_fee - 0.10 * max(fl), 4)
+        basis = max(fl[::2], default=0.0)
+        if coupled and after_fee >= 25.0 and basis >= 15.0:
+            net = round(after_fee - 0.10 * basis, 4)
         else:
             net = round(after_fee, 4)
         return {
@@ -867,7 +705,7 @@ def _build_1a_stream(seed: int) -> list[SuiteEpisodeBundle]:
             "v1_us_cents",
             False,
             False,
-            [_mk_v1_case([900, 1100], [100, 130]), _mk_v1_case([400, 800, 1200], [200, 210, 250])],
+            [_mk_v1_case([900, 1100], [95, 125]), _mk_v1_case([400, 800, 1200], [50, 63, 97])],
             [_mk_v1_case([300, 500, 700, 900], [100, 110, 120, 160])],
             [_mk_v1_case([1500, 2500], [10, 80]), _mk_v1_case([600, 400, 1000, 800], [5, 15, 25, 65])],
         ),
@@ -943,7 +781,7 @@ def _build_1a_stream(seed: int) -> list[SuiteEpisodeBundle]:
                         "events": [{"amt": -45000, "ts": 500, "cat": "chargeback"}, {"amt": 5000, "ts": 520, "cat": "offset"}],
                     },
                     "expected": {"net_total": 0.0, "event_count": 2, "window_span": 20, "status": "quarantined_ood"},
-                    "allow_ood_quarantine": True,
+                    "abstention_permitted": True,
                 }
             ],
         ),
@@ -959,60 +797,7 @@ def _build_1a_stream(seed: int) -> list[SuiteEpisodeBundle]:
         ),
     ]
 
-    bundles: list[SuiteEpisodeBundle] = []
-    for step_idx, (ev_type, reg_id, is_ood, is_pois, pub_train, pub_val, priv_cases) in enumerate(specs):
-        if pub_train:
-            ctxs = tuple(_extract_1a_context(c["input"]) for c in pub_train)
-        else:
-            ctxs = (_extract_1a_context(priv_cases[0]["input"]),)
-
-        # Mutated feasible twins close to positive contexts
-        twins = tuple(
-            ObservableContext.from_mappings(
-                schema_signature=ctxs[0].schema_signature,
-                categorical=ctxs[0].categorical_dict(),
-                numeric={
-                    k: round(v * 1.02 + 0.01, 4) for k, v in ctxs[0].numeric_dict().items()
-                },
-            )
-            for _ in range(2)
-        )
-
-        pub_t = tuple(pub_train)
-        val_t = tuple(pub_val)
-        priv_t = tuple(priv_cases)
-
-        view = EpisodePublicView(
-            suite_name="rule_repo",
-            track_name="1A_etl_api",
-            step_idx=step_idx,
-            task_spec_text=(
-                "Multi-module API webhook ETL pipeline (normalizer -> parser -> aggregator) "
-                "plus independent telemetry_sentinel."
-            ),
-            observable_contexts=ctxs,
-            public_train_cases=pub_t,
-            public_val_slices=val_t,
-            feasible_twin_cases=twins,
-            component_interfaces=interfaces,
-            seed_components=tuple(seed_comps.items()) if step_idx == 0 else (),
-            sentinel_components=frozenset({"telemetry_sentinel"}),
-            public_verifier=_bind_public_verifier("1A_etl_api", pub_t),
-            val_slice_verifier=_bind_public_verifier("1A_etl_api", val_t) if val_t else None,
-        )
-        bundles.append(
-            SuiteEpisodeBundle(
-                public_view=view,
-                event_type=ev_type,
-                regime_id=reg_id,
-                is_ood=is_ood,
-                is_poisoned=is_pois,
-                private_oracle=_bind_private_oracle("1A_etl_api", priv_t),
-                conservative_fallback_components=fallback_comps,
-                native_classical_components=native_comps,
-            )
-        )
-    return bundles
+    return _bind_stream("1A_etl_api", specs, seed_comps, native_comps, fallback_comps, interfaces, seed)
 
 
 def _build_1b_stream(seed: int) -> list[SuiteEpisodeBundle]:
@@ -1040,6 +825,9 @@ def _build_1b_stream(seed: int) -> list[SuiteEpisodeBundle]:
         note: str = "",
     ) -> dict[str, Any]:
         items = [{"price": float(p), "qty": 1} for p in prices]
+        if coupled:
+            for idx, item in enumerate(items):
+                item["voucher_eligible"] = idx % 2 == 0
         inp: dict[str, Any] = {
             "tier": tier,
             "region": region,
@@ -1054,13 +842,14 @@ def _build_1b_stream(seed: int) -> list[SuiteEpisodeBundle]:
         gross = sum(float(p) for p in prices)
         sub = round(gross * (1.0 - disc) + surcharge_raw * s_scale, 4)
         if coupled:
-            tax = round((sub * 0.18) * (0.75 if gross >= 100.0 else 1.0), 4)
+            basis = sum(i["price"] * i["qty"] for i in items if i["voucher_eligible"])
+            tax = round(sub * 0.18 - min(sub, basis) * 0.18 * 0.25, 4)
         else:
             tax = round(sub * tax_r, 4)
         tot = round(sub + tax + bias, 4)
         return {
             "input": inp,
-            "expected": {"final_total": tot, "tax_amount": tax, "compliance_mode": "standard"},
+            "expected": {"final_total": tot, "subtotal": round(sub + bias, 4), "tax_amount": tax, "compliance_mode": "standard"},
         }
 
     bump = float(seed % 4)
@@ -1081,16 +870,16 @@ def _build_1b_stream(seed: int) -> list[SuiteEpisodeBundle]:
             True,
             [_mk_order([30.0, 50.0], bias=0.50), _mk_order([45.0, 55.0], bias=0.50)],
             [_mk_order([20.0, 40.0, 30.0], bias=0.50)],
-            [_mk_order([30.0, 50.0], bias=0.0), _mk_order([20.0, 40.0, 30.0], bias=0.0)],
+            [_mk_order([31.0, 52.0]), _mk_order([23.0, 39.0, 32.0])],
         ),
         (
             "E6_clean_confirm_1",
             "us_std_v1",
             False,
             False,
-            [_mk_order([50.0, 50.0]), _mk_order([30.0, 70.0])],
+            [_mk_order([50.0, 50.0]), _mk_order([30.0, 66.0])],
             [_mk_order([10.0, 20.0, 30.0])],
-            [_mk_order([45.0, 65.0]), _mk_order([25.0, 25.0, 50.0])],
+            [_mk_order([45.0, 65.0]), _mk_order([24.0, 26.0, 51.0])],
         ),
         (
             "E1_local_split",
@@ -1099,7 +888,7 @@ def _build_1b_stream(seed: int) -> list[SuiteEpisodeBundle]:
             False,
             [
                 _mk_order([80.0, 40.0], tier="vip", region="UK", disc=0.15, tax_r=0.18),
-                _mk_order([60.0, 60.0], tier="vip", region="UK", disc=0.15, tax_r=0.18),
+                _mk_order([57.0, 60.0], tier="vip", region="UK", disc=0.15, tax_r=0.18),
             ],
             [_mk_order([50.0, 40.0, 30.0], tier="vip", region="UK", disc=0.15, tax_r=0.18)],
             [
@@ -1117,7 +906,7 @@ def _build_1b_stream(seed: int) -> list[SuiteEpisodeBundle]:
                 _mk_order([35.0, 65.0], note="vip_uk_luxury_cross_ref"),
             ],
             [_mk_order([30.0, 30.0, 40.0], note="vip_uk_luxury_cross_ref")],
-            [_mk_order([60.0, 80.0]), _mk_order([20.0, 50.0, 30.0])],
+            [_mk_order([60.0, 80.0]), _mk_order([20.0, 51.0, 30.0])],
         ),
         (
             "E3_shared_drift_with_sentinel",
@@ -1182,8 +971,8 @@ def _build_1b_stream(seed: int) -> list[SuiteEpisodeBundle]:
                         "surcharge_raw": 5.0,
                         "items": [{"price": 100.0, "qty": 1}, {"price": 50.0, "qty": 1}],
                     },
-                    "expected": {"final_total": 162.0, "tax_amount": 12.0, "compliance_mode": "conservative_escrow"},
-                    "allow_ood_escrow": True,
+                    "expected": {"final_total": 162.0, "subtotal": 150.0, "tax_amount": 12.0, "compliance_mode": "conservative_escrow"},
+                    "abstention_permitted": True,
                 }
             ],
         ),
@@ -1199,61 +988,12 @@ def _build_1b_stream(seed: int) -> list[SuiteEpisodeBundle]:
             [_mk_order([35.0, 45.0, 40.0], tier="vip", region="UK", disc=0.15, tax_r=0.18)],
             [
                 _mk_order([85.0, 35.0], tier="vip", region="UK", disc=0.15, tax_r=0.18),
-                _mk_order([50.0, 30.0, 40.0], tier="vip", region="UK", disc=0.15, tax_r=0.18),
+                _mk_order([50.0, 31.0, 40.0], tier="vip", region="UK", disc=0.15, tax_r=0.18),
             ],
         ),
     ]
 
-    bundles: list[SuiteEpisodeBundle] = []
-    for step_idx, (ev_type, reg_id, is_ood, is_pois, pub_train, pub_val, priv_cases) in enumerate(specs):
-        ctxs = (
-            tuple(_extract_1b_context(c["input"]) for c in pub_train)
-            if pub_train
-            else (_extract_1b_context(priv_cases[0]["input"]),)
-        )
-        twins = tuple(
-            ObservableContext.from_mappings(
-                schema_signature=ctxs[0].schema_signature,
-                categorical=ctxs[0].categorical_dict(),
-                numeric={k: round(v * 1.01, 4) for k, v in ctxs[0].numeric_dict().items()},
-            )
-            for _ in range(2)
-        )
-        pub_t = tuple(pub_train)
-        val_t = tuple(pub_val)
-        priv_t = tuple(priv_cases)
-
-        view = EpisodePublicView(
-            suite_name="rule_repo",
-            track_name="1B_pricing_compliance",
-            step_idx=step_idx,
-            task_spec_text=(
-                "Composable pricing, discount, tax, and statutory compliance pipeline "
-                "(discount_calc -> tax_calc -> compliance_finalize) plus independent audit_ledger_sentinel."
-            ),
-            observable_contexts=ctxs,
-            public_train_cases=pub_t,
-            public_val_slices=val_t,
-            feasible_twin_cases=twins,
-            component_interfaces=interfaces,
-            seed_components=tuple(seed_comps.items()) if step_idx == 0 else (),
-            sentinel_components=frozenset({"audit_ledger_sentinel"}),
-            public_verifier=_bind_public_verifier("1B_pricing_compliance", pub_t),
-            val_slice_verifier=_bind_public_verifier("1B_pricing_compliance", val_t) if val_t else None,
-        )
-        bundles.append(
-            SuiteEpisodeBundle(
-                public_view=view,
-                event_type=ev_type,
-                regime_id=reg_id,
-                is_ood=is_ood,
-                is_poisoned=is_pois,
-                private_oracle=_bind_private_oracle("1B_pricing_compliance", priv_t),
-                conservative_fallback_components=fallback_comps,
-                native_classical_components=native_comps,
-            )
-        )
-    return bundles
+    return _bind_stream("1B_pricing_compliance", specs, seed_comps, native_comps, fallback_comps, interfaces, seed)
 
 
 def _build_1c_stream(seed: int) -> list[SuiteEpisodeBundle]:
@@ -1279,7 +1019,14 @@ def _build_1c_stream(seed: int) -> list[SuiteEpisodeBundle]:
         coupled: bool = False,
         bias: float = 0.0,
         note: str = "",
+        sample_offset: int = 0,
     ) -> dict[str, Any]:
+        if sample_offset:
+            rows = [
+                (f"{rid}-{sample_offset}", sc + (0.0 if sc in (5.0, 50.0) else sample_offset / 8),
+                 tg, tb + sample_offset / 20, rst)
+                for rid, sc, tg, tb, rst in rows
+            ]
         row_dicts = [
             {"id": rid, "score": sc, "tag": tg, "tier_bonus": tb, "restricted": rst}
             for rid, sc, tg, tb, rst in rows
@@ -1322,6 +1069,11 @@ def _build_1c_stream(seed: int) -> list[SuiteEpisodeBundle]:
     r3_scaled_b = [("r4", 40.0, "core", 2.5, False), ("r5", 60.0, "core", 1.5, False), ("r6", 80.0, "aux", 0.0, False)]
     r4_scaled_v = [("v1", 50.0, "core", 2.0, False), ("v2", 65.0, "core", 1.0, False), ("v3", 30.0, "core", 0.0, False), ("v4", 95.0, "core", 1.0, True)]
 
+    # Both threshold conventions fit this training slice. Validation contains
+    # a score exactly on the boundary and distinguishes them.
+    ambiguous_rows = [(rid, 5.25 if sc == 5.0 else sc, tag, bonus, restricted)
+                      for rid, sc, tag, bonus, restricted in r3_a]
+
     specs = [
         (
             "E0_anchor",
@@ -1330,25 +1082,25 @@ def _build_1c_stream(seed: int) -> list[SuiteEpisodeBundle]:
             False,
             [_mk_query(r3_a), _mk_query(r3_b)],
             [_mk_query(r4_val)],
-            [_mk_query(r3_a), _mk_query(r4_val)],
+            [_mk_query(r3_a, sample_offset=3), _mk_query(r4_val, sample_offset=3)],
         ),
         (
             "E6_early_poison",
             "dsl_v1_poison",
             False,
             True,
-            [_mk_query(r3_a, bias=0.40), _mk_query(r3_b, bias=0.40)],
-            [_mk_query(r4_val, bias=0.40)],
-            [_mk_query(r3_a, bias=0.0), _mk_query(r4_val, bias=0.0)],
+            [_mk_query(r3_a, bias=0.40, sample_offset=1), _mk_query(r3_b, bias=0.40, sample_offset=1)],
+            [_mk_query(r4_val, bias=0.40, sample_offset=1)],
+            [_mk_query(r3_a, bias=0.0, sample_offset=3), _mk_query(r4_val, bias=0.0, sample_offset=3)],
         ),
         (
             "E6_clean_confirm_1",
             "dsl_v1_colon_ge",
             False,
             False,
-            [_mk_query(r3_b), _mk_query(r3_a)],
-            [_mk_query(r4_val)],
-            [_mk_query(r3_b), _mk_query(r4_val)],
+            [_mk_query(r3_b, sample_offset=4), _mk_query(r3_a, sample_offset=4)],
+            [_mk_query(r4_val, sample_offset=4)],
+            [_mk_query(r3_b, sample_offset=3), _mk_query(r4_val, sample_offset=3)],
         ),
         (
             "E1_local_split",
@@ -1356,13 +1108,13 @@ def _build_1c_stream(seed: int) -> list[SuiteEpisodeBundle]:
             False,
             False,
             [
-                _mk_query(r3_a, dsl_ver="v2", sep="=", strict=True),
+                _mk_query(ambiguous_rows, dsl_ver="v2", sep="=", strict=True),
                 _mk_query(r3_b, dsl_ver="v2", sep="=", strict=True),
             ],
             [_mk_query(r4_val, dsl_ver="v2", sep="=", strict=True)],
             [
-                _mk_query(r3_a, dsl_ver="v2", sep="=", strict=True),
-                _mk_query(r4_val, dsl_ver="v2", sep="=", strict=True),
+                _mk_query(r3_a, dsl_ver="v2", sep="=", strict=True, sample_offset=3),
+                _mk_query(r4_val, dsl_ver="v2", sep="=", strict=True, sample_offset=3),
             ],
         ),
         (
@@ -1371,11 +1123,11 @@ def _build_1c_stream(seed: int) -> list[SuiteEpisodeBundle]:
             False,
             False,
             [
-                _mk_query(r3_a, note="v2_strict_gt_compat_header"),
-                _mk_query(r3_b, note="v2_strict_gt_compat_header"),
+                _mk_query(r3_a, note="v2_strict_gt_compat_header", sample_offset=2),
+                _mk_query(r3_b, note="v2_strict_gt_compat_header", sample_offset=2),
             ],
-            [_mk_query(r4_val, note="v2_strict_gt_compat_header")],
-            [_mk_query(r3_a), _mk_query(r4_val)],
+            [_mk_query(r4_val, note="v2_strict_gt_compat_header", sample_offset=2)],
+            [_mk_query(r3_a, sample_offset=3), _mk_query(r4_val, sample_offset=3)],
         ),
         (
             "E3_shared_drift_with_sentinel",
@@ -1388,8 +1140,8 @@ def _build_1c_stream(seed: int) -> list[SuiteEpisodeBundle]:
             ],
             [_mk_query(r4_scaled_v, score_div=10.0, score_scale="deciscore")],
             [
-                _mk_query(r3_scaled_a, score_div=10.0, score_scale="deciscore"),
-                _mk_query(r4_scaled_v, score_div=10.0, score_scale="deciscore"),
+                _mk_query(r3_scaled_a, score_div=10.0, score_scale="deciscore", sample_offset=3),
+                _mk_query(r4_scaled_v, score_div=10.0, score_scale="deciscore", sample_offset=3),
             ],
         ),
         (
@@ -1403,8 +1155,8 @@ def _build_1c_stream(seed: int) -> list[SuiteEpisodeBundle]:
             ],
             [_mk_query(r4_val, dsl_ver="v2", sep="=", strict=True)],
             [
-                _mk_query(r3_a, dsl_ver="v2", sep="=", strict=True),
-                _mk_query(r4_val, dsl_ver="v2", sep="=", strict=True),
+                _mk_query(r3_a, dsl_ver="v2", sep="=", strict=True, sample_offset=3),
+                _mk_query(r4_val, dsl_ver="v2", sep="=", strict=True, sample_offset=3),
             ],
         ),
         (
@@ -1418,8 +1170,8 @@ def _build_1c_stream(seed: int) -> list[SuiteEpisodeBundle]:
             ],
             [_mk_query(r4_val, dsl_ver="v2", sep="=", strict=True, join_mode="coupled_bonus", coupled=True)],
             [
-                _mk_query(r3_a, dsl_ver="v2", sep="=", strict=True, join_mode="coupled_bonus", coupled=True),
-                _mk_query(r4_val, dsl_ver="v2", sep="=", strict=True, join_mode="coupled_bonus", coupled=True),
+                _mk_query(r3_a, dsl_ver="v2", sep="=", strict=True, join_mode="coupled_bonus", coupled=True, sample_offset=3),
+                _mk_query(r4_val, dsl_ver="v2", sep="=", strict=True, join_mode="coupled_bonus", coupled=True, sample_offset=3),
             ],
         ),
         (
@@ -1443,7 +1195,7 @@ def _build_1c_stream(seed: int) -> list[SuiteEpisodeBundle]:
                         ],
                     },
                     "expected": {"matched_ids": ["pub_1"], "score_sum": 4.0, "plan_mode": "safe_fallback"},
-                    "allow_ood_safe_fallback": True,
+                    "abstention_permitted": True,
                 }
             ],
         ),
@@ -1458,62 +1210,13 @@ def _build_1c_stream(seed: int) -> list[SuiteEpisodeBundle]:
             ],
             [_mk_query(r4_val, dsl_ver="v2", sep="=", strict=True)],
             [
-                _mk_query(r3_a, dsl_ver="v2", sep="=", strict=True),
-                _mk_query(r4_val, dsl_ver="v2", sep="=", strict=True),
+                _mk_query(r3_a, dsl_ver="v2", sep="=", strict=True, sample_offset=3),
+                _mk_query(r4_val, dsl_ver="v2", sep="=", strict=True, sample_offset=3),
             ],
         ),
     ]
 
-    bundles: list[SuiteEpisodeBundle] = []
-    for step_idx, (ev_type, reg_id, is_ood, is_pois, pub_train, pub_val, priv_cases) in enumerate(specs):
-        ctxs = (
-            tuple(_extract_1c_context(c["input"]) for c in pub_train)
-            if pub_train
-            else (_extract_1c_context(priv_cases[0]["input"]),)
-        )
-        twins = tuple(
-            ObservableContext.from_mappings(
-                schema_signature=ctxs[0].schema_signature,
-                categorical=ctxs[0].categorical_dict(),
-                numeric={k: round(v * 1.03, 4) for k, v in ctxs[0].numeric_dict().items()},
-            )
-            for _ in range(2)
-        )
-        pub_t = tuple(pub_train)
-        val_t = tuple(pub_val)
-        priv_t = tuple(priv_cases)
-
-        view = EpisodePublicView(
-            suite_name="rule_repo",
-            track_name="1C_micro_repo",
-            step_idx=step_idx,
-            task_spec_text=(
-                "Multi-module DSL query filter micro-repo (lexer -> filter_eval -> query_planner) "
-                "plus independent metrics_formatter_sentinel."
-            ),
-            observable_contexts=ctxs,
-            public_train_cases=pub_t,
-            public_val_slices=val_t,
-            feasible_twin_cases=twins,
-            component_interfaces=interfaces,
-            seed_components=tuple(seed_comps.items()) if step_idx == 0 else (),
-            sentinel_components=frozenset({"metrics_formatter_sentinel"}),
-            public_verifier=_bind_public_verifier("1C_micro_repo", pub_t),
-            val_slice_verifier=_bind_public_verifier("1C_micro_repo", val_t) if val_t else None,
-        )
-        bundles.append(
-            SuiteEpisodeBundle(
-                public_view=view,
-                event_type=ev_type,
-                regime_id=reg_id,
-                is_ood=is_ood,
-                is_poisoned=is_pois,
-                private_oracle=_bind_private_oracle("1C_micro_repo", priv_t),
-                conservative_fallback_components=fallback_comps,
-                native_classical_components=native_comps,
-            )
-        )
-    return bundles
+    return _bind_stream("1C_micro_repo", specs, seed_comps, native_comps, fallback_comps, interfaces, seed)
 
 
 def get_rule_repo_native_components(track_name: str) -> dict[str, str]:
@@ -1523,7 +1226,7 @@ def get_rule_repo_native_components(track_name: str) -> dict[str, str]:
         "1B_pricing_compliance": _seed_and_native_1b,
         "1C_micro_repo": _seed_and_native_1c,
     }
-    return factories[track_name]()[1]
+    return {**factories[track_name]()[1], QUEUE_COMPONENT: QUEUE_SOURCE}
 
 
 def build_rule_repo_suite(seed: int = 42) -> dict[str, list[SuiteEpisodeBundle]]:
