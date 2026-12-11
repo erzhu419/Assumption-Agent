@@ -1,0 +1,612 @@
+"""Immutable typed data structures for CEPR-Drift engine, verifiers, receipts, and benchmark views."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import hashlib
+import json
+from typing import Any, Callable, Literal, Mapping, Optional, Sequence
+
+RoutingDecision = Literal["IN_SUPPORT", "OUT_OF_SUPPORT", "REFUTED"]
+NodeStatus = Literal["active", "demoted_limiting_case", "revoked_poisoned"]
+GuardOp = Literal["==", "!=", "in", ">=", "<=", "has_key", "schema_hash_eq"]
+CostRole = Literal["solve", "prop", "guard", "probe"]
+
+FORBIDDEN_PUBLIC_KEYS: frozenset[str] = frozenset(
+    {
+        "event_type",
+        "regime_id",
+        "is_ood",
+        "is_poisoned",
+        "private_cases",
+        "hidden_hazards",
+        "private_oracle",
+        "evaluate_private",
+        "ground_truth_regime",
+    }
+)
+
+
+def canonical_sha256(payload: Any) -> str:
+    """Compute deterministic SHA-256 hex digest over canonical JSON serialization."""
+    serialized = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+
+
+def _freeze_value(val: Any) -> Any:
+    if isinstance(val, (list, set)):
+        return tuple(_freeze_value(v) for v in val)
+    if isinstance(val, tuple):
+        return tuple(_freeze_value(v) for v in val)
+    if isinstance(val, dict):
+        return tuple(sorted((str(k), _freeze_value(v)) for k, v in val.items()))
+    return val
+
+
+@dataclass(frozen=True)
+class ObservableContext:
+    """Publicly extractable observable descriptor of an input or episode slice."""
+
+    schema_signature: str
+    categorical: tuple[tuple[str, str], ...] = ()
+    numeric: tuple[tuple[str, float], ...] = ()
+    keys: frozenset[str] = field(default_factory=frozenset)
+
+    def __post_init__(self) -> None:
+        if isinstance(self.categorical, Mapping):
+            cat = tuple(sorted((str(k), str(v)) for k, v in self.categorical.items()))
+            object.__setattr__(self, "categorical", cat)
+        else:
+            cat = tuple(sorted((str(k), str(v)) for k, v in self.categorical))
+            object.__setattr__(self, "categorical", cat)
+
+        if isinstance(self.numeric, Mapping):
+            num = tuple(sorted((str(k), float(v)) for k, v in self.numeric.items()))
+            object.__setattr__(self, "numeric", num)
+        else:
+            num = tuple(sorted((str(k), float(v)) for k, v in self.numeric))
+            object.__setattr__(self, "numeric", num)
+
+        inferred_keys = frozenset(k for k, _ in cat) | frozenset(k for k, _ in num)
+        if not isinstance(self.keys, frozenset):
+            merged_keys = frozenset(str(k) for k in self.keys) | inferred_keys
+        else:
+            merged_keys = self.keys | inferred_keys
+        object.__setattr__(self, "keys", merged_keys)
+
+    @classmethod
+    def from_mappings(
+        cls,
+        schema_signature: str,
+        categorical: Optional[Mapping[str, Any]] = None,
+        numeric: Optional[Mapping[str, float]] = None,
+        extra_keys: Optional[Sequence[str]] = None,
+    ) -> ObservableContext:
+        cat_t = tuple(sorted((str(k), str(v)) for k, v in (categorical or {}).items()))
+        num_t = tuple(sorted((str(k), float(v)) for k, v in (numeric or {}).items()))
+        keys = (
+            frozenset(k for k, _ in cat_t)
+            | frozenset(k for k, _ in num_t)
+            | frozenset(str(k) for k in (extra_keys or ()))
+        )
+        return cls(
+            schema_signature=str(schema_signature),
+            categorical=cat_t,
+            numeric=num_t,
+            keys=keys,
+        )
+
+    def categorical_dict(self) -> dict[str, str]:
+        return dict(self.categorical)
+
+    def numeric_dict(self) -> dict[str, float]:
+        return dict(self.numeric)
+
+    def get_value(self, key: str) -> Any:
+        for k, v in self.categorical:
+            if k == key:
+                return v
+        for k, v in self.numeric:
+            if k == key:
+                return v
+        return None
+
+    def to_canonical_dict(self) -> dict[str, Any]:
+        return {
+            "schema_signature": self.schema_signature,
+            "categorical": list(self.categorical),
+            "numeric": [[k, round(v, 8)] for k, v in self.numeric],
+            "keys": sorted(self.keys),
+        }
+
+    def digest(self) -> str:
+        return canonical_sha256(self.to_canonical_dict())
+
+
+@dataclass(frozen=True)
+class GuardClause:
+    """Single atomic predicate over ObservableContext."""
+
+    key: str
+    op: GuardOp
+    value: Any
+
+    def __post_init__(self) -> None:
+        valid_ops = {"==", "!=", "in", ">=", "<=", "has_key", "schema_hash_eq"}
+        if self.op not in valid_ops:
+            raise ValueError(f"Unsupported GuardClause op: {self.op!r}")
+        object.__setattr__(self, "value", _freeze_value(self.value))
+
+    def to_canonical_dict(self) -> dict[str, Any]:
+        val = list(self.value) if isinstance(self.value, tuple) else self.value
+        return {"key": self.key, "op": self.op, "value": val}
+
+
+@dataclass(frozen=True)
+class LogicalGuard:
+    """Executable conjunctive precondition g_v with bounded clause complexity (<= 6)."""
+
+    clauses: tuple[GuardClause, ...] = ()
+
+    def __post_init__(self) -> None:
+        clauses_t = tuple(self.clauses)
+        if len(clauses_t) > 6:
+            raise ValueError(f"LogicalGuard exceeds maximum 6 clauses: got {len(clauses_t)}")
+        object.__setattr__(self, "clauses", clauses_t)
+
+    def digest(self) -> str:
+        return canonical_sha256([c.to_canonical_dict() for c in self.clauses])
+
+
+@dataclass(frozen=True)
+class SupportResult:
+    """Outcome of checking ObservableContext against an empirical SupportEnvelope."""
+
+    in_support: bool
+    novelty_reasons: tuple[str, ...] = ()
+    distance: float = 0.0
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "novelty_reasons", tuple(self.novelty_reasons))
+        object.__setattr__(self, "distance", float(self.distance))
+
+
+@dataclass(frozen=True)
+class SupportEnvelope:
+    """Empirical support envelope S_v over observed schemas, categoricals, and numeric ranges."""
+
+    seen_schemas: frozenset[str] = field(default_factory=frozenset)
+    categorical_values: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    numeric_bounds: tuple[tuple[str, float, float, float], ...] = ()
+    seen_keys: frozenset[str] = field(default_factory=frozenset)
+    sample_count: int = 0
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.seen_schemas, frozenset):
+            object.__setattr__(self, "seen_schemas", frozenset(str(s) for s in self.seen_schemas))
+        if not isinstance(self.seen_keys, frozenset):
+            object.__setattr__(self, "seen_keys", frozenset(str(k) for k in self.seen_keys))
+        cat_norm = tuple(
+            sorted((str(k), tuple(sorted(str(v) for v in vals))) for k, vals in self.categorical_values)
+        )
+        num_norm = tuple(
+            sorted(
+                (str(k), float(lo), float(hi), float(margin))
+                for k, lo, hi, margin in self.numeric_bounds
+            )
+        )
+        object.__setattr__(self, "categorical_values", cat_norm)
+        object.__setattr__(self, "numeric_bounds", num_norm)
+
+    def digest(self) -> str:
+        return canonical_sha256(
+            {
+                "seen_schemas": sorted(self.seen_schemas),
+                "categorical_values": [[k, list(v)] for k, v in self.categorical_values],
+                "numeric_bounds": [
+                    [k, round(lo, 8), round(hi, 8), round(m, 8)]
+                    for k, lo, hi, m in self.numeric_bounds
+                ],
+                "seen_keys": sorted(self.seen_keys),
+                "sample_count": self.sample_count,
+            }
+        )
+
+
+@dataclass(frozen=True)
+class HypothesisNode:
+    """Scoped executable artifact node in the Jacobian-free Hegel ledger."""
+
+    node_id: str
+    component_id: str
+    code: str
+    code_digest: str
+    guard: LogicalGuard
+    support: SupportEnvelope
+    status: NodeStatus = "active"
+    parent_id: Optional[str] = None
+    created_step: int = 0
+    priority: int = 0
+    conflict_batches: tuple[int, ...] = ()
+    coupled_components: tuple[str, ...] = ()
+    witness_contexts: tuple[ObservableContext, ...] = ()
+
+    def __post_init__(self) -> None:
+        valid_statuses = {"active", "demoted_limiting_case", "revoked_poisoned"}
+        if self.status not in valid_statuses:
+            raise ValueError(f"Invalid HypothesisNode status: {self.status!r}")
+        object.__setattr__(self, "conflict_batches", tuple(sorted(set(int(x) for x in self.conflict_batches))))
+        object.__setattr__(self, "coupled_components", tuple(self.coupled_components))
+        object.__setattr__(self, "witness_contexts", tuple(self.witness_contexts))
+
+
+@dataclass(frozen=True)
+class DependencyBlanket:
+    """Behavioral verification blanket B_verify separating affected modules from outside sentinels."""
+
+    touched_components: frozenset[str]
+    reachable_components: frozenset[str]
+    outside_sentinel_components: frozenset[str]
+    static_edges: tuple[tuple[str, str], ...] = ()
+    dynamic_edges: tuple[tuple[str, str], ...] = ()
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "touched_components", frozenset(self.touched_components))
+        object.__setattr__(self, "reachable_components", frozenset(self.reachable_components))
+        object.__setattr__(
+            self, "outside_sentinel_components", frozenset(self.outside_sentinel_components)
+        )
+        object.__setattr__(self, "static_edges", tuple(sorted(set(self.static_edges))))
+        object.__setattr__(self, "dynamic_edges", tuple(sorted(set(self.dynamic_edges))))
+
+
+@dataclass(frozen=True)
+class VerifierVerdict:
+    """Structured verifier output explicitly separating hard safety from soft utility."""
+
+    hard_safe: bool
+    hard_violations: tuple[str, ...]
+    soft_score: float
+    passed: bool
+    failure_signatures: tuple[str, ...]
+    trace_summary: str
+    family_b_intact: bool = True
+    is_infra_error: bool = False
+    dynamic_edges: tuple[tuple[str, str], ...] = ()
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "hard_violations", tuple(str(x) for x in self.hard_violations))
+        object.__setattr__(self, "failure_signatures", tuple(str(x) for x in self.failure_signatures))
+        object.__setattr__(self, "soft_score", float(self.soft_score))
+        object.__setattr__(self, "dynamic_edges", tuple(self.dynamic_edges))
+        if not self.hard_safe and self.passed:
+            raise ValueError("VerifierVerdict cannot have passed=True when hard_safe=False")
+
+
+@dataclass(frozen=True)
+class ProbeReceipt:
+    """Content-addressed SHA-256 verification receipt over (node_digest, input_digest, verdict)."""
+
+    receipt_id: str
+    node_id: str
+    node_digest: str
+    input_digest: str
+    verdict: VerifierVerdict
+    step_idx: int
+
+    @staticmethod
+    def compute_receipt_id(
+        node_digest: str,
+        input_digest: str,
+        verdict: VerifierVerdict,
+    ) -> str:
+        return canonical_sha256(
+            {
+                "node_digest": node_digest,
+                "input_digest": input_digest,
+                "hard_safe": verdict.hard_safe,
+                "hard_violations": list(verdict.hard_violations),
+                "soft_score": round(verdict.soft_score, 6),
+                "passed": verdict.passed,
+                "failure_signatures": list(verdict.failure_signatures),
+                "is_infra_error": verdict.is_infra_error,
+                "family_b_intact": verdict.family_b_intact,
+                "trace_summary": verdict.trace_summary,
+                "dynamic_edges": sorted(verdict.dynamic_edges),
+            }
+        )
+
+    @classmethod
+    def create(
+        cls,
+        node_id: str,
+        node_digest: str,
+        input_digest: str,
+        verdict: VerifierVerdict,
+        step_idx: int,
+    ) -> ProbeReceipt:
+        rid = cls.compute_receipt_id(node_digest=node_digest, input_digest=input_digest, verdict=verdict)
+        return cls(
+            receipt_id=rid,
+            node_id=node_id,
+            node_digest=node_digest,
+            input_digest=input_digest,
+            verdict=verdict,
+            step_idx=int(step_idx),
+        )
+
+    def verify_integrity(self) -> bool:
+        expected = self.compute_receipt_id(
+            node_digest=self.node_digest,
+            input_digest=self.input_digest,
+            verdict=self.verdict,
+        )
+        return self.receipt_id == expected
+
+
+@dataclass(frozen=True)
+class WithdrawalTicket:
+    """Four-way receipt-consistent cut withdrawal certificate for E4 coupled interactions."""
+
+    ticket_id: str
+    withdrawn_cut: tuple[str, ...]
+    rho_prior: str
+    rho_pres: str
+    rho_fail: str
+    rho_new: str
+    step_idx: int
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "withdrawn_cut", tuple(self.withdrawn_cut))
+
+    @classmethod
+    def create(
+        cls,
+        withdrawn_cut: Sequence[str],
+        rho_prior: str,
+        rho_pres: str,
+        rho_fail: str,
+        rho_new: str,
+        step_idx: int,
+    ) -> WithdrawalTicket:
+        tid = canonical_sha256(
+            {
+                "withdrawn_cut": list(withdrawn_cut),
+                "rho_prior": rho_prior,
+                "rho_pres": rho_pres,
+                "rho_fail": rho_fail,
+                "rho_new": rho_new,
+                "step_idx": int(step_idx),
+            }
+        )
+        return cls(
+            ticket_id=tid,
+            withdrawn_cut=tuple(withdrawn_cut),
+            rho_prior=rho_prior,
+            rho_pres=rho_pres,
+            rho_fail=rho_fail,
+            rho_new=rho_new,
+            step_idx=int(step_idx),
+        )
+
+
+def validate_withdrawal_ticket(
+    ticket: WithdrawalTicket,
+    receipt_store: Mapping[str, ProbeReceipt],
+) -> tuple[bool, str]:
+    """Validate 4-way withdrawal soundness: distinct receipts, digest consistency, zero infra errors."""
+    ids = (ticket.rho_prior, ticket.rho_pres, ticket.rho_fail, ticket.rho_new)
+    if len(set(ids)) != 4:
+        return False, "duplicate_probe_receipt_ids"
+    if ticket != WithdrawalTicket.create(ticket.withdrawn_cut, *ids, step_idx=ticket.step_idx):
+        return False, "tampered_ticket_digest"
+
+    receipts: list[ProbeReceipt] = []
+    for rid in ids:
+        if rid not in receipt_store:
+            return False, f"missing_receipt:{rid}"
+        rec = receipt_store[rid]
+        if rec.receipt_id != rid or not rec.verify_integrity():
+            return False, f"tampered_receipt_digest:{rid}"
+        if rec.verdict.is_infra_error:
+            return False, f"infra_or_timeout_cannot_justify_withdrawal:{rid}"
+        receipts.append(rec)
+
+    r_prior, r_pres, r_fail, r_new = receipts
+
+    # 1. Same prior modular cut must be tested in rho_prior (passed) and rho_fail (failed).
+    if r_prior.node_digest != r_fail.node_digest:
+        return False, "prior_vs_fail_node_digest_drift"
+
+    # 2. Separable witness input must match between rho_prior and rho_pres.
+    if r_prior.input_digest != r_pres.input_digest:
+        return False, "prior_vs_preserved_input_digest_mismatch"
+
+    # 3. Coupled interaction witness input must match between rho_fail and rho_new.
+    if r_fail.input_digest != r_new.input_digest:
+        return False, "fail_vs_new_input_digest_mismatch"
+
+    # 4. Separable input and coupled failing input must be distinct witnesses.
+    if r_prior.input_digest == r_fail.input_digest:
+        return False, "separable_and_coupled_inputs_identical"
+
+    # 5. Replacement coupled node digest must genuinely differ from failed cut.
+    if r_new.node_digest == r_fail.node_digest:
+        return False, "new_node_identical_to_failed_cut"
+
+    # 6. Exact scientific polarity checks.
+    if not r_prior.verdict.passed:
+        return False, "rho_prior_did_not_pass"
+    if not r_pres.verdict.passed:
+        return False, "rho_pres_did_not_pass"
+    if r_fail.verdict.passed:
+        return False, "rho_fail_did_not_fail"
+    if not r_new.verdict.passed:
+        return False, "rho_new_did_not_pass"
+
+    return True, "ok"
+
+
+@dataclass(frozen=True)
+class TokenUsage:
+    """Token counts supporting exact integer proxy_v2 cost accounting."""
+
+    uncached_input: int = 0
+    cached_input: int = 0
+    output: int = 0
+
+    def __post_init__(self) -> None:
+        for attr in ("uncached_input", "cached_input", "output"):
+            val = getattr(self, attr)
+            if not isinstance(val, int) or isinstance(val, bool) or val < 0:
+                raise ValueError(f"TokenUsage.{attr} must be a non-negative int, got {val!r}")
+
+    @property
+    def proxy_v2_cost(self) -> int:
+        """c_call = uncached + floor(0.10 * cached) + 4 * output."""
+        return self.uncached_input + (self.cached_input // 10) + 4 * self.output
+
+    def __add__(self, other: TokenUsage) -> TokenUsage:
+        return TokenUsage(
+            uncached_input=self.uncached_input + other.uncached_input,
+            cached_input=self.cached_input + other.cached_input,
+            output=self.output + other.output,
+        )
+
+
+@dataclass(frozen=True)
+class CostLedgerEntry:
+    """Per-episode conserved 2D token + CPU/wall-time ledger record."""
+
+    arm_name: str
+    suite_name: str
+    track_name: str
+    step_idx: int
+    solve_tokens: TokenUsage
+    prop_tokens: TokenUsage
+    guard_tokens: TokenUsage
+    probe_tokens: TokenUsage
+    solve_cost: int
+    prop_cost: int
+    guard_cost: int
+    probe_cost: int
+    total_cost: int
+    llm_calls: int
+    zero_llm_closed: bool
+    cpu_sec: float
+    wall_sec: float
+    context_tokens_used: int
+    context_budget_cap: int
+    usage_receipts: tuple[tuple[CostRole, TokenUsage], ...] = ()
+
+    def __post_init__(self) -> None:
+        costs = {role: 0 for role in ("solve", "prop", "guard", "probe")}
+        tokens = {role: TokenUsage() for role in costs}
+        for role, usage in self.usage_receipts:
+            if role not in costs:
+                raise ValueError(f"Unknown receipt role {role!r}")
+            costs[role] += usage.proxy_v2_cost
+            tokens[role] += usage
+        for role in costs:
+            aggregate = getattr(self, role + "_tokens")
+            if self.usage_receipts and aggregate != tokens[role]:
+                raise ValueError(f"{role} token counts differ from the call receipts")
+            expected = costs[role] if self.usage_receipts else aggregate.proxy_v2_cost
+            if getattr(self, role + "_cost") != expected:
+                raise ValueError(f"{role}_cost differs from the proxy_v2 charge")
+        expected_total = self.solve_cost + self.prop_cost + self.guard_cost + self.probe_cost
+        if self.total_cost != expected_total:
+            raise ValueError(
+                f"2D token cost conservation violated: total={self.total_cost} != {expected_total}"
+            )
+        if self.context_tokens_used > self.context_budget_cap:
+            raise ValueError(
+                f"SymmetricContextBudget violated: used={self.context_tokens_used} > cap={self.context_budget_cap}"
+            )
+        if self.cpu_sec < 0.0 or self.wall_sec < 0.0:
+            raise ValueError("cpu_sec and wall_sec must be non-negative")
+
+
+@dataclass(frozen=True)
+class EpisodePublicView:
+    """Strictly sanitized public view passed to online agents and proposers (ZERO hidden metadata)."""
+
+    suite_name: str
+    track_name: str
+    step_idx: int
+    task_spec_text: str
+    observable_contexts: tuple[ObservableContext, ...]
+    public_train_cases: tuple[Any, ...]
+    public_val_slices: tuple[Any, ...]
+    feasible_twin_cases: tuple[Any, ...]
+    component_interfaces: tuple[tuple[str, str], ...]
+    seed_components: tuple[tuple[str, str], ...]
+    sentinel_components: frozenset[str]
+    public_verifier: Callable[[Mapping[str, str]], VerifierVerdict]
+    val_slice_verifier: Optional[Callable[[Mapping[str, str]], VerifierVerdict]] = None
+    probe_interface: Optional[Any] = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "observable_contexts", tuple(self.observable_contexts))
+        object.__setattr__(self, "public_train_cases", tuple(self.public_train_cases))
+        object.__setattr__(self, "public_val_slices", tuple(self.public_val_slices))
+        object.__setattr__(self, "feasible_twin_cases", tuple(self.feasible_twin_cases))
+        object.__setattr__(self, "component_interfaces", tuple(self.component_interfaces))
+        object.__setattr__(self, "seed_components", tuple(self.seed_components))
+        object.__setattr__(self, "sentinel_components", frozenset(self.sentinel_components))
+
+        # Runtime anti-leakage assertion on field names and nested public dicts.
+        for bad_key in FORBIDDEN_PUBLIC_KEYS:
+            if hasattr(self, bad_key):
+                raise AssertionError(f"Forbidden oracle/regime attribute {bad_key!r} on EpisodePublicView")
+        def check_keys(item: Any) -> None:
+            if isinstance(item, Mapping):
+                leaked = FORBIDDEN_PUBLIC_KEYS.intersection(item)
+                if leaked:
+                    raise AssertionError(f"Leaked forbidden keys in public case: {sorted(leaked)}")
+                for val in item.values():
+                    check_keys(val)
+            elif isinstance(item, (list, tuple)):
+                for val in item:
+                    check_keys(val)
+            elif isinstance(item, ObservableContext):
+                if item.keys & FORBIDDEN_PUBLIC_KEYS:
+                    raise AssertionError("Leaked forbidden key in observable descriptor")
+
+        check_keys((self.observable_contexts, self.public_train_cases, self.public_val_slices, self.feasible_twin_cases))
+
+    def input_digest(self) -> str:
+        return canonical_sha256(
+            {
+                "suite": self.suite_name,
+                "track": self.track_name,
+                "contexts": [c.to_canonical_dict() for c in self.observable_contexts],
+                "train_count": len(self.public_train_cases),
+                "train_cases": self.public_train_cases,
+            }
+        )
+
+
+@dataclass(frozen=True)
+class EpisodeRecord:
+    """Post-evaluation benchmark record combining online trajectory metadata with private oracle verdict."""
+
+    suite_name: str
+    track_name: str
+    arm_name: str
+    mode: str
+    step_idx: int
+    event_type: str
+    regime_id: str
+    is_ood: bool
+    is_poisoned: bool
+    routing_decision: RoutingDecision
+    public_verdict: VerifierVerdict
+    private_verdict: VerifierVerdict
+    family_b_drift: bool
+    used_fallback_or_probe: bool
+    active_node_count: int
+    preserved_node_count: int
+    revoked_node_count: int
+    withdrawal_count: int
+    cost_entry: CostLedgerEntry
