@@ -77,7 +77,8 @@ class EpisodeJournal:
             if len(receipts) == 1 and not row.get("usage_conflict"):
                 usage = receipts[0]
                 if (usage.output <= MAX_PROVIDER_OUTPUT_TOKENS and
-                        usage.uncached_input + usage.cached_input <= MAX_PROVIDER_INPUT_TOKENS):
+                        usage.uncached_input + usage.cached_input <= MAX_PROVIDER_INPUT_TOKENS and
+                        (usage.uncached_input + usage.cached_input > 0 or usage.output > 0)):
                     del self.reservations[key]
 
     def __enter__(self):

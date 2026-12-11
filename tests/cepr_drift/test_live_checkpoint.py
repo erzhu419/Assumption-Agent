@@ -455,3 +455,30 @@ def test_live_tracks_checkpoint_independently_with_one_resumable_budget(
     with pytest.raises(ValueError, match="Missing or truncated"):
         run_benchmark(**options)
     resumed.assert_not_called()
+
+
+def test_all_zero_receipt_holds_reservation_and_fails_integrity_gate(tmp_path):
+    from cepr_drift.checkpoint import EpisodeJournal
+    from cepr_drift.live_transport import ATTEMPT_ALLOWANCE
+
+    manifest = {"max_live_calls": 4, "max_spend_proxy": ATTEMPT_ALLOWANCE * 4}
+    key = ("rule_repo", "1C_micro_repo", "hegel_cepr", 0, 0)
+    with EpisodeJournal(tmp_path / "zero_receipt.jsonl", manifest) as journal:
+        journal.reserve(key, "sig-zero", "gpt-6.2-sol")
+        journal.settle({
+            "attempt_key": list(key),
+            "request_sha256": "sig-zero",
+            "usage": [{"uncached_input": 0, "cached_input": 0, "output": 0}],
+            "usage_conflict": False,
+        })
+        summary = journal.spend_summary()
+        assert summary["unreconciled_usage_attempts"] == 1
+        assert summary["unreconciled_reservations_proxy"] == ATTEMPT_ALLOWANCE
+
+
+def test_output_limit_error_with_context_wording_classified_as_paid_malformed():
+    from cepr_drift.proposers import _output_limit_error
+
+    assert _output_limit_error("max_output_tokens exceeded while completing context") is True
+    assert _output_limit_error("context length exceeded on input prompt") is False
+    assert _output_limit_error("rate limit 429 exceeded") is False

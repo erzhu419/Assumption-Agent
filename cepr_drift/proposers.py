@@ -772,10 +772,12 @@ def _last_agent_message(stdout_jsonl: str) -> str:
 
 def _output_limit_error(diagnostic: str) -> bool:
     text = diagnostic.lower().replace("_", " ").replace("-", " ")
+    if re.search(r"\b(max(?:imum)? (?:number of )?(?:output|completion) tokens?"
+                 r"|output (?:tokens? )?(?:limit|cap|length))\b", text):
+        return True
     if re.search(r"\b(input|context|rate|quota|per minute|per day|tpm|429)\b", text):
         return False
-    return bool(re.search(r"\b(max(?:imum)? (?:number of )?(?:output |completion )?tokens?"
-                          r"|output (?:tokens? )?(?:limit|cap|length)|token limit)\b", text))
+    return bool(re.search(r"\b(max(?:imum)? (?:number of )?tokens?|token limit)\b", text))
 
 
 def _validate_text_only_turn(stdout_jsonl: str) -> bool:
