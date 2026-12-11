@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from copy import deepcopy
 import time
 import hashlib
@@ -406,6 +407,9 @@ def run_benchmark(
         raise ValueError("Live blocks require max_live_calls, max_spend_proxy and checkpoint_jsonl")
     if proposer_timeout_sec is None:
         proposer_timeout_sec = 300.0 if reasoning_effort in {"xhigh", "max", "ultra"} else 120.0
+    if (isinstance(proposer_timeout_sec, bool) or not isinstance(proposer_timeout_sec, (int, float))
+            or not math.isfinite(proposer_timeout_sec) or proposer_timeout_sec <= 0 or proposer_timeout_sec > 600.0):
+        raise ValueError(f"proposer_timeout_sec must be a finite number in (0, 600], got {proposer_timeout_sec}")
     for cap in (max_live_calls, max_spend_proxy):
         if cap is not None and (type(cap) is not int or cap < 0):
             raise ValueError("Live ceilings must be nonnegative integers")

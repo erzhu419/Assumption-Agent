@@ -7,6 +7,7 @@ from contextlib import ExitStack
 from dataclasses import asdict, dataclass, field
 import itertools
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -816,18 +817,26 @@ def _output_limit_error(diagnostic: str) -> bool:
     return bool(re.search(r"\b(max(?:imum)? (?:number of )?tokens?|token limit)\b", text))
 
 
+_BENIGN_STARTUP_WARNING_RE = re.compile(
+    r"^Under-development features enabled: skip_host_skill_discovery\. "
+    r"Under-development features are incomplete and may behave unpredictably\. "
+    r"To suppress this warning, set `suppress_unstable_features_warning = true` in [^\r\n]+\.$"
+)
+
+
 def _is_benign_cli_warning_item(item: dict) -> bool:
     msg = item.get("message")
     return (
         isinstance(msg, str)
         and set(item.keys()).issubset({"id", "type", "message"})
-        and msg.startswith("Under-development features enabled: skip_host_skill_discovery.")
+        and bool(_BENIGN_STARTUP_WARNING_RE.fullmatch(msg))
     )
 
 
 def _validate_text_only_turn(stdout_jsonl: str) -> bool:
     """Reject action items and detect output limits in provider diagnostics."""
     limited = False
+    turn_started = False
     for line in stdout_jsonl.splitlines():
         if not line.strip():
             continue
@@ -838,17 +847,19 @@ def _validate_text_only_turn(stdout_jsonl: str) -> bool:
         if not isinstance(event, dict):
             raise ProposerInfraError("Invalid live proposer event")
         event_type = event.get("type")
-        if event_type in {"item.started", "item.updated", "item.completed"}:
+        if event_type == "turn.started":
+            turn_started = True
+        elif event_type in {"item.started", "item.updated", "item.completed"}:
             item = event.get("item")
             kind = item.get("type") if isinstance(item, dict) else None
-            if kind == "error" and _is_benign_cli_warning_item(item):
+            if event_type == "item.completed" and not turn_started and kind == "error" and _is_benign_cli_warning_item(item):
                 continue
             if kind not in {"reasoning", "agent_message"}:
                 raise PaidMalformedOutput(f"External or unknown Codex action rejected: {kind!r}")
         elif event_type in {"turn.completed", "turn.failed", "error"}:
             diagnostic = [event.get(k) for k in ("message", "error", "reason", "incomplete_details")]
             limited |= event.get("finish_reason") == "length" or _output_limit_error(json.dumps(diagnostic))
-        elif event_type not in {"thread.started", "turn.started"}:
+        elif event_type != "thread.started":
             raise ProposerInfraError(f"Unknown event in live proposer transcript: {event_type!r}")
     return limited
 
@@ -902,8 +913,8 @@ class LiveCodexProposer(ProposerBackend):
         attempt_journal_callback: Optional[Callable[[dict], None]] = None,
         reserve_attempt: Optional[Callable[[tuple], Optional[OneResponse]]] = None,
     ) -> None:
-        if timeout_sec <= 0 or timeout_sec > 600.0:
-            raise ValueError(f"timeout_sec must be in (0, 600], got {timeout_sec}")
+        if isinstance(timeout_sec, bool) or not math.isfinite(timeout_sec) or timeout_sec <= 0 or timeout_sec > 600.0:
+            raise ValueError(f"timeout_sec must be a finite number in (0, 600], got {timeout_sec}")
         if max_retries < 0 or max_retries > 3:
             raise ValueError(f"max_retries must be in [0, 3], got {max_retries}")
         self.model = str(model)
