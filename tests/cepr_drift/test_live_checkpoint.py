@@ -653,52 +653,23 @@ def test_chatgpt_codex_oauth_route_skips_nonexistent_input_tokens_and_attests_ti
     assert gate.attestation["provider_request_id"] == "req-codex-oauth"
 
 
-def test_benign_skip_host_skill_discovery_warning_allowed_while_real_errors_and_actions_rejected(tmp_path, live_stream):
+def test_live_cli_suppresses_unstable_warning_and_rejects_error_and_action_items_and_bad_timeouts(
+        tmp_path, monkeypatch, live_stream):
     from cepr_drift.proposers import PaidMalformedOutput, _validate_text_only_turn
 
-    exact_warning = (
-        "Under-development features enabled: skip_host_skill_discovery. "
-        "Under-development features are incomplete and may behave unpredictably. "
-        "To suppress this warning, set `suppress_unstable_features_warning = true` in /home/u/.codex/config.toml."
-    )
-    benign_transcript = "\n".join([
-        json.dumps({"type": "thread.started", "thread_id": "t1"}),
-        json.dumps({"type": "item.completed", "item": {"id": "item_0", "type": "error", "message": exact_warning}}),
-        json.dumps({"type": "turn.started"}),
-        json.dumps({"type": "item.completed", "item": {"id": "item_1", "type": "agent_message", "text": "{\"edits\":{}}"}}),
-        json.dumps({"type": "turn.completed", "usage": {"input_tokens": 10, "output_tokens": 5}}),
-    ])
-    assert _validate_text_only_turn(benign_transcript) is False
+    process = Mock(return_value=_result(0))
+    monkeypatch.setattr("cepr_drift.proposers._run_process", process)
+    run_benchmark(**{**live_stream, "max_live_calls": 1, "checkpoint_jsonl": tmp_path / "suppress.jsonl"})
+    cmd = process.call_args.args[0]
+    assert "suppress_unstable_features_warning=true" in cmd
 
-    # Same text after turn.started, as item.updated, or with appended diagnostic must be rejected.
-    after_turn = "\n".join([
-        json.dumps({"type": "turn.started"}),
-        json.dumps({"type": "item.completed", "item": {"id": "item_0", "type": "error", "message": exact_warning}}),
-    ])
-    with pytest.raises(PaidMalformedOutput, match="External or unknown Codex action rejected"):
-        _validate_text_only_turn(after_turn)
-
-    for suffix in (" max_output_tokens exceeded", " max_output_tokens exceeded."):
-        appended_warning = json.dumps({
-            "type": "item.completed",
-            "item": {"id": "item_0", "type": "error", "message": exact_warning + suffix},
-        })
+    for bad_item in (
+        {"id": "item_0", "type": "error", "message": "Under-development features enabled: skip_host_skill_discovery."},
+        {"id": "item_1", "type": "command_execution", "command": "ls"},
+    ):
+        transcript = json.dumps({"type": "item.completed", "item": bad_item})
         with pytest.raises(PaidMalformedOutput, match="External or unknown Codex action rejected"):
-            _validate_text_only_turn(appended_warning)
-
-    updated_warning = json.dumps({
-        "type": "item.updated",
-        "item": {"id": "item_0", "type": "error", "message": exact_warning},
-    })
-    with pytest.raises(PaidMalformedOutput, match="External or unknown Codex action rejected"):
-        _validate_text_only_turn(updated_warning)
-
-    command_item = json.dumps({
-        "type": "item.completed",
-        "item": {"id": "item_1", "type": "command_execution", "command": "ls"},
-    })
-    with pytest.raises(PaidMalformedOutput, match="External or unknown Codex action rejected"):
-        _validate_text_only_turn(command_item)
+            _validate_text_only_turn(transcript)
 
     ckpt = tmp_path / "nan_timeout.jsonl"
     for bad_timeout in (float("nan"), float("inf"), -1.0, 600.1, True):
