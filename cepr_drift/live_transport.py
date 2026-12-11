@@ -16,6 +16,14 @@ ATTEMPT_ALLOWANCE = MAX_PROVIDER_INPUT_TOKENS + 4 * MAX_PROVIDER_OUTPUT_TOKENS
 MAX_REQUEST_BYTES = 256 * 1024
 
 
+def attests_reserved_tier(receipt, key, model, reasoning_effort):
+    return (model in PILOT_MODELS and bool(reasoning_effort)
+            and isinstance(receipt, dict) and receipt.get("attempt_key") == list(key)
+            and receipt.get("requested_model_on_wire") == model
+            and receipt.get("requested_effort_on_wire") == reasoning_effort
+            and receipt.get("effort_attestation_scope") == "requested_on_wire")
+
+
 def count_before_generation(connection, path, data, headers):
     """Require the same origin to count all model inputs before releasing a generation."""
     parameters = json.loads(data)
@@ -39,14 +47,25 @@ def count_before_generation(connection, path, data, headers):
 class OneResponse:
     """Admit at most one request even if the CLI retries internally or in parallel."""
 
-    def __init__(self, model):
+    def __init__(self, model, reasoning_effort, attempt_key):
         self.model = model
+        self.reasoning_effort = reasoning_effort
         self.lock = threading.Lock()
         self.sent = False
+        self.attestation = {
+            "attempt_key": list(attempt_key),
+            "requested_model_on_wire": None, "requested_effort_on_wire": None,
+            "served_model": None, "provider_request_id": None,
+            "effort_attestation_scope": "requested_on_wire",
+        }
 
     def prepare(self, body, headers):
         if self.model not in PILOT_MODELS or body.get("model") != self.model:
             raise ValueError("Unaudited provider model")
+        reasoning = body.get("reasoning")
+        if (not self.reasoning_effort or not isinstance(reasoning, dict)
+                or reasoning.get("effort") != self.reasoning_effort):
+            raise ValueError("Provider reasoning effort differs from the reserved attempt")
         auth = headers.get("Authorization", "")
         account = headers.get("ChatGPT-Account-ID")
         if auth.startswith("Bearer sk-") and not account:
@@ -73,12 +92,66 @@ class OneResponse:
             self.sent = True
         return host, path, json.dumps(body).encode(), forwarded
 
+    def dispatch(self, body, headers, timeout, client):
+        host, path, data, forwarded = self.prepare(body, headers)
+        upstream = HTTPSConnection(host, timeout=timeout)
+        try:
+            try:
+                count_before_generation(upstream, path, data, forwarded)
+            except (ValueError, AttributeError, TypeError):
+                client.send_error(422, "Provider input count unavailable or over budget")
+                return
+            upstream.request("POST", path, data, forwarded)
+            self.attestation.update(requested_model_on_wire=body["model"],
+                                    requested_effort_on_wire=body["reasoning"]["effort"])
+            response = upstream.getresponse()
+            self.attestation["provider_request_id"] = response.getheader("x-request-id") or response.getheader("request-id")
+            self.attestation["served_model"] = (response.getheader("openai-model") or response.getheader("x-served-model")
+                                                or response.getheader("x-openai-model") or response.getheader("x-model"))
+            content_type = response.getheader("Content-Type", "text/event-stream")
+            client.send_response(response.status)
+            client.send_header("Content-Type", content_type)
+            client.end_headers()
+            self._forward_body(response, content_type, client.wfile)
+        finally:
+            upstream.close()
+
+    def _observe_model(self, data):
+        try:
+            obj = json.loads(data)
+        except (ValueError, UnicodeError):
+            return
+        if isinstance(obj, dict):
+            # A JSON response is the envelope itself. Responses SSE events nest it.
+            envelope = obj.get("response", obj)
+            if isinstance(envelope, dict) and isinstance(envelope.get("model"), str) and envelope["model"]:
+                self.attestation["served_model"] = envelope["model"]
+
+    def _forward_body(self, response, content_type, output):
+        if "application/json" in content_type.lower():
+            body = response.read()
+            self._observe_model(body)
+            output.write(body)
+        elif "text/event-stream" in content_type.lower():
+            event_data = []
+            for line in response:
+                field = line.rstrip(b"\r\n")
+                if field.startswith(b"data:"):
+                    event_data.append(field[5:].lstrip(b" "))
+                elif not field and event_data:
+                    self._observe_model(b"\n".join(event_data))
+                    event_data.clear()
+                output.write(line)
+            if event_data:
+                self._observe_model(b"\n".join(event_data))
+        else:
+            while chunk := response.read1(65536):
+                output.write(chunk)
+
 
 @contextmanager
-def bounded_provider(cmd, timeout):
+def bounded_provider(cmd, timeout, gate):
     """Point the isolated CLI at a private one-request HTTP provider; never follow redirects."""
-    model = cmd[cmd.index("-m") + 1]
-    gate = OneResponse(model)
     route = "/" + secrets.token_urlsafe(24)
 
     class Handler(BaseHTTPRequestHandler):
@@ -93,28 +166,11 @@ def bounded_provider(cmd, timeout):
                 length = int(self.headers.get("Content-Length", "-1"))
                 if not 0 <= length <= MAX_REQUEST_BYTES:
                     raise ValueError("Invalid request length")
-                host, path, data, headers = gate.prepare(json.loads(self.rfile.read(length)), self.headers)
+                gate.dispatch(json.loads(self.rfile.read(length)), self.headers, timeout, self)
             except (ValueError, TypeError, AttributeError):
                 self.send_error(400)
-                return
-            upstream = HTTPSConnection(host, timeout=timeout)
-            try:
-                try:
-                    count_before_generation(upstream, path, data, headers)
-                except (ValueError, AttributeError, TypeError):
-                    self.send_error(422, "Provider input count unavailable or over budget")
-                    return
-                upstream.request("POST", path, data, headers)
-                response = upstream.getresponse()
-                self.send_response(response.status)
-                self.send_header("Content-Type", response.getheader("Content-Type", "text/event-stream"))
-                self.end_headers()
-                while chunk := response.read1(65536):
-                    self.wfile.write(chunk)
             except OSError:
                 self.close_connection = True
-            finally:
-                upstream.close()
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .02}, daemon=True)

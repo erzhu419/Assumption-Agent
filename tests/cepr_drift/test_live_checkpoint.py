@@ -1,20 +1,22 @@
 import json
 import subprocess
 from dataclasses import replace
+from io import BytesIO
 from unittest.mock import Mock
 
 import pytest
 
 from cepr_drift._agents import _baseline_result, new_accountant, propose_update
-from cepr_drift.checkpoint import EpisodeJournal
+from cepr_drift.checkpoint import BlockJournal, EpisodeJournal
 from cepr_drift.live_transport import ATTEMPT_ALLOWANCE, OneResponse
+from cepr_drift.proposers import LiveIntegrityFailure
 from cepr_drift.runner import run_benchmark, _without_timings
 from cepr_drift.suites.rule_repo import build_rule_repo_suite
 from cepr_drift.types import VerifierVerdict, canonical_sha256
 
 
 @pytest.fixture
-def live_stream(monkeypatch):
+def live_stream(monkeypatch, simulated_provider_wire):
     ok = VerifierVerdict(True, (), 1.0, True, (), "ok")
     def fixtures(seed):
         stream = build_rule_repo_suite(seed)["1A_etl_api"][:7]
@@ -59,7 +61,7 @@ def _read_journal(path, *, episodes, attempts):
 def test_partial_live_resume_never_reissues_completed_calls(tmp_path, monkeypatch, live_stream):
     path = tmp_path / "journal.jsonl"
     mocked = Mock(side_effect=[_result(0), _result(1), KeyboardInterrupt()])
-    monkeypatch.setattr("cepr_drift.proposers._run_codex", mocked)
+    monkeypatch.setattr("cepr_drift.proposers._run_process", mocked)
     with pytest.raises(KeyboardInterrupt):
         run_benchmark(**live_stream, checkpoint_jsonl=path)
     _read_journal(path, episodes=2, attempts=2)
@@ -83,11 +85,11 @@ def test_partial_live_resume_never_reissues_completed_calls(tmp_path, monkeypatc
         run_benchmark(**live_stream, checkpoint_jsonl=path, seed=43)
 
 
-def test_resume_restores_negotiated_cli_schema_support(tmp_path, monkeypatch, live_stream):
+def test_resume_stops_after_unmetered_cli_schema_error(tmp_path, monkeypatch, live_stream):
     path = tmp_path / "older-cli.jsonl"
     unsupported = subprocess.CompletedProcess([], 2, "", "unexpected argument --output-schema")
     first = Mock(side_effect=[unsupported, _result(0)])
-    monkeypatch.setattr("cepr_drift.proposers._run_codex", first)
+    monkeypatch.setattr("cepr_drift.proposers._run_process", first)
     append = EpisodeJournal.append
     def interrupt_before_retry(journal, row):
         append(journal, row)
@@ -99,9 +101,10 @@ def test_resume_restores_negotiated_cli_schema_support(tmp_path, monkeypatch, li
             run_benchmark(**live_stream, checkpoint_jsonl=path)
     _read_journal(path, episodes=0, attempts=1)
     report = run_benchmark(**live_stream, checkpoint_jsonl=path)
-    assert ["--output-schema" in call.args[0] for call in first.call_args_list] == [True, False]
+    first.assert_called_once()
     assert report["status"] == "halted_integrity_failure"
-    assert report["overall"]["flat_archive_sym"]["total_llm_calls"] == 1
+    assert report["overall"]["flat_archive_sym"]["total_llm_calls"] == 0
+    assert report["spend"]["live_launches"] == 1
 
 
 @pytest.mark.parametrize("crash_at", ["before_retry", "before_episode_append"])
@@ -119,7 +122,7 @@ def test_crash_between_attempt_and_episode_append_conserves_cost(tmp_path, monke
     with monkeypatch.context() as mp:
         mp.setattr(EpisodeJournal, "append", interrupted)
         cli = Mock(side_effect=[_result(0, valid=False), _result(0)])
-        mp.setattr("cepr_drift.proposers._run_codex", cli)
+        mp.setattr("cepr_drift.proposers._run_process", cli)
         with pytest.raises(KeyboardInterrupt):
             run_benchmark(**live_stream, checkpoint_jsonl=path)
     persisted = 1 if crash_at == "before_retry" else 2
@@ -130,7 +133,7 @@ def test_crash_between_attempt_and_episode_append_conserves_cost(tmp_path, monke
         assert row["status"] == "completed"
     next_result = 0 if persisted == 1 else 1
     resumed_cli = Mock(side_effect=[_result(i) for i in range(next_result, 7)])
-    monkeypatch.setattr("cepr_drift.proposers._run_codex", resumed_cli)
+    monkeypatch.setattr("cepr_drift.proposers._run_process", resumed_cli)
     report = run_benchmark(**live_stream, checkpoint_jsonl=path)
     assert report["status"] == "completed"
     assert resumed_cli.call_count + persisted == 8
@@ -149,7 +152,7 @@ def _outage():
 def test_five_consecutive_failures_checkpoint_all_metered_turns(tmp_path, monkeypatch, live_stream):
     path = tmp_path / "journal.jsonl"
     failed = Mock(return_value=_outage())
-    monkeypatch.setattr("cepr_drift.proposers._run_codex", failed)
+    monkeypatch.setattr("cepr_drift.proposers._run_process", failed)
     report = run_benchmark(**live_stream, checkpoint_jsonl=path)
     assert failed.call_count == 15
     assert report["status"] == "circuit_open"
@@ -160,7 +163,7 @@ def test_five_consecutive_failures_checkpoint_all_metered_turns(tmp_path, monkey
     assert arm["hard_safety_violation_rate"] is None
     assert arm["total_llm_calls"] == 15 and arm["total_cost"] == 15 * 21
     healthy = Mock(return_value=_result(5))
-    monkeypatch.setattr("cepr_drift.proposers._run_codex", healthy)
+    monkeypatch.setattr("cepr_drift.proposers._run_process", healthy)
     same = run_benchmark(**live_stream, checkpoint_jsonl=path)
     assert same["status"] == "circuit_open" and same["evidence_sha256"] == report["evidence_sha256"]
     healthy.assert_not_called()
@@ -180,7 +183,7 @@ def test_five_consecutive_failures_checkpoint_all_metered_turns(tmp_path, monkey
 
 
 def test_content_digest_excludes_only_timing(live_stream, monkeypatch, tmp_path):
-    monkeypatch.setattr("cepr_drift.proposers._run_codex", Mock(return_value=_result(0)))
+    monkeypatch.setattr("cepr_drift.proposers._run_process", Mock(return_value=_result(0)))
     report = run_benchmark(**live_stream, checkpoint_jsonl=tmp_path / "journal.jsonl")
     digest = report.pop("content_sha256")
     report.pop("evidence_sha256")
@@ -205,12 +208,12 @@ def test_two_independent_controlled_runs_share_non_timing_digest():
 def test_usage_integrity_has_priority_over_outage_breaker(tmp_path, monkeypatch, live_stream):
     path = tmp_path / "failures.jsonl"
     failed = _outage()
-    monkeypatch.setattr("cepr_drift.proposers._run_codex", Mock(side_effect=[failed] * 12 + [KeyboardInterrupt()]))
+    monkeypatch.setattr("cepr_drift.proposers._run_process", Mock(side_effect=[failed] * 12 + [KeyboardInterrupt()]))
     with pytest.raises(KeyboardInterrupt):
         run_benchmark(**live_stream, checkpoint_jsonl=path)
     _read_journal(path, episodes=4, attempts=12)
     one_more = Mock(return_value=failed)
-    monkeypatch.setattr("cepr_drift.proposers._run_codex", one_more)
+    monkeypatch.setattr("cepr_drift.proposers._run_process", one_more)
     report = run_benchmark(**live_stream, checkpoint_jsonl=path)
     assert report["status"] == "halted_integrity_failure"
     assert len(report["episodes"]) == 5 and one_more.call_count == 0
@@ -228,7 +231,7 @@ def test_hard_caps_reserve_before_each_launch_including_retries(
     options = {**live_stream, "max_live_calls": call_cap, "max_spend_proxy": spend_cap,
                "checkpoint_jsonl": tmp_path / "budget.jsonl"}
     mock = Mock(return_value=_result(0, valid=False))
-    monkeypatch.setattr("cepr_drift.proposers._run_codex", mock)
+    monkeypatch.setattr("cepr_drift.proposers._run_process", mock)
     report = run_benchmark(**options)
     assert mock.call_count == report["spend"]["live_launches"] == launches
     assert report["spend"]["receipted_spend_proxy"] == 21 * launches
@@ -242,7 +245,7 @@ def test_hard_caps_reserve_before_each_launch_including_retries(
 
 def test_malformed_paid_answers_stay_in_success_and_risk_denominators(tmp_path, monkeypatch, live_stream):
     mock = Mock(return_value=_result(0, valid=False))
-    monkeypatch.setattr("cepr_drift.proposers._run_codex", mock)
+    monkeypatch.setattr("cepr_drift.proposers._run_process", mock)
     report = run_benchmark(**live_stream, checkpoint_jsonl=tmp_path / "malformed.jsonl")
     assert report["status"] == "completed" and mock.call_count == 21
     for row in report["episodes"]:
@@ -255,23 +258,40 @@ def test_malformed_paid_answers_stay_in_success_and_risk_denominators(tmp_path, 
     assert summary["total_llm_calls"] == 21
 
 
-def test_missing_usage_then_metered_retry_halts_live_evidence(tmp_path, monkeypatch, live_stream):
-    missing = _result(0)
-    missing.stdout = missing.stdout.splitlines()[0] + '\n{"type":"turn.completed"}'
-    cli = Mock(side_effect=[missing, _result(0)])
-    monkeypatch.setattr("cepr_drift.proposers._run_codex", cli)
-    options = {**live_stream, "checkpoint_jsonl": tmp_path / "missing-usage.jsonl"}
+@pytest.mark.parametrize(("usage", "conflict"), [
+    (None, False),
+    ({"input_tokens": 4000, "cached_input_tokens": 100, "uncached_input_tokens": 1, "output_tokens": 10}, True),
+    ({"input_tokens": 0, "cached_input_tokens": 0, "uncached_input_tokens": 0, "output_tokens": 0}, True),
+])
+def test_unreconciled_attempt_halts_before_retry_and_after_restart(tmp_path, monkeypatch, live_stream, usage, conflict):
+    result = _result(0)
+    terminal = {"type": "turn.completed"}
+    if usage is not None:
+        terminal["usage"] = usage
+    result.stdout = result.stdout.splitlines()[0] + "\n" + json.dumps(terminal)
+    cli = Mock(return_value=result)
+    monkeypatch.setattr("cepr_drift.proposers._run_process", cli)
+    path = tmp_path / "usage.jsonl"
+    options = {**live_stream, "checkpoint_jsonl": path}
     report = run_benchmark(**options)
-    assert cli.call_count == 2
+    assert cli.call_count == report["spend"]["live_launches"] == 1
+    [attempt] = _read_journal(path, episodes=1, attempts=1)
+    assert attempt["usage_conflict"] is conflict
     assert len(report["episodes"]) == 1 and report["scheduled_episodes"] == 7
-    assert report["episodes"][0]["private_verdict"]["passed"]
+    assert not report["episodes"][0]["private_verdict"]["passed"]
     assert report["integrity_ok"] is False and report["status"] == "halted_integrity_failure"
     assert report["spend"]["unreconciled_usage_attempts"] == 1
     assert report["spend"]["unreconciled_reservations_proxy"] == ATTEMPT_ALLOWANCE == 98_304
-    assert report["spend"]["receipted_spend_proxy"] == 21
+    assert report["spend"]["receipted_spend_proxy"] == 0
     cli.reset_mock()
-    assert run_benchmark(**options, rearm_circuit_breaker=True)["evidence_sha256"] == report["evidence_sha256"]
+    resumed = run_benchmark(**options, rearm_circuit_breaker=True)
+    assert resumed["status"] == "halted_integrity_failure"
+    assert resumed["evidence_sha256"] == report["evidence_sha256"]
     cli.assert_not_called()
+    manifest = json.loads(path.read_text().splitlines()[0])
+    del manifest["sha256"]
+    with EpisodeJournal(path, manifest) as journal, pytest.raises(LiveIntegrityFailure):
+        journal.check_launch(manifest["model"], journal.live_launches, journal.held_allowance)
 
 
 @pytest.mark.parametrize(("same_turn", "first_metered", "ok", "receipted"), [
@@ -290,7 +310,7 @@ def test_one_reservation_requires_one_reconciled_terminal_turn(
         first.pop("usage")
     result.stdout = "\n".join([message, json.dumps(first), json.dumps(second)])
     cli = Mock(return_value=result)
-    monkeypatch.setattr("cepr_drift.proposers._run_codex", cli)
+    monkeypatch.setattr("cepr_drift.proposers._run_process", cli)
     options = {**live_stream, "checkpoint_jsonl": tmp_path / "conflicting.jsonl"}
     report = run_benchmark(**options)
     assert report["integrity_ok"] is ok
@@ -313,7 +333,7 @@ def test_metered_output_cap_is_paid_malformed_and_settles_allowance(
         terminal["error"] = {"message": "Response incomplete", "code": "max_output_tokens"}
     result = subprocess.CompletedProcess([], 1, json.dumps(terminal), "" if error_event else "output cap reached")
     cli = Mock(return_value=result)
-    monkeypatch.setattr("cepr_drift.proposers._run_codex", cli)
+    monkeypatch.setattr("cepr_drift.proposers._run_process", cli)
     report = run_benchmark(**live_stream, checkpoint_jsonl=tmp_path / "output-cap.jsonl")
     assert report["integrity_ok"] and report["status"] == "completed"
     assert report["spend"]["unreconciled_reservations_proxy"] == 0
@@ -330,7 +350,7 @@ def test_metered_output_cap_is_paid_malformed_and_settles_allowance(
 def test_metered_input_or_rate_limit_remains_a_transport_failure(tmp_path, monkeypatch, live_stream, diagnostic):
     result = _outage()
     result.stderr = diagnostic
-    monkeypatch.setattr("cepr_drift.proposers._run_codex", Mock(return_value=result))
+    monkeypatch.setattr("cepr_drift.proposers._run_process", Mock(return_value=result))
     report = run_benchmark(**live_stream, checkpoint_jsonl=tmp_path / "input-limit.jsonl")
     assert report["status"] == "circuit_open" and report["integrity_ok"]
     assert all(row["failure_category"] == "provider_transport_outage" for row in report["episodes"])
@@ -338,7 +358,8 @@ def test_metered_input_or_rate_limit_remains_a_transport_failure(tmp_path, monke
 
 def test_single_response_transport_rejects_internal_retries_and_unknown_routes():
     headers = {"Authorization": "Bearer sk-unit-test"}
-    gate = OneResponse("gpt-6.2-sol")
+    key = ("arm", "rule_repo", "1C_micro_repo", 0, 0, 1)
+    gate = OneResponse("gpt-6.2-sol", "medium", key)
     body = {"model": "gpt-6.2-sol", "max_output_tokens": 10**9, "reasoning": {"effort": "medium"}}
     host, path, payload, forwarded = gate.prepare(body, headers)
     assert (host, path) == ("api.openai.com", "/v1/responses")
@@ -348,13 +369,106 @@ def test_single_response_transport_rejects_internal_retries_and_unknown_routes()
     with pytest.raises(ValueError, match="already dispatched"):
         gate.prepare(body, headers)
     with pytest.raises(ValueError, match="model"):
-        OneResponse("gpt-6.2-astra").prepare(body, headers)
+        OneResponse("gpt-6.2-astra", "ultra", key).prepare(body, headers)
     with pytest.raises(ValueError, match="authentication"):
-        OneResponse("gpt-6.2-sol").prepare(body, {**headers, "ChatGPT-Account-ID": "unexpected"})
-    chat = OneResponse("gpt-6.2-astra")
-    host, path, _, _ = chat.prepare({"model": "gpt-6.2-astra"},
+        OneResponse("gpt-6.2-sol", "medium", key).prepare(body, {**headers, "ChatGPT-Account-ID": "unexpected"})
+    chat = OneResponse("gpt-6.2-astra", "ultra", key)
+    host, path, _, _ = chat.prepare({"model": "gpt-6.2-astra", "reasoning": {"effort": "ultra"}},
                                    {"Authorization": "Bearer mock-jwt", "ChatGPT-Account-ID": "unit"})
     assert (host, path) == ("chatgpt.com", "/backend-api/codex/responses")
+
+
+@pytest.mark.parametrize("wire", [
+    {"model": "gpt-6.2-astra"},
+    {"model": "gpt-6.2-astra", "reasoning": {}},
+    {"model": "gpt-6.2-astra", "reasoning": {"effort": "low"}},
+    {"model": "gpt-6.2-sol", "reasoning": {"effort": "ultra"}},
+])
+def test_reserved_tier_rejects_wire_mismatch_before_connecting(monkeypatch, wire):
+    connect = Mock()
+    monkeypatch.setattr("cepr_drift.live_transport.HTTPSConnection", connect)
+    gate = OneResponse("gpt-6.2-astra", "ultra", ("arm", "rule_repo", "1C_micro_repo", 0, 0, 1))
+    with pytest.raises(ValueError, match="model|effort"):
+        gate.dispatch(wire, {"Authorization": "Bearer sk-fixture"}, 1, Mock())
+    connect.assert_not_called()
+    assert not gate.sent and gate.attestation["requested_effort_on_wire"] is None
+
+
+def test_checkpoint_rejects_reservation_outside_selected_tier(tmp_path):
+    manifest = {"model": "gpt-6.2-astra", "reasoning_effort": "ultra", "max_live_calls": 1,
+                "max_spend_proxy": ATTEMPT_ALLOWANCE}
+    with EpisodeJournal(tmp_path / "tier.jsonl", manifest) as journal:
+        with pytest.raises(ValueError, match="tier differs"):
+            journal.reserve(("arm", "rule_repo", "1C_micro_repo", 0, 0, 1), "signature", "gpt-6.2-astra", "low")
+        assert journal.live_launches == journal.held_allowance == 0
+
+
+def test_metered_cli_receipt_without_a_wire_request_halts_and_stays_halted(tmp_path, monkeypatch, live_stream):
+    # Skip the relay entirely, while presenting a valid, paid CLI transcript.
+    cli = Mock(return_value=_result(0))
+    monkeypatch.setattr("cepr_drift.proposers._run_codex", cli)
+    path = tmp_path / "missing-wire.jsonl"
+    options = {**live_stream, "checkpoint_jsonl": path}
+    report = run_benchmark(**options)
+    cli.assert_called_once()
+    assert not report["integrity_ok"] and report["status"] == "halted_integrity_failure"
+    assert report["spend"]["live_launches"] == report["spend"]["unreconciled_usage_attempts"] == 1
+    assert report["spend"]["receipted_spend_proxy"] == 21
+    assert report["spend"]["unreconciled_reservations_proxy"] == ATTEMPT_ALLOWANCE
+    [attempt] = _read_journal(path, episodes=1, attempts=1)
+    receipt = attempt["transport_attestation"]
+    assert receipt["requested_effort_on_wire"] is None and receipt["requested_model_on_wire"] is None
+    assert report["provenance"]["transport_attestations"] == [receipt]
+    assert run_benchmark(**options, rearm_circuit_breaker=True)["evidence_sha256"] == report["evidence_sha256"]
+    cli.assert_called_once()
+
+
+@pytest.mark.parametrize(("content_type", "body", "response_headers", "served_model"), [
+    ("application/json", b'{"model":"astra-json","output":[]}', {"x-request-id": "req-json"}, "astra-json"),
+    ("text/event-stream", b'event: response.created\r\ndata: {"response":\r\ndata: {"model":"astra-sse"}}\r\n\r\n'
+                          b'data: [DONE]\n\n', {"x-request-id": "req-sse"}, "astra-sse"),
+    ("application/json", b'{}', {"openai-model": "astra-header"}, "astra-header"),
+    ("application/json", b'{}', {}, None),
+])
+def test_reserved_tier_attestation_survives_settlement_and_resume(
+        tmp_path, monkeypatch, live_stream, content_type, body, response_headers, served_model):
+    path = tmp_path / "tier.jsonl"
+    options = {**live_stream, "model": "gpt-6.2-astra", "reasoning_effort": "ultra",
+               "max_live_calls": 1, "checkpoint_jsonl": path}
+    count = BytesIO(b'{"object":"response.input_tokens","input_tokens":13}')
+    count.status = 200
+    provider = BytesIO(body)
+    provider.status = 200
+    provider.getheader = {"Content-Type": content_type, **response_headers}.get
+    upstream = Mock()
+    upstream.getresponse.side_effect = [count, provider]
+    connect = Mock(return_value=upstream)
+    monkeypatch.setattr("cepr_drift.live_transport.HTTPSConnection", connect)
+
+    def run_cli(cmd, *, gate, **kwargs):
+        assert cmd[cmd.index("-m") + 1] == "gpt-6.2-astra" and 'model_reasoning_effort="ultra"' in cmd
+        wire = {"model": "gpt-6.2-astra", "reasoning": {"effort": "ultra"}, "input": "private prompt"}
+        client = Mock(wfile=BytesIO())
+        gate.dispatch(wire, {"Authorization": "Bearer sk-test"}, kwargs["timeout"], client)
+        assert client.wfile.getvalue() == body
+        return _result(0)
+
+    cli = Mock(side_effect=run_cli)
+    monkeypatch.setattr("cepr_drift.proposers._run_codex", cli)
+    report = run_benchmark(**options)
+    cli.assert_called_once()
+    connect.assert_called_once()
+    assert [call.args[1] for call in upstream.request.call_args_list] == ["/v1/responses/input_tokens", "/v1/responses"]
+    _, reservation, settled, *_ = map(json.loads, path.read_text().splitlines())
+    assert reservation["model"] == "gpt-6.2-astra" and reservation["reasoning_effort"] == "ultra"
+    assert reservation["attempt_key"] == settled["attempt_key"]
+    expected = {"attempt_key": settled["attempt_key"], "requested_model_on_wire": "gpt-6.2-astra",
+                "requested_effort_on_wire": "ultra", "effort_attestation_scope": "requested_on_wire",
+                "served_model": served_model, "provider_request_id": response_headers.get("x-request-id")}
+    assert settled["transport_attestation"] == expected
+    assert report["provenance"]["transport_attestations"] == [expected]
+    assert run_benchmark(**options)["provenance"]["transport_attestations"] == [expected]
+    cli.assert_called_once()
 
 
 @pytest.mark.parametrize("status, receipt, allowed", [
@@ -407,7 +521,7 @@ def test_live_tracks_checkpoint_independently_with_one_resumable_budget(
     message["item"]["text"] = '{"edits":{}}'
     sparse.stdout = json.dumps(message) + "\n" + receipt
     initial = Mock(return_value=sparse)
-    monkeypatch.setattr("cepr_drift.proposers._run_codex", initial)
+    monkeypatch.setattr("cepr_drift.proposers._run_process", initial)
     append = EpisodeJournal.append
     def interrupt_after_fourth_receipt(journal, row):
         append(journal, row)
@@ -425,7 +539,7 @@ def test_live_tracks_checkpoint_independently_with_one_resumable_budget(
     _read_journal(files[1], episodes=1, attempts=2)
 
     resumed = Mock(return_value=sparse)
-    monkeypatch.setattr("cepr_drift.proposers._run_codex", resumed)
+    monkeypatch.setattr("cepr_drift.proposers._run_process", resumed)
     report = run_benchmark(**options)
     assert resumed.call_count == 1
     assert report["status"] == "budget_exhausted"
@@ -457,6 +571,21 @@ def test_live_tracks_checkpoint_independently_with_one_resumable_budget(
     resumed.assert_not_called()
 
 
+def test_unreconciled_reservation_blocks_sibling_track_on_restart(tmp_path):
+    manifest = {"tracks": ["1A", "1B"], "arms": ["arm"],
+                "max_live_calls": 10, "max_spend_proxy": 10 * ATTEMPT_ALLOWANCE}
+    path = tmp_path / "tracks.jsonl"
+    initial_key = ("arm", "rule_repo", "1A", 0, 0, 1)
+    sibling_key = ("arm", "rule_repo", "1B", 0, 0, 1)
+    with BlockJournal(path, manifest) as journal:
+        journal.reserve(initial_key, "sig", "gpt-6.2-sol", "medium")
+    with BlockJournal(path, manifest) as resumed:
+        with pytest.raises(LiveIntegrityFailure):
+            resumed.reserve(sibling_key, "sibling", "gpt-6.2-sol", "medium")
+        assert resumed.spend_summary()["live_launches"] == 1
+        assert resumed.spend_summary()["unreconciled_reservations_proxy"] == ATTEMPT_ALLOWANCE
+
+
 def test_all_zero_receipt_holds_reservation_and_fails_integrity_gate(tmp_path):
     from cepr_drift.checkpoint import EpisodeJournal
     from cepr_drift.live_transport import ATTEMPT_ALLOWANCE
@@ -464,7 +593,7 @@ def test_all_zero_receipt_holds_reservation_and_fails_integrity_gate(tmp_path):
     manifest = {"max_live_calls": 4, "max_spend_proxy": ATTEMPT_ALLOWANCE * 4}
     key = ("rule_repo", "1C_micro_repo", "hegel_cepr", 0, 0)
     with EpisodeJournal(tmp_path / "zero_receipt.jsonl", manifest) as journal:
-        journal.reserve(key, "sig-zero", "gpt-6.2-sol")
+        journal.reserve(key, "sig-zero", "gpt-6.2-sol", "medium")
         journal.settle({
             "attempt_key": list(key),
             "request_sha256": "sig-zero",

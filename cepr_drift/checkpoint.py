@@ -9,10 +9,10 @@ import json
 import os
 from pathlib import Path
 
-from cepr_drift.live_transport import (ATTEMPT_ALLOWANCE, MAX_PROVIDER_INPUT_TOKENS,
-                                       MAX_PROVIDER_OUTPUT_TOKENS, PILOT_MODELS)
+from cepr_drift.live_transport import ATTEMPT_ALLOWANCE, OneResponse, PILOT_MODELS, attests_reserved_tier
 from cepr_drift.proposers import (ControlledProposer, LiveCodexProposer, ProposalResponse, ProposerInfraError,
-                                  ProposerError, LiveBudgetExhausted, PaidMalformedOutput, CandidateResourceExhaustion)
+                                  ProposerError, LiveBudgetExhausted, PaidMalformedOutput, CandidateResourceExhaustion,
+                                  LiveIntegrityFailure, reconciled_attempt_usage)
 from cepr_drift.types import TokenUsage, canonical_sha256
 
 
@@ -26,6 +26,7 @@ class EpisodeJournal:
         self.live_launches = 0
         self.receipted_spend = 0
         self.reservations = {}
+        self.transport_attestations = []
         self.max_live_calls = manifest.get("max_live_calls")
         self.max_spend_proxy = manifest.get("max_spend_proxy")
         self.block_offsets = {}
@@ -48,6 +49,8 @@ class EpisodeJournal:
         self.reservations[key] = row
 
     def check_launch(self, model, launches, spend_with_reservations):
+        if self.reservations:
+            raise LiveIntegrityFailure("Previous live launch has an unresolved usage reservation")
         if model not in PILOT_MODELS:
             raise LiveBudgetExhausted("No bounded provider route for this model")
         if self.max_live_calls is None or self.max_spend_proxy is None:
@@ -57,29 +60,38 @@ class EpisodeJournal:
         if spend_with_reservations + ATTEMPT_ALLOWANCE > self.max_spend_proxy:
             raise LiveBudgetExhausted("Insufficient proxy allowance for one bounded launch")
 
-    def reserve(self, key, signature, model):
+    def reserve(self, key, signature, model, reasoning_effort):
         self.check_launch(model, self.live_launches, self.receipted_spend + self.held_allowance)
+        if not isinstance(reasoning_effort, str) or not reasoning_effort.strip():
+            raise LiveBudgetExhausted("A reserved provider reasoning effort is required")
+        if (model != self.manifest.get("model", model)
+                or reasoning_effort != self.manifest.get("reasoning_effort", reasoning_effort)):
+            raise ValueError("Requested tier differs from the checkpoint manifest")
         row = {"kind": "attempt_reservation", "attempt_key": list(key), "request_sha256": signature,
-               "allowance": ATTEMPT_ALLOWANCE}
+               "model": model, "reasoning_effort": reasoning_effort, "allowance": ATTEMPT_ALLOWANCE}
         self.append(row)
         self._apply_reservation(key, row)
+        return OneResponse(model, reasoning_effort, key)
 
     def settle(self, row):
         key = tuple(row["attempt_key"])
         reservation = self.reservations.get(key)
         if not reservation or reservation["request_sha256"] != row["request_sha256"]:
             raise ValueError("Provider receipt has no matching launch reservation")
+        attestation = row.get("transport_attestation")
+        if attestation is not None:
+            if attestation["attempt_key"] != list(key):
+                raise ValueError("Transport attestation belongs to a different reserved attempt")
+            self.transport_attestations.append(attestation)
         # No receipt can mean the provider executed the request before disconnect.
         # Keep its entire allowance held, even on an apparent CLI argument error.
         if row["usage"]:
             receipts = [TokenUsage(**usage) for usage in row["usage"]]
             self.receipted_spend += sum(usage.proxy_v2_cost for usage in receipts)
-            if len(receipts) == 1 and not row.get("usage_conflict"):
-                usage = receipts[0]
-                if (usage.output <= MAX_PROVIDER_OUTPUT_TOKENS and
-                        usage.uncached_input + usage.cached_input <= MAX_PROVIDER_INPUT_TOKENS and
-                        (usage.uncached_input + usage.cached_input > 0 or usage.output > 0)):
-                    del self.reservations[key]
+            if (reconciled_attempt_usage(receipts, row.get("usage_conflict"))
+                    and attests_reserved_tier(attestation, key, reservation.get("model"),
+                                              reservation.get("reasoning_effort"))):
+                del self.reservations[key]
 
     def __enter__(self):
         if self.path is None:
@@ -248,13 +260,20 @@ class BlockJournal:
         # a reservation and its watermark both reach disk before the CLI can launch.
         self.index.append({"kind": "block_progress", "track": track, "offset": self.blocks[track].file.tell()})
 
-    def reserve(self, key, signature, model):
+    def reserve(self, key, signature, model, reasoning_effort):
         summary = self.spend_summary()
+        if summary["unreconciled_usage_attempts"]:
+            raise LiveIntegrityFailure("Previous live launch has an unresolved usage reservation")
         self.index.check_launch(model, summary["live_launches"],
                                 summary["receipted_spend_proxy"] + summary["unreconciled_reservations_proxy"])
         track = key[2]
-        self.blocks[track].reserve(key, signature, model)
+        gate = self.blocks[track].reserve(key, signature, model, reasoning_effort)
         self._progress(track)
+        return gate
+
+    @property
+    def transport_attestations(self):
+        return [receipt for child in self.blocks.values() for receipt in child.transport_attestations]
 
     def append(self, payload):
         track = payload["row"]["track_name"] if "row" in payload else payload["attempt_key"][2]
@@ -340,7 +359,9 @@ class ProposalJournal:
 
             kwargs = {"attempt_key_prefix": (*self.episode_key, proposal), "recorded_attempts": attempts,
                       "attempt_journal_callback": persist_attempt,
-                      "reserve_attempt": lambda key: self.journal.reserve(key, signature, self.backend.model)}
+                      "has_unreconciled_usage": lambda: self.journal.spend_summary()["unreconciled_usage_attempts"] > 0,
+                      "reserve_attempt": lambda key: self.journal.reserve(key, signature, self.backend.model,
+                                                                          self.backend.reasoning_effort)}
         try:
             response = self.backend.propose(request, **kwargs)
         except ProposerError as exc:

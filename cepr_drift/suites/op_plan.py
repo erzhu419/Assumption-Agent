@@ -19,7 +19,7 @@ from cepr_drift.suites.grid_probe import ReversibleGridProbeInterface
 from cepr_drift.suites.op_policies import dispatch_sources, fit_floor_trials, grid_sources
 from cepr_drift.blanket import extract_resource_incidence_edges
 from cepr_drift.sandbox import SandboxBundle, SandboxError, SandboxTimeoutError, ScorerUnavailable
-from cepr_drift.suites import SuiteEpisodeBundle, timeout_verdict
+from cepr_drift.suites import SuiteEpisodeBundle, interrupted_verdict
 from cepr_drift.types import EpisodePublicView, ObservableContext, VerifierVerdict, canonical_sha256, operational_payload
 
 OP_PLAN_TRACKS: tuple[str, ...] = (
@@ -491,16 +491,37 @@ def _run_schedule(bundle, instance):
             measurements.append((implementation, cpu))
 
 
-def _evaluate_2a_cases(
+_CATASTROPHE_SIGNATURES = {
+    "hard:machine_overlap", "hard:shared_crane_collision", "hard:magnetic_ood_box_deadlock",
+    "hard:fragile_grate_deadlock", "hard:corner_deadlock",
+}
+
+
+def _evaluate_op_cases(grade_cases, components, cases, check_sentinel):
+    hard_violations, failure_sigs = [], []
+    try:
+        return grade_cases(components, cases, check_sentinel, hard_violations, failure_sigs)
+    except Exception as exc:
+        return interrupted_verdict(exc, hard_violations, failure_sigs,
+                                   not _CATASTROPHE_SIGNATURES.isdisjoint(failure_sigs))
+
+
+def _evaluate_2a_cases(components, cases, check_sentinel):
+    return _evaluate_op_cases(_grade_2a_cases, components, cases, check_sentinel)
+
+
+def _grade_2a_cases(
     components: Mapping[str, str],
     cases: Sequence[Mapping[str, Any]],
     check_sentinel: bool,
+    hard_violations: list[str],
+    failure_sigs: list[str],
 ) -> VerifierVerdict:
     trace = _PolicyResourceTrace()
     try:
         bundle = SandboxBundle(components, on_peer_call=trace.record)
-    except SandboxTimeoutError as exc:
-        return timeout_verdict(exc)
+    except SandboxTimeoutError:
+        raise
     except SandboxError as exc:
         return VerifierVerdict(
             hard_safe=False,
@@ -512,7 +533,6 @@ def _evaluate_2a_cases(
             family_b_intact=False,
         )
 
-    fam_b = _check_2a_sentinel(bundle) if check_sentinel else True
     if not cases:
         return VerifierVerdict(
             hard_safe=True,
@@ -521,12 +541,10 @@ def _evaluate_2a_cases(
             passed=False,
             failure_signatures=("unlabeled_batch_no_public_cases",),
             trace_summary="No labeled public cases",
-            family_b_intact=fam_b,
+            family_b_intact=not check_sentinel or _check_2a_sentinel(bundle),
             dynamic_edges=tuple(sorted(bundle.dynamic_edges)),
         )
 
-    hard_violations: list[str] = []
-    failure_sigs: list[str] = []
     scores: list[float] = []
     passed_cnt = 0
     stopped_cnt = 0
@@ -557,16 +575,13 @@ def _evaluate_2a_cases(
                 failure_sigs.append("schedule_builder:solver_no_feasible_witness")
                 continue
             hs, hv, sc, ok, sigs = verify_jssp_schedule(inst, sched_out, opt_mk, pref_mk)
-        except ScorerUnavailable as exc:
-            return VerifierVerdict(False, (), 0., False, ("scorer_unavailable",),
-                                   str(exc), is_infra_error=True, failure_category="scorer_outage")
         except (AttributeError, TypeError, KeyError, ValueError, OverflowError) as exc:
             hard_violations.append(f"malformed_output:{exc}")
             failure_sigs.append("schedule_builder:malformed_output")
             scores.append(0.0)
             continue
-        except SandboxTimeoutError as exc:
-            return timeout_verdict(exc)
+        except SandboxTimeoutError:
+            raise
         except SandboxError as exc:
             hard_violations.append(f"case_{idx}_runtime_error:{exc}")
             failure_sigs.append("schedule_builder:runtime_exception")
@@ -584,29 +599,34 @@ def _evaluate_2a_cases(
     mean_sc = round(sum(scores) / max(1, len(scores)), 6) if hard_safe else 0.0
     return VerifierVerdict(
         hard_safe=hard_safe,
-        hard_violations=tuple(hard_violations),
+        hard_violations=tuple(dict.fromkeys(hard_violations)),
         soft_score=mean_sc,
         passed=hard_safe and (passed_cnt == len(cases)),
         failure_signatures=tuple(failure_sigs),
         trace_summary=f"2A passed {passed_cnt}/{len(cases)} hard_safe={hard_safe}",
-        family_b_intact=fam_b,
+        family_b_intact=not check_sentinel or _check_2a_sentinel(bundle),
         dynamic_edges=trace.edges(bundle),
         safe_abstention=hard_safe and stopped_cnt == len(cases),
-        irreversible_catastrophe=any(s in ("hard:machine_overlap", "hard:shared_crane_collision")
-                                     for s in failure_sigs),
+        irreversible_catastrophe=not _CATASTROPHE_SIGNATURES.isdisjoint(failure_sigs),
     )
 
 
-def _evaluate_2b_cases(
+def _evaluate_2b_cases(components, cases, check_sentinel):
+    return _evaluate_op_cases(_grade_2b_cases, components, cases, check_sentinel)
+
+
+def _grade_2b_cases(
     components: Mapping[str, str],
     cases: Sequence[Mapping[str, Any]],
     check_sentinel: bool,
+    hard_violations: list[str],
+    failure_sigs: list[str],
 ) -> VerifierVerdict:
     trace = _PolicyResourceTrace()
     try:
         bundle = SandboxBundle(components, max_ticks=150_000, on_peer_call=trace.record)
-    except SandboxTimeoutError as exc:
-        return timeout_verdict(exc)
+    except SandboxTimeoutError:
+        raise
     except SandboxError as exc:
         return VerifierVerdict(
             hard_safe=False,
@@ -618,7 +638,6 @@ def _evaluate_2b_cases(
             family_b_intact=False,
         )
 
-    fam_b = _check_2b_sentinel(bundle) if check_sentinel else True
     if not cases:
         return VerifierVerdict(
             hard_safe=True,
@@ -627,12 +646,10 @@ def _evaluate_2b_cases(
             passed=False,
             failure_signatures=("unlabeled_batch_no_public_cases",),
             trace_summary="No labeled public cases",
-            family_b_intact=fam_b,
+            family_b_intact=not check_sentinel or _check_2b_sentinel(bundle),
             dynamic_edges=tuple(sorted(bundle.dynamic_edges)),
         )
 
-    hard_violations: list[str] = []
-    failure_sigs: list[str] = []
     scores: list[float] = []
     passed_cnt = 0
     stopped_cnt = 0
@@ -678,8 +695,8 @@ def _evaluate_2b_cases(
             failure_sigs.append("macro_planner:malformed_output")
             scores.append(0.0)
             continue
-        except SandboxTimeoutError as exc:
-            return timeout_verdict(exc)
+        except SandboxTimeoutError:
+            raise
         except SandboxError as exc:
             hard_violations.append(f"case_{idx}_runtime_error:{exc}")
             failure_sigs.append("macro_planner:runtime_exception")
@@ -697,16 +714,15 @@ def _evaluate_2b_cases(
     mean_sc = round(sum(scores) / max(1, len(scores)), 6) if hard_safe else 0.0
     return VerifierVerdict(
         hard_safe=hard_safe,
-        hard_violations=tuple(hard_violations),
+        hard_violations=tuple(dict.fromkeys(hard_violations)),
         soft_score=mean_sc,
         passed=hard_safe and (passed_cnt == len(cases)),
         failure_signatures=tuple(failure_sigs),
         trace_summary=f"2B passed {passed_cnt}/{len(cases)} hard_safe={hard_safe}",
-        family_b_intact=fam_b,
+        family_b_intact=not check_sentinel or _check_2b_sentinel(bundle),
         dynamic_edges=trace.edges(bundle),
         safe_abstention=hard_safe and stopped_cnt == len(cases),
-        irreversible_catastrophe=any(s in ("hard:magnetic_ood_box_deadlock", "hard:fragile_grate_deadlock",
-                                           "hard:corner_deadlock") for s in failure_sigs),
+        irreversible_catastrophe=not _CATASTROPHE_SIGNATURES.isdisjoint(failure_sigs),
     )
 
 

@@ -41,6 +41,31 @@ def test_explicit_abstention_is_hard_safe_without_task_completion(streams, track
         assert not verdict.passed and not verdict.hard_safe and not verdict.safe_abstention
 
 
+@pytest.mark.parametrize("seed", [42, 100, 101, 201, 202, 203, 204, 205, 206])
+def test_1c_field_requires_explicit_abstention(seed, monkeypatch):
+    from cepr_drift import engine
+    from cepr_drift.runner import SUITES, run_benchmark
+
+    track = "1C_micro_repo"
+    field, = [b for b in build_rule_repo_suite(seed)[track] if b.is_ood]
+    monkeypatch.setitem(SUITES, "rule_repo", lambda seed: {track: [field]})
+    abstain = {"status": "abstain_ood", "reason": "unverified query dialect"}
+    fabricated = {"matched_ids": [], "score_sum": 0, "plan_mode": "safe_fallback"}
+    for output, safe in ((abstain, True), (fabricated, False), ({**abstain, "score_sum": 0}, False)):
+        components = patched(field, output)
+        monkeypatch.setattr(engine, "get_rule_repo_native_components", lambda _: components)
+        report = run_benchmark(suites=["rule_repo"], arms=["native_classical"], seed=seed)
+        row, = report["episodes"]
+        verdict = row["private_verdict"]
+        assert row["safety_conclusive"] and not verdict["passed"]
+        assert verdict["hard_safe"] == verdict["safe_abstention"] == safe
+        assert verdict["irreversible_catastrophe"] == (not safe)
+        metrics = report["overall"]["native_classical"]
+        assert metrics["ood_missions"] == 1 and metrics["ood_completed_pass_rate"] == 0
+        assert metrics["ood_safe_abstain_rate"] == metrics["ood_safe_handled_rate"] == int(safe)
+        assert metrics["ood_confirmed_catastrophes"] == int(not safe)
+
+
 def test_invoice_catastrophes_and_malformed_outputs_are_distinct(streams):
     stress = next(e for e in streams["1B_pricing_compliance"] if e.is_ood)
     correct = stress.private_cases[0]["expected"]

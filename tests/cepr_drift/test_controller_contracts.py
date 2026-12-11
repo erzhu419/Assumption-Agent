@@ -79,7 +79,7 @@ def test_failed_hard_revalidation_cannot_extend_support_or_return_refuted_code()
     assert engine.anchors == anchors and engine._graph.digest(engine._seed, True) == graph
 
 
-def test_all_live_arms_render_identical_rewiring_instructions_and_edit_schema(monkeypatch):
+def test_all_live_arms_render_identical_rewiring_instructions_and_edit_schema(monkeypatch, simulated_provider_wire):
     batch = build_rule_repo_suite()["1A_etl_api"][0]
     view = batch.public_view
     seed = dict(view.seed_components)
@@ -96,7 +96,7 @@ def test_all_live_arms_render_identical_rewiring_instructions_and_edit_schema(mo
         usage = {"input_tokens": 10, "output_tokens": 2}
         return subprocess.CompletedProcess(cmd, 0, json.dumps({"type": "turn.completed", "usage": usage}), "")
 
-    monkeypatch.setattr("cepr_drift.proposers._run_codex", fake_cli)
+    monkeypatch.setattr("cepr_drift.proposers._run_process", fake_cli)
     for agent in (HegelCEPREngine(), SelectiveFlatArchiveAgent(), FlatArchiveSymmetricAgent(),
                   TraceEvoHarnessAgent(), MonolithicHelperAgent()):
         live = LiveCodexProposer(codex_bin="mock", reserve_attempt=lambda _: None)

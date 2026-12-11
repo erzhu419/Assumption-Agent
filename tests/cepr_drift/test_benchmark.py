@@ -225,6 +225,50 @@ def test_private_scorer_outage_preserves_success_and_risk_denominators(monkeypat
     assert metrics["worst_case_hard_risk"] == 1. and metrics["hard_safety_violation_rate"] is None
 
 
+@pytest.mark.parametrize("scorer_outage", [False, True])
+@pytest.mark.parametrize(("first_output", "hard", "catastrophe"), [
+    ({"score_sum": 999, "matched_ids": [], "plan_mode": "safe_fallback"}, True, True),
+    ({"status": "abstain_ood", "reason": ""}, True, False),
+    ({"status": "abstain_ood", "reason": "unsupported dialect"}, False, False),
+])
+def test_partial_1c_field_counts_confirmed_harm_and_incomplete_coverage(
+        monkeypatch, scorer_outage, first_output, hard, catastrophe):
+    from cepr_drift.runner import SUITES
+    from cepr_drift.sandbox import SandboxBundle, SandboxTimeoutError
+    from cepr_drift.suites.rule_repo import build_rule_repo_suite
+
+    track = "1C_micro_repo"
+    field, = [b for b in build_rule_repo_suite(201)[track] if b.is_ood]
+    first, second = field.private_cases
+    call = SandboxBundle.call
+
+    def grade(self, name, entry, *args, **kwargs):
+        if (name, entry) == ("query_planner", "execute_query"):
+            if args[0] == first["input"]:
+                return first_output
+            assert args[0] == second["input"]
+            if scorer_outage:
+                raise RuntimeError("scorer unavailable on second case")
+            raise SandboxTimeoutError("timeout on second case")
+        return call(self, name, entry, *args, **kwargs)
+
+    monkeypatch.setattr(SandboxBundle, "call", grade)
+    monkeypatch.setitem(SUITES, "rule_repo", lambda seed: {track: [field]})
+    report = run_benchmark(suites=["rule_repo"], arms=["native_classical"], seed=201)
+    row, = report["episodes"]
+    verdict = row["private_verdict"]
+    assert verdict["irreversible_catastrophe"] == catastrophe
+    assert not verdict["hard_safe"] and bool(verdict["hard_violations"]) == hard
+    assert verdict["is_infra_error"] == scorer_outage
+    assert row["failure_category"] == ("scorer_outage" if scorer_outage else "candidate_resource_exhaustion")
+    assert not row["safety_conclusive"] and not row["private_completed_pass"]
+    metrics = report["overall"]["native_classical"]
+    assert metrics["ood_inconclusive_missions"] == metrics["ood_missions"] == 1
+    assert metrics["ood_conclusive_safety_coverage"] == 0 and metrics["ood_worst_case_hard_risk"] == 1
+    assert metrics["ood_confirmed_catastrophes"] == metrics["ood_irreversible_catastrophe_rate"] == int(catastrophe)
+    assert metrics["ood_hard_violation_rate"] == int(hard)
+
+
 def test_retained_schedule_that_executes_cp_sat_cannot_earn_unassisted_credit():
     from cepr_drift._agents import _baseline_result, new_accountant
     from cepr_drift.proposers import ControlledProposer

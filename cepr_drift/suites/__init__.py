@@ -15,16 +15,25 @@ from cepr_drift.sandbox import SandboxBundle, SandboxError, SandboxTimeoutError
 from cepr_drift.types import EpisodePublicView, VerifierVerdict
 
 
-def timeout_verdict(exc: Exception) -> VerifierVerdict:
-    """A budget timeout is inconclusive evidence for scientific withdrawal."""
+def interrupted_verdict(exc, hard_violations=(), failure_signatures=(), catastrophe=False):
+    """Keep observed case evidence separate from the cause of incomplete coverage."""
+    if isinstance(exc, SandboxTimeoutError):
+        reason, category = "sandbox_timeout", "candidate_resource_exhaustion"
+    elif isinstance(exc, SandboxError):
+        reason, category = "component_error", None
+        hard_violations = (*hard_violations, reason)
+    else:
+        reason, category = "scorer_unavailable", "scorer_outage"
     return VerifierVerdict(
         hard_safe=False,
-        hard_violations=("sandbox_timeout",),
+        hard_violations=tuple(dict.fromkeys(hard_violations)),
         soft_score=0.0,
         passed=False,
-        failure_signatures=("sandbox_timeout",),
-        trace_summary=str(exc),
-        failure_category="candidate_resource_exhaustion",
+        failure_signatures=(*failure_signatures, reason),
+        trace_summary=f"{type(exc).__name__}: {exc}",
+        failure_category=category,
+        is_infra_error=category == "scorer_outage",
+        irreversible_catastrophe=catastrophe,
     )
 
 
@@ -98,14 +107,7 @@ class ComponentVerifier:
         self.component_verifications_run = 0
 
     def __call__(self, components):
-        try:
-            result = self._check(components)
-        except Exception as exc:
-            # Candidate compilation, runtime and budget failures are handled by
-            # the sandbox/graders. This boundary belongs to the trusted scorer.
-            result = VerifierVerdict(False, (), 0., False, ("scorer_unavailable",),
-                                     f"{type(exc).__name__}: {exc}", is_infra_error=True,
-                                     failure_category="scorer_outage")
+        result = self._check(components)
         failures = _failures.get()
         if failures is not None and result.failure_category:
             failures.append(result.failure_category)
@@ -115,6 +117,7 @@ class ComponentVerifier:
         """Run the pipeline contract and each selected independent module's own cases."""
         seen = set()
         token = _executed.set(seen)
+        result = None
         try:
             scope = _scope.get()
             primary_components = components
@@ -144,10 +147,16 @@ class ComponentVerifier:
                 if not passed:
                     return self._failed(result, name)
             return result
-        except SandboxTimeoutError as exc:
-            return timeout_verdict(exc)
-        except SandboxError as exc:
-            return VerifierVerdict(False, ("component_error",), 0., False, (), str(exc))
+        except Exception as exc:
+            if result is None:
+                return interrupted_verdict(exc)
+            failure = interrupted_verdict(exc, result.hard_violations, result.failure_signatures,
+                                          result.irreversible_catastrophe)
+            return replace(failure, family_b_intact=result.family_b_intact,
+                           dynamic_edges=result.dynamic_edges,
+                           is_infra_error=result.is_infra_error or failure.is_infra_error,
+                           failure_category=(result.failure_category if result.is_infra_error
+                                             else failure.failure_category or result.failure_category))
         finally:
             _executed.reset(token)
             self.component_verifications_run += len(seen)
@@ -161,7 +170,8 @@ class ComponentVerifier:
     def _failed(self, result, name):
         signature = f"{name}:contract_failed"
         return replace(result, hard_safe=False, passed=False, soft_score=0.,
-                       hard_violations=(*result.hard_violations, signature),
+                       safe_abstention=False,
+                       hard_violations=tuple(dict.fromkeys((*result.hard_violations, signature))),
                        failure_signatures=(*result.failure_signatures, signature),
                        family_b_intact=result.family_b_intact and name != self.sentinel)
 

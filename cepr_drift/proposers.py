@@ -16,7 +16,7 @@ import tempfile
 from typing import Any, Callable, Mapping, Optional, Sequence
 
 from cepr_drift.accounting import MeteredChildProcess, SymmetricContextBudget, estimate_text_tokens
-from cepr_drift.live_transport import (bounded_provider, MAX_PROVIDER_INPUT_TOKENS,
+from cepr_drift.live_transport import (OneResponse, attests_reserved_tier, bounded_provider, MAX_PROVIDER_INPUT_TOKENS,
                                        MAX_PROVIDER_OUTPUT_TOKENS, PILOT_MODELS)
 from cepr_drift.types import EpisodePublicView, TokenUsage, VerifierVerdict
 
@@ -41,6 +41,10 @@ class ProposerError(RuntimeError):
 
 class ProposerInfraError(ProposerError):
     """Raised when live CLI subprocess times out, fails, or exceeds retry cap."""
+
+
+class LiveIntegrityFailure(ProposerInfraError):
+    """A paid launch has unresolved usage and blocks further generation."""
 
 
 class CandidateResourceExhaustion(ProposerError):
@@ -663,6 +667,45 @@ class ControlledProposer(ProposerBackend):
         return {**request.active_components, **changes}, tuple(changes) if coupled else ()
 
 
+def _normalize_turn_usage(usage: Mapping) -> TokenUsage:
+    def count(values, default=None):
+        if not values:
+            return default
+        if any(type(value) is not int or value < 0 or value != values[0] for value in values):
+            raise ValueError("Invalid or contradictory provider token counts")
+        return values[0]
+
+    total = count([usage[k] for k in ("input_tokens", "prompt_tokens") if k in usage])
+    output = count([usage[k] for k in ("output_tokens", "completion_tokens") if k in usage])
+    cached_fields = [usage["cached_input_tokens"]] if "cached_input_tokens" in usage else []
+    for key in ("input_tokens_details", "prompt_tokens_details"):
+        details = usage.get(key)
+        if isinstance(details, Mapping) and "cached_tokens" in details:
+            cached_fields.append(details["cached_tokens"])
+    cached = count(cached_fields, default=0)
+    if "uncached_input_tokens" in usage:
+        uncached = usage["uncached_input_tokens"]
+    elif total is not None:
+        uncached = total - cached
+    else:
+        raise ValueError("Missing provider input token counts")
+    counts = TokenUsage(uncached_input=uncached, cached_input=cached, output=output)
+    if total is not None and counts.uncached_input + counts.cached_input != total:
+        raise ValueError("Provider input token breakdown disagrees with total input")
+    if counts.uncached_input + counts.cached_input == 0:
+        raise ValueError("Provider reported zero input tokens")
+    return counts
+
+
+def _usage_within_attempt_bounds(usage: TokenUsage) -> bool:
+    return (0 < usage.uncached_input + usage.cached_input <= MAX_PROVIDER_INPUT_TOKENS
+            and usage.output <= MAX_PROVIDER_OUTPUT_TOKENS)
+
+
+def reconciled_attempt_usage(receipts, usage_conflict):
+    return not usage_conflict and len(receipts) == 1 and _usage_within_attempt_bounds(receipts[0])
+
+
 def _codex_turn_usage(stdout_jsonl: str) -> tuple[tuple[TokenUsage, ...], bool]:
     """Collect billed turns and flag evidence inconsistent with one reserved generation."""
     terminals = {}
@@ -710,25 +753,16 @@ def _codex_turn_usage(stdout_jsonl: str) -> tuple[tuple[TokenUsage, ...], bool]:
         if not isinstance(usage, Mapping):
             continue
 
-        output = usage.get("output_tokens", usage.get("completion_tokens"))
-        total_input = usage.get("input_tokens", usage.get("prompt_tokens"))
-        cached = usage.get("cached_input_tokens")
-        if cached is None:
-            details = usage.get("prompt_tokens_details", usage.get("input_tokens_details", {}))
-            cached = details.get("cached_tokens", 0) if isinstance(details, Mapping) else 0
         try:
-            uncached = usage.get("uncached_input_tokens")
-            if uncached is None:
-                uncached = total_input - cached
-            counts = TokenUsage(uncached_input=uncached, cached_input=cached, output=output)
-        except (TypeError, ValueError):
+            counts = _normalize_turn_usage(usage)
+        except ValueError:
+            conflict = True
             continue
         if previous is None:
             terminals[key] = counts
         elif previous != counts:
             conflict = True
-        if (counts.output > MAX_PROVIDER_OUTPUT_TOKENS or
-                counts.uncached_input + counts.cached_input > MAX_PROVIDER_INPUT_TOKENS):
+        if not _usage_within_attempt_bounds(counts):
             conflict = True
     return tuple(usage for usage in terminals.values() if usage is not None), conflict or len(terminals) > 1
 
@@ -806,8 +840,8 @@ def _validate_text_only_turn(stdout_jsonl: str) -> bool:
     return limited
 
 
-def _run_codex(cmd, *, input, timeout, env, cwd):
-    with bounded_provider(cmd, timeout) as single_request_cmd:
+def _run_codex(cmd, *, input, timeout, env, cwd, gate):
+    with bounded_provider(cmd, timeout, gate) as single_request_cmd:
         return _run_process(single_request_cmd, input=input, timeout=timeout, env=env, cwd=cwd)
 
 
@@ -853,7 +887,7 @@ class LiveCodexProposer(ProposerBackend):
         codex_home: Optional[str] = None,
         working_dir: Optional[str] = None,
         attempt_journal_callback: Optional[Callable[[dict], None]] = None,
-        reserve_attempt: Optional[Callable[[tuple], None]] = None,
+        reserve_attempt: Optional[Callable[[tuple], Optional[OneResponse]]] = None,
     ) -> None:
         if timeout_sec <= 0 or timeout_sec > 600.0:
             raise ValueError(f"timeout_sec must be in (0, 600], got {timeout_sec}")
@@ -868,6 +902,7 @@ class LiveCodexProposer(ProposerBackend):
         self.working_dir = working_dir
         self.attempt_journal_callback = attempt_journal_callback
         self.reserve_attempt = reserve_attempt
+        self._pending_attempt_key = None
         self._supports_schema = True
 
     @property
@@ -885,7 +920,7 @@ class LiveCodexProposer(ProposerBackend):
             [("Public context and feedback", request.budgeted_context)],
         )[0]
 
-    def _run_attempt(self, request, prompt, env, tmp_dir):
+    def _run_attempt(self, request, prompt, env, tmp_dir, gate):
         out_msg_file = Path(tmp_dir) / "last_message.txt"
         schema_path = Path(tmp_dir) / "response.schema.json"
         # Strict structured output requires every declared property to be required.
@@ -916,9 +951,9 @@ class LiveCodexProposer(ProposerBackend):
             "-s",
             "read-only",
             "-m",
-            self.model,
+            gate.model,
             "-c",
-            f'model_reasoning_effort="{self.reasoning_effort}"',
+            f'model_reasoning_effort={json.dumps(gate.reasoning_effort)}',
             "-o",
             str(out_msg_file),
         ]
@@ -926,7 +961,7 @@ class LiveCodexProposer(ProposerBackend):
             cmd.extend(["--output-schema", str(schema_path)])
         cmd.extend(["-C", tmp_dir, "-"])
         try:
-            proc = _run_codex(cmd, input=prompt, timeout=self.timeout_sec, env=env, cwd=tmp_dir)
+            proc = _run_codex(cmd, input=prompt, timeout=self.timeout_sec, env=env, cwd=tmp_dir, gate=gate)
         except (OSError, subprocess.TimeoutExpired) as exc:
             partial = getattr(exc, "stdout", "") or ""
             transcript = partial.decode(errors="replace") if isinstance(partial, bytes) else partial
@@ -953,7 +988,7 @@ class LiveCodexProposer(ProposerBackend):
         return attempt
 
     def propose(self, request: ProposalRequest, *, attempt_key_prefix=None, recorded_attempts=(),
-                attempt_journal_callback=None, reserve_attempt=None) -> ProposalResponse:
+                attempt_journal_callback=None, reserve_attempt=None, has_unreconciled_usage=None) -> ProposalResponse:
         prompt = self._build_prompt(request)
         env = dict(os.environ)
         if self.codex_home:
@@ -987,17 +1022,27 @@ class LiveCodexProposer(ProposerBackend):
             if index <= len(recorded_attempts):
                 attempt = recorded_attempts[index - 1]
                 turn_receipts = tuple(TokenUsage(**entry) for entry in attempt["usage"])
+                if self._pending_attempt_key is None:
+                    self._pending_attempt_key = key
             else:
+                if self._pending_attempt_key is not None and (
+                        has_unreconciled_usage is None or has_unreconciled_usage()):
+                    raise failure(LiveIntegrityFailure, "Previous live launch has an unresolved usage reservation",
+                                  index - 1)
                 with ExitStack() as cleanup:
                     try:
                         tmp_dir = cleanup.enter_context(
                             tempfile.TemporaryDirectory(prefix="cepr_codex_", dir=self.working_dir)
                         )
                         try:
-                            reserve_attempt(key)
-                        except LiveBudgetExhausted as exc:
-                            raise failure(LiveBudgetExhausted, str(exc), index - 1) from exc
-                        attempt = self._run_attempt(request, prompt, env, tmp_dir)
+                            gate = reserve_attempt(key)
+                        except (LiveBudgetExhausted, LiveIntegrityFailure) as exc:
+                            raise failure(type(exc), str(exc), index - 1) from exc
+                        self._pending_attempt_key = key
+                        if gate is None:
+                            gate = OneResponse(self.model, self.reasoning_effort, key)
+                        attempt = self._run_attempt(request, prompt, env, tmp_dir, gate)
+                        attempt["transport_attestation"] = dict(gate.attestation)
                     except (OSError, UnicodeError) as exc:
                         raise failure(ProposerInfraError, f"CLI infrastructure failure: {exc}", index - 1) from exc
                     turn_receipts, usage_conflict = _codex_turn_usage(attempt["transcript"])
@@ -1019,8 +1064,15 @@ class LiveCodexProposer(ProposerBackend):
             if msg is None:
                 msg = _last_agent_message(transcript)
             output_bytes += len(msg.encode())
-            if attempt.get("usage_conflict"):
-                raise failure(ProposerInfraError, "Provider turn evidence exceeds or contradicts its reservation", index)
+            if not reconciled_attempt_usage(turn_receipts, attempt.get("usage_conflict")):
+                reason = ("Provider turn evidence exceeds or contradicts its reservation"
+                          if turn_receipts or attempt.get("usage_conflict")
+                          else f"{attempt['status']}: missing JSONL token usage receipt; reservation retained")
+                raise failure(LiveIntegrityFailure, reason, index)
+            if not attests_reserved_tier(attempt.get("transport_attestation"), key, self.model, self.reasoning_effort):
+                raise failure(LiveIntegrityFailure, "Metered turn lacks transport evidence for its reserved tier", index)
+            if self._pending_attempt_key == key:
+                self._pending_attempt_key = None
             interrupted = attempt["status"] in ("timeout", "launch_error", "unknown_after_crash")
             if interrupted and transcript and not transcript.endswith("\n"):
                 tail = transcript.splitlines()[-1]
@@ -1031,24 +1083,15 @@ class LiveCodexProposer(ProposerBackend):
             try:
                 output_limited = _validate_text_only_turn(transcript)
             except ProposerError as exc:
-                kind = PaidMalformedOutput if turn_receipts and isinstance(exc, PaidMalformedOutput) else ProposerInfraError
-                raise failure(kind, str(exc), index) from exc
-            if attempt["status"] == "unknown_after_crash":
-                raise failure(ProposerInfraError, "Interrupted launch without a receipt; reservation retained", index)
-            if turn_receipts and (output_limited or
-                    (attempt.get("returncode") and _output_limit_error(attempt["stderr"]))):
+                raise failure(type(exc), str(exc), index) from exc
+            if output_limited or (attempt.get("returncode") and _output_limit_error(attempt["stderr"])):
                 raise failure(PaidMalformedOutput, "Metered response truncated at the output token limit", index)
             if interrupted:
                 last_err = attempt["error"]
                 continue
             if attempt["returncode"]:
                 stderr = attempt["stderr"]
-                if not turn_receipts and attempt["schema_unsupported"]:
-                    self._supports_schema = False
                 last_err = f"Codex CLI exited with code {attempt['returncode']}: {stderr}"
-                continue
-            if not turn_receipts:
-                last_err = "missing JSONL token usage receipt for completed turn"
                 continue
             if "message_error" in attempt:
                 last_err = attempt["message_error"]
