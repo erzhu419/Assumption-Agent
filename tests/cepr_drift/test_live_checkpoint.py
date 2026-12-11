@@ -661,13 +661,23 @@ def test_live_cli_suppresses_unstable_warning_and_rejects_error_and_action_items
     monkeypatch.setattr("cepr_drift.proposers._run_process", process)
     run_benchmark(**{**live_stream, "max_live_calls": 1, "checkpoint_jsonl": tmp_path / "suppress.jsonl"})
     cmd = process.call_args.args[0]
-    assert "suppress_unstable_features_warning=true" in cmd
+    idx = cmd.index("suppress_unstable_features_warning=true")
+    assert idx > 0 and cmd[idx - 1] == "-c"
 
+    exact_former_warning = (
+        "Under-development features enabled: skip_host_skill_discovery. "
+        "Under-development features are incomplete and may behave unpredictably. "
+        "To suppress this warning, set `suppress_unstable_features_warning = true` in /home/u/.codex/config.toml."
+    )
     for bad_item in (
-        {"id": "item_0", "type": "error", "message": "Under-development features enabled: skip_host_skill_discovery."},
+        {"id": "item_0", "type": "error", "message": exact_former_warning},
         {"id": "item_1", "type": "command_execution", "command": "ls"},
     ):
-        transcript = json.dumps({"type": "item.completed", "item": bad_item})
+        transcript = "\n".join([
+            json.dumps({"type": "thread.started", "thread_id": "t1"}),
+            json.dumps({"type": "item.completed", "item": bad_item}),
+            json.dumps({"type": "turn.started"}),
+        ])
         with pytest.raises(PaidMalformedOutput, match="External or unknown Codex action rejected"):
             _validate_text_only_turn(transcript)
 
