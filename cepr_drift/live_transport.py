@@ -1,7 +1,7 @@
 """One provider generation per reserved CLI launch on the two pilot routes."""
 
 from contextlib import contextmanager
-from http.client import HTTPSConnection
+from http.client import HTTPException, HTTPSConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import secrets
@@ -171,28 +171,47 @@ class OneResponse:
 
     def _forward_body(self, response, content_type, output):
         total_bytes = 0
-        if "application/json" in content_type.lower():
-            body = response.read()
-            total_bytes = len(body)
-            self._observe_event(body)
-            output.write(body)
-        elif "text/event-stream" in content_type.lower():
-            event_data = []
-            for line in response:
-                total_bytes += len(line)
-                field = line.rstrip(b"\r\n")
-                if field.startswith(b"data:"):
-                    event_data.append(field[5:].lstrip(b" "))
-                elif not field and event_data:
+        try:
+            if "application/json" in content_type.lower():
+                body = response.read()
+                total_bytes = len(body)
+                self._observe_event(body)
+                output.write(body)
+            elif "text/event-stream" in content_type.lower():
+                event_data = []
+
+                def consume_line(line):
+                    field = line.rstrip(b"\r\n")
+                    if field.startswith(b"data:"):
+                        event_data.append(field[5:].lstrip(b" "))
+                    elif not field and event_data:
+                        self._observe_event(b"\n".join(event_data))
+                        event_data.clear()
+
+                if hasattr(response, "read1"):
+                    pending = b""
+                    while chunk := response.read1(65536):
+                        total_bytes += len(chunk)
+                        output.write(chunk)
+                        pending += chunk
+                        while (nl := pending.find(b"\n")) >= 0:
+                            consume_line(pending[:nl + 1])
+                            pending = pending[nl + 1:]
+                    if pending:
+                        consume_line(pending)
+                else:
+                    for line in response:
+                        total_bytes += len(line)
+                        consume_line(line)
+                        output.write(line)
+                if event_data:
                     self._observe_event(b"\n".join(event_data))
-                    event_data.clear()
-                output.write(line)
-            if event_data:
-                self._observe_event(b"\n".join(event_data))
-        else:
-            while chunk := response.read1(65536):
-                total_bytes += len(chunk)
-                output.write(chunk)
+            else:
+                while chunk := response.read1(65536):
+                    total_bytes += len(chunk)
+                    output.write(chunk)
+        except HTTPException:
+            return False
         declared = response.getheader("Content-Length")
         if declared is not None:
             try:

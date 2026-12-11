@@ -702,7 +702,8 @@ def test_bounded_provider_waits_for_delayed_terminal_wire_event(monkeypatch):
     assert snapshot["wire_usage_conflict"] is True
 
 
-def test_truncated_content_length_sse_retains_reservation(tmp_path, monkeypatch, live_stream):
+@pytest.mark.parametrize("framing", ["content_length", "chunked"])
+def test_truncated_sse_response_retains_reservation(tmp_path, monkeypatch, live_stream, framing):
     from http.client import HTTPResponse
 
     class FakeSocket:
@@ -716,12 +717,22 @@ def test_truncated_content_length_sse_retains_reservation(tmp_path, monkeypatch,
         b'event: response.completed\n'
         b'data: {"type":"response.completed","response":{"model":"gpt-6.2-sol","usage":{"input_tokens":13,"output_tokens":2}}}\n\n'
     )
-    truncated_raw = (
-        b"HTTP/1.1 200 OK\r\n"
-        b"Content-Type: text/event-stream\r\n"
-        + f"Content-Length: {len(first_event) + 64}\r\n\r\n".encode()
-        + first_event
-    )
+    if framing == "content_length":
+        truncated_raw = (
+            b"HTTP/1.1 200 OK\r\n"
+            b"Content-Type: text/event-stream\r\n"
+            + f"Content-Length: {len(first_event) + 64}\r\n\r\n".encode()
+            + first_event
+        )
+    else:
+        truncated_raw = (
+            b"HTTP/1.1 200 OK\r\n"
+            b"Content-Type: text/event-stream\r\n"
+            b"Transfer-Encoding: chunked\r\n\r\n"
+            + f"{len(first_event):x}\r\n".encode()
+            + first_event
+            + b"\r\n"
+        )
     resp = HTTPResponse(FakeSocket(truncated_raw))
     resp.begin()
     upstream = Mock()
@@ -739,7 +750,7 @@ def test_truncated_content_length_sse_retains_reservation(tmp_path, monkeypatch,
 
     cli = Mock(side_effect=run_cli)
     monkeypatch.setattr("cepr_drift.proposers._run_codex", cli)
-    path = tmp_path / "truncated-sse.jsonl"
+    path = tmp_path / f"truncated-{framing}-sse.jsonl"
     report = run_benchmark(**live_stream, checkpoint_jsonl=path)
     assert report["status"] == "halted_integrity_failure" and not report["integrity_ok"]
     [attempt] = _read_journal(path, episodes=1, attempts=1)
