@@ -820,7 +820,7 @@ def _output_limit_error(diagnostic: str) -> bool:
 _BENIGN_STARTUP_WARNING_RE = re.compile(
     r"^Under-development features enabled: skip_host_skill_discovery\. "
     r"Under-development features are incomplete and may behave unpredictably\. "
-    r"To suppress this warning, set `suppress_unstable_features_warning = true` in [^\r\n]+\.$"
+    r"To suppress this warning, set `suppress_unstable_features_warning = true` in [^\r\n]*[/\\]config\.toml\.$"
 )
 
 

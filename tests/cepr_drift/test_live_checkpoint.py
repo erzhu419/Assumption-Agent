@@ -678,12 +678,13 @@ def test_benign_skip_host_skill_discovery_warning_allowed_while_real_errors_and_
     with pytest.raises(PaidMalformedOutput, match="External or unknown Codex action rejected"):
         _validate_text_only_turn(after_turn)
 
-    appended_warning = json.dumps({
-        "type": "item.completed",
-        "item": {"id": "item_0", "type": "error", "message": exact_warning + " max_output_tokens exceeded"},
-    })
-    with pytest.raises(PaidMalformedOutput, match="External or unknown Codex action rejected"):
-        _validate_text_only_turn(appended_warning)
+    for suffix in (" max_output_tokens exceeded", " max_output_tokens exceeded."):
+        appended_warning = json.dumps({
+            "type": "item.completed",
+            "item": {"id": "item_0", "type": "error", "message": exact_warning + suffix},
+        })
+        with pytest.raises(PaidMalformedOutput, match="External or unknown Codex action rejected"):
+            _validate_text_only_turn(appended_warning)
 
     updated_warning = json.dumps({
         "type": "item.updated",
