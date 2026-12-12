@@ -193,6 +193,9 @@ def live_response(prompt: str, *, model: str = MODEL, effort: str = "medium",
         env.update(HOME=str(_HOST_HOME), PATH=_PATH, LANG="C.UTF-8", CODEX_ACCOUNTS_ROOT=str(pool),
                    CODEX_ROUTER_BACKUP_AUTO_REDEEM="0",
                    CODEX_ROUTER_TERM_GRACE_SEC="0.2")
+        if model == AB_MODEL:
+            # Otherwise the router classifies every ephemeral invocation as micro.
+            env["CODEX_ROUTER_JOB_SIZE"] = "heavy"
         last = work / "last-message.txt"
         command = [str(_CLI), "exec", "--strict-config", "--model", model, *_config_args(root, effort, catalog),
                    "--sandbox", "read-only", "--ephemeral", "--ignore-user-config", "--ignore-rules",
@@ -211,6 +214,8 @@ def live_response(prompt: str, *, model: str = MODEL, effort: str = "medium",
                 raise TimeoutError("Codex CLI turn timed out") from None
         elapsed = monotonic() - start
         if process.returncode:
+            if not _ROUTE.search(stderr) and "sufficient free headroom" in stderr:
+                raise RuntimeError("Router declined for insufficient free headroom")
             raise RuntimeError(f"Routed Codex CLI exited with status {process.returncode}")
         if _ROUTE.findall(stderr) != [ACCOUNT]:
             raise RuntimeError(f"Codex CLI did not confirm routing to {ACCOUNT}")

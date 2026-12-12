@@ -34,7 +34,7 @@ def router(tmp_path, monkeypatch, scenario):
     for name, pin in HASHES.items():
         assert sha256((ROOT/(name+".py")).read_bytes()).hexdigest() == pin
     with patch.dict(os.environ, {"HOME":str(tmp_path), "CODEX_ACCOUNTS_ROOT":str(tmp_path/"pool"),
-                                 "CODEX_ROUTER_BACKUP_AUTO_REDEEM":"0"},
+                                 "CODEX_ROUTER_BACKUP_AUTO_REDEEM":"0", "CODEX_ROUTER_JOB_SIZE":"heavy"},
                     clear=True), patch.dict(sys.modules):
         if scenario == "positive":
             os.environ["CODEX_ROUTER_ACCOUNT"] = "solo"
@@ -48,7 +48,7 @@ def router(tmp_path, monkeypatch, scenario):
         monkeypatch.setattr(account, "_execute_redeem_tx_unlocked", forbidden)
         def fake_profiles(root, **kw):
             assert root == tmp_path/"pool"
-            primary = 100 if scenario in ("primary_empty", "credits_only") else 1
+            primary = 90 if scenario == "tight" else 100 if scenario in ("primary_empty", "credits_only") else 1
             secondary = 100 if scenario == "secondary_empty" else 1
             snaps = [account.AccountSnapshot(name, str(home), name+"@example.invalid", "pro", name,
                                             True, primary, 300, 2147483647, secondary, 10080, 2147483647,
@@ -61,7 +61,7 @@ def router(tmp_path, monkeypatch, scenario):
 
 @pytest.mark.parametrize("scenario", [
     "normal", "pre_quota", "post_quota", "failed", "none", "positive",
-    "primary_empty", "secondary_empty", "credits_only"])
+    "primary_empty", "secondary_empty", "credits_only", "tight"])
 def test_one_profile_contract(router, tmp_path, monkeypatch, scenario):
     # The extra dummy in the positive control is never available to B2.
     for profile in ([] if scenario == "none" else
@@ -102,7 +102,7 @@ def test_one_profile_contract(router, tmp_path, monkeypatch, scenario):
     stderr = err.buffer.getvalue().decode()
     stdout = out.buffer.getvalue().decode()
     assert "BACKUP_AUTO_REDEEM" not in stderr
-    if scenario in ("none", "primary_empty", "secondary_empty", "credits_only"):
+    if scenario in ("none", "primary_empty", "secondary_empty", "credits_only", "tight"):
         assert rc and not attempts and not cc._ROUTE.findall(stderr), stderr
         if scenario != "none":
             assert "sufficient free headroom" in stderr, stderr

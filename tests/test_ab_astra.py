@@ -50,6 +50,7 @@ def simulated(tmp_path, monkeypatch):
                 'model_reasoning_effort="ultra"']
             assert command[command.index("--sandbox")+1] == "read-only"
             assert "--ephemeral" in command and "--ignore-user-config" in command
+            assert env["CODEX_ROUTER_JOB_SIZE"] == "heavy"
             assert "CODEX_ROUTER_ACCOUNT" not in env
             assert env["CODEX_ROUTER_BACKUP_AUTO_REDEEM"] == "0"
             entry, = Path(env["CODEX_ACCOUNTS_ROOT"]).iterdir()

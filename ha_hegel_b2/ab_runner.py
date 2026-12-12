@@ -228,6 +228,17 @@ def _execute(directory, config, rows, names, request, verify):
             if config["runtime"][key] != design[key]:
                 raise ValueError("CLI binding differs from the frozen campaign")
     order = panel.orders([r["id"] for r in rows])
+    carried = 0
+    if "amendment" in config:
+        from .ab_partial import partial_contrasts
+        from .ab_continue import _amend, SUBDIR
+        expected, amendment = _amend(panel.load()[1])
+        if (cp.digest(design) != cp.digest(expected)
+                or cp.digest(config["amendment"]) != cp.digest(amendment)
+                or directory != paired.LIVE_DIR/SUBDIR):
+            raise ValueError("Continuation differs from the registered suffix")
+        carried = amendment["carried_charge"]
+        order[rows[0]["id"]] = order[rows[0]["id"]][1:]
     jobs = []
     for i, (row, target) in enumerate(zip(rows, targets, strict=True), 1):
         if target["order"] != order[row["id"]]:
@@ -237,11 +248,11 @@ def _execute(directory, config, rows, names, request, verify):
             jobs.append((directory/f"{i:03d}-{arm}.json", row, target, arm))
     with cp.locked_run(directory, config, rows) as (signature, saved):
         charged = directory/"charged.json"
-        count = 0
+        count = carried
         for path, row, target, arm in jobs:
             if path in saved:
                 count = _replay(row, target, saved[path], names, count+1)-1
-        if count or charged.exists():
+        if count > carried or charged.exists():
             if json.loads(charged.read_text()) != dict(count=count, protocol=signature):
                 raise ValueError("Receipt count differs from charge ledger")
         summary = directory/"summary.json"
@@ -259,12 +270,12 @@ def _execute(directory, config, rows, names, request, verify):
             while len(seq) < panel.TURNS and not (seq and seq[-1]["verification"]["proved"]):
                 if "received" not in record:
                     count += 1
-                if count > design["calls"]:
+                if count > design["calls"] or (carried and count > carried+amendment["new_call_limit"]):
                     raise ValueError("Campaign limit exceeded")
                 _turn(path, record, row, target, names, request, verify, count)
             records.append(record)
         values = [_row(r) for r in records]
-        if count != sum(v["calls"] for v in values):
+        if count != carried + sum(v["calls"] for v in values):
             raise ValueError("Unaccounted charge")
         resumed = [a["ordinal"] for r in records for a in r["attempts"] if a["recovered"]]
         report = dict(protocol_sha256=signature, source=config["source"], rows=values,
@@ -274,7 +285,12 @@ def _execute(directory, config, rows, names, request, verify):
                                    "final checkpoint writes and abandoned verification segments.",
                       memory_bytes={t["id"]: [len(panel.suffix(t["lines"], first).encode())
                                              for first in (True, False)] for t in targets},
-                      analysis=contrasts(values))
+                      analysis=partial_contrasts(values, rows[0]["id"]) if carried else contrasts(values))
+        if carried:
+            report.update(carried_charge=carried, completed_calls=count-carried,
+                          uninterrupted_timing=False,
+                          timing_scope="Observed suffix only. Excludes the interrupted parent call, "
+                                       "setup, replay and final writes. Parent usage unknown.")
         if summary.exists():
             if json.loads(summary.read_text()) != report:
                 raise ValueError("Campaign summary changed")
