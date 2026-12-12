@@ -12,6 +12,7 @@ from .paired_stats import ARMS, BASE, NAMED
 ROOT = Path(__file__).resolve().parents[1]
 BASE_COMMIT = "7d7aebf94a6458718a83e43989cee036e66d21d5"
 MANIFEST = Path(__file__).with_name("paired_panel.json")
+LIVE_DIR = ROOT/"workflow/01_b2_pilot/paired_v1/live"
 PANEL_SHA = "9fdef85307919fd53e8806e5f9b8d264ed1227648f8cfdfe319d32c4f52046d3"
 
 
@@ -75,18 +76,29 @@ def load():
     return selected, spec
 
 
+def bind_campaign(directory):
+    if directory.absolute() != LIVE_DIR or directory.resolve() != LIVE_DIR:
+        raise ValueError(f"Single paired campaign requires --out-dir {LIVE_DIR}")
+
+
 def require_review():
     """Use the project controller for the exact clean commit before any paired CLI use."""
     def read(*args):
         return subprocess.check_output(args, cwd=ROOT, text=True).strip()
 
     head = read("git", "rev-parse", "HEAD")
+    config = json.loads((ROOT/"workflow/relay_config.json").read_text())
+    if Path(config["wsl_project_root"]) != ROOT:
+        raise ValueError("Wrong campaign project root")
     if read("git", "status", "--porcelain", "--untracked-files=all"):
         raise ValueError("Paired pilot requires a clean audited checkout")
     controller = Path.home()/".aris/relay-dir/loop_controller.py"
-    gate = json.loads(read(sys.executable, str(controller), "check-pre-experiment", str(ROOT),
-                           "--experiment-tier", "pilot", "--base-commit", BASE_COMMIT,
-                           "--accounts", "1", "--cli-threads", "1"))
+    try:
+        gate = json.loads(read(sys.executable, str(controller), "check-pre-experiment", str(ROOT),
+                               "--experiment-tier", "pilot", "--base-commit", BASE_COMMIT,
+                               "--accounts", "1", "--cli-threads", "1"))
+    except subprocess.CalledProcessError as exc:
+        raise ValueError("Paired pilot preflight refused launch") from exc
     if not (gate.get("allowed") is True and gate.get("ok") is True and
             gate.get("head_sha") == head and
             (gate.get("has_head_tier1_audit") is True or gate.get("has_head_tier2_audit") is True)):

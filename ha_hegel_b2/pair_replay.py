@@ -9,7 +9,7 @@ from . import checkpoint as cp, paired, runner as r
 
 
 def _verify(*args):
-    return r.LeanVerifyResult(False, False, [dict(category="unknown_ident",
+    return r.LeanVerifyResult(False, False, [dict(category="unknown_ident", line=4, col=8,
         message="unknown identifier 'Fixture.missing'")], 0, "unknown")
 
 
@@ -26,11 +26,12 @@ def run():
 
     def interrupt(path, record):
         write(path, record)
-        if "pending_turn" not in record:
+        if "pending_turn" not in record and "received" not in record:
             raise InterruptedError("scripted receipt boundary")
 
     def simulate(directory):
-        return r.run_experiment(mode="live", out_dir=directory, paired_panel=True)
+        with patch.object(paired, "LIVE_DIR", directory):
+            return r.run_experiment(mode="live", out_dir=directory, paired_panel=True)
 
     with TemporaryDirectory() as temp, ExitStack() as scope:
         root = Path(temp)
@@ -39,6 +40,7 @@ def run():
         scope.enter_context(patch.object(r, "verify_proof", new=_verify))
         scope.enter_context(patch.object(r, "validate_cli_pin", return_value="fixture"))
         scope.enter_context(patch.object(paired, "require_review", return_value="fixture"))
+        scope.enter_context(patch.object(r.lean_preflight, "preflight", return_value="fixture"))
         summary = simulate(clean)
         golden = list(prompts)
         prompts.clear()

@@ -17,6 +17,9 @@ def _check_record(record, key, arm):
         raise ValueError(f"Incomplete or over-budget trajectory for {key} / {arm}")
     for turn, step in enumerate(steps, 1):
         proved = step.get("verification", {}).get("proved")
+        timed_out = step.get("verification", {}).get("timed_out", False)
+        if type(timed_out) is not bool or timed_out and proved:
+            raise ValueError(f"Invalid timeout status for {key} / {arm}")
         if (step.get("turn", turn) != turn or type(proved) is not bool
                 or proved and turn != len(steps)):
             raise ValueError(f"Invalid chronology or proof status for {key} / {arm}")
@@ -48,11 +51,18 @@ def _subset(pairs):
     # Conditional on discordance. The model is a symmetric sign under the null.
     tail = sum(comb(discordant, i) for i in range(min(wins, losses) + 1))
     p = min(1.0, 2 * tail / (1 << discordant))
+    timeout_steps = {
+        arm: [[key, turn] for key, pair, _, _ in pairs
+              for turn, step in enumerate(pair[arm], 1)
+              if step["verification"].get("timed_out", False)]
+        for arm in ARMS
+    }
     return dict(n=n, ha_named_only=wins, ha_hegel_only=losses, both=both,
                 neither=n-discordant-both, ties=n-discordant, discordant=discordant,
                 ha_named_only_ids=named, ha_hegel_only_ids=base,
                 pass_rate_difference=(wins-losses)/n if n else None,
-                sign_p_two_sided=p if n else None,
+                lean_timeout_steps=timeout_steps,
+                sign_p_two_sided=p if n and not any(timeout_steps.values()) else None,
                 costs={arm: _cost([s for _, pair, _, _ in pairs for s in pair[arm]])
                        for arm in ARMS})
 

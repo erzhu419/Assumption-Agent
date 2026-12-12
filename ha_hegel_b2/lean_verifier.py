@@ -144,7 +144,9 @@ def _run_lean(
         elif diagnostic["severity"] == "error":
             line, col = (int(diagnostic[name]) if diagnostic[name] else None for name in ("line", "col"))
             errors.append(_error(line, col, message))
-    if process.returncode and not errors:
+    # Lean uses status 1 for source diagnostics. Preserve abnormal process exits
+    # even when a previous source diagnostic is also present.
+    if process.returncode and (process.returncode != 1 or not errors):
         errors.append(_error(None, None, f"Lean exited with status {process.returncode}"))
     timed_out = any(error["category"] == "timeout" for error in errors)
     rejected_warning = any((warning == _SORRY_WARNING) != allow_sorry for warning in warnings)

@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 from textwrap import dedent
 
-from . import checkpoint, paired, paired_stats
+from . import checkpoint, lean_preflight, paired, paired_stats
 from .cli_client import LLMResponse, USAGE_KEYS, live_response, validate_cli_pin
 from .cohort import select_pilot_cohort
 from .doctrine_tree import (
@@ -86,6 +86,7 @@ def _run_arm(theorem: dict, arm: str, mode: str, turns: int, effort: str,
     if saved is not None and saved["wormhole_priors"] != priors:
         raise ValueError("Inconsistent cross-theorem priors")
     history = saved["attempts"] if saved is not None else []
+    received = saved.get("received") if saved is not None else None
     best_prefix, last_profile = VerifiedPrefix(), []
     doctrine = render_static_human_doctrine() if arm == "human" else ""
     for turn in range(1, turns + 1):
@@ -109,9 +110,14 @@ def _run_arm(theorem: dict, arm: str, mode: str, turns: int, effort: str,
             proof_body = attempt["proof_body"]
         else:
             # Until the receipt lands, a killed live process may have consumed a call.
-            if persist and mode == "live":
+            if persist and mode == "live" and received is None:
                 persist(dict(record, pending_turn=turn, pending_prompt_sha256=fingerprint))
-            if mode == "mock":
+            if received is not None:
+                if (received["turn"], received["prompt_sha256"]) != (turn, fingerprint):
+                    raise ValueError("Received turn does not match the reconstructed prompt")
+                response = LLMResponse(**received["response"])
+                received = None
+            elif mode == "mock":
                 response = LLMResponse(_MOCK_TACTICS[(turn - 1) % len(_MOCK_TACTICS)],
                                        dict.fromkeys(USAGE_KEYS, 0), 0.0)
             else:
@@ -123,6 +129,10 @@ def _run_arm(theorem: dict, arm: str, mode: str, turns: int, effort: str,
                         persist(dict(record, pending_turn=turn, pending_prompt_sha256=fingerprint,
                                      client_failure=type(error).__name__))
                     raise
+                # A verifier crash can now be recovered without repeating the paid turn.
+                if persist and target is not None:
+                    pending_check = dict(turn=turn, prompt_sha256=fingerprint, response=asdict(response))
+                    persist(dict(record, received=pending_check))
             proof_body = ""
             try:
                 proof_body = extract_proof_body(response.text)
@@ -135,6 +145,8 @@ def _run_arm(theorem: dict, arm: str, mode: str, turns: int, effort: str,
                 )
             else:
                 result = check_proof(theorem["header"], theorem["formal_statement"], proof_body)
+                if mode == "live" and target is not None:
+                    lean_preflight.ensure_verification(result)
             attempt = dict(turn=turn, response=response.text, proof_body=proof_body,
                            usage=response.usage, elapsed_sec=response.elapsed_sec,
                            verification=asdict(result))
@@ -204,7 +216,9 @@ def run_experiment(*, out_dir: Path, mode: str = "mock", arms: tuple[str, ...] |
     config = checkpoint.protocol(mode, arms, turns, effort, cohort, paired=design)
     if mode == "live":
         if paired_panel:
+            paired.bind_campaign(out_dir)
             config["reviewed_head"] = paired.require_review()
+            config["lean"] = lean_preflight.preflight()
         config["runtime"] = validate_cli_pin(effort)
     with checkpoint.locked_run(out_dir, config, cohort) as (signature, saved):
         return _run_cohort(cohort, out_dir, config, signature, saved)
@@ -247,6 +261,12 @@ def _run_cohort(cohort, out_dir, config, signature, saved):
                         f"{row['avg_turns']:.2f} | {row['tokens']:,} |")
     if any(row["missing_usage_turns"] for row in rows.values()):
         markdown.append("\nToken totals exclude attempts without usage receipts.")
+    if config["paired"]:
+        counts = summary["paired"]["primary"]["lean_timeout_steps"]
+        markdown.append(f"\nLean timeouts (attempts) — HA {len(counts['ha_hegel'])}, "
+                        f"HA + lemma {len(counts['ha_named'])}. See summary.json for positions.")
+        if any(counts.values()):
+            markdown.append("Only verified proofs count. Full-panel sign test withheld due to timeouts.")
     (out_dir / "summary.md").write_text("\n".join(markdown) + "\n", encoding="utf-8")
     return summary
 

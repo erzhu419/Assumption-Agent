@@ -37,6 +37,7 @@ def test_fixed_protocol(args, tmp_path, monkeypatch):
 
 
 def test_gate_before_cli(monkeypatch, tmp_path):
+    monkeypatch.setattr(paired, "LIVE_DIR", tmp_path)
     monkeypatch.setattr(runner, "validate_cli_pin", lambda *a: pytest.fail())
     results = iter(["abc", "", json.dumps(dict(head_sha="old", ok=True, allowed=True,
                                                 has_head_tier1_audit=True))])
@@ -46,6 +47,8 @@ def test_gate_before_cli(monkeypatch, tmp_path):
 
 
 def test_no_cross_arm_state_or_pending_retry(monkeypatch, tmp_path):
+    monkeypatch.setattr(paired, "LIVE_DIR", tmp_path)
+    monkeypatch.setattr(runner.lean_preflight, "preflight", lambda: "fixture")
     monkeypatch.setattr(paired, "require_review", lambda: "fixture")
     monkeypatch.setattr(runner, "validate_cli_pin", lambda *a: None)
     monkeypatch.setattr(runner, "record_theorem_outcome", lambda *a: pytest.fail())
@@ -62,6 +65,77 @@ def test_no_cross_arm_state_or_pending_retry(monkeypatch, tmp_path):
     params = dict(out_dir=tmp_path, paired_panel=True, mode="live")
     with pytest.raises(TimeoutError):
         runner.run_experiment(**params)
+    with pytest.raises(ValueError, match="Single paired campaign"):
+        runner.run_experiment(**{**params, "out_dir": tmp_path/"duplicate"})
     with pytest.raises(ValueError, match="Interrupted"):
         runner.run_experiment(**params)
     assert len(calls) == 3 and calls[1] == calls[0] + paired.load()[1]["targets"][0]["line"]
+
+
+@pytest.fixture
+def received(monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(paired, "LIVE_DIR", tmp_path)
+    monkeypatch.setattr(paired, "require_review", lambda: "fixture")
+    monkeypatch.setattr(runner.lean_preflight, "preflight", lambda: "fixture")
+    monkeypatch.setattr(runner, "validate_cli_pin", lambda *a: None)
+
+    def respond(prompt, **kwargs):
+        calls.append(prompt)
+        return runner.LLMResponse("exact fixture", dict.fromkeys(runner.USAGE_KEYS, 1), 0.1)
+
+    monkeypatch.setattr(runner, "live_response", respond)
+    return calls, dict(out_dir=tmp_path, paired_panel=True, mode="live")
+
+
+def test_no_verifier_no_send(received, monkeypatch):
+    calls, params = received
+
+    def broken():
+        raise RuntimeError("toolchain missing")
+
+    monkeypatch.setattr(runner.lean_preflight, "preflight", broken)
+    with pytest.raises(RuntimeError, match="missing"):
+        runner.run_experiment(**params)
+    assert not calls
+
+
+def test_verifier_failure_recovers_without_inference(received, monkeypatch, tmp_path):
+    calls, params = received
+    checked = []
+
+    def check(*args):
+        checked.append(args)
+        if len(checked) == 1:
+            raise FileNotFoundError("lake")
+        if len(checked) == 2:
+            msg = "toolchain is not installed"
+            error = dict(message=msg, line=None, col=None, category="other")
+            return runner.LeanVerifyResult(False, False, [error], 0, "error: "+msg)
+        return runner.LeanVerifyResult(True, False, [], 0, "")
+
+    monkeypatch.setattr(runner, "verify_proof", check)
+    for fault in (FileNotFoundError, RuntimeError):
+        with pytest.raises(fault):
+            runner.run_experiment(**params)
+        data = json.loads((tmp_path/"001-ha_hegel.json").read_text())
+        assert len(calls) == 1 and not data["attempts"]
+        assert data["received"]["response"]["text"] == "exact fixture"
+        assert data["received"]["response"]["usage"]["input_tokens"] == 1
+        assert not (tmp_path/"summary.json").exists()
+    summary = runner.run_experiment(**params)
+    assert len(calls) == 40 and len(checked) == 42
+    assert checked[0] == checked[1] == checked[2]
+    assert summary["paired"]["primary"]["both"] == 20
+    assert summary["arms"]["ha_hegel"]["tokens"] == 40
+
+
+def test_lean_timeout_flagged(received, monkeypatch):
+    calls, params = received
+    err = dict(line=4, col=8, category="timeout", message="maximum number of heartbeats")
+    result = runner.LeanVerifyResult(False, True, [err], 0, "timeout")
+    monkeypatch.setattr(runner, "verify_proof", lambda *a: result)
+    primary = runner.run_experiment(**params)["paired"]["primary"]
+    assert len(calls) == 160 and primary["n"] == 20
+    assert primary["sign_p_two_sided"] is None
+    assert [len(s) for s in primary["lean_timeout_steps"].values()] == [80, 80]

@@ -16,8 +16,9 @@ def digest(value):
 def protocol(mode, arms, turns, effort, cohort, *, paired=None):
     base = Path(__file__).parent
     inputs = ("runner", "checkpoint", "cohort", "doctrine_tree", "cli_client", "lean_verifier")
-    inputs += ("runtime_static", "paired", "paired_stats")
-    return dict(schema=2, paired=paired, split="validation", mode=mode, arms=list(arms), turns=turns, effort=effort,
+    inputs += ("runtime_static", "paired", "paired_stats", "lean_preflight")
+    return dict(schema=3, paired=paired, split="validation", mode=mode,
+                arms=list(arms), turns=turns, effort=effort,
                 problems=[dict(id=t["id"], sha256=digest(t)) for t in cohort],
                 code={n: sha256((base/(n+".py")).read_bytes()).hexdigest() for n in inputs})
 
@@ -55,10 +56,16 @@ def load(path, config_hash, row, arm, mode, turns):
     if any(record.get(k) != v for k, v in expected.items()):
         raise ValueError(f"Receipt identity mismatch: {path.name}")
     seq = record["attempts"]
-    if (not 1 <= len(seq) <= turns or any(a["turn"] != i for i, a in enumerate(seq, 1))
+    received = "received" in record
+    if (not 1 <= len(seq)+received <= turns or any(a["turn"] != i for i, a in enumerate(seq, 1))
             or any(type(a["verification"]["proved"]) is not bool for a in seq)
-            or any(a["verification"]["proved"] for a in seq[:-1])):
+            or any(a["verification"]["proved"] for a in (seq if received else seq[:-1]))):
         raise ValueError(f"Invalid receipt chronology: {path.name}")
+    if received:
+        data = record["received"]
+        if (mode != "live" or data["turn"] != len(seq)+1
+                or not isinstance(data["response"]["text"], str)):
+            raise ValueError(f"Invalid received turn: {path.name}")
     return record
 
 
@@ -98,7 +105,8 @@ def locked_run(directory, config, cohort):
                 record = load(path, signature, row, arm, config["mode"], config["turns"])
                 saved[path] = record
                 seq = record["attempts"]
-                missing = len(seq) < config["turns"] and not seq[-1]["verification"]["proved"]
+                missing = ("received" in record or
+                           len(seq) < config["turns"] and not seq[-1]["verification"]["proved"])
         if found or (missing and (directory/"summary.json").exists()):
             raise ValueError("Unexpected or missing receipts")
         yield signature, saved
