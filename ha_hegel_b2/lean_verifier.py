@@ -9,8 +9,14 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from textwrap import dedent, indent
 
+from . import lean_box
+
 LEAN_ENV = Path(__file__).resolve().parents[1] / "_custodian_staging" / "lean_env"
 _SORRY_WARNING = "declaration uses 'sorry'"
+PROCESS_FAILURE = re.compile(
+    r"^(?:bwrap: |PANIC at |Stack overflow detected|Segmentation fault|Killed$|"
+    r"uncaught exception:|libc\+\+abi:|.*: error while loading shared libraries:)", re.M
+)
 _PLACEHOLDER = re.compile(r":=\s*(?P<proof>(?:by\s+)?sorry)(?=\s*\Z)")
 _LEXEME = re.compile(r'"(?:[^"\\]|\\[\s\S])*"|«[^»]*»|--[^\n]*|/-|-/')
 _BLOCK_COMMENT = re.compile(r"/-|-/")
@@ -108,27 +114,29 @@ def _run_lean(
     source: str, timeout: float, *, allow_sorry: bool = False, body: str = "", start_line: int = 0
 ) -> LeanVerifyResult:
     path = None
+    expired = False
     try:
-        with NamedTemporaryFile(mode="w", encoding="utf-8", suffix=".lean", prefix="b2_", delete=False) as handle:
+        with NamedTemporaryFile(mode="w", dir="/tmp", encoding="utf-8",
+                                suffix=".lean", prefix="b2_", delete=False) as handle:
             path = Path(handle.name)
             handle.write(source)
-        path_env = os.pathsep.join((str(Path.home() / ".elan" / "bin"), os.environ.get("PATH", "")))
+        command, cwd, env = lean_box.command(path, LEAN_ENV)
         with subprocess.Popen(
-            ["lake", "env", "lean", str(path)], cwd=LEAN_ENV, start_new_session=True,
+            command, cwd=cwd, start_new_session=True, stdin=subprocess.DEVNULL, close_fds=True,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
-            errors="replace", env={**os.environ, "PATH": path_env},
+            errors="replace", env=env,
         ) as process:
             try:
                 output, _ = process.communicate(timeout=timeout)
             except subprocess.TimeoutExpired:
+                expired = True
                 try:
                     os.killpg(process.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
+                # communicate returns the complete buffered output. Parse it before
+                # clipping: a prior infrastructure error must still halt this turn.
                 output, _ = process.communicate()
-                message = f"Lean exceeded its {timeout:g}s timeout"
-                return LeanVerifyResult(False, True, [_error(None, None, message, "timeout")], 0,
-                                        _clip(f"{message}\n{output}".replace(str(path), "<proof>").rstrip()))
     finally:
         if path is not None:
             path.unlink(missing_ok=True)
@@ -149,9 +157,15 @@ def _run_lean(
                 continue
             line, col = (int(diagnostic[name]) if diagnostic[name] else None for name in ("line", "col"))
             errors.append(_error(line, col, message))
+    if (expired or process.returncode) and (failure := PROCESS_FAILURE.search(output)):
+        errors.append(_error(None, None, failure.group(0), "infrastructure"))
     # Lean uses status 1 for source diagnostics. Preserve abnormal process exits
     # even when a previous source diagnostic is also present.
-    if process.returncode and (process.returncode != 1 or not errors):
+    if expired:
+        message = f"Lean exceeded its {timeout:g}s timeout"
+        errors.append(_error(None, None, message, "timeout"))
+        output = f"{message}\n{output}"
+    elif process.returncode and (process.returncode != 1 or not errors):
         errors.append(_error(None, None, f"Lean exited with status {process.returncode}"))
     timed_out = any(error["category"] == "timeout" for error in errors)
     rejected_warning = any((warning == _SORRY_WARNING) != allow_sorry for warning in warnings)

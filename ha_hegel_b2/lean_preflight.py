@@ -7,7 +7,8 @@ from pathlib import Path
 import re
 import subprocess
 
-from .lean_verifier import LEAN_ENV, LeanVerifyResult, verify_proof
+from .lean_box import runtime_digests
+from .lean_verifier import LEAN_ENV, PROCESS_FAILURE, LeanVerifyResult, verify_proof
 
 _TOOLCHAIN = "leanprover/lean4:v4.15.0"
 _MATHLIB = "9837ca9d65d9de6fad1ef4381750ca688774e608"
@@ -18,15 +19,11 @@ _IMPORT_FAILURE = re.compile(
     r"failed to (?:read|load) (?:file|module|object|compiled)|failed to import|"
     r"cannot find (?:module|package)|invalid header", re.I
 )
-_CRASH = re.compile(
-    r"^(?:PANIC at |Stack overflow detected|Segmentation fault|Killed$|"
-    r"uncaught exception:|libc\+\+abi:|.*: error while loading shared libraries:)", re.M
-)
 
 
 def ensure_verification(result: LeanVerifyResult) -> None:
     """Stop on transport/runtime errors, preserving tactic failures and timeouts."""
-    if not result.proved and _CRASH.search(result.raw_output):
+    if not result.proved and PROCESS_FAILURE.search(result.raw_output):
         raise RuntimeError("Lean process failure: " + result.raw_output[:400])
     for error in result.errors:
         message = error["message"]
@@ -85,7 +82,8 @@ def _check_environment() -> dict:
     if not version.startswith("Lean (version 4.15.0,"):
         raise RuntimeError("Unexpected Lean runtime: " + version)
     return dict(toolchain=_TOOLCHAIN, lean_version=version, mathlib_rev=_MATHLIB,
-                manifest_sha256=_MANIFEST, lakefile_sha256=_LAKEFILE)
+                manifest_sha256=_MANIFEST, lakefile_sha256=_LAKEFILE,
+                isolated_executables=runtime_digests())
 
 
 def preflight() -> dict:

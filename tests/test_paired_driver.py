@@ -171,3 +171,61 @@ def test_dependency_error_stops_before_next_turn(received, monkeypatch, tmp_path
     data = json.loads((tmp_path/"001-ha_hegel.json").read_text())
     assert data["received"]["response"]["text"] == "exact fixture"
     assert not data["attempts"]
+
+
+@pytest.mark.parametrize("kind", ["mixed", "wall", "heartbeat"])
+def test_verifier_timeout_recovery(received, monkeypatch, tmp_path, kind):
+    from pathlib import Path
+    from ha_hegel_b2 import lean_verifier as verifier
+
+    calls, params = received
+    checked = []
+
+    class Verifier:
+        def __init__(self, args, **kwargs):
+            self.path = args[-1]
+            checked.append(Path(self.path).read_bytes())
+            self.pid = 123456
+            self.returncode = None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def communicate(self, timeout=None):
+            if len(checked) > (2 if kind == "mixed" else 1):
+                self.returncode = 0
+                return "", None
+            if kind == "heartbeat":
+                self.returncode = 1
+                return f"{self.path}:4:8: error: maximum number of heartbeats exceeded\n", None
+            if timeout is not None:
+                raise verifier.subprocess.TimeoutExpired("synthetic", timeout)
+            self.returncode = -9
+            if kind == "mixed":
+                return ("note\n"*600 + "/deps/example.lean:13:8: error: brokenDependency\n"), None
+            return "", None
+
+    monkeypatch.setattr(verifier.os, "killpg", lambda *args: None)
+    monkeypatch.setattr(verifier.subprocess, "Popen", Verifier)
+    if kind == "mixed":
+        for _ in range(2):
+            with pytest.raises(RuntimeError, match="brokenDependency"):
+                runner.run_experiment(**params)
+            assert len(calls) == 1 and not (tmp_path/"summary.json").exists()
+            data = json.loads((tmp_path/"001-ha_hegel.json").read_text())
+            assert not data["attempts"] and data["received"]["turn"] == 1
+            assert data["received"]["response"]["usage"]["input_tokens"] == 1
+    summary = runner.run_experiment(**params)
+    expected = 40 if kind == "mixed" else 41
+    assert len(calls) == expected and not any("brokenDependency" in prompt for prompt in calls)
+    assert summary["arms"]["ha_hegel"]["usage"]["input_tokens"] == expected - 20
+    if kind == "mixed":
+        assert len(checked) == 42 and checked[0] == checked[1] == checked[2]
+    for group in ("primary", "eligible"):
+        result = summary["paired"][group]
+        assert result["lean_timeout_steps"]["ha_hegel"] == (
+            [] if kind == "mixed" else [[summary["theorem_ids"][0], 1]])
+        assert result["sign_p_two_sided"] == (1 if kind == "mixed" else None)

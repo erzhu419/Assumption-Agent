@@ -16,7 +16,7 @@ def digest(value):
 def protocol(mode, arms, turns, effort, cohort, *, paired=None):
     base = Path(__file__).parent
     inputs = ("runner", "checkpoint", "cohort", "doctrine_tree", "cli_client", "lean_verifier")
-    inputs += ("runtime_static", "paired", "paired_stats", "lean_preflight")
+    inputs += ("runtime_static", "paired", "paired_stats", "lean_preflight", "lean_box")
     return dict(schema=3, paired=paired, split="validation", mode=mode,
                 arms=list(arms), turns=turns, effort=effort,
                 problems=[dict(id=t["id"], sha256=digest(t)) for t in cohort],
