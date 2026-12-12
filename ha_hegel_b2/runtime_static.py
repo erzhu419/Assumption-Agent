@@ -17,7 +17,9 @@ TARGET = "x86_64-unknown-linux-musl"
 PINS = {
     "cli": "99202670099aab8856cd804db74b5398c44965763b3b36d368fe9a9f61d0d7fe",
     "real": "64e1e7e25161621c1730e0905117791f27b00094e9d5eacbd5f9a3124ccf986c",
-    "router": "03c67a7c1a9a207b05487fcfae070c3d8978b07b7d45e9584c1c330f3442b350",
+    "router": "b66147b286929e54070c4443f4599f4135a7964fd49e815f3771ccd7c206268e",
+    "account_router": "d3e20110e42ade28cde0a794fccb429d2c0c7a3b8bc20ab14d430ca34ba70ade",
+    "quota": "76eb75f7494330d2d3772d0bfb554afeda0714c8fe5dace5e18057bd22ef267b",
     "node": "e5207b0c9f178fe6b5caf8f5bab550b9f589a3f8e0e802165340e8bbf7f90927",
     "entry": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
     "npm": "83a738b190b2ed688bcceafb558106a599bb13e41551231a7511bd13cf78d321",
@@ -61,8 +63,10 @@ def inspect_runtime():
     package = node / "lib/node_modules/@openai/codex"
     linux = package / "node_modules/@openai/codex-linux-x64"
     layout = linux / "vendor" / TARGET
+    relay = home/"mine_code/Auto-claude-code-research-in-sleep/mcp-servers/web-md-relay"
     files = dict(cli=home/".local/bin/codex", real=home/".local/bin/codex-real",
-                 router=home/"mine_code/Auto-claude-code-research-in-sleep/mcp-servers/web-md-relay/codex_routed_bin.py",
+                 router=relay/"codex_routed_bin.py", account_router=relay/"codex_account_router.py",
+                 quota=relay/"codex_quota.py",
                  node=node/"bin/node", entry=package/"bin/codex.js", npm=package/"package.json",
                  linux_npm=linux/"package.json", elf=layout/"bin/codex")
     for key, path in files.items():
