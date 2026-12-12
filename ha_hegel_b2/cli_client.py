@@ -11,7 +11,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from time import monotonic
 
-from .runtime_static import MODEL, VERSION, inspect_runtime
+from .runtime_static import AB_EFFORT, AB_MODEL, MODEL, VERSION, inspect_runtime
 
 ACCOUNT = "zl701465"
 USAGE_KEYS = ("input_tokens", "cached_input_tokens", "output_tokens", "reasoning_output_tokens")
@@ -105,24 +105,39 @@ def _config_args(directory: Path, effort: str, catalog: dict) -> list[str]:
             for flag in ("-c", setting)]
 
 
+def _catalog_overrides(entry):
+    # Some internal ELF fields are absent from the CLI's serialized model schema.
+    # Only request those two fields if advertised. Compare the full result exactly.
+    optional = {"prefer_websockets", "supports_parallel_tool_calls"}
+    return {key: value for key, value in _TOOL_CAPABILITIES.items()
+            if key not in optional or key in entry}
+
+
+def _check_binding(model: str, effort: str) -> None:
+    if model == AB_MODEL and effort == AB_EFFORT:
+        return
+    if model == MODEL and effort in {"low", "medium"}:
+        return
+    raise ValueError("Unregistered model and effort combination")
+
+
 @lru_cache(maxsize=1)
-def _checked_catalog(effort: str) -> dict:
+def _checked_catalog(effort: str, model: str = MODEL) -> dict:
     """Build and verify the effective tool-free catalog in a fresh offline home."""
-    if effort not in {"low", "medium"}:
-        raise ValueError("Codex effort must be low or medium")
+    _check_binding(model, effort)
     with TemporaryDirectory(prefix="ha-hegel-b2-pin-") as directory:
         root = Path(directory)
         for binary in (_REAL, _CLI):
             if _offline(root, "--version", binary=binary).strip() != _VERSION:
                 raise RuntimeError(f"HA-Hegel requires {_VERSION} on both CLI paths")
         models = json.loads(_offline(root, "debug", "models", "--bundled"))["models"]
-        matches = [model for model in models if model["slug"] == MODEL]
+        matches = [entry for entry in models if entry["slug"] == model]
         if len(matches) != 1:
-            raise RuntimeError(f"Expected one bundled entry for {MODEL}")
+            raise RuntimeError(f"Expected one bundled entry for {model}")
         bundled = matches[0]
         if effort not in {v["effort"] for v in bundled["supported_reasoning_levels"]}:
             raise RuntimeError(f"Bundled model lacks {effort} effort")
-        catalog = {"models": [bundled | _TOOL_CAPABILITIES]}
+        catalog = {"models": [bundled | _catalog_overrides(bundled)]}
         args = _config_args(root, effort, catalog)
         startup = json.loads(_offline(root, "--strict-config", *args, "app-server", "--print-startup-config"))
         if startup.get("appServerVersion") != VERSION:
@@ -133,36 +148,37 @@ def _checked_catalog(effort: str) -> dict:
     return catalog
 
 
-def _static_gate() -> dict:
-    evidence = inspect_runtime()
-    if (evidence["version"] != VERSION or evidence["model"] != MODEL
-            or evidence["medium_supported"] is not True):
+def _static_gate(model: str = MODEL) -> dict:
+    evidence = inspect_runtime() if model == MODEL else inspect_runtime(model)
+    support_key = "medium_supported" if model == MODEL else "ultra_supported"
+    if (evidence["version"] != VERSION or evidence["model"] != model
+            or evidence[support_key] is not True):
         raise RuntimeError("CLI package does not match the study pin")
     return evidence
 
 
-def validate_cli_pin(effort: str = "medium") -> dict:
+def validate_cli_pin(effort: str = "medium", *, model: str = MODEL) -> dict:
     """Run both static distribution checks and offline CLI checks before each study."""
+    _check_binding(model, effort)
     _checked_catalog.cache_clear()
-    static = _static_gate()
-    _checked_catalog(effort)
-    return dict(version=_VERSION, model=MODEL, effort=effort, account=ACCOUNT,
+    static = _static_gate(model)
+    catalog = _checked_catalog(effort, model)
+    return dict(version=_VERSION, model=model, effort=effort, account=ACCOUNT,
                 distribution=static["digests"], bundled_model_sha256=static["model_sha256"],
-                catalog_tool_overrides=dict(_TOOL_CAPABILITIES), request_max_retries=0,
+                catalog_tool_overrides=_catalog_overrides(catalog["models"][0]), request_max_retries=0,
                 stream_max_retries=0, supports_websockets=False)
 
 
 def live_response(prompt: str, *, model: str = MODEL, effort: str = "medium",
                   timeout: float = 300) -> LLMResponse:
     assert model != "gpt-6.2-astra", "gpt-6.2-astra is prohibited"
-    if model != MODEL:
-        raise ValueError(f"Only {MODEL} is configured for HA-Hegel")
+    _check_binding(model, effort)
     if timeout <= 0:
         raise ValueError("Codex timeout must be positive")
     # Reject package drift between turns and require a successful offline check
     # even if this client is called directly outside the study runner.
-    _static_gate()
-    catalog = _checked_catalog(effort)
+    _static_gate(model)
+    catalog = _checked_catalog(effort, model)
     if _ACCOUNT_HOME.is_symlink() or not (_ACCOUNT_HOME / "auth.json").is_file():
         raise RuntimeError(f"Pinned Codex account {ACCOUNT} is unavailable")
 
@@ -171,10 +187,11 @@ def live_response(prompt: str, *, model: str = MODEL, effort: str = "medium",
         work, pool = root / "work", root / "accounts"
         work.mkdir()
         pool.mkdir()
+        # A singleton pool restricts identity without bypassing strict quota admission.
         (pool / ACCOUNT).symlink_to(_ACCOUNT_HOME, target_is_directory=True)
         env = {key: os.environ[key] for key in _PROXY_KEYS if key in os.environ}
         env.update(HOME=str(_HOST_HOME), PATH=_PATH, LANG="C.UTF-8", CODEX_ACCOUNTS_ROOT=str(pool),
-                   CODEX_ROUTER_ACCOUNT=ACCOUNT, CODEX_ROUTER_BACKUP_AUTO_REDEEM="0",
+                   CODEX_ROUTER_BACKUP_AUTO_REDEEM="0",
                    CODEX_ROUTER_TERM_GRACE_SEC="0.2")
         last = work / "last-message.txt"
         command = [str(_CLI), "exec", "--strict-config", "--model", model, *_config_args(root, effort, catalog),

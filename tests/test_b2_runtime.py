@@ -28,7 +28,7 @@ def runtime(monkeypatch):
         versions={cc._CLI: "0.177.3", cc._REAL: "0.177.3"},
         startup="0.177.3", drift=False, calls=[],
         bundled=[dict(slug="gpt-6.2-sol", supported_reasoning_levels=[{"effort": "medium"}],
-                      tool_mode="code_mode_only", prefer_websockets=True,
+                      tool_mode="code_mode_only", prefer_websockets=True, supports_parallel_tool_calls=True,
                       experimental_supported_tools=["clock"], shell_type="shell_command")],
     )
 

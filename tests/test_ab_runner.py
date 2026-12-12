@@ -11,7 +11,7 @@ USAGE = dict(input_tokens=10, cached_input_tokens=3, output_tokens=6, reasoning_
 
 
 def response(text, *, effort):
-    assert effort == "medium"
+    assert effort == "ultra"
     return LLMResponse("original", USAGE, 0.)
 
 
@@ -46,8 +46,9 @@ def bench(tmp_path):
                  order=orders[row["id"]])
         t["first"] = {k: panel.fingerprint(panel.prompt(row, t, k, [])) for k in panel.ARMS}
         ts.append(t)
-    config = cp.protocol("live", panel.ARMS, 4, "medium", rows,
-                         paired=dict(targets=ts, turns=4, calls=160, effort="medium"))
+    config = cp.protocol("live", panel.ARMS, 4, "ultra", rows,
+                         paired=dict(targets=ts, turns=4, calls=160, effort="ultra",
+                                     model="gpt-6.3-astra", account="zl701465"))
     config["source"] = "synthetic"
     return tmp_path, config, rows, []
 
@@ -81,16 +82,21 @@ def test_pending_never_resent(bench):
         run._execute(*bench, forbidden, forbidden)
 
 
-def test_recover_received(bench):
+def test_recover_received(bench, monkeypatch):
     n = 0
     def request(text, **kw):
         nonlocal n
         n += 1
         return response(text, **kw)
-    def broken(*_):
-        return LeanVerifyResult(False, False, [], 0, "bwrap: failure")
-    with pytest.raises(RuntimeError):
-        run._execute(*bench, request, broken)
+    save = cp.save
+    def stop(path, record):
+        save(path, record)
+        if "received" in record:
+            raise RuntimeError("after response")
+    with monkeypatch.context() as context:
+        context.setattr(cp, "save", stop)
+        with pytest.raises(RuntimeError, match="after response"):
+            run._execute(*bench, request, forbidden)
     assert n == 1
     result = run._execute(*bench, request, yes)
     assert n == 40 and result["recovered"] == [1] and not result["uninterrupted_timing"]
@@ -104,17 +110,22 @@ def edit(monkeypatch):
     monkeypatch.setattr(run.local_retry, "propose", direct)
 
 
-def test_repair_checkpoint(bench, edit):
+def test_repair_checkpoint(bench, edit, monkeypatch):
     tried = []
+    save = cp.save
+    def stop(path, record):
+        save(path, record)
+        if record.get("received", {}).get("original", {}).get("candidate"):
+            raise RuntimeError("before repair")
     def verify(h, s, body):
         tried.append(body)
-        if body == "original":
-            return no()
-        assert body == "direct"
-        raise RuntimeError
-    with pytest.raises(RuntimeError):
-        run._execute(*bench, response, verify)
-    assert tried[-2:] == ["original", "direct"]
+        assert body == "original"
+        return no()
+    with monkeypatch.context() as context:
+        context.setattr(cp, "save", stop)
+        with pytest.raises(RuntimeError, match="before repair"):
+            run._execute(*bench, response, verify)
+    assert tried[-1] == "original"
     def second(h,s,body):
         tried.append(body)
         return yes() if body == "direct" else no()
@@ -245,4 +256,74 @@ def test_paired_proof_provenance(bench, edit):
     a["proof_body"] = "original"
     cp.save(path, record)
     with pytest.raises(ValueError, match="proof outcome"):
+        run._execute(*bench, forbidden, forbidden)
+
+
+def test_campaign_entry_binds_account_model_and_effort(bench, monkeypatch):
+    directory, config, rows, names = bench
+    requests = []
+    monkeypatch.setattr(paired, "LIVE_DIR", directory)
+    monkeypatch.setattr(paired, "require_review", lambda: "fixture")
+    monkeypatch.setattr(panel, "load", lambda: (rows, config["paired"]))
+    monkeypatch.setattr(run, "catalogue", lambda: names)
+    monkeypatch.setattr(run.lean_preflight, "preflight", lambda: {"local": True})
+    monkeypatch.setattr(run.lean_verifier, "verify_proof", yes)
+
+    def pin(effort, *, model):
+        assert (effort, model) == ("ultra", "gpt-6.3-astra")
+        return dict(model=model, effort=effort, account="zl701465")
+
+    def request(prompt, *, model, effort):
+        requests.append((model, effort))
+        return response(prompt, effort=effort)
+
+    monkeypatch.setattr(run.cli_client, "validate_cli_pin", pin)
+    monkeypatch.setattr(run.cli_client, "live_response", request)
+    result = run.run()
+    assert result["calls"] == 40
+    assert requests == [("gpt-6.3-astra", "ultra")] * 40
+    assert result == run.run()
+    assert len(requests) == 40
+
+
+@pytest.mark.parametrize("field,other", [
+    ("model", "gpt-6.2-sol"), ("effort", "medium"), ("account", "unregistered")])
+def test_runtime_mismatch_cannot_consume_a_call(bench, field, other):
+    directory, cfg, *_ = bench
+    cfg.update(source="live", runtime=dict(model="gpt-6.3-astra", effort="ultra", account="zl701465"))
+    cfg["runtime"][field] = other
+    with pytest.raises(ValueError, match="binding"):
+        run._execute(*bench, forbidden, forbidden)
+    assert not (directory/"charged.json").exists()
+
+
+@pytest.mark.parametrize("phase", ["original", "repair"])
+def test_no_repeat_after_timeout_before_checkpoint(bench, edit, phase, monkeypatch):
+    save = cp.save
+    timed_out = []
+    def verify(h, s, body):
+        v = no()
+        if body == ("original" if phase == "original" else "direct"):
+            timed_out.append(body)
+            v.timed_out = True
+        return v
+    def fail_next_save(path, record):
+        if timed_out:
+            raise OSError("interrupted save")
+        save(path, record)
+    with monkeypatch.context() as context:
+        context.setattr(cp, "save", fail_next_save)
+        with pytest.raises(OSError, match="interrupted save"):
+            run._execute(*bench, response, verify)
+    assert len(timed_out) == 1
+    with pytest.raises(ValueError, match="reconcile"):
+        run._execute(*bench, forbidden, forbidden)
+
+
+def test_no_repeat_after_infra_failure(bench):
+    def broken(*_):
+        return LeanVerifyResult(False, False, [], 0, "bwrap: failure")
+    with pytest.raises(RuntimeError, match="process failure"):
+        run._execute(*bench, response, broken)
+    with pytest.raises(ValueError, match="reconcile"):
         run._execute(*bench, forbidden, forbidden)

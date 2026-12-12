@@ -23,7 +23,7 @@ def forbidden(*args, **kwargs):
 
 
 @pytest.fixture
-def router(tmp_path, monkeypatch):
+def router(tmp_path, monkeypatch, scenario):
     if not ROOT.is_dir():
         pytest.skip("Installed B2 router required")
     monkeypatch.chdir(tmp_path)
@@ -34,8 +34,10 @@ def router(tmp_path, monkeypatch):
     for name, pin in HASHES.items():
         assert sha256((ROOT/(name+".py")).read_bytes()).hexdigest() == pin
     with patch.dict(os.environ, {"HOME":str(tmp_path), "CODEX_ACCOUNTS_ROOT":str(tmp_path/"pool"),
-                                 "CODEX_ROUTER_ACCOUNT":"solo", "CODEX_ROUTER_BACKUP_AUTO_REDEEM":"0"},
+                                 "CODEX_ROUTER_BACKUP_AUTO_REDEEM":"0"},
                     clear=True), patch.dict(sys.modules):
+        if scenario == "positive":
+            os.environ["CODEX_ROUTER_ACCOUNT"] = "solo"
         route = importlib.import_module("codex_routed_bin")
         for name in HASHES:
             assert Path(sys.modules[name].__file__).resolve() == (ROOT/(name+".py")).resolve()
@@ -46,15 +48,20 @@ def router(tmp_path, monkeypatch):
         monkeypatch.setattr(account, "_execute_redeem_tx_unlocked", forbidden)
         def fake_profiles(root, **kw):
             assert root == tmp_path/"pool"
+            primary = 100 if scenario in ("primary_empty", "credits_only") else 1
+            secondary = 100 if scenario == "secondary_empty" else 1
             snaps = [account.AccountSnapshot(name, str(home), name+"@example.invalid", "pro", name,
-                                            True, 1, 300, 2147483647, 1, 10080, 2147483647)
+                                            True, primary, 300, 2147483647, secondary, 10080, 2147483647,
+                                            credits_balance=5 if scenario == "credits_only" else None)
                      for name, home in account.discover_accounts(root)]
             return snaps, {s.alias:0 for s in snaps}
         monkeypatch.setattr(account, "_probe_all_with_generations", fake_profiles)
         yield route
 
 
-@pytest.mark.parametrize("scenario", ["normal", "pre_quota", "post_quota", "failed", "none", "positive"])
+@pytest.mark.parametrize("scenario", [
+    "normal", "pre_quota", "post_quota", "failed", "none", "positive",
+    "primary_empty", "secondary_empty", "credits_only"])
 def test_one_profile_contract(router, tmp_path, monkeypatch, scenario):
     # The extra dummy in the positive control is never available to B2.
     for profile in ([] if scenario == "none" else
@@ -85,7 +92,7 @@ def test_one_profile_contract(router, tmp_path, monkeypatch, scenario):
         emit(dict(type="turn.failed", error=dict(code=error)))
         return 1, None
     monkeypatch.setattr(router, "_run_once", simulate)
-    args = ["exec", "--strict-config", "--model", cc.MODEL, *cc._config_args(tmp_path, "medium", {}),
+    args = ["exec", "--strict-config", "--model", cc.AB_MODEL, *cc._config_args(tmp_path, "ultra", {}),
             "--sandbox", "read-only", "--ephemeral", "--ignore-user-config", "--ignore-rules",
             "--skip-git-repo-check", "--output-last-message", str(tmp_path/"last"), "--json", "-"]
     stdin = io.TextIOWrapper(io.BytesIO(b"synthetic"))
@@ -95,8 +102,10 @@ def test_one_profile_contract(router, tmp_path, monkeypatch, scenario):
     stderr = err.buffer.getvalue().decode()
     stdout = out.buffer.getvalue().decode()
     assert "BACKUP_AUTO_REDEEM" not in stderr
-    if scenario == "none":
-        assert rc and not attempts
+    if scenario in ("none", "primary_empty", "secondary_empty", "credits_only"):
+        assert rc and not attempts and not cc._ROUTE.findall(stderr), stderr
+        if scenario != "none":
+            assert "sufficient free headroom" in stderr, stderr
         return
     expected = ["solo","extra"] if scenario == "positive" else ["solo"]
     assert attempts == expected, stderr

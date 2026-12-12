@@ -1,5 +1,6 @@
 """Serial B2 memory × repair campaign. Only run() can start the live study."""
 from dataclasses import asdict
+from functools import partial
 from hashlib import sha256
 import json
 from math import isfinite
@@ -121,6 +122,8 @@ def _same_key(a, key):
 
 
 def _replay(row, target, record, names, ordinal):
+    if "verification_in_progress" in record:
+        raise ValueError("Interrupted Lean check, reconcile its verdict and cost before continuing")
     arm = record["arm"]
     prior = []
     for a in record["attempts"]:
@@ -164,21 +167,31 @@ def _turn(path, record, row, target, names, request, verify, ordinal):
         # A pending turn is never retried automatically, even after a client exception.
         cp.save(path, dict(record, pending_turn=key["turn"], pending_prompt_sha256=key["prompt_sha256"]))
         cp.write_json(path.parent/"charged.json", dict(count=ordinal, protocol=record["protocol_sha256"]))
-        reply = asdict(request(text, effort="medium"))
+        reply = asdict(request(text, effort=panel.AB_EFFORT))
         rec = dict(**key, response=reply, wall_seconds=monotonic()-start)
         record["received"] = rec
         cp.save(path, record)
         prior_wall = 0.
     reply = rec["response"]
     _validate_response(reply)
+
+    # The next completed checkpoint replaces this marker. A timeout or other
+    # verdict lost between Lean returning and that write must never be retried.
+    def guarded_verify(header, statement, body):
+        phase = "repair" if "original" in rec else "original"
+        marker = dict(phase=phase, ordinal=ordinal, turn=key["turn"],
+                      body_sha256=panel.fingerprint(body))
+        cp.save(path, dict(record, verification_in_progress=marker))
+        return verify(header, statement, body)
+
     if "original" not in rec:
-        rec["original"] = _original(row, arm, reply["text"], names, verify)
+        rec["original"] = _original(row, arm, reply["text"], names, guarded_verify)
         rec["wall_seconds"] = prior_wall + (monotonic()-start)
         cp.save(path, record)
     original = rec["original"]
     repair, seconds = None, 0.
     if original["candidate"]:
-        repair, seconds = _verify(row, original["candidate"]["body"], verify)
+        repair, seconds = _verify(row, original["candidate"]["body"], guarded_verify)
     seq.append(dict(**key, response=reply["text"], usage=reply["usage"],
                     elapsed_sec=reply["elapsed_sec"], **original,
                     repair_verification=repair, repair_seconds=seconds,
@@ -206,9 +219,14 @@ def _execute(directory, config, rows, names, request, verify):
     design = config["paired"]
     targets = design["targets"]
     if (len(rows) != panel.N or config["turns"] != panel.TURNS or design["calls"] != 160
-            or config["arms"] != list(panel.ARMS) or config["effort"] != "medium"
+            or config["arms"] != list(panel.ARMS) or config["effort"] != panel.AB_EFFORT
+            or (design.get("model"), design.get("account")) != (panel.AB_MODEL, panel.ACCOUNT)
             or design["turns"] != config["turns"] or design["effort"] != config["effort"]):
         raise ValueError("Unexpected campaign dimensions")
+    if config["source"] == "live":
+        for key in ("model", "account", "effort"):
+            if config["runtime"][key] != design[key]:
+                raise ValueError("CLI binding differs from the frozen campaign")
     order = panel.orders([r["id"] for r in rows])
     jobs = []
     for i, (row, target) in enumerate(zip(rows, targets, strict=True), 1):
@@ -271,15 +289,16 @@ def run():
     paired.bind_campaign(directory)
     rows, design = panel.load()
     names = catalogue()
-    config = cp.protocol("live", panel.ARMS, panel.TURNS, "medium", rows, paired=design)
+    config = cp.protocol("live", panel.ARMS, panel.TURNS, panel.AB_EFFORT, rows, paired=design)
     for module in ("ab_runner", "ab_panel", "ab_metrics", "ab_decision",
                    "local_retry", "diagnostic_repair", "one_check"):
         config["code"][module] = sha256(Path(__file__).with_name(module+".py").read_bytes()).hexdigest()
     config["source"] = "live"
     config["reviewed_head"] = paired.require_review()
     config["lean"] = lean_preflight.preflight()
-    config["runtime"] = cli_client.validate_cli_pin("medium")
-    return _execute(directory, config, rows, names, cli_client.live_response, lean_verifier.verify_proof)
+    config["runtime"] = cli_client.validate_cli_pin(panel.AB_EFFORT, model=panel.AB_MODEL)
+    request = partial(cli_client.live_response, model=panel.AB_MODEL)
+    return _execute(directory, config, rows, names, request, lean_verifier.verify_proof)
 
 
 if __name__ == "__main__":

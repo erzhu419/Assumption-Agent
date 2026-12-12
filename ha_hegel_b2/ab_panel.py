@@ -5,10 +5,11 @@ from pathlib import Path
 
 from . import cohort, doctrine_tree as dt, local_retry, paired
 from .checkpoint import digest
+from .cli_client import AB_EFFORT, AB_MODEL, ACCOUNT
 from .runner import _prompt
 
 PANEL = Path(__file__).with_name("ab_panel.json")
-PANEL_SHA = "f9d126900eb76de0edad9a903f6bb4a503c33082abdbc85a6f8483952750a165"
+PANEL_SHA = "86eca428d96f008444697c2b43cafcae304e997a60c580987f55bb73135c592d"
 ARMS = ("M0R0", "M0R1", "M1R1", "M1R0")
 HEADER = "\n\nExamples from earlier verified proofs (may not apply here):"
 TURNS = 4
@@ -96,15 +97,16 @@ def build_manifest():
         t = dict(id=row["id"], sha256=digest(row), order=order[row["id"]], lines=hints, named=name)
         t["first"] = {arm: fingerprint(prompt(row, t, arm, [])) for arm in ARMS}
         targets.append(t)
-    return dict(design="B2-memory-repair-v1", cache=legacy["cache"], prior=paired.PANEL_SHA,
+    return dict(design="B2-memory-repair-astra-v2", cache=legacy["cache"], prior=paired.PANEL_SHA,
                 excluded=digest([r["id"] for r in excluded]), pilot_receipts=digest(receipts),
                 library=legacy["library"], catalogue=local_retry.CATALOGUE, targets=targets,
-                calls=N*len(ARMS)*TURNS, turns=TURNS, effort="medium")
+                calls=N*len(ARMS)*TURNS, turns=TURNS, effort=AB_EFFORT, model=AB_MODEL, account=ACCOUNT)
 
 
 def load():
     spec = json.loads(PANEL.read_text(encoding="utf-8"))
     if (digest(spec) != PANEL_SHA or spec["calls"] != 160 or spec["turns"] != TURNS
+            or (spec["model"], spec["effort"], spec["account"]) != (AB_MODEL, AB_EFFORT, ACCOUNT)
             or spec["catalogue"] != local_retry.CATALOGUE or spec["prior"] != paired.PANEL_SHA
             or sha256(cohort.CACHE_PATH.read_bytes()).hexdigest() != spec["cache"]):
         raise ValueError("Frozen campaign inputs changed")

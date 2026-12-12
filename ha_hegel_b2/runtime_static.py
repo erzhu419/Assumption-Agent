@@ -13,6 +13,9 @@ import re
 
 VERSION = "0.177.3"
 MODEL = "gpt-6.2-sol"
+AB_MODEL = "gpt-6.3-astra"
+AB_EFFORT = "ultra"
+AB_MODEL_SHA = "f018ebb6fe10a8083d7f69d6af7050b9ee318303f6704a3d3b575fb98888e4b6"
 TARGET = "x86_64-unknown-linux-musl"
 PINS = {
     "cli": "99202670099aab8856cd804db74b5398c44965763b3b36d368fe9a9f61d0d7fe",
@@ -42,8 +45,17 @@ def _check_file(path, key):
     _require(h.hexdigest() == PINS[key], key)
 
 
-def _embedded_model(path):
-    marker = rb'\{\s*"slug"\s*:\s*"' + re.escape(MODEL.encode()) + b'"'
+def _binding(model):
+    if model == MODEL:
+        return MODEL_SHA, "medium"
+    if model == AB_MODEL:
+        return AB_MODEL_SHA, AB_EFFORT
+    raise ValueError("Model outside the registered experiments")
+
+
+def _embedded_model(path, model=MODEL):
+    expected, effort = _binding(model)
+    marker = rb'\{\s*"slug"\s*:\s*"' + re.escape(model.encode()) + b'"'
     with path.open("rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as src:
         _require(src[:4] == b"\x7fELF", "ELF header")
         starts = [m.start() for m in re.finditer(marker, src)]
@@ -51,13 +63,14 @@ def _embedded_model(path):
         start = starts[0]
         item, _ = json.JSONDecoder().raw_decode(src[start:start+524288].decode(errors="replace"))
     raw = json.dumps(item, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
-    _require(sha256(raw).hexdigest() == MODEL_SHA, "bundled model")
-    _require(item["slug"] == MODEL and
-             "medium" in {v["effort"] for v in item["supported_reasoning_levels"]}, "medium")
+    _require(sha256(raw).hexdigest() == expected, "bundled model")
+    _require(item["slug"] == model and
+             effort in {v["effort"] for v in item["supported_reasoning_levels"]}, effort)
     return item
 
 
-def inspect_runtime():
+def inspect_runtime(model=MODEL):
+    expected, effort = _binding(model)
     home = Path(pwd.getpwuid(os.getuid()).pw_dir)
     node = home / ".nvm/versions/node/v22.17.1"
     package = node / "lib/node_modules/@openai/codex"
@@ -86,13 +99,13 @@ def inspect_runtime():
              "npm:@openai/codex@"+platform["version"], "npm platform")
     _require((spec["layoutVersion"], spec["version"], spec["target"], spec["entrypoint"]) ==
              (1, VERSION, TARGET, "bin/codex"), "layout")
-    item = _embedded_model(files["elf"])
+    item = _embedded_model(files["elf"], model)
     fields = ("prefer_websockets", "tool_mode", "shell_type", "apply_patch_tool_type",
               "experimental_supported_tools", "supports_search_tool", "multi_agent_version",
               "node_repl_disabled")
-    return dict(version=VERSION, node="22.17.1", model=MODEL, medium_supported=True,
+    return dict(version=VERSION, node="22.17.1", model=model, **{effort+"_supported": True},
                 bundled_defaults={key: item[key] for key in fields}, digests=dict(PINS),
-                model_sha256=MODEL_SHA, mode="static_only", effective_runtime_verified=False)
+                model_sha256=expected, mode="static_only", effective_runtime_verified=False)
 
 
 if __name__ == "__main__":
