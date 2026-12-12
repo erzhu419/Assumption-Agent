@@ -139,3 +139,35 @@ def test_lean_timeout_flagged(received, monkeypatch):
     assert len(calls) == 160 and primary["n"] == 20
     assert primary["sign_p_two_sided"] is None
     assert [len(s) for s in primary["lean_timeout_steps"].values()] == [80, 80]
+
+
+def test_dependency_error_stops_before_next_turn(received, monkeypatch, tmp_path):
+    from ha_hegel_b2 import lean_verifier
+
+    calls, params = received
+
+    class Lake:
+        def __init__(self, args, **kwargs):
+            self.source = args[-1]
+            self.returncode = 1
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def communicate(self, **kwargs):
+            dep = "/stage/.lake/packages/mathlib/lakefile.lean"
+            output = (f"{self.source}:4:8: error: unknown identifier 'fixture'\n"
+                      f"{dep}:13:8: error: unknown identifier 'brokenDependency'\n")
+            return output, None
+
+    monkeypatch.setattr(lean_verifier.subprocess, "Popen", Lake)
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="External Lean diagnostic"):
+            runner.run_experiment(**params)
+    assert len(calls) == 1 and not (tmp_path/"summary.json").exists()
+    data = json.loads((tmp_path/"001-ha_hegel.json").read_text())
+    assert data["received"]["response"]["text"] == "exact fixture"
+    assert not data["attempts"]

@@ -28,7 +28,7 @@ _COMMAND = re.compile(
     r"register_builtin_option|init_quot)(?![\w'])"
 )
 _DIAGNOSTIC = re.compile(
-    r"(?m)^(?:[^\n]+?:(?P<line>\d+):(?P<col>\d+): )?"
+    r"(?m)^(?:(?P<source>[^\n]+?):(?P<line>\d+):(?P<col>\d+): )?"
     r"(?P<severity>error|warning|info):[ \t]*(?P<message>[^\n]*)"
 )
 
@@ -142,6 +142,11 @@ def _run_lean(
         if diagnostic["severity"] == "warning":
             warnings.append(diagnostic["message"].rstrip())
         elif diagnostic["severity"] == "error":
+            if diagnostic["source"] and diagnostic["source"] != str(path):
+                # An error in another file is not a diagnosis of the generated proof.
+                errors.append(_error(None, None, "External Lean diagnostic: " +
+                                     diagnostic["source"] + ": " + message, "infrastructure"))
+                continue
             line, col = (int(diagnostic[name]) if diagnostic[name] else None for name in ("line", "col"))
             errors.append(_error(line, col, message))
     # Lean uses status 1 for source diagnostics. Preserve abnormal process exits
