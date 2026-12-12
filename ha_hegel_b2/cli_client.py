@@ -11,10 +11,11 @@ import subprocess
 from tempfile import TemporaryDirectory
 from time import monotonic
 
-MODEL = "gpt-6.2-sol"
+from .runtime_static import MODEL, VERSION, inspect_runtime
+
 ACCOUNT = "zl701465"
 USAGE_KEYS = ("input_tokens", "cached_input_tokens", "output_tokens", "reasoning_output_tokens")
-_VERSION = "codex-cli 0.174.0"
+_VERSION = f"codex-cli {VERSION}"
 _HOST_HOME = Path(pwd.getpwuid(os.getuid()).pw_dir)
 _CLI = _HOST_HOME / ".local/bin/codex"
 _REAL = _CLI.with_name("codex-real")
@@ -24,10 +25,11 @@ _ROUTE = re.compile(r"\[codex-router\]\s+routed to\s+(\S+)\s*\(")
 _PROXY_KEYS = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
                "http_proxy", "https_proxy", "all_proxy", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR")
 
-# CLI 0.174.0 gives model.tool_mode priority over the code-mode feature flags.
+# Override bundled code mode as well as disabling individual tools and transports.
 _TOOL_CAPABILITIES = dict(tool_mode="direct", shell_type="disabled", apply_patch_tool_type=None,
                           experimental_supported_tools=[], supports_search_tool=False,
-                          multi_agent_version="disabled", node_repl_disabled=True)
+                          multi_agent_version="disabled", node_repl_disabled=True,
+                          prefer_websockets=False, supports_parallel_tool_calls=False)
 _DISABLED_FEATURES = """
 shell_tool unified_exec apps browser_use image_generation computer_use hooks multi_agent
 multi_agent_v2 goals memories sleep_tool code_mode code_mode_only code_mode_host view_image
@@ -95,40 +97,57 @@ def _offline(directory: Path, *args: str, binary: Path = _REAL) -> str:
     ).stdout
 
 
-@lru_cache(maxsize=1)
-def _catalog() -> dict:
-    with TemporaryDirectory(prefix="ha-hegel-b2-catalog-") as directory:
-        root = Path(directory)
-        if _offline(root, "--version").strip() != _VERSION:
-            raise RuntimeError(f"HA-Hegel requires {_VERSION}")
-        models = json.loads(_offline(root, "debug", "models", "--bundled"))["models"]
-    bundled = next(model for model in models if model["slug"] == MODEL)
-    return {"models": [bundled | _TOOL_CAPABILITIES]}
-
-
-def _config_args(directory: Path, effort: str) -> list[str]:
-    if effort not in {"low", "medium"}:
-        raise ValueError("Codex effort must be low or medium")
+def _config_args(directory: Path, effort: str, catalog: dict) -> list[str]:
     catalog_path = directory / "model-catalog.json"
-    catalog_path.write_text(json.dumps(_catalog()), encoding="utf-8")
+    catalog_path.write_text(json.dumps(catalog), encoding="utf-8")
     return [flag for setting in (f'model_reasoning_effort="{effort}"', *CLI_OVERRIDES,
                                  f"model_catalog_json={json.dumps(str(catalog_path))}")
             for flag in ("-c", setting)]
 
 
-def validate_cli_pin(effort: str = "medium") -> dict:
-    """Verify the routed binary version and effective catalog without inference."""
+@lru_cache(maxsize=1)
+def _checked_catalog(effort: str) -> dict:
+    """Build and verify the effective tool-free catalog in a fresh offline home."""
+    if effort not in {"low", "medium"}:
+        raise ValueError("Codex effort must be low or medium")
     with TemporaryDirectory(prefix="ha-hegel-b2-pin-") as directory:
         root = Path(directory)
-        version = _offline(root, "--version", binary=_CLI).strip()
-        args = _config_args(root, effort)
+        for binary in (_REAL, _CLI):
+            if _offline(root, "--version", binary=binary).strip() != _VERSION:
+                raise RuntimeError(f"HA-Hegel requires {_VERSION} on both CLI paths")
+        models = json.loads(_offline(root, "debug", "models", "--bundled"))["models"]
+        matches = [model for model in models if model["slug"] == MODEL]
+        if len(matches) != 1:
+            raise RuntimeError(f"Expected one bundled entry for {MODEL}")
+        bundled = matches[0]
+        if effort not in {v["effort"] for v in bundled["supported_reasoning_levels"]}:
+            raise RuntimeError(f"Bundled model lacks {effort} effort")
+        catalog = {"models": [bundled | _TOOL_CAPABILITIES]}
+        args = _config_args(root, effort, catalog)
         startup = json.loads(_offline(root, "--strict-config", *args, "app-server", "--print-startup-config"))
+        if startup.get("appServerVersion") != VERSION:
+            raise RuntimeError("Codex app server version mismatch")
         effective = json.loads(_offline(root, *args, "debug", "models"))
-        if version != _VERSION or startup.get("appServerVersion") != _VERSION.split()[-1]:
-            raise RuntimeError("Routed Codex CLI version mismatch")
-        if effective["models"] != _catalog()["models"]:
+        if effective.get("models") != catalog["models"]:
             raise RuntimeError("Codex CLI did not select the tool-disabled model catalog")
-    return dict(version=version, model=MODEL, effort=effort, account=ACCOUNT,
+    return catalog
+
+
+def _static_gate() -> dict:
+    evidence = inspect_runtime()
+    if (evidence["version"] != VERSION or evidence["model"] != MODEL
+            or evidence["medium_supported"] is not True):
+        raise RuntimeError("CLI package does not match the study pin")
+    return evidence
+
+
+def validate_cli_pin(effort: str = "medium") -> dict:
+    """Run both static distribution checks and offline CLI checks before each study."""
+    _checked_catalog.cache_clear()
+    static = _static_gate()
+    _checked_catalog(effort)
+    return dict(version=_VERSION, model=MODEL, effort=effort, account=ACCOUNT,
+                distribution=static["digests"], bundled_model_sha256=static["model_sha256"],
                 catalog_tool_overrides=dict(_TOOL_CAPABILITIES), request_max_retries=0,
                 stream_max_retries=0, supports_websockets=False)
 
@@ -140,6 +159,10 @@ def live_response(prompt: str, *, model: str = MODEL, effort: str = "medium",
         raise ValueError(f"Only {MODEL} is configured for HA-Hegel")
     if timeout <= 0:
         raise ValueError("Codex timeout must be positive")
+    # Reject package drift between turns and require a successful offline check
+    # even if this client is called directly outside the study runner.
+    _static_gate()
+    catalog = _checked_catalog(effort)
     if _ACCOUNT_HOME.is_symlink() or not (_ACCOUNT_HOME / "auth.json").is_file():
         raise RuntimeError(f"Pinned Codex account {ACCOUNT} is unavailable")
 
@@ -154,7 +177,7 @@ def live_response(prompt: str, *, model: str = MODEL, effort: str = "medium",
                    CODEX_ROUTER_ACCOUNT=ACCOUNT, CODEX_ROUTER_BACKUP_AUTO_REDEEM="0",
                    CODEX_ROUTER_TERM_GRACE_SEC="0.2")
         last = work / "last-message.txt"
-        command = [str(_CLI), "exec", "--strict-config", "--model", model, *_config_args(root, effort),
+        command = [str(_CLI), "exec", "--strict-config", "--model", model, *_config_args(root, effort, catalog),
                    "--sandbox", "read-only", "--ephemeral", "--ignore-user-config", "--ignore-rules",
                    "--skip-git-repo-check", "--output-last-message", str(last), "--json", "-"]
         start = monotonic()

@@ -3,11 +3,12 @@
 import argparse
 from dataclasses import asdict
 from functools import cache
-import json
+from hashlib import sha256
 from pathlib import Path
 import re
 from textwrap import dedent
 
+from . import checkpoint, paired, paired_stats
 from .cli_client import LLMResponse, USAGE_KEYS, live_response, validate_cli_pin
 from .cohort import select_pilot_cohort
 from .doctrine_tree import (
@@ -23,6 +24,8 @@ from .doctrine_tree import (
 from .lean_verifier import LeanVerifyResult, verify_proof
 
 ARM_NAMES = {"flat": "Flat-Iterative", "human": "Human-Static", "ha_hegel": "HA-Hegel"}
+ORIGINAL_ARMS = tuple(ARM_NAMES)
+LABELS = dict(ARM_NAMES, ha_named="HA-Hegel + first-turn lemma")
 _FENCE = re.compile(r"^[ \t]*```(?:lean4?)?[ \t]*\n(.*?)^[ \t]*```[ \t]*$", re.M | re.S)
 _MOCK_TACTICS = (
     "first | assumption | rfl | simp",
@@ -62,38 +65,65 @@ def _prompt(theorem: dict, doctrine: str, previous: dict | None) -> str:
 
 
 def _run_arm(theorem: dict, arm: str, mode: str, turns: int, effort: str,
-             tree: DoctrineTree, check_proof) -> dict:
+             tree: DoctrineTree, check_proof, *, saved=None, protocol_hash=None,
+             persist=None, target=None) -> dict:
     tags = theorem["domain_tags"]
-    priors = project_wormhole(tree, tags) if arm == "ha_hegel" else []
+    if target is not None:
+        if theorem["id"] != target["id"] or arm not in paired.ARMS:
+            raise ValueError("Wrong paired assignment")
+        priors = target["hints"]
+    elif arm == paired.NAMED:
+        raise ValueError("Named hints require the frozen panel")
+    else:
+        priors = project_wormhole(tree, tags) if arm == "ha_hegel" else []
     attempts = []
+    record = dict(theorem_id=theorem["id"], domain_tags=tags, arm=arm, mode=mode,
+                  attempts=attempts, wormhole_priors=priors, protocol_sha256=protocol_hash)
+    if target is not None:
+        record["named_source"] = target["pilot_source"] if arm == paired.NAMED else None
+        if saved is not None and saved["named_source"] != record["named_source"]:
+            raise ValueError("Inconsistent hint source")
+    if saved is not None and saved["wormhole_priors"] != priors:
+        raise ValueError("Inconsistent cross-theorem priors")
+    history = saved["attempts"] if saved is not None else []
     best_prefix, last_profile = VerifiedPrefix(), []
     doctrine = render_static_human_doctrine() if arm == "human" else ""
     for turn in range(1, turns + 1):
-        if arm == "ha_hegel":
+        if arm in paired.ARMS:
             doctrine = render_aligned_hegel_state(tree, last_profile, best_prefix, priors)
+            if arm == paired.NAMED and turn == 1:
+                doctrine += target["line"]
         prompt = _prompt(theorem, doctrine, attempts[-1] if attempts else None)
         if best_prefix.body and best_prefix.body not in doctrine:
             prompt += f"\n\nFull retained Lean prefix:\n{best_prefix.body}"
-        if mode == "mock":
-            response = LLMResponse(_MOCK_TACTICS[(turn - 1) % len(_MOCK_TACTICS)],
-                                   dict.fromkeys(USAGE_KEYS, 0), 0.0)
-            cli_error = None
+        fingerprint = sha256(prompt.encode()).hexdigest()
+        if target is not None and turn == 1 and fingerprint != target["first"][arm]:
+            raise ValueError("Initial prompt differs from the frozen panel")
+        replay = turn <= len(history)
+        if replay:
+            attempt = history[turn-1]
+            if (attempt["prompt_sha256"] != fingerprint or
+                    attempt["prompt_bytes"] != len(prompt.encode())):
+                raise ValueError("Prompt mismatch during replay")
+            result = LeanVerifyResult(**attempt["verification"])
+            proof_body = attempt["proof_body"]
         else:
-            try:
-                response = live_response(prompt, effort=effort)
-                cli_error = None
-            except (TimeoutError, RuntimeError) as error:
-                response = LLMResponse("", dict.fromkeys(USAGE_KEYS, 0), 0.0)
-                cli_error = str(error)[:2500]
-        proof_body = ""
-        if cli_error is not None:
-            result = LeanVerifyResult(
-                proved=False, timed_out="timed out" in cli_error.lower(), verified_have_count=0,
-                raw_output=cli_error,
-                errors=[dict(line=None, col=None, category="timeout" if "timed out" in cli_error.lower() else "other",
-                             message=cli_error, unsolved_goal_snippet="")],
-            )
-        else:
+            # Until the receipt lands, a killed live process may have consumed a call.
+            if persist and mode == "live":
+                persist(dict(record, pending_turn=turn, pending_prompt_sha256=fingerprint))
+            if mode == "mock":
+                response = LLMResponse(_MOCK_TACTICS[(turn - 1) % len(_MOCK_TACTICS)],
+                                       dict.fromkeys(USAGE_KEYS, 0), 0.0)
+            else:
+                try:
+                    response = live_response(prompt, effort=effort)
+                except (TimeoutError, RuntimeError, ValueError, OSError) as error:
+                    # A client failure says nothing about Lean. Usage is unresolved.
+                    if persist:
+                        persist(dict(record, pending_turn=turn, pending_prompt_sha256=fingerprint,
+                                     client_failure=type(error).__name__))
+                    raise
+            proof_body = ""
             try:
                 proof_body = extract_proof_body(response.text)
             except ValueError as error:
@@ -105,21 +135,27 @@ def _run_arm(theorem: dict, arm: str, mode: str, turns: int, effort: str,
                 )
             else:
                 result = check_proof(theorem["header"], theorem["formal_statement"], proof_body)
-        attempt = dict(turn=turn, response=response.text, proof_body=proof_body,
-                       usage=response.usage, elapsed_sec=response.elapsed_sec,
-                       verification=asdict(result))
-        if arm == "ha_hegel":
+            attempt = dict(turn=turn, response=response.text, proof_body=proof_body,
+                           usage=response.usage, elapsed_sec=response.elapsed_sec,
+                           verification=asdict(result))
+            attempt.update(prompt_sha256=fingerprint, prompt_bytes=len(prompt.encode()))
+        if arm in paired.ARMS:
             last_profile = diagnose_lean_cliffs(tree, result, tags)
             best_prefix = preserve_milestones(best_prefix, proof_body, result)
-            attempt.update(cliffs=[asdict(cliff) for cliff in last_profile],
-                           best_prefix=asdict(best_prefix))
+            state = dict(cliffs=[asdict(cliff) for cliff in last_profile],
+                         best_prefix=asdict(best_prefix))
+            if replay and any(attempt[k] != v for k, v in state.items()):
+                raise ValueError("Attempt diagnostics mismatch during replay")
+            if not replay:
+                attempt.update(state)
         attempts.append(attempt)
+        if persist and not replay:
+            persist(record)
         if result.proved:
             break
-    if arm == "ha_hegel":
+    if target is None and arm == "ha_hegel":
         record_theorem_outcome(tree, tags, result, proof_body)
-    return dict(theorem_id=theorem["id"], domain_tags=tags, arm=arm, mode=mode,
-                attempts=attempts, wormhole_priors=priors)
+    return record
 
 
 def _leaderboard(records: list[dict], arms: tuple[str, ...], n_theorems: int) -> dict:
@@ -135,7 +171,9 @@ def _leaderboard(records: list[dict], arms: tuple[str, ...], n_theorems: int) ->
         rows[arm] = dict(
             turn_1_pass=sum(run[0]["verification"]["proved"] for run in runs),
             final_pass=sum(run[-1]["verification"]["proved"] for run in runs),
-            arm_only_wins=sum(winners == [arm] for winners in passes.values()),
+            arm_only_wins=(sum(winners == [arm] for winners in passes.values())
+                           if len(arms) > 1 else None),
+            missing_usage_turns=sum(a.get("usage_unavailable", False) for run in runs for a in run),
             avg_turns=sum(map(len, runs)) / n_theorems,
             tokens=usage["input_tokens"] + usage["output_tokens"],
             usage=usage,
@@ -143,54 +181,57 @@ def _leaderboard(records: list[dict], arms: tuple[str, ...], n_theorems: int) ->
     return rows
 
 
-def _write_json(path: Path, value: dict) -> None:
-    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-
-
-def run_experiment(*, out_dir: Path, mode: str = "mock", arms: tuple[str, ...] = tuple(ARM_NAMES),
-                   n_theorems: int = 20, turns: int = 4, effort: str = "medium") -> dict:
+def run_experiment(*, out_dir: Path, mode: str = "mock", arms: tuple[str, ...] | None = None,
+                   n_theorems: int = 20, turns: int = 4, effort: str = "medium",
+                   paired_panel: bool = False) -> dict:
     if mode not in {"mock", "live"} or effort not in {"low", "medium"}:
         raise ValueError("Expected mock or live mode and low or medium effort")
-    if not arms or len(set(arms)) != len(arms) or any(arm not in ARM_NAMES for arm in arms):
+    if arms is None:
+        arms = paired.ARMS if paired_panel else ORIGINAL_ARMS
+    if paired_panel:
+        if (arms, n_theorems, turns, effort) != (paired.ARMS, 20, 4, "medium"):
+            raise ValueError("Frozen comparison requires both paired arms, 20 targets, 4 turns, medium")
+    elif not arms or len(set(arms)) != len(arms) or any(arm not in ORIGINAL_ARMS for arm in arms):
         raise ValueError("Select distinct arms from flat, human, ha_hegel")
-    if n_theorems < 1 or turns < 1:
-        raise ValueError("The theorem and turn counts must be positive")
+    if n_theorems < 1 or type(turns) is not int or not 1 <= turns <= 4:
+        raise ValueError("B2 requires a positive theorem count and one to four attempts per theorem")
 
-    cohort = select_pilot_cohort(n=n_theorems)
-    if mode == "live":
-        validate_cli_pin(effort)
+    if paired_panel:
+        cohort, design = paired.load()
+    else:
+        cohort, design = select_pilot_cohort(n=n_theorems), None
     out_dir = Path(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
+    config = checkpoint.protocol(mode, arms, turns, effort, cohort, paired=design)
+    if mode == "live":
+        if paired_panel:
+            config["reviewed_head"] = paired.require_review()
+        config["runtime"] = validate_cli_pin(effort)
+    with checkpoint.locked_run(out_dir, config, cohort) as (signature, saved):
+        return _run_cohort(cohort, out_dir, config, signature, saved)
+
+
+def _run_cohort(cohort, out_dir, config, signature, saved):
+    arms, mode = tuple(config["arms"]), config["mode"]
+    turns, effort, n_theorems = config["turns"], config["effort"], len(cohort)
     tree, records = DoctrineTree(), []
     check_proof = cache(verify_proof) if mode == "mock" else verify_proof
     for index, theorem in enumerate(cohort, 1):
-        for arm in arms:
+        target = config["paired"]["targets"][index-1] if config["paired"] else None
+        for arm in checkpoint.arm_order(config, index):
             out_path = out_dir / f"{index:03d}-{arm}.json"
-            if out_path.is_file():
-                record = json.loads(out_path.read_text(encoding="utf-8"))
-                if record.get("theorem_id") == theorem["id"] and record.get("arm") == arm and record.get("attempts"):
-                    if arm == "ha_hegel":
-                        last_att = record["attempts"][-1]
-                        v = last_att["verification"]
-                        record_theorem_outcome(
-                            tree, theorem["domain_tags"],
-                            LeanVerifyResult(
-                                proved=v["proved"], timed_out=v["timed_out"],
-                                verified_have_count=v["verified_have_count"],
-                                raw_output=v["raw_output"], errors=v["errors"],
-                            ),
-                            last_att.get("proof_body", ""),
-                        )
-                    records.append(record)
-                    continue
-            record = _run_arm(theorem, arm, mode, turns, effort, tree, check_proof)
-            _write_json(out_path, record)
+            state = DoctrineTree() if target else tree
+            record = _run_arm(theorem, arm, mode, turns, effort, state, check_proof, target=target,
+                              saved=saved.get(out_path), protocol_hash=signature,
+                              persist=lambda value: checkpoint.save(out_path, value))
             records.append(record)
 
     rows = _leaderboard(records, arms, n_theorems)
     summary = dict(mode=mode, split="validation", effort=effort, turns=turns,
                    n_theorems=n_theorems, theorem_ids=[row["id"] for row in cohort], arms=rows)
-    _write_json(out_dir / "summary.json", summary)
+    if config["paired"]:
+        summary["paired"] = paired_stats.summarize(records, config["paired"]["targets"])
+        summary["protocol_sha256"] = signature
+    checkpoint.write_json(out_dir / "summary.json", summary)
     markdown = [
         "# ProofNet-v2 validation pilot",
         "",
@@ -200,9 +241,12 @@ def run_experiment(*, out_dir: Path, mode: str = "mock", arms: tuple[str, ...] =
         "| --- | ---: | ---: | ---: | ---: | ---: |",
     ]
     for arm, row in rows.items():
-        markdown.append(f"| {ARM_NAMES[arm]} | {row['turn_1_pass']}/{n_theorems} | "
-                        f"{row['final_pass']}/{n_theorems} | {row['arm_only_wins']} | "
+        wins = row['arm_only_wins'] if row['arm_only_wins'] is not None else '—'
+        markdown.append(f"| {LABELS[arm]} | {row['turn_1_pass']}/{n_theorems} | "
+                        f"{row['final_pass']}/{n_theorems} | {wins} | "
                         f"{row['avg_turns']:.2f} | {row['tokens']:,} |")
+    if any(row["missing_usage_turns"] for row in rows.values()):
+        markdown.append("\nToken totals exclude attempts without usage receipts.")
     (out_dir / "summary.md").write_text("\n".join(markdown) + "\n", encoding="utf-8")
     return summary
 
@@ -210,15 +254,17 @@ def run_experiment(*, out_dir: Path, mode: str = "mock", arms: tuple[str, ...] =
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=("mock", "live"), default="mock")
-    parser.add_argument("--arms", default=",".join(ARM_NAMES))
+    parser.add_argument("--paired", action="store_true", help="Use the frozen fixed-history panel")
+    parser.add_argument("--arms")
     parser.add_argument("--n-theorems", type=int, default=20)
     parser.add_argument("--turns", type=int, default=4)
     parser.add_argument("--effort", choices=("low", "medium"), default="medium")
     parser.add_argument("--out-dir", required=True, type=Path)
     args = parser.parse_args()
     try:
-        summary = run_experiment(out_dir=args.out_dir, mode=args.mode,
-                                 arms=tuple(arm.strip() for arm in args.arms.split(",")),
+        arms = tuple(a.strip() for a in args.arms.split(",")) if args.arms is not None else None
+        summary = run_experiment(out_dir=args.out_dir, mode=args.mode, arms=arms,
+                                 paired_panel=args.paired,
                                  n_theorems=args.n_theorems, turns=args.turns, effort=args.effort)
     except ValueError as error:
         parser.error(str(error))
