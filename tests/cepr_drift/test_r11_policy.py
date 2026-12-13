@@ -1,6 +1,8 @@
 """Public finite games for the independent active policy implementations."""
 
 from dataclasses import asdict, fields, replace
+from itertools import combinations
+import json
 import random
 
 import pytest
@@ -528,3 +530,83 @@ def test_fixed_orders_and_static_split_template_coverage():
     )
     assert any(c["strategy"] == "feedback" and len(arms.dev_leaf(c, BRANCHES, 0)) > 2
                for c in arms.policy_candidates("static_feedback", BRANCHES))
+
+
+def _policies(arm, domain, development):
+    strategy = "fixed" if arm == "fixed_order" else "feedback"
+    return [c for c in arms.policy_candidates(
+        arm, development[0]["model_predictions"], fixed_order=(), domain=domain, development=development)
+        if c["strategy"] == strategy]
+
+
+def _paths(table):
+    for path, q in table.items():
+        history = json.loads(path)
+        assert all(y not in {"invariant", "baseline", "unstable"} for _, y in history)
+        order = tuple(a for a, _ in history) + (q,)
+        assert len(set(order)) == len(order)
+        yield order
+
+
+def test_release_public_cube_exhausts_subsets_and_shallow_splits_then_searches_deep_blocks():
+    names = ("cal", *(f"q{i}" for i in range(6)))
+    forecasts = {}
+    for bit, name in enumerate(names):
+        branches = tuple((y, tuple(i for i in range(128) if (i >> bit) & 1 == j))
+                         for j, y in enumerate(("prior", "later")))
+        forecasts[name] = pf.PredictionPartition(name, (*branches, ("invariant", (128, 129)),
+                                                      ("unstable", (130, 131))), False)
+    development = ({"model_predictions": forecasts},) * 8
+    fixed = _policies("fixed_order", RELEASE, development)
+    assert [c["order"] for c in fixed] == [p for n in range(6) for p in combinations(names, n)]
+    assert len(fixed) == 120
+    shallow = _policies("shared_static", RELEASE, development)
+    assert len({c["policy_id"] for c in shallow}) == len(shallow) == 1 + 7 * 7**2
+    assert max(len(path) for c in shallow for path in _paths(c["table"])) == 2
+    deep = _policies("static_feedback", RELEASE, development)
+    assert deep == _policies("static_feedback", RELEASE, development)
+    assert 200 <= len(deep) == len({c["policy_id"] for c in deep}) <= 300
+    depths = [max(map(len, _paths(c["table"])), default=0) for c in deep]
+    assert depths == sorted(depths) and set(depths) == set(range(6))
+    for depth in (3, 4, 5):
+        assert any(d == depth and c["table"]["[]"] == "cal"
+                   and c["table"]['[["cal","prior"]]'] != c["table"]['[["cal","later"]]']
+                   for c, d in zip(deep, depths))
+
+
+def test_warehouse_public_transit_prunes_unreachable_orders_and_subtrees():
+    from cepr_drift.suites import warehouse_preflight as warehouse
+
+    development = tuple(warehouse.build_neutral_bank(row["family_id"])[1]
+                        for row in warehouse.load_family_roster("development"))
+    orders = {c["order"] for c in _policies("fixed_order", WAREHOUSE, development)}
+    assert len(orders) == 26
+    assert {("S1", "S2"), ("S2", "S1")} <= orders
+    assert ("S1", "S3") not in orders
+    for order in orders - {()}:
+        for summary in development:
+            distances = summary["transit_steps"]
+            travel = sum(distances[a][b] for a, b in zip(("origin", *order), order))
+            assert travel + summary["reserve_steps"][order[-1]] <= 32
+    shallow = _policies("shared_static", WAREHOUSE, development)
+    assert len(shallow) == 1 + 5**2 + 4 * 3**3
+    deep = _policies("static_feedback", WAREHOUSE, development)
+    assert 200 <= len(deep) == len({c["policy_id"] for c in deep}) <= 300
+    assert all(path in orders for c in shallow + deep for path in _paths(c["table"]))
+    assert any(table.get("[]") == "S0" and len(table) == 9 and
+               table['[["S0","m0"]]'] != table['[["S0","m1"]]']
+               for table in (c["table"] for c in deep))
+
+
+def test_conditional_splits_use_all_banks_without_mixing_model_ids():
+    # y is constant after either x reply on the first bank. Only the second
+    # bank supplies a genuine y split after x=lo. Neither permits x=hi -> y.
+    first = (QUESTIONS[0], replace(QUESTIONS[0], action_id="y"))
+    second = (QUESTIONS[0], replace(BRANCHES[1], action_id="y"))
+    a, b = ({"model_predictions": parts} for parts in (first, second))
+    assert not any(len(c["table"]) > 1 for c in _policies("shared_static", RELEASE, (a,)))
+    shallow = _policies("shared_static", RELEASE, (a, b))
+    assert any('[["x","lo"]]' in c["table"] for c in shallow)
+    assert all('[["x","hi"]]' not in c["table"] for c in shallow)
+    # x is more balanced on the second bank, so it wins the one-step entropy ranking.
+    assert _policies("static_feedback", RELEASE, (a, b))[1]["table"] == {"[]": "x"}

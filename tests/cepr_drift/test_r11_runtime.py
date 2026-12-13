@@ -767,3 +767,71 @@ def test_development_real_adapters_replay_parity_and_terminal_costs(tmp_path):
             assert set(pf.ACTIVE_ABLATIONS) <= {abl for cell, _, abl in closed if cell == primary}
             assert not away
             print(f"{family} arms={len(pf.ACTIVE_ARMS)} ablations={len(pf.ACTIVE_ABLATIONS)} away_at_close={away}")
+
+
+def test_release_single_target_lookahead_matches_general_search():
+    """A nonbinding step counter forces the generic search on the same public data."""
+    from cepr_drift.suites import release_preflight as adapter
+    from scripts.cepr_drift import run_r10
+
+    row = run_r10._roster(adapter, RELEASE, "development")[0]
+    bank, _ = run_r10._bank(adapter, row)
+    fork = run_r10._materialize(adapter, bank, ("genuine", "informative"), H)
+    try:
+        legal = fork.port.list_actions(fork.initial_public_state)
+        records = run_r10._public_input(fork, H, False)
+        predictions = records["model_predictions"]
+        for arm in (H, *run_r10.REFS):
+            def choose(steps):
+                policy = run_r10.competition.make_policy(arm)
+                budget = replace(records["budget"], steps_left=steps)
+                state = policy.initialize(bank.public_view(), dict(records, budget=budget))
+                policy.apply_source(state, fork.source_receipt)
+                return policy.choose_action(state, legal, predictions)
+
+            expected = choose(32)
+            assert expected is not None and choose(None) == expected
+    finally:
+        fork.close()
+
+
+def test_fast_delivery_only_for_offline_development_training(tmp_path, monkeypatch):
+    import multiprocessing
+    import pytest
+    from cepr_drift.suites import release_preflight, warehouse_preflight
+    from scripts.cepr_drift import run_r10
+
+    for adapter, order in ((release_preflight, ("cal", "q0")), (warehouse_preflight, ("S0", "S1"))):
+        row = run_r10._roster(adapter, adapter.DOMAIN, "development")[0]
+        journal = tmp_path / adapter.DOMAIN
+        bank, summary = run_r10._bank(adapter, row)
+        cell = ("genuine", "informative")
+        arm = "fixed_order"
+        baseline = set(multiprocessing.active_children())
+        delays = []
+        with monkeypatch.context() as patch:
+            patch.setattr(getattr(adapter, "time", adapter), "sleep", delays.append)
+            for training in (True, False):
+                fork = run_r10._materialize(adapter, bank, cell, arm)
+                assert fork.port._delivery_slot_sec == .005
+                result = run_r10.run_fork(fork, bank, summary, arm, journal_dir=journal,
+                                          training=training, fixed_order=order)
+                assert result.queries == order and not result.error and result.worker_cpu_sec > 0
+                assert fork.port._delivery_slot_sec == (0. if training else .005)
+                assert bool(delays) == (not training)
+                assert all(0. <= delay <= .0051 for delay in delays)
+                assert set(multiprocessing.active_children()) == baseline
+                if training:
+                    assert not list(journal.glob("*.jsonl"))
+                    trial = result
+                else:
+                    assert trial.decisions == result.decisions and trial.rows == result.rows
+                    assert trial.ledger.post_checkpoint_proxy_cost == result.ledger.post_checkpoint_proxy_cost
+        fork = run_r10._materialize(adapter, bank, cell, arm)
+        try:
+            fork.family_id = "unregistered-training-family"
+            with pytest.raises(ValueError, match="development"):
+                fork._start_training()
+            assert fork.port._delivery_slot_sec == .005
+        finally:
+            fork.close()

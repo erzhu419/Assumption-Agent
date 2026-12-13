@@ -10,7 +10,7 @@ import argparse
 from collections import Counter
 from contextlib import ExitStack, contextmanager
 from copy import deepcopy
-from dataclasses import asdict, dataclass, field, is_dataclass, replace
+from dataclasses import asdict, dataclass, field, fields, is_dataclass, replace
 from fractions import Fraction
 import importlib
 from hashlib import sha256
@@ -50,6 +50,12 @@ SELECTORS = ("fixed_order", "indexed_flat", "selective_flat_active", "shared_sta
 CELLS = tuple(product(pf.WITHDRAWAL_LEVELS, pf.DIAGNOSTIC_LEVELS))
 TIER = "controlled_offline"
 CAPS = pf.DEFAULT_RESOURCE_CAPS
+
+
+def _progress(domain, stage, started, **fields):
+    elapsed = time.monotonic() - started
+    print(f"[run_r10] domain={domain} stage={stage} elapsed={elapsed:.3f}s",
+          *(f"{k}={v}" for k, v in fields.items()), file=sys.stderr, flush=True)
 
 
 class IntegrityError(ValueError):
@@ -116,8 +122,10 @@ def _limit(seconds):
 
 
 def _json(value):
+    if value is None or type(value) in (str, bool, int, float):
+        return value
     if is_dataclass(value):
-        return _json(asdict(value))
+        return {f.name: _json(getattr(value, f.name)) for f in fields(value)}
     if isinstance(value, dict):
         return {str(k): _json(v) for k, v in value.items()}
     if isinstance(value, (set, frozenset)):
@@ -127,6 +135,19 @@ def _json(value):
     if isinstance(value, Fraction):
         return str(value)
     return value
+
+
+def _copy_public(value):
+    """Detach mutable public containers. Wire records are recursively immutable."""
+    if value is None or type(value) in (str, bool, int, float) or isinstance(value, pf._Contract):
+        return value
+    if type(value) is dict:
+        return {k: _copy_public(v) for k, v in value.items()}
+    if type(value) is tuple:
+        return tuple(map(_copy_public, value))
+    if type(value) is list:
+        return list(map(_copy_public, value))
+    return deepcopy(value)
 
 
 def _persist(path, data):
@@ -310,7 +331,7 @@ def _public_input(fork, arm, source_refit):
     records["obligations"] = obligations
     records.setdefault("sources", initial.source_records)
     pf.validate_no_forbidden_keys(_json((records, requests)))
-    records = deepcopy(records)
+    records = _copy_public(records)
     if arm == "native_2B":
         records["native_solver_hook"] = native
     if source_refit and fork.source_receipt.status == "withdrawn":
@@ -734,6 +755,8 @@ def run_fork(fork, bank, prefix_summary, arm_id, *, journal_dir, ablation_id="no
         if training:
             # Offline validation trials are disposable simulations. No trial
             # can be resumed or supply receipts to an assigned competition fork.
+            if hasattr(fork, "_start_training"):
+                fork._start_training()
             session = _Session(fork, bank, prefix_summary, arm_id, spec, None, digest,
                                None, None, True)
             if deadline is not None:
@@ -816,28 +839,45 @@ def _parts(summary):
 
 def _select_domain(adapter, families, checkpoints):
     """All template generation, leaf counts and scores come from these eight banks."""
-    vocabulary = {}
+    domain = families[0]["domain"]
+    forecasts = []
+    training_rows = []
     for family in families:
-        _, summary = checkpoints[family["family_id"]]
-        for part in _parts(summary):
-            vocabulary.setdefault(part.action_id, set()).update(y for y, _ in part.branches)
-    alphabet = tuple(pf.PredictionPartition(a, tuple((y, ()) for y in sorted(answers)))
-                     for a, answers in vocabulary.items())
+        bank, summary = checkpoints[family["family_id"]]
+        parts = _parts(summary)
+        forecasts.append(dict(model_predictions=parts, transit_steps=summary.get("transit_steps", {}),
+                              reserve_steps=summary.get("reserve_steps", {})))
+        # Keep model IDs local to their bank. Index dev_leaf votes once,
+        # excluding any ambiguous or missing predicted contact.
+        replies = {}
+        for part in parts:
+            for code, ids in part.branches:
+                for model in ids:
+                    answers = replies.setdefault(model, {})
+                    answers[part.action_id] = code if part.action_id not in answers else None
+        for rule in summary["candidate_rules"]:
+            if (rule.get("contract_valid", True)
+                    and _veto(bank, summary["obligation_refs"], rule["bundle_sha256"])[0]):
+                for model in rule["model_ids"]:
+                    training_rows.append((replies.get(model, {}), rule["rule_id"]))
 
     def fit_leaves(candidate, roster):
         votes = {}
-        for row in roster:
-            bank, summary = checkpoints[row["family_id"]]
-            for rule in summary["candidate_rules"]:
-                if (not rule.get("contract_valid", True)
-                        or not _veto(bank, summary["obligation_refs"], rule["bundle_sha256"])[0]):
-                    continue
-                for model in rule["model_ids"]:
-                    leaf = competition.dev_leaf(candidate, _parts(summary), model)
-                    votes.setdefault(leaf, Counter())[rule["rule_id"]] += 1
+        table = {tuple(map(tuple, json.loads(path))): q for path, q in candidate["table"].items()}
+        for answers, rule in training_rows:
+            path = ()
+            while path in table and len(path) < CAPS.acquisition_including_calibration:
+                action = table[path]
+                if answers.get(action) is None:
+                    break
+                path += ((action, answers[action]),)
+            if path not in votes:
+                votes[path] = Counter()
+            votes[path][rule] += 1
         return votes
 
     def evaluate(candidate, row, remaining_seconds):
+        nonlocal completed
         deadline = _cpu() + remaining_seconds
         bank, summary = checkpoints[row["family_id"]]
         anchor = candidate["strategy"] == "cost_anchor"
@@ -866,12 +906,19 @@ def _select_domain(adapter, families, checkpoints):
             score["total_proxy"] += trial.ledger.post_checkpoint_proxy_cost
             score["cpu_sec"] += trial.ledger.post_checkpoint_online_cpu_sec
             score["state_bytes"] = max(score["state_bytes"], trial.ledger.peak_state_bytes)
+        if row is families[-1]:
+            completed += 1
+            if completed % 25 == 0:
+                _progress(domain, arm, started, completed=completed)
         return score
 
     selected = {}
     order = None
     for arm in SELECTORS:
-        candidates = competition.policy_candidates(arm, alphabet, fixed_order=order)
+        started = time.monotonic()
+        completed = 0
+        candidates = competition.policy_candidates(arm, forecasts[0]["model_predictions"], fixed_order=order,
+                                                   domain=domain, development=forecasts)
         if arm == "fixed_order":
             # Price the open-loop ablation on the development grid. No
             # realized question, response or cost from a target is an input.
@@ -879,6 +926,9 @@ def _select_domain(adapter, families, checkpoints):
         selected[arm] = competition.select_arm_policy_on_dev(
             arm, families, candidates, evaluate, fit_leaves=fit_leaves, with_remaining_time=True,
             fatal_errors=(IntegrityError, seal.SealedSeedError, pf.SchemaValidationError))
+        winner = selected[arm]["winner"]
+        _progress(domain, arm, started, candidates=len(selected[arm]["evaluated"]),
+                  winner=winner["policy_id"] if winner else None, exhausted=selected[arm]["exhausted"])
         if arm == "fixed_order" and selected[arm]["winner"] is not None:
             order = selected[arm]["winner"]["order"]
             anchor, *comparison = selected[arm]["evaluated"]
@@ -903,7 +953,7 @@ def _replay_family(arm, forks, parity):
         for step in result.trace:
             # Copy only public inputs. No mutable policy state or decision cache
             # survives a replay, even between consecutive repetitions of H.
-            inputs = deepcopy(step.arguments)
+            inputs = _copy_public(step.arguments)
             started = _cpu()
             if step.operation == "initialize":
                 policy = competition.make_policy(arm)
@@ -1061,7 +1111,9 @@ class _Experiment:
         # Finish development in all domains before touching a controlled checkpoint.
         self.journals.mkdir(parents=True, exist_ok=True)
         for domain, families in rosters.items():
+            started = time.monotonic()
             dev = {r["family_id"]: self._build(r) for r in families}
+            _progress(domain, "development_banks", started, families=len(dev))
             # A resumed run must not use new CPU tie breaks to pick a different
             # policy, which would change its purchase identities.
             inputs = pf.strict_sha256((pf.PROTOCOL_VERSION, _json(families),
@@ -1073,6 +1125,7 @@ class _Experiment:
                 if snapshot.pop("sha256") != pf.strict_sha256(snapshot) or snapshot["inputs"] != inputs:
                     raise IntegrityError("development freeze does not match the selected roster and banks")
                 selected = snapshot["policies"]
+                _progress(domain, "selection_restored", started, selectors=len(selected))
             else:
                 selected = _select_domain(self.adapters[domain], families, dev)
                 snapshot = dict(inputs=inputs, policies=selected)
@@ -1147,16 +1200,23 @@ class _Experiment:
         try:
             self.train(dev)
             for row in self.assignments:
+                started = time.monotonic()
                 bank, summary = self._build(row)
+                if row["phase"] != "development":
+                    _progress(bank.domain, "bank", started, family=bank.family_id)
                 for label in self.labels:
                     if _applicable(label, bank.domain):
                         self.proxy[label] += summary["prefix_proxy_cost"]
                         self.cpu[label] += summary["prefix_online_cpu_sec"]
                 for cell in CELLS:
                     self._cell(bank, summary, cell)
+                _progress(bank.domain, "family_complete", started, family=bank.family_id)
             if not self.skip_g5:
+                started = time.monotonic()
+                _progress("all", "G5_started", started)
                 self.report["measurements"] = run_g5_paired_benchmark(
                     self.tapes, parity=self.report["parity"])
+                _progress("all", "G5_finished", started, pairs=len(self.report["measurements"]))
         except seal.SealedSeedError:
             raise
         except _CapExceeded as exc:

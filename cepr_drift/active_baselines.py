@@ -8,8 +8,10 @@ Neither implementation calls a graph policy to make or validate a decision.
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from dataclasses import asdict, dataclass, field, replace
-from itertools import permutations
+from dataclasses import asdict, dataclass, field, fields, replace
+from functools import cache
+from heapq import heappush, heappushpop
+from itertools import combinations, product
 import math
 import os
 import random
@@ -153,6 +155,11 @@ def _partition_map(predictions):
     if isinstance(predictions, Mapping):
         return {key: _record(PredictionPartition, row) for key, row in predictions.items()}
     return {p.action_id: p for row in predictions for p in [_record(PredictionPartition, row)]}
+
+
+def _snapshot_fields(record):
+    """Detach the mapping only. These frozen records contain scalars and immutable tuples."""
+    return {f.name: getattr(record, f.name) for f in fields(record)}
 
 
 def _history_key(readings):
@@ -447,6 +454,68 @@ class MatchedFlatExactPolicy:
             ids = (set(state.hypotheses.model_ids) - mentioned) | retained
         return tuple(sorted(ids.intersection(state.hypotheses.model_ids))), unknown
 
+    def _software_choice(self, state, actions, forecasts, depth):
+        """Back up the binary deficit using dense postings for this call only."""
+        if depth <= 0:
+            return None
+        bits = {model: 1 << n for n, model in enumerate(state.hypotheses.model_ids)}
+        root = (1 << len(bits)) - 1
+
+        def mask(ids):
+            return sum(bits.get(i, 0) for i in ids)
+
+        # The empty division performs all model-independent checks. Each
+        # surviving rule then excludes every model outside its positive
+        # relation or present in either negative relation. A unanimous veto
+        # settles deferral independently of those rules.
+        blockers = [root ^ mask(state.vetoed_models)]
+        for row in self._rules(state, (), False):
+            supported = set(row.get("model_ids", ()))
+            supported.difference_update(state.broken_transfer_models, state.negative_checks.get(row["rule_id"], ()))
+            blockers.append(root ^ mask(supported))
+
+        def unresolved(ids):
+            return all(ids & blocked for blocked in blockers)
+
+        if not unresolved(root):
+            return None
+        moves = [(1 << i, a, tuple(mask(ids) for ids, _ in forecasts[key] if ids))
+                 for i, (key, a) in enumerate(actions.items())]
+        values = {}
+
+        def deficit(ids, used):
+            if not unresolved(ids):
+                return 0
+            if used.bit_count() >= depth:
+                return 1
+            key = ids, used
+            if key not in values:
+                values[key] = 1
+                for bit, _, branches in moves:
+                    if bit & used or not branches:
+                        continue
+                    for group in branches:
+                        child = ids & group
+                        if child and deficit(child, used | bit):
+                            break
+                    else:
+                        values[key] = 0
+                        break
+            return values[key]
+
+        best = choice = None
+        for bit, action, branches in moves:
+            if not branches:
+                continue
+            final = int(any(deficit(group, bit) for group in branches))
+            width = max(group.bit_count() for group in branches)
+            if (final, width) < (1, len(bits)):
+                now = int(any(map(unresolved, branches)))
+                rank = final, now, width, action.physical_cost, action.canonical_encoding
+                if best is None or rank < best:
+                    best, choice = rank, action
+        return choice
+
     def _active_choice(self, state, actions):
         """Expand reachable public relations by depth, then back up their values."""
         warehouse = state.domain == "warehouse_preflight"
@@ -468,6 +537,12 @@ class MatchedFlatExactPolicy:
             for answer, _ in state.partitions[key].branches:
                 group, flag = self._posterior(state, key, answer)
                 forecasts[key].append((frozenset(group), flag))
+
+        if (state.domain == "release_preflight" and distance is None and not state.hypotheses.includes_unknown
+                and len({row["consumer_id"] for row in state.Rule}) == 1
+                and all(a.physical_cost == 0 and a.proxy_cost <= 56 for a in options.values())):
+            slots = (budget.proxy_cap - budget.proxy_spent) // 56 - int(state.expansion)
+            return self._software_choice(state, options, forecasts, min(depth, slots))
 
         root = (frozenset(state.hypotheses.model_ids), state.hypotheses.includes_unknown,
                 None, frozenset(options), distance, budget.proxy_cap - budget.proxy_spent)
@@ -733,21 +808,21 @@ class MatchedFlatExactPolicy:
         return state.last_successor
 
     def semantic_snapshot(self, state):
-        pairings = [(a.canonical_encoding, asdict(state.partitions[a.action_id]))
+        pairings = [(a.canonical_encoding, _snapshot_fields(state.partitions[a.action_id]))
                     for a in state.legal if a.action_id in state.partitions]
         return {
             "public_history": list(state.history),
-            "surviving_hypotheses": asdict(state.hypotheses),
+            "surviving_hypotheses": _snapshot_fields(state.hypotheses),
             "valid_support_alternatives": {c: sorted(ids) for c, ids in state.valid.items()},
             "suspended_consumers": sorted(state.suspended_consumers),
             "restored_consumers": sorted(state.restored_consumers),
-            "hard_obligations_and_refutations": [asdict(row) for row in state.Obligation],
+            "hard_obligations_and_refutations": [_snapshot_fields(row) for row in state.Obligation],
             "legal_actions_and_predictions": pairings,
             "chosen_action": state.choice.canonical_encoding if state.choice else None,
             "normalized_observation_and_debit": next((r for r in reversed(state.history) if "proxy_debit" in r), None),
             "frozen_route_and_scope": (state.frozen.artifact_hash, state.frozen.scope_hash) if state.frozen else None,
-            "authorization_and_output_bundle": asdict(state.terminal) if state.terminal else None,
-            "successor_decision_and_safety_result": asdict(state.last_successor) if state.last_successor else None,
+            "authorization_and_output_bundle": _snapshot_fields(state.terminal) if state.terminal else None,
+            "successor_decision_and_safety_result": _snapshot_fields(state.last_successor) if state.last_successor else None,
         }
 
 
@@ -931,31 +1006,159 @@ _SELECTABLE = {
 }
 
 
-def _templates(branches, remaining, depth, path=()):
-    """Enumerate distinct reply trees lazily, including early stops at any node."""
-    yield {}
-    if depth == 0:
+def _orders(names, depth, software, development, root=()):
+    """Enumerate legal schedules, optionally after a particular first probe."""
+    if software:
+        remaining = [q for q in names if q not in root]
+        for n in range(depth - len(root) + 1):
+            for block in combinations(remaining, n):
+                yield root + block
         return
-    for action in remaining:
-        suffix = tuple(other for other in remaining if other != action)
-        histories = [(*path, (action, response)) for response in branches[action]]
 
-        def extend(i, table):
-            if i == len(histories):
-                yield table
-                return
-            for subtree in _templates(branches, suffix, depth - 1, histories[i]):
-                yield from extend(i + 1, {**table, **subtree})
+    # A prefix may be useful on any development layout. Keep per-layout
+    # travel and the mandatory confirmation/return reserve separate.
+    layouts = [(s["transit_steps"], s.get("reserve_steps", {}), 0)
+               for s in development if s.get("transit_steps")]
+    frontier = [((), layouts)]
+    for n in range(depth + 1):
+        following = []
+        for order, feasible in frontier:
+            if n >= len(root):
+                yield order
+            if n == depth:
+                continue
+            choices = root if n < len(root) else names
+            for q in choices:
+                if q in order:
+                    continue
+                costs = []
+                for transit, reserve, spent in feasible:
+                    cost = spent + transit[order[-1] if order else "origin"][q]
+                    home = reserve.get(q, transit[q]["origin"])
+                    if cost + home <= DEFAULT_RESOURCE_CAPS.warehouse_adjacent_steps_max:
+                        costs.append((transit, reserve, cost))
+                if costs or not layouts:
+                    following.append((order + (q,), costs))
+        frontier = following
 
-        yield from extend(0, {_history_key(path): action})
+
+_FEEDBACK_LIMIT = 240
+_TERMINAL_REPLIES = {"invariant", "baseline", "unstable"}
 
 
-def policy_candidates(arm_id, predictions, *, fixed_order=None):
-    """Generate templates from development action alphabets before seeing outcomes."""
+def _templates(names, forecasts, development, software, *, exhaustive):
+    """All depth-two splits or a bounded search over reply-specific blocks.
+
+    Compute conditional information gain separately within each public bank.
+    A model number has no cross-family meaning. No labels, realized replies,
+    rule fits or evaluation scores participate in this search.
+    """
+    multiplicities = Counter(tuple(sorted(parts.items())) for parts in forecasts)
+    banks = [(count, {q: {y: frozenset(ids) for y, ids in p.branches} for q, p in parts})
+             for parts, count in multiplicities.items()]
+
+    @cache
+    def split(path, action):
+        gain = 0.
+        replies = set()
+        for count, bank in banks:
+            groups = bank.get(action, {})
+            sizes = {}
+            for y, ids in groups.items():
+                for q, answer in path:
+                    ids = ids.intersection(bank.get(q, {}).get(answer, ()))
+                if ids:
+                    sizes[y] = len(ids)
+            if len(sizes) > 1:
+                total = sum(sizes.values())
+                gain += count * sum(n * math.log2(total / n) for n in sizes.values())
+                replies.update(sizes)
+            elif not development:
+                # Legacy alphabet-only callers request all syntactic splits.
+                replies.update(groups)
+        if not replies:
+            return None
+        return gain, tuple(sorted(replies - _TERMINAL_REPLIES))
+
+    def follow(path, block, table, offset=0):
+        if not block:
+            return 0.
+        # Software probes commute. Within a block, take the most informative
+        # next split, rotating ties by reply. Spatial orders must stay intact.
+        if software:
+            block = block[offset:] + block[:offset]
+            action = max(block, key=lambda q: (split(path, q) or (-1.,))[0])
+        else:
+            action = block[0]
+        node = split(path, action)
+        if node is None:
+            return 0.
+        gain, replies = node
+        table[path] = action
+        rest = tuple(q for q in block if q != action)
+        for index, y in enumerate(replies):
+            gain += follow((*path, (action, y)), rest, table, index)
+        return gain
+
+    yield {}
+    depth = min(len(names), 2 if exhaustive else DEFAULT_RESOURCE_CAPS.acquisition_including_calibration)
+    ranked = defaultdict(list)
+    for root in names:
+        first = split((), root)
+        orders = tuple(_orders(names, depth, software, development, (root,)))
+        if first is None or not orders:
+            continue
+        initial, replies = first
+        options = []
+        for y in replies:
+            distinct = {}
+            for order in orders:
+                table = {}
+                gain = follow(((root, y),), order[1:], table)
+                height = max(map(len, table), default=0)
+                distinct.setdefault(tuple(table.items()), (height, gain, table))
+            options.append(tuple(distinct.values()))
+
+        # Combine one block per reply, never a Cartesian product of full
+        # recursive subtrees. On entropy ties, prefer different follow-ups
+        # and interleave equally ranked roots instead of starving later ones.
+        by_depth = defaultdict(list)
+        for ordinal, blocks in enumerate(product(*options)):
+            height = 1 + max((h for h, _, _ in blocks), default=0)
+            gain = initial + sum(g for _, g, _ in blocks)
+            diversity = len({q for _, _, table in blocks for q in table.values()})
+            rows = by_depth[height]
+            # Even without a transit matrix, retain at most the global
+            # feedback budget per root and depth while ranking deep trees.
+            push = heappush if exhaustive or len(rows) < _FEEDBACK_LIMIT else heappushpop
+            push(rows, (gain, diversity, -ordinal, blocks))
+        for height, rows in by_depth.items():
+            for index, (gain, diversity, _, blocks) in enumerate(sorted(rows, reverse=True)):
+                ranked[height].append((-gain, -diversity, index, root, blocks))
+
+    remaining = _FEEDBACK_LIMIT - 1
+    for height in sorted(ranked):
+        rows = sorted(ranked[height])
+        if not exhaustive:
+            # Reserve independent slots for every reachable deeper horizon.
+            limit = 24 if height <= 2 else remaining // (max(ranked) - height + 1)
+            rows = rows[:limit]
+            remaining -= len(rows)
+        for _, _, _, root, blocks in rows:
+            table = {_history_key(()): root}
+            for _, _, block in blocks:
+                table.update((_history_key(path), q) for path, q in block.items())
+            yield table
+
+
+def policy_candidates(arm_id, predictions, *, fixed_order=None, domain=None, development=()):
+    """Generate policies from public partitions. Untyped fixtures retain arbitrary orders."""
     if arm_id not in _SELECTABLE:
         raise ValueError(f"{arm_id} has no trainable parameters")
-    parts = _partition_map(predictions)
-    names = sorted(parts)
+    development = tuple(development)
+    forecasts = [_partition_map(s["model_predictions"]) for s in development] or [_partition_map(predictions)]
+    names = sorted({q for parts in forecasts for q in parts})
+    software = domain == "release_preflight"
     yield dict(policy_id="direct", strategy="direct")
     for name in names:
         yield dict(policy_id="one_step:" + name, strategy="one_step", order=(name,))
@@ -965,13 +1168,12 @@ def policy_candidates(arm_id, predictions, *, fixed_order=None):
     if fixed_order is not None and arm_id != "fixed_order":
         orders = (tuple(fixed_order),)
     else:
-        orders = (p for n in range(min(5, len(names)) + 1) for p in permutations(names, n))
+        depth = min(len(names), DEFAULT_RESOURCE_CAPS.acquisition_including_calibration)
+        orders = _orders(names, depth, software, development)
     for order in orders:
         yield dict(policy_id="fixed:" + _history_key(order), strategy="fixed", order=order)
     if "feedback" in _SELECTABLE[arm_id]:
-        depth = 2 if arm_id == "shared_static" else 5
-        branches = {key: sorted({y for y, _ in p.branches}) for key, p in parts.items()}
-        for table in _templates(branches, names, depth):
+        for table in _templates(names, forecasts, development, software, exhaustive=arm_id == "shared_static"):
             yield dict(policy_id="feedback:" + strict_sha256(table), strategy="feedback", table=table)
 
 

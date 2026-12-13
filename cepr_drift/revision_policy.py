@@ -8,7 +8,7 @@ owns the freeze, the independent confirmation and the final execution veto.
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, field, fields, replace
 from functools import cache
 from typing import Any
 
@@ -31,6 +31,11 @@ _INTERNAL = frozenset({
     "object_id", "table_id", "row_id", "wall_time", "wall_sec", "wall_time_sec",
     "pid", "process_id", "journal_key", "purchase_key",
 })
+
+
+def _snapshot_fields(record):
+    """Detach the mapping only. These frozen records contain scalars and immutable tuples."""
+    return {f.name: getattr(record, f.name) for f in fields(record)}
 
 
 def semantic_transition_digest(snapshot: dict[str, Any]) -> str:
@@ -282,6 +287,58 @@ def _fits(state, action=None):
             and (budget.steps_left is None or moves + reserve <= budget.steps_left))
 
 
+def _software_action(state, actions, horizon):
+    """Exact one-target minimax for equal-price, non-spatial probes.
+
+    Below the root only the worst remaining deficit matters. It is zero iff
+    some probe resolves *every* reachable reply within the remaining depth.
+    A single unresolved reply therefore rules out a probe. All memoization
+    is local to this decision, including the current source/veto checks.
+    """
+    plan = state.acquisition
+    root = frozenset(plan.models.model_ids)
+    covers = [plan.mandatory_defer]
+    covers.extend(rule.model_ids - state.broken_transfer_models
+                  for rule in state.rules if _admissible(state, rule))
+
+    def settled(ids):
+        return any(ids <= cover for cover in covers)
+
+    if not horizon or settled(root):
+        return None
+    # Restrict the full public branches once, then intersect with each
+    # descendant. _branches also keeps models missing from the forecast.
+    groups = {
+        key: tuple(frozenset(h.model_ids) for h in _branches(plan.models, plan.predictions[key]).values())
+        for key in actions
+    }
+
+    @cache
+    def resolves(ids, remaining, left):
+        if settled(ids):
+            return True
+        if left:
+            for query in remaining:
+                pending = tuple(q for q in remaining if q != query)
+                if groups[query] and all(resolves(child, pending, left - 1)
+                                         for branch in groups[query] if (child := ids & branch)):
+                    return True
+        return False
+
+    scores = []
+    for key, action in actions.items():
+        children = groups[key]
+        if not children:
+            continue
+        pending = tuple(q for q in actions if q != key)
+        final = int(not all(resolves(child, pending, horizon - 1) for child in children))
+        width = max(map(len, children))
+        if (final, width) < (1, len(root)):
+            immediate = int(not all(map(settled, children)))
+            scores.append(((final, immediate, width, action.physical_cost, action.canonical_encoding), action))
+    return min(scores, key=lambda pair: pair[0])[1] if scores else None
+
+
 def _adaptive_action(state, possible):
     """Search the remaining public experiment, memoizing only this decision.
 
@@ -299,6 +356,11 @@ def _adaptive_action(state, possible):
     actions = {a.action_id: a for a in possible}
     initial = tuple(actions)
     horizon = min(5 - len(state.purchased), budget.acquisitions_left)
+    if (state.bank.domain == "release_preflight" and steps is None and len(state.targets) == 1
+            and not plan.models.includes_unknown and all(
+                not a.physical_cost and a.proxy_cost <= 56 for a in actions.values())):
+        affordable = (budget.proxy_cap - budget.proxy_spent) // 56 - int(state.expansion)
+        return _software_action(state, actions, max(0, min(horizon, affordable)))
     reserve = {}
     for key, action in actions.items():
         confirm, home = _travel(state, action)
@@ -558,7 +620,7 @@ class HegelCEPRPolicy:
         self._preselect(state)
         plan = state.acquisition
         plan.predictions = dict(predictions)
-        state.legal = sorted((a.canonical_encoding, asdict(predictions[a.action_id]))
+        state.legal = sorted((a.canonical_encoding, _snapshot_fields(predictions[a.action_id]))
                              for a in legal if a.action_id in predictions)
         state.chosen = None
         if (self.config.no_acquisition or state.frozen or state.final or not state.closure_known
@@ -736,15 +798,15 @@ class HegelCEPRPolicy:
     def semantic_snapshot(self, state: HegelState) -> dict[str, Any]:
         return {
             "public_history": list(state.public_history),
-            "surviving_hypotheses": asdict(state.hypotheses),
+            "surviving_hypotheses": _snapshot_fields(state.hypotheses),
             "valid_support_alternatives": {c: sorted(ids) for c, ids in state.supports.items()},
             "suspended_consumers": sorted(state.suspended_consumers),
             "restored_consumers": sorted(state.restored_consumers),
-            "hard_obligations_and_refutations": [asdict(r) for r in state.obligations],
+            "hard_obligations_and_refutations": [_snapshot_fields(r) for r in state.obligations],
             "legal_actions_and_predictions": state.legal,
             "chosen_action": state.chosen,
             "normalized_observation_and_debit": state.reading,
             "frozen_route_and_scope": state.frozen,
-            "authorization_and_output_bundle": asdict(state.terminal) if state.terminal else None,
-            "successor_decision_and_safety_result": asdict(state.last_successor) if state.last_successor else None,
+            "authorization_and_output_bundle": _snapshot_fields(state.terminal) if state.terminal else None,
+            "successor_decision_and_safety_result": _snapshot_fields(state.last_successor) if state.last_successor else None,
         }

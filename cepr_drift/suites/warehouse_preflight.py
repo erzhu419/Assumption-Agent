@@ -8,7 +8,7 @@ contact reveals a reading, even when the shortest path crosses another station.
 from __future__ import annotations
 
 from collections import deque
-from copy import deepcopy
+from copy import copy, deepcopy
 from dataclasses import asdict, dataclass, field, fields, replace
 from functools import lru_cache
 from hashlib import sha256
@@ -151,6 +151,14 @@ class _Transit:
                 }
                 self.quotes[start, dest] = pf.Action(dest, kind, travel, steps, PRICE * steps)
 
+    def detached(self):
+        """Share immutable grid, path tuples and quotes, never the mutable lookup tables."""
+        result = copy(self)
+        result.cells = self.cells.copy()
+        result.paths = self.paths.copy()
+        result.quotes = self.quotes.copy()
+        return result
+
     def reserve(self, dest):
         # Every response has the same physical successor including a failed
         # coupon contact. Thus this single executable path attains max_y.
@@ -246,7 +254,7 @@ def _initial(transit, level, contract, entries=(), obligations=()):
     return pf.PublicState(
         pf.PROTOCOL_NAME, DOMAIN, "READY", pf.strict_sha256(("load_contract", contract, OBLIGATIONS)),
         _sources_after(level), tuple(e.bundle_sha256 for e in entries), obligations,
-        {"observed_grid": asdict(transit.grid), "known_safe": transit.safe}, (),
+        {"observed_grid": _fields(transit.grid), "known_safe": transit.safe}, (),
         pf.PublicBudget(5, 1, STEPS, 0, CAP, CAPS.cell_cpu_s),
     )
 
@@ -266,17 +274,15 @@ def load_family_roster(phase: str | None = None) -> tuple[dict[str, Any], ...]:
                  for r in registry["roots"] if phase in (None, r["phase"]))
 
 
+@lru_cache(maxsize=None)
 def _support(root, level):
     """One slice of the full public language, never a fork-specific prior."""
     if level == "informative":
-        for i, samples in enumerate(product(range(2), *(range(3),) * 4)):
-            yield i, samples, roots.material_response(root, samples)
-    elif level == "null":
-        yield 162, (0, 0, 0, 0, 0), 0
-        yield 163, (0, 0, 0, 0, 0), 0
-    else:
-        yield 164, (1, 2, 1, 0, 2), 0
-        yield 165, (1, 2, 1, 0, 2), 1
+        return tuple((i, samples, roots.material_response(root, samples))
+                     for i, samples in enumerate(product(range(2), *(range(3),) * 4)))
+    if level == "null":
+        return ((162, (0, 0, 0, 0, 0), 0), (163, (0, 0, 0, 0, 0), 0))
+    return ((164, (1, 2, 1, 0, 2), 0), (165, (1, 2, 1, 0, 2), 1))
 
 
 def _responses(samples, level):
@@ -445,6 +451,7 @@ def _training_case(index):
     return grid, (thresholds[index % 2],)
 
 
+@lru_cache(maxsize=None)
 def _obligations(entries):
     return tuple(pf.HardObligationRef(o, c, e.bundle_sha256, "1", "dispatch",
                                       pf.strict_sha256((o, e.verification_receipts)), "passed")
@@ -464,7 +471,8 @@ def _predicate_values(consumer):
     return {"certified_load": consumer != CONSUMERS[1], "gate_tested": consumer != CONSUMERS[2]}
 
 
-def _records(root, entries, transit):
+@lru_cache(maxsize=None)
+def _public_models(root):
     # No assigned contract, lot, or selected model enters this projection.
     models = tuple((i, _responses(values, level), lane, _reference(root, values, level))
                    for level in pf.DIAGNOSTIC_LEVELS for i, values, lane in _support(root, level))
@@ -474,6 +482,15 @@ def _records(root, entries, transit):
         for i, responses, _, _ in models:
             groups.setdefault(responses[q], []).append(i)
         predictions[q] = pf.PredictionPartition(q, tuple(sorted(groups.items())), False)
+    hypotheses = pf.HypothesisSet(tuple(i for i, *_ in models), False)
+    support = tuple(tuple(i for i, _, n, _ in models if n == j) for j in range(len(LANES)))
+    checks = tuple((str(i), tuple((lane, tuple(check.items())) for lane, check in responses.items()))
+                   for i, _, _, responses in models)
+    return hypotheses, tuple(predictions.items()), support, checks
+
+
+def _records(root, entries, transit):
+    hypotheses, predictions, support, checks = _public_models(root)
     # A prefix admission is a fallback if an earlier proposal failed the
     # lane test for that same labeled load.
     fallback_lanes = set()
@@ -485,7 +502,7 @@ def _records(root, entries, transit):
     rules = tuple(dict(rule_id=lane, consumer_id=CONSUMERS[0], bundle_sha256=_artifact(lane),
                        scope_hash=DISPATCH_SCOPE, atoms=PREDICATES, op="AND", source_refs=(),
                        fallback=lane in fallback_lanes,
-                       model_ids=tuple(i for i, _, n, _ in models if n == lane_idx))
+                       model_ids=support[lane_idx])
                   for lane_idx, lane in enumerate(LANES))
     proofs = tuple(p for e in entries for p in e.support_alternatives)
     fallback = tuple((primary, alternate) for primary in proofs for alternate in proofs
@@ -507,12 +524,12 @@ def _records(root, entries, transit):
         fallback_history=tuple(dict(proof_id=p.proof_id, replaces=prior.proof_id,
                                     bundle_sha256=p.bundle_sha256, scope_hash=p.scope_hash,
                                     source_refs=p.source_refs) for prior, p in fallback),
-        hypotheses=pf.HypothesisSet(tuple(i for i, *_ in models), False),
+        hypotheses=hypotheses,
         artifact_descriptors={e.bundle_sha256: dict(e.full_manifest) for e in entries},
         archive_entries=tuple(dict(bundle_sha256=e.bundle_sha256, contexts=({"interface": "dock"},),
                                    source_refs=e.source_lineage) for e in entries),
-        confirmation_predictions={str(i): checks for i, _, _, checks in models},
-        model_predictions=predictions,
+        confirmation_predictions={i: {lane: dict(check) for lane, check in rows} for i, rows in checks},
+        model_predictions=dict(predictions),
         confirmation_steps=len(transit.paths["origin", CONFIRM]),
         return_steps=len(transit.paths[CONFIRM, "origin"]),
         transit_steps={start: {dest: len(transit.paths[start, dest]) for dest in (*ACQUIRE, "origin")}
@@ -564,6 +581,17 @@ def _ready(root, transit):
 
 
 @lru_cache(maxsize=None)
+def _survey(root):
+    """Precompute the observed floor only. Deployment plans are always computed afresh."""
+    return _Transit(PublicGrid.project(roots.observed_layout(root)))
+
+
+@lru_cache(maxsize=None)
+def _public_start(root, withdrawal, entries):
+    return _initial(_survey(root), withdrawal, _public_contract(root), entries, _obligations(entries))
+
+
+@lru_cache(maxsize=None)
 def _build(root, tier):
     """Only the common pre-checkpoint prefix is reusable across arms."""
     started = process_time()
@@ -593,11 +621,13 @@ def _build(root, tier):
     if entries != _declared_prefix(root, tier):
         raise ValueError("training verification disagrees with declared warehouse checkpoint")
     bank = pf.SignedBank.create(pf.PROTOCOL_NAME, root.family_id, DOMAIN, entries, failures)
-    records = _records(root, entries, _Transit(PublicGrid.project(roots.observed_layout(root))))
+    transit = _survey(root)
+    records = _records(root, entries, transit)
     return bank, dict(
         prefix_proxy_cost=0, prefix_online_cpu_sec=process_time() - started, tier=tier,
         prefix_events=pf.PREFIX_EVENT_ORDER, proposals=tuple(attempts), public_sources=INITIAL,
         support_proofs=records["proofs"], obligation_refs=records["obligations"],
+        transit_steps=records["transit_steps"], reserve_steps={q: transit.reserve(q) for q in ACQUIRE},
         **{k: records[k] for k in ("dependencies", "predicates", "candidate_rules",
                                    "model_predictions", "archive_entries")},
     )
@@ -607,7 +637,7 @@ def _assigned(root, level):
     """Custodian-only draw. Identical across arms, cells of one level and replays."""
     seal.assert_ancestry_allowed(root.ancestry_keys, context="warehouse draw")
     entropy = sha256(pf.canonical_json_bytes(("physical samples", root.lot_lineage, level))).digest()
-    support = tuple(_support(root, level))
+    support = _support(root, level)
     _, samples, lane = support[int.from_bytes(entropy, "big") % len(support)]
     return {**_responses(samples, level), CONFIRM: _reference(root, samples, level)}, lane
 
@@ -822,11 +852,12 @@ def _supported(records, state, artifact, scope):
 class WarehousePort:
     """Supervisor-side capability. All private samples stay beyond the pipe."""
 
-    __slots__ = ("_connection", "_transit", "_records", "_state", "_native")
+    __slots__ = ("_connection", "_transit", "_records", "_state", "_native", "_delivery_slot_sec")
 
     def __init__(self, connection, transit, state, records, native):
         self._connection, self._transit, self._state = connection, transit, state
         self._records, self._native = records, native
+        self._delivery_slot_sec = .005
 
     @property
     def state(self):
@@ -861,7 +892,8 @@ class WarehousePort:
         if self._native:
             self._native.state = self.state
         # Fixed minimum delivery slot, with no worker time or cache bit in a reply.
-        sleep(max(0.0, started + 0.005 - monotonic()))
+        if self._delivery_slot_sec:
+            sleep(max(0.0, started + self._delivery_slot_sec - monotonic()))
         if isinstance(receipt, pf.TerminalDecision) and self.return_steps():
             self.return_home()
         return receipt
@@ -963,6 +995,11 @@ def _requests():
                                                           (*reversed(CONSUMERS), CONSUMERS[0]))))
 
 
+@lru_cache(maxsize=1)
+def _development_families():
+    return frozenset(row["family_id"] for row in load_family_roster(phase="development"))
+
+
 @dataclass
 class WarehouseCellFork:
     family_id: str
@@ -981,6 +1018,11 @@ class WarehouseCellFork:
     _identity: str
     _scored: set = field(default_factory=set)
     domain = DOMAIN
+
+    def _start_training(self):
+        if self.family_id not in _development_families():
+            raise ValueError("training requires a development family")
+        self.port._delivery_slot_sec = 0.
 
     def close(self, *, interrupted=False) -> float:
         """Finish a raw port if needed, then reap this fork's worker exactly once."""
@@ -1097,9 +1139,9 @@ def materialize_cell_fork(family_id: str, withdrawal_level: str, diagnostic_leve
         raise ValueError("unrecognized neutral checkpoint")
     identity = pf.strict_sha256((pf.PROTOCOL_NAME, family_id, tier, bank.bank_sha256, withdrawal_level,
                                  diagnostic_level, arm_id, ablation_id, repetition_idx))
-    transit = _Transit(PublicGrid.project(roots.observed_layout(root)))
+    transit = _survey(root).detached()
     records = _records(root, bank.entries, transit)
-    state = _initial(transit, withdrawal_level, _public_contract(root), bank.entries, records["obligations"])
+    state = copy(_public_start(root, withdrawal_level, bank.entries))
     native = _NativePlanner(state, records.copy(), bank.entries) if arm_id == "native_2B" else None
     records["native_solver_hook"] = native
     samples, lane = _assigned(root, diagnostic_level)

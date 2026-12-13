@@ -1,5 +1,5 @@
 """Read-only release experiment. The custodian, diagnostic server and scorer
-share a contract, never a cache or a policy callback.
+share only immutable wheel outputs, never session state or a policy callback.
 
 The experimental deployment is a rolling upgrade. A gateway selects a pool,
 each pool has three independently versioned replicas. A batch client has to
@@ -34,7 +34,8 @@ from ..preflight import (
 )
 from ..release_registry import (
     CONFIRMATION, DIAGNOSTICS, DOMAIN, LOCK_PATH, PREFIX, PRIVATE_BATCHES,
-    PROVENANCE_SCOPE, WORKLOAD_HASH, ArtifactPin, compatibility_law, replica_allocation, run_wheel,
+    PROVENANCE_SCOPE, WORKLOAD_HASH, ArtifactPin, compatibility_law, replica_allocation,
+    run_wheel_batch as run_wheel,
 )
 from ..seal import assert_ancestry_allowed, assert_not_sealed_manifest
 from ..types import TokenUsage
@@ -232,6 +233,15 @@ def _partition(action_id, models, hypotheses):
                                hypotheses.includes_unknown)
 
 
+@lru_cache(maxsize=None)
+def _forecasts(family_id):
+    """Private, fixed prediction tables. Only immutable records may escape by reference."""
+    models = _public_models(_family(family_id))
+    hypotheses = HypothesisSet(tuple(m["model_id"] for m in models), False)
+    partitions = tuple((k, _partition(k, models, hypotheses)) for k in DIAGNOSTICS)
+    return models, hypotheses, partitions
+
+
 def _proofs(clients):
     return tuple(p for c in clients for p in c.proofs)
 
@@ -300,10 +310,10 @@ def _predicate_values(consumer):
     return {"later_capable": consumer != _B, "batch_api": consumer != _C}
 
 
-def _records(row, clients):
-    initial, _ = _sources(row)
-    models = _public_models(row)
-    hypotheses = HypothesisSet(tuple(m["model_id"] for m in models), False)
+def _records(row, clients, *, initial=None):
+    if initial is None:
+        initial, _ = _sources(row)
+    models, hypotheses, partitions = _forecasts(row.family_id)
     rules = tuple({
         "rule_id": _RULES[c.version], "consumer_id": _A, "bundle_sha256": c.digest,
         "scope_hash": _scope(row), "source_refs": (("contract_a", "1"),),
@@ -333,20 +343,31 @@ def _records(row, clients):
         "artifact_descriptors": {c.digest: dict(c.manifest) for c in clients},
         "archive_entries": tuple({"bundle_sha256": c.digest, "contexts": (_descriptor(c.consumer),),
                                   "source_refs": proof.source_refs} for c in clients for proof in c.proofs),
-        "model_predictions": {k: _partition(k, models, hypotheses) for k in DIAGNOSTICS},
-        "confirmation_predictions": {str(m["model_id"]): m["confirmation_responses"] for m in models},
+        "model_predictions": dict(partitions),
+        "confirmation_predictions": {
+            str(m["model_id"]): {k: dict(v) for k, v in m["confirmation_responses"].items()} for m in models
+        },
         "confirm_requires_scope_expansion": True, "native_solver_hook": None,
     }
 
 
+@lru_cache(maxsize=1)
+def _interpreter_hash(path, identity):
+    # Recheck the image on any file change, including in-place replacement.
+    return sha256(path.read_bytes()).hexdigest()
+
+
 class _Surface:
-    """Single-owner ephemeral replay cache. Each stage creates its own instance."""
+    """Single-owner view of just the cases requested during this stage."""
     def __init__(self, row):
         self.wheels = (_pins(row, "before")[0], _pins(row, "after")[0])
         self.dependencies = _pins(row, "dependency")
         self.cache = {}
         self.cpu = 0.0
-        if sha256(Path(sys.executable).read_bytes()).hexdigest() != row.manifest["build_image_sha256"]:
+        path = Path(sys.executable)
+        stat = path.stat()
+        identity = stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+        if _interpreter_hash(path, identity) != row.manifest["build_image_sha256"]:
             raise ValueError("unrecognized interpreter")
 
     def read(self, payloads):
@@ -451,12 +472,16 @@ def _receive(channel):
 
 class _ReleasePort:
     """Narrow JSON capability. No backend object, closures or scorer on this side."""
-    __slots__ = ("__channel",)
+    __slots__ = ("__channel", "__predictions", "__listed", "_delivery_slot_sec")
 
-    def __init__(self, channel):
+    def __init__(self, channel, predictions=None):
         self.__channel = channel
+        self.__predictions = dict(predictions) if predictions is not None else None
+        self.__listed = False
+        self._delivery_slot_sec = .005
 
     def __call_rpc(self, method, *args):
+        self.__listed = False
         started = time.monotonic()
         try:
             self.__channel.send_bytes(_frame(method=method, args=args))
@@ -466,7 +491,8 @@ class _ReleasePort:
         except (EOFError, OSError, ValueError, KeyError) as exc:
             raise PreflightPhaseError("service unavailable") from exc
         finally:
-            time.sleep(max(0., started + .005 - time.monotonic()))
+            if self._delivery_slot_sec:
+                time.sleep(max(0., started + self._delivery_slot_sec - time.monotonic()))
         if reply is None:
             raise PreflightPhaseError("operation unavailable")
         return reply
@@ -476,11 +502,25 @@ class _ReleasePort:
             raise PreflightPhaseError("expected software state")
         if state.phase not in {"READY", "ACQUIRING"}:
             return ()
-        return tuple(_ACTIONS[k] for k in self.__call_rpc("list"))
+        legal = tuple(_ACTIONS[k] for k in self.__call_rpc("list"))
+        self.__listed = bool(legal)
+        return legal
 
     def predict(self, action: Action, hypotheses: HypothesisSet) -> PredictionPartition:
         if type(hypotheses) is not HypothesisSet:
             raise PreflightPhaseError("expected model support")
+        # Restrict public partitions only while the worker's nonempty listing
+        # is current. Any RPC (including freeze, restore or failure) invalidates
+        # it, so the server remains authoritative for raw phase checks.
+        if self.__predictions is not None and self.__listed and not self.__channel.closed:
+            part = self.__predictions[_action(action)]
+            selected = set(hypotheses.model_ids)
+            if (part.unknown_possible == hypotheses.includes_unknown
+                    and all(selected.issuperset(ids) for _, ids in part.branches)):
+                return part
+            branches = tuple((y, tuple(i for i in ids if i in selected))
+                             for y, ids in part.branches if not selected.isdisjoint(ids))
+            return PredictionPartition(part.action_id, branches, hypotheses.includes_unknown)
         return PredictionPartition(**self.__call_rpc("predict", _action(action), asdict(hypotheses)))
 
     def observe(self, action: Action) -> ObservationReceipt:
@@ -500,13 +540,13 @@ class _ReleasePort:
 
 
 class _DiagnosticServer:
-    """Each fork owns one private endpoint and one initially empty wheel cache."""
+    """Each fork owns one private endpoint and a fresh diagnostic session."""
 
     def __init__(self, row, level, clients, public, purchase_prefix):
         self.purchase_prefix = purchase_prefix
         self.row = row
         self.level = level
-        self.models = _public_models(row)
+        self.models = _forecasts(row.family_id)[0]
         self.initial = public
         self.clients = clients
         self.legal_routes = {(c.digest, _scope(row)) for c in clients if c.consumer == _A}
@@ -516,6 +556,7 @@ class _DiagnosticServer:
         self.confirmed = False
         self.terminal = False
         self.surface = None
+        self._allocation = None
         self.cpu = 0.0
 
     def _execute(self, payload):
@@ -536,12 +577,14 @@ class _DiagnosticServer:
 
     def _observe(self, key):
         pair = self._execute(DIAGNOSTICS[key])
-        bits = replica_allocation(self.surface.wheels)
+        # The verified pair fixes one deployment for this worker's session.
+        if self._allocation is None:
+            self._allocation = replica_allocation(self.surface.wheels)
         lane = tuple(DIAGNOSTICS).index(key)
         # A leased lane measures a version-sensitive operation. On the
         # invariant channel both builds answer the stable baseline instead.
         # An unstable lease repeats the sensitive operation across builds.
-        version = bits[lane]
+        version = self._allocation[lane]
         repeat = version ^ int(self.level == "broken_transfer")
         op = int(self.level == "null")
         measured = pair[version][op]
@@ -698,7 +741,8 @@ def _requests(row):
 
 
 def _unanimous(row, readings, client):
-    remaining = [m for m in _public_models(row) if all(m["responses"][a] == y for a, y in readings.items())]
+    models = _forecasts(row.family_id)[0]
+    remaining = [m for m in models if all(m["responses"][a] == y for a, y in readings.items())]
     return bool(remaining) and all(_RULES[client.version] in m["admissible_rules"] for m in remaining)
 
 
@@ -730,6 +774,15 @@ def _downstream(surface, client, index, level, law):
     return all(actual[0] == reference[0] for actual, reference in zip(selected, batch[expected], strict=True))
 
 
+@lru_cache(maxsize=None)
+def _checkpoint_inputs(bank, level):
+    """Only frozen records derived from the verified bank and public withdrawal."""
+    row = _family(bank.family_id)
+    clients = tuple(c for c in _clients(row) if bank.lookup(c.digest))
+    initial, updates = _sources(row)
+    return clients, _state(row, clients, level), initial, updates[level]
+
+
 class ReleaseCellFork:
     domain = DOMAIN
     port: PreflightPort
@@ -740,15 +793,14 @@ class ReleaseCellFork:
         self.diagnostic_level = relation
         self._row = row
         self._bank = bank
-        self._clients = tuple(c for c in _clients(row) if bank.lookup(c.digest))
-        self.initial_public_state = _state(row, self._clients, level)
-        self.source_receipt = _sources(row)[1][level]
-        self.public_records = _records(row, self._clients)
+        self._clients, state, initial, self.source_receipt = _checkpoint_inputs(bank, level)
+        self.initial_public_state = replace(state)
+        self.public_records = _records(row, self._clients, initial=initial)
         self.successor_requests = _requests(row)
         server = _DiagnosticServer(row, relation, self._clients, self.initial_public_state, purchase_prefix)
         self._channel, private = Pipe()
         self._audit, writer = Pipe(duplex=False)
-        self.port = _ReleasePort(self._channel)
+        self.port = _ReleasePort(self._channel, self.public_records["model_predictions"])
         # Linux worker. No policy callbacks, deserialization of Python objects
         # or shared code/data cache on the JSON request channel.
         ctx = get_context("fork")
@@ -759,6 +811,11 @@ class ReleaseCellFork:
         writer.close()
         self._scored = set()
         self._readings, self._frozen, self._confirmed = {}, None, False
+
+    def _start_training(self):
+        if self.family_id not in _registry().development:
+            raise ValueError("training requires a development family")
+        self.port._delivery_slot_sec = 0.
 
     def _end_diagnostics(self):
         if self._channel.closed:
@@ -777,6 +834,8 @@ class ReleaseCellFork:
             self._audit.close()
 
     def close(self) -> None:
+        if self._worker is None:
+            return
         self._end_diagnostics()
         # Reap here so the runner can charge the worker and its wheel children
         # separately from the isolated scorer's CPU.
@@ -784,6 +843,8 @@ class ReleaseCellFork:
         if self._worker.is_alive():
             self._worker.kill()
             self._worker.join()
+        self._worker.close()
+        self._worker = None
 
     def oracle_governance_expectation(self) -> OracleGovernanceCheck:
         initial, updates = _sources(self._row)

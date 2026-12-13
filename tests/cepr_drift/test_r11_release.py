@@ -141,6 +141,38 @@ def test_eligible_wheel_reproduction_and_development_payloads():
         assert len(surface.cache) == 2 * len(payloads)
 
 
+def test_cold_batch_metered_once_and_returns_detached_records(monkeypatch):
+    monkeypatch.setattr(releases, "_WHEEL_BATCHES", {})
+    cold = releases.run_wheel
+    executions = []
+
+    def measured(pin, dependencies, payloads):
+        reply, cpu = cold(pin, dependencies, payloads)
+        executions.append((pin.sha256, payloads, cpu))
+        return reply, cpu
+
+    monkeypatch.setattr(releases, "run_wheel", measured)
+    assert "release-hyperlink" in adapter._registry().development
+    row = adapter._family("release-hyperlink")
+    surface = adapter._Surface(row)
+    before, _ = surface.read(releases.PREFIX)
+    assert [item[:2] for item in executions] == [(pin.sha256, releases.PAYLOADS) for pin in surface.wheels]
+    assert surface.cpu == sum(item[2] for item in executions) > 0
+    dep, = surface.dependencies
+    assert set(releases._WHEEL_BATCHES) == {
+        (pin.sha256, (dep.sha256,), releases.WORKLOAD_HASH) for pin in surface.wheels
+    }
+    before[0][0].clear()
+    fresh = adapter._Surface(row)
+    replay, _ = fresh.read(releases.PAYLOADS)
+    assert replay[releases.PREFIX[0] - 1][0]
+    assert len(executions) == 2 and fresh.cpu == 0
+    with pytest.raises(ValueError, match="payload"):
+        releases.run_wheel_batch(surface.wheels[0], surface.dependencies, (True,))
+    with pytest.raises(ValueError, match="SHA-256"):
+        releases.run_wheel_batch(surface.wheels[0], (replace(dep, sha256="0"*64),))
+
+
 def test_locked_symbolic_twin_wire_and_real_development_bank():
     for record in adapter.load_family_roster():
         family = record["family_id"]
@@ -266,6 +298,8 @@ def test_prefix_admissions_are_replayable_and_forks_isolated():
         assert not hasattr(first.port, "_server") and not hasattr(first.port, "evaluate_successor_private")
         first.public_records["candidate_rules"][0].clear()
         assert second.public_records["candidate_rules"][0]
+        first.public_records["confirmation_predictions"]["0"]["batch_0"].clear()
+        assert second.public_records["confirmation_predictions"]["0"]["batch_0"]
         action = first.port.list_actions(first.initial_public_state)[0]
         left, right = first.port.observe(action), second.port.observe(action)
         assert left.budget_position == right.budget_position == 0
@@ -275,6 +309,29 @@ def test_prefix_admissions_are_replayable_and_forks_isolated():
     finally:
         first.close()
         second.close()
+
+
+def test_warm_worker_still_observes_wheel_fault_and_does_not_poison_cache(monkeypatch):
+    adapter.build_neutral_bank(DEV)
+    run = adapter.run_wheel
+
+    def adverse(pin, dependencies, payloads):
+        reply, cpu = run(pin, dependencies, payloads)
+        assert cpu == 0
+        if pin.role == "after" and payloads == (releases.CONFIRMATION,):
+            reply["cases"][str(releases.CONFIRMATION)][1] = ["error", "unstable"]
+        return reply, cpu
+
+    for injected in (True, False):
+        monkeypatch.setattr(adapter, "run_wheel", adverse if injected else run)
+        fork = _fork()
+        try:
+            rule = fork.public_records["candidate_rules"][0]
+            assert fork.port.freeze(rule["bundle_sha256"], rule["scope_hash"]).frozen_ok
+            assert fork.port.confirm().confirmed is not injected
+        finally:
+            fork.close()
+            fork.close()
 
 
 def test_release_all_pre_purchase_evidence_is_blind_and_supports_ablations():
@@ -340,6 +397,37 @@ def test_rpc_request_reply_and_failure_have_one_fixed_capacity():
         assert [pf.decode_padded_envelope(raw)["method"] for raw in frames[::2]] == [
             "list", "predict", "observe", "observe"]
         assert pf.decode_padded_envelope(frames[-1]) == {"result": None}
+    finally:
+        fork.close()
+
+
+@pytest.mark.parametrize("transition", ("freeze", "restore", "failure", "close"))
+def test_public_prediction_shortcut_respects_raw_port_phase(transition):
+    fork = _fork()
+    try:
+        port = fork.port
+        action = port.list_actions(fork.initial_public_state)[0]
+        hypotheses = fork.public_records["hypotheses"]
+        assert port.predict(action, hypotheses) == fork.public_records["model_predictions"][action.action_id]
+        rule = fork.public_records["candidate_rules"][0]
+        route = rule["bundle_sha256"], rule["scope_hash"]
+        if transition == "freeze":
+            assert port.freeze(*route).frozen_ok
+        elif transition == "restore":
+            other = _fork()
+            try:
+                supervisor = pf.PreflightSupervisor(other.port, other.initial_public_state)
+                assert supervisor.freeze(*route).frozen_ok
+                port.restore(supervisor.state)
+            finally:
+                other.close()
+        elif transition == "failure":
+            with pytest.raises(pf.PreflightPhaseError):
+                port.confirm()
+        else:
+            fork.close()
+        with pytest.raises(pf.PreflightPhaseError):
+            port.predict(action, hypotheses)
     finally:
         fork.close()
 

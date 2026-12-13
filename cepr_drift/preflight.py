@@ -290,6 +290,16 @@ class BankEntry(_Contract):
     def full_manifest(self) -> _Manifest:
         return self.executable_manifest
 
+    def _wire_fields(self) -> dict:
+        # All fields except support_alternatives are immutable JSON values.
+        # Re-read every field on each integrity check, including every proof.
+        data = {f.name: getattr(self, f.name) for f in fields(self)}
+        data["support_alternatives"] = tuple(
+            {f.name: getattr(proof, f.name) for f in fields(proof)}
+            for proof in self.support_alternatives
+        )
+        return data
+
 
 @dataclass(frozen=True, slots=True)
 class PublicBankView(_Contract):
@@ -330,7 +340,7 @@ class SignedBank(_Contract):
 
     def _digest(self) -> str:
         return strict_sha256((self.protocol, self.family_id, self.domain, self.prefix_steps,
-                              tuple(asdict(e) for e in self.entries), self.failed_proposals))
+                              tuple(e._wire_fields() for e in self.entries), self.failed_proposals))
 
     @classmethod
     def create(cls, protocol: str, family_id: str, domain: str, entries: tuple[BankEntry, ...],
@@ -351,7 +361,9 @@ class SignedBank(_Contract):
         if not self.verify_integrity():
             raise SchemaValidationError("invalid signed bank")
         view = PublicBankView(self.protocol, self.domain, self.bank_sha256, self.entries, self.prefix_steps)
-        validate_no_forbidden_keys(asdict(view))
+        validate_no_forbidden_keys(dict(protocol=view.protocol, domain=view.domain, bank_sha256=view.bank_sha256,
+                                        entries=tuple(e._wire_fields() for e in view.entries),
+                                        prefix_steps=view.prefix_steps))
         return view
 
 

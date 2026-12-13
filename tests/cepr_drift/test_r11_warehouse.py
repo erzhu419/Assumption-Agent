@@ -369,6 +369,39 @@ def test_all_nine_cells_withdrawal_oracle_and_four_fresh_requests(prefix):
             fork.close()
 
 
+def test_shared_public_preparation_detaches_all_mutable_tables(prefix, monkeypatch):
+    assigned = Mock(wraps=wh._assigned)
+    monkeypatch.setattr(wh, "_assigned", assigned)
+    first = _fork(prefix)
+    try:
+        ready = first.port.wire_triplet()
+        _read(first.port, "S0")
+    finally:
+        first.close()
+    records = first.public_records
+    records["candidate_rules"][0].clear()
+    records["confirmation_predictions"]["0"]["north"].clear()
+    records["model_predictions"].clear()
+    records["transit_steps"]["origin"].clear()
+    first.port._transit.cells.clear()
+    first.port._transit.paths.clear()
+    first.port._transit.quotes.clear()
+
+    second = _fork(prefix)
+    try:
+        assert assigned.call_count == 2
+        assert second.port.wire_triplet() == ready
+        assert second.port.state is not first.initial_public_state
+        assert second.public_records["candidate_rules"][0]["rule_id"] == "north"
+        assert second.public_records["confirmation_predictions"]["0"]["north"]
+        assert second.public_records["model_predictions"]["S0"].branches
+        assert second.public_records["transit_steps"]["origin"]["S0"] == 1
+        assert second.port.state.budget.proxy_spent == 0
+        assert _read(second.port, "S0").budget_position == 0
+    finally:
+        second.close()
+
+
 def test_initial_public_models_and_ready_frames_are_assignment_blind(prefix):
     spec = wh.symbolic_game_spec(prefix[0])
     twins = spec["negative_controls"]["ambiguous_twin_wire_hex_pair"]

@@ -22,6 +22,7 @@ import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from types import MappingProxyType
 from typing import Any
 from urllib.parse import urlparse
 from zipfile import ZipFile
@@ -656,11 +657,15 @@ def replica_allocation(wheels: tuple[ArtifactPin, ArtifactPin]) -> tuple[int, ..
     return tuple((digest.digest()[0] >> i) & 1 for i in range(7))
 
 
+def _validate_payloads(payloads):
+    if not payloads or any(type(n) is not int or n not in PAYLOADS for n in payloads):
+        raise ValueError("unknown sanitized payload")
+
+
 def run_wheel(pin: ArtifactPin, dependencies: tuple[ArtifactPin, ...], payloads: tuple[int, ...],
               root: Path = WHEELHOUSE) -> tuple[dict, float]:
     """Run fixed probes in one cold interpreter. Return measured child CPU separately."""
-    if not payloads or any(type(n) is not int or n not in PAYLOADS for n in payloads):
-        raise ValueError("unknown sanitized payload")
+    _validate_payloads(payloads)
     archives = [_verified_bytes(p, root) for p in (pin, *dependencies)]
     module = _MODULES.get(pin.name, pin.name.replace("-", "_"))
     request = canonical_json_bytes((pin.name, module, payloads))
@@ -688,6 +693,35 @@ def run_wheel(pin: ArtifactPin, dependencies: tuple[ArtifactPin, ...], payloads:
             if child.returncode:
                 return {"error": "worker failure"}, child.cpu_sec
             return json.loads(raw), child.cpu_sec
+
+
+# Only immutable API outputs live here. No deployments, purchases, decisions
+# or verdicts are cached. The prefix populates this in the parent before fork.
+_WHEEL_BATCHES = {}
+
+
+def run_wheel_batch(pin: ArtifactPin, dependencies: tuple[ArtifactPin, ...],
+                    payloads: tuple[int, ...] = PAYLOADS) -> tuple[dict, float]:
+    """Serve detached case records, charging wait4 CPU only to the cold caller."""
+    _validate_payloads(payloads)
+    if payloads == (REPRODUCTION,):
+        # Public eligibility and reproducibility checks must exercise only
+        # this case, and each check needs its own fresh interpreter.
+        return run_wheel(pin, dependencies, payloads)
+    key = pin.sha256, tuple(d.sha256 for d in dependencies), WORKLOAD_HASH
+    cases = _WHEEL_BATCHES.get(key)
+    cpu = 0.
+    if cases is None:
+        reply, cpu = run_wheel(pin, dependencies, PAYLOADS)
+        if "cases" not in reply:
+            return reply, cpu
+        # The worker emits a pair of flat string arrays for each payload.
+        # Freeze the entire batch before publishing any of it.
+        cases = MappingProxyType({
+            n: tuple(tuple(operation) for operation in reply["cases"][str(n)]) for n in PAYLOADS
+        })
+        _WHEEL_BATCHES[key] = cases
+    return {"cases": {str(n): [list(op) for op in cases[n]] for n in payloads}}, cpu
 
 
 def _verify_cases(wheels, dependencies, root, reasons):
