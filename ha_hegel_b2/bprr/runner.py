@@ -25,15 +25,13 @@ _LIVE_ARMS = {"b_diag": ("00", "01"), "a": panels.ARMS}
 _LIVE_MAX_CALLS = {"b_diag": 96, "a": 512}
 _LIVE_TOTAL_BUDGET = 608
 _LIVE_ROOT = _HERE.parents[1] / "workflow" / "01_bprr_live"
-_LIVE_ACCOUNT_DIR = Path.home() / ".cache" / "ha_hegel_b2_bprr_live"
+_LIVE_ACCOUNT_DIR = client.cli._HOST_HOME / ".cache" / "ha_hegel_b2_bprr_live"
 _LIVE_STAGE_DIRS = {"b_diag": "stage_b1_putnam12", "a": "stage_a_proofnet32"}
 _MOCK = ("first | assumption | rfl | simp", "first | omega | norm_num",
          "first | ring | positivity", "first | contradiction | exact True.intro")
 _F_INSTRUCTION = ("If the statement is false, instead return one ```lean-refute block.\n"
                   "Give tactics for the negation of the entire declaration with all binders closed.")
-_ACTIONS = {"whole": ("WHOLE_THEOREM_REFUTED", "TERMINATE_THEOREM_REFUTED"),
-            "local": ("SUBGOAL_REFUTED", "PRUNE_SUBGOAL_CONTINUE_MAIN"),
-            "sidecar": ("PREMISE_VACUOUS", "SIDECAR_FLAG_VACUOUS")}
+_ACTIONS = metrics._ACTIONS
 
 
 def prompt(row, stage, arm, seq):
@@ -198,39 +196,7 @@ def _check_proof(data):
 
 
 def _authorize(cert, role):
-    certified = cert["certified"]
-    if type(certified) is not bool:
-        raise ValueError("Invalid certificate verdict")
-    pair = _ACTIONS[role] if certified else ("NONE", "NONE")
-    if (cert["kind"], cert["action"]) != pair:
-        raise ValueError("Certificate scope/action mismatch")
-    if certified:
-        if cert["certificate_source"] != "kernel_certified" or not cert["checks"]:
-            raise ValueError("Invalid certificate evidence")
-    elif cert["certificate_source"] != "" or (role == "local" and cert.get("feedback")):
-        raise ValueError("Uncertified intervention has a certificate source or feedback")
-    # A sidecar is itself a CertificateResult. An intervention wraps the
-    # individual candidates, so check its decision against the winning proof.
-    evidence = cert
-    if role != "sidecar":
-        winners = [r["certificate"] for r in cert["ledger"] if r["certificate"]["certified"]]
-        if len(winners) != int(certified):
-            raise ValueError("Mismatched refutation evidence")
-        if winners:
-            evidence = winners[0]
-            if any(evidence[k] != cert.get(k)
-                   for k in ("kind", "action", "certificate_source", "witness")):
-                raise ValueError("Changed intervention evidence")
-    if certified:
-        ledger = evidence.get("ledger")
-        expected_mode = {"whole": "whole", "local": "sub", "sidecar": "vacuous"}[role]
-        if (evidence["certified"] is not True or not evidence["checks"]
-                or evidence["status"] != "kernel_certified"
-                or set(evidence["axioms"]) - scope._STANDARD
-                or not isinstance(ledger, (list, tuple))
-                or not any(isinstance(check, dict) and check.get("mode") == expected_mode
-                           and check.get("status") == "kernel_certified" for check in ledger)):
-            raise ValueError("Invalid certificate evidence")
+    metrics.authorize_certificate(cert, role)
 
 
 def _original(header, statement, body):

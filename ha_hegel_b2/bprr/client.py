@@ -11,6 +11,7 @@ from pathlib import Path
 import signal
 import subprocess
 from tempfile import TemporaryDirectory
+import threading
 from time import monotonic
 
 from .. import cli_client as cli, runtime_static as runtime
@@ -127,15 +128,25 @@ def live_response(prompt: str, *, model: str = AB_MODEL, effort: str = AB_EFFORT
                    "--ephemeral", "--ignore-user-config", "--ignore-rules",
                    "--skip-git-repo-check", "--output-last-message", str(last), "--json", "-"]
         start = monotonic()
-        with subprocess.Popen(command, cwd=work, env=env, start_new_session=True, stdin=subprocess.PIPE,
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8") as process:
-            try:
-                stdout, stderr = process.communicate(prompt, timeout=timeout)
-            except BaseException as exc:
-                _stop_group(process)
-                if isinstance(exc, subprocess.TimeoutExpired):
-                    raise TimeoutError("Codex CLI turn timed out") from None
-                raise
+        main_thread = threading.current_thread() is threading.main_thread()
+        prev_sigterm = None
+        if main_thread:
+            def _on_sigterm(signum, _frame):
+                raise SystemExit(128 + signum)
+            prev_sigterm = signal.signal(signal.SIGTERM, _on_sigterm)
+        try:
+            with subprocess.Popen(command, cwd=work, env=env, start_new_session=True, stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8") as process:
+                try:
+                    stdout, stderr = process.communicate(prompt, timeout=timeout)
+                except BaseException as exc:
+                    _stop_group(process)
+                    if isinstance(exc, subprocess.TimeoutExpired):
+                        raise TimeoutError("Codex CLI turn timed out") from None
+                    raise
+        finally:
+            if main_thread and prev_sigterm is not None:
+                signal.signal(signal.SIGTERM, prev_sigterm)
         elapsed = monotonic() - start
         if process.returncode:
             if not cli._ROUTE.search(stderr) and "sufficient free headroom" in stderr:

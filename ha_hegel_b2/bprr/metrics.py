@@ -5,6 +5,11 @@ from math import fsum, isclose, isfinite
 from ..cli_client import USAGE_KEYS
 
 TURNS = 4
+_ACTIONS = {"whole": ("WHOLE_THEOREM_REFUTED", "TERMINATE_THEOREM_REFUTED"),
+            "local": ("SUBGOAL_REFUTED", "PRUNE_SUBGOAL_CONTINUE_MAIN"),
+            "sidecar": ("PREMISE_VACUOUS", "SIDECAR_FLAG_VACUOUS")}
+_MODES = {"whole": "whole", "local": "sub", "sidecar": "vacuous"}
+_STANDARD = frozenset({"propext", "Classical.choice", "Quot.sound"})
 _DECISION_TIME = ("model_sec", "lean_verify_sec", "lean_repair_sec", "lean_refute_sec")
 _TIME = (*_DECISION_TIME, "lean_vacuity_sec")
 _COUNT = ("calls", *USAGE_KEYS, "tokens", "repair_checks", "refute_checks", "vacuity_checks",
@@ -33,6 +38,41 @@ def validate_response(response):
 def effective(attempt):
     repair = attempt.get("repair")
     return repair if repair and repair["repaired"] else attempt["original"]
+
+
+def authorize_certificate(cert, role):
+    certified = cert["certified"]
+    if type(certified) is not bool:
+        raise ValueError("Invalid certificate verdict")
+    pair = _ACTIONS[role] if certified else ("NONE", "NONE")
+    if (cert["kind"], cert["action"]) != pair:
+        raise ValueError("Certificate scope/action mismatch")
+    if certified:
+        if cert["certificate_source"] != "kernel_certified" or not cert["checks"]:
+            raise ValueError("Invalid certificate evidence")
+    elif cert["certificate_source"] != "" or (role == "local" and cert.get("feedback")):
+        raise ValueError("Uncertified intervention has a certificate source or feedback")
+    # A sidecar is itself a CertificateResult. An intervention wraps the
+    # individual candidates, so check its decision against the winning proof.
+    evidence = cert
+    if role != "sidecar":
+        winners = [r["certificate"] for r in cert["ledger"] if r["certificate"]["certified"]]
+        if len(winners) != int(certified):
+            raise ValueError("Mismatched refutation evidence")
+        if winners:
+            evidence = winners[0]
+            if any(evidence[k] != cert.get(k)
+                   for k in ("kind", "action", "certificate_source", "witness")):
+                raise ValueError("Changed intervention evidence")
+    if certified:
+        ledger = evidence.get("ledger")
+        if (evidence["certified"] is not True or not evidence["checks"]
+                or evidence["status"] != "kernel_certified"
+                or set(evidence["axioms"]) - _STANDARD
+                or not isinstance(ledger, (list, tuple))
+                or not any(isinstance(check, dict) and check.get("mode") == _MODES[role]
+                           and check.get("status") == "kernel_certified" for check in ledger)):
+            raise ValueError("Invalid certificate evidence")
 
 
 def _certified(attempt, field, action):
@@ -79,8 +119,14 @@ def turn_cost(attempt):
             for cert in certificates:
                 check_ledger(cert)
             check_ledger(dict(phase, ledger=[r for c in certificates for r in c["ledger"]]))
+            if attempt.get("refute") is not None:
+                role = ("whole" if phase.get("action") == "TERMINATE_THEOREM_REFUTED"
+                        or ("feedback" not in phase and not phase.get("certified")) else "local")
+                authorize_certificate(phase, role)
         else:
             check_ledger(phase)
+            if key == "vacuity" and attempt.get("vacuity") is not None:
+                authorize_certificate(phase, "sidecar")
         cost[key + "_checks"] = checks
         cost["lean_" + key + "_sec"] = duration(phase["elapsed_sec"])
     cost["context_unsupported_turns"] = int(bool((attempt.get("refute") or {}).get("context_unsupported")))

@@ -320,7 +320,8 @@ def test_exact_aggregate_active_time():
     def record(name, arm, decision, audit):
         attempt = dict(turn=1, response=dict(text="trivial", usage=USAGE, elapsed_sec=decision),
                        original=dict(verification=asdict(good()), elapsed_sec=0.),
-                       vacuity=dict(certified=False, elapsed_sec=audit, checks=1,
+                       vacuity=dict(certified=False, kind="NONE", action="NONE",
+                                    certificate_source="", elapsed_sec=audit, checks=1,
                                     ledger=[dict(elapsed_sec=audit)]))
         return dict(theorem_id=name, arm=arm, attempts=[attempt])
 
@@ -399,7 +400,8 @@ def test_contradictory_kernel_ledger_rejected_on_replay(tmp_path, one, monkeypat
     intervention["checks"] = evidence["checks"] = 2
     evidence["ledger"] = [dict(mode="probe", status="plausible_witness", elapsed_sec=1.),
                           dict(mode="sub", status="failed", elapsed_sec=2.)]
-    metrics.turn_cost(attempts[0])  # Consistent costs and checksums, contradictory verdict.
+    with pytest.raises(ValueError, match="Invalid certificate evidence"):
+        metrics.turn_cost(attempts[0])  # Standalone metrics also rejects contradictory verdict.
     for previous, current in zip(attempts, attempts[1:]):
         current["previous"] = cp.digest(previous)
     cp.save(path, record)
@@ -928,3 +930,24 @@ def test_live_resume_once_and_reserve_both_stage_budgets(tmp_path, interrupted_l
     assert registry["b_diag"] == entry and registry["a"]["status"] == "completed"
     assert registry["a"]["max_calls"] == 512 and runner._LIVE_TOTAL_BUDGET == 608
     assert registry["a"]["committed_calls"] == registry["a"]["dispatched_calls"] == 4
+
+
+def test_live_account_dir_pinned_to_host_home_independent_of_env(monkeypatch):
+    monkeypatch.setenv("HOME", "/tmp/unrelated-home")
+    assert runner._LIVE_ACCOUNT_DIR == client.cli._HOST_HOME / ".cache" / "ha_hegel_b2_bprr_live"
+
+
+def test_standalone_metrics_rejects_forged_inner_subgoal_ledger(tmp_path, monkeypatch, one):
+    monkeypatch.setattr(panels, "load_panel", lambda _: [ROW])
+    runner.run(tmp_path, stage="b_diag", arms=("00", "01"))
+    records = [read(tmp_path / "001-00.json"), read(tmp_path / "001-01.json")]
+    bad_attempt = records[1]["attempts"][0]
+    cert = bad_attempt["refute"]["ledger"][0]["certificate"]
+    cert["ledger"] = [
+        dict(mode="probe", status="plausible_witness", elapsed_sec=1.0),
+        dict(mode="sub", status="failed", elapsed_sec=2.0),
+    ]
+    cert["checks"] = bad_attempt["refute"]["checks"] = 2
+    with pytest.raises(ValueError, match="Invalid certificate evidence"):
+        metrics.summarize(records, stage="b_diag", arms=("00", "01"))
+

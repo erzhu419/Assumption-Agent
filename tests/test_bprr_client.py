@@ -120,3 +120,38 @@ def test_one_isolated_turn(tmp_path, monkeypatch, fault):
     assert os.environ["CODEX_ROUTER_ACCOUNT"] == "foreign"
     assert os.environ["CODEX_ROUTER_JOB_SIZE"] == "small"
     assert cli_client._PROXY_KEYS == forwarded
+
+
+def test_live_response_sigterm_stops_process_group_and_restores_handler(tmp_path, monkeypatch):
+    import signal as sig
+    stopped = []
+
+    class FakeProc:
+        pid = 424242
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def communicate(self, *_args, **_kwargs):
+            os.kill(os.getpid(), sig.SIGTERM)
+            return "", ""
+
+    account_home = tmp_path / "zl"
+    account_home.mkdir()
+    (account_home / "auth.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(client, "_static_gate", lambda: None)
+    monkeypatch.setattr(cli_client, "_checked_catalog", lambda *a, **k: {"models": [{}]})
+    monkeypatch.setattr(cli_client, "_config_args", lambda *a, **k: [])
+    monkeypatch.setattr(cli_client, "_ACCOUNT_HOME", account_home)
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: FakeProc())
+    monkeypatch.setattr(client, "_stop_group", lambda proc: stopped.append(proc.pid))
+    before = sig.getsignal(sig.SIGTERM)
+    with pytest.raises(SystemExit) as exc:
+        client.live_response("test")
+    assert exc.value.code == 128 + sig.SIGTERM
+    assert stopped == [424242]
+    assert sig.getsignal(sig.SIGTERM) is before
+
