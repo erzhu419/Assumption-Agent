@@ -5,7 +5,7 @@ import re
 from dataclasses import asdict, replace
 from functools import partial
 from hashlib import sha256
-from math import inf, isfinite
+from math import inf, isfinite, nextafter, tau
 from pathlib import Path
 from unittest.mock import patch
 
@@ -15,18 +15,22 @@ import pytest
 from hegel_ad.baselines import BASE, HEGEL, METHODS, Calibration, Controller
 from hegel_ad.bicycle2d import CONTROL_DT, LANE_WIDTH, MODES, candidates
 from hegel_ad.contracts import (
-    CommandReceipt, CrossBackendAction, EvalTruthRecord, validate_observation_packet,
+    CommandReceipt, CrossBackendAction, EvalTruthRecord, PredictionCommitment,
+    validate_observation_packet,
 )
-from hegel_ad.hegel_symbolic import GRID, measurement, replay
+from hegel_ad.detection import EpisodeAudit, innovation, residual
+from hegel_ad.hegel_symbolic import GRID, Transition, measurement, replay
 from hegel_ad.inheritance import InheritanceGate, predicates
 from hegel_ad.sumo_adapter import (
     DEFAULT_CFG,
     DEFAULT_ROUTE,
+    SUMO_ZERO_TOL,
     SumoAction,
     SumoAdapter,
     SumoShiftSpec,
     action_to_sumo,
     calibrate_sumo,
+    replay_sumo,
     sumo_forecast,
     sumo_map_hashes,
     validate_observation,
@@ -636,15 +640,53 @@ def native_calibration():
 
 
 def test_native_sumo_calibration(native_calibration):
+    assert native_calibration.zero_tol == SUMO_ZERO_TOL == 1e-9
     assert native_calibration.active_channels == (0, 1, 3, 7)
     assert native_calibration.predictor is sumo_forecast
     assert len(native_calibration.scale) == 9
     assert native_calibration.thresholds.keys() == GRID.keys()
     assert all(isfinite(s) and s > 0. for s in native_calibration.scale)
-    assert all(isfinite(q) and q > 0. for q in native_calibration.thresholds.values())
+    assert all(isfinite(q) and q >= 0. for q in native_calibration.thresholds.values())
     # Ticks are not independent calibration units, even across both lanes.
     short = calibrate_sumo(n_train=1, n_cal=1)
     assert set(short.thresholds.values()) == {inf}
+
+
+def test_zero_tolerance_is_opt_in_inclusive_and_precedes_standardization(calibration):
+    tol = SUMO_ZERO_TOL
+    above = nextafter(tol, inf)
+    y = (tol, -tol, tau + tol / 2, above, -above)
+    pred = PredictionCommitment(1, "nominal", (0.,) * 5, (1e-6, 1e-6, 1., 1e6, 1e6))
+    assert calibration.zero_tol == Controller(BASE, calibration).audit.zero_tol == 0.
+    assert Controller(BASE, calibration, zero_tol=tol).audit.zero_tol == tol
+    assert residual(y, pred.y_hat) == (tol, -tol, y[2] - tau, above, -above)
+    assert innovation(pred, y) == (tol / 1e-6, -tol / 1e-6, y[2] - tau, above / 1e6, -above / 1e6)
+    assert residual(y, pred.y_hat, zero_tol=tol) == (0., 0., 0., above, -above)
+    expected = (0., 0., 0., above / 1e6, -above / 1e6)
+    assert innovation(pred, y, zero_tol=tol) == expected
+    audit = EpisodeAudit({"nominal": 0.}, zero_tol=tol)
+    audit.commit((pred,))
+    assert audit.observe(1, y)["nominal"] == expected and audit.alarm_t == 1
+    for invalid in (-tol, inf, float("nan")):
+        with pytest.raises(ValueError, match="zero_tol"):
+            replace(calibration, zero_tol=invalid)
+        with pytest.raises(ValueError, match="zero_tol"):
+            residual(y, pred.y_hat, zero_tol=invalid)
+
+
+def _check_native_replay(ctrl):
+    cal = ctrl.calibration
+    audit = EpisodeAudit({"nominal": cal.thresholds["nominal"]}, zero_tol=cal.zero_tol)
+    result = replay(ctrl.trace, cal.scale, cal.thresholds, audit=audit,
+                    active_channels=cal.active_channels, predictor=cal.predictor)
+    assert result.compatible == (tuple(GRID) if ctrl.audit.alarm_t is None else ())
+    assert audit.alarm_t == ctrl.audit.alarm_t
+    assert audit.errors["nominal"] == ctrl.audit.errors["nominal"]
+    raw = tuple(Transition(t.packet, t.action, t.arrived) for t in ctrl.trace)
+    assert replay_sumo(raw, cal) == result
+    for sealed, reconstructed in zip(ctrl.audit.log, audit.log, strict=True):
+        for j in cal.active_channels:
+            assert reconstructed[0].y_hat[j] == sealed[0].y_hat[j]
 
 
 def test_contract_rejects_mismatched_controller_clock_before_actuation(calibration):
@@ -661,10 +703,12 @@ def test_contract_rejects_mismatched_controller_clock_before_actuation(calibrati
 
 @pytest.mark.parametrize("method", METHODS)
 @pytest.mark.parametrize("lane", (0, 1))
-@pytest.mark.parametrize("native", (False, True), ids=("bicycle", "sumo"))
-def test_contract_controller_closed_loop(method, lane, native, calibration, native_calibration):
+@pytest.mark.parametrize("native,depart_pos_m", [(False, 25.), (True, 25.), (True, 125.)],
+                         ids=("bicycle", "sumo-25m", "sumo-125m"))
+def test_contract_controller_closed_loop(method, lane, native, depart_pos_m,
+                                         calibration, native_calibration):
     ctrl = Controller(method, native_calibration if native else calibration)
-    with SumoAdapter(control_substeps=2, depart_lane=lane) as env:
+    with SumoAdapter(control_substeps=2, depart_lane=lane, depart_pos_m=depart_pos_m) as env:
         start = s.simulation.getTime()
         packet = env.contract_observation()
         assert packet.receipts == ()
@@ -691,8 +735,16 @@ def test_contract_controller_closed_loop(method, lane, native, calibration, nati
             assert not ctrl.corrupted
             assert ctrl.audit.alarm_t is None
             assert all(rows[-1][6] == rows[-1][8] == 0. for rows in ctrl.audit.errors.values())
+            if native:
+                assert set(ctrl.audit.scores.values()) == {0.}
+                if depart_pos_m == 125. and packet.t == 4:
+                    # Raw telemetry and commitments retain the original roundoff.
+                    diff = ctrl.trace[-1].arrived.x - ctrl.audit.log[-1][0].y_hat[0]
+                    assert 0. < abs(diff) <= SUMO_ZERO_TOL
         assert len(ctrl.trace) == 10
         assert s.simulation.getTime() - start == pytest.approx(2.0)
+        if native:
+            _check_native_replay(ctrl)
 
 
 def _restrict_mode(packet, mode):
@@ -701,11 +753,13 @@ def _restrict_mode(packet, mode):
     return replace(packet, valid_action_mask=tuple(m == mode for m in MODES))
 
 
+@pytest.mark.parametrize("method", METHODS)
+@pytest.mark.parametrize("depart_pos_m", (25., 125.))
 @pytest.mark.parametrize("lane", (0, 1))
-def test_sumo_native_braking_and_stopping(native_calibration, lane):
-    ctrl = Controller(HEGEL, native_calibration)
-    modes = ("mild_brake",) * 2 + ("hard_brake",) * 6
-    with SumoAdapter(depart_lane=lane, control_substeps=2) as env:
+def test_sumo_native_braking_and_stopping(native_calibration, lane, depart_pos_m, method):
+    ctrl = Controller(method, native_calibration)
+    modes = ("mild_brake",) * 2 + ("hard_brake",) * 8
+    with SumoAdapter(depart_lane=lane, depart_pos_m=depart_pos_m, control_substeps=2) as env:
         packet = _restrict_mode(env.contract_observation(), modes[0])
         for i, mode in enumerate(modes):
             before = packet.vx
@@ -722,31 +776,50 @@ def test_sumo_native_braking_and_stopping(native_calibration, lane):
             ctrl.observe(packet)
             assert not ctrl.corrupted and ctrl.audit.alarm_t is None
         assert packet.vx == packet.a_meas == 0.
-        result = replay(ctrl.trace, native_calibration.scale, native_calibration.thresholds,
-                        active_channels=native_calibration.active_channels,
-                        predictor=native_calibration.predictor)
-        assert "nominal" in result.compatible
+        _check_native_replay(ctrl)
 
 
-@pytest.mark.parametrize("lane, mode", [(0, "left"), (1, "right")])
-def test_sumo_native_discrete_lane_change(native_calibration, lane, mode):
-    ctrl = Controller(HEGEL, native_calibration)
-    with SumoAdapter(depart_lane=lane, control_substeps=2) as env:
+@pytest.mark.parametrize("method", METHODS)
+@pytest.mark.parametrize("depart_pos_m", (25., 125.))
+@pytest.mark.parametrize("lane, mode, back", [(0, "left", "right"), (1, "right", "left")])
+def test_sumo_native_discrete_lane_change(native_calibration, lane, mode, back,
+                                         depart_pos_m, method):
+    ctrl = Controller(method, native_calibration)
+    with SumoAdapter(depart_lane=lane, depart_pos_m=depart_pos_m, control_substeps=2) as env:
         packet = _restrict_mode(env.contract_observation(), mode)
         assert packet.y == (lane - 1) * LANE_WIDTH
-        change = ctrl.decide(packet)
-        assert change.action.mode == mode and change.action.steer_or_lane != 0.
-        packet, receipt = env.step_contract(change.action, pre_action=change.requested)
-        assert receipt.status == "accepted" and env.observation.lane_index == 1 - lane
-        assert packet.y == -lane * LANE_WIDTH == change.predictions[0].y_hat[1]
+        for tick in range(10):
+            decision = ctrl.decide(packet)
+            expected = {0: mode, 5: back}.get(tick, "hold")
+            assert decision.action.mode == expected
+            assert (decision.action.steer_or_lane == 0.) == (expected == "hold")
+            packet, receipt = env.step_contract(decision.action, pre_action=decision.requested)
+            target = 1 - lane if tick < 5 else lane
+            assert receipt.status == "accepted" and env.observation.lane_index == target
+            assert packet.y == (target - 1) * LANE_WIDTH == decision.predictions[0].y_hat[1]
+            if packet.t == 5:
+                packet = _restrict_mode(packet, back)
+            ctrl.observe(packet)
+            assert not ctrl.corrupted and ctrl.audit.alarm_t is None
+            assert ctrl.audit.errors["nominal"][-1][6] == 0.
+        _check_native_replay(ctrl)
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_sumo_reduced_braking_exceeds_native_cutoff_immediately(native_calibration, method):
+    ctrl = Controller(method, native_calibration)
+    shift = SumoShiftSpec("adapter_ego", max_decel_mps2=3.5)
+    with SumoAdapter(control_substeps=2, depart_pos_m=125., shift=shift) as env:
+        brake = ctrl.decide(_restrict_mode(env.contract_observation(), "hard_brake"))
+        assert brake.action.accel_mps2 == -6.
+        packet, receipt = env.step_contract(brake.action, pre_action=brake.requested)
+        assert receipt.status == "accepted" and packet.a_meas == pytest.approx(-3.5)
+        assert packet.vx - brake.predictions[0].y_hat[3] == pytest.approx(.5)
         ctrl.observe(packet)
-        assert not ctrl.corrupted and ctrl.audit.alarm_t is None
-        assert ctrl.audit.errors["nominal"][-1][6] == 0.
-        hold = ctrl.decide(packet)
-        assert hold.action.mode == "hold" and hold.action.steer_or_lane == 0.
-        packet, _ = env.step_contract(hold.action)
-        ctrl.observe(packet)
-        assert packet.y == -lane * LANE_WIDTH and ctrl.audit.alarm_t is None
+        assert ctrl.audit.alarm_t == 1 and not ctrl.corrupted
+        assert all(score > ctrl.audit.thresholds[h] for h, score in ctrl.audit.scores.items())
+        _check_native_replay(ctrl)
+        assert ctrl.decide(packet).path == "path3"
 
 
 def test_sumo_native_mask_and_longitudinal_alarm(native_calibration):

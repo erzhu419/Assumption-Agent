@@ -1,11 +1,16 @@
-"""Isolated Dev measurement-layer fixtures. No physical library updates.
+"""Isolated Dev measurement-layer offset correction and reversibility fixtures.
 
+Under weak excitation, a joint delay and offset can fit as well as or better
+than an active calibration. Activation never authorizes autonomous physical
+clearance or nominal Path 1 restoration, and never updates the physical library.
 The policy sees only arrived transitions. The paired simulator at the bottom
 owns the exogenous fault tapes and reads outcomes after each run.
 """
 
+import json
 from collections import deque
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
+from hashlib import sha256
 from math import ceil, hypot, isfinite, sqrt
 from statistics import median, stdev
 
@@ -22,8 +27,19 @@ from .seeding import episode_seeds
 from .shield import certify, score_grid
 
 
+SENSOR_CAL_SCOPE = "isolated_offset_only"
+ALLOWS_AUTONOMOUS_PHYSICAL_CLEARANCE = False
+
+
 @dataclass(frozen=True, slots=True)
-class SensorCalibration:
+class _IsolatedOffsetOnly:
+    scope: str = field(default=SENSOR_CAL_SCOPE, init=False)
+    allows_autonomous_physical_clearance: bool = field(
+        default=ALLOWS_AUTONOMOUS_PHYSICAL_CLEARANCE, init=False)
+
+
+@dataclass(frozen=True, slots=True)
+class SensorCalibration(_IsolatedOffsetOnly):
     cal_id: str
     schema_version: str
     obs_id: str
@@ -56,6 +72,7 @@ def apply_calibration(packet: ObservationPacket, cal: SensorCalibration | None
     validate_observation_packet(packet)
     if cal is None or cal.status != "active" or packet.t < cal.valid_from_t:
         return packet, packet
+    require_isolated_offset_only(cal)
     return packet, _subtract(packet, cal.yaw_bias, cal.accel_bias)
 
 
@@ -147,7 +164,7 @@ def fit_sensor_calibration(fit_trace, scale, nominal_threshold, *, obs_id, cal_i
 
 
 @dataclass(frozen=True, slots=True)
-class CalibrationVerdict:
+class CalibrationVerdict(_IsolatedOffsetOnly):
     verdict: str
     calibration: SensorCalibration | None
     sensor_score: float
@@ -160,6 +177,21 @@ class CalibrationVerdict:
     @property
     def physical_score(self):
         return min(self.physical_scores.values())
+
+
+ValidationResult = CalibrationVerdict
+
+
+def require_isolated_offset_only(result_or_cal: ValidationResult | SensorCalibration, *,
+                                 for_autonomous_clearance: bool = False) -> None:
+    """Set for_autonomous_clearance for any physical clearance or Path 1 restoration."""
+    if for_autonomous_clearance:
+        raise PermissionError("sensor calibration cannot authorize autonomous physical "
+                              "clearance or nominal Path 1 restoration")
+    if (type(result_or_cal) not in (ValidationResult, SensorCalibration)
+            or result_or_cal.scope != SENSOR_CAL_SCOPE
+            or result_or_cal.allows_autonomous_physical_clearance is not False):
+        raise ValueError("expected isolated offset correction only")
 
 
 def _innovation(step, history, h, scale):
@@ -175,34 +207,56 @@ def _corrected(step, cal):
                       _subtract(step.arrived, cal.yaw_bias, cal.accel_bias))
 
 
-def _register(graph, candidate, active, val_id):
+def _register(graph, candidate, active, rows, val_id):
+    # Bind the complete ordered packet/command/arrival trace, including receipts.
+    evidence = (candidate.yaw_bias, candidate.accel_bias, candidate.yaw_se, candidate.accel_se,
+                [asdict(step) for step, _ in rows])
+    digest = sha256(json.dumps(evidence, sort_keys=True, separators=(",", ":"),
+                               allow_nan=False).encode())
+
+    def validation_id(cal_id):
+        bound = digest.copy()
+        bound.update(cal_id.encode())
+        return f"val_cal:{bound.hexdigest()[:12]}"
+
+    key = validation_id(candidate.cal_id)
+    if val_id is not None and val_id != key:
+        raise ValueError("validation id does not match sensor evidence")
+    log = graph.log
+    # Renaming the same fit cannot resurrect a withdrawn validation trace.
+    for prior in log:
+        if prior.kind == "sensor_cal" and not graph.valid(prior.node_id):
+            prior_key = validation_id(prior.node_id)
+            if prior_key in prior.provenance_ids and not graph.valid(prior_key):
+                raise ValueError("invalid sensor evidence root")
+
     # Both sources are raw observation roots. "val" is reserved for formal
     # inheritance ledgers, which this isolated measurement check never issues.
-    sources = (candidate.obs_id, val_id)
-    roots = (EvidenceNode(candidate.obs_id, "obs", candidate.valid_from_t - 1),
-             EvidenceNode(val_id, "obs", active.valid_from_t))
-    existing = {node.node_id for node in graph.log}
+    existing = {node.node_id for node in log}
     if active.cal_id in existing:
         raise ValueError("duplicate calibration id")
-    for root in roots:
-        if root.node_id in existing:
-            prior = graph[root.node_id]
-            if (prior.kind != "obs" or prior.status != "active"
-                    or prior.valid_from_t > root.valid_from_t):
-                raise ValueError("invalid sensor evidence root")
-    for root in roots:
-        if root.node_id not in existing:
-            graph.add(root)
-    graph.add(EvidenceNode(active.cal_id, "sensor_cal", active.valid_from_t, sources))
+    if key in existing or key in (candidate.obs_id, candidate.cal_id):
+        raise ValueError("duplicate sensor validation id")
+    fit = EvidenceNode(candidate.obs_id, "obs", candidate.valid_from_t - 1)
+    if fit.node_id in existing:
+        prior = graph[fit.node_id]
+        if (prior.kind != "obs" or prior.status != "active"
+                or prior.valid_from_t > fit.valid_from_t):
+            raise ValueError("invalid sensor evidence root")
+    else:
+        graph.add(fit)
+    graph.add(EvidenceNode(key, "obs", active.valid_from_t))
+    graph.add(EvidenceNode(active.cal_id, "sensor_cal", active.valid_from_t, (fit.node_id, key)))
 
 
 def explain_and_validate(candidate: SensorCalibration, val_trace, scale, thresholds, *,
                          graph: DependencyGraph | None = None,
-                         val_id: str = "val_cal") -> CalibrationVerdict:
-    """Compare fixed explanations on later packets, with no parameter updates."""
+                         val_id: str | None = None) -> ValidationResult:
+    """Compare frozen explanations. An optional val_id checks the graph attachment ID."""
+    require_isolated_offset_only(candidate)
     rows = _arrived(val_trace)
     if (candidate.status != "provisional" or not candidate.valid_from_t
-            or type(val_id) is not str or not val_id
+            or (val_id is not None and (type(val_id) is not str or not val_id))
             or val_id in (candidate.obs_id, candidate.cal_id)
             or rows[0][0].packet.t < candidate.valid_from_t):
         raise ValueError("need a frozen proposal and disjoint validation id and timestamps")
@@ -251,7 +305,7 @@ def explain_and_validate(candidate: SensorCalibration, val_trace, scale, thresho
         verdict = "active"
         active = replace(candidate, status=verdict, valid_from_t=rows[-1][0].arrived.t)
         if graph is not None:
-            _register(graph, candidate, active, val_id)
+            _register(graph, candidate, active, rows, val_id)
     return CalibrationVerdict(verdict, active, sensor_score, raw_nominal, physical, combined,
                               raw_fits, tuple(joint_fits))
 
@@ -374,6 +428,8 @@ def _run(seeds, tape, calibration, allow_calibration):
 
         cal = monitor.cal if monitor else None
         _, packet = apply_calibration(raw, cal)
+        # Only this paired simulator supplies an isolated measurement fault.
+        # Its path1 label records the Dev ablation's nominal scoring arm.
         path = "path1" if cal and cal.status == "active" else "path3"
         paths.append(path)
         requested, action, backup = _plan(packet, history, backup, path)

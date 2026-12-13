@@ -5,6 +5,7 @@ import math
 from copy import deepcopy
 from dataclasses import FrozenInstanceError, asdict, replace
 from fractions import Fraction
+from hashlib import sha256
 
 import pytest
 
@@ -301,8 +302,15 @@ def test_recursive_invalidation_and_irrelevant_deletion():
     assert g.live() == DependencyGraph.replay(tuple(g.log), g.revocation_log, validations={}).live()
 
 
+def _snapshot_checksum(data):
+    payload = {k: v for k, v in data.items() if k != "snapshot_sha256"}
+    wire = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return sha256(wire.encode()).hexdigest()
+
+
 def _assert_json_round_trip(graph):
     data = graph.to_serialized()
+    assert data["snapshot_sha256"] == _snapshot_checksum(data)
     wire = json.dumps(data, allow_nan=False, sort_keys=True)
     restored = DependencyGraph.from_serialized(json.loads(wire))
     assert restored.log == graph.log
@@ -486,14 +494,55 @@ def test_json_keeps_accepted_and_rejected_attempts_and_withdrawals(validated_gra
     assert graph.valid("cert:z")
     data = json.loads(json.dumps(graph.to_serialized()))
     del data["validations"]["cert:a"]
+    # Even a consistent snapshot checksum cannot replace ledger validation.
+    data["snapshot_sha256"] = _snapshot_checksum(data)
     with pytest.raises(ValueError):
         DependencyGraph.from_serialized(data)
     for change in (dict(inv_alpha=[80, 0]), dict(inv_alpha=[40, 1], per_bound_alpha=.025),
                    dict(witness_sources={}), dict(bound="hoeffding")):
         data = graph.to_serialized()
         data["validations"]["cert:z"].update(change)
+        data["snapshot_sha256"] = _snapshot_checksum(data)
         with pytest.raises(ValueError):
             DependencyGraph.from_serialized(data)
+
+
+def test_snapshot_checksum_binds_parent_edges_ledgers_and_ordered_withdrawals(witness_panel):
+    graph = DependencyGraph()
+    gate = InheritanceGate(witness_panel, graph=graph)
+    for t, key in enumerate(("a", "b")):
+        gate.freeze(key, key, t, dependencies=("cert:a",) if t else ())
+        assert gate.commit(witness_panel, {"nominal": _deltas(f"{key}g")}, _deltas(f"{key}v"))
+    assert "cert:b" in graph.invalidate("a")
+    assert graph.invalidate("bv0") == {"bv0"}
+    assert not _assert_json_round_trip(graph).valid("cert:b")
+
+    data = graph.to_serialized()
+    law = next(row for row in data["log"] if row["node_id"] == "law:b")
+    law["provenance_ids"].remove("cert:a")
+    assert law["provenance_ids"] == ["b"]  # Still a well-formed DAG.
+    with pytest.raises(ValueError, match="snapshot_sha256"):
+        DependencyGraph.from_serialized(data)
+
+    data = graph.to_serialized()
+    data["validations"]["cert:a"]["target_deltas"]["av0"] = .49
+    with pytest.raises(ValueError, match="snapshot_sha256"):
+        DependencyGraph.from_serialized(data)
+    for withdrawals in (["bv0"], ["bv0", "a"]):
+        data = graph.to_serialized()
+        data["revocation_log"] = withdrawals
+        with pytest.raises(ValueError, match="snapshot_sha256"):
+            DependencyGraph.from_serialized(data)
+
+
+def test_snapshot_checksum_is_mandatory_even_for_empty_graph():
+    data = DependencyGraph().to_serialized()
+    del data["snapshot_sha256"]
+    with pytest.raises(ValueError, match="snapshot_sha256"):
+        DependencyGraph.from_serialized(data)
+    for checksum in (None, 42, "0" * 64):
+        with pytest.raises(ValueError, match="snapshot_sha256"):
+            DependencyGraph.from_serialized(dict(data, snapshot_sha256=checksum))
 
 
 def test_missing_witnesses_follow_direct_graph_withdrawal_even_before_commit(witness_panel):
@@ -523,6 +572,37 @@ def test_existing_witness_root_is_distinct_from_spent_validation_samples(witness
         with pytest.raises(ValueError, match="witness provenance"):
             InheritanceGate({sample: witness_panel["w"]}, graph=graph)
     _assert_json_round_trip(graph)
+
+
+def test_preloaded_observation_cannot_become_a_witness(witness_panel):
+    graph = DependencyGraph()
+    graph.add(EvidenceNode("w", "obs", 0))
+    with pytest.raises(ValueError, match="witness provenance"):
+        InheritanceGate(witness_panel, graph=graph)
+    assert graph.log == (EvidenceNode("w", "obs", 0),)
+
+
+@pytest.mark.parametrize("kind", ["obs", "val"])
+def test_replay_requires_dedicated_witness_roots(validated_graph, kind):
+    graph = validated_graph
+    log = tuple(EvidenceNode("w", kind, 0) if n.node_id == "w" else n for n in graph.log)
+    with pytest.raises(ValueError, match="witness provenance"):
+        DependencyGraph.replay(log, validations=graph.validation_log)
+
+
+def test_rebuild_cannot_use_baseline_or_replacement_witness_as_raw_support(witness_panel):
+    graph = DependencyGraph()
+    gate = InheritanceGate(witness_panel, graph=graph)
+    graph.add(EvidenceNode("obs", "obs", 0))
+    gate.invalidate("w")
+    source = gate.install_replacement_witness("w", witness_panel["w"], 1)
+    before = graph.log
+    for alias in ("w", source):
+        with pytest.raises(ValueError, match="disjoint"):
+            gate.freeze("candidate", "support", 2, raw_obs_ids=("obs", alias))
+    assert graph.log == before and gate.provisional is None
+    gate.freeze("candidate", "support", 2, raw_obs_ids=("obs",))
+    assert graph["law:support"].provenance_ids == ("obs",)
 
 
 def test_rejected_incomplete_panel_keeps_the_original_test_and_spends_samples(witness_panel):

@@ -4,6 +4,7 @@ from dataclasses import FrozenInstanceError, replace
 from math import sqrt
 import pickle
 from random import Random
+import re
 
 import pytest
 
@@ -64,6 +65,13 @@ def fit(trace, scale):
     return sc.fit_sensor_calibration(trace, scale, Q, obs_id="support", cal_id="offset-v1")
 
 
+def validation_id(graph, cal_id="offset-v1"):
+    support, key = graph[cal_id].provenance_ids
+    assert support == "support" and re.fullmatch(r"val_cal:[0-9a-f]{12}", key)
+    assert graph[key].kind == "obs"
+    return key
+
+
 @pytest.mark.parametrize("stream", range(8))
 def test_random_delayed_signed_offsets_are_frozen_and_reversible(stream, scale):
     rng = Random(derive_seed("sensor-cal-parameters", stream, 0, "ego", "fault"))
@@ -99,7 +107,7 @@ def test_random_delayed_signed_offsets_are_frozen_and_reversible(stream, scale):
     assert not result.physical_survivors and not result.combined_survivors
     assert active == replace(candidate, status="active", valid_from_t=end + 8)
     assert graph[active.cal_id] == EvidenceNode("offset-v1", "sensor_cal", end + 8,
-                                                 ("support", "val_cal"), "active")
+                                                 ("support", validation_id(graph)), "active")
     assert candidate.status == "provisional"
 
     packet = held_out[-1].arrived
@@ -167,6 +175,37 @@ def test_independent_tapes_and_recomputed_score_with_propagated_uncertainty(scal
         diff = residual(measurement(step.arrived), expected)
         errors.append(tuple(x / s for x, s in zip(diff, inflated, strict=True)))
     assert answer.sensor_score == pytest.approx(window_statistic(errors))
+
+
+def test_validation_ids_bind_calibration_fit_and_trace_on_reused_graph(scale):
+    trace = trajectory(ticks=13)
+    candidate = fit(trace[:6], scale)
+    held_out = trace[7:]
+
+    def attach(graph, proposal, val=held_out, val_id=None):
+        result = sc.explain_and_validate(proposal, val, scale, THRESHOLDS, graph=graph,
+                                         val_id=val_id)
+        assert result.verdict == "active"
+        return validation_id(graph, proposal.cal_id)
+
+    graph = DependencyGraph()
+    first = attach(graph, candidate)
+    revised = replace(candidate, cal_id="offset-v2", yaw_bias=candidate.yaw_bias + 1e-4)
+    second = attach(graph, revised)
+    assert first != second
+    assert graph.invalidate(first) == {first, "offset-v1"}
+    assert graph.valid(second) and graph.valid("offset-v2")
+
+    assert attach(DependencyGraph(), candidate, iter(held_out), val_id=first) == first
+    with pytest.raises(ValueError, match="does not match sensor evidence"):
+        attach(DependencyGraph(), candidate, val_id=second)
+    assert attach(DependencyGraph(), replace(candidate, cal_id="offset-v2")) != first
+    for field in ("yaw_bias", "accel_bias", "yaw_se", "accel_se"):
+        changed = replace(candidate, **{field: getattr(candidate, field) + 1e-6})
+        assert attach(DependencyGraph(), changed) != first
+    last = held_out[-1]
+    changed = replace(last, arrived=replace(last.arrived, x=last.arrived.x + 1e-6))
+    assert attach(DependencyGraph(), candidate, (*held_out[:-1], changed)) != first
 
 
 def test_estimation_uncertainty_changes_borderline_sensor_score(scale):
@@ -237,6 +276,39 @@ def test_weak_delay_plus_bias_refuses_before_hard_braking(stream, scale):
     assert not result.physical_survivors and "h8" in result.combined_survivors
     assert result.verdict == "ambiguous_refusal" and result.calibration is None
     assert graph.live() == {}
+
+
+@pytest.mark.parametrize("stream,noise,bias", [(12, True, BIAS), (0, False, (0., .6))],
+                         ids=["joint-delay-scores-better", "acceleration-only-tie"])
+def test_weak_excitation_activation_never_authorizes_physical_clearance(stream, noise, bias, scale):
+    trace = trajectory(lambda t: bias, stream=stream, noise=noise, family="delay",
+                       state=State(), commands={13: 2}, ticks=14)
+    candidate = fit(trace[:6], scale)
+    graph = DependencyGraph()
+    result = sc.explain_and_validate(candidate, trace[7:13], scale, THRESHOLDS, graph=graph)
+    assert isinstance(result, sc.ValidationResult)
+    assert result.verdict == "active" and result.calibration.valid_from_t == 13
+    if noise:
+        assert result.sensor_score == pytest.approx(2.33619, abs=1e-5)
+        assert result.combined_scores["h8"] == pytest.approx(1.94814, abs=1e-5)
+    else:
+        assert result.sensor_score == pytest.approx(1.211e-5, abs=1e-9)
+        assert result.combined_scores["h8"] == result.sensor_score
+
+    assert sc.SENSOR_CAL_SCOPE == "isolated_offset_only"
+    assert sc.ALLOWS_AUTONOMOUS_PHYSICAL_CLEARANCE is False
+    for value in (candidate, result, result.calibration):
+        assert value.scope == sc.SENSOR_CAL_SCOPE
+        assert value.allows_autonomous_physical_clearance is False
+        sc.require_isolated_offset_only(value)
+        with pytest.raises(PermissionError, match="nominal Path 1 restoration"):
+            sc.require_isolated_offset_only(value, for_autonomous_clearance=True)
+
+    monitor = sc.RawShadowMonitor(result.calibration, scale, Q, graph=graph)
+    brake = trace[13]
+    assert brake.action.mode == "hard_brake" and brake.arrived.t == 14
+    assert monitor.observe(brake.packet, brake.action, brake.arrived) == {candidate.cal_id}
+    assert monitor.cal.status == "revoked" and monitor.corrected_score > Q
 
 
 def test_two_compatible_explanations_force_ambiguity_even_at_threshold(scale):
@@ -318,7 +390,7 @@ def test_either_monitor_revokes_every_descendant_at_first_crossing(fault, contra
         assert monitor.cal.status == "revoked"
         assert sc.apply_calibration(step.arrived, monitor.cal)[1] is step.arrived
         assert all(graph[k].status == "revoked" for k in DEPENDENTS)
-    assert set(graph.live()) == {"support", "val_cal", "unrelated", "prior-law"}
+    assert set(graph.live()) == {"support", validation_id(graph), "unrelated", "prior-law"}
     assert graph.revocation_log == ("offset-v1",)
     replay = DependencyGraph.replay(log, graph.revocation_log)
     assert graph.live() == replay.live()
@@ -326,10 +398,11 @@ def test_either_monitor_revokes_every_descendant_at_first_crossing(fault, contra
     assert pickle.dumps(trace) == raw_bytes
 
 
-@pytest.mark.parametrize("root", ["support", "val_cal"])
-def test_upstream_withdrawal_disables_correction_and_cannot_be_reinstalled(root, scale):
+@pytest.mark.parametrize("source", ["support", "validation"])
+def test_upstream_withdrawal_disables_correction_and_cannot_be_reinstalled(source, scale):
     trace = trajectory()
     monitor, graph = install(trace, scale)
+    root = "support" if source == "support" else validation_id(graph)
     assert graph.invalidate(root) == {root} | DEPENDENTS
     assert monitor.cal.status == "revoked"
     assert sc.apply_calibration(trace[13].packet, monitor.cal)[1] is trace[13].packet

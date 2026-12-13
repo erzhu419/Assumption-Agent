@@ -593,6 +593,37 @@ def test_witness_replacement_is_fresh_evidence_across_worker_transfer(method, ca
 
 
 @pytest.mark.parametrize("method", [HEGEL_FULL, FLAT_REBUILD])
+def test_stronger_replacement_immediately_raises_required_tiers(method, calibration):
+    prior = witness_run(0, "prior", obstacle=True)
+    panel = {"w": predicates(prior)}
+    ctrl = Controller(method, calibration, baseline=panel)
+    gate = ctrl.library.gate
+    ctrl.notify_invalid("w")
+    stronger = predicates(replace(prior, min_clearance_m=2.5, min_ttc_s=2.5))
+    source = gate.install_replacement_witness("w", stronger, 1)
+    assert gate.baseline == {"w": stronger}
+    assert ctrl.policy_qualification == "qualified"
+    revision = Revision("recalibrate", ("h8",), None, ())
+    for alias in ("w", source):
+        with pytest.raises(ValueError, match="disjoint"):
+            gate.freeze(replace(revision, raw_obs_ids=(alias,)), "support", 2)
+
+    for t, lost in enumerate(("clearance_tier_3", "ttc_tier_2"), 2):
+        proposal = gate.freeze(revision, lost, t)
+        weaker = {"w": replace(stronger, **{lost: False})}
+        assert not gate.commit(weaker, {"nominal": {f"{t}g{i}": .5 for i in range(80)}},
+                               {f"{t}v{i}": .5 for i in range(80)})
+        assert gate.validation_ledgers[proposal.cert_id].baseline == {"w": stronger}
+        assert gate.committed is None
+    gate.freeze(revision, "support", 4)
+    commit_fixture(gate, "support")
+    assert ctrl.notify_invalid(source)["policy_qualification"] == "degraded_fallback"
+    with pytest.raises(ValueError, match="missing witness obligation"):
+        gate.install_replacement_witness("w", panel["w"], 5)
+    assert gate.baseline == {"w": stronger}
+
+
+@pytest.mark.parametrize("method", [HEGEL_FULL, FLAT_REBUILD])
 def test_stale_count_rechecks_ignored_validation_notices(method, calibration):
     panel = {"w": predicates(witness_run(0, "prior", obstacle=True))}
     c = Controller(method, calibration, baseline=panel, max_attempts=1)
