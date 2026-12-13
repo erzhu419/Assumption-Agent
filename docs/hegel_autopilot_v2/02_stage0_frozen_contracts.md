@@ -103,3 +103,27 @@ All comparators share identical observations $\mathcal{F}_t$, candidate actions,
    - Configurable `HEGEL_SUMO_CFG` env var / portable Cologne8 fallback alongside local path.
    - `SumoEvalTruth.to_contract_dict()` sets `valid_trial = not self.departure_blocked` (prohibiting blocked departures from earning infinite-margin witness credit!).
    - `SumoObservation.to_contract_dict(receipts=...)` emits a 7-entry cross-backend `valid_action_mask` aligned with `bicycle2d`'s 7 modes, propagates `next_tls`, `lane_max_speed_mps`, and typed `CommandReceipt`s, explicitly distinguishing the **0.1 s SUMO simulator physics step** from the **0.2 s controller decision action** (`control_substeps=2`, rejecting mismatched `action.duration_s` before actuation). Lane geometry, issued steering/lane commands, unobserved-channel masking, and native SUMO calibration MUST stay aligned across all departure lanes (`depart_lane=0, 1`), braking, and lane transitions (`P1-R3-02`).
+
+---
+
+## Stage 0 Contract Erratum v2.2 (Round 5 Pre-Release Freeze Amendment — Following `Hegel_AD_v2_R4_Review.md`)
+
+1. **Stage 1A Reference Freeze**: Pin `4c6af5b0854a` (code `36b6226c6b273aeb87512746d9f6e609955e8a77`, `293/293` PASS) is formally **FROZEN (`PASS`)** as the Stage 1A engineering reference within its declared scope (dedicated evidence roles, intact logs, specified transport tests).
+2. **Provenance Boundary Amendments (`P1-R4-PROVENANCE-BOUNDARY`)**:
+   - **Strict Role Separation**: Witness root IDs (`_WitnessRoot`) and raw support observation IDs (`raw_obs_ids`) MUST be disjoint; preloaded `obs` nodes cannot alias baseline witness IDs.
+   - **Explicit High-Water Replacement Rule**: Any active replacement witness that achieves a strictly stronger witness-predicate tier (e.g., `clearance_tier_3` or `ttc_tier_2`) than the existing baseline immediately raises the irreversible high-water baseline for that witness so subsequent proposals cannot lose the newly demonstrated tier.
+   - **Snapshot Integrity Checksum**: `DependencyGraph.to_serialized()` binds the ordered node log (including every `provenance_ids` edge), validation ledgers, and ordered `revocation_log` under a canonical SHA-256 `snapshot_sha256` checksum verified fail-closed in `from_serialized()` (rejecting tampered or truncated imported dependency edges).
+3. **`sensor_cal` Scope & Clearance Prohibition (`P1-R4-SENSOR-CAL-BOUNDARY`)**:
+   - `hegel_ad/sensor_cal.py` is restricted **strictly to isolated measurement-layer offset correction and reversibility fixtures**.
+   - **Prohibition**: `sensor_cal` MUST NOT be used for autonomous physical clearance or nominal Path 1 restoration whenever an action-relevant physical alternative remains compatible under weak excitation (`stream=12` and noiseless-tie boundary regressions documented).
+   - Every `sensor_cal` validation attachment in a reused graph MUST use a distinct content-bound validation ID (`val_cal:<digest>`).
+4. **SUMO Native Numerical Tolerance (`P1-R4-SUMO-TOLERANCE`)**:
+   - Across native SUMO calibration, live scoring, and replay, numerical differences with `|error| <= 1e-9` in each scored native channel's own SI units are zeroed BEFORE scale division so floating-point roundoff (e.g., `-1.066e-14 m` at `depart_pos_m=125`) cannot trigger false Path 3 alarms.
+   - Exact deterministic nominal score thresholds `q == 0.0` are permitted under strict exceedance (`score > q`), superseding any strictly-positive cutoff assertion while pairing with a positive-response perturbation fixture proving physical shifts remain observable.
+5. **Closed Tracks & Preserved Dev Ledgers**:
+   - `1B.3` LLM Law Proposal, `1B.0b` H2 retest, further Transfer confirmation, and any third hidden shift family are permanently closed for this paper.
+   - Untouched Dev ledgers preserved as permanent scientific artifacts: `stage1b0_h2_pilot.json` (`06944fa6919a16fa474a890e5c3b390df35b1d833464cd63cf687d2769e66be1`), `stage1b2_h1_screen.json` (`f1aac3082c4aa9a9d22b7d09f2eea617832f17ce74b17133959637c9a89cd8db`), and `stage1b2_controls.json` (`c5b3d5759f2eb608da61fd4e66eac5a9de6b63a7bbbd5492cb3e353be4589725`).
+6. **Stage 1C & Stage 2 Pre-Release Custody & Exit Contract**:
+   - Detailed formulas, ranks, seed manifests, Clopper-Pearson bounds, NI margin (`L_{P,S} > -0.03`), and Stage 2 native Cologne8 `setTau` (`1.0 s -> 0.65 s`) protocol are frozen in `docs/hegel_autopilot_v2/06_r4_erratum_and_r5_r6_preregistration.md`.
+   - `code_stage_complete = true` depends strictly on verified engineering, custody, and exact recomputation receipts — NEVER on positive scientific outcomes.
+
