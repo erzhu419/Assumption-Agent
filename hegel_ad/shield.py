@@ -11,17 +11,30 @@ import numpy as np
 
 from .bicycle2d import (
     ACCEL_BIAS, A_LAG, A_RATE, CF, CONTROL_DT, CR, G, LANE_WIDTH, LENGTH, LF,
-    LR, MASS, MODES, STEER_LAG, STEER_RATE, WHEELBASE, WIDTH, factorial_models,
+    LR, MASS, MODES, STEER_LAG, STEER_RATE, WHEELBASE, WIDTH, Model, factorial_models,
     tracker,
 )
 from .contracts import CertifiedActionSet, CrossBackendAction, validate_observation_packet
 
 _BACKUPS = ("brake", "left", "right")
 BACKUP_HORIZON_TICKS = 10  # Includes the certified first action.
-_TRAFFIC_ACCEL = np.array([0., -2., -5.])  # m/s², including emergency braking
+_TRAFFIC_ACCEL = (0., -2., -5.)  # m/s², including emergency braking
 _MODE_INDEX = {mode: i for i, mode in enumerate(MODES)}
 _ENVELOPE = factorial_models()
+_SHIELDS = {
+    # The P0 engineering arm deliberately excludes emergency braking and
+    # off-nominal dynamics. Only S1 covers the full modeled braking range.
+    "s0_fixed": ((Model(),), (0., -2.)),
+    "s1_full": (_ENVELOPE, _TRAFFIC_ACCEL),
+}
 _UNDERSTEER = MASS / WHEELBASE * (LR / CF - LF / CR)
+
+
+def shield_envelope(shield_regime: str = "s1_full"):
+    """Fixed common model and traffic scenarios, independent of the live library."""
+    if shield_regime not in _SHIELDS:
+        raise ValueError(f"unknown shield regime {shield_regime!r}")
+    return _SHIELDS[shield_regime]
 
 
 def common_backup(safe_continuations):
@@ -50,7 +63,7 @@ def _targets(p, actions):
     return np.clip(lane + np.asarray(offsets), -1, 1) * LANE_WIDTH
 
 
-def _safety(p, motion, turn, delay, cap, vx0, vy0, certify):
+def _safety(p, motion, turn, delay, cap, vx0, vy0, certify, traffic_accel):
     """Intersect swept hard constraints across all ticks, then check B_f."""
     x, y, v, vy = motion
     # Bound lateral OBB support by half width plus the projected half length.
@@ -62,9 +75,13 @@ def _safety(p, motion, turn, delay, cap, vx0, vy0, certify):
     drift = vy[-1] * (.25 + delay + abs(vy[-1]) / (2 * cap))
     safe &= low[-1] + np.minimum(drift, 0.) > p.lane_bounds[0]
     safe &= high[-1] + np.maximum(drift, 0.) < p.lane_bounds[1]
-    # Disturbance axis is last. The central planning estimate uses coasting only.
-    t = (CONTROL_DT * np.arange(BACKUP_HORIZON_TICKS + 1)).reshape(-1, 1, 1, 1, 1, 1)
-    accel = _TRAFFIC_ACCEL if certify else _TRAFFIC_ACCEL[:1]
+    # Place disturbances next to time for a contiguous reduction over both.
+    # The central planning estimate uses coasting only.
+    x, v = x[:, None], v[:, None]
+    low, high = low[:, None], high[:, None]
+    t = (CONTROL_DT * np.arange(BACKUP_HORIZON_TICKS + 1)).reshape(-1, 1, 1, 1, 1, 1, 1)
+    accel = np.asarray(traffic_accel if certify else (0.,), dtype=float).reshape(
+        1, -1, 1, 1, 1, 1, 1)
     risk = 0.
     for i, (dx, dy, dvx, dvy) in enumerate(p.neighbors):
         speed = max(0., vx0 + dvx)
@@ -83,26 +100,32 @@ def _safety(p, motion, turn, delay, cap, vx0, vy0, certify):
         ny_rate = abs(ny[1:] - ny[:-1]) / CONTROL_DT
         n_radius = WIDTH / 2 + LENGTH / 2 * np.minimum(1., ny_rate / np.maximum(.01, nv[1:]))
         lateral = np.maximum(low - np.maximum(ny[:-1], ny[1:]),
-                             np.minimum(ny[:-1], ny[1:]) - high) - n_radius
+                             np.minimum(ny[:-1], ny[1:]) - high)
         dx_rel = nx - x
-        ahead = np.minimum(dx_rel[:-1], dx_rel[1:]) - (LENGTH + .4)
-        behind = -np.maximum(dx_rel[:-1], dx_rel[1:]) - (LENGTH + .4)
-        clear = (lateral > 0.) | (ahead > 0.) | (behind > 0.)
+        # Both endpoints must be clear on the same side. Only the terminal
+        # check needs the numerical gap for all braking disturbances.
+        ahead = dx_rel > LENGTH + .4
+        behind = dx_rel < -(LENGTH + .4)
+        clear = (lateral > n_radius) | (ahead[:-1] & ahead[1:]) | (behind[:-1] & behind[1:])
+        gap = np.minimum(dx_rel[-2], dx_rel[-1]) - (LENGTH + .4)
         closing_end = np.maximum(v[-1] - nv[-1], 0.)
         reserve = closing_end * (delay + A_LAG + closing_end / (2 * np.minimum(cap, 6.)))
-        clear[-1] &= (lateral[-1] > abs(drift)) | (behind[-1] > 0.) | (ahead[-1] > reserve)
-        safe &= clear.all(axis=(0, -1))[..., None]
+        clear[-1] &= ((lateral[-1] - n_radius[-1] > abs(drift))
+                      | (behind[-2] & behind[-1]) | (gap > reserve))
+        safe &= clear.all(axis=(0, 1))
         if not certify:
             # Soft time-headway loss guides proactive lane changes.
+            gap = np.minimum(dx_rel[:-1], dx_rel[1:]) - (LENGTH + .4)
             closing = np.maximum(v[1:] - nv[1:], 0.)
-            cost = np.where((lateral < .45) & (dx_rel[1:] > 0.),
-                            1. - ahead / (2. + v[1:] + closing), 0.)
-            risk = np.maximum(risk, cost.max(axis=0))
+            cost = np.where((lateral - n_radius < .45) & (dx_rel[1:] > 0.),
+                            1. - gap / (2. + v[1:] + closing), 0.)
+            risk = np.maximum(risk, cost[:, 0].max(axis=0))
     return safe, risk
 
 
-def _rollout(p, actions, models, history, *, certify, turn_targets=None):
-    """Batch axes [model, action, policy, state, disturbance].
+def _rollout(p, actions, models, history, *, certify, turn_targets=None,
+             traffic_accel=_TRAFFIC_ACCEL):
+    """Batch axes [model, action, policy, state, singleton].
 
     B_t has the center and two speed/drift error corners incl. a possible actuator
     sensor offset. W contains coasting and braking traffic. Body footprints
@@ -181,7 +204,7 @@ def _rollout(p, actions, models, history, *, certify, turn_targets=None):
 
         x, y, v, lateral_v = x_next, y_next, v_next, vy_next
         X[step+1], Y[step+1], V[step+1], VY[step+1] = x, y, v, lateral_v
-    safe, risk = _safety(p, motion, turn, delay * dt, cap, vx0, vy0, certify)
+    safe, risk = _safety(p, motion, turn, delay * dt, cap, vx0, vy0, certify, traffic_accel)
     if certify:
         return safe.all(axis=(3, 4))  # still separate by model, action, backup
     score = x / 40. - risk - .05 * abs(y - target) - .04 * abs(lateral_v) - 2. * ~safe
@@ -203,25 +226,36 @@ def _available(packet, action):
     return i is not None and i < len(packet.valid_action_mask) and packet.valid_action_mask[i]
 
 
-def safe_continuations(packet, action, models, history=(), *, turn_targets=None):
+def safe_continuations(packet, action, models, history=(), *, turn_targets=None,
+                       traffic_accel=_TRAFFIC_ACCEL):
     """Per-model witnesses for auditing the common-backup quantifier."""
     if not _available(packet, action):
         return tuple(() for _ in models)
-    rows = _rollout(packet, (action,), models, history, certify=True, turn_targets=turn_targets)
+    rows = _rollout(packet, (action,), models, history, certify=True, turn_targets=turn_targets,
+                    traffic_accel=traffic_accel)
     return tuple(tuple(name for name, ok in zip(_BACKUPS, row[0]) if ok) for row in rows)
 
 
-@lru_cache(maxsize=4096)
-def certify(packet, actions, history=(), *, models=None, turn_targets=None):
+def certify(packet, actions, history=(), *, models=None, turn_targets=None,
+            traffic_accel=None, shield_regime: str = "s1_full"):
     """Find a common backup per action in the finite surrogate envelope."""
+    default_models, default_accel = shield_envelope(shield_regime)
+    return _certify(packet, actions, history, default_models if models is None else models,
+                    turn_targets, default_accel if traffic_accel is None else traffic_accel)
+
+
+@lru_cache(maxsize=4096)
+def _certify(packet, actions, history, models, turn_targets, traffic_accel):
+    """Cache the resolved envelope, including both independent scenario axes."""
     validate_observation_packet(packet)
-    if models is None:
-        models = _ENVELOPE
+    if not traffic_accel or not all(isfinite(a) and a <= 0. for a in traffic_accel):
+        raise ValueError("expected nonempty finite traffic braking scenarios")
     actions = tuple(a for a in actions if _available(packet, a))
     accepted = []
     witnesses = []
     if models and actions:
-        rows = _rollout(packet, actions, models, history, certify=True, turn_targets=turn_targets)
+        rows = _rollout(packet, actions, models, history, certify=True, turn_targets=turn_targets,
+                        traffic_accel=traffic_accel)
         # Universal over models BEFORE taking the existential over backups.
         for action, mask in zip(actions, rows.all(axis=0)):
             if mask.any():
@@ -231,6 +265,10 @@ def certify(packet, actions, history=(), *, models=None, turn_targets=None):
     # entire envelope for its own first command.
     return CertifiedActionSet(packet.t, tuple(accepted), ",".join(witnesses) or None,
                               not accepted, len(accepted) > 1)
+
+
+certify.cache_info = _certify.cache_info
+certify.cache_clear = _certify.cache_clear
 
 
 def backup_action(certificate, first_action, start, current):

@@ -165,6 +165,9 @@ class Revision:
     branches: tuple[tuple[str, ...], ...] = ()
     ambiguity: str = "exact"
     raw_obs_ids: tuple[str, ...] = ()
+    # A separately validated, self-contained branch. Online revisions remain
+    # cumulative and keep all their existing certificate dependencies.
+    independent: bool = False
 
 
 class SymbolicLibrary:
@@ -205,9 +208,20 @@ class SymbolicLibrary:
         if not proposals:
             return ("nominal",)
         # A branch has its own explicit union of incompatible alternatives.
-        selected = proposals[-1:] if self._grouped else proposals
+        cumulative = self._grouped and not proposals[-1].payload.independent
+        selected = proposals[-1:] if cumulative else proposals
         return tuple(dict.fromkeys(("nominal",) + tuple(
             h for p in selected for h in p.payload.hypotheses)))
+
+    def branches(self):
+        """Read the live groups without copying sibling laws into a certificate."""
+        proposals = self._live_proposals()
+        if not proposals or not self._grouped:
+            return ()
+        latest = proposals[-1].payload
+        if latest.independent and len(proposals) > 1:
+            return tuple(p.payload.hypotheses for p in proposals)
+        return latest.branches
 
     def context(self, compatible, posterior):
         """Enter a branch at 9:1 posterior odds. Exit on contrary evidence.
@@ -215,10 +229,9 @@ class SymbolicLibrary:
         Before identification all plausible alternatives compete. The guard is
         recomputed from arrived innovations only and cannot weaken the shield.
         """
-        proposal = self.gate.provisional or self.gate.committed
-        if not self.use_guard or not proposal or not proposal.payload.branches:
+        if not self.use_guard:
             return compatible
-        for group in proposal.payload.branches:
+        for group in self.branches():
             mass = sum(posterior[h] for h in group if h in compatible)
             if mass > .9:
                 return {h: compatible[h] for h in group if h in compatible}
@@ -263,7 +276,7 @@ class SymbolicLibrary:
         branches = ()
         if conflicts and self._grouped:
             kind = "evidence_incompatibility_branch"
-            groups = old.branches or (old.hypotheses,)
+            groups = (self.branches() if old.independent else old.branches) or (old.hypotheses,)
             # Keep disjoint contexts. An overlapping new fit refines an
             # existing context without duplicating posterior probability.
             prior = tuple(tuple(h for h in group if h not in options) for group in groups)
@@ -380,10 +393,9 @@ class SymbolicLibrary:
         else:
             if obs_id in self.raw_traces:
                 self._ignored_notices.add(obs_id)
-            affected = False
             for p in self.gate.history:
-                affected = (self.use_guard and affected) or p.support_id in self._ignored_notices
-                stale += affected
+                inherited = self.use_guard and not p.payload.independent and stale > 0
+                stale += inherited or p.support_id in self._ignored_notices
         return dict(revoked_count=len(removed), stale_certs=stale, replay_work=work,
                     rebuilt_proposal=proposal, deadline_exceeded=self.deadline_exceeded,
                     policy_qualification=self.gate.policy_qualification)

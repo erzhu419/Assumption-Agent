@@ -19,7 +19,7 @@ from .detection import EpisodeAudit, route
 from .hegel_symbolic import GRID, SymbolicLibrary, Transition, forecast, measurement
 from .shield import (
     BACKUP_HORIZON_TICKS, backup_action, binary_likelihoods, certify, choose_probe,
-    information_gain, minimum_risk, score_grid,
+    information_gain, minimum_risk, score_grid, shield_envelope,
 )
 
 
@@ -94,10 +94,11 @@ def _fallback_action(packet, actions, last_certified):
     return minimum_risk(actions), "minimum_risk"
 
 
-def nominal_step(packet, history=(), last_certified: Backup | None = None):
+def nominal_step(packet, history=(), last_certified: Backup | None = None, *,
+                 shield_regime: str = "s1_full"):
     """Fixed pre-alarm calibration policy, including the live fallback protocol."""
     actions = valid_candidates(packet)
-    cert = certify(packet, actions, history)
+    cert = certify(packet, actions, history, shield_regime=shield_regime)
     if cert.infeasible_flag:
         action, source = _fallback_action(packet, actions, last_certified)
         return action, last_certified if source == "certified_backup" else None
@@ -106,9 +107,9 @@ def nominal_step(packet, history=(), last_certified: Backup | None = None):
     return action, (cert, action, packet)
 
 
-def nominal_policy(packet, history=()):
+def nominal_policy(packet, history=(), *, shield_regime: str = "s1_full"):
     """Nominal action without a carried witness."""
-    return nominal_step(packet, history)[0]
+    return nominal_step(packet, history, shield_regime=shield_regime)[0]
 
 
 @lru_cache(maxsize=2048)
@@ -230,12 +231,25 @@ def probe(packet, history, actions, cert, passive, values, optima, weights, scal
 
 
 class Controller:
+    """The frozen H2 validation mode omits only diagnostic work.
+
+    With no support updates or withdrawals, just the live hypotheses vote
+    for an entire episode. All planner rows, including the path-3 minimax
+    grid, and all probe decisions are unchanged.
+    """
+
     def __init__(self, method, calibration: Calibration, *, baseline=None,
-                 bound="mixture_martingale", max_attempts=None):
+                 bound="mixture_martingale", max_attempts=None,
+                 shield_regime: str = "s1_full", frozen_validation: bool = False):
         if method not in ALL_METHODS:
             raise ValueError("unknown comparator")
         self.method, self.calibration = method, calibration
+        shield_envelope(shield_regime)  # Validate before beginning any episode.
+        self.shield_regime = shield_regime
         arm = _ALIASES.get(method, method)
+        if frozen_validation and arm not in H2_METHODS:
+            raise ValueError("frozen validation requires an H2 comparator")
+        self.frozen_validation = frozen_validation
         self.library = None
         if arm in H2_METHODS:
             self.library = SymbolicLibrary(
@@ -251,7 +265,8 @@ class Controller:
         """Reset the local clock and innovations, retaining learned policy state."""
         if self.library:
             gate = self.library.gate
-            if gate.provisional is not None and gate.provisional == getattr(self, "_trial", None):
+            if (not self.frozen_validation and gate.provisional is not None
+                    and gate.provisional == getattr(self, "_trial", None)):
                 gate.discard_provisional()
             self._trial = gate.provisional
         self._start_audit()
@@ -278,6 +293,8 @@ class Controller:
                                   else {})
 
     def _refresh_after_withdrawal(self):
+        if self.frozen_validation:
+            return
         # Commitments for all grid points were recorded before execution.
         # Re-evaluate only the surviving library on exactly those predictions.
         if self.library and tuple(self.audit.scores) != self.library.active():
@@ -293,6 +310,8 @@ class Controller:
 
     def notify_invalid(self, obs_id, *, max_replays=None) -> dict:
         """Deliver the same opaque source notice and replay budget to any H2 arm."""
+        if self.frozen_validation:
+            raise ValueError("cannot withdraw during frozen validation")
         if self.library is None:
             raise ValueError("source notices require an H2 comparator")
         result = self.library.notify_invalid(obs_id, self.calibration.scale,
@@ -326,15 +345,17 @@ class Controller:
             return self._fallback()
 
         history = self._history[-2:]  # longest grid delay is 1.25 decision ticks
-        cert = certify(p, actions, history)
+        cert = certify(p, actions, history, shield_regime=self.shield_regime)
         rows = dict(zip(GRID, score_grid(p, actions, MODELS, history), strict=True))
         safe = cert.certified_actions
-        optima = {h: best(actions, row, safe) if safe else None for h, row in rows.items()}
+        voters = self.audit.scores if self.frozen_validation else rows
+        optima = {h: best(actions, rows[h], safe) if safe else None for h in voters}
         path = route(self.audit.scores, self.audit.thresholds, optima)
         survivors = tuple(h for h, score in self.audit.scores.items()
                           if score <= self.audit.thresholds[h]) if path == "path2" else ()
-        witnesses = identifiability(p, history, actions, safe, optima,
-                                    active=tuple(self.audit.scores), path2_survivors=survivors)
+        witnesses = (Identifiability(False, False, False) if self.frozen_validation else
+                     identifiability(p, history, actions, safe, optima,
+                                     active=tuple(self.audit.scores), path2_survivors=survivors))
         weights = self.filter.weights
         probe_weights = None
         if safe and survivors and (self.library or self.method in (BAYES, EKF)):
@@ -375,7 +396,8 @@ class Controller:
                 requested = action
         if not cert.infeasible_flag:
             self._last_certified = cert, action, p
-        forecasts = _forecasts(p, action, history)
+        forecasts = ({h: forecast(p, action, GRID[h], history) for h in self.audit.scores}
+                     if self.frozen_validation else _forecasts(p, action, history))
         batch = tuple(PredictionCommitment(p.t + 1, h, y, self.calibration.scale)
                       for h, y in forecasts.items())
         self.audit.commit(batch)
@@ -409,6 +431,8 @@ class Controller:
 
     def finish_support(self, support_id):
         """The caller passes a fresh opaque log ID, never an outcome or regime."""
+        if self.frozen_validation:
+            raise ValueError("cannot learn during frozen validation")
         if self._finished or self._pending is not None:
             raise ValueError("support must be closed exactly once after feedback")
         if self.library and self._trial is not None:
