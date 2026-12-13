@@ -7,6 +7,7 @@ from collections import Counter
 from copy import deepcopy
 from dataclasses import dataclass, fields, replace
 from decimal import Decimal, ROUND_FLOOR, localcontext
+from fractions import Fraction
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Callable, Generic, Iterable, Mapping, TypeVar
 
@@ -84,14 +85,17 @@ def hoeffding_lcb(deltas: Iterable[float], alpha: float = .05) -> float:
 _U_GRID = (0.02, 0.05, 0.10, 0.20, 0.35, 0.50, 0.65, 0.80, 0.92, 0.99)
 
 
-def mixture_martingale_lcb(deltas: Iterable[float], alpha: float = .05) -> float:
+def mixture_martingale_lcb(deltas: Iterable[float], alpha: float = .05, *,
+                           inv_alpha: Fraction | None = None) -> float:
     """Invert the fixed uniform mixture on independent paired stream deltas.
 
+    An exact prospective reciprocal overrides the rounded alpha threshold.
     Wealth strictly decreases in m whenever any X > 0. With only -1 deltas
     it is constant below the rejection threshold, giving a bound of -1.
     """
     data = tuple(deltas)
-    if not 0 < alpha < 1 or any(not -1 <= d <= 1 for d in data):
+    if (not 0 < alpha < 1 or (inv_alpha is not None and inv_alpha <= 1)
+            or any(not -1 <= d <= 1 for d in data)):
         raise ValueError("invalid alpha or paired utility difference")
     if not data:
         return -math.inf
@@ -107,7 +111,9 @@ def mixture_martingale_lcb(deltas: Iterable[float], alpha: float = .05) -> float
         peak = max(logs)
         return peak + math.log(math.fsum(math.exp(v - peak) for v in logs) / len(logs))
 
-    threshold = -math.log(alpha)  # log(1 / alpha) without overflow at tiny alpha
+    # Work in log space without overflowing the reciprocal at tiny alpha.
+    threshold = (-math.log(alpha) if inv_alpha is None else
+                 math.log(inv_alpha.numerator) - math.log(inv_alpha.denominator))
     # At m=1 every factor is <= 1, so this endpoint cannot reject.
     lo, hi = min(1e-15, min(x for x, _ in samples if x > 0.) * 1e-6), 1.
     if log_wealth(lo) < threshold:
@@ -127,11 +133,13 @@ def mixture_martingale_lcb(deltas: Iterable[float], alpha: float = .05) -> float
         ctx.prec, ctx.rounding = 60, ROUND_FLOOR
         xs = [((Decimal.from_float(d) + 1) / 2, n) for d, n in counts]
         bets = [Decimal(str(u)) for u in _U_GRID]
+        cutoff = (1 / Decimal(str(alpha)) if inv_alpha is None else
+                  Decimal(inv_alpha.numerator) / Decimal(inv_alpha.denominator))
 
         def rejects(m):
             wealth_sum = sum(math.prod((1 - u + u * x / m) ** n for x, n in xs)
                              for u in bets)
-            return wealth_sum * Decimal(str(alpha)) >= len(bets)
+            return wealth_sum / len(bets) >= cutoff
 
         while lo > 0. and not rejects(Decimal.from_float(lo)):
             lo = math.nextafter(lo, 0.)
@@ -169,6 +177,7 @@ class DependencyGraph:
         self._nodes: dict[str, EvidenceNode] = {}
         self._children: dict[str, set[str]] = {}
         self._revoked: set[str] = set()
+        self._revocation_log: list[str] = []
         self._validations: dict[str, ValidationLedger] = {}
         self._validation_users: dict[str, set[str]] = {}
 
@@ -189,10 +198,15 @@ class DependencyGraph:
 
     @property
     def log(self) -> tuple[EvidenceNode, ...]:
-        """Evidence in insertion order, before applying the withdrawal set."""
+        """Evidence in insertion order, before applying withdrawals."""
         log = _EvidenceLog(self._nodes.values())
         log.validations = self.validation_log
         return log
+
+    @property
+    def revocation_log(self) -> tuple[str, ...]:
+        """Withdrawal roots in the order received, excluding cascaded descendants."""
+        return tuple(self._revocation_log)
 
     @property
     def validation_log(self) -> Mapping[str, ValidationLedger]:
@@ -255,6 +269,7 @@ class DependencyGraph:
         return {k: v for k, v in self._nodes.items() if self.valid(k)}
 
     def invalidate(self, root_id: str) -> set[str]:
+        self._revocation_log.append(root_id)
         pending = [root_id]
         removed = set()
         while pending:
@@ -273,17 +288,22 @@ class DependencyGraph:
     @classmethod
     def replay(cls, log: Iterable[EvidenceNode], removed: Iterable[str] = (), *,
                validations: Mapping[str, ValidationLedger] | None = None) -> DependencyGraph:
-        """Reconstruct in hard-parent order, independently of the withdrawal traversal."""
+        """Reconstruct the original graph, then apply withdrawals in iteration order."""
         if validations is None:
-            validations = getattr(log, "validations", {})
-        graph, exclude = cls(), set(removed)
+            validations = getattr(log, "validations", None)
         nodes = tuple(log)
+        if validations is None:
+            if any(n.kind == "val" for n in nodes) and any(n.kind == "cert" for n in nodes):
+                raise ValueError("pass validations=graph.validation_log when replaying "
+                                 "converted logs containing validation evidence")
+            validations = {}
+        graph = cls()
         # Validation roots are logged *after* the provisional certificate.
-        roots = {n.node_id: n for n in nodes if n.kind in ("val", "obs") and n.status == "active"
-                 and n.node_id not in exclude}
+        roots = {n.node_id: n for n in nodes if n.kind in ("val", "obs") and n.status == "active"}
         for node in nodes:
-            if node.node_id in exclude or not all(graph.valid(p) for p in node.provenance_ids):
+            if not all(graph.valid(p) for p in node.provenance_ids):
                 continue
+            graph.add(node)
             if node.node_id in validations:
                 original = validations[node.node_id]
                 if original.cert_id != node.node_id or node.kind != "cert":
@@ -291,11 +311,13 @@ class DependencyGraph:
                 ledger = original.surviving(
                     lambda k: k in roots and roots[k].valid_from_t <= node.valid_from_t
                     and (roots[k].kind == "val" or k in original.baseline))
-                # A rejected attempt must never earn admission during replay.
-                if node.status != "active" or not ledger.admits():
-                    continue
                 graph._link_validation(ledger)
-            graph.add(node)
+                # Retain unsuccessful attempts for audit without granting planning rights.
+                if node.status != "active" or not ledger.admits():
+                    graph._revoked.add(node.node_id)
+        # A later withdrawal can improve the bound, but cannot undo a revocation.
+        for item in removed:
+            graph.invalidate(item)
         return graph
 
     def _activate(self, node_id: str) -> None:
@@ -328,6 +350,7 @@ class ValidationLedger:
     witnesses: dict[str, PredicateVector]
     dependency_valid: bool
     bound: str
+    inv_alpha: Fraction | None = None
 
     @property
     def val_ids(self) -> set[str]:
@@ -342,10 +365,14 @@ class ValidationLedger:
                 or any(source in sample for sample in self.group_deltas.values()))
 
     def admits(self) -> bool:
-        lcb = mixture_martingale_lcb if self.bound == "mixture_martingale" else hoeffding_lcb
-        bounds = {g: lcb(sample.values(), self.per_bound_alpha)
-                  for g, sample in self.group_deltas.items()}
-        target = lcb(self.target_deltas.values(), self.per_bound_alpha)
+        def lcb(sample):
+            if self.bound == "mixture_martingale":
+                return mixture_martingale_lcb(sample.values(), self.per_bound_alpha,
+                                              inv_alpha=self.inv_alpha)
+            return hoeffding_lcb(sample.values(), self.per_bound_alpha)
+
+        bounds = {g: lcb(sample) for g, sample in self.group_deltas.items()}
+        target = lcb(self.target_deltas)
         # An empty sample gives -inf, rejected by admit's finiteness check.
         return admit(self.baseline, self.witnesses, bounds, target, self.dependency_valid)
 
@@ -372,10 +399,11 @@ class _ValidationPlan:
                                               or self.max_attempts <= 0):
             raise ValueError("max_attempts must be a positive integer or None")
 
-    def attempt_alpha(self, index: int) -> float:
-        if self.max_attempts is None:
-            return math.ldexp(.05, -index)
-        return .05 / self.max_attempts if index <= self.max_attempts else 0.
+    def inv_alpha(self, index: int, n_bounds: int) -> Fraction | None:
+        if self.max_attempts is not None and index > self.max_attempts:
+            return None
+        denom = (self.max_attempts or 2**index) * n_bounds
+        return Fraction(20 * denom, 1)
 
 
 class InheritanceGate(Generic[P]):
@@ -526,7 +554,8 @@ class InheritanceGate(Generic[P]):
                target_deltas: Mapping[str, float], *, dependency_valid: bool = True) -> bool:
         """A single validation attempt consumes a provisional candidate, even on failure."""
         self._commit_attempts += 1
-        alpha = self._plan.attempt_alpha(self.commit_attempts) / (len(self._groups) + 1)
+        inv_alpha = self._plan.inv_alpha(self.commit_attempts, len(self._groups) + 1)
+        alpha = float(1 / inv_alpha) if inv_alpha is not None else 0.
         pending, self._pending = self.provisional, None
         if not alpha or pending is None or group_deltas.keys() != self._groups:
             return False
@@ -543,7 +572,7 @@ class InheritanceGate(Generic[P]):
         cert = pending.cert_id
         ledger = ValidationLedger(cert, {g: dict(s) for g, s in group_deltas.items()},
                                   dict(target_deltas), alpha, self._baseline.copy(),
-                                  dict(witnesses), dependency_valid, self.bound)
+                                  dict(witnesses), dependency_valid, self.bound, inv_alpha=inv_alpha)
         if self.graph is not None:
             if not self.graph.register_certificate_validation(ledger):
                 return False

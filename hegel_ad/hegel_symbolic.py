@@ -333,12 +333,12 @@ class SymbolicLibrary:
         else:
             removed = self.gate.invalidate(root_id)
 
-        # Expired and rejected proposals still have audit trails. Only policies
-        # that lost planning rights in this withdrawal can supply a rebuild.
+        # Only policies that lose planning rights can add new rebuild work.
+        # Keep earlier work pending as long as its raw observations survive.
         # Graphless raw IDs can also coincide with generated certificate IDs.
         revoked = (previous.keys() & removed) - {p.cert_id for p in self._live_proposals()}
-        self._rebuild_sources = {k for cert in revoked for k in previous[cert]
-                                 if k in self.raw_traces}
+        newly_affected = {k for cert in revoked for k in previous[cert]}
+        self._rebuild_sources = (self._rebuild_sources | newly_affected) & self.raw_traces.keys()
         if revoked:
             self.diagnostic = None
         return removed
@@ -388,7 +388,7 @@ class SymbolicLibrary:
             support_id = f"rebuild:{sources[-1]}:{self._rebuild_seq}"
             if self.gate.support_available(support_id):
                 proposal = self._freeze(revision, support_id, rebuild=True)
-                self._rebuild_sources.clear()
+                self._rebuild_sources.difference_update(sources)
                 return proposal, work
 
     def _stale_certs(self):

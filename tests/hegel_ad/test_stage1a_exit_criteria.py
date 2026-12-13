@@ -497,6 +497,9 @@ def test_graph_and_gate_withdrawal_match_on_social_witness_w_6_0(calibration):
             gate.invalidate("v0")
         elif withdraw_via == "graph":
             gate.graph.invalidate("v0")
+        elif withdraw_via == "converted_log":
+            gate.graph = DependencyGraph.replay(list(gate.graph.log), ["v0"],
+                                                validations=gate.graph.validation_log)
         log = []
         env = h2_pilot._environment(Model(), "h2-witness", 6, 0)
         truth = h2_pilot._run(c, env, log=log)
@@ -507,6 +510,7 @@ def test_graph_and_gate_withdrawal_match_on_social_witness_w_6_0(calibration):
     action, clearance = rollout("gate")
     assert action.mode == "mild_brake" and clearance == pytest.approx(10.374261, abs=5e-7)
     assert rollout("graph") == (action, clearance)
+    assert rollout("converted_log") == (action, clearance)
 
 
 @pytest.mark.parametrize("root_id", ["v0", "w"])
@@ -569,17 +573,39 @@ def test_withdrawal_never_resurrects_unrelated_rejected_fixture(method, independ
     assert lib.rebuild_from_surviving(cal.scale, cal.thresholds) == (None, 0)
 
 
-@pytest.mark.parametrize("method", [HEGEL_FULL, FLAT_REBUILD])
-def test_stale_count_detects_missed_withdrawal_and_inherited_support(method, independent_sources):
-    cal, sources = independent_sources
+def cumulative_fixture_library(method, cal, sources, keys):
     panel = {"w": predicates(witness_run(0, "prior", obstacle=True))}
     lib = Controller(method, cal, baseline=panel).library
-    for key in ("obs-0", "obs-1"):
+    for key in keys:
         trace, _ = sources[key]
         audit = EpisodeAudit({"nominal": cal.thresholds["nominal"]})
         replay(trace, cal.scale, cal.thresholds, audit=audit)
         assert lib.revise(key, trace, audit, cal.scale, cal.thresholds)
         commit_fixture(lib.gate, key)
+    return lib
+
+
+@pytest.mark.parametrize("method", [HEGEL_FULL, FLAT_REBUILD])
+@pytest.mark.parametrize("notice", ["obs-0", "unrelated"])
+def test_pending_rebuild_survives_duplicate_or_unrelated_notice(method, notice, independent_sources):
+    cal, sources = independent_sources
+    survivors = ("obs-1", "obs-2")
+    lib = cumulative_fixture_library(method, cal, sources, ("obs-0", *survivors))
+    lib.invalidate("obs-0")
+    assert lib.invalidate(notice) == set()
+    before = lib.replay_work
+    rebuilt, work = lib.rebuild_from_surviving(cal.scale, cal.thresholds)
+    assert work == lib.replay_work - before == 60
+    assert rebuilt == lib.gate.provisional and lib.gate.committed is None
+    assert rebuilt.payload.raw_obs_ids == survivors
+    assert rebuilt.payload.branches == tuple(sources[k][1].hypotheses for k in survivors)
+    assert lib.rebuild_from_surviving(cal.scale, cal.thresholds) == (None, 0)
+
+
+@pytest.mark.parametrize("method", [HEGEL_FULL, FLAT_REBUILD])
+def test_stale_count_detects_missed_withdrawal_and_inherited_support(method, independent_sources):
+    cal, sources = independent_sources
+    lib = cumulative_fixture_library(method, cal, sources, ("obs-0", "obs-1"))
     assert lib.gate.committed.payload.raw_obs_ids == ("obs-1",)
     # Simulate a deletion that reports success but leaves both policies live.
     # Only the first certificate directly names the withdrawn observation.

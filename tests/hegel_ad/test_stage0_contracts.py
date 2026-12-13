@@ -3,6 +3,7 @@
 import math
 from copy import deepcopy
 from dataclasses import FrozenInstanceError, asdict, replace
+from fractions import Fraction
 
 import pytest
 
@@ -203,6 +204,27 @@ def test_mixture_strict_gain_boundary_rejects_rounded_false_admission(witness_pa
     assert gate.commit(witness_panel, groups, {f"v{i}": d for i, d in enumerate(target)}) is False
 
 
+def test_mixture_exact_reciprocal_at_nonbinary_attempt_cap(witness_panel):
+    target = [1.] * 13 + [-.15933238991729556]
+    alpha, inv_alpha = .05 / 29 / 2, Fraction(1160, 1)
+    # W(.505) = 1159.99999999999997468... is below the prospective threshold.
+    assert mixture_martingale_lcb(target, alpha, inv_alpha=inv_alpha) < .01
+    groups = {"nominal": _deltas("g", 500, 0.)}
+    samples = {f"v{i}": d for i, d in enumerate(target)}
+    gate = InheritanceGate(witness_panel, graph=DependencyGraph(), max_attempts=29)
+    cert = gate.freeze("candidate", "obs", 0).cert_id
+    assert gate.commit(witness_panel, groups, samples) is False
+    assert gate.graph.validation_log[cert].inv_alpha == inv_alpha
+
+    # With one extra positive sample the candidate passes, until it is withdrawn.
+    graph = DependencyGraph()
+    gate = InheritanceGate(witness_panel, graph=graph, max_attempts=29)
+    gate.freeze("candidate", "obs", 0)
+    assert gate.commit(witness_panel, groups, {**samples, "extra": 1.})
+    assert cert in graph.invalidate("extra")
+    assert not DependencyGraph.replay(graph.log, ["extra"]).valid(cert)
+
+
 def test_mixture_near_minus_one_preserves_nonzero_root():
     lcb = mixture_martingale_lcb([-.9999999999], .025)
     assert lcb > -1.
@@ -359,6 +381,7 @@ def test_alpha_spending_counts_rejections_and_splits_across_groups(witness_panel
             ledger = gate.validation_ledgers[proposal.cert_id]
             assert ledger.bound == gate.bound
             assert ledger.per_bound_alpha == pytest.approx(.05 / (cap or 2**attempt) / 3)
+            assert ledger.inv_alpha == 20 * (cap or 2**attempt) * 3
 
 
 def test_hoeffding_target_withdrawal_revokes_certificate_and_descendants(witness_panel):
@@ -411,6 +434,11 @@ def test_validation_withdrawal_agrees_across_gate_graph_and_replay(
     replayed = DependencyGraph.replay(graph.log, {"v0"}, validations=graph.validation_log)
     assert graph.live() == direct.graph.live() == replayed.live()
     assert DependencyGraph.replay(deepcopy(graph.log), {"v0"}).live() == replayed.live()
+    for converted in (list(graph.log), tuple(graph.log), iter(graph.log)):
+        with pytest.raises(ValueError, match="pass validations=graph.validation_log"):
+            DependencyGraph.replay(converted, {"v0"})
+    converted = DependencyGraph.replay(list(graph.log), ["v0"], validations=graph.validation_log)
+    assert converted.live() == graph.live()
     assert replayed.valid("next") and not replayed.valid(cert)
     for policy in (gate, direct):
         assert policy.committed is policy.provisional is None
@@ -419,6 +447,29 @@ def test_validation_withdrawal_agrees_across_gate_graph_and_replay(
         assert policy.graph.invalidate("v1") == {"v1"}
         assert policy.invalidate("g0") == {"g0"}
         assert {"v0", "v1", "g0"}.isdisjoint(policy.validation_ledgers[cert].val_ids)
+
+
+@pytest.mark.parametrize("bound,n", [("mixture_martingale", 15), ("hoeffding", 34)])
+def test_replay_preserves_permanent_revocation_in_withdrawal_order(witness_panel, bound, n):
+    graph = DependencyGraph()
+    gate = InheritanceGate(witness_panel, graph=graph, bound=bound, max_attempts=1)
+    cert = gate.freeze("candidate", "obs", 0).cert_id
+    target = {**_deltas("v", n), "negative": -.5}
+    assert gate.commit(witness_panel, {"nominal": _deltas("g", 32)}, target)
+    child = gate.freeze("child", "next", 1, dependencies=(cert,))
+    revoked = {cert, "law:next", "memo:next", child.cert_id}
+    assert graph.invalidate("v0") == revoked | {"v0"}
+    assert graph.invalidate("negative") == {"negative"}
+    assert graph.revocation_log == ("v0", "negative")
+    assert revoked.isdisjoint(graph.live())
+
+    replayed = DependencyGraph.replay(graph.log, ["v0", "negative"], validations=graph.validation_log)
+    assert replayed.revocation_log == graph.revocation_log
+    assert replayed.live() == graph.live()
+    assert replayed.validation_ledgers == graph.validation_ledgers
+    # Same final samples, but withdrawing the negative first never breaks the bound.
+    reverse = DependencyGraph.replay(graph.log, reversed(graph.revocation_log))
+    assert revoked <= reverse.live().keys()
 
 
 def test_witness_withdrawal_revokes_dependents_and_prevents_readmission(witness_panel):
@@ -448,7 +499,9 @@ def test_rejected_validation_records_all_samples_without_granting_rights(witness
     assert {node.node_id for node in graph.log if node.kind == "val"} == samples | {"w"}
     assert {DependencyEdge(k, cert) for k in samples} <= set(graph.validation_edges)
     assert graph.validation_log[cert].target_deltas == target
-    assert not DependencyGraph.replay(graph.log).valid(cert)
+    replayed = DependencyGraph.replay(graph.log)
+    assert not replayed.valid(cert)
+    assert replayed.validation_log == graph.validation_log
     assert gate.invalidate("v0") == {"v0"}
     assert "v0" not in gate.validation_ledgers[cert].target_deltas
 
