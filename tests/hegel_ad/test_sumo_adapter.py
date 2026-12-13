@@ -1,22 +1,36 @@
 """Real, output-free SUMO 1.27.1 regression episodes on RESCO Cologne8."""
 
 import json
+import re
 from dataclasses import asdict, replace
 from functools import partial
+from hashlib import sha256
 from math import inf
+from pathlib import Path
+from unittest.mock import patch
 
 import libsumo as s
 import pytest
 
-from hegel_ad.contracts import EvalTruthRecord
+from hegel_ad.baselines import METHODS, Calibration, Controller
+from hegel_ad.bicycle2d import CONTROL_DT, candidates
+from hegel_ad.contracts import (
+    CommandReceipt, CrossBackendAction, EvalTruthRecord, validate_observation_packet,
+)
+from hegel_ad.hegel_symbolic import GRID, measurement
 from hegel_ad.inheritance import InheritanceGate, predicates
 from hegel_ad.sumo_adapter import (
+    DEFAULT_CFG,
     DEFAULT_ROUTE,
+    LANE_WIDTH,
     SumoAction,
     SumoAdapter,
     SumoShiftSpec,
+    action_to_sumo,
+    sumo_map_hashes,
     validate_observation,
 )
+from scripts.hegel_ad.run_stage1a_dev import training_scale
 
 
 HOLD = SumoAction(0.0, 0)
@@ -58,6 +72,9 @@ def test_ego_insertion_and_accel_clamping():
             assert receipt["pre_shield_action"]["accel_mps2"] == request
             assert receipt["post_shield_action"]["accel_mps2"] == expected
             assert not receipt["shield_overrode"] and receipt["effective_t"] == obs.t - 1
+            typed = CommandReceipt(**ack.to_contract_dict(action_type=CrossBackendAction))
+            assert env.contract_observation().receipts == (typed,)
+            assert typed.post_shield_action.duration_s == 0.1
         assert records[-1].longitudinal_jerk_mps3 == pytest.approx(-90)
         assert records[-1].max_abs_longitudinal_jerk == pytest.approx(90)
         _, ack = env.step(HOLD, pre_action=SumoAction(2, 1))
@@ -68,16 +85,26 @@ def test_ego_insertion_and_accel_clamping():
             SumoAction(0, 2)
     assert not s.isLoaded()
 
-    # At this warm-up time a background vehicle occupies the departure slot.
-    with SumoAdapter(warmup_steps=295, eval_sink=records.append) as env:
-        assert env.done and env.observation is None
-        assert env.episode_receipt.departure_blocked and records[-1].departure_blocked
-        with pytest.raises(RuntimeError):
-            env.step(HOLD)
     with pytest.raises(s.TraCIException):
         with SumoAdapter(route=("missing-edge",)):
             pytest.fail("invalid route accepted")
     assert not s.isLoaded()
+
+
+def test_blocked_departure_invalid_trial():
+    # At this warm-up time a background vehicle occupies the departure slot.
+    records = []
+    with SumoAdapter(warmup_steps=295, eval_sink=records.append) as env:
+        assert env.done and env.observation is None
+        assert env.contract_observation() is None
+        assert env.episode_receipt.departure_blocked and records[-1].departure_blocked
+        truth = EvalTruthRecord(**records[-1].to_contract_dict())
+        assert truth.valid_trial is False
+        assert truth.utility_u == records[-1].utility_u == 0.0
+        assert records[-1].custom_closed_loop_score == 0.0
+        assert replace(records[-1], utility_u=1.0).custom_closed_loop_score == 0.0
+        with pytest.raises(RuntimeError):
+            env.step(HOLD)
 
 
 def test_lane_change_valid_and_invalid_mask():
@@ -477,18 +504,158 @@ def test_observation_firewall_no_leakage():
         ):
             with pytest.raises(ValueError):
                 validate_observation(data | update)
-        packet = obs.to_contract_dict()
+        hold = CrossBackendAction(0.0, 0.0, 0.1, "hold")
+        receipt = CommandReceipt(0, hold, hold, "accepted", False, 0)
+        packet = obs.to_contract_dict(receipts=(receipt,))
         assert set(packet) == {
             "t", "x", "y", "psi", "vx", "vy", "r", "delta_meas", "a_meas",
             "neighbors", "lane_bounds", "valid_action_mask", "receipts",
+            "lane_max_speed_mps", "next_tls",
         }
+        assert validate_observation_packet(packet) == env.contract_observation()
+        assert packet["receipts"] == (receipt,)
+        assert len(packet["neighbors"]) == 2
         assert packet["neighbors"][0] == pytest.approx((50 - 25.6, 0, -6, 0))
-        assert packet["valid_action_mask"] == (False, True, True)
+        assert packet["neighbors"][1] == (120.0, LANE_WIDTH, 0.0, 0.0)
+        assert packet["valid_action_mask"] == (True, True, True, True, False, True, False)
+        assert packet["lane_max_speed_mps"] == obs.lane_max_speed_mps
+        assert packet["next_tls"] == (True, obs.next_tls.dist_m, obs.next_tls.state_char)
+        for update in (
+            {"scenario_id": "cologne8"}, {"vehicle_id": "lead"}, {"valid_trial": True},
+            {"next_tls": s.vehicle.getNextTLS("ego")[0]},
+            {"receipts": (asdict(receipt),)}, {"receipts": (replace(receipt, effective_t=2),)},
+        ):
+            with pytest.raises(ValueError):
+                validate_observation_packet(packet | update)
         assert set(records[-1].to_contract_dict()) == {
             "true_regime", "contact", "drivable_area_violation", "min_clearance_m",
             "min_ttc_s", "progress_m", "utility_u", "t_info", "t_last",
-            "wrong_way", "red_light_violation",
+            "wrong_way", "red_light_violation", "valid_trial",
         }
+        assert EvalTruthRecord(**records[-1].to_contract_dict()).valid_trial is True
+
+
+@pytest.mark.parametrize("lane, dy", [(0, LANE_WIDTH), (1, -LANE_WIDTH)])
+def test_contract_nearest_adjacent_neighbor(lane, dy):
+    with SumoAdapter(depart_lane=lane) as env:
+        v = s.vehicle
+        for name, pos, speed in (("front", "50", "0"), ("rear", "10", "10")):
+            v.add(name, v.getRouteID("ego"), typeID="pkw", departLane=str(1 - lane),
+                  departPos=pos, departSpeed=speed)
+        obs, _ = env.step(HOLD)
+        lead, follow = ((obs.left_lead, obs.left_follow) if lane == 0
+                        else (obs.right_lead, obs.right_follow))
+        assert lead.present and follow.present and follow.bumper_gap_m < lead.bumper_gap_m
+        packet = env.contract_observation()
+        assert packet.neighbors[0] == (120.0, 0.0, 0.0, 0.0)
+        assert packet.neighbors[1] == pytest.approx((10 - 25.6, dy, 4, 0))
+        v.remove("rear")
+        env.step(HOLD)
+        assert env.contract_observation().neighbors[1] == pytest.approx(
+            (v.getLanePosition("front") - v.getLanePosition("ego"), dy, v.getSpeed("front") - 6, 0))
+
+
+def test_contract_lane_change_and_receipt_reset():
+    records = []
+    with SumoAdapter(control_substeps=2, eval_sink=records.append) as env:
+        assert env.episode_receipt.control_substeps == 2
+        initial = env.contract_observation()
+        assert initial.receipts == ()
+        actions = candidates(initial)
+        assert tuple(map(action_to_sumo, actions)) == (
+            HOLD, SumoAction(-2), SumoAction(-6), SumoAction(0, 1), SumoAction(0, -1),
+            SumoAction(-5, 1), SumoAction(-5, -1),
+        )
+        assert action_to_sumo(CrossBackendAction(1, -0.8, 0.2, "custom")) == SumoAction(1, -1)
+        pre, post = actions[0], actions[5]
+        with patch.object(s.vehicle, "changeLane", wraps=s.vehicle.changeLane) as change:
+            packet, receipt = env.step_contract(post, pre_action=pre)
+            change.assert_called_once_with("ego", 1, 0.1)
+        assert receipt == CommandReceipt(0, pre, post, "accepted", True, 0)
+        assert packet.receipts == (receipt,) and packet.t == 1
+        assert packet.vx == pytest.approx(5.0)
+        assert packet.y - initial.y == pytest.approx(LANE_WIDTH)
+        assert packet.lane_bounds == initial.lane_bounds
+        assert packet.valid_action_mask == (True, True, True, False, True, False, True)
+        assert records[-1].dac_invalid_lane_requests == 0
+        assert records[-1].max_abs_longitudinal_jerk == pytest.approx(50.0)
+        # A second left request is invalid once, even though braking spans two ticks.
+        packet, receipt = env.step_contract(post)
+        assert receipt.status == "rejected" and not receipt.shield_overrode
+        assert packet.receipts == (receipt,) and packet.vx == pytest.approx(4.0)
+        assert records[-1].dac_invalid_lane_requests == 1
+        assert [r.t for r in records] == [0, 1, 2]
+        env.reset()
+        assert env.contract_observation() == initial
+
+
+def test_contract_default_period_and_steering_override():
+    for invalid in (0, -1, True, 1.5):
+        with pytest.raises(ValueError, match="control_substeps"):
+            SumoAdapter(control_substeps=invalid)
+    with SumoAdapter() as env:
+        # The two steering values map to the same discrete SUMO command.
+        pre = CrossBackendAction(0, 0.1, CONTROL_DT, "hold")
+        post = replace(pre, steer_or_lane=0.0)
+        packet, receipt = env.step_contract(post, pre_action=pre)
+        assert receipt == CommandReceipt(0, replace(pre, duration_s=0.1),
+                                         replace(post, duration_s=0.1), "accepted", True, 0)
+        assert packet.receipts == (receipt,) and packet.x == pytest.approx(0.6)
+
+
+def test_contract_arrival_stops_first_substep():
+    records = []
+    with SumoAdapter(route=DEFAULT_ROUTE[:1], depart_pos_m=144.4, control_substeps=2,
+                     eval_sink=records.append) as env:
+        start = s.simulation.getTime()
+        assert env.contract_observation().next_tls == (False, 0.0, "")
+        packet, receipt = env.step_contract(CrossBackendAction(0, 0, 0.2, "hold"))
+        assert env.done and packet is None and env.contract_observation() is None
+        assert receipt.t == 0 and records[-1].t == 1 and records[-1].route_completed
+        assert s.simulation.getTime() - start == pytest.approx(0.1)
+
+
+@pytest.fixture(scope="module")
+def calibration():
+    # Match the controlled threshold in the Stage 1A controller regressions.
+    return Calibration(training_scale(), dict.fromkeys(GRID, 4.0))
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_contract_controller_closed_loop(method, calibration):
+    ctrl = Controller(method, calibration)
+    with SumoAdapter(control_substeps=2) as env:
+        start = s.simulation.getTime()
+        packet = env.contract_observation()
+        assert packet.receipts == ()
+        for tick in range(10):
+            assert validate_observation_packet(packet).t == tick
+            assert len(packet.neighbors) == 2 and len(measurement(packet)) == 9
+            assert packet.lane_max_speed_mps == s.lane.getMaxSpeed(s.vehicle.getLaneID("ego")) > 0
+            _, _, distance, state = s.vehicle.getNextTLS("ego")[0]
+            assert packet.next_tls == (True, distance, state)
+            decision = ctrl.decide(packet)
+            if tick == 0:
+                assert decision.path != "undecidable" and not decision.certificate.infeasible_flag
+                assert decision.action.mode != "hard_brake"
+            packet, receipt = env.step_contract(decision.action, pre_action=decision.requested)
+            assert packet.t == tick + 1 and packet.receipts == (receipt,)
+            assert receipt.t == receipt.effective_t == tick
+            assert receipt.pre_shield_action == decision.requested
+            assert receipt.post_shield_action == decision.action
+            assert receipt.post_shield_action.duration_s == CONTROL_DT
+            ctrl.observe(packet)
+            assert not ctrl.corrupted
+        assert len(ctrl.trace) == 10
+        assert s.simulation.getTime() - start == pytest.approx(2.0)
+
+
+def test_sumo_map_hashes():
+    hashes = sumo_map_hashes()
+    assert set(hashes) == {"sumocfg", "net.xml", "rou.xml"}
+    assert all(re.fullmatch(r"[0-9a-f]{64}", digest) for digest in hashes.values())
+    assert hashes["sumocfg"] == sha256(Path(DEFAULT_CFG).read_bytes()).hexdigest()
+    assert len(set(hashes.values())) == 3
 
 
 def test_sumo_native_traffic_shift_vs_nominal():
