@@ -723,6 +723,23 @@ class PreflightSupervisor:
         self._state = replace(self.state, budget=replace(
             budget, steps_left=budget.steps_left - steps, proxy_spent=budget.proxy_spent + receipt.proxy_debit))
 
+    def restore_for_settlement(self) -> None:
+        """Catch up a replacement scout before settling an interrupted outbound trip."""
+        if self._journal is None or not hasattr(self._backend, "return_steps"):
+            return
+        while self.phase in ("READY", "ACQUIRING"):
+            record = self._journal.get_by_position(self._position())
+            if not record or record.logical_counter_delta != {"acquisitions_left": -1}:
+                break
+            self.observe(Action(**json.loads(record.request_bytes)))
+        freeze = self._journal.get_freeze(self._prefix)
+        if freeze and self.phase in ("READY", "ACQUIRING"):
+            self.freeze(freeze["artifact_hash"], freeze["scope_hash"])
+        if self.phase == "FROZEN":
+            record = self._journal.get_by_position(self._position())
+            if record and record.logical_counter_delta == {"confirmations_left": -1}:
+                self.confirm()
+
     def _overrun(self) -> TerminalDecision:
         return self._finish("failed_overrun", "diagnostic budget exceeded")
 

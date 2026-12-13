@@ -28,6 +28,22 @@ SYMBOLIC_FIELDS = frozenset({
 })
 
 
+def _frozen_split(domain, phase):
+    """Use the registry loaders' integrity checks independently of the adapter."""
+    if domain == "release_preflight":
+        from cepr_drift.family_registry import FrozenFamilyRegistry
+        from cepr_drift.release_registry import LOCK_PATH
+
+        registry = FrozenFamilyRegistry.load(LOCK_PATH)
+        return getattr(registry, phase), registry.registry_commitment
+
+    from cepr_drift import warehouse_roots
+
+    manifest = warehouse_roots.load_registry()
+    families = tuple(row["family_id"] for row in manifest["roots"] if row["phase"] == phase)
+    return families, manifest["registry_commitment"]
+
+
 def _check_roster(specs, domain):
     """Check the whole roster before examining even the first witness."""
     seal.assert_not_sealed_manifest({"specs": specs}, context="G1 roster")
@@ -65,22 +81,28 @@ def screen_domain(domain, phase="controlled", *, timeout_sec=None, certificates=
         specs = tuple(adapter.list_symbolic_game_specs(phase=phase))
         report["assigned_families"] = len(specs)
         report["registry_commitment"] = _check_roster(specs, domain)
+        families, commitment = _frozen_split(domain, phase)
+        for spec in specs:
+            if spec.get("unit_sanity_only") or spec["provenance_dossier"].get("unit_sanity_only"):
+                failures.append({"family_id": spec["family_id"], "error": "unit_sanity_only"})
     except Exception as exc:
         # In a partial integration one adapter may be absent. Still report
         # every other domain, without substituting a development game.
         failures.append({"stage": "roster", "error": type(exc).__name__})
         return report
-    exact_size = len(specs) == MINIMA[phase][0]
-    tables = set()
-    if not exact_size:
+    if len(specs) != MINIMA[phase][0]:
         failures.append({"stage": "roster", "error": "wrong_assignment_count"})
+    if tuple(spec["family_id"] for spec in specs) != families:
+        failures.append({"stage": "roster", "error": "frozen_split_mismatch"})
+    if report["registry_commitment"] != commitment:
+        failures.append({"stage": "roster", "error": "registry_commitment_mismatch"})
+    if failures:
+        return report
 
+    tables = set()
     for spec in specs:
         family = spec["family_id"]
         try:
-            if spec.get("unit_sanity_only") or spec["provenance_dossier"].get("unit_sanity_only"):
-                failures.append({"family_id": family, "error": "unit_sanity_only"})
-                continue
             cert = solve_game(spec, timeout_sec=timeout_sec)
             statuses = {"adaptive": cert.adaptive_status, "fixed": cert.fixed_status}
             if "UNKNOWN" in statuses.values():
@@ -117,7 +139,7 @@ def screen_domain(domain, phase="controlled", *, timeout_sec=None, certificates=
             failures.append({"family_id": family, "error": type(exc).__name__})
 
     report["distinct_informative_tables"] = len(tables)
-    report["passed"] = exact_size and all(counts[k] >= thresholds[k] for k in METRICS)
+    report["passed"] = all(counts[k] >= thresholds[k] for k in METRICS)
     return report
 
 

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, is_dataclass, replace
 from fractions import Fraction
@@ -56,7 +56,7 @@ class IntegrityError(ValueError):
     """Stop the assignment stream while retaining all unfinished slots."""
 
 
-class _CapExceeded(TimeoutError):
+class _CapExceeded(Exception):
     pass
 
 
@@ -80,6 +80,16 @@ def _single_core():
 
 
 @contextmanager
+def _atomic_transition():
+    """Keep charging CPU but deliver SIGPROF only after the RPC and its durable transition."""
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGPROF})
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+
+
+@contextmanager
 def _limit(seconds):
     """Interrupt runaway online code. Also check reaped child CPU at each boundary."""
     if seconds <= 0:
@@ -91,11 +101,12 @@ def _limit(seconds):
     if threading.current_thread() is not threading.main_thread():
         raise RuntimeError("the offline harness requires the main thread")
     previous = signal.signal(signal.SIGPROF, expired)
-    old_timer = signal.setitimer(signal.ITIMER_PROF, seconds)
-    started = _cpu()
+    old_timer = signal.getitimer(signal.ITIMER_PROF)
     try:
+        started = _cpu()
+        signal.setitimer(signal.ITIMER_PROF, seconds)
         yield
-        if _cpu() - started > seconds:
+        if _cpu() - started >= seconds:
             expired()
     finally:
         signal.setitimer(signal.ITIMER_PROF, 0)
@@ -149,6 +160,7 @@ class _Service:
         self.port = port
         self.journal = journal
         self.prefix = prefix
+        self.executed = False
         self.list_actions = port.list_actions
         self.predict = port.predict
         self.freeze = port.freeze
@@ -194,6 +206,7 @@ class _Service:
         )
 
     def _commit(self, receipt):
+        self.executed = True
         record = self.journal.pending_for(self.prefix)
         if not record or record.state != "RESERVED":
             raise ActiveJournalIntegrityError("missing service reservation")
@@ -337,6 +350,97 @@ class _Session:
         self.state = None
         self.supervisor = None
         self.closed = False
+        self.prefix = (pf.PROTOCOL_NAME, self.manifest, self.bank.family_id,
+                       "/".join(self.key[3:]), self.label)
+        self.service = _Service(fork.port, journal, self.prefix) if journal else fork.port
+        self.prior = journal.get_fork_accounting(self.prefix) if journal else None
+        self.replaying = set()
+        self.new_deliveries = 0
+        self.worker_clock = getattr(self.fork, "_worker_cpu", None)
+        self.worker_seen = 0.
+        if self.prior:
+            self.result.worker_cpu_sec = self.prior["worker_cpu_sec"]
+            self.result.exhausted = self.prior["exhausted"]
+            self.result.error = self.prior["exhaustion_reason"]
+            self._restore_debits()
+            diagnostic = self.ledger.finalize_summary().diagnostic_online_cpu_sec
+            self.ledger.compilation_cpu_sec = max(0., self.prior["consumed_online_cpu_sec"] - diagnostic)
+            if len(self.ledger.diagnostic_debits) > len(self.prior["purchase_cpu_sec"]):
+                self._save_accounting()
+
+    def _restore_debits(self, *, settling=False):
+        """Restore the paid prefix without asking a policy or a worker to reproduce it."""
+        charges = self.prior["purchase_cpu_sec"] if self.prior else {}
+        for index in range(len(self.ledger.diagnostic_debits), CAPS.acquisition_including_calibration + 1):
+            record = self.service.record(index)
+            if record is None:
+                break
+            if settling and record.state == "RESPONSE_COMMITTED":
+                # The worker may have been reaped after committing the receipt
+                # but before delivery. Never buy at this position again.
+                record = self.journal.mark_delivered(record.purchase_key)
+            if record.state != "DELIVERED":
+                break
+            payload = json.loads(record.response_bytes)
+            action = None
+            if "action_id" in payload:
+                action = pf.Action(**json.loads(record.request_bytes))
+                receipt, kind, delta = pf.ObservationReceipt(**payload), action.kind, {"acquisitions_left": -1}
+            elif "confirmed" in payload:
+                receipt, kind, delta = pf.ConfirmationReceipt(**payload), "confirm", {"confirmations_left": -1}
+            else:
+                receipt, kind, delta = pf.ReturnReceipt(**payload), "return_home", {}
+            self.journal.authenticate_delivery(record.position, receipt, delta)
+            self.ledger.record_purchase(ActivePurchaseDebit(
+                receipt.purchase_key, kind, receipt.physical_cost, receipt.proxy_debit,
+                _usage(self.bank.domain, action, receipt), charges.get(receipt.purchase_key, 0.)))
+            self.replaying.add(receipt.purchase_key)
+        if not charges.keys() <= self.ledger.diagnostic_debits.keys():
+            raise ActiveJournalIntegrityError("Noncontiguous accounted purchase prefix")
+
+    def _save_accounting(self):
+        if self.journal is None:
+            return
+        self.journal.record_fork_accounting(
+            self.prefix, consumed_online_cpu_sec=self.ledger.finalize_summary().post_checkpoint_online_cpu_sec,
+            worker_cpu_sec=self.result.worker_cpu_sec, exhausted=self.result.exhausted,
+            exhaustion_reason=self.result.error if self.result.exhausted else "",
+            purchase_cpu_sec={key: d.online_cpu_sec for key, d in self.ledger.diagnostic_debits.items()},
+        )
+
+    def _journal_event(self, stage):
+        # Publish the delivery fault boundary only after its accounting is durable.
+        if stage == "after_deliver":
+            self.new_deliveries += 1
+        elif self.fault:
+            self.fault(stage)
+
+    def _charge_worker(self, cumulative):
+        # A worker publishes its cumulative CPU before sending each reply. Reaping
+        # supplies the final total (including subprocesses), never a second charge.
+        delta = max(0., cumulative - self.worker_seen)
+        self.worker_seen += delta
+        self.result.worker_cpu_sec += delta
+        self.ledger.compilation_cpu_sec += delta
+        if not self.result.exhausted and self.ledger.finalize_summary().post_checkpoint_online_cpu_sec >= self.limit:
+            self.result.exhausted = True
+            self.result.error = "online CPU exhausted"
+
+    def _charge(self, receipt, kind, usage, elapsed):
+        key = receipt.purchase_key
+        if key in self.replaying:
+            self.replaying.remove(key)
+            if self.worker_clock is not None:
+                self.worker_seen = self.worker_clock.value
+            return
+        self.ledger.record_purchase(ActivePurchaseDebit(
+            key, kind, receipt.physical_cost, receipt.proxy_debit, usage, elapsed))
+        if self.new_deliveries:
+            self.new_deliveries -= 1
+            self._charge_worker(self.worker_clock.value if self.worker_clock is not None else 0.)
+            self._save_accounting()
+            if self.fault:
+                self.fault("after_deliver")
 
     def _step(self, operation, *args, verdict=None):
         # Instrumentation is outside the policy clock. The cap is checked even
@@ -359,10 +463,15 @@ class _Session:
         used = self.ledger.finalize_summary().post_checkpoint_online_cpu_sec
         started = _cpu()
         try:
-            with _limit(self.limit - used):
+            with _limit(max(0., self.limit - used)):
                 yield
         finally:
-            setattr(self.ledger, role, getattr(self.ledger, role) + (_cpu() - started))
+            if not self.replaying:
+                setattr(self.ledger, role, getattr(self.ledger, role) + (_cpu() - started))
+        if not self.closed and not self.replaying and self.worker_clock is not None:
+            self._charge_worker(self.worker_clock.value)
+            if self.result.exhausted:
+                raise _CapExceeded(self.result.error)
 
     def _call(self, operation, *args):
         with self._online():
@@ -370,21 +479,20 @@ class _Session:
         self._step(operation, *args)
         return output
 
+    def _open_service(self):
+        position = self.prefix
+        self.supervisor = pf.PreflightSupervisor(
+            self.service, self.fork.initial_public_state, require_confirmation=self.confirmation,
+            veto_checker=lambda artifact, scope: _veto(self.bank, self.obligations, artifact),
+            journal=self.journal, frozen_manifest_hash=self.manifest, family=position[2],
+            fork=position[3], arm=self.label, fault_injector=self._journal_event,
+        )
+
     def _start(self):
-        initial = self.fork.initial_public_state
         records = _public_input(self.fork, self.arm, self.spec["source_refit"])
         self.confirmation = records.get("confirm_requires_scope_expansion", True)
         self.obligations = records["obligations"]
-        position = (pf.PROTOCOL_NAME, self.manifest, self.bank.family_id,
-                    "/".join(self.key[3:]), self.label)
-        self.service = (_Service(self.fork.port, self.journal, position)
-                        if self.journal is not None else self.fork.port)
-        self.supervisor = pf.PreflightSupervisor(
-            self.service, initial, require_confirmation=self.confirmation,
-            veto_checker=lambda artifact, scope: _veto(self.bank, self.obligations, artifact),
-            journal=self.journal, frozen_manifest_hash=self.manifest, family=position[2],
-            fork=position[3], arm=self.label, fault_injector=self.fault,
-        )
+        self._open_service()
         options = {k: v for k, v in self.spec.items() if k != "source_refit" and v is not None}
         bank_view = self.bank.public_view()
         with self._online():
@@ -413,10 +521,7 @@ class _Session:
         elif not record or record.state != "DELIVERED":
             raise IntegrityError("purchase without a delivered journal record")
         usage = _usage(self.bank.domain, action, receipt)
-        self.ledger.record_purchase(ActivePurchaseDebit(
-            receipt.purchase_key, action.kind if action else "confirm", receipt.physical_cost,
-            receipt.proxy_debit, usage, elapsed,
-        ))
+        self._charge(receipt, action.kind if action else "confirm", usage, elapsed)
         if action:
             self.result.queries += (action.action_id,)
             if receipt.budget_position != index or action.physical_cost != receipt.physical_cost:
@@ -458,7 +563,7 @@ class _Session:
         if proposal.execution_authorized:
             raise IntegrityError("authorization before freeze")
         if not supervisor.terminal_decision and proposal.artifact_hash and proposal.scope_hash:
-            with self._online():
+            with self._online(), _atomic_transition():
                 freeze = supervisor.freeze(proposal.artifact_hash, proposal.scope_hash)
             self._call("update", freeze)
             if freeze.frozen_ok:
@@ -470,7 +575,7 @@ class _Session:
                 if after.execution_authorized:
                     if (after.artifact_hash, after.scope_hash) != (freeze.artifact_hash, freeze.scope_hash):
                         raise IntegrityError("changed frozen route")
-                    with self._online():
+                    with self._online(), _atomic_transition():
                         supervisor.accept()
         self._terminate("unresolved")
         self._call("update", self.result.terminal)
@@ -490,12 +595,37 @@ class _Session:
         self.result.terminal = supervisor.terminal_decision or supervisor.defer(reason)
         home = supervisor.return_receipt
         if home is not None:
-            self.ledger.record_purchase(ActivePurchaseDebit(
-                home.purchase_key, "return_home", home.physical_cost, home.proxy_debit,
-                warehouse_step_token_usage(home.physical_cost), _cpu() - started,
-            ))
+            self._charge(home, "return_home", warehouse_step_token_usage(home.physical_cost), _cpu() - started)
             if self.state is not None:
                 self.state.budget = supervisor.state.budget
+
+    def _exhaust(self, reason):
+        """No policy work may run here. Only an outstanding physical return can still be bought."""
+        previous = signal.setitimer(signal.ITIMER_PROF, 0)
+        try:
+            self.result.exhausted = True
+            self.result.error = reason
+            if self.journal and self.journal.has_quarantined_positions():
+                raise IntegrityError("unreconciled purchase during CPU exhaustion")
+            if self.journal:
+                self._restore_debits(settling=True)
+            self._save_accounting()
+            if self.replaying and hasattr(self.fork.port, "return_steps"):
+                # The original worker's CPU can first become known on interrupted
+                # close. In that case the last delivered read still needs a trip home.
+                last = next(reversed(self.ledger.diagnostic_debits.values()))
+                if self.supervisor is not None or last.kind in ("acquire", "calibrate"):
+                    if self.supervisor is None:
+                        self.confirmation = True
+                        self._open_service()
+                    self.supervisor.restore_for_settlement()
+                    if self.worker_clock is not None:
+                        self.worker_seen = self.worker_clock.value
+            self._terminate(reason)
+            self.close_diagnostics()
+        finally:
+            if previous[0]:
+                signal.setitimer(signal.ITIMER_PROF, *previous)
 
     def close_diagnostics(self, *, interrupted=False):
         if self.closed:
@@ -510,8 +640,12 @@ class _Session:
             worker_cpu = self.fork.close()
         if worker_cpu is None:
             worker_cpu = max(0., _child_cpu() - before)
-        self.result.worker_cpu_sec = worker_cpu
-        self.ledger.compilation_cpu_sec += worker_cpu
+        if self.prior and not self.service.executed:
+            # A fresh worker that only restored paid evidence has no new service debit.
+            return
+        self._charge_worker(worker_cpu)
+        if self.result.exhausted or (self.journal and self.service.executed and worker_cpu):
+            self._save_accounting()
 
     def _successors(self):
         if self.label == HEGEL and not self.training:
@@ -547,19 +681,18 @@ class _Session:
     def execute(self):
         started = time.perf_counter()
         try:
+            if self.result.exhausted or self.ledger.finalize_summary().post_checkpoint_online_cpu_sec >= self.limit:
+                raise _CapExceeded(self.result.error or "online CPU exhausted")
             self._start()
             self._diagnose()
             self.close_diagnostics()
-            if self.ledger.finalize_summary().post_checkpoint_online_cpu_sec > self.limit:
+            if self.ledger.finalize_summary().post_checkpoint_online_cpu_sec >= self.limit:
                 raise _CapExceeded("online CPU exhausted")
             self._successors()
             if self.expected is not None and len(self.result.trace) != len(self.expected):
                 raise IntegrityError("semantic mismatch in transcript length")
         except _CapExceeded as exc:
-            self.result.exhausted = True
-            self.result.error = str(exc)
-            if self.journal and self.journal.has_quarantined_positions():
-                raise IntegrityError("unreconciled purchase during CPU exhaustion") from exc
+            self._exhaust(str(exc))
         except IntegrityError as exc:
             self.result.error = str(exc)
         if not self.closed:
@@ -607,14 +740,21 @@ def run_fork(fork, bank, prefix_summary, arm_id, *, journal_dir, ablation_id="no
                 session.limit = min(session.limit, deadline - _cpu())
             return session.execute()
         path = Path(journal_dir) / (digest + ".jsonl")
-        with ActiveObservationJournal(path, dict(manifest, frozen_manifest_hash=digest)) as journal:
+        with ExitStack() as stack:
+            journal = stack.enter_context(ActiveObservationJournal(path, dict(manifest, frozen_manifest_hash=digest)))
             session = _Session(fork, bank, prefix_summary, arm_id, spec, journal, digest,
                                fault_injector, expected, training)
-            return session.execute()
+            # Even an interrupted worker must be reaped while accounting is writable.
+            stack.callback(session.close_diagnostics, interrupted=True)
+            try:
+                return session.execute()
+            finally:
+                if session.result.exhausted and not session.closed:
+                    session._exhaust(session.result.error)
     finally:
         if session is None:
             fork.close()
-        else:
+        elif training:
             session.close_diagnostics(interrupted=True)
 
 

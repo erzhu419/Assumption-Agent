@@ -454,6 +454,40 @@ def test_crash_quarantine_authoritative_reconciliation_and_exact_replay(tmp_path
     assert tuple(json.loads(line)["state"] for line in path.read_bytes().splitlines()[1:]) == ACTIVE_PURCHASE_STATES
 
 
+def test_fork_accounting_is_additive_monotone_and_checksummed(tmp_path):
+    path = tmp_path / "observations.jsonl"
+    with ActiveObservationJournal(path, HEADER) as journal:
+        receipt, _ = _execute(journal, Mock(return_value=SERVICE_REPLY))
+    legacy = path.read_bytes()
+    with ActiveObservationJournal(path, HEADER) as journal:
+        assert journal.get_fork_accounting(PREFIX) is None
+        active = dict(consumed_online_cpu_sec=2., worker_cpu_sec=1., exhausted=False, exhaustion_reason="",
+                      purchase_cpu_sec={receipt.purchase_key: .5})
+        journal.record_fork_accounting(PREFIX, **active)
+        for changes in (dict(consumed_online_cpu_sec=1.9), dict(worker_cpu_sec=.9),
+                        dict(consumed_online_cpu_sec=float("nan")), dict(worker_cpu_sec=-1),
+                        dict(exhausted=True), dict(exhausted=1), dict(purchase_cpu_sec={"unknown": .5})):
+            with pytest.raises(ActiveJournalIntegrityError):
+                journal.record_fork_accounting(PREFIX, **dict(active, **changes))
+        terminal = dict(active, consumed_online_cpu_sec=30., exhausted=True,
+                        exhaustion_reason="online CPU exhausted")
+        expected = journal.record_fork_accounting(PREFIX, **terminal)
+    saved = path.read_bytes()
+    assert saved.startswith(legacy)
+    with ActiveObservationJournal(path, HEADER) as journal:
+        assert journal.get_fork_accounting(PREFIX) == expected
+        assert journal.get_fork_accounting((*PREFIX[:-1], "another")) is None
+        journal.get_fork_accounting(PREFIX)["purchase_cpu_sec"].clear()
+        assert journal.record_fork_accounting(PREFIX, **terminal) == expected
+        with pytest.raises(ActiveJournalIntegrityError):
+            journal.record_fork_accounting(PREFIX, **dict(active, consumed_online_cpu_sec=31.))
+        assert journal.total_physical_debits() == 1 and journal.total_proxy_debits() == 56
+    assert path.read_bytes() == saved
+    path.write_bytes(saved.replace(b'"exhausted":true', b'"exhausted":false'))
+    with pytest.raises(ActiveJournalIntegrityError, match="checksum"), ActiveObservationJournal(path, HEADER):
+        pytest.fail("accepted modified fork accounting")
+
+
 def test_journal_occupied_position_lock_manifest_freeze_torn_tail_and_checksums(tmp_path):
     path = tmp_path / "observations.jsonl"
     executor = Mock(return_value=SERVICE_REPLY)

@@ -607,7 +607,10 @@ class _DiagnosticServer:
         if snapshot["confirmation_receipt"] is not None:
             if not replay.frozen:
                 raise PreflightPhaseError()
-            confirmation = replay._confirmation(self.level != "broken_transfer")
+            # Stability is measured on the independent confirmation payload.
+            # Rebuild the receipt from that outcome and the replayed freeze.
+            # The full wire comparison below authenticates every derived field.
+            confirmation = replay._confirmation(snapshot["confirmation_receipt"]["confirmed"])
         budget = replace(self.initial.budget, acquisitions_left=5-len(readings),
                          confirmations_left=int(not confirmation), proxy_spent=56*(len(readings)+bool(confirmation)))
         phase = "CONFIRMED" if confirmation else "FROZEN" if artifact else "ACQUIRING" if readings else "READY"
@@ -649,7 +652,7 @@ class _DiagnosticServer:
         self.terminal = True
         raise PreflightPhaseError()
 
-    def serve(self, connection, audit):
+    def serve(self, connection, audit, worker_cpu):
         with connection, audit:
             while True:
                 start = time.thread_time()
@@ -661,8 +664,10 @@ class _DiagnosticServer:
                         return
                     result = self.dispatch(incoming["method"], *incoming["args"])
                     self.cpu += time.thread_time() - start
-                    if self.cpu + (self.surface.cpu if self.surface else 0) > _BUDGET.cpu_cap_s:
-                        raise PreflightPhaseError()
+                    if self.cpu + (self.surface.cpu if self.surface else 0) >= _BUDGET.cpu_cap_s:
+                        # Deliver an already executed operation so it can be journaled.
+                        # The custodian sees the exhausted clock with this reply.
+                        self.terminal, self.confirmed = True, False
                     outgoing = _frame(result=result)
                 except EOFError:
                     return
@@ -670,6 +675,8 @@ class _DiagnosticServer:
                     self.terminal, self.confirmed = True, False
                     outgoing = _frame(result=None)
                 try:
+                    # Include the worker's wheel children on the private clock only.
+                    worker_cpu.value = time.process_time() + (self.surface.cpu if self.surface else 0.)
                     connection.send_bytes(outgoing)
                 except OSError:
                     return
@@ -744,7 +751,9 @@ class ReleaseCellFork:
         self.port = _ReleasePort(self._channel)
         # Linux worker. No policy callbacks, deserialization of Python objects
         # or shared code/data cache on the JSON request channel.
-        self._worker = get_context("fork").Process(target=server.serve, args=(private, writer), daemon=True)
+        ctx = get_context("fork")
+        self._worker_cpu = ctx.RawValue("d", 0.)
+        self._worker = ctx.Process(target=server.serve, args=(private, writer, self._worker_cpu), daemon=True)
         self._worker.start()
         private.close()
         writer.close()

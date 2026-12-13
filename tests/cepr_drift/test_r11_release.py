@@ -2,7 +2,7 @@
 from collections import defaultdict
 from dataclasses import asdict, replace
 from email.message import Message
-from itertools import combinations, product
+from itertools import combinations, count, product
 import json
 
 import pytest
@@ -361,10 +361,19 @@ def test_diagnostic_restore_rejects_tampering_and_does_not_reexecute(monkeypatch
         raise AssertionError("restore attempted to execute another wheel probe")
 
     monkeypatch.setattr(adapter, "run_wheel", no_wheels)
-    for bad in (replace(snapshot, readings=(replace(reading, evidence_sha256="bad"),)),
-                replace(snapshot, budget=replace(snapshot.budget, proxy_spent=0)),
-                replace(snapshot, frozen_scope_hash="other"),
-                replace(snapshot, confirmation_receipt=replace(snapshot.confirmation_receipt, confirmed=False))):
+    tampered = [
+        replace(snapshot, readings=(replace(reading, evidence_sha256="bad"),)),
+        replace(snapshot, budget=replace(snapshot.budget, proxy_spent=0)),
+        replace(snapshot, frozen_scope_hash="other"),
+        replace(snapshot, frozen_artifact_hash=None, frozen_scope_hash=None),
+    ]
+    for changes in ({"confirmed": False}, {"response_code": "inconsistent"},
+                    {"confirmed": False, "response_code": "inconsistent"},
+                    {"artifact_hash": "other"}, {"scope_hash": "other"}, {"proxy_debit": 0},
+                    {"physical_cost": 1}, {"evidence_sha256": "bad"}, {"post_state_sha256": "bad"}):
+        forged = replace(snapshot.confirmation_receipt, **changes)
+        tampered.append(replace(snapshot, confirmation_receipt=forged))
+    for bad in tampered:
         fresh = _fork(relation="null")
         try:
             with pytest.raises(pf.PreflightPhaseError):
@@ -379,6 +388,58 @@ def test_diagnostic_restore_rejects_tampering_and_does_not_reexecute(monkeypatch
     assert fresh._readings == {reading.action_id: reading.response_code}
     assert fresh._frozen == (snapshot.frozen_artifact_hash, snapshot.frozen_scope_hash)
     assert fresh._confirmed
+
+
+def test_adverse_confirmation_restores_after_last_delivery(tmp_path, monkeypatch):
+    from scripts.cepr_drift import run_r10
+
+    class Interrupted(Exception):
+        pass
+
+    original = adapter._DiagnosticServer._execute
+
+    def adverse_reference(server, payload):
+        left, right = original(server, payload)
+        if payload == releases.CONFIRMATION == 17:
+            right = (right[0], ["error", "failed stability reference"])
+        return left, right
+
+    monkeypatch.setattr(adapter._DiagnosticServer, "_execute", adverse_reference)
+    bank, summary = adapter.build_neutral_bank(DEV)
+
+    def run(folder, fault=None):
+        return run_r10.run_fork(_fork(), bank, summary, ARM, journal_dir=tmp_path / folder, fault_injector=fault)
+
+    clean = run("clean")
+    confirmation, = (step.arguments[0] for step in clean.trace
+                     if step.operation == "update" and isinstance(step.arguments[0], pf.ConfirmationReceipt))
+    assert not clean.error and not clean.exhausted
+    assert confirmation.response_code == "inconsistent" and confirmation.confirmed is False
+    assert len(clean.queries) == 5 and clean.terminal.action == "defer"
+    assert clean.ledger.diagnostic_proxy_cost == 336
+    assert len(clean.rows) == 4 and not any(r.private_verdict.unsupported_release for r in clean.rows)
+    deliveries = count()
+
+    def interrupt(stage):
+        if stage == "after_deliver" and next(deliveries) == 5:
+            raise Interrupted()
+
+    with pytest.raises(Interrupted):
+        run("resume", interrupt)
+    journal, = (tmp_path / "resume").glob("*.jsonl")
+    before = journal.read_bytes()
+
+    def no_probes(*args):
+        raise AssertionError("restore repeated a delivered diagnostic")
+
+    monkeypatch.setattr(adapter._DiagnosticServer, "_execute", no_probes)
+    resumed = run("resume")
+    assert not resumed.error and not resumed.exhausted
+    assert resumed.terminal == clean.terminal and resumed.queries == clean.queries
+    assert resumed.decisions == clean.decisions and resumed.rows == clean.rows
+    assert resumed.transcript_hashes == clean.transcript_hashes
+    assert resumed.ledger.diagnostic_proxy_cost == 336
+    assert journal.read_bytes() == before
 
 
 @pytest.mark.parametrize("level,relation", product(pf.WITHDRAWAL_LEVELS, pf.DIAGNOSTIC_LEVELS))

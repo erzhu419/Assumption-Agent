@@ -381,6 +381,7 @@ from base64 import b64decode, b64encode
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from hashlib import sha256
+import math
 from typing import Any, Mapping
 
 from cepr_drift.preflight import PROTOCOL_NAME, canonical_json_bytes, strict_sha256
@@ -492,6 +493,7 @@ class ActiveObservationJournal:
         self._pending = {}
         self._limits = {}
         self._freezes = {}
+        self._accounting = {}
 
     def __enter__(self):
         if self._file is not None:
@@ -505,6 +507,7 @@ class ActiveObservationJournal:
             self._pending.clear()
             self._limits.clear()
             self._freezes.clear()
+            self._accounting.clear()
             self._restore()
             return self
         except BaseException:
@@ -541,6 +544,8 @@ class ActiveObservationJournal:
                         raise ActiveJournalIntegrityError("Active journal manifest mismatch")
                 elif event.get("kind") == "freeze":
                     self._freeze(event, replay=True)
+                elif event.get("kind") == "fork_accounting":
+                    self._fork_accounting(event, replay=True)
                 else:
                     self._transition(event, replay=True)
             except ActiveJournalIntegrityError:
@@ -767,6 +772,54 @@ class ActiveObservationJournal:
     def get_freeze(self, position_prefix_key) -> dict[str, Any] | None:
         record = self._freezes.get(self._validate_prefix(position_prefix_key))
         return record.copy() if record else None
+
+    def _fork_accounting(self, event, *, replay=False):
+        self._require_open()
+        if event.keys() != {"kind", "position_prefix_key", "consumed_online_cpu_sec", "worker_cpu_sec",
+                            "exhausted", "exhaustion_reason", "purchase_cpu_sec"}:
+            raise ActiveJournalIntegrityError("Malformed fork accounting")
+        prefix = self._validate_prefix(event["position_prefix_key"])
+        total, worker = event["consumed_online_cpu_sec"], event["worker_cpu_sec"]
+        exhausted, reason = event["exhausted"], event["exhaustion_reason"]
+        charges = event["purchase_cpu_sec"]
+        if (type(exhausted) is not bool or type(reason) is not str or bool(reason) != exhausted
+                or type(charges) is not dict or any(
+                    type(t) not in (int, float) or not 0 <= t < math.inf
+                    for t in (total, worker, *charges.values()))):
+            raise ActiveJournalIntegrityError("Invalid fork accounting")
+        for key in charges:
+            purchase = self._records.get(key)
+            if (not purchase or purchase.state != "DELIVERED"
+                    or purchase.position.position_key()[:-1] != prefix):
+                raise ActiveJournalIntegrityError("CPU charge without a matching delivery")
+        if worker + sum(charges.values()) > total + 1e-9:
+            raise ActiveJournalIntegrityError("CPU components exceed fork total")
+        prior = self._accounting.get(prefix)
+        record = {**event, "position_prefix_key": prefix, "purchase_cpu_sec": charges.copy()}
+        if prior and (total < prior["consumed_online_cpu_sec"] or worker < prior["worker_cpu_sec"]
+                      or not prior["purchase_cpu_sec"].items() <= charges.items()
+                      or (prior["exhausted"] and reason != prior["exhaustion_reason"])):
+            raise ActiveJournalIntegrityError("Fork accounting cannot roll back")
+        if not replay and record != prior:
+            self._append(record)
+        self._accounting[prefix] = record
+        return deepcopy(record)
+
+    def record_fork_accounting(self, prefix, *, consumed_online_cpu_sec, exhausted, exhaustion_reason,
+                               worker_cpu_sec=0.0, purchase_cpu_sec=None):
+        """Cumulative online cost. Per-purchase shares are already included in the total."""
+        if purchase_cpu_sec is None:
+            previous = self.get_fork_accounting(prefix)
+            purchase_cpu_sec = previous["purchase_cpu_sec"] if previous else {}
+        return self._fork_accounting({
+            "kind": "fork_accounting", "position_prefix_key": prefix,
+            "consumed_online_cpu_sec": consumed_online_cpu_sec, "worker_cpu_sec": worker_cpu_sec,
+            "exhausted": exhausted, "exhaustion_reason": exhaustion_reason,
+            "purchase_cpu_sec": purchase_cpu_sec,
+        })
+
+    def get_fork_accounting(self, prefix):
+        return deepcopy(self._accounting.get(self._validate_prefix(prefix)))
 
 
 def execute_durable_observation(journal, position, request_bytes, pre_state_hash, executor, *,

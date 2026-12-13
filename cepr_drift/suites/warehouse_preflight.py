@@ -772,7 +772,7 @@ _RECEIPTS = {t.__name__: t for t in (pf.ObservationReceipt, pf.FreezeReceipt, pf
                                     pf.ConfirmationReceipt, pf.TerminalDecision)}
 
 
-def _serve(connection, transit, initial, samples):
+def _serve(connection, transit, initial, samples, worker_cpu):
     """One private process and one finite protocol per fork. No session handles."""
     scout = _Scout(transit, initial, samples, managed=True)
     try:
@@ -795,9 +795,12 @@ def _serve(connection, transit, initial, samples):
                 reply = scout.return_home(replay=pf.ReturnReceipt(**prior) if prior else None)
             else:
                 reply = scout._overrun()
-            connection.send_bytes(pf.encode_padded_envelope(
+            frame = pf.encode_padded_envelope(
                 {"kind": type(reply).__name__, "receipt": asdict(reply),
-                 "position": scout.position, "traveled": scout.traveled}, envelope_bytes=FRAME))
+                 "position": scout.position, "traveled": scout.traveled}, envelope_bytes=FRAME)
+            # Custodian accounting only. Never expose timing on the public wire.
+            worker_cpu.value = process_time()
+            connection.send_bytes(frame)
     except (EOFError, BrokenPipeError, OSError, ValueError, KeyError, TypeError):
         # Malformed requests terminate the process with the same closed wire.
         return
@@ -973,6 +976,7 @@ class WarehouseCellFork:
     _root: roots.WarehouseRoot
     _bank: pf.SignedBank
     _worker: Any
+    _worker_cpu: Any
     _lane: int
     _identity: str
     _scored: set = field(default_factory=set)
@@ -1101,10 +1105,11 @@ def materialize_cell_fork(family_id: str, withdrawal_level: str, diagnostic_leve
     samples, lane = _assigned(root, diagnostic_level)
     ctx = get_context("fork")
     client, server = ctx.Pipe()
-    worker = ctx.Process(target=_serve, args=(server, transit, state, samples), daemon=True)
+    worker_cpu = ctx.RawValue("d", 0.)
+    worker = ctx.Process(target=_serve, args=(server, transit, state, samples, worker_cpu), daemon=True)
     worker.start()
     server.close()
     port = WarehousePort(client, transit, state, records, native)
     return WarehouseCellFork(family_id, withdrawal_level, diagnostic_level, state, UPDATES[withdrawal_level],
-                             port, records, _requests(), root, bank, worker, lane, identity)
+                             port, records, _requests(), root, bank, worker, worker_cpu, lane, identity)
 

@@ -343,18 +343,22 @@ def test_cap_exhaustion_and_first_mismatching_transition_stop_before_purchase(tm
     adapter = DevAdapter(RELEASE)
     bank, prefix = adapter.build_neutral_bank("dev-0")
 
-    def run(**kwargs):
+    def run(path=tmp_path, **kwargs):
         fork = adapter.materialize_cell_fork("dev-0", "genuine", "informative", bank=bank, arm_id=H)
-        return run_r10.run_fork(fork, bank, prefix, H, journal_dir=tmp_path, **kwargs)
+        return run_r10.run_fork(fork, bank, prefix, H, journal_dir=path, **kwargs)
 
     mismatch = run(expected=("incorrect",))
     assert "mismatch" in mismatch.error and not mismatch.exhausted
     original = run_r10.CAPS
     for limits in (dict(serialized_state_bytes_max=1), dict(cell_cpu_s=0.)):
-        monkeypatch.setattr(run_r10, "CAPS", replace(original, **limits))
-        result = run()
+        path = tmp_path / next(iter(limits))
+        with monkeypatch.context() as patch:
+            patch.setattr(run_r10, "CAPS", replace(original, **limits))
+            result = run(path)
         assert result.exhausted and not result.decisions
         assert result.ledger.post_checkpoint_proxy_cost == 0
+        resumed = run(path)
+        assert resumed.exhausted and resumed.error == result.error and not resumed.rows
     assert adapter.calls["observe"] == adapter.calls["score"] == 0
 
 
@@ -418,8 +422,237 @@ def test_worker_reaped_and_cpu_limit_enforced_before_first_grading_call(tmp_path
     assert adapter.calls["close"] == 1 and adapter.calls["score"] == 0
 
 
+def test_partial_resume_starts_with_only_the_unspent_cpu_allowance(tmp_path, monkeypatch):
+    import pytest
+    from scripts.cepr_drift import run_r10
+
+    class Crash(Exception):
+        pass
+
+    def interrupt(stage):
+        if stage == "after_deliver":
+            journal, = tmp_path.glob("*.jsonl")
+            events = [json.loads(line) for line in journal.read_bytes().splitlines()]
+            delivery, = (event for event in events if event.get("state") == "DELIVERED")
+            status = events[-1]
+            assert status["kind"] == "fork_accounting" and not status["exhausted"]
+            assert status["consumed_online_cpu_sec"] >= status["purchase_cpu_sec"][delivery["purchase_key"]] > 0
+            raise Crash()
+
+    adapter = DevAdapter(RELEASE)
+    bank, summary = adapter.build_neutral_bank("dev-0")
+
+    def run(fault=None):
+        fork = adapter.materialize_cell_fork("dev-0", "genuine", "informative", bank=bank, arm_id=H)
+        if fault:
+            fork.close = lambda: 18.
+        return run_r10.run_fork(fork, bank, summary, H, journal_dir=tmp_path, fault_injector=fault)
+
+    with pytest.raises(Crash):
+        run(interrupt)
+    allowances = []
+    limit = run_r10._limit
+
+    def metered_limit(seconds):
+        allowances.append(seconds)
+        return limit(seconds)
+
+    monkeypatch.setattr(run_r10, "_limit", metered_limit)
+    resumed = run()
+    assert 0 < allowances[0] <= 12
+    assert not resumed.exhausted and not resumed.error and len(resumed.rows) == 4
+    assert 18 <= resumed.ledger.post_checkpoint_online_cpu_sec < 30
+    assert adapter.calls["observe"] == 2 and adapter.calls["confirm"] == 1
+
+
+def _wing_annex_trial():
+    from cepr_drift.suites import warehouse_preflight as adapter
+    from scripts.cepr_drift import run_r10
+
+    row, = (r for r in run_r10._roster(adapter, WAREHOUSE, "development")
+            if r["family_id"] == "warehouse/wing_annex")
+    bank, summary = run_r10._bank(adapter, row)
+    away_at_close = []
+
+    def run(path, *, worker_cpu=0., fault=None):
+        fork = run_r10._materialize(adapter, bank, ("genuine", "informative"), H)
+        close = fork.close
+
+        def audited_close(*, interrupted=False):
+            state = fork.port.public_state
+            if state.position != state.observed_grid.origin:
+                away_at_close.append(state.position)
+            return close(interrupted=interrupted) + worker_cpu
+
+        def forbid_grading(*args, **kwargs):
+            raise AssertionError("graded a successor after exhaustion")
+
+        fork.close = audited_close
+        fork.evaluate_successor_private = forbid_grading
+        return run_r10.run_fork(fork, bank, summary, H, journal_dir=path, fault_injector=fault)
+
+    return run, away_at_close
+
+
+def _assert_exhausted_journal(result, path, steps):
+    from cepr_drift.checkpoint import ActiveObservationJournal
+
+    assert result.exhausted and not result.rows and not result.decisions
+    assert result.ledger.private_score_cpu_sec == 0
+    journal, = path.glob("*.jsonl")
+    contents = journal.read_bytes()
+    manifest = json.loads(contents.splitlines()[0])["manifest"]
+    with ActiveObservationJournal(journal, manifest) as restored:
+        assert result.ledger.diagnostic_physical_steps == restored.total_physical_debits() == steps
+        assert result.ledger.diagnostic_proxy_cost == restored.total_proxy_debits() == steps * 56
+        assert not restored.has_quarantined_positions()
+        prefix = (pf.PROTOCOL_NAME, journal.stem, manifest["family"], "genuine/informative", H)
+        status = restored.get_fork_accounting(prefix)
+        assert status["exhausted"] and status["exhaustion_reason"] == result.error
+        assert status["consumed_online_cpu_sec"] == result.ledger.post_checkpoint_online_cpu_sec
+        assert status["worker_cpu_sec"] == result.worker_cpu_sec
+    return contents
+
+
+def test_warehouse_cpu_expires_in_freeze_and_returns_before_close(tmp_path, monkeypatch):
+    import os
+    from time import process_time
+
+    from cepr_drift.checkpoint import ActiveObservationJournal
+    from scripts.cepr_drift import run_r10
+
+    run, away_at_close = _wing_annex_trial()
+    call = run_r10._Session._call
+    encode, decode = pf.encode_padded_envelope, pf.decode_padded_envelope
+    append, sync = ActiveObservationJournal._append, os.fsync
+
+    def leave_ten_ms(session, operation, *args):
+        output = call(session, operation, *args)
+        if operation == "decide":
+            session.limit = session.ledger.finalize_summary().post_checkpoint_online_cpu_sec + 0.010
+        return output
+
+    def burn():
+        injected.append(stage)
+        until = process_time() + 0.050
+        while process_time() < until:
+            pass
+
+    def slow_encode(payload, **options):
+        if payload.get("op") == "freeze":
+            burn()
+        return encode(payload, **options)
+
+    def slow_decode(raw):
+        reply = decode(raw)
+        if reply.get("kind") == "FreezeReceipt":
+            burn()
+        return reply
+
+    def slow_sync(fd):
+        burn()
+        sync(fd)
+
+    def slow_append(journal, event):
+        if event.get("kind") == "freeze":
+            with monkeypatch.context() as writer:
+                writer.setattr(os, "fsync", slow_sync)
+                return append(journal, event)
+        return append(journal, event)
+
+    for stage, owner, attribute, hook in (
+        ("encode", pf, "encode_padded_envelope", slow_encode),
+        ("receipt", pf, "decode_padded_envelope", slow_decode),
+        ("journal", ActiveObservationJournal, "_append", slow_append),
+    ):
+        injected = []
+        path = tmp_path / stage
+        with monkeypatch.context() as patch:
+            patch.setattr(run_r10._Session, "_call", leave_ten_ms)
+            patch.setattr(owner, attribute, hook)
+            result = run(path)
+        assert injected == [stage]
+        assert result.queries == ("S0", "S3", "S4")
+        assert [(d.kind, d.physical_steps, d.proxy_debit) for d in result.ledger.diagnostic_debits] == [
+            ("calibrate", 1, 56), ("acquire", 11, 616), ("acquire", 2, 112), ("return_home", 10, 560)]
+        before = _assert_exhausted_journal(result, path, 24)
+        # Slot 3 contains the return. A fresh attempt must never buy confirmation there.
+        resumed = run(path)
+        assert _assert_exhausted_journal(resumed, path, 24) == before
+        assert resumed.error == result.error
+        assert away_at_close == []
+    assert not issubclass(run_r10._CapExceeded, OSError)
+
+
+def test_warehouse_worker_cpu_exhaustion_survives_restart_and_delivery_crash(tmp_path):
+    import pytest
+
+    class Crash(Exception):
+        pass
+
+    run, _ = _wing_annex_trial()
+    path = tmp_path / "complete"
+    result = run(path, worker_cpu=30.01)
+    assert result.ledger.post_checkpoint_online_cpu_sec >= result.worker_cpu_sec >= 30
+    before = _assert_exhausted_journal(result, path, 24)
+    resumed = run(path)
+    assert _assert_exhausted_journal(resumed, path, 24) == before
+    assert resumed.worker_cpu_sec == result.worker_cpu_sec
+    assert resumed.ledger.post_checkpoint_online_cpu_sec == result.ledger.post_checkpoint_online_cpu_sec
+
+    for boundary in ("after_deliver", "after_response_commit", "after_debit_log"):
+        path = tmp_path / boundary
+
+        def interrupt(stage):
+            if stage == boundary:
+                raise Crash()
+
+        with pytest.raises(Crash):
+            run(path, worker_cpu=30.01, fault=interrupt)
+        resumed = run(path)
+        assert resumed.ledger.post_checkpoint_online_cpu_sec >= resumed.worker_cpu_sec >= 30
+        before = _assert_exhausted_journal(resumed, path, 2)
+        assert [d.kind for d in resumed.ledger.diagnostic_debits] == ["calibrate", "return_home"]
+        assert _assert_exhausted_journal(run(path), path, 2) == before
+
+
+def test_warehouse_live_worker_cpu_is_durable_before_first_delivery_fault(tmp_path, monkeypatch):
+    import time
+    import pytest
+    from cepr_drift.suites import warehouse_preflight as warehouse
+
+    class Crash(Exception):
+        pass
+
+    run, away_at_close = _wing_annex_trial()
+    walk = warehouse._Scout._walk
+
+    def expensive_walk(scout, path):
+        # Advance the child clock alone, retaining the actual walk and receipt.
+        warehouse.process_time = lambda: time.process_time() + 30.01
+        walk(scout, path)
+
+    deliveries = count()
+
+    def interrupt(stage):
+        if stage == "after_deliver" and next(deliveries) == 0:
+            journal, = tmp_path.glob("*.jsonl")
+            status = json.loads(journal.read_bytes().splitlines()[-1])
+            assert status["exhausted"] and status["consumed_online_cpu_sec"] >= status["worker_cpu_sec"] >= 30
+            raise Crash()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(warehouse._Scout, "_walk", expensive_walk)
+        with pytest.raises(Crash):
+            run(tmp_path, fault=interrupt)
+    journal, = tmp_path.glob("*.jsonl")
+    before = journal.read_bytes()
+    assert _assert_exhausted_journal(run(tmp_path), tmp_path, 2) == before
+    assert away_at_close == []
+
+
 def test_development_real_adapters_replay_parity_and_terminal_costs(tmp_path):
-    """The only live integration fixtures. Never draw from another split."""
+    """Exercise both adapters with development families only."""
     import pytest
     from cepr_drift.suites import release_preflight, warehouse_preflight
     from scripts.cepr_drift import run_r10
@@ -495,8 +728,17 @@ def test_development_real_adapters_replay_parity_and_terminal_costs(tmp_path):
             assert restored.terminal == original.terminal and restored.queries == original.queries
             assert debits(restored) == debits(original)
             assert len({row[0] for row in debits(restored)}) == len(debits(restored))
+
+            def purchase_events(path):
+                # Independent runs have different measured CPU charges.
+                return [line for line in path.read_bytes().splitlines()
+                        if json.loads(line).get("kind") != "fork_accounting"]
+
             journal, = (base / target).glob("*.jsonl")
-            assert journal.read_bytes() == (base / "clean" / journal.name).read_bytes()
+            assert purchase_events(journal) == purchase_events(base / "clean" / journal.name)
+            before = journal.read_bytes()
+            run(folder=target, **options)
+            assert journal.read_bytes() == before
             unsupported = sum(r.private_verdict.unsupported_release for r in restored.rows)
             assert unsupported == 0
             print(f"{family} after_deliver {target} trace_equal=True decisions_equal=True "

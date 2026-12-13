@@ -347,6 +347,8 @@ def test_canary_thresholds_are_joint_and_never_pooled(monkeypatch, capsys):
         )
 
     monkeypatch.setattr(screen_r10, "import_module", load)
+    monkeypatch.setattr(screen_r10, "_frozen_split", lambda domain, phase: (
+        ("0", "1", "2"), pf.strict_sha256(domain)))
     monkeypatch.setattr(screen_r10, "solve_game", solve)
     monkeypatch.setattr(screen_r10, "verify_certificate", verify)
     assert screen_r10.main(["--domain", "all", "--phase", "conditional_canary"]) == 1
@@ -355,6 +357,29 @@ def test_canary_thresholds_are_joint_and_never_pooled(monkeypatch, capsys):
     assert reports[SOFTWARE]["thresholds"] == dict(zip(screen_r10.METRICS, (3, 2, 1)))
     assert reports[SOFTWARE]["counts"] == dict(zip(screen_r10.METRICS, (3, 1, 2)))
     assert reports[SOFTWARE]["unknown"] == [{"family_id": "0", "adaptive": "WIN", "fixed": "UNKNOWN"}]
+
+
+@pytest.mark.parametrize("domain,first,replacement", [
+    (SOFTWARE, "release-backoff", "release-toml"),
+    (WAREHOUSE, "warehouse/hopper", "warehouse/wing_annex"),
+])
+def test_blind_screen_authenticates_frozen_split_before_solving(monkeypatch, domain, first, replacement):
+    adapter = screen_r10.import_module(f"cepr_drift.suites.{domain}")
+    specs = adapter.list_symbolic_game_specs(phase="controlled")
+    assert specs[0]["family_id"] == first
+    development = adapter.symbolic_game_spec(replacement)
+    solver = Mock()
+    monkeypatch.setattr(screen_r10, "solve_game", solver)
+    for substituted, error in (
+        ((development, *specs[1:]), "frozen_split_mismatch"),
+        ((specs[1], specs[0], *specs[2:]), "frozen_split_mismatch"),
+        (tuple(dict(spec, registry_commitment="0" * 64) for spec in specs), "registry_commitment_mismatch"),
+    ):
+        monkeypatch.setattr(adapter, "list_symbolic_game_specs", Mock(return_value=substituted))
+        report = screen_r10.screen_domain(domain, phase="controlled")
+        assert not report["passed"] and not any(report["counts"].values())
+        assert report["failures"] == [{"stage": "roster", "error": error}]
+        solver.assert_not_called()
 
 
 def test_controlled_blind_warehouse_screen():
