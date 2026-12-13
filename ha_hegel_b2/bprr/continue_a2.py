@@ -7,6 +7,7 @@ can close a debit. Any other interrupted request requires reconciliation.
 """
 
 import argparse
+from collections import Counter
 from contextlib import ExitStack
 from dataclasses import asdict
 from hashlib import sha256
@@ -42,6 +43,14 @@ QUARANTINED_CONT1_JOB = ("016-01.json", "exercise_2_24", "01")
 MAX_CONSECUTIVE_TRANSPORT_FAULTS = 2
 MAX_NEW_QUARANTINED_CELLS = 3
 
+# Only continuation 2 uses the operator's a4ac569 router and account selection.
+CONT2_PINS = dict(client.PINS,
+                  router="9867f922273e658863904e0e5753de0b5837178d419063c92dacb2b0037bd88b",
+                  account_router="fe29e424b9dfb9eb775e49403bff582e153aa197c8bf81960941ab7fe89d368d")
+CONT2_ROUTE = dict(CODEX_ROUTER_BACKUP_AUTO_REDEEM="0", CODEX_ROUTER_JOB_SIZE="heavy")
+ROUTING_POLICY = "operator_router"
+_VALID_ACCOUNT_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
 _TRANSIENT = re.compile(
     r"(?<![a-z0-9])(?:"
     r"(?:http(?:/\d(?:\.\d)?)?\s+|status(?:[\s_-]*code)?[\s:=]+)(?:502|503|504)(?!\s*ms\b)|"
@@ -68,6 +77,78 @@ _TRANSIENT_ERR_RE = re.compile(r"^Transient post-route transport error \(exit [1
 
 class ClassifiedTransientTransportError(RuntimeError):
     pass
+
+
+def _static_gate() -> None:
+    """Verify the entire local launch chain before any CLI subprocess."""
+    cli = client.cli
+    relay = cli._HOST_HOME / "mine_code/Auto-claude-code-research-in-sleep/mcp-servers/web-md-relay"
+    node = cli._HOST_HOME / ".nvm/versions/node/v22.17.1"
+    package = node / "lib/node_modules/@openai/codex"
+    linux = package / "node_modules/@openai/codex-linux-x64"
+    layout = linux / "vendor" / client.runtime.TARGET
+    files = dict(cli=cli._CLI, real=cli._REAL, router=relay / "codex_routed_bin.py",
+                 account_router=relay / "codex_account_router.py", quota=relay / "codex_quota.py",
+                 node=node / "bin/node", entry=package / "bin/codex.js", npm=package / "package.json",
+                 linux_npm=linux / "package.json", layout=layout / "codex-package.json",
+                 elf=layout / "bin/codex")
+    for key, path in files.items():
+        digest = sha256()
+        with path.open("rb") as source:
+            for chunk in iter(lambda: source.read(1 << 20), b""):
+                digest.update(chunk)
+        if digest.hexdigest() != CONT2_PINS[key]:
+            raise ValueError(f"BPRR static runtime mismatch: {key}")
+    for key in ("cli", "real", "node", "elf"):
+        if not os.access(files[key], os.X_OK):
+            raise ValueError(f"BPRR non-executable runtime component: {key}")
+    # The wrappers use absolute paths. Check that these are the files just hashed.
+    wrapper = cli._CLI.read_text()
+    if (f'export CODEX_REAL_BIN="{cli._REAL}"' not in wrapper or
+            f'exec python3 "{files["router"]}" "$@"' not in wrapper or
+            f'exec {files["node"]} {files["entry"]} "$@"' not in cli._REAL.read_text()):
+        raise ValueError("BPRR launcher path mismatch")
+    client.runtime._embedded_model(files["elf"], client.AB_MODEL)
+
+
+def _validate_cli_pin(effort: str = client.AB_EFFORT, *, model: str = client.AB_MODEL) -> dict:
+    """Offline preflight only. No account discovery or inference."""
+    client.check_binding(model, effort)
+    _static_gate()
+    client.cli._checked_catalog.cache_clear()
+    catalog = client.cli._checked_catalog(effort, model)
+    return dict(version=f"codex-cli {client.runtime.VERSION}", model=model, effort=effort,
+                account=ROUTING_POLICY, distribution=dict(CONT2_PINS),
+                bundled_model_sha256=client.runtime.AB_MODEL_SHA,
+                catalog_tool_overrides=client.cli._catalog_overrides(catalog["models"][0]),
+                request_max_retries=0, stream_max_retries=0, supports_websockets=False)
+
+
+def _accounts_root():
+    return client.cli._HOST_HOME / ".codex-accounts"
+
+
+def _valid_account(alias):
+    return isinstance(alias, str) and bool(_VALID_ACCOUNT_RE.fullmatch(alias))
+
+
+def _known_accounts(accounts_root=None):
+    """Snapshot configured aliases without reading credentials or selecting a route."""
+    root = _accounts_root() if accounts_root is None else Path(accounts_root)
+    try:
+        if root.is_symlink() or not root.is_dir():
+            raise RuntimeError("Codex accounts directory is unavailable or aliased")
+        accounts = frozenset(
+            path.name for path in root.iterdir()
+            if not path.name.startswith("_") and _valid_account(path.name)
+            and not path.is_symlink() and path.is_dir()
+            and not (path / "auth.json").is_symlink() and (path / "auth.json").is_file()
+        )
+    except OSError as exc:
+        raise RuntimeError("Cannot inspect configured Codex accounts") from exc
+    if not accounts:
+        raise RuntimeError("No configured Codex accounts")
+    return accounts
 
 
 def _decode_stream(data):
@@ -109,7 +190,10 @@ def _has_fatal(stdout, stderr):
     return bool(_FATAL.search(_decoded_text(stderr)) or _FATAL.search(_decoded_text(stdout)))
 
 
-def _raise_exit_error(returncode, stdout, stderr):
+def _raise_exit_error(returncode, stdout, stderr, *, allowed_accounts):
+    if (not isinstance(allowed_accounts, (set, frozenset)) or not allowed_accounts
+            or not all(_valid_account(alias) for alias in allowed_accounts)):
+        raise ValueError("Expected a non-empty set of valid account aliases")
     # Inspect both raw and JSONL-decoded stdout/stderr for fatal markers; search
     # transient markers strictly after the complete confirmed routing line.
     stderr_tail = _tail(stderr)
@@ -118,7 +202,7 @@ def _raise_exit_error(returncode, stdout, stderr):
     route_matches = list(client.cli._ROUTE.finditer(stderr))
     if not route_matches and "sufficient free headroom" in stderr:
         raise RuntimeError(f"Router declined for insufficient free headroom: {diag}")
-    if (len(route_matches) == 1 and route_matches[0].group(1) == client.ACCOUNT
+    if (len(route_matches) == 1 and route_matches[0].group(1) in allowed_accounts
             and not _has_fatal(stdout, stderr)):
         nl = stderr.find("\n", route_matches[0].end())
         post_route = "" if nl == -1 else stderr[nl + 1:]
@@ -129,25 +213,22 @@ def _raise_exit_error(returncode, stdout, stderr):
 
 def _classified_live_response(prompt: str, *, model: str = client.AB_MODEL,
                               effort: str = client.AB_EFFORT,
-                              timeout: float = client.TIMEOUT) -> client.LLMResponse:
-    """Mirror the frozen client launch. Inspect stderr before its generic exit error."""
+                              timeout: float = client.TIMEOUT) -> tuple[client.LLMResponse, str]:
+    """Let the host router choose a configured account and report the confirmed alias."""
     client.check_binding(model, effort)
     if timeout != client.TIMEOUT:
         raise ValueError("BPRR requires a 3600-second timeout")
-    client._static_gate()
+    _static_gate()
     catalog = client.cli._checked_catalog(effort, model)
-    if client.cli._ACCOUNT_HOME.is_symlink() or not (client.cli._ACCOUNT_HOME / "auth.json").is_file():
-        raise RuntimeError(f"Pinned Codex account {client.ACCOUNT} is unavailable")
+    allowed_accounts = _known_accounts()
 
     with TemporaryDirectory(prefix="ha-hegel-bprr-turn-") as directory:
         root = Path(directory)
-        work, pool = root / "work", root / "accounts"
+        work = root / "work"
         work.mkdir()
-        pool.mkdir()
-        (pool / client.ACCOUNT).symlink_to(client.cli._ACCOUNT_HOME, target_is_directory=True)
         env = {key: os.environ[key] for key in client.cli._PROXY_KEYS if key in os.environ}
-        env.update(client.ROUTE, HOME=str(client.cli._HOST_HOME), PATH=client.cli._PATH, LANG="C.UTF-8",
-                   CODEX_ACCOUNTS_ROOT=str(pool), CODEX_ROUTER_TERM_GRACE_SEC="0.2")
+        env.update(CONT2_ROUTE, HOME=str(client.cli._HOST_HOME), PATH=client.cli._PATH, LANG="C.UTF-8",
+                   CODEX_ROUTER_TERM_GRACE_SEC="0.2")
         last = work / "last-message.txt"
         command = [str(client.cli._CLI), "exec", "--strict-config", "--model", model,
                    *client.cli._config_args(root, effort, catalog), "--sandbox", "read-only",
@@ -171,7 +252,7 @@ def _classified_live_response(prompt: str, *, model: str = client.AB_MODEL,
                         partial_out = _decode_stream(exc.output)
                         partial_err = _decode_stream(exc.stderr)
                         partial_routes = client.cli._ROUTE.findall(partial_err)
-                        if partial_routes and partial_routes != [client.ACCOUNT]:
+                        if partial_routes and (len(partial_routes) != 1 or partial_routes[0] not in allowed_accounts):
                             raise RuntimeError(
                                 f"Codex CLI timed out with contradictory routing: {_tail(partial_err)}"
                             ) from None
@@ -185,11 +266,12 @@ def _classified_live_response(prompt: str, *, model: str = client.AB_MODEL,
                 signal.signal(signal.SIGTERM, prev_sigterm)
         elapsed = monotonic() - start
         if process.returncode:
-            _raise_exit_error(process.returncode, stdout, stderr)
-        if client.cli._ROUTE.findall(stderr) != [client.ACCOUNT]:
-            raise RuntimeError(f"Codex CLI did not confirm routing to {client.ACCOUNT}: {_tail(stderr)}")
+            _raise_exit_error(process.returncode, stdout, stderr, allowed_accounts=allowed_accounts)
+        routes = client.cli._ROUTE.findall(stderr)
+        if len(routes) != 1 or routes[0] not in allowed_accounts:
+            raise RuntimeError(f"Codex CLI did not confirm routing to a configured account: {_tail(stderr)}")
         message, usage = client.parse_cli_jsonl(stdout, last.read_bytes().decode("utf-8"))
-    return client.LLMResponse(message, usage, elapsed)
+    return client.LLMResponse(message, usage, elapsed), routes[0]
 
 
 def _check_cont1_registry():
@@ -263,22 +345,51 @@ def _verify_cont1(directory, rows=None):
 
 
 def _protocol(parent, mode, approved_commit):
+    client.check_binding(parent["model"], parent["effort"])
     if (CARRIED_COMMITTED != cont1.CARRIED_COMMITTED + CONT1_NEW_COMMITTED
             or CARRIED_DISPATCHED != cont1.CARRIED_DISPATCHED + CONT1_NEW_DISPATCHED
+            or cont1.MAX_NEW_CALLS + cont1.CARRIED_DISPATCHED != STAGE_A_TOTAL_BUDGET
             or MAX_NEW_CALLS + CARRIED_DISPATCHED != STAGE_A_TOTAL_BUDGET
             or STAGE_A_TOTAL_BUDGET != runner._LIVE_MAX_CALLS["a"]
             or 66 * metrics.TURNS > MAX_NEW_CALLS):
         raise ValueError("Stage A continuation budget mismatch")
-    # Reuse the frozen binding, clean-HEAD check and exact Lean, CLI and executable
-    # comparisons against the original Stage A protocol. Hash the new rules afresh.
-    config = cont1._protocol(parent, mode, approved_commit)
-    del config["protocol_sha256"]
-    config["code"]["bprr/continue_a2.py"] = sha256(Path(__file__).read_bytes()).hexdigest()
-    config.update(cont1_protocol_sha256=CONT1_PROTOCOL_SHA256, cont1_snapshot_sha256=CONT1_SNAPSHOT_SHA256,
-                  cont1_cursor_sha256=CONT1_CURSOR_SHA256, quarantined_cont1_job=list(QUARANTINED_CONT1_JOB),
-                  carried_committed=CARRIED_COMMITTED, carried_dispatched=CARRIED_DISPATCHED,
-                  max_new_calls=MAX_NEW_CALLS, max_new_quarantined_cells=MAX_NEW_QUARANTINED_CELLS,
-                  max_consecutive_transport_faults=MAX_CONSECUTIVE_TRANSPORT_FAULTS)
+    mismatch = "Runtime differs from the frozen Stage A protocol"
+    if parent.get("route") != dict(CONT2_ROUTE, CODEX_ROUTER_ACCOUNT=client.ACCOUNT):
+        raise ValueError(mismatch)
+    config = dict(
+        schema=1, stage="a", mode=mode, arms=list(panels.ARMS), turns=metrics.TURNS,
+        model=parent["model"], effort=parent["effort"], timeout=client.TIMEOUT,
+        route=CONT2_ROUTE, routing_policy=ROUTING_POLICY, panel_sha256=parent["panel_sha256"],
+        rows_sha256=parent["rows_sha256"], parent_protocol_sha256=cont1.PARENT_PROTOCOL_SHA256,
+        parent_snapshot_sha256=cont1.PARENT_SNAPSHOT_SHA256,
+        cont1_protocol_sha256=CONT1_PROTOCOL_SHA256, cont1_snapshot_sha256=CONT1_SNAPSHOT_SHA256,
+        cont1_cursor_sha256=CONT1_CURSOR_SHA256,
+        code={**parent["code"], "bprr/continue_a.py": sha256(Path(cont1.__file__).read_bytes()).hexdigest(),
+              "bprr/continue_a2.py": sha256(Path(__file__).read_bytes()).hexdigest()},
+        carried_committed=CARRIED_COMMITTED, carried_dispatched=CARRIED_DISPATCHED,
+        quarantined_parent_job=list(cont1.QUARANTINED_PARENT_JOB),
+        quarantined_cont1_job=list(QUARANTINED_CONT1_JOB),
+        max_calls=STAGE_A_TOTAL_BUDGET, max_new_calls=MAX_NEW_CALLS,
+        max_new_quarantined_cells=MAX_NEW_QUARANTINED_CELLS,
+        max_consecutive_transport_faults=MAX_CONSECUTIVE_TRANSPORT_FAULTS)
+    if mode == "live":
+        if (not isinstance(approved_commit, str) or not re.fullmatch(r"[0-9a-f]{40}", approved_commit)
+                or runner._git_clean_head() != approved_commit):
+            raise ValueError("Live runs require the approved commit at HEAD")
+        config.update(approved_commit=approved_commit, lean=cont1.lean_preflight.preflight(),
+                      executables=runner.lean_box.runtime_digests(),
+                      runtime=_validate_cli_pin(parent["effort"], model=parent["model"]))
+        # Compare the entire runtime after applying just the three permitted changes.
+        frozen = parent.get("runtime")
+        if not isinstance(frozen, dict) or not isinstance(frozen.get("distribution"), dict):
+            raise ValueError(mismatch)
+        distribution = dict(frozen["distribution"], router=CONT2_PINS["router"],
+                            account_router=CONT2_PINS["account_router"])
+        expected = dict(frozen, account=ROUTING_POLICY, distribution=distribution)
+        if (cp.digest(config["runtime"]) != cp.digest(expected)
+                or any(cp.digest(config[key]) != cp.digest(parent.get(key))
+                       for key in ("lean", "executables", "timeout"))):
+            raise ValueError(mismatch)
     return dict(config, protocol_sha256=cp.digest(config))
 
 
@@ -313,6 +424,15 @@ def _match_turn(attempt, key):
     runner._match(attempt, key)
 
 
+def _check_routed_account(attempt, mode):
+    # Historical aliases need not remain configured when the journal is replayed.
+    if mode == "live":
+        if not _valid_account(attempt.get("routed_account")):
+            raise ValueError("Missing or invalid routed_account in live attempt")
+    elif "routed_account" in attempt:
+        raise ValueError("Unexpected routed_account in mock attempt")
+
+
 def _replay_cell(path, row, arm, config, chain):
     """Validate a trajectory or fragment without passing a writable journal to Lean."""
     record = runner._read(path)
@@ -323,6 +443,7 @@ def _replay_cell(path, row, arm, config, chain):
         if metrics.finished(prior) or "verification_in_progress" in attempt:
             raise ValueError("Unexpected or interrupted attempt")
         _match_turn(attempt, runner._key(row, arm, prior, config, chain.head)[1])
+        _check_routed_account(attempt, config["mode"])
         runner._phases(config, row, arm, prior, attempt)
         prior.append(attempt)
         chain.advance(attempt)
@@ -420,6 +541,7 @@ def _restore_cont(directory, config, jobs):
         if next_key is None or "response" not in active:
             raise ValueError("Interrupted pending request. Reconcile before continuing.")
         _match_turn(active, next_key)
+        _check_routed_account(active, config["mode"])
         if "verification_in_progress" in active:
             raise ValueError("Interrupted Lean phase. Reconcile before continuing.")
         metrics.validate_response(active["response"])
@@ -454,8 +576,8 @@ def _dispatch(text, key, config, pending, entry):
         cp.save(CONT2_REGISTRY_PATH, entry)
     try:
         if live:
-            reply = _classified_live_response(text, model=config["model"], effort=config["effort"],
-                                              timeout=client.TIMEOUT)
+            reply, routed_account = _classified_live_response(
+                text, model=config["model"], effort=config["effort"], timeout=client.TIMEOUT)
         else:
             reply = runner._request(text, key["turn"], config)
     except (TimeoutError, ClassifiedTransientTransportError) as exc:
@@ -466,6 +588,9 @@ def _dispatch(text, key, config, pending, entry):
             raise
         return key, cont1._fault(key, str(exc))
     active = dict(key, response=asdict(reply))
+    if live:
+        active["routed_account"] = routed_account
+    _check_routed_account(active, config["mode"])
     cp.save(pending, active)
     return active, None
 
@@ -548,6 +673,12 @@ def summarize_continued2(parent_records, cont1_records, cont2_records, *, parent
             or "status" in cont1_fragment or "quarantine" in cont1_fragment):
         raise ValueError("Expected two frozen 30-cell prefixes, one fragment and 66 new cells")
 
+    attempts = [a for record in cont2_records for a in record["attempts"]]
+    accounts = [a["routed_account"] for a in attempts if "routed_account" in a]
+    if accounts and (len(accounts) != len(attempts) or not all(_valid_account(a) for a in accounts)):
+        raise ValueError("Inconsistent routed_account metadata in cont2")
+    counts = Counter(accounts)
+
     observed, gaps = [], []
     ordinal = 0
     records = [*parent_records, None, *cont1_records, cont1_fragment, *cont2_records]
@@ -597,6 +728,7 @@ def summarize_continued2(parent_records, cont1_records, cont2_records, *, parent
     accounting = dict(completed_calls=completed_calls, fragment_calls=fragments,
                       lost_pending_calls=lost, total_dispatched_calls=total,
                       carried_dispatched=CARRIED_DISPATCHED, new_dispatched_calls=new_dispatched_calls,
+                      cont2_routed_accounts=dict(sorted(counts.items())),
                       parent_index_prep_sec=parent_index_prep_sec, cont1_index_prep_sec=cont1_index_prep_sec,
                       cont2_index_prep_sec=cont2_index_prep_sec, total_index_prep_sec=prep,
                       uninterrupted_timing=False,
@@ -619,7 +751,7 @@ def summarize_continued2(parent_records, cont1_records, cont2_records, *, parent
 
 
 def run(out_dir, *, mode="mock", approved_commit=None, parent_dir=None, cont1_dir=None):
-    """Run or resume jobs[62:] in a dedicated journal under the live account lock."""
+    """Run or resume jobs[62:] in a dedicated journal under both live account locks."""
     directory = Path(out_dir)
     parent = PARENT_DIR if parent_dir is None else Path(parent_dir)
     first = CONT1_DIR if cont1_dir is None else Path(cont1_dir)
@@ -642,6 +774,7 @@ def run(out_dir, *, mode="mock", approved_commit=None, parent_dir=None, cont1_di
     with ExitStack() as locks:
         if live:
             locks.enter_context(runner._live_account_lock("zl701465"))
+            locks.enter_context(runner._live_account_lock(ROUTING_POLICY))
             locks.enter_context(cont1._readonly_parent_lock(parent))
             locks.enter_context(cont1._readonly_parent_lock(first))
         locks.enter_context(runner._locked(directory))

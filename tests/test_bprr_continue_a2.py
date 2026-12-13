@@ -18,6 +18,10 @@ from ha_hegel_b2.bprr import refute, repair, runner, scope
 
 
 APPROVED = "a" * 40
+OPERATOR_ACCOUNT = "erzhu419-gmail"
+ACCOUNTS = frozenset({OPERATOR_ACCOUNT, "zl701465"})
+ROUTED = "[codex-router] routed to zl701465 (fixture)\n"
+OPERATOR_ROUTED = f"[codex-router] routed to {OPERATOR_ACCOUNT} (manual_override)\n"
 
 
 def forbidden(*args, **kwargs):
@@ -25,8 +29,11 @@ def forbidden(*args, **kwargs):
 
 
 @pytest.fixture(autouse=True)
-def offline(monkeypatch):
+def offline(monkeypatch, tmp_path):
     monkeypatch.setattr(subprocess, "Popen", forbidden)
+    monkeypatch.setattr(client.cli, "_HOST_HOME", tmp_path)
+    monkeypatch.setattr(client.cli, "_CLI", tmp_path / "codex")
+    monkeypatch.setattr(client.cli, "_REAL", tmp_path / "codex-real")
     monkeypatch.setattr(client, "_static_gate", forbidden)
     for module in (client.cli, client):
         monkeypatch.setattr(module, "live_response", forbidden)
@@ -51,6 +58,80 @@ def _fingerprint(*paths):
 
 def _reply(body="trivial"):
     return client.LLMResponse(body, dict.fromkeys(client.USAGE_KEYS, 1), 1.)
+
+
+def _frozen_pin(effort, *, model):
+    return dict(version="codex-cli 0.177.3", account="zl701465", effort=effort, model=model,
+                distribution=dict(client.PINS), bundled_model_sha256=client.runtime.AB_MODEL_SHA,
+                catalog_tool_overrides=client.cli._catalog_overrides({}),
+                request_max_retries=0, stream_max_retries=0, supports_websockets=False)
+
+
+def test_static_gate_checks_full_launch_chain(tmp_path, monkeypatch):
+    cli = client.cli
+    relay = tmp_path / "mine_code/Auto-claude-code-research-in-sleep/mcp-servers/web-md-relay"
+    node = tmp_path / ".nvm/versions/node/v22.17.1"
+    package = node / "lib/node_modules/@openai/codex"
+    linux = package / "node_modules/@openai/codex-linux-x64"
+    layout = linux / "vendor" / client.runtime.TARGET
+    files = dict(cli=cli._CLI, real=cli._REAL, router=relay / "codex_routed_bin.py",
+                 account_router=relay / "codex_account_router.py", quota=relay / "codex_quota.py",
+                 node=node / "bin/node", entry=package / "bin/codex.js", npm=package / "package.json",
+                 linux_npm=linux / "package.json", layout=layout / "codex-package.json",
+                 elf=layout / "bin/codex")
+    assert files.keys() == c.CONT2_PINS.keys()
+    for key, path in files.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(key)
+    cli._CLI.write_text(f'export CODEX_REAL_BIN="{cli._REAL}"\nexec python3 "{files["router"]}" "$@"')
+    cli._REAL.write_text(f'exec {files["node"]} {files["entry"]} "$@"')
+    executables = ("cli", "real", "node", "elf")
+    for key in executables:
+        files[key].chmod(0o700)
+    pins = {key: sha256(path.read_bytes()).hexdigest() for key, path in files.items()}
+    monkeypatch.setattr(c, "CONT2_PINS", pins)
+    embedded = MagicMock()
+    monkeypatch.setattr(client.runtime, "_embedded_model", embedded)
+    c._static_gate()
+    embedded.assert_called_once_with(files["elf"], client.AB_MODEL)
+    for key, path in files.items():
+        original = path.read_bytes()
+        path.write_bytes(original + b"drift")
+        with pytest.raises(ValueError, match=f"runtime mismatch: {key}$"):
+            c._static_gate()
+        path.write_bytes(original)
+    for key in executables:
+        files[key].chmod(0o600)
+        with pytest.raises(ValueError, match=f"non-executable runtime component: {key}$"):
+            c._static_gate()
+        files[key].chmod(0o700)
+    cli._REAL.write_text('exec different-node different-entry "$@"')
+    pins["real"] = sha256(cli._REAL.read_bytes()).hexdigest()
+    with pytest.raises(ValueError, match="launcher path mismatch"):
+        c._static_gate()
+    embedded.assert_called_once()
+
+
+def test_known_accounts_only_includes_configured_regular_entries(tmp_path, monkeypatch):
+    root = tmp_path / ".codex-accounts"
+    monkeypatch.setenv("CODEX_ACCOUNTS_ROOT", str(tmp_path / "shadow"))
+    assert c._accounts_root() == root
+    for name in (*ACCOUNTS, "other.2_test", "_backup", "bad alias", "bad@alias"):
+        (root / name).mkdir(parents=True)
+        (root / name / "auth.json").touch()
+    (root / "empty").mkdir()
+    (root / "file").touch()
+    (root / "alias").symlink_to(root / OPERATOR_ACCOUNT, target_is_directory=True)
+    (root / "auth-link").mkdir()
+    (root / "auth-link" / "auth.json").symlink_to(root / OPERATOR_ACCOUNT / "auth.json")
+    (root / "auth-dir" / "auth.json").mkdir(parents=True)
+    aliases = c._known_accounts()
+    assert isinstance(aliases, frozenset) and aliases == ACCOUNTS | {"other.2_test"}
+    linked = tmp_path / "linked"
+    linked.symlink_to(root, target_is_directory=True)
+    for invalid in (linked, tmp_path / "absent", root / "file", root / "empty"):
+        with pytest.raises(RuntimeError):
+            c._known_accounts(invalid)
 
 
 def _verdict(body):
@@ -118,8 +199,7 @@ def campaign(tmp_path, monkeypatch):
     monkeypatch.setattr(runner, "_git_clean_head", lambda: APPROVED)
     monkeypatch.setattr(runner.lean_box, "runtime_digests", lambda: dict(lean="fixture"))
     monkeypatch.setattr(runner.lean_preflight, "preflight", lambda: dict(toolchain="fixture"))
-    monkeypatch.setattr(client, "validate_cli_pin", lambda effort, model: dict(
-        account="zl701465", effort=effort, model=model))
+    monkeypatch.setattr(client, "validate_cli_pin", _frozen_pin)
     monkeypatch.setattr(runner, "monotonic", lambda: 0.)
     monkeypatch.setattr(repair, "prepare_index", lambda: None)
     monkeypatch.setattr(repair, "index_ready", lambda: True)
@@ -146,6 +226,10 @@ def campaign(tmp_path, monkeypatch):
                     protocol_sha256="c" * 64, max_calls=96, status="completed",
                     dispatched_calls=51, committed_calls=51)))
     first = cont1._protocol(parent, "live", APPROVED)
+    monkeypatch.setattr(cont1, "_protocol", forbidden)
+    monkeypatch.setattr(client, "validate_cli_pin", forbidden)
+    monkeypatch.setattr(c, "_static_gate", MagicMock())
+    monkeypatch.setattr(client.cli, "_checked_catalog", MagicMock(return_value={"models": [{}]}))
     head = _write_segment(c.CONT1_DIR, first, rows, first=True)
     monkeypatch.setattr(c, "CONT1_PROTOCOL_SHA256", first["protocol_sha256"])
     monkeypatch.setattr(c, "CONT1_SNAPSHOT_SHA256", _snapshot(c.CONT1_DIR))
@@ -154,7 +238,7 @@ def campaign(tmp_path, monkeypatch):
         out_dir=str(c.CONT1_DIR), approved_commit=APPROVED, protocol_sha256=first["protocol_sha256"],
         status="in_progress", carried_dispatched=53, max_new_calls=459, new_dispatched_calls=77,
         new_committed_calls=76, new_quarantined_calls=0, cursor_sha256=head["sha256"]))
-    return SimpleNamespace(out=c.CONT2_DIR, registry=c.CONT2_REGISTRY_PATH, rows=rows,
+    return SimpleNamespace(out=c.CONT2_DIR, registry=c.CONT2_REGISTRY_PATH, rows=rows, parent=parent,
                            parent_registry=parent_registry,
                            run=lambda: c.run(c.CONT2_DIR, mode="live", approved_commit=APPROVED))
 
@@ -173,29 +257,31 @@ def calls(campaign, monkeypatch):
         assert entry["new_committed_calls"] + entry["new_quarantined_calls"] == len(dispatched)
         assert entry["cursor_sha256"] == key["previous"] and entry["status"] == "in_progress"
         dispatched.append(key)
-        return _reply()
+        return _reply(), OPERATOR_ACCOUNT
 
     monkeypatch.setattr(c, "_classified_live_response", respond)
     return dispatched
 
 
-ROUTED = "[codex-router] routed to zl701465 (fixture)\n"
-
-
 @pytest.fixture
-def routed(campaign, monkeypatch, tmp_path):
+def routed(campaign, monkeypatch):
     """Only the process is synthetic. Exercise the actual CLI arguments and parser."""
     cli = client.cli
-    home = tmp_path / "synthetic-account"
-    home.mkdir()
-    (home / "auth.json").write_text("{}")
-    monkeypatch.setattr(cli, "_ACCOUNT_HOME", home)
+    for name in ACCOUNTS:
+        home = c._accounts_root() / name
+        home.mkdir(parents=True)
+        (home / "auth.json").write_text("{}")
+    monkeypatch.setattr(c, "_validate_cli_pin", MagicMock(return_value=c._validate_cli_pin()))
+    monkeypatch.setenv("CODEX_ACCOUNTS_ROOT", "/shadow")
     monkeypatch.setenv("CODEX_ROUTER_DISABLED", "1")
     monkeypatch.setenv("CODEX_ROUTER_ACCOUNT", "other")
+    monkeypatch.setenv("CODEX_ROUTER_JOB_SIZE", "light")
+    monkeypatch.setenv("CODEX_ROUTER_BACKUP_AUTO_REDEEM", "1")
+    monkeypatch.setenv("HTTPS_PROXY", "https://fixture.invalid")
     catalog = {"models": [dict(slug=client.AB_MODEL, **cli._catalog_overrides({}))]}
     gate = MagicMock()
     checked = MagicMock(return_value=catalog)
-    monkeypatch.setattr(client, "_static_gate", gate)
+    monkeypatch.setattr(c, "_static_gate", gate)
     monkeypatch.setattr(cli, "_checked_catalog", checked)
     stub = SimpleNamespace(events=[], calls=[], stopped=[], roots=[])
     monkeypatch.setattr(client, "_stop_group", lambda proc: stub.stopped.append(proc))
@@ -220,13 +306,11 @@ def routed(campaign, monkeypatch, tmp_path):
         ]
         assert kwargs == dict(start_new_session=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, encoding="utf-8")
-        pool = root / "accounts"
-        account, = pool.iterdir()
-        assert account.name == "zl701465" and account.is_symlink() and account.resolve() == home
+        assert set(root.iterdir()) == {cwd, root / "model-catalog.json"}
         proxies = {k: os.environ[k] for k in cli._PROXY_KEYS if k in os.environ}
-        assert env == dict(proxies, **client.ROUTE, HOME=str(cli._HOST_HOME), PATH=cli._PATH,
-                           LANG="C.UTF-8", CODEX_ACCOUNTS_ROOT=str(pool),
-                           CODEX_ROUTER_TERM_GRACE_SEC="0.2")
+        assert not {"CODEX_ACCOUNTS_ROOT", "CODEX_ROUTER_ACCOUNT", "CODEX_ROUTER_DISABLED"} & env.keys()
+        assert env == dict(proxies, **c.CONT2_ROUTE, HOME=str(cli._HOST_HOME), PATH=cli._PATH,
+                           LANG="C.UTF-8", CODEX_ROUTER_TERM_GRACE_SEC="0.2")
         event = stub.events[len(stub.calls)]
         proc = MagicMock()
         proc.__enter__.return_value = proc
@@ -240,11 +324,12 @@ def routed(campaign, monkeypatch, tmp_path):
                 pytest.fail("SIGTERM was ignored")
             if isinstance(event, BaseException):
                 raise event
-            proc.returncode, stderr = event
+            proc.returncode, stderr, *output = event
             if proc.returncode:
-                return "", stderr
-            last.write_text("trivial\n")
-            events = [dict(type="item.completed", item=dict(type="agent_message", text="trivial")),
+                return output[0] if output else "", stderr
+            body = output[0] if output else "trivial"
+            last.write_text(body + "\n")
+            events = [dict(type="item.completed", item=dict(type="agent_message", text=body)),
                       dict(type="turn.completed", usage=dict.fromkeys(client.USAGE_KEYS, 1))]
             return "\n".join(map(json.dumps, events)), stderr
 
@@ -263,13 +348,36 @@ def test_classified_success_and_binding(routed, monkeypatch):
         c._classified_live_response("fixture", effort="low")
     with pytest.raises(ValueError):
         c._classified_live_response("fixture", timeout=1)
-    routed.events.append((0, ROUTED))
-    reply = c._classified_live_response("fixture")
+    routed.events.append((0, OPERATOR_ROUTED))
+    reply, account = c._classified_live_response("fixture")
+    assert account == OPERATOR_ACCOUNT
     assert reply.text == "trivial" and reply.usage == dict.fromkeys(client.USAGE_KEYS, 1)
     routed.calls[0].communicate.assert_called_once_with("fixture", timeout=3600)
-    monkeypatch.setattr(client.cli, "_ACCOUNT_HOME", Path(client.cli._ACCOUNT_HOME) / "missing")
+    monkeypatch.setattr(c, "_accounts_root", lambda: client.cli._HOST_HOME / "missing")
     with pytest.raises(RuntimeError, match="unavailable"):
         c._classified_live_response("fixture")
+
+
+def test_operator_account_switch_within_one_cell(campaign, routed):
+    routed.events.extend([(0, OPERATOR_ROUTED, "skip"), (0, ROUTED)] + [(0, OPERATOR_ROUTED)] * 65)
+    report = campaign.run()
+    first, second = runner._read(campaign.out / "016-00.json")["attempts"]
+    assert [(a["turn"], a["routed_account"]) for a in (first, second)] == [
+        (1, "erzhu419-gmail"), (2, "zl701465")]
+    assert second["previous"] == cp.digest(first)
+    assert len(routed.calls) == report["accounting"]["new_dispatched_calls"] == 67
+    assert list(report["accounting"]["cont2_routed_accounts"].items()) == [
+        ("erzhu419-gmail", 66), ("zl701465", 1)]
+
+
+def test_operator_route_transport_classification(routed):
+    routed.events.extend([(1, OPERATOR_ROUTED + "HTTP 503"),
+                          subprocess.TimeoutExpired("codex", 3600, stderr=OPERATOR_ROUTED.encode())])
+    with pytest.raises(c.ClassifiedTransientTransportError, match="HTTP 503"):
+        c._classified_live_response("fixture")
+    with pytest.raises(TimeoutError, match="^Codex CLI turn timed out$"):
+        c._classified_live_response("fixture")
+    assert routed.stopped == routed.calls[1:]
 
 
 @pytest.mark.parametrize("stderr", [
@@ -519,7 +627,8 @@ def test_unaliased_paths_and_protected_outputs(campaign, tmp_path):
 
 
 def test_all_writer_locks_and_read_only_open_flags(campaign, monkeypatch):
-    for lock in (runner._live_account_lock(), cont1._readonly_parent_lock(c.PARENT_DIR),
+    for lock in (runner._live_account_lock(), runner._live_account_lock("operator_router"),
+                 cont1._readonly_parent_lock(c.PARENT_DIR),
                  cont1._readonly_parent_lock(c.CONT1_DIR), runner._locked(campaign.out)):
         with lock, pytest.raises(BlockingIOError):
             campaign.run()
@@ -527,16 +636,19 @@ def test_all_writer_locks_and_read_only_open_flags(campaign, monkeypatch):
     original = os.open
 
     def check(path, flags, *args, **kwargs):
+        if Path(path).suffix == ".lock":
+            opened.append(Path(path))
         if Path(path) in (c.PARENT_DIR / "run.lock", c.CONT1_DIR / "run.lock"):
             assert flags & os.O_ACCMODE == os.O_RDONLY
             assert flags & os.O_NOFOLLOW and not flags & os.O_CREAT
-            opened.append(Path(path).parent)
         return original(path, flags, *args, **kwargs)
 
     monkeypatch.setattr(os, "open", check)
     with pytest.raises(ValueError, match="approved commit"):
         c.run(campaign.out, mode="live", approved_commit=None)
-    assert opened == [c.PARENT_DIR, c.CONT1_DIR]
+    assert opened == [runner._LIVE_ACCOUNT_DIR / "account_zl701465.lock",
+                      runner._LIVE_ACCOUNT_DIR / "account_operator_router.lock",
+                      c.PARENT_DIR / "run.lock", c.CONT1_DIR / "run.lock", campaign.out / "run.lock"]
 
 
 @pytest.mark.parametrize("approved", [None, "c" * 40, "a" * 39, "a" * 40 + "\n", "A" * 40])
@@ -546,10 +658,10 @@ def test_approval_required(campaign, approved):
     assert not campaign.registry.exists()
 
 
-@pytest.mark.parametrize("attr", ["preflight", "runtime_digests", "validate_cli_pin", "_git_clean_head"])
+@pytest.mark.parametrize("attr", ["preflight", "runtime_digests", "_validate_cli_pin", "_git_clean_head"])
 def test_runtime_and_clean_head_guards(campaign, monkeypatch, attr):
     owner = dict(preflight=runner.lean_preflight, runtime_digests=runner.lean_box,
-                 validate_cli_pin=client, _git_clean_head=runner)[attr]
+                 _validate_cli_pin=c, _git_clean_head=runner)[attr]
 
     def drift(*args, **kwargs):
         if attr == "_git_clean_head":
@@ -560,6 +672,70 @@ def test_runtime_and_clean_head_guards(campaign, monkeypatch, attr):
     with pytest.raises(ValueError, match="Runtime|dirty"):
         campaign.run()
     assert not campaign.registry.exists()
+
+
+def test_operator_protocol_keeps_frozen_runtime_except_routing(campaign, monkeypatch):
+    monkeypatch.setattr(c, "_known_accounts", forbidden)
+    parent = campaign.parent
+    before = cp.digest(parent)
+    with pytest.raises(ValueError, match="Unregistered"):
+        c._validate_cli_pin("low")
+    c._static_gate.assert_not_called()
+    config = c._protocol(parent, "live", APPROVED)
+    c._static_gate.assert_called_once_with()
+    client.cli._checked_catalog.cache_clear.assert_called_once_with()
+    client.cli._checked_catalog.assert_called_once_with(client.AB_EFFORT, client.AB_MODEL)
+    assert cp.digest(parent) == before
+    assert config.pop("protocol_sha256") == cp.digest(config)
+    assert config["route"] == c.CONT2_ROUTE == dict(
+        CODEX_ROUTER_BACKUP_AUTO_REDEEM="0", CODEX_ROUTER_JOB_SIZE="heavy")
+    assert config["routing_policy"] == c.ROUTING_POLICY == "operator_router"
+    assert config["code"] == {
+        **parent["code"], "bprr/continue_a.py": sha256(Path(cont1.__file__).read_bytes()).hexdigest(),
+        "bprr/continue_a2.py": sha256(Path(c.__file__).read_bytes()).hexdigest()}
+    assert c.CONT2_PINS == dict(
+        client.PINS, router="9867f922273e658863904e0e5753de0b5837178d419063c92dacb2b0037bd88b",
+        account_router="fe29e424b9dfb9eb775e49403bff582e153aa197c8bf81960941ab7fe89d368d")
+    assert config["runtime"] == dict(parent["runtime"], account="operator_router", distribution=c.CONT2_PINS)
+    assert config["runtime"]["distribution"] is not c.CONT2_PINS
+    assert parent["runtime"]["distribution"] == client.PINS != c.CONT2_PINS
+    for field in ("lean", "executables", "timeout"):
+        assert config[field] == parent[field]
+
+
+@pytest.mark.parametrize("field,value", [
+    ("version", "codex-cli other"), ("model", "other"), ("effort", "high"),
+    ("account", "zl701465"), ("bundled_model_sha256", "0" * 64),
+    ("catalog_tool_overrides", {}), ("request_max_retries", False), ("stream_max_retries", 1),
+    ("supports_websockets", 0),
+    *((key, "0" * 64) for key in ("cli", "real", "quota", "node", "entry", "npm", "linux_npm",
+                                  "layout", "elf", "router", "account_router")),
+])
+def test_protocol_rejects_runtime_drift(campaign, monkeypatch, field, value):
+    runtime = c._validate_cli_pin()
+    target = runtime["distribution"] if field in c.CONT2_PINS else runtime
+    target[field] = value
+    monkeypatch.setattr(c, "_validate_cli_pin", lambda *a, **kw: runtime)
+    with pytest.raises(ValueError, match="^Runtime differs from the frozen Stage A protocol$"):
+        c._protocol(campaign.parent, "live", APPROVED)
+
+
+@pytest.mark.parametrize("field", ["account", "job_size", "extra", "missing", "timeout", "elf"])
+def test_protocol_checks_frozen_parent(campaign, field):
+    parent = campaign.parent
+    parent["route"] = dict(parent["route"])
+    if field == "timeout":
+        parent["timeout"] = float(client.TIMEOUT)
+    elif field == "elf":
+        parent["runtime"]["distribution"]["elf"] = "f" * 64
+    elif field == "missing":
+        parent["route"].pop("CODEX_ROUTER_ACCOUNT")
+    elif field == "extra":
+        parent["route"]["CODEX_ACCOUNTS_ROOT"] = "/shadow"
+    else:
+        parent["route"]["CODEX_ROUTER_" + field.upper()] = "other"
+    with pytest.raises(ValueError, match="^Runtime differs from the frozen Stage A protocol$"):
+        c._protocol(parent, "live", APPROVED)
 
 
 def test_exact_selection_charges_report_and_summary_recovery(campaign, calls, monkeypatch):
@@ -579,7 +755,8 @@ def test_exact_selection_charges_report_and_summary_recovery(campaign, calls, mo
         save(path, value)
 
     def check_locked():
-        for lock in (runner._live_account_lock(), cont1._readonly_parent_lock(c.PARENT_DIR),
+        for lock in (runner._live_account_lock(), runner._live_account_lock("operator_router"),
+                     cont1._readonly_parent_lock(c.PARENT_DIR),
                      cont1._readonly_parent_lock(c.CONT1_DIR), runner._locked(out)):
             with pytest.raises(BlockingIOError), lock:
                 pytest.fail("writer lock released early")
@@ -643,6 +820,7 @@ def test_exact_selection_charges_report_and_summary_recovery(campaign, calls, mo
         ("008-01.json", 53, 1, 0, 1), ("016-01.json", 130, 2, 1, 1)]
     a = report["accounting"]
     assert (a["completed_calls"], a["fragment_calls"], a["lost_pending_calls"]) == (193, 1, 2)
+    assert a["cont2_routed_accounts"] == {OPERATOR_ACCOUNT: 66}
     assert a["carried_dispatched"] == 130 and a["new_dispatched_calls"] == 66
     assert a["total_dispatched_calls"] == 196 and not a["uninterrupted_timing"]
     assert [a[f"{source}_index_prep_sec"] for source in ("parent", "cont1", "cont2", "total")] == [
@@ -671,10 +849,12 @@ def test_three_new_gaps_including_two_turn_baseline_fragment(campaign, calls, mo
         key = calls[-1]
         if (key["theorem_id"], key["arm"]) in targets:
             if key["arm"] == "00" and key["turn"] < 3:
-                return _reply("skip")
+                return _reply("skip"), "zl701465"
             raise TimeoutError("Codex CLI turn timed out")
         return result
 
+    summarize = MagicMock(wraps=c.summarize_continued2)
+    monkeypatch.setattr(c, "summarize_continued2", summarize)
     monkeypatch.setattr(c, "_classified_live_response", faults)
     report = campaign.run()
     entry = runner._read(campaign.registry)
@@ -684,6 +864,7 @@ def test_three_new_gaps_including_two_turn_baseline_fragment(campaign, calls, mo
     assert [q["fragment_calls"] for q in report["quarantined"]] == [0, 1, 2, 0, 0]
     a = report["accounting"]
     assert (a["completed_calls"], a["fragment_calls"], a["lost_pending_calls"]) == (190, 3, 5)
+    assert a["cont2_routed_accounts"] == {OPERATOR_ACCOUNT: 63, "zl701465": 2}
     assert a["total_dispatched_calls"] == 198
     bounds = report["sensitivity_bounds_32"]
     # All siblings prove. The two failed baseline attempts rule out success by turn two.
@@ -692,17 +873,31 @@ def test_three_new_gaps_including_two_turn_baseline_fragment(campaign, calls, mo
     assert bounds["contrasts"]["11 vs Stop-at-2"]["proved"] == dict(
         wins=[4, 4], losses=[0, 1], mean_delta=[3/32, 4/32])
 
+    # Fragment responses must meet the same metadata requirements as completed cells.
+    args, kwargs = summarize.call_args
+    fragment = next(r for r in args[2] if r.get("status") == cont1._FAULT and r["attempts"])
+    attempt = fragment["attempts"][0]
+    assert attempt["routed_account"] == "zl701465"
+    for metadata in ({}, {"routed_account": "bad alias"}, {"routed_account": None}):
+        attempt.pop("routed_account", None)
+        attempt.update(metadata)
+        with pytest.raises(ValueError, match="^Inconsistent routed_account metadata in cont2$"):
+            c.summarize_continued2(*args, **kwargs)
+
 
 def test_mock_maximum_and_replay_without_live_state(campaign, tmp_path, monkeypatch):
     monkeypatch.setattr(runner, "_git_clean_head", forbidden)
     monkeypatch.setattr(c, "_classified_live_response", forbidden)
-    monkeypatch.setattr(client, "validate_cli_pin", forbidden)
+    monkeypatch.setattr(c, "_validate_cli_pin", forbidden)
     monkeypatch.setattr(runner.lean_preflight, "preflight", forbidden)
     monkeypatch.setattr(lean, "verify_proof", lambda *args: _verdict("skip"))
     out = tmp_path / "offline"
     report = c.run(out, mode="mock", parent_dir=c.PARENT_DIR, cont1_dir=c.CONT1_DIR)
     a = report["accounting"]
     assert report["mode"] == "mock" and a["new_dispatched_calls"] == 66 * 4 == 264
+    assert a["cont2_routed_accounts"] == {}
+    assert all("routed_account" not in attempt for path in out.glob("[0-9]*.json")
+               for attempt in runner._read(path)["attempts"])
     assert a["completed_calls"] + a["fragment_calls"] + a["lost_pending_calls"] == 394
     assert a["total_dispatched_calls"] == runner._read(out / "cursor.json")["count"] == 394
     assert a["total_dispatched_calls"] + 51 == 445 <= runner._LIVE_TOTAL_BUDGET
@@ -713,6 +908,48 @@ def test_mock_maximum_and_replay_without_live_state(campaign, tmp_path, monkeypa
     cp.write_json(out / "summary.json", dict(report, mode="live"))
     with pytest.raises(ValueError, match="Changed continuation summary"):
         c.run(out)
+    cell = out / "016-00.json"
+    record = runner._read(cell)
+    record["attempts"][0]["routed_account"] = OPERATOR_ACCOUNT
+    cp.save(cell, record)
+    with pytest.raises(ValueError, match="Unexpected routed_account"):
+        c.run(out)
+
+
+def _interrupt_after_response(run, monkeypatch):
+    save = cp.save
+
+    def crash(path, record):
+        save(path, record)
+        if path.name == "pending.json" and "response" in record:
+            raise RuntimeError("response durable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(cp, "save", crash)
+        with pytest.raises(RuntimeError, match="response durable"):
+            run()
+
+
+def test_mock_pending_rejects_account_metadata(campaign, tmp_path, monkeypatch):
+    out = tmp_path / "mock"
+    _interrupt_after_response(lambda: c.run(out), monkeypatch)
+    pending = out / "pending.json"
+    received = runner._read(pending)
+    assert "response" in received and "routed_account" not in received
+    cp.save(pending, dict(received, routed_account=None))
+    monkeypatch.setattr(runner, "_request", forbidden)
+    with pytest.raises(ValueError, match="Unexpected routed_account"):
+        c.run(out)
+
+
+@pytest.mark.parametrize("alias", [None, 3, "", "bad/alias", "alias\n"])
+def test_live_dispatch_rejects_invalid_account_before_journaling(campaign, monkeypatch, alias):
+    monkeypatch.setattr(c, "_classified_live_response", lambda *a, **kw: (_reply(), alias))
+    with pytest.raises(ValueError, match="invalid routed_account"):
+        campaign.run()
+    pending = runner._read(campaign.out / "pending.json")
+    assert pending["ordinal"] == 131 and "response" not in pending and "routed_account" not in pending
+    assert runner._read(campaign.registry)["new_dispatched_calls"] == 1
 
 
 def test_ordinal_and_budget_ceiling_before_dispatch(campaign, monkeypatch, tmp_path):
@@ -769,29 +1006,50 @@ def test_bare_pending_never_redispatched(campaign, calls, monkeypatch, after_deb
 
 @pytest.fixture
 def journaled(campaign, calls, monkeypatch):
-    save = cp.save
-
-    def crash(path, record):
-        save(path, record)
-        if path.name == "pending.json" and "response" in record:
-            raise RuntimeError("response durable")
-
-    with monkeypatch.context() as patch:
-        patch.setattr(cp, "save", crash)
-        with pytest.raises(RuntimeError, match="response durable"):
-            campaign.run()
+    _interrupt_after_response(campaign.run, monkeypatch)
     assert runner._read(campaign.registry)["new_dispatched_calls"] == len(calls) == 1
     return campaign.out / "pending.json"
 
 
 def test_resume_saved_response_once(campaign, calls, journaled, monkeypatch):
     received = runner._read(journaled)
+    assert received["routed_account"] == OPERATOR_ACCOUNT
     _stop_before_next_request(campaign, monkeypatch)
     attempt, = runner._read(campaign.out / "016-00.json")["attempts"]
     runner._match(attempt, received)
     assert not journaled.exists() and len(calls) == 1
     entry = runner._read(campaign.registry)
     assert entry["new_dispatched_calls"] == entry["new_committed_calls"] == 1
+
+
+@pytest.mark.parametrize("committed", [False, True])
+@pytest.mark.parametrize("metadata", [{}, {"routed_account": None}, {"routed_account": 42},
+                                      {"routed_account": ""}, {"routed_account": "bad/name"}])
+def test_live_replay_requires_valid_routed_account(campaign, calls, journaled, monkeypatch,
+                                                  committed, metadata):
+    if committed:
+        _stop_before_next_request(campaign, monkeypatch)
+    path = campaign.out / "016-00.json" if committed else journaled
+    record = runner._read(path)
+    attempt = record["attempts"][0] if committed else record
+    assert attempt.pop("routed_account") == OPERATOR_ACCOUNT
+    attempt.update(metadata)
+    cp.save(path, record)
+    before = _fingerprint(path, campaign.registry)
+    with pytest.raises(ValueError, match="invalid routed_account"):
+        campaign.run()
+    assert len(calls) == 1 and _fingerprint(path, campaign.registry) == before
+
+
+def test_committed_route_is_bound_to_cursor(campaign, calls, journaled, monkeypatch):
+    _stop_before_next_request(campaign, monkeypatch)
+    path = campaign.out / "016-00.json"
+    record = runner._read(path)
+    record["attempts"][0]["routed_account"] = "zl701465"
+    cp.save(path, record)
+    with pytest.raises(ValueError, match="changed receipt at committed cursor"):
+        campaign.run()
+    assert len(calls) == 1
 
 
 @pytest.mark.parametrize("field,value", [
@@ -940,6 +1198,10 @@ def test_quarantine_reason_and_registry_anchor(campaign, calls, monkeypatch, err
 
 
 @pytest.mark.parametrize("stdout,stderr", [
+    ('{"message":"\\u0034\\u0032\\u0039"}', OPERATOR_ROUTED + "stream disconnected"),
+    ("", OPERATOR_ROUTED + '{"message":"\\u0071uota"}\nstream disconnected'),
+    ("", OPERATOR_ROUTED.rstrip() + " stream disconnected\nunknown failure"),
+    ("", "HTTP 502\n" + OPERATOR_ROUTED + "unknown failure"),
     ("", "[codex-router] routed to zl701465 (fixture)\nstream disconnected: usage_limit_reached"),
     ("", "[codex-router] routed to zl701465 (fixture)\n503 insufficient_quota"),
     ("", "[codex-router] routed to zl701465 (fixture)\n503 headroom exhausted"),
@@ -954,124 +1216,65 @@ def test_quarantine_reason_and_registry_anchor(campaign, calls, monkeypatch, err
 ])
 def test_strict_exit_classification_halts_on_compound_preroute_and_stdout_fatals(stdout, stderr):
     with pytest.raises(RuntimeError) as exc:
-        c._raise_exit_error(1, stdout, stderr)
+        c._raise_exit_error(1, stdout, stderr, allowed_accounts=ACCOUNTS)
     assert not isinstance(exc.value, c.ClassifiedTransientTransportError)
 
 
-def test_headroom_and_routing_mismatch_preserve_stderr_tail(tmp_path, monkeypatch):
+@pytest.mark.parametrize("allowed", [None, [], ["zl701465"], set(), frozenset(), {"zl701465", ""},
+                                     {"zl701465", 1}, {"bad/name"}, {"bad\n"}])
+def test_exit_requires_valid_account_set(allowed):
+    with pytest.raises(ValueError, match="account"):
+        c._raise_exit_error(1, "", ROUTED + "HTTP 503", allowed_accounts=allowed)
+
+
+def test_headroom_and_routing_mismatch_preserve_stderr_tail(routed):
     with pytest.raises(RuntimeError, match="sufficient free headroom.*detail_42"):
-        c._raise_exit_error(1, "", "sufficient free headroom detail_42")
-
-    class FakeProc:
-        pid = 777777
-        returncode = 0
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return False
-
-        def communicate(self, *_args, **_kwargs):
-            return "", "[codex-router] routed to other (mismatch_tail_99)"
-
-    home = tmp_path / "zl"
-    home.mkdir()
-    (home / "auth.json").write_text("{}", encoding="utf-8")
-    monkeypatch.setattr(client, "_static_gate", lambda: None)
-    monkeypatch.setattr(client.cli, "_checked_catalog", lambda *a, **k: {"models": [{}]})
-    monkeypatch.setattr(client.cli, "_config_args", lambda *a, **k: [])
-    monkeypatch.setattr(client.cli, "_ACCOUNT_HOME", home)
-    monkeypatch.setattr(c.subprocess, "Popen", lambda *a, **k: FakeProc())
+        c._raise_exit_error(1, "", "sufficient free headroom detail_42", allowed_accounts=ACCOUNTS)
+    routed.events.append((0, "[codex-router] routed to other (mismatch_tail_99)"))
     with pytest.raises(RuntimeError, match="mismatch_tail_99"):
         c._classified_live_response("probe")
 
 
-def test_timeout_with_partial_fatal_stderr_raises_fatal_runtime_error(tmp_path, monkeypatch):
-    class FakeProc:
-        pid = 777778
-        returncode = 1
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return False
-
-        def communicate(self, *_args, **_kwargs):
-            raise c.subprocess.TimeoutExpired(["codex"], client.TIMEOUT, output=b"", stderr=b"HTTP 429 rate_limit_exceeded")
-
-    home = tmp_path / "zl"
-    home.mkdir()
-    (home / "auth.json").write_text("{}", encoding="utf-8")
-    monkeypatch.setattr(client, "_static_gate", lambda: None)
-    monkeypatch.setattr(client.cli, "_checked_catalog", lambda *a, **k: {"models": [{}]})
-    monkeypatch.setattr(client.cli, "_config_args", lambda *a, **k: [])
-    monkeypatch.setattr(client.cli, "_ACCOUNT_HOME", home)
-    monkeypatch.setattr(client, "_stop_group", lambda proc: None)
-    monkeypatch.setattr(c.subprocess, "Popen", lambda *a, **k: FakeProc())
+def test_timeout_with_partial_fatal_stderr_raises_fatal_runtime_error(routed):
+    routed.events.append(subprocess.TimeoutExpired(
+        "codex", client.TIMEOUT, output=b"", stderr=b"HTTP 429 rate_limit_exceeded"))
     with pytest.raises(RuntimeError, match="fatal diagnostic.*429") as exc:
         c._classified_live_response("probe")
-    assert not isinstance(exc.value, (TimeoutError, c.ClassifiedTransientTransportError))
+    assert type(exc.value) is RuntimeError
+    assert routed.stopped == routed.calls
 
 
 @pytest.mark.parametrize("kind,out,err", [
-    ("exit", "", "[codex-router] routed to zl701465 (fixture)\nelapsed: 503 ms\nunknown failure"),
+    ("exit", "", ROUTED + "elapsed: 503 ms\nunknown failure"),
     ("exit", '{"type":"turn.failed","error":{"message":"API failure:\\n429 Too Many Requests"}}\n',
-     "[codex-router] routed to zl701465 (fixture)\nstream disconnected"),
+     ROUTED + "stream disconnected"),
     ("timeout", b'{"type":"turn.failed","error":{"message":"API failure:\\n429 Too Many Requests"}}\n', b""),
-    ("exit", "", "[codex-router] routed to zl701465 (fixture)\ninvalid_grant\nstream disconnected"),
-    ("exit", "", "[codex-router] routed to zl701465 (fixture)\nrefresh_token_reused\nstream disconnected"),
+    ("exit", "", ROUTED + "invalid_grant\nstream disconnected"),
+    ("exit", "", ROUTED + "refresh_token_reused\nstream disconnected"),
     ("timeout", b"", b"invalid_grant: please sign in again\n"),
     ("timeout", b"", b"[codex-router] routed to other (fixture)\n"),
-    ("timeout", b"", b"[codex-router] routed to zl701465 (a)\n[codex-router] routed to zl701465 (b)\n"),
+    ("timeout", b"", (ROUTED * 2).encode()),
+    ("timeout", b"", (OPERATOR_ROUTED + ROUTED).encode()),
+    ("exit", "", OPERATOR_ROUTED + ROUTED + "HTTP 503"),
+    ("exit", "", "[codex-router] routed to other (fixture)\nHTTP 503"),
+    ("success", "", OPERATOR_ROUTED + ROUTED),
+    ("success", "", OPERATOR_ROUTED * 2),
+    ("success", "", ""),
+    ("success", "", "[codex-router] routed to bad/name (fixture)\n"),
 ])
-def test_subprocess_boundary_halts_at_131_and_never_dispatches_132(campaign, tmp_path, monkeypatch, kind, out, err):
-    launched = []
-
-    class FakeProc:
-        pid = 777779
-        returncode = 1
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return False
-
-        def communicate(self, *_args, **_kwargs):
-            if kind == "timeout":
-                raise c.subprocess.TimeoutExpired(["codex"], client.TIMEOUT, output=out, stderr=err)
-            return out, err
-
-    home = tmp_path / "zl"
-    home.mkdir()
-    (home / "auth.json").write_text("{}", encoding="utf-8")
-    monkeypatch.setattr(client, "_static_gate", lambda: None)
-    monkeypatch.setattr(client.cli, "_checked_catalog", lambda *a, **k: {"models": [{}]})
-    monkeypatch.setattr(client.cli, "_config_args", lambda *a, **k: [])
-    monkeypatch.setattr(client.cli, "_ACCOUNT_HOME", home)
-    monkeypatch.setattr(client, "_stop_group", lambda proc: None)
-
-    def fake_popen(*args, **kwargs):
-        launched.append(args)
-        return FakeProc()
-
-    monkeypatch.setattr(c.subprocess, "Popen", fake_popen)
+def test_subprocess_boundary_halts_at_131_and_never_dispatches_132(campaign, routed, kind, out, err):
+    if kind == "timeout":
+        routed.events.append(subprocess.TimeoutExpired("codex", client.TIMEOUT, output=out, stderr=err))
+    elif kind == "exit":
+        routed.events.append((1, err, out))
+    else:
+        routed.events.append((0, err))
     with pytest.raises(RuntimeError) as exc:
         campaign.run()
-    assert not isinstance(exc.value, (TimeoutError, c.ClassifiedTransientTransportError))
-    # Must debit #131 once, keep pending.json, and NEVER dispatch #132.
-    assert len(launched) == 1
-    pend = runner._read(campaign.out / "pending.json")
-    assert pend["ordinal"] == 131 and "response" not in pend
-    entry = runner._read(campaign.registry)
-    assert entry["new_dispatched_calls"] == 1
-    assert entry["new_committed_calls"] == 0
-    assert entry["new_quarantined_calls"] == 0
-    assert not (campaign.out / "016-00.json").exists()
-    with pytest.raises(ValueError, match="pending request"):
-        campaign.run()
-    assert len(launched) == 1
-
-
+    assert type(exc.value) is RuntimeError
+    if kind == "success":
+        assert "did not confirm routing to a configured account" in str(exc.value)
+    if kind == "timeout":
+        assert routed.stopped == routed.calls
+        assert ("contradictory routing" if b"routed to" in err else "fatal diagnostic") in str(exc.value)
+    _assert_fatal_debit(campaign, routed)
