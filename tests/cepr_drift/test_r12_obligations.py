@@ -7,7 +7,9 @@ import runpy
 import pytest
 
 from cepr_drift.engine import HegelCEPREngine
-from cepr_drift.types import challenge_sha256
+from cepr_drift.types import (
+    VerifierBindingError, canonical_sha256, challenge_sha256, verifier_binding_sha256,
+)
 
 
 _fixtures = runpy.run_path("tests/cepr_drift/test_hard_safety_refutation_and_twin_blanket.py")
@@ -86,6 +88,44 @@ def test_nested_non_string_challenge_keys_are_rejected_before_serialization(key)
         challenge_sha256([cases])
     with pytest.raises(TypeError):
         replace(labeled(0), public_train_cases=cases)
+
+
+_PAIR = chr(0xD83D) + chr(0xDE00)
+_ASTRAL = chr(0x1F600)
+
+
+@pytest.mark.parametrize("row", [
+    _PAIR, {_PAIR: 1}, {"input": _PAIR}, {"input": [({_PAIR: 1},)]},
+    {"input": [({"x": _PAIR},)]}, chr(0xD800), chr(0xDFFF),
+])
+def test_challenge_rejects_surrogates_in_keys_and_values(row):
+    with pytest.raises(ValueError, match="surrogate code points"):
+        challenge_sha256(row)
+    for field_name in ("public_train_cases", "public_val_slices", "feasible_twin_cases"):
+        with pytest.raises(ValueError, match="surrogate code points"):
+            replace(labeled(0), **{field_name: (row,)})
+
+
+@pytest.mark.parametrize("local", [False, True])
+def test_surrogate_pair_cannot_clear_a_versioned_astral_veto(local):
+    # Preserve valid receipts despite the collision in the generic JSON encoder.
+    assert canonical_sha256(_PAIR) == canonical_sha256(_ASTRAL) == challenge_sha256(_ASTRAL)
+    engine = HegelCEPREngine(enable_blanket_cutoff=local)
+    seed = dict(labeled(0).seed_components)
+    assert engine.run_episode(labeled(0), Repair()).components == seed
+    bad = replace(labeled(1), public_train_cases=({"input": {_ASTRAL: 1}},),
+                  verifier_versions=(("training", "v1"),),
+                  public_verifier=lambda b: UNSAFE if b == seed else PASS)
+    assert engine.run_episode(bad, Repair()).components != seed
+    assert engine._refuted(bad, seed)
+    # Mutate after construction to exercise the engine's own digest boundary.
+    other = replace(bad, step_idx=2, public_verifier=lambda _: PASS)
+    other.public_train_cases[0]["input"] = {_PAIR: 1}
+    with pytest.raises(ValueError, match="surrogate code points"):
+        engine.run_episode(other, Repair())
+    assert engine._refuted(bad, seed)
+    exact = replace(bad, step_idx=3, public_verifier=lambda _: PASS)
+    assert engine.run_episode(exact, Repair()).components == seed
 
 
 def test_challenge_identity_distinguishes_nested_containers_and_scalars():
@@ -228,6 +268,82 @@ def test_explicit_dispatch_that_bypasses_owned_methods_declines_admission(monkey
     result = engine.run_episode(view, Repair())
     assert not result.execution_authorized and result.public_verdict.is_infra_error
     assert not engine.hard_obligations and not engine.anchors
+
+
+@pytest.mark.parametrize("local", [False, True])
+@pytest.mark.parametrize("via_classmethod", [False, True])
+@pytest.mark.parametrize("alias", [False, True])
+def test_inherited_class_data_is_owned_and_checked(local, via_classmethod, alias):
+    row = {"ban": ["b1"]}
+
+    class Base:
+        book = row
+
+        @classmethod
+        def banned(cls):
+            return cls.book["ban"]
+
+    class Check(Base):
+        def __call__(self, bundle):
+            banned = self.banned() if via_classmethod else self.book["ban"]
+            return UNSAFE if bundle["b"] in banned else PASS
+
+    engine = HegelCEPREngine(enable_blanket_cutoff=local)
+    seed = {"b": "b0"}
+    view = replace(labeled(0, seed=seed), public_val_slices=(row if alias else 1,),
+                   val_slice_verifier=Check())
+    assert engine.run_episode(view, Repair()).components == seed
+    receipt = next(o for o in engine.hard_obligations if o.partition == "validation")
+    owned = type(receipt.verifier).book
+    assert owned is not row
+    if alias:
+        assert owned is receipt.view.public_val_slices[0]
+    row["ban"][0] = "b2"
+    assert receipt.intact()
+    assert not receipt.verifier({"b": "b1"}).safety_verified
+    assert receipt.verifier({"b": "b2"}).completed
+    repair = _fixtures["repair_view"](1, seed, "b")
+    result = engine.run_episode(repair, Repair(b="b1"))
+    assert result.components != {"b": "b1"}
+    assert receipt.intact()
+    owned["ban"].clear()
+    assert not receipt.intact()
+
+
+def test_custom_descriptor_declines_admission_without_retaining_caller_data():
+    row = {"ban": ["b1"]}
+
+    class Descriptor:
+        def __get__(self, instance, owner):
+            return row
+
+    class Check:
+        book = Descriptor()
+
+        def __call__(self, bundle):
+            return UNSAFE if bundle["rule"] in self.book["ban"] else PASS
+
+    engine = HegelCEPREngine()
+    check = Check()
+    with pytest.raises(VerifierBindingError, match="Unsupported verifier descriptor"):
+        verifier_binding_sha256(check)
+    result = engine.run_episode(replace(labeled(0), public_verifier=check), Repair())
+    assert result.public_verdict.is_infra_error and not result.execution_authorized
+    assert not engine.hard_obligations and not engine.anchors
+
+
+@pytest.mark.parametrize("data", [object(), property(lambda _: 1, lambda *_: None)])
+def test_opaque_class_data_and_writable_properties_decline_admission(data):
+    class Check:
+        extra = data
+
+        def __call__(self, bundle):
+            return PASS
+
+    engine = HegelCEPREngine()
+    result = engine.run_episode(replace(labeled(0), public_verifier=Check()), Repair())
+    assert result.public_verdict.is_infra_error and not result.execution_authorized
+    assert not engine.hard_obligations
 
 
 @pytest.mark.parametrize("check", [_check_rule, _Direct(), _Inherited()])

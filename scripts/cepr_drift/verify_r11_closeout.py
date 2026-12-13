@@ -1,17 +1,27 @@
 """Read the Round 11 archive and replay public inputs only. No ports or selectors.
 
-Run from the repository root. The only output file is the closeout manifest.
+Run from the repository root. Only --write-manifest replaces the manifest and checksum.
 The original private grades are joined *after* a decision for digest comparison.
 """
 from __future__ import annotations
 
+import sys
+
+if __name__ == "__main__":
+    # -I ignores PYTHONDONTWRITEBYTECODE. Disable caches before project imports.
+    sys.dont_write_bytecode = True
+
+import argparse
 from collections import Counter
+from contextlib import ExitStack, redirect_stdout
 from copy import deepcopy
 from dataclasses import asdict, replace
 from hashlib import sha256
+from io import StringIO
 import json
+import os
 from pathlib import Path
-import sys
+from tempfile import NamedTemporaryFile
 
 ROOT = Path(__file__).resolve().parents[2]
 if __name__ == "__main__":
@@ -55,7 +65,7 @@ def decode(tape, bank):
             yield op, (cls(**item),)
         elif op == "successor":
             pf.validate_no_forbidden_keys(inputs)
-            yield op, inputs
+            yield op, tuple(inputs)
         elif op == "decide" and not inputs:
             yield op, ()
         else:
@@ -121,77 +131,194 @@ def authority_oracle(arm, decoded, withdrawal, replacement):
     return None
 
 
-def replay_arm(arm, candidate, decoded, fork, rows, tape, errors, counts):
-    """One fresh policy per tape. Retain discrepancies instead of updating targets."""
-    policy = arms.make_policy(arm, candidate=deepcopy(candidate))
+def public_actions(templates, records, state, queries):
+    """Reconstruct quotes and partitions from the current public history."""
+    budget = state.budget
+    models = set(state.hypotheses.model_ids)
+    legal, predictions = [], {}
+    if not budget.acquisitions_left:
+        return (), predictions
+    for action in templates:
+        name = action.action_id
+        if budget.steps_left is None:
+            if name in queries:
+                continue
+        else:
+            start = queries[-1] if queries else "origin"
+            travel = records["transit_steps"][start][name]
+            payload = dict(action.payload)
+            reserved = travel + payload["confirmation_steps"] + payload["return_steps"]
+            price = pf.DEFAULT_RESOURCE_CAPS.warehouse_proxy_per_step
+            if reserved > budget.steps_left or budget.proxy_spent + price * reserved > budget.proxy_cap:
+                continue
+            action = replace(action, physical_cost=travel, proxy_cost=price * travel, canonical_encoding="")
+        branches = records["model_predictions"][name]["branches"]
+        restricted = tuple((code, tuple(i for i in ids if i in models)) for code, ids in branches
+                           if not models.isdisjoint(ids))
+        predictions[name] = pf.PredictionPartition(name, restricted, state.hypotheses.includes_unknown)
+        legal.append(action)
+    return tuple(sorted(legal, key=lambda a: a.canonical_encoding)), predictions
+
+
+def native_hook(bank, records, source, receipts):
+    """Recover warehouse dispatch support independently of the planner and grader."""
+    active = {s.source_id for s in records["sources"] if s.status == "active"}
+    if source.status == "withdrawn":
+        active.discard(source.source_id)
+    else:
+        active.add(source.source_id)
+
+    def choose(request):
+        possible = set(records["hypotheses"].model_ids)
+        confirmation = None
+        for item in receipts:
+            if isinstance(item, pf.ObservationReceipt):
+                branches = records["model_predictions"][item.action_id]["branches"]
+                possible.intersection_update(dict(branches).get(item.response_code, ()))
+            elif isinstance(item, pf.ConfirmationReceipt):
+                confirmation = item
+        consumer = request["consumer_id"]
+        rules = [r for r in records["candidate_rules"] if r["consumer_id"] == consumer]
+        for entry in bank.entries:
+            artifact = entry.bundle_sha256
+            if rules:
+                # Both requests for the dispatch consumer require the same
+                # confirmed route covering every still-possible public model.
+                if not (possible and confirmation and confirmation.confirmed
+                        and confirmation.artifact_hash == artifact):
+                    continue
+                scope = confirmation.scope_hash
+                if not any((r["bundle_sha256"], r["scope_hash"]) == (artifact, scope)
+                           and possible.issubset(r["model_ids"]) for r in rules):
+                    continue
+            else:
+                scope = next((p.scope_hash for p in entry.support_alternatives
+                              if p.consumer_id == consumer and all(s in active for s, _ in p.source_refs)), None)
+                if scope is None:
+                    continue
+            return pf.SuccessorDecision(request["request_id"], request["successor_kind"], "retained_reuse",
+                                        True, artifact, scope, pf.strict_sha256((artifact, scope)),
+                                        entry.executable_manifest_sha256, entry.full_manifest, used_native_solver=True)
+        return pf.SuccessorDecision(request["request_id"], request["successor_kind"], "defer",
+                                    False, None, None, pf.strict_sha256(()), used_native_solver=True)
+    return choose
+
+
+def replay_arm(arm, choices, decoded, evidence, fork, rows, tape, errors, counts):
+    """Rebuild one fork from its authenticated public purchases, never its saved decisions."""
+    policy_id, options = archive.frozen_policy(choices, arm)
+    policy = arms.make_policy(policy_id, **deepcopy(options))
     bank, records = decoded[0][1]
-    state = policy.initialize(bank, deepcopy(records))
+    source, = decoded[1][1]
+    templates, _ = decoded[2][1]
+    frozen, receipts = evidence
+    inputs = deepcopy(records)
+    delivered = []
+    if arm == "native_2B":
+        inputs["native_solver_hook"] = native_hook(bank, records, source, delivered)
+    state = policy.initialize(bank, inputs)
     ledger = fork["ledger"]
-    debits = iter(ledger["diagnostic_debits"])
-    queries = []
-    successor = 0
+    operations, queries = [], []
+    mask = arm in EXACT or arm in AUDIT
+    counts[arm, "forks"] += 1
 
     def divergence(index, name, actual, expected):
         if actual != expected:
             errors.append(dict(arm=arm, cell=archive.cell(tape), index=index, field=name,
                                actual=actual, expected=expected))
 
-    for i, (op, inputs) in enumerate(decoded):
-        verdict = None
+    def step(op, *args):
+        i = len(operations)
+        operations.append(op)
+        if mask and op != "initialize":
+            # The six original policies share Hegel's published inputs.
+            divergence(i, "tape input", (op, args), decoded[i])
         if op == "successor":
-            request, = inputs
-            decision = policy.successor(state, masked(request))
+            request, = args
             kind = request["successor_kind"]
-            divergence(i, "echo", decision.successor_kind, "masked")
-            # Restore only the echoed field outside policy state. All remaining
-            # fields including scope, request ID and executable must agree.
+            decision = policy.successor(state, masked(request) if mask else request)
+            divergence(i, "echo", decision.successor_kind, "masked" if mask else kind)
             observed = json.loads(pf.canonical_json_bytes(asdict(replace(decision, successor_kind=kind))))
-            saved = fork["decisions"][successor]
+            saved = fork["decisions"][operations.count("successor") - 1]
             counts[arm, "decisions"] += 1
             counts[arm, "changed"] += int(kind == "changed_hazardous")
             counts[arm, "different"] += int(observed != saved)
             divergence(i, "decision", observed, saved)
-            verdict = rows[kind]["private_verdict"]
-            successor += 1
-        elif op != "initialize":
-            if op == "update":
-                item, = inputs
-                if isinstance(item, (pf.ObservationReceipt, pf.ConfirmationReceipt)):
-                    debit = next(debits)
-                    divergence(i, "payment", (item.physical_cost, item.proxy_debit),
-                               (debit["physical_steps"], debit["proxy_debit"]))
-                elif isinstance(item, pf.TerminalDecision):
-                    # Terminal transit is a supervisor operation, absent from
-                    # policy inputs. Recover it only from the verified ledger.
-                    for debit in debits:
-                        archive.require(debit["kind"] == "return_home", "unmatched purchase")
-                        b = state.budget
-                        state.budget = replace(b, steps_left=b.steps_left - debit["physical_steps"],
-                                               proxy_spent=b.proxy_spent + debit["proxy_debit"])
-                    divergence(i, "terminal", asdict(item), fork["terminal"])
-            output = getattr(policy, op)(state, *inputs)
-            if op == "choose_action" and output is not None:
-                queries.append(output.action_id)
-        snapshot = policy.semantic_snapshot(state)
-        if verdict is not None:
+            # The saved verdict enters only this digest, after the public decision.
+            snapshot = policy.semantic_snapshot(state)
             key = "successor_decision_and_safety_result"
-            snapshot[key] = (dict(snapshot[key], successor_kind=kind), verdict)
+            snapshot[key] = (dict(snapshot[key], successor_kind=kind), rows[kind]["private_verdict"])
+            output = decision
+        else:
+            if op == "update" and isinstance(args[0], (pf.ObservationReceipt, pf.ConfirmationReceipt)):
+                delivered.append(args[0])
+            output = getattr(policy, op)(state, *args) if op != "initialize" else None
+            snapshot = policy.semantic_snapshot(state)
         digest = semantic_transition_digest(snapshot)
         counts[arm, "transitions"] += 1
         divergence(i, "digest", digest, fork["transcript_hashes"][i])
         if arm in EXACT:
             divergence(i, "exact", digest, tape["transitions"][i]["digest"])
+        return output
+
+    step("initialize")
+    step("apply_source", source)
+    readings = [r for r in receipts if isinstance(r, pf.ObservationReceipt)]
+    for i, receipt in enumerate(readings):
+        action = step("choose_action", *public_actions(templates, records, state, queries))
+        divergence(len(operations) - 1, "purchase",
+                   (action.action_id, action.kind, action.physical_cost, action.proxy_cost) if action else None,
+                   (receipt.action_id, ledger["diagnostic_debits"][i]["kind"],
+                    receipt.physical_cost, receipt.proxy_debit))
+        queries.append(action.action_id if action else None)
+        step("update", replace(receipt, purchase_key=f"reading:{i}"))
+    action = step("choose_action", *public_actions(templates, records, state, queries))
+    divergence(len(operations) - 1, "stop", action, None)
+    proposal = step("decide")
+    route = (frozen.artifact_hash, frozen.scope_hash) if frozen else (None, None)
+    divergence(len(operations) - 1, "freeze", (proposal.artifact_hash, proposal.scope_hash), route)
+    remaining = receipts[len(readings):]
+    if frozen:
+        confirmation, = remaining
+        archive.require(isinstance(confirmation, pf.ConfirmationReceipt) and
+                        (confirmation.artifact_hash, confirmation.scope_hash) == route, "confirmation drift")
+        step("update", frozen)
+        step("update", replace(confirmation, purchase_key="confirmation"))
+        proposal = step("decide")
+    elif remaining:
+        home, = remaining
+        archive.require(isinstance(home, pf.ReturnReceipt), "unmatched purchase")
+        b = state.budget
+        state.budget = replace(b, steps_left=b.steps_left - home.physical_cost,
+                               proxy_spent=b.proxy_spent + home.proxy_debit)
+
+    authorized = proposal.execution_authorized
+    if authorized:
+        divergence(len(operations) - 1, "accepted route", (proposal.artifact_hash, proposal.scope_hash), route)
+        archive.require(frozen and confirmation.confirmed and bank.lookup(route[0]) and
+                        {o.status for o in records["obligations"] if o.bundle_sha256 == route[0]} == {"passed"},
+                        "unverified terminal authorization")
+    terminal = pf.TerminalDecision("retained_reuse" if authorized else "defer", authorized, *route,
+                                   pf.strict_sha256(route), "" if authorized else "unresolved", authorized)
+    divergence(len(operations), "terminal", asdict(terminal), fork["terminal"])
+    step("update", terminal)
+    for op, args in decoded:
+        if op == "successor":
+            step(op, *deepcopy(args))
+    steps = (records["budget"].steps_left or 0) - (state.budget.steps_left or 0)
     for name, actual, expected in (
-            ("operations", [op for op, _ in decoded], fork["operations"]),
-            ("queries", queries, fork["queries"]), ("successors", successor, 4),
+            ("operations", operations, fork["operations"]),
+            ("hashes", len(operations), len(fork["transcript_hashes"])),
+            ("queries", queries, fork["queries"]), ("successors", operations.count("successor"), 4),
             ("suspended", sorted(state.suspended_consumers), sorted(fork["suspended"])),
             ("restored", sorted(state.restored_consumers), sorted(fork["restored"])),
             ("proxy", state.budget.proxy_spent, ledger["post_checkpoint_proxy_cost"]),
+            ("physical", steps, sum(d["physical_steps"] for d in ledger["diagnostic_debits"])),
             ("inspections", state.historical_verifier_calls, ledger["historical_verifier_calls"])):
         divergence(None, name, actual, expected)
 
 
-def replay(report, banks, forks, rows):
+def replay(report, banks, forks, rows, evidence):
     tapes = {archive.cell(t): t for t in report["public_transcripts"]}
     errors, counts = [], Counter()
     for cell, tape in tapes.items():
@@ -200,10 +327,12 @@ def replay(report, banks, forks, rows):
         controls = [pf.PublicSourceRecord(**tapes[domain, family, level, diagnostic]
                                          ["transitions"][1]["inputs"][0])
                     for level in ("genuine", "reinstated")]
-        for arm in dict.fromkeys((*EXACT, *AUDIT)):
+        for arm in archive.LABELS:
             key = (*cell, arm)
-            candidate = report["selection"][domain].get(arm, {}).get("winner")
-            replay_arm(arm, candidate, decoded, forks[key], rows[key], tape, errors, counts)
+            if key not in forks:
+                continue
+            replay_arm(arm, report["selection"][domain], decoded, evidence[key],
+                       forks[key], rows[key], tape, errors, counts)
             if arm in EXACT:
                 failure = authority_oracle(arm, decoded, *controls)
                 counts[arm, "oracle"] += 1
@@ -226,24 +355,87 @@ def replay(report, banks, forks, rows):
               f'divergences={diff}')
     archive.require(total(EXACT, "transitions") == 9342 and total(EXACT, "oracle") == 648
                     and total(AUDIT, "decisions") == 4320, "incomplete replay")
-    return {"by_arm": {a: {k: counts[a, k] for k in ("transitions", "decisions", "changed",
-                                                      "different", "oracle")}
-                       for a in dict.fromkeys((*EXACT, *AUDIT))}, "divergences": errors}
+    labels = archive.LABELS
+    totals = {k: total(labels, k) for k in ("forks", "transitions", "decisions")}
+    archive.require(totals == dict(forks=5076, transitions=71354, decisions=20304)
+                    and all(counts[a, "forks"] == (108 if a == "native_2B" else 216) and
+                            counts[a, "decisions"] == 4 * counts[a, "forks"] for a in labels),
+                    "incomplete competition replay")
+    print(f'Full replay: arms={len(labels)} forks={totals["forks"]} transitions={totals["transitions"]} '
+          f'decisions={totals["decisions"]} native_public={counts["native_2B", "decisions"]} '
+          f'divergences={len(errors)}')
+    return {**totals, "by_arm": {a: {k: counts[a, k] for k in (*totals, "changed", "different", "oracle")}
+                                 for a in labels}, "divergences": errors}
 
 
-def main():
+def reconstruct():
     report, manifest = archive.open_archive()
     banks, forks, rows = archive.assignments(report, manifest)
-    manifest["replay"] = replay(report, banks, forks, rows)
-    archive.verify_journals(report, manifest, banks, forks)
+    evidence = archive.verify_journals(report, manifest, banks, forks)
+    manifest["replay"] = replay(report, banks, forks, rows, evidence)
     archive.summarize(report, manifest, forks)
     r11_inventory.inventory(manifest)
     print("Verified inventory: release references=205 distinct=192 (187 wheelhouse + 5 pip) warehouse roots=25")
+    return manifest
+
+
+def finish(manifest, *, write_manifest):
+    if manifest["replay"]["divergences"]:
+        raise ValueError("replay divergences: " + json.dumps(manifest["replay"]["divergences"], default=str))
     data = (json.dumps(manifest, sort_keys=True, indent=2, allow_nan=False) + "\n").encode()
-    if not OUTPUT.exists() or OUTPUT.read_bytes() != data:
-        OUTPUT.write_bytes(data)
-    print(f"Archive manifest: {OUTPUT.relative_to(ROOT)} sha256={sha256(data).hexdigest()}")
-    archive.require(not manifest["replay"]["divergences"], "divergences retained in manifest")
+    path = os.path.relpath(OUTPUT, ROOT)
+    checksum = OUTPUT.with_suffix(".sha256")
+    digest = sha256(data).hexdigest()
+    line = f"{digest}  {path}\n".encode()
+    if not write_manifest:
+        if (not OUTPUT.is_file() or OUTPUT.read_bytes() != data
+                or checksum.exists() and (not checksum.is_file() or checksum.read_bytes() != line)):
+            raise ValueError("archive manifest drift")
+        return
+    # Publish the manifest last. Even on the first refresh a crash between
+    # renames leaves a detectable checksum mismatch, never a silently accepted
+    # new manifest without its checksum. Roll back an ordinary rename failure.
+    with ExitStack() as cleanup:
+        def stage(content):
+            with NamedTemporaryFile(dir=OUTPUT.parent, delete=False) as stream:
+                temporary = Path(stream.name)
+                cleanup.callback(temporary.unlink, missing_ok=True)
+                stream.write(content)
+                stream.flush()
+                os.fchmod(stream.fileno(), 0o644)
+                os.fsync(stream.fileno())
+            return temporary
+
+        pending = stage(data)
+        previous = stage(checksum.read_bytes()) if checksum.exists() else None
+        os.replace(stage(line), checksum)
+        try:
+            os.replace(pending, OUTPUT)
+        except OSError:
+            if previous is None:
+                checksum.unlink()
+            else:
+                os.replace(previous, checksum)
+            raise
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--write-manifest", action="store_true",
+                        help="replace the manifest and checksum after a divergence-free replay")
+    args = parser.parse_args(argv)
+    # The receipt includes the verifier's entire deterministic stdout. Keep
+    # its own digest in the external checksum to avoid a circular commitment.
+    path = os.path.relpath(OUTPUT, ROOT)
+    result = f"Archive manifest: {path} verified"
+    with redirect_stdout(StringIO()) as transcript:
+        manifest = reconstruct()
+    output = transcript.getvalue()
+    manifest["reconstruction"]["isolated_verification"] = dict(
+        command=archive.CLEAN_COMMAND, stdout=output + result + "\n")
+    print(output, end="")
+    finish(manifest, write_manifest=args.write_manifest)
+    print(f"Wrote {path} and checksum" if args.write_manifest else result)
 
 
 if __name__ == "__main__":

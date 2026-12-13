@@ -909,13 +909,15 @@ class PreflightSupervisor:
         receipt, replayed = self._purchase(None)
         if not self._fits(receipt.physical_cost, receipt.proxy_debit):
             return self._overrun()
-        self._state = replace(self.state, budget=self._debit(receipt))
+        # Rejection still consumes the purchase. Keep its receipt alongside
+        # the debit, and only advance to CONFIRMED after validating coverage.
+        self._state = replace(self.state, budget=self._debit(receipt), confirmation_receipt=receipt)
         if receipt.proxy_debit != self._fixed_price(receipt.physical_cost):
             return self._finish("defer", "inconsistent confirmation debit")
         if not self._matches(receipt.artifact_hash, receipt.scope_hash):
             self._finish("defer", "inconsistent confirmation receipt")
             raise PreflightPhaseError("confirmation changed the frozen decision")
-        self._state = replace(self.state, phase="CONFIRMED", confirmation_receipt=receipt)
+        self._state = replace(self.state, phase="CONFIRMED")
         if replayed:
             self._backend.restore(self.state)
         return receipt

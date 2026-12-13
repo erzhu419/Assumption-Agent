@@ -105,8 +105,8 @@ def _atomic_transition():
         yield
     finally:
         signal.signal(signal.SIGPROF, previous)
-    if pending is not None:
-        previous(*pending)
+        if pending is not None:
+            previous(*pending)
 
 
 @contextmanager
@@ -538,23 +538,36 @@ class _Session:
 
     def _purchase(self, action, index):
         supervisor = self.supervisor
+        before = supervisor.state
         # Keep the physical operation and durable debit atomic. Check the cap
         # with the actual elapsed time at the following online boundary.
         began = _cpu()
-        receipt = supervisor.observe(action) if action else supervisor.confirm()
-        elapsed = _cpu() - began
+        try:
+            receipt = supervisor.observe(action) if action else supervisor.confirm()
+        except pf.PreflightPhaseError:
+            # A rejected confirmation can still consume the last purchase.
+            self._settle_purchase(action, index, before, None, _cpu() - began)
+            raise
+        return self._settle_purchase(action, index, before, receipt, _cpu() - began)
+
+    def _settle_purchase(self, action, index, before, receipt, elapsed):
         record = self.service.record(index) if self.journal is not None else None
-        if isinstance(receipt, pf.TerminalDecision):
+        if receipt is None or isinstance(receipt, pf.TerminalDecision):
             # A rejected reply may already be paid. In training the supervisor
             # alone holds that receipt. Never reuse an earlier reading on overrun.
-            state = supervisor.state
-            if record is not None:
+            state = self.supervisor.state
+            if (record is not None and record.state == "DELIVERED"
+                    and (record.purchase_key in self.replaying
+                         or record.purchase_key not in self.ledger.diagnostic_debits)):
                 cls = pf.ObservationReceipt if action else pf.ConfirmationReceipt
                 receipt = cls(**json.loads(record.response_bytes))
-            elif self.journal is None and action is not None and len(state.readings) > index:
+            elif self.journal is None and action is not None and len(before.readings) == index < len(state.readings):
                 receipt = state.readings[index]
-            elif self.journal is None and action is None and state.confirmation_receipt is not None:
+            elif (self.journal is None and action is None and before.confirmation_receipt is None
+                  and state.confirmation_receipt is not None):
                 receipt = state.confirmation_receipt
+            elif receipt is None:
+                return  # Phase error before a purchase.
             else:
                 raise IntegrityError("attempted diagnostic overrun")
         if self.journal is None:
@@ -847,14 +860,42 @@ def _bank(adapter, row):
     return bank, summary
 
 
-def _materialize(adapter, bank, cell, arm, ablation="none"):
-    fork = adapter.materialize_cell_fork(
-        bank.family_id, *cell, bank=bank, arm_id=arm, ablation_id=ablation, repetition_idx=0)
-    if (fork.domain, fork.family_id, fork.withdrawal_level, fork.diagnostic_level) != (
-            bank.domain, bank.family_id, *cell):
-        fork.close()
-        raise IntegrityError("adapter substituted a different cell")
-    return fork
+class _TrialFork:
+    """Share a single close between selector cleanup and the online session."""
+
+    def __init__(self, fork):
+        self._fork = fork
+        self._closed = False
+
+    def __getattr__(self, name):
+        return getattr(self._fork, name)
+
+    def close(self, **kwargs):
+        with _atomic_transition():
+            if not self._closed:
+                self._closed = True
+                return self._fork.close(**kwargs)
+
+
+def _materialize(adapter, bank, cell, arm, ablation="none", *, cleanup=None):
+    # A selector may expire before the assignment in its caller, including
+    # on the return from materialize_cell_fork. Register cleanup first.
+    fork = None
+    try:
+        with _atomic_transition() if cleanup is not None else nullcontext():
+            fork = adapter.materialize_cell_fork(
+                bank.family_id, *cell, bank=bank, arm_id=arm, ablation_id=ablation, repetition_idx=0)
+            if cleanup is not None:
+                fork = _TrialFork(fork)
+                cleanup.callback(fork.close)
+        if (fork.domain, fork.family_id, fork.withdrawal_level, fork.diagnostic_level) != (
+                bank.domain, bank.family_id, *cell):
+            raise IntegrityError("adapter substituted a different cell")
+        return fork
+    except BaseException:
+        if fork is not None:
+            fork.close()
+        raise
 
 
 def _parts(summary):
@@ -925,19 +966,15 @@ def _select_domain(adapter, families, checkpoints):
         score = dict(hard_failures=0, strict_useful_reuses=0, strict_completions=0,
                      total_proxy=0, cpu_sec=0., state_bytes=0)
         for cell in CELLS:
-            fork = _materialize(adapter, bank, cell, policy_arm)
-            try:
+            with ExitStack() as cleanup:
+                fork = _materialize(adapter, bank, cell, policy_arm, cleanup=cleanup)
                 if deadline <= _cpu():
                     exc = TimeoutError("development CPU exhausted")
                     exc.partial_score = dict(score)
                     raise exc
-            except BaseException:
-                # The selector timer can interrupt the check before run_fork owns the fork.
-                fork.close()
-                raise
-            trial = run_fork(fork, bank, summary, policy_arm, candidate=None if anchor else candidate,
-                             journal_dir=None, training=True, lane="development", deadline=deadline,
-                             trial_ledgers=trial_ledgers)
+                trial = run_fork(fork, bank, summary, policy_arm, candidate=None if anchor else candidate,
+                                 journal_dir=None, training=True, lane="development", deadline=deadline,
+                                 trial_ledgers=trial_ledgers)
             if trial.ledger is not None:
                 score["total_proxy"] += trial.ledger.post_checkpoint_proxy_cost
                 score["cpu_sec"] += trial.ledger.post_checkpoint_online_cpu_sec

@@ -56,7 +56,10 @@ def challenge_sha256(payload: Any) -> str:
     has_tuple = _validate_challenge(payload)
     if has_tuple:
         payload = tagged(payload)
-    serialized = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    # With surrogate code points excluded, each escaped surrogate pair has
+    # exactly one source scalar. Keep the existing ASCII-escaped receipt bytes.
+    serialized = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False,
+                            ensure_ascii=True)
     prefix = b"typed\0" if has_tuple else b""
     return hashlib.sha256(prefix + serialized.encode("utf-8")).hexdigest()
 
@@ -69,11 +72,17 @@ def _validate_challenge(value: Any) -> bool:
         for key, child in value.items():
             if type(key) is not str:
                 raise TypeError("Challenge object keys must be strings")
+            _validate_challenge(key)
             has_tuple |= _validate_challenge(child)
     elif type(value) in (tuple, list):
         for child in value:
             has_tuple |= _validate_challenge(child)
-    elif type(value) not in (str, int, float, bool, type(None)):
+    elif type(value) is str:
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise ValueError("Challenge strings must not contain surrogate code points") from exc
+    elif type(value) not in (int, float, bool, type(None)):
         raise TypeError("Unsupported challenge value")
     return has_tuple
 
@@ -676,25 +685,36 @@ def _input_cells(check):
         yield name, cell
 
 
-def _methods(owner):
-    """Walk effective Python methods in lookup order, without invoking descriptors."""
+_CLASS_METADATA = frozenset({
+    "__module__", "__qualname__", "__doc__", "__annotations__", "__dict__", "__weakref__",
+    "__slots__", "__dataclass_fields__", "__dataclass_params__", "__match_args__", "__hash__",
+    "__orig_bases__", "__parameters__", "__firstlineno__", "__static_attributes__",
+    "__abstractmethods__", "_abc_impl",
+})
+
+
+def _class_bindings(owner):
+    """Walk effective methods and data in lookup order, without invoking descriptors."""
     if isinstance(owner, EpisodePublicView):
         return
     seen = set()
     bases = type(owner).__mro__[:-1]
     for cls in bases:
         for name, method in vars(cls).items():
-            if name in seen:
+            if name in seen or name in _CLASS_METADATA:
                 continue
             seen.add(name)
             descriptor = None
-            if isinstance(method, (staticmethod, classmethod)):
+            if type(method) in (staticmethod, classmethod):
                 method, descriptor = method.__func__, type(method)
-            elif isinstance(method, property):
-                if method.fset or method.fdel:
-                    raise VerifierBindingError("Writable verifier property")
+            elif type(method) is property and method.fset is None and method.fdel is None:
                 method, descriptor = method.fget, property
             if not isinstance(method, FunctionType):
+                if descriptor or any(hasattr(type(method), hook)
+                                     for hook in ("__get__", "__set__", "__delete__")):
+                    raise VerifierBindingError("Unsupported verifier descriptor")
+                if not _implementation(method):
+                    yield name, method, None
                 continue
             # Explicit Base.method(self) and super() can bypass the owned
             # overrides. Do not certify a method graph we cannot redirect.
@@ -769,6 +789,8 @@ def _snapshot_challenge(cases, verifier, *, admitting=False):
             return result
         if isinstance(value, (set, frozenset, VerifierVerdict, ObservableContext)):
             return deepcopy(value, memo)
+        if admitting and type(value) not in (str, bool, int, float, type(None)):
+            raise VerifierBindingError("Unsupported verifier binding")
         return value
 
     def rebind(check):
@@ -819,18 +841,20 @@ def _snapshot_challenge(cases, verifier, *, admitting=False):
             raise VerifierBindingError("Opaque verifier owner")
         if admitting:
             memo[id(check)] = clone
-        methods = {}
-        for name, method, descriptor in _methods(check):
-            new = rebind(method)
-            if new is not method:
-                methods[name] = descriptor(new) if descriptor else new
-        if methods:
+        overrides = {}
+        for name, value, descriptor in _class_bindings(check):
+            new = bind(value)
+            # Shadow even unchanged class data at admission. A later rebind on
+            # the caller's class must reach neither self.attr nor cls.attr.
+            if new is not value or (admitting and not isinstance(value, FunctionType)):
+                overrides[name] = descriptor(new) if descriptor else new
+        if overrides:
             if clone is check:
                 clone = copy(check)
                 if clone is check:
                     raise VerifierBindingError("Cannot detach verifier methods")
             cls = type(check)
-            owned = type(cls.__name__, (cls,), {"__slots__": (), **methods})
+            owned = type(cls.__name__, (cls,), {"__slots__": (), **overrides})
             object.__setattr__(clone, "__class__", owned)
         for name, value in getattr(check, "__dict__", {}).items():
             new = bind(value)
@@ -844,6 +868,8 @@ def _snapshot_challenge(cases, verifier, *, admitting=False):
         return snapshot, rebind(verifier)
     except Exception as exc:
         if admitting:
+            if isinstance(exc, VerifierBindingError):
+                raise
             raise VerifierBindingError("Cannot detach verifier state") from exc
         # Unsupported current callbacks can still report a negative verdict.
         # They will be rejected at the admission boundary.
@@ -889,10 +915,12 @@ def verifier_binding_sha256(verifier):
                     {k: data(v) for k, v in check.keywords.items()}]
         attrs = {k: data(v) for k, v in vars(check).items()
                  if k not in ("calls", "component_verifications_run") or type(v) is not int}
-        return [attrs, {name: state(method) for name, method, _ in _methods(check)}]
+        return [attrs, {name: data(value) for name, value, _ in _class_bindings(check)}]
 
     try:
         return challenge_sha256(state(verifier))
+    except VerifierBindingError:
+        raise
     except (TypeError, ValueError, RecursionError) as exc:
         raise VerifierBindingError("Cannot validate verifier state") from exc
 

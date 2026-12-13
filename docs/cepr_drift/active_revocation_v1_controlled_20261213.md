@@ -135,7 +135,7 @@ The indexed comparison means **+20.36% Hegel CPU** relative to indexed flat, or 
 
 **Cold-prefix work.** At the execution pin, `release_registry.py` lines 698–724 compute all 26 raw payloads on a cold cache miss. Prefix CPU therefore includes precomputation of private inputs 18–26. Forks inherit cached raw values. Private verdict scoring remains separate, and no per-batch allocation of the shared work survives. The cache behavior alone does not show policy access to a private grade.
 
-**Successor data flow.** The frozen graph and flat implementations receive `successor_kind` and use the `changed_hazardous` branch to block fallback to familiar proofs. On these tapes, the public expansion scope is explicit and differs from familiar proof scopes. The closeout supplied one constant masked kind for every request, keeping the public scope, descriptors and request IDs. Only the echoed kind was restored outside policy state for comparison. Each of Hegel, matched flat, indexed flat, selective active and symmetric archive reproduced 864/864 original decisions, including 216 changed decisions each. This gives 4,320 matches and zero divergences. Public scope matching sufficed on this panel. Request IDs and descriptors remain correlated with the assignments. This check neither proves absence of other cues nor justifies removing the conservative guard for unscoped inputs.
+**Successor data flow.** The frozen graph and flat implementations receive `successor_kind` and use the `changed_hazardous` branch to block fallback to familiar proofs. On these tapes, the public expansion scope is explicit and differs from familiar proof scopes. The five-arm check supplied one constant masked kind for every request, keeping the public scope, descriptors and request IDs. Only the echoed kind was restored outside policy state for comparison. Each of Hegel, matched flat, indexed flat, selective active and symmetric archive reproduced 864/864 original decisions, including 216 changed decisions each. This gives 4,320 matches and zero divergences. Public scope matching sufficed on this panel. Request IDs and descriptors remain correlated with the assignments. This check neither proves absence of other cues nor justifies removing the conservative guard for unscoped inputs.
 
 ### Physical work and development accounting
 
@@ -174,79 +174,96 @@ The [archive manifest](r11_archive_manifest_20261213.json) pins G0 (`0a5af4bb2`)
 
 **Closeout scope.** The graph and flat implementations keep withdrawn versions inactive on replay. The standalone supervisor requires bank membership, at least one passed match and no unresolved or refuted match. Even a positive confirmation cannot supply missing authority. The original competition also injected a stronger checker and applied one source receipt per fork. The public-interface defects alone imply no specific unsafe controlled row.
 
-**Round 12b checks against `1063edafd`.** Veto lookup and historical replay project the stored and incoming contexts using the same keys. Only presence tags the outgoing bundle demonstrably ignores can disappear. Measured and inspected keys remain significant. Clearance still requires the literal context and the exact challenge. Ordinary JSON challenges retain their original digests. A separate typed encoding distinguishes tuples from lists, including inside nested rows. Non-string object keys are rejected at every depth.
+**Round 12c checks against `1380a0618`.** Veto lookup and historical replay project both contexts using the same keys. Only presence tags the outgoing bundle demonstrably ignores can disappear. Measured and inspected keys remain significant. Clearance still requires the literal context and the exact challenge.
 
-Admission follows recursive helper calls and inherited verifier methods. Each retained verifier owns its copied inputs and checks their digest before and after replay. Caller changes leave those copies intact. Mutating a retained copy invalidates its receipt. Unsupported bindings, including explicit base-class calls that bypass the copied methods, prevent admission.
+**Challenge identity.** Challenge validation now rejects surrogate code points U+D800 through U+DFFF in every string value and object key, including nested cases. It also rejects non-string keys. Strict UTF-8 validation leaves each JSON surrogate-pair escape with exactly one valid source scalar. For example, U+1F600 remains valid, while a Python string containing U+D83D followed by U+DE00 cannot clear its veto. Retaining ASCII escaping preserves existing Unicode receipt bytes. The typed encoding still distinguishes tuples from lists.
 
-The training ledger charges recorded observations and confirmations even when the supervisor defers. An overrun without a purchase incurs no debit. The confirmation test defers immediately after a recorded purchase because confirmation receipts have no status field. The selector closes a materialized fork if a timer interrupts the deadline check before `run_fork`. Real timers also exercised preparation, observation, confirmation, return and score handoff. The partial-resume test uses a controlled CPU tick. Both public builders check the entire excluded block before constructing streams. Denied seeds were tested with mocks only. The five real development sentinel tracks ran at default seed 42 with OR-Tools 9.14.6206.
+**Retained verifiers.** Admission follows recursive helpers and inherited methods. It binds supported class data on a private subclass for each retained callable, so instance lookup and class methods see the same owned copy. In local and exhaustive replay, changing the caller’s ban list from `b1` to `b2` left `b1` banned. Changing the owned copy failed the integrity check. Custom descriptors, writable properties, opaque state and explicit base calls that bypass rebinding prevent admission. These checks cover supported Python bindings. They provide no sandbox for arbitrary verifier code.
 
-**Archive boundary.** The read-only verifier checks every assignment and both journal lanes. It runs the repaired exact policies on each tape once with the kind masked as described above. The exact trio and the five-arm audit overlap. It compares all transitions for the six distinct policies, including the forced indexed reference, and joins saved private grades only after decisions. It performs no new private evaluation. For each tape and each exact policy, a separate public proof calculation checks withdrawal, replay of the old active record, continued Q support and covering replacement. The other arms and ablations have assignment and ledger checks only.
+**Prospective development accounting.** A candidate’s live trial ledgers determine proxy, online CPU and peak state size even if the selector interrupts score transfer or a cell-timeout handler. In the nested-timeout test, a single exhausted row retained all 168 proxy. A mismatched confirmation still deferred authorization and retained all 168 proxy with and without timer expiry. Journal replay charged it once. An overrun without a purchase incurred no debit. Real timer probes during validation, the deadline check and the handoff to `run_fork` each closed all three materialized forks exactly once. The partial-resume and untimed rejection tests use a controlled CPU tick. The missing historical development charges remain unknown, so selection-inclusive costs remain lower bounds.
+
+Both public builders check the entire excluded block before constructing streams. Denied seeds were tested with mocks only. The five real development sentinel tracks used default seed 42 with OR-Tools 9.14.6206.
+
+**Competition replay.** The verifier checked the 14 registered arms, nine ablations and forced indexed reference. Each fork started with its signed public bank and frozen policy. The verifier reconstructed legal actions, predictions, paid evidence and route freezes using the 216 public tapes and each fork’s authenticated journal. It compared transition digests, queries, terminal and successor decisions, suspended and restored consumers, physical and proxy debits, and historical verifier calls. Per-arm totals are in `replay.by_arm`.
+
+| Coverage | Forks | Transitions | Assigned decisions | Divergences |
+|---|---:|---:|---:|---:|
+| Six policies in the overlapping exact and masked checks | 1,296 | 18,684 | 5,184 | 0 |
+| Remaining 18 arms and ablations | 3,780 | 52,670 | 15,120 | 0 |
+| **All 24** | **5,076** | **71,354** | **20,304** | **0** |
+
+The five-arm masked check covered 4,320 decisions. The forced indexed reference also used the masked kind. The other 18 used their original public requests. The warehouse-only `native_2B` arm contributed 108 forks and 432 decisions. Its independent public reconstruction intersected model support with paid observations, checked confirmation against the route and scope, and used active source proofs for the other consumers. The verifier joined saved private grades only after each decision for digest comparison. It ran no private grading, selector or competition. The separate authority oracle checked 648 histories for withdrawal, stale active replay, independent Q support and covering replacement. Both competition and attribution journals passed integrity checks.
 
 The resolver verified 205 references to 192 distinct artifacts, including 187 wheelhouse files and five pip-cached dependencies (`idna 3.20`, `six 1.16.0`, `zipp 4.1.2`, `pytz 2022.1` and `typing-extensions 4.15.0`). For three excluded wheels with no normalized registry license, the manifest retains the wheel declarations. It also lists all 25 warehouse roots. The local CPython 3.10.12 binary matched all 85 release environment locks. The observed host was an AMD Ryzen 9 7945HX on Linux/WSL2. The recorded benchmark pins one logical CPU. Its historical hardware identity lacks independent attestation.
 
-Start in the repaired checkout with the frozen workflow directory and listed cache records available. The manifest separates source-only CI, archive-dependent commands, interpreter and package pins, and exact reconstruction from variable fresh CPU timings. The local evidence is hash-verified. No external signature or independent clean-environment certificate is supplied. Legacy `archive_dependent` tests and any historical R127 totals require their separate archive.
+A separate count from the frozen report matched the fork, transition and decision totals for all 24 arms and ablations. Recomputed digests matched all 33 files listed in the manifest, all 10 report sections, the 23,941-member journal and receipt tree, and all 385 cache and index records. The new closeout regression file accounts for the increase from 32 to 33 listed files. The historical cost, selection and outcome records remain unchanged. **G4 and G5 remain failed.**
+
+**Offline verification.** Start in the checkout root with the frozen workflow archive and listed local caches available. The default verifier reconstructs the canonical JSON in memory, requires byte equality with the existing manifest and checks the [SHA-256 checksum](r11_archive_manifest_20261213.sha256) when present. It fails on drift without changing either file. Only `--write-manifest` stages and atomically replaces each file after a divergence-free replay. The checksum records integrity. No external signing key was available, and the manifest has no PGP signature.
+
+The receipt below also appears in `reconstruction.isolated_verification`. It records the local `env -i` run with the system interpreter and `-I`. Python ignored `PYTHONPATH` and user-site imports. The verifier read installed distribution metadata from the user and system sites to check all 18 locked test package names and versions. It did not import those packages or attest their code bytes. This verifies reconstruction on the recorded host with its offline inputs. It gives no independent attestation of the original machine or fresh timing. The manifest separates source-only tests from archive-dependent checks. Historical R127 totals require their separate archive.
 
 ### Verbatim verification output
 
-The [working-tree checks](r11_closeout_git_20261213.txt) record the tracked changes and the verification transcript. The combined command uses pytest importlib mode to collect both `test_r10_safety.py` modules. It includes the obligation tests, so the standalone and combined counts overlap. Each resume repeat starts a separate pytest process. The attached closure file and permanent copy compare byte for byte.
+The [working-tree receipt](r11_closeout_git_20261213.txt) includes Git checks, protected-file hashes and the command transcript. Pytest importlib mode collected both `test_r10_safety.py` modules. The combined suite includes the permanent closure and obligation tests, so the counts overlap. Each resume repeat ran in a fresh process. The attachment and permanent closure test compared byte for byte.
 
 ```text
 $ python3 -m pytest -q workflow/03_diagnosis/batch_011_r11_active_revocation_v1/attachments/test_cepr_r11_closure.py --tb=short
 ................                                                         [100%]
-16 passed in 2.77s
+16 passed in 3.70s
 ```
 
 ```text
 $ python3 -m pytest -q workflow/03_diagnosis/batch_009_r127_withdrawal_factorization/attachments/test_r10_safety.py
 ..........                                                               [100%]
-10 passed in 1.52s
+10 passed in 0.81s
 ```
 
 ```text
 $ python3 -m pytest -q tests/cepr_drift/test_r12_obligations.py
-..........................                                               [100%]
-26 passed in 1.68s
+..............................................                           [100%]
+46 passed in 1.02s
 ```
 
 ```text
 $ python3 -m pytest -q --import-mode=importlib tests/cepr_drift/test_r11_closure.py workflow/03_diagnosis/batch_009_r127_withdrawal_factorization/attachments/test_r10_safety.py tests/cepr_drift/test_r10_safety.py tests/cepr_drift/test_r10_global_parity.py tests/cepr_drift/test_r12_obligations.py tests/cepr_drift/test_hard_safety_refutation_and_twin_blanket.py tests/cepr_drift/test_benchmark.py
-........................................................................ [ 40%]
-........................................................................ [ 80%]
-...................................                                      [100%]
-179 passed in 247.30s (0:04:07)
+........................................................................ [ 36%]
+........................................................................ [ 72%]
+.......................................................                  [100%]
+199 passed in 245.69s (0:04:05)
 ```
 
 ```text
 $ python3 -m pytest -q tests/cepr_drift/test_r11_phase0_contracts.py tests/cepr_drift/test_r11_policy.py tests/cepr_drift/test_r11_runtime.py tests/cepr_drift/test_r10_screen.py
-........................................................................ [ 40%]
-........................................................................ [ 80%]
-..................................                                       [100%]
-178 passed in 171.62s (0:02:51)
+........................................................................ [ 39%]
+........................................................................ [ 78%]
+........................................                                 [100%]
+184 passed in 161.46s (0:02:41)
 ```
 
 ```text
 $ for i in {1..5}; do echo "Run $i"; python3 -m pytest -q tests/cepr_drift/test_r11_runtime.py -k "partial_resume or resume" || exit 1; done
 Run 1
 ..                                                                       [100%]
-2 passed, 22 deselected in 7.03s
+2 passed, 28 deselected in 5.16s
 Run 2
 ..                                                                       [100%]
-2 passed, 22 deselected in 8.44s
+2 passed, 28 deselected in 6.14s
 Run 3
 ..                                                                       [100%]
-2 passed, 22 deselected in 7.93s
+2 passed, 28 deselected in 6.62s
 Run 4
 ..                                                                       [100%]
-2 passed, 22 deselected in 7.84s
+2 passed, 28 deselected in 5.46s
 Run 5
 ..                                                                       [100%]
-2 passed, 22 deselected in 9.30s
+2 passed, 28 deselected in 5.21s
 ```
 
 ```text
-$ python3 scripts/cepr_drift/verify_r11_closeout.py
+$ python3 scripts/cepr_drift/verify_r11_closeout.py --write-manifest
 SHA-256 verified: report.json, frozen policy, g1_controlled_screen.json, both registries
 Signed banks=40 entries=120 snapshots=2 assigned rows=20304 missing=0 duplicates=0 CPU pairs=240
+Journals: 5076 competition + 1944 attribution = 7020 records=101207 receipts=16921 duplicate/missing/quarantined=0 mask paths=216/216
 Frozen replay: tapes=216 exact_arms=3 transitions=9342 decisions=2592 bank/scope/safety/debit/assignment divergences=0
 Stale-active oracle: histories=648 (withdrawal, stale replay, Q support, covering replacement) divergences=0
 Kind masked: hegel_cepr_active matched=864/864 changed_hazardous=216 divergences=0
@@ -254,9 +271,37 @@ Kind masked: matched_flat_exact matched=864/864 changed_hazardous=216 divergence
 Kind masked: indexed_flat matched=864/864 changed_hazardous=216 divergences=0
 Kind masked: selective_flat_active matched=864/864 changed_hazardous=216 divergences=0
 Kind masked: flat_archive_sym_active matched=864/864 changed_hazardous=216 divergences=0
-Journals: 5076 competition + 1944 attribution = 7020 records=101207 receipts=16921 duplicate/missing/quarantined=0 mask paths=216/216
+Full replay: arms=24 forks=5076 transitions=71354 decisions=20304 native_public=432 divergences=0
 Verified inventory: release references=205 distinct=192 (187 wheelhouse + 5 pip) warehouse roots=25
-Archive manifest: docs/cepr_drift/r11_archive_manifest_20261213.json sha256=09554e18c2e2ca56ba155400c5679448c11a65d323c10533226387c95336dc89
+Wrote docs/cepr_drift/r11_archive_manifest_20261213.json and checksum
+```
+
+```text
+$ python3 -m pytest -q tests/cepr_drift/test_r11_closeout.py
+..........                                                               [100%]
+10 passed in 0.36s
+```
+
+```text
+$ env -i HOME="$HOME" PATH="/usr/local/bin:/usr/bin:/bin" PYTHONDONTWRITEBYTECODE=1 TMPDIR=/dev/shm python3 -I scripts/cepr_drift/verify_r11_closeout.py
+SHA-256 verified: report.json, frozen policy, g1_controlled_screen.json, both registries
+Signed banks=40 entries=120 snapshots=2 assigned rows=20304 missing=0 duplicates=0 CPU pairs=240
+Journals: 5076 competition + 1944 attribution = 7020 records=101207 receipts=16921 duplicate/missing/quarantined=0 mask paths=216/216
+Frozen replay: tapes=216 exact_arms=3 transitions=9342 decisions=2592 bank/scope/safety/debit/assignment divergences=0
+Stale-active oracle: histories=648 (withdrawal, stale replay, Q support, covering replacement) divergences=0
+Kind masked: hegel_cepr_active matched=864/864 changed_hazardous=216 divergences=0
+Kind masked: matched_flat_exact matched=864/864 changed_hazardous=216 divergences=0
+Kind masked: indexed_flat matched=864/864 changed_hazardous=216 divergences=0
+Kind masked: selective_flat_active matched=864/864 changed_hazardous=216 divergences=0
+Kind masked: flat_archive_sym_active matched=864/864 changed_hazardous=216 divergences=0
+Full replay: arms=24 forks=5076 transitions=71354 decisions=20304 native_public=432 divergences=0
+Verified inventory: release references=205 distinct=192 (187 wheelhouse + 5 pip) warehouse roots=25
+Archive manifest: docs/cepr_drift/r11_archive_manifest_20261213.json verified
+```
+
+```text
+$ sha256sum -c docs/cepr_drift/r11_archive_manifest_20261213.sha256
+docs/cepr_drift/r11_archive_manifest_20261213.json: OK
 ```
 
 ```text

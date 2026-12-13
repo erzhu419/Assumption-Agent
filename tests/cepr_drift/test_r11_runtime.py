@@ -915,9 +915,39 @@ def test_training_terminal_decision_charges_only_recorded_purchases(monkeypatch,
     assert trial.ledger.diagnostic_online_cpu_sec == len(expected) / 1024
 
 
+def test_paid_rejected_confirmation_stays_deferred_on_journal_replay(tmp_path, monkeypatch):
+    from scripts.cepr_drift import run_r10
+
+    adapter = DevAdapter(RELEASE)
+    bank, summary = adapter.build_neutral_bank("dev-0")
+    confirm = DevPort.confirm
+    monkeypatch.setattr(DevPort, "confirm", lambda port: replace(confirm(port), scope_hash="other"))
+    sessions = []
+    charge = run_r10._Session._charge
+
+    def charged(session, receipt, kind, usage, elapsed):
+        charge(session, receipt, kind, usage, elapsed)
+        if kind == "confirm":
+            sessions.append(session)
+
+    monkeypatch.setattr(run_r10._Session, "_charge", charged)
+    for _ in range(2):
+        fork = run_r10._materialize(adapter, bank, ("genuine", "informative"), H)
+        with pytest.raises(pf.PreflightPhaseError, match="confirmation changed"):
+            run_r10.run_fork(fork, bank, summary, H, journal_dir=tmp_path)
+        session, = sessions
+        sessions.clear()
+        supervisor = session.supervisor
+        assert supervisor.state.phase == "DEFER" and not supervisor.terminal_decision.execution_authorized
+        assert supervisor.state.confirmation_receipt.scope_hash == "other" != supervisor.state.frozen_scope_hash
+        assert session.ledger.finalize_summary().post_checkpoint_proxy_cost == supervisor.state.budget.proxy_spent == 168
+        assert adapter.calls["confirm"] == 1
+
+
 @pytest.mark.skipif(not hasattr(signal, "ITIMER_PROF"), reason="requires the Linux selector timer")
 @pytest.mark.parametrize("stage", ("observe", "invalid_observe", "confirm", "return_home", "pre_run_fork",
-                                   "cell_transfer", "family_transfer"))
+                                   "cell_transfer", "family_transfer", "materialize_validation", "run_handoff",
+                                   "rejected_confirm", "timed_rejection", "nested_timeout"))
 def test_selector_signal_conserves_in_flight_and_completed_debits(monkeypatch, stage):
     """Interrupt real purchases and both sides of the development score handoff."""
     from cepr_drift import active_baselines as comp
@@ -946,13 +976,22 @@ def test_selector_signal_conserves_in_flight_and_completed_debits(monkeypatch, s
             if stage == "invalid_observe" and kind == "observe":
                 delay()
                 return replace(receipt, status="invalid")
+            if stage in ("rejected_confirm", "timed_rejection") and kind == "confirm":
+                if stage == "timed_rejection":
+                    delay()
+                return replace(receipt, scope_hash="other")
             if stage == kind:
                 delay()
             return receipt
 
         monkeypatch.setattr(DevPort, name, purchase)
 
-    if stage == "return_home":
+    if stage == "rejected_confirm":
+        # A fast rejection can fit inside one process-clock tick. Keep the
+        # real SIGPROF clock for all interruption cases.
+        ticks = count()
+        monkeypatch.setattr(run_r10, "_cpu", lambda: next(ticks) / 1024)
+    elif stage == "return_home":
         def home(port):
             port.returned = True
             charged.append(112)
@@ -962,6 +1001,26 @@ def test_selector_signal_conserves_in_flight_and_completed_debits(monkeypatch, s
         monkeypatch.setattr(DevPort, "return_steps", lambda port: 0 if getattr(port, "returned", False) else 2,
                             raising=False)
         monkeypatch.setattr(DevPort, "return_home", home, raising=False)
+    elif stage == "nested_timeout":
+        def expire_cell(session):
+            with session._online():
+                delay()  # Exhaust the cell after two observations and confirmation.
+
+        class CellTimeout(TimeoutError):
+            def __getattribute__(self, name):
+                if name == "partial_score":
+                    delay()  # Expire the selector inside the cell timeout handler.
+                return super().__getattribute__(name)
+
+        monkeypatch.setattr(run_r10._Session, "_successors", expire_cell)
+        monkeypatch.setattr(run_r10, "TimeoutError", CellTimeout, raising=False)
+    elif stage == "materialize_validation":
+        def attribute(fork, name):
+            if name == "withdrawal_level" and adapter.calls["fork"] == 3 and not interrupted:
+                delay()
+            return object.__getattribute__(fork, name)
+
+        monkeypatch.setattr(DevFork, "__getattribute__", attribute)
     elif stage == "pre_run_fork":
         cpu = run_r10._cpu
 
@@ -972,12 +1031,15 @@ def test_selector_signal_conserves_in_flight_and_completed_debits(monkeypatch, s
             return cpu()
 
         monkeypatch.setattr(run_r10, "_cpu", deadline_check)
-    elif stage == "cell_transfer":
+    elif stage in ("run_handoff", "cell_transfer"):
         run = run_r10.run_fork
 
         def handoff(*args, **kwargs):
+            if stage == "run_handoff" and adapter.calls["fork"] == 3:
+                delay()
             result = run(*args, **kwargs)
-            delay()
+            if stage == "cell_transfer":
+                delay()
             return result
 
         monkeypatch.setattr(run_r10, "run_fork", handoff)
@@ -1003,7 +1065,15 @@ def test_selector_signal_conserves_in_flight_and_completed_debits(monkeypatch, s
 
     result = run_r10._select_domain(adapter, roster, banks)["indexed_flat"]
     row, = result["evaluated"]
-    assert interrupted == [stage] and charged
-    assert row["status"] == "exhausted" and result["exhausted"] and result["winner"] is None
+    if stage == "rejected_confirm":
+        assert not interrupted and row["status"] == "failed" and "PreflightPhaseError" in row["error"]
+    else:
+        assert interrupted == [stage] * (2 if stage == "nested_timeout" else 1)
+        assert row["status"] == "exhausted" and result["exhausted"]
+    if stage in ("nested_timeout", "timed_rejection", "rejected_confirm"):
+        assert row["total_proxy"] == 168 and row["cpu_sec"] > 0 and row["state_bytes"] > 0
+    if stage in ("materialize_validation", "pre_run_fork", "run_handoff"):
+        assert adapter.calls["fork"] == 3
+    assert result["winner"] is None and charged
     assert row["total_proxy"] == sum(charged)
     assert adapter.calls["fork"] == adapter.calls["close"]

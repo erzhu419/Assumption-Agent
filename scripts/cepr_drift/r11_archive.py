@@ -33,7 +33,10 @@ COMMITS = {
 H = "hegel_cepr_active"
 FORCED = "indexed_flat_forced_to_H_policy"
 REFS = ("matched_flat_exact", FORCED)
+LABELS = (*pf.ACTIVE_ARMS, *pf.ACTIVE_ABLATIONS, FORCED)
 ADAPTERS = (release_preflight, warehouse_preflight)
+CLEAN_COMMAND = ('env -i HOME="$HOME" PATH="/usr/local/bin:/usr/bin:/bin" PYTHONDONTWRITEBYTECODE=1 '
+                 'TMPDIR=/dev/shm python3 -I scripts/cepr_drift/verify_r11_closeout.py')
 
 
 def require(condition, problem):
@@ -58,6 +61,7 @@ def open_archive():
         "cepr_drift/suites/op_plan.py", "cepr_drift/suites/rule_repo.py",
         "scripts/cepr_drift/run_r10.py", "scripts/cepr_drift/verify_r11_closeout.py",
         "scripts/cepr_drift/r11_archive.py", "scripts/cepr_drift/r11_inventory.py",
+        "tests/cepr_drift/test_r11_closeout.py",
         "tests/cepr_drift/test_r11_closure.py", "tests/cepr_drift/test_r12_obligations.py",
         "tests/cepr_drift/test_r11_policy.py", "tests/cepr_drift/test_r11_runtime.py",
         "tests/cepr_drift/test_r11_phase0_contracts.py", "tests/cepr_drift/test_benchmark.py",
@@ -117,8 +121,7 @@ def assignments(report, manifest):
     banks = load_banks(report)
     families = {(r["domain"], r["family_id"]) for r in report["assignments"]}
     cells = {(*f, w, d) for f, w, d in product(families, pf.WITHDRAWAL_LEVELS, pf.DIAGNOSTIC_LEVELS)}
-    labels = (*pf.ACTIVE_ARMS, *pf.ACTIVE_ABLATIONS, FORCED)
-    slots = {(*c, a) for c in cells for a in labels if a != "native_2B" or c[0] == "warehouse_preflight"}
+    slots = {(*c, a) for c in cells for a in LABELS if a != "native_2B" or c[0] == "warehouse_preflight"}
     for name in ("public_transcripts", "attribution", "governance"):
         require(len(report[name]) == 216 and {cell(t) for t in report[name]} == cells, name)
     forks = {(*cell(f), f["arm_id"]): f for f in report["forks"]}
@@ -159,6 +162,14 @@ def assignments(report, manifest):
     return banks, forks, rows
 
 
+def frozen_policy(choices, label):
+    ablation = label if label in pf.ACTIVE_ABLATIONS else "none"
+    arm = H if ablation != "none" else label
+    return arm, dict(candidate=choices.get(arm, {}).get("winner"), ablation_id=ablation,
+                     fixed_order=choices["fixed_order"]["fixed_acquisition"]["order"]
+                     if label == "fixed_acquisition" else [], forced_order=None, forced_rule=None)
+
+
 def _expected_ledgers(report, banks, forks):
     """Index even zero-purchase forks by the complete public intervention."""
     slots = {}
@@ -170,14 +181,8 @@ def _expected_ledgers(report, banks, forks):
         slots[key] = ledger, banks[c[:2]].bank_sha256, receipts[c]
 
     for key, fork in forks.items():
-        label = key[-1]
-        ablation = label if label in pf.ACTIVE_ABLATIONS else "none"
-        arm = H if ablation != "none" else label
-        choices = report["selection"][key[0]]
-        spec = dict(candidate=choices.get(arm, {}).get("winner"), ablation_id=ablation, source_refit=False,
-                    fixed_order=choices["fixed_order"]["fixed_acquisition"]["order"]
-                    if label == "fixed_acquisition" else [], forced_order=None, forced_rule=None)
-        add("competition", key[:-1], arm, spec, fork["ledger"])
+        arm, spec = frozen_policy(report["selection"][key[0]], key[-1])
+        add("competition", key[:-1], arm, dict(spec, source_refit=False), fork["ledger"])
     for item in report["attribution"]:
         for group in item["matrix"].values():
             for trial in group:
@@ -204,8 +209,9 @@ def _verify_delivery(journal, debit, prefix, index, files):
         cls, delta = pf.ReturnReceipt, {}
     else:
         cls, delta = pf.ObservationReceipt, {"acquisitions_left": -1}
-    journal.authenticate_delivery(record.position, cls(**authority["receipt"]), delta)
-    return record.request_hash
+    receipt = cls(**authority["receipt"])
+    journal.authenticate_delivery(record.position, receipt, delta)
+    return record.request_hash, receipt
 
 
 def verify_journals(report, manifest, banks, forks):
@@ -214,6 +220,7 @@ def verify_journals(report, manifest, banks, forks):
 
     expected = _expected_ledgers(report, banks, forks)
     files, paths, lanes, records = {}, {}, Counter(), 0
+    evidence = {}
     for path in sorted(JOURNALS.glob("*.jsonl")):
         raw = path.read_bytes()
         require(raw.endswith(b"\n"), f"torn journal {path.name}")
@@ -239,7 +246,12 @@ def verify_journals(report, manifest, banks, forks):
             require(len(journal._records) == len(debits) and not journal.has_quarantined_positions()
                     and journal.total_proxy_debits() == ledger["post_checkpoint_proxy_cost"], path.name)
             prefix = pf.PROTOCOL_NAME, path.stem, family, "/".join(c[2:]), label
-            requests = [_verify_delivery(journal, d, prefix, i, files) for i, d in enumerate(debits)]
+            deliveries = [_verify_delivery(journal, d, prefix, i, files) for i, d in enumerate(debits)]
+            if lane == "competition":
+                freeze = journal.get_freeze(prefix)
+                frozen = (pf.FreezeReceipt(freeze["artifact_hash"], freeze["scope_hash"],
+                                           freeze["state_hash"], True) if freeze else None)
+                evidence[(*c, label)] = frozen, tuple(receipt for _, receipt in deliveries)
             accounting = journal.get_fork_accounting(prefix)
             if accounting is None:
                 require(not debits, f"missing purchase accounting {path.name}")
@@ -247,10 +259,11 @@ def verify_journals(report, manifest, banks, forks):
                 require(not accounting["exhausted"] and accounting["purchase_cpu_sec"] ==
                         {d.purchase_key: d.online_cpu_sec for d in debits}, f"accounting drift {path.name}")
         if lane == "competition" and label in (H, "mask_after_payment"):
-            paths[c, label] = requests
+            paths[c, label] = [request for request, _ in deliveries]
         lanes[lane] += 1
     count = len(files) - sum(lanes.values())
-    require(not expected and lanes == {"competition": 5076, "attribution": 1944} and records == 101207
+    require(not expected and evidence.keys() == forks.keys()
+            and lanes == {"competition": 5076, "attribution": 1944} and records == 101207
             and count == 16921 and len(list(JOURNALS.glob("*.receipt"))) == count, "archive coverage")
     require(len(paths) == 432 and all(requests == paths[c, "mask_after_payment"]
                                      for (c, label), requests in paths.items() if label == H), "mask mismatch")
@@ -262,6 +275,7 @@ def verify_journals(report, manifest, banks, forks):
                                     format="Canonical JSON map of .jsonl and .receipt basenames to SHA-256 hex")
     print(f"Journals: {lanes['competition']} competition + {lanes['attribution']} attribution = {sum(lanes.values())} "
           f"records={records} receipts={count} duplicate/missing/quarantined=0 mask paths=216/216")
+    return evidence
 
 
 def _template_reconstruction(selection):
@@ -365,17 +379,19 @@ def summarize(report, manifest, forks):
     manifest["reconstruction"] = dict(
         prerequisites="From the repaired checkout root with the listed interpreter, locked dependencies, local "
                       "workflow artifacts and listed caches restored. No network, selector, scoring or competition.",
-        frozen_archive=["python3 scripts/cepr_drift/verify_r11_closeout.py",
-                        "sha256sum docs/cepr_drift/r11_archive_manifest_20261213.json"],
+        frozen_archive=[CLEAN_COMMAND, "sha256sum -c docs/cepr_drift/r11_archive_manifest_20261213.sha256"],
+        regenerate="python3 scripts/cepr_drift/verify_r11_closeout.py --write-manifest",
         source_only=["python3 -m pytest -q -m 'not archive_dependent' tests/cepr_drift/test_r10_safety.py "
                      "tests/cepr_drift/test_r10_global_parity.py tests/cepr_drift/test_r11_closure.py "
                      "tests/cepr_drift/test_r12_obligations.py tests/cepr_drift/test_r11_phase0_contracts.py "
-                     "tests/cepr_drift/test_r11_policy.py"],
+                     "tests/cepr_drift/test_r11_policy.py tests/cepr_drift/test_r11_closeout.py"],
         archive_tests=["python3 -m pytest -q tests/cepr_drift/test_r11_runtime.py tests/cepr_drift/test_r10_screen.py",
                        "python3 -m pytest -q --import-mode=importlib " + str((SAFETY / "test_r10_safety.py").relative_to(ROOT))
                        + " tests/cepr_drift/test_r10_safety.py"],
         limits="Replays public choices and joins historical verdicts. Recorded CPU pairs and order are locked. "
-               "Fresh timing varies. Machine fields describe this verification host. No original signing key, "
-               "clean-room certificate or recoverable interrupted development journals. Legacy archive_dependent "
+               "Fresh timing varies. The isolated receipt describes this verification host and local offline "
+               "inputs. SHA-256 checks integrity only. No external signing key or PGP signature is available. "
+               "Missing historical development charges are unrecoverable. Selection costs remain lower bounds. "
+               "Legacy archive_dependent "
                "tests and any historical R127 totals require a separate archive.",
     )

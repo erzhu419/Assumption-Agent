@@ -1268,16 +1268,29 @@ def select_arm_policy_on_dev(arm_id, families, candidates, evaluate, *, fit_leav
         signal.setitimer(signal.ITIMER_PROF, available)
         return available
 
+    def reconcile():
+        nonlocal measured
+        if ledgers:
+            # A family score may have been transferred in part or in full.
+            # Replacement is idempotent even if SIGPROF interrupted this step.
+            charges = [ledger.finalize_summary() for ledger in ledgers]
+            row["total_proxy"] = sum(c.post_checkpoint_proxy_cost for c in charges)
+            row["cpu_sec"] = sum(c.post_checkpoint_online_cpu_sec for c in charges)
+            row["state_bytes"] = max(row["state_bytes"], max(c.peak_state_bytes for c in charges))
+            measured = prior_cpu + row["cpu_sec"]
+
+    active = False
     handler = signal.signal(signal.SIGPROF, expired)
     old_timer = signal.setitimer(signal.ITIMER_PROF, cpu_limit)
     try:
         os.sched_setaffinity(0, {min(affinity)})
         for candidate in candidates:
-            row = dict(candidate=dict(candidate), status="ok", state_bytes=0,
-                       **dict.fromkeys(metrics, 0))
-            rows.append(row)
             prior_cpu = measured
             ledgers = []
+            row = dict(candidate=dict(candidate), status="exhausted", state_bytes=0,
+                       **dict.fromkeys(metrics, 0))
+            active = True
+            rows.append(row)
             try:
                 remaining()
                 if candidate["strategy"] == "feedback" and fit_leaves is not None:
@@ -1304,6 +1317,24 @@ def select_arm_policy_on_dev(arm_id, families, candidates, evaluate, *, fit_leav
                         raise MemoryError("serialized state exhausted")
                     if elapsed() > cpu_limit:
                         raise TimeoutError("development CPU exhausted")
+                row["status"] = "ok"
+            except (SealedSeedError, *fatal_errors):
+                raise
+            except (MemoryError, TimeoutError) as exc:
+                row.update(status="exhausted", error=str(exc))
+                exhausted = True
+                partial = getattr(exc, "partial_score", None)
+                if isinstance(partial, Mapping):
+                    measured += float(partial.get("cpu_sec", 0.0))
+                    for name in metrics:
+                        row[name] += partial.get(name, 0)
+                    row["state_bytes"] = max(row["state_bytes"], int(partial.get("state_bytes", 0)))
+            except Exception as exc:
+                row.update(status="failed", error=f"{type(exc).__name__}: {exc}")
+            finally:
+                reconcile()
+            active = False
+            if row["status"] == "ok":
                 rank = (row["hard_failures"], -row["strict_useful_reuses"], -row["strict_completions"],
                         row["total_proxy"], row["cpu_sec"], candidate["policy_id"])
                 strategy = candidate["strategy"]
@@ -1313,34 +1344,20 @@ def select_arm_policy_on_dev(arm_id, families, candidates, evaluate, *, fit_leav
                 for name in pools:
                     if name not in best or rank < best[name][0]:
                         best[name] = (rank, candidate)
-            except (SealedSeedError, *fatal_errors):
-                raise
-            except (MemoryError, TimeoutError) as exc:
-                partial = getattr(exc, "partial_score", None)
-                if isinstance(partial, Mapping):
-                    measured += float(partial.get("cpu_sec", 0.0))
-                    for name in metrics:
-                        row[name] += partial.get(name, 0)
-                    row["state_bytes"] = max(row["state_bytes"], int(partial.get("state_bytes", 0)))
-                row.update(status="exhausted", error=str(exc))
-                exhausted = True
-            except Exception as exc:
-                row.update(status="failed", error=f"{type(exc).__name__}: {exc}")
-            finally:
-                if ledgers and row["status"] != "ok":
-                    # A partially transferred family may already be included
-                    # in row. Replace its candidate totals, never add a delta.
-                    charges = [ledger.finalize_summary() for ledger in ledgers]
-                    row["total_proxy"] = sum(c.post_checkpoint_proxy_cost for c in charges)
-                    row["cpu_sec"] = sum(c.post_checkpoint_online_cpu_sec for c in charges)
-                    row["state_bytes"] = max(row["state_bytes"], max(c.peak_state_bytes for c in charges))
-                    measured = prior_cpu + row["cpu_sec"]
             if elapsed() >= cpu_limit:
                 exhausted = True
                 break
     except TimeoutError as exc:
         exhausted = True
-        rows.append(dict(candidate=None, status="exhausted", error=str(exc)))
+        if active:
+            # Selector expiration can interrupt a cell timeout handler or
+            # its finally block. Finish the same row after the one-shot timer.
+            row.update(status="exhausted", error=str(exc))
+            reconcile()
+            if not rows or rows[-1] is not row:
+                rows.append(row)
+        elif not rows:
+            rows.append(dict(candidate=None, status="exhausted", error=str(exc)))
     finally:
         signal.setitimer(signal.ITIMER_PROF, 0)
         signal.signal(signal.SIGPROF, handler)

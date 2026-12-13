@@ -4,16 +4,15 @@ from dataclasses import asdict
 from email import policy
 from email.parser import BytesParser
 from hashlib import sha256
-from importlib.metadata import distribution
+from importlib.metadata import distributions
 from io import BytesIO
 import json
 import os
 from pathlib import Path
 import platform
+import site
 import sys
 from zipfile import ZipFile
-
-from packaging.requirements import Requirement
 
 from cepr_drift import release_registry as releases, warehouse_roots as roots
 from cepr_drift.family_registry import FrozenFamilyRegistry
@@ -24,6 +23,14 @@ from cepr_drift.seal import assert_not_sealed_manifest
 PHASES = ("development", "controlled", "conditional_canary", "reserve")
 PIP_DEPS = {"idna": "3.20", "six": "1.16.0", "zipp": "4.1.2",
             "pytz": "2022.1", "typing-extensions": "4.15.0"}
+# Complete test dependency lock recorded in the Round 12b manifest.
+PACKAGE_LOCK = (
+    "absl-py==2.1.0", "exceptiongroup==1.3.1", "immutabledict==4.3.1",
+    "iniconfig==2.3.0", "numpy==2.2.6", "ortools==9.14.6206", "packaging==24.2",
+    "pandas==2.3.1", "pluggy==1.6.0", "protobuf==6.31.1", "pygments==2.20.0",
+    "pytest==9.0.3", "python-dateutil==2.9.0.post0", "pytz==2022.1", "six==1.16.0",
+    "tomli==2.4.1", "typing-extensions==4.15.0", "tzdata==2026.1",
+)
 
 
 def _cached(path):
@@ -154,18 +161,15 @@ def _warehouse_inventory():
 
 
 def _package_lock():
-    pending = ["ortools", "pytest", "packaging"]
-    lock = {}
-    while pending:
-        name = pending.pop()
-        if name in lock:
-            continue
-        dist = distribution(name)
-        lock[name] = dist.version
-        for req in map(Requirement, dist.requires or ()):
-            if req.marker is None or req.marker.evaluate():
-                pending.append(releases.normalize(req.name))
-    return [f"{name}=={lock[name]}" for name in sorted(lock)]
+    """Read distribution metadata in test-environment order, even under -I."""
+    paths = [site.getusersitepackages(), *site.getsitepackages()]
+    for pin in PACKAGE_LOCK:
+        name, version = pin.split("==")
+        dist = next(distributions(name=name, path=paths), None)
+        if (dist is None or releases.normalize(dist.metadata.get("Name", "")) != name
+                or dist.version != version):
+            raise ValueError(f"missing or changed package metadata for {pin}")
+    return list(PACKAGE_LOCK)
 
 
 def inventory(manifest):
@@ -181,6 +185,9 @@ def inventory(manifest):
         python=dict(path=str(binary), sha256=digest, implementation=platform.python_implementation(),
                     version=sys.version, release_environment_locks_verified=85),
         package_lock=_package_lock(),
+        package_verification="Checked the 18 locked test distributions by name and version in installed metadata, "
+                             "searching the user site before system sites. The isolated verifier does not add "
+                             "these paths to sys.path, import the test packages or attest their code bytes.",
         observed_hardware=dict(platform=platform.platform(), model=cpu.get("model name"),
                                logical_cpus=os.cpu_count(), cores_per_socket=cpu.get("cpu cores"),
                                allowed_cpus=sorted(os.sched_getaffinity(0))),
