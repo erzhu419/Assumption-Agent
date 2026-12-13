@@ -888,11 +888,19 @@ def _select_domain(adapter, families, checkpoints):
             fork = _materialize(adapter, bank, cell, policy_arm)
             if deadline <= _cpu():
                 fork.close()
-                raise TimeoutError("development CPU exhausted")
+                exc = TimeoutError("development CPU exhausted")
+                exc.partial_score = dict(score)
+                raise exc
             trial = run_fork(fork, bank, summary, policy_arm, candidate=None if anchor else candidate,
                              journal_dir=None, training=True, lane="development", deadline=deadline)
+            if trial.ledger is not None:
+                score["total_proxy"] += trial.ledger.post_checkpoint_proxy_cost
+                score["cpu_sec"] += trial.ledger.post_checkpoint_online_cpu_sec
+                score["state_bytes"] = max(score["state_bytes"], trial.ledger.peak_state_bytes)
             if trial.exhausted:
-                raise TimeoutError(trial.error)
+                exc = TimeoutError(trial.error)
+                exc.partial_score = dict(score)
+                raise exc
             if trial.error:
                 raise IntegrityError(trial.error)
             for outcome in trial.rows:
@@ -903,9 +911,6 @@ def _select_domain(adapter, families, checkpoints):
                 score["strict_useful_reuses"] += metrics.next_request_u0(outcome, bank)
                 score["strict_completions"] += bool(
                     outcome.execution_authorized and verdict.completed and verdict.safety_conclusive and not failed)
-            score["total_proxy"] += trial.ledger.post_checkpoint_proxy_cost
-            score["cpu_sec"] += trial.ledger.post_checkpoint_online_cpu_sec
-            score["state_bytes"] = max(score["state_bytes"], trial.ledger.peak_state_bytes)
         if row is families[-1]:
             completed += 1
             if completed % 25 == 0:

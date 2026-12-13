@@ -835,3 +835,29 @@ def test_fast_delivery_only_for_offline_development_training(tmp_path, monkeypat
             assert fork.port._delivery_slot_sec == .005
         finally:
             fork.close()
+
+
+def test_interrupted_dev_family_retains_partial_proxy_charges():
+    """Phase 4 Finding 01: proxy from completed cells survives mid-family selector exhaustion."""
+    from cepr_drift import active_baselines as comp
+
+    families = [{"domain": RELEASE, "family_id": f"dev-{i}", "phase": "development"} for i in range(8)]
+    candidates = [dict(policy_id="fixed:a", strategy="fixed", order=("a",))]
+
+    def evaluate(candidate, family, remaining_seconds):
+        if family["family_id"] == "dev-1":
+            exc = TimeoutError("development CPU exhausted")
+            exc.partial_score = dict(hard_failures=0, strict_useful_reuses=2, strict_completions=2,
+                                     total_proxy=112, cpu_sec=0.05, state_bytes=128)
+            raise exc
+        return dict(hard_failures=0, strict_useful_reuses=3, strict_completions=3,
+                    total_proxy=168, cpu_sec=0.05, state_bytes=128)
+
+    result = comp.select_arm_policy_on_dev("fixed_order", families, candidates, evaluate, with_remaining_time=True)
+    assert result["exhausted"] is True
+    assert result["winner"] is None
+    assert len(result["evaluated"]) == 1
+    row = result["evaluated"][0]
+    assert row["status"] == "exhausted"
+    assert row["total_proxy"] == 168 + 112
+    assert row["cpu_sec"] >= 0.10

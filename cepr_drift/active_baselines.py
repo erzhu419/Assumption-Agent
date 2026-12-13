@@ -1291,6 +1291,12 @@ def select_arm_policy_on_dev(arm_id, families, candidates, evaluate, *, fit_leav
             except (SealedSeedError, *fatal_errors):
                 raise
             except (MemoryError, TimeoutError) as exc:
+                partial = getattr(exc, "partial_score", None)
+                if isinstance(partial, Mapping):
+                    measured += float(partial.get("cpu_sec", 0.0))
+                    for name in metrics:
+                        row[name] += partial.get(name, 0)
+                    row["state_bytes"] = max(row["state_bytes"], int(partial.get("state_bytes", 0)))
                 row.update(status="exhausted", error=str(exc))
                 exhausted = True
             except Exception as exc:
