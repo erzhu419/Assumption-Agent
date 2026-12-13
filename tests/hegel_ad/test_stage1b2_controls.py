@@ -103,6 +103,25 @@ def test_cold_parent_and_previous_backup_expiry(method):
         parent.observe(packet)
 
 
+def test_evaluator_counts_witnesses_on_identical_cold_prefixes():
+    episodes = {method: c.run_episode(make(method), world("same", "low_mu_box"))
+                for method in (c.BASE, *NEW, c.BAYES)}
+    parent = episodes[c.BASE]
+    counts = parent["one_step_witness_ticks"]
+    assert counts["full_grid"]["observational"] == parent["ticks"]
+    assert counts["full_grid"]["safe"] >= counts["full_grid"]["decision_relevant"] > 0
+    assert counts["active_set"] == dict(observational=0, safe=0, decision_relevant=0)
+    assert counts["eligible_path2"] == counts["executed_probes"] == 0
+    for method in NEW:
+        assert episodes[method]["commands_sha256"] == parent["commands_sha256"]
+        assert episodes[method]["one_step_witness_ticks"] == counts
+
+    bayes = episodes[c.BAYES]["one_step_witness_ticks"]
+    assert bayes["full_grid"] == bayes["active_set"]
+    assert bayes["active_set"]["decision_relevant"] > bayes["eligible_path2"] == 6
+    assert bayes["executed_probes"] == episodes[c.BAYES]["probes"] == 1
+
+
 @pytest.mark.parametrize("method", NEW)
 def test_no_installation_during_unfinished_episode(method):
     policy = make(method)
@@ -219,6 +238,8 @@ def test_single_support_arms_and_unexercised_flags(monkeypatch):
         assert flags[arm]["unexercised_in_single_support"]
         assert row["methods"][arm]["warm"] == row["methods"][c.HEGEL]["warm"]
     assert flags[c.A3]["branch_events"] == 0
+    assert flags[c.A3]["mechanism_tested"] == (
+        "Hegel-No-Guard (context guard disabled; branch construction retained)")
     assert flags[c.A4]["events"] == 1
     assert flags[c.A1]["nominal"]["always_trigger_rate"] == 1.
     assert flags[c.A1]["shifted"]["always_trigger_rate"] == 1.
@@ -255,6 +276,25 @@ def test_a2_bypasses_rejection_but_honors_raw_withdrawal_and_expiry():
     assert len(trial.library.active()) > 1
     trial.begin_episode()
     assert trial.library.active() == ("nominal",)
+
+
+def test_a2_new_provisional_expires_after_earlier_rejection_and_withdrawal():
+    policy = make(c.A2)
+    lib = policy.library
+    c.run_episode(policy, world("train", "delay", lead=(34., 10.)))
+    assert policy.finish_support("first")
+    assert not lib.gate.commit({}, {"nominal": {"n": -1.}}, {"t": -1.})
+    policy.notify_invalid("first")
+    assert lib.active() == ("nominal",)
+
+    policy.begin_episode()
+    c.run_episode(policy, world("new-support", "delay", lead=(34., 10.)))
+    assert policy.finish_support("second")
+    policy.begin_episode()
+    assert len(lib.active()) > 1
+    policy.begin_episode()
+    assert lib.gate.commit_attempts == 1 and lib.gate.provisional is None
+    assert lib.active() == ("nominal",)
 
 
 def test_full_retry_report_distinguishes_strict_best_from_last(monkeypatch):

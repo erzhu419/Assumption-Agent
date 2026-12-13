@@ -225,6 +225,20 @@ def test_physical_confound_never_installs_or_revises_law(family, with_bias, scal
     assert graph.live() == before and GRID == original
 
 
+@pytest.mark.parametrize("stream", [3, 19, 28])
+def test_weak_delay_plus_bias_refuses_before_hard_braking(stream, scale):
+    # Stream 3 reproduces the audit. Stream 19 has a 3.44 effect but only
+    # 0.36 score gain. Stream 28 has a 2.19 effect and 0.96 gain.
+    trace = trajectory(stream=stream, family="delay", state=State(), commands={13: 2}, ticks=14)
+    candidate = fit(trace[:6], scale)
+    graph = DependencyGraph()
+    result = sc.explain_and_validate(candidate, trace[7:13], scale, THRESHOLDS, graph=graph)
+    assert result.combined_scores["h8"] < result.sensor_score <= Q
+    assert not result.physical_survivors and "h8" in result.combined_survivors
+    assert result.verdict == "ambiguous_refusal" and result.calibration is None
+    assert graph.live() == {}
+
+
 def test_two_compatible_explanations_force_ambiguity_even_at_threshold(scale):
     # A genuine delay on an unexcited axis plus a smaller validation offset.
     # Both explanations survive finite channel noise.

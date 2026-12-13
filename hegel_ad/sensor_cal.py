@@ -229,11 +229,16 @@ def explain_and_validate(candidate: SensorCalibration, val_trace, scale, thresho
                                        for step, hist in rows[start:])
         joint = [_innovation(step, hist, h, inflated) for step, hist in corrected[start:]]
         combined[h] = window_statistic(joint)
-        # Require a resolvable additional effect. Several grid variants make
-        # nominal predictions on unexcited inputs, up to actuator noise.
+        if combined[h] > thresholds[h]:
+            continue
+        # Noisy steering feedback can separate delay forecasts even on a
+        # nominal hold. Cap the effect cutoff at three standardized units.
+        # A gain over half a unit also counts, on the same post-priming rows.
+        paired = sensor[start:]
         effect = window_statistic(tuple(x - y for x, y in zip(a, b))
-                                  for a, b in zip(joint, sensor[start:]))
-        if combined[h] <= thresholds[h] and effect > thresholds["nominal"]:
+                                  for a, b in zip(joint, paired))
+        gain = window_statistic(paired) - combined[h]
+        if effect > min(3., thresholds["nominal"]) or gain > .5:
             joint_fits.append(h)
 
     raw_fits = tuple(h for h, score in physical.items() if score <= thresholds[h])

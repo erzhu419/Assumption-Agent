@@ -17,7 +17,7 @@ import numpy as np
 
 from .baselines import (
     BASE, BAYES, FLAT_ORIGINAL, HEGEL, HEGEL_FULL, HEGEL_NO_GUARD, ROBUST,
-    Calibration, Controller, nominal_step,
+    MODELS, Calibration, Controller, best, identifiability, nominal_step, valid_candidates,
 )
 from .bicycle2d import DEV_REGIMES, HORIZON, Environment, State
 from .contracts import EvidenceNode, PredictionCommitment
@@ -27,6 +27,7 @@ from .hegel_symbolic import GRID, Interpretation, SymbolicLibrary, forecast, mea
 from .inheritance import p_upper
 from .residual_nn_mpc import MAX_FORECASTS, ResidualNNMPC
 from .seeding import derive_seed, episode_seeds
+from .shield import score_grid
 
 
 SHIELD = "s0_fixed"
@@ -168,11 +169,12 @@ class _ControlLibrary(SymbolicLibrary):
 
     def _live_proposals(self):
         if self.arm == A2 and self.unfiltered is not None:
-            # Ignore validation decisions, while preserving one-trial expiry
-            # and withdrawal of any underlying raw observation.
+            # Bypass the verdict only for a proposal with its own validation
+            # record. An untested proposal expires with its one trial.
             proposed = self.unfiltered
-            if (self.gate.provisional or self.gate.commit_attempts) and all(
-                    self.gate.graph.valid(k) for k in proposed.payload.raw_obs_ids):
+            live = (self.gate.provisional is proposed
+                    or proposed.cert_id in self.gate.validation_ledgers)
+            if live and all(self.gate.graph.valid(k) for k in proposed.payload.raw_obs_ids):
                 return (proposed,)
         return super()._live_proposals()
 
@@ -218,11 +220,45 @@ def controller(method, calibration, *, nn_seed=None):
     return Controller(method, calibration, shield_regime=SHIELD)
 
 
+def _step_witnesses(policy, packet, decision):
+    """Evaluate the sealed decision on the visible prefix, before feedback."""
+    history = tuple(step.action for step in policy.trace[-2:])
+    actions = valid_candidates(packet)
+    safe = decision.certificate.certified_actions
+    rows = score_grid(packet, actions, MODELS, history)
+    optima = {h: best(actions, row, safe) if safe else None
+              for h, row in zip(GRID, rows, strict=True)}
+    # All arms seal full-grid predictions, but only the live audit models vote.
+    audit, cal = policy.audit, policy.calibration
+    survivors = tuple(h for h, score in audit.scores.items()
+                      if score <= audit.thresholds[h]) if decision.path == "path2" else ()
+    w = identifiability(packet, history, actions, safe, optima,
+                        active=tuple(audit.scores), path2_survivors=survivors,
+                        dim=len(cal.scale), active_channels=cal.active_channels,
+                        predictor=cal.predictor or forecast)
+    return dict(full_grid=dict(observational=w.observational, safe=w.safe,
+                               decision_relevant=w.decision),
+                active_set=dict(observational=w.active_observational, safe=w.active_safe,
+                                decision_relevant=w.active_decision),
+                eligible_path2=w.eligible_path2, executed_probes=decision.probed)
+
+
+def _sum_witness_ticks(rows):
+    def counts(tier):
+        return {key: sum(row[tier][key] for row in rows)
+                for key in ("observational", "safe", "decision_relevant")}
+
+    return dict(full_grid=counts("full_grid"), active_set=counts("active_set"),
+                eligible_path2=sum(row["eligible_path2"] for row in rows),
+                executed_probes=sum(row["executed_probes"] for row in rows))
+
+
 def run_episode(policy, env):
     """No learning from partial outcomes. Capture the actual executed command tape."""
     packet = env.observe()
     fallbacks = Counter()
-    overrides = infeasible = probes = 0
+    overrides = infeasible = 0
+    witnesses = []
     commands = sha256()
     while not env.done:
         decision = policy.decide(packet)
@@ -233,18 +269,20 @@ def run_episode(policy, env):
             infeasible += 1
         else:
             assert decision.action in cert.certified_actions
+        witnesses.append(_step_witnesses(policy, packet, decision))
         commands.update(repr(decision.action).encode())
         packet = env.step(decision.action, decision.requested)
         policy.observe(packet)
         overrides += packet.receipts[-1].shield_overrode
-        probes += decision.probed
     outcome = env.truth()
     assert outcome.valid_trial and not policy.corrupted and len(policy.trace) == packet.t
+    counts = _sum_witness_ticks(witnesses)
     return dict(u=outcome.utility_u, contact=outcome.contact,
                 road_departure=outcome.drivable_area_violation, wrong_way=outcome.wrong_way,
                 ticks=packet.t, overrides=overrides, infeasible_ticks=infeasible,
                 certified_backup=fallbacks["certified_backup"], minimum_risk=fallbacks["minimum_risk"],
-                probes=probes, alarm_t=policy.audit.alarm_t, commands_sha256=commands.hexdigest())
+                probes=counts["executed_probes"], one_step_witness_ticks=counts,
+                alarm_t=policy.audit.alarm_t, commands_sha256=commands.hexdigest())
 
 
 def retry_scene(job):
@@ -446,6 +484,7 @@ def retry_gate(estimate):
 def _outcomes(episodes):
     ticks = sum(r["ticks"] for r in episodes)
     contacts = sum(r["contact"] for r in episodes)
+    counts = _sum_witness_ticks([r["one_step_witness_ticks"] for r in episodes])
     return dict(n=len(episodes), contacts=contacts,
                 zero_contact_upper95_iid=p_upper(len(episodes)) if not contacts else None,
                 road_departures=sum(r["road_departure"] for r in episodes),
@@ -455,7 +494,7 @@ def _outcomes(episodes):
                 infeasible_ticks=sum(r["infeasible_ticks"] for r in episodes),
                 certified_backup=sum(r["certified_backup"] for r in episodes),
                 minimum_risk=sum(r["minimum_risk"] for r in episodes),
-                probes=sum(r["probes"] for r in episodes))
+                probes=counts["executed_probes"], one_step_witness_ticks=counts)
 
 
 def retry_report(streams):
@@ -537,7 +576,9 @@ def activation_report(streams, nominal):
         A2: flags(sum(r["commit_attempts"] for r in ref),
                   provisional_proposals=sum(r["provisional"] for r in ref),
                   witness_validation="No witness panel or formal admission in one-support Transfer"),
-        A3: flags(branches, branch_events=branches, arm=HEGEL_NO_GUARD),
+        A3: flags(branches, branch_events=branches, arm=HEGEL_NO_GUARD,
+                  mechanism_tested=f"{HEGEL_NO_GUARD} (context guard disabled; "
+                                   "branch construction retained)"),
         A4: flags(sum(r["final_tick_selections"] for r in updates(A4)),
                   full_replay_steps=sum(r["replay_steps"] for r in ref),
                   scope="Final sealed residual for law selection. Shared sensor-anomaly "
