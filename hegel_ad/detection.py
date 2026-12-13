@@ -9,19 +9,28 @@ from .contracts import PredictionCommitment
 WINDOWS = (1, 4, 16)
 
 
-def residual(y, y_hat, angle_index=2):
+def validate_zero_tol(zero_tol: float):
+    if type(zero_tol) not in (float, int) or not isfinite(zero_tol) or zero_tol < 0:
+        raise ValueError("zero_tol must be finite and nonnegative")
+
+
+def residual(y, y_hat, angle_index=2, *, zero_tol: float = 0.0):
+    """Wrap angles, then suppress roundoff in each channel's own units."""
     if len(y) != len(y_hat) or not y:
         raise ValueError("measurement dimension mismatch")
     errors = tuple(remainder(a - b, tau) if j == angle_index else a - b
                    for j, (a, b) in enumerate(zip(y, y_hat)))
     if not all(map(isfinite, errors)):
         raise ValueError("nonfinite measurement")
+    if zero_tol != 0.0:
+        validate_zero_tol(zero_tol)
+        return tuple(0.0 if abs(d) <= zero_tol else d for d in errors)
     return errors
 
 
-def innovation(commitment: PredictionCommitment, y, angle_index=2):
-    return tuple(d / scale for d, scale in zip(
-        residual(y, commitment.y_hat, angle_index), commitment.scale_L))
+def innovation(commitment: PredictionCommitment, y, angle_index=2, *, zero_tol: float = 0.0):
+    errors = residual(y, commitment.y_hat, angle_index, zero_tol=zero_tol)
+    return tuple(d / scale for d, scale in zip(errors, commitment.scale_L))
 
 
 def fit_scale(training_errors, floor=1e-6):
@@ -94,7 +103,9 @@ class EpisodeAudit:
     the same clock, but cannot vote against discovery until explicitly admitted.
     """
 
-    def __init__(self, thresholds):
+    def __init__(self, thresholds, *, zero_tol: float = 0.0):
+        validate_zero_tol(zero_tol)
+        self.zero_tol = zero_tol
         self.thresholds = dict(thresholds)
         if any(not (q >= 0) for q in self.thresholds.values()):
             raise ValueError("invalid audit threshold")
@@ -129,7 +140,7 @@ class EpisodeAudit:
     def observe(self, t, y):
         if self._pending is None or t != self.t + 1:
             raise ValueError("no sealed batch for this tick")
-        errors = {p.model_id: innovation(p, y) for p in self._pending}
+        errors = {p.model_id: innovation(p, y, zero_tol=self.zero_tol) for p in self._pending}
         for h, q in self.thresholds.items():
             rows = self.errors[h]
             rows.append(errors[h])

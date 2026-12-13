@@ -16,7 +16,7 @@ from .contracts import (
     CertifiedActionSet, CrossBackendAction, ObservationPacket, PredictionCommitment,
     validate_observation_packet,
 )
-from .detection import EpisodeAudit, route
+from .detection import EpisodeAudit, residual, route, validate_zero_tol
 from .hegel_symbolic import (
     GRID, SymbolicLibrary, Transition, forecast, measurement, validate_active_channels,
 )
@@ -43,13 +43,15 @@ Backup = tuple[CertifiedActionSet, CrossBackendAction, ObservationPacket]
 
 @dataclass(frozen=True, slots=True)
 class Calibration:
-    """Fixed sensor scales, observable indices and optional backend forecast."""
+    """Fixed scales, observable indices, backend forecast and raw-unit tolerance."""
     scale: tuple[float, ...]
     thresholds: dict[str, float]
     active_channels: tuple[int, ...] | None = None
     predictor: Callable | None = None
+    zero_tol: float = 0.0
 
     def __post_init__(self):
+        validate_zero_tol(self.zero_tol)
         if (len(self.scale) not in (8, 9)
                 or any(not isfinite(s) or s <= 0 for s in self.scale)
                 or (self.predictor is not None and not callable(self.predictor))
@@ -243,6 +245,26 @@ def probe(packet, history, actions, cert, passive, values, optima, weights, scal
     return choose_probe(cert, passive, likelihoods, labels, masses, costs, penalty=.25, epsilon=.02)
 
 
+@dataclass(frozen=True, slots=True)
+class _SharedForecastTransition(Transition):
+    """Retain the common pre-step forecast for the replay scoring projection.
+
+    SUMO has one command response across the whole grid. Replay projects the
+    arrival and forecasts separately through observed_channels. Projecting a
+    near-equal arrival onto that shared forecast implements the same raw-unit
+    zero as the live audit, leaving the recorded packets and forecasts intact.
+    """
+    reference: tuple[float, ...]
+    zero_tol: float
+
+    def observed_channels(self, values, active_channels=None):
+        if values == measurement(self.arrived, dim=len(self.reference)):
+            errors = residual(values, self.reference, zero_tol=self.zero_tol)
+            values = tuple(ref if d == 0. else v
+                           for v, ref, d in zip(values, self.reference, errors, strict=True))
+        return Transition.observed_channels(self, values, active_channels)
+
+
 class _ControllerAudit(EpisodeAudit):
     def observe_transition(self, step, calibration):
         # Project only scoring copies. Sealed commitments retain the full forecasts.
@@ -265,9 +287,14 @@ class Controller:
 
     def __init__(self, method, calibration: Calibration, *, baseline=None,
                  bound="mixture_martingale", max_attempts=None,
-                 shield_regime: str = "s1_full", frozen_validation: bool = False):
+                 shield_regime: str = "s1_full", frozen_validation: bool = False,
+                 zero_tol: float = 0.0):
         if method not in ALL_METHODS:
             raise ValueError("unknown comparator")
+        if zero_tol != 0.0:
+            if calibration.zero_tol and zero_tol != calibration.zero_tol:
+                raise ValueError("zero_tol conflicts with calibration")
+            calibration = replace(calibration, zero_tol=zero_tol)
         self.method, self.calibration = method, calibration
         shield_envelope(shield_regime)  # Validate before beginning any episode.
         self.shield_regime = shield_regime
@@ -320,7 +347,8 @@ class Controller:
         self.filter = self._ekf_prior or GridFilter(prior)
         thresholds = self.calibration.thresholds
         self.audit = _ControllerAudit({h: thresholds[h] for h in prior}
-                                      if prior.keys() <= thresholds.keys() else {})
+                                      if prior.keys() <= thresholds.keys() else {},
+                                      zero_tol=self.calibration.zero_tol)
 
     def _refresh_after_withdrawal(self):
         if self.frozen_validation:
@@ -463,6 +491,11 @@ class Controller:
             transition = Transition(before, decision.action, p)
             errors = self.audit.observe_transition(transition, self.calibration)
             self.filter.update(errors)
+            if self.calibration.zero_tol:
+                reference = decision.predictions[0].y_hat
+                if all(pred.y_hat == reference for pred in decision.predictions):
+                    transition = _SharedForecastTransition(
+                        before, decision.action, p, reference, self.calibration.zero_tol)
             self.trace.append(transition)
             self._history += (decision.action,)
         self._refresh_after_withdrawal()

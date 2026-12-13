@@ -53,6 +53,7 @@ LANE_CHANGE_MODE = 0
 SCHEMA_VERSION = "1.0"
 _MODE_DELTAS = dict(zip(MODES, LANE_SHIFTS, strict=True))
 SUMO_CHANNELS = (0, 1, 3, 7)  # distance, discrete lane center, speed, acceleration
+SUMO_ZERO_TOL = 1e-9  # SI units, before scale fitting or standardization
 
 
 def sumo_map_hashes(cfg=DEFAULT_CFG) -> dict[str, str]:
@@ -126,6 +127,27 @@ def sumo_forecast(packet, action, model, history, *, dim=None):
     y = packet.y + command.lane_delta * LANE_WIDTH
     values = (x, y, 0., speed, 0., 0., 0., (speed - previous) / DT)
     return values + (0.,) if dim == 9 or len(packet.neighbors) >= 2 else values
+
+
+def replay_sumo(trace, calibration, *, audit=None):
+    """Replay raw packet/action/arrival records with the native SUMO calibration.
+
+    Controller traces already carry the shared prediction. For plain imported
+    transitions, reconstruct it from the pre-step packet and executed command.
+    The native response has no history or grid-model dependence.
+    """
+    from .baselines import _SharedForecastTransition
+    from .hegel_symbolic import GRID, replay
+
+    if (calibration.predictor is not sumo_forecast or calibration.active_channels != SUMO_CHANNELS
+            or calibration.zero_tol != SUMO_ZERO_TOL):
+        raise ValueError("expected native SUMO calibration")
+    steps = tuple(_SharedForecastTransition(
+        step.packet, step.action, step.arrived,
+        sumo_forecast(step.packet, step.action, GRID["nominal"], (), dim=len(calibration.scale)),
+        calibration.zero_tol) for step in trace)
+    return replay(steps, calibration.scale, calibration.thresholds, audit=audit,
+                  active_channels=calibration.active_channels, predictor=calibration.predictor)
 
 
 @dataclass(frozen=True, slots=True)
@@ -858,7 +880,7 @@ def _sumo_errors(seed, lane, speed, ticks, maneuver):
             packet, receipt = env.step_contract(action)
             if env.done or receipt.status != "accepted":
                 raise ValueError("invalid SUMO calibration transition")
-            errors = residual(measurement(packet, dim=9), prediction)
+            errors = residual(measurement(packet, dim=9), prediction, zero_tol=SUMO_ZERO_TOL)
             yield tuple(e if j in SUMO_CHANNELS else 0. for j, e in enumerate(errors))
             history += (action,)
 
@@ -900,4 +922,5 @@ def calibrate_sumo(*, n_train=4, n_cal=19, ticks=10):
                     tuple(e / s for e, s in zip(errors, scale, strict=True)) for errors in run))
             cutoffs.append(conformal_threshold(scores))
     return Calibration(scale, dict.fromkeys(GRID, max(cutoffs)),
-                       active_channels=SUMO_CHANNELS, predictor=sumo_forecast)
+                       active_channels=SUMO_CHANNELS, predictor=sumo_forecast,
+                       zero_tol=SUMO_ZERO_TOL)

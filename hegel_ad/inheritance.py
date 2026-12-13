@@ -245,12 +245,9 @@ class DependencyGraph:
         for source in ledger.val_ids | ledger.evidence_ids:
             self._validation_users.setdefault(source, set()).add(ledger.cert_id)
 
-    def _witness_root(self, witness_id: str, source: str) -> EvidenceNode:
+    def _witness_root(self, witness_id: str, source: str) -> _WitnessRoot:
         node = self._nodes.get(source)
-        if (node is None or node.kind not in ("val", "obs") or node.status != "active"
-                or getattr(node, "witness_id", source) != witness_id
-                or any(source not in self._validations[k].evidence_ids
-                       for k in self._validation_users.get(source, ()))):
+        if not isinstance(node, _WitnessRoot) or node.witness_id != witness_id:
             raise ValueError("invalid witness provenance")
         return node
 
@@ -260,10 +257,11 @@ class DependencyGraph:
             self.add(_WitnessRoot(w, "val", 0, witness_id=w))
         if not self.valid(w):
             raise ValueError("baseline requires active witness roots")
-        node = self._witness_root(w, w)
-        if node.kind == "val" and not isinstance(node, _WitnessRoot):
+        # Only an unspent validation root can be dedicated to a new witness.
+        node = self._nodes[w]
+        if type(node) is EvidenceNode and node.kind == "val" and w not in self._validation_users:
             self._nodes[w] = _WitnessRoot(**asdict(node), witness_id=w)
-        return node.valid_from_t
+        return self._witness_root(w, w).valid_from_t
 
     def _check_witnesses(self, ledger: ValidationLedger) -> None:
         t = self._nodes[ledger.cert_id].valid_from_t
@@ -398,15 +396,26 @@ class DependencyGraph:
             graph.invalidate(item)
         return graph
 
+    @staticmethod
+    def _snapshot_sha256(data: dict) -> str:
+        snapshot = {k: data[k] for k in ("log", "validations", "revocation_log")}
+        wire = json.dumps(snapshot, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        return sha256(wire.encode()).hexdigest()
+
     def to_serialized(self) -> dict:
         """JSON primitives only. Keep original outcomes separate from withdrawals."""
-        return dict(log=[dict(asdict(n), provenance_ids=list(n.provenance_ids)) for n in self.log],
+        data = dict(log=[dict(asdict(n), provenance_ids=list(n.provenance_ids)) for n in self.log],
                     validations={k: v.to_serialized() for k, v in self._validations.items()},
                     revocation_log=list(self.revocation_log))
+        data["snapshot_sha256"] = self._snapshot_sha256(data)
+        return data
 
     @classmethod
     def from_serialized(cls, data: dict) -> DependencyGraph:
         try:
+            checksum = data.get("snapshot_sha256")
+            if type(checksum) is not str or checksum != cls._snapshot_sha256(data):
+                raise ValueError("missing or invalid snapshot_sha256")
             nodes = []
             for row in data["log"]:
                 kind = (_ValidatedCertificate if "validation_digest" in row else
@@ -663,8 +672,8 @@ class InheritanceGate(Generic[P]):
                                     t: int) -> str:
         """Record a fresh evaluation of the fallback and return its revocable source ID.
 
-        The logical obligation survives. Old tests keep their original evidence IDs
-        and cannot regain validity through the replacement.
+        Stronger predicates become irreversible obligations immediately. Old tests
+        keep their original evidence IDs and cannot regain validity through replacement.
         """
         if (witness_id not in self._missing_witnesses
                 or type(t) is not int or t < self._witness_times[witness_id]
@@ -682,6 +691,8 @@ class InheritanceGate(Generic[P]):
         self._witness_sources[witness_id] = source
         self._witness_times[witness_id] = t
         self._fallback_witnesses[witness_id] = predicates_vec
+        # The dominance check above guarantees this retains every required bit.
+        self._baseline[witness_id] = predicates_vec
         return source
 
     @property
@@ -747,6 +758,11 @@ class InheritanceGate(Generic[P]):
         """Freeze a new support or rebuild from existing active observation roots."""
         if not self.support_available(support_id):
             raise ValueError("need a fresh support stream")
+        # Revisions also carry raw IDs when no graph edges are registered.
+        witness_ids = self._baseline.keys() | self._witness_sources.values()
+        if (not witness_ids.isdisjoint(raw_obs_ids)
+                or not witness_ids.isdisjoint(getattr(payload, "raw_obs_ids", ()))):
+            raise ValueError("raw observation IDs must be disjoint from witness IDs")
         cert = f"cert:{support_id}"
         if self.graph is not None:
             law, memo = f"law:{support_id}", f"memo:{support_id}"
