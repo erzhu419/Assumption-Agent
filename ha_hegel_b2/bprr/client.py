@@ -4,9 +4,11 @@ Reuse the frozen tool-free catalog, configuration and JSONL parser. Distribution
 validation and the routed process environment belong to this campaign.
 """
 
+from contextlib import suppress
 from hashlib import sha256
 import os
 from pathlib import Path
+import signal
 import subprocess
 from tempfile import TemporaryDirectory
 from time import monotonic
@@ -85,6 +87,21 @@ def validate_cli_pin(effort: str = AB_EFFORT, *, model: str = AB_MODEL) -> dict:
                 request_max_retries=0, stream_max_retries=0, supports_websockets=False)
 
 
+def _stop_group(process):
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    try:
+        process.communicate(timeout=2)
+    except subprocess.TimeoutExpired:
+        pass
+    finally:
+        # The launcher can exit while a descendant still belongs to its group.
+        with suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+
+
 def live_response(prompt: str, *, model: str = AB_MODEL, effort: str = AB_EFFORT,
                   timeout: float = TIMEOUT) -> LLMResponse:
     check_binding(model, effort)
@@ -110,17 +127,15 @@ def live_response(prompt: str, *, model: str = AB_MODEL, effort: str = AB_EFFORT
                    "--ephemeral", "--ignore-user-config", "--ignore-rules",
                    "--skip-git-repo-check", "--output-last-message", str(last), "--json", "-"]
         start = monotonic()
-        with subprocess.Popen(command, cwd=work, env=env, stdin=subprocess.PIPE,
+        with subprocess.Popen(command, cwd=work, env=env, start_new_session=True, stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8") as process:
             try:
                 stdout, stderr = process.communicate(prompt, timeout=timeout)
-            except subprocess.TimeoutExpired:
-                process.terminate()
-                try:
-                    process.communicate(timeout=2)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                raise TimeoutError("Codex CLI turn timed out") from None
+            except BaseException as exc:
+                _stop_group(process)
+                if isinstance(exc, subprocess.TimeoutExpired):
+                    raise TimeoutError("Codex CLI turn timed out") from None
+                raise
         elapsed = monotonic() - start
         if process.returncode:
             if not cli._ROUTE.search(stderr) and "sufficient free headroom" in stderr:

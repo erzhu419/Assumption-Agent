@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 from time import monotonic
 
@@ -24,6 +25,7 @@ _LIVE_ARMS = {"b_diag": ("00", "01"), "a": panels.ARMS}
 _LIVE_MAX_CALLS = {"b_diag": 96, "a": 512}
 _LIVE_TOTAL_BUDGET = 608
 _LIVE_ROOT = _HERE.parents[1] / "workflow" / "01_bprr_live"
+_LIVE_ACCOUNT_DIR = Path.home() / ".cache" / "ha_hegel_b2_bprr_live"
 _LIVE_STAGE_DIRS = {"b_diag": "stage_b1_putnam12", "a": "stage_a_proofnet32"}
 _MOCK = ("first | assumption | rfl | simp", "first | omega | norm_num",
          "first | ring | positivity", "first | contradiction | exact True.intro")
@@ -112,11 +114,16 @@ def _protocol(stage, mode, arms, model, effort, rows, approved_commit=None):
 
 @contextmanager
 def _live_account_lock(account="zl701465"):
-    if _LIVE_ROOT.absolute() != _LIVE_ROOT.resolve():
-        raise ValueError("Expected an unaliased live root")
-    _LIVE_ROOT.mkdir(exist_ok=True, parents=True)
-    path = _LIVE_ROOT / f"account_{account}.lock"
+    if _LIVE_ACCOUNT_DIR.absolute() != _LIVE_ACCOUNT_DIR.resolve():
+        raise ValueError("Expected an unaliased live account directory")
+    _LIVE_ACCOUNT_DIR.mkdir(mode=0o700, exist_ok=True, parents=True)
+    path = _LIVE_ACCOUNT_DIR / f"account_{account}.lock"
+    if path.is_symlink():
+        raise ValueError("Unexpected live account lock alias")
     with open(path, "a", opener=lambda p, f: os.open(p, f | os.O_NOFOLLOW)) as lock:
+        info = os.fstat(lock.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ValueError("Unexpected live account lock or alias")
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         yield
 
@@ -149,7 +156,25 @@ def _live_registration(path, directory, config):
     stage = config["stage"]
     entry = dict(out_dir=str(directory.resolve()), approved_commit=config["approved_commit"],
                  protocol_sha256=config["protocol_sha256"], max_calls=config["max_calls"],
-                 status="in_progress")
+                 status="in_progress", dispatched_calls=0, committed_calls=0)
+    for other, registered in registry.items():
+        dispatched = registered.get("dispatched_calls")
+        committed = registered.get("committed_calls")
+        limit = registered.get("max_calls")
+        if (type(dispatched) is not int or type(committed) is not int or type(limit) is not int
+                or limit != _LIVE_MAX_CALLS.get(other) or not 0 <= committed <= dispatched <= limit
+                or registered.get("status") not in ("in_progress", "completed")):
+            raise ValueError("Invalid live registry call progress")
+        if other == stage:
+            entry.update(dispatched_calls=dispatched, committed_calls=committed)
+            continue
+        if registered.get("out_dir") == entry["out_dir"]:
+            raise ValueError("Live registry directory collision across stages")
+        other_dir = Path(registered["out_dir"])
+        if dispatched != committed or (registered["status"] == "in_progress" and
+                any((other_dir / name).exists() for name in ("pending.json", "index_prep.pending"))):
+            raise ValueError(f"Another live stage ({other}) has an unresolved pending operation; "
+                             f"reconcile before starting {stage}")
     if stage in registry:
         if registry[stage]["status"] == "completed":
             raise ValueError("Live stage already completed")
@@ -196,10 +221,16 @@ def _authorize(cert, role):
             if any(evidence[k] != cert.get(k)
                    for k in ("kind", "action", "certificate_source", "witness")):
                 raise ValueError("Changed intervention evidence")
-    if certified and (evidence["certified"] is not True or not evidence["checks"]
-                      or evidence["status"] != "kernel_certified"
-                      or set(evidence["axioms"]) - scope._STANDARD):
-        raise ValueError("Invalid certificate evidence")
+    if certified:
+        ledger = evidence.get("ledger")
+        expected_mode = {"whole": "whole", "local": "sub", "sidecar": "vacuous"}[role]
+        if (evidence["certified"] is not True or not evidence["checks"]
+                or evidence["status"] != "kernel_certified"
+                or set(evidence["axioms"]) - scope._STANDARD
+                or not isinstance(ledger, (list, tuple))
+                or not any(isinstance(check, dict) and check.get("mode") == expected_mode
+                           and check.get("status") == "kernel_certified" for check in ledger)):
+            raise ValueError("Invalid certificate evidence")
 
 
 def _original(header, statement, body):
@@ -353,37 +384,51 @@ def _restore(directory, config, jobs):
             raise ValueError("Interrupted Lean " + active["verification_in_progress"] +
                              ". Reconcile the verdict and cost before continuing.")
 
+    return saved, active, head, index_prep_sec
+
+
+def _prepare_index(directory, config, jobs, saved, index_prep_sec, fresh):
     # Keep measured costs in the authenticated receipt, outside the stable
     # protocol hash used by every turn. A cold process resuming unfinished
     # repair work must also bill its reload. Closed replay does no index work.
     needs_index = any(arm[0] == "1" and
                       (path not in saved or not metrics.finished(saved[path]["attempts"]))
                       for path, _, arm in jobs)
-    prepare = needs_index and (fresh or not repair.index_ready())
-    if prepare:
+    if needs_index and (fresh or not repair.index_ready()):
+        prep_marker = directory / "index_prep.pending"
         cp.save(prep_marker, dict(protocol_sha256=config["protocol_sha256"], phase="index_prep"))
         start = monotonic()
         repair.prepare_index()
         index_prep_sec += metrics.duration(monotonic() - start)
-    if fresh or prepare:
-        cp.save(protocol, dict(config, index_prep_sec=index_prep_sec))
-    if prep_marker.exists():
+        cp.save(directory / "protocol.json", dict(config, index_prep_sec=index_prep_sec))
         prep_marker.unlink()
-    return saved, active, head, index_prep_sec
+    return index_prep_sec
 
 
 def _execute(directory, config, rows, arms):
     jobs = [(directory / f"{i:03d}-{arm}.json", row, arm)
             for i, row in enumerate(rows, 1) for arm in row["order"] if arm in arms]
-    registry_path = _LIVE_ROOT / "live_registry.json"
+    registry_path = _LIVE_ACCOUNT_DIR / "live_registry.json"
     live = config["mode"] == "live"
     if live:
         registry = _live_registration(registry_path, directory, config)
     saved, active, head, index_prep_sec = _restore(directory, config, jobs)
+    protocol = directory / "protocol.json"
+    fresh = not protocol.exists()
+    if fresh:
+        cp.save(protocol, dict(config, index_prep_sec=index_prep_sec))
     if live:
-        # Persist the protocol before reserving calls. A missing stage directory
-        # on resume must never look like a fresh allocation.
+        entry = registry[config["stage"]]
+        # Crash between atomic receipt/cursor commit and registry committed_calls advance.
+        if (active is None and head["count"] == entry["dispatched_calls"]
+                and head["count"] == entry["committed_calls"] + 1):
+            entry["committed_calls"] = head["count"]
+        if (head["count"] != entry["committed_calls"] or
+                entry["dispatched_calls"] != entry["committed_calls"] + int(active is not None)):
+            raise ValueError("Live registry call progress disagrees with restored receipts")
+        # Reserve after the protocol is durable, before even the first index preparation.
         cp.save(registry_path, registry)
+    index_prep_sec = _prepare_index(directory, config, jobs, saved, index_prep_sec, fresh)
     pending = directory / "pending.json"
     records = []
     for path, row, arm in jobs:
@@ -393,9 +438,17 @@ def _execute(directory, config, rows, arms):
         while not metrics.finished(seq):
             text, key = _key(row, arm, seq, config, head)
             if active is None:
-                if config["mode"] == "live" and key["ordinal"] > config["max_calls"]:
-                    raise ValueError("Live request exceeds the stage call budget")
+                if live:
+                    if _git_clean_head() != config["approved_commit"]:
+                        raise ValueError("Live runs require the approved commit at HEAD")
+                    if key["ordinal"] > config["max_calls"]:
+                        raise ValueError("Live request exceeds the stage call budget")
                 cp.save(pending, key)
+                if live:
+                    if entry["dispatched_calls"] + 1 > config["max_calls"]:
+                        raise ValueError("Live request exceeds the stage call budget")
+                    entry["dispatched_calls"] += 1
+                    cp.save(registry_path, registry)
                 reply = _request(text, key["turn"], config)
                 active = dict(key, response=asdict(reply))
                 cp.save(pending, active)
@@ -406,6 +459,9 @@ def _execute(directory, config, rows, arms):
             head = _next(active)
             cp.save(directory / "cursor.json", head)
             pending.unlink()
+            if live:
+                entry["committed_calls"] = head["count"]
+                cp.save(registry_path, registry)
             active = None
         records.append(record)
     report = metrics.summarize(records, stage=config["stage"], arms=arms,
@@ -420,7 +476,7 @@ def _execute(directory, config, rows, arms):
     else:
         cp.write_json(summary, report)
     if live:
-        registry[config["stage"]]["status"] = "completed"
+        entry["status"] = "completed"
         cp.save(registry_path, registry)
     return report
 

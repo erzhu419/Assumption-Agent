@@ -3,6 +3,10 @@
 from dataclasses import asdict
 from hashlib import sha256
 import json
+from math import fsum
+import signal
+import subprocess
+from unittest.mock import MagicMock, call
 
 import pytest
 
@@ -31,8 +35,10 @@ def forbidden(*args, **kwargs):
 
 @pytest.fixture(autouse=True)
 def no_model(monkeypatch):
+    live_response = client.live_response
     monkeypatch.setattr(cli_client, "live_response", forbidden)
     monkeypatch.setattr(client, "live_response", forbidden)
+    return live_response
 
 
 def fail(line=7):
@@ -46,9 +52,11 @@ def good():
 
 def certificate(role):
     kind, action = runner._ACTIONS[role]
+    mode = {"whole": "whole", "local": "sub", "sidecar": "vacuous"}[role]
     return scope.CertificateResult(True, scope.DecisionKind(kind), action, elapsed_sec=3.,
                                    certificate_source="kernel_certified", status="kernel_certified",
-                                   checks=1, ledger=(dict(elapsed_sec=3.),))
+                                   checks=1, ledger=(dict(elapsed_sec=3., mode=mode,
+                                                          status="kernel_certified"),))
 
 
 def test_real_extraction_nested_have_after_context_and_invalid_fence():
@@ -308,6 +316,24 @@ def test_stop_at_2_separates_audit_cost_on_an_early_proof(tmp_path, monkeypatch,
         assert report["rates"][arm]["sidecar_vacuous_rate"] == 1
 
 
+def test_exact_aggregate_active_time():
+    def record(name, arm, decision, audit):
+        attempt = dict(turn=1, response=dict(text="trivial", usage=USAGE, elapsed_sec=decision),
+                       original=dict(verification=asdict(good()), elapsed_sec=0.),
+                       vacuity=dict(certified=False, elapsed_sec=audit, checks=1,
+                                    ledger=[dict(elapsed_sec=audit)]))
+        return dict(theorem_id=name, arm=arm, attempts=[attempt])
+
+    records = [record("x", "00", 10.5, 0.3), record("y", "00", 10.4, 0.4),
+               record("x", "01", 0., 0.), record("y", "01", 0., 0.)]
+    report = metrics.summarize(records, stage="b_diag", arms=("00", "01"))
+    # Summing the two rounded 10.8s independently gives a different last bit.
+    assert [r["total_active_sec"] for r in report["stop_at_2"]] == [10.8, 10.8]
+    delta = report["contrasts"]["01 vs 00"]["mean_delta"]
+    for row in [report["totals"], delta, *report["arms"].values()]:
+        assert row["total_active_sec"] == fsum((row["decision_active_sec"], row["audit_active_sec"]))
+
+
 @pytest.mark.parametrize("n", [2, 3])
 def test_expansion_gate_counts_distinct_early_problems_only(tmp_path, monkeypatch, one, n):
     monkeypatch.setattr(panels, "load_panel", lambda _: [dict(ROW, id=str(i)) for i in range(n)])
@@ -351,6 +377,7 @@ def test_expansion_gate_excludes_witnesses(tmp_path, monkeypatch, synthetic, ker
 @pytest.mark.parametrize("changed", [
     dict(status="plausible_witness", certificate_source="plausible_witness", witness="n := 0"),
     dict(status="plausible_witness"), dict(checks=0), dict(axioms=["sorryAx"]),
+    dict(ledger=[]), dict(ledger=None), dict(ledger=[dict(mode="probe", status="kernel_certified")]),
 ])
 def test_authorize_rejects_forged_certificates(role, changed):
     evidence = dict(asdict(certificate(role)), **changed)
@@ -359,6 +386,32 @@ def test_authorize_rejects_forged_certificates(role, changed):
         receipt = dict(evidence, ledger=[dict(certificate=evidence)])
     with pytest.raises(ValueError):
         runner._authorize(receipt, role)
+
+
+def test_contradictory_kernel_ledger_rejected_on_replay(tmp_path, one, monkeypatch):
+    runner.run(tmp_path, stage="b_diag")
+    path = tmp_path / "001-01.json"
+    record = runner._read(path)
+    attempts = record["attempts"]
+    intervention = attempts[0]["refute"]
+    evidence = intervention["ledger"][0]["certificate"]
+    assert evidence["status"] == intervention["certificate_source"] == "kernel_certified"
+    intervention["checks"] = evidence["checks"] = 2
+    evidence["ledger"] = [dict(mode="probe", status="plausible_witness", elapsed_sec=1.),
+                          dict(mode="sub", status="failed", elapsed_sec=2.)]
+    metrics.turn_cost(attempts[0])  # Consistent costs and checksums, contradictory verdict.
+    for previous, current in zip(attempts, attempts[1:]):
+        current["previous"] = cp.digest(previous)
+    cp.save(path, record)
+    cp.save(tmp_path / "cursor.json", runner._next(attempts[-1]))
+    with pytest.raises(ValueError, match="Invalid certificate evidence"):
+        runner._authorize(intervention, "local")
+    monkeypatch.setattr(runner, "_request", forbidden)
+    config = runner._read(tmp_path / "protocol.json")
+    config.pop("index_prep_sec")
+    jobs = [(tmp_path / f"001-{arm}.json", ROW, arm) for arm in ("00", "01")]
+    with pytest.raises(ValueError, match="Invalid certificate evidence"):
+        runner._restore(tmp_path, config, jobs)
 
 
 @pytest.mark.parametrize("change", [
@@ -435,6 +488,41 @@ def test_route_is_pinned_before_client_and_restored(monkeypatch):
         runner._request("test", 1, dict(mode="live", model="gpt-6.3-astra", effort="ultra"))
 
 
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_live_response_stops_process_group(tmp_path, monkeypatch, no_model, interrupted):
+    (tmp_path / "auth.json").write_text("{}")
+    monkeypatch.setattr(cli_client, "_ACCOUNT_HOME", tmp_path)
+    monkeypatch.setattr(client, "_static_gate", lambda: None)
+    monkeypatch.setattr(cli_client, "_checked_catalog", lambda *a: {})
+    monkeypatch.setattr(cli_client, "_config_args", lambda *a: [])
+    process = MagicMock(pid=123)
+    process.__enter__.return_value = process
+    timeout = subprocess.TimeoutExpired("fixture", client.TIMEOUT)
+    process.communicate.side_effect = [KeyboardInterrupt() if interrupted else timeout,
+                                       ("", "") if interrupted else timeout]
+    launch = MagicMock(return_value=process)
+    killpg = MagicMock(side_effect=[None, ProcessLookupError() if interrupted else None])
+    monkeypatch.setattr(subprocess, "Popen", launch)
+    monkeypatch.setattr(client.os, "killpg", killpg)
+    with pytest.raises(KeyboardInterrupt if interrupted else TimeoutError):
+        no_model("fixture")
+    assert launch.call_args.kwargs["start_new_session"] is True
+    assert process.communicate.call_args_list == [call("fixture", timeout=3600), call(timeout=2)]
+    assert killpg.call_args_list == [call(123, signal.SIGTERM), call(123, signal.SIGKILL)]
+
+
+def test_scope_uses_helper_loaded_at_import(tmp_path, monkeypatch):
+    original = scope._HELPER.read_text()
+    monkeypatch.setattr(scope, "_HELPER", tmp_path / "missing.lean")
+
+    def verify(source, timeout, **kwargs):
+        assert original in source
+        return fail()
+
+    monkeypatch.setattr(lean, "_run_lean", verify)
+    scope._check(HEADER, ROW["formal_statement"], ROW["id"], "whole", "trivial", 1)
+
+
 def test_lock_protocol_receipt_and_missing_tail(tmp_path, one, monkeypatch):
     with runner._locked(tmp_path):
         with pytest.raises(BlockingIOError):
@@ -508,10 +596,14 @@ def offline_live(tmp_path, monkeypatch):
     def respond(text, **kwargs):
         with pytest.raises(BlockingIOError), runner._live_account_lock("zl701465"):
             pytest.fail("Account lock released during a request")
+        registry = runner._read(runner._LIVE_ACCOUNT_DIR / "live_registry.json")
+        active, = [r for r in registry.values() if r["dispatched_calls"] != r["committed_calls"]]
+        assert active["dispatched_calls"] == active["committed_calls"] + 1
         calls.append(text)
         return client.LLMResponse("trivial", USAGE, 1.)
 
     monkeypatch.setattr(runner, "_LIVE_ROOT", tmp_path / "campaign")
+    monkeypatch.setattr(runner, "_LIVE_ACCOUNT_DIR", tmp_path / "account")
     monkeypatch.setattr(runner, "_git_clean_head", lambda: _APPROVED)
     monkeypatch.setattr(runner.lean_preflight, "preflight", lambda: {})
     monkeypatch.setattr(client, "validate_cli_pin", lambda effort, model: dict(
@@ -544,6 +636,7 @@ def test_mock_four_arm_diagnostic_needs_no_approval_or_registry(tmp_path, offlin
     monkeypatch.setattr(runner, "_git_clean_head", forbidden)
     report = runner.run(tmp_path / "arbitrary", stage="b_diag", arms=panels.ARMS)
     assert report["calls"] == 4 and not offline_live and not runner._LIVE_ROOT.exists()
+    assert not runner._LIVE_ACCOUNT_DIR.exists()
 
 
 @pytest.mark.parametrize("approved", [None, "b" * 40, "A" * 40, "a" * 39, "a" * 40 + "\n"])
@@ -559,6 +652,15 @@ def test_live_rejects_dirty_checkout(before_request, monkeypatch):
     monkeypatch.setattr(runner, "_git_clean_head", dirty)
     with pytest.raises(ValueError, match="dirty tree"):
         _run_live()
+
+
+def test_live_rechecks_head_before_each_dispatch(offline_live, monkeypatch):
+    monkeypatch.setattr(runner, "_git_clean_head", lambda: "b" * 40 if offline_live else _APPROVED)
+    with pytest.raises(ValueError, match="approved commit"):
+        _run_live()
+    entry = runner._read(runner._LIVE_ACCOUNT_DIR / "live_registry.json")["b_diag"]
+    assert entry["committed_calls"] == entry["dispatched_calls"] == len(offline_live) == 1
+    assert not (runner.live_stage_dir("b_diag") / "pending.json").exists()
 
 
 @pytest.mark.parametrize("head,status", [
@@ -603,6 +705,27 @@ def test_live_stages_share_exclusive_account_lock(before_request, stage):
         _run_live(stage)
 
 
+@pytest.mark.parametrize("name", ["account_zl701465.lock", "live_registry.json"])
+@pytest.mark.parametrize("alias", ["symlink", "hardlink"])
+def test_live_account_files_must_be_unaliased(tmp_path, before_request, name, alias):
+    runner._LIVE_ACCOUNT_DIR.mkdir()
+    path = runner._LIVE_ACCOUNT_DIR / name
+    target = tmp_path / "aliased"
+    cp.save(target, {})
+    if alias == "symlink":
+        path.symlink_to(target)
+    else:
+        path.hardlink_to(target)
+    with pytest.raises(ValueError, match="alias"):
+        _run_live()
+
+
+def test_live_account_directory_must_be_unaliased(tmp_path, before_request):
+    runner._LIVE_ACCOUNT_DIR.symlink_to(tmp_path, target_is_directory=True)
+    with pytest.raises(ValueError, match="unaliased"):
+        _run_live()
+
+
 @pytest.mark.parametrize("stage,n", [("a", 33), ("b_diag", 13)])
 def test_live_rejects_over_budget_panel(before_request, monkeypatch, stage, n):
     monkeypatch.setattr(panels, "load_panel", lambda _: [dict(ROW, id=str(i)) for i in range(n)])
@@ -639,13 +762,97 @@ def interrupted_live(offline_live, monkeypatch):
     return offline_live
 
 
+def test_worktrees_share_account_lock_and_stage_registration(tmp_path, interrupted_live, monkeypatch):
+    monkeypatch.setattr(runner, "_request", forbidden)
+    assert (runner._LIVE_ACCOUNT_DIR / "account_zl701465.lock").is_file()
+    assert not (runner._LIVE_ROOT / "live_registry.json").exists()
+    with runner._live_account_lock():
+        monkeypatch.setattr(runner, "_LIVE_ROOT", tmp_path / "second_worktree")
+        with pytest.raises(BlockingIOError):
+            _run_live()
+    with pytest.raises(ValueError, match="does not match"):
+        _run_live()
+
+
+@pytest.mark.parametrize("unresolved", ["pending.json", "index_prep.pending", "dispatch"])
+def test_another_stage_cannot_start_with_unresolved_work(interrupted_live, monkeypatch, unresolved):
+    monkeypatch.setattr(runner, "_request", forbidden)
+    path = runner._LIVE_ACCOUNT_DIR / "live_registry.json"
+    registry = runner._read(path)
+    pending = runner.live_stage_dir("b_diag") / "pending.json"
+    # Isolate each condition. A marker alone or a missing marker with a debit must block.
+    if unresolved == "dispatch":
+        pending.unlink()
+    else:
+        pending.rename(pending.with_name(unresolved))
+        registry["b_diag"]["dispatched_calls"] = 0
+        cp.save(path, registry)
+    with pytest.raises(ValueError, match="unresolved pending operation"):
+        _run_live("a")
+    assert runner._read(path) == registry
+    assert not (runner.live_stage_dir("a") / "protocol.json").exists()
+
+
+def test_initial_index_prep_crash_blocks_other_stage(before_request, monkeypatch):
+    def crash():
+        raise RuntimeError("lost power")
+
+    monkeypatch.setattr(repair, "prepare_index", crash)
+    with pytest.raises(RuntimeError, match="lost power"):
+        _run_live("a")
+    with pytest.raises(ValueError, match="unresolved pending operation"):
+        _run_live()
+
+
+def test_cross_stage_directory_collision(offline_live, monkeypatch):
+    _run_live()
+    monkeypatch.setattr(runner, "_request", forbidden)
+    path = runner._LIVE_ACCOUNT_DIR / "live_registry.json"
+    registry = runner._read(path)
+    registry["b_diag"]["out_dir"] = str(runner.live_stage_dir("a"))
+    cp.save(path, registry)
+    with pytest.raises(ValueError, match="Live registry directory collision across stages"):
+        _run_live("a")
+
+
+@pytest.mark.parametrize("dispatched,committed", [
+    (False, 0), (1, False), (1., 0), (1, -1), (1, 2), (97, 0), (0, 0), (2, 0),
+])
+def test_live_rejects_invalid_or_inconsistent_progress(interrupted_live, monkeypatch, dispatched, committed):
+    monkeypatch.setattr(runner, "_request", forbidden)
+    path = runner._LIVE_ACCOUNT_DIR / "live_registry.json"
+    registry = runner._read(path)
+    registry["b_diag"].update(dispatched_calls=dispatched, committed_calls=committed)
+    cp.save(path, registry)
+    with pytest.raises(ValueError, match="call progress"):
+        _run_live()
+
+
+@pytest.mark.parametrize("committed", [0, 96])
+def test_live_rejects_protocol_only_rollback(interrupted_live, monkeypatch, committed):
+    monkeypatch.setattr(runner, "_request", forbidden)
+    path = runner._LIVE_ACCOUNT_DIR / "live_registry.json"
+    registry = runner._read(path)
+    if committed:
+        registry["b_diag"].update(dispatched_calls=committed, committed_calls=committed)
+        cp.save(path, registry)
+    out = runner.live_stage_dir("b_diag")
+    old = out.rename(out.with_name("old"))
+    out.mkdir()
+    (out / "protocol.json").write_bytes((old / "protocol.json").read_bytes())
+    with pytest.raises(ValueError, match="call progress"):
+        _run_live()
+    assert runner._read(path) == registry
+    assert not (out / "pending.json").exists()
+
+
 @pytest.mark.parametrize("field,value", [
     ("out_dir", "/another"), ("approved_commit", "b" * 40),
     ("protocol_sha256", "c" * 64), ("max_calls", 95),
 ])
 def test_live_rejects_registry_drift(interrupted_live, monkeypatch, field, value):
     monkeypatch.setattr(runner, "_request", forbidden)
-    path = runner._LIVE_ROOT / "live_registry.json"
+    path = runner._LIVE_ACCOUNT_DIR / "live_registry.json"
     registry = runner._read(path)
     registry["b_diag"][field] = value
     cp.save(path, registry)
@@ -655,7 +862,7 @@ def test_live_rejects_registry_drift(interrupted_live, monkeypatch, field, value
 
 def test_live_rejects_corrupt_registry(interrupted_live, monkeypatch):
     monkeypatch.setattr(runner, "_request", forbidden)
-    path = runner._LIVE_ROOT / "live_registry.json"
+    path = runner._LIVE_ACCOUNT_DIR / "live_registry.json"
     cp.write_json(path, dict(read(path), receipt_sha256="bad"))
     with pytest.raises(ValueError, match="digest"):
         _run_live()
@@ -682,40 +889,42 @@ def test_live_resume_after_summary_only_finalizes_registry(offline_live, monkeyp
         with pytest.raises(RuntimeError, match="lost power"):
             _run_live()
     summary = read(runner.live_stage_dir("b_diag") / "summary.json")
-    path = runner._LIVE_ROOT / "live_registry.json"
+    path = runner._LIVE_ACCOUNT_DIR / "live_registry.json"
     assert runner._read(path)["b_diag"]["status"] == "in_progress"
     monkeypatch.setattr(runner, "_request", forbidden)
     assert _run_live() == summary
     assert runner._read(path)["b_diag"]["status"] == "completed"
 
 
-def test_live_resume_once_and_reserve_both_stage_budgets(interrupted_live, monkeypatch):
+def test_live_resume_once_and_reserve_both_stage_budgets(tmp_path, interrupted_live, monkeypatch):
     out = runner.live_stage_dir("b_diag")
     assert out == runner._LIVE_ROOT / "stage_b1_putnam12"
-    path = runner._LIVE_ROOT / "live_registry.json"
+    path = runner._LIVE_ACCOUNT_DIR / "live_registry.json"
     protocol = runner._read(out / "protocol.json")
     protocol.pop("index_prep_sec")
     digest = protocol.pop("protocol_sha256")
     assert digest == cp.digest(protocol)
     assert protocol["approved_commit"] == _APPROVED and protocol["max_calls"] == 96
     entry = dict(out_dir=str(out), approved_commit=_APPROVED, protocol_sha256=digest,
-                 max_calls=96, status="in_progress")
+                 max_calls=96, status="in_progress", dispatched_calls=1, committed_calls=0)
     assert runner._read(path) == {"b_diag": entry}
 
     report = _run_live()
     assert len(interrupted_live) == report["calls"] == 2
     assert report == read(out / "summary.json")
-    entry["status"] = "completed"
+    entry.update(status="completed", dispatched_calls=2, committed_calls=2)
     assert runner._read(path) == {"b_diag": entry}
+    monkeypatch.setattr(runner, "_LIVE_ROOT", tmp_path / "second_worktree")
     with monkeypatch.context() as m:
         m.setattr(runner, "_request", forbidden)
         with pytest.raises(ValueError):
             _run_live()
         m.setattr(runner, "_LIVE_TOTAL_BUDGET", 607)
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Total live call budget exceeded"):
             _run_live("a")
     assert runner._read(path) == {"b_diag": entry}
     assert _run_live("a")["calls"] == 4
     registry = runner._read(path)
     assert registry["b_diag"] == entry and registry["a"]["status"] == "completed"
     assert registry["a"]["max_calls"] == 512 and runner._LIVE_TOTAL_BUDGET == 608
+    assert registry["a"]["committed_calls"] == registry["a"]["dispatched_calls"] == 4

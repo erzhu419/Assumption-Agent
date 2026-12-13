@@ -31,6 +31,7 @@ _CERTS = {
 }
 _STANDARD = frozenset({"propext", "Classical.choice", "Quot.sound"})
 _HELPER = Path(__file__).with_name("lean") / "BprrScope.lean"
+_HELPER_TEXT = _HELPER.read_text()
 _IDENT = r"[^\W\d][\w'!?]*"
 # Read just the constant name. Lean owns all binders, dependencies and levels.
 _NAME = re.compile(rf"\b(?:theorem|def)\s+({_IDENT}(?:\.{_IDENT})*)(?=\s|[:([{{⦃]|\.{{)")
@@ -97,7 +98,7 @@ def _printed_axioms(output, cert):
 def _check(header, statement, name, mode, tactics, timeout):
     cert, kind = _CERTS[mode]
     probe = mode == "probe"
-    source = ("import Plausible\n" if probe else "") + header + "\n\n" + _HELPER.read_text()
+    source = ("import Plausible\n" if probe else "") + header + "\n\n" + _HELPER_TEXT
     source += "\n" + statement + "\n"
     if mode != "whole":
         source += "set_option maxHeartbeats 160000 in\n"

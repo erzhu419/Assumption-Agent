@@ -10,7 +10,7 @@ _TIME = (*_DECISION_TIME, "lean_vacuity_sec")
 _COUNT = ("calls", *USAGE_KEYS, "tokens", "repair_checks", "refute_checks", "vacuity_checks",
           "context_unsupported_turns")
 _FLAGS = ("proved", "certified_refuted", "sidecar_vacuous", "early_false_subgoal")
-_TOTAL = (*_COUNT, *_TIME, "decision_active_sec", "audit_active_sec", "total_active_sec", *_FLAGS)
+_TOTAL = (*_COUNT, *_TIME, "decision_active_sec", "audit_active_sec", *_FLAGS)
 _PAIRS = (("11", "10"), ("11", "00"), ("10", "00"), ("01", "00"), ("11", "Stop-at-2"))
 
 
@@ -48,6 +48,12 @@ def finished(seq):
 
 def _sum(rows, keys):
     return {key: (fsum if key.endswith("_sec") else sum)(r[key] for r in rows) for key in keys}
+
+
+def _with_active_total(row):
+    # Add the reported components once, avoiding a second rounding of trajectory totals.
+    row["total_active_sec"] = fsum((row["decision_active_sec"], row["audit_active_sec"]))
+    return row
 
 
 def check_ledger(phase):
@@ -94,7 +100,7 @@ def trajectory(record, *, stop_at_2=False):
     totals = _sum([turn_cost(a) for a in seq], (*_COUNT, *_TIME))
     totals["decision_active_sec"] = fsum(totals[k] for k in _DECISION_TIME)
     totals["audit_active_sec"] = totals["lean_vacuity_sec"]
-    totals["total_active_sec"] = fsum((totals["decision_active_sec"], totals["audit_active_sec"]))
+    _with_active_total(totals)
     early_kernel = []
     early_witness_only = False
     for a in seq:
@@ -131,7 +137,7 @@ def summarize(records, *, stage, arms, index_prep_sec=0.0):
             block["Stop-at-2"] = trajectory(record, stop_at_2=True)
     if not blocks or any(set(b) != {*arms, "Stop-at-2"} for b in blocks.values()):
         raise ValueError("Expected complete paired blocks")
-    by_arm = {arm: _sum([b[arm] for b in blocks.values()], _TOTAL)
+    by_arm = {arm: _with_active_total(_sum([b[arm] for b in blocks.values()], _TOTAL))
               for arm in (*arms, "Stop-at-2")}
     rates = {arm: dict(proved_rate=counts["proved"] / len(blocks),
                        refutation_coverage_rate=counts["certified_refuted"] / len(blocks),
@@ -143,9 +149,9 @@ def summarize(records, *, stage, arms, index_prep_sec=0.0):
             continue
         deltas = {k: [b[x][k] - b[y][k] for b in blocks.values()] for k in _TOTAL}
         contrasts[f"{x} vs {y}"] = dict(
-            n=len(blocks), mean_delta={k: fsum(v) / len(v) for k, v in deltas.items()},
+            n=len(blocks), mean_delta=_with_active_total({k: fsum(v) / len(v) for k, v in deltas.items()}),
             wins=sum(d > 0 for d in deltas["proved"]), losses=sum(d < 0 for d in deltas["proved"]))
-    totals = _sum(rows, _TOTAL)
+    totals = _with_active_total(_sum(rows, _TOTAL))
     report = dict(stage=stage, problems=len(blocks), rows=rows, arms=by_arm, rates=rates,
                   calls=totals["calls"], totals=totals, contrasts=contrasts,
                   index_prep_sec=index_prep_sec,
