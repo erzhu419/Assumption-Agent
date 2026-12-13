@@ -351,7 +351,7 @@ def test_quarantine_one_lost_call_then_advance_without_retry(campaign, routed, r
 
 @pytest.mark.parametrize("pattern", ["FF", "FSFSFSF"])
 def test_circuit_breaker_survives_restart(campaign, routed, pattern):
-    routed.events.extend((1, ROUTED + "503") if ch == "F" else (0, ROUTED) for ch in pattern)
+    routed.events.extend((1, ROUTED + "HTTP 503") if ch == "F" else (0, ROUTED) for ch in pattern)
     for _ in range(2):
         with pytest.raises(RuntimeError, match="circuit breaker"):
             campaign.run()
@@ -943,6 +943,10 @@ def test_quarantine_reason_and_registry_anchor(campaign, calls, monkeypatch, err
     ("", "[codex-router] routed to zl701465 (fixture)\n503 headroom exhausted"),
     ("", "503 transient before routing\n[codex-router] routed to zl701465 (fixture)\nunknown failure"),
     ("", "[codex-router] routed to zl701465 (503 ms)\nunknown failure"),
+    ("", "[codex-router] routed to zl701465 (fixture)\nelapsed: 503 ms\nunknown failure"),
+    ("", "[codex-router] routed to zl701465 (fixture)\nline 503: syntax error"),
+    ('{"type":"turn.failed","error":{"message":"API failure:\\n429 Too Many Requests"}}\n',
+     "[codex-router] routed to zl701465 (fixture)\nstream disconnected"),
     ('{"type":"turn.failed","error":{"message":"usage_limit_reached"}}\n',
      "[codex-router] routed to zl701465 (fixture)\nstream disconnected"),
 ])
@@ -1007,4 +1011,62 @@ def test_timeout_with_partial_fatal_stderr_raises_fatal_runtime_error(tmp_path, 
     with pytest.raises(RuntimeError, match="fatal diagnostic.*429") as exc:
         c._classified_live_response("probe")
     assert not isinstance(exc.value, (TimeoutError, c.ClassifiedTransientTransportError))
+
+
+@pytest.mark.parametrize("kind,out,err", [
+    ("exit", "", "[codex-router] routed to zl701465 (fixture)\nelapsed: 503 ms\nunknown failure"),
+    ("exit", '{"type":"turn.failed","error":{"message":"API failure:\\n429 Too Many Requests"}}\n',
+     "[codex-router] routed to zl701465 (fixture)\nstream disconnected"),
+    ("timeout", b'{"type":"turn.failed","error":{"message":"API failure:\\n429 Too Many Requests"}}\n', b""),
+    ("timeout", b"", b"[codex-router] routed to other (fixture)\n"),
+    ("timeout", b"", b"[codex-router] routed to zl701465 (a)\n[codex-router] routed to zl701465 (b)\n"),
+])
+def test_subprocess_boundary_halts_at_131_and_never_dispatches_132(campaign, tmp_path, monkeypatch, kind, out, err):
+    launched = []
+
+    class FakeProc:
+        pid = 777779
+        returncode = 1
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def communicate(self, *_args, **_kwargs):
+            if kind == "timeout":
+                raise c.subprocess.TimeoutExpired(["codex"], client.TIMEOUT, output=out, stderr=err)
+            return out, err
+
+    home = tmp_path / "zl"
+    home.mkdir()
+    (home / "auth.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(client, "_static_gate", lambda: None)
+    monkeypatch.setattr(client.cli, "_checked_catalog", lambda *a, **k: {"models": [{}]})
+    monkeypatch.setattr(client.cli, "_config_args", lambda *a, **k: [])
+    monkeypatch.setattr(client.cli, "_ACCOUNT_HOME", home)
+    monkeypatch.setattr(client, "_stop_group", lambda proc: None)
+
+    def fake_popen(*args, **kwargs):
+        launched.append(args)
+        return FakeProc()
+
+    monkeypatch.setattr(c.subprocess, "Popen", fake_popen)
+    with pytest.raises(RuntimeError) as exc:
+        campaign.run()
+    assert not isinstance(exc.value, (TimeoutError, c.ClassifiedTransientTransportError))
+    # Must debit #131 once, keep pending.json, and NEVER dispatch #132.
+    assert len(launched) == 1
+    pend = runner._read(campaign.out / "pending.json")
+    assert pend["ordinal"] == 131 and "response" not in pend
+    entry = runner._read(campaign.registry)
+    assert entry["new_dispatched_calls"] == 1
+    assert entry["new_committed_calls"] == 0
+    assert entry["new_quarantined_calls"] == 0
+    assert not (campaign.out / "016-00.json").exists()
+    with pytest.raises(ValueError, match="pending request"):
+        campaign.run()
+    assert len(launched) == 1
+
 

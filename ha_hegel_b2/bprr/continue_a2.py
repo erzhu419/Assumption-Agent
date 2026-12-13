@@ -43,16 +43,19 @@ MAX_CONSECUTIVE_TRANSPORT_FAULTS = 2
 MAX_NEW_QUARANTINED_CELLS = 3
 
 _TRANSIENT = re.compile(
-    r"(?<![a-z0-9])(?:502|503|504|bad gateway|service unavailable|gateway timeout|"
-    r"internal server error|stream disconnected|connection reset|econnreset|broken pipe|"
-    r"unexpected eof|eof occurred|tls handshake|connection closed before)(?![a-z0-9])",
+    r"(?<![a-z0-9])(?:"
+    r"(?:http(?:/\d(?:\.\d)?)?\s+|status(?:[\s_-]*code)?[\s:=]+)(?:502|503|504)(?!\s*ms\b)|"
+    r"bad gateway|service unavailable|gateway timeout|internal server error|"
+    r"stream disconnected|connection reset|econnreset|broken pipe|"
+    r"unexpected eof|eof occurred|tls handshake|connection closed before"
+    r")(?![a-z0-9])",
     re.IGNORECASE,
 )
 _FATAL = re.compile(
-    r"(?<![a-z0-9])(?:401|403|429|unauthorized|forbidden|usage[\s_-]*limit(?:_reached)?|"
-    r"rate[\s_-]*limit(?:_exceeded)?|quota|insufficient|headroom|exhausted|credits|billing|"
-    r"invalid[\s_-]*api[\s_-]*key|token[\s_-]*expired|authentication|authorization|account|"
-    r"suspended|banned|limit[\s_-]*reached)(?![a-z0-9])",
+    r"(?<![a-z0-9])(?:401|403|429|unauthorized|forbidden|too[\s_-]*many[\s_-]*requests|"
+    r"usage[\s_-]*limit(?:_reached)?|rate[\s_-]*limit(?:_exceeded)?|quota|insufficient|"
+    r"headroom|exhausted|credits|billing|invalid[\s_-]*api[\s_-]*key|token[\s_-]*expired|"
+    r"authentication|authorization|account|suspended|banned|limit[\s_-]*reached)(?![a-z0-9])",
     re.IGNORECASE,
 )
 _TRANSIENT_PREFIX = "Transient post-route transport error (exit "
@@ -73,18 +76,46 @@ def _tail(text):
     return " ".join(text.strip().split())[-400:]
 
 
+def _extract_json_strings(obj, out):
+    if isinstance(obj, str):
+        out.append(obj)
+    elif isinstance(obj, dict):
+        for v in obj.values():
+            _extract_json_strings(v, out)
+    elif isinstance(obj, list):
+        for v in obj:
+            _extract_json_strings(v, out)
+
+
+def _decoded_text(stream):
+    parts = [stream, re.sub(r"\\[nrt\"]", " ", stream)]
+    for line in stream.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            parsed = json.loads(line)
+        except ValueError:
+            continue
+        _extract_json_strings(parsed, parts)
+    return "\n".join(parts)
+
+
+def _has_fatal(stdout, stderr):
+    return bool(_FATAL.search(_decoded_text(stderr)) or _FATAL.search(_decoded_text(stdout)))
+
+
 def _raise_exit_error(returncode, stdout, stderr):
-    # Inspect both stdout JSONL and stderr for fatal markers; search transient
-    # markers strictly after confirmed routing to the pinned account.
+    # Inspect both raw and JSONL-decoded stdout/stderr for fatal markers; search
+    # transient markers strictly after the complete confirmed routing line.
     stderr_tail = _tail(stderr)
     stdout_tail = _tail(stdout)
-    combined = f"{stderr}\n{stdout}"
     diag = stderr_tail or stdout_tail
     route_matches = list(client.cli._ROUTE.finditer(stderr))
     if not route_matches and "sufficient free headroom" in stderr:
         raise RuntimeError(f"Router declined for insufficient free headroom: {diag}")
     if (len(route_matches) == 1 and route_matches[0].group(1) == client.ACCOUNT
-            and not _FATAL.search(combined)):
+            and not _has_fatal(stdout, stderr)):
         nl = stderr.find("\n", route_matches[0].end())
         post_route = "" if nl == -1 else stderr[nl + 1:]
         if _TRANSIENT.search(post_route) and not _FATAL.search(stderr_tail):
@@ -135,7 +166,12 @@ def _classified_live_response(prompt: str, *, model: str = client.AB_MODEL,
                     if isinstance(exc, subprocess.TimeoutExpired):
                         partial_out = _decode_stream(exc.output)
                         partial_err = _decode_stream(exc.stderr)
-                        if _FATAL.search(f"{partial_err}\n{partial_out}"):
+                        partial_routes = client.cli._ROUTE.findall(partial_err)
+                        if partial_routes and partial_routes != [client.ACCOUNT]:
+                            raise RuntimeError(
+                                f"Codex CLI timed out with contradictory routing: {_tail(partial_err)}"
+                            ) from None
+                        if _has_fatal(partial_out, partial_err):
                             diag = _tail(partial_err) or _tail(partial_out)
                             raise RuntimeError(f"Codex CLI timed out after fatal diagnostic: {diag}") from None
                         raise TimeoutError("Codex CLI turn timed out") from None
