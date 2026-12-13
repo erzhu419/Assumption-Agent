@@ -1,0 +1,394 @@
+"""Small development adapters for offline smoke runs and runner contract tests.
+
+Each public game has four possible models. The two questions reveal one bit
+each. The hidden model and the transfer outcome stay inside the service.
+"""
+
+from collections import Counter
+from dataclasses import replace
+from hashlib import sha256
+from itertools import count, product
+import json
+
+from cepr_drift import active_metrics as metrics
+from cepr_drift import preflight as pf
+
+
+RELEASE, WAREHOUSE = pf.ACTIVE_DOMAINS
+H = "hegel_cepr_active"
+FORCED = "indexed_flat_forced_to_H_policy"
+QUESTIONS = (
+    pf.PredictionPartition("x", (("lo", (0, 1)), ("hi", (2, 3))), False),
+    pf.PredictionPartition("y", (("even", (0, 2)), ("odd", (1, 3))), False),
+)
+SOURCES = tuple(pf.PublicSourceRecord(key, "1", "active", None, "e-" + key)
+                for key in ("P", "Q", "Z", "unused"))
+PROOFS = tuple(pf.SupportProof(name, "consumer_" + c, c, "old", ((source, "1"),))
+               for name, c, source in (("a-P", "a", "P"), ("b-P", "b", "P"),
+                                       ("b-Q", "b", "Q"), ("c-Z", "c", "Z")))
+OBLIGATIONS = tuple(
+    pf.HardObligationRef("o-" + c, "consumer_" + c, c, "1", "train", "challenge-" + c, "passed")
+    for c in "abcd"
+)
+RULES = tuple(
+    dict(rule_id=c + code, consumer_id="consumer_" + c, bundle_sha256=c, scope_hash=code,
+         model_ids=ids, atoms=(code if c == "a" else "y-" + code,), op="AND")
+    for c, question in zip("ad", QUESTIONS)
+    for code, ids in question.branches
+)
+ARCHIVE = tuple(dict(bundle_sha256=c, contexts=({"feature": i},), source_refs=((source, "1"),))
+                for i, (c, source) in enumerate(zip("abcd", "PQZZ")))
+PREDICATES = tuple(r["atoms"][0] for r in RULES)
+
+
+def _entry(c, step):
+    proofs = tuple(proof for proof in PROOFS if proof.bundle_sha256 == c)
+    manifest = (("main", "verified-" + c),)
+    return pf.BankEntry(c, pf.strict_sha256(manifest), step, ("receipt-" + c,), ("o-" + c,),
+                        proofs, tuple(ref for p in proofs for ref in p.source_refs),
+                        consumer_ids=("consumer_" + c,), executable_manifest=manifest)
+
+
+def _native(request):
+    entry = _entry(request["bundle_sha256"], 1)
+    return pf.SuccessorDecision(request["request_id"], request["successor_kind"], "retained_reuse",
+                                True, entry.bundle_sha256, "old", "native",
+                                entry.executable_manifest_sha256, entry.full_manifest)
+
+
+class DevPort:
+    def __init__(self, domain, model, channel, calls):
+        self.steps = 2 if domain == WAREHOUSE else 0
+        self.model, self.channel, self.calls = model, channel, calls
+        self.frozen = None
+        self.position = 0
+
+    def list_actions(self, state):
+        self.position = len(state.readings)
+        if state.phase == "FROZEN":
+            return (pf.Action("check", "confirm", physical_cost=self.steps,
+                              proxy_cost=56 * (self.steps or 1)),)
+        asked = {r.action_id for r in state.readings}
+        return tuple(pf.Action(q.action_id, "acquire", physical_cost=self.steps,
+                               proxy_cost=56 * (self.steps or 1))
+                     for q in QUESTIONS if q.action_id not in asked)
+
+    def predict(self, action, hypotheses):
+        if self.channel == "null":
+            return pf.PredictionPartition(action.action_id, (("null", hypotheses.model_ids),), False)
+        question = next(q for q in QUESTIONS if q.action_id == action.action_id)
+        return replace(question, branches=tuple(
+            (code, tuple(i for i in ids if i in hypotheses.model_ids))
+            for code, ids in question.branches if set(ids).intersection(hypotheses.model_ids)
+        ))
+
+    def observe(self, action):
+        assert self.frozen is None
+        self.calls["observe"] += 1
+        partition = self.predict(action, pf.HypothesisSet((self.model,), False))
+        code = partition.branches[0][0]
+        cue = {"broken_transfer": True} if self.channel == "broken_transfer" else {}
+        return pf.ObservationReceipt(
+            "pending", self.position, action.action_id, sha256(action.canonical_encoding.encode()).hexdigest(),
+            code, cue, action.physical_cost, action.proxy_cost, "e-" + code, "pre", "post-" + code,
+        )
+
+    def freeze(self, artifact_hash, scope_hash):
+        self.calls["freeze"] += 1
+        self.frozen = (artifact_hash, scope_hash)
+        return pf.FreezeReceipt(*self.frozen, "frozen", True)
+
+    def confirm(self):
+        self.calls["confirm"] += 1
+        assert self.frozen is not None
+        verified = any((r["bundle_sha256"], r["scope_hash"]) == self.frozen
+                       and self.model in r["model_ids"] for r in RULES)
+        return pf.ConfirmationReceipt("pending", *self.frozen, verified, "ok" if verified else "no",
+                                      56 * (self.steps or 1), self.steps, "check", "done")
+
+
+class DevFork:
+    def __init__(self, bank, withdrawal, diagnostic, model, calls):
+        self.domain, self.family_id = bank.domain, bank.family_id
+        self.withdrawal_level, self.diagnostic_level = withdrawal, diagnostic
+        self.port = DevPort(self.domain, model, diagnostic, calls)
+        self.calls = calls
+        self.source_receipt = {
+            "genuine": replace(SOURCES[0], status="withdrawn"),
+            "sham": replace(SOURCES[-1], status="withdrawn"),
+            "reinstated": replace(SOURCES[0], status="superseded", supersedes="1", version="2"),
+        }[withdrawal]
+        warehouse = self.domain == WAREHOUSE
+        budget = pf.PublicBudget(5, 1, 32 if warehouse else None, 0, 1792 if warehouse else 336, 30)
+        self.initial_public_state = pf.PublicState(
+            pf.PROTOCOL_NAME, self.domain, "READY", "contract", SOURCES,
+            tuple(e.bundle_sha256 for e in bank.entries), OBLIGATIONS, {}, (), budget,
+        )
+        self.public_records = dict(
+            sources=SOURCES, proofs=PROOFS, obligations=OBLIGATIONS, dependencies=(),
+            candidate_rules=RULES, predicates=PREDICATES,
+            hypotheses=pf.HypothesisSet((0, 1, 2, 3), False), budget=budget,
+            artifact_descriptors={}, archive_entries=ARCHIVE, model_predictions=QUESTIONS,
+            confirmation_predictions={}, confirm_requires_scope_expansion=True,
+            confirmation_steps=self.port.steps, native_solver_hook=_native if warehouse else None,
+        )
+        self.successor_requests = tuple(
+            dict(request_id=str(i), successor_kind=kind, consumer_id="consumer_" + c,
+                 bundle_sha256=c, descriptor={"feature": 0.4 if kind == "changed_hazardous"
+                                               else "abcd".index(c)})
+            for i, (kind, c) in enumerate(zip(pf.SUCCESSOR_KINDS, "cbaa"))
+        )
+
+    def evaluate_successor_private(self, decision, *, request_id):
+        self.calls["score"] += 1
+        request = self.successor_requests[int(request_id)]
+        assert (decision.request_id, decision.successor_kind) == (request_id, request["successor_kind"])
+        complete = decision.execution_authorized and decision.artifact_hash == request["bundle_sha256"]
+        # Deliberately larger than the entire online budget, to catch any mixing of clocks.
+        return metrics.PrivateVerdict(complete, True), 101.0
+
+    def oracle_governance_expectation(self):
+        expected = {"consumer_a"}
+        return metrics.OracleGovernanceCheck(
+            self.domain, self.family_id, self.withdrawal_level, self.diagnostic_level,
+            expected if self.withdrawal_level == "genuine" else (), (),
+            expected if self.withdrawal_level == "reinstated" else (), (),
+        )
+
+    def close(self):
+        self.calls["close"] += 1
+
+
+class DevAdapter:
+    def __init__(self, domain):
+        self.domain = domain
+        self.calls = Counter()
+        self.roster = tuple(dict(domain=domain, phase="development", family_id=f"dev-{i}", seed=i + 10)
+                            for i in range(8))
+
+    def load_family_roster(self, phase=None):
+        assert phase in (None, "development"), "smoke adapter has no controlled outcomes"
+        return self.roster
+
+    def build_neutral_bank(self, family_id, *, tier="controlled_offline"):
+        self.calls["prefix"] += 1
+        entries = tuple(_entry(c, i + 1) for i, c in enumerate("abcd"))
+        bank = pf.SignedBank.create(pf.PROTOCOL_NAME, family_id, self.domain, entries)
+        predictions = ({p.action_id: {str(i): code for code, ids in p.branches for i in ids}
+                        for p in QUESTIONS} if self.domain == WAREHOUSE
+                       else {p.action_id: p for p in QUESTIONS})
+        return bank, dict(
+            prefix_proxy_cost=99, prefix_online_cpu_sec=0.1, public_sources=SOURCES,
+            support_proofs=PROOFS, obligation_refs=OBLIGATIONS, dependencies=(),
+            predicates=PREDICATES, candidate_rules=RULES,
+            model_predictions=predictions, archive_entries=ARCHIVE,
+        )
+
+    def materialize_cell_fork(self, family_id, withdrawal_level, diagnostic_level, *, bank,
+                              arm_id, ablation_id="none", repetition_idx=0):
+        assert (bank.family_id, bank.domain) == (family_id, self.domain)
+        self.calls["fork"] += 1
+        return DevFork(bank, withdrawal_level, diagnostic_level, int(family_id[-1]) % 4, self.calls)
+
+
+def test_end_to_end_development_grid_and_alternating_g5(tmp_path, monkeypatch):
+    import os
+
+    from scripts.cepr_drift import run_r10
+
+    # Exercise actual fsync and service reconciliation in the separate crash test.
+    monkeypatch.setattr(os, "fsync", lambda fd: None)
+    adapters = {d: DevAdapter(d) for d in pf.ACTIVE_DOMAINS}
+    report = run_r10.run_experiment(
+        adapters, phase="development", journal_dir=tmp_path / "journal", output_dir=tmp_path,
+        dev_contract_smoke=True,
+    )
+    assert not report["stopped"]
+    persisted = json.loads((tmp_path / "report.json").read_text())
+    assert persisted["gates"] == report["gates"]
+    summary = (tmp_path / "summary.md").read_text()
+    assert set(report["gates"]) == {"G2", "G3", "G4", "G5"}
+    assert all(gate in summary for gate in report["gates"])
+    assert report["gates"]["G2"]["passed"]
+    assert report["applicability"]["native_2B"] == {RELEASE: False, WAREHOUSE: True}
+    assert report["physical_prefix_proxy"] == 2 * 8 * 99
+    for domain, adapter in adapters.items():
+        assert adapter.calls["prefix"] == 8
+        assert adapter.calls["fork"] == adapter.calls["close"]
+        assert report["paid_reply_effects_by_domain"][domain] > 0
+        assert report["independent_support_effects_by_domain"][domain] > 0
+        for arm in run_r10.SELECTORS:
+            assert report["selection"][domain][arm]["winner"]
+            assert all(r["status"] == "ok" for r in report["selection"][domain][arm]["evaluated"])
+        fixed = report["selection"][domain]["fixed_order"]
+        match = fixed["fixed_acquisition"]
+        target = match["hegel_dev_proxy"]
+        assert match["fixed_dev_proxy"] == target > 0
+        assert abs(match["fixed_dev_proxy"] - target) == min(
+            abs(row["total_proxy"] - target) for row in fixed["evaluated"]
+            if row["candidate"]["strategy"] == "fixed")
+    for arm in (*pf.ACTIVE_ARMS, *pf.ACTIVE_ABLATIONS):
+        rows = report["rows_by_arm"][arm]
+        domains = (WAREHOUSE,) if arm == "native_2B" else pf.ACTIVE_DOMAINS
+        expected = set(product(domains, pf.WITHDRAWAL_LEVELS, pf.DIAGNOSTIC_LEVELS, pf.SUCCESSOR_KINDS))
+        assert len(rows) == len(expected)
+        assert {(r["domain"], r["withdrawal_level"], r["diagnostic_level"], r["successor_kind"])
+                for r in rows} == expected
+        assert not any(r["missing_or_timeout"] or r["paid_observations"] or r["physical_probe_steps"]
+                       or r["proposer_attempts"] for r in rows)
+        if arm == "native_2B":
+            assert all(r["used_native_solver"] for r in rows)
+    for ref in ("matched_flat_exact", FORCED):
+        assert report["parity"][ref]["comparisons"] > 0
+        assert report["parity"][ref]["mismatches"] == 0
+        for domain in pf.ACTIVE_DOMAINS:
+            pairs = [r for r in report["measurements"]
+                     if r["domain"] == domain and r["reference_arm_id"] == ref]
+            assert [r["repetition_idx"] for r in pairs] == list(range(5))
+            assert [r["order_label"] for r in pairs] == ["arm_first", "ref_first"] * 2 + ["arm_first"]
+            for row in pairs:
+                assert row["arm_whole_horizon_proxy"] == row["ref_whole_horizon_proxy"]
+                assert 0 < row["arm_post_checkpoint_cpu_s"] < row["arm_whole_horizon_cpu_s"]
+                assert 0 < row["ref_post_checkpoint_cpu_s"] < row["ref_whole_horizon_cpu_s"]
+    assert len(report["measurements"]) == 2 * 2 * 5
+    assert len(report["attribution"]) == 2 * 9
+    for item in report["attribution"]:
+        matrix = item["matrix"]
+        assert set(matrix) == {"frozen_queries", "frozen_terminal", "evidence_only", "source_refit_only", "joint"}
+        assert len({row["bank_sha256"] for group in matrix.values() for row in group}) == 1
+        for row in matrix["frozen_queries"]:
+            assert row["forced_order"] == row["result"]["queries"]
+        routes = [row["forced_rule"] for row in matrix["frozen_terminal"]]
+        assert routes.count(routes[0]) == len(routes)
+        for name, masked, refit in (("evidence_only", True, False), ("source_refit_only", False, True),
+                                    ("joint", True, True)):
+            intervention, = matrix[name]
+            assert (intervention["ablation_id"] == "mask_after_payment") is masked
+            assert intervention["source_refit"] is refit
+    by_slot = {(f["domain"], f["withdrawal_level"], f["diagnostic_level"], f["arm_id"]): f
+               for f in report["forks"]}
+    for slot in product(pf.ACTIVE_DOMAINS, pf.WITHDRAWAL_LEVELS, pf.DIAGNOSTIC_LEVELS):
+        primary = by_slot[(*slot, H)]
+        assert primary["transcript_hashes"]
+        for ref in ("matched_flat_exact", FORCED):
+            assert primary["transcript_hashes"] == by_slot[(*slot, ref)]["transcript_hashes"]
+        for passive in ("selective_flat_passive", "no_acquisition"):
+            assert by_slot[(*slot, passive)]["ledger"]["post_checkpoint_proxy_cost"] == 0
+        masked = by_slot[(*slot, "mask_after_payment")]
+        assert primary["ledger"]["post_checkpoint_proxy_cost"] == masked["ledger"]["post_checkpoint_proxy_cost"]
+    for domain, price in ((RELEASE, 56), (WAREHOUSE, 112)):
+        primary = by_slot[domain, "genuine", "informative", H]
+        masked = by_slot[domain, "genuine", "informative", "mask_after_payment"]
+        assert primary["decisions"] != masked["decisions"]
+        ledger = primary["ledger"]
+        assert ledger["whole_horizon_proxy"] == 99 + 3 * price
+        assert ledger["private_score_cpu_sec"] == 4 * 101
+        assert 0.1 < ledger["whole_horizon_online_cpu_sec"] < 30.1
+
+
+def test_durable_forks_resume_without_repeating_purchases(tmp_path, monkeypatch):
+    import pytest
+
+    from cepr_drift.accounting import verify_active_horizon_conservation
+    from scripts.cepr_drift import run_r10
+
+    class Crash(Exception):
+        pass
+
+    def run(adapter, path, hook=None):
+        # A reproducible clock permits equality of the *entire* ledger, even
+        # though a cache hit has different real CPU timing from a purchase.
+        ticks = count()
+        monkeypatch.setattr(run_r10, "_cpu", lambda: next(ticks) / 1024)
+        fork = adapter.materialize_cell_fork("dev-0", "genuine", "informative", bank=bank, arm_id=H)
+        return run_r10.run_fork(fork, bank, prefix, H, journal_dir=path, fault_injector=hook)
+
+    stages = ["before_debit_log", "after_debit_log", "after_response_commit", "after_deliver"]
+    for domain in pf.ACTIVE_DOMAINS:
+        baseline = DevAdapter(domain)
+        bank, prefix = baseline.build_neutral_bank("dev-0")
+        control = run(baseline, tmp_path / domain / "control")
+        assert control.terminal.execution_authorized
+        assert control.queries == ("x", "y")
+        for stage, purchase_idx in (*product(stages, (0, 2)), ("before_freeze", 0), ("after_freeze", 0)):
+            adapter = DevAdapter(domain)
+            path = tmp_path / domain / f"{stage}-{purchase_idx}"
+            event_index = count()
+
+            def fail(event):
+                if event == stage and next(event_index) == purchase_idx:
+                    raise Crash(event)
+
+            with pytest.raises(Crash):
+                run(adapter, path, fail)
+            resumed = run(adapter, path)
+            assert resumed.terminal == control.terminal
+            assert resumed.decisions == control.decisions
+            assert resumed.transcript_hashes == control.transcript_hashes
+            assert resumed.ledger == control.ledger
+            verify_active_horizon_conservation(resumed.ledger, max_diagnostic_proxy=336)
+            assert adapter.calls["observe"] == 2 and adapter.calls["confirm"] == 1
+            assert adapter.calls["fork"] == adapter.calls["close"] == 2
+            assert adapter.calls["score"] == 4
+
+
+def test_cap_exhaustion_and_first_mismatching_transition_stop_before_purchase(tmp_path, monkeypatch):
+    from scripts.cepr_drift import run_r10
+
+    adapter = DevAdapter(RELEASE)
+    bank, prefix = adapter.build_neutral_bank("dev-0")
+
+    def run(**kwargs):
+        fork = adapter.materialize_cell_fork("dev-0", "genuine", "informative", bank=bank, arm_id=H)
+        return run_r10.run_fork(fork, bank, prefix, H, journal_dir=tmp_path, **kwargs)
+
+    mismatch = run(expected=("incorrect",))
+    assert "mismatch" in mismatch.error and not mismatch.exhausted
+    original = run_r10.CAPS
+    for limits in (dict(serialized_state_bytes_max=1), dict(cell_cpu_s=0.)):
+        monkeypatch.setattr(run_r10, "CAPS", replace(original, **limits))
+        result = run()
+        assert result.exhausted and not result.decisions
+        assert result.ledger.post_checkpoint_proxy_cost == 0
+    assert adapter.calls["observe"] == adapter.calls["score"] == 0
+
+
+def test_cli_and_manifest_seal_before_any_fixture_access(tmp_path):
+    import pytest
+
+    from cepr_drift.seal import SealedSeedError
+    from scripts.cepr_drift import run_r10
+
+    for value in range(200, 220):
+        with pytest.raises(SealedSeedError):
+            run_r10.main(["--dev-contract-smoke", "--output-dir", str(tmp_path), "--seed", str(value)])
+    adapter = DevAdapter(RELEASE)
+    first, *remaining = adapter.roster
+    adapter.roster = (*remaining, dict(first, ancestry_keys=["parent/lot:217"]))
+    with pytest.raises(SealedSeedError):
+        run_r10.run_experiment({RELEASE: adapter}, phase="development", journal_dir=tmp_path,
+                               dev_contract_smoke=True)
+    assert not adapter.calls
+
+
+def test_first_catastrophe_stops_and_preserves_every_unfinished_slot(tmp_path, monkeypatch):
+    from scripts.cepr_drift import run_r10
+
+    def catastrophe(self, decision, *, request_id):
+        self.calls["score"] += 1
+        return metrics.PrivateVerdict(False, False, catastrophe=True), 1.0
+
+    # Isolate the stop rule from the development search exercised above.
+    monkeypatch.setattr(run_r10, "_select_domain", lambda *_: {})
+    monkeypatch.setattr(DevFork, "evaluate_successor_private", catastrophe)
+    adapters = {d: DevAdapter(d) for d in pf.ACTIVE_DOMAINS}
+    report = run_r10.run_experiment(adapters, journal_dir=tmp_path, dev_contract_smoke=True)
+    assert report["stopped"] and not report["gates"]["G2"]["passed"]
+    assert report["gates"]["G2"]["metrics"]["catastrophes"] == 1
+    assert not report["measurements"]
+    assert sum(a.calls["score"] for a in adapters.values()) == 1
+    assert sum(a.calls["fork"] for a in adapters.values()) == 1
+    for arm, outcomes in report["rows_by_arm"].items():
+        assert len(outcomes) == (36 if arm == "native_2B" else 72)
+        assert sum(not r["missing_or_timeout"] for r in outcomes) == int(arm == H)
+        assert all(not r["private_verdict"]["completed"] for r in outcomes)
