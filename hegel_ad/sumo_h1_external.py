@@ -547,10 +547,16 @@ def _drive(traffic, obs, onset, native, heads, scales):
 
 
 def _divergence(sham, native, start, end=None):
-    pairs = list(zip(sham["observations"][start:end], native["observations"][start:end]))
+    # Observation t follows interval t-1. A partial terminal observation
+    # retains that index but arrives one simulator step early.
+    arrivals = zip(sham["observations"][1:], native["observations"][1:],
+                   sham["actual_substeps"], native["actual_substeps"])
+    pairs = [(a, b) for t, (a, b, steps_a, steps_b) in enumerate(arrivals, 1)
+             if start <= t and (end is None or t < end)
+             and steps_a == steps_b == CONTROL_SUBSTEPS]
 
     def difference(j):
-        return max((abs(a[j] - b[j]) for a, b in pairs), default=None)
+        return max((abs(a[j] - b[j]) for a, b in pairs), default=0.)
 
     return dict(ticks=len(pairs), max_abs_lead_gap_diff=difference(5),
                 max_abs_lead_rel_speed_diff=difference(6))
@@ -596,7 +602,7 @@ def collect_candidate(candidate, *, heads=(), scales=None, release_stage2=False)
         raise RuntimeError(f"unequal paired prefix at {candidate}")
     return dict(**row, onset=onset, sham=first, native=native,
                 divergence_5=_divergence(first, native, onset + 1, onset + 6),
-                divergence_full=_divergence(first, native, 0))
+                divergence_full=_divergence(first, native, 1))
 
 
 def recruit(split, counts, dispatch):

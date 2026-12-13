@@ -191,9 +191,35 @@ def test_real_smoke_prefix_departures_and_divergence(lane, slot, monkeypatch):
     assert min(shifted) == pytest.approx(switched_at)
     assert len(shifted) == native["onset_readback"]["n_non_ego_set"] + native["subsequent_departures"]
     assert max(shifted) > switched_at
+    assert row["divergence_5"]["ticks"] == 5
+    assert row["divergence_full"]["ticks"] == 30
     for metric in ("max_abs_lead_gap_diff", "max_abs_lead_rel_speed_diff"):
         assert row["divergence_full"][metric] >= row["divergence_5"][metric] > 0.
     assert not s.sumo.isLoaded()
+
+
+def test_native_first_post_onset_substep_collision_has_no_paired_divergence(monkeypatch):
+    intervene, events = s._Traffic.intervene, s._ego_events
+
+    def collide_after_intervention(traffic):
+        intervene(traffic)
+        monkeypatch.setattr(s, "_ego_events", lambda: replace(events(), collision=True))
+
+    monkeypatch.setattr(s._Traffic, "intervene", collide_after_intervention)
+    monkeypatch.setattr(s, "_predictions", lambda heads, x, y: np.tile(y, (5, 1)))
+    row = s.collect_candidate(s.Candidate(SMOKE_PAIR, 0, 0, 0),
+                              heads=(object(),) * 5, scales=((1.,) * 7,) * 2)
+    sham, native = row["sham"], row["native"]
+    assert row["onset"] == 8
+    assert sham["actual_substeps"] == [2] * 30
+    assert native["collision"] and native["actual_substeps"] == [2] * 8 + [1]
+    assert native["terminal_time_s"] == 25216.8
+    assert native["observations"][9][5:] != sham["observations"][9][5:]
+    summary = s._summarize_pairs([row], dict.fromkeys(s.DETECTORS, 1.))
+    for key, ticks in (("divergence_5", 0), ("divergence_full", 8)):
+        assert row[key] == dict(ticks=ticks, max_abs_lead_gap_diff=0.,
+                                max_abs_lead_rel_speed_diff=0.)
+        assert summary[key] == 0
 
 
 def test_blocked_insertion_consumes_reserve_with_original_slot_clock(monkeypatch):

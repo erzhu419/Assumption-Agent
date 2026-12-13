@@ -627,6 +627,79 @@ def test_replacement_reserves_pending_and_committed_observation_ids(use_graph):
     assert gate.install_replacement_witness("w", panel["w"], 2) == "witness:w:3"
 
 
+def test_two_gates_reserve_observations_and_witnesses_across_the_shared_graph():
+    panel = {"w": PredicateVector(*([True] * 10))}
+    graph = DependencyGraph()
+    a, b = [InheritanceGate(panel, graph=graph, allow_rebuild=True) for _ in range(2)]
+    a.invalidate("w")
+    revision = Revision("recalibrate", ("h8",), None, (), raw_obs_ids=("witness:w:1",))
+    b.freeze(revision, "support", 1)
+    x = a.install_replacement_witness("w", panel["w"], 1)
+    y = b.install_replacement_witness("w", panel["w"], 1)
+    assert (x, y) == ("witness:w:2", "witness:w:3")
+    assert b.commit(panel, {"nominal": _deltas("g")}, _deltas("v"))
+    assert b.policy_qualification == "qualified"
+    assert b.validation_ledgers["cert:support"].witness_sources == {"w": y}
+    assert {x, y}.isdisjoint(b.committed.payload.raw_obs_ids)
+
+    with pytest.raises(ValueError, match="disjoint"):
+        b.freeze(replace(revision, raw_obs_ids=(x,)), "alias", 2)
+    assert a.invalidate(x) == {x} and graph.valid("cert:support")
+    assert "cert:support" in b.invalidate(y)
+
+
+@pytest.mark.parametrize("scope", ["flat", "graph", "shared"])
+def test_retired_replacement_cannot_become_raw_at_freeze_or_commit(scope, witness_panel):
+    graph = None if scope == "flat" else DependencyGraph()
+    owner = InheritanceGate(witness_panel, graph=graph, allow_rebuild=True)
+    gate = InheritanceGate(witness_panel, graph=graph) if scope == "shared" else owner
+    owner.invalidate("w")
+    retired = owner.install_replacement_witness("w", witness_panel["w"], 1)
+    owner.invalidate(retired)
+    assert gate.install_replacement_witness("w", witness_panel["w"], 2) != retired
+
+    revision = Revision("recalibrate", ("h8",), None, (), raw_obs_ids=(retired,))
+    with pytest.raises(ValueError, match="disjoint"):
+        gate.freeze(revision, "support", 2)
+    assert gate.provisional is None
+    candidate = SimpleNamespace(raw_obs_ids=("raw",))
+    gate.freeze(candidate, "support", 2)
+    candidate.raw_obs_ids = (retired,)
+    with pytest.raises(ValueError, match="disjoint"):
+        gate.commit(witness_panel, {"nominal": _deltas("g")}, _deltas("v"))
+    assert gate.provisional is gate.committed is None
+    assert not gate.validation_ledgers
+
+
+@pytest.mark.parametrize("use_graph", [False, True])
+def test_discarded_raw_observation_stays_reserved_for_replacements(use_graph, witness_panel):
+    graph = DependencyGraph() if use_graph else None
+    gate = InheritanceGate(witness_panel, graph=graph, allow_rebuild=True)
+    owner = InheritanceGate(witness_panel, graph=graph) if use_graph else gate
+    gate.freeze(SimpleNamespace(raw_obs_ids=("witness:w:1",)), "support", 1)
+    gate.discard_provisional()
+    owner.invalidate("w")
+    assert owner.install_replacement_witness("w", witness_panel["w"], 2) == "witness:w:2"
+
+
+def test_payload_only_observations_cannot_become_baselines_even_after_replay(witness_panel):
+    graph = DependencyGraph()
+    gate = InheritanceGate(witness_panel, graph=graph)
+    candidate = SimpleNamespace(raw_obs_ids=("frozen",))
+    gate.freeze(candidate, "support", 1)
+    candidate.raw_obs_ids = ("submitted",)
+    assert gate.commit(witness_panel, {"nominal": _deltas("g")}, _deltas("v"))
+    graph.invalidate("support")
+    replay = DependencyGraph.replay(tuple(graph.log), graph.revocation_log,
+                                    validations=graph.validation_log)
+    for g in (graph, replay, _assert_json_round_trip(graph)):
+        # Check both a fresh root and promotion of an unspent validation root.
+        g.add(EvidenceNode("submitted", "val", 1))
+        for key in ("frozen", "submitted"):
+            with pytest.raises(ValueError, match="disjoint"):
+                InheritanceGate({key: witness_panel["w"]}, graph=g)
+
+
 @pytest.mark.parametrize("use_graph", [False, True])
 @pytest.mark.parametrize("alias", ["w", "witness:w:1"])
 def test_commit_rechecks_baseline_and_replacement_observation_aliases(use_graph, alias, witness_panel):

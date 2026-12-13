@@ -192,10 +192,45 @@ class _WitnessRoot(EvidenceNode):
             raise ValueError("invalid witness root")
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _ObservationLaw(EvidenceNode):
+    """Preserve payload-only reservations in the log without inventing causal edges."""
+
+    raw_obs_ids: tuple[str, ...]
+
+    def __post_init__(self):
+        EvidenceNode.__post_init__(self)
+        if (self.kind != "law" or type(self.raw_obs_ids) is not tuple
+                or any(type(k) is not str or not k for k in self.raw_obs_ids)):
+            raise ValueError("invalid raw observation IDs")
+
+
+class _EvidenceRoles:
+    """An ID keeps its role after withdrawal, rejection or disposal of a proposal."""
+
+    def __init__(self):
+        self.witness_ids: set[str] = set()
+        self.raw_obs_ids: set[str] = set()
+
+    def reserve_witness(self, *ids: str) -> None:
+        if not self.raw_obs_ids.isdisjoint(ids):
+            raise ValueError("witness provenance must be disjoint from raw observation IDs")
+        self.witness_ids.update(ids)
+
+    def check_observations(self, ids: Iterable[str]) -> None:
+        if not self.witness_ids.isdisjoint(ids):
+            raise ValueError("raw observation IDs must be disjoint from witness IDs")
+
+    def reserve_observations(self, ids: tuple[str, ...]) -> None:
+        self.check_observations(ids)
+        self.raw_obs_ids.update(ids)
+
+
 class DependencyGraph:
     """Parent-first insertion enforces a DAG and a causal evidence clock."""
 
     def __init__(self):
+        self._roles = _EvidenceRoles()
         self._nodes: dict[str, EvidenceNode] = {}
         self._children: dict[str, set[str]] = {}
         self._revoked: set[str] = set()
@@ -213,10 +248,27 @@ class DependencyGraph:
                 raise ValueError("missing, revoked, or future dependency")
             if node.status == "active" and self._nodes[source].status != "active":
                 raise ValueError("active evidence requires active dependencies")
+        if isinstance(node, _WitnessRoot):
+            self._roles.reserve_witness(node.witness_id, node.node_id)
+        elif isinstance(node, _ObservationLaw):
+            self._roles.reserve_observations(node.raw_obs_ids)
+        elif node.kind == "obs":
+            self._roles.reserve_observations((node.node_id,))
         self._nodes[node.node_id] = node
         self._children[node.node_id] = set()
         for source in node.provenance_ids:
             self._children[source].add(node.node_id)
+
+    def _record_observations(self, support_id: str, ids: set[str]) -> None:
+        # Ordinary observation roots already carry their role through replay.
+        extra = ids - self._roles.raw_obs_ids
+        if extra:
+            law = self._nodes[f"law:{support_id}"]
+            extra.update(getattr(law, "raw_obs_ids", ()))
+            self._nodes[law.node_id] = _ObservationLaw(
+                law.node_id, law.kind, law.valid_from_t, law.provenance_ids, law.status,
+                raw_obs_ids=tuple(sorted(extra)))
+            self._roles.raw_obs_ids.update(extra)
 
     @property
     def log(self) -> tuple[EvidenceNode, ...]:
@@ -260,7 +312,9 @@ class DependencyGraph:
         # Only an unspent validation root can be dedicated to a new witness.
         node = self._nodes[w]
         if type(node) is EvidenceNode and node.kind == "val" and w not in self._validation_users:
-            self._nodes[w] = _WitnessRoot(**asdict(node), witness_id=w)
+            root = _WitnessRoot(**asdict(node), witness_id=w)
+            self._roles.reserve_witness(w)
+            self._nodes[w] = root
         return self._witness_root(w, w).valid_from_t
 
     def _check_witnesses(self, ledger: ValidationLedger) -> None:
@@ -404,7 +458,13 @@ class DependencyGraph:
 
     def to_serialized(self) -> dict:
         """JSON primitives only. Keep original outcomes separate from withdrawals."""
-        data = dict(log=[dict(asdict(n), provenance_ids=list(n.provenance_ids)) for n in self.log],
+        nodes = []
+        for node in self.log:
+            row = dict(asdict(node), provenance_ids=list(node.provenance_ids))
+            if isinstance(node, _ObservationLaw):
+                row["raw_obs_ids"] = list(node.raw_obs_ids)
+            nodes.append(row)
+        data = dict(log=nodes,
                     validations={k: v.to_serialized() for k, v in self._validations.items()},
                     revocation_log=list(self.revocation_log))
         data["snapshot_sha256"] = self._snapshot_sha256(data)
@@ -419,7 +479,10 @@ class DependencyGraph:
             nodes = []
             for row in data["log"]:
                 kind = (_ValidatedCertificate if "validation_digest" in row else
+                        _ObservationLaw if "raw_obs_ids" in row else
                         _WitnessRoot if "witness_id" in row else EvidenceNode)
+                if kind is _ObservationLaw:
+                    row = dict(row, raw_obs_ids=tuple(row["raw_obs_ids"]))
                 nodes.append(kind(**dict(row, provenance_ids=tuple(row["provenance_ids"]))))
             tests = {k: ValidationLedger.from_serialized(v)
                      for k, v in data["validations"].items()}
@@ -618,12 +681,20 @@ class InheritanceGate(Generic[P]):
         self._used = set(self._baseline)
         self._history: list[Proposal[P]] = []
         self._pending: Proposal[P] | None = None
+        self._pending_obs_ids: set[str] = set()
         self._pending_t = 0
         self._flat_validations: dict[str, ValidationLedger] = {}
         self._flat_withdrawn: set[str] = set()
         if graph is not None:
             for w in self._baseline:
                 self._witness_times[w] = graph._require_witness(w)
+        else:
+            self._flat_roles = _EvidenceRoles()
+            self._flat_roles.reserve_witness(*self._baseline)
+
+    @property
+    def _roles(self) -> _EvidenceRoles:
+        return self.graph._roles if self.graph is not None else self._flat_roles
 
     @property
     def bound(self) -> str:
@@ -668,12 +739,19 @@ class InheritanceGate(Generic[P]):
     def missing_witnesses(self) -> tuple[str, ...]:
         return tuple(sorted(self._missing_witnesses))
 
-    def _check_observation_roles(self, payload: P, raw_obs_ids: tuple[str, ...] = ()) -> None:
-        # Revisions also carry raw IDs when no graph edges are registered.
-        witness_ids = self._baseline.keys() | self._witness_sources.values()
-        if (not witness_ids.isdisjoint(raw_obs_ids)
-                or not witness_ids.isdisjoint(getattr(payload, "raw_obs_ids", ()))):
-            raise ValueError("raw observation IDs must be disjoint from witness IDs")
+    def _check_observation_roles(self, payload: P, raw_obs_ids: Iterable[str]) -> set[str]:
+        # Payload IDs need not have corresponding observation nodes.
+        ids = set(raw_obs_ids).union(getattr(payload, "raw_obs_ids", ()))
+        if any(type(k) is not str or not k for k in ids):
+            raise ValueError("invalid raw observation IDs")
+        self._roles.check_observations(ids)
+        return ids
+
+    def _record_observations(self, support_id: str, ids: set[str]) -> None:
+        if self.graph is None:
+            self._roles.raw_obs_ids.update(ids)
+        else:
+            self.graph._record_observations(support_id, ids)
 
     def install_replacement_witness(self, witness_id: str, predicates_vec: PredicateVector,
                                     t: int) -> str:
@@ -687,16 +765,19 @@ class InheritanceGate(Generic[P]):
                 or type(predicates_vec) is not PredicateVector
                 or self._baseline[witness_id].union(predicates_vec) != predicates_vec):
             raise ValueError("need fresh evidence satisfying a missing witness obligation")
-        # A payload can name observations that have no corresponding graph node.
-        reserved = {key for proposal in (*self._history, self._pending) if proposal is not None
-                    for key in getattr(proposal.payload, "raw_obs_ids", ())}
+        # Generic payloads may also have changed since they were registered.
+        current = {key for proposal in (*self._history, self._pending) if proposal is not None
+                   for key in getattr(proposal.payload, "raw_obs_ids", ())}
         index = 1
         source = f"witness:{witness_id}:{index}"
-        while source in reserved or not self.support_available(source):
+        while (source in self._roles.raw_obs_ids or source in current
+               or not self.support_available(source)):
             index += 1
             source = f"witness:{witness_id}:{index}"
         if self.graph is not None:
             self.graph.add(_WitnessRoot(source, "val", t, witness_id=witness_id))
+        else:
+            self._roles.reserve_witness(source)
         self._used.add(source)
         self._witness_sources[witness_id] = source
         self._witness_times[witness_id] = t
@@ -768,7 +849,7 @@ class InheritanceGate(Generic[P]):
         """Freeze a new support or rebuild from existing active observation roots."""
         if not self.support_available(support_id):
             raise ValueError("need a fresh support stream")
-        self._check_observation_roles(payload, raw_obs_ids)
+        observations = self._check_observation_roles(payload, raw_obs_ids)
         cert = f"cert:{support_id}"
         if self.graph is not None:
             law, memo = f"law:{support_id}", f"memo:{support_id}"
@@ -785,10 +866,12 @@ class InheritanceGate(Generic[P]):
             self.graph.add(EvidenceNode(cert, "cert", t, (memo,), "provisional"))
         elif dependencies or raw_obs_ids:
             raise ValueError("flat model pool has no dependency edges")
+        self._record_observations(support_id, observations)
         self._used.add(support_id)
         # This clock belongs to the gate. Equivalent proposals can arise at
         # different stream times when one history includes withdrawn support.
         self._pending_t = t
+        self._pending_obs_ids = observations
         self._pending = Proposal(payload, support_id, "provisional", cert)
         return self._pending
 
@@ -801,7 +884,9 @@ class InheritanceGate(Generic[P]):
         pending, self._pending = self.provisional, None
         if pending is None:
             return False
-        self._check_observation_roles(pending.payload)
+        # Recheck the original roots and any IDs newly supplied by a mutable payload.
+        observations = self._check_observation_roles(pending.payload, self._pending_obs_ids)
+        self._record_observations(pending.support_id, observations)
         if not alpha or group_deltas.keys() != self._groups:
             return False
         if any(t > self._pending_t for t in self._witness_times.values()):
@@ -832,7 +917,7 @@ class InheritanceGate(Generic[P]):
             if not accepted:
                 return False
         # Keep spent observation names reserved even if a flat rebuild clears history.
-        self._used.update(getattr(pending.payload, "raw_obs_ids", ()))
+        self._used.update(observations)
         self._history.append(replace(pending, status="committed"))
         self._baseline = {w: old.union(ledger.witnesses[w]) for w, old in self.baseline.items()}
         return True
