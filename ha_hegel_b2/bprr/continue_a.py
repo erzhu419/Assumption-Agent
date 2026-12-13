@@ -36,7 +36,7 @@ MAX_CONSECUTIVE_TRANSPORT_FAULTS = 2
 MAX_NEW_QUARANTINED_CELLS = 4
 
 _FAULT = "quarantined_transport_fault"
-_FATAL = ("insufficient free headroom", "unavailable", "did not confirm routing")
+_QUARANTINABLE_TIMEOUT = "Codex CLI turn timed out"
 
 
 def _regular(path):
@@ -142,7 +142,7 @@ def _replay_cell(path, row, arm, config, chain):
         fault = record.get("quarantine", {})
         error = fault.get("error")
         if (metrics.finished(prior) or not isinstance(error, str)
-                or any(s in error for s in _FATAL)
+                or error != _QUARANTINABLE_TIMEOUT
                 or cp.digest(fault) != cp.digest(_fault(key, error))):
             raise ValueError("Invalid transport quarantine receipt")
         chain.advance(key, fault)
@@ -344,8 +344,8 @@ def _dispatch(text, key, config, pending, entry):
         cp.save(CONT_REGISTRY_PATH, entry)
     try:
         reply = runner._request(text, key["turn"], config)
-    except (RuntimeError, TimeoutError) as exc:
-        if any(s in str(exc) for s in _FATAL):
+    except TimeoutError as exc:
+        if str(exc) != _QUARANTINABLE_TIMEOUT:
             raise
         return key, _fault(key, str(exc))
     active = dict(key, response=asdict(reply))

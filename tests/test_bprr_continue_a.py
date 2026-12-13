@@ -3,6 +3,7 @@
 from dataclasses import asdict
 from hashlib import sha256
 import json
+from pathlib import Path
 
 import pytest
 
@@ -10,6 +11,7 @@ from ha_hegel_b2 import checkpoint as cp, cli_client, lean_verifier as lean
 from ha_hegel_b2.bprr import client, continue_a as cont, metrics, panels, refute, repair, runner, scope
 
 APPROVED = "a" * 40
+_REAL_LIVE_RESPONSE = client.live_response
 
 
 def forbidden(*args, **kwargs):
@@ -353,7 +355,7 @@ def test_fragment_quarantined_once_then_resume(campaign, monkeypatch):
         if len(campaign) == 1:
             return reply("skip")
         if len(campaign) == 2:
-            raise TimeoutError("timeout " + "x" * 600)
+            raise TimeoutError("Codex CLI turn timed out")
         return reply()
 
     monkeypatch.setattr(client, "live_response", respond)
@@ -369,7 +371,7 @@ def test_fragment_quarantined_once_then_resume(campaign, monkeypatch):
     assert record["status"] == "quarantined_transport_fault" and len(record["attempts"]) == 1
     assert record["quarantine"] == dict(turn=2, ordinal=55, debited_calls=1,
                                         prompt_sha256=sha256(campaign[1].encode()).hexdigest(),
-                                        error="timeout " + "x" * 492)
+                                        error="Codex CLI turn timed out")
     before = path.stat().st_mtime_ns
     assert not (cont.CONT_DIR / "pending.json").exists()
     assert runner._read(cont.CONT_DIR / "cursor.json")["count"] == 55
@@ -400,7 +402,7 @@ def test_multiple_gaps_paired_bounds_and_truncated_baseline(campaign, monkeypatc
         key = pending()
         cell = key["theorem_id"], key["arm"]
         if cell in {(rows[8]["id"], "11"), (rows[8]["id"], "00")}:
-            raise RuntimeError("Routed Codex CLI exited with status 1")
+            raise TimeoutError("Codex CLI turn timed out")
         if cell == (rows[8]["id"], "01"):
             return reply("```lean-refute\ntrivial\n```")
         if cell == (rows[8]["id"], "10"):
@@ -470,7 +472,7 @@ def test_circuit_breaker_persists_across_restart(campaign, monkeypatch, failures
     def respond(text, **kwargs):
         campaign.append(text)
         if len(campaign) in failures:
-            raise RuntimeError("Routed Codex CLI exited with status 1")
+            raise TimeoutError("Codex CLI turn timed out")
         return reply()
 
     monkeypatch.setattr(client, "live_response", respond)
@@ -491,7 +493,8 @@ def test_circuit_breaker_persists_across_restart(campaign, monkeypatch, failures
 
 
 @pytest.mark.parametrize("error", ["Router declined for insufficient free headroom",
-                                   "Pinned account is unavailable", "CLI did not confirm routing"])
+                                   "Pinned account is unavailable", "CLI did not confirm routing",
+                                   "Routed Codex CLI exited with status 1"])
 def test_fatal_transport_errors_leave_bare_debit(campaign, monkeypatch, error):
     def respond(text, **kwargs):
         campaign.append(text)
@@ -680,7 +683,7 @@ def test_interrupted_commit_reconciliation(campaign, monkeypatch, fault, boundar
 
     def fail(text, **kwargs):
         campaign.append(text)
-        raise TimeoutError("transport lost")
+        raise TimeoutError("Codex CLI turn timed out")
 
     with monkeypatch.context() as patch:
         patch.setattr(cp, "save", crash)
@@ -700,7 +703,7 @@ def test_interrupted_commit_reconciliation(campaign, monkeypatch, fault, boundar
 def test_reject_replaced_quarantine_even_with_recomputed_receipt_and_cursor(campaign, monkeypatch):
     def fail(text, **kwargs):
         campaign.append(text)
-        raise TimeoutError("timeout")
+        raise TimeoutError("Codex CLI turn timed out")
 
     with monkeypatch.context() as patch:
         patch.setattr(client, "live_response", fail)
@@ -715,7 +718,7 @@ def test_reject_replaced_quarantine_even_with_recomputed_receipt_and_cursor(camp
     initial = dict(count=53, sha256=config["protocol_sha256"])
     _, key = runner._key(panels.load_panel("a")[7], "10", [], config, initial)
     cp.save(cont.CONT_DIR / "cursor.json", runner._next(dict(key, quarantine=record["quarantine"])))
-    with pytest.raises(ValueError, match="registry"):
+    with pytest.raises(ValueError, match="Invalid transport quarantine receipt"):
         run_live()
     assert len(campaign) == 1
 
@@ -731,7 +734,7 @@ def test_finish_summary_after_crash_requires_no_index_or_requests(campaign, monk
     def respond(text, **kwargs):
         campaign.append(text)
         if len(campaign) == 1:
-            raise RuntimeError("Routed Codex CLI exited with status 1")
+            raise TimeoutError("Codex CLI turn timed out")
         return reply()
 
     with monkeypatch.context() as patch:
@@ -764,3 +767,108 @@ def test_mock_replay_and_summary_drift(campaign, tmp_path, monkeypatch):
     cp.write_json(out / "summary.json", dict(report, mode="live"))
     with pytest.raises(ValueError, match="Changed continuation summary"):
         cont.run(out)
+
+
+@pytest.mark.parametrize("stderr", [
+    "[codex-router] routed to zl701465\nHTTP 401 Unauthorized",
+    "[codex-router] routed to zl701465\nYou hit your usage limit (quota exhausted)",
+    "Router declined: no account has sufficient free headroom",
+])
+def test_cli_subprocess_boundary_halts_before_55_on_unclassified_exits(campaign, tmp_path, monkeypatch, stderr):
+    import subprocess as sp
+    launched = []
+
+    class FakeProc:
+        pid = 999999
+        returncode = 1
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def communicate(self, *_args, **_kwargs):
+            return "", stderr
+
+    account_home = tmp_path / "zl"
+    account_home.mkdir()
+    (account_home / "auth.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(client, "_static_gate", lambda: None)
+    monkeypatch.setattr(client.cli, "_checked_catalog", lambda *a, **k: {"models": [{}]})
+    monkeypatch.setattr(client.cli, "_config_args", lambda *a, **k: [])
+    monkeypatch.setattr(client.cli, "_ACCOUNT_HOME", account_home)
+    monkeypatch.setattr(client, "live_response", _REAL_LIVE_RESPONSE)
+
+    def fake_popen(*args, **kwargs):
+        launched.append(args)
+        return FakeProc()
+
+    monkeypatch.setattr(sp, "Popen", fake_popen)
+    with pytest.raises(RuntimeError):
+        run_live()
+    # Must halt immediately on #54 and NEVER dispatch #55.
+    assert len(launched) == 1
+    assert pending()["ordinal"] == 54 and "response" not in pending()
+    assert not (cont.CONT_DIR / "008-10.json").exists()
+    assert not (cont.CONT_DIR / "cursor.json").exists()
+    assert registry()["new_dispatched_calls"] == 1
+    assert registry()["new_committed_calls"] == 0
+    assert registry()["new_quarantined_calls"] == 0
+    with pytest.raises(ValueError, match="pending request"):
+        run_live()
+    assert len(launched) == 1
+
+
+def test_cli_subprocess_boundary_quarantines_genuine_timeout_and_advances(campaign, tmp_path, monkeypatch):
+    import subprocess as sp
+    launched = []
+    stopped = []
+
+    class FakeProc:
+        pid = 888888
+        returncode = 0
+
+        def __init__(self, idx, cmd):
+            self.idx = idx
+            self.cmd = cmd
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def communicate(self, *_args, **_kwargs):
+            if self.idx == 1:
+                raise sp.TimeoutExpired(self.cmd, client.TIMEOUT)
+            last = Path(self.cmd[self.cmd.index("--output-last-message") + 1])
+            last.write_text("trivial", encoding="utf-8")
+            events = [
+                dict(type="item.completed", item=dict(type="agent_message", text="trivial")),
+                dict(type="turn.completed", usage=dict.fromkeys(client.USAGE_KEYS, 0)),
+            ]
+            return "\n".join(map(json.dumps, events)), "[codex-router] routed to zl701465 (fixture)"
+
+    account_home = tmp_path / "zl"
+    account_home.mkdir()
+    (account_home / "auth.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(client, "_static_gate", lambda: None)
+    monkeypatch.setattr(client.cli, "_checked_catalog", lambda *a, **k: {"models": [{}]})
+    monkeypatch.setattr(client.cli, "_config_args", lambda *a, **k: [])
+    monkeypatch.setattr(client.cli, "_ACCOUNT_HOME", account_home)
+    monkeypatch.setattr(client, "_stop_group", lambda proc: stopped.append(proc.pid))
+    monkeypatch.setattr(client, "live_response", _REAL_LIVE_RESPONSE)
+
+    def fake_popen(cmd, *args, **kwargs):
+        launched.append(cmd)
+        return FakeProc(len(launched), cmd)
+
+    monkeypatch.setattr(sp, "Popen", fake_popen)
+    report = run_live()
+    assert len(launched) == 97
+    assert stopped == [888888]
+    assert registry()["new_dispatched_calls"] == 97
+    assert registry()["new_quarantined_calls"] == 1
+    assert registry()["new_committed_calls"] == 96
+    assert report["accounting"]["lost_pending_calls"] == 2
