@@ -149,10 +149,11 @@ class _Service:
         self.port = port
         self.journal = journal
         self.prefix = prefix
-        self.index = 0
         self.list_actions = port.list_actions
         self.predict = port.predict
         self.freeze = port.freeze
+        if hasattr(port, "return_steps"):
+            self.return_steps = port.return_steps
         for i in range(CAPS.acquisition_including_calibration + 1):
             record = self.record(i)
             if not record:
@@ -176,18 +177,24 @@ class _Service:
                 or data["pre_state"] != record.pre_state_hash):
             raise ActiveJournalIntegrityError("wrong service receipt for pending purchase")
         payload = data["receipt"]
-        confirmation = "confirmed" in payload
-        counter = "confirmations_left" if confirmation else "acquisitions_left"
+        if "confirmed" in payload:
+            delta = {"confirmations_left": -1}
+        elif "action_id" in payload:
+            delta = {"acquisitions_left": -1}
+        elif record.request_bytes == pf.canonical_json_bytes(("return_home", payload["physical_cost"])):
+            delta = {}
+        else:
+            raise ActiveJournalIntegrityError("unknown pending operation")
         self.journal.reconcile_quarantined(
             record.purchase_key, physical_transition={"from": record.pre_state_hash,
                                                       "to": payload["post_state_sha256"]},
-            logical_counter_delta={counter: -1}, physical_debit=payload["physical_cost"],
+            logical_counter_delta=delta, physical_debit=payload["physical_cost"],
             proxy_debit=payload["proxy_debit"], response_bytes=pf.canonical_json_bytes(payload),
             evidence_digest=payload["evidence_sha256"], post_state_hash=payload["post_state_sha256"],
         )
 
     def _commit(self, receipt):
-        record = self.record(self.index)
+        record = self.journal.pending_for(self.prefix)
         if not record or record.state != "RESERVED":
             raise ActiveJournalIntegrityError("missing service reservation")
         data = {"purchase_key": record.purchase_key, "pre_state": record.pre_state_hash,
@@ -200,6 +207,14 @@ class _Service:
 
     def confirm(self):
         return self._commit(self.port.confirm())
+
+    def return_home(self, *, replay=None):
+        if replay is not None:
+            return self.port.return_home(replay=replay)
+        return self._commit(self.port.return_home())
+
+    def restore(self, state):
+        self.port.restore(state)
 
 
 @dataclass
@@ -320,6 +335,8 @@ class _Session:
         self.fault = fault
         self.limit = min(CAPS.cell_cpu_s, fork.initial_public_state.budget.cpu_cap_s)
         self.state = None
+        self.supervisor = None
+        self.closed = False
 
     def _step(self, operation, *args, verdict=None):
         # Instrumentation is outside the policy clock. The cap is checked even
@@ -369,21 +386,20 @@ class _Session:
             fork=position[3], arm=self.label, fault_injector=self.fault,
         )
         options = {k: v for k, v in self.spec.items() if k != "source_refit" and v is not None}
+        bank_view = self.bank.public_view()
         with self._online():
             self.policy = competition.make_policy(self.arm, **options)
-            self.state = self.policy.initialize(self.bank, records)
-        self._step("initialize", self.bank, records)
+            self.state = self.policy.initialize(bank_view, records)
+        self._step("initialize", bank_view, records)
         self._call("apply_source", self.fork.source_receipt)
 
     def _buy(self, action=None):
         supervisor = self.supervisor
         index = len(supervisor.state.readings)
-        if self.journal is not None:
-            self.service.index = index
-        used = self.ledger.finalize_summary().post_checkpoint_online_cpu_sec
+        # Keep the physical operation and durable debit atomic. Check the cap
+        # with the actual elapsed time at the following online boundary.
         began = _cpu()
-        with _limit(self.limit - used):
-            receipt = supervisor.observe(action) if action else supervisor.confirm()
+        receipt = supervisor.observe(action) if action else supervisor.confirm()
         elapsed = _cpu() - began
         record = self.service.record(index) if self.journal is not None else None
         if isinstance(receipt, pf.TerminalDecision):
@@ -410,6 +426,7 @@ class _Session:
             if receipt.request_sha256 not in (pf.strict_sha256(action.canonical_encoding),
                                               sha256(action.canonical_encoding.encode()).hexdigest()):
                 raise IntegrityError("observation for a different request")
+        receipt = replace(receipt, purchase_key=f"reading:{index}" if action else "confirmation")
         if supervisor.terminal_decision:
             if (action and receipt.status in ("invalid", "exhausted") and receipt.action_id == action.action_id
                     and supervisor.terminal_decision.action == "defer"):
@@ -442,16 +459,7 @@ class _Session:
             raise IntegrityError("authorization before freeze")
         if not supervisor.terminal_decision and proposal.artifact_hash and proposal.scope_hash:
             with self._online():
-                frozen = self.journal and self.journal.get_freeze(self.service.prefix)
                 freeze = supervisor.freeze(proposal.artifact_hash, proposal.scope_hash)
-                if (frozen and self.confirmation
-                        and self.service.record(len(supervisor.state.readings)) is None):
-                    # The journal owns the freeze. Restore that exact route on
-                    # a fresh service before its first outstanding confirmation.
-                    restored = self.service.freeze(freeze.artifact_hash, freeze.scope_hash)
-                    if not restored.frozen_ok or (restored.artifact_hash, restored.scope_hash) != (
-                            freeze.artifact_hash, freeze.scope_hash):
-                        raise IntegrityError("service failed to restore its frozen route")
             self._call("update", freeze)
             if freeze.frozen_ok:
                 if self.confirmation:
@@ -464,15 +472,46 @@ class _Session:
                         raise IntegrityError("changed frozen route")
                     with self._online():
                         supervisor.accept()
-        terminal = supervisor.terminal_decision or supervisor.defer("unresolved")
-        self.result.terminal = terminal
-        self._call("update", terminal)
+        self._terminate("unresolved")
+        self._call("update", self.result.terminal)
         debits = self.ledger.finalize_summary()
         if debits.diagnostic_proxy_cost != supervisor.state.budget.proxy_spent:
             raise IntegrityError("ledger and supervisor disagree")
         if self.journal and (self.journal.total_proxy_debits() != debits.diagnostic_proxy_cost
                              or self.journal.total_physical_debits() != debits.diagnostic_physical_steps):
             raise IntegrityError("journal and supervisor disagree")
+
+    def _terminate(self, reason):
+        """Settle the home leg even on veto, failed contact or exhaustion."""
+        supervisor = self.supervisor
+        if supervisor is None or self.result.terminal is not None:
+            return
+        started = _cpu()
+        self.result.terminal = supervisor.terminal_decision or supervisor.defer(reason)
+        home = supervisor.return_receipt
+        if home is not None:
+            self.ledger.record_purchase(ActivePurchaseDebit(
+                home.purchase_key, "return_home", home.physical_cost, home.proxy_debit,
+                warehouse_step_token_usage(home.physical_cost), _cpu() - started,
+            ))
+            if self.state is not None:
+                self.state.budget = supervisor.state.budget
+
+    def close_diagnostics(self, *, interrupted=False):
+        if self.closed:
+            return
+        self.closed = True
+        # RUSAGE_CHILDREN includes the worker and its descendants once reaped.
+        # No grading subprocess exists during this interval.
+        before = _child_cpu()
+        if interrupted and hasattr(self.fork.port, "return_steps"):
+            worker_cpu = self.fork.close(interrupted=True)
+        else:
+            worker_cpu = self.fork.close()
+        if worker_cpu is None:
+            worker_cpu = max(0., _child_cpu() - before)
+        self.result.worker_cpu_sec = worker_cpu
+        self.ledger.compilation_cpu_sec += worker_cpu
 
     def _successors(self):
         if self.label == HEGEL and not self.training:
@@ -510,6 +549,9 @@ class _Session:
         try:
             self._start()
             self._diagnose()
+            self.close_diagnostics()
+            if self.ledger.finalize_summary().post_checkpoint_online_cpu_sec > self.limit:
+                raise _CapExceeded("online CPU exhausted")
             self._successors()
             if self.expected is not None and len(self.result.trace) != len(self.expected):
                 raise IntegrityError("semantic mismatch in transcript length")
@@ -520,6 +562,9 @@ class _Session:
                 raise IntegrityError("unreconciled purchase during CPU exhaustion") from exc
         except IntegrityError as exc:
             self.result.error = str(exc)
+        if not self.closed:
+            self._terminate(self.result.error)
+            self.close_diagnostics()
         self.result.wall_sec = time.perf_counter() - started
         if self.state is not None and not self.training and not self.result.exhausted:
             self.result.suspended = tuple(sorted(self.state.suspended_consumers))
@@ -567,20 +612,10 @@ def run_fork(fork, bank, prefix_summary, arm_id, *, journal_dir, ablation_id="no
                                fault_injector, expected, training)
             return session.execute()
     finally:
-        # Long-lived diagnostic workers become visible to RUSAGE_CHILDREN
-        # only when joined. Children reaped inside a call were already metered.
-        before = _child_cpu()
-        fork.close()
-        extra = max(0., _child_cpu() - before)
-        if session is not None and extra:
-            session.ledger.compilation_cpu_sec += extra
-            result = session.result
-            result.worker_cpu_sec = extra
-            result.ledger = session.ledger.finalize_summary()
-            if result.ledger.post_checkpoint_online_cpu_sec > session.limit and not result.error:
-                result.exhausted = True
-                result.error = "online CPU exhausted"
-                result.rows = tuple(replace(row, missing_or_timeout=True) for row in result.rows)
+        if session is None:
+            fork.close()
+        else:
+            session.close_diagnostics(interrupted=True)
 
 
 def _roster(adapter, domain, phase):
@@ -734,6 +769,8 @@ def _replay_family(arm, forks, parity):
                 policy = competition.make_policy(arm)
                 state = policy.initialize(*inputs)
             else:
+                if step.operation == "update" and isinstance(inputs[0], pf.TerminalDecision):
+                    state.budget = step.budget  # Includes mandatory terminal transit.
                 getattr(policy, step.operation)(state, *inputs)
             cell_time += _cpu() - started
             if cell_time > CAPS.cell_cpu_s or len(pickle.dumps(state, protocol=5)) > CAPS.serialized_state_bytes_max:

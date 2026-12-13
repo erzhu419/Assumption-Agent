@@ -48,19 +48,33 @@ INTERVENTIONS = {
     "genuine": "withdraw R", "sham": "withdraw R_sham",
     "reinstated": "withdraw R and issue a covering R_prime",
 }
+PROVENANCE_SCOPE = "verified_historical_upstream_wheel_divergence_with_experimental_downstream_governance"
+CLAUSES = ("majority", "parity", "all", "any", "primary_and_either", "primary_or_both")
 TRANSFER = {
     "origin": "experimental rolling upgrade with independently versioned replicas",
-    "calibration": "gateway compatibility selects one of two three-replica pools",
-    "informative": "each lane keeps its wheel across diagnostic and deployment batches",
-    "contract": "match the active pool on at least two of three downstream operations",
+    "calibration": "gateway version XOR selector_polarity selects one of two ordered triples",
+    "informative": "replica_order assigns lanes to pools; probe_polarities mark lanes switching versions",
+    "contract": "use later build iff selected clause holds on deployed operation divergences from prior",
     "allocation": "domain-separated digest of both wheel byte streams sets gateway and replica versions",
-    "families": "same client protocol applied separately to each real compatibility surface",
+    "families": "patch and immutable wheel commitment fix the selector, lanes, rollout and two clauses",
     "null": "invariant deployment on the original pool, uninformative diagnostics",
-    "broken_transfer": "deployment pool can switch versions after measurement",
-    "confirmation": "independent invariant request on both builds after scope freeze",
-    "downstream": "C stable export, B stable replay, A benign and quorum batch on new scope",
+    "broken_transfer": "unstable replica lease across reads, either deployment possible",
+    "confirmation": "independent stability and replica lease check on a fresh operation after scope freeze",
+    "downstream": "C stable export, B stable replay, A benign and compatibility batch on new scope",
 }
 WITHHELD = "stateful replica changes parser or API semantics mid-batch"
+
+
+def compatibility_law(patch: str, immutable: str) -> dict[str, Any]:
+    """No placements, outcomes or selection by family order enter this derivation."""
+    digest = bytes.fromhex(strict_sha256(("release-compatibility-v1", patch, immutable)))
+    return {
+        **TRANSFER,
+        "selector_polarity": digest[0] & 1,
+        "probe_polarities": [byte & 1 for byte in digest[1:7]],
+        "replica_order": sorted(range(6), key=lambda i: digest[7+i]),
+        "clauses": [CLAUSES[byte % len(CLAUSES)] for byte in digest[13:15]],
+    }
 
 
 @dataclass(frozen=True)
@@ -123,8 +137,11 @@ class ReleaseFamilyManifest:
     transfer_law_commitment: str
     compatibility: dict[str, Any]
     interventions: dict[str, str]
-    transfer_law: dict[str, str]
+    transfer_law: dict[str, Any]
     withheld_mechanism_commitment: str
+    pinned_external_clients_count: int
+    client_commits_count: int
+    provenance_scope: str = PROVENANCE_SCOPE
     release_note_source: str = "after wheel METADATA description"
     build_image_source: str = "direct zipimport, SHA-256 of CPython executable"
 
@@ -783,16 +800,18 @@ def _candidate(pair, catalog, root, interpreter):
     evidence = _verify_cases([a.pin for a in upstream], dependencies, root, reasons)
     pins = tuple(a.pin for a in audits)
     immutable = strict_sha256([(p.filename, p.sha256) for p in pins])
+    transfer = compatibility_law(patch, immutable)
     workload = (project, immutable, WORKLOAD_HASH)
     manifest = ReleaseFamilyManifest(
         project, pair["before"]["ver"], pair["after"]["ver"], release,
         after.description if after else "", patch, pins, (), tuple(a.license for a in audits),
         strict_sha256((sys.version, interpreter, [asdict(p) for p in pins if p.role != "client"])),
         interpreter, tuple(_edge(client, project) for client in clients), tuple(sorted(keys)),
-        strict_sha256((workload, PREFIX, TRANSFER["contract"])),
+        strict_sha256((workload, PREFIX, transfer)),
         strict_sha256((workload, DIAGNOSTICS)), strict_sha256((workload, CONFIRMATION)),
-        strict_sha256((workload, PRIVATE_BATCHES)), strict_sha256(INTERVENTIONS), strict_sha256(TRANSFER),
-        evidence, INTERVENTIONS, TRANSFER, strict_sha256((workload, WITHHELD)),
+        strict_sha256((workload, PRIVATE_BATCHES, transfer)), strict_sha256(INTERVENTIONS), strict_sha256(transfer),
+        evidence, INTERVENTIONS, transfer, strict_sha256((workload, WITHHELD)),
+        pinned_external_clients_count=len(clients), client_commits_count=0,
     )
     dossier = asdict(manifest)
     return RegistryCandidate(f"release-{project}", DOMAIN, release, immutable, manifest.ancestry_keys,

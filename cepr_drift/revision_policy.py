@@ -9,12 +9,13 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import asdict, dataclass, field, replace
+from functools import cache
 from typing import Any
 
 from .preflight import (
     ACTIVE_ABLATIONS, DEFAULT_RESOURCE_CAPS, Action, ConfirmationReceipt, FreezeReceipt, HardObligationRef,
     HypothesisSet, ObservationReceipt, PredictionPartition, PublicBudget,
-    PublicSourceRecord, SignedBank, SuccessorDecision, SupportProof, TerminalDecision,
+    PublicBankView, PublicSourceRecord, SuccessorDecision, SupportProof, TerminalDecision,
     strict_sha256,
 )
 
@@ -111,13 +112,15 @@ class _Acquisition:
     models: HypothesisSet
     confirmation_steps: int
     return_steps: int
+    transit_steps: dict[str, dict[str, int]] = field(default_factory=dict)
+    mandatory_defer: frozenset[int] = frozenset()
     predictions: dict[str, PredictionPartition] = field(default_factory=dict)
     broken: bool = False
 
 
 @dataclass
 class HegelState:
-    bank: SignedBank
+    bank: PublicBankView
     hypotheses: HypothesisSet
     budget: PublicBudget
     acquisition: _Acquisition
@@ -279,6 +282,93 @@ def _fits(state, action=None):
             and (budget.steps_left is None or moves + reserve <= budget.steps_left))
 
 
+def _adaptive_action(state, possible):
+    """Search the remaining public experiment, memoizing only this decision.
+
+    Every contact has a deterministic physical successor. Shortest safe transit
+    satisfies the triangle inequality, so no unaffordable station can become
+    affordable after another contact. Forecasts restrict to each child belief.
+    """
+    plan = state.acquisition
+    budget = state.budget
+    warehouse = state.bank.domain == "warehouse_preflight"
+    steps = budget.steps_left
+    if warehouse:
+        cap = DEFAULT_RESOURCE_CAPS.warehouse_adjacent_steps_max - state.physical_spent
+        steps = cap if steps is None else min(steps, cap)
+    actions = {a.action_id: a for a in possible}
+    initial = tuple(actions)
+    horizon = min(5 - len(state.purchased), budget.acquisitions_left)
+    reserve = {}
+    for key, action in actions.items():
+        confirm, home = _travel(state, action)
+        reserve[key] = home + (confirm if state.expansion else 0)
+
+    @cache
+    def deficit(models):
+        # A unanimous, explicit veto of *every* confirmation settles the
+        # decision to defer. It never creates a witness for authorization.
+        if not models.includes_unknown and plan.mandatory_defer.issuperset(models.model_ids):
+            return 0
+        return len(state.targets) - len(_common(state, models))
+
+    @cache
+    def outcomes(models, query):
+        return tuple(_branches(models, plan.predictions[query]).values())
+
+    selected = None
+
+    @cache
+    def resolved_within_budget(models, station, remaining, left, steps_left, proxy_left):
+        nonlocal selected
+        current = deficit(models)
+        home = plan.transit_steps.get(station, {}).get("origin", plan.return_steps)
+        if not current:
+            if station and _resolve(state, models):
+                return 0, reserve[station]
+            return 0, home
+        if not left:
+            return current, home
+
+        best = None
+        value = current, home
+        size = len(models.model_ids) + int(models.includes_unknown)
+        for query in remaining:
+            action = actions[query]
+            cost = action.physical_cost
+            price = max(action.proxy_cost, 56 * (cost if warehouse else 1))
+            if station and plan.transit_steps:
+                cost = plan.transit_steps[station][query]
+                price = 56 * cost
+            if ((steps_left is not None and cost + reserve[query] > steps_left)
+                    or price + 56 * (reserve[query] if warehouse else int(state.expansion)) > proxy_left):
+                continue
+            children = outcomes(models, query)
+            if not children:
+                continue
+            pending = tuple(q for q in remaining if q != query)
+            # Software never changes physical position. Query permutations
+            # reaching the same belief and unused set share one subproblem.
+            values = [resolved_within_budget(
+                child, query if warehouse else None, pending, left - 1,
+                None if steps_left is None else steps_left - cost, proxy_left - price,
+            ) for child in children]
+            final = max(v[0] for v in values)
+            width = max(len(c.model_ids) + int(c.includes_unknown) for c in children)
+            if (final, width) >= (current, size):
+                continue
+            score = (final, max(map(deficit, children)), width, cost, action.canonical_encoding)
+            if best is None or score < best:
+                best = score
+                value = final, cost + max(v[1] for v in values)
+                if left == horizon:
+                    selected = action
+        return value
+
+    resolved_within_budget(plan.models, None, initial, horizon, steps, budget.proxy_cap - budget.proxy_spent)
+    return selected
+
+
 class HegelCEPRPolicy:
     def __init__(self, ablation_id: str = "none", *, fixed_order=None,
                  config: HegelAblationConfig | None = None,
@@ -291,8 +381,8 @@ class HegelCEPRPolicy:
         self.forced_order = forced_order
         self.forced_rule = forced_rule
 
-    def initialize(self, bank: SignedBank, public_records: dict[str, Any]) -> HegelState:
-        if not bank.verify_integrity():
+    def initialize(self, bank: PublicBankView, public_records: dict[str, Any]) -> HegelState:
+        if type(bank) is not PublicBankView or not bank.verify_integrity():
             raise ValueError("invalid neutral bank")
         records = public_records
         models = records.get("hypotheses", HypothesisSet(()))
@@ -306,7 +396,8 @@ class HegelCEPRPolicy:
             raise ValueError("invalid fixed acquisition proxy cap")
         state = HegelState(
             bank, models, records.get("budget") or PublicBudget(5, 1, steps, 0, 56 * (steps or 6), 30),
-            _Acquisition(models, records.get("confirmation_steps", 1), records.get("return_steps", 0)),
+            _Acquisition(models, records.get("confirmation_steps", 1), records.get("return_steps", 0),
+                         records.get("transit_steps", {})),
             records.get("confirm_requires_scope_expansion", True), records.get("closure_known", True),
             tuple(records.get("obligations", ())),
             broken_transfer_models=frozenset(records.get("broken_transfer_models", ())),
@@ -335,7 +426,10 @@ class HegelCEPRPolicy:
                     and passed[entry.bundle_sha256].issuperset(entry.obligation_ids)):
                 state.verified_bundles.add(entry.bundle_sha256)
 
-        omit = set(records.get("fallback_proof_ids", ())) if self.config.no_fallback_history else set()
+        omit = set()
+        if self.config.no_fallback_history:
+            omit.update(records.get("fallback_proof_ids", ()))
+            omit.update(row["proof_id"] for row in records.get("fallback_history", ()))
         for proof in proofs:
             pid = proof.proof_id
             if pid in omit:
@@ -351,10 +445,18 @@ class HegelCEPRPolicy:
             _refresh_proof(state, pid)
         state.suspended_consumers.update(c for c, ids in state.supports.items() if not ids)
         self._compile_rules(state, records)
+        if state.expansion and records.get("candidate_rules"):
+            checks = records.get("confirmation_predictions", {})
+            state.acquisition.mandatory_defer = frozenset(
+                i for i in models.model_ids
+                if all(checks.get(str(i), {}).get(r["rule_id"], {}).get("confirmed") is False
+                       for r in records["candidate_rules"])
+            )
         return state
 
     def _compile_rules(self, state, records):
         predicates = set(records.get("predicates", ()))
+        forecasts = records.get("confirmation_predictions", {}) if state.expansion else {}
         for row in records.get("candidate_rules", ()):
             state.targets.add(row["consumer_id"])
             atoms = tuple(row.get("atoms", ()))
@@ -364,9 +466,11 @@ class HegelCEPRPolicy:
                     or not predicates.issuperset(atoms) or op not in ("AND", "OR")
                     or (self.config.no_fallback_history and row.get("fallback", False))):
                 continue
+            eligible = frozenset(i for i in row["model_ids"]
+                                 if forecasts.get(str(i), {}).get(row["rule_id"], {}).get("confirmed") is not False)
             rule = _Rule(
                 row["rule_id"], row["consumer_id"], row["bundle_sha256"], row["scope_hash"],
-                frozenset(row["model_ids"]), atoms, op, row.get("covers_unknown", False),
+                eligible, atoms, op, row.get("covers_unknown", False),
                 tuple(map(tuple, row.get("source_refs", ()))),
             )
             if self.config.no_conflict_split:
@@ -464,7 +568,6 @@ class HegelCEPRPolicy:
         possible = [a for a in legal if a.kind in ("acquire", "calibrate")
                     and a.action_id not in state.purchased and a.action_id in predictions
                     and _fits(state, a)]
-        unresolved = len(state.targets) - len(_common(state, plan.models))
         if self.forced_order is not None or self.config.fixed_acquisition:
             # Before the first purchase a publicly constant channel requires
             # no inspection. Once started, the sequence cannot branch on replies.
@@ -481,17 +584,7 @@ class HegelCEPRPolicy:
                 return None
             selected = next((a for a in possible if a.action_id == order[i]), None)
         else:
-            if not unresolved:
-                return None
-            scores = []
-            for action in possible:
-                branches = _branches(plan.models, predictions[action.action_id])
-                if branches:
-                    worst = max(len(state.targets) - len(_common(state, models))
-                                for models in branches.values())
-                    if worst < unresolved:
-                        scores.append(((worst, action.physical_cost, action.canonical_encoding), action))
-            selected = min(scores, key=lambda entry: entry[0])[1] if scores else None
+            selected = _adaptive_action(state, possible)
         if selected:
             state.chosen = selected.canonical_encoding
             plan.confirmation_steps, plan.return_steps = _travel(state, selected)

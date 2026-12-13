@@ -15,7 +15,7 @@ from cepr_drift.seal import EXCLUDED_BLOCK_MIN, SealedSeedError
 from cepr_drift.suites import release_preflight as adapter
 
 
-DEV = "release-jmespath"
+DEV = "release-toml"
 ARM = "hegel_cepr_active"
 
 
@@ -34,6 +34,12 @@ def test_freeze_preserves_all_available_bytes_exclusions_and_mergers():
         assert candidate.dossier_sha256 == pf.strict_sha256(manifest)
         assert tuple(manifest["ancestry_keys"]) == candidate.ancestry_keys
         assert "experimental" in manifest["interventions"]["origin"]
+        assert manifest["provenance_scope"] == releases.PROVENANCE_SCOPE
+        assert manifest["pinned_external_clients_count"] == len(adapter._pins(candidate, "client"))
+        assert manifest["client_commits_count"] == len(manifest["client_commits"])
+        law = releases.compatibility_law(manifest["upstream_patch_sha256"], candidate.immutable_hash)
+        assert manifest["transfer_law"] == law
+        assert manifest["transfer_law_commitment"] == pf.strict_sha256(law)
         for pin in manifest["source_artifacts"]:
             if pin["repository"] == "wheelhouse":
                 seen.add(pin["filename"])
@@ -69,6 +75,8 @@ def test_freeze_preserves_all_available_bytes_exclusions_and_mergers():
     assert len(registry.components) == 39 and registry.sufficient_support
     phases = (registry.development, registry.controlled, registry.conditional_canary, registry.reserve)
     assert tuple(map(len, phases)) == (8, 12, 3, 16)
+    # Ordered family lists under the original c89a1330 lock.
+    assert pf.strict_sha256(phases) == "f9052db0c22012b5798a843ee269c77a6b3793cfd85c799672d1476ce7187656"
 
     def order(family):
         row = rows[family]
@@ -117,13 +125,13 @@ def test_roster_excludes_rejections_and_never_substitutes():
         adapter.build_neutral_bank(f"lot:{EXCLUDED_BLOCK_MIN}")
 
 
-def test_every_eligible_wheel_pair_preserves_contrast_and_invariant_across_payloads():
-    # Post-lock package checks include merged pairs. No replica placement or scoring.
-    payloads = releases.PAYLOADS
-    assert len(payloads) == len(set(payloads))
+def test_eligible_wheel_reproduction_and_development_payloads():
+    # Keep private batches and diagnostic execution inside the development fixture.
+    assert len(releases.PAYLOADS) == len(set(releases.PAYLOADS))
     for row in FrozenFamilyRegistry.load(releases.LOCK_PATH).candidates:
         if not row.eligible:
             continue
+        payloads = releases.PAYLOADS if row.family_id == DEV else (releases.REPRODUCTION,)
         surface = adapter._Surface(row)
         before, after = surface.read(payloads)
         for n, (old, invariant), (new, compatible) in zip(payloads, before, after, strict=True):
@@ -133,18 +141,21 @@ def test_every_eligible_wheel_pair_preserves_contrast_and_invariant_across_paylo
         assert len(surface.cache) == 2 * len(payloads)
 
 
-def test_every_locked_bank_materializes_the_symbolic_twin_wire():
+def test_locked_symbolic_twin_wire_and_real_development_bank():
     for record in adapter.load_family_roster():
         family = record["family_id"]
         spec = adapter.symbolic_game_spec(family)
-        bank, _ = adapter.build_neutral_bank(family)
-        assert bank.verify_integrity() and len(bank.entries) == 4, family
-        fork = adapter.materialize_cell_fork(family, "genuine", "broken_transfer", bank=bank, arm_id=ARM)
-        try:
-            left, right = map(bytes.fromhex, spec["negative_controls"]["ambiguous_twin_wire_hex_pair"])
-            assert left == right == fork.initial_public_state.encode_wire(envelope_bytes=len(left)), family
-        finally:
-            fork.close()
+        left, right = map(bytes.fromhex, spec["negative_controls"]["ambiguous_twin_wire_hex_pair"])
+        assert left == right
+        ready = pf.decode_padded_envelope(left)
+        assert len(ready["bank_digests"]) == len(ready["obligation_refs"]) == 4
+        assert ready["contract_sha256"] == spec["contract_sha256"] == spec["provenance_dossier"]["public_contract_sha256"]
+        if family == DEV:
+            fork = _fork(relation="broken_transfer")
+            try:
+                assert left == fork.initial_public_state.encode_wire(envelope_bytes=len(left))
+            finally:
+                fork.close()
 
 
 def _classes(models, word):
@@ -162,9 +173,10 @@ def test_blind_game_witnesses_exhaustive_all_representatives(monkeypatch):
     monkeypatch.setattr(adapter, "replica_allocation", forbidden)
     specs = adapter.list_symbolic_game_specs()
     assert len(specs) == len(adapter.load_family_roster())
+    controlled_tables = set()
     for spec in specs:
         assert set(spec) == {
-            "family_id", "domain", "registry_commitment", "provenance_complete", "ancestry_keys",
+            "family_id", "domain", "registry_commitment", "contract_sha256", "provenance_complete", "ancestry_keys",
             "provenance_dossier", "consumers", "sources", "proofs", "models", "actions", "rules",
             "budgets", "withdrawal_spec", "negative_controls",
         }
@@ -175,7 +187,12 @@ def test_blind_game_witnesses_exhaustive_all_representatives(monkeypatch):
         }
         assert spec["withdrawal_spec"]["expected_restored"] == ["consumer_a"]
         models = {m["model_id"]: m for m in spec["models"]}
-        informative = [m for m in models.values() if m["diagnostic_regime"] == "informative"]
+        assert set(m["public_contract"] for m in models.values()) == {
+            "informative_transfer_v1", "null_invariant_v1", "broken_transfer_v1"}
+        informative = [m for m in models.values() if m["public_contract"] == "informative_transfer_v1"]
+        if spec["family_id"] in adapter._registry().controlled:
+            controlled_tables.add(tuple(tuple(m["admissible_rules"]) for m in informative))
+        assert spec["budgets"]["allow_repetition"] is False
         actions = [a["action_id"] for a in spec["actions"]]
         assert len(actions) == 7 and len(informative) == 128
         for action in spec["actions"]:
@@ -187,10 +204,12 @@ def test_blind_game_witnesses_exhaustive_all_representatives(monkeypatch):
         for fixed in combinations(actions, 5):
             assert any(len(group) > 1 for group in _classes(informative, fixed))
         assert spec["budgets"]["proxy_cap"] == 336 and spec["budgets"]["acquisitions_max"] == 5
-        for code, lane in (("prior", 0), ("later", 3)):
+        law = spec["provenance_dossier"]["transfer_law"]
+        for code in ("prior", "later"):
+            start = 3 * (int(code == "later") ^ law["selector_polarity"])
             branch = [m for m in informative if m["responses"]["cal"] == code]
             assert len(branch) == 64
-            groups = _classes(branch, [f"q{i}" for i in range(lane, lane+3)])
+            groups = _classes(branch, [f"q{i}" for i in law["replica_order"][start:start+3]])
             assert all(len(group) == 1 for group in groups)
         for m in informative:
             assert set(m["confirmation_responses"]) == set(spec["rules"])
@@ -205,6 +224,7 @@ def test_blind_game_witnesses_exhaustive_all_representatives(monkeypatch):
         pf.validate_no_forbidden_keys(pf.decode_padded_envelope(first))
         assert len({tuple(models[i]["admissible_rules"]) for i in controls["null_invariant_models"]}) == 1
         assert len(bytes.fromhex(controls["withheld_mechanism_commitment"])) == 32
+    assert len(controlled_tables) == 12
 
 
 def _fork(level="genuine", relation="informative", arm=ARM):
@@ -257,6 +277,110 @@ def test_prefix_admissions_are_replayable_and_forks_isolated():
         second.close()
 
 
+def test_release_all_pre_purchase_evidence_is_blind_and_supports_ablations():
+    original = None
+    for relation in pf.DIAGNOSTIC_LEVELS:
+        fork = _fork(relation=relation)
+        try:
+            records = fork.public_records
+            state = fork.initial_public_state
+            if original is None:
+                original = state, records
+            assert (state, records) == original
+            assert len(records["hypotheses"].model_ids) == 132
+            for action in fork.port.list_actions(state):
+                prediction = fork.port.predict(action, records["hypotheses"])
+                assert prediction == records["model_predictions"][action.action_id]
+                assert set(dict(prediction.branches)) == {"prior", "later", "invariant", "unstable"}
+            assert {row["proof_id"] for row in records["fallback_history"]} == set(
+                records["fallback_proof_ids"]) == {"consumer_a.1.R", "consumer_b.0.Q"}
+            assert {row["replaces"] for row in records["fallback_history"]} == {"consumer_a.0.R", "consumer_b.0.R"}
+            assert any(r["fallback"] for r in records["candidate_rules"])
+            atoms = set(records["predicates"])
+            assert len(atoms) == 2 and all(r["op"] == "AND" and set(r["atoms"]) == atoms
+                                           for r in records["candidate_rules"])
+            assert {atom for _, atom, _ in records["conflicts"]} == atoms
+            for source, atom, rule_id in records["conflicts"]:
+                c, = [c for c in fork._clients if c.obligation.partition_key == source]
+                context = next(r["predicate_values"] for r in fork.successor_requests
+                               if r["consumer_id"] == c.consumer)
+                assert context[atom] and not all(context.values())
+                rule, = [r for r in records["candidate_rules"] if r["rule_id"] == rule_id]
+                assert dict(c.manifest)["library"] != records["artifact_descriptors"][rule["bundle_sha256"]]["library"]
+        finally:
+            fork.close()
+
+
+def test_rpc_request_reply_and_failure_have_one_fixed_capacity():
+    fork = _fork()
+    frames = []
+
+    class Tap:
+        def send_bytes(self, raw):
+            frames.append(raw)
+            return fork._channel.send_bytes(raw)
+
+        def poll(self, timeout):
+            return fork._channel.poll(timeout)
+
+        def recv_bytes(self, limit):
+            raw = fork._channel.recv_bytes(limit)
+            frames.append(raw)
+            return raw
+
+    try:
+        port = adapter._ReleasePort(Tap())
+        action = port.list_actions(fork.initial_public_state)[0]
+        port.predict(action, fork.public_records["hypotheses"])
+        port.observe(action)
+        with pytest.raises(pf.PreflightPhaseError):
+            port.observe(action)
+        assert len(frames) == 8
+        assert {len(raw) for raw in frames} == {adapter._RPC_BYTES}
+        assert [pf.decode_padded_envelope(raw)["method"] for raw in frames[::2]] == [
+            "list", "predict", "observe", "observe"]
+        assert pf.decode_padded_envelope(frames[-1]) == {"result": None}
+    finally:
+        fork.close()
+
+
+def test_diagnostic_restore_rejects_tampering_and_does_not_reexecute(monkeypatch):
+    fork = _fork(relation="null")
+    try:
+        supervisor = pf.PreflightSupervisor(fork.port, fork.initial_public_state)
+        reading = supervisor.observe(supervisor.list_actions(supervisor.state)[0])
+        assert reading.response_code == "invariant"
+        rule = fork.public_records["candidate_rules"][0]
+        supervisor.freeze(rule["bundle_sha256"], rule["scope_hash"])
+        assert supervisor.confirm().confirmed
+        snapshot = supervisor.state
+    finally:
+        fork.close()
+
+    def no_wheels(*args):
+        raise AssertionError("restore attempted to execute another wheel probe")
+
+    monkeypatch.setattr(adapter, "run_wheel", no_wheels)
+    for bad in (replace(snapshot, readings=(replace(reading, evidence_sha256="bad"),)),
+                replace(snapshot, budget=replace(snapshot.budget, proxy_spent=0)),
+                replace(snapshot, frozen_scope_hash="other"),
+                replace(snapshot, confirmation_receipt=replace(snapshot.confirmation_receipt, confirmed=False))):
+        fresh = _fork(relation="null")
+        try:
+            with pytest.raises(pf.PreflightPhaseError):
+                fresh.port.restore(bad)
+        finally:
+            fresh.close()
+    fresh = _fork(relation="null")
+    try:
+        fresh.port.restore(snapshot)
+    finally:
+        fresh.close()
+    assert fresh._readings == {reading.action_id: reading.response_code}
+    assert fresh._frozen == (snapshot.frozen_artifact_hash, snapshot.frozen_scope_hash)
+    assert fresh._confirmed
+
+
 @pytest.mark.parametrize("level,relation", product(pf.WITHDRAWAL_LEVELS, pf.DIAGNOSTIC_LEVELS))
 def test_nine_cells_preserve_independent_support(level, relation):
     fork = _fork(level, relation)
@@ -296,8 +420,9 @@ def test_actual_adaptive_path_and_four_fresh_successors():
             hypotheses = pf.HypothesisSet(dict(predictions.branches)[receipt.response_code], False)
             return receipt.response_code
 
-        lane = 0 if acquire("cal") == "prior" else 3
-        for i in range(lane, lane+3):
+        law = fork._row.manifest["transfer_law"]
+        start = 3 * (int(acquire("cal") == "later") ^ law["selector_polarity"])
+        for i in law["replica_order"][start:start+3]:
             acquire(f"q{i}")
         rules = [r for r in fork.public_records["candidate_rules"] if set(hypotheses.model_ids) <= set(r["model_ids"])]
         rule, = rules
@@ -322,7 +447,7 @@ def test_no_confirmation_shortcut_or_unverified_execution():
         forged = replace(_decision(fork, 0, c), executed_manifest=())
         rule = fork.public_records["candidate_rules"][0]
         assert fork.port.freeze(a.digest, rule["scope_hash"]).frozen_ok
-        assert fork.port.confirm().confirmed
+        assert not fork.port.confirm().confirmed
         with pytest.raises(pf.PreflightPhaseError):
             fork.port.confirm()
         assert _score(fork, forged).unsupported_release

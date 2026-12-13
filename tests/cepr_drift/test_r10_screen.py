@@ -24,11 +24,12 @@ CONSUMERS = ["consumer_a", "consumer_b", "consumer_c"]
 
 def _withdrawal():
     sources = {
-        "initial_active": {s: "1" for s in ("R", "Q", "Z", "sham")},
+        "initial_active": [asdict(pf.PublicSourceRecord(s, "1", "active", None, pf.strict_sha256(s)))
+                           for s in ("R", "Q", "Z", "sham")],
         "genuine_withdrawal_id": "R", "sham_withdrawal_id": "sham",
         "independent_source_id": "Q", "sentinel_source_id": "Z",
         "reinstatement_record": asdict(pf.PublicSourceRecord(
-            "R_prime", "2", "active", "R", pf.strict_sha256("replacement authority"))),
+            "R", "2", "active", "1", pf.strict_sha256("replacement authority"), CONSUMERS[:2])),
     }
     proofs = [
         asdict(pf.SupportProof(consumer + source, consumer, pf.strict_sha256("old"),
@@ -38,10 +39,12 @@ def _withdrawal():
     ]
     withdrawal = {
         "initial_sources": sources["initial_active"], "proofs": proofs,
-        "genuine": {"withdraw": "R", "suspended": ["consumer_a"]},
-        "sham": {"withdraw": "sham", "suspended": []},
-        "reinstated": {"withdraw": "R", "update": sources["reinstatement_record"],
-                       "suspended": []},
+        "updates": {"genuine": dict(sources["initial_active"][0], status="withdrawn"),
+                    "sham": dict(sources["initial_active"][-1], status="withdrawn"),
+                    "reinstated": sources["reinstatement_record"]},
+        "expected_suspended": {"genuine": CONSUMERS[:1], "sham": [], "reinstated": []},
+        "expected_surviving": {"genuine": CONSUMERS[1:], "sham": CONSUMERS, "reinstated": CONSUMERS},
+        "expected_restored": CONSUMERS[:1],
     }
     return sources, proofs, withdrawal
 
@@ -102,7 +105,7 @@ def _sanity_game(domain):
         responses = dict(zip(symbols, map(str, bits)))
         row = {
             "model_id": len(models), "label": f"w{len(models)}", "in_closure": True,
-            "diagnostic_regime": "informative", "public_contract": "informative",
+            "diagnostic_regime": "informative", "public_contract": "informative_transfer_v1",
             "admissible_rules": [rule], "responses": responses,
             "confirmation_responses": {
                 r: {"response": "reference", "confirmed": True, "physical_cost": 0,
@@ -121,7 +124,8 @@ def _sanity_game(domain):
     for regime, rule in (("broken_transfer", "even"), ("broken_transfer", "odd"),
                          ("null", "even"), ("null", "even")):
         models.append(dict(deepcopy(models[0]), model_id=len(models), label=f"w{len(models)}",
-                           diagnostic_regime=regime, public_contract=regime, admissible_rules=[rule]))
+                           diagnostic_regime=regime, admissible_rules=[rule],
+                           public_contract="null_invariant_v1" if regime == "null" else "broken_transfer_v1"))
     dossier = {"unit_sanity_only": True}
     if warehouse:
         dossier["inspection_grid"] = _gallery()
@@ -227,7 +231,7 @@ def test_raw_audit_rejects_recommitted_faults(defect):
     elif defect == "null":
         spec["models"][-1]["admissible_rules"] = ["odd"]
     else:
-        spec["withdrawal_spec"]["sham"]["withdraw"] = "R"
+        spec["withdrawal_spec"]["updates"]["sham"]["source_id"] = "R"
     assert not verify_certificate(spec, solve_game(spec)).valid
 
 
@@ -241,7 +245,7 @@ def test_timeout_is_unknown():
 def test_broken_transfer_in_same_public_contract_blocks_identification():
     spec = _sanity_game(WAREHOUSE)
     for i in spec["negative_controls"]["broken_transfer_pair"]:
-        spec["models"][i]["public_contract"] = "informative"
+        spec["models"][i]["public_contract"] = "informative_transfer_v1"
     cert = solve_game(spec)
     assert cert.adaptive_status == cert.fixed_status == "LOSE"
     assert not verify_certificate(spec, cert).adaptive_gap
@@ -364,3 +368,73 @@ def test_controlled_blind_warehouse_screen():
     assert report["counts"]["provenance_and_negative_controls"] == 12
     assert report["counts"]["joint_observation_and_withdrawal_witnesses"] >= 6
     assert report["counts"]["adaptive_gap_witnesses"] >= 3
+
+
+@pytest.mark.parametrize("domain", pf.ACTIVE_DOMAINS)
+def test_recommitted_audit_counterexamples(domain):
+    """Re-solve each independent mutation of the public game, with no assignment."""
+    from cepr_drift.suites import release_preflight, warehouse_preflight
+
+    adapter = release_preflight if domain == SOFTWARE else warehouse_preflight
+    first, second = adapter.load_family_roster("controlled")[:2]
+    source = adapter.symbolic_game_spec(first["family_id"])
+    other = adapter.symbolic_game_spec(second["family_id"])
+    results = {}
+    for case in ("clone_rule", "withdrawn_Q", "no_updates", "foreign_frames", "dossier_stub",
+                 "invert_quorum", "distinguishing_confirm", "empty_sham", "missing_status",
+                 "foreign_contract", "empty_bank"):
+        spec = deepcopy(source)
+        left, right = spec["rules"]
+        ctrl = spec["negative_controls"]
+        if case == "clone_rule":
+            spec["rules"][right] = deepcopy(spec["rules"][left])
+        elif case in ("withdrawn_Q", "missing_status"):
+            for sources in (spec["sources"]["initial_active"], spec["withdrawal_spec"]["initial_sources"]):
+                authority, = (s for s in sources if s["source_id"] == "Q")
+                if case == "withdrawn_Q":
+                    authority["status"] = "withdrawn"
+                else:
+                    authority.pop("status", None)
+        elif case == "no_updates":
+            del spec["withdrawal_spec"]["updates"]
+        elif case == "empty_sham":
+            spec["withdrawal_spec"]["updates"]["sham"] = {}
+        elif case == "foreign_frames":
+            ctrl["ambiguous_twin_wire_hex_pair"] = other["negative_controls"]["ambiguous_twin_wire_hex_pair"]
+        elif case == "dossier_stub":
+            spec["provenance_dossier"] = {"stub": True}
+        elif case == "foreign_contract":
+            spec["contract_sha256"] = other["contract_sha256"]
+        elif case == "empty_bank":
+            wire = bytes.fromhex(ctrl["ambiguous_twin_wire_hex_pair"][0])
+            payload = dict(pf.decode_padded_envelope(wire), bank_digests=[], obligation_refs=[])
+            ctrl["ambiguous_twin_wire_hex_pair"] = [
+                pf.encode_padded_envelope(payload, envelope_bytes=len(wire)).hex()] * 2
+        elif case == "distinguishing_confirm":
+            twin = spec["models"][ctrl["broken_transfer_pair"][1]]
+            twin["confirmation_responses"][left]["response"] = "different"
+        elif case == "invert_quorum":
+            for m in spec["models"]:
+                if m["public_contract"] == "informative_transfer_v1":
+                    m["admissible_rules"] = [right if m["admissible_rules"] == [left] else left]
+                    if domain == WAREHOUSE:
+                        outcomes = m["route_outcomes"]
+                        outcomes[left], outcomes[right] = outcomes[right], outcomes[left]
+        checked = verify_certificate(spec, solve_game(spec))
+        results[case] = int(checked.valid)
+        assert not checked.valid, case
+    print(domain, " ".join(f"{k}={v}" for k, v in results.items()))
+
+
+def test_contract_partition_is_explicit_and_release_repetition_is_illegal():
+    spec = _sanity_game(SOFTWARE)
+    for m in spec["models"]:
+        del m["diagnostic_regime"]
+    game = GameSolver(spec)
+    assert all(not game.response_partition(n, "S0") for _, n in game.response_partition(game.initial_node, "S0"))
+    cert = solve_game(spec)
+    assert verify_certificate(spec, cert).valid
+    del spec["models"][-1]["public_contract"]
+    with pytest.raises(ValueError, match="public_contract"):
+        solve_game(spec)
+    assert not verify_certificate(spec, replace(cert, game_commitment=pf.strict_sha256(spec))).valid

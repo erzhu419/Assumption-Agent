@@ -376,7 +376,7 @@ def warehouse_step_token_usage(physical_steps: int) -> TokenUsage:
 @dataclass(frozen=True)
 class ActivePurchaseDebit:
     purchase_key: str
-    kind: Literal["acquire", "calibrate", "confirm"]
+    kind: Literal["acquire", "calibrate", "confirm", "return_home"]
     physical_steps: int
     proxy_debit: int
     token_usage: TokenUsage
@@ -385,11 +385,14 @@ class ActivePurchaseDebit:
     def validate(self) -> None:
         if not isinstance(self.purchase_key, str) or not self.purchase_key:
             raise ValueError("Missing purchase_key")
-        if self.kind not in ("acquire", "calibrate", "confirm"):
+        if self.kind not in ("acquire", "calibrate", "confirm", "return_home"):
             raise ValueError("Unknown purchase kind")
         _active_count("physical_steps", self.physical_steps)
         _active_count("proxy_debit", self.proxy_debit)
         _active_seconds("online_cpu_sec", self.online_cpu_sec)
+        if self.kind == "return_home" and (not self.physical_steps or
+                self.token_usage != warehouse_step_token_usage(self.physical_steps)):
+            raise ValueError("Invalid return transit")
         if not isinstance(self.token_usage, TokenUsage) or self.token_usage.proxy_v2_cost != self.proxy_debit:
             raise ValueError("Purchase proxy_debit does not match token usage")
 

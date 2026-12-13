@@ -22,7 +22,7 @@ from .preflight import (
     ACTIVE_ARMS, ACTIVE_DOMAINS, DEFAULT_RESOURCE_CAPS, PROTOCOL_NAME, Action,
     ConfirmationReceipt, FreezeReceipt, HardObligationRef, HypothesisSet,
     ObservationReceipt, PredictionPartition, PublicBudget, PublicSourceRecord,
-    SignedBank, SuccessorDecision, SupportProof, TerminalDecision,
+    PublicBankView, SuccessorDecision, SupportProof, TerminalDecision,
     canonical_json_bytes, deterministic_draw_seed, strict_sha256,
 )
 from .seal import SealedSeedError, assert_ancestry_allowed, assert_not_sealed_manifest
@@ -116,6 +116,9 @@ class _Relations:
     archive: tuple
     observations: tuple
     broken_transfer_models: tuple
+    transit_steps: dict
+    vetoed_models: frozenset
+    negative_checks: dict
     Prediction: tuple = ()
     Reading: list = field(default_factory=list)
     index: _Joins | None = None
@@ -174,8 +177,8 @@ class MatchedFlatExactPolicy:
     def applicable(self, domain):
         return domain in self.applicable_domains
 
-    def initialize(self, bank: SignedBank, public_records):
-        if bank.protocol != PROTOCOL_NAME or not bank.verify_integrity():
+    def initialize(self, bank: PublicBankView, public_records):
+        if type(bank) is not PublicBankView or bank.protocol != PROTOCOL_NAME or not bank.verify_integrity():
             raise ValueError("invalid neutral bank")
         if not self.applicable(bank.domain):
             raise ValueError("inapplicable domain")
@@ -187,6 +190,20 @@ class MatchedFlatExactPolicy:
                 raise ValueError("conflicting proof ID")
         hypotheses = _record(HypothesisSet, get("hypotheses", HypothesisSet(())))
         warehouse = bank.domain == "warehouse_preflight"
+        # Relational division: only explicit negative predictions covering
+        # the entire rule language establish that confirmation cannot pass.
+        names = {r["rule_id"] for r in get("candidate_rules", ())}
+        denied = set()
+        negatives = defaultdict(set)
+        if names and get("confirm_requires_scope_expansion", True):
+            forecasts = get("confirmation_predictions", {})
+            for model in hypotheses.model_ids:
+                negative = {k for k, v in forecasts.get(str(model), {}).items()
+                            if v.get("confirmed") is False}
+                for rule_id in negative:
+                    negatives[rule_id].add(model)
+                if names <= negative:
+                    denied.add(model)
         state = _Relations(
             Artifact=tuple(_Artifact(e.bundle_sha256, e.executable_manifest_sha256, e.full_manifest,
                                      e.obligation_ids, e.verified_before_checkpoint) for e in bank.entries),
@@ -209,6 +226,9 @@ class MatchedFlatExactPolicy:
             archive=tuple(get("archive_entries", ())),
             observations=get("observable_contexts", get("descriptor", ())),
             broken_transfer_models=tuple(get("broken_transfer_models", ())),
+            transit_steps=get("transit_steps", {}),
+            vetoed_models=frozenset(denied),
+            negative_checks=dict(negatives),
         )
         state.history.extend(asdict(row) for row in state.Source)
         state.valid = {consumer: set() for _, consumer, _, _ in state.Proof}
@@ -362,6 +382,8 @@ class MatchedFlatExactPolicy:
                 continue
             if not set(model_ids) <= set(row.get("model_ids", ())):
                 continue
+            if set(model_ids).intersection(state.negative_checks.get(row["rule_id"], ())):
+                continue
             atoms = tuple(row.get("atoms", ()))
             op = row.get("op", "AND")
             if len(atoms) > 2 or op not in ("AND", "OR") or not all(a in state.Predicate for a in atoms):
@@ -425,6 +447,98 @@ class MatchedFlatExactPolicy:
             ids = (set(state.hypotheses.model_ids) - mentioned) | retained
         return tuple(sorted(ids.intersection(state.hypotheses.model_ids))), unknown
 
+    def _active_choice(self, state, actions):
+        """Expand reachable public relations by depth, then back up their values."""
+        warehouse = state.domain == "warehouse_preflight"
+        budget = state.budget
+        depth = min(budget.acquisitions_left, 5 - len(state.Reading))
+        distance = budget.steps_left
+        if warehouse:
+            ceiling = 32 - sum(row["physical_cost"] for row in state.Reading)
+            distance = ceiling if distance is None else min(distance, ceiling)
+        options = {a.action_id: a for a in actions}
+        reserves, forecasts = {}, {}
+        for key, action in options.items():
+            payload = dict(action.payload)
+            reserves[key] = payload.get("return_steps", state.return_steps)
+            if state.expansion:
+                reserves[key] += payload.get("confirmation_steps", state.confirmation_steps)
+            # Intersect these rows with the current belief at every layer.
+            forecasts[key] = []
+            for answer, _ in state.partitions[key].branches:
+                group, flag = self._posterior(state, key, answer)
+                forecasts[key].append((frozenset(group), flag))
+
+        root = (frozenset(state.hypotheses.model_ids), state.hypotheses.includes_unknown,
+                None, frozenset(options), distance, budget.proxy_cap - budget.proxy_spent)
+        deficits, values, layers = {}, {}, []
+        frontier = {root}
+        for level in range(depth + 1):
+            edges, successors = {}, set()
+            for node in frontier:
+                ids, unknown, origin, available, steps, proxy = node
+                veto = not unknown and ids <= state.vetoed_models
+                if (ids, unknown) not in deficits:
+                    deficits[ids, unknown] = 0 if veto else self._unresolved(state, ids, unknown)
+                unresolved = deficits[ids, unknown]
+                # Baseline for stopping. A forced deferral incurs only the
+                # trip home, and can never yield an authorized rule.
+                finish = state.transit_steps.get(origin, {}).get("origin", state.return_steps)
+                if not unresolved and not veto and origin:
+                    finish = reserves[origin]
+                values[node] = unresolved, finish
+                if not unresolved or level == depth:
+                    continue
+                moves = []
+                for dest in available:
+                    a = options[dest]
+                    if state.transit_steps and origin:
+                        cost = state.transit_steps[origin][dest]
+                        debit = cost * 56
+                    else:
+                        cost = a.physical_cost
+                        debit = max(a.proxy_cost, 56 * cost if warehouse else 56)
+                    remaining = None if steps is None else steps - cost
+                    reserve_price = 56 * (reserves[dest] if warehouse else int(state.expansion))
+                    if (remaining is not None and remaining < reserves[dest]) or proxy - debit < reserve_price:
+                        continue
+                    children = []
+                    for compatible, unknown_allowed in forecasts[dest]:
+                        retained = ids & compatible
+                        possible_unknown = unknown and unknown_allowed
+                        if retained or possible_unknown:
+                            target = dest if warehouse else None
+                            children.append((retained, possible_unknown, target, available - {dest},
+                                             remaining, proxy - debit))
+                    if children:
+                        moves.append((a, cost, children))
+                        successors.update(children)
+                edges[node] = moves
+            layers.append(edges)
+            frontier = successors
+            if not frontier:
+                break
+
+        choice = None
+        for edges in reversed(layers):
+            for node, moves in edges.items():
+                bound = (values[node][0], len(node[0]) + int(node[1]))
+                scores = []
+                for action, cost, children in moves:
+                    eventual = max(values[c][0] for c in children)
+                    largest = max(len(c[0]) + int(c[1]) for c in children)
+                    if (eventual, largest) < bound:
+                        now = max(deficits[c[0], c[1]] for c in children)
+                        rank = (eventual, now, largest, cost, action.canonical_encoding)
+                        used = cost + max(values[c][1] for c in children)
+                        scores.append((rank, used, action))
+                if scores:
+                    rank, used, action = min(scores, key=lambda row: row[0])
+                    values[node] = rank[0], used
+                    if node == root:
+                        choice = action
+        return choice
+
     def _rank(self, state, actions):
         ids, unknown = state.hypotheses.model_ids, state.hypotheses.includes_unknown
         unresolved = self._unresolved(state, ids, unknown)
@@ -455,6 +569,10 @@ class MatchedFlatExactPolicy:
             # Ask for explicit source evidence first, then inspect alternatives.
             return min(actions, key=lambda a: ("source_id" not in dict(a.payload), a.physical_cost,
                                                a.canonical_encoding))
+        if self.strategy == "active":
+            return self._active_choice(state, actions)
+        if self.strategy != "minimax":
+            raise ValueError("unknown acquisition strategy")
         best, choice = None, None
         for action in actions:
             outcomes = state.partitions[action.action_id].branches
@@ -462,12 +580,7 @@ class MatchedFlatExactPolicy:
             branches = [(ids, unknown) for ids, unknown in branches if ids or unknown]
             if not branches:
                 continue
-            if self.strategy == "minimax":
-                worst = max(len(ids) + int(unknown) for ids, unknown in branches)
-            else:
-                worst = max(self._unresolved(state, ids, unknown) for ids, unknown in branches)
-                if worst >= unresolved:
-                    continue
+            worst = max(len(ids) + int(unknown) for ids, unknown in branches)
             rank = (worst, action.physical_cost, action.canonical_encoding)
             if best is None or rank < best:
                 best, choice = rank, action

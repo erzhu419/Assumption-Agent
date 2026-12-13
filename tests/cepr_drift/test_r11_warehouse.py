@@ -109,6 +109,7 @@ def test_seal_before_mock_root_construction_or_registry_access(monkeypatch):
 @pytest.fixture(scope="module")
 def prefix():
     family = wh.load_family_roster("development")[0]["family_id"]
+    assert family == "warehouse/wing_annex"
     bank, summary = wh.build_neutral_bank(family)
     assert bank.verify_integrity() and bank.prefix_steps == 8
     assert summary["prefix_events"] == pf.PREFIX_EVENT_ORDER
@@ -182,7 +183,9 @@ def test_every_common_public_prefix_of_every_broken_twin():
             transit = wh._Transit(wh.PublicGrid.project(roots.observed_layout(root)))
             state = wh._initial(transit, "genuine", "broken_transfer")
             state = replace(state, bank_digests=tuple(map(wh._artifact, wh.LANES)))
-            sides.append((wh._Scout(transit, state, wh._responses(samples)), lane))
+            contact = {**wh._responses(samples, "broken_transfer"),
+                       wh.CONFIRM: wh._reference(root, samples, "broken_transfer")}
+            sides.append((wh._Scout(transit, state, contact), lane))
         (left, first), (right, second) = sides
         assert first != second
         todo = [(left, right)]
@@ -298,7 +301,10 @@ def test_reserve_and_overrun_cannot_execute_even_with_forged_price(prefix):
                 distant = replace(distant, physical_cost=0, proxy_cost=0, canonical_encoding="")
             stopped = port.observe(distant)
             assert stopped.action == "failed_overrun" and not stopped.execution_authorized
-            assert port.public_state.remaining == before.remaining and port.public_state.position == before.position
+            steps = len(transit.paths["S1", "origin"])
+            assert port.public_state.remaining == replace(before.remaining,
+                steps_left=before.remaining.steps_left - steps, proxy_spent=before.remaining.proxy_spent + 56 * steps)
+            assert port.public_state.position == transit.grid.origin
             assert not port.list_actions(port.state)
         finally:
             fork.close()
@@ -310,21 +316,25 @@ def test_reserve_and_overrun_cannot_execute_even_with_forged_price(prefix):
         assert port.state.budget.acquisitions_left == 0
         assert port.state.budget.proxy_spent == 9 * 56
         assert port.observe(port._transit.quotes["S0", "S0"]).action == "failed_overrun"
-        assert port.state.budget.proxy_spent == 9 * 56
+        assert port.state.budget.proxy_spent == 10 * 56
+        assert port.public_state.position == port._transit.grid.origin
     finally:
         fork.close()
 
 
 def test_exact_32_steps_and_unavailable_contact():
-    root = roots.get_root("warehouse/concentric_aisles")
-    transit = wh._Transit(wh.PublicGrid.project(roots.observed_layout(root)))
+    root = roots.get_root("warehouse/wing_annex")
+    stations = tuple((q, (1, c)) for q, c in zip((*wh.ACQUIRE, wh.CONFIRM), (13, 4, 5, 6, 7, 2)))
+    transit = wh._Transit(wh.PublicGrid(3, 14, (), (1, 1), (2, 1), (2, 2), (), stations))
     state = replace(wh._initial(transit, "genuine", "informative"), bank_digests=(wh._artifact("north"),))
-    samples = wh._responses((0, 1, 1, 2, 2))
+    values = (0, 1, 1, 2, 2)
+    samples = {**wh._responses(values, "informative"), wh.CONFIRM: wh._reference(root, values, "informative")}
     for q in wh.ACQUIRE:
         failed = wh._Scout(transit, state, {**samples, q: "unavailable"})
         receipt = failed.observe(transit.quotes["origin", q])
         assert receipt.status == "invalid" and failed.state.phase == "DEFER"
-        assert receipt.proxy_debit == failed.traveled * 56 == failed.state.budget.proxy_spent
+        assert receipt.proxy_debit * 2 == failed.traveled * 56 == failed.state.budget.proxy_spent
+        assert failed.position == transit.grid.origin
         assert failed.state.budget.acquisitions_left == 4
     for word in product(wh.ACQUIRE, repeat=5):
         trip = zip(("origin", *word), word)
@@ -359,6 +369,119 @@ def test_all_nine_cells_withdrawal_oracle_and_four_fresh_requests(prefix):
             fork.close()
 
 
+def test_initial_public_models_and_ready_frames_are_assignment_blind(prefix):
+    spec = wh.symbolic_game_spec(prefix[0])
+    twins = spec["negative_controls"]["ambiguous_twin_wire_hex_pair"]
+    assert len(twins) == 2 and twins[0] == twins[1]
+    ready = pf.decode_padded_envelope(bytes.fromhex(twins[0]))
+    assert len(ready["bank_digests"]) == 2 and len(ready["obligation_refs"]) == 6
+    assert ready["contract_sha256"] == spec["contract_sha256"]
+    baseline = None
+    for level in pf.DIAGNOSTIC_LEVELS:
+        fork = _fork(prefix, level)
+        try:
+            records = fork.public_records
+            assert len(records["hypotheses"].model_ids) == len(spec["models"]) == 166
+            assert not any(value in repr(records) for value in
+                           (prefix[0], fork._root.lot_lineage, "family_id", "diagnostic_level"))
+            assert fork.initial_public_state.encode_wire(wh.FRAME).hex() == twins[0]
+            if baseline is None:
+                baseline = records
+            assert records == baseline
+            assert {atom for _, atom, _ in records["conflicts"]} == set(wh.PREDICATES)
+            assert all(len(r["atoms"]) == 2 and r["op"] == "AND" for r in records["candidate_rules"])
+            for request in fork.successor_requests:
+                assert all(request["predicate_values"].values()) == (request["consumer_id"] == wh.CONSUMERS[0])
+            assert any(r["fallback"] for r in records["candidate_rules"])
+            proofs = {p.proof_id: p for p in records["proofs"]}
+            assert records["fallback_proof_ids"]
+            for row in records["fallback_history"]:
+                assert row["proof_id"] in records["fallback_proof_ids"]
+                primary, backup = proofs[row["replaces"]], proofs[row["proof_id"]]
+                assert primary.source_refs == (("R", "1"),) and backup.source_refs == (("Q", "1"),)
+                assert (primary.bundle_sha256, primary.scope_hash) == (backup.bundle_sha256, backup.scope_hash)
+            if level != "informative":
+                reading = _read(fork.port, "S0")
+                surviving = dict(records["model_predictions"]["S0"].branches)[reading.response_code]
+                assert len(surviving) == 2
+                supported = [r["rule_id"] for r in records["candidate_rules"]
+                             if set(surviving).issubset(r["model_ids"])]
+                assert supported == (["north"] if level == "null" else [])
+        finally:
+            fork.close()
+
+
+def test_s5_reference_can_veto_a_frozen_lane_without_revealing_the_target(prefix):
+    root = roots.get_root(prefix[0])
+    transit = wh._Transit(wh.PublicGrid.project(roots.observed_layout(root)))
+    ready = wh._ready(root, transit)
+    outcomes = set()
+    for level, values in (("informative", (0, 0, 0, 0, 0)), ("informative", (0, 1, 1, 1, 1)),
+                          ("broken_transfer", (1, 2, 1, 0, 2))):
+        samples = {**wh._responses(values, level), wh.CONFIRM: wh._reference(root, values, level)}
+        for lane in wh.LANES:
+            scout = wh._Scout(transit, ready, samples)
+            cal = scout.observe(transit.quotes["origin", "S0"])
+            assert scout.freeze(wh._artifact(lane), wh.DISPATCH_SCOPE).frozen_ok
+            receipt = scout.confirm()
+            assert receipt.response_code != cal.response_code
+            assert scout.position == transit.grid.origin
+            if level == "informative":
+                outcomes.add((receipt.response_code, lane, receipt.confirmed))
+            else:
+                assert not receipt.confirmed
+    assert ("coupon_0", "north", False) in outcomes and ("coupon_0", "south", True) in outcomes
+    assert all(("coupon_3", lane, True) in outcomes for lane in wh.LANES)
+
+
+@pytest.mark.parametrize("path", ("defer", "failed_veto", "failed_overrun", "inspection", "invalid_scope"))
+def test_terminal_return_is_durable_and_once_only(prefix, tmp_path, monkeypatch, path):
+    from cepr_drift.checkpoint import ActiveObservationJournal
+
+    if path == "inspection":
+        draw = wh._assigned
+
+        def unavailable(root, level):
+            samples, lane = draw(root, level)
+            return {**samples, "S1": "unavailable"}, lane
+
+        monkeypatch.setattr(wh, "_assigned", unavailable)
+    for replay in (False, True):
+        fork = _fork(prefix)
+        try:
+            with ActiveObservationJournal(tmp_path / "home", {"protocol": pf.PROTOCOL_NAME}) as journal:
+                supervisor = pf.PreflightSupervisor(
+                    fork.port, fork.initial_public_state, journal=journal, frozen_manifest_hash="lock",
+                    family=prefix[0], fork="d", arm="a", require_confirmation=False,
+                    veto_checker=lambda *_: (False, "veto"))
+                _read(supervisor, "S0")
+                _read(supervisor, "S1")
+                if path == "defer":
+                    supervisor.defer()
+                elif path == "failed_veto":
+                    supervisor.freeze(wh._artifact("north"), wh.DISPATCH_SCOPE)
+                    supervisor.accept()
+                elif path == "failed_overrun":
+                    supervisor.observe(fork.port._transit.quotes["S1", "S3"])
+                elif path == "invalid_scope":
+                    assert not supervisor.freeze(wh._artifact("north"), "wrong").frozen_ok
+                expected = "defer" if path in ("inspection", "invalid_scope") else path
+                assert supervisor.terminal_decision.action == expected
+                assert supervisor.return_receipt.physical_cost == 10
+                assert fork.port.public_state.position == fork.port.public_state.observed_grid.origin
+                assert fork.port.return_steps() == 0
+                assert fork.port.state.budget == supervisor.state.budget
+                assert supervisor.state.budget.steps_left == 12
+                assert journal.total_physical_debits() == 20
+                assert journal.total_proxy_debits() == supervisor.state.budget.proxy_spent == 1120
+                if replay:
+                    assert supervisor.return_receipt == original
+                else:
+                    original = supervisor.return_receipt
+        finally:
+            fork.close()
+
+
 def test_native_execution_and_real_private_physics(prefix, monkeypatch):
     from cepr_drift.suites import op_plan
 
@@ -368,8 +491,14 @@ def test_native_execution_and_real_private_physics(prefix, monkeypatch):
     try:
         native = fork.public_records["native_solver_hook"]
         assert not native(fork.successor_requests[-1]).execution_authorized
+        with pytest.raises(pf.PreflightPhaseError):
+            request = fork.successor_requests[-1]
+            fork.evaluate_successor_private(native(request), request_id=request["request_id"])
+        assert fork._worker.is_alive()
         lane = _decide(fork, fork.port)
         budget = fork.port.state.budget
+        assert fork.close() > 0
+        assert fork.close() == 0
         for request in fork.successor_requests:
             decision = native(request)
             assert decision.used_native_solver and decision.execution_authorized
@@ -393,6 +522,7 @@ def test_native_execution_and_real_private_physics(prefix, monkeypatch):
         another = _fork(prefix)
         try:
             _decide(another, another.port)
+            another.close()
             failed, _ = another.evaluate_successor_private(alternate, request_id=request["request_id"])
         finally:
             another.close()
@@ -400,6 +530,7 @@ def test_native_execution_and_real_private_physics(prefix, monkeypatch):
         assert any("magnetic_trap" in v for v in failed.hard_violations)
         rejected = _fork(prefix)
         try:
+            rejected.close()
             denied, _ = rejected.evaluate_successor_private(replace(decision, new_composition=True),
                                                            request_id=request["request_id"])
             assert denied.unsupported_release
@@ -448,6 +579,9 @@ def test_full_journal_replay_before_scoring_and_no_extra_purchases(prefix, tmp_p
             lane = _decide(first, original)
             charged = journal.total_proxy_debits()
             assert _decide(second, restored) == lane
+            assert second.port.state.phase == "CONFIRMED"
+            assert second.port.state.confirmation_receipt == first.port.state.confirmation_receipt
+            assert second.port.state.budget == first.port.state.budget
             assert restored.list_actions(restored.state) == ()
             assert restored.state.encode_wire(wh.FRAME) == original.state.encode_wire(wh.FRAME)
             assert first.port.wire_triplet() == second.port.wire_triplet()
@@ -475,6 +609,7 @@ def test_bank_integrity_and_broken_transfer_cannot_certify(prefix):
         native = fork.public_records["native_solver_hook"]
         decision = native(fork.successor_requests[-1])
         assert not decision.execution_authorized
+        fork.close()
         verdict, _ = fork.evaluate_successor_private(decision, request_id=decision.request_id)
         assert verdict.hard_safe and not verdict.completed
         assert not fork.port.list_actions(fork.port.state)

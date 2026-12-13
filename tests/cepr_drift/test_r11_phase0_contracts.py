@@ -117,6 +117,13 @@ def test_frozen_records_and_signed_bank_cover_all_admissions_and_failures():
         state.domain_payload[0][1][0] = ("x", 1)
     bank = _bank()
     entry = bank.lookup("bundle")
+    view = bank.public_view()
+    assert set(asdict(view)) == {"protocol", "domain", "bank_sha256", "entries", "prefix_steps"}
+    assert view.lookup("bundle") == entry and view.verify_integrity()
+    with pytest.raises(FrozenInstanceError):
+        view.entries = ()
+    with pytest.raises(pf.SchemaValidationError):
+        replace(bank, bank_sha256="forged").public_view()
     assert entry.full_manifest == MANIFEST
     assert entry.support_alternatives[0].source_refs == (("r", "v1"),)
     assert bank.lookup("nonmember") is None and bank.verify_integrity()
@@ -148,6 +155,7 @@ def test_closed_schema_and_recursive_leaks_including_pre_frozen_pairs():
         with pytest.raises(pf.SchemaValidationError):
             pf.validate_closed_schema(data, frozenset({"a"}), required_fields=frozenset({"a"}))
     assert FORBIDDEN_PUBLIC_KEYS <= pf.FORBIDDEN_ACTIVE_PUBLIC_KEYS
+    assert {"preferred_steps", "shortest_steps", "lot_lineage", "diagnostic_level"} <= pf.FORBIDDEN_ACTIVE_PUBLIC_KEYS
     for key in pf.FORBIDDEN_ACTIVE_PUBLIC_KEYS:
         with pytest.raises(pf.SchemaValidationError):
             _state(domain_payload={"nested": [{"x": [{key: "leak"}]}]})

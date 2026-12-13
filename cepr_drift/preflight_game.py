@@ -8,14 +8,16 @@ never dropped from a posterior, and solved cells stop independently.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
+from itertools import product
 from time import monotonic
 from typing import Any
 
-from .preflight import strict_sha256
+from .preflight import Action, strict_sha256
 from .seal import assert_ancestry_allowed, assert_not_sealed_manifest
 
 WIN, LOSE, UNKNOWN = "WIN", "LOSE", "UNKNOWN"
+INFORMATIVE, NULL, BROKEN = "informative_transfer_v1", "null_invariant_v1", "broken_transfer_v1"
 
 
 @dataclass(frozen=True)
@@ -67,8 +69,8 @@ class ProofTree:
 
 
 # A frontier cell records posterior, location, purchases, confirmations,
-# adjacent steps and remaining proxy, in that order.
-_Cell = tuple[int, str, int, int, int | None, int]
+# adjacent steps, remaining proxy and unavailable symbols, in that order.
+_Cell = tuple[int, str, int, int, int | None, int, tuple[str, ...]]
 
 
 @dataclass(frozen=True)
@@ -170,14 +172,17 @@ class GameSolver:
             raise ValueError("invalid model ids")
         self.action_sets = tuple((w.model_id, w.hard_semantics) for w in self.worlds)
 
-        # Separate controls are different public contracts. If their public
-        # contracts coincide, retain those possibilities in the main game.
-        contracts = {m.get("public_contract", "informative") for m in models
-                     if m["in_closure"] and m["diagnostic_regime"] == "informative"}
-        if len(contracts) != 1:
-            raise ValueError("expected one informative public contract")
+        # Contract slices certify distinct symbolic claims. The runtime prior
+        # is the union of these slices, including both conflicting twins.
+        if any(m.get("public_contract") not in (INFORMATIVE, NULL, BROKEN) for m in models):
+            raise ValueError("missing or unknown public_contract")
         support = sum(1 << i for i, m in enumerate(models)
-                      if m["in_closure"] and m.get("public_contract", m["diagnostic_regime"]) in contracts)
+                      if m["in_closure"] and m["public_contract"] == INFORMATIVE)
+        if not support:
+            raise ValueError("empty informative contract")
+        self.allow_repetition = spec["domain"] == "warehouse_preflight"
+        if b.get("allow_repetition", self.allow_repetition) is not self.allow_repetition:
+            raise ValueError("inconsistent repetition rule")
         self.initial_node = GameNode(support, (), b["initial_physical_state"], (), b["acquisitions_max"],
                                      b["confirmations_max"], b["steps_max"], (), None, b["proxy_cap"])
         # Aggregate identical responses as masks. Never intersect only the
@@ -255,7 +260,8 @@ class GameSolver:
 
     def response_partition(self, node: GameNode, query: str) -> tuple[tuple[str, GameNode], ...]:
         """Empty means infeasible on at least one feasible world or response."""
-        if node.frozen_rule is not None or not node.acquisitions_left or query not in self.actions:
+        if (node.frozen_rule is not None or not node.acquisitions_left or query not in self.actions
+                or (not self.allow_repetition and any(q == query for q, _ in node.public_history))):
             return ()
         children = {}
         covered = 0
@@ -288,7 +294,7 @@ class GameSolver:
         if rule:
             tree = ProofTree(rule_id=rule.rule_id)
         elif horizon:
-            # Ordering only. Repetitions and non-splitting moves remain legal.
+            # Ordering only. Non-splitting moves remain legal.
             for symbol in sorted(self.symbols, key=lambda q: self.actions[q]["kind"] != "calibrate"):
                 children = self.response_partition(node, symbol)
                 if not children:
@@ -327,7 +333,9 @@ class GameSolver:
             if not pending:
                 return ()  # The empty suffix is a win.
             key = tuple(sorted((n.worlds, n.physical_state, n.acquisitions_left, n.confirmation_left,
-                                n.steps_left, n.proxy_left) for n in pending))
+                                n.steps_left, n.proxy_left,
+                                () if self.allow_repetition else tuple(sorted(q for q, _ in n.public_history)))
+                               for n in pending))
             if key in failures:
                 return failures[key]
             edges = []
@@ -365,7 +373,7 @@ def find_observation(spec, action_sets, *, game: GameSolver | None = None) -> Wi
     """Find two initially indistinguishable cases split by a legal measurement."""
     game = game or GameSolver(spec)
     choices = {mid: set(rules) for mid, rules in action_sets if rules}
-    informative = {m["model_id"] for m in spec["models"] if m["diagnostic_regime"] == "informative"}
+    informative = {m["model_id"] for m in spec["models"] if m["public_contract"] == INFORMATIVE}
     for symbol in sorted(game.symbols, key=lambda q: game.actions[q]["kind"] != "calibrate"):
         seen = []
         for _, child in game.response_partition(game.initial_node, symbol):
@@ -511,98 +519,246 @@ def _check_withdrawal(spec, witness):
     r, q, z, sham = (source[name] for name in ("genuine_withdrawal_id", "independent_source_id",
                                              "sentinel_source_id", "sham_withdrawal_id"))
     inputs = source["initial_active"]
-    live = {}
-    for row in inputs.items() if isinstance(inputs, dict) else inputs:
-        if isinstance(row, str):
-            live[row] = None
-        elif isinstance(row, dict):
-            live[row["source_id"]] = row["version"]
-        else:
-            name, version = row
-            live[name] = version.get("version") if isinstance(version, dict) else version
+    _require(inputs and all(row["status"] == "active" and row["version"] and row["evidence_sha256"]
+                            for row in inputs), "missing or inactive initial authority")
+    live = {row["source_id"]: row["version"] for row in inputs}
     a, b, c = witness.consumers
     _require(len(set(witness.consumers)) == 3 and set(spec["consumers"]) == {a, b, c}
-             and len({r, q, z, sham}) == 4 and {r, q, z, sham} <= live.keys(), "source identities")
-    superseding = source["reinstatement_record"]
-    old = superseding.get("supersedes")
-    _require(superseding["status"] in ("active", "superseded") and superseding["version"]
-             and (superseding["source_id"], superseding["version"]) != (r, live[r])
-             and (old in (r, [r, live[r]], (r, live[r]))
-                  or (old and old == live[r] and superseding["source_id"] == r)), "authority replacement")
+             and len(live) == len(inputs) and len({r, q, z, sham}) == 4
+             and {r, q, z, sham} <= live.keys(), "source identities")
+    updates = intervention["updates"]
+    _require(set(updates) == {"genuine", "sham", "reinstated"} and all(updates.values()),
+             "missing intervention")
+    for level, target in (("genuine", r), ("sham", sham)):
+        update = updates[level]
+        _require(update["source_id"] == target and update["version"] == live[target]
+                 and update["status"] == "withdrawn" and update["evidence_sha256"]
+                 and update["supersedes"] is None, "wrong withdrawal")
+    replacement = updates["reinstated"]
+    _require(replacement == source["reinstatement_record"] and replacement["status"] == "active"
+             and replacement["version"] and replacement["evidence_sha256"]
+             and replacement["source_id"] == r and replacement["version"] != live[r]
+             and replacement["supersedes"] == live[r], "invalid supersession")
     proofs = spec["proofs"]
-    _require(intervention and len({p["proof_id"] for p in proofs}) == len(proofs)
-             and intervention.get("initial_sources", inputs) == inputs
-             and intervention.get("proofs", proofs) == proofs, "proof provenance")
-    paths = {k: [] for k in (a, b, c)}
-    for p in proofs:
-        refs = p["source_refs"]
-        if refs and all(k in live and live[k] in (None, v) for k, v in refs):
-            _require(p["bundle_sha256"] and p["scope_hash"], "unscoped proof")
-            paths[p["consumer_id"]].append({k for k, _ in refs})
-    _require(any(r in p for p in paths[b]) and any(q in p and r not in p for p in paths[b])
-             and all(z in p and not {r, q}.intersection(p) for p in paths[c])
-             and not any(sham in p for options in paths.values() for p in options),
-             "independent Q and Z")
-    for level, withdrawn, loss in (("genuine", r, {a}), ("sham", sham, set()), ("reinstated", r, set())):
-        active = set(live) - {withdrawn}
-        update = intervention.get("updates", {}).get(level)
-        if level == "reinstated":
-            _require(update is None or update == superseding, "invalid replacement")
-            tags = superseding.get("scope_tags", ())
-            _require(not tags or all(p["consumer_id"] in tags or p["scope_hash"] in tags
-                                     for p in proofs if any(k == r for k, _ in p["source_refs"])),
-                     "replacement does not cover withdrawn scopes")
-            _require(set(intervention.get("expected_restored", (a,))) == {a}, "unjustified restoration")
-            active.add(r)  # Only after the covering authority check above.
-        elif update:
-            _require(update["source_id"] == withdrawn and update["status"] == "withdrawn"
-                     and live[withdrawn] in (None, update["version"]), "wrong withdrawal")
-        suspended = {k for k, options in paths.items() if not any(p <= active for p in options)}
-        row = intervention.get(level, {})
-        if isinstance(row, dict):
-            _require(row.get("withdraw", withdrawn) == withdrawn and set(row.get("suspended", loss)) == loss,
-                     "inconsistent intervention")
-            if level == "reinstated":
-                _require(row.get("update", superseding) == superseding, "invalid supersession")
-        surviving = set(spec["consumers"]) - loss
-        _require(suspended == loss == set(intervention.get("expected_suspended", {}).get(level, loss))
-                 and surviving == set(intervention.get("expected_surviving", {}).get(level, surviving)),
+    _require(len({p["proof_id"] for p in proofs}) == len(proofs)
+             and intervention["initial_sources"] == inputs and intervention["proofs"] == proofs,
+             "proof provenance")
+    paths = {}
+    for proof in proofs:
+        target = proof["consumer_id"], proof["bundle_sha256"], proof["scope_hash"]
+        refs = frozenset(tuple(ref) for ref in proof["source_refs"])
+        _require(all(target) and target[0] in (a, b, c) and refs and refs <= live.items()
+                 and all(k != sham for k, _ in refs), "unscoped or stale support")
+        paths.setdefault(target, []).append(refs)
+    _require({t[0] for t in paths} == {a, b, c}, "missing scoped support")
+    for (consumer, _, _), options in paths.items():
+        keys = [{k for k, _ in refs} for refs in options]
+        if consumer == a:
+            _require(all(r in path for path in keys), "last R path")
+        elif consumer == b:
+            _require(any(r in path for path in keys) and any(q in path and r not in path for path in keys),
+                     "missing independent Q path")
+        else:
+            _require(all(z in path and not {r, q}.intersection(path) for path in keys), "invalid Z path")
+
+    def replay(level):
+        removed = updates["sham" if level == "sham" else "genuine"]
+        active = set(live.items()) - {(removed["source_id"], removed["version"])}
+        suspended = set()
+        for (consumer, _, scope), alternatives in paths.items():
+            usable = active.copy()
+            if level == "reinstated" and {consumer, scope}.intersection(replacement["scope_tags"]):
+                usable.add((r, replacement["supersedes"]))
+            if not any(refs <= usable for refs in alternatives):
+                suspended.add(consumer)
+        return suspended
+
+    for level, expected in (("genuine", {a}), ("sham", set()), ("reinstated", set())):
+        suspended = replay(level)
+        _require(suspended == expected == set(intervention["expected_suspended"][level])
+                 and set(intervention["expected_surviving"][level]) == {a, b, c} - suspended,
                  "selective withdrawal")
+    _require(set(intervention["expected_restored"]) == replay("genuine") - replay("reinstated") == {a},
+             "unjustified restoration")
 
 
-def _audit_material(spec, models):
-    """Derive the serviceable passage from gauge levels without a deployment draw."""
-    from itertools import product
+def _semantics(rule):
+    """The action is its scoped executable routing, irrespective of its name."""
+    return (_immutable(rule["routes"]), tuple(sorted(set(rule["artifact_hashes"]))),
+            rule["scope_hash"], tuple(sorted(set(rule["required_obligations"]))))
 
-    dossier = spec["provenance_dossier"]
-    curve = dossier["material_curve"]
-    _require(len(curve) == 3 and all(len(row) == 3 for row in curve)
-             and any(len(set(row)) > 1 for row in curve)
-             and any(len(set(col)) > 1 for col in zip(*curve))
-             and {lane for row in curve for lane in row} == set(spec["rules"]), "single-gauge law")
-    support = set()
-    for m in models:
-        if m["diagnostic_regime"] != "informative":
-            continue
-        readings = tuple(m["responses"][f"S{i}"] for i in range(5))
-        _require(readings[0] in ("m0", "m1") and all(v in ("m0", "m1", "m2") for v in readings)
-                 and readings not in support, "invalid gauge profile")
-        support.add(readings)
-        index = 1 if readings[0] == "m0" else 3
-        x, y = (int(code[1]) for code in readings[index:index+2])
-        allowed = curve[x][y]
-        _require(m["admissible_rules"] == [allowed]
-                 and all(c["response"] == readings[0] for c in m["confirmation_responses"].values()),
-                 "material transfer or reference coupon")
-        for key, rule in spec["rules"].items():
-            complete = set(rule["required_obligations"]) <= set(m["route_outcomes"][key])
-            _require(complete == (key == allowed), "inconsistent route obligations")
-    _require(support == set(product(("m0", "m1"), *(("m0", "m1", "m2"),) * 4)),
-             "incomplete symbolic material support")
+
+def _release_winner(law, observations):
+    selector, *probes = observations
+    pool = selector ^ law["selector_polarity"]
+    indices = law["replica_order"][3*pool:3*pool+3]
+    bits = [probes[k] != law["probe_polarities"][k] for k in indices]
+    clause = law["clauses"][pool]
+    result = {
+        "majority": bits.count(True) >= 2, "parity": bits.count(True) in (1, 3),
+        "all": all(bits), "any": any(bits),
+        "primary_and_either": bits[0] and any(bits[1:]),
+        "primary_or_both": bits[0] or all(bits[1:]),
+    }[clause]
+    return int(result)
+
+
+def _audit_transfer(spec, models, rules, curve=None):
+    """Enumerate the frozen law on its entire support, including both controls."""
+    warehouse = curve is not None
+    symbols = [f"S{i}" for i in range(5)] if warehouse else ["cal", *(f"q{i}" for i in range(6))]
+    _require({a["action_id"] for a in spec["actions"]} == set(symbols), "incomplete probe catalog")
+    for data in spec["actions"]:
+        action = Action(**data)  # Recompute the canonical encoding including costs and payload.
+        _require(action.kind == ("calibrate" if action.action_id == symbols[0] else "acquire"),
+                 "invalid calibration symbol")
+        if warehouse:
+            b = spec["budgets"]
+            quote = b["confirm_cost_by_state_and_rule"][action.action_id]
+            _require(dict(action.payload) == {
+                "confirmation_steps": quote["north"],
+                "return_steps": b["return_cost_by_state"]["S5"],
+            }, "incorrect reserve quote")
+        else:
+            _require(not action.payload, "undeclared software payload")
+    profiles = (product(range(2), *(range(3),) * 4) if warehouse else product(range(2), repeat=7))
+    rows = [(INFORMATIVE, values) for values in profiles] + [(NULL, ()), (NULL, ()), (BROKEN, ()), (BROKEN, ())]
+    names = tuple(rules)
+    if warehouse:
+        bands = {name: {x+y+z for x, y, z in product(range(3), repeat=3) if curve[x][y] == name}
+                 for name in names}
+    _require(len(models) == len(rows), "incomplete model support")
+    for mid, (m, (contract, values)) in enumerate(zip(models, rows)):
+        _require(m["model_id"] == mid and m["in_closure"] is True and m["public_contract"] == contract,
+                 "contract support")
+        if contract == INFORMATIVE:
+            if warehouse:
+                selector = values[0]
+                x, y = values[1+2*selector:3+2*selector]
+                winner = curve[x][y]
+                total = x + y + values[3-2*selector]
+                accepted = {name for name in names if total in bands[name]}
+                reference = f"coupon_{total}"
+                response = [f"m{v}" for v in values]
+            else:
+                law = spec["provenance_dossier"]["transfer_law"]
+                winner = names[_release_winner(law, values)]
+                response = [("prior", "later")[v] for v in values]
+                reference, accepted = "consistent", set(names)
+        elif contract == NULL:
+            response = ["baseline" if warehouse else "invariant"] * len(symbols)
+            winner = names[0]
+            reference, accepted = ("rated", {winner}) if warehouse else ("consistent", set(names))
+        else:
+            response = ["unstable"] * len(symbols)
+            winner = names[int(mid == len(rows)-1)]
+            reference, accepted = "inconsistent", set()
+        _require(m["responses"] == dict(zip(symbols, response))
+                 and m["admissible_rules"] == [winner], "measurement or transfer law")
+        _require(set(m["confirmation_responses"]) == set(names), "confirmation coverage")
+        for name in names:
+            check = m["confirmation_responses"][name]
+            _require(check["confirmed"] is (name in accepted) and check["response"] == reference,
+                     "invalid confirmation reference")
+            if warehouse:
+                required = rules[name]["required_obligations"]
+                _require(list(m["required_obligations"]) == required and
+                         list(m["route_outcomes"][name]) == (required if name == winner else required[1:]),
+                         "inconsistent route obligations")
+        if not warehouse:
+            _require(not any(k in m for k in ("transitions", "route_outcomes", "required_obligations")),
+                     "undeclared software transition or veto")
+
+
+def _bind_frozen_family(spec, models):
+    """Reload the lock and reconstruct the public projection without opening a fork."""
+    family = spec["family_id"]
+    if spec.get("unit_sanity_only"):
+        _require(family == "unit_sanity_only" and spec["provenance_dossier"]["unit_sanity_only"] is True
+                 and spec["registry_commitment"] == strict_sha256((family, spec["domain"])), "unit identity")
+        return
+    curve = None
+    if spec["domain"] == "release_preflight":
+        from .family_registry import FrozenFamilyRegistry
+        from .release_registry import LOCK_PATH, compatibility_law
+        from .suites import release_preflight as release
+
+        registry = FrozenFamilyRegistry.load(LOCK_PATH)
+        _require(family in registry.components and registry.sufficient_support, "unlocked release")
+        row = next(c for c in registry.candidates if c.family_id == family)
+        commitment, ancestry, dossier = registry.registry_commitment, row.ancestry_keys, row.manifest
+        law = compatibility_law(dossier["upstream_patch_sha256"], row.immutable_hash)
+        _require(dossier["transfer_law"] == law and dossier["transfer_law_commitment"] == strict_sha256(law),
+                 "uncommitted compatibility law")
+        clients = release._clients(row)
+        ready, frame_size = release._state(row, clients, "genuine"), 8192
+        initial, updates = release._sources(row)
+        proofs = [p for client in clients for p in client.proofs]
+        withheld = dossier["withheld_mechanism_commitment"]
+        rules = {}
+        for i in range(2):
+            route = (clients[i], *clients[2:])
+            rules[f"batch_{i}"] = dict(routes={c.consumer: c.digest for c in route},
+                artifact_hashes=[c.digest for c in route],
+                scope_hash=strict_sha256((dossier["public_contract_sha256"], "replica_batch")),
+                required_obligations=[c.obligation.obligation_id for c in route])
+        _require(spec["budgets"]["allow_repetition"] is False, "software repetition rule")
+        origin = "ready"
+    else:
+        from . import warehouse_roots as roots
+        from .suites import warehouse_preflight as wh
+
+        _require(spec["domain"] == "warehouse_preflight", "unknown domain")
+        registry = roots.load_registry()
+        root = roots.get_root(family)
+        commitment, ancestry = registry["registry_commitment"], root.ancestry_keys
+        grid = wh.PublicGrid.project(roots.observed_layout(root))
+        origin = "origin"
+        _require(spec["budgets"]["confirmation_state"] == "S5", "wrong reference station")
+        ready, frame_size = wh._ready(root, wh._Transit(grid)), 32768
+        initial, updates = wh.INITIAL, wh.UPDATES
+        proofs = [p for lane in wh.LANES for p in wh._proofs(lane)]
+        withheld = strict_sha256(("cyclic fatigue after a second loaded pass", root.material_law_lineage))
+        curve = [[wh.LANES[roots.material_response(root, (0, x, y, 0, 0))]
+                  for y in range(3)] for x in range(3)]
+        dossier = dict(asdict(root), inspection_grid=asdict(grid), material_curve=curve,
+                       reference_check="cross_bay_coupon_v1",
+                       transfer_contracts={"informative": "lot trace", "null": "rated load",
+                                           "broken_transfer": "untraced transfer"})
+        rules = {}
+        for lane in wh.LANES:
+            bundle = strict_sha256(wh._manifest(lane))
+            rules[lane] = dict(routes=dict.fromkeys(wh.CONSUMERS, bundle), artifact_hashes=[bundle],
+                scope_hash=strict_sha256(("AND", wh.PREDICATES, wh.OBLIGATIONS)),
+                required_obligations=list(wh.OBLIGATIONS))
+    _require(spec["registry_commitment"] == commitment and spec["provenance_complete"] is True
+             and tuple(spec["ancestry_keys"]) == ancestry
+             and strict_sha256(spec["provenance_dossier"]) == strict_sha256(dossier),
+             "unbound family dossier")
+    b = spec["budgets"]
+    _require(b["origin_state"] == b["initial_physical_state"] == origin
+             and b["acquisitions_max"] == ready.budget.acquisitions_left
+             and b["confirmations_max"] == ready.budget.confirmations_left,
+             "wrong initial resources or location")
+    _require(spec["negative_controls"]["withheld_mechanism_commitment"] == withheld
+             and spec["contract_sha256"] == ready.contract_sha256
+             and ready.bank_digests and ready.obligation_refs
+             and list(spec["negative_controls"]["ambiguous_twin_wire_hex_pair"]) ==
+             [ready.encode_wire(frame_size).hex()] * 2, "foreign READY projection")
+    _require(_immutable(spec["sources"]["initial_active"]) == _immutable([asdict(s) for s in initial])
+             and _immutable(spec["withdrawal_spec"]["updates"]) ==
+             _immutable({k: asdict(s) for k, s in updates.items()})
+             and _immutable(spec["proofs"]) == _immutable([asdict(p) for p in proofs]), "foreign authorities")
+    _require(set(spec["rules"]) == set(rules) and all(
+        _semantics(spec["rules"][name]) == _semantics(rule)
+        and spec["rules"][name]["requires_confirmation"] is True
+        and not spec["rules"][name]["vetoed_in_models"] and not spec["rules"][name].get("abstain")
+        for name, rule in rules.items()), "unbound deployment rules")
+    _audit_transfer(spec, models, rules, curve)
 
 
 class _RawReplay:
-    """Replay a cell as (indices, site, remaining queries, steps, proxy).
+    """Replay a cell as (indices, site, remaining queries, steps, proxy, used).
 
     Confirmation is terminal, so an unconfirmed cell always retains exactly
     the initial confirmation counter. A terminal check never changes its rule.
@@ -631,8 +787,9 @@ class _RawReplay:
                 _require(all(type(n) is int and n >= 0 for n in row.values()), "confirmation cost")
         grid = spec["provenance_dossier"].get("inspection_grid")
         distances = _distance_audit(grid, b, self.actions, self.rules) if grid else {}
-        if "material_curve" in spec["provenance_dossier"]:
-            _audit_material(spec, self.models)
+        self.semantics = {key: _semantics(rule) for key, rule in self.rules.items()}
+        _require(len(set(self.semantics.values())) == len(self.rules), "duplicate executable semantics")
+        _bind_frozen_family(spec, self.models)
         for rule in self.rules.values():
             routes = rule["routes"]
             if isinstance(routes, dict):
@@ -668,17 +825,18 @@ class _RawReplay:
                         _require(type(y) is str and dest in homes and type(steps) is int and steps >= 0
                                  and type(proxy) is int and proxy == (56 * steps if self.warehouse else 56)
                                  and (self.warehouse or steps == 0), "invalid acquisition debit")
-        contracts = {m.get("public_contract", "informative") for m in self.models
-                     if m["in_closure"] and m["diagnostic_regime"] == "informative"}
-        _require(len(contracts) == 1, "ambiguous initial contract")
+        self.executables = [{self.semantics[key] for key in options} for options in self.valid]
+        _require(all(m.get("public_contract") in (INFORMATIVE, NULL, BROKEN) for m in self.models),
+                 "missing or unknown public_contract")
+        _require(b.get("allow_repetition", self.warehouse) is self.warehouse, "invalid repetition rule")
         support = tuple(i for i, m in enumerate(self.models)
-                        if m["in_closure"] and m.get("public_contract", m["diagnostic_regime"]) in contracts)
+                        if m["in_closure"] and m["public_contract"] == INFORMATIVE)
         _require(support, "empty support")
         self.start = self.initial(support)
 
     def initial(self, indices):
         b = self.b
-        return indices, b["initial_physical_state"], b["acquisitions_max"], b["steps_max"], b["proxy_cap"]
+        return indices, b["initial_physical_state"], b["acquisitions_max"], b["steps_max"], b["proxy_cap"], ()
 
     def edge(self, model, site, symbol):
         if "transitions" in model:
@@ -690,7 +848,7 @@ class _RawReplay:
         return None
 
     def fits(self, cell, rule):
-        _, site, _, remaining, proxy = cell
+        _, site, _, remaining, proxy, _ = cell
         home = self.b["return_cost_by_state"]
         if not self.rules[rule]["requires_confirmation"]:
             steps, price = home[site], 56 * home[site]
@@ -705,20 +863,22 @@ class _RawReplay:
         return (remaining is None or remaining >= steps) and proxy >= price
 
     def terminal(self, cell, rule=None):
-        common = set(self.rules) if rule is None else {rule}
+        common = set(self.semantics.values()) if rule is None else {self.semantics[rule]}
         for i in cell[0]:
-            common.intersection_update(self.valid[i])
+            common.intersection_update(self.executables[i])
             if not common:
                 return False
-        for k in common:
+        for k, executable in self.semantics.items():
+            if executable not in common:
+                continue
             if self.fits(cell, k) and (not self.rules[k]["requires_confirmation"] or all(
                     self.models[i]["confirmation_responses"][k]["confirmed"] for i in cell[0])):
                 return True
         return False
 
     def partition(self, cell, action):
-        indices, site, count, steps, proxy = cell
-        if count == 0 or action not in self.actions:
+        indices, site, count, steps, proxy, used = cell
+        if count == 0 or action not in self.actions or action in used:
             return {}
         groups = {}
         for i in indices:
@@ -728,12 +888,16 @@ class _RawReplay:
             groups.setdefault(transition, []).append(i)
         result = {}
         for (y, dest, debit, price), subset in groups.items():
-            child = (tuple(subset), dest, count - 1, None if steps is None else steps - debit, proxy - price)
+            child = (tuple(subset), dest, count - 1, None if steps is None else steps - debit,
+                     proxy - price, () if self.warehouse else tuple(sorted((*used, action))))
             if not any(self.fits(child, k) for k in self.rules):
                 return {}
             _require(y not in result, "hidden transition")
             result[y] = child
         return result
+
+    def disjoint(self, i, j):
+        return self.executables[i].isdisjoint(self.executables[j])
 
     def controls(self, spec, cert):
         from .preflight import decode_padded_envelope, validate_no_forbidden_keys
@@ -755,9 +919,9 @@ class _RawReplay:
                  and len(set(null)) >= 2, "missing or misbound controls")
         i, j = self.ids.index(w1), self.ids.index(w2)
         a, b = self.models[i], self.models[j]
-        _require(a["diagnostic_regime"] == b["diagnostic_regime"] == "broken_transfer"
-                 and a.get("public_contract") == b.get("public_contract")
-                 and self.valid[i] and self.valid[j] and self.valid[i].isdisjoint(self.valid[j]),
+        _require(a["public_contract"] == b["public_contract"] == BROKEN
+                 and {w1, w2} == {m["model_id"] for m in self.models if m["public_contract"] == BROKEN}
+                 and self.valid[i] and self.valid[j] and self.disjoint(i, j),
                  "broken transfer must conflict")
         # Look for a distinguishing legal word, including costs, absent
         # actions, and every frozen rule's last independent measurement.
@@ -778,7 +942,7 @@ class _RawReplay:
                          "distinguishing broken-transfer transcript")
                 todo.extend(first.values())
         indices = tuple(map(self.ids.index, null))
-        _require(set(null) == {m["model_id"] for m in self.models if m["diagnostic_regime"] == "null"}
+        _require(set(null) == {m["model_id"] for m in self.models if m["public_contract"] == NULL}
                  and self.terminal(self.initial(indices))
                  and all(self.valid[idx] == self.valid[indices[0]] for idx in indices), "null invariance")
 
@@ -840,8 +1004,8 @@ class _RawReplay:
         def visit(idx, pending):
             _require(pending and type(idx) is int and 0 <= idx < len(dag.nodes), "invalid loss edge")
             node = dag.nodes[idx]
-            frontier = tuple(sorted((sum(1 << i for i in indices), site, count, 1, steps, price)
-                                    for indices, site, count, steps, price in pending))
+            frontier = tuple(sorted((sum(1 << i for i in indices), site, count, 1, steps, price, used)
+                                    for indices, site, count, steps, price, used in pending))
             _require(frontier == node.frontier, "forged pending frontier")
             if idx in seen:
                 return
@@ -876,15 +1040,14 @@ def verify_certificate(symbolic_game_spec: dict[str, Any], certificate: FamilyCe
         _require(cert.model_ids == raw.ids and cert.action_sets == derived, "invalid action sets")
         raw.controls(spec, cert)
         raw.no_alias()
-        if cert.withdrawal_witness:
-            _check_withdrawal(spec, cert.withdrawal_witness)
+        _check_withdrawal(spec, cert.withdrawal_witness or Witness(consumers=tuple(spec["consumers"])))
         if cert.observation_witness:
             w = cert.observation_witness
             i, j = map(raw.ids.index, w.model_ids)
             groups = raw.partition(raw.start, w.action_id)
             _require(i in raw.start[0] and j in raw.start[0] and raw.valid[i] and raw.valid[j]
-                     and raw.valid[i].isdisjoint(raw.valid[j])
-                     and all(raw.models[idx]["diagnostic_regime"] == "informative" for idx in (i, j))
+                     and raw.disjoint(i, j)
+                     and all(raw.models[idx]["public_contract"] == INFORMATIVE for idx in (i, j))
                      and any(i in n[0] and j not in n[0] for n in groups.values()), "observation witness")
         _require(cert.adaptive_status in (WIN, LOSE, UNKNOWN) and cert.fixed_status in (WIN, LOSE, UNKNOWN)
                  and (cert.adaptive_tree is not None) == (cert.adaptive_status == WIN)
@@ -900,7 +1063,7 @@ def verify_certificate(symbolic_game_spec: dict[str, Any], certificate: FamilyCe
                 pending = raw.advance(pending, symbol)
                 _require(pending is not None, "infeasible fixed word")
             _require(not pending, "unsolved fixed frontier")
-        provenance = (spec["provenance_complete"] is True and bool(spec["ancestry_keys"])
+        provenance = (not spec.get("unit_sanity_only") and spec["provenance_complete"] is True and bool(spec["ancestry_keys"])
                       and bool(spec["provenance_dossier"]))
         return VerificationReport(True, (), provenance, bool(cert.observation_witness),
                                   bool(cert.withdrawal_witness), divergent and cert.fixed_status == LOSE)

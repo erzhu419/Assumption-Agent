@@ -581,6 +581,24 @@ class ActiveObservationJournal:
         # Transition and counter payloads can be nested JSON objects.
         return deepcopy(self._records.get(purchase_key))
 
+    def pending_for(self, prefix) -> ActivePurchaseRecord | None:
+        return self.get_by_key(self._pending.get(self._validate_prefix(prefix)))
+
+    def authenticate_delivery(self, position, receipt, counter_delta):
+        """Check the receipt against the entire durable transition before backend restore."""
+        self._require_open()
+        record = self.get_by_position(position)
+        if (record is None or record.state != "DELIVERED" or record.quarantined
+                or record.response_bytes != canonical_json_bytes(asdict(receipt))
+                or record.purchase_key != receipt.purchase_key
+                or record.logical_counter_delta != counter_delta
+                or record.physical_transition != {"from": record.pre_state_hash, "to": receipt.post_state_sha256}
+                or record.physical_debit != receipt.physical_cost or record.proxy_debit != receipt.proxy_debit
+                or record.evidence_digest != receipt.evidence_sha256
+                or record.post_state_hash != receipt.post_state_sha256):
+            raise ActiveJournalIntegrityError("response does not match the durable service transition")
+        return record
+
     def _quarantine_if_pending(self, key):
         record = self._records.get(key)
         if record and record.state in ("RESERVED", "EXECUTED_AND_DEBITED"):

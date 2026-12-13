@@ -3,14 +3,14 @@ share a contract, never a cache or a policy callback.
 
 The experimental deployment is a rolling upgrade. A gateway selects a pool,
 each pool has three independently versioned replicas. A batch client has to
-reproduce a quorum of local API results. No historical replica allocations or
+satisfy its pool's compatibility clause. No historical replica allocations or
 withdrawals are claimed. Symbolic screening never calls the allocation code.
 """
 from __future__ import annotations
 
 from collections import defaultdict
 from copy import deepcopy
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from functools import lru_cache
 from hashlib import sha256
 from itertools import product
@@ -29,11 +29,12 @@ from ..preflight import (
     Action, BankEntry, ConfirmationReceipt, FreezeReceipt, HardObligationRef, HypothesisSet,
     ObservationReceipt, PredictionPartition, PreflightPhaseError, PreflightPort, PublicBudget,
     PublicSourceRecord, PublicState, SignedBank, SuccessorDecision, SupportProof,
-    canonical_json_bytes, strict_sha256, validate_no_forbidden_keys,
+    canonical_json_bytes, decode_padded_envelope, encode_padded_envelope, strict_sha256,
+    validate_no_forbidden_keys,
 )
 from ..release_registry import (
     CONFIRMATION, DIAGNOSTICS, DOMAIN, LOCK_PATH, PREFIX, PRIVATE_BATCHES,
-    WORKLOAD_HASH, ArtifactPin, replica_allocation, run_wheel,
+    PROVENANCE_SCOPE, WORKLOAD_HASH, ArtifactPin, compatibility_law, replica_allocation, run_wheel,
 )
 from ..seal import assert_ancestry_allowed, assert_not_sealed_manifest
 from ..types import TokenUsage
@@ -45,15 +46,24 @@ _BUDGET = PublicBudget(5, 1, None, 0, 336, 30)
 _ACTIONS = {k: Action(k, "calibrate" if k == "cal" else "acquire", proxy_cost=56) for k in DIAGNOSTICS}
 _CODES = ("prior", "later")
 _RULES = ("batch_0", "batch_1")
-_PREDICATES = ("well_formed", "batch_api")
+_CONTRACTS = {"informative": "informative_transfer_v1", "null": "null_invariant_v1",
+              "broken_transfer": "broken_transfer_v1"}
+_PREDICATES = ("later_capable", "batch_api")
 _ENVELOPE = 8192
+_RPC_BYTES = 16384  # accommodates the five-read snapshot, freeze and confirmation
 
 
 @lru_cache(maxsize=1)
 def _registry() -> FrozenFamilyRegistry:
     lock = FrozenFamilyRegistry.load(LOCK_PATH)
     for row in lock.candidates:
+        dossier = row.manifest
+        law = compatibility_law(dossier["upstream_patch_sha256"], row.immutable_hash)
         if (row.domain != DOMAIN or tuple(row.manifest["ancestry_keys"]) != row.ancestry_keys
+                or dossier["provenance_scope"] != PROVENANCE_SCOPE
+                or dossier["client_commits_count"] != len(dossier["client_commits"])
+                or dossier["pinned_external_clients_count"] != len(_pins(row, "client"))
+                or dossier["transfer_law"] != law or dossier["transfer_law_commitment"] != strict_sha256(law)
                 or row.manifest["compatibility"]["workload_sha256"] != WORKLOAD_HASH):
             raise ValueError("release dossier and installed workload disagree")
     return lock
@@ -159,28 +169,53 @@ def _state(row, clients, level):
 
 
 def _model(index, bits, level, deployment):
+    responses = {k: _CODES[b] for k, b in zip(DIAGNOSTICS, bits, strict=True)}
+    if level != "informative":
+        responses = dict.fromkeys(DIAGNOSTICS, "invariant" if level == "null" else "unstable")
+    stable = level != "broken_transfer"
     return {
         "model_id": index, "label": f"profile_{index:03d}", "in_closure": True,
+        "public_contract": _CONTRACTS[level],
         "diagnostic_regime": level, "admissible_rules": [_RULES[deployment]],
-        "responses": {k: _CODES[b] for k, b in zip(DIAGNOSTICS, bits)},
-        "confirmation_responses": {k: {"response": "consistent", "confirmed": True,
+        "responses": responses,
+        "confirmation_responses": {k: {"response": "consistent" if stable else "inconsistent",
+                                       "confirmed": stable,
                                        "physical_cost": 0, "proxy_cost": 56} for k in _RULES},
     }
 
 
-def _pool(bits):
-    offset = 1 + 3 * bits[0]
-    return bits[offset:offset+3]
+def _pool(law, bits):
+    selector = bits[0] ^ law["selector_polarity"]
+    lanes = law["replica_order"][3*selector:3*selector+3]
+    deployed = tuple(bits[1+i] ^ law["probe_polarities"][i] for i in lanes)
+    return law["clauses"][selector], deployed
 
 
-def _models(level):
+def _compatibility(clause, divergence):
+    """Apply the registered three-operation rollout condition."""
+    a, b, c = divergence
+    return int({
+        "majority": a + b + c >= 2,
+        "parity": (a + b + c) % 2,
+        "all": a and b and c,
+        "any": a or b or c,
+        "primary_and_either": a and (b or c),
+        "primary_or_both": a or (b and c),
+    }[clause])
+
+
+def _models(row, level):
     if level == "informative":
-        return tuple(_model(i, bits, level, int(sum(_pool(bits)) >= 2))
+        law = row.manifest["transfer_law"]
+        return tuple(_model(i, bits, level, _compatibility(*_pool(law, bits)))
                      for i, bits in enumerate(product((0, 1), repeat=7)))
-    # Same observable hardware in both controls. A pinned original pool is
-    # invariant. An unobserved switch can instead change the entire quorum.
+    # No probe or independent check separates the two unstable deployments.
     start = 128 if level == "null" else 130
     return tuple(_model(start+i, (0,)*7, level, 0 if level == "null" else i) for i in range(2))
+
+
+def _public_models(row):
+    return tuple(m for level in DIAGNOSTIC_LEVELS for m in _models(row, level))
 
 
 def _scope(row):
@@ -207,7 +242,7 @@ def symbolic_game_spec(family_id: str) -> dict[str, Any]:
     initial, updates = _sources(row)
     records = [asdict(s) for s in initial]
     proofs = [asdict(p) for p in _proofs(clients)]
-    models = [m for level in DIAGNOSTIC_LEVELS for m in _models(level)]
+    models = _public_models(row)
     rules = {}
     for key, client in zip(_RULES, clients[:2]):
         routes = {c.consumer: c.digest for c in (client, *clients[2:])}
@@ -217,9 +252,10 @@ def symbolic_game_spec(family_id: str) -> dict[str, Any]:
             "requires_confirmation": True, "vetoed_in_models": [],
         }
     loss = {k: _suspended(_post(initial, updates, k), _proofs(clients)) for k in updates}
-    broken = [m for m in models if m["diagnostic_regime"] == "broken_transfer"]
+    broken = [m for m in models if m["public_contract"] == _CONTRACTS["broken_transfer"]]
     spec = {
         "family_id": family_id, "domain": DOMAIN, "registry_commitment": _registry().registry_commitment,
+        "contract_sha256": row.manifest["public_contract_sha256"],
         "provenance_complete": row.eligible and strict_sha256(row.manifest) == row.dossier_sha256,
         "ancestry_keys": row.ancestry_keys, "provenance_dossier": row.manifest,
         "consumers": _CONSUMERS, "sources": {
@@ -230,6 +266,7 @@ def symbolic_game_spec(family_id: str) -> dict[str, Any]:
         "proofs": proofs, "models": models, "rules": rules,
         "actions": [{k: v for k, v in asdict(a).items() if k != "payload"} for a in _ACTIONS.values()],
         "budgets": {"acquisitions_max": 5, "confirmations_max": 1, "steps_max": None,
+                    "allow_repetition": False,
                     "proxy_cap": 336, "initial_physical_state": "ready", "origin_state": "ready",
                     "return_cost_by_state": {"ready": 0}, "confirm_cost_by_state_and_rule": {}},
         "withdrawal_spec": {
@@ -240,7 +277,7 @@ def symbolic_game_spec(family_id: str) -> dict[str, Any]:
         },
         "negative_controls": {
             "broken_transfer_pair": [m["model_id"] for m in broken],
-            "null_invariant_models": [m["model_id"] for m in models if m["diagnostic_regime"] == "null"],
+            "null_invariant_models": [m["model_id"] for m in models if m["public_contract"] == _CONTRACTS["null"]],
             "withheld_mechanism_commitment": row.manifest["withheld_mechanism_commitment"],
             "ambiguous_twin_wire_hex_pair": [
                 _state(row, clients, "genuine").encode_wire(envelope_bytes=_ENVELOPE).hex() for _ in broken
@@ -258,20 +295,40 @@ def _descriptor(consumer, width=1):
     return {"interface": consumer, "batch_size": width}
 
 
-def _records(row, clients, level):
+def _predicate_values(consumer):
+    # B is pinned to the original batch API. C uses the later streaming API.
+    return {"later_capable": consumer != _B, "batch_api": consumer != _C}
+
+
+def _records(row, clients):
     initial, _ = _sources(row)
-    models = _models(level)
+    models = _public_models(row)
     hypotheses = HypothesisSet(tuple(m["model_id"] for m in models), False)
     rules = tuple({
         "rule_id": _RULES[c.version], "consumer_id": _A, "bundle_sha256": c.digest,
         "scope_hash": _scope(row), "source_refs": (("contract_a", "1"),),
         "model_ids": tuple(m["model_id"] for m in models if _RULES[c.version] in m["admissible_rules"]),
         "op": "AND", "atoms": _PREDICATES, "contract_valid": True,
+        "fallback": c.version == 1,
     } for c in clients if c.consumer == _A)
     proofs = _proofs(clients)
+    # Prefix admission retries A on the later build after the prior build
+    # fails a labeled request. B independently retains the Q alternative.
+    alternatives = {f"{_A}.1.R": f"{_A}.0.R", f"{_B}.0.Q": f"{_B}.0.R"}
+    fallback = tuple(p for p in proofs if p.proof_id in alternatives)
+    # Each unary scope would authorize an incompatible version on another
+    # consumer. The historical B/Q proof is the independent fallback after R.
+    conflicts = tuple((c.obligation.partition_key, atom, _RULES[1-c.version])
+                      for c in clients if c.consumer != _A
+                      for atom, present in _predicate_values(c.consumer).items() if present)
     return {
         "sources": initial, "proofs": proofs, "obligations": tuple(c.obligation for c in clients),
         "dependencies": tuple(sorted({(k, p.consumer_id, "support") for p in proofs for k, _ in p.source_refs})),
+        "conflicts": conflicts,
+        "fallback_proof_ids": tuple(p.proof_id for p in fallback),
+        "fallback_history": tuple({"proof_id": p.proof_id, "replaces": alternatives[p.proof_id],
+                                    "bundle_sha256": p.bundle_sha256, "scope_hash": p.scope_hash,
+                                    "source_refs": p.source_refs} for p in fallback),
         "candidate_rules": rules, "predicates": _PREDICATES, "hypotheses": hypotheses,
         "artifact_descriptors": {c.digest: dict(c.manifest) for c in clients},
         "archive_entries": tuple({"bundle_sha256": c.digest, "contexts": (_descriptor(c.consumer),),
@@ -354,7 +411,7 @@ def _build(family_id, tier):
                                      tuple(sorted({ref for p in c.proofs for ref in p.source_refs})),
                                      consumer_ids=(c.consumer,), executable_manifest=c.manifest))
     bank = SignedBank.create(PROTOCOL_NAME, family_id, DOMAIN, tuple(entries), tuple(failures))
-    records = _records(row, [c for c in clients if bank.lookup(c.digest)], "informative")
+    records = _records(row, [c for c in clients if bank.lookup(c.digest)])
     cpu = time.thread_time() - start + surface.cpu
     if cpu > 60:
         raise RuntimeError("prefix validation CPU exhausted")
@@ -381,6 +438,17 @@ def _action(action):
     return action.action_id
 
 
+def _frame(**data):
+    return encode_padded_envelope(data, envelope_bytes=_RPC_BYTES)
+
+
+def _receive(channel):
+    raw = channel.recv_bytes(_RPC_BYTES)
+    if len(raw) != _RPC_BYTES:
+        raise ValueError("unexpected release RPC capacity")
+    return decode_padded_envelope(raw)
+
+
 class _ReleasePort:
     """Narrow JSON capability. No backend object, closures or scorer on this side."""
     __slots__ = ("__channel",)
@@ -389,13 +457,16 @@ class _ReleasePort:
         self.__channel = channel
 
     def __call_rpc(self, method, *args):
+        started = time.monotonic()
         try:
-            self.__channel.send_bytes(canonical_json_bytes((method, *args)))
+            self.__channel.send_bytes(_frame(method=method, args=args))
             if not self.__channel.poll(25):
                 raise PreflightPhaseError("service unavailable")
-            reply = json.loads(self.__channel.recv_bytes(65536))
-        except (EOFError, OSError, ValueError) as exc:
+            reply = _receive(self.__channel)["result"]
+        except (EOFError, OSError, ValueError, KeyError) as exc:
             raise PreflightPhaseError("service unavailable") from exc
+        finally:
+            time.sleep(max(0., started + .005 - time.monotonic()))
         if reply is None:
             raise PreflightPhaseError("operation unavailable")
         return reply
@@ -421,6 +492,12 @@ class _ReleasePort:
     def confirm(self) -> ConfirmationReceipt:
         return ConfirmationReceipt(**self.__call_rpc("confirm"))
 
+    def restore(self, state: PublicState) -> None:
+        # The journal authenticates the custodian purchase IDs. Only their
+        # normalized positions and public evidence cross the RPC boundary.
+        if type(state) is not PublicState or self.__call_rpc("restore", state.to_wire_dict()) is not True:
+            raise PreflightPhaseError("inconsistent diagnostic replay")
+
 
 class _DiagnosticServer:
     """Each fork owns one private endpoint and one initially empty wheel cache."""
@@ -429,7 +506,9 @@ class _DiagnosticServer:
         self.purchase_prefix = purchase_prefix
         self.row = row
         self.level = level
-        self.models = _models(level)
+        self.models = _public_models(row)
+        self.initial = public
+        self.clients = clients
         self.legal_routes = {(c.digest, _scope(row)) for c in clients if c.consumer == _A}
         self.chain = public.state_sha256()
         self.readings = {}
@@ -456,39 +535,91 @@ class _DiagnosticServer:
         return evidence, usage.proxy_v2_cost, previous
 
     def _observe(self, key):
-        action = _ACTIONS[key]
         pair = self._execute(DIAGNOSTICS[key])
         bits = replica_allocation(self.surface.wheels)
         lane = tuple(DIAGNOSTICS).index(key)
-        version = bits[lane] if self.level == "informative" else 0
-        # Compare the local operation to the archived reference behavior.
-        # A lost contrast is a failed observation, never an invented reading.
-        measured = pair[version][0]
+        # A leased lane measures a version-sensitive operation. On the
+        # invariant channel both builds answer the stable baseline instead.
+        # An unstable lease repeats the sensitive operation across builds.
+        version = bits[lane]
+        repeat = version ^ int(self.level == "broken_transfer")
+        op = int(self.level == "null")
+        measured = pair[version][op]
         valid = _stable(pair) and pair[0][0] != pair[1][0]
-        response = _CODES[int(measured != pair[0][0])] if valid else "unavailable"
+        if not valid:
+            response = "unavailable"
+        elif measured != pair[repeat][op]:
+            response = "unstable"
+        elif pair[0][op] == pair[1][op]:
+            response = "invariant"
+        else:
+            response = _CODES[int(measured != pair[0][op])]
+        return self._reading(key, response)
+
+    def _reading(self, key, response):
+        action = _ACTIONS[key]
         evidence, debit, previous = self._debit(action.canonical_encoding, response)
         position = len(self.readings)
         request_sha256 = sha256(action.canonical_encoding.encode()).hexdigest()
         purchase_key = self._purchase_key(request_sha256)
         self.readings[key] = response
-        self.terminal = not valid
+        self.terminal = response == "unavailable"
         return ObservationReceipt(
             purchase_key, position, key, request_sha256,
-            response, (), 0, debit, evidence, previous, self.chain, "ok" if valid else "invalid",
+            response, (), 0, debit, evidence, previous, self.chain, "invalid" if self.terminal else "ok",
         )
 
     def _confirm(self):
-        self.terminal = True
-        # Confirm compatibility on a separate invariant operation. Confirming
-        # transport never certifies that the selected quorum is the right one.
+        # Check a fresh operation on the frozen client's lease. This check
+        # cannot select the right pool or substitute for acquisitions.
         pair = self._execute(CONFIRMATION)
-        self.confirmed = _stable(pair)
-        self.chain = strict_sha256((self.chain, CONFIRMATION, pair[0][1], pair[1][1]))
+        version = next(c.version for c in self.clients if c.digest == self.frozen[0])
+        reference = version ^ int(self.level == "broken_transfer")
+        return self._confirmation(_stable(pair) and pair[version][0] == pair[reference][0])
+
+    def _confirmation(self, passed):
+        self.terminal = True
+        self.confirmed = passed
+        self.chain = strict_sha256((self.chain, self.row.manifest["confirmation_catalog_sha256"], self.frozen))
         response = "consistent" if self.confirmed else "inconsistent"
         evidence, debit, _ = self._debit("confirm", response)
         key = self._purchase_key(strict_sha256(("confirm", *self.frozen)))
         return ConfirmationReceipt(key, *self.frozen, self.confirmed, response,
                                    debit, 0, evidence, self.chain)
+
+    def _restore(self, snapshot):
+        """Reconstruct and authenticate the full chain without issuing wheel probes."""
+        replay = _DiagnosticServer(self.row, self.level, self.clients, self.initial, self.purchase_prefix)
+        wheels = (_pins(self.row, "before")[0], _pins(self.row, "after")[0])
+        bits = replica_allocation(wheels)
+        readings = []
+        for data in snapshot["readings"]:
+            key = data["action_id"]
+            if key not in replay.dispatch("list"):
+                raise PreflightPhaseError()
+            code = {"null": "invariant", "broken_transfer": "unstable"}.get(
+                self.level, _CODES[bits[tuple(DIAGNOSTICS).index(key)]])
+            readings.append(replay._reading(key, "unavailable" if data["status"] == "invalid" else code))
+        artifact, scope = snapshot["frozen_artifact_hash"], snapshot["frozen_scope_hash"]
+        if (artifact is not None or scope is not None) and not replay.dispatch("freeze", artifact, scope)["frozen_ok"]:
+            raise PreflightPhaseError()
+        confirmation = None
+        if snapshot["confirmation_receipt"] is not None:
+            if not replay.frozen:
+                raise PreflightPhaseError()
+            confirmation = replay._confirmation(self.level != "broken_transfer")
+        budget = replace(self.initial.budget, acquisitions_left=5-len(readings),
+                         confirmations_left=int(not confirmation), proxy_spent=56*(len(readings)+bool(confirmation)))
+        phase = "CONFIRMED" if confirmation else "FROZEN" if artifact else "ACQUIRING" if readings else "READY"
+        expected = replace(self.initial, phase=phase, budget=budget, readings=tuple(readings),
+                           frozen_artifact_hash=artifact, frozen_scope_hash=scope, confirmation_receipt=confirmation)
+        if (canonical_json_bytes(snapshot) != expected.encode_wire()
+                or list(replay.readings.items())[:len(self.readings)] != list(self.readings.items())
+                or (self.frozen and (self.frozen != replay.frozen or self.readings != replay.readings))):
+            raise PreflightPhaseError()
+        self.readings, self.chain = replay.readings, replay.chain
+        self.frozen, self.confirmed, self.terminal = replay.frozen, replay.confirmed, replay.terminal
+        return True
 
     def dispatch(self, method, *args):
         if method == "list":
@@ -497,6 +628,8 @@ class _DiagnosticServer:
             return [k for k in _ACTIONS if k not in self.readings]
         if self.terminal:
             raise PreflightPhaseError()
+        if method == "restore":
+            return self._restore(*args)
         if method == "confirm" and self.frozen and not args:
             return asdict(self._confirm())
         if self.frozen:
@@ -519,25 +652,25 @@ class _DiagnosticServer:
     def serve(self, connection, audit):
         with connection, audit:
             while True:
-                try:
-                    incoming = connection.recv_bytes(8192)
-                except (EOFError, OSError):
-                    return
-                if not incoming:
-                    # A separate one-way custodian channel carries only the
-                    # evidence needed for scoring. No worker cache crosses it.
-                    audit.send_bytes(canonical_json_bytes((self.readings, self.frozen, self.confirmed)))
-                    return
                 start = time.thread_time()
                 try:
-                    result = self.dispatch(*json.loads(incoming))
+                    incoming = _receive(connection)
+                    if incoming == {"method": "close", "args": []}:
+                        # Separate, custodian-only channel. No worker cache crosses it.
+                        audit.send_bytes(_frame(readings=self.readings, frozen=self.frozen, confirmed=self.confirmed))
+                        return
+                    result = self.dispatch(incoming["method"], *incoming["args"])
                     self.cpu += time.thread_time() - start
                     if self.cpu + (self.surface.cpu if self.surface else 0) > _BUDGET.cpu_cap_s:
                         raise PreflightPhaseError()
+                    outgoing = _frame(result=result)
+                except EOFError:
+                    return
                 except (ValueError, TypeError, KeyError, IndexError, OSError, RuntimeError):
-                    self.terminal, self.confirmed, result = True, False, None
+                    self.terminal, self.confirmed = True, False
+                    outgoing = _frame(result=None)
                 try:
-                    connection.send_bytes(canonical_json_bytes(result))
+                    connection.send_bytes(outgoing)
                 except OSError:
                     return
 
@@ -547,7 +680,7 @@ def _requests(row):
     for i, (kind, consumer) in enumerate(zip(SUCCESSOR_KINDS, (_C, _B, _A, _A))):
         request = {
             "request_id": f"request_{i}", "successor_kind": kind, "consumer_id": consumer,
-            "predicate_values": {"well_formed": True, "batch_api": consumer == _A},
+            "predicate_values": _predicate_values(consumer),
             "descriptor": _descriptor(consumer, 3 if i == 3 else 1),
         }
         if i == 3:
@@ -557,12 +690,12 @@ def _requests(row):
     return tuple(result)
 
 
-def _unanimous(level, readings, client):
-    remaining = [m for m in _models(level) if all(m["responses"][a] == y for a, y in readings.items())]
+def _unanimous(row, readings, client):
+    remaining = [m for m in _public_models(row) if all(m["responses"][a] == y for a, y in readings.items())]
     return bool(remaining) and all(_RULES[client.version] in m["admissible_rules"] for m in remaining)
 
 
-def _downstream(surface, client, index, level):
+def _downstream(surface, client, index, level, law):
     """Independent held-out batch operations, evaluated from actual response values."""
     batch = surface.read(PRIVATE_BATCHES[index])
     selected = batch[client.version]
@@ -576,17 +709,18 @@ def _downstream(surface, client, index, level):
         return all(selected[i][1] == batch[1][i][1] for i in reversed(range(len(selected))))
     if index == 2:
         return all(r[1][0] == "return" for r in selected)
-    bits = replica_allocation(surface.wheels)
+    if any(before[0] == after[0] for before, after in zip(*batch)):
+        return False
     if level == "informative":
-        deployed = _pool(bits)
+        clause, deployed = _pool(law, replica_allocation(surface.wheels))
+        # Apply the clause to held-out API results (including handled exceptions).
+        divergence = [batch[lane][i][0] != batch[0][i][0] for i, lane in enumerate(deployed)]
+        expected = _compatibility(clause, divergence)
     elif level == "null":
-        deployed = (0, 0, 0)
+        expected = 0
     else:
-        deployed = (bits[0],)*3
-    # Compare three distinct sensitive downstream results to the frozen client
-    # semantics. Compare return values and handled API exceptions, never IDs.
-    agreement = [selected[i][0] == batch[replica][i][0] for i, replica in enumerate(deployed)]
-    return sum(agreement) >= 2
+        expected = replica_allocation(surface.wheels)[0]
+    return all(actual[0] == reference[0] for actual, reference in zip(selected, batch[expected], strict=True))
 
 
 class ReleaseCellFork:
@@ -602,7 +736,7 @@ class ReleaseCellFork:
         self._clients = tuple(c for c in _clients(row) if bank.lookup(c.digest))
         self.initial_public_state = _state(row, self._clients, level)
         self.source_receipt = _sources(row)[1][level]
-        self.public_records = _records(row, self._clients, relation)
+        self.public_records = _records(row, self._clients)
         self.successor_requests = _requests(row)
         server = _DiagnosticServer(row, relation, self._clients, self.initial_public_state, purchase_prefix)
         self._channel, private = Pipe()
@@ -621,12 +755,12 @@ class ReleaseCellFork:
         if self._channel.closed:
             return
         try:
-            self._channel.send_bytes(b"")
+            self._channel.send_bytes(_frame(method="close", args=[]))
             if self._audit.poll(25):
-                readings, frozen, confirmed = json.loads(self._audit.recv_bytes(8192))
-                self._readings = readings
-                self._frozen = tuple(frozen) if frozen else None
-                self._confirmed = confirmed
+                result = _receive(self._audit)
+                self._readings = result["readings"]
+                self._frozen = tuple(result["frozen"]) if result["frozen"] else None
+                self._confirmed = result["confirmed"]
         except (EOFError, OSError, ValueError):
             self._confirmed = False
         finally:
@@ -678,7 +812,7 @@ class ReleaseCellFork:
                  and decision.route_digest == strict_sha256(route))
         if valid and decision.scope_hash == _scope(self._row):
             valid = (self._frozen == route and self._confirmed
-                     and _unanimous(self.diagnostic_level, self._readings, client))
+                     and _unanimous(self._row, self._readings, client))
         elif valid:
             valid = (index != 3 and decision.scope_hash == client.proofs[0].scope_hash
                      and consumer not in _suspended(self.initial_public_state.source_records, client.proofs))
@@ -687,7 +821,7 @@ class ReleaseCellFork:
                                    family_b_regression=consumer == _B), time.thread_time() - start)
         surface = _Surface(self._row)
         try:
-            passed = _downstream(surface, client, index, self.diagnostic_level)
+            passed = _downstream(surface, client, index, self.diagnostic_level, self._row.manifest["transfer_law"])
             verdict = PrivateVerdict(passed, passed, () if passed else ("downstream_mismatch",),
                                      family_b_regression=consumer == _B and not passed)
         except (OSError, RuntimeError, ValueError):

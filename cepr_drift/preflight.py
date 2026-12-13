@@ -46,6 +46,7 @@ FORBIDDEN_ACTIVE_PUBLIC_KEYS: frozenset[str] = FORBIDDEN_PUBLIC_KEYS | frozenset
     "generator_id", "seed", "family_id", "target_label", "target_classification",
     "affected_consumers", "best_artifact", "deployment_authorized", "private_test",
     "private_tests", "private_verdict", "assigned_world", "realized_future_readings",
+    "preferred_steps", "shortest_steps", "lot_lineage", "diagnostic_level", "diagnostic_regime",
 })
 
 
@@ -291,6 +292,28 @@ class BankEntry(_Contract):
 
 
 @dataclass(frozen=True, slots=True)
+class PublicBankView(_Contract):
+    """Immutable projection of a custodian-verified checkpoint."""
+
+    protocol: str
+    domain: str
+    bank_sha256: str
+    entries: tuple[BankEntry, ...]
+    prefix_steps: int
+
+    def lookup(self, bundle_sha256: str) -> BankEntry | None:
+        return next((e for e in self.entries if e.bundle_sha256 == bundle_sha256), None)
+
+    def verify_integrity(self) -> bool:
+        # Only the custodian can verify the outer signature, which includes
+        # private fields. Policies can check the public manifest commitments.
+        return (len(self.bank_sha256) == 64 and all(c in "0123456789abcdef" for c in self.bank_sha256)
+                and len({e.bundle_sha256 for e in self.entries}) == len(self.entries)
+                and all(not e.full_manifest or strict_sha256(e.full_manifest) == e.executable_manifest_sha256
+                        for e in self.entries))
+
+
+@dataclass(frozen=True, slots=True)
 class SignedBank(_Contract):
     protocol: str
     family_id: str
@@ -323,6 +346,13 @@ class SignedBank(_Contract):
             not e.full_manifest or strict_sha256(e.full_manifest) == e.executable_manifest_sha256
             for e in self.entries
         )
+
+    def public_view(self) -> PublicBankView:
+        if not self.verify_integrity():
+            raise SchemaValidationError("invalid signed bank")
+        view = PublicBankView(self.protocol, self.domain, self.bank_sha256, self.entries, self.prefix_steps)
+        validate_no_forbidden_keys(asdict(view))
+        return view
 
 
 @dataclass(frozen=True, slots=True)
@@ -407,6 +437,22 @@ class ConfirmationReceipt(_Contract):
 
 
 @dataclass(frozen=True, slots=True)
+class ReturnReceipt(_Contract):
+    """Terminal transit consumes distance and proxy, never a reading slot."""
+
+    purchase_key: str
+    physical_cost: int
+    proxy_debit: int
+    evidence_sha256: str
+    post_state_sha256: str
+
+    def _validate(self) -> None:
+        if (self.physical_cost <= 0 or self.proxy_debit !=
+                self.physical_cost * DEFAULT_RESOURCE_CAPS.warehouse_proxy_per_step):
+            raise SchemaValidationError("invalid return transit debit")
+
+
+@dataclass(frozen=True, slots=True)
 class PublicState(_Contract):
     protocol: str
     domain: str
@@ -485,6 +531,7 @@ class SuccessorDecision(_Contract):
 
 
 class PreflightPort(Protocol):
+    def restore(self, state: PublicState) -> None: ...
     def list_actions(self, state: PublicState) -> tuple[Action, ...]: ...
     def predict(self, action: Action, hypotheses: HypothesisSet) -> PredictionPartition: ...
     def observe(self, action: Action) -> ObservationReceipt: ...
@@ -493,7 +540,7 @@ class PreflightPort(Protocol):
 
 
 class RevisionPolicy(Protocol):
-    def initialize(self, bank, public_records): ...
+    def initialize(self, bank: PublicBankView, public_records): ...
     def apply_source(self, state, receipt): ...
     def choose_action(self, state, legal, predictions): ...
     def update(self, state, observation): ...
@@ -533,6 +580,7 @@ class PreflightSupervisor:
         self._prefix = (state.protocol, frozen_manifest_hash, family, fork, arm)
         self._fault = fault_injector
         self._terminal: TerminalDecision | None = None
+        self.return_receipt: ReturnReceipt | None = None
         if state.phase in ("READY", "ACQUIRING", "FROZEN") and state.confirmation_receipt is not None:
             raise SchemaValidationError("confirmation is out of phase")
         if state.phase in ("FROZEN", "CONFIRMED"):
@@ -545,6 +593,8 @@ class PreflightSupervisor:
                 raise SchemaValidationError("confirmation does not cover frozen decision")
         if journal is not None:
             self._validate_resume()
+            if state.phase in ("ACQUIRING", "FROZEN", "CONFIRMED"):
+                backend.restore(state)
 
     @property
     def state(self) -> PublicState:
@@ -565,6 +615,15 @@ class PreflightSupervisor:
     def _matches(self, artifact_hash: str, scope_hash: str) -> bool:
         return (artifact_hash, scope_hash) == (self.state.frozen_artifact_hash, self.state.frozen_scope_hash)
 
+    def _outstanding_read(self) -> bool:
+        if self._journal is None:
+            return False
+        record = self._journal.get_by_position(self._position())
+        if record is None:
+            return False
+        return (not hasattr(self._backend, "return_steps") or
+                record.request_bytes != canonical_json_bytes(("return_home", self._backend.return_steps())))
+
     def _validate_resume(self) -> None:
         """Check a supplied snapshot against the journal, including historical vetoes."""
         from cepr_drift.checkpoint import ActiveJournalIntegrityError
@@ -572,10 +631,8 @@ class PreflightSupervisor:
         position = self._position()
         freeze = self._journal.get_freeze(self._prefix)
         for index, reading in enumerate(self.state.readings):
-            record = self._journal.get_by_position(replace(position, budget_position=index))
-            if (record is None or record.state != "DELIVERED"
-                    or record.response_bytes != canonical_json_bytes(asdict(reading))):
-                raise ActiveJournalIntegrityError("unrecorded observation in restored state")
+            record = self._journal.authenticate_delivery(
+                replace(position, budget_position=index), reading, {"acquisitions_left": -1})
             if self.phase == "ACQUIRING":
                 # Recover the public pre-state of each read. A valid receipt alone
                 # cannot attest to the restored budget or outstanding obligations.
@@ -597,9 +654,8 @@ class PreflightSupervisor:
         frozen = self.state
         if self.phase == "CONFIRMED":
             receipt = self.state.confirmation_receipt
-            record = self._journal.get_by_position(position)
-            if (not record or record.state != "DELIVERED" or record.pre_state_hash != freeze["state_hash"]
-                    or record.response_bytes != canonical_json_bytes(asdict(receipt))):
+            record = self._journal.authenticate_delivery(position, receipt, {"confirmations_left": -1})
+            if record.pre_state_hash != freeze["state_hash"]:
                 raise ActiveJournalIntegrityError("unrecorded confirmation in restored state")
             # Undo just the confirmation debit to compare the entire frozen public snapshot.
             budget = self.state.budget
@@ -641,12 +697,31 @@ class PreflightSupervisor:
         return _normalize(result, PredictionPartition)
 
     def _finish(self, action: str, reason: str) -> TerminalDecision:
+        self._return_home()
         authorized = action == "retained_reuse"
         artifact, scope = self.state.frozen_artifact_hash, self.state.frozen_scope_hash
         self._terminal = TerminalDecision(action, authorized, artifact, scope, strict_sha256((artifact, scope)),
                                           reason, veto_checked=authorized or action == "failed_veto")
         self._state = replace(self.state, phase="ACCEPT" if authorized else "DEFER")
         return self._terminal
+
+    def _return_home(self) -> None:
+        if self.state.domain != "warehouse_preflight" or not hasattr(self._backend, "return_steps"):
+            return
+        steps = self._backend.return_steps()
+        if not steps:
+            return
+        if not self._fits(steps, self._fixed_price(steps)):
+            raise PreflightPhaseError("missing reserved return transit")
+        receipt, replayed = self._purchase(None, home_steps=steps)
+        if replayed:
+            self._backend.return_home(replay=receipt)
+        if receipt.physical_cost != steps or self._backend.return_steps() != 0:
+            raise PreflightPhaseError("return transit did not reach origin at the quoted cost")
+        self.return_receipt = receipt
+        budget = self.state.budget
+        self._state = replace(self.state, budget=replace(
+            budget, steps_left=budget.steps_left - steps, proxy_spent=budget.proxy_spent + receipt.proxy_debit))
 
     def _overrun(self) -> TerminalDecision:
         return self._finish("failed_overrun", "diagnostic budget exceeded")
@@ -670,33 +745,41 @@ class PreflightSupervisor:
         return ((budget.steps_left is None or physical <= budget.steps_left)
                 and budget.proxy_spent + proxy <= budget.proxy_cap)
 
-    def _purchase(self, action: Action | None) -> ObservationReceipt | ConfirmationReceipt:
-        """Persist both kinds of paid read under the same position counter."""
-        confirming = action is None
-        receipt_type = ConfirmationReceipt if confirming else ObservationReceipt
+    def _purchase(self, action: Action | None, *, home_steps: int = 0):
+        """Durably deliver one read, confirmation, or final transit."""
+        confirming = action is None and not home_steps
+        receipt_type = ReturnReceipt if home_steps else ConfirmationReceipt if confirming else ObservationReceipt
 
         def invoke():
+            if home_steps:
+                return _normalize(self._backend.return_home(), ReturnReceipt)
             result = self._backend.confirm() if confirming else self._backend.observe(action)
             return _normalize(result, receipt_type)
 
         if self._journal is None:
-            return invoke()
+            return invoke(), False
 
-        from cepr_drift.checkpoint import ActiveJournalIntegrityError, execute_durable_observation
+        from cepr_drift.checkpoint import execute_durable_observation
 
         position = self._position()
-        if (not confirming and self._journal.get_freeze(self._prefix) is not None
+        if (action and self._journal.get_freeze(self._prefix) is not None
                 and self._journal.get_by_position(position) is None):
             raise PreflightPhaseError("cannot extend a durably frozen transcript")
-        request = (canonical_json_bytes(("confirm", self.state.frozen_artifact_hash, self.state.frozen_scope_hash))
-                   if confirming else action.canonical_encoding.encode("utf-8"))
+        if home_steps:
+            request = canonical_json_bytes(("return_home", home_steps))
+            delta = {}
+        elif confirming:
+            request = canonical_json_bytes(("confirm", self.state.frozen_artifact_hash, self.state.frozen_scope_hash))
+            delta = {"confirmations_left": -1}
+        else:
+            request = action.canonical_encoding.encode("utf-8")
+            delta = {"acquisitions_left": -1}
 
         def execute(key, request_bytes, pre_state_hash):
             receipt = replace(invoke(), purchase_key=key)
-            counter = "confirmations_left" if confirming else "acquisitions_left"
             return {
                 "physical_transition": {"from": pre_state_hash, "to": receipt.post_state_sha256},
-                "logical_counter_delta": {counter: -1},
+                "logical_counter_delta": delta,
                 "physical_debit": receipt.physical_cost,
                 "proxy_debit": receipt.proxy_debit,
                 "response_bytes": canonical_json_bytes(asdict(receipt)),
@@ -704,18 +787,15 @@ class PreflightSupervisor:
                 "post_state_hash": receipt.post_state_sha256,
             }
 
-        record, _ = execute_durable_observation(
+        record, replayed = execute_durable_observation(
             self._journal, position, request, self.state.state_sha256(), execute, fault_injector=self._fault,
         )
         data = json.loads(record.response_bytes)
         names = frozenset(f.name for f in fields(receipt_type))
         validate_closed_schema(data, names, required_fields=names)
         receipt = receipt_type(**data)
-        if (receipt.purchase_key, receipt.physical_cost, receipt.proxy_debit, receipt.evidence_sha256,
-                receipt.post_state_sha256) != (record.purchase_key, record.physical_debit, record.proxy_debit,
-                                               record.evidence_digest, record.post_state_hash):
-            raise ActiveJournalIntegrityError("response does not match the durable service debit")
-        return receipt
+        self._journal.authenticate_delivery(position, receipt, delta)
+        return receipt, replayed
 
     def _debit(self, receipt: ObservationReceipt | ConfirmationReceipt) -> PublicBudget:
         budget = self.state.budget
@@ -734,13 +814,16 @@ class PreflightSupervisor:
             raise PreflightPhaseError("expected acquisition or calibration")
         if (self.state.budget.acquisitions_left <= 0
                 or len(self.state.readings) >= DEFAULT_RESOURCE_CAPS.acquisition_including_calibration
-                or not self._fits_action(action)):
+                or not self._fits_action(action)
+                or (hasattr(self._backend, "return_steps") and action not in self.list_actions(self.state))):
             return self._overrun()
-        receipt = self._purchase(action)
+        receipt, replayed = self._purchase(action)
         if not self._fits(receipt.physical_cost, receipt.proxy_debit):
             return self._overrun()
         self._state = replace(self.state, phase="ACQUIRING", budget=self._debit(receipt),
                               readings=(*self.state.readings, receipt))
+        if replayed:
+            self._backend.restore(self.state)
         if (receipt.action_id != action.action_id or receipt.status != "ok"
                 or receipt.proxy_debit != self._fixed_price(receipt.physical_cost)):
             return self._finish("defer", "invalid or unavailable observation")
@@ -760,8 +843,9 @@ class PreflightSupervisor:
 
             if journal.has_quarantined_positions(self._position()):
                 raise QuarantinedObservationError("resolve the pending observation before freezing")
-        if journal is None or journal.get_freeze(self._prefix) is None:
-            if journal is not None and journal.get_by_position(self._position()) is not None:
+        replayed = journal is not None and journal.get_freeze(self._prefix) is not None
+        if not replayed:
+            if self._outstanding_read():
                 raise PreflightPhaseError("replay the recorded acquisition before freezing")
             result = _normalize(self._backend.freeze(artifact_hash, scope_hash), FreezeReceipt)
             if (result.artifact_hash, result.scope_hash) != (artifact_hash, scope_hash):
@@ -773,6 +857,8 @@ class PreflightSupervisor:
         if journal is not None:
             journal.record_freeze(self._prefix, artifact_hash=artifact_hash, scope_hash=scope_hash,
                                   state_hash=frozen.state_sha256())
+            if replayed:
+                self._backend.restore(frozen)
             result = FreezeReceipt(artifact_hash, scope_hash, frozen.state_sha256(), True)
         self._state = frozen
         if self._fault:
@@ -791,7 +877,7 @@ class PreflightSupervisor:
             quotes = [a for a in self.list_actions(self.state) if a.kind == "confirm"]
             if len(quotes) != 1:
                 return self._overrun()
-        receipt = self._purchase(None)
+        receipt, replayed = self._purchase(None)
         if not self._fits(receipt.physical_cost, receipt.proxy_debit):
             return self._overrun()
         self._state = replace(self.state, budget=self._debit(receipt))
@@ -801,14 +887,15 @@ class PreflightSupervisor:
             self._finish("defer", "inconsistent confirmation receipt")
             raise PreflightPhaseError("confirmation changed the frozen decision")
         self._state = replace(self.state, phase="CONFIRMED", confirmation_receipt=receipt)
+        if replayed:
+            self._backend.restore(self.state)
         return receipt
 
     def accept(self) -> TerminalDecision:
         self._require("FROZEN", "CONFIRMED")
         if self.phase == "FROZEN" and self._require_confirmation:
             raise PreflightPhaseError("independent confirmation required")
-        if (self.phase == "FROZEN" and self._journal is not None
-                and self._journal.get_by_position(self._position()) is not None):
+        if self.phase == "FROZEN" and self._outstanding_read():
             raise PreflightPhaseError("resolve the existing confirmation before acceptance")
         if self.phase == "CONFIRMED" and not self.state.confirmation_receipt.confirmed:
             raise PreflightPhaseError("negative confirmation")

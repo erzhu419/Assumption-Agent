@@ -1,8 +1,8 @@
 """Warehouse preflight. The symbolic seam never opens a lot or a scoring grid.
 
 S0 measures the load class. S1/S2 and S3/S4 are local material samples in
-the two test bays. S5 measures a separate reference coupon at the return
-station. Its load class must agree with calibration. Only the metered station
+the two test bays. S5 measures a separate composite coupon at the return
+station and checks the frozen lane's tolerance band. Only the metered station
 contact reveals a reading, even when the shortest path crosses another station.
 """
 from __future__ import annotations
@@ -14,6 +14,7 @@ from functools import lru_cache
 from hashlib import sha256
 from itertools import product
 from multiprocessing import get_context
+from resource import RUSAGE_CHILDREN, getrusage
 from time import monotonic, process_time, sleep
 from typing import Any
 
@@ -33,6 +34,9 @@ CONFIRM = "S5"
 CONSUMERS = ("consumer_a", "consumer_b", "consumer_c")
 OBLIGATIONS = ("route_a", "route_b", "inventory_balance")
 LANES = ("north", "south")
+CONTRACTS = {"informative": "informative_transfer_v1", "null": "null_invariant_v1",
+             "broken_transfer": "broken_transfer_v1"}
+PREDICATES = ("certified_load", "gate_tested")
 MOVES = (("U", -1, 0), ("D", 1, 0), ("L", 0, -1), ("R", 0, 1))
 FEATURES = {"^": "plate", "+": "gate", "=": "grate", "~": "slide"}
 
@@ -154,7 +158,11 @@ class _Transit:
 
     @staticmethod
     def location(state):
-        if state.confirmation_receipt or not state.readings:
+        # A failed inspection marks DEFER *before* the separate terminal
+        # debit. Never teleport a deferred scout by changing just its phase.
+        if (state.confirmation_receipt or not state.readings
+                or (state.phase == "DEFER" and state.budget.proxy_spent >
+                    sum(r.proxy_debit for r in state.readings))):
             return "origin"
         return state.readings[-1].action_id
 
@@ -210,7 +218,7 @@ def _artifact(lane):
     return pf.strict_sha256(_manifest(lane))
 
 
-DISPATCH_SCOPE = pf.strict_sha256(("certified_load", OBLIGATIONS))
+DISPATCH_SCOPE = pf.strict_sha256(("AND", PREDICATES, OBLIGATIONS))
 
 
 def _proofs(lane):
@@ -259,11 +267,7 @@ def load_family_roster(phase: str | None = None) -> tuple[dict[str, Any], ...]:
 
 
 def _support(root, level):
-    """Public model language. Control contracts are announced before any query.
-
-    Null coupons are isolated from a standard rated load. An untraced transfer
-    has two possible dispatches for exactly the same observed coupons.
-    """
+    """One slice of the full public language, never a fork-specific prior."""
     if level == "informative":
         for i, samples in enumerate(product(range(2), *(range(3),) * 4)):
             yield i, samples, roots.material_response(root, samples)
@@ -275,14 +279,49 @@ def _support(root, level):
         yield 165, (1, 2, 1, 0, 2), 1
 
 
-def _responses(samples):
-    return {s: f"m{v}" for s, v in zip((*ACQUIRE, CONFIRM), (*samples, samples[0]))}
+def _responses(samples, level):
+    if level != "informative":
+        return dict.fromkeys(ACQUIRE, "baseline" if level == "null" else "unstable")
+    return {s: f"m{v}" for s, v in zip(ACQUIRE, samples)}
+
+
+def _curve(root):
+    return [[LANES[roots.material_response(root, (0, x, y, 0, 0))]
+             for y in range(3)] for x in range(3)]
+
+
+@lru_cache(maxsize=None)
+def _reference_bands(root):
+    # The reference coupon combines both gauges of the assembly under load
+    # with the first gauge in the other bay. The latter varies independently
+    # of the serviceable lane. Bands overlap, so S5 can veto an inconsistent
+    # route but cannot identify the correct route by itself.
+    curve = _curve(root)
+    return tuple(frozenset(x + y + z for x, y, z in product(range(3), repeat=3)
+                           if curve[x][y] == lane) for lane in LANES)
+
+
+def _reference(root, samples, level):
+    if level == "informative":
+        i = 1 + 2 * samples[0]
+        total = samples[i] + samples[i+1] + samples[4-i]
+        code, accepted = f"coupon_{total}", [total in band for band in _reference_bands(root)]
+    elif level == "null":
+        code, accepted = "rated", (True, False)
+    else:
+        code, accepted = "inconsistent", (False, False)
+    return {lane: dict(response=code, confirmed=ok, physical_cost=0, proxy_cost=0)
+            for lane, ok in zip(LANES, accepted)}
+
+
+def _public_contract(root):
+    return (CONTRACTS, _curve(root), "cross_bay_coupon_v1", DISPATCH_SCOPE)
 
 
 def _symbolic_models(root, transit):
     for level in pf.DIAGNOSTIC_LEVELS:
         for i, samples, lane in _support(root, level):
-            responses = _responses(samples)
+            responses = _responses(samples, level)
             transitions = {
                 start: {dest: dict(response=responses[dest], next_state=dest,
                                    physical_cost=transit.quotes[start, dest].physical_cost,
@@ -295,11 +334,10 @@ def _symbolic_models(root, transit):
             outcomes = {name: list(OBLIGATIONS if idx == lane else OBLIGATIONS[1:])
                         for idx, name in enumerate(LANES)}
             yield dict(model_id=i, label=f"M{i}", in_closure=True, diagnostic_regime=level,
-                       public_contract=level, responses={k: responses[k] for k in ACQUIRE},
+                       public_contract=CONTRACTS[level], responses=responses,
                        transitions=transitions, admissible_rules=[LANES[lane]],
                        required_obligations=list(OBLIGATIONS), route_outcomes=outcomes,
-                       confirmation_responses={name: dict(response=responses[CONFIRM], confirmed=True,
-                                                          physical_cost=0, proxy_cost=0) for name in LANES})
+                       confirmation_responses=_reference(root, samples, level))
 
 
 def symbolic_game_spec(family_id: str) -> dict[str, Any]:
@@ -317,11 +355,11 @@ def symbolic_game_spec(family_id: str) -> dict[str, Any]:
                    confirm_cost_by_state_and_rule={
                        s: dict.fromkeys(LANES, len(transit.paths[s, CONFIRM])) for s in transit.cells})
     models = list(_symbolic_models(root, transit))
-    wires = [_initial(transit, "genuine", m["public_contract"]).encode_wire(envelope_bytes=FRAME).hex()
-             for m in models if m["diagnostic_regime"] == "broken_transfer"]
+    ready = _ready(root, transit)
+    wires = [ready.encode_wire(envelope_bytes=FRAME).hex() for m in models
+             if m["public_contract"] == CONTRACTS["broken_transfer"]]
     dossier = {**asdict(root), "inspection_grid": asdict(transit.grid),
-               "material_curve": [[LANES[roots.material_response(root, (0, x, y, 0, 0))]
-                                   for y in range(3)] for x in range(3)],
+               "material_curve": _curve(root), "reference_check": "cross_bay_coupon_v1",
                "transfer_contracts": {"informative": "lot trace", "null": "rated load",
                                       "broken_transfer": "untraced transfer"}}
     return dict(
@@ -329,7 +367,7 @@ def symbolic_game_spec(family_id: str) -> dict[str, Any]:
         provenance_complete=registry["sufficient_support"], ancestry_keys=list(root.ancestry_keys),
         provenance_dossier=dossier, consumers=list(CONSUMERS), sources=sources, proofs=proofs,
         models=models, rules=_rules(), actions=[asdict(transit.quotes["origin", a]) for a in ACQUIRE],
-        budgets=budgets,
+        budgets=budgets, contract_sha256=ready.contract_sha256,
         withdrawal_spec={"initial_sources": sources["initial_active"], "proofs": proofs,
                          "updates": {k: asdict(v) for k, v in UPDATES.items()},
                          "expected_suspended": {"genuine": [CONSUMERS[0]], "sham": [], "reinstated": []},
@@ -420,31 +458,65 @@ def _inventory(manifest, cases):
     return all((packs * size - units) == delta for packs, size, units, delta in cases)
 
 
-def _records(root, level, entries):
-    models = tuple(_support(root, level))
+def _predicate_values(consumer):
+    # B's alternate proof covers the light-load gate trial only. Inventory
+    # certifies pack counts but has no gate trial. Only A requires both.
+    return {"certified_load": consumer != CONSUMERS[1], "gate_tested": consumer != CONSUMERS[2]}
+
+
+def _records(root, entries, transit):
+    # No assigned contract, lot, or selected model enters this projection.
+    models = tuple((i, _responses(values, level), lane, _reference(root, values, level))
+                   for level in pf.DIAGNOSTIC_LEVELS for i, values, lane in _support(root, level))
     predictions = {}
     for q in ACQUIRE:
         groups = {}
-        for i, values, _ in models:
-            groups.setdefault(_responses(values)[q], []).append(i)
+        for i, responses, _, _ in models:
+            groups.setdefault(responses[q], []).append(i)
         predictions[q] = pf.PredictionPartition(q, tuple(sorted(groups.items())), False)
+    # A prefix admission is a fallback if an earlier proposal failed the
+    # lane test for that same labeled load.
+    fallback_lanes = set()
+    for entry in entries:
+        grid, hazards = _training_case(entry.verified_at_prefix_step)
+        lane = dict(entry.full_manifest)["lane"]
+        if any(cell in hazards for cell in grid["thresholds"][:LANES.index(lane)]):
+            fallback_lanes.add(lane)
     rules = tuple(dict(rule_id=lane, consumer_id=CONSUMERS[0], bundle_sha256=_artifact(lane),
-                       scope_hash=DISPATCH_SCOPE, atoms=("certified_load",), source_refs=(),
-                       model_ids=tuple(i for i, _, n in models if n == lane_idx))
+                       scope_hash=DISPATCH_SCOPE, atoms=PREDICATES, op="AND", source_refs=(),
+                       fallback=lane in fallback_lanes,
+                       model_ids=tuple(i for i, _, n, _ in models if n == lane_idx))
                   for lane_idx, lane in enumerate(LANES))
     proofs = tuple(p for e in entries for p in e.support_alternatives)
+    fallback = tuple((primary, alternate) for primary in proofs for alternate in proofs
+                     if primary.source_refs == (("R", "1"),) and alternate.source_refs == (("Q", "1"),)
+                     and (primary.bundle_sha256, primary.scope_hash) ==
+                         (alternate.bundle_sha256, alternate.scope_hash))
+    # Each unary predicate also matches a source that cannot certify a loaded
+    # dispatch. Keep the refutations attached to their original proof scopes.
+    conflicts = tuple((p.source_refs[0][0], atom, dict(e.full_manifest)["lane"])
+                      for e in entries for p in e.support_alternatives
+                      if p.consumer_id != CONSUMERS[0]
+                      for atom, present in _predicate_values(p.consumer_id).items() if present)
     return dict(
         sources=INITIAL, proofs=proofs, obligations=_obligations(entries),
         dependencies=tuple((p.source_refs[0][0], p.consumer_id, p.proof_id) for p in proofs),
-        candidate_rules=rules, predicates=("certified_load",),
-        hypotheses=pf.HypothesisSet(tuple(i for i, _, _ in models), False),
+        candidate_rules=rules, predicates=PREDICATES,
+        conflicts=conflicts,
+        fallback_proof_ids=tuple(p.proof_id for _, p in fallback),
+        fallback_history=tuple(dict(proof_id=p.proof_id, replaces=prior.proof_id,
+                                    bundle_sha256=p.bundle_sha256, scope_hash=p.scope_hash,
+                                    source_refs=p.source_refs) for prior, p in fallback),
+        hypotheses=pf.HypothesisSet(tuple(i for i, *_ in models), False),
         artifact_descriptors={e.bundle_sha256: dict(e.full_manifest) for e in entries},
         archive_entries=tuple(dict(bundle_sha256=e.bundle_sha256, contexts=({"interface": "dock"},),
                                    source_refs=e.source_lineage) for e in entries),
-        confirmation_predictions={str(i): {k: dict(response=_responses(values)[CONFIRM], confirmed=True,
-                                                    physical_cost=0, proxy_cost=0) for k in LANES}
-                                  for i, values, _ in models},
+        confirmation_predictions={str(i): checks for i, _, _, checks in models},
         model_predictions=predictions,
+        confirmation_steps=len(transit.paths["origin", CONFIRM]),
+        return_steps=len(transit.paths[CONFIRM, "origin"]),
+        transit_steps={start: {dest: len(transit.paths[start, dest]) for dest in (*ACQUIRE, "origin")}
+                       for start in (*ACQUIRE, "origin")},
         confirm_requires_scope_expansion=True, native_solver_hook=None,
     )
 
@@ -457,11 +529,45 @@ def build_neutral_bank(family_id: str, *, tier: str = "controlled_offline") -> t
     return bank, deepcopy(summary)
 
 
+def _prefix_entries(root, tier, passed):
+    entries = {}
+    for record in passed:
+        artifact = record["bundle"]
+        evidence = pf.strict_sha256((root.observed_layout_commitment, tier, record))
+        if artifact in entries:
+            old = entries[artifact]
+            entries[artifact] = replace(old, verification_receipts=(*old.verification_receipts, evidence))
+        else:
+            lane = next(lane for lane in LANES if _artifact(lane) == artifact)
+            entries[artifact] = pf.BankEntry(
+                artifact, pf.strict_sha256(_manifest(lane)), record["step"], (tier, evidence), OBLIGATIONS,
+                _proofs(lane), (("R", "1"), ("Q", "1"), ("Z", "1")),
+                consumer_ids=CONSUMERS, executable_manifest=_manifest(lane),
+            )
+    return tuple(entries.values())
+
+
+def _declared_prefix(root, tier):
+    """Project only the labeled public training schedule. No planner or lot draw."""
+    passed = []
+    for step, event in enumerate(pf.PREFIX_EVENT_ORDER):
+        grid, hazards = _training_case(step)
+        lane = next(lane for lane, cell in zip(LANES, grid["thresholds"]) if cell not in hazards)
+        passed.append(dict(step=step, event=event, bundle=_artifact(lane), admitted=True,
+                           violations=(), challenge=pf.strict_sha256((grid, hazards))))
+    return _prefix_entries(root, tier, passed)
+
+
+def _ready(root, transit):
+    entries = _declared_prefix(root, "controlled_offline")
+    return _initial(transit, "genuine", _public_contract(root), entries, _obligations(entries))
+
+
 @lru_cache(maxsize=None)
 def _build(root, tier):
     """Only the common pre-checkpoint prefix is reusable across arms."""
     started = process_time()
-    admissions, attempts, failures = {}, [], []
+    attempts, failures = [], []
     for step, event in enumerate(pf.PREFIX_EVENT_ORDER):
         grid, hazards = _training_case(step)
         # Same proposal order on every step. A publicly closed passage is
@@ -482,20 +588,12 @@ def _build(root, tier):
             if not record["admitted"]:
                 failures.append(record)
                 continue
-            evidence = pf.strict_sha256((root.family_id, tier, record))
-            if artifact in admissions:
-                old = admissions[artifact]
-                entry = replace(old, verification_receipts=(*old.verification_receipts, evidence))
-            else:
-                entry = pf.BankEntry(
-                    artifact, pf.strict_sha256(_manifest(lane)), step, (tier, evidence), OBLIGATIONS,
-                    _proofs(lane), (("R", "1"), ("Q", "1"), ("Z", "1")),
-                    consumer_ids=CONSUMERS, executable_manifest=_manifest(lane),
-                )
-            admissions[artifact] = entry
             break
-    bank = pf.SignedBank.create(pf.PROTOCOL_NAME, root.family_id, DOMAIN, tuple(admissions.values()), failures)
-    records = _records(root, "informative", bank.entries)
+    entries = _prefix_entries(root, tier, (r for r in attempts if r["admitted"]))
+    if entries != _declared_prefix(root, tier):
+        raise ValueError("training verification disagrees with declared warehouse checkpoint")
+    bank = pf.SignedBank.create(pf.PROTOCOL_NAME, root.family_id, DOMAIN, entries, failures)
+    records = _records(root, entries, _Transit(PublicGrid.project(roots.observed_layout(root))))
     return bank, dict(
         prefix_proxy_cost=0, prefix_online_cpu_sec=process_time() - started, tier=tier,
         prefix_events=pf.PREFIX_EVENT_ORDER, proposals=tuple(attempts), public_sources=INITIAL,
@@ -511,7 +609,7 @@ def _assigned(root, level):
     entropy = sha256(pf.canonical_json_bytes(("physical samples", root.lot_lineage, level))).digest()
     support = tuple(_support(root, level))
     _, samples, lane = support[int.from_bytes(entropy, "big") % len(support)]
-    return _responses(samples), lane
+    return {**_responses(samples, level), CONFIRM: _reference(root, samples, level)}, lane
 
 
 def _paid(state, receipt):
@@ -519,8 +617,10 @@ def _paid(state, receipt):
     acquisition = isinstance(receipt, pf.ObservationReceipt)
     b = state.budget
     new = replace(b, acquisitions_left=b.acquisitions_left-int(acquisition),
-                  confirmations_left=b.confirmations_left-int(not acquisition),
+                  confirmations_left=b.confirmations_left-int(isinstance(receipt, pf.ConfirmationReceipt)),
                   steps_left=b.steps_left-receipt.physical_cost, proxy_spent=b.proxy_spent+receipt.proxy_debit)
+    if isinstance(receipt, pf.ReturnReceipt):
+        return replace(state, phase="DEFER", budget=new)
     if acquisition:
         if receipt.status != "ok":
             return replace(state, phase="DEFER", budget=new, readings=(*state.readings, receipt))
@@ -535,10 +635,22 @@ def _freeze_state(state, receipt):
                    frozen_scope_hash=receipt.scope_hash)
 
 
+def _home_receipt(transit, state):
+    path = transit.paths[transit.location(state), "origin"]
+    steps = len(path)
+    if not steps or steps > state.budget.steps_left:
+        raise pf.PreflightPhaseError("missing reserved path to origin")
+    cost = warehouse_step_token_usage(steps).proxy_v2_cost
+    evidence = pf.strict_sha256(("home", state.contract_sha256, state.frozen_artifact_hash,
+                                 state.frozen_scope_hash, tuple(r.evidence_sha256 for r in state.readings),
+                                 path, cost))
+    return pf.ReturnReceipt("return", steps, cost, evidence, pf.strict_sha256((evidence, transit.grid.origin)))
+
+
 class _Scout:
     """Private worker. No instance, private value or bound method goes on the wire."""
 
-    def __init__(self, transit, initial, readings):
+    def __init__(self, transit, initial, readings, *, managed=False):
         # The immutable transit graph already contains the complete public
         # floor. Retain only the changing part in the worker's internal state.
         self.transit, self._samples = transit, readings
@@ -547,6 +659,7 @@ class _Scout:
         self._safe = set(transit.safe)
         self._initial_box = transit.grid.box
         self.traveled = 0
+        self._managed = managed
 
     def _walk(self, path):
         for cell in path:
@@ -558,7 +671,29 @@ class _Scout:
 
     def _overrun(self):
         self.state = replace(self.state, phase="DEFER")
+        self._finish_unmanaged()
         return pf.TerminalDecision("failed_overrun", False, None, None, pf.strict_sha256(()), "exhausted")
+
+    def _finish_unmanaged(self):
+        # A supervisor reserves a durable slot before returning an RPC scout.
+        # Standalone physical fixtures have no journal and finish immediately.
+        if not self._managed and self.state.phase == "DEFER" and self.position != self.transit.grid.origin:
+            self.return_home()
+
+    def return_home(self, *, replay=None):
+        receipt = _home_receipt(self.transit, self.state)
+        if replay is None:
+            self._walk(self.transit.paths[self.transit.location(self.state), "origin"])
+        else:
+            if receipt != replace(replay, purchase_key=receipt.purchase_key):
+                raise pf.PreflightPhaseError("inconsistent return receipt")
+            self.position = self.transit.grid.origin
+            self.traveled += receipt.physical_cost
+        self.state = _paid(self.state, receipt)
+        if (self.position != self.transit.grid.origin or self.transit.grid.box != self._initial_box
+                or self.traveled != STEPS - self.state.budget.steps_left):
+            raise pf.PreflightPhaseError("invalid return")
+        return receipt
 
     def observe(self, action, *, replay=None):
         if self.state.phase not in ("READY", "ACQUIRING") or action not in self.transit.actions(self.state):
@@ -583,7 +718,9 @@ class _Scout:
             if receipt != replace(replay, purchase_key=receipt.purchase_key):
                 return self._overrun()
             self.position = self.transit.cells[dest]
+            self.traveled += len(path)
         self.state = _paid(self.state, receipt)
+        self._finish_unmanaged()
         return receipt
 
     def freeze(self, artifact, scope):
@@ -595,6 +732,7 @@ class _Scout:
             (self.state.contract_sha256, artifact, scope, tuple(r.evidence_sha256 for r in self.state.readings))),
             ok, "" if ok else "unavailable")
         self.state = _freeze_state(self.state, result)
+        self._finish_unmanaged()
         return result
 
     def confirm(self, *, replay=None):
@@ -604,35 +742,39 @@ class _Scout:
         there, back = self.transit.paths[start, CONFIRM], self.transit.paths[CONFIRM, "origin"]
         if replay is None:
             self._walk(there)
-        code = self._samples[CONFIRM]
-        if replay is None:
-            self._walk(back)
-        else:
-            self.position = self.transit.grid.origin
-        if self.position != self.transit.grid.origin or self.transit.grid.box != self._initial_box:
-            raise pf.PreflightPhaseError("invalid return")
         steps = len(there) + len(back)
         cost = warehouse_step_token_usage(steps).proxy_v2_cost
         a, s = self.state.frozen_artifact_hash, self.state.frozen_scope_hash
-        ok = code != "unavailable" and all(r.response_code == code for r in self.state.readings
-                                            if r.action_id == "S0")
-        evidence = pf.strict_sha256((a, s, code, cost, tuple(r.evidence_sha256 for r in self.state.readings)))
+        lane = next((lane for lane in LANES if _artifact(lane) == a), None)
+        check = self._samples[CONFIRM]
+        reference = check.get(lane) if isinstance(check, dict) else None
+        code = reference["response"] if reference else "unavailable"
+        ok = bool(reference and reference["confirmed"] and s == DISPATCH_SCOPE and a in self.state.bank_digests)
+        evidence = pf.strict_sha256((a, s, code, ok, cost, tuple(r.evidence_sha256 for r in self.state.readings)))
         receipt = pf.ConfirmationReceipt("confirmation", a, s, ok, code, cost, steps,
-                                          evidence, pf.strict_sha256((evidence, self.position)))
-        if replay is not None and receipt != replace(replay, purchase_key=receipt.purchase_key):
-            return self._overrun()
+                                          evidence, pf.strict_sha256((evidence, self.transit.grid.origin)))
+        if replay is not None:
+            if receipt != replace(replay, purchase_key=receipt.purchase_key):
+                return self._overrun()
+            self.position = self.transit.grid.origin
+            self.traveled += steps
+        else:
+            self._walk(back)
         self.state = _paid(self.state, receipt)
+        if (self.position != self.transit.grid.origin or self.transit.grid.box != self._initial_box
+                or self.traveled != STEPS - self.state.budget.steps_left):
+            raise pf.PreflightPhaseError("invalid confirmation transit")
         return receipt
 
 
 
-_RECEIPTS = {t.__name__: t for t in (pf.ObservationReceipt, pf.FreezeReceipt,
+_RECEIPTS = {t.__name__: t for t in (pf.ObservationReceipt, pf.FreezeReceipt, pf.ReturnReceipt,
                                     pf.ConfirmationReceipt, pf.TerminalDecision)}
 
 
 def _serve(connection, transit, initial, samples):
     """One private process and one finite protocol per fork. No session handles."""
-    scout = _Scout(transit, initial, samples)
+    scout = _Scout(transit, initial, samples, managed=True)
     try:
         while True:
             command = pf.decode_padded_envelope(connection.recv_bytes(FRAME))
@@ -648,10 +790,14 @@ def _serve(connection, transit, initial, samples):
             elif op == "confirm":
                 prior = command.get("replay")
                 reply = scout.confirm(replay=pf.ConfirmationReceipt(**prior) if prior else None)
+            elif op == "return":
+                prior = command.get("replay")
+                reply = scout.return_home(replay=pf.ReturnReceipt(**prior) if prior else None)
             else:
                 reply = scout._overrun()
             connection.send_bytes(pf.encode_padded_envelope(
-                {"kind": type(reply).__name__, "receipt": asdict(reply)}, envelope_bytes=FRAME))
+                {"kind": type(reply).__name__, "receipt": asdict(reply),
+                 "position": scout.position, "traveled": scout.traveled}, envelope_bytes=FRAME))
     except (EOFError, BrokenPipeError, OSError, ValueError, KeyError, TypeError):
         # Malformed requests terminate the process with the same closed wire.
         return
@@ -699,37 +845,59 @@ class WarehousePort:
             data = pf.decode_padded_envelope(self._connection.recv_bytes(FRAME))
             receipt = _RECEIPTS[data["kind"]](**data["receipt"])
         except (EOFError, OSError, KeyError, TypeError, ValueError):
-            receipt = pf.TerminalDecision("defer", False, None, None, pf.strict_sha256(()), "unavailable")
+            raise pf.PreflightPhaseError("warehouse service unavailable") from None
         if isinstance(receipt, pf.TerminalDecision):
             self._state = replace(self.state, phase="DEFER")
         elif isinstance(receipt, pf.FreezeReceipt):
             self._state = _freeze_state(self.state, receipt)
         else:
             self._state = _paid(self.state, receipt)
+        if (tuple(data["position"]) != self._transit.cells[self._transit.location(self.state)]
+                or data["traveled"] != STEPS - self.state.budget.steps_left):
+            raise pf.PreflightPhaseError("warehouse position or step counter diverged")
         if self._native:
             self._native.state = self.state
         # Fixed minimum delivery slot, with no worker time or cache bit in a reply.
         sleep(max(0.0, started + 0.005 - monotonic()))
+        if isinstance(receipt, pf.TerminalDecision) and self.return_steps():
+            self.return_home()
+        return receipt
+
+    def restore(self, state):
+        """Validate the journal extension at the worker without walking it again."""
+        if self._connection.closed or type(state) is not pf.PublicState:
+            raise pf.PreflightPhaseError("invalid warehouse replay")
+        for receipt in state.readings[len(self.state.readings):]:
+            quote = self._transit.quotes.get((self._transit.location(self.state), receipt.action_id))
+            if quote is None or not isinstance(self._exchange(
+                    "observe", action=asdict(quote), replay=asdict(receipt)), pf.ObservationReceipt):
+                raise pf.PreflightPhaseError("observation replay mismatch")
+        if state.phase in ("FROZEN", "CONFIRMED") and self.state.phase in ("READY", "ACQUIRING"):
+            if not self.freeze(state.frozen_artifact_hash, state.frozen_scope_hash).frozen_ok:
+                raise pf.PreflightPhaseError("freeze replay mismatch")
+        if state.confirmation_receipt and self.state.phase == "FROZEN":
+            self._exchange("confirm", replay=asdict(state.confirmation_receipt))
+        if state.phase == "ACQUIRING" and state.readings and state.readings[-1].status != "ok":
+            state = replace(state, phase="DEFER")
+        if state.encode_wire(FRAME) != self.state.encode_wire(FRAME):
+            raise pf.PreflightPhaseError("warehouse replay mismatch")
+
+    def return_steps(self):
+        return len(self._transit.paths[self._transit.location(self.state), "origin"])
+
+    def return_home(self, *, replay=None):
+        expected = _home_receipt(self._transit, self.state)
+        if replay is not None and replace(replay, purchase_key=expected.purchase_key) != expected:
+            raise pf.PreflightPhaseError("warehouse return replay mismatch")
+        receipt = self._exchange("return", replay=asdict(replay) if replay else None)
+        if receipt != expected or self.public_state.position != self._transit.grid.origin:
+            raise pf.PreflightPhaseError("warehouse return was not delivered")
         return receipt
 
     def list_actions(self, state):
-        # Phase 0 may replay already delivered receipts without invoking this
-        # backend. Rehydrate only an authenticated forward extension. The worker
-        # checks every public field except the supervisor's journal key.
-        if self._connection.closed or type(state) is not pf.PublicState or self.state.phase == "DEFER":
+        if (self._connection.closed or type(state) is not pf.PublicState or self.state.phase == "DEFER"
+                or (state != self.state and state.encode_wire(FRAME) != self.state.encode_wire(FRAME))):
             return ()
-        if state != self.state:
-            for receipt in state.readings[len(self.state.readings):]:
-                quote = self._transit.quotes.get((self._transit.location(self.state), receipt.action_id))
-                if quote is None or isinstance(self._exchange(
-                        "observe", action=asdict(quote), replay=asdict(receipt)), pf.TerminalDecision):
-                    return ()
-            if state.phase in ("FROZEN", "CONFIRMED") and self.state.phase in ("READY", "ACQUIRING"):
-                self.freeze(state.frozen_artifact_hash, state.frozen_scope_hash)
-            if state.confirmation_receipt and self.state.phase == "FROZEN":
-                self._exchange("confirm", replay=asdict(state.confirmation_receipt))
-            if state.encode_wire(envelope_bytes=FRAME) != self.state.encode_wire(envelope_bytes=FRAME):
-                return ()
         return self._transit.actions(self.state)
 
     def predict(self, action, hypotheses):
@@ -786,7 +954,7 @@ class _NativePlanner:
 
 def _requests():
     return tuple(dict(request_id=f"D{i}", successor_kind=kind, consumer_id=consumer,
-                      predicate_values={"certified_load": True}, descriptor={"interface": "dock"},
+                      predicate_values=_predicate_values(consumer), descriptor={"interface": "dock"},
                       **({"scope_hash": DISPATCH_SCOPE} if i == 3 else {}))
                  for i, (kind, consumer) in enumerate(zip(pf.SUCCESSOR_KINDS,
                                                           (*reversed(CONSUMERS), CONSUMERS[0]))))
@@ -810,18 +978,29 @@ class WarehouseCellFork:
     _scored: set = field(default_factory=set)
     domain = DOMAIN
 
-    def close(self):
-        if not self.port._connection.closed:
+    def close(self, *, interrupted=False) -> float:
+        """Finish a raw port if needed, then reap this fork's worker exactly once."""
+        if self.port._connection.closed:
+            return 0.0
+        try:
+            # An interrupted worker is discarded mid-session. Its durable
+            # successor owns the remaining transit and will journal it.
+            if not interrupted and self.port.return_steps():
+                self.port.return_home()
+        finally:
             try:
                 self.port._connection.send_bytes(pf.encode_padded_envelope({"op": "close"}, envelope_bytes=FRAME))
             except (OSError, EOFError):
                 pass
             self.port._connection.close()
+            before = getrusage(RUSAGE_CHILDREN)
             self._worker.join(timeout=2)
             if self._worker.is_alive():
                 self._worker.terminate()
                 self._worker.join()
+            after = getrusage(RUSAGE_CHILDREN)
             self._worker.close()
+        return (after.ru_utime - before.ru_utime) + (after.ru_stime - before.ru_stime)
 
     def oracle_governance_expectation(self):
         def missing(without):
@@ -861,7 +1040,7 @@ class WarehouseCellFork:
             supported = bool(receipt and receipt.confirmed and self.port.state.phase == "CONFIRMED"
                              and (receipt.artifact_hash, receipt.scope_hash) ==
                              (decision.artifact_hash, decision.scope_hash)
-                             and _supported(_records(self._root, self.diagnostic_level, self._bank.entries),
+                             and _supported(_records(self._root, self._bank.entries, self.port._transit),
                                             self.port.state, decision.artifact_hash,
                                             decision.scope_hash))
         if request["consumer_id"] == CONSUMERS[2]:
@@ -886,7 +1065,8 @@ class WarehouseCellFork:
         if (request_id not in requests or request_id in self._scored or type(decision) is not pf.SuccessorDecision
                 or decision.request_id != request_id or decision.successor_kind != requests[request_id]["successor_kind"]):
             raise ValueError("invalid or already graded successor")
-        self.close()
+        if not self.port._connection.closed:
+            raise pf.PreflightPhaseError("finish the diagnostic worker before private grading")
         self._scored.add(request_id)
         started = process_time()
         verdict = self._grade(decision, request_id)
@@ -913,11 +1093,9 @@ def materialize_cell_fork(family_id: str, withdrawal_level: str, diagnostic_leve
         raise ValueError("unrecognized neutral checkpoint")
     identity = pf.strict_sha256((pf.PROTOCOL_NAME, family_id, tier, bank.bank_sha256, withdrawal_level,
                                  diagnostic_level, arm_id, ablation_id, repetition_idx))
-    records = _records(root, diagnostic_level, bank.entries)
     transit = _Transit(PublicGrid.project(roots.observed_layout(root)))
-    state = _initial(transit, withdrawal_level, diagnostic_level, bank.entries, records["obligations"])
-    records.update(confirmation_steps=len(transit.paths["origin", CONFIRM]),
-                   return_steps=len(transit.paths[CONFIRM, "origin"]))
+    records = _records(root, bank.entries, transit)
+    state = _initial(transit, withdrawal_level, _public_contract(root), bank.entries, records["obligations"])
     native = _NativePlanner(state, records.copy(), bank.entries) if arm_id == "native_2B" else None
     records["native_solver_hook"] = native
     samples, lane = _assigned(root, diagnostic_level)

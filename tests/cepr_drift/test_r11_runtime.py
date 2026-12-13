@@ -63,6 +63,11 @@ class DevPort:
         self.frozen = None
         self.position = 0
 
+    def restore(self, state):
+        self.position = len(state.readings)
+        if state.frozen_scope_hash:
+            self.frozen = state.frozen_artifact_hash, state.frozen_scope_hash
+
     def list_actions(self, state):
         self.position = len(state.readings)
         if state.phase == "FROZEN":
@@ -392,3 +397,131 @@ def test_first_catastrophe_stops_and_preserves_every_unfinished_slot(tmp_path, m
         assert len(outcomes) == (36 if arm == "native_2B" else 72)
         assert sum(not r["missing_or_timeout"] for r in outcomes) == int(arm == H)
         assert all(not r["private_verdict"]["completed"] for r in outcomes)
+
+
+def test_worker_reaped_and_cpu_limit_enforced_before_first_grading_call(tmp_path):
+    from scripts.cepr_drift import run_r10
+
+    adapter = DevAdapter(WAREHOUSE)
+    bank, summary = adapter.build_neutral_bank("dev-0")
+    fork = adapter.materialize_cell_fork("dev-0", "genuine", "informative", bank=bank, arm_id=H)
+
+    def close():
+        adapter.calls["close"] += 1
+        return 31.0
+
+    fork.close = close
+    result = run_r10.run_fork(fork, bank, summary, H, journal_dir=tmp_path)
+    assert result.exhausted and result.worker_cpu_sec == 31.0
+    assert result.ledger.post_checkpoint_online_cpu_sec >= 31.0
+    assert result.ledger.private_score_cpu_sec == 0 and not result.decisions
+    assert adapter.calls["close"] == 1 and adapter.calls["score"] == 0
+
+
+def test_development_real_adapters_replay_parity_and_terminal_costs(tmp_path):
+    """The only live integration fixtures. Never draw from another split."""
+    import pytest
+    from cepr_drift.suites import release_preflight, warehouse_preflight
+    from scripts.cepr_drift import run_r10
+
+    class Crash(Exception):
+        pass
+
+    for adapter, family in ((release_preflight, "release-toml"), (warehouse_preflight, "warehouse/wing_annex")):
+        domain = adapter.DOMAIN
+        roster = run_r10._roster(adapter, domain, "development")
+        row, = (r for r in roster if r["family_id"] == family)
+        bank, summary = run_r10._bank(adapter, row)
+        primary = ("genuine", "informative")
+        away = []
+        closed = []
+        base = tmp_path / family
+
+        def run(cell=primary, arm=H, *, ablation="none", folder="clean", **options):
+            fork = run_r10._materialize(adapter, bank, cell, arm, ablation)
+            if domain == WAREHOUSE:
+                close = fork.close
+
+                def audited_close(*, interrupted=False):
+                    if not interrupted:
+                        closed.append((cell, arm, ablation))
+                        if fork.port.public_state.position != fork.port.public_state.observed_grid.origin:
+                            away.append(closed[-1])
+                    return close(interrupted=interrupted)
+
+                fork.close = audited_close
+            result = run_r10.run_fork(fork, bank, summary, arm, journal_dir=base / folder,
+                                      ablation_id=ablation, **options)
+            assert not result.error and not result.exhausted, (family, cell, arm, ablation, result.error)
+            assert len(result.rows) == 4
+            view, records = result.trace[0].arguments
+            assert type(view) is pf.PublicBankView and not hasattr(view, "family_id")
+            assert family not in repr((view, records))
+            assert result.ledger.post_checkpoint_online_cpu_sec >= result.worker_cpu_sec > 0
+            return result
+
+        compared = Counter()
+        for cell in run_r10.CELLS:
+            h = run(cell)
+            if cell == primary:
+                clean = h
+                assert len(h.queries) >= 2 and h.terminal.execution_authorized
+                assert not any(r.private_verdict.unsupported_release for r in h.rows)
+                print(f"{family} primary H queries={h.queries} worker_cpu_sec={h.worker_cpu_sec:.6f}")
+            if cell[1] == "broken_transfer":
+                assert h.terminal.action == "defer"
+            for ref in run_r10.REFS:
+                other = run(cell, ref, expected=h.transcript_hashes)
+                assert other.transcript_hashes == h.transcript_hashes
+                compared[ref] += len(other.trace)
+        print(f"{family} nine cells parity mismatches={dict.fromkeys(compared, 0)} transitions={dict(compared)}")
+
+        def debits(result):
+            return [(d.purchase_key, d.kind, d.physical_steps, d.proxy_debit)
+                    for d in result.ledger.diagnostic_debits]
+
+        def replay(original, target, purchase, **options):
+            deliveries = count()
+
+            def interrupt(stage):
+                if stage == "after_deliver" and next(deliveries) == purchase:
+                    raise Crash()
+
+            with pytest.raises(Crash):
+                run(folder=target, fault_injector=interrupt, **options)
+            restored = run(folder=target, **options)
+            assert restored.transcript_hashes == original.transcript_hashes
+            assert restored.decisions == original.decisions and restored.rows == original.rows
+            assert restored.terminal == original.terminal and restored.queries == original.queries
+            assert debits(restored) == debits(original)
+            assert len({row[0] for row in debits(restored)}) == len(debits(restored))
+            journal, = (base / target).glob("*.jsonl")
+            assert journal.read_bytes() == (base / "clean" / journal.name).read_bytes()
+            unsupported = sum(r.private_verdict.unsupported_release for r in restored.rows)
+            assert unsupported == 0
+            print(f"{family} after_deliver {target} trace_equal=True decisions_equal=True "
+                  f"verdicts_equal=True unsupported={unsupported} debits_equal=True "
+                  f"steps={restored.ledger.diagnostic_physical_steps} proxy={restored.ledger.diagnostic_proxy_cost}")
+
+        replay(clean, "acquisition", 0)
+        replay(clean, "confirmation", len(clean.queries))
+        if domain == WAREHOUSE:
+            order = ("S0", "S1")
+            for arm in pf.ACTIVE_ARMS:
+                if arm in (H, "matched_flat_exact"):
+                    continue  # Already exercised in the nine-cell parity check.
+                candidate = (dict(strategy="feedback", table={"[]": "S0"})
+                             if arm in ("shared_static", "static_feedback") else None)
+                trial = run(arm=arm, candidate=candidate, fixed_order=order if arm == "fixed_order" else ())
+                if arm == "fixed_order":
+                    assert trial.queries == order and trial.terminal.action == "defer"
+                    assert trial.ledger.diagnostic_physical_steps == 20
+                    assert trial.ledger.diagnostic_proxy_cost == 1120
+                    assert debits(trial)[-1][1:] == ("return_home", 10, 560)
+                    replay(trial, "home", 2, arm=arm, fixed_order=order)
+            for ablation in pf.ACTIVE_ABLATIONS:
+                run(ablation=ablation, fixed_order=order if ablation == "fixed_acquisition" else ())
+            assert set(pf.ACTIVE_ARMS) <= {arm for cell, arm, _ in closed if cell == primary}
+            assert set(pf.ACTIVE_ABLATIONS) <= {abl for cell, _, abl in closed if cell == primary}
+            assert not away
+            print(f"{family} arms={len(pf.ACTIVE_ARMS)} ablations={len(pf.ACTIVE_ABLATIONS)} away_at_close={away}")

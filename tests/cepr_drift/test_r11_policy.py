@@ -56,7 +56,14 @@ def _public_game(domain=RELEASE):
     adapter = DevAdapter(domain)
     bank, _ = adapter.build_neutral_bank("dev-0")
     fork = adapter.materialize_cell_fork("dev-0", "genuine", "informative", bank=bank, arm_id=H)
-    return bank, fork.public_records, fork.successor_requests
+    return bank.public_view(), fork.public_records, fork.successor_requests
+
+
+@pytest.mark.parametrize("arm_id", EXACT)
+def test_policy_boundary_requires_anonymous_bank(arm_id):
+    signed, _ = DevAdapter(RELEASE).build_neutral_bank("dev-0")
+    with pytest.raises(ValueError, match="invalid neutral bank"):
+        arms.make_policy(arm_id).initialize(signed, {})
 
 
 def _digest(policy, state):
@@ -167,6 +174,67 @@ def _read(action, code, position=0, **payload):
                                  action.physical_cost, action.proxy_cost, "e-" + code, "pre", "post")
 
 
+@pytest.mark.parametrize("arm_id", EXACT)
+@pytest.mark.parametrize("domain", [RELEASE, WAREHOUSE])
+def test_lookahead_prefers_calibration_only_when_both_followups_fit(arm_id, domain):
+    """Each first question leaves the single deployment decision ambiguous.
+
+    The selector is last by canonical encoding. Only asking it first permits
+    resolution in two purchases. Two additional models always force deferral.
+    """
+    bank, records, _ = _public_game(domain)
+    policy = arms.make_policy(arm_id)
+    forecast = {}
+    for q, bit in (("left", 1), ("right", 0), ("selector", 2)):
+        replies = tuple((str(v), tuple(i for i in range(8) if (i >> bit) & 1 == v)) for v in (0, 1))
+        forecast[q] = pf.PredictionPartition(q, (*replies, ("unstable", (8, 9))), False)
+    rules = tuple(dict(row, model_ids=tuple(i for i in range(8) if ((i >> (1 - (i >> 2))) & 1) == v))
+                  for v, row in enumerate(RULES[:2]))
+    records.update(
+        hypotheses=pf.HypothesisSet(tuple(range(10)), False),
+        candidate_rules=rules, model_predictions=forecast,
+        confirmation_predictions={str(i): {row["rule_id"]: {"confirmed": False} for row in rules}
+                                  for i in (8, 9)},
+    )
+    distances = {"selector": {"left": 3, "right": 1, "origin": 2},
+                 "left": {"selector": 3, "right": 2, "origin": 1},
+                 "right": {"selector": 1, "left": 2, "origin": 1}}
+    warehouse = domain == WAREHOUSE
+    if warehouse:
+        records["transit_steps"] = distances
+
+    def quote(q, origin="origin"):
+        if not warehouse:
+            return pf.Action(q, "acquire", proxy_cost=56)
+        steps = distances[q][origin]
+        return pf.Action(q, "acquire", {"confirmation_steps": distances[q]["origin"] + 1,
+                                        "return_steps": 1}, steps, 56 * steps)
+
+    questions = tuple(quote(q) for q in forecast)
+    budget = replace(records["budget"], acquisitions_left=2, steps_left=8 if warehouse else None)
+    tight = [dict(acquisitions_left=1), dict(proxy_cap=56 * (7 if warehouse else 2))]
+    if warehouse:
+        tight.append(dict(steps_left=7))
+    for limits in tight:
+        state = policy.initialize(bank, dict(records, budget=replace(budget, **limits)))
+        assert policy.choose_action(state, questions, forecast).action_id == "left"
+
+    for response, followup in (("0", "left"), ("1", "right"), ("unstable", None)):
+        state = policy.initialize(bank, dict(records, budget=budget))
+        first = policy.choose_action(state, questions, forecast)
+        assert first.action_id == "selector"
+        policy.update(state, _read(first, response))
+        available = tuple(quote(q, "selector") for q in ("left", "right"))
+        next_action = policy.choose_action(state, available, forecast)
+        if followup is None:
+            assert next_action is None
+            assert policy.decide(state).artifact_hash is None
+        else:
+            assert next_action.action_id == followup
+            policy.update(state, _read(next_action, "1", 1))
+            assert policy.decide(state).scope_hash == rules[1]["scope_hash"]
+
+
 def _play(arm_id, model, *, ablation="none", fault=None, **options):
     bank, records, requests = _public_game()
     if fault == "refuted":
@@ -231,6 +299,18 @@ def test_exact_multistep_transcript_and_decision_parity(model, fault):
         assert survivors == pf.HypothesisSet((model,), False)
     if fault in ("broken", "contradiction"):
         assert paid == ["x"]
+
+
+@pytest.mark.parametrize("arm_id", EXACT)
+def test_common_rule_requires_no_predicted_confirmation_veto(arm_id):
+    bank, records, _ = _public_game()
+    policy = arms.make_policy(arm_id)
+    first = RULES[0]
+    other = dict(first, rule_id="z", scope_hash="other")
+    records.update(hypotheses=pf.HypothesisSet((0, 1), False), candidate_rules=(first, other),
+                   confirmation_predictions={"1": {first["rule_id"]: {"confirmed": False}}})
+    state = policy.initialize(bank, records)
+    assert policy.decide(state).scope_hash == "other"
 
 
 @pytest.mark.parametrize("arm_id", EXACT)
@@ -336,6 +416,19 @@ def test_conflict_and_fallback_interventions_retain_common_fatal_veto():
     veto = replace(OBLIGATIONS[0], status="refuted")
     for name in ("none", *pf.ACTIVE_ABLATIONS):
         assert _proposal(RULES[0], obligations=(*OBLIGATIONS, veto), ablation=name).artifact_hash is None
+
+
+def test_fallback_history_omission_removes_only_the_independent_path():
+    bank, records, requests = _public_game()
+    fallback = next(proof for proof in records["proofs"] if proof.proof_id == "b-Q")
+    records["fallback_history"] = (asdict(fallback),)
+    for mode in ("none", "no_fallback_history"):
+        policy = HegelCEPRPolicy(mode)
+        state = policy.initialize(bank, records)
+        assert policy.successor(state, requests[1]).execution_authorized
+        policy.apply_source(state, replace(SOURCES[0], status="withdrawn"))
+        assert policy.successor(state, requests[1]).execution_authorized is (mode == "none")
+        assert policy.successor(state, requests[0]).execution_authorized
 
 
 def test_uniform_draw_uses_the_public_transcript_and_draw_index():

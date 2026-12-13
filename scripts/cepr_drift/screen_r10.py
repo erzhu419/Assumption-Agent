@@ -14,7 +14,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from cepr_drift import seal
-from cepr_drift.preflight import ACTIVE_DOMAINS, PROTOCOL_NAME, validate_closed_schema
+from cepr_drift.preflight import ACTIVE_DOMAINS, PROTOCOL_NAME, strict_sha256, validate_closed_schema
 from cepr_drift.preflight_game import solve_game, verify_certificate
 
 
@@ -24,7 +24,7 @@ MINIMA = {"controlled": (12, 6, 3), "conditional_canary": (3, 2, 1)}
 SYMBOLIC_FIELDS = frozenset({
     "family_id", "domain", "registry_commitment", "provenance_complete", "ancestry_keys",
     "provenance_dossier", "consumers", "sources", "proofs", "models", "rules", "actions",
-    "budgets", "withdrawal_spec", "negative_controls", "unit_sanity_only",
+    "budgets", "withdrawal_spec", "negative_controls", "unit_sanity_only", "contract_sha256",
 })
 
 
@@ -71,6 +71,7 @@ def screen_domain(domain, phase="controlled", *, timeout_sec=None, certificates=
         failures.append({"stage": "roster", "error": type(exc).__name__})
         return report
     exact_size = len(specs) == MINIMA[phase][0]
+    tables = set()
     if not exact_size:
         failures.append({"stage": "roster", "error": "wrong_assignment_count"})
 
@@ -92,6 +93,12 @@ def screen_domain(domain, phase="controlled", *, timeout_sec=None, certificates=
             if not checked.valid:
                 failures.append({"family_id": family, **statuses, "errors": checked.errors})
                 continue
+            if "models" in spec:
+                # Index by the readings themselves. Permuting rows or model
+                # identifiers cannot make a repeated compatibility table new.
+                table = sorted((sorted(m["responses"].items()), sorted(m["admissible_rules"]))
+                               for m in spec["models"] if m["public_contract"] == "informative_transfer_v1")
+                tables.add(strict_sha256(table))
             earned = (
                 checked.provenance_and_negative_controls,
                 checked.observation_witness and checked.withdrawal_witness,
@@ -109,6 +116,7 @@ def screen_domain(domain, phase="controlled", *, timeout_sec=None, certificates=
             # A failed family stays in the assigned denominator.
             failures.append({"family_id": family, "error": type(exc).__name__})
 
+    report["distinct_informative_tables"] = len(tables)
     report["passed"] = exact_size and all(counts[k] >= thresholds[k] for k in METRICS)
     return report
 
