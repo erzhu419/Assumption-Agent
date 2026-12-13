@@ -942,6 +942,7 @@ def test_quarantine_reason_and_registry_anchor(campaign, calls, monkeypatch, err
     ("", "[codex-router] routed to zl701465 (fixture)\n503 insufficient_quota"),
     ("", "[codex-router] routed to zl701465 (fixture)\n503 headroom exhausted"),
     ("", "503 transient before routing\n[codex-router] routed to zl701465 (fixture)\nunknown failure"),
+    ("", "[codex-router] routed to zl701465 (503 ms)\nunknown failure"),
     ('{"type":"turn.failed","error":{"message":"usage_limit_reached"}}\n',
      "[codex-router] routed to zl701465 (fixture)\nstream disconnected"),
 ])

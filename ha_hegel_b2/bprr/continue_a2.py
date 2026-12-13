@@ -85,7 +85,8 @@ def _raise_exit_error(returncode, stdout, stderr):
         raise RuntimeError(f"Router declined for insufficient free headroom: {diag}")
     if (len(route_matches) == 1 and route_matches[0].group(1) == client.ACCOUNT
             and not _FATAL.search(combined)):
-        post_route = stderr[route_matches[0].end():]
+        nl = stderr.find("\n", route_matches[0].end())
+        post_route = "" if nl == -1 else stderr[nl + 1:]
         if _TRANSIENT.search(post_route) and not _FATAL.search(stderr_tail):
             raise ClassifiedTransientTransportError(f"{_TRANSIENT_PREFIX}{returncode}): {stderr_tail}")
     raise RuntimeError(f"Routed Codex CLI exited with status {returncode}: {diag}")
