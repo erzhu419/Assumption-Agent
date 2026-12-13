@@ -373,3 +373,422 @@ class ProposalJournal:
             raise
         self._record_call({"request_sha256": signature, "response": asdict(response)})
         return response
+
+
+# The active journal has its own header, state machine and accounting. It must
+# never infer a purchase from an EpisodeJournal provider attempt.
+from base64 import b64decode, b64encode
+from copy import deepcopy
+from dataclasses import dataclass, replace
+from hashlib import sha256
+from typing import Any, Mapping
+
+from cepr_drift.preflight import PROTOCOL_NAME, canonical_json_bytes, strict_sha256
+from cepr_drift.seal import assert_ancestry_allowed, assert_not_sealed_manifest
+
+
+class ActiveJournalIntegrityError(ValueError):
+    """A record disagrees with the frozen run or a previous transition."""
+
+
+class QuarantinedObservationError(RuntimeError):
+    """The service must reconcile a possibly executed purchase before proceeding."""
+
+
+ACTIVE_PURCHASE_STATES = ("RESERVED", "EXECUTED_AND_DEBITED", "RESPONSE_COMMITTED", "DELIVERED")
+
+
+def _require_count(value: int) -> None:
+    if type(value) is not int or value < 0:
+        raise ActiveJournalIntegrityError("Expected a nonnegative integer position or debit")
+
+
+def _require_ids(*values: str) -> None:
+    if not all(type(value) is str and value for value in values):
+        raise ActiveJournalIntegrityError("Active journal identifiers must be nonempty strings")
+
+
+def _encode_bytes(data: bytes) -> str:
+    if type(data) is not bytes:
+        raise ActiveJournalIntegrityError("Expected exact request or response bytes")
+    return b64encode(data).decode("ascii")
+
+
+def _journal_line(event: dict[str, Any]) -> bytes:
+    return canonical_json_bytes({**event, "sha256": strict_sha256(event)}) + b"\n"
+
+
+@dataclass(frozen=True)
+class ActivePurchasePosition:
+    protocol: str
+    frozen_manifest_hash: str
+    family: str
+    fork: str
+    arm: str
+    budget_position: int
+
+    def __post_init__(self):
+        _require_ids(*self.position_key()[:-1])
+        _require_count(self.budget_position)
+        assert_ancestry_allowed((self.family, self.fork, self.arm), context="active purchase")
+
+    def position_key(self) -> tuple[str, str, str, str, str, int]:
+        return self.protocol, self.frozen_manifest_hash, self.family, self.fork, self.arm, self.budget_position
+
+    def compute_purchase_key(self, request_hash: str) -> str:
+        _require_ids(request_hash)
+        return strict_sha256((*self.position_key(), request_hash))
+
+
+@dataclass(frozen=True)
+class ActivePurchaseRecord:
+    purchase_key: str
+    position: ActivePurchasePosition
+    request_hash: str
+    request_bytes_b64: str
+    pre_state_hash: str
+    state: str
+    physical_transition: Any = None
+    logical_counter_delta: Any = None
+    physical_debit: int = 0
+    proxy_debit: int = 0
+    response_bytes_b64: str = ""
+    evidence_digest: str = ""
+    post_state_hash: str = ""
+    quarantined: bool = False
+
+    @property
+    def request_bytes(self) -> bytes:
+        return b64decode(self.request_bytes_b64, validate=True)
+
+    @property
+    def response_bytes(self) -> bytes:
+        return b64decode(self.response_bytes_b64, validate=True)
+
+
+_DEBIT_FIELDS = {"physical_transition", "logical_counter_delta", "physical_debit", "proxy_debit"}
+_EVENT_FIELDS = {
+    "RESERVED": {"position", "request_hash", "request_bytes_b64", "pre_state_hash", "max_proxy_debit"},
+    "EXECUTED_AND_DEBITED": _DEBIT_FIELDS,
+    "RESPONSE_COMMITTED": {"response_bytes_b64", "evidence_digest", "post_state_hash"},
+    "DELIVERED": set(),
+}
+_PREVIOUS_STATE = dict(zip(ACTIVE_PURCHASE_STATES[1:], ACTIVE_PURCHASE_STATES))
+
+
+class ActiveObservationJournal:
+    """Exclusive, append-only purchase log. Rebuild both indexes from the same validated events."""
+
+    def __init__(self, path, manifest: Mapping[str, Any]):
+        self.path = Path(path)
+        assert_not_sealed_manifest(manifest, context="active observation journal")
+        if manifest.get("protocol", PROTOCOL_NAME) != PROTOCOL_NAME:
+            raise ActiveJournalIntegrityError("Wrong active journal protocol")
+        self._header = {"journal_kind": "active_observation_v1",
+                        "manifest": json.loads(canonical_json_bytes(dict(manifest)))}
+        self._file = None
+        self._positions = {}
+        self._records = {}
+        self._pending = {}
+        self._limits = {}
+        self._freezes = {}
+
+    def __enter__(self):
+        if self._file is not None:
+            raise RuntimeError("Journal is already open")
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._file = self.path.open("a+b")
+        try:
+            fcntl.flock(self._file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self._positions.clear()
+            self._records.clear()
+            self._pending.clear()
+            self._limits.clear()
+            self._freezes.clear()
+            self._restore()
+            return self
+        except BaseException:
+            self.__exit__()
+            raise
+
+    def __exit__(self, *_):
+        if self._file is not None:
+            stream, self._file = self._file, None
+            stream.close()
+
+    def _restore(self):
+        stream = self._file
+        stream.seek(0)
+        while True:
+            offset = stream.tell()
+            line = stream.readline()
+            if not line:
+                break
+            if not line.endswith(b"\n"):
+                if not offset and not _journal_line(self._header).startswith(line):
+                    raise ActiveJournalIntegrityError("Unrecognized torn journal header")
+                stream.truncate(offset)
+                stream.flush()
+                os.fsync(stream.fileno())
+                break
+            try:
+                event = json.loads(line)
+                event.pop("sha256")
+                if _journal_line(event) != line:
+                    raise ActiveJournalIntegrityError("Active journal checksum mismatch")
+                if not offset:
+                    if canonical_json_bytes(event) != canonical_json_bytes(self._header):
+                        raise ActiveJournalIntegrityError("Active journal manifest mismatch")
+                elif event.get("kind") == "freeze":
+                    self._freeze(event, replay=True)
+                else:
+                    self._transition(event, replay=True)
+            except ActiveJournalIntegrityError:
+                raise
+            except (ValueError, TypeError, AttributeError, KeyError, QuarantinedObservationError) as exc:
+                raise ActiveJournalIntegrityError(f"Invalid active journal record at byte {offset}") from exc
+
+        if stream.seek(0, os.SEEK_END) == 0:
+            self._append(self._header)
+            directory = os.open(self.path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+        for key in self._pending.values():
+            self._quarantine_if_pending(key)
+
+    def _require_open(self):
+        if self._file is None:
+            raise RuntimeError("Active observation journal must be open")
+
+    def _append(self, event):
+        self._require_open()
+        line = _journal_line(event)
+        try:
+            self._file.write(line)
+            self._file.flush()
+            os.fsync(self._file.fileno())
+        except BaseException:
+            # Never append after an uncertain write until the file has been scanned again.
+            self.__exit__()
+            raise
+
+    def get_by_position(self, position: ActivePurchasePosition) -> ActivePurchaseRecord | None:
+        return self.get_by_key(self._positions.get(position.position_key()))
+
+    def get_by_key(self, purchase_key: str) -> ActivePurchaseRecord | None:
+        # Transition and counter payloads can be nested JSON objects.
+        return deepcopy(self._records.get(purchase_key))
+
+    def _quarantine_if_pending(self, key):
+        record = self._records.get(key)
+        if record and record.state in ("RESERVED", "EXECUTED_AND_DEBITED"):
+            self._records[key] = replace(record, quarantined=True)
+
+    def has_quarantined_positions(self, position: ActivePurchasePosition | None = None) -> bool:
+        if position is None:
+            return any(self._records[key].quarantined for key in self._pending.values())
+        key = self._pending.get(position.position_key()[:-1])
+        return key is not None and self._records[key].quarantined
+
+    def total_physical_debits(self) -> int:
+        return sum(record.physical_debit for record in self._records.values())
+
+    def total_proxy_debits(self) -> int:
+        return sum(record.proxy_debit for record in self._records.values())
+
+    def _check_pending(self, prefix):
+        if prefix in self._pending or (isinstance(prefix, str) and self._pending):
+            raise QuarantinedObservationError("Unresolved purchase on this fork")
+
+    def _validate_prefix(self, prefix):
+        # An opaque key identifies a freeze within this journal's manifest.
+        # Use a full prefix to distinguish multiple forks in the same file.
+        if type(prefix) is str:
+            _require_ids(prefix)
+            assert_ancestry_allowed((prefix,), context="active freeze")
+            return prefix
+        if type(prefix) not in (tuple, list) or len(prefix) != 5:
+            raise ActiveJournalIntegrityError("Invalid active position prefix")
+        _require_ids(*prefix)
+        protocol, manifest_hash, family, fork, arm = prefix
+        assert_ancestry_allowed((family, fork, arm), context="active fork")
+        expected_hash = self._header["manifest"].get("frozen_manifest_hash", manifest_hash)
+        if protocol != PROTOCOL_NAME or manifest_hash != expected_hash:
+            raise ActiveJournalIntegrityError("Fork does not match the frozen manifest")
+        return tuple(prefix)
+
+    def _reservation(self, key, fields):
+        fields = fields.copy()
+        limit = fields.pop("max_proxy_debit")
+        _require_count(limit)
+        position = ActivePurchasePosition(**fields.pop("position"))
+        prefix = self._validate_prefix(position.position_key()[:-1])
+        _require_ids(fields["pre_state_hash"])
+        record = ActivePurchaseRecord(key, position, state="RESERVED", **fields)
+        if (sha256(record.request_bytes).hexdigest() != record.request_hash or
+                position.compute_purchase_key(record.request_hash) != key):
+            raise ActiveJournalIntegrityError("Invalid purchase identity")
+        if position.position_key() in self._positions or key in self._records:
+            raise ActiveJournalIntegrityError("Occupied budget position")
+        self._check_pending(prefix)
+        return record
+
+    def _transition(self, event, *, replay=False, reconcile=False) -> ActivePurchaseRecord:
+        fields = event.copy()
+        state = fields.pop("state")
+        key = fields.pop("purchase_key")
+        if state not in _EVENT_FIELDS or fields.keys() != _EVENT_FIELDS[state]:
+            raise ActiveJournalIntegrityError("Unknown or incomplete purchase transition")
+        if state == "RESERVED":
+            record = self._reservation(key, fields)
+        else:
+            old = self._records.get(key)
+            if not old or old.state != _PREVIOUS_STATE[state]:
+                raise ActiveJournalIntegrityError(f"Out-of-order transition to {state}")
+            if old.quarantined and not reconcile:
+                raise QuarantinedObservationError("Authoritative service receipt required")
+            if state == "EXECUTED_AND_DEBITED":
+                _require_count(fields["physical_debit"])
+                _require_count(fields["proxy_debit"])
+                if self._limits[key] and fields["proxy_debit"] > self._limits[key]:
+                    raise ActiveJournalIntegrityError("Debit exceeds reservation")
+            elif state == "RESPONSE_COMMITTED":
+                _require_ids(fields["evidence_digest"], fields["post_state_hash"])
+                b64decode(fields["response_bytes_b64"], validate=True)
+                fields["quarantined"] = False
+            elif state == "DELIVERED":
+                self._check_pending(old.position.position_key()[:-1])
+            record = replace(old, state=state, **fields)
+
+        if not replay:
+            self._append(event)
+        if state == "RESERVED":
+            self._positions[record.position.position_key()] = key
+            self._limits[key] = event["max_proxy_debit"]
+            self._pending[record.position.position_key()[:-1]] = key
+        elif state == "RESPONSE_COMMITTED":
+            del self._pending[record.position.position_key()[:-1]]
+        self._records[key] = record
+        return deepcopy(record)
+
+    def reserve(self, position, request_bytes, pre_state_hash, *, max_proxy_debit: int = 0) -> ActivePurchaseRecord:
+        encoded = _encode_bytes(request_bytes)
+        digest = sha256(request_bytes).hexdigest()
+        return self._transition({
+            "state": "RESERVED", "purchase_key": position.compute_purchase_key(digest),
+            "position": asdict(position), "request_hash": digest, "request_bytes_b64": encoded,
+            "pre_state_hash": pre_state_hash, "max_proxy_debit": max_proxy_debit,
+        })
+
+    def mark_executed_and_debited(self, purchase_key, *, physical_transition, logical_counter_delta,
+                                  physical_debit: int, proxy_debit: int) -> ActivePurchaseRecord:
+        return self._transition({
+            "state": "EXECUTED_AND_DEBITED", "purchase_key": purchase_key,
+            "physical_transition": json.loads(canonical_json_bytes(physical_transition)),
+            "logical_counter_delta": json.loads(canonical_json_bytes(logical_counter_delta)),
+            "physical_debit": physical_debit, "proxy_debit": proxy_debit,
+        })
+
+    def commit_response(self, purchase_key, *, response_bytes: bytes, evidence_digest: str,
+                        post_state_hash: str) -> ActivePurchaseRecord:
+        return self._transition({
+            "state": "RESPONSE_COMMITTED", "purchase_key": purchase_key,
+            "response_bytes_b64": _encode_bytes(response_bytes), "evidence_digest": evidence_digest,
+            "post_state_hash": post_state_hash,
+        })
+
+    def mark_delivered(self, purchase_key) -> ActivePurchaseRecord:
+        return self._transition({"state": "DELIVERED", "purchase_key": purchase_key})
+
+    def reconcile_quarantined(self, purchase_key, *, physical_transition, logical_counter_delta,
+                              physical_debit: int, proxy_debit: int, response_bytes: bytes,
+                              evidence_digest: str, post_state_hash: str) -> ActivePurchaseRecord:
+        """Commit an authoritative service response. Delivery still uses the ordinary replay path."""
+        old = self._records.get(purchase_key)
+        if not old or not old.quarantined:
+            raise ActiveJournalIntegrityError("Reconciliation requires a quarantined purchase")
+        _require_ids(evidence_digest, post_state_hash)
+        response = _encode_bytes(response_bytes)
+        debit = {"physical_transition": physical_transition, "logical_counter_delta": logical_counter_delta,
+                 "physical_debit": physical_debit, "proxy_debit": proxy_debit}
+        if old.state == "RESERVED":
+            self._transition({"state": "EXECUTED_AND_DEBITED", "purchase_key": purchase_key,
+                              **json.loads(canonical_json_bytes(debit))}, reconcile=True)
+        elif canonical_json_bytes(debit) != canonical_json_bytes({k: getattr(old, k) for k in _DEBIT_FIELDS}):
+            raise ActiveJournalIntegrityError("Authoritative debit conflicts with recorded debit")
+        return self._transition({
+            "state": "RESPONSE_COMMITTED", "purchase_key": purchase_key,
+            "response_bytes_b64": response, "evidence_digest": evidence_digest,
+            "post_state_hash": post_state_hash,
+        }, reconcile=True)
+
+    def _freeze(self, event, *, replay=False):
+        self._require_open()
+        if event.keys() != {"kind", "position_prefix_key", "artifact_hash", "scope_hash", "state_hash"}:
+            raise ActiveJournalIntegrityError("Malformed freeze record")
+        prefix = self._validate_prefix(event["position_prefix_key"])
+        _require_ids(event["artifact_hash"], event["scope_hash"], event["state_hash"])
+        self._check_pending(prefix)
+        record = {**event, "position_prefix_key": prefix}
+        if prefix in self._freezes:
+            if replay or self._freezes[prefix] != record:
+                raise ActiveJournalIntegrityError("Duplicate or conflicting freeze")
+        else:
+            if not replay:
+                self._append(record)
+            self._freezes[prefix] = record
+        return record.copy()
+
+    def record_freeze(self, position_prefix_key, *, artifact_hash: str, scope_hash: str,
+                      state_hash: str) -> dict[str, Any]:
+        return self._freeze({"kind": "freeze", "position_prefix_key": position_prefix_key,
+                             "artifact_hash": artifact_hash, "scope_hash": scope_hash, "state_hash": state_hash})
+
+    def get_freeze(self, position_prefix_key) -> dict[str, Any] | None:
+        record = self._freezes.get(self._validate_prefix(position_prefix_key))
+        return record.copy() if record else None
+
+
+def execute_durable_observation(journal, position, request_bytes, pre_state_hash, executor, *,
+                                fault_injector=None) -> tuple[ActivePurchaseRecord, bool]:
+    """Execute once or replay. The service must durably commit by purchase key before returning."""
+    def hook(name):
+        if fault_injector is not None:
+            fault_injector(name)
+
+    journal._require_open()
+    if journal.has_quarantined_positions(position):
+        raise QuarantinedObservationError("Reconcile this fork before issuing another observation")
+    existing = journal.get_by_position(position)
+    if existing is not None:
+        if (type(request_bytes) is not bytes or existing.request_bytes != request_bytes
+                or existing.pre_state_hash != pre_state_hash):
+            raise ActiveJournalIntegrityError("Request or pre-state differs at occupied budget position")
+        key = existing.purchase_key
+        journal._quarantine_if_pending(key)
+        journal._check_pending(position.position_key()[:-1])
+        if existing.state == "DELIVERED":
+            return existing, True
+    else:
+        journal._check_pending(position.position_key()[:-1])
+        hook("before_reserve")
+        key = journal.reserve(position, request_bytes, pre_state_hash).purchase_key
+        try:
+            hook("after_reserve")
+            result = executor(key, request_bytes, pre_state_hash)
+            hook("before_debit_log")
+            journal.mark_executed_and_debited(key, **{name: result[name] for name in _DEBIT_FIELDS})
+            hook("after_debit_log")
+            journal.commit_response(key, response_bytes=result["response_bytes"],
+                                    evidence_digest=result["evidence_digest"], post_state_hash=result["post_state_hash"])
+            hook("after_response_commit")
+        except BaseException:
+            journal._quarantine_if_pending(key)
+            raise
+
+    hook("before_deliver")
+    delivered = journal.mark_delivered(key)
+    hook("after_deliver")
+    return delivered, existing is not None

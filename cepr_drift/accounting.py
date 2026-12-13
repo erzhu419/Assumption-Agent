@@ -327,3 +327,205 @@ class EpisodeAccountant:
         )
         assert_cost_conservation(entry)
         return entry
+
+
+# active_revocation_v1 has its own accounting horizon and fixed-price observations.
+from math import isfinite
+from typing import Literal
+
+
+TOKENIZER_CONVENTION = "utf8_ceil_div_4_v1"
+ACTIVE_SOFTWARE_REQUEST_TOKEN_CAP = 24
+ACTIVE_SOFTWARE_RESULT_TOKEN_CAP = 8
+ACTIVE_SOFTWARE_QUERY_PROXY = 56
+ACTIVE_WAREHOUSE_STEP_PROXY = 56
+
+
+def _active_count(name: str, value: int) -> None:
+    if type(value) is not int or value < 0:
+        raise ValueError(f"{name} must be a non-negative integer")
+
+
+def _active_seconds(name: str, value: float) -> None:
+    if type(value) not in (int, float) or not isfinite(value) or value < 0:
+        raise ValueError(f"{name} must be finite and non-negative")
+
+
+def count_protocol_tokens(text: str) -> int:
+    """Apply utf8_ceil_div_4_v1, the explicit protocol unit of ceil(UTF-8 bytes / 4)."""
+    if not isinstance(text, str):
+        raise ValueError("Protocol text must be a string")
+    return estimate_text_tokens(text)
+
+
+def software_query_token_usage(request_text: str, result_text: str) -> TokenUsage:
+    """Validate the actual text, then charge the complete fixed-price slot."""
+    if count_protocol_tokens(request_text) > ACTIVE_SOFTWARE_REQUEST_TOKEN_CAP:
+        raise ValueError("Software request exceeds 24 protocol tokens")
+    if count_protocol_tokens(result_text) > ACTIVE_SOFTWARE_RESULT_TOKEN_CAP:
+        raise ValueError("Software result exceeds 8 protocol tokens")
+    return TokenUsage(uncached_input=ACTIVE_SOFTWARE_REQUEST_TOKEN_CAP, cached_input=0,
+                      output=ACTIVE_SOFTWARE_RESULT_TOKEN_CAP)
+
+
+def warehouse_step_token_usage(physical_steps: int) -> TokenUsage:
+    _active_count("physical_steps", physical_steps)
+    return TokenUsage(uncached_input=24 * physical_steps, cached_input=0, output=8 * physical_steps)
+
+
+@dataclass(frozen=True)
+class ActivePurchaseDebit:
+    purchase_key: str
+    kind: Literal["acquire", "calibrate", "confirm"]
+    physical_steps: int
+    proxy_debit: int
+    token_usage: TokenUsage
+    online_cpu_sec: float
+
+    def validate(self) -> None:
+        if not isinstance(self.purchase_key, str) or not self.purchase_key:
+            raise ValueError("Missing purchase_key")
+        if self.kind not in ("acquire", "calibrate", "confirm"):
+            raise ValueError("Unknown purchase kind")
+        _active_count("physical_steps", self.physical_steps)
+        _active_count("proxy_debit", self.proxy_debit)
+        _active_seconds("online_cpu_sec", self.online_cpu_sec)
+        if not isinstance(self.token_usage, TokenUsage) or self.token_usage.proxy_v2_cost != self.proxy_debit:
+            raise ValueError("Purchase proxy_debit does not match token usage")
+
+
+@dataclass(frozen=True)
+class ActiveHorizonSummary:
+    """Counterfactual arm totals, including one allocation of the common prefix."""
+
+    prefix_proxy_cost: int
+    prefix_online_cpu_sec: float
+    diagnostic_debits: tuple[ActivePurchaseDebit, ...]
+    compilation_cpu_sec: float
+    successor_online_cpu_sec: float
+    successor_proposer_attempts: int
+    successor_paid_observations: int
+    successor_physical_steps: int
+    private_score_cpu_sec: float
+    peak_state_bytes: int
+    historical_verifier_calls: int
+    current_verifier_calls: int
+    post_checkpoint_proxy_cost: int
+    post_checkpoint_online_cpu_sec: float
+    whole_horizon_proxy: int
+    whole_horizon_online_cpu_sec: float
+
+    @property
+    def diagnostic_proxy_cost(self) -> int:
+        return sum(d.proxy_debit for d in self.diagnostic_debits)
+
+    @property
+    def diagnostic_physical_steps(self) -> int:
+        return sum(d.physical_steps for d in self.diagnostic_debits)
+
+    @property
+    def diagnostic_online_cpu_sec(self) -> float:
+        return sum((d.online_cpu_sec for d in self.diagnostic_debits), 0.0)
+
+    @property
+    def online_cpu_sec(self) -> float:
+        return self.whole_horizon_online_cpu_sec
+
+    def _verify_totals(self) -> None:
+        for name in ("prefix_proxy_cost", "post_checkpoint_proxy_cost", "whole_horizon_proxy",
+                     "peak_state_bytes", "historical_verifier_calls", "current_verifier_calls"):
+            _active_count(name, getattr(self, name))
+        for name in ("prefix_online_cpu_sec", "compilation_cpu_sec", "successor_online_cpu_sec",
+                     "private_score_cpu_sec", "post_checkpoint_online_cpu_sec", "whole_horizon_online_cpu_sec"):
+            _active_seconds(name, getattr(self, name))
+        for name in ("successor_proposer_attempts", "successor_paid_observations", "successor_physical_steps"):
+            _active_count(name, getattr(self, name))
+            if getattr(self, name) != 0:
+                raise ValueError(f"{name} must be zero")
+
+        for debit in self.diagnostic_debits:
+            debit.validate()
+        if len({d.purchase_key for d in self.diagnostic_debits}) != len(self.diagnostic_debits):
+            raise ValueError("Duplicate purchase_key in horizon")
+        if self.post_checkpoint_proxy_cost != self.diagnostic_proxy_cost:
+            raise ValueError("Post-checkpoint proxy differs from purchase receipts")
+        if self.whole_horizon_proxy != self.prefix_proxy_cost + self.post_checkpoint_proxy_cost:
+            raise ValueError("Whole-horizon proxy is not conserved")
+        post_cpu = self.diagnostic_online_cpu_sec + self.compilation_cpu_sec + self.successor_online_cpu_sec
+        if self.post_checkpoint_online_cpu_sec != post_cpu:
+            raise ValueError("Post-checkpoint online CPU differs from accounted online work")
+        if self.whole_horizon_online_cpu_sec != self.prefix_online_cpu_sec + post_cpu:
+            raise ValueError("Whole-horizon online CPU is not conserved")
+
+
+@dataclass
+class ActiveForkCostLedger:
+    """One ledger per fork. Replayed receipts are already included in its cost."""
+
+    prefix_proxy_cost: int = 0
+    prefix_online_cpu_sec: float = 0.0
+    diagnostic_debits: dict[str, ActivePurchaseDebit] = field(default_factory=dict)
+    compilation_cpu_sec: float = 0.0
+    successor_online_cpu_sec: float = 0.0
+    successor_proposer_attempts: int = 0
+    successor_paid_observations: int = 0
+    successor_physical_steps: int = 0
+    private_score_cpu_sec: float = 0.0
+    peak_state_bytes: int = 0
+    historical_verifier_calls: int = 0
+    current_verifier_calls: int = 0
+
+    def record_purchase(self, debit: ActivePurchaseDebit) -> None:
+        debit.validate()
+        if debit.purchase_key in self.diagnostic_debits:
+            raise ValueError(f"Duplicate purchase_key {debit.purchase_key}")
+        self.diagnostic_debits[debit.purchase_key] = debit
+
+    def record_private_score_cpu(self, sec: float) -> None:
+        _active_seconds("private_score_cpu_sec", sec)
+        self.private_score_cpu_sec += sec
+
+    @property
+    def online_cpu_sec(self) -> float:
+        return self.finalize_summary().whole_horizon_online_cpu_sec
+
+    def finalize_summary(self) -> ActiveHorizonSummary:
+        if any(key != debit.purchase_key for key, debit in self.diagnostic_debits.items()):
+            raise ValueError("Purchase key does not match receipt")
+        debits = tuple(self.diagnostic_debits.values())
+        post_proxy = sum(d.proxy_debit for d in debits)
+        post_cpu = (sum((d.online_cpu_sec for d in debits), 0.0)
+                    + self.compilation_cpu_sec + self.successor_online_cpu_sec)
+        summary = ActiveHorizonSummary(
+            prefix_proxy_cost=self.prefix_proxy_cost,
+            prefix_online_cpu_sec=self.prefix_online_cpu_sec,
+            diagnostic_debits=debits,
+            compilation_cpu_sec=self.compilation_cpu_sec,
+            successor_online_cpu_sec=self.successor_online_cpu_sec,
+            successor_proposer_attempts=self.successor_proposer_attempts,
+            successor_paid_observations=self.successor_paid_observations,
+            successor_physical_steps=self.successor_physical_steps,
+            private_score_cpu_sec=self.private_score_cpu_sec,
+            peak_state_bytes=self.peak_state_bytes,
+            historical_verifier_calls=self.historical_verifier_calls,
+            current_verifier_calls=self.current_verifier_calls,
+            post_checkpoint_proxy_cost=post_proxy,
+            post_checkpoint_online_cpu_sec=post_cpu,
+            whole_horizon_proxy=self.prefix_proxy_cost + post_proxy,
+            whole_horizon_online_cpu_sec=self.prefix_online_cpu_sec + post_cpu,
+        )
+        summary._verify_totals()
+        return summary
+
+
+def verify_active_horizon_conservation(
+    summary: ActiveHorizonSummary, *, max_diagnostic_proxy: int, max_state_bytes: int = 256 * 1024 * 1024,
+) -> None:
+    """Revalidate stored totals and enforce the caller's domain-specific caps."""
+    _active_count("max_diagnostic_proxy", max_diagnostic_proxy)
+    _active_count("max_state_bytes", max_state_bytes)
+    summary._verify_totals()
+    if summary.post_checkpoint_proxy_cost > max_diagnostic_proxy:
+        raise ValueError("Diagnostic proxy cap exceeded")
+    if summary.peak_state_bytes > max_state_bytes:
+        raise ValueError("Serialized state byte cap exceeded")
