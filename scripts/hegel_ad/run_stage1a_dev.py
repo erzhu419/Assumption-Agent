@@ -19,12 +19,13 @@ from time import perf_counter
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from hegel_ad.baselines import BAYES, HEGEL, METHODS, Calibration, Controller, nominal_policy
+from hegel_ad.baselines import BAYES, HEGEL, METHODS, Calibration, Controller, nominal_step
 from hegel_ad.bicycle2d import DEV_REGIMES, Environment, Model, candidates
 from hegel_ad.contracts import PredictionCommitment
 from hegel_ad.detection import EpisodeAudit, conformal_threshold, fit_scale, residual
 from hegel_ad.hegel_symbolic import GRID, forecast, measurement
 from hegel_ad.inheritance import p_upper
+from hegel_ad.seeding import episode_seeds
 
 
 # Prespecified before seeing any scored layout. Report every comparator as well.
@@ -58,9 +59,10 @@ def calibrate_one(job):
     for i in range(N_CAL):
         env = Environment(GRID[h], seed=30000 + i, traffic_seed=40000 + i)
         p, history = env.observe(), ()
+        last_certified = None
         audit = EpisodeAudit({h: math.inf})
         while not env.done:
-            a = nominal_policy(p, history[-2:])
+            a, last_certified = nominal_step(p, history[-2:], last_certified)
             y = forecast(p, a, GRID[h], history)
             audit.commit((PredictionCommitment(p.t + 1, h, y, scale),))
             p = env.step(a)
@@ -75,6 +77,8 @@ def run_episode(policy, model, seed, traffic_seed):
     p = env.observe()
     overrides = certified = infeasible = probes = 0
     observational = safe = decision_relevant = 0
+    active_observational = active_safe = active_decision = eligible_path2 = 0
+    fallbacks = {"certified_backup": 0, "minimum_risk": 0}
     while not env.done:
         decision = policy.decide(p)
         p = env.step(decision.action, decision.requested)
@@ -82,15 +86,24 @@ def run_episode(policy, model, seed, traffic_seed):
         overrides += p.receipts[-1].shield_overrode
         certified += len(decision.certificate.certified_actions)
         infeasible += decision.certificate.infeasible_flag
+        if decision.fallback_source:
+            fallbacks[decision.fallback_source] += 1
         probes += decision.probed
         observational += decision.witnesses.observational
         safe += decision.witnesses.safe
         decision_relevant += decision.witnesses.decision
+        active_observational += decision.witnesses.active_observational
+        active_safe += decision.witnesses.active_safe
+        active_decision += decision.witnesses.active_decision
+        eligible_path2 += decision.witnesses.eligible_path2
     outcome = env.truth()
     return dict(u=outcome.utility_u, collision=outcome.contact,
                 area_violation=outcome.drivable_area_violation, ticks=p.t,
                 overrides=overrides, certified=certified, infeasible=infeasible, probes=probes,
-                observational=observational, safe=safe, decision_relevant=decision_relevant)
+                observational=observational, safe=safe, decision_relevant=decision_relevant,
+                active_observational=active_observational, active_safe=active_safe,
+                active_decision_relevant=active_decision, eligible_path2=eligible_path2,
+                fallbacks=fallbacks)
 
 
 def continual_schedule(seed):
@@ -112,7 +125,7 @@ def continual_stream(method, calibration, seed):
     policy = Controller(method, calibration)
     for i, family in enumerate(continual_schedule(seed)):
         policy.begin_episode()
-        outcome = run_episode(policy, DEV_REGIMES[family], seed + i, seed + 1000 + i)
+        outcome = run_episode(policy, DEV_REGIMES[family], *episode_seeds("dev_continual", seed, i))
         if i % 2 == 0:
             policy.finish_support(f"log-{i}")
         yield family, outcome
@@ -127,7 +140,7 @@ def transfer(job):
     for method in METHODS:
         warm = Controller(method, calibration)
         run_episode(warm, model, *support)
-        warm.finish_support("support")
+        proposal = warm.finish_support("support")
         if warm.library:
             warm.library.gate.reserve_test("test")
         warm.begin_episode()
@@ -136,7 +149,8 @@ def transfer(job):
         u0 = run_episode(cold, model, *test)
         u1 = run_episode(warm, model, *test)
         rows[method] = dict(cold=u0, warm=u1,
-                            diagnosis=warm.library.diagnostic if warm.library else None)
+                            diagnosis=warm.library.diagnostic if warm.library else None,
+                            ambiguity=proposal.payload.ambiguity if proposal else None)
     return family, rows
 
 
@@ -148,6 +162,11 @@ def summarize(results):
         ref = [r[REFERENCE] for r in results.values()]
         ticks = sum(r["ticks"] for r in warm)
         contacts = sum(r["collision"] for r in warm)
+        kinds = ("observational", "safe", "decision_relevant")
+        full_grid = {k: sum(r[k] for r in warm) for k in kinds}
+        active_set = {k: sum(r["active_" + k] for r in warm) for k in kinds}
+        eligible_path2 = sum(r["eligible_path2"] for r in warm)
+        executed_probes = sum(r["probes"] for r in warm)
         summary[name] = dict(
             U_0=mean(r["u"] for r in cold), U_1=mean(r["u"] for r in warm),
             Delta_total=mean(a["u"] - b["warm"]["u"] for a, b in zip(warm, ref)),
@@ -158,10 +177,13 @@ def summarize(results):
             shield_override_rate=sum(r["overrides"] for r in warm) / ticks,
             mean_certified_actions=sum(r["certified"] for r in warm) / ticks,
             infeasible_ticks=sum(r["infeasible"] for r in warm),
-            active_probes=sum(r["probes"] for r in warm),
+            fallback_ticks={source: sum(r["fallbacks"][source] for r in warm)
+                            for source in ("certified_backup", "minimum_risk")},
+            active_probes=executed_probes,
             ticks=ticks,
-            one_step_witness_ticks={kind: sum(r[kind] for r in warm)
-                                    for kind in ("observational", "safe", "decision_relevant")})
+            one_step_witness_ticks=dict(full_grid=full_grid, active_set=active_set,
+                                        eligible_path2=eligible_path2,
+                                        executed_probes=executed_probes))
     return summary
 
 
@@ -192,12 +214,15 @@ def main():
           f"zero-event upper 95% {p_upper(len(results)):.6f} (iid reference only)", file=sys.stderr)
     report = dict(reference=REFERENCE, streams=list(results), base_seed=BASE_SEED,
                   traffic_seed=TRAFFIC_SEED, n_cal=N_CAL, runtime_s=round(runtime, 3),
-                  calibration_policy="fixed shielded nominal, no adaptive-policy coverage claim",
+                  calibration_policy="fixed shielded nominal with backup, known-library prior "
+                                     f"({N_CAL} episodes per grid model), "
+                                     "no adaptive-policy coverage claim",
                   calibration_thresholds=thresholds, scale=scale,
                   paired_order=["cold", "warm"], diagnostics="warm test, six independent resets",
                   summary=summary, pairs={f: {m: [r["cold"]["u"], r["warm"]["u"]]
                                               for m, r in rows.items()} for f, rows in results.items()},
-                  diagnoses={f: rows[HEGEL]["diagnosis"] for f, rows in results.items()})
+                  diagnoses={f: rows[HEGEL]["diagnosis"] for f, rows in results.items()},
+                  ambiguity={f: rows[HEGEL]["ambiguity"] for f, rows in results.items()})
     payload = json.dumps(report, allow_nan=False)
     print(payload)
     if args.output:
