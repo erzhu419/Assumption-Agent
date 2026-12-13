@@ -194,8 +194,11 @@ def _failed_have(header, statement, body, result):
             prefix = body[:site.start].rstrip()
             if result.verified_prefix and not prefix.startswith(result.verified_prefix):
                 return
-            # This gate only proposes simple top-level extensions. Lean checks
-            # that destructuring preserves the context and leaves one goal.
+            # This gate only proposes simple top-level extensions. Reject any
+            # explicit premise-dropping tactic even when nested inside a block,
+            # and let Lean verify context preservation and a single goal.
+            if re.search(r"\b(?:clear|revert)\b", mask[:site.start]):
+                return
             for step in mask[:site.start].splitlines():
                 if not step or step[0].isspace():
                     continue

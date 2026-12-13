@@ -256,3 +256,21 @@ def test_invalid_tactics_rejected_before_lean(proof):
     result = scope.verify_whole_refutation(HEADER, POSITIVE, proof)
     assert not result.certified and result.action == "NONE" and result.checks == 0
     assert result.status == "invalid_input"
+
+
+def test_char_quote_before_multiline_string_rejected_before_lean():
+    prefix = "let s := ('\"', \"a\n b\").2"
+    result = scope.verify_subgoal_refutation(
+        HEADER, "theorem main_true : True := by sorry", prefix, "ok", "s.length = 6"
+    )
+    assert not result.certified and result.action == "NONE" and result.checks == 0
+    assert result.status == "invalid_input"
+
+
+def test_nested_clear_inside_classical_block_rejected():
+    from ha_hegel_b2.bprr import refute
+    stmt = "theorem main_true (n : ℕ) (h : n > 0) : n > 0 := by sorry"
+    body = "classical\n  clear h\nhave bad : n > 0 := by\n  omega\nexact bad"
+    orig = lean.verify_proof(HEADER, stmt, body)
+    iv = refute.attempt_subgoal_refutation(HEADER, stmt, body, orig)
+    assert not iv.certified and iv.action == "NONE" and iv.checks == 0

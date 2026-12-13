@@ -65,13 +65,20 @@ def _validated(text):
     return text
 
 
+_QUOTED_SCAN = re.compile(r"'(?:\\.|[^'\\\n\r])'|\"(?:\\.|[^\"\\])*\"|«[^»]*»|[\"«]", re.S)
+
+
 def _replay_fragment(text):
     # Replay adds indentation at two different depths. Reject quoted continuations
+    # (handling char literals like '"' first and failing closed on unmatched quotes)
     # before dedent/indent can change their contents. Ignore nested Lean comments.
     code = lean.mask_proof_text(text, literals=False)
-    for match in lean._LEXEME.finditer(code):
-        if match[0].startswith(('"', '«')) and ("\n" in match[0] or "\r" in match[0]):
-            raise ValueError("multiline quoted text cannot be reindented for replay")
+    for match in _QUOTED_SCAN.finditer(code):
+        tok = match[0]
+        if tok.startswith("'"):
+            continue
+        if tok in ('"', "«") or "\n" in tok or "\r" in tok:
+            raise ValueError("multiline or unclosed quoted text cannot be reindented for replay")
     return _validated(text)
 
 
