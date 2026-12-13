@@ -43,28 +43,52 @@ MAX_CONSECUTIVE_TRANSPORT_FAULTS = 2
 MAX_NEW_QUARANTINED_CELLS = 3
 
 _TRANSIENT = re.compile(
-    r"\b(?:502|503|504|bad gateway|service unavailable|gateway timeout|internal server error|"
-    r"stream disconnected|connection reset|econnreset|broken pipe|unexpected eof|eof occurred|"
-    r"tls handshake|connection closed before)\b", re.IGNORECASE)
+    r"(?<![a-z0-9])(?:502|503|504|bad gateway|service unavailable|gateway timeout|"
+    r"internal server error|stream disconnected|connection reset|econnreset|broken pipe|"
+    r"unexpected eof|eof occurred|tls handshake|connection closed before)(?![a-z0-9])",
+    re.IGNORECASE,
+)
 _FATAL = re.compile(
-    r"\b(?:401|403|429|unauthorized|forbidden|usage limit|rate limit|quota|insufficient|credits|"
-    r"billing|invalid_api_key|token expired|authentication|account|suspended|banned)\b", re.IGNORECASE)
+    r"(?<![a-z0-9])(?:401|403|429|unauthorized|forbidden|usage[\s_-]*limit(?:_reached)?|"
+    r"rate[\s_-]*limit(?:_exceeded)?|quota|insufficient|headroom|exhausted|credits|billing|"
+    r"invalid[\s_-]*api[\s_-]*key|token[\s_-]*expired|authentication|authorization|account|"
+    r"suspended|banned|limit[\s_-]*reached)(?![a-z0-9])",
+    re.IGNORECASE,
+)
 _TRANSIENT_PREFIX = "Transient post-route transport error (exit "
+_TRANSIENT_ERR_RE = re.compile(r"^Transient post-route transport error \(exit [1-9]\d*\): \S.*$", re.S)
 
 
 class ClassifiedTransientTransportError(RuntimeError):
     pass
 
 
-def _raise_exit_error(returncode, stderr):
-    # Classify the full stream. Only the diagnostic retained in the journal is bounded.
-    stderr_tail = " ".join(stderr.strip().split())[-400:]
-    if not client.cli._ROUTE.search(stderr) and "sufficient free headroom" in stderr:
-        raise RuntimeError("Router declined for insufficient free headroom")
-    if (client.cli._ROUTE.findall(stderr) == [client.ACCOUNT]
-            and _TRANSIENT.search(stderr) and not _FATAL.search(stderr)):
-        raise ClassifiedTransientTransportError(f"{_TRANSIENT_PREFIX}{returncode}): {stderr_tail}")
-    raise RuntimeError(f"Routed Codex CLI exited with status {returncode}: {stderr_tail}")
+def _decode_stream(data):
+    if data is None:
+        return ""
+    return data.decode("utf-8", errors="replace") if isinstance(data, (bytes, bytearray)) else str(data)
+
+
+def _tail(text):
+    return " ".join(text.strip().split())[-400:]
+
+
+def _raise_exit_error(returncode, stdout, stderr):
+    # Inspect both stdout JSONL and stderr for fatal markers; search transient
+    # markers strictly after confirmed routing to the pinned account.
+    stderr_tail = _tail(stderr)
+    stdout_tail = _tail(stdout)
+    combined = f"{stderr}\n{stdout}"
+    diag = stderr_tail or stdout_tail
+    route_matches = list(client.cli._ROUTE.finditer(stderr))
+    if not route_matches and "sufficient free headroom" in stderr:
+        raise RuntimeError(f"Router declined for insufficient free headroom: {diag}")
+    if (len(route_matches) == 1 and route_matches[0].group(1) == client.ACCOUNT
+            and not _FATAL.search(combined)):
+        post_route = stderr[route_matches[0].end():]
+        if _TRANSIENT.search(post_route) and not _FATAL.search(stderr_tail):
+            raise ClassifiedTransientTransportError(f"{_TRANSIENT_PREFIX}{returncode}): {stderr_tail}")
+    raise RuntimeError(f"Routed Codex CLI exited with status {returncode}: {diag}")
 
 
 def _classified_live_response(prompt: str, *, model: str = client.AB_MODEL,
@@ -108,6 +132,11 @@ def _classified_live_response(prompt: str, *, model: str = client.AB_MODEL,
                 except BaseException as exc:
                     client._stop_group(process)
                     if isinstance(exc, subprocess.TimeoutExpired):
+                        partial_out = _decode_stream(exc.output)
+                        partial_err = _decode_stream(exc.stderr)
+                        if _FATAL.search(f"{partial_err}\n{partial_out}"):
+                            diag = _tail(partial_err) or _tail(partial_out)
+                            raise RuntimeError(f"Codex CLI timed out after fatal diagnostic: {diag}") from None
                         raise TimeoutError("Codex CLI turn timed out") from None
                     raise
         finally:
@@ -115,9 +144,9 @@ def _classified_live_response(prompt: str, *, model: str = client.AB_MODEL,
                 signal.signal(signal.SIGTERM, prev_sigterm)
         elapsed = monotonic() - start
         if process.returncode:
-            _raise_exit_error(process.returncode, stderr)
+            _raise_exit_error(process.returncode, stdout, stderr)
         if client.cli._ROUTE.findall(stderr) != [client.ACCOUNT]:
-            raise RuntimeError(f"Codex CLI did not confirm routing to {client.ACCOUNT}")
+            raise RuntimeError(f"Codex CLI did not confirm routing to {client.ACCOUNT}: {_tail(stderr)}")
         message, usage = client.parse_cli_jsonl(stdout, last.read_bytes().decode("utf-8"))
     return client.LLMResponse(message, usage, elapsed)
 
@@ -229,9 +258,11 @@ class _Chain(cont1._Chain):
 
 
 def _allowed_error(error):
-    # A positive signal might have preceded the retained 400-character tail.
-    return isinstance(error, str) and (error == cont1._QUARANTINABLE_TIMEOUT
-                                      or (error.startswith(_TRANSIENT_PREFIX) and not _FATAL.search(error)))
+    # Require the exact classified exit format and reject any fatal keyword.
+    return isinstance(error, str) and (
+        error == cont1._QUARANTINABLE_TIMEOUT
+        or (bool(_TRANSIENT_ERR_RE.fullmatch(error)) and not _FATAL.search(error))
+    )
 
 
 def _match_turn(attempt, key):

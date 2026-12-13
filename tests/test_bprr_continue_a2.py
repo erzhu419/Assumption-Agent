@@ -901,7 +901,13 @@ def test_interrupted_commit_only_repairs_one_step(campaign, calls, monkeypatch, 
 
 @pytest.mark.parametrize("error", [
     "changed", "Codex CLI turn timed out ", "Routed Codex CLI exited with status 1: 502",
+    "Transient post-route transport error (exit nonsense",
+    "Transient post-route transport error (exit 0): 503",
+    "Transient post-route transport error (exit 1): ",
     "Transient post-route transport error (exit 1): 503 quota",
+    "Transient post-route transport error (exit 1): 503 insufficient_quota",
+    "Transient post-route transport error (exit 1): stream disconnected usage_limit_reached",
+    "Transient post-route transport error (exit 1): 503 headroom exhausted",
     "Transient post-route transport error (exit 1): 502 TOKEN EXPIRED",
     "Transient post-route transport error (exit 1): 401",
     "Transient post-route transport error (exit 1): 503",
@@ -924,7 +930,80 @@ def test_quarantine_reason_and_registry_anchor(campaign, calls, monkeypatch, err
     cp.save(path, record)
     cp.save(campaign.out / "cursor.json", runner._next(dict(calls[0], quarantine=record["quarantine"])))
     # A syntactically admissible replacement must still fail the host anchor.
-    expected = "registry" if error.endswith(": 503") else "Invalid transport quarantine receipt"
+    expected = ("registry" if error == "Transient post-route transport error (exit 1): 503"
+                else "Invalid transport quarantine receipt")
     with pytest.raises(ValueError, match=expected):
         campaign.run()
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize("stdout,stderr", [
+    ("", "[codex-router] routed to zl701465 (fixture)\nstream disconnected: usage_limit_reached"),
+    ("", "[codex-router] routed to zl701465 (fixture)\n503 insufficient_quota"),
+    ("", "[codex-router] routed to zl701465 (fixture)\n503 headroom exhausted"),
+    ("", "503 transient before routing\n[codex-router] routed to zl701465 (fixture)\nunknown failure"),
+    ('{"type":"turn.failed","error":{"message":"usage_limit_reached"}}\n',
+     "[codex-router] routed to zl701465 (fixture)\nstream disconnected"),
+])
+def test_strict_exit_classification_halts_on_compound_preroute_and_stdout_fatals(stdout, stderr):
+    with pytest.raises(RuntimeError) as exc:
+        c._raise_exit_error(1, stdout, stderr)
+    assert not isinstance(exc.value, c.ClassifiedTransientTransportError)
+
+
+def test_headroom_and_routing_mismatch_preserve_stderr_tail(tmp_path, monkeypatch):
+    with pytest.raises(RuntimeError, match="sufficient free headroom.*detail_42"):
+        c._raise_exit_error(1, "", "sufficient free headroom detail_42")
+
+    class FakeProc:
+        pid = 777777
+        returncode = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def communicate(self, *_args, **_kwargs):
+            return "", "[codex-router] routed to other (mismatch_tail_99)"
+
+    home = tmp_path / "zl"
+    home.mkdir()
+    (home / "auth.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(client, "_static_gate", lambda: None)
+    monkeypatch.setattr(client.cli, "_checked_catalog", lambda *a, **k: {"models": [{}]})
+    monkeypatch.setattr(client.cli, "_config_args", lambda *a, **k: [])
+    monkeypatch.setattr(client.cli, "_ACCOUNT_HOME", home)
+    monkeypatch.setattr(c.subprocess, "Popen", lambda *a, **k: FakeProc())
+    with pytest.raises(RuntimeError, match="mismatch_tail_99"):
+        c._classified_live_response("probe")
+
+
+def test_timeout_with_partial_fatal_stderr_raises_fatal_runtime_error(tmp_path, monkeypatch):
+    class FakeProc:
+        pid = 777778
+        returncode = 1
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def communicate(self, *_args, **_kwargs):
+            raise c.subprocess.TimeoutExpired(["codex"], client.TIMEOUT, output=b"", stderr=b"HTTP 429 rate_limit_exceeded")
+
+    home = tmp_path / "zl"
+    home.mkdir()
+    (home / "auth.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(client, "_static_gate", lambda: None)
+    monkeypatch.setattr(client.cli, "_checked_catalog", lambda *a, **k: {"models": [{}]})
+    monkeypatch.setattr(client.cli, "_config_args", lambda *a, **k: [])
+    monkeypatch.setattr(client.cli, "_ACCOUNT_HOME", home)
+    monkeypatch.setattr(client, "_stop_group", lambda proc: None)
+    monkeypatch.setattr(c.subprocess, "Popen", lambda *a, **k: FakeProc())
+    with pytest.raises(RuntimeError, match="fatal diagnostic.*429") as exc:
+        c._classified_live_response("probe")
+    assert not isinstance(exc.value, (TimeoutError, c.ClassifiedTransientTransportError))
+
