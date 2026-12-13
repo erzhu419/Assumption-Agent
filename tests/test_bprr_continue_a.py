@@ -333,11 +333,14 @@ def test_exact_dispatch_order_debits_and_combined_report(campaign, monkeypatch):
     assert (gap["file"], gap["ordinal"], gap["fragment_calls"], gap["lost_pending_calls"]) == (
         "008-01.json", 53, 0, 1)
     bounds = report["sensitivity_bounds_32"]
-    assert bounds["problems"] == 32 and bounds["scenarios"] == 3
-    assert bounds["rates"]["01"] == dict(proved=[31/32, 1], certified_refuted=[0, 1/32])
+    assert bounds["problems"] == 32 and bounds["scenarios"] == 2
+    assert bounds["rates"]["01"] == dict(proved=[31/32, 1], certified_refuted=[0, 0])
     assert bounds["contrasts"]["01 vs 00"] == dict(
         proved=dict(wins=[0, 0], losses=[0, 1], mean_delta=[-1/32, 0]),
-        certified_refuted=dict(wins=[0, 1], losses=[0, 0], mean_delta=[0, 1/32]))
+        certified_refuted=dict(wins=[0, 0], losses=[0, 0], mean_delta=[0, 0]))
+    assert bounds["contrasts"]["11 vs Stop-at-2"] == dict(
+        proved=dict(wins=[0, 0], losses=[0, 0], mean_delta=[0, 0]),
+        certified_refuted=dict(wins=[0, 0], losses=[0, 0], mean_delta=[0, 0]))
     monkeypatch.setattr(runner, "_request", forbidden)
     with pytest.raises(ValueError, match="already completed"):
         run_live()
@@ -380,14 +383,19 @@ def test_fragment_quarantined_once_then_resume(campaign, monkeypatch):
     assert (a["completed_calls"], a["fragment_calls"], a["lost_pending_calls"]) == (148, 1, 2)
     assert a["total_dispatched_calls"] == 151
     bounds = report["sensitivity_bounds_32"]
-    assert bounds["scenarios"] == 9
+    # Both 008-01 and 008-10 are on a proved theorem (008-00/008-11 proved) -> 2 * 2 = 4 feasible scenarios.
+    assert bounds["scenarios"] == 4
+    assert bounds["rates"]["10"]["certified_refuted"] == [0, 0]
+    assert bounds["rates"]["01"]["certified_refuted"] == [0, 0]
     assert bounds["contrasts"]["11 vs 10"] == dict(
         proved=dict(wins=[0, 1], losses=[0, 0], mean_delta=[0, 1/32]),
-        certified_refuted=dict(wins=[0, 0], losses=[0, 1], mean_delta=[-1/32, 0]))
+        certified_refuted=dict(wins=[0, 0], losses=[0, 0], mean_delta=[0, 0]))
+    assert "11 vs Stop-at-2" in bounds["contrasts"]
+    assert "Stop-at-2" in bounds["rates"]
 
 
 def test_multiple_gaps_paired_bounds_and_truncated_baseline(campaign, monkeypatch):
-    # Both 11 and 00 are unknown on row 9. Its 01 is a certified refutation.
+    # Row 9 is a false theorem: 10 fails all 4 turns, 01 certifies refutation, 11 and 00 are quarantined.
     def respond(text, **kwargs):
         key = pending()
         cell = key["theorem_id"], key["arm"]
@@ -395,6 +403,8 @@ def test_multiple_gaps_paired_bounds_and_truncated_baseline(campaign, monkeypatc
             raise RuntimeError("Routed Codex CLI exited with status 1")
         if cell == (rows[8]["id"], "01"):
             return reply("```lean-refute\ntrivial\n```")
+        if cell == (rows[8]["id"], "10"):
+            return reply("skip")
         if cell == (rows[9]["id"], "00") and key["turn"] <= 2:
             return reply("skip")
         return reply()
@@ -413,21 +423,46 @@ def test_multiple_gaps_paired_bounds_and_truncated_baseline(campaign, monkeypatc
     assert observed["00"]["proved"] == observed["Stop-at-2"]["n"] == 31
     assert observed["Stop-at-2"]["proved"] == 30 and observed["01"]["certified_refuted"] == 1
     bounds = report["sensitivity_bounds_32"]
-    assert bounds["scenarios"] == 27
+    # Row 8 (proved siblings): 01 in {(0,0),(1,0)} -> 2.
+    # Row 9 (refuted sibling 01): 00 in {((0,0),(0,0))} -> 1; 11 in {(0,0),(0,1)} -> 2. Total = 4.
+    assert bounds["scenarios"] == 4
     assert bounds["rates"] == {
-        "00": dict(proved=[31/32, 1], certified_refuted=[0, 1/32]),
-        "10": dict(proved=[1, 1], certified_refuted=[0, 0]),
-        "01": dict(proved=[30/32, 31/32], certified_refuted=[1/32, 2/32]),
-        "11": dict(proved=[31/32, 1], certified_refuted=[0, 1/32])}
-    either = dict(wins=[0, 1], losses=[0, 1], mean_delta=[-1/32, 1/32])
+        "00": dict(proved=[31/32, 31/32], certified_refuted=[0, 0]),
+        "10": dict(proved=[31/32, 31/32], certified_refuted=[0, 0]),
+        "01": dict(proved=[30/32, 31/32], certified_refuted=[1/32, 1/32]),
+        "11": dict(proved=[31/32, 31/32], certified_refuted=[0, 1/32]),
+        "Stop-at-2": dict(proved=[30/32, 30/32], certified_refuted=[0, 0])}
     up = dict(wins=[0, 1], losses=[0, 0], mean_delta=[0, 1/32])
-    down = dict(wins=[0, 0], losses=[0, 1], mean_delta=[-1/32, 0])
+    zero = dict(wins=[0, 0], losses=[0, 0], mean_delta=[0, 0])
     assert bounds["contrasts"] == {
-        "11 vs 10": dict(proved=down, certified_refuted=up),
-        "11 vs 00": dict(proved=either, certified_refuted=either),
-        "10 vs 00": dict(proved=up, certified_refuted=down),
-        "01 vs 00": dict(proved=dict(wins=[0, 0], losses=[0, 2], mean_delta=[-2/32, 0]),
-                         certified_refuted=dict(wins=[0, 2], losses=[0, 0], mean_delta=[0, 2/32]))}
+        "11 vs 10": dict(proved=zero, certified_refuted=up),
+        "11 vs 00": dict(proved=zero, certified_refuted=up),
+        "10 vs 00": dict(proved=zero, certified_refuted=zero),
+        "01 vs 00": dict(proved=dict(wins=[0, 0], losses=[0, 1], mean_delta=[-1/32, 0]),
+                         certified_refuted=dict(wins=[1, 1], losses=[0, 0], mean_delta=[1/32, 1/32])),
+        "11 vs Stop-at-2": dict(proved=dict(wins=[1, 1], losses=[0, 0], mean_delta=[1/32, 1/32]),
+                                certified_refuted=up)}
+
+
+def test_readonly_parent_lock_does_not_create_missing_lock_and_locks_readonly(tmp_path):
+    parent = tmp_path / "ro_parent"
+    parent.mkdir()
+    with pytest.raises(ValueError, match="run.lock"):
+        with cont._readonly_parent_lock(parent):
+            pass
+    assert not (parent / "run.lock").exists()
+    lock_file = parent / "run.lock"
+    lock_file.write_text("", encoding="utf-8")
+    lock_file.chmod(0o444)
+    parent.chmod(0o555)
+    try:
+        with cont._readonly_parent_lock(parent):
+            with pytest.raises(BlockingIOError):
+                with cont._readonly_parent_lock(parent):
+                    pass
+    finally:
+        parent.chmod(0o755)
+        lock_file.chmod(0o644)
 
 
 @pytest.mark.parametrize("failures", [{1, 2}, {1, 3, 5, 7, 9}])

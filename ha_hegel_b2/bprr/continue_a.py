@@ -7,14 +7,17 @@ fragments, and quarantined calls count only the unanswered turns.
 """
 
 import argparse
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, dataclass
+import fcntl
 from hashlib import sha256
 from itertools import product
 import json
 from math import fsum
+import os
 from pathlib import Path
 import re
+import stat
 
 from .. import checkpoint as cp, lean_preflight
 from . import client, metrics, panels, runner
@@ -39,6 +42,27 @@ _FATAL = ("insufficient free headroom", "unavailable", "did not confirm routing"
 def _regular(path):
     if path.is_symlink() or not path.is_file() or path.stat().st_nlink != 1:
         raise ValueError(f"Missing file or unexpected alias: {path.name}")
+
+
+@contextmanager
+def _readonly_parent_lock(directory):
+    if not directory.is_dir() or directory.absolute() != directory.resolve():
+        raise ValueError("Missing or aliased parent directory")
+    path = directory / "run.lock"
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError as exc:
+        raise ValueError("Missing or aliased parent run.lock") from exc
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ValueError("Unexpected parent run.lock or alias")
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        for entry in directory.iterdir():
+            _regular(entry)
+        yield
+    finally:
+        os.close(fd)
 
 
 def _jobs(directory, rows):
@@ -384,24 +408,63 @@ def _include(bounds, name, value):
     bounds[name] = [min(low, value), max(high, value)]
 
 
-def _sensitivity(rows, gaps, ids):
-    """Enumerate joint binary endpoints only. Hypotheses never enter the cost ledger."""
+def _feasible_gap_choices(gap, sibling_proved, sibling_refuted):
+    arm = gap["arm"]
+    if arm == "00":
+        choices = [((0, 0), (0, 0))]
+        if not sibling_refuted:
+            choices.append(((1, 0), (0, 0)))
+            if gap["fragment_calls"] < 2:
+                choices.append(((1, 0), (1, 0)))
+        return [(("00", o0), ("Stop-at-2", os2)) for o0, os2 in choices]
+    outcomes = [(0, 0)]
+    if not sibling_refuted:
+        outcomes.append((1, 0))
+    if arm[1] == "1" and not sibling_proved:
+        outcomes.append((0, 1))
+    return [((arm, o),) for o in outcomes]
+
+
+def _sensitivity(rows, stop, gaps, ids):
+    """Enumerate arm- and soundness-feasible endpoints only. Hypotheses never enter the cost ledger."""
     fields = ("proved", "certified_refuted")
-    pairs = (("11", "10"), ("11", "00"), ("10", "00"), ("01", "00"))
-    rates = {arm: {} for arm in panels.ARMS}
+    arms = (*panels.ARMS, "Stop-at-2")
+    pairs = (("11", "10"), ("11", "00"), ("10", "00"), ("01", "00"), ("11", "Stop-at-2"))
+    rates = {arm: {} for arm in arms}
     contrasts = {f"{x} vs {y}": {k: {} for k in fields} for x, y in pairs}
-    outcomes = {(r["id"], r["arm"]): (r["proved"], r["certified_refuted"]) for r in rows}
-    missing = [(q["theorem_id"], q["arm"]) for q in gaps]
+    outcomes = {(r["id"], r["arm"]): (r["proved"], r["certified_refuted"]) for r in (*rows, *stop)}
+    proved_ids = {r["id"] for r in rows if r["proved"]}
+    refuted_ids = {r["id"] for r in rows if r["certified_refuted"]}
+    if proved_ids & refuted_ids:
+        raise ValueError("Contradictory proved and certified_refuted verdicts on the same theorem")
+    gap_choices = [
+        (q["theorem_id"], _feasible_gap_choices(q, q["theorem_id"] in proved_ids,
+                                                q["theorem_id"] in refuted_ids))
+        for q in gaps
+    ]
     scenarios = 0
-    for assumed in product(((0, 0), (1, 0), (0, 1)), repeat=len(missing)):
+    for assignment in product(*(choices for _, choices in gap_choices)):
+        # Enforce theorem-level soundness jointly across multiple gaps on the same theorem.
+        trial = dict(outcomes)
+        consistent = True
+        for (tid, _), entries in zip(gap_choices, assignment, strict=True):
+            for arm, val in entries:
+                trial[tid, arm] = val
+        for tid in {t for t, _ in gap_choices}:
+            t_proved = any(trial[tid, a][0] for a in panels.ARMS)
+            t_refuted = any(trial[tid, a][1] for a in panels.ARMS)
+            if t_proved and t_refuted:
+                consistent = False
+                break
+        if not consistent:
+            continue
         scenarios += 1
-        outcomes.update(zip(missing, assumed, strict=True))
         for i, field in enumerate(fields):
-            for arm in panels.ARMS:
-                count = sum(outcomes[t, arm][i] for t in ids)
+            for arm in arms:
+                count = sum(trial[t, arm][i] for t in ids)
                 _include(rates[arm], field, count / len(ids))
             for x, y in pairs:
-                delta = [outcomes[t, x][i] - outcomes[t, y][i] for t in ids]
+                delta = [trial[t, x][i] - trial[t, y][i] for t in ids]
                 bounds = contrasts[f"{x} vs {y}"][field]
                 _include(bounds, "wins", delta.count(1))
                 _include(bounds, "losses", delta.count(-1))
@@ -481,7 +544,7 @@ def summarize_continued(parent_records, cont_records, *, parent_pending, new_dis
     return dict(stage="a", complete_problem_ids=[i for i in ids if i not in incomplete],
                 incomplete_problem_ids=[i for i in ids if i in incomplete], complete_paired=paired,
                 observed_all_completed_cells=by_arm, quarantined=gaps, accounting=accounting,
-                sensitivity_bounds_32=_sensitivity(rows, gaps, ids))
+                sensitivity_bounds_32=_sensitivity(rows, stop, gaps, ids))
 
 
 def run(out_dir, *, mode="mock", approved_commit=None, parent_dir=None):
@@ -502,10 +565,7 @@ def run(out_dir, *, mode="mock", approved_commit=None, parent_dir=None):
             or any(directory.resolve().is_relative_to(p.resolve()) for p in protected)):
         raise ValueError("Refusing an aliased or protected output directory")
     with runner._live_account_lock("zl701465") if live else nullcontext():
-        if live:
-            # _locked opens in append mode. It must never create a missing parent lock.
-            _regular(parent / "run.lock")
-        parent_lock = runner._locked(parent) if live else nullcontext()
+        parent_lock = _readonly_parent_lock(parent) if live else nullcontext()
         with parent_lock, runner._locked(directory):
             if live:
                 _check_parent_registry()
