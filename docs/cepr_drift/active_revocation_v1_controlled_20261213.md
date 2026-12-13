@@ -188,6 +188,12 @@ The [archive manifest](r11_archive_manifest_20261213.json) pins G0 (`0a5af4bb2`)
 
 The [permanent tests](../../tests/cepr_drift/test_r12_obligations.py) add 12 cases to the previous 48. The new rows are a partial’s `keywords`, an earlier view’s validation row and a function’s `__kwdefaults__`. For each binding, the caller changed the ban from `b1` to `b2` after construction or after admission. In both exhaustive and local replay, the receipt stayed intact, the verifier rejected `b1` and accepted `b2`, and the authorized repair result kept `b0`. Changing the retained row itself changed the verifier’s answer and binding digest and invalidated the receipt.
 
+**Round 14 verification against `860230e72`.** The [Round 13 reproducer](../../tests/cepr_drift/test_r13_context_alias.py) failed twice and passed twice at the review pin. In both replay modes, reusing the caller’s row before admission let a verifier bound to a `CaseContext` accept `b1` while the intact receipt still recorded the ban. All four cases now pass. The engine declines this unsupported binding at admission with an infrastructure error, no execution authorization, no obligations and no anchors.
+
+Only exact `EpisodePublicView`, `ObservableContext` and `VerifierVerdict` instances use the value path. Construction follows their attribute dictionaries. Admission copies nested data and callbacks with the same memo as the challenge rows. The binding digest includes the concrete type and all attributes. Non-callable subclasses are declined, including slotted instances and bound method owners. Callable subclasses undergo the ordinary method, class data, descriptor, slot and metaclass checks. The walk recognizes Python’s generated frozen write guards and preserves the constructor’s default-factory marker by identity.
+
+The [additional regressions](../../tests/cepr_drift/test_r12_obligations.py) exercise 24 supported and 20 declined cases across both mutation timings and both replay modes. Supported bindings kept the original `b1` ban, accepted `b2` and retained `b0` on repair. Tampering with the retained row changed the verifier’s answer and digest and invalidated the receipt. Two further checks distinguish equal attribute dictionaries across the three types and reject unsupported callable subclass owners.
+
 **Admission boundary.** Admission and binding checks reject custom descriptors, writable properties, custom metaclasses, opaque state, explicit base calls that bypass rebinding, and unowned type or module references. They reject star imports, relative imports and local imports outside the standard library and CEPR, with one exception for OR-Tools `cp_model` in `cepr_drift.suites.op_plan.solve_jssp_cpsat`. For callbacks outside CEPR, the checks also reject specific dynamic ambient lookups such as `__import__`, `eval`, `exec`, `globals`, `getattr`, `sys` and `importlib`. The bytecode check covers nested functions and conservatively rejects attributes with restricted module names, even on ordinary objects.
 
 Full isolation of arbitrary untrusted Python requires an external process boundary. Active preflight runs wheel code in isolated Python subprocesses and warehouse diagnostics in separate worker processes.
@@ -212,17 +218,17 @@ The five-arm masked check covered 4,320 decisions. The forced indexed reference 
 
 The resolver verified 205 references to 192 distinct artifacts, including 187 wheelhouse files and five pip-cached dependencies (`idna 3.20`, `six 1.16.0`, `zipp 4.1.2`, `pytz 2022.1` and `typing-extensions 4.15.0`). For three excluded wheels with no normalized registry license, the manifest retains the wheel declarations. It also lists all 25 warehouse roots. The local CPython 3.10.12 binary matched all 85 release environment locks. The observed host was an AMD Ryzen 9 7945HX on Linux/WSL2. The recorded benchmark pins one logical CPU. Its historical hardware identity lacks independent attestation.
 
-A separate count from the frozen report matched the fork, transition and decision totals for all 24 arms and ablations. Recomputed digests matched all 38 files listed in the manifest, all 10 report sections, the 23,941-member journal and receipt tree, and all 385 cache and index records. The historical cost, selection and outcome records remain unchanged. **G4 FAIL (31/37 checks passed) and G5 FAIL (10/15 checks passed).**
+A separate count from the frozen report matched the fork, transition and decision totals for all 24 arms and ablations. Recomputed digests matched all 40 files listed in the manifest, all 10 report sections, the 23,941-member journal and receipt tree, and all 385 cache and index records. The historical cost, selection and outcome records remain unchanged. **G4 FAIL (31/37 checks passed) and G5 FAIL (10/15 checks passed).**
 
 **Offline verification.** Start in the checkout root with the frozen workflow archive and listed local caches available. The default verifier reconstructs the canonical JSON in memory, requires byte equality with the existing manifest and checks the [SHA-256 checksum](r11_archive_manifest_20261213.sha256) when present. It fails on drift without changing either file. Only the full `--write-manifest` option stages and atomically replaces each file after a divergence-free replay. Both `--w` and `--write` exit with code 2 before staging. The checksum records local integrity. No external signing key was available, and the manifest has no PGP signature.
 
 The receipt below also appears in `reconstruction.isolated_verification`. It records the local `env -i` run with the system interpreter and `-I`. Python ignored `PYTHONPATH` and user-site imports. The verifier read installed distribution metadata from the user and system sites to check all 18 locked test package names and versions. It did not import those packages or attest their code bytes. This verifies reconstruction on the recorded host with its offline inputs. It gives no independent attestation of the original machine or fresh timing. The manifest separates source-only tests from archive-dependent checks. Historical R127 totals require their separate archive.
 
-The Round 13b manifest SHA-256 is `44e58ffeae6e09f44270215ab9f27325c630ea4539d09f2a6b281be411d1f1b1`. Only the entries for `cepr_drift/types.py` and `tests/cepr_drift/test_r12_obligations.py` changed from the Round 13 manifest. The isolated run preserved the bytes, modification times and inodes of the manifest and checksum.
+The Round 14 manifest SHA-256 is `a9d663ca223244798d5e77ce3995d64fa5b68ba56257fd674023d575b992a87b`. Three existing hashes changed for `cepr_drift/types.py`, `scripts/cepr_drift/r11_archive.py` and `tests/cepr_drift/test_r12_obligations.py`. The manifest adds the Round 13 attachment and its permanent copy. Reconstruction checks their byte equality and includes the permanent test in the source-only command. All other manifest entries match the Round 13b archive. The isolated run matched the embedded output and preserved the bytes, modification times and inodes of the manifest and checksum.
 
 ### Verbatim verification output
 
-The two broad suites passed 330 and 205 tests (535 total), including the 12 new verifier cases. The focused run, individual attachments, resume repeats and closeout checks overlap the broad suites. Fourteen additional development-port controls passed. The permanent Round 11 and Round 12 tests each matched their attachments byte for byte. The [working-tree receipt](r11_closeout_git_20261213.txt) records the comparisons and protected-file hashes.
+The two broad suites passed 380 and 205 tests (585 total), including the four Round 13 cases and 46 additional verifier controls. The focused run, individual attachments, resume repeats and closeout checks overlap the broad suites. Fourteen additional development-port controls passed. The permanent Round 11, 12 and 13 tests each matched their attachments byte for byte. The [working-tree receipt](r11_closeout_git_20261213.txt) records the comparisons and protected-file hashes.
 
 ```text
 $ python3 scripts/cepr_drift/verify_r11_closeout.py --write-manifest
@@ -242,37 +248,44 @@ Wrote docs/cepr_drift/r11_archive_manifest_20261213.json and checksum
 ```
 
 ```text
-$ python3 -m pytest -q tests/cepr_drift/test_r12_obligations.py -k "partial_keywords or kwdefaults or earlier_view" --tb=short
-............                                                             [100%]
-12 passed, 135 deselected in 1.34s
+$ python3 -m pytest -q tests/cepr_drift/test_r12_obligations.py -k "exact_context or exact_verdict or callable_ or owned_value_digest" --tb=short
+..............................................                           [100%]
+46 passed, 147 deselected in 0.67s
+```
+
+```text
+$ python3 -m pytest -q workflow/03_diagnosis/batch_013_r13_exit_p0_closeout/attachments/test_cepr_r13_context_alias.py --tb=short
+....                                                                     [100%]
+4 passed in 0.41s
 ```
 
 ```text
 $ python3 -m pytest -q workflow/03_diagnosis/batch_012_r12_final_closeout/attachments/test_cepr_r12_exit.py --tb=short
 ..................                                                       [100%]
-18 passed in 1.47s
+18 passed in 0.55s
 ```
 
 ```text
 $ python3 -m pytest -q workflow/03_diagnosis/batch_011_r11_active_revocation_v1/attachments/test_cepr_r11_closure.py --tb=short
 ................                                                         [100%]
-16 passed in 3.02s
+16 passed in 3.19s
 ```
 
 ```text
 $ python3 -m pytest -q workflow/03_diagnosis/batch_009_r127_withdrawal_factorization/attachments/test_r10_safety.py
 ..........                                                               [100%]
-10 passed in 1.11s
+10 passed in 0.42s
 ```
 
 ```text
-$ python3 -m pytest -q --import-mode=importlib tests/cepr_drift/test_r12_exit.py tests/cepr_drift/test_r11_closure.py workflow/03_diagnosis/batch_009_r127_withdrawal_factorization/attachments/test_r10_safety.py tests/cepr_drift/test_r10_safety.py tests/cepr_drift/test_r10_global_parity.py tests/cepr_drift/test_r12_obligations.py tests/cepr_drift/test_r11_closeout.py tests/cepr_drift/test_hard_safety_refutation_and_twin_blanket.py tests/cepr_drift/test_benchmark.py
-........................................................................ [ 21%]
-........................................................................ [ 43%]
-........................................................................ [ 65%]
-........................................................................ [ 87%]
-..........................................                               [100%]
-330 passed in 302.20s (0:05:02)
+$ python3 -m pytest -q --import-mode=importlib tests/cepr_drift/test_r13_context_alias.py tests/cepr_drift/test_r12_exit.py tests/cepr_drift/test_r11_closure.py workflow/03_diagnosis/batch_009_r127_withdrawal_factorization/attachments/test_r10_safety.py tests/cepr_drift/test_r10_safety.py tests/cepr_drift/test_r10_global_parity.py tests/cepr_drift/test_r12_obligations.py tests/cepr_drift/test_r11_closeout.py tests/cepr_drift/test_hard_safety_refutation_and_twin_blanket.py tests/cepr_drift/test_benchmark.py
+........................................................................ [ 18%]
+........................................................................ [ 37%]
+........................................................................ [ 56%]
+........................................................................ [ 75%]
+........................................................................ [ 94%]
+....................                                                     [100%]
+380 passed in 90.00s (0:01:29)
 ```
 
 ```text
@@ -280,38 +293,38 @@ $ python3 -m pytest -q tests/cepr_drift/test_r11_phase0_contracts.py tests/cepr_
 ........................................................................ [ 35%]
 ........................................................................ [ 70%]
 .............................................................            [100%]
-205 passed in 179.13s (0:02:59)
+205 passed in 64.74s (0:01:04)
 ```
 
 ```text
 $ for i in {1..5}; do echo "Run $i"; python3 -m pytest -q tests/cepr_drift/test_r11_runtime.py -k "partial_resume or resume" || exit 1; done
 Run 1
 ..                                                                       [100%]
-2 passed, 33 deselected in 6.51s
+2 passed, 33 deselected in 4.76s
 Run 2
 ..                                                                       [100%]
-2 passed, 33 deselected in 5.55s
+2 passed, 33 deselected in 3.50s
 Run 3
 ..                                                                       [100%]
-2 passed, 33 deselected in 6.13s
+2 passed, 33 deselected in 3.70s
 Run 4
 ..                                                                       [100%]
-2 passed, 33 deselected in 7.22s
+2 passed, 33 deselected in 3.86s
 Run 5
 ..                                                                       [100%]
-2 passed, 33 deselected in 6.77s
+2 passed, 33 deselected in 3.66s
 ```
 
 ```text
 $ python3 -m pytest -q tests/cepr_drift/test_r11_release.py tests/cepr_drift/test_r11_warehouse.py -k "prefix_admissions_are_replayable or rpc_request_reply or public_prediction_shortcut or actual_adaptive_path or no_confirmation_shortcut or fresh_forks_shared_counter or terminal_return_is_durable"
 ..............                                                           [100%]
-14 passed, 42 deselected in 5.32s
+14 passed, 42 deselected in 2.26s
 ```
 
 ```text
 $ python3 -m pytest -q tests/cepr_drift/test_r11_closeout.py
 ............                                                             [100%]
-12 passed in 0.34s
+12 passed in 0.28s
 ```
 
 ```text

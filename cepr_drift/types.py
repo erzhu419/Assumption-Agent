@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from contextvars import ContextVar
 from copy import copy, deepcopy
-from dataclasses import InitVar, dataclass, field, replace
+from dataclasses import InitVar, _HAS_DEFAULT_FACTORY, dataclass, field, replace
 import dis
 from functools import lru_cache, partial
 import hashlib
@@ -658,11 +658,11 @@ _CP_MODEL = "ortools.sat.python.cp_model"
 
 
 def _is_cepr_module(name):
-    return isinstance(name, str) and name.partition(".")[0] == "cepr_drift"
+    return type(name) is str and name.partition(".")[0] == "cepr_drift"
 
 
 def _implementation_module(name):
-    root = name.partition(".")[0] if isinstance(name, str) else None
+    root = name.partition(".")[0] if type(name) is str else None
     return root in sys.stdlib_module_names or root == "cepr_drift"
 
 
@@ -705,18 +705,18 @@ def _global_names(func):
 
 def _implementation(value, *, allow_ambient=False):
     """Code shared by verifiers, excluding methods bound to data such as dict.get."""
-    if isinstance(value, BuiltinFunctionType):
+    if type(value) is BuiltinFunctionType:
         owner = value.__self__
         # Aliases need the same check as direct loads. open is bound to _io.
         if not allow_ambient and value.__name__ in _AMBIENT_BUILTINS:
             return False
         return owner is None or owner is sys.modules["builtins"] or (
-            isinstance(owner, (type, ModuleType)) and _implementation(owner, allow_ambient=allow_ambient))
-    if isinstance(value, ModuleType):
+            type(owner) in (type, ModuleType) and _implementation(owner, allow_ambient=allow_ambient))
+    if type(value) is ModuleType:
         name = value.__name__
         return (_implementation_module(name) and sys.modules.get(name) is value
                 and (allow_ambient or name.partition(".")[0] not in _AMBIENT_MODULES))
-    if isinstance(value, type):
+    if type(value) is type:
         if value.__module__ == "builtins":
             return True
         # Exclude schema metadata and copyreg's slot-name cache, which
@@ -726,7 +726,9 @@ def _implementation(value, *, allow_ambient=False):
             for base in value.__mro__ for name, item in vars(base).items()
             if name not in ("__annotations__", "__dataclass_fields__", "__slotnames__")
         )
-    return value is Mapping or value is replace
+    # Generated dataclass constructors compare this singleton by identity.
+    # Their actual default factories still go through the ordinary binding walk.
+    return value is Mapping or value is replace or value is _HAS_DEFAULT_FACTORY
 
 
 def _reject_unowned_reference(value):
@@ -747,16 +749,21 @@ def _function_data(check):
         value = namespace[name]
         if _implementation(value, allow_ambient=allow_ambient):
             continue
+        # An inherited view constructor calls this walk itself. Its snapshot
+        # implementation is shared, while the view's callbacks are bound below.
+        if (value is _snapshot_challenge
+                and check.__code__ is EpisodePublicView.__post_init__.__code__):
+            continue
         # The pinned CP-SAT solver, scope/cost instrumentation and input-keyed
         # caches are execution services shared with the running engine.
         if ((check.__module__, check.__name__) == _CPSAT_SOLVER
-                and name == "cp_model" and isinstance(value, ModuleType)
+                and name == "cp_model" and type(value) is ModuleType
                 and value is sys.modules.get(_CP_MODEL)):
             continue
-        if isinstance(value, ContextVar) and check.__module__ in (
+        if type(value) is ContextVar and check.__module__ in (
                 "cepr_drift.suites", "cepr_drift.suites.op_plan"):
             continue
-        if isinstance(value, type(_validate_code_dependencies)) and (check.__module__, name) in {
+        if type(value) is type(_validate_code_dependencies) and (check.__module__, name) in {
             ("cepr_drift.blanket", "_cached_ast_edges"), ("cepr_drift.suites.op_plan", "_proved_shop_optimum")
         }:
             continue
@@ -784,8 +791,12 @@ def _class_bindings(owner):
     for cls in bases:
         if type(cls) is not type:
             raise VerifierBindingError("Custom verifier metaclass is not supported")
-    if isinstance(owner, EpisodePublicView):
+    if type(owner) in _OWNED_VALUE_TYPES:
         return
+    value_subclass = any(cls in _OWNED_VALUE_TYPES for cls in bases[1:])
+    if value_subclass and not callable(owner):
+        # A bound method can otherwise bring in a non-callable subclass as self.
+        raise VerifierBindingError("Unsupported verifier binding")
     seen = set()
     for cls in bases:
         for name, method in vars(cls).items():
@@ -804,6 +815,15 @@ def _class_bindings(owner):
                 if not _implementation(method):
                     yield name, method, None
                 continue
+            # Frozen dataclasses generate write guards that capture their own
+            # class for super(). Keep user methods and class data in the walk.
+            if (value_subclass and name in ("__setattr__", "__delattr__")
+                    and "__dataclass_fields__" in vars(cls)):
+                guard = vars(ObservableContext)[name].__code__
+                code = method.__code__
+                if (code.co_code == guard.co_code and code.co_names == guard.co_names
+                        and code.co_freevars == guard.co_freevars):
+                    continue
             # Explicit Base.method(self) and super() can bypass the owned
             # overrides. Do not certify a method graph we cannot redirect.
             if (any(cell.cell_contents is base for _, cell in _input_cells(method) for base in bases)
@@ -864,7 +884,7 @@ def _snapshot_challenge(cases, verifier, *, admitting=False):
         if isinstance(value, MethodType):
             return (aliases_case(value.__func__, seen)
                     or aliases_case(value.__self__, seen, owner=True))
-        if isinstance(value, EpisodePublicView):
+        if type(value) in _OWNED_VALUE_TYPES:
             return aliases_case(vars(value), seen)
         if (owner or callable(value)) and not isinstance(value, (type, ModuleType)):
             # A bound method's instance need not itself be callable.
@@ -892,7 +912,7 @@ def _snapshot_challenge(cases, verifier, *, admitting=False):
             _reject_unowned_reference(value)
         if (not admitting or isinstance(value, FunctionType)) and not aliases_case(value, owner=owner):
             return value
-        if owner or callable(value) or isinstance(value, EpisodePublicView):
+        if owner or callable(value) or type(value) in _OWNED_VALUE_TYPES:
             return rebind(value)
         # deepcopy alone shares functions inside dispatch tables.
         if type(value) is dict:
@@ -905,8 +925,6 @@ def _snapshot_challenge(cases, verifier, *, admitting=False):
             result = type(value)(map(bind, value))
             memo[id(value)] = result
             return result
-        if isinstance(value, (VerifierVerdict, ObservableContext)):
-            return deepcopy(value, memo)
         if admitting and type(value) not in (str, bool, int, float, type(None)):
             raise VerifierBindingError("Unsupported verifier binding")
         return value
@@ -983,11 +1001,13 @@ def verifier_binding_sha256(verifier):
 
     def data(value):
         if _implementation(value):
-            if isinstance(value, ModuleType):
+            if value is _HAS_DEFAULT_FACTORY:
+                return ["dataclasses", "default_factory"]
+            if type(value) is ModuleType:
                 return ["module", value.__name__]
             return ["code", value.__module__, value.__qualname__]
         _reject_unowned_reference(value)
-        if callable(value) or isinstance(value, EpisodePublicView):
+        if callable(value) or type(value) in _OWNED_VALUE_TYPES:
             return state(value)
         if type(value) in (list, tuple):
             return [type(value).__name__, list(map(data, value))]
@@ -995,8 +1015,6 @@ def verifier_binding_sha256(verifier):
             return ["dict", [[data(k), data(v)] for k, v in value.items()]]
         if type(value) in (set, frozenset):
             return [type(value).__name__, sorted(map(data, value))]
-        if isinstance(value, (VerifierVerdict, ObservableContext)):
-            return [type(value).__name__, data(vars(value))]
         if type(value) in (str, bool, int, float, type(None)):
             return value
         raise VerifierBindingError("Unsupported verifier binding")
@@ -1007,6 +1025,8 @@ def verifier_binding_sha256(verifier):
         if id(check) in visited:
             return ["ref", visited[id(check)]]
         visited[id(check)] = len(visited)
+        if type(check) in _OWNED_VALUE_TYPES:
+            return [type(check).__qualname__, data(vars(check))]
         if isinstance(check, FunctionType):
             inputs = {name: data(cell.cell_contents) for name, cell in _input_cells(check)}
             return [inputs, list(map(data, check.__defaults__ or ())),
@@ -1124,6 +1144,9 @@ class EpisodePublicView:
         inputs = {canonical_sha256(operational_payload(case)) for case in self.public_train_cases}
         contexts = set() if inputs else {c.digest() for c in self.observable_contexts}
         return canonical_sha256([self.suite_name, self.track_name, sorted(inputs), sorted(contexts)])
+
+
+_OWNED_VALUE_TYPES = (EpisodePublicView, ObservableContext, VerifierVerdict)
 
 
 def operational_payload(case: Any) -> Any:

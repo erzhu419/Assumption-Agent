@@ -607,8 +607,8 @@
     "cepr_drift/suites/release_preflight.py": "6fb76073e16cf458a56f8695787ca94f4054b9549dfbfc6c077605161fc68d1d",
     "cepr_drift/suites/rule_repo.py": "cd35572cc8985bd3d2ee36f0be023250e58db94cfa823a89189e49fe2444baa6",
     "cepr_drift/suites/warehouse_preflight.py": "55f7d113c3873da69c9e66b2bf97db02bce3c08c982c18a0a3082af9ea1a1103",
-    "cepr_drift/types.py": "8ac08b2a7110ee143ffbc869a5e794a19531ca856d1b5f65c0dc88fa3ae7da7d",
-    "scripts/cepr_drift/r11_archive.py": "5748ceb88e6ee4bcd649850591cb9fa6d1e80a63ae501a3e48d163b8f610bc11",
+    "cepr_drift/types.py": "78ec7912eb2284621d1b77d11417f0cea4ce3d1f037046c0b273fe285e051c25",
+    "scripts/cepr_drift/r11_archive.py": "9fdf9c3595b8d94a10bb823c0deeac177679101d43a4ee9ec646c4eb38568f2a",
     "scripts/cepr_drift/r11_inventory.py": "a493b65f08a6a9aa4aa70abd40e59c2e10b49e38f0c3f9895fb22319598c405b",
     "scripts/cepr_drift/run_r10.py": "a5651cc1ef772031166aaeb635c48b55c470ba95231e807d794b946b1019bebd",
     "scripts/cepr_drift/verify_r11_closeout.py": "a95149b4a70039f317cd9aeb8d8c66c6d7db075f2a7e4108708ec889c0104f9b",
@@ -620,7 +620,8 @@
     "tests/cepr_drift/test_r11_policy.py": "479cc712ed13c43848f3b4dae47af4b8502cf7b81890f33e0a6ce6b369c9ce64",
     "tests/cepr_drift/test_r11_runtime.py": "fa3c5053e30095cebe07f20bb81ad46aa8dd47f3c0afaadf721ce8a9d4eb55b2",
     "tests/cepr_drift/test_r12_exit.py": "154213c70aa4befdaf8839a123953233f5cda331c43c0bcb58fbacdf793752b1",
-    "tests/cepr_drift/test_r12_obligations.py": "87997fc3c882613eb470e4a28beb9f2ea57c8288416ebdd3972b607bac939182",
+    "tests/cepr_drift/test_r12_obligations.py": "63de9f8446353fdb7b6f2d8577e46bccaea0cdd317648a8380d5bd83f7021db5",
+    "tests/cepr_drift/test_r13_context_alias.py": "e9df253af05ffd0b2f92a08f2799587aca9f1ccdfa783329b71edd4b32d0965d",
     "workflow/03_diagnosis/batch_009_r127_withdrawal_factorization/attachments/CEPR_R10_Ruling.md": "7eb5470b382beb5dbd4fa18ab7877db342b92ed5255dfe3a6f989d328c1edbe1",
     "workflow/03_diagnosis/batch_009_r127_withdrawal_factorization/attachments/r10_gates.json": "87129bbd67b9a50c592de48f600e8b0af4e7903e3ab9c5ea5a3ea057eda43825",
     "workflow/03_diagnosis/batch_009_r127_withdrawal_factorization/attachments/test_r10_safety.py": "e08978f435b7beaa13c95b9d0dffdbaf04c8dead0957a72a8c04480f87275ec5",
@@ -634,7 +635,8 @@
     "workflow/03_diagnosis/batch_011_r11_active_revocation_v1/r10_controlled_out/report.json": "f2dce50cdc734bd2c9b5d3ac1e08e1b510a65065b1e838a08eb33db374d076aa",
     "workflow/03_diagnosis/batch_011_r11_active_revocation_v1/r10_controlled_progress.log": "fa0e0b4a9d51efc7fbf8551c3680e7415f63a9506b1254c499513c0a7b235c7c",
     "workflow/03_diagnosis/batch_012_r12_final_closeout/attachments/CEPR_R12_Ruling.md": "81836cf3639c3864401da605024ee29441ac63b0e6e6f4c584087318fcabcf73",
-    "workflow/03_diagnosis/batch_012_r12_final_closeout/attachments/test_cepr_r12_exit.py": "154213c70aa4befdaf8839a123953233f5cda331c43c0bcb58fbacdf793752b1"
+    "workflow/03_diagnosis/batch_012_r12_final_closeout/attachments/test_cepr_r12_exit.py": "154213c70aa4befdaf8839a123953233f5cda331c43c0bcb58fbacdf793752b1",
+    "workflow/03_diagnosis/batch_013_r13_exit_p0_closeout/attachments/test_cepr_r13_context_alias.py": "e9df253af05ffd0b2f92a08f2799587aca9f1ccdfa783329b71edd4b32d0965d"
   },
   "frozen_choices": {
     "release_preflight": {
@@ -890,7 +892,7 @@
     "prerequisites": "From the repaired checkout root with the listed interpreter, locked dependencies, local workflow artifacts and listed caches restored. No network, selector, scoring or competition.",
     "regenerate": "python3 scripts/cepr_drift/verify_r11_closeout.py --write-manifest",
     "source_only": [
-      "python3 -m pytest -q -m 'not archive_dependent' tests/cepr_drift/test_r10_safety.py tests/cepr_drift/test_r10_global_parity.py tests/cepr_drift/test_r11_closure.py tests/cepr_drift/test_r12_exit.py tests/cepr_drift/test_r12_obligations.py tests/cepr_drift/test_r11_phase0_contracts.py tests/cepr_drift/test_r11_policy.py tests/cepr_drift/test_r11_closeout.py"
+      "python3 -m pytest -q -m 'not archive_dependent' tests/cepr_drift/test_r10_safety.py tests/cepr_drift/test_r10_global_parity.py tests/cepr_drift/test_r11_closure.py tests/cepr_drift/test_r12_exit.py tests/cepr_drift/test_r12_obligations.py tests/cepr_drift/test_r13_context_alias.py tests/cepr_drift/test_r11_phase0_contracts.py tests/cepr_drift/test_r11_policy.py tests/cepr_drift/test_r11_closeout.py"
     ]
   },
   "release": {

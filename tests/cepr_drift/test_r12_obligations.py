@@ -1,7 +1,7 @@
 """Additional public-interface controls for projected exits and retained data."""
 
 from copy import deepcopy
-from dataclasses import replace
+from dataclasses import dataclass, field as dataclass_field, replace
 from functools import partial
 from inspect import getclosurevars
 import runpy
@@ -12,8 +12,8 @@ import pytest
 
 from cepr_drift.engine import HegelCEPREngine
 from cepr_drift.types import (
-    VerifierBindingError, _validate_code_dependencies, canonical_sha256, challenge_sha256,
-    verifier_binding_sha256,
+    EpisodePublicView, ObservableContext, VerifierBindingError, VerifierVerdict,
+    _validate_code_dependencies, canonical_sha256, challenge_sha256, verifier_binding_sha256,
 )
 
 
@@ -516,7 +516,6 @@ def test_all_development_suite_verifier_bindings_are_stable_after_admission():
 def test_implementation_classes_recheck_inherited_data_after_admission(monkeypatch):
     from collections import Counter
     from cepr_drift.sandbox import SandboxError, SandboxTimeoutError
-    from cepr_drift.types import VerifierVerdict
 
     # deepcopy lazily adds a slot-name cache to this frozen dataclass.
     verdict = deepcopy(PASS)
@@ -626,6 +625,31 @@ def _nested_validation_check(binding, row):
             return self.check(bundle)
 
     bound = partial(rule, row)
+    if binding in ("exact_context", "exact_verdict"):
+        value = ObservableContext("meter") if binding == "exact_context" else replace(PASS)
+        # Exercise a nested callable without changing the declared field types.
+        vars(value)["check"] = bound
+        return partial(lambda v, b: v.check(b), value)
+    if binding == "callable_context":
+        @dataclass(frozen=True)
+        class CallableContext(ObservableContext):
+            row: dict = dataclass_field(default_factory=dict, compare=False)
+
+            def __call__(self, bundle):
+                return rule(self.row, bundle)
+
+        return CallableContext("meter", row=row)
+    if binding in ("callable_class_data", "callable_verdict", "callable_view"):
+        base = {"callable_class_data": OLD, "callable_verdict": PASS,
+                "callable_view": labeled(0)}[binding]
+
+        class CallableValue(type(base)):
+            record = row
+
+            def __call__(self, bundle):
+                return rule(self.record, bundle)
+
+        return CallableValue(**vars(base))
     if binding == "double_partial":
         bound.tag = "inner"  # Prevent functools from flattening the nested partial.
         return partial(bound)
@@ -666,6 +690,8 @@ def _nested_validation_check(binding, row):
     "double_partial", "keyword", "partial_attr", "book", "wrapper", "wrapper_method", "method",
     "dispatch", "recursive_function", "set", "frozenset", "dict_key",
     "partial_keywords", "kwdefaults", "earlier_view",
+    "exact_context", "exact_verdict", "callable_context", "callable_class_data",
+    "callable_verdict", "callable_view",
 ])
 def test_nested_validation_keeps_one_owned_row(binding, reuse, local):
     seed = {"a": "a0", "b": "b0"}
@@ -726,3 +752,101 @@ def test_nested_validation_keeps_one_owned_row(binding, reuse, local):
     owned["ban"] = deepcopy(row["ban"])
     assert receipt.verifier(candidate).completed and not receipt.intact()
     assert verifier_binding_sha256(receipt.verifier) != receipt.binding_digest
+
+
+@pytest.mark.parametrize("local", [False, True], ids=["exhaustive", "local"])
+@pytest.mark.parametrize("reuse", ["after_view", "after_admission"])
+@pytest.mark.parametrize("binding", ["context", "slotted_context", "verdict", "view", "method_owner"])
+def test_noncallable_value_subclass_declines_admission(binding, reuse, local):
+    @dataclass(frozen=True)
+    class CaseContext(ObservableContext):
+        row: dict = dataclass_field(default_factory=dict, compare=False)
+
+        def check(self, bundle):
+            return UNSAFE if bundle["b"] in self.row["ban"] else PASS
+
+    class SlottedContext(ObservableContext):
+        __slots__ = ("row",)
+
+    @dataclass(frozen=True, kw_only=True)
+    class CaseVerdict(VerifierVerdict):
+        row: dict
+
+    @dataclass(frozen=True, kw_only=True)
+    class CaseView(EpisodePublicView):
+        row: dict
+
+    seed = {"a": "a0", "b": "b0"}
+    candidate = dict(seed, b="b1")
+    row = {"input": 0, "ban": ["b1"]}
+    if binding == "slotted_context":
+        value = SlottedContext("meter")
+        value.row = row
+    elif binding == "verdict":
+        value = CaseVerdict(**vars(PASS), row=row)
+    elif binding == "view":
+        value = CaseView(**vars(labeled(0)), row=row)
+    else:
+        value = CaseContext("meter", row=row)
+
+    def rule(record, bundle):
+        return UNSAFE if bundle["b"] in record.row["ban"] else PASS
+
+    check = value.check if binding == "method_owner" else partial(rule, value)
+    view = replace(labeled(0, seed=seed), public_val_slices=(row,), val_slice_verifier=check,
+                   verifier_versions=(("validation", "v1"),))
+    assert not view.val_slice_verifier(candidate).safety_verified
+    if reuse == "after_view":
+        row["ban"][0] = "b2"
+    engine = HegelCEPREngine(enable_blanket_cutoff=local)
+    result = engine.run_episode(view, Repair())
+    if reuse == "after_admission":
+        row["ban"][0] = "b2"
+    assert check(candidate).completed
+    assert result.public_verdict.is_infra_error and not result.execution_authorized
+    assert not engine.hard_obligations and not engine.anchors
+    with pytest.raises(VerifierBindingError, match="Unsupported verifier binding"):
+        replace(view, _admitting=True)
+    with pytest.raises(VerifierBindingError, match="Unsupported verifier binding"):
+        verifier_binding_sha256(check)
+
+
+def test_owned_value_digest_includes_type_even_with_identical_attributes():
+    digests = set()
+    for cls in (ObservableContext, VerifierVerdict, EpisodePublicView):
+        value = object.__new__(cls)
+        vars(value)["same"] = 1
+        digests.add(verifier_binding_sha256(partial(lambda v, b: PASS, value)))
+    assert len(digests) == 3
+
+
+def test_callable_value_subclasses_cannot_bypass_owner_checks():
+    row = {"ban": ["b1"]}
+
+    class Check(ObservableContext):
+        def __call__(self, bundle):
+            return UNSAFE if bundle["b"] in self.row["ban"] else PASS
+
+    class Slotted(Check):
+        __slots__ = ("row",)
+
+    class Descriptor:
+        def __get__(self, instance, owner):
+            return row
+
+    class Opaque(Check):
+        row = Descriptor()
+
+    class Meta(type):
+        pass
+
+    class Custom(Check, metaclass=Meta):
+        pass
+
+    slotted = Slotted("meter")
+    slotted.row = row
+    custom = Custom("meter")
+    custom.row = row
+    _assert_unowned_dependency(slotted, row, match="Unsupported verifier descriptor|Opaque verifier owner")
+    _assert_unowned_dependency(Opaque("meter"), row, match="Unsupported verifier descriptor")
+    _assert_unowned_dependency(custom, row, match="Custom verifier metaclass")

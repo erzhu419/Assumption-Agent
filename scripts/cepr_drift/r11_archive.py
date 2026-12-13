@@ -18,6 +18,7 @@ JOURNALS = BATCH / "r10_controlled_journals"
 REPORT = BATCH / "r10_controlled_out/report.json"
 SAFETY = BATCH.parent / "batch_009_r127_withdrawal_factorization/attachments"
 R12 = BATCH.parent / "batch_012_r12_final_closeout/attachments"
+R13 = BATCH.parent / "batch_013_r13_exit_p0_closeout/attachments"
 POLICY = "4c50ddfbbb675600340ab15faf165b46b5dd12e86980bbc05eb18074f256b29e"
 PINS = {
     REPORT: "f2dce50cdc734bd2c9b5d3ac1e08e1b510a65065b1e838a08eb33db374d076aa",
@@ -65,6 +66,7 @@ def open_archive():
         "scripts/cepr_drift/r11_archive.py", "scripts/cepr_drift/r11_inventory.py",
         "tests/cepr_drift/test_r11_closeout.py", "tests/cepr_drift/test_r12_exit.py",
         "tests/cepr_drift/test_r11_closure.py", "tests/cepr_drift/test_r12_obligations.py",
+        "tests/cepr_drift/test_r13_context_alias.py",
         "tests/cepr_drift/test_r11_policy.py", "tests/cepr_drift/test_r11_runtime.py",
         "tests/cepr_drift/test_r11_phase0_contracts.py", "tests/cepr_drift/test_benchmark.py",
     )
@@ -73,6 +75,7 @@ def open_archive():
                        SAFETY / "test_r10_safety.py", BATCH / "attachments/CEPR_R11_Ruling.md",
                        BATCH / "attachments/test_cepr_r11_closure.py",
                        R12 / "CEPR_R12_Ruling.md", R12 / "test_cepr_r12_exit.py",
+                       R13 / "test_cepr_r13_context_alias.py",
                        BATCH / "02f_codex_g1_final_confirm_report.md", BATCH / "03a_codex_phase4_audit_report.md",
                        BATCH / "r10_controlled_progress.log", ROOT / "tests/cepr_drift/test_r10_screen.py",
                        *(ROOT / f for f in closeout_files), *sorted(JOURNALS.glob("*.selection.json"))]}
@@ -80,6 +83,8 @@ def open_archive():
             files[str(BATCH.relative_to(ROOT) / "attachments/test_cepr_r11_closure.py")], "closure test drift")
     require((ROOT / "tests/cepr_drift/test_r12_exit.py").read_bytes() ==
             (R12 / "test_cepr_r12_exit.py").read_bytes(), "Round 12 exit test drift")
+    require((ROOT / "tests/cepr_drift/test_r13_context_alias.py").read_bytes() ==
+            (R13 / "test_cepr_r13_context_alias.py").read_bytes(), "Round 13 context alias test drift")
     for path, expected in PINS.items():
         require(files[str(path.relative_to(ROOT))] == expected, f"archive drift: {path}")
     report = json.loads(REPORT.read_bytes())
@@ -389,7 +394,7 @@ def summarize(report, manifest, forks):
         source_only=["python3 -m pytest -q -m 'not archive_dependent' tests/cepr_drift/test_r10_safety.py "
                      "tests/cepr_drift/test_r10_global_parity.py tests/cepr_drift/test_r11_closure.py "
                      "tests/cepr_drift/test_r12_exit.py tests/cepr_drift/test_r12_obligations.py "
-                     "tests/cepr_drift/test_r11_phase0_contracts.py "
+                     "tests/cepr_drift/test_r13_context_alias.py tests/cepr_drift/test_r11_phase0_contracts.py "
                      "tests/cepr_drift/test_r11_policy.py tests/cepr_drift/test_r11_closeout.py"],
         archive_tests=["python3 -m pytest -q tests/cepr_drift/test_r11_runtime.py tests/cepr_drift/test_r10_screen.py",
                        "python3 -m pytest -q --import-mode=importlib " + str((SAFETY / "test_r10_safety.py").relative_to(ROOT))
