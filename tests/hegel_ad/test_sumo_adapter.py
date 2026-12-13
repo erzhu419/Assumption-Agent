@@ -1,0 +1,327 @@
+"""Real, output-free SUMO 1.27.1 regression episodes on RESCO Cologne8."""
+
+import json
+from dataclasses import asdict
+from math import inf
+
+import libsumo as s
+import pytest
+
+from hegel_ad.sumo_adapter import (
+    DEFAULT_ROUTE,
+    SumoAction,
+    SumoAdapter,
+    SumoShiftSpec,
+    validate_observation,
+)
+
+
+HOLD = SumoAction(0.0, 0)
+
+
+def _spawn_lead(env):
+    v = s.vehicle
+    v.add("lead", v.getRouteID("ego"), typeID="pkw", depart="now",
+          departLane="0", departPos="50", departSpeed="0")
+    obs, _ = env.step(HOLD)
+    v.setSpeedMode("lead", 96)
+    v.setLaneChangeMode("lead", 0)
+    v.setSpeed("lead", 0)
+    return obs
+
+
+def test_ego_insertion_and_accel_clamping():
+    records = []
+    with SumoAdapter(eval_sink=records.append) as env:
+        assert s.getVersion() == (22, "SUMO 1.27.1")
+        ep = env.episode_receipt
+        assert not ep.departure_blocked
+        assert ep.speed_mode == s.vehicle.getSpeedMode("ego") == 96
+        assert ep.lane_change_mode == s.vehicle.getLaneChangeMode("ego") == 0
+        obs = env.observation
+        assert (obs.t, obs.lane_pos_m, obs.speed_mps) == (0, 25, 6)
+        for request, expected in [(50.0, 3.0), (-50.0, -6.0)]:
+            speed = obs.speed_mps
+            obs, ack = env.step(SumoAction(request, 0))
+            assert (ack.speed_mode, ack.lane_change_mode) == (96, 0)
+            assert ack.status == "clamped"
+            assert ack.requested == SumoAction(request, 0)
+            assert ack.applied == SumoAction(expected, 0)
+            assert ack.realized_accel_mps2 == pytest.approx(expected)
+            assert obs.speed_mps == pytest.approx(speed + 0.1 * expected)
+            receipt = ack.to_contract_dict()
+            assert set(receipt) == {"t", "pre_shield_action", "post_shield_action",
+                                    "status", "shield_overrode", "effective_t"}
+            assert receipt["pre_shield_action"]["accel_mps2"] == request
+            assert receipt["post_shield_action"]["accel_mps2"] == expected
+            assert not receipt["shield_overrode"] and receipt["effective_t"] == obs.t - 1
+        assert records[-1].longitudinal_jerk_mps3 == pytest.approx(-90)
+        assert records[-1].max_abs_longitudinal_jerk == pytest.approx(90)
+        _, ack = env.step(HOLD, pre_action=SumoAction(2, 1))
+        assert ack.to_contract_dict()["shield_overrode"] and ack.status == "accepted"
+        with pytest.raises(ValueError):
+            SumoAction(float("nan"))
+        with pytest.raises(ValueError):
+            SumoAction(0, 2)
+    assert not s.isLoaded()
+
+    # At this warm-up time a background vehicle occupies the departure slot.
+    with SumoAdapter(warmup_steps=295, eval_sink=records.append) as env:
+        assert env.done and env.observation is None
+        assert env.episode_receipt.departure_blocked and records[-1].departure_blocked
+        with pytest.raises(RuntimeError):
+            env.step(HOLD)
+    with pytest.raises(s.TraCIException):
+        with SumoAdapter(route=("missing-edge",)):
+            pytest.fail("invalid route accepted")
+    assert not s.isLoaded()
+
+
+def test_lane_change_valid_and_invalid_mask():
+    records = []
+    with SumoAdapter(eval_sink=records.append) as env:
+        assert env.observation.can_lane_left and not env.observation.can_lane_right
+        obs, ack = env.step(SumoAction(0, -1))
+        assert ack.status == "rejected" and not ack.lane_change_acknowledged
+        assert obs.lane_index == 0 and ack.applied.lane_delta == 0
+        assert records[-1].dac_invalid_lane_requests == 1
+        assert records[-1].nc and records[-1].custom_closed_loop_score == 0
+        obs, ack = env.step(SumoAction(0, 1))
+        assert ack.status == "accepted" and ack.lane_change_acknowledged
+        assert obs.lane_index == 1 and obs.can_lane_right and not obs.can_lane_left
+        assert records[-1].dac_invalid_lane_requests == 1
+        assert records[-1].max_abs_longitudinal_jerk == pytest.approx(0)
+
+    # Both lanes exist, only lane 0 connects to the turn.
+    with SumoAdapter(route=(DEFAULT_ROUTE[0], "22917421#5"), speed_mode=31,
+                     eval_sink=records.append) as env:
+        assert env.episode_receipt.speed_mode == s.vehicle.getSpeedMode("ego") == 31
+        assert s.edge.getLaneNumber(DEFAULT_ROUTE[0]) == 2
+        assert not env.observation.can_lane_left
+        obs, ack = env.step(SumoAction(0, 1))
+        assert ack.speed_mode == 31 and ack.status == "rejected" and obs.lane_index == 0
+        assert records[-1].dac_invalid_lane_requests == 1
+
+
+def test_physical_collision_absorbing_no_teleport():
+    records = []
+    with SumoAdapter(eval_sink=records.append) as env:
+        _spawn_lead(env)
+        for _ in range(33):
+            env.step(HOLD)
+            assert not env.done and records[-1].nc
+        # 35 ticks at 6 m/s takes the ego front to 46 m, past the rear at 45.7 m.
+        env.step(HOLD)
+        assert env.done and records[-1].collision and not records[-1].nc
+        assert records[-1].utility_u == 0 and records[-1].min_ttc_s == 0
+        assert records[-1].progress_m == pytest.approx(21)
+        assert any(c.collider == "ego" and c.victim == "lead" for c in s.simulation.getCollisions())
+        assert "ego" in s.simulation.getCollidingVehiclesIDList()
+        assert "ego" not in s.simulation.getStartingTeleportIDList()
+        assert all(r.ego_teleports == 0 for r in records)
+        with pytest.raises(RuntimeError):
+            env.step(HOLD)
+        assert s.simulation.getTime() == 25203.6
+
+    # Check the symmetric event where the stationary ego is the victim.
+    with SumoAdapter(depart_speed_mps=0, eval_sink=records.append) as env:
+        v = s.vehicle
+        v.add("rear", v.getRouteID("ego"), typeID="pkw", departLane="0",
+              departPos="8", departSpeed="5")
+        env.step(HOLD)
+        v.setSpeedMode("rear", 96)
+        v.setLaneChangeMode("rear", 0)
+        v.setSpeed("rear", 5)
+        for _ in range(26):
+            env.step(HOLD)
+        assert any(c.victim == "ego" for c in s.simulation.getCollisions())
+        assert env.done and records[-1].collision and not records[-1].nc
+
+
+def test_yellow_to_red_junction_entry_caught():
+    records = []
+    with SumoAdapter(warmup_steps=327, depart_pos_m=125, depart_lane=1,
+                     eval_sink=records.append) as env:
+        for _ in range(31):
+            env.step(HOLD)
+        # Desynchronize the downstream signal so a post-step getNextTLS fails.
+        s.trafficlight.setPhaseDuration("26110729", 1.0)
+        before, _ = env.step(HOLD)
+        assert s.simulation.getTime() == 25236.0 and before.next_tls.state_char == "y"
+        assert not records[-1].red_light_violation
+        incoming = s.vehicle.getLaneID("ego")
+        tls, link, _, _ = s.vehicle.getNextTLS("ego")[0]
+        after, _ = env.step(HOLD)
+        via = s.vehicle.getLaneID("ego")
+        assert link == 15 and via == ":247379907_14_1"
+        assert any(src == incoming and connector == via
+                   for src, _, connector in s.trafficlight.getControlledLinks(tls)[link])
+        assert s.trafficlight.getRedYellowGreenState(tls)[link] == "r"
+        assert after.next_tls.state_char == "y"
+        assert records[-1].red_light_violation and records[-1].utility_u == 0
+
+        # Change lanes exactly on entry. The previously reported link stays
+        # green, while the connector actually traversed is red.
+        env.reset()
+        for _ in range(31):
+            env.step(HOLD)
+        states = list(s.trafficlight.getRedYellowGreenState(tls))
+        states[14:16] = "rG"
+        s.trafficlight.setRedYellowGreenState(tls, "".join(states))
+        before, _ = env.step(HOLD)
+        assert before.next_tls.state_char == "G" and not records[-1].red_light_violation
+        _, ack = env.step(SumoAction(0, -1))
+        assert ack.lane_change_acknowledged and s.vehicle.getLaneID("ego") == ":247379907_14_0"
+        assert records[-1].red_light_violation
+
+
+def test_gap_corrected_ttc_exact():
+    records = []
+    with SumoAdapter(eval_sink=records.append) as env:
+        assert records[-1].min_ttc_s == inf
+        # A different vehicle type gives this follower a 2.5 m minimum gap.
+        v = s.vehicle
+        v.add("back", v.getRouteID("ego"), depart="now", departLane="1",
+              departPos="10", departSpeed="10")
+        obs = _spawn_lead(env)
+        leader, reported = v.getLeader("ego")
+        assert leader == "lead" and obs.lead.present and obs.lead.rel_speed_mps == -6
+        assert obs.lead.bumper_gap_m == pytest.approx(reported + v.getMinGap("ego"))
+        assert obs.lead.bumper_gap_m == pytest.approx(50 - 4.3 - 25.6)
+        assert records[-1].min_ttc_s == pytest.approx(20.1 / 6)
+        follower, reported = v.getLeftFollowers("ego")[0]
+        assert follower == "back" and obs.left_follow.rel_speed_mps == 4
+        assert obs.left_follow.bumper_gap_m == pytest.approx(reported + v.getMinGap("back"))
+        assert obs.left_follow.bumper_gap_m == pytest.approx(25.6 - 4.3 - 10)
+        # The follower backs off during the change. The pre-change TTC must survive.
+        v.setSpeedMode("back", 96)
+        v.setLaneChangeMode("back", 0)
+        v.setSpeed("back", 5.0)
+        env.step(SumoAction(0, 1))
+        assert records[-1].min_ttc_s == pytest.approx(11.3 / 4)
+
+    with SumoAdapter(depart_lane=1, eval_sink=records.append) as env:
+        obs = _spawn_lead(env)
+        assert obs.right_lead.present and records[-1].min_ttc_s == inf
+        # The instant before the maneuver is the only closing sample.
+        s.vehicle.setSpeed("lead", 6)
+        obs, _ = env.step(SumoAction(0, -1))
+        assert obs.lead.rel_speed_mps == 0
+        assert records[-1].min_ttc_s == pytest.approx(20.1 / 6)
+
+
+def test_fresh_rerun_byte_determinism():
+    records = []
+    actions = [SumoAction(2, 1), HOLD, SumoAction(-2, -1), HOLD] * 10 + [HOLD] * 468
+
+    def trace(env):
+        def encode(*items):
+            data = [asdict(item) if item is not None else None for item in items]
+            return json.dumps(data, sort_keys=True).encode()
+
+        frames = [encode(env.observation, records[-1])]
+        for action in actions:
+            obs, receipt = env.step(action)
+            frames.append(encode(obs, receipt, records[-1]))
+        assert len(records) == len(frames)
+        assert env.done and obs is None and records[-1].route_completed
+        assert records[-1].progress_m == pytest.approx(508.05)
+        assert records[-1].custom_closed_loop_score == records[-1].utility_u == 1
+        return frames
+
+    with SumoAdapter(seed=42, warmup_steps=10, depart_speed_mps=10,
+                     eval_sink=records.append) as env:
+        first = trace(env)
+        records.clear()
+        env.reset()
+        assert trace(env) == first
+
+
+def test_observation_firewall_no_leakage():
+    records = []
+    with SumoAdapter(eval_sink=records.append) as env:
+        obs = _spawn_lead(env)
+        validate_observation(obs)
+        data = asdict(obs)
+        validate_observation(data)
+        neighbors = {"lead", "follow", "left_lead", "left_follow", "right_lead", "right_follow"}
+        assert set(data) == neighbors | {
+            "t", "speed_mps", "accel_mps2", "distance_m", "lane_index", "lane_pos_m",
+            "lane_length_m", "lane_max_speed_mps", "next_tls", "can_lane_left", "can_lane_right",
+        }
+        for key in neighbors:
+            assert set(data[key]) == {"present", "bumper_gap_m", "rel_speed_mps"}
+            if not data[key]["present"]:
+                assert data[key] == dict(present=False, bumper_gap_m=0, rel_speed_mps=0)
+        assert set(data["next_tls"]) == {"present", "dist_m", "state_char"}
+        for update in (
+            {"scenario_id": "cologne8"}, {"brake_lag_steps": 2}, {"collision": False},
+            {"lead": dict(data["lead"], vehicle_id="lead")},
+            {"follow": dict(data["follow"], rel_speed_mps="ego")},
+            {"follow": dict(data["follow"], bumper_gap_m=1.5)},
+            {"speed_mps": float("inf")}, {"can_lane_right": 1},
+            {"next_tls": dict(data["next_tls"], next_switch=25233)},
+            {"next_tls": dict(data["next_tls"], state_char="247379907")},
+        ):
+            with pytest.raises(ValueError):
+                validate_observation(data | update)
+        packet = obs.to_contract_dict()
+        assert set(packet) == {
+            "t", "x", "y", "psi", "vx", "vy", "r", "delta_meas", "a_meas",
+            "neighbors", "lane_bounds", "valid_action_mask", "receipts",
+        }
+        assert packet["neighbors"][0] == pytest.approx((50 - 25.6, 0, -6, 0))
+        assert packet["valid_action_mask"] == (False, True, True)
+        assert set(records[-1].to_contract_dict()) == {
+            "true_regime", "contact", "drivable_area_violation", "min_clearance_m",
+            "min_ttc_s", "progress_m", "utility_u", "t_info", "t_last",
+        }
+
+
+def test_sumo_native_traffic_shift_vs_nominal():
+    def parameters(veh):
+        v = s.vehicle
+        return (v.getTau(veh), float(v.getParameter(veh, "laneChangeModel.lcAssertive")),
+                v.getImpatience(veh))
+
+    def run(shift):
+        records = []
+        with SumoAdapter(shift=shift, eval_sink=records.append) as env:
+            initial = env.observation
+            traffic = {veh: parameters(veh) for veh in s.vehicle.getIDList() if veh != "ego"}
+            assert traffic and parameters("ego") == (1.0, 1.0, 0.0)
+            speeds = []
+            for _ in range(3):
+                obs, ack = env.step(SumoAction(-6, 0))
+                assert ack.applied == SumoAction(-6, 0)
+                speeds.append(obs.speed_mps)
+            for _ in range(7):
+                env.step(HOLD)
+            newcomers = set(s.vehicle.getIDList()) - traffic.keys() - {"ego"}
+            assert newcomers
+            assert {parameters(veh) for veh in newcomers} == set(traffic.values())
+            assert all(parameters(veh) == original for veh, original in traffic.items())
+            truth = records[-1]
+            assert truth.score_name == "CustomClosedLoopScore"
+            assert 0 <= truth.custom_closed_loop_score <= 1
+            assert truth.shift_kind == shift.shift_kind
+            assert truth.validation_scope == env.episode_receipt.validation_scope
+            return initial, traffic, speeds, truth.validation_scope
+
+    initial, traffic, speeds, _ = run(SumoShiftSpec())
+    native = SumoShiftSpec("sumo_native_traffic")
+    assert asdict(native.native_traffic) == dict(lc_assertive=2, impatience=0.8, tau_s=0.65)
+    with pytest.raises(ValueError):
+        SumoShiftSpec("sumo_native_traffic", brake_lag_steps=1)
+    _, changed, native_speeds, scope = run(native)
+    assert scope == "sumo_native_interaction_shift"
+    assert traffic.keys() == changed.keys()
+    assert set(traffic.values()) == {(1.0, 1.0, 0.0)}
+    assert set(changed.values()) == {(0.65, 2.0, 0.8)}
+    assert speeds == native_speeds == pytest.approx([5.4, 4.8, 4.2])
+    delayed, others, lagged, scope = run(
+        SumoShiftSpec("adapter_ego", brake_lag_steps=2, max_decel_mps2=3.5)
+    )
+    assert scope == "cross_network_traffic_transfer"
+    assert delayed == initial and others == traffic
+    assert lagged == pytest.approx([6, 6, 5.65])
