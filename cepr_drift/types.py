@@ -825,55 +825,77 @@ def _snapshot_challenge(cases, verifier, *, admitting=False):
         return snapshot, verifier
     namespaces = {}
 
-    def needs_binding(check):
-        # Search from this root before making copies. A back edge in a cycle
-        # does not establish purity for any of the other members.
-        pending = [check]
-        visited = set()
-        while pending:
-            func = pending.pop()
-            if func in visited:
-                continue
-            visited.add(func)
-            values = [cell.cell_contents for _, cell in _input_cells(func)]
-            values.extend(func.__defaults__ or ())
-            values.extend((func.__kwdefaults__ or {}).values())
-            values.extend(vars(func).values())
-            values.extend(v for _, v in _function_data(func))
-            for value in values:
-                if _implementation(value):
-                    continue
-                if isinstance(value, FunctionType):
-                    pending.append(value)
-                elif admitting or aliases_case(value):
-                    return True
-        return False
-
-    def aliases_case(value):
+    def aliases_case(value, seen=None, *, owner=False):
+        # Each search has its own visited set. A back edge does not establish
+        # that a helper is pure when reached later from another root.
         if id(value) in memo:
             return True
-        if isinstance(value, (list, tuple, dict)):
-            return any(aliases_case(v) for v in (value.values() if isinstance(value, dict) else value))
+        if seen is None:
+            seen = set()
+        if id(value) in seen or _implementation(value):
+            return False
+        seen.add(id(value))
+
+        def reaches(items):
+            return any(aliases_case(item, seen) for item in items)
+
+        if isinstance(value, FunctionType):
+            try:
+                return (reaches(cell.cell_contents for _, cell in _input_cells(value))
+                        or reaches(value.__defaults__ or ())
+                        or reaches((value.__kwdefaults__ or {}).values())
+                        or reaches(vars(value).values())
+                        or reaches(v for _, v in _function_data(value)))
+            except VerifierBindingError:
+                if admitting:
+                    raise
+                return False
+        if admitting:
+            # At admission every data dependency needs ownership, even when
+            # independent of the public rows. Pure helper code stays shared.
+            return True
+        if type(value) in (list, tuple, set, frozenset):
+            return reaches(value)
+        if type(value) is dict:
+            return reaches(value.keys()) or reaches(value.values())
+        if type(value) is partial:
+            return (aliases_case(value.func, seen) or reaches(value.args)
+                    or reaches(value.keywords.values()) or reaches(vars(value).values()))
+        if isinstance(value, MethodType):
+            return (aliases_case(value.__func__, seen)
+                    or aliases_case(value.__self__, seen, owner=True))
+        if (owner or callable(value)) and not isinstance(value, (type, ModuleType, EpisodePublicView)):
+            # A bound method's instance need not itself be callable.
+            try:
+                return (reaches(getattr(value, "__dict__", {}).values())
+                        or reaches(v for _, v, _ in _class_bindings(value)))
+            except VerifierBindingError:
+                # Unsupported callbacks can still supply a current verdict.
+                # rebind checks their descriptors unconditionally at admission.
+                return False
         return False
 
-    def bind(value):
+    def bind(value, *, owner=False):
         if id(value) in memo:
             return memo[id(value)]
         if _implementation(value):
             return value
         if admitting:
             _reject_unowned_reference(value)
-        if isinstance(value, (FunctionType, MethodType, partial)) or (
-                admitting and (callable(value) or isinstance(value, EpisodePublicView))):
-            return rebind(value)
-        if not admitting and not aliases_case(value):
+        if (not admitting or isinstance(value, FunctionType)) and not aliases_case(value, owner=owner):
             return value
+        if owner or callable(value) or isinstance(value, EpisodePublicView):
+            return rebind(value)
         # deepcopy alone shares functions inside dispatch tables.
         if type(value) is dict:
             result = memo[id(value)] = {}
             result.update((bind(k), bind(v)) for k, v in value.items())
             return result
-        if type(value) in (list, tuple, set, frozenset):
+        if type(value) is list:
+            result = memo[id(value)] = []
+            result.extend(map(bind, value))
+            return result
+        if type(value) in (tuple, set, frozenset):
             result = type(value)(map(bind, value))
             memo[id(value)] = result
             return result
@@ -884,13 +906,7 @@ def _snapshot_challenge(cases, verifier, *, admitting=False):
         return value
 
     def rebind(check):
-        if isinstance(check, (type, ModuleType)):
-            return bind(check)
-        if id(check) in memo:
-            return memo[id(check)]
         if isinstance(check, FunctionType):
-            if not needs_binding(check):
-                return check
             # Publish the clone before following helper edges, including
             # recursive calls and closure references back to this function.
             cells = {name: CellType() for name, cell in _input_cells(check)
@@ -912,30 +928,22 @@ def _snapshot_challenge(cases, verifier, *, admitting=False):
             clone.__dict__.update((k, bind(v)) for k, v in vars(check).items())
             return clone
         if isinstance(check, MethodType):
-            owner = rebind(check.__self__)
-            func = rebind(check.__func__)
-            return check if owner is check.__self__ and func is check.__func__ else MethodType(func, owner)
+            owner = bind(check.__self__, owner=True)
+            func = bind(check.__func__)
+            return MethodType(func, owner)
         if type(check) is partial:
-            func = rebind(check.func)
-            args = tuple(map(bind, check.args))
-            kwargs = {k: bind(v) for k, v in check.keywords.items()}
-            attrs = {k: bind(v) for k, v in vars(check).items()}
-            if (func is check.func and all(a is b for a, b in zip(args, check.args))
-                    and all(v is check.keywords[k] for k, v in kwargs.items())
-                    and all(v is vars(check)[k] for k, v in attrs.items())):
-                return check
-            clone = partial(func, *args, **kwargs)
-            clone.__dict__.update(attrs)
+            clone = memo[id(check)] = partial(bind(check.func), *map(bind, check.args),
+                                             **{k: bind(v) for k, v in check.keywords.items()})
+            clone.__dict__.update((k, bind(v)) for k, v in vars(check).items())
             return clone
         # Preserve wrapper attributes and isinstance checks. Special methods
         # such as __call__ are looked up on the class, never on the instance.
         bindings = tuple(_class_bindings(check))
-        clone = copy(check) if admitting else check
-        if admitting and (clone is check or not hasattr(check, "__dict__")
-                          or any(getattr(t, "__slots__", ()) for t in type(check).__mro__)):
+        clone = copy(check)
+        if (clone is check or not hasattr(check, "__dict__")
+                or any(getattr(t, "__slots__", ()) for t in type(check).__mro__)):
             raise VerifierBindingError("Opaque verifier owner")
-        if admitting:
-            memo[id(check)] = clone
+        memo[id(check)] = clone
         overrides = {}
         for name, value, descriptor in bindings:
             new = bind(value)
@@ -944,23 +952,17 @@ def _snapshot_challenge(cases, verifier, *, admitting=False):
             if new is not value or (admitting and not isinstance(value, FunctionType)):
                 overrides[name] = descriptor(new) if descriptor else new
         if overrides:
-            if clone is check:
-                clone = copy(check)
-                if clone is check:
-                    raise VerifierBindingError("Cannot detach verifier methods")
             cls = type(check)
             owned = type(cls.__name__, (cls,), {"__slots__": (), **overrides})
             object.__setattr__(clone, "__class__", owned)
         for name, value in getattr(check, "__dict__", {}).items():
             new = bind(value)
             if new is not value:
-                if clone is check:
-                    clone = copy(check)
                 object.__setattr__(clone, name, new)
         return clone
 
     try:
-        return snapshot, rebind(verifier)
+        return snapshot, bind(verifier)
     except Exception as exc:
         if admitting:
             if isinstance(exc, VerifierBindingError):

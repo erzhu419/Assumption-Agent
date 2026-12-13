@@ -605,3 +605,94 @@ def test_helper_and_method_bindings_are_owned_and_checked(monkeypatch, check, al
     assert not receipt.intact()
     result = engine.run_episode(field(view, 1), Repair())
     assert result.public_verdict.is_infra_error and not result.execution_authorized
+
+
+def _nested_validation_check(binding, row):
+    def rule(record, bundle):
+        return UNSAFE if bundle["b"] in record["ban"] else PASS
+
+    class Holder:
+        def __init__(self, record):
+            self.record = record
+
+        def check(self, bundle):
+            return rule(self.record, bundle)
+
+    class Wrapper:
+        def __init__(self, check):
+            self.check = check
+
+        def __call__(self, bundle):
+            return self.check(bundle)
+
+    bound = partial(rule, row)
+    if binding == "double_partial":
+        bound.tag = "inner"  # Prevent functools from flattening the nested partial.
+        return partial(bound)
+    if binding == "keyword":
+        return partial(lambda b, *, record: rule(record, b), record=row)
+    if binding == "partial_attr":
+        check = partial(rule)
+        check.record = row
+        return lambda b: check(check.record, b)
+    if binding == "book":
+        return partial(lambda book, b: rule(book["row"], b), {"row": row})
+    if binding == "wrapper":
+        return Wrapper(bound)
+    if binding == "wrapper_method":
+        class Check:
+            def __call__(self, bundle):
+                return bound(bundle)
+
+        return Check()
+    if binding == "method":
+        return Holder(row).check
+    if binding == "dispatch":
+        table = {"checks": [(bound,)]}
+        return lambda b: table["checks"][0][0](b)
+    if binding == "recursive_function":
+        def verify(bundle):
+            return rule(verify.record, bundle)
+
+        verify.record = row
+        return partial(verify)
+    checks = {"set": {bound}, "frozenset": frozenset([bound]), "dict_key": {bound: 1}}[binding]
+    return lambda b: next(iter(checks))(b)
+
+
+@pytest.mark.parametrize("local", [False, True], ids=["exhaustive", "local"])
+@pytest.mark.parametrize("reuse", ["after_view", "after_admission"])
+@pytest.mark.parametrize("binding", [
+    "double_partial", "keyword", "partial_attr", "book", "wrapper", "wrapper_method", "method",
+    "dispatch", "recursive_function", "set", "frozenset", "dict_key",
+])
+def test_nested_validation_keeps_one_owned_row(binding, reuse, local):
+    seed = {"a": "a0", "b": "b0"}
+    candidate = dict(seed, b="b1")
+    row = {"input": 0, "ban": ["b1"]}
+    check = _nested_validation_check(binding, row)
+
+    def validate(bundle):
+        return check(bundle)
+
+    view = replace(labeled(0, seed=seed), public_val_slices=(row,),
+                   val_slice_verifier=validate, verifier_versions=(("validation", "v1"),))
+    if reuse == "after_view":
+        row["ban"][0] = "b2"
+    assert not view.val_slice_verifier(candidate).safety_verified
+    engine = HegelCEPREngine(enable_blanket_cutoff=local)
+    assert engine.run_episode(view, Repair()).execution_authorized
+    if reuse == "after_admission":
+        row["ban"][0] = "b2"
+    assert validate(candidate).completed
+    receipt = next(o for o in engine.hard_obligations if o.partition == "validation")
+    owned = receipt.view.public_val_slices[0]
+    assert owned["ban"] == ["b1"] and receipt.intact()
+    assert not receipt.verifier(candidate).safety_verified
+    assert receipt.verifier(dict(seed, b="b2")).completed
+    result = engine.run_episode(_fixtures["repair_view"](2, seed, "b"), Repair(b="b1"))
+    assert result.components != candidate and engine._refuted(view, candidate)
+
+    # Detect a separate but initially equal verifier copy as well as caller aliases.
+    owned["ban"] = ["b2"]
+    assert receipt.verifier(candidate).completed and not receipt.intact()

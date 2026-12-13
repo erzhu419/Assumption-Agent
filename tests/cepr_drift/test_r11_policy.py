@@ -194,6 +194,69 @@ def test_withdrawals_survive_initial_replay_and_reuse_of_replacement_versions():
     assert traces[0] == traces[1] == traces[2]
 
 
+@pytest.mark.parametrize("tags,evidence,recorded,restored", [
+    ((), "e2", False, False),
+    (("consumer_a", ""), "e2", False, False),
+    (("old", " \t"), "e2", False, False),
+    (("consumer_a",), "", False, False),
+    (("old",), " \t", False, False),
+    (("consumer_b",), "e2", True, False),
+    (("consumer_a",), "e2", True, True),
+    (("old",), "e2", True, True),
+])
+def test_active_reinstatement_needs_evidence_and_coverage_at_every_link(tags, evidence, recorded, restored):
+    bank, records, requests = _public_game()
+    old = SOURCES[0]
+    withdrawn = replace(old, status="withdrawn")
+    first = replace(old, version="2", supersedes="1", evidence_sha256=evidence, scope_tags=tags)
+    covering = replace(old, version="3", supersedes="2", evidence_sha256="e3", scope_tags=("consumer_a",))
+    traces = []
+    for arm in EXACT:
+        policy = arms.make_policy(arm)
+        state = policy.initialize(bank, records)
+        policy.apply_source(state, withdrawn)
+        before = _digest(policy, state)
+        trace = [before]
+        for receipt in (first, covering):
+            policy.apply_source(state, receipt)
+            if receipt is first:
+                assert (_digest(policy, state) != before) is recorded
+            assert ("consumer_a" in state.restored_consumers) is restored
+            assert ("consumer_a" in state.suspended_consumers) is not restored
+            assert policy.successor(state, requests[2]).execution_authorized is restored
+            assert policy.successor(state, requests[1]).execution_authorized
+            assert "b-Q" in policy.semantic_snapshot(state)["valid_support_alternatives"]["consumer_b"]
+            trace.append(_digest(policy, state))
+        traces.append(trace)
+    assert traces[0] == traces[1] == traces[2]
+
+
+@pytest.mark.parametrize("missing", [{"scope_tags": ()}, {"evidence_sha256": " "}])
+def test_coverage_rechecks_incomplete_active_links_already_in_the_lineage(missing):
+    bank, records, requests = _public_game()
+    old = SOURCES[0]
+    first = replace(old, version="2", supersedes="1", scope_tags=("consumer_a",))
+    incomplete = replace(first, **missing)
+    for arm in EXACT:
+        policy = arms.make_policy(arm)
+        state = policy.initialize(bank, records)
+        policy.apply_source(state, replace(old, status="withdrawn"))
+        policy.apply_source(state, first)
+        assert policy.successor(state, requests[2]).execution_authorized
+        # Simulate a retained pre-fix link, bypassing the new ingestion guard.
+        key = old.source_id, old.version
+        if arm == H:
+            state.supersessions[key] = incomplete
+        elif state.index is None:
+            state.Source[-1] = incomplete
+        else:
+            state.index.replacements[key] = incomplete
+        policy.apply_source(state, replace(first, version="3", supersedes="2"))
+        assert not policy.successor(state, requests[2]).execution_authorized
+        assert policy.successor(state, requests[1]).execution_authorized
+        assert "consumer_a" in state.suspended_consumers
+
+
 # A root split settles consumer A. Either branch then needs a different
 # question about D. Asking either follow-up first leaves a three-model branch
 # in which both consumers remain unresolved.

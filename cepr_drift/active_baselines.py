@@ -146,7 +146,17 @@ class _Relations:
             return self.index.artifact.get(bundle)
         return next((e for e in self.Artifact if e.bundle_sha256 == bundle), None)
 
+    @staticmethod
+    def valid_reinstatement_fields(receipt):
+        if receipt.status != "active" or receipt.supersedes is None:
+            return True
+        evidence, tags = receipt.evidence_sha256, receipt.scope_tags
+        return (isinstance(evidence, str) and bool(evidence.strip()) and bool(tags)
+                and all(isinstance(t, str) and t.strip() for t in tags))
+
     def append_source(self, receipt):
+        if not self.valid_reinstatement_fields(receipt):
+            return False
         # Source is append-only. Scan for a prior withdrawal in the exact
         # arm, or use this fork's own materialized rows in the indexed arm.
         key = receipt.source_id, receipt.version
@@ -299,7 +309,10 @@ class MatchedFlatExactPolicy:
                 else:
                     row = state.index.source.get((source, version))
                 return row is not None and row.status != "withdrawn"
-            if successor.scope_tags and not {consumer, scope}.intersection(successor.scope_tags):
+            if not state.valid_reinstatement_fields(successor):
+                return False
+            if ((successor.status == "active" or successor.scope_tags)
+                    and {consumer, scope}.isdisjoint(successor.scope_tags)):
                 return False
             version = successor.version
         return False

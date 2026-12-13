@@ -172,13 +172,17 @@ The [archive manifest](r11_archive_manifest_20261213.json) pins G0 (`0a5af4bb2`)
 | `release_registry_v1.json` file | `a15f8d984c06ae38e644ec444cc1ab3cc0f0d8f64d53131611def2473d3965f9` |
 | `warehouse_roots_v1.json` file | `1220f466691c8e7ab42310667e3d35cfcee75c99d436c73aa3326a42a2d05761` |
 
-**Closeout scope.** The graph and flat implementations keep withdrawn versions inactive on replay. The standalone supervisor requires bank membership, at least one passed match and no unresolved or refuted match. Even a positive confirmation cannot supply missing authority. The original competition also injected a stronger checker and applied one source receipt per fork. The public-interface defects alone imply no specific unsafe controlled row.
+**Round 13 verification against `48fd7dc8b`.** The Round 12 ruling left three public-interface defects open. The unchanged [18-case exit suite](../../tests/cepr_drift/test_r12_exit.py) reproduced nine failures and nine passes at the review pin. The repairs below preserve the controlled assignments, outcomes, timing and both failed gates. The original competition applied one source receipt per fork and supplied a separate bank veto.
 
-**Round 12e verification against `05cdb745a`.** Veto lookup and historical replay project both contexts using the same keys. Only presence tags the outgoing bundle demonstrably ignores can disappear. Measured and inspected keys remain significant. Clearance still requires the literal context and the exact challenge.
+**Active replacements.** The graph and flat implementations independently reject an active supersession with blank evidence, no tags or any blank tag. Each link must explicitly cover the consumer or its scope. Tests checked that a later covering link cannot repair a missing or unrelated first link, that B retains independent Q support and that a valid replacement restores A. The synthetic `superseded` convention is unchanged.
+
+**Standalone confirmation.** The supervisor requires bank membership and a nonempty set of matching references, all passed. It checks every required obligation ID against a copied inventory, a port backed by a verified bank, or a verified bank on the backend. Without an inventory it requires an authoritative checker. A supplied checker retains its veto. Positive, missing-ID and substituted-ID controls ran on `dev-0`, `release-toml` and `warehouse/wing_annex`. The public state schema and digest are unchanged.
+
+**Projection controls.** Veto lookup and historical replay project both contexts using the same keys. Only presence tags the outgoing bundle demonstrably ignores can disappear. Measured and inspected keys remain significant. Clearance still requires the literal context and the exact challenge.
 
 **Challenge identity.** Challenge validation now rejects surrogate code points U+D800 through U+DFFF in every string value and object key, including nested cases. It also rejects non-string keys. Strict UTF-8 validation leaves each JSON surrogate-pair escape with exactly one valid source scalar. For example, U+1F600 remains valid, while a Python string containing U+D83D followed by U+DE00 cannot clear its veto. Retaining ASCII escaping preserves existing Unicode receipt bytes. The typed encoding still distinguishes tuples from lists.
 
-**Retained verifiers.** The legacy in-process Python API clones the closure, helper, instance and class bindings needed to own supported verifier inputs. It binds class data on a private subclass so instance lookup and class methods see the same owned copy. In local and exhaustive replay, changing the caller’s ban list from `b1` to `b2` left `b1` banned. Changing the owned copy failed the integrity check. Built-in types remain shared. For standard-library and CEPR classes, the check examines every base for dictionary, list or set data, excluding annotation and dataclass metadata and Python’s slot-name cache.
+**Retained verifiers.** View construction and admission each use one copy of a challenge row for the public cases and supported verifier bindings. The traversal follows nested partials, containers, functions, bound methods and callable instances. It tracks visited objects to handle cycles. A private subclass keeps instance lookup and class methods aligned. In 48 additional cases, changing the caller’s ban from `b1` to `b2` after view construction or after admission left `b1` banned in local and exhaustive replay. Replacing the ban list on the retained row changed the verifier’s answer and failed the integrity check. Built-in types remain shared. For standard-library and CEPR classes, the check examines every base for dictionary, list or set data, excluding annotation and dataclass metadata and Python’s slot-name cache.
 
 **Admission boundary.** Admission and binding checks reject custom descriptors, writable properties, custom metaclasses, opaque state, explicit base calls that bypass rebinding, and unowned type or module references. They reject star imports, relative imports and local imports outside the standard library and CEPR, with one exception for OR-Tools `cp_model` in `cepr_drift.suites.op_plan.solve_jssp_cpsat`. For callbacks outside CEPR, the checks also reject specific dynamic ambient lookups such as `__import__`, `eval`, `exec`, `globals`, `getattr`, `sys` and `importlib`. The bytecode check covers nested functions and conservatively rejects attributes with restricted module names, even on ordinary objects.
 
@@ -200,75 +204,81 @@ Both public builders check the entire excluded block before constructing streams
 | Remaining 18 arms and ablations | 3,780 | 52,670 | 15,120 | 0 |
 | **All 24** | **5,076** | **71,354** | **20,304** | **0** |
 
-The five-arm masked check covered 4,320 decisions. The forced indexed reference also used the masked kind. The other 18 used their original public requests. The warehouse-only `native_2B` arm contributed 108 forks and 432 decisions. Its independent public reconstruction intersected model support with paid observations, checked confirmation against the route and scope, and used active source proofs for the other consumers. The verifier joined saved private grades only after each decision for digest comparison. It ran no private grading, selector or competition. The separate authority oracle checked 648 histories for withdrawal, stale active replay, independent Q support and covering replacement. Both competition and attribution journals passed integrity checks.
+The five-arm masked check covered 4,320 decisions. The forced indexed reference also used the masked kind. The other 18 used their original public requests. The warehouse-only `native_2B` arm contributed 108 forks and 432 decisions. Its independent public reconstruction intersected model support with paid observations, checked confirmation against the route and scope, and used active source proofs for the other consumers. The verifier checked the bank’s required IDs on authorized terminal decisions and joined saved private grades only after each decision for digest comparison. It ran no private grading, selector or competition. The separate authority oracle checked 648 histories for withdrawal, stale active replay, empty scope, empty evidence, independent Q support and covering replacement. Each malformed attempt used the same version as the subsequent valid replacement. Both competition and attribution journals passed integrity checks.
 
 The resolver verified 205 references to 192 distinct artifacts, including 187 wheelhouse files and five pip-cached dependencies (`idna 3.20`, `six 1.16.0`, `zipp 4.1.2`, `pytz 2022.1` and `typing-extensions 4.15.0`). For three excluded wheels with no normalized registry license, the manifest retains the wheel declarations. It also lists all 25 warehouse roots. The local CPython 3.10.12 binary matched all 85 release environment locks. The observed host was an AMD Ryzen 9 7945HX on Linux/WSL2. The recorded benchmark pins one logical CPU. Its historical hardware identity lacks independent attestation.
 
-A separate count from the frozen report matched the fork, transition and decision totals for all 24 arms and ablations. Recomputed digests matched all 33 files listed in the manifest, all 10 report sections, the 23,941-member journal and receipt tree, and all 385 cache and index records. The historical cost, selection and outcome records remain unchanged. **G4 and G5 remain failed.**
+A separate count from the frozen report matched the fork, transition and decision totals for all 24 arms and ablations. Recomputed digests matched all 38 files listed in the manifest, all 10 report sections, the 23,941-member journal and receipt tree, and all 385 cache and index records. The historical cost, selection and outcome records remain unchanged. **G4 FAIL (31/37 checks passed) and G5 FAIL (10/15 checks passed).**
 
 **Offline verification.** Start in the checkout root with the frozen workflow archive and listed local caches available. The default verifier reconstructs the canonical JSON in memory, requires byte equality with the existing manifest and checks the [SHA-256 checksum](r11_archive_manifest_20261213.sha256) when present. It fails on drift without changing either file. Only the full `--write-manifest` option stages and atomically replaces each file after a divergence-free replay. Both `--w` and `--write` exit with code 2 before staging. The checksum records local integrity. No external signing key was available, and the manifest has no PGP signature.
 
 The receipt below also appears in `reconstruction.isolated_verification`. It records the local `env -i` run with the system interpreter and `-I`. Python ignored `PYTHONPATH` and user-site imports. The verifier read installed distribution metadata from the user and system sites to check all 18 locked test package names and versions. It did not import those packages or attest their code bytes. This verifies reconstruction on the recorded host with its offline inputs. It gives no independent attestation of the original machine or fresh timing. The manifest separates source-only tests from archive-dependent checks. Historical R127 totals require their separate archive.
 
-The Round 12e manifest SHA-256 is `fcbe03d2a71861e5536d791bb98908ed78e476c64424e17cbbb921d395a9f837`. Only the hashes for `cepr_drift/types.py` and `tests/cepr_drift/test_r12_obligations.py` changed. The isolated run preserved the bytes, modification times and inodes of the manifest and its checksum.
+The Round 13 manifest SHA-256 is `7338f81c821cdab1eaae511bf0e445bbd1f8d284eb5c26c26c05e9a9c91dbb79`. The five additions cover the release and warehouse ports, the Round 12 ruling, its exit attachment and the permanent copy. The isolated run preserved the bytes, modification times and inodes of the manifest and checksum.
 
 ### Verbatim verification output
 
-The two broad suites passed 252 and 186 tests, covering all 409 prior cases and 29 new regressions (438 total). The standalone closure, safety and focused runs overlap that total. Both resume tests passed in each of five fresh processes. Pytest importlib mode collected both `test_r10_safety.py` modules. The closure attachment and permanent test were byte-identical. The [working-tree receipt](r11_closeout_git_20261213.txt) includes the Git checks and protected-file hashes.
+The two broad suites passed 318 and 205 tests (523 total). The 85 additions comprise 18 exit cases, 48 verifier cases, 10 active replacement cases and nine supervisor and port cases. The individual attachment runs, resume repeats and post-refresh closeout checks overlap the broad suites. Fourteen additional development-port controls passed. The permanent Round 11 and Round 12 tests each matched their attachments byte for byte. The [working-tree receipt](r11_closeout_git_20261213.txt) records the comparisons and protected-file hashes.
+
+```text
+$ python3 -m pytest -q workflow/03_diagnosis/batch_012_r12_final_closeout/attachments/test_cepr_r12_exit.py --tb=short
+..................                                                       [100%]
+18 passed in 2.04s
+```
 
 ```text
 $ python3 -m pytest -q workflow/03_diagnosis/batch_011_r11_active_revocation_v1/attachments/test_cepr_r11_closure.py --tb=short
 ................                                                         [100%]
-16 passed in 4.04s
+16 passed in 3.54s
 ```
 
 ```text
 $ python3 -m pytest -q workflow/03_diagnosis/batch_009_r127_withdrawal_factorization/attachments/test_r10_safety.py
 ..........                                                               [100%]
-10 passed in 1.33s
+10 passed in 0.75s
 ```
 
 ```text
-$ python3 -m pytest -q tests/cepr_drift/test_r12_obligations.py tests/cepr_drift/test_r11_closeout.py
-........................................................................ [ 72%]
-...........................                                              [100%]
-99 passed in 6.55s
-```
-
-```text
-$ python3 -m pytest -q --import-mode=importlib tests/cepr_drift/test_r11_closure.py workflow/03_diagnosis/batch_009_r127_withdrawal_factorization/attachments/test_r10_safety.py tests/cepr_drift/test_r10_safety.py tests/cepr_drift/test_r10_global_parity.py tests/cepr_drift/test_r12_obligations.py tests/cepr_drift/test_r11_closeout.py tests/cepr_drift/test_hard_safety_refutation_and_twin_blanket.py tests/cepr_drift/test_benchmark.py
-........................................................................ [ 28%]
-........................................................................ [ 57%]
-........................................................................ [ 85%]
-....................................                                     [100%]
-252 passed in 276.93s (0:04:36)
+$ python3 -m pytest -q --import-mode=importlib tests/cepr_drift/test_r12_exit.py tests/cepr_drift/test_r11_closure.py workflow/03_diagnosis/batch_009_r127_withdrawal_factorization/attachments/test_r10_safety.py tests/cepr_drift/test_r10_safety.py tests/cepr_drift/test_r10_global_parity.py tests/cepr_drift/test_r12_obligations.py tests/cepr_drift/test_r11_closeout.py tests/cepr_drift/test_hard_safety_refutation_and_twin_blanket.py tests/cepr_drift/test_benchmark.py
+........................................................................ [ 22%]
+........................................................................ [ 45%]
+........................................................................ [ 67%]
+........................................................................ [ 90%]
+..............................                                           [100%]
+318 passed in 217.78s (0:03:37)
 ```
 
 ```text
 $ python3 -m pytest -q tests/cepr_drift/test_r11_phase0_contracts.py tests/cepr_drift/test_r11_policy.py tests/cepr_drift/test_r11_runtime.py tests/cepr_drift/test_r10_screen.py
-........................................................................ [ 38%]
-........................................................................ [ 77%]
-..........................................                               [100%]
-186 passed in 173.63s (0:02:53)
+........................................................................ [ 35%]
+........................................................................ [ 70%]
+.............................................................            [100%]
+205 passed in 146.28s (0:02:26)
 ```
 
 ```text
 $ for i in {1..5}; do echo "Run $i"; python3 -m pytest -q tests/cepr_drift/test_r11_runtime.py -k "partial_resume or resume" || exit 1; done
 Run 1
 ..                                                                       [100%]
-2 passed, 30 deselected in 6.72s
+2 passed, 33 deselected in 5.34s
 Run 2
 ..                                                                       [100%]
-2 passed, 30 deselected in 6.26s
+2 passed, 33 deselected in 6.13s
 Run 3
 ..                                                                       [100%]
-2 passed, 30 deselected in 6.29s
+2 passed, 33 deselected in 5.10s
 Run 4
 ..                                                                       [100%]
-2 passed, 30 deselected in 6.58s
+2 passed, 33 deselected in 5.31s
 Run 5
 ..                                                                       [100%]
-2 passed, 30 deselected in 6.95s
+2 passed, 33 deselected in 6.03s
+```
+
+```text
+$ python3 -m pytest -q tests/cepr_drift/test_r11_release.py tests/cepr_drift/test_r11_warehouse.py -k "prefix_admissions_are_replayable or rpc_request_reply or public_prediction_shortcut or actual_adaptive_path or no_confirmation_shortcut or fresh_forks_shared_counter or terminal_return_is_durable"
+..............                                                           [100%]
+14 passed, 42 deselected in 4.28s
 ```
 
 ```text
@@ -277,7 +287,7 @@ SHA-256 verified: report.json, frozen policy, g1_controlled_screen.json, both re
 Signed banks=40 entries=120 snapshots=2 assigned rows=20304 missing=0 duplicates=0 CPU pairs=240
 Journals: 5076 competition + 1944 attribution = 7020 records=101207 receipts=16921 duplicate/missing/quarantined=0 mask paths=216/216
 Frozen replay: tapes=216 exact_arms=3 transitions=9342 decisions=2592 bank/scope/safety/debit/assignment divergences=0
-Stale-active oracle: histories=648 (withdrawal, stale replay, Q support, covering replacement) divergences=0
+Stale-active oracle: histories=648 (withdrawal, stale replay, empty scope, empty evidence, Q support, covering replacement) divergences=0
 Kind masked: hegel_cepr_active matched=864/864 changed_hazardous=216 divergences=0
 Kind masked: matched_flat_exact matched=864/864 changed_hazardous=216 divergences=0
 Kind masked: indexed_flat matched=864/864 changed_hazardous=216 divergences=0
@@ -289,12 +299,18 @@ Wrote docs/cepr_drift/r11_archive_manifest_20261213.json and checksum
 ```
 
 ```text
+$ python3 -m pytest -q tests/cepr_drift/test_r11_closeout.py
+............                                                             [100%]
+12 passed in 0.59s
+```
+
+```text
 $ env -i HOME="$HOME" PATH="/usr/local/bin:/usr/bin:/bin" PYTHONDONTWRITEBYTECODE=1 TMPDIR=/dev/shm python3 -I scripts/cepr_drift/verify_r11_closeout.py
 SHA-256 verified: report.json, frozen policy, g1_controlled_screen.json, both registries
 Signed banks=40 entries=120 snapshots=2 assigned rows=20304 missing=0 duplicates=0 CPU pairs=240
 Journals: 5076 competition + 1944 attribution = 7020 records=101207 receipts=16921 duplicate/missing/quarantined=0 mask paths=216/216
 Frozen replay: tapes=216 exact_arms=3 transitions=9342 decisions=2592 bank/scope/safety/debit/assignment divergences=0
-Stale-active oracle: histories=648 (withdrawal, stale replay, Q support, covering replacement) divergences=0
+Stale-active oracle: histories=648 (withdrawal, stale replay, empty scope, empty evidence, Q support, covering replacement) divergences=0
 Kind masked: hegel_cepr_active matched=864/864 changed_hazardous=216 divergences=0
 Kind masked: matched_flat_exact matched=864/864 changed_hazardous=216 divergences=0
 Kind masked: indexed_flat matched=864/864 changed_hazardous=216 divergences=0

@@ -201,6 +201,7 @@ def _reading():
 
 def _backend(confirmed=True):
     port = Mock(spec=pf.PreflightPort)
+    port.required_obligation_ids = {"bundle": ("obligation",)}.get
     port.observe.return_value = _reading()
     port.freeze.return_value = pf.FreezeReceipt("bundle", "scope", "frozen", True)
     port.confirm.return_value = pf.ConfirmationReceipt("local", "bundle", "scope", confirmed,
@@ -281,6 +282,7 @@ def test_defer_at_every_nonterminal_phase_and_no_retry(phase):
     dict(bank_digests=[]),
     dict(obligation_refs=[]),
     dict(obligation_refs=[replace(PASSED, bundle_sha256="other")]),
+    dict(obligation_refs=[replace(PASSED, obligation_id="o-extra")]),
     dict(obligation_refs=[PASSED, replace(PASSED, obligation_id="second", status="unknown")]),
     dict(obligation_refs=[PASSED, replace(PASSED, obligation_id="second", status="refuted")]),
 ])
@@ -291,6 +293,56 @@ def test_supervisor_cannot_waive_bank_and_obligation_checks(changes):
         sup.freeze("bundle", "scope")
         result = sup.accept()
         assert result.action == "failed_veto" and not result.execution_authorized
+
+
+@pytest.mark.parametrize("ids, accepted", [
+    ([], False),
+    (["obligation", "second"], False),
+    (["obligation"], True),
+])
+def test_supervisor_snapshots_required_ids_and_counts_only_distinct_matching_passes(ids, accepted):
+    refs = (PASSED, PASSED, replace(PASSED, obligation_id="second", bundle_sha256="other"))
+    inventory = {"bundle": ids}
+    sup = pf.PreflightSupervisor(_backend(), _state(obligation_refs=refs),
+                                 required_obligations=inventory, veto_checker=lambda *_: (True, ""))
+    ids[:] = ["second"] if accepted else ["obligation"]
+    inventory.clear()
+    sup.freeze("bundle", "scope")
+    assert sup.confirm().confirmed
+    result = sup.accept()
+    assert result.execution_authorized is accepted
+    if not accepted:
+        assert result.action == "failed_veto" and result.reason == "missing required hard obligation id"
+
+
+def test_standalone_requires_inventory_or_an_authoritative_checker():
+    backend = _backend()
+    del backend.required_obligation_ids
+    sup = pf.PreflightSupervisor(backend, _state())
+    sup.freeze("bundle", "scope")
+    assert sup.confirm().confirmed
+    confirmed = sup.state
+    denied = sup.accept()
+    assert denied.action == "failed_veto" and not denied.execution_authorized
+    assert denied.reason == "missing required obligation inventory and veto checker"
+    checker = Mock(return_value=(True, ""))
+    assert pf.PreflightSupervisor(backend, confirmed, veto_checker=checker).accept().execution_authorized
+    checker.assert_called_once_with("bundle", "scope")
+
+
+def test_supervisor_verifies_signed_bank_fallback_and_requires_all_ids():
+    backend = _backend()
+    del backend.required_obligation_ids
+    bank = _bank(obligation_ids=("obligation", "second"))
+    backend.bank = bank
+    sup = pf.PreflightSupervisor(backend, _state())
+    sup.freeze("bundle", "scope")
+    assert sup.confirm().confirmed
+    complete = replace(sup.state, obligation_refs=(PASSED, replace(PASSED, obligation_id="second")))
+    assert sup.accept().action == "failed_veto"
+    assert pf.PreflightSupervisor(backend, complete).accept().execution_authorized
+    backend.bank = replace(bank, bank_sha256="forged")
+    assert pf.PreflightSupervisor(backend, complete).accept().action == "failed_veto"
 
 
 def test_confirmation_waiver_still_requires_frozen_veto_checked_artifact():

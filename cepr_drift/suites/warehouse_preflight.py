@@ -852,12 +852,17 @@ def _supported(records, state, artifact, scope):
 class WarehousePort:
     """Supervisor-side capability. All private samples stay beyond the pipe."""
 
-    __slots__ = ("_connection", "_transit", "_records", "_state", "_native", "_delivery_slot_sec")
+    __slots__ = ("_connection", "_transit", "_records", "_state", "_native", "_bank", "_delivery_slot_sec")
 
-    def __init__(self, connection, transit, state, records, native):
+    def __init__(self, connection, transit, state, records, native, *, bank: pf.SignedBank):
         self._connection, self._transit, self._state = connection, transit, state
         self._records, self._native = records, native
+        self._bank = bank.public_view()
         self._delivery_slot_sec = .005
+
+    def required_obligation_ids(self, artifact_hash: str) -> tuple[str, ...] | None:
+        entry = self._bank.lookup(artifact_hash)
+        return entry.obligation_ids if entry is not None else None
 
     @property
     def state(self):
@@ -1151,7 +1156,7 @@ def materialize_cell_fork(family_id: str, withdrawal_level: str, diagnostic_leve
     worker = ctx.Process(target=_serve, args=(server, transit, state, samples, worker_cpu), daemon=True)
     worker.start()
     server.close()
-    port = WarehousePort(client, transit, state, records, native)
+    port = WarehousePort(client, transit, state, records, native, bank=bank)
     return WarehouseCellFork(family_id, withdrawal_level, diagnostic_level, state, UPDATES[withdrawal_level],
                              port, records, _requests(), root, bank, worker, worker_cpu, lane, identity)
 

@@ -472,13 +472,18 @@ def _receive(channel):
 
 class _ReleasePort:
     """Narrow JSON capability. No backend object, closures or scorer on this side."""
-    __slots__ = ("__channel", "__predictions", "__listed", "_delivery_slot_sec")
+    __slots__ = ("__channel", "__predictions", "__listed", "__bank", "_delivery_slot_sec")
 
-    def __init__(self, channel, predictions=None):
+    def __init__(self, channel, predictions=None, *, bank: SignedBank | None = None):
         self.__channel = channel
         self.__predictions = dict(predictions) if predictions is not None else None
         self.__listed = False
+        self.__bank = bank.public_view() if bank is not None else None
         self._delivery_slot_sec = .005
+
+    def required_obligation_ids(self, artifact_hash: str) -> tuple[str, ...] | None:
+        entry = self.__bank.lookup(artifact_hash) if self.__bank is not None else None
+        return entry.obligation_ids if entry is not None else None
 
     def __call_rpc(self, method, *args):
         self.__listed = False
@@ -800,7 +805,7 @@ class ReleaseCellFork:
         server = _DiagnosticServer(row, relation, self._clients, self.initial_public_state, purchase_prefix)
         self._channel, private = Pipe()
         self._audit, writer = Pipe(duplex=False)
-        self.port = _ReleasePort(self._channel, self.public_records["model_predictions"])
+        self.port = _ReleasePort(self._channel, self.public_records["model_predictions"], bank=bank)
         # Linux worker. No policy callbacks, deserialization of Python objects
         # or shared code/data cache on the JSON request channel.
         ctx = get_context("fork")

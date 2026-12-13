@@ -61,11 +61,16 @@ def _native(request):
 
 
 class DevPort:
-    def __init__(self, domain, model, channel, calls):
-        self.steps = 2 if domain == WAREHOUSE else 0
+    def __init__(self, bank, model, channel, calls):
+        self._bank = bank.public_view()
+        self.steps = 2 if bank.domain == WAREHOUSE else 0
         self.model, self.channel, self.calls = model, channel, calls
         self.frozen = None
         self.position = 0
+
+    def required_obligation_ids(self, artifact_hash: str) -> tuple[str, ...] | None:
+        entry = self._bank.lookup(artifact_hash)
+        return entry.obligation_ids if entry is not None else None
 
     def restore(self, state):
         self.position = len(state.readings)
@@ -120,7 +125,7 @@ class DevFork:
     def __init__(self, bank, withdrawal, diagnostic, model, calls):
         self.domain, self.family_id = bank.domain, bank.family_id
         self.withdrawal_level, self.diagnostic_level = withdrawal, diagnostic
-        self.port = DevPort(self.domain, model, diagnostic, calls)
+        self.port = DevPort(bank, model, diagnostic, calls)
         self.calls = calls
         self.source_receipt = {
             "genuine": replace(SOURCES[0], status="withdrawn"),
@@ -198,6 +203,41 @@ class DevAdapter:
         assert (bank.family_id, bank.domain) == (family_id, self.domain)
         self.calls["fork"] += 1
         return DevFork(bank, withdrawal_level, diagnostic_level, int(family_id[-1]) % 4, self.calls)
+
+
+@pytest.mark.parametrize("family", ["dev-0", "release-toml", "warehouse/wing_annex"])
+def test_standalone_ports_require_every_bank_obligation_after_confirmation(family):
+    from cepr_drift.suites import release_preflight, warehouse_preflight
+
+    adapter = {"dev-0": DevAdapter(RELEASE), "release-toml": release_preflight,
+               "warehouse/wing_annex": warehouse_preflight}[family]
+    assert family in {row["family_id"] for row in adapter.load_family_roster("development")}
+    bank, _ = adapter.build_neutral_bank(family)
+    fork = adapter.materialize_cell_fork(family, "genuine", "null", bank=bank, arm_id=H)
+    try:
+        for entry in bank.entries:
+            assert fork.port.required_obligation_ids(entry.bundle_sha256) == entry.obligation_ids
+        assert fork.port.required_obligation_ids("absent") is None
+        rule = fork.public_records["candidate_rules"][0]
+        artifact = rule["bundle_sha256"]
+        sup = pf.PreflightSupervisor(fork.port, fork.initial_public_state)
+        assert sup.freeze(artifact, rule["scope_hash"]).frozen_ok
+        assert sup.confirm().confirmed
+        confirmed = sup.state
+        assert sup.accept().execution_authorized
+
+        # Reuse the identical confirmation, changing only the chosen bundle's references.
+        required = bank.lookup(artifact).obligation_ids[0]
+        missing = tuple(ref for ref in confirmed.obligation_refs
+                        if (ref.bundle_sha256, ref.obligation_id) != (artifact, required))
+        extra = replace(next(ref for ref in confirmed.obligation_refs if ref.bundle_sha256 == artifact),
+                        obligation_id="o-extra")
+        for refs in (missing, (*missing, extra)):
+            state = replace(confirmed, obligation_refs=refs)
+            result = pf.PreflightSupervisor(fork.port, state).accept()
+            assert result.action == "failed_veto" and not result.execution_authorized
+    finally:
+        fork.close()
 
 
 def test_end_to_end_development_grid_and_alternating_g5(tmp_path, monkeypatch):

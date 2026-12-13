@@ -81,7 +81,7 @@ def masked(request):
 
 
 def authority_oracle(arm, decoded, withdrawal, replacement):
-    """Reference one withdrawal and one covering edge using only public facts."""
+    """Check withdrawal, ineffective replays and a covering edge using only public facts."""
     bank, records = decoded[0][1]
     policy = arms.make_policy(arm)
     state = policy.initialize(bank, deepcopy(records))
@@ -91,6 +91,8 @@ def authority_oracle(arm, decoded, withdrawal, replacement):
     prior = active[old]
     archive.require(withdrawal.status == "withdrawn" and prior.supersedes is None and
                     replacement.status == "active" and replacement.version != prior.version and
+                    replacement.evidence_sha256.strip() and replacement.scope_tags and
+                    all(t.strip() for t in replacement.scope_tags) and
                     (replacement.source_id, replacement.supersedes) == old, "invalid oracle controls")
 
     def expected(proof, stage):
@@ -103,13 +105,17 @@ def authority_oracle(arm, decoded, withdrawal, replacement):
                     return False
         return True
 
-    for stage, receipt in (("initial", None), ("withdrawn", withdrawal),
-                           ("stale", prior), ("covered", replacement)):
+    # Reuse the genuine replacement's version. Neither malformed attempt
+    # may claim the version and block the later, complete replacement.
+    for stage, receipt in (("initial", None), ("withdrawn", withdrawal), ("stale", prior),
+                           ("empty scope", replace(replacement, scope_tags=())),
+                           ("empty evidence", replace(replacement, evidence_sha256="")),
+                           ("covered", replacement)):
         if receipt is not None:
             try:
                 policy.apply_source(state, receipt)
             except (pf.PreflightPhaseError, ValueError):
-                if stage != "stale":
+                if stage not in ("stale", "empty scope", "empty evidence"):
                     raise
         proofs = [p for p in records["proofs"] if expected(p, stage)]
         consumers = {p.consumer_id for p in proofs}
@@ -119,7 +125,7 @@ def authority_oracle(arm, decoded, withdrawal, replacement):
         actual = policy.semantic_snapshot(state)["valid_support_alternatives"]
         if {pid for ids in actual.values() for pid in ids} != {p.proof_id for p in proofs}:
             return stage
-        if stage in ("withdrawn", "stale") and "consumer_a" in state.restored_consumers:
+        if "consumer_a" not in consumers and "consumer_a" in state.restored_consumers:
             return stage
         for request in requests[1:3]:
             eligible = {(p.bundle_sha256, p.scope_hash) for p in proofs
@@ -295,8 +301,11 @@ def replay_arm(arm, choices, decoded, evidence, fork, rows, tape, errors, counts
     authorized = proposal.execution_authorized
     if authorized:
         divergence(len(operations) - 1, "accepted route", (proposal.artifact_hash, proposal.scope_hash), route)
-        archive.require(frozen and confirmation.confirmed and bank.lookup(route[0]) and
-                        {o.status for o in records["obligations"] if o.bundle_sha256 == route[0]} == {"passed"},
+        entry = bank.lookup(route[0])
+        matching = [o for o in records["obligations"] if o.bundle_sha256 == route[0]]
+        archive.require(frozen and confirmation.confirmed and entry and entry.obligation_ids and
+                        {o.status for o in matching} == {"passed"} and
+                        set(entry.obligation_ids) <= {o.obligation_id for o in matching},
                         "unverified terminal authorization")
     terminal = pf.TerminalDecision("retained_reuse" if authorized else "defer", authorized, *route,
                                    pf.strict_sha256(route), "" if authorized else "unresolved", authorized)
@@ -348,7 +357,8 @@ def replay(report, banks, forks, rows, evidence):
           f'transitions={total(EXACT, "transitions")} decisions={total(EXACT, "decisions")} '
           f'bank/scope/safety/debit/assignment divergences={exact_errors}')
     print(f'Stale-active oracle: histories={total(EXACT, "oracle")} '
-          f'(withdrawal, stale replay, Q support, covering replacement) divergences={oracle_errors}')
+          f'(withdrawal, stale replay, empty scope, empty evidence, Q support, covering replacement) '
+          f'divergences={oracle_errors}')
     for arm in AUDIT:
         n, diff = counts[arm, "decisions"], counts[arm, "different"]
         print(f'Kind masked: {arm} matched={n-diff}/{n} changed_hazardous={counts[arm, "changed"]} '

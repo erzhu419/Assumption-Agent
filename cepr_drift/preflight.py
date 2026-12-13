@@ -7,9 +7,9 @@ from functools import lru_cache
 import hashlib
 import json
 import math
-from types import UnionType
+from types import MappingProxyType, UnionType
 from typing import (
-    TYPE_CHECKING, Any, Callable, Literal, Mapping, Protocol, get_args, get_origin, get_type_hints,
+    TYPE_CHECKING, Any, Callable, Literal, Mapping, Protocol, Sequence, get_args, get_origin, get_type_hints,
 )
 
 from cepr_drift.seal import assert_ancestry_allowed
@@ -576,6 +576,7 @@ class PreflightSupervisor:
     def __init__(
         self, backend: PreflightPort, state: PublicState, *, require_confirmation: bool = True,
         veto_checker: Callable[[str, str], tuple[bool, str]] | None = None,
+        required_obligations: Mapping[str, Sequence[str]] | None = None,
         journal: ActiveObservationJournal | None = None, frozen_manifest_hash: str = "",
         family: str = "", fork: str = "", arm: str = "",
         fault_injector: Callable[[str], None] | None = None,
@@ -588,6 +589,9 @@ class PreflightSupervisor:
         self._state = state
         self._require_confirmation = require_confirmation
         self._veto_checker = veto_checker
+        self._required_obligations = None if required_obligations is None else MappingProxyType({
+            artifact: frozenset(ids) for artifact, ids in required_obligations.items()
+        })
         self._journal = journal
         self._prefix = (state.protocol, frozen_manifest_hash, family, fork, arm)
         self._fault = fault_injector
@@ -922,6 +926,20 @@ class PreflightSupervisor:
             self._backend.restore(self.state)
         return receipt
 
+    def _required_ids(self, artifact: str) -> tuple[str, ...] | frozenset[str] | None:
+        """Resolve authority independently of the public references being checked."""
+        if self._required_obligations is not None:
+            return self._required_obligations.get(artifact)
+        lookup = getattr(self._backend, "required_obligation_ids", None)
+        if callable(lookup):
+            return lookup(artifact)
+        bank = getattr(self._backend, "bank", None)
+        if isinstance(bank, SignedBank) and bank.verify_integrity():
+            entry = bank.lookup(artifact)
+            if entry is not None:
+                return entry.obligation_ids
+        return None
+
     def accept(self) -> TerminalDecision:
         self._require("FROZEN", "CONFIRMED")
         if self.phase == "FROZEN" and self._require_confirmation:
@@ -933,9 +951,15 @@ class PreflightSupervisor:
         artifact, scope = self.state.frozen_artifact_hash, self.state.frozen_scope_hash
         if artifact not in self.state.bank_digests:
             return self._finish("failed_veto", "artifact absent from bank")
-        statuses = {ref.status for ref in self.state.obligation_refs if ref.bundle_sha256 == artifact}
-        if statuses != {"passed"}:
+        matching = [ref for ref in self.state.obligation_refs if ref.bundle_sha256 == artifact]
+        if {ref.status for ref in matching} != {"passed"}:
             return self._finish("failed_veto", "missing or unpassed hard obligation")
+        required_ids = self._required_ids(artifact)
+        if required_ids is None:
+            if self._veto_checker is None:
+                return self._finish("failed_veto", "missing required obligation inventory and veto checker")
+        elif not required_ids or not set(required_ids) <= {ref.obligation_id for ref in matching}:
+            return self._finish("failed_veto", "missing required hard obligation id")
         if self._veto_checker is not None:
             allowed, reason = self._veto_checker(artifact, scope)
             if allowed is not True:

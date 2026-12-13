@@ -181,6 +181,14 @@ def _closure(roots, graph):
     return seen
 
 
+def _incomplete_reinstatement(source: PublicSourceRecord) -> bool:
+    if source.status != "active" or source.supersedes is None:
+        return False
+    return (not isinstance(source.evidence_sha256, str) or not source.evidence_sha256.strip()
+            or not source.scope_tags
+            or any(not isinstance(tag, str) or not tag.strip() for tag in source.scope_tags))
+
+
 def _covers(state, key, consumer, scope):
     # Follow only the lineage of the referenced version. Supersession of a
     # different version of the same source is not a reinstatement.
@@ -193,8 +201,12 @@ def _covers(state, key, consumer, scope):
         # authority granted by this particular supersession.
         replacement = state.supersessions[key]
         key = replacement.source_id, replacement.version
-        tags = replacement.scope_tags
-        if tags and scope not in tags and consumer not in tags:
+        if _incomplete_reinstatement(replacement):
+            return False
+        # Only synthetic "superseded" links allow an unspecified scope.
+        if replacement.status == "superseded" and not replacement.scope_tags:
+            continue
+        if not any(tag in (scope, consumer) for tag in replacement.scope_tags):
             return False
     source = state.sources.get(key)
     return source is not None and source.status != "withdrawn"
@@ -552,6 +564,8 @@ class HegelCEPRPolicy:
 
     @staticmethod
     def _record_source(state, source):
+        if _incomplete_reinstatement(source):
+            return False
         new = source.source_id, source.version
         # Revocation is permanent for this version. A replacement can cover
         # earlier proofs through the lineage, never by reviving the old key.
