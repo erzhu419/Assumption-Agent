@@ -1,9 +1,8 @@
-"""Finite-horizon common backup shield and decision information (in nats).
+"""Finite reduced-order surrogate feasibility certificate and decision information.
 
-The certificate is relative to an explicit *finite*, reduced-order prediction
-envelope. It is neither a proof of safety of the 10-state plant nor a guarantee
-outside the enumerated uncertainty set. A policy fixes a lane target before any
-unobserved branch is realized, then tracks it with the same feedback law.
+One common feedback policy tracks a fixed lane target across the enumerated
+scenarios for a two-second horizon. The terminal checks do not establish
+recursive invariance of the 10-state plant or cover unmodeled disturbances.
 """
 from functools import lru_cache
 from math import cos, erf, exp, fsum, isclose, isfinite, log, sin, sqrt
@@ -18,7 +17,8 @@ from .bicycle2d import (
 from .contracts import CertifiedActionSet, CrossBackendAction, validate_observation_packet
 
 _BACKUPS = ("brake", "left", "right")
-_HORIZON = 10
+BACKUP_HORIZON_TICKS = 10  # Includes the certified first action.
+_TRAFFIC_ACCEL = np.array([0., -2., -5.])  # m/s², including emergency braking
 _MODE_INDEX = {mode: i for i, mode in enumerate(MODES)}
 _ENVELOPE = factorial_models()
 _UNDERSTEER = MASS / WHEELBASE * (LR / CF - LF / CR)
@@ -62,14 +62,16 @@ def _safety(p, motion, turn, delay, cap, vx0, vy0, certify):
     drift = vy[-1] * (.25 + delay + abs(vy[-1]) / (2 * cap))
     safe &= low[-1] + np.minimum(drift, 0.) > p.lane_bounds[0]
     safe &= high[-1] + np.maximum(drift, 0.) < p.lane_bounds[1]
-    # Disturbance axis is last. Both vehicles coast or brake, stopping at zero.
-    t = (CONTROL_DT * np.arange(_HORIZON + 1)).reshape(-1, 1, 1, 1, 1, 1)
-    decel = np.array([2., 0.]) if certify else np.array([0.])
+    # Disturbance axis is last. The central planning estimate uses coasting only.
+    t = (CONTROL_DT * np.arange(BACKUP_HORIZON_TICKS + 1)).reshape(-1, 1, 1, 1, 1, 1)
+    accel = _TRAFFIC_ACCEL if certify else _TRAFFIC_ACCEL[:1]
     risk = 0.
     for i, (dx, dy, dvx, dvy) in enumerate(p.neighbors):
         speed = max(0., vx0 + dvx)
-        duration = np.minimum(t, np.array([speed / 2, np.inf]) if certify else np.inf)
-        nv = speed - decel * duration
+        # Stop at zero speed even when braking ends between control ticks.
+        stop = np.divide(speed, -accel, out=np.full_like(accel, np.inf), where=accel < 0.)
+        duration = np.minimum(t, stop)
+        nv = np.maximum(0., speed + accel * duration)
         nx = dx + .5 * (speed + nv) * duration
         ny = p.y + dy
         if i == 1:
@@ -86,12 +88,13 @@ def _safety(p, motion, turn, delay, cap, vx0, vy0, certify):
         ahead = np.minimum(dx_rel[:-1], dx_rel[1:]) - (LENGTH + .4)
         behind = -np.maximum(dx_rel[:-1], dx_rel[1:]) - (LENGTH + .4)
         clear = (lateral > 0.) | (ahead > 0.) | (behind > 0.)
-        closing = np.maximum(v[1:] - nv[1:], 0.)
-        reserve = closing[-1] * (delay + A_LAG + closing[-1] / (2 * np.minimum(cap, 6.)))
+        closing_end = np.maximum(v[-1] - nv[-1], 0.)
+        reserve = closing_end * (delay + A_LAG + closing_end / (2 * np.minimum(cap, 6.)))
         clear[-1] &= (lateral[-1] > abs(drift)) | (behind[-1] > 0.) | (ahead[-1] > reserve)
         safe &= clear.all(axis=(0, -1))[..., None]
         if not certify:
             # Soft time-headway loss guides proactive lane changes.
+            closing = np.maximum(v[1:] - nv[1:], 0.)
             cost = np.where((lateral < .45) & (dx_rel[1:] > 0.),
                             1. - ahead / (2. + v[1:] + closing), 0.)
             risk = np.maximum(risk, cost.max(axis=0))
@@ -144,7 +147,7 @@ def _rollout(p, actions, models, history, *, certify, turn_targets=None):
     yaw_rate = p.r
     accel = p.a_meas + .04 * corner - ACCEL_BIAS * (corner < 0.)
     delta = p.delta_meas
-    motion = np.empty((4, _HORIZON + 1, len(models), len(actions),
+    motion = np.empty((4, BACKUP_HORIZON_TICKS + 1, len(models), len(actions),
                        len(_BACKUPS) if certify else 1, np.size(corner), 1))
     X, Y, V, VY = motion
     X[0], Y[0], V[0], VY[0] = x, y, v, lateral_v
@@ -153,7 +156,7 @@ def _rollout(p, actions, models, history, *, certify, turn_targets=None):
     previous = [(0., 0.)] * (2 - len(previous)) + previous
     recent = np.clip(delay, 0., 1.)
     older = np.clip(delay - 1., 0., 1.)
-    for step in range(_HORIZON):
+    for step in range(BACKUP_HORIZON_TICKS):
         gain = WHEELBASE / np.maximum(5., v)**2 + _UNDERSTEER
         if step:
             request = braking
@@ -210,6 +213,7 @@ def safe_continuations(packet, action, models, history=(), *, turn_targets=None)
 
 @lru_cache(maxsize=4096)
 def certify(packet, actions, history=(), *, models=None, turn_targets=None):
+    """Find a common backup per action in the finite surrogate envelope."""
     validate_observation_packet(packet)
     if models is None:
         models = _ENVELOPE

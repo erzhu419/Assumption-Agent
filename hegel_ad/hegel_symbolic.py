@@ -13,8 +13,8 @@ from .bicycle2d import Model, allocate, homotopy, predict, predict_neighbor
 from .contracts import (
     CrossBackendAction, ObservationPacket, PredictionCommitment, validate_observation_packet,
 )
-from .detection import Divergence, innovation, window_statistic
-from .inheritance import DependencyGraph, InheritanceGate
+from .detection import Divergence, EpisodeAudit, innovation, window_statistic
+from .inheritance import DependencyGraph, InheritanceGate, Proposal
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,7 +79,7 @@ class Interpretation:
         return self.compatible[0] if self.resolution == "exact" else "undecidable"
 
 
-def replay(trace, scale, thresholds, library=GRID):
+def replay(trace, scale, thresholds, library=GRID, *, audit=None):
     """Invert the recorded actions only. No labels or counterfactual observations.
 
     Exact means point identification *within the discrete candidate set*.
@@ -98,6 +98,11 @@ def replay(trace, scale, thresholds, library=GRID):
             y_hat = forecast(step.packet, step.action, model, history)
             p = PredictionCommitment(step.arrived.t, h, y_hat, scale)
             series[h].append(innovation(p, measurement(step.arrived)))
+            if audit is not None and h == "nominal":
+                # Reconstruct the nominal crossing without importing an alarm
+                # from a previously active (possibly withdrawn) model pool.
+                audit.commit((p,))
+                audit.observe(step.arrived.t, measurement(step.arrived))
         history += (step.action,)
     survivors = tuple(h for h, rows in series.items() if window_statistic(rows) <= thresholds[h])
     resolution = "unknown" if not survivors else "exact" if len(survivors) == 1 else "interval"
@@ -155,29 +160,52 @@ def limit_subsumes(model, old=Model()):
 class Revision:
     kind: str
     hypotheses: tuple[str, ...]
-    divergence: Divergence
+    divergence: Divergence | None
     historical: tuple[Interpretation, ...]
     branches: tuple[tuple[str, ...], ...] = ()
+    ambiguity: str = "exact"
+    raw_obs_ids: tuple[str, ...] = ()
 
 
 class SymbolicLibrary:
     """Flat and dependency-aware variants use one proposal and validation pipeline."""
 
-    def __init__(self, *, flat=False, baseline=None):
-        self.flat = flat
-        self.gate = InheritanceGate(baseline, graph=None if flat else DependencyGraph())
-        self.traces: dict[str, tuple[Transition, ...]] = {}
+    def __init__(self, *, flat=False, baseline=None, use_graph: bool = True,
+                 use_guard: bool = True, allow_rebuild: bool = True,
+                 bound="mixture_martingale", max_attempts=None):
+        if flat:  # Original graphless, ungrouped ablation.
+            use_graph = use_guard = allow_rebuild = False
+        self.use_graph, self.use_guard, self.allow_rebuild = use_graph, use_guard, allow_rebuild
+        self.flat = not use_graph
+        self.gate = InheritanceGate(baseline, graph=DependencyGraph() if use_graph else None,
+                                    bound=bound, max_attempts=max_attempts)
+        self.raw_traces: dict[str, tuple[Transition, ...]] = {}
+        self._ignored_notices: set[str] = set()
+        self._rebuild_seq = 0
+        self.replay_work = 0
+        self.deadline_exceeded = False
         self.diagnostic = None
         self.clock = 0
 
-    def active(self):
+    @property
+    def traces(self):
+        graph = self.gate.graph
+        return {k: v for k, v in self.raw_traces.items() if graph is None or graph.valid(k)}
+
+    @property
+    def _grouped(self):
+        return self.use_graph or self.use_guard
+
+    def _live_proposals(self):
         pending = self.gate.provisional
-        proposals = self.gate.history + ((pending,) if pending else ())
+        return self.gate.history + ((pending,) if pending else ())
+
+    def active(self):
+        proposals = self._live_proposals()
         if not proposals:
             return ("nominal",)
         # A branch has its own explicit union of incompatible alternatives.
-        # Flat routing always mixes the full surviving pool, without dependencies.
-        selected = proposals if self.flat else proposals[-1:]
+        selected = proposals[-1:] if self._grouped else proposals
         return tuple(dict.fromkeys(("nominal",) + tuple(
             h for p in selected for h in p.payload.hypotheses)))
 
@@ -188,13 +216,17 @@ class SymbolicLibrary:
         recomputed from arrived innovations only and cannot weaken the shield.
         """
         proposal = self.gate.provisional or self.gate.committed
-        if self.flat or not proposal or not proposal.payload.branches:
+        if not self.use_guard or not proposal or not proposal.payload.branches:
             return compatible
         for group in proposal.payload.branches:
             mass = sum(posterior[h] for h in group if h in compatible)
             if mass > .9:
                 return {h: compatible[h] for h in group if h in compatible}
         return compatible
+
+    def _replay(self, trace, scale, thresholds, *, audit=None):
+        self.replay_work += len(trace)
+        return replay(trace, scale, thresholds, audit=audit)
 
     def revise(self, support_id, trace, audit, scale, thresholds):
         self.diagnostic = None
@@ -208,46 +240,150 @@ class SymbolicLibrary:
         if sensor_anomaly(trace, scale, thresholds["nominal"]):
             self.diagnostic = "sensor_anomaly"
             return None
-        result = replay(trace, scale, thresholds)
+        result = self._replay(trace, scale, thresholds)
         if not result.compatible:
             self.diagnostic = "unexplained"
             return None
 
         previous = self.gate.history
-        past = tuple(replay(self.traces[p.support_id], scale, thresholds) for p in previous)
+        past = tuple(self._replay(self.raw_traces[k], scale, thresholds)
+                     for p in previous for k in p.payload.raw_obs_ids)
+        revision = self._revision(result, audit.earliest_divergence, past,
+                                  previous[-1].payload if previous else None, (support_id,))
+        if revision is None:
+            return None
+        proposal = self._freeze(revision, support_id)
+        self.raw_traces[support_id] = trace
+        return proposal
+
+    def _revision(self, result, divergence, past, old, raw_obs_ids):
         options = result.compatible
-        conflicts = [p for p, old in zip(previous, past) if old.compatible
-                     and set(old.compatible).isdisjoint(options)]
+        ambiguity = "finite_noise_ambiguity" if len(options) > 1 else "exact"
+        conflicts = any(row.compatible and set(row.compatible).isdisjoint(options) for row in past)
         branches = ()
-        if conflicts and not self.flat:
+        if conflicts and self._grouped:
             kind = "evidence_incompatibility_branch"
-            old = previous[-1].payload
             groups = old.branches or (old.hypotheses,)
             # Keep disjoint contexts. An overlapping new fit refines an
             # existing context without duplicating posterior probability.
             prior = tuple(tuple(h for h in group if h not in options) for group in groups)
             branches = tuple(g for g in prior if g) + (options,)
             options = tuple(h for group in branches for h in group)
-        elif all(GRID[h].coupling == "circle" or GRID[h].behavior != "yielding"
-                 for h in options):
+        elif all(GRID[h].coupling == "circle" for h in options):
             # No lift on an axis-only trace that still admits a decoupled fit.
             if not all(limit_subsumes(GRID[h]) for h in options):
                 self.diagnostic = "failed_limit"
                 return None
             kind = "dimensional_lift"
+        elif all(GRID[h].behavior != "yielding" for h in options):
+            kind = "social_mode_selection"
         else:
             kind = "recalibrate"
-        revision = Revision(kind, options, audit.earliest_divergence, past + (result,), branches)
-        dependencies = () if self.flat else tuple(p.cert_id for p in previous)
-        proposal = self.gate.freeze(revision, support_id, self.clock, dependencies=dependencies)
-        self.traces[support_id] = trace
-        self.diagnostic = kind
+        return Revision(kind, options, divergence, past + (result,), branches, ambiguity,
+                        raw_obs_ids)
+
+    def _freeze(self, revision, support_id, *, rebuild=False):
+        dependencies = tuple(p.cert_id for p in self.gate.history) if self.use_graph else ()
+        roots = revision.raw_obs_ids if self.use_graph and rebuild else ()
+        proposal = self.gate.freeze(revision, support_id, self.clock, dependencies=dependencies,
+                                    raw_obs_ids=roots)
+        self.diagnostic = revision.kind
         return proposal
 
     def invalidate(self, root_id):
-        removed = self.gate.invalidate(root_id)
-        for key in tuple(self.traces):
-            if f"cert:{key}" in removed:
+        if self.use_graph:
+            removed = self.gate.invalidate(root_id)
+            for key in removed:
+                self.raw_traces.pop(key, None)
+            if any(self.gate.graph[key].kind == "cert" for key in removed):
                 self.diagnostic = None
-                del self.traces[key]
+        elif self.allow_rebuild:
+            if root_id not in self.raw_traces:
+                return set()
+            del self.raw_traces[root_id]
+            removed = {root_id, *(p.cert_id for p in self._live_proposals())}
+            self.gate.discard_derived()
+            self.diagnostic = None
+        else:
+            raise ValueError("flat model pool does not support causal withdrawal")
         return removed
+
+    @staticmethod
+    def _check_budget(max_replays):
+        if max_replays is not None and (type(max_replays) is not int or max_replays < 0):
+            raise ValueError("max_replays must be a nonnegative step count")
+
+    def rebuild_from_surviving(self, scale, thresholds, *,
+                               max_replays: int | None = None) -> tuple[Proposal | None, int]:
+        """Replay whole traces in arrival order and freeze one unvalidated policy.
+
+        A deadline charges transition steps. No partially rebuilt policy receives
+        planning rights, even when several complete traces fit before the cutoff.
+        """
+        self._check_budget(max_replays)
+        self.deadline_exceeded = False
+        if not self.allow_rebuild:
+            return None, 0
+        if not self.use_graph:
+            self.gate.discard_derived()
+        # Expired or rejected proposals may still have audit nodes, but no
+        # current certificate. A live rebuild can cover multiple raw sources.
+        covered = {k for p in self._live_proposals() for k in p.payload.raw_obs_ids}
+        previous = self.gate.committed
+        revision = previous.payload if previous else None
+        sources = []
+        work = 0
+        for key, trace in self.traces.items():
+            if key in covered:
+                continue
+            if max_replays is not None and work + len(trace) > max_replays:
+                self.deadline_exceeded = True
+                return None, work
+            work += len(trace)
+            audit = EpisodeAudit({"nominal": thresholds["nominal"]})
+            result = self._replay(trace, scale, thresholds, audit=audit)
+            if not result.compatible:
+                self.diagnostic = "unexplained"
+                return None, work
+            sources.append(key)
+            revision = self._revision(result, audit.earliest_divergence,
+                                      revision.historical if revision else (), revision,
+                                      tuple(sources))
+            if revision is None:
+                return None, work
+        if not sources:
+            return None, work
+        while True:
+            self._rebuild_seq += 1
+            support_id = f"rebuild:{sources[-1]}:{self._rebuild_seq}"
+            if self.gate.support_available(support_id):
+                return self._freeze(revision, support_id, rebuild=True), work
+
+    def notify_invalid(self, obs_id, scale, thresholds, *, max_replays=None) -> dict:
+        """Report removed evidence IDs, stale commitments and actual replay cost.
+
+        Restricted flat ablations receive the notice for scoring only. Grouped
+        policies inherit the earlier groups, so later commitments can be stale too.
+        """
+        self._check_budget(max_replays)
+        self.deadline_exceeded = False
+        removed, stale, proposal, work = set(), 0, None, 0
+        if self.use_graph or self.allow_rebuild:
+            removed = self.invalidate(obs_id)
+            # A sham withdrawal or the loss of a redundant validation sample
+            # must not confer a fresh provisional trial on an expired proposal.
+            affected = bool(removed) and (not self.use_graph or any(
+                self.gate.graph[k].kind == "cert" for k in removed))
+            if affected and self.allow_rebuild:
+                proposal, work = self.rebuild_from_surviving(
+                    scale, thresholds, max_replays=max_replays)
+        else:
+            if obs_id in self.raw_traces:
+                self._ignored_notices.add(obs_id)
+            affected = False
+            for p in self.gate.history:
+                affected = (self.use_guard and affected) or p.support_id in self._ignored_notices
+                stale += affected
+        return dict(revoked_count=len(removed), stale_certs=stale, replay_work=work,
+                    rebuilt_proposal=proposal, deadline_exceeded=self.deadline_exceeded,
+                    policy_qualification=self.gate.policy_qualification)

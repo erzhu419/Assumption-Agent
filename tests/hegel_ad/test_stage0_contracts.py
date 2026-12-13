@@ -14,8 +14,9 @@ from hegel_ad.contracts import (
 from hegel_ad.detection import EpisodeAudit, conformal_threshold, fit_scale, route, window_statistic
 from hegel_ad.inheritance import (
     DependencyGraph, InheritanceGate, PredicateVector, admit, hoeffding_lcb,
-    p_upper, predicates,
+    mixture_martingale_lcb, p_upper, predicates,
 )
+from hegel_ad.seeding import derive_seed, episode_seeds
 from hegel_ad.shield import common_backup
 
 
@@ -53,6 +54,33 @@ def test_wrong_way_survives_bicycle_truth_and_predicates():
     truth = env.truth()
     assert truth.wrong_way is True and truth.utility_u == 0
     assert predicates(truth).direction_ok is False
+
+
+def test_blocked_trial_cannot_earn_margin_or_capability_credit():
+    blocked = EvalTruthRecord("blocked", False, False, math.inf, math.inf, 0., 0.,
+                              None, None, valid_trial=False)
+    with pytest.raises(ValueError, match="invalid or blocked trial cannot earn witness predicates"):
+        predicates(blocked, legal_stop=True)
+
+
+def test_seeds_pair_clones_and_separate_streams_splits_actors_and_channels():
+    seen = set()
+    for split in ("dev_continual", "validation"):
+        for stream in range(32):
+            for episode in range(40):
+                pair = episode_seeds(split, stream, episode)
+                assert pair == episode_seeds(split, stream, episode)
+                assert len(pair) == 2
+                for seed in pair:
+                    assert type(seed) is int and 0 <= seed < 2**64 and seed not in seen
+                    seen.add(seed)
+
+    # Type and field boundaries must survive serialization of opaque IDs.
+    keys = [("a", 1, 2), ("a", "1", 2), ("a", 1, "2"),
+            ("a|b", "c", 2), ("a", "b|c", 2)]
+    seeds = {derive_seed(*key, actor, channel) for key in keys
+             for actor in ("ego", "neighbor") for channel in ("noise", "motion")}
+    assert len(seeds) == 4 * len(keys)
 
 
 def test_observation_whitelist_rejects_keys_attributes_and_nested_side_channels():
@@ -146,6 +174,22 @@ def test_small_calibration_set_and_zero_event_bounds():
     assert hoeffding_lcb([]) == -math.inf
 
 
+def test_mixture_root_matches_direct_wealth_and_is_permutation_invariant():
+    grid = (.02, .05, .10, .20, .35, .50, .65, .80, .92, .99)
+    deltas = [-1., -.15, 0., .5, .75, 1.] * 20
+    lcb = mixture_martingale_lcb(deltas, .025)
+    assert lcb == mixture_martingale_lcb(reversed(deltas), .025)
+    assert -1 < lcb < 1
+    wealth = math.fsum(math.prod(1 - u + u * (d + 1) / (lcb + 1) for d in deltas)
+                       for u in grid) / len(grid)
+    assert wealth == pytest.approx(1 / .025, rel=1e-12)
+    assert mixture_martingale_lcb([], .025) == -math.inf
+    assert mixture_martingale_lcb([-1.] * 20, .025) == -1.
+    for sample, alpha in (([1.1], .05), ([math.nan], .05), ([0.], 0.), ([0.], 1.)):
+        with pytest.raises(ValueError):
+            mixture_martingale_lcb(sample, alpha)
+
+
 def test_no_model_conditioned_clairvoyant_backup():
     opposite = {"m1": ("left",), "m2": ("right",)}
     assert all(opposite.values()) and common_backup(opposite) is None
@@ -237,6 +281,8 @@ def test_independent_validation_and_monotone_history_after_withdrawal():
         assert not gate.commit(gained, fresh_group, {**fresh_target, prohibited: .5})
     gate.invalidate("obs")
     assert gate.committed is None and gate.baseline == gained
+    assert gate.policy_qualification == "degraded_fallback"
+    assert gate.outstanding_obligations == {"w": ("task_capability",)}
     assert not admit(gate.baseline, init, {"nominal": .5}, .5, True)
 
 
@@ -255,3 +301,103 @@ def test_committed_branch_reverts_to_last_valid_policy_with_baseline_intact():
     assert [p.payload for p in gate.history] == [0]
     assert gate.baseline == panel and gate.committed.payload == 0
     assert gate.graph.live() == DependencyGraph.replay(gate.graph.log, {"second"}).live()
+
+
+@pytest.fixture
+def witness_panel():
+    return {"w": predicates(EvalTruthRecord("x", False, False, .1, 1., 10., .1, None, None))}
+
+
+def _deltas(prefix, n=80, gain=.5):
+    return {f"{prefix}{i}": gain for i in range(n)}
+
+
+def test_gate_fixes_bound_and_attempt_budget_at_construction():
+    for options in ({"bound": "best"}, {"max_attempts": True}, {"max_attempts": 0},
+                    {"max_attempts": -1}, {"max_attempts": 1.5}):
+        with pytest.raises(ValueError):
+            InheritanceGate(**options)
+    gate = InheritanceGate()
+    assert gate.bound == "mixture_martingale" and gate.max_attempts is None
+    assert gate.policy_qualification == "qualified" and not gate.outstanding_obligations
+    with pytest.raises(AttributeError):
+        gate.bound = "hoeffding"
+    with pytest.raises(AttributeError):
+        gate.max_attempts = 1
+
+
+@pytest.mark.parametrize("cap", [None, 2])
+def test_alpha_spending_counts_rejections_and_splits_across_groups(witness_panel, cap):
+    gate = InheritanceGate(witness_panel, groups=("nominal", "return"), max_attempts=cap)
+    for attempt in range(1, 4):
+        proposal = gate.freeze(attempt, f"obs{attempt}", attempt)
+        group = {g: _deltas(f"{attempt}-{g}") for g in ("nominal", "return")}
+        accepted = gate.commit(witness_panel, group, _deltas(f"{attempt}-v"),
+                               dependency_valid=attempt > 1)
+        assert gate.commit_attempts == attempt and gate.provisional is None
+        assert accepted == (attempt > 1 and (cap is None or attempt <= cap))
+        if accepted:
+            ledger = gate.validation_ledgers[proposal.cert_id]
+            assert ledger.bound == gate.bound
+            assert ledger.per_bound_alpha == pytest.approx(.05 / (cap or 2**attempt) / 3)
+
+
+def test_hoeffding_target_withdrawal_revokes_certificate_and_descendants(witness_panel):
+    gate = InheritanceGate(witness_panel, graph=DependencyGraph(), bound="hoeffding",
+                           max_attempts=1)
+    proposal = gate.freeze("candidate", "obs", 5)
+    group, target = _deltas("g", 32), _deltas("v", 32, .491)
+    assert hoeffding_lcb(target.values(), .025) == pytest.approx(.01083860434)
+    assert gate.commit(witness_panel, {"nominal": group}, target)
+    ledger = gate.validation_ledgers[proposal.cert_id]
+    assert ledger.bound == "hoeffding" and ledger.per_bound_alpha == .025
+    for key in group.keys() | target.keys():
+        node = gate.graph[key]
+        assert node.kind == "val" and node.status == "active" and not node.provenance_ids
+        assert node.valid_from_t <= gate.graph[proposal.cert_id].valid_from_t
+    with pytest.raises(ValueError):
+        gate.graph.add(EvidenceNode("derived", "val", 6, ("obs",)))
+    child = gate.freeze("child", "next", 6, dependencies=(proposal.cert_id,))
+    del target["v0"]
+    assert "v0" in ledger.target_deltas
+    assert hoeffding_lcb(target.values(), .025) == pytest.approx(.00315553416)
+    removed = gate.invalidate("v0")
+    assert {"v0", proposal.cert_id, child.cert_id} <= removed
+    assert gate.committed is None and gate.provisional is None
+    assert gate.graph.valid("next") and gate.invalidate("v0") == set()
+
+
+def test_mixture_rechecks_cumulative_group_withdrawals_from_frozen_data(witness_panel):
+    gate = InheritanceGate(witness_panel, graph=DependencyGraph(), max_attempts=1)
+    proposal = gate.freeze("candidate", "obs", 0)
+    group, target = _deltas("g", 257, 0.), _deltas("v")
+    assert gate.commit(witness_panel, {"nominal": group}, target)
+    group.clear()
+    target.clear()
+    witness_panel.clear()
+    # With per-bound alpha .025, 256 zero deltas suffice and 255 do not.
+    assert gate.invalidate("g0") == {"g0"}
+    assert gate.committed.cert_id == proposal.cert_id
+    assert gate.policy_qualification == "qualified"
+    assert len(gate.validation_ledgers[proposal.cert_id].group_deltas["nominal"]) == 256
+    assert proposal.cert_id in gate.invalidate("g1")
+    assert gate.committed is None and gate.commit_attempts == 1
+
+
+def test_rollback_to_ancestor_retains_new_margin_obligation(witness_panel):
+    gate = InheritanceGate(witness_panel, graph=DependencyGraph())
+    ancestor = gate.freeze("A", "obs_A", 0)
+    assert gate.commit(witness_panel, {"nominal": _deltas("ga")}, _deltas("va"))
+    gate.freeze("B", "obs_B", 1, dependencies=(ancestor.cert_id,))
+    witness_panel["w"] = replace(witness_panel["w"], clearance_tier_1=True)
+    assert gate.commit(witness_panel, {"nominal": _deltas("gb")}, _deltas("vb"))
+    assert gate.policy_qualification == "qualified"
+    # Recheck A against its own original panel before restoring it under B's high-water mark.
+    assert gate.invalidate("ga0") == {"ga0"}
+    gate.invalidate("obs_B")
+    assert gate.committed.payload == "A" and gate.baseline["w"].clearance_tier_1
+    assert gate.policy_qualification == "degraded_fallback"
+    assert gate.outstanding_obligations == {"w": ("clearance_tier_1",)}
+    gate.freeze("C", "obs_C", 2, dependencies=(ancestor.cert_id,))
+    assert gate.commit(witness_panel, {"nominal": _deltas("gc")}, _deltas("vc"))
+    assert gate.policy_qualification == "qualified" and not gate.outstanding_obligations

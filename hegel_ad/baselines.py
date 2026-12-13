@@ -12,12 +12,14 @@ import numpy as np
 
 from .bicycle2d import candidates
 from .contracts import (
-    CertifiedActionSet, CrossBackendAction, PredictionCommitment, validate_observation_packet,
+    CertifiedActionSet, CrossBackendAction, ObservationPacket, PredictionCommitment,
+    validate_observation_packet,
 )
 from .detection import EpisodeAudit, route
 from .hegel_symbolic import GRID, SymbolicLibrary, Transition, forecast, measurement
 from .shield import (
-    binary_likelihoods, certify, choose_probe, information_gain, minimum_risk, score_grid,
+    BACKUP_HORIZON_TICKS, backup_action, binary_likelihoods, certify, choose_probe,
+    information_gain, minimum_risk, score_grid,
 )
 
 
@@ -26,6 +28,14 @@ BASE, ROBUST, BAYES, FLAT, HEGEL = METHODS = (
 )
 MODELS = tuple(GRID.values())
 EKF = "Bayes-EKF"  # auxiliary linearization in P0-04, outside the five-way table
+FLAT_ORIGINAL, FLAT_GROUPED, FLAT_REBUILD, HEGEL_NO_GUARD, HEGEL_FULL = H2_METHODS = (
+    "Flat-Original", "Flat-Grouped", "Flat-Rebuild", "Hegel-No-Guard", "Hegel-Full",
+)
+# Keep the original five labels and ordering in the paired Transfer report.
+ALL_METHODS = (*METHODS, EKF, *H2_METHODS)
+_ALIASES = {FLAT: FLAT_ORIGINAL, HEGEL: HEGEL_FULL}
+
+Backup = tuple[CertifiedActionSet, CrossBackendAction, ObservationPacket]
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,6 +56,10 @@ class Identifiability:
     observational: bool
     safe: bool
     decision: bool
+    active_observational: bool = False
+    active_safe: bool = False
+    active_decision: bool = False
+    eligible_path2: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,6 +71,7 @@ class Decision:
     path: str
     probed: bool
     witnesses: Identifiability = Identifiability(False, False, False)
+    fallback_source: str | None = None
 
 
 def valid_candidates(packet):
@@ -68,12 +83,32 @@ def best(actions, values, subset):
     return max(subset, key=lambda a: values[actions.index(a)])
 
 
-def nominal_policy(packet, history=()):
-    """Fixed pre-alarm controller used to generate full calibration episodes."""
+def _fallback_action(packet, actions, last_certified):
+    """Continue the common witness only within its horizon and the current mask."""
+    if last_certified is not None:
+        cert, first, start = last_certified
+        if 0 < packet.t - start.t < BACKUP_HORIZON_TICKS:
+            backup = backup_action(cert, first, start, packet)
+            if any(a.mode == backup.mode for a in actions):
+                return backup, "certified_backup"
+    return minimum_risk(actions), "minimum_risk"
+
+
+def nominal_step(packet, history=(), last_certified: Backup | None = None):
+    """Fixed pre-alarm calibration policy, including the live fallback protocol."""
     actions = valid_candidates(packet)
-    safe = certify(packet, actions, history).certified_actions
+    cert = certify(packet, actions, history)
+    if cert.infeasible_flag:
+        action, source = _fallback_action(packet, actions, last_certified)
+        return action, last_certified if source == "certified_backup" else None
     values = score_grid(packet, actions, MODELS, history)[0]
-    return best(actions, values, safe) if safe else minimum_risk(actions)
+    action = best(actions, values, cert.certified_actions)
+    return action, (cert, action, packet)
+
+
+def nominal_policy(packet, history=()):
+    """Nominal action without a carried witness."""
+    return nominal_step(packet, history)[0]
 
 
 @lru_cache(maxsize=2048)
@@ -81,20 +116,31 @@ def _forecasts(packet, action, history):
     return {h: forecast(packet, action, model, history) for h, model in GRID.items()}
 
 
-def identifiability(packet, history, actions, safe, optima):
+def identifiability(packet, history, actions, safe, optima, *, active=(), path2_survivors=()):
     """Test for distinct mean predictions, then restrict the inputs to the certificate.
 
     A decision witness needs a pair that can be distinguished safely and
     prefers different certified actions. The tolerance only removes roundoff.
     """
-    def distinguishable(a):
+    def distinguishable(a, models):
         predictions = _forecasts(packet, a, history)
-        return any(max(col) - min(col) > 1e-10 for col in zip(*predictions.values()))
+        channels = zip(*(predictions[h] for h in models))
+        return any(max(col) - min(col) > 1e-10 for col in channels)
 
-    separated = any(map(distinguishable, safe))
-    observed = separated or any(distinguishable(a) for a in actions if a not in safe)
-    # Nonconstant prediction and action partitions imply a pair differing on both.
-    return Identifiability(observed, separated, separated and len(set(optima.values())) > 1)
+    def witnesses(models):
+        if len(models) < 2:
+            return False, False, False
+        separated = any(distinguishable(a, models) for a in safe)
+        observed = separated or any(distinguishable(a, models) for a in actions if a not in safe)
+        # Different prediction and action partitions imply a pair differing on both.
+        decision = separated and len({optima[h] for h in models}) > 1
+        return observed, separated, decision
+
+    full = witnesses(GRID)
+    live = full if active == tuple(GRID) else witnesses(active)
+    eligible = (live[2] and len({optima[h] for h in path2_survivors}) > 1
+                and any(distinguishable(a, path2_survivors) for a in safe))
+    return Identifiability(*full, *live, eligible)
 
 
 def _normalize(weights):
@@ -184,12 +230,19 @@ def probe(packet, history, actions, cert, passive, values, optima, weights, scal
 
 
 class Controller:
-    def __init__(self, method, calibration: Calibration, *, baseline=None):
-        if method not in (*METHODS, EKF):
+    def __init__(self, method, calibration: Calibration, *, baseline=None,
+                 bound="mixture_martingale", max_attempts=None):
+        if method not in ALL_METHODS:
             raise ValueError("unknown comparator")
         self.method, self.calibration = method, calibration
-        self.library = (SymbolicLibrary(flat=method == FLAT, baseline=baseline)
-                        if method in (FLAT, HEGEL) else None)
+        arm = _ALIASES.get(method, method)
+        self.library = None
+        if arm in H2_METHODS:
+            self.library = SymbolicLibrary(
+                baseline=baseline, bound=bound, max_attempts=max_attempts,
+                use_graph=arm in (HEGEL_NO_GUARD, HEGEL_FULL),
+                use_guard=arm in (FLAT_GROUPED, FLAT_REBUILD, HEGEL_FULL),
+                allow_rebuild=arm in (FLAT_REBUILD, HEGEL_NO_GUARD, HEGEL_FULL))
         self._bayes_prior = dict.fromkeys(GRID, 1.)
         self._ekf_prior = ParameterEKF() if method == EKF else None
         self.begin_episode()
@@ -205,6 +258,7 @@ class Controller:
         self.trace = []
         self._history = ()
         self._pending = None
+        self._last_certified: Backup | None = None
         self.corrupted = False
         self._finished = False
 
@@ -237,16 +291,28 @@ class Controller:
             if len(log) > observed:
                 self.audit.commit(log[observed])
 
+    def notify_invalid(self, obs_id, *, max_replays=None) -> dict:
+        """Deliver the same opaque source notice and replay budget to any H2 arm."""
+        if self.library is None:
+            raise ValueError("source notices require an H2 comparator")
+        result = self.library.notify_invalid(obs_id, self.calibration.scale,
+                                             self.calibration.thresholds, max_replays=max_replays)
+        self._refresh_after_withdrawal()
+        return result
+
     def _fallback(self):
         self.corrupted = True
+        self._last_certified = None
         stop = minimum_risk(())
         return Decision(stop, stop, CertifiedActionSet(self.audit.t, (), None, True, False),
-                        (), "undecidable", False)
+                        (), "undecidable", False, fallback_source="minimum_risk")
 
     def decide(self, packet):
         if self._pending or self._finished:
             raise ValueError("previous action outstanding or episode already closed")
         self._refresh_after_withdrawal()
+        if self.library and self.library.gate.provisional:
+            self._trial = self.library.gate.provisional
         if self.corrupted:
             return self._fallback()
         try:
@@ -264,18 +330,21 @@ class Controller:
         rows = dict(zip(GRID, score_grid(p, actions, MODELS, history), strict=True))
         safe = cert.certified_actions
         optima = {h: best(actions, row, safe) if safe else None for h, row in rows.items()}
-        witnesses = identifiability(p, history, actions, safe, optima)
         path = route(self.audit.scores, self.audit.thresholds, optima)
+        survivors = tuple(h for h, score in self.audit.scores.items()
+                          if score <= self.audit.thresholds[h]) if path == "path2" else ()
+        witnesses = identifiability(p, history, actions, safe, optima,
+                                    active=tuple(self.audit.scores), path2_survivors=survivors)
         weights = self.filter.weights
         probe_weights = None
-        if safe and path == "path2" and self.method in (BAYES, EKF, FLAT, HEGEL):
-            compatible = {h: w for h, w in weights.items()
-                          if self.audit.scores[h] <= self.audit.thresholds[h]}
+        if safe and survivors and (self.library or self.method in (BAYES, EKF)):
+            compatible = {h: weights[h] for h in survivors}
             # Path 2 guarantees survivors, even if all mass is on rejected models.
             if fsum(compatible.values()) <= 0:
                 compatible = dict.fromkeys(compatible, 1. / len(compatible))
             if self.library:
-                weights = self.library.context(compatible, _normalize(compatible))
+                posterior = _normalize(compatible)
+                weights = _normalize(self.library.context(posterior, posterior))
                 probe_weights = weights
             else:
                 # Bayes and EKF keep the full posterior for passive planning.
@@ -289,7 +358,13 @@ class Controller:
             values = _risk_values(rows, weights)
 
         requested = best(actions, values, actions)
-        passive = best(actions, values, safe) if safe else minimum_risk(actions)
+        fallback_source = None
+        if cert.infeasible_flag:
+            passive, fallback_source = _fallback_action(p, actions, self._last_certified)
+            if fallback_source == "minimum_risk":
+                self._last_certified = None
+        else:
+            passive = best(actions, values, safe)
         action = passive
         if probe_weights is not None:
             # Price the probe under the same models that supply its information gain.
@@ -298,11 +373,14 @@ class Controller:
                            probe_weights, self.calibration.scale)
             if action != passive:
                 requested = action
+        if not cert.infeasible_flag:
+            self._last_certified = cert, action, p
         forecasts = _forecasts(p, action, history)
         batch = tuple(PredictionCommitment(p.t + 1, h, y, self.calibration.scale)
                       for h, y in forecasts.items())
         self.audit.commit(batch)
-        decision = Decision(requested, action, cert, batch, path, action != passive, witnesses)
+        decision = Decision(requested, action, cert, batch, path, action != passive,
+                            witnesses, fallback_source)
         self._pending = (p, decision)
         return decision
 
