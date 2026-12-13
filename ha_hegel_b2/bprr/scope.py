@@ -65,20 +65,13 @@ def _validated(text):
     return text
 
 
-_QUOTED_SCAN = re.compile(r"'(?:\\.|[^'\\\n\r])'|\"(?:\\.|[^\"\\])*\"|«[^»]*»|[\"«]", re.S)
-
-
 def _replay_fragment(text):
-    # Replay adds indentation at two different depths. Reject quoted continuations
-    # (handling char literals like '"' first and failing closed on unmatched quotes)
-    # before dedent/indent can change their contents. Ignore nested Lean comments.
-    code = lean.mask_proof_text(text, literals=False)
-    for match in _QUOTED_SCAN.finditer(code):
-        tok = match[0]
-        if tok.startswith("'"):
-            continue
-        if tok in ('"', "«") or "\n" in tok or "\r" in tok:
-            raise ValueError("multiline or unclosed quoted text cannot be reindented for replay")
+    # Replay adds indentation at two different depths. Mathematical Lean proofs
+    # never require quoted string literals or guillemet identifiers in contextual
+    # subgoal replay; failing closed on any quote or guillemet eliminates multiline
+    # strings, nested interpolations (s!"{...}"), and char-quote masker confusion.
+    if '"' in text or "«" in text or "»" in text:
+        raise ValueError("quoted literals or guillemet identifiers unsupported in contextual replay")
     return _validated(text)
 
 

@@ -194,15 +194,23 @@ def _failed_have(header, statement, body, result):
             prefix = body[:site.start].rstrip()
             if result.verified_prefix and not prefix.startswith(result.verified_prefix):
                 return
-            # This gate only proposes simple top-level extensions. Reject any
-            # explicit premise-dropping tactic even when nested inside a block,
-            # and let Lean verify context preservation and a single goal.
-            if re.search(r"\b(?:clear|revert)\b", mask[:site.start]):
+            # Reject any quoted literal/guillemet before the site (prevents masker
+            # string-literal confusion from char quotes like '"'), any explicit
+            # premise-dropping or goal-branching tactic anywhere in the prefix,
+            # and any compound semicolon sequencing.
+            raw_prefix = body[:site.start]
+            if '"' in raw_prefix or "«" in raw_prefix or "»" in raw_prefix:
                 return
-            for step in mask[:site.start].splitlines():
+            prefix_mask = mask[:site.start]
+            if ";" in prefix_mask or re.search(
+                r"\b(?:clear|revert|constructor|cases|induction|split|left|right|exfalso)\b|·",
+                prefix_mask,
+            ):
+                return
+            for step in prefix_mask.splitlines():
                 if not step or step[0].isspace():
                     continue
-                if not _PREFIX_STEP.match(step) or ";" in step:
+                if not _PREFIX_STEP.match(step):
                     return
                 if step.startswith(("obtain", "rcases")) and "|" in step:
                     return

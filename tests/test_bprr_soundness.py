@@ -114,7 +114,7 @@ def test_multiline_literal_cannot_change_length_during_replay():
     assert not original.proved and original.errors[0]["category"] == "type_mismatch"
     assert lean.verify_proof(HEADER, statement, body.replace("exact True.intro", "decide")).proved
     result = refute.attempt_subgoal_refutation(HEADER, statement, body, original)
-    assert result.subgoal_name == "ok" and not result.certified and not result.checks
+    assert not result.certified and not result.checks and result.action == "NONE"
 
 
 @pytest.mark.parametrize("prefix,prop", [
@@ -274,3 +274,24 @@ def test_nested_clear_inside_classical_block_rejected():
     orig = lean.verify_proof(HEADER, stmt, body)
     iv = refute.attempt_subgoal_refutation(HEADER, stmt, body, orig)
     assert not iv.certified and iv.action == "NONE" and iv.checks == 0
+
+
+def test_interpolated_multiline_string_and_char_quote_compound_clear_rejected():
+    from ha_hegel_b2.bprr import refute
+    # P0-3: nested interpolated multiline string s!"{"a\n b"}" rejected before Lean.
+    interp = 'let s := s!"{"a\n b"}"'
+    res = scope.verify_subgoal_refutation(
+        HEADER, "theorem main_true : True := by sorry", interp, "ok", "s.length = 6"
+    )
+    assert not res.certified and res.action == "NONE" and res.checks == 0 and res.status == "invalid_input"
+    # P1-2: char-quote masked compound clear and nested branching classical block rejected.
+    stmt1 = "theorem main_true : ∀ n : ℕ, n > 0 → True := by sorry"
+    body1 = "let c := '\"'\nintro n h <;> clear h\nlet d := '\"'\nhave bad : n > 0 := by\n  exact True.intro\ntrivial"
+    orig1 = lean.verify_proof(HEADER, stmt1, body1)
+    iv1 = refute.attempt_subgoal_refutation(HEADER, stmt1, body1, orig1)
+    assert not iv1.certified and iv1.checks == 0
+    stmt2 = "theorem main_true : True ∧ True := by sorry"
+    body2 = "classical\n  constructor\n  · trivial\nhave bad : False := by\n  exact True.intro\ntrivial"
+    orig2 = lean.verify_proof(HEADER, stmt2, body2)
+    iv2 = refute.attempt_subgoal_refutation(HEADER, stmt2, body2, orig2)
+    assert not iv2.certified and iv2.checks == 0

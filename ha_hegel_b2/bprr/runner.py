@@ -221,6 +221,9 @@ def _restore(directory, config, jobs):
     summary = directory / "summary.json"
     pending = directory / "pending.json"
     cursor = directory / "cursor.json"
+    prep_marker = directory / "index_prep.pending"
+    if prep_marker.exists():
+        raise ValueError("Interrupted public index preparation. Reconcile before continuing.")
     fresh = not protocol.exists()
     index_prep_sec = 0.
     if not fresh:
@@ -289,11 +292,14 @@ def _restore(directory, config, jobs):
                       for path, _, arm in jobs)
     prepare = needs_index and (fresh or not repair.index_ready())
     if prepare:
+        cp.save(prep_marker, dict(protocol_sha256=config["protocol_sha256"], phase="index_prep"))
         start = monotonic()
         repair.prepare_index()
         index_prep_sec += metrics.duration(monotonic() - start)
     if fresh or prepare:
         cp.save(protocol, dict(config, index_prep_sec=index_prep_sec))
+    if prep_marker.exists():
+        prep_marker.unlink()
     return saved, active, head, index_prep_sec
 
 

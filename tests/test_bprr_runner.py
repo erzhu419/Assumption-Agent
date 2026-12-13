@@ -383,3 +383,16 @@ def test_sidecar_never_terminates_open_search(tmp_path, one, monkeypatch):
     assert report["calls"] == 8 and not report["totals"]["proved"]
     assert not report["totals"]["certified_refuted"]
     assert not report["arms"]["Stop-at-2"]["sidecar_vacuous"]
+
+
+def test_interrupted_index_prep_requires_reconciliation(tmp_path, one, monkeypatch):
+    def crash_prep():
+        assert (tmp_path / "index_prep.pending").exists()
+        raise RuntimeError("index prep crash")
+
+    monkeypatch.setattr(repair, "index_ready", lambda: False)
+    monkeypatch.setattr(repair, "prepare_index", crash_prep)
+    with pytest.raises(RuntimeError, match="index prep crash"):
+        runner.run(tmp_path)
+    with pytest.raises(ValueError, match="Interrupted public index preparation"):
+        runner.run(tmp_path)
