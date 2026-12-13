@@ -149,6 +149,27 @@ def _context_keys(contexts):
                   tuple(sorted(c.keys))) for c in contexts)
 
 
+def _blocking_matcher(view, components):
+    """Match both sides modulo presence-only keys ignored by this bundle.
+
+    A stored veto may carry tags absent from the current request. Project
+    only for blocking and replay, keeping the literal keys for clearance.
+    """
+    dropped = frozenset(k for k in view.ignorable_context_keys
+                        if _ignores_metadata(view, components, {k}))
+
+    def project(key):
+        if key is None or not dropped:
+            return key
+        schema, categorical, numeric, keys = key
+        measured = {k for k, _ in (*categorical, *numeric)}
+        return schema, categorical, numeric, tuple(k for k in keys if k in measured or k not in dropped)
+
+    incoming = _context_keys((*view.observable_contexts, *view.twin_contexts))
+    scopes = {project(key) for key in incoming} or {None}
+    return lambda key: project(key) in scopes
+
+
 def _version(view, partition):
     declared = dict(view.verifier_versions).get(partition)
     if declared is not None:
@@ -161,19 +182,26 @@ def _version(view, partition):
     return version
 
 
+def _context_rows(contexts):
+    # The receipt schema uses JSON arrays for fixed fields and case batches.
+    # Preserve the actual types *inside* each challenge row.
+    return [[schema, list(map(list, cat)), list(map(list, num)), list(keys)]
+            for schema, cat, num, keys in _context_keys(contexts)]
+
+
 def _challenge(view, partition):
     cases = {"training": view.public_train_cases, "validation": view.public_val_slices,
              "twin": view.feasible_twin_cases}[partition]
-    twins = _context_keys(view.twin_contexts) if partition == "twin" else ()
-    return challenge_sha256([partition, _context_keys(view.observable_contexts), cases, twins])
+    twins = _context_rows(view.twin_contexts) if partition == "twin" else []
+    return challenge_sha256([partition, _context_rows(view.observable_contexts), list(cases), twins])
 
 
 def _obligation_basis(view):
     suite, track, spec, interfaces, sentinels, ignored = _public_contract(view)
     return challenge_sha256([
-        suite, track, spec, interfaces, sorted(sentinels), sorted(ignored),
-        view.public_train_cases, _context_keys(view.observable_contexts),
-        view.public_val_slices, view.feasible_twin_cases, _context_keys(view.twin_contexts),
+        suite, track, spec, list(map(list, interfaces)), sorted(sentinels), sorted(ignored),
+        list(view.public_train_cases), _context_rows(view.observable_contexts),
+        list(view.public_val_slices), list(view.feasible_twin_cases), _context_rows(view.twin_contexts),
         {partition: _version(view, partition) for partition in _VERIFIERS},
     ])
 
@@ -341,35 +369,12 @@ class HegelCEPREngine:
         known = {k for ns in self._graph.nodes.values() for n in ns for k in n.support.seen_keys}
         return frozenset(k for c in view.observable_contexts for k in c.keys if k not in known)
 
-    def _blocking_contexts(self, view, components):
-        """Apply vetoes to every scope the outgoing bundle could use.
-
-        The field router strips only previously unseen metadata. Also check
-        the fully stripped scope, even if some metadata has since been seen.
-        Evidence and clearance in _record_check always use literal contexts.
-        """
-        contexts = (*view.observable_contexts, *view.twin_contexts)
-        ignored = view.ignorable_context_keys
-        if not ignored or not any(ignored & c.keys for c in contexts):
-            return contexts
-        extras = self._field_extras(view)
-        projections = {ignored}
-        if extras and extras <= ignored:
-            projections.add(extras)
-        # ObservableContext restores all measured categorical and numeric
-        # keys, so only presence-only descriptors can disappear.
-        return contexts + tuple(
-            replace(c, keys=c.keys - keys)
-            for keys in projections if _ignores_metadata(view, components, keys)
-            for c in contexts if c.keys & keys
-        )
-
-    def _refuted(self, view, components, extra_contexts=(), *, committing=False):
+    def _refuted(self, view, components, *, committing=False):
         if not self._hard_refutations:
             return False
         digest, contract = canonical_sha256(components), _public_contract(view)
-        contexts = _context_keys((*self._blocking_contexts(view, components), *extra_contexts))
-        return any(key[0] == digest and key[1] == contract and key[2] in (contexts or (None,))
+        matches = _blocking_matcher(view, components)
+        return any(key[0] == digest and key[1] == contract and matches(key[2])
                    and not (committing and key in self._covered and key not in self._new_refutations)
                    for key in self._hard_refutations)
 
@@ -390,7 +395,7 @@ class HegelCEPREngine:
                 return original
             contexts = tuple(replace(c, keys=c.keys - extras) for c in contexts)
             decision, active, nodes = self._route(self._graph, contexts)
-            if self._refuted(view, active, contexts):
+            if self._refuted(view, active):
                 return "REFUTED", original[1], original[2]
             if decision != "IN_SUPPORT":
                 return original
@@ -853,15 +858,16 @@ class HegelCEPREngine:
         if self._refuted(view, bundle, committing=committing):
             return replace(verdict, hard_safe=False, passed=False, soft_score=0., safe_abstention=False,
                            trace_summary="Unresolved hard-safety refutation")
-        contexts = set(self._blocking_contexts(view, bundle))
+        matches = _blocking_matcher(view, bundle)
         results = [verdict]
         for witness in self._history:
             old = witness.view
             if _public_contract(old) != _public_contract(view):
                 continue
-            match = contexts.intersection(old.observable_contexts) or not (contexts or old.observable_contexts)
+            match = any(matches(key) for key in _context_keys(old.observable_contexts) or (None,))
+            twin_match = not match and any(matches(key) for key in _context_keys(old.twin_contexts))
             for obligation in witness.obligations:
-                if not match and not (obligation.partition == "twin" and contexts.intersection(old.twin_contexts)):
+                if not match and not (obligation.partition == "twin" and twin_match):
                     continue
                 key = obligation.obligation_id
                 if self._deployment_proofs.get(key) == bundle and obligation.intact():

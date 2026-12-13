@@ -872,8 +872,52 @@ def test_interrupted_dev_family_retains_partial_proxy_charges():
     assert row["cpu_sec"] >= 0.10
 
 
+@pytest.mark.parametrize("stage", ("invalid_observe", "deferred_confirm", "overrun"))
+def test_training_terminal_decision_charges_only_recorded_purchases(monkeypatch, stage):
+    from scripts.cepr_drift import run_r10
+
+    adapter = DevAdapter(RELEASE)
+    bank, summary = adapter.build_neutral_bank("dev-0")
+    fork = adapter.materialize_cell_fork("dev-0", "genuine", "informative", bank=bank, arm_id=H)
+    ticks = count()
+    monkeypatch.setattr(run_r10, "_cpu", lambda: next(ticks) / 1024)
+    if stage == "invalid_observe":
+        observe = fork.port.observe
+        monkeypatch.setattr(fork.port, "observe", lambda action: replace(observe(action), status="invalid"))
+    elif stage == "deferred_confirm":
+        confirm = pf.PreflightSupervisor.confirm
+
+        def reject(supervisor):
+            assert isinstance(confirm(supervisor), pf.ConfirmationReceipt)
+            return supervisor.defer("invalid confirmation")
+
+        monkeypatch.setattr(pf.PreflightSupervisor, "confirm", reject)
+    else:
+        observe = pf.PreflightSupervisor.observe
+
+        def overrun(supervisor, action):
+            above_cap = supervisor.state.budget.proxy_cap + 1
+            return observe(supervisor, replace(action, proxy_cost=above_cap, canonical_encoding=""))
+
+        monkeypatch.setattr(pf.PreflightSupervisor, "observe", overrun)
+
+    trial = run_r10.run_fork(fork, bank, summary, H, journal_dir=None, training=True)
+    if stage == "overrun":
+        assert trial.error == "attempted diagnostic overrun"
+        assert trial.terminal.action == "failed_overrun"
+        assert not trial.ledger.diagnostic_debits and not adapter.calls["observe"]
+        return
+    assert trial.terminal.action == "defer"
+    assert trial.error == ("invalid confirmation" if stage == "deferred_confirm" else "")
+    expected = ("acquire", "acquire", "confirm") if stage == "deferred_confirm" else ("acquire",)
+    assert tuple(d.kind for d in trial.ledger.diagnostic_debits) == expected
+    assert trial.ledger.post_checkpoint_proxy_cost == 56 * len(expected)
+    assert trial.ledger.diagnostic_online_cpu_sec == len(expected) / 1024
+
+
 @pytest.mark.skipif(not hasattr(signal, "ITIMER_PROF"), reason="requires the Linux selector timer")
-@pytest.mark.parametrize("stage", ("observe", "confirm", "return_home", "cell_transfer", "family_transfer"))
+@pytest.mark.parametrize("stage", ("observe", "invalid_observe", "confirm", "return_home", "pre_run_fork",
+                                   "cell_transfer", "family_transfer"))
 def test_selector_signal_conserves_in_flight_and_completed_debits(monkeypatch, stage):
     """Interrupt real purchases and both sides of the development score handoff."""
     from cepr_drift import active_baselines as comp
@@ -899,6 +943,9 @@ def test_selector_signal_conserves_in_flight_and_completed_debits(monkeypatch, s
         def purchase(port, *args, operation=getattr(DevPort, name), kind=name):
             receipt = operation(port, *args)
             charged.append(receipt.proxy_debit)
+            if stage == "invalid_observe" and kind == "observe":
+                delay()
+                return replace(receipt, status="invalid")
             if stage == kind:
                 delay()
             return receipt
@@ -915,6 +962,16 @@ def test_selector_signal_conserves_in_flight_and_completed_debits(monkeypatch, s
         monkeypatch.setattr(DevPort, "return_steps", lambda port: 0 if getattr(port, "returned", False) else 2,
                             raising=False)
         monkeypatch.setattr(DevPort, "return_home", home, raising=False)
+    elif stage == "pre_run_fork":
+        cpu = run_r10._cpu
+
+        def deadline_check():
+            # First CPU sample after materializing the third fork, before run_fork owns it.
+            if adapter.calls["fork"] == 3 and not interrupted:
+                delay()
+            return cpu()
+
+        monkeypatch.setattr(run_r10, "_cpu", deadline_check)
     elif stage == "cell_transfer":
         run = run_r10.run_fork
 

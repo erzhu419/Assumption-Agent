@@ -545,11 +545,18 @@ class _Session:
         elapsed = _cpu() - began
         record = self.service.record(index) if self.journal is not None else None
         if isinstance(receipt, pf.TerminalDecision):
-            # A malformed reply can still carry an actual debit.
-            if record is None:
+            # A rejected reply may already be paid. In training the supervisor
+            # alone holds that receipt. Never reuse an earlier reading on overrun.
+            state = supervisor.state
+            if record is not None:
+                cls = pf.ObservationReceipt if action else pf.ConfirmationReceipt
+                receipt = cls(**json.loads(record.response_bytes))
+            elif self.journal is None and action is not None and len(state.readings) > index:
+                receipt = state.readings[index]
+            elif self.journal is None and action is None and state.confirmation_receipt is not None:
+                receipt = state.confirmation_receipt
+            else:
                 raise IntegrityError("attempted diagnostic overrun")
-            cls = pf.ObservationReceipt if action else pf.ConfirmationReceipt
-            receipt = cls(**json.loads(record.response_bytes))
         if self.journal is None:
             receipt = replace(receipt, purchase_key=pf.strict_sha256((self.manifest, index)))
         elif not record or record.state != "DELIVERED":
@@ -919,11 +926,15 @@ def _select_domain(adapter, families, checkpoints):
                      total_proxy=0, cpu_sec=0., state_bytes=0)
         for cell in CELLS:
             fork = _materialize(adapter, bank, cell, policy_arm)
-            if deadline <= _cpu():
+            try:
+                if deadline <= _cpu():
+                    exc = TimeoutError("development CPU exhausted")
+                    exc.partial_score = dict(score)
+                    raise exc
+            except BaseException:
+                # The selector timer can interrupt the check before run_fork owns the fork.
                 fork.close()
-                exc = TimeoutError("development CPU exhausted")
-                exc.partial_score = dict(score)
-                raise exc
+                raise
             trial = run_fork(fork, bank, summary, policy_arm, candidate=None if anchor else candidate,
                              journal_dir=None, training=True, lane="development", deadline=deadline,
                              trial_ledgers=trial_ledgers)

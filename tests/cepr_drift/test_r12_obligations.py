@@ -81,5 +81,186 @@ def test_uninspectable_binding_declines_admission():
 
 @pytest.mark.parametrize("key", [1, 2.0, False, None])
 def test_nested_non_string_challenge_keys_are_rejected_before_serialization(key):
+    cases = ({"input": [{key: True}]},)
     with pytest.raises(TypeError):
-        challenge_sha256([({"input": [{key: True}]},)])
+        challenge_sha256([cases])
+    with pytest.raises(TypeError):
+        replace(labeled(0), public_train_cases=cases)
+
+
+def test_challenge_identity_distinguishes_nested_containers_and_scalars():
+    values = [(1,), [1], 1, 1.0, True, "1", None, {"tuple": [1]}, ["tuple", [1]]]
+    assert len({challenge_sha256({"input": x}) for x in values}) == len(values)
+    assert challenge_sha256({"b": (1,), "a": 2}) == challenge_sha256({"a": 2, "b": (1,)})
+    for value in (float("nan"), float("inf"), -float("inf")):
+        with pytest.raises(ValueError):
+            challenge_sha256({"input": (value,)})
+    with pytest.raises(TypeError):
+        challenge_sha256({"input": ({1},)})
+
+
+def test_matching_version_cannot_clear_a_tuple_veto_with_a_list():
+    engine = HegelCEPREngine()
+    seed = dict(labeled(0).seed_components)
+    assert engine.run_episode(labeled(0), Repair()).components == seed
+    bad = replace(labeled(1), public_train_cases=({"input": (1,)},),
+                  verifier_versions=(("training", "v1"),),
+                  public_verifier=lambda b: UNSAFE if b == seed else PASS)
+    assert engine.run_episode(bad, Repair()).components != seed
+    other = replace(bad, step_idx=2, public_train_cases=({"input": [1]},), public_verifier=lambda _: PASS)
+    assert engine.run_episode(other, Repair()).components != seed
+    assert engine._refuted(bad, seed)
+    exact = replace(other, step_idx=3, public_train_cases=bad.public_train_cases)
+    assert engine.run_episode(exact, Repair()).components == seed
+    assert not engine._refuted(bad, seed)
+
+
+_A = replace(OLD, keys=OLD.keys | {"a"})
+_B = replace(OLD, keys=OLD.keys | {"b"})
+_AB = replace(OLD, keys=OLD.keys | {"a", "b"})
+
+
+@pytest.mark.parametrize("initial", [OLD, _AB])
+def test_multitag_veto_is_symmetric_but_clearance_requires_literal_context(initial):
+    engine = HegelCEPREngine()
+    seed = {"rule": "def rule(x): return 1"}
+    base = replace(labeled(0, initial, seed), ignorable_context_keys={"a", "b"},
+                   verifier_versions=(("training", "v1"),))
+    assert engine.run_episode(base, Repair()).components == seed
+    bad = replace(base, step_idx=1, observable_contexts=(_A,), public_verifier=lambda _: UNSAFE,
+                  safe_fallback=lambda _: {"rule": "def rule(x): return 0"})
+    assert not engine.run_episode(bad, Repair()).execution_authorized
+    for step, context in enumerate((_AB, _B, OLD), 2):
+        assert not engine.run_episode(field(base, step, context), Repair()).execution_authorized
+    other = replace(base, step_idx=5, observable_contexts=(_B,))
+    assert not engine.run_episode(other, Repair()).execution_authorized
+    exact = replace(base, step_idx=6, observable_contexts=(_A,))
+    assert engine.run_episode(exact, Repair()).components == seed
+
+
+@pytest.mark.parametrize("refuted, allowed", [
+    (OLD, True), (_B, False),
+    (replace(_B, numeric=(("a", 1.),)), True),
+    (replace(_B, categorical=(*OLD.categorical, ("a", "measured"))), True),
+])
+def test_multitag_projection_keeps_inspected_keys_and_measured_data(refuted, allowed):
+    engine = HegelCEPREngine()
+    seed = {"rule": "def rule(x): return 'b' in x"}
+    base = replace(labeled(0, _AB, seed), ignorable_context_keys={"a", "b"})
+    assert engine.run_episode(base, Repair()).components == seed
+    bad = replace(base, step_idx=1, observable_contexts=(refuted,), public_verifier=lambda _: UNSAFE)
+    assert not engine.run_episode(bad, Repair()).execution_authorized
+    result = engine.run_episode(field(base, 2), Repair())
+    assert result.execution_authorized is allowed
+    assert result.components == (seed if allowed else {})
+
+
+@pytest.mark.parametrize("partition", ["validation", "twin"])
+def test_multitag_projection_replays_stored_obligations_before_fallback(partition):
+    engine = HegelCEPREngine()
+    seed = {"rule": "def rule(x): return 1"}
+    backup = {"rule": "def rule(x): return 0"}
+    base = replace(labeled(0, _A, seed), ignorable_context_keys={"a", "b"})
+
+    def verify(bundle):
+        return UNSAFE if bundle == backup else PASS
+
+    if partition == "validation":
+        base = replace(base, public_val_slices=(1,), val_slice_verifier=verify)
+    else:
+        base = replace(base, observable_contexts=(_fixtures["NEW"],), twin_contexts=(_A,),
+                       feasible_twin_cases=(1,), twin_verifier=verify)
+    assert engine.run_episode(base, Repair()).components == seed
+    query = replace(field(base, 1, _B), safe_fallback=lambda _: backup,
+                    public_verifier=lambda b: UNSAFE if b == seed else PASS)
+    assert not engine.run_episode(query, Repair()).execution_authorized
+    assert engine._refuted(query, backup)
+
+
+_BOOK = {}
+
+
+def _banned():
+    return _BOOK["row"]["ban"]
+
+
+def _lookup(depth):
+    return _lookup(depth - 1) if depth else _banned()
+
+
+def _pure_rule(bundle):
+    return bundle["rule"]
+
+
+def _check_rule(bundle):
+    return UNSAFE if _pure_rule(bundle) in _lookup(1) else PASS
+
+
+class _Direct:
+    def __call__(self, bundle):
+        return UNSAFE if bundle["rule"] in _BOOK["row"]["ban"] else PASS
+
+
+class _Base:
+    def lookup(self):
+        return _BOOK[self.key]["ban"]
+
+
+class _Inherited(_Base):
+    def __init__(self):
+        self.key = "row"
+
+    def __call__(self, bundle):
+        return UNSAFE if bundle["rule"] in self.lookup() else PASS
+
+
+class _ExplicitBase(_Base):
+    key = "row"
+
+    def __call__(self, bundle):
+        return UNSAFE if bundle["rule"] in _Base.lookup(self) else PASS
+
+
+def test_explicit_dispatch_that_bypasses_owned_methods_declines_admission(monkeypatch):
+    monkeypatch.setitem(globals(), "_BOOK", {"row": {"ban": ["b1"]}})
+    engine = HegelCEPREngine()
+    view = replace(labeled(0), public_verifier=_ExplicitBase())
+    result = engine.run_episode(view, Repair())
+    assert not result.execution_authorized and result.public_verdict.is_infra_error
+    assert not engine.hard_obligations and not engine.anchors
+
+
+@pytest.mark.parametrize("check", [_check_rule, _Direct(), _Inherited()])
+@pytest.mark.parametrize("alias", [False, True])
+def test_helper_and_method_bindings_are_owned_and_checked(monkeypatch, check, alias):
+    book = {"row": {"ban": ["b1"]}}
+    monkeypatch.setitem(globals(), "_BOOK", book)
+    engine = HegelCEPREngine()
+    view = replace(labeled(0), public_val_slices=(book["row"] if alias else {"input": 1},),
+                   val_slice_verifier=check)
+    if alias:
+        book["row"]["ban"][0] = "b2"
+        assert not view.val_slice_verifier({"rule": "b1"}).safety_verified
+    assert engine.run_episode(view, Repair()).execution_authorized
+    receipt = next(o for o in engine.hard_obligations if o.partition == "validation")
+    verify = receipt.verifier
+    book["row"]["ban"][0] = "b2"
+    assert check({"rule": "b1"}).completed
+    assert receipt.intact()
+    assert not verify({"rule": "b1"}).safety_verified
+    assert verify({"rule": "b2"}).completed
+    if check is _check_rule:
+        lookup = verify.__globals__["_lookup"]
+        assert lookup.__globals__["_lookup"] is lookup
+        assert verify.__globals__["_pure_rule"] is _pure_rule
+        reader = lookup.__globals__["_banned"]
+    else:
+        assert isinstance(verify, type(check))
+        reader = verify.lookup if isinstance(check, _Inherited) else verify.__call__
+    owned = reader.__globals__["_BOOK"]["row"]
+    if alias:
+        assert owned is receipt.view.public_val_slices[0]
+    owned["ban"].clear()
+    assert not receipt.intact()
+    result = engine.run_episode(field(view, 1), Repair())
+    assert result.public_verdict.is_infra_error and not result.execution_authorized

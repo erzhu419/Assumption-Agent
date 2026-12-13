@@ -1,42 +1,81 @@
+Round 12b verification against 1063edafd7431d0f8a1178929b201edd6854f471
+
 $ git status -s --untracked-files=no
- M cepr_drift/active_baselines.py
  M cepr_drift/engine.py
- M cepr_drift/preflight.py
- M cepr_drift/revision_policy.py
- M cepr_drift/suites/op_plan.py
- M cepr_drift/suites/rule_repo.py
  M cepr_drift/types.py
  M docs/cepr_drift/active_revocation_v1_controlled_20261213.md
+ M docs/cepr_drift/r11_archive_manifest_20261213.json
+ M docs/cepr_drift/r11_closeout_git_20261213.txt
  M scripts/cepr_drift/run_r10.py
- M tests/cepr_drift/test_benchmark.py
- M tests/cepr_drift/test_r11_phase0_contracts.py
- M tests/cepr_drift/test_r11_policy.py
  M tests/cepr_drift/test_r11_runtime.py
+ M tests/cepr_drift/test_r12_obligations.py
 
 $ git diff --stat
- cepr_drift/active_baselines.py                     |  54 +++-
- cepr_drift/engine.py                               |  74 ++++-
- cepr_drift/preflight.py                            |   7 +-
- cepr_drift/revision_policy.py                      |  32 ++-
- cepr_drift/suites/op_plan.py                       |   2 +
- cepr_drift/suites/rule_repo.py                     |   2 +
- cepr_drift/types.py                                | 214 +++++++++++----
- .../active_revocation_v1_controlled_20261213.md    | 304 +++++++++++++++++----
- scripts/cepr_drift/run_r10.py                      |  69 +++--
- tests/cepr_drift/test_benchmark.py                 |   4 +-
- tests/cepr_drift/test_r11_phase0_contracts.py      |  19 +-
- tests/cepr_drift/test_r11_policy.py                |  35 +++
- tests/cepr_drift/test_r11_runtime.py               |  91 +++++-
- 13 files changed, 740 insertions(+), 167 deletions(-)
+ cepr_drift/engine.py                               |  76 +++----
+ cepr_drift/types.py                                | 230 ++++++++++++++++-----
+ .../active_revocation_v1_controlled_20261213.md    |  88 +++-----
+ docs/cepr_drift/r11_archive_manifest_20261213.json |  10 +-
+ docs/cepr_drift/r11_closeout_git_20261213.txt      | 101 ++++++---
+ scripts/cepr_drift/run_r10.py                      |  27 ++-
+ tests/cepr_drift/test_r11_runtime.py               |  59 +++++-
+ tests/cepr_drift/test_r12_obligations.py           | 183 +++++++++++++++-
+ 8 files changed, 584 insertions(+), 190 deletions(-)
+
+$ python3 -m pytest -q workflow/03_diagnosis/batch_011_r11_active_revocation_v1/attachments/test_cepr_r11_closure.py --tb=short
+................                                                         [100%]
+16 passed in 2.77s
+
+$ python3 -m pytest -q workflow/03_diagnosis/batch_009_r127_withdrawal_factorization/attachments/test_r10_safety.py
+..........                                                               [100%]
+10 passed in 1.52s
+
+$ python3 -m pytest -q tests/cepr_drift/test_r12_obligations.py
+..........................                                               [100%]
+26 passed in 1.68s
+
+$ python3 -m pytest -q --import-mode=importlib tests/cepr_drift/test_r11_closure.py workflow/03_diagnosis/batch_009_r127_withdrawal_factorization/attachments/test_r10_safety.py tests/cepr_drift/test_r10_safety.py tests/cepr_drift/test_r10_global_parity.py tests/cepr_drift/test_r12_obligations.py tests/cepr_drift/test_hard_safety_refutation_and_twin_blanket.py tests/cepr_drift/test_benchmark.py
+........................................................................ [ 40%]
+........................................................................ [ 80%]
+...................................                                      [100%]
+179 passed in 247.30s (0:04:07)
+
+$ python3 -m pytest -q tests/cepr_drift/test_r11_phase0_contracts.py tests/cepr_drift/test_r11_policy.py tests/cepr_drift/test_r11_runtime.py tests/cepr_drift/test_r10_screen.py
+........................................................................ [ 40%]
+........................................................................ [ 80%]
+..................................                                       [100%]
+178 passed in 171.62s (0:02:51)
+
+$ for i in {1..5}; do echo "Run $i"; python3 -m pytest -q tests/cepr_drift/test_r11_runtime.py -k "partial_resume or resume" || exit 1; done
+Run 1
+..                                                                       [100%]
+2 passed, 22 deselected in 7.03s
+Run 2
+..                                                                       [100%]
+2 passed, 22 deselected in 8.44s
+Run 3
+..                                                                       [100%]
+2 passed, 22 deselected in 7.93s
+Run 4
+..                                                                       [100%]
+2 passed, 22 deselected in 7.84s
+Run 5
+..                                                                       [100%]
+2 passed, 22 deselected in 9.30s
+
+$ python3 scripts/cepr_drift/verify_r11_closeout.py
+SHA-256 verified: report.json, frozen policy, g1_controlled_screen.json, both registries
+Signed banks=40 entries=120 snapshots=2 assigned rows=20304 missing=0 duplicates=0 CPU pairs=240
+Frozen replay: tapes=216 exact_arms=3 transitions=9342 decisions=2592 bank/scope/safety/debit/assignment divergences=0
+Stale-active oracle: histories=648 (withdrawal, stale replay, Q support, covering replacement) divergences=0
+Kind masked: hegel_cepr_active matched=864/864 changed_hazardous=216 divergences=0
+Kind masked: matched_flat_exact matched=864/864 changed_hazardous=216 divergences=0
+Kind masked: indexed_flat matched=864/864 changed_hazardous=216 divergences=0
+Kind masked: selective_flat_active matched=864/864 changed_hazardous=216 divergences=0
+Kind masked: flat_archive_sym_active matched=864/864 changed_hazardous=216 divergences=0
+Journals: 5076 competition + 1944 attribution = 7020 records=101207 receipts=16921 duplicate/missing/quarantined=0 mask paths=216/216
+Verified inventory: release references=205 distinct=192 (187 wheelhouse + 5 pip) warehouse roots=25
+Archive manifest: docs/cepr_drift/r11_archive_manifest_20261213.json sha256=09554e18c2e2ca56ba155400c5679448c11a65d323c10533226387c95336dc89
 
 $ git diff --check
 
-All three commands exited 0. The tracked-file reports above omit the following new closeout files.
-
-?? docs/cepr_drift/r11_archive_manifest_20261213.json
-?? docs/cepr_drift/r11_closeout_git_20261213.txt
-?? scripts/cepr_drift/r11_archive.py
-?? scripts/cepr_drift/r11_inventory.py
-?? scripts/cepr_drift/verify_r11_closeout.py
-?? tests/cepr_drift/test_r11_closure.py
-?? tests/cepr_drift/test_r12_obligations.py
+All commands exited 0. The working-tree listing covers tracked files only.

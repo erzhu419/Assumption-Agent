@@ -172,9 +172,13 @@ The [archive manifest](r11_archive_manifest_20261213.json) pins G0 (`0a5af4bb2`)
 | `release_registry_v1.json` file | `a15f8d984c06ae38e644ec444cc1ab3cc0f0d8f64d53131611def2473d3965f9` |
 | `warehouse_roots_v1.json` file | `1220f466691c8e7ab42310667e3d35cfcee75c99d436c73aa3326a42a2d05761` |
 
-**Closeout scope.** The repaired API checks both literal and safely projected contexts through final authorization, with literal-only clearance. It owns retained verifier inputs, checks their digests, declines unsupported bindings and rejects non-string challenge keys. The graph and flat implementations keep withdrawn versions inactive on replay. The standalone supervisor requires bank membership, at least one passed match and no unresolved or refuted match. Even a positive confirmation cannot supply missing authority. The original competition also injected a stronger checker and applied one source receipt per fork. The public-interface defects alone imply no specific unsafe controlled row.
+**Closeout scope.** The graph and flat implementations keep withdrawn versions inactive on replay. The standalone supervisor requires bank membership, at least one passed match and no unresolved or refuted match. Even a positive confirmation cannot supply missing authority. The original competition also injected a stronger checker and applied one source receipt per fork. The public-interface defects alone imply no specific unsafe controlled row.
 
-The selector now retains completed and in-flight purchases across interruptions. Real timers exercised preparation, observation, confirmation, return and score handoff. The partial-resume test uses a controlled CPU tick. Both public builders check the entire excluded block before constructing streams. Denied seeds were tested with mocks only. The five real development sentinel tracks ran at default seed 42 with OR-Tools 9.14.6206.
+**Round 12b checks against `1063edafd`.** Veto lookup and historical replay project the stored and incoming contexts using the same keys. Only presence tags the outgoing bundle demonstrably ignores can disappear. Measured and inspected keys remain significant. Clearance still requires the literal context and the exact challenge. Ordinary JSON challenges retain their original digests. A separate typed encoding distinguishes tuples from lists, including inside nested rows. Non-string object keys are rejected at every depth.
+
+Admission follows recursive helper calls and inherited verifier methods. Each retained verifier owns its copied inputs and checks their digest before and after replay. Caller changes leave those copies intact. Mutating a retained copy invalidates its receipt. Unsupported bindings, including explicit base-class calls that bypass the copied methods, prevent admission.
+
+The training ledger charges recorded observations and confirmations even when the supervisor defers. An overrun without a purchase incurs no debit. The confirmation test defers immediately after a recorded purchase because confirmation receipts have no status field. The selector closes a materialized fork if a timer interrupts the deadline check before `run_fork`. Real timers also exercised preparation, observation, confirmation, return and score handoff. The partial-resume test uses a controlled CPU tick. Both public builders check the entire excluded block before constructing streams. Denied seeds were tested with mocks only. The five real development sentinel tracks ran at default seed 42 with OR-Tools 9.14.6206.
 
 **Archive boundary.** The read-only verifier checks every assignment and both journal lanes. It runs the repaired exact policies on each tape once with the kind masked as described above. The exact trio and the five-arm audit overlap. It compares all transitions for the six distinct policies, including the forced indexed reference, and joins saved private grades only after decisions. It performs no new private evaluation. For each tape and each exact policy, a separate public proof calculation checks withdrawal, replay of the old active record, continued Q support and covering replacement. The other arms and ablations have assignment and ledger checks only.
 
@@ -184,93 +188,59 @@ Start in the repaired checkout with the frozen workflow directory and listed cac
 
 ### Verbatim verification output
 
-The [working-tree checks](r11_closeout_git_20261213.txt) record the uncommitted changes and new files. The two `test_r10_safety.py` modules share a basename. Only the combined command used pytest importlib mode to collect both. The attached closure file and permanent copy compare byte for byte.
+The [working-tree checks](r11_closeout_git_20261213.txt) record the tracked changes and the verification transcript. The combined command uses pytest importlib mode to collect both `test_r10_safety.py` modules. It includes the obligation tests, so the standalone and combined counts overlap. Each resume repeat starts a separate pytest process. The attached closure file and permanent copy compare byte for byte.
 
 ```text
 $ python3 -m pytest -q workflow/03_diagnosis/batch_011_r11_active_revocation_v1/attachments/test_cepr_r11_closure.py --tb=short
 ................                                                         [100%]
-16 passed in 2.78s
+16 passed in 2.77s
 ```
 
 ```text
 $ python3 -m pytest -q workflow/03_diagnosis/batch_009_r127_withdrawal_factorization/attachments/test_r10_safety.py
 ..........                                                               [100%]
-10 passed in 1.65s
-```
-
-```text
-$ python3 -m pytest -q tests/cepr_drift/test_r10_safety.py
-........................................................................ [ 87%]
-..........                                                               [100%]
-82 passed in 10.20s
-```
-
-```text
-$ python3 -m pytest -q tests/cepr_drift/test_r10_global_parity.py
-.........                                                                [100%]
-9 passed in 99.30s (0:01:39)
-```
-
-```text
-$ python3 -m pytest -q tests/cepr_drift/test_r10_global_parity.py -k disconnected_and_connected_family_b
-.....                                                                    [100%]
-5 passed, 4 deselected in 10.91s
+10 passed in 1.52s
 ```
 
 ```text
 $ python3 -m pytest -q tests/cepr_drift/test_r12_obligations.py
-.........                                                                [100%]
-9 passed in 0.88s
+..........................                                               [100%]
+26 passed in 1.68s
 ```
 
 ```text
-$ ( export PYTEST_ADDOPTS=--import-mode=importlib && python3 -m pytest -q tests/cepr_drift/test_r11_closure.py workflow/03_diagnosis/batch_009_r127_withdrawal_factorization/attachments/test_r10_safety.py tests/cepr_drift/test_r10_safety.py tests/cepr_drift/test_r10_global_parity.py tests/cepr_drift/test_hard_safety_refutation_and_twin_blanket.py tests/cepr_drift/test_benchmark.py )
-........................................................................ [ 47%]
-........................................................................ [ 94%]
-.........                                                                [100%]
-153 passed in 194.75s (0:03:14)
+$ python3 -m pytest -q --import-mode=importlib tests/cepr_drift/test_r11_closure.py workflow/03_diagnosis/batch_009_r127_withdrawal_factorization/attachments/test_r10_safety.py tests/cepr_drift/test_r10_safety.py tests/cepr_drift/test_r10_global_parity.py tests/cepr_drift/test_r12_obligations.py tests/cepr_drift/test_hard_safety_refutation_and_twin_blanket.py tests/cepr_drift/test_benchmark.py
+........................................................................ [ 40%]
+........................................................................ [ 80%]
+...................................                                      [100%]
+179 passed in 247.30s (0:04:07)
 ```
 
 ```text
 $ python3 -m pytest -q tests/cepr_drift/test_r11_phase0_contracts.py tests/cepr_drift/test_r11_policy.py tests/cepr_drift/test_r11_runtime.py tests/cepr_drift/test_r10_screen.py
-........................................................................ [ 41%]
-........................................................................ [ 83%]
-.............................                                            [100%]
-173 passed in 159.57s (0:02:39)
+........................................................................ [ 40%]
+........................................................................ [ 80%]
+..................................                                       [100%]
+178 passed in 171.62s (0:02:51)
 ```
 
 ```text
-$ for i in {1..10}; do echo "Run $i"; python3 -m pytest -q tests/cepr_drift/test_r11_runtime.py -k "partial_resume or resume" || break; done
+$ for i in {1..5}; do echo "Run $i"; python3 -m pytest -q tests/cepr_drift/test_r11_runtime.py -k "partial_resume or resume" || exit 1; done
 Run 1
 ..                                                                       [100%]
-2 passed, 17 deselected in 11.37s
+2 passed, 22 deselected in 7.03s
 Run 2
 ..                                                                       [100%]
-2 passed, 17 deselected in 12.09s
+2 passed, 22 deselected in 8.44s
 Run 3
 ..                                                                       [100%]
-2 passed, 17 deselected in 11.22s
+2 passed, 22 deselected in 7.93s
 Run 4
 ..                                                                       [100%]
-2 passed, 17 deselected in 11.55s
+2 passed, 22 deselected in 7.84s
 Run 5
 ..                                                                       [100%]
-2 passed, 17 deselected in 11.62s
-Run 6
-..                                                                       [100%]
-2 passed, 17 deselected in 11.07s
-Run 7
-..                                                                       [100%]
-2 passed, 17 deselected in 9.91s
-Run 8
-..                                                                       [100%]
-2 passed, 17 deselected in 8.96s
-Run 9
-..                                                                       [100%]
-2 passed, 17 deselected in 10.59s
-Run 10
-..                                                                       [100%]
-2 passed, 17 deselected in 11.68s
+2 passed, 22 deselected in 9.30s
 ```
 
 ```text
@@ -286,5 +256,9 @@ Kind masked: selective_flat_active matched=864/864 changed_hazardous=216 diverge
 Kind masked: flat_archive_sym_active matched=864/864 changed_hazardous=216 divergences=0
 Journals: 5076 competition + 1944 attribution = 7020 records=101207 receipts=16921 duplicate/missing/quarantined=0 mask paths=216/216
 Verified inventory: release references=205 distinct=192 (187 wheelhouse + 5 pip) warehouse roots=25
-Archive manifest: docs/cepr_drift/r11_archive_manifest_20261213.json sha256=5dc503e26ac3ceec17f7ae13677be0299cc094eef72db167ee37a99da55c5c0b
+Archive manifest: docs/cepr_drift/r11_archive_manifest_20261213.json sha256=09554e18c2e2ca56ba155400c5679448c11a65d323c10533226387c95336dc89
+```
+
+```text
+$ git diff --check
 ```
