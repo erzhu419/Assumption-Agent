@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from hashlib import sha256
 from importlib.util import find_spec
-from math import inf, isfinite
+from math import inf, isclose, isfinite
 from pathlib import Path
 from typing import ClassVar
 from xml.etree import ElementTree
@@ -220,7 +220,10 @@ class SumoObservation:
         adjacent = ((self.left_lead, LANE_WIDTH, 1), (self.right_lead, -LANE_WIDTH, 1),
                     (self.left_follow, LANE_WIDTH, -1), (self.right_follow, -LANE_WIDTH, -1))
         nearest = min((item for item in adjacent if item[0].present),
-                      key=lambda item: item[0].bumper_gap_m, default=(_NO_NEIGHBOR, LANE_WIDTH, 1))
+                      key=lambda item: item[0].bumper_gap_m, default=None)
+        neighbors = (relative(self.lead, 0.0),)
+        if nearest is not None:
+            neighbors += (relative(*nearest),)
         # Anchor lane 0 at the shared tracker's rightmost center. Translate both
         # road edges with it so the two physical 3.2 m lanes retain their width.
         right_center = -BICYCLE_LANE_WIDTH
@@ -229,7 +232,7 @@ class SumoObservation:
         return dict(t=self.t, x=self.distance_m, y=right_center + self.lane_index * LANE_WIDTH,
                     psi=0.0, vx=self.speed_mps, vy=0.0, r=0.0,
                     delta_meas=0.0, a_meas=self.accel_mps2,
-                    neighbors=(relative(self.lead, 0.0), relative(*nearest)),
+                    neighbors=neighbors,
                     lane_bounds=(right_center - 0.5 * LANE_WIDTH, right_center + 1.5 * LANE_WIDTH),
                     valid_action_mask=(True, True, True, left, right, left, right),
                     receipts=receipts, lane_max_speed_mps=self.lane_max_speed_mps,
@@ -714,15 +717,16 @@ class SumoAdapter:
     def step_contract(self, post_action: CrossBackendAction, *,
                       pre_action: CrossBackendAction | None = None
                       ) -> tuple[ObservationPacket | None, CommandReceipt]:
-        """Retain the controller's exact steering and mode across discrete actuation."""
+        """Require a matching decision clock and preserve the controller's command."""
         if pre_action is None:
             pre_action = post_action
-        native, truth = self._execute(self.action_to_sumo(post_action),
-                                      self.action_to_sumo(pre_action))
-        pre = replace(pre_action, duration_s=self._decision_dt)
-        post = replace(post_action, duration_s=self._decision_dt,
-                       accel_mps2=native.applied.accel_mps2)
-        receipt = CommandReceipt(native.t, pre, post, native.status,
+        command = self.action_to_sumo(post_action)
+        if not isclose(post_action.duration_s, self._decision_dt):
+            raise ValueError(f"action duration_s={post_action.duration_s} does not match "
+                             f"SUMO decision period {self._decision_dt} s (control_substeps)")
+        native, truth = self._execute(command, self.action_to_sumo(pre_action))
+        post = replace(post_action, accel_mps2=native.applied.accel_mps2)
+        receipt = CommandReceipt(native.t, pre_action, post, native.status,
                                  shield_overrode=pre_action != post_action, effective_t=native.t)
         self._last_contract_receipt = receipt
         self._record(truth)

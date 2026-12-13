@@ -778,4 +778,3 @@ def run_pilot(workers=None, progress=print):
                 stop_rule_triggered=any(r["stop_rule_triggered"] for r in summaries.values()),
                 stop_rule_explanation={s: r["stop_rule_explanation"] for s, r in summaries.items()},
                 runtime_s=perf_counter()-start)
-

@@ -257,4 +257,3 @@ def test_withdrawal_sign_units_and_both_stop_conditions():
     assert not pilot.summarize_streams(samples)["stop_rule_triggered"]
     r["timely"]["formal_commits_accepted"] = 0
     assert pilot.summarize_streams(samples)["stop_rule_triggered"]
-

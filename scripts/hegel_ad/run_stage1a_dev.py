@@ -3,6 +3,11 @@
 
 The simulator and evaluator live on this side of the message boundary. No
 evaluation record, layout, random seed, or regime name is passed to a policy.
+
+training_scale, calibrate_one and transfer preserve the additive seeds of
+the archived six-stream Dev replay, including calibration pairs shared across
+models. continual_stream and all Stage 1B+ runners use BLAKE2b domain-separated
+episode seeds.
 """
 
 import argparse

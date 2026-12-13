@@ -1,6 +1,7 @@
 """Small mathematical counterexamples and the causal message boundary."""
 
 import math
+from copy import deepcopy
 from dataclasses import FrozenInstanceError, asdict, replace
 
 import pytest
@@ -190,6 +191,24 @@ def test_mixture_root_matches_direct_wealth_and_is_permutation_invariant():
             mixture_martingale_lcb(sample, alpha)
 
 
+def test_mixture_strict_gain_boundary_rejects_rounded_false_admission(witness_panel):
+    target = [0.05] * 159 + [0.7078137426875146]
+    nominal = [0.] * 360
+    assert mixture_martingale_lcb(nominal, .00625) >= -.02
+    # At m=.505 the unrounded wealth is 159.99999999999912049..., below 160.
+    assert mixture_martingale_lcb(target, .00625) < .01
+    gate = InheritanceGate(witness_panel, max_attempts=4)
+    gate.freeze("candidate", "support", 0)
+    groups = {"nominal": {f"g{i}": d for i, d in enumerate(nominal)}}
+    assert gate.commit(witness_panel, groups, {f"v{i}": d for i, d in enumerate(target)}) is False
+
+
+def test_mixture_near_minus_one_preserves_nonzero_root():
+    lcb = mixture_martingale_lcb([-.9999999999], .025)
+    assert lcb > -1.
+    assert lcb == pytest.approx(-.9999999999988393, rel=0., abs=math.ulp(lcb))
+
+
 def test_no_model_conditioned_clairvoyant_backup():
     opposite = {"m1": ("left",), "m2": ("right",)}
     assert all(opposite.values()) and common_backup(opposite) is None
@@ -367,6 +386,82 @@ def test_hoeffding_target_withdrawal_revokes_certificate_and_descendants(witness
     assert gate.graph.valid("next") and gate.invalidate("v0") == set()
 
 
+@pytest.mark.parametrize("bound,n,gain,prior,after", [
+    ("hoeffding", 32, .491, .010838604340, .003155534165),
+    ("mixture_martingale", 13, .5, .015000840150, -.016923793485),
+])
+def test_validation_withdrawal_agrees_across_gate_graph_and_replay(
+        witness_panel, bound, n, gain, prior, after):
+    gate = InheritanceGate(witness_panel, graph=DependencyGraph(), bound=bound, max_attempts=1)
+    cert = gate.freeze("candidate", "obs", 0).cert_id
+    target = _deltas("v", n, gain)
+    lcb = hoeffding_lcb if bound == "hoeffding" else mixture_martingale_lcb
+    assert lcb(target.values(), .025) == pytest.approx(prior, abs=5e-13)
+    assert gate.commit(witness_panel, {"nominal": _deltas("g", 32)}, target)
+    child = gate.freeze("child", "next", 1, dependencies=(cert,))
+    graph = gate.graph
+    assert {DependencyEdge(k, cert) for k in ("g0", "v0", "w")} <= set(graph.edges)
+    assert graph.validation_log[cert].witness_ids == {"w"}
+    del target["v0"]
+    assert lcb(target.values(), .025) == pytest.approx(after, abs=5e-13)
+
+    direct = deepcopy(gate)
+    removed = {"v0", cert, "law:next", "memo:next", child.cert_id}
+    assert gate.invalidate("v0") == direct.graph.invalidate("v0") == removed
+    replayed = DependencyGraph.replay(graph.log, {"v0"}, validations=graph.validation_log)
+    assert graph.live() == direct.graph.live() == replayed.live()
+    assert DependencyGraph.replay(deepcopy(graph.log), {"v0"}).live() == replayed.live()
+    assert replayed.valid("next") and not replayed.valid(cert)
+    for policy in (gate, direct):
+        assert policy.committed is policy.provisional is None
+        assert policy.validation_ledgers[cert].target_deltas == target
+        # The revoked certificate's audit view must keep tracking withdrawals.
+        assert policy.graph.invalidate("v1") == {"v1"}
+        assert policy.invalidate("g0") == {"g0"}
+        assert {"v0", "v1", "g0"}.isdisjoint(policy.validation_ledgers[cert].val_ids)
+
+
+def test_witness_withdrawal_revokes_dependents_and_prevents_readmission(witness_panel):
+    gate = InheritanceGate(witness_panel, graph=DependencyGraph())
+    assert gate.graph["w"] == EvidenceNode("w", "val", 0)
+    for i in range(2):
+        gate.freeze(i, f"obs{i}", i)
+        assert gate.commit(witness_panel, {"nominal": _deltas(f"g{i}-")}, _deltas(f"v{i}-"))
+    assert gate.invalidate("w") == {"w", "cert:obs0", "cert:obs1"}
+    assert gate.committed is None and gate.baseline == witness_panel
+    graph = gate.graph
+    assert graph.live() == DependencyGraph.replay(graph.log, {"w"},
+                                                  validations=graph.validation_log).live()
+    gate.freeze("retry", "new", 2)
+    assert not gate.commit(witness_panel, {"nominal": _deltas("new-g")}, _deltas("new-v"))
+    assert gate.committed is None
+
+
+def test_rejected_validation_records_all_samples_without_granting_rights(witness_panel):
+    gate = InheritanceGate(witness_panel, graph=DependencyGraph())
+    cert = gate.freeze("candidate", "obs", 3).cert_id
+    group, target = _deltas("g", 32), _deltas("v", 32, 0.)
+    assert not gate.commit(witness_panel, {"nominal": group}, target)
+    assert gate.provisional is gate.committed is None
+    graph = gate.graph
+    samples = group.keys() | target.keys()
+    assert {node.node_id for node in graph.log if node.kind == "val"} == samples | {"w"}
+    assert {DependencyEdge(k, cert) for k in samples} <= set(graph.validation_edges)
+    assert graph.validation_log[cert].target_deltas == target
+    assert not DependencyGraph.replay(graph.log).valid(cert)
+    assert gate.invalidate("v0") == {"v0"}
+    assert "v0" not in gate.validation_ledgers[cert].target_deltas
+
+
+def test_malformed_validation_does_not_publish_orphan_samples(witness_panel):
+    gate = InheritanceGate(witness_panel, graph=DependencyGraph())
+    gate.freeze("candidate", "obs", 0)
+    with pytest.raises(ValueError, match="paired utility difference"):
+        gate.commit(witness_panel, {"nominal": {"g0": 1.1}}, {"v0": 0.})
+    assert not gate.graph.valid("g0") and not gate.graph.valid("v0")
+    assert not gate.validation_ledgers and gate.commit_attempts == 1
+
+
 def test_mixture_rechecks_cumulative_group_withdrawals_from_frozen_data(witness_panel):
     gate = InheritanceGate(witness_panel, graph=DependencyGraph(), max_attempts=1)
     proposal = gate.freeze("candidate", "obs", 0)
@@ -380,6 +475,10 @@ def test_mixture_rechecks_cumulative_group_withdrawals_from_frozen_data(witness_
     assert gate.committed.cert_id == proposal.cert_id
     assert gate.policy_qualification == "qualified"
     assert len(gate.validation_ledgers[proposal.cert_id].group_deltas["nominal"]) == 256
+    replayed = DependencyGraph.replay(gate.graph.log, {"g0"}, validations=gate.graph.validation_log)
+    assert replayed.live() == gate.graph.live()
+    assert replayed.validation_ledgers == gate.validation_ledgers
+    assert replayed.invalidate("g1") == {"g1", proposal.cert_id}
     assert proposal.cert_id in gate.invalidate("g1")
     assert gate.committed is None and gate.commit_attempts == 1
 

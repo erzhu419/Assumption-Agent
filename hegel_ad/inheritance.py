@@ -6,8 +6,9 @@ import math
 from collections import Counter
 from copy import deepcopy
 from dataclasses import dataclass, fields, replace
+from decimal import Decimal, ROUND_FLOOR, localcontext
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Generic, Iterable, Mapping, TypeVar
+from typing import TYPE_CHECKING, Callable, Generic, Iterable, Mapping, TypeVar
 
 from .contracts import DependencyEdge, EvidenceNode
 
@@ -84,14 +85,21 @@ _U_GRID = (0.02, 0.05, 0.10, 0.20, 0.35, 0.50, 0.65, 0.80, 0.92, 0.99)
 
 
 def mixture_martingale_lcb(deltas: Iterable[float], alpha: float = .05) -> float:
-    """Invert the fixed uniform mixture on independent paired stream deltas."""
+    """Invert the fixed uniform mixture on independent paired stream deltas.
+
+    Wealth strictly decreases in m whenever any X > 0. With only -1 deltas
+    it is constant below the rejection threshold, giving a bound of -1.
+    """
     data = tuple(deltas)
     if not 0 < alpha < 1 or any(not -1 <= d <= 1 for d in data):
         raise ValueError("invalid alpha or paired utility difference")
     if not data:
         return -math.inf
     # Matched policies often have many exactly equal (especially zero) deltas.
-    samples = sorted(Counter((d + 1.) / 2. for d in data).items())
+    counts = sorted(Counter(data).items())
+    samples = [((d + 1.) / 2., n) for d, n in counts]
+    if samples[-1][0] == 0.:
+        return -1.
 
     def log_wealth(m):
         logs = [math.fsum(n * math.log(1 - u + u * x / m) for x, n in samples)
@@ -100,18 +108,36 @@ def mixture_martingale_lcb(deltas: Iterable[float], alpha: float = .05) -> float
         return peak + math.log(math.fsum(math.exp(v - peak) for v in logs) / len(logs))
 
     threshold = -math.log(alpha)  # log(1 / alpha) without overflow at tiny alpha
-    lo, hi = 1e-12, 1.
+    # At m=1 every factor is <= 1, so this endpoint cannot reject.
+    lo, hi = min(1e-15, min(x for x, _ in samples if x > 0.) * 1e-6), 1.
     if log_wealth(lo) < threshold:
-        return -1.
-    if log_wealth(hi) >= threshold:
-        return 1.
+        lo, hi = 0., lo
     # Keep the rejecting endpoint until no representable midpoint remains.
     while lo < (mid := (lo + hi) / 2) < hi:
+        if hi <= math.ulp(.5) / 2:  # no representable bound above -1
+            return -1.
         if log_wealth(mid) >= threshold:
             lo = mid
         else:
             hi = mid
-    return 2. * lo - 1.
+
+    # Verify the endpoint with downward rounding. Form X from the original
+    # delta since rounding d + 1 in float can already change a strict decision.
+    with localcontext() as ctx:
+        ctx.prec, ctx.rounding = 60, ROUND_FLOOR
+        xs = [((Decimal.from_float(d) + 1) / 2, n) for d, n in counts]
+        bets = [Decimal(str(u)) for u in _U_GRID]
+
+        def rejects(m):
+            wealth_sum = sum(math.prod((1 - u + u * x / m) ** n for x, n in xs)
+                             for u in bets)
+            return wealth_sum * Decimal(str(alpha)) >= len(bets)
+
+        while lo > 0. and not rejects(Decimal.from_float(lo)):
+            lo = math.nextafter(lo, 0.)
+        bound = 2 * Decimal.from_float(lo) - 1
+        result = float(bound)
+        return math.nextafter(result, -1.) if Decimal.from_float(result) > bound else result
 
 
 Witnesses = Mapping[str, PredicateVector]
@@ -130,6 +156,12 @@ def admit(baseline: Witnesses, witnesses: Witnesses,
     )
 
 
+class _EvidenceLog(tuple):
+    """Keep the original tuple interface and carry the tests needed for replay."""
+
+    validations: Mapping[str, ValidationLedger]
+
+
 class DependencyGraph:
     """Parent-first insertion enforces a DAG and a causal evidence clock."""
 
@@ -137,6 +169,8 @@ class DependencyGraph:
         self._nodes: dict[str, EvidenceNode] = {}
         self._children: dict[str, set[str]] = {}
         self._revoked: set[str] = set()
+        self._validations: dict[str, ValidationLedger] = {}
+        self._validation_users: dict[str, set[str]] = {}
 
     def add(self, node: EvidenceNode) -> None:
         if node.node_id in self._nodes or node.status == "revoked":
@@ -156,12 +190,59 @@ class DependencyGraph:
     @property
     def log(self) -> tuple[EvidenceNode, ...]:
         """Evidence in insertion order, before applying the withdrawal set."""
-        return tuple(self._nodes.values())
+        log = _EvidenceLog(self._nodes.values())
+        log.validations = self.validation_log
+        return log
+
+    @property
+    def validation_log(self) -> Mapping[str, ValidationLedger]:
+        """Detached original tests for replay, including unsuccessful attempts."""
+        return deepcopy(self._validations)
+
+    @property
+    def validation_ledgers(self) -> Mapping[str, ValidationLedger]:
+        """Current evidence even for certificates that have already been revoked."""
+        return MappingProxyType({k: v.surviving(self.valid) for k, v in self._validations.items()})
+
+    def _link_validation(self, ledger: ValidationLedger) -> None:
+        self._validations[ledger.cert_id] = ledger
+        for source in ledger.val_ids | ledger.witness_ids:
+            self._validation_users.setdefault(source, set()).add(ledger.cert_id)
+
+    def register_certificate_validation(self, ledger: ValidationLedger) -> bool:
+        """Bind the original test once. Only a successful test can activate a cert."""
+        cert = ledger.cert_id
+        if (not self.valid(cert) or self[cert].kind != "cert" or cert in self._validations):
+            raise ValueError("need a live certificate without a prior validation")
+        samples, t = ledger.val_ids, self[cert].valid_from_t
+        if samples.intersection(self._nodes):
+            raise ValueError("validation streams must be fresh")
+        for source in ledger.witness_ids:
+            node = self._nodes.get(source)
+            if (node is None or node.kind not in ("val", "obs") or node.status != "active"
+                    or node.valid_from_t > t):
+                raise ValueError("invalid witness provenance")
+        # Evaluate before publishing evidence so malformed deltas cannot leave
+        # orphan nodes. Well-formed rejections still spend all their samples.
+        accepted = ledger.admits() and all(self.valid(w) for w in ledger.witness_ids)
+        for source in sorted(samples):
+            self.add(EvidenceNode(source, "val", t))
+        self._link_validation(deepcopy(ledger))
+        if not accepted:
+            self.invalidate(cert)
+        return accepted
+
+    @property
+    def validation_edges(self) -> tuple[DependencyEdge, ...]:
+        return tuple(DependencyEdge(source, cert)
+                     for cert, ledger in self._validations.items()
+                     for source in sorted(ledger.val_ids | ledger.witness_ids))
 
     @property
     def edges(self) -> tuple[DependencyEdge, ...]:
         return tuple(DependencyEdge(parent, node.node_id)
-                     for node in self.log for parent in node.provenance_ids)
+                     for node in self._nodes.values()
+                     for parent in node.provenance_ids) + self.validation_edges
 
     def valid(self, node_id: str) -> bool:
         return node_id in self._nodes and node_id not in self._revoked
@@ -182,15 +263,39 @@ class DependencyGraph:
                 self._revoked.add(key)
                 removed.add(key)
                 pending.extend(self._children[key])
+                # Validation edges are conditional. A redundant sample may
+                # disappear while the original prospective test still passes.
+                for cert in self._validation_users.get(key, ()):
+                    if self.valid(cert) and not self._validations[cert].surviving(self.valid).admits():
+                        pending.append(cert)
         return removed
 
     @classmethod
-    def replay(cls, log: Iterable[EvidenceNode], removed: Iterable[str] = ()) -> DependencyGraph:
-        # Independent reference construction. No reverse index or invalidation traversal.
+    def replay(cls, log: Iterable[EvidenceNode], removed: Iterable[str] = (), *,
+               validations: Mapping[str, ValidationLedger] | None = None) -> DependencyGraph:
+        """Reconstruct in hard-parent order, independently of the withdrawal traversal."""
+        if validations is None:
+            validations = getattr(log, "validations", {})
         graph, exclude = cls(), set(removed)
-        for node in log:
-            if node.node_id not in exclude and all(graph.valid(p) for p in node.provenance_ids):
-                graph.add(node)
+        nodes = tuple(log)
+        # Validation roots are logged *after* the provisional certificate.
+        roots = {n.node_id: n for n in nodes if n.kind in ("val", "obs") and n.status == "active"
+                 and n.node_id not in exclude}
+        for node in nodes:
+            if node.node_id in exclude or not all(graph.valid(p) for p in node.provenance_ids):
+                continue
+            if node.node_id in validations:
+                original = validations[node.node_id]
+                if original.cert_id != node.node_id or node.kind != "cert":
+                    raise ValueError("mismatched certificate validation")
+                ledger = original.surviving(
+                    lambda k: k in roots and roots[k].valid_from_t <= node.valid_from_t
+                    and (roots[k].kind == "val" or k in original.baseline))
+                # A rejected attempt must never earn admission during replay.
+                if node.status != "active" or not ledger.admits():
+                    continue
+                graph._link_validation(ledger)
+            graph.add(node)
         return graph
 
     def _activate(self, node_id: str) -> None:
@@ -215,26 +320,43 @@ class Proposal(Generic[P]):
 class ValidationLedger:
     """Independent samples and the original test to repeat on withdrawal."""
 
+    cert_id: str
     group_deltas: dict[str, dict[str, float]]
     target_deltas: dict[str, float]
     per_bound_alpha: float
+    baseline: dict[str, PredicateVector]
     witnesses: dict[str, PredicateVector]
     dependency_valid: bool
     bound: str
 
-    def admits(self, baseline: Witnesses) -> bool:
+    @property
+    def val_ids(self) -> set[str]:
+        return set(self.target_deltas).union(*self.group_deltas.values())
+
+    @property
+    def witness_ids(self) -> set[str]:
+        return set(self.baseline)
+
+    def uses(self, source: str) -> bool:
+        return (source in self.baseline or source in self.target_deltas
+                or any(source in sample for sample in self.group_deltas.values()))
+
+    def admits(self) -> bool:
         lcb = mixture_martingale_lcb if self.bound == "mixture_martingale" else hoeffding_lcb
         bounds = {g: lcb(sample.values(), self.per_bound_alpha)
                   for g, sample in self.group_deltas.items()}
         target = lcb(self.target_deltas.values(), self.per_bound_alpha)
         # An empty sample gives -inf, rejected by admit's finiteness check.
-        return admit(baseline, self.witnesses, bounds, target, self.dependency_valid)
+        return admit(self.baseline, self.witnesses, bounds, target, self.dependency_valid)
 
-    def surviving(self, graph: DependencyGraph) -> ValidationLedger:
+    def surviving(self, valid: Callable[[str], bool]) -> ValidationLedger:
         def keep(sample):
-            return {v: d for v, d in sample.items() if graph.valid(v)}
+            return {v: d for v, d in sample.items() if valid(v)}
 
-        return replace(self, group_deltas={g: keep(s) for g, s in self.group_deltas.items()},
+        # Retain the full obligation. Losing a required witness now fails the
+        # exact panel match in admit(), even if every numerical bound passes.
+        return replace(self, baseline=self.baseline.copy(), witnesses=keep(self.witnesses),
+                       group_deltas={g: keep(s) for g, s in self.group_deltas.items()},
                        target_deltas=keep(self.target_deltas))
 
 
@@ -265,8 +387,10 @@ class InheritanceGate(Generic[P]):
 
     def __init__(self, baseline: Witnesses | None = None, *,
                  graph: DependencyGraph | None = None, groups: Iterable[str] = ("nominal",),
-                 bound: str = "mixture_martingale", max_attempts: int | None = None):
+                 bound: str = "mixture_martingale", max_attempts: int | None = None,
+                 allow_rebuild: bool = False):
         self.graph = graph
+        self._allow_rebuild = allow_rebuild
         self._plan = _ValidationPlan(bound, max_attempts)
         self._commit_attempts = 0
         self._initial_baseline = dict(baseline or {})
@@ -275,10 +399,14 @@ class InheritanceGate(Generic[P]):
         self._used = set(self._baseline)
         self._history: list[Proposal[P]] = []
         self._pending: Proposal[P] | None = None
-        self._commit_baselines: dict[str, Witnesses] = {}
-        self._commit_witnesses: dict[str, Witnesses] = {}
-        self._validation_ledgers: dict[str, ValidationLedger] = {}
-        self._val_users: dict[str, set[str]] = {}
+        self._flat_validations: dict[str, ValidationLedger] = {}
+        self._flat_withdrawn: set[str] = set()
+        if graph is not None:
+            for w in self._baseline:
+                if w not in graph._nodes:
+                    graph.add(EvidenceNode(w, "val", 0))
+                elif graph[w].kind not in ("val", "obs") or graph[w].status != "active":
+                    raise ValueError("baseline requires active witness roots")
 
     @property
     def bound(self) -> str:
@@ -295,7 +423,18 @@ class InheritanceGate(Generic[P]):
     @property
     def validation_ledgers(self) -> Mapping[str, ValidationLedger]:
         """Detached audit snapshot. External changes cannot alter revalidation."""
-        return MappingProxyType(deepcopy(self._validation_ledgers))
+        if self.graph is not None:
+            return self.graph.validation_ledgers
+        return MappingProxyType({k: v.surviving(self._flat_source_valid)
+                                 for k, v in self._flat_validations.items()})
+
+    def _flat_source_valid(self, key: str) -> bool:
+        return key not in self._flat_withdrawn
+
+    def knows_source(self, key: str) -> bool:
+        if self.graph is not None:
+            return self.graph.valid(key)
+        return key in self._baseline or any(v.uses(key) for v in self._flat_validations.values())
 
     @property
     def baseline(self) -> Witnesses:
@@ -304,7 +443,8 @@ class InheritanceGate(Generic[P]):
     @property
     def outstanding_obligations(self) -> dict[str, tuple[str, ...]]:
         current = self.committed
-        panel = self._commit_witnesses[current.cert_id] if current else self._initial_baseline
+        records = self.graph._validations if self.graph is not None else self._flat_validations
+        panel = records[current.cert_id].witnesses if current else self._initial_baseline
         missing = {}
         for w, required in self._baseline.items():
             lost = tuple(f.name for f in fields(required)
@@ -342,9 +482,6 @@ class InheritanceGate(Generic[P]):
             raise ValueError("use causal withdrawal for a graph-backed policy")
         self._pending = None
         self._history.clear()
-        self._commit_baselines.clear()
-        self._commit_witnesses.clear()
-        self._validation_ledgers.clear()
 
     def reserve_test(self, stream_id: str) -> None:
         if stream_id in self._used:
@@ -403,42 +540,41 @@ class InheritanceGate(Generic[P]):
                 or (self.graph is not None and streams.intersection(self.graph._nodes))):
             return False
         self._used.update(streams)
-        ledger = ValidationLedger({g: dict(s) for g, s in group_deltas.items()},
-                                  dict(target_deltas), alpha, dict(witnesses),
-                                  dependency_valid, self.bound)
-        if not ledger.admits(self.baseline):
-            return False
         cert = pending.cert_id
+        ledger = ValidationLedger(cert, {g: dict(s) for g, s in group_deltas.items()},
+                                  dict(target_deltas), alpha, self._baseline.copy(),
+                                  dict(witnesses), dependency_valid, self.bound)
         if self.graph is not None:
-            # Track samples separately from DAG parents because losing one
-            # sample may still leave sufficient evidence to retain the policy.
-            commit_t = self.graph[cert].valid_from_t
-            for val_id in sorted(streams):
-                self.graph.add(EvidenceNode(val_id, "val", commit_t))
-                self._val_users.setdefault(val_id, set()).add(cert)
+            if not self.graph.register_certificate_validation(ledger):
+                return False
             for prefix in ("law", "memo", "cert"):
                 self.graph._activate(f"{prefix}:{pending.support_id}")
-        self._validation_ledgers[cert] = ledger
-        self._commit_baselines[cert] = self._baseline.copy()
-        self._commit_witnesses[cert] = ledger.witnesses
+        else:
+            accepted = ledger.admits() and ledger.witness_ids.isdisjoint(self._flat_withdrawn)
+            self._flat_validations[cert] = ledger
+            if not accepted:
+                return False
         self._history.append(replace(pending, status="committed"))
         self._baseline = {w: old.union(ledger.witnesses[w]) for w, old in self.baseline.items()}
         return True
 
     def invalidate(self, root_id: str) -> set[str]:
-        if self.graph is None:
+        if self.graph is not None:
+            return self.graph.invalidate(root_id)
+        if not self._allow_rebuild:
             raise ValueError("flat model pool does not support causal withdrawal")
-        removed = self.graph.invalidate(root_id)
-        # Include samples revoked directly on the graph since the last notice.
-        # Consume each withdrawn sample once, even if its certificate survives.
-        while withdrawn := self._val_users.keys() & self.graph._revoked:
-            affected = set()
-            for val_id in withdrawn:
-                affected.update(self._val_users.pop(val_id))
-            for cert in sorted(affected):
-                if self.graph.valid(cert):
-                    ledger = self._validation_ledgers[cert].surviving(self.graph)
-                    self._validation_ledgers[cert] = ledger
-                    if not ledger.admits(self._commit_baselines[cert]):
-                        removed.update(self.graph.invalidate(cert))
+        if root_id in self._flat_withdrawn or not self.knows_source(root_id):
+            return set()
+        self._flat_withdrawn.add(root_id)
+        removed = {root_id}
+        # Flat-Rebuild has no dependency graph. If any live commitment
+        # loses support, drop the derived pool and rebuild from retained logs.
+        for p in self.history:
+            ledger = self._flat_validations[p.cert_id]
+            if ledger.uses(root_id) and not ledger.surviving(self._flat_source_valid).admits():
+                removed.update(q.cert_id for q in self.history)
+                if self.provisional:
+                    removed.add(self.provisional.cert_id)
+                self.discard_derived()
+                break
         return removed

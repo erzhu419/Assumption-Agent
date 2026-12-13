@@ -7,19 +7,22 @@ from unittest.mock import patch
 
 import pytest
 
-from hegel_ad import baselines
+from hegel_ad import baselines, h2_pilot
 from hegel_ad.baselines import (
     ALL_METHODS, BAYES, EKF, FLAT, FLAT_GROUPED, FLAT_ORIGINAL, FLAT_REBUILD,
     H2_METHODS, HEGEL, HEGEL_FULL, HEGEL_NO_GUARD, METHODS, Calibration, Controller,
 )
 from hegel_ad.bicycle2d import (
     A_RATE, CONTROL_DT, DEV_REGIMES, DT, HORIZON, LANE_WIDTH, LOW_MU,
-    SEALED_CONFIRMATION_FAMILIES, STEER_RATE, Environment, Model, State,
-    TransportDelay, advance, allocate, candidates, factorial_models, predict, swept_obb,
+    NEIGHBOR_NOISE, NOISE_BOUNDS, SEALED_CONFIRMATION_FAMILIES, STEER_RATE,
+    Environment, Model, State, TransportDelay, advance, allocate, candidates,
+    factorial_models, predict, swept_obb,
 )
 from hegel_ad.contracts import EvidenceNode, ObservationPacket, PredictionCommitment
 from hegel_ad.detection import EpisodeAudit
-from hegel_ad.hegel_symbolic import GRID, Transition, forecast, limit_subsumes, measurement, replay
+from hegel_ad.hegel_symbolic import (
+    GRID, Revision, Transition, forecast, limit_subsumes, measurement, replay,
+)
 from hegel_ad.inheritance import DependencyGraph, InheritanceGate, predicates
 from hegel_ad.seeding import episode_seeds
 from hegel_ad.shield import (
@@ -473,6 +476,119 @@ def commit_fixture(gate, key):
                        {f"{key}-v{i}": .5 for i in range(80)})
 
 
+def commit_marginal_fixture(gate):
+    # At alpha=.025, 13 target samples pass and 12 fail.
+    assert gate.commit(gate.baseline, {"nominal": {f"g{i}": .5 for i in range(32)}},
+                       {f"v{i}": .5 for i in range(13)})
+
+
+def test_graph_and_gate_withdrawal_match_on_social_witness_w_6_0(calibration):
+    panel = {"w": predicates(witness_run(0, "prior", obstacle=True))}
+    revision = Revision("social_mode_selection", ("h1", "h5"), None, (),
+                        ambiguity="finite_noise_ambiguity", raw_obs_ids=("obs",))
+
+    def rollout(withdraw_via=None):
+        c = Controller(HEGEL_FULL, calibration, baseline=panel, max_attempts=1,
+                       shield_regime="s0_fixed")
+        gate = c.library.gate
+        gate.freeze(revision, "obs", HORIZON)
+        commit_marginal_fixture(gate)
+        if withdraw_via == "gate":
+            gate.invalidate("v0")
+        elif withdraw_via == "graph":
+            gate.graph.invalidate("v0")
+        log = []
+        env = h2_pilot._environment(Model(), "h2-witness", 6, 0)
+        truth = h2_pilot._run(c, env, log=log)
+        return log[0].action, truth.min_clearance_m
+
+    warm, warm_clearance = rollout()
+    assert warm.mode == "right" and warm_clearance == pytest.approx(1.912229, abs=5e-7)
+    action, clearance = rollout("gate")
+    assert action.mode == "mild_brake" and clearance == pytest.approx(10.374261, abs=5e-7)
+    assert rollout("graph") == (action, clearance)
+
+
+@pytest.mark.parametrize("root_id", ["v0", "w"])
+def test_flat_rebuild_withdraws_validation_and_witness_sources(root_id, calibration):
+    panel = {"w": predicates(witness_run(0, "prior", obstacle=True))}
+    c = Controller(FLAT_REBUILD, calibration, baseline=panel, max_attempts=1)
+    run_episode(c, DEV_REGIMES["delay"], 0, 0)
+    assert c.finish_support("obs")
+    gate = c.library.gate
+    commit_marginal_fixture(gate)
+    # Losing a redundant nominal sample still leaves both bounds intact.
+    redundant = c.notify_invalid("g0")
+    assert redundant["replay_work"] == 0 and redundant["rebuilt_proposal"] is None
+    assert gate.committed.cert_id == "cert:obs"
+    assert "g0" not in gate.validation_ledgers["cert:obs"].group_deltas["nominal"]
+    report = c.notify_invalid(root_id)
+    assert report["revoked_count"] >= 2 and report["stale_certs"] == 0
+    assert gate.committed is None and "obs" in c.library.raw_traces
+
+
+@pytest.mark.parametrize("method", [HEGEL_FULL, FLAT_REBUILD])
+def test_stale_count_rechecks_ignored_validation_notices(method, calibration):
+    panel = {"w": predicates(witness_run(0, "prior", obstacle=True))}
+    c = Controller(method, calibration, baseline=panel, max_attempts=1)
+    run_episode(c, DEV_REGIMES["delay"], 0, 0)
+    assert c.finish_support("obs")
+    commit_marginal_fixture(c.library.gate)
+    with patch.object(c.library, "invalidate", return_value=set()):
+        assert c.notify_invalid("g0")["stale_certs"] == 0
+        assert c.notify_invalid("v0")["stale_certs"] == 1
+
+
+@pytest.fixture(scope="module")
+def independent_sources():
+    cal = Calibration(NOISE_BOUNDS + NEIGHBOR_NOISE[-1:], dict.fromkeys(GRID, 4.))
+    return cal, h2_pilot._fixture_sources(cal)
+
+
+@pytest.mark.parametrize("method", [HEGEL_FULL, FLAT_REBUILD])
+def test_withdrawal_never_resurrects_unrelated_rejected_fixture(method, independent_sources):
+    cal, sources = independent_sources
+    panel = {"w": predicates(witness_run(0, "prior", obstacle=True))}
+    c = Controller(method, cal, baseline=panel, max_attempts=2)
+    lib = c.library
+    for key in ("obs-0", "obs-1"):
+        trace, revision = sources[key]
+        audit = EpisodeAudit({"nominal": cal.thresholds["nominal"]})
+        replay(trace, cal.scale, cal.thresholds, audit=audit)
+        proposal = lib.revise(key, trace, audit, cal.scale, cal.thresholds)
+        assert proposal.payload.hypotheses == revision.hypotheses
+        assert not lib.gate.commit(panel, {"nominal": {f"{key}-g{i}": .5 for i in range(32)}},
+                                   {f"{key}-v{i}": 0. for i in range(32)})
+    assert lib.gate.committed is lib.gate.provisional is None
+    assert set(lib.raw_traces) == {"obs-0", "obs-1"}
+    before = lib.replay_work
+    report = c.notify_invalid("obs-0")
+    assert report["replay_work"] == lib.replay_work - before == 0
+    assert report["rebuilt_proposal"] is lib.gate.provisional is None
+    assert lib.active() == ("nominal",) and lib.raw_traces == {"obs-1": sources["obs-1"][0]}
+    assert lib.rebuild_from_surviving(cal.scale, cal.thresholds) == (None, 0)
+
+
+@pytest.mark.parametrize("method", [HEGEL_FULL, FLAT_REBUILD])
+def test_stale_count_detects_missed_withdrawal_and_inherited_support(method, independent_sources):
+    cal, sources = independent_sources
+    panel = {"w": predicates(witness_run(0, "prior", obstacle=True))}
+    lib = Controller(method, cal, baseline=panel).library
+    for key in ("obs-0", "obs-1"):
+        trace, _ = sources[key]
+        audit = EpisodeAudit({"nominal": cal.thresholds["nominal"]})
+        replay(trace, cal.scale, cal.thresholds, audit=audit)
+        assert lib.revise(key, trace, audit, cal.scale, cal.thresholds)
+        commit_fixture(lib.gate, key)
+    assert lib.gate.committed.payload.raw_obs_ids == ("obs-1",)
+    # Simulate a deletion that reports success but leaves both policies live.
+    # Only the first certificate directly names the withdrawn observation.
+    with patch.object(lib, "invalidate", return_value={"obs-0"}):
+        report = lib.notify_invalid("obs-0", cal.scale, cal.thresholds)
+    assert report["stale_certs"] == 2
+    assert lib.notify_invalid("obs-0", cal.scale, cal.thresholds)["stale_certs"] == 0
+
+
 def test_r2_archived_delay_circle_rebuild_reuses_only_the_live_observation(calibration):
     # R2 seed 0/0 command indices and fixed grid thresholds. Reconstruct the
     # actual arrived traces, without weakening the live R3 shield for this test.
@@ -541,8 +657,9 @@ def test_expired_provisional_has_no_current_certificate(method, calibration):
         c.notify_invalid("b", max_replays=-1)
     assert c.library.gate.committed.support_id == "b"
     report = c.notify_invalid("b")
-    assert report["replay_work"] == HORIZON
-    assert report["rebuilt_proposal"].payload.raw_obs_ids == (raw,)
+    assert set(c.library.raw_traces) == {raw}
+    assert report["replay_work"] == 0
+    assert report["rebuilt_proposal"] is c.library.gate.provisional is None
     assert c.library.gate.committed is None
 
 

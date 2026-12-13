@@ -39,19 +39,19 @@ DSL = tuple(Operators(*args) for args in product(
 GRID = {"nominal" if i == 0 else f"h{i}": op.compile() for i, op in enumerate(DSL)}
 
 
-def measurement(packet):
+def measurement(packet, *, dim=None):
     values = packet.ego
     if len(packet.neighbors) >= 2:
         lateral = packet.vx * sin(packet.psi) + packet.vy * cos(packet.psi)
         return values + (packet.neighbors[1][3] + lateral,)
-    return values
+    return values + (0.,) if dim == 9 else values
 
 
-def forecast(packet, action, model, history):
+def forecast(packet, action, model, history, *, dim=None):
     values = predict(packet, action, model, history)
     if len(packet.neighbors) >= 2:
         return values + (predict_neighbor(packet, model),)
-    return values
+    return values + (0.,) if dim == 9 else values
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,6 +67,12 @@ class Transition:
             raise ValueError("noncausal replay transition")
         if self.arrived.receipts and self.arrived.receipts[-1].post_shield_action != self.action:
             raise ValueError("replay requires the executed command")
+
+    def observed_channels(self, values):
+        """The adjacent velocity is comparable only if present at both ticks."""
+        if len(values) == 9 and (len(self.packet.neighbors) < 2 or len(self.arrived.neighbors) < 2):
+            return values[:8] + (0.,)
+        return values
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,24 +91,26 @@ def replay(trace, scale, thresholds, library=GRID, *, audit=None):
     Exact means point identification *within the discrete candidate set*.
     Missing history (in particular, missing delay inputs) is not zero-filled.
     """
+    dim = len(scale)
     if not trace or any(step.packet.t != i or not step.arrived.receipts
                         or (i and trace[i-1].arrived != step.packet)
-                        or len(measurement(step.packet)) != len(scale)
-                        or len(measurement(step.arrived)) != len(scale)
+                        or len(measurement(step.packet, dim=dim)) != dim
+                        or len(measurement(step.arrived, dim=dim)) != dim
                         for i, step in enumerate(trace)):
         return Interpretation("unknown", ())
     history = ()
     series = {h: [] for h in library}
     for step in trace:
+        y = step.observed_channels(measurement(step.arrived, dim=dim))
         for h, model in library.items():
-            y_hat = forecast(step.packet, step.action, model, history)
-            p = PredictionCommitment(step.arrived.t, h, y_hat, scale)
-            series[h].append(innovation(p, measurement(step.arrived)))
+            y_hat = forecast(step.packet, step.action, model, history, dim=dim)
+            p = PredictionCommitment(step.arrived.t, h, step.observed_channels(y_hat), scale)
+            series[h].append(innovation(p, y))
             if audit is not None and h == "nominal":
                 # Reconstruct the nominal crossing without importing an alarm
                 # from a previously active (possibly withdrawn) model pool.
                 audit.commit((p,))
-                audit.observe(step.arrived.t, measurement(step.arrived))
+                audit.observe(step.arrived.t, y)
         history += (step.action,)
     survivors = tuple(h for h, rows in series.items() if window_statistic(rows) <= thresholds[h])
     resolution = "unknown" if not survivors else "exact" if len(survivors) == 1 else "interval"
@@ -124,11 +132,14 @@ def sensor_anomaly(trace, scale, q):
         for step in trace:
             p = step.packet
             corrected = replace(p, r=p.r - yaw, a_meas=p.a_meas - accel)
-            predicted = list(forecast(corrected, step.action, GRID["nominal"], history))
+            predicted = list(forecast(corrected, step.action, GRID["nominal"], history,
+                                      dim=len(scale)))
             predicted[5] += yaw
             predicted[7] += accel
-            commitment = PredictionCommitment(step.arrived.t, "offset", tuple(predicted), scale)
-            errors.append(innovation(commitment, measurement(step.arrived)))
+            commitment = PredictionCommitment(step.arrived.t, "offset",
+                                              step.observed_channels(tuple(predicted)), scale)
+            y = step.observed_channels(measurement(step.arrived, dim=len(scale)))
+            errors.append(innovation(commitment, y))
             history += (step.action,)
         if max(abs(yaw) / scale[5], abs(accel) / scale[7]) > 5 and window_statistic(errors) <= q:
             return True
@@ -181,9 +192,11 @@ class SymbolicLibrary:
         self.use_graph, self.use_guard, self.allow_rebuild = use_graph, use_guard, allow_rebuild
         self.flat = not use_graph
         self.gate = InheritanceGate(baseline, graph=DependencyGraph() if use_graph else None,
-                                    bound=bound, max_attempts=max_attempts)
+                                    bound=bound, max_attempts=max_attempts,
+                                    allow_rebuild=allow_rebuild)
         self.raw_traces: dict[str, tuple[Transition, ...]] = {}
-        self._ignored_notices: set[str] = set()
+        self._notices: set[str] = set()
+        self._rebuild_sources: set[str] = set()
         self._rebuild_seq = 0
         self.replay_work = 0
         self.deadline_exceeded = False
@@ -304,21 +317,30 @@ class SymbolicLibrary:
         return proposal
 
     def invalidate(self, root_id):
+        previous = {p.cert_id: p.payload.raw_obs_ids for p in self._live_proposals()}
         if self.use_graph:
             removed = self.gate.invalidate(root_id)
             for key in removed:
                 self.raw_traces.pop(key, None)
-            if any(self.gate.graph[key].kind == "cert" for key in removed):
-                self.diagnostic = None
-        elif self.allow_rebuild:
-            if root_id not in self.raw_traces:
-                return set()
-            del self.raw_traces[root_id]
-            removed = {root_id, *(p.cert_id for p in self._live_proposals())}
-            self.gate.discard_derived()
-            self.diagnostic = None
-        else:
+        elif not self.allow_rebuild:
             raise ValueError("flat model pool does not support causal withdrawal")
+        elif root_id in self.raw_traces:
+            del self.raw_traces[root_id]
+            removed = {root_id}
+            if any(root_id in sources for sources in previous.values()):
+                removed.update(previous)
+                self.gate.discard_derived()
+        else:
+            removed = self.gate.invalidate(root_id)
+
+        # Expired and rejected proposals still have audit trails. Only policies
+        # that lost planning rights in this withdrawal can supply a rebuild.
+        # Graphless raw IDs can also coincide with generated certificate IDs.
+        revoked = (previous.keys() & removed) - {p.cert_id for p in self._live_proposals()}
+        self._rebuild_sources = {k for cert in revoked for k in previous[cert]
+                                 if k in self.raw_traces}
+        if revoked:
+            self.diagnostic = None
         return removed
 
     @staticmethod
@@ -335,19 +357,14 @@ class SymbolicLibrary:
         """
         self._check_budget(max_replays)
         self.deadline_exceeded = False
-        if not self.allow_rebuild:
+        if not self.allow_rebuild or not self._rebuild_sources:
             return None, 0
-        if not self.use_graph:
-            self.gate.discard_derived()
-        # Expired or rejected proposals may still have audit nodes, but no
-        # current certificate. A live rebuild can cover multiple raw sources.
-        covered = {k for p in self._live_proposals() for k in p.payload.raw_obs_ids}
         previous = self.gate.committed
         revision = previous.payload if previous else None
         sources = []
         work = 0
         for key, trace in self.traces.items():
-            if key in covered:
+            if key not in self._rebuild_sources:
                 continue
             if max_replays is not None and work + len(trace) > max_replays:
                 self.deadline_exceeded = True
@@ -370,7 +387,43 @@ class SymbolicLibrary:
             self._rebuild_seq += 1
             support_id = f"rebuild:{sources[-1]}:{self._rebuild_seq}"
             if self.gate.support_available(support_id):
-                return self._freeze(revision, support_id, rebuild=True), work
+                proposal = self._freeze(revision, support_id, rebuild=True)
+                self._rebuild_sources.clear()
+                return proposal, work
+
+    def _stale_certs(self):
+        """Audit surviving commitments from their parents, independently of deletion."""
+        history = self.gate.history
+        if not history:
+            return 0
+        graph = self.gate.graph
+        ledgers = self.gate.validation_ledgers
+        # Check each original test once, even when several descendants share it.
+        unsupported = {p.cert_id for p in history
+                       if not ledgers[p.cert_id].surviving(lambda k: k not in self._notices).admits()}
+
+        def supported(cert):
+            pending, seen = [cert], set()
+            while pending:
+                key = pending.pop()
+                if key in seen:
+                    continue
+                seen.add(key)
+                if key in unsupported:
+                    return False
+                if graph is not None:
+                    if key in self._notices or not graph.valid(key):
+                        return False
+                    pending.extend(graph[key].provenance_ids)
+            return True
+
+        stale = 0
+        for p in history:
+            inherited = self.flat and self.use_guard and not p.payload.independent and stale > 0
+            if (inherited or self._notices.intersection(p.payload.raw_obs_ids)
+                    or not supported(p.cert_id)):
+                stale += 1
+        return stale
 
     def notify_invalid(self, obs_id, scale, thresholds, *, max_replays=None) -> dict:
         """Report removed evidence IDs, stale commitments and actual replay cost.
@@ -380,22 +433,13 @@ class SymbolicLibrary:
         """
         self._check_budget(max_replays)
         self.deadline_exceeded = False
-        removed, stale, proposal, work = set(), 0, None, 0
+        removed, proposal, work = set(), None, 0
+        if obs_id in self.raw_traces or self.gate.knows_source(obs_id):
+            self._notices.add(obs_id)
         if self.use_graph or self.allow_rebuild:
             removed = self.invalidate(obs_id)
-            # A sham withdrawal or the loss of a redundant validation sample
-            # must not confer a fresh provisional trial on an expired proposal.
-            affected = bool(removed) and (not self.use_graph or any(
-                self.gate.graph[k].kind == "cert" for k in removed))
-            if affected and self.allow_rebuild:
-                proposal, work = self.rebuild_from_surviving(
-                    scale, thresholds, max_replays=max_replays)
-        else:
-            if obs_id in self.raw_traces:
-                self._ignored_notices.add(obs_id)
-            for p in self.gate.history:
-                inherited = self.use_guard and not p.payload.independent and stale > 0
-                stale += inherited or p.support_id in self._ignored_notices
-        return dict(revoked_count=len(removed), stale_certs=stale, replay_work=work,
+            proposal, work = self.rebuild_from_surviving(
+                scale, thresholds, max_replays=max_replays)
+        return dict(revoked_count=len(removed), stale_certs=self._stale_certs(), replay_work=work,
                     rebuilt_proposal=proposal, deadline_exceeded=self.deadline_exceeded,
                     policy_qualification=self.gate.policy_qualification)

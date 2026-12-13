@@ -12,12 +12,12 @@ from unittest.mock import patch
 import libsumo as s
 import pytest
 
-from hegel_ad.baselines import METHODS, Calibration, Controller
+from hegel_ad.baselines import BASE, FLAT, HEGEL, METHODS, Calibration, Controller
 from hegel_ad.bicycle2d import CONTROL_DT, candidates
 from hegel_ad.contracts import (
     CommandReceipt, CrossBackendAction, EvalTruthRecord, validate_observation_packet,
 )
-from hegel_ad.hegel_symbolic import GRID, measurement
+from hegel_ad.hegel_symbolic import GRID, measurement, replay
 from hegel_ad.inheritance import InheritanceGate, predicates
 from hegel_ad.sumo_adapter import (
     DEFAULT_CFG,
@@ -514,9 +514,8 @@ def test_observation_firewall_no_leakage():
         }
         assert validate_observation_packet(packet) == env.contract_observation()
         assert packet["receipts"] == (receipt,)
-        assert len(packet["neighbors"]) == 2
+        assert len(packet["neighbors"]) == 1
         assert packet["neighbors"][0] == pytest.approx((50 - 25.6, 0, -6, 0))
-        assert packet["neighbors"][1] == (120.0, LANE_WIDTH, 0.0, 0.0)
         assert packet["valid_action_mask"] == (True, True, True, True, False, True, False)
         assert packet["lane_max_speed_mps"] == obs.lane_max_speed_mps
         assert packet["next_tls"] == (True, obs.next_tls.dist_m, obs.next_tls.state_char)
@@ -595,11 +594,10 @@ def test_contract_default_period_and_steering_override():
             SumoAdapter(control_substeps=invalid)
     with SumoAdapter() as env:
         # The two steering values map to the same discrete SUMO command.
-        pre = CrossBackendAction(0, 0.1, CONTROL_DT, "hold")
+        pre = CrossBackendAction(0, 0.1, 0.1, "hold")
         post = replace(pre, steer_or_lane=0.0)
         packet, receipt = env.step_contract(post, pre_action=pre)
-        assert receipt == CommandReceipt(0, replace(pre, duration_s=0.1),
-                                         replace(post, duration_s=0.1), "accepted", True, 0)
+        assert receipt == CommandReceipt(0, pre, post, "accepted", True, 0)
         assert packet.receipts == (receipt,) and packet.x == pytest.approx(0.6)
 
 
@@ -621,6 +619,18 @@ def calibration():
     return Calibration(training_scale(), dict.fromkeys(GRID, 4.0))
 
 
+def test_contract_rejects_mismatched_controller_clock_before_actuation(calibration):
+    ctrl = Controller(BASE, calibration)
+    with SumoAdapter(control_substeps=1) as env:
+        start = s.simulation.getTime()
+        initial = env.contract_observation()
+        decision = ctrl.decide(initial)
+        assert decision.action.duration_s == 0.2
+        with pytest.raises(ValueError, match="duration_s.*0.1"):
+            env.step_contract(decision.action, pre_action=decision.requested)
+        assert env.contract_observation() == initial and s.simulation.getTime() == start
+
+
 @pytest.mark.parametrize("method", METHODS)
 def test_contract_controller_closed_loop(method, calibration):
     ctrl = Controller(method, calibration)
@@ -630,11 +640,15 @@ def test_contract_controller_closed_loop(method, calibration):
         assert packet.receipts == ()
         for tick in range(10):
             assert validate_observation_packet(packet).t == tick
-            assert len(packet.neighbors) == 2 and len(measurement(packet)) == 9
+            assert len(packet.neighbors) == 1
+            assert measurement(packet, dim=9) == packet.ego + (0.,)
             assert packet.lane_max_speed_mps == s.lane.getMaxSpeed(s.vehicle.getLaneID("ego")) > 0
             _, _, distance, state = s.vehicle.getNextTLS("ego")[0]
             assert packet.next_tls == (True, distance, state)
             decision = ctrl.decide(packet)
+            assert all(len(p.y_hat) == 9 and p.y_hat[8] == 0. for p in decision.predictions)
+            if method in (BASE, FLAT, HEGEL):
+                assert decision.path == "path1"
             if tick == 0:
                 assert decision.path != "undecidable" and not decision.certificate.infeasible_flag
                 assert decision.action.mode != "hard_brake"
@@ -646,8 +660,35 @@ def test_contract_controller_closed_loop(method, calibration):
             assert receipt.post_shield_action.duration_s == CONTROL_DT
             ctrl.observe(packet)
             assert not ctrl.corrupted
+            assert ctrl.audit.alarm_t is None
+            assert all(rows[-1][8] == 0. for rows in ctrl.audit.errors.values())
         assert len(ctrl.trace) == 10
         assert s.simulation.getTime() - start == pytest.approx(2.0)
+
+
+def test_contract_adjacent_channel_entry_and_exit(calibration):
+    ctrl = Controller(HEGEL, calibration)
+    with SumoAdapter(control_substeps=2) as env:
+        packet = env.contract_observation()
+        assert len(packet.neighbors) == 1
+        first = ctrl.decide(packet)
+        v = s.vehicle
+        v.add("other", v.getRouteID("ego"), typeID="pkw", departLane="1",
+              departPos="50", departSpeed="6")
+        packet, _ = env.step_contract(first.action, pre_action=first.requested)
+        assert len(packet.neighbors) == 2
+        ctrl.observe(packet)
+        second = ctrl.decide(packet)
+        assert second.path == "path1" and second.predictions[0].y_hat[8] != 0.
+        v.remove("other")
+        packet, _ = env.step_contract(second.action, pre_action=second.requested)
+        assert len(packet.neighbors) == 1
+        ctrl.observe(packet)
+        assert not ctrl.corrupted and ctrl.audit.alarm_t is None
+        assert ctrl.audit.log == (first.predictions, second.predictions)
+        assert [row[8] for row in ctrl.audit.errors["nominal"]] == [0., 0.]
+        result = replay(ctrl.trace, calibration.scale, calibration.thresholds)
+        assert "nominal" in result.compatible
 
 
 def test_sumo_map_hashes():

@@ -4,7 +4,7 @@ All policies use the same finite planning tensor, one certificate query and
 the same one-step prediction budget (at most 7 actions x 16 grid points).
 Counterfactual predictions are pure functions of the visible prefix.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from math import exp, fsum, isfinite
 
@@ -113,18 +113,19 @@ def nominal_policy(packet, history=(), *, shield_regime: str = "s1_full"):
 
 
 @lru_cache(maxsize=2048)
-def _forecasts(packet, action, history):
-    return {h: forecast(packet, action, model, history) for h, model in GRID.items()}
+def _forecasts(packet, action, history, dim):
+    return {h: forecast(packet, action, model, history, dim=dim) for h, model in GRID.items()}
 
 
-def identifiability(packet, history, actions, safe, optima, *, active=(), path2_survivors=()):
+def identifiability(packet, history, actions, safe, optima, *, active=(), path2_survivors=(),
+                    dim=None):
     """Test for distinct mean predictions, then restrict the inputs to the certificate.
 
     A decision witness needs a pair that can be distinguished safely and
     prefers different certified actions. The tolerance only removes roundoff.
     """
     def distinguishable(a, models):
-        predictions = _forecasts(packet, a, history)
+        predictions = _forecasts(packet, a, history, dim)
         channels = zip(*(predictions[h] for h in models))
         return any(max(col) - min(col) > 1e-10 for col in channels)
 
@@ -222,12 +223,23 @@ def probe(packet, history, actions, cert, passive, values, optima, weights, scal
     masses = tuple(weights.values())
     likelihoods, costs = {}, {}
     for a in cert.certified_actions:
-        means = _forecasts(packet, a, history)
+        means = _forecasts(packet, a, history, len(scale))
         channels = zip(*(means[h] for h in weights))
         bins = (binary_likelihoods(y, sigma) for y, sigma in zip(channels, scale))
         likelihoods[a] = max(bins, key=lambda b: information_gain(b, labels, masses))
         costs[a] = max(0., values[actions.index(passive)] - values[actions.index(a)])
     return choose_probe(cert, passive, likelihoods, labels, masses, costs, penalty=.25, epsilon=.02)
+
+
+class _ControllerAudit(EpisodeAudit):
+    def observe_transition(self, step, dim):
+        # If the adjacent vehicle disappears, project only the scoring copies.
+        # The sealed predictions in the log retain the original forecasts.
+        if dim == 9 and len(step.packet.neighbors) >= 2 and len(step.arrived.neighbors) < 2:
+            self._pending = tuple(replace(p, y_hat=step.observed_channels(p.y_hat))
+                                  for p in self._pending)
+        y = step.observed_channels(measurement(step.arrived, dim=dim))
+        return self.observe(step.arrived.t, y)
 
 
 class Controller:
@@ -289,8 +301,8 @@ class Controller:
             prior = {"nominal": 1.}
         self.filter = self._ekf_prior or GridFilter(prior)
         thresholds = self.calibration.thresholds
-        self.audit = EpisodeAudit({h: thresholds[h] for h in prior} if prior.keys() <= thresholds.keys()
-                                  else {})
+        self.audit = _ControllerAudit({h: thresholds[h] for h in prior}
+                                      if prior.keys() <= thresholds.keys() else {})
 
     def _refresh_after_withdrawal(self):
         if self.frozen_validation:
@@ -302,8 +314,8 @@ class Controller:
             self._start_audit()
             for batch, transition in zip(log[:observed], self.trace, strict=True):
                 self.audit.commit(batch)
-                p = transition.arrived
-                self.filter.update(self.audit.observe(p.t, measurement(p)))
+                errors = self.audit.observe_transition(transition, len(self.calibration.scale))
+                self.filter.update(errors)
             # Corrupt feedback leaves the final commitment without a measurement.
             if len(log) > observed:
                 self.audit.commit(log[observed])
@@ -339,9 +351,10 @@ class Controller:
             actions = valid_candidates(p)
         except ValueError:
             return self._fallback()
+        dim = len(self.calibration.scale)
         if (not actions or p.t != self.audit.t or not self.audit.scores
                 or (self.trace and p != self.trace[-1].arrived)
-                or len(measurement(p)) != len(self.calibration.scale)):
+                or len(measurement(p, dim=dim)) != dim):
             return self._fallback()
 
         history = self._history[-2:]  # longest grid delay is 1.25 decision ticks
@@ -355,7 +368,8 @@ class Controller:
                           if score <= self.audit.thresholds[h]) if path == "path2" else ()
         witnesses = (Identifiability(False, False, False) if self.frozen_validation else
                      identifiability(p, history, actions, safe, optima,
-                                     active=tuple(self.audit.scores), path2_survivors=survivors))
+                                     active=tuple(self.audit.scores), path2_survivors=survivors,
+                                     dim=dim))
         weights = self.filter.weights
         probe_weights = None
         if safe and survivors and (self.library or self.method in (BAYES, EKF)):
@@ -396,8 +410,8 @@ class Controller:
                 requested = action
         if not cert.infeasible_flag:
             self._last_certified = cert, action, p
-        forecasts = ({h: forecast(p, action, GRID[h], history) for h in self.audit.scores}
-                     if self.frozen_validation else _forecasts(p, action, history))
+        forecasts = ({h: forecast(p, action, GRID[h], history, dim=dim) for h in self.audit.scores}
+                     if self.frozen_validation else _forecasts(p, action, history, dim))
         batch = tuple(PredictionCommitment(p.t + 1, h, y, self.calibration.scale)
                       for h, y in forecasts.items())
         self.audit.commit(batch)
@@ -417,15 +431,17 @@ class Controller:
             p = validate_observation_packet(packet)
         except ValueError:
             p = None
+        dim = len(self.calibration.scale)
         if (p is None or p.t != before.t + 1 or not p.receipts or p.receipts[-1].t != before.t
                 or p.receipts[-1].post_shield_action != decision.action
                 or p.receipts[-1].status == "rejected"
-                or len(measurement(p)) != len(self.calibration.scale)):
+                or len(measurement(p, dim=dim)) != dim):
             self.corrupted = True
         else:
-            errors = self.audit.observe(p.t, measurement(p))
+            transition = Transition(before, decision.action, p)
+            errors = self.audit.observe_transition(transition, dim)
             self.filter.update(errors)
-            self.trace.append(Transition(before, decision.action, p))
+            self.trace.append(transition)
             self._history += (decision.action,)
         self._refresh_after_withdrawal()
 
