@@ -929,8 +929,11 @@ class PreflightSupervisor:
         if self.phase == "CONFIRMED" and not self.state.confirmation_receipt.confirmed:
             raise PreflightPhaseError("negative confirmation")
         artifact, scope = self.state.frozen_artifact_hash, self.state.frozen_scope_hash
-        if any(ref.bundle_sha256 == artifact and ref.status == "refuted" for ref in self.state.obligation_refs):
-            return self._finish("failed_veto", "historical hard refutation")
+        if artifact not in self.state.bank_digests:
+            return self._finish("failed_veto", "artifact absent from bank")
+        statuses = {ref.status for ref in self.state.obligation_refs if ref.bundle_sha256 == artifact}
+        if statuses != {"passed"}:
+            return self._finish("failed_veto", "missing or unpassed hard obligation")
         if self._veto_checker is not None:
             allowed, reason = self._veto_checker(artifact, scope)
             if allowed is not True:

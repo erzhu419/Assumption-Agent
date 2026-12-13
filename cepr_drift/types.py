@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from copy import copy, deepcopy
-from dataclasses import dataclass, field
-from functools import partial
+from dataclasses import InitVar, dataclass, field
+import dis
+from functools import lru_cache, partial
 import hashlib
 import json
-from types import CellType, FunctionType, MethodType
+from types import BuiltinFunctionType, CellType, CodeType, FunctionType, MethodType, ModuleType
 from typing import Any, Callable, Literal, Mapping, Optional, Sequence
 
 RoutingDecision = Literal["IN_SUPPORT", "OUT_OF_SUPPORT", "REFUTED"]
@@ -42,8 +43,21 @@ def canonical_sha256(payload: Any) -> str:
 
 def challenge_sha256(payload: Any) -> str:
     """Safety identities accept only JSON data, never a stringified object."""
+    _validate_challenge_keys(payload)
     serialized = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
     return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+
+
+def _validate_challenge_keys(value: Any) -> None:
+    # json.dumps silently coerces e.g. the keys 1 and "1" to the same bytes.
+    if isinstance(value, dict):
+        for key, child in value.items():
+            if type(key) is not str:
+                raise TypeError("Challenge object keys must be strings")
+            _validate_challenge_keys(child)
+    elif isinstance(value, (tuple, list)):
+        for child in value:
+            _validate_challenge_keys(child)
 
 
 def _freeze_value(val: Any) -> Any:
@@ -584,85 +598,118 @@ class CostLedgerEntry:
             raise ValueError("cpu_sec and wall_sec must be non-negative")
 
 
-def _snapshot_challenge(cases, verifier):
-    """Detach the rows and any verifier bindings to those same containers.
+class VerifierBindingError(ValueError):
+    """A retained verifier must be bound to inspectable, owned input data."""
 
-    A deepcopy of a Python function leaves its closure intact. Rebind just
-    the challenge data, preserving unrelated state such as an outage flag,
-    call logs and counters.
+
+@lru_cache(maxsize=256)
+def _append_only(code, name):
+    """An append-only call log is an output, never a source of evidence."""
+    ops = list(dis.get_instructions(code))
+    uses = [i for i, op in enumerate(ops) if op.argval == name and op.opname.endswith("DEREF")]
+    return bool(uses) and all(
+        ops[i].opname == "LOAD_DEREF" and (
+            ops[i + 1].opname == "LOAD_METHOD"
+            or (ops[i + 1].opname == "LOAD_ATTR" and ops[i + 1].argrepr.startswith("NULL|self"))
+        )
+        and ops[i + 1].argval == "append" for i in uses
+    ) and not any(op.opname == "LOAD_CLOSURE" and op.argval == name for op in ops)
+
+
+@lru_cache(maxsize=256)
+def _global_names(code):
+    names = {op.argval for op in dis.get_instructions(code) if op.opname == "LOAD_GLOBAL"}
+    for item in code.co_consts:
+        if isinstance(item, CodeType):
+            names.update(_global_names(item))
+    return frozenset(names)
+
+
+def _function_data(check):
+    # Executable global functions, classes and modules belong to the verifier
+    # implementation. Bind referenced data, including comprehensions' globals.
+    namespace = check.__globals__
+    for name in sorted(_global_names(check.__code__) & namespace.keys()):
+        value = namespace[name]
+        if isinstance(value, (type, ModuleType, BuiltinFunctionType)):
+            continue
+        if isinstance(value, FunctionType) and not value.__closure__:
+            continue
+        yield name, value
+
+
+def _snapshot_challenge(cases, verifier, *, admitting=False):
+    """Use one copy memo for the rows and everything that can read them.
+
+    Ordinary public views detach aliases of the challenge. Admission also
+    detaches independent work buffers, even if the row was already copied.
     """
-    snapshot = deepcopy(tuple(cases))
-    if not cases or verifier is None:
+    memo = {}
+    snapshot = deepcopy(tuple(cases), memo)
+    if verifier is None or not (cases or admitting):
         return snapshot, verifier
 
-    def containers(source, frozen):
-        if isinstance(source, (tuple, list, dict)):
-            yield source, frozen
-            for key in source if isinstance(source, dict) else range(len(source)):
-                yield from containers(source[key], frozen[key])
-
-    aliases = tuple(containers(cases, snapshot))
-
-    def direct(value):
-        for original, frozen in aliases:
-            if value is original:
-                return frozen
-        return value
+    def aliases_case(value):
+        if id(value) in memo:
+            return True
+        if isinstance(value, (list, tuple, dict)):
+            return any(aliases_case(v) for v in (value.values() if isinstance(value, dict) else value))
+        return False
 
     def bind(value):
-        bound = direct(value)
-        # A verifier may pack the same rows into its own tuple or list.
-        if bound is value and isinstance(value, (tuple, list)) and any(
-                direct(row) is not row for row in value):
-            return type(value)(map(direct, value))
-        return bound
+        if admitting and (callable(value) or isinstance(value, EpisodePublicView)):
+            return rebind(value)
+        if isinstance(value, (dict, list, tuple, set, frozenset)) and (admitting or aliases_case(value)):
+            return deepcopy(value, memo)
+        return value
 
     def rebind(check):
         if isinstance(check, FunctionType):
             cells = check.__closure__ or ()
             bound = []
-            for cell in cells:
-                try:
-                    value = cell.cell_contents
-                except ValueError:  # Empty closure cell
+            for name, cell in zip(check.__code__.co_freevars, cells):
+                value = cell.cell_contents
+                if type(value) is list and _append_only(check.__code__, name):
                     bound.append(cell)
                     continue
                 new = bind(value)
                 bound.append(cell if new is value else CellType(new))
             defaults = check.__defaults__ or ()
             keywords = check.__kwdefaults__ or {}
+            args = tuple(map(bind, defaults))
+            kwargs = {k: bind(v) for k, v in keywords.items()}
             namespace = check.__globals__
-            replacements = {}
-            for name in check.__code__.co_names:
-                if name in namespace:
-                    value = namespace[name]
-                    new = bind(value)
-                    if new is not value:
-                        replacements[name] = new
-            if (not replacements and all(a is b for a, b in zip(cells, bound))
-                    and all(bind(v) is v for v in (*defaults, *keywords.values()))):
+            replacements = {k: bind(v) for k, v in _function_data(check)}
+            if (not admitting and all(v is namespace[k] for k, v in replacements.items())
+                    and all(a is b for a, b in zip(cells, bound))
+                    and all(a is b for a, b in zip(args, defaults))
+                    and all(v is keywords[k] for k, v in kwargs.items())):
                 return check
-            if replacements:
-                namespace = {**namespace, **replacements}
-            clone = FunctionType(check.__code__, namespace, check.__name__,
-                                 tuple(map(bind, defaults)), tuple(bound) or None)
-            clone.__kwdefaults__ = {k: bind(v) for k, v in keywords.items()}
+            clone = FunctionType(check.__code__, {**namespace, **replacements}, check.__name__,
+                                 args, tuple(bound) or None)
+            clone.__kwdefaults__ = kwargs
             clone.__dict__.update(vars(check))
             return clone
         if isinstance(check, MethodType):
             owner = rebind(check.__self__)
-            return check if owner is check.__self__ else MethodType(check.__func__, owner)
+            func = rebind(check.__func__)
+            return check if owner is check.__self__ and func is check.__func__ else MethodType(func, owner)
         if isinstance(check, partial):
             func = rebind(check.func)
-            if func is check.func and all(bind(v) is v for v in (*check.args, *check.keywords.values())):
+            args = tuple(map(bind, check.args))
+            kwargs = {k: bind(v) for k, v in check.keywords.items()}
+            if (func is check.func and all(a is b for a, b in zip(args, check.args))
+                    and all(v is check.keywords[k] for k, v in kwargs.items())):
                 return check
-            clone = partial(func, *map(bind, check.args),
-                            **{k: bind(v) for k, v in check.keywords.items()})
+            clone = partial(func, *args, **kwargs)
             clone.__dict__.update(vars(check))
             return clone
-        # Suite verifiers wrap the case-bound function as their primary
-        # check. Callable objects may also store the cases directly.
-        clone = check
+        # Suite verifiers wrap a case-bound function. Keep the wrapper type
+        # so scoped verification and dependency metadata remain available.
+        clone = copy(check) if admitting else check
+        if admitting and (clone is check or not hasattr(check, "__dict__")
+                          or any(getattr(t, "__slots__", ()) for t in type(check).__mro__)):
+            raise VerifierBindingError("Opaque verifier owner")
         for name, value in getattr(check, "__dict__", {}).items():
             new = rebind(value) if isinstance(value, (FunctionType, partial)) else bind(value)
             if new is not value:
@@ -671,7 +718,57 @@ def _snapshot_challenge(cases, verifier):
                 object.__setattr__(clone, name, new)
         return clone
 
-    return snapshot, rebind(verifier)
+    try:
+        return snapshot, rebind(verifier)
+    except Exception as exc:
+        if admitting:
+            raise VerifierBindingError("Cannot detach verifier state") from exc
+        # Unsupported current callbacks can still report a negative verdict.
+        # They will be rejected at the admission boundary.
+        return snapshot, verifier
+
+
+def verifier_binding_sha256(verifier):
+    """Re-read the retained callback's inputs before and after every replay."""
+    def data(value):
+        if callable(value) or isinstance(value, EpisodePublicView):
+            return state(value)
+        if type(value) in (list, tuple):
+            return [type(value).__name__, list(map(data, value))]
+        if type(value) is dict:
+            return ["dict", [[data(k), data(v)] for k, v in value.items()]]
+        if type(value) in (set, frozenset):
+            return [type(value).__name__, sorted(value)]
+        if isinstance(value, (VerifierVerdict, ObservableContext)):
+            return [type(value).__name__, data(vars(value))]
+        if type(value) in (str, bool, int, float, type(None)):
+            return value
+        raise VerifierBindingError("Unsupported verifier binding")
+
+    def state(check):
+        if isinstance(check, FunctionType):
+            code = check.__code__
+            inputs = {}
+            for name, cell in zip(code.co_freevars, check.__closure__ or ()):
+                value = cell.cell_contents
+                if type(value) is list and _append_only(code, name):
+                    continue
+                inputs[name] = data(value)
+            return [inputs, list(map(data, check.__defaults__ or ())),
+                    {k: data(v) for k, v in (check.__kwdefaults__ or {}).items()},
+                    {k: data(v) for k, v in _function_data(check)}]
+        if isinstance(check, MethodType):
+            return [state(check.__func__), state(check.__self__)]
+        if isinstance(check, partial):
+            return [state(check.func), list(map(data, check.args)),
+                    {k: data(v) for k, v in check.keywords.items()}]
+        return {k: data(v) for k, v in vars(check).items()
+                if k not in ("calls", "component_verifications_run") or type(v) is not int}
+
+    try:
+        return challenge_sha256(state(verifier))
+    except (TypeError, ValueError, RecursionError) as exc:
+        raise VerifierBindingError("Cannot validate verifier state") from exc
 
 
 @dataclass(frozen=True)
@@ -703,8 +800,9 @@ class EpisodePublicView:
     verifier_versions: tuple[tuple[str, str], ...] = ()
     # Explicit coverage of older named revisions on the very same challenge.
     supersedes_verifier_versions: tuple[tuple[str, str], ...] = ()
+    _admitting: InitVar[bool] = False
 
-    def __post_init__(self) -> None:
+    def __post_init__(self, _admitting) -> None:
         ignored = frozenset(self.ignorable_context_keys)
         if ignored & FORBIDDEN_PUBLIC_KEYS or not all(isinstance(k, str) and k for k in ignored):
             raise ValueError("Invalid public metadata declaration")
@@ -723,7 +821,9 @@ class EpisodePublicView:
         for name, callback in (("public_train_cases", "public_verifier"),
                                ("public_val_slices", "val_slice_verifier"),
                                ("feasible_twin_cases", "twin_verifier")):
-            cases, verify = _snapshot_challenge(getattr(self, name), getattr(self, callback))
+            _validate_challenge_keys(getattr(self, name))
+            cases, verify = _snapshot_challenge(getattr(self, name), getattr(self, callback),
+                                                admitting=_admitting)
             object.__setattr__(self, name, cases)
             object.__setattr__(self, callback, verify)
         object.__setattr__(self, "twin_contexts", tuple(self.twin_contexts))

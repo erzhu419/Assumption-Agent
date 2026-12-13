@@ -134,7 +134,8 @@ class HegelState:
     obligations: tuple[HardObligationRef, ...]
     broken_transfer_models: frozenset[int] = frozenset()
     sources: dict[SourceKey, PublicSourceRecord] = field(default_factory=dict)
-    supersessions: dict[SourceKey, SourceKey] = field(default_factory=dict)
+    withdrawn: set[SourceKey] = field(default_factory=set)
+    supersessions: dict[SourceKey, PublicSourceRecord] = field(default_factory=dict)
     replaces: dict[SourceKey, set[SourceKey]] = field(default_factory=lambda: defaultdict(set))
     proofs: dict[str, SupportProof] = field(default_factory=dict)
     source_proofs: dict[SourceKey, set[str]] = field(default_factory=lambda: defaultdict(set))
@@ -188,8 +189,11 @@ def _covers(state, key, consumer, scope):
         if key in visited:
             return False
         visited.add(key)
-        key = state.supersessions[key]
-        tags = state.sources[key].scope_tags
+        # A later withdrawal can omit scope tags. It cannot broaden the
+        # authority granted by this particular supersession.
+        replacement = state.supersessions[key]
+        key = replacement.source_id, replacement.version
+        tags = replacement.scope_tags
         if tags and scope not in tags and consumer not in tags:
             return False
     source = state.sources.get(key)
@@ -549,12 +553,23 @@ class HegelCEPRPolicy:
     @staticmethod
     def _record_source(state, source):
         new = source.source_id, source.version
+        # Revocation is permanent for this version. A replacement can cover
+        # earlier proofs through the lineage, never by reviving the old key.
+        if source.status == "withdrawn":
+            state.withdrawn.add(new)
+        elif new in state.withdrawn or new in state.replaces:
+            # A replay also cannot widen a replacement's registered scope.
+            return False
+        elif source.supersedes:
+            if source.supersedes == source.version or new in state.sources:
+                return False
+            old = source.source_id, source.supersedes
+            state.withdrawn.add(old)
+            state.supersessions[old] = source
+            state.replaces[new].add(old)
         state.public_history.append(asdict(source))
         state.sources[new] = source
-        if source.supersedes and source.status != "withdrawn":
-            old = source.source_id, source.supersedes
-            state.supersessions[old] = new
-            state.replaces[new].add(old)
+        return True
 
     def _verify(self, state, impacted):
         if self.config.global_verification or not state.closure_known:
@@ -567,6 +582,8 @@ class HegelCEPRPolicy:
                 state.blocked_bundles.add(ref.bundle_sha256)
 
     def apply_source(self, state: HegelState, receipt: PublicSourceRecord) -> HegelState:
+        if not self._record_source(state, receipt):
+            return state
         key = receipt.source_id, receipt.version
         prior = ((receipt.source_id, receipt.supersedes)
                  if receipt.supersedes and receipt.status != "withdrawn" else key)
@@ -582,7 +599,6 @@ class HegelCEPRPolicy:
                     state.suspended_consumers.add(consumer)
             if self.config.invalidate_all_descendants:
                 state.suspended_consumers.update(impacted)
-        self._record_source(state, receipt)
         for pid in proofs:
             _refresh_proof(state, pid)
         if self.config.invalidate_all_descendants:

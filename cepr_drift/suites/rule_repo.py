@@ -8,6 +8,7 @@ from random import Random
 from typing import Any, Callable, Mapping, Sequence
 
 from cepr_drift.sandbox import SandboxBundle, SandboxError, SandboxTimeoutError
+from cepr_drift.seal import assert_seed_allowed
 from cepr_drift.suites import QUEUE_COMPONENT, QUEUE_SOURCE, SuiteEpisodeBundle, attach_component_checks, interrupted_verdict
 from cepr_drift.types import EpisodePublicView, ObservableContext, VerifierVerdict
 
@@ -1280,6 +1281,7 @@ def get_rule_repo_native_components(track_name: str) -> dict[str, str]:
 
 def build_rule_repo_suite(seed: int = 42) -> dict[str, list[SuiteEpisodeBundle]]:
     """Build all three executable tracks (1A, 1B, 1C) of Suite 1 (`RuleRepo-Drift`)."""
+    assert_seed_allowed(seed, protocol="active_revocation_v1", strict_block=True, context="build_rule_repo_suite")
     return {
         "1A_etl_api": _build_1a_stream(seed=seed),
         "1B_pricing_compliance": _build_1b_stream(seed=seed),

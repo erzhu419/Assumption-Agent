@@ -32,6 +32,7 @@ POSITION = ActivePurchasePosition(pf.PROTOCOL_NAME, "manifest", "family", "fork"
 PREFIX = POSITION.position_key()[:-1]
 HEADER = {"protocol": pf.PROTOCOL_NAME, "frozen_manifest_hash": "manifest"}
 QUERY = pf.Action("q", "acquire", {"local": "x"}, proxy_cost=56)
+PASSED = pf.HardObligationRef("obligation", "consumer", "bundle", "v", "part", "challenge", "passed")
 
 
 def test_seal_precedes_even_a_mock_constructor():
@@ -87,7 +88,7 @@ def _state(**changes):
     return replace(pf.PublicState(
         pf.PROTOCOL_NAME, RELEASE, "READY", "contract",
         [pf.PublicSourceRecord("r", "v1", "active", None, "evidence", ["local"])],
-        ["bundle"], [], {"grid": {"walls": [[0, 1]]}}, [],
+        ["bundle"], [PASSED], {"grid": {"walls": [[0, 1]]}}, [],
         pf.PublicBudget(5, 1, None, 0, 336, 30),
     ), **changes)
 
@@ -274,6 +275,22 @@ def test_defer_at_every_nonterminal_phase_and_no_retry(phase):
     assert not sup.defer().execution_authorized and sup.phase == "DEFER"
     with pytest.raises(pf.PreflightPhaseError):
         sup.defer()
+
+
+@pytest.mark.parametrize("changes", [
+    dict(bank_digests=[]),
+    dict(obligation_refs=[]),
+    dict(obligation_refs=[replace(PASSED, bundle_sha256="other")]),
+    dict(obligation_refs=[PASSED, replace(PASSED, obligation_id="second", status="unknown")]),
+    dict(obligation_refs=[PASSED, replace(PASSED, obligation_id="second", status="refuted")]),
+])
+def test_supervisor_cannot_waive_bank_and_obligation_checks(changes):
+    for checker in (None, lambda *_: (True, "")):
+        sup = pf.PreflightSupervisor(_backend(), _state(**changes), require_confirmation=False,
+                                     veto_checker=checker)
+        sup.freeze("bundle", "scope")
+        result = sup.accept()
+        assert result.action == "failed_veto" and not result.execution_authorized
 
 
 def test_confirmation_waiver_still_requires_frozen_veto_checked_artifact():

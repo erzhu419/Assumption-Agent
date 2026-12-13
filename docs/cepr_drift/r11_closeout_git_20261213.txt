@@ -1,0 +1,42 @@
+$ git status -s --untracked-files=no
+ M cepr_drift/active_baselines.py
+ M cepr_drift/engine.py
+ M cepr_drift/preflight.py
+ M cepr_drift/revision_policy.py
+ M cepr_drift/suites/op_plan.py
+ M cepr_drift/suites/rule_repo.py
+ M cepr_drift/types.py
+ M docs/cepr_drift/active_revocation_v1_controlled_20261213.md
+ M scripts/cepr_drift/run_r10.py
+ M tests/cepr_drift/test_benchmark.py
+ M tests/cepr_drift/test_r11_phase0_contracts.py
+ M tests/cepr_drift/test_r11_policy.py
+ M tests/cepr_drift/test_r11_runtime.py
+
+$ git diff --stat
+ cepr_drift/active_baselines.py                     |  54 +++-
+ cepr_drift/engine.py                               |  74 ++++-
+ cepr_drift/preflight.py                            |   7 +-
+ cepr_drift/revision_policy.py                      |  32 ++-
+ cepr_drift/suites/op_plan.py                       |   2 +
+ cepr_drift/suites/rule_repo.py                     |   2 +
+ cepr_drift/types.py                                | 214 +++++++++++----
+ .../active_revocation_v1_controlled_20261213.md    | 304 +++++++++++++++++----
+ scripts/cepr_drift/run_r10.py                      |  69 +++--
+ tests/cepr_drift/test_benchmark.py                 |   4 +-
+ tests/cepr_drift/test_r11_phase0_contracts.py      |  19 +-
+ tests/cepr_drift/test_r11_policy.py                |  35 +++
+ tests/cepr_drift/test_r11_runtime.py               |  91 +++++-
+ 13 files changed, 740 insertions(+), 167 deletions(-)
+
+$ git diff --check
+
+All three commands exited 0. The tracked-file reports above omit the following new closeout files.
+
+?? docs/cepr_drift/r11_archive_manifest_20261213.json
+?? docs/cepr_drift/r11_closeout_git_20261213.txt
+?? scripts/cepr_drift/r11_archive.py
+?? scripts/cepr_drift/r11_inventory.py
+?? scripts/cepr_drift/verify_r11_closeout.py
+?? tests/cepr_drift/test_r11_closure.py
+?? tests/cepr_drift/test_r12_obligations.py

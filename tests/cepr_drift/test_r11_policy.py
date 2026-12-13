@@ -159,6 +159,41 @@ def test_withdrawing_the_tip_of_a_reinstatement_chain_revisits_earlier_proofs():
     assert traces[0] == traces[1] == traces[2]
 
 
+def test_withdrawals_survive_initial_replay_and_reuse_of_replacement_versions():
+    bank, records, requests = _public_game()
+    old = SOURCES[0]
+    records["sources"] = (*SOURCES, replace(old, status="withdrawn"), old)
+    limited = replace(old, supersedes="1", version="2", scope_tags=("other",))
+    fresh = replace(old, supersedes="1", version="3", scope_tags=("old",))
+    traces = []
+    for arm in EXACT:
+        policy = arms.make_policy(arm)
+        state = policy.initialize(bank, records)
+        trace = []
+        for receipt, allowed in (
+            (None, False),
+            (limited, False),
+            (replace(old, version="2"), False),  # cannot widen the replacement
+            (replace(old, version="2", status="withdrawn"), False),
+            (replace(old, version="2"), False),
+            (replace(fresh, version="2b", supersedes="2"), False),  # limited link still binds
+            (fresh, True),
+            (old, True),  # the fresh covering version remains authoritative
+            (replace(fresh, status="withdrawn"), False),
+            (fresh, False),
+            (replace(fresh, supersedes=None), False),
+            (replace(fresh, supersedes="3", version="4"), True),
+        ):
+            if receipt:
+                policy.apply_source(state, receipt)
+            assert policy.successor(state, requests[2]).execution_authorized is allowed
+            assert ("consumer_a" in state.restored_consumers) is allowed
+            assert policy.successor(state, requests[1]).execution_authorized
+            trace.append(_digest(policy, state))
+        traces.append(trace)
+    assert traces[0] == traces[1] == traces[2]
+
+
 # A root split settles consumer A. Either branch then needs a different
 # question about D. Asking either follow-up first leaves a three-model branch
 # in which both consumers remain unresolved.

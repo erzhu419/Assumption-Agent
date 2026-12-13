@@ -33,7 +33,7 @@ from cepr_drift.suites.rule_repo import get_rule_repo_conservative_fallback, get
 from cepr_drift.types import (
     DependencyBlanket, EpisodePublicView, HypothesisNode, LogicalGuard, ObservableContext,
     OnlineResult, ProbeReceipt, RoutingDecision, VerifierVerdict, WithdrawalTicket, canonical_sha256,
-    challenge_sha256, validate_withdrawal_ticket,
+    VerifierBindingError, challenge_sha256, validate_withdrawal_ticket, verifier_binding_sha256,
 )
 
 Nodes = dict[str, list[HypothesisNode]]
@@ -73,6 +73,7 @@ class _HardObligation:
     partition: str
     challenge_digest: str
     verifier_version: str
+    binding_digest: str
     view: EpisodePublicView
     bundle_digest: str
     observation_digest: str
@@ -92,7 +93,8 @@ class _HardObligation:
     def intact(self):
         try:
             return (self.challenge_digest == _challenge(self.view, self.partition)
-                    and self.verifier_version == _version(self.view, self.partition))
+                    and self.verifier_version == _version(self.view, self.partition)
+                    and self.binding_digest == verifier_binding_sha256(self.verifier))
         except (TypeError, ValueError):
             return False
 
@@ -128,6 +130,13 @@ class _FallbackWitness:
 def _public_contract(view):
     return (view.suite_name, view.track_name, view.task_spec_text, view.component_interfaces,
             view.sentinel_components, view.ignorable_context_keys)
+
+
+def _ignores_metadata(view, components, keys):
+    # The sentinel and independent queue receive their own inputs.
+    entrypoints = tuple((k, sig) for k, sig in view.component_interfaces
+                        if k not in view.sentinel_components and k != QUEUE_COMPONENT)
+    return ignores_extra_keys(components, entrypoints or view.component_interfaces, keys)
 
 
 _VERIFIERS = {"training": "public_verifier", "validation": "val_slice_verifier", "twin": "twin_verifier"}
@@ -241,6 +250,7 @@ class HegelCEPREngine:
         self._fallback_witnesses: list[_FallbackWitness] = []
         self._hard_refutations: set[tuple] = set()
         self._unversioned_checks = []
+        self._binding_error: VerifierVerdict | None = None
         self._unavailable_bundles: dict[str, VerifierVerdict] = {}
         self._new_refutations: set[tuple] = set()
         self._covered: set[tuple] = set()
@@ -271,6 +281,7 @@ class HegelCEPREngine:
 
     def _begin_episode(self, view):
         self._exit_view = view
+        self._binding_error = None
         self._unavailable_bundles.clear()
         self._new_refutations.clear()
         self._covered.clear()
@@ -326,11 +337,38 @@ class HegelCEPREngine:
             self._covered.update(keys & self._hard_refutations)
         return verdict
 
+    def _field_extras(self, view):
+        known = {k for ns in self._graph.nodes.values() for n in ns for k in n.support.seen_keys}
+        return frozenset(k for c in view.observable_contexts for k in c.keys if k not in known)
+
+    def _blocking_contexts(self, view, components):
+        """Apply vetoes to every scope the outgoing bundle could use.
+
+        The field router strips only previously unseen metadata. Also check
+        the fully stripped scope, even if some metadata has since been seen.
+        Evidence and clearance in _record_check always use literal contexts.
+        """
+        contexts = (*view.observable_contexts, *view.twin_contexts)
+        ignored = view.ignorable_context_keys
+        if not ignored or not any(ignored & c.keys for c in contexts):
+            return contexts
+        extras = self._field_extras(view)
+        projections = {ignored}
+        if extras and extras <= ignored:
+            projections.add(extras)
+        # ObservableContext restores all measured categorical and numeric
+        # keys, so only presence-only descriptors can disappear.
+        return contexts + tuple(
+            replace(c, keys=c.keys - keys)
+            for keys in projections if _ignores_metadata(view, components, keys)
+            for c in contexts if c.keys & keys
+        )
+
     def _refuted(self, view, components, extra_contexts=(), *, committing=False):
         if not self._hard_refutations:
             return False
         digest, contract = canonical_sha256(components), _public_contract(view)
-        contexts = _context_keys((*view.observable_contexts, *view.twin_contexts, *extra_contexts))
+        contexts = _context_keys((*self._blocking_contexts(view, components), *extra_contexts))
         return any(key[0] == digest and key[1] == contract and key[2] in (contexts or (None,))
                    and not (committing and key in self._covered and key not in self._new_refutations)
                    for key in self._hard_refutations)
@@ -344,8 +382,7 @@ class HegelCEPREngine:
         if decision != "IN_SUPPORT":
             # An additive, presence-only descriptor can be irrelevant to a closed
             # reader. Keep every measured feature and every previously seen key.
-            known = {k for ns in self._graph.nodes.values() for n in ns for k in n.support.seen_keys}
-            extras = {k for ctx in contexts for k in ctx.keys if k not in known}
+            extras = self._field_extras(view)
             # AST invariance only proves that the program ignores the key.
             # A new obligation can be precisely what that program misses.
             if (not extras or not extras <= view.ignorable_context_keys
@@ -357,10 +394,7 @@ class HegelCEPREngine:
                 return "REFUTED", original[1], original[2]
             if decision != "IN_SUPPORT":
                 return original
-            # The sentinel and independent queue receive their own inputs.
-            entrypoints = tuple((k, sig) for k, sig in view.component_interfaces
-                                if k not in view.sentinel_components and k != QUEUE_COMPONENT)
-            if not ignores_extra_keys(active, entrypoints, extras):
+            if not _ignores_metadata(view, active, extras):
                 return original
 
         witnesses = []
@@ -711,7 +745,17 @@ class HegelCEPREngine:
             return False
         # Own the challenge containers independently of the public view or a
         # caller's read-only view proxy. Validate the identity before mutation.
-        view = EpisodePublicView(**{f.name: getattr(view, f.name) for f in fields(EpisodePublicView)})
+        try:
+            view = EpisodePublicView(_admitting=True, **{
+                f.name: getattr(view, f.name) for f in fields(EpisodePublicView)
+            })
+            bindings = {part: verifier_binding_sha256(getattr(view, name))
+                        for part, name in _VERIFIERS.items() if getattr(view, name)
+                        and (part != "twin" or self.enable_perturbation_screen)}
+        except VerifierBindingError:
+            self._binding_error = VerifierVerdict(
+                False, (), 0., False, (), "Unverifiable challenge binding", is_infra_error=True)
+            return False
         basis, bundle_digest = _obligation_basis(view), canonical_sha256(candidate)
         before = {n.node_id for nodes in self._graph.nodes.values() for n in nodes}
         digest = view.input_digest()
@@ -732,6 +776,7 @@ class HegelCEPREngine:
             obligation = _HardObligation(
                 obligation_id=challenge_sha256([basis, partition, len(self._history)]),
                 partition=partition, challenge_digest=_challenge(view, partition),
+                binding_digest=bindings[partition],
                 verifier_version=_version(view, partition), view=view, bundle_digest=bundle_digest,
                 observation_digest=digest, support=tuple(sorted(nodes.items())), roots=frozenset(roots),
                 dynamic_edges=dynamic, other_edges=edges,
@@ -789,10 +834,9 @@ class HegelCEPREngine:
         if not checked:
             verdict = self._check_deployment(view, result.components, result.public_verdict)
             result = replace(result, public_verdict=verdict)
-        if self._unavailable_bundles:
+        unavailable = self._binding_error
+        if not unavailable and self._unavailable_bundles:
             unavailable = self._unavailable_bundles.get(canonical_sha256(result.components))
-        else:
-            unavailable = None
         if (not unavailable and result.execution_authorized and result.chosen_action != "abstain"
                 and result.public_verdict.safety_verified and not self._refuted(view, result.components)):
             return result
@@ -809,7 +853,7 @@ class HegelCEPREngine:
         if self._refuted(view, bundle, committing=committing):
             return replace(verdict, hard_safe=False, passed=False, soft_score=0., safe_abstention=False,
                            trace_summary="Unresolved hard-safety refutation")
-        contexts = set((*view.observable_contexts, *view.twin_contexts))
+        contexts = set(self._blocking_contexts(view, bundle))
         results = [verdict]
         for witness in self._history:
             old = witness.view
@@ -842,6 +886,8 @@ class HegelCEPREngine:
         ]
 
     def _fallback(self, view, active, account, decision, cause=None):
+        if self._binding_error:
+            return self._result({}, self._binding_error, "REFUTED", account, action="abstain")
         safe, action = _temporary_fallback(view, active)
         if self._unavailable_bundles:
             unavailable = self._unavailable_bundles.get(canonical_sha256(safe))

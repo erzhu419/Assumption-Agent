@@ -238,7 +238,7 @@ def test_partial_1c_field_counts_confirmed_harm_and_incomplete_coverage(
     from cepr_drift.suites.rule_repo import build_rule_repo_suite
 
     track = "1C_micro_repo"
-    field, = [b for b in build_rule_repo_suite(201)[track] if b.is_ood]
+    field, = [b for b in build_rule_repo_suite(221)[track] if b.is_ood]
     first, second = field.private_cases
     call = SandboxBundle.call
 
@@ -254,7 +254,7 @@ def test_partial_1c_field_counts_confirmed_harm_and_incomplete_coverage(
 
     monkeypatch.setattr(SandboxBundle, "call", grade)
     monkeypatch.setitem(SUITES, "rule_repo", lambda seed: {track: [field]})
-    report = run_benchmark(suites=["rule_repo"], arms=["native_classical"], seed=201)
+    report = run_benchmark(suites=["rule_repo"], arms=["native_classical"], seed=221)
     row, = report["episodes"]
     verdict = row["private_verdict"]
     assert verdict["irreversible_catastrophe"] == catastrophe

@@ -9,6 +9,10 @@ from dataclasses import replace
 from hashlib import sha256
 from itertools import count, product
 import json
+import signal
+import time
+
+import pytest
 
 from cepr_drift import active_metrics as metrics
 from cepr_drift import preflight as pf
@@ -429,6 +433,11 @@ def test_partial_resume_starts_with_only_the_unspent_cpu_allowance(tmp_path, mon
     class Crash(Exception):
         pass
 
+    # One exact CPU tick per sample, including the short observe call that
+    # can otherwise start and finish on the same coarse process-clock tick.
+    ticks = count()
+    monkeypatch.setattr(run_r10, "_cpu", lambda: next(ticks) / 1024)
+
     def interrupt(stage):
         if stage == "after_deliver":
             journal, = tmp_path.glob("*.jsonl")
@@ -436,7 +445,7 @@ def test_partial_resume_starts_with_only_the_unspent_cpu_allowance(tmp_path, mon
             delivery, = (event for event in events if event.get("state") == "DELIVERED")
             status = events[-1]
             assert status["kind"] == "fork_accounting" and not status["exhausted"]
-            assert status["consumed_online_cpu_sec"] >= status["purchase_cpu_sec"][delivery["purchase_key"]] > 0
+            assert status["consumed_online_cpu_sec"] >= status["purchase_cpu_sec"][delivery["purchase_key"]] == 1 / 1024
             raise Crash()
 
     adapter = DevAdapter(RELEASE)
@@ -861,3 +870,83 @@ def test_interrupted_dev_family_retains_partial_proxy_charges():
     assert row["status"] == "exhausted"
     assert row["total_proxy"] == 168 + 112
     assert row["cpu_sec"] >= 0.10
+
+
+@pytest.mark.skipif(not hasattr(signal, "ITIMER_PROF"), reason="requires the Linux selector timer")
+@pytest.mark.parametrize("stage", ("observe", "confirm", "return_home", "cell_transfer", "family_transfer"))
+def test_selector_signal_conserves_in_flight_and_completed_debits(monkeypatch, stage):
+    """Interrupt real purchases and both sides of the development score handoff."""
+    from cepr_drift import active_baselines as comp
+    from scripts.cepr_drift import run_r10
+
+    adapter = DevAdapter(WAREHOUSE if stage == "return_home" else RELEASE)
+    roster = adapter.load_family_roster()
+    banks = {r["family_id"]: adapter.build_neutral_bank(r["family_id"]) for r in roster}
+    monkeypatch.setattr(run_r10, "SELECTORS", ("indexed_flat",))
+    monkeypatch.setattr(comp, "policy_candidates", lambda *a, **kw: [dict(policy_id="active", strategy="active")])
+    charged = []
+    interrupted = []
+
+    def delay():
+        interrupted.append(stage)
+        # Expire the real timer here, independent of fixture setup speed.
+        signal.setitimer(signal.ITIMER_PROF, .01)
+        end = time.process_time() + .1
+        while time.process_time() < end:
+            pass
+
+    for name in ("observe", "confirm"):
+        def purchase(port, *args, operation=getattr(DevPort, name), kind=name):
+            receipt = operation(port, *args)
+            charged.append(receipt.proxy_debit)
+            if stage == kind:
+                delay()
+            return receipt
+
+        monkeypatch.setattr(DevPort, name, purchase)
+
+    if stage == "return_home":
+        def home(port):
+            port.returned = True
+            charged.append(112)
+            delay()
+            return pf.ReturnReceipt("home", 2, 112, "returned", "origin")
+
+        monkeypatch.setattr(DevPort, "return_steps", lambda port: 0 if getattr(port, "returned", False) else 2,
+                            raising=False)
+        monkeypatch.setattr(DevPort, "return_home", home, raising=False)
+    elif stage == "cell_transfer":
+        run = run_r10.run_fork
+
+        def handoff(*args, **kwargs):
+            result = run(*args, **kwargs)
+            delay()
+            return result
+
+        monkeypatch.setattr(run_r10, "run_fork", handoff)
+    elif stage == "family_transfer":
+        select = comp.select_arm_policy_on_dev
+
+        class SlowScore(dict):
+            def __getitem__(self, key):
+                # Validation and measured CPU come first. The third access
+                # is immediately after total_proxy has been added to the row.
+                if key == "cpu_sec" and next(reads) == 2:
+                    delay()
+                return super().__getitem__(key)
+
+        reads = count()
+
+        def wrap(arm, families, candidates, evaluate, **options):
+            def evaluated(*args, **kwargs):
+                return SlowScore(evaluate(*args, **kwargs))
+            return select(arm, families, candidates, evaluated, **options)
+
+        monkeypatch.setattr(comp, "select_arm_policy_on_dev", wrap)
+
+    result = run_r10._select_domain(adapter, roster, banks)["indexed_flat"]
+    row, = result["evaluated"]
+    assert interrupted == [stage] and charged
+    assert row["status"] == "exhausted" and result["exhausted"] and result["winner"] is None
+    assert row["total_proxy"] == sum(charged)
+    assert adapter.calls["fork"] == adapter.calls["close"]

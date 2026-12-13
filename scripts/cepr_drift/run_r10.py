@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, fields, is_dataclass, replace
 from fractions import Fraction
@@ -88,11 +88,25 @@ def _single_core():
 @contextmanager
 def _atomic_transition():
     """Keep charging CPU but deliver SIGPROF only after the RPC and its durable transition."""
-    previous = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGPROF})
+    # ITIMER_PROF is process-wide. Masking only the current thread still
+    # permits delivery via a native library thread during Python accounting.
+    previous = signal.getsignal(signal.SIGPROF)
+    if not callable(previous):
+        yield
+        return
+    pending = None
+
+    def defer(signum, frame):
+        nonlocal pending
+        pending = signum, frame
+
+    signal.signal(signal.SIGPROF, defer)
     try:
         yield
     finally:
-        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+        signal.signal(signal.SIGPROF, previous)
+    if pending is not None:
+        previous(*pending)
 
 
 @contextmanager
@@ -522,9 +536,8 @@ class _Session:
         self._step("initialize", bank_view, records)
         self._call("apply_source", self.fork.source_receipt)
 
-    def _buy(self, action=None):
+    def _purchase(self, action, index):
         supervisor = self.supervisor
-        index = len(supervisor.state.readings)
         # Keep the physical operation and durable debit atomic. Check the cap
         # with the actual elapsed time at the following online boundary.
         began = _cpu()
@@ -543,6 +556,15 @@ class _Session:
             raise IntegrityError("purchase without a delivered journal record")
         usage = _usage(self.bank.domain, action, receipt)
         self._charge(receipt, action.kind if action else "confirm", usage, elapsed)
+        return receipt
+
+    def _buy(self, action=None):
+        supervisor = self.supervisor
+        index = len(supervisor.state.readings)
+        # Disposable development trials have no journal to recover a paid
+        # response from. Delay the selector signal until the ledger owns it.
+        with _atomic_transition() if self.training else nullcontext():
+            receipt = self._purchase(action, index)
         if action:
             self.result.queries += (action.action_id,)
             if receipt.budget_position != index or action.physical_cost != receipt.physical_cost:
@@ -612,13 +634,14 @@ class _Session:
         supervisor = self.supervisor
         if supervisor is None or self.result.terminal is not None:
             return
-        started = _cpu()
-        self.result.terminal = supervisor.terminal_decision or supervisor.defer(reason)
-        home = supervisor.return_receipt
-        if home is not None:
-            self._charge(home, "return_home", warehouse_step_token_usage(home.physical_cost), _cpu() - started)
-            if self.state is not None:
-                self.state.budget = supervisor.state.budget
+        with _atomic_transition() if self.training else nullcontext():
+            started = _cpu()
+            self.result.terminal = supervisor.terminal_decision or supervisor.defer(reason)
+            home = supervisor.return_receipt
+            if home is not None:
+                self._charge(home, "return_home", warehouse_step_token_usage(home.physical_cost), _cpu() - started)
+                if self.state is not None:
+                    self.state.budget = supervisor.state.budget
 
     def _exhaust(self, reason):
         """No policy work may run here. Only an outstanding physical return can still be bought."""
@@ -706,7 +729,8 @@ class _Session:
                 raise _CapExceeded(self.result.error or "online CPU exhausted")
             self._start()
             self._diagnose()
-            self.close_diagnostics()
+            with _atomic_transition() if self.training else nullcontext():
+                self.close_diagnostics()
             if self.ledger.finalize_summary().post_checkpoint_online_cpu_sec >= self.limit:
                 raise _CapExceeded("online CPU exhausted")
             self._successors()
@@ -736,7 +760,8 @@ class _Session:
 
 def run_fork(fork, bank, prefix_summary, arm_id, *, journal_dir, ablation_id="none",
              candidate=None, fixed_order=(), forced_order=None, forced_rule=None, source_refit=False,
-             fault_injector=None, expected=None, training=False, lane="competition", deadline=None):
+             fault_injector=None, expected=None, training=False, lane="competition", deadline=None,
+             trial_ledgers=None):
     """Run or resume one isolated cell. The caller never has to close the service."""
     session = None
     try:
@@ -759,9 +784,17 @@ def run_fork(fork, bank, prefix_summary, arm_id, *, journal_dir, ablation_id="no
                 fork._start_training()
             session = _Session(fork, bank, prefix_summary, arm_id, spec, None, digest,
                                None, None, True)
+            if trial_ledgers is not None:
+                trial_ledgers.append(session.ledger)
             if deadline is not None:
                 session.limit = min(session.limit, deadline - _cpu())
-            return session.execute()
+            try:
+                return session.execute()
+            except TimeoutError as exc:
+                # The outer selector can expire between online calls. Settle
+                # any outstanding return before closing the training worker.
+                session._exhaust(str(exc))
+                raise
         path = Path(journal_dir) / (digest + ".jsonl")
         with ExitStack() as stack:
             journal = stack.enter_context(ActiveObservationJournal(path, dict(manifest, frozen_manifest_hash=digest)))
@@ -876,7 +909,7 @@ def _select_domain(adapter, families, checkpoints):
             votes[path][rule] += 1
         return votes
 
-    def evaluate(candidate, row, remaining_seconds):
+    def evaluate(candidate, row, remaining_seconds, *, trial_ledgers):
         nonlocal completed
         deadline = _cpu() + remaining_seconds
         bank, summary = checkpoints[row["family_id"]]
@@ -892,7 +925,8 @@ def _select_domain(adapter, families, checkpoints):
                 exc.partial_score = dict(score)
                 raise exc
             trial = run_fork(fork, bank, summary, policy_arm, candidate=None if anchor else candidate,
-                             journal_dir=None, training=True, lane="development", deadline=deadline)
+                             journal_dir=None, training=True, lane="development", deadline=deadline,
+                             trial_ledgers=trial_ledgers)
             if trial.ledger is not None:
                 score["total_proxy"] += trial.ledger.post_checkpoint_proxy_cost
                 score["cpu_sec"] += trial.ledger.post_checkpoint_online_cpu_sec
@@ -930,6 +964,7 @@ def _select_domain(adapter, families, checkpoints):
             candidates = chain([dict(policy_id=HEGEL, strategy="cost_anchor")], candidates)
         selected[arm] = competition.select_arm_policy_on_dev(
             arm, families, candidates, evaluate, fit_leaves=fit_leaves, with_remaining_time=True,
+            with_trial_ledgers=True,
             fatal_errors=(IntegrityError, seal.SealedSeedError, pf.SchemaValidationError))
         winner = selected[arm]["winner"]
         _progress(domain, arm, started, candidates=len(selected[arm]["evaluated"]),

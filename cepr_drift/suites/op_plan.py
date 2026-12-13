@@ -19,6 +19,7 @@ from cepr_drift.suites.grid_probe import ReversibleGridProbeInterface
 from cepr_drift.suites.op_policies import dispatch_sources, fit_floor_trials, grid_sources
 from cepr_drift.blanket import extract_resource_incidence_edges
 from cepr_drift.sandbox import SandboxBundle, SandboxError, SandboxTimeoutError, ScorerUnavailable
+from cepr_drift.seal import assert_seed_allowed
 from cepr_drift.suites import SuiteEpisodeBundle, interrupted_verdict
 from cepr_drift.types import EpisodePublicView, ObservableContext, VerifierVerdict, canonical_sha256, operational_payload
 
@@ -808,6 +809,7 @@ def get_op_plan_native_components(track_name: str) -> dict[str, str]:
 
 def build_op_plan_suite(seed: int = 42) -> dict[str, list[SuiteEpisodeBundle]]:
     """Build both executable tracks (2A with OR-Tools CP-SAT, 2B with grid planning) of Suite 2."""
+    assert_seed_allowed(seed, protocol="active_revocation_v1", strict_block=True, context="build_op_plan_suite")
     from cepr_drift.suites import attach_component_checks
 
     return {track: attach_component_checks(_build_op_stream(seed, track), check, seed)

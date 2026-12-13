@@ -146,6 +146,28 @@ class _Relations:
             return self.index.artifact.get(bundle)
         return next((e for e in self.Artifact if e.bundle_sha256 == bundle), None)
 
+    def append_source(self, receipt):
+        # Source is append-only. Scan for a prior withdrawal in the exact
+        # arm, or use this fork's own materialized rows in the indexed arm.
+        key = receipt.source_id, receipt.version
+        if receipt.status != "withdrawn":
+            if self.index is None:
+                prior = next((r for r in reversed(self.Source) if (r.source_id, r.version) == key), None)
+                replaced = any((r.source_id, r.supersedes) == key and r.status != "withdrawn"
+                               for r in self.Source)
+            else:
+                prior = self.index.source.get(key)
+                replaced = key in self.index.replacements
+            if replaced or (prior and (prior.status == "withdrawn" or prior.supersedes)):
+                return False
+            if receipt.supersedes and (prior or receipt.version == receipt.supersedes):
+                return False
+        self.Source.append(receipt)
+        self.history.append(asdict(receipt))
+        if self.index is not None:
+            self.index.ingest(receipt)
+        return True
+
 
 def _record(cls, value):
     return cls(**value) if isinstance(value, Mapping) else value
@@ -214,7 +236,7 @@ class MatchedFlatExactPolicy:
         state = _Relations(
             Artifact=tuple(_Artifact(e.bundle_sha256, e.executable_manifest_sha256, e.full_manifest,
                                      e.obligation_ids, e.verified_before_checkpoint) for e in bank.entries),
-            Source=[_record(PublicSourceRecord, s) for s in get("sources", ())],
+            Source=[],
             Proof=tuple((p.proof_id, p.consumer_id, p.bundle_sha256, p.scope_hash) for p in proofs.values()),
             ProofMember=tuple((p.proof_id, s, v) for p in proofs.values() for s, v in p.source_refs),
             Obligation=tuple(_record(HardObligationRef, ref) for ref in get("obligations", ())),
@@ -237,13 +259,10 @@ class MatchedFlatExactPolicy:
             vetoed_models=frozenset(denied),
             negative_checks=dict(negatives),
         )
-        state.history.extend(asdict(row) for row in state.Source)
         state.valid = {consumer: set() for _, consumer, _, _ in state.Proof}
         if self.indexed:
             index = state.index = _Joins()
             index.artifact = {e.bundle_sha256: e for e in state.Artifact}
-            for source in state.Source:
-                index.ingest(source)
             for row in state.Proof:
                 pid, consumer, _, _ = row
                 index.proof[pid] = row
@@ -255,6 +274,8 @@ class MatchedFlatExactPolicy:
                 index.children[provider].add(dependent)
             for obligation in state.Obligation:
                 index.obligations[obligation.consumer_id].append(obligation)
+        for source in get("sources", ()):
+            state.append_source(_record(PublicSourceRecord, source))
         self._refresh(state, initial=True)
         return state
 
@@ -344,6 +365,8 @@ class MatchedFlatExactPolicy:
             index.branch.clear()
 
     def apply_source(self, state, receipt):
+        if not state.append_source(receipt):
+            return state
         key = receipt.source_id, receipt.version
         dirty = {key}
         if receipt.supersedes and receipt.status != "withdrawn":
@@ -358,10 +381,7 @@ class MatchedFlatExactPolicy:
                 consumers = set(state.valid)
             state.suspended_consumers.update(
                 c for c in consumers if state.valid[c] and state.valid[c] <= impacted)
-        state.Source.append(receipt)
-        state.history.append(asdict(receipt))
         if state.index is not None:
-            state.index.ingest(receipt)
             frontier = list(dirty)
             while frontier:
                 for prior in state.index.predecessors.get(frontier.pop(), ()):
@@ -1209,13 +1229,15 @@ def _cpu_time():
 
 
 def select_arm_policy_on_dev(arm_id, families, candidates, evaluate, *, fit_leaves=None,
-                             with_remaining_time=False, fatal_errors=()):
+                             with_remaining_time=False, with_trial_ledgers=False, fatal_errors=()):
     """Freeze one policy using a complete eight-family development comparison.
 
     The evaluator receives a candidate and one development roster record. It
     returns counts of hard_failures, strict_useful_reuses, strict_completions,
     total_proxy, cpu_sec and the peak serialized state_bytes. Preparation time,
-    failed candidates and child CPU count towards the selector budget.
+    failed candidates and child CPU count towards the selector budget. A timed
+    evaluator can register live trial ledgers before any purchase, so even a
+    signal during score transfer cannot lose or repeat a charge.
     """
     if arm_id not in _SELECTABLE:
         raise ValueError("cannot refit fixed policy")
@@ -1254,6 +1276,8 @@ def select_arm_policy_on_dev(arm_id, families, candidates, evaluate, *, fit_leav
             row = dict(candidate=dict(candidate), status="ok", state_bytes=0,
                        **dict.fromkeys(metrics, 0))
             rows.append(row)
+            prior_cpu = measured
+            ledgers = []
             try:
                 remaining()
                 if candidate["strategy"] == "feedback" and fit_leaves is not None:
@@ -1266,7 +1290,8 @@ def select_arm_policy_on_dev(arm_id, families, candidates, evaluate, *, fit_leav
                     if row["state_bytes"] > byte_limit:
                         raise MemoryError("serialized state exhausted")
                     seconds = remaining()
-                    score = evaluate(candidate, family, seconds) if with_remaining_time else evaluate(candidate, family)
+                    args = (candidate, family, seconds) if with_remaining_time else (candidate, family)
+                    score = evaluate(*args, trial_ledgers=ledgers) if with_trial_ledgers else evaluate(*args)
                     for name in (*metrics, "state_bytes"):
                         value = score[name]
                         if not math.isfinite(value) or value < 0:
@@ -1301,6 +1326,15 @@ def select_arm_policy_on_dev(arm_id, families, candidates, evaluate, *, fit_leav
                 exhausted = True
             except Exception as exc:
                 row.update(status="failed", error=f"{type(exc).__name__}: {exc}")
+            finally:
+                if ledgers and row["status"] != "ok":
+                    # A partially transferred family may already be included
+                    # in row. Replace its candidate totals, never add a delta.
+                    charges = [ledger.finalize_summary() for ledger in ledgers]
+                    row["total_proxy"] = sum(c.post_checkpoint_proxy_cost for c in charges)
+                    row["cpu_sec"] = sum(c.post_checkpoint_online_cpu_sec for c in charges)
+                    row["state_bytes"] = max(row["state_bytes"], max(c.peak_state_bytes for c in charges))
+                    measured = prior_cpu + row["cpu_sec"]
             if elapsed() >= cpu_limit:
                 exhausted = True
                 break
