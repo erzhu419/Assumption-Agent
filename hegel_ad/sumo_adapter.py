@@ -344,19 +344,65 @@ def _margins(obs, lane_delta=0, *, just_changed=False):
     return clearance, ttc
 
 
-def _evaluation_margins(obs, lane_delta=0, *, just_changed=False):
-    """Supplement ego's sensors with followers across junction connectors."""
-    clearance, ttc = _margins(obs, lane_delta, just_changed=just_changed)
-    # getLeader follows the other vehicle's planned route. Keep it out of _observe.
+def _leader_gap(follower, leader, reported):
     v = sumo.vehicle
+    gap = reported + v.getMinGap(follower)
+    if reported <= 0.0:
+        # SUMO can clip the reported gap at zero across connectors. Driving
+        # distance is front to front, including when the leader is internal.
+        d = v.getDrivingDistance(follower, v.getRoadID(leader), v.getLanePosition(leader))
+        if d >= 0.0:
+            gap = min(gap, d - v.getLength(leader))
+    return max(0.0, gap)
+
+
+def _reaches_lane(other, target):
+    lane = sumo.vehicle.getLaneID(other)
+    # getNextLinks skips the connector already being traversed.
+    return (lane == target
+            or (lane.startswith(":") and any(link[0] == target for link in sumo.lane.getLinks(lane)))
+            or any(link[0] == target for link in sumo.vehicle.getNextLinks(other)))
+
+
+def _evaluation_margins(obs, lane_delta=0, *, just_changed=False):
+    """Keep extended lookups and other vehicles' planned routes out of _observe."""
+    clearance, ttc = _margins(obs, lane_delta, just_changed=just_changed)
+    v = sumo.vehicle
+
+    def include(gap, closing):
+        nonlocal clearance, ttc
+        clearance = min(clearance, gap)
+        ttc = min(ttc, _ttc(gap, closing))
+
+    pair = v.getLeader(EGO, max(200.0, 5.0 * obs.speed_mps))
+    if pair and pair[0]:
+        include(_leader_gap(EGO, *pair), obs.speed_mps - v.getSpeed(pair[0]))
+
+    target = None
+    if lane_delta and not just_changed:
+        leaders = v.getLeftLeaders(EGO) if lane_delta == 1 else v.getRightLeaders(EGO)
+        followers = v.getLeftFollowers(EGO) if lane_delta == 1 else v.getRightFollowers(EGO)
+        for leader, reported in leaders:
+            include(_leader_gap(EGO, leader, reported), obs.speed_mps - v.getSpeed(leader))
+        for follower, reported in followers:
+            include(_leader_gap(follower, EGO, reported), v.getSpeed(follower) - obs.speed_mps)
+        edge = v.getRoadID(EGO)
+        if not edge.startswith(":"):
+            target = f"{edge}_{obs.lane_index + lane_delta}"
+
     for other in v.getIDList():
         if other == EGO:
             continue
-        pair = v.getLeader(other, 200.0)
+        speed = v.getSpeed(other)
+        horizon = max(200.0, 5.0 * speed)
+        pair = v.getLeader(other, horizon)
         if pair and pair[0] == EGO:
-            gap = max(0.0, pair[1] + v.getMinGap(other))
-            clearance = min(clearance, gap)
-            ttc = min(ttc, _ttc(gap, v.getSpeed(other) - obs.speed_mps))
+            include(_leader_gap(other, *pair), speed - obs.speed_mps)
+        if target:
+            # A nearer follower can mask a faster one on a different connector.
+            d = v.getDrivingDistance(other, edge, obs.lane_pos_m)
+            if 0.0 <= d <= horizon and _reaches_lane(other, target):
+                include(max(0.0, d - v.getLength(EGO)), speed - obs.speed_mps)
     return clearance, ttc
 
 

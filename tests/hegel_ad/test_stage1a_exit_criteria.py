@@ -465,6 +465,24 @@ def committed_delay(calibration):
     return c
 
 
+@pytest.mark.parametrize("rejected_mass", [0., .02, 1.])
+def test_hegel_path2_branch_and_probe_ignore_rejected_mass(committed_delay, rejected_mass):
+    c = committed_delay
+    run_episode(c, DEV_REGIMES["low_mu_circle"], 0, 0)
+    old, new = c.finish_support("next").payload.branches
+    assert new == ("h6",)
+    c.begin_episode()
+    c.audit.scores["nominal"] = c.audit.thresholds["nominal"] + 1.
+    # h6 has 91% of surviving mass. Including rejected nominal pushes it below 90%.
+    c.filter.weights = baselines._normalize({
+        "nominal": rejected_mass, "h6": .91, **dict.fromkeys(old, .09 / len(old))})
+    with patch.object(baselines, "probe", wraps=baselines.probe) as active:
+        decision = c.decide(Environment(seed=24).observe())
+    assert decision.path == "path2" and decision.certificate.probe_allowed
+    assert tuple(active.call_args.args[7]) == new
+    assert not decision.probed and decision.action.mode == "hold"
+
+
 def test_withdrawal_after_final_observation_matches_fresh_replay(committed_delay):
     c = committed_delay
     model = DEV_REGIMES["delay"]

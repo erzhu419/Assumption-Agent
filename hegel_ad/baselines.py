@@ -275,7 +275,7 @@ class Controller:
             if fsum(compatible.values()) <= 0:
                 compatible = dict.fromkeys(compatible, 1. / len(compatible))
             if self.library:
-                weights = self.library.context(compatible, weights)
+                weights = self.library.context(compatible, _normalize(compatible))
                 probe_weights = weights
             else:
                 # Bayes and EKF keep the full posterior for passive planning.

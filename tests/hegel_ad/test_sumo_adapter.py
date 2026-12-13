@@ -300,6 +300,100 @@ def test_connector_follower_ttc_blocks_inheritance():
         assert gate.commit({"connector": witness}, groups, target) is expected
 
 
+@pytest.mark.parametrize("ego_leads", [True, False])
+def test_clipped_connector_gap(ego_leads):
+    records = []
+    # Mirror the same front positions at tick 1 to exercise both getLeader calls.
+    route = ("-23686088#0", "8716827#0")
+    ego_pos, ego_speed = (16.79, 4) if ego_leads else (5.27, 4.7)
+    pos, speed = ("5.74", "4.7") if ego_leads else ("17.19", "4")
+    follower, leader = ("other", "ego") if ego_leads else ("ego", "other")
+    with SumoAdapter(route=route, depart_pos_m=ego_pos, depart_speed_mps=ego_speed,
+                     eval_sink=records.append) as env:
+        v = s.vehicle
+        v.add("other", v.getRouteID("ego"), typeID="pkw", departLane="0",
+              departPos=pos, departSpeed=speed)
+        env.step(HOLD)
+        v.setSpeedMode("other", 96)
+        v.setLaneChangeMode("other", 0)
+        v.setSpeed("other", 5 if ego_leads else 4)
+        env.step(HOLD if ego_leads else SumoAction(3))
+        for _ in range(57):
+            env.step(HOLD)
+        assert records[-1].t == 59 and v.getLeader(follower, 200) == (leader, 0.)
+        assert records[-1].min_ttc_s == pytest.approx(1.35)
+        v.setSpeed("other", 4.4 if ego_leads else 4.3)
+        env.step(SumoAction(3 if ego_leads else -6))
+        assert records[-1].min_clearance_m == pytest.approx(1.34)
+        assert records[-1].min_ttc_s == pytest.approx(1.35)
+
+
+@pytest.mark.parametrize("hold_ticks, expected", [(32, 13.35 / 8.7), (33, 13.32 / 9)])
+def test_pending_target_lane_separate_connectors(hold_ticks, expected):
+    records = []
+    edge = "-186623965#14"
+    with SumoAdapter(route=(edge,), depart_pos_m=6, depart_speed_mps=0,
+                     eval_sink=records.append) as env:
+        v = s.vehicle
+        for name, src, lane, pos, speed in (
+            ("fast", "-186623965#16", "1", "162.87", "9"),
+            ("slow", "-42925825#2", "0", "244.27", "6"),
+        ):
+            s.route.add(name, (src, edge))
+            v.add(name, name, typeID="pkw", departLane=lane, departPos=pos, departSpeed=speed)
+        env.step(HOLD)
+        for name in ("fast", "slow"):
+            v.setSpeedMode(name, 96)
+            v.setLaneChangeMode(name, 0)
+            v.setSpeed(name, v.getSpeed(name))
+        for _ in range(hold_ticks - 1):
+            obs, _ = env.step(HOLD)
+        assert records[-1].min_ttc_s == inf
+        if hold_ticks == 33:
+            assert [pair[0] for pair in v.getLeftFollowers("ego")] == ["slow"]
+            gap = v.getDrivingDistance("fast", edge, obs.lane_pos_m) - v.getLength("ego")
+            assert gap == pytest.approx(13.32)
+            v.setSpeed("fast", 8.4)
+            v.setSpeed("slow", 5.4)
+        _, ack = env.step(SumoAction(3, 1))
+        assert ack.lane_change_acknowledged
+        assert records[-1].min_ttc_s == pytest.approx(expected)
+
+
+def test_speed_adaptive_forward_leader_range():
+    records = []
+    v = s.vehicle
+    route = ("-297047310#2", "-186623965#14")
+    with SumoAdapter(route=route, depart_pos_m=8.3, depart_speed_mps=6.2,
+                     eval_sink=records.append) as env:
+        s.route.add("exit", route[1:])
+        v.add("lead", "exit", typeID="pkw", departLane="0", departPos="6", departSpeed="0")
+        env.step(SumoAction(3))
+        v.setSpeed("lead", 0)
+        for _ in range(159):
+            obs, _ = env.step(SumoAction(3))
+        assert obs.speed_mps == pytest.approx(54.2) and not obs.lead.present
+        assert v.getLeader("ego", 200)[0] == "lead"
+        assert records[-1].min_ttc_s == pytest.approx(119.15 / 54.2)
+
+
+def test_speed_adaptive_reciprocal_leader_range():
+    records = []
+    v = s.vehicle
+    route = ("-297047310#2", "-186623965#14")
+    with SumoAdapter(route=route[1:], depart_pos_m=6, depart_speed_mps=0,
+                     eval_sink=records.append) as env:
+        s.route.add("approach", route)
+        v.add("rear", "approach", typeID="pkw", departLane="0", departPos="391.54", departSpeed="0")
+        env.step(HOLD)
+        v.setSpeedMode("rear", 96)
+        v.setSpeed("rear", 92.2)
+        obs, _ = env.step(HOLD)
+        assert not obs.follow.present and not v.getLeader("rear", 200)
+        assert v.getLeader("rear", 400)[0] == "ego"
+        assert records[-1].min_ttc_s == pytest.approx(212.29 / 92.2)
+
+
 @pytest.mark.parametrize("closing, expected_ttc", [
     (9e-7, 1.01e-6 / 9e-7), (0.0, inf), (-9e-7, inf),
 ])
