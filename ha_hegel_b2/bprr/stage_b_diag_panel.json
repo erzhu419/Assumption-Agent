@@ -1,0 +1,243 @@
+{
+  "dataset": "HaimingW/PutnamBench-lean4",
+  "split": "train",
+  "source_sha256": "392598ce1b9c9479aff87f41b6025b5046928ed8758e7e6b0ba0e262c7cbf776",
+  "pure_prop_pool": 186,
+  "targets": [
+    {
+      "id": "putnam_1978_a1",
+      "name": "putnam_1978_a1",
+      "split": "train",
+      "header": "import Mathlib",
+      "formal_statement": "theorem putnam_1978_a1\n(S T : Set ℤ)\n(hS : S = {k | ∃ j : ℤ, 0 ≤ j ∧ j ≤ 33 ∧ k = 3 * j + 1})\n(hT : T ⊆ S ∧ T.ncard = 20)\n: (∃ m ∈ T, ∃ n ∈ T, m ≠ n ∧ m + n = 104) :=\nsorry",
+      "nl_statement": "Let $S = \\{1, 4, 7, 10, 13, 16, \\dots , 100\\}$. Let $T$ be a subset of $20$ elements of $S$. Show that we can find two distinct elements of $T$ with sum $104$.",
+      "domain_tags": [
+        "algebra"
+      ],
+      "subject": "algebra",
+      "tier": 1,
+      "order": [
+        "01",
+        "11",
+        "10",
+        "00"
+      ]
+    },
+    {
+      "id": "putnam_1972_a2",
+      "name": "putnam_1972_a2",
+      "split": "train",
+      "header": "import Mathlib\n\nopen EuclideanGeometry Filter Topology Set",
+      "formal_statement": "theorem putnam_1972_a2\n: (∀ (S : Type*) (_ : Mul S), (∀ x y : S, x * (x * y) = y ∧ ((y * x) * x) = y) → (∀ x y : S, x * y = y * x)) ∧ ∃ (S : Type*) (_ : Mul S), (∀ x y : S, x * (x * y) = y ∧ ((y * x) * x) = y) ∧ ¬(∀ x y z : S, x * (y * z) = (x * y) * z) :=\nsorry",
+      "nl_statement": "Let $S$ be a set and $\\cdot$ be a binary operation on $S$ satisfying: (1) for all $x,y$ in $S$, $x \\cdot (x \\cdot y) = y$ (2) for all $x,y$ in $S$, $(y \\cdot x) \\cdot x = y$. Show that $\\cdot$ is commutative but not necessarily associative.",
+      "domain_tags": [
+        "abstract_algebra"
+      ],
+      "subject": "abstract_algebra",
+      "tier": 1,
+      "order": [
+        "11",
+        "00",
+        "01",
+        "10"
+      ]
+    },
+    {
+      "id": "putnam_2015_a1",
+      "name": "putnam_2015_a1",
+      "split": "train",
+      "header": "import Mathlib",
+      "formal_statement": "theorem putnam_2015_a1\n  (hyperbola : Set (Fin 2 → ℝ))\n  (hhyperbola : hyperbola = {p | p 1 = 1 / p 0 ∧ p 0 > 0})\n  (A B P : Fin 2 → ℝ)\n  (PPline : (Fin 2 → ℝ) → (Fin 2 → ℝ) → (ℝ → ℝ))\n  (hAB : A ∈ hyperbola ∧ B ∈ hyperbola ∧ A 0 < B 0)\n  (hP : P ∈ hyperbola ∧ A 0 < P 0 ∧ P 0 < B 0 ∧ (∀ P', (P' ∈ hyperbola ∧ A 0 < P' 0 ∧ P' 0 < B 0) → MeasureTheory.volume (convexHull ℝ {A, P', B}) ≤ MeasureTheory.volume (convexHull ℝ {A, P, B})))\n  (hPPline : ∀ P1 P2, P1 0 ≠ P2 0 → PPline P1 P2 = (fun x : ℝ => ((P2 1 - P1 1) / (P2 0 - P1 0)) * (x - P1 0) + P1 1)) :\n  ∫ x in Set.Ioo (A 0) (P 0), (PPline A P) x - 1 / x = ∫ x in Set.Ioo (P 0) (B 0), (PPline P B) x - 1 / x :=\nsorry",
+      "nl_statement": "Let $A$ and $B$ be points on the same branch of the hyperbola $xy=1$. Suppose that $P$ is a point lying between $A$ and $B$ on this hyperbola, such that the area of the triangle $APB$ is as large as possible. Show that the region bounded by the hyperbola and the chord $AP$ has the same area as the region bounded by the hyperbola and the chord $PB$.",
+      "domain_tags": [
+        "geometry",
+        "analysis"
+      ],
+      "subject": "geometry",
+      "tier": 1,
+      "order": [
+        "11",
+        "00",
+        "01",
+        "10"
+      ]
+    },
+    {
+      "id": "putnam_1995_b1",
+      "name": "putnam_1995_b1",
+      "split": "train",
+      "header": "import Mathlib\n\nopen Filter Topology Real Nat",
+      "formal_statement": "theorem putnam_1995_b1\n  (Pi : Finpartition (Finset.range 9) → (Finset.range 9) → ℕ)\n  (Pi_def : ∀ partition k, Pi partition k = (Exists.choose (Finpartition.exists_mem partition k.2)).card) :\n  ∀ Pt1 Pt2,\n    ∃ x y : Finset.range 9,\n      x ≠ y ∧\n      Pi Pt1 x = Pi Pt1 y ∧\n      Pi Pt2 x = Pi Pt2 y :=\nsorry",
+      "nl_statement": "For a partition $\\pi$ of $\\{1, 2, 3, 4, 5, 6, 7, 8, 9\\}$, let $\\pi(x)$ be the number of elements in the part containing $x$. Prove that for any two partitions $\\pi$ and $\\pi'$, there are two distinct numbers $x$ and $y$ in $\\{1, 2, 3, 4, 5, 6, 7, 8, 9\\}$ such that $\\pi(x) = \\pi(y)$ and $\\pi'(x) = \\pi'(y)$. [A {\\em partition} of a set $S$ is a collection of disjoint subsets (parts) whose union is $S$.]",
+      "domain_tags": [
+        "combinatorics"
+      ],
+      "subject": "combinatorics",
+      "tier": 1,
+      "order": [
+        "11",
+        "00",
+        "01",
+        "10"
+      ]
+    },
+    {
+      "id": "putnam_1991_b2",
+      "name": "putnam_1991_b2",
+      "split": "train",
+      "header": "import Mathlib\n\nopen Filter Topology",
+      "formal_statement": "theorem putnam_1991_b2\n  (f g : ℝ → ℝ)\n  (fgnconst : ¬∃ c, f = Function.const ℝ c ∨ g = Function.const ℝ c)\n  (fgdiff : Differentiable ℝ f ∧ Differentiable ℝ g)\n  (fadd : ∀ x y, f (x + y) = f x * f y - g x * g y)\n  (gadd : ∀ x y, g (x + y) = f x * g y + g x * f y) :\n  (deriv f 0 = 0) → (∀ x, (f x) ^ 2 + (g x) ^ 2 = 1) :=\nsorry",
+      "nl_statement": "Suppose $f$ and $g$ are non-constant, differentiable, real-valued functions defined on $(-\\infty,\\infty)$. Furthermore, suppose that for each pair of real numbers $x$ and $y$,\n\\begin{align*}\nf(x+y)&=f(x)f(y)-g(x)g(y), \\\\\ng(x+y)&=f(x)g(y)+g(x)f(y).\n\\end{align*}\nIf $f'(0)=0$, prove that $(f(x))^2+(g(x))^2=1$ for all $x$.",
+      "domain_tags": [
+        "analysis"
+      ],
+      "subject": "analysis",
+      "tier": 1,
+      "order": [
+        "01",
+        "11",
+        "10",
+        "00"
+      ]
+    },
+    {
+      "id": "putnam_1962_b2",
+      "name": "putnam_1962_b2",
+      "split": "train",
+      "header": "import Mathlib\n\nopen MeasureTheory",
+      "formal_statement": "theorem putnam_1962_b2\n: ∃ f : ℝ → Set ℕ+, ∀ a b : ℝ, a < b → f a ⊂ f b :=\nsorry",
+      "nl_statement": "Let $\\mathbb{S}$ be the set of all subsets of the natural numbers. Prove the existence of a function $f : \\mathbb{R} \\to \\mathbb{S}$ such that $f(a) \\subset f(b)$ whenever $a < b$.",
+      "domain_tags": [
+        "set_theory"
+      ],
+      "subject": "set_theory",
+      "tier": 1,
+      "order": [
+        "01",
+        "11",
+        "10",
+        "00"
+      ]
+    },
+    {
+      "id": "putnam_2017_b3",
+      "name": "putnam_2017_b3",
+      "split": "train",
+      "header": "import Mathlib\n\nopen Topology Filter",
+      "formal_statement": "theorem putnam_2017_b3\n(f : ℝ → ℝ)\n(c : ℕ → ℝ)\n(hc : ∀ n, c n = 0 ∨ c n = 1)\n(hf : ∀ x, f x = ∑' n : ℕ, (c n) * x^n)\n: f (2/3) = 3/2 → Irrational (f 1/2) :=\nsorry",
+      "nl_statement": "Suppose that $f(x) = \\sum_{i=0}^\\infty c_i x^i$ is a power series for which each coefficient $c_i$ is $0$ or $1$. Show that if $f(2/3) = 3/2$, then $f(1/2)$ must be irrational.",
+      "domain_tags": [
+        "number_theory"
+      ],
+      "subject": "number_theory",
+      "tier": 2,
+      "order": [
+        "00",
+        "10",
+        "11",
+        "01"
+      ]
+    },
+    {
+      "id": "putnam_1994_a4",
+      "name": "putnam_1994_a4",
+      "split": "train",
+      "header": "import Mathlib\n\nopen Filter Topology",
+      "formal_statement": "theorem putnam_1994_a4\n  (A B : Matrix (Fin 2) (Fin 2) ℤ)\n  (ABinv : Nonempty (Invertible A) ∧\n    Nonempty (Invertible (A + B)) ∧\n    Nonempty (Invertible (A + 2 * B)) ∧\n    Nonempty (Invertible (A + 3 * B)) ∧\n    Nonempty (Invertible (A + 4 * B)))\n  : Nonempty (Invertible (A + 5 * B)) :=\nsorry",
+      "nl_statement": "Let $A$ and $B$ be $2 \\times 2$ matrices with integer entries such that $A$, $A+B$, $A+2B$, $A+3B$, and $A+4B$ are all invertible matrices whose inverses have integer entries. Show that $A+5B$ is invertible and that its inverse has integer entries.",
+      "domain_tags": [
+        "linear_algebra"
+      ],
+      "subject": "linear_algebra",
+      "tier": 2,
+      "order": [
+        "10",
+        "01",
+        "00",
+        "11"
+      ]
+    },
+    {
+      "id": "putnam_1966_a3",
+      "name": "putnam_1966_a3",
+      "split": "train",
+      "header": "import Mathlib\n\nopen Topology Filter",
+      "formal_statement": "theorem putnam_1966_a3\n(x : ℕ → ℝ)\n(hx1 : 0 < x 1 ∧ x 1 < 1)\n(hxi : ∀ n ≥ 1, x (n + 1) = (x n) * (1 - (x n)))\n: Tendsto (fun n : ℕ => n * (x n)) atTop (𝓝 1) :=\nsorry",
+      "nl_statement": "If $0 < x_1 < 1$ and $x_{n+1} = x_n(1 - x_n)$ for all $n \\ge 1$, prove that $\\lim_{n \\to \\infty} nx_n = 1$.",
+      "domain_tags": [
+        "analysis"
+      ],
+      "subject": "analysis",
+      "tier": 2,
+      "order": [
+        "10",
+        "01",
+        "00",
+        "11"
+      ]
+    },
+    {
+      "id": "putnam_1989_a3",
+      "name": "putnam_1989_a3",
+      "split": "train",
+      "header": "import Mathlib\nopen Complex",
+      "formal_statement": "theorem putnam_1989_a3\n(z : ℂ)\n(hz : 11 * z ^ 10 + 10 * I * z ^ 9 + 10 * I * z - 11 = 0)\n: (‖z‖ = 1) :=\nsorry",
+      "nl_statement": "Prove that if\n\\[\n11z^{10}+10iz^9+10iz-11=0,\n\\]\nthen $|z|=1.$ (Here $z$ is a complex number and $i^2=-1$.)",
+      "domain_tags": [
+        "algebra"
+      ],
+      "subject": "algebra",
+      "tier": 2,
+      "order": [
+        "00",
+        "10",
+        "11",
+        "01"
+      ]
+    },
+    {
+      "id": "putnam_1989_b6",
+      "name": "putnam_1989_b6",
+      "split": "train",
+      "header": "import Mathlib\n\nopen Nat Filter Topology Set",
+      "formal_statement": "theorem putnam_1989_b6\n(n : ℕ)\n(Sx : Set (Fin n → ℝ))\n(fprop : (ℝ → ℝ) → Prop)\n(xext : (Fin n → ℝ) → (ℕ → ℝ))\n(fxsum : (ℝ → ℝ) → (Fin n → ℝ) → ℝ)\n(fEV : (ℝ → ℝ) → ℝ)\n(hSx : Sx = {x : Fin n → ℝ | 0 < x ∧ StrictMono x ∧ x < 1})\n(hfprop : fprop = (fun f : ℝ → ℝ => ContinuousOn f (Set.Icc 0 1) ∧ f 1 = 0))\n(hfxsum : fxsum = (fun (f : ℝ → ℝ) (x : Fin n → ℝ) => ∑ i in Finset.Icc 0 n, ((xext x) (i + 1) - (xext x) i) * f ((xext x) (i + 1))))\n(hfEV : fEV = (fun f : ℝ → ℝ => (∫ x in Sx, fxsum f x) / (∫ x in Sx, 1)))\n(npos : n ≥ 1)\n(hxext : ∀ x : Fin n → ℝ, (xext x) 0 = 0 ∧ (xext x) (n + 1) = 1 ∧ (∀ i : Fin n, (xext x) (i + 1) = x i))\n: ∃ P : Polynomial ℝ, P.degree = n ∧ (∀ t ∈ Set.Icc 0 1, 0 ≤ P.eval t ∧ P.eval t ≤ 1) ∧ (∀ f : ℝ → ℝ, fprop f → fEV f = (∫ t in Set.Ioo 0 1, f t * P.eval t)) :=\nsorry",
+      "nl_statement": "Let $(x_1,x_2,\\dots,x_n)$ be a point chosen at random from the $n$-dimensional region defined by $0<x_1<x_2<\\dots<x_n<1$. Let $f$ be a continuous function on $[0,1]$ with $f(1)=0$. Set $x_0=0$ and $x_{n+1}=1$. Show that the expected value of the Riemann sum $\\sum_{i=0}^n (x_{i+1}-x_i)f(x_{i+1})$ is $\\int_0^1 f(t)P(t)\\,dt$, where $P$ is a polynomial of degree $n$, independent of $f$, with $0 \\leq P(t) \\leq 1$ for $0 \\leq t \\leq 1$.",
+      "domain_tags": [
+        "probability",
+        "analysis",
+        "algebra"
+      ],
+      "subject": "probability",
+      "tier": 3,
+      "order": [
+        "00",
+        "10",
+        "11",
+        "01"
+      ]
+    },
+    {
+      "id": "putnam_2005_b6",
+      "name": "putnam_2005_b6",
+      "split": "train",
+      "header": "import Mathlib\n\nopen Nat Set",
+      "formal_statement": "theorem putnam_2005_b6\n(n : ℕ)\n(v : Equiv.Perm (Fin n) → ℕ)\n(npos : n ≥ 1)\n(hv : ∀ p : Equiv.Perm (Fin n), v p = Set.encard {i : Fin n | p i = i})\n: (∑ p : Equiv.Perm (Fin n), (Equiv.Perm.signAux p : ℤ) / (v p + 1 : ℝ)) = (-1) ^ (n + 1) * (n / (n + 1 : ℝ)) :=\nsorry",
+      "nl_statement": "Let $S_n$ denote the set of all permutations of the numbers $1,2,\\dots,n$. For $\\pi \\in S_n$, let $\\sigma(\\pi)=1$ if $\\pi$ is an even permutation and $\\sigma(\\pi)=-1$ if $\\pi$ is an odd permutation. Also, let $\\nu(\\pi)$ denote the number of fixed points of $\\pi$. Show that $\\sum_{\\pi \\in S_n} \\frac{\\sigma(\\pi)}{\\nu(\\pi)+1}=(-1)^{n+1}\\frac{n}{n+1}$.",
+      "domain_tags": [
+        "linear_algebra",
+        "algebra"
+      ],
+      "subject": "linear_algebra",
+      "tier": 3,
+      "order": [
+        "10",
+        "01",
+        "00",
+        "11"
+      ]
+    }
+  ],
+  "stage": "b_diag",
+  "schema": 1,
+  "sha256": "25c053633a6f26c337d9c515dd7f7f30b4f1a130d8e1f382c67948d01b2faaa3"
+}

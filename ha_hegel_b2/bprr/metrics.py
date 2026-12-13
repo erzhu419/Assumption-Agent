@@ -1,0 +1,138 @@
+"""Accounting over completed, paired trajectories. No verifier or model calls."""
+
+from math import fsum, isclose, isfinite
+
+from ..cli_client import USAGE_KEYS
+
+TURNS = 4
+_TIME = ("model_sec", "lean_verify_sec", "lean_repair_sec", "lean_refute_sec", "lean_vacuity_sec")
+_COUNT = ("calls", *USAGE_KEYS, "tokens", "repair_checks", "refute_checks", "vacuity_checks")
+_FLAGS = ("proved", "certified_refuted", "sidecar_vacuous", "early_false_subgoal")
+_TOTAL = (*_COUNT, *_TIME, "total_active_sec", *_FLAGS)
+_PAIRS = (("11", "10"), ("11", "00"), ("10", "00"), ("01", "00"), ("11", "Stop-at-2"))
+
+
+def duration(sec):
+    if type(sec) not in (float, int) or not isfinite(sec) or sec < 0:
+        raise ValueError("Invalid duration")
+    return sec
+
+
+def validate_response(response):
+    usage = response["usage"]
+    if (not isinstance(response["text"], str) or set(usage) != set(USAGE_KEYS)
+            or any(type(x) is not int or x < 0 for x in usage.values())
+            or usage["cached_input_tokens"] > usage["input_tokens"]
+            or usage["reasoning_output_tokens"] > usage["output_tokens"]):
+        raise ValueError("Invalid model response or token subsets")
+    duration(response["elapsed_sec"])
+
+
+def effective(attempt):
+    repair = attempt.get("repair")
+    return repair if repair and repair["repaired"] else attempt["original"]
+
+
+def _certified(attempt, field, action):
+    result = attempt.get(field)
+    return bool(result and result["certified"] and result["action"] == action)
+
+
+def finished(seq):
+    return len(seq) == TURNS or bool(seq and (
+        effective(seq[-1])["verification"]["proved"] or
+        _certified(seq[-1], "refute", "TERMINATE_THEOREM_REFUTED")))
+
+
+def _sum(rows, keys):
+    return {key: (fsum if key.endswith("_sec") else sum)(r[key] for r in rows) for key in keys}
+
+
+def check_ledger(phase):
+    if (len(phase["ledger"]) != phase["checks"] or
+            not isclose(fsum(duration(r["elapsed_sec"]) for r in phase["ledger"]),
+                        duration(phase["elapsed_sec"]))):
+        raise ValueError("Inconsistent Lean check ledger")
+
+
+def turn_cost(attempt):
+    response = attempt["response"]
+    validate_response(response)
+    cost = dict(response["usage"], model_sec=response["elapsed_sec"], calls=1,
+                lean_verify_sec=duration(attempt["original"]["elapsed_sec"]))
+    cost["tokens"] = cost["input_tokens"] + cost["output_tokens"]
+    for key in ("repair", "refute", "vacuity"):
+        phase = attempt.get(key) or {"elapsed_sec": 0., "checks": 0, "ledger": []}
+        checks = phase["checks"]
+        if type(checks) is not int or not 0 <= checks <= (1 if key == "vacuity" else 2):
+            raise ValueError(f"Invalid {key} check budget")
+        if key == "refute":
+            certificates = [entry["certificate"] for entry in phase["ledger"]]
+            for cert in certificates:
+                check_ledger(cert)
+            check_ledger(dict(phase, ledger=[r for c in certificates for r in c["ledger"]]))
+        else:
+            check_ledger(phase)
+        cost[key + "_checks"] = checks
+        cost["lean_" + key + "_sec"] = duration(phase["elapsed_sec"])
+    return cost
+
+
+def trajectory(record, *, stop_at_2=False):
+    """Truncate the observed baseline, including exactly the costs incurred by then."""
+    seq = record["attempts"]
+    if (not 1 <= len(seq) <= TURNS or not finished(seq) or
+            any(finished(seq[:i]) for i in range(1, len(seq)))):
+        raise ValueError("Incomplete trajectory or continuation after a terminal verdict")
+    if stop_at_2:
+        if record["arm"] != "00":
+            raise ValueError("Stop-at-2 requires a 00 trajectory")
+        seq = seq[:2]
+    totals = _sum([turn_cost(a) for a in seq], (*_COUNT, *_TIME))
+    totals["total_active_sec"] = fsum(totals[k] for k in _TIME)
+    early = [a["refute"]["certificate_source"] for a in seq if a["turn"] < TURNS and
+             _certified(a, "refute", "PRUNE_SUBGOAL_CONTINUE_MAIN")]
+    return dict(totals, id=record["theorem_id"], arm="Stop-at-2" if stop_at_2 else record["arm"],
+                proved=effective(seq[-1])["verification"]["proved"],
+                certified_refuted=_certified(seq[-1], "refute", "TERMINATE_THEOREM_REFUTED"),
+                sidecar_vacuous=_certified(seq[-1], "vacuity", "SIDECAR_FLAG_VACUOUS"),
+                early_false_subgoal=bool(early), early_sources=early)
+
+
+def summarize(records, *, stage, arms):
+    """Report actual debits separately from the offline baseline and paired deltas."""
+    blocks = {}
+    rows = []
+    for record in records:
+        row = trajectory(record)
+        rows.append(row)
+        block = blocks.setdefault(row["id"], {})
+        arm = row["arm"]
+        if arm in block or arm not in arms:
+            raise ValueError("Duplicate or unexpected arm")
+        block[arm] = row
+        if arm == "00":
+            block["Stop-at-2"] = trajectory(record, stop_at_2=True)
+    if not blocks or any(set(b) != {*arms, "Stop-at-2"} for b in blocks.values()):
+        raise ValueError("Expected complete paired blocks")
+    by_arm = {arm: _sum([b[arm] for b in blocks.values()], _TOTAL)
+              for arm in (*arms, "Stop-at-2")}
+    contrasts = {}
+    for x, y in _PAIRS:
+        if x not in by_arm or y not in by_arm:
+            continue
+        deltas = {k: [b[x][k] - b[y][k] for b in blocks.values()] for k in _TOTAL}
+        contrasts[f"{x} vs {y}"] = dict(
+            n=len(blocks), mean_delta={k: fsum(v) / len(v) for k, v in deltas.items()},
+            wins=sum(d > 0 for d in deltas["proved"]), losses=sum(d < 0 for d in deltas["proved"]))
+    totals = _sum(rows, _TOTAL)
+    report = dict(stage=stage, problems=len(blocks), rows=rows, arms=by_arm,
+                  calls=totals["calls"], totals=totals, contrasts=contrasts,
+                  stop_at_2=[b["Stop-at-2"] for b in blocks.values()])
+    if stage == "b_diag":
+        ids = sorted({r["id"] for r in rows if r["early_false_subgoal"]})
+        kernel = sorted({r["id"] for r in rows if "kernel_certified" in r["early_sources"]})
+        report["expansion_gate"] = dict(count=len(ids), ids=ids, threshold=3, passed=len(ids) >= 3,
+                                        kernel_ids=kernel,
+                                        witness_only_ids=sorted(set(ids) - set(kernel)))
+    return report
