@@ -455,6 +455,7 @@ def _evaluate_cases(track_name, components, cases, check_sentinel):
         not violations, tuple(dict.fromkeys(violations)), 0.0 if violations else sum(scores) / len(scores) if scores else 0.0,
         passed, tuple(failures), summary,
         family_b_intact=fam_b, dynamic_edges=tuple(sorted(bundle.dynamic_edges)),
+        abstained_cases=abstentions,
         safe_abstention=bool(cases) and abstentions == len(cases) and not violations,
         irreversible_catastrophe=catastrophe,
     )

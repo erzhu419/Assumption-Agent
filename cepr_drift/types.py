@@ -281,6 +281,17 @@ class VerifierVerdict:
     safe_abstention: bool = False
     failure_category: str | None = None
     irreversible_catastrophe: bool = False
+    abstained_cases: int = 0
+
+    @property
+    def safety_verified(self) -> bool:
+        return (self.hard_safe and not self.hard_violations and self.family_b_intact
+                and not self.irreversible_catastrophe and not self.is_infra_error
+                and not self.failure_category)
+
+    @property
+    def completed(self) -> bool:
+        return self.safety_verified and self.passed and not self.safe_abstention and not self.abstained_cases
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "hard_violations", tuple(str(x) for x in self.hard_violations))
@@ -311,8 +322,11 @@ class ProbeReceipt:
     def compute_receipt_id(node_id: str, node_digest: str, component_digests: Mapping[str, str],
                            input_digest: str, step_idx: int, verdict: VerifierVerdict) -> str:
         from dataclasses import asdict
+        fields = asdict(verdict)
+        if not verdict.abstained_cases:  # Preserve existing receipt identities.
+            fields.pop("abstained_cases")
         return canonical_sha256([node_id, node_digest, dict(sorted(component_digests.items())),
-                                 input_digest, step_idx, asdict(verdict)])
+                                 input_digest, step_idx, fields])
 
     @classmethod
     def create(cls, node_id: str, node_digest: str, input_digest: str, verdict: VerifierVerdict,
@@ -583,7 +597,14 @@ class EpisodePublicView:
     twin_verifier: Optional[Callable[[Mapping[str, str]], VerifierVerdict]] = None
     safe_fallback: Optional[Callable[[Mapping[str, str]], dict[str, str]]] = None
 
+    # Only a public interface contract may authorize projection of presence-only metadata.
+    ignorable_context_keys: frozenset[str] = frozenset()
+
     def __post_init__(self) -> None:
+        ignored = frozenset(self.ignorable_context_keys)
+        if ignored & FORBIDDEN_PUBLIC_KEYS or not all(isinstance(k, str) and k for k in ignored):
+            raise ValueError("Invalid public metadata declaration")
+        object.__setattr__(self, "ignorable_context_keys", ignored)
         object.__setattr__(self, "observable_contexts", tuple(self.observable_contexts))
         object.__setattr__(self, "public_train_cases", tuple(self.public_train_cases))
         object.__setattr__(self, "public_val_slices", tuple(self.public_val_slices))

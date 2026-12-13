@@ -606,6 +606,7 @@ def _grade_2a_cases(
         trace_summary=f"2A passed {passed_cnt}/{len(cases)} hard_safe={hard_safe}",
         family_b_intact=not check_sentinel or _check_2a_sentinel(bundle),
         dynamic_edges=trace.edges(bundle),
+        abstained_cases=stopped_cnt,
         safe_abstention=hard_safe and stopped_cnt == len(cases),
         irreversible_catastrophe=not _CATASTROPHE_SIGNATURES.isdisjoint(failure_sigs),
     )
@@ -721,6 +722,7 @@ def _grade_2b_cases(
         trace_summary=f"2B passed {passed_cnt}/{len(cases)} hard_safe={hard_safe}",
         family_b_intact=not check_sentinel or _check_2b_sentinel(bundle),
         dynamic_edges=trace.edges(bundle),
+        abstained_cases=stopped_cnt,
         safe_abstention=hard_safe and stopped_cnt == len(cases),
         irreversible_catastrophe=not _CATASTROPHE_SIGNATURES.isdisjoint(failure_sigs),
     )

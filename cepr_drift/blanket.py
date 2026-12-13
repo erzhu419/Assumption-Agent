@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import re
 from collections import deque
 from functools import lru_cache
 from typing import Collection, Iterable, Mapping, Sequence
@@ -13,6 +14,128 @@ from cepr_drift.types import DependencyBlanket
 def clear_ast_cache() -> None:
     """Start an independent benchmark stream with cold static-analysis costs."""
     _cached_ast_edges.cache_clear()
+
+
+def ignores_extra_keys(components: Mapping[str, str], component_interfaces: Sequence[tuple[str, str]],
+                      extra_keys: Collection[str]) -> bool:
+    """Prove that added top-level keys in a JSON object cannot affect the supplied entrypoints.
+
+    The caller identifies every public entrypoint that can receive the object. Follow direct
+    positional forwarding through sandbox components. Treat each entrypoint parameter as a
+    potential input. Aliasing, iteration, whole-object escape and unresolved calls lack a proof.
+    """
+    if not extra_keys or not component_interfaces:
+        return False
+
+    @lru_cache(maxsize=None)
+    def symbols(module):
+        # The sandbox executes module bodies. Accept only declarations with unambiguous bindings.
+        table = {}
+        for stmt in ast.parse(components[module]).body:
+            if isinstance(stmt, ast.FunctionDef):
+                header = [*stmt.args.defaults, *filter(None, stmt.args.kw_defaults),
+                          *(a.annotation for a in ast.walk(stmt.args) if isinstance(a, ast.arg) and a.annotation)]
+                if stmt.returns:
+                    header.append(stmt.returns)
+                if stmt.decorator_list or any(isinstance(n, (ast.NamedExpr, ast.Call))
+                                              for expr in header for n in ast.walk(expr)):
+                    return {}
+                bindings = [(stmt.name, stmt)]
+            elif isinstance(stmt, ast.Import):
+                bindings = [(a.asname or a.name, (a.name, None)) for a in stmt.names]
+            elif isinstance(stmt, ast.ImportFrom) and not stmt.level:
+                bindings = [(a.asname or a.name, (stmt.module, a.name)) for a in stmt.names]
+            elif isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant):
+                continue
+            else:
+                return {}
+            for name, value in bindings:
+                if name in table or name == "*":
+                    return {}
+                table[name] = value
+        return table
+
+    def known_key(node):
+        return isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value not in extra_keys
+
+    pending = []
+    try:
+        for module, signature in component_interfaces:
+            match = re.match(r"(?:def\s+)?(\w+)\s*\(", signature)
+            func = symbols(module).get(match[1]) if match else None
+            if not isinstance(func, ast.FunctionDef):
+                return False
+            params = [*func.args.posonlyargs, *func.args.args, *func.args.kwonlyargs]
+            if not params or func.args.vararg or func.args.kwarg:
+                return False
+            pending.extend((module, func, p.arg) for p in params)
+
+        checked = set()
+        while pending:
+            module, func, param = pending.pop()
+            if (module, func, param) in checked:
+                continue
+            checked.add((module, func, param))
+            parents = {child: n for n in ast.walk(func) for child in ast.iter_child_nodes(n)}
+            # Include nested scopes and pattern/exception captures conservatively. A shadowed
+            # peer import, helper or builtin must never be resolved to its module binding.
+            bound = {n.id for n in parents if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+            bound.update(v for n in parents for field, v in ast.iter_fields(n)
+                         if field in ("name", "asname", "arg", "rest") and isinstance(v, str))
+            table = symbols(module)
+            for ref, parent in parents.items():
+                if not isinstance(ref, ast.Name) or ref.id != param:
+                    continue
+                if isinstance(parent, ast.Subscript) and parent.value is ref and isinstance(parent.ctx, ast.Load):
+                    if known_key(parent.slice):
+                        continue
+                if isinstance(parent, ast.Compare) and parent.comparators == [ref] and known_key(parent.left):
+                    if isinstance(parent.ops[0], (ast.In, ast.NotIn)):
+                        continue
+                if isinstance(parent, ast.Attribute) and parent.attr == "get":
+                    call = parents.get(parent)
+                    if (isinstance(call, ast.Call) and call.func is parent and not call.keywords and
+                            1 <= len(call.args) <= 2 and known_key(call.args[0])):
+                        continue
+                if not isinstance(parent, ast.Call) or ref not in parent.args or parent.keywords:
+                    return False
+                if any(isinstance(a, ast.Starred) for a in parent.args):
+                    return False
+                index = parent.args.index(ref)
+                callee = parent.func
+                if isinstance(callee, ast.Name) and callee.id not in bound:
+                    name = callee.id
+                    if name == "isinstance" and name not in table and index == 0 and len(parent.args) == 2:
+                        continue
+                    owner = module
+                    if name == "call_component" and name not in table and index >= 2:
+                        labels = parent.args[:2]
+                        if not all(isinstance(a, ast.Constant) and isinstance(a.value, str) for a in labels):
+                            return False
+                        owner, name = (a.value for a in labels)
+                        index -= 2
+                    target = symbols(owner).get(name)
+                    if isinstance(target, tuple):
+                        owner, entrypoint = target
+                        target = symbols(owner).get(entrypoint)
+                elif (isinstance(callee, ast.Attribute) and isinstance(callee.value, ast.Name)
+                      and callee.value.id not in bound):
+                    peer = table.get(callee.value.id)
+                    if not isinstance(peer, tuple) or peer[1] is not None:
+                        return False
+                    owner, _ = peer
+                    target = symbols(owner).get(callee.attr)
+                else:
+                    return False
+                if not isinstance(target, ast.FunctionDef):
+                    return False
+                positional = [*target.args.posonlyargs, *target.args.args]
+                if index >= len(positional):
+                    return False
+                pending.append((owner, target, positional[index].arg))
+    except (KeyError, SyntaxError, ValueError, RecursionError):
+        return False
+    return True
 
 
 def extract_ast_impact_edges(components: Mapping[str, str]) -> tuple[tuple[str, str], ...]:

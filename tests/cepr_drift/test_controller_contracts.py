@@ -91,7 +91,8 @@ def test_sparse_retries_require_withdrawal_for_all_edits_since_the_incumbent():
 
 def test_retention_veto_retries_the_screened_draft_and_falls_back_to_the_incumbent():
     engine = HegelCEPREngine()
-    bootstrap = replace(single_rule(), public_verifier=lambda c: check(True), val_slice_verifier=None)
+    bootstrap = replace(single_rule(), public_verifier=lambda c: check(True),
+                        public_val_slices=(), val_slice_verifier=None)
     engine.run_episode(bootstrap, Repair([]))
     learned = replace(bootstrap, step_idx=1, public_train_cases=({"input": 2},),
                       public_verifier=lambda c: check(c["rule"] == "fit"))
@@ -304,8 +305,8 @@ def test_grid_repair_verifier_outage_after_refutation_scores_only_fallback(fallb
         scored.append(components)
         return batch.private_oracle(components)
 
-    view = replace(batch.public_view, public_verifier=verify, val_slice_verifier=None,
-                   safe_fallback=lambda _: fallback)
+    view = replace(batch.public_view, public_verifier=verify, public_val_slices=(),
+                   val_slice_verifier=None, safe_fallback=lambda _: fallback)
     engine = HegelCEPREngine()
     backend = Repair([repair])
     backend.mode = "controlled_proposer"

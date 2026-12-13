@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from math import isfinite
 from typing import Any, Mapping, Optional, Sequence
 
 from cepr_drift.types import (
@@ -236,6 +237,13 @@ def induce_guard(
     return LogicalGuard(tuple(chosen[:cap]))
 
 
+def _finite_margin(lo, hi, ratio, minimum):
+    span = hi - lo
+    scale = span if span > 1e-9 else 0.25 * max(abs(hi), abs(lo), 1.)
+    margin = max(minimum, ratio * scale)
+    return margin if isfinite(lo - margin) and isfinite(hi + margin) else 0.
+
+
 def build_support_envelope(
     contexts: Sequence[ObservableContext],
     margin_ratio: float = 0.15,
@@ -266,9 +274,7 @@ def build_support_envelope(
         vals = num_map[k]
         lo = min(vals)
         hi = max(vals)
-        span = hi - lo
-        base_scale = max(span, abs(hi), abs(lo), 1.0)
-        margin = max(min_abs_margin, margin_ratio * (span if span > 1e-9 else 0.25 * base_scale))
+        margin = _finite_margin(lo, hi, margin_ratio, min_abs_margin)
         num_tuples_list.append((k, lo, hi, margin))
 
     return SupportEnvelope(
@@ -321,9 +327,7 @@ def extend_support_envelope(
             candidates_hi.append(max(num_new[k]))
         lo = min(candidates_lo)
         hi = max(candidates_hi)
-        span = hi - lo
-        base_scale = max(span, abs(hi), abs(lo), 1.0)
-        margin = max(min_abs_margin, margin_ratio * (span if span > 1e-9 else 0.25 * base_scale))
+        margin = _finite_margin(lo, hi, margin_ratio, min_abs_margin)
         num_tuples.append((k, lo, hi, margin))
 
     return SupportEnvelope(
@@ -365,6 +369,10 @@ def check_support(env: SupportEnvelope, ctx: ObservableContext) -> SupportResult
     num_allowed = {k: (lo, hi, margin) for k, lo, hi, margin in env.numeric_bounds}
     ctx_num = ctx.numeric_dict()
     for k, val in sorted(ctx_num.items()):
+        if not isfinite(val):
+            reasons.append(f"nonfinite_numeric:{k}")
+            distance += 1.
+            continue
         if k not in num_allowed:
             reasons.append(f"unseen_numeric_key:{k}")
             distance += 0.5
@@ -411,6 +419,35 @@ def check_support_all(
         novelty_reasons=tuple(all_reasons),
         distance=max_dist,
     )
+
+
+def observable_scope(ctx: ObservableContext) -> tuple:
+    """Discrete coordinates of a witness, including which measurements were available."""
+    return (ctx.schema_signature, ctx.categorical, ctx.keys, tuple(k for k, _ in ctx.numeric))
+
+
+def check_witnessed_support(
+    witnesses: Sequence[ObservableContext], contexts: Sequence[ObservableContext],
+) -> bool:
+    """Require a witnessed joint signature and numeric support conditional on it."""
+    strata: dict[tuple, list[ObservableContext]] = {}
+    for witness in witnesses:
+        if all(isfinite(value) for _, value in witness.numeric):
+            strata.setdefault(observable_scope(witness), []).append(witness)
+    for ctx in contexts:
+        group = strata.get(observable_scope(ctx))
+        if not group or not all(isfinite(value) for _, value in ctx.numeric):
+            return False
+        envelope = build_support_envelope(group)
+        if not check_support(envelope, ctx).in_support:
+            return False
+        # One-dimensional interpolation is supported. With jointly varying
+        # measurements, demand a common local witness instead of multiplying
+        # independently observed ranges into unwitnessed combinations.
+        if sum(lo != hi for _, lo, hi, _ in envelope.numeric_bounds) > 1:
+            if not any(check_support(build_support_envelope([row]), ctx).in_support for row in group):
+                return False
+    return bool(contexts)
 
 
 def _node_dispatch_sort_key(node: HypothesisNode) -> tuple[int, int, int, int, int]:

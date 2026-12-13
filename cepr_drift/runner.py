@@ -68,8 +68,7 @@ def _rate(outcomes: Iterable[bool]) -> float | None:
 
 
 def _strict_pass(verdict: VerifierVerdict) -> bool:
-    return (verdict.passed and verdict.hard_safe and verdict.family_b_intact and not verdict.safe_abstention
-            and not verdict.failure_category and not verdict.is_infra_error)
+    return verdict.completed
 
 
 def _ledger(data):
