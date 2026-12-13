@@ -1,0 +1,329 @@
+"""Stage 1A policies. The only live inputs are packets and command feedback.
+
+All policies use the same finite planning tensor, one certificate query and
+the same one-step prediction budget (at most 7 actions x 16 grid points).
+Counterfactual predictions are pure functions of the visible prefix.
+"""
+from dataclasses import dataclass
+from functools import lru_cache
+from math import exp, fsum, isfinite
+
+import numpy as np
+
+from .bicycle2d import candidates
+from .contracts import (
+    CertifiedActionSet, CrossBackendAction, PredictionCommitment, validate_observation_packet,
+)
+from .detection import EpisodeAudit, route
+from .hegel_symbolic import GRID, SymbolicLibrary, Transition, forecast, measurement
+from .shield import (
+    binary_likelihoods, certify, choose_probe, information_gain, minimum_risk, score_grid,
+)
+
+
+BASE, ROBUST, BAYES, FLAT, HEGEL = METHODS = (
+    "Base-Nominal", "Robust-MPC", "Bayes-Nonlinear", "Flat-Same-Library", "Hegel-AD-Symbolic",
+)
+MODELS = tuple(GRID.values())
+EKF = "Bayes-EKF"  # auxiliary linearization in P0-04, outside the five-way table
+
+
+@dataclass(frozen=True, slots=True)
+class Calibration:
+    scale: tuple[float, ...]
+    thresholds: dict[str, float]
+
+    def __post_init__(self):
+        if (len(self.scale) not in (8, 9)
+                or any(not isfinite(s) or s <= 0 for s in self.scale)
+                or any(not (q >= 0) for q in self.thresholds.values())):
+            raise ValueError("invalid calibration")
+
+
+@dataclass(frozen=True, slots=True)
+class Identifiability:
+    """One-tick witnesses on the shared grid. Absence says nothing about later inputs."""
+    observational: bool
+    safe: bool
+    decision: bool
+
+
+@dataclass(frozen=True, slots=True)
+class Decision:
+    requested: CrossBackendAction
+    action: CrossBackendAction
+    certificate: CertifiedActionSet
+    predictions: tuple[PredictionCommitment, ...]
+    path: str
+    probed: bool
+    witnesses: Identifiability = Identifiability(False, False, False)
+
+
+def valid_candidates(packet):
+    return tuple(a for a, enabled in zip(candidates(packet), packet.valid_action_mask, strict=True)
+                 if enabled)
+
+
+def best(actions, values, subset):
+    return max(subset, key=lambda a: values[actions.index(a)])
+
+
+def nominal_policy(packet, history=()):
+    """Fixed pre-alarm controller used to generate full calibration episodes."""
+    actions = valid_candidates(packet)
+    safe = certify(packet, actions, history).certified_actions
+    values = score_grid(packet, actions, MODELS, history)[0]
+    return best(actions, values, safe) if safe else minimum_risk(actions)
+
+
+@lru_cache(maxsize=2048)
+def _forecasts(packet, action, history):
+    return {h: forecast(packet, action, model, history) for h, model in GRID.items()}
+
+
+def identifiability(packet, history, actions, safe, optima):
+    """Test for distinct mean predictions, then restrict the inputs to the certificate.
+
+    A decision witness needs a pair that can be distinguished safely and
+    prefers different certified actions. The tolerance only removes roundoff.
+    """
+    def distinguishable(a):
+        predictions = _forecasts(packet, a, history)
+        return any(max(col) - min(col) > 1e-10 for col in zip(*predictions.values()))
+
+    separated = any(map(distinguishable, safe))
+    observed = separated or any(distinguishable(a) for a in actions if a not in safe)
+    # Nonconstant prediction and action partitions imply a pair differing on both.
+    return Identifiability(observed, separated, separated and len(set(optima.values())) > 1)
+
+
+def _normalize(weights):
+    total = fsum(weights.values())
+    return {h: w / total for h, w in weights.items()}
+
+
+class GridFilter:
+    """Discrete nonlinear Bayesian filter with a hazard and residual-triggered reset."""
+
+    def __init__(self, prior):
+        self.weights = _normalize(prior)
+        self.resets = 0
+
+    def update(self, errors):
+        dominant = max(self.weights, key=self.weights.get)
+        jump = max(map(abs, errors[dominant])) > 5.
+        self.resets += jump
+        # A jump erases the previous mode, while the small hazard permits
+        # recovery from near-zero odds even before an abrupt residual spike.
+        hazard = 1. if jump else .015
+        n = len(self.weights)
+        loss = {h: .5 * fsum(z*z for z in errors[h]) for h in self.weights}
+        floor = min(loss.values())
+        self.weights = _normalize({
+            h: ((1 - hazard) * w + hazard / n) * exp(max(-600., floor - loss[h]))
+            for h, w in self.weights.items()})
+
+
+class ParameterEKF:
+    """Linearize the decoupled grid's bilinear observation map in delay and grip.
+
+    Coordinates are fractions of the delay increase and friction reduction
+    from nominal. The four corner predictions already exist in the shared
+    budget. Differencing their standardized innovations cancels the measurement.
+    """
+
+    corners = tuple(h for h, m in GRID.items()
+                    if m.coupling != "circle" and m.behavior == "yielding")
+
+    def __init__(self):
+        self.mean = np.zeros(2)
+        self.cov = np.eye(2) * .25
+
+    @property
+    def weights(self):
+        d, g = map(float, self.mean)
+        return dict(zip(self.corners, ((1-d)*(1-g), (1-d)*g, d*(1-g), d*g), strict=True))
+
+    def update(self, errors):
+        d, g = self.mean
+        e00, e01, e10, e11 = (np.asarray(errors[h]) for h in self.corners)
+        jac = np.column_stack(((1-g)*(e00-e10) + g*(e01-e11),
+                               (1-d)*(e00-e01) + d*(e10-e11)))
+        residual = sum(w * np.asarray(errors[h]) for h, w in self.weights.items())
+        # Information form, identity observation noise after standardization.
+        pred = self.cov + .0025 * np.eye(2)
+        self.cov = np.linalg.inv(np.linalg.inv(pred) + jac.T @ jac)
+        self.mean = np.clip(self.mean + self.cov @ jac.T @ residual, 0., 1.)
+
+
+def _risk_values(rows, weights):
+    """Posterior mean with downside penalty, shared by all adaptive policies."""
+    weights = _normalize(weights)
+    result = []
+    for i in range(len(next(iter(rows.values())))):
+        mean = fsum(w * rows[h][i] for h, w in weights.items())
+        downside = fsum(w * max(0., mean - rows[h][i]) for h, w in weights.items())
+        result.append(mean - .5 * downside)
+    return tuple(result)
+
+
+def probe(packet, history, actions, cert, passive, values, optima, weights, scale):
+    """Optimize over certified commands and a binary readout of one sensor channel."""
+    labels = tuple(optima[h] for h in weights)
+    if not cert.probe_allowed or len(set(labels)) <= 1:
+        return passive
+    masses = tuple(weights.values())
+    likelihoods, costs = {}, {}
+    for a in cert.certified_actions:
+        means = _forecasts(packet, a, history)
+        channels = zip(*(means[h] for h in weights))
+        bins = (binary_likelihoods(y, sigma) for y, sigma in zip(channels, scale))
+        likelihoods[a] = max(bins, key=lambda b: information_gain(b, labels, masses))
+        costs[a] = max(0., values[actions.index(passive)] - values[actions.index(a)])
+    return choose_probe(cert, passive, likelihoods, labels, masses, costs, penalty=.25, epsilon=.02)
+
+
+class Controller:
+    def __init__(self, method, calibration: Calibration, *, baseline=None):
+        if method not in (*METHODS, EKF):
+            raise ValueError("unknown comparator")
+        self.method, self.calibration = method, calibration
+        self.library = (SymbolicLibrary(flat=method == FLAT, baseline=baseline)
+                        if method in (FLAT, HEGEL) else None)
+        self._bayes_prior = dict.fromkeys(GRID, 1.)
+        self._ekf_prior = ParameterEKF() if method == EKF else None
+        self.begin_episode()
+
+    def begin_episode(self):
+        """Reset the local clock and innovations, retaining learned policy state."""
+        if self.library:
+            gate = self.library.gate
+            if gate.provisional is not None and gate.provisional == getattr(self, "_trial", None):
+                gate.discard_provisional()
+            self._trial = gate.provisional
+        self._start_audit()
+        self.trace = []
+        self._history = ()
+        self._pending = None
+        self.corrupted = False
+        self._finished = False
+
+    def _start_audit(self):
+        if self.library:
+            active = self.library.active()
+            prior = {h: (1. if h == "nominal" else 9. / (len(active) - 1)) for h in active}
+        elif self.method == BAYES:
+            prior = self._bayes_prior
+        elif self.method == EKF:
+            prior = self._ekf_prior.weights
+        else:
+            prior = {"nominal": 1.}
+        self.filter = self._ekf_prior or GridFilter(prior)
+        thresholds = self.calibration.thresholds
+        self.audit = EpisodeAudit({h: thresholds[h] for h in prior} if prior.keys() <= thresholds.keys()
+                                  else {})
+
+    def _refresh_after_withdrawal(self):
+        # Commitments for all grid points were recorded before execution.
+        # Re-evaluate only the surviving library on exactly those predictions.
+        if self.library and tuple(self.audit.scores) != self.library.active():
+            log = self.audit.log
+            self._start_audit()
+            for batch, transition in zip(log, self.trace, strict=True):
+                self.audit.commit(batch)
+                p = transition.arrived
+                self.filter.update(self.audit.observe(p.t, measurement(p)))
+
+    def _fallback(self):
+        self.corrupted = True
+        stop = minimum_risk(())
+        return Decision(stop, stop, CertifiedActionSet(self.audit.t, (), None, True, False),
+                        (), "undecidable", False)
+
+    def decide(self, packet):
+        if self._pending or self._finished:
+            raise ValueError("previous action outstanding or episode already closed")
+        try:
+            p = validate_observation_packet(packet)
+            actions = valid_candidates(p)
+        except ValueError:
+            return self._fallback()
+        if (self.corrupted or not actions or p.t != self.audit.t or not self.audit.scores
+                or (self.trace and p != self.trace[-1].arrived)
+                or len(measurement(p)) != len(self.calibration.scale)):
+            return self._fallback()
+
+        self._refresh_after_withdrawal()
+        history = self._history[-2:]  # longest grid delay is 1.25 decision ticks
+        cert = certify(p, actions, history)
+        rows = dict(zip(GRID, score_grid(p, actions, MODELS, history), strict=True))
+        safe = cert.certified_actions
+        optima = {h: best(actions, row, safe) if safe else None for h, row in rows.items()}
+        witnesses = identifiability(p, history, actions, safe, optima)
+        path = route(self.audit.scores, self.audit.thresholds, optima)
+        weights = self.filter.weights
+        if self.method == BASE or (self.library and path == "path1"):
+            values = rows["nominal"]
+        elif self.method == ROBUST or (self.library and path == "path3"):
+            values = tuple(map(min, zip(*rows.values())))
+        else:
+            if self.library and path == "path2":
+                weights = {h: w for h, w in weights.items()
+                           if self.audit.scores[h] <= self.audit.thresholds[h]}
+                weights = self.library.context(weights, self.filter.weights)
+            values = _risk_values(rows, weights)
+
+        requested = best(actions, values, actions)
+        passive = best(actions, values, safe) if safe else minimum_risk(actions)
+        action = passive
+        if safe and (self.method in (BAYES, EKF) or (self.library and path == "path2")):
+            action = probe(p, history, actions, cert, passive, values, optima,
+                           weights, self.calibration.scale)
+            if action != passive:
+                requested = action
+        forecasts = _forecasts(p, action, history)
+        batch = tuple(PredictionCommitment(p.t + 1, h, y, self.calibration.scale)
+                      for h, y in forecasts.items())
+        self.audit.commit(batch)
+        decision = Decision(requested, action, cert, batch, path, action != passive, witnesses)
+        self._pending = (p, decision)
+        return decision
+
+    def observe(self, packet):
+        if self.corrupted:
+            return
+        if self._pending is None:
+            raise ValueError("feedback before prediction")
+        before, decision = self._pending
+        self._pending = None
+        try:
+            p = validate_observation_packet(packet)
+        except ValueError:
+            self.corrupted = True
+            return
+        if (p.t != before.t + 1 or not p.receipts or p.receipts[-1].t != before.t
+                or p.receipts[-1].post_shield_action != decision.action
+                or p.receipts[-1].status == "rejected"
+                or len(measurement(p)) != len(self.calibration.scale)):
+            self.corrupted = True
+            return
+        errors = self.audit.observe(p.t, measurement(p))
+        self.filter.update(errors)
+        self.trace.append(Transition(before, decision.action, p))
+        self._history += (decision.action,)
+
+    def finish_support(self, support_id):
+        """The caller passes a fresh opaque log ID, never an outcome or regime."""
+        if self._finished or self._pending is not None:
+            raise ValueError("support must be closed exactly once after feedback")
+        if self.library and self._trial is not None:
+            raise ValueError("a provisional transfer test cannot become proposal support")
+        self._finished = True
+        if self.corrupted:
+            return None
+        if self.method == BAYES:
+            self._bayes_prior = self.filter.weights.copy()
+        if self.library:
+            return self.library.revise(support_id, self.trace, self.audit,
+                                       self.calibration.scale, self.calibration.thresholds)
+        return None
