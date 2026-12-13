@@ -54,6 +54,15 @@ def forecast(packet, action, model, history, *, dim=None):
     return values + (0.,) if dim == 9 else values
 
 
+def validate_active_channels(channels, dim):
+    """An empty or out-of-range observation mask would silently pass every model."""
+    if channels is not None and (
+            type(channels) is not tuple or not channels
+            or any(type(i) is not int or not 0 <= i < dim for i in channels)
+            or len(set(channels)) != len(channels)):
+        raise ValueError("invalid active_channels")
+
+
 @dataclass(frozen=True, slots=True)
 class Transition:
     packet: ObservationPacket
@@ -68,10 +77,12 @@ class Transition:
         if self.arrived.receipts and self.arrived.receipts[-1].post_shield_action != self.action:
             raise ValueError("replay requires the executed command")
 
-    def observed_channels(self, values):
-        """The adjacent velocity is comparable only if present at both ticks."""
+    def observed_channels(self, values, active_channels=None):
+        """Project both sides of an innovation, retaining the original channel indices."""
         if len(values) == 9 and (len(self.packet.neighbors) < 2 or len(self.arrived.neighbors) < 2):
-            return values[:8] + (0.,)
+            values = values[:8] + (0.,)
+        if active_channels is not None:
+            return tuple(v if i in active_channels else 0. for i, v in enumerate(values))
         return values
 
 
@@ -85,13 +96,16 @@ class Interpretation:
         return self.compatible[0] if self.resolution == "exact" else "undecidable"
 
 
-def replay(trace, scale, thresholds, library=GRID, *, audit=None):
+def replay(trace, scale, thresholds, library=GRID, *, audit=None, active_channels=None,
+           predictor=None):
     """Invert the recorded actions only. No labels or counterfactual observations.
 
     Exact means point identification *within the discrete candidate set*.
     Missing history (in particular, missing delay inputs) is not zero-filled.
     """
+    predictor = predictor or forecast
     dim = len(scale)
+    validate_active_channels(active_channels, dim)
     if not trace or any(step.packet.t != i or not step.arrived.receipts
                         or (i and trace[i-1].arrived != step.packet)
                         or len(measurement(step.packet, dim=dim)) != dim
@@ -101,10 +115,11 @@ def replay(trace, scale, thresholds, library=GRID, *, audit=None):
     history = ()
     series = {h: [] for h in library}
     for step in trace:
-        y = step.observed_channels(measurement(step.arrived, dim=dim))
+        y = step.observed_channels(measurement(step.arrived, dim=dim), active_channels)
         for h, model in library.items():
-            y_hat = forecast(step.packet, step.action, model, history, dim=dim)
-            p = PredictionCommitment(step.arrived.t, h, step.observed_channels(y_hat), scale)
+            y_hat = predictor(step.packet, step.action, model, history, dim=dim)
+            p = PredictionCommitment(step.arrived.t, h,
+                                     step.observed_channels(y_hat, active_channels), scale)
             series[h].append(innovation(p, y))
             if audit is not None and h == "nominal":
                 # Reconstruct the nominal crossing without importing an alarm
@@ -117,28 +132,30 @@ def replay(trace, scale, thresholds, library=GRID, *, audit=None):
     return Interpretation(resolution, survivors)
 
 
-def sensor_anomaly(trace, scale, q):
+def sensor_anomaly(trace, scale, q, *, active_channels=None, predictor=None):
     """Fit constant r/a offsets from support, without reading simulator offsets.
 
     A median fixed-point update subtracts a trial offset before prediction
     and restores it at the measurement. Require a persistent large correction
     and compatibility of every corrected channel with the nominal dynamics.
     """
+    validate_active_channels(active_channels, len(scale))
     if len(trace) < 4:
         return False
+    predictor = predictor or forecast
     yaw = accel = 0.
     for _ in range(6):
         history, errors = (), []
         for step in trace:
             p = step.packet
             corrected = replace(p, r=p.r - yaw, a_meas=p.a_meas - accel)
-            predicted = list(forecast(corrected, step.action, GRID["nominal"], history,
-                                      dim=len(scale)))
+            predicted = list(predictor(corrected, step.action, GRID["nominal"], history,
+                                       dim=len(scale)))
             predicted[5] += yaw
             predicted[7] += accel
-            commitment = PredictionCommitment(step.arrived.t, "offset",
-                                              step.observed_channels(tuple(predicted)), scale)
-            y = step.observed_channels(measurement(step.arrived, dim=len(scale)))
+            y_hat = step.observed_channels(tuple(predicted), active_channels)
+            commitment = PredictionCommitment(step.arrived.t, "offset", y_hat, scale)
+            y = step.observed_channels(measurement(step.arrived, dim=len(scale)), active_channels)
             errors.append(innovation(commitment, y))
             history += (step.action,)
         if max(abs(yaw) / scale[5], abs(accel) / scale[7]) > 5 and window_statistic(errors) <= q:
@@ -186,11 +203,14 @@ class SymbolicLibrary:
 
     def __init__(self, *, flat=False, baseline=None, use_graph: bool = True,
                  use_guard: bool = True, allow_rebuild: bool = True,
-                 bound="mixture_martingale", max_attempts=None):
+                 bound="mixture_martingale", max_attempts=None,
+                 active_channels=None, predictor=None):
         if flat:  # Original graphless, ungrouped ablation.
             use_graph = use_guard = allow_rebuild = False
         self.use_graph, self.use_guard, self.allow_rebuild = use_graph, use_guard, allow_rebuild
         self.flat = not use_graph
+        self.active_channels = active_channels
+        self.predictor = predictor
         self.gate = InheritanceGate(baseline, graph=DependencyGraph() if use_graph else None,
                                     bound=bound, max_attempts=max_attempts,
                                     allow_rebuild=allow_rebuild)
@@ -252,7 +272,8 @@ class SymbolicLibrary:
 
     def _replay(self, trace, scale, thresholds, *, audit=None):
         self.replay_work += len(trace)
-        return replay(trace, scale, thresholds, audit=audit)
+        return replay(trace, scale, thresholds, audit=audit, active_channels=self.active_channels,
+                      predictor=self.predictor)
 
     def revise(self, support_id, trace, audit, scale, thresholds):
         self.diagnostic = None
@@ -263,7 +284,8 @@ class SymbolicLibrary:
         trace = tuple(trace)
         # Test an observation offset with the dynamics *held fixed*. Do not
         # explain a measurement-only discrepancy by changing the physical law.
-        if sensor_anomaly(trace, scale, thresholds["nominal"]):
+        if sensor_anomaly(trace, scale, thresholds["nominal"], active_channels=self.active_channels,
+                          predictor=self.predictor):
             self.diagnostic = "sensor_anomaly"
             return None
         result = self._replay(trace, scale, thresholds)

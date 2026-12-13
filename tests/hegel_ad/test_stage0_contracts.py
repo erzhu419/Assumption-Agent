@@ -1,5 +1,6 @@
 """Small mathematical counterexamples and the causal message boundary."""
 
+import json
 import math
 from copy import deepcopy
 from dataclasses import FrozenInstanceError, asdict, replace
@@ -297,6 +298,45 @@ def test_recursive_invalidation_and_irrelevant_deletion():
     assert g["cert"].status == "revoked"
     assert set(g.live()) == {"other_obs", "other_cert"}
     assert g.live() == DependencyGraph.replay(g.log, {"obs", "unused"}).live()
+    assert g.live() == DependencyGraph.replay(tuple(g.log), g.revocation_log, validations={}).live()
+
+
+def _assert_json_round_trip(graph):
+    data = graph.to_serialized()
+    wire = json.dumps(data, allow_nan=False, sort_keys=True)
+    restored = DependencyGraph.from_serialized(json.loads(wire))
+    assert restored.log == graph.log
+    assert restored.edges == graph.edges
+    assert restored.validation_log == graph.validation_log
+    assert restored.validation_ledgers == graph.validation_ledgers
+    assert restored.revocation_log == graph.revocation_log
+    assert restored.live() == graph.live()
+    assert restored.to_serialized() == data
+    return restored
+
+
+def test_unknown_duplicate_and_reused_evidence_ids_replay_like_live_graph():
+    graph = DependencyGraph()
+    node = EvidenceNode("a", "obs", 1)
+
+    def check():
+        assert DependencyGraph.replay(graph.log, graph.revocation_log).live() == graph.live()
+        _assert_json_round_trip(graph)
+
+    assert graph.invalidate("a") == set()
+    assert graph.revocation_log == ()
+    graph.add(node)
+    assert graph.valid("a")
+    check()
+    assert graph.invalidate("a") == {"a"}
+    assert graph.invalidate("a") == set()
+    assert graph.revocation_log == ("a",)
+    assert not graph.valid("a")
+    check()
+    with pytest.raises(ValueError):
+        graph.add(node)
+    assert not graph.valid("a")
+    check()
 
 
 def test_independent_validation_and_monotone_history_after_withdrawal():
@@ -351,6 +391,164 @@ def witness_panel():
 
 def _deltas(prefix, n=80, gain=.5):
     return {f"{prefix}{i}": gain for i in range(n)}
+
+
+def test_round_3_public_gate_reproducer():
+    # 6.3 Astra Pro's original script. The first print must now raise.
+    namespace = {}
+    with pytest.raises(ValueError):
+        exec('''
+from hegel_ad.inheritance import DependencyGraph, InheritanceGate, PredicateVector
+
+g = DependencyGraph()
+w = {"w": PredicateVector(*([True] * 10))}
+gate = InheritanceGate(w, graph=g)
+gate.freeze("x", "a", 1)
+sample = lambda prefix: {f"{prefix}{i}": .5 for i in range(80)}
+assert gate.commit(w, {"nominal": sample("n")}, sample("t"))
+gate.invalidate("w")
+assert not g.valid("cert:a")
+assert not DependencyGraph.replay(g.log, g.revocation_log).valid("cert:a")
+print(DependencyGraph.replay(tuple(g.log), g.revocation_log,
+                             validations={}).valid("cert:a"))  # True
+print(gate.policy_qualification, gate.outstanding_obligations)  # qualified {}
+''', namespace)
+    g, gate = namespace["g"], namespace["gate"]
+    assert not DependencyGraph.replay(g.log, g.revocation_log).valid("cert:a")
+    with pytest.raises(ValueError):
+        DependencyGraph.replay(tuple(g.log), g.revocation_log, validations={})
+    assert gate.policy_qualification == "degraded_fallback"
+    assert "w" in gate.missing_witnesses
+    assert gate.outstanding_obligations == {}
+
+
+@pytest.fixture
+def validated_graph(witness_panel):
+    graph = DependencyGraph()
+    gate = InheritanceGate(witness_panel, graph=graph, max_attempts=2)
+    for t, key in enumerate(("z", "a")):
+        gate.freeze(key, key, t)
+        accepted = gate.commit(witness_panel, {"nominal": _deltas(f"{key}g")},
+                               _deltas(f"{key}v"), dependency_valid=t == 0)
+        assert accepted == (t == 0)
+    return graph
+
+
+def test_validation_manifest_is_immutable_and_required_for_every_attempt(validated_graph):
+    graph = validated_graph
+    ledgers = graph.validation_log
+    original = ledgers["cert:z"]
+    for mapping in (original.group_deltas, original.group_deltas["nominal"],
+                    original.target_deltas, original.baseline, original.witnesses):
+        with pytest.raises(TypeError):
+            mapping["extra"] = 0.
+    for bad in ({}, {"cert:z": original}, {"cert:a": ledgers["cert:a"]},
+                {**ledgers, "cert:extra": original}, {"z": original, **ledgers}):
+        with pytest.raises(ValueError):
+            DependencyGraph.replay(tuple(graph.log), validations=bad)
+    stripped = tuple(node for node in graph.log if node.kind != "val")
+    with pytest.raises(ValueError):
+        DependencyGraph.replay(stripped, validations={})
+
+    target = original.target_deltas
+    for change in (
+        dict(cert_id="cert:a"), dict(baseline={}), dict(witnesses={}),
+        dict(group_deltas={"other": original.group_deltas["nominal"]}),
+        dict(group_deltas={"nominal": target}, target_deltas=original.group_deltas["nominal"]),
+        dict(target_deltas={k: d for k, d in target.items() if k != "zv0"}),
+        dict(target_deltas={**target, "extra": .5}),
+        dict(target_deltas={**target, "zv0": math.nan}),
+        dict(target_deltas={**target, "zv0": .49}),
+        dict(inv_alpha=Fraction(40), per_bound_alpha=.025),
+        dict(bound="hoeffding"), dict(dependency_valid=False),
+    ):
+        with pytest.raises(ValueError):
+            modified = replace(original, **change)
+            DependencyGraph.replay(tuple(graph.log), validations={**ledgers, "cert:z": modified})
+
+    for log in (tuple(n for n in graph.log if n.node_id != "zv0"),
+                tuple(n for n in graph.log if n.node_id != "w"),
+                (*graph.log, EvidenceNode("extra", "val", 0))):
+        with pytest.raises(ValueError):
+            DependencyGraph.replay(log, validations=ledgers)
+
+
+def test_json_keeps_accepted_and_rejected_attempts_and_withdrawals(validated_graph):
+    graph = validated_graph
+    assert graph.valid("cert:z") and not graph.valid("cert:a")
+    assert graph.invalidate("av0") == {"av0"}
+    assert graph.invalidate("zg0") == {"zg0"}
+    restored = _assert_json_round_trip(graph)
+    reciprocal = restored.validation_log["cert:z"].inv_alpha
+    assert isinstance(reciprocal, Fraction) and reciprocal == 80
+    assert not restored.validation_log["cert:a"].dependency_valid
+    assert restored.invalidate("w") == {"w", "cert:z"}
+    assert graph.valid("cert:z")
+    data = json.loads(json.dumps(graph.to_serialized()))
+    del data["validations"]["cert:a"]
+    with pytest.raises(ValueError):
+        DependencyGraph.from_serialized(data)
+    for change in (dict(inv_alpha=[80, 0]), dict(inv_alpha=[40, 1], per_bound_alpha=.025),
+                   dict(witness_sources={}), dict(bound="hoeffding")):
+        data = graph.to_serialized()
+        data["validations"]["cert:z"].update(change)
+        with pytest.raises(ValueError):
+            DependencyGraph.from_serialized(data)
+
+
+def test_missing_witnesses_follow_direct_graph_withdrawal_even_before_commit(witness_panel):
+    graph = DependencyGraph()
+    gate = InheritanceGate(dict.fromkeys(("w", "a"), witness_panel["w"]), graph=graph)
+    with pytest.raises(ValueError):
+        DependencyGraph.replay(tuple(graph.log))
+    graph.invalidate("w")
+    graph.invalidate("a")
+    assert gate.missing_witnesses == ("a", "w")
+    gate.install_replacement_witness("a", witness_panel["w"], 1)
+    assert gate.missing_witnesses == ("w",)
+    assert gate.policy_qualification == "degraded_fallback"
+
+
+def test_existing_witness_root_is_distinct_from_spent_validation_samples(witness_panel):
+    graph = DependencyGraph()
+    graph.add(EvidenceNode("w", "val", 0))
+    gate = InheritanceGate(witness_panel, graph=graph)
+    _assert_json_round_trip(graph)
+    bare = (EvidenceNode("obs", "obs", 1), EvidenceNode("cert", "cert", 1, ("obs",)))
+    with pytest.raises(ValueError, match="unbound active"):
+        DependencyGraph.replay((*graph.log, *bare), validations={})
+    gate.freeze("candidate", "obs", 1)
+    assert gate.commit(witness_panel, {"nominal": _deltas("g")}, _deltas("v"))
+    for sample in ("g0", "v0"):
+        with pytest.raises(ValueError, match="witness provenance"):
+            InheritanceGate({sample: witness_panel["w"]}, graph=graph)
+    _assert_json_round_trip(graph)
+
+
+def test_rejected_incomplete_panel_keeps_the_original_test_and_spends_samples(witness_panel):
+    gate = InheritanceGate(witness_panel, graph=DependencyGraph())
+    groups, target = {"nominal": _deltas("g")}, _deltas("v")
+    gate.freeze("missing", "a", 1)
+    assert not gate.commit({}, groups, target)
+    gate.freeze("retry", "b", 2)
+    assert not gate.commit(witness_panel, groups, target)
+    restored = _assert_json_round_trip(gate.graph)
+    assert not restored.valid("cert:a")
+    original = restored.validation_log["cert:a"]
+    assert original.witness_ids == {"w"} and original.witnesses == {}
+    assert original.val_ids == groups["nominal"].keys() | target.keys()
+
+
+@pytest.mark.parametrize("use_graph", [False, True])
+def test_replacement_cannot_backdate_a_frozen_proposal(use_graph, witness_panel):
+    gate = InheritanceGate(witness_panel, graph=DependencyGraph() if use_graph else None,
+                           allow_rebuild=True)
+    gate.invalidate("w")
+    gate.freeze("candidate", "obs", 1)
+    gate.install_replacement_witness("w", witness_panel["w"], 2)
+    with pytest.raises(ValueError, match="future witness"):
+        gate.commit(witness_panel, {"nominal": _deltas("g")}, _deltas("v"))
+    assert gate.committed is None and gate.provisional is None
 
 
 def test_gate_fixes_bound_and_attempt_budget_at_construction():
@@ -467,6 +665,7 @@ def test_replay_preserves_permanent_revocation_in_withdrawal_order(witness_panel
     assert replayed.revocation_log == graph.revocation_log
     assert replayed.live() == graph.live()
     assert replayed.validation_ledgers == graph.validation_ledgers
+    _assert_json_round_trip(graph)
     # Same final samples, but withdrawing the negative first never breaks the bound.
     reverse = DependencyGraph.replay(graph.log, reversed(graph.revocation_log))
     assert revoked <= reverse.live().keys()
@@ -486,6 +685,22 @@ def test_witness_withdrawal_revokes_dependents_and_prevents_readmission(witness_
     gate.freeze("retry", "new", 2)
     assert not gate.commit(witness_panel, {"nominal": _deltas("new-g")}, _deltas("new-v"))
     assert gate.committed is None
+    assert gate.missing_witnesses == ("w",)
+    assert gate.policy_qualification == "degraded_fallback"
+    with pytest.raises(ValueError):
+        gate.install_replacement_witness("w", replace(witness_panel["w"], contact_free=False), 3)
+    assert gate.missing_witnesses == ("w",)
+    source = gate.install_replacement_witness("w", witness_panel["w"], 3)
+    assert gate.invalidate("w") == set()
+    assert gate.missing_witnesses == () and gate.policy_qualification == "qualified"
+    assert gate.committed is None
+    gate.freeze("fresh", "obs3", 4)
+    assert gate.commit(witness_panel, {"nominal": _deltas("fresh-g")}, _deltas("fresh-v"))
+    restored = _assert_json_round_trip(graph)
+    assert restored.valid("cert:obs3")
+    assert not any(restored.valid(k) for k in ("w", "cert:obs0", "cert:obs1", "cert:new"))
+    assert restored.invalidate(source) == gate.invalidate(source) == {source, "cert:obs3"}
+    assert gate.missing_witnesses == ("w",)
 
 
 def test_rejected_validation_records_all_samples_without_granting_rights(witness_panel):

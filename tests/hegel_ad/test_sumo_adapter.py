@@ -5,15 +5,15 @@ import re
 from dataclasses import asdict, replace
 from functools import partial
 from hashlib import sha256
-from math import inf
+from math import inf, isfinite
 from pathlib import Path
 from unittest.mock import patch
 
 import libsumo as s
 import pytest
 
-from hegel_ad.baselines import BASE, FLAT, HEGEL, METHODS, Calibration, Controller
-from hegel_ad.bicycle2d import CONTROL_DT, candidates
+from hegel_ad.baselines import BASE, HEGEL, METHODS, Calibration, Controller
+from hegel_ad.bicycle2d import CONTROL_DT, LANE_WIDTH, MODES, candidates
 from hegel_ad.contracts import (
     CommandReceipt, CrossBackendAction, EvalTruthRecord, validate_observation_packet,
 )
@@ -22,11 +22,12 @@ from hegel_ad.inheritance import InheritanceGate, predicates
 from hegel_ad.sumo_adapter import (
     DEFAULT_CFG,
     DEFAULT_ROUTE,
-    LANE_WIDTH,
     SumoAction,
     SumoAdapter,
     SumoShiftSpec,
     action_to_sumo,
+    calibrate_sumo,
+    sumo_forecast,
     sumo_map_hashes,
     validate_observation,
 )
@@ -548,10 +549,20 @@ def test_contract_nearest_adjacent_neighbor(lane, dy):
         packet = env.contract_observation()
         assert packet.neighbors[0] == (120.0, 0.0, 0.0, 0.0)
         assert packet.neighbors[1] == pytest.approx((10 - 25.6, dy, 4, 0))
+        assert packet.y + packet.neighbors[1][1] == -lane * LANE_WIDTH
         v.remove("rear")
         env.step(HOLD)
         assert env.contract_observation().neighbors[1] == pytest.approx(
             (v.getLanePosition("front") - v.getLanePosition("ego"), dy, v.getSpeed("front") - 6, 0))
+
+
+def test_contract_third_lane_center():
+    # The Cologne8 test corridor itself has only two lanes.
+    with SumoAdapter(depart_lane=1) as env:
+        third = replace(env.observation, lane_index=2)
+        packet = validate_observation_packet(third.to_contract_dict())
+        assert packet.y == LANE_WIDTH < packet.lane_bounds[1]
+        assert candidates(packet)[0].steer_or_lane == 0.
 
 
 def test_contract_lane_change_and_receipt_reset():
@@ -619,6 +630,23 @@ def calibration():
     return Calibration(training_scale(), dict.fromkeys(GRID, 4.0))
 
 
+@pytest.fixture(scope="module")
+def native_calibration():
+    return calibrate_sumo()
+
+
+def test_native_sumo_calibration(native_calibration):
+    assert native_calibration.active_channels == (0, 1, 3, 7)
+    assert native_calibration.predictor is sumo_forecast
+    assert len(native_calibration.scale) == 9
+    assert native_calibration.thresholds.keys() == GRID.keys()
+    assert all(isfinite(s) and s > 0. for s in native_calibration.scale)
+    assert all(isfinite(q) and q > 0. for q in native_calibration.thresholds.values())
+    # Ticks are not independent calibration units, even across both lanes.
+    short = calibrate_sumo(n_train=1, n_cal=1)
+    assert set(short.thresholds.values()) == {inf}
+
+
 def test_contract_rejects_mismatched_controller_clock_before_actuation(calibration):
     ctrl = Controller(BASE, calibration)
     with SumoAdapter(control_substeps=1) as env:
@@ -632,14 +660,17 @@ def test_contract_rejects_mismatched_controller_clock_before_actuation(calibrati
 
 
 @pytest.mark.parametrize("method", METHODS)
-def test_contract_controller_closed_loop(method, calibration):
-    ctrl = Controller(method, calibration)
-    with SumoAdapter(control_substeps=2) as env:
+@pytest.mark.parametrize("lane", (0, 1))
+@pytest.mark.parametrize("native", (False, True), ids=("bicycle", "sumo"))
+def test_contract_controller_closed_loop(method, lane, native, calibration, native_calibration):
+    ctrl = Controller(method, native_calibration if native else calibration)
+    with SumoAdapter(control_substeps=2, depart_lane=lane) as env:
         start = s.simulation.getTime()
         packet = env.contract_observation()
         assert packet.receipts == ()
         for tick in range(10):
             assert validate_observation_packet(packet).t == tick
+            assert packet.y == (lane - 1) * LANE_WIDTH
             assert len(packet.neighbors) == 1
             assert measurement(packet, dim=9) == packet.ego + (0.,)
             assert packet.lane_max_speed_mps == s.lane.getMaxSpeed(s.vehicle.getLaneID("ego")) > 0
@@ -647,11 +678,9 @@ def test_contract_controller_closed_loop(method, calibration):
             assert packet.next_tls == (True, distance, state)
             decision = ctrl.decide(packet)
             assert all(len(p.y_hat) == 9 and p.y_hat[8] == 0. for p in decision.predictions)
-            if method in (BASE, FLAT, HEGEL):
-                assert decision.path == "path1"
-            if tick == 0:
-                assert decision.path != "undecidable" and not decision.certificate.infeasible_flag
-                assert decision.action.mode != "hard_brake"
+            assert decision.path == "path1" and not decision.certificate.infeasible_flag
+            assert decision.action.mode == "hold" and decision.action.steer_or_lane == 0.
+            assert action_to_sumo(decision.action) == HOLD
             packet, receipt = env.step_contract(decision.action, pre_action=decision.requested)
             assert packet.t == tick + 1 and packet.receipts == (receipt,)
             assert receipt.t == receipt.effective_t == tick
@@ -661,9 +690,85 @@ def test_contract_controller_closed_loop(method, calibration):
             ctrl.observe(packet)
             assert not ctrl.corrupted
             assert ctrl.audit.alarm_t is None
-            assert all(rows[-1][8] == 0. for rows in ctrl.audit.errors.values())
+            assert all(rows[-1][6] == rows[-1][8] == 0. for rows in ctrl.audit.errors.values())
         assert len(ctrl.trace) == 10
         assert s.simulation.getTime() - start == pytest.approx(2.0)
+
+
+def _restrict_mode(packet, mode):
+    """Exercise a specific available maneuver through the regular controller."""
+    assert packet.valid_action_mask[MODES.index(mode)]
+    return replace(packet, valid_action_mask=tuple(m == mode for m in MODES))
+
+
+@pytest.mark.parametrize("lane", (0, 1))
+def test_sumo_native_braking_and_stopping(native_calibration, lane):
+    ctrl = Controller(HEGEL, native_calibration)
+    modes = ("mild_brake",) * 2 + ("hard_brake",) * 6
+    with SumoAdapter(depart_lane=lane, control_substeps=2) as env:
+        packet = _restrict_mode(env.contract_observation(), modes[0])
+        for i, mode in enumerate(modes):
+            before = packet.vx
+            decision = ctrl.decide(packet)
+            assert decision.action.mode == mode
+            assert decision.action.steer_or_lane == 0.
+            packet, receipt = env.step_contract(decision.action, pre_action=decision.requested)
+            assert receipt.status == "accepted"
+            expected = max(0., before + CONTROL_DT * decision.action.accel_mps2)
+            assert packet.vx == pytest.approx(expected)
+            assert packet.a_meas == pytest.approx(decision.predictions[0].y_hat[7])
+            if i + 1 < len(modes):
+                packet = _restrict_mode(packet, modes[i + 1])
+            ctrl.observe(packet)
+            assert not ctrl.corrupted and ctrl.audit.alarm_t is None
+        assert packet.vx == packet.a_meas == 0.
+        result = replay(ctrl.trace, native_calibration.scale, native_calibration.thresholds,
+                        active_channels=native_calibration.active_channels,
+                        predictor=native_calibration.predictor)
+        assert "nominal" in result.compatible
+
+
+@pytest.mark.parametrize("lane, mode", [(0, "left"), (1, "right")])
+def test_sumo_native_discrete_lane_change(native_calibration, lane, mode):
+    ctrl = Controller(HEGEL, native_calibration)
+    with SumoAdapter(depart_lane=lane, control_substeps=2) as env:
+        packet = _restrict_mode(env.contract_observation(), mode)
+        assert packet.y == (lane - 1) * LANE_WIDTH
+        change = ctrl.decide(packet)
+        assert change.action.mode == mode and change.action.steer_or_lane != 0.
+        packet, receipt = env.step_contract(change.action, pre_action=change.requested)
+        assert receipt.status == "accepted" and env.observation.lane_index == 1 - lane
+        assert packet.y == -lane * LANE_WIDTH == change.predictions[0].y_hat[1]
+        ctrl.observe(packet)
+        assert not ctrl.corrupted and ctrl.audit.alarm_t is None
+        assert ctrl.audit.errors["nominal"][-1][6] == 0.
+        hold = ctrl.decide(packet)
+        assert hold.action.mode == "hold" and hold.action.steer_or_lane == 0.
+        packet, _ = env.step_contract(hold.action)
+        ctrl.observe(packet)
+        assert packet.y == -lane * LANE_WIDTH and ctrl.audit.alarm_t is None
+
+
+def test_sumo_native_mask_and_longitudinal_alarm(native_calibration):
+    ctrl = Controller(BASE, native_calibration)
+    shift = SumoShiftSpec("adapter_ego", brake_lag_steps=2)
+    with SumoAdapter(control_substeps=2, shift=shift) as env:
+        hold = ctrl.decide(env.contract_observation())
+        packet, _ = env.step_contract(hold.action)
+        # Perturb the unobserved placeholders only. The longitudinal audit
+        # must still detect the delayed response to the next brake command.
+        packet = replace(packet, psi=.1, vy=.2, r=.3, delta_meas=.4)
+        packet = _restrict_mode(packet, "hard_brake")
+        ctrl.observe(packet)
+        assert all(ctrl.audit.errors["nominal"][-1][j] == 0. for j in (2, 4, 5, 6, 8))
+        assert ctrl.audit.alarm_t is None
+        brake = ctrl.decide(packet)
+        assert brake.action.mode == "hard_brake"
+        packet, _ = env.step_contract(brake.action)
+        ctrl.observe(packet)
+        assert packet.a_meas == 0. and ctrl.audit.alarm_t == 2
+        assert ctrl.audit.earliest_divergence.channel in (0, 3, 7)
+        assert ctrl.decide(packet).path == "path3"
 
 
 def test_contract_adjacent_channel_entry_and_exit(calibration):

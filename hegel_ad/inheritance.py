@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import math
 from collections import Counter
-from copy import deepcopy
-from dataclasses import dataclass, fields, replace
+from dataclasses import asdict, dataclass, fields, replace
 from decimal import Decimal, ROUND_FLOOR, localcontext
 from fractions import Fraction
+from hashlib import sha256
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Callable, Generic, Iterable, Mapping, TypeVar
 
@@ -170,6 +171,27 @@ class _EvidenceLog(tuple):
     validations: Mapping[str, ValidationLedger]
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _ValidatedCertificate(EvidenceNode):
+    """The binding travels with the node even in a plain tuple of evidence."""
+
+    validation_digest: str
+    accepted: bool
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _WitnessRoot(EvidenceNode):
+    """Distinguish baseline evidence from spent samples, even before the first test."""
+
+    witness_id: str
+
+    def __post_init__(self):
+        EvidenceNode.__post_init__(self)
+        if (self.kind != "val" or self.status != "active"
+                or type(self.witness_id) is not str or not self.witness_id):
+            raise ValueError("invalid witness root")
+
+
 class DependencyGraph:
     """Parent-first insertion enforces a DAG and a causal evidence clock."""
 
@@ -211,7 +233,7 @@ class DependencyGraph:
     @property
     def validation_log(self) -> Mapping[str, ValidationLedger]:
         """Detached original tests for replay, including unsuccessful attempts."""
-        return deepcopy(self._validations)
+        return self._validations.copy()
 
     @property
     def validation_ledgers(self) -> Mapping[str, ValidationLedger]:
@@ -220,37 +242,63 @@ class DependencyGraph:
 
     def _link_validation(self, ledger: ValidationLedger) -> None:
         self._validations[ledger.cert_id] = ledger
-        for source in ledger.val_ids | ledger.witness_ids:
+        for source in ledger.val_ids | ledger.evidence_ids:
             self._validation_users.setdefault(source, set()).add(ledger.cert_id)
+
+    def _witness_root(self, witness_id: str, source: str) -> EvidenceNode:
+        node = self._nodes.get(source)
+        if (node is None or node.kind not in ("val", "obs") or node.status != "active"
+                or getattr(node, "witness_id", source) != witness_id
+                or any(source not in self._validations[k].evidence_ids
+                       for k in self._validation_users.get(source, ()))):
+            raise ValueError("invalid witness provenance")
+        return node
+
+    def _require_witness(self, w: str) -> int:
+        """Declare a dedicated witness, including roots supplied before the gate."""
+        if w not in self._nodes:
+            self.add(_WitnessRoot(w, "val", 0, witness_id=w))
+        if not self.valid(w):
+            raise ValueError("baseline requires active witness roots")
+        node = self._witness_root(w, w)
+        if node.kind == "val" and not isinstance(node, _WitnessRoot):
+            self._nodes[w] = _WitnessRoot(**asdict(node), witness_id=w)
+        return node.valid_from_t
+
+    def _check_witnesses(self, ledger: ValidationLedger) -> None:
+        t = self._nodes[ledger.cert_id].valid_from_t
+        for w, source in ledger.witness_sources.items():
+            if self._witness_root(w, source).valid_from_t > t:
+                raise ValueError("future witness evidence")
 
     def register_certificate_validation(self, ledger: ValidationLedger) -> bool:
         """Bind the original test once. Only a successful test can activate a cert."""
         cert = ledger.cert_id
         if (not self.valid(cert) or self[cert].kind != "cert" or cert in self._validations):
             raise ValueError("need a live certificate without a prior validation")
-        samples, t = ledger.val_ids, self[cert].valid_from_t
+        ledger.check_manifest()
+        node = self._nodes[cert]
+        samples, t = ledger.val_ids, node.valid_from_t
         if samples.intersection(self._nodes):
             raise ValueError("validation streams must be fresh")
-        for source in ledger.witness_ids:
-            node = self._nodes.get(source)
-            if (node is None or node.kind not in ("val", "obs") or node.status != "active"
-                    or node.valid_from_t > t):
-                raise ValueError("invalid witness provenance")
+        self._check_witnesses(ledger)
         # Evaluate before publishing evidence so malformed deltas cannot leave
         # orphan nodes. Well-formed rejections still spend all their samples.
-        accepted = ledger.admits() and all(self.valid(w) for w in ledger.witness_ids)
+        accepted = ledger.admits() and all(self.valid(w) for w in ledger.evidence_ids)
+        self._nodes[cert] = _ValidatedCertificate(
+            **asdict(node), validation_digest=ledger.digest(accepted), accepted=accepted)
         for source in sorted(samples):
             self.add(EvidenceNode(source, "val", t))
-        self._link_validation(deepcopy(ledger))
+        self._link_validation(ledger)
         if not accepted:
-            self.invalidate(cert)
+            self._revoke(cert)
         return accepted
 
     @property
     def validation_edges(self) -> tuple[DependencyEdge, ...]:
         return tuple(DependencyEdge(source, cert)
                      for cert, ledger in self._validations.items()
-                     for source in sorted(ledger.val_ids | ledger.witness_ids))
+                     for source in sorted(ledger.val_ids | ledger.evidence_ids))
 
     @property
     def edges(self) -> tuple[DependencyEdge, ...]:
@@ -263,13 +311,23 @@ class DependencyGraph:
 
     def __getitem__(self, node_id: str) -> EvidenceNode:
         node = self._nodes[node_id]
-        return replace(node, status="revoked") if node_id in self._revoked else node
+        # Keep the public evidence view independent of the private log bindings.
+        if type(node) is EvidenceNode and node_id not in self._revoked:
+            return node
+        status = "revoked" if node_id in self._revoked else node.status
+        return EvidenceNode(node.node_id, node.kind, node.valid_from_t, node.provenance_ids, status)
 
     def live(self) -> dict[str, EvidenceNode]:
-        return {k: v for k, v in self._nodes.items() if self.valid(k)}
+        return {k: self[k] for k in self._nodes if self.valid(k)}
 
     def invalidate(self, root_id: str) -> set[str]:
+        # Unknown IDs reserve nothing. A repeated notice changes no state either.
+        if not self.valid(root_id):
+            return set()
         self._revocation_log.append(root_id)
+        return self._revoke(root_id)
+
+    def _revoke(self, root_id: str) -> set[str]:
         pending = [root_id]
         removed = set()
         while pending:
@@ -292,36 +350,79 @@ class DependencyGraph:
         if validations is None:
             validations = getattr(log, "validations", None)
         nodes = tuple(log)
+        certs = {n.node_id: n for n in nodes if isinstance(n, _ValidatedCertificate)}
+        val_ids = {n.node_id for n in nodes if n.kind == "val"}
         if validations is None:
-            if any(n.kind == "val" for n in nodes) and any(n.kind == "cert" for n in nodes):
+            if certs or val_ids:
                 raise ValueError("pass validations=graph.validation_log when replaying "
                                  "converted logs containing validation evidence")
             validations = {}
+        if not isinstance(validations, Mapping) or validations.keys() != certs.keys():
+            raise ValueError("validation mapping must match exactly the validated certificates")
+        if (certs or val_ids) and any(n.kind == "cert" and n.status == "active"
+                                     and n.node_id not in certs for n in nodes):
+            raise ValueError("unbound active certificate in validation log")
+
         graph = cls()
-        # Validation roots are logged *after* the provisional certificate.
-        roots = {n.node_id: n for n in nodes if n.kind in ("val", "obs") and n.status == "active"}
         for node in nodes:
-            if not all(graph.valid(p) for p in node.provenance_ids):
-                continue
             graph.add(node)
-            if node.node_id in validations:
-                original = validations[node.node_id]
-                if original.cert_id != node.node_id or node.kind != "cert":
-                    raise ValueError("mismatched certificate validation")
-                ledger = original.surviving(
-                    lambda k: k in roots and roots[k].valid_from_t <= node.valid_from_t
-                    and (roots[k].kind == "val" or k in original.baseline))
-                graph._link_validation(ledger)
-                # Retain unsuccessful attempts for audit without granting planning rights.
-                if node.status != "active" or not ledger.admits():
-                    graph._revoked.add(node.node_id)
+        # Samples are published after the candidate. Never silently shrink a
+        # malformed original ledger into a potentially more favorable test.
+        samples = set()
+        witnesses = {n.node_id for n in nodes if isinstance(n, _WitnessRoot)}
+        for key, node in certs.items():
+            ledger = validations[key]
+            if (node.kind != "cert" or type(node.accepted) is not bool
+                    or type(ledger) is not ValidationLedger or ledger.cert_id != key):
+                raise ValueError("mismatched certificate validation")
+            ledger.check_manifest()
+            if node.validation_digest != ledger.digest(node.accepted):
+                raise ValueError("validation manifest mismatch")
+            graph._check_witnesses(ledger)
+            witnesses.update(ledger.evidence_ids)
+            for source in ledger.val_ids:
+                root = graph._nodes.get(source)
+                if (source in samples or root is None or root.kind != "val"
+                        or root.status != "active" or root.valid_from_t != node.valid_from_t):
+                    raise ValueError("missing, invalid or reused validation sample")
+                samples.add(source)
+            graph._link_validation(ledger)
+            if not node.accepted:
+                graph._revoke(key)
+            elif not ledger.admits():
+                raise ValueError("accepted certificate fails its original test")
+        if samples & witnesses or val_ids - witnesses != samples:
+            raise ValueError("unexpected validation evidence")
         # A later withdrawal can improve the bound, but cannot undo a revocation.
         for item in removed:
             graph.invalidate(item)
         return graph
 
+    def to_serialized(self) -> dict:
+        """JSON primitives only. Keep original outcomes separate from withdrawals."""
+        return dict(log=[dict(asdict(n), provenance_ids=list(n.provenance_ids)) for n in self.log],
+                    validations={k: v.to_serialized() for k, v in self._validations.items()},
+                    revocation_log=list(self.revocation_log))
+
+    @classmethod
+    def from_serialized(cls, data: dict) -> DependencyGraph:
+        try:
+            nodes = []
+            for row in data["log"]:
+                kind = (_ValidatedCertificate if "validation_digest" in row else
+                        _WitnessRoot if "witness_id" in row else EvidenceNode)
+                nodes.append(kind(**dict(row, provenance_ids=tuple(row["provenance_ids"]))))
+            tests = {k: ValidationLedger.from_serialized(v)
+                     for k, v in data["validations"].items()}
+            graph = cls.replay(nodes, data["revocation_log"], validations=tests)
+            if graph.to_serialized() != data:
+                raise ValueError("inconsistent evidence log or withdrawal history")
+            return graph
+        except (AttributeError, KeyError, TypeError, OverflowError) as exc:
+            raise ValueError("malformed serialized evidence") from exc
+
     def _activate(self, node_id: str) -> None:
-        node = self[node_id]
+        node = self._nodes[node_id]
         if not self.valid(node_id) or any(self[p].status != "active" for p in node.provenance_ids):
             raise ValueError("inactive provenance")
         self._nodes[node_id] = replace(node, status="active")
@@ -343,14 +444,88 @@ class ValidationLedger:
     """Independent samples and the original test to repeat on withdrawal."""
 
     cert_id: str
-    group_deltas: dict[str, dict[str, float]]
-    target_deltas: dict[str, float]
+    group_deltas: Mapping[str, Mapping[str, float]]
+    target_deltas: Mapping[str, float]
     per_bound_alpha: float
-    baseline: dict[str, PredicateVector]
-    witnesses: dict[str, PredicateVector]
+    baseline: Witnesses
+    witnesses: Witnesses
     dependency_valid: bool
     bound: str
-    inv_alpha: Fraction | None = None
+    inv_alpha: Fraction
+    witness_sources: Mapping[str, str] | None = None
+
+    def __post_init__(self):
+        # A frozen dataclass alone still aliases mutable input dictionaries.
+        if self.witness_sources is None:
+            object.__setattr__(self, "witness_sources", {w: w for w in self.baseline})
+        groups = {g: MappingProxyType(dict(rows)) for g, rows in self.group_deltas.items()}
+        object.__setattr__(self, "group_deltas", MappingProxyType(groups))
+        for key in ("target_deltas", "baseline", "witnesses", "witness_sources"):
+            object.__setattr__(self, key, MappingProxyType(dict(getattr(self, key))))
+
+    def __deepcopy__(self, memo):
+        return self  # immutable down to the predicate vectors and scalar deltas
+
+    def __reduce__(self):
+        # The H2 process pool transfers entire libraries. Mapping proxies
+        # cannot be pickled directly, so rebuild them from the same JSON data.
+        return type(self).from_serialized, (self.to_serialized(),)
+
+    def check_manifest(self) -> None:
+        """Validate the original test, never a post-withdrawal subset."""
+        if (type(self.bound) is not str or self.bound not in ("mixture_martingale", "hoeffding")
+                or type(self.dependency_valid) is not bool
+                or type(self.inv_alpha) is not Fraction or self.inv_alpha <= 1
+                or type(self.per_bound_alpha) is not float
+                or not 0 < self.per_bound_alpha == float(1 / self.inv_alpha) < 1):
+            raise ValueError("invalid validation bound or alpha")
+        # A candidate can fail by omitting a required witness. Preserve its
+        # submitted panel exactly, alongside the complete required panel.
+        if (self.witness_ids != self.witness_sources.keys()
+                or any(type(s) is not str or not s for s in self.witness_sources.values())
+                or len(self.evidence_ids) != len(self.witness_ids)
+                or any(type(v) is not PredicateVector for panel in (self.baseline, self.witnesses)
+                       for v in panel.values())):
+            raise ValueError("incomplete witness manifest")
+        if any(type(k) is not str or not k for k in (
+                self.cert_id, *self.group_deltas, *self.baseline, *self.witnesses)):
+            raise ValueError("invalid validation ID")
+        used = self.evidence_ids | self.witness_ids
+        for sample in (*self.group_deltas.values(), self.target_deltas):
+            if used.intersection(sample) or any(type(k) is not str or not k for k in sample):
+                raise ValueError("invalid or reused validation stream")
+            if any(type(d) not in (int, float) or not -1 <= d <= 1 for d in sample.values()):
+                raise ValueError("invalid paired utility difference")
+            used.update(sample)
+
+    def to_serialized(self) -> dict:
+        return dict(cert_id=self.cert_id, per_bound_alpha=self.per_bound_alpha,
+                    inv_alpha=[self.inv_alpha.numerator, self.inv_alpha.denominator],
+                    bound=self.bound, dependency_valid=self.dependency_valid,
+                    group_deltas={g: dict(rows) for g, rows in self.group_deltas.items()},
+                    target_deltas=dict(self.target_deltas),
+                    baseline={k: asdict(v) for k, v in self.baseline.items()},
+                    witnesses={k: asdict(v) for k, v in self.witnesses.items()},
+                    witness_sources=dict(self.witness_sources))
+
+    @classmethod
+    def from_serialized(cls, data: dict) -> ValidationLedger:
+        row = data.copy()
+        n, d = row["inv_alpha"]
+        if type(n) is not int or type(d) is not int or d <= 0 or math.gcd(n, d) != 1:
+            raise ValueError("invalid rational reciprocal")
+        row["inv_alpha"] = Fraction(n, d)
+        for key in ("baseline", "witnesses"):
+            row[key] = {w: PredicateVector(**bits) for w, bits in row[key].items()}
+        ledger = cls(**row)
+        if ledger.to_serialized() != data:
+            raise ValueError("incomplete validation record")
+        return ledger
+
+    def digest(self, accepted: bool) -> str:
+        """Bind the full original test and outcome independently of mapping order."""
+        wire = json.dumps([self.to_serialized(), accepted], sort_keys=True, allow_nan=False)
+        return sha256(wire.encode()).hexdigest()
 
     @property
     def val_ids(self) -> set[str]:
@@ -360,8 +535,12 @@ class ValidationLedger:
     def witness_ids(self) -> set[str]:
         return set(self.baseline)
 
+    @property
+    def evidence_ids(self) -> set[str]:
+        return set(self.witness_sources.values())
+
     def uses(self, source: str) -> bool:
-        return (source in self.baseline or source in self.target_deltas
+        return (source in self.evidence_ids or source in self.target_deltas
                 or any(source in sample for sample in self.group_deltas.values()))
 
     def admits(self) -> bool:
@@ -382,7 +561,8 @@ class ValidationLedger:
 
         # Retain the full obligation. Losing a required witness now fails the
         # exact panel match in admit(), even if every numerical bound passes.
-        return replace(self, baseline=self.baseline.copy(), witnesses=keep(self.witnesses),
+        panel = {w: v for w, v in self.witnesses.items() if valid(self.witness_sources.get(w, w))}
+        return replace(self, witnesses=panel,
                        group_deltas={g: keep(s) for g, s in self.group_deltas.items()},
                        target_deltas=keep(self.target_deltas))
 
@@ -421,20 +601,20 @@ class InheritanceGate(Generic[P]):
         self._allow_rebuild = allow_rebuild
         self._plan = _ValidationPlan(bound, max_attempts)
         self._commit_attempts = 0
-        self._initial_baseline = dict(baseline or {})
-        self._baseline = self._initial_baseline.copy()
+        self._fallback_witnesses = dict(baseline or {})
+        self._baseline = self._fallback_witnesses.copy()
+        self._witness_sources = {w: w for w in self._baseline}
+        self._witness_times = dict.fromkeys(self._baseline, 0)
         self._groups = frozenset(groups)
         self._used = set(self._baseline)
         self._history: list[Proposal[P]] = []
         self._pending: Proposal[P] | None = None
+        self._pending_t = 0
         self._flat_validations: dict[str, ValidationLedger] = {}
         self._flat_withdrawn: set[str] = set()
         if graph is not None:
             for w in self._baseline:
-                if w not in graph._nodes:
-                    graph.add(EvidenceNode(w, "val", 0))
-                elif graph[w].kind not in ("val", "obs") or graph[w].status != "active":
-                    raise ValueError("baseline requires active witness roots")
+                self._witness_times[w] = graph._require_witness(w)
 
     @property
     def bound(self) -> str:
@@ -462,17 +642,53 @@ class InheritanceGate(Generic[P]):
     def knows_source(self, key: str) -> bool:
         if self.graph is not None:
             return self.graph.valid(key)
-        return key in self._baseline or any(v.uses(key) for v in self._flat_validations.values())
+        return (key in self._witness_sources.values()
+                or any(v.uses(key) for v in self._flat_validations.values()))
 
     @property
     def baseline(self) -> Witnesses:
         return MappingProxyType(self._baseline)
 
     @property
+    def _missing_witnesses(self) -> set[str]:
+        # Direct graph withdrawals and replay can bypass gate.invalidate().
+        valid = self.graph.valid if self.graph is not None else self._flat_source_valid
+        return {w for w, source in self._witness_sources.items() if not valid(source)}
+
+    @property
+    def missing_witnesses(self) -> tuple[str, ...]:
+        return tuple(sorted(self._missing_witnesses))
+
+    def install_replacement_witness(self, witness_id: str, predicates_vec: PredicateVector,
+                                    t: int) -> str:
+        """Record a fresh evaluation of the fallback and return its revocable source ID.
+
+        The logical obligation survives. Old tests keep their original evidence IDs
+        and cannot regain validity through the replacement.
+        """
+        if (witness_id not in self._missing_witnesses
+                or type(t) is not int or t < self._witness_times[witness_id]
+                or type(predicates_vec) is not PredicateVector
+                or self._baseline[witness_id].union(predicates_vec) != predicates_vec):
+            raise ValueError("need fresh evidence satisfying a missing witness obligation")
+        index = 1
+        source = f"witness:{witness_id}:{index}"
+        while not self.support_available(source):
+            index += 1
+            source = f"witness:{witness_id}:{index}"
+        if self.graph is not None:
+            self.graph.add(_WitnessRoot(source, "val", t, witness_id=witness_id))
+        self._used.add(source)
+        self._witness_sources[witness_id] = source
+        self._witness_times[witness_id] = t
+        self._fallback_witnesses[witness_id] = predicates_vec
+        return source
+
+    @property
     def outstanding_obligations(self) -> dict[str, tuple[str, ...]]:
         current = self.committed
         records = self.graph._validations if self.graph is not None else self._flat_validations
-        panel = records[current.cert_id].witnesses if current else self._initial_baseline
+        panel = records[current.cert_id].witnesses if current else self._fallback_witnesses
         missing = {}
         for w, required in self._baseline.items():
             lost = tuple(f.name for f in fields(required)
@@ -483,7 +699,8 @@ class InheritanceGate(Generic[P]):
 
     @property
     def policy_qualification(self) -> str:
-        return "degraded_fallback" if self.outstanding_obligations else "qualified"
+        return ("degraded_fallback" if self.missing_witnesses or self.outstanding_obligations
+                else "qualified")
 
     def _valid(self, proposal: Proposal[P]) -> bool:
         return self.graph is None or self.graph.valid(proposal.cert_id)
@@ -547,6 +764,9 @@ class InheritanceGate(Generic[P]):
         elif dependencies or raw_obs_ids:
             raise ValueError("flat model pool has no dependency edges")
         self._used.add(support_id)
+        # This clock belongs to the gate. Equivalent proposals can arise at
+        # different stream times when one history includes withdrawn support.
+        self._pending_t = t
         self._pending = Proposal(payload, support_id, "provisional", cert)
         return self._pending
 
@@ -559,6 +779,8 @@ class InheritanceGate(Generic[P]):
         pending, self._pending = self.provisional, None
         if not alpha or pending is None or group_deltas.keys() != self._groups:
             return False
+        if any(t > self._pending_t for t in self._witness_times.values()):
+            raise ValueError("future witness evidence")
         streams = set(target_deltas)
         for sample in group_deltas.values():
             if streams.intersection(sample):
@@ -570,16 +792,17 @@ class InheritanceGate(Generic[P]):
             return False
         self._used.update(streams)
         cert = pending.cert_id
-        ledger = ValidationLedger(cert, {g: dict(s) for g, s in group_deltas.items()},
-                                  dict(target_deltas), alpha, self._baseline.copy(),
-                                  dict(witnesses), dependency_valid, self.bound, inv_alpha=inv_alpha)
+        ledger = ValidationLedger(cert, group_deltas, target_deltas, alpha, self._baseline,
+                                  witnesses, dependency_valid, self.bound, inv_alpha,
+                                  self._witness_sources)
         if self.graph is not None:
             if not self.graph.register_certificate_validation(ledger):
                 return False
             for prefix in ("law", "memo", "cert"):
                 self.graph._activate(f"{prefix}:{pending.support_id}")
         else:
-            accepted = ledger.admits() and ledger.witness_ids.isdisjoint(self._flat_withdrawn)
+            ledger.check_manifest()
+            accepted = ledger.admits() and not self.missing_witnesses
             self._flat_validations[cert] = ledger
             if not accepted:
                 return False
