@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from copy import copy, deepcopy
 from dataclasses import dataclass, field
+from functools import partial
 import hashlib
 import json
+from types import CellType, FunctionType, MethodType
 from typing import Any, Callable, Literal, Mapping, Optional, Sequence
 
 RoutingDecision = Literal["IN_SUPPORT", "OUT_OF_SUPPORT", "REFUTED"]
@@ -34,6 +37,12 @@ FORBIDDEN_PUBLIC_KEYS: frozenset[str] = frozenset(
 def canonical_sha256(payload: Any) -> str:
     """Compute deterministic SHA-256 hex digest over canonical JSON serialization."""
     serialized = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+
+
+def challenge_sha256(payload: Any) -> str:
+    """Safety identities accept only JSON data, never a stringified object."""
+    serialized = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
     return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
 
 
@@ -575,6 +584,96 @@ class CostLedgerEntry:
             raise ValueError("cpu_sec and wall_sec must be non-negative")
 
 
+def _snapshot_challenge(cases, verifier):
+    """Detach the rows and any verifier bindings to those same containers.
+
+    A deepcopy of a Python function leaves its closure intact. Rebind just
+    the challenge data, preserving unrelated state such as an outage flag,
+    call logs and counters.
+    """
+    snapshot = deepcopy(tuple(cases))
+    if not cases or verifier is None:
+        return snapshot, verifier
+
+    def containers(source, frozen):
+        if isinstance(source, (tuple, list, dict)):
+            yield source, frozen
+            for key in source if isinstance(source, dict) else range(len(source)):
+                yield from containers(source[key], frozen[key])
+
+    aliases = tuple(containers(cases, snapshot))
+
+    def direct(value):
+        for original, frozen in aliases:
+            if value is original:
+                return frozen
+        return value
+
+    def bind(value):
+        bound = direct(value)
+        # A verifier may pack the same rows into its own tuple or list.
+        if bound is value and isinstance(value, (tuple, list)) and any(
+                direct(row) is not row for row in value):
+            return type(value)(map(direct, value))
+        return bound
+
+    def rebind(check):
+        if isinstance(check, FunctionType):
+            cells = check.__closure__ or ()
+            bound = []
+            for cell in cells:
+                try:
+                    value = cell.cell_contents
+                except ValueError:  # Empty closure cell
+                    bound.append(cell)
+                    continue
+                new = bind(value)
+                bound.append(cell if new is value else CellType(new))
+            defaults = check.__defaults__ or ()
+            keywords = check.__kwdefaults__ or {}
+            namespace = check.__globals__
+            replacements = {}
+            for name in check.__code__.co_names:
+                if name in namespace:
+                    value = namespace[name]
+                    new = bind(value)
+                    if new is not value:
+                        replacements[name] = new
+            if (not replacements and all(a is b for a, b in zip(cells, bound))
+                    and all(bind(v) is v for v in (*defaults, *keywords.values()))):
+                return check
+            if replacements:
+                namespace = {**namespace, **replacements}
+            clone = FunctionType(check.__code__, namespace, check.__name__,
+                                 tuple(map(bind, defaults)), tuple(bound) or None)
+            clone.__kwdefaults__ = {k: bind(v) for k, v in keywords.items()}
+            clone.__dict__.update(vars(check))
+            return clone
+        if isinstance(check, MethodType):
+            owner = rebind(check.__self__)
+            return check if owner is check.__self__ else MethodType(check.__func__, owner)
+        if isinstance(check, partial):
+            func = rebind(check.func)
+            if func is check.func and all(bind(v) is v for v in (*check.args, *check.keywords.values())):
+                return check
+            clone = partial(func, *map(bind, check.args),
+                            **{k: bind(v) for k, v in check.keywords.items()})
+            clone.__dict__.update(vars(check))
+            return clone
+        # Suite verifiers wrap the case-bound function as their primary
+        # check. Callable objects may also store the cases directly.
+        clone = check
+        for name, value in getattr(check, "__dict__", {}).items():
+            new = rebind(value) if isinstance(value, (FunctionType, partial)) else bind(value)
+            if new is not value:
+                if clone is check:
+                    clone = copy(check)
+                object.__setattr__(clone, name, new)
+        return clone
+
+    return snapshot, rebind(verifier)
+
+
 @dataclass(frozen=True)
 class EpisodePublicView:
     """Strictly sanitized public view passed to online agents and proposers (ZERO hidden metadata)."""
@@ -599,16 +698,34 @@ class EpisodePublicView:
 
     # Only a public interface contract may authorize projection of presence-only metadata.
     ignorable_context_keys: frozenset[str] = frozenset()
+    # Public, partition-specific revisions. Unversioned checks retain their
+    # full challenge content and are replayed even on repeated observations.
+    verifier_versions: tuple[tuple[str, str], ...] = ()
+    # Explicit coverage of older named revisions on the very same challenge.
+    supersedes_verifier_versions: tuple[tuple[str, str], ...] = ()
 
     def __post_init__(self) -> None:
         ignored = frozenset(self.ignorable_context_keys)
         if ignored & FORBIDDEN_PUBLIC_KEYS or not all(isinstance(k, str) and k for k in ignored):
             raise ValueError("Invalid public metadata declaration")
         object.__setattr__(self, "ignorable_context_keys", ignored)
+        versions = dict(self.verifier_versions)
+        if (len(versions) != len(self.verifier_versions)
+                or versions.keys() - {"training", "validation", "twin"}
+                or any(not isinstance(v, str) or not v for v in versions.values())):
+            raise ValueError("Invalid public verifier versions")
+        object.__setattr__(self, "verifier_versions", tuple(sorted(versions.items())))
+        supersedes = tuple((p, v) for p, v in self.supersedes_verifier_versions)
+        if any(p not in versions or not isinstance(v, str) or not v for p, v in supersedes):
+            raise ValueError("Supersession requires named public verifier versions")
+        object.__setattr__(self, "supersedes_verifier_versions", supersedes)
         object.__setattr__(self, "observable_contexts", tuple(self.observable_contexts))
-        object.__setattr__(self, "public_train_cases", tuple(self.public_train_cases))
-        object.__setattr__(self, "public_val_slices", tuple(self.public_val_slices))
-        object.__setattr__(self, "feasible_twin_cases", tuple(self.feasible_twin_cases))
+        for name, callback in (("public_train_cases", "public_verifier"),
+                               ("public_val_slices", "val_slice_verifier"),
+                               ("feasible_twin_cases", "twin_verifier")):
+            cases, verify = _snapshot_challenge(getattr(self, name), getattr(self, callback))
+            object.__setattr__(self, name, cases)
+            object.__setattr__(self, callback, verify)
         object.__setattr__(self, "twin_contexts", tuple(self.twin_contexts))
         object.__setattr__(self, "component_interfaces", tuple(self.component_interfaces))
         object.__setattr__(self, "seed_components", tuple(self.seed_components))
@@ -667,6 +784,30 @@ def operational_payload(case: Any) -> Any:
             if key in case:
                 return normalize(case[key])
     return normalize(case)
+
+
+@dataclass(frozen=True)
+class OnlineResult:
+    """Frozen public decision. A private evaluator must check the payload at use."""
+
+    components: dict[str, str]
+    routing_decision: RoutingDecision
+    public_verdict: VerifierVerdict
+    used_fallback_or_probe: bool
+    active_node_count: int
+    preserved_node_count: int
+    revoked_node_count: int
+    withdrawal_count: int
+    cost_entry: CostLedgerEntry
+    chosen_action: ChosenAction = "retained_reuse"
+    previously_verified_artifact: bool = False
+    execution_authorized: bool = field(default=None)
+
+    def __post_init__(self) -> None:
+        if self.execution_authorized is None:
+            object.__setattr__(self, "execution_authorized",
+                               bool(self.components) and self.chosen_action != "abstain"
+                               and (self.public_verdict.safety_verified or self.public_verdict.is_infra_error))
 
 
 @dataclass(frozen=True)

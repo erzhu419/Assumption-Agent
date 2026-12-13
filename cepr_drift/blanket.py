@@ -234,6 +234,26 @@ def extract_resource_incidence_edges(
     return tuple(sorted(edges))
 
 
+def dependency_closure(roots: Iterable[str], edges: Iterable[tuple[str, str]]) -> frozenset[str]:
+    """Close a historical read set over both providers and consumers.
+
+    Resource vertices may connect two components without being components
+    themselves. Keep them until the fixed point is reached.
+    """
+    adjacent: dict[str, set[str]] = {}
+    for left, right in edges:
+        adjacent.setdefault(left, set()).add(right)
+        adjacent.setdefault(right, set()).add(left)
+    reached = set(roots)
+    pending = list(reached)
+    while pending:
+        for other in adjacent.get(pending.pop(), ()):
+            if other not in reached:
+                reached.add(other)
+                pending.append(other)
+    return frozenset(reached)
+
+
 def compute_dependency_blanket(
     touched_components: Iterable[str],
     all_components: Iterable[str],

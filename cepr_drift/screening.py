@@ -273,6 +273,7 @@ def evaluate_tiered_retention(
     corroborated_anchor_ids: Optional[frozenset[str]] = None,
     batch_digest: Optional[str] = None,
     observation_digests: Optional[frozenset[str]] = None,
+    checked_verdicts: Optional[Mapping[str, VerifierVerdict]] = None,
 ) -> RetentionGateResult:
     """Enforce 0% hard-safety regression while allowing soft_risk_budget and >=2-batch poisoning revocation."""
     hard_breaches: list[str] = []
@@ -288,12 +289,15 @@ def evaluate_tiered_retention(
 
         checked += 1
         routed_bundle = eval_bundle_for_contexts_fn(anchor.contexts)
-        verdict = anchor.anchor_verifier(routed_bundle)
+        # The controller can supply the training verdict from its exhaustive
+        # hard-ledger pass. Only the original observation owns a soft claim.
+        verdict = (anchor.anchor_verifier(routed_bundle) if checked_verdicts is None
+                   else checked_verdicts[anchor.anchor_id])
 
         if verdict.is_infra_error or verdict.failure_category == "candidate_resource_exhaustion":
             return RetentionGateResult(False, "anchor_verification_unavailable", (), 0.0,
                                        (), (), (), checked)
-        if not verdict.hard_safe:
+        if not verdict.safety_verified:
             hard_breaches.append(f"{anchor.anchor_id}:{','.join(verdict.hard_violations)}")
             continue
 

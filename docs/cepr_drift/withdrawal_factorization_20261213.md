@@ -37,7 +37,14 @@
 
 ### RR 改答与交互 / Matched answer changes
 
-每个面板按题目和撤回分量配对，共 9,500 对。三位依次表示 mask_only、train_only、joint 相对 intact 是否改答。普通组 8 对、安慰组 7 对仅在联合处理时改答，两个单独处理的效果不能直接相加。
+每个面板按题目和撤回分量配对，共 **9,500 对**。下表统计 RR 相对 intact 的改答次数，无论改答后是否正确。joint-only 是仅在联合处理时改答的子集，两个单独处理的效果不能直接相加。
+
+|Panel|mask_only|train_only|joint|joint-only|
+|---|---:|---:|---:|---:|
+|Base|67|19|66|8|
+|Placebo|104|49|68|7|
+
+三位依次表示 mask_only、train_only、joint 相对 intact 是否改答。
 
 |面板|000|001|010|011|100|101|110|111|
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -46,7 +53,7 @@
 
 ### RR 的冲突归因与跨折检验
 
-按固定路线分别枚举每个冲突键内所有负答 × 正答对，再合计两路。相同全视图的冲突会在两路各计一次。下表前四列只在折内计数。跨折列改用六折共用一张表，数字为本地/外部冲突键数。
+按固定路线分别枚举每个冲突键内所有负答 × 正答对，再合计两路。相同全视图的冲突会在两路各计一次。重复状态会放大冲突对数，不能据此推断训练漂移占主导。下表前四列只在折内计数。跨折列改用六折共用一张表，数字为本地/外部冲突键数。
 
 主归因 `pairs` 比较各臂的**可执行策略**。按 `PAIRS` 顺序，对全部 16 个前缀记录实际路线和 16 个回票对应的规则编号（parent、strict、vote），包含未见值的默认规则。前缀和回票给定后，规则唯一决定答案。双字母臂用首字母选路、次字母在该路选规则。共享路线臂和固定路线臂各用自身的分支。训练胜数、样本量与未执行分支不影响此标识。隐路与策略同时变化只表明两者都不同，不能单独识别各自的因果效应。
 
@@ -130,7 +137,7 @@
 |placebo|joint|PR|0/1/99|2/84/9414|0/81/14 [-2, -1, -82/95, 0]|
 |placebo|joint|externalVote|2/4/94|204/378/8918|0/91/4 [-3, -2, -174/95, 0]|
 
-**Interpretation.** Reproducing RR with the three old rules on its executed routes requires late selection under masking alone on base. The frozen placebo model defeats both fixed routes in one fold, and refitting separately can reverse an answer at an unchanged six-slot view. The 95 perturbations reuse the same 100 items per panel and provide no independent transfer test.
+**Interpretation.** Reproducing RR with the three old rules on its executed routes requires late selection under masking alone on base. The frozen placebo model defeats both fixed routes in one fold, and refitting separately can reverse an answer at an unchanged six-slot view. Across 9,500 matched pairs per panel, masking alone changed more RR decisions than refitting alone in both panels. Conflict counts multiply repeated records and sum over both routes, so they cannot establish that training drift dominates. The 95 perturbations reuse the same 100 items per panel and provide no independent transfer test.
 
 ## 3　复核 / Reproduction
 

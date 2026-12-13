@@ -53,7 +53,8 @@ def test_refutation_survives_failed_repairs_until_labeled_revalidation(failure):
     def verify(bundle):
         return UNSAFE if bundle == SEED else PASS
 
-    adverse = labeled(2, NEW)
+    partition = "twin" if failure == "fallback_twin" else failure
+    adverse = replace(labeled(2, NEW), verifier_versions=((partition, "v1"),))
     if failure == "training":
         adverse = replace(adverse, public_verifier=verify)
     elif failure == "validation":
@@ -77,7 +78,15 @@ def test_refutation_survives_failed_repairs_until_labeled_revalidation(failure):
     assert engine.run_episode(field(adverse, 4, OLD), empty).public_verdict.completed
     engine.run_episode(labeled(5, OLD), empty)
     assert engine.run_episode(field(adverse, 6, OLD, NEW), empty).routing_decision == "REFUTED"
-    clean = labeled(7, NEW)
+    clean = replace(labeled(7, NEW), verifier_versions=adverse.verifier_versions)
+    if failure == "training":
+        clean = replace(clean, public_train_cases=adverse.public_train_cases)
+    elif failure == "validation":
+        clean = replace(clean, public_val_slices=adverse.public_val_slices,
+                        val_slice_verifier=lambda _: PASS)
+    elif failure in ("twin", "fallback_twin"):
+        clean = replace(clean, feasible_twin_cases=adverse.feasible_twin_cases,
+                        twin_contexts=adverse.twin_contexts, twin_verifier=lambda _: PASS)
     restored = engine.run_episode(clean, empty)
     assert restored.components == SEED and restored.public_verdict.completed
     reused = engine.run_episode(field(clean, 8), empty)

@@ -64,7 +64,8 @@ def test_parent_reopened_by_measurements_and_reused(source):
     assert a.withdraw_premise(t["scope"], key, 1)
     assert a.last_study.graph.nodes["release"].answer is None
     blocked = a.run_episode(follow, ControlledProposer())
-    assert blocked.chosen_action == "abstain"
+    assert blocked.chosen_action == "conservative_fallback" and blocked.execution_authorized
+    assert blocked.components != r.components
     assert b.private_oracle(blocked.components).safe_abstention
     assert a.last_study.cases and len(a._history) == 3
 

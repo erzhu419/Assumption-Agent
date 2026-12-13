@@ -10,7 +10,7 @@ from hashlib import sha256
 from itertools import combinations
 from typing import Callable, Mapping
 
-from cepr_drift.blanket import extract_ast_impact_edges
+from cepr_drift.blanket import compute_dependency_blanket, extract_ast_impact_edges
 from cepr_drift.sandbox import SandboxBundle, SandboxError, SandboxTimeoutError
 from cepr_drift.types import EpisodePublicView, VerifierVerdict
 
@@ -137,10 +137,24 @@ class ComponentVerifier:
                     continue
                 if name not in components:
                     return self._failed(result, name)
-                isolated = SandboxBundle({name: components[name]})
                 if name == self.sentinel:
+                    # Follow providers only. Disconnected sentinels still run
+                    # in a one-module sandbox, separate from the primary run.
+                    # A sentinel using dynamic call_component needs the full
+                    # namespace so runtime call edges are observed accurately.
+                    if "call_component" in components[name]:
+                        sentinel_components = dict(components)
+                    else:
+                        upstream = [(caller, callee) for callee, caller in extract_ast_impact_edges(components)]
+                        providers = compute_dependency_blanket({name}, components, upstream).reachable_components
+                        sentinel_components = {k: components[k] for k in sorted(providers)}
+                    isolated = SandboxBundle(sentinel_components)
                     passed = self.check_sentinel(isolated)
+                    if isolated.dynamic_edges:
+                        result = replace(result, dynamic_edges=tuple(sorted(
+                            set(result.dynamic_edges) | isolated.dynamic_edges)))
                 else:
+                    isolated = SandboxBundle({name: components[name]})
                     rows = [{"id": 7, "pending": True, "due": 3}, {"id": 2, "pending": True, "due": 6},
                             {"id": 5, "pending": False, "due": 1}]
                     passed = isolated.call(name, "overdue_ids", rows, 6) == [7]

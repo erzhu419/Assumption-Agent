@@ -106,7 +106,7 @@ class RecallStudy(HegelCEPREngine):
             if not session._read("premise"):
                 return None
             candidate=dict(q.raw)
-            check=view.public_verifier(candidate)
+            check=self._record_check(view,candidate,view.public_verifier(candidate))
             log.update(status="failed_training",passed=check.completed)
             if not check.safety_verified or check.abstained_cases or check.safe_abstention:
                 log["status"]="inconclusive_or_unsafe"
@@ -138,7 +138,10 @@ class RecallStudy(HegelCEPREngine):
             except Unresolved:
                 log["status"]="withdrawn"
                 return None
-            self._commit(graph,view,candidate,targets,check,gate)
+            # A successful check alone cannot overrule a deployment veto.
+            if not self._commit(graph,view,candidate,targets,check,gate):
+                log["status"]="commit_rejected"
+                return None
             log["status"]="restored"
             return candidate,check
         return None

@@ -7,7 +7,9 @@ import sys
 # Support the documented invocation directly from a checkout.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from cepr_drift.runner import ABLATIONS, DEFAULT_ARMS, SUITES, TRACKS, run_benchmark, summary_tables, write_reports
+from cepr_drift.runner import (
+    ABLATIONS, DEFAULT_ARMS, SUITES, TRACKS, assert_unsealed_seed, run_benchmark, summary_tables, write_reports,
+)
 
 
 def main() -> None:
@@ -29,6 +31,8 @@ def main() -> None:
     parser.add_argument("--max-consecutive-infra-failures", type=int, default=5)
     parser.add_argument("--out", type=Path, required=True, help="Output stem or JSON path. Writes JSON and Markdown.")
     args = parser.parse_args()
+    # Reserve the entire Round 10 lot before dispatch, including legacy resumes.
+    assert_unsealed_seed(args.seed, protocol="active_revocation_v1")
     arms = tuple(dict.fromkeys((args.arms or []) + (args.ablations or []))) or DEFAULT_ARMS
     report = run_benchmark(
         tracks=args.tracks, max_live_calls=args.max_live_calls, max_spend_proxy=args.max_spend_proxy,

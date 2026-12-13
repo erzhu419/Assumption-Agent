@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Iterable, Mapping, Sequence
 
 from cepr_drift.accounting import EpisodeAccountant, verify_ledger_conservation
-from cepr_drift._agents import OnlineResult
+from cepr_drift._agents import OnlineResult as LegacyOnlineResult
 from cepr_drift.checkpoint import ProposalJournal, open_run_journal
 from cepr_drift.blanket import clear_ast_cache, compute_dependency_blanket, extract_ast_impact_edges
 from cepr_drift.engine import (
@@ -26,15 +26,38 @@ from cepr_drift.engine import (
     MonolithicHelperAgent,
     NativeClassicalAgent,
     TraceEvoHarnessAgent,
+    _LearnedBaseline,
 )
 from cepr_drift.proposers import ControlledProposer, LiveCodexProposer, ProposerError
 from cepr_drift.sandbox import clear_compilation_cache
 from cepr_drift.suites import observe_verifier_failures, verification_counts, verification_scope
 from cepr_drift.suites.op_plan import OP_PLAN_TRACKS, build_op_plan_suite, measure_schedule_cpu
 from cepr_drift.suites.rule_repo import RULE_REPO_TRACKS, build_rule_repo_suite
-from cepr_drift.types import CostLedgerEntry, EpisodeRecord, TokenUsage, VerifierVerdict, canonical_sha256, validate_withdrawal_ticket
+from cepr_drift.types import (
+    CostLedgerEntry, EpisodeRecord, OnlineResult, TokenUsage, VerifierVerdict,
+    canonical_sha256, validate_withdrawal_ticket,
+)
 
-SUITES = {"rule_repo": build_rule_repo_suite, "op_plan": build_op_plan_suite}
+
+def assert_unsealed_seed(seed: int, *, protocol: str = "active_revocation_v1") -> None:
+    """Protect the original pilot and reserve its entire lot for Round 10."""
+    if protocol not in ("legacy", "active_revocation_v1"):
+        raise ValueError(f"Unknown protocol: {protocol}")
+    if type(seed) is not int:
+        raise ValueError("A seed must be an integer")
+    if seed in (204, 205, 206) or (protocol == "active_revocation_v1" and 200 <= seed <= 219):
+        raise ValueError(f"Seed {seed} is sealed for {protocol}")
+
+
+def _guarded_suite(build):
+    """Protect the built-in constructors, including direct legacy replay calls."""
+    def construct(seed=42):
+        assert_unsealed_seed(seed, protocol="legacy")
+        return build(seed=seed)
+    return construct
+
+
+SUITES = {"rule_repo": _guarded_suite(build_rule_repo_suite), "op_plan": _guarded_suite(build_op_plan_suite)}
 TRACKS = (*RULE_REPO_TRACKS, *OP_PLAN_TRACKS)
 FAMILIAR_FIELD = "E2_separable_final_revisit"
 OOD_FIELD = "E5_ood_support_stress"
@@ -169,6 +192,7 @@ def _summarize(rows):
         "total_llm_calls": costs["llm_calls"], "total_cpu_sec": costs["cpu_sec"], "total_wall_sec": costs["wall_sec"],
         "online_decision_sec": sum(r["online_decision_sec"] for r in evaluated),
         "private_scoring_sec": sum(r["private_scoring_sec"] for r in evaluated),
+        "private_score_cpu_sec": sum(r["private_score_cpu_sec"] for r in evaluated),
         "max_context_tokens_used": max((e.context_tokens_used for e in entries), default=0),
         **{k: sum(getattr(e, k) for e in entries) for k in ("provider_input_tokens", "proposer_attempts",
            "unmetered_attempts", "actual_provider_input_tokens", "actual_provider_cached_tokens",
@@ -246,7 +270,13 @@ def _track_evidence(agent, labels):
 
 def _online(agent, view, proposer):
     try:
-        return agent.run_episode(view, proposer)
+        if isinstance(agent, _LearnedBaseline):
+            agent.use_explicit_actions = True
+        result = agent.run_episode(view, proposer)
+        if type(result) is LegacyOnlineResult:
+            # The archived baseline adapter predates explicit authorization.
+            result = OnlineResult(**vars(result))
+        return result
     except ProposerError as exc:
         if exc.cost_entry is None:
             raise
@@ -314,12 +344,22 @@ def _evaluate(bundle, agent, proposer, labels):
     probe_steps = view.probe_interface.probes_used - probe_before if view.probe_interface else 0
     # Freeze the online action and artifact before the private oracle sees either.
     components = dict(result.components)
-    digest = canonical_sha256(components)
     chosen_action = result.chosen_action
+    if components and chosen_action == "abstain":
+        raise ValueError("An abstain action cannot carry executable components")
+    if result.execution_authorized is not bool(components):
+        raise ValueError("Execution authorization disagrees with the payload")
     verdict = result.public_verdict
+    if result.execution_authorized and not verdict.safety_verified and not verdict.is_infra_error:
+        raise ValueError("Execution authorization contradicts the unsafe public verdict")
+    digest = canonical_sha256(components)
     timings = []
-    scoring_sec = 0.
-    if components and not verdict.is_infra_error and not verdict.failure_category:
+    scoring_sec = scoring_cpu_sec = 0.
+    certified_abstention = (chosen_action == "abstain" and verdict.safe_abstention
+                            and verdict.safety_verified)
+    if not result.execution_authorized:
+        verdict = replace(verdict, passed=False, soft_score=0., safe_abstention=certified_abstention)
+    elif not verdict.is_infra_error and not verdict.failure_category:
         private = EpisodeAccountant(agent.arm_name, view.suite_name, view.track_name, view.step_idx)
         try:
             with measure_schedule_cpu() as timings:
@@ -330,7 +370,8 @@ def _evaluate(bundle, agent, proposer, labels):
         finally:
             scoring = private.finalize()
         scoring_sec = scoring.wall_sec
-        cost = replace(cost, cpu_sec=cost.cpu_sec + scoring.cpu_sec, wall_sec=cost.wall_sec + scoring_sec)
+        scoring_cpu_sec = scoring.cpu_sec
+        cost = replace(cost, wall_sec=cost.wall_sec + scoring_sec)
     category = verdict.failure_category or (failures[-1] if failures else None)
     row = EpisodeRecord(
         **labels, mode=proposer.mode, step_idx=view.step_idx, event_type=bundle.event_type,
@@ -345,11 +386,14 @@ def _evaluate(bundle, agent, proposer, labels):
         online_decision_sec=decision_sec, private_scoring_sec=scoring_sec, failure_category=category,
     )
     replay = None
-    if (capture and capture.base and chosen_action == "fresh_synthesis" and result.public_verdict.passed
+    if (result.execution_authorized and capture and capture.base and chosen_action == "fresh_synthesis"
+            and result.public_verdict.completed
             and components != capture.base and not result.used_fallback_or_probe):
         replay = run_e3_verification_replay(view, capture.base, components, result.public_verdict.dynamic_edges)
-    conclusive = bool(components) and verdict.failure_category is None and not verdict.is_infra_error
+    conclusive = certified_abstention or (
+        result.execution_authorized and verdict.failure_category is None and not verdict.is_infra_error)
     return {**asdict(row), "private_completed_pass": conclusive and _strict_pass(verdict),
+            "execution_authorized": result.execution_authorized, "private_score_cpu_sec": scoring_cpu_sec,
             "safety_conclusive": conclusive,
             "components_sha256": digest, "input_sha256": view.input_digest(),
             "online_failure_categories": list(dict.fromkeys(failures)),
@@ -395,7 +439,13 @@ def run_benchmark(
     checkpoint_jsonl: Path | str | None = None, max_consecutive_infra_failures: int = 5,
     rearm_circuit_breaker: bool = False, tracks: Sequence[str] | None = None,
     max_live_calls: int | None = None, max_spend_proxy: int | None = None,
+    protocol: str = "legacy", allow_sealed_for_unit_test: bool = False,
 ) -> dict:
+    # Only injected legacy test doubles can opt out. Built-in factories
+    # retain their own independent guard even when this flag is set.
+    if not (allow_sealed_for_unit_test is True and protocol == "legacy"
+            and mode == "controlled_proposer" and type(seed) is int):
+        assert_unsealed_seed(seed, protocol=protocol)
     if mode not in ("controlled_proposer", "live_llm"):
         raise ValueError(f"Unknown proposer mode: {mode}")
     _validate_selection(suites, SUITES, "suite")
@@ -419,7 +469,7 @@ def run_benchmark(
         fixtures = {s: {t: batches for t, batches in selected.items() if t in tracks}
                     for s, selected in fixtures.items()}
     selected_tracks = [t for selected in fixtures.values() for t in selected]
-    provenance = _provenance(fixtures, mode, seed)
+    provenance = {**_provenance(fixtures, mode, seed), "protocol": protocol}
     manifest = {"checkpoint_version": 4, "max_consecutive_infra_failures": max_consecutive_infra_failures,
                 "max_live_calls": max_live_calls, "max_spend_proxy": max_spend_proxy,
                 **provenance, "arms": list(arms), "suites": list(suites), "tracks": selected_tracks,
@@ -477,7 +527,9 @@ def run_benchmark(
                             else:
                                 replay = ProposalJournal(backend, entry["proposals"])
                                 res = _online(agent, view, replay)
-                                if (canonical_sha256(res.components) != row["components_sha256"]
+                                if (res.execution_authorized is not row["execution_authorized"]
+                                        or res.chosen_action != row["chosen_action"]
+                                        or canonical_sha256(res.components) != row["components_sha256"]
                                         or len(replay.calls) != len(entry["proposals"])):
                                     raise ValueError("Checkpoint replay disagrees with completed episode")
                             records.append(row)
@@ -628,7 +680,8 @@ _FIELD = {
 }
 _RESOURCES = {
     "solve_cost": "Solve", "prop_cost": "Proposal", "guard_cost": "Guard", "probe_cost": "Probe",
-    "total_cost": "Total", "total_llm_calls": "Calls", "total_cpu_sec": "CPU s",
+    "total_cost": "Total", "total_llm_calls": "Calls", "total_cpu_sec": "Online CPU s",
+    "private_score_cpu_sec": "Private CPU s",
     "total_wall_sec": "Wall s", "max_context_tokens_used": "Peak context",
     "online_decision_sec": "Online s", "private_scoring_sec": "Private scoring s",
     "actual_provider_input_tokens": "Provider input", "actual_provider_cached_tokens": "Cached",
@@ -682,8 +735,8 @@ def render_markdown(report: dict) -> str:
         "invoice conservation or cap breaches, and fabricated OOD results. Confirmed catastrophes and hard "
         "violations count even when a later case or component check leaves safety coverage incomplete.",
         "Costs use proxy_v2 units. Initial fitting is billed to solve, later synthesis to proposal, "
-        "and reversible diagnostics to probe. Guard induction uses local CPU. CPU and wall seconds "
-        "include online work and private scoring. Timings are part of the evidence digest. "
+        "and reversible diagnostics to probe. Guard induction uses local CPU. Online CPU and private "
+        "scoring CPU are reported separately. Wall time includes both. Timings are part of the evidence digest. "
         "Peak context uses the shared byte-based token estimate. Live provider inputs are separately recorded.",
         f"Status `{report['status']}`. Timing-independent content SHA-256 `{report['content_sha256']}`. "
         f"Fixture manifest `{report['provenance']['fixture_manifest_sha256']}`. "

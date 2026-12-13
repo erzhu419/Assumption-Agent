@@ -171,14 +171,19 @@ def test_snapshot_and_output_tampering_fail_closed(monkeypatch):
             with pytest.raises(ValueError, match="Stage 1 lock mismatch"):
                 runner.join_verdicts(runner.Lock(b"{}", h))
     with pytest.raises(ValueError, match="byte mismatch"):
-        runner.check_bytes(runner.DEFAULT_JSON, b"bad")
+        runner.check_bytes(runner.DEFAULT_MD, b"bad")  # Tracked output on a source-only checkout.
 
 
 @pytest.mark.parametrize("path", [
-    runner.R117 / "frozen.sha256", runner.R117 / "locked.json",
-    runner.ROOT / "cepr_drift/service_conditional_challenge.py",
-    runner.ROOT / "tests/cepr_drift/test_service_conditional_challenge.py",
-    runner.R89 / "real_schedule.json", runner.R119 / "predictions.json",
+    # Corrupting the very first read works even without a local manifest.
+    runner.R117 / "frozen.sha256",
+    pytest.param(runner.R117 / "locked.json", marks=pytest.mark.archive_dependent),
+    pytest.param(runner.ROOT / "cepr_drift/service_conditional_challenge.py",
+                 marks=pytest.mark.archive_dependent),
+    pytest.param(runner.ROOT / "tests/cepr_drift/test_service_conditional_challenge.py",
+                 marks=pytest.mark.archive_dependent),
+    pytest.param(runner.R89 / "real_schedule.json", marks=pytest.mark.archive_dependent),
+    pytest.param(runner.R119 / "predictions.json", marks=pytest.mark.archive_dependent),
 ])
 def test_bad_stage_one_hash_blocks_replay(path, monkeypatch):
     original = Path.read_bytes
@@ -246,15 +251,19 @@ def report(locked):
     return runner.join_verdicts(locked)
 
 
+@pytest.mark.archive_dependent
 def test_frozen_verdict_hash_before_join(locked, monkeypatch):
     monkeypatch.setattr(runner, "VERDICTS", "0" * 64)
     with pytest.raises(ValueError, match="SHA-256 mismatch"):
         runner.join_verdicts(locked)
 
 
+@pytest.mark.archive_dependent
 def test_reproduction_and_manifest(report):
     raw = runner.encode(report) + b"\n"
     assert runner.DEFAULT_JSON.read_bytes() == raw
+    with pytest.raises(ValueError, match="byte mismatch"):
+        runner.check_bytes(runner.DEFAULT_JSON, b"bad")
     assert runner.DEFAULT_MD.read_bytes() == runner.markdown(report, runner.digest(raw))
     paths = []
     for line in runner.DEFAULT_SHA.read_text().splitlines():
@@ -264,6 +273,7 @@ def test_reproduction_and_manifest(report):
     assert paths == [runner.DEFAULT_JSON, runner.DEFAULT_MD]
 
 
+@pytest.mark.archive_dependent
 def test_all_288000_joint_predictions_and_factor_axes(report):
     s = report["stage1"]
     assert s["joint_audit"] == dict(
@@ -293,6 +303,7 @@ def test_all_288000_joint_predictions_and_factor_axes(report):
     assert checked == 288000
 
 
+@pytest.mark.archive_dependent
 @pytest.mark.parametrize(("panel", "regime", "per", "pooled", "routes", "pairs"), [
     ("base", "mask_only", (5, 7, 4), (6, 26, 5), (6, 0, 0), (0, 9195, 0)),
     ("base", "train_only", (0, 0, 0), (2, 19, 2), (2, 2, 2), (8926, 0, 0)),
@@ -320,6 +331,7 @@ def test_live_rr_structure(report, panel, regime, per, pooled, routes, pairs):
         assert attribution("pairs") == attribution("pairs_by_full_pr_fit") == (0, *pairs)
 
 
+@pytest.mark.archive_dependent
 @pytest.mark.parametrize(("panel", "item", "first", "second", "route"), [
     ("base", "mathematics_0018", "business_0199", "daily_life_0011", "external"),
     ("placebo", "mathematics_0126", "science_0273", "software_engineering_0337", "local"),
@@ -342,6 +354,7 @@ def test_audited_different_deletions_give_identical_complete_fits(report, panel,
     assert result["pairs_by_deletion_provenance"][study.CATEGORIES[3]] == 1
 
 
+@pytest.mark.archive_dependent
 def test_live_minimal_certificates_and_cross_fold_conflict(report):
     data = report["stage1"]["structure"]
     for panel, regimes in data.items():
@@ -384,6 +397,7 @@ def test_live_minimal_certificates_and_cross_fold_conflict(report):
     assert data["placebo"]["mask_only"]["RR"]["summary"]["infeasible_folds"] == ["software_engineering"]
 
 
+@pytest.mark.archive_dependent
 def test_historical_joint_reproduces_r120(report):
     previous = json.loads(runner.checked(
         runner.ARCHIVE / "batch_120_return_dependence_effect/attachments/effects.json",
@@ -400,6 +414,7 @@ def test_historical_joint_reproduces_r120(report):
                 assert z["same"] + z["changed_ties"] == z["ties"]
 
 
+@pytest.mark.archive_dependent
 def test_historical_totals_and_no_per_mask_policy_selection(report):
     for p, panel in report["stage2"].items():
         for k, s in panel.items():
@@ -422,6 +437,7 @@ def test_historical_totals_and_no_per_mask_policy_selection(report):
             for k in study.REGIMES] == [-5, 2, 5]
 
 
+@pytest.mark.archive_dependent
 def test_visible_votes_against_independent_r123_archive(report):
     signals = json.loads(runner.checked(
         runner.ARCHIVE / "batch_123_observable_route_lock/attachments/routes.json",
@@ -443,6 +459,7 @@ def test_visible_votes_against_independent_r123_archive(report):
                     assert rows[i][0] == expected
 
 
+@pytest.mark.archive_dependent
 def test_paired_counterfactual_changes(report):
     s = report["stage1"]
     assert s["change_bit_order"] == list(study.REGIMES)
@@ -458,4 +475,6 @@ def test_paired_counterfactual_changes(report):
                                    for c, state in states.items() if c != "intact"
                                    for i, x in state["cases"].items())
                 assert n == changed
+                if a == "RR":
+                    assert n == {"base": (67, 19, 66), "placebo": (104, 49, 68)}[p][j]
     assert [s["changed_answers"][p]["RR"]["001"] for p in study.PANELS] == [8, 7]

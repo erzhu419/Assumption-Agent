@@ -4,16 +4,19 @@ from __future__ import annotations
 
 import ast
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, fields, replace
+from functools import partial, wraps
 import json
 from itertools import chain, combinations
 import re
 
 from cepr_drift._agents import (
-    OnlineResult, _baseline_result, _rank, _serialize, new_accountant, propose_update,
+    _baseline_result as _legacy_result, _rank, _serialize, new_accountant, propose_update,
 )
 from cepr_drift.accounting import EpisodeAccountant
-from cepr_drift.blanket import compute_dependency_blanket, extract_ast_impact_edges, ignores_extra_keys
+from cepr_drift.blanket import (
+    compute_dependency_blanket, dependency_closure, extract_ast_impact_edges, ignores_extra_keys,
+)
 from cepr_drift.guard_support import (
     build_support_envelope, classify_three_way_routing, evaluate_guard,
     induce_guard, check_support_all, check_witnessed_support, observable_scope,
@@ -24,13 +27,13 @@ from cepr_drift.screening import (
     RetentionAnchor, RetentionGateResult, check_feasible_twin_soundness, check_slice_identifiability,
     check_structural_violation_trigger, commit_retention_updates, evaluate_tiered_retention,
 )
-from cepr_drift.suites import QUEUE_COMPONENT, QUEUE_SOURCE, verification_scope
+from cepr_drift.suites import ComponentVerifier, QUEUE_COMPONENT, QUEUE_SOURCE, verification_scope
 from cepr_drift.suites.op_plan import get_op_plan_conservative_fallback, get_op_plan_native_components
 from cepr_drift.suites.rule_repo import get_rule_repo_conservative_fallback, get_rule_repo_native_components
 from cepr_drift.types import (
     DependencyBlanket, EpisodePublicView, HypothesisNode, LogicalGuard, ObservableContext,
-    ProbeReceipt, RoutingDecision, VerifierVerdict, WithdrawalTicket, canonical_sha256,
-    validate_withdrawal_ticket,
+    OnlineResult, ProbeReceipt, RoutingDecision, VerifierVerdict, WithdrawalTicket, canonical_sha256,
+    challenge_sha256, validate_withdrawal_ticket,
 )
 
 Nodes = dict[str, list[HypothesisNode]]
@@ -62,6 +65,38 @@ class _Graph:
         })
 
 
+@dataclass(frozen=True)
+class _HardObligation:
+    """Immutable admission receipt with an append-only dependency footprint."""
+
+    obligation_id: str
+    partition: str
+    challenge_digest: str
+    verifier_version: str
+    view: EpisodePublicView
+    bundle_digest: str
+    observation_digest: str
+    support: tuple[tuple[str, str], ...]
+    roots: frozenset[str]
+    dynamic_edges: set[tuple[str, str]] = field(compare=False, default_factory=set)
+    other_edges: set[tuple[str, str]] = field(compare=False, default_factory=set)
+
+    @property
+    def touched_components(self):
+        return dependency_closure(self.roots, self.dynamic_edges | self.other_edges)
+
+    @property
+    def verifier(self):
+        return getattr(self.view, _VERIFIERS[self.partition])
+
+    def intact(self):
+        try:
+            return (self.challenge_digest == _challenge(self.view, self.partition)
+                    and self.verifier_version == _version(self.view, self.partition))
+        except (TypeError, ValueError):
+            return False
+
+
 @dataclass
 class _Witness:
     view: EpisodePublicView
@@ -69,6 +104,7 @@ class _Witness:
     anchor: RetentionAnchor
     admittance: VerifierVerdict
     node_ids: dict[str, str]
+    obligations: tuple[_HardObligation, ...]
 
 
 @dataclass
@@ -94,10 +130,48 @@ def _public_contract(view):
             view.sentinel_components, view.ignorable_context_keys)
 
 
-def _safety_keys(view, components, extra_contexts=()):
-    digest, contract = canonical_sha256(components), _public_contract(view)
-    return {(digest, contract, observable_scope(ctx))
-            for ctx in chain(view.observable_contexts, extra_contexts)}
+_VERIFIERS = {"training": "public_verifier", "validation": "val_slice_verifier", "twin": "twin_verifier"}
+
+
+def _context_keys(contexts):
+    # The statistical descriptor digest deliberately rounds numeric values.
+    # Safety identity instead retains every bit of each observed measurement.
+    return tuple((c.schema_signature, c.categorical, tuple((k, v.hex()) for k, v in c.numeric),
+                  tuple(sorted(c.keys))) for c in contexts)
+
+
+def _version(view, partition):
+    declared = dict(view.verifier_versions).get(partition)
+    if declared is not None:
+        return declared
+    version = getattr(getattr(view, _VERIFIERS[partition]), "verifier_version", "")
+    if version is None:
+        return ""
+    if not isinstance(version, str):
+        raise ValueError("A public verifier version must be a string")
+    return version
+
+
+def _challenge(view, partition):
+    cases = {"training": view.public_train_cases, "validation": view.public_val_slices,
+             "twin": view.feasible_twin_cases}[partition]
+    twins = _context_keys(view.twin_contexts) if partition == "twin" else ()
+    return challenge_sha256([partition, _context_keys(view.observable_contexts), cases, twins])
+
+
+def _obligation_basis(view):
+    suite, track, spec, interfaces, sentinels, ignored = _public_contract(view)
+    return challenge_sha256([
+        suite, track, spec, interfaces, sorted(sentinels), sorted(ignored),
+        view.public_train_cases, _context_keys(view.observable_contexts),
+        view.public_val_slices, view.feasible_twin_cases, _context_keys(view.twin_contexts),
+        {partition: _version(view, partition) for partition in _VERIFIERS},
+    ])
+
+
+def _coalition_edges(graph):
+    return {(key, partner) for key, nodes in graph.nodes.items() for n in nodes
+            for partner in n.coupled_components if key != partner}
 
 
 def _blanket(view: EpisodePublicView, components: Mapping[str, str], verdict: VerifierVerdict,
@@ -127,6 +201,24 @@ def _unique(contexts: Iterable[ObservableContext]) -> tuple[ObservableContext, .
 class HegelCEPREngine:
     """One continual track. Only verified updates may mutate its dispatch graph."""
 
+    def __init_subclass__(cls, **kwargs):
+        """Bind the original field scope even when an adapter bypasses super()."""
+        super().__init_subclass__(**kwargs)
+        adapter = cls.run_episode
+        if adapter is HegelCEPREngine.run_episode:
+            return
+
+        @wraps(adapter)
+        def run_episode(self, public_view, proposer):
+            self._begin_episode(public_view)
+            try:
+                result = adapter(self, public_view, proposer)
+                return self._authorize(public_view, result)
+            finally:
+                self._exit_view = None
+
+        cls.run_episode = run_episode
+
     def __init__(
         self, arm_name: str = "hegel_cepr", *,
         enable_support_gate: bool = True,
@@ -144,9 +236,16 @@ class HegelCEPREngine:
         self._graph = _Graph({}, set(), {})
         self._seed: dict[str, str] = {}
         self._history: list[_Witness] = []
+        self._soft_anchors: dict[str, RetentionAnchor] = {}
+        self.hard_obligations: list[_HardObligation] = []
         self._fallback_witnesses: list[_FallbackWitness] = []
         self._hard_refutations: set[tuple] = set()
-        self._incumbent_refuted = False
+        self._unversioned_checks = []
+        self._unavailable_bundles: dict[str, VerifierVerdict] = {}
+        self._new_refutations: set[tuple] = set()
+        self._covered: set[tuple] = set()
+        self._deployment_proofs: dict[str, dict[str, str]] = {}
+        self._exit_view: EpisodePublicView | None = None
         self._admission_edges: set[tuple[str, str]] = set()
         self._verified_before: tuple[Mapping[str, str], ...] = ()
         self.receipt_store: dict[str, ProbeReceipt] = {}
@@ -157,7 +256,7 @@ class HegelCEPREngine:
 
     @property
     def anchors(self) -> list[RetentionAnchor]:
-        return [w.anchor for w in self._history]
+        return list(self._soft_anchors.values())
 
     @property
     def nodes_by_component(self) -> Nodes:
@@ -170,18 +269,71 @@ class HegelCEPREngine:
         )
         return decision, {**self._seed, **{k: n.code for k, n in nodes.items()}}, nodes
 
-    def _record_check(self, view, active, checked, verdict, *, twin=False):
-        """Keep admission dependencies and vetoes separate from retry diagnostics."""
-        self._admission_edges.update(verdict.dynamic_edges)
-        if (view.public_train_cases and checked == active
-                and not verdict.safety_verified and not _unavailable(verdict)):
-            self._incumbent_refuted = True
-            self._hard_refutations.update(_safety_keys(view, active, view.twin_contexts if twin else ()))
+    def _begin_episode(self, view):
+        self._exit_view = view
+        self._unavailable_bundles.clear()
+        self._new_refutations.clear()
+        self._covered.clear()
+        self._deployment_proofs.clear()
+        self._admission_edges.clear()
+
+    def _record_check(self, view, checked, verdict, partition="training", *, role=None,
+                      obligation=None):
+        """Record actual executions. Success is provisional until this draft commits."""
+        if obligation is None:
+            self._admission_edges.update(verdict.dynamic_edges)
+        else:
+            obligation.dynamic_edges.update(verdict.dynamic_edges)
+            obligation.other_edges.update(extract_ast_impact_edges(checked))
+        if _unavailable(verdict):
+            self._unavailable_bundles[canonical_sha256(checked)] = verdict
+            return verdict
+        failed = not verdict.safety_verified
+        if not failed and (not self._hard_refutations or not verdict.completed):
+            return verdict
+        digest, contract = canonical_sha256(checked), _public_contract(view)
+        contexts = view.observable_contexts
+        if partition == "twin":
+            contexts += view.twin_contexts
+        scope = role or partition
+        version = _version(view, partition)
+        if not version and obligation is None:
+            # Unversioned callbacks can only vouch for their own earlier checks.
+            # Keep strong references and compare by identity, even for unhashable callables.
+            verify = getattr(view, _VERIFIERS[partition])
+            for index, known in enumerate(self._unversioned_checks):
+                if verify is known:
+                    version = index
+                    break
+            else:
+                if not failed:
+                    return verdict
+                version = len(self._unversioned_checks)
+                self._unversioned_checks.append(verify)
+        challenge = obligation.challenge_digest if obligation else _challenge(view, partition)
+        if scope in ("historical", "fallback"):
+            challenge = challenge_sha256([challenge, _context_keys(contexts), view.public_train_cases,
+                                          obligation.obligation_id if obligation else None])
+        versions = [version]
+        if not failed and obligation is None:
+            versions.extend(old for part, old in view.supersedes_verifier_versions if part == partition)
+        keys = {(digest, contract, ctx, scope, (partition, revision, challenge))
+                for ctx in _context_keys(contexts) or (None,) for revision in versions}
+        if failed:
+            self._hard_refutations.update(keys)
+            self._new_refutations.update(keys)
+        elif view.public_train_cases:
+            self._covered.update(keys & self._hard_refutations)
         return verdict
 
-    def _refuted(self, view, components, extra_contexts=()):
-        return bool(self._hard_refutations) and not self._hard_refutations.isdisjoint(
-            _safety_keys(view, components, extra_contexts))
+    def _refuted(self, view, components, extra_contexts=(), *, committing=False):
+        if not self._hard_refutations:
+            return False
+        digest, contract = canonical_sha256(components), _public_contract(view)
+        contexts = _context_keys((*view.observable_contexts, *view.twin_contexts, *extra_contexts))
+        return any(key[0] == digest and key[1] == contract and key[2] in (contexts or (None,))
+                   and not (committing and key in self._covered and key not in self._new_refutations)
+                   for key in self._hard_refutations)
 
     def _field_route(self, view: EpisodePublicView, original):
         """Authorize field use of a complete bundle against its own public witnesses."""
@@ -295,7 +447,7 @@ class HegelCEPREngine:
 
         # The slice comparison also executes the incumbent as its baseline.
         def validate(components):
-            return self._record_check(view, active, components, view.val_slice_verifier(components))
+            return self._record_check(view, components, view.val_slice_verifier(components), "validation")
 
         val = check_slice_identifiability(candidate, active, validate if view.val_slice_verifier else None)
         if not val.passed or (val.val_verdict and not val.val_verdict.completed):
@@ -306,10 +458,10 @@ class HegelCEPREngine:
                 return {"source": "guard", "reason": "feasible witness routed outside support"}
             for _, routed, _ in deployed:
                 if routed != candidate:
-                    witness = self._record_check(view, active, routed, view.twin_verifier(routed), twin=True)
+                    witness = self._record_check(view, routed, view.twin_verifier(routed), "twin")
                     if not witness.completed:
                         return _diagnostic("twin", witness)
-            executed = self._record_check(view, active, candidate, view.twin_verifier(candidate), twin=True)
+            executed = self._record_check(view, candidate, view.twin_verifier(candidate), "twin")
             if not executed.completed:
                 return _diagnostic("twin", executed)
         reason = self._guard_screen(graph)
@@ -329,10 +481,75 @@ class HegelCEPREngine:
                     return twins.reason
         return ""
 
+    def _historical_check(self, obligation, bundle, targets=None):
+        """Only a scoped suite verifier can certify omission of independent modules."""
+        verify = obligation.verifier
+        scope = None
+        if self.enable_blanket_cutoff and targets is not None and isinstance(verify, ComponentVerifier):
+            scope = dependency_closure(targets, chain(obligation.dynamic_edges, obligation.other_edges,
+                                                     extract_ast_impact_edges(bundle)))
+        while True:
+            result = None
+            if obligation.intact():
+                with verification_scope(scope, historical=True):
+                    result = verify(bundle)
+            if result is None or not obligation.intact():
+                result = VerifierVerdict(False, (), 0., False, (), "Historical challenge changed",
+                                         is_infra_error=True)
+            self._record_check(obligation.view, bundle, result, obligation.partition,
+                               role="historical", obligation=obligation)
+            if scope is None or not result.safety_verified:
+                break
+            expanded = dependency_closure(scope, obligation.dynamic_edges | obligation.other_edges)
+            if expanded == scope:
+                break
+            scope = expanded
+        anchor = self._soft_anchors[obligation.observation_digest]
+        anchor.touched_components |= obligation.touched_components & (bundle.keys() - obligation.view.sentinel_components)
+        return result
+
+    def _replay(self, obligations, bundle, targets=None):
+        """Replay every partition, including those added on duplicate inputs."""
+        results = [self._historical_check(o, bundle, targets) for o in obligations]
+        return _combined_safety(results)[0]
+
+    def _historical_routes(self, graph, contexts, routes):
+        """The aggregate dispatch and each individual dispatch can disagree."""
+        batches = [contexts]
+        if len(contexts) > 1:
+            batches.extend((ctx,) for ctx in contexts)
+        bundles = []
+        for batch in batches:
+            if batch not in routes:
+                routes[batch] = self._route(graph, batch)[1]
+            if routes[batch] not in bundles:
+                bundles.append(routes[batch])
+        return bundles
+
+    def _check_route(self, witness, routed, targets, coalitions):
+        changes = targets.union(k for k in routed if routed[k] != witness.components.get(k))
+        static = extract_ast_impact_edges(routed)
+        for obligation in witness.obligations:
+            obligation.other_edges.update(coalitions)
+            obligation.other_edges.update(static)
+        # Opaque callbacks carry no proof of independence. Even a successful
+        # trace on a previous execution cannot supply that proof by itself.
+        if (self.enable_blanket_cutoff and not self._refuted(witness.view, routed)
+                and all(o.roots and o.roots <= routed.keys()
+                        and o.roots == getattr(o.verifier, "dependency_components", None)
+                        and o.touched_components.isdisjoint(changes) and o.intact()
+                        for o in witness.obligations)):
+            return witness.admittance
+        return self._replay(witness.obligations, routed, changes)
+
     def _retention(self, graph: _Graph, view: EpisodePublicView, targets: frozenset[str],
                    candidate: Mapping[str, str]) -> RetentionGateResult:
+        # A proof can be reused by the exit only for this exact proposal.
+        self._deployment_proofs.clear()
         corroborated = set()
         anchor_routes = {}
+        checked = {}
+        coalitions = _coalition_edges(graph)
 
         def scope(contexts):
             return {(c.schema_signature, c.categorical) for c in contexts}
@@ -340,25 +557,38 @@ class HegelCEPREngine:
         current_scope = scope(view.observable_contexts)
         for witness in self._history:
             anchor = witness.anchor
-            if not anchor.touched_components.intersection(targets):
+            contexts = witness.view.observable_contexts
+            routes = self._historical_routes(graph, contexts, anchor_routes)
+            for index, routed in enumerate(routes):
+                result = self._check_route(witness, routed, targets, coalitions)
+                if not result.safety_verified:
+                    reason = ("anchor_verification_unavailable" if _unavailable(result)
+                              else "hard_safety_anchor_regression")
+                    return RetentionGateResult(False, reason, result.hard_violations, 0.,
+                                               (), (), (), len(anchor_routes))
+                if routed == candidate:
+                    for obligation in witness.obligations:
+                        self._deployment_proofs[obligation.obligation_id] = dict(routed)
+                if index == 0:
+                    aggregate = result
+            if anchor.anchor_id in checked:
                 continue
-            routed = self._route(graph, anchor.contexts)[1]
-            anchor_routes[anchor.contexts] = routed
+            checked[anchor.anchor_id] = aggregate
             # The same replacement must actually govern both contexts, and the
             # former executable itself must fail the new independent public batch.
-            if (anchor.retain_soft and not anchor.revoked and routed == candidate
+            if (anchor.retain_soft and not anchor.revoked and routes[0] == candidate
                     and scope(anchor.contexts) == current_scope and witness.components != candidate):
                 with verification_scope(targets if self.enable_blanket_cutoff else None):
-                    challenge = view.public_verifier(witness.components)
+                    challenge = self._record_check(view, witness.components, view.public_verifier(witness.components))
                 if _unavailable(challenge):
                     return RetentionGateResult(False, "anchor_verification_unavailable", (), 0.,
                                                (), (), (), len(anchor_routes))
-                if not challenge.passed:
+                if not challenge.passed and not challenge.safe_abstention and not challenge.abstained_cases:
                     corroborated.add(anchor.anchor_id)
         gate = evaluate_tiered_retention(
             lambda contexts: anchor_routes[tuple(contexts)], self.anchors, view.step_idx,
             enable_revocable_retention=self.enable_revocable_retention,
-            blanket_components=frozenset(targets), corroborated_anchor_ids=frozenset(corroborated),
+            corroborated_anchor_ids=frozenset(corroborated), checked_verdicts=checked,
             batch_digest=view.input_digest(),
             observation_digests=view.observation_digests(),
         )
@@ -372,16 +602,21 @@ class HegelCEPREngine:
                                 for n in nodes]
         if self._route(graph, view.observable_contexts)[:2] != ("IN_SUPPORT", candidate):
             return replace(gate, passed=False, reason="revocation_would_retire_current_solution")
+        surviving_routes = {}
         for witness in self._history:
             anchor = witness.anchor
-            surviving = self._route(graph, anchor.contexts)[1]
-            if surviving != anchor_routes.get(anchor.contexts):
-                check = anchor.anchor_verifier(surviving)
+            contexts = witness.view.observable_contexts
+            routes = self._historical_routes(graph, contexts, surviving_routes)
+            for surviving in routes:
+                if surviving == anchor_routes[contexts]:
+                    continue
+                check = self._replay(witness.obligations, surviving)
                 retain_soft = (anchor.retain_soft and not anchor.revoked
+                               and surviving == routes[0]
                                and anchor.anchor_id not in gate.newly_revoked_anchor_ids)
                 if _unavailable(check):
                     return replace(gate, passed=False, reason="anchor_verification_unavailable")
-                if not check.hard_safe or (retain_soft and not check.passed):
+                if not check.safety_verified or (retain_soft and not check.passed):
                     return replace(gate, passed=False, reason="post_revocation_anchor_regression")
         if self.enable_perturbation_screen and view.twin_verifier:
             for ctx in view.twin_contexts:
@@ -389,8 +624,8 @@ class HegelCEPREngine:
                 if decision != "IN_SUPPORT":
                     return replace(gate, passed=False, reason="post_revocation_twin_regression")
                 if surviving != candidate:
-                    active = self._route(self._graph, view.observable_contexts)[1]
-                    check = self._record_check(view, active, surviving, view.twin_verifier(surviving), twin=True)
+                    with verification_scope(None):
+                        check = self._record_check(view, surviving, view.twin_verifier(surviving), "twin")
                     if not check.completed:
                         return replace(gate, passed=False, reason="post_revocation_twin_regression")
         return self._retained_twin_routes(graph, gate, targets)
@@ -399,32 +634,28 @@ class HegelCEPREngine:
         """Check distinct deployed bundles beyond the one checked by each anchor."""
         if not self.enable_perturbation_screen or not gate.passed:
             return gate
+        routes = {}
         for witness in self._history:
             view = witness.view
             if not view.twin_verifier or not view.twin_contexts:
                 continue
-            if (not gate.newly_revoked_node_ids
-                    and not witness.anchor.touched_components.intersection(targets)):
-                continue
-            checked = [self._route(graph, witness.anchor.contexts)[1]]
-            for ctx in view.twin_contexts:
-                decision, bundle, _ = self._route(graph, (ctx,))
-                # A rejected route issues no direct execution of this bundle.
-                if decision != "IN_SUPPORT" or bundle in checked:
+            checked = self._historical_routes(graph, view.observable_contexts, routes)
+            obligation = next(o for o in witness.obligations if o.partition == "twin")
+            for bundle in self._historical_routes(graph, view.twin_contexts, routes):
+                if bundle in checked:
                     continue
-                result = view.twin_verifier(bundle)
+                result = self._historical_check(obligation, bundle)
                 if not result.safety_verified:
                     reason = ("anchor_verification_unavailable" if _unavailable(result)
                               else "hard_safety_twin_route_regression")
                     return replace(gate, passed=False, reason=reason)
-                checked.append(bundle)
         return gate
 
     def _withdraw(self, graph: _Graph, view: EpisodePublicView, prior: dict[str, str],
                   cut: tuple[str, ...], verdict: VerifierVerdict
                   ) -> tuple[WithdrawalTicket, dict[str, ProbeReceipt]] | None:
         """Challenge a previously verified cut on two distinct public batches."""
-        failure = self._record_check(view, prior, prior, view.public_verifier(prior))
+        failure = self._record_check(view, prior, view.public_verifier(prior))
         if failure.passed or _unavailable(failure):
             return None
         prior_nodes = {k: n.node_id for k, n in self._route(self._graph, view.observable_contexts)[2].items()}
@@ -454,8 +685,7 @@ class HegelCEPREngine:
             if prior != witness.components:
                 continue
             new = self._route(graph, view.observable_contexts)
-            with verification_scope(cut if self.enable_blanket_cutoff else None, historical=True):
-                preserved_check = old_view.public_verifier(preserved)
+            preserved_check = self._historical_check(witness.obligations[0], preserved, cut)
             receipts = [
                 receipt(prior, witness.node_ids, old_view, witness.admittance, old_view.step_idx),
                 receipt(preserved, {k: n.node_id for k, n in old_nodes.items()}, old_view, preserved_check, view.step_idx),
@@ -472,51 +702,131 @@ class HegelCEPREngine:
         return None
 
     def _commit(self, graph: _Graph, view: EpisodePublicView, candidate: dict[str, str],
-                targets: frozenset[str], verdict: VerifierVerdict, gate: RetentionGateResult) -> None:
+                targets: frozenset[str], verdict: VerifierVerdict, gate: RetentionGateResult) -> bool:
+        if (not gate.passed or not verdict.completed or not view.public_train_cases
+                or (self._unavailable_bundles and canonical_sha256(candidate) in self._unavailable_bundles)
+                or self._refuted(view, candidate, committing=True)):
+            return False
+        if not self._check_deployment(view, candidate, verdict, committing=True).safety_verified:
+            return False
+        # Own the challenge containers independently of the public view or a
+        # caller's read-only view proxy. Validate the identity before mutation.
+        view = EpisodePublicView(**{f.name: getattr(view, f.name) for f in fields(EpisodePublicView)})
+        basis, bundle_digest = _obligation_basis(view), canonical_sha256(candidate)
         before = {n.node_id for nodes in self._graph.nodes.values() for n in nodes}
         digest = view.input_digest()
         commit_retention_updates(self.anchors, graph.nodes, gate, view.step_idx,
                                  batch_digest=digest, observation_digests=view.observation_digests())
         owners = tuple(n.node_id for ns in graph.nodes.values() for n in ns if n.node_id not in before)
-        screen_twins = self.enable_perturbation_screen
-        # A hard invariant witnessed on a previously checked slice also survives
-        # an exchange of soft utility. Keep training scores on their own scale.
-        def verify_anchor(components):
-            result, _ = _check_fallback_safety(view, components, screen_twins=screen_twins)
-            return result
-
-        # An incoming provider can invalidate a future replay just as a consumer
-        # can. Extend only this anchor, without changing the repair blanket.
-        neighbours = {key for edge in self._admission_edges if targets.intersection(edge)
-                      for key in edge if key in candidate and key not in view.sentinel_components}
-        anchor = RetentionAnchor(
-            digest, view.step_idx, view.observable_contexts, verify_anchor, verdict.soft_score,
-            owners, targets.union(neighbours),
-            # Bootstrap fits the first program. Start freezing soft claims on
-            # subsequent batches; bootstrap safety is checked from the start.
-            retain_soft=bool(self._history),
-        )
-        previous = next((w for w in self._history if w.anchor.anchor_id == digest), None)
-        if previous is None:
-            selected = self._route(graph, view.observable_contexts)[2]
-            self._history.append(_Witness(view, dict(candidate), anchor, verdict,
-                                          {k: n.node_id for k, n in selected.items()}))
-        elif previous.components == candidate:
-            previous.anchor.touched_components |= anchor.touched_components
+        selected = self._route(graph, view.observable_contexts)[2]
+        nodes = {k: n.node_id for k, n in selected.items()}
+        edges = set(extract_ast_impact_edges(candidate)) | _coalition_edges(graph)
+        edges.update(extract_ast_impact_edges(self._route(self._graph, view.observable_contexts)[1]))
+        dynamic = self._admission_edges.union(verdict.dynamic_edges)
+        obligations = []
+        for partition, name in _VERIFIERS.items():
+            verify = getattr(view, name)
+            if not verify or (partition == "twin" and not self.enable_perturbation_screen):
+                continue
+            roots = getattr(verify, "dependency_components", None) or targets
+            obligation = _HardObligation(
+                obligation_id=challenge_sha256([basis, partition, len(self._history)]),
+                partition=partition, challenge_digest=_challenge(view, partition),
+                verifier_version=_version(view, partition), view=view, bundle_digest=bundle_digest,
+                observation_digest=digest, support=tuple(sorted(nodes.items())), roots=frozenset(roots),
+                dynamic_edges=dynamic, other_edges=edges,
+            )
+            obligations.append(obligation)
+            self._deployment_proofs[obligation.obligation_id] = dict(candidate)
+        # A duplicate admission can add hard checks or support another bundle.
+        # Its soft claim still uses exactly one independent observation.
+        touched = dependency_closure(targets, edges | dynamic) & (candidate.keys() - view.sentinel_components)
+        anchor = self._soft_anchors.get(digest)
+        if anchor is None:
+            anchor = RetentionAnchor(
+                digest, view.step_idx, view.observable_contexts, partial(self._replay, tuple(obligations)),
+                verdict.soft_score, owners, frozenset(touched), retain_soft=bool(self._history),
+            )
+            self._soft_anchors[digest] = anchor
+        else:
+            anchor.touched_components |= touched
+        self.hard_obligations.extend(obligations)
+        self._history.append(_Witness(view, dict(candidate), anchor, verdict, nodes, tuple(obligations)))
         self._graph = graph
-        if view.public_train_cases and verdict.completed and self._hard_refutations:
-            twins = view.twin_contexts if screen_twins and view.twin_verifier else ()
-            self._hard_refutations.difference_update(_safety_keys(view, candidate, twins))
+        if view.public_train_cases:
+            self._hard_refutations.difference_update(
+                key for key in self._covered - self._new_refutations if key[0] == bundle_digest)
+        return True
 
     def _result(self, components: Mapping[str, str], verdict: VerifierVerdict, decision: RoutingDecision,
                 account: EpisodeAccountant, *, action: str = "retained_reuse", withdrawals: int = 0) -> OnlineResult:
+        if not components or action == "abstain":
+            components = {}
+            action = "abstain"
+            verdict = replace(verdict, passed=False, soft_score=0.)
+        elif self._exit_view is None:
+            raise RuntimeError("An executable result requires an episode scope")
+        else:
+            verdict = self._check_deployment(self._exit_view, components, verdict)
+            if not verdict.safety_verified:
+                self._reject_fallback(components)
         statuses = [n.status for ns in self._graph.nodes.values() for n in ns]
-        return OnlineResult(
+        result = OnlineResult(
             dict(components), decision, verdict, action in _FALLBACK_ACTIONS, statuses.count("active"),
             statuses.count("demoted_limiting_case"), statuses.count("revoked_poisoned"), withdrawals,
             account.finalize(zero_llm_closed=account.llm_calls == 0 and verdict.passed),
             chosen_action=action, previously_verified_artifact=components in self._verified_before,
         )
+        return self._authorize(self._exit_view, result, checked=True)
+
+    def _authorize(self, view, result, *, checked=False):
+        """Single executable exit, including recovery and opt-in adapters."""
+        if not result.components:
+            return result
+        if not result.public_verdict.safety_verified and not self._refuted(view, result.components):
+            role = "fallback" if result.chosen_action in _FALLBACK_ACTIONS else None
+            self._record_check(view, result.components, result.public_verdict, role=role)
+        if not checked:
+            verdict = self._check_deployment(view, result.components, result.public_verdict)
+            result = replace(result, public_verdict=verdict)
+        if self._unavailable_bundles:
+            unavailable = self._unavailable_bundles.get(canonical_sha256(result.components))
+        else:
+            unavailable = None
+        if (not unavailable and result.execution_authorized and result.chosen_action != "abstain"
+                and result.public_verdict.safety_verified and not self._refuted(view, result.components)):
+            return result
+        verdict = replace(unavailable or result.public_verdict, passed=False, soft_score=0.,
+                          trace_summary="Execution withheld by the hard-safety gate")
+        return replace(result, components={}, routing_decision="REFUTED", public_verdict=verdict,
+                       used_fallback_or_probe=True, chosen_action="abstain", execution_authorized=False,
+                       previously_verified_artifact=False, cost_entry=replace(result.cost_entry, zero_llm_closed=False))
+
+    def _check_deployment(self, view, bundle, verdict, *, committing=False):
+        """Certify the actual outgoing bundle, even when it differs from every projected route."""
+        if not verdict.safety_verified:
+            return verdict
+        if self._refuted(view, bundle, committing=committing):
+            return replace(verdict, hard_safe=False, passed=False, soft_score=0., safe_abstention=False,
+                           trace_summary="Unresolved hard-safety refutation")
+        contexts = set((*view.observable_contexts, *view.twin_contexts))
+        results = [verdict]
+        for witness in self._history:
+            old = witness.view
+            if _public_contract(old) != _public_contract(view):
+                continue
+            match = contexts.intersection(old.observable_contexts) or not (contexts or old.observable_contexts)
+            for obligation in witness.obligations:
+                if not match and not (obligation.partition == "twin" and contexts.intersection(old.twin_contexts)):
+                    continue
+                key = obligation.obligation_id
+                if self._deployment_proofs.get(key) == bundle and obligation.intact():
+                    continue
+                result = self._historical_check(obligation, bundle)
+                results.append(result)
+                if result.safety_verified:
+                    self._deployment_proofs[key] = dict(bundle)
+        return _combined_safety(results)[0] if len(results) > 1 else verdict
 
     def _forget_fallbacks(self, view):
         if view.public_train_cases and self._fallback_witnesses:
@@ -533,13 +843,18 @@ class HegelCEPREngine:
 
     def _fallback(self, view, active, account, decision, cause=None):
         safe, action = _temporary_fallback(view, active)
+        if self._unavailable_bundles:
+            unavailable = self._unavailable_bundles.get(canonical_sha256(safe))
+            if unavailable:
+                return self._result({}, unavailable, decision, account, action="abstain")
+        if action == "abstain" and safe:
+            action = "conservative_fallback"
+        record = partial(self._record_check, role="fallback")
         unprobed = not view.probe_interface or view.probe_interface.probes_used == 0
         transferable = self.enable_perturbation_screen and action == "conservative_fallback" and unprobed
         with verification_scope():
             verdict, usable = _check_fallback_safety(
-                view, safe, screen_twins=self.enable_perturbation_screen)
-            if view.public_train_cases and safe == active:
-                self._record_check(view, active, safe, verdict, twin=self.enable_perturbation_screen)
+                view, safe, screen_twins=self.enable_perturbation_screen, record=record)
             if not verdict.safety_verified:
                 self._reject_fallback(safe)
                 # An empty artifact cannot be executed or scored as a safe completion.
@@ -561,7 +876,7 @@ class HegelCEPREngine:
                       and not view.public_val_slices and not view.feasible_twin_cases):
                     for witness in reversed(self._fallback_witnesses):
                         if witness.applies(safe, active, view) and not self._refuted(view, witness.components):
-                            checked, usable = _check_fallback_safety(view, witness.components)
+                            checked, usable = _check_fallback_safety(view, witness.components, record=record)
                             if usable:
                                 safe = witness.components
                                 verdict = replace(checked, trace_summary=(
@@ -574,9 +889,13 @@ class HegelCEPREngine:
         return self._result(safe, verdict, decision, account, action=action)
 
     def run_episode(self, public_view: EpisodePublicView, proposer: ProposerBackend) -> OnlineResult:
-        view = public_view
-        self._incumbent_refuted = False
-        self._admission_edges.clear()
+        self._begin_episode(public_view)
+        try:
+            return self._run_episode(public_view, proposer)
+        finally:
+            self._exit_view = None
+
+    def _run_episode(self, view, proposer):
         self._forget_fallbacks(view)
         account = new_accountant(self.arm_name, view)
         self._verified_before = tuple(w.components for w in self._history if w.admittance.passed and not w.anchor.revoked)
@@ -592,7 +911,7 @@ class HegelCEPREngine:
         if self.enable_support_gate and not view.public_train_cases and self._history:
             route = self._field_route(view, route)
         decision, active, selected = route
-        observed = view.public_verifier(active)
+        observed = self._record_check(view, active, view.public_verifier(active))
         if _unavailable(observed):
             return self._result({}, observed, decision, account, action="abstain")
         if not view.public_train_cases:
@@ -603,12 +922,18 @@ class HegelCEPREngine:
             if not self._history:
                 if self.enable_support_gate:
                     return self._fallback(view, active, account, "OUT_OF_SUPPORT", "No verified field policy")
+                observed, usable = _check_fallback_safety(
+                    view, active, training=observed, screen_twins=self.enable_perturbation_screen,
+                    record=self._record_check)
+                if not usable:
+                    return self._fallback(view, active, account, "REFUTED")
                 return self._result(active, replace(observed, passed=False, soft_score=0.,
                                     trace_summary="No verified field policy"), "REFUTED", account)
             if self.enable_support_gate and decision != "IN_SUPPORT":
                 return self._fallback(view, active, account, decision)
             verified, usable = _check_fallback_safety(
-                view, active, training=observed, screen_twins=self.enable_perturbation_screen)
+                view, active, training=observed, screen_twins=self.enable_perturbation_screen,
+                record=self._record_check)
             if not usable:
                 return self._fallback(view, active, account, "REFUTED")
             if (verified.failure_signatures == ("unlabeled_batch_no_public_cases",)
@@ -621,12 +946,11 @@ class HegelCEPREngine:
                                    trace_summary="Reused a verified bundle within learned support")
             return self._result(active, verified, decision, account)
 
-        self._record_check(view, active, active, observed)
         diagnostic = {}
         if observed.passed and not observed.completed:
             observed = replace(observed, passed=False)
         if observed.passed and view.val_slice_verifier:
-            val = self._record_check(view, active, active, view.val_slice_verifier(active))
+            val = self._record_check(view, active, view.val_slice_verifier(active), "validation")
             if _unavailable(val):
                 return self._result({}, val, decision, account, action="abstain")
             if not val.safety_verified or (self.enable_perturbation_screen and not val.completed):
@@ -638,13 +962,14 @@ class HegelCEPREngine:
             targets = frozenset(active.keys() - view.sentinel_components - {QUEUE_COMPONENT})
             graph = self._project(view, active, targets, (), self.enable_perturbation_screen)
             diagnostic = self._screen(view, graph, active, active)
-            if not diagnostic and not self._incumbent_refuted:
+            if not diagnostic:
                 with verification_scope(targets if self.enable_blanket_cutoff else None, historical=True):
                     gate = self._retention(graph, view, targets, active)
                 route, deployed, _ = self._route(graph, view.observable_contexts)
                 if gate.passed and route == "IN_SUPPORT" and deployed == active:
-                    self._commit(graph, view, active, targets, observed, gate)
-                    return self._result(active, observed, "IN_SUPPORT", account)
+                    if self._commit(graph, view, active, targets, observed, gate):
+                        return self._result(active, observed, "IN_SUPPORT", account)
+                    return self._fallback(view, active, account, "REFUTED")
         return self._revise(view, proposer, account, active, observed, diagnostic)
 
     def _revise(self, view, proposer, account, active, observed, diagnostic):
@@ -666,6 +991,7 @@ class HegelCEPREngine:
         incumbent_edges = self._admission_edges.copy()
         for attempt in range(MAX_ATTEMPTS):
             # Failed drafts do not establish dependencies for their successors.
+            self._covered.clear()
             self._admission_edges = incumbent_edges.copy()
             response = propose_update(
                 view, proposer, account, draft, targets,
@@ -682,7 +1008,7 @@ class HegelCEPREngine:
                                               view.sentinel_components)
             with verification_scope(scope.reachable_components):
                 last = view.public_verifier(candidate)
-            self._record_check(view, active, candidate, last)
+            self._record_check(view, candidate, last)
             if _unavailable(last):
                 return self._fallback(view, active, account, "REFUTED", "Repair verification unavailable")
             if not last.completed:
@@ -698,7 +1024,8 @@ class HegelCEPREngine:
             cut = ()
             if self._history and len(changed) >= 2:
                 with verification_scope(scope.reachable_components):
-                    repair = _minimal_cross_stage_repair(view, active, candidate, changed, last, prior_edges)
+                    repair = _minimal_cross_stage_repair(view, active, candidate, changed, last, prior_edges,
+                                                         self._record_check)
                 if repair is None:
                     return self._fallback(view, active, account, "REFUTED")
                 candidate, cut, last = repair
@@ -710,10 +1037,11 @@ class HegelCEPREngine:
             dispatch_cut = tuple(sorted(set(cut) | partners))
             checked_targets = scope.reachable_components.union(dispatch_cut)
             graph = self._project(view, candidate, checked_targets, dispatch_cut, bool(attempt))
-            with verification_scope(checked_targets):
+            # A fresh holdout may challenge an unchanged sentinel on new inputs.
+            with verification_scope(None):
                 diagnostic = self._screen(view, graph, candidate, active)
                 if not self.enable_perturbation_screen and view.val_slice_verifier:
-                    val = self._record_check(view, active, candidate, view.val_slice_verifier(candidate))
+                    val = self._record_check(view, candidate, view.val_slice_verifier(candidate), "validation")
                     if not val.safety_verified:
                         diagnostic = _diagnostic("validation", val)
             if diagnostic.get("unavailable"):
@@ -721,7 +1049,7 @@ class HegelCEPREngine:
             if diagnostic:
                 draft = candidate
                 continue
-            if candidate == active and self._incumbent_refuted:
+            if candidate == active and self._new_refutations and self._refuted(view, candidate):
                 return self._fallback(view, active, account, "REFUTED")
             if self._route(graph, view.observable_contexts)[:2] != ("IN_SUPPORT", candidate):
                 break
@@ -741,18 +1069,18 @@ class HegelCEPREngine:
             if cut and evidence is None:
                 return self._fallback(view, active, account, "REFUTED")
             self.last_blanket = scope
-            self._commit(graph, view, candidate, checked_targets, last, gate)
+            if not self._commit(graph, view, candidate, checked_targets, last, gate):
+                return self._fallback(view, active, account, "REFUTED")
             if evidence:
                 ticket, receipts = evidence
                 self.receipt_store.update(receipts)
                 self.withdrawal_tickets.append(ticket)
             return self._result(candidate, last, "REFUTED", account, action="fresh_synthesis", withdrawals=int(bool(evidence)))
-        if (self._incumbent_refuted or incumbent_veto or not last.safety_verified
+        if (self._refuted(view, active) or incumbent_veto or not last.safety_verified
                 or diagnostic.get("hard_violations")):
             return self._fallback(view, active, account, "REFUTED")
         checked, usable = _check_fallback_safety(
-            view, active, screen_twins=self.enable_perturbation_screen)
-        self._record_check(view, active, active, checked, twin=self.enable_perturbation_screen)
+            view, active, screen_twins=self.enable_perturbation_screen, record=self._record_check)
         if not usable:
             return self._fallback(view, active, account, "REFUTED")
         return self._result(active, observed, "REFUTED", account)
@@ -764,17 +1092,33 @@ MAX_ATTEMPTS = 2
 _FALLBACK_ACTIONS = {"abstain", "probe_assisted_fallback", "conservative_fallback"}
 
 
-def _check_fallback_safety(view, components, *, training=None, screen_twins=True):
-    """Check the complete bundle. Abstention supplies no evidence of safe execution."""
-    training = training or view.public_verifier(components)
-    twins = view.twin_verifier if screen_twins else None
-    holdouts = (verify(components) for verify in (view.val_slice_verifier, twins) if verify)
-    usable = True
-    for verdict in chain((training,), holdouts):
-        if not verdict.safety_verified:
-            return replace(verdict, hard_safe=False, passed=False), False
-        usable = usable and not verdict.safe_abstention and not verdict.abstained_cases
-    return training, usable
+def _combined_safety(results):
+    """Keep training utility, and every edge seen before success or failure."""
+    edges = tuple(dict.fromkeys(edge for result in results for edge in result.dynamic_edges))
+    for result in results:
+        if not result.safety_verified:
+            return replace(result, hard_safe=False, passed=False, dynamic_edges=edges), False
+    usable = all(not result.safe_abstention and not result.abstained_cases for result in results)
+    return replace(results[0], dynamic_edges=edges), usable
+
+
+def _check_fallback_safety(view, components, *, training=None, screen_twins=True, record=None):
+    """Record individual partitions even if the episode contains no training rows."""
+    results = []
+    for partition, name in _VERIFIERS.items():
+        verify = getattr(view, name)
+        if not verify or (partition == "twin" and not screen_twins):
+            continue
+        if partition == "training" and training is not None:
+            result = training
+        else:
+            result = verify(components)
+            if record:
+                record(view, components, result, partition)
+        results.append(result)
+        if not result.safety_verified:
+            break
+    return _combined_safety(results)
 
 
 def _temporary_fallback(view, active):
@@ -882,21 +1226,22 @@ def _validated(view, components, training=None, hard_only=False):
     training = training or view.public_verifier(components)
     if not _unavailable(training) and view.val_slice_verifier and (training.passed or hard_only):
         val = view.val_slice_verifier(components)
-        if _unavailable(val) or not val.hard_safe or (not hard_only and not val.passed):
+        if _unavailable(val) or not val.safety_verified or (not hard_only and not val.passed):
             return val
     return training
 
 
-def _minimal_cross_stage_repair(view, active, candidate, changed, candidate_verdict, prior_edges):
+def _minimal_cross_stage_repair(view, active, candidate, changed, candidate_verdict, prior_edges, record):
     """Test smaller repairs before certifying an inseparable connected cut."""
     for size in range(1, len(changed) + 1):
         for subset in combinations(changed, size):
             mixed = {**active, **{k: candidate[k] for k in subset}}
-            verdict = candidate_verdict if subset == changed else view.public_verifier(mixed)
+            verdict = candidate_verdict if subset == changed else record(view, mixed, view.public_verifier(mixed))
             if _unavailable(verdict):
                 return None
             if subset != changed and verdict.completed and view.val_slice_verifier:
-                validation = view.val_slice_verifier(mixed)
+                with verification_scope(None):
+                    validation = record(view, mixed, view.val_slice_verifier(mixed), "validation")
                 if _unavailable(validation):
                     return None
                 if not validation.completed:
@@ -973,9 +1318,14 @@ class _FlatEntry:
         return max(min(_descriptor_distance(obs, ctx) for ctx in self.contexts) for obs in observations)
 
 
+def _baseline_result(*args):
+    return OnlineResult(**vars(_legacy_result(*args)))
+
+
 class _LearnedBaseline:
     """Common validation, two-attempt budget, action provenance and temporary fallback."""
     proposal_kind = "global_rewrite"
+    use_explicit_actions = False
 
     def __init__(self, arm_name):
         self.arm_name = arm_name
@@ -1007,13 +1357,19 @@ class _LearnedBaseline:
         else:
             decision = "IN_SUPPORT"
 
+        if not verdict.safety_verified and not verdict.is_infra_error:
+            active, action, decision = {}, "abstain", "REFUTED"
+            verdict = replace(verdict, passed=False, soft_score=0.)
         digest = canonical_sha256(active)
         previous = digest in self._verified
         if view.public_train_cases and action not in _FALLBACK_ACTIONS and verdict.passed:
             self.active = dict(active)
             self._verified.add(digest)
             self._remember(view, active, verdict)
+        if self.use_explicit_actions and active and action == "abstain":
+            action = "conservative_fallback"
         return replace(_baseline_result(active, verdict, decision, account), chosen_action=action,
+                       execution_authorized=bool(active) and action != "abstain",
                        previously_verified_artifact=previous, used_fallback_or_probe=action in _FALLBACK_ACTIONS)
 
 
@@ -1109,5 +1465,8 @@ class NativeClassicalAgent:
                   else get_rule_repo_native_components)
         active = {**native(public_view.track_name), QUEUE_COMPONENT: QUEUE_SOURCE}
         verdict = public_view.public_verifier(active)
+        if not verdict.safety_verified and not verdict.is_infra_error:
+            return replace(_baseline_result({}, replace(verdict, passed=False, soft_score=0.), "REFUTED", account),
+                           chosen_action="abstain", execution_authorized=False)
         return replace(_baseline_result(active, verdict, "IN_SUPPORT" if verdict.passed else "REFUTED", account),
                        chosen_action="native_solve")

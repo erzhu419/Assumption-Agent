@@ -13,8 +13,8 @@ from itertools import combinations, permutations
 from pathlib import Path
 import sys
 
-from ._agents import _baseline_result, new_accountant
-from .engine import HegelCEPREngine, SelectiveFlatArchiveAgent, _public_contract
+from ._agents import new_accountant
+from .engine import HegelCEPREngine, SelectiveFlatArchiveAgent, _baseline_result, _public_contract
 from .sandbox import SandboxBundle, SandboxError
 from .scope_challenge import challenge, terms
 from .premises import FlatEvidence, SupportPaths
@@ -614,17 +614,17 @@ class _WithInquiry:
     def run_episode(self, public_view, proposer):
         view = public_view
         port = view.probe_interface
+        flat = isinstance(self, SelectiveFlatArchiveAgent)
+        safety = self._safety if flat else self
         if not hasattr(self, "supported"):
             self.supported, self.suspended = {}, set()
         if (view.input_digest() in self.suspended and not view.public_train_cases
                 and port is None):
             account = new_accountant(self.arm_name, view)
-            safe = view.safe_fallback(dict(self._seed))
-            return self._result(safe, view.public_verifier(safe), "OUT_OF_SUPPORT", account, action="abstain")
+            return safety._fallback(view, safety._seed, account, "OUT_OF_SUPPORT")
         if (view.track_name != TRACK or getattr(port, "protocol", None) != PROTOCOL
                 or view.public_train_cases):
             return super().run_episode(view, proposer)
-        flat = isinstance(self, SelectiveFlatArchiveAgent)
         sources = {}
         if flat:
             programs = [e.components for e in self.archive]
@@ -657,14 +657,19 @@ class _WithInquiry:
             if study.trace.get("arity") == 0:
                 study.trace["source_alternatives"] = study.trace["source_alternatives"][:1]
             paid = _evidence(view, study.cases, check)
-            verdict = paid.public_verifier(chosen)
-            if not verdict.completed:
-                raise Unresolved("paid_replay_failed")
-            if not paid.val_slice_verifier(chosen).completed:
-                raise Unresolved("confirmation_failed")
-            if not paid.twin_verifier(chosen).completed:
-                raise Unresolved("line_split_failed")
+
+            def verify(partition, callback, failure):
+                result = safety._record_check(paid, chosen, callback(chosen), partition)
+                if not result.completed:
+                    raise Unresolved(failure)
+                return result
+
+            verdict = verify("training", paid.public_verifier, "paid_replay_failed")
+            verify("validation", paid.val_slice_verifier, "confirmation_failed")
+            verify("twin", paid.twin_verifier, "line_split_failed")
             if flat:
+                if safety._refuted(paid, chosen):
+                    raise Unresolved("refuted")
                 self.active = dict(chosen)
                 self._verified.add(canonical_sha256(chosen))
                 self._remember(paid, chosen, verdict)
@@ -691,7 +696,8 @@ class _WithInquiry:
                 if any(w.anchor.anchor_id == paid.input_digest() and w.components != chosen
                        for w in self._history):
                     raise Unresolved("conflicting_repeat_admission")
-                self._commit(graph, paid, chosen, targets, verdict, gate)
+                if not self._commit(graph, paid, chosen, targets, verdict, gate):
+                    raise Unresolved("commit_rejected")
                 self.supported[study.scope] = study
                 self.suspended.discard(study.scope)
                 witness = next(w for w in self._history if w.anchor.anchor_id == paid.input_digest())
@@ -700,18 +706,17 @@ class _WithInquiry:
             decision, action = "IN_SUPPORT", "fresh_synthesis"
         except (Unresolved, SandboxError) as exc:
             study.trace["status"] = str(exc) if isinstance(exc, Unresolved) else "sandbox_error"
-            decision, action = "OUT_OF_SUPPORT", "abstain"
-            fallback = recent[0] if recent else dict(getattr(self, "_seed", view.seed_components))
-            chosen = view.safe_fallback(fallback)
-            verdict = view.public_verifier(chosen)
-        study.trace["steps"] = port.probes_used
+            fallback = recent[0] if recent else dict(safety._seed or view.seed_components)
+            return safety._fallback(view, fallback, account, "OUT_OF_SUPPORT")
+        finally:
+            study.trace["steps"] = port.probes_used
+            # Keep only the evidence, never access to the service.
+            study.port = None
         if flat:
             result = replace(_baseline_result(chosen, verdict, decision, account), chosen_action=action,
                              previously_verified_artifact=chosen in programs)
         else:
             result = self._result(chosen, verdict, decision, account, action=action)
-        # Keep only the evidence. Never keep access to the service in a learned object.
-        study.port = None
         return replace(result, used_fallback_or_probe=True)
 
 
@@ -721,3 +726,15 @@ class InquiryHegel(_WithInquiry, HegelCEPREngine):
 
 class InquiryFlat(_WithInquiry, SelectiveFlatArchiveAgent):
     """Matched archive and acquisition policy without recursive support management."""
+
+    def __init__(self, arm_name="selective_flat"):
+        super().__init__(arm_name)
+        # Keep the paid veto ledger separate from flat retrieval and admission.
+        self._safety = HegelCEPREngine(arm_name)
+
+    def run_episode(self, public_view, proposer):
+        self._safety._begin_episode(public_view)
+        try:
+            return self._safety._authorize(public_view, super().run_episode(public_view, proposer))
+        finally:
+            self._safety._exit_view = None
