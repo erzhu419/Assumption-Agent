@@ -133,13 +133,14 @@ def _check(header, statement, name, mode, tactics, timeout):
                 status = "context_unsupported"
             elif (match := _WITNESS.fullmatch(message)) and (":=" in match[1] or "issue:" in match[1]):
                 witness = match[1].strip()
-                status, reason = "plausible_witness", "Plausible found a counterexample in context"
+                status = "plausible_witness"
+                reason = "Plausible found an uncertified counterexample candidate in context"
     elif result.proved and not errors and axioms is not None and set(axioms) <= _STANDARD:
         status, reason = "kernel_certified", "Lean accepted the exact target and axiom closure"
     elif (axioms is not None and set(axioms) - _STANDARD
           and all("BPRR unexpected axiom" in e["message"] for e in errors)):
         status, reason = "unexpected_axiom", "certificate depends on a nonstandard axiom"
-    certified = status in {"kernel_certified", "plausible_witness"}
+    certified = status == "kernel_certified"
     receipt = dict(mode=mode, sha256=sha256(source.encode()).hexdigest(), status=status,
                    elapsed_sec=seconds, reason=reason)
     return CertificateResult(
@@ -224,11 +225,13 @@ def verify_subgoal_refutation(header, formal_statement, verified_prefix, subgoal
         body = "plausible" if mode == "probe" else refutation_tactics or _deduction(witness)
         result = _check(header, statement, name, mode, body, timeout)
         results.append(result)
-        if result.witness:
+        if result.witness is not None:
             witness = result.witness
         if result.status in {"kernel_certified", "unsupported_non_prop", "timeout"}:
             break
-    best = next((r for r in reversed(results) if r.certified), results[-1])
+    best = next((r for r in results if r.certified), None)
+    if best is None:
+        best = next((r for r in results if r.witness is not None), results[-1])
     unsupported = next((r for r in results if r.context_unsupported), None)
     return replace(best, witness=witness, elapsed_sec=sum(r.elapsed_sec for r in results),
                    context_unsupported=unsupported is not None,

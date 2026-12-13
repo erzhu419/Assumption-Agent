@@ -5,11 +5,12 @@ from math import fsum, isclose, isfinite
 from ..cli_client import USAGE_KEYS
 
 TURNS = 4
-_TIME = ("model_sec", "lean_verify_sec", "lean_repair_sec", "lean_refute_sec", "lean_vacuity_sec")
+_DECISION_TIME = ("model_sec", "lean_verify_sec", "lean_repair_sec", "lean_refute_sec")
+_TIME = (*_DECISION_TIME, "lean_vacuity_sec")
 _COUNT = ("calls", *USAGE_KEYS, "tokens", "repair_checks", "refute_checks", "vacuity_checks",
           "context_unsupported_turns")
 _FLAGS = ("proved", "certified_refuted", "sidecar_vacuous", "early_false_subgoal")
-_TOTAL = (*_COUNT, *_TIME, "total_active_sec", *_FLAGS)
+_TOTAL = (*_COUNT, *_TIME, "decision_active_sec", "audit_active_sec", "total_active_sec", *_FLAGS)
 _PAIRS = (("11", "10"), ("11", "00"), ("10", "00"), ("01", "00"), ("11", "Stop-at-2"))
 
 
@@ -91,14 +92,26 @@ def trajectory(record, *, stop_at_2=False):
             raise ValueError("Stop-at-2 requires a 00 trajectory")
         seq = seq[:2]
     totals = _sum([turn_cost(a) for a in seq], (*_COUNT, *_TIME))
-    totals["total_active_sec"] = fsum(totals[k] for k in _TIME)
-    early = [a["refute"]["certificate_source"] for a in seq if a["turn"] < TURNS and
-             _certified(a, "refute", "PRUNE_SUBGOAL_CONTINUE_MAIN")]
+    totals["decision_active_sec"] = fsum(totals[k] for k in _DECISION_TIME)
+    totals["audit_active_sec"] = totals["lean_vacuity_sec"]
+    totals["total_active_sec"] = fsum((totals["decision_active_sec"], totals["audit_active_sec"]))
+    early_kernel = []
+    early_witness_only = False
+    for a in seq:
+        if a["turn"] >= TURNS:
+            continue
+        if _certified(a, "refute", "PRUNE_SUBGOAL_CONTINUE_MAIN"):
+            source = a["refute"]["certificate_source"]
+            if source == "kernel_certified":
+                early_kernel.append(source)
+        elif (a.get("refute") or {}).get("witness"):
+            early_witness_only = True
     return dict(totals, id=record["theorem_id"], arm="Stop-at-2" if stop_at_2 else record["arm"],
                 proved=effective(seq[-1])["verification"]["proved"],
                 certified_refuted=_certified(seq[-1], "refute", "TERMINATE_THEOREM_REFUTED"),
                 sidecar_vacuous=_certified(seq[-1], "vacuity", "SIDECAR_FLAG_VACUOUS"),
-                early_false_subgoal=bool(early), early_sources=early)
+                early_false_subgoal=bool(early_kernel), early_sources=early_kernel,
+                early_plausible_witness_only=early_witness_only and not early_kernel)
 
 
 def summarize(records, *, stage, arms, index_prep_sec=0.0):
@@ -120,6 +133,10 @@ def summarize(records, *, stage, arms, index_prep_sec=0.0):
         raise ValueError("Expected complete paired blocks")
     by_arm = {arm: _sum([b[arm] for b in blocks.values()], _TOTAL)
               for arm in (*arms, "Stop-at-2")}
+    rates = {arm: dict(proved_rate=counts["proved"] / len(blocks),
+                       refutation_coverage_rate=counts["certified_refuted"] / len(blocks),
+                       sidecar_vacuous_rate=counts["sidecar_vacuous"] / len(blocks))
+             for arm, counts in by_arm.items()}
     contrasts = {}
     for x, y in _PAIRS:
         if x not in by_arm or y not in by_arm:
@@ -129,18 +146,19 @@ def summarize(records, *, stage, arms, index_prep_sec=0.0):
             n=len(blocks), mean_delta={k: fsum(v) / len(v) for k, v in deltas.items()},
             wins=sum(d > 0 for d in deltas["proved"]), losses=sum(d < 0 for d in deltas["proved"]))
     totals = _sum(rows, _TOTAL)
-    report = dict(stage=stage, problems=len(blocks), rows=rows, arms=by_arm,
+    report = dict(stage=stage, problems=len(blocks), rows=rows, arms=by_arm, rates=rates,
                   calls=totals["calls"], totals=totals, contrasts=contrasts,
                   index_prep_sec=index_prep_sec,
                   total_campaign_active_sec=fsum((totals["total_active_sec"], index_prep_sec)),
                   stop_at_2=[b["Stop-at-2"] for b in blocks.values()])
     if stage == "b_diag":
-        ids = sorted({r["id"] for r in rows if r["early_false_subgoal"]})
-        kernel = sorted({r["id"] for r in rows if "kernel_certified" in r["early_sources"]})
+        kernel_ids = sorted({r["id"] for r in rows if r["early_false_subgoal"]})
+        witness_only_ids = sorted({r["id"] for r in rows if r["early_plausible_witness_only"]}
+                                  - set(kernel_ids))
         unsupported_ids = sorted({r["id"] for r in rows if r["context_unsupported_turns"] > 0})
-        report["expansion_gate"] = dict(count=len(ids), ids=ids, threshold=3, passed=len(ids) >= 3,
-                                        kernel_ids=kernel,
-                                        witness_only_ids=sorted(set(ids) - set(kernel)),
+        report["expansion_gate"] = dict(count=len(kernel_ids), ids=kernel_ids, threshold=3,
+                                        passed=len(kernel_ids) >= 3, kernel_ids=kernel_ids,
+                                        witness_only_ids=witness_only_ids,
                                         context_unsupported_ids=unsupported_ids,
                                         context_unsupported_turns=totals["context_unsupported_turns"])
     return report

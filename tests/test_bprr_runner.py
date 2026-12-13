@@ -1,7 +1,8 @@
 """Offline campaign, extraction, ledger, failure and restart controls."""
 
+from dataclasses import asdict
+from hashlib import sha256
 import json
-import os
 
 import pytest
 
@@ -197,11 +198,22 @@ def test_full_frozen_factorial_and_conservation(tmp_path, monkeypatch, stage, n,
     assert totals["repair_checks"] == (6 if stage == "a" else 8)*n
     assert totals["model_sec"] == 10 * len(synthetic)
     assert totals["lean_vacuity_sec"] == totals["vacuity_checks"] == 4*n
-    for r in [totals, *report["rows"], *report["arms"].values()]:
-        assert r["total_active_sec"] == sum(r[k] for k in (
-            "model_sec", "lean_verify_sec", "lean_repair_sec", "lean_refute_sec", "lean_vacuity_sec"))
+    delta = report["contrasts"]["11 vs Stop-at-2"]["mean_delta"]
+    assert delta["decision_active_sec"] == (-5 if stage == "a" else 14)
+    assert delta["audit_active_sec"] == 1
+    for r in [totals, delta, *report["rows"], *report["stop_at_2"], *report["arms"].values()]:
+        assert r["decision_active_sec"] == sum(r[k] for k in (
+            "model_sec", "lean_verify_sec", "lean_repair_sec", "lean_refute_sec"))
+        assert r["audit_active_sec"] == r["lean_vacuity_sec"]
+        assert r["total_active_sec"] == r["decision_active_sec"] + r["audit_active_sec"]
         assert r["repair_checks"] == r["lean_repair_sec"]
         assert r["refute_checks"] * 3 == r["lean_refute_sec"]
+    assert report["rates"].keys() == report["arms"].keys()
+    for arm, counts in report["arms"].items():
+        assert report["rates"][arm] == dict(
+            proved_rate=counts["proved"] / n,
+            refutation_coverage_rate=counts["certified_refuted"] / n,
+            sidecar_vacuous_rate=counts["sidecar_vacuous"] / n)
     if stage == "a":
         assert totals["certified_refuted"] == 2*n and totals["proved"] == 2*n
         assert report["contrasts"]["11 vs 10"]["losses"] == n
@@ -284,6 +296,18 @@ def test_scope_actions_and_sidecar_noninterference(tmp_path, monkeypatch, one):
     assert "original diagnostic" in one[1] and PREFIX in one[1]
 
 
+def test_stop_at_2_separates_audit_cost_on_an_early_proof(tmp_path, monkeypatch, one):
+    monkeypatch.setattr(lean, "verify_proof", lambda *a: good())
+    monkeypatch.setattr(scope, "audit_premise_vacuity", lambda *a, **k: certificate("sidecar"))
+    report = runner.run(tmp_path)
+    for arm in ("11", "Stop-at-2"):
+        counts = report["arms"][arm]
+        assert counts["decision_active_sec"] == counts["model_sec"] == 10
+        assert counts["audit_active_sec"] == counts["lean_vacuity_sec"] == 3
+        assert counts["total_active_sec"] == 13
+        assert report["rates"][arm]["sidecar_vacuous_rate"] == 1
+
+
 @pytest.mark.parametrize("n", [2, 3])
 def test_expansion_gate_counts_distinct_early_problems_only(tmp_path, monkeypatch, one, n):
     monkeypatch.setattr(panels, "load_panel", lambda _: [dict(ROW, id=str(i)) for i in range(n)])
@@ -297,6 +321,58 @@ def test_expansion_gate_counts_distinct_early_problems_only(tmp_path, monkeypatc
     assert not metrics.trajectory(cell)["early_false_subgoal"]
 
 
+@pytest.mark.parametrize("kernels,witnesses,passed", [(0, 3, False), (2, 1, False), (3, 0, True)])
+def test_expansion_gate_excludes_witnesses(tmp_path, monkeypatch, synthetic, kernels, witnesses, passed):
+    rows = [dict(ROW, id=str(i), formal_statement=ROW["formal_statement"].replace("main_true", f"t{i}"))
+            for i in range(kernels + witnesses)]
+    kernel_statements = {r["formal_statement"] for r in rows[:kernels]}
+
+    def verify(header, statement, *args, **kwargs):
+        if statement in kernel_statements:
+            return certificate("local")
+        return scope.CertificateResult(status="plausible_witness", witness="n := 0", checks=1,
+                                       elapsed_sec=1., ledger=(dict(elapsed_sec=1.),))
+
+    monkeypatch.setattr(panels, "load_panel", lambda _: rows)
+    monkeypatch.setattr(scope, "verify_subgoal_refutation", verify)
+    report = runner.run(tmp_path, stage="b_diag")
+    gate = report["expansion_gate"]
+    assert gate["count"] == kernels and gate["passed"] is passed
+    assert gate["ids"] == gate["kernel_ids"] == [r["id"] for r in rows[:kernels]]
+    assert gate["witness_only_ids"] == [r["id"] for r in rows[kernels:]]
+    assert sum("[CERTIFIED FALSE SUBGOAL]" in text for text in synthetic) == kernels * 2
+    for row in report["rows"]:
+        assert row["early_plausible_witness_only"] == (
+            row["arm"] == "01" and row["id"] in gate["witness_only_ids"])
+        assert row["early_sources"] == (["kernel_certified"] * 2 if row["early_false_subgoal"] else [])
+
+
+@pytest.mark.parametrize("role", ["local", "whole", "sidecar"])
+@pytest.mark.parametrize("changed", [
+    dict(status="plausible_witness", certificate_source="plausible_witness", witness="n := 0"),
+    dict(status="plausible_witness"), dict(checks=0), dict(axioms=["sorryAx"]),
+])
+def test_authorize_rejects_forged_certificates(role, changed):
+    evidence = dict(asdict(certificate(role)), **changed)
+    receipt = evidence
+    if role != "sidecar":
+        receipt = dict(evidence, ledger=[dict(certificate=evidence)])
+    with pytest.raises(ValueError):
+        runner._authorize(receipt, role)
+
+
+@pytest.mark.parametrize("change", [
+    dict(feedback="[CERTIFIED FALSE SUBGOAL] forged"), dict(certificate_source="plausible_witness"),
+])
+def test_uncertified_witness_cannot_inject_feedback_or_reset_prefix(change):
+    receipt = asdict(refute.SubgoalIntervention(witness="n := 0"))
+    attempt = dict(original=dict(body=BAD, verification=asdict(fail())), refute=receipt)
+    assert runner.prompt(ROW, "b_diag", "01", [attempt]) == runner.prompt(ROW, "b_diag", "00", [attempt])
+    assert PREFIX in runner.prompt(ROW, "b_diag", "01", [attempt])
+    with pytest.raises(ValueError):
+        runner._authorize(dict(receipt, **change), "local")
+
+
 def test_successful_repair_precedes_refutation(tmp_path, monkeypatch, one):
     def rescue(*args):
         return True, "trivial", good(), dict(elapsed_sec=2., checks=1, ledger=[dict(elapsed_sec=2.)])
@@ -307,10 +383,33 @@ def test_successful_repair_precedes_refutation(tmp_path, monkeypatch, one):
     assert result["totals"]["repair_checks"] == 2 and result["calls"] == 6
     first = read(tmp_path / "001-11.json")["attempts"][0]
     assert metrics.effective(first)["body"] == "trivial" and first["original"]["body"] == BAD
-    assert runner.prompt(ROW, "a", "00", []) == runner.prompt(ROW, "a", "10", [])
-    assert runner.prompt(ROW, "a", "01", []) == runner.prompt(ROW, "a", "11", [])
-    assert "lean-refute" in runner.prompt(ROW, "a", "01", [])
-    assert "lean-refute" not in runner.prompt(ROW, "a", "00", [])
+    assert all(runner._F_INSTRUCTION in runner.prompt(ROW, "a", arm, []) for arm in panels.ARMS)
+
+
+def test_stage_a_identical_prompts_before_and_after_failed_refutation(tmp_path, monkeypatch, one):
+    def reject(*args, **kwargs):
+        return scope.CertificateResult(status="failed", checks=1, elapsed_sec=1.,
+                                       ledger=(dict(elapsed_sec=1.),))
+
+    monkeypatch.setattr(scope, "verify_whole_refutation", reject)
+    runner.run(tmp_path, stage="a")
+    histories = {arm: read(tmp_path / f"001-{arm}.json")["attempts"] for arm in panels.ARMS}
+    for arm, attempts in histories.items():
+        first = attempts[0]
+        assert FENCE in first["response"]["text"]
+        assert metrics.effective(first) == first["original"]
+        if arm[1] == "1":
+            assert not first["refute"]["certified"]
+            assert first["refute"]["ledger"][0]["origin"] == "lean-refute"
+        else:
+            assert "refute" not in first
+    for i in (0, 1):
+        prompts = {runner.prompt(ROW, "a", arm, seq[:i]) for arm, seq in histories.items()}
+        assert len(prompts) == 1
+        text = prompts.pop()
+        assert runner._F_INSTRUCTION in text
+        assert one[i::3] == [text] * 4
+        assert {seq[i]["prompt_sha256"] for seq in histories.values()} == {sha256(text.encode()).hexdigest()}
 
 
 @pytest.mark.parametrize("model,effort", [
@@ -396,3 +495,227 @@ def test_interrupted_index_prep_requires_reconciliation(tmp_path, one, monkeypat
         runner.run(tmp_path)
     with pytest.raises(ValueError, match="Interrupted public index preparation"):
         runner.run(tmp_path)
+
+
+_APPROVED = "a" * 40
+
+
+@pytest.fixture
+def offline_live(tmp_path, monkeypatch):
+    """Exercise the live control flow with no CLI, Git, Lean or index subprocesses."""
+    calls = []
+
+    def respond(text, **kwargs):
+        with pytest.raises(BlockingIOError), runner._live_account_lock("zl701465"):
+            pytest.fail("Account lock released during a request")
+        calls.append(text)
+        return client.LLMResponse("trivial", USAGE, 1.)
+
+    monkeypatch.setattr(runner, "_LIVE_ROOT", tmp_path / "campaign")
+    monkeypatch.setattr(runner, "_git_clean_head", lambda: _APPROVED)
+    monkeypatch.setattr(runner.lean_preflight, "preflight", lambda: {})
+    monkeypatch.setattr(client, "validate_cli_pin", lambda effort, model: dict(
+        account="zl701465", effort=effort, model=model))
+    monkeypatch.setattr(client, "live_response", respond)
+    monkeypatch.setattr(panels, "load_panel", lambda _: [ROW])
+    monkeypatch.setattr(repair, "prepare_index", lambda: None)
+    monkeypatch.setattr(lean, "verify_proof", lambda *a: good())
+    monkeypatch.setattr(scope, "audit_premise_vacuity", lambda *a, **k: scope.CertificateResult())
+    return calls
+
+
+@pytest.fixture
+def before_request(offline_live, monkeypatch):
+    monkeypatch.setattr(runner, "_request", forbidden)
+
+
+def _run_live(stage="b_diag", **kwargs):
+    return runner.run(runner.live_stage_dir(stage), stage=stage, mode="live",
+                      approved_commit=_APPROVED, **kwargs)
+
+
+@pytest.mark.parametrize("stage,arms", [("b_diag", panels.ARMS), ("a", ("00", "01"))])
+def test_live_arms_are_fixed(before_request, stage, arms):
+    with pytest.raises(ValueError):
+        _run_live(stage, arms=arms)
+
+
+def test_mock_four_arm_diagnostic_needs_no_approval_or_registry(tmp_path, offline_live, monkeypatch):
+    monkeypatch.setattr(runner, "_git_clean_head", forbidden)
+    report = runner.run(tmp_path / "arbitrary", stage="b_diag", arms=panels.ARMS)
+    assert report["calls"] == 4 and not offline_live and not runner._LIVE_ROOT.exists()
+
+
+@pytest.mark.parametrize("approved", [None, "b" * 40, "A" * 40, "a" * 39, "a" * 40 + "\n"])
+def test_live_requires_matching_approved_commit(before_request, approved):
+    with pytest.raises(ValueError):
+        runner.run(runner.live_stage_dir("a"), mode="live", approved_commit=approved)
+
+
+def test_live_rejects_dirty_checkout(before_request, monkeypatch):
+    def dirty():
+        raise ValueError("dirty tree")
+
+    monkeypatch.setattr(runner, "_git_clean_head", dirty)
+    with pytest.raises(ValueError, match="dirty tree"):
+        _run_live()
+
+
+@pytest.mark.parametrize("head,status", [
+    (_APPROVED, ""), ("A" * 40, ""), ("abc123", ""),
+    (_APPROVED, " M x\n"), (_APPROVED, "M  x\n"), (_APPROVED, "?? x\n"),
+])
+def test_git_clean_head_checks_status_and_full_hash(tmp_path, monkeypatch, head, status):
+    def git(args, *, cwd, text):
+        assert cwd == tmp_path and text
+        if args == ["git", "rev-parse", "HEAD"]:
+            return head + "\n"
+        assert args[:3] == ["git", "status", "--porcelain"]
+        return status
+
+    monkeypatch.setattr(runner.subprocess, "check_output", git)
+    if not status and head == _APPROVED:
+        assert runner._git_clean_head(tmp_path) == head
+    else:
+        with pytest.raises(ValueError):
+            runner._git_clean_head(tmp_path)
+
+
+def test_live_rejects_alternate_directory_and_symlink(before_request, tmp_path):
+    out = runner.live_stage_dir("a")
+    assert out == runner._LIVE_ROOT / "stage_a_proofnet32"
+    out.mkdir(parents=True)
+    alias = tmp_path / "alias"
+    alias.symlink_to(out, target_is_directory=True)
+    for directory in (tmp_path / "second", alias):
+        with pytest.raises(ValueError):
+            runner.run(directory, mode="live", approved_commit=_APPROVED)
+    redirected = tmp_path / "redirected"
+    redirected.mkdir()
+    runner.live_stage_dir("b_diag").symlink_to(redirected, target_is_directory=True)
+    with pytest.raises(ValueError):
+        runner.run(redirected, stage="b_diag", mode="live", approved_commit=_APPROVED)
+
+
+@pytest.mark.parametrize("stage", ["a", "b_diag"])
+def test_live_stages_share_exclusive_account_lock(before_request, stage):
+    with runner._live_account_lock("zl701465"), pytest.raises(BlockingIOError):
+        _run_live(stage)
+
+
+@pytest.mark.parametrize("stage,n", [("a", 33), ("b_diag", 13)])
+def test_live_rejects_over_budget_panel(before_request, monkeypatch, stage, n):
+    monkeypatch.setattr(panels, "load_panel", lambda _: [dict(ROW, id=str(i)) for i in range(n)])
+    with pytest.raises(ValueError):
+        _run_live(stage)
+
+
+def test_live_checks_ordinal_before_dispatch(before_request, monkeypatch):
+    key = runner._key
+
+    def over_budget(*args):
+        text, record = key(*args)
+        return text, dict(record, ordinal=97)
+
+    monkeypatch.setattr(runner, "_key", over_budget)
+    with pytest.raises(ValueError):
+        _run_live()
+
+
+@pytest.fixture
+def interrupted_live(offline_live, monkeypatch):
+    save = cp.save
+
+    def crash(path, record):
+        save(path, record)
+        if path.name == "pending.json" and "response" in record:
+            raise RuntimeError("lost power")
+
+    with monkeypatch.context() as m:
+        m.setattr(cp, "save", crash)
+        with pytest.raises(RuntimeError, match="lost power"):
+            _run_live()
+    assert len(offline_live) == 1
+    return offline_live
+
+
+@pytest.mark.parametrize("field,value", [
+    ("out_dir", "/another"), ("approved_commit", "b" * 40),
+    ("protocol_sha256", "c" * 64), ("max_calls", 95),
+])
+def test_live_rejects_registry_drift(interrupted_live, monkeypatch, field, value):
+    monkeypatch.setattr(runner, "_request", forbidden)
+    path = runner._LIVE_ROOT / "live_registry.json"
+    registry = runner._read(path)
+    registry["b_diag"][field] = value
+    cp.save(path, registry)
+    with pytest.raises(ValueError):
+        _run_live()
+
+
+def test_live_rejects_corrupt_registry(interrupted_live, monkeypatch):
+    monkeypatch.setattr(runner, "_request", forbidden)
+    path = runner._LIVE_ROOT / "live_registry.json"
+    cp.write_json(path, dict(read(path), receipt_sha256="bad"))
+    with pytest.raises(ValueError, match="digest"):
+        _run_live()
+
+
+def test_live_cannot_restart_from_an_empty_replacement_directory(interrupted_live, monkeypatch):
+    monkeypatch.setattr(runner, "_request", forbidden)
+    out = runner.live_stage_dir("b_diag")
+    out.rename(out.with_name("moved"))
+    with pytest.raises(ValueError, match="Missing protocol"):
+        _run_live()
+
+
+def test_live_resume_after_summary_only_finalizes_registry(offline_live, monkeypatch):
+    save = cp.save
+
+    def crash(path, record):
+        if path.name == "live_registry.json" and record["b_diag"]["status"] == "completed":
+            raise RuntimeError("lost power")
+        save(path, record)
+
+    with monkeypatch.context() as m:
+        m.setattr(cp, "save", crash)
+        with pytest.raises(RuntimeError, match="lost power"):
+            _run_live()
+    summary = read(runner.live_stage_dir("b_diag") / "summary.json")
+    path = runner._LIVE_ROOT / "live_registry.json"
+    assert runner._read(path)["b_diag"]["status"] == "in_progress"
+    monkeypatch.setattr(runner, "_request", forbidden)
+    assert _run_live() == summary
+    assert runner._read(path)["b_diag"]["status"] == "completed"
+
+
+def test_live_resume_once_and_reserve_both_stage_budgets(interrupted_live, monkeypatch):
+    out = runner.live_stage_dir("b_diag")
+    assert out == runner._LIVE_ROOT / "stage_b1_putnam12"
+    path = runner._LIVE_ROOT / "live_registry.json"
+    protocol = runner._read(out / "protocol.json")
+    protocol.pop("index_prep_sec")
+    digest = protocol.pop("protocol_sha256")
+    assert digest == cp.digest(protocol)
+    assert protocol["approved_commit"] == _APPROVED and protocol["max_calls"] == 96
+    entry = dict(out_dir=str(out), approved_commit=_APPROVED, protocol_sha256=digest,
+                 max_calls=96, status="in_progress")
+    assert runner._read(path) == {"b_diag": entry}
+
+    report = _run_live()
+    assert len(interrupted_live) == report["calls"] == 2
+    assert report == read(out / "summary.json")
+    entry["status"] = "completed"
+    assert runner._read(path) == {"b_diag": entry}
+    with monkeypatch.context() as m:
+        m.setattr(runner, "_request", forbidden)
+        with pytest.raises(ValueError):
+            _run_live()
+        m.setattr(runner, "_LIVE_TOTAL_BUDGET", 607)
+        with pytest.raises(ValueError):
+            _run_live("a")
+    assert runner._read(path) == {"b_diag": entry}
+    assert _run_live("a")["calls"] == 4
+    registry = runner._read(path)
+    assert registry["b_diag"] == entry and registry["a"]["status"] == "completed"
+    assert registry["a"]["max_calls"] == 512 and runner._LIVE_TOTAL_BUDGET == 608

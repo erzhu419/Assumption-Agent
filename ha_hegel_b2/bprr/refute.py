@@ -231,8 +231,7 @@ def attempt_subgoal_refutation(header, formal_statement, proof_body, orig_verifi
     ledger = [dict(origin="have " + site.name, certificate=asdict(cert))]
     feedback = ""
     if cert.certified:
-        evidence = ("Plausible counterexample" if cert.certificate_source == "plausible_witness"
-                    else "Lean proved the negation in the retained context")
+        evidence = "Lean proved the negation in the retained context"
         if cert.witness:
             evidence += " (" + " ".join(cert.witness.split())[:300] + ")"
         feedback = (f"[CERTIFIED FALSE SUBGOAL] {site.name} : {' '.join(site.prop.split())[:300]}\n"

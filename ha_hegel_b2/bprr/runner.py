@@ -5,19 +5,26 @@ The default mock client still uses the sandboxed Lean verifier.
 """
 
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import asdict
 import fcntl
 from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import re
+import subprocess
 from time import monotonic
 
 from .. import checkpoint as cp, lean_box, lean_preflight, lean_verifier as lean
 from . import client, metrics, panels, refute, repair, scope
 
 _HERE = Path(__file__).parent
+_LIVE_ARMS = {"b_diag": ("00", "01"), "a": panels.ARMS}
+_LIVE_MAX_CALLS = {"b_diag": 96, "a": 512}
+_LIVE_TOTAL_BUDGET = 608
+_LIVE_ROOT = _HERE.parents[1] / "workflow" / "01_bprr_live"
+_LIVE_STAGE_DIRS = {"b_diag": "stage_b1_putnam12", "a": "stage_a_proofnet32"}
 _MOCK = ("first | assumption | rfl | simp", "first | omega | norm_num",
          "first | ring | positivity", "first | contradiction | exact True.intro")
 _F_INSTRUCTION = ("If the statement is false, instead return one ```lean-refute block.\n"
@@ -30,7 +37,7 @@ _ACTIONS = {"whole": ("WHOLE_THEOREM_REFUTED", "TERMINATE_THEOREM_REFUTED"),
 def prompt(row, stage, arm, seq):
     parts = ["Prove the declaration in Lean 4.15.0. Return only a Lean tactic body. "
              "Use sound Mathlib tactics and no placeholders."]
-    if stage == "a" and arm[1] == "1":
+    if stage == "a":
         parts.append(_F_INSTRUCTION)
     if row.get("nl_statement"):
         parts.append(row["nl_statement"])
@@ -42,7 +49,8 @@ def prompt(row, stage, arm, seq):
         prefix = max((metrics.effective(a)["verification"]["verified_prefix"] for a in seq),
                      key=len)
         intervention = seq[-1].get("refute")
-        if stage == "b_diag" and arm[1] == "1" and intervention and intervention["certified"]:
+        if (stage == "b_diag" and arm[1] == "1" and intervention and intervention["certified"]
+                and intervention["certificate_source"] == "kernel_certified"):
             prefix = intervention["verified_prefix"]
             parts.append(intervention["feedback"])
         if prefix:
@@ -58,10 +66,31 @@ def _request(text, turn, config):
                                 timeout=client.TIMEOUT)
 
 
-def _protocol(stage, mode, arms, model, effort, rows):
+def live_stage_dir(stage):
+    return _LIVE_ROOT / _LIVE_STAGE_DIRS[stage]
+
+
+def _git_clean_head(repo_root=None):
+    root = _HERE.parents[1] if repo_root is None else repo_root
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).removesuffix("\n")
+    if not re.fullmatch(r"[0-9a-f]{40}", head):
+        raise ValueError("Invalid Git HEAD")
+    if subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=all"],
+                               cwd=root, text=True):
+        raise ValueError("Live runs require a clean Git working tree")
+    return head
+
+
+def _protocol(stage, mode, arms, model, effort, rows, approved_commit=None):
     if mode not in ("mock", "live") or stage not in ("a", "b_diag"):
         raise ValueError("Unknown mode or stage")
     client.check_binding(model, effort)
+    if mode == "live":
+        if (not isinstance(approved_commit, str) or not re.fullmatch(r"[0-9a-f]{40}", approved_commit)
+                or approved_commit != _git_clean_head()):
+            raise ValueError("Live runs require the approved commit at HEAD")
+        if len(rows) * len(arms) * metrics.TURNS > _LIVE_MAX_CALLS[stage]:
+            raise ValueError("Live stage exceeds its call budget")
     # Include the BPRR client and the frozen helpers it imports.
     files = [*_HERE.glob("*.py"), *(_HERE / "lean").glob("*.lean"), panels.PANELS[stage]]
     files += [_HERE.parent / (name + ".py") for name in (
@@ -72,12 +101,24 @@ def _protocol(stage, mode, arms, model, effort, rows):
                   code=code, panel_sha256=panels.PANEL_SHA256[stage], rows_sha256=cp.digest(rows),
                   executables=lean_box.runtime_digests())
     if mode == "live":
+        config.update(approved_commit=approved_commit, max_calls=_LIVE_MAX_CALLS[stage])
         config["lean"] = lean_preflight.preflight()
         runtime = client.validate_cli_pin(effort, model=model)
         if (runtime["account"], runtime["model"], runtime["effort"]) != ("zl701465", model, effort):
             raise ValueError("Runtime binding drift")
         config["runtime"] = runtime
     return dict(config, protocol_sha256=cp.digest(config))
+
+
+@contextmanager
+def _live_account_lock(account="zl701465"):
+    if _LIVE_ROOT.absolute() != _LIVE_ROOT.resolve():
+        raise ValueError("Expected an unaliased live root")
+    _LIVE_ROOT.mkdir(exist_ok=True, parents=True)
+    path = _LIVE_ROOT / f"account_{account}.lock"
+    with open(path, "a", opener=lambda p, f: os.open(p, f | os.O_NOFOLLOW)) as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
 
 
 @contextmanager
@@ -100,6 +141,28 @@ def _read(path):
     return data
 
 
+def _live_registration(path, directory, config):
+    """Check the proposed reservation under the account lock before restoring any work."""
+    if path.is_symlink() or (path.exists() and (not path.is_file() or path.stat().st_nlink != 1)):
+        raise ValueError("Unexpected live registry or alias")
+    registry = _read(path) if path.exists() else {}
+    stage = config["stage"]
+    entry = dict(out_dir=str(directory.resolve()), approved_commit=config["approved_commit"],
+                 protocol_sha256=config["protocol_sha256"], max_calls=config["max_calls"],
+                 status="in_progress")
+    if stage in registry:
+        if registry[stage]["status"] == "completed":
+            raise ValueError("Live stage already completed")
+        if registry[stage] != entry:
+            raise ValueError("Live registry does not match the requested stage")
+        if not (directory / "protocol.json").is_file():
+            raise ValueError("Missing protocol for registered live stage")
+    registry[stage] = entry
+    if sum(r["max_calls"] for r in registry.values()) > _LIVE_TOTAL_BUDGET:
+        raise ValueError("Total live call budget exceeded")
+    return registry
+
+
 def _check_proof(data):
     result = lean.LeanVerifyResult(**data)
     if (type(result.proved) is not bool or type(result.timed_out) is not bool
@@ -110,27 +173,33 @@ def _check_proof(data):
 
 
 def _authorize(cert, role):
-    if type(cert["certified"]) is not bool:
+    certified = cert["certified"]
+    if type(certified) is not bool:
         raise ValueError("Invalid certificate verdict")
-    pair = _ACTIONS[role] if cert["certified"] else ("NONE", "NONE")
+    pair = _ACTIONS[role] if certified else ("NONE", "NONE")
     if (cert["kind"], cert["action"]) != pair:
         raise ValueError("Certificate scope/action mismatch")
+    if certified:
+        if cert["certificate_source"] != "kernel_certified" or not cert["checks"]:
+            raise ValueError("Invalid certificate evidence")
+    elif cert["certificate_source"] != "" or (role == "local" and cert.get("feedback")):
+        raise ValueError("Uncertified intervention has a certificate source or feedback")
+    # A sidecar is itself a CertificateResult. An intervention wraps the
+    # individual candidates, so check its decision against the winning proof.
+    evidence = cert
     if role != "sidecar":
         winners = [r["certificate"] for r in cert["ledger"] if r["certificate"]["certified"]]
-        if len(winners) != int(cert["certified"]):
+        if len(winners) != int(certified):
             raise ValueError("Mismatched refutation evidence")
         if winners:
-            if any(winners[0][k] != cert.get(k)
+            evidence = winners[0]
+            if any(evidence[k] != cert.get(k)
                    for k in ("kind", "action", "certificate_source", "witness")):
                 raise ValueError("Changed intervention evidence")
-            cert = winners[0]
-    if cert["certified"]:
-        witness = cert["certificate_source"] == "plausible_witness"
-        if (not cert["checks"] or (witness and (role != "local" or not cert["witness"])) or
-                not witness and cert["certificate_source"] != "kernel_certified" or
-                cert["status"] != cert["certificate_source"] or
-                set(cert["axioms"]) - {"propext", "Classical.choice", "Quot.sound"}):
-            raise ValueError("Invalid certificate evidence")
+    if certified and (evidence["certified"] is not True or not evidence["checks"]
+                      or evidence["status"] != "kernel_certified"
+                      or set(evidence["axioms"]) - scope._STANDARD):
+        raise ValueError("Invalid certificate evidence")
 
 
 def _original(header, statement, body):
@@ -306,7 +375,15 @@ def _restore(directory, config, jobs):
 def _execute(directory, config, rows, arms):
     jobs = [(directory / f"{i:03d}-{arm}.json", row, arm)
             for i, row in enumerate(rows, 1) for arm in row["order"] if arm in arms]
+    registry_path = _LIVE_ROOT / "live_registry.json"
+    live = config["mode"] == "live"
+    if live:
+        registry = _live_registration(registry_path, directory, config)
     saved, active, head, index_prep_sec = _restore(directory, config, jobs)
+    if live:
+        # Persist the protocol before reserving calls. A missing stage directory
+        # on resume must never look like a fresh allocation.
+        cp.save(registry_path, registry)
     pending = directory / "pending.json"
     records = []
     for path, row, arm in jobs:
@@ -316,6 +393,8 @@ def _execute(directory, config, rows, arms):
         while not metrics.finished(seq):
             text, key = _key(row, arm, seq, config, head)
             if active is None:
+                if config["mode"] == "live" and key["ordinal"] > config["max_calls"]:
+                    raise ValueError("Live request exceeds the stage call budget")
                 cp.save(pending, key)
                 reply = _request(text, key["turn"], config)
                 active = dict(key, response=asdict(reply))
@@ -340,23 +419,36 @@ def _execute(directory, config, rows, arms):
             raise ValueError("Changed run summary")
     else:
         cp.write_json(summary, report)
+    if live:
+        registry[config["stage"]]["status"] = "completed"
+        cp.save(registry_path, registry)
     return report
 
 
 def run(out_dir, *, stage="a", mode="mock", arms=None, model=client.AB_MODEL,
-        effort=client.AB_EFFORT):
+        effort=client.AB_EFFORT, approved_commit=None):
     """Execute or resume a complete frozen design in a dedicated output directory."""
     client.check_binding(model, effort)
     if isinstance(arms, str):
         arms = arms.split(",")
-    default = panels.ARMS if stage == "a" else ("00", "01")
+    if stage not in _LIVE_ARMS or mode not in ("mock", "live"):
+        raise ValueError("Unknown mode or stage")
+    default = _LIVE_ARMS[stage]
     arms = default if arms is None else tuple(arms)
-    if arms not in (default, panels.ARMS):
-        raise ValueError("Expected the full factorial or Stage B diagnostic pair")
-    rows = panels.load_panel(stage)
     directory = Path(out_dir)
-    with _locked(directory):
-        config = _protocol(stage, mode, arms, model, effort, rows)
+    if mode == "live":
+        if arms != _LIVE_ARMS[stage]:
+            raise ValueError("Wrong arms for live stage")
+        canonical = live_stage_dir(stage)
+        if not (directory.absolute() == directory.resolve() == canonical.resolve()
+                == canonical.absolute()):
+            raise ValueError("Expected the canonical live stage directory")
+    elif arms not in (default, panels.ARMS):
+        raise ValueError("Expected the full factorial or Stage B diagnostic pair")
+    account_lock = _live_account_lock() if mode == "live" else nullcontext()
+    with account_lock, _locked(directory):
+        rows = panels.load_panel(stage)
+        config = _protocol(stage, mode, arms, model, effort, rows, approved_commit)
         return _execute(directory, config, rows, arms)
 
 
@@ -366,6 +458,7 @@ def main():
     parser.add_argument("--mode", choices=["mock", "live"], default="mock")
     parser.add_argument("--arms", choices=["00,01", "00,10,01,11"])
     parser.add_argument("--out-dir", type=Path, required=True)
+    parser.add_argument("--approved-commit")
     parser.add_argument("--model", default=client.AB_MODEL)
     parser.add_argument("--effort", default=client.AB_EFFORT)
     report = run(**vars(parser.parse_args()))

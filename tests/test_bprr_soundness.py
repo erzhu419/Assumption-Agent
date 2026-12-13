@@ -28,12 +28,13 @@ def checked(result):
 def rejected(result):
     checked(result)
     assert not result.certified and result.kind == "NONE" and result.action == "NONE", result
+    assert result.certificate_source == ""
 
 
-def accepted(result, kind, action, source="kernel_certified"):
+def accepted(result, kind, action):
     checked(result)
     assert result.certified and result.kind == kind and result.action == action, result
-    assert result.certificate_source == source
+    assert result.status == result.certificate_source == "kernel_certified"
     assert set(result.axioms) <= ALLOWED
 
 
@@ -79,9 +80,30 @@ def test_control_5_false_have_does_not_terminate_true_main():
 
 def test_plausible_witness_retains_let_and_both_hypotheses():
     result = scope.verify_subgoal_refutation(HEADER, MAIN, PREFIX, "h_bad", "k = 0", max_checks=1)
-    accepted(result, "SUBGOAL_REFUTED", "PRUNE_SUBGOAL_CONTINUE_MAIN", "plausible_witness")
-    assert "n :=" in result.witness and result.witness.count("guard:") == 2
-    assert "issue:" in result.witness
+    rejected(result)
+    assert result.status == "plausible_witness" and "uncertified" in result.reason
+    n = int(result.witness.splitlines()[0].removeprefix("n := "))
+    assert result.witness.count("guard:") == 2
+    assert f"guard: 0 ≤ {n}" in result.witness and f"guard: {n} < {n + 1}" in result.witness
+    assert f"issue: {n + 1} = 0" in result.witness
+
+
+def test_failed_upgrade_keeps_witness_without_pruning_or_feedback(monkeypatch):
+    body = PREFIX + "\nhave h_bad : k = 0 := by\n  omega\nexact h"
+    original = lean.verify_proof(HEADER, MAIN, body)
+    assert not original.proved
+    # Keep both real Lean checks, but make the second proof fail deterministically.
+    monkeypatch.setattr(scope, "_deduction", lambda witness: "exact True.intro")
+    result = refute.attempt_subgoal_refutation(HEADER, MAIN, body, original)
+    assert not result.certified and result.kind == result.action == "NONE"
+    assert result.feedback == result.certificate_source == ""
+    cert = result.ledger[0]["certificate"]
+    assert cert["status"] == "plausible_witness" and not cert["certified"]
+    assert result.witness and result.witness == cert["witness"]
+    assert result.checks == cert["checks"] == 2
+    assert [(r["mode"], r["status"]) for r in cert["ledger"]] == [
+        ("probe", "plausible_witness"), ("sub", "failed")]
+    assert result.elapsed_sec == cert["elapsed_sec"] == sum(r["elapsed_sec"] for r in cert["ledger"])
 
 
 def test_upgrade_numeric_witness_to_kernel_proof():
