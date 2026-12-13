@@ -1,0 +1,585 @@
+"""Closed-loop SUMO 1.27.1 driving on the RESCO Cologne8 corridor.
+
+The harness owns the adapter. Pass only the observation and arrived command
+receipts to a policy. Evaluator snapshots travel separately to eval_sink.
+The decision clock starts at insertion (tick 0), independent of SUMO time.
+"""
+
+from collections import deque
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
+from math import inf, isfinite
+from typing import ClassVar
+
+import libsumo as sumo
+
+
+DEFAULT_CFG = "/home/erzhu419/mine_code/sumo-rl/sumo_rl/nets/RESCO/cologne8/cologne8.sumocfg"
+DEFAULT_ROUTE = ("-186623965#18", "-186623965#16", "-186623965#14")
+DT = 0.1
+EGO = "ego"
+LANE_CHANGE_MODE = 0
+SCHEMA_VERSION = "1.0"
+
+
+def _finite(x):
+    return type(x) in (float, int) and isfinite(x)
+
+
+@dataclass(frozen=True, slots=True)
+class SumoAction:
+    schema_version: ClassVar[str] = SCHEMA_VERSION
+    accel_mps2: float
+    lane_delta: int = 0
+
+    def __post_init__(self):
+        if not _finite(self.accel_mps2):
+            raise ValueError("accel_mps2 must be finite")
+        if type(self.lane_delta) is not int or self.lane_delta not in (-1, 0, 1):
+            raise ValueError("lane_delta must be -1, 0 or 1")
+
+    def to_contract_dict(self):
+        return dict(accel_mps2=self.accel_mps2, steer_or_lane=self.lane_delta,
+                    duration_s=DT, mode="sumo")
+
+
+@dataclass(frozen=True, slots=True)
+class _NativeTraffic:
+    """Fixed social-driver intervention recorded in the replay metadata."""
+
+    lc_assertive: float = 2.0
+    impatience: float = 0.8
+    tau_s: float = 0.65
+
+
+@dataclass(frozen=True, slots=True)
+class SumoShiftSpec:
+    """Separate experimental channels. Brake delay and cap are adapter interventions."""
+
+    shift_kind: str = "nominal"
+    brake_lag_steps: int = 0
+    max_decel_mps2: float = 6.0
+    native_traffic: _NativeTraffic | None = field(init=False, default=None)
+
+    def __post_init__(self):
+        if self.shift_kind not in ("nominal", "adapter_ego", "sumo_native_traffic"):
+            raise ValueError("unknown SUMO shift")
+        if type(self.brake_lag_steps) is not int or self.brake_lag_steps < 0:
+            raise ValueError("brake_lag_steps must be a nonnegative integer")
+        if not _finite(self.max_decel_mps2) or not 0 < self.max_decel_mps2 <= 6:
+            raise ValueError("max_decel_mps2 must be in (0, 6]")
+        changed = self.brake_lag_steps > 0 or self.max_decel_mps2 < 6
+        if changed != (self.shift_kind == "adapter_ego"):
+            raise ValueError("only adapter_ego requires a brake delay or reduced deceleration cap")
+        if self.shift_kind == "sumo_native_traffic":
+            object.__setattr__(self, "native_traffic", _NativeTraffic())
+
+    @property
+    def validation_scope(self):
+        return {
+            "nominal": "nominal",
+            "adapter_ego": "cross_network_traffic_transfer",
+            "sumo_native_traffic": "sumo_native_interaction_shift",
+        }[self.shift_kind]
+
+
+@dataclass(frozen=True, slots=True)
+class SumoEpisodeReceipt:
+    """Harness-only replay inputs and insertion outcome, including blocked starts."""
+
+    cfg: str
+    route: tuple[str, ...]
+    seed: int
+    begin_time: float
+    warmup_steps: int
+    depart_lane: int
+    depart_pos_m: float
+    depart_speed_mps: float
+    speed_mode: int
+    lane_change_mode: int
+    shift: SumoShiftSpec
+    validation_scope: str
+    departure_blocked: bool
+
+
+@dataclass(frozen=True, slots=True)
+class SumoNeighbor:
+    """Relative velocity always means other minus ego."""
+
+    present: bool
+    bumper_gap_m: float
+    rel_speed_mps: float
+
+
+@dataclass(frozen=True, slots=True)
+class SumoTLS:
+    present: bool
+    dist_m: float
+    state_char: str
+
+
+_NO_NEIGHBOR = SumoNeighbor(False, 0.0, 0.0)
+_NO_TLS = SumoTLS(False, 0.0, "")
+_NEIGHBORS = ("lead", "left_lead", "right_lead", "follow", "left_follow", "right_follow")
+
+
+@dataclass(frozen=True, slots=True)
+class SumoObservation:
+    schema_version: ClassVar[str] = SCHEMA_VERSION
+    t: int
+    speed_mps: float
+    accel_mps2: float
+    distance_m: float
+    lane_index: int
+    lane_pos_m: float
+    lane_length_m: float
+    lane_max_speed_mps: float
+    lead: SumoNeighbor
+    left_lead: SumoNeighbor
+    right_lead: SumoNeighbor
+    follow: SumoNeighbor
+    left_follow: SumoNeighbor
+    right_follow: SumoNeighbor
+    next_tls: SumoTLS
+    can_lane_left: bool
+    can_lane_right: bool
+
+    def to_contract_dict(self):
+        """P0-02 ObservationPacket in road coordinates for the two 3.2 m lanes.
+
+        The stock Cologne demand and ego all use 4.3 m passenger cars. Add
+        one car length for the shared packet's relative center positions.
+        Keep the native bumper gaps for TTC. Mask order is right, hold, left.
+        Discrete motion has no measured steer, yaw rate or lateral velocity.
+        TLS and lane speed limits are available on the native observation.
+        """
+        validate_observation(self)
+        width, length = 3.2, 4.3
+        neighbors = []
+        for key, offset in zip(_NEIGHBORS, (0, 1, -1, 0, 1, -1)):
+            other = getattr(self, key)
+            if other.present:
+                sign = -1 if key.endswith("follow") else 1
+                neighbors.append((sign * (other.bumper_gap_m + length), offset * width,
+                                  other.rel_speed_mps, 0.0))
+        return dict(t=self.t, x=self.distance_m, y=(self.lane_index - 0.5) * width,
+                    psi=0.0, vx=self.speed_mps, vy=0.0, r=0.0, delta_meas=0.0,
+                    a_meas=self.accel_mps2, neighbors=tuple(neighbors),
+                    lane_bounds=(-width, width),
+                    valid_action_mask=(self.can_lane_right, True, self.can_lane_left),
+                    receipts=())
+
+
+def validate_observation(obs: SumoObservation | dict) -> SumoObservation:
+    """Validate the complete native sensor schema, including nested values."""
+    if type(obs) is dict:
+        data = obs.copy()
+        try:
+            for name in _NEIGHBORS:
+                if type(data[name]) is dict:
+                    data[name] = SumoNeighbor(**data[name])
+            if type(data["next_tls"]) is dict:
+                data["next_tls"] = SumoTLS(**data["next_tls"])
+            obs = SumoObservation(**data)
+        except (KeyError, TypeError) as exc:
+            raise ValueError("unknown or missing observation field") from exc
+    if type(obs) is not SumoObservation:
+        raise ValueError("untrusted observation type")
+    if (type(obs.t) is not int or obs.t < 0
+            or type(obs.lane_index) is not int or obs.lane_index < 0
+            or type(obs.can_lane_left) is not bool or type(obs.can_lane_right) is not bool
+            or not all(map(_finite, (obs.speed_mps, obs.accel_mps2, obs.distance_m,
+                                     obs.lane_pos_m, obs.lane_length_m, obs.lane_max_speed_mps)))):
+        raise ValueError("invalid ego sensor or action mask")
+    for name in _NEIGHBORS:
+        n = getattr(obs, name)
+        if (type(n) is not SumoNeighbor or type(n.present) is not bool
+                or not _finite(n.bumper_gap_m) or not _finite(n.rel_speed_mps)
+                or (not n.present and n != _NO_NEIGHBOR)):
+            raise ValueError("invalid relative neighbor")
+    tls = obs.next_tls
+    if (type(tls) is not SumoTLS or type(tls.present) is not bool
+            or not _finite(tls.dist_m) or type(tls.state_char) is not str
+            or (tls.present and (len(tls.state_char) != 1 or tls.state_char not in "rRyYgGuosO"))
+            or (not tls.present and tls != _NO_TLS)):
+        raise ValueError("invalid current signal")
+    return obs
+
+
+@dataclass(frozen=True, slots=True)
+class SumoCommandReceipt:
+    """Keep upstream shielding, adapter bounds, and measured response distinct."""
+
+    schema_version: ClassVar[str] = SCHEMA_VERSION
+    t: int
+    pre_shield_action: SumoAction
+    requested: SumoAction
+    applied: SumoAction
+    status: str
+    speed_mode: int
+    lane_change_mode: int
+    realized_accel_mps2: float | None
+    lane_change_acknowledged: bool
+
+    def to_contract_dict(self, action_type=dict):
+        """Pass CrossBackendAction as action_type for direct CommandReceipt construction."""
+        return dict(t=self.t, pre_shield_action=action_type(**self.pre_shield_action.to_contract_dict()),
+                    post_shield_action=action_type(**self.applied.to_contract_dict()),
+                    status=self.status, shield_overrode=self.pre_shield_action != self.requested,
+                    effective_t=self.t)
+
+
+@dataclass(frozen=True, slots=True)
+class SumoEvalTruth:
+    """Cumulative evaluator-only events. No lateral jerk is inferred from a lane jump."""
+
+    schema_version: ClassVar[str] = SCHEMA_VERSION
+    t: int
+    shift_kind: str
+    validation_scope: str
+    departure_blocked: bool
+    collision: bool = False
+    red_light_violation: bool = False
+    dac_invalid_lane_requests: int = 0
+    dac_unlawful_lane_transitions: int = 0
+    ego_teleports: int = 0
+    emergency_stops: int = 0
+    min_clearance_m: float = inf
+    min_ttc_s: float = inf
+    longitudinal_jerk_mps3: float | None = None
+    max_abs_longitudinal_jerk: float = 0.0
+    progress_m: float = 0.0
+    route_completed: bool = False
+    utility_u: float = 0.0
+    score_name: str = field(init=False, default="CustomClosedLoopScore")
+    custom_closed_loop_score: float = field(init=False)
+    nc: bool = field(init=False)
+
+    def __post_init__(self):
+        """Gate utility on legal requests and the scout's 1.5 s TTC threshold."""
+        passed = not self.dac_invalid_lane_requests and self.min_ttc_s >= 1.5
+        object.__setattr__(self, "custom_closed_loop_score", self.utility_u if passed else 0.0)
+        object.__setattr__(self, "nc", not self.collision)
+
+    def to_contract_dict(self, *, t_info=None, t_last=None):
+        return dict(true_regime=self.shift_kind, contact=self.collision,
+                    drivable_area_violation=bool(self.dac_unlawful_lane_transitions),
+                    min_clearance_m=self.min_clearance_m, min_ttc_s=self.min_ttc_s,
+                    progress_m=self.progress_m, utility_u=self.utility_u,
+                    t_info=t_info, t_last=t_last)
+
+
+def _neighbor(pair, ego_speed, *, behind=False):
+    if not pair or not pair[0]:
+        return _NO_NEIGHBOR
+    other, gap = pair
+    v = sumo.vehicle
+    return SumoNeighbor(True, gap + v.getMinGap(other if behind else EGO),
+                        v.getSpeed(other) - ego_speed)
+
+
+def _lane_mask(lane, index):
+    if lane.startswith(":"):
+        return False, False
+    # getBestLanes is indexed from the right. Field 4 is allowsContinuation.
+    best = sumo.vehicle.getBestLanes(EGO)
+    vehicle_class = sumo.vehicle.getVehicleClass(EGO)
+
+    def allowed(delta):
+        target = index + delta
+        return (0 <= target < len(best) and best[target][4]
+                and vehicle_class not in sumo.lane.getDisallowed(best[target][0])
+                and vehicle_class in sumo.lane.getChangePermissions(lane, delta))
+
+    return allowed(1), allowed(-1)
+
+
+def _observe(t):
+    v = sumo.vehicle
+    lane = v.getLaneID(EGO)
+    index = v.getLaneIndex(EGO)
+    speed = v.getSpeed(EGO)
+    signals = v.getNextTLS(EGO)
+    tls = SumoTLS(True, signals[0][2], signals[0][3]) if signals else _NO_TLS
+
+    def adjacent(pairs, *, behind=False):
+        return _neighbor(pairs[0] if pairs else None, speed, behind=behind)
+
+    return validate_observation(SumoObservation(
+        t, speed, v.getAcceleration(EGO), v.getDistance(EGO), index,
+        v.getLanePosition(EGO), sumo.lane.getLength(lane), sumo.lane.getMaxSpeed(lane),
+        _neighbor(v.getLeader(EGO), speed),
+        adjacent(v.getLeftLeaders(EGO)), adjacent(v.getRightLeaders(EGO)),
+        _neighbor(v.getFollower(EGO), speed, behind=True),
+        adjacent(v.getLeftFollowers(EGO), behind=True),
+        adjacent(v.getRightFollowers(EGO), behind=True),
+        tls, *_lane_mask(lane, index),
+    ))
+
+
+def _margins(obs, lane_delta=0, *, just_changed=False):
+    """TTC on the source lane and, during a maneuver, both sides of its target gap."""
+    relevant = [(obs.lead, -1)]
+    if lane_delta == 1:
+        relevant.extend(((obs.left_lead, -1), (obs.left_follow, 1)))
+    elif lane_delta == -1:
+        relevant.extend(((obs.right_lead, -1), (obs.right_follow, 1)))
+    if just_changed:
+        relevant.append((obs.follow, 1))
+    clearance = ttc = inf
+    for other, sign in relevant:
+        if not other.present:
+            continue
+        gap = other.bumper_gap_m
+        clearance = min(clearance, gap)
+        closing = sign * other.rel_speed_mps
+        if gap <= 0:
+            ttc = 0.0
+        elif closing > 1e-6:
+            ttc = min(ttc, gap / closing)
+    return clearance, ttc
+
+
+@dataclass(frozen=True, slots=True)
+class _EgoEvents:
+    collision: bool
+    arrived: bool
+    emergency_stop: bool
+
+
+def _ego_events() -> _EgoEvents:
+    """Read lifecycle events before making any queries on a possibly removed ego."""
+    sim = sumo.simulation
+    if EGO in sim.getStartingTeleportIDList():
+        raise AssertionError("ego teleported despite collision.action warn")
+    collision = any(EGO in (c.collider, c.victim) for c in sim.getCollisions())
+    if collision != (EGO in sim.getCollidingVehiclesIDList()):
+        raise AssertionError("inconsistent SUMO collision telemetry")
+    return _EgoEvents(collision, EGO in sim.getArrivedIDList(),
+                      EGO in sim.getEmergencyStoppingVehiclesIDList())
+
+
+def _red_entry(incoming, outgoing, approach):
+    if incoming.startswith(":") or not outgoing.startswith(":") or not approach:
+        return False
+    # On entry getNextTLS already points downstream. Use the actual via lane
+    # to select the link, then sample the crossed signal *after* the step.
+    tls = approach[0][0]
+    lights = sumo.trafficlight
+    # A change on this very tick can select a different lane on the same edge.
+    source_edge = sumo.lane.getEdgeID(incoming)
+    for link, connections in enumerate(lights.getControlledLinks(tls)):
+        if any(via == outgoing and sumo.lane.getEdgeID(src) == source_edge
+               for src, _, via in connections):
+            return lights.getRedYellowGreenState(tls)[link] == "r"
+    return False
+
+
+class SumoAdapter:
+    """One process-global libsumo session, owned exclusively by a with block.
+
+    Entering starts a fresh episode. reset() repeats all startup and warmup
+    steps. An absent initial observation means the requested spawn was blocked.
+    """
+
+    def __init__(self, *, cfg=DEFAULT_CFG, route=DEFAULT_ROUTE, seed=42,
+                 begin_time=25200, warmup_steps=0, speed_mode=96,
+                 depart_lane=0, depart_pos_m=25.0, depart_speed_mps=6.0,
+                 shift=SumoShiftSpec(),
+                 eval_sink: Callable[[SumoEvalTruth], None] | None = None):
+        if type(speed_mode) is not int or not 0 <= speed_mode <= 127:
+            raise ValueError("speed_mode must be a seven-bit integer")
+        if type(warmup_steps) is not int or warmup_steps < 0:
+            raise ValueError("warmup_steps must be a nonnegative integer")
+        if not route or type(depart_lane) is not int or depart_lane < 0:
+            raise ValueError("invalid route or departure lane")
+        if (not all(map(_finite, (begin_time, depart_pos_m, depart_speed_mps)))
+                or depart_speed_mps < 0 or type(seed) is not int):
+            raise ValueError("invalid SUMO initialization")
+        self.episode_receipt = SumoEpisodeReceipt(
+            str(cfg), tuple(route), seed, begin_time, warmup_steps,
+            depart_lane, depart_pos_m, depart_speed_mps, speed_mode,
+            LANE_CHANGE_MODE, shift, shift.validation_scope, False,
+        )
+        self._eval_sink = eval_sink
+        self._active = False
+        self.observation: SumoObservation | None = None
+        self.done = True
+
+    def __enter__(self):
+        if self._active or sumo.isLoaded():
+            raise RuntimeError("libsumo already has an active session")
+        self._active = True
+        self.reset()
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def close(self):
+        if self._active:
+            self._active = False
+            self.done = True
+            if sumo.isLoaded():
+                sumo.close()
+
+    def reset(self) -> SumoObservation | None:
+        if not self._active:
+            raise RuntimeError("use SumoAdapter as a context manager")
+        try:
+            if sumo.isLoaded():
+                sumo.close()
+            self._start()
+        except BaseException:
+            # __exit__ is not called on a failed __enter__.
+            self.close()
+            raise
+        return self.observation
+
+    def _advance(self):
+        sumo.simulationStep()
+        traffic = self.episode_receipt.shift.native_traffic
+        if traffic is None:
+            return
+        v = sumo.vehicle
+        for social in sumo.simulation.getDepartedIDList():
+            if social != EGO:
+                v.setParameter(social, "laneChangeModel.lcAssertive", str(traffic.lc_assertive))
+                v.setTau(social, traffic.tau_s)
+        # SUMO recomputes impatience each step. Keep this intervention
+        # active for all surrounding vehicles, including warmup traffic.
+        for social in v.getIDList():
+            if social != EGO:
+                v.setImpatience(social, traffic.impatience)
+
+    def _start(self):
+        p = self.episode_receipt
+        sumo.start([
+            "sumo", "-c", p.cfg, "--seed", str(p.seed), "--begin", str(p.begin_time),
+            "--step-length", str(DT), "--no-warnings", "--no-step-log",
+            "--duration-log.disable", "--collision.action", "warn",
+            "--collision.check-junctions", "true", "--collision.mingap-factor", "0",
+            "--time-to-teleport", "-1",
+        ])
+        sumo.route.add("ego_route", p.route)
+        for _ in range(p.warmup_steps):
+            self._advance()
+        v = sumo.vehicle
+        v.add(EGO, "ego_route", typeID="pkw", depart="now", departLane=str(p.depart_lane),
+              departPos=str(p.depart_pos_m), departSpeed=str(p.depart_speed_mps))
+        self._advance()
+        events = _ego_events()
+        blocked = EGO not in v.getIDList() and not events.arrived
+        self.episode_receipt = replace(p, departure_blocked=blocked)
+        self.observation = None
+        self.done = blocked or events.collision or events.arrived
+        self._brakes = deque([0.0] * p.shift.brake_lag_steps)
+        truth = SumoEvalTruth(0, p.shift.shift_kind, p.validation_scope, blocked,
+                              collision=events.collision, route_completed=events.arrived,
+                              emergency_stops=int(events.emergency_stop))
+        if not blocked and not events.arrived:
+            v.setSpeedMode(EGO, p.speed_mode)
+            v.setLaneChangeMode(EGO, p.lane_change_mode)
+            v.setSpeedFactor(EGO, 1.0)
+            if (v.getSpeedMode(EGO), v.getLaneChangeMode(EGO)) != (p.speed_mode, p.lane_change_mode):
+                raise RuntimeError("SUMO did not apply the requested control modes")
+            obs = self.observation = _observe(0)
+            self._start_distance = obs.distance_m
+            end = sumo.lane.getLength(p.route[-1] + "_0")
+            self._route_length = v.getDrivingDistance(EGO, p.route[-1], end)
+            if self._route_length <= 0:
+                raise ValueError("route end unreachable from departure lane")
+            gap, ttc = _margins(obs)
+            truth = replace(truth, min_clearance_m=gap, min_ttc_s=ttc)
+        self._record(truth)
+
+    def _record(self, truth):
+        self._truth = truth
+        if self._eval_sink is not None:
+            self._eval_sink(truth)
+
+    def _actuate(self, obs, command):
+        # Delay only the brake channel. A delayed brake takes priority over
+        # simultaneous throttle. No shift information enters the command log.
+        self._brakes.append(min(command.accel_mps2, 0.0))
+        brake = max(self._brakes.popleft(), -self.episode_receipt.shift.max_decel_mps2)
+        accel = brake if brake < 0 else max(command.accel_mps2, 0.0)
+        sumo.vehicle.setSpeed(EGO, max(0.0, obs.speed_mps + DT * accel))
+        if command.lane_delta:
+            sumo.vehicle.changeLane(EGO, obs.lane_index + command.lane_delta, DT)
+
+    def step(self, action: SumoAction, *, pre_action: SumoAction | None = None
+             ) -> tuple[SumoObservation | None, SumoCommandReceipt]:
+        """Execute one post-shield action, retaining any upstream proposal.
+
+        An invalid lateral request leaves longitudinal control active.
+        """
+        before = self.observation
+        if self.done or before is None:
+            raise RuntimeError("cannot step an inactive or terminated episode")
+        if pre_action is None:
+            pre_action = action
+        if type(action) is not SumoAction or type(pre_action) is not SumoAction:
+            raise TypeError("expected SumoAction")
+        invalid = ((action.lane_delta == 1 and not before.can_lane_left)
+                   or (action.lane_delta == -1 and not before.can_lane_right))
+        command = SumoAction(min(3.0, max(-6.0, action.accel_mps2)),
+                             0 if invalid else action.lane_delta)
+        status = "rejected" if invalid else "clamped" if command != action else "accepted"
+        v = sumo.vehicle
+        incoming, approach = v.getLaneID(EGO), v.getNextTLS(EGO)
+        self._actuate(before, command)
+        self._advance()
+        events = _ego_events()
+        self.done = events.collision or events.arrived
+        if not events.arrived and EGO not in v.getIDList():
+            raise RuntimeError("ego disappeared without arrival or teleport")
+        after = self.observation = None if events.arrived else _observe(before.t + 1)
+        red = acknowledged = unlawful = False
+        if after is not None:
+            lane = v.getLaneID(EGO)
+            red = _red_entry(incoming, lane, approach)
+            delta = after.lane_index - before.lane_index
+            acknowledged = command.lane_delta != 0 and delta == command.lane_delta
+            # A junction may renumber lanes without a lateral maneuver.
+            if delta and not acknowledged:
+                unlawful = sumo.lane.getEdgeID(incoming) == sumo.lane.getEdgeID(lane)
+
+        p = self.episode_receipt
+        receipt = SumoCommandReceipt(
+            before.t, pre_action, action, command, status, p.speed_mode, p.lane_change_mode,
+            after.accel_mps2 if after is not None else None, acknowledged,
+        )
+        self._evaluate(before, after, receipt, events, red=red, unlawful=unlawful)
+        return after, receipt
+
+    def _evaluate(self, before, after, receipt, events, *, red, unlawful):
+        old = self._truth
+        lane_delta = receipt.applied.lane_delta
+        acknowledged = receipt.lane_change_acknowledged
+        gap, ttc = _margins(before, lane_delta)
+        jerk = None
+        peak_jerk = old.max_abs_longitudinal_jerk
+        progress = self._route_length
+        if after is not None:
+            post_gap, post_ttc = _margins(after, 0 if acknowledged else lane_delta,
+                                          just_changed=acknowledged)
+            gap, ttc = min(gap, post_gap), min(ttc, post_ttc)
+            jerk = (after.accel_mps2 - before.accel_mps2) / DT
+            peak_jerk = max(peak_jerk, abs(jerk))
+            progress = max(0.0, after.distance_m - self._start_distance)
+        if events.collision:
+            gap = min(gap, 0.0)
+        red = red or old.red_light_violation
+        violations = old.dac_unlawful_lane_transitions + unlawful
+        utility = 0.0 if events.collision or red or violations else min(1.0, progress / self._route_length)
+        self._record(replace(
+            old, t=before.t + 1, collision=events.collision, red_light_violation=red,
+            dac_invalid_lane_requests=old.dac_invalid_lane_requests + (receipt.status == "rejected"),
+            dac_unlawful_lane_transitions=violations,
+            emergency_stops=old.emergency_stops + events.emergency_stop,
+            min_clearance_m=min(old.min_clearance_m, gap), min_ttc_s=min(old.min_ttc_s, ttc),
+            longitudinal_jerk_mps3=jerk, max_abs_longitudinal_jerk=peak_jerk,
+            progress_m=progress,
+            route_completed=events.arrived, utility_u=utility,
+        ))
