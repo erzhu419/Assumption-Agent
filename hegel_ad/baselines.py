@@ -227,12 +227,15 @@ class Controller:
         # Commitments for all grid points were recorded before execution.
         # Re-evaluate only the surviving library on exactly those predictions.
         if self.library and tuple(self.audit.scores) != self.library.active():
-            log = self.audit.log
+            log, observed = self.audit.log, self.audit.t
             self._start_audit()
-            for batch, transition in zip(log, self.trace, strict=True):
+            for batch, transition in zip(log[:observed], self.trace, strict=True):
                 self.audit.commit(batch)
                 p = transition.arrived
                 self.filter.update(self.audit.observe(p.t, measurement(p)))
+            # Corrupt feedback leaves the final commitment without a measurement.
+            if len(log) > observed:
+                self.audit.commit(log[observed])
 
     def _fallback(self):
         self.corrupted = True
@@ -243,17 +246,19 @@ class Controller:
     def decide(self, packet):
         if self._pending or self._finished:
             raise ValueError("previous action outstanding or episode already closed")
+        self._refresh_after_withdrawal()
+        if self.corrupted:
+            return self._fallback()
         try:
             p = validate_observation_packet(packet)
             actions = valid_candidates(p)
         except ValueError:
             return self._fallback()
-        if (self.corrupted or not actions or p.t != self.audit.t or not self.audit.scores
+        if (not actions or p.t != self.audit.t or not self.audit.scores
                 or (self.trace and p != self.trace[-1].arrived)
                 or len(measurement(p)) != len(self.calibration.scale)):
             return self._fallback()
 
-        self._refresh_after_withdrawal()
         history = self._history[-2:]  # longest grid delay is 1.25 decision ticks
         cert = certify(p, actions, history)
         rows = dict(zip(GRID, score_grid(p, actions, MODELS, history), strict=True))
@@ -262,23 +267,33 @@ class Controller:
         witnesses = identifiability(p, history, actions, safe, optima)
         path = route(self.audit.scores, self.audit.thresholds, optima)
         weights = self.filter.weights
+        probe_weights = None
+        if safe and path == "path2" and self.method in (BAYES, EKF, FLAT, HEGEL):
+            compatible = {h: w for h, w in weights.items()
+                          if self.audit.scores[h] <= self.audit.thresholds[h]}
+            if self.library:
+                weights = self.library.context(compatible, weights)
+                probe_weights = weights
+            # Bayes keeps its full posterior for passive risk-aware planning.
+            elif fsum(compatible.values()) > 0:
+                probe_weights = _normalize(compatible)
+            else:
+                # The EKF can put all its mass on a rejected corner.
+                probe_weights = dict.fromkeys(compatible, 1. / len(compatible))
+
         if self.method == BASE or (self.library and path == "path1"):
             values = rows["nominal"]
         elif self.method == ROBUST or (self.library and path == "path3"):
             values = tuple(map(min, zip(*rows.values())))
         else:
-            if self.library and path == "path2":
-                weights = {h: w for h, w in weights.items()
-                           if self.audit.scores[h] <= self.audit.thresholds[h]}
-                weights = self.library.context(weights, self.filter.weights)
             values = _risk_values(rows, weights)
 
         requested = best(actions, values, actions)
         passive = best(actions, values, safe) if safe else minimum_risk(actions)
         action = passive
-        if safe and (self.method in (BAYES, EKF) or (self.library and path == "path2")):
+        if probe_weights is not None:
             action = probe(p, history, actions, cert, passive, values, optima,
-                           weights, self.calibration.scale)
+                           probe_weights, self.calibration.scale)
             if action != passive:
                 requested = action
         forecasts = _forecasts(p, action, history)
@@ -299,18 +314,18 @@ class Controller:
         try:
             p = validate_observation_packet(packet)
         except ValueError:
-            self.corrupted = True
-            return
-        if (p.t != before.t + 1 or not p.receipts or p.receipts[-1].t != before.t
+            p = None
+        if (p is None or p.t != before.t + 1 or not p.receipts or p.receipts[-1].t != before.t
                 or p.receipts[-1].post_shield_action != decision.action
                 or p.receipts[-1].status == "rejected"
                 or len(measurement(p)) != len(self.calibration.scale)):
             self.corrupted = True
-            return
-        errors = self.audit.observe(p.t, measurement(p))
-        self.filter.update(errors)
-        self.trace.append(Transition(before, decision.action, p))
-        self._history += (decision.action,)
+        else:
+            errors = self.audit.observe(p.t, measurement(p))
+            self.filter.update(errors)
+            self.trace.append(Transition(before, decision.action, p))
+            self._history += (decision.action,)
+        self._refresh_after_withdrawal()
 
     def finish_support(self, support_id):
         """The caller passes a fresh opaque log ID, never an outcome or regime."""
@@ -321,6 +336,7 @@ class Controller:
         self._finished = True
         if self.corrupted:
             return None
+        self._refresh_after_withdrawal()
         if self.method == BAYES:
             self._bayes_prior = self.filter.weights.copy()
         if self.library:

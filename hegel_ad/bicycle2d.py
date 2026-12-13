@@ -496,4 +496,5 @@ class Environment:
         if self._contact or self._outside or self._wrong_way:
             utility = 0.
         return EvalTruthRecord(regime, self._contact, self._outside, self._clearance,
-                               self._ttc, progress, utility, t_info, t_last)
+                               self._ttc, progress, utility, t_info, t_last,
+                               wrong_way=self._wrong_way, red_light_violation=False)

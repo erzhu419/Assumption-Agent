@@ -19,15 +19,21 @@ class PredicateVector:
     contact_free: bool
     drivable_area_ok: bool
     direction_ok: bool
-    margin_tier_1: bool
-    margin_tier_2: bool
+    clearance_tier_1: bool
+    clearance_tier_2: bool
+    clearance_tier_3: bool
+    ttc_tier_1: bool
+    ttc_tier_2: bool
     signal_compliant: bool = True
 
     def __post_init__(self):
         if any(type(getattr(self, f.name)) is not bool for f in fields(self)):
             raise ValueError("witness predicates must be boolean")
-        if self.margin_tier_2 and not self.margin_tier_1:
-            raise ValueError("margin tiers must be nested")
+        if ((self.clearance_tier_2 and not self.clearance_tier_1) or
+                (self.clearance_tier_3 and not self.clearance_tier_2)):
+            raise ValueError("clearance tiers must be nested")
+        if self.ttc_tier_2 and not self.ttc_tier_1:
+            raise ValueError("TTC tiers must be nested")
 
     def union(self, other: PredicateVector) -> PredicateVector:
         return PredicateVector(*(getattr(self, f.name) or getattr(other, f.name)
@@ -35,18 +41,20 @@ class PredicateVector:
 
 
 def predicates(record: EvalTruthRecord, *, progress_tier: float = 60.,
-               merged: bool = False, legal_stop: bool = False,
-               signal_compliant: bool = True, direction_ok: bool = True) -> PredicateVector:
+               merged: bool = False, legal_stop: bool = False) -> PredicateVector:
     """Evaluator-side only. Compute each outcome even on failed tasks."""
     clearance, ttc = record.min_clearance_m, record.min_ttc_s
     return PredicateVector(
-        record.progress_m >= progress_tier or merged or legal_stop,
-        not record.contact,
-        not record.drivable_area_violation,
-        direction_ok,
-        clearance >= 0.5 and ttc >= 1.5,
-        clearance >= 1.5 and ttc >= 2.5,
-        signal_compliant,
+        task_capability=record.progress_m >= progress_tier or merged or legal_stop,
+        contact_free=not record.contact,
+        drivable_area_ok=not record.drivable_area_violation,
+        direction_ok=not record.wrong_way,
+        clearance_tier_1=clearance >= 0.5,
+        clearance_tier_2=clearance >= 1.5,
+        clearance_tier_3=clearance >= 2.5,
+        ttc_tier_1=ttc >= 1.5,
+        ttc_tier_2=ttc >= 2.5,
+        signal_compliant=not record.red_light_violation,
     )
 
 

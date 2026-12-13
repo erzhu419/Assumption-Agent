@@ -264,6 +264,7 @@ class SumoEvalTruth:
     def to_contract_dict(self, *, t_info=None, t_last=None):
         return dict(true_regime=self.shift_kind, contact=self.collision,
                     drivable_area_violation=bool(self.dac_unlawful_lane_transitions),
+                    wrong_way=False, red_light_violation=self.red_light_violation,
                     min_clearance_m=self.min_clearance_m, min_ttc_s=self.min_ttc_s,
                     progress_m=self.progress_m, utility_u=self.utility_u,
                     t_info=t_info, t_last=t_last)
@@ -318,19 +319,20 @@ def _observe(t):
 
 
 def _margins(obs, lane_delta=0, *, just_changed=False):
-    """TTC on the source lane and, during a maneuver, both sides of its target gap."""
-    relevant = [(obs.lead, -1)]
+    """Monitor both ends of the current gap and any pending target gap."""
+    relevant = [(obs.lead, -1), (obs.follow, 1)]
+    if just_changed:
+        lane_delta = 0  # The target is now the observed lane.
     if lane_delta == 1:
         relevant.extend(((obs.left_lead, -1), (obs.left_follow, 1)))
     elif lane_delta == -1:
         relevant.extend(((obs.right_lead, -1), (obs.right_follow, 1)))
-    if just_changed:
-        relevant.append((obs.follow, 1))
     clearance = ttc = inf
     for other, sign in relevant:
         if not other.present:
             continue
-        gap = other.bumper_gap_m
+        # A signed bumper overlap in the sensor corresponds to zero clearance.
+        gap = max(0.0, other.bumper_gap_m)
         clearance = min(clearance, gap)
         closing = sign * other.rel_speed_mps
         if gap <= 0:
@@ -359,20 +361,53 @@ def _ego_events() -> _EgoEvents:
                       EGO in sim.getEmergencyStoppingVehiclesIDList())
 
 
+def _connection_lanes(via, dst):
+    """Collect the crossed link's internal lanes and exits, stopping at each exit."""
+    lanes = {dst}
+    pending = deque([via] if via else [])
+    while pending:
+        cur = pending.popleft()
+        if cur in lanes:
+            continue
+        lanes.add(cur)
+        for item in sumo.lane.getLinks(cur):
+            # libsumo 1.27.1 puts approachedInternal at index 4 after hasFoe.
+            # Also accept the layout with approachedInternal at index 3.
+            for lane in (item[0], *item[3:5]):
+                if isinstance(lane, str) and lane.startswith(":"):
+                    pending.append(lane)
+            if item[0] and not item[0].startswith(":"):
+                lanes.add(item[0])
+    return lanes
+
+
 def _red_entry(incoming, outgoing, approach):
-    if incoming.startswith(":") or not outgoing.startswith(":") or not approach:
+    if incoming.startswith(":") or not approach:
         return False
-    # On entry getNextTLS already points downstream. Use the actual via lane
-    # to select the link, then sample the crossed signal *after* the step.
+    source_edge = sumo.lane.getEdgeID(incoming)
+    if outgoing is not None and sumo.lane.getEdgeID(outgoing) == source_edge:
+        return False
+    # getNextTLS may already point downstream. Sample the crossed signal
+    # *after* the step, even if SUMO removed ego on a short final edge.
     tls = approach[0][0]
     lights = sumo.trafficlight
-    # A change on this very tick can select a different lane on the same edge.
-    source_edge = sumo.lane.getEdgeID(incoming)
+    states = lights.getRedYellowGreenState(tls)
+    if outgoing is None:
+        link = approach[0][1]
+        return link >= 0 and states[link].lower() == "r"
+    # A simultaneous lane change can select a sibling's connection. Prefer
+    # the actual incoming lane when more than one link reaches the same exit.
+    sibling = None
     for link, connections in enumerate(lights.getControlledLinks(tls)):
-        if any(via == outgoing and sumo.lane.getEdgeID(src) == source_edge
-               for src, _, via in connections):
-            return lights.getRedYellowGreenState(tls)[link] == "r"
-    return False
+        for src, dst, via in connections:
+            if sumo.lane.getEdgeID(src) != source_edge:
+                continue
+            if outgoing in _connection_lanes(via, dst):
+                if src == incoming:
+                    return states[link].lower() == "r"
+                if sibling is None:
+                    sibling = link
+    return sibling is not None and states[sibling].lower() == "r"
 
 
 class SumoAdapter:
@@ -474,9 +509,7 @@ class SumoAdapter:
         self.observation = None
         self.done = blocked or events.collision or events.arrived
         self._brakes = deque([0.0] * p.shift.brake_lag_steps)
-        truth = SumoEvalTruth(0, p.shift.shift_kind, p.validation_scope, blocked,
-                              collision=events.collision, route_completed=events.arrived,
-                              emergency_stops=int(events.emergency_stop))
+        gap = ttc = inf
         if not blocked and not events.arrived:
             v.setSpeedMode(EGO, p.speed_mode)
             v.setLaneChangeMode(EGO, p.lane_change_mode)
@@ -490,8 +523,13 @@ class SumoAdapter:
             if self._route_length <= 0:
                 raise ValueError("route end unreachable from departure lane")
             gap, ttc = _margins(obs)
-            truth = replace(truth, min_clearance_m=gap, min_ttc_s=ttc)
-        self._record(truth)
+        if events.collision:
+            gap, ttc = min(gap, 0.0), 0.0
+        self._record(SumoEvalTruth(
+            0, p.shift.shift_kind, p.validation_scope, blocked,
+            collision=events.collision, route_completed=events.arrived,
+            emergency_stops=int(events.emergency_stop), min_clearance_m=gap, min_ttc_s=ttc,
+        ))
 
     def _record(self, truth):
         self._truth = truth
@@ -535,10 +573,10 @@ class SumoAdapter:
         if not events.arrived and EGO not in v.getIDList():
             raise RuntimeError("ego disappeared without arrival or teleport")
         after = self.observation = None if events.arrived else _observe(before.t + 1)
-        red = acknowledged = unlawful = False
+        lane = None if events.arrived else v.getLaneID(EGO)
+        red = _red_entry(incoming, lane, approach)
+        acknowledged = unlawful = False
         if after is not None:
-            lane = v.getLaneID(EGO)
-            red = _red_entry(incoming, lane, approach)
             delta = after.lane_index - before.lane_index
             acknowledged = command.lane_delta != 0 and delta == command.lane_delta
             # A junction may renumber lanes without a lateral maneuver.
@@ -562,14 +600,13 @@ class SumoAdapter:
         peak_jerk = old.max_abs_longitudinal_jerk
         progress = self._route_length
         if after is not None:
-            post_gap, post_ttc = _margins(after, 0 if acknowledged else lane_delta,
-                                          just_changed=acknowledged)
+            post_gap, post_ttc = _margins(after, lane_delta, just_changed=acknowledged)
             gap, ttc = min(gap, post_gap), min(ttc, post_ttc)
             jerk = (after.accel_mps2 - before.accel_mps2) / DT
             peak_jerk = max(peak_jerk, abs(jerk))
             progress = max(0.0, after.distance_m - self._start_distance)
         if events.collision:
-            gap = min(gap, 0.0)
+            gap, ttc = min(gap, 0.0), 0.0
         red = red or old.red_light_violation
         violations = old.dac_unlawful_lane_transitions + unlawful
         utility = 0.0 if events.collision or red or violations else min(1.0, progress / self._route_length)

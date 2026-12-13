@@ -5,7 +5,7 @@ from dataclasses import FrozenInstanceError, asdict, replace
 
 import pytest
 
-from hegel_ad.bicycle2d import allocate, homotopy
+from hegel_ad.bicycle2d import Environment, State, allocate, homotopy
 from hegel_ad.contracts import (
     CertifiedActionSet, CommandReceipt, CrossBackendAction, DependencyEdge,
     EvalTruthRecord, EvidenceNode, ObservationPacket, PredictionCommitment,
@@ -35,8 +35,24 @@ def test_contract_version_immutability_and_valid_receipt():
         PredictionCommitment(1, "h", (1.,), (0.,))
     with pytest.raises(ValueError):
         CertifiedActionSet(1, (), None, True, True)
+
+
+@pytest.mark.parametrize("flag", ["contact", "drivable_area_violation", "wrong_way",
+                                  "red_light_violation"])
+def test_hard_violations_require_booleans_and_zero_utility(flag):
+    truth = EvalTruthRecord("x", False, False, 0., 0., 10., .1, None, None)
     with pytest.raises(ValueError):
-        EvalTruthRecord("x", True, False, 0., 0., 10., .1, None, None)
+        replace(truth, **{flag: True})
+    with pytest.raises(ValueError):
+        replace(truth, utility_u=0., **{flag: 1})
+
+
+def test_wrong_way_survives_bicycle_truth_and_predicates():
+    env = Environment(noise=False, state=State(psi=math.pi))
+    assert env.done
+    truth = env.truth()
+    assert truth.wrong_way is True and truth.utility_u == 0
+    assert predicates(truth).direction_ok is False
 
 
 def test_observation_whitelist_rejects_keys_attributes_and_nested_side_channels():
@@ -140,7 +156,9 @@ def test_no_model_conditioned_clairvoyant_backup():
 def test_admission_requires_each_bit_each_group_positive_gain_and_valid_evidence():
     truth = EvalTruthRecord("x", False, True, .5, 1.5, 10., 0., None, None)
     b = predicates(truth)
-    assert b == PredicateVector(False, True, False, True, True, False)
+    assert b == PredicateVector(False, True, False, True, clearance_tier_1=True,
+                                clearance_tier_2=False, clearance_tier_3=False,
+                                ttc_tier_1=True, ttc_tier_2=False)
     old = {"w": b}
     new = {"w": replace(b, task_capability=True)}
     # A prior area violation and missed task must never mask loss of contact_free.
@@ -150,6 +168,32 @@ def test_admission_requires_each_bit_each_group_positive_gain_and_valid_evidence
     assert not admit(old, new, {"a": .1}, .9, False)
     assert admit(old, new, {"a": -.02}, .011, True)
     assert not admit(old, {}, {"a": .1}, .9, True)
+
+
+@pytest.mark.parametrize("prior, challenger", [
+    pytest.param((2., 1.), (.1, 1.), id="clearance-with-low-ttc"),
+    pytest.param((.2, 2.), (.2, .5), id="ttc-with-low-clearance"),
+    pytest.param((1.5, 1.), (1., 1.), id="clearance-tier-2"),
+    pytest.param((2.5, 1.), (2., 1.), id="clearance-tier-3"),
+    pytest.param((.2, 2.5), (.2, 2.), id="ttc-tier-2"),
+])
+def test_commit_rejects_independent_margin_regression(prior, challenger):
+    def panel(margins):
+        truth = EvalTruthRecord("x", False, False, *margins, 10., .1, None, None)
+        return {"w": predicates(truth)}
+
+    gate = InheritanceGate(panel(prior))
+    gate.freeze("candidate", "support", 0)
+    group = {"nominal": {f"g{i}": .5 for i in range(80)}}
+    target = {f"v{i}": .5 for i in range(80)}
+    assert gate.commit(panel(challenger), group, target) is False
+
+
+@pytest.mark.parametrize("tier", ["clearance_tier_1", "clearance_tier_2", "ttc_tier_1"])
+def test_margin_tiers_must_be_nested(tier):
+    b = predicates(EvalTruthRecord("x", False, False, 2.5, 2.5, 10., .1, None, None))
+    with pytest.raises(ValueError):
+        replace(b, **{tier: False})
 
 
 def test_recursive_invalidation_and_irrelevant_deletion():
@@ -171,7 +215,7 @@ def test_recursive_invalidation_and_irrelevant_deletion():
 
 
 def test_independent_validation_and_monotone_history_after_withdrawal():
-    init = {"w": PredicateVector(False, True, True, True, False, False)}
+    init = {"w": predicates(EvalTruthRecord("x", False, False, .1, 1., 10., .1, None, None))}
     gained = {"w": replace(init["w"], task_capability=True)}
     gate = InheritanceGate(init, graph=DependencyGraph())
     gate.reserve_test("unseen")
@@ -197,13 +241,13 @@ def test_independent_validation_and_monotone_history_after_withdrawal():
 
 
 def test_committed_branch_reverts_to_last_valid_policy_with_baseline_intact():
-    panel = {"w": PredicateVector(False, True, True, True, False, False)}
+    panel = {"w": predicates(EvalTruthRecord("x", False, False, .1, 1., 10., .1, None, None))}
     gate = InheritanceGate(panel, graph=DependencyGraph())
     for t, key in enumerate(("first", "second", "child")):
         dependencies = ("cert:second",) if key == "child" else ()
         gate.freeze(t, key, t, dependencies=dependencies)
         if key == "child":
-            panel["w"] = replace(panel["w"], margin_tier_1=True)
+            panel["w"] = replace(panel["w"], clearance_tier_1=True)
         assert gate.commit(panel, {"nominal": {f"{t}g{i}": .5 for i in range(100)}},
                            {f"{t}v{i}": .5 for i in range(100)})
     assert gate.committed.payload == 2

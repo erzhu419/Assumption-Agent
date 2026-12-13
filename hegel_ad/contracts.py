@@ -189,8 +189,12 @@ class EvalTruthRecord(_Message):
     utility_u: float
     t_info: int | None
     t_last: int | None
+    wrong_way: bool = False
+    red_light_violation: bool = False
 
     def __post_init__(self):
-        _require(0 <= self.utility_u <= 1 and
-                 (not (self.contact or self.drivable_area_violation) or self.utility_u == 0),
+        violations = (self.contact, self.drivable_area_violation, self.wrong_way,
+                      self.red_light_violation)
+        _require(all(type(v) is bool for v in violations), "hard violations must be boolean")
+        _require(0 <= self.utility_u <= 1 and (not any(violations) or self.utility_u == 0),
                  "invalid utility")

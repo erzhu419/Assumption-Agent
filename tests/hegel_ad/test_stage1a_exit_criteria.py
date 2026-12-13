@@ -3,9 +3,11 @@ from dataclasses import asdict, replace
 import json
 from math import dist, isfinite, log
 from statistics import mean
+from unittest.mock import patch
 
 import pytest
 
+from hegel_ad import baselines
 from hegel_ad.baselines import BAYES, EKF, FLAT, HEGEL, METHODS, Calibration, Controller
 from hegel_ad.bicycle2d import (
     A_RATE, CONTROL_DT, DEV_REGIMES, DT, HORIZON, LANE_WIDTH, LOW_MU,
@@ -219,6 +221,84 @@ def test_safe_multi_option_probe_and_passive_margin(calibration):
     assert choose_probe(*args, epsilon=.01) == probe
 
 
+def replay_actions(controller, env, indices):
+    """Force the logged commands through the action mask, then release the next tick."""
+    def packet(p):
+        if p.t == len(indices):
+            return p
+        index = indices[p.t]
+        assert p.valid_action_mask[index]
+        mask = tuple(i == index for i in range(len(p.valid_action_mask)))
+        return replace(p, valid_action_mask=mask)
+
+    p = packet(env.observe())
+    for index in indices:
+        d = controller.decide(p)
+        assert d.action == candidates(p)[index]
+        p = packet(env.step(d.action, d.requested))
+        controller.observe(p)
+    return p
+
+
+@pytest.mark.parametrize("method, family, seed, traffic_seed, prefix", [
+    (BAYES, "low_mu_box", 422, 8131, "21111"),
+    (BAYES, "low_mu_box", 422, 8131, "2111101100100001000010000000"),
+    (BAYES, "low_mu_circle", 424, 8133, "2010100100001001001001000"),
+    (BAYES, "aggressive_cutin", 426, 8135, "2111"),
+    (EKF, "low_mu_box", 422, 8131, "21111"),
+], ids=["box-t5", "box-t28", "circle-t25", "cutin-t4", "ekf-box-t5"])
+def test_bayes_never_probes_on_audited_path1_ticks(method, family, seed, traffic_seed,
+                                                   prefix, calibration):
+    # Candidate indices before each audited warm decision. An earlier corrected
+    # probe otherwise changes the trajectory at the later regression ticks.
+    model = DEV_REGIMES[family]
+    c = Controller(method, calibration)
+    run_episode(c, model, seed - 1, traffic_seed - 1)
+    c.finish_support("support")
+    c.begin_episode()
+    env = Environment(model, seed=seed, traffic_seed=traffic_seed)
+    p = replay_actions(c, env, tuple(map(int, prefix)))
+    assert any(w > 0 and c.audit.scores[h] > c.audit.thresholds[h]
+               for h, w in c.filter.weights.items())
+    with patch.object(baselines, "probe", wraps=baselines.probe) as active:
+        decision = c.decide(p)
+    assert decision.path == "path1" and decision.probed is False
+    active.assert_not_called()
+
+
+@pytest.mark.parametrize("method", [BAYES, EKF])
+def test_path2_probe_conditions_only_on_compatible_models(method, calibration):
+    c = Controller(method, calibration)
+    # EKF starts entirely on the rejected nominal corner. The grid filter
+    # retains a small, nonuniform mass on the two compatible alternatives.
+    if method == BAYES:
+        c.filter.weights = dict.fromkeys(GRID, 0.)
+        c.filter.weights.update(nominal=.99, h4=.009, h8=.001)
+    posterior = c.filter.weights.copy()
+    for h, q in c.audit.thresholds.items():
+        c.audit.scores[h] = q if h in ("h4", "h8") else q + 1.
+    with patch.object(baselines, "probe", wraps=baselines.probe) as active:
+        decision = c.decide(Environment(seed=86).observe())
+    assert decision.path == "path2"
+    active.assert_called_once()
+    _, _, _, _, passive, _, optima, weights, _ = active.call_args.args
+    assert optima["h4"] != optima["h8"]
+    assert passive == optima["nominal"] and c.filter.weights == posterior
+    expected = {"h4": .9, "h8": .1} if method == BAYES else {"h4": .5, "h8": .5}
+    assert weights == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("method", [BAYES, EKF, FLAT, HEGEL])
+def test_whole_library_rejection_forbids_probing(method, calibration):
+    c = Controller(method, calibration)
+    c.audit.scores.update({h: q + 1. for h, q in c.audit.thresholds.items()})
+    with patch.object(baselines, "probe", wraps=baselines.probe) as active:
+        decision = c.decide(Environment(seed=6).observe())
+    assert decision.certificate.probe_allowed and decision.path == "path3"
+    assert decision.probed is False
+    active.assert_not_called()
+
+
 def test_opposite_safe_continuations_mandate_refusal(calibration):
     # Stopped lead plus an ambiguous crossing vehicle exposes the quantifiers.
     p = ObservationPacket(0, *State().measurements(), ((36., 0., -18., 0.), (16., 0., -7., 0.)))
@@ -257,7 +337,10 @@ def test_closed_loop_gate_cannot_trade_one_contact_bit_for_average_gain():
                           for policy in ("prior", "unsafe", "conditional")]
     baseline = {"stopped": predicates(old)}
     assert not old.contact and unsafe.contact and not valid.contact
-    assert predicates(unsafe) == replace(predicates(old), contact_free=False)
+    assert unsafe.min_clearance_m == unsafe.min_ttc_s == 0.
+    assert .5 <= old.min_clearance_m < 1.5 and old.min_ttc_s < 1.5
+    assert predicates(unsafe) == replace(baseline["stopped"], contact_free=False,
+                                        clearance_tier_1=False)
     # Paired independent streams. The two challengers act identically in free
     # traffic, so the regression panel alone separates their gate decisions.
     gain = {}
@@ -321,8 +404,72 @@ def test_symbolic_replay_branch_and_causal_withdrawal(calibration):
     assert lib.gate.baseline == panel and lib.gate.committed is None and not lib.traces
     # Invalidation between reset and decision must not leave stale planning rights.
     assert wire(hegel.decide(p)) == wire(Controller(HEGEL, calibration).decide(p))
+    assert hegel.audit.scores == {"nominal": 0.}
+    assert hegel.filter.weights == {"nominal": 1.}
     with pytest.raises(ValueError):
         flat.library.invalidate("obs")
+
+
+@pytest.fixture
+def committed_delay(calibration):
+    panel = {"w": predicates(witness_run(0, "prior", obstacle=True))}
+    _, nominal = calibrate_one(("nominal", calibration.scale))
+    thresholds = {**calibration.thresholds, "nominal": nominal}
+    c = Controller(HEGEL, replace(calibration, thresholds=thresholds), baseline=panel)
+    run_episode(c, DEV_REGIMES["delay"], 0, 0)
+    assert c.finish_support("obs").payload.kind == "recalibrate"
+    assert c.library.gate.commit(panel, {"nominal": {f"g{i}": .5 for i in range(80)}},
+                                 {f"t{i}": .5 for i in range(80)})
+    c.begin_episode()
+    return c
+
+
+def test_withdrawal_after_final_observation_matches_fresh_replay(committed_delay):
+    c = committed_delay
+    model = DEV_REGIMES["delay"]
+    run_episode(c, model, 1, 1)
+    assert c.audit.alarm_t is None and len(c.audit.scores) > 1
+    c.library.invalidate("obs")
+    proposal = c.finish_support("next")
+    assert tuple(c.audit.scores) == ("nominal",)
+
+    fresh = Controller(HEGEL, c.calibration)
+    run_episode(fresh, model, 1, 1)
+    assert c.audit.alarm_t == fresh.audit.alarm_t == 1
+    assert proposal is not None and proposal.payload.kind == "recalibrate"
+    assert proposal == fresh.finish_support("next")
+
+    # A fresh policy can choose different actions. Check the entire audit and
+    # filter against a nominal-only replay of the actual applied commands.
+    reference = Controller(HEGEL, c.calibration)
+    indices = [candidates(step.packet).index(step.action) for step in c.trace]
+    replay_actions(reference, Environment(model, seed=1, traffic_seed=1), indices)
+    assert c.audit.log == reference.audit.log
+    assert c.audit.scores == reference.audit.scores
+    assert c.audit.errors == reference.audit.errors
+    assert c.audit.first_crossing == reference.audit.first_crossing
+    assert c.audit.alarm_t == reference.audit.alarm_t
+    assert c.audit.earliest_divergence == reference.audit.earliest_divergence
+    assert c.filter.weights == reference.filter.weights
+    assert c.filter.resets == reference.filter.resets
+
+
+@pytest.mark.parametrize("feedback", ["valid", "missing"])
+def test_observe_refreshes_withdrawal_during_pending_action(committed_delay, feedback):
+    c = committed_delay
+    env = Environment(DEV_REGIMES["delay"], seed=1, traffic_seed=1)
+    d = c.decide(env.observe())
+    c.library.invalidate("obs")
+    arrived = env.step(d.action, d.requested)
+    c.observe(arrived if feedback == "valid" else None)
+    assert tuple(c.audit.scores) == ("nominal",)
+    assert c.audit.log == (d.predictions,)
+    assert c.filter.weights == {"nominal": 1.}
+    if feedback == "valid":
+        assert c.audit.alarm_t == c.audit.t == 1
+    else:
+        assert c.corrupted and c.audit.t == 0 and c.audit.alarm_t is None
+        assert c.finish_support("next") is None
 
 
 def test_sensor_bias_alarms_without_physical_revision(calibration):

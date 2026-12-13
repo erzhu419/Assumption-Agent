@@ -2,11 +2,14 @@
 
 import json
 from dataclasses import asdict
+from functools import partial
 from math import inf
 
 import libsumo as s
 import pytest
 
+from hegel_ad.contracts import EvalTruthRecord
+from hegel_ad.inheritance import predicates
 from hegel_ad.sumo_adapter import (
     DEFAULT_ROUTE,
     SumoAction,
@@ -136,6 +139,9 @@ def test_physical_collision_absorbing_no_teleport():
             env.step(HOLD)
         assert any(c.victim == "ego" for c in s.simulation.getCollisions())
         assert env.done and records[-1].collision and not records[-1].nc
+        assert records[-2].min_clearance_m == pytest.approx(0.20)
+        assert records[-2].min_ttc_s == pytest.approx(0.04)
+        assert records[-1].min_clearance_m == records[-1].min_ttc_s == 0.0
 
 
 def test_yellow_to_red_junction_entry_caught():
@@ -159,6 +165,9 @@ def test_yellow_to_red_junction_entry_caught():
         assert s.trafficlight.getRedYellowGreenState(tls)[link] == "r"
         assert after.next_tls.state_char == "y"
         assert records[-1].red_light_violation and records[-1].utility_u == 0
+        truth_rec = EvalTruthRecord(**records[-1].to_contract_dict())
+        assert truth_rec.red_light_violation is True and truth_rec.wrong_way is False
+        assert predicates(truth_rec).signal_compliant is False
 
         # Change lanes exactly on entry. The previously reported link stays
         # green, while the connector actually traversed is red.
@@ -173,6 +182,37 @@ def test_yellow_to_red_junction_entry_caught():
         _, ack = env.step(SumoAction(0, -1))
         assert ack.lane_change_acknowledged and s.vehicle.getLaneID("ego") == ":247379907_14_0"
         assert records[-1].red_light_violation
+
+
+@pytest.mark.parametrize("route, departure, tick, lane", [
+    pytest.param(("-42925825#2", "42925825#0"), 134.75, 72, ":26110729_19_0",
+                 id="successor-connector"),
+    pytest.param(("-297047310#2", "155600123#0"), 63.31, 171, "155600123#0_0",
+                 id="downstream-exit"),
+    pytest.param(("-297047310#2", "155600123#0"), 63.31, 171, None,
+                 id="arrival-on-crossing"),
+])
+def test_red_entry_skips_first_connector(route, departure, tick, lane, monkeypatch):
+    if lane is None:
+        # End the trip 1 cm into the exit lane so SUMO removes ego on entry.
+        monkeypatch.setattr(s.vehicle, "add", partial(s.vehicle.add, arrivalPos="0.01"))
+    records = []
+    with SumoAdapter(route=route, depart_pos_m=departure, eval_sink=records.append) as env:
+        for _ in range(tick - 1):
+            env.step(SumoAction(3))
+        tls, link, _, state = s.vehicle.getNextTLS("ego")[0]
+        assert state == "r" and not records[-1].red_light_violation
+        after, _ = env.step(SumoAction(3))
+        if lane is None:
+            assert after is None and "ego" in s.simulation.getArrivedIDList()
+        else:
+            assert s.vehicle.getLaneID("ego") == lane
+        assert s.trafficlight.getRedYellowGreenState(tls)[link] == "r"
+        assert records[-1].red_light_violation is True
+        while not env.done:
+            env.step(SumoAction(3))
+        assert records[-1].route_completed and records[-1].red_light_violation
+        assert records[-1].utility_u == records[-1].custom_closed_loop_score == 0.0
 
 
 def test_gap_corrected_ttc_exact():
@@ -275,6 +315,7 @@ def test_observation_firewall_no_leakage():
         assert set(records[-1].to_contract_dict()) == {
             "true_regime", "contact", "drivable_area_violation", "min_clearance_m",
             "min_ttc_s", "progress_m", "utility_u", "t_info", "t_last",
+            "wrong_way", "red_light_violation",
         }
 
 
