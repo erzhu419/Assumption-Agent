@@ -52,10 +52,14 @@ _TRANSIENT = re.compile(
     re.IGNORECASE,
 )
 _FATAL = re.compile(
-    r"(?<![a-z0-9])(?:401|403|429|unauthorized|forbidden|too[\s_-]*many[\s_-]*requests|"
-    r"usage[\s_-]*limit(?:_reached)?|rate[\s_-]*limit(?:_exceeded)?|quota|insufficient|"
-    r"headroom|exhausted|credits|billing|invalid[\s_-]*api[\s_-]*key|token[\s_-]*expired|"
-    r"authentication|authorization|account|suspended|banned|limit[\s_-]*reached)(?![a-z0-9])",
+    r"(?<![a-z0-9])(?:401|403|429|unauthorized|unauthenticated|forbidden|"
+    r"too[\s_-]*many[\s_-]*requests|usage[\s_-]*limit(?:_reached)?|"
+    r"rate[\s_-]*limit(?:_exceeded)?|quota|insufficient|headroom|exhausted|credits|billing|"
+    r"invalid[\s_-]*api[\s_-]*key|invalid[\s_-]*grant|refresh[\s_-]*token(?:[\s_-]*\w+)?|"
+    r"(?:access|id|invalid|expired)[\s_-]*token|token[\s_-]*expired|revoked|"
+    r"sign[\s_-]*in|log[\s_-]*in|re[\s_-]*auth\w*|session[\s_-]*expired|credentials?|"
+    r"oauth|authentication|authorization|auth[\s_-]*(?:error|fail\w*|invalid|expired|required)|"
+    r"account|suspended|banned|limit[\s_-]*reached)(?![a-z0-9])",
     re.IGNORECASE,
 )
 _TRANSIENT_PREFIX = "Transient post-route transport error (exit "
