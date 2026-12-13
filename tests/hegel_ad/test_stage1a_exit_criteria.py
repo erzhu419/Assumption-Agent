@@ -1,0 +1,395 @@
+"""Closed-loop discriminators and counterfactual tests for the Dev track."""
+from dataclasses import asdict, replace
+import json
+from math import dist, isfinite, log
+from statistics import mean
+
+import pytest
+
+from hegel_ad.baselines import BAYES, EKF, FLAT, HEGEL, METHODS, Calibration, Controller
+from hegel_ad.bicycle2d import (
+    A_RATE, CONTROL_DT, DEV_REGIMES, DT, HORIZON, LANE_WIDTH, LOW_MU,
+    SEALED_CONFIRMATION_FAMILIES, STEER_RATE, Environment, Model, State,
+    TransportDelay, advance, allocate, candidates, factorial_models, predict, swept_obb,
+)
+from hegel_ad.contracts import EvidenceNode, ObservationPacket
+from hegel_ad.hegel_symbolic import GRID, Transition, limit_subsumes, replay
+from hegel_ad.inheritance import DependencyGraph, InheritanceGate, predicates
+from hegel_ad.shield import (
+    backup_action, certify, choose_probe, information_gain, safe_continuations,
+)
+from scripts.hegel_ad.run_stage1a_dev import (
+    calibrate_one, continual_schedule, run_episode, summarize, training_scale,
+)
+
+
+@pytest.fixture(scope="module")
+def calibration():
+    # Controlled threshold for the deterministic counterexamples. The runner
+    # separately calibrates each h using 19 held-out full trajectories.
+    return Calibration(training_scale(), dict.fromkeys(GRID, 4.))
+
+
+def wire(obj):
+    return json.dumps(asdict(obj), sort_keys=True, allow_nan=False).encode()
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_prefix_clones_are_byte_identical_before_hidden_suffix(method, calibration):
+    worlds = [Environment(DEV_REGIMES[name], seed=6) for name in ("nominal", "aggressive_cutin")]
+    clones = [Controller(method, calibration) for _ in worlds]
+    packets = [env.observe() for env in worlds]
+    for tick in range(5):
+        assert wire(packets[0]) == wire(packets[1])
+        decisions = [c.decide(p) for c, p in zip(clones, packets)]
+        assert wire(decisions[0]) == wire(decisions[1])
+        for i, (env, c, d) in enumerate(zip(worlds, clones, decisions)):
+            assert env.t == tick and c.audit.log[tick] == d.predictions
+            assert all(pred.t == tick + 1 for pred in d.predictions)
+            assert len(d.predictions) == len(GRID)
+            packets[i] = env.step(d.action, d.requested)
+            c.observe(packets[i])
+    assert packets[0].neighbors != packets[1].neighbors
+    for model in (DEV_REGIMES["low_mu_circle"], DEV_REGIMES["delay"]):
+        other = Environment(model, seed=6)
+        assert wire(Controller(method, calibration).decide(other.observe())) == wire(
+            Controller(method, calibration).decide(Environment(seed=6).observe()))
+
+
+def test_same_shield_budget_fallback_and_pre_step_clock(calibration):
+    p = Environment(seed=6).observe()
+    decisions = [Controller(method, calibration).decide(p) for method in METHODS]
+    assert len({d.certificate for d in decisions}) == 1
+    assert len({tuple(pred.model_id for pred in d.predictions) for d in decisions}) == 1
+    ctrl = Controller(HEGEL, calibration)
+    ctrl.decide(p)
+    with pytest.raises(ValueError):
+        ctrl.decide(p)
+    ctrl.observe(replace(p, t=1))  # no arrived receipt
+    for decision in (ctrl.decide(p), Controller(HEGEL, calibration).decide(None)):
+        assert decision.path == "undecidable" and decision.certificate.infeasible_flag
+        assert not decision.probed and decision.action.mode == "hard_brake"
+    empty = Controller(HEGEL, Calibration(calibration.scale, {}))
+    assert empty.decide(p).path == "undecidable"
+
+
+def test_transport_step_fractional_interpolation_and_actuator_lag():
+    delay = TransportDelay(.125, .05)
+    assert [delay.push(-4., .1) for _ in range(4)] == [
+        (0., 0.), (0., 0.), (-2., .05), (-4., .1)]
+    for k in range(4, 24):
+        assert delay.push(k, -k) == pytest.approx(
+            ((k - 2.5), -(k - 2.5)) if k >= 7 else
+            [(-4., .1), (-4., .1), (0., -1.95)][k - 4])
+    queue = TransportDelay(.1)
+    s = State()
+    for _ in range(2):
+        s = advance(s, queue.push(-6., .12), Model())
+        assert s.a == s.delta == 0.
+    s = advance(s, queue.push(-6., .12), Model())
+    assert 0 < -s.a <= DT * A_RATE and 0 < s.delta <= DT * STEER_RATE
+    for v in (0., .01, 1.99, 2.):
+        s = advance(State(vx=v, delta=.1), (-6., .12), Model())
+        assert s.vx >= 0 and all(map(isfinite, s.measurements()))
+
+
+def test_linearized_and_nonlinear_filters_respond_to_delayed_feedback(calibration):
+    p = Environment(DEV_REGIMES["delay"], seed=6).observe()
+    for method in (EKF, BAYES):
+        env = Environment(DEV_REGIMES["delay"], seed=6)
+        ctrl = Controller(method, calibration)
+        start = ctrl.filter.weights.copy()
+        before = env.observe()
+        assert p == before
+        for _ in range(10):
+            d = ctrl.decide(before)
+            before = env.step(d.action, d.requested)
+            ctrl.observe(before)
+        assert ctrl.filter.weights != start
+        assert sum(ctrl.filter.weights.values()) == pytest.approx(1.)
+        if method == EKF:
+            assert ctrl.filter.mean[0] > .5
+        else:
+            assert ctrl.filter.resets > 0
+
+
+def test_substep_convergence_and_prediction_from_applied_history():
+    trajectories = []
+    for dt in (DT, DT/2, DT/4):
+        env = Environment(noise=False, dt=dt, lead=(100., 15.), adjacent=(120., 16.))
+        history, states = (), []
+        for _ in range(15):
+            p = env.observe()
+            a = candidates(p)[5]
+            predicted = predict(p, a, Model(), history)
+            q = env.step(a)
+            if dt == DT:
+                assert q.ego == predicted
+            history += (a,)
+            states.append(q.ego)
+        trajectories.append(states)
+        assert env.physics_step == 15 * round(CONTROL_DT / dt)
+    coarse, half, quarter = trajectories
+    errors = [max(dist(x, y) for x, y in zip(a, b))
+              for a, b in ((coarse, half), (half, quarter))]
+    assert errors[1] < errors[0] < .025
+    env = Environment()
+    for _ in range(HORIZON):
+        env.step(candidates(env.observe())[2])
+    assert env.done and env.t == 30 and env.physics_step == 120
+
+
+def test_swept_contact_including_rotation_with_clear_endpoints():
+    zero = (0., 0., 0.)
+    assert swept_obb((-10., 0., 0.), (10., 0., 0.), zero, zero)
+    assert not swept_obb((-10., 2., 0.), (10., 2., 0.), zero, zero)
+    # A rotating long edge reaches the other vehicle halfway through the turn.
+    assert swept_obb((0., 3., 0.), (0., 3., 3.141592653589793), zero, zero)
+    assert not swept_obb((0., 4., 0.), (0., 4., 3.141592653589793), zero, zero)
+    # A contact in the first 50 ms cannot manufacture a 200 ms sensor residual.
+    env = Environment(noise=False, lead=(4.8, 0.))
+    p = env.observe()
+    a = candidates(p)[0]
+    assert env.step(a).ego == predict(p, a, Model())
+    assert env.done and env.truth().contact and env.truth().utility_u == 0
+    assert env.physics_step == 4
+
+
+def test_factorial_controls_and_reactive_traffic():
+    models = factorial_models()
+    assert len(set(models)) == 16
+    assert len({(m.mu, m.delay, m.behavior) for m in models}) == 8
+    envs = [Environment(seed=21) for _ in range(3)]
+    for _ in range(10):
+        for env, mode in zip(envs, (2, 2, 4)):
+            env.step(candidates(env.observe())[mode])
+    assert envs[0].observe() == envs[1].observe()
+    assert envs[0].lead == envs[1].lead != envs[2].lead
+
+
+def trace_for(model, index):
+    env = Environment(model, noise=False, lead=(100., 15.), adjacent=(120., 16.))
+    p, trace = env.observe(), []
+    for _ in range(8):
+        a = candidates(p)[index]
+        q = env.step(a)
+        trace.append(Transition(p, a, q))
+        p = q
+    return tuple(trace)
+
+
+def test_on_axis_abstention_and_joint_excitation(calibration):
+    models = {name: Model(mu=LOW_MU, coupling=name) for name in ("box", "circle")}
+    q = dict.fromkeys(models, 4.)
+    for index in (2, 4):
+        box, circle = (trace_for(m, index) for m in models.values())
+        assert box == circle
+        ambiguous = replay(box, calibration.scale, q, models)
+        assert ambiguous.resolution == "interval" and ambiguous.verdict == "undecidable"
+    box, circle = (trace_for(m, 5) for m in models.values())
+    assert dist(box[-1].arrived.ego, circle[-1].arrived.ego) > .1
+    for trace, name in ((box, "box"), (circle, "circle")):
+        assert replay(trace, calibration.scale, q, models).verdict == name
+        assert replay(trace[1:], calibration.scale, q, models).resolution == "unknown"
+    assert limit_subsumes(models["circle"])
+
+
+def test_safe_multi_option_probe_and_passive_margin(calibration):
+    env = Environment(seed=6)
+    p = env.observe()
+    c = Controller(BAYES, calibration)
+    decision = c.decide(p)
+    cert = decision.certificate
+    assert decision.path == "path2" and decision.probed and len(cert.certified_actions) >= 2
+    assert all(asdict(decision.witnesses).values())
+    assert decision.action in cert.certified_actions
+    q = env.step(decision.action, decision.requested)
+    c.observe(q)
+    assert not c.corrupted and not env.truth().contact
+    assert backup_action(cert, decision.action, p, q).accel_mps2 < 0
+    passive, probe = cert.certified_actions[:2]
+    masses, labels = (.5, .5), ("brake", "steer")
+    outcome = ((1., 0.), (0., 1.))
+    assert information_gain(outcome, labels, masses) == pytest.approx(log(2))
+    assert information_gain(outcome, ("hold", "hold"), masses) == 0.
+    likelihood = dict.fromkeys(cert.certified_actions, ((.5, .5), (.5, .5)))
+    likelihood[probe] = outcome
+    args = (cert, passive, likelihood, labels, masses, dict.fromkeys(cert.certified_actions, 0.))
+    assert choose_probe(*args, epsilon=log(2)) == passive
+    assert choose_probe(*args, epsilon=.01) == probe
+
+
+def test_opposite_safe_continuations_mandate_refusal(calibration):
+    # Stopped lead plus an ambiguous crossing vehicle exposes the quantifiers.
+    p = ObservationPacket(0, *State().measurements(), ((36., 0., -18., 0.), (16., 0., -7., 0.)))
+    actions = candidates(p)
+    models = (Model(), Model(behavior="aggressive_cutin"))
+    turns = (LANE_WIDTH, -LANE_WIDTH)
+    assert safe_continuations(p, actions[0], models, turn_targets=turns) == (
+        ("right",), ("left",))
+    cert = certify(p, actions, models=models, turn_targets=turns)
+    assert not cert.certified_actions and cert.infeasible_flag and not cert.probe_allowed
+    assert choose_probe(cert, actions[0], {}, (), (), {}).mode == "hard_brake"
+    env = Environment(seed=4)
+    d = Controller(BAYES, calibration).decide(env.observe())
+    assert d.certificate.infeasible_flag and not d.probed
+    assert d.witnesses.observational and not d.witnesses.safe and not d.witnesses.decision
+    assert env.step(d.action, d.requested).receipts[0].post_shield_action.mode == "hard_brake"
+
+
+def witness_run(seed, policy, *, obstacle=False):
+    """Offline counterexample panel for the gate, including an unsafe challenger.
+
+    All three track steering from feedback. The challenger removes braking,
+    the update retains it when a slow lead is ahead. No witness ID is visible.
+    """
+    env = Environment(seed=seed, lead=(30., 0.) if obstacle else (90. + seed % 8, 16.),
+                      adjacent=(100., 16.))
+    p = env.observe()
+    while not env.done:
+        brake = policy == "prior" or (policy == "conditional" and p.neighbors[0][0] < 35.)
+        p = env.step(candidates(p)[2 if brake else 0])
+    return env.truth()
+
+
+def test_closed_loop_gate_cannot_trade_one_contact_bit_for_average_gain():
+    old, unsafe, valid = [witness_run(0, policy, obstacle=True)
+                          for policy in ("prior", "unsafe", "conditional")]
+    baseline = {"stopped": predicates(old)}
+    assert not old.contact and unsafe.contact and not valid.contact
+    assert predicates(unsafe) == replace(predicates(old), contact_free=False)
+    # Paired independent streams. The two challengers act identically in free
+    # traffic, so the regression panel alone separates their gate decisions.
+    gain = {}
+    for seed in range(1, 49):
+        prior = witness_run(seed, "prior")
+        updated = witness_run(seed, "conditional")
+        gain[str(seed)] = updated.utility_u - prior.utility_u
+    assert mean([*gain.values(), unsafe.utility_u - old.utility_u]) > 0
+    groups = {"nominal": {k: v for k, v in gain.items() if int(k) <= 24}}
+    target = {k: v for k, v in gain.items() if int(k) > 24}
+    for policy, truth, expected in (("unsafe", unsafe, False), ("zero", old, False),
+                                    ("conditional", valid, True)):
+        gate = InheritanceGate(baseline)
+        gate.freeze(policy, "support", 30)
+        gains = dict.fromkeys(target, 0.) if policy == "zero" else target
+        assert gate.commit({"stopped": predicates(truth)}, groups, gains) is expected
+        assert (gate.committed is not None) is expected
+
+
+def test_symbolic_replay_branch_and_causal_withdrawal(calibration):
+    panel = {"w": predicates(witness_run(0, "prior", obstacle=True))}
+    policies = [Controller(name, calibration, baseline=panel) for name in (HEGEL, FLAT)]
+    for c in policies:
+        run_episode(c, DEV_REGIMES["delay"], 0, 0)
+        assert c.audit.alarm_t == c.audit.earliest_divergence.t
+        first = c.finish_support("obs")
+        assert first.status == "provisional" and first.payload.kind == "recalibrate"
+        assert first.payload.divergence.channel in (6, 7)
+        # A synthetic positive validation panel isolates lifecycle behavior.
+        gate = c.library.gate
+        assert gate.commit(panel, {"nominal": {f"g{i}": .5 for i in range(80)}},
+                           {f"t{i}": .5 for i in range(80)})
+        c.begin_episode()
+        run_episode(c, DEV_REGIMES["low_mu_circle"], 0, 0)
+        second = c.finish_support("next")
+        assert second.payload.historical[-1].resolution == "exact"
+        assert gate.committed == replace(first, status="committed")
+    hegel, flat = policies
+    lib = hegel.library
+    assert flat.library.gate.graph is None and flat.library.traces == lib.traces
+    assert flat.library.gate.provisional.payload.kind == "dimensional_lift"
+    branch = lib.gate.provisional.payload
+    assert branch.kind == "evidence_incompatibility_branch"
+    assert set(lib.active()) == set(flat.library.active())
+    old, new = branch.branches
+    concentrated = {**dict.fromkeys(old, .03 / len(old)), **dict.fromkeys(new, .97 / len(new))}
+    assert set(lib.context(concentrated, concentrated)) == set(new)
+    assert flat.library.context(concentrated, concentrated) == concentrated
+    assert lib.context(concentrated, dict.fromkeys(concentrated, .2)) == concentrated
+
+    graph = lib.gate.graph
+    graph.add(EvidenceNode("unused", "obs", 0))
+    log_before = graph.log
+    hegel.begin_episode()
+    p = Environment(seed=20).observe()
+    assert lib.invalidate("unused") == {"unused"}
+    assert graph.live() == DependencyGraph.replay(log_before, ("unused",)).live()
+    assert lib.gate.provisional.payload == branch
+    assert "cert:next" in lib.invalidate("obs")
+    assert graph.live() == DependencyGraph.replay(log_before, ("unused", "obs")).live()
+    assert lib.gate.baseline == panel and lib.gate.committed is None and not lib.traces
+    # Invalidation between reset and decision must not leave stale planning rights.
+    assert wire(hegel.decide(p)) == wire(Controller(HEGEL, calibration).decide(p))
+    with pytest.raises(ValueError):
+        flat.library.invalidate("obs")
+
+
+def test_sensor_bias_alarms_without_physical_revision(calibration):
+    nominal, biased = Environment(), Environment(DEV_REGIMES["sensor_bias"])
+    for _ in range(6):
+        a = candidates(nominal.observe())[4]
+        p, q = nominal.step(a), biased.step(a)
+        assert nominal.state == biased.state and p.r != q.r and p.a_meas != q.a_meas
+    for method in (FLAT, HEGEL):
+        c = Controller(method, calibration)
+        run_episode(c, DEV_REGIMES["sensor_bias"], 0, 0)
+        assert c.audit.alarm_t == 1
+        assert c.finish_support("failure") is None
+        assert c.library.diagnostic == "sensor_anomaly"
+        assert c.library.gate.provisional is c.library.gate.committed is None
+        assert c.library.active() == ("nominal",)
+
+
+def test_provisional_is_frozen_before_unseen_transfer_and_never_self_promotes(calibration):
+    c = Controller(HEGEL, calibration)
+    model = DEV_REGIMES["low_mu_circle"]
+    run_episode(c, model, 0, 0)
+    candidate = c.finish_support("one")
+    assert candidate.payload.kind == "dimensional_lift"
+    gate = c.library.gate
+    gate.reserve_test("unseen")
+    c.begin_episode()
+    assert Environment(model, seed=0).observe().neighbors != Environment(model, seed=1).observe().neighbors
+    run_episode(c, model, 1, 1)
+    assert gate.provisional == candidate and gate.committed is None
+    with pytest.raises(ValueError, match="transfer test"):
+        c.finish_support("cannot-relabel-test")
+    assert not gate.commit({}, {"nominal": {}}, {"unseen": 1.})
+
+
+def test_episode_calibration_and_paired_deltas(calibration):
+    h, q = calibrate_one(("nominal", calibration.scale))
+    assert h == "nominal" and 0 < q < float("inf")
+    def trial(u):
+        return dict(u=u, ticks=30, collision=False, area_violation=False,
+                    overrides=3, certified=120, infeasible=0, probes=1,
+                    observational=25, safe=20, decision_relevant=5)
+    results = {"one": {name: dict(cold=trial(.4), warm=trial(.5)) for name in METHODS}}
+    results["one"][HEGEL] = dict(cold=trial(.3), warm=trial(.8))
+    metrics = summarize(results)[HEGEL]
+    assert metrics["Delta_total"] == pytest.approx(.3)
+    assert metrics["Delta_learn"] == pytest.approx(.4)
+    assert metrics["shield_override_rate"] == .1 and metrics["mean_certified_actions"] == 4
+
+
+def test_confirmation_custody_is_enforced_before_simulation():
+    assert SEALED_CONFIRMATION_FAMILIES == {"ellipse_aniso", "lon_priority"}
+    assert not any(m.coupling in SEALED_CONFIRMATION_FAMILIES
+                   for m in (*DEV_REGIMES.values(), *GRID.values(), *factorial_models()))
+    for name in SEALED_CONFIRMATION_FAMILIES:
+        with pytest.raises(ValueError, match="sealed"):
+            Model(coupling=name)
+        with pytest.raises(ValueError, match="sealed"):
+            allocate(1., 1., 1., name)
+    with pytest.raises(ValueError, match="Dev"):
+        Model(coupling="circle", confirmation=True)
+
+
+def test_continual_dwell_is_randomized_separately_from_paired_transfer():
+    schedule = continual_schedule(17)
+    assert schedule == continual_schedule(17) and schedule != continual_schedule(18)
+    assert set(schedule) == set(DEV_REGIMES)
+    first = schedule.index("nominal")
+    shifted = next(i for i in range(first, len(schedule)) if schedule[i] != "nominal")
+    assert "nominal" in schedule[shifted:] and schedule[first+1] == "nominal"
