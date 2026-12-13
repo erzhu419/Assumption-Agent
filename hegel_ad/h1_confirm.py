@@ -7,6 +7,7 @@ common applied-action trace, with no access to the assignment or truth.
 
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass
+from functools import partial
 from hashlib import sha256
 from inspect import getsource
 from itertools import combinations
@@ -286,7 +287,7 @@ class Tick:
 
 
 def score_trace(trace, heads, scale_phys=SCALE_PHYS, scale_ens=SCALE_ENS, *, include_raw=True):
-    """Replay the causal decisions in a batch, then open outcomes in order."""
+    """Independent batched replay for numerical parity checks only."""
     means, offsets = ensemble_moments(batched_predictions(trace, heads))
     star = disagreement_star(offsets, scale_ens)
     one_step = (np.sqrt(np.mean(offsets ** 2, axis=1)) / scale_ens).max(axis=1)
@@ -312,6 +313,64 @@ def score_trace(trace, heads, scale_phys=SCALE_PHYS, scale_ens=SCALE_ENS, *, inc
         ticks.append(Tick(t, t + 1, raw, {**audit.scores, D_STAR: peak_star, D: peak_d}))
         history = (*history[-1:], step.action)
     return tuple(ticks)
+
+
+class OnlineMonitor:
+    """One passive monitor per plant, with separate decision and arrival clocks."""
+
+    def __init__(self, heads, *, thresholds=None, include_raw=True):
+        self.heads = heads
+        self.thresholds = thresholds
+        self.include_raw = include_raw
+        self.audit = detection.EpisodeAudit({P: inf, S: inf})
+        self.standardized = np.empty((bicycle2d.HORIZON, 5, 9))
+        self.decision_t, self.arrival_t = [], []
+        self.raw_scores = {d: [] for d in DETECTORS}
+        self.maxima = dict.fromkeys(DETECTORS, 0.)
+        self.first_alarm_t = dict.fromkeys(DETECTORS)
+        self.inference_s = 0.
+
+    def _issue(self, detector, t, score):
+        if self.include_raw or detector == D_STAR:
+            self.raw_scores[detector].append(score)
+        self.maxima[detector] = max(self.maxima[detector], score)
+        if (self.thresholds is not None and self.first_alarm_t[detector] is None
+                and score > self.thresholds[detector]):
+            self.first_alarm_t[detector] = t
+
+    def decide(self, packet, action, history):
+        """Seal both arrival forecasts and issue D★ before the plant advances."""
+        start = perf_counter()
+        t = packet.t
+        values = neural_heads.predictions(self.heads, packet, action, history)
+        means, offsets = ensemble_moments(values[None, :, :])
+        physics = forecast(packet, action, GRID["nominal"], history)
+        self.audit.commit((PredictionCommitment(t + 1, P, physics, SCALE_PHYS),
+                           PredictionCommitment(t + 1, S, tuple(means[0].tolist()), SCALE_ENS)))
+        self.standardized[t] = offsets[0] / SCALE_ENS
+        # Only complete windows ending at this decision can contribute.
+        peak_sq = 0.
+        for w in detection.WINDOWS:
+            if w <= t + 1:
+                sums = self.standardized[t + 1 - w:t + 1].sum(axis=0)
+                peak_sq = max(peak_sq, (sums ** 2).sum(axis=0).max() / (5 * w))
+        self.decision_t.append(t)
+        self._issue(D_STAR, t, float(np.sqrt(peak_sq)))
+        self._pending_d = float((np.sqrt(np.mean(offsets[0] ** 2, axis=0)) / SCALE_ENS).max())
+        self.inference_s += perf_counter() - start
+
+    def observe(self, arrived):
+        start = perf_counter()
+        t = arrived.t
+        self.audit.observe(t, measurement(arrived))
+        self.arrival_t.append(t)
+        for d in (P, S):
+            # Running peaks suffice for calibration and nominal first crossings.
+            score = (max(v.score for v in detection._ending_at(self.audit.errors[d], t))
+                     if self.include_raw else self.audit.scores[d])
+            self._issue(d, t, score)
+        self._issue(D, t, self._pending_d)
+        self.inference_s += perf_counter() - start
 
 
 def calibrate(maxima):
@@ -364,7 +423,13 @@ def decision_flags(false_alarms, l_p_star, l_s_star, l_p_s):
                 h1c_ni_tested=primary, h1c_ni_passed=primary and l_p_s > NI_MARGIN)
 
 
-def paired_episode(seeds, onset, model):
+def _failures(env):
+    truth = env.truth()
+    return dict(contact=truth.contact, drivable_area_violation=truth.drivable_area_violation,
+                wrong_way=truth.wrong_way)
+
+
+def paired_episode(seeds, onset, model, *, monitor=None):
     """Independently run the nominal prefix, then replay the exact commands.
 
     Only the tire law changes. Both plants keep their original transport queues
@@ -372,6 +437,8 @@ def paired_episode(seeds, onset, model):
     """
     if model.confirmation or model.coupling in FAMILIES:
         _require_release(_WORKER_RELEASE)
+        if monitor is None:
+            raise RuntimeError("confirmation requires online scoring")
     if model.delay != bicycle2d.Model().delay or onset not in ONSETS:
         raise ValueError("expected a scheduled shift with unchanged transport")
     seed, traffic = seeds
@@ -390,32 +457,42 @@ def paired_episode(seeds, onset, model):
                 raise RuntimeError(f"nominal prefix mismatch at decision {env.t}")
             prefix.append((asdict(packet), asdict(action)))
             nominal_prefix.append((asdict(reference), asdict(command)))
+        if monitor is not None:
+            monitor.decide(packet, action, history)
         if env.t == onset:
-            env._model = model  # a_o already frozen and checked against the nominal policy
+            env._model = model  # a_o and its forecasts are already frozen
         arrived = env.step(action)
+        if monitor is not None:
+            monitor.observe(arrived)
         trace.append(Transition(packet, action, arrived))
         if not shadow.done:
             reference = shadow.step(action)
+            if env.t <= onset and (arrived != reference or env.done != shadow.done):
+                raise RuntimeError(f"nominal prefix mismatch at arrival {env.t}")
             if env.t > onset:
                 differences.append(tuple(abs(a - b) for a, b in zip(
                     h1_screen._true_channels(env), h1_screen._true_channels(shadow), strict=True)))
         packet, history = arrived, (*history[-1:], action)
+    failures, reference_failures = _failures(env), _failures(shadow)
+    pre_terminal = env.t <= onset
+    if pre_terminal:
+        # The last arrival has no following decision to bind it into the prefix.
+        if (not shadow.done or shadow.t != env.t or not any(failures.values())
+                or failures != reference_failures):
+            raise RuntimeError("nominal prefix mismatch at terminal failure")
+        prefix.append((asdict(packet), None))
+        nominal_prefix.append((asdict(reference), None))
     observed_hash, reference_hash = _digest(prefix), _digest(nominal_prefix)
-    if len(prefix) != onset + 1 or observed_hash != reference_hash:
-        raise RuntimeError("could not verify the complete prefix including the onset command")
-    truth = env.truth()
-    failures = dict(contact=truth.contact, drivable_area_violation=truth.drivable_area_violation,
-                    wrong_way=truth.wrong_way)
-    channel_max = tuple(map(max, zip(*differences)))
+    if len(prefix) != min(env.t, onset) + 1 or observed_hash != reference_hash:
+        raise RuntimeError("could not verify the complete visible prefix")
+    channel_max = tuple(map(max, zip(*differences))) if differences else (0.,) * len(CHANNELS)
     excursion = max(channel_max)
-    first5 = max(map(max, differences[:5]))
-    reference_truth = shadow.truth()
-    shadow_failed = (reference_truth.contact or reference_truth.drivable_area_violation
-                     or reference_truth.wrong_way)
+    first5 = max(map(max, differences[:5]), default=0.)
     evidence = dict(
         prefix_matched=True, prefix_sha256=observed_hash, nominal_prefix_sha256=reference_hash,
+        pre_onset_terminal=pre_terminal, exposed_to_onset=not pre_terminal,
         onset_action=prefix[-1][1], failures=failures, paired_arrivals=len(differences),
-        shadow_final_t=shadow.t, shadow_terminal_failure=shadow_failed,
+        shadow_final_t=shadow.t, shadow_terminal_failure=any(reference_failures.values()),
         shadow_abs_diff=differences, max_abs_diff_by_channel=channel_max,
         max_abs_diff=excursion, physical_excitation=excursion > 1e-10,
         max_abs_diff_first5=first5, physical_excitation_first5=first5 > 1e-10)
@@ -424,9 +501,11 @@ def paired_episode(seeds, onset, model):
 
 def classify(tau, onset, final_t, terminal_failure):
     """First crossing only. A failure latches before the last arrival."""
-    censored = terminal_failure and (tau is None or tau >= final_t)
-    hit = (tau is not None and onset < tau <= min(onset + 5, final_t) and not censored)
-    return dict(tau=tau, hit5=hit, censored=censored, pre_onset_fa=tau is not None and tau <= onset,
+    censored = terminal_failure and (final_t <= onset or tau is None or tau >= final_t)
+    hit_any = tau is not None and onset < tau <= final_t and not censored
+    hit = hit_any and tau <= onset + 5
+    return dict(tau=tau, hit5=hit, hit_any=hit_any, censored=censored,
+                pre_onset_fa=tau is not None and tau <= onset,
                 detection_delay=tau - onset if hit else None,
                 restricted_detection_delay=tau - onset if hit else 6)
 
@@ -438,8 +517,10 @@ def record_shift(row, thresholds):
     for d in DETECTORS:
         clock = row["decision_t"] if d == D_STAR else row["arrival_t"]
         tau = next((t for t, v in zip(clock, raw[d], strict=True) if v > thresholds[d]), None)
+        if "first_alarm_t" in row and tau != row["first_alarm_t"][d]:
+            raise RuntimeError(f"online and replayed first alarm differ for {d}")
         results[d] = classify(tau, onset, row["ticks"], row["terminal_failure"])
-    before = max(raw[D_STAR][:onset + 1])
+    before = max(raw[D_STAR][:onset + 1], default=0.)
     row.update(detectors=results, pre_onset_max_d_star=before,
                pre_onset_low_spread=before <= thresholds[D_STAR])
 
@@ -474,37 +555,52 @@ def _init_worker(states, release_confirmation=False):
     _WORKER_HEADS, _WORKER_RELEASE = tuple(heads), release_confirmation
 
 
-def _score_trial(trial):
+def _score_trial(trial, *, thresholds=None):
     """Collect and score in the same worker. Only compact ledger rows leave it."""
     start = perf_counter()
     seeds = trial.seeds
+    monitor = OnlineMonitor(_WORKER_HEADS, thresholds=thresholds, include_raw=trial.split == SHIFT)
     if trial.split == SHIFT:
         _require_release(_WORKER_RELEASE)
+        if thresholds is None:
+            raise ValueError("shift evaluation requires calibrated thresholds")
         if trial.family not in FAMILIES or not 0 <= trial.index < PER_FAMILY:
             raise ValueError("unregistered confirmation assignment")
         onset = trial.onset
         model = bicycle2d.Model(mu=.32, delay=.05, coupling=trial.family, confirmation=True)
-        trace, failed, evidence = paired_episode(seeds, onset, model)
+        _, failed, evidence = paired_episode(seeds, onset, model, monitor=monitor)
     elif trial.family == "nominal":
-        episode = h1_screen.run_onset_episode(*seeds)
-        trace, failed = episode.trace, episode.terminal_failure
+        if trial.split == NOMINAL and thresholds is None:
+            raise ValueError("nominal evaluation requires calibrated thresholds")
+        env = bicycle2d.Environment(seed=seeds[0], traffic_seed=seeds[1])
+        packet, history, backup = env.observe(), (), None
+        while not env.done:
+            action, backup = nominal_step(packet, history, backup, shield_regime="s0_fixed")
+            monitor.decide(packet, action, history)
+            packet = env.step(action)
+            monitor.observe(packet)
+            history = (*history[-1:], action)
+        failed = any(_failures(env).values())
     else:
         raise ValueError("unregistered nominal assignment")
     # Preserve cache reuse through the matched prefix, then release the
     # previous episode's packets before collecting independent tapes.
     shield.certify.cache_clear()
     shield.score_grid.cache_clear()
-    inference_start = perf_counter()
-    ticks = score_trace(trace, _WORKER_HEADS, include_raw=trial.split == SHIFT)
-    row = dict(index=trial.index, family=trial.family, seeds=seeds, ticks=len(ticks),
-               terminal_failure=failed, maxima=ticks[-1].scores,
-               collection_s=inference_start - start, inference_s=perf_counter() - inference_start)
+    ticks = monitor.audit.t
+    row = dict(index=trial.index, family=trial.family, seeds=seeds, ticks=ticks,
+               terminal_failure=failed, maxima=monitor.maxima,
+               collection_s=perf_counter() - start - monitor.inference_s,
+               inference_s=monitor.inference_s)
     if trial.split == SHIFT:
         row.update(evidence, onset_seed=trial.onset_seed, t_onset=onset,
-                   decision_t=[tick.decision_t for tick in ticks],
-                   arrival_t=[tick.arrival_t for tick in ticks],
-                   raw_scores={d: [tick.raw_scores[d] for tick in ticks] for d in DETECTORS},
-                   scores={d: [tick.scores[d] for tick in ticks] for d in DETECTORS})
+                   decision_t=monitor.decision_t, arrival_t=monitor.arrival_t,
+                   first_alarm_t=monitor.first_alarm_t, raw_scores=monitor.raw_scores,
+                   scores={d: np.maximum.accumulate(v).tolist()
+                           for d, v in monitor.raw_scores.items()})
+    elif thresholds is not None:
+        row["detectors"] = {d: dict(false_alarm=t is not None, tau=t)
+                            for d, t in monitor.first_alarm_t.items()}
     return row
 
 
@@ -522,10 +618,19 @@ def nominal_summary(rows, thresholds):
     stats = {d: dict(count=k, far=k / len(rows),
                      ci95=(cp_lower(k, len(rows), .025), cp_upper(k, len(rows), .025)))
              for d, k in counts.items()}
-    paired = [dict(a=a, b=b, **_paired_counts(alarms[a], alarms[b]))
-              for a, b in combinations(DETECTORS, 2)]
+    paired = []
+    for a, b in combinations(DETECTORS, 2):
+        pair = _paired_counts(alarms[a], alarms[b])
+        # One nominal stratum. Split .05 across two tails for each of the
+        # two discordant probabilities, then subtract opposite endpoints.
+        w, l, n = pair["w"], pair["l"], pair["n"]
+        ci = (cp_lower(w, n, .0125) - cp_upper(l, n, .0125),
+              cp_upper(w, n, .0125) - cp_lower(l, n, .0125))
+        paired.append(dict(a=a, b=b, **pair, ci95=ci))
     return dict(n=len(rows), false_alarms=counts, primary={d: stats[d] for d in PRIMARY},
                 sensitivity={D: stats[D]}, paired_far_differences=paired,
+                ci95_method="two-sided Clopper-Pearson",
+                paired_ci95_method="Clopper-Pearson discordance bounds, 0.0125 per tail",
                 far_gate_passed=far_gate(counts))
 
 
@@ -544,6 +649,8 @@ def summarize(rows):
             mean_restricted_detection_delay=sum(restricted) / len(rows) if rows else None)
     return dict(n=len(rows), detectors=results,
                 terminal_failures=sum(r["terminal_failure"] for r in rows),
+                pre_onset_terminal=sum(r["pre_onset_terminal"] for r in rows),
+                exposed_to_onset=sum(r["exposed_to_onset"] for r in rows),
                 matched_prefixes=sum(r["prefix_matched"] for r in rows),
                 physical_excitation=sum(r["physical_excitation"] for r in rows),
                 max_abs_diff=max((r["max_abs_diff"] for r in rows), default=None))
@@ -587,9 +694,9 @@ def shifted_summary(rows, false_alarms):
         verdict=verdict)
 
 
-def _score_split(pool, trials):
+def _score_split(pool, trials, *, thresholds=None):
     start = perf_counter()
-    rows = list(pool.map(_score_trial, trials, chunksize=2))
+    rows = list(pool.map(partial(_score_trial, thresholds=thresholds), trials, chunksize=2))
     timing = dict(wall_s=perf_counter() - start,
                   collection_worker_s=sum(r["collection_s"] for r in rows),
                   inference_worker_s=sum(r["inference_s"] for r in rows))
@@ -635,8 +742,8 @@ def run_confirmation(workers=24, *, release_confirmation=False):
                              initargs=(states, release_confirmation)) as pool:
         cal, timings[CAL] = _score_split(pool, plan[CAL])
         thresholds = calibrate([r["maxima"] for r in cal])
-        nominal, timings[NOMINAL] = _score_split(pool, plan[NOMINAL])
-        shifted, timings[SHIFT] = _score_split(pool, plan[SHIFT])
+        nominal, timings[NOMINAL] = _score_split(pool, plan[NOMINAL], thresholds=thresholds)
+        shifted, timings[SHIFT] = _score_split(pool, plan[SHIFT], thresholds=thresholds)
     _check_heads(heads)
     for row in shifted:
         record_shift(row, thresholds)

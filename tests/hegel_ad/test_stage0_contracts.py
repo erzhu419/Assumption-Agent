@@ -6,6 +6,7 @@ from copy import deepcopy
 from dataclasses import FrozenInstanceError, asdict, replace
 from fractions import Fraction
 from hashlib import sha256
+from types import SimpleNamespace
 
 import pytest
 
@@ -16,6 +17,7 @@ from hegel_ad.contracts import (
     validate_observation_packet,
 )
 from hegel_ad.detection import EpisodeAudit, conformal_threshold, fit_scale, route, window_statistic
+from hegel_ad.hegel_symbolic import Revision
 from hegel_ad.inheritance import (
     DependencyGraph, InheritanceGate, PredicateVector, admit, hoeffding_lcb,
     mixture_martingale_lcb, p_upper, predicates,
@@ -603,6 +605,43 @@ def test_rebuild_cannot_use_baseline_or_replacement_witness_as_raw_support(witne
     assert graph.log == before and gate.provisional is None
     gate.freeze("candidate", "support", 2, raw_obs_ids=("obs",))
     assert graph["law:support"].provenance_ids == ("obs",)
+
+
+@pytest.mark.parametrize("use_graph", [False, True])
+def test_replacement_reserves_pending_and_committed_observation_ids(use_graph):
+    panel = {"w": PredicateVector(*([True] * 10))}
+    gate = InheritanceGate(panel, graph=DependencyGraph() if use_graph else None,
+                           allow_rebuild=True)
+    gate.invalidate("w")
+    revision = Revision("recalibrate", ("h8",), None, (), raw_obs_ids=("witness:w:1",))
+    gate.freeze(revision, "support", 1)
+    source = gate.install_replacement_witness("w", panel["w"], 1)
+    assert source == "witness:w:2"
+    assert gate.commit(panel, {"nominal": _deltas("g")}, _deltas("v"))
+    assert gate.policy_qualification == "qualified"
+    assert gate.validation_ledgers["cert:support"].witness_sources == {"w": source}
+    assert source not in gate.committed.payload.raw_obs_ids
+
+    # Withdrawal clears flat history. The spent observation still has its original role.
+    gate.invalidate(source)
+    assert gate.install_replacement_witness("w", panel["w"], 2) == "witness:w:3"
+
+
+@pytest.mark.parametrize("use_graph", [False, True])
+@pytest.mark.parametrize("alias", ["w", "witness:w:1"])
+def test_commit_rechecks_baseline_and_replacement_observation_aliases(use_graph, alias, witness_panel):
+    gate = InheritanceGate(witness_panel, graph=DependencyGraph() if use_graph else None,
+                           allow_rebuild=True)
+    gate.invalidate("w")
+    # The gate accepts generic payloads, so the IDs may have changed since freeze.
+    candidate = SimpleNamespace(raw_obs_ids=("raw",))
+    gate.freeze(candidate, "support", 1)
+    assert gate.install_replacement_witness("w", witness_panel["w"], 1) == "witness:w:1"
+    candidate.raw_obs_ids = ("raw", alias)
+    with pytest.raises(ValueError, match="disjoint"):
+        gate.commit(witness_panel, {"nominal": _deltas("g")}, _deltas("v"))
+    assert gate.committed is None and gate.provisional is None
+    assert not gate.validation_ledgers
 
 
 def test_rejected_incomplete_panel_keeps_the_original_test_and_spends_samples(witness_panel):

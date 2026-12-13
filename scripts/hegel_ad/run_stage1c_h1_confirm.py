@@ -26,13 +26,20 @@ def main(argv=None):
     from hegel_ad import h1_confirm
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    if args.release_confirmation:
-        ledger = h1_confirm.run_confirmation(args.workers,
-                                             release_confirmation=args.release_confirmation)
-    else:
-        ledger = h1_confirm.dry_run_manifest(args.workers)
-    payload = json.dumps(ledger, allow_nan=False, separators=(",", ":"))
-    args.output.write_text(payload + "\n", encoding="utf-8")
+    # Fail before either evaluator runs if the destination is already occupied.
+    output = args.output.open("x", encoding="utf-8")
+    try:
+        with output:
+            if args.release_confirmation:
+                ledger = h1_confirm.run_confirmation(
+                    args.workers, release_confirmation=args.release_confirmation)
+            else:
+                ledger = h1_confirm.dry_run_manifest(args.workers)
+            json.dump(ledger, output, allow_nan=False, separators=(",", ":"))
+            output.write("\n")
+    except BaseException:
+        args.output.unlink(missing_ok=True)
+        raise
     audit = ledger["preregistration"]
     print(f"{ledger['mode']} | {ledger['ensemble']['weight_hashes_matched']}/5 R4 ledger | "
           f"{audit['matches']}/5 Section 2.2 | "

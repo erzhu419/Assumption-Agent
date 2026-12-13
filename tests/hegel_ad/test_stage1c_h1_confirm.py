@@ -19,7 +19,7 @@ from scripts.hegel_ad import run_stage1c_h1_confirm as cli
 
 
 FIXTURE = episode_seeds("h1c-fixture", "nominal", 1)
-WORKERS = 24
+WORKERS = 32
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -41,6 +41,35 @@ def test_cli_refuses_missing_abbreviated_or_conflicting_modes(options):
         cli.main([*options, "--output", "unused"])
     assert exc.value.code != 0
     run.assert_not_called()
+
+
+@pytest.mark.parametrize("directory", [False, True])
+@pytest.mark.parametrize("mode", ["--dry-run-manifest", "--release-confirmation"])
+def test_cli_rejects_occupied_output_before_any_run(tmp_path, mode, directory):
+    path = tmp_path / "reserved"
+    if directory:
+        path.mkdir()
+    else:
+        path.write_text("preserve")
+    with (patch.object(h, "run_confirmation") as run,
+          patch.object(h, "dry_run_manifest") as dry,
+          pytest.raises(FileExistsError)):
+        cli.main([mode, "--output", str(path)])
+    run.assert_not_called()
+    dry.assert_not_called()
+    assert path.is_dir() if directory else path.read_text() == "preserve"
+
+
+def test_cli_reserves_first_and_cleans_up_failed_write(tmp_path):
+    path = tmp_path / "subdir" / "output.json"
+
+    def invalid_ledger(workers):
+        assert path.is_file() and path.stat().st_size == 0
+        return {"bad": float("nan")}
+
+    with patch.object(h, "dry_run_manifest", invalid_ledger), pytest.raises(ValueError):
+        cli.main(["--dry-run-manifest", "--output", str(path)])
+    assert not path.exists()
 
 
 def test_runner_and_worker_refuse_before_collection():
@@ -82,9 +111,9 @@ def test_seed_manifest_includes_all_clocks_and_dev_overlap(monkeypatch):
 
 
 @pytest.fixture(scope="module")
-def dry_run():
-    # Share the actual CLI rebuild with the parity and pool tests. Only the
-    # output sink is in memory, so this test leaves no ledger on disk.
+def dry_run(tmp_path_factory):
+    # Share the actual CLI rebuild with the parity and pool tests.
+    path = tmp_path_factory.mktemp("stage1c") / "manifest.json"
     built = []
     rebuild = h.rebuild
 
@@ -94,13 +123,9 @@ def dry_run():
         return heads, info
 
     with (patch.object(h, "rebuild", capture),
-          patch.object(h, "_score_trial", side_effect=AssertionError("scoring in dry run")),
-          patch.object(Path, "write_text", autospec=True) as write):
-        cli.main(["--dry-run-manifest", "--workers", str(WORKERS), "--output", "in-memory.json"])
-    write.assert_called_once()
-    path, data = write.call_args.args
-    assert path == Path("in-memory.json")
-    return json.loads(data), tuple(built)
+          patch.object(h, "_score_trial", side_effect=AssertionError("scoring in dry run"))):
+        cli.main(["--dry-run-manifest", "--workers", str(WORKERS), "--output", str(path)])
+    return json.loads(path.read_text()), tuple(built)
 
 
 def test_dry_run_rebuilds_every_r4_hash_and_both_scales(dry_run):
@@ -199,6 +224,16 @@ def test_batched_predictions_and_scores_equal_r4_stepwise(dry_run, family, onset
                for c in calls.call_args_list)
     np.testing.assert_allclose(values, expected, atol=1e-12, rtol=0)
     ticks = h.score_trace(trace, heads)
+    online = h.OnlineMonitor(heads)
+    history = ()
+    for step in trace:
+        online.decide(step.packet, step.action, history)
+        online.observe(step.arrived)
+        history = (*history[-1:], step.action)
+    for d in h.DETECTORS:
+        np.testing.assert_allclose(online.raw_scores[d], [t.raw_scores[d] for t in ticks],
+                                   atol=1e-12, rtol=0)
+        assert abs(online.maxima[d] - ticks[-1].scores[d]) <= 1e-12
     reference = dev.score_trace(trace, heads, h.SCALE_PHYS, h.SCALE_ENS)
     for d in dev.DETECTORS:
         np.testing.assert_allclose([t.scores[d] for t in ticks], [t.scores[d] for t in reference],
@@ -223,6 +258,48 @@ def test_star_is_bit_identical_before_mutated_arrival(dry_run):
         assert after.raw_scores[h.D_STAR].hex() == original[t].raw_scores[h.D_STAR].hex()
         assert after.scores[h.D_STAR] == original[t].scores[h.D_STAR]
         assert after.raw_scores[h.S] > original[t].raw_scores[h.S]
+
+
+@pytest.mark.parametrize("paired", [False, True])
+def test_star_issued_before_every_environment_step(dry_run, monkeypatch, paired):
+    _, heads = dry_run
+    events = []
+    issue, step = h.OnlineMonitor._issue, bicycle2d.Environment.step
+
+    def watch_issue(self, detector, t, score):
+        issue(self, detector, t, score)
+        if detector == h.D_STAR:
+            assert self.decision_t[-1] == t
+            assert len(self.raw_scores[detector]) == t + 1
+            assert self.raw_scores[detector][t] == score
+            events.append(("issue", t))
+
+    def watch_step(self, action):
+        events.append(("step", self.t))
+        return step(self, action)
+
+    monkeypatch.setattr(h.OnlineMonitor, "_issue", watch_issue)
+    monkeypatch.setattr(bicycle2d.Environment, "step", watch_step)
+    monkeypatch.setattr(h, "score_trace", lambda *a, **kw: pytest.fail("retrospective scoring"))
+    if paired:
+        monitor = h.OnlineMonitor(heads)
+        trace, _, evidence = h.paired_episode(
+            FIXTURE, 8, bicycle2d.DEV_REGIMES["low_mu_box"], monitor=monitor)
+        ticks, shadow_ticks = len(trace), evidence["shadow_final_t"]
+    else:
+        monkeypatch.setattr(h, "_WORKER_HEADS", heads)
+        row = h._score_trial(h.Trial("h1c-fixture", "nominal", 1),
+                             thresholds=dict.fromkeys(h.DETECTORS, 0.))
+        ticks, shadow_ticks = row["ticks"], 0
+        for d, record in row["detectors"].items():
+            assert record == dict(false_alarm=True, tau=0 if d == h.D_STAR else 1)
+    assert ticks == 30
+    expected = []
+    for t in range(ticks):
+        expected.extend([("issue", t), ("step", t)])
+        if t < shadow_ticks:
+            expected.append(("step", t))
+    assert events == expected
 
 
 def test_nominal_pool_collects_and_scores_1000_unique_fixtures(dry_run, record_property):
@@ -251,6 +328,7 @@ def test_paired_prefix_frozen_action_and_shadow_excitation(family):
     assert trace[:8] == nominal[:8] and trace[8].action == nominal[8].action
     assert evidence["prefix_sha256"] == evidence["nominal_prefix_sha256"]
     assert evidence["prefix_matched"]
+    assert evidence["exposed_to_onset"] and not evidence["pre_onset_terminal"]
     assert evidence["paired_arrivals"] == evidence["shadow_final_t"] - 8
     diffs = np.asarray(evidence["shadow_abs_diff"])
     assert diffs.shape[1] == 9 and evidence["max_abs_diff"] == diffs.max()
@@ -266,6 +344,61 @@ def test_paired_prefix_frozen_action_and_shadow_excitation(family):
     else:
         assert evidence["shadow_final_t"] == len(trace)
         assert trace == nominal and evidence["max_abs_diff"] == 0.
+
+
+def test_matched_step_one_contact_before_onset_is_an_assigned_miss(dry_run, monkeypatch):
+    _, heads = dry_run
+    step = bicycle2d.Environment.step
+
+    def contact(self, action):
+        packet = step(self, action)
+        self._contact = True
+        return packet
+
+    monkeypatch.setattr(bicycle2d.Environment, "step", contact)
+    q = dict.fromkeys(h.DETECTORS, 0.)
+    monitor = h.OnlineMonitor(heads, thresholds=q)
+    trace, failed, evidence = h.paired_episode(
+        FIXTURE, 8, bicycle2d.DEV_REGIMES["low_mu_box"], monitor=monitor)
+    assert failed and evidence["failures"]["contact"] and evidence["shadow_terminal_failure"]
+    assert len(trace) == evidence["shadow_final_t"] == 1
+    assert evidence["prefix_matched"] and evidence["pre_onset_terminal"]
+    assert evidence["prefix_sha256"] == evidence["nominal_prefix_sha256"]
+    assert not evidence["exposed_to_onset"] and evidence["onset_action"] is None
+    assert evidence["paired_arrivals"] == 0 and not evidence["physical_excitation"]
+    row = dict(evidence, t_onset=8, ticks=1, terminal_failure=failed, decision_t=monitor.decision_t,
+               arrival_t=monitor.arrival_t, raw_scores=monitor.raw_scores,
+               first_alarm_t=monitor.first_alarm_t)
+    # Even an early D★ crossing at decision zero cannot avert censoring.
+    h.record_shift(row, q)
+    assert row["detectors"][h.D_STAR]["tau"] == 0
+    for alarm in row["detectors"].values():
+        assert alarm["censored"] and not alarm["hit5"] and not alarm["hit_any"]
+        assert alarm["restricted_detection_delay"] == 6
+    row["first_alarm_t"][h.D_STAR] = 1
+    with pytest.raises(RuntimeError, match="first alarm"):
+        h.record_shift(row, q)
+
+
+@pytest.mark.parametrize("difference", ["arrival", "cause", "duration"])
+def test_divergent_truncated_prefix_is_fatal(monkeypatch, difference):
+    step = bicycle2d.Environment.step
+    plants = []
+
+    def mismatch(self, action):
+        packet = step(self, action)
+        plants.append(self)
+        self._contact = True
+        if len(plants) == 2:
+            if difference == "arrival":
+                return replace(packet, y=packet.y + .01)
+            self._contact = False
+            self._outside = difference == "cause"
+        return packet
+
+    monkeypatch.setattr(bicycle2d.Environment, "step", mismatch)
+    with pytest.raises(RuntimeError, match="prefix mismatch"):
+        h.paired_episode(FIXTURE, 8, bicycle2d.DEV_REGIMES["low_mu_box"])
 
 
 def test_prefix_mismatch_on_the_onset_command_is_fatal(monkeypatch):
@@ -302,6 +435,40 @@ def test_rank_strict_exceedance_sensitivity_and_paired_far():
     assert len(pairs) == 6
     ps = next(r for r in pairs if (r["a"], r["b"]) == (h.P, h.S))
     assert (ps["w"], ps["l"], ps["difference"]) == (160, 0, .01)
+    assert ps["ci95"] == pytest.approx((h.cp_lower(160, 16000, .0125)
+                                        - h.cp_upper(0, 16000, .0125),
+                                        h.cp_upper(160, 16000, .0125)))
+
+
+def test_nominal_readback_from_saved_first_alarm_flags_and_ticks(dry_run, monkeypatch):
+    _, heads = dry_run
+    monkeypatch.setattr(h, "_WORKER_HEADS", heads)
+    trials = [h.Trial("h1c-fixture", "nominal", i) for i in range(6)]
+    monkeypatch.setattr(h, "N_NOM_EVAL", len(trials))
+    # A tie at the reference maximum is never a strict exceedance.
+    q = h._score_trial(trials[0])["maxima"]
+    rows = json.loads(json.dumps([h._score_trial(t, thresholds=q) for t in trials]))
+    summary = h.nominal_summary(rows, q)
+    for trial, row in zip(trials, rows, strict=True):
+        ticks = h.score_trace(dev.run_onset_episode(*trial.seeds).trace, heads)
+        for d, alarm in row["detectors"].items():
+            tau = next((t.decision_t if d == h.D_STAR else t.arrival_t
+                        for t in ticks if t.raw_scores[d] > q[d]), None)
+            assert alarm == dict(false_alarm=tau is not None, tau=tau)
+    assert all(not a["false_alarm"] for a in rows[0]["detectors"].values())
+    n = len(rows)
+    flags = {d: {i for i, row in enumerate(rows) if row["detectors"][d]["false_alarm"]}
+             for d in h.DETECTORS}
+    for d, stat in (summary["primary"] | summary["sensitivity"]).items():
+        k = len(flags[d])
+        assert stat["count"] == k and stat["far"] == k / n
+        assert stat["ci95"] == (h.cp_lower(k, n, .025), h.cp_upper(k, n, .025))
+    for pair in summary["paired_far_differences"]:
+        a, b = flags[pair["a"]], flags[pair["b"]]
+        w, l = len(a - b), len(b - a)
+        assert (pair["w"], pair["l"]) == (w, l)
+        assert pair["ci95"] == (h.cp_lower(w, n, .0125) - h.cp_upper(l, n, .0125),
+                               h.cp_upper(w, n, .0125) - h.cp_lower(l, n, .0125))
 
 
 @pytest.mark.parametrize("counts,expected", [
@@ -340,6 +507,7 @@ def test_conjunctive_primary_and_strict_gated_ni(far, pss, sss, ps, primary, ni)
 
 def _synthetic_row():
     return dict(t_onset=8, ticks=30, terminal_failure=False, prefix_matched=True,
+                pre_onset_terminal=False, exposed_to_onset=True,
                 physical_excitation=False, max_abs_diff=0., decision_t=list(range(30)),
                 arrival_t=list(range(1, 31)), raw_scores={d: [1.] * 30 for d in h.DETECTORS})
 
@@ -384,7 +552,9 @@ def test_synthetic_all_assigned_strata_and_readback(monkeypatch):
             if i >= 500:
                 row["raw_scores"][h.D_STAR][9] = 2.
             if i == 499:
-                row.update(terminal_failure=True)
+                row.update(terminal_failure=True, ticks=1, pre_onset_terminal=True,
+                           exposed_to_onset=False, decision_t=[0], arrival_t=[1],
+                           raw_scores={d: [1.] for d in h.DETECTORS})
             rows.append(row)
     restored = json.loads(json.dumps(rows, allow_nan=False))
     for row in restored:
@@ -394,6 +564,7 @@ def test_synthetic_all_assigned_strata_and_readback(monkeypatch):
     assert all(summary["verdict"].values())
     overall = summary["overall"]
     assert overall["n"] == overall["matched_prefixes"] == 1024
+    assert overall["pre_onset_terminal"] == 2 and overall["exposed_to_onset"] == 1022
     assert overall["terminal_failures"] == 2 and overall["physical_excitation"] == 0
     assert summary["pre_onset_low_spread"]["overall"]["n"] == 1024
     assert overall["detectors"][h.P]["censored"] == 2

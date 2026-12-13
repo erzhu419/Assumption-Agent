@@ -668,6 +668,13 @@ class InheritanceGate(Generic[P]):
     def missing_witnesses(self) -> tuple[str, ...]:
         return tuple(sorted(self._missing_witnesses))
 
+    def _check_observation_roles(self, payload: P, raw_obs_ids: tuple[str, ...] = ()) -> None:
+        # Revisions also carry raw IDs when no graph edges are registered.
+        witness_ids = self._baseline.keys() | self._witness_sources.values()
+        if (not witness_ids.isdisjoint(raw_obs_ids)
+                or not witness_ids.isdisjoint(getattr(payload, "raw_obs_ids", ()))):
+            raise ValueError("raw observation IDs must be disjoint from witness IDs")
+
     def install_replacement_witness(self, witness_id: str, predicates_vec: PredicateVector,
                                     t: int) -> str:
         """Record a fresh evaluation of the fallback and return its revocable source ID.
@@ -680,9 +687,12 @@ class InheritanceGate(Generic[P]):
                 or type(predicates_vec) is not PredicateVector
                 or self._baseline[witness_id].union(predicates_vec) != predicates_vec):
             raise ValueError("need fresh evidence satisfying a missing witness obligation")
+        # A payload can name observations that have no corresponding graph node.
+        reserved = {key for proposal in (*self._history, self._pending) if proposal is not None
+                    for key in getattr(proposal.payload, "raw_obs_ids", ())}
         index = 1
         source = f"witness:{witness_id}:{index}"
-        while not self.support_available(source):
+        while source in reserved or not self.support_available(source):
             index += 1
             source = f"witness:{witness_id}:{index}"
         if self.graph is not None:
@@ -758,11 +768,7 @@ class InheritanceGate(Generic[P]):
         """Freeze a new support or rebuild from existing active observation roots."""
         if not self.support_available(support_id):
             raise ValueError("need a fresh support stream")
-        # Revisions also carry raw IDs when no graph edges are registered.
-        witness_ids = self._baseline.keys() | self._witness_sources.values()
-        if (not witness_ids.isdisjoint(raw_obs_ids)
-                or not witness_ids.isdisjoint(getattr(payload, "raw_obs_ids", ()))):
-            raise ValueError("raw observation IDs must be disjoint from witness IDs")
+        self._check_observation_roles(payload, raw_obs_ids)
         cert = f"cert:{support_id}"
         if self.graph is not None:
             law, memo = f"law:{support_id}", f"memo:{support_id}"
@@ -793,7 +799,10 @@ class InheritanceGate(Generic[P]):
         inv_alpha = self._plan.inv_alpha(self.commit_attempts, len(self._groups) + 1)
         alpha = float(1 / inv_alpha) if inv_alpha is not None else 0.
         pending, self._pending = self.provisional, None
-        if not alpha or pending is None or group_deltas.keys() != self._groups:
+        if pending is None:
+            return False
+        self._check_observation_roles(pending.payload)
+        if not alpha or group_deltas.keys() != self._groups:
             return False
         if any(t > self._pending_t for t in self._witness_times.values()):
             raise ValueError("future witness evidence")
@@ -822,6 +831,8 @@ class InheritanceGate(Generic[P]):
             self._flat_validations[cert] = ledger
             if not accepted:
                 return False
+        # Keep spent observation names reserved even if a flat rebuild clears history.
+        self._used.update(getattr(pending.payload, "raw_obs_ids", ()))
         self._history.append(replace(pending, status="committed"))
         self._baseline = {w: old.union(ledger.witnesses[w]) for w, old in self.baseline.items()}
         return True

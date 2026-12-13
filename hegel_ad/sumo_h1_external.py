@@ -8,8 +8,10 @@ from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass
 from functools import partial
 from hashlib import sha256
+from inspect import getsource
 import json
 from math import isfinite, sqrt
+from pathlib import Path
 from random import Random
 import re
 from time import perf_counter
@@ -146,8 +148,18 @@ def verify_stage2_seeds():
 
 
 def dry_run_manifest():
-    return dict(environment=verify_environment(), seed_audit=verify_stage2_seeds(),
-                released=False, registered_runs=0)
+    """Bind the same preflight inputs for dry verification and a released run."""
+    root = Path(__file__).resolve().parents[1]
+    modules = ("__init__", "baselines", "bicycle2d", "contracts", "detection", "h1_screen",
+               "hegel_symbolic", "inheritance", "neural_heads", "seeding", "shield",
+               "sumo_adapter", "sumo_h1_external")
+    paths = [f"hegel_ad/{name}.py" for name in modules]
+    paths.append("scripts/hegel_ad/run_stage2_sumo_external.py")
+    hashes = {p: sha256((root / p).read_bytes()).hexdigest() for p in paths}
+    manifest = dict(environment=verify_environment(), seed_audit=verify_stage2_seeds(),
+                    code_sha256=hashes, source_manifest_sha256=_digest(hashes),
+                    nominal_step_sha256=sha256(getsource(nominal_step).encode()).hexdigest())
+    return dict(manifest, manifest_sha256=_digest(manifest), released=False, registered_runs=0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -444,7 +456,7 @@ def _step(traffic, obs, action):
         if events.arrived or events.collision:
             break
     after = None if events.arrived else _observe(obs.t + 1)
-    return after, events
+    return after, events, substep + 1
 
 
 def _packet(obs, receipts=()):
@@ -455,25 +467,34 @@ def _packet(obs, receipts=()):
 def _drive(traffic, obs, onset, native, heads, scales):
     packet, channels = _packet(obs)
     observations, commands, training = [channels], [], []
+    actual_substeps = []
+    prefix = dict(decisions=[]) if onset is not None else None
     monitor = Monitor(heads, scales) if heads else None
     history, backup = (), None
     last_leader = sumo.vehicle.getLeader(EGO)[0]
     turnovers = missing = 0
-    prefix = onset_readback = terminal_t = None
+    prefix_hash = onset_readback = terminal_t = terminal_time_s = None
     for t in range(HORIZON):
         action, backup = nominal_step(packet, history, backup, shield_regime="s0_fixed")
         inputs = features(packet, channels, action, history)
         commands.append((action.accel_mps2, action.steer_or_lane, action.duration_s, action.mode))
+        if onset is not None and t <= onset:
+            prefix["decisions"].append(dict(observation=asdict(obs), packet=asdict(packet),
+                                            channels=channels, inputs=inputs, command=commands[-1]))
         if monitor:
             monitor.decide(packet, channels, action, inputs)
         if t == onset:
-            prefix = _digest((observations, commands))
+            prefix_hash = _digest(prefix)
             if native:
                 traffic.intervene()
             onset_readback = traffic.readback(.65 if native else 1.)
-        obs, events = _step(traffic, obs, action)
+        obs, events, steps = _step(traffic, obs, action)
+        actual_substeps.append(steps)
         if events.collision or events.arrived:
+            # Censor at the first integer alarm tick at or after the event.
+            # Keep the simulator timestamp even for a mid-interval failure.
             terminal_t = t + 1
+            terminal_time_s = sumo.simulation.getTime()
         if obs is None:
             break
         receipt = CommandReceipt(t, action, action, "accepted", False, t)
@@ -485,24 +506,36 @@ def _drive(traffic, obs, onset, native, heads, scales):
             last_leader = leader
         else:
             missing += 1
-        if monitor:
-            monitor.observe(arrived)
-        else:
-            training.append((inputs, residual(arrived, channels, angle_index=None)))
+        # Keep the pre-step D* and terminal telemetry, even if the 0.2 s
+        # forecast never matures. Only full intervals have a matching target.
+        if steps == CONTROL_SUBSTEPS:
+            if monitor:
+                monitor.observe(arrived)
+            else:
+                training.append((inputs, residual(arrived, channels, angle_index=None)))
         history, channels = (*history[-1:], action), arrived
         if terminal_t is not None:
             break
 
     # A terminal event before the clock fires is retained as unexposed.
-    if onset is not None and prefix is None:
-        prefix = _digest((observations, commands))
+    if onset is not None and prefix_hash is None:
+        prefix["terminal"] = dict(collision=events.collision, arrival=events.arrived,
+                                  time_s=terminal_time_s,
+                                  observation=asdict(obs) if obs is not None else None,
+                                  packet=asdict(packet) if obs is not None else None,
+                                  channels=channels if obs is not None else None)
+        prefix_hash = _digest(prefix)
     final = traffic.readback(.65 if native and onset_readback is not None else 1.)
     result = dict(observations=observations, commands=commands, terminal_t=terminal_t,
+                  actual_substeps=actual_substeps, terminal_failure=terminal_t is not None,
+                  terminal_time_s=terminal_time_s,
                   collision=events.collision, arrival=events.arrived,
                   leader_turnover_count=turnovers, missing_leader_ticks=missing,
-                  prefix_sha256=prefix, onset_readback=onset_readback, final_readback=final,
+                  prefix_sha256=prefix_hash, onset_readback=onset_readback, final_readback=final,
                   subsequent_departures=(traffic.departures - onset_readback["departed_checked"]
                                          if onset_readback else 0))
+    if prefix is not None:
+        result["visible_prefix"] = prefix
     if monitor is None:
         result["training"] = training
     elif scales is None:
