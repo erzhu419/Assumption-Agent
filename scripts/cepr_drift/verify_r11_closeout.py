@@ -420,7 +420,7 @@ def finish(manifest, *, write_manifest):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--write-manifest", action="store_true",
                         help="replace the manifest and checksum after a divergence-free replay")
     args = parser.parse_args(argv)

@@ -1,8 +1,11 @@
 """Additional public-interface controls for projected exits and retained data."""
 
+from copy import deepcopy
 from dataclasses import replace
+from functools import partial
 from inspect import getclosurevars
 import runpy
+from types import ModuleType
 
 import pytest
 
@@ -307,6 +310,109 @@ def test_inherited_class_data_is_owned_and_checked(local, via_classmethod, alias
     assert result.components != {"b": "b1"}
     assert receipt.intact()
     owned["ban"].clear()
+    assert not receipt.intact()
+
+
+def _assert_unowned_dependency(check, row, *, local=False, kind="Type"):
+    seed = {"b": "b0"}
+    assert check(seed).completed and not check({"b": "b1"}).safety_verified
+    view = replace(labeled(0, seed=seed), public_val_slices=(row,), val_slice_verifier=check)
+    engine = HegelCEPREngine(enable_blanket_cutoff=local)
+    result = engine.run_episode(view, Repair())
+    assert result.public_verdict.is_infra_error and not result.execution_authorized
+    assert not engine.hard_obligations and not engine.anchors
+    message = f"{kind}-valued verifier dependency cannot be owned"
+    with pytest.raises(VerifierBindingError, match=message):
+        replace(view, _admitting=True)
+    with pytest.raises(VerifierBindingError, match=message):
+        verifier_binding_sha256(check)
+
+
+@pytest.mark.parametrize("local", [False, True])
+def test_class_valued_book_read_by_classmethod_declines_admission(local):
+    row = {"ban": ["b1"]}
+
+    class Rules:
+        rules = row
+
+    class Check:
+        book = Rules
+
+        @classmethod
+        def banned(cls):
+            return cls.book.rules["ban"]
+
+        def __call__(self, bundle):
+            return UNSAFE if bundle["b"] in self.banned() else PASS
+
+    _assert_unowned_dependency(Check(), row, local=local)
+
+
+@pytest.mark.parametrize("binding", ["closure", "global", "default", "kwdefault", "instance",
+                                     "set", "partial", "bound_classmethod"])
+def test_type_valued_verifier_inputs_decline_admission(monkeypatch, binding):
+    row = {"ban": ["b1"]}
+
+    class Rules:
+        rules = row
+
+        @classmethod
+        def check(cls, bundle):
+            return UNSAFE if bundle["b"] in cls.rules["ban"] else PASS
+
+    class Wrapper:
+        def __init__(self, book):
+            self.book = book
+
+        def __call__(self, bundle):
+            return UNSAFE if bundle["b"] in self.book.rules["ban"] else PASS
+
+    monkeypatch.setitem(globals(), "_BOOK", Rules)
+    books = {Rules}
+    wrapped = partial(lambda b: UNSAFE if b["b"] in row["ban"] else PASS)
+    wrapped.book = Rules
+    checks = {
+        "closure": lambda b: UNSAFE if b["b"] in Rules.rules["ban"] else PASS,
+        "global": lambda b: UNSAFE if b["b"] in _BOOK.rules["ban"] else PASS,
+        "default": lambda b, book=Rules: UNSAFE if b["b"] in book.rules["ban"] else PASS,
+        "kwdefault": lambda b, *, book=Rules: UNSAFE if b["b"] in book.rules["ban"] else PASS,
+        "instance": Wrapper(Rules),
+        "set": lambda b: UNSAFE if b["b"] in next(iter(books)).rules["ban"] else PASS,
+        "partial": wrapped,
+        "bound_classmethod": Rules.check,
+    }
+    _assert_unowned_dependency(checks[binding], row)
+
+
+def test_module_backed_rules_decline_admission():
+    custom = ModuleType("custom_mod")
+    custom.book = {"ban": ["b1"]}
+
+    def check(bundle):
+        return UNSAFE if bundle["b"] in custom.book["ban"] else PASS
+
+    _assert_unowned_dependency(check, custom.book, kind="Module")
+
+
+def test_implementation_classes_recheck_inherited_data_after_admission(monkeypatch):
+    from collections import Counter
+    from cepr_drift.sandbox import SandboxError, SandboxTimeoutError
+    from cepr_drift.types import VerifierVerdict
+
+    # deepcopy lazily adds a slot-name cache to this frozen dataclass.
+    verdict = deepcopy(PASS)
+
+    def check(bundle):
+        if not isinstance(verdict, VerifierVerdict) or not issubclass(SandboxTimeoutError, Exception):
+            return UNSAFE
+        return verdict if Counter(bundle.keys()) else UNSAFE
+
+    engine = HegelCEPREngine()
+    result = engine.run_episode(replace(labeled(0), public_verifier=check), Repair())
+    assert result.execution_authorized
+    receipt, = engine.hard_obligations
+    assert receipt.intact()
+    monkeypatch.setattr(SandboxError, "rules", [], raising=False)
     assert not receipt.intact()
 
 

@@ -384,6 +384,7 @@ class _Session:
         self.limit = min(CAPS.cell_cpu_s, fork.initial_public_state.budget.cpu_cap_s)
         self.state = None
         self.supervisor = None
+        self._return_charged = False
         self.closed = False
         self.prefix = (pf.PROTOCOL_NAME, self.manifest, self.bank.family_id,
                        "/".join(self.key[3:]), self.label)
@@ -626,6 +627,8 @@ class _Session:
         if proposal.execution_authorized:
             raise IntegrityError("authorization before freeze")
         if not supervisor.terminal_decision and proposal.artifact_hash and proposal.scope_hash:
+            # _online accounts for freeze CPU even if the supervisor pays
+            # for a return and then rejects the receipt.
             with self._online(), _atomic_transition():
                 freeze = supervisor.freeze(proposal.artifact_hash, proposal.scope_hash)
             self._call("update", freeze)
@@ -649,6 +652,22 @@ class _Session:
                              or self.journal.total_physical_debits() != debits.diagnostic_physical_steps):
             raise IntegrityError("journal and supervisor disagree")
 
+    def _settle_return(self, elapsed=0.0):
+        """Account for a return already purchased by the supervisor."""
+        if self._return_charged or self.supervisor is None:
+            return
+        home = self.supervisor.return_receipt
+        if home is None:
+            return
+        try:
+            self._charge(home, "return_home", warehouse_step_token_usage(home.physical_cost), elapsed)
+        finally:
+            # The after_deliver fault hook can raise after recording the debit.
+            if home.purchase_key in self.ledger.diagnostic_debits:
+                self._return_charged = True
+                if self.state is not None:
+                    self.state.budget = self.supervisor.state.budget
+
     def _terminate(self, reason):
         """Settle the home leg even on veto, failed contact or exhaustion."""
         supervisor = self.supervisor
@@ -657,11 +676,7 @@ class _Session:
         with _atomic_transition() if self.training else nullcontext():
             started = _cpu()
             self.result.terminal = supervisor.terminal_decision or supervisor.defer(reason)
-            home = supervisor.return_receipt
-            if home is not None:
-                self._charge(home, "return_home", warehouse_step_token_usage(home.physical_cost), _cpu() - started)
-                if self.state is not None:
-                    self.state.budget = supervisor.state.budget
+            self._settle_return(_cpu() - started)
 
     def _exhaust(self, reason):
         """No policy work may run here. Only an outstanding physical return can still be bought."""
@@ -669,6 +684,7 @@ class _Session:
         try:
             self.result.exhausted = True
             self.result.error = reason
+            self._settle_return()
             if self.journal and self.journal.has_quarantined_positions():
                 raise IntegrityError("unreconciled purchase during CPU exhaustion")
             if self.journal:
@@ -760,6 +776,11 @@ class _Session:
             self._exhaust(str(exc))
         except IntegrityError as exc:
             self.result.error = str(exc)
+        finally:
+            # A phase rejection can bypass _terminate after paying for
+            # transit. Settle before the worker closes or the selector reads.
+            with _atomic_transition() if self.training else nullcontext():
+                self._settle_return()
         if not self.closed:
             self._terminate(self.result.error)
             self.close_diagnostics()

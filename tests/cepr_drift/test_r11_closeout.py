@@ -93,6 +93,18 @@ def test_manifest_roundtrip_and_verbatim_receipt(archive, capsys):
     assert receipt == {"command": verify.archive.CLEAN_COMMAND, "stdout": capsys.readouterr().out}
 
 
+@pytest.mark.parametrize("option", ["--w", "--write"])
+def test_abbreviated_write_option_rejected_before_staging(archive, monkeypatch, option):
+    def reject_staging(*args, **kwargs):
+        pytest.fail("abbreviated option reached manifest staging")
+
+    monkeypatch.setattr(verify, "NamedTemporaryFile", reject_staging)
+    with pytest.raises(SystemExit) as exc:
+        verify.main([option])
+    assert exc.value.code == 2
+    assert not any(path.exists() for path in archive)
+
+
 @pytest.mark.parametrize("drift", ["missing", "bytes", "checksum"])
 def test_read_only_default_rejects_drift_without_repair(archive, drift):
     output, checksum = archive

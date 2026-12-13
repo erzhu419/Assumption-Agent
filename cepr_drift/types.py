@@ -9,6 +9,7 @@ import dis
 from functools import lru_cache, partial
 import hashlib
 import json
+import sys
 from types import BuiltinFunctionType, CellType, CodeType, FunctionType, MethodType, ModuleType
 from typing import Any, Callable, Literal, Mapping, Optional, Sequence
 
@@ -652,11 +653,39 @@ def _global_names(code):
     return frozenset(names)
 
 
+def _implementation_module(name):
+    root = name.partition(".")[0] if isinstance(name, str) else None
+    return root in sys.stdlib_module_names or root == "cepr_drift"
+
+
 def _implementation(value):
     """Code shared by verifiers, excluding methods bound to data such as dict.get."""
     if isinstance(value, BuiltinFunctionType):
-        return value.__self__ is None or isinstance(value.__self__, (type, ModuleType))
-    return isinstance(value, (type, ModuleType)) or value is Mapping or value is replace
+        owner = value.__self__
+        return owner is None or (isinstance(owner, (type, ModuleType)) and _implementation(owner))
+    if isinstance(value, ModuleType):
+        return _implementation_module(value.__name__) and sys.modules.get(value.__name__) is value
+    if isinstance(value, type):
+        if value.__module__ == "builtins":
+            return True
+        # Exclude schema metadata and copyreg's slot-name cache, which
+        # deepcopy adds lazily. Recheck class data on every integrity check.
+        return _implementation_module(value.__module__) and not any(
+            isinstance(item, (dict, list, set))
+            for base in value.__mro__ for name, item in vars(base).items()
+            if name not in ("__annotations__", "__dataclass_fields__", "__slotnames__")
+        )
+    return value is Mapping or value is replace
+
+
+def _reject_unowned_reference(value):
+    """Classes and modules cannot be detached by copying a callable instance."""
+    if isinstance(value, BuiltinFunctionType):
+        value = value.__self__
+    if isinstance(value, type):
+        raise VerifierBindingError("Type-valued verifier dependency cannot be owned")
+    if isinstance(value, ModuleType):
+        raise VerifierBindingError("Module-valued verifier dependency cannot be owned")
 
 
 def _function_data(check):
@@ -666,8 +695,12 @@ def _function_data(check):
         value = namespace[name]
         if _implementation(value):
             continue
-        # Scope/cost instrumentation and the suites' input-keyed caches are
-        # execution services. They must remain shared with the running engine.
+        # The pinned CP-SAT solver, scope/cost instrumentation and input-keyed
+        # caches are execution services shared with the running engine.
+        if (check.__module__ == "cepr_drift.suites.op_plan" and check.__name__ == "solve_jssp_cpsat"
+                and name == "cp_model" and isinstance(value, ModuleType)
+                and value is sys.modules.get("ortools.sat.python.cp_model")):
+            continue
         if isinstance(value, ContextVar) and check.__module__ in (
                 "cepr_drift.suites", "cepr_drift.suites.op_plan"):
             continue
@@ -773,6 +806,8 @@ def _snapshot_challenge(cases, verifier, *, admitting=False):
             return memo[id(value)]
         if _implementation(value):
             return value
+        if admitting:
+            _reject_unowned_reference(value)
         if isinstance(value, (FunctionType, MethodType, partial)) or (
                 admitting and (callable(value) or isinstance(value, EpisodePublicView))):
             return rebind(value)
@@ -783,17 +818,19 @@ def _snapshot_challenge(cases, verifier, *, admitting=False):
             result = memo[id(value)] = {}
             result.update((bind(k), bind(v)) for k, v in value.items())
             return result
-        if type(value) in (list, tuple):
+        if type(value) in (list, tuple, set, frozenset):
             result = type(value)(map(bind, value))
             memo[id(value)] = result
             return result
-        if isinstance(value, (set, frozenset, VerifierVerdict, ObservableContext)):
+        if isinstance(value, (VerifierVerdict, ObservableContext)):
             return deepcopy(value, memo)
         if admitting and type(value) not in (str, bool, int, float, type(None)):
             raise VerifierBindingError("Unsupported verifier binding")
         return value
 
     def rebind(check):
+        if isinstance(check, (type, ModuleType)):
+            return bind(check)
         if id(check) in memo:
             return memo[id(check)]
         if isinstance(check, FunctionType):
@@ -827,11 +864,13 @@ def _snapshot_challenge(cases, verifier, *, admitting=False):
             func = rebind(check.func)
             args = tuple(map(bind, check.args))
             kwargs = {k: bind(v) for k, v in check.keywords.items()}
+            attrs = {k: bind(v) for k, v in vars(check).items()}
             if (func is check.func and all(a is b for a, b in zip(args, check.args))
-                    and all(v is check.keywords[k] for k, v in kwargs.items())):
+                    and all(v is check.keywords[k] for k, v in kwargs.items())
+                    and all(v is vars(check)[k] for k, v in attrs.items())):
                 return check
             clone = partial(func, *args, **kwargs)
-            clone.__dict__.update(vars(check))
+            clone.__dict__.update(attrs)
             return clone
         # Preserve wrapper attributes and isinstance checks. Special methods
         # such as __call__ are looked up on the class, never on the instance.
@@ -881,10 +920,11 @@ def verifier_binding_sha256(verifier):
     visited = {}
 
     def data(value):
-        if isinstance(value, ModuleType):
-            return ["module", value.__name__]
         if _implementation(value):
+            if isinstance(value, ModuleType):
+                return ["module", value.__name__]
             return ["code", value.__module__, value.__qualname__]
+        _reject_unowned_reference(value)
         if callable(value) or isinstance(value, EpisodePublicView):
             return state(value)
         if type(value) in (list, tuple):
@@ -892,7 +932,7 @@ def verifier_binding_sha256(verifier):
         if type(value) is dict:
             return ["dict", [[data(k), data(v)] for k, v in value.items()]]
         if type(value) in (set, frozenset):
-            return [type(value).__name__, sorted(value)]
+            return [type(value).__name__, sorted(map(data, value))]
         if isinstance(value, (VerifierVerdict, ObservableContext)):
             return [type(value).__name__, data(vars(value))]
         if type(value) in (str, bool, int, float, type(None)):
@@ -900,6 +940,8 @@ def verifier_binding_sha256(verifier):
         raise VerifierBindingError("Unsupported verifier binding")
 
     def state(check):
+        if isinstance(check, (type, ModuleType)):
+            return data(check)
         if id(check) in visited:
             return ["ref", visited[id(check)]]
         visited[id(check)] = len(visited)
@@ -912,7 +954,7 @@ def verifier_binding_sha256(verifier):
             return [state(check.__func__), state(check.__self__)]
         if isinstance(check, partial):
             return [state(check.func), list(map(data, check.args)),
-                    {k: data(v) for k, v in check.keywords.items()}]
+                    {k: data(v) for k, v in check.keywords.items()}, data(vars(check))]
         attrs = {k: data(v) for k, v in vars(check).items()
                  if k not in ("calls", "component_verifications_run") or type(v) is not int}
         return [attrs, {name: data(value) for name, value, _ in _class_bindings(check)}]

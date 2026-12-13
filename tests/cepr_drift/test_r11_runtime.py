@@ -945,6 +945,76 @@ def test_paid_rejected_confirmation_stays_deferred_on_journal_replay(tmp_path, m
 
 
 @pytest.mark.skipif(not hasattr(signal, "ITIMER_PROF"), reason="requires the Linux selector timer")
+@pytest.mark.parametrize("timed", (False, True))
+def test_rejected_warehouse_freeze_settles_paid_return_once(monkeypatch, timed):
+    from cepr_drift.suites import warehouse_preflight as adapter
+    from scripts.cepr_drift import run_r10
+
+    roster = run_r10._roster(adapter, WAREHOUSE, "development")
+    banks = {r["family_id"]: run_r10._bank(adapter, r) for r in roster}
+    monkeypatch.setattr(run_r10, "SELECTORS", ("indexed_flat",))
+    monkeypatch.setattr(run_r10.competition, "policy_candidates",
+                        lambda *a, **kw: [dict(policy_id="active", strategy="active")])
+    forks, closed, paid, returns = [], [], [], []
+    materialize = adapter.materialize_cell_fork
+    exchange = adapter.WarehousePort._exchange
+    freeze = adapter.WarehousePort.freeze
+    charge = run_r10._Session._charge
+
+    def audited_fork(*args, **kwargs):
+        fork = materialize(*args, **kwargs)
+        forks.append((fork.family_id, fork.withdrawal_level, fork.diagnostic_level))
+        close = fork.close
+
+        def audited_close(**options):
+            closed.append(fork.port.return_steps())
+            return close(**options)
+
+        fork.close = audited_close
+        return fork
+
+    def audited_exchange(port, op, **kwargs):
+        receipt = exchange(port, op, **kwargs)
+        if op != "freeze":
+            paid.append((receipt.physical_cost, receipt.proxy_debit))
+        return receipt
+
+    def audited_charge(session, receipt, kind, usage, elapsed):
+        charge(session, receipt, kind, usage, elapsed)
+        if kind == "return_home":
+            returns.append(session)
+            if timed:
+                # Interrupt rejection handling after the debit, before the
+                # session marks it settled. Exhaustion must not debit it again.
+                signal.setitimer(signal.ITIMER_PROF, .01)
+                until = time.process_time() + .05
+                while time.process_time() < until:
+                    pass
+
+    monkeypatch.setattr(adapter, "materialize_cell_fork", audited_fork)
+    monkeypatch.setattr(adapter.WarehousePort, "_exchange", audited_exchange)
+    monkeypatch.setattr(adapter.WarehousePort, "freeze",
+                        lambda port, *args: replace(freeze(port, *args), scope_hash="other"))
+    monkeypatch.setattr(run_r10._Session, "_charge", audited_charge)
+    result = run_r10._select_domain(adapter, roster, banks)["indexed_flat"]
+    row, = result["evaluated"]
+    assert forks == [("warehouse/wing_annex", "genuine", "informative")] and closed == [0]
+    assert paid == [(1, 56), (11, 616), (2, 112), (10, 560)]
+    assert row["total_proxy"] == sum(proxy for _, proxy in paid) == 1344
+    assert result["winner"] is None and result["exhausted"] is timed
+    assert row["status"] == ("exhausted" if timed else "failed")
+    assert ("development CPU exhausted" if timed else "PreflightPhaseError") in row["error"]
+    session, = returns
+    assert session.supervisor.phase == "DEFER" and not session.supervisor.terminal_decision.execution_authorized
+    assert session.state.budget == session.supervisor.state.budget
+    ledger = session.ledger.finalize_summary()
+    assert [(d.physical_steps, d.proxy_debit) for d in ledger.diagnostic_debits] == paid
+    assert ledger.diagnostic_debits[-1].kind == "return_home"
+    assert ledger.diagnostic_proxy_cost == session.state.budget.proxy_spent == 1344
+    assert row["cpu_sec"] == ledger.post_checkpoint_online_cpu_sec > 0
+
+
+@pytest.mark.skipif(not hasattr(signal, "ITIMER_PROF"), reason="requires the Linux selector timer")
 @pytest.mark.parametrize("stage", ("observe", "invalid_observe", "confirm", "return_home", "pre_run_fork",
                                    "cell_transfer", "family_transfer", "materialize_validation", "run_handoff",
                                    "rejected_confirm", "timed_rejection", "nested_timeout"))
