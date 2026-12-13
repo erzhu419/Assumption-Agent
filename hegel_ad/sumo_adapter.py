@@ -318,6 +318,12 @@ def _observe(t):
     ))
 
 
+def _ttc(gap, closing):
+    if gap <= 0.0:
+        return 0.0
+    return gap / closing if closing > 0.0 else inf
+
+
 def _margins(obs, lane_delta=0, *, just_changed=False):
     """Monitor both ends of the current gap and any pending target gap."""
     relevant = [(obs.lead, -1), (obs.follow, 1)]
@@ -334,11 +340,23 @@ def _margins(obs, lane_delta=0, *, just_changed=False):
         # A signed bumper overlap in the sensor corresponds to zero clearance.
         gap = max(0.0, other.bumper_gap_m)
         clearance = min(clearance, gap)
-        closing = sign * other.rel_speed_mps
-        if gap <= 0:
-            ttc = 0.0
-        elif closing > 1e-6:
-            ttc = min(ttc, gap / closing)
+        ttc = min(ttc, _ttc(gap, sign * other.rel_speed_mps))
+    return clearance, ttc
+
+
+def _evaluation_margins(obs, lane_delta=0, *, just_changed=False):
+    """Supplement ego's sensors with followers across junction connectors."""
+    clearance, ttc = _margins(obs, lane_delta, just_changed=just_changed)
+    # getLeader follows the other vehicle's planned route. Keep it out of _observe.
+    v = sumo.vehicle
+    for other in v.getIDList():
+        if other == EGO:
+            continue
+        pair = v.getLeader(other, 200.0)
+        if pair and pair[0] == EGO:
+            gap = max(0.0, pair[1] + v.getMinGap(other))
+            clearance = min(clearance, gap)
+            ttc = min(ttc, _ttc(gap, v.getSpeed(other) - obs.speed_mps))
     return clearance, ttc
 
 
@@ -522,7 +540,7 @@ class SumoAdapter:
             self._route_length = v.getDrivingDistance(EGO, p.route[-1], end)
             if self._route_length <= 0:
                 raise ValueError("route end unreachable from departure lane")
-            gap, ttc = _margins(obs)
+            gap, ttc = _evaluation_margins(obs)
         if events.collision:
             gap, ttc = min(gap, 0.0), 0.0
         self._record(SumoEvalTruth(
@@ -566,6 +584,7 @@ class SumoAdapter:
         status = "rejected" if invalid else "clamped" if command != action else "accepted"
         v = sumo.vehicle
         incoming, approach = v.getLaneID(EGO), v.getNextTLS(EGO)
+        pre_margins = _evaluation_margins(before, command.lane_delta)
         self._actuate(before, command)
         self._advance()
         events = _ego_events()
@@ -588,19 +607,19 @@ class SumoAdapter:
             before.t, pre_action, action, command, status, p.speed_mode, p.lane_change_mode,
             after.accel_mps2 if after is not None else None, acknowledged,
         )
-        self._evaluate(before, after, receipt, events, red=red, unlawful=unlawful)
+        self._evaluate(before, after, receipt, events, pre_margins, red=red, unlawful=unlawful)
         return after, receipt
 
-    def _evaluate(self, before, after, receipt, events, *, red, unlawful):
+    def _evaluate(self, before, after, receipt, events, pre_margins, *, red, unlawful):
         old = self._truth
         lane_delta = receipt.applied.lane_delta
         acknowledged = receipt.lane_change_acknowledged
-        gap, ttc = _margins(before, lane_delta)
+        gap, ttc = pre_margins
         jerk = None
         peak_jerk = old.max_abs_longitudinal_jerk
         progress = self._route_length
         if after is not None:
-            post_gap, post_ttc = _margins(after, lane_delta, just_changed=acknowledged)
+            post_gap, post_ttc = _evaluation_margins(after, lane_delta, just_changed=acknowledged)
             gap, ttc = min(gap, post_gap), min(ttc, post_ttc)
             jerk = (after.accel_mps2 - before.accel_mps2) / DT
             peak_jerk = max(peak_jerk, abs(jerk))

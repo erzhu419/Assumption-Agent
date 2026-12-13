@@ -271,15 +271,15 @@ class Controller:
         if safe and path == "path2" and self.method in (BAYES, EKF, FLAT, HEGEL):
             compatible = {h: w for h, w in weights.items()
                           if self.audit.scores[h] <= self.audit.thresholds[h]}
+            # Path 2 guarantees survivors, even if all mass is on rejected models.
+            if fsum(compatible.values()) <= 0:
+                compatible = dict.fromkeys(compatible, 1. / len(compatible))
             if self.library:
                 weights = self.library.context(compatible, weights)
                 probe_weights = weights
-            # Bayes keeps its full posterior for passive risk-aware planning.
-            elif fsum(compatible.values()) > 0:
-                probe_weights = _normalize(compatible)
             else:
-                # The EKF can put all its mass on a rejected corner.
-                probe_weights = dict.fromkeys(compatible, 1. / len(compatible))
+                # Bayes and EKF keep the full posterior for passive planning.
+                probe_weights = _normalize(compatible)
 
         if self.method == BASE or (self.library and path == "path1"):
             values = rows["nominal"]
@@ -292,7 +292,9 @@ class Controller:
         passive = best(actions, values, safe) if safe else minimum_risk(actions)
         action = passive
         if probe_weights is not None:
-            action = probe(p, history, actions, cert, passive, values, optima,
+            # Price the probe under the same models that supply its information gain.
+            probe_values = values if self.library else _risk_values(rows, probe_weights)
+            action = probe(p, history, actions, cert, passive, probe_values, optima,
                            probe_weights, self.calibration.scale)
             if action != passive:
                 requested = action
@@ -334,9 +336,9 @@ class Controller:
         if self.library and self._trial is not None:
             raise ValueError("a provisional transfer test cannot become proposal support")
         self._finished = True
+        self._refresh_after_withdrawal()
         if self.corrupted:
             return None
-        self._refresh_after_withdrawal()
         if self.method == BAYES:
             self._bayes_prior = self.filter.weights.copy()
         if self.library:

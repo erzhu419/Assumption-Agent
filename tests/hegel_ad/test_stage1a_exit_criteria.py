@@ -281,11 +281,52 @@ def test_path2_probe_conditions_only_on_compatible_models(method, calibration):
         decision = c.decide(Environment(seed=86).observe())
     assert decision.path == "path2"
     active.assert_called_once()
-    _, _, _, _, passive, _, optima, weights, _ = active.call_args.args
+    p, history, actions, _, passive, values, optima, weights, _ = active.call_args.args
     assert optima["h4"] != optima["h8"]
     assert passive == optima["nominal"] and c.filter.weights == posterior
     expected = {"h4": .9, "h8": .1} if method == BAYES else {"h4": .5, "h8": .5}
     assert weights == pytest.approx(expected)
+    scores = baselines.score_grid(p, actions, baselines.MODELS, history)
+    rows = dict(zip(GRID, scores, strict=True))
+    assert values == pytest.approx(baselines._risk_values(rows, expected))
+
+
+@pytest.mark.parametrize("rejected_factor", [1., 0., 100.], ids=["original", "none", "heavy"])
+def test_bayes_probe_cost_ignores_rejected_mass(rejected_factor, calibration):
+    c = Controller(BAYES, calibration)
+    env = Environment(DEV_REGIMES["nominal"], seed=27, traffic_seed=27)
+    p = replay_actions(c, env, (2, 0, 0, 0, 0, 0, 0))
+    # The controlled threshold gives the same survivors as Dev calibration here.
+    survivors = {h for h, q in c.audit.thresholds.items() if c.audit.scores[h] <= q}
+    assert survivors == {"nominal", "h2", "h4", "h6"}
+    if rejected_factor != 1.:
+        c.filter.weights = baselines._normalize({
+            h: w if h in survivors else w * rejected_factor for h, w in c.filter.weights.items()})
+    with patch.object(baselines, "choose_probe", wraps=choose_probe) as choose:
+        decision = c.decide(p)
+    assert decision.path == "path2" and decision.probed
+    assert decision.action.mode == "brake_right"
+    cert, passive, likelihoods, labels, weights, costs = choose.call_args.args
+    assert passive.mode == "mild_brake" and decision.action in cert.certified_actions
+    gain = information_gain(likelihoods[decision.action], labels, weights)
+    net = gain - choose.call_args.kwargs["penalty"] * costs[decision.action]
+    assert gain == pytest.approx(.112572432)
+    assert net == pytest.approx(.085348835)
+
+
+@pytest.mark.parametrize("method", [FLAT, HEGEL])
+def test_path2_zero_surviving_mass_uses_uniform_weights(method, calibration):
+    c = Controller(method, calibration)
+    run_episode(c, DEV_REGIMES["delay"], 0, 0)
+    c.finish_support("obs")
+    c.begin_episode()
+    c.audit.scores["nominal"] = c.audit.thresholds["nominal"] + 1.
+    c.filter.weights = dict.fromkeys(c.audit.scores, 0.)
+    c.filter.weights["nominal"] = 1.
+    with patch.object(baselines, "probe", wraps=baselines.probe) as active:
+        decision = c.decide(Environment(seed=86).observe())
+    assert decision.path == "path2" and decision.action in decision.certificate.certified_actions
+    assert active.call_args.args[7] == {"h8": .5, "h10": .5}
 
 
 @pytest.mark.parametrize("method", [BAYES, EKF, FLAT, HEGEL])
@@ -470,6 +511,28 @@ def test_observe_refreshes_withdrawal_during_pending_action(committed_delay, fee
     else:
         assert c.corrupted and c.audit.t == 0 and c.audit.alarm_t is None
         assert c.finish_support("next") is None
+
+
+def test_withdrawal_after_corrupt_feedback_matches_fresh_replay(committed_delay):
+    c = committed_delay
+    fresh = Controller(HEGEL, c.calibration)
+    for ctrl in (c, fresh):
+        env = Environment(DEV_REGIMES["delay"], seed=1, traffic_seed=1)
+        d = ctrl.decide(env.observe())
+        p = env.step(d.action, d.requested)
+        ctrl.observe(p)
+        ctrl.decide(p)
+        ctrl.observe(None)
+        assert ctrl.corrupted and ctrl.audit.t == 1
+    assert c.audit.alarm_t is None and len(c.audit.scores) > 1
+    c.library.invalidate("obs")
+    assert c.finish_support("next") is None
+    assert fresh.finish_support("next") is None
+    assert tuple(c.audit.scores) == ("nominal",)
+    assert c.filter.weights == {"nominal": 1.}
+    assert c.audit.log == fresh.audit.log
+    assert c.audit.scores == fresh.audit.scores
+    assert c.audit.alarm_t == fresh.audit.alarm_t == 1
 
 
 def test_sensor_bias_alarms_without_physical_revision(calibration):

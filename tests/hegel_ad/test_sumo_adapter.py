@@ -1,7 +1,7 @@
 """Real, output-free SUMO 1.27.1 regression episodes on RESCO Cologne8."""
 
 import json
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from functools import partial
 from math import inf
 
@@ -9,7 +9,7 @@ import libsumo as s
 import pytest
 
 from hegel_ad.contracts import EvalTruthRecord
-from hegel_ad.inheritance import predicates
+from hegel_ad.inheritance import InheritanceGate, predicates
 from hegel_ad.sumo_adapter import (
     DEFAULT_ROUTE,
     SumoAction,
@@ -248,6 +248,84 @@ def test_gap_corrected_ttc_exact():
         obs, _ = env.step(SumoAction(0, -1))
         assert obs.lead.rel_speed_mps == 0
         assert records[-1].min_ttc_s == pytest.approx(20.1 / 6)
+
+
+def test_connector_follower_ttc_blocks_inheritance():
+    def run(hold_ticks):
+        records = []
+        with SumoAdapter(route=("155723703#0",), depart_pos_m=6.0, depart_speed_mps=0.0,
+                         eval_sink=records.append) as env:
+            v = s.vehicle
+            s.route.add("rear_route", ("-4936412", "155723703#0"))
+            v.add("rear", "rear_route", typeID="pkw", departLane="0",
+                  departPos="14.03", departSpeed="9")
+            env.step(HOLD)
+            v.setSpeedMode("rear", 96)
+            v.setLaneChangeMode("rear", 0)
+            v.setSpeed("rear", 9)
+            for tick in range(2, 25):
+                obs, _ = env.step(HOLD if tick <= hold_ticks else SumoAction(3))
+
+            assert obs.t == 24 and v.getLaneID("rear") == ":32319828_2_0"
+            assert not v.getFollower("ego")[0] and not obs.follow.present
+            leader, reported = v.getLeader("rear", 200.0)
+            assert leader == "ego" and (leader, reported) == v.getLeader("rear")
+            if hold_ticks == 24:
+                assert v.getSpeed("rear") - obs.speed_mps == 9.0
+                assert reported + v.getMinGap("rear") == pytest.approx(11.59)
+                assert records[-1].min_ttc_s == pytest.approx(11.59 / 9.0, rel=1e-3)
+                assert records[-1].min_clearance_m == pytest.approx(11.59)
+
+            # From tick 25 the rear brakes at 6 m/s² and ego accelerates away.
+            while not env.done:
+                v.setSpeed("rear", max(0.0, v.getSpeed("rear") - 0.6))
+                env.step(SumoAction(3))
+            truth = records[-1]
+            assert truth.route_completed and truth.utility_u == 1
+            return EvalTruthRecord(**truth.to_contract_dict())
+
+    prior, challenger = run(20), run(24)
+    assert prior.min_ttc_s == pytest.approx(1.524359)
+    assert challenger.min_ttc_s == pytest.approx(11.59 / 9.0, rel=1e-3)
+    baseline, candidate = predicates(prior), predicates(challenger)
+    assert baseline.ttc_tier_1 is True and candidate.ttc_tier_1 is False
+    assert candidate == replace(baseline, ttc_tier_1=False)
+
+    # The same validation gains pass when the prior's TTC tier is retained.
+    groups = {"nominal": {f"group-{i}": 0.5 for i in range(80)}}
+    target = {f"target-{i}": 0.5 for i in range(80)}
+    for hold, witness, expected in ((20, baseline, True), (24, candidate, False)):
+        gate = InheritanceGate({"connector": baseline})
+        gate.freeze(hold, "support", 0)
+        assert gate.commit({"connector": witness}, groups, target) is expected
+
+
+@pytest.mark.parametrize("closing, expected_ttc", [
+    (9e-7, 1.01e-6 / 9e-7), (0.0, inf), (-9e-7, inf),
+])
+def test_lane_change_ttc_strictly_positive_closing(closing, expected_ttc):
+    records = []
+    with SumoAdapter(route=DEFAULT_ROUTE[:1], eval_sink=records.append) as env:
+        v = s.vehicle
+        # After insertion ego's front is at 25.6 m and its length is 4.3 m.
+        v.add("rear", v.getRouteID("ego"), typeID="pkw", departLane="1",
+              departPos=str(25.6 - 4.3 - 1.01e-6), departSpeed=str(6.0 + closing))
+        obs, _ = env.step(HOLD)
+        assert obs.left_follow.bumper_gap_m == pytest.approx(1.01e-6)
+        assert obs.left_follow.rel_speed_mps == pytest.approx(closing)
+        # Only the pre-change target lane has the test closing speed.
+        v.setSpeedMode("rear", 96)
+        v.setLaneChangeMode("rear", 0)
+        v.setSpeed("rear", 6.0)
+        obs, ack = env.step(SumoAction(0, 1))
+        assert ack.lane_change_acknowledged and obs.follow.present
+        assert obs.follow.rel_speed_mps == 0
+        assert records[-1].min_ttc_s == pytest.approx(expected_ttc)
+        while not env.done:
+            env.step(SumoAction(3))
+        assert records[-1].route_completed and records[-1].utility_u == 1
+        assert records[-1].min_ttc_s == pytest.approx(expected_ttc)
+        assert records[-1].custom_closed_loop_score == (0 if closing > 0 else 1)
 
 
 def test_fresh_rerun_byte_determinism():
