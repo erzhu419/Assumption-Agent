@@ -18,10 +18,12 @@ from xml.etree import ElementTree
 
 import libsumo as sumo
 
-from .bicycle2d import LANE_SHIFTS, LANE_WIDTH as BICYCLE_LANE_WIDTH, MODES
+from .bicycle2d import CONTROL_DT, LANE_SHIFTS, LANE_WIDTH, MODES, candidates
 from .contracts import (
     CommandReceipt, CrossBackendAction, ObservationPacket, validate_observation_packet,
 )
+from .detection import conformal_threshold, fit_scale, residual, window_statistic
+from .seeding import derive_seed
 
 
 def _default_cfg() -> str:
@@ -47,10 +49,10 @@ DEFAULT_ROUTE = ("-186623965#18", "-186623965#16", "-186623965#14")
 DT = 0.1
 EGO = "ego"
 EGO_LENGTH = 4.3
-LANE_WIDTH = 3.2
 LANE_CHANGE_MODE = 0
 SCHEMA_VERSION = "1.0"
 _MODE_DELTAS = dict(zip(MODES, LANE_SHIFTS, strict=True))
+SUMO_CHANNELS = (0, 1, 3, 7)  # distance, discrete lane center, speed, acceleration
 
 
 def sumo_map_hashes(cfg=DEFAULT_CFG) -> dict[str, str]:
@@ -103,6 +105,27 @@ def action_to_sumo(action: CrossBackendAction) -> SumoAction:
         raise TypeError("expected CrossBackendAction")
     delta = _MODE_DELTAS.get(action.mode, round(action.steer_or_lane))
     return SumoAction(action.accel_mps2, delta)
+
+
+def sumo_forecast(packet, action, model, history, *, dim=None):
+    """Predict the nominal 0.2 s SUMO command using only the visible prefix.
+
+    The bicycle grid's tire and actuator variants share one response under
+    setSpeed/changeLane. SUMO updates distance with each new speed and reports
+    acceleration from the last simulator step, including when braking to zero.
+    """
+    if not isclose(action.duration_s, CONTROL_DT):
+        raise ValueError("expected a 0.2 s SUMO controller action")
+    command = action_to_sumo(action)
+    accel = min(3., max(-6., command.accel_mps2))
+    x, speed = packet.x, packet.vx
+    for _ in range(2):
+        previous = speed
+        speed = max(0., previous + DT * accel)
+        x += DT * speed
+    y = packet.y + command.lane_delta * LANE_WIDTH
+    values = (x, y, 0., speed, 0., 0., 0., (speed - previous) / DT)
+    return values + (0.,) if dim == 9 or len(packet.neighbors) >= 2 else values
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,16 +247,17 @@ class SumoObservation:
         neighbors = (relative(self.lead, 0.0),)
         if nearest is not None:
             neighbors += (relative(*nearest),)
-        # Anchor lane 0 at the shared tracker's rightmost center. Translate both
-        # road edges with it so the two physical 3.2 m lanes retain their width.
-        right_center = -BICYCLE_LANE_WIDTH
+        # Lane indices and all relative offsets use the same tracker grid.
+        # Physical lane widths remain internal to SUMO.
         left, right = self.can_lane_left, self.can_lane_right
+        center = min(self.lane_index - 1, 1) * LANE_WIDTH
+        third_lane = self.lane_index >= 2 or (self.lane_index == 1 and left)
         tls = self.next_tls
-        return dict(t=self.t, x=self.distance_m, y=right_center + self.lane_index * LANE_WIDTH,
+        return dict(t=self.t, x=self.distance_m, y=center,
                     psi=0.0, vx=self.speed_mps, vy=0.0, r=0.0,
                     delta_meas=0.0, a_meas=self.accel_mps2,
                     neighbors=neighbors,
-                    lane_bounds=(right_center - 0.5 * LANE_WIDTH, right_center + 1.5 * LANE_WIDTH),
+                    lane_bounds=(-1.5 * LANE_WIDTH, (1.5 if third_lane else .5) * LANE_WIDTH),
                     valid_action_mask=(True, True, True, left, right, left, right),
                     receipts=receipts, lane_max_speed_mps=self.lane_max_speed_mps,
                     next_tls=(tls.present, tls.dist_m, tls.state_char))
@@ -810,3 +834,70 @@ class SumoAdapter:
             progress_m=progress,
             route_completed=events.arrived, utility_u=utility,
         )
+
+
+def _sumo_errors(seed, lane, speed, ticks, maneuver):
+    """One complete real episode on the nominal plant, forecast before stepping."""
+    from .baselines import nominal_step
+    from .hegel_symbolic import GRID, measurement
+
+    with SumoAdapter(seed=seed, depart_lane=lane, depart_speed_mps=speed,
+                     control_substeps=2) as env:
+        if env.done:
+            raise ValueError("incomplete SUMO calibration episode")
+        packet = env.contract_observation()
+        history, backup = (), None
+        # Change across and back, then exercise both brakes and release.
+        sequence = (3 + lane, 4 - lane, 1, 0, 2, 0)
+        for tick in range(ticks):
+            if maneuver:
+                action = candidates(packet)[sequence[tick % len(sequence)]]
+            else:
+                action, backup = nominal_step(packet, history[-2:], backup)
+            prediction = sumo_forecast(packet, action, GRID["nominal"], history, dim=9)
+            packet, receipt = env.step_contract(action)
+            if env.done or receipt.status != "accepted":
+                raise ValueError("invalid SUMO calibration transition")
+            errors = residual(measurement(packet, dim=9), prediction)
+            yield tuple(e if j in SUMO_CHANNELS else 0. for j, e in enumerate(errors))
+            history += (action,)
+
+
+def calibrate_sumo(*, n_train=4, n_cal=19, ticks=10):
+    """Fit the nominal Cologne8 audit on independent SUMO 0.2 s episodes.
+
+    Fit scales on braking and lane-change excitation. Take the largest
+    whole-episode split-conformal cutoff across both lanes and both the
+    pre-alarm policy and the excitation schedule. Every grid label shares
+    this nominal interface forecast, with no per-tire SUMO efficacy claim.
+    """
+    from .baselines import Calibration
+    from .hegel_symbolic import GRID
+
+    if any(type(n) is not int or n < 1 for n in (n_train, n_cal, ticks)):
+        raise ValueError("positive SUMO episode counts and duration required")
+    seeds = set()
+
+    def episodes(split, lane, count, maneuver):
+        for i in range(count):
+            # SUMO's seed option accepts a signed 32-bit integer.
+            seed = derive_seed(split, lane, i, "traffic", "motion") % (2**31)
+            speed_seed = derive_seed(split, lane, i, "ego", "speed")
+            if seed in seeds or speed_seed in seeds or seed == speed_seed:
+                raise AssertionError("SUMO seed collision")
+            seeds.update((seed, speed_seed))
+            speed = 5. + 6. * speed_seed / 2**64
+            yield _sumo_errors(seed, lane, speed, ticks, maneuver)
+
+    scale = fit_scale(error for lane in (0, 1)
+                      for run in episodes("sumo-scale", lane, n_train, True) for error in run)
+    cutoffs = []
+    for lane in (0, 1):
+        for split, maneuver in (("sumo-nominal", False), ("sumo-maneuver", True)):
+            scores = []
+            for run in episodes(split, lane, n_cal, maneuver):
+                scores.append(window_statistic(
+                    tuple(e / s for e, s in zip(errors, scale, strict=True)) for errors in run))
+            cutoffs.append(conformal_threshold(scores))
+    return Calibration(scale, dict.fromkeys(GRID, max(cutoffs)),
+                       active_channels=SUMO_CHANNELS, predictor=sumo_forecast)

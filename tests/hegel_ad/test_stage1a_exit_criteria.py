@@ -2,6 +2,7 @@
 from dataclasses import asdict, replace
 import json
 from math import dist, isfinite, log
+import pickle
 from statistics import mean
 from unittest.mock import patch
 
@@ -82,6 +83,31 @@ def test_same_shield_budget_fallback_and_pre_step_clock(calibration):
         assert not decision.probed and decision.action.mode == "hard_brake"
     empty = Controller(HEGEL, Calibration(calibration.scale, {}))
     assert empty.decide(p).path == "undecidable"
+
+
+def test_masked_channels_preserve_commitments_and_match_replay(calibration):
+    for channels in ((), (True,), (1, 1), (-1,), (9,)):
+        with pytest.raises(ValueError, match="active_channels"):
+            replace(calibration, active_channels=channels)
+
+    def biased(packet, action, model, history, *, dim):
+        values = forecast(packet, action, model, history, dim=dim)
+        return tuple(v + 1. if i in (6, 8) else v for i, v in enumerate(values))
+
+    for channels in (None, (0, 1, 2, 3, 4, 5, 7)):
+        cal = replace(calibration, predictor=biased, active_channels=channels)
+        ctrl = Controller(HEGEL, cal)
+        env = Environment(seed=6)
+        decision = ctrl.decide(env.observe())
+        ctrl.observe(env.step(decision.action, decision.requested))
+        assert ctrl.audit.log == (decision.predictions,)
+        assert all(abs(decision.predictions[0].y_hat[i]) > .5 for i in (6, 8))
+        assert all((ctrl.audit.errors["nominal"][0][i] == 0.) == bool(channels) for i in (6, 8))
+        assert ctrl.filter.resets == (channels is None)
+        audit = EpisodeAudit({"nominal": cal.thresholds["nominal"]})
+        result = ctrl.library._replay(ctrl.trace, cal.scale, cal.thresholds, audit=audit)
+        assert ("nominal" in result.compatible) == bool(channels)
+        assert audit.errors == ctrl.audit.errors
 
 
 def test_emergency_braking_envelope_excludes_previously_admitted_actions():
@@ -513,10 +539,11 @@ def test_graph_and_gate_withdrawal_match_on_social_witness_w_6_0(calibration):
     assert rollout("converted_log") == (action, clearance)
 
 
+@pytest.mark.parametrize("method", [HEGEL, FLAT_REBUILD])
 @pytest.mark.parametrize("root_id", ["v0", "w"])
-def test_flat_rebuild_withdraws_validation_and_witness_sources(root_id, calibration):
+def test_rebuild_withdraws_validation_and_witness_sources(method, root_id, calibration):
     panel = {"w": predicates(witness_run(0, "prior", obstacle=True))}
-    c = Controller(FLAT_REBUILD, calibration, baseline=panel, max_attempts=1)
+    c = Controller(method, calibration, baseline=panel, max_attempts=1)
     run_episode(c, DEV_REGIMES["delay"], 0, 0)
     assert c.finish_support("obs")
     gate = c.library.gate
@@ -529,6 +556,40 @@ def test_flat_rebuild_withdraws_validation_and_witness_sources(root_id, calibrat
     report = c.notify_invalid(root_id)
     assert report["revoked_count"] >= 2 and report["stale_certs"] == 0
     assert gate.committed is None and "obs" in c.library.raw_traces
+    expected = "degraded_fallback" if root_id == "w" else "qualified"
+    assert gate.missing_witnesses == (("w",) if root_id == "w" else ())
+    assert gate.outstanding_obligations == {}
+    assert report["policy_qualification"] == c.policy_qualification == expected
+    c.begin_episode()
+    assert c.decide(Environment(seed=6).observe()).policy_qualification == expected
+    c.begin_episode()
+    assert c.decide(None).policy_qualification == expected
+
+
+@pytest.mark.parametrize("method", [HEGEL_FULL, FLAT_REBUILD])
+def test_witness_replacement_is_fresh_evidence_across_worker_transfer(method, calibration):
+    panel = {"w": predicates(witness_run(0, "prior", obstacle=True))}
+    ctrl = Controller(method, calibration, baseline=panel)
+    gate = ctrl.library.gate
+    revision = Revision("recalibrate", ("h8",), None, ())
+    gate.freeze(revision, "a", 1)
+    commit_fixture(gate, "a")
+    # Support jobs in the existing process pool exchange complete libraries.
+    ctrl.library = pickle.loads(pickle.dumps(ctrl.library))
+    gate = ctrl.library.gate
+    assert ctrl.notify_invalid("w")["policy_qualification"] == "degraded_fallback"
+    assert gate.missing_witnesses == ("w",) and gate.committed is None
+    assert ctrl.decide(Environment(seed=6).observe()).policy_qualification == "degraded_fallback"
+    source = gate.install_replacement_witness("w", panel["w"], 2)
+    assert gate.missing_witnesses == () and gate.committed is None
+    gate.freeze(revision, "b", 3)
+    commit_fixture(gate, "b")
+    ctrl.begin_episode()
+    assert ctrl.notify_invalid("w")["stale_certs"] == 0
+    assert gate.committed.cert_id == "cert:b"
+    assert ctrl.decide(Environment(seed=6).observe()).policy_qualification == "qualified"
+    assert ctrl.notify_invalid(source)["policy_qualification"] == "degraded_fallback"
+    assert gate.missing_witnesses == ("w",) and gate.committed is None
 
 
 @pytest.mark.parametrize("method", [HEGEL_FULL, FLAT_REBUILD])
