@@ -105,6 +105,23 @@ def test_stage_b_train_only_pure_prop_stratified_and_subject_balanced():
     assert [r["id"] for r in panels._stage_b_diag(rows[::-1])["targets"]] == [r["id"] for r in selected]
 
 
+def test_stage_b_v2_excludes_mistranscription_and_prior_proofnet_exercises():
+    spec = json.loads(panels.PANELS["b_diag"].read_text())
+    assert spec["schema"] == 2
+    assert spec["previous_sha256"] == (
+        "25c053633a6f26c337d9c515dd7f7f30b4f1a130d8e1f382c67948d01b2faaa3")
+    assert spec["pure_prop_pool"] == 186 and spec["eligible_pool"] == 185
+    assert set(spec["excluded"]) == {"putnam_2017_b3"}
+    reason = spec["excluded"]["putnam_2017_b3"]
+    assert "Irrational ((f 1) / 2)" in reason and "exercise_2017_b3" in reason
+    assert "putnam_2017_b3" in {r["id"] for r in panels.load_putnam()}
+    ids = {r["id"] for r in panels.load_panel("b_diag")}
+    assert "putnam_1967_b4" in ids and ids.isdisjoint(spec["excluded"])
+    prior = json.loads(panels.PANELS["a"].read_text())["excluded"]
+    assert {"exercise_" + name.removeprefix("putnam_") for name in ids}.isdisjoint(
+        chain.from_iterable(prior.values()))
+
+
 def test_filter_preserves_docstring_only_and_rejects_solution_and_extra_placeholder():
     text = ("import Mathlib\n  -- hidden answer\n/--\n-- inside problem\n-/\n--answer\n"
             "theorem putnam_1974_a3 : True :=\n\t-- another answer\n  sorry\n")

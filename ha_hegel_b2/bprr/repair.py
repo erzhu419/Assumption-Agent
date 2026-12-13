@@ -21,7 +21,7 @@ INDEX_CACHE = Path("/tmp/bprr_mathlib_index_v1.json")
 _SOURCE_SHA256 = "370c58a0d74c954f8a65383ffa1a47ddf8b33c12de10a666549798017af1a786"
 _ROWS_SHA256 = "e20133f81bf6297acd1994875e8b03ec86c9a6e31f7c79431130096aa199ba89"
 
-_UNKNOWN = re.compile(r"unknown (?:constant|identifier) '([A-Za-z_][.\w]*\.[\w]+)'")
+_UNKNOWN = re.compile(r"unknown (?:constant|identifier) '([A-Za-z_][.\w']*\.[\w']+)'(?=\s|$)")
 _FUNCTION = re.compile(r"function expected at\s+([A-Za-z_][\w.]*)\s+term has type")
 _REWRITE = "tactic 'rewrite' failed, did not find instance of the pattern"
 _EXT = re.compile(r"(?m)^[ \t]*ext[ \t]+([\w']+)([ \t]*:[ \t]*1)[ \t]*$")
@@ -81,6 +81,8 @@ def _rows(source: bytes) -> list:
 
 @lru_cache(maxsize=1)
 def _index(source: bytes):
+    if sha256(source).hexdigest() != _SOURCE_SHA256:
+        raise ValueError("Unexpected public Mathlib reader")
     namespaces = defaultdict(list)
     binders = {}
     for name, ns, short, binder in _rows(source):
@@ -89,6 +91,16 @@ def _index(source: bytes):
         if binder and _NAME.fullmatch(binder):
             binders[name] = binder
     return dict(namespaces), binders
+
+
+def prepare_index():
+    """Authenticate and populate the same public index used by repair proposals."""
+    _index(INDEX_SOURCE.read_bytes())
+
+
+def index_ready():
+    """Only the pinned reader and rows can populate the in-process cache."""
+    return _index.cache_info().currsize == 1
 
 
 def _near(old, new):

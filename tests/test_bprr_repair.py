@@ -35,7 +35,10 @@ def verify(statement, body):
 def test_public_mathlib_metadata_and_cache():
     source = repair.INDEX_SOURCE.read_bytes()
     assert sha256(source).hexdigest() == repair._SOURCE_SHA256
+    repair.prepare_index()
+    hits = repair._index.cache_info().hits
     namespaces, binders = repair._index(source)
+    assert repair._index.cache_info().hits == hits + 1
     assert binders["orderOf_dvd_card"] == "x"
     assert repair._rename(BAD, namespaces) == GOOD
     data = json.loads(repair.INDEX_CACHE.read_bytes())
@@ -64,6 +67,8 @@ def test_public_index_rejects_changed_reader_and_replaced_rows(tmp_path, monkeyp
 
 
 @pytest.mark.parametrize("statement,body,expected,operators", [
+    ("theorem prime (n m : ℕ) (h : n ∣ m) : n * (m / n) = m := sorry",
+     "exact Nat.div_cancel' h", "exact Nat.mul_div_cancel' h", ["rename"]),
     ("theorem z (a b : ℕ) (h : (a : ZMod b) = 0) : b ∣ a := sorry",
      f"rw [← {BAD}]\nexact h", f"rw [← {GOOD}]\nexact h", ["rename"]),
     (DIV, f"exact {CALL}", f"exact {BOUND}", ["bind"]),

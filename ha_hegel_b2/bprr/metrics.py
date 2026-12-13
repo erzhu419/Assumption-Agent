@@ -6,7 +6,8 @@ from ..cli_client import USAGE_KEYS
 
 TURNS = 4
 _TIME = ("model_sec", "lean_verify_sec", "lean_repair_sec", "lean_refute_sec", "lean_vacuity_sec")
-_COUNT = ("calls", *USAGE_KEYS, "tokens", "repair_checks", "refute_checks", "vacuity_checks")
+_COUNT = ("calls", *USAGE_KEYS, "tokens", "repair_checks", "refute_checks", "vacuity_checks",
+          "context_unsupported_turns")
 _FLAGS = ("proved", "certified_refuted", "sidecar_vacuous", "early_false_subgoal")
 _TOTAL = (*_COUNT, *_TIME, "total_active_sec", *_FLAGS)
 _PAIRS = (("11", "10"), ("11", "00"), ("10", "00"), ("01", "00"), ("11", "Stop-at-2"))
@@ -75,6 +76,7 @@ def turn_cost(attempt):
             check_ledger(phase)
         cost[key + "_checks"] = checks
         cost["lean_" + key + "_sec"] = duration(phase["elapsed_sec"])
+    cost["context_unsupported_turns"] = int(bool((attempt.get("refute") or {}).get("context_unsupported")))
     return cost
 
 
@@ -99,8 +101,9 @@ def trajectory(record, *, stop_at_2=False):
                 early_false_subgoal=bool(early), early_sources=early)
 
 
-def summarize(records, *, stage, arms):
+def summarize(records, *, stage, arms, index_prep_sec=0.0):
     """Report actual debits separately from the offline baseline and paired deltas."""
+    index_prep_sec = duration(index_prep_sec)
     blocks = {}
     rows = []
     for record in records:
@@ -128,11 +131,16 @@ def summarize(records, *, stage, arms):
     totals = _sum(rows, _TOTAL)
     report = dict(stage=stage, problems=len(blocks), rows=rows, arms=by_arm,
                   calls=totals["calls"], totals=totals, contrasts=contrasts,
+                  index_prep_sec=index_prep_sec,
+                  total_campaign_active_sec=fsum((totals["total_active_sec"], index_prep_sec)),
                   stop_at_2=[b["Stop-at-2"] for b in blocks.values()])
     if stage == "b_diag":
         ids = sorted({r["id"] for r in rows if r["early_false_subgoal"]})
         kernel = sorted({r["id"] for r in rows if "kernel_certified" in r["early_sources"]})
+        unsupported_ids = sorted({r["id"] for r in rows if r["context_unsupported_turns"] > 0})
         report["expansion_gate"] = dict(count=len(ids), ids=ids, threshold=3, passed=len(ids) >= 3,
                                         kernel_ids=kernel,
-                                        witness_only_ids=sorted(set(ids) - set(kernel)))
+                                        witness_only_ids=sorted(set(ids) - set(kernel)),
+                                        context_unsupported_ids=unsupported_ids,
+                                        context_unsupported_turns=totals["context_unsupported_turns"])
     return report

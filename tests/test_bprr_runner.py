@@ -6,7 +6,7 @@ import os
 import pytest
 
 from ha_hegel_b2 import checkpoint as cp, cli_client, lean_verifier as lean
-from ha_hegel_b2.bprr import metrics, panels, refute, repair, runner, scope
+from ha_hegel_b2.bprr import client, metrics, panels, refute, repair, runner, scope
 
 HEADER = """import Mathlib.Tactic.Linarith
 import Mathlib.Tactic.PushNeg
@@ -31,6 +31,7 @@ def forbidden(*args, **kwargs):
 @pytest.fixture(autouse=True)
 def no_model(monkeypatch):
     monkeypatch.setattr(cli_client, "live_response", forbidden)
+    monkeypatch.setattr(client, "live_response", forbidden)
 
 
 def fail(line=7):
@@ -123,8 +124,9 @@ have z : False := by trivial"""
 
 
 @pytest.mark.parametrize("body,offset", [
-    ("intro n\nhave bad : n > 0 := by omega", 1),
-    ("rcases h with ⟨x, y⟩\nhave bad : x = y := by omega", 1),
+    ("clear n\nhave bad : False := by omega", 1),
+    ("intro n; clear n\nhave bad : False := by omega", 1),
+    ("rcases h with ⟨x, y⟩ | ⟨x, y⟩\nhave bad : x = y := by omega", 1),
     ("-- have bad : False := by omega\ntrivial", 0),
     ("have outside : True := by\n  have bad : False := by omega", 2),
     (BAD, 0), (BAD, 4),
@@ -135,6 +137,20 @@ def test_no_imprecise_or_unbound_subgoal_probes(body, offset, monkeypatch):
     original.verified_prefix = ""
     result = refute.attempt_subgoal_refutation(HEADER, ROW["formal_statement"], body, original)
     assert not result.certified and not result.checks
+
+
+@pytest.mark.parametrize("stmt,body", [
+    ("theorem main_true : ∀ n : ℕ, n = n := by sorry",
+     "intro n\nhave bad : n > 0 := by\n  omega\nrfl"),
+    ("theorem main_true : True := by sorry",
+     "obtain ⟨n, hn⟩ : ∃ k : ℕ, k = 0 := ⟨0, rfl⟩\nhave bad : n > 0 := by\n  omega\ntrivial"),
+])
+def test_context_extending_intro_and_obtain_subgoal_probes_allowed(stmt, body):
+    original = lean.verify_proof(HEADER, stmt, body)
+    assert not original.proved
+    result = refute.attempt_subgoal_refutation(HEADER, stmt, body, original)
+    assert result.certified and result.action == "PRUNE_SUBGOAL_CONTINUE_MAIN"
+    assert result.checks >= 1
 
 
 @pytest.fixture
@@ -298,6 +314,7 @@ def test_successful_repair_precedes_refutation(tmp_path, monkeypatch, one):
 
 
 @pytest.mark.parametrize("model,effort", [
+    ("gpt-6.2-sol", "low"), ("gpt-6.2-sol", "medium"),
     ("gpt-6.2-astra", "ultra"), ("gpt-6.3-astra", "medium"), ("other", "low"),
 ])
 def test_unregistered_pair_rejected_before_request(tmp_path, model, effort):
@@ -307,21 +324,16 @@ def test_unregistered_pair_rejected_before_request(tmp_path, model, effort):
 
 def test_route_is_pinned_before_client_and_restored(monkeypatch):
     # Exercise only the adapter against a stub. No CLI subprocess.
-    monkeypatch.setenv("CODEX_ROUTER_JOB_SIZE", "small")
-    forwarded = cli_client._PROXY_KEYS
-
     def stub(text, *, model, effort, timeout):
         assert (model, effort, timeout) == ("gpt-6.3-astra", "ultra", 3600)
-        assert set(runner._ROUTE) <= set(cli_client._PROXY_KEYS)
-        assert {k: os.environ[k] for k in runner._ROUTE} == {
+        assert client.ROUTE == {
             "CODEX_ROUTER_JOB_SIZE": "heavy", "CODEX_ROUTER_BACKUP_AUTO_REDEEM": "0",
             "CODEX_ROUTER_ACCOUNT": "zl701465"}
         raise RuntimeError("client stopped")
 
-    monkeypatch.setattr(cli_client, "live_response", stub)
+    monkeypatch.setattr(client, "live_response", stub)
     with pytest.raises(RuntimeError, match="client stopped"):
         runner._request("test", 1, dict(mode="live", model="gpt-6.3-astra", effort="ultra"))
-    assert cli_client._PROXY_KEYS == forwarded and os.environ["CODEX_ROUTER_JOB_SIZE"] == "small"
 
 
 def test_lock_protocol_receipt_and_missing_tail(tmp_path, one, monkeypatch):

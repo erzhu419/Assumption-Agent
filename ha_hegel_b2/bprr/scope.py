@@ -53,6 +53,8 @@ class CertificateResult:
     witness: str | None = None
     checks: int = 0
     ledger: tuple[dict, ...] = ()
+    context_unsupported: bool = False
+    context_unsupported_reason: str = ""
 
 
 def _validated(text):
@@ -61,6 +63,16 @@ def _validated(text):
     if re.search(r"\b(?:BprrScope|bprrReplay|bprrCapture|bprrTarget|bprrIntros)\b", text):
         raise ValueError("reserved scope helper")
     return text
+
+
+def _replay_fragment(text):
+    # Replay adds indentation at two different depths. Reject quoted continuations
+    # before dedent/indent can change their contents. Ignore nested Lean comments.
+    code = lean.mask_proof_text(text, literals=False)
+    for match in lean._LEXEME.finditer(code):
+        if match[0].startswith(('"', '«')) and ("\n" in match[0] or "\r" in match[0]):
+            raise ValueError("multiline quoted text cannot be reindented for replay")
+    return _validated(text)
 
 
 def _original(statement):
@@ -115,11 +127,13 @@ def _check(header, statement, name, mode, tactics, timeout):
     elif probe:
         # Only the fixed plausible tactic can supply a witness. Errors in a
         # prefix, success via admitGoal, and inconclusive probes never count.
-        if (len(errors) == 1 and (errors[0]["line"], errors[0]["col"]) == (probe_line, 2)
-                and (match := _WITNESS.fullmatch(errors[0]["message"]))
-                and (":=" in match[1] or "issue:" in match[1])):
-            witness = match[1].strip()
-            status, reason = "plausible_witness", "Plausible found a counterexample in context"
+        if len(errors) == 1 and (errors[0]["line"], errors[0]["col"]) == (probe_line, 2):
+            message = errors[0]["message"]
+            if message.startswith("Failed to create a `testable` instance"):
+                status = "context_unsupported"
+            elif (match := _WITNESS.fullmatch(message)) and (":=" in match[1] or "issue:" in match[1]):
+                witness = match[1].strip()
+                status, reason = "plausible_witness", "Plausible found a counterexample in context"
     elif result.proved and not errors and axioms is not None and set(axioms) <= _STANDARD:
         status, reason = "kernel_certified", "Lean accepted the exact target and axiom closure"
     elif (axioms is not None and set(axioms) - _STANDARD
@@ -133,6 +147,8 @@ def _check(header, statement, name, mode, tactics, timeout):
         action=_ACTION[kind] if certified else "NONE", axioms=axioms or (),
         elapsed_sec=seconds, reason=reason, certificate_source=status if certified else "",
         status=status, witness=witness, checks=1, ledger=(receipt,),
+        context_unsupported=status == "context_unsupported",
+        context_unsupported_reason=reason if status == "context_unsupported" else "",
     )
 
 
@@ -163,14 +179,19 @@ def audit_premise_vacuity(header, formal_statement, *, verified_proof_body=None,
 
 
 def _deduction(witness):
-    # Witnesses are data, never spliced as tactic text. Restrict instantiations
-    # to small numeric and Boolean literals and require a fresh kernel proof.
+    # Only strict literals may come from a diagnostic. All alternatives run in
+    # one bounded Lean proof of the negation of the entire captured telescope.
     values = re.findall(r"(?m)^\S+ := (-?[0-9]{1,20}|true|false)$", witness or "")
-    choices = [", ".join(values)] if values else ["0", "1", "2"]
-    finish = "solve | norm_num | omega | linarith"
-    return "try push_neg\nsolve\n| " + finish + "".join(
-        f"\n| use {v} <;> ({finish})" for v in choices
-    )
+    choices = [", ".join(values)] if values else []
+    choices += ["1, 0", "0, 1", "0, 0", "1, 1", "2, 1", "0", "1", "2", "true", "false",
+                "(fun _ => 0)", "(fun _ => 1)", "∅", "[]", "inferInstance"]
+    simple = "solve | norm_num | omega | linarith | simp_all | decide"
+    finish = (f"solve | simp <;> exact ⟨inferInstance⟩ | {simple} "
+              "| constructor <;> first | infer_instance | trivial | aesop")
+    # A pointwise defining equation can determine a function witness by unification.
+    attempts = [simple, "exact ⟨_, by intros; rfl, by norm_num⟩"]
+    attempts.extend(f"use {v} <;> ({finish})" for v in dict.fromkeys(choices))
+    return "try push_neg\nsolve\n| " + "\n| ".join(attempts)
 
 
 def verify_subgoal_refutation(header, formal_statement, verified_prefix, subgoal_name,
@@ -185,8 +206,8 @@ def verify_subgoal_refutation(header, formal_statement, verified_prefix, subgoal
         name, (start, end) = _original(formal_statement)
         if not re.fullmatch(_IDENT, subgoal_name):
             raise ValueError("invalid have identifier")
-        prefix = _validated(verified_prefix) if verified_prefix.strip() else ""
-        prop = _validated(subgoal_prop)
+        prefix = _replay_fragment(verified_prefix) if verified_prefix.strip() else ""
+        prop = _replay_fragment(subgoal_prop)
         if refutation_tactics is not None:
             refutation_tactics = _validated(refutation_tactics)
     except ValueError as exc:
@@ -208,5 +229,8 @@ def verify_subgoal_refutation(header, formal_statement, verified_prefix, subgoal
         if result.status in {"kernel_certified", "unsupported_non_prop", "timeout"}:
             break
     best = next((r for r in reversed(results) if r.certified), results[-1])
+    unsupported = next((r for r in results if r.context_unsupported), None)
     return replace(best, witness=witness, elapsed_sec=sum(r.elapsed_sec for r in results),
+                   context_unsupported=unsupported is not None,
+                   context_unsupported_reason=unsupported.reason if unsupported else "",
                    checks=len(results), ledger=tuple(r.ledger[0] for r in results))

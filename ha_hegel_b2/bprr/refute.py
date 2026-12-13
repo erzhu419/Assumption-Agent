@@ -9,7 +9,7 @@ from . import scope
 
 _FENCE = re.compile(r"^[ \t]*```(lean-refute|lean4?|)[ \t]*\n(.*?)^[ \t]*```[ \t]*$", re.M | re.S)
 _HAVE = re.compile(r"(?<![.\w'])have\s+(?:(?P<name>[^\W\d][\w']*)\s*)?:(?P<infer>=)?")
-_DECL = re.compile(r"(?:classical|let|have)\b")
+_PREFIX_STEP = re.compile(r"(?:classical|let|have|intros?|obtain|rcases)\b")
 _NEGATIVE = re.compile(r"¬|≠|∃|\b(?:False|Not|counterexample|refutation)\b", re.I)
 
 
@@ -46,6 +46,8 @@ class SubgoalIntervention(Intervention):
     subgoal_prop: str = ""
     witness: str | None = None
     feedback: str = ""
+    context_unsupported: bool = False
+    context_unsupported_reason: str = ""
 
 
 def _budget(max_checks):
@@ -192,11 +194,15 @@ def _failed_have(header, statement, body, result):
             prefix = body[:site.start].rstrip()
             if result.verified_prefix and not prefix.startswith(result.verified_prefix):
                 return
-            # No branch selection, hypothesis clearing, or dropping tactic locals.
-            # Replay the entire prefix (including any intervening lets) inside Lean.
-            if any(line and not line[0].isspace() and not _DECL.match(line)
-                   for line in mask[:site.start].splitlines()):
-                return
+            # This gate only proposes simple top-level extensions. Lean checks
+            # that destructuring preserves the context and leaves one goal.
+            for step in mask[:site.start].splitlines():
+                if not step or step[0].isspace():
+                    continue
+                if not _PREFIX_STEP.match(step) or ";" in step:
+                    return
+                if step.startswith(("obtain", "rcases")) and "|" in step:
+                    return
             return prefix, site
 
 
@@ -222,4 +228,6 @@ def attempt_subgoal_refutation(header, formal_statement, proof_body, orig_verifi
                     f"{evidence}. Abandon this have and continue the main proof.")
     return SubgoalIntervention(**_result(cert, ledger, cert.checks, cert.elapsed_sec),
                                verified_prefix=prefix, subgoal_name=site.name,
-                               subgoal_prop=site.prop, witness=cert.witness, feedback=feedback)
+                               subgoal_prop=site.prop, witness=cert.witness, feedback=feedback,
+                               context_unsupported=cert.context_unsupported,
+                               context_unsupported_reason=cert.context_unsupported_reason)

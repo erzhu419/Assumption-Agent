@@ -2,7 +2,8 @@
 
 import pytest
 
-from ha_hegel_b2.bprr import scope
+from ha_hegel_b2 import lean_verifier as lean
+from ha_hegel_b2.bprr import refute, scope
 
 
 HEADER = """import Mathlib.Tactic.Linarith
@@ -95,6 +96,38 @@ def test_true_local_goal_keeps_outer_hypothesis_and_local_definition():
     assert result.checks == 2 and not result.witness
 
 
+def test_implementation_detail_section_hypothesis_is_a_real_premise():
+    header = HEADER + "\nvariable (n : Nat) (__h : n > 0)"
+    statement = "theorem t : __h = __h := by sorry"
+    body = "have ok : n > 0 := by\n  exact True.intro\nrfl"
+    original = lean.verify_proof(header, statement, body)
+    assert not original.proved and original.errors[0]["category"] == "type_mismatch"
+    result = refute.attempt_subgoal_refutation(header, statement, body, original)
+    assert result.subgoal_name == "ok" and result.checks == 2
+    assert not result.certified and result.action == "NONE" and not result.witness
+
+
+def test_multiline_literal_cannot_change_length_during_replay():
+    statement = "theorem t : True := by sorry"
+    body = 'let s := "a\nb"\nhave ok : s.length = 5 := by\n  exact True.intro\ntrivial'
+    original = lean.verify_proof(HEADER, statement, body)
+    assert not original.proved and original.errors[0]["category"] == "type_mismatch"
+    assert lean.verify_proof(HEADER, statement, body.replace("exact True.intro", "decide")).proved
+    result = refute.attempt_subgoal_refutation(HEADER, statement, body, original)
+    assert result.subgoal_name == "ok" and not result.certified and not result.checks
+
+
+@pytest.mark.parametrize("prefix,prop", [
+    ('let s := "a\nb"', "s.length = 5"),
+    ("", '"a\nb".length = 5'),
+    ("let «a\nb» := 0", "False"),
+    ("", "«a\nb» = 0"),
+])
+def test_multiline_quoted_text_rejected_before_replay(prefix, prop):
+    result = scope.verify_subgoal_refutation(HEADER, MAIN, prefix, "ok", prop)
+    assert not result.certified and result.status == "invalid_input" and not result.checks
+
+
 def test_intro_site_and_dependent_let_replay():
     statement = "theorem intro_site : ∀ n : Nat, n = n := sorry"
     result = scope.verify_subgoal_refutation(
@@ -129,12 +162,71 @@ def test_def_with_propositional_codomain():
              "WHOLE_THEOREM_REFUTED", "TERMINATE_THEOREM_REFUTED")
 
 
+def test_whole_type_must_be_propositional_before_specialization():
+    result = scope.verify_whole_refutation(
+        HEADER + "\nuniverse u", "def badSort (α : Sort u) : α := sorry", "intro h\nexact @h False")
+    rejected(result)
+    assert result.status == "unsupported_non_prop"
+
+
+def test_subgoal_preserves_independent_universes():
+    header = HEADER + "\nuniverse u v"
+    statement = "theorem t (α : Type v) (β : Type u) (f : α → β) : True := by sorry"
+
+    def check(witness):
+        return scope.verify_subgoal_refutation(
+            header, statement, "", "bad", "False", use_plausible=False,
+            refutation_tactics=f"intro H\nexact H PUnit PUnit {witness}")
+
+    accepted(check("(fun _ => PUnit.unit)"), "SUBGOAL_REFUTED", "PRUNE_SUBGOAL_CONTINUE_MAIN")
+    # id would work if the two levels were merged (including both specialized to zero).
+    merged = check("id")
+    rejected(merged)
+    assert "type mismatch" in merged.reason
+
+
 def test_prefix_cannot_clear_the_hypothesis_that_protects_the_goal():
     result = scope.verify_subgoal_refutation(
         HEADER, WITH_HYP, "clear h", "local_goal", "n > 0",
         refutation_tactics=ZERO, use_plausible=False)
     rejected(result)
     assert "lost a premise" in result.reason
+
+
+@pytest.mark.parametrize("prefix,reason", [
+    ("rcases h with ⟨n, hn⟩", "lost a premise"),
+    ("obtain ⟨n, hn⟩ := h", "lost a premise"),
+    ("constructor", "ambiguous replay"),
+])
+def test_replay_rejects_destructive_or_branching_tactics(prefix, reason):
+    statement = "theorem t (h : ∃ n : Nat, n = 0) : True ∧ True := by sorry"
+    result = scope.verify_subgoal_refutation(
+        HEADER, statement, prefix, "bad", "False",
+        refutation_tactics="intro H\nexact H 0 rfl", use_plausible=False)
+    rejected(result)
+    assert reason in result.reason
+
+
+@pytest.mark.parametrize("goal,prefix", [
+    ("(∃ n : Nat, n = 0) → True", "intro h\nrcases h with ⟨n, hn⟩"),
+    ("True", "have h : ∃ n : Nat, n = 0 := ⟨0, rfl⟩\nobtain ⟨n, hn⟩ := h"),
+])
+def test_replay_also_protects_hypotheses_introduced_by_the_prefix(goal, prefix):
+    result = scope.verify_subgoal_refutation(
+        HEADER, f"theorem t : {goal} := by sorry", prefix, "bad", "False",
+        refutation_tactics="intro H\nexact H 0 rfl", use_plausible=False)
+    rejected(result)
+    assert "lost a premise" in result.reason
+
+
+@pytest.mark.parametrize("statement", [
+    "theorem t (x : Nat) : let y := x; y < 0 → True := sorry",
+    "theorem t (α : Type v) (β : Type u) (h : False) : True := sorry",
+    "theorem t (α : Type v) (h : False) : Nonempty (Type u) := sorry",
+])
+def test_vacuity_keeps_lets_and_only_surviving_universes(statement):
+    result = scope.audit_premise_vacuity(HEADER + "\nuniverse u v", statement)
+    accepted(result, "PREMISE_VACUOUS", "SIDECAR_FLAG_VACUOUS")
 
 
 def test_vacuity_strips_arrows_and_never_authorizes_a_negative_stop():

@@ -2,7 +2,12 @@
   "dataset": "HaimingW/PutnamBench-lean4",
   "split": "train",
   "source_sha256": "392598ce1b9c9479aff87f41b6025b5046928ed8758e7e6b0ba0e262c7cbf776",
+  "previous_sha256": "25c053633a6f26c337d9c515dd7f7f30b4f1a130d8e1f382c67948d01b2faaa3",
   "pure_prop_pool": 186,
+  "excluded": {
+    "putnam_2017_b3": "Upstream Irrational (f 1/2) parses as Irrational ((f 1) / 2). The intended Irrational (f (1/2)) overlaps ProofNet R13 exercise_2017_b3."
+  },
+  "eligible_pool": 185,
   "targets": [
     {
       "id": "putnam_1978_a1",
@@ -36,10 +41,10 @@
       "subject": "abstract_algebra",
       "tier": 1,
       "order": [
-        "11",
         "00",
-        "01",
-        "10"
+        "10",
+        "11",
+        "01"
       ]
     },
     {
@@ -56,10 +61,10 @@
       "subject": "geometry",
       "tier": 1,
       "order": [
-        "11",
         "00",
-        "01",
-        "10"
+        "10",
+        "11",
+        "01"
       ]
     },
     {
@@ -94,10 +99,10 @@
       "subject": "analysis",
       "tier": 1,
       "order": [
-        "01",
         "11",
-        "10",
-        "00"
+        "00",
+        "01",
+        "10"
       ]
     },
     {
@@ -120,25 +125,6 @@
       ]
     },
     {
-      "id": "putnam_2017_b3",
-      "name": "putnam_2017_b3",
-      "split": "train",
-      "header": "import Mathlib\n\nopen Topology Filter",
-      "formal_statement": "theorem putnam_2017_b3\n(f : ℝ → ℝ)\n(c : ℕ → ℝ)\n(hc : ∀ n, c n = 0 ∨ c n = 1)\n(hf : ∀ x, f x = ∑' n : ℕ, (c n) * x^n)\n: f (2/3) = 3/2 → Irrational (f 1/2) :=\nsorry",
-      "nl_statement": "Suppose that $f(x) = \\sum_{i=0}^\\infty c_i x^i$ is a power series for which each coefficient $c_i$ is $0$ or $1$. Show that if $f(2/3) = 3/2$, then $f(1/2)$ must be irrational.",
-      "domain_tags": [
-        "number_theory"
-      ],
-      "subject": "number_theory",
-      "tier": 2,
-      "order": [
-        "00",
-        "10",
-        "11",
-        "01"
-      ]
-    },
-    {
       "id": "putnam_1994_a4",
       "name": "putnam_1994_a4",
       "split": "train",
@@ -158,6 +144,25 @@
       ]
     },
     {
+      "id": "putnam_1967_b4",
+      "name": "putnam_1967_b4",
+      "split": "train",
+      "header": "import Mathlib\n\nopen Nat Topology Filter",
+      "formal_statement": "theorem putnam_1967_b4\n(n : ℕ)\n(lockers : ℕ → Set.Icc 1 n → Bool)\n(npos : n ≥ 1)\n(hlockers0 : ∀ i : Set.Icc 1 n, lockers 0 i = false)\n(hlockersk : ∀ k ∈ Set.Icc 1 n, ∀ i : Set.Icc 1 n, lockers k i = if k ∣ i then !(lockers (k - 1) i) else (lockers (k - 1) i))\n: ∀ i : Set.Icc 1 n, lockers n i ↔ (∃ j : ℤ, j ^ 2 = i) :=\nsorry",
+      "nl_statement": "A certain locker room contains $n$ lockers numbered $1,2,3,\\cdots,n$ and all are originally locked. An attendant performs a sequence of operations $T_1,T_2,\\cdots,T_n$ whereby with the operation $T_k$, $1 \\leq k \\leq n$, the condition of being locked or unlocked is changed for all those lockers and only those lockers whose numbers are multiples of $k$. After all the $n$ operations have been performed it is observed that all lockers whose numbers are perfect squares (and only those lockers) are now open or unlocked. Prove this mathematically.",
+      "domain_tags": [
+        "number_theory"
+      ],
+      "subject": "number_theory",
+      "tier": 2,
+      "order": [
+        "11",
+        "00",
+        "01",
+        "10"
+      ]
+    },
+    {
       "id": "putnam_1966_a3",
       "name": "putnam_1966_a3",
       "split": "train",
@@ -170,10 +175,10 @@
       "subject": "analysis",
       "tier": 2,
       "order": [
-        "10",
         "01",
-        "00",
-        "11"
+        "11",
+        "10",
+        "00"
       ]
     },
     {
@@ -189,10 +194,10 @@
       "subject": "algebra",
       "tier": 2,
       "order": [
-        "00",
         "10",
-        "11",
-        "01"
+        "01",
+        "00",
+        "11"
       ]
     },
     {
@@ -238,6 +243,6 @@
     }
   ],
   "stage": "b_diag",
-  "schema": 1,
-  "sha256": "25c053633a6f26c337d9c515dd7f7f30b4f1a130d8e1f382c67948d01b2faaa3"
+  "schema": 2,
+  "sha256": "b67a1da426d1d3b5c7759cebdeb31be0b185abbf5b158f2108b97a065347523d"
 }

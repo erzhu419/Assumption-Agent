@@ -12,16 +12,12 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
-from threading import Lock
 from time import monotonic
 
-from .. import checkpoint as cp, cli_client, lean_box, lean_preflight, lean_verifier as lean
-from . import metrics, panels, refute, repair, scope
+from .. import checkpoint as cp, lean_box, lean_preflight, lean_verifier as lean
+from . import client, metrics, panels, refute, repair, scope
 
 _HERE = Path(__file__).parent
-_ROUTE = dict(CODEX_ROUTER_ACCOUNT="zl701465", CODEX_ROUTER_BACKUP_AUTO_REDEEM="0",
-              CODEX_ROUTER_JOB_SIZE="heavy")
-_ROUTE_LOCK = Lock()
 _MOCK = ("first | assumption | rfl | simp", "first | omega | norm_num",
          "first | ring | positivity", "first | contradiction | exact True.intro")
 _F_INSTRUCTION = ("If the statement is false, instead return one ```lean-refute block.\n"
@@ -54,50 +50,30 @@ def prompt(row, stage, arm, seq):
     return "\n\n".join(parts)
 
 
-@contextmanager
-def _routing():
-    # The frozen client creates a clean environment and forwards only explicitly
-    # named keys. Extend that tuple just during this serial call, including for
-    # the registered non-default model. Its singleton account check stays active.
-    with _ROUTE_LOCK:
-        prior = {k: os.environ.get(k) for k in _ROUTE}
-        forwarded = cli_client._PROXY_KEYS
-        try:
-            os.environ.update(_ROUTE)
-            cli_client._PROXY_KEYS = forwarded + tuple(_ROUTE)
-            yield
-        finally:
-            cli_client._PROXY_KEYS = forwarded
-            for k, v in prior.items():
-                if v is None:
-                    os.environ.pop(k, None)
-                else:
-                    os.environ[k] = v
-
-
 def _request(text, turn, config):
+    client.check_binding(config["model"], config["effort"])
     if config["mode"] == "mock":
-        return cli_client.LLMResponse(_MOCK[turn-1], dict.fromkeys(cli_client.USAGE_KEYS, 0), 0.)
-    with _routing():
-        return cli_client.live_response(text, model=config["model"], effort=config["effort"],
-                                        timeout=3600)
+        return client.LLMResponse(_MOCK[turn-1], dict.fromkeys(client.USAGE_KEYS, 0), 0.)
+    return client.live_response(text, model=config["model"], effort=config["effort"],
+                                timeout=client.TIMEOUT)
 
 
 def _protocol(stage, mode, arms, model, effort, rows):
     if mode not in ("mock", "live") or stage not in ("a", "b_diag"):
         raise ValueError("Unknown mode or stage")
-    cli_client._check_binding(model, effort)
+    client.check_binding(model, effort)
+    # Include the BPRR client and the frozen helpers it imports.
     files = [*_HERE.glob("*.py"), *(_HERE / "lean").glob("*.lean"), panels.PANELS[stage]]
     files += [_HERE.parent / (name + ".py") for name in (
         "checkpoint", "cli_client", "lean_box", "lean_preflight", "lean_verifier", "runtime_static")]
     code = {str(p.relative_to(_HERE.parent)): sha256(p.read_bytes()).hexdigest() for p in files}
-    config = dict(schema=1, stage=stage, mode=mode, arms=list(arms), turns=metrics.TURNS,
-                  model=model, effort=effort, timeout=3600, route=_ROUTE,
+    config = dict(schema=2, stage=stage, mode=mode, arms=list(arms), turns=metrics.TURNS,
+                  model=model, effort=effort, timeout=client.TIMEOUT, route=client.ROUTE,
                   code=code, panel_sha256=panels.PANEL_SHA256[stage], rows_sha256=cp.digest(rows),
                   executables=lean_box.runtime_digests())
     if mode == "live":
         config["lean"] = lean_preflight.preflight()
-        runtime = cli_client.validate_cli_pin(effort, model=model)
+        runtime = client.validate_cli_pin(effort, model=model)
         if (runtime["account"], runtime["model"], runtime["effort"]) != ("zl701465", model, effort):
             raise ValueError("Runtime binding drift")
         config["runtime"] = runtime
@@ -245,13 +221,15 @@ def _restore(directory, config, jobs):
     summary = directory / "summary.json"
     pending = directory / "pending.json"
     cursor = directory / "cursor.json"
-    if protocol.exists():
-        if json.loads(protocol.read_text()) != config:
+    fresh = not protocol.exists()
+    index_prep_sec = 0.
+    if not fresh:
+        stored = _read(protocol)
+        index_prep_sec = metrics.duration(stored.pop("index_prep_sec"))
+        if stored != config:
             raise ValueError("Protocol drift. Use a different directory.")
     elif any(directory.glob("*.json")):
         raise ValueError("Receipts without a protocol")
-    else:
-        cp.write_json(protocol, config)
     initial = dict(count=0, sha256=config["protocol_sha256"])
     head = previous = initial
     saved = {}
@@ -302,13 +280,27 @@ def _restore(directory, config, jobs):
         if "verification_in_progress" in active:
             raise ValueError("Interrupted Lean " + active["verification_in_progress"] +
                              ". Reconcile the verdict and cost before continuing.")
-    return saved, active, head
+
+    # Keep measured costs in the authenticated receipt, outside the stable
+    # protocol hash used by every turn. A cold process resuming unfinished
+    # repair work must also bill its reload. Closed replay does no index work.
+    needs_index = any(arm[0] == "1" and
+                      (path not in saved or not metrics.finished(saved[path]["attempts"]))
+                      for path, _, arm in jobs)
+    prepare = needs_index and (fresh or not repair.index_ready())
+    if prepare:
+        start = monotonic()
+        repair.prepare_index()
+        index_prep_sec += metrics.duration(monotonic() - start)
+    if fresh or prepare:
+        cp.save(protocol, dict(config, index_prep_sec=index_prep_sec))
+    return saved, active, head, index_prep_sec
 
 
 def _execute(directory, config, rows, arms):
     jobs = [(directory / f"{i:03d}-{arm}.json", row, arm)
             for i, row in enumerate(rows, 1) for arm in row["order"] if arm in arms]
-    saved, active, head = _restore(directory, config, jobs)
+    saved, active, head, index_prep_sec = _restore(directory, config, jobs)
     pending = directory / "pending.json"
     records = []
     for path, row, arm in jobs:
@@ -331,7 +323,8 @@ def _execute(directory, config, rows, arms):
             pending.unlink()
             active = None
         records.append(record)
-    report = metrics.summarize(records, stage=config["stage"], arms=arms)
+    report = metrics.summarize(records, stage=config["stage"], arms=arms,
+                               index_prep_sec=index_prep_sec)
     if report["calls"] != head["count"]:
         raise ValueError("Unaccounted calls")
     report.update(protocol_sha256=config["protocol_sha256"], mode=config["mode"])
@@ -344,9 +337,10 @@ def _execute(directory, config, rows, arms):
     return report
 
 
-def run(out_dir, *, stage="a", mode="mock", arms=None, model=cli_client.AB_MODEL,
-        effort=cli_client.AB_EFFORT):
+def run(out_dir, *, stage="a", mode="mock", arms=None, model=client.AB_MODEL,
+        effort=client.AB_EFFORT):
     """Execute or resume a complete frozen design in a dedicated output directory."""
+    client.check_binding(model, effort)
     if isinstance(arms, str):
         arms = arms.split(",")
     default = panels.ARMS if stage == "a" else ("00", "01")
@@ -366,8 +360,8 @@ def main():
     parser.add_argument("--mode", choices=["mock", "live"], default="mock")
     parser.add_argument("--arms", choices=["00,01", "00,10,01,11"])
     parser.add_argument("--out-dir", type=Path, required=True)
-    parser.add_argument("--model", default=cli_client.AB_MODEL)
-    parser.add_argument("--effort", default=cli_client.AB_EFFORT)
+    parser.add_argument("--model", default=client.AB_MODEL)
+    parser.add_argument("--effort", default=client.AB_EFFORT)
     report = run(**vars(parser.parse_args()))
     print(json.dumps({k: v for k, v in report.items() if k not in {"rows", "stop_at_2"}}, indent=2))
 

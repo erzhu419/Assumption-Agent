@@ -14,20 +14,21 @@ open Lean Meta Elab Command Tactic
 def allowed (a : Name) : Bool :=
   [``propext, ``Classical.choice, ``Quot.sound].contains a
 
--- Fail closed if replay cleared a premise or left a second branch open.
-elab "bprrReplay " steps:tacticSeq : tactic => do
-  let original ← (← getMainGoal).getDecl
-  evalTactic steps
-  let [remaining] ← getUnsolvedGoals | throwError "BPRR ambiguous replay"
-  unless original.lctx.isSubPrefixOf (← remaining.getDecl).lctx do
-    throwError "BPRR lost a premise"
+-- Guard each step so later tactics cannot clear an earlier intro or have.
+elab "bprrReplay " steps:Lean.Parser.Tactic.tacticSeq1Indented : tactic => do
+  for step in steps.raw[0].getSepArgs do
+    let original ← (← getMainGoal).getDecl
+    evalTactic step
+    let [remaining] ← getUnsolvedGoals | throwError "BPRR ambiguous replay"
+    unless original.lctx.isSubPrefixOf (← remaining.getDecl).lctx do
+      throwError "BPRR lost a premise"
 
 -- Executed *inside* the actual nested 'have ... := by' of the replay.
--- Exclude the elaborator's recursive self-reference, even for 'def'.
+-- Exclude recursive self-references, but keep real .implDetail binders such as __h.
 elab "bprrCapture" : tactic => withMainContext do
   let mut xs := #[]
   for d in ← getLCtx do
-    if !d.isImplementationDetail then xs := xs.push d.toExpr
+    if !d.isAuxDecl then xs := xs.push d.toExpr
   let p ← instantiateMVars (← mkForallFVars xs (← getMainTarget) (usedLetOnly := false))
   unless ← isProp p do throwError "BPRR unsupported_non_prop"
   if p.hasFVar || p.hasExprMVar || p.hasSorry then throwError "BPRR open context"
@@ -35,35 +36,38 @@ elab "bprrCapture" : tactic => withMainContext do
   -- Only the two known, non-synthetic holes in the *replay* may be admitted.
   (← getMainGoal).assign (← mkSorry (← getMainTarget) false)
 
-def zero (ci : ConstantInfo) (e : Expr) : Expr :=
-  e.instantiateLevelParams ci.levelParams (ci.levelParams.map fun _ => .zero)
-
 def vacuity : Expr → Expr
   | .forallE n t b k => .forallE n t (vacuity b) k
+  | .letE n t v b nd => .letE n t v (vacuity b) nd
   | .mdata _ b => vacuity b
   | _ => mkConst ``False
 
-def target (ci : ConstantInfo) (mode : Name) (levels : List Level) : MetaM Expr := do
+def target (ci : ConstantInfo) (mode : Name) : MetaM Expr := do
   let some replay := ci.value? | throwError "BPRR missing declaration"
   unless replay.hasNonSyntheticSorry do throwError "BPRR missing input placeholder"
   if mode == `vacuous then
-    return vacuity (ci.type.instantiateLevelParams ci.levelParams levels)
+    return vacuity ci.type
   if mode == `whole then
-    let p := zero ci ci.type
-    unless ← isProp p do throwError "BPRR unsupported_non_prop"
+    unless ← isProp ci.type do throwError "BPRR unsupported_non_prop"
+    let p := ci.type.instantiateLevelParams ci.levelParams (ci.levelParams.map fun _ => .zero)
     return mkNot p
   if replay.hasSyntheticSorry || (← collectAxioms ci.name).any (fun a => a != ``sorryAx && !allowed a)
     then throwError "BPRR invalid prefix"
   let ctx ← getConstInfo `BprrScope.contextual
   let some value := ctx.value? | throwError "BPRR missing context"
   unless (← collectAxioms ctx.name).all allowed do throwError "BPRR invalid context"
-  let q := zero ctx value
-  return if mode == `probe then q else mkNot q
+  return if mode == `probe then value else mkNot value
+
+-- First occurrence gives a canonical order independent of declaration order.
+-- Compute it after dropping the conclusion in vacuity mode.
+def survivingParams (p : Expr) : List Name :=
+  (collectLevelParams {} p).params.toList
 
 elab "bprrTarget% " goal:ident mode:ident : term => do
   let ci ← getConstInfo (← resolveGlobalConstNoOverload goal)
-  let levels ← ci.levelParams.mapM fun _ => mkFreshLevelMVar
-  target ci mode.getId levels
+  let p ← target ci mode.getId
+  let params := survivingParams p
+  return p.instantiateLevelParams params (← params.mapM fun _ => mkFreshLevelMVar)
 
 -- Preserve declaration binder names for replay of an existing contradiction.
 elab "bprrIntros" : tactic => liftMetaTactic fun g => do
@@ -75,10 +79,13 @@ elab "bprrIntros" : tactic => liftMetaTactic fun g => do
 elab "#bprrCheck " goal:ident mode:ident cert:ident : command => liftTermElabM do
   let ci ← getConstInfo (← resolveGlobalConstNoOverload goal)
   let proof ← getConstInfo (← resolveGlobalConstNoOverload cert)
-  if mode.getId == `vacuous && ci.levelParams.length != proof.levelParams.length then
-    throwError "BPRR specialized vacuity"
-  let expected ← target ci mode.getId (proof.levelParams.map mkLevelParam)
-  unless proof.type == expected do throwError "BPRR changed certificate type"
+  let expected ← target ci mode.getId
+  let params := survivingParams expected
+  let actual := survivingParams proof.type
+  -- Allow bijective renaming only, never a specialization or a merged universe.
+  unless params.length == actual.length &&
+      proof.type == expected.instantiateLevelParams params (actual.map mkLevelParam) do
+    throwError "BPRR changed certificate type"
   unless (← collectAxioms proof.name).all allowed do throwError "BPRR unexpected axiom"
 
 end BprrScope

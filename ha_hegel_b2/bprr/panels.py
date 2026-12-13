@@ -18,13 +18,19 @@ PANELS = {
 }
 PANEL_SHA256 = {
     "a": "0305efedb3c6991e2dcb5f02317c03fa8dd733639052de59f067c86ab2df104a",
-    "b_diag": "25c053633a6f26c337d9c515dd7f7f30b4f1a130d8e1f382c67948d01b2faaa3",
+    "b_diag": "b67a1da426d1d3b5c7759cebdeb31be0b185abbf5b158f2108b97a065347523d",
 }
 _VALIDATION_SHA = "d158e71e84427c3a61d0cd261d8eef00b1d674b3c418b57ad7ef4eee5a145dac"
 _TRAIN_SHA = "392598ce1b9c9479aff87f41b6025b5046928ed8758e7e6b0ba0e262c7cbf776"
 _TRAIN = (Path.home() / ".cache/huggingface/hub/datasets--HaimingW--PutnamBench-lean4"
           / "snapshots/b50aeaa4e64c606b594edc3079586f11f19d2886/data/train-00000-of-00001.parquet")
 _NAME_FIXES = {"asserts": "putnam_1974_a3", "putnam_1993_b5:": "putnam_1993_b5"}
+_STAGE_B_EXCLUDED = {
+    "putnam_2017_b3": (
+        "Upstream Irrational (f 1/2) parses as Irrational ((f 1) / 2). "
+        "The intended Irrational (f (1/2)) overlaps ProofNet R13 exercise_2017_b3."
+    ),
+}
 
 
 def _check_split(stage: str, split: str) -> None:
@@ -117,11 +123,12 @@ def load_putnam(split: str = "train") -> list[dict]:
 
 
 def _stage_b_diag(rows: list[dict]) -> dict:
-    # Resolve ties by stable problem hash, independent of parquet row order.
+    # Keep the v1 tie-breaker and apply the v2 exclusion before stratification.
+    eligible = [r for r in rows if r["id"] not in _STAGE_B_EXCLUDED]
     counts = Counter()
     selected = []
     for tier, size in enumerate((6, 4, 2), 1):
-        pool = sorted((r for r in rows if r["tier"] == tier),
+        pool = sorted((r for r in eligible if r["tier"] == tier),
                       key=lambda r: sha256(("BPRR/v1/putnam/" + r["id"]).encode()).digest())
         for _ in range(size):
             row = min(pool, key=lambda r: counts[r["subject"]])
@@ -129,7 +136,9 @@ def _stage_b_diag(rows: list[dict]) -> dict:
             selected.append(row)
             counts[row["subject"]] += 1
     return dict(dataset="HaimingW/PutnamBench-lean4", split="train", source_sha256=_TRAIN_SHA,
-                pure_prop_pool=len(rows), targets=selected)
+                previous_sha256="25c053633a6f26c337d9c515dd7f7f30b4f1a130d8e1f382c67948d01b2faaa3",
+                pure_prop_pool=len(rows), excluded=_STAGE_B_EXCLUDED.copy(),
+                eligible_pool=len(eligible), targets=selected)
 
 
 def build_manifest(stage: str, *, split: str | None = None) -> dict:
@@ -152,7 +161,7 @@ def build_manifest(stage: str, *, split: str | None = None) -> dict:
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(check, targets))
-    spec.update(stage=stage, schema=1)
+    spec.update(stage=stage, schema=2 if stage == "b_diag" else 1)
     return dict(spec, sha256=digest(spec))
 
 
