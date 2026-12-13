@@ -182,7 +182,11 @@ The [archive manifest](r11_archive_manifest_20261213.json) pins G0 (`0a5af4bb2`)
 
 **Challenge identity.** Challenge validation now rejects surrogate code points U+D800 through U+DFFF in every string value and object key, including nested cases. It also rejects non-string keys. Strict UTF-8 validation leaves each JSON surrogate-pair escape with exactly one valid source scalar. For example, U+1F600 remains valid, while a Python string containing U+D83D followed by U+DE00 cannot clear its veto. Retaining ASCII escaping preserves existing Unicode receipt bytes. The typed encoding still distinguishes tuples from lists.
 
-**Retained verifiers.** View construction and admission each use one copy of a challenge row for the public cases and supported verifier bindings. The traversal follows nested partials, containers, functions, bound methods and callable instances. It tracks visited objects to handle cycles. A private subclass keeps instance lookup and class methods aligned. In 48 additional cases, changing the caller’s ban from `b1` to `b2` after view construction or after admission left `b1` banned in local and exhaustive replay. Replacing the ban list on the retained row changed the verifier’s answer and failed the integrity check. Built-in types remain shared. For standard-library and CEPR classes, the check examines every base for dictionary, list or set data, excluding annotation and dataclass metadata and Python’s slot-name cache.
+**Retained verifiers.** View construction and admission each use one copy of a challenge row for the public cases and supported verifier bindings. The traversal follows nested partials, containers, functions, bound methods and callable instances. It tracks visited objects to handle cycles. A private subclass keeps instance lookup and class methods aligned. Built-in types remain shared. For standard-library and CEPR classes, the check examines every base for dictionary, list or set data, excluding annotation and dataclass metadata and Python’s slot-name cache.
+
+**Round 13b verification against `2419eccfd`.** The Round 13 audit found two ways to change a validation rule before admission while its recorded ban stayed fixed. Construction now checks the argument containers, function defaults and attribute dictionaries themselves. It follows the fields of an earlier `EpisodePublicView` through the same copy memo. Restoring a partial’s bound state preserves the exact argument tuple and keyword dictionary that unpacking would copy.
+
+The [permanent tests](../../tests/cepr_drift/test_r12_obligations.py) add 12 cases to the previous 48. The new rows are a partial’s `keywords`, an earlier view’s validation row and a function’s `__kwdefaults__`. For each binding, the caller changed the ban from `b1` to `b2` after construction or after admission. In both exhaustive and local replay, the receipt stayed intact, the verifier rejected `b1` and accepted `b2`, and the authorized repair result kept `b0`. Changing the retained row itself changed the verifier’s answer and binding digest and invalidated the receipt.
 
 **Admission boundary.** Admission and binding checks reject custom descriptors, writable properties, custom metaclasses, opaque state, explicit base calls that bypass rebinding, and unowned type or module references. They reject star imports, relative imports and local imports outside the standard library and CEPR, with one exception for OR-Tools `cp_model` in `cepr_drift.suites.op_plan.solve_jssp_cpsat`. For callbacks outside CEPR, the checks also reject specific dynamic ambient lookups such as `__import__`, `eval`, `exec`, `globals`, `getattr`, `sys` and `importlib`. The bytecode check covers nested functions and conservatively rejects attributes with restricted module names, even on ordinary objects.
 
@@ -214,72 +218,11 @@ A separate count from the frozen report matched the fork, transition and decisio
 
 The receipt below also appears in `reconstruction.isolated_verification`. It records the local `env -i` run with the system interpreter and `-I`. Python ignored `PYTHONPATH` and user-site imports. The verifier read installed distribution metadata from the user and system sites to check all 18 locked test package names and versions. It did not import those packages or attest their code bytes. This verifies reconstruction on the recorded host with its offline inputs. It gives no independent attestation of the original machine or fresh timing. The manifest separates source-only tests from archive-dependent checks. Historical R127 totals require their separate archive.
 
-The Round 13 manifest SHA-256 is `7338f81c821cdab1eaae511bf0e445bbd1f8d284eb5c26c26c05e9a9c91dbb79`. The five additions cover the release and warehouse ports, the Round 12 ruling, its exit attachment and the permanent copy. The isolated run preserved the bytes, modification times and inodes of the manifest and checksum.
+The Round 13b manifest SHA-256 is `44e58ffeae6e09f44270215ab9f27325c630ea4539d09f2a6b281be411d1f1b1`. Only the entries for `cepr_drift/types.py` and `tests/cepr_drift/test_r12_obligations.py` changed from the Round 13 manifest. The isolated run preserved the bytes, modification times and inodes of the manifest and checksum.
 
 ### Verbatim verification output
 
-The two broad suites passed 318 and 205 tests (523 total). The 85 additions comprise 18 exit cases, 48 verifier cases, 10 active replacement cases and nine supervisor and port cases. The individual attachment runs, resume repeats and post-refresh closeout checks overlap the broad suites. Fourteen additional development-port controls passed. The permanent Round 11 and Round 12 tests each matched their attachments byte for byte. The [working-tree receipt](r11_closeout_git_20261213.txt) records the comparisons and protected-file hashes.
-
-```text
-$ python3 -m pytest -q workflow/03_diagnosis/batch_012_r12_final_closeout/attachments/test_cepr_r12_exit.py --tb=short
-..................                                                       [100%]
-18 passed in 2.04s
-```
-
-```text
-$ python3 -m pytest -q workflow/03_diagnosis/batch_011_r11_active_revocation_v1/attachments/test_cepr_r11_closure.py --tb=short
-................                                                         [100%]
-16 passed in 3.54s
-```
-
-```text
-$ python3 -m pytest -q workflow/03_diagnosis/batch_009_r127_withdrawal_factorization/attachments/test_r10_safety.py
-..........                                                               [100%]
-10 passed in 0.75s
-```
-
-```text
-$ python3 -m pytest -q --import-mode=importlib tests/cepr_drift/test_r12_exit.py tests/cepr_drift/test_r11_closure.py workflow/03_diagnosis/batch_009_r127_withdrawal_factorization/attachments/test_r10_safety.py tests/cepr_drift/test_r10_safety.py tests/cepr_drift/test_r10_global_parity.py tests/cepr_drift/test_r12_obligations.py tests/cepr_drift/test_r11_closeout.py tests/cepr_drift/test_hard_safety_refutation_and_twin_blanket.py tests/cepr_drift/test_benchmark.py
-........................................................................ [ 22%]
-........................................................................ [ 45%]
-........................................................................ [ 67%]
-........................................................................ [ 90%]
-..............................                                           [100%]
-318 passed in 217.78s (0:03:37)
-```
-
-```text
-$ python3 -m pytest -q tests/cepr_drift/test_r11_phase0_contracts.py tests/cepr_drift/test_r11_policy.py tests/cepr_drift/test_r11_runtime.py tests/cepr_drift/test_r10_screen.py
-........................................................................ [ 35%]
-........................................................................ [ 70%]
-.............................................................            [100%]
-205 passed in 146.28s (0:02:26)
-```
-
-```text
-$ for i in {1..5}; do echo "Run $i"; python3 -m pytest -q tests/cepr_drift/test_r11_runtime.py -k "partial_resume or resume" || exit 1; done
-Run 1
-..                                                                       [100%]
-2 passed, 33 deselected in 5.34s
-Run 2
-..                                                                       [100%]
-2 passed, 33 deselected in 6.13s
-Run 3
-..                                                                       [100%]
-2 passed, 33 deselected in 5.10s
-Run 4
-..                                                                       [100%]
-2 passed, 33 deselected in 5.31s
-Run 5
-..                                                                       [100%]
-2 passed, 33 deselected in 6.03s
-```
-
-```text
-$ python3 -m pytest -q tests/cepr_drift/test_r11_release.py tests/cepr_drift/test_r11_warehouse.py -k "prefix_admissions_are_replayable or rpc_request_reply or public_prediction_shortcut or actual_adaptive_path or no_confirmation_shortcut or fresh_forks_shared_counter or terminal_return_is_durable"
-..............                                                           [100%]
-14 passed, 42 deselected in 4.28s
-```
+The two broad suites passed 330 and 205 tests (535 total), including the 12 new verifier cases. The focused run, individual attachments, resume repeats and closeout checks overlap the broad suites. Fourteen additional development-port controls passed. The permanent Round 11 and Round 12 tests each matched their attachments byte for byte. The [working-tree receipt](r11_closeout_git_20261213.txt) records the comparisons and protected-file hashes.
 
 ```text
 $ python3 scripts/cepr_drift/verify_r11_closeout.py --write-manifest
@@ -299,9 +242,76 @@ Wrote docs/cepr_drift/r11_archive_manifest_20261213.json and checksum
 ```
 
 ```text
+$ python3 -m pytest -q tests/cepr_drift/test_r12_obligations.py -k "partial_keywords or kwdefaults or earlier_view" --tb=short
+............                                                             [100%]
+12 passed, 135 deselected in 1.34s
+```
+
+```text
+$ python3 -m pytest -q workflow/03_diagnosis/batch_012_r12_final_closeout/attachments/test_cepr_r12_exit.py --tb=short
+..................                                                       [100%]
+18 passed in 1.47s
+```
+
+```text
+$ python3 -m pytest -q workflow/03_diagnosis/batch_011_r11_active_revocation_v1/attachments/test_cepr_r11_closure.py --tb=short
+................                                                         [100%]
+16 passed in 3.02s
+```
+
+```text
+$ python3 -m pytest -q workflow/03_diagnosis/batch_009_r127_withdrawal_factorization/attachments/test_r10_safety.py
+..........                                                               [100%]
+10 passed in 1.11s
+```
+
+```text
+$ python3 -m pytest -q --import-mode=importlib tests/cepr_drift/test_r12_exit.py tests/cepr_drift/test_r11_closure.py workflow/03_diagnosis/batch_009_r127_withdrawal_factorization/attachments/test_r10_safety.py tests/cepr_drift/test_r10_safety.py tests/cepr_drift/test_r10_global_parity.py tests/cepr_drift/test_r12_obligations.py tests/cepr_drift/test_r11_closeout.py tests/cepr_drift/test_hard_safety_refutation_and_twin_blanket.py tests/cepr_drift/test_benchmark.py
+........................................................................ [ 21%]
+........................................................................ [ 43%]
+........................................................................ [ 65%]
+........................................................................ [ 87%]
+..........................................                               [100%]
+330 passed in 302.20s (0:05:02)
+```
+
+```text
+$ python3 -m pytest -q tests/cepr_drift/test_r11_phase0_contracts.py tests/cepr_drift/test_r11_policy.py tests/cepr_drift/test_r11_runtime.py tests/cepr_drift/test_r10_screen.py
+........................................................................ [ 35%]
+........................................................................ [ 70%]
+.............................................................            [100%]
+205 passed in 179.13s (0:02:59)
+```
+
+```text
+$ for i in {1..5}; do echo "Run $i"; python3 -m pytest -q tests/cepr_drift/test_r11_runtime.py -k "partial_resume or resume" || exit 1; done
+Run 1
+..                                                                       [100%]
+2 passed, 33 deselected in 6.51s
+Run 2
+..                                                                       [100%]
+2 passed, 33 deselected in 5.55s
+Run 3
+..                                                                       [100%]
+2 passed, 33 deselected in 6.13s
+Run 4
+..                                                                       [100%]
+2 passed, 33 deselected in 7.22s
+Run 5
+..                                                                       [100%]
+2 passed, 33 deselected in 6.77s
+```
+
+```text
+$ python3 -m pytest -q tests/cepr_drift/test_r11_release.py tests/cepr_drift/test_r11_warehouse.py -k "prefix_admissions_are_replayable or rpc_request_reply or public_prediction_shortcut or actual_adaptive_path or no_confirmation_shortcut or fresh_forks_shared_counter or terminal_return_is_durable"
+..............                                                           [100%]
+14 passed, 42 deselected in 5.32s
+```
+
+```text
 $ python3 -m pytest -q tests/cepr_drift/test_r11_closeout.py
 ............                                                             [100%]
-12 passed in 0.59s
+12 passed in 0.34s
 ```
 
 ```text

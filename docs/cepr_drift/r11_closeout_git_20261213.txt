@@ -1,59 +1,37 @@
-Round 13 verification on 14 December 2026
-Base and local remote-tracking reference at the Round 12 review pin.
-Changes are uncommitted. The new permanent exit test is listed separately.
-The status and diff omit unrelated pre-existing untracked work.
+Round 13b verification on 14 December 2026
+HEAD and the local remote-tracking reference match the Round 13 review commit.
+The six changes remain unstaged and uncommitted for Neon. The status omits
+unrelated pre-existing untracked work. The diff statistics exclude this receipt.
 No live calls, new competition, campaign selection, or family changes.
-The mandated selector controls used development fixtures. Excluded seeds were tested with mocks only.
+Selector tests used development fixtures. Excluded seeds were tested with mocks only.
 Pytest ran with PYTHONDONTWRITEBYTECODE=1 and PYTEST_ADDOPTS='-p no:cacheprovider'.
 
 $ git rev-parse HEAD
-48fd7dc8bd479b66292f2060cafd8e0a42ef3837
+2419eccfdd5726ad3de1015bc203deb221f02b73
 
 $ git branch --show-current
 feat/hegel-cepr-drift
 
 $ git rev-parse origin/feat/hegel-cepr-drift
-48fd7dc8bd479b66292f2060cafd8e0a42ef3837
+2419eccfdd5726ad3de1015bc203deb221f02b73
 
 $ git status -s --untracked-files=no
- M cepr_drift/active_baselines.py
- M cepr_drift/preflight.py
- M cepr_drift/revision_policy.py
- M cepr_drift/suites/release_preflight.py
- M cepr_drift/suites/warehouse_preflight.py
  M cepr_drift/types.py
  M docs/cepr_drift/active_revocation_v1_controlled_20261213.md
  M docs/cepr_drift/r11_archive_manifest_20261213.json
  M docs/cepr_drift/r11_archive_manifest_20261213.sha256
  M docs/cepr_drift/r11_closeout_git_20261213.txt
- M scripts/cepr_drift/r11_archive.py
- M scripts/cepr_drift/verify_r11_closeout.py
- M tests/cepr_drift/test_r11_phase0_contracts.py
- M tests/cepr_drift/test_r11_policy.py
- M tests/cepr_drift/test_r11_runtime.py
  M tests/cepr_drift/test_r12_obligations.py
 
-$ git status --short -- tests/cepr_drift/test_r12_exit.py
-?? tests/cepr_drift/test_r12_exit.py
+$ git diff --cached --name-only
 
-$ git diff --stat
- cepr_drift/active_baselines.py                     |  15 ++-
- cepr_drift/preflight.py                            |  32 ++++-
- cepr_drift/revision_policy.py                      |  18 ++-
- cepr_drift/suites/release_preflight.py             |  11 +-
- cepr_drift/suites/warehouse_preflight.py           |  11 +-
- cepr_drift/types.py                                | 130 +++++++++----------
- .../active_revocation_v1_controlled_20261213.md    |  82 +++++++-----
- docs/cepr_drift/r11_archive_manifest_20261213.json |  31 +++--
- .../r11_archive_manifest_20261213.sha256           |   2 +-
- docs/cepr_drift/r11_closeout_git_20261213.txt      | 140 +++++++++++++--------
- scripts/cepr_drift/r11_archive.py                  |  10 +-
- scripts/cepr_drift/verify_r11_closeout.py          |  26 ++--
- tests/cepr_drift/test_r11_phase0_contracts.py      |  52 ++++++++
- tests/cepr_drift/test_r11_policy.py                |  63 ++++++++++
- tests/cepr_drift/test_r11_runtime.py               |  46 ++++++-
- tests/cepr_drift/test_r12_obligations.py           |  91 ++++++++++++++
- 16 files changed, 574 insertions(+), 186 deletions(-)
+$ git diff --stat -- . ':(exclude)docs/cepr_drift/r11_closeout_git_20261213.txt'
+ cepr_drift/types.py                                | 44 ++++++------
+ .../active_revocation_v1_controlled_20261213.md    | 84 ++++++++++++----------
+ docs/cepr_drift/r11_archive_manifest_20261213.json |  4 +-
+ .../r11_archive_manifest_20261213.sha256           |  2 +-
+ tests/cepr_drift/test_r12_obligations.py           | 42 +++++++++--
+ 5 files changed, 110 insertions(+), 66 deletions(-)
 
 $ cmp tests/cepr_drift/test_r12_exit.py workflow/03_diagnosis/batch_012_r12_final_closeout/attachments/test_cepr_r12_exit.py
 
@@ -69,72 +47,28 @@ a15f8d984c06ae38e644ec444cc1ab3cc0f0d8f64d53131611def2473d3965f9  cepr_drift/dat
 154213c70aa4befdaf8839a123953233f5cda331c43c0bcb58fbacdf793752b1  tests/cepr_drift/test_r12_exit.py
 154213c70aa4befdaf8839a123953233f5cda331c43c0bcb58fbacdf793752b1  workflow/03_diagnosis/batch_012_r12_final_closeout/attachments/test_cepr_r12_exit.py
 81836cf3639c3864401da605024ee29441ac63b0e6e6f4c584087318fcabcf73  workflow/03_diagnosis/batch_012_r12_final_closeout/attachments/CEPR_R12_Ruling.md
-7338f81c821cdab1eaae511bf0e445bbd1f8d284eb5c26c26c05e9a9c91dbb79  docs/cepr_drift/r11_archive_manifest_20261213.json
+44e58ffeae6e09f44270215ab9f27325c630ea4539d09f2a6b281be411d1f1b1  docs/cepr_drift/r11_archive_manifest_20261213.json
 
 Final verification
 
-The review pin reproduced nine failures and nine passes in the exit attachment.
-After repair the Round 12, Round 11 and Round 10 attachments passed 18, 16 and 10 cases.
-Both permanent copies match their attachments. The six protected files match the previous receipt.
-The broad suites passed 318 and 205 tests (523 total). The 85 additions cover the three exit defects.
-Both resume tests passed in five fresh processes. The 14 additional port checks used development fixtures.
-All 12 closeout tests passed against the refreshed manifest.
-The 648 authority histories each include empty scope and empty evidence before the valid replacement.
-All 24 arms matched the archive across 5,076 forks, 71,354 transitions and 20,304 decisions.
-Independent checks matched all 38 file hashes, 10 report sections, 23,941 journal and receipt files,
-385 cache and index records, and the per-arm totals from the frozen report.
-The Round 13 manifest SHA-256 is
-7338f81c821cdab1eaae511bf0e445bbd1f8d284eb5c26c26c05e9a9c91dbb79
-The isolated run preserved manifest and checksum bytes, modification times and inodes.
+All 12 new P0-02 controls passed in the two replay modes at both mutation timings.
+They cover partial.keywords, a validation row held by an earlier EpisodePublicView,
+and a function's __kwdefaults__. Reusing the caller's row preserved the b1 ban
+and the authorized b0 result. Changing the retained row changed the verifier's
+answer and digest and invalidated the receipt.
+Both permanent copies match their attachments. All seven protected files retain their hashes.
+The two broad suites passed 330 and 205 tests (535 total). The focused checks overlap.
+Both resume tests passed in five fresh processes. Fourteen additional port controls passed.
+The refreshed manifest changed only the types.py and test_r12_obligations.py hashes.
+The Round 13b manifest SHA-256 is
+44e58ffeae6e09f44270215ab9f27325c630ea4539d09f2a6b281be411d1f1b1
+The isolated run matched the embedded transcript and preserved the bytes, modification
+times and inodes of the manifest and checksum. Across 24 arms, the replay matched
+5,076 forks, 71,354 transitions and 20,304 decisions with zero divergences.
+Independent checks matched all 38 file hashes, 10 report sections, 23,941 journal
+and receipt files, 385 cache and index records, and the per-arm totals.
 The checksum verifies local integrity. No external signature or machine attestation is available.
 Historical selection-inclusive costs remain lower bounds. G4 FAIL 31/37 and G5 FAIL 10/15 remain unchanged.
-
-$ python3 -m pytest -q workflow/03_diagnosis/batch_012_r12_final_closeout/attachments/test_cepr_r12_exit.py --tb=short
-..................                                                       [100%]
-18 passed in 2.04s
-
-$ python3 -m pytest -q workflow/03_diagnosis/batch_011_r11_active_revocation_v1/attachments/test_cepr_r11_closure.py --tb=short
-................                                                         [100%]
-16 passed in 3.54s
-
-$ python3 -m pytest -q workflow/03_diagnosis/batch_009_r127_withdrawal_factorization/attachments/test_r10_safety.py
-..........                                                               [100%]
-10 passed in 0.75s
-
-$ python3 -m pytest -q --import-mode=importlib tests/cepr_drift/test_r12_exit.py tests/cepr_drift/test_r11_closure.py workflow/03_diagnosis/batch_009_r127_withdrawal_factorization/attachments/test_r10_safety.py tests/cepr_drift/test_r10_safety.py tests/cepr_drift/test_r10_global_parity.py tests/cepr_drift/test_r12_obligations.py tests/cepr_drift/test_r11_closeout.py tests/cepr_drift/test_hard_safety_refutation_and_twin_blanket.py tests/cepr_drift/test_benchmark.py
-........................................................................ [ 22%]
-........................................................................ [ 45%]
-........................................................................ [ 67%]
-........................................................................ [ 90%]
-..............................                                           [100%]
-318 passed in 217.78s (0:03:37)
-
-$ python3 -m pytest -q tests/cepr_drift/test_r11_phase0_contracts.py tests/cepr_drift/test_r11_policy.py tests/cepr_drift/test_r11_runtime.py tests/cepr_drift/test_r10_screen.py
-........................................................................ [ 35%]
-........................................................................ [ 70%]
-.............................................................            [100%]
-205 passed in 146.28s (0:02:26)
-
-$ for i in {1..5}; do echo "Run $i"; python3 -m pytest -q tests/cepr_drift/test_r11_runtime.py -k "partial_resume or resume" || exit 1; done
-Run 1
-..                                                                       [100%]
-2 passed, 33 deselected in 5.34s
-Run 2
-..                                                                       [100%]
-2 passed, 33 deselected in 6.13s
-Run 3
-..                                                                       [100%]
-2 passed, 33 deselected in 5.10s
-Run 4
-..                                                                       [100%]
-2 passed, 33 deselected in 5.31s
-Run 5
-..                                                                       [100%]
-2 passed, 33 deselected in 6.03s
-
-$ python3 -m pytest -q tests/cepr_drift/test_r11_release.py tests/cepr_drift/test_r11_warehouse.py -k "prefix_admissions_are_replayable or rpc_request_reply or public_prediction_shortcut or actual_adaptive_path or no_confirmation_shortcut or fresh_forks_shared_counter or terminal_return_is_durable"
-..............                                                           [100%]
-14 passed, 42 deselected in 4.28s
 
 $ python3 scripts/cepr_drift/verify_r11_closeout.py --write-manifest
 SHA-256 verified: report.json, frozen policy, g1_controlled_screen.json, both registries
@@ -151,9 +85,60 @@ Full replay: arms=24 forks=5076 transitions=71354 decisions=20304 native_public=
 Verified inventory: release references=205 distinct=192 (187 wheelhouse + 5 pip) warehouse roots=25
 Wrote docs/cepr_drift/r11_archive_manifest_20261213.json and checksum
 
+$ python3 -m pytest -q tests/cepr_drift/test_r12_obligations.py -k "partial_keywords or kwdefaults or earlier_view" --tb=short
+............                                                             [100%]
+12 passed, 135 deselected in 1.34s
+
+$ python3 -m pytest -q workflow/03_diagnosis/batch_012_r12_final_closeout/attachments/test_cepr_r12_exit.py --tb=short
+..................                                                       [100%]
+18 passed in 1.47s
+
+$ python3 -m pytest -q workflow/03_diagnosis/batch_011_r11_active_revocation_v1/attachments/test_cepr_r11_closure.py --tb=short
+................                                                         [100%]
+16 passed in 3.02s
+
+$ python3 -m pytest -q workflow/03_diagnosis/batch_009_r127_withdrawal_factorization/attachments/test_r10_safety.py
+..........                                                               [100%]
+10 passed in 1.11s
+
+$ python3 -m pytest -q --import-mode=importlib tests/cepr_drift/test_r12_exit.py tests/cepr_drift/test_r11_closure.py workflow/03_diagnosis/batch_009_r127_withdrawal_factorization/attachments/test_r10_safety.py tests/cepr_drift/test_r10_safety.py tests/cepr_drift/test_r10_global_parity.py tests/cepr_drift/test_r12_obligations.py tests/cepr_drift/test_r11_closeout.py tests/cepr_drift/test_hard_safety_refutation_and_twin_blanket.py tests/cepr_drift/test_benchmark.py
+........................................................................ [ 21%]
+........................................................................ [ 43%]
+........................................................................ [ 65%]
+........................................................................ [ 87%]
+..........................................                               [100%]
+330 passed in 302.20s (0:05:02)
+
+$ python3 -m pytest -q tests/cepr_drift/test_r11_phase0_contracts.py tests/cepr_drift/test_r11_policy.py tests/cepr_drift/test_r11_runtime.py tests/cepr_drift/test_r10_screen.py
+........................................................................ [ 35%]
+........................................................................ [ 70%]
+.............................................................            [100%]
+205 passed in 179.13s (0:02:59)
+
+$ for i in {1..5}; do echo "Run $i"; python3 -m pytest -q tests/cepr_drift/test_r11_runtime.py -k "partial_resume or resume" || exit 1; done
+Run 1
+..                                                                       [100%]
+2 passed, 33 deselected in 6.51s
+Run 2
+..                                                                       [100%]
+2 passed, 33 deselected in 5.55s
+Run 3
+..                                                                       [100%]
+2 passed, 33 deselected in 6.13s
+Run 4
+..                                                                       [100%]
+2 passed, 33 deselected in 7.22s
+Run 5
+..                                                                       [100%]
+2 passed, 33 deselected in 6.77s
+
+$ python3 -m pytest -q tests/cepr_drift/test_r11_release.py tests/cepr_drift/test_r11_warehouse.py -k "prefix_admissions_are_replayable or rpc_request_reply or public_prediction_shortcut or actual_adaptive_path or no_confirmation_shortcut or fresh_forks_shared_counter or terminal_return_is_durable"
+..............                                                           [100%]
+14 passed, 42 deselected in 5.32s
+
 $ python3 -m pytest -q tests/cepr_drift/test_r11_closeout.py
 ............                                                             [100%]
-12 passed in 0.59s
+12 passed in 0.34s
 
 $ env -i HOME="$HOME" PATH="/usr/local/bin:/usr/bin:/bin" PYTHONDONTWRITEBYTECODE=1 TMPDIR=/dev/shm python3 -I scripts/cepr_drift/verify_r11_closeout.py
 SHA-256 verified: report.json, frozen policy, g1_controlled_screen.json, both registries
@@ -175,4 +160,4 @@ docs/cepr_drift/r11_archive_manifest_20261213.json: OK
 
 $ git diff --check
 
-All commands above exited 0. The comparisons and whitespace check produced no output.
+All commands above exited 0. The staged diff, comparisons and whitespace check produced no output.

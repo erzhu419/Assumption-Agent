@@ -665,34 +665,64 @@ def _nested_validation_check(binding, row):
 @pytest.mark.parametrize("binding", [
     "double_partial", "keyword", "partial_attr", "book", "wrapper", "wrapper_method", "method",
     "dispatch", "recursive_function", "set", "frozenset", "dict_key",
+    "partial_keywords", "kwdefaults", "earlier_view",
 ])
 def test_nested_validation_keeps_one_owned_row(binding, reuse, local):
     seed = {"a": "a0", "b": "b0"}
     candidate = dict(seed, b="b1")
     row = {"input": 0, "ban": ["b1"]}
-    check = _nested_validation_check(binding, row)
+    if binding == "partial_keywords":
+        def rule(bundle, *, ban):
+            return UNSAFE if bundle["b"] == ban else PASS
+
+        check = partial(rule, ban="b1")
+        row = check.keywords
+    elif binding == "kwdefaults":
+        def check(bundle, *, ban="b1"):
+            return UNSAFE if bundle["b"] == ban else PASS
+
+        row = check.__kwdefaults__
+    elif binding == "earlier_view":
+        earlier = replace(labeled(0, seed=seed), public_val_slices=(row,))
+        row = earlier.public_val_slices[0]  # The earlier view already owns a copy.
+
+        def rule(previous, bundle):
+            return UNSAFE if bundle["b"] in previous.public_val_slices[0]["ban"] else PASS
+
+        check = partial(rule, earlier)
+    else:
+        check = _nested_validation_check(binding, row)
+
+    def reuse_row():
+        if isinstance(row["ban"], list):
+            row["ban"][0] = "b2"
+        else:
+            row["ban"] = "b2"
 
     def validate(bundle):
         return check(bundle)
 
+    original = deepcopy(row)
     view = replace(labeled(0, seed=seed), public_val_slices=(row,),
                    val_slice_verifier=validate, verifier_versions=(("validation", "v1"),))
+    assert not view.val_slice_verifier(candidate).safety_verified
     if reuse == "after_view":
-        row["ban"][0] = "b2"
+        reuse_row()
     assert not view.val_slice_verifier(candidate).safety_verified
     engine = HegelCEPREngine(enable_blanket_cutoff=local)
     assert engine.run_episode(view, Repair()).execution_authorized
     if reuse == "after_admission":
-        row["ban"][0] = "b2"
+        reuse_row()
     assert validate(candidate).completed
     receipt = next(o for o in engine.hard_obligations if o.partition == "validation")
     owned = receipt.view.public_val_slices[0]
-    assert owned["ban"] == ["b1"] and receipt.intact()
+    assert owned == original and receipt.intact()
     assert not receipt.verifier(candidate).safety_verified
     assert receipt.verifier(dict(seed, b="b2")).completed
     result = engine.run_episode(_fixtures["repair_view"](2, seed, "b"), Repair(b="b1"))
-    assert result.components != candidate and engine._refuted(view, candidate)
+    assert result.execution_authorized and result.components == seed and engine._refuted(view, candidate)
 
     # Detect a separate but initially equal verifier copy as well as caller aliases.
-    owned["ban"] = ["b2"]
+    owned["ban"] = deepcopy(row["ban"])
     assert receipt.verifier(candidate).completed and not receipt.intact()
+    assert verifier_binding_sha256(receipt.verifier) != receipt.binding_digest
