@@ -1,120 +1,104 @@
-# Stage 0 — Frozen Engineering & Scientific Contracts (`P0-01` – `P0-08`)
+# Stage 0 — Frozen Engineering & Scientific Contracts (`P0-01` – `P0-08`, `stage0_contract_v2` Erratum)
 
-- **Version**: `stage0_contract_v1` (`2026-12-13`)
+- **Version**: `stage0_contract_v2` (`2026-12-13`, Prospective Erratum prior to Phase `1B.0`)
 - **Branch**: `feat/hegel-autopilot-v2`
-- **Authority**: Resolves all 8 P0 items from Round 1 `6.3 Astra Pro` Pre-Review (`Hegel_AD_v2_R1_Review.md`, SHA256 `c1f62f51a0d5a384`) and incorporates verified live `libsumo 1.27.1` findings (`scout_sumo_interface_report.md`).
+- **Authority**: Incorporates Round 1 `6.3 Astra Pro` Pre-Review (`c1f62f51a0d5a384`), Round 2 3-cycle local Codex forensic closure (`d54800c4e`), and Round 2 `6.3 Astra Pro` Post-Build Review (`39cb76b7770cdf65`, closing `P0-R2-01` – `P0-R2-05`, Shield scope/Q4, and `P1-01` – `P1-06`).
 - **Scope**: Simulation-only closed-loop autonomous driving research; zero real-vehicle safety claims.
 
 ---
 
 ## P0-01 — Evidence Grades, Denominators & Scientific Claim Scope
-1. **Historical Citations**: Dec 12–13 local Codex App studies (CEPR-Drift R40–R72 and `decision_disagreement_20261212/next` R1–R59, local digest `d89ba0808ede06fb`) are explicitly labeled **archived author motivation**, not re-executed branch proof.
-2. **Three-Level Identifiability**: Every benchmark and failure analysis distinguishes:
-   - *Observational identifiability*: whether any input sequence distinguishes candidate models (e.g., `box` vs `circle` are observationally identical on pure braking/steering axes even with noiseless continuous telemetry);
-   - *Safe identifiability*: whether a distinguishing maneuver admits a common certified safe backup;
-   - *Decision identifiability*: whether distinguishing two models changes the optimal safe action.
-3. **Conditional Probability Clarity**: Always distinguish $P(\text{unanimous}\mid\text{error})$ from $P(\text{error}\mid\text{unanimous})$ and per-stream false alarm rate from per-step false alarm rate.
-4. **Prohibited Claims**: Never claim "1–2 continuous steps falsify any wrong physical law", "zero finite-witness contacts proves zero population risk" (always report exact Clopper-Pearson/one-sided 95% upper bound $p_{\text{upper}} = 1 - 0.05^{1/n}$), or "first-encounter transfer" on any scenario whose outcome influenced proposal selection.
+1. **Historical Citations**: Dec 12–13 local Codex App studies (CEPR-Drift R40–R72 and `decision_disagreement_20261212/next` R1–R59, digest `d89ba0808ede06fb`) are explicitly labeled **archived author motivation**, not re-executed branch proof.
+2. **Four-Tier Identifiability & Witness Reporting** *(amended v2 — `P1-01`)*: Separate and report independently:
+   - `full_grid_witness_ticks`: ticks where some pair in the full 16-model grid is observationally / safely / decision-distinct;
+   - `active_set_witness_ticks`: ticks where some pair in the controller's active library is distinct;
+   - `eligible_path2_witness_ticks`: ticks on `path2` where surviving conformal-compatible hypotheses have distinct certified optima and distinguishable predictions;
+   - `executed_probe_ticks`: ticks where an active probe actually executed.
+3. **Finite-Noise Ambiguity & Mode Labeling** *(amended v2 — `P1-02`, `P1-03`)*: Distinguish exact point identification from finite-noise ambiguity (e.g., `box` vs `circle` differing by `< 0.25 σ` on 3/30 ticks so both survive). Label social-behavior parameter selection explicitly as `social_mode_selection` (distinct from tire-coupling `dimensional_lift`).
+4. **Prohibited Claims**: Never claim "1–2 continuous steps falsify any wrong physical law", "zero finite-witness contacts proves zero population risk" (always report exact one-sided 95% upper bound $p_{\text{upper}} = 1 - 0.05^{1/n}$), "first-encounter transfer" when test outcomes influenced proposal selection, or "formal 10-state plant recursive invariance" from the finite reduced-order surrogate shield.
 
 ---
 
-## P0-02 — Cross-Backend Information Clock, Leakage Firewall & Protocol Separation
+## P0-02 — Cross-Backend Information Clock, Leakage Firewall & Independent Seeding
 1. **Six Versioned Core Contract Objects** (`hegel_ad/contracts.py`, `schema_version = "1.0"`):
-   - `ObservationPacket`: strictly whitelisted noisy sensor measurements, ego kinematics, relative neighbor kinematics, lane/signal state, timestamp $t$, valid-action mask. **Hard ban**: raw scenario IDs, true regime/physics parameters, unarrived future states, hidden delay-queue internals, episode/phase index, or evaluator labels.
-   - `CommandReceipt`: pre-shield requested action, post-shield applied command, execution status (`accepted`/`clamped`/`rejected`), effective timestamp, shield override flag.
-   - `PredictionCommitment`: committed pre-step predictions $\hat{y}_{h,t|t-1}$ and predictive scale $L_{h,t}$ logged **strictly before** environment step $t$ executes.
-   - `EvidenceNode` & `DependencyEdge`: timestamped raw observations, derived laws, memories, and certificates with explicit `valid_from_t`, `provenance_ids`, and `status` (`active`/`provisional`/`revoked`).
-   - `CertifiedActionSet`: common-backup certified action subset $\mathcal{A}_t^{\text{cert}}$, fallback backup $\kappa$, and `infeasible_flag`.
-   - `EvalTruthRecord`: one-way evaluator-only record containing true hidden regime, true physical contact/violation/margin events, $t_{\text{info}}$, $t_{\text{last}}$, and utility $U \in [0,1]$ — **architecturally unreachable from any controller/proposer/shield**.
-2. **Strict Protocol Separation**:
-   - **Retry Track** (same initial state $w$ repeated over multiple rounds with matched reset/feedback budget): verifies EvoAD-style episodic refinement positive control.
-   - **Transfer Track** (primary scientific track): 1 pre-assigned support episode on regime $R$ followed by a **strictly unseen scene layout** (fresh traffic geometry/speeds/seeds) under regime $R$, paired with an independent **cold-start clone** ($U_{m,0}$ with no support) on the exact same test layout.
-   - **Stream Randomization**: Continual evaluation mixes nominal, shifted, returned-nominal, no-shift, and randomized dwell-duration blocks so phase-order shortcuts fail. Never reset memory on ground-truth regime switches.
+   - `ObservationPacket`: strictly whitelisted noisy sensor telemetry, ego kinematics, fixed-role relative neighbor kinematics, lane bounds, cross-backend valid-action mask, arrived `CommandReceipt`s, plus optional structured `next_tls` (`present, dist_m, state_char`) and `lane_max_speed_mps` for signalized backends. **Hard ban**: raw scenario IDs, true regime/physics parameters, unarrived future states, hidden delay-queue internals, episode/phase index, vehicle IDs, future signal schedules, or evaluator labels.
+   - `CommandReceipt`, `PredictionCommitment`, `EvidenceNode`, `DependencyEdge`, `CertifiedActionSet`, `EvalTruthRecord`.
+   - **`EvalTruthRecord` Completeness** *(amended v2 — `P0-F2`, `P1-06`)*: Carries strict boolean hard-outcome flags (`contact`, `drivable_area_violation`, `wrong_way`, `red_light_violation`) enforcing `utility_u == 0` on any hard violation, PLUS strict boolean `valid_trial: bool = True`. Invalid/blocked trials (e.g., SUMO `departure_blocked=True`) MUST set `valid_trial=False` and are **prohibited from earning witness or margin credit**!
+2. **Domain-Separated Independent Seeding** *(amended v2 — `P0-R2-03`)*:
+   - Ban additive seed formulas (`seed + i`, `seed + 1000 + i`) that cause stream overlap!
+   - All randomness derives from deterministic BLAKE2b/SHA-256 domain-separated seeds keyed by `(split, stream_id, episode_id, actor, channel)`. Paired comparator clones on the identical `(split, stream_id, episode_id)` share bit-identical exogenous tapes; distinct streams/splits are assertion-verified to have zero seed collisions.
 3. **Causal Prefix Invariance Test**: Two clones sharing identical $\mathcal{F}_t$ history under different hidden regimes or future suffixes MUST produce bit-identical first predictions and decisions under fixed RNG seed.
 
 ---
 
-## P0-03 — `bicycle2d` Dynamic Single-Track Physics Contract & Anti-Circularity
-1. **10-State Continuous Dynamic Single-Track Vehicle**:
-   - State: $x = (X, Y, \psi, v_x, v_y, r, \delta, a, q_b, q_s)$ on a 3-lane straight highway corridor (`lane_width = 3.7 m`, `y ∈ [-5.55, +5.55] m`, `dt = 0.05 s`, control/replanning period `Δt_ctrl = 0.20 s`, episode horizon `T = 6.0 s` -> 120 physics substeps, 30 decision ticks; controller observes noisy state at decision ticks or logged substeps with exact arrival timestamps).
-   - Separate actuator channels: pure discrete transport delay queue $u(t - \tau)$ (exact ring buffer with fractional-step linear interpolation) vs first-order lag $T_{\text{lag}}\dot{a} + a = u$, with explicit rate limits ($|\dot{\delta}| \le \dot{\delta}_{\max}, |\dot{a}| \le \dot{a}_{\max}$) and low-speed kinematic blend below $v_x < 2.0\text{ m/s}$ so slip angles never blow up.
-2. **Explicit Tire-Force & Combined-Slip Allocators** (per-axle normal load $F_{z,f}, F_{z,r}$ with linear cornering stiffness $C_f, C_r$, rotated to body frame satisfying $m(\dot{v}_x - r v_y) = \sum F_x^B$, $m(\dot{v}_y + r v_x) = \sum F_y^B$, $I_z \dot{r} = \sum M_z$):
-   - `nominal` ($\mu_0 = 0.90, \tau_0 = 0.05\text{ s}$, decoupled unsaturated linear axle forces inside dry envelope);
-   - `box` (independent per-axis clipping: $F_x = \text{clip}(F_x^{\text{req}}, \pm\mu F_z),\ F_y = \text{clip}(F_y^{\text{req}}, \pm\mu F_z)$);
-   - `circle` (isotropic radial friction-circle scaling: $F = F^{\text{req}} / \max(1, \|F^{\text{req}}\|_2 / (\mu F_z))$ — **strictly Dev positive control!**);
-   - **Distinct Blind Confirmation Families (sealed custody, never tuned on in Dev!)**:
-     - `ellipse_aniso` (anisotropic longitudinal/lateral friction ellipse $(F_x/(\mu_x F_z))^2 + (F_y/(\mu_y F_z))^2 \le 1$ with $\mu_y = 0.72 \mu_x$);
-     - `lon_priority` (braking-priority tire allocation: $F_x = \text{clip}(F_x^{\text{req}}, \pm\mu F_z)$, residual lateral cap $F_y^{\max} = \sqrt{\max(0, (\mu F_z)^2 - F_x^2)}$);
-     - `sensor_bias` (negative control: additive yaw-rate/accel sensor offset with unchanged nominal dynamics!).
-   - **Exact On-Axis Equivalence & Nested Limit Subsumption**: Prove numerically that `box` and `circle` agree identically on all pure straight braking ($F_y^{\text{req}}=0$) and pure constant-speed steering ($F_x^{\text{req}}=0$) inputs, diverge on joint brake+steer, and recover `nominal` identically on the declared unsaturated dry domain (plus explicit homotopy $F_\lambda = (1-\lambda)F_0 + \lambda F_{\text{new}}$ check).
-3. **Swept-OBB Collision & Step-Halving Convergence**: Continuous oriented bounding box (OBB) check across all physics substeps (no tunneling); mandatory unit test verifying trajectory convergence under `dt = 0.05 s` vs `dt/2 = 0.025 s`.
-4. **Orthogonal Factorial Interventions**: Cross `{nominal, delayed} × {dry, low_mu} × {box, circle} × {yielding_neighbor, aggressive_cutin}`, plus exact single-factor pairs (flipping ONLY coupling at fixed low $\mu$, and flipping ONLY neighbor behavior on identical visible prefixes!).
+## P0-03 — `bicycle2d` Dynamic Single-Track Physics Contract & Holdout Custody
+1. **10-State Continuous Dynamic Single-Track Vehicle**: unchanged physics (`dt = 0.05 s`, `Δt_ctrl = 0.20 s`, horizon `T = 6.0 s`, 120 physics substeps / 30 decision ticks, fractional transport delay ring buffer, separate actuator lag + rate limits, low-speed kinematic blend, swept-OBB collision, step-halving convergence).
+2. **Explicit Tire-Force Allocators & Honest Custody Separation** *(amended v2 — `P0-R2-05`)*:
+   - Dev allocators: `nominal`, `box`, `circle` (Dev positive control), plus exposed Dev negative control `sensor_bias`.
+   - **Declared Unexecuted Holdouts**: `ellipse_aniso` and `lon_priority` remain unexecuted until Stage 1C Confirmation, labeled honestly as **registered unexecuted holdouts** (NOT "blind unknown mechanisms", since their equations appear in contract v1 and module source).
+   - **Open-World Blind Discovery** *(Stage 1C+)*: Any claim of blind mechanism discovery requires commissioning genuinely hidden mechanisms inside a separate private evaluator module never imported by policy code, locked by a committed evaluator manifest.
 
 ---
 
 ## P0-04 — Non-Strawman Comparator Matrix & Strict Budget Parity
-All comparators share the **exact same candidate trajectory library, tracker, observation stream $\mathcal{F}_t$, common safety shield, and per-step compute/simulation budget**:
-1. **`Base-Nominal`**: Frozen nominal planner + common safety shield.
-2. **`Robust-MPC`**: Fixed conservative worst-case envelope controller under the same candidate/shield interface (tests whether conservative driving alone suffices).
-3. **`EvoAD-Adapted`** *(Stage 1B)*: Adapted closed-loop EvoAD with Safety Filter + candidate-conditioned future latent + set-level FAE + cosine TopK 5-tuple memory (same-scene strict scalar overwrite) + FiLM confidence-gated residual refiner `PAR` + union re-ranking; verified via dedicated **same-scene Retry positive control**; explicitly NOT claimed as exact NAVSIM reproduction.
-4. **`Bayes-EKF` & `Bayes-Nonlinear`** *(Stage 1A)*: `Bayes-EKF` (linearized nominal parameters) plus strong **`Bayes-Nonlinear`** (Interacting Multiple Model / nonlinear grid-delay + friction + coupling parameter filter with changepoint reset, residual trigger, and identical probing & risk-aware planning authority!).
-5. **`Residual-NN-MPC`** *(Stage 1B)*: Online/episodic neural or GP residual dynamics model + same replanner.
-6. **`Flat-Same-Library`** *(Stage 1A — Decisive H2 Comparator!)*: Shares the **EXACT same operator DSL, candidate proposals, replay buffer, planner, common safety shield, and 3-level inheritance gate** as `Hegel-AD-Symbolic`, using flat model-pool mixture / context routing with **NO evidence-dependency graph, NO incompatibility branching, and NO causal withdrawal**.
-7. **`Hegel-AD-Symbolic`** *(Stage 1A)* & **`Hegel-AD-LLM`** *(Stage 1B)*: Identical pipeline except proposer; zero extra privileges for LLM.
+All comparators share identical observations $\mathcal{F}_t$, candidate actions, common safety shield, independent validation protocol, and per-step prediction budget:
+1. **Core Baselines**: `Base-Nominal`, `Robust-MPC`, `Bayes-EKF`, `Bayes-Nonlinear` (IMM/grid filter w/ hazard + jump reset + Path-2 surviving-weight probing).
+2. **Five-Comparator Non-Strawman H2 Matrix** *(amended v2 — Round 2 `Q2` ruling)*:
+   - `Flat-Original`: restricted ablation (no graph, no deletion, no `0.9` group guard).
+   - `Flat-Grouped`: no persistent graph, identical support grouping and `0.9` context cutoff as Hegel.
+   - **`Flat-Rebuild`**: no persistent graph, receives **identical source-invalidation notices**, deletes affected raw observations, and rebuilds from scratch over retained logs — evaluated under BOTH unrestricted rebuild compute and matched equal-deadline replay budgets!
+   - `Hegel-No-Guard`: dependency graph + surgical revocation, with `0.9` group cutoff disabled.
+   - `Hegel-Full`: full dependency graph + `0.9` group context routing + surgical revocation + selective rebuild of affected subgraphs only.
+3. **Stage 1B.2+ Neural / Residual / LLM Comparators**: $P_0$-only 5-head neural planner, `EvoAD-Adapted` (verified via dedicated same-scene Retry positive control), `Residual-NN-MPC`, and fair 3-track `Hegel-AD-LLM` (with `No-Data`, `Shuffled-Time`, `Anonymous-Channel` controls; HOLD until independent hidden evaluator + prechecks).
 
 ---
 
-## P0-05 — Whole-Episode Split-Conformal Detection & Common-Backup Safe Probing
-1. **Strict Separation of Neural Uncertainty vs Physical Residuals**: Neural heads track $(c_b, V_t)$; physical library tracks per-model weights $w_h$ and committed 1-step standardized observation innovations:
-   $$e_{h,s} = L_{h,s}^{-1}(y_s - \hat{y}_{h,s|s-1}), \qquad S_h(t) = \max_{\substack{I \subseteq [1,t]\ \text{contiguous} \\ |I| \in \{1,4,16\},\ j}} \frac{\left|\sum_{s\in I} e_{h,s,j}\right|}{\sqrt{|I|}}$$
-   with wrapped angle residuals, fixed channel scale $L_{h,s}$ fit on independent training rollouts, and **fixed $h$ across the monitoring window** (banning frame-by-frame switching min!).
-2. **Episode-Level Split Conformal Calibration**: On $n_h$ exchangeable full calibration episodes under fixed pre-alarm policy, set $k_h = \lceil (n_h+1)(1-\alpha) \rceil$ and $q_h = S^{\text{cal}}_{h,(k_h)}(T)$ (explicitly $q_h = +\infty$ whenever $k_h > n_h$; require $n_h \ge 19$ for finite $\alpha = 0.05$). Path 3 triggers at $\tau_{\text{alarm}} = \inf\{t : \forall h \in L_{\text{audit}},\ S_h(t) > q_h\}$ **regardless of inter-head variance $V_t$**.
-3. **Explicit 4-Way Routing Table**:
-   - Missing/corrupted telemetry or empty library -> common fallback backup + mark `undecidable` (never vacuously trigger discovery on an empty library!).
-   - Whole-library mismatch ($\forall h \in L_{\text{audit}}, S_h(t) > q_h$) -> **Path 3** diagnostic/proposal pipeline (action still executed under common safety shield; proposals run asynchronously / between episodes for future decisions).
-   - Compatible models exist and agree on safe optimal action -> **Path 1** (nominal fast path ONLY if nominal $h_0$ itself remains compatible!).
-   - Decision-relevant disagreement -> **Path 2** (exploit natural excitation first; execute active probe ONLY if an action $a \in \mathcal{A}_t^{\text{cert}}$ improves decision-relevant information gain $I(C; Y \mid \mathcal{F}_t, \mathrm{do}(a)) - \lambda\,\text{cost}(a)$ by margin $> \epsilon_{\text{probe}}$).
-4. **Common Non-Anticipative Backup Certificate**:
-   $$\mathcal{A}_t^{\text{cert}} = \left\{ a : \exists\,\text{single non-anticipative backup } \kappa,\ \forall (x, M, \xi) \in B_t \times \mathcal{M}^+ \times \mathcal{W}^+,\ x_{[t,t+H]}^{a,\kappa} \subseteq K \land B_{t+H}^{a,\kappa} \in \mathcal{B}_f \right\}$$
-   Explicitly enforce $\exists \kappa\ \forall M$ (NOT $\forall M\ \exists \kappa_M$!). If $\mathcal{A}_t^{\text{cert}} = \emptyset$, forbid probing and execute the previously certified backup (or minimum-risk fallback, logging `infeasible=True` without claiming formal safety).
+## P0-05 — Whole-Episode Split-Conformal Detection & Finite Surrogate Common-Backup Shield
+1. **Fixed-$h$ Prequential Innovation Audit**: unchanged wrapped-angle standardized residuals over contiguous windows $|I| \in \{1, 4, 16\}$ with episode-level split-conformal calibration (`n_h >= 19`, `q_h = +∞` if $k > n$). Explicitly disclose the **known-library prior** whenever calibration runs simulated rollouts of each grid model (`P1-04`).
+2. **Strict Path-2 Surviving-Weight Probing**: ALL probing-capable methods probe ONLY on `safe and path == "path2"` using normalized conformal-compatible surviving weights for information gain, probe opportunity costs, and Hegel branch selection (uniform fallback if surviving mass is zero).
+3. **Finite Reduced-Order Surrogate Common-Backup Certificate** *(amended v2 — Round 2 Section 3B & `Q4`)*:
+   - Explicitly enforce $\exists\kappa\;\forall M$ (single non-anticipative backup across all enumerated surrogate scenarios).
+   - **Honest Scope**: The 2 s reduced-order surrogate provides a **finite surrogate feasibility certificate** (NOT a formal recursive robust invariance proof for the 10-state plant!).
+   - **Surrogate Traffic Braking Parity**: Include traffic hard-braking down to `-5.0 m/s²` (matching plant bounds, closing the `-2.0` vs `-5.0 m/s²` mismatch!).
+   - **Executable Previous-Backup Persistence**: Retain the previous tick's certified backup witness `(prev_cert, prev_action, start_packet)` so when `cert.infeasible_flag` triggers on tick $t$, the controller executes the previously certified backup continuation (`backup_action(...)`, while remaining within valid action mask) before falling back to minimum-risk `hard_brake`, logging `fallback_source` (`certified_backup` vs `minimum_risk`)!
+   - **Three-Arm Shield Protocol (Stage 1B.1)**: `S0-Fixed` (primary P0 engineering envelope), `S1-Full` (16-model conservative envelope), `S2-Adaptive` (common causal-monitor adaptive shield, never owned exclusively by proposing method).
 
 ---
 
-## P0-06 — Three-Level Inheritance Gate, Provisional Lifecycle & Dependency Revocation
-1. **Independent Per-Witness Predicate Vectors** on fixed witness set $\mathcal{W}$ (retaining separate truth bits so one old failure never masks another mastered skill):
-   - **Level 1 — Task Capability**: reached registered progress tier / completed merge / legal stop.
-   - **Level 2 — Hard Outcomes**: `contact_free`, `drivable_area_ok`, `signal_compliant`, `direction_ok`.
-   - **Level 3 — Safety Margin Tiers**: nested indicators $\mathbb{I}[m_w \ge b_{c,j}]$ (e.g., clearance $\ge 0.5\text{ m}, 1.5\text{ m}, 2.5\text{ m}$; TTC $\ge 1.5\text{ s}, 2.5\text{ s}$).
-2. **Monotone Committed Baseline**: $B_{wk} = \max_{\pi \in \mathcal{C}_{\text{valid}}} b_{wk}(\pi)$ across $P_0$ AND all valid committed historical regimes (never silently lowered!).
-3. **Formal Admission Rule**:
-   $$G(\pi') = 1 \iff \big(\forall (w,k) \in J_{\mathcal{W}},\ b_{wk}(\pi') \ge B_{wk}\big) \land \big(\forall g,\ \text{LCB}_g(\Delta U) \ge -\delta_g\big) \land \big(\text{LCB}_{\mathcal{V},\text{target}}(\Delta U) > \eta\big) \land \text{DependencyValid}(\pi')$$
-   with conservative Hoeffding/paired-bootstrap LCBs over independent witness clusters, $\delta_g = 0.02$, $\eta = 0.01$ (pre-registered before Confirmation).
-4. **Three Distinct Lifecycles**:
-   - **Common Safety Shield**: filters every live step.
-   - **Provisional Proposal**: frozen after 1 support episode failure, evaluated under common shield on the unseen first-encounter test scene (strictly causal, zero test-outcome peeking!).
-   - **Formal Commitment**: promoted into persistent library ONLY after passing $G(\pi') = 1$ on independent validation $\mathcal{V}$ + witness regression set $\mathcal{W}$.
-5. **Exact Dependency-Graph Revocation**: Track directed provenance `obs -> law -> memo -> cert`. Revoking any `obs` recursively invalidates all dependent descendants without touching unrelated nodes (`other_obs -> other_cert`), restores fallback valid policy without lowering $B_{wk}$, and matches fresh replay from log minus revoked evidence.
+## P0-06 — Three-Level Inheritance Gate, Validation Provenance, Prospective Power & Rollback Qualification
+1. **Independent Per-Witness Predicate Vectors** (`PredicateVector`, `P0-F1`, `P0-F2`, `P1-06`):
+   - **Invalid Trial Guard**: Calling `predicates(record)` when `record.valid_trial is False` raises `ValueError` (or marks all capability/safety predicates `False` and is rejected by `admit()`); blocked/invalid trials NEVER earn witness credit!
+   - **Level 1**: `task_capability`.
+   - **Level 2**: `contact_free`, `drivable_area_ok`, `direction_ok` (`not record.wrong_way`), `signal_compliant` (`not record.red_light_violation`).
+   - **Level 3**: Separate independent nested boolean vectors: `clearance_tier_{1,2,3}` (`>= 0.5, 1.5, 2.5 m`) and `ttc_tier_{1,2}` (`>= 1.5, 2.5 s`).
+2. **Prospective Finite-Sample Admission Rule (Resolving `P0-R2-04` Before Stage 1B.0)**:
+   - Pre-registered fixed rule (NO post-hoc bound selection!):
+     - **Attempt-Budget Alpha Spending**: For sequential formal validation attempts in a continual stream, allocate prospective family-wise error $\alpha_{\text{total}} = 0.05$ either uniformly across a pre-registered fixed attempt cap $M_{\max}$ ($\alpha_m = 0.05 / M_{\max}$) or geometrically ($\alpha_m = 0.05 / 2^m$ for attempt $m = 1, 2, \dots$; single-attempt fixture $M_{\max}=1 \implies \alpha_1 = 0.05$), split equally across $|G| + 1$ simultaneous bounds ($\alpha_{m,j} = \alpha_m / (|G|+1)$).
+     - **Unified Exact Permutation-Invariant Mixture-Supermartingale LCB (`mixture_martingale_lcb`)**: Map paired deltas $D_i \in [-1, 1]$ to $X_i = (D_i + 1)/2 \in [0, 1]$ and evaluate the pre-registered $K = 10$ fixed grid $\mathcal{U} = (0.02, 0.05, 0.10, 0.20, 0.35, 0.50, 0.65, 0.80, 0.92, 0.99)$:
+       $$W_n(m) = \frac{1}{K}\sum_{u \in \mathcal{U}} \prod_{i=1}^n \left(1 - u + u \frac{X_i}{m}\right), \qquad \text{LCB}(D_{1:n}; \alpha_{m,j}) = 2 \sup\{m \in (0,1] : W_n(m) \ge 1/\alpha_{m,j}\} - 1.$$
+       Because $1 - u + u X_i / m \ge 1 - u > 0$ is strictly decreasing in $m$, permutation-invariant, and satisfies $\mathbb{E}[W_n(\mu)] \le 1$ whenever $\mathbb{E}[X] \le \mu$, Markov/Ville guarantees $\mathbb{P}(\text{LCB} > \mathbb{E}[D]) \le \alpha_{m,j}$ **non-asymptotically for every distribution on $[-1,1]$ and every $n \ge 1$**. Under zero nominal change ($D \equiv 0$, $\alpha = 0.025$), this reduces the required sample count for $\delta_g = 0.02$ from `18,445` (Hoeffding) to `~300`, while also providing sharp power for realistic `+0.05` target utility gains and crash-avoidance tails.
+     - `hoeffding_lcb` remains exported as an immutable reference option (`bound="hoeffding"` at gate construction; never switched post-hoc).
+3. **Validation Provenance & Re-Evaluation on Withdrawal** *(amended v2 — `P0-R2-01`)*:
+   - Every validation stream ID used in `commit()` (`group_deltas`, `target_deltas`) is persisted as a typed `val` evidence node (`kind="val"`) linked to `cert:<support_id>`, alongside the stored per-stream delta ledger for that certificate.
+   - Calling `invalidate(val_id)` marks `val_id` revoked, removes it from every dependent certificate's validation ledger, and **re-evaluates all affected LCB bounds** on surviving validation samples! If any bound fails (or sample count drops below minimum), the affected `cert:<support_id>` and ALL its descendants are immediately revoked!
+4. **Raw Observation Persistence, Explicit Rebuild & Rollback High-Water Qualification** *(amended v2 — `P0-R2-02`)*:
+   - Store raw support observation traces separately (`raw_traces[support_id]`) from derived `law/memo/cert` artifacts; revoking `obs_1` invalidates derived artifacts depending on `obs_1` WITHOUT deleting unaffected raw trace `obs_2`!
+   - Provide explicit `rebuild_from_surviving()` to reconstruct candidate hypotheses from retained unaffected raw observations; rebuilt proposals start strictly as `provisional` and require **fresh independent validation** (never auto-restoring revoked certificates!).
+   - Record each committed proposal's verified witness predicates. On revocation/rollback, check whether the latest surviving ancestor dominates the irreversible high-water `gate.baseline`. If it does, restore it as `qualified`; if not (e.g., only the revoked descendant achieved a mastered witness bit), mark the restored policy explicitly as **`degraded_fallback` (uncertified)** while retaining the full `gate.baseline` obligation!
 
 ---
 
-## P0-07 — Blind Discovery Custody, Primary Endpoints & Statistical Units
-1. **Primary Endpoints**: For utility $U \in [0, 1]$ ($U = 0$ on any collision or hard rule violation; normalized capped progress otherwise) comparing Hegel ($H$) against frozen strongest non-structural baseline ($F$):
-   $$\Delta_{\text{total}} = \mathbb{E}[U_{H,1} - U_{F,1}], \qquad \Delta_{\text{learn}} = \mathbb{E}\big[(U_{H,1} - U_{H,0}) - (U_{F,1} - U_{F,0})\big]$$
-   evaluated hierarchically: (1) safety non-regression bound, (2) $\Delta_{\text{total}}$ LCB, (3) $\Delta_{\text{learn}}$ LCB, (4) ablations.
-2. **Independent Statistical Unit**: Full memory-reset continual stream stratified by base seed, traffic seed, and mechanism family (NEVER frames!).
-3. **Blind Family Custody**: `circle` is fixed as Dev positive control only; `ellipse_aniso`, `lon_priority`, and non-standard hidden shifts remain sealed until Stage 1C Confirmation.
+## P0-07 — Primary Endpoints, Continual Withdrawal Estimand & Statistical Units
+1. **Transfer Endpoints**: $\Delta_{\text{total}} = \mathbb{E}[U_{H,1} - U_{F,1}]$, $\Delta_{\text{learn}} = \mathbb{E}[(U_{H,1}-U_{H,0})-(U_{F,1}-U_{F,0})]$.
+2. **Continual Withdrawal Estimand** *(added v2 — Round 2 `Q2`)*:
+   $$\Delta_{\text{withdraw}} = \mathbb{E}\big[(U_{H,1} - U_{F,1}) - (U_{H,0} - U_{F,0})\big]$$
+   where $r=1$ is timely source correction and $r=0$ is delayed correction on matched exogenous tapes within each independent memory-reset stream. All clones of a stream count as **one independent statistical unit**. Never filter primary endpoints to branched-only or committed-only streams!
 
 ---
 
-## P0-08 — Verified SUMO (`libsumo 1.27.1`) Adapter Contract & External Validation Scope
-Grounded directly in `scout_sumo_interface_report.md`:
-1. **Verified Environment**: `/usr/bin/python3` (3.10.12) with `SUMO_HOME=/usr/share/sumo`, `PYTHONPATH=/usr/share/sumo/tools`, `libsumo 1.27.1`, `Torch 2.8.0+cu128 (CUDA)`.
-2. **Mandatory CLI Flags & Control Mode**:
-   - `--step-length 0.1 --no-warnings --no-step-log --duration-log.disable --collision.action warn --collision.check-junctions true --collision.mingap-factor 0 --time-to-teleport -1`
-   - Explicit `speedMode = 96` (full speed-check disable per SUMO 1.27.1 `MSVehicle.cpp`, logged alongside `laneChangeMode = 0`) with explicit adapter-level acceleration clamping (`[-6.0, +3.0] m/s²`), discrete lane-change acknowledgment logging, and explicit departure-blocked classification.
-3. **Exact Ground-Truth Event Telemetry**:
-   - Physical collision: `simulation.getCollisions()` + `getCollidingVehiclesIDList()`, absorbing termination on first ego collision.
-   - Red-light violation: external->internal lane entry matched via `trafficlight.getControlledLinks()` against **post-step** `getRedYellowGreenState(tls)[link] == "r"` (catching yellow->red transitions).
-   - Gap-corrected longitudinal TTC: `gap_m = reported_gap + vehicle.getMinGap(follower)`, `ttc = gap_m / closing_speed` (no pseudo lateral jerk on 1-tick discrete lane changes!).
-   - Fresh-rerun determinism: never rely on `SaveAndLoad` for counterfactual replay; always rerun from fixed seed/network/begin-time (`25200` for `cologne8`).
-4. **Honest Scope Labeling**: Adapter-injected lag/traction shifts test **cross-network & traffic-interaction transfer**; independent external physical/behavioral validation additionally requires **SUMO-native traffic/signal shifts** (aggressive non-yielding social drivers `lcAssertive`/`impatience` + signal timing shifts). Custom composite score is strictly labeled `CustomClosedLoopScore` (never NAVSIM `EPDMS`).
+## P0-08 — Verified SUMO (`libsumo 1.27.1`) Adapter & Cross-Backend Conformance
+1. Preserves all verified Stage 1A telemetry invariants (`speedMode=96`, `laneChangeMode=0`, `--collision.action warn --collision.mingap-factor 0`, multi-connector post-step red-entry detection, evaluator-side `_evaluation_margins()` with reciprocal `getLeader`, `getDrivingDistance` zero-clipping guard, multi-connector pending target-lane reachability, speed-adaptive `max(200 m, 5v)` lookup, `closing > 0.0`, collision `clearance = TTC = 0.0`).
+2. **Cross-Backend Conformance** *(amended v2 — `P1-05`, `P1-06`)*:
+   - Configurable `HEGEL_SUMO_CFG` env var / portable Cologne8 fallback alongside local path.
+   - `SumoEvalTruth.to_contract_dict()` sets `valid_trial = not self.departure_blocked` (prohibiting blocked departures from earning infinite-margin witness credit!).
+   - `SumoObservation.to_contract_dict(receipts=...)` emits a 7-entry cross-backend `valid_action_mask` aligned with `bicycle2d`'s 7 modes (`hold`, `mild_brake`, `hard_brake`, `left`, `right`, `brake_left`, `brake_right`), propagates `next_tls`, `lane_max_speed_mps`, fixed-role neighbor kinematics, and typed `CommandReceipt`s (`CrossBackendAction` with `duration_s = DT = 0.1`), and provides a clean `action_to_sumo(CrossBackendAction) -> SumoAction` mapper so Stage 1A controllers run cleanly on converted SUMO observations without vacuous `undecidable` fallback!

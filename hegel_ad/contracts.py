@@ -83,6 +83,8 @@ class ObservationPacket(_Message):
     lane_bounds: tuple[float, float] = (-5.55, 5.55)
     valid_action_mask: tuple[bool, ...] = (True,) * 7
     receipts: tuple[CommandReceipt, ...] = ()
+    lane_max_speed_mps: float = 18.0
+    next_tls: tuple[bool, float, str] = (False, 0.0, "")
 
     @property
     def ego(self) -> tuple[float, ...]:
@@ -103,6 +105,15 @@ class ObservationPacket(_Message):
             _require(receipt.t <= self.t and
                      (receipt.effective_t is None or receipt.effective_t <= self.t),
                      "unarrived receipt")
+        _require(_number(self.lane_max_speed_mps) and self.lane_max_speed_mps > 0,
+                 "invalid lane speed limit")
+        _require(type(self.next_tls) is tuple and len(self.next_tls) == 3
+                 and type(self.next_tls[0]) is bool
+                 and _number(self.next_tls[1]) and self.next_tls[1] >= 0
+                 and type(self.next_tls[2]) is str
+                 and (self.next_tls == (False, 0.0, "") if not self.next_tls[0]
+                      else (len(self.next_tls[2]) == 1 and self.next_tls[2] in "rygGuOos")),
+                 "invalid signal state")
 
 
 def validate_observation_packet(packet) -> ObservationPacket:
@@ -143,7 +154,8 @@ class EvidenceNode(_Message):
 
     def __post_init__(self):
         _require(type(self.node_id) is str and bool(self.node_id)
-                 and self.kind in ("obs", "law", "memo", "cert") and _tick(self.valid_from_t)
+                 and self.kind in ("obs", "val", "law", "memo", "cert", "sensor_cal")
+                 and _tick(self.valid_from_t)
                  and type(self.provenance_ids) is tuple
                  and all(type(p) is str and p for p in self.provenance_ids)
                  and self.status in ("active", "provisional", "revoked"), "invalid evidence")
@@ -191,10 +203,13 @@ class EvalTruthRecord(_Message):
     t_last: int | None
     wrong_way: bool = False
     red_light_violation: bool = False
+    valid_trial: bool = True
 
     def __post_init__(self):
         violations = (self.contact, self.drivable_area_violation, self.wrong_way,
                       self.red_light_violation)
-        _require(all(type(v) is bool for v in violations), "hard violations must be boolean")
-        _require(0 <= self.utility_u <= 1 and (not any(violations) or self.utility_u == 0),
+        _require(all(type(v) is bool for v in violations) and type(self.valid_trial) is bool,
+                 "hard violations and valid_trial must be boolean")
+        _require(0 <= self.utility_u <= 1
+                 and ((self.valid_trial and not any(violations)) or self.utility_u == 0),
                  "invalid utility")
