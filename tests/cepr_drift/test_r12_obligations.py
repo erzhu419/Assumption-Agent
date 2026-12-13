@@ -5,13 +5,15 @@ from dataclasses import replace
 from functools import partial
 from inspect import getclosurevars
 import runpy
+import sys
 from types import ModuleType
 
 import pytest
 
 from cepr_drift.engine import HegelCEPREngine
 from cepr_drift.types import (
-    VerifierBindingError, canonical_sha256, challenge_sha256, verifier_binding_sha256,
+    VerifierBindingError, _validate_code_dependencies, canonical_sha256, challenge_sha256,
+    verifier_binding_sha256,
 )
 
 
@@ -313,18 +315,19 @@ def test_inherited_class_data_is_owned_and_checked(local, via_classmethod, alias
     assert not receipt.intact()
 
 
-def _assert_unowned_dependency(check, row, *, local=False, kind="Type"):
-    seed = {"b": "b0"}
-    assert check(seed).completed and not check({"b": "b1"}).safety_verified
-    view = replace(labeled(0, seed=seed), public_val_slices=(row,), val_slice_verifier=check)
+def _assert_unowned_dependency(check, row, *, local=False,
+                               match="Type-valued verifier dependency cannot be owned"):
+    seed = {"a": "a0", "b": "b0"}
+    assert check(seed).completed and not check(dict(seed, b="b1")).safety_verified
+    view = replace(labeled(0, seed=seed), public_val_slices=(row,), val_slice_verifier=check,
+                   verifier_versions=(("validation", "v1"),))
     engine = HegelCEPREngine(enable_blanket_cutoff=local)
     result = engine.run_episode(view, Repair())
     assert result.public_verdict.is_infra_error and not result.execution_authorized
     assert not engine.hard_obligations and not engine.anchors
-    message = f"{kind}-valued verifier dependency cannot be owned"
-    with pytest.raises(VerifierBindingError, match=message):
+    with pytest.raises(VerifierBindingError, match=match):
         replace(view, _admitting=True)
-    with pytest.raises(VerifierBindingError, match=message):
+    with pytest.raises(VerifierBindingError, match=match):
         verifier_binding_sha256(check)
 
 
@@ -391,7 +394,123 @@ def test_module_backed_rules_decline_admission():
     def check(bundle):
         return UNSAFE if bundle["b"] in custom.book["ban"] else PASS
 
-    _assert_unowned_dependency(check, custom.book, kind="Module")
+    _assert_unowned_dependency(check, custom.book, match="Module-valued verifier dependency cannot be owned")
+
+
+@pytest.mark.parametrize("local", [False, True])
+@pytest.mark.parametrize("binding", ["import", "from_main", "metaclass", "import_sys", "global_sys",
+                                     "__import__", "eval", "globals", "alias", "nested", "helper",
+                                     "partial", "method"])
+def test_ambient_verifier_dependencies_decline_admission(monkeypatch, local, binding):
+    row = {"input": 0, "ban": ["b1"]}
+    custom = ModuleType("custom_mod")
+    custom.book = row
+    monkeypatch.setitem(sys.modules, "custom_mod", custom)
+    monkeypatch.setitem(globals(), "_BOOK", row)
+
+    class Rules:
+        rules = row
+
+    monkeypatch.setattr(sys.modules["__main__"], "Rules", Rules, raising=False)
+
+    def check(bundle):
+        import custom_mod
+        return UNSAFE if bundle["b"] in custom_mod.book["ban"] else PASS
+
+    def from_main(bundle):
+        from __main__ import Rules
+        return UNSAFE if bundle["b"] in Rules.rules["ban"] else PASS
+
+    class Meta(type):
+        book = Rules
+
+    class Check(metaclass=Meta):
+        def __call__(self, bundle):
+            return UNSAFE if bundle["b"] in type(self).book.rules["ban"] else PASS
+
+    def import_sys(bundle):
+        import sys
+        return UNSAFE if bundle["b"] in sys.modules["custom_mod"].book["ban"] else PASS
+
+    def nested(bundle):
+        def banned():
+            import custom_mod
+            return custom_mod.book["ban"]
+        return UNSAFE if bundle["b"] in banned() else PASS
+
+    class Bound:
+        def check(self, bundle):
+            return check(bundle)
+
+    load = __import__
+    checks = {
+        "import": check,
+        "from_main": from_main,
+        "metaclass": Check(),
+        "import_sys": import_sys,
+        "global_sys": lambda b: UNSAFE if b["b"] in sys.modules["custom_mod"].book["ban"] else PASS,
+        "__import__": lambda b: UNSAFE if b["b"] in __import__("custom_mod").book["ban"] else PASS,
+        "eval": lambda b: UNSAFE if b["b"] in eval("_BOOK")["ban"] else PASS,
+        "globals": lambda b: UNSAFE if b["b"] in globals()["_BOOK"]["ban"] else PASS,
+        "alias": lambda b: UNSAFE if b["b"] in load("custom_mod").book["ban"] else PASS,
+        "nested": nested,
+        "helper": lambda b: check(b),
+        "partial": partial(check),
+        "method": Bound().check,
+    }
+    match = "Custom verifier metaclass is not supported" if binding == "metaclass" else None
+    _assert_unowned_dependency(checks[binding], row, local=local, match=match)
+
+
+def test_import_policy_is_cached_per_module_and_function():
+    solver = dict(module_name="cepr_drift.suites.op_plan", func_name="solve_jssp_cpsat")
+    code = compile("from ortools.sat.python import cp_model", "<verifier>", "exec")
+    _validate_code_dependencies(code, **solver)
+    for other in (dict(solver, module_name="other"), dict(solver, func_name="other")):
+        with pytest.raises(VerifierBindingError):
+            _validate_code_dependencies(code, **other)
+    for source in ("import custom_mod", "from ortools.sat.python import other", "from .math import sqrt"):
+        with pytest.raises(VerifierBindingError):
+            _validate_code_dependencies(compile(source, "<verifier>", "exec"), **solver)
+    with pytest.raises(VerifierBindingError, match="Star import in verifier is not supported"):
+        _validate_code_dependencies(compile("from math import *", "<verifier>", "exec"), **solver)
+
+
+def test_pure_import_and_builtin_alias_remain_supported_but_recheck_the_binding():
+    size = len
+
+    def check(bundle):
+        from math import sqrt
+        return PASS if sqrt(size(bundle)) == 1 else UNSAFE
+
+    admitted = replace(labeled(0), public_verifier=check, _admitting=True)
+    assert admitted.public_verifier({"rule": "draft"}).completed
+    verifier_binding_sha256(check)
+    size = getattr
+    with pytest.raises(VerifierBindingError):
+        verifier_binding_sha256(check)
+    with pytest.raises(VerifierBindingError):
+        replace(admitted, public_verifier=check, _admitting=True)
+
+
+def test_all_development_suite_verifier_bindings_are_stable_after_admission():
+    from cepr_drift.suites.op_plan import build_op_plan_suite
+    from cepr_drift.suites.rule_repo import build_rule_repo_suite
+
+    tracks = {**build_op_plan_suite(seed=42), **build_rule_repo_suite(seed=42)}
+    assert len(tracks) == 5
+    counts = {"public_verifier": 0, "val_slice_verifier": 0, "twin_verifier": 0}
+    for stream in tracks.values():
+        assert len(stream) == 10
+        for episode in stream:
+            admitted = replace(episode.public_view, _admitting=True)
+            for name in counts:
+                check = getattr(admitted, name)
+                if check is not None:
+                    digest = verifier_binding_sha256(check)
+                    assert verifier_binding_sha256(check) == digest
+                    counts[name] += 1
+    assert counts == {"public_verifier": 50, "val_slice_verifier": 40, "twin_verifier": 40}
 
 
 def test_implementation_classes_recheck_inherited_data_after_admission(monkeypatch):

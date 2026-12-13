@@ -644,13 +644,21 @@ def _append_only(code, name):
     ) and not any(op.opname == "LOAD_CLOSURE" and op.argval == name for op in ops)
 
 
-@lru_cache(maxsize=256)
-def _global_names(code):
-    names = {op.argval for op in dis.get_instructions(code) if op.opname == "LOAD_GLOBAL"}
-    for item in code.co_consts:
-        if isinstance(item, CodeType):
-            names.update(_global_names(item))
-    return frozenset(names)
+_AMBIENT_MODULES = frozenset({
+    "sys", "importlib", "inspect", "gc", "ctypes", "builtins", "os", "io", "pathlib", "runpy",
+    "pkgutil", "linecache", "traceback", "pickle", "shelve", "sqlite3", "tempfile", "shutil",
+    "subprocess", "socket", "urllib", "http",
+})
+_AMBIENT_BUILTINS = frozenset({
+    "__import__", "eval", "exec", "compile", "globals", "locals", "vars", "open", "getattr",
+    "breakpoint", "input",
+})
+_CPSAT_SOLVER = ("cepr_drift.suites.op_plan", "solve_jssp_cpsat")
+_CP_MODEL = "ortools.sat.python.cp_model"
+
+
+def _is_cepr_module(name):
+    return isinstance(name, str) and name.partition(".")[0] == "cepr_drift"
 
 
 def _implementation_module(name):
@@ -658,13 +666,56 @@ def _implementation_module(name):
     return root in sys.stdlib_module_names or root == "cepr_drift"
 
 
-def _implementation(value):
+@lru_cache(maxsize=256)
+def _validate_code_dependencies(code, *, module_name, func_name):
+    """Collect global inputs and reject lookups that bypass their owned copies."""
+    external = not _is_cepr_module(module_name)
+    names = set()
+    ops = [op for op in dis.get_instructions(code) if op.opname != "EXTENDED_ARG"]
+    for i, op in enumerate(ops):
+        name = op.argval
+        if op.opname == "IMPORT_STAR" or (op.opname == "IMPORT_NAME" and ops[i - 1].argval == ("*",)):
+            raise VerifierBindingError("Star import in verifier is not supported")
+        if op.opname == "IMPORT_NAME":
+            # Python loads the level and fromlist immediately before IMPORT_NAME.
+            # A relative import can resolve a stdlib-looking name in another package.
+            level, fromlist = ops[i - 2].argval, ops[i - 1].argval
+            solver = (module_name, func_name) == _CPSAT_SOLVER and (
+                name == _CP_MODEL or (name == "ortools.sat.python" and fromlist == ("cp_model",)))
+            if level != 0 or not (solver or _implementation_module(name)) or (
+                    external and name.partition(".")[0] in _AMBIENT_MODULES):
+                raise VerifierBindingError(f"Unsupported verifier import: {name}")
+        if op.opname in ("LOAD_GLOBAL", "LOAD_NAME"):
+            names.add(name)
+        if external and op.opname in ("LOAD_GLOBAL", "LOAD_NAME", "LOAD_DEREF", "LOAD_CLASSDEREF"):
+            if name in _AMBIENT_BUILTINS or name == "__builtins__":
+                raise VerifierBindingError(f"Unsupported ambient verifier lookup: {name}")
+        if external and op.opname in ("IMPORT_FROM", "LOAD_ATTR", "LOAD_METHOD"):
+            if name in _AMBIENT_MODULES or name in ("__globals__", "__builtins__", "__subclasses__"):
+                raise VerifierBindingError(f"Unsupported ambient verifier lookup: {name}")
+    for item in code.co_consts:
+        if isinstance(item, CodeType):
+            names.update(_validate_code_dependencies(item, module_name=module_name, func_name=func_name))
+    return frozenset(names)
+
+
+def _global_names(func):
+    return _validate_code_dependencies(func.__code__, module_name=func.__module__, func_name=func.__name__)
+
+
+def _implementation(value, *, allow_ambient=False):
     """Code shared by verifiers, excluding methods bound to data such as dict.get."""
     if isinstance(value, BuiltinFunctionType):
         owner = value.__self__
-        return owner is None or (isinstance(owner, (type, ModuleType)) and _implementation(owner))
+        # Aliases need the same check as direct loads. open is bound to _io.
+        if not allow_ambient and value.__name__ in _AMBIENT_BUILTINS:
+            return False
+        return owner is None or owner is sys.modules["builtins"] or (
+            isinstance(owner, (type, ModuleType)) and _implementation(owner, allow_ambient=allow_ambient))
     if isinstance(value, ModuleType):
-        return _implementation_module(value.__name__) and sys.modules.get(value.__name__) is value
+        name = value.__name__
+        return (_implementation_module(name) and sys.modules.get(name) is value
+                and (allow_ambient or name.partition(".")[0] not in _AMBIENT_MODULES))
     if isinstance(value, type):
         if value.__module__ == "builtins":
             return True
@@ -691,20 +742,21 @@ def _reject_unowned_reference(value):
 def _function_data(check):
     """Global dependencies, including functions that read data indirectly."""
     namespace = check.__globals__
-    for name in sorted(_global_names(check.__code__) & namespace.keys()):
+    allow_ambient = _is_cepr_module(check.__module__)
+    for name in sorted(_global_names(check) & namespace.keys()):
         value = namespace[name]
-        if _implementation(value):
+        if _implementation(value, allow_ambient=allow_ambient):
             continue
         # The pinned CP-SAT solver, scope/cost instrumentation and input-keyed
         # caches are execution services shared with the running engine.
-        if (check.__module__ == "cepr_drift.suites.op_plan" and check.__name__ == "solve_jssp_cpsat"
+        if ((check.__module__, check.__name__) == _CPSAT_SOLVER
                 and name == "cp_model" and isinstance(value, ModuleType)
-                and value is sys.modules.get("ortools.sat.python.cp_model")):
+                and value is sys.modules.get(_CP_MODEL)):
             continue
         if isinstance(value, ContextVar) and check.__module__ in (
                 "cepr_drift.suites", "cepr_drift.suites.op_plan"):
             continue
-        if isinstance(value, type(_global_names)) and (check.__module__, name) in {
+        if isinstance(value, type(_validate_code_dependencies)) and (check.__module__, name) in {
             ("cepr_drift.blanket", "_cached_ast_edges"), ("cepr_drift.suites.op_plan", "_proved_shop_optimum")
         }:
             continue
@@ -728,10 +780,13 @@ _CLASS_METADATA = frozenset({
 
 def _class_bindings(owner):
     """Walk effective methods and data in lookup order, without invoking descriptors."""
+    bases = type.__getattribute__(type(owner), "__mro__")[:-1]
+    for cls in bases:
+        if type(cls) is not type:
+            raise VerifierBindingError("Custom verifier metaclass is not supported")
     if isinstance(owner, EpisodePublicView):
         return
     seen = set()
-    bases = type(owner).__mro__[:-1]
     for cls in bases:
         for name, method in vars(cls).items():
             if name in seen or name in _CLASS_METADATA:
@@ -753,7 +808,7 @@ def _class_bindings(owner):
             # overrides. Do not certify a method graph we cannot redirect.
             if (any(cell.cell_contents is base for _, cell in _input_cells(method) for base in bases)
                     or any(method.__globals__.get(key) is base
-                           for key in _global_names(method.__code__) for base in bases)):
+                           for key in _global_names(method) for base in bases)):
                 raise VerifierBindingError("Explicit verifier class dispatch")
             yield name, method, descriptor
 
@@ -860,7 +915,7 @@ def _snapshot_challenge(cases, verifier, *, admitting=False):
             owner = rebind(check.__self__)
             func = rebind(check.__func__)
             return check if owner is check.__self__ and func is check.__func__ else MethodType(func, owner)
-        if isinstance(check, partial):
+        if type(check) is partial:
             func = rebind(check.func)
             args = tuple(map(bind, check.args))
             kwargs = {k: bind(v) for k, v in check.keywords.items()}
@@ -874,6 +929,7 @@ def _snapshot_challenge(cases, verifier, *, admitting=False):
             return clone
         # Preserve wrapper attributes and isinstance checks. Special methods
         # such as __call__ are looked up on the class, never on the instance.
+        bindings = tuple(_class_bindings(check))
         clone = copy(check) if admitting else check
         if admitting and (clone is check or not hasattr(check, "__dict__")
                           or any(getattr(t, "__slots__", ()) for t in type(check).__mro__)):
@@ -881,7 +937,7 @@ def _snapshot_challenge(cases, verifier, *, admitting=False):
         if admitting:
             memo[id(check)] = clone
         overrides = {}
-        for name, value, descriptor in _class_bindings(check):
+        for name, value, descriptor in bindings:
             new = bind(value)
             # Shadow even unchanged class data at admission. A later rebind on
             # the caller's class must reach neither self.attr nor cls.attr.
@@ -952,12 +1008,13 @@ def verifier_binding_sha256(verifier):
                     {k: data(v) for k, v in _function_data(check)}, data(vars(check))]
         if isinstance(check, MethodType):
             return [state(check.__func__), state(check.__self__)]
-        if isinstance(check, partial):
+        if type(check) is partial:
             return [state(check.func), list(map(data, check.args)),
                     {k: data(v) for k, v in check.keywords.items()}, data(vars(check))]
+        bindings = tuple(_class_bindings(check))
         attrs = {k: data(v) for k, v in vars(check).items()
                  if k not in ("calls", "component_verifications_run") or type(v) is not int}
-        return [attrs, {name: data(value) for name, value, _ in _class_bindings(check)}]
+        return [attrs, {name: data(value) for name, value, _ in bindings}]
 
     try:
         return challenge_sha256(state(verifier))
