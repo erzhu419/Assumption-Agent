@@ -415,9 +415,10 @@ def test_suite_reports_local_interaction_cost_savings_and_clean_returns(monkeypa
         assert scores["I_U"] + scores["I_cost_savings"] == pytest.approx(scores["I_VH"])
         for arm in ("full", "full_no_diag"):
             run = report["arms"][arm]
+            assert [row["llm_calls"] for row in run["episodes"][9:12]] == [0, 0, 0]
             assert run["phases"]["S4"]["R00"] == run["summary"]["R0"] == 1.0
     aggregate = result["aggregate"]
     assert aggregate["synergy"]["I_VH"]["mean"] > 20
     assert aggregate["S4"]["full"]["R00"] == {"mean": 1.0, "std": 0.0}
     assert aggregate["synergy_components"]["I_U"]["mean"] == pytest.approx(-0.5)
-    assert aggregate["synergy_components"]["I_cost_savings"]["mean"] == pytest.approx(21.05)
+    assert aggregate["synergy_components"]["I_cost_savings"]["mean"] == pytest.approx(21.25)

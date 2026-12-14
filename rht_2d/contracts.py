@@ -193,6 +193,38 @@ class DecisionLoss:
     unresolved: bool
 
 
+# Control validity and solver failures have independent lifetimes. In particular,
+# a new solver or action budget cannot erase a deployment's negative control.
+NegativeBridgeKey = tuple[str, str, int, str]
+PassiveFailureKey = tuple[str, str, tuple, tuple, str]
+
+
+@dataclass(frozen=True)
+class PassiveCandidate:
+    """A source artifact available for a trial without its original proof."""
+
+    code_digest: str
+    source_claim_id: str
+    predicate_digest: str
+    representation_version: int
+    protocol_version: int
+    source_scope: tuple
+    required_capabilities: frozenset[str]
+
+
+@dataclass
+class PassiveRecovery:
+    """Local support and repair budget for one passive input contract."""
+
+    negative_bridge_receipt: str
+    candidates: tuple[PassiveCandidate, ...]
+    active_digest: str | None
+    failed_digests: set[str]
+    repair_attempts: int = 0
+    production_support: tuple[str, ...] = ()
+    last_failure: PassiveFailureKey | None = None
+
+
 @dataclass(frozen=True)
 class ShadowRepresentationCandidate:
     """Frozen proposal. Only host replays can extend its validation record."""
