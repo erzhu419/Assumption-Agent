@@ -197,6 +197,33 @@ def test_proposer_pooled_env_and_ephemeral_flag_vs_legacy(tmp_path, monkeypatch)
         assert run.call_args.args[0] == legacy and run.call_args.kwargs["env"] == env
 
 
+def test_live_prompt_has_no_domain_formula_spoilers():
+    proposer = CodexCLIProposer(structured_output=True)
+    observation = "Active probing was spent even though partial_incidence_events covered all num_tasks"
+    hint = "refine predicate_code and solver_code to infer uniform relaxation shift"
+    with patch("rht_2d.llm.subprocess.run", return_value=SUCCESS) as run:
+        proposer.propose_hypotheses_and_inquiries({})
+        proposer.invent_probe_and_predicate({})
+        proposer.propose_horizontal_revision({})
+        proposer.abstract_diagonal_template({})
+        proposer.propose_horizontal_revision({"refinement_reason": f"{observation}; {hint}"})
+
+    prompts = [call.kwargs["input"] for call in run.call_args_list]
+    assert len(prompts) == 5
+    assert observation in prompts[-1]
+    for prompt in [llm._PROGRAM_REQUEST, *prompts]:
+        for spoiler in (
+            "total_deg - total_def", "(signal - rank) %", "(signal - calibration", "(signal - offset) %",
+            'len(e["actions"]) - relaxation', 'len(set(batch) & set(e["actions"]))',
+            "uniform relaxation", "uniform threshold relaxation",
+        ):
+            assert spoiler not in prompt
+        for contract in (
+            "replica.reset()", "ProbeResult", "prior_observations", "passive_decision", "action_budget >= 2",
+        ):
+            assert contract in prompt
+
+
 @pytest.mark.parametrize("method,extra_types", [
     ("propose_hypotheses_and_inquiries", {"hypotheses": "array", "inquiries": "array"}),
     ("invent_probe_and_predicate", {"explanation": "string"}),
