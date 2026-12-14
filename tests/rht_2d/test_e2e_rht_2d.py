@@ -308,6 +308,52 @@ class RevisingPredicate(ScriptedProposer):
         return programs
 
 
+def test_representation_refinement_upgrades_false_incomplete_predicate_after_paid_success():
+    class Strict(RevisingPredicate):
+        def invent_probe_and_predicate(self, bundle):
+            programs = super().invent_probe_and_predicate(bundle)
+            programs["probe_code"] = '''def run_probe(replica, context):
+    from itertools import combinations
+    public = context["public"]
+    rows = []
+    for batch in combinations(public["available_actions"], public["action_budget"]):
+        if rows:
+            replica.reset()
+        utility = replica.step_batch(batch).payload["utility"]
+        rows.append({"actions": batch, "utility": utility})
+    return {"resolved": True, "observations": rows}
+'''
+            return programs
+
+        def propose_horizontal_revision(self, bundle):
+            assert "refinement_reason" in bundle and "failure" not in bundle
+            assert bundle["prior_passed_count"] == 1
+            return super().propose_horizontal_revision(bundle)
+
+    arena = PublicArena(HyperProtoArena.build_standard_stream())
+    engine = RHT2DEngine(arena, mode="full_no_diag", proposer=Strict())
+    first = engine.run_episode("ep_00")
+    version = engine.graph.representation_version
+    with patch.object(arena, "evaluate_solver_replay", wraps=arena.evaluate_solver_replay) as replay:
+        paid = engine.run_episode("ep_05")
+    assert first["passed"] and paid["optimal"] and paid["probe_cost"] > 0
+    assert paid["calls"] == ["propose_horizontal_revision"] and paid["revision"] == "representation_refinement"
+    assert paid["G_tau"] == pytest.approx(paid["utility"] - paid["probe_cost"] - paid["llm_cost"])
+    assert not paid["counterexamples"] and not paid["withdrawals"] and not paid["diagnoses"]
+    assert engine._cases[-1].features["complete"] is False and engine._cases[-1].probes["observations"]
+    assert engine.graph.representation_version == version + 1
+    assert [call.args[0] for call in replay.call_args_list] == ["ep_05", "ep_00", "ep_00"]
+    assert all(call.args[2]["complete"] and call.args[3] == {} for call in replay.call_args_list)
+    assert all(r["passed"] for r in receipts(paid, "replay"))
+
+    cached = engine.run_episode("ep_06")
+    assert cached["optimal"] and cached["probe_cost"] == cached["llm_calls"] == 0
+    assert receipts(cached, "predicate")[0]["output"]["relaxation"] == 1
+    assert cached["solver_id"] != paid["solver_id"]
+    assert engine.graph.nodes[paid["solver_id"]].status == EvidenceStatus.SUPPORTED_IN_SCOPE
+    assert any(n.limiting_case_of == cached["solver_id"] for n in engine.graph.nodes.values())
+
+
 def test_lift_reextracts_committed_cases_and_transfers_only_the_upgraded_inquiry():
     arena = PublicArena(HyperProtoArena.build_standard_stream())
     proposer = RevisingPredicate()
@@ -656,6 +702,79 @@ def test_partial_cached_laws_survive_when_one_law_fails_solve():
     assert row["regret"] == 0 and not row["counterexamples"]
 
 
+def test_calibration_missing_ready_defaults_false_and_receives_passive_decision():
+    empty = '''def run_probe(replica, context):
+    if context["calibration"]:
+        replica.read_channel(context["channel_ids"][0])
+    return {"resolved": True, "calibration": {}}
+'''
+    fixed = '''def run_probe(replica, context):
+    signal = replica.read_channel(context["channel_ids"][0]).payload["encoded_signal"]
+    cal = {"signal": signal, "decision": context["passive_decision"]}
+    if "signal" in context["calibration"]:
+        cal["ready"] = True
+    return {"resolved": True, "calibration": cal}
+'''
+
+    class Repair(ScriptedProposer):
+        def invent_probe_and_predicate(self, bundle):
+            if "failed_probe" in bundle:
+                assert bundle["failed_probe"] == empty
+                assert bundle["probe_error"] == (
+                    "Optional calibration returned empty calibration without reading channels")
+                return {"probe_code": fixed, "predicate_code": "pass", "solver_code": "pass"}
+            return {**self.propose_hypotheses_and_inquiries(bundle), "probe_code": empty}
+
+    arena = PublicArena(HyperProtoArena.build_standard_stream())
+    engine = RHT2DEngine(arena, mode="full_no_diag", proposer=Repair())
+    first = engine.run_episode("ep_00")
+    assert first["optimal"] and first["calls"].count("invent_probe_and_predicate") == 2
+    noop, retry = receipts(first, "probe")
+    assert noop["passed"] and noop["cost"] == 0 and noop["output"]["calibration"] == {}
+    assert retry["passed"] and retry["cost"] > 0 and "ready" not in first["calibration"]
+    assert retry["output"]["calibration"]["decision"] == first["baseline_action"] == []
+    method = engine._methods[first["family_tag"]]
+    assert method.optional_calibrations_left == 1 and method.optional_calibration_attempts == 2
+    assert canonical_sha256(method.programs["predicate_code"]) == receipts(first, "predicate")[0]["code_digest"]
+    assert canonical_sha256(method.programs["solver_code"]) == receipts(first, "solve")[0]["code_digest"]
+
+    second = engine.run_episode("ep_01")
+    assert second["optimal"] and second["llm_calls"] == 0 and second["calibration"]["ready"] is True
+    cached, = receipts(second, "probe")
+    assert cached["passed"] and cached["cost"] > 0 and cached["code_digest"] == retry["code_digest"]
+    assert cached["output"]["calibration"]["decision"] == second["baseline_action"] == second["actions"]
+
+
+def test_transferred_new_family_runs_optional_calibration_without_scripted_key():
+    class OtherPredicate(ScriptedProposer):
+        def invent_probe_and_predicate(self, bundle):
+            programs = super().invent_probe_and_predicate(bundle)
+            for key in ("predicate_code", "probe_code"):
+                programs[key] = programs[key].replace("calibration_key", "visible_rank")
+            return programs
+
+        def abstract_diagonal_template(self, bundle):
+            return bundle["programs"]
+
+    arena = PublicArena(HyperProtoArena.build_standard_stream())
+    engine = RHT2DEngine(arena, proposer=OtherPredicate())
+    engine.run_episode("ep_00")
+    alpha = engine.run_episode("ep_01")
+    first, second = [engine.run_episode(key) for key in ("ep_15", "ep_16")]
+    assert alpha["calibration"]["ready"] and first["diagonal_transfer"]
+    assert first["family_tag"] == second["family_tag"] == "fam_beta"
+    assert [r["passed"] for r in receipts(first, "canary")] == [True]
+    assert [r["passed"] for r in receipts(first, "bridge_check")] == [True]
+    assert not receipts(second, "canary")
+    for row, ready in ((first, False), (second, True)):
+        assert row["optimal"] and row["llm_calls"] == 0 and row["bridge_consistent"] is True
+        assert "calibration_key" not in receipts(row, "predicate")[0]["output"]
+        probe, = receipts(row, "probe")
+        assert probe["passed"] and probe["cost"] > 0
+        assert probe["output"]["calibration"] == row["calibration"]
+        assert row["calibration"]["ready"] is ready
+
+
 def test_visible_channel_calibration_does_not_require_a_specific_predicate_key():
     class OtherPredicate(ScriptedProposer):
         def invent_probe_and_predicate(self, bundle):
@@ -860,6 +979,57 @@ def test_failing_probe_retry_is_bounded_by_remaining_replica_budget(budget, atte
     assert "probe_code" not in cached.programs
     assert canonical_sha256(cached.failed_probe_code) == receipts(row, "probe")[-1]["code_digest"]
     assert cached.probe_error == row["probe_errors"][-1]
+
+
+@pytest.mark.parametrize(("budget", "attempts", "edge"), [(2.09, 1, "bd"), (2.10, 2, "bd"), (2.10, 2, "ab")])
+def test_probe_retry_passes_prior_observations_and_avoids_duplicate_batches(budget, attempts, edge):
+    first = [{"actions": list(pair), "utility": float(pair == edge)} for pair in ("ab", "ac", "ad", "bc")]
+    retries = []
+
+    class ContinueSearch(ScriptedProposer):
+        def invent_probe_and_predicate(self, bundle):
+            programs = self.propose_hypotheses_and_inquiries(bundle)
+            retry = "failed_probe" in bundle
+            if retry:
+                retries.append(bundle.get("prior_observations"))
+            programs["probe_code"] = f'''def run_probe(replica, context):
+    from itertools import combinations
+    prior = context.get("prior_observations", [])
+    seen = {{tuple(row["actions"]) for row in prior}}
+    observations = []
+    for batch in combinations(context["public"]["available_actions"], 2):
+        if batch in seen:
+            continue
+        if prior or observations:
+            replica.reset()
+        utility = replica.step_batch(batch).payload["utility"]
+        observations.append({{"actions": batch, "utility": utility}})
+        if len(observations) == {1 if retry else 4}:
+            break
+    return {{"resolved": utility > 0, "observations": observations, "prior": prior}}
+'''
+            return programs
+
+    # Canary, four batches and three resets leave 0.59 or 0.60.
+    spec = HyperEpisodeSpec("hidden", 0, "family", tuple("abcd"), 2, budget,
+                            [HyperTask("edge", frozenset(edge), 2)], hidden_edge_mask=frozenset({"edge"}))
+    arena = PublicArena(HyperProtoArena([spec]))
+    engine = RHT2DEngine(arena, mode="full_no_diag", proposer=ContinueSearch())
+    row = engine.run_episode("hidden")
+    probes = receipts(row, "probe")
+    assert len(probes) == row["calls"].count("invent_probe_and_predicate") == attempts
+    assert all(engine.ledger.verify(r["sha256"]) for r in probes)
+    assert probes[0]["output"]["observations"] == first
+    history = arena.open_replica("hidden").inspect_state()["history"]
+    batches = [entry["args"] for entry in history if entry["method"] == "step_batch"]
+    assert batches == [item["actions"] for item in first] + ([["b", "d"]] if attempts == 2 else [])
+    assert row["probe_cost"] == pytest.approx(1.50 if attempts == 1 else 1.80)
+    if attempts == 2:
+        assert retries == [first] and probes[1]["output"]["prior"] == first
+        assert engine._cases[-1].probes["observations"] == first + probes[1]["output"]["observations"]
+        assert row["optimal"] and row["actions"] == list(edge)
+    else:
+        assert not retries and row["abstained"] and not arena.committed
 
 
 class InconclusiveProbe(ScriptedProposer):

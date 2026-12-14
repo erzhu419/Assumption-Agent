@@ -215,7 +215,7 @@ class LLMProposer(ABC):
 
     @abstractmethod
     def propose_horizontal_revision(self, failure_bundle: dict) -> dict:
-        """Generalize a failed law while retaining verified special cases."""
+        """Repair or refine a law while retaining verified special cases."""
 
     @abstractmethod
     def abstract_diagonal_template(self, success_trace: dict) -> dict:
@@ -321,55 +321,89 @@ replica.read_channel(channel_id) returns a channel ID and signal. For the schema
 {"channel_id": str, "signal": ...}, the signal field may be named "encoded_signal".
 Use payload.get("signal", payload.get("encoded_signal")).
 
-Probe economics
-Maximize net payoff G_tau = utility - probe_cost - llm_cost. Typical costs are
-~0.15 for read_channel(ch), ~0.25 for step_batch(actions) and ~0.05 for reset().
-Stay within probe_budget and avoid exhaustive search.
+Passive inference and decision
+predicate_code defines extract_features(public) returning a dict. Test a uniform
+threshold relaxation using collections.Counter and these public quantities:
+    coarse = public["coarse_features"]
+    events = public["raw_passive_log"].get("partial_incidence_events", [])
+    total_deg = sum(coarse["degree"].values())
+    total_def = sum(int(d) * c for d, c in coarse["deficit_histogram"].items())
+    n = coarse["num_tasks"]
+    complete = False
+    if n > 0 and total_deg >= total_def and (total_deg - total_def) % n == 0:
+        shift = (total_deg - total_def) // n
+        expected = Counter({int(d): c for d, c in coarse["deficit_histogram"].items()})
+        complete = len(events) == n and Counter(len(e["actions"]) - shift for e in events) == expected
+When complete, include {"complete": True, "relaxation": shift} even for nonzero
+shifts. Otherwise include {"complete": False}. Count repeated action sets separately.
 
-On visible controls, read numeric channels from context["channel_ids"] on a
-trusted replica. Use a consistent candidate order. Across at least two visible
-examples with distinct winners, test whether each reading minus the winning
-candidate's index is constant, directly or modulo the candidate count. Return
-the updated context["calibration"] for reuse within the family. Set
-calibration["ready"] = True only if exactly one channel passes this test.
-When context["features"]["complete"] is true and there are no rivals, return
-"resolved": true without batch probes.
+solver_code defines solve(public, features, probe_results) returning a list of
+exactly k = public["action_budget"] distinct strings from public["available_actions"].
+Use verified best_actions or the highest-utility measured batch when available.
+With complete features and no active observations overriding them, score EVERY
+batch in itertools.combinations(public["available_actions"], k) for arbitrary
+k >= 2, including k == 3. Using relaxation = features["relaxation"], maximize
+    sum(len(set(batch) & set(e["actions"])) >= len(e["actions"]) - relaxation for e in events)
+Return the first maximizer as a list. On partial evidence without measurements,
+use a conservative passive estimate.
 
-When context["features"]["complete"] is false (hidden or partial log) or rivals
-disagree, use calibrated readings to narrow candidates if calibration.get("ready").
-If calibration is not ready or readings do not identify a unique optimal batch,
-ALWAYS test 3–4 distinct candidate batches via replica.step_batch(batch) instead
-of returning observations=[]. Test rivals first. Before each independent trial,
-call replica.reset() if replica.inspect_state()["selected_actions"] is non-empty.
-Stop early ONLY when a measured batch reaches the utility upper bound inferred
-from public evidence or replica.remaining_budget < 0.30. Never assume a fixed bound.
-
-Program interfaces
-predicate_code defines extract_features(public) returning a dict including
-"complete": bool. Infer a uniform threshold relaxation shift from degree and
-deficit_histogram. When partial_incidence_events covers all num_tasks distinct
-tasks and the shifted event lengths match deficit_histogram, set "complete": true.
+Active inquiry
+bridge_code defines check_bridge(replica, payload) returning
+bool(payload.get("bridge_consistent", False)). If false, use only passive evidence
+and never trust replica readings.
 probe_code defines run_probe(replica, context). context contains public, features,
-bridge_consistent, channel_ids, probe_budget (remaining), calibration, suffix,
-rivals and template. context["rivals"] is a list (empty [] when none).
-context["calibration"] is a dict. Return a dict of the form
+bridge_consistent, channel_ids, probe_budget (remaining), calibration (dict),
+passive_decision, prior_observations, suffix, rivals (list, [] when none) and
+template. Return a dict of the form
 {"resolved": bool, "observations": [{"actions": list[str], "utility": float}, ...],
-"best_actions": list[str] | None, "calibration": dict}. Record each measured
-batch in observations. When probing stops, if the best observed batch has
-utility > 0, set "resolved": true and return that batch in "best_actions".
-When supplied, use probe_error to repair failed_probe.
+"best_actions": list[str] | None, "calibration": dict}.
+Maximize G_tau = utility - probe_cost - llm_cost. Respect probe_budget and
+replica.remaining_budget. Allow 0.15 per read_channel, 0.25 per step_batch and
+0.05 per reset. Before each independent trial, including retries, reset if
+replica.inspect_state()["selected_actions"] is nonempty. Initialize seen with
+{frozenset(row["actions"]) for row in context["prior_observations"]} and add
+each tested set. Never repeat a seen batch, even in a different order.
+
+On a trusted replica, get public and features from context and use
+    from itertools import combinations
+    k = public["action_budget"]
+    order = list(combinations(public["available_actions"], 2))
+    count = len(order)
+    calibration = context["calibration"]
+1. When features["complete"] and bridge_consistent and not rivals, do NOT call
+step_batch. If not calibration.get("ready"), always learn a nonempty calibration.
+Use pair = tuple(sorted(context["passive_decision"])) if it has length 2, else
+compute the best passive pair by the same score. Use rank = order.index(pair)
+(match by set if public order differs). For EVERY ch in context["channel_ids"],
+call replica.read_channel(ch) and set offsets[ch] = (signal - rank) % count.
+Compare with the previous calibration before replacing it. For equal counts
+and two distinct ranks, if exactly one channel ch has the same offset off, set
+calibration = {"ready": True, "channel": ch, "offset": off, "count": count,
+"rank": rank, "offsets": offsets}. Otherwise save {"ready": False, "count": count,
+"rank": rank, "offsets": offsets}. Preserve an already ready calibration.
+Return {"resolved": True, "observations": [], "best_actions": None,
+"calibration": calibration}. Never return empty calibration on a visible control.
+
+2. On hidden or partial logs with k == 2, calibration.get("ready") and
+calibration.get("count") == count, read ONLY replica.read_channel(calibration["channel"]).
+Decode cand = list(order[(signal - calibration["offset"]) % count]).
+If unseen, verify with ONE replica.step_batch(cand). If utility > 0, immediately
+return {"resolved": True, "observations": [{"actions": cand, "utility": utility}],
+"best_actions": cand, "calibration": calibration}. Never trust an untested decode.
+
+3. Otherwise, including a nonpositive verification, test 3–4 distinct untested
+size-k batches with replica.step_batch(batch) as budget permits. Test rivals
+first and prefer disjoint pairs of unused actions when k == 2. Record every measured batch in
+observations. If the best utility > 0, set resolved=True and best_actions to
+that batch. Otherwise set resolved=False. Preserve calibration in the result.
+
+Repairs and revisions
+When supplied, use probe_error to repair failed_probe. On retry, use the
+supplied prior_observations to plan new trials and skip those sets at runtime.
 Use predicate_error to repair failed_predicate and solver_errors to repair
 failed_code. Fix the reported runtime or schema errors in the supplied programs.
 Use recent_counterexample and prior_failed_revisions when supplied. In that
 history, utility is from replay and penalty is from the original failed decision.
-solver_code defines solve(public, features, probe_results) returning a list of
-exactly public["action_budget"] distinct strings from public["available_actions"].
-Handle arbitrary public["action_budget"] >= 2.
-Use observations or best_actions from probe_results when available, otherwise
-fall back to features and raw_passive_log.
-bridge_code defines check_bridge(replica, payload) returning
-bool(payload.get("bridge_consistent", False)). If false, use only passive evidence
-for a conservative decision and never trust replica readings.
 For a revision include limiting_guard as a list of {field_name, op, value} on
 public or extracted features retaining the old law."""
 
@@ -544,12 +578,21 @@ class CodexCLIProposer(LLMProposer):
         )
 
     def propose_horizontal_revision(self, failure_bundle: dict) -> dict:
+        if failure_bundle.get("refinement_reason"):
+            goal = (
+                "This decision succeeded. Address refinement_reason while preserving the successful "
+                "decision and all previously passed cases. Do not invent a counterexample. "
+            )
+        else:
+            goal = (
+                "Inspect counterexample_summary (especially failed_actions, penalty, utility vs "
+                "max_possible_utility) and prior_failed_revisions. Your revised solver_code MUST change "
+                "the failing decision on this witness to achieve higher utility (and zero penalty) "
+                "while still preserving all previously passed cases. "
+            )
         return self._request(
             "Propose a revision retaining verified cases. Check bridge and scope before revising the law. "
-            "Inspect counterexample_summary (especially failed_actions, penalty, utility vs "
-            "max_possible_utility) and prior_failed_revisions; your revised solver_code MUST change the "
-            "failing decision on this witness to achieve higher utility (and zero penalty) while still "
-            "preserving all previously passed cases. "
+            f"{goal}"
             "When partial_incidence_events covers all num_tasks distinct tasks and deficit_histogram "
             "is consistent with a uniform relaxation of event lengths, update both predicate_code "
             "and solver_code. Set complete=True for consistent full coverage even under relaxation. "

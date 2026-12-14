@@ -75,7 +75,17 @@ class _Method:
     probe_error: str = ""
     failed_probe_code: str = ""  # Diagnostic only, never a runnable program.
     optional_calibrations_left: int = 2
+    optional_calibration_attempts: int = 4
     transferred: bool = False
+    defer_calibration: bool = False
+
+    def can_calibrate(self, view: EpisodePublicView) -> bool:
+        calibration = self.predicate.observation_map.calibration_params
+        return (self.optional_calibrations_left > 0 and self.optional_calibration_attempts > 0
+                and (not self.defer_calibration or self.probe is not None)
+                and not bool(calibration.get("ready", False))
+                and bool(view.context.get("channel_ids"))
+                and "read_channel" in self.programs.get("probe_code", ""))
 
 
 _Failure = tuple[EpistemicNode, ExecutionReceipt, BlanketSets]
@@ -98,6 +108,8 @@ class _Window:
     features: dict
     row: dict
     probes: dict = field(default_factory=dict)
+    prior_observations: list[dict] = field(default_factory=list)
+    observation_receipts: list[str] = field(default_factory=list)
     receipt: ExecutionReceipt | None = None
     trust: EpistemicNode | None = None
     method: _Method | None = None
@@ -165,6 +177,7 @@ class RHT2DEngine:
         self._bridge_failures: dict[tuple, _Failure] = {}
         self._failed_revisions: dict[tuple, list[dict]] = {}
         self._diagonal_abstract_attempts: dict[int, list[str]] = {}
+        self._rep_refine_attempts: set[int] = set()
 
     def run_episode(self, episode_id: str) -> dict:
         if not self.horizontal:
@@ -224,7 +237,8 @@ class RHT2DEngine:
             return {}
         bundle = {"public": w.public, "remaining_llm_calls": left, **context}
         if not isinstance(self.proposer, ScriptedProposer):
-            bundle = {k: (v if k == "public" else self._compact_for_prompt(v)) for k, v in bundle.items()}
+            bundle = {k: (v if k in ("public", "prior_observations") else self._compact_for_prompt(v))
+                      for k, v in bundle.items()}
         before = getattr(self.proposer, "call_count", 0)
         try:
             proposal = getattr(self.proposer, method)(deepcopy(bundle))
@@ -297,15 +311,15 @@ class RHT2DEngine:
             raise _Abstain("No new evidence for this inquiry")
         w.row["inquiries"].append(q.pop().payload["kind"])
 
-    def _transfer(self, w: _Window) -> dict:
+    def _transfer(self, w: _Window) -> DiagonalInquiryTemplate | None:
         if self.diagonal:
             for bridge in self.graph.bridges.values():
                 if (isinstance(bridge, DiagonalInquiryTemplate) and bridge.is_active(w.features)
                         and self._valid(w, self.graph.nodes[bridge.target_id], _TRIAL)):
                     w.row["diagonal_transfer"] = True
                     self._inquire(w, "diagonal_transfer", [bridge.bridge_id])
-                    return deepcopy(bridge.postcondition_contract["programs"])
-        return {}
+                    return bridge
+        return None
 
     @staticmethod
     def _features(view: EpisodePublicView, receipt: ExecutionReceipt) -> dict:
@@ -315,27 +329,33 @@ class RHT2DEngine:
                 "objective": view.task_view.goal_kind + "/" + view.task_view.target_metric,
                 "representation": receipt.code_digest}
 
-    def _method(self, w: _Window, *, blind=False, probe_error: str = "") -> _Method:
+    def _method(self, w: _Window, *, blind=False, probe_error: str = "", probe_only=False) -> _Method:
         method = w.method if blind else self._methods.get(w.view.family_tag)
+        transfer = None
         if blind:
             self._inquire(w, "InventProbe/InventPredicate", [method.predicate.node_id])
             failed = method.programs.get("probe_code") or method.failed_probe_code
             update = self._propose(w, "invent_probe_and_predicate", features=w.features,
                                    failed_probe=failed, probe_error=probe_error,
-                                   observations=w.probes)
+                                   observations=w.probes, prior_observations=w.prior_observations)
             if not update.get("probe_code") or update["probe_code"] == failed:
                 raise _Abstain("No distinguishing experiment proposed")
+            if probe_only:
+                update = {"probe_code": update["probe_code"]}
             programs = {**method.programs, **update}
             if programs["predicate_code"] == method.programs["predicate_code"]:
                 # Preserve the predicate's calibration, never the old probe's proof.
-                return _Method(programs, method.predicate, transferred=method.transferred)
+                return replace(method, programs=programs, probe=None, suffix=(),
+                               probe_error="", failed_probe_code="")
             method = None
         elif method and self._valid(w, method.predicate):
             programs = method.programs
         else:
             self._freeze(w)
-            programs = self._transfer(w)
-            if not programs:
+            transfer = self._transfer(w)
+            if transfer:
+                programs = deepcopy(transfer.postcondition_contract["programs"])
+            else:
                 programs = self._propose(w, "propose_hypotheses_and_inquiries")
                 if self.vertical:
                     self._inquire(w, "InventProbe/InventPredicate")
@@ -372,7 +392,15 @@ class RHT2DEngine:
         if method is None:
             predicate = self._node(w, ClaimKind.PREDICATE, "Passive representation",
                                    programs["predicate_code"], [receipt.receipt_id], scope=("family_tag",))
-            method = _Method(programs, predicate, transferred=w.row["diagonal_transfer"] and not blind)
+            method = _Method(programs, predicate, transferred=bool(transfer))
+            if transfer:
+                # Passive replay can rebind a template before the revised probe
+                # has ever worked. Defer incidental spending until a real trial.
+                source = self.graph.nodes[transfer.source_id]
+                method.defer_calibration = not any(
+                    node.observation_map.channel_id == source.observation_map.channel_id
+                    and node.claim.artifact_digest == source.claim.artifact_digest
+                    for node in self.graph.nodes_of_kind(ClaimKind.PROBE).values())
             if not blind:
                 self._methods[w.view.family_tag] = method
         if not self._valid(w, method.predicate):
@@ -482,7 +510,9 @@ class RHT2DEngine:
         observations = out.get("observations", [])
         if not isinstance(observations, list):
             observations = []
-        if any(isinstance(o, dict) and positive(o.get("utility")) for o in observations):
+        if any(isinstance(o, dict) and isinstance(o.get("actions"), list)
+               and len(o["actions"]) == w.view.action_budget and positive(o.get("utility"))
+               for o in observations):
             return out
         # Some probes omit their winning batch from the summary. Only a paid
         # measurement of that whole action set can substantiate best_actions.
@@ -499,6 +529,48 @@ class RHT2DEngine:
                     return {**out, "observations": [*observations, measured]}
         raise _Abstain("Unresolved after bounded inquiry")
 
+    def _retry_calibration(self, w: _Window, error: str) -> None:
+        """A failed optional repair must leave the frozen passive action usable."""
+        if not w.method.optional_calibration_attempts or not w.method.optional_calibrations_left:
+            return
+        try:
+            repaired = self._method(w, blind=True, probe_error=error, probe_only=True)
+            if "read_channel" not in repaired.programs["probe_code"]:
+                return
+            # Carry the attempt cap across repairs, including another empty response.
+            if self._methods.get(w.view.family_tag) is w.method:
+                self._methods[w.view.family_tag] = repaired
+            w.method = repaired
+            self._probe(w, retry=False)
+        except _Abstain as exc:
+            w.row["probe_fallback"] = str(exc)
+
+    @staticmethod
+    def _merge_observations(w: _Window, out: dict, replica, receipt: ExecutionReceipt) -> dict:
+        """Keep each measured batch once without altering either attempt's receipt."""
+        rows = out.get("observations")
+        if not rows and not w.prior_observations:
+            return out
+        measured = {frozenset(entry["payload"]["selected_actions"]): entry["payload"]["utility"]
+                    for entry in replica.inspect_state().get("history", [])
+                    if entry.get("method") == "step_batch" and entry.get("ok") is True}
+        previous = len(w.prior_observations)
+        seen = {frozenset(row["actions"]) for row in w.prior_observations}
+        if isinstance(rows, list):
+            for row in rows:
+                if not isinstance(row, dict) or "utility" not in row:
+                    continue
+                actions = row.get("actions")
+                if not isinstance(actions, list) or not actions or not all(isinstance(a, str) for a in actions):
+                    continue
+                batch = frozenset(actions)
+                if batch in measured and batch not in seen and len(batch) == len(actions):
+                    seen.add(batch)
+                    w.prior_observations.append({"actions": list(actions), "utility": measured[batch]})
+        if len(w.prior_observations) > previous:
+            w.observation_receipts.append(receipt.receipt_id)
+        return {**out, "observations": deepcopy(w.prior_observations)}
+
     def _probe(self, w: _Window, *, rivals=None, retry=True) -> None:
         method = w.method
         code = method.programs.get("probe_code", "")
@@ -511,12 +583,8 @@ class RHT2DEngine:
         # A generated predicate need not expose the scripted calibration key.
         # Only channel-capable probes get an optional pass on a visible control.
         optional_calibration = complete and not pending and not rivals
-        if optional_calibration:
-            if not w.trust or not channels or "read_channel" not in code:
-                return
-            if not method.optional_calibrations_left or (calibration and calibration.get("ready", True)):
-                return
-            method.optional_calibrations_left -= 1
+        if optional_calibration and (not w.trust or not method.can_calibrate(w.view)):
+            return
         if not w.frozen:
             self._freeze(w)
         replica = self.arena.open_replica(w.eid)
@@ -540,6 +608,8 @@ class RHT2DEngine:
         template = method.programs.get("template")
         context = {"public": w.public, "features": w.features, "calibration": calibration,
                    "bridge_consistent": bool(w.trust), "channel_ids": channels, "probe_budget": budget,
+                   "passive_decision": list(w.row["baseline_action"]),
+                   "prior_observations": deepcopy(w.prior_observations),
                    "suffix": list(method.suffix) if method.suffix else [],
                    "rivals": list(rivals) if rivals else [],
                    "template": deepcopy(template) if isinstance(template, dict) else {}}
@@ -548,7 +618,12 @@ class RHT2DEngine:
             receipt = self._track(w, rejection)
         else:
             receipt = self._execute(w, code, "run_probe", replica, context)
-        can_retry = retry and w.llm_remaining > 0 and min(replica.remaining_budget, w.budget) > 0
+        remaining = min(replica.remaining_budget, w.budget)
+        can_retry = retry and w.llm_remaining > 0 and remaining > 0
+        if optional_calibration:
+            method.optional_calibration_attempts -= 1
+            if receipt.cost > 0:
+                method.optional_calibrations_left -= 1
         if not receipt.passed:
             err = self.sandbox.last_error or receipt.error_kind
             w.row.setdefault("probe_errors", []).append(err)
@@ -563,7 +638,9 @@ class RHT2DEngine:
                 self._methods[w.view.family_tag] = w.method
             elif cached and cached.probe_error:
                 self._methods[w.view.family_tag] = replace(cached, probe_error=err, failed_probe_code=code)
-            if can_retry and (rejection is not None or not optional_calibration):
+            if can_retry and optional_calibration and rejection is not None:
+                return self._retry_calibration(w, err)
+            if can_retry and not optional_calibration:
                 w.method = self._method(w, blind=True, probe_error=err)
                 return self._probe(w, rivals=rivals, retry=False)
             if complete and not rivals:
@@ -576,21 +653,41 @@ class RHT2DEngine:
                     return
                 raise _Abstain("Probe returned no evidence")
             out = out["payload"]
-        if optional_calibration and (not isinstance(out, dict) or not out.get("calibration")
-                                     or out.get("resolved", True) is not True):
-            # A no-op cannot earn an inquiry credit or invalidate the passive decision.
-            return
-        w.probes = out
         if not isinstance(out, dict):
+            if optional_calibration:
+                return
             raise _Abstain("Invalid probe payload")
+        merged = self._merge_observations(w, out, replica, receipt)
+        if optional_calibration:
+            update = out.get("calibration")
+            if receipt.cost == 0 and update == {} and can_retry:
+                return self._retry_calibration(
+                    w, "Optional calibration returned empty calibration without reading channels")
+            if not isinstance(update, dict) or not update:
+                return
+            if receipt.cost == 0:
+                method.optional_calibrations_left -= 1
+            if out.get("resolved", True) is not True:
+                return
+        w.probes = merged
         if out.get("resolved", complete and not rivals) is not True:
-            if can_retry and not out.get("budget_exhausted"):
-                w.method = self._method(w, blind=True)
-                return self._probe(w, rivals=rivals, retry=False)
+            if (can_retry and not out.get("budget_exhausted")
+                    and not (len(w.prior_observations) >= 4 and remaining < 0.60)):
+                features, digest = w.features, w.row["feature_digest"]
+                try:
+                    w.method = self._method(w, blind=True)
+                    return self._probe(w, rivals=rivals, retry=False)
+                except _Abstain:
+                    if not merged.get("observations"):
+                        raise
+                    # A rejected replacement cannot erase a paid result or
+                    # certify it under the replacement's feature schema.
+                    w.method, w.features, w.probes = method, features, merged
+                    w.row.update(feature_digest=digest, calibration=calibration or None)
             w.probes = self._bounded_evidence(w, replica)
         w.receipt = receipt
         if not method.probe:
-            roots = [method.predicate.node_id, w.trust.node_id, receipt.receipt_id]
+            roots = {method.predicate.node_id, w.trust.node_id, receipt.receipt_id, *w.observation_receipts}
             method.probe = self._node(w, ClaimKind.PROBE, "Distinguish rival actions", code,
                                       roots, scope=("family_tag",))
             self.graph.add_bridge(VerticalLens(
@@ -801,10 +898,10 @@ class RHT2DEngine:
                 raise _Abstain("Solver disagreement with no verified replica")
             w.row["pre_regret"] = rho
             self._probe(w, rivals=[r.output for r in decisions.values()])
-            observed = {tuple(r["actions"]): r["utility"] for r in w.probes.get("observations", [])}
-            if not all(tuple(r.output) in observed for r in decisions.values()):
+            observed = {frozenset(r["actions"]): r["utility"] for r in w.probes.get("observations", [])}
+            if not all(frozenset(r.output) in observed for r in decisions.values()):
                 raise _Abstain("Solver disagreement remains unresolved")
-            winner = max(laws, key=lambda n: observed[tuple(decisions[n.node_id].output)])
+            winner = max(laws, key=lambda n: observed[frozenset(decisions[n.node_id].output)])
             w.row["regret"] = 0.0
             return winner, decisions[winner.node_id]
         return laws[0], decisions[laws[0].node_id]
@@ -844,6 +941,17 @@ class RHT2DEngine:
                     w.probes = {}
                     w.row["probe_fallback"] = str(exc)
             laws = self._laws(w)
+        elif (self.vertical and not w.trust and w.features.get("complete", True)
+              and w.method.can_calibrate(w.view)):
+            # A passive transfer does not certify the new family's channels.
+            try:
+                self._check_bridge(w)
+            except _Abstain as exc:
+                # Unavailable optional measurements cannot veto a passive proof.
+                w.trust = None
+                w.row["probe_fallback"] = str(exc)
+            if w.failure:
+                laws = self._laws(w)
         law, solve = self._choose(w, laws)
         if not w.frozen:
             self._freeze(w, solve.output, law.node_id)
@@ -889,7 +997,17 @@ class RHT2DEngine:
             if self.horizontal:
                 self._amortize(w, law)
             if w.receipt:
-                self._abstract(w, production)
+                version = self.graph.representation_version
+                events = w.view.raw_passive_log.get("partial_incidence_events", [])
+                num_tasks = w.view.coarse_features.get("num_tasks")
+                refine = (self.horizontal and w.features.get("complete") is False
+                          and version not in self._rep_refine_attempts and w.llm_remaining > 0
+                          and isinstance(events, list) and isinstance(num_tasks, int)
+                          and num_tasks > 0 and len(events) == num_tasks)
+                self._abstract(w, production, reserve_call=refine)
+                if refine:
+                    self._rep_refine_attempts.add(version)
+                    self._refine_representation(w, law, case)
         self._cases.append(case)
 
     def _amortize(self, w: _Window, law: EpistemicNode) -> None:
@@ -905,20 +1023,22 @@ class RHT2DEngine:
             law.credit["asset_value"] = self.credit.asset_value(law.node_id)
             w.row["amortized"] = saving
 
-    def _abstract(self, w: _Window, production: ExecutionReceipt) -> None:
+    def _abstract(self, w: _Window, production: ExecutionReceipt, *, reserve_call=False) -> None:
         # The frozen pre-probe action is abstention on ambiguous, incomplete logs.
         # Proposal costs stay in the asset build cost and the external payoff.
         option = InquiryOptionRecord(w.method.probe.node_id, w.row["baseline_payoff"],
                                      production.utility, (w.row["probe_cost"],))
         w.row["option_nvoi"] = option.nvoi
         version = self.graph.representation_version
-        if (not self.diagonal or option.nvoi <= 0 or w.llm_remaining <= 0
+        available = w.llm_remaining - int(reserve_call)
+        if (not self.diagonal or option.nvoi <= 0 or available <= 0
                 or version in self._diagonal_abstract_attempts):
             return
         # Retain the positive evidence even if the one proposal fails.
-        self._diagonal_abstract_attempts[version] = [w.receipt.receipt_id, production.receipt_id]
+        self._diagonal_abstract_attempts[version] = list(dict.fromkeys(
+            [*w.observation_receipts, w.receipt.receipt_id, production.receipt_id]))
         programs = self._propose(w, "abstract_diagonal_template", programs=w.method.programs,
-                                 observations=w.probes, nvoi=option.nvoi)
+                                 observations=w.probes, nvoi=option.nvoi, remaining_llm_calls=available)
         self._install_diagonal(w, programs)
 
     def _install_diagonal(self, w: _Window, programs: dict) -> None:
@@ -1058,6 +1178,8 @@ class RHT2DEngine:
                                proposal["predicate_code"], roots, scope=("family_tag",))
         programs = {**w.method.programs, "predicate_code": proposal["predicate_code"],
                     "solver_code": proposal["solver_code"]}
+        # The old lens and its calibration do not certify a different predicate.
+        method = _Method(programs, predicate)
         probe = proposal.get("probe_code")
         if probe and probe != programs.get("probe_code"):
             # Validate the entry point without spending a replica call. Its
@@ -1066,10 +1188,10 @@ class RHT2DEngine:
                 self.sandbox.validate(probe, entrypoint="run_probe")
                 programs["probe_code"] = probe
             except (SyntaxError, ValueError, RecursionError, OverflowError):
-                pass
-        # The old lens and its calibration do not certify a different predicate.
-        w.method = _Method(programs, predicate, optional_calibrations_left=0)
-        self._methods[w.view.family_tag] = w.method
+                # Only the old-schema probe remains. Require a real trial
+                # before spending on optional calibration with that fallback.
+                method.defer_calibration = True
+        self._methods[w.view.family_tag] = w.method = method
         if w.trust:
             # The canary and its checker only consumed deployment observations.
             # Reuse those receipts strictly within the original scope.
@@ -1080,6 +1202,48 @@ class RHT2DEngine:
         if evidence:
             self._diagonal_abstract_attempts[self.graph.representation_version] = [*evidence, *roots, *replays]
             self._install_diagonal(w, {**programs, "template": proposal.get("template")})
+
+    def _reextract(self, w: _Window, predicate: str, cases: list[_Case]
+                   ) -> tuple[list[_Case], list[ExecutionReceipt]] | None:
+        """Stage a new schema on committed views, leaving the original cases intact."""
+        revised, checks = [], []
+        for case in cases:
+            view = w.view if case.episode_id == w.eid else self.arena.observe_public(case.episode_id)
+            check = self._execute(w, predicate, "extract_features", asdict(view), eid=case.episode_id)
+            if not check.passed:
+                return None
+            checks.append(check)
+            features = self._features(view, check)
+            probes = {} if features.get("complete") else case.probes
+            revised.append(replace(case, features=features, probes=probes))
+        return revised, checks
+
+    def _refine_representation(self, w: _Window, law: EpistemicNode, case: _Case) -> None:
+        """Try to reproduce a paid success passively. A success is never a counterexample."""
+        history = [c for c in self._cases if c.law == law.node_id and c.production.passed]
+        self._inquire(w, "representation_refinement", [law.node_id, case.production.receipt_id])
+        proposal = self._propose(
+            w, "propose_horizontal_revision", features=case.features, observations=case.probes,
+            programs={**w.method.programs, "solver_code": law.claim.artifact_code},
+            prior_passed_count=len(history),
+            refinement_reason="Active probing was spent even though partial_incidence_events covered all num_tasks; "
+                              "refine predicate_code and solver_code to infer uniform relaxation shift accurately, "
+                              "set complete=True when consistent, and solve passively without probing",
+        )
+        predicate, code = proposal.get("predicate_code"), proposal.get("solver_code")
+        if not predicate or predicate == w.method.predicate.claim.artifact_code or not code:
+            return
+        staged = self._reextract(w, predicate, [case, *history])
+        if not staged:
+            return
+        revised, checks = staged
+        if revised[0].features.get("complete") is not True:
+            return
+        replays = [self._replay(w, c, code)[0] for c in revised]
+        if not all(r.passed for r in replays):
+            return
+        self._install_lift(w, law, proposal, revised[0], revised[1:], checks, replays)
+        w.row["revision"] = "representation_refinement"
 
     def _lift(self, w: _Window, failure, current: _Case) -> None:
         old, _, blanket = failure
@@ -1092,19 +1256,11 @@ class RHT2DEngine:
         predicate = proposal.get("predicate_code")
         checks = []
         if predicate and predicate != w.method.predicate.claim.artifact_code:
-            # Re-extract from each committed public view. Keep the historical
-            # cases and the active method unchanged until every replay passes.
-            revised = []
-            for case in [current, *history]:
-                view = w.view if case is current else self.arena.observe_public(case.episode_id)
-                check = self._execute(w, predicate, "extract_features", asdict(view), eid=case.episode_id)
-                if not check.passed:
-                    self._diagnose(w, failure, False)
-                    return
-                checks.append(check)
-                features = self._features(view, check)
-                probes = {} if features.get("complete") else case.probes
-                revised.append(replace(case, features=features, probes=probes))
+            staged = self._reextract(w, predicate, [current, *history])
+            if not staged:
+                self._diagnose(w, failure, False)
+                return
+            revised, checks = staged
             current, *history = revised
         # Replay a single proposed amendment only after committing. The
         # repaired outcome can never retroactively change this window's G.
@@ -1127,18 +1283,22 @@ class RHT2DEngine:
         self._diagnose(w, failure, success)
         if not success:
             return
-        replays = [repair.receipt_id, *(r.receipt_id for r in retained)]
+        self._install_lift(w, old, proposal, current, history, checks, [repair, *retained])
+        if history:
+            self._withdraw(w, failure, history[0].production.receipt_id, retained[0], repair)
+
+    def _install_lift(self, w: _Window, old: EpistemicNode, proposal: dict, current: _Case,
+                      history: list[_Case], checks: list[ExecutionReceipt], verified: list[ExecutionReceipt]) -> None:
+        replays = [r.receipt_id for r in verified]
         if checks:
             w.features = current.features
             self._upgrade_method(w, proposal, checks, replays)
-        lifted = self._node(w, ClaimKind.LAW, "Replay-verified generalization", code,
+        lifted = self._node(w, ClaimKind.LAW, "Replay-verified generalization", proposal["solver_code"],
                             replays, scope=("representation",), guard=deepcopy(old.guard))
         self.credit.assets[lifted.node_id] = AssetLedgerEntry(lifted.node_id, w.view.step_index, w.row["llm_cost"])
         w.row["revision"] = "generalization_lift"
         if not history:
-            # A failed first trial has no prior success to preserve or certify withdrawal.
             return
-        self._withdraw(w, failure, history[0].production.receipt_id, retained[0], repair)
 
         # Separability determines only whether the old solver can remain a special case.
         prior = [c.features for c in history]
