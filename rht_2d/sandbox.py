@@ -260,6 +260,37 @@ def probe_trial_limit(ordered: bool) -> int:
     return 4 if ordered else 6
 
 
+def _trace_context_reads(reads: set[str], field: str) -> type[dict]:
+    """Observe actual probe accesses, including missing-key lookups in the sham."""
+    def tracked(method):
+        def read(self, *args, **kwargs):
+            reads.add(field)
+            return method(self, *args, **kwargs)
+        return read
+
+    class TracedMapping(dict):
+        __slots__ = ()
+        __getitem__ = tracked(dict.__getitem__)
+        __contains__ = tracked(dict.__contains__)
+        __iter__ = tracked(dict.__iter__)
+        __len__ = tracked(dict.__len__)
+        __eq__ = tracked(dict.__eq__)
+        __ne__ = tracked(dict.__ne__)
+        __or__ = tracked(dict.__or__)
+        __ror__ = tracked(dict.__ror__)
+        __repr__ = tracked(dict.__repr__)
+        get = tracked(dict.get)
+        items = tracked(dict.items)
+        keys = tracked(dict.keys)
+        values = tracked(dict.values)
+        copy = tracked(dict.copy)
+        pop = tracked(dict.pop)
+        popitem = tracked(dict.popitem)
+        setdefault = tracked(dict.setdefault)
+
+    return TracedMapping
+
+
 class _ReplicaView:
     """Forward metered calls to the same replica. Never expose its internal state."""
 
@@ -396,7 +427,6 @@ class SafeCodeSandbox:
         self.timeout_s = timeout_s
         self.max_operations = max_operations
         self.last_error: str = ""
-        self.template_trace_type: type[dict] | None = None
 
     @staticmethod
     def validate(code: str, *, entrypoint: str | None = None) -> None:
@@ -419,7 +449,8 @@ class SafeCodeSandbox:
     def execute(self, code: str, function_name: str, *args: Any,
                 episode_id: str = "", expected: Any = _UNSET, subject_id: str = "",
                 scope_digest: str = "", validate_actions: bool | Callable[[dict, list], str | None] = False,
-                normalize_output: Callable[[dict], dict] | None = None) -> tuple[ExecutionReceipt, Any]:
+                normalize_output: Callable[[dict], dict] | None = None,
+                context_reads: set[str] | None = None) -> tuple[ExecutionReceipt, Any]:
         """Pass positional arguments matching the entry point, replica first for live calls.
 
         A failed bridge prediction or a discrepancy with an external expected
@@ -441,10 +472,11 @@ class SafeCodeSandbox:
             if live:
                 if len(args) != 2:
                     raise _SchemaError("Expected replica and context")
-                # A fork can trace field reads on the detached wire value.
-                if (function_name == "run_probe" and self.template_trace_type is not None
-                        and isinstance(inputs[0].get("template"), dict)):
-                    inputs[0]["template"] = self.template_trace_type(inputs[0]["template"])
+                # Trace this dispatch only, on the detached wire value.
+                if function_name == "run_probe" and context_reads is not None:
+                    for field in ("template", "calibration"):
+                        if isinstance(inputs[0].get(field), dict):
+                            inputs[0][field] = _trace_context_reads(context_reads, field)(inputs[0][field])
                 view = _ReplicaView(args[0], limit_trials=function_name == "run_probe")
                 before = view.spent_cost
                 try:

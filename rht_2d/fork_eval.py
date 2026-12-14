@@ -9,8 +9,8 @@ from itertools import product
 from math import fsum
 import threading
 
-from .contracts import InteractiveArena, canonical_sha256
-from .engine import RHT2DEngine
+from .contracts import InteractiveArena
+from .engine import RHT2DEngine, _TemplateCalibration
 from .llm import CodexCLIProposer
 
 
@@ -159,55 +159,23 @@ def evaluate_kappa_reg_fork(
     return report
 
 
-def _trace_template_reads(flags: dict) -> type[dict]:
-    """Observe actual probe accesses, including missing-key lookups in the sham."""
-    def tracked(method):
-        def read(self, *args, **kwargs):
-            flags["read_template_fields"] = True
-            return method(self, *args, **kwargs)
-        return read
-
-    class Template(dict):
-        __slots__ = ()
-        __getitem__ = tracked(dict.__getitem__)
-        __contains__ = tracked(dict.__contains__)
-        __iter__ = tracked(dict.__iter__)
-        __len__ = tracked(dict.__len__)
-        __eq__ = tracked(dict.__eq__)
-        __ne__ = tracked(dict.__ne__)
-        __or__ = tracked(dict.__or__)
-        __ror__ = tracked(dict.__ror__)
-        __repr__ = tracked(dict.__repr__)
-        get = tracked(dict.get)
-        items = tracked(dict.items)
-        keys = tracked(dict.keys)
-        values = tracked(dict.values)
-        copy = tracked(dict.copy)
-        pop = tracked(dict.pop)
-        popitem = tracked(dict.popitem)
-        setdefault = tracked(dict.setdefault)
-
-    return Template
-
-
 def _mask_template_calibration(branch: RHT2DEngine) -> None:
     """Erase authored calibration copies, preserving host-only proofs and measurements."""
-    if not branch._template_calibrations:
-        return
+    for scope in branch._template_calibrations:
+        branch._calibration_contexts[scope].clear()
+    branch._template_calibrations.clear()
 
-    def mask(family, params):
-        if params and (family, canonical_sha256(params)) in branch._template_calibrations:
+    def mask(params):
+        if isinstance(params, _TemplateCalibration):
             params.clear()
 
-    for scope, params in branch._calibration_contexts.items():
-        mask(scope[0], params)
     for node in branch.graph.nodes.values():
-        mask(node.observation_map.channel_id, node.observation_map.calibration_params)
+        mask(node.observation_map.calibration_params)
     for case in branch._cases:
-        mask(case.view.family_tag, case.probes.get("calibration"))
+        mask(case.probes.get("calibration"))
     for entry in branch.archive:
-        mask(entry["scope"][0], entry["calibration"])
-        mask(entry["scope"][0], entry["probes"].get("calibration"))
+        mask(entry["calibration"])
+        mask(entry["probes"].get("calibration"))
 
 
 def _diagonal_cell(source, target, ids, visible, priority, *, sham=False) -> dict:
@@ -222,9 +190,6 @@ def _diagonal_cell(source, target, ids, visible, priority, *, sham=False) -> dic
             programs["template"] = {}
         _mask_template_calibration(branch)
 
-    flags = dict(read_template_fields=False)
-    if visible and packages:
-        branch.sandbox.template_trace_type = _trace_template_reads(flags)
     has_template = visible and any(p.get("template") for p in packages)
     rows = [branch.run_episode(eid) for eid in ids]
     invoked = any((r["diagonal_transfer"] or r.get("cached_transfer"))
@@ -233,7 +198,7 @@ def _diagonal_cell(source, target, ids, visible, priority, *, sham=False) -> dic
     # Fresh package interventions historically report attempted lookups,
     # including missing keys. For a cached dispatch distinguish an empty
     # mapping lookup from consumption of the copied metadata.
-    lookup = invoked and flags["read_template_fields"]
+    lookup = invoked and visible and any(r.get("template_lookup_attempted") for r in rows)
     fresh = any(r["diagonal_transfer"] for r in rows)
     changed = any(r.get("priority_changed_order", False) for r in rows)
     resynthesis = {"propose_hypotheses_and_inquiries", "invent_probe_and_predicate",
@@ -243,7 +208,8 @@ def _diagonal_cell(source, target, ids, visible, priority, *, sham=False) -> dic
         transfers=sum(r["diagonal_transfer"] for r in rows),
         has_template=has_template, invoked_transfer_program=invoked,
         read_template_fields=lookup and (has_template or fresh),
-        template_lookup_attempted=lookup, read_template_metadata=lookup and has_template,
+        template_lookup_attempted=lookup,
+        read_template_metadata=lookup and any(r["read_template_metadata"] for r in rows),
         priority_changed_order=changed,
         resynthesized=any(resynthesis.intersection(r["calls"]) for r in rows),
         effective_intervention=invoked or changed, **_summary(rows),

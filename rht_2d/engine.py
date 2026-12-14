@@ -83,6 +83,10 @@ class _Abstain(Exception):
     """A bounded inquiry could not authorize a decision."""
 
 
+class _TemplateCalibration(dict):
+    """Host-only provenance on historical copies. The JSON wire carries only the data."""
+
+
 def _remember(history: dict, key, value=None, limit: int = 128) -> None:
     """Preserve recent semantic keys across interleaved evidence states."""
     history.pop(key, None)
@@ -321,24 +325,30 @@ class _SignalReplay:
     verification_cost: float
     verification: tuple = ()
 
-    def _charge(self, cost):
+    def _charge(self, cost) -> ProbeResult | None:
         # Match the live replica's decimal accounting without touching its budget.
         charge = Decimal(str(cost))
+        remaining = Decimal(str(self.remaining_budget))
+        if charge > remaining:
+            return ProbeResult(False, 0.0, {"error": "probe_budget_exceeded"}, "probe_budget_exceeded")
         self.spent_cost = float(Decimal(str(self.spent_cost)) + charge)
-        self.remaining_budget = float(Decimal(str(self.remaining_budget)) - charge)
+        self.remaining_budget = float(remaining - charge)
+        return None
 
     def read_channel(self, channel_id):
         result = self.readings[channel_id]
-        self._charge(result.cost)
-        return result
+        refused = self._charge(result.cost)
+        return refused if refused is not None else result
 
     def step_batch(self, actions):
         # A prospective decode may request verification. Expose the request
         # to the host without returning any counterfactual outcome.
         if self.verification:
             raise ValueError("Only a single verification is supported")
+        refused = self._charge(self.verification_cost)
+        if refused is not None:
+            return refused
         self.verification = tuple(actions)
-        self._charge(self.verification_cost)
         return ProbeResult(True, self.verification_cost, {})
 
 
@@ -387,7 +397,7 @@ class RHT2DEngine:
         self.decoder_candidates: dict[_DecoderKey, DecoderCandidate] = {}
         self._decoder_certificates: dict[_DecoderKey, CalCertificate] = {}
         self._calibration_contexts: dict[_CalibrationKey, dict] = {}
-        self._template_calibrations: set[tuple[str, str]] = set()
+        self._template_calibrations: set[_CalibrationKey] = set()
         self._acquisitions: dict[_CalibrationKey, _Acquisition] = {}
         self._stalled_controls: dict[_DecoderKey, set[str]] = {}
         # Compatibility view of the latest certificate. Never used for authorization.
@@ -402,7 +412,8 @@ class RHT2DEngine:
         self._bridge_failures: dict[tuple, _Failure] = {}
         self._failed_revisions: dict[tuple, list[dict]] = {}
         self._diagonal_abstract_attempts: dict[int, list[str]] = {}
-        self._rep_refine_attempts: set[tuple] = set()
+        # First candidate and minimum history for its one retry, or None once exhausted.
+        self._rep_refine_attempts: dict[tuple, tuple[str, int] | None] = {}
         self._passive_methods: dict[tuple, tuple[_Method, EpistemicNode]] = {}
         self._scoped_methods: dict[tuple, _Method] = {}
         self._original_methods: dict[str, _Method] = {}
@@ -425,7 +436,7 @@ class RHT2DEngine:
         row = dict(episode_id=episode_id, step_index=view.step_index, family_tag=view.family_tag,
                    mode=self.mode, utility=0.0, passed=False, optimal=False, abstained=False,
                    actions=[], solver_id=None, limiting_case=False, diagonal_transfer=False,
-                   diagonal_gate_decision="none", diagonal_lifecycle_value=0.0,
+                   diagonal_gate_decision="none", diagonal_lifecycle_value=0.0, read_template_metadata=False,
                    shadow_candidates_active=0, shadow_promoted=0, shadow_rejected=0,
                    destructive_single_sample_promotion=0, resynthesis_count=0,
                    zero_new_evidence_revision_loops=0, evidence_source_class=None,
@@ -779,9 +790,12 @@ class RHT2DEngine:
                     and proposal["predicate_code"] != w.method.programs.get("predicate_code")):
                 changed = True
             w.attempts.append((key, digest, attempts * self.llm_call_cost, canonical_sha256(code) if changed else ""))
-        # A companion experiment can earn a metered trial independently of
-        # whether its solver or predicate is accepted for refinement.
+        # A passive fit on a covered decision cannot replace the working probe.
+        # An explicit probe-only proposal still gets a metered trial.
         probe = proposal.get("probe_code")
+        probe_only = not proposal.get("solver_code") and not proposal.get("predicate_code")
+        if "refinement_reason" in context and not probe_only and w.row["decision_loss"]["coverage_loss"] == 0:
+            return proposal
         if probe and (self.vertical or w.flat) and method != "abstract_diagonal_template":
             try:
                 self.sandbox.validate(probe, entrypoint="run_probe")
@@ -855,7 +869,8 @@ class RHT2DEngine:
                 and not self.health.get(key, scope).next_eligible_exposure)
 
     def _observe(self, w: _Window, code: str, role: str, *args, subject_id="", replay=False,
-                 normalize_output=None, health: ArtifactHealthRegistry | None = None) -> ExecutionReceipt | None:
+                 normalize_output=None, context_reads: set[str] | None = None,
+                 health: ArtifactHealthRegistry | None = None) -> ExecutionReceipt | None:
         """Gate live and replay observations, including zero-cost preflight failures."""
         public = args[0] if role == "predicate" else w.public
         registry = health if health is not None else self.health
@@ -873,7 +888,7 @@ class RHT2DEngine:
         if receipt is None:
             receipt = self._execute(w, code, entry, *args, eid=public["episode_id"],
                                     subject_id=subject_id, scope_digest=scope.digest,
-                                    normalize_output=normalize_output)
+                                    normalize_output=normalize_output, context_reads=context_reads)
         else:
             self._track(w, receipt, code)
         if receipt.passed:
@@ -1466,7 +1481,7 @@ class RHT2DEngine:
         return tuple(matches)
 
     def _certify_probe(self, w: _Window, out: dict, *, paid_control: bool,
-                       sample: ControlObservation | None) -> dict:
+                       sample: ControlObservation | None, template_derived: bool) -> dict:
         """Normalize claims before sealing the probe receipt. No production outcome can fit a decoder."""
         # The sandbox has detached this JSON tree. Strip authority from every
         # embedded claim, including siblings of an envelope's payload. Only the
@@ -1543,14 +1558,13 @@ class RHT2DEngine:
         params = {**proposed, "host_certified": certified, "status": status if not ready or certified else "WAITING"}
         if "ready" in proposed or certified or not sample or "signal" not in proposed:
             params["ready"] = certified
-        # Authored calibration is opaque JSON. A probe can rename, nest or
-        # transform metadata, so track copies by content rather than key name.
-        prior = self._calibration_contexts.get(scope)
-        if ((w.method and self.template_metadata_visible and w.programs.get("template"))
-                or (self._template_calibrations and prior
-                    and (w.view.family_tag, canonical_sha256(prior)) in self._template_calibrations)):
-            self._template_calibrations.add((w.view.family_tag, canonical_sha256(params)))
         if sample or paid_control:
+            # Identical JSON may be produced independently. Replace the
+            # provenance together with the active calibration in this scope.
+            if template_derived:
+                self._template_calibrations.add(scope)
+            else:
+                self._template_calibrations.discard(scope)
             self._calibration_contexts[scope] = deepcopy(params)
         w.row["calibration"] = params
         payload["calibration"] = params
@@ -1646,7 +1660,9 @@ class RHT2DEngine:
         cert = self._certificate(w)
         complete = w.passive_complete
         replica = _FreezeOnSpendReplica(replica, self, w)
-        controls = self.control_observations.get(self._calibration_key(w), ())
+        scope = self._calibration_key(w)
+        controls = self.control_observations.get(scope, ())
+        tagged = scope in self._template_calibrations
         context = {"public": w.public, "features": {**w.features, "complete": complete}, "calibration": calibration,
                    "bridge_consistent": w.row["bridge_consistent"], "channel_ids": channels, "probe_budget": budget,
                    "passive_decision": list(w.row["baseline_action"]),
@@ -1693,12 +1709,21 @@ class RHT2DEngine:
             w.channel_reads.clear()
             start = replica.spent_cost
             w.decode_start = start, replica.remaining_budget
+            reads = set()
+
+            def template_derived():
+                return ("template" in reads and bool(context["template"])) or ("calibration" in reads and tagged)
 
             def normalize(out):
                 paid_control = complete and not rivals and bool(w.channel_reads or replica.spent_cost > start)
-                return self._certify_probe(w, out, paid_control=paid_control, sample=self._acquire_control(w))
+                return self._certify_probe(w, out, paid_control=paid_control, sample=self._acquire_control(w),
+                                           template_derived=template_derived())
 
-            receipt = self._observe(w, code, "probe", replica, context, normalize_output=normalize)
+            receipt = self._observe(w, code, "probe", replica, context, normalize_output=normalize,
+                                    context_reads=reads if "template" in w.programs or tagged else None)
+            if "template" in reads:
+                w.row["template_lookup_attempted"] = True
+                w.row["read_template_metadata"] |= bool(context["template"])
             if receipt is None:
                 raise _Abstain("Probe quarantined")
             if receipt.passed and w.certified_prediction:
@@ -1710,6 +1735,8 @@ class RHT2DEngine:
             if payload and "payload" in payload and "ok" in payload:
                 payload = payload["payload"] if payload["ok"] else None
             valid = isinstance(payload, dict)
+            if valid and payload.get("calibration") and template_derived():
+                payload = dict(payload, calibration=_TemplateCalibration(payload["calibration"]))
             merged = self._merge_observations(w, payload if valid else {}, replica, receipt)
             progressed = receipt.passed and bool(len(w.prior_observations) > previous or w.channel_reads)
             w.attempts.append((*option, receipt.cost, receipt.code_digest if progressed else ""))
@@ -1915,11 +1942,23 @@ class RHT2DEngine:
         return [(r["input_digest"], r["output"]["payload"]) for r in w.row["receipts"]
                 if r["kind"] == "read_channel" and r["passed"]]
 
-    def _evidence_signature(self, w: _Window) -> str:
+    def _evidence_signature(self, w: _Window, *, source_refs: tuple[str, ...] = ()) -> str:
         """Host evidence available before scoring, independent of execution IDs."""
+        observations, signals = w.prior_observations, self._signals(w)
+        if source_refs:
+            # Compare the same actions and channels in source order. Only
+            # remeasured values can change, regardless of extra trial coverage.
+            refs = [self.ledger.get(rid) for rid in source_refs]
+            measured = {w.semantics.action_key(o["actions"]): o for o in observations}
+            readings = dict(signals)
+            observations = [measured.get(w.semantics.action_key(o["actions"]), o)
+                            for r in refs if r.kind in ("measurement", "passive_measurement")
+                            for o in r.output["payload"]["observations"]]
+            signals = [(r.input_digest, readings.get(r.input_digest, r.output["payload"]))
+                       for r in refs if r.kind == "read_channel" and r.passed]
         return canonical_sha256((self._upgrade_scope(w), self._trial_context(w),
                                  w.features.get("representation"), w.row["bridge_consistent"],
-                                 w.control_inputs, w.prior_observations, self._signals(w)))
+                                 w.control_inputs, observations, signals))
 
     def _trial_context(self, w: _Window) -> tuple:
         return (self._representation_scope(w.view), w.passive_digest, canonical_sha256(w.view.context))
@@ -1948,7 +1987,8 @@ class RHT2DEngine:
         signature = self._evidence_signature(w)
         executed = {r["code_digest"] for r in w.row["receipts"] if r["kind"] == "probe"}
         pending = self._pending_upgrades.setdefault(scope, [])
-        refs = tuple(r["receipt_id"] for r in w.row["receipts"] if r["kind"] in ("production", "probe"))
+        refs = tuple(r["receipt_id"] for r in w.row["receipts"]
+                     if r["kind"] in ("production", "probe", "read_channel"))
         needs_upgrade = w.row.get("conditional_selector", False)
         if w.evidence and w.evidence.probe_digest == source and (w.evidence.paid_receipts or needs_upgrade):
             refs = (*w.evidence.paid_receipts, *refs)
@@ -2033,15 +2073,10 @@ class RHT2DEngine:
         try:
             receipt, out = self._run_experiment(w, self._calibration_input(w))
             if receipt is not None:
-                # Only now are the trial's paid readings known. Compare the
-                # public context and signals holding the source's action set
-                # fixed, so broader coverage alone does not warrant a retry.
+                # Record the full trial, but reopen the source only if its evidence changed.
                 key = (scope, item.source_probe_digest, digest, self._evidence_signature(w))
-                prior = [o for rid in item.evidence_refs
-                         if (r := self.ledger.get(rid)).kind in ("measurement", "passive_measurement")
-                         for o in r.output["payload"]["observations"]]
                 if (key not in self._attempted_upgrades and not w.demoted_probe
-                        and self._evidence_signature(replace(w, prior_observations=prior)) != item.evidence_signature):
+                        and self._evidence_signature(w, source_refs=item.evidence_refs) != item.evidence_signature):
                     _remember(self._deferred_upgrades, (scope, item.source_probe_digest, item.evidence_signature), code)
                 _remember(self._attempted_upgrades, key)
             if (receipt is None or not receipt.passed or out is None
@@ -2994,10 +3029,8 @@ class RHT2DEngine:
             if self.horizontal:
                 self._amortize(w, law)
             if w.receipt or w.observation_receipts:
-                version = self._refinement_key(w)
                 refine = (self.horizontal and w.features.get("complete") is False
-                          and version not in self._rep_refine_attempts and w.llm_remaining > 0
-                          and w.semantics.passive_coverage(w.view, w.features))
+                          and self._refinement_due(w, law))
                 if w.receipt:
                     self._abstract(w, production, reserve_call=refine)
                 if refine:
@@ -3300,6 +3333,16 @@ class RHT2DEngine:
     def _refinement_key(self, w: _Window) -> tuple:
         return self._representation_scope(w.view), w.method.predicate.scale_map.representation_version
 
+    def _refinement_due(self, w: _Window, law: EpistemicNode) -> bool:
+        if w.llm_remaining <= 0 or not w.semantics.passive_coverage(w.view, w.features):
+            return False
+        key = self._refinement_key(w)
+        if key not in self._rep_refine_attempts:
+            return True
+        retry = self._rep_refine_attempts[key]
+        return (retry is not None and len(self._fitted_cases(w, law)) >= retry[1]
+                and self.graph.shadow_candidates[retry[0]].status == "rejected")
+
     def _dispatch_passive(self, w: _Window) -> bool:
         """Try the scoped passive policy before touching any paid or cached control."""
         scope = self._representation_scope(w.view)
@@ -3345,8 +3388,7 @@ class RHT2DEngine:
     def _refine_representation(self, w: _Window, law: EpistemicNode, case: _Case) -> None:
         """A proposal can be fitted on one success, but may not govern from that success."""
         key = self._refinement_key(w)
-        if (key in self._rep_refine_attempts or not case.production.passed or w.llm_remaining <= 0
-                or not w.semantics.passive_coverage(w.view, w.features)):
+        if not case.production.passed or not self._refinement_due(w, law):
             return
         history = self._fitted_cases(w, law)
         self._inquire(w, "representation_refinement", [law.node_id, case.production.receipt_id])
@@ -3367,10 +3409,20 @@ class RHT2DEngine:
             return
         candidate = self._candidate(w, law, proposal)
         self.publish_representation(w, candidate, case)
-        accepted = self.graph.shadow_candidates.get(candidate.candidate_id)
-        if not accepted or accepted.status != "shadow":
+        tracked = self.graph.shadow_candidates.get(candidate.candidate_id)
+        if not tracked:
             return
-        self._rep_refine_attempts.add(key)
+        if tracked.status == "rejected":
+            # An empty action list is a deferral. Failed extraction, execution
+            # and incorrect nonempty predictions are real attempts.
+            outputs = [r["output"] for r in w.row["receipts"]
+                       if r["kind"] == "solve" and r["subject_id"] == candidate.candidate_id]
+            if outputs and all(output == [] for output in outputs):
+                return
+        self._rep_refine_attempts[key] = (None if key in self._rep_refine_attempts
+                                          else (candidate.candidate_id, len(history) + 3))
+        if tracked.status != "shadow":
+            return
         if w.attempts and w.attempts[-1][0][0] == "refinement":
             probe_cost = sum(r["cost"] for r in w.row["receipts"] if r["kind"] == "probe")
             self._reuse_credit[candidate.candidate_id] = w.attempts[-1][0], probe_cost
@@ -3406,12 +3458,11 @@ class RHT2DEngine:
 
     def _shadow_winners(self, semantics: ArenaSemantics, prior: frozenset, cases: list[_Case],
                         scored: list[tuple[ExecutionReceipt, list[str]]]) -> frozenset:
-        """Certify small spaces exhaustively. For large ones compare verified choices on each case."""
+        """Credit a unique optimum only after checking every legal rival."""
         words, count = (permutations, perm) if semantics.ordered else (combinations, comb)
         optimal = [(case, score, semantics.action_key(actions))
                    for case, (score, actions) in zip(cases, scored, strict=True)
                    if abs(score.utility - score.output["max_possible_utility"]) <= 1e-9]
-        choices = prior | {key for _, _, key in optimal}
         winners = set(prior)
         for case, score, chosen in optimal:
             if chosen in winners:
@@ -3420,11 +3471,11 @@ class RHT2DEngine:
                     and semantics.action_key(case.production.output["chosen_actions"]) != chosen):
                 continue  # A known tie with the incumbent rules out a unique winner.
             public = case.view
-            small = count(len(public.available_actions), public.action_budget) <= 64
-            candidates = words(public.available_actions, public.action_budget) if small else choices
-            rivals = [word for word in candidates if semantics.action_key(word) != chosen
-                      and not semantics.validate(public, word)]
-            if (small or rivals) and all(self._shadow_beats(case, score, rival) for rival in rivals):
+            if count(len(public.available_actions), public.action_budget) > 128:
+                continue  # A partial search cannot rule out ties.
+            rivals = (word for word in words(public.available_actions, public.action_budget)
+                      if semantics.action_key(word) != chosen and not semantics.validate(public, word))
+            if all(self._shadow_beats(case, score, rival) for rival in rivals):
                 winners.add(chosen)
         return frozenset(winners)
 
