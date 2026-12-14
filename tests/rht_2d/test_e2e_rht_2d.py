@@ -308,7 +308,7 @@ def test_last_live_call_cannot_retry_or_generate_a_second_proposal():
         row = RHT2DEngine(arena, proposer=proposer).run_episode(view.episode_id)
     assert row["abstained"] and not arena.committed and not row["counterexamples"]
     assert run.call_count == proposer.call_count == row["llm_calls"] == 1
-    assert run.call_args.kwargs["timeout"] == 180.0
+    assert run.call_args.kwargs["timeout"] == 300.0
     assert row["baseline_payoff"] == 0 and row["D_tau"] == -row["llm_cost"] < 0
 
 
