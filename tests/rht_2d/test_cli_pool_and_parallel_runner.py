@@ -128,8 +128,9 @@ def test_pool_failover_and_cooldown_on_rate_limit_and_quota(monkeypatch, message
     proposer = CodexCLIProposer(account_pool=pool)
     # The classifier must see the beginning of stderr even when the ledger truncates it.
     failure = subprocess.CompletedProcess([], 1, stdout="{}", stderr=message + "x" * 600)
-    with patch("rht_2d.llm.subprocess.run", side_effect=[failure, SUCCESS]):
+    with patch("rht_2d.llm.subprocess.run", side_effect=[failure, SUCCESS]) as run:
         assert proposer.propose_hypotheses_and_inquiries({}) == {"hypotheses": []}
+    assert all("--output-schema" in call.args[0] for call in run.call_args_list)
     assert [r.account for r in proposer.call_ledger] == ["first", "second"]
     assert not proposer.call_ledger[0].ok and proposer.call_ledger[1].ok
     assert pool.snapshot_stats()["first"] == dict(
@@ -194,6 +195,109 @@ def test_proposer_pooled_env_and_ephemeral_flag_vs_legacy(tmp_path, monkeypatch)
         assert run.call_args.args[0] == ephemeral and "env" not in run.call_args.kwargs
         CodexCLIProposer(account_pool=pool, ephemeral=False)._invoke("test")
         assert run.call_args.args[0] == legacy and run.call_args.kwargs["env"] == env
+
+
+@pytest.mark.parametrize("method,extra_types", [
+    ("propose_hypotheses_and_inquiries", {"hypotheses": "array", "inquiries": "array"}),
+    ("invent_probe_and_predicate", {"explanation": "string"}),
+    ("propose_horizontal_revision", {"revision": "string", "limiting_guard": "array"}),
+    ("abstract_diagonal_template", {"template": "object"}),
+])
+def test_proposer_passes_output_schema_when_structured_and_cleans_up_temp_file(method, extra_types):
+    pool = CodexAccountPool(ALIASES, verify_auth=False)
+    proposer = CodexCLIProposer(account_pool=pool)
+    schemas = []
+
+    def run(command, **kwargs):
+        assert command[-1] == "-" and kwargs["input"]
+        assert command.count("--output-schema") == 1
+        path = Path(command[command.index("--output-schema") + 1])
+        assert path.suffix == ".json" and path.is_file()
+        schemas.append((path, json.loads(path.read_text())))
+        return SUCCESS
+
+    def strict_fields(schema):
+        assert schema["type"] == "object" and schema["additionalProperties"] is False
+        assert set(schema["required"]) == set(schema["properties"])
+        return schema["properties"]
+
+    with patch("rht_2d.llm.subprocess.run", side_effect=run):
+        getattr(proposer, method)({})
+    (path, schema), = schemas
+    assert not path.exists()
+    fields = strict_fields(schema)
+    programs = {"predicate_code", "probe_code", "bridge_code"}
+    if method != "abstract_diagonal_template":
+        programs.add("solver_code")
+    expected_types = {**dict.fromkeys(programs, "string"), **extra_types}
+    assert {name: field["type"] for name, field in fields.items()} == expected_types
+    if "hypotheses" in fields:
+        assert fields["hypotheses"]["items"]["type"] == fields["inquiries"]["items"]["type"] == "string"
+    if "limiting_guard" in fields:
+        guard = strict_fields(fields["limiting_guard"]["items"])
+        assert set(guard) == {"field_name", "op", "value"}
+        assert guard["field_name"]["type"] == guard["op"]["type"] == "string"
+        assert {option["type"] for option in guard["value"]["anyOf"]} == {"string", "number", "boolean"}
+    if "template" in fields:
+        template = strict_fields(fields["template"])
+        assert template["strategy"]["type"] == "string"
+        assert template["surface_independent"]["type"] == "boolean"
+
+
+@pytest.mark.parametrize("pooled,structured,expected", [
+    (False, None, False), (False, True, True), (True, False, False),
+])
+def test_proposer_legacy_default_and_structured_output_overrides(pooled, structured, expected):
+    pool = CodexAccountPool(ALIASES, verify_auth=False) if pooled else None
+    proposer = CodexCLIProposer(account_pool=pool, structured_output=structured)
+    with patch("rht_2d.llm.subprocess.run", return_value=SUCCESS) as run:
+        assert proposer.propose_hypotheses_and_inquiries({}) == {"hypotheses": []}
+    command = run.call_args.args[0]
+    assert ("--output-schema" in command) == expected
+    assert command[-1] == "-"
+
+
+@pytest.mark.parametrize("message,repeat_error", [
+    ("Invalid schema for response_format 'proposal'", False),
+    ("error: unexpected argument '--output-schema' found", False),
+    ("The schema is not supported", False),
+    ("Schema validation failed", True),
+])
+def test_proposer_retries_schema_rejection_once_without_output_schema(message, repeat_error):
+    pool = CodexAccountPool(ALIASES, verify_auth=False)
+    proposer = CodexCLIProposer(account_pool=pool)
+    rejected = subprocess.CompletedProcess([], 1, stderr=message)
+    with patch("rht_2d.llm.subprocess.run", side_effect=[rejected, rejected if repeat_error else SUCCESS]) as run:
+        if repeat_error:
+            with pytest.raises(RuntimeError, match=message):
+                proposer.propose_hypotheses_and_inquiries({})
+        else:
+            assert proposer.propose_hypotheses_and_inquiries({}) == {"hypotheses": []}
+    first, retry = run.call_args_list
+    command = first.args[0]
+    index = command.index("--output-schema")
+    assert not Path(command[index + 1]).exists()
+    assert retry.args[0] == command[:index] + command[index + 2:]
+    assert retry.kwargs["input"] == first.kwargs["input"]
+    assert [record.ok for record in proposer.call_ledger] == [False, not repeat_error]
+    stats = pool.snapshot_stats()
+    assert sum(record["calls"] for record in stats.values()) == 2
+    assert all(record["rate_limits"] == record["in_flight"] == 0 for record in stats.values())
+
+
+@pytest.mark.parametrize("stderr,budget", [
+    ("codex exec --output-schema proposal.json\nerror: unknown model", 2),
+    ("Invalid schema for response_format", 1),
+])
+def test_proposer_skips_schema_fallback_on_unrelated_errors_or_last_call(stderr, budget):
+    proposer = CodexCLIProposer(account_pool=CodexAccountPool(ALIASES, verify_auth=False))
+    failed = subprocess.CompletedProcess([], 1, stdout="Invalid schema for response_format", stderr=stderr)
+    with patch("rht_2d.llm.subprocess.run", return_value=failed) as run:
+        with pytest.raises(RuntimeError, match=stderr.splitlines()[-1]):
+            proposer.propose_hypotheses_and_inquiries({"remaining_llm_calls": budget})
+    run.assert_called_once()
+    command = run.call_args.args[0]
+    assert not Path(command[command.index("--output-schema") + 1]).exists()
 
 
 @pytest.fixture

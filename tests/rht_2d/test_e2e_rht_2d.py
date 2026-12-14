@@ -9,9 +9,9 @@ import pytest
 
 from rht_2d import RHT2DEngine, run_synergy_suite
 from rht_2d.arenas import HyperEpisodeSpec, HyperProtoArena, HyperTask, StatefulServiceArena
-from rht_2d.contracts import CounterexampleRecord, EvidenceStatus, ExecutionReceipt, KleeneValue
+from rht_2d.contracts import CounterexampleRecord, EvidenceStatus, ExecutionReceipt, KleeneValue, canonical_sha256
 from rht_2d.llm import CodexCLIProposer, ScriptedProposer
-from rht_2d.sandbox import ReceiptLedger
+from rht_2d.sandbox import ReceiptLedger, SafeCodeSandbox
 from rht_2d.wormholes import DiagonalInquiryTemplate, HorizontalBridge
 
 
@@ -508,6 +508,53 @@ def test_suspended_candidate_requires_budget_for_a_fresh_trial():
     assert all(r["code_digest"] != old.claim.artifact_digest for r in receipts(recovered, "solve"))
 
 
+def test_revision_and_post_suspension_receive_counterexample_behavioral_feedback():
+    revisions, trials = [], []
+
+    class RepeatDecision(ScriptedProposer):
+        def propose_hypotheses_and_inquiries(self, bundle):
+            if "recent_counterexample" in bundle:
+                trials.append(bundle)
+            return super().propose_hypotheses_and_inquiries(bundle)
+
+        def propose_horizontal_revision(self, bundle):
+            revisions.append(bundle)
+            if len(revisions) == 3:
+                return {"solver_code": "def solve(p, f, r): return list(reversed(p['available_actions'][:2]))"}
+            return {"solver_code": bundle["failed_code"]}
+
+    # After a successful control the same best-looking pair incurs a production penalty.
+    tasks = [HyperTask(pair, frozenset(pair), 2) for pair in ("ab", "bc")]
+    specs = [HyperEpisodeSpec(str(i), i, "family", tuple("abc"), 2, 2.0, tasks,
+                              conflict_locks=[frozenset("ab")] if i else [],
+                              deploy_mode="shared_bus" if i == 2 else "isolated")
+             for i in range(7)]
+    arena = PublicArena(HyperProtoArena(specs))
+    engine = RHT2DEngine(arena, mode="horizontal_only", proposer=RepeatDecision())
+    control, first, other, *later = [engine.run_episode(key) for key in arena.episode_ids()]
+    assert control["passed"] and not first["passed"] and not other["passed"]
+    assert revisions[0]["prior_passed_count"] == 1
+    assert revisions[0]["counterexample_summary"] == {
+        "failed_actions": ["a", "b"], "utility": -1, "max_possible_utility": 1,
+        "penalty": 2, "unlocked_count": 1, "deploy_mode": "isolated",
+    }
+    assert revisions[0]["prior_failed_revisions"] == revisions[1]["prior_failed_revisions"] == []
+    prior = [{
+        "episode_id": "1", "failed_actions": ["a", "b"], "revised_actions": ["a", "b"],
+        "same_decision_as_failed": True, "utility": -1, "max_possible_utility": 1,
+        "penalty": 2, "error_kind": "scientific_mismatch",
+    }]
+    assert trials[0]["recent_counterexample"] == first["counterexamples"][0]["witness"]
+    assert trials[0]["prior_failed_revisions"] == revisions[2]["prior_failed_revisions"] == prior
+    assert revisions[2]["prior_passed_count"] == 0
+    assert trials[1]["recent_counterexample"] == later[0]["counterexamples"][0]["witness"]
+    reversed_attempt = trials[1]["prior_failed_revisions"][-1]
+    assert reversed_attempt["revised_actions"] == ["b", "a"] and not reversed_attempt["same_decision_as_failed"]
+    assert [r["episode_id"] for r in engine._failed_revisions["family", "isolated"]] == ["3", "4", "5", "6"]
+    assert all(len(receipts(row, "replay")) == 1 and not row["withdrawals"] for row in [first, other, *later])
+    assert engine.graph.nodes[first["solver_id"]].status == EvidenceStatus.SUSPENDED
+
+
 def test_cached_predicate_crash_triggers_bounded_repair_and_recovers():
     broken = '''def extract_features(public):
     event, = public["raw_passive_log"]["partial_incidence_events"]
@@ -664,8 +711,60 @@ def test_verified_probe_earns_diagonal_transfer_despite_one_time_build_cost():
     assert any(isinstance(b, DiagonalInquiryTemplate) for b in engine.graph.bridges.values())
 
 
+def test_probe_context_normalizes_rivals_and_preflight_catches_bad_probe_at_zero_cost():
+    invalid = "def run_probe(r, c): return getattr(r, 'remaining_budget')"
+    nested = "def helper():\n    def run_probe(r, c): return r.reset()"
+    fixed = '''def run_probe(replica, context):
+    assert context["rivals"] == [] and context["suffix"] == []
+    assert context["calibration"] == {} and context["template"] == {}
+    batch = context["public"]["available_actions"][:2]
+    result = replica.step_batch(batch)
+    return {"resolved": result.ok, "observations": [{"actions": batch, "utility": result.payload["utility"]}]}
+'''
+    repairs = []
+
+    class Repair(ScriptedProposer):
+        def invent_probe_and_predicate(self, bundle):
+            if "failed_probe" in bundle:
+                repairs.append((bundle["failed_probe"], bundle["probe_error"]))
+                return {"probe_code": nested if len(repairs) == 1 else fixed}
+            return {**self.propose_hypotheses_and_inquiries(bundle), "probe_code": invalid, "template": None}
+
+    specs = [HyperEpisodeSpec(str(i), i, "family", tuple("abc"), 2, 2.0,
+                              [HyperTask("edge", frozenset("ab"), 2)],
+                              hidden_edge_mask=frozenset({"edge"}) if i else frozenset())
+             for i in range(3)]
+    arena = PublicArena(HyperProtoArena(specs))
+    engine = RHT2DEngine(arena, mode="full_no_diag", proposer=Repair())
+    assert engine.run_episode("0")["passed"]  # Establish bridge trust on a visible control.
+    with patch.object(engine.sandbox, "execute", wraps=engine.sandbox.execute) as execute:
+        rejected = engine.run_episode("1")
+    assert all(call.args[1] != "run_probe" for call in execute.call_args_list)
+    assert rejected["abstained"] and "1" not in arena.committed
+    assert rejected["probe_cost"] == 0.0 and arena.open_replica("1").inspect_state()["history"] == []
+    assert repairs == [(invalid, "ValueError: Disallowed name: getattr")]
+    assert rejected["calls"] == ["invent_probe_and_predicate"]
+    assert [r["error_kind"] for r in receipts(rejected, "probe")] == ["execution_error", "schema_error"]
+    assert all(engine.ledger.verify(r["sha256"]) for r in receipts(rejected, "probe"))
+    cached = engine._methods["family"]
+    assert "probe_code" not in cached.programs and cached.failed_probe_code == nested
+    repaired = engine.run_episode("2")
+    assert repairs[1] == (nested, rejected["probe_errors"][1])
+    assert "top-level def run_probe" in repairs[1][1]
+    assert repaired["passed"] and repaired["probe_cost"] == pytest.approx(0.25)
+    assert engine._methods["family"].failed_probe_code == ""
+
+
+def test_sandbox_reports_offending_disallowed_name():
+    with pytest.raises(ValueError, match="Disallowed name: getattr"):
+        SafeCodeSandbox.validate("def run_probe(r, c): return getattr(r, 'remaining_budget')")
+    sandbox = SafeCodeSandbox()
+    receipt, _ = sandbox.execute("def extract_features(view): return eval('1')", "extract_features", {})
+    assert not receipt.passed and sandbox.last_error == "ValueError: Disallowed name: eval"
+
+
 @pytest.mark.parametrize(("failure", "message"), [
-    ("getattr(replica, 'remaining_budget')", "ValueError: Disallowed name"),
+    ("getattr(replica, 'remaining_budget')", "ValueError: Disallowed name: getattr"),
     ("context['missing']", "KeyError: 'missing'"),
 ])
 def test_delayed_probe_error_repairs_only_the_probe_and_reuses_it(failure, message):
@@ -715,7 +814,8 @@ def test_exhausted_repair_budget_preserves_passive_method_without_rerunning_bad_
         def invent_probe_and_predicate(self, bundle):
             proposal = super().invent_probe_and_predicate(bundle)
             if "probe_error" in bundle:
-                assert bundle["probe_error"] == "ValueError: Disallowed name"
+                assert bundle["probe_error"] == "ValueError: Disallowed name: getattr"
+                assert bundle["failed_probe"] == "def run_probe(r, c): return getattr(r, 'remaining_budget')"
             else:
                 proposal["probe_code"] = "def run_probe(r, c): return getattr(r, 'remaining_budget')"
             return proposal
@@ -756,7 +856,10 @@ def test_failing_probe_retry_is_bounded_by_remaining_replica_budget(budget, atte
     assert row["abstained"] and not arena.committed and not row["counterexamples"]
     assert len(receipts(row, "probe")) == row["calls"].count("invent_probe_and_predicate") == attempts
     assert row["probe_cost"] == pytest.approx(0.35 + attempts * 0.15)
-    assert "probe_code" not in engine._methods["family"].programs
+    cached = engine._methods["family"]
+    assert "probe_code" not in cached.programs
+    assert canonical_sha256(cached.failed_probe_code) == receipts(row, "probe")[-1]["code_digest"]
+    assert cached.probe_error == row["probe_errors"][-1]
 
 
 class InconclusiveProbe(ScriptedProposer):

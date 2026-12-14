@@ -135,21 +135,24 @@ def _validated_tree(code: str) -> ast.Module:
     tree = ast.parse(code, filename=_FILENAME)
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            if any(alias.name not in _MODULES for alias in node.names):
-                raise ValueError("Disallowed import")
+            for alias in node.names:
+                if alias.name not in _MODULES:
+                    raise ValueError(f"Disallowed import: {alias.name[:128]}")
         elif isinstance(node, ast.ImportFrom):
-            if node.level or any(a.name not in _MODULES.get(node.module, {}) for a in node.names):
-                raise ValueError("Disallowed import")
+            for alias in node.names:
+                if node.level or alias.name not in _MODULES.get(node.module, {}):
+                    source = "." * node.level + (node.module or "")
+                    raise ValueError(f"Disallowed import: from {source[:128]} import {alias.name[:128]}")
         elif isinstance(node, ast.Name):
             if node.id.startswith("__") or node.id in _FORBIDDEN:
-                raise ValueError("Disallowed name")
+                raise ValueError(f"Disallowed name: {node.id[:128]}")
         elif isinstance(node, ast.Attribute):
             # Format strings and frame/traceback APIs permit indirect traversal.
             if (not isinstance(node.ctx, ast.Load) or node.attr in {"format", "format_map"}
                     or node.attr.startswith(("_", "gi_", "cr_", "ag_", "tb_", "f_"))):
-                raise ValueError("Disallowed attribute")
+                raise ValueError(f"Disallowed attribute: {node.attr[:128]}")
         elif isinstance(node, (ast.ClassDef, ast.AsyncFunctionDef, ast.With, ast.MatchClass)):
-            raise ValueError("Unsupported syntax")
+            raise ValueError(f"Unsupported syntax: {type(node).__name__}")
         elif isinstance(node, ast.ExceptHandler) and node.type is None:
             raise ValueError("Unqualified exception handler")
         elif isinstance(node, ast.Try) and node.finalbody:
@@ -368,8 +371,21 @@ class SafeCodeSandbox:
         self.last_error: str = ""
 
     @staticmethod
-    def validate(code: str) -> None:
-        _validated_tree(code)
+    def validate(code: str, *, entrypoint: str | None = None) -> None:
+        tree = _validated_tree(code)
+        if entrypoint and not any(isinstance(node, ast.FunctionDef) and node.name == entrypoint
+                                  for node in tree.body):
+            raise _SchemaError(f"Missing entry point: top-level def {entrypoint}")
+
+    def preflight_probe(self, code: str, context: dict, *, episode_id: str) -> ExecutionReceipt | None:
+        """Receipt a rejected probe without executing any source or accessing a replica."""
+        try:
+            self.validate(code, entrypoint="run_probe")
+        except (SyntaxError, ValueError, RecursionError, OverflowError) as exc:
+            error = "schema_error" if isinstance(exc, _SchemaError) else "execution_error"
+            return self._record(code, "run_probe", episode_id, canonical_sha256([context]),
+                                None, 0.0, error, _error_message(exc))
+        return None
 
     def execute(self, code: str, function_name: str, *args: Any,
                 episode_id: str = "", expected: Any = _UNSET) -> tuple[ExecutionReceipt, Any]:
@@ -416,6 +432,11 @@ class SafeCodeSandbox:
             error = "schema_error" if isinstance(exc, _SchemaError) else "execution_error"
             result, detail = None, _error_message(exc)
 
+        receipt = self._record(code, function_name, episode_id, input_digest, result, cost, error, detail)
+        return receipt, result
+
+    def _record(self, code: str, function_name: str, episode_id: str, input_digest: str,
+                result: Any, cost: float, error: str, detail: str) -> ExecutionReceipt:
         receipt = ExecutionReceipt(
             receipt_id=uuid4().hex, kind=_KINDS.get(function_name, function_name),
             episode_id=episode_id, input_digest=input_digest, code_digest=canonical_sha256(code),
@@ -424,4 +445,4 @@ class SafeCodeSandbox:
         )
         self.ledger.append(receipt)
         self.last_error = "" if receipt.passed else detail or error
-        return receipt, result
+        return receipt

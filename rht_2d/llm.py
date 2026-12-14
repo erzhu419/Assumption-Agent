@@ -8,7 +8,8 @@ and bridge_code. Only verified observations should be passed to a solver.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass
 import json
@@ -17,6 +18,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 import threading
 import time
 
@@ -63,6 +65,37 @@ def classify_cli_failure(stderr: str) -> tuple[bool, bool]:
         "503", "unauthorized", "401", "403", "token expired", "authentication",
     ))
     return failover, quota
+
+
+def _schema_rejected(stderr: str) -> bool:
+    # An echoed argv can mention --output-schema before an unrelated error.
+    for line in stderr.lower().splitlines():
+        message = re.sub(r"[-_ ]+", " ", line)
+        if re.search(r"\b(invalid schema|unsupported schema|schema validation|"
+                     r"schema (?:is )?(?:invalid|unsupported|not supported|rejected))\b", message):
+            return True
+        if not any(key in message for key in ("output schema", "response format", "json schema")):
+            continue
+        if any(marker in message for marker in (
+            "invalid", "unsupported", "not supported", "does not support", "unknown", "unexpected",
+            "unrecognized", "not allowed", "not valid", "not a valid", "failed to validate",
+        )):
+            return True
+    return False
+
+
+@contextmanager
+def _output_schema_args(schema: dict | None) -> Iterator[list[str]]:
+    if schema is None:
+        yield []
+        return
+    handle = tempfile.NamedTemporaryFile(mode="w", suffix=".json", encoding="utf-8", delete=False)
+    try:
+        with handle:
+            json.dump(schema, handle)
+        yield ["--output-schema", handle.name]
+    finally:
+        Path(handle.name).unlink(missing_ok=True)
 
 
 class CodexAccountPool:
@@ -219,6 +252,39 @@ def extract_json_object(text: str) -> dict:
     return result
 
 
+def _strict_object(**properties: dict) -> dict:
+    return {
+        "type": "object", "properties": properties,
+        "required": list(properties), "additionalProperties": False,
+    }
+
+
+_CODE_FIELDS = {
+    name: {"type": "string"} for name in ("predicate_code", "probe_code", "solver_code", "bridge_code")
+}
+_SCHEMA_HYPOTHESES = _strict_object(
+    hypotheses={"type": "array", "items": {"type": "string"}},
+    inquiries={"type": "array", "items": {"type": "string"}},
+    **_CODE_FIELDS,
+)
+_SCHEMA_INVENT = _strict_object(explanation={"type": "string"}, **_CODE_FIELDS)
+_SCHEMA_REVISION = _strict_object(
+    revision={"type": "string"},
+    limiting_guard={
+        "type": "array",
+        "items": _strict_object(
+            field_name={"type": "string"}, op={"type": "string"},
+            value={"anyOf": [{"type": kind} for kind in ("string", "number", "boolean")]},
+        ),
+    },
+    **_CODE_FIELDS,
+)
+_SCHEMA_DIAGONAL = _strict_object(
+    template=_strict_object(strategy={"type": "string"}, surface_independent={"type": "boolean"}),
+    predicate_code={"type": "string"}, probe_code={"type": "string"}, bridge_code={"type": "string"},
+)
+
+
 _PROGRAM_REQUEST = """Return one JSON object. Include all four programs unless the
 task specifies a smaller schema. Each program must be an independent top-level
 Python 3.10 source string. Use only decision-time observations, handle arbitrary
@@ -241,8 +307,13 @@ raw_passive_log, available_actions (list[str]), action_budget (int) and
 probe_budget (float). raw_passive_log may be empty. When visible, its
 partial_incidence_events is a list of {"event_id": ..., "actions": [...]}.
 
-step_batch and read_channel return ProbeResult(ok, cost, payload, error). Check
-result.ok before reading result.payload. Access replica.remaining_budget directly
+replica.step_batch(actions) and replica.read_channel(channel_id) return
+ProbeResult(ok, cost, payload, error). Use attributes .ok, .cost, .payload, .error,
+NEVER .get() on a ProbeResult. Check result.ok before reading result.payload.
+replica.reset() and replica.inspect_state() return plain Python dicts.
+Use res = replica.reset() then res["ok"] and res["cost"], and read
+replica.inspect_state()["selected_actions"]. NEVER use .ok or .cost attributes
+on these dicts. Access replica.remaining_budget directly
 as an attribute, never via getattr. Batches accumulate, even across retries.
 replica.step_batch(actions) has payload {"unlocked_count": int,
 "selected_actions": list[str], "utility": float, "penalty": float}.
@@ -280,7 +351,8 @@ deficit_histogram. When partial_incidence_events covers all num_tasks distinct
 tasks and the shifted event lengths match deficit_histogram, set "complete": true.
 probe_code defines run_probe(replica, context). context contains public, features,
 bridge_consistent, channel_ids, probe_budget (remaining), calibration, suffix,
-rivals and template. Return a dict of the form
+rivals and template. context["rivals"] is a list (empty [] when none).
+context["calibration"] is a dict. Return a dict of the form
 {"resolved": bool, "observations": [{"actions": list[str], "utility": float}, ...],
 "best_actions": list[str] | None, "calibration": dict}. Record each measured
 batch in observations. When probing stops, if the best observed batch has
@@ -288,6 +360,8 @@ utility > 0, set "resolved": true and return that batch in "best_actions".
 When supplied, use probe_error to repair failed_probe.
 Use predicate_error to repair failed_predicate and solver_errors to repair
 failed_code. Fix the reported runtime or schema errors in the supplied programs.
+Use recent_counterexample and prior_failed_revisions when supplied. In that
+history, utility is from replay and penalty is from the original failed decision.
 solver_code defines solve(public, features, probe_results) returning a list of
 exactly public["action_budget"] distinct strings from public["available_actions"].
 Handle arbitrary public["action_budget"] >= 2.
@@ -303,8 +377,10 @@ public or extracted features retaining the old law."""
 class CodexCLIProposer(LLMProposer):
     """Run codex exec in read-only mode with the prompt on stdin and JSON on stdout.
 
-    call_ledger contains an LLMResponse per attempt. One malformed object gets a
-    fresh attempt. Pooled calls may fail over once per remaining account.
+    call_ledger contains an LLMResponse per attempt. Pooled proposals default to
+    structured output. Rejected schemas get one retry without the schema, and
+    one malformed object gets a fresh attempt. Pooled calls may fail over once
+    per remaining account. All attempts share the request's call budget.
     Final process failures or a second malformed response raise RuntimeError.
     est_cost defaults to estimated tokens (one per four characters, rounded up
     separately for input and output). Set cost_per_token to convert to other units.
@@ -322,6 +398,7 @@ class CodexCLIProposer(LLMProposer):
         *,
         account_pool: CodexAccountPool | None = None,
         ephemeral: bool | None = None,
+        structured_output: bool | None = None,
     ):
         if not math.isfinite(timeout_sec) or timeout_sec <= 0:
             raise ValueError("timeout_sec must be positive and finite")
@@ -334,6 +411,9 @@ class CodexCLIProposer(LLMProposer):
         self.executable = executable
         self.account_pool = account_pool
         self.ephemeral = (account_pool is not None) if ephemeral is None else bool(ephemeral)
+        self.structured_output = (
+            (account_pool is not None) if structured_output is None else bool(structured_output)
+        )
         self._lock = threading.Lock()
         self.call_ledger: list[LLMResponse] = []
 
@@ -352,31 +432,52 @@ class CodexCLIProposer(LLMProposer):
         with self._lock:
             return sum(call.estimated_tokens for call in self.call_ledger)
 
-    def _invoke(self, prompt: str) -> LLMResponse:
+    def _invoke(
+        self, prompt: str, *, output_schema: dict | None = None,
+        remaining_llm_calls: int | None = None, retry_malformed: bool = False,
+    ) -> LLMResponse:
+        if remaining_llm_calls is not None and remaining_llm_calls <= 0:
+            raise RuntimeError("No LLM calls remaining")
         command = [
             self.executable, "exec", *(["--ephemeral"] if self.ephemeral else []),
             "--sandbox", "read-only", "-m", self.model,
-            "-c", f"model_reasoning_effort={json.dumps(self.effort)}", "-",
+            "-c", f"model_reasoning_effort={json.dumps(self.effort)}",
         ]
         pool = self.account_pool
         excluded: set[str] = set()
-        while True:
-            alias = pool.acquire(excluded=excluded) if pool is not None else ""
-            ok = failover = quota = retry = False
-            try:
-                response, process_failed, stderr = self._attempt(command, prompt, alias)
-                ok = response.ok
-                if not process_failed:
-                    return response
-                if pool is not None and stderr:
-                    failover, quota = classify_cli_failure(stderr)
-                    retry = failover and len(excluded) + 1 < len(pool.accounts)
-                if not retry:
-                    raise RuntimeError(response.error)
-                excluded.add(alias)
-            finally:
-                if pool is not None:
-                    pool.release(alias, ok=ok, rate_limited=failover, quota_exhausted=quota, failed_over=retry)
+        attempts = 0
+        with _output_schema_args(output_schema if self.structured_output else None) as schema_args:
+            while True:
+                alias = pool.acquire(excluded=excluded) if pool is not None else ""
+                ok = failover = quota = retry = False
+                try:
+                    response, process_failed, stderr = self._attempt(
+                        [*command, *schema_args, "-"], prompt, alias,
+                    )
+                    attempts += 1
+                    can_retry = remaining_llm_calls is None or attempts < remaining_llm_calls
+                    ok = response.ok
+                    if not process_failed:
+                        if ok or not retry_malformed or not can_retry:
+                            return response
+                        retry_malformed = False
+                        prompt += "\nRetry. Emit only one valid JSON object with escaped source strings."
+                        excluded.clear()
+                        continue
+                    if schema_args and can_retry and _schema_rejected(stderr):
+                        schema_args = []
+                        continue
+                    if pool is not None and stderr:
+                        failover, quota = classify_cli_failure(stderr)
+                        retry = can_retry and failover and len(excluded) + 1 < len(pool.accounts)
+                    if not retry:
+                        raise RuntimeError(response.error)
+                    excluded.add(alias)
+                finally:
+                    if pool is not None:
+                        pool.release(
+                            alias, ok=ok, rate_limited=failover, quota_exhausted=quota, failed_over=retry,
+                        )
 
     def _attempt(self, command: list[str], prompt: str, alias: str) -> tuple[LLMResponse, bool, str]:
         """Record one attempt, retaining the full failure stderr for classification."""
@@ -418,39 +519,45 @@ class CodexCLIProposer(LLMProposer):
             self.call_ledger.append(response)
         return response, process_failed, stderr
 
-    def _request(self, task: str, data: dict) -> dict:
+    def _request(self, task: str, data: dict, output_schema: dict) -> dict:
         prompt = f"{task}\n{_PROGRAM_REQUEST}\nInput data\n{canonical_json(data)}"
-        result = self._invoke(prompt)
-        if result.parsed_json is None and data.get("remaining_llm_calls", 2) > 1:
-            result = self._invoke(prompt + "\nRetry. Emit only one valid JSON object with escaped source strings.")
+        result = self._invoke(
+            prompt, output_schema=output_schema, remaining_llm_calls=data.get("remaining_llm_calls"),
+            retry_malformed=True,
+        )
         if result.parsed_json is None:
             raise RuntimeError(result.error)
         return deepcopy(result.parsed_json)
 
     def propose_hypotheses_and_inquiries(self, context_bundle: dict) -> dict:
         return self._request(
-            "Propose hypotheses and inquiries as two lists AND always include all four executable Python "
-            "strings: predicate_code, probe_code, solver_code, and bridge_code.",
-            context_bundle,
+            "Propose hypotheses and inquiries as two lists of strings AND always include all four "
+            "executable Python strings: predicate_code, probe_code, solver_code, and bridge_code.",
+            context_bundle, _SCHEMA_HYPOTHESES,
         )
 
     def invent_probe_and_predicate(self, aliasing_bundle: dict) -> dict:
         return self._request(
-            "Invent a distinguishing probe and a passive predicate. Explain their information requirements.",
-            aliasing_bundle,
+            "Invent a distinguishing probe and a passive predicate. Describe their information requirements "
+            "in the explanation string.",
+            aliasing_bundle, _SCHEMA_INVENT,
         )
 
     def propose_horizontal_revision(self, failure_bundle: dict) -> dict:
         return self._request(
             "Propose a revision retaining verified cases. Check bridge and scope before revising the law. "
+            "Inspect counterexample_summary (especially failed_actions, penalty, utility vs "
+            "max_possible_utility) and prior_failed_revisions; your revised solver_code MUST change the "
+            "failing decision on this witness to achieve higher utility (and zero penalty) while still "
+            "preserving all previously passed cases. "
             "When partial_incidence_events covers all num_tasks distinct tasks and deficit_histogram "
             "is consistent with a uniform relaxation of event lengths, update both predicate_code "
             "and solver_code. Set complete=True for consistent full coverage even under relaxation. "
             "Infer the shift from public evidence and optimize for arbitrary action_budget k >= 2 "
             "using the relaxed thresholds. Preserve strict conjunction when shift == 0. "
             "Always return valid JSON containing predicate_code, probe_code, solver_code, "
-            "bridge_code, and limiting_guard.",
-            failure_bundle,
+            "bridge_code, a revision string, and limiting_guard.",
+            failure_bundle, _SCHEMA_REVISION,
         )
 
     def abstract_diagonal_template(self, success_trace: dict) -> dict:
@@ -459,7 +566,7 @@ class CodexCLIProposer(LLMProposer):
             "unchanged where possible. Omit solver_code, actions and learned calibration values. "
             'Return only {"template": {"strategy": "...", "surface_independent": true}, '
             '"predicate_code": "...", "probe_code": "...", "bridge_code": "..."}.',
-            success_trace,
+            success_trace, _SCHEMA_DIAGONAL,
         )
 
 
