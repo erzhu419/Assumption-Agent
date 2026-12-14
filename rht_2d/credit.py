@@ -18,6 +18,23 @@ from typing import Any
 from .contracts import CounterexampleRecord, ExecutionReceipt, KleeneValue
 
 
+def summarize_behavior(rows: list[dict]) -> dict:
+    """Count realized behavior across memory organizations, including abstentions."""
+    sources = Counter(row.get("evidence_source_class", "pure_passive") for row in rows)
+    return {
+        "evidence_source_counts": {kind: sources[kind] for kind in (
+            "pure_passive", "historical_control", "fresh_control", "target_probe"
+        )},
+        "shadow_candidates_active": rows[-1].get("shadow_candidates_active", 0) if rows else 0,
+        "destructive_single_sample_promotions": sum(
+            row.get("destructive_single_sample_promotion", 0) for row in rows
+        ),
+        **{key: sum(row.get(key, 0) for row in rows) for key in (
+            "shadow_promoted", "shadow_rejected", "resynthesis_count", "zero_new_evidence_revision_loops"
+        )},
+    }
+
+
 def _nonnegative(x: float) -> float:
     if not math.isfinite(x) or x < 0:
         raise ValueError("expected a finite nonnegative cost or weight")

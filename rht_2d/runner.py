@@ -7,6 +7,7 @@ from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import nullcontext
 from functools import partial
+from itertools import combinations, permutations
 import json
 import math
 from pathlib import Path
@@ -17,7 +18,7 @@ from typing import TextIO
 
 from .arenas import HyperProtoArena, StatefulServiceArena, TxRecoveryArena
 from .contracts import InteractiveArena
-from .credit import compute_distinguish_cost_delta, compute_synergy_metrics
+from .credit import compute_distinguish_cost_delta, compute_synergy_metrics, summarize_behavior
 from .engine import CORE_MODES, MODES, RHT2DEngine
 from .llm import (
     DEFAULT_PER_ACCOUNT_CONCURRENCY, DEFAULT_POOL_ACCOUNTS,
@@ -33,10 +34,54 @@ _PHASES = {"S1": (0, 5), "S2": (5, 9), "S3": (9, 12), "S4": (12, 15), "S5": (15,
 _STATELESS = ("flat_base", "vertical_only")
 _ARM_METRICS = ("utility", "optimal_rate", "probe_cost", "llm_calls", "G_tau", "S5_cost")
 _SYNERGY_METRICS = ("I_VH", "phi_V", "phi_H", "delta_D", "delta_kappa")
-_SYNERGY_COMPONENTS = ("I_local", "I_U", "I_cost_savings")
-_ORG_METRICS = ("delta_org_full", "delta_org_local", "opt_diff_local")
+_SYNERGY_COMPONENTS = ("I_local", "I_U", "I_cost_savings", "delta_D_lifecycle", "delta_D_suffix")
+_BEHAVIOR_METRICS = (
+    "resynthesis_count", "destructive_single_sample_promotions", "zero_new_evidence_revision_loops",
+    "shadow_candidates_active", "shadow_promoted", "shadow_rejected",
+)
+_ORG_METRICS = ("delta_org_full", "delta_org_local", "opt_diff_full", "opt_diff_local")
 _S4_RATES = ("R0", "R00")
 _PROGRESS_LOCK = threading.Lock()
+
+
+def compute_external_reference_baselines(arena: InteractiveArena) -> dict:
+    """Exact evaluator-only expectations, scoring a detached copy after the stream.
+
+    Uniform actions are complete sets or commit-ending words. Average within
+    each episode first, so larger action spaces receive no additional weight.
+    Protocol-only adapters need not expose evaluator snapshots.
+    """
+    arena_type = next((cls for cls in ARENAS.values() if isinstance(arena, cls)), None)
+    if arena_type is None:
+        return {}
+    snapshot = arena.stream_summary(include_audit=True)
+    evaluator = arena_type(snapshot.audit_metadata.values())
+    scores = {"random_legal": []}
+    if isinstance(evaluator, TxRecoveryArena):
+        scores["mirror"] = []
+    for view in snapshot.public_views:
+        actions = view.available_actions
+        if isinstance(evaluator, TxRecoveryArena):
+            commit = (view.context["commit_op"],)
+            prefix = tuple(token for token in actions if token != commit[0])
+            choices = {
+                "random_legal": (order + commit for order in permutations(prefix)),
+                "mirror": (prefix + commit, prefix[::-1] + commit),
+            }
+        else:
+            choices = {"random_legal": combinations(actions, view.action_budget)}
+        for policy, legal in choices.items():
+            outcomes = [evaluator.execute_production(view.episode_id, choice) for choice in legal]
+            scores[policy].append((statistics.fmean(o.utility for o in outcomes),
+                                   statistics.fmean(o.optimal for o in outcomes)))
+    return {
+        policy: {
+            "G_tau": math.fsum(u for u, _ in episodes),
+            "optimal_rate": statistics.fmean(p for _, p in episodes) if episodes else 0.0,
+            "probe_cost": 0.0, "llm_calls": 0,
+        }
+        for policy, episodes in scores.items()
+    }
 
 
 def _summarize(rows: list[dict]) -> dict:
@@ -44,6 +89,7 @@ def _summarize(rows: list[dict]) -> dict:
               for key in ("utility", "G_tau", "D_tau", "probe_cost", "llm_cost")}
     return {
         **totals,
+        **summarize_behavior(rows),
         "episodes": len(rows),
         "optimal_rate": sum(row["optimal"] for row in rows) / len(rows) if rows else 0.0,
         "abstentions": sum(row["abstained"] for row in rows),
@@ -157,6 +203,7 @@ def _run_stream(
                 complete(index, *result)
 
     summary = _summarize(rows)
+    summary["external_references"] = compute_external_reference_baselines(arena)
     phases = {}
     if len(rows) == _PHASES["S5"][1]:
         phases = {name: _summarize(rows[start:end]) for name, (start, end) in _PHASES.items()}
@@ -240,20 +287,24 @@ def _run_pairs(
 def _synergy(arms: dict) -> dict:
     """Keep the original factorial fixed and report independent matched contrasts."""
     metrics = _classic_synergy(arms) if set(CORE_MODES) <= set(arms) else {}
+    if "full" in arms and "full_no_diag" in arms:
+        full, local = arms["full"], arms["full_no_diag"]
+        metrics["delta_D_lifecycle"] = full["summary"]["G_tau"] - local["summary"]["G_tau"]
+        metrics["delta_D_suffix"] = full["phases"]["S5"]["G_tau"] - local["phases"]["S5"]["G_tau"]
     if "flat_strong" in arms:
         flat = arms["flat_strong"]["summary"]
-        if "full" in arms:
-            metrics["delta_org_full"] = arms["full"]["summary"]["G_tau"] - flat["G_tau"]
-        if "full_no_diag" in arms:
-            local = arms["full_no_diag"]["summary"]
-            metrics["delta_org_local"] = local["G_tau"] - flat["G_tau"]
-            metrics["opt_diff_local"] = local["optimal_rate"] - flat["optimal_rate"]
+        for mode, label in (("full", "full"), ("full_no_diag", "local")):
+            if mode in arms:
+                summary = arms[mode]["summary"]
+                metrics[f"delta_org_{label}"] = summary["G_tau"] - flat["G_tau"]
+                metrics[f"opt_diff_{label}"] = summary["optimal_rate"] - flat["optimal_rate"]
     return metrics
 
 
 def _seed_report(seed: int, arms: dict, directory: Path | None, account_pool: CodexAccountPool | None,
                  arena_name: str = "hyper_proto") -> dict:
-    report = {"seed": seed, "arena": arena_name, "synergy": _synergy(arms)}
+    report = {"seed": seed, "arena": arena_name, "synergy": _synergy(arms),
+              "external_references": next(iter(arms.values()))["summary"]["external_references"]}
     if account_pool is not None:
         report["pool_stats"] = account_pool.snapshot_stats()
     if directory:
@@ -305,6 +356,7 @@ def _aggregate(modes: Sequence[str], reports: dict[int, dict]) -> dict:
 
     # The legacy arms and synergy tables have fixed columns.
     arms = {}
+    behavior = {}
     rates = {}
     for mode in modes:
         runs = [report["arms"][mode] for report in reports.values()]
@@ -313,19 +365,29 @@ def _aggregate(modes: Sequence[str], reports: dict[int, dict]) -> dict:
                         for run in runs])
             for key in _ARM_METRICS
         }
+        behavior[mode] = {key: stats([run["summary"][key] for run in runs]) for key in _BEHAVIOR_METRICS}
+        evidence = [run["summary"]["evidence_source_counts"] for run in runs]
+        behavior[mode]["evidence_source_counts"] = {
+            source: stats([counts[source] for counts in evidence]) for source in evidence[0]
+        }
         rates[mode] = {key: stats([run["summary"][key] for run in runs]) for key in _S4_RATES}
     synergy = {}
-    components = {}
     if set(CORE_MODES) <= set(modes):
         synergy = {key: stats([report["synergy"][key] for report in reports.values()])
                    for key in _SYNERGY_METRICS}
-        components = {key: stats([report["synergy"][key] for report in reports.values()])
-                      for key in _SYNERGY_COMPONENTS}
     available = next(iter(reports.values()))["synergy"]
+    components = {key: stats([report["synergy"][key] for report in reports.values()])
+                  for key in _SYNERGY_COMPONENTS if key in available}
     organization = {key: stats([report["synergy"][key] for report in reports.values()])
                     for key in _ORG_METRICS if key in available}
+    references = [report["external_references"] for report in reports.values()]
     return {
         "arms": arms, "synergy": synergy, "synergy_components": components,
+        "behavior": behavior,
+        "external_references": {
+            name: {key: stats([ref[name][key] for ref in references]) for key in metrics}
+            for name, metrics in references[0].items()
+        },
         "organization": organization,
         "S4": rates, "C_S5": {mode: arms[mode]["S5_cost"] for mode in modes},
     }
@@ -362,12 +424,14 @@ def run_multi_seed_suite(
     summary = {"seeds": list(seeds), "aggregate": _aggregate(modes, reports)}
     if account_pool is not None:
         summary["pool_stats"] = account_pool.snapshot_stats()
+    # The original HyperProto file has a fixed root schema. All tracks
+    # include the reference table under aggregate as well.
+    references = summary["aggregate"]["external_references"]
+    if arena_name != "hyper_proto":
+        summary.update(arena=arena_name, external_references=references)
     if root:
-        # The original HyperProto aggregate file has a fixed top-level schema.
-        if arena_name != "hyper_proto":
-            summary["arena"] = arena_name
         _write_summary(root, summary, "multi_seed_summary.json")
-    return {**summary, "arena": arena_name, "per_seed": reports}
+    return {**summary, "arena": arena_name, "external_references": references, "per_seed": reports}
 
 
 def _print_seed(mode_name: str, result: dict) -> None:
@@ -394,7 +458,7 @@ def _print_aggregate(aggregate: dict) -> None:
     for mode, metrics in aggregate["arms"].items():
         values = {**metrics, **aggregate["S4"][mode]}
         print(f"{mode:<17}" + "".join(f"{cell(values[key]):>16}" for key in keys))
-    if aggregate["synergy"] or aggregate["organization"]:
+    if aggregate["synergy"] or aggregate["synergy_components"] or aggregate["organization"]:
         synergy = {**aggregate["synergy"], **aggregate["synergy_components"], **aggregate["organization"]}
         print("  ".join(f"{key}={cell(value)}" for key, value in synergy.items()))
 

@@ -22,6 +22,7 @@ from .contracts import (
     ObservationMap,
     PermissionTier,
     ScaleMap,
+    ShadowRepresentationCandidate,
     SupportEnvelope,
     TaskView,
     WithdrawalReceipt,
@@ -109,6 +110,9 @@ class UnifiedEventGraph:
     ) -> None:
         self.ledger = ledger if ledger is not None else ReceiptLedger()
         self.representation_version = representation_version
+        self._default_version: int | None = None
+        self.shadow_candidates: dict[str, ShadowRepresentationCandidate] = {}
+        self.representation_bindings: dict[tuple[str, str], int] = {}
         self.observation_protocol_version = observation_protocol_version
         # The external evaluation anchor is fixed for the lifetime of this Phase 1 graph.
         self._evaluation_epoch = evaluation_epoch
@@ -132,6 +136,23 @@ class UnifiedEventGraph:
     @property
     def evaluation_epoch(self) -> int:
         return self._evaluation_epoch
+
+    def version_for(self, features: dict) -> int:
+        """A publication allocates a generation without revoking other predicates."""
+        key = features.get("family_tag"), features.get("representation")
+        return self.representation_bindings.get(key, self._default_version or self.representation_version)
+
+    def publish_version(self, features: dict, *, scoped: bool = False) -> None:
+        # The same predicate can be certified independently on multiple
+        # budgets or deployments. Preserve each earlier proof on its schema.
+        key = features["family_tag"], features["representation"]
+        previous = self.version_for({})
+        if key not in self.representation_bindings:
+            self.representation_version += 1
+            self.representation_bindings[key] = self.representation_version
+        # A passive overlay does not change the version used for discovery
+        # or for a template before the target predicate is selected.
+        self._default_version = previous if scoped else self.representation_bindings[key]
 
     def _has_id(self, key: str) -> bool:
         stores = self.nodes, self._claim_ids, self.axioms, self.bridges, self.latent_causes
@@ -245,7 +266,7 @@ class ProofProjection:
             record.conflict_assumptions
             for record in g._counterexamples.values()
             if record.active
-            and record.representation_version == g.representation_version
+            and record.representation_version == g.version_for(features)
             and record.protocol_version == g.observation_protocol_version
             and record.scope_guard.evaluate(features) == KleeneValue.TRUE
         )
@@ -262,9 +283,10 @@ class ProofProjection:
         labels: dict[str, set[ProofLabel]] = {}
         consumers = defaultdict(list)
         roots = set(g.axioms)
+        version = g.version_for(features)
         for target, premises, bridge in g._rules():
             node = g.nodes.get(target)
-            if not node or not node.active(features, g.representation_version, g.observation_protocol_version):
+            if not node or not node.active(features, version, g.observation_protocol_version):
                 continue
             if bridge is not None:
                 proposition = g.nodes.get(premises[1])

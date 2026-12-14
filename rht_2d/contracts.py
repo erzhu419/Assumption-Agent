@@ -3,7 +3,7 @@
 Frozen interface baseline shared across all subsystems:
 - Core Graph / Projections / Wormholes / 2D Blanket (`sandbox.py`, `state.py`, `wormholes.py`, `blanket.py`)
 - Credit / Invention / LLM / Engine (`credit.py`, `invention.py`, `llm.py`, `engine.py`)
-- Domain-Agnostic Arenas & Runner (`arenas/base.py`, `arenas/hyper_proto.py`, `runner.py`)
+- Domain-Agnostic Arenas & Runner (`arenas/base.py`, `runner.py`)
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from enum import Enum, IntEnum
 import hashlib
 import json
 import math
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any, Callable, Literal
 
 if TYPE_CHECKING:
     from rht_2d.arenas.base import ArenaSemantics
@@ -191,6 +191,26 @@ class DecisionLoss:
     measurements_comparable: bool
     bridge_verified: bool
     unresolved: bool
+
+
+@dataclass(frozen=True)
+class ShadowRepresentationCandidate:
+    """Frozen proposal. Only host replays can extend its validation record."""
+
+    candidate_id: str
+    source_law_id: str
+    scope_key: tuple
+    predicate_code: str
+    solver_code: str
+    created_at_step: int
+    fitted_episode_ids: frozenset[str] = frozenset()
+    prospective_episode_ids: frozenset[str] = frozenset()
+    distinct_winners: frozenset[tuple[str, ...]] = frozenset()
+    distinguishable_count: int = 0
+    failures: int = 0
+    evidence_refs: tuple[str, ...] = ()
+    status: Literal["shadow", "promoted", "rejected"] = "shadow"
+    proposal_meta: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -571,6 +591,20 @@ class ReplayResult:
     utility: float
     max_possible_utility: float
     error_kind: str = "none"
+
+
+@dataclass
+class OptionStats:
+    """Cumulative host observations for one class of inquiry opportunities."""
+
+    opportunities: int = 0
+    attempts: int = 0
+    successes: int = 0
+    observed_utility_gain: float = 0.0
+    observed_cost: float = 0.0
+    downstream_uses: int = 0
+    downstream_savings: float = 0.0
+    last_failure_digest: str | None = None
 
 
 class ReplicaSandbox(ABC):
