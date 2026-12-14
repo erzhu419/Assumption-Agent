@@ -1,0 +1,257 @@
+"""Paired end-to-end checks using real replicas, Python programs and production."""
+
+from dataclasses import replace
+import json
+import subprocess
+from unittest.mock import patch
+
+import pytest
+
+from rht_2d import RHT2DEngine, run_synergy_suite
+from rht_2d.arenas import HyperEpisodeSpec, HyperProtoArena, HyperTask
+from rht_2d.contracts import CounterexampleRecord, ExecutionReceipt
+from rht_2d.llm import CodexCLIProposer, ScriptedProposer
+from rht_2d.sandbox import ReceiptLedger
+
+
+class PublicArena:
+    """Expose only the protocol and reject scoring a candidate before committing."""
+
+    def __init__(self, arena):
+        self.episode_ids = arena.episode_ids
+        self.observe_public = arena.observe_public
+        self.open_replica = arena.open_replica
+        self.check_bridge_probe = arena.check_bridge_probe
+        self.committed = {}
+
+        def production(episode_id, chosen_actions):
+            assert episode_id not in self.committed
+            outcome = arena.execute_production(episode_id, chosen_actions)
+            self.committed[episode_id] = outcome
+            return outcome
+
+        def replay(episode_id, *args, **kwargs):
+            assert episode_id in self.committed
+            return arena.evaluate_solver_replay(episode_id, *args, **kwargs)
+
+        self.execute_production = production
+        self.evaluate_solver_replay = replay
+
+
+@pytest.fixture(scope="module")
+def suite(tmp_path_factory):
+    directory = tmp_path_factory.mktemp("paired")
+    build = HyperProtoArena.build_standard_stream
+    streams = []
+
+    def public_stream(seed):
+        streams.append(PublicArena(build(seed)))
+        return streams[-1]
+
+    with patch.object(HyperProtoArena, "build_standard_stream", public_stream):
+        report = run_synergy_suite(seed=42, proposer_factory=ScriptedProposer, output_dir=directory)
+    return report, directory, streams
+
+
+@pytest.fixture(scope="module")
+def full(suite):
+    return suite[0]["arms"]["full"]["episodes"]
+
+
+def receipts(row, kind):
+    return [r for r in row["receipts"] if r["kind"] == kind]
+
+
+def test_matched_streams_costs_and_receipts(suite):
+    report, directory, streams = suite
+    assert set(report["arms"]) == {"full", "full_no_diag", "vertical_only", "horizontal_only", "flat_base"}
+    assert json.loads((directory / "summary.json").read_text())["synergy"] == report["synergy"]
+    views = [streams[0].observe_public(k) for k in streams[0].episode_ids()]
+    assert len(views) == 20
+    for (mode, run), arena in zip(report["arms"].items(), streams, strict=True):
+        assert [arena.observe_public(k) for k in arena.episode_ids()] == views
+        assert [p["episodes"] for p in run["phases"].values()] == [5, 4, 3, 3, 5]
+        assert json.loads((directory / mode / "summary.json").read_text())["summary"] == run["summary"]
+        saved = (directory / mode / "trace.jsonl").read_text().splitlines()
+        ledger = ReceiptLedger()
+        for row, view, line in zip(run["episodes"], views, saved, strict=True):
+            assert row["episode_id"] == view.episode_id
+            assert row["llm_calls"] == len(row["calls"]) <= view.task_view.llm_call_budget
+            cost = arena.open_replica(view.episode_id).spent_cost
+            assert row["probe_cost"] == pytest.approx(cost)
+            assert cost <= view.probe_budget
+            outcome = arena.committed.get(view.episode_id)
+            assert row["abstained"] == (outcome is None)
+            assert row["utility"] == (outcome.utility if outcome else 0)
+            assert row["G_tau"] == pytest.approx(row["utility"] - cost - row["llm_cost"])
+            assert row["D_tau"] == pytest.approx(row["G_tau"] - row["baseline_payoff"])
+            for data in json.loads(line)["receipts"]:
+                ledger.append(ExecutionReceipt(**data))
+            assert all(ledger.verify(r["sha256"]) for r in row["receipts"])
+            if mode in ("flat_base", "horizontal_only"):
+                assert "invent_probe_and_predicate" not in row["calls"]
+                assert cost == 0
+            if mode != "full":
+                assert not row["diagonal_transfer"]
+                assert "abstract_diagonal_template" not in row["calls"]
+
+
+def test_s1_passive_recovery_calibration_and_paid_distinction(suite, full):
+    arena = suite[2][0]
+    a, b, hidden, x, y = full[:5]
+    views = [arena.observe_public(row["episode_id"]) for row in full[:5]]
+    assert views[0].coarse_features == views[1].coarse_features
+    assert "invent_probe_and_predicate" in a["calls"]
+    assert a["option_nvoi"] > 0 and a["baseline_action"] == []
+    assert b["baseline_action"] == b["actions"] and b["baseline_payoff"] == a["utility"]
+    assert receipts(a, "predicate") and receipts(a, "probe") and receipts(a, "bridge_check")
+    assert a["feature_digest"] != b["feature_digest"] and a["actions"] != b["actions"]
+    assert b["calibration"]["ready"]
+    assert hidden["probe_cost"] == pytest.approx(0.15)
+    assert views[3].coarse_features == views[4].coarse_features
+    assert views[3].raw_passive_log == views[4].raw_passive_log == {}
+    assert x["actions"] != y["actions"] and x["probe_cost"] > 0 and y["probe_cost"] > 0
+    assert all(row["pre_regret"] > row["regret"] == 0 for row in (hidden, x, y))
+    assert y["suffix"]["information_level"] == "ACTIVE_ACQUISITION"
+    assert y["suffix"]["operation_slots"] == [0, 1]
+    assert all(row["optimal"] for row in full[:5])
+
+
+def test_s2_s3_verified_revisions_confine_negative_evidence(full):
+    failed = full[5]
+    assert not failed["passed"]
+    assert failed["revision"] == "conservative_lift"
+    assert "propose_horizontal_revision" in failed["calls"]
+    assert failed["solver_id"] in failed["counterexamples"][0]["conflict_assumptions"]
+    assert all(r["passed"] for r in full[6:9])
+    lifted = full[8]["solver_id"]
+    assert lifted != failed["solver_id"]
+    bus = full[9:12]
+    assert any(row["revision"] == "bridge_exclusion" for row in bus)
+    for row in bus:
+        assert row["bridge_consistent"] is False and row["optimal"]
+        assert any(d["classification"] == "bridge_mismatch" for d in row["diagnoses"])
+        assert all(lifted not in c["conflict_assumptions"] for c in row["counterexamples"])
+    evidence = {r["receipt_id"]: r for row in full for r in row["receipts"]}
+    for row in (failed, *bus):
+        assert row["counterexamples"] and row["diagnoses"]
+        for record in row["counterexamples"]:
+            witness = evidence[record["witness"]["receipt_id"]]
+            assert witness["error_kind"] == "scientific_mismatch" and not witness["passed"]
+            assert record["status"] == "suspended" and record["conflict_assumptions"]
+            assert record["interpretation_note"] and record["scope_guard"]
+        for diagnosis in row["diagnoses"]:
+            assert diagnosis["minimal_repair"]
+            blanket = diagnosis["blanket"]
+            assert set(blanket["edit"]) <= set(blanket["verify"]) <= set(blanket["inspect"])
+    assert failed["withdrawals"] and any(r["withdrawals"] for r in bus)
+    for row in (failed, *bus):
+        for ticket in row["withdrawals"]:
+            ids = [ticket[key] for key in ("rho_prior", "rho_pres", "rho_fail", "rho_new")]
+            assert len(set(ids)) == 4
+            assert [evidence[i]["passed"] for i in ids] == [True, True, False, True]
+            assert evidence[ticket["rho_pres"]]["kind"] == "replay"
+
+
+def test_s4_limiting_case_runs_original_code_without_calls_or_probes(full):
+    original = receipts(full[0], "solve")[0]["code_digest"]
+    for row in full[12:15]:
+        assert row["limiting_case"] and row["optimal"]
+        assert row["llm_calls"] == row["probe_cost"] == 0
+        assert row["amortized"] > 0
+        assert original in {r["code_digest"] for r in receipts(row, "solve")}
+
+
+def test_s5_diagonal_reuses_method_and_recalibrates(suite, full):
+    report, _, streams = suite
+    views = [streams[0].observe_public(row["episode_id"]) for row in full]
+    first = set(views[0].available_actions)
+    assert all(first.isdisjoint(v.available_actions) for v in views[15:])
+    assert max(v.action_budget for v in views[15:]) > views[0].action_budget
+    assert any("abstract_diagonal_template" in r["calls"] for r in full[:5])
+    assert full[15]["diagonal_transfer"]
+    assert "invent_probe_and_predicate" not in full[15]["calls"]
+    assert full[16]["calibration"]["ready"]
+    assert full[18]["optimal"] and full[18]["probe_cost"] == pytest.approx(0.15)
+    phases = {m: run["phases"]["S5"] for m, run in report["arms"].items()}
+    assert phases["full"]["probe_cost"] < phases["full_no_diag"]["probe_cost"]
+    assert phases["full"]["llm_calls"] < phases["full_no_diag"]["llm_calls"]
+    delta = phases["full_no_diag"]["cost"] - phases["full"]["cost"]
+    assert report["synergy"]["delta_kappa"] == pytest.approx(delta)
+    assert delta > 0 and phases["full"]["cost"] < phases["vertical_only"]["cost"]
+
+
+def test_external_payoff_and_shapley_efficiency(suite):
+    report = suite[0]
+    f = {m: sum(r["G_tau"] for r in run["episodes"]) for m, run in report["arms"].items()}
+    metrics = report["synergy"]
+    assert report["arms"]["full"]["summary"]["optimal_rate"] >= 0.9
+    assert all(p["optimal_rate"] >= 0.75 for p in report["arms"]["full"]["phases"].values())
+    assert report["arms"]["horizontal_only"]["phases"]["S4"]["optimal_rate"] == 1
+    assert f["full"] > max(f[m] for m in ("flat_base", "vertical_only", "horizontal_only"))
+    interaction = f["full"] - f["vertical_only"] - f["horizontal_only"] + f["flat_base"]
+    assert metrics["I_VH"] == pytest.approx(interaction)
+    assert interaction > 0
+    assert metrics["phi_V"] == pytest.approx(f["vertical_only"] - f["flat_base"] + interaction / 2)
+    assert metrics["phi_V"] + metrics["phi_H"] == pytest.approx(f["full"] - f["flat_base"])
+    assert metrics["delta_D"] == pytest.approx(f["full"] - f["full_no_diag"])
+    assert metrics["delta_D"] > 0
+
+
+def test_unaffordable_canary_does_not_refute_the_bridge():
+    view = HyperEpisodeSpec("tiny", 0, "surface", tuple("abcd"), 2, 0.3,
+                            [HyperTask("edge", frozenset("ad"), 2)])
+    arena = PublicArena(HyperProtoArena([view]))
+    engine = RHT2DEngine(arena, proposer=ScriptedProposer())
+    row = engine.run_episode("tiny")
+    assert row["abstained"] and not arena.committed
+    assert row["bridge_consistent"] is None and not row["counterexamples"]
+    assert row["probe_cost"] == 0 and row["G_tau"] == -row["llm_cost"]
+    assert len(engine.credit.settlements) == 1
+
+
+def test_untrusted_checker_cannot_overrule_a_negative_canary():
+    class Optimist(ScriptedProposer):
+        def invent_probe_and_predicate(self, aliasing_bundle):
+            proposal = super().invent_probe_and_predicate(aliasing_bundle)
+            proposal["bridge_code"] = "def check_bridge(replica, payload): return True"
+            return proposal
+
+    arena = PublicArena(HyperProtoArena.build_standard_stream())
+    engine = RHT2DEngine(arena, proposer=Optimist())
+    row = engine.run_episode(arena.episode_ids()[9])
+    assert row["bridge_consistent"] is False and not receipts(row, "probe")
+    assert row["counterexamples"][0]["witness"]["receipt_id"] == receipts(row, "canary")[0]["receipt_id"]
+    assert row["diagnoses"][0]["classification"] == "bridge_mismatch"
+    assert not row["withdrawals"]  # no historical support to certify preservation
+
+
+def test_last_live_call_cannot_retry_or_generate_a_second_proposal():
+    arena = PublicArena(HyperProtoArena.build_standard_stream())
+    view = arena.observe_public(arena.episode_ids()[0])
+    arena.observe_public = lambda key: replace(view, task_view=replace(view.task_view, llm_call_budget=1))
+    proposer = CodexCLIProposer()
+    with patch("rht_2d.llm.subprocess.run", return_value=subprocess.CompletedProcess([], 0, "malformed")) as run:
+        row = RHT2DEngine(arena, proposer=proposer).run_episode(view.episode_id)
+    assert row["abstained"] and not arena.committed and not row["counterexamples"]
+    assert run.call_count == proposer.call_count == row["llm_calls"] == 1
+    assert row["baseline_payoff"] == 0 and row["D_tau"] == -row["llm_cost"] < 0
+
+
+@pytest.mark.parametrize("block", ["gray", "nogood"])
+def test_no_budget_cannot_bypass_applicability_or_proof(block):
+    arena = PublicArena(HyperProtoArena.build_standard_stream())
+    engine = RHT2DEngine(arena, proposer=ScriptedProposer())
+    first, second = arena.episode_ids()[:2]
+    node_id = engine.run_episode(first)["solver_id"]
+    if block == "gray":
+        node = engine.graph.nodes[node_id]
+        size = len(arena.observe_public(second).available_actions)
+        node.support.gray_zone_bounds["num_actions"] = (size - 1, size + 1)
+    else:
+        engine.graph.add_counterexample(CounterexampleRecord("block", {}, frozenset({node_id})))
+    view = arena.observe_public(second)
+    arena.observe_public = lambda key: replace(view, task_view=replace(view.task_view, llm_call_budget=0))
+    result = engine.run_episode(second)
+    assert result["abstained"] and not result["llm_calls"] and second not in arena.committed
+    assert len(engine.credit.settlements) == 2

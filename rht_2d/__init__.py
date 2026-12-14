@@ -52,4 +52,18 @@ __all__ = [
     "WormholeKind",
     "canonical_json",
     "canonical_sha256",
+    "RHT2DEngine",
+    "run_stream",
+    "run_synergy_suite",
 ]
+
+
+def __getattr__(name):
+    # Avoid loading the CLI in advance of python -m, or in sandbox workers.
+    if name == "RHT2DEngine":
+        from .engine import RHT2DEngine
+        return RHT2DEngine
+    if name in ("run_stream", "run_synergy_suite"):
+        from . import runner
+        return getattr(runner, name)
+    raise AttributeError(name)

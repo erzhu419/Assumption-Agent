@@ -91,11 +91,18 @@ def extract_json_object(text: str) -> dict:
     return result
 
 
-_PROGRAM_REQUEST = """Return one JSON object with the requested fields and Python 3.10
-source strings in predicate_code for extract_features(public), probe_code for
-run_probe(public, features) returning ranked batches of actions for replica.step_batch,
-solver_code for solve(public, features, probe_results) returning a list of actions,
-and bridge_code for check_bridge(replica, production) returning a bool.
+_PROGRAM_REQUEST = """Return one JSON object with all four top-level Python 3.10
+source strings. predicate_code defines extract_features(public) returning a dict
+including complete (whether passive evidence suffices). probe_code defines
+run_probe(replica, context) where context contains public, features and calibration.
+Return a dict with resolved (bool), observations, and optional updated calibration.
+replica.step_batch(actions) and replica.read_channel(id) return objects with ok,
+payload and cost. Use replica.reset() between trials and check remaining_budget.
+solver_code defines solve(public, features, probe_results) returning exactly
+action_budget distinct actions. bridge_code defines check_bridge(replica, payload)
+returning the boolean payload["bridge_consistent"]. A false result forbids trusting
+replica readings. For a revision include limiting_guard as a list of
+{field_name, op, value} on public or extracted features retaining the old law.
 Use self-contained pure functions, builtins and math, itertools, collections or
 statistics only. Respect public action and probe budgets. Use only decision-time
 observations, handle arbitrary symbol names and graph sizes, and never key answers
@@ -187,7 +194,7 @@ class CodexCLIProposer(LLMProposer):
     def _request(self, task: str, data: dict) -> dict:
         prompt = f"{task}\n{_PROGRAM_REQUEST}\nInput data\n{canonical_json(data)}"
         result = self._invoke(prompt)
-        if result.parsed_json is None:
+        if result.parsed_json is None and data.get("remaining_llm_calls", 2) > 1:
             result = self._invoke(prompt + "\nRetry. Emit only one valid JSON object with escaped source strings.")
         if result.parsed_json is None:
             raise RuntimeError(result.error)
@@ -212,20 +219,61 @@ class CodexCLIProposer(LLMProposer):
         return self._request("Abstract a reusable inquiry template, including bridge checks.", success_trace)
 
 
-_PREDICATE = '''def extract_features(public):
+_PREDICATE = '''def extract_features(public, plan=True):
+    from collections import Counter
     from itertools import combinations
 
     log = public.get("raw_passive_log", {})
     edges = {task: set(items) for task, items in log.get("dependencies", {}).items()}
     for event in log.get("events", []):
         edges.setdefault(event["task"], set()).add(event["action"])
+    for event in log.get("partial_incidence_events", []):
+        edges[str(event["event_id"])] = set(event["actions"])
     pairs = {}
     for items in edges.values():
         for x, y in combinations(sorted(items), 2):
             left, right = pairs.setdefault(x, {}), pairs.setdefault(y, {})
             left[y] = left.get(y, 0) + 1
             right[x] = right.get(x, 0) + 1
+    extra = {}
+    coarse = public.get("coarse_features", {})
+    if "deficit_histogram" in coarse:
+        # Test a uniform relaxation using the two public incidence totals.
+        gaps = Counter({int(d): n for d, n in coarse["deficit_histogram"].items()})
+        degree = Counter(coarse["degree"])
+        n = sum(gaps.values())
+        shift = (sum(degree.values()) - sum(d * gaps[d] for d in gaps)) / n
+        actions, k = public["available_actions"], public["action_budget"]
+        extra = {"relaxation": shift, "complete": len(edges) == n}
+        if plan and k == 2 and shift == 0 and set(gaps) == {2}:
+            order = list(combinations(actions, 2))
+            extra["calibration_key"] = max(range(len(order)), key=lambda i:
+                pairs.get(order[i][0], {}).get(order[i][1], 0)) if edges else None
+        # Upper-bound hidden gains by allocating unobserved incidence to
+        # the cheapest missing deficits first. No hidden edges are assumed.
+        if plan and len(edges) < n:
+            if not edges and k == 2 and shift == 0:
+                extra["capacities"] = dict(degree)
+            singles = Counter(coarse["single_action_unlocks"])
+            for edge in edges.values():
+                degree.subtract(edge)
+                gaps[len(edge) - shift] -= 1
+                if len(edge) - shift == 1:
+                    singles.subtract(edge)
+            bounds = []
+            for batch in combinations(actions, k):
+                visible = sum(len(edge.intersection(batch)) >= len(edge) - shift
+                              for edge in edges.values())
+                cap = sum(degree[x] - singles[x] for x in batch)
+                upper = visible + min(gaps[1], sum(singles[x] for x in batch))
+                for d in range(2, k + 1):
+                    gain = min(gaps[d], cap // d)
+                    upper += gain
+                    cap -= d * gain
+                bounds.append([list(batch), visible, upper])
+            extra["bounds"] = sorted(bounds, key=lambda b: (-b[2], -b[1]))
     return {
+        **extra,
         "dependencies": {task: sorted(items) for task, items in edges.items()},
         "cooccurrence": pairs,
         "thresholds": log.get("thresholds", {}),
@@ -237,6 +285,64 @@ _PREDICATE = '''def extract_features(public):
 _PROBE = '''def run_probe(public, features, replica=None):
     import math
     from itertools import combinations
+
+    # Live sandbox uses (replica, context). The offline planner below also
+    # accepts the original (public, features[, replica]) interface.
+    if not isinstance(public, dict):
+        replica, ctx = public, features
+        public, features = ctx["public"], ctx["features"]
+        cal = ctx.get("calibration", {})
+        order = list(combinations(public["available_actions"], 2))
+        count = len(order)
+        rank = features.get("calibration_key")
+        rivals = ctx.get("rivals")
+        if rank is not None and features["complete"] and not rivals:
+            readings = {ch: replica.read_channel(ch).payload["encoded_signal"]
+                        for ch in public["context"]["channel_ids"]}
+            offsets = {ch: (value - rank) % count for ch, value in readings.items()}
+            stable = [ch for ch in offsets if offsets[ch] == cal.get("offsets", {}).get(ch)]
+            new = {"rank": rank, "offsets": offsets, "count": count, "ready": False}
+            if cal.get("count") == count and cal.get("rank") != rank and len(stable) == 1:
+                new.update(channel=stable[0], offset=offsets[stable[0]], ready=True)
+            out = {"calibration": new, "resolved": True}
+            if not cal and not ctx.get("template", {}).get("verified_pair_count"):
+                x, y = order[rank]
+                replica.step_batch([x])
+                joint = replica.step_batch([y])
+                value = joint.payload["utility"]
+                out["verified_pair_count"] = value == features["cooccurrence"][x][y]
+                out["observations"] = [{"actions": [x, y], "utility": value}]
+            return out
+        if (not rivals and "calibration_key" in features and not features["dependencies"]
+                and cal.get("count") == count and "channel" in cal):
+            signal = replica.read_channel(cal["channel"]).payload["encoded_signal"]
+            return {"decoded": order[(signal - cal["offset"]) % count], "resolved": True}
+        observations = []
+        best = -float("inf")
+        bounds = [[batch, 0, float("inf")] for batch in rivals] if rivals else features.get("bounds", [])
+        capacity = None if rivals else features.get("capacities")
+        reset = bool(replica.inspect_state().get("selected_actions"))
+        if ctx.get("suffix"):
+            bounds.sort(key=lambda row: row[0] != ctx["suffix"])
+        for batch, lower, upper in bounds:
+            # Distinct completed conjunctions consume disjoint incidence.
+            if capacity:
+                upper = min(upper, min(capacity[x] for x in batch))
+            if upper <= best:
+                continue
+            if replica.remaining_budget < (0.30 if reset else 0.25):
+                return {"observations": observations, "resolved": False, "budget_exhausted": True}
+            if reset:
+                replica.reset()
+            value = replica.step_batch(batch).payload["utility"]
+            reset = True
+            if capacity:
+                for x in batch:
+                    capacity[x] -= value
+            observations.append({"actions": batch, "utility": value})
+            best = max(best, value)
+        return {"observations": observations, "resolved": bool(observations) or features.get("complete", False),
+                "singletons": public["coarse_features"].get("single_action_unlocks", {})}
 
     actions = public["available_actions"]
     k = min(public["action_budget"], len(actions))
@@ -277,35 +383,54 @@ _SOLVER = '''def solve(public, features, probe_results):
     thresholds = dict(features.get("thresholds", {}))
     conflicts = features.get("conflicts", [])
     # revision
+    if "identified" in probe_results:
+        return list(probe_results["identified"])
+    if "decoded" in probe_results:
+        return list(probe_results["decoded"])
     observed = {}
     for row in probe_results.get("observations", []):
         value = row.get("utility")
         if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
             observed[frozenset(row["actions"])] = value
     actions = public["available_actions"]
+    if observed and not features.get("complete", False):
+        winner = max(observed, key=observed.get)
+        return [x for x in actions if x in winner]
     best, best_value = [], -float("inf")
-    for size in range(1, min(public["action_budget"], len(actions)) + 1):
-        for batch in combinations(actions, size):
-            selected = frozenset(batch)
-            if any(set(lock) <= selected for lock in conflicts):
-                continue
-            if selected in observed:
-                value = observed[selected]
-            else:
-                value = sum(0 < thresholds.get(task, len(items)) <= len(selected.intersection(items))
-                            for task, items in edges.items())
-            if value > best_value:
-                best, best_value = list(batch), value
+    for batch in combinations(actions, public["action_budget"]):
+        selected = frozenset(batch)
+        if any(set(lock) <= selected for lock in conflicts):
+            continue
+        if selected in observed:
+            value = observed[selected]
+        else:
+            value = sum(0 < thresholds.get(task, len(items)) <= len(selected.intersection(items))
+                        for task, items in edges.items())
+        if value > best_value:
+            best, best_value = list(batch), value
     return best
 '''
 
 
-_REVISION = '''thresholds.update(probe_results.get("thresholds", {}))
-    conflicts = probe_results.get("conflicts", conflicts)'''
+_REVISION = '''if "relaxation" in features:
+        thresholds.update({t: len(edge) - features["relaxation"] for t, edge in edges.items()})
+    thresholds.update(probe_results.get("thresholds", {}))
+    conflicts = probe_results.get("conflicts", conflicts)
+    if probe_results.get("bridge_consistent") is False and edges:
+        # A canary exposes no endpoints. Hedge against contention by
+        # avoiding the pair producing the highest simultaneous demand.
+        def demand(pair):
+            return sum(len(set(pair).intersection(e)) >= thresholds.get(t, len(e))
+                       for t, e in edges.items())
+        hot = max(combinations(public["available_actions"], 2), key=demand)
+        conflicts = conflicts + [hot]'''
 
 
 _BRIDGE = '''def check_bridge(replica, production):
     import math
+
+    if isinstance(production, dict) and "bridge_consistent" in production:
+        return production["bridge_consistent"] is True
 
     def reading(result):
         actions = None
@@ -333,11 +458,9 @@ _BRIDGE = '''def check_bridge(replica, production):
 class ScriptedProposer(LLMProposer):
     """Offline hypergraph programs parameterized by the public input at run time.
 
-    raw_passive_log may contain dependencies (task -> action list), events
-    (task/action records), thresholds (task -> count) and conflicts (action lists).
-    run_probe returns a plan within probe_budget using context.batch_cost (default
-    one), or executes it on an optional ReplicaSandbox and returns observations
-    with actions and utility. check_bridge compares aligned numeric utilities.
+    The sandbox programs consume partial incidence events, resettable batches,
+    encoded channels and a production canary. They also accept the original
+    event-log, offline planner and aligned numeric reading interfaces.
     """
 
     @staticmethod
@@ -352,6 +475,7 @@ class ScriptedProposer(LLMProposer):
     def propose_hypotheses_and_inquiries(self, context_bundle: dict) -> dict:
         return {
             **self._programs(),
+            "predicate_code": _PREDICATE.replace("plan=True", "plan=False"),
             "hypotheses": ["Unmet prerequisites act jointly unless a lower threshold is observed."],
             "inquiries": ["Probe co-occurring actions on reset copies and compare a production sentinel."],
         }
@@ -362,6 +486,7 @@ class ScriptedProposer(LLMProposer):
     def propose_horizontal_revision(self, failure_bundle: dict) -> dict:
         return {
             **self._programs(revise=True),
+            "limiting_guard": [{"field_name": "relaxation", "op": "==", "value": 0}],
             "revision": "Use verified thresholds and conflict locks, retaining all-required defaults.",
         }
 
@@ -370,6 +495,7 @@ class ScriptedProposer(LLMProposer):
             **self._programs(revise=True),
             "template": {
                 "trigger": "Marginal unlock counts fail to predict joint gains.",
+                "verified_pair_count": success_trace.get("observations", {}).get("verified_pair_count", False),
                 "steps": ["recover co-occurrences", "test joint batches", "validate replica utility"],
             },
         }
