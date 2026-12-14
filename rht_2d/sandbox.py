@@ -1,0 +1,412 @@
+"""Receipt-backed execution of proposed predicates, solvers and replica experiments.
+
+Pure calls use a fresh interpreter with a hard deadline and a JSON-only channel.
+Live calls keep the replica in process, expose only its public protocol and bound
+Python execution. This mode assumes trusted replica methods and cannot impose
+OS-level memory or CPU isolation on native operations.
+"""
+
+from __future__ import annotations
+
+import ast
+import builtins
+import collections
+import copy
+import functools
+import heapq
+import inspect
+import itertools
+import json
+import math
+import signal
+import statistics
+import subprocess
+import sys
+import threading
+import time
+from contextlib import contextmanager
+from dataclasses import asdict, replace
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from uuid import uuid4
+
+from .contracts import ExecutionReceipt, ProbeResult, ReplicaSandbox, canonical_sha256
+
+
+class ReceiptLedger:
+    """Append-only store. Even frozen receipts can contain mutable output trees."""
+
+    def __init__(self) -> None:
+        self._by_id: dict[str, ExecutionReceipt] = {}
+        self._by_sha: dict[str, str] = {}
+
+    def __len__(self) -> int:
+        return len(self._by_id)
+
+    @staticmethod
+    def _check(receipt: ExecutionReceipt) -> None:
+        if not receipt.receipt_id or replace(receipt, sha256="").sha256 != receipt.sha256:
+            raise ValueError("Invalid receipt ID or content digest")
+
+    def append(self, receipt: ExecutionReceipt) -> None:
+        snapshot = copy.deepcopy(receipt)
+        self._check(snapshot)
+        for key in (snapshot.receipt_id, snapshot.sha256):
+            if key in self._by_id or key in self._by_sha:
+                raise ValueError("Receipt ID or digest already in ledger")
+        self._by_id[snapshot.receipt_id] = snapshot
+        self._by_sha[snapshot.sha256] = snapshot.receipt_id
+
+    def get(self, key: str) -> ExecutionReceipt | None:
+        receipt_id = self._by_sha.get(key, key)
+        receipt = self._by_id.get(receipt_id)
+        if receipt is None:
+            return None
+        self._check(receipt)
+        if (key not in (receipt.receipt_id, receipt.sha256) or receipt.receipt_id != receipt_id
+                or self._by_sha.get(receipt.sha256) != receipt_id):
+            raise ValueError("Inconsistent receipt index")
+        return copy.deepcopy(receipt)
+
+    def verify(self, key: str) -> bool:
+        try:
+            return self.get(key) is not None
+        except ValueError:
+            return False
+
+
+_KINDS = {"extract_features": "predicate", "solve": "solve",
+          "run_probe": "probe", "check_bridge": "bridge_check"}
+_INTERACTIVE = {"run_probe", "check_bridge"}
+_UNSET = object()
+_FILENAME = "<rht-2d>"
+
+# Expose selected exports. Real module objects also contain other modules,
+# implementation helpers and shared mutable state.
+_EXPORTS = {
+    math: [key for key in vars(math) if not key.startswith("_")],
+    itertools: [key for key in vars(itertools) if not key.startswith("_")],
+    collections: ("Counter", "OrderedDict", "defaultdict", "deque", "ChainMap", "namedtuple"),
+    statistics: statistics.__all__,
+    functools: ("cache", "lru_cache", "partial", "reduce", "cmp_to_key"),
+    copy: ("copy", "deepcopy"),
+    heapq: heapq.__all__,
+}
+_MODULES = {module.__name__: {name: getattr(module, name) for name in names}
+            for module, names in _EXPORTS.items()}
+_BUILTINS = {
+    name: getattr(builtins, name) for name in (
+        "abs all any bin bool chr dict divmod enumerate filter float frozenset hex int "
+        "isinstance iter len list map max min next oct ord pow range reversed round set "
+        "slice sorted str sum tuple zip Exception ArithmeticError IndexError KeyError "
+        "LookupError RuntimeError StopIteration TypeError ValueError ZeroDivisionError"
+    ).split()
+}
+_FORBIDDEN = {"open", "eval", "exec", "compile", "getattr", "setattr", "delattr",
+              "globals", "locals", "vars", "dir", "input", "breakpoint"}
+
+
+def _metered(iterator, charge):
+    # A native consumer such as sum(count()) can run without another Python
+    # opcode or signal check. Put a budget check on each producer step.
+    def generate(*args, **kwargs):
+        for item in iterator(*args, **kwargs):
+            charge()
+            yield item
+
+    return generate
+
+
+def _safe_import(name, globals=None, locals=None, fromlist=(), level=0, *, charge=None):
+    if level or name not in _MODULES:
+        raise ImportError(name)
+    module = SimpleNamespace(**_MODULES[name])
+    if name == "itertools" and charge:
+        for op in ("count", "cycle", "repeat", "product", "permutations", "combinations",
+                   "combinations_with_replacement"):
+            setattr(module, op, _metered(getattr(module, op), charge))
+    return module
+
+
+def _validated_tree(code: str) -> ast.Module:
+    if len(code) > 65_536:
+        raise ValueError("Source too long")
+    tree = ast.parse(code, filename=_FILENAME)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            if any(alias.name not in _MODULES for alias in node.names):
+                raise ValueError("Disallowed import")
+        elif isinstance(node, ast.ImportFrom):
+            if node.level or any(a.name not in _MODULES.get(node.module, {}) for a in node.names):
+                raise ValueError("Disallowed import")
+        elif isinstance(node, ast.Name):
+            if node.id.startswith("__") or node.id in _FORBIDDEN:
+                raise ValueError("Disallowed name")
+        elif isinstance(node, ast.Attribute):
+            # Format strings and frame/traceback APIs permit indirect traversal.
+            if (not isinstance(node.ctx, ast.Load) or node.attr in {"format", "format_map"}
+                    or node.attr.startswith(("_", "gi_", "cr_", "ag_", "tb_", "f_"))):
+                raise ValueError("Disallowed attribute")
+        elif isinstance(node, (ast.ClassDef, ast.AsyncFunctionDef, ast.With, ast.MatchClass)):
+            raise ValueError("Unsupported syntax")
+        elif isinstance(node, ast.ExceptHandler) and node.type is None:
+            raise ValueError("Unqualified exception handler")
+        elif isinstance(node, ast.Try) and node.finalbody:
+            raise ValueError("Cleanup blocks may mask a timeout")
+    return tree
+
+
+class _SchemaError(ValueError):
+    pass
+
+
+class _Deadline(BaseException):
+    """Separate from exceptions authored code can handle."""
+
+
+@contextmanager
+def _live_budget(timeout_s: float, max_operations: int):
+    deadline = time.monotonic() + timeout_s
+
+    def charge():
+        nonlocal max_operations
+        max_operations -= 1
+        if max_operations < 0 or time.monotonic() >= deadline:
+            raise _Deadline
+
+    def bounded_range(*args):
+        sequence = range(*args)
+        if len(sequence) > max_operations:
+            raise _Deadline
+        return sequence
+
+    def trace(frame, event, arg):
+        if frame.f_code.co_filename != _FILENAME:
+            return None
+        if event == "call":
+            frame.f_trace_opcodes = True  # Includes single-line busy loops on Python 3.10.
+        if event == "opcode":
+            charge()
+        return trace
+
+    def expire(signum, frame):
+        raise _Deadline
+
+    old_trace = sys.gettrace()
+    use_timer = (threading.current_thread() is threading.main_thread()
+                 and hasattr(signal, "setitimer") and not any(signal.getitimer(signal.ITIMER_REAL)))
+    if use_timer:
+        old_handler = signal.signal(signal.SIGALRM, expire)
+    try:
+        if use_timer:
+            signal.setitimer(signal.ITIMER_REAL, timeout_s)
+        sys.settrace(trace)
+        yield {
+            "__import__": functools.partial(_safe_import, charge=charge),
+            "iter": _metered(iter, charge),
+            "range": bounded_range,
+        }
+        if time.monotonic() >= deadline:
+            raise _Deadline
+    finally:
+        sys.settrace(old_trace)
+        if use_timer:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, old_handler)
+
+
+def _json_data(value: Any) -> Any:
+    """Detach data, reject non-finite numbers and enforce a bounded wire format."""
+    def encode_probe(obj):
+        if isinstance(obj, ProbeResult):
+            return asdict(obj)
+        raise TypeError("Unsupported wire type")
+
+    try:
+        data = json.dumps(value, allow_nan=False, ensure_ascii=False, sort_keys=True,
+                          default=encode_probe).encode()
+        if len(data) > 1_048_576:
+            raise _SchemaError("Payload too large")
+        return json.loads(data)
+    except (ValueError, TypeError, OverflowError, RecursionError) as exc:
+        raise _SchemaError("Expected JSON data") from exc
+
+
+class _ReplicaView:
+    """Forward metered calls to the same replica. Never expose its internal state."""
+
+    def __init__(self, replica: ReplicaSandbox):
+        self._replica = replica
+        self._failed = False
+
+    def __deepcopy__(self, memo):
+        return self
+
+    def __copy__(self):
+        return self
+
+    @property
+    def spent_cost(self) -> float:
+        return self._replica.spent_cost
+
+    @property
+    def remaining_budget(self) -> float:
+        return self._replica.remaining_budget
+
+    def reset(self):
+        return self._call(self._replica.reset)
+
+    def inspect_state(self):
+        return self._call(self._replica.inspect_state)
+
+    def _call(self, method, *args):
+        try:
+            result = method(*args)
+            if isinstance(result, ProbeResult):
+                self._failed |= not result.ok
+                return replace(result, payload=_json_data(result.payload))
+            return _json_data(result)
+        except Exception:
+            # Even if authored code handles a failed measurement, it cannot
+            # promote it to evidence against a bridge.
+            self._failed = True
+            raise
+
+    def step_batch(self, actions):
+        if not isinstance(actions, (list, tuple)) or not all(isinstance(a, str) for a in actions):
+            self._failed = True
+            raise _SchemaError("Expected a sequence of actions")
+        return self._call(self._replica.step_batch, list(actions))
+
+    def read_channel(self, channel_id):
+        if not isinstance(channel_id, str):
+            self._failed = True
+            raise _SchemaError("Expected a channel ID")
+        return self._call(self._replica.read_channel, channel_id)
+
+
+def _invoke(code: str, name: str, args: tuple, **limits) -> Any:
+    allowed = {**_BUILTINS, "__import__": _safe_import, **limits}
+    env = {"__builtins__": allowed}
+    exec(compile(_validated_tree(code), _FILENAME, "exec"), env)
+    function = env.get(name)
+    if not inspect.isfunction(function):
+        raise _SchemaError("Missing entry point")
+    try:
+        inspect.signature(function).bind(*args)
+    except TypeError as exc:
+        raise _SchemaError("Invalid signature") from exc
+    result = function(*args)
+    if name == "solve":
+        if not isinstance(result, (list, tuple)) or not all(isinstance(a, str) for a in result):
+            raise _SchemaError("Expected a sequence of actions")
+    elif name == "check_bridge":
+        if not isinstance(result, bool):
+            raise _SchemaError("Expected a boolean")
+    elif name == "run_probe" and isinstance(result, ProbeResult):
+        return replace(result, payload=_json_data(result.payload))
+    elif not isinstance(result, dict):
+        raise _SchemaError("Expected a dictionary")
+    return _json_data(result)
+
+
+def _worker() -> None:
+    """Run only in the disposable child interpreter."""
+    try:
+        import resource
+        limit = 256 * 1024 * 1024
+        resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+    except (ImportError, OSError, ValueError):
+        pass  # Resource limits are platform dependent.
+    code, name, args = json.load(sys.stdin)
+    try:
+        reply = ("none", _invoke(code, name, args))
+    except _SchemaError:
+        reply = ("schema_error", None)
+    except Exception:
+        reply = ("execution_error", None)
+    json.dump(reply, sys.stdout)
+
+
+def _pure_call(code: str, name: str, args: tuple, timeout_s: float):
+    # Avoid inheriting the parent's interpreter state or unpickling child data.
+    program = ("import sys; sys.path.insert(0, sys.argv[1]); "
+               "from rht_2d.sandbox import _worker; _worker()")
+    child = subprocess.run(
+        [sys.executable, "-I", "-B", "-S", "-c", program, str(Path(__file__).resolve().parents[1])],
+        input=json.dumps([code, name, args]).encode(), stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL, timeout=timeout_s, check=True,
+    )
+    return json.loads(child.stdout)
+
+
+class SafeCodeSandbox:
+    """Execute one entry point and append a receipt for every outcome."""
+
+    def __init__(self, ledger: ReceiptLedger | None = None, timeout_s: float = 2.0,
+                 max_operations: int = 100_000):
+        if (not math.isfinite(timeout_s) or timeout_s <= 0
+                or not isinstance(max_operations, int) or max_operations <= 0):
+            raise ValueError("Execution budgets must be positive")
+        self.ledger = ledger if ledger is not None else ReceiptLedger()
+        self.timeout_s = timeout_s
+        self.max_operations = max_operations
+
+    @staticmethod
+    def validate(code: str) -> None:
+        _validated_tree(code)
+
+    def execute(self, code: str, function_name: str, *args: Any,
+                episode_id: str = "", expected: Any = _UNSET) -> tuple[ExecutionReceipt, Any]:
+        """Pass positional arguments matching the entry point, replica first for live calls.
+
+        A failed bridge prediction or a discrepancy with an external expected
+        value counts as a scientific mismatch only after a valid execution.
+        """
+        result = None
+        cost = 0.0
+        error = "none"
+        input_digest = ""
+        try:
+            live = function_name in _INTERACTIVE
+            inputs = _json_data(args[1:] if live else args)
+            input_digest = canonical_sha256(inputs)
+            if function_name not in _KINDS or not all(isinstance(v, dict) for v in inputs):
+                raise _SchemaError("Invalid call")
+            if live:
+                if len(args) != 2:
+                    raise _SchemaError("Expected replica and context")
+                view = _ReplicaView(args[0])
+                before = view.spent_cost
+                try:
+                    with _live_budget(self.timeout_s, self.max_operations) as limits:
+                        result = _invoke(code, function_name, (view, *inputs), **limits)
+                finally:
+                    cost = view.spent_cost - before
+                if view._failed:
+                    error, result = "execution_error", None
+            else:
+                if len(inputs) != (3 if function_name == "solve" else 1):
+                    raise _SchemaError("Wrong argument count")
+                error, result = _pure_call(code, function_name, inputs, self.timeout_s)
+            if error == "none":
+                if function_name == "check_bridge" and result is False:
+                    error = "scientific_mismatch"
+                elif expected is not _UNSET and _json_data(result) != _json_data(expected):
+                    error = "scientific_mismatch"
+        except (_Deadline, subprocess.TimeoutExpired):
+            error, result = "timeout", None
+        except _SchemaError:
+            error, result = "schema_error", None
+        except Exception:
+            error, result = "execution_error", None
+
+        receipt = ExecutionReceipt(
+            receipt_id=uuid4().hex, kind=_KINDS.get(function_name, function_name),
+            episode_id=episode_id, input_digest=input_digest, code_digest=canonical_sha256(code),
+            passed=error == "none", utility=0.0, cost=cost, error_kind=error,
+            output=asdict(result) if isinstance(result, ProbeResult) else copy.deepcopy(result),
+        )
+        self.ledger.append(receipt)
+        return receipt, result
