@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from collections import defaultdict, deque
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from itertools import product
 from typing import Any, Iterable, Iterator
 
@@ -13,6 +13,7 @@ from .contracts import (
     ClaimContract,
     ClaimKind,
     CounterexampleRecord,
+    EvidenceRef,
     EvidenceStatus,
     ExecutionReceipt,
     GuardClause,
@@ -116,6 +117,8 @@ class UnifiedEventGraph:
         self.axioms: dict[str, ProofLabel] = {}
         self.bridges: dict[str, WormholeBridge] = {}
         self._counterexamples: dict[str, CounterexampleRecord] = {}
+        # Keep the versions at execution time even after representation lifts.
+        self.evidence_refs: dict[str, EvidenceRef] = {}
         self.withdrawals: dict[str, WithdrawalReceipt] = {}
         self._pending: deque[InquiryObligation] = deque()
         self._visited: set[tuple[str, frozenset[str]]] = set()
@@ -376,7 +379,7 @@ class ProofProjection:
 
         subjects = {target.node_id, target.claim.claim_id}
         kind = target.claim.claim_kind
-        if ticket.withdrawal_kind == "bridge_isolation" or kind == ClaimKind.BRIDGE:
+        if ticket.withdrawal_kind == "bridge_isolation":
             controls = {"canary", "bridge_check"}
             legacy_prior = prior.kind in {"production", "replay"} and prior.subject_id in subjects
             if (kind != ClaimKind.BRIDGE
@@ -425,26 +428,44 @@ class ProofProjection:
                 for record in self.graph._counterexamples.values()
             )
 
-        if kind != ClaimKind.LAW:
-            return True
-        if any(r.kind == "predicate" for r in successes):
+        scored = {"production", "replay"}
+        if kind != ClaimKind.LAW or prior.kind not in scored or fail.kind not in scored:
             return False
         if fail.subject_id and fail.subject_id not in subjects:
             return False
         if (prior.subject_id and prior.subject_id not in subjects
                 and not any(prior.receipt_id in group for group in target.justifications)):
             return False
-        # A replacement must preserve the historical sample and repair the
-        # failed sample. Legacy receipts may carry no subject bindings.
+        # A legal solve says nothing about the score of its returned actions.
         for original, replay in ((prior, pres), (fail, new)):
-            if (replay and (original.subject_id or replay.subject_id)
-                    and original.episode_id != replay.episode_id):
+            if replay and (replay.kind != "replay" or not original.episode_id
+                           or original.episode_id != replay.episode_id
+                           or original.scope_digest != replay.scope_digest):
                 return False
-        if (pres and new and pres.kind == new.kind == "replay"
-                and pres.code_digest and new.code_digest and pres.code_digest != new.code_digest
-                and any(r.subject_id for r in (prior, pres, fail, new))):
+        if new is None:
+            return True  # A partial ticket can only suspend the claim.
+        if (not pres.code_digest or pres.code_digest != new.code_digest
+                or pres.subject_id != new.subject_id):
             return False
-        return True
+
+        receipts = dict(prior=prior, pres=pres, fail=fail, new=new)
+        # Legacy abstract graphs have no executable claim or host bindings.
+        # This exception cannot authorize replacement of an executable law.
+        if (not target.claim.artifact_code and not target.claim.artifact_digest
+                and not ticket.evidence_refs and not self.graph.evidence_refs
+                and all(r.kind == "replay" and not r.subject_id and not r.scope_digest
+                        for r in receipts.values())):
+            return True
+        expected = {}
+        for role, receipt in receipts.items():
+            recorded = self.graph.evidence_refs.get(receipt.receipt_id)
+            expected[role] = asdict(EvidenceRef(
+                receipt.receipt_id, receipt.kind, receipt.subject_id, receipt.code_digest,
+                receipt.episode_id, receipt.scope_digest,
+                recorded.rep_version if recorded else self.graph.representation_version,
+                recorded.protocol_version if recorded else self.graph.observation_protocol_version,
+            ))
+        return ticket.evidence_refs == expected
 
     def verify_withdrawal(self, ticket: WithdrawalReceipt) -> bool:
         """A partial ticket can suspend a node but cannot certify a completed withdrawal."""

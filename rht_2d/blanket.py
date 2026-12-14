@@ -10,10 +10,11 @@ from functools import cache
 from itertools import combinations
 from typing import TYPE_CHECKING, Any
 
-from .contracts import KleeneValue, PermissionTier, canonical_sha256
+from .contracts import DecisionEvidence, DecisionLoss, ExecutionReceipt, KleeneValue, PermissionTier, canonical_sha256
 from .wormholes import support_class
 
 if TYPE_CHECKING:
+    from .arenas.base import ArenaSemantics
     from .state import CausalProjection, EpistemicNode, UnifiedEventGraph
 
 
@@ -102,6 +103,60 @@ class RevisionBlanket2D:
 
     def __init__(self, graph: UnifiedEventGraph):
         self.graph = graph
+
+    def record_decision(self, evidence: DecisionEvidence, production: ExecutionReceipt) -> None:
+        """Link actual inputs to this use, without making them premises of every future use."""
+        causal = self.graph.causal
+        for uid in (evidence.law_id, evidence.predicate_id, evidence.bridge_id, evidence.probe_id,
+                    *evidence.seen_receipts):
+            if uid:
+                causal.add_link(uid, production.receipt_id)
+        for rid in evidence.paid_receipts:
+            observation = self.graph.ledger.get(rid)
+            if rid not in evidence.seen_receipts:
+                route = "routing:" + production.receipt_id
+                causal.add_link(rid, route)
+                causal.add_link(route, production.receipt_id)
+            if observation.subject_id:
+                causal.add_link(observation.subject_id, rid)
+            if evidence.probe_id and observation.code_digest == evidence.probe_digest:
+                causal.add_link(evidence.probe_id, rid)
+
+    def decision_loss(self, evidence: DecisionEvidence, production: ExecutionReceipt,
+                      semantics: ArenaSemantics, *, bridge_verified: bool) -> DecisionLoss:
+        """Compare committed utility only with same-window, host-sealed measurements."""
+        unresolved = DecisionLoss(0.0, 0.0, 0.0, False, bridge_verified, True)
+        ledger = self.graph.ledger
+        seen = set(evidence.seen_receipts)
+        if (production.kind != "production" or not seen.issubset(evidence.paid_receipts)
+                or ledger.get(production.receipt_id) != production
+                or ledger.position(production.receipt_id) <= evidence.frozen_at
+                or production.subject_id != evidence.law_id or production.code_digest != evidence.solver_digest
+                or semantics.action_key(production.output["chosen_actions"]) != evidence.chosen_action):
+            return unresolved
+        utility = production.utility
+        maximum = production.output["max_possible_utility"]
+        best_seen = best_paid = utility
+        values = {}
+        for rid in evidence.paid_receipts:
+            receipt = ledger.get(rid)
+            if (not receipt or receipt.receipt_id != rid or ledger.position(rid) > evidence.frozen_at
+                    or not receipt.passed or receipt.episode_id != production.episode_id
+                    or receipt.kind not in ("measurement", "passive_measurement")
+                    or (receipt.kind == "measurement" and not bridge_verified)):
+                return unresolved
+            for row in receipt.output["payload"]["observations"]:
+                action = semantics.action_key(row["actions"])
+                value = row["utility"]
+                if (not math.isfinite(value) or value > maximum + 1e-9
+                        or (action == evidence.chosen_action and abs(value - utility) > 1e-9)
+                        or abs(values.setdefault(action, value) - value) > 1e-9):
+                    return unresolved
+                best_paid = max(best_paid, value)
+                if rid in seen:
+                    best_seen = max(best_seen, value)
+        return DecisionLoss(max(0.0, best_seen - utility), max(0.0, best_paid - best_seen),
+                            max(0.0, maximum - best_paid), True, bridge_verified, False)
 
     def snapshot(self, features: dict[str, Any] | None = None) -> _Snapshot:
         features = {} if features is None else features

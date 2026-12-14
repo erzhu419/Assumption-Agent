@@ -296,7 +296,7 @@ def test_cached_certificate_does_not_certify_a_zero_read_probe():
     assert hidden["calibration"]["ready"] is False
 
 
-def test_new_decoder_is_only_validated_after_its_prediction_matches_production():
+def test_one_correct_prediction_without_fitted_controls_cannot_validate_a_decoder():
     class Decode(ScriptedProposer):
         def invent_probe_and_predicate(self, bundle):
             code = """def run_probe(replica, context):
@@ -310,8 +310,9 @@ def test_new_decoder_is_only_validated_after_its_prediction_matches_production()
     row = engine.run_episode("ep_00")
     assert row["cal_claimed"] and not receipts(row, "probe")[0]["output"]["calibration"]["ready"]
     cert = engine.cal_certificates["fam_alpha", 1]
-    assert cert.ready and row["cal_certified"] and not cert.distinct_controls
-    assert cert.validation_receipts == (receipts(row, "production")[0]["receipt_id"],)
+    assert row["optimal"] and not cert.distinct_controls
+    assert not cert.ready and cert.status != "READY" and not row["cal_certified"]
+    assert not cert.validation_receipts
     assert len(cert.measurement_receipts) == 1
     assert not row["cal_reused"]
 

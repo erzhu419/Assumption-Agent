@@ -40,6 +40,7 @@ class ReceiptLedger:
     def __init__(self) -> None:
         self._by_id: dict[str, ExecutionReceipt] = {}
         self._by_sha: dict[str, str] = {}
+        self._positions: dict[str, int] = {}
 
     def __len__(self) -> int:
         return len(self._by_id)
@@ -57,6 +58,11 @@ class ReceiptLedger:
                 raise ValueError("Receipt ID or digest already in ledger")
         self._by_id[snapshot.receipt_id] = snapshot
         self._by_sha[snapshot.sha256] = snapshot.receipt_id
+        self._positions[snapshot.receipt_id] = len(self)
+
+    def position(self, receipt_id: str) -> int | None:
+        """One-based append order, comparable to a frozen ledger length."""
+        return self._positions.get(receipt_id)
 
     def get(self, key: str) -> ExecutionReceipt | None:
         receipt_id = self._by_sha.get(key, key)
@@ -390,6 +396,7 @@ class SafeCodeSandbox:
         self.timeout_s = timeout_s
         self.max_operations = max_operations
         self.last_error: str = ""
+        self.template_trace_type: type[dict] | None = None
 
     @staticmethod
     def validate(code: str, *, entrypoint: str | None = None) -> None:
@@ -434,6 +441,10 @@ class SafeCodeSandbox:
             if live:
                 if len(args) != 2:
                     raise _SchemaError("Expected replica and context")
+                # A fork can trace field reads on the detached wire value.
+                if (function_name == "run_probe" and self.template_trace_type is not None
+                        and isinstance(inputs[0].get("template"), dict)):
+                    inputs[0]["template"] = self.template_trace_type(inputs[0]["template"])
                 view = _ReplicaView(args[0], limit_trials=function_name == "run_probe")
                 before = view.spent_cost
                 try:

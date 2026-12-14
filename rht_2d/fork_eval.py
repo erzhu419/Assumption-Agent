@@ -12,6 +12,7 @@ import threading
 from .contracts import InteractiveArena
 from .engine import RHT2DEngine
 from .llm import CodexCLIProposer
+from .wormholes import DiagonalInquiryTemplate
 
 
 def _snapshot(engine: RHT2DEngine) -> RHT2DEngine:
@@ -98,6 +99,17 @@ def _summary(rows: list[dict]) -> dict:
     )
 
 
+def _cost_comparison(before: dict, after: dict) -> tuple[bool, float | None, str]:
+    before_ok = before["kappa_feasible_at_delta"]
+    after_ok = after["kappa_feasible_at_delta"]
+    both = before_ok and after_ok
+    transition = {
+        (True, True): "both_feasible", (False, True): "became_feasible",
+        (True, False): "became_infeasible", (False, False): "neither_feasible",
+    }[before_ok, after_ok]
+    return both, before["mean_cost"] - after["mean_cost"] if both else None, transition
+
+
 def evaluate_kappa_reg_fork(
     engine_before: RHT2DEngine, engine_after: RHT2DEngine,
     eval_arena: InteractiveArena, episode_ids: Iterable[str], *,
@@ -140,40 +152,93 @@ def evaluate_kappa_reg_fork(
         summary = _summary(rows)
         summary["kappa_feasible_at_delta"] = summary["error_rate"] <= delta
         report[name] = summary
-    feasible = [report[k]["kappa_feasible_at_delta"] for k in ("before", "after")]
-    report["both_feasible"] = all(feasible)
-    report["delta_kappa_reg"] = (
-        report["before"]["mean_cost"] - report["after"]["mean_cost"] if any(feasible) else None
-    )
+    comparison = _cost_comparison(report["before"], report["after"])
+    report["both_feasible"], report["delta_kappa_reg"], report["feasibility_transition"] = comparison
     if engine_without_asset is not None:
-        report["asset_cost_saving"] = report["without_asset"]["mean_cost"] - report["after"]["mean_cost"]
+        asset = _cost_comparison(report["without_asset"], report["after"])
+        report["asset_both_feasible"], report["asset_cost_saving"], report["asset_feasibility_transition"] = asset
     return report
+
+
+def _trace_template_reads(flags: dict) -> type[dict]:
+    """Observe actual probe accesses, including missing-key lookups in the sham."""
+    def tracked(method):
+        def read(self, *args, **kwargs):
+            flags["read_template_fields"] = True
+            return method(self, *args, **kwargs)
+        return read
+
+    class Template(dict):
+        __slots__ = ()
+        __getitem__ = tracked(dict.__getitem__)
+        __contains__ = tracked(dict.__contains__)
+        __iter__ = tracked(dict.__iter__)
+        __len__ = tracked(dict.__len__)
+        __eq__ = tracked(dict.__eq__)
+        __ne__ = tracked(dict.__ne__)
+        __or__ = tracked(dict.__or__)
+        __ror__ = tracked(dict.__ror__)
+        __repr__ = tracked(dict.__repr__)
+        get = tracked(dict.get)
+        items = tracked(dict.items)
+        keys = tracked(dict.keys)
+        values = tracked(dict.values)
+        copy = tracked(dict.copy)
+        pop = tracked(dict.pop)
+        popitem = tracked(dict.popitem)
+        setdefault = tracked(dict.setdefault)
+
+    return Template
+
+
+def _diagonal_cell(source, target, ids, visible, priority, *, sham=False) -> dict:
+    branch = _snapshot(source)
+    branch.arena = deepcopy(target)
+    branch.template_visible = visible
+    branch.transferred_priority = priority
+    packages = [b.postcondition_contract.get("programs", {}) for b in branch.graph.bridges.values()
+                if isinstance(b, DiagonalInquiryTemplate) and b.active]
+    if sham:
+        for programs in packages:
+            programs["template"] = {}
+
+    flags = dict(read_template_fields=False)
+    if visible and packages:
+        branch.sandbox.template_trace_type = _trace_template_reads(flags)
+    has_template = visible and any(p.get("template") for p in packages)
+    rows = [branch.run_episode(eid) for eid in ids]
+    invoked = any(r["diagonal_transfer"] and any(t["kind"] == "predicate" for t in r["receipts"])
+                  for r in rows)
+    changed = any(r.get("priority_changed_order", False) for r in rows)
+    resynthesis = {"propose_hypotheses_and_inquiries", "invent_probe_and_predicate",
+                   "propose_horizontal_revision"}
+    return dict(
+        template_visible=visible, transferred_priority=priority, sham=sham,
+        transfers=sum(r["diagonal_transfer"] for r in rows),
+        has_template=has_template, invoked_transfer_program=invoked,
+        read_template_fields=invoked and flags["read_template_fields"], priority_changed_order=changed,
+        resynthesized=any(resynthesis.intersection(r["calls"]) for r in rows),
+        effective_intervention=invoked or changed, **_summary(rows),
+    )
 
 
 def evaluate_diagonal_snapshot_fork(
     source_engine: RHT2DEngine, target_arena: InteractiveArena, target_episode_ids: Iterable[str],
 ) -> dict:
-    """Cross template visibility and general-law priority from one post-S4 state.
+    """Cross package transfer and general-law priority from one post-S4 state.
 
     Each cell learns online within its own S5 suffix. Source construction
-    costs are sunk and excluded from every cell. Effects are signed changes
-    in the named metric when enabling the indicated intervention.
+    costs are sunk and excluded from every cell. The sham repeats F_10 with
+    only its source metadata erased. Keep the original four-cell list for
+    callers that unpack it, and expose all five cells by name.
     """
     source = _snapshot(source_engine)
     target, ids = _targets(target_arena, target_episode_ids)
     if len(ids) != len(set(ids)):
         raise ValueError("Online target episodes must have distinct IDs")
-    cells = {}
-    for visible, priority in product((False, True), repeat=2):
-        branch = _snapshot(source)
-        branch.arena = deepcopy(target)
-        branch.template_visible = visible
-        branch.transferred_priority = priority
-        rows = [branch.run_episode(eid) for eid in ids]
-        cells[visible, priority] = dict(
-            template_visible=visible, transferred_priority=priority,
-            transfers=sum(r["diagonal_transfer"] for r in rows), **_summary(rows),
-        )
+    cells = {f"F_{int(visible)}{int(priority)}": _diagonal_cell(source, target, ids, visible, priority)
+             for visible, priority in product((False, True), repeat=2)}
+    sham = _diagonal_cell(source, target, ids, True, False, sham=True)
 
     effects = {}
     for metric in ("G_tau", "cost", "optimal_rate", "error_rate"):
@@ -183,4 +248,14 @@ def evaluate_diagonal_snapshot_fork(
             template_with_priority=c11 - c01, priority_with_template=c11 - c10,
             interaction=(c11 - c01) - (c10 - c00),
         )
-    return {"episode_ids": ids, "cells": list(cells.values()), "effects": effects}
+    g00, g01, g10, g11 = (cell["G_tau"] for cell in cells.values())
+    diagnostics = {
+        key: any(cell[key] for cell in (*cells.values(), sham))
+        for key in ("has_template", "invoked_transfer_program", "read_template_fields",
+                    "priority_changed_order", "resynthesized", "effective_intervention")
+    }
+    return dict(
+        episode_ids=ids, cells=list(cells.values()), effects=effects, **cells, F_sham=sham, **diagnostics,
+        delta_package=g10 - g00, delta_metadata=g10 - sham["G_tau"],
+        delta_priority=g11 - g10, I_TP=g11 - g10 - g01 + g00,
+    )

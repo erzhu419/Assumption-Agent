@@ -115,6 +115,37 @@ class EvidenceRef:
 
 
 @dataclass(frozen=True)
+class ControlObservation:
+    """A visible decision paired with paid, host-recorded channel readings."""
+
+    scope_digest: str
+    episode_digest: str
+    winner: tuple[str, ...]
+    channel_signals: tuple[tuple[str, int], ...]
+    measurement_receipts: tuple[str, ...]
+    control_receipt: str
+
+
+@dataclass(frozen=True)
+class DecoderCandidate:
+    decoder_digest: str
+    parameters_digest: str
+    fitted_controls: tuple[str, ...]
+    frozen_at: int
+
+
+@dataclass(frozen=True)
+class DecodeCommitment:
+    """A prospective prediction sealed before returning the read to the probe."""
+
+    decoder_digest: str
+    measured_signals: tuple[tuple[str, int], ...]
+    predicted_action: tuple[str, ...]
+    committed_at: int
+    validation_receipt: str | None
+
+
+@dataclass(frozen=True)
 class CalCertificate:
     """Host evidence for the validity of a decoder in one scope."""
 
@@ -127,6 +158,48 @@ class CalCertificate:
     valid_scope: str
     ready: bool = False
     status: str = "WAITING"
+    parameters_digest: str = ""
+
+    def __post_init__(self):
+        if (self.ready or self.status == "READY") and len(set(self.distinct_controls)) < 2:
+            raise ValueError("Decoder readiness requires two distinct visible controls")
+
+
+@dataclass(frozen=True)
+class DecisionEvidence:
+    """Host inputs to one decision, frozen before any production feedback."""
+
+    law_id: str
+    predicate_id: str
+    probe_id: str | None
+    bridge_id: str | None
+    solver_digest: str
+    probe_digest: str | None
+    seen_receipts: tuple[str, ...]
+    paid_receipts: tuple[str, ...]
+    chosen_action: tuple[str, ...]
+    frozen_at: int
+    representation_version: int
+    protocol_version: int
+
+
+@dataclass(frozen=True)
+class DecisionLoss:
+    selector_loss: float
+    routing_loss: float
+    coverage_loss: float
+    measurements_comparable: bool
+    bridge_verified: bool
+    unresolved: bool
+
+
+@dataclass(frozen=True)
+class PendingInquiryUpgrade:
+    source_probe_digest: str
+    candidate_probe_code: str
+    evidence_refs: tuple[str, ...]
+    scope_digest: str
+    attempts: int = 0
 
 
 @dataclass(frozen=True)

@@ -55,14 +55,24 @@ class ArenaSemantics(ABC):
         """Verify a control declared by the predicate before any channel read."""
         return ()
 
+    def visible_control(self, public_view: PublicView) -> tuple[str, ...]:
+        """Return a publicly verifiable winner independently of proposed features."""
+        return ()
+
     def verified_control(self, public_view: PublicView, raw: dict, signals: dict) -> tuple[str, ...]:
         """Return a verified channel calibration decision, if supported."""
         return ()
 
-    def verified_decoder(self, public_view: PublicView, raw: dict,
-                         controls: dict[tuple[str, ...], dict[str, int]]) -> bool:
-        """Check a proposed decoding rule against independently measured controls."""
-        return False
+    @staticmethod
+    def decoder_parameters(raw: dict) -> tuple:
+        """Project a proposal onto the parameters accepted by the isolated decoder."""
+        return ()
+
+    @staticmethod
+    def decode(measured_signals: dict[str, int], public_candidate_space: tuple[str, ...],
+               frozen_parameters: tuple) -> tuple[str, ...]:
+        """Only these three values are available at fit and prediction time."""
+        return ()
 
     def bridge_query(self, public_view: PublicView) -> dict[str, Any]:
         return {}
@@ -255,6 +265,10 @@ class SetArenaSemantics(ArenaSemantics):
         control = self._pair_control(public_view) if type(proposed) is int else None
         return control[0] if control and proposed == control[1] else ()
 
+    def visible_control(self, public_view: PublicView) -> tuple[str, ...]:
+        control = self._pair_control(public_view)
+        return control[0] if control else ()
+
     def verified_control(self, public_view: PublicView, raw: dict, signals: dict) -> tuple[str, ...]:
         control = self._pair_control(public_view) if signals else None
         if not control:
@@ -275,20 +289,22 @@ class SetArenaSemantics(ArenaSemantics):
             return ()
         return winner
 
-    def verified_decoder(self, public_view: PublicView, raw: dict,
-                         controls: dict[tuple[str, ...], dict[str, int]]) -> bool:
+    @staticmethod
+    def decoder_parameters(raw: dict) -> tuple:
         channel, offset = raw.get("channel"), raw.get("offset")
-        if not isinstance(channel, str) or type(offset) is not int or len(controls) < 2:
-            return False
-        order = list(combinations(public_fields(public_view)["available_actions"], 2))
-        readings = set()
-        for winner, signals in controls.items():
-            if channel in signals:
-                signal = signals[channel]
-                if order[(signal - offset) % len(order)] != winner:
-                    return False
-                readings.add(signal)
-        return len(readings) >= 2
+        return (channel, offset) if isinstance(channel, str) and type(offset) is int else ()
+
+    @staticmethod
+    def decode(measured_signals: dict[str, int], public_candidate_space: tuple[str, ...],
+               frozen_parameters: tuple) -> tuple[str, ...]:
+        if not frozen_parameters:
+            return ()
+        channel, offset = frozen_parameters
+        signal = measured_signals.get(channel)
+        if type(signal) is not int:
+            return ()
+        order = list(combinations(public_candidate_space, 2))
+        return order[(signal - offset) % len(order)] if order else ()
 
     def bridge_query(self, public_view: PublicView) -> dict[str, Any]:
         return {"invariant": "replica_matches_production"}

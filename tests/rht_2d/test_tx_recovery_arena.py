@@ -62,7 +62,7 @@ def _scores(spec, *, production=True):
     return scores
 
 
-@pytest.mark.parametrize("x,sigma,d", product((1, 2), (1, -1), (1, -1)))
+@pytest.mark.parametrize("x,sigma,d", list(product((1, 2), (1, -1), (1, -1))))
 def test_same_multiset_opposite_commit_for_all_eight_worlds(x, sigma, d):
     edits = ({"op": "undo", "edits": [{"op": "edit", "delta": 1}]},) if d == -1 else ()
     spec = TxEpisodeSpec("core", 0, "tx_alpha", x, sigma, edits=edits, reset_cost=0.0)
