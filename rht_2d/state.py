@@ -383,7 +383,7 @@ class ProofProjection:
                     or (prior.kind not in controls and not legacy_prior)
                     or (pres and pres.kind not in controls | {"production", "replay"})
                     or fail.kind not in controls | {"production"}
-                    or (new and new.kind not in {"production", "replay", "solve"})):
+                    or (new and new.kind not in {"production", "replay"})):
                 return False
             # Bind the ledger receipts themselves, even without optional evidence_refs.
             # The historical bridge can differ from the failed extrapolation.
@@ -397,15 +397,20 @@ class ProofProjection:
                         return False
                 elif not subject or subject.claim.claim_kind != ClaimKind.LAW:
                     return False
-            # Preserve the source deployment and demonstrate recovery in the
-            # failed deployment. Solves carry an execution scope instead.
-            if (pres and prior.scope_digest and pres.scope_digest
-                    and prior.scope_digest != pres.scope_digest):
-                return False
-            if new and new.kind == "solve":
-                if fail.episode_id != new.episode_id:
+            # Preserve an independent source witness. Recovery must score the
+            # failed sample itself, even when multiple episodes share a scope.
+            if pres:
+                if prior.scope_digest and pres.scope_digest and prior.scope_digest != pres.scope_digest:
                     return False
-            elif new and fail.scope_digest and new.scope_digest and fail.scope_digest != new.scope_digest:
+                if pres.episode_id and fail.episode_id:
+                    if pres.episode_id == fail.episode_id:
+                        return False
+                elif not ((prior.subject_id and prior.subject_id == pres.subject_id)
+                          or (prior.scope_digest and prior.scope_digest == pres.scope_digest)):
+                    return False
+            if new and fail.episode_id and new.episode_id and fail.episode_id != new.episode_id:
+                return False
+            if new and fail.scope_digest and new.scope_digest and fail.scope_digest != new.scope_digest:
                 return False
             if not fail.subject_id or fail.subject_id in subjects:
                 return True

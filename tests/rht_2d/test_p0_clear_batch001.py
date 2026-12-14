@@ -152,6 +152,55 @@ def test_p0_3_bridge_isolation_binds_receipt_roles_without_evidence_refs():
     assert not verify(replace(ticket, rho_new=success(source, "production")))
     assert not verify(replace(ticket, target_node_id=source["decision_proof"]["bridge_id"]))
 
+    # A later win on the very same deployment does not repair the failed sample.
+    later = engine.run_episode("ep_10")
+    recovery = receipts(later, "production")[0]
+    assert recovery["passed"] and recovery["scope_digest"] == engine.ledger.get(ticket.rho_fail).scope_digest
+    assert not verify(replace(ticket, rho_new=recovery["receipt_id"]))
+
+
+def test_p0_3_legal_solve_with_zero_production_utility_cannot_prove_recovery():
+    class LosingFallback(ScriptedProposer):
+        def propose_horizontal_revision(self, bundle):
+            return {"solver_code": "def solve(p, f, r): return p['available_actions'][:2]"}
+
+    engine = RHT2DEngine(HyperProtoArena.build_standard_stream(42), "full", LosingFallback())
+    source, failed = [engine.run_episode(eid) for eid in ("ep_00", "ep_09")]
+    canary, = receipts(failed, "canary")
+    solve, = receipts(failed, "solve")
+    production, = receipts(failed, "production")
+    assert failed["bridge_negative_hit"] and solve["passed"] and solve["output"] == failed["actions"]
+    assert production["utility"] == 0 and not production["passed"]
+    ticket = WithdrawalReceipt(
+        "unscored-recovery", canary["subject_id"], receipts(source, "bridge_check")[0]["receipt_id"],
+        receipts(source, "production")[0]["receipt_id"], canary["receipt_id"], solve["receipt_id"],
+        withdrawal_kind="bridge_isolation",
+    )
+    assert not engine.graph.proof.verify_withdrawal(ticket)
+    assert not engine.graph.proof.verify_withdrawal(replace(ticket, withdrawal_kind="law_replacement"))
+
+
+def test_p0_3_preservation_must_be_distinct_from_the_failed_episode_even_with_matching_scope():
+    class AlwaysTrust(ScriptedProposer):
+        def invent_probe_and_predicate(self, bundle):
+            return {**super().invent_probe_and_predicate(bundle),
+                    "bridge_code": "def check_bridge(r, payload): return True"}
+
+    engine = RHT2DEngine(TxRecoveryArena.build_standard_stream(101), "full", AlwaysTrust())
+    source, drift = [engine.run_episode(eid) for eid in ("ep_00", "ep_11")]
+    prior, = receipts(source, "bridge_check")
+    canary, = receipts(drift, "canary")
+    check, = receipts(drift, "bridge_check")
+    assert prior["scope_digest"] == check["scope_digest"]
+    assert check["passed"] and not canary["passed"] and drift["passed"]
+    ticket = WithdrawalReceipt(
+        "same-episode", canary["subject_id"], prior["receipt_id"], check["receipt_id"],
+        canary["receipt_id"], receipts(drift, "production")[0]["receipt_id"], withdrawal_kind="bridge_isolation",
+    )
+    assert not engine.graph.proof.verify_withdrawal(ticket)
+    assert engine.graph.proof.verify_withdrawal(
+        replace(ticket, rho_pres=receipts(source, "production")[0]["receipt_id"]))
+
 
 @pytest.mark.parametrize("mode", ["flat_strong", "full_no_diag"])
 def test_p0_4_identical_signals_do_not_validate_a_decoder(mode):
@@ -190,6 +239,64 @@ def test_p0_4_observed_winner_is_not_a_held_out_prediction():
     assert cert.measurement_receipts and not cert.validation_receipts and not cert.ready
 
 
+@pytest.mark.parametrize("mode", ["flat_strong", "full_no_diag"])
+@pytest.mark.parametrize("report_signal", [True, False])
+def test_p0_4_repeated_signal_and_passive_decision_are_not_a_decoder(mode, report_signal):
+    class CopyPassive(ScriptedProposer):
+        @staticmethod
+        def _programs(revise=False):
+            code = """def run_probe(replica, context):
+    signal = replica.read_channel(context["channel_ids"][0]).payload["encoded_signal"]
+    out = {"resolved": True, "calibration": {"signal": signal, "ready": True}}
+    if context["passive_decision"]:
+        out["decoded"] = context["passive_decision"]
+    return out
+"""
+            if not report_signal:
+                # Omit the calibration sample to try the independent validation path.
+                code = code.replace('"signal": signal, ', '')
+            return {**ScriptedProposer._programs(revise), "probe_code": code}
+
+    engine = RHT2DEngine(HyperProtoArena.build_standard_stream(42), mode, CopyPassive())
+    rows = [engine.run_episode(eid) for eid in ("ep_00", "ep_01")]
+    assert all(row["optimal"] and row["cal_claimed"] for row in rows)
+    assert [receipts(row, "read_channel")[0]["output"]["payload"]["encoded_signal"] for row in rows] == [12, 12]
+    second = rows[1]
+    assert receipts(second, "probe")[0]["output"]["decoded"] == second["baseline_action"]
+    assert second["baseline_action"] == second["actions"] == ["a0", "a4"]
+    cert = engine.cal_certificates["fam_alpha", 1]
+    assert len(cert.measurement_receipts) == 2
+    assert len(cert.distinct_controls) == (2 if report_signal else 0)
+    assert not cert.ready and not cert.validation_receipts and not second["cal_certified"]
+
+
+@pytest.mark.parametrize("mode", ["flat_strong", "full_no_diag"])
+def test_p0_4_bridge_measurement_cannot_be_copied_as_a_held_out_prediction(mode):
+    class CopyBridge(ScriptedProposer):
+        @staticmethod
+        def _programs(revise=False):
+            bridge = """def check_bridge(replica, payload):
+    replica.step_batch(["a0", "a3"])
+    return payload["bridge_consistent"]
+"""
+            probe = """def run_probe(replica, context):
+    observed = replica.inspect_state()["history"][-1]["payload"]
+    replica.read_channel(context["channel_ids"][0])
+    return {"decoded": observed["selected_actions"], "calibration": {"ready": True}, "resolved": True}
+"""
+            return {**ScriptedProposer._programs(revise), "bridge_code": bridge, "probe_code": probe}
+
+    engine = RHT2DEngine(HyperProtoArena.build_standard_stream(42), mode, CopyBridge())
+    row = engine.run_episode("ep_00")
+    probe, = receipts(row, "probe")
+    assert row["optimal"] and row["actions"] == probe["output"]["decoded"] == ["a0", "a3"]
+    assert probe["cost"] == pytest.approx(0.15)
+    assert row["probe_cost"] == pytest.approx(0.35 + 0.25 + 0.15)
+    cert = engine.cal_certificates["fam_alpha", 1]
+    assert len(cert.measurement_receipts) == 1 and not cert.validation_receipts
+    assert not cert.ready and not row["cal_certified"]
+
+
 @pytest.mark.parametrize("arena_cls", [HyperProtoArena, StatefulServiceArena])
 def test_p0_4_real_scripted_decoder_varies_on_verified_controls(arena_cls):
     engine = RHT2DEngine(arena_cls.build_standard_stream(42), "full_no_diag")
@@ -200,6 +307,123 @@ def test_p0_4_real_scripted_decoder_varies_on_verified_controls(arena_cls):
                 for row in (first, second) for receipt in row["receipts"]
                 if receipt["kind"] == "read_channel" and receipt["output"]["payload"]["channel_id"] == channel]
     assert len(set(readings)) == 2
+
+
+@pytest.mark.parametrize("rank", [None, 1])
+def test_flat_cached_solver_gets_calibration_before_its_first_dispatch(rank):
+    programs = Bundle(
+        predicate_code=f"def extract_features(p): return {{'complete': True, 'calibration_key': {rank}}}",
+        probe_code="""def run_probe(replica, context):
+    signal = replica.read_channel(context["channel_ids"][0]).payload["encoded_signal"]
+    return {"resolved": True, "calibration": {"signal": signal, "pair": ["a", "b"]}}
+""",
+        solver_code="def solve(p, f, r): return r['calibration']['pair']",
+    )
+    engine = RHT2DEngine(set_stream(), "flat_strong", programs)
+    assert engine.run_episode("0")["optimal"]
+    cached = engine.run_episode("1")
+    assert cached["archive_hit"] and cached["llm_calls"] == 0
+    # The control has rank zero. Neither a missing nor a wrong prediction is a safe baseline.
+    assert cached["baseline_action"] == []
+    assert cached["utility"] == 2 and cached["probe_cost"] == pytest.approx(0.15)
+    assert [r["kind"] for r in cached["receipts"] if r["kind"] in ("probe", "solve")] == ["probe", "solve"]
+    dispatch, = cached["dispatch_events"]
+    assert dispatch["scope"]["evidence_kind"] == "probed" and dispatch["committed"]
+    assert not engine.health.incidents
+
+
+def test_flat_passive_failure_does_not_quarantine_same_solver_with_target_observations():
+    proposer = Bundle(
+        bridge_code="def check_bridge(r, p): return p['replica_commit'] == p['production_commit']",
+        probe_code="def run_probe(r, c): return {'resolved': r.step_batch(list('BAC')).ok}",
+        solver_code="def solve(p, f, r): return r['observations'][0]['actions']",
+    )
+    arena = TxRecoveryArena([TxEpisodeSpec("visible", 0, "tx", 1, 1)])
+    engine = RHT2DEngine(arena, "flat_strong", proposer)
+    row = engine.run_episode("visible")
+    passive, probed = row["dispatch_events"]
+    assert passive["digest"] == probed["digest"]
+    assert passive["scope"]["evidence_kind"] == "passive" and "KeyError" in passive["error_detail"]
+    assert probed["scope"]["evidence_kind"] == "probed" and probed["committed"]
+    assert row["optimal"] and row["actions"] == list("BAC")
+    incident, = engine.health.incidents
+    assert engine.health.get(incident.artifact_key, incident.scope).state == ArtifactHealthState.OPEN
+
+
+@pytest.mark.parametrize("mode", ["flat_strong", "full_no_diag"])
+def test_p0_5_optional_calibration_without_a_metered_call_keeps_cached_baseline(mode):
+    proposer = Bundle(probe_code="""def run_probe(r, c):
+    if not c["features"]["complete"]:
+        r.read_channel(c["channel_ids"][0])
+    return {"resolved": True}
+""")
+    engine = RHT2DEngine(set_stream(), mode, proposer)
+    assert engine.run_episode("0")["optimal"]
+    cached = engine.run_episode("1")
+    assert receipts(cached, "probe")[0]["cost"] == 0
+    assert cached["llm_calls"] == cached["probe_cost"] == 0
+    assert cached["baseline_action"] == cached["actions"] == ["a", "b"]
+    assert cached["D_tau_pair"] == 0
+
+
+@pytest.mark.parametrize("mode", ["flat_strong", "full_no_diag"])
+def test_p0_5_zero_budget_optional_read_cannot_displace_the_cached_baseline(mode):
+    samples = set_stream(2).stream_summary(include_audit=True).audit_metadata
+    arena = HyperProtoArena([samples["0"], replace(samples["1"], probe_budget=0)])
+    proposer = Bundle(probe_code="""def run_probe(r, c):
+    r.read_channel(c["channel_ids"][0])
+    return {"resolved": True}
+""")
+    engine = RHT2DEngine(arena, mode, proposer)
+    assert engine.run_episode("0")["optimal"]
+    cached = engine.run_episode("1")
+    assert not receipts(cached, "probe") and cached["optimal"]
+    assert cached["baseline_action"] == cached["actions"]
+    assert cached["llm_calls"] == cached["probe_cost"] == cached["D_tau_pair"] == 0
+
+
+@pytest.mark.parametrize("mode", ["flat_strong", "full_no_diag"])
+@pytest.mark.parametrize("budget", [0.55, 10.0])
+def test_p0_5_erased_tx_freezes_before_the_only_target_trial(mode, budget):
+    arena = TxRecoveryArena([TxEpisodeSpec(str(i), i, "tx", 1, 1, checkpoint_erased=True,
+                                           probe_budget=budget) for i in range(2)])
+    engine = RHT2DEngine(arena, mode)
+    first, second = [engine.run_episode(eid) for eid in arena.episode_ids()]
+    assert first["bridge_tested"] == (budget == 10.0)
+    assert second["actions"] == list("BAC") and second["utility"] == 1
+    assert second["llm_calls"] == 0 and second["probe_cost"] == pytest.approx(0.45)
+    assert second["baseline_action"] == [] and second["baseline_true_utility"] == 0
+    assert second["D_tau"] == second["D_tau_pair"] == 0.55
+
+
+@pytest.mark.parametrize("mode", ["flat_strong", "full_no_diag"])
+@pytest.mark.parametrize("budget", [0.55, 10.0])
+def test_p0_5_erased_tx_free_trial_freezes_the_cached_action(mode, budget):
+    programs = Bundle(
+        predicate_code="def extract_features(p): return {'complete': False}",
+        bridge_code="def check_bridge(r, p): return p['replica_commit'] == p['production_commit']",
+        solver_code="def solve(p, f, r): return list('BAC')",
+    )
+    arena = TxRecoveryArena([TxEpisodeSpec(str(i), i, "tx", 1, 1, checkpoint_erased=True,
+                                           probe_budget=budget) for i in range(2)])
+    engine = RHT2DEngine(arena, mode, programs)
+    assert engine.run_episode("0")["optimal"]
+    cached = engine.run_episode("1")
+    assert receipts(cached, "probe")[0]["cost"] == 0
+    assert cached["actions"] == cached["baseline_action"] == list("BAC")
+    assert cached["utility"] == 1 and cached["llm_calls"] == cached["probe_cost"] == 0
+    assert cached["D_tau"] == cached["D_tau_pair"] == 0
+
+
+@pytest.mark.parametrize("mode", ["flat_strong", "full_no_diag"])
+def test_p0_5_cached_visible_tx_freezes_the_zero_cost_action(mode):
+    arena = TxRecoveryArena([TxEpisodeSpec(str(i), i, "tx", 1, 1) for i in range(2)])
+    engine = RHT2DEngine(arena, mode)
+    assert engine.run_episode("0")["optimal"]
+    cached = engine.run_episode("1")
+    assert cached["actions"] == cached["baseline_action"] == list("BAC")
+    assert cached["llm_calls"] == cached["probe_cost"] == cached["D_tau_pair"] == 0
+    assert cached["dispatch_events"][0]["scope"]["evidence_kind"] == "passive"
 
 
 def test_p0_5_same_cached_passive_action_has_zero_paired_credit_in_both_arms():
@@ -243,6 +467,135 @@ def test_p0_6_fallback_trial_receives_bounded_solver_repair():
     assert repair["failed_code"] == broken and "AttributeError" in repair["solver_errors"][0]["error"]
     assert repair["actual_input_schema"] == sorted(repair["features"])
     assert repair["observations"]["bridge_consistent"] is False
+
+
+@pytest.mark.parametrize("mode", ["flat_strong", "full_no_diag"])
+@pytest.mark.parametrize("last_repair_valid", [True, False])
+def test_p0_6_hyper_104_ep09_allows_exactly_two_solver_repairs(mode, last_repair_valid):
+    broken = "def solve(p, f, r): return p['available_actions'].get('missing')"
+    first_repair = "def solve(p, f, r): return undefined_name"
+    requests = []
+
+    class Repair(ScriptedProposer):
+        def propose_horizontal_revision(self, bundle):
+            return {"solver_code": broken}
+
+        def propose_hypotheses_and_inquiries(self, bundle):
+            if "solver_errors" in bundle:
+                requests.append(bundle["failed_code"])
+                if len(requests) == 1:
+                    return {"solver_code": first_repair}
+                if not last_repair_valid:
+                    return {"solver_code": "def solve(p, f, r): return 1 / 0"}
+                return self._programs(revise=True)
+            programs = super().propose_hypotheses_and_inquiries(bundle)
+            if bundle["public"]["episode_id"] == "ep_09":
+                programs["solver_code"] = broken
+            return programs
+
+    engine = RHT2DEngine(HyperProtoArena.build_standard_stream(104), mode, Repair())
+    # Prime the source bridge for RHT's fallback. Flat starts from the same broken proposal.
+    if mode == "full_no_diag":
+        assert engine.run_episode("ep_00")["passed"]
+    row = engine.run_episode("ep_09")
+    assert requests == [broken, first_repair] and row["llm_calls"] == 3
+    attempts = [e for e in row["dispatch_events"] if e["phase"] == "decision"]
+    assert [e["source_slot"] for e in attempts] == [
+        "flat_proposal" if mode == "flat_strong" else "fallback_trial", "slot_repair", "slot_repair",
+    ]
+    assert "AttributeError" in attempts[0]["error_detail"] and "NameError" in attempts[1]["error_detail"]
+    assert attempts[2]["committed"] == last_repair_valid
+    if last_repair_valid:
+        assert row["optimal"] and row["utility"] == 2
+        assert all(e["recovered_by"] == "slot_repair" for e in attempts[:2])
+    else:
+        assert row["abstained"] and "ZeroDivisionError" in attempts[2]["error_detail"]
+        assert not receipts(row, "production")
+
+
+@pytest.mark.parametrize("slot", ["pending_method", "registered_law"])
+def test_p0_6_pending_and_registered_solvers_can_use_the_second_repair(slot):
+    class Repair(Bundle):
+        def propose_hypotheses_and_inquiries(self, bundle):
+            if "failed_code" not in bundle:
+                return super().propose_hypotheses_and_inquiries(bundle)
+            if len(bundle["solver_errors"]) == 1:
+                return {"solver_code": "def solve(p, f, r): return missing"}
+            return {"solver_code": "def solve(p, f, r): return ['a', 'b']"}
+
+    programs = Repair(solver_code="""def solve(p, f, r):
+    if p["episode_id"] == "0":
+        return ["a", "b"]
+    return p["available_actions"].get("missing")
+""")
+    engine = RHT2DEngine(set_stream(), "full_no_diag", programs)
+    if slot == "registered_law":
+        assert engine.run_episode("0")["passed"]
+    row = engine.run_episode("1")
+    assert [e["source_slot"] for e in row["dispatch_events"]] == [slot, "slot_repair", "slot_repair"]
+    assert row["utility"] == 2 and row["optimal"]
+
+
+@pytest.mark.parametrize("mode", ["flat_strong", "full_no_diag"])
+@pytest.mark.parametrize("complete", [False, True])
+def test_p0_7_retry_with_decisive_bounds_keeps_paid_observations(mode, complete):
+    paid = [{"actions": ["a", "b"], "utility": 2.0}]
+    retries = []
+
+    class Retry(Bundle):
+        def invent_probe_and_predicate(self, bundle):
+            retries.append(bundle["prior_observations"])
+            return {
+                "predicate_code": f"""def extract_features(p):
+    return {{"complete": {complete}, "bounds": [[["a", "b"], 2, 2], [["c", "d"], 0, 1]]}}
+""",
+                "probe_code": "def run_probe(r, c): return {'resolved': True}",
+            }
+
+    proposer = Retry(
+        predicate_code="def extract_features(p): return {'complete': False}",
+        probe_code="""def run_probe(r, c):
+    r.step_batch(["a", "b"])
+    return 1 / 0
+""",
+        solver_code="def solve(p, f, r): return r['observations'][0]['actions']",
+    )
+    engine = RHT2DEngine(set_stream(), mode, proposer)
+    row = engine.run_episode("0")
+    assert retries == [paid] and receipts(row, "measurement")[0]["output"]["payload"]["observations"] == paid
+    assert row["utility"] == 2 and row["optimal"] and not row.get("solver_errors")
+    probes = engine._cases[-1].probes
+    assert probes["observations"] == paid
+    if mode == "full_no_diag" and complete:
+        assert probes["identified"] == ["a", "b"] and row["rho_bound"] == 0
+    else:
+        assert "identified" not in probes and row["rho_bound"] is None
+
+
+@pytest.mark.parametrize("mode", ["flat_strong", "full_no_diag"])
+def test_p0_7_crash_after_winning_tx_commit_at_exact_budget_dispatches_solver(mode):
+    class Crash(ScriptedProposer):
+        def propose_hypotheses_and_inquiries(self, bundle):
+            return {**super().propose_hypotheses_and_inquiries(bundle), "probe_code": """def run_probe(r, c):
+    r.step_batch(["B", "A", "C"])
+    return 1 / 0
+"""}
+
+        def invent_probe_and_predicate(self, bundle):
+            return self.propose_hypotheses_and_inquiries(bundle)
+
+    arena = TxRecoveryArena([TxEpisodeSpec("hidden", 0, "tx", 1, 1, checkpoint_erased=True, probe_budget=0.45)])
+    engine = RHT2DEngine(arena, mode, Crash())
+    row = engine.run_episode("hidden")
+    failed, = receipts(row, "probe")
+    measured, = receipts(row, "measurement")
+    assert not failed["passed"] and "ZeroDivisionError" in failed["error_detail"]
+    assert row["probe_cost"] == failed["cost"] == 0.45 and measured["cost"] == 0
+    assert row["optimal"] and row["actions"] == list("BAC") and row["utility"] == 1
+    assert measured["output"]["payload"]["observations"] == engine._cases[-1].probes["observations"] == [
+        {"actions": list("BAC"), "utility": 1.0},
+    ]
+    assert len(receipts(row, "solve")) == 1 and not row["bridge_tested"]
 
 
 @pytest.mark.parametrize("mode", ["flat_strong", "full_no_diag"])
@@ -389,6 +742,26 @@ def test_p1_4_erased_checkpoint_cannot_be_declared_complete(mode):
         assert receipts(row, "predicate")[0]["output"]["complete"] is True
         assert receipts(row, "probe")[0]["cost"] == pytest.approx(0.45)
         assert row["optimal"] and row["baseline_action"] == []
+
+
+@pytest.mark.parametrize("mode", ["flat_strong", "full_no_diag"])
+def test_p1_4_erased_checkpoint_cannot_use_decisive_passive_bounds(mode):
+    class Bounds(ScriptedProposer):
+        def propose_hypotheses_and_inquiries(self, bundle):
+            return {**super().propose_hypotheses_and_inquiries(bundle),
+                    "predicate_code": """def extract_features(p):
+    return {"complete": True, "bounds": [[list("ABC"), 1, 1], [list("BAC"), 0, 0]]}
+"""}
+
+        def invent_probe_and_predicate(self, bundle):
+            return self.propose_hypotheses_and_inquiries(bundle)
+
+    arena = TxRecoveryArena([TxEpisodeSpec("hidden", 0, "tx", 1, 1, checkpoint_erased=True)])
+    engine = RHT2DEngine(arena, mode, Bounds())
+    row = engine.run_episode("hidden")
+    assert row["rho_bound"] is None and "identified" not in engine._cases[-1].probes
+    assert receipts(row, "probe")[0]["cost"] == pytest.approx(0.45)
+    assert row["optimal"] and row["actions"] == list("BAC")
 
 
 def test_p1_5_count_distinct_prior_cases_for_each_installed_revision():

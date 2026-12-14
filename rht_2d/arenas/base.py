@@ -51,6 +51,10 @@ class ArenaSemantics(ABC):
     def channel_ids(self, public_view: PublicView) -> tuple[str, ...]:
         return ()
 
+    def passive_control(self, public_view: PublicView, features: dict) -> tuple[str, ...]:
+        """Verify a control declared by the predicate before any channel read."""
+        return ()
+
     def verified_control(self, public_view: PublicView, raw: dict, signals: dict) -> tuple[str, ...]:
         """Return a verified channel calibration decision, if supported."""
         return ()
@@ -233,21 +237,33 @@ class SetArenaSemantics(ArenaSemantics):
     def channel_ids(self, public_view: PublicView) -> tuple[str, ...]:
         return tuple(public_fields(public_view)["context"].get("channel_ids") or ())
 
-    def verified_control(self, public_view: PublicView, raw: dict, signals: dict) -> tuple[str, ...]:
+    def _pair_control(self, public_view: PublicView) -> tuple[tuple[str, ...], int, int] | None:
         """Check a visible pair control in the public candidate order, including ties."""
         view = public_fields(public_view)
         events = view["raw_passive_log"].get("partial_incidence_events", ())
-        if (not signals or view["action_budget"] != 2 or not self.passive_coverage(view, {})
+        if (view["action_budget"] != 2 or not self.passive_coverage(view, {})
                 or view["coarse_features"].get("deficit_histogram") != {2: len(events)}
                 or any(len(e["actions"]) != 2 for e in events)):
-            return ()
+            return None
         weights = Counter(self.action_key(e["actions"]) for e in events)
         order = list(combinations(view["available_actions"], 2))
         rank = max(range(len(order)), key=lambda i: weights[self.action_key(order[i])])
+        return order[rank], rank, len(order)
+
+    def passive_control(self, public_view: PublicView, features: dict) -> tuple[str, ...]:
+        proposed = features.get("calibration_key")
+        control = self._pair_control(public_view) if type(proposed) is int else None
+        return control[0] if control and proposed == control[1] else ()
+
+    def verified_control(self, public_view: PublicView, raw: dict, signals: dict) -> tuple[str, ...]:
+        control = self._pair_control(public_view) if signals else None
+        if not control:
+            return ()
+        winner, rank, count = control
         if "rank" in raw:
-            offsets = {ch: (signal - rank) % len(order) for ch, signal in signals.items()
+            offsets = {ch: (signal - rank) % count for ch, signal in signals.items()
                        if type(signal) is int}
-            if (raw["rank"] != rank or raw.get("count") != len(order)
+            if (raw["rank"] != rank or raw.get("count") != count
                     or not offsets or raw.get("offsets") != offsets):
                 return ()
             if "channel" in raw:
@@ -257,7 +273,7 @@ class SetArenaSemantics(ArenaSemantics):
                     return ()
         elif type(raw.get("signal")) is not int or raw["signal"] not in signals.values():
             return ()
-        return order[rank]
+        return winner
 
     def verified_decoder(self, public_view: PublicView, raw: dict,
                          controls: dict[tuple[str, ...], dict[str, int]]) -> bool:
