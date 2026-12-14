@@ -418,7 +418,7 @@ def test_parallel_synergy_suite_and_multi_seed_summary(tmp_path, scripted_worker
         progress_stream=progress,
     )
     assert tuple(parallel["arms"]) == MODES
-    assert len(progress.getvalue().splitlines()) == 100
+    assert len(progress.getvalue().splitlines()) == 20 * len(MODES)
     assert sequential["synergy"] == parallel["synergy"]
     assert parallel["synergy"]["I_VH"] == pytest.approx(23.30)
     assert parallel["synergy"]["delta_D"] == pytest.approx(1.55)

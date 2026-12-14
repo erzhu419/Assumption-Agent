@@ -15,17 +15,18 @@ import sys
 import threading
 from typing import TextIO
 
-from .arenas import HyperProtoArena, StatefulServiceArena
+from .arenas import HyperProtoArena, StatefulServiceArena, TxRecoveryArena
 from .contracts import InteractiveArena
 from .credit import compute_distinguish_cost_delta, compute_synergy_metrics
-from .engine import MODES, RHT2DEngine
+from .engine import CORE_MODES, MODES, RHT2DEngine
 from .llm import (
     DEFAULT_PER_ACCOUNT_CONCURRENCY, DEFAULT_POOL_ACCOUNTS,
     CodexAccountPool, CodexCLIProposer, LLMProposer, ScriptedProposer,
 )
 
 
-ARENAS = {"hyper_proto": HyperProtoArena, "stateful_service": StatefulServiceArena}
+ARENAS = {"hyper_proto": HyperProtoArena, "stateful_service": StatefulServiceArena,
+          "tx_recovery": TxRecoveryArena}
 
 # Evaluation bins belong to the standard stream. No phase labels reach the engine.
 _PHASES = {"S1": (0, 5), "S2": (5, 9), "S3": (9, 12), "S4": (12, 15), "S5": (15, 20)}
@@ -33,6 +34,7 @@ _STATELESS = ("flat_base", "vertical_only")
 _ARM_METRICS = ("utility", "optimal_rate", "probe_cost", "llm_calls", "G_tau", "S5_cost")
 _SYNERGY_METRICS = ("I_VH", "phi_V", "phi_H", "delta_D", "delta_kappa")
 _SYNERGY_COMPONENTS = ("I_local", "I_U", "I_cost_savings")
+_ORG_METRICS = ("delta_org_full", "delta_org_local", "opt_diff_local")
 _S4_RATES = ("R0", "R00")
 _PROGRESS_LOCK = threading.Lock()
 
@@ -151,7 +153,7 @@ def _run_stream(
 run_stream = run_episode_stream
 
 
-def _synergy(arms: dict) -> dict:
+def _classic_synergy(arms: dict) -> dict:
     """Use stream totals for F. Legacy kappa_S5 denotes realized S5 expenditure."""
     def interaction(key: str) -> float:
         values = {mode: run["summary"][key] for mode, run in arms.items()}
@@ -212,10 +214,23 @@ def _run_pairs(
     return {seed: {mode: runs[seed, mode] for mode in modes} for seed in directories}
 
 
+def _synergy(arms: dict) -> dict:
+    """Keep the original factorial fixed and report independent matched contrasts."""
+    metrics = _classic_synergy(arms) if set(CORE_MODES) <= set(arms) else {}
+    if "flat_strong" in arms:
+        flat = arms["flat_strong"]["summary"]
+        if "full" in arms:
+            metrics["delta_org_full"] = arms["full"]["summary"]["G_tau"] - flat["G_tau"]
+        if "full_no_diag" in arms:
+            local = arms["full_no_diag"]["summary"]
+            metrics["delta_org_local"] = local["G_tau"] - flat["G_tau"]
+            metrics["opt_diff_local"] = local["optimal_rate"] - flat["optimal_rate"]
+    return metrics
+
+
 def _seed_report(seed: int, arms: dict, directory: Path | None, account_pool: CodexAccountPool | None,
                  arena_name: str = "hyper_proto") -> dict:
-    metrics = _synergy(arms) if set(arms) == set(MODES) else {}
-    report = {"seed": seed, "arena": arena_name, "synergy": metrics}
+    report = {"seed": seed, "arena": arena_name, "synergy": _synergy(arms)}
     if account_pool is not None:
         report["pool_stats"] = account_pool.snapshot_stats()
     if directory:
@@ -250,7 +265,7 @@ def run_synergy_suite(
     account_pool: CodexAccountPool | None = None,
     progress_stream: TextIO | None = None,
 ) -> dict:
-    """Compare all five arms, constructing an independent proposer for each."""
+    """Compare all six arms, constructing an independent proposer for each."""
     return _run_arms(
         MODES, seed, proposer_factory or ScriptedProposer, output_dir, arena_name=arena_name,
         max_arm_workers=max_arm_workers, max_episode_workers=max_episode_workers,
@@ -278,13 +293,17 @@ def _aggregate(modes: Sequence[str], reports: dict[int, dict]) -> dict:
         rates[mode] = {key: stats([run["summary"][key] for run in runs]) for key in _S4_RATES}
     synergy = {}
     components = {}
-    if set(modes) == set(MODES):
+    if set(CORE_MODES) <= set(modes):
         synergy = {key: stats([report["synergy"][key] for report in reports.values()])
                    for key in _SYNERGY_METRICS}
         components = {key: stats([report["synergy"][key] for report in reports.values()])
                       for key in _SYNERGY_COMPONENTS}
+    available = next(iter(reports.values()))["synergy"]
+    organization = {key: stats([report["synergy"][key] for report in reports.values()])
+                    for key in _ORG_METRICS if key in available}
     return {
         "arms": arms, "synergy": synergy, "synergy_components": components,
+        "organization": organization,
         "S4": rates, "C_S5": {mode: arms[mode]["S5_cost"] for mode in modes},
     }
 
@@ -338,8 +357,8 @@ def _print_seed(mode_name: str, result: dict) -> None:
               f" {totals['probe_cost']:11.2f} {totals['llm_calls']:10d} {totals['G_tau']:9.2f}"
               f" {totals['C_S5']:9.2f} {totals['R0']:8.1%} {totals['R00']:8.1%}")
     if result["synergy"]:
-        keys = (*_SYNERGY_METRICS, *_SYNERGY_COMPONENTS, "delta_kappa_vs_vertical_only")
-        print("  ".join(f"{key}={result['synergy'][key]:.4f}" for key in keys))
+        keys = (*_SYNERGY_METRICS, *_SYNERGY_COMPONENTS, "delta_kappa_vs_vertical_only", *_ORG_METRICS)
+        print("  ".join(f"{key}={result['synergy'][key]:.4f}" for key in keys if key in result["synergy"]))
 
 
 def _print_aggregate(aggregate: dict) -> None:
@@ -352,8 +371,8 @@ def _print_aggregate(aggregate: dict) -> None:
     for mode, metrics in aggregate["arms"].items():
         values = {**metrics, **aggregate["S4"][mode]}
         print(f"{mode:<17}" + "".join(f"{cell(values[key]):>16}" for key in keys))
-    if aggregate["synergy"]:
-        synergy = {**aggregate["synergy"], **aggregate["synergy_components"]}
+    if aggregate["synergy"] or aggregate["organization"]:
+        synergy = {**aggregate["synergy"], **aggregate["synergy_components"], **aggregate["organization"]}
         print("  ".join(f"{key}={cell(value)}" for key, value in synergy.items()))
 
 

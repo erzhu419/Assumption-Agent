@@ -389,7 +389,7 @@ class SafeCodeSandbox:
 
     def execute(self, code: str, function_name: str, *args: Any,
                 episode_id: str = "", expected: Any = _UNSET, subject_id: str = "",
-                scope_digest: str = "", validate_actions: bool = False,
+                scope_digest: str = "", validate_actions: bool | Callable[[dict, list], str | None] = False,
                 normalize_output: Callable[[dict], dict] | None = None) -> tuple[ExecutionReceipt, Any]:
         """Pass positional arguments matching the entry point, replica first for live calls.
 
@@ -433,10 +433,12 @@ class SafeCodeSandbox:
                 error, result, detail = _pure_call(code, function_name, inputs, self.timeout_s)
                 if function_name == "solve" and validate_actions and error == "none":
                     public = inputs[0]
-                    actions = set(result)
-                    if (len(result) != public.get("action_budget") or len(actions) != len(result)
-                            or not actions.issubset(public.get("available_actions", ()))):
-                        # Keep the returned action list as diagnostic evidence.
+                    if callable(validate_actions):
+                        reason = validate_actions(public, result)
+                        if reason:
+                            error, detail = "schema_error", reason
+                    elif (len(result) != public.get("action_budget") or len(set(result)) != len(result)
+                          or not set(result).issubset(public.get("available_actions", ()))):
                         error, detail = "schema_error", "Solver did not produce a legal action"
             if error == "none":
                 if function_name == "check_bridge" and result is False:

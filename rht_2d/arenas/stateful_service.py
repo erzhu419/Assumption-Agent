@@ -287,7 +287,7 @@ class ServiceStagingReplica(BudgetedReplicaBase):
             return {"bridge_consistent": not production_lock,
                     "mismatch_hint": "prod_pool_contention" if production_lock else ""}
 
-        return self._probe("check_bridge_probe", query, 0.35, canary,
+        return self._probe("check_bridge_probe", query, self.BRIDGE_COST, canary,
                            "" if isinstance(query, dict) else "invalid_query")
 
 
@@ -335,11 +335,9 @@ class StatefulServiceArena(InteractiveArena):
 
     def execute_production(self, episode_id: str, chosen_actions: list[str] | tuple[str, ...]) -> EpisodeOutcome:
         spec = self._episodes[episode_id]
-        error = action_error(chosen_actions, spec.actions, spec.action_budget)
+        error = action_error(chosen_actions, spec.actions, spec.action_budget, complete=True)
         if error:
             raise ValueError(error)
-        if len(chosen_actions) != spec.action_budget:
-            raise ValueError("incomplete_action_set")
         batch = tuple(chosen_actions)
         production = _Cluster(spec.flows)
         production.deploy(batch)

@@ -1,4 +1,4 @@
-"""Track 2 checks against independent SLA counts and the unchanged five-arm runner."""
+"""Track 2 checks against independent SLA counts and the paired runner."""
 
 from collections import Counter
 from dataclasses import asdict, replace
@@ -404,7 +404,7 @@ def test_scripted_five_arm_synergy_and_evolution(seed, tmp_path):
     report = run_synergy_suite(seed, ScriptedProposer, tmp_path, arena_name="stateful_service")
     assert json.loads((tmp_path / "summary.json").read_text())["arena"] == report["arena"] == "stateful_service"
     arms = report["arms"]
-    assert set(arms) == {"flat_base", "horizontal_only", "vertical_only", "full_no_diag", "full"}
+    assert set(arms) == {"flat_base", "horizontal_only", "vertical_only", "full_no_diag", "full", "flat_strong"}
     full = arms["full"]
     for mode, run in arms.items():
         assert run["arena"] == report["arena"] and len(run["episodes"]) == 20
@@ -478,7 +478,7 @@ def test_stateful_service_cli():
     assert "scripted" in header and "seed=42" in header and "arena=stateful_service" in header
     assert "G_tau" in columns and "S5 cost" in columns
     assert {line.split()[0] for line in lines[:-1]} == {
-        "flat_base", "horizontal_only", "vertical_only", "full_no_diag", "full",
+        "flat_base", "horizontal_only", "vertical_only", "full_no_diag", "full", "flat_strong",
     }
     assert "I_VH=" in lines[-1] and "delta_D=" in lines[-1] and "delta_kappa=" in lines[-1]
-    assert len(run.stderr.splitlines()) == 100
+    assert len(run.stderr.splitlines()) == 120

@@ -14,7 +14,10 @@ from enum import Enum, IntEnum
 import hashlib
 import json
 import math
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
+
+if TYPE_CHECKING:
+    from rht_2d.arenas.base import ArenaSemantics
 
 
 def canonical_json(obj: Any) -> str:
@@ -528,7 +531,13 @@ class ReplicaSandbox(ABC):
 
 
 class InteractiveArena(ABC):
-    """Domain-agnostic interactive arena protocol shared by Track 1 (hyper_proto) and Track 2 (stateful_service)."""
+    """Interactive arena protocol shared by all tracks."""
+
+    def semantics(self) -> ArenaSemantics:
+        """Keep existing arenas on the unordered contract unless they opt in."""
+        from rht_2d.arenas.base import SetArenaSemantics
+
+        return SetArenaSemantics()
 
     @abstractmethod
     def episode_ids(self) -> list[str]:

@@ -19,10 +19,15 @@ from typing import Any, Callable, Iterable
 
 from rht_2d.contracts import EpisodeOutcome, EpisodePublicView, ProbeResult, ReplayResult, TaskView, canonical_json
 
-from .base import BudgetedReplicaBase, InteractiveArena, StreamSummarySpec, action_error
+from .base import (
+    Actions, ArenaSemantics, BudgetedReplicaBase, InteractiveArena, PublicView, StreamSummarySpec,
+    action_error, public_fields,
+)
 
 _SIGNS = (1, -1)
 _CORE_WORDS = (tuple("ABC"), tuple("BAC"))
+_CHECKPOINT_RULE = "Add signed edits to the checkpoint modulo the public modulus."
+_BLOCK_RULE = "Undo negates enclosed edits. Redo replays them."
 
 
 def _price(atom_cost: float, count: int) -> Decimal:
@@ -155,17 +160,73 @@ def _public_view(spec: TxEpisodeSpec) -> EpisodePublicView:
     )
 
 
-def _word_error(spec: TxEpisodeSpec, actions: list[str] | tuple[str, ...], *,
+def _word_error(actions: Actions, available: tuple[str, ...], commit_op: str, *,
                 previous: tuple[str, ...] = (), complete: bool = True) -> str:
-    error = action_error(actions, spec.actions, spec.action_budget, previous)
+    # Each public atom must occur exactly once in a complete word.
+    limit = len(available)
+    error = action_error(actions, available, limit, previous)
     if error:
         return error
     word = previous + tuple(actions)
-    if spec.commit_op in word and (word[-1] != spec.commit_op or len(word) != spec.action_budget):
+    if commit_op in word and (word[-1] != commit_op or len(word) != limit):
         return "commit_must_be_last"
-    if complete and len(word) != spec.action_budget:
+    if complete and len(word) != limit:
         return "incomplete_action_word"
     return ""
+
+
+class OrderedTxSemantics(ArenaSemantics):
+    """Interpret only the public transaction surface and measured control bits."""
+
+    ordered = True
+    recheck_bridge = True
+
+    def validate(self, public_view: PublicView, actions: Actions) -> str | None:
+        view = public_fields(public_view)
+        return _word_error(actions, view["available_actions"], view["context"]["commit_op"]) or None
+
+    def passive_coverage(self, public_view: PublicView, extracted_features: dict[str, Any]) -> bool:
+        view = public_fields(public_view)
+        log = view["raw_passive_log"]
+        # A macro surface also requires binding the unfamiliar write roles.
+        return (log.get("checkpoint") is not None and isinstance(log.get("edits"), list)
+                and not view["context"].get("macros"))
+
+    def bridge_query(self, public_view: PublicView) -> dict[str, Any]:
+        # The first control may produce two misses on a longer word.
+        return {"control_index": 1}
+
+    def control_cost(self, public_view: PublicView) -> float:
+        view = public_fields(public_view)
+        return float(_price(view["context"]["atom_cost"], view["action_budget"]))
+
+    def control_applies(self, public_view: PublicView, control: dict | None) -> bool:
+        # A successful comparison on a shorter word does not certify a new word.
+        actions = public_fields(public_view)["available_actions"]
+        return bool(control and tuple(control.get("control_word", ())) == tuple(actions))
+
+    def reserve_target(self, public_view: PublicView, features: dict, remaining: float) -> bool:
+        # On a one-word budget, an independent control cannot identify an erased target.
+        return not self.passive_coverage(public_view, features) and remaining < 2 * self.control_cost(public_view)
+
+    def public_contract(self) -> dict[str, Any]:
+        return {
+            "arena": "tx_recovery", "ordered": self.ordered,
+            "actions": "Use every available action exactly once, with context.commit_op last. "
+                       "Expand context.macros into atoms before submission. Different orders are distinct.",
+            "passive_log": f"checkpoint may be null. {_CHECKPOINT_RULE} {_BLOCK_RULE}",
+            "api": {
+                "step_batch": "Append atoms in order. Only a complete word returns commit_bit and utility.",
+                "reset": "Clear the buffered word.", "inspect_state": "Inspect actions, history and budget.",
+            },
+            "pricing": {
+                "step_batch": "context.atom_cost per atom including commit", "reset": "context.reset_cost",
+                "inspect_state": 0, "bridge": "action_budget * context.atom_cost",
+            },
+            "bridge_query": self.bridge_query({}),
+            "bridge": "The host tests available_actions in their listed order by default. Compare replica_commit "
+                      "and production_commit for equality on this control only.",
+        }
 
 
 def _commit(spec: TxEpisodeSpec, word: tuple[str, ...], state: int, d: int, *, lifo: bool) -> int:
@@ -204,7 +265,7 @@ class TxReplicaSandbox(BudgetedReplicaBase):
         return result
 
     def step_batch(self, actions: list[str] | tuple[str, ...]) -> ProbeResult:
-        error = _word_error(self._spec, actions, previous=self._selected, complete=False)
+        error = _word_error(actions, self._actions, self._spec.commit_op, previous=self._selected, complete=False)
         count = 0 if error else len(actions)
 
         def advance() -> dict[str, Any]:
@@ -231,7 +292,7 @@ class TxReplicaSandbox(BudgetedReplicaBase):
             return self._probe("check_bridge_probe", query, 0.0, dict, "invalid_query")
         index = query.get("control_index", 0)
         actions = query.get("control_word", spec.actions)
-        error = _word_error(spec, actions)
+        error = _word_error(actions, self._actions, spec.commit_op)
         if type(index) is not int or index not in (0, 1):
             error = "invalid_control_index"
 
@@ -285,6 +346,9 @@ class TxRecoveryArena(InteractiveArena):
     def observe_public(self, episode_id: str) -> EpisodePublicView:
         return _public_view(self._episodes[episode_id])
 
+    def semantics(self) -> OrderedTxSemantics:
+        return OrderedTxSemantics()
+
     def semantics_descriptor(self, episode_id: str | None = None) -> dict[str, Any]:
         """Public protocol for a given episode, defaulting to the first surface."""
         spec = self._episodes[episode_id] if episode_id is not None else next(iter(self._episodes.values()))
@@ -294,8 +358,7 @@ class TxRecoveryArena(InteractiveArena):
             "macro_rule": "expand before submission", "atom_cost": spec.atom_cost,
             "reset_cost": spec.reset_cost, "replica_order": "FIFO",
             "observation_rule": "Only a complete word returns a commit bit.",
-            "checkpoint_rule": "Add signed edits to the checkpoint modulo the public modulus.",
-            "block_rule": "Undo negates enclosed edits. Redo replays them.",
+            "checkpoint_rule": _CHECKPOINT_RULE, "block_rule": _BLOCK_RULE,
             "bridge_cost": float(_price(spec.atom_cost, spec.action_budget)),
             "control_indices": (0, 1), "control_contrast": "replica_commit != production_commit",
             "control_scope": "A match applies only to the tested control and word.",
@@ -320,7 +383,7 @@ class TxRecoveryArena(InteractiveArena):
 
     def execute_production(self, episode_id: str, chosen_actions: list[str] | tuple[str, ...]) -> EpisodeOutcome:
         spec = self._episodes[episode_id]
-        error = _word_error(spec, chosen_actions)
+        error = _word_error(chosen_actions, spec.actions, spec.commit_op)
         if error:
             raise ValueError(error)
         word = tuple(chosen_actions)
@@ -499,7 +562,7 @@ def _core_tree(worlds: tuple[TxEpisodeSpec, ...], history: tuple[str, ...] = ())
         traces = tuple(t + canonical_json(r.inspect_state()) for t, r in zip(traces, replicas))
         tree.prefix_classes[prefix] = stop(traces, replicas[0].spent_cost)
         for token in worlds[0].actions:
-            if _word_error(worlds[0], [token], previous=tuple(prefix), complete=False):
+            if _word_error([token], worlds[0].actions, worlds[0].commit_op, previous=tuple(prefix), complete=False):
                 continue
             branches = deepcopy(replicas)
             results = [r.step_batch([token]) for r in branches]

@@ -303,23 +303,18 @@ with _, gi_, cr_, ag_, tb_ or f_.
 
 Public data contract
 public is an EpisodePublicView dict with episode_id, step_index, family_tag,
-task_view, context (deploy_mode, channel_ids, optional scale), coarse_features (degree,
-deficit_histogram, single_action_unlocks, num_tasks, num_actions, action_budget),
-raw_passive_log, available_actions (list[str]), action_budget (int) and
-probe_budget (float). raw_passive_log may be empty. When present,
-partial_incidence_events is a list of records with event_id and actions.
+task_view, context, coarse_features, raw_passive_log, available_actions
+(list[str]), action_budget (int) and probe_budget (float). raw_passive_log
+may be empty. Follow arena_contract in the input for legal actions, observation
+formats, available methods and prices. Choose only from available_actions.
 
-replica.step_batch(actions) and replica.read_channel(channel_id) return
-ProbeResult(ok, cost, payload, error). Use attributes .ok, .cost, .payload, .error,
+replica.step_batch(actions) returns ProbeResult(ok, cost, payload, error).
+Use attributes .ok, .cost, .payload, .error,
 NEVER .get() on a ProbeResult. Check result.ok before reading result.payload.
 replica.reset() and replica.inspect_state() return plain Python dicts. Read
 res["ok"] and res["cost"] from the reset result and selected actions from
 replica.inspect_state()["selected_actions"]. NEVER use .ok or .cost attributes
 on these dicts. Access replica.remaining_budget directly as an attribute.
-The step_batch payload includes {"unlocked_count": int,
-"selected_actions": list[str], "utility": float, "penalty": float}.
-The read_channel payload contains channel_id and either "signal" or "encoded_signal".
-Use payload.get("signal", payload.get("encoded_signal")).
 
 Passive inference and decision
 predicate_code defines extract_features(public) returning a JSON-safe dict
@@ -330,15 +325,14 @@ Set "complete": False when observations are missing, redacted, inconsistent
 with your current model or insufficient to choose a batch.
 
 solver_code defines solve(public, features, probe_results) returning a list of
-exactly public["action_budget"] distinct strings from public["available_actions"].
+exactly public["action_budget"] strings in a legal production action.
 Handle arbitrary action_budget >= 2. Prefer verified best_actions or the
 highest-utility measured batch in observations. Without verified measurements,
 choose the batch best supported by features and raw_passive_log.
 
 Active inquiry and calibration
-bridge_code defines check_bridge(replica, payload) returning
-bool(payload.get("bridge_consistent", False)). If false, use only passive evidence
-and never trust replica readings.
+bridge_code defines check_bridge(replica, payload) returning a bool for the
+control in arena_contract. The host obtains and pays for the control.
 
 probe_code defines run_probe(replica, context). context contains public, features,
 bridge_consistent, channel_ids, probe_budget (remaining), calibration (dict),
@@ -348,12 +342,33 @@ template (dict). Return a dict of the form
 "best_actions": list[str] | None, "calibration": dict}.
 
 Maximize G_tau, the utility after probe and LLM costs. Respect context["probe_budget"]
-and replica.remaining_budget. Allow 0.15 per read_channel, 0.25 per step_batch
-and 0.05 per reset. Actions accumulate across calls and retries. Before each
-independent trial, call replica.reset() if selected_actions is nonempty.
-Never repeat a batch in context["prior_observations"] or one already tested
-in this call, even in a different order. Record every measured batch and its
-utility in observations and preserve calibration in the result.
+and replica.remaining_budget. Actions accumulate across calls and retries.
+Before each independent trial, allow for the reset cost and call replica.reset()
+if selected_actions is nonempty. Check that the whole trial is affordable.
+Skip trials already in prior_observations or tested during this call. Record
+every complete measurement with its utility and preserve calibration.
+
+Repairs and revisions
+When supplied, use probe_error to repair failed_probe. On retry, use the
+supplied prior_observations to plan new trials. Use predicate_error to repair
+failed_predicate and solver_errors to repair failed_code. Fix the reported
+runtime or schema errors in the supplied programs. Use recent_counterexample
+and prior_failed_revisions when supplied. In that history, utility is from
+replay and penalty is from the original failed decision. Address refinement_reason
+when present without discarding a successful decision. For a revision include
+limiting_guard as a list of {field_name, op, value} on public or extracted
+features retaining the old law."""
+
+
+_SET_GUIDANCE = """Unordered actions
+Use distinct actions. Permutations of a batch count as the same trial.
+When present, partial_incidence_events is a list of records with event_id and
+actions. The step_batch payload includes unlocked_count, selected_actions,
+utility and penalty. replica.read_channel(channel_id) also returns a ProbeResult.
+Read channel signals with
+payload.get("signal", payload.get("encoded_signal")).
+For check_bridge return bool(payload.get("bridge_consistent", False)).
+If false, use only passive evidence and never trust replica readings.
 
 On a trusted replica with bridge_consistent true, use the following protocol.
 When features["complete"] is true and rivals is empty, do NOT call step_batch.
@@ -376,20 +391,47 @@ decode. If the measured utility is positive, return immediately with
 
 Without a verified positive decode, test 3–4 informative, distinct, untested
 batches via replica.step_batch as budget permits, testing rivals first.
-Stop early if a measurement reaches a clear public upper bound or
-replica.remaining_budget < 0.30. If the best utility is positive, return
-"resolved": True and that batch as best_actions. Otherwise return "resolved": False.
+Stop early if a measurement reaches a clear public upper bound or another
+trial is unaffordable. If the best utility is positive, return "resolved": True
+and that batch as best_actions. Otherwise return "resolved": False."""
 
-Repairs and revisions
-When supplied, use probe_error to repair failed_probe. On retry, use the
-supplied prior_observations to plan new trials and skip those sets at runtime.
-Use predicate_error to repair failed_predicate and solver_errors to repair
-failed_code. Fix the reported runtime or schema errors in the supplied programs.
-Use recent_counterexample and prior_failed_revisions when supplied. In that
-history, utility is from replay and penalty is from the original failed decision.
-Address refinement_reason when present without discarding a successful decision.
-For a revision include limiting_guard as a list of {field_name, op, value} on
-public or extracted features retaining the old law."""
+
+_TX_GUIDANCE = """Ordered actions
+Preserve order throughout. Different orders are different trials, even when
+they contain the same actions. Expand public macros to their atoms before
+submission and account for each atom. Keep commit_op last. A prefix receipt
+without a commit bit gives no utility. Record the complete ordered word for
+each measured commit. Use only methods listed in arena_contract.
+
+For check_bridge compare replica_commit and production_commit in the raw
+control payload. A match only covers the tested control. The solver can receive
+that payload in probe_results["control"] and the comparison in
+probe_results["bridge_consistent"]. Distinguish a control from a target
+measurement. A mismatch invalidates direct use of replica outcomes in production.
+If passive evidence is insufficient, try informative legal orders on the same
+snapshot, testing rivals first. Stop once the decision is determined or the
+remaining budget cannot buy another complete trial."""
+
+
+_FLAT_GUIDANCE = """Flat archive
+Use the retrieved archive of prior public inputs, programs, receipts, outcomes
+and repairs when relevant. Recheck compatibility before reusing a program or
+calibration. Rebind action names on a new surface and use the same replica
+tools to test uncertain decisions. Keep earlier successful cases working."""
+
+
+def _is_tx(bundle: dict) -> bool:
+    public = bundle.get("public", bundle)
+    contract = bundle.get("arena_contract") or {}
+    return (contract.get("arena") == "tx_recovery" or contract.get("ordered") is True
+            or public.get("task_view", {}).get("goal_kind") == "tx_recovery")
+
+
+def _program_request(data: dict) -> str:
+    sections = [_PROGRAM_REQUEST, _TX_GUIDANCE if _is_tx(data) else _SET_GUIDANCE]
+    if data.get("mode") == "flat_strong":
+        sections.append(_FLAT_GUIDANCE)
+    return "\n\n".join(sections)
 
 
 class CodexCLIProposer(LLMProposer):
@@ -538,7 +580,7 @@ class CodexCLIProposer(LLMProposer):
         return response, process_failed, stderr
 
     def _request(self, task: str, data: dict, output_schema: dict) -> dict:
-        prompt = f"{task}\n{_PROGRAM_REQUEST}\nInput data\n{canonical_json(data)}"
+        prompt = f"{task}\n{_program_request(data)}\nInput data\n{canonical_json(data)}"
         result = self._invoke(
             prompt, output_schema=output_schema, remaining_llm_calls=data.get("remaining_llm_calls"),
             retry_malformed=True,
@@ -571,6 +613,12 @@ class CodexCLIProposer(LLMProposer):
             goal = (
                 "This decision succeeded. Address refinement_reason by reproducing the successful "
                 "decision from passive evidence. Do not invent a counterexample. "
+            )
+        elif _is_tx(failure_bundle):
+            goal = (
+                "Inspect the witnessed failure, ordered observations and available control results. "
+                "Distinguish a deployment mismatch from an incomplete rule. Repair the decision "
+                "using only inputs available at decision time. "
             )
         else:
             goal = (
@@ -841,8 +889,123 @@ _BRIDGE = '''def check_bridge(replica, production):
 '''
 
 
+_TX_PREDICATE = '''def extract_features(public):
+    log, context = public["raw_passive_log"], public["context"]
+    balance, undos = 0, 0
+    stack = [(event, 1) for event in log["edits"]]
+    while stack:
+        event, sign = stack.pop()
+        if event["op"] == "edit":
+            balance += sign * event["delta"]
+        else:
+            if event["op"] == "undo":
+                sign = -sign
+                undos += 1
+            stack.extend((child, sign) for child in event["edits"])
+    state = log["checkpoint"]
+    if state is not None:
+        state = (state + balance) % context["modulus"]
+    rebind = bool(context.get("macros"))
+    return {"checkpoint_state": state, "n_undo": undos, "d": (-1) ** undos,
+            "requires_rebinding": rebind, "complete": state is not None and not rebind}
+'''
+
+
+_TX_PROBE = '''def run_probe(replica, context):
+    public = context["public"]
+    api = public["context"]
+    commit = api["commit_op"]
+    writes = [a for a in public["available_actions"] if a != commit]
+    # Rebind roles from local macro recipes. Never split a macro around a rival.
+    left = list(next(iter(api.get("macros", {}).values()), writes[:1]))
+    right = [a for a in writes if a not in left]
+    rivals = context.get("rivals")
+    words = rivals or [left + right + [commit], right + left + [commit]]
+    if not rivals and context["features"].get("complete"):
+        return {"resolved": True, "observations": []}
+    seen = {tuple(row["actions"]): row["utility"] for row in context.get("prior_observations", [])}
+    observations = []
+    budget = context.get("probe_budget", replica.remaining_budget)
+    exhausted = False
+    for word in words:
+        if not rivals and seen and (len(writes) == 2 or max(seen.values()) > 0):
+            break
+        if tuple(word) in seen:
+            continue
+        reset = bool(replica.inspect_state()["selected_actions"])
+        cost = len(word) * api["atom_cost"] + (api["reset_cost"] if reset else 0)
+        if cost > min(budget, replica.remaining_budget) + 1e-12:
+            exhausted = True
+            break
+        if reset and not replica.reset()["ok"]:
+            break
+        result = replica.step_batch(word)
+        if not result.ok or not result.payload.get("committed"):
+            break
+        budget -= cost
+        value = result.payload["utility"]
+        seen[tuple(word)] = value
+        observations.append({"actions": list(word), "utility": value})
+    # Only the two-write kernel has a complementary order after one miss.
+    winner = next((list(word) for word, value in seen.items() if value > 0), None)
+    resolved = (all(tuple(word) in seen for word in rivals) if rivals else
+                winner is not None or (len(writes) == 2 and bool(seen)))
+    return {"observations": observations, "best_actions": winner, "resolved": resolved,
+            "budget_exhausted": exhausted}
+'''
+
+
+_TX_SOLVER = '''def solve(public, features, probe_results):
+    api = public["context"]
+    commit = api["commit_op"]
+    writes = [a for a in public["available_actions"] if a != commit]
+    measured = probe_results.get("observations", [])
+    state = features.get("checkpoint_state")
+    if measured:
+        best = max(measured, key=lambda row: row["utility"])
+        writes = list(best["actions"][:-1])
+        if len(writes) == 2 and not best["utility"]:
+            writes.reverse()
+    elif state is not None:
+        # Without a paid control, a passive arm can only hypothesize a direction.
+        control = probe_results.get("control") or {}
+        order = control.get("control_word", [])
+        if order:
+            shared = [a for a in order if a in writes]
+            writes = shared + [a for a in writes if a not in shared]
+        modulus = api["modulus"]
+        direction = 1
+        same = direction * state % modulus == control.get("control_initial_state", modulus - 1)
+        if same != bool(control.get("replica_commit", 1)):
+            writes.reverse()
+    if probe_results.get("bridge_consistent") is False:
+        writes.reverse()
+    return writes + [commit]
+'''
+
+
+_TX_BRIDGE = '''def check_bridge(replica, payload):
+    left, right = payload.get("replica_commit"), payload.get("production_commit")
+    return left in (0, 1) and left == right
+'''
+
+
+_TX_TRANSFER_PREDICATE = '''def extract_features(public):
+    # A source calibration cannot authorize passive decisions in new coordinates.
+    return {"complete": False, "requires_rebinding": True}
+'''
+
+
+def _tx_programs(*, revise: bool = False) -> dict:
+    solver = _TX_SOLVER.replace("direction = 1", 'direction = features["d"]') if revise else _TX_SOLVER
+    return {
+        "predicate_code": _TX_PREDICATE, "probe_code": _TX_PROBE,
+        "solver_code": solver, "bridge_code": _TX_BRIDGE,
+    }
+
+
 class ScriptedProposer(LLMProposer):
-    """Offline hypergraph programs parameterized by the public input at run time.
+    """Offline programs parameterized by the public arena contract at run time.
 
     The sandbox programs consume partial incidence events, resettable batches,
     encoded channels and a production canary. They also accept the original
@@ -859,17 +1022,31 @@ class ScriptedProposer(LLMProposer):
         }
 
     def propose_hypotheses_and_inquiries(self, context_bundle: dict) -> dict:
+        if _is_tx(context_bundle):
+            return {
+                **_tx_programs(),
+                "hypotheses": ["A visible checkpoint and a control can predict the winning order."],
+                "inquiries": ["Compare complete orders from the same snapshot and check the control."],
+            }
         return {
             **self._programs(),
-            "predicate_code": _PASSIVE_PREDICATE,
+            "predicate_code": _PREDICATE if context_bundle.get("mode") == "flat_strong" else _PASSIVE_PREDICATE,
             "hypotheses": ["Unmet prerequisites act jointly unless a lower threshold is observed."],
             "inquiries": ["Probe co-occurring actions on reset copies and compare a production sentinel."],
         }
 
     def invent_probe_and_predicate(self, aliasing_bundle: dict) -> dict:
+        if _is_tx(aliasing_bundle):
+            return _tx_programs()
         return self._programs()
 
     def propose_horizontal_revision(self, failure_bundle: dict) -> dict:
+        if _is_tx(failure_bundle):
+            return {
+                **_tx_programs(revise=True),
+                "limiting_guard": [{"field_name": "d", "op": "==", "value": 1}],
+                "revision": "Apply undo parity to the forward rule and retain it on even undo counts.",
+            }
         programs = self._programs(revise=True)
         # A solver-only revision preserves the passive planner setting and
         # hence the representation shared with future passive proposals.
@@ -882,6 +1059,15 @@ class ScriptedProposer(LLMProposer):
         }
 
     def abstract_diagonal_template(self, success_trace: dict) -> dict:
+        if _is_tx(success_trace):
+            return {
+                "predicate_code": _TX_TRANSFER_PREDICATE,
+                "probe_code": _TX_PROBE, "bridge_code": _TX_BRIDGE,
+                "template": {
+                    "strategy": "Rebind local blocks, exchange their order on reset copies and compare commits.",
+                    "surface_independent": True,
+                },
+            }
         return {
             **self._programs(revise=True),
             "template": {

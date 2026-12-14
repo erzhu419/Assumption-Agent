@@ -65,7 +65,8 @@ def receipts(row, kind):
 
 def test_matched_streams_costs_and_receipts(suite):
     report, directory, streams = suite
-    assert set(report["arms"]) == {"full", "full_no_diag", "vertical_only", "horizontal_only", "flat_base"}
+    assert set(report["arms"]) == {"full", "full_no_diag", "vertical_only", "horizontal_only",
+                                   "flat_base", "flat_strong"}
     assert json.loads((directory / "summary.json").read_text())["synergy"] == report["synergy"]
     views = [streams[0].observe_public(k) for k in streams[0].episode_ids()]
     assert len(views) == 20

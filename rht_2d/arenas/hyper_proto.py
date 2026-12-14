@@ -186,7 +186,7 @@ class _HyperReplica(BudgetedReplicaBase):
             same = set(self._locks) == set(production_locks)
             return {"bridge_consistent": same, "mismatch_hint": "" if same else "lock_bus_hash"}
 
-        return self._probe("check_bridge_probe", query, 0.35, canary,
+        return self._probe("check_bridge_probe", query, self.BRIDGE_COST, canary,
                            "" if isinstance(query, dict) else "invalid_query")
 
 
@@ -235,11 +235,9 @@ class HyperProtoArena(InteractiveArena):
     def execute_production(self, episode_id: str, chosen_actions: list[str] | tuple[str, ...]) -> EpisodeOutcome:
         """Score a complete k-action decision. Partial batches are available on the replica."""
         spec = self._episodes[episode_id]
-        error = action_error(chosen_actions, spec.actions, spec.action_budget)
+        error = action_error(chosen_actions, spec.actions, spec.action_budget, complete=True)
         if error:
             raise ValueError(error)
-        if len(chosen_actions) != spec.action_budget:
-            raise ValueError("incomplete_action_set")
         selected = tuple(chosen_actions)
         unlocked, penalty = _score(spec.tasks, spec.conflict_locks, selected)
         utility = unlocked - penalty
