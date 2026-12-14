@@ -400,17 +400,24 @@ _TX_GUIDANCE = """Ordered actions
 Preserve order throughout. Different orders are different trials, even when
 they contain the same actions. Expand public macros to their atoms before
 submission and account for each atom. Keep commit_op last. A prefix receipt
-without a commit bit gives no utility. Record the complete ordered word for
-each measured commit. Use only methods listed in arena_contract.
+without a commit bit gives no utility. For a complete legal word ending in
+commit_op, step_batch(word).payload returns {"committed": True, "commit_bit": 0|1,
+"utility": float(bit)}. Record every complete measured word in observations as
+{"actions": list(word), "utility": float(result.payload["utility"])}. Use only
+methods listed in arena_contract.
 
 For check_bridge compare replica_commit and production_commit in the raw
 control payload. A match only covers the tested control. The solver can receive
 that payload in probe_results["control"] and the comparison in
 probe_results["bridge_consistent"]. Distinguish a control from a target
 measurement. A mismatch invalidates direct use of replica outcomes in production.
-If passive evidence is insufficient, try informative legal orders on the same
-snapshot, testing rivals first. Stop once the decision is determined or the
-remaining budget cannot buy another complete trial."""
+If passive evidence is insufficient, test at most 2–3 informative, distinct,
+untested complete legal orders per call (calling replica.reset() whenever
+replica.inspect_state()["selected_actions"] is nonempty), testing rivals first.
+Stop immediately once result.payload.get("commit_bit") == 1 (utility > 0) and
+return {"resolved": True, "observations": obs, "best_actions": list(word),
+"calibration": calibration}. Never exhaust probe_budget by brute-forcing all
+permutations."""
 
 
 _FLAT_GUIDANCE = """Flat archive
