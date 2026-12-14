@@ -264,13 +264,17 @@ context["calibration"] persists within a family_tag. When context["features"]["c
 is true and there are no rivals, use only cheap readings to learn how encoded_signal
 relates to the best action pair or structure inferred from the passive log.
 Return "resolved": true for that passive decision and an updated "calibration"
-dict with "ready" true only after validation across visible examples. On hidden
-logs, use calibrated readings to narrow candidates before calling step_batch.
+dict with "ready" true only after validation across visible examples. On hidden or incomplete logs (when context["features"]["complete"] is false), use
+calibrated readings if calibration.get("ready") is true to narrow candidates; if
+calibration is NOT ready or channels do not decisively identify an optimal batch,
+ALWAYS fall back to testing distinct candidate batches via replica.step_batch(batch)
+(calling replica.reset() between trials) instead of returning empty observations.
 Preserve the calibration in your return value.
 
-Test at most 3–5 informative candidates, fewer if costs warrant. Stop as soon
-as a candidate reaches a strong utility or a public upper bound (e.g. utility
->= 2 when max degree 2 bounds the joint gain). Never assume a fixed bound.
+Test 3–5 informative candidates (fewer only if probe_budget runs low or a candidate
+reaches the public upper bound, e.g. utility >= 2 when max degree 2 bounds the joint
+gain). Do NOT stop after a single suboptimal utility == 1 trial when a higher public
+upper bound is still achievable and budget permits. Never assume a fixed bound.
 
 Program interfaces
 predicate_code defines extract_features(public) returning a dict including
@@ -424,7 +428,11 @@ class CodexCLIProposer(LLMProposer):
         return deepcopy(result.parsed_json)
 
     def propose_hypotheses_and_inquiries(self, context_bundle: dict) -> dict:
-        return self._request("Propose hypotheses and inquiries as two lists.", context_bundle)
+        return self._request(
+            "Propose hypotheses and inquiries as two lists AND always include all four executable Python "
+            "strings: predicate_code, probe_code, solver_code, and bridge_code.",
+            context_bundle,
+        )
 
     def invent_probe_and_predicate(self, aliasing_bundle: dict) -> dict:
         return self._request(
