@@ -8,15 +8,23 @@ and bridge_code. Only verified observations should be passed to a solver.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 import json
 import math
+import os
+from pathlib import Path
 import re
 import subprocess
+import threading
 import time
 
 from .contracts import canonical_json
+
+
+DEFAULT_POOL_ACCOUNTS = ("erzhu419-gmail", "erzhu419-me", "zl701465")
+DEFAULT_PER_ACCOUNT_CONCURRENCY = 8
 
 
 @dataclass(frozen=True)
@@ -33,6 +41,7 @@ class LLMResponse:
     est_cost: float
     ok: bool
     error: str = ""
+    account: str = ""
 
     @property
     def estimated_tokens(self) -> int:
@@ -41,6 +50,125 @@ class LLMResponse:
 
 def _token_estimate(prompt_chars: int, completion_chars: int) -> int:
     return (prompt_chars + 3) // 4 + (completion_chars + 3) // 4
+
+
+def classify_cli_failure(stderr: str) -> tuple[bool, bool]:
+    """Return whether to try another account and whether to use the quota cooldown."""
+    message = stderr.lower()
+    quota = any(marker in message for marker in (
+        "usage limit", "quota", "insufficient_quota", "credit balance", "out of credits", "weekly limit",
+    ))
+    failover = quota or any(marker in message for marker in (
+        "rate limit", "429", "too many requests", "overloaded", "capacity", "temporarily unavailable",
+        "503", "unauthorized", "401", "403", "token expired", "authentication",
+    ))
+    return failover, quota
+
+
+class CodexAccountPool:
+    """Share bounded CLI slots across proposers, with independent account cooldowns."""
+
+    def __init__(
+        self,
+        accounts: Sequence[str] = DEFAULT_POOL_ACCOUNTS,
+        *,
+        per_account_concurrency: int = DEFAULT_PER_ACCOUNT_CONCURRENCY,
+        accounts_root: str | Path | None = None,
+        cooldown_sec: float = 120.0,
+        quota_cooldown_sec: float = 300.0,
+        verify_auth: bool = True,
+    ):
+        if isinstance(accounts, str) or not isinstance(accounts, Sequence):
+            raise ValueError("accounts must be a sequence of aliases")
+        self.accounts = tuple(accounts)
+        if not self.accounts or any(
+            not isinstance(a, str) or not a.strip() or a == ".." or Path(a).name != a
+            for a in self.accounts
+        ):
+            raise ValueError("accounts must contain non-empty account aliases")
+        self._account_set = frozenset(self.accounts)
+        if len(self._account_set) != len(self.accounts):
+            raise ValueError("accounts must be distinct")
+        if type(per_account_concurrency) is not int or per_account_concurrency < 1:
+            raise ValueError("per_account_concurrency must be a positive integer")
+        if any(not math.isfinite(t) or t < 0 for t in (cooldown_sec, quota_cooldown_sec)):
+            raise ValueError("Cooldowns must be finite and nonnegative")
+        self.per_account_concurrency = per_account_concurrency
+        self.cooldown_sec = cooldown_sec
+        self.quota_cooldown_sec = quota_cooldown_sec
+        root = accounts_root or os.environ.get("CODEX_ACCOUNTS_ROOT") or Path.home() / ".codex-accounts"
+        self.accounts_root = Path(root).expanduser().resolve()
+        if verify_auth:
+            missing = [a for a in self.accounts if not (self.accounts_root / a / "auth.json").is_file()]
+            if missing:
+                raise ValueError(f"Missing auth.json for Codex accounts: {', '.join(missing)}")
+
+        self._cond = threading.Condition()
+        self._in_flight = dict.fromkeys(self.accounts, 0)
+        self._cooldown_until = dict.fromkeys(self.accounts, 0.0)
+        self._rr_cursor = 0
+        self._stats = {
+            a: dict(calls=0, ok=0, errors=0, rate_limits=0, failovers=0, max_in_flight=0)
+            for a in self.accounts
+        }
+
+    @property
+    def max_concurrency(self) -> int:
+        return len(self.accounts) * self.per_account_concurrency
+
+    def resolve_env(self, alias: str, base_env: Mapping[str, str] | None = None) -> dict[str, str]:
+        if alias not in self._account_set:
+            raise ValueError(f"Unknown Codex account {alias!r}")
+        env = dict(os.environ if base_env is None else base_env)
+        # codex_routed_bin.py passthrough avoids manual_override and the global pool.lock.
+        env["CODEX_ROUTER_DISABLED"] = "1"
+        env["CODEX_HOME"] = str(self.accounts_root / alias)
+        env.pop("CODEX_ROUTER_ACCOUNT", None)
+        return env
+
+    def acquire(self, *, excluded: set[str] | frozenset[str] = frozenset()) -> str:
+        with self._cond:
+            while True:
+                # min() keeps the first tie, so scan in round-robin order.
+                order = self.accounts[self._rr_cursor:] + self.accounts[:self._rr_cursor]
+                candidates = [a for a in order if a not in excluded]
+                if not candidates:
+                    raise RuntimeError("All pooled Codex accounts excluded/exhausted for this request")
+                now = time.monotonic()
+                available = [a for a in candidates if self._in_flight[a] < self.per_account_concurrency]
+                ready = [a for a in available if now >= self._cooldown_until[a]]
+                if ready:
+                    chosen = min(ready, key=self._in_flight.__getitem__)
+                    self._rr_cursor = (self.accounts.index(chosen) + 1) % len(self.accounts)
+                    self._in_flight[chosen] += 1
+                    stats = self._stats[chosen]
+                    stats["calls"] += 1
+                    stats["max_in_flight"] = max(stats["max_in_flight"], self._in_flight[chosen])
+                    return chosen
+                if available:
+                    remaining = min(self._cooldown_until[a] for a in available) - now
+                    self._cond.wait(max(0.01, remaining))
+                else:
+                    self._cond.wait()
+
+    def release(
+        self, alias: str, *, ok: bool = True, rate_limited: bool = False,
+        quota_exhausted: bool = False, failed_over: bool = False,
+    ) -> None:
+        with self._cond:
+            self._in_flight[alias] = max(0, self._in_flight[alias] - 1)
+            stats = self._stats[alias]
+            stats["ok" if ok else "errors"] += 1
+            stats["rate_limits"] += int(rate_limited)
+            stats["failovers"] += int(failed_over)
+            if quota_exhausted or rate_limited:
+                cooldown = self.quota_cooldown_sec if quota_exhausted else self.cooldown_sec
+                self._cooldown_until[alias] = max(self._cooldown_until[alias], time.monotonic() + cooldown)
+            self._cond.notify_all()
+
+    def snapshot_stats(self) -> dict[str, dict[str, int]]:
+        with self._cond:
+            return {a: {**stats, "in_flight": self._in_flight[a]} for a, stats in self._stats.items()}
 
 
 class LLMProposer(ABC):
@@ -172,7 +300,8 @@ class CodexCLIProposer(LLMProposer):
     """Run codex exec in read-only mode with the prompt on stdin and JSON on stdout.
 
     call_ledger contains an LLMResponse per attempt. One malformed object gets a
-    fresh attempt. Process failures or a second malformed response raise RuntimeError.
+    fresh attempt. Pooled calls may fail over once per remaining account.
+    Final process failures or a second malformed response raise RuntimeError.
     est_cost defaults to estimated tokens (one per four characters, rounded up
     separately for input and output). Set cost_per_token to convert to other units.
     """
@@ -186,6 +315,9 @@ class CodexCLIProposer(LLMProposer):
         timeout_sec: float = 300.0,
         cost_per_token: float = 1.0,
         executable: str = "/home/erzhu419/.local/bin/codex",
+        *,
+        account_pool: CodexAccountPool | None = None,
+        ephemeral: bool | None = None,
     ):
         if not math.isfinite(timeout_sec) or timeout_sec <= 0:
             raise ValueError("timeout_sec must be positive and finite")
@@ -196,42 +328,74 @@ class CodexCLIProposer(LLMProposer):
         self.timeout_sec = timeout_sec
         self.cost_per_token = cost_per_token
         self.executable = executable
+        self.account_pool = account_pool
+        self.ephemeral = (account_pool is not None) if ephemeral is None else bool(ephemeral)
+        self._lock = threading.Lock()
         self.call_ledger: list[LLMResponse] = []
 
     @property
     def call_count(self) -> int:
-        return len(self.call_ledger)
+        with self._lock:
+            return len(self.call_ledger)
 
     @property
     def total_cost(self) -> float:
-        return sum(call.est_cost for call in self.call_ledger)
+        with self._lock:
+            return sum(call.est_cost for call in self.call_ledger)
 
     @property
     def estimated_tokens(self) -> int:
-        return sum(call.estimated_tokens for call in self.call_ledger)
+        with self._lock:
+            return sum(call.estimated_tokens for call in self.call_ledger)
 
     def _invoke(self, prompt: str) -> LLMResponse:
         command = [
-            self.executable, "exec", "--sandbox", "read-only", "-m", self.model,
+            self.executable, "exec", *(["--ephemeral"] if self.ephemeral else []),
+            "--sandbox", "read-only", "-m", self.model,
             "-c", f"model_reasoning_effort={json.dumps(self.effort)}", "-",
         ]
+        pool = self.account_pool
+        excluded: set[str] = set()
+        while True:
+            alias = pool.acquire(excluded=excluded) if pool is not None else ""
+            ok = failover = quota = retry = False
+            try:
+                response, process_failed, stderr = self._attempt(command, prompt, alias)
+                ok = response.ok
+                if not process_failed:
+                    return response
+                if pool is not None and stderr:
+                    failover, quota = classify_cli_failure(stderr)
+                    retry = failover and len(excluded) + 1 < len(pool.accounts)
+                if not retry:
+                    raise RuntimeError(response.error)
+                excluded.add(alias)
+            finally:
+                if pool is not None:
+                    pool.release(alias, ok=ok, rate_limited=failover, quota_exhausted=quota, failed_over=retry)
+
+    def _attempt(self, command: list[str], prompt: str, alias: str) -> tuple[LLMResponse, bool, str]:
+        """Record one attempt, retaining the full failure stderr for classification."""
         started = time.monotonic()
-        text, error = "", ""
+        text, error, stderr = "", "", ""
         parsed = None
         try:
+            options = {"env": self.account_pool.resolve_env(alias)} if self.account_pool is not None else {}
             proc = subprocess.run(
                 command, input=prompt, text=True, capture_output=True, timeout=self.timeout_sec,
+                **options,
             )
             text = proc.stdout or ""
             if proc.returncode:
-                detail = " ".join((proc.stderr or "").split())[-512:]
+                stderr = proc.stderr or ""
+                detail = " ".join(stderr.split())[-512:]
                 error = f"codex exited {proc.returncode}" + (f": {detail}" if detail else "")
         except subprocess.TimeoutExpired as exc:
             partial = exc.stdout or ""
             text = partial.decode(errors="replace") if isinstance(partial, bytes) else partial
             error = f"timeout after {self.timeout_sec}s"
         except (OSError, UnicodeError) as exc:
-            error = str(exc)
+            error = str(exc) or type(exc).__name__
 
         process_failed = bool(error)
         if not process_failed:
@@ -244,12 +408,11 @@ class CodexCLIProposer(LLMProposer):
             latency_sec=time.monotonic() - started, prompt_chars=len(prompt),
             completion_chars=len(text),
             est_cost=self.cost_per_token * _token_estimate(len(prompt), len(text)),
-            ok=parsed is not None, error=error,
+            ok=parsed is not None, error=error, account=alias,
         )
-        self.call_ledger.append(response)
-        if process_failed:
-            raise RuntimeError(error)
-        return response
+        with self._lock:
+            self.call_ledger.append(response)
+        return response, process_failed, stderr
 
     def _request(self, task: str, data: dict) -> dict:
         prompt = f"{task}\n{_PROGRAM_REQUEST}\nInput data\n{canonical_json(data)}"

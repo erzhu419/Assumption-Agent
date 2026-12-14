@@ -3,22 +3,34 @@
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import nullcontext
 from functools import partial
 import json
 import math
 from pathlib import Path
+import statistics
+import sys
+import threading
+from typing import TextIO
 
 from .arenas.hyper_proto import HyperProtoArena
 from .contracts import InteractiveArena
 from .credit import compute_distinguish_cost_delta, compute_synergy_metrics
 from .engine import MODES, RHT2DEngine
-from .llm import CodexCLIProposer, LLMProposer, ScriptedProposer
+from .llm import (
+    DEFAULT_PER_ACCOUNT_CONCURRENCY, DEFAULT_POOL_ACCOUNTS,
+    CodexAccountPool, CodexCLIProposer, LLMProposer, ScriptedProposer,
+)
 
 
 # Evaluation bins belong to the standard stream. No phase labels reach the engine.
 _PHASES = {"S1": (0, 5), "S2": (5, 9), "S3": (9, 12), "S4": (12, 15), "S5": (15, 20)}
+_STATELESS = ("flat_base", "vertical_only")
+_ARM_METRICS = ("utility", "optimal_rate", "probe_cost", "llm_calls", "G_tau", "S5_cost")
+_SYNERGY_METRICS = ("I_VH", "phi_V", "phi_H", "delta_D", "delta_kappa")
+_PROGRESS_LOCK = threading.Lock()
 
 
 def _summarize(rows: list[dict]) -> dict:
@@ -34,9 +46,9 @@ def _summarize(rows: list[dict]) -> dict:
     }
 
 
-def _write_summary(directory: Path, report: dict) -> None:
+def _write_summary(directory: Path, report: dict, filename: str = "summary.json") -> None:
     text = json.dumps(report, ensure_ascii=False, allow_nan=False, indent=2)
-    (directory / "summary.json").write_text(text + "\n", encoding="utf-8")
+    (directory / filename).write_text(text + "\n", encoding="utf-8")
 
 
 def run_episode_stream(
@@ -45,19 +57,66 @@ def run_episode_stream(
     proposer: LLMProposer | None = None,
     seed: int = 42,
     output_dir: str | Path | None = None,
+    *,
+    proposer_factory: Callable[[], LLMProposer] | None = None,
+    arena_factory: Callable[[], InteractiveArena] | None = None,
+    max_episode_workers: int = 1,
+    progress_stream: TextIO | None = None,
 ) -> dict:
-    """Run in arena order, flushing each completed decision to the optional trace."""
-    engine = RHT2DEngine(arena, mode=mode, proposer=proposer, seed=seed)
+    """Report completions immediately and flush the contiguous trace in arena order."""
+    return _run_stream(
+        arena, mode, proposer, seed, output_dir, proposer_factory=proposer_factory,
+        arena_factory=arena_factory, max_episode_workers=max_episode_workers, progress_stream=progress_stream,
+    )
+
+
+def _run_stream(
+    arena: InteractiveArena, mode: str, proposer: LLMProposer | None, seed: int, output_dir: str | Path | None,
+    *, proposer_factory: Callable[[], LLMProposer] | None, arena_factory: Callable[[], InteractiveArena] | None,
+    max_episode_workers: int, progress_stream: TextIO | None, episode_slots: threading.BoundedSemaphore | None = None,
+) -> dict:
+    parallel = (max_episode_workers > 1 and mode in _STATELESS
+                and arena_factory is not None and proposer_factory is not None)
+    if not parallel:
+        engine = RHT2DEngine(arena, mode=mode, proposer=proposer, seed=seed)
     directory = Path(output_dir) if output_dir is not None else None
     if directory:
         directory.mkdir(parents=True, exist_ok=True)
-    rows = []
-    with ((directory / "trace.jsonl").open("w", encoding="utf-8") if directory else nullcontext()) as trace:
-        for episode_id in arena.episode_ids():
-            row = engine.run_episode(episode_id)
-            rows.append(row)
+    rows: list[dict] = []
+    pending: dict[int, dict] = {}
+    slots = episode_slots or nullcontext()
+
+    def complete(index: int, row: dict) -> None:
+        if progress_stream is not None:
+            with _PROGRESS_LOCK:
+                print(f"seed={seed} {mode} {row['episode_id']} G_tau={row['G_tau']:.2f}"
+                      f" llm_calls={row['llm_calls']}", file=progress_stream, flush=True)
+        pending[index] = row
+        while len(rows) in pending:
+            ready = pending.pop(len(rows))
+            rows.append(ready)
             if trace:
-                print(json.dumps(row, ensure_ascii=False, allow_nan=False), file=trace, flush=True)
+                print(json.dumps(ready, ensure_ascii=False, allow_nan=False), file=trace, flush=True)
+
+    with ((directory / "trace.jsonl").open("w", encoding="utf-8") if directory else nullcontext()) as trace:
+        if parallel:
+            episode_ids = list(arena.episode_ids())
+
+            def isolated(episode_id: str) -> dict:
+                with slots:
+                    worker = RHT2DEngine(arena_factory(), mode=mode, proposer=proposer_factory(), seed=seed)
+                    return worker.run_episode(episode_id)
+
+            workers = min(max_episode_workers, max(1, len(episode_ids)))
+            with ThreadPoolExecutor(max_workers=workers) as executor:
+                futures = {executor.submit(isolated, eid): i for i, eid in enumerate(episode_ids)}
+                for future in as_completed(futures):
+                    complete(futures[future], future.result())
+        else:
+            for index, episode_id in enumerate(arena.episode_ids()):
+                with slots:
+                    row = engine.run_episode(episode_id)
+                complete(index, row)
 
     phases = {}
     if len(rows) == _PHASES["S5"][1]:
@@ -90,33 +149,155 @@ def _synergy(arms: dict) -> dict:
     return {**scores, **metrics, "kappa_S5": kappa, "delta_kappa_vs_vertical_only": vertical["delta_kappa"]}
 
 
-def _run_arms(
-    modes: tuple[str, ...], seed: int, factory: Callable[[], LLMProposer], output_dir: str | Path | None,
+def _run_pairs(
+    modes: Sequence[str], directories: dict[int, Path | None], factory: Callable[[], LLMProposer],
+    max_arm_workers: int, max_episode_workers: int, progress_stream: TextIO | None,
 ) -> dict:
-    directory = Path(output_dir) if output_dir is not None else None
-    # New replicas and proposal accounts per arm, identical seeded worlds.
-    arms = {
-        mode: run_episode_stream(
-            HyperProtoArena.build_standard_stream(seed), mode, factory(), seed,
-            directory / mode if directory else None,
+    """Schedule all seed/arm pairs together and collect results in input order."""
+    pairs = [(seed, mode) for seed in directories for mode in modes]
+    # Nested stateless executors must not multiply the suite's worker budget.
+    slots = None
+    if max_arm_workers > 1 and max_episode_workers > 1:
+        slots = threading.BoundedSemaphore(max(max_arm_workers, max_episode_workers))
+
+    def run_arm(pair: tuple[int, str]) -> dict:
+        seed, mode = pair
+        directory = directories[seed]
+        build = partial(HyperProtoArena.build_standard_stream, seed)
+        parallel = mode in _STATELESS and max_episode_workers > 1
+        return _run_stream(
+            build(), mode, None if parallel else factory(), seed, directory / mode if directory else None,
+            arena_factory=build, proposer_factory=factory, max_episode_workers=max_episode_workers,
+            progress_stream=progress_stream, episode_slots=slots,
         )
-        for mode in modes
-    }
+
+    if max_arm_workers > 1 and len(pairs) > 1:
+        with ThreadPoolExecutor(max_workers=min(max_arm_workers, len(pairs))) as executor:
+            runs = dict(zip(pairs, executor.map(run_arm, pairs), strict=True))
+    else:
+        runs = {pair: run_arm(pair) for pair in pairs}
+    return {seed: {mode: runs[seed, mode] for mode in modes} for seed in directories}
+
+
+def _seed_report(seed: int, arms: dict, directory: Path | None, account_pool: CodexAccountPool | None) -> dict:
     metrics = _synergy(arms) if set(arms) == set(MODES) else {}
     report = {"seed": seed, "synergy": metrics}
+    if account_pool is not None:
+        report["pool_stats"] = account_pool.snapshot_stats()
     if directory:
         summaries = {mode: {k: v for k, v in run.items() if k != "episodes"} for mode, run in arms.items()}
         _write_summary(directory, {**report, "arms": summaries})
     return {**report, "arms": arms}
 
 
+def _run_arms(
+    modes: Sequence[str], seed: int, factory: Callable[[], LLMProposer], output_dir: str | Path | None,
+    *,
+    max_arm_workers: int = 1,
+    max_episode_workers: int = 1,
+    account_pool: CodexAccountPool | None = None,
+    progress_stream: TextIO | None = None,
+) -> dict:
+    directory = Path(output_dir) if output_dir is not None else None
+    arms = _run_pairs(modes, {seed: directory}, factory, max_arm_workers, max_episode_workers, progress_stream)
+    return _seed_report(seed, arms[seed], directory, account_pool)
+
+
 def run_synergy_suite(
     seed: int = 42,
     proposer_factory: Callable[[], LLMProposer] | None = None,
     output_dir: str | Path | None = None,
+    *,
+    max_arm_workers: int = 1,
+    max_episode_workers: int = 1,
+    account_pool: CodexAccountPool | None = None,
+    progress_stream: TextIO | None = None,
 ) -> dict:
     """Compare all five arms, constructing an independent proposer for each."""
-    return _run_arms(MODES, seed, proposer_factory or ScriptedProposer, output_dir)
+    return _run_arms(
+        MODES, seed, proposer_factory or ScriptedProposer, output_dir,
+        max_arm_workers=max_arm_workers, max_episode_workers=max_episode_workers,
+        account_pool=account_pool, progress_stream=progress_stream,
+    )
+
+
+def _aggregate(modes: Sequence[str], reports: dict[int, dict]) -> dict:
+    def stats(values: list[float]) -> dict[str, float]:
+        return {"mean": statistics.fmean(values), "std": statistics.pstdev(values)}
+
+    arms = {}
+    for mode in modes:
+        runs = [report["arms"][mode] for report in reports.values()]
+        arms[mode] = {
+            key: stats([run["phases"]["S5"]["cost"] if key == "S5_cost" else run["summary"][key]
+                        for run in runs])
+            for key in _ARM_METRICS
+        }
+    synergy = {}
+    if set(modes) == set(MODES):
+        synergy = {key: stats([report["synergy"][key] for report in reports.values()])
+                   for key in _SYNERGY_METRICS}
+    return {"arms": arms, "synergy": synergy}
+
+
+def run_multi_seed_suite(
+    modes: Sequence[str], seeds: Sequence[int], factory: Callable[[], LLMProposer], output_dir: str | Path | None,
+    *,
+    max_workers: int = 1,
+    parallel_stateless_episodes: bool = True,
+    account_pool: CodexAccountPool | None = None,
+    progress_stream: TextIO | None = None,
+) -> dict:
+    """Run paired streams and report means and population standard deviations across seeds."""
+    if not seeds or len(set(seeds)) != len(seeds):
+        raise ValueError("seeds must be non-empty and distinct")
+    if not modes or len(set(modes)) != len(modes) or not set(modes) <= set(MODES):
+        raise ValueError(f"modes must contain distinct names from {', '.join(MODES)}")
+    if max_workers < 1:
+        raise ValueError("max_workers must be positive")
+    episode_workers = max_workers if parallel_stateless_episodes else 1
+    if len(seeds) == 1:
+        return _run_arms(
+            modes, seeds[0], factory, output_dir, max_arm_workers=max_workers,
+            max_episode_workers=episode_workers, account_pool=account_pool, progress_stream=progress_stream,
+        )
+
+    root = Path(output_dir) if output_dir is not None else None
+    directories = {seed: root / f"seed_{seed}" if root else None for seed in seeds}
+    arms = _run_pairs(modes, directories, factory, max_workers, episode_workers, progress_stream)
+    # The pool spans seeds. Only the combined report can attribute its counters accurately.
+    reports = {seed: _seed_report(seed, arms[seed], directories[seed], None) for seed in seeds}
+    summary = {"seeds": list(seeds), "aggregate": _aggregate(modes, reports)}
+    if account_pool is not None:
+        summary["pool_stats"] = account_pool.snapshot_stats()
+    if root:
+        _write_summary(root, summary, "multi_seed_summary.json")
+    return {**summary, "per_seed": reports}
+
+
+def _print_seed(mode_name: str, result: dict) -> None:
+    print(f"RHT-2D  {mode_name}  seed={result['seed']}")
+    print(f"{'Arm':<17} {'Utility':>8} {'Optimal':>8} {'Probe cost':>11} {'LLM calls':>10} {'G_tau':>9} {'S5 cost':>9}")
+    for mode, run in result["arms"].items():
+        totals = run["summary"]
+        print(f"{mode:<17} {totals['utility']:8.2f} {totals['optimal_rate']:8.1%}"
+              f" {totals['probe_cost']:11.2f} {totals['llm_calls']:10d} {totals['G_tau']:9.2f}"
+              f" {run['phases']['S5']['cost']:9.2f}")
+    if result["synergy"]:
+        keys = (*_SYNERGY_METRICS, "delta_kappa_vs_vertical_only")
+        print("  ".join(f"{key}={result['synergy'][key]:.4f}" for key in keys))
+
+
+def _print_aggregate(aggregate: dict) -> None:
+    def cell(stats: dict) -> str:
+        return f"{stats['mean']:.2f} ± {stats['std']:.2f}"
+
+    print("Multi-seed aggregate (mean ± population std)")
+    print(f"{'Arm':<17}" + "".join(f"{key:>16}" for key in _ARM_METRICS))
+    for mode, metrics in aggregate["arms"].items():
+        print(f"{mode:<17}" + "".join(f"{cell(metrics[key]):>16}" for key in _ARM_METRICS))
+    if aggregate["synergy"]:
+        print("  ".join(f"{key}={cell(value)}" for key, value in aggregate["synergy"].items()))
 
 
 def main() -> None:
@@ -126,26 +307,63 @@ def main() -> None:
     parser.add_argument("--effort", default="medium")
     parser.add_argument("--timeout", type=float, default=300.0)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--seeds", help="Comma-separated integer seeds, overriding --seed")
     parser.add_argument("--arms", default=",".join(MODES), help="Comma-separated arms to run")
     parser.add_argument("--output-dir", type=Path)
+    parser.add_argument("--accounts", help=f"Live account aliases (default {','.join(DEFAULT_POOL_ACCOUNTS)}). "
+                        "Use 'none' or an empty string for single-router execution")
+    parser.add_argument("--accounts-root", type=Path, help="Account directory (default CODEX_ACCOUNTS_ROOT or ~/.codex-accounts)")
+    parser.add_argument("--per-account-workers", type=int, default=DEFAULT_PER_ACCOUNT_CONCURRENCY)
+    parser.add_argument("--max-workers", type=int, help="Total worker limit (default pool capacity or 1)")
+    parser.add_argument("--no-parallel-episodes", action="store_true", help="Run each arm's episodes sequentially")
+    parser.add_argument("--quiet", action="store_true", help="Suppress per-episode progress on stderr")
     args = parser.parse_args()
     modes = tuple(name.strip() for name in args.arms.split(","))
     if len(set(modes)) != len(modes) or not set(modes) <= set(MODES):
         parser.error(f"--arms must contain distinct names from {', '.join(MODES)}")
-    factory = ScriptedProposer if args.mode == "scripted" else partial(
-        CodexCLIProposer, model=args.model, effort=args.effort, timeout_sec=args.timeout,
+    try:
+        seeds = [args.seed] if args.seeds is None else [int(s) for s in args.seeds.split(",")]
+    except ValueError:
+        parser.error("--seeds requires comma-separated integers")
+    if len(set(seeds)) != len(seeds):
+        parser.error("--seeds must contain distinct seeds")
+    if args.per_account_workers < 1 or (args.max_workers is not None and args.max_workers < 1):
+        parser.error("Worker limits must be positive")
+
+    pool = None
+    factory = ScriptedProposer
+    if args.mode == "live":
+        accounts = DEFAULT_POOL_ACCOUNTS
+        if args.accounts is not None:
+            accounts = () if args.accounts.strip().lower() in ("", "none") else tuple(
+                name.strip() for name in args.accounts.split(",")
+            )
+        if accounts:
+            try:
+                pool = CodexAccountPool(accounts, per_account_concurrency=args.per_account_workers,
+                                        accounts_root=args.accounts_root)
+            except ValueError as exc:
+                parser.error(str(exc))
+        factory = partial(CodexCLIProposer, model=args.model, effort=args.effort,
+                          timeout_sec=args.timeout, account_pool=pool)
+
+    result = run_multi_seed_suite(
+        modes, seeds, factory, args.output_dir,
+        max_workers=args.max_workers or (pool.max_concurrency if pool else 1),
+        parallel_stateless_episodes=not args.no_parallel_episodes, account_pool=pool,
+        progress_stream=None if args.quiet else sys.stderr,
     )
-    result = _run_arms(modes, args.seed, factory, args.output_dir)
-    print(f"RHT-2D  {args.mode}  seed={args.seed}")
-    print(f"{'Arm':<17} {'Utility':>8} {'Optimal':>8} {'Probe cost':>11} {'LLM calls':>10} {'G_tau':>9} {'S5 cost':>9}")
-    for mode, run in result["arms"].items():
-        totals = run["summary"]
-        print(f"{mode:<17} {totals['utility']:8.2f} {totals['optimal_rate']:8.1%}"
-              f" {totals['probe_cost']:11.2f} {totals['llm_calls']:10d} {totals['G_tau']:9.2f}"
-              f" {run['phases']['S5']['cost']:9.2f}")
-    if result["synergy"]:
-        keys = ("I_VH", "phi_V", "phi_H", "delta_D", "delta_kappa", "delta_kappa_vs_vertical_only")
-        print("  ".join(f"{key}={result['synergy'][key]:.4f}" for key in keys))
+    if len(seeds) == 1:
+        _print_seed(args.mode, result)
+    else:
+        for report in result["per_seed"].values():
+            _print_seed(args.mode, report)
+        _print_aggregate(result["aggregate"])
+    if pool is not None:
+        fields = ("calls", "ok", "errors", "failovers", "max_in_flight")
+        print("Codex account pool")
+        for alias, stats in result["pool_stats"].items():
+            print(f"{alias:<18} " + "  ".join(f"{key}={stats[key]}" for key in fields))
 
 
 if __name__ == "__main__":

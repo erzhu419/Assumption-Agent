@@ -52,6 +52,7 @@ __all__ = [
     "WormholeKind",
     "canonical_json",
     "canonical_sha256",
+    "CodexAccountPool",
     "RHT2DEngine",
     "run_stream",
     "run_synergy_suite",
@@ -60,6 +61,9 @@ __all__ = [
 
 def __getattr__(name):
     # Avoid loading the CLI in advance of python -m, or in sandbox workers.
+    if name == "CodexAccountPool":
+        from .llm import CodexAccountPool
+        return CodexAccountPool
     if name == "RHT2DEngine":
         from .engine import RHT2DEngine
         return RHT2DEngine
