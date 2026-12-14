@@ -1,0 +1,445 @@
+"""Shared event graph and its proof, inquiry and causal projections."""
+
+from __future__ import annotations
+
+import math
+from collections import defaultdict, deque
+from copy import deepcopy
+from dataclasses import dataclass, field
+from itertools import product
+from typing import Any, Iterable, Iterator
+
+from .contracts import (
+    ClaimContract,
+    ClaimKind,
+    CounterexampleRecord,
+    EvidenceStatus,
+    GuardClause,
+    KleeneGuard,
+    KleeneValue,
+    ObservationMap,
+    PermissionTier,
+    ScaleMap,
+    SupportEnvelope,
+    TaskView,
+    WithdrawalReceipt,
+    canonical_sha256,
+)
+from .sandbox import ReceiptLedger
+from .wormholes import WormholeBridge, compose_non_transitive_error, support_class
+
+
+@dataclass
+class EpistemicNode:
+    """The executable, strength and version live in the claim. The envelope owns the gray zone."""
+
+    node_id: str
+    claim: ClaimContract
+    task_view: TaskView = field(default_factory=lambda: TaskView("prediction", "error", 0.05))
+    observation_map: ObservationMap = field(default_factory=lambda: ObservationMap("default"))
+    scale_map: ScaleMap = field(default_factory=ScaleMap)
+    guard: KleeneGuard = field(default_factory=KleeneGuard)
+    support: SupportEnvelope = field(default_factory=SupportEnvelope)
+    justifications: list[frozenset[str]] = field(default_factory=list)
+    limiting_case_of: str | None = None
+    error_bound: float = 0.0
+    credit: dict[str, float] = field(default_factory=dict)
+
+    @property
+    def status(self) -> EvidenceStatus:
+        return self.claim.evidence_status
+
+    @status.setter
+    def status(self, value: EvidenceStatus) -> None:
+        self.claim.evidence_status = value
+
+    @property
+    def version(self) -> int:
+        return self.claim.node_version
+
+    def interface_fingerprint(self) -> str:
+        """Behavioral contract only. The blanket projects activation and proven guarantees separately."""
+        claim = self.claim
+        return canonical_sha256((
+            claim.claim_kind, claim.statement, claim.preconditions, claim.tolerance,
+            claim.artifact_code, claim.artifact_digest, self.task_view.to_dict(),
+            self.observation_map.to_dict(), self.scale_map.to_dict(),
+        ), length=64)
+
+    def active(self, features: dict[str, Any], representation: int, protocol: int) -> bool:
+        return (
+            self.status not in (EvidenceStatus.SUSPENDED, EvidenceStatus.REFUTED_IN_SCOPE)
+            and self.scale_map.representation_version == representation
+            and self.observation_map.protocol_version == protocol
+            and self.guard.evaluate(features) == KleeneValue.TRUE
+            and all(GuardClause(**clause).evaluate(features) == KleeneValue.TRUE
+                    for clause in self.claim.preconditions)
+            and support_class(self.support, features) == "IN_SUPPORT"
+        )
+
+
+@dataclass(frozen=True)
+class ProofLabel:
+    """One complete derivation, including transitive assumptions for downstream Nogoods."""
+
+    assumptions: frozenset[str]
+    permission_tier: PermissionTier
+    error_bound: float
+
+
+@dataclass(frozen=True)
+class InquiryObligation:
+    obligation_digest: str
+    premise_set: frozenset[str]
+    payload: dict[str, Any]
+
+
+class UnifiedEventGraph:
+    """A single ID space for proof premises, with independent control and diagnostic edges."""
+
+    def __init__(
+        self,
+        ledger: ReceiptLedger | None = None,
+        *,
+        representation_version: int = 1,
+        observation_protocol_version: int = 1,
+        evaluation_epoch: int = 1,
+    ) -> None:
+        self.ledger = ledger if ledger is not None else ReceiptLedger()
+        self.representation_version = representation_version
+        self.observation_protocol_version = observation_protocol_version
+        # The external evaluation anchor is fixed for the lifetime of this Phase 1 graph.
+        self._evaluation_epoch = evaluation_epoch
+        self.nodes: dict[str, EpistemicNode] = {}
+        self._claim_ids: dict[str, str] = {}
+        self.axioms: dict[str, ProofLabel] = {}
+        self.bridges: dict[str, WormholeBridge] = {}
+        self._counterexamples: dict[str, CounterexampleRecord] = {}
+        self.withdrawals: dict[str, WithdrawalReceipt] = {}
+        self._pending: deque[InquiryObligation] = deque()
+        self._visited: set[tuple[str, frozenset[str]]] = set()
+        self._parents: dict[str, set[str]] = defaultdict(set)
+        self._children: dict[str, set[str]] = defaultdict(set)
+        self.latent_causes: set[str] = set()
+        self.proof = ProofProjection(self)
+        self.inquiry = InquiryProjection(self)
+        self.causal = CausalProjection(self)
+
+    @property
+    def evaluation_epoch(self) -> int:
+        return self._evaluation_epoch
+
+    def _has_id(self, key: str) -> bool:
+        stores = self.nodes, self._claim_ids, self.axioms, self.bridges, self.latent_causes
+        return any(key in store for store in stores) or self.ledger.get(key) is not None
+
+    def _check_id(self, key: str) -> None:
+        if not key or self._has_id(key):
+            raise ValueError(f"Empty or ambiguous proof ID {key!r}")
+
+    def add_node(self, node: EpistemicNode) -> None:
+        self._check_id(node.node_id)
+        self._check_id(node.claim.claim_id)
+        self.nodes[node.node_id] = node
+        self._claim_ids[node.claim.claim_id] = node.node_id
+
+    def nodes_of_kind(self, *kinds: ClaimKind) -> dict[str, EpistemicNode]:
+        """Select e.g. predicates or probes/options without maintaining duplicate node stores."""
+        return {key: node for key, node in self.nodes.items() if node.claim.claim_kind in kinds}
+
+    def add_axiom(
+        self,
+        axiom_id: str,
+        permission_tier: PermissionTier = PermissionTier.VALIDATED_PRUNING,
+        error_bound: float = 0.0,
+    ) -> None:
+        self._check_id(axiom_id)
+        if error_bound < 0 or not math.isfinite(error_bound):
+            raise ValueError("Invalid axiom error")
+        self.axioms[axiom_id] = ProofLabel(frozenset({axiom_id}), permission_tier, error_bound)
+
+    def add_bridge(self, bridge: WormholeBridge) -> None:
+        self._check_id(bridge.bridge_id)
+        self.bridges[bridge.bridge_id] = bridge
+
+    def resolve(self, premise: str) -> str:
+        return self._claim_ids.get(premise, premise)
+
+    def _rules(self) -> Iterator[tuple[str, tuple[str, ...], WormholeBridge | None]]:
+        incoming: dict[str, list[WormholeBridge]] = defaultdict(list)
+        for w in self.bridges.values():
+            incoming[self.resolve(w.target_id)].append(w)
+        for key, node in self.nodes.items():
+            # Empty ANDs are never implicit axioms.
+            groups = {frozenset(map(self.resolve, group)) for group in node.justifications if group}
+            ordinary = groups.copy()
+            for w in incoming.get(key, ()):
+                pair = self.resolve(w.source_id), self.resolve(w.bridge_claim_id)
+                # An explicitly listed transfer still has to satisfy its guard and pay its
+                # hop error. Keep any additional AND premises on that same proof.
+                matching = {group for group in groups if set(pair) <= group}
+                ordinary -= matching
+                for group in matching or [frozenset(pair)]:
+                    extra = sorted(group.difference(pair, {w.bridge_id}))
+                    yield key, (*pair, *extra), w
+            for group in ordinary:
+                yield key, tuple(sorted(group)), None
+
+    def dependencies(self) -> dict[str, set[str]]:
+        """Structural inputs, including inapplicable rules that could become active on revision."""
+        inputs: dict[str, set[str]] = {key: set() for key in self.nodes}
+        for target, premises, bridge in self._rules():
+            if target in inputs:
+                inputs[target].update(premises)
+                if bridge is not None:
+                    inputs[target].add(bridge.bridge_id)
+        return inputs
+
+    @property
+    def counterexamples(self) -> dict[str, CounterexampleRecord]:
+        # The shared contract permits in-place edits, including edits to nested witness data.
+        return deepcopy(self._counterexamples)
+
+    def add_counterexample(self, record: CounterexampleRecord, *, suspend_node_id: str | None = None) -> None:
+        if record.ce_id in self._counterexamples or not record.conflict_assumptions:
+            raise ValueError("A new counterexample needs a unique ID and a nonempty conflict")
+        failure = record.witness.get("receipt_id")
+        if failure is not None and not self.proof.is_mismatch(failure):
+            raise ValueError("A witness receipt must document a scientific mismatch")
+        if suspend_node_id is not None:
+            if self.resolve(suspend_node_id) not in {self.resolve(p) for p in record.conflict_assumptions}:
+                raise ValueError("Suspension must concern a conflicting assumption")
+            self.proof.suspend(suspend_node_id, failure)
+        self._counterexamples[record.ce_id] = deepcopy(record)
+
+    def revise_interpretation(self, ce_id: str, assumptions: frozenset[str], note: str) -> None:
+        if not assumptions:
+            raise ValueError("A conflict must be nonempty")
+        record = self._counterexamples[ce_id]
+        record.conflict_assumptions = frozenset(assumptions)
+        record.interpretation_note = note
+
+    def withdraw_counterexample(self, ce_id: str, ticket: WithdrawalReceipt) -> None:
+        """Retire applicability alone. Keep the permanent witness and its interpretation."""
+        record = self._counterexamples[ce_id]
+        if (not self.proof.verify_withdrawal(ticket)
+                or ticket.target_node_id not in {self.resolve(p) for p in record.conflict_assumptions}
+                or record.witness.get("receipt_id", ticket.rho_fail) != ticket.rho_fail):
+            raise ValueError("Withdrawal does not substantiate this conflict")
+        self.proof.apply_withdrawal(ticket)
+        record.active = False
+        record.withdrawal_receipt_id = ticket.ticket_id
+
+
+class ProofProjection:
+    def __init__(self, graph: UnifiedEventGraph):
+        self.graph = graph
+
+    def active_nogoods(self, features: dict[str, Any]) -> tuple[frozenset[str], ...]:
+        g = self.graph
+        return tuple(
+            record.conflict_assumptions
+            for record in g._counterexamples.values()
+            if record.active
+            and record.representation_version == g.representation_version
+            and record.protocol_version == g.observation_protocol_version
+            and record.scope_guard.evaluate(features) == KleeneValue.TRUE
+        )
+
+    def grounded(self, features: dict[str, Any] | None = None) -> dict[str, set[ProofLabel]]:
+        """Least fixed point over all finite, consistent proofs in the current context.
+
+        Each AND combines a Cartesian product of premise proofs. Keeping the assumptions
+        in each label lets a later Nogood reject one combination without losing the rest.
+        """
+        g = self.graph
+        features = features or {}
+        nogoods = self.active_nogoods(features)
+        labels: dict[str, set[ProofLabel]] = {}
+        consumers = defaultdict(list)
+        roots = set(g.axioms)
+        for target, premises, bridge in g._rules():
+            node = g.nodes.get(target)
+            if not node or not node.active(features, g.representation_version, g.observation_protocol_version):
+                continue
+            if bridge is not None:
+                proposition = g.nodes.get(premises[1])
+                if (not bridge.is_active(features) or not proposition
+                        or proposition.claim.claim_kind != ClaimKind.BRIDGE or premises[0] == premises[1]):
+                    continue
+            for key in premises:
+                if key not in g.nodes and key not in g.bridges:
+                    roots.add(key)
+                consumers[key].append((node, premises, bridge))
+
+        pending: deque[tuple[str, ProofLabel]] = deque()
+        for key in roots:
+            label = g.axioms.get(key)
+            if label is None:
+                if not self._successful_receipt(key):
+                    continue
+                label = ProofLabel(frozenset({key}), PermissionTier.VALIDATED_PRUNING, 0.0)
+            pending.append((key, label))
+
+        # Publish one new label at a time. Each combination fires once, when the
+        # last of its inputs is grounded, independently of node insertion order.
+        while pending:
+            key, label = pending.popleft()
+            if label in labels.get(key, ()) or any(conflict <= label.assumptions for conflict in nogoods):
+                continue
+            labels.setdefault(key, set()).add(label)
+            for node, premises, bridge in consumers[key]:
+                if any(p not in labels for p in premises):
+                    continue
+                for inputs in product(*((label,) if p == key else labels[p] for p in premises)):
+                    proof = self._derive(node, inputs, bridge)
+                    if proof is not None:
+                        pending.append((node.node_id, proof))
+        return labels
+
+    @staticmethod
+    def _derive(
+        node: EpistemicNode, inputs: tuple[ProofLabel, ...], bridge: WormholeBridge | None,
+    ) -> ProofLabel | None:
+        # Positive error and weakest-link permission mean a repeated node can never improve a proof.
+        if any(node.node_id in p.assumptions for p in inputs):
+            return None
+        if not math.isfinite(node.error_bound) or node.error_bound < 0:
+            return None
+        assumptions = frozenset((node.node_id, node.claim.claim_id)).union(*(p.assumptions for p in inputs))
+        tier = min(node.claim.permission_tier, *(p.permission_tier for p in inputs))
+        errors = [p.error_bound for p in inputs]
+        if bridge is not None:
+            assumptions |= {bridge.bridge_id}
+            tier = min(tier, bridge.permission_tier)
+            errors[0] = compose_non_transitive_error(errors[0], [(bridge.hop_error, bridge.lipschitz_amp)])
+        error = sum(errors, node.error_bound)
+        if math.isfinite(error) and error <= node.claim.tolerance:
+            return ProofLabel(assumptions, tier, error)
+        return None
+
+    def is_valid(
+        self,
+        node_id: str,
+        features: dict[str, Any] | None = None,
+        permission: PermissionTier = PermissionTier.RETRIEVE_CANDIDATE,
+        tolerance: float | None = None,
+    ) -> bool:
+        proofs = self.grounded(features).get(self.graph.resolve(node_id), ())
+        return any(p.permission_tier >= permission and (tolerance is None or p.error_bound <= tolerance)
+                   for p in proofs)
+
+    def is_mismatch(self, receipt_id: str | None) -> bool:
+        receipt = self.graph.ledger.get(receipt_id) if receipt_id else None
+        return bool(receipt and receipt.receipt_id == receipt_id and receipt.passed is False
+                    and receipt.error_kind == "scientific_mismatch")
+
+    def _successful_receipt(self, receipt_id: str) -> bool:
+        receipt = self.graph.ledger.get(receipt_id)
+        return bool(receipt and receipt.receipt_id == receipt_id and receipt.passed is True
+                    and receipt.error_kind == "none")
+
+    def suspend(self, node_id: str, rho_fail: str | None) -> EvidenceStatus:
+        if not self.is_mismatch(rho_fail):
+            raise ValueError("Suspension requires a verified scientific mismatch")
+        node = self.graph.nodes[self.graph.resolve(node_id)]
+        if node.status != EvidenceStatus.REFUTED_IN_SCOPE:
+            node.status = EvidenceStatus.SUSPENDED
+        return node.status
+
+    def _valid_evidence(self, ticket: WithdrawalReceipt) -> bool:
+        if (not ticket.ticket_id or ticket.target_node_id not in self.graph.nodes
+                or not self.is_mismatch(ticket.rho_fail)):
+            return False
+        previous = self.graph.withdrawals.get(ticket.ticket_id)
+        if previous and previous != ticket and (
+            previous.rho_new is not None or previous.target_node_id != ticket.target_node_id
+            or previous.rho_prior != ticket.rho_prior or previous.rho_fail != ticket.rho_fail
+            or previous.rho_pres not in (None, ticket.rho_pres)
+        ):
+            return False
+        successful = [ticket.rho_prior]
+        if ticket.rho_pres is not None:
+            successful.append(ticket.rho_pres)
+        if ticket.rho_new is not None:
+            if ticket.rho_pres is None:
+                return False
+            successful.append(ticket.rho_new)
+        if len({ticket.rho_fail, *successful}) != 1 + len(successful):
+            return False
+        return all(self._successful_receipt(key) for key in successful)
+
+    def verify_withdrawal(self, ticket: WithdrawalReceipt) -> bool:
+        """A partial ticket can suspend a node but cannot certify a completed withdrawal."""
+        return ticket.rho_new is not None and self._valid_evidence(ticket)
+
+    def apply_withdrawal(self, ticket: WithdrawalReceipt) -> EvidenceStatus:
+        if not self._valid_evidence(ticket):
+            raise ValueError("Invalid withdrawal evidence")
+        node = self.graph.nodes[ticket.target_node_id]
+        if ticket.rho_new is None:
+            self.suspend(node.node_id, ticket.rho_fail)
+        else:
+            node.status = EvidenceStatus.REFUTED_IN_SCOPE
+        self.graph.withdrawals[ticket.ticket_id] = ticket
+        return node.status
+
+
+class InquiryProjection:
+    """Control may revisit an obligation as soon as its premises change."""
+
+    def __init__(self, graph: UnifiedEventGraph):
+        self.graph = graph
+
+    @property
+    def pending(self) -> tuple[InquiryObligation, ...]:
+        return tuple(deepcopy(self.graph._pending))
+
+    def enqueue(self, obligation: dict[str, Any], premise_set: Iterable[str] = ()) -> bool:
+        digest = canonical_sha256(obligation, length=64)
+        premises = frozenset(premise_set)
+        key = (digest, premises)
+        if key in self.graph._visited:
+            return False
+        self.graph._visited.add(key)
+        self.graph._pending.append(InquiryObligation(digest, premises, deepcopy(obligation)))
+        return True
+
+    def pop(self) -> InquiryObligation:
+        return self.graph._pending.popleft()
+
+
+class CausalProjection:
+    """Diagnostic hypotheses are local to the causal model and grant no proof permissions."""
+
+    def __init__(self, graph: UnifiedEventGraph):
+        self.graph = graph
+
+    def add_link(self, parent: str, child: str) -> None:
+        self.graph._parents[child].add(parent)
+        self.graph._children[parent].add(child)
+
+    def parents(self, node_id: str) -> set[str]:
+        return set(self.graph._parents.get(node_id, ()))
+
+    def children(self, node_id: str) -> set[str]:
+        return set(self.graph._children.get(node_id, ()))
+
+    def spouses(self, node_id: str) -> set[str]:
+        return {p for child in self.children(node_id) for p in self.parents(child) if p != node_id}
+
+    def blanket(self, node_id: str) -> set[str]:
+        return self.parents(node_id) | self.children(node_id) | self.spouses(node_id)
+
+    def expand(self, node_id: str) -> str:
+        """Introduce an unmodeled co-cause after local intervention failed."""
+        g = self.graph
+        index = len(g.latent_causes) + 1
+        while True:
+            latent = f"latent:{node_id}:{index}"
+            if not g._has_id(latent) and latent not in g._parents and latent not in g._children:
+                break
+            index += 1
+        g.latent_causes.add(latent)
+        self.add_link(latent, node_id)
+        return latent
