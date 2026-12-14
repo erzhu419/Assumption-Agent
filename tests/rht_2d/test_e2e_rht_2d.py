@@ -9,7 +9,7 @@ import pytest
 
 from rht_2d import RHT2DEngine, run_synergy_suite
 from rht_2d.arenas import HyperEpisodeSpec, HyperProtoArena, HyperTask
-from rht_2d.contracts import CounterexampleRecord, ExecutionReceipt
+from rht_2d.contracts import CounterexampleRecord, EvidenceStatus, ExecutionReceipt
 from rht_2d.llm import CodexCLIProposer, ScriptedProposer
 from rht_2d.sandbox import ReceiptLedger
 
@@ -235,23 +235,183 @@ def test_last_live_call_cannot_retry_or_generate_a_second_proposal():
         row = RHT2DEngine(arena, proposer=proposer).run_episode(view.episode_id)
     assert row["abstained"] and not arena.committed and not row["counterexamples"]
     assert run.call_count == proposer.call_count == row["llm_calls"] == 1
+    assert run.call_args.kwargs["timeout"] == 180.0
     assert row["baseline_payoff"] == 0 and row["D_tau"] == -row["llm_cost"] < 0
 
 
-@pytest.mark.parametrize("block", ["gray", "nogood"])
+@pytest.mark.parametrize("block", ["gray", "nogood", "out_of_bounds", "suspended", "refuted_in_scope"])
 def test_no_budget_cannot_bypass_applicability_or_proof(block):
     arena = PublicArena(HyperProtoArena.build_standard_stream())
     engine = RHT2DEngine(arena, proposer=ScriptedProposer())
     first, second = arena.episode_ids()[:2]
     node_id = engine.run_episode(first)["solver_id"]
-    if block == "gray":
-        node = engine.graph.nodes[node_id]
+    node = engine.graph.nodes[node_id]
+    if block in ("gray", "out_of_bounds"):
         size = len(arena.observe_public(second).available_actions)
-        node.support.gray_zone_bounds["num_actions"] = (size - 1, size + 1)
-    else:
+        node.support.gray_zone_bounds["num_actions"] = (size - 1, size + 1 if block == "gray" else size)
+    elif block == "nogood":
         engine.graph.add_counterexample(CounterexampleRecord("block", {}, frozenset({node_id})))
+    else:
+        node.status = EvidenceStatus(block)
     view = arena.observe_public(second)
     arena.observe_public = lambda key: replace(view, task_view=replace(view.task_view, llm_call_budget=0))
     result = engine.run_episode(second)
     assert result["abstained"] and not result["llm_calls"] and second not in arena.committed
     assert len(engine.credit.settlements) == 2
+
+
+@pytest.mark.parametrize(("failure", "message"), [
+    ("getattr(replica, 'remaining_budget')", "ValueError: Disallowed name"),
+    ("context['missing']", "KeyError: 'missing'"),
+])
+def test_delayed_probe_error_repairs_only_the_probe_and_reuses_it(failure, message):
+    broken = f"def run_probe(replica, context): return {failure}"
+    fixed = '''def run_probe(replica, context):
+    from itertools import combinations
+    public = context["public"]
+    observations = []
+    for batch in combinations(public["available_actions"], public["action_budget"]):
+        if observations:
+            replica.reset()
+        if replica.remaining_budget <= 0.3:
+            break
+        result = replica.step_batch(batch)
+        observations.append({"actions": batch, "utility": result.payload["utility"]})
+    return {"resolved": True, "observations": observations, "best_actions": None, "calibration": {}}
+'''
+
+    class Repair(ScriptedProposer):
+        def invent_probe_and_predicate(self, bundle):
+            if "failed_probe" in bundle:
+                assert bundle["failed_probe"] == broken and bundle["probe_error"] == message
+                return {"probe_code": fixed}
+            return {**self.propose_hypotheses_and_inquiries(bundle), "probe_code": broken}
+
+    specs = [HyperEpisodeSpec(str(i), i, "family", tuple("abc"), 2, 2.0,
+                              [HyperTask("edge", frozenset(pair), 2)],
+                              hidden_edge_mask=frozenset({"edge"}) if i else frozenset())
+             for i, pair in enumerate(("ab", "ac", "bc"))]
+    arena = PublicArena(HyperProtoArena(specs))
+    engine = RHT2DEngine(arena, mode="full_no_diag", proposer=Repair())
+    first, repaired, cached = [engine.run_episode(key) for key in arena.episode_ids()]
+    assert first["passed"] and not receipts(first, "probe")
+    assert repaired["passed"] and repaired["calls"] == ["invent_probe_and_predicate"]
+    failed, retry = receipts(repaired, "probe")
+    assert failed["error_kind"] == "execution_error" and retry["passed"]
+    assert repaired["probe_errors"] == [message]
+    assert repaired["probe_cost"] == pytest.approx(arena.open_replica("1").spent_cost)
+    assert engine._methods["family"].programs["probe_code"] == fixed
+    assert engine.sandbox.last_error == ""
+    assert cached["passed"] and cached["llm_calls"] == 0
+    assert [r["code_digest"] for r in receipts(cached, "probe")] == [retry["code_digest"]]
+
+
+def test_exhausted_repair_budget_preserves_passive_method_without_rerunning_bad_probe():
+    class BrokenCalibration(ScriptedProposer):
+        def invent_probe_and_predicate(self, bundle):
+            proposal = super().invent_probe_and_predicate(bundle)
+            if "probe_error" in bundle:
+                assert bundle["probe_error"] == "ValueError: Disallowed name"
+            else:
+                proposal["probe_code"] = "def run_probe(r, c): return getattr(r, 'remaining_budget')"
+            return proposal
+
+    arena = PublicArena(HyperProtoArena.build_standard_stream())
+    engine = RHT2DEngine(arena, mode="full_no_diag", proposer=BrokenCalibration())
+    ids = arena.episode_ids()
+    for key, budget in zip(ids[:2], (2, 0)):
+        view = arena.observe_public(key)
+        limited = replace(view, task_view=replace(view.task_view, llm_call_budget=budget))
+        with patch.object(arena, "observe_public", return_value=limited):
+            row = engine.run_episode(key)
+        assert row["passed"] and row["llm_calls"] == budget
+        assert len(receipts(row, "probe")) == (1 if key == ids[0] else 0)
+        assert "probe_code" not in engine._methods[view.family_tag].programs
+    repaired = engine.run_episode(ids[3])
+    assert repaired["passed"] and repaired["calls"] == ["invent_probe_and_predicate"]
+    assert [r["passed"] for r in receipts(repaired, "probe")] == [True]
+
+
+@pytest.mark.parametrize(("budget", "attempts"), [(0.5, 1), (1.0, 2)])
+def test_failing_probe_retry_is_bounded_by_remaining_replica_budget(budget, attempts):
+    class BadReading(ScriptedProposer):
+        def invent_probe_and_predicate(self, bundle):
+            proposal = self.propose_hypotheses_and_inquiries(bundle)
+            key = "other" if "failed_probe" in bundle else "missing"
+            proposal["probe_code"] = f'''def run_probe(replica, context):
+    channel = context["public"]["context"]["channel_ids"][0]
+    return replica.read_channel(channel).payload["{key}"]
+'''
+            return proposal
+
+    spec = HyperEpisodeSpec("probe", 0, "family", tuple("abc"), 2, budget,
+                            [HyperTask("edge", frozenset("ac"), 2)], hidden_edge_mask=frozenset({"edge"}))
+    arena = PublicArena(HyperProtoArena([spec]))
+    engine = RHT2DEngine(arena, proposer=BadReading())
+    row = engine.run_episode("probe")
+    assert row["abstained"] and not arena.committed and not row["counterexamples"]
+    assert len(receipts(row, "probe")) == row["calls"].count("invent_probe_and_predicate") == attempts
+    assert row["probe_cost"] == pytest.approx(0.35 + attempts * 0.15)
+    assert "probe_code" not in engine._methods["family"].programs
+
+
+def test_new_representation_can_commit_its_own_law_with_last_proposal():
+    class PerFamily(ScriptedProposer):
+        def invent_probe_and_predicate(self, bundle):
+            proposal = self.propose_hypotheses_and_inquiries(bundle)
+            proposal["predicate_code"] += "# " + bundle["public"]["family_tag"]
+            return proposal
+
+    arena = PublicArena(HyperProtoArena.build_standard_stream())
+    engine = RHT2DEngine(arena, proposer=PerFamily())
+    ids = arena.episode_ids()
+    alpha = engine.run_episode(ids[0])
+    view = arena.observe_public(ids[15])
+    with patch.object(arena, "observe_public", return_value=replace(
+            view, task_view=replace(view.task_view, llm_call_budget=2))):
+        beta = engine.run_episode(view.episode_id)
+    assert alpha["passed"] and beta["passed"] and beta["llm_calls"] == 2
+    assert beta["solver_id"] != alpha["solver_id"] and "blocked" not in beta
+    assert engine.graph.nodes[beta["solver_id"]].status == EvidenceStatus.SUPPORTED_IN_SCOPE
+    reused = engine.run_episode(ids[16])
+    assert reused["passed"] and reused["solver_id"] == beta["solver_id"]
+    assert reused["llm_calls"] == reused["probe_cost"] == 0
+
+
+def test_incomplete_passive_bridge_revision_and_scoped_hedge_reuse():
+    class Cautious(ScriptedProposer):
+        def invent_probe_and_predicate(self, bundle):
+            proposal = super().invent_probe_and_predicate(bundle)
+            proposal["predicate_code"] = proposal["predicate_code"].replace(
+                "len(edges) == n", "len(edges) == n and shift == 0")
+            return proposal
+
+    arena = PublicArena(HyperProtoArena.build_standard_stream())
+    engine = RHT2DEngine(arena, proposer=Cautious())
+    ids = arena.episode_ids()
+    assert engine.run_episode(ids[0])["passed"]
+    first, reused = [engine.run_episode(key) for key in ids[9:11]]
+    for row in (first, reused):
+        assert receipts(row, "predicate")[0]["output"]["complete"] is False
+        assert row["bridge_consistent"] is False and not receipts(row, "probe")
+        assert row["passed"]
+    assert first["calls"] == ["propose_horizontal_revision"] and receipts(first, "canary")
+    assert reused["solver_id"] == first["solver_id"]
+    assert reused["probe_cost"] == reused["llm_calls"] == 0
+    assert not receipts(reused, "canary") and not reused["withdrawals"]
+    assert reused["counterexamples"] == first["counterexamples"]
+    ticket = engine.graph.withdrawals[first["withdrawals"][0]["ticket_id"]]
+    engine.graph.withdraw_counterexample(first["counterexamples"][0]["ce_id"], ticket)
+    assert receipts(engine.run_episode(ids[11]), "canary")
+    assert engine.run_episode(ids[12])["bridge_consistent"] is True
+
+
+def test_bridge_mismatch_without_passive_structure_still_abstains():
+    spec = HyperEpisodeSpec("empty", 0, "bus", tuple("abc"), 2, 2.0,
+                            [HyperTask("edge", frozenset("ab"), 2)],
+                            conflict_locks=[frozenset("ac")], deploy_mode="shared_bus",
+                            hidden_edge_mask=frozenset({"edge"}))
+    arena = PublicArena(HyperProtoArena([spec]))
+    row = RHT2DEngine(arena).run_episode("empty")
+    assert row["bridge_consistent"] is False and row["abstained"] and not arena.committed
+    assert "propose_horizontal_revision" not in row["calls"] and not receipts(row, "probe")

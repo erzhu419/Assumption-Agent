@@ -5,7 +5,7 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
 from math import isfinite
-from typing import Any
+from typing import Any, Iterator
 from uuid import uuid4
 
 from .blanket import BayesianDiagnosisEngine, BlanketSets, RevisionBlanket2D
@@ -42,6 +42,10 @@ class _Method:
     predicate: EpistemicNode
     probe: EpistemicNode | None = None
     suffix: tuple = ()
+    probe_error: str = ""
+
+
+_Failure = tuple[EpistemicNode, ExecutionReceipt, BlanketSets]
 
 
 @dataclass
@@ -64,7 +68,7 @@ class _Window:
     receipt: ExecutionReceipt | None = None
     trust: EpistemicNode | None = None
     method: _Method | None = None
-    failure: tuple[EpistemicNode, ExecutionReceipt, BlanketSets] | None = None
+    failure: _Failure | None = None
     frozen: bool = False
 
     @property
@@ -83,6 +87,10 @@ class _Window:
     @property
     def budget(self) -> float:
         return min(self.view.probe_budget, self.view.task_view.probe_budget) - self.row["probe_cost"]
+
+    @property
+    def llm_remaining(self) -> int:
+        return self.view.task_view.llm_call_budget - self.row["llm_calls"]
 
 
 class RHT2DEngine:
@@ -116,6 +124,7 @@ class RHT2DEngine:
         self._cases: list[_Case] = []
         self._bridges: dict[tuple, EpistemicNode] = {}
         self._fallbacks: dict[tuple, EpistemicNode] = {}
+        self._bridge_failures: dict[tuple, _Failure] = {}
 
     def run_episode(self, episode_id: str) -> dict:
         if not self.horizontal:
@@ -159,7 +168,7 @@ class RHT2DEngine:
         w.frozen = True
 
     def _propose(self, w: _Window, method: str, **context) -> dict:
-        left = w.view.task_view.llm_call_budget - w.row["llm_calls"]
+        left = w.llm_remaining
         if left <= 0:
             return {}
         bundle = {"public": w.public, "remaining_llm_calls": left, **context}
@@ -243,15 +252,20 @@ class RHT2DEngine:
                     return deepcopy(bridge.postcondition_contract["programs"])
         return {}
 
-    def _method(self, w: _Window, *, blind=False) -> _Method:
-        method = self._methods.get(w.view.family_tag)
+    def _method(self, w: _Window, *, blind=False, probe_error: str = "") -> _Method:
+        method = w.method if blind else self._methods.get(w.view.family_tag)
         if blind:
             self._inquire(w, "InventProbe/InventPredicate", [method.predicate.node_id])
-            programs = self._propose(w, "invent_probe_and_predicate", features=w.features,
-                                     failed_probe=method.programs.get("probe_code"),
-                                     observations=w.probes)
-            if not programs or programs.get("probe_code") == method.programs.get("probe_code"):
+            failed = method.programs.get("probe_code")
+            update = self._propose(w, "invent_probe_and_predicate", features=w.features,
+                                   failed_probe=failed, probe_error=probe_error,
+                                   observations=w.probes)
+            if not update.get("probe_code") or update["probe_code"] == failed:
                 raise _Abstain("No distinguishing experiment proposed")
+            programs = {**method.programs, **update}
+            if programs["predicate_code"] == method.programs["predicate_code"]:
+                # Preserve the predicate's calibration, never the old probe's proof.
+                return _Method(programs, method.predicate)
             method = None
         elif method and self._valid(w, method.predicate):
             programs = method.programs
@@ -280,13 +294,26 @@ class RHT2DEngine:
             predicate = self._node(w, ClaimKind.PREDICATE, "Passive representation",
                                    programs["predicate_code"], [receipt.receipt_id], scope=("family_tag",))
             method = _Method(programs, predicate)
-            self._methods[w.view.family_tag] = method
+            if not blind:
+                self._methods[w.view.family_tag] = method
         w.features["representation"] = method.predicate.claim.artifact_digest
         if not self._valid(w, method.predicate):
             raise _Abstain("Predicate has no active proof")
         return method
 
     def _check_bridge(self, w: _Window) -> None:
+        fallback = self._fallbacks.get(w.scope)
+        failure = self._bridge_failures.get(w.scope)
+        if fallback and failure and self._valid(w, fallback):
+            node, fact, _ = failure
+            # Only a measured mismatch creates this scoped bridge proposition.
+            # The graph checks activity, scope and both protocol versions.
+            if frozenset({node.node_id}) in self.graph.proof.active_nogoods(w.features):
+                w.failure = failure
+                w.probes = {"bridge_consistent": False}
+                w.row["bridge_consistent"] = False
+                self._trace_counterexample(w, self.graph.counterexamples["ce:" + fact.receipt_id])
+                return
         old = self._bridges.get(w.scope)
         if old and self._valid(w, old):
             w.trust = old
@@ -381,18 +408,35 @@ class RHT2DEngine:
             if complete and not rivals:
                 return
             raise _Abstain("Probe budget exhausted")
-        if method.probe and not self._valid(w, method.probe):
-            w.method = self._method(w, blind=True)
+        if method.probe_error or (method.probe and not self._valid(w, method.probe)):
+            if w.llm_remaining <= 0:
+                if complete and not rivals:
+                    return
+                raise _Abstain("No probe repair budget")
+            w.method = self._method(w, blind=True, probe_error=method.probe_error)
             return self._probe(w, rivals=rivals, retry=False)
         kind = "compare_solvers" if rivals else "calibrate" if pending else "distinguish"
+        code = method.programs.get("probe_code", "")
         self._inquire(w, kind,
-                      [method.predicate.node_id, w.trust.node_id])
+                      [method.predicate.node_id, w.trust.node_id, canonical_sha256(code)])
         context = {"public": w.public, "features": w.features, "calibration": calibration,
                    "suffix": method.suffix, "rivals": rivals,
                    "template": method.programs.get("template", {})}
-        code = method.programs.get("probe_code", "")
         receipt = self._execute(w, code, "run_probe", replica, context)
+        can_retry = retry and w.llm_remaining > 0 and min(replica.remaining_budget, w.budget) > 0
         if not receipt.passed:
+            w.row.setdefault("probe_errors", []).append(self.sandbox.last_error)
+            # A failed experiment must not evict the working passive method.
+            # Keep the failed source only in this window for immediate repair.
+            if self._methods.get(w.view.family_tag) is method:
+                passive = method.programs.copy()
+                passive.pop("probe_code", None)
+                self._methods[w.view.family_tag] = _Method(
+                    passive, method.predicate, probe_error=self.sandbox.last_error,
+                )
+            if can_retry:
+                w.method = self._method(w, blind=True, probe_error=self.sandbox.last_error)
+                return self._probe(w, rivals=rivals, retry=False)
             if complete and not rivals:
                 return
             raise _Abstain("Probe execution failed")
@@ -402,14 +446,14 @@ class RHT2DEngine:
                 raise _Abstain("Probe returned no evidence")
             out = out["payload"]
         w.probes = out
-        w.receipt = receipt
         if not isinstance(out, dict):
             raise _Abstain("Invalid probe payload")
         if out.get("resolved", complete and not rivals) is not True:
-            if retry and replica.remaining_budget > 0 and not out.get("budget_exhausted"):
+            if can_retry and not out.get("budget_exhausted"):
                 w.method = self._method(w, blind=True)
                 return self._probe(w, rivals=rivals, retry=False)
             raise _Abstain("Unresolved after bounded inquiry")
+        w.receipt = receipt
         if not method.probe:
             roots = [method.predicate.node_id, w.trust.node_id, receipt.receipt_id]
             method.probe = self._node(w, ClaimKind.PROBE, "Distinguish rival actions", code,
@@ -427,6 +471,7 @@ class RHT2DEngine:
             method.probe.justifications[0] |= {receipt.receipt_id}
             w.row["calibration"] = out["calibration"]
         self._compile_suffix(w)
+        self._methods[w.view.family_tag] = method
 
     def _compile_suffix(self, w: _Window) -> None:
         """Minimize an observed contrast using only already-paid measurements."""
@@ -474,14 +519,23 @@ class RHT2DEngine:
             self.graph.add_bridge(bridge)
         return self._valid(w, self.graph.nodes[bridge.target_id])
 
+    def _matching_laws(self, w: _Window) -> Iterator[EpistemicNode]:
+        """Limit both reuse and safety blocks to the law's recorded interface."""
+        for node in self.graph.nodes_of_kind(ClaimKind.LAW).values():
+            if node in self._fallbacks.values():
+                continue
+            categories = node.support.observed_categorical_values
+            if any(k in categories and w.features[k] not in categories[k]
+                   for k in ("representation", "family_tag")):
+                continue
+            yield node
+
     def _laws(self, w: _Window) -> list[EpistemicNode]:
         if w.failure:
             fallback = self._fallbacks.get(w.scope)
             return [fallback] if fallback and self._valid(w, fallback) else []
         eligible = []
-        for node in self.graph.nodes_of_kind(ClaimKind.LAW).values():
-            if node in self._fallbacks.values():
-                continue
+        for node in self._matching_laws(w):
             applicability = node.guard.evaluate(w.features)
             if applicability == KleeneValue.FALSE:
                 continue
@@ -503,20 +557,27 @@ class RHT2DEngine:
         return solve
 
     def _choose(self, w: _Window, laws: list[EpistemicNode]) -> tuple[EpistemicNode, ExecutionReceipt]:
+        if w.failure:
+            log = w.public.get("raw_passive_log", {})
+            if not w.features.get("complete") and not any(
+                    log.get(key) for key in ("partial_incidence_events", "events", "dependencies")):
+                raise _Abstain("Insufficient passive evidence for untrusted deployment")
         if not laws:
             if not w.frozen:
                 self._freeze(w)
             if w.failure:
-                if not w.features.get("complete", True):
-                    raise _Abstain("Insufficient passive evidence for untrusted deployment")
+                if w.llm_remaining <= 0:
+                    raise _Abstain("No passive revision budget")
                 proposal = self._revision(w, w.failure[0])
             elif w.row.get("blocked"):
                 raise _Abstain("No grounded law in support")
-            elif self.graph.nodes_of_kind(ClaimKind.LAW) or w.row["diagonal_transfer"]:
-                proposal = self._propose(w, "propose_hypotheses_and_inquiries", features=w.features)
-            else:
+            elif w.method.programs.get("solver_code") and not any(self._matching_laws(w)):
                 proposal = w.method.programs
+            else:
+                proposal = self._propose(w, "propose_hypotheses_and_inquiries", features=w.features)
             code = proposal.get("solver_code", "")
+            if not code:
+                raise _Abstain("No trial solver within budget")
             solve = self._solve(w, code)
             guard = KleeneGuard()
             if w.failure or not self.vertical:
@@ -570,15 +631,16 @@ class RHT2DEngine:
         w.method = self._method(w)
         if self.vertical:
             self._check_bridge(w)
-            if w.trust and (w.frozen or not w.features.get("complete", True)):
-                self._probe(w)
+        probe_first = w.frozen or not w.features.get("complete", True)
+        if w.trust and probe_first:
+            self._probe(w)
         laws = self._laws(w)
         law, solve = self._choose(w, laws)
         if not w.frozen:
             self._freeze(w, solve.output, law.node_id)
         # Finish a pending calibration on visible controls, after freezing
         # any already identified safe action and before seeing production.
-        if w.trust and w.features.get("complete", True) and not w.receipt:
+        if w.trust and not probe_first and not w.receipt:
             self._probe(w)
             # Calibration was incidental to this action. Replay must see
             # exactly the solver's original (passive) input.
@@ -610,7 +672,11 @@ class RHT2DEngine:
                 law.claim.permission_tier = _GUIDANCE
             if w.failure:
                 self._fallbacks[w.scope] = law
-                self._exclude(w, production)
+                self._bridge_failures[w.scope] = w.failure
+                if w.failure[1].episode_id == w.eid:
+                    self._exclude(w, production)
+                else:
+                    self._diagnose(w, w.failure, True)
             if self.horizontal:
                 self._amortize(w, law)
             if w.receipt:
@@ -679,12 +745,17 @@ class RHT2DEngine:
         )
         graph.add_counterexample(record, suspend_node_id=node.node_id)
         self.credit.record_fact(record)
-        w.row["counterexamples"].append({**asdict(record), "status": node.status.value,
-                                         "conflict_assumptions": sorted(record.conflict_assumptions)})
+        self._trace_counterexample(w, record)
         for parent in (node, w.trust, w.method.predicate):
             if parent:
                 graph.causal.add_link(parent.node_id, failed.receipt_id)
         return node, failed, blanket.compute([node.node_id], before, w.features)
+
+    @staticmethod
+    def _trace_counterexample(w: _Window, record: CounterexampleRecord) -> None:
+        """Reference the original suspension, including its witness episode on reuse."""
+        w.row["counterexamples"].append({**asdict(record), "status": EvidenceStatus.SUSPENDED.value,
+                                         "conflict_assumptions": sorted(record.conflict_assumptions)})
 
     def _diagnose(self, w: _Window, failure, recovered: bool) -> None:
         node, failed, blanket = failure

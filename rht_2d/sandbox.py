@@ -103,7 +103,7 @@ _BUILTINS = {
         "LookupError RuntimeError StopIteration TypeError ValueError ZeroDivisionError"
     ).split()
 }
-_FORBIDDEN = {"open", "eval", "exec", "compile", "getattr", "setattr", "delattr",
+_FORBIDDEN = {"open", "eval", "exec", "compile", "getattr", "setattr", "delattr", "hasattr",
               "globals", "locals", "vars", "dir", "input", "breakpoint"}
 
 
@@ -163,6 +163,19 @@ class _SchemaError(ValueError):
 
 class _Deadline(BaseException):
     """Separate from exceptions authored code can handle."""
+
+
+def _error_message(exc: Exception) -> str:
+    """Keep repair feedback bounded and omit tracebacks and host process details."""
+    name = type(exc).__name__
+    if isinstance(exc, (OSError, subprocess.SubprocessError)):
+        return name
+    try:
+        message = str(exc)[:512]
+    except Exception:
+        return name
+    clean = "".join(c if c.isprintable() else " " for c in message)
+    return f"{name}: {clean}"[:512] if clean else name
 
 
 @contextmanager
@@ -238,7 +251,7 @@ class _ReplicaView:
 
     def __init__(self, replica: ReplicaSandbox):
         self._replica = replica
-        self._failed = False
+        self._error = ""
 
     def __deepcopy__(self, memo):
         return self
@@ -264,25 +277,26 @@ class _ReplicaView:
         try:
             result = method(*args)
             if isinstance(result, ProbeResult):
-                self._failed |= not result.ok
+                if not result.ok:
+                    self._error = _error_message(RuntimeError(result.error or "Replica call failed"))
                 return replace(result, payload=_json_data(result.payload))
             return _json_data(result)
-        except Exception:
+        except Exception as exc:
             # Even if authored code handles a failed measurement, it cannot
             # promote it to evidence against a bridge.
-            self._failed = True
+            self._error = _error_message(exc)
             raise
 
     def step_batch(self, actions):
         if not isinstance(actions, (list, tuple)) or not all(isinstance(a, str) for a in actions):
-            self._failed = True
-            raise _SchemaError("Expected a sequence of actions")
+            self._error = "Expected a sequence of actions"
+            raise _SchemaError(self._error)
         return self._call(self._replica.step_batch, list(actions))
 
     def read_channel(self, channel_id):
         if not isinstance(channel_id, str):
-            self._failed = True
-            raise _SchemaError("Expected a channel ID")
+            self._error = "Expected a channel ID"
+            raise _SchemaError(self._error)
         return self._call(self._replica.read_channel, channel_id)
 
 
@@ -321,11 +335,10 @@ def _worker() -> None:
         pass  # Resource limits are platform dependent.
     code, name, args = json.load(sys.stdin)
     try:
-        reply = ("none", _invoke(code, name, args))
-    except _SchemaError:
-        reply = ("schema_error", None)
-    except Exception:
-        reply = ("execution_error", None)
+        reply = ("none", _invoke(code, name, args), "")
+    except Exception as exc:
+        error = "schema_error" if isinstance(exc, _SchemaError) else "execution_error"
+        reply = (error, None, _error_message(exc))
     json.dump(reply, sys.stdout)
 
 
@@ -352,6 +365,7 @@ class SafeCodeSandbox:
         self.ledger = ledger if ledger is not None else ReceiptLedger()
         self.timeout_s = timeout_s
         self.max_operations = max_operations
+        self.last_error: str = ""
 
     @staticmethod
     def validate(code: str) -> None:
@@ -367,6 +381,7 @@ class SafeCodeSandbox:
         result = None
         cost = 0.0
         error = "none"
+        detail = ""
         input_digest = ""
         try:
             live = function_name in _INTERACTIVE
@@ -384,12 +399,12 @@ class SafeCodeSandbox:
                         result = _invoke(code, function_name, (view, *inputs), **limits)
                 finally:
                     cost = view.spent_cost - before
-                if view._failed:
-                    error, result = "execution_error", None
+                if view._error:
+                    error, result, detail = "execution_error", None, view._error
             else:
                 if len(inputs) != (3 if function_name == "solve" else 1):
                     raise _SchemaError("Wrong argument count")
-                error, result = _pure_call(code, function_name, inputs, self.timeout_s)
+                error, result, detail = _pure_call(code, function_name, inputs, self.timeout_s)
             if error == "none":
                 if function_name == "check_bridge" and result is False:
                     error = "scientific_mismatch"
@@ -397,10 +412,9 @@ class SafeCodeSandbox:
                     error = "scientific_mismatch"
         except (_Deadline, subprocess.TimeoutExpired):
             error, result = "timeout", None
-        except _SchemaError:
-            error, result = "schema_error", None
-        except Exception:
-            error, result = "execution_error", None
+        except Exception as exc:
+            error = "schema_error" if isinstance(exc, _SchemaError) else "execution_error"
+            result, detail = None, _error_message(exc)
 
         receipt = ExecutionReceipt(
             receipt_id=uuid4().hex, kind=_KINDS.get(function_name, function_name),
@@ -409,4 +423,5 @@ class SafeCodeSandbox:
             output=asdict(result) if isinstance(result, ProbeResult) else copy.deepcopy(result),
         )
         self.ledger.append(receipt)
+        self.last_error = "" if receipt.passed else detail or error
         return receipt, result

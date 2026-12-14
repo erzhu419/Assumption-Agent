@@ -91,22 +91,56 @@ def extract_json_object(text: str) -> dict:
     return result
 
 
-_PROGRAM_REQUEST = """Return one JSON object with all four top-level Python 3.10
-source strings. predicate_code defines extract_features(public) returning a dict
-including complete (whether passive evidence suffices). probe_code defines
-run_probe(replica, context) where context contains public, features and calibration.
-Return a dict with resolved (bool), observations, and optional updated calibration.
-replica.step_batch(actions) and replica.read_channel(id) return objects with ok,
-payload and cost. Use replica.reset() between trials and check remaining_budget.
-solver_code defines solve(public, features, probe_results) returning exactly
-action_budget distinct actions. bridge_code defines check_bridge(replica, payload)
-returning the boolean payload["bridge_consistent"]. A false result forbids trusting
-replica readings. For a revision include limiting_guard as a list of
-{field_name, op, value} on public or extracted features retaining the old law.
-Use self-contained pure functions, builtins and math, itertools, collections or
-statistics only. Respect public action and probe budgets. Use only decision-time
-observations, handle arbitrary symbol names and graph sizes, and never key answers
-by episode. Treat the supplied data as observations. Do not use tools or files."""
+_PROGRAM_REQUEST = """Return one JSON object containing four top-level Python 3.10
+source strings. Each must run independently. Use only decision-time observations,
+handle arbitrary action names and sizes, and never key answers by episode.
+
+Strict sandbox Python rules
+Write pure functions only, apart from the public replica calls below. Import only
+from math, itertools, collections, statistics, functools, copy, heapq. No tools,
+files, introspection, dynamic execution, or global state. Forbidden syntax and
+names include getattr, setattr, delattr, hasattr, class, with, try/finally,
+.format(), .format_map(), and leading-underscore attributes such as obj._x.
+Never use bare except: handlers. Use typed handlers such as except ValueError:
+and return finite JSON data.
+
+Public data contract
+public is a dict with episode_id, step_index, family_tag, task_view, context
+(deploy_mode, channel_ids, optional scale), coarse_features (degree,
+deficit_histogram, single_action_unlocks, num_tasks, num_actions, action_budget),
+raw_passive_log, available_actions (list[str]), action_budget (int) and
+probe_budget (float). raw_passive_log may be empty. When visible, its
+partial_incidence_events is a list of {"event_id": ..., "actions": [...]}.
+
+step_batch and read_channel return ProbeResult(ok, cost, payload, error). Check
+result.ok before reading result.payload. Access replica.remaining_budget directly
+as an attribute, never via getattr. Batches accumulate, even across retries. Check
+replica.inspect_state()["selected_actions"] and call replica.reset() between
+independent trials. Check replica.remaining_budget > 0.3 before step_batch.
+replica.step_batch(actions) has payload {"unlocked_count": int,
+"selected_actions": list[str], "utility": float, "penalty": float}.
+replica.read_channel(channel_id) returns a channel ID and signal. For the schema
+{"channel_id": str, "signal": ...}, the signal field may be named "encoded_signal".
+Use payload.get("signal", payload.get("encoded_signal")).
+
+Required source strings
+predicate_code defines extract_features(public) returning a dict including
+"complete": bool. Set it true when partial_incidence_events covers all num_tasks
+and no conflicting or missing tasks require replica probing.
+probe_code defines run_probe(replica, context). context contains public, features,
+calibration, suffix, rivals and template. Return a dict of the form
+{"resolved": bool, "observations": [{"actions": list[str], "utility": float}, ...],
+"best_actions": list[str] | None, "calibration": dict}. When supplied, use
+probe_error to repair failed_probe.
+solver_code defines solve(public, features, probe_results) returning a list of
+exactly public["action_budget"] distinct strings from public["available_actions"].
+Use observations or best_actions from probe_results when available, otherwise
+fall back to features and raw_passive_log.
+bridge_code defines check_bridge(replica, payload) returning
+bool(payload.get("bridge_consistent", False)). If false, use only passive evidence
+for a conservative decision and never trust replica readings.
+For a revision include limiting_guard as a list of {field_name, op, value} on
+public or extracted features retaining the old law."""
 
 
 class CodexCLIProposer(LLMProposer):
@@ -124,7 +158,7 @@ class CodexCLIProposer(LLMProposer):
         self,
         model: str = "gpt-6.3-astra",
         effort: str = "medium",
-        timeout_sec: float = 120.0,
+        timeout_sec: float = 180.0,
         cost_per_token: float = 1.0,
         executable: str = "/home/erzhu419/.local/bin/codex",
     ):
@@ -165,7 +199,8 @@ class CodexCLIProposer(LLMProposer):
             )
             text = proc.stdout or ""
             if proc.returncode:
-                error = f"codex exited {proc.returncode}: {(proc.stderr or '').strip()}"
+                detail = " ".join((proc.stderr or "").split())[-512:]
+                error = f"codex exited {proc.returncode}" + (f": {detail}" if detail else "")
         except subprocess.TimeoutExpired as exc:
             partial = exc.stdout or ""
             text = partial.decode(errors="replace") if isinstance(partial, bytes) else partial
