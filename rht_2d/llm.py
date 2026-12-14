@@ -91,9 +91,10 @@ def extract_json_object(text: str) -> dict:
     return result
 
 
-_PROGRAM_REQUEST = """Return one JSON object containing four top-level Python 3.10
-source strings. Each must run independently. Use only decision-time observations,
-handle arbitrary action names and sizes, and never key answers by episode.
+_PROGRAM_REQUEST = """Return one JSON object. Include all four programs unless the
+task specifies a smaller schema. Each program must be an independent top-level
+Python 3.10 source string. Use only decision-time observations, handle arbitrary
+action names and sizes, and never key answers by episode or family.
 
 Strict sandbox Python rules
 Write pure functions only, apart from the public replica calls below. Import only
@@ -143,7 +144,7 @@ Test at most 3–5 informative candidates, fewer if costs warrant. Stop as soon
 as a candidate reaches a strong utility or a public upper bound (e.g. utility
 >= 2 when max degree 2 bounds the joint gain). Never assume a fixed bound.
 
-Required source strings
+Program interfaces
 predicate_code defines extract_features(public) returning a dict including
 "complete": bool. Set it true when partial_incidence_events covers all num_tasks
 and no conflicting or missing tasks require replica probing.
@@ -151,8 +152,11 @@ probe_code defines run_probe(replica, context). context contains public, feature
 bridge_consistent, channel_ids, probe_budget (remaining), calibration, suffix,
 rivals and template. Return a dict of the form
 {"resolved": bool, "observations": [{"actions": list[str], "utility": float}, ...],
-"best_actions": list[str] | None, "calibration": dict}. When supplied, use
-probe_error to repair failed_probe.
+"best_actions": list[str] | None, "calibration": dict}. Record each measured
+batch in observations. If the best observed batch has utility > 0, set
+"resolved": true and return that batch in "best_actions" as soon as you reach
+the public upper bound or finish the 3–5 candidate budget.
+When supplied, use probe_error to repair failed_probe.
 solver_code defines solve(public, features, probe_results) returning a list of
 exactly public["action_budget"] distinct strings from public["available_actions"].
 Use observations or best_actions from probe_results when available, otherwise
@@ -267,12 +271,23 @@ class CodexCLIProposer(LLMProposer):
 
     def propose_horizontal_revision(self, failure_bundle: dict) -> dict:
         return self._request(
-            "Propose a revision retaining verified cases. Check bridge and scope before revising the law.",
+            "Propose a revision retaining verified cases. Check bridge and scope before revising the law. "
+            "When partial_incidence_events covers all num_tasks distinct tasks and deficit_histogram "
+            "is consistent with a uniform relaxation of event lengths, update both predicate_code "
+            "and solver_code. Set complete=True for consistent full coverage even under relaxation. "
+            "Infer the shift from public evidence and optimize for arbitrary action_budget k >= 2 "
+            "using the relaxed thresholds. Preserve strict conjunction when shift == 0.",
             failure_bundle,
         )
 
     def abstract_diagonal_template(self, success_trace: dict) -> dict:
-        return self._request("Abstract a reusable inquiry template, including bridge checks.", success_trace)
+        return self._request(
+            "Abstract a reusable inquiry across action vocabularies. Keep surface-independent code "
+            "unchanged where possible. Omit solver_code, actions and learned calibration values. "
+            'Return only {"template": {"strategy": "...", "surface_independent": true}, '
+            '"predicate_code": "...", "probe_code": "...", "bridge_code": "..."}.',
+            success_trace,
+        )
 
 
 _PREDICATE = '''def extract_features(public, plan=True):
@@ -336,6 +351,9 @@ _PREDICATE = '''def extract_features(public, plan=True):
         "conflicts": log.get("conflicts", []),
     }
 '''
+
+
+_PASSIVE_PREDICATE = _PREDICATE.replace("plan=True", "plan=False")
 
 
 _PROBE = '''def run_probe(public, features, replica=None):
@@ -531,7 +549,7 @@ class ScriptedProposer(LLMProposer):
     def propose_hypotheses_and_inquiries(self, context_bundle: dict) -> dict:
         return {
             **self._programs(),
-            "predicate_code": _PREDICATE.replace("plan=True", "plan=False"),
+            "predicate_code": _PASSIVE_PREDICATE,
             "hypotheses": ["Unmet prerequisites act jointly unless a lower threshold is observed."],
             "inquiries": ["Probe co-occurring actions on reset copies and compare a production sentinel."],
         }
@@ -540,8 +558,13 @@ class ScriptedProposer(LLMProposer):
         return self._programs()
 
     def propose_horizontal_revision(self, failure_bundle: dict) -> dict:
+        programs = self._programs(revise=True)
+        # A solver-only revision preserves the passive planner setting and
+        # hence the representation shared with future passive proposals.
+        if failure_bundle.get("programs", {}).get("predicate_code") == _PASSIVE_PREDICATE:
+            programs["predicate_code"] = _PASSIVE_PREDICATE
         return {
-            **self._programs(revise=True),
+            **programs,
             "limiting_guard": [{"field_name": "relaxation", "op": "==", "value": 0}],
             "revision": "Use verified thresholds and conflict locks, retaining all-required defaults.",
         }

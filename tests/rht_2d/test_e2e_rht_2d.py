@@ -12,7 +12,7 @@ from rht_2d.arenas import HyperEpisodeSpec, HyperProtoArena, HyperTask
 from rht_2d.contracts import CounterexampleRecord, EvidenceStatus, ExecutionReceipt, KleeneValue
 from rht_2d.llm import CodexCLIProposer, ScriptedProposer
 from rht_2d.sandbox import ReceiptLedger
-from rht_2d.wormholes import DiagonalInquiryTemplate
+from rht_2d.wormholes import DiagonalInquiryTemplate, HorizontalBridge
 
 
 class PublicArena:
@@ -163,6 +163,12 @@ def test_s4_limiting_case_runs_original_code_without_calls_or_probes(full):
         assert original in {r["code_digest"] for r in receipts(row, "solve")}
 
 
+def test_scripted_horizontal_solver_revision_preserves_passive_predicate(suite):
+    rows = suite[0]["arms"]["horizontal_only"]["episodes"]
+    assert any(row["revision"] == "conservative_lift" for row in rows)
+    assert len({r["code_digest"] for row in rows for r in receipts(row, "predicate")}) == 1
+
+
 @pytest.mark.parametrize("guard", [None, [{"field_name": "complete", "op": "==", "value": True}]])
 def test_verified_lift_synthesizes_a_missing_or_ineffective_guard(guard):
     class Unguarded(ScriptedProposer):
@@ -252,6 +258,153 @@ def test_s5_diagonal_reuses_method_and_recalibrates(suite, full):
     delta = phases["full_no_diag"]["cost"] - phases["full"]["cost"]
     assert report["synergy"]["delta_kappa"] == pytest.approx(delta)
     assert delta > 0 and phases["full"]["cost"] < phases["vertical_only"]["cost"]
+
+
+@pytest.mark.parametrize("valid", [True, False])
+def test_abstraction_without_metadata_is_attempted_once_per_representation(valid):
+    class NoMetadata(ScriptedProposer):
+        def abstract_diagonal_template(self, bundle):
+            programs = bundle["programs"]
+            if not valid:
+                programs["bridge_code"] = "  "
+            return programs
+
+    arena = PublicArena(HyperProtoArena.build_standard_stream())
+    engine = RHT2DEngine(arena, proposer=NoMetadata())
+    rows = [engine.run_episode(key) for key in arena.episode_ids()[:4]]
+    assert rows[0]["option_nvoi"] > 0 and rows[-1]["option_nvoi"] > 0
+    assert sum(r["calls"].count("abstract_diagonal_template") for r in rows) == 1
+    templates = [b for b in engine.graph.bridges.values() if isinstance(b, DiagonalInquiryTemplate)]
+    assert len(templates) == int(valid)
+    if valid:
+        programs = templates[0].postcondition_contract["programs"]
+        assert set(programs) == {"template", "predicate_code", "bridge_code", "probe_code"}
+        assert programs["template"] == {"source_family": rows[0]["family_tag"],
+                                        "strategy": "surface_independent_inquiry"}
+
+
+class RevisingPredicate(ScriptedProposer):
+    """Start with a strict completeness check, then supply a different feature schema."""
+
+    def invent_probe_and_predicate(self, bundle):
+        programs = super().invent_probe_and_predicate(bundle)
+        programs["predicate_code"] = programs["predicate_code"].replace(
+            '"relaxation": shift, "complete": len(edges) == n', '"complete": len(edges) == n and shift == 0')
+        programs["probe_code"] = '''def run_probe(replica, context):
+    replica.read_channel(context["channel_ids"][0])
+    return {"resolved": True, "calibration": {"ready": False}}
+'''
+        return programs
+
+    def abstract_diagonal_template(self, bundle):
+        return bundle["programs"]
+
+    def propose_horizontal_revision(self, bundle):
+        programs = super().propose_horizontal_revision(bundle)
+        for key in ("predicate_code", "probe_code"):
+            programs[key] = programs[key].replace("calibration_key", "visible_rank")
+        programs["solver_code"] = programs["solver_code"].replace(
+            'if "relaxation" in features:', 'if features["relaxation"] >= 0:')
+        return programs
+
+
+def test_lift_reextracts_committed_cases_and_transfers_only_the_upgraded_inquiry():
+    arena = PublicArena(HyperProtoArena.build_standard_stream())
+    proposer = RevisingPredicate()
+    engine = RHT2DEngine(arena, proposer=proposer)
+    ids = arena.episode_ids()
+    first = engine.run_episode(ids[0])
+    old = engine._methods[first["family_tag"]].predicate
+    version = engine.graph.representation_version
+    failed = engine.run_episode(ids[5])
+    assert failed["calls"] == ["propose_horizontal_revision"]
+    assert failed["revision"] == "conservative_lift" and failed["withdrawals"]
+    assert engine.graph.representation_version == version + 1
+    method = engine._methods[first["family_tag"]]
+    assert method.predicate is not old and method.predicate.scale_map.representation_version == version + 1
+    assert method.predicate.claim.artifact_code == method.programs["predicate_code"]
+    assert "relaxation" not in engine._cases[0].features
+    checks = receipts(failed, "predicate")
+    assert checks[0]["output"]["complete"] is False
+    assert [r["episode_id"] for r in checks[1:]] == [ids[5], ids[0]]
+    assert all(r["output"]["complete"] and r["code_digest"] == method.predicate.claim.artifact_digest
+               for r in checks[1:])
+    assert all(r["passed"] for r in receipts(failed, "replay"))
+    template, = (b for b in engine.graph.bridges.values() if isinstance(b, DiagonalInquiryTemplate))
+    inquiry = template.postcondition_contract["programs"]
+    assert set(inquiry) == {"template", "probe_code", "predicate_code", "bridge_code"}
+    revision = proposer.propose_horizontal_revision({})
+    for key in ("predicate_code", "probe_code", "bridge_code"):
+        assert inquiry[key] == method.programs[key] == revision[key]
+
+    recovered, transferred, reused, larger, hidden, partial = [
+        engine.run_episode(ids[i]) for i in (6, 15, 16, 17, 18, 19)]
+    assert transferred["diagonal_transfer"] and transferred["family_tag"] != first["family_tag"]
+    assert receipts(hidden, "canary") and receipts(hidden, "probe")
+    assert "abstract_diagonal_template" not in hidden["calls"]
+    lifted = engine.graph.nodes[recovered["solver_id"]]
+    assert lifted.scale_map.predicate_ids == (method.predicate.node_id,)
+    assert lifted.support.observed_categorical_values["representation"] == {method.predicate.claim.artifact_digest}
+    for row in (recovered, transferred, reused, larger, partial):
+        assert row["optimal"] and row["solver_id"] == lifted.node_id
+        assert row["llm_calls"] == row["probe_cost"] == 0
+    assert any(isinstance(b, HorizontalBridge) and b.source_id == lifted.node_id
+               and engine.graph.nodes[b.target_id].observation_map.channel_id == transferred["family_tag"]
+               for b in engine.graph.bridges.values())
+
+
+def test_lift_does_not_retain_a_solver_that_requires_a_removed_feature():
+    class OldSchema(RevisingPredicate):
+        def invent_probe_and_predicate(self, bundle):
+            programs = super().invent_probe_and_predicate(bundle)
+            programs["predicate_code"] = programs["predicate_code"].replace('"dependencies"', '"old_edges"')
+            programs["solver_code"] = programs["solver_code"].replace(
+                'features.get("dependencies", {})', 'features["old_edges"]')
+            return programs
+
+        def propose_horizontal_revision(self, bundle):
+            return {**super().propose_horizontal_revision(bundle), "probe_code": "pass"}
+
+    arena = PublicArena(HyperProtoArena.build_standard_stream())
+    engine = RHT2DEngine(arena, proposer=OldSchema())
+    ids = arena.episode_ids()
+    first = engine.run_episode(ids[0])
+    original_probe = engine._methods[first["family_tag"]].programs["probe_code"]
+    failed = engine.run_episode(ids[5])
+    assert failed["revision"] == "generalization_lift" and failed["withdrawals"]
+    assert engine._methods[first["family_tag"]].programs["probe_code"] == original_probe
+    assert [r["passed"] for r in receipts(failed, "replay")] == [True, True, False]
+    returned = engine.run_episode(ids[12])
+    assert returned["optimal"] and not returned["limiting_case"]
+    assert returned["llm_calls"] == returned["probe_cost"] == 0
+
+
+@pytest.mark.parametrize("failure", ["predicate", "retained"])
+def test_failed_predicate_upgrade_preserves_method_and_template(failure):
+    class InvalidRevision(RevisingPredicate):
+        def propose_horizontal_revision(self, bundle):
+            programs = super().propose_horizontal_revision(bundle)
+            if failure == "predicate":
+                programs["predicate_code"] = programs["predicate_code"].replace(
+                    "if plan and k == 2", "if shift == 0: return None\n        if plan and k == 2")
+            else:
+                programs["solver_code"] = programs["solver_code"].replace(
+                    'if features["relaxation"] >= 0:', 'if not features["relaxation"]: return []\n    if True:')
+            return programs
+
+    arena = PublicArena(HyperProtoArena.build_standard_stream())
+    engine = RHT2DEngine(arena, proposer=InvalidRevision())
+    ids = arena.episode_ids()
+    first = engine.run_episode(ids[0])
+    old = engine._methods[first["family_tag"]].predicate
+    version = engine.graph.representation_version
+    failed = engine.run_episode(ids[5])
+    assert failed["revision"] is None and not failed["withdrawals"]
+    assert not receipts(failed, "predicate" if failure == "predicate" else "replay")[-1]["passed"]
+    assert engine.graph.representation_version == version
+    assert engine._methods[first["family_tag"]].predicate is old
+    template, = (b for b in engine.graph.bridges.values() if isinstance(b, DiagonalInquiryTemplate))
+    assert template.postcondition_contract["programs"]["predicate_code"] == old.claim.artifact_code
 
 
 def test_external_payoff_and_shapley_efficiency(suite):
@@ -503,6 +656,44 @@ def test_failing_probe_retry_is_bounded_by_remaining_replica_budget(budget, atte
     assert len(receipts(row, "probe")) == row["calls"].count("invent_probe_and_predicate") == attempts
     assert row["probe_cost"] == pytest.approx(0.35 + attempts * 0.15)
     assert "probe_code" not in engine._methods["family"].programs
+
+
+@pytest.mark.parametrize(("edge", "report", "exhausted"), [
+    ("ac", True, False), ("ac", False, False), ("ac", True, True), ("bc", True, False),
+])
+def test_unresolved_final_probe_requires_a_measured_positive_batch(edge, report, exhausted):
+    class Cautious(ScriptedProposer):
+        def invent_probe_and_predicate(self, bundle):
+            programs = self.propose_hypotheses_and_inquiries(bundle)
+            if "failed_probe" not in bundle and not exhausted:
+                programs["probe_code"] = 'def run_probe(r, c): return {"resolved": False, "observations": []}'
+            else:
+                programs["probe_code"] = f'''def run_probe(replica, context):
+    actions = context["public"]["available_actions"][::2]
+    measured = replica.step_batch(actions)
+    row = {{"actions": actions, "utility": measured.payload["utility"]}}
+    return {{"resolved": False, "budget_exhausted": {exhausted}, "best_actions": actions,
+            "observations": [row] if {report} else []}}
+'''
+            return programs
+
+    spec = HyperEpisodeSpec("hidden", 0, "surface", tuple("abc"), 2, 2.0,
+                            [HyperTask("edge", frozenset(edge), 2)], hidden_edge_mask=frozenset({"edge"}))
+    arena = PublicArena(HyperProtoArena([spec]))
+    engine = RHT2DEngine(arena, mode="full_no_diag", proposer=Cautious())
+    row = engine.run_episode("hidden")
+    probes = receipts(row, "probe")
+    assert len(probes) == row["calls"].count("invent_probe_and_predicate") == (1 if exhausted else 2)
+    assert probes[-1]["output"]["resolved"] is False
+    assert row["probe_cost"] == pytest.approx(0.35 + 0.25)
+    if edge == "ac":
+        assert row["optimal"] and row["actions"] == ["a", "c"]
+        assert engine._cases[-1].probes["observations"] == [{"actions": ["a", "c"], "utility": 1.0}]
+        if not report:
+            assert probes[-1]["output"]["observations"] == []
+    else:
+        assert row["abstained"] and row["reason"] == "Unresolved after bounded inquiry"
+        assert not arena.committed
 
 
 def test_new_representation_can_commit_its_own_law_with_last_proposal():
