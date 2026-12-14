@@ -377,9 +377,35 @@ class ProofProjection:
         subjects = {target.node_id, target.claim.claim_id}
         kind = target.claim.claim_kind
         if ticket.withdrawal_kind == "bridge_isolation" or kind == ClaimKind.BRIDGE:
-            if (kind == ClaimKind.LAW
-                    or prior.kind not in {"canary", "bridge_check", "production", "replay", "solve"}
-                    or fail.kind not in {"canary", "bridge_check", "production"}):
+            controls = {"canary", "bridge_check"}
+            legacy_prior = prior.kind in {"production", "replay"} and prior.subject_id in subjects
+            if (kind != ClaimKind.BRIDGE
+                    or (prior.kind not in controls and not legacy_prior)
+                    or (pres and pres.kind not in controls | {"production", "replay"})
+                    or fail.kind not in controls | {"production"}
+                    or (new and new.kind not in {"production", "replay", "solve"})):
+                return False
+            # Bind the ledger receipts themselves, even without optional evidence_refs.
+            # The historical bridge can differ from the failed extrapolation.
+            for receipt in successes:
+                if not receipt.subject_id or receipt.subject_id in subjects:
+                    continue
+                subject = self.graph.nodes.get(self.graph.resolve(receipt.subject_id))
+                if receipt.kind in controls:
+                    if (not subject or subject.claim.claim_kind != ClaimKind.BRIDGE
+                            or subject.observation_map.channel_id != target.observation_map.channel_id):
+                        return False
+                elif not subject or subject.claim.claim_kind != ClaimKind.LAW:
+                    return False
+            # Preserve the source deployment and demonstrate recovery in the
+            # failed deployment. Solves carry an execution scope instead.
+            if (pres and prior.scope_digest and pres.scope_digest
+                    and prior.scope_digest != pres.scope_digest):
+                return False
+            if new and new.kind == "solve":
+                if fail.episode_id != new.episode_id:
+                    return False
+            elif new and fail.scope_digest and new.scope_digest and fail.scope_digest != new.scope_digest:
                 return False
             if not fail.subject_id or fail.subject_id in subjects:
                 return True

@@ -99,40 +99,62 @@ def _run_stream(
     if directory:
         directory.mkdir(parents=True, exist_ok=True)
     rows: list[dict] = []
-    pending: dict[int, dict] = {}
+    pending: dict[int, tuple[dict, list[dict], dict[str, str]]] = {}
+    provenance = {"calls": [], "code_digests": {}, "programs_by_digest": {}}
     slots = episode_slots or nullcontext()
 
-    def complete(index: int, row: dict) -> None:
+    def execute(worker: RHT2DEngine, episode_id: str) -> tuple[dict, list[dict], dict[str, str]]:
+        # A proposer may have an existing ledger. Include only this episode's
+        # attempts, including retries whose prompts differ from the original.
+        ledger = getattr(worker.proposer, "call_ledger", ())
+        start = len(ledger)
+        row = worker.run_episode(episode_id)
+        if not directory:
+            return row, [], {}
+        calls = []
+        for i, method in enumerate(row.get("calls", ()), start):
+            call = ledger[i] if i < len(ledger) else worker.proposer
+            calls.append(dict(
+                episode_id=episode_id, method=method, model=getattr(call, "model", None),
+                effort=getattr(call, "effort", None), prompt_sha256=getattr(call, "prompt_sha256", None),
+            ))
+        digests = dict.fromkeys(r["code_digest"] for r in row.get("receipts", ()))
+        return row, calls, {d: worker.programs_by_digest[d] for d in digests}
+
+    def complete(index: int, row: dict, calls: list[dict], programs: dict[str, str]) -> None:
         if progress_stream is not None:
             with _PROGRESS_LOCK:
                 print(f"seed={seed} {mode} {row['episode_id']} G_tau={row['G_tau']:.2f}"
                       f" llm_calls={row['llm_calls']}", file=progress_stream, flush=True)
-        pending[index] = row
+        pending[index] = row, calls, programs
         while len(rows) in pending:
-            ready = pending.pop(len(rows))
+            ready, attempts, sources = pending.pop(len(rows))
             rows.append(ready)
             if trace:
+                provenance["calls"].extend(attempts)
+                provenance["code_digests"][ready["episode_id"]] = list(sources)
+                provenance["programs_by_digest"].update(sources)
                 print(json.dumps(ready, ensure_ascii=False, allow_nan=False), file=trace, flush=True)
 
     with ((directory / "trace.jsonl").open("w", encoding="utf-8") if directory else nullcontext()) as trace:
         if parallel:
             episode_ids = list(arena.episode_ids())
 
-            def isolated(episode_id: str) -> dict:
+            def isolated(episode_id: str) -> tuple[dict, list[dict], dict[str, str]]:
                 with slots:
                     worker = RHT2DEngine(arena_factory(), mode=mode, proposer=proposer_factory(), seed=seed)
-                    return worker.run_episode(episode_id)
+                    return execute(worker, episode_id)
 
             workers = min(max_episode_workers, max(1, len(episode_ids)))
             with ThreadPoolExecutor(max_workers=workers) as executor:
                 futures = {executor.submit(isolated, eid): i for i, eid in enumerate(episode_ids)}
                 for future in as_completed(futures):
-                    complete(futures[future], future.result())
+                    complete(futures[future], *future.result())
         else:
             for index, episode_id in enumerate(arena.episode_ids()):
                 with slots:
-                    row = engine.run_episode(episode_id)
-                complete(index, row)
+                    result = execute(engine, episode_id)
+                complete(index, *result)
 
     summary = _summarize(rows)
     phases = {}
@@ -146,6 +168,7 @@ def _run_stream(
     if arena_name is not None:
         report["arena"] = arena_name
     if directory:
+        _write_summary(directory, provenance, "provenance.json")
         _write_summary(directory, report)
     return {**report, "episodes": rows}
 

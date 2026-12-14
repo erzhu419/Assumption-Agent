@@ -430,12 +430,12 @@ def test_scripted_five_arm_synergy_and_evolution(seed, tmp_path):
         assert rows[i]["probe_cost"] == pytest.approx(0.15)
         assert rows[i]["pre_regret"] > rows[i]["regret"] == 0
     failure = rows[5]
-    assert failure["revision"] == "conservative_lift" and failure["withdrawals"]
+    assert failure["revision"]["kind"] == "conservative_lift" and failure["withdrawals"]
     assert "propose_horizontal_revision" in failure["calls"]
     assert any(r["kind"] == "replay" and r["passed"] for r in failure["receipts"])
     assert len({row["solver_id"] for row in rows[6:9]}) == 1
     lifted = rows[8]["solver_id"]
-    assert rows[9]["revision"] == "bridge_exclusion" and rows[9]["withdrawals"]
+    assert rows[9]["revision"]["kind"] == "bridge_exclusion" and rows[9]["withdrawals"]
     for row in rows[9:12]:
         assert row["bridge_consistent"] is False and row["optimal"]
         assert any(d["classification"] == "bridge_mismatch" for d in row["diagnoses"])

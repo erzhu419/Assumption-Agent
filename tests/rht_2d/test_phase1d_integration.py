@@ -135,7 +135,7 @@ def test_six_arm_streams_billing_synergy_and_partial_comparisons(name, tmp_path)
     if name == "tx_recovery":
         rows = arms["full"]["episodes"]
         assert rows[3]["actions"] != rows[4]["actions"]
-        assert rows[5]["revision"] == "conservative_lift" and rows[5]["withdrawals"]
+        assert rows[5]["revision"]["kind"] == "conservative_lift" and rows[5]["withdrawals"]
         assert all(r["optimal"] for r in rows[6:9])
         assert rows[9]["bridge_negative_hit"] and rows[9]["diagnoses"][0]["classification"] == "bridge_mismatch"
         assert all(r["optimal"] and r["bridge_consistent"] is False for r in rows[10:12])

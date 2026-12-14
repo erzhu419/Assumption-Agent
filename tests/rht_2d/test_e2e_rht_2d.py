@@ -122,14 +122,14 @@ def test_s1_passive_recovery_calibration_and_paid_distinction(suite, full):
 def test_s2_s3_verified_revisions_confine_negative_evidence(full):
     failed = full[5]
     assert not failed["passed"]
-    assert failed["revision"] == "conservative_lift"
+    assert failed["revision"]["kind"] == "conservative_lift"
     assert "propose_horizontal_revision" in failed["calls"]
     assert failed["solver_id"] in failed["counterexamples"][0]["conflict_assumptions"]
     assert all(r["passed"] for r in full[6:9])
     lifted = full[8]["solver_id"]
     assert lifted != failed["solver_id"]
     bus = full[9:12]
-    assert any(row["revision"] == "bridge_exclusion" for row in bus)
+    assert any(row["revision"] and row["revision"]["kind"] == "bridge_exclusion" for row in bus)
     for row in bus:
         assert row["bridge_consistent"] is False and row["optimal"]
         assert any(d["classification"] == "bridge_mismatch" for d in row["diagnoses"])
@@ -166,7 +166,7 @@ def test_s4_limiting_case_runs_original_code_without_calls_or_probes(full):
 
 def test_scripted_horizontal_solver_revision_preserves_passive_predicate(suite):
     rows = suite[0]["arms"]["horizontal_only"]["episodes"]
-    assert any(row["revision"] == "conservative_lift" for row in rows)
+    assert any(row["revision"] and row["revision"]["kind"] == "conservative_lift" for row in rows)
     assert len({r["code_digest"] for row in rows for r in receipts(row, "predicate")}) == 1
 
 
@@ -185,7 +185,7 @@ def test_verified_lift_synthesizes_a_missing_or_ineffective_guard(guard):
     ids = arena.episode_ids()
     first, second, failed, recovered, returned = [engine.run_episode(ids[i]) for i in (0, 1, 5, 6, 12)]
     assert first["passed"] and second["passed"] and not failed["passed"]
-    assert failed["revision"] == "conservative_lift" and failed["withdrawals"]
+    assert failed["revision"]["kind"] == "conservative_lift" and failed["withdrawals"]
     replays = receipts(failed, "replay")
     assert len(replays) == 3 and all(r["passed"] for r in replays)
     assert recovered["passed"] and returned["passed"] and returned["limiting_case"]
@@ -223,7 +223,7 @@ def test_verified_lift_without_scalar_separator_withdraws_only_the_old_law():
     ids = arena.episode_ids()
     first, failed, returned = [engine.run_episode(ids[i]) for i in (0, 5, 12)]
     assert first["passed"] and not failed["passed"]
-    assert failed["revision"] == "generalization_lift" and failed["withdrawals"]
+    assert failed["revision"]["kind"] == "generalization_lift" and failed["withdrawals"]
     assert engine.graph.nodes[first["solver_id"]].status == EvidenceStatus.REFUTED_IN_SCOPE
     assert not any(n.limiting_case_of for n in engine.graph.nodes.values())
     assert returned["passed"] and returned["llm_calls"] == 0
@@ -234,7 +234,7 @@ def test_failed_first_trial_can_be_repaired_without_fabricating_prior_support():
     arena = PublicArena(HyperProtoArena.build_standard_stream())
     engine = RHT2DEngine(arena, mode="full_no_diag", proposer=ScriptedProposer())
     failed, recovered = [engine.run_episode(key) for key in arena.episode_ids()[5:7]]
-    assert not failed["passed"] and failed["revision"] == "generalization_lift"
+    assert not failed["passed"] and failed["revision"]["kind"] == "generalization_lift"
     assert [r["passed"] for r in receipts(failed, "replay")] == [True]
     assert not failed["withdrawals"] and not recovered["limiting_case"]
     assert engine.graph.nodes[failed["solver_id"]].status == EvidenceStatus.SUSPENDED
@@ -338,7 +338,7 @@ def test_representation_refinement_upgrades_false_incomplete_predicate_after_pai
     with patch.object(arena, "evaluate_solver_replay", wraps=arena.evaluate_solver_replay) as replay:
         paid = engine.run_episode("ep_05")
     assert first["passed"] and paid["optimal"] and paid["probe_cost"] > 0
-    assert paid["calls"] == ["propose_horizontal_revision"] and paid["revision"] == "representation_refinement"
+    assert paid["calls"] == ["propose_horizontal_revision"] and paid["revision"]["kind"] == "representation_refinement"
     assert paid["G_tau"] == pytest.approx(paid["utility"] - paid["probe_cost"] - paid["llm_cost"])
     assert not paid["counterexamples"] and not paid["withdrawals"] and not paid["diagnoses"]
     assert engine._cases[-1].features["complete"] is False and engine._cases[-1].probes["observations"]
@@ -365,7 +365,7 @@ def test_lift_reextracts_committed_cases_and_transfers_only_the_upgraded_inquiry
     version = engine.graph.representation_version
     failed = engine.run_episode(ids[5])
     assert failed["calls"] == ["propose_horizontal_revision"]
-    assert failed["revision"] == "conservative_lift" and failed["withdrawals"]
+    assert failed["revision"]["kind"] == "conservative_lift" and failed["withdrawals"]
     assert engine.graph.representation_version == version + 1
     method = engine._methods[first["family_tag"]]
     assert method.predicate is not old and method.predicate.scale_map.representation_version == version + 1
@@ -418,7 +418,7 @@ def test_lift_does_not_retain_a_solver_that_requires_a_removed_feature():
     first = engine.run_episode(ids[0])
     original_probe = engine._methods[first["family_tag"]].programs["probe_code"]
     failed = engine.run_episode(ids[5])
-    assert failed["revision"] == "generalization_lift" and failed["withdrawals"]
+    assert failed["revision"]["kind"] == "generalization_lift" and failed["withdrawals"]
     assert engine._methods[first["family_tag"]].programs["probe_code"] == original_probe
     assert [r["passed"] for r in receipts(failed, "replay")] == [True, True, False]
     returned = engine.run_episode(ids[12])
@@ -691,7 +691,7 @@ def test_partial_cached_laws_survive_when_one_law_fails_solve():
     arena = PublicArena(HyperProtoArena.build_standard_stream())
     engine = RHT2DEngine(arena, mode="full_no_diag", proposer=PairsOnly())
     assert engine.run_episode("ep_00")["passed"]
-    assert engine.run_episode("ep_05")["revision"] == "conservative_lift"
+    assert engine.run_episode("ep_05")["revision"]["kind"] == "conservative_lift"
     # Both the preserved pair solver and the general law match this mixed-arity log.
     row = engine.run_episode("ep_13")
     assert row["passed"] and not row["abstained"] and row["llm_calls"] == 0
@@ -740,7 +740,7 @@ def test_calibration_missing_ready_defaults_false_and_receives_passive_decision(
     assert canonical_sha256(method.programs["solver_code"]) == receipts(first, "solve")[0]["code_digest"]
 
     second = engine.run_episode("ep_01")
-    assert second["optimal"] and second["llm_calls"] == 0 and second["calibration"]["ready"] is True
+    assert second["optimal"] and second["llm_calls"] == 0 and second["calibration"]["ready"] is False
     cached, = receipts(second, "probe")
     assert cached["passed"] and cached["cost"] > 0 and cached["code_digest"] == retry["code_digest"]
     assert cached["output"]["calibration"]["decision"] == second["baseline_action"] == second["actions"]

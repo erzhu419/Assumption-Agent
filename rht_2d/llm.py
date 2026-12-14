@@ -12,6 +12,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass
+from hashlib import sha256
 import json
 import math
 import os
@@ -44,6 +45,7 @@ class LLMResponse:
     ok: bool
     error: str = ""
     account: str = ""
+    prompt_sha256: str = ""
 
     @property
     def estimated_tokens(self) -> int:
@@ -578,6 +580,7 @@ class CodexCLIProposer(LLMProposer):
         response = LLMResponse(
             text=text, parsed_json=parsed, model=self.model, effort=self.effort,
             latency_sec=time.monotonic() - started, prompt_chars=len(prompt),
+            prompt_sha256=sha256(prompt.encode("utf-8")).hexdigest(),
             completion_chars=len(text),
             est_cost=self.cost_per_token * _token_estimate(len(prompt), len(text)),
             ok=parsed is not None, error=error, account=alias,
@@ -759,6 +762,7 @@ _PROBE = '''def run_probe(public, features, replica=None):
             signal = replica.read_channel(cal["channel"]).payload["encoded_signal"]
             return {"decoded": order[(signal - cal["offset"]) % count], "resolved": True}
         observations = []
+        prior = {frozenset(row["actions"]): row["utility"] for row in ctx.get("prior_observations", [])}
         best = -float("inf")
         bounds = [[batch, 0, float("inf")] for batch in rivals] if rivals else features.get("bounds", [])
         capacity = None if rivals else features.get("capacities")
@@ -771,18 +775,24 @@ _PROBE = '''def run_probe(public, features, replica=None):
                 upper = min(upper, min(capacity[x] for x in batch))
             if upper <= best:
                 continue
-            if replica.remaining_budget < (0.30 if reset else 0.25):
-                return {"observations": observations, "resolved": False, "budget_exhausted": True}
-            if reset:
-                replica.reset()
-            value = replica.step_batch(batch).payload["utility"]
-            reset = True
+            # Resume in the original order, rebuilding the bounds from paid
+            # observations without resetting or measuring those batches again.
+            key = frozenset(batch)
+            if key in prior:
+                value = prior[key]
+            else:
+                if replica.remaining_budget < (0.30 if reset else 0.25):
+                    return {"observations": observations, "resolved": False, "budget_exhausted": True}
+                if reset and replica.reset().get("error") == "probe_call_trial_cap_reached":
+                    return {"observations": observations, "resolved": False, "continue_probe": True}
+                value = replica.step_batch(batch).payload["utility"]
+                reset = True
+                observations.append({"actions": batch, "utility": value})
             if capacity:
                 for x in batch:
                     capacity[x] -= value
-            observations.append({"actions": batch, "utility": value})
             best = max(best, value)
-        return {"observations": observations, "resolved": bool(observations) or features.get("complete", False),
+        return {"observations": observations, "resolved": best > -float("inf") or features.get("complete", False),
                 "singletons": public["coarse_features"].get("single_action_unlocks", {})}
 
     actions = public["available_actions"]

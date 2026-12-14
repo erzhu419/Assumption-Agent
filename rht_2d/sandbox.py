@@ -249,12 +249,21 @@ def _json_data(value: Any) -> Any:
         raise _SchemaError("Expected JSON data") from exc
 
 
+def probe_trial_limit(ordered: bool) -> int:
+    """Maximum completed trials per invocation, independent of physical prices."""
+    return 4 if ordered else 6
+
+
 class _ReplicaView:
     """Forward metered calls to the same replica. Never expose its internal state."""
 
-    def __init__(self, replica: ReplicaSandbox):
+    _CAP_ERROR = "probe_call_trial_cap_reached"
+
+    def __init__(self, replica: ReplicaSandbox, *, limit_trials: bool = True):
         self._replica = replica
         self._error = ""
+        self._limit_trials = limit_trials
+        self._trials_left = probe_trial_limit(ordered=False)
 
     def __deepcopy__(self, memo):
         return self
@@ -271,6 +280,8 @@ class _ReplicaView:
         return self._replica.remaining_budget
 
     def reset(self):
+        if not self._trials_left:
+            return {"ok": False, "cost": 0.0, "error": self._CAP_ERROR}
         return self._call(self._replica.reset)
 
     def inspect_state(self):
@@ -291,10 +302,20 @@ class _ReplicaView:
             raise
 
     def step_batch(self, actions):
+        # A refused trial is a normal stop signal with zero physical cost.
+        if not self._trials_left:
+            return ProbeResult(False, 0.0, {}, self._CAP_ERROR)
         if not isinstance(actions, (list, tuple)) or not all(isinstance(a, str) for a in actions):
             self._error = "Expected a sequence of actions"
             raise _SchemaError(self._error)
-        return self._call(self._replica.step_batch, list(actions))
+        result = self._call(self._replica.step_batch, list(actions))
+        if self._limit_trials and result.ok:
+            # Ordered replicas buffer prefixes. Only a commit completes a trial.
+            if "committed" in result.payload:
+                self._trials_left = min(self._trials_left, probe_trial_limit(ordered=True))
+            if result.payload.get("committed", True):
+                self._trials_left -= 1
+        return result
 
     def read_channel(self, channel_id):
         if not isinstance(channel_id, str):
@@ -377,14 +398,15 @@ class SafeCodeSandbox:
                                   for node in tree.body):
             raise _SchemaError(f"Missing entry point: top-level def {entrypoint}")
 
-    def preflight_probe(self, code: str, context: dict, *, episode_id: str) -> ExecutionReceipt | None:
+    def preflight_probe(self, code: str, context: dict, *, episode_id: str,
+                        scope_digest: str = "") -> ExecutionReceipt | None:
         """Receipt a rejected probe without executing any source or accessing a replica."""
         try:
             self.validate(code, entrypoint="run_probe")
         except (SyntaxError, ValueError, RecursionError, OverflowError) as exc:
             error = "schema_error" if isinstance(exc, _SchemaError) else "execution_error"
             return self._record(code, "run_probe", episode_id, canonical_sha256([context]),
-                                None, 0.0, error, _error_message(exc))
+                                None, 0.0, error, _error_message(exc), scope_digest=scope_digest)
         return None
 
     def execute(self, code: str, function_name: str, *args: Any,
@@ -412,7 +434,7 @@ class SafeCodeSandbox:
             if live:
                 if len(args) != 2:
                     raise _SchemaError("Expected replica and context")
-                view = _ReplicaView(args[0])
+                view = _ReplicaView(args[0], limit_trials=function_name == "run_probe")
                 before = view.spent_cost
                 try:
                     with _live_budget(self.timeout_s, self.max_operations) as limits:

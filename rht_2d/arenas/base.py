@@ -55,6 +55,11 @@ class ArenaSemantics(ABC):
         """Return a verified channel calibration decision, if supported."""
         return ()
 
+    def verified_decoder(self, public_view: PublicView, raw: dict,
+                         controls: dict[tuple[str, ...], dict[str, int]]) -> bool:
+        """Check a proposed decoding rule against independently measured controls."""
+        return False
+
     def bridge_query(self, public_view: PublicView) -> dict[str, Any]:
         return {}
 
@@ -223,8 +228,7 @@ class SetArenaSemantics(ArenaSemantics):
 
     def has_passive_structure(self, public_view: PublicView, extracted_features: dict[str, Any]) -> bool:
         log = public_fields(public_view)["raw_passive_log"]
-        return bool(extracted_features.get("complete")) or any(
-            log.get(key) for key in ("partial_incidence_events", "events", "dependencies"))
+        return any(log.get(key) for key in ("partial_incidence_events", "events", "dependencies"))
 
     def channel_ids(self, public_view: PublicView) -> tuple[str, ...]:
         return tuple(public_fields(public_view)["context"].get("channel_ids") or ())
@@ -251,9 +255,24 @@ class SetArenaSemantics(ArenaSemantics):
                 if (not isinstance(channel, str) or channel not in offsets
                         or raw.get("offset") != offsets[channel]):
                     return ()
-        elif "signal" not in raw or raw["signal"] not in signals.values():
+        elif type(raw.get("signal")) is not int or raw["signal"] not in signals.values():
             return ()
         return order[rank]
+
+    def verified_decoder(self, public_view: PublicView, raw: dict,
+                         controls: dict[tuple[str, ...], dict[str, int]]) -> bool:
+        channel, offset = raw.get("channel"), raw.get("offset")
+        if not isinstance(channel, str) or type(offset) is not int or len(controls) < 2:
+            return False
+        order = list(combinations(public_fields(public_view)["available_actions"], 2))
+        readings = set()
+        for winner, signals in controls.items():
+            if channel in signals:
+                signal = signals[channel]
+                if order[(signal - offset) % len(order)] != winner:
+                    return False
+                readings.add(signal)
+        return len(readings) >= 2
 
     def bridge_query(self, public_view: PublicView) -> dict[str, Any]:
         return {"invariant": "replica_matches_production"}

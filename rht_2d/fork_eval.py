@@ -140,8 +140,11 @@ def evaluate_kappa_reg_fork(
         summary = _summary(rows)
         summary["kappa_feasible_at_delta"] = summary["error_rate"] <= delta
         report[name] = summary
-    report["both_feasible"] = all(report[k]["kappa_feasible_at_delta"] for k in ("before", "after"))
-    report["delta_kappa_reg"] = report["before"]["mean_cost"] - report["after"]["mean_cost"]
+    feasible = [report[k]["kappa_feasible_at_delta"] for k in ("before", "after")]
+    report["both_feasible"] = all(feasible)
+    report["delta_kappa_reg"] = (
+        report["before"]["mean_cost"] - report["after"]["mean_cost"] if any(feasible) else None
+    )
     if engine_without_asset is not None:
         report["asset_cost_saving"] = report["without_asset"]["mean_cost"] - report["after"]["mean_cost"]
     return report
