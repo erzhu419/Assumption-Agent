@@ -243,9 +243,7 @@ partial_incidence_events is a list of {"event_id": ..., "actions": [...]}.
 
 step_batch and read_channel return ProbeResult(ok, cost, payload, error). Check
 result.ok before reading result.payload. Access replica.remaining_budget directly
-as an attribute, never via getattr. Batches accumulate, even across retries. Check
-replica.inspect_state()["selected_actions"] and call replica.reset() between
-independent trials. Check replica.remaining_budget > 0.3 before step_batch.
+as an attribute, never via getattr. Batches accumulate, even across retries.
 replica.step_batch(actions) has payload {"unlocked_count": int,
 "selected_actions": list[str], "utility": float, "penalty": float}.
 replica.read_channel(channel_id) returns a channel ID and signal. For the schema
@@ -255,21 +253,25 @@ Use payload.get("signal", payload.get("encoded_signal")).
 Probe economics
 Maximize net payoff G_tau = utility - probe_cost - llm_cost. Typical costs are
 ~0.15 for read_channel(ch), ~0.25 for step_batch(actions) and ~0.05 for reset().
-Exhaustively probing combinations(actions, k) can wipe out the entire payoff.
-Keep total probe_cost strictly below expected utility and within probe_budget.
+Stay within probe_budget and avoid exhaustive search.
 
-On a trusted replica, use cheap read_channel(ch) readings from context["channel_ids"]
-to calibrate encoded_signal against visible passive decisions. context["calibration"]
-persists within a family_tag. Return it with "ready" true only after validation
-across visible examples. When features are complete and there are no rivals,
-return "resolved": true without batch probes.
+On visible controls, read numeric channels from context["channel_ids"] on a
+trusted replica. Use a consistent candidate order. Across at least two visible
+examples with distinct winners, test whether each reading minus the winning
+candidate's index is constant, directly or modulo the candidate count. Return
+the updated context["calibration"] for reuse within the family. Set
+calibration["ready"] = True only if exactly one channel passes this test.
+When context["features"]["complete"] is true and there are no rivals, return
+"resolved": true without batch probes.
 
-Use replica.step_batch(batch) only when context["features"]["complete"] is false
-or rivals disagree. Use validated calibration to narrow candidates first. If the
-decision is still uncertain, test at most 4 distinct batches, resetting between
-trials. Stop early when observed utility reaches the public upper bound or the
-expected marginal gain no longer exceeds the ~0.30 cost of another trial.
-Infer the bound from public evidence. Never assume a fixed bound.
+When context["features"]["complete"] is false (hidden or partial log) or rivals
+disagree, use calibrated readings to narrow candidates if calibration.get("ready").
+If calibration is not ready or readings do not identify a unique optimal batch,
+ALWAYS test 3–4 distinct candidate batches via replica.step_batch(batch) instead
+of returning observations=[]. Test rivals first. Before each independent trial,
+call replica.reset() if replica.inspect_state()["selected_actions"] is non-empty.
+Stop early ONLY when a measured batch reaches the utility upper bound inferred
+from public evidence or replica.remaining_budget < 0.30. Never assume a fixed bound.
 
 Program interfaces
 predicate_code defines extract_features(public) returning a dict including

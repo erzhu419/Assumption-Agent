@@ -8,7 +8,7 @@ from unittest.mock import patch
 import pytest
 
 from rht_2d import RHT2DEngine, run_synergy_suite
-from rht_2d.arenas import HyperEpisodeSpec, HyperProtoArena, HyperTask
+from rht_2d.arenas import HyperEpisodeSpec, HyperProtoArena, HyperTask, StatefulServiceArena
 from rht_2d.contracts import CounterexampleRecord, EvidenceStatus, ExecutionReceipt, KleeneValue
 from rht_2d.llm import CodexCLIProposer, ScriptedProposer
 from rht_2d.sandbox import ReceiptLedger
@@ -757,6 +757,41 @@ def test_failing_probe_retry_is_bounded_by_remaining_replica_budget(budget, atte
     assert len(receipts(row, "probe")) == row["calls"].count("invent_probe_and_predicate") == attempts
     assert row["probe_cost"] == pytest.approx(0.35 + attempts * 0.15)
     assert "probe_code" not in engine._methods["family"].programs
+
+
+class InconclusiveProbe(ScriptedProposer):
+    def invent_probe_and_predicate(self, bundle):
+        programs = super().invent_probe_and_predicate(bundle)
+        programs["predicate_code"] = '''def extract_features(public):
+    events = public["raw_passive_log"].get("partial_incidence_events", [])
+    return {"complete": False, "dependencies": {str(e["event_id"]): e["actions"] for e in events}}
+'''
+        programs["probe_code"] = '''def run_probe(replica, context):
+    return {"resolved": False, "observations": []}
+'''
+        return programs
+
+
+def test_probe_failure_falls_back_to_passive_when_visible_log_exists():
+    for arena_type in (HyperProtoArena, StatefulServiceArena):
+        arena = PublicArena(arena_type.build_standard_stream())
+        engine = RHT2DEngine(arena, mode="full", proposer=InconclusiveProbe())
+        row = engine.run_episode("ep_00")
+        assert receipts(row, "predicate")[0]["output"]["complete"] is False
+        assert row["probe_fallback"] == "No distinguishing experiment proposed"
+        assert not row["abstained"] and row["passed"] and row["utility"] > 0
+        assert receipts(row, "solve")[0]["output"] == row["actions"]
+        assert engine._cases[-1].probes == {}
+
+
+def test_probe_failure_still_abstains_on_hidden_log():
+    for arena_type in (HyperProtoArena, StatefulServiceArena):
+        arena = PublicArena(arena_type.build_standard_stream())
+        assert arena.observe_public("ep_02").raw_passive_log == {}
+        row = RHT2DEngine(arena, mode="full", proposer=InconclusiveProbe()).run_episode("ep_02")
+        assert row["abstained"] and row["reason"] == "No distinguishing experiment proposed"
+        assert "probe_fallback" not in row
+        assert not receipts(row, "solve") and not arena.committed
 
 
 @pytest.mark.parametrize(("edge", "report", "exhausted"), [

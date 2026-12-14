@@ -809,7 +809,13 @@ class RHT2DEngine:
                 self._check_bridge(w)
             probe_first = w.frozen or not w.features.get("complete", True)
             if w.trust and probe_first:
-                self._probe(w)
+                try:
+                    self._probe(w)
+                except _Abstain as exc:
+                    if not w.has_passive_structure:
+                        raise
+                    w.probes = {}
+                    w.row["probe_fallback"] = str(exc)
             laws = self._laws(w)
         law, solve = self._choose(w, laws)
         if not w.frozen:
