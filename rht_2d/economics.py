@@ -69,6 +69,7 @@ class CostAwareController:
             raise ValueError("Invalid discount or uncertainty penalty")
         self.beta, self.gamma = beta, gamma
         self.stats: dict[OptionKey, OptionStats] = {}
+        self._failed: dict[OptionKey, dict[str, None]] = defaultdict(dict)
         self._gain_m2: dict[OptionKey, float] = defaultdict(float)
         self.utility_scale: float | None = None
         self._baseline_count = self._baseline_successes = 0
@@ -113,6 +114,13 @@ class CostAwareController:
         new_mean = stats.observed_utility_gain / stats.attempts
         self._gain_m2[key] += (delta_u - old_mean) * (delta_u - new_mean)
         stats.last_failure_digest = None if success else digest or None
+        if digest:
+            failed = self._failed[key]
+            failed.pop(digest, None)
+            if not success:
+                failed[digest] = None
+                if len(failed) > 128:
+                    del failed[next(iter(failed))]
 
     def record_downstream(self, key: OptionKey, savings: float) -> None:
         if not isfinite(savings):
@@ -138,14 +146,18 @@ class CostAwareController:
         price = (stats.observed_cost / max(1, stats.attempts) if expected_cost is None
                  else _cost(expected_cost))
         stats.opportunities += 1
-        if digest and digest == stats.last_failure_digest:
+        if digest and digest in self._failed.get(key, ()):
             return False
         p = baseline_success
-        if p is None and self._baseline_count:
-            p = self._baseline_successes / self._baseline_count
+        if p is None and self._baseline_count >= 3:
+            # Use the empirical rate once both outcomes have been observed.
+            # At either boundary use the Laplace posterior predictive instead
+            # of assigning zero probability to the unseen outcome.
+            n, wins = self._baseline_count, self._baseline_successes
+            p = wins / n if 0 < wins < n else (wins + 1) / (n + 2)
         if p is not None and not 0 <= p <= 1:
             raise ValueError("Invalid baseline probability")
-        if verified_action and p is not None and self.utility_scale is not None:
+        if verified_action and self._baseline_count >= 3 and p is not None and self.utility_scale is not None:
             if price > (1 - p) * self.utility_scale + self._reuse_value(stats):
                 return False
         # A fresh witness may require a repair even after the exploration budget.

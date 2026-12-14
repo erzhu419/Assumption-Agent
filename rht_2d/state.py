@@ -47,6 +47,8 @@ class EpistemicNode:
     limiting_case_of: str | None = None
     error_bound: float = 0.0
     credit: dict[str, float] = field(default_factory=dict)
+    proven_scopes: set[str] = field(default_factory=set)
+    scoped_failures: dict[str, EvidenceStatus] = field(default_factory=dict)
 
     @property
     def status(self) -> EvidenceStatus:
@@ -55,6 +57,22 @@ class EpistemicNode:
     @status.setter
     def status(self, value: EvidenceStatus) -> None:
         self.claim.evidence_status = value
+
+    def status_for(self, features: dict[str, Any]) -> EvidenceStatus:
+        if not self.scoped_failures:
+            return self.status
+        scope = canonical_sha256((features.get("family_tag"), features.get("deploy_mode", "")))
+        return self.scoped_failures.get(scope, self.status)
+
+    def invalidate(self, scope: str, status: EvidenceStatus) -> EvidenceStatus:
+        """An extrapolation can fail while the source law remains grounded."""
+        if scope and self.claim.claim_kind == ClaimKind.LAW and self.proven_scopes - {scope}:
+            if self.scoped_failures.get(scope) != EvidenceStatus.REFUTED_IN_SCOPE:
+                self.scoped_failures[scope] = status
+            return self.scoped_failures[scope]
+        if self.status != EvidenceStatus.REFUTED_IN_SCOPE:
+            self.status = status
+        return self.status
 
     @property
     def version(self) -> int:
@@ -71,7 +89,7 @@ class EpistemicNode:
 
     def active(self, features: dict[str, Any], representation: int, protocol: int) -> bool:
         return (
-            self.status not in (EvidenceStatus.SUSPENDED, EvidenceStatus.REFUTED_IN_SCOPE)
+            self.status_for(features) not in (EvidenceStatus.SUSPENDED, EvidenceStatus.REFUTED_IN_SCOPE)
             and self.scale_map.representation_version == representation
             and self.observation_map.protocol_version == protocol
             and self.guard.evaluate(features) == KleeneValue.TRUE
@@ -367,13 +385,35 @@ class ProofProjection:
     def is_mismatch(self, receipt_id: str | None) -> bool:
         return self._evidence_receipt(receipt_id, passed=False) is not None
 
+    def _scored_ref(self, receipt: ExecutionReceipt) -> EvidenceRef | None:
+        """Authenticate a scored law execution at its original version, even after a lift."""
+        node = self.graph.nodes.get(self.graph.resolve(receipt.subject_id))
+        if (not node or node.claim.claim_kind != ClaimKind.LAW
+                or not node.claim.artifact_code or receipt.code_digest != node.claim.artifact_digest
+                or receipt.code_digest != canonical_sha256(node.claim.artifact_code)):
+            return None
+        result = receipt.output
+        if (not isinstance(result, dict) or result.get("episode_id") != receipt.episode_id
+                or result.get("passed") is not receipt.passed
+                or type(result.get("utility")) not in (int, float) or result["utility"] != receipt.utility
+                or (receipt.kind == "replay" and result.get("error_kind") != receipt.error_kind)):
+            return None
+        # The host freezes these bindings when it executes the artifact. Current
+        # graph versions cannot reconstruct a missing historical reference.
+        recorded = self.graph.evidence_refs.get(receipt.receipt_id)
+        if (not isinstance(recorded, EvidenceRef) or type(recorded.rep_version) is not int
+                or type(recorded.protocol_version) is not int or recorded != EvidenceRef(
+                    receipt.receipt_id, receipt.kind, receipt.subject_id, receipt.code_digest,
+                    receipt.episode_id, receipt.scope_digest, recorded.rep_version, recorded.protocol_version)):
+            return None
+        return recorded
+
     def suspend(self, node_id: str, rho_fail: str | None) -> EvidenceStatus:
-        if not self.is_mismatch(rho_fail):
+        failed = self._evidence_receipt(rho_fail, passed=False)
+        if failed is None:
             raise ValueError("Suspension requires a verified scientific mismatch")
         node = self.graph.nodes[self.graph.resolve(node_id)]
-        if node.status != EvidenceStatus.REFUTED_IN_SCOPE:
-            node.status = EvidenceStatus.SUSPENDED
-        return node.status
+        return node.invalidate(failed.scope_digest, EvidenceStatus.SUSPENDED)
 
     def _valid_evidence(self, ticket: WithdrawalReceipt) -> bool:
         target = self.graph.nodes.get(ticket.target_node_id)
@@ -403,6 +443,11 @@ class ProofProjection:
         kind = target.claim.claim_kind
         if ticket.withdrawal_kind == "bridge_isolation":
             controls = {"canary", "bridge_check"}
+            if target.claim.artifact_code and any(
+                r.kind in {"production", "replay"} and self._scored_ref(r) is None
+                for r in (fail, *successes)
+            ):
+                return False
             legacy_prior = prior.kind in {"production", "replay"} and prior.subject_id in subjects
             if (kind != ClaimKind.BRIDGE
                     or (prior.kind not in controls and not legacy_prior)
@@ -478,16 +523,20 @@ class ProofProjection:
                 and all(r.kind == "replay" and not r.subject_id and not r.scope_digest
                         for r in receipts.values())):
             return True
-        expected = {}
+        if (self.graph.resolve(pres.subject_id) == target.node_id
+                or not isinstance(ticket.evidence_refs, dict) or ticket.evidence_refs.keys() != receipts.keys()):
+            return False
         for role, receipt in receipts.items():
-            recorded = self.graph.evidence_refs.get(receipt.receipt_id)
-            expected[role] = asdict(EvidenceRef(
-                receipt.receipt_id, receipt.kind, receipt.subject_id, receipt.code_digest,
-                receipt.episode_id, receipt.scope_digest,
-                recorded.rep_version if recorded else self.graph.representation_version,
-                recorded.protocol_version if recorded else self.graph.observation_protocol_version,
-            ))
-        return ticket.evidence_refs == expected
+            if role in ("prior", "fail") and receipt.code_digest != target.claim.artifact_digest:
+                return False
+            recorded = self._scored_ref(receipt)
+            supplied = ticket.evidence_refs[role]
+            if (not recorded or not isinstance(supplied, dict)
+                    or type(supplied.get("rep_version")) is not int
+                    or type(supplied.get("protocol_version")) is not int
+                    or supplied != asdict(recorded)):
+                return False
+        return True
 
     def verify_withdrawal(self, ticket: WithdrawalReceipt) -> bool:
         """A partial ticket can suspend a node but cannot certify a completed withdrawal."""
@@ -498,11 +547,12 @@ class ProofProjection:
             raise ValueError("Invalid withdrawal evidence")
         node = self.graph.nodes[ticket.target_node_id]
         if ticket.rho_new is None:
-            self.suspend(node.node_id, ticket.rho_fail)
+            status = self.suspend(node.node_id, ticket.rho_fail)
         else:
-            node.status = EvidenceStatus.REFUTED_IN_SCOPE
+            failed = self.graph.ledger.get(ticket.rho_fail)
+            status = node.invalidate(failed.scope_digest, EvidenceStatus.REFUTED_IN_SCOPE)
         self.graph.withdrawals[ticket.ticket_id] = deepcopy(ticket)
-        return node.status
+        return status
 
 
 class InquiryProjection:

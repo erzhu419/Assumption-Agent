@@ -220,6 +220,7 @@ class PendingInquiryUpgrade:
     evidence_refs: tuple[str, ...]
     scope_digest: str
     attempts: int = 0
+    evidence_signature: str = ""
 
 
 @dataclass(frozen=True)

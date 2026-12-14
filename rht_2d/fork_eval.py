@@ -12,7 +12,6 @@ import threading
 from .contracts import InteractiveArena
 from .engine import RHT2DEngine
 from .llm import CodexCLIProposer
-from .wormholes import DiagonalInquiryTemplate
 
 
 def _snapshot(engine: RHT2DEngine) -> RHT2DEngine:
@@ -195,10 +194,10 @@ def _diagonal_cell(source, target, ids, visible, priority, *, sham=False) -> dic
     branch = _snapshot(source)
     branch.arena = deepcopy(target)
     branch.template_visible = visible
+    branch.template_metadata_visible = visible and not sham
     branch.transferred_priority = priority
-    packages = [b.postcondition_contract.get("programs", {}) for b in branch.graph.bridges.values()
-                if isinstance(b, DiagonalInquiryTemplate) and b.active]
-    if sham:
+    packages = [p for p in branch.template_programs() if "template" in p]
+    if not branch.template_metadata_visible:
         for programs in packages:
             programs["template"] = {}
 
@@ -207,8 +206,14 @@ def _diagonal_cell(source, target, ids, visible, priority, *, sham=False) -> dic
         branch.sandbox.template_trace_type = _trace_template_reads(flags)
     has_template = visible and any(p.get("template") for p in packages)
     rows = [branch.run_episode(eid) for eid in ids]
-    invoked = any(r["diagonal_transfer"] and any(t["kind"] == "predicate" for t in r["receipts"])
+    invoked = any((r["diagonal_transfer"] or r.get("cached_transfer"))
+                  and any(t["kind"] == "predicate" for t in r["receipts"])
                   for r in rows)
+    # Fresh package interventions historically report attempted lookups,
+    # including missing keys. For a cached dispatch distinguish an empty
+    # mapping lookup from consumption of the copied metadata.
+    lookup = invoked and flags["read_template_fields"]
+    fresh = any(r["diagonal_transfer"] for r in rows)
     changed = any(r.get("priority_changed_order", False) for r in rows)
     resynthesis = {"propose_hypotheses_and_inquiries", "invent_probe_and_predicate",
                    "propose_horizontal_revision"}
@@ -216,7 +221,9 @@ def _diagonal_cell(source, target, ids, visible, priority, *, sham=False) -> dic
         template_visible=visible, transferred_priority=priority, sham=sham,
         transfers=sum(r["diagonal_transfer"] for r in rows),
         has_template=has_template, invoked_transfer_program=invoked,
-        read_template_fields=invoked and flags["read_template_fields"], priority_changed_order=changed,
+        read_template_fields=lookup and (has_template or fresh),
+        template_lookup_attempted=lookup, read_template_metadata=lookup and has_template,
+        priority_changed_order=changed,
         resynthesized=any(resynthesis.intersection(r["calls"]) for r in rows),
         effective_intervention=invoked or changed, **_summary(rows),
     )

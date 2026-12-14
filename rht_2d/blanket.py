@@ -219,6 +219,7 @@ class RevisionBlanket2D:
 
     def compute(
         self, edited: Iterable[str], before: _Snapshot, features: dict[str, Any] | None = None,
+        *, symptom: str | None = None,
     ) -> BlanketSets:
         """Verify past a changed edge only. Inspect the stopped frontier and co-inputs."""
         after = self.snapshot(features)
@@ -243,7 +244,14 @@ class RevisionBlanket2D:
                 ):
                     verify.add(z)
                     pending.append(z)
-        causal = edit.union(*(self.graph.causal.blanket(uid) for uid in edit))
+        if symptom is None:
+            causal = edit.union(*(self.graph.causal.blanket(uid) for uid in edit))
+        else:
+            # A shared artifact may have thousands of other uses. Walk back
+            # from this failure to its inputs and their measurement sources,
+            # retaining complete historical links in the graph for other uses.
+            parents = self.graph.causal.parents(symptom)
+            causal = edit.union({symptom}, parents, *(self.graph.causal.parents(p) for p in parents))
         return BlanketSets(edit, frozenset(verify), frozenset(inspect), causal)
 
 
