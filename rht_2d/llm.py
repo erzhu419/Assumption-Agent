@@ -179,7 +179,7 @@ class CodexCLIProposer(LLMProposer):
         self,
         model: str = "gpt-6.3-astra",
         effort: str = "medium",
-        timeout_sec: float = 180.0,
+        timeout_sec: float = 300.0,
         cost_per_token: float = 1.0,
         executable: str = "/home/erzhu419/.local/bin/codex",
     ):

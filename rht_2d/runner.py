@@ -124,6 +124,7 @@ def main() -> None:
     parser.add_argument("--mode", choices=("scripted", "live"), default="scripted")
     parser.add_argument("--model", default="gpt-6.3-astra")
     parser.add_argument("--effort", default="medium")
+    parser.add_argument("--timeout", type=float, default=300.0)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--arms", default=",".join(MODES), help="Comma-separated arms to run")
     parser.add_argument("--output-dir", type=Path)
@@ -132,7 +133,7 @@ def main() -> None:
     if len(set(modes)) != len(modes) or not set(modes) <= set(MODES):
         parser.error(f"--arms must contain distinct names from {', '.join(MODES)}")
     factory = ScriptedProposer if args.mode == "scripted" else partial(
-        CodexCLIProposer, model=args.model, effort=args.effort,
+        CodexCLIProposer, model=args.model, effort=args.effort, timeout_sec=args.timeout,
     )
     result = _run_arms(modes, args.seed, factory, args.output_dir)
     print(f"RHT-2D  {args.mode}  seed={args.seed}")

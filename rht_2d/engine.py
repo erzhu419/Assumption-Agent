@@ -73,6 +73,7 @@ class _Method:
     probe: EpistemicNode | None = None
     suffix: tuple = ()
     probe_error: str = ""
+    calibration_attempts: int = 0
 
 
 _Failure = tuple[EpistemicNode, ExecutionReceipt, BlanketSets]
@@ -197,11 +198,24 @@ class RHT2DEngine:
         self.credit.freeze_baseline(w.eid, estimate)
         w.frozen = True
 
+    def _compact_for_prompt(self, obj: Any, max_list: int = 12) -> Any:
+        if isinstance(obj, list):
+            if len(obj) > max_list:
+                return [*[self._compact_for_prompt(x, max_list) for x in obj[:max_list]],
+                        f"...({len(obj) - max_list} more)"]
+            return [self._compact_for_prompt(x, max_list) for x in obj]
+        if isinstance(obj, dict):
+            return {k: (v if str(k).endswith("_code") else self._compact_for_prompt(v, max_list))
+                    for k, v in obj.items()}
+        return obj
+
     def _propose(self, w: _Window, method: str, **context) -> dict:
         left = w.llm_remaining
         if left <= 0:
             return {}
         bundle = {"public": w.public, "remaining_llm_calls": left, **context}
+        if not isinstance(self.proposer, ScriptedProposer):
+            bundle = {k: (v if k == "public" else self._compact_for_prompt(v)) for k, v in bundle.items()}
         before = getattr(self.proposer, "call_count", 0)
         try:
             proposal = getattr(self.proposer, method)(deepcopy(bundle))
@@ -434,8 +448,9 @@ class RHT2DEngine:
         if optional_calibration:
             if not w.trust or not channels or "read_channel" not in code:
                 return
-            if calibration and calibration.get("ready", True):
+            if (calibration and calibration.get("ready", True)) or method.calibration_attempts >= 2:
                 return
+            method.calibration_attempts += 1
         if not w.frozen:
             self._freeze(w)
         replica = self.arena.open_replica(w.eid)
