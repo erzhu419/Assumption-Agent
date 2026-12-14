@@ -56,6 +56,16 @@ def external_advantage(actual_payoff: float, baseline_payoff: float) -> float:
     return actual_payoff - baseline_payoff
 
 
+def compute_paired_advantage(
+    actual_utility: float, actual_cost: float, baseline_utility: float, baseline_cost: float = 0.0,
+) -> float:
+    """Compare actual and frozen actions scored on the same episode, net of each policy's costs."""
+    return external_advantage(
+        actual_utility - _nonnegative(actual_cost),
+        baseline_utility - _nonnegative(baseline_cost),
+    )
+
+
 def evaluate_option_nvoi(pre_value: float, post_value: float, step_costs: Iterable[float]) -> float:
     """Net information value of an entire experiment at one decision instant."""
     return post_value - pre_value - math.fsum(_nonnegative(c) for c in step_costs)
@@ -316,9 +326,18 @@ class CreditLedger2D:
         family: str | None = None,
         detector_id: str | None = None,
         detector_diagnostic_score: float | None = None,
+        baseline_true_utility: float | None = None,
     ) -> WindowCredit:
+        """Use a paired score for the frozen, zero-cost action when available.
+
+        The pre-proposal estimate stays frozen even when the scorer can
+        evaluate that action on the committed episode.
+        """
         if window_id not in self._baselines or window_id in self._settled:
             raise ValueError("settlement requires an open window with a frozen baseline")
+        baseline = self._baselines[window_id] if baseline_true_utility is None else baseline_true_utility
+        if not math.isfinite(baseline):
+            raise ValueError("baseline payoff must be finite")
         if not math.isfinite(actual_payoff):
             raise ValueError("actual payoff must be finite")
         if detector_diagnostic_score is not None:
@@ -326,7 +345,7 @@ class CreditLedger2D:
                 raise ValueError("diagnostic feedback needs a detector and a finite score")
         self._counts[regime] += 1
         record = WindowCredit(
-            window_id, self._baselines[window_id], actual_payoff, action, family,
+            window_id, baseline, actual_payoff, action, family,
             regime, self._counts[regime], detector_id, detector_diagnostic_score,
         )
         self._settled[window_id] = record
@@ -407,11 +426,13 @@ def compute_distinguish_cost_delta(kappa_before: float, kappa_after: float) -> d
 
 
 def compute_synergy_metrics(
-    f00: float, f10: float, f01: float, f11: float, f11_local: float,
+    f00: float, f10: float, f01: float, f11: float, f11_local: float | None = None,
     *, kappa_before: float | None = None, kappa_after: float | None = None,
 ) -> dict[str, Any]:
     """Track 1 summary. Kappa requires paired experiment costs in addition to payoffs."""
     metrics = compute_dual_axis_synergy(f00, f10, f01, f11, f11_local)
+    if f11_local is not None:
+        metrics["I_local"] = f11_local - f10 - f01 + f00
     if kappa_before is not None and kappa_after is not None:
         metrics.update(compute_distinguish_cost_delta(kappa_before, kappa_after))
     elif kappa_before is not None or kappa_after is not None:

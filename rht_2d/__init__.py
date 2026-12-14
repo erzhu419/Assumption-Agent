@@ -1,14 +1,22 @@
 """2D Recursive Hegel Machine (RHT-2D) package."""
 
 from rht_2d.contracts import (
+    ArtifactHealth,
+    ArtifactHealthState,
+    ArtifactIncident,
+    ArtifactKey,
+    CalCertificate,
     ClaimContract,
     ClaimKind,
     CommutativityStatus,
     CounterexampleRecord,
+    DecisionProof,
     EpisodeOutcome,
     EpisodePublicView,
+    EvidenceRef,
     EvidenceStatus,
     ExecutionReceipt,
+    ExecutionScope,
     GuardClause,
     InteractiveArena,
     KleeneGuard,
@@ -26,16 +34,26 @@ from rht_2d.contracts import (
     canonical_json,
     canonical_sha256,
 )
+from rht_2d.health import ArtifactHealthRegistry
 
 __all__ = [
+    "ArtifactHealth",
+    "ArtifactHealthRegistry",
+    "ArtifactHealthState",
+    "ArtifactIncident",
+    "ArtifactKey",
+    "CalCertificate",
     "ClaimContract",
     "ClaimKind",
     "CommutativityStatus",
     "CounterexampleRecord",
+    "DecisionProof",
     "EpisodeOutcome",
     "EpisodePublicView",
+    "EvidenceRef",
     "EvidenceStatus",
     "ExecutionReceipt",
+    "ExecutionScope",
     "GuardClause",
     "InteractiveArena",
     "KleeneGuard",
@@ -54,6 +72,7 @@ __all__ = [
     "canonical_sha256",
     "CodexAccountPool",
     "RHT2DEngine",
+    "run_ablation_suite",
     "run_stream",
     "run_synergy_suite",
 ]
@@ -67,7 +86,7 @@ def __getattr__(name):
     if name == "RHT2DEngine":
         from .engine import RHT2DEngine
         return RHT2DEngine
-    if name in ("run_stream", "run_synergy_suite"):
+    if name in ("run_ablation_suite", "run_stream", "run_synergy_suite"):
         from . import runner
         return getattr(runner, name)
     raise AttributeError(name)

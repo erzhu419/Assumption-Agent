@@ -28,7 +28,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, replace
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Callable
 from uuid import uuid4
 
 from .contracts import ExecutionReceipt, ProbeResult, ReplicaSandbox, canonical_sha256
@@ -388,11 +388,15 @@ class SafeCodeSandbox:
         return None
 
     def execute(self, code: str, function_name: str, *args: Any,
-                episode_id: str = "", expected: Any = _UNSET) -> tuple[ExecutionReceipt, Any]:
+                episode_id: str = "", expected: Any = _UNSET, subject_id: str = "",
+                scope_digest: str = "", validate_actions: bool = False,
+                normalize_output: Callable[[dict], dict] | None = None) -> tuple[ExecutionReceipt, Any]:
         """Pass positional arguments matching the entry point, replica first for live calls.
 
         A failed bridge prediction or a discrepancy with an external expected
         value counts as a scientific mismatch only after a valid execution.
+        The host may require legal solver actions or normalize a probe payload
+        before the receipt enters the append-only ledger.
         """
         result = None
         cost = 0.0
@@ -417,10 +421,23 @@ class SafeCodeSandbox:
                     cost = view.spent_cost - before
                 if view._error:
                     error, result, detail = "execution_error", None, view._error
+                elif function_name == "run_probe" and normalize_output is not None:
+                    payload = result.payload if isinstance(result, ProbeResult) else result
+                    payload = _json_data(normalize_output(payload))
+                    if not isinstance(payload, dict):
+                        raise _SchemaError("Expected a dictionary")
+                    result = replace(result, payload=payload) if isinstance(result, ProbeResult) else payload
             else:
                 if len(inputs) != (3 if function_name == "solve" else 1):
                     raise _SchemaError("Wrong argument count")
                 error, result, detail = _pure_call(code, function_name, inputs, self.timeout_s)
+                if function_name == "solve" and validate_actions and error == "none":
+                    public = inputs[0]
+                    actions = set(result)
+                    if (len(result) != public.get("action_budget") or len(actions) != len(result)
+                            or not actions.issubset(public.get("available_actions", ()))):
+                        # Keep the returned action list as diagnostic evidence.
+                        error, detail = "schema_error", "Solver did not produce a legal action"
             if error == "none":
                 if function_name == "check_bridge" and result is False:
                     error = "scientific_mismatch"
@@ -432,17 +449,21 @@ class SafeCodeSandbox:
             error = "schema_error" if isinstance(exc, _SchemaError) else "execution_error"
             result, detail = None, _error_message(exc)
 
-        receipt = self._record(code, function_name, episode_id, input_digest, result, cost, error, detail)
+        receipt = self._record(code, function_name, episode_id, input_digest, result, cost, error, detail,
+                               subject_id=subject_id, scope_digest=scope_digest)
         return receipt, result
 
     def _record(self, code: str, function_name: str, episode_id: str, input_digest: str,
-                result: Any, cost: float, error: str, detail: str) -> ExecutionReceipt:
+                result: Any, cost: float, error: str, detail: str, *,
+                subject_id: str = "", scope_digest: str = "") -> ExecutionReceipt:
         receipt = ExecutionReceipt(
             receipt_id=uuid4().hex, kind=_KINDS.get(function_name, function_name),
             episode_id=episode_id, input_digest=input_digest, code_digest=canonical_sha256(code),
             passed=error == "none", utility=0.0, cost=cost, error_kind=error,
+            error_detail="" if error == "none" else detail or error,
+            subject_id=subject_id, scope_digest=scope_digest,
             output=asdict(result) if isinstance(result, ProbeResult) else copy.deepcopy(result),
         )
         self.ledger.append(receipt)
-        self.last_error = "" if receipt.passed else detail or error
+        self.last_error = receipt.error_detail
         return receipt

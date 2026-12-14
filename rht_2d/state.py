@@ -14,6 +14,7 @@ from .contracts import (
     ClaimKind,
     CounterexampleRecord,
     EvidenceStatus,
+    ExecutionReceipt,
     GuardClause,
     KleeneGuard,
     KleeneValue,
@@ -276,7 +277,7 @@ class ProofProjection:
         for key in roots:
             label = g.axioms.get(key)
             if label is None:
-                if not self._successful_receipt(key):
+                if self._evidence_receipt(key, passed=True) is None:
                     continue
                 label = ProofLabel(frozenset({key}), PermissionTier.VALIDATED_PRUNING, 0.0)
             pending.append((key, label))
@@ -329,15 +330,17 @@ class ProofProjection:
         return any(p.permission_tier >= permission and (tolerance is None or p.error_bound <= tolerance)
                    for p in proofs)
 
-    def is_mismatch(self, receipt_id: str | None) -> bool:
+    def _evidence_receipt(self, receipt_id: str | None, *, passed: bool) -> ExecutionReceipt | None:
+        """Resolve an exact receipt ID to either a success or a scientific mismatch."""
         receipt = self.graph.ledger.get(receipt_id) if receipt_id else None
-        return bool(receipt and receipt.receipt_id == receipt_id and receipt.passed is False
-                    and receipt.error_kind == "scientific_mismatch")
+        error = "none" if passed else "scientific_mismatch"
+        if (receipt and receipt.receipt_id == receipt_id and receipt.passed is passed
+                and receipt.error_kind == error):
+            return receipt
+        return None
 
-    def _successful_receipt(self, receipt_id: str) -> bool:
-        receipt = self.graph.ledger.get(receipt_id)
-        return bool(receipt and receipt.receipt_id == receipt_id and receipt.passed is True
-                    and receipt.error_kind == "none")
+    def is_mismatch(self, receipt_id: str | None) -> bool:
+        return self._evidence_receipt(receipt_id, passed=False) is not None
 
     def suspend(self, node_id: str, rho_fail: str | None) -> EvidenceStatus:
         if not self.is_mismatch(rho_fail):
@@ -348,26 +351,69 @@ class ProofProjection:
         return node.status
 
     def _valid_evidence(self, ticket: WithdrawalReceipt) -> bool:
-        if (not ticket.ticket_id or ticket.target_node_id not in self.graph.nodes
-                or not self.is_mismatch(ticket.rho_fail)):
+        target = self.graph.nodes.get(ticket.target_node_id)
+        if (not ticket.ticket_id or target is None
+                or ticket.withdrawal_kind not in {"law_replacement", "bridge_isolation"}):
             return False
         previous = self.graph.withdrawals.get(ticket.ticket_id)
         if previous and previous != ticket and (
             previous.rho_new is not None or previous.target_node_id != ticket.target_node_id
+            or previous.withdrawal_kind != ticket.withdrawal_kind
             or previous.rho_prior != ticket.rho_prior or previous.rho_fail != ticket.rho_fail
             or previous.rho_pres not in (None, ticket.rho_pres)
         ):
             return False
-        successful = [ticket.rho_prior]
-        if ticket.rho_pres is not None:
-            successful.append(ticket.rho_pres)
-        if ticket.rho_new is not None:
-            if ticket.rho_pres is None:
-                return False
-            successful.append(ticket.rho_new)
-        if len({ticket.rho_fail, *successful}) != 1 + len(successful):
+        prior = self._evidence_receipt(ticket.rho_prior, passed=True)
+        pres = self._evidence_receipt(ticket.rho_pres, passed=True)
+        fail = self._evidence_receipt(ticket.rho_fail, passed=False)
+        new = self._evidence_receipt(ticket.rho_new, passed=True)
+        if (prior is None or fail is None or (ticket.rho_pres is not None and pres is None)
+                or (ticket.rho_new is not None and (new is None or pres is None))):
             return False
-        return all(self._successful_receipt(key) for key in successful)
+        successes = [r for r in (prior, pres, new) if r is not None]
+        if len({r.receipt_id for r in (fail, *successes)}) != 1 + len(successes):
+            return False
+
+        subjects = {target.node_id, target.claim.claim_id}
+        kind = target.claim.claim_kind
+        if ticket.withdrawal_kind == "bridge_isolation" or kind == ClaimKind.BRIDGE:
+            if (kind == ClaimKind.LAW
+                    or prior.kind not in {"canary", "bridge_check", "production", "replay", "solve"}
+                    or fail.kind not in {"canary", "bridge_check", "production"}):
+                return False
+            if not fail.subject_id or fail.subject_id in subjects:
+                return True
+            # Production names the deployed law. Only a graph witness linking that
+            # failure to this bridge can justify isolation in the recovery scope.
+            if (fail.kind != "production" or not fail.scope_digest or new is None
+                    or fail.scope_digest != new.scope_digest):
+                return False
+            return any(
+                record.witness.get("receipt_id") == fail.receipt_id
+                and subjects.intersection(record.conflict_assumptions)
+                for record in self.graph._counterexamples.values()
+            )
+
+        if kind != ClaimKind.LAW:
+            return True
+        if any(r.kind == "predicate" for r in successes):
+            return False
+        if fail.subject_id and fail.subject_id not in subjects:
+            return False
+        if (prior.subject_id and prior.subject_id not in subjects
+                and not any(prior.receipt_id in group for group in target.justifications)):
+            return False
+        # A replacement must preserve the historical sample and repair the
+        # failed sample. Legacy receipts may carry no subject bindings.
+        for original, replay in ((prior, pres), (fail, new)):
+            if (replay and (original.subject_id or replay.subject_id)
+                    and original.episode_id != replay.episode_id):
+                return False
+        if (pres and new and pres.kind == new.kind == "replay"
+                and pres.code_digest and new.code_digest and pres.code_digest != new.code_digest
+                and any(r.subject_id for r in (prior, pres, fail, new))):
+            return False
+        return True
 
     def verify_withdrawal(self, ticket: WithdrawalReceipt) -> bool:
         """A partial ticket can suspend a node but cannot certify a completed withdrawal."""
@@ -381,7 +427,7 @@ class ProofProjection:
             self.suspend(node.node_id, ticket.rho_fail)
         else:
             node.status = EvidenceStatus.REFUTED_IN_SCOPE
-        self.graph.withdrawals[ticket.ticket_id] = ticket
+        self.graph.withdrawals[ticket.ticket_id] = deepcopy(ticket)
         return node.status
 
 

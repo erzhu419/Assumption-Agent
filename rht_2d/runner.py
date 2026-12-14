@@ -32,6 +32,8 @@ _PHASES = {"S1": (0, 5), "S2": (5, 9), "S3": (9, 12), "S4": (12, 15), "S5": (15,
 _STATELESS = ("flat_base", "vertical_only")
 _ARM_METRICS = ("utility", "optimal_rate", "probe_cost", "llm_calls", "G_tau", "S5_cost")
 _SYNERGY_METRICS = ("I_VH", "phi_V", "phi_H", "delta_D", "delta_kappa")
+_SYNERGY_COMPONENTS = ("I_local", "I_U", "I_cost_savings")
+_S4_RATES = ("R0", "R00")
 _PROGRESS_LOCK = threading.Lock()
 
 
@@ -45,6 +47,15 @@ def _summarize(rows: list[dict]) -> dict:
         "abstentions": sum(row["abstained"] for row in rows),
         "llm_calls": sum(row["llm_calls"] for row in rows),
         "cost": totals["probe_cost"] + totals["llm_cost"],
+    }
+
+
+def _s4_rates(rows: list[dict]) -> dict[str, float]:
+    """Use every scheduled return episode in the denominator, including abstentions."""
+    optimal_without_calls = [row for row in rows if row["optimal"] and row["llm_calls"] == 0]
+    return {
+        "R0": len(optimal_without_calls) / len(rows),
+        "R00": sum(row["probe_cost"] == 0 for row in optimal_without_calls) / len(rows),
     }
 
 
@@ -121,10 +132,15 @@ def _run_stream(
                     row = engine.run_episode(episode_id)
                 complete(index, row)
 
+    summary = _summarize(rows)
     phases = {}
     if len(rows) == _PHASES["S5"][1]:
         phases = {name: _summarize(rows[start:end]) for name, (start, end) in _PHASES.items()}
-    report = {"mode": mode, "seed": seed, "summary": _summarize(rows), "phases": phases}
+        start, end = _PHASES["S4"]
+        rates = _s4_rates(rows[start:end])
+        phases["S4"].update(rates)
+        summary.update(rates, C_S5=phases["S5"]["cost"])
+    report = {"mode": mode, "seed": seed, "summary": summary, "phases": phases}
     if arena_name is not None:
         report["arena"] = arena_name
     if directory:
@@ -136,9 +152,13 @@ run_stream = run_episode_stream
 
 
 def _synergy(arms: dict) -> dict:
-    """Use stream totals for F and realized S5 probe plus LLM spend for kappa."""
+    """Use stream totals for F. Legacy kappa_S5 denotes realized S5 expenditure."""
+    def interaction(key: str) -> float:
+        values = {mode: run["summary"][key] for mode, run in arms.items()}
+        return values["full"] - values["vertical_only"] - values["horizontal_only"] + values["flat_base"]
+
     payoffs = {mode: run["summary"]["G_tau"] for mode, run in arms.items()}
-    kappa = {mode: arms[mode]["phases"]["S5"]["cost"]
+    costs = {mode: arms[mode]["phases"]["S5"]["cost"]
              for mode in ("full", "full_no_diag", "vertical_only")}
     scores = {
         "F00": payoffs["flat_base"], "F10": payoffs["vertical_only"],
@@ -147,11 +167,15 @@ def _synergy(arms: dict) -> dict:
     }
     metrics = compute_synergy_metrics(
         scores["F00"], scores["F10"], scores["F01"], scores["F11"], scores["F11_local"],
-        kappa_before=kappa["full_no_diag"], kappa_after=kappa["full"],
+        kappa_before=costs["full_no_diag"], kappa_after=costs["full"],
     )
     metrics["delta_D"] = metrics.pop("Delta_D")
-    vertical = compute_distinguish_cost_delta(kappa["vertical_only"], kappa["full"])
-    return {**scores, **metrics, "kappa_S5": kappa, "delta_kappa_vs_vertical_only": vertical["delta_kappa"]}
+    vertical = compute_distinguish_cost_delta(costs["vertical_only"], costs["full"])
+    return {
+        **scores, **metrics,
+        "I_U": interaction("utility"), "I_cost_savings": -interaction("cost"),
+        "C_S5": costs, "kappa_S5": costs, "delta_kappa_vs_vertical_only": vertical["delta_kappa"],
+    }
 
 
 def _run_pairs(
@@ -234,11 +258,16 @@ def run_synergy_suite(
     )
 
 
+run_ablation_suite = run_synergy_suite
+
+
 def _aggregate(modes: Sequence[str], reports: dict[int, dict]) -> dict:
     def stats(values: list[float]) -> dict[str, float]:
         return {"mean": statistics.fmean(values), "std": statistics.pstdev(values)}
 
+    # The legacy arms and synergy tables have fixed columns.
     arms = {}
+    rates = {}
     for mode in modes:
         runs = [report["arms"][mode] for report in reports.values()]
         arms[mode] = {
@@ -246,11 +275,18 @@ def _aggregate(modes: Sequence[str], reports: dict[int, dict]) -> dict:
                         for run in runs])
             for key in _ARM_METRICS
         }
+        rates[mode] = {key: stats([run["summary"][key] for run in runs]) for key in _S4_RATES}
     synergy = {}
+    components = {}
     if set(modes) == set(MODES):
         synergy = {key: stats([report["synergy"][key] for report in reports.values()])
                    for key in _SYNERGY_METRICS}
-    return {"arms": arms, "synergy": synergy}
+        components = {key: stats([report["synergy"][key] for report in reports.values()])
+                      for key in _SYNERGY_COMPONENTS}
+    return {
+        "arms": arms, "synergy": synergy, "synergy_components": components,
+        "S4": rates, "C_S5": {mode: arms[mode]["S5_cost"] for mode in modes},
+    }
 
 
 def run_multi_seed_suite(
@@ -294,14 +330,15 @@ def run_multi_seed_suite(
 
 def _print_seed(mode_name: str, result: dict) -> None:
     print(f"RHT-2D  {mode_name}  seed={result['seed']}  arena={result['arena']}")
-    print(f"{'Arm':<17} {'Utility':>8} {'Optimal':>8} {'Probe cost':>11} {'LLM calls':>10} {'G_tau':>9} {'S5 cost':>9}")
+    print(f"{'Arm':<17} {'Utility':>8} {'Optimal':>8} {'Probe cost':>11} {'LLM calls':>10} {'G_tau':>9}"
+          f" {'S5 cost':>9} {'R0':>8} {'R00':>8}")
     for mode, run in result["arms"].items():
         totals = run["summary"]
         print(f"{mode:<17} {totals['utility']:8.2f} {totals['optimal_rate']:8.1%}"
               f" {totals['probe_cost']:11.2f} {totals['llm_calls']:10d} {totals['G_tau']:9.2f}"
-              f" {run['phases']['S5']['cost']:9.2f}")
+              f" {totals['C_S5']:9.2f} {totals['R0']:8.1%} {totals['R00']:8.1%}")
     if result["synergy"]:
-        keys = (*_SYNERGY_METRICS, "delta_kappa_vs_vertical_only")
+        keys = (*_SYNERGY_METRICS, *_SYNERGY_COMPONENTS, "delta_kappa_vs_vertical_only")
         print("  ".join(f"{key}={result['synergy'][key]:.4f}" for key in keys))
 
 
@@ -310,11 +347,14 @@ def _print_aggregate(aggregate: dict) -> None:
         return f"{stats['mean']:.2f} ± {stats['std']:.2f}"
 
     print("Multi-seed aggregate (mean ± population std)")
-    print(f"{'Arm':<17}" + "".join(f"{key:>16}" for key in _ARM_METRICS))
+    keys = (*_ARM_METRICS, *_S4_RATES)
+    print(f"{'Arm':<17}" + "".join(f"{key:>16}" for key in keys))
     for mode, metrics in aggregate["arms"].items():
-        print(f"{mode:<17}" + "".join(f"{cell(metrics[key]):>16}" for key in _ARM_METRICS))
+        values = {**metrics, **aggregate["S4"][mode]}
+        print(f"{mode:<17}" + "".join(f"{cell(values[key]):>16}" for key in keys))
     if aggregate["synergy"]:
-        print("  ".join(f"{key}={cell(value)}" for key, value in aggregate["synergy"].items()))
+        synergy = {**aggregate["synergy"], **aggregate["synergy_components"]}
+        print("  ".join(f"{key}={cell(value)}" for key, value in synergy.items()))
 
 
 def main() -> None:

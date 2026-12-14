@@ -36,6 +36,109 @@ class PermissionTier(IntEnum):
     VALIDATED_PRUNING = 4
 
 
+class ArtifactHealthState(str, Enum):
+    """Execution status for an implementation under a particular input contract."""
+
+    HEALTHY = "HEALTHY"
+    DEGRADED = "DEGRADED"
+    OPEN = "OPEN"
+    HALF_OPEN = "HALF_OPEN"
+
+
+@dataclass(frozen=True)
+class ArtifactKey:
+    role: str
+    code_digest: str
+    runtime_version: str = "v1"
+    abi: str = "rht2d_v1"
+
+
+@dataclass(frozen=True)
+class ExecutionScope:
+    """Stable input contract shared by matching episodes and source slots."""
+
+    rep_version: int
+    protocol_version: int
+    input_schema_digest: str
+    action_shape: tuple[int, ...]
+    evidence_kind: str
+    bridge_scope: str = ""
+
+    @property
+    def digest(self) -> str:
+        return canonical_sha256(asdict(self))
+
+
+@dataclass(frozen=True)
+class ArtifactHealth:
+    state: ArtifactHealthState
+    failure_count: int = 0
+    last_error_kind: str = ""
+    last_error_detail: str = ""
+    failure_receipts: tuple[str, ...] = ()
+    next_eligible_exposure: int = 0
+    exposure_count: int = 0
+    last_known_good: str = ""
+    attempted_patch_digests: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class ArtifactIncident:
+    """An operational failure, independent of any scientific counterexample."""
+
+    incident_id: str
+    artifact_key: ArtifactKey
+    scope: ExecutionScope
+    episode_id: str
+    receipt_id: str
+    error_kind: str
+    error_detail: str
+    phase: str
+    source_slot: str
+    law_id: str = ""
+    recovered_by: str = ""
+
+
+@dataclass(frozen=True)
+class EvidenceRef:
+    receipt_id: str
+    kind: str
+    subject_id: str = ""
+    code_digest: str = ""
+    episode_id: str = ""
+    scope: str = ""
+    rep_version: int = 1
+    protocol_version: int = 1
+
+
+@dataclass(frozen=True)
+class CalCertificate:
+    """Host evidence for the validity of a decoder in one scope."""
+
+    decoder_digest: str
+    channel_protocol: int
+    candidate_space: tuple[str, ...]
+    measurement_receipts: tuple[str, ...]
+    distinct_controls: tuple[tuple[str, ...], ...]
+    validation_receipts: tuple[str, ...]
+    valid_scope: str
+    ready: bool = False
+    status: str = "WAITING"
+
+
+@dataclass(frozen=True)
+class DecisionProof:
+    episode_id: str
+    law_id: str
+    bridge_id: str
+    predicate_id: str
+    guard_scope: str
+    rep_version: int
+    protocol_version: int
+    bridge_tested_this_episode: bool = False
+    replica_predicted_utility: float | None = None
+
+
 class EvidenceStatus(str, Enum):
     """Epistemic status of a claim, bridge, or hypothesis."""
 
@@ -285,9 +388,15 @@ class ExecutionReceipt:
     output: Any
     error_kind: str = "none"  # "none" | "scientific_mismatch" | "execution_error" | "timeout" | "schema_error"
     sha256: str = ""
+    error_detail: str = ""
+    subject_id: str = ""
+    scope_digest: str = ""
 
     def __post_init__(self) -> None:
         if not self.sha256:
+            # Empty optional fields must leave legacy receipt hashes unchanged.
+            metadata = {name: getattr(self, name) for name in ("error_detail", "subject_id", "scope_digest")
+                        if getattr(self, name)}
             digest = canonical_sha256(
                 {
                     "receipt_id": self.receipt_id,
@@ -300,6 +409,7 @@ class ExecutionReceipt:
                     "cost": round(self.cost, 8),
                     "output": self.output,
                     "error_kind": self.error_kind,
+                    **metadata,
                 },
                 length=32,
             )
@@ -331,6 +441,8 @@ class WithdrawalReceipt:
     rho_pres: str | None  # receipt_id proving preserved capabilities still healthy
     rho_fail: str  # receipt_id proving scientific failure (not infra/timeout)
     rho_new: str | None = None  # receipt_id proving replacement (None -> SUSPENDED only)
+    withdrawal_kind: str = "law_replacement"
+    evidence_refs: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
