@@ -9,9 +9,10 @@ import pytest
 
 from rht_2d import RHT2DEngine, run_synergy_suite
 from rht_2d.arenas import HyperEpisodeSpec, HyperProtoArena, HyperTask
-from rht_2d.contracts import CounterexampleRecord, EvidenceStatus, ExecutionReceipt
+from rht_2d.contracts import CounterexampleRecord, EvidenceStatus, ExecutionReceipt, KleeneValue
 from rht_2d.llm import CodexCLIProposer, ScriptedProposer
 from rht_2d.sandbox import ReceiptLedger
+from rht_2d.wormholes import DiagonalInquiryTemplate
 
 
 class PublicArena:
@@ -162,6 +163,78 @@ def test_s4_limiting_case_runs_original_code_without_calls_or_probes(full):
         assert original in {r["code_digest"] for r in receipts(row, "solve")}
 
 
+@pytest.mark.parametrize("guard", [None, [{"field_name": "complete", "op": "==", "value": True}]])
+def test_verified_lift_synthesizes_a_missing_or_ineffective_guard(guard):
+    class Unguarded(ScriptedProposer):
+        def propose_horizontal_revision(self, bundle):
+            proposal = super().propose_horizontal_revision(bundle)
+            proposal.pop("limiting_guard")
+            if guard is not None:
+                proposal["limiting_guard"] = guard
+            return proposal
+
+    arena = PublicArena(HyperProtoArena.build_standard_stream())
+    engine = RHT2DEngine(arena, mode="full_no_diag", proposer=Unguarded())
+    ids = arena.episode_ids()
+    first, second, failed, recovered, returned = [engine.run_episode(ids[i]) for i in (0, 1, 5, 6, 12)]
+    assert first["passed"] and second["passed"] and not failed["passed"]
+    assert failed["revision"] == "conservative_lift" and failed["withdrawals"]
+    replays = receipts(failed, "replay")
+    assert len(replays) == 3 and all(r["passed"] for r in replays)
+    assert recovered["passed"] and returned["passed"] and returned["limiting_case"]
+    assert returned["llm_calls"] == returned["probe_cost"] == 0
+    limiting = engine.graph.nodes[returned["solver_id"]]
+    assert limiting.limiting_case_of == recovered["solver_id"]
+    assert len(limiting.guard.clauses) == 1
+    assert [limiting.guard.evaluate(c.features) for c in engine._cases[:3]] == [
+        KleeneValue.TRUE, KleeneValue.TRUE, KleeneValue.FALSE,
+    ]
+
+
+def test_verified_lift_without_scalar_separator_withdraws_only_the_old_law():
+    class Passive(ScriptedProposer):
+        def propose_hypotheses_and_inquiries(self, bundle):
+            proposal = super().propose_hypotheses_and_inquiries(bundle)
+            proposal["predicate_code"] = '''def extract_features(public):
+    events = public["raw_passive_log"]["partial_incidence_events"]
+    return {"complete": True, "episode_id": public["episode_id"], "step_index": public["step_index"],
+            "dependencies": {str(e["event_id"]): e["actions"] for e in events}}
+'''
+            return proposal
+
+        def propose_horizontal_revision(self, bundle):
+            return {"solver_code": '''def solve(public, features, probe_results):
+    from itertools import combinations
+    threshold = int(next(iter(public["coarse_features"]["deficit_histogram"])))
+    def score(batch):
+        return sum(len(set(batch).intersection(edge)) >= threshold for edge in features["dependencies"].values())
+    return list(max(combinations(public["available_actions"], public["action_budget"]), key=score))
+'''}
+
+    arena = PublicArena(HyperProtoArena.build_standard_stream())
+    engine = RHT2DEngine(arena, mode="horizontal_only", proposer=Passive())
+    ids = arena.episode_ids()
+    first, failed, returned = [engine.run_episode(ids[i]) for i in (0, 5, 12)]
+    assert first["passed"] and not failed["passed"]
+    assert failed["revision"] == "generalization_lift" and failed["withdrawals"]
+    assert engine.graph.nodes[first["solver_id"]].status == EvidenceStatus.REFUTED_IN_SCOPE
+    assert not any(n.limiting_case_of for n in engine.graph.nodes.values())
+    assert returned["passed"] and returned["llm_calls"] == 0
+    assert returned["solver_id"] != first["solver_id"]
+
+
+def test_failed_first_trial_can_be_repaired_without_fabricating_prior_support():
+    arena = PublicArena(HyperProtoArena.build_standard_stream())
+    engine = RHT2DEngine(arena, mode="full_no_diag", proposer=ScriptedProposer())
+    failed, recovered = [engine.run_episode(key) for key in arena.episode_ids()[5:7]]
+    assert not failed["passed"] and failed["revision"] == "generalization_lift"
+    assert [r["passed"] for r in receipts(failed, "replay")] == [True]
+    assert not failed["withdrawals"] and not recovered["limiting_case"]
+    assert engine.graph.nodes[failed["solver_id"]].status == EvidenceStatus.SUSPENDED
+    assert recovered["passed"] and recovered["llm_calls"] == 0
+    assert recovered["solver_id"] != failed["solver_id"]
+
+
 def test_s5_diagonal_reuses_method_and_recalibrates(suite, full):
     report, _, streams = suite
     views = [streams[0].observe_public(row["episode_id"]) for row in full]
@@ -258,6 +331,83 @@ def test_no_budget_cannot_bypass_applicability_or_proof(block):
     result = engine.run_episode(second)
     assert result["abstained"] and not result["llm_calls"] and second not in arena.committed
     assert len(engine.credit.settlements) == 2
+
+
+def test_suspended_candidate_requires_budget_for_a_fresh_trial():
+    arena = PublicArena(HyperProtoArena.build_standard_stream())
+    proposer = ScriptedProposer()
+    engine = RHT2DEngine(arena, mode="full_no_diag", proposer=proposer)
+    ids = arena.episode_ids()
+    with patch.object(proposer, "propose_horizontal_revision", return_value={}):
+        failed = engine.run_episode(ids[5])
+    old = engine.graph.nodes[failed["solver_id"]]
+    assert old.status == EvidenceStatus.SUSPENDED
+    view = arena.observe_public(ids[6])
+    with patch.object(arena, "observe_public", return_value=replace(
+            view, task_view=replace(view.task_view, llm_call_budget=0))):
+        blocked = engine.run_episode(view.episode_id)
+    assert blocked["abstained"] and not blocked["llm_calls"] and not receipts(blocked, "solve")
+    with patch.object(proposer, "propose_hypotheses_and_inquiries", proposer.propose_horizontal_revision):
+        recovered = engine.run_episode(ids[8])
+    assert recovered["passed"] and recovered["llm_calls"] == 1
+    assert recovered["solver_id"] != old.node_id and old.status == EvidenceStatus.SUSPENDED
+    assert engine.graph.nodes[recovered["solver_id"]].status == EvidenceStatus.SUPPORTED_IN_SCOPE
+    assert all(r["code_digest"] != old.claim.artifact_digest for r in receipts(recovered, "solve"))
+
+
+def test_visible_channel_calibration_does_not_require_a_specific_predicate_key():
+    class OtherPredicate(ScriptedProposer):
+        def invent_probe_and_predicate(self, bundle):
+            programs = super().invent_probe_and_predicate(bundle)
+            for key in ("predicate_code", "probe_code"):
+                programs[key] = programs[key].replace("calibration_key", "visible_rank")
+            return programs
+
+    arena = PublicArena(HyperProtoArena.build_standard_stream())
+    engine = RHT2DEngine(arena, mode="full_no_diag", proposer=OtherPredicate())
+    first, second, hidden = [engine.run_episode(key) for key in arena.episode_ids()[:3]]
+    assert first["calibration"]["ready"] is False and second["calibration"]["ready"] is True
+    assert hidden["passed"] and hidden["probe_cost"] == pytest.approx(0.15)
+    assert hidden["llm_calls"] == 0
+
+
+def test_verified_probe_earns_diagonal_transfer_despite_one_time_build_cost():
+    class Economical(ScriptedProposer):
+        def invent_probe_and_predicate(self, bundle):
+            programs = super().propose_hypotheses_and_inquiries(bundle)
+            programs["probe_code"] = '''def run_probe(replica, context):
+    from itertools import combinations
+    public = context["public"]
+    info = {k: context[k] for k in ("bridge_consistent", "channel_ids", "probe_budget")}
+    observations = []
+    if context["bridge_consistent"]:
+        for batch in combinations(public["available_actions"], public["action_budget"]):
+            if observations:
+                replica.reset()
+            utility = replica.step_batch(batch).payload["utility"]
+            observations.append({"actions": batch, "utility": utility})
+            if utility >= max(public["coarse_features"]["degree"].values()) or len(observations) >= 3:
+                break
+    return {"resolved": bool(observations), "observations": observations, "calibration": info}
+'''
+            return programs
+
+    tasks = [HyperTask(str(i), frozenset(pair), 2) for i, pair in enumerate(("ac", "ac", "bd", "bd"))]
+    spec = HyperEpisodeSpec("hidden", 0, "family", tuple("abcd"), 2, 3.0, tasks,
+                            hidden_edge_mask=frozenset(t.task_id for t in tasks))
+    arena = PublicArena(HyperProtoArena([spec]))
+    engine = RHT2DEngine(arena, proposer=Economical(), llm_call_cost=1.0)
+    row = engine.run_episode("hidden")
+    view = arena.observe_public("hidden")
+    assert row["passed"] and row["baseline_payoff"] == 0 and row["G_tau"] < 0
+    assert row["calibration"]["bridge_consistent"] is True
+    assert row["calibration"]["channel_ids"] == list(view.context["channel_ids"])
+    remaining = view.probe_budget - receipts(row, "canary")[0]["cost"]
+    assert row["calibration"]["probe_budget"] == pytest.approx(remaining)
+    assert row["probe_cost"] == pytest.approx(0.90)  # Canary, two batches and a reset.
+    assert row["option_nvoi"] == pytest.approx(row["utility"] - row["probe_cost"])
+    assert row["option_nvoi"] > 0 and "abstract_diagonal_template" in row["calls"]
+    assert any(isinstance(b, DiagonalInquiryTemplate) for b in engine.graph.bridges.values())
 
 
 @pytest.mark.parametrize(("failure", "message"), [

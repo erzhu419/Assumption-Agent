@@ -32,6 +32,36 @@ _GUIDANCE = PermissionTier.LOCAL_SOLVER_GUIDANCE
 _TRIAL = PermissionTier.BOUNDED_TRIAL
 
 
+def _separates(guard: KleeneGuard, history: list[dict], current: dict) -> bool:
+    try:
+        return (guard.evaluate(current) == KleeneValue.FALSE
+                and all(guard.evaluate(features) == KleeneValue.TRUE for features in history))
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+def _synthesize_limiting_guard(history_features: list[dict], current_features: dict) -> KleeneGuard | None:
+    """Prefer a shared value or supported numeric bound to excluding one new value."""
+    if not history_features:
+        return None
+    metadata = {"episode_id", "step_index", "family_tag", "representation"}
+    for key in sorted(current_features.keys() - metadata):
+        current = current_features[key]
+        prior = [features.get(key) for features in history_features]
+        values = [current, *prior]
+        if not all(isinstance(v, (str, int)) or (isinstance(v, float) and isfinite(v)) for v in values):
+            continue
+        candidates = [("==", prior[0])]
+        if all(type(v) in (int, float) for v in values):
+            candidates.extend([("<=", max(prior)), (">=", min(prior))])
+        candidates.append(("!=", current))
+        for op, value in candidates:
+            guard = KleeneGuard([GuardClause(key, op, value)])
+            if _separates(guard, history_features, current_features):
+                return guard
+    return None
+
+
 class _Abstain(Exception):
     """A bounded inquiry could not authorize a decision."""
 
@@ -392,12 +422,20 @@ class RHT2DEngine:
 
     def _probe(self, w: _Window, *, rivals=None, retry=True) -> None:
         method = w.method
+        code = method.programs.get("probe_code", "")
+        channels = list(w.view.context.get("channel_ids", ()))
         calibration = method.predicate.observation_map.calibration_params
         pending = w.features.get("calibration_key") is not None and not calibration.get("ready")
         complete = w.features.get("complete", True)
         w.row["calibration"] = deepcopy(calibration) or None
-        if complete and not pending and not rivals:
-            return
+        # A generated predicate need not expose the scripted calibration key.
+        # Only channel-capable probes get an optional pass on a visible control.
+        optional_calibration = complete and not pending and not rivals
+        if optional_calibration:
+            if not w.trust or not channels or "read_channel" not in code:
+                return
+            if calibration and calibration.get("ready", True):
+                return
         if not w.frozen:
             self._freeze(w)
         replica = self.arena.open_replica(w.eid)
@@ -409,17 +447,17 @@ class RHT2DEngine:
                 return
             raise _Abstain("Probe budget exhausted")
         if method.probe_error or (method.probe and not self._valid(w, method.probe)):
-            if w.llm_remaining <= 0:
+            if optional_calibration or w.llm_remaining <= 0:
                 if complete and not rivals:
                     return
                 raise _Abstain("No probe repair budget")
             w.method = self._method(w, blind=True, probe_error=method.probe_error)
             return self._probe(w, rivals=rivals, retry=False)
-        kind = "compare_solvers" if rivals else "calibrate" if pending else "distinguish"
-        code = method.programs.get("probe_code", "")
+        kind = "compare_solvers" if rivals else "calibrate" if complete or pending else "distinguish"
         self._inquire(w, kind,
                       [method.predicate.node_id, w.trust.node_id, canonical_sha256(code)])
         context = {"public": w.public, "features": w.features, "calibration": calibration,
+                   "bridge_consistent": bool(w.trust), "channel_ids": channels, "probe_budget": budget,
                    "suffix": method.suffix, "rivals": rivals,
                    "template": method.programs.get("template", {})}
         receipt = self._execute(w, code, "run_probe", replica, context)
@@ -434,7 +472,7 @@ class RHT2DEngine:
                 self._methods[w.view.family_tag] = _Method(
                     passive, method.predicate, probe_error=self.sandbox.last_error,
                 )
-            if can_retry:
+            if can_retry and not optional_calibration:
                 w.method = self._method(w, blind=True, probe_error=self.sandbox.last_error)
                 return self._probe(w, rivals=rivals, retry=False)
             if complete and not rivals:
@@ -443,8 +481,14 @@ class RHT2DEngine:
         out = receipt.output
         if "payload" in out and "ok" in out:
             if not out["ok"]:
+                if optional_calibration:
+                    return
                 raise _Abstain("Probe returned no evidence")
             out = out["payload"]
+        if optional_calibration and (not isinstance(out, dict) or not out.get("calibration")
+                                     or out.get("resolved", True) is not True):
+            # A no-op cannot earn an inquiry credit or invalidate the passive decision.
+            return
         w.probes = out
         if not isinstance(out, dict):
             raise _Abstain("Invalid probe payload")
@@ -570,7 +614,11 @@ class RHT2DEngine:
                     raise _Abstain("No passive revision budget")
                 proposal = self._revision(w, w.failure[0])
             elif w.row.get("blocked"):
-                raise _Abstain("No grounded law in support")
+                if w.row["blocked"] != EvidenceStatus.SUSPENDED.value or w.llm_remaining <= 0:
+                    raise _Abstain("No grounded law in support")
+                # The suspended proof stays inactive. Only a fresh bounded trial can proceed.
+                proposal = self._propose(w, "propose_hypotheses_and_inquiries",
+                                         features=w.features, observations=w.probes)
             elif w.method.programs.get("solver_code") and not any(self._matching_laws(w)):
                 proposal = w.method.programs
             else:
@@ -697,8 +745,10 @@ class RHT2DEngine:
             w.row["amortized"] = saving
 
     def _abstract(self, w: _Window, production: ExecutionReceipt) -> None:
+        # The frozen pre-probe action is abstention on ambiguous, incomplete logs.
+        # Proposal costs stay in the asset build cost and the external payoff.
         option = InquiryOptionRecord(w.method.probe.node_id, w.row["baseline_payoff"],
-                                     production.utility, (w.row["probe_cost"], w.row["llm_cost"]))
+                                     production.utility, (w.row["probe_cost"],))
         w.row["option_nvoi"] = option.nvoi
         if (not self.diagonal or option.nvoi <= 0
                 or any(isinstance(b, DiagonalInquiryTemplate) for b in self.graph.bridges.values())):
@@ -808,34 +858,44 @@ class RHT2DEngine:
         history = [c for c in self._cases if c.law in blanket.verify and c.production.passed]
         proposal = self._revision(w, old)
         code = proposal.get("solver_code")
-        if not code or not history:
+        if not code:
             self._diagnose(w, failure, False)
             return
-        try:
-            guard = KleeneGuard([GuardClause(**item) for item in proposal.get("limiting_guard", [])])
-            narrowed = (guard.evaluate(current.features) == KleeneValue.FALSE
-                        and all(guard.evaluate(c.features) == KleeneValue.TRUE for c in history))
-        except (TypeError, ValueError):
-            narrowed = False
         # Replay a single proposed amendment only after committing. The
         # repaired outcome can never retroactively change this window's G.
         repair = self._replay(w, current, code)
         retained = [self._replay(w, c, code) for c in history] if repair.passed else []
-        success = repair.passed and all(r.passed for r in retained) and narrowed
+        success = repair.passed and all(r.passed for r in retained)
         self._diagnose(w, failure, success)
         if not success:
             return
-        lifted = self._node(w, ClaimKind.LAW, "Conservative generalization", code,
+        lifted = self._node(w, ClaimKind.LAW, "Replay-verified generalization", code,
                             [repair.receipt_id, *(r.receipt_id for r in retained)],
                             scope=("representation",), guard=deepcopy(old.guard))
+        self.credit.assets[lifted.node_id] = AssetLedgerEntry(lifted.node_id, w.view.step_index, w.row["llm_cost"])
+        w.row["revision"] = "generalization_lift"
+        if not history:
+            # A failed first trial has no prior success to preserve or certify withdrawal.
+            return
+        self._withdraw(w, failure, history[0].production.receipt_id, retained[0], repair)
+
+        # Separability determines only whether the old solver can remain a special case.
+        prior = [c.features for c in history]
+        try:
+            guard = KleeneGuard([GuardClause(**item) for item in proposal.get("limiting_guard", [])])
+        except TypeError:
+            guard = None
+        if guard is None or not _separates(guard, prior, current.features):
+            guard = _synthesize_limiting_guard(prior, current.features)
+            if guard is None:
+                return
         guard.clauses.extend(old.guard.clauses)
+        guard.exclusions.extend(old.guard.exclusions)
         limiting = self._node(w, ClaimKind.LAW, "Preserved special case", old.claim.artifact_code,
                               [c.production.receipt_id for c in history], guard=guard,
                               scope=("representation",))
         limiting.limiting_case_of = lifted.node_id
         self.credit.assets[limiting.node_id] = AssetLedgerEntry(limiting.node_id, w.view.step_index, 0.0)
-        self.credit.assets[lifted.node_id] = AssetLedgerEntry(lifted.node_id, w.view.step_index, w.row["llm_cost"])
-        self._withdraw(w, failure, history[0].production.receipt_id, retained[0], repair)
         w.row["revision"] = "conservative_lift"
 
     def _exclude(self, w: _Window, production: ExecutionReceipt) -> None:

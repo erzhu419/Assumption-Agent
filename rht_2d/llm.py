@@ -123,12 +123,33 @@ replica.read_channel(channel_id) returns a channel ID and signal. For the schema
 {"channel_id": str, "signal": ...}, the signal field may be named "encoded_signal".
 Use payload.get("signal", payload.get("encoded_signal")).
 
+Probe economics
+Maximize net payoff G_tau = utility - probe_cost - llm_cost. Typical costs are
+~0.15 for read_channel(ch), ~0.25 for step_batch(actions) and ~0.05 for reset().
+Exhaustively probing combinations(actions, k) can wipe out the entire payoff.
+Keep total probe_cost strictly below expected utility and within probe_budget.
+
+When context["bridge_consistent"] is true, first check the channels listed in
+context["public"]["context"].get("channel_ids", []) using replica.read_channel(ch).
+context["calibration"] persists within a family_tag. When context["features"]["complete"]
+is true and there are no rivals, use only cheap readings to learn how encoded_signal
+relates to the best action pair or structure inferred from the passive log.
+Return "resolved": true for that passive decision and an updated "calibration"
+dict with "ready" true only after validation across visible examples. On hidden
+logs, use calibrated readings to narrow candidates before calling step_batch.
+Preserve the calibration in your return value.
+
+Test at most 3–5 informative candidates, fewer if costs warrant. Stop as soon
+as a candidate reaches a strong utility or a public upper bound (e.g. utility
+>= 2 when max degree 2 bounds the joint gain). Never assume a fixed bound.
+
 Required source strings
 predicate_code defines extract_features(public) returning a dict including
 "complete": bool. Set it true when partial_incidence_events covers all num_tasks
 and no conflicting or missing tasks require replica probing.
 probe_code defines run_probe(replica, context). context contains public, features,
-calibration, suffix, rivals and template. Return a dict of the form
+bridge_consistent, channel_ids, probe_budget (remaining), calibration, suffix,
+rivals and template. Return a dict of the form
 {"resolved": bool, "observations": [{"actions": list[str], "utility": float}, ...],
 "best_actions": list[str] | None, "calibration": dict}. When supplied, use
 probe_error to repair failed_probe.
