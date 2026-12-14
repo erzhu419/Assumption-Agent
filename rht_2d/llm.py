@@ -258,39 +258,37 @@ Maximize net payoff G_tau = utility - probe_cost - llm_cost. Typical costs are
 Exhaustively probing combinations(actions, k) can wipe out the entire payoff.
 Keep total probe_cost strictly below expected utility and within probe_budget.
 
-When context["bridge_consistent"] is true, first check the channels listed in
-context["public"]["context"].get("channel_ids", []) using replica.read_channel(ch).
-context["calibration"] persists within a family_tag. When context["features"]["complete"]
-is true and there are no rivals, use only cheap readings to learn how encoded_signal
-relates to the best action pair or structure inferred from the passive log.
-Return "resolved": true for that passive decision and an updated "calibration"
-dict with "ready" true only after validation across visible examples. On hidden or incomplete logs (when context["features"]["complete"] is false), use
-calibrated readings if calibration.get("ready") is true to narrow candidates; if
-calibration is NOT ready or channels do not decisively identify an optimal batch,
-ALWAYS fall back to testing distinct candidate batches via replica.step_batch(batch)
-(calling replica.reset() between trials) instead of returning empty observations.
-Preserve the calibration in your return value.
+On a trusted replica, use cheap read_channel(ch) readings from context["channel_ids"]
+to calibrate encoded_signal against visible passive decisions. context["calibration"]
+persists within a family_tag. Return it with "ready" true only after validation
+across visible examples. When features are complete and there are no rivals,
+return "resolved": true without batch probes.
 
-Test 3–5 informative candidates (fewer only if probe_budget runs low or a candidate
-reaches the public upper bound, e.g. utility >= 2 when max degree 2 bounds the joint
-gain). Do NOT stop after a single suboptimal utility == 1 trial when a higher public
-upper bound is still achievable and budget permits. Never assume a fixed bound.
+Use replica.step_batch(batch) only when context["features"]["complete"] is false
+or rivals disagree. Use validated calibration to narrow candidates first. If the
+decision is still uncertain, test at most 4 distinct batches, resetting between
+trials. Stop early when observed utility reaches the public upper bound or the
+expected marginal gain no longer exceeds the ~0.30 cost of another trial.
+Infer the bound from public evidence. Never assume a fixed bound.
 
 Program interfaces
 predicate_code defines extract_features(public) returning a dict including
-"complete": bool. Set it true when partial_incidence_events covers all num_tasks
-and no conflicting or missing tasks require replica probing.
+"complete": bool. Infer a uniform threshold relaxation shift from degree and
+deficit_histogram. When partial_incidence_events covers all num_tasks distinct
+tasks and the shifted event lengths match deficit_histogram, set "complete": true.
 probe_code defines run_probe(replica, context). context contains public, features,
 bridge_consistent, channel_ids, probe_budget (remaining), calibration, suffix,
 rivals and template. Return a dict of the form
 {"resolved": bool, "observations": [{"actions": list[str], "utility": float}, ...],
 "best_actions": list[str] | None, "calibration": dict}. Record each measured
-batch in observations. If the best observed batch has utility > 0, set
-"resolved": true and return that batch in "best_actions" as soon as you reach
-the public upper bound or finish the 3–5 candidate budget.
+batch in observations. When probing stops, if the best observed batch has
+utility > 0, set "resolved": true and return that batch in "best_actions".
 When supplied, use probe_error to repair failed_probe.
+Use predicate_error to repair failed_predicate and solver_errors to repair
+failed_code. Fix the reported runtime or schema errors in the supplied programs.
 solver_code defines solve(public, features, probe_results) returning a list of
 exactly public["action_budget"] distinct strings from public["available_actions"].
+Handle arbitrary public["action_budget"] >= 2.
 Use observations or best_actions from probe_results when available, otherwise
 fall back to features and raw_passive_log.
 bridge_code defines check_bridge(replica, payload) returning
@@ -447,7 +445,9 @@ class CodexCLIProposer(LLMProposer):
             "is consistent with a uniform relaxation of event lengths, update both predicate_code "
             "and solver_code. Set complete=True for consistent full coverage even under relaxation. "
             "Infer the shift from public evidence and optimize for arbitrary action_budget k >= 2 "
-            "using the relaxed thresholds. Preserve strict conjunction when shift == 0.",
+            "using the relaxed thresholds. Preserve strict conjunction when shift == 0. "
+            "Always return valid JSON containing predicate_code, probe_code, solver_code, "
+            "bridge_code, and limiting_guard.",
             failure_bundle,
         )
 

@@ -508,6 +508,107 @@ def test_suspended_candidate_requires_budget_for_a_fresh_trial():
     assert all(r["code_digest"] != old.claim.artifact_digest for r in receipts(recovered, "solve"))
 
 
+def test_cached_predicate_crash_triggers_bounded_repair_and_recovers():
+    broken = '''def extract_features(public):
+    event, = public["raw_passive_log"]["partial_incidence_events"]
+    return {"complete": True, "dependencies": {"only": event["actions"]}}
+'''
+
+    class Repair(ScriptedProposer):
+        def invent_probe_and_predicate(self, bundle):
+            programs = super().propose_hypotheses_and_inquiries(bundle)
+            if "predicate_error" in bundle:
+                assert bundle["failed_predicate"] == broken
+                assert bundle["predicate_error"].startswith("ValueError: too many values to unpack")
+                assert bundle["features"]["num_tasks"] == 2
+                return {"predicate_code": programs["predicate_code"], "solver_code": ""}
+            return {**programs, "predicate_code": broken}
+
+    specs = [HyperEpisodeSpec(f"ep_{i:02d}", i, "family", tuple("abc"), 2, 2.0,
+                              [HyperTask(str(j), frozenset(pair), 2) for j in range(count)])
+             for i, (pair, count) in enumerate((("ab", 1), ("ac", 2), ("bc", 2)))]
+    engine = RHT2DEngine(PublicArena(HyperProtoArena(specs)), mode="full_no_diag", proposer=Repair())
+    first = engine.run_episode("ep_00")
+    original = engine._methods["family"]
+    assert first["passed"]
+    repaired = engine.run_episode("ep_01")
+    assert repaired["passed"] and not repaired["abstained"]
+    assert repaired["calls"] == ["invent_probe_and_predicate"]
+    assert len(repaired["predicate_errors"]) == 1
+    failed, retry = receipts(repaired, "predicate")
+    assert failed["error_kind"] == "execution_error" and retry["passed"]
+    current = engine._methods["family"]
+    assert current.predicate is not original.predicate
+    assert original.predicate.claim.artifact_code == original.programs["predicate_code"] == broken
+    assert current.predicate.justifications == [frozenset({retry["receipt_id"]})]
+    for key in ("probe_code", "bridge_code", "solver_code"):
+        assert current.programs[key] == original.programs[key]
+    cached = engine.run_episode("ep_02")
+    assert cached["passed"] and cached["llm_calls"] == 0
+    assert [r["code_digest"] for r in receipts(cached, "predicate")] == [retry["code_digest"]]
+
+
+def test_cached_solver_shape_crash_falls_back_to_trial_proposal():
+    pair_solver = '''def solve(public, features, probe_results):
+    from collections import Counter
+    pairs = Counter(tuple(edge[:2]) for edge in features["dependencies"].values())
+    return list(pairs.most_common(1)[0][0])
+'''
+
+    class Repair(ScriptedProposer):
+        def invent_probe_and_predicate(self, bundle):
+            return {**super().invent_probe_and_predicate(bundle), "solver_code": pair_solver}
+
+        def propose_hypotheses_and_inquiries(self, bundle):
+            if "solver_errors" in bundle:
+                assert bundle["failed_code"] == pair_solver
+                assert bundle["features"]["action_budget"] == 3 and bundle["observations"] == {}
+                return self._programs(revise=True)
+            return super().propose_hypotheses_and_inquiries(bundle)
+
+    arena = PublicArena(HyperProtoArena.build_standard_stream())
+    engine = RHT2DEngine(arena, mode="full_no_diag", proposer=Repair())
+    first = engine.run_episode("ep_15")
+    assert first["passed"] and len(first["actions"]) == 2
+    repaired = engine.run_episode("ep_17")
+    assert repaired["passed"] and not repaired["abstained"] and len(repaired["actions"]) == 3
+    assert repaired["calls"] == ["propose_hypotheses_and_inquiries"]
+    assert repaired["solver_errors"] == [{"law_id": first["solver_id"],
+                                          "error": "Solver did not produce a legal action"}]
+    assert [len(r["output"]) for r in receipts(repaired, "solve")] == [2, 3]
+    law = engine.graph.nodes[repaired["solver_id"]]
+    assert law.node_id != first["solver_id"] and law.status == EvidenceStatus.SUPPORTED_IN_SCOPE
+    assert engine.graph.nodes[first["solver_id"]].status == EvidenceStatus.SUPPORTED_IN_SCOPE
+    reused = engine.run_episode("ep_19")
+    assert reused["passed"] and reused["llm_calls"] == 0 and reused["solver_id"] == law.node_id
+
+
+def test_partial_cached_laws_survive_when_one_law_fails_solve():
+    class PairsOnly(ScriptedProposer):
+        def invent_probe_and_predicate(self, bundle):
+            programs = super().invent_probe_and_predicate(bundle)
+            programs["solver_code"] = '''def solve(public, features, probe_results):
+    from collections import Counter
+    pairs = Counter((x, y) for x, y in features["dependencies"].values())
+    return list(pairs.most_common(1)[0][0])
+'''
+            return programs
+
+    arena = PublicArena(HyperProtoArena.build_standard_stream())
+    engine = RHT2DEngine(arena, mode="full_no_diag", proposer=PairsOnly())
+    assert engine.run_episode("ep_00")["passed"]
+    assert engine.run_episode("ep_05")["revision"] == "conservative_lift"
+    # Both the preserved pair solver and the general law match this mixed-arity log.
+    row = engine.run_episode("ep_13")
+    assert row["passed"] and not row["abstained"] and row["llm_calls"] == 0
+    failed, survived = receipts(row, "solve")
+    assert failed["error_kind"] == "execution_error" and survived["passed"]
+    error, = row["solver_errors"]
+    assert error["error"].startswith("ValueError: too many values to unpack")
+    assert engine.graph.nodes[error["law_id"]].limiting_case_of == row["solver_id"]
+    assert row["regret"] == 0 and not row["counterexamples"]
+
+
 def test_visible_channel_calibration_does_not_require_a_specific_predicate_key():
     class OtherPredicate(ScriptedProposer):
         def invent_probe_and_predicate(self, bundle):

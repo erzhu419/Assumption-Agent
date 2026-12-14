@@ -344,7 +344,26 @@ class RHT2DEngine:
             if not programs:
                 raise _Abstain("No proposal within budget")
             method = None
-        receipt = self._execute(w, programs.get("predicate_code", ""), "extract_features", w.public)
+        predicate_code = programs.get("predicate_code", "")
+        receipt = self._execute(w, predicate_code, "extract_features", w.public)
+        if not receipt.passed:
+            err = self.sandbox.last_error or receipt.error_kind
+            w.row.setdefault("predicate_errors", []).append(err)
+            if w.llm_remaining > 0:
+                if not w.frozen:
+                    self._freeze(w)
+                repair = self._propose(
+                    w, "invent_probe_and_predicate" if self.vertical else "propose_hypotheses_and_inquiries",
+                    failed_predicate=predicate_code, predicate_error=err, features=w.features,
+                )
+                if repair.get("predicate_code", "").strip() and repair["predicate_code"] != predicate_code:
+                    # A changed predicate needs its own proof. Keep the cached method intact on failure.
+                    programs = programs.copy()
+                    for key in ("predicate_code", "probe_code", "bridge_code", "solver_code"):
+                        if repair.get(key, "").strip():
+                            programs[key] = repair[key]
+                    method = None
+                    receipt = self._execute(w, programs["predicate_code"], "extract_features", w.public)
         if not receipt.passed:
             raise _Abstain("Invalid predicate")
         w.features = self._features(w.view, receipt)
@@ -686,10 +705,31 @@ class RHT2DEngine:
     def _choose(self, w: _Window, laws: list[EpistemicNode]) -> tuple[EpistemicNode, ExecutionReceipt]:
         if w.failure and not w.has_passive_structure:
             raise _Abstain("Insufficient passive evidence for untrusted deployment")
+        decisions = {}
+        surviving_laws = []
+        failed_laws = []
+        for law in laws:
+            try:
+                decisions[law.node_id] = self._solve(w, law.claim.artifact_code)
+            except _Abstain as exc:
+                failed_laws.append(law)
+                w.row.setdefault("solver_errors", []).append({
+                    "law_id": law.node_id, "error": self.sandbox.last_error or str(exc),
+                })
+            else:
+                surviving_laws.append(law)
+        laws = surviving_laws
         if not laws:
             if not w.frozen:
                 self._freeze(w)
-            if w.failure:
+            if failed_laws:
+                if w.llm_remaining <= 0:
+                    raise _Abstain("Solver did not produce a legal action")
+                proposal = self._propose(w, "propose_hypotheses_and_inquiries",
+                                         features=w.features, observations=w.probes,
+                                         failed_code=failed_laws[0].claim.artifact_code,
+                                         solver_errors=w.row["solver_errors"])
+            elif w.failure:
                 if w.llm_remaining <= 0:
                     raise _Abstain("No passive revision budget")
                 proposal = self._revision(w, w.failure[0])
@@ -725,7 +765,6 @@ class RHT2DEngine:
 
         # The solver interface reports decisions, not cardinal utilities.
         # Unit disagreement loss tests whether all surviving laws agree.
-        decisions = {n.node_id: self._solve(w, n.claim.artifact_code) for n in laws}
         rho, _ = compute_decision_regret(
             decisions, decisions, lambda i, j: float(decisions[i].output == decisions[j].output),
         )
