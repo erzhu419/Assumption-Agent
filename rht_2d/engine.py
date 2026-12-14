@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
+from decimal import Decimal
 import json
 from itertools import combinations, permutations
-from math import isfinite
+from math import comb, isfinite, perm
 from typing import Any, Iterator
 from uuid import uuid4
 
@@ -31,7 +32,7 @@ from .invention import (
 )
 from .llm import LLMProposer, ScriptedProposer
 from .sandbox import ReceiptLedger, SafeCodeSandbox, probe_trial_limit
-from .state import EpistemicNode, UnifiedEventGraph
+from .state import EpistemicNode, UnifiedEventGraph, representation_scope, score_consistent
 from .wormholes import DiagonalInquiryTemplate, HorizontalBridge, VerticalLens, support_class
 
 
@@ -201,6 +202,7 @@ class _Window:
     channel_reads: list[tuple[str, int, str]] = field(default_factory=list)
     decode_commitment: DecodeCommitment | None = None
     decode_context: dict | None = None
+    decode_start: tuple[float, float] = (0.0, 0.0)
     frozen: bool = False
     target_probe: bool = False
     historical_control: bool = False
@@ -314,12 +316,21 @@ class _SignalReplay:
     """Offline readout intervention for attribution, with no arena or utility access."""
 
     readings: dict[str, ProbeResult]
+    spent_cost: float
     remaining_budget: float
-    spent_cost: float = 0.0
+    verification_cost: float
     verification: tuple = ()
 
+    def _charge(self, cost):
+        # Match the live replica's decimal accounting without touching its budget.
+        charge = Decimal(str(cost))
+        self.spent_cost = float(Decimal(str(self.spent_cost)) + charge)
+        self.remaining_budget = float(Decimal(str(self.remaining_budget)) - charge)
+
     def read_channel(self, channel_id):
-        return self.readings[channel_id]
+        result = self.readings[channel_id]
+        self._charge(result.cost)
+        return result
 
     def step_batch(self, actions):
         # A prospective decode may request verification. Expose the request
@@ -327,7 +338,8 @@ class _SignalReplay:
         if self.verification:
             raise ValueError("Only a single verification is supported")
         self.verification = tuple(actions)
-        return ProbeResult(True, 0.0, {})
+        self._charge(self.verification_cost)
+        return ProbeResult(True, self.verification_cost, {})
 
 
 class RHT2DEngine:
@@ -367,6 +379,7 @@ class RHT2DEngine:
         self._pending_upgrades: dict[str, list[PendingInquiryUpgrade]] = {}
         self._failed_inquiries: dict[tuple, None] = {}
         self._attempted_upgrades: dict[tuple, None] = {}
+        self._deferred_upgrades: dict[tuple, str] = {}
         self._trial_programs: dict[tuple, dict] = {}
         self._routing_repairs: set[tuple] = set()
         self.health = ArtifactHealthRegistry()
@@ -374,6 +387,7 @@ class RHT2DEngine:
         self.decoder_candidates: dict[_DecoderKey, DecoderCandidate] = {}
         self._decoder_certificates: dict[_DecoderKey, CalCertificate] = {}
         self._calibration_contexts: dict[_CalibrationKey, dict] = {}
+        self._template_calibrations: set[tuple[str, str]] = set()
         self._acquisitions: dict[_CalibrationKey, _Acquisition] = {}
         self._stalled_controls: dict[_DecoderKey, set[str]] = {}
         # Compatibility view of the latest certificate. Never used for authorization.
@@ -407,9 +421,7 @@ class RHT2DEngine:
         if self.mode in ("vertical_only", "flat_base"):
             self._reset_history()
         view = self.arena.observe_public(episode_id)
-        features = {**view.coarse_features, **view.context, "family_tag": view.family_tag,
-                    "objective": view.task_view.goal_kind + "/" + view.task_view.target_metric}
-        features.setdefault("deploy_mode", "")
+        features = self._public_features(view)
         row = dict(episode_id=episode_id, step_index=view.step_index, family_tag=view.family_tag,
                    mode=self.mode, utility=0.0, passed=False, optimal=False, abstained=False,
                    actions=[], solver_id=None, limiting_case=False, diagonal_transfer=False,
@@ -432,7 +444,7 @@ class RHT2DEngine:
         try:
             self._passive_measurements(w)
             self._decide(w)
-        except _Abstain as exc:
+        except (_Abstain, _IncompatibleUpgrade) as exc:
             row.update(abstained=True, reason=str(exc))
             self._freeze_source(w)
         if w.upgrade:
@@ -547,11 +559,14 @@ class RHT2DEngine:
                 key = type(w.semantics), representation, code
                 count, mean = self._probe_costs.get(key, (0, 0.0))
                 self._probe_costs[key] = count + 1, mean + (price - mean) / (count + 1)
+                interface = self._probe_interface(w, representation)
                 if row["passed"] and not w.template_id:
-                    self._local_probes.setdefault(self._probe_interface(w, representation), set()).add(code)
+                    self._local_probes.setdefault(interface, set()).add(code)
                 refs = tuple(r["receipt_id"] for r in row["receipts"]
                              if r["kind"] == "production" or r in trials)
-                self._last_probe_refs[w.scope, probe] = (*w.evidence.paid_receipts, *refs)
+                # A historical price comparator can cross deployments within a
+                # family and interface. Bridge proof and promotion stay local.
+                self._last_probe_refs[w.view.family_tag, interface, probe] = (*w.evidence.paid_receipts, *refs)
         if w.template_id:
             self.controller.record_transfer(w.template_id, success=row["passed"], **realized)
             row["diagonal_lifecycle_value"] = self.controller.lifecycle_value(w.template_id)
@@ -670,6 +685,54 @@ class RHT2DEngine:
             summaries.append(summary)
         return summaries
 
+    @staticmethod
+    def _bounded_proposal(bundle: dict) -> dict:
+        """Bound the complete JSON input without changing execution or replay data."""
+        def size(value):
+            # ASCII escapes conservatively bound the compact UTF-8 wire format.
+            return len(json.dumps(value, default=str))
+
+        limit = 24_000
+        if size(bundle) <= limit:
+            return bundle
+        # Sample long event streams first, retaining real records and the
+        # original task totals. A truncation notice is not a synthetic event.
+        public = bundle["public"]
+        log = {k: v[:12] if isinstance(v, (list, tuple)) else v
+               for k, v in public["raw_passive_log"].items()}
+        bundle = {**bundle, "public": {**public, "raw_passive_log": log}, "prompt_truncated": True}
+
+        def fit(value, budget):
+            if size(value) <= budget:
+                return value
+            if isinstance(value, (tuple, list)):
+                items = []
+                remaining = budget - 2
+                for item in value:
+                    cost = size(item) + (2 if items else 0)
+                    if cost > remaining:
+                        break
+                    items.append(item)
+                    remaining -= cost
+                return items
+            if not isinstance(value, dict):
+                return ""  # Never send a partial source program.
+            # Preserve small fields (contract, schema, budgets) intact, then
+            # share remaining bytes among oversized maps and summaries.
+            fields = sorted(value, key=lambda k: size(value[k]))
+            result = {}
+            remaining = budget - 2
+            for i, key in enumerate(fields):
+                # Remove the braces and empty string, then account for the separator.
+                overhead = size({key: ""}) - 4 + (2 if result else 0)
+                allowance = remaining // (len(fields) - i) - overhead
+                if allowance >= 2:
+                    result[key] = fit(value[key], allowance)
+                    remaining -= overhead + size(result[key])
+            return result
+
+        return fit(bundle, limit)
+
     def _propose(self, w: _Window, method: str, **context) -> dict:
         left = w.llm_remaining
         if left <= 0:
@@ -686,6 +749,7 @@ class RHT2DEngine:
         if w.flat:
             bundle.update(archive=[], remaining_probe_budget=w.budget)
             bundle["archive"] = self._archive_for_prompt(w.flat.retrieved, bundle)
+        bundle = self._bounded_proposal(bundle)
         before = getattr(self.proposer, "call_count", 0)
         try:
             proposal = getattr(self.proposer, method)(deepcopy(bundle))
@@ -814,6 +878,11 @@ class RHT2DEngine:
             self._track(w, receipt, code)
         if receipt.passed:
             registry.record_success(key, scope, receipt)
+        elif role == "probe" and "probe_upgrade" in w.row and not w.upgrade and w.previous_probe_code == code:
+            # The candidate already consumed part of the incumbent's budget.
+            # This is not a clean exposure of the restored program.
+            w.row["probe_upgrade"]["recovery_error"] = receipt.error_detail
+            raise _IncompatibleUpgrade(receipt.error_detail)
         else:
             phase = "replay" if replay else "decision"
             slot = "replay" if replay else "archive" if w.row.get("archive_hit") else role
@@ -847,8 +916,9 @@ class RHT2DEngine:
                 receipt = self.ledger.get(key)
                 if receipt and receipt.passed:
                     if (kind == ClaimKind.LAW and receipt.kind in ("production", "replay")
-                            and ("deploy_mode" not in scope or receipt.scope_digest == canonical_sha256(w.scope))):
-                        node.proven_scopes.add(receipt.scope_digest)
+                            and ("deploy_mode" not in scope or self.graph.law_scope(receipt)
+                                 == canonical_sha256(self._representation_scope(w.view)))):
+                        node.proven_scopes.add(self.graph.law_scope(receipt))
                     node.support.record_positive({k: w.features[k] for k in ("objective", *scope)},
                                                  receipt.sha256)
         self.graph.add_node(node)
@@ -907,12 +977,17 @@ class RHT2DEngine:
         return None
 
     @staticmethod
+    def _public_features(view: EpisodePublicView) -> dict:
+        return {**view.coarse_features, **view.context,
+                "family_tag": view.family_tag, "deploy_mode": view.context.get("deploy_mode", ""),
+                "action_budget": view.action_budget,
+                "probe_budget": float(min(view.probe_budget, view.task_view.probe_budget)),
+                "objective": view.task_view.goal_kind + "/" + view.task_view.target_metric}
+
+    @staticmethod
     def _features(view: EpisodePublicView, receipt: ExecutionReceipt) -> dict:
         # A revised predicate must see the same public guard fields as a live one.
-        return {**receipt.output, **view.coarse_features, **view.context,
-                "family_tag": view.family_tag, "deploy_mode": view.context.get("deploy_mode", ""),
-                "objective": view.task_view.goal_kind + "/" + view.task_view.target_metric,
-                "representation": receipt.code_digest}
+        return {**receipt.output, **RHT2DEngine._public_features(view), "representation": receipt.code_digest}
 
     def _complete_bundle(self, programs: dict) -> bool:
         try:
@@ -949,9 +1024,11 @@ class RHT2DEngine:
         w.demoted_probe = method.programs.get("probe_code", "")
         representation = method.predicate.claim.artifact_digest
         price = self._mean_probe_price(w, representation, w.demoted_probe)
-        local = self._local_probes.get(self._probe_interface(w, representation), ())
-        if (not w.llm_remaining or any(self._mean_probe_price(w, representation, code) < price
-                                      for code in local)):
+        interface = self._probe_interface(w, representation)
+        local = self._local_probes.get(interface, ())
+        refs = self._last_probe_refs.get((w.view.family_tag, interface, canonical_sha256(w.demoted_probe)))
+        if not w.llm_remaining or (refs and any(self._mean_probe_price(w, representation, code) < price
+                                                for code in local)):
             return None
         # Ground a different local method independently on the target.
         self._freeze(w)
@@ -1466,6 +1543,13 @@ class RHT2DEngine:
         params = {**proposed, "host_certified": certified, "status": status if not ready or certified else "WAITING"}
         if "ready" in proposed or certified or not sample or "signal" not in proposed:
             params["ready"] = certified
+        # Authored calibration is opaque JSON. A probe can rename, nest or
+        # transform metadata, so track copies by content rather than key name.
+        prior = self._calibration_contexts.get(scope)
+        if ((w.method and self.template_metadata_visible and w.programs.get("template"))
+                or (self._template_calibrations and prior
+                    and (w.view.family_tag, canonical_sha256(prior)) in self._template_calibrations)):
+            self._template_calibrations.add((w.view.family_tag, canonical_sha256(params)))
         if sample or paid_control:
             self._calibration_contexts[scope] = deepcopy(params)
         w.row["calibration"] = params
@@ -1500,10 +1584,12 @@ class RHT2DEngine:
         # Reproduce the original first to exclude differences due to replay
         # itself. A verification request carries no new measured reward here.
         target = action_key(other.winner)
+        verification_cost = (self.ledger.get(prediction.validation_receipt).output["cost"]
+                             if prediction.validation_receipt else 0.0)
         for signal, expected in ((original, chosen), (dict(other.channel_signals)[channel], target)):
             payload = readings[channel].payload
             payload["encoded_signal" if "encoded_signal" in payload else "signal"] = signal
-            replay = _SignalReplay(readings, w.decode_context["probe_budget"])
+            replay = _SignalReplay(readings, *w.decode_start, verification_cost)
             trial, _ = sandbox.execute(self.programs_by_digest[key[1]], "run_probe", replay, w.decode_context)
             out = trial.output if trial.passed else {}
             if "payload" in out and "ok" in out:
@@ -1590,7 +1676,9 @@ class RHT2DEngine:
             # and independent calibration controls are not redundant retries.
             control = w.semantics.visible_control(w.view) if complete else ()
             new_control = bool(control and all(s.winner != control for s in controls))
-            if (kind == "calibrate" and verified and control and not new_control
+            # A visible control is host-verified even when the flat solver
+            # has yet to produce its baseline action.
+            if (kind == "calibrate" and control and not new_control
                     and sum(s.winner == control and self.ledger.get(s.control_receipt).code_digest == cert.decoder_digest
                             for s in controls) >= 2):
                 w.row.setdefault("suppressed_inquiries", []).append(kind)
@@ -1604,6 +1692,7 @@ class RHT2DEngine:
                 return None, None
             w.channel_reads.clear()
             start = replica.spent_cost
+            w.decode_start = start, replica.remaining_budget
 
             def normalize(out):
                 paid_control = complete and not rivals and bool(w.channel_reads or replica.spent_cost > start)
@@ -1853,7 +1942,7 @@ class RHT2DEngine:
         if not (w.method or w.flat):
             return
         scope = self._upgrade_scope(w)
-        if not w.proposed_probes and not self._pending_upgrades.get(scope):
+        if not w.proposed_probes and not self._pending_upgrades.get(scope) and not self._deferred_upgrades:
             return
         source = canonical_sha256(w.programs.get("probe_code", ""))
         signature = self._evidence_signature(w)
@@ -1863,6 +1952,12 @@ class RHT2DEngine:
         needs_upgrade = w.row.get("conditional_selector", False)
         if w.evidence and w.evidence.probe_digest == source and (w.evidence.paid_receipts or needs_upgrade):
             refs = (*w.evidence.paid_receipts, *refs)
+            if needs_upgrade:
+                # A previous synthesis may never have been tried on this
+                # evidence. Reuse only its code, with fresh comparison receipts.
+                deferred = self._deferred_upgrades.pop((scope, source, signature), None)
+                if deferred:
+                    w.proposed_probes[canonical_sha256(deferred)] = deferred
             # Compare remaining candidates against the latest incumbent, including
             # any upgrade just promoted. Reuse no measurements on the new task.
             pending[:] = [replace(p, source_probe_digest=source, evidence_refs=refs, evidence_signature=signature)
@@ -1886,9 +1981,10 @@ class RHT2DEngine:
         source = w.programs.get("probe_code")
         digest = canonical_sha256(source)
         pending = self._pending_upgrades.setdefault(scope, [])
-        local = self._local_probes.get(self._probe_interface(w), ())
+        interface = self._probe_interface(w)
+        local = self._local_probes.get(interface, ())
         signature = self._evidence_signature(w)
-        refs = self._last_probe_refs.get((w.scope, digest), ())
+        refs = self._last_probe_refs.get((w.view.family_tag, interface, digest), ())
         price = mean_price(source)
         code = next((c for c in sorted(local, key=lambda c: (mean_price(c), c))
                      if mean_price(c) < price and not self._quarantined(w, "probe", c)
@@ -1919,7 +2015,6 @@ class RHT2DEngine:
         pending.remove(item)
         code = item.candidate_probe_code
         digest = canonical_sha256(code)
-        _remember(self._attempted_upgrades, (scope, item.source_probe_digest, digest, item.evidence_signature))
         w.upgrade = replace(item, attempts=item.attempts + 1)
         w.previous_probe_code = w.programs.get("probe_code", "")
         w.row["probe_upgrade"] = dict(source=item.source_probe_digest, candidate=digest,
@@ -1937,6 +2032,18 @@ class RHT2DEngine:
             self._freeze(w)
         try:
             receipt, out = self._run_experiment(w, self._calibration_input(w))
+            if receipt is not None:
+                # Only now are the trial's paid readings known. Compare the
+                # public context and signals holding the source's action set
+                # fixed, so broader coverage alone does not warrant a retry.
+                key = (scope, item.source_probe_digest, digest, self._evidence_signature(w))
+                prior = [o for rid in item.evidence_refs
+                         if (r := self.ledger.get(rid)).kind in ("measurement", "passive_measurement")
+                         for o in r.output["payload"]["observations"]]
+                if (key not in self._attempted_upgrades and not w.demoted_probe
+                        and self._evidence_signature(replace(w, prior_observations=prior)) != item.evidence_signature):
+                    _remember(self._deferred_upgrades, (scope, item.source_probe_digest, item.evidence_signature), code)
+                _remember(self._attempted_upgrades, key)
             if (receipt is None or not receipt.passed or out is None
                     or (not w.certified_prediction and not any(
                         self.ledger.get(rid).subject_id == receipt.receipt_id for rid in w.observation_receipts))):
@@ -1952,6 +2059,8 @@ class RHT2DEngine:
 
     def _restore_inquiry(self, w: _Window, reason: str) -> None:
         """Discard speculative claims, retaining paid evidence and physical charges."""
+        if not w.upgrade:
+            raise _Abstain(reason)  # Recovery itself could not supply the expected schema.
         self._finish_upgrade(w, promote=False)
         w.row["probe_fallback"] = reason
         w.probes = {"observations": deepcopy(w.prior_observations)} if w.prior_observations else {}
@@ -2143,7 +2252,9 @@ class RHT2DEngine:
         semantics = semantics or w.semantics
         phase = "replay" if replay_inputs else "decision"
         scope = self._solve_scope(public, features, probes)
-        speculative = w.upgrade is not None and not replay_inputs
+        # A failed candidate can leave too little budget for the restored
+        # probe to produce the incumbent solver's usual input schema.
+        speculative = "probe_upgrade" in w.row and not replay_inputs
         admitted = (registry.is_admissible(key, scope) if speculative
                     else registry.expose(key, scope, w.eid))
         permission = registry.effective_permission(
@@ -2174,7 +2285,7 @@ class RHT2DEngine:
                 return solve
             if speculative:
                 event.update(error_kind=solve.error_kind, error_detail=solve.error_detail,
-                             candidate_probe_digest=w.receipt.code_digest)
+                             candidate_probe_digest=w.row["probe_upgrade"]["candidate"])
                 w.row["probe_upgrade"].update(error_kind=solve.error_kind, error_detail=solve.error_detail)
                 raise _IncompatibleUpgrade(solve.error_detail)
             incident = registry.record_failure(key, scope, solve, phase=phase, source_slot=source_slot,
@@ -2476,6 +2587,7 @@ class RHT2DEngine:
                     self._freeze(w)
                 # Re-run the cached experiment before comparing purchased
                 # evidence. An older selector alone is not a decision.
+                w.flat.conditional = False
                 context = self._trial_context(w)
                 programs = next((p for (key, _, _), p in reversed(self._trial_programs.items())
                                  if key == context and not feedback), None)
@@ -2539,14 +2651,21 @@ class RHT2DEngine:
                 raise _Abstain("No independent trial for unmeasured selector")
             slot = "flat_proposal"
             w.flat.conditional = False
-        alternatives = [e["repair"] or e["programs"] for e in candidates
-                        if e["feature_schema"] == sorted(w.features)
-                        and (not e["conditional_selector"] or (e["scope"] == w.scope and w.observation_receipts))]
-        codes = dict.fromkeys([code, *(p["solver_code"] for p in alternatives if p.get("solver_code"))])
-        for code in codes:
+        codes = {code: w.flat.conditional}
+        for entry in candidates:
+            if entry["feature_schema"] != sorted(w.features):
+                continue
+            conditional = entry["conditional_selector"] and not entry["repair"]
+            if conditional and (entry["scope"] != w.scope or not w.observation_receipts):
+                continue
+            alternative = (entry["repair"] or entry["programs"]).get("solver_code")
+            if alternative:
+                codes.setdefault(alternative, conditional)
+        for code, conditional in codes.items():
             try:
                 solve = self._solve(w, code, source_slot=slot, law_id="flat:" + canonical_sha256(code))
-                if w.flat.conditional and code == w.programs.get("solver_code"):
+                w.flat.conditional = conditional
+                if conditional:
                     w.row["conditional_selector"] = True
                 w.programs["solver_code"] = code
                 return solve
@@ -2861,7 +2980,7 @@ class RHT2DEngine:
             # inquiry. Keep the selector bounded until evidence improves.
             self._route_loss(w, law, solve, production)
         else:
-            law.proven_scopes.add(production.scope_digest)
+            law.proven_scopes.add(self.graph.law_scope(production))
             if law.status == EvidenceStatus.CANDIDATE:
                 law.justifications = [frozenset([production.receipt_id, solve.receipt_id])]
                 law.status = EvidenceStatus.SUPPORTED_IN_SCOPE
@@ -2913,6 +3032,7 @@ class RHT2DEngine:
             error="none" if outcome.passed else "scientific_mismatch",
             subject_id=solve.subject_id, code_digest=solve.code_digest,
         )
+        self.graph.law_scopes[production.receipt_id] = canonical_sha256(self._representation_scope(w.view))
         w.row.update(actions=solve.output, utility=outcome.utility, optimal=outcome.optimal,
                      passed=outcome.passed, max_possible_utility=outcome.max_possible_utility,
                      solver_id=solve.subject_id)
@@ -3010,12 +3130,14 @@ class RHT2DEngine:
             support_class(node.support, w.features), bridge_ok=not bridge,
             kq_collision=not w.passive_complete and not w.probes,
         )
+        scope = ["family_tag", "deploy_mode"]
+        if not bridge:
+            scope.extend(("action_budget", "probe_budget"))
         record = CounterexampleRecord(
             ce_id="ce:" + failed.receipt_id,
             witness={**(evidence or {}), "episode_id": w.eid, "receipt_id": failed.receipt_id},
             conflict_assumptions=frozenset({node.node_id}), interpretation_note=explanation,
-            scope_guard=KleeneGuard([GuardClause("family_tag", "==", w.scope[0]),
-                                     GuardClause("deploy_mode", "==", w.scope[1])]),
+            scope_guard=KleeneGuard([GuardClause(k, "==", w.features[k]) for k in scope]),
             representation_version=graph.version_for(w.features),
             protocol_version=graph.observation_protocol_version,
         )
@@ -3081,11 +3203,15 @@ class RHT2DEngine:
             return result.output
 
         result = case.arena.evaluate_solver_replay(case.episode_id, solve, case.features, case.probes)
+        valid = score_consistent(getattr(result, "utility", None), getattr(result, "max_possible_utility", None),
+                                 result.passed, case.view.task_view.tolerance)
         receipt = self._external(w, "replay", [case.episode_id, case.features, case.probes],
-                                 result, code=code, passed=result.passed, error=result.error_kind,
-                                 utility=result.utility, eid=case.episode_id, subject_id=law_id,
+                                 result, code=code, passed=valid and result.passed,
+                                 error=result.error_kind if valid else "schema_error",
+                                 utility=result.utility if valid else 0.0, eid=case.episode_id, subject_id=law_id,
                                  scope_digest=canonical_sha256((case.features["family_tag"],
                                                                 case.features["deploy_mode"])))
+        self.graph.law_scopes[receipt.receipt_id] = self.graph.law_scope(case.production)
         return receipt, actions
 
     def _withdraw(self, w: _Window, failure, prior: str,
@@ -3169,8 +3295,7 @@ class RHT2DEngine:
         return revised, checks
 
     def _representation_scope(self, view: EpisodePublicView) -> tuple:
-        return (view.family_tag, view.context.get("deploy_mode", ""), view.action_budget,
-                min(view.probe_budget, view.task_view.probe_budget), self.graph.observation_protocol_version)
+        return representation_scope(self._public_features(view), self.graph.observation_protocol_version)
 
     def _refinement_key(self, w: _Window) -> tuple:
         return self._representation_scope(w.view), w.method.predicate.scale_map.representation_version
@@ -3269,6 +3394,40 @@ class RHT2DEngine:
         return any(w.semantics.action_key(o["actions"]) == decision and
                    o["utility"] + w.view.task_view.tolerance < w.row["utility"] for o in w.prior_observations)
 
+    @staticmethod
+    def _shadow_beats(case: _Case, score: ExecutionReceipt, rival) -> bool:
+        """Compare actions on the same committed case, with no paid inputs."""
+        other = case.arena.evaluate_solver_replay(case.episode_id, lambda *_: list(rival), case.features, {})
+        return (other.episode_id == case.episode_id and other.error_kind in ("none", "scientific_mismatch")
+                and score_consistent(other.utility, other.max_possible_utility, other.passed,
+                                     case.view.task_view.tolerance)
+                and other.max_possible_utility == score.output["max_possible_utility"]
+                and score.utility > other.utility)
+
+    def _shadow_winners(self, semantics: ArenaSemantics, prior: frozenset, cases: list[_Case],
+                        scored: list[tuple[ExecutionReceipt, list[str]]]) -> frozenset:
+        """Certify small spaces exhaustively. For large ones compare verified choices on each case."""
+        words, count = (permutations, perm) if semantics.ordered else (combinations, comb)
+        optimal = [(case, score, semantics.action_key(actions))
+                   for case, (score, actions) in zip(cases, scored, strict=True)
+                   if abs(score.utility - score.output["max_possible_utility"]) <= 1e-9]
+        choices = prior | {key for _, _, key in optimal}
+        winners = set(prior)
+        for case, score, chosen in optimal:
+            if chosen in winners:
+                continue
+            if (case.production.utility == score.utility
+                    and semantics.action_key(case.production.output["chosen_actions"]) != chosen):
+                continue  # A known tie with the incumbent rules out a unique winner.
+            public = case.view
+            small = count(len(public.available_actions), public.action_budget) <= 64
+            candidates = words(public.available_actions, public.action_budget) if small else choices
+            rivals = [word for word in candidates if semantics.action_key(word) != chosen
+                      and not semantics.validate(public, word)]
+            if (small or rivals) and all(self._shadow_beats(case, score, rival) for rival in rivals):
+                winners.add(chosen)
+        return frozenset(winners)
+
     def publish_representation(self, w: _Window, candidate: ShadowRepresentationCandidate,
                                evidence: _Case, *, failure: _Failure | None = None) -> None:
         """The only publication boundary for changed predicates. All facts are host-owned."""
@@ -3325,9 +3484,8 @@ class RHT2DEngine:
             w.row["shadow_rejected"] += 1
             return
 
-        winners = frozenset(w.semantics.action_key(actions) for _, actions in scored)
         if prior is None:
-            c = replace(c, fitted_episode_ids=frozenset(case.episode_id for case in cases), distinct_winners=winners)
+            c = replace(c, fitted_episode_ids=frozenset(case.episode_id for case in cases))
             w.row["revision"] = {"kind": "representation_refinement", "replayed_prior_count": len(history)}
             # A previously passive policy can encounter a false completeness
             # guard. Extend that guard only if the old passive specialization
@@ -3346,19 +3504,15 @@ class RHT2DEngine:
             previous = next(case for case in reversed(self._cases)
                             if case.episode_id in c.fitted_episode_ids | c.prospective_episode_ids)
             rival = list(previous.production.output["chosen_actions"])
-            distinguishes = False
-            if w.semantics.action_key(rival) not in winners and not w.semantics.validate(w.view, rival):
-                # Both actions must be scored on this same committed sample.
-                baseline = evidence.arena.evaluate_solver_replay(
-                    w.eid, lambda *_: rival, revised[0].features, {})
-                distinguishes = (baseline.error_kind in ("none", "scientific_mismatch")
-                                  and scored[0][0].utility > baseline.utility)
+            distinguishes = (w.semantics.action_key(rival) != w.semantics.action_key(scored[0][1])
+                             and not w.semantics.validate(w.view, rival)
+                             and self._shadow_beats(revised[0], scored[0][0], rival))
             c = replace(c, prospective_episode_ids=c.prospective_episode_ids | {w.eid},
-                        distinguishable_count=c.distinguishable_count + int(distinguishes),
-                        distinct_winners=c.distinct_winners | winners)
+                        distinguishable_count=c.distinguishable_count + int(distinguishes))
+        c = replace(c, distinct_winners=self._shadow_winners(w.semantics, c.distinct_winners, revised, scored))
         self.graph.shadow_candidates[c.candidate_id] = c
         if (len(c.fitted_episode_ids | c.prospective_episode_ids) < 3 or not c.prospective_episode_ids
-                or c.distinguishable_count < 1 or c.failures):
+                or (c.distinguishable_count < 1 and len(c.distinct_winners) < 2) or c.failures):
             return
         if old.status_for(w.features) != EvidenceStatus.SUPPORTED_IN_SCOPE:
             # A failed first trial has no incumbent to preserve. A subsequent
@@ -3444,13 +3598,17 @@ class RHT2DEngine:
                       history: list[_Case], checks: list[ExecutionReceipt], verified: list[ExecutionReceipt],
                       *, preserved: list[ExecutionReceipt] | None = None) -> None:
         replays = [r.receipt_id for r in verified]
-        scoped = bool(old.proven_scopes - {current.production.scope_digest})
+        current_scope = self.graph.law_scope(current.production)
+        scoped = bool(old.proven_scopes - {current_scope})
         scope = ("representation", "family_tag", "deploy_mode") if scoped else ("representation",)
         if checks:
             w.features = current.features
             self._upgrade_method(w, proposal, checks, replays, scoped=scoped)
+        applicability = deepcopy(old.guard)
+        if scoped:
+            applicability.clauses.extend(GuardClause(k, "==", w.features[k]) for k in ("action_budget", "probe_budget"))
         lifted = self._node(w, ClaimKind.LAW, "Replay-verified generalization", proposal["solver_code"],
-                            replays, scope=scope, guard=deepcopy(old.guard),
+                            replays, scope=scope, guard=applicability,
                             node_id=verified[0].subject_id)
         if checks and history and not scoped:
             old.limiting_case_of = lifted.node_id
@@ -3459,7 +3617,7 @@ class RHT2DEngine:
         if scoped:
             # The original law is still active elsewhere. Only local positive
             # examples can establish a special case inside the repaired scope.
-            history = [case for case in history if case.production.scope_digest == current.production.scope_digest]
+            history = [case for case in history if self.graph.law_scope(case.production) == current_scope]
         if not history:
             return
 
@@ -3473,8 +3631,8 @@ class RHT2DEngine:
             guard = _synthesize_limiting_guard(prior, current.features)
             if guard is None:
                 return
-        guard.clauses.extend(old.guard.clauses)
-        guard.exclusions.extend(old.guard.exclusions)
+        guard.clauses.extend(applicability.clauses)
+        guard.exclusions.extend(applicability.exclusions)
         support = [c.production.receipt_id for c in history]
         limiting_id = preserved[0].subject_id if preserved else self._reserve_id(ClaimKind.LAW)
         if checks:

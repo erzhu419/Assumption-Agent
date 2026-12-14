@@ -9,7 +9,7 @@ from itertools import product
 from math import fsum
 import threading
 
-from .contracts import InteractiveArena
+from .contracts import InteractiveArena, canonical_sha256
 from .engine import RHT2DEngine
 from .llm import CodexCLIProposer
 
@@ -190,6 +190,26 @@ def _trace_template_reads(flags: dict) -> type[dict]:
     return Template
 
 
+def _mask_template_calibration(branch: RHT2DEngine) -> None:
+    """Erase authored calibration copies, preserving host-only proofs and measurements."""
+    if not branch._template_calibrations:
+        return
+
+    def mask(family, params):
+        if params and (family, canonical_sha256(params)) in branch._template_calibrations:
+            params.clear()
+
+    for scope, params in branch._calibration_contexts.items():
+        mask(scope[0], params)
+    for node in branch.graph.nodes.values():
+        mask(node.observation_map.channel_id, node.observation_map.calibration_params)
+    for case in branch._cases:
+        mask(case.view.family_tag, case.probes.get("calibration"))
+    for entry in branch.archive:
+        mask(entry["scope"][0], entry["calibration"])
+        mask(entry["scope"][0], entry["probes"].get("calibration"))
+
+
 def _diagonal_cell(source, target, ids, visible, priority, *, sham=False) -> dict:
     branch = _snapshot(source)
     branch.arena = deepcopy(target)
@@ -200,6 +220,7 @@ def _diagonal_cell(source, target, ids, visible, priority, *, sham=False) -> dic
     if not branch.template_metadata_visible:
         for programs in packages:
             programs["template"] = {}
+        _mask_template_calibration(branch)
 
     flags = dict(read_template_fields=False)
     if visible and packages:

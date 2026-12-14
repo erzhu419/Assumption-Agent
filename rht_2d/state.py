@@ -32,6 +32,23 @@ from .sandbox import ReceiptLedger
 from .wormholes import WormholeBridge, compose_non_transitive_error, support_class
 
 
+def representation_scope(features: dict, protocol: int) -> tuple:
+    """The same budgets govern method dispatch and local law invalidation."""
+    return (features.get("family_tag"), features.get("deploy_mode", ""), features.get("action_budget"),
+            features.get("probe_budget"), protocol)
+
+
+def score_consistent(utility: float, maximum: float, passed: bool, tolerance: float) -> bool:
+    """A passing score must also meet the task's relative tolerance."""
+    try:
+        return (type(passed) is bool
+                and all(type(v) in (int, float) and math.isfinite(v) for v in (utility, maximum))
+                and utility <= maximum + 1e-9
+                and (not passed or utility >= maximum * (1 - tolerance) - 1e-9))
+    except OverflowError:
+        return False
+
+
 @dataclass
 class EpistemicNode:
     """The executable, strength and version live in the claim. The envelope owns the gray zone."""
@@ -61,12 +78,18 @@ class EpistemicNode:
     def status_for(self, features: dict[str, Any]) -> EvidenceStatus:
         if not self.scoped_failures:
             return self.status
-        scope = canonical_sha256((features.get("family_tag"), features.get("deploy_mode", "")))
-        return self.scoped_failures.get(scope, self.status)
+        scope = canonical_sha256(representation_scope(features, self.observation_map.protocol_version))
+        if scope in self.proven_scopes or scope in self.scoped_failures:
+            return self.scoped_failures.get(scope, self.status)
+        # A different, untested budget cannot revive a failed extrapolation.
+        deployment = canonical_sha256((features.get("family_tag"), features.get("deploy_mode", "")))
+        return self.scoped_failures.get(deployment, self.status)
 
-    def invalidate(self, scope: str, status: EvidenceStatus) -> EvidenceStatus:
+    def invalidate(self, scope: str, status: EvidenceStatus, *, deployment: str = "") -> EvidenceStatus:
         """An extrapolation can fail while the source law remains grounded."""
         if scope and self.claim.claim_kind == ClaimKind.LAW and self.proven_scopes - {scope}:
+            if deployment:
+                self.scoped_failures.setdefault(deployment, EvidenceStatus.SUSPENDED)
             if self.scoped_failures.get(scope) != EvidenceStatus.REFUTED_IN_SCOPE:
                 self.scoped_failures[scope] = status
             return self.scoped_failures[scope]
@@ -141,6 +164,9 @@ class UnifiedEventGraph:
         self._counterexamples: dict[str, CounterexampleRecord] = {}
         # Keep the versions at execution time even after representation lifts.
         self.evidence_refs: dict[str, EvidenceRef] = {}
+        # A bridge receipt identifies a deployment. A law in that deployment
+        # can have independent proofs for different resource budgets.
+        self.law_scopes: dict[str, str] = {}
         self.withdrawals: dict[str, WithdrawalReceipt] = {}
         self._pending: deque[InquiryObligation] = deque()
         self._visited: set[tuple[str, frozenset[str]]] = set()
@@ -159,6 +185,9 @@ class UnifiedEventGraph:
         """A publication allocates a generation without revoking other predicates."""
         key = features.get("family_tag"), features.get("representation")
         return self.representation_bindings.get(key, self._default_version or self.representation_version)
+
+    def law_scope(self, receipt: ExecutionReceipt) -> str:
+        return self.law_scopes.get(receipt.receipt_id, receipt.scope_digest)
 
     def publish_version(self, features: dict, *, scoped: bool = False) -> None:
         # The same predicate can be certified independently on multiple
@@ -385,18 +414,28 @@ class ProofProjection:
     def is_mismatch(self, receipt_id: str | None) -> bool:
         return self._evidence_receipt(receipt_id, passed=False) is not None
 
+    def _receipt_scored_consistent(self, receipt: ExecutionReceipt, target: EpistemicNode) -> bool:
+        if receipt.kind not in ("production", "replay"):
+            return True
+        result = receipt.output
+        node = self.graph.nodes.get(self.graph.resolve(receipt.subject_id), target)
+        # Legacy abstract graphs may carry unscored replay witnesses.
+        if (not node.claim.artifact_code and not node.claim.artifact_digest
+                and not (isinstance(result, dict) and {"utility", "max_possible_utility"} & result.keys())):
+            return True
+        return (isinstance(result, dict) and result.get("episode_id") == receipt.episode_id
+                and result.get("passed") is receipt.passed
+                and type(receipt.utility) in (int, float) and result.get("utility") == receipt.utility
+                and score_consistent(result["utility"], result.get("max_possible_utility"),
+                                     receipt.passed, node.task_view.tolerance)
+                and (receipt.kind != "replay" or result.get("error_kind") == receipt.error_kind))
+
     def _scored_ref(self, receipt: ExecutionReceipt) -> EvidenceRef | None:
         """Authenticate a scored law execution at its original version, even after a lift."""
         node = self.graph.nodes.get(self.graph.resolve(receipt.subject_id))
         if (not node or node.claim.claim_kind != ClaimKind.LAW
                 or not node.claim.artifact_code or receipt.code_digest != node.claim.artifact_digest
                 or receipt.code_digest != canonical_sha256(node.claim.artifact_code)):
-            return None
-        result = receipt.output
-        if (not isinstance(result, dict) or result.get("episode_id") != receipt.episode_id
-                or result.get("passed") is not receipt.passed
-                or type(result.get("utility")) not in (int, float) or result["utility"] != receipt.utility
-                or (receipt.kind == "replay" and result.get("error_kind") != receipt.error_kind)):
             return None
         # The host freezes these bindings when it executes the artifact. Current
         # graph versions cannot reconstruct a missing historical reference.
@@ -413,7 +452,7 @@ class ProofProjection:
         if failed is None:
             raise ValueError("Suspension requires a verified scientific mismatch")
         node = self.graph.nodes[self.graph.resolve(node_id)]
-        return node.invalidate(failed.scope_digest, EvidenceStatus.SUSPENDED)
+        return node.invalidate(self.graph.law_scope(failed), EvidenceStatus.SUSPENDED, deployment=failed.scope_digest)
 
     def _valid_evidence(self, ticket: WithdrawalReceipt) -> bool:
         target = self.graph.nodes.get(ticket.target_node_id)
@@ -436,6 +475,8 @@ class ProofProjection:
                 or (ticket.rho_new is not None and (new is None or pres is None))):
             return False
         successes = [r for r in (prior, pres, new) if r is not None]
+        if not all(self._receipt_scored_consistent(r, target) for r in (fail, *successes)):
+            return False
         if len({r.receipt_id for r in (fail, *successes)}) != 1 + len(successes):
             return False
 
@@ -550,7 +591,8 @@ class ProofProjection:
             status = self.suspend(node.node_id, ticket.rho_fail)
         else:
             failed = self.graph.ledger.get(ticket.rho_fail)
-            status = node.invalidate(failed.scope_digest, EvidenceStatus.REFUTED_IN_SCOPE)
+            status = node.invalidate(self.graph.law_scope(failed), EvidenceStatus.REFUTED_IN_SCOPE,
+                                     deployment=failed.scope_digest)
         self.graph.withdrawals[ticket.ticket_id] = deepcopy(ticket)
         return status
 

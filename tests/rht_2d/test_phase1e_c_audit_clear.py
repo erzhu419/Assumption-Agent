@@ -644,3 +644,342 @@ def test_offline_account_pool_and_bounded_proposal_size(episodes):
     assert max(size for mode, size in prompts if mode == "flat_strong") <= 20 * 1024
     assert max(size for _, size in prompts) < 32 * 1024
     assert peak_bytes() - start < 256 * 1024 * 1024
+
+
+def test_flat_alternative_conditional_selector_still_requires_a_fresh_measurement():
+    class Separate(A._Inquiry):
+        def propose_hypotheses_and_inquiries(self, bundle):
+            programs = self.programs.copy()
+            if bundle["public"]["context"]["deploy_mode"] == "shared_bus":
+                programs["solver_code"] = """def solve(p, f, r):
+    return list("cd") if p["context"]["deploy_mode"] == "shared_bus" else []"""
+            return programs
+
+    samples = A._hidden_sets(4).stream_summary(include_audit=True).audit_metadata
+    tasks = [HyperTask("0", frozenset("ab"), 2)]
+    arena = HyperProtoArena([samples["0"], replace(samples["1"], deploy_mode="shared_bus"),
+                             replace(samples["2"], tasks=tasks, hidden_edge_mask=frozenset("0")),
+                             replace(samples["3"], tasks=tasks, hidden_edge_mask=frozenset())])
+    probe = A._WEAK.replace("    replica.step_batch",
+                            '    if not context["public"]["raw_passive_log"]: replica.step_batch')
+    engine = RHT2DEngine(arena, "flat_strong", Separate(upgrade="", probe=probe))
+    first, primary, alternate, unmeasured = _run(engine)
+    assert first["conditional_selector"] and alternate["archive_source"] == primary["episode_id"]
+    assert alternate["solver_id"] == first["solver_id"] and alternate["optimal"]
+    assert alternate["decision_evidence"]["seen_receipts"] and engine.archive[2]["conditional_selector"]
+    assert not unmeasured["decision_evidence"]["seen_receipts"]
+    assert unmeasured["calls"] == ["propose_hypotheses_and_inquiries"]
+    assert unmeasured["dispatch_events"][0]["source_slot"] == "flat_proposal"
+
+
+def test_distinct_untied_fitted_winners_promote_after_prospective_confirmation():
+    # The switch occurs during fit. Every prospective rival repeats the correct order.
+    arena = TxRecoveryArena([B._transaction(0)] + [B._transaction(i, undos=1) for i in range(1, 6)])
+    engine = RHT2DEngine(arena, "full_no_diag", B._ProbeThenPassive(defer=1))
+    rows = _run(engine)
+    candidate = B._only_shadow_record(engine)
+    assert candidate.distinguishable_count == 0 and candidate.distinct_winners == {tuple("ABC"), tuple("BAC")}
+    assert [r["shadow_promoted"] for r in rows] == [0, 0, 1, 0, 0, 0]
+    assert all(r["optimal"] for r in rows)
+    assert [r["probe_cost"] for r in rows] == pytest.approx([0.90, 0.45, 0.45, 0, 0, 0])
+
+
+def test_alternating_tie_breaks_do_not_create_distinct_shadow_winners():
+    arena = TxRecoveryArena(B._transaction(i, writes=(TxWrite("A", offset=-1), TxWrite("B"))) for i in range(4))
+    solver = B._REPEAT.replace("    return [b", '    if public["step_index"] % 2: return [a, b, commit]\n    return [b')
+    engine = RHT2DEngine(arena, "full_no_diag", B._ProbeThenPassive(solver))
+    rows = _run(engine)
+    candidate = B._only_shadow_record(engine)
+    assert all(r["optimal"] and not r["shadow_promoted"] for r in rows)
+    assert candidate.distinguishable_count == 0 and not candidate.distinct_winners
+
+
+@pytest.mark.parametrize("mode", A._ARMS)
+def test_duplicate_public_controls_have_the_same_spending_limit_in_all_arms(mode):
+    specs = [HyperEpisodeSpec(
+        str(i), i, "f", tuple("abcd"), 2, 10, [HyperTask("x", frozenset("ab" if v == "a" else "cd"), 2)],
+        hidden_edge_mask=frozenset("x") if i == 5 else frozenset(),
+    ) for i, v in enumerate("aaaaba")]
+    program = A._Inquiry(
+        probe="""def run_probe(r, c):
+    r.read_channel("ch_0")
+    return {"resolved": True, "decoded": ["a", "b"], "calibration": {"channel": "ch_0", "offset": 1}}""",
+        solver='def solve(p, f, r): return [k for k,v in p["coarse_features"]["degree"].items() if v]',
+    )
+    program.programs["predicate_code"] = 'def extract_features(p): return {"complete": bool(p["raw_passive_log"])}'
+    rows = _run(RHT2DEngine(HyperProtoArena(specs), mode, program))
+    assert all(r["optimal"] for r in rows)
+    assert [r["control_acquired"] for r in rows] == [True, True, False, False, True, False]
+    assert sum(r["probe_cost"] for r in rows) == pytest.approx(0.95)
+
+
+@pytest.mark.parametrize("mode", A._ARMS)
+def test_complete_proposal_payload_is_bounded_even_with_large_public_logs(mode):
+    import json
+
+    tasks = [HyperTask(str(i), frozenset("cd" if i < 175 else "ab"), 1) for i in range(350)]
+    arena = HyperProtoArena([HyperEpisodeSpec("large", 0, "f", tuple("abcd"), 2, 10, tasks)])
+    proposer = ScriptedProposer()
+    bundles = []
+    propose = proposer.propose_horizontal_revision
+
+    def capture(bundle):
+        bundles.append(bundle)
+        return propose(bundle)
+
+    with patch.object(proposer, "propose_horizontal_revision", side_effect=capture):
+        engine = RHT2DEngine(arena, mode, proposer)
+        _run(engine)
+    assert bundles
+    for bundle in bundles:
+        assert len(json.dumps(bundle).encode("utf-8")) <= 24_000
+        assert bundle["public"]["task_view"] == asdict(arena.observe_public("large").task_view)
+        assert bundle["public"]["coarse_features"]["num_tasks"] == 350
+        assert bundle["arena_contract"] == engine.semantics.public_contract()
+        assert bundle["mode"] == mode and bundle["programs"]["solver_code"]
+        if mode == "flat_strong":
+            assert bundle["archive"] == []
+    assert len(engine._cases[0].view.raw_passive_log["partial_incidence_events"]) == 350
+
+
+@pytest.mark.parametrize("mode", A._ARMS)
+@pytest.mark.parametrize("partial", [False, True], ids=["over-budget", "missing-schema"])
+def test_tight_upgrade_recovery_keeps_incumbent_probe_and_solver_healthy(mode, partial):
+    weak = A._WEAK
+    if partial:
+        weak = weak.replace("    replica.step_batch", """    if context["probe_budget"] < 0.25:
+        return {"resolved": True}
+    replica.step_batch""")
+    incompatible = A._STRONG.replace("best_actions", "candidate_actions")
+    specs = A._hidden_sets(6).stream_summary(include_audit=True).audit_metadata
+    arena = HyperProtoArena(replace(s, probe_budget=0.70) for s in specs.values())
+    engine = RHT2DEngine(arena, mode, A._Inquiry(probe=weak, upgrade=incompatible))
+    first, trial, *later = _run(engine)
+    assert trial["probe_upgrade"]["candidate"] == canonical_sha256(incompatible)
+    assert not trial["probe_upgrade"]["promoted"] and trial["probe_upgrade"]["error_kind"] != "none"
+    assert trial["probe_cost"] == pytest.approx(arena.open_replica("1").spent_cost)
+    assert not engine.health.incidents
+    assert [r["utility"] for r in later] == [1, 1, 1, 1]
+    assert all(r["solver_id"] == first["solver_id"] and "probe_upgrade" not in r for r in later)
+    assert all(r["decision_evidence"]["probe_digest"] == canonical_sha256(weak) for r in later)
+
+
+@pytest.mark.parametrize("mode", A._ARMS)
+def test_upgrade_attempt_tracks_paid_execution_signal_instead_of_queue_signal(mode):
+    read = '    z = replica.read_channel("ch_0").payload["encoded_signal"]\n'
+    weak = A._WEAK.replace("    return", read + "    return")
+    candidate = A._STRONG.replace("    replica.reset()", read + """    if z == 2:
+        return {"resolved": True, "best_actions": list("ab")}
+    replica.reset()""")
+    specs = A._hidden_sets(4).stream_summary(include_audit=True).audit_metadata
+    samples = [replace(s, channel_offsets={**s.channel_offsets, "ch_0": z + 1})
+               for s, z in zip(specs.values(), (3, 2, 3, 3), strict=True)]
+    engine = RHT2DEngine(HyperProtoArena(samples), mode, A._Inquiry(probe=weak, upgrade=candidate))
+    engine.run_episode("0")
+    queued, = next(iter(engine._pending_upgrades.values()))
+    failed = engine.run_episode("1")
+    assert not failed["probe_upgrade"]["promoted"]
+    # On signal 2 both probes pay for exactly the same observations.
+    reference = RHT2DEngine(HyperProtoArena([samples[1]]), mode, A._Inquiry(probe=weak, upgrade=candidate))
+    reference.run_episode("1")
+    executed, = next(iter(reference._pending_upgrades.values()))
+    assert executed.evidence_signature != queued.evidence_signature
+    digest = canonical_sha256(candidate)
+    assert set(engine._attempted_upgrades) == {
+        (queued.scope_digest, queued.source_probe_digest, digest, executed.evidence_signature)}
+    returned, retried = [engine.run_episode(eid) for eid in ("2", "3")]
+    assert returned["queued_probes"] == [digest] and not returned["llm_calls"]
+    assert retried["probe_upgrade"]["promoted"] and retried["utility"] == 2
+
+
+@pytest.mark.parametrize("forget_price_receipts", [False, True], ids=["reuse", "repropose"])
+def test_heavy_cached_transfer_demotes_across_deployments(forget_price_receipts):
+    class Heavy(A._Inquiry):
+        def abstract_diagonal_template(self, bundle):
+            return dict(self.programs, probe_code="""def run_probe(r,c):
+    for i in range(5):
+        if i: r.reset()
+        r.step_batch(list("cd"))
+    return dict(resolved=True, best_actions=list("cd"))""")
+
+    specs = _transferred_sets(5).stream_summary(include_audit=True).audit_metadata
+    arena = HyperProtoArena(replace(s, deploy_mode="shared_bus") if s.step_index >= 2 else s
+                            for s in specs.values())
+    engine = RHT2DEngine(arena, "full", Heavy(probe=A._STRONG))
+    local, heavy = [engine.run_episode(eid) for eid in ("0", "1")]
+    if forget_price_receipts:
+        engine._last_probe_refs.clear()
+    later = [engine.run_episode(eid) for eid in ("2", "3", "4")]
+    assert heavy["diagonal_transfer"] and later[0]["diagonal_gate_decision"] == "demote_expensive"
+    assert later[0]["bridge_tested"] and later[0]["bridge_consistent"]
+    if forget_price_receipts:
+        assert "invent_probe_and_predicate" in later[0]["calls"]
+    else:
+        assert later[0]["probe_upgrade"]["promoted"] and not any(r["llm_calls"] for r in later)
+    for row in later:
+        assert row["optimal"] and 0 < row["probe_cost"] < heavy["probe_cost"]
+        assert row["decision_evidence"]["probe_digest"] == local["decision_evidence"]["probe_digest"]
+
+
+@pytest.mark.parametrize("mode", A._ARMS)
+def test_counterfactual_read_preserves_paid_cost_before_awarding_credit(mode):
+    arena = HyperProtoArena(HyperEpisodeSpec(
+        str(i), i, "f", tuple("abcd"), 2, 10, [HyperTask("x", frozenset(pair), 2)],
+        hidden_edge_mask=frozenset("x") if i == 2 else frozenset(),
+    ) for i, pair in enumerate(("ab", "cd", "ab")))
+    program = A._Inquiry(
+        probe="""def run_probe(r, c):
+    z = r.read_channel("ch_0").payload["encoded_signal"]
+    return {"resolved": True, "decoded": list("ab" if r.spent_cost > 0 or z else "cd"),
+            "calibration": {"channel": "ch_0", "offset": 1}}
+""",
+        solver="""def solve(p, f, r):
+    if not p["raw_passive_log"]: return r["decoded"]
+    return [k for k,v in p["coarse_features"]["degree"].items() if v]
+""",
+    )
+    program.programs["predicate_code"] = 'def extract_features(p): return {"complete": bool(p["raw_passive_log"])}'
+    target = _run(RHT2DEngine(arena, mode, program))[-1]
+    assert target["cal_certified"] and target["optimal"] and target["actions"] == list("ab")
+    assert target["probe_cost"] == pytest.approx(0.15)
+    assert not target["cal_reused"] and not target["cal_helped"]
+
+
+def test_sham_removes_template_copied_into_cached_calibration():
+    class Cached(A._Inquiry):
+        def propose_hypotheses_and_inquiries(self, bundle):
+            if bundle["public"]["family_tag"] == "B":
+                return {"solver_code": A._SELECT}
+            return super().propose_hypotheses_and_inquiries(bundle)
+
+        def abstract_diagonal_template(self, bundle):
+            return dict(self.programs, template={"strategy": "cd"},
+                        predicate_code="""def extract_features(p):
+    return dict(complete=True, calibration_key=0) if p["raw_passive_log"] else dict(complete=False)
+""",
+                        probe_code="""def run_probe(r,c):
+    if c["features"]["complete"]:
+        r.read_channel("ch_0")
+        memo = {"choice": c["template"].get("strategy", "ab")}
+        return dict(resolved=True, best_actions=list("cd"), calibration={"memo": memo})
+    a = list(c["calibration"].get("memo", {}).get("choice", "ab"))
+    r.step_batch(a)
+    return dict(resolved=True, best_actions=a)""")
+
+    specs = _transferred_sets(3).stream_summary(include_audit=True).audit_metadata
+    arena = HyperProtoArena([specs["0"], replace(specs["1"], hidden_edge_mask=frozenset()), specs["2"]])
+    engine = RHT2DEngine(arena, "full", Cached(probe=A._STRONG))
+    engine.run_episode("0")
+    control = engine.run_episode("1")
+    assert control["diagonal_transfer"] and control["calibration"]["memo"]["choice"] == "cd"
+    fork = evaluate_diagonal_snapshot_fork(engine, arena, ["2"])
+    real, sham = fork["F_10"], fork["F_sham"]
+    assert real["episodes"][0]["actions"] == list("cd")
+    assert sham["episodes"][0]["actions"] == list("ab") and not sham["read_template_metadata"]
+    assert engine.run_episode("2")["actions"] == list("cd")
+
+
+def test_executable_withdrawal_rejects_impossible_replay_scores():
+    engine, _, ticket = A.law_replacement.__wrapped__()
+    proof = engine.graph.proof
+    original = engine.ledger.get(ticket.rho_new)
+    assert proof.verify_withdrawal(ticket)
+    for change in ({"max_possible_utility": 0}, {"max_possible_utility": None},
+                   {"max_possible_utility": True}, {"max_possible_utility": "4"},
+                   {"max_possible_utility": float("inf")}, {"max_possible_utility": float("nan")},
+                   {"utility": False}, {"utility": None}, {"utility": float("nan")},
+                   {"utility": float("inf")}, {"utility": 0}, {"utility": "missing"},
+                   {"max_possible_utility": "missing"}):
+        output = {**original.output, **change}
+        if "missing" in change.values():
+            output.pop(next(iter(change)))
+        # Keep the host binding and the top-level numeric utility consistent.
+        utility = output.get("utility")
+        receipt = replace(original, receipt_id=f"bad-score-{len(engine.ledger)}", sha256="",
+                          output=output, utility=utility if isinstance(utility, (float, int)) else original.utility)
+        engine.ledger.append(receipt)
+        ref = replace(engine._evidence[original.receipt_id], receipt_id=receipt.receipt_id)
+        engine._evidence[receipt.receipt_id] = ref
+        forged = replace(ticket, rho_new=receipt.receipt_id, evidence_refs={**ticket.evidence_refs, "new": asdict(ref)})
+        assert not proof.verify_withdrawal(forged), change
+        with pytest.raises(ValueError, match="Invalid withdrawal evidence"):
+            proof.apply_withdrawal(forged)
+
+
+@pytest.mark.parametrize("other", [{"probe_budget": 4.0}, {"writes": (
+    TxWrite("A", units=1), TxWrite("B", scale=-1), TxWrite("D"),
+)}])
+def test_changed_representation_preserves_the_original_budget_law(other):
+    class Repair(ScriptedProposer):
+        def propose_horizontal_revision(self, bundle):
+            proposal = super().propose_horizontal_revision(bundle)
+            proposal["predicate_code"] += "\n"
+            return proposal
+
+    arena = TxRecoveryArena([B._transaction(0), B._transaction(1, undos=1, **other),
+                             B._transaction(2), B._transaction(3, undos=1, **other)])
+    engine = RHT2DEngine(arena, "full_no_diag", Repair())
+    source, failed, resumed, repaired = _run(engine)
+    assert source["optimal"] and not failed["optimal"] and failed["withdrawals"]
+    assert source["solver_id"] == failed["solver_id"] == resumed["solver_id"]
+    assert resumed["optimal"] and not resumed.get("blocked") and not resumed["llm_calls"]
+    assert repaired["optimal"] and repaired["solver_id"] != source["solver_id"]
+    assert engine.graph.proof.is_valid(source["solver_id"], engine._cases[0].features)
+    assert not engine.graph.proof.is_valid(source["solver_id"], engine._cases[1].features)
+
+
+@pytest.mark.parametrize("maximum", [0, None])
+def test_impossible_evaluator_score_cannot_publish_a_replacement(maximum):
+    arena = TxRecoveryArena([B._transaction(0), B._transaction(1, undos=1)])
+    engine = RHT2DEngine(arena, "full_no_diag", ScriptedProposer())
+    initial = engine.run_episode("ep_00")
+    replay = arena.evaluate_solver_replay
+
+    def inconsistent(*args):
+        return replace(replay(*args), max_possible_utility=maximum)
+
+    with patch.object(arena, "evaluate_solver_replay", side_effect=inconsistent):
+        failed = engine.run_episode("ep_01")
+    assert any(r["kind"] == "replay" and r["error_kind"] == "schema_error" for r in failed["receipts"])
+    assert not failed["revision"] and not failed["withdrawals"] and not engine.graph.withdrawals
+    assert engine.graph.nodes[initial["solver_id"]].status == EvidenceStatus.SUSPENDED
+
+
+def test_proposal_cap_also_handles_oversized_unicode_metadata_and_feature_maps():
+    import json
+
+    arena = A._hidden_sets()
+    engine = RHT2DEngine(arena)
+    bundle = dict(public=asdict(arena.observe_public("0")), arena_contract=engine.semantics.public_contract(),
+                  mode="full", remaining_llm_calls=2, actual_input_schema=["summary", "edges"],
+                  features={"summary": "測定" * 20_000, "edges": {str(i): ["α", "β"] for i in range(2000)}},
+                  prior_observations=[{"actions": ["a", "b"], "utility": 1}] * 1000)
+    compact = engine._bounded_proposal(bundle)
+    assert len(json.dumps(compact).encode("utf-8")) <= 24_000
+    for key in ("arena_contract", "public", "mode", "remaining_llm_calls", "actual_input_schema"):
+        assert compact[key] == bundle[key]
+    assert set(compact["features"]) == set(bundle["features"])
+    assert len(bundle["features"]["edges"]) == 2000 and len(bundle["prior_observations"]) == 1000
+
+
+def test_distinct_shadow_winners_on_large_action_space_use_committed_comparisons():
+    class Passive(A._Inquiry):
+        def propose_horizontal_revision(self, bundle):
+            if bundle.get("prior_passed_count") == 1:
+                return {"predicate_code": "def extract_features(p): return dict(complete=True)",
+                        "solver_code": """def solve(p,f,r):
+    return list(p["raw_passive_log"]["partial_incidence_events"][0]["actions"])"""}
+            return {}
+
+    program = Passive(probe="""def run_probe(r,c):
+    actions = list(c["public"]["raw_passive_log"]["partial_incidence_events"][0]["actions"])
+    r.step_batch(actions)
+    return dict(resolved=True, best_actions=actions)""")
+    arena = HyperProtoArena(HyperEpisodeSpec(
+        str(i), i, "f", tuple("abcdefghijkl"), 2, 10, [HyperTask("x", frozenset(pair), 2)],
+    ) for i, pair in enumerate(("ab", "cd", "cd", "cd")))
+    engine = RHT2DEngine(arena, "full_no_diag", program)
+    rows = _run(engine)
+    candidate = B._only_shadow_record(engine)
+    assert candidate.distinguishable_count == 0 and candidate.distinct_winners == {tuple("ab"), tuple("cd")}
+    assert rows[2]["shadow_promoted"] and rows[3]["optimal"] and not rows[3]["probe_cost"]
