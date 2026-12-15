@@ -20,11 +20,11 @@ def _snapshot(engine: RHT2DEngine) -> RHT2DEngine:
     memo = {}
     proposer = engine.proposer
     if isinstance(proposer, CodexCLIProposer):
-        # Synchronization primitives cannot be pickled. Give each fork fresh
-        # locks while copying proposal history, counters and routing state.
+        # Proposal history belongs to the branch. Leases belong to the live
+        # scheduler, whose workers must also be able to wake forked callers.
         memo[id(proposer._lock)] = threading.Lock()
         if proposer.account_pool is not None:
-            memo[id(proposer.account_pool._cond)] = threading.Condition()
+            memo[id(proposer.account_pool)] = proposer.account_pool
     return deepcopy(engine, memo)
 
 

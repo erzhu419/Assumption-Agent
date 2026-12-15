@@ -33,9 +33,12 @@ from .wormholes import WormholeBridge, compose_non_transitive_error, support_cla
 
 
 def representation_scope(features: dict, protocol: int) -> tuple:
-    """The same budgets govern method dispatch and local law invalidation."""
-    return (features.get("family_tag"), features.get("deploy_mode", ""), features.get("action_budget"),
-            features.get("probe_budget"), protocol)
+    """Use the same public interface and budgets for dispatch, proof and invalidation."""
+    scope = (features.get("family_tag"), features.get("deploy_mode", ""), features.get("action_budget"),
+             features.get("probe_budget"), protocol)
+    if "public_schema_digest" in features:
+        return (*scope, features["public_schema_digest"])
+    return scope
 
 
 def score_consistent(utility: float, maximum: float, passed: bool, tolerance: float) -> bool:

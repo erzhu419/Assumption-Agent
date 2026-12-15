@@ -33,7 +33,7 @@ from .invention import (
     ArbitrationOption, DistinguishingSuffixCompiler, arbitrate, compute_decision_regret,
     compute_minimax_decision_regret,
 )
-from .llm import LLMProposer, ScriptedProposer
+from .llm import CodexCLIProposer, LLMProposer, MalformedProposal, ScriptedProposer, _compact_bundle
 from .sandbox import ReceiptLedger, SafeCodeSandbox, probe_trial_limit
 from .state import EpistemicNode, UnifiedEventGraph, representation_scope, score_consistent
 from .wormholes import DiagonalInquiryTemplate, HorizontalBridge, VerticalLens, support_class
@@ -45,8 +45,18 @@ _GUIDANCE = PermissionTier.LOCAL_SOLVER_GUIDANCE
 _TRIAL = PermissionTier.BOUNDED_TRIAL
 _CONDITIONAL = "conditional_selector"
 _PASSIVE_HEDGE = "Passive hedge"
-_CalibrationKey = tuple[str, str, int, str, str]
+_ChannelKey = tuple[str, str, int, str, str]
+_CalibrationKey = tuple[_ChannelKey, tuple[int, float]]
 _DecoderKey = tuple[_CalibrationKey, str, str]
+
+
+def _semantic_code_digest(code: str) -> str:
+    """Ignore formatting and comments while preserving literal contents."""
+    try:
+        source = ast.dump(ast.parse(code.strip()))
+    except (SyntaxError, ValueError, RecursionError, OverflowError):
+        source = "\n".join(line.strip() for line in code.splitlines() if line.strip())
+    return canonical_sha256(source)
 
 
 def _separates(guard: KleeneGuard, history: list[dict], current: dict) -> bool:
@@ -61,7 +71,7 @@ def _synthesize_limiting_guard(history_features: list[dict], current_features: d
     """Prefer a shared value or supported numeric bound to excluding one new value."""
     if not history_features:
         return None
-    metadata = {"episode_id", "step_index", "family_tag", "representation"}
+    metadata = {"episode_id", "step_index", "family_tag", "representation", "public_schema_digest"}
     for key in sorted(current_features.keys() - metadata):
         current = current_features[key]
         prior = [features.get(key) for features in history_features]
@@ -435,6 +445,7 @@ class RHT2DEngine:
         self.control_observations: dict[_CalibrationKey, list[ControlObservation]] = {}
         self.decoder_candidates: dict[_DecoderKey, DecoderCandidate] = {}
         self._decoder_certificates: dict[_DecoderKey, CalCertificate] = {}
+        self._certified_channels: dict[tuple[_ChannelKey, str], _DecoderKey] = {}
         self._calibration_contexts: dict[_CalibrationKey, dict] = {}
         self._acquisitions: dict[_CalibrationKey, _Acquisition] = {}
         self._stalled_controls: dict[_DecoderKey, set[str]] = {}
@@ -689,7 +700,7 @@ class RHT2DEngine:
         """True for ordinary synthesis, False to stop, or a metered revision key."""
         if method == "propose_horizontal_revision":
             kind = "refinement" if "refinement_reason" in context else "revision"
-            code = context.get("failed_code") or context["programs"].get("solver_code", "")
+            code = context.get("failed_code") or context.get("programs", {}).get("solver_code", "")
         elif "failed_probe" in context:
             kind, code = "probe_repair", context["failed_probe"]
         elif "failed_predicate" in context:
@@ -759,62 +770,11 @@ class RHT2DEngine:
             summaries.append(summary)
         return summaries
 
-    @staticmethod
-    def _bounded_proposal(bundle: dict) -> dict:
-        """Bound the complete JSON input without changing execution or replay data."""
-        def size(value):
-            # ASCII escapes conservatively bound the compact UTF-8 wire format.
-            return len(json.dumps(value, default=str))
-
-        limit = 24_000
-        if size(bundle) <= limit:
-            return bundle
-        # Sample long event streams first, retaining real records and the
-        # original task totals. A truncation notice is not a synthetic event.
-        public = bundle["public"]
-        log = {k: v[:12] if isinstance(v, (list, tuple)) else v
-               for k, v in public["raw_passive_log"].items()}
-        bundle = {**bundle, "public": {**public, "raw_passive_log": log}, "prompt_truncated": True}
-
-        def fit(value, budget):
-            if size(value) <= budget:
-                return value
-            if isinstance(value, (tuple, list)):
-                items = []
-                remaining = budget - 2
-                for item in value:
-                    cost = size(item) + (2 if items else 0)
-                    if cost > remaining:
-                        break
-                    items.append(item)
-                    remaining -= cost
-                return items
-            if not isinstance(value, dict):
-                return ""  # Never send a partial source program.
-            # Preserve small fields (contract, schema, budgets) intact, then
-            # share remaining bytes among oversized maps and summaries.
-            fields = sorted(value, key=lambda k: size(value[k]))
-            result = {}
-            remaining = budget - 2
-            for i, key in enumerate(fields):
-                # Remove the braces and empty string, then account for the separator.
-                overhead = size({key: ""}) - 4 + (2 if result else 0)
-                allowance = remaining // (len(fields) - i) - overhead
-                if allowance >= 2:
-                    result[key] = fit(value[key], allowance)
-                    remaining -= overhead + size(result[key])
-            return result
-
-        return fit(bundle, limit)
+    _bounded_proposal = staticmethod(_compact_bundle)
 
     def _invent_fingerprint(self, w: _Window, context: dict) -> tuple[str, str]:
-        """Only distinct execution results and production witnesses can reopen inquiry."""
+        """Only distinct host validation, execution or production outcomes reopen inquiry."""
         code = context.get("failed_probe") or context.get("failed_predicate") or context.get("failed_code", "")
-        try:
-            # Preserve literal contents while ignoring formatting and comments.
-            source = ast.dump(ast.parse(code.strip()))
-        except (SyntaxError, ValueError, RecursionError, OverflowError):
-            source = "".join(code.split())
         # Neither a new receipt/node ID nor a new digest of the same program
         # counts as evidence. Production output includes the actual witness.
         facts = {canonical_sha256((r["kind"], r["passed"], r["error_kind"], r["output"],
@@ -822,12 +782,16 @@ class RHT2DEngine:
                                   r["input_digest"] if r["kind"] == "read_channel" else None))
                  for r in w.row["receipts"] if r["episode_id"] == w.eid and r["kind"] in (
                      "predicate", "probe", "canary", "bridge_check", "read_channel", "solve", "production")}
+        # A host-rejected invention has no executable probe. Its validation
+        # outcome is independent of response text, call IDs and whitespace.
+        if validation := w.row.get("invention_validation"):
+            facts.add(canonical_sha256(("invention_validation", validation["error_kind"])))
         loss = w.row["decision_loss"]
         evidence = canonical_sha256((sorted(facts), w.prior_observations, loss))
         failure = ("coverage" if loss and loss["coverage_loss"] > 0 else
                    "execution" if context.get("probe_error") or context.get("predicate_error") else
                    "unresolved" if code else "initial")
-        return canonical_sha256((self._public_schema(w), canonical_sha256(source), evidence, failure)), evidence
+        return canonical_sha256((self._public_schema(w), _semantic_code_digest(code), evidence, failure)), evidence
 
     def _valuable_recovery(self, w: _Window, context: dict, key: OptionKey) -> bool:
         """Require a live repair obligation, an affordable measurement and positive net value."""
@@ -874,6 +838,11 @@ class RHT2DEngine:
             return {}
         bundle = {"public": w.public, "arena_contract": w.semantics.public_contract(),
                   "mode": self.mode, "remaining_llm_calls": left, **context}
+        if "failed_code" in context:
+            # Keep health attribution on the actual failed slot, but only
+            # expose a validated solver as source for revision or repair.
+            bundle["failed_code"] = self._solver_source(
+                context["failed_code"], context.get("programs", {}).get("solver_code"))
         if not isinstance(self.proposer, ScriptedProposer):
             bundle = {k: (v if k in ("public", "prior_observations", "actual_input_schema")
                           else self._compact_for_prompt(v))
@@ -881,15 +850,24 @@ class RHT2DEngine:
         if w.flat:
             bundle.update(archive=[], remaining_probe_budget=w.budget)
             bundle["archive"] = self._archive_for_prompt(w.flat.retrieved, bundle)
-        bundle = self._bounded_proposal(bundle)
+        cli = isinstance(self.proposer, CodexCLIProposer)
+        if not cli:
+            # The CLI fits the JSON once it knows the exact task instructions.
+            bundle = self._bounded_proposal(bundle)
         if capped:
-            # The CLI shares this physical allowance across retries and failovers.
-            bundle["remaining_llm_calls"] = left
+            # The prompt describes available episode calls. Physical permission
+            # for the CLI is separate and never exceeds one process invocation.
+            bundle["remaining_llm_calls"] = min(2, w.llm_remaining) if cli else left
         before = getattr(self.proposer, "call_count", 0)
         try:
-            proposal = getattr(self.proposer, method)(deepcopy(bundle))
+            if invent and cli:
+                proposal = self.proposer.invent_probe_and_predicate(deepcopy(bundle), single_attempt=capped)
+            else:
+                proposal = getattr(self.proposer, method)(deepcopy(bundle))
         except RuntimeError as exc:
             w.row["proposal_error"] = str(exc)
+            if capped and isinstance(exc, MalformedProposal):
+                w.row["invention_validation"] = dict(call_index=before, error_kind="malformed_json")
             proposal = {}
         finally:
             attempts = max(1, getattr(self.proposer, "call_count", 0) - before)
@@ -913,6 +891,11 @@ class RHT2DEngine:
             proposal = {}
         if method != "abstract_diagonal_template" and proposal.get("solver_code"):
             w.row["resynthesis_count"] += attempts
+            if w.recovery and self._repeats_passive_failure(w, proposal["solver_code"], context.get("failed_code")):
+                # Includes slot repairs. Bill the call without crediting or
+                # executing another spelling of a refuted passive policy.
+                w.row["revision_deduplicated"] = True
+                proposal = {}
         if option is not True:
             key, digest = option
             role = {"probe_repair": "probe", "predicate_repair": "predicate"}.get(key[0], "solver")
@@ -953,13 +936,14 @@ class RHT2DEngine:
             self.graph.observation_protocol_version,
         )
         w.row["receipts"].append(asdict(receipt))
-        if receipt.template_accesses:
-            kinds = {event["kind"] for event in receipt.template_accesses}
+        # Samples can be truncated, and an exported view has no direct lookup.
+        access = receipt.template_access_summary
+        if access:
             w.row["template_lookup_attempted"] = True
-            w.row["template_value_hit"] |= "value_hit" in kinds
-            w.row["template_value_miss"] |= "value_miss" in kinds
-            w.row["template_shape_access"] |= "shape_access" in kinds
-            w.row["read_template_metadata"] |= "value_hit" in kinds
+            w.row["template_value_hit"] |= access["hit_count"] > 0
+            w.row["template_value_miss"] |= access["miss_count"] > 0
+            w.row["template_shape_access"] |= access["shape_count"] > 0
+            w.row["read_template_metadata"] |= access["hit_count"] > 0
         w.row["probe_cost"] += receipt.cost
         return receipt
 
@@ -993,16 +977,14 @@ class RHT2DEngine:
         # Production and recovered measurements reference an already tracked program.
         return self._track(w, receipt, None if code_digest else code)
 
-    @staticmethod
-    def _method_schema(w: _Window) -> tuple:
-        return (type(w.semantics), tuple(sorted(w.view.context)), tuple(sorted(w.view.coarse_features)),
-                w.features["objective"])
-
     def _structural_scope(self, w: _Window, role: str, representation: str = "") -> tuple:
         """The public ABI is stable across sizes and missing log entries."""
         representation = representation or w.features.get("representation", "")
         version = self.graph.version_for({"family_tag": w.scope[0], "representation": representation})
-        return (*w.scope, representation, version, self.graph.observation_protocol_version, self._method_schema(w), role)
+        # A sealed deployment can reuse source, but never the active solver's support.
+        evidence_mode = "passive_fallback" if role == "solver" and w.failure else "active"
+        return (*w.scope, representation, version, self.graph.observation_protocol_version,
+                w.features.get("public_schema_digest"), evidence_mode, role)
 
     def _binding(self, w: _Window, role: str, code: str) -> LocalBinding:
         digest = canonical_sha256(code)
@@ -1026,15 +1008,12 @@ class RHT2DEngine:
         scope = canonical_sha256(self._representation_scope(w.view))
         return min(law.permission_for(scope), _GUIDANCE)
 
-    def _method_key(self, w: _Window) -> tuple:
-        return (*self._representation_scope(w.view), self._method_schema(w))
-
     def _repair_scope(self, w: _Window) -> tuple:
         return (self._structural_scope(w, "solver"), w.parameters) if self._cow else w.scope
 
     def _cached_method(self, w: _Window) -> _Method | None:
         if self._cow:
-            return self._parameter_methods.get(self._method_key(w))
+            return self._parameter_methods.get(self._representation_scope(w.view))
         return self._methods.get(w.view.family_tag)
 
     def _cache_method(self, w: _Window, method: _Method) -> None:
@@ -1042,7 +1021,7 @@ class RHT2DEngine:
         if self._cow:
             # The family entry remains the source for untried parameters. Only
             # its own owner may update it. Never publish a local eviction there.
-            key = self._method_key(w)
+            key = self._representation_scope(w.view)
             prior = self._parameter_methods.get(key)
             self._parameter_methods[key] = method
             if self._methods.get(family) is not prior:
@@ -1233,18 +1212,24 @@ class RHT2DEngine:
                     return bridge
         return None
 
-    @staticmethod
-    def _public_features(view: EpisodePublicView) -> dict:
-        return {**view.coarse_features, **view.context,
-                "family_tag": view.family_tag, "deploy_mode": view.context.get("deploy_mode", ""),
-                "action_budget": view.action_budget,
-                "probe_budget": float(min(view.probe_budget, view.task_view.probe_budget)),
-                "objective": view.task_view.goal_kind + "/" + view.task_view.target_metric}
+    def _public_features(self, view: EpisodePublicView) -> dict:
+        features = {**view.coarse_features, **view.context,
+                    "family_tag": view.family_tag, "deploy_mode": view.context.get("deploy_mode", ""),
+                    "action_budget": view.action_budget,
+                    "probe_budget": float(min(view.probe_budget, view.task_view.probe_budget)),
+                    "objective": view.task_view.goal_kind + "/" + view.task_view.target_metric}
+        if self._cow:
+            # Missing log entries and measurement values vary within the same interface.
+            semantics = type(self.semantics)
+            features["public_schema_digest"] = canonical_sha256((
+                semantics.__module__, semantics.__qualname__, features["objective"],
+                sorted(view.context), sorted(view.coarse_features),
+            ))
+        return features
 
-    @staticmethod
-    def _features(view: EpisodePublicView, receipt: ExecutionReceipt) -> dict:
+    def _features(self, view: EpisodePublicView, receipt: ExecutionReceipt) -> dict:
         # A revised predicate must see the same public guard fields as a live one.
-        return {**receipt.output, **RHT2DEngine._public_features(view), "representation": receipt.code_digest}
+        return {**receipt.output, **self._public_features(view), "representation": receipt.code_digest}
 
     def _complete_bundle(self, programs: dict) -> bool:
         try:
@@ -1264,9 +1249,14 @@ class RHT2DEngine:
                 (staged or not self._complete_bundle(programs))):
             if self.vertical:
                 self._inquire(w, "InventProbe/InventPredicate")
-            update = self._propose(w, "invent_probe_and_predicate",
-                                   hypotheses=programs.get("hypotheses", []),
-                                   inquiries=programs.get("inquiries", []))
+            context = dict(hypotheses=programs.get("hypotheses", []), inquiries=programs.get("inquiries", []))
+            update = self._propose(w, "invent_probe_and_predicate", **context)
+            if w.invent_attempts == 1 and w.row.get("invention_validation") and not self._complete_bundle(programs):
+                # No executable invention was received. A fresh purchase must
+                # clear the same evidence and economic gates as any repair.
+                update = self._propose(w, "invent_probe_and_predicate", **context,
+                                       failed_probe=programs.get("probe_code", ""),
+                                       probe_error=w.row["proposal_error"])
             if staged or self._complete_bundle(update):
                 return update
             programs = {**programs, **{k: v for k, v in update.items() if v}}
@@ -1683,26 +1673,49 @@ class RHT2DEngine:
     def _calibration_key(self, w: _Window) -> _CalibrationKey:
         semantics = type(w.semantics)
         space = canonical_sha256((w.view.action_budget, w.view.available_actions, w.semantics.channel_ids(w.view)))
-        return (*w.scope, self.graph.observation_protocol_version, space,
-                f"{semantics.__module__}.{semantics.__qualname__}")
+        channel = (*w.scope, self.graph.observation_protocol_version, space,
+                   f"{semantics.__module__}.{semantics.__qualname__}")
+        # Raw measurements and authored dictionaries belong to the exact budget pair.
+        return channel, w.parameters
 
     def _calibration_scope(self, w: _Window) -> str:
-        return canonical_sha256(self._calibration_key(w))
+        return canonical_sha256(self._calibration_key(w)[0])
+
+    def _decoder_scope(self, w: _Window, parameters_digest: str = "") -> _CalibrationKey:
+        """A hidden decision may consult a certified mapping fitted at another probe budget."""
+        local = self._calibration_key(w)
+        if local in self._calibration_contexts or w.row["control_eligible"]:
+            return local
+        digest = canonical_sha256(w.programs.get("probe_code", ""))
+        key = self._certified_channels.get((local[0], digest))
+        if key and (not parameters_digest or parameters_digest == key[2]) and self._decoder_certificates[key].ready:
+            # A changed or sham-masked parameter invalidates the original certificate.
+            params = w.semantics.decoder_parameters(self._calibration_contexts[key[0]])
+            if len(params) == 2 and canonical_sha256(params) == key[2]:
+                return key[0]
+        return local
 
     def _certificate(self, w: _Window, raw: dict | None = None) -> CalCertificate:
-        key = self._calibration_key(w)
         if raw is None:
-            raw = self._calibration_contexts.get(key, {})
+            raw = self._calibration_contexts.get(self._decoder_scope(w), {})
         # The decoder is embedded in the probe. Conservatively bind the whole
         # implementation, separately from the parameters the host can execute.
         digest = canonical_sha256(w.programs.get("probe_code", ""))
         params = canonical_sha256(w.semantics.decoder_parameters(raw))
+        key = self._decoder_scope(w, params)
         previous = self._decoder_certificates.get((key, digest, params))
-        return previous or CalCertificate(digest, key[2], w.view.available_actions, (), (), (),
-                                          canonical_sha256(key), parameters_digest=params)
+        return previous or CalCertificate(digest, key[0][2], w.view.available_actions, (), (), (),
+                                          canonical_sha256(key[0]), parameters_digest=params)
 
     def _calibration_input(self, w: _Window) -> dict:
-        context = deepcopy(self._calibration_contexts.get(self._calibration_key(w), {}))
+        key = self._decoder_scope(w)
+        raw = self._calibration_contexts.get(key, {})
+        if key == self._calibration_key(w):
+            context = deepcopy(raw)
+        else:
+            # Never copy sibling fields, even from an otherwise certified result.
+            channel, offset = w.semantics.decoder_parameters(raw)
+            context = dict(channel=channel, offset=offset)
         if context:
             cert = self._certificate(w)
             context.update(ready=cert.ready, host_certified=cert.ready, status=cert.status)
@@ -1724,7 +1737,7 @@ class RHT2DEngine:
                 or any(r["ok"] and r["method"] == "step_batch" for r in replica.inspect_state()["history"])
                 or any(case.episode_id == w.eid for case in self._cases)):
             return
-        params = w.semantics.decoder_parameters(self._calibration_contexts[self._calibration_key(w)])
+        params = w.semantics.decoder_parameters(self._calibration_contexts[self._decoder_scope(w)])
         prediction = w.semantics.decode({channel: signal}, cert.candidate_space, params)
         if not prediction or w.semantics.validate(w.view, prediction):
             return
@@ -1747,7 +1760,7 @@ class RHT2DEngine:
         control = self._external(
             w, "calibration_control", (w.passive_digest, measurements),
             ProbeResult(True, 0.0, {"winner": winner, "channel_signals": signals}), passed=True,
-            code=w.programs["probe_code"], scope_digest=canonical_sha256(key),
+            code=w.programs["probe_code"], scope_digest=canonical_sha256(key[0]),
         )
         sample = ControlObservation(control.scope_digest, w.passive_digest, winner, signals,
                                     measurements, control.receipt_id)
@@ -1808,7 +1821,7 @@ class RHT2DEngine:
         scope = self._calibration_key(w)
         active = self._certificate(w)
         cert = self._certificate(w, proposed) if proposed else active
-        key = scope, cert.decoder_digest, cert.parameters_digest
+        key = self._decoder_scope(w, cert.parameters_digest), cert.decoder_digest, cert.parameters_digest
         stalled = self._stalled_controls.setdefault(key, set())
         measurements = [rid for s in self.control_observations.get(scope, ()) for rid in s.measurement_receipts]
         measurements.extend(rid for _, _, rid in w.channel_reads)
@@ -1852,6 +1865,8 @@ class RHT2DEngine:
             params["ready"] = certified
         if sample or paid_control:
             self._calibration_contexts[scope] = deepcopy(params)
+            if sample and cert.ready:
+                self._certified_channels[scope[0], cert.decoder_digest] = key
         w.row["calibration"] = params
         payload["calibration"] = params
         return out
@@ -1921,7 +1936,7 @@ class RHT2DEngine:
         cert = self._certificate(w)
         if not cert.ready or cert.decoder_digest != prediction.decoder_digest:
             return
-        key = self._calibration_key(w), cert.decoder_digest, cert.parameters_digest
+        key = self._decoder_scope(w), cert.decoder_digest, cert.parameters_digest
         w.row["cal_reused"] = self._decode_matters(w, key, production.code_digest)
         if not w.row["cal_reused"] or not production.passed or not production.output["optimal"]:
             return
@@ -2206,7 +2221,7 @@ class RHT2DEngine:
             self._support_observation(w, "probe", method.programs["probe_code"], receipt, method.probe.node_id)
 
     def _upgrade_scope(self, w: _Window) -> str:
-        parameters = w.parameters if self._cow else w.view.action_budget
+        parameters = (w.parameters, w.features["public_schema_digest"]) if self._cow else w.view.action_budget
         return canonical_sha256((w.scope, type(w.semantics).__name__, parameters,
                                  self.graph.version_for(w.features), self.graph.observation_protocol_version))
 
@@ -2549,7 +2564,8 @@ class RHT2DEngine:
         probed = probes.keys() - {"control", "bridge_consistent", "identified"}
         schema = canonical_sha256(sorted(features))
         if self._cow:
-            schema = canonical_sha256((schema, features.get("representation"), self._probe_budget(public)))
+            schema = canonical_sha256((schema, features.get("public_schema_digest"),
+                                       features.get("representation"), self._probe_budget(public)))
         if self.mode != "flat_strong" and probes == {"bridge_consistent": False}:
             # An error on the sealed branch says nothing about the same code
             # with a trusted control on a later rechecked deployment.
@@ -2666,7 +2682,7 @@ class RHT2DEngine:
                                      solver_errors=w.row["solver_errors"], actual_input_schema=sorted(w.features),
                                      **feedback)
             code = proposal.get("solver_code", "")
-            if not code or (w.recovery and canonical_sha256(code) in w.recovery.failed_digests):
+            if not code:
                 continue
             self.health.record_patch(ArtifactKey("solve", canonical_sha256(failed_code)), scope, canonical_sha256(code))
             law_id = "flat:" + canonical_sha256(code) if w.flat else self._reserve_id(ClaimKind.LAW)
@@ -2694,6 +2710,17 @@ class RHT2DEngine:
         budgets = (w.view.action_budget, w.features["probe_budget"])
         return w.features["representation"], structural, budgets, scope.input_schema_digest
 
+    @staticmethod
+    def _repeats_passive_failure(w: _Window, code: str, failed_code: str | None = None) -> bool:
+        # Operational failures have no production witness. Reject the same
+        # failing patch within the window without refuting it in other scopes.
+        failed_execution = bool(failed_code and w.row.get("solver_errors"))
+        if not w.recovery.failed_by_identity and not failed_execution:
+            return False
+        identity = _semantic_code_digest(code)
+        return (identity in w.recovery.failed_by_identity
+                or (failed_execution and identity == _semantic_code_digest(failed_code)))
+
     def _passive_fallback(self, w: _Window) -> EpistemicNode | None:
         if not self._cow:
             return self._fallbacks.get(w.scope)
@@ -2713,7 +2740,7 @@ class RHT2DEngine:
 
         def retain(node, source_scope):
             digest = node.claim.artifact_digest
-            if digest not in candidates and digest not in w.recovery.failed_digests:
+            if digest not in candidates and not self._repeats_passive_failure(w, node.claim.artifact_code):
                 candidates[digest] = PassiveCandidate(
                     digest, node.claim.claim_id, predicate, version, protocol, source_scope, frozenset({"public"}))
 
@@ -2774,18 +2801,33 @@ class RHT2DEngine:
             retain(node, source)
         return tuple(candidates.values())
 
+    def _solver_source(self, *candidates: str | None) -> str:
+        """A slot name alone cannot establish an artifact's role."""
+        for code in candidates:
+            if not isinstance(code, str) or not code:
+                continue
+            try:
+                self.sandbox.validate(code, entrypoint="solve")
+            except (SyntaxError, ValueError, RecursionError, OverflowError):
+                continue
+            return code
+        return ""
+
     def _best_compatible_solver(self, w: _Window) -> str:
         """Prefer the actual failed dispatch over a possibly older method bundle."""
         recovery = w.recovery
+        sources = []
         if recovery.last_failure:
-            return self.programs_by_digest[recovery.last_failure[0]]
-        if recovery.candidates:
-            source = self.graph.resolve(recovery.candidates[0].source_claim_id)
-            return self.graph.nodes[source].claim.artifact_code
-        return w.programs.get("solver_code", "")
+            sources.append(self.programs_by_digest[recovery.last_failure[0]])
+        for candidate in recovery.candidates:
+            source = self.graph.resolve(candidate.source_claim_id)
+            sources.append(self.graph.nodes[source].claim.artifact_code)
+        return self._solver_source(*sources, w.programs.get("solver_code"))
 
     def _passive_revision(self, w: _Window) -> str:
         recovery = w.recovery
+        if recovery.repair_attempts:
+            w.row["revision_deduplicated"] = True
         if w.llm_remaining <= 0 or recovery.repair_attempts:
             raise _Abstain("No passive revision available")
         if not w.frozen:
@@ -2808,7 +2850,7 @@ class RHT2DEngine:
             solver_errors=w.row.get("solver_errors", []), prior_passed_count=len(recovery.production_support),
         )
         revised = proposal.get("solver_code")
-        if not revised or canonical_sha256(revised) in recovery.failed_digests:
+        if not revised:
             raise _Abstain("No new passive solver proposed")
         return revised
 
@@ -3345,6 +3387,8 @@ class RHT2DEngine:
 
     def _freeze_origin(self, w: _Window, solve: ExecutionReceipt) -> None:
         """Snapshot the selected law before incidental probes, revisions and publication."""
+        scope = canonical_sha256(self._representation_scope(w.view))
+        recent = ()
         refs = {solve.receipt_id, *w.evidence.seen_receipts}
         refs.update(r["receipt_id"] for r in w.row["receipts"] if r["passed"] and (
             (r["kind"] == "predicate" and r["subject_id"] == w.evidence.predicate_id)
@@ -3354,9 +3398,11 @@ class RHT2DEngine:
         if law:
             w.origin_event, w.origin_step = law.claim.origin_event, law.claim.origin_step
             support = {rid for group in law.justifications for rid in group}
+            if law.proof_overrides:
+                support.update(law.proof_overrides.get(scope, ()))
             binding = self._bindings.get((self._structural_scope(w, "solver"), w.parameters, solve.code_digest))
             if binding and binding.node_id == law.node_id:
-                support.update(binding.support_receipts)
+                recent = binding.recent_productions
             if w.recovery:
                 refs.add(w.recovery.negative_bridge_receipt)
             elif w.origin_event == "shadow_promoted":
@@ -3383,11 +3429,18 @@ class RHT2DEngine:
                 repaired = canonical_sha256(source["repair"].get("solver_code")) == solve.code_digest
                 w.origin_step = source["public"]["step_index"] if repaired else source["origin_step"]
 
-        # Source reuse alone cannot transfer scored support to another budget.
-        scope = canonical_sha256(self._representation_scope(w.view))
+        # Prefer local proof roots and the current decision, then recent
+        # productions. Never rescan or serialize the binding's full history.
         refs.update(rid for rid in support if self.graph.law_scopes.get(rid) == scope
                     and self._evidence[rid].code_digest == solve.code_digest)
-        w.ancestor_receipts = tuple(sorted(refs, key=self.ledger.position))
+        for rid in reversed(recent):
+            if len(refs) >= 12:
+                break
+            if self._evidence[rid].subject_id == solve.subject_id:
+                refs.add(rid)
+        ordered = sorted(refs, key=self.ledger.position)
+        # A single long shadow fit can itself have more than twelve roots.
+        w.ancestor_receipts = tuple(ordered if len(ordered) <= 12 else ordered[:4] + ordered[-8:])
         assert w.origin_step <= w.view.step_index
 
     def _loss(self, w: _Window, production: ExecutionReceipt) -> DecisionLoss:
@@ -3480,13 +3533,14 @@ class RHT2DEngine:
 
     def _conditional_selector(self, w: _Window, law: EpistemicNode, solve: ExecutionReceipt,
                               production: ExecutionReceipt) -> None:
-        """Preserve the producing claim and its roots when another budget depends on it."""
+        """Preserve the producing claim and its roots across budgets and schemas."""
         seen = w.evidence.seen_receipts
         if self._shared_law(w, law):
             law.proof_overrides[self.graph.law_scope(production)] = frozenset()
             guard = deepcopy(law.guard)
             guard.clauses.extend(GuardClause(k, "==", w.features[k])
-                                 for k in ("family_tag", "deploy_mode", "action_budget", "probe_budget"))
+                                 for k in ("family_tag", "deploy_mode", "action_budget", "probe_budget",
+                                           "public_schema_digest"))
             law = self._node(w, ClaimKind.LAW, _CONDITIONAL, law.claim.artifact_code,
                              [solve.receipt_id, *seen], guard=guard, scope=("representation",),
                              permission=_TRIAL, origin_event=law.claim.origin_event)
@@ -3503,22 +3557,33 @@ class RHT2DEngine:
             binding.conditional = True
             binding.permission_tier = _TRIAL
             binding.support_receipts = {solve.receipt_id, *seen}
+            binding.recent_productions = ()
             binding.failures.add(production.receipt_id)
 
     def _refute_passive(self, w: _Window, law: EpistemicNode, production: ExecutionReceipt) -> None:
-        """Suspend the local claim. A new committed mismatch funds one later revision."""
+        """Only a novel solver and a new committed witness fund another repair."""
         self._loss(w, production)
         recovery = w.recovery
-        key = (production.code_digest, *self._passive_context(w))
+        identity = _semantic_code_digest(law.claim.artifact_code)
+        digest = recovery.failed_by_identity.setdefault(identity, production.code_digest)
+        key = (digest, *self._passive_context(w))
+        action = w.semantics.action_key(production.output["chosen_actions"])
+        signature = canonical_sha256((self._trial_context(w), action,
+                                      production.utility, production.output["max_possible_utility"],
+                                      production.output["penalty"]))
         evidence = {**(production.output["counterexample_witness"] or {}), "passive_failure_key": key}
         failure = self._suspend(w, law, production, evidence=evidence)
         self._passive_failures[key] = failure
         if self._fallbacks.get(w.scope) is law:
             self._fallbacks.pop(w.scope)
         recovery.active_digest = None
-        recovery.failed_digests.add(production.code_digest)
+        if digest not in recovery.failed_digests and signature not in recovery.unresolved_signatures:
+            recovery.repair_attempts = 0
+        else:
+            w.row["revision_deduplicated"] = True
+        recovery.failed_digests.add(digest)
+        recovery.unresolved_signatures.add(signature)
         recovery.last_failure = key
-        recovery.repair_attempts = 0
         self._diagnose(w, failure, False)
 
     def _produce(self, w: _Window, law: EpistemicNode | None, solve: ExecutionReceipt) -> None:
@@ -3612,6 +3677,7 @@ class RHT2DEngine:
                 binding.conditional = law.claim.statement == _CONDITIONAL
                 binding.permission_tier = law.claim.permission_tier
                 binding.support_receipts.update((solve.receipt_id, production.receipt_id))
+                binding.recent_productions = (*binding.recent_productions, production.receipt_id)[-8:]
             if w.failure:
                 self._fallbacks[w.scope] = law
                 w.recovery.active_digest = solve.code_digest
@@ -3620,6 +3686,7 @@ class RHT2DEngine:
                 # solver. Keep all prior refutations in force.
                 w.recovery.last_failure = None
                 w.recovery.repair_attempts = 0
+                w.recovery.unresolved_signatures.clear()
                 if w.failure[1].episode_id == w.eid:
                     self._exclude(w, production)
                 else:
@@ -3771,6 +3838,7 @@ class RHT2DEngine:
         if not bridge:
             scope.extend(("action_budget", "probe_budget"))
             if self._cow:
+                scope.append("public_schema_digest")
                 # A failed first extrapolation to another deployment keeps
                 # the existing deployment block. A budget change within a
                 # grounded interface suspends only those exact parameters.
@@ -4288,6 +4356,8 @@ class RHT2DEngine:
         applicability = deepcopy(old.guard)
         if scoped:
             applicability.clauses.extend(GuardClause(k, "==", w.features[k]) for k in ("action_budget", "probe_budget"))
+            if self._cow:
+                applicability.clauses.append(GuardClause("public_schema_digest", "==", w.features["public_schema_digest"]))
         lifted = self._node(w, ClaimKind.LAW, "Replay-verified generalization", proposal["solver_code"],
                             replays, scope=scope, guard=applicability,
                             node_id=verified[0].subject_id, origin_event="generalization_lift")

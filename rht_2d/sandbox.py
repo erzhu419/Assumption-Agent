@@ -26,7 +26,8 @@ import threading
 import time
 from collections.abc import Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import asdict, replace
+from contextvars import ContextVar
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable
@@ -88,6 +89,7 @@ _KINDS = {"extract_features": "predicate", "solve": "solve",
 _INTERACTIVE = {"run_probe", "check_bridge"}
 _UNSET = object()
 _FILENAME = "<rht-2d>"
+_SUPPRESS_TEMPLATE_RECEIPT = ContextVar("suppress_template_receipt", default=False)
 
 # Expose selected exports. Real module objects also contain other modules,
 # implementation helpers and shared mutable state.
@@ -180,10 +182,13 @@ def _error_message(exc: Exception) -> str:
     name = type(exc).__name__
     if isinstance(exc, (OSError, subprocess.SubprocessError)):
         return name
+    token = _SUPPRESS_TEMPLATE_RECEIPT.set(True)
     try:
         message = str(exc)[:512]
     except Exception:
         return name
+    finally:
+        _SUPPRESS_TEMPLATE_RECEIPT.reset(token)
     clean = "".join(c if c.isprintable() else " " for c in message)
     return f"{name}: {clean}"[:512] if clean else name
 
@@ -239,10 +244,12 @@ def _live_budget(timeout_s: float, max_operations: int):
             signal.signal(signal.SIGALRM, old_handler)
 
 
-def _json_data(value: Any) -> Any:
+def _json_data(value: Any, *, authored_return: bool = False) -> Any:
     """Detach data, reject non-finite numbers and enforce a bounded wire format."""
     def encode_probe(obj):
         if isinstance(obj, _TemplateContainer):
+            if authored_return:
+                obj._record("export", hit=bool(obj._payload))
             return obj._payload
         if isinstance(obj, _TemplateSingleton):
             return obj.value
@@ -288,6 +295,76 @@ class _TemplateSingleton:
 
 _SCALARS = {str: _TemplateString, int: _TemplateInt, float: _TemplateFloat}
 _COPIES = (*_SCALARS.values(), _TemplateSingleton)
+_MAX_TEMPLATE_EVENTS = 64
+
+
+def _trace_key(key):
+    """Keep even adversarial lookup labels small on the JSON wire."""
+    if isinstance(key, str) and (len(key) > 30 or len(json.dumps(key)) > 32):
+        return "sha256:" + canonical_sha256(key)
+    if isinstance(key, int) and key.bit_length() > 96:
+        return "sha256:" + canonical_sha256(hex(key))
+    return key
+
+
+@dataclass
+class TemplateAccessReceipt:
+    """Count the entire dispatch, retaining only a small sample for inspection."""
+
+    total_events: int = 0
+    hit_count: int = 0
+    miss_count: int = 0
+    shape_count: int = 0
+    operations: dict[str, int] = field(default_factory=dict)
+    keys_hit: list = field(default_factory=list)
+    keys_missed: list = field(default_factory=list)
+    truncated: bool = False
+    events: list[dict] = field(default_factory=list)
+
+    def append(self, event):
+        self.total_events += 1
+        op, key, hit = event["operation"], event["key"], event["hit"]
+        self.operations[op] = self.operations.get(op, 0) + 1
+        self.hit_count += hit is True
+        self.miss_count += hit is False
+        self.shape_count += hit is None
+        if key is not None:
+            event["key"] = _trace_key(key)
+            self.truncated |= event["key"] != key
+            key = event["key"]
+            keys = self.keys_hit if hit else self.keys_missed
+            if key not in keys:
+                if len(keys) < 64:
+                    keys.append(key)
+                else:
+                    self.truncated = True
+        if len(self.events) < _MAX_TEMPLATE_EVENTS:
+            path = event["path"]
+            event["path"] = tuple(map(_trace_key, path[:8]))
+            self.truncated |= event["path"] != path
+            self.events.append(event)
+        else:
+            self.truncated = True
+
+    def serialize(self, package_digest, rid):
+        # Preserve the legacy direct-read trace. Exports occur separately at
+        # the wire boundary and contribute to the same aggregate statistics.
+        summary = vars(self).copy()
+        reads, exports = [], []
+        events = summary.pop("events")
+        # Budget the complete samples including the package and receipt IDs.
+        # json.dumps defaults to ASCII, so character and byte counts coincide.
+        remaining = 7000 - len(json.dumps(summary))
+        for event in events:
+            sample = dict(event, package_digest=package_digest, execution_receipt=rid)
+            remaining -= len(json.dumps(sample)) + 2
+            if remaining < 0:
+                summary["truncated"] = True
+                break
+            dest = exports if event["operation"] == "export" else reads
+            dest.append(sample)
+        summary["export_events"] = exports
+        return tuple(reads), summary
 
 
 class _TemplateContainer:
@@ -295,7 +372,7 @@ class _TemplateContainer:
 
     def __init__(self, payload, events=None, path=(), *, exporting=False):
         self._payload = payload
-        self._events = [] if events is None else events
+        self._events = TemplateAccessReceipt() if events is None else events
         self._path = path
         self._exporting = exporting
 
@@ -306,9 +383,19 @@ class _TemplateContainer:
         return self
 
     def _record(self, operation, key=None, hit=None):
+        if _SUPPRESS_TEMPLATE_RECEIPT.get():
+            return
+        if isinstance(self._events, list) and len(self._events) >= _MAX_TEMPLATE_EVENTS:
+            return
         kind = "shape_access" if hit is None else "value_hit" if hit else "value_miss"
         self._events.append(dict(operation=operation, key=key, path=self._path,
                                  hit=hit, kind=kind))
+
+    def _content_read(self, operation):
+        if isinstance(self._events, list):
+            # Preserve the legacy shape notification for bare host observers.
+            self._record(operation)
+        self._record(operation, hit=bool(self._payload))
 
     def _child(self, key, value):
         if isinstance(value, Mapping):
@@ -325,13 +412,14 @@ class _TemplateContainer:
         return len(self._payload)
 
     def __repr__(self):
-        self._record("repr")
+        self._content_read("repr")
         return repr(self._payload)
 
     def __eq__(self, other):
-        self._record("eq")
+        self._content_read("eq")
         if isinstance(other, _TemplateContainer):
-            other._record("eq")
+            if other is not self:
+                other._content_read("eq")
             other = other._payload
         return self._payload == other
 
@@ -452,9 +540,9 @@ def _copied_paths(value, path=()):
             yield from _copied_paths(item, (*path, index))
 
 
-def _probe_data(raw):
+def _probe_data(raw, *, authored_return=False):
     """Preserve direct copies in authored calibration, without inferring causality from a read."""
-    wire = _json_data(raw)
+    wire = _json_data(raw, authored_return=authored_return)
     if not isinstance(wire, dict):
         return wire
     payload = wire
@@ -619,10 +707,12 @@ def _invoke(code: str, name: str, args: tuple, **limits) -> Any:
         if not isinstance(result, bool):
             raise _SchemaError("Expected a boolean")
     elif name == "run_probe" and isinstance(result, ProbeResult):
-        return replace(result, payload=_json_data(result.payload))
+        return replace(result, payload=_json_data(result.payload, authored_return=True))
     elif not isinstance(result, (dict, TemplateView, TemplateSequence)):
         raise _SchemaError("Expected a dictionary")
-    return _probe_data(result) if name == "run_probe" else _json_data(result)
+    if name == "run_probe":
+        return _probe_data(result, authored_return=True)
+    return _json_data(result, authored_return=True)
 
 
 def _worker() -> None:
@@ -634,14 +724,14 @@ def _worker() -> None:
     except (ImportError, OSError, ValueError):
         pass  # Resource limits are platform dependent.
     code, name, args = json.load(sys.stdin)
-    events = []
+    events = TemplateAccessReceipt()
     try:
         if name == "extract_features" and isinstance(args[0].get("template"), dict):
             args[0]["template"] = TemplateView(args[0]["template"], events)
-        reply = ("none", _invoke(code, name, args), "", events)
+        reply = ("none", _invoke(code, name, args), "", vars(events))
     except Exception as exc:
         error = "schema_error" if isinstance(exc, _SchemaError) else "execution_error"
-        reply = (error, None, _error_message(exc), events)
+        reply = (error, None, _error_message(exc), vars(events))
     json.dump(reply, sys.stdout)
 
 
@@ -705,7 +795,7 @@ class SafeCodeSandbox:
         error = "none"
         detail = ""
         input_digest = ""
-        events = []
+        events = TemplateAccessReceipt()
         try:
             live = function_name in _INTERACTIVE
             inputs = _json_data(args[1:] if live else args)
@@ -746,7 +836,7 @@ class SafeCodeSandbox:
                     raise _SchemaError("Wrong argument count")
                 error, result, detail, *trace = _pure_call(code, function_name, inputs, self.timeout_s)
                 if trace:
-                    events = trace[0]
+                    events = TemplateAccessReceipt(**trace[0])
                 if function_name == "solve" and validate_actions and error == "none":
                     public = inputs[0]
                     if callable(validate_actions):
@@ -767,7 +857,7 @@ class SafeCodeSandbox:
             error = "schema_error" if isinstance(exc, _SchemaError) else "execution_error"
             result, detail = None, _error_message(exc)
 
-        if context_reads is not None and events:
+        if context_reads is not None and events.total_events:
             context_reads.add("template")
         receipt = self._record(code, function_name, episode_id, input_digest, result, cost, error, detail,
                                subject_id=subject_id, scope_digest=scope_digest, events=events,
@@ -776,16 +866,17 @@ class SafeCodeSandbox:
 
     def _record(self, code: str, function_name: str, episode_id: str, input_digest: str,
                 result: Any, cost: float, error: str, detail: str, *,
-                subject_id: str = "", scope_digest: str = "", events=(), package_digest="") -> ExecutionReceipt:
+                subject_id: str = "", scope_digest: str = "", events: TemplateAccessReceipt | None = None,
+                package_digest="") -> ExecutionReceipt:
         rid = uuid4().hex
+        accesses, summary = events.serialize(package_digest, rid) if events and events.total_events else ((), None)
         receipt = ExecutionReceipt(
             receipt_id=rid, kind=_KINDS.get(function_name, function_name),
             episode_id=episode_id, input_digest=input_digest, code_digest=canonical_sha256(code),
             passed=error == "none", utility=0.0, cost=cost, error_kind=error,
             error_detail="" if error == "none" else detail or error,
             subject_id=subject_id, scope_digest=scope_digest,
-            template_accesses=tuple(dict(event, package_digest=package_digest, execution_receipt=rid)
-                                    for event in events),
+            template_accesses=accesses, template_access_summary=summary,
             output=asdict(result) if isinstance(result, ProbeResult) else copy.deepcopy(result),
         )
         self.ledger.append(receipt)

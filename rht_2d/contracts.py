@@ -79,6 +79,8 @@ class LocalBinding:
     failures: set[str] = field(default_factory=set)
     node_id: str = ""
     conditional: bool = False
+    # Fast, bounded attribution index. The full proof history remains above.
+    recent_productions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -264,6 +266,10 @@ class PassiveRecovery:
     repair_attempts: int = 0
     production_support: tuple[str, ...] = ()
     last_failure: PassiveFailureKey | None = None
+    # Each semantic identity is represented by the first failed receipt's
+    # source digest, keeping the public failure key traceable to exact code.
+    failed_by_identity: dict[str, str] = field(default_factory=dict)
+    unresolved_signatures: set[str] = field(default_factory=set)
 
 
 @dataclass(frozen=True)
@@ -564,16 +570,18 @@ class ExecutionReceipt:
     subject_id: str = ""
     scope_digest: str = ""
     template_accesses: tuple[dict, ...] = ()
+    template_access_summary: dict | None = None
 
     def __post_init__(self) -> None:
-        if not self.template_accesses:
-            # Use the immutable class default so legacy vars(receipt) payloads
-            # and their hashes remain byte-for-byte identical without a trace.
-            object.__delattr__(self, "template_accesses")
+        # Leave legacy vars(receipt) payloads and hashes unchanged without a trace.
+        for name in ("template_accesses", "template_access_summary"):
+            if not getattr(self, name):
+                object.__delattr__(self, name)
         if not self.sha256:
             # Empty optional fields must leave legacy receipt hashes unchanged.
             metadata = {name: getattr(self, name)
-                        for name in ("error_detail", "subject_id", "scope_digest", "template_accesses")
+                        for name in ("error_detail", "subject_id", "scope_digest",
+                                     "template_accesses", "template_access_summary")
                         if getattr(self, name)}
             digest = canonical_sha256(
                 {

@@ -448,6 +448,75 @@ def _program_request(data: dict) -> str:
     return "\n\n".join(sections)
 
 
+_PROMPT_BYTES = 24_000
+_RETRY_INSTRUCTION = "\nRetry. Emit only one valid JSON object with escaped source strings."
+
+
+class MalformedProposal(RuntimeError):
+    """A completed CLI invocation whose response failed JSON validation."""
+
+
+def _compact_bundle(bundle: dict, limit: int = _PROMPT_BYTES, *, wire: bool = False) -> dict:
+    """Bound the complete JSON input without changing execution or replay data."""
+    def size(value):
+        if wire:
+            return len(canonical_json(value).encode("utf-8"))
+        return len(json.dumps(value, default=str))
+
+    separator = 1 if wire else 2
+    if size(bundle) <= limit:
+        return bundle
+
+    def fit(value, budget):
+        if size(value) <= budget:
+            return value
+        if isinstance(value, (tuple, list)):
+            items = []
+            remaining = budget - 2
+            for item in value:
+                cost = size(item) + (separator if items else 0)
+                if cost > remaining:
+                    break
+                items.append(item)
+                remaining -= cost
+            return items
+        if not isinstance(value, dict):
+            return ""  # Never send a partial source program.
+        # Preserve small fields (contract, schema, budgets) intact, then
+        # share remaining bytes among oversized maps and summaries.
+        fields = sorted(value, key=lambda k: size(value[k]))
+        result = {}
+        remaining = budget - 2
+        for i, key in enumerate(fields):
+            # Remove the braces and empty string, then account for the separator.
+            overhead = size({key: ""}) - 4 + (separator if result else 0)
+            allowance = remaining // (len(fields) - i) - overhead
+            if allowance >= 2:
+                result[key] = fit(value[key], allowance)
+                remaining -= overhead + size(result[key])
+        return result
+
+    bundle = {**bundle, "prompt_truncated": True}
+    if wire:
+        # Preserve current evidence and executable sources while ranked
+        # historical examples can absorb the excess.
+        for key in ("archive", "prior_failed_revisions", "prior_observations"):
+            history = bundle.get(key)
+            if isinstance(history, (list, tuple)) and history:
+                bundle[key] = []
+                space = limit - size(bundle)
+                if space >= 0:
+                    bundle[key] = fit(history, space + 2)
+                    return bundle
+    # Sample long event streams, retaining real records and the original totals.
+    public = bundle.get("public", {})
+    if "raw_passive_log" in public:
+        log = {k: v[:12] if isinstance(v, (list, tuple)) else v
+               for k, v in public["raw_passive_log"].items()}
+        bundle["public"] = {**public, "raw_passive_log": log}
+    return fit(bundle, limit)
+
+
 class CodexCLIProposer(LLMProposer):
     """Run codex exec in read-only mode with the prompt on stdin and JSON on stdout.
 
@@ -455,6 +524,7 @@ class CodexCLIProposer(LLMProposer):
     structured output. Rejected schemas get one retry without the schema, and
     one malformed object gets a fresh attempt. Pooled calls may fail over once
     per remaining account. All attempts share the request's call budget.
+    Metered inventions require a new engine authorization for every attempt.
     Final process failures or a second malformed response raise RuntimeError.
     est_cost defaults to estimated tokens (one per four characters, rounded up
     separately for input and output). Set cost_per_token to convert to other units.
@@ -535,7 +605,7 @@ class CodexCLIProposer(LLMProposer):
                         if ok or not retry_malformed or not can_retry:
                             return response
                         retry_malformed = False
-                        prompt += "\nRetry. Emit only one valid JSON object with escaped source strings."
+                        prompt += _RETRY_INSTRUCTION
                         excluded.clear()
                         continue
                     if schema_args and can_retry and _schema_rejected(stderr):
@@ -555,6 +625,8 @@ class CodexCLIProposer(LLMProposer):
 
     def _attempt(self, command: list[str], prompt: str, alias: str) -> tuple[LLMResponse, bool, str]:
         """Record one attempt, retaining the full failure stderr for classification."""
+        if len(prompt.encode("utf-8")) > _PROMPT_BYTES:
+            raise RuntimeError("Complete CLI prompt exceeds byte budget")
         started = time.monotonic()
         text, error, stderr = "", "", ""
         parsed = None
@@ -594,14 +666,33 @@ class CodexCLIProposer(LLMProposer):
             self.call_ledger.append(response)
         return response, process_failed, stderr
 
-    def _request(self, task: str, data: dict, output_schema: dict) -> dict:
-        prompt = f"{task}\n{_program_request(data)}\nInput data\n{canonical_json(data)}"
+    @staticmethod
+    def _build_prompt(task: str, data: dict, output_schema: dict) -> str:
+        header = f"{task}\n{_program_request(data)}\nInput data\n"
+        # Reserve space for the one optional retry line before fitting JSON.
+        limit = _PROMPT_BYTES - len((header + _RETRY_INSTRUCTION).encode("utf-8"))
+        if limit < 2:
+            raise RuntimeError("CLI instructions exceed byte budget")
+        solver = data.get("programs", {}).get("solver_code")
+        if (solver and (output_schema is _SCHEMA_DIAGONAL or solver == data.get("failed_code"))
+                and len(canonical_json(data).encode("utf-8")) > limit):
+            # Skip redundant source when the task excludes the solver or
+            # already supplies its full text as the failed artifact.
+            programs = {k: v for k, v in data["programs"].items() if k != "solver_code"}
+            data = {**data, "programs": programs, "prompt_truncated": True}
+        return header + canonical_json(_compact_bundle(data, limit, wire=True))
+
+    def _request(self, task: str, data: dict, output_schema: dict, *, single_attempt=False) -> dict:
+        prompt = self._build_prompt(task, data, output_schema)
+        allowance = data.get("remaining_llm_calls")
+        if single_attempt:
+            allowance = 1 if allowance is None else min(allowance, 1)
         result = self._invoke(
-            prompt, output_schema=output_schema, remaining_llm_calls=data.get("remaining_llm_calls"),
-            retry_malformed=True,
+            prompt, output_schema=output_schema, remaining_llm_calls=allowance,
+            retry_malformed=not single_attempt,
         )
         if result.parsed_json is None:
-            raise RuntimeError(result.error)
+            raise MalformedProposal(result.error)
         return deepcopy(result.parsed_json)
 
     def propose_hypotheses_and_inquiries(self, context_bundle: dict) -> dict:
@@ -611,11 +702,14 @@ class CodexCLIProposer(LLMProposer):
             context_bundle, _SCHEMA_HYPOTHESES,
         )
 
-    def invent_probe_and_predicate(self, aliasing_bundle: dict) -> dict:
+    def invent_probe_and_predicate(self, aliasing_bundle: dict, *, single_attempt: bool | None = None) -> dict:
+        if single_attempt is None:
+            mode = aliasing_bundle.get("mode")
+            single_attempt = mode is not None and mode not in ("flat_base", "flat_strong")
         return self._request(
             "Invent a distinguishing probe and a passive predicate. Describe their information requirements "
             "in the explanation string.",
-            aliasing_bundle, _SCHEMA_INVENT,
+            aliasing_bundle, _SCHEMA_INVENT, single_attempt=single_attempt,
         )
 
     def propose_horizontal_revision(self, failure_bundle: dict) -> dict:
