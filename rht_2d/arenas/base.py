@@ -139,10 +139,10 @@ class BudgetedReplicaBase(ReplicaSandbox):
     Invalid and unaffordable calls are logged, cost zero and reveal no payload.
     """
 
-    STEP_COST = 0.25
-    CHANNEL_COST = 0.15
-    RESET_COST = 0.05
-    BRIDGE_COST = 0.35
+    STEP_COST = 0.06
+    CHANNEL_COST = 0.04
+    RESET_COST = 0.01
+    BRIDGE_COST = 0.09
 
     def __init__(self, actions: tuple[str, ...], action_budget: int, probe_budget: float,
                  channel_ids: tuple[str, ...]) -> None:

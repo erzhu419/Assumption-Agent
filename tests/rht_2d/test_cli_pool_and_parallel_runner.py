@@ -420,9 +420,9 @@ def test_parallel_synergy_suite_and_multi_seed_summary(tmp_path, scripted_worker
     assert tuple(parallel["arms"]) == MODES
     assert len(progress.getvalue().splitlines()) == 20 * len(MODES)
     assert sequential["synergy"] == parallel["synergy"]
-    # The retained S2 solver saves one 0.20 revision on the first negative bridge.
-    assert parallel["synergy"]["I_VH"] == pytest.approx(23.50)
-    assert parallel["synergy"]["delta_D"] == pytest.approx(1.55)
+    # With one billed scripted opening, the diagonal saves two batch steps.
+    assert parallel["synergy"]["I_VH"] == pytest.approx(7.80)
+    assert parallel["synergy"]["delta_D"] == pytest.approx(0.12)
     saved = (tmp_path / "sequential/summary.json").read_bytes()
     assert saved == (tmp_path / "parallel/summary.json").read_bytes()
 
@@ -441,7 +441,7 @@ def test_parallel_synergy_suite_and_multi_seed_summary(tmp_path, scripted_worker
     aggregate = summary["aggregate"]
     assert tuple(aggregate["arms"]) == MODES
     assert set(aggregate["synergy"]) == {"I_VH", "phi_V", "phi_H", "delta_D", "delta_kappa"}
-    assert aggregate["synergy"]["I_VH"] == pytest.approx({"mean": 20.75, "std": 2.75})
+    assert aggregate["synergy"]["I_VH"] == pytest.approx({"mean": 6.95, "std": 0.85})
     for mode, metrics in aggregate["arms"].items():
         assert set(metrics) == {"utility", "optimal_rate", "probe_cost", "llm_calls", "G_tau", "S5_cost"}
         runs = [report["arms"][mode] for report in multi["per_seed"].values()]

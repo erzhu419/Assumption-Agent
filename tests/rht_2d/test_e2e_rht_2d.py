@@ -109,7 +109,7 @@ def test_s1_passive_recovery_calibration_and_paid_distinction(suite, full):
     assert receipts(a, "predicate") and receipts(a, "probe") and receipts(a, "bridge_check")
     assert a["feature_digest"] != b["feature_digest"] and a["actions"] != b["actions"]
     assert b["calibration"]["ready"]
-    assert hidden["probe_cost"] == pytest.approx(0.15)
+    assert hidden["probe_cost"] == pytest.approx(0.04)
     assert views[3].coarse_features == views[4].coarse_features
     assert views[3].raw_passive_log == views[4].raw_passive_log == {}
     assert x["actions"] != y["actions"] and x["probe_cost"] > 0 and y["probe_cost"] > 0
@@ -252,7 +252,7 @@ def test_s5_diagonal_reuses_method_and_recalibrates(suite, full):
     assert full[15]["diagonal_transfer"]
     assert "invent_probe_and_predicate" not in full[15]["calls"]
     assert full[16]["calibration"]["ready"]
-    assert full[18]["optimal"] and full[18]["probe_cost"] == pytest.approx(0.15)
+    assert full[18]["optimal"] and full[18]["probe_cost"] == pytest.approx(0.04)
     phases = {m: run["phases"]["S5"] for m, run in report["arms"].items()}
     assert phases["full"]["probe_cost"] < phases["full_no_diag"]["probe_cost"]
     assert phases["full"]["llm_calls"] < phases["full_no_diag"]["llm_calls"]
@@ -394,7 +394,11 @@ def test_lift_reextracts_committed_cases_and_transfers_only_the_upgraded_inquiry
     assert lifted.support.observed_categorical_values["representation"] == {method.predicate.claim.artifact_digest}
     for row in (recovered, transferred, reused, larger, partial):
         assert row["optimal"] and row["solver_id"] == lifted.node_id
-        assert row["llm_calls"] == row["probe_cost"] == 0
+        assert row["llm_calls"] == 0
+    assert all(row["probe_cost"] == 0 for row in (recovered, transferred, reused, larger))
+    # An incomplete transferred view always verifies on the target replica.
+    assert receipts(partial, "predicate")[0]["output"]["complete"] is False
+    assert partial["evidence_source_class"] == "target_probe" and partial["probe_cost"] == pytest.approx(0.20)
     assert any(isinstance(b, HorizontalBridge) and b.source_id == lifted.node_id
                and engine.graph.nodes[b.target_id].observation_map.channel_id == transferred["family_tag"]
                for b in engine.graph.bridges.values())
@@ -472,7 +476,7 @@ def test_external_payoff_and_shapley_efficiency(suite):
 
 
 def test_unaffordable_canary_does_not_refute_the_bridge():
-    view = HyperEpisodeSpec("tiny", 0, "surface", tuple("abcd"), 2, 0.3,
+    view = HyperEpisodeSpec("tiny", 0, "surface", tuple("abcd"), 2, 0.08,
                             [HyperTask("edge", frozenset("ad"), 2)])
     arena = PublicArena(HyperProtoArena([view]))
     engine = RHT2DEngine(arena, proposer=ScriptedProposer())
@@ -788,7 +792,7 @@ def test_visible_channel_calibration_does_not_require_a_specific_predicate_key()
     engine = RHT2DEngine(arena, mode="full_no_diag", proposer=OtherPredicate())
     first, second, hidden = [engine.run_episode(key) for key in arena.episode_ids()[:3]]
     assert first["calibration"]["ready"] is False and second["calibration"]["ready"] is True
-    assert hidden["passed"] and hidden["probe_cost"] == pytest.approx(0.15)
+    assert hidden["passed"] and hidden["probe_cost"] == pytest.approx(0.04)
     assert hidden["llm_calls"] == 0
 
 
@@ -825,7 +829,7 @@ def test_verified_probe_earns_diagonal_transfer_despite_one_time_build_cost():
     assert row["calibration"]["channel_ids"] == list(view.context["channel_ids"])
     remaining = view.probe_budget - receipts(row, "canary")[0]["cost"]
     assert row["calibration"]["probe_budget"] == pytest.approx(remaining)
-    assert row["probe_cost"] == pytest.approx(0.90)  # Canary, two batches and a reset.
+    assert row["probe_cost"] == pytest.approx(0.22)  # Canary, two batches and a reset.
     assert row["option_nvoi"] == pytest.approx(row["utility"] - row["probe_cost"])
     assert row["option_nvoi"] > 0 and "abstract_diagonal_template" in row["calls"]
     assert any(isinstance(b, DiagonalInquiryTemplate) for b in engine.graph.bridges.values())
@@ -871,7 +875,7 @@ def test_probe_context_normalizes_rivals_and_preflight_catches_bad_probe_at_zero
     repaired = engine.run_episode("2")
     assert repairs[1] == (nested, rejected["probe_errors"][1])
     assert "top-level def run_probe" in repairs[1][1]
-    assert repaired["passed"] and repaired["probe_cost"] == pytest.approx(0.25)
+    assert repaired["passed"] and repaired["probe_cost"] == pytest.approx(0.06)
     assert engine._methods["family"].failed_probe_code == ""
 
 
@@ -896,7 +900,7 @@ def test_delayed_probe_error_repairs_only_the_probe_and_reuses_it(failure, messa
     for batch in combinations(public["available_actions"], public["action_budget"]):
         if observations:
             replica.reset()
-        if replica.remaining_budget <= 0.3:
+        if replica.remaining_budget <= 0.07:
             break
         result = replica.step_batch(batch)
         observations.append({"actions": batch, "utility": result.payload["utility"]})
@@ -943,7 +947,7 @@ def test_exhausted_repair_budget_preserves_passive_method_without_rerunning_bad_
     arena = PublicArena(HyperProtoArena.build_standard_stream())
     engine = RHT2DEngine(arena, mode="full_no_diag", proposer=BrokenCalibration())
     ids = arena.episode_ids()
-    for key, budget in zip(ids[:2], (2, 0)):
+    for key, budget in zip(ids[:2], (1, 0)):
         view = arena.observe_public(key)
         limited = replace(view, task_view=replace(view.task_view, llm_call_budget=budget))
         with patch.object(arena, "observe_public", return_value=limited):
@@ -956,7 +960,7 @@ def test_exhausted_repair_budget_preserves_passive_method_without_rerunning_bad_
     assert [r["passed"] for r in receipts(repaired, "probe")] == [True]
 
 
-@pytest.mark.parametrize(("budget", "attempts"), [(0.5, 1), (1.0, 2)])
+@pytest.mark.parametrize(("budget", "attempts"), [(0.13, 1), (1.0, 2)])
 def test_failing_probe_retry_is_bounded_by_remaining_replica_budget(budget, attempts):
     class BadReading(ScriptedProposer):
         def invent_probe_and_predicate(self, bundle):
@@ -975,14 +979,14 @@ def test_failing_probe_retry_is_bounded_by_remaining_replica_budget(budget, atte
     row = engine.run_episode("probe")
     assert row["abstained"] and not arena.committed and not row["counterexamples"]
     assert len(receipts(row, "probe")) == row["calls"].count("invent_probe_and_predicate") == attempts
-    assert row["probe_cost"] == pytest.approx(0.35 + attempts * 0.15)
+    assert row["probe_cost"] == pytest.approx(0.09 + attempts * 0.04)
     cached = engine._methods["family"]
     assert "probe_code" not in cached.programs
     assert canonical_sha256(cached.failed_probe_code) == receipts(row, "probe")[-1]["code_digest"]
     assert cached.probe_error == row["probe_errors"][-1]
 
 
-@pytest.mark.parametrize(("budget", "attempts", "edge"), [(2.09, 1, "bd"), (2.10, 2, "bd"), (2.10, 2, "ab")])
+@pytest.mark.parametrize(("budget", "attempts", "edge"), [(0.49, 1, "bd"), (0.50, 2, "bd"), (0.50, 2, "ab")])
 def test_probe_retry_passes_prior_observations_and_avoids_duplicate_batches(budget, attempts, edge):
     first = [{"actions": list(pair), "utility": float(pair == edge)} for pair in ("ab", "ac", "ad", "bc")]
     retries = []
@@ -1011,7 +1015,7 @@ def test_probe_retry_passes_prior_observations_and_avoids_duplicate_batches(budg
 '''
             return programs
 
-    # Canary, four batches and three resets leave 0.59 or 0.60.
+    # Canary, four batches and three resets leave 0.13 or 0.14.
     spec = HyperEpisodeSpec("hidden", 0, "family", tuple("abcd"), 2, budget,
                             [HyperTask("edge", frozenset(edge), 2)], hidden_edge_mask=frozenset({"edge"}))
     arena = PublicArena(HyperProtoArena([spec]))
@@ -1024,7 +1028,7 @@ def test_probe_retry_passes_prior_observations_and_avoids_duplicate_batches(budg
     history = arena.open_replica("hidden").inspect_state()["history"]
     batches = [entry["args"] for entry in history if entry["method"] == "step_batch"]
     assert batches == [item["actions"] for item in first] + ([["b", "d"]] if attempts == 2 else [])
-    assert row["probe_cost"] == pytest.approx(1.50 if attempts == 1 else 1.80)
+    assert row["probe_cost"] == pytest.approx(0.36 if attempts == 1 else 0.43)
     if attempts == 2:
         assert retries == [first] and probes[1]["output"]["prior"] == first
         assert engine._cases[-1].probes["observations"] == first + probes[1]["output"]["observations"]
@@ -1095,7 +1099,7 @@ def test_unresolved_final_probe_requires_a_measured_positive_batch(edge, report,
     probes = receipts(row, "probe")
     assert len(probes) == row["calls"].count("invent_probe_and_predicate") == (1 if exhausted else 2)
     assert probes[-1]["output"]["resolved"] is False
-    assert row["probe_cost"] == pytest.approx(0.35 + 0.25)
+    assert row["probe_cost"] == pytest.approx(0.09 + 0.06)
     if edge == "ac":
         assert row["optimal"] and row["actions"] == ["a", "c"]
         assert engine._cases[-1].probes["observations"] == [{"actions": ["a", "c"], "utility": 1.0}]
@@ -1119,9 +1123,9 @@ def test_new_representation_can_commit_its_own_law_with_last_proposal():
     alpha = engine.run_episode(ids[0])
     view = arena.observe_public(ids[15])
     with patch.object(arena, "observe_public", return_value=replace(
-            view, task_view=replace(view.task_view, llm_call_budget=2))):
+            view, task_view=replace(view.task_view, llm_call_budget=1))):
         beta = engine.run_episode(view.episode_id)
-    assert alpha["passed"] and beta["passed"] and beta["llm_calls"] == 2
+    assert alpha["passed"] and beta["passed"] and beta["llm_calls"] == 1
     assert beta["solver_id"] != alpha["solver_id"] and "blocked" not in beta
     assert engine.graph.nodes[beta["solver_id"]].status == EvidenceStatus.SUPPORTED_IN_SCOPE
     reused = engine.run_episode(ids[16])

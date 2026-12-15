@@ -172,7 +172,7 @@ def test_registered_laws_share_a_shape_failure_without_losing_scientific_support
     assert not engine.graph.counterexamples
 
 
-@pytest.mark.parametrize("budget", [10.0, 0.55])
+@pytest.mark.parametrize("budget", [10.0, 0.13])
 def test_silent_bridge_drift_rechecks_after_production_and_preserves_source(budget):
     tasks = [HyperTask(str(i), frozenset(p), 2) for i, p in enumerate(["ab"] * 3 + ["cd"] * 2)]
     arena = HyperProtoArena([
@@ -196,7 +196,7 @@ def test_silent_bridge_drift_rechecks_after_production_and_preserves_source(budg
     diagnosis, = drift["diagnoses"]
     assert engine.graph.nodes[law].status == EvidenceStatus.SUPPORTED_IN_SCOPE
     assert ("A", "shared_bus") not in engine._bridges
-    if budget < 0.6:
+    if budget < 0.15:
         assert diagnosis["classification"] == "unresolved" and not drift["counterexamples"]
         assert drift["bridge_consistent"] is None and not drift["bridge_negative_hit"]
         return
@@ -255,7 +255,7 @@ def test_paid_controls_without_progress_go_dormant_but_the_probe_remains_availab
     visible = engine.run_episode("ep_12")
     assert visible["probe_cost"] == 0 and not receipts(visible, "probe")
     hidden = engine.run_episode("ep_02")
-    assert receipts(hidden, "probe") and hidden["probe_cost"] >= 0.25
+    assert receipts(hidden, "probe") and hidden["probe_cost"] >= 0.06
 
 
 @pytest.fixture(scope="module")
@@ -418,7 +418,7 @@ def test_suite_reports_local_interaction_cost_savings_and_clean_returns(monkeypa
             assert [row["llm_calls"] for row in run["episodes"][9:12]] == [0, 0, 0]
             assert run["phases"]["S4"]["R00"] == run["summary"]["R0"] == 1.0
     aggregate = result["aggregate"]
-    assert aggregate["synergy"]["I_VH"]["mean"] > 20
+    assert aggregate["synergy"]["I_VH"] == pytest.approx({"mean": 6.95, "std": 0.85})
     assert aggregate["S4"]["full"]["R00"] == {"mean": 1.0, "std": 0.0}
-    assert aggregate["synergy_components"]["I_U"]["mean"] == pytest.approx(-0.5)
-    assert aggregate["synergy_components"]["I_cost_savings"]["mean"] == pytest.approx(21.25)
+    assert aggregate["synergy_components"]["I_U"]["mean"] == pytest.approx(0)
+    assert aggregate["synergy_components"]["I_cost_savings"]["mean"] == pytest.approx(6.95)

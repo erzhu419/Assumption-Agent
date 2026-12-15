@@ -103,8 +103,8 @@ class TxEpisodeSpec:
     commit_op: str = "C"
     macros: dict[str, tuple[str, ...]] = field(default_factory=dict)
     probe_budget: float = 10.0
-    atom_cost: float = 0.15
-    reset_cost: float = 0.05
+    atom_cost: float = 0.03
+    reset_cost: float = 0.01
     deploy_mode: str = "journal"
 
     def __post_init__(self) -> None:
@@ -617,11 +617,11 @@ def enumerate_minimal_core_kappa(atom_cost: float, budget: float, delta: float =
     }
 
 
-def verify_information_complementarity() -> dict[str, float]:
+def verify_information_complementarity(atom_cost: float = TxEpisodeSpec.atom_cost) -> dict[str, float]:
     """Compute empirical mutual information on the exact balanced eight-point law."""
     rows = []
     for x, sigma, d in product(_SIGNS, repeat=3):
-        world = _core_world(x % 3, sigma, 0.15, erased=False)
+        world = _core_world(x % 3, sigma, atom_cost, erased=False)
         if d == -1:
             world = replace(world, edits=({"op": "undo", "edits": []},))
         y = _target(world, _CORE_WORDS[0], production=True)

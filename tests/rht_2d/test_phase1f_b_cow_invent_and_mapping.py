@@ -64,7 +64,7 @@ def test_universal_source_reexecutes_with_fresh_paid_evidence_and_local_authorit
     assert [r["resynthesis_count"] for r in rows] == [1, 0, 0]
     assert {r["solver_id"] for r in rows} == {"law:3"}
     assert [_committed(r)["permission"] for r in rows] == [2, 2, 3]
-    assert [r["probe_cost"] for r in rows] == pytest.approx([0.60, 0.25, 0.25])
+    assert [r["probe_cost"] for r in rows] == pytest.approx([0.15, 0.06, 0.06])
     assert len({r["decision_evidence"]["paid_receipts"][0] for r in rows}) == 3
     for row in rows:
         paid, = row["decision_evidence"]["seen_receipts"]
@@ -607,7 +607,7 @@ def test_fix_ablation_separates_broken_bridge_retention_and_budget_isolation():
                 assert [event["method"] for event in replica.history] == (
                     ["check_bridge_probe"] if row["bridge_tested"] else [])
             assert [row["utility"] for row in s3] == [2, 2, 2]
-            assert [row["probe_cost"] for row in s3] == [0.35, 0, 0]
+            assert [row["probe_cost"] for row in s3] == [0.09, 0, 0]
             first, failed, last = _run_burst(engine)
             assert first["optimal"] and failed["abstained"]
             assert all(row["llm_calls"] <= 6 for row in (*prefix, first, failed, last))

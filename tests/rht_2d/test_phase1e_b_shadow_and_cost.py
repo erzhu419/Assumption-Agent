@@ -69,25 +69,24 @@ def test_shadow_tx_103_one_sample_order_is_rejected_without_a_production_loss():
     with patch.object(arena, "evaluate_solver_replay", wraps=arena.evaluate_solver_replay) as replay:
         first = engine.run_episode("ep_00")
         assert first["optimal"] and first["actions"] == list("BAC")
-        assert first["G_tau"] == pytest.approx(-0.30)
-        assert first["shadow_candidates_active"] == 1
+        assert first["G_tau"] == pytest.approx(0.62)
+        assert first["shadow_candidates_active"] == 0
         assert first["shadow_promoted"] == first["destructive_single_sample_promotion"] == 0
         assert engine.graph.representation_version == 1
-        candidate = _only_shadow_record(engine)
-        assert candidate.status == "shadow" and candidate.source_law_id == first["solver_id"]
-        assert set(candidate.fitted_episode_ids) == {"ep_00"} and not candidate.prospective_episode_ids
-        assert replay.call_args_list and all(call.args[3] == {} for call in replay.call_args_list)
-        replay.reset_mock()
+        assert not replay.called and not engine.graph.shadow_candidates
+        assert "propose_horizontal_revision" not in first["calls"]
         second = engine.run_episode("ep_01")
-        assert replay.call_args_list and all("observations" not in call.args[3] for call in replay.call_args_list)
+        assert [call.args[0] for call in replay.call_args_list] == ["ep_01", "ep_00"]
+        assert all(call.args[3] == {} for call in replay.call_args_list)
     assert second["optimal"] and second["actions"] == list("ABC")
-    assert second["solver_id"] == first["solver_id"] and second["llm_calls"] == 0
-    assert second["probe_cost"] == pytest.approx(0.45) and second["G_tau"] == pytest.approx(0.55)
+    assert second["solver_id"] == first["solver_id"] and second["calls"] == ["propose_horizontal_revision"]
+    assert second["probe_cost"] == pytest.approx(0.09) and second["G_tau"] == pytest.approx(0.71)
     assert second["shadow_rejected"] == 1 and second["shadow_candidates_active"] == 0
     assert second["shadow_promoted"] == second["destructive_single_sample_promotion"] == 0
     assert engine.graph.representation_version == 1
     assert engine.graph.nodes[first["solver_id"]].status == EvidenceStatus.SUPPORTED_IN_SCOPE
     rejected = _only_shadow_record(engine)
+    assert rejected.source_law_id == first["solver_id"] and not rejected.prospective_episode_ids
     assert rejected.status == "rejected" and rejected.failures == 1
     kinds = [r["kind"] for r in second["receipts"]]
     assert kinds.index("production") < kinds.index("replay")
@@ -102,19 +101,26 @@ def test_prospective_parity_promotes_after_commit_and_keeps_erased_fallback():
     engine = RHT2DEngine(arena, "full_no_diag", _ProbeThenPassive())
     first = engine.run_episode("ep_00")
     second = engine.run_episode("ep_01")
-    assert first["shadow_candidates_active"] == second["shadow_candidates_active"] == 1
+    assert first["shadow_candidates_active"] == 0 and second["shadow_candidates_active"] == 1
+    assert first["shadow_promoted"] == second["shadow_promoted"] == 0
+    assert second["calls"] == ["propose_horizontal_revision"]
     assert engine.graph.representation_version == 1
-    with patch.object(engine, "publish_representation", wraps=engine.publish_representation) as publish:
+    with (patch.object(engine, "publish_representation", wraps=engine.publish_representation) as publish,
+          patch.object(arena, "evaluate_solver_replay", wraps=arena.evaluate_solver_replay) as replay):
         third = engine.run_episode("ep_02")
         assert publish.called
+        assert replay.called
+        assert all(call.args[0] == "ep_02" and call.args[3] == {} for call in replay.call_args_list)
     for row in (second, third):
         assert row["optimal"] and row["solver_id"] == first["solver_id"]
-        assert row["probe_cost"] == pytest.approx(0.45) and row["llm_calls"] == 0
+        assert row["probe_cost"] == pytest.approx(0.09)
+        assert row["destructive_single_sample_promotion"] == 0
+    assert third["llm_calls"] == 0
     assert third["shadow_promoted"] == 1 and third["shadow_candidates_active"] == 0
     candidate = _only_shadow_record(engine)
     assert candidate.status == "promoted" and candidate.failures == 0
-    assert set(candidate.fitted_episode_ids) == {"ep_00"}
-    assert set(candidate.prospective_episode_ids) == {"ep_01", "ep_02"}
+    assert set(candidate.fitted_episode_ids) == {"ep_00", "ep_01"}
+    assert set(candidate.prospective_episode_ids) == {"ep_02"}
     assert set(candidate.distinct_winners) == {tuple("ABC"), tuple("BAC")}
     assert candidate.distinguishable_count >= 1 and candidate.evidence_refs
 
@@ -123,7 +129,7 @@ def test_prospective_parity_promotes_after_commit_and_keeps_erased_fallback():
     assert passive["probe_cost"] == passive["llm_calls"] == 0
     hidden = engine.run_episode("ep_04")
     assert hidden["optimal"] and hidden["actions"] == list("BAC")
-    assert hidden["probe_cost"] == pytest.approx(0.45) and hidden["llm_calls"] == 0
+    assert hidden["probe_cost"] == pytest.approx(0.09) and hidden["llm_calls"] == 0
     assert hidden["evidence_source_class"] == "target_probe"
     assert engine.graph.nodes[hidden["solver_id"]].claim.artifact_code == (
         engine.graph.nodes[first["solver_id"]].claim.artifact_code)
@@ -133,22 +139,23 @@ def test_prospective_parity_promotes_after_commit_and_keeps_erased_fallback():
 
 
 def test_refinement_attempt_is_not_consumed_by_deferral_or_fitted_history():
-    arena = TxRecoveryArena([_transaction(i, undos=i) for i in range(4)])
+    arena = TxRecoveryArena([_transaction(i, undos=i) for i in range(5)])
     engine = RHT2DEngine(arena, "full_no_diag", _ProbeThenPassive(defer=2))
-    for eid in arena.episode_ids()[:2]:
+    assert "propose_horizontal_revision" not in engine.run_episode("ep_00")["calls"]
+    for eid in arena.episode_ids()[1:3]:
         row = engine.run_episode(eid)
         assert row["optimal"] and "propose_horizontal_revision" in row["calls"]
         assert not engine._rep_refine_attempts
-    third = engine.run_episode("ep_02")
-    assert third["shadow_candidates_active"] == 1 and third["shadow_promoted"] == 0
+    fitted = engine.run_episode("ep_03")
+    assert fitted["shadow_candidates_active"] == 1 and fitted["shadow_promoted"] == 0
     assert engine._rep_refine_attempts and engine.graph.representation_version == 1
     candidate = _only_shadow_record(engine)
-    assert len(candidate.fitted_episode_ids) == 3 and not candidate.prospective_episode_ids
-    assert engine.run_episode("ep_03")["shadow_promoted"] == 1
+    assert len(candidate.fitted_episode_ids) == 4 and not candidate.prospective_episode_ids
+    assert engine.run_episode("ep_04")["shadow_promoted"] == 1
 
 
 def test_repeated_default_order_is_not_distinguishing_evidence():
-    arena = TxRecoveryArena([_transaction(i, state=2) for i in range(4)])
+    arena = TxRecoveryArena([_transaction(i, state=2) for i in range(5)])
     engine = RHT2DEngine(arena, "full_no_diag", _ProbeThenPassive())
     rows = [engine.run_episode(eid) for eid in arena.episode_ids()]
     assert all(r["optimal"] and r["actions"] == list("ABC") and not r["shadow_promoted"] for r in rows)
@@ -163,29 +170,34 @@ def test_shadow_fit_cannot_consume_paid_target_or_fresh_control(required_input):
     arena = TxRecoveryArena([_transaction(0), _transaction(1, 2)])
     engine = RHT2DEngine(arena, "full_no_diag", _ProbeThenPassive(solver))
     row = engine.run_episode("ep_00")
-    assert row["optimal"] and row["bridge_tested"] and row["probe_cost"] == pytest.approx(0.90)
+    assert row["optimal"] and row["bridge_tested"] and row["probe_cost"] == pytest.approx(0.18)
     assert row["shadow_candidates_active"] == row["shadow_promoted"] == 0
     assert engine.graph.representation_version == 1
-    assert engine.run_episode("ep_01")["solver_id"] == row["solver_id"]
+    fit = engine.run_episode("ep_01")
+    assert fit["solver_id"] == row["solver_id"] and fit["shadow_rejected"] == 1
+    assert fit["shadow_candidates_active"] == fit["shadow_promoted"] == 0
+    assert engine.graph.representation_version == 1
 
 
 def test_shadow_support_and_activation_are_local_to_the_dispatch_scope():
     arena = TxRecoveryArena([
-        _transaction(0), replace(_transaction(1), family_tag="other"),
-        _transaction(2, deploy_mode="alternate"), _transaction(3, probe_budget=4.0),
-        _transaction(4, 2), _transaction(5), replace(_transaction(6, 2), family_tag="other"),
+        _transaction(0), _transaction(1), replace(_transaction(2), family_tag="other"),
+        _transaction(3, deploy_mode="alternate"), _transaction(4, probe_budget=4.0),
+        _transaction(5, 2), replace(_transaction(6, 2), family_tag="other"),
     ])
     engine = RHT2DEngine(arena, "full_no_diag", _ProbeThenPassive())
     engine.run_episode("ep_00")
+    assert not engine.run_episode("ep_01")["shadow_promoted"]
     cid = _only_shadow_record(engine).candidate_id
-    other = engine.run_episode("ep_01")
-    engine.run_episode("ep_02")
+    other = engine.run_episode("ep_02")
     engine.run_episode("ep_03")
-    assert not engine.graph.shadow_candidates[cid].prospective_episode_ids
     assert engine.run_episode("ep_04")["shadow_promoted"] == 0
+    assert not engine.graph.shadow_candidates[cid].prospective_episode_ids
     assert engine.run_episode("ep_05")["shadow_promoted"] == 1
     resumed = engine.run_episode("ep_06")
-    assert resumed["optimal"] and resumed["llm_calls"] == 0 and resumed["solver_id"] == other["solver_id"]
+    assert resumed["optimal"] and resumed["solver_id"] == other["solver_id"]
+    assert resumed["calls"] == ["propose_horizontal_revision"] and not resumed["shadow_promoted"]
+    assert engine.graph.shadow_candidates[cid].prospective_episode_ids == {"ep_05"}
 
 
 @pytest.mark.parametrize("lose_prior", [False, True])
@@ -360,7 +372,7 @@ def _control_stream():
 def test_shared_kernel_stops_an_optional_paid_read_with_verified_action(mode):
     engine = RHT2DEngine(_control_stream(), mode, _RepeatedControl())
     first, second, last = [engine.run_episode(e) for e in engine.arena.episode_ids()]
-    assert first["optimal"] and second["optimal"] and second["probe_cost"] == pytest.approx(0.15)
+    assert first["optimal"] and second["optimal"] and second["probe_cost"] == pytest.approx(0.04)
     assert last["baseline_action"] == last["actions"] == ["a", "b"]
     assert last["optimal"] and last["probe_cost"] == last["llm_calls"] == 0
     assert last["suppressed_inquiries"] == ["calibrate"]
@@ -440,6 +452,9 @@ def test_cached_expensive_probe_yields_to_one_billed_local_trial():
 
         def abstract_diagonal_template(self, bundle):
             return {**bundle["programs"], "probe_code": """def run_probe(r, c):
+    # Keep the transfer beyond the fixed lifecycle demotion threshold at Scheme 2A prices.
+    for i in range(10):
+        r.read_channel(c["channel_ids"][0])
     for i in range(5):
         if i:
             r.reset()
@@ -459,22 +474,27 @@ def test_cached_expensive_probe_yields_to_one_billed_local_trial():
     assert heavy["diagonal_lifecycle_value"] < -0.5
     assert cheaper["diagonal_gate_decision"] == "demote_expensive"
     assert cheaper["probe_upgrade"]["promoted"] and not final.get("probe_upgrade")
-    assert cheaper["probe_cost"] == final["probe_cost"] == reuse["probe_cost"] == 0.25
+    assert cheaper["probe_cost"] == final["probe_cost"] == reuse["probe_cost"] == 0.06
     assert not cheaper["llm_calls"] and not final["llm_calls"]
     bridge, = [b for b in engine.graph.bridges.values() if isinstance(b, DiagonalInquiryTemplate)]
     assert engine.graph.nodes[bridge.target_id].status == EvidenceStatus.SUPPORTED_IN_SCOPE
 
 
 def test_erased_views_are_outside_passive_support_and_do_not_poison_fitting():
-    arena = TxRecoveryArena([_transaction(i, undos=i, checkpoint_erased=i in {0, 2}) for i in range(6)])
+    arena = TxRecoveryArena([_transaction(i, undos=i, checkpoint_erased=i in {0, 2, 4}) for i in range(8)])
     engine = RHT2DEngine(arena, "full_no_diag", _ProbeThenPassive())
     rows = [engine.run_episode(eid) for eid in arena.episode_ids()]
     assert all(r["optimal"] for r in rows)
     candidate = _only_shadow_record(engine)
-    assert candidate.fitted_episode_ids == {"ep_01"}
-    assert candidate.prospective_episode_ids == {"ep_03", "ep_04"}
-    assert rows[2]["shadow_candidates_active"] == 1 and not rows[2]["shadow_rejected"]
-    assert rows[4]["shadow_promoted"] == 1 and rows[5]["evidence_source_class"] == "pure_passive"
+    assert candidate.fitted_episode_ids == {"ep_01", "ep_03"}
+    assert candidate.prospective_episode_ids == {"ep_05", "ep_06"}
+    assert rows[2]["shadow_candidates_active"] == 0 and not rows[2]["shadow_rejected"]
+    assert rows[3]["shadow_candidates_active"] == 1 and not rows[3]["shadow_promoted"]
+    assert rows[4]["shadow_candidates_active"] == 1 and not rows[4]["shadow_rejected"]
+    # All three visible odd-undo cases agree. Only the next visible even
+    # case provides the distinguishing order needed for promotion.
+    assert rows[5]["shadow_candidates_active"] == 1 and not rows[5]["shadow_promoted"]
+    assert rows[6]["shadow_promoted"] == 1 and rows[7]["evidence_source_class"] == "pure_passive"
 
 
 def test_surprise_after_promotion_returns_to_probed_law_without_cold_start():
@@ -487,7 +507,7 @@ def test_surprise_after_promotion_returns_to_probed_law_without_cold_start():
     assert not surprise["optimal"] and surprise["solver_id"] != first["solver_id"]
     assert surprise["destructive_single_sample_promotion"] == 0 and surprise["llm_calls"] == 0
     assert recovered["optimal"] and recovered["solver_id"] == first["solver_id"]
-    assert recovered["llm_calls"] == 0 and recovered["probe_cost"] == pytest.approx(0.45)
+    assert recovered["llm_calls"] == 0 and recovered["probe_cost"] == pytest.approx(0.09)
 
 
 def test_same_predicate_can_be_promoted_independently_across_budgets():

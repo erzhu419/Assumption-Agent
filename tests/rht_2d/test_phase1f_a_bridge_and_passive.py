@@ -88,7 +88,7 @@ def test_bridge_gate_negative_canary_seals_checker_and_cached_window(mode, opera
     proposer = CheckingProposer(f'replica.{operation}\n    return payload["bridge_consistent"]')
     engine = RHT2DEngine(arena, mode, proposer)
     row = engine.run_episode("ep_09")
-    arena.assert_sealed(row, 0.35)
+    arena.assert_sealed(row, 0.09)
     check, = receipts(row, "bridge_check")
     assert check["code_digest"] == canonical_sha256(proposer.code)
     assert check["cost"] == 0 and check["error_kind"] == "execution_error"
@@ -155,7 +155,7 @@ def test_s3_fork_reuses_solver_without_inheriting_proof_or_measurements(seed, mo
         assert receipt.passed
         return actions
 
-    for row, cost, case in zip(rows, (0.35, 0.0, 0.0), engine._cases[-3:], strict=True):
+    for row, cost, case in zip(rows, (0.09, 0.0, 0.0), engine._cases[-3:], strict=True):
         arena.assert_sealed(row, cost)
         assert not row["decision_evidence"]["paid_receipts"] and not row["decision_evidence"]["seen_receipts"]
         predicate, = receipts(row, "predicate")
@@ -224,7 +224,7 @@ def test_active_only_candidate_falls_through_once_before_commit(failure, patch):
     assert trial["code_digest"] == canonical_sha256(code) and not trial["passed"]
     assert trial["error_kind"] == ("schema_error" if failure == "return []" else "execution_error")
     assert engine.graph.nodes[source["solver_id"]].status == EvidenceStatus.SUPPORTED_IN_SCOPE
-    arena.assert_sealed(first, 0.35)
+    arena.assert_sealed(first, 0.09)
     for row in later:
         arena.assert_sealed(row, 0.0)
         assert row["llm_calls"] == 0
@@ -263,7 +263,7 @@ def test_stale_passive_counterexample_only_revokes_local_claim(mode):
     source = engine.run_episode("ep_00")
     active = engine.graph.nodes[source["solver_id"]]
     first = engine.run_episode("ep_09")
-    arena.assert_sealed(first, 0.35)
+    arena.assert_sealed(first, 0.09)
     stale = engine._fallbacks[BUS]
     assert first["utility"] == 2 and first["llm_calls"] == 0 and stale is not active
     assert stale.claim.artifact_digest == active.claim.artifact_digest

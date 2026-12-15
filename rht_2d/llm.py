@@ -392,15 +392,18 @@ Return {"resolved": True, "observations": [], "best_actions": None,
 For hidden or incomplete logs or nonempty rivals, first check whether
 calibration.get("ready") is true and the mapping applies to the current
 candidate space. If so, read the calibrated channel and verify its proposed
-batch with ONE replica.step_batch call if untested. Never trust an unverified
-decode. If the measured utility is positive, return immediately with
-"resolved": True and the verified batch as best_actions.
+batch with ONE replica.step_batch call if untested. Accept the measured batch
+if it reaches a clear public upper bound (implied by public metadata).
+Also accept it if its utility matches the expected utility and neither
+raw_passive_log nor coarse_features suggests a better untested candidate.
+On acceptance return "resolved": True with that batch as best_actions.
 
-Without a verified positive decode, test 3–4 informative, distinct, untested
-batches via replica.step_batch as budget permits, testing rivals first.
-Stop early if a measurement reaches a clear public upper bound or another
-trial is unaffordable. If the best utility is positive, return "resolved": True
-and that batch as best_actions. Otherwise return "resolved": False."""
+Otherwise, including when no verified decode is available, test 3–4 informative,
+distinct, untested batches via replica.step_batch, testing rivals first. Rank
+batches by raw_passive_log and coarse_features. Stop early ONLY at a clear
+public upper bound or if another trial is unaffordable. After exploration,
+if any measurement was positive, return "resolved": True with the highest-utility
+measured batch as best_actions. Otherwise return "resolved": False."""
 
 
 _TX_GUIDANCE = """Ordered actions
@@ -418,12 +421,14 @@ control payload. A match only covers the tested control. The solver can receive
 that payload in probe_results["control"] and the comparison in
 probe_results["bridge_consistent"]. Distinguish a control from a target
 measurement. A mismatch invalidates direct use of replica outcomes in production.
-If passive evidence is insufficient, test at most 2–3 informative, distinct,
-untested complete legal orders per call (calling replica.reset() whenever
-replica.inspect_state()["selected_actions"] is nonempty), testing rivals first.
-Stop immediately once result.payload.get("commit_bit") == 1 (utility > 0) and
-return {"resolved": True, "observations": obs, "best_actions": list(word),
-"calibration": calibration}. Never exhaust probe_budget by brute-forcing all
+If passive evidence is insufficient, test rivals first.
+Expand any public macros into atoms and explore diverse, untested complete legal orders
+(beyond merely swapping the first two atoms), testing up to 3–4 informative
+distinct orders per call within probe_budget.
+Call replica.reset() whenever selected_actions is nonempty.
+Stop immediately once result.payload.get('commit_bit') == 1 (utility > 0) and return
+{'resolved': True, 'observations': obs, 'best_actions': list(word),
+'calibration': calibration}. Never exhaust probe_budget by brute-forcing all
 permutations."""
 
 
@@ -497,24 +502,53 @@ def _compact_bundle(bundle: dict, limit: int = _PROMPT_BYTES, *, wire: bool = Fa
         return result
 
     bundle = {**bundle, "prompt_truncated": True}
+    reserved = {}
     if wire:
+        history_fields = ("archive", "prior_failed_revisions")
+        repair = "probe_error" in bundle or "failed_probe" in bundle
+        if not repair:
+            history_fields += ("prior_observations",)
+        elif bundle.get("prior_observations"):
+            # Reserve paid trials before sharing space among source and history.
+            # Only an oversized list itself can force a cut between whole trials.
+            empty = size({"prior_observations": []})
+            if empty <= limit:
+                records = bundle.pop("prior_observations")
+                reserved["prior_observations"] = fit(records, limit - empty + 2)
+                # Merging the two objects removes two braces and adds a comma.
+                limit -= size(reserved) - 1
         # Preserve current evidence and executable sources while ranked
         # historical examples can absorb the excess.
-        for key in ("archive", "prior_failed_revisions", "prior_observations"):
+        for key in history_fields:
             history = bundle.get(key)
             if isinstance(history, (list, tuple)) and history:
                 bundle[key] = []
                 space = limit - size(bundle)
                 if space >= 0:
                     bundle[key] = fit(history, space + 2)
-                    return bundle
+                    return reserved | bundle
     # Sample long event streams, retaining real records and the original totals.
     public = bundle.get("public", {})
     if "raw_passive_log" in public:
         log = {k: v[:12] if isinstance(v, (list, tuple)) else v
                for k, v in public["raw_passive_log"].items()}
         bundle["public"] = {**public, "raw_passive_log": log}
-    return fit(bundle, limit)
+    if wire and size(bundle) > limit:
+        # Drop bulky sources and duplicate evidence before sharing space with
+        # the public action list. Keep smaller diagnostics when they still fit.
+        sources = ("failed_probe", "failed_code", "failed_predicate", "programs", "observations")
+        for key in sorted((k for k in sources if k in bundle), key=lambda k: size(bundle[k]), reverse=True):
+            del bundle[key]
+            if size(bundle) <= limit:
+                return reserved | bundle
+        # A large feature map can still force a generic fit. Keep the action
+        # contract alongside the paid trials whenever both fit in full.
+        if reserved and "public" in bundle:
+            public_size = size({"public": bundle["public"]})
+            if public_size <= limit:
+                reserved["public"] = bundle.pop("public")
+                limit -= public_size - 1
+    return reserved | fit(bundle, limit)
 
 
 class CodexCLIProposer(LLMProposer):
@@ -880,7 +914,7 @@ _PROBE = '''def run_probe(public, features, replica=None):
             if key in prior:
                 value = prior[key]
             else:
-                if replica.remaining_budget < (0.30 if reset else 0.25):
+                if replica.remaining_budget < (0.07 if reset else 0.06):
                     return {"observations": observations, "resolved": False, "budget_exhausted": True}
                 if reset and replica.reset().get("error") == "probe_call_trial_cap_reached":
                     return {"observations": observations, "resolved": False, "continue_probe": True}

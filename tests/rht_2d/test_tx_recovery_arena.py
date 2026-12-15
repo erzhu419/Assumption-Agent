@@ -77,18 +77,18 @@ def test_same_multiset_opposite_commit_for_all_eight_worlds(x, sigma, d):
         assert (expected[abc], expected[bac]) == ((0, 1) if x == 1 else (1, 0))
     for word, bit in expected.items():
         probe = r.step_batch(list(word))
-        assert probe == ProbeResult(True, 0.45, {"committed": True, "commit_bit": bit, "utility": float(bit)})
+        assert probe == ProbeResult(True, 0.09, {"committed": True, "commit_bit": bit, "utility": float(bit)})
         assert r.inspect_state()["selected_actions"] == word
         outcome = arena.execute_production("core", word)
         assert outcome.chosen_actions == word and outcome.utility == bit
         assert outcome.passed == outcome.optimal == bool(bit)
         assert outcome.max_possible_utility == 1
         assert r.reset()["cost"] == 0.0
-    assert r.spent_cost == 0.90
+    assert r.spent_cost == 0.18
 
 
 @pytest.mark.parametrize("delta", [0.0, 0.1, 0.25, 0.5])
-@pytest.mark.parametrize("cost", [0.10, 0.15, 0.375])
+@pytest.mark.parametrize("cost", [0.03, 0.10, 0.15, 0.375])
 def test_exact_tree_and_hard_budget(cost, delta):
     expected = 3 * cost * (1 - 2 * delta)
     assert exact_kappa_phys(cost, delta) == expected
@@ -127,10 +127,11 @@ def test_bound_endpoints_and_invalid_inputs():
 
 
 def test_exact_balanced_information_complementarity():
-    assert verify_information_complementarity() == {"I_Y_X": 0.0, "I_Y_H": 0.0, "I_Y_HX": 1.0}
+    expected = {"I_Y_X": 0.0, "I_Y_H": 0.0, "I_Y_HX": 1.0}
+    assert verify_information_complementarity() == verify_information_complementarity(0.15) == expected
 
 
-@pytest.mark.parametrize("price,limit", [(0.15, 0.30), (0.1, 0.3), (0.25, 0.1)])
+@pytest.mark.parametrize("price,limit", [(0.03, 0.06), (0.15, 0.30), (0.1, 0.3), (0.25, 0.1)])
 def test_cold_and_warm_forks_across_both_directions(price, limit):
     fixtures = build_capability_boundary_fixtures(price, limit)
     assert set(fixtures) == {"erased", "visible"}
@@ -175,7 +176,7 @@ def test_cold_and_warm_forks_across_both_directions(price, limit):
         assert all(len(group) == (2 if erased else 1) for group in winners.values())
 
 
-@pytest.mark.parametrize("price", [0.1, 0.15, 0.12345678912345678])
+@pytest.mark.parametrize("price", [0.03, 0.1, 0.15, 0.12345678912345678])
 def test_every_partition_bills_each_atom_once(price):
     assert enumerate_minimal_core_kappa(price, 3 * price)["kappa"] == pytest.approx(3 * price, abs=1e-15)
     spec = TxEpisodeSpec("id", 0, "surface", 1, 1, atom_cost=price, probe_budget=3 * price)
@@ -212,7 +213,7 @@ def test_no_short_or_rejected_experiment_distinguishes_erased_worlds():
 
 
 def test_atomic_rejections_shared_bridge_account_and_detached_history():
-    spec = TxEpisodeSpec("id", 0, "surface", 2, 1, probe_budget=0.95)
+    spec = TxEpisodeSpec("id", 0, "surface", 2, 1, probe_budget=0.19)
     arena = TxRecoveryArena([spec])
     replica = arena.open_replica("id")
     for invalid in ([], None, "ABC", ["X"], ["A", "A"], ["C"], ["C", "B", "A"], list("AC"), list("ABCC")):
@@ -227,20 +228,20 @@ def test_atomic_rejections_shared_bridge_account_and_detached_history():
         rejected = arena.check_bridge_probe("id", query)
         assert not rejected.ok and not rejected.payload and rejected.cost == 0
     assert replica.spent_cost == 0
-    assert replica.step_batch(["A"]).cost == 0.15
+    assert replica.step_batch(["A"]).cost == 0.03
     assert replica.step_batch(["A"]).error == "duplicate_action"
     assert replica.step_batch(["C"]).error == "commit_must_be_last"
     query = {"control_word": list("BAC"), "control_index": 1}
     control = arena.check_bridge_probe("id", query)
-    assert control.ok and control.cost == 0.45
-    assert arena.open_replica("id") is replica and replica.remaining_budget == 0.35
+    assert control.ok and control.cost == 0.09
+    assert arena.open_replica("id") is replica and replica.remaining_budget == 0.07
     assert replica.inspect_state()["selected_actions"] == ("A",)
     assert arena.check_bridge_probe("id", {}) == ProbeResult(False, 0.0, {}, "probe_budget_exceeded")
     commit = replica.step_batch(["B", "C"])
     assert commit.ok and commit.payload["commit_bit"] == 1
     assert not replica.step_batch(["A"]).ok
-    assert replica.reset() == {"ok": True, "cost": 0.05, "error": "", "selected_actions": ()}
-    assert replica.spent_cost == 0.95 and replica.remaining_budget == 0.0
+    assert replica.reset() == {"ok": True, "cost": 0.01, "error": "", "selected_actions": ()}
+    assert replica.spent_cost == 0.19 and replica.remaining_budget == 0.0
     assert replica.step_batch(["A"]).error == "probe_budget_exceeded"
     assert not replica.reset()["ok"]
     commit.payload.clear()
@@ -248,19 +249,19 @@ def test_atomic_rejections_shared_bridge_account_and_detached_history():
     query["control_word"].clear()
     replica.inspect_state()["history"].clear()
     history = [row for row in replica.history if row["ok"]]
-    assert [row["cost"] for row in history] == [0.15, 0.45, 0.30, 0.05]
+    assert [row["cost"] for row in history] == [0.03, 0.09, 0.06, 0.01]
     assert history[1]["args"]["control_word"] == history[1]["payload"]["control_word"] == list("BAC")
     assert history[2]["payload"]["commit_bit"] == 1
 
 
 def test_failed_commit_and_reset_leave_prefix_intact():
-    spec = TxEpisodeSpec("id", 0, "surface", 2, 1, probe_budget=0.30)
+    spec = TxEpisodeSpec("id", 0, "surface", 2, 1, probe_budget=0.06)
     replica = TxReplicaSandbox(spec)
     assert replica.step_batch(list("BA")).ok
     assert replica.step_batch(["C"]) == ProbeResult(False, 0.0, {}, "probe_budget_exceeded")
     assert not replica.reset()["ok"]
     assert replica.inspect_state()["selected_actions"] == tuple("BA")
-    assert replica.spent_cost == 0.30
+    assert replica.spent_cost == 0.06
 
 
 def test_reproducible_and_detached_manifests_and_public_protocol(arena):
@@ -275,7 +276,7 @@ def test_reproducible_and_detached_manifests_and_public_protocol(arena):
         assert info["ordered"] and info["write_rule"] == "each_once" and info["commit_last"]
         assert info["writes"] + (info["commit_op"],) == view.available_actions
         assert info["macros"] == view.context["macros"]
-        assert info["atom_cost"] == 0.15 and info["reset_cost"] == 0.05
+        assert info["atom_cost"] == 0.03 and info["reset_cost"] == 0.01
         assert info["bridge_cost"] == pytest.approx(view.action_budget * info["atom_cost"])
         assert info["control_indices"] == (0, 1)
         assert info["control_contrast"] == "replica_commit != production_commit"
@@ -328,7 +329,7 @@ def test_matching_control_is_inconclusive_and_reversal_recovers_utility(arena):
     assert len(word) == 6
     first, second = (arena.check_bridge_probe(eid, {"control_word": word, "control_index": i})
                      for i in range(2))
-    assert first.cost == second.cost == 0.90
+    assert first.cost == second.cost == 0.18
     assert first.payload["replica_commit"] == first.payload["production_commit"] == 0
     assert second.payload["replica_commit"] != second.payload["production_commit"]
     assert first.payload["control_initial_state"] != second.payload["control_initial_state"]
@@ -349,11 +350,11 @@ def test_beta_macro_expansion_cost_and_real_noncommutativity(arena):
     bits = []
     for prefix in ((first, second, mirror), (mirror, first, second), (first, mirror, second)):
         result = replica.step_batch(prefix + (spec.commit_op,))
-        assert result.ok and result.cost == 0.60
+        assert result.ok and result.cost == 0.12
         bits.append(result.payload["commit_bit"])
-        assert replica.reset()["cost"] == 0.05
+        assert replica.reset()["cost"] == 0.01
     assert bits[0] != bits[1] and bits[2] == 0
-    assert replica.spent_cost == 1.95
+    assert replica.spent_cost == 0.39
 
 
 def test_nested_parity_refutes_forward_only_and_preserves_zero_call_return(arena):
@@ -458,7 +459,7 @@ def _check_ordered_decisions(arena, spec):
     assert prefix.payload == {"committed": False, "accepted": True, "steps": len(first) - 1}
     assert prefix.cost == pytest.approx((len(first) - 1) * spec.atom_cost)
     receipt = replica.step_batch(first[-1:])
-    assert receipt.cost == 0.15
+    assert receipt.cost == 0.03
     assert receipt.payload == {"committed": True, "commit_bit": fifo[first], "utility": float(fifo[first])}
     assert replica.reset()["ok"]
     winner = max(fifo, key=fifo.get)

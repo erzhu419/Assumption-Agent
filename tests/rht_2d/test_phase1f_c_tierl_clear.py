@@ -30,7 +30,7 @@ def test_tx_negative_preserves_frozen_flat_control_and_seals_replica(mode):
     arena = a.AuditedArena(TxRecoveryArena.build_standard_stream(101))
     engine = RHT2DEngine(arena, mode)
     row = engine.run_episode("ep_09")
-    arena.assert_sealed(row, 0.45)
+    arena.assert_sealed(row, 0.09)
     payload = engine._cases[-1].probes
     if mode == "flat_strong":
         assert payload == dict(a.NEGATIVE, control=row["bridge_control"])
@@ -105,7 +105,7 @@ def test_certified_channel_can_cross_probe_budget_without_its_raw_siblings(mode)
     if cal["channel"] != "ch_0" or cal["offset"] != 1:
         raise ValueError("missing channel mapping")
     return dict(resolved=True, decoded=list("ab" if z else "cd"))"""
-    target, _ = audit._calibration_target(mode, probe, 0.3)
+    target, _ = audit._calibration_target(mode, probe, 0.08)
     assert target["cal_reused"] and target["cal_helped"]
     assert "raw" not in target["calibration"]
 
@@ -403,7 +403,7 @@ def test_unready_calibration_and_controls_stay_in_their_public_schema_and_budget
     assert first["control_acquired"] and not first["cal_certified"]
     assert first["calibration"]["selected_actions"] == list("ab")
     for target in (changed_schema, changed_budget):
-        assert not target["calibration"] and target["probe_cost"] == pytest.approx(0.25)
+        assert not target["calibration"] and target["probe_cost"] == pytest.approx(0.06)
         assert target["decision_evidence"]["paid_receipts"]
 
 
@@ -417,12 +417,12 @@ def test_cross_budget_certificate_exposes_only_the_canonical_pair_offset(mode):
         return dict(resolved=True, calibration=dict(channel="ch_0", offset=offset))
     cal = c["calibration"]
     return dict(resolved=True, decoded=list("ab" if z else "cd"), calibration=cal)"""
-    target, _ = audit._calibration_target(mode, probe, 0.30)
+    target, _ = audit._calibration_target(mode, probe, 0.08)
     assert target["calibration"]["offset"] == 1
     assert target["cal_reused"] and target["cal_helped"]
 
 
-@pytest.mark.parametrize("budget,attempts", [(0.30, 1), (0.49, 1), (0.4999999995, 1), (0.50, 2)])
+@pytest.mark.parametrize("budget,attempts", [(0.08, 1), (0.12, 1), (0.1299999995, 1), (0.13, 2)])
 def test_cold_second_invention_requires_both_canary_and_probe_budget(budget, attempts):
     arena = HyperProtoArena([replace(b._burst_specs()[0], probe_budget=budget)])
     cli = CodexCLIProposer(executable="mock-cli")
@@ -505,8 +505,8 @@ def test_reserve_target_tx_recovery_skips_canary_surcharge(atom_cost, budget, at
 @pytest.mark.parametrize(
     "atom_cost,prefix,budget,attempts,passed",
     [
-        (1 / 15, ["A"], 0.5166666666666667, 2, True),
-        (1 / 18, ["A", "B"], 0.49444444444444435, 1, False),
+        (1 / 15, ["A"], 0.4766666666666667, 2, True),
+        (1 / 18, ["A", "B"], nextafter(0.4544444444444444, 0), 1, False),
     ],
 )
 def test_prior_tx_spend_uses_exact_decimal_accounting(atom_cost, prefix, budget, attempts, passed):

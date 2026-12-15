@@ -171,7 +171,7 @@ def test_historical_calibration_decodes_one_fresh_read_without_audit(seed, start
     assert set(reading.payload) == {"channel_id", "encoded_signal"}
     pair = pairs[(reading.payload["encoded_signal"] - offset) % len(pairs)]
     assert arena.execute_production(hidden.episode_id, pair).optimal
-    assert replica.spent_cost == 0.15
+    assert replica.spent_cost == 0.04
 
 
 def test_identical_encoded_readings_can_mean_different_pairs():
@@ -214,36 +214,36 @@ def test_controlled_rule_changes_move_only_the_corresponding_channel(arena, befo
 
 def test_episode_account_is_shared_exact_and_reset_does_not_refund(arena):
     spec = next(iter(arena.stream_summary(include_audit=True).audit_metadata.values()))
-    arena = HyperProtoArena([replace(spec, probe_budget=0.80)])
+    arena = HyperProtoArena([replace(spec, probe_budget=0.20)])
     eid = spec.episode_id
-    assert arena.check_bridge_probe(eid, {}).cost == 0.35
+    assert arena.check_bridge_probe(eid, {}).cost == 0.09
     replica = arena.open_replica(eid)
     assert isinstance(replica, ReplicaSandbox) and isinstance(replica, BudgetedReplicaBase)
-    assert replica.remaining_budget == 0.45
-    assert replica.read_channel("ch_0").cost == 0.15
+    assert replica.remaining_budget == 0.11
+    assert replica.read_channel("ch_0").cost == 0.04
     result = replica.step_batch(["a0"])
-    assert result.cost == 0.25
+    assert result.cost == 0.06
     assert arena.open_replica(eid).inspect_state()["selected_actions"] == ("a0",)
-    assert replica.remaining_budget == 0.05
+    assert replica.remaining_budget == 0.01
     for failed in (replica.step_batch(["a1"]), replica.read_channel("ch_1"), arena.check_bridge_probe(eid, {})):
         assert not failed.ok and failed.cost == 0 and not failed.payload
         assert failed.error == "probe_budget_exceeded"
     assert replica.inspect_state()["selected_actions"] == ("a0",)
-    assert replica.reset()["cost"] == 0.05
+    assert replica.reset()["cost"] == 0.01
     assert replica.inspect_state()["selected_actions"] == ()
-    assert replica.spent_cost == 0.8 and replica.remaining_budget == 0
+    assert replica.spent_cost == 0.20 and replica.remaining_budget == 0
     assert not replica.reset()["ok"]
     result.payload.clear()
     history = replica.history
     assert history[2]["payload"]["selected_actions"] == ("a0",)
-    assert [h["cost"] for h in history] == [0.35, 0.15, 0.25, 0, 0, 0, 0.05, 0]
+    assert [h["cost"] for h in history] == [0.09, 0.04, 0.06, 0, 0, 0, 0.01, 0]
     history.clear()
     assert len(replica.history) == 8
 
 
 def test_rejected_calls_are_atomic(arena):
     spec = next(iter(arena.stream_summary(include_audit=True).audit_metadata.values()))
-    arena = HyperProtoArena([replace(spec, probe_budget=0.25)])
+    arena = HyperProtoArena([replace(spec, probe_budget=0.06)])
     replica = arena.open_replica(spec.episode_id)
     assert not replica.read_channel("top_pair_signature").ok
     for invalid in ([], "a0", ["a0", "a0"], ["a0", "missing"], ["a0", "a1", "a2"]):
@@ -281,7 +281,7 @@ def test_bridge_canary_predicts_the_production_failure_without_disclosing_a_batc
     for eid, spec in arena.stream_summary(include_audit=True).audit_metadata.items():
         isolated = spec.deploy_mode == "isolated"
         check = arena.check_bridge_probe(eid, {"invariant": "lock_bus_hash"})
-        assert check.ok and check.cost == 0.35
+        assert check.ok and check.cost == 0.09
         assert check.payload == {"bridge_consistent": isolated, "mismatch_hint": "" if isolated else "lock_bus_hash"}
         winners = _best(_scores(spec, with_locks=False))
         chosen = min(winners)

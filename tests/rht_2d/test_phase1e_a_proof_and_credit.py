@@ -155,8 +155,8 @@ def test_probe_undercoverage_preserves_selector_and_promotes_one_metered_upgrade
     rows = [first, second, third]
     assert [r["utility"] for r in rows] == [1.0, 2.0, 2.0]
     assert all(r["llm_calls"] <= limit for r, limit in zip(rows, (2, 1, 0), strict=True))
-    assert sum(r["G_tau"] for r in rows) >= 2.70 - 1e-9
-    assert [r["probe_cost"] for r in rows] == pytest.approx([0.60, 0.55, 0.55])
+    assert sum(r["G_tau"] for r in rows) >= 3.99 - 1e-9
+    assert [r["probe_cost"] for r in rows] == pytest.approx([0.15, 0.13, 0.13])
     assert second["probe_upgrade"]["attempts"] == 1 and second["probe_upgrade"]["promoted"]
     assert "probe_upgrade" not in third and not proposer.revisions
     assert all(r["solver_id"] == evidence.law_id and not r["counterexamples"] for r in rows)
@@ -284,7 +284,7 @@ def test_ordered_measurement_provenance_and_loss_freeze(mode):
     engine = RHT2DEngine(arena, mode, programs)
     row = engine.run_episode("hidden")
     assert row["decision_loss"] == asdict(DecisionLoss(1.0, 0, 0, True, True, False))
-    assert row["probe_cost"] == pytest.approx(1.4)
+    assert row["probe_cost"] == pytest.approx(0.28)
     evidence = DecisionEvidence(**row["decision_evidence"])
     left, right = evidence.paid_receipts
     assert evidence.seen_receipts == (left, right)
@@ -313,7 +313,7 @@ def test_unverified_bridge_gives_no_scientific_blame_or_upgrade(mode):
     return {"resolved": True, "best_actions": list("ABC")}
 """)
     arena = TxRecoveryArena([TxEpisodeSpec("hidden", 0, "surface", 1, 1, checkpoint_erased=True,
-                                          probe_budget=0.45)])
+                                          probe_budget=0.09)])
     engine = RHT2DEngine(arena, mode, programs)
     row = engine.run_episode("hidden")
     assert row["utility"] == 0 and row["decision_loss"]["unresolved"]
@@ -376,7 +376,7 @@ def test_kappa_abstaining_after_and_independent_asset_feasibility():
             return {}
 
     arena = TxRecoveryArena([TxEpisodeSpec("blind", 0, "family", 1, 1, checkpoint_erased=True,
-                                           probe_budget=0.45)])
+                                           probe_budget=0.09)])
     paid = RHT2DEngine(arena, llm_call_cost=0)
     abstain = RHT2DEngine(arena, proposer=Abstain(), llm_call_cost=0)
 
@@ -385,7 +385,7 @@ def test_kappa_abstaining_after_and_independent_asset_feasibility():
                                        engine_without_asset=without)
 
     lost = compare(paid, abstain, paid)
-    assert [lost["before"][k] for k in ("error_rate", "coverage", "mean_cost")] == [0, 1, 0.45]
+    assert [lost["before"][k] for k in ("error_rate", "coverage", "mean_cost")] == [0, 1, 0.09]
     assert [lost["after"][k] for k in ("error_rate", "coverage", "mean_cost")] == [1, 0, 0]
     assert lost["both_feasible"] is lost["asset_both_feasible"] is False
     assert lost["delta_kappa_reg"] is lost["asset_cost_saving"] is None
@@ -430,7 +430,7 @@ def test_diagonal_sham_isolates_metadata_and_reports_active_interventions(arena_
     g00, g01, g10, g11, masked = (cell["G_tau"] for cell in (f00, f01, f10, f11, sham))
     assert fork["delta_package"] == pytest.approx(g10 - g00)
     assert fork["delta_metadata"] == pytest.approx(g10 - masked)
-    assert fork["delta_metadata"] == pytest.approx(0.5 if reads else 0)
+    assert fork["delta_metadata"] == pytest.approx(0.12 if reads else 0)
     assert fork["delta_priority"] == pytest.approx(g11 - g10)
     assert fork["I_TP"] == pytest.approx(g11 - g10 - g01 + g00)
 
@@ -469,7 +469,7 @@ def test_zero_control_decode_cannot_certify_by_copying_the_passive_winner(mode):
     assert not cert.ready and cert.status != "READY" and not cert.distinct_controls
     assert row["distinct_controls"] == 0
     assert not cert.validation_receipts and len(cert.measurement_receipts) == 1
-    assert engine.ledger.get(cert.measurement_receipts[0]).output["cost"] == pytest.approx(0.15)
+    assert engine.ledger.get(cert.measurement_receipts[0]).output["cost"] == pytest.approx(0.04)
     assert "decode_commitment" not in row
 
 
@@ -505,7 +505,7 @@ def test_certified_decode_is_sealed_before_replica_verification(mode, report, mo
 
     monkeypatch.setattr(replica, "step_batch", verify)
     hidden = engine.run_episode("ep_02")
-    assert hidden["optimal"] and hidden["probe_cost"] == pytest.approx(0.40)
+    assert hidden["optimal"] and hidden["probe_cost"] == pytest.approx(0.10)
     assert hidden["cal_certified"] and hidden["cal_reused"] and hidden["cal_helped"]
     assert not hidden["control_eligible"] and not hidden["control_acquired"]
     assert len(prediction_receipts) == 1
@@ -608,5 +608,5 @@ def test_step_before_read_cannot_be_credited_as_a_prospective_decode():
     engine = RHT2DEngine(HyperProtoArena.build_standard_stream(101), "full_no_diag", _cal_proposer(code))
     _, visible, target = [engine.run_episode(eid) for eid in ("ep_00", "ep_01", "ep_02")]
     assert visible["cal_certified"] and target["optimal"]
-    assert target["probe_cost"] == pytest.approx(0.40) and "decode_commitment" not in target
+    assert target["probe_cost"] == pytest.approx(0.10) and "decode_commitment" not in target
     assert not target["cal_reused"] and not target["cal_helped"]

@@ -154,7 +154,7 @@ def test_flat_archive_retrieves_probes_replays_and_reuses_without_proof_nodes():
     for i in (2, 3, 4):
         assert rows[i]["llm_calls"] == 0 and rows[i]["optimal"]
         assert engine.archive[i]["probes"]["observations"]
-        assert rows[i]["probe_cost"] == arena.open_replica(rows[i]["episode_id"]).spent_cost == 0.45
+        assert rows[i]["probe_cost"] == arena.open_replica(rows[i]["episode_id"]).spent_cost == 0.09
     assert engine.archive[5]["repair"] and engine.archive[5]["feature_schema"]
     kinds = [r["kind"] for r in rows[5]["receipts"]]
     assert kinds.index("production") < kinds.index("replay")
@@ -207,7 +207,7 @@ def test_flat_probe_repair_reuses_paid_word_and_honors_last_call():
         row = RHT2DEngine(arena, "flat_strong", Retry()).run_episode("hidden")
     assert row["llm_calls"] == 2 and row["optimal"]
     assert row["actions"] == list("BAC")
-    assert row["probe_cost"] == pytest.approx(0.9)
+    assert row["probe_cost"] == pytest.approx(0.18)
     assert [r["method"] for r in arena.open_replica("hidden").history] == ["check_bridge_probe", "step_batch"]
 
 
@@ -219,14 +219,14 @@ def test_frozen_kappa_paid_direction_vs_independent_erased_bit(sigma, erased):
     after = RHT2DEngine(source, llm_call_cost=0)
     assert after.run_episode("train")["optimal"]
     targets = TxRecoveryArena([TxEpisodeSpec(str(x), 0, "family", x, sigma,
-                                            checkpoint_erased=erased, probe_budget=0.45) for x in (1, 2)])
+                                            checkpoint_erased=erased, probe_budget=0.09) for x in (1, 2)])
     # Previously opened evaluators must not donate observations or depleted accounts.
     targets.open_replica("1").step_batch(list("ABC"))
     result = evaluate_kappa_reg_fork(before, after, targets, iter(targets.episode_ids()),
                                      delta=0, engine_without_asset=before)
-    assert result["both_feasible"] and result["before"]["mean_cost"] == pytest.approx(0.45)
-    assert result["after"]["mean_cost"] == pytest.approx(0.45 if erased else 0)
-    assert result["delta_kappa_reg"] == pytest.approx(0 if erased else 0.45)
+    assert result["both_feasible"] and result["before"]["mean_cost"] == pytest.approx(0.09)
+    assert result["after"]["mean_cost"] == pytest.approx(0.09 if erased else 0)
+    assert result["delta_kappa_reg"] == pytest.approx(0 if erased else 0.09)
     assert result["asset_cost_saving"] == pytest.approx(result["delta_kappa_reg"])
     for key in ("before", "after", "without_asset"):
         summary = result[key]
@@ -242,7 +242,7 @@ def test_frozen_kappa_paid_direction_vs_independent_erased_bit(sigma, erased):
 
 
 def test_kappa_infeasible_abstentions_are_errors():
-    arena = TxRecoveryArena([TxEpisodeSpec("tiny", 0, "family", 1, 1, checkpoint_erased=True, probe_budget=0.3)])
+    arena = TxRecoveryArena([TxEpisodeSpec("tiny", 0, "family", 1, 1, checkpoint_erased=True, probe_budget=0.06)])
     engine = RHT2DEngine(arena)
     result = evaluate_kappa_reg_fork(engine, engine, arena, ["tiny"])
     assert result["before"]["error_rate"] == 1 and result["after"]["coverage"] == 0
@@ -277,6 +277,6 @@ def test_live_prompts_declare_correct_prices_and_order_without_solution():
     assert "Flat archive" in sets and "Flat archive" in tx
     assert "Different orders are different trials" in tx and "context.atom_cost" in tx
     assert "replica_commit" in tx and "production_commit" in tx
-    for spoiler in ("(-1) **", "sigma", "LIFO", "Unordered actions", "0.25 per step_batch"):
+    for spoiler in ("(-1) **", "sigma", "LIFO", "Unordered actions", "0.25 per step_batch", "0.06 per step_batch"):
         assert spoiler not in tx
-    assert "Unordered actions" in sets and "0.25" in sets and "0.35" in sets
+    assert "Unordered actions" in sets and all(price in sets for price in ("0.01", "0.04", "0.06", "0.09"))

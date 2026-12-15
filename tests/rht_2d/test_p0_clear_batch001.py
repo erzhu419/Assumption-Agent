@@ -290,8 +290,8 @@ def test_p0_4_bridge_measurement_cannot_be_copied_as_a_held_out_prediction(mode)
     row = engine.run_episode("ep_00")
     probe, = receipts(row, "probe")
     assert row["optimal"] and row["actions"] == probe["output"]["decoded"] == ["a0", "a3"]
-    assert probe["cost"] == pytest.approx(0.15)
-    assert row["probe_cost"] == pytest.approx(0.35 + 0.25 + 0.15)
+    assert probe["cost"] == pytest.approx(0.04)
+    assert row["probe_cost"] == pytest.approx(0.09 + 0.06 + 0.04)
     cert = engine.cal_certificates["fam_alpha", 1]
     assert len(cert.measurement_receipts) == 1 and not cert.validation_receipts
     assert not cert.ready and not row["cal_certified"]
@@ -325,7 +325,7 @@ def test_flat_cached_solver_gets_calibration_before_its_first_dispatch(rank):
     assert cached["archive_hit"] and cached["llm_calls"] == 0
     # The control has rank zero. Neither a missing nor a wrong prediction is a safe baseline.
     assert cached["baseline_action"] == []
-    assert cached["utility"] == 2 and cached["probe_cost"] == pytest.approx(0.15)
+    assert cached["utility"] == 2 and cached["probe_cost"] == pytest.approx(0.04)
     assert [r["kind"] for r in cached["receipts"] if r["kind"] in ("probe", "solve")] == ["probe", "solve"]
     dispatch, = cached["dispatch_events"]
     assert dispatch["scope"]["evidence_kind"] == "probed" and dispatch["committed"]
@@ -383,7 +383,7 @@ def test_p0_5_zero_budget_optional_read_cannot_displace_the_cached_baseline(mode
 
 
 @pytest.mark.parametrize("mode", ["flat_strong", "full_no_diag"])
-@pytest.mark.parametrize("budget", [0.55, 10.0])
+@pytest.mark.parametrize("budget", [0.11, 10.0])
 def test_p0_5_erased_tx_freezes_before_the_only_target_trial(mode, budget):
     arena = TxRecoveryArena([TxEpisodeSpec(str(i), i, "tx", 1, 1, checkpoint_erased=True,
                                            probe_budget=budget) for i in range(2)])
@@ -391,13 +391,13 @@ def test_p0_5_erased_tx_freezes_before_the_only_target_trial(mode, budget):
     first, second = [engine.run_episode(eid) for eid in arena.episode_ids()]
     assert first["bridge_tested"] == (budget == 10.0)
     assert second["actions"] == list("BAC") and second["utility"] == 1
-    assert second["llm_calls"] == 0 and second["probe_cost"] == pytest.approx(0.45)
+    assert second["llm_calls"] == 0 and second["probe_cost"] == pytest.approx(0.09)
     assert second["baseline_action"] == [] and second["baseline_true_utility"] == 0
-    assert second["D_tau"] == second["D_tau_pair"] == 0.55
+    assert second["D_tau"] == second["D_tau_pair"] == 0.91
 
 
 @pytest.mark.parametrize("mode", ["flat_strong", "full_no_diag"])
-@pytest.mark.parametrize("budget", [0.55, 10.0])
+@pytest.mark.parametrize("budget", [0.11, 10.0])
 def test_p0_5_erased_tx_free_trial_freezes_the_cached_action(mode, budget):
     programs = Bundle(
         predicate_code="def extract_features(p): return {'complete': False}",
@@ -584,13 +584,13 @@ def test_p0_7_crash_after_winning_tx_commit_at_exact_budget_dispatches_solver(mo
         def invent_probe_and_predicate(self, bundle):
             return self.propose_hypotheses_and_inquiries(bundle)
 
-    arena = TxRecoveryArena([TxEpisodeSpec("hidden", 0, "tx", 1, 1, checkpoint_erased=True, probe_budget=0.45)])
+    arena = TxRecoveryArena([TxEpisodeSpec("hidden", 0, "tx", 1, 1, checkpoint_erased=True, probe_budget=0.09)])
     engine = RHT2DEngine(arena, mode, Crash())
     row = engine.run_episode("hidden")
     failed, = receipts(row, "probe")
     measured, = receipts(row, "measurement")
     assert not failed["passed"] and "ZeroDivisionError" in failed["error_detail"]
-    assert row["probe_cost"] == failed["cost"] == 0.45 and measured["cost"] == 0
+    assert row["probe_cost"] == failed["cost"] == 0.09 and measured["cost"] == 0
     assert row["optimal"] and row["actions"] == list("BAC") and row["utility"] == 1
     assert measured["output"]["payload"]["observations"] == engine._cases[-1].probes["observations"] == [
         {"actions": list("BAC"), "utility": 1.0},
@@ -625,7 +625,7 @@ def test_p0_7_paid_commits_survive_probe_failure_and_reach_retry_and_solver(mode
     engine = RHT2DEngine(arena, mode, Recover())
     row = engine.run_episode("hidden")
     first, *more = receipts(row, "probe")
-    assert first["cost"] == pytest.approx(0.95)
+    assert first["cost"] == pytest.approx(0.19)
     if ending == "return 1 / 0":
         assert "ZeroDivisionError" in first["error_detail"]
     if not first["passed"]:
@@ -679,7 +679,7 @@ def test_p1_2_invent_only_when_the_initial_executable_bundle_is_incomplete(initi
 
 
 @pytest.mark.parametrize("arena_cls, limit, price", [
-    (HyperProtoArena, 6, 0.25), (StatefulServiceArena, 6, 0.25), (TxRecoveryArena, 4, 0.45),
+    (HyperProtoArena, 6, 0.06), (StatefulServiceArena, 6, 0.06), (TxRecoveryArena, 4, 0.09),
 ])
 def test_p1_3_trial_cap_is_soft_and_local_to_each_probe_call(arena_cls, limit, price):
     arena = arena_cls.build_standard_stream(42)
@@ -709,7 +709,7 @@ def test_p1_3_trial_cap_is_soft_and_local_to_each_probe_call(arena_cls, limit, p
     receipt, result = sandbox.execute(code, "run_probe", replica, context)
     assert receipt.passed and result["count"] == limit
     assert result["stop"] == {"ok": False, "cost": 0.0, "payload": {}, "error": "probe_call_trial_cap_reached"}
-    assert receipt.cost == pytest.approx(limit * price + (limit - 1) * 0.05)
+    assert receipt.cost == pytest.approx(limit * price + (limit - 1) * 0.01)
     assert replica.remaining_budget == pytest.approx(public.probe_budget - receipt.cost)
     assert replica.reset()["ok"]
     retry, _ = sandbox.execute(code, "run_probe", replica, context)
@@ -720,7 +720,8 @@ def test_p1_3_long_scripted_search_resumes_only_from_new_paid_measurements():
     engine = RHT2DEngine(StatefulServiceArena.build_standard_stream(42), "vertical_only")
     row = engine.run_episode("ep_18")
     attempts = receipts(row, "probe")
-    assert row["optimal"] and row["llm_calls"] == 2 and row["probe_cost"] == pytest.approx(6.90)
+    assert row["optimal"] and row["calls"] == ["invent_probe_and_predicate"]
+    assert row["llm_calls"] == 1 and row["probe_cost"] == pytest.approx(1.62)
     assert [len(r["output"]["observations"]) for r in attempts] == [6, 6, 6, 4]
     assert len({tuple(o["actions"]) for r in attempts for o in r["output"]["observations"]}) == 22
 
@@ -740,7 +741,7 @@ def test_p1_4_erased_checkpoint_cannot_be_declared_complete(mode):
     for eid in arena.episode_ids():
         row = engine.run_episode(eid)
         assert receipts(row, "predicate")[0]["output"]["complete"] is True
-        assert receipts(row, "probe")[0]["cost"] == pytest.approx(0.45)
+        assert receipts(row, "probe")[0]["cost"] == pytest.approx(0.09)
         assert row["optimal"] and row["baseline_action"] == []
 
 
@@ -760,7 +761,7 @@ def test_p1_4_erased_checkpoint_cannot_use_decisive_passive_bounds(mode):
     engine = RHT2DEngine(arena, mode, Bounds())
     row = engine.run_episode("hidden")
     assert row["rho_bound"] is None and "identified" not in engine._cases[-1].probes
-    assert receipts(row, "probe")[0]["cost"] == pytest.approx(0.45)
+    assert receipts(row, "probe")[0]["cost"] == pytest.approx(0.09)
     assert row["optimal"] and row["actions"] == list("BAC")
 
 
@@ -781,12 +782,14 @@ def test_p1_5_count_distinct_prior_cases_for_each_installed_revision():
 
     proposal = Refine(predicate_code="def extract_features(p): return {'complete': False}",
                       probe_code="def run_probe(r, c): return {'resolved': r.step_batch(['a','b']).ok}")
-    refined = RHT2DEngine(set_stream(), "full_no_diag", proposal).run_episode("0")
-    assert refined["revision"] == {"kind": "representation_refinement", "replayed_prior_count": 0}
+    engine = RHT2DEngine(set_stream(), "full_no_diag", proposal)
+    assert engine.run_episode("0")["revision"] is None
+    refined = engine.run_episode("1")
+    assert refined["revision"] == {"kind": "representation_refinement", "replayed_prior_count": 1}
 
 
 def test_p1_6_two_infeasible_selectors_have_no_cost_delta():
-    arena = TxRecoveryArena([TxEpisodeSpec("tiny", 0, "family", 1, 1, checkpoint_erased=True, probe_budget=0.3)])
+    arena = TxRecoveryArena([TxEpisodeSpec("tiny", 0, "family", 1, 1, checkpoint_erased=True, probe_budget=0.06)])
     before = RHT2DEngine(arena, llm_call_cost=0.2)
     after = RHT2DEngine(arena, llm_call_cost=0.5)
     result = evaluate_kappa_reg_fork(before, after, arena, ["tiny"], delta=0)

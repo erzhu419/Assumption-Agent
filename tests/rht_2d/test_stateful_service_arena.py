@@ -142,7 +142,7 @@ def test_seeded_stream_projection_and_all_production_batches(seed):
         for ch in spec.channel_ids:
             reading = replica.read_channel(ch)
             assert reading == other.open_replica(view.episode_id).read_channel(ch)
-            assert reading.ok and reading.cost == 0.15
+            assert reading.ok and reading.cost == 0.04
             assert set(reading.payload) == {"channel_id", "encoded_signal", "telemetry_source"}
             assert reading.payload["channel_id"] == ch and reading.payload["telemetry_source"]
             if ch == spec.informative_channel:
@@ -204,7 +204,7 @@ def test_public_calibration_decodes_hidden_incidents_for_one_read_per_decision(a
             replica = arena.open_replica(view.episode_id)
             reading = replica.read_channel(channel)
             batch = pairs[(reading.payload["encoded_signal"] - offset) % len(pairs)]
-            assert replica.spent_cost == 0.15
+            assert replica.spent_cost == 0.04
             assert arena.execute_production(view.episode_id, batch).passed
     assert calibrations[0][0] != calibrations[1][0] and calibrations[0][1] != calibrations[1][1]
 
@@ -235,26 +235,26 @@ def test_staging_accumulates_config_and_commits_until_paid_rollback(arena):
     assert replica.step_batch([first]).payload["remaining_degraded"] == len(spec.flows)
     assert arena.open_replica(eid) is replica
     result = replica.step_batch((second,))
-    assert result == ProbeResult(True, 0.25, {
+    assert result == ProbeResult(True, 0.06, {
         "unlocked_count": 2, "selected_actions": [first, second], "utility": 2.0,
         "penalty": 0.0, "recovered_flows": recovered, "remaining_degraded": len(spec.flows) - 2,
     })
     result.payload["recovered_flows"].clear()
     assert replica.history[-1]["payload"]["recovered_flows"] == recovered
-    assert replica.reset() == {"ok": True, "cost": 0.05, "error": "", "selected_actions": ()}
+    assert replica.reset() == {"ok": True, "cost": 0.01, "error": "", "selected_actions": ()}
     assert replica.step_batch([second]).payload["unlocked_count"] == 0
     assert replica.step_batch([first]).payload["recovered_flows"] == recovered
     assert replica.reset()["ok"]
     assert replica.step_batch([first, second]).payload["recovered_flows"] == recovered
-    assert replica.spent_cost == 1.35
+    assert replica.spent_cost == 0.32
     assert arena.open_replica("ep_03").spent_cost == 0
     assert arena.execute_production(eid, (first, second)).passed
-    assert replica.spent_cost == 1.35
+    assert replica.spent_cost == 0.32
 
 
 def test_invalid_and_unaffordable_calls_are_atomic_and_share_one_account(arena):
     spec = arena.stream_summary(include_audit=True).audit_metadata["ep_00"]
-    arena = StatefulServiceArena([replace(spec, probe_budget=0.80)])
+    arena = StatefulServiceArena([replace(spec, probe_budget=0.20)])
     eid = spec.episode_id
     replica = arena.open_replica(eid)
     x, y, z = spec.actions[:3]
@@ -267,20 +267,20 @@ def test_invalid_and_unaffordable_calls_are_atomic_and_share_one_account(arena):
     assert replica.read_channel("missing").error == "unknown_channel"
     assert arena.check_bridge_probe(eid, None).error == "invalid_query"
     assert replica.spent_cost == 0
-    assert arena.check_bridge_probe(eid, {}).cost == 0.35
-    assert replica.read_channel(spec.channel_ids[0]).cost == 0.15
-    assert replica.step_batch([x]).cost == 0.25
+    assert arena.check_bridge_probe(eid, {}).cost == 0.09
+    assert replica.read_channel(spec.channel_ids[0]).cost == 0.04
+    assert replica.step_batch([x]).cost == 0.06
     assert replica.step_batch([x]).error == "duplicate_action"
     assert replica.step_batch([y, z]).error == "action_budget_exceeded"
     for denied in (replica.step_batch([y]), replica.read_channel(spec.channel_ids[0]),
                    arena.check_bridge_probe(eid, {})):
         assert denied == ProbeResult(False, 0.0, {}, "probe_budget_exceeded")
-    assert replica.inspect_state()["selected_actions"] == (x,) and replica.remaining_budget == 0.05
-    assert replica.reset()["cost"] == 0.05
-    assert replica.spent_cost == 0.80 and replica.remaining_budget == 0
+    assert replica.inspect_state()["selected_actions"] == (x,) and replica.remaining_budget == 0.01
+    assert replica.reset()["cost"] == 0.01
+    assert replica.spent_cost == 0.20 and replica.remaining_budget == 0
     assert not replica.reset()["ok"]
     assert replica.inspect_state()["selected_actions"] == ()
-    assert [h["cost"] for h in replica.history if h["ok"]] == [0.35, 0.15, 0.25, 0.05]
+    assert [h["cost"] for h in replica.history if h["ok"]] == [0.09, 0.04, 0.06, 0.01]
 
 
 def test_fallback_is_per_request_and_committed_flows_are_idempotent():
@@ -289,7 +289,7 @@ def test_fallback_is_per_request_and_committed_flows_are_idempotent():
         ServiceFlow("write", patches[:3], 2, ("ingress.gateway", "middleware.auth", "storage.orders")),
         ServiceFlow("read", patches[1::2], 1, ("ingress", "middleware.auth", "middleware.queue", "storage")),
     )
-    spec = ServiceIncidentSpec("service", 0, "store", patches, 3, 0.75, flows)
+    spec = ServiceIncidentSpec("service", 0, "store", patches, 3, 0.18, flows)
     replica = StatefulServiceArena([spec]).open_replica("service")
     assert replica.step_batch([patches[1]]).payload["recovered_flows"] == ["read"]
     # Both calls can now use a fallback, in different layers on separate requests.
@@ -307,12 +307,12 @@ def test_canary_detects_production_only_contention_without_returning_endpoints(a
         best = _scores(spec, staging=True)
         batch = max(best, key=best.get)
         result = arena.check_bridge_probe(eid, {"trial": list(batch)})
-        assert result == ProbeResult(True, 0.35, {
+        assert result == ProbeResult(True, 0.09, {
             "bridge_consistent": not shared, "mismatch_hint": "prod_pool_contention" if shared else "",
         })
         replica = arena.open_replica(eid)
         staging = replica.step_batch(batch).payload
-        assert replica.spent_cost == 0.60
+        assert replica.spent_cost == 0.15
         assert staging["penalty"] == 0 and staging["utility"] == max(best.values())
         outcome = arena.execute_production(eid, batch)
         if shared:
@@ -427,7 +427,7 @@ def test_scripted_five_arm_synergy_and_evolution(seed, tmp_path):
     assert [row["episode_id"] for row in rows if not row["passed"]] == ["ep_05"]
     assert rows[1]["calibration"]["ready"]
     for i in (2, 3, 4, 18):
-        assert rows[i]["probe_cost"] == pytest.approx(0.15)
+        assert rows[i]["probe_cost"] == pytest.approx(0.04)
         assert rows[i]["pre_regret"] > rows[i]["regret"] == 0
     failure = rows[5]
     assert failure["revision"]["kind"] == "conservative_lift" and failure["withdrawals"]

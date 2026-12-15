@@ -134,16 +134,17 @@ def test_withdrawing_a_transferred_law_preserves_the_source(mode, change_predica
 
 
 def test_rejected_shadow_does_not_quarantine_the_promoted_solver():
-    arena = TxRecoveryArena([B._transaction(i, undos=i, probe_budget=4.0 if i == 3 else 10.0)
-                             for i in range(5)])
+    arena = TxRecoveryArena([B._transaction(i, undos=i, probe_budget=4.0 if i in (3, 4) else 10.0)
+                             for i in range(6)])
     restricted = B._PARITY.replace("    a, b,", '    if public["probe_budget"] < 5: return []\n    a, b,')
     engine = RHT2DEngine(arena, "full_no_diag", B._ProbeThenPassive(restricted))
     rows = [engine.run_episode(eid) for eid in arena.episode_ids()]
-    assert rows[2]["shadow_promoted"] and rows[3]["shadow_rejected"]
-    assert any(event["error_kind"] == "schema_error" for event in rows[3]["dispatch_events"])
+    assert rows[2]["shadow_promoted"] and rows[4]["shadow_rejected"]
+    assert "propose_horizontal_revision" not in rows[3]["calls"]
+    assert any(event["error_kind"] == "schema_error" for event in rows[4]["dispatch_events"])
     assert not engine.health.incidents
-    assert rows[4]["optimal"] and not rows[4]["probe_cost"]
-    assert not rows[4]["dispatch_events"][0]["skipped"]
+    assert rows[5]["optimal"] and not rows[5]["probe_cost"]
+    assert not rows[5]["dispatch_events"][0]["skipped"]
 
 
 def test_equal_utility_does_not_distinguish_shadow_from_rival():
@@ -161,15 +162,20 @@ def test_equal_utility_does_not_distinguish_shadow_from_rival():
 @pytest.mark.parametrize("invalid", ["", "invalid", "def solve(p,f,r): return []"])
 def test_unusable_refinement_leaves_opportunity_for_a_valid_fit(invalid):
     proposer = B._ProbeThenPassive(invalid)
-    arena = TxRecoveryArena([B._transaction(i, undos=i) for i in range(5)])
+    arena = TxRecoveryArena([B._transaction(i, undos=i) for i in range(6)])
     engine = RHT2DEngine(arena, "full_no_diag", proposer)
-    engine.run_episode("ep_00")
-    assert not engine._rep_refine_attempts
+    first = engine.run_episode("ep_00")
+    assert "propose_horizontal_revision" not in first["calls"]
+    deferred = engine.run_episode("ep_01")
+    assert deferred["calls"] == ["propose_horizontal_revision"]
+    assert deferred["llm_cost"] == engine.llm_call_cost
+    assert not deferred["shadow_candidates_active"] and not engine._rep_refine_attempts
     proposer.solver = B._PARITY
-    second = engine.run_episode("ep_01")
-    assert second["shadow_candidates_active"] == 1 and engine._rep_refine_attempts
-    assert engine.run_episode("ep_02")["shadow_promoted"]
-    assert all(not engine.run_episode(eid)["probe_cost"] for eid in arena.episode_ids()[3:])
+    fitted = engine.run_episode("ep_02")
+    assert fitted["shadow_candidates_active"] == 1 and engine._rep_refine_attempts
+    assert not fitted["shadow_promoted"]
+    assert engine.run_episode("ep_03")["shadow_promoted"]
+    assert all(not engine.run_episode(eid)["probe_cost"] for eid in arena.episode_ids()[4:])
 
 
 @pytest.mark.parametrize("mode", ["full_no_diag", "full"])
@@ -185,12 +191,12 @@ def test_rejected_refinement_has_one_delayed_retry_and_no_companion_trial(mode, 
         def abstract_diagonal_template(self, bundle):
             return {}
 
-    arena = TxRecoveryArena(B._transaction(i, 2) for i in range(8))
+    arena = TxRecoveryArena(B._transaction(i, 2) for i in range(9))
     engine = RHT2DEngine(arena, mode, Rejected(B._REPEAT))
     rows = _run(engine)
     assert all(r["optimal"] and r["decision_loss"]["coverage_loss"] == 0 for r in rows)
-    assert [r["calls"].count("propose_horizontal_revision") for r in rows] == [1, 0, 0, 1, 0, 0, 0, 0]
-    assert [i for i, r in enumerate(rows) if r["shadow_rejected"]] == [0, 3]
+    assert [r["calls"].count("propose_horizontal_revision") for r in rows] == [0, 1, 0, 0, 1, 0, 0, 0, 0]
+    assert [i for i, r in enumerate(rows) if r["shadow_rejected"]] == [1, 4]
     assert not any(r.get("queued_probes") or "probe_upgrade" in r or "probe_fallback" in r for r in rows)
     assert not any(engine._pending_upgrades.values())
 
@@ -202,14 +208,16 @@ def test_probe_only_refinement_gets_a_metered_upgrade_trial():
     r.step_batch(list(c["public"]["available_actions"]))
     return dict(resolved=True)""")
 
-    engine = RHT2DEngine(TxRecoveryArena([B._transaction(i) for i in range(2)]), "full_no_diag", Companion())
+    engine = RHT2DEngine(TxRecoveryArena([B._transaction(i) for i in range(3)]), "full_no_diag", Companion())
     first = engine.run_episode("ep_00")
-    digest, = first["queued_probes"]
-    assert any(engine._pending_upgrades.values()) and not engine._rep_refine_attempts
+    assert "propose_horizontal_revision" not in first["calls"] and not first.get("queued_probes")
     second = engine.run_episode("ep_01")
-    assert second["probe_upgrade"]["candidate"] == digest
+    digest, = second["queued_probes"]
+    assert any(engine._pending_upgrades.values()) and not engine._rep_refine_attempts
+    trial = engine.run_episode("ep_02")
+    assert trial["probe_upgrade"]["candidate"] == digest
     assert any(r["kind"] == "probe" and r["code_digest"] == digest and r["cost"] > 0
-               for r in second["receipts"])
+               for r in trial["receipts"])
 
 
 @pytest.mark.parametrize("mode", A._ARMS)
@@ -292,7 +300,7 @@ def test_deploy_reacquires_and_reuses_only_its_own_controls(mode):
     for first, second, target in (rows[:3], rows[3:]):
         assert first["control_acquired"] and second["control_acquired"]
         assert not first["cal_certified"] and second["cal_certified"]
-        assert target["cal_reused"] and target["cal_helped"] and target["probe_cost"] == pytest.approx(0.15)
+        assert target["cal_reused"] and target["cal_helped"] and target["probe_cost"] == pytest.approx(0.04)
 
 
 @pytest.mark.parametrize("reads", [("ch_0",), ("ch_0", "ch_0", "ch_1")])
@@ -429,7 +437,7 @@ def test_partial_bundle_uses_complete_replacement_and_preserves_valid_probe(mode
     assert rows[0]["queued_probes"] == [canonical_sha256(A._STRONG)]
     assert rows[1]["probe_upgrade"]["promoted"]
     assert [r["utility"] for r in rows] == [1, 2, 2]
-    assert [r["probe_cost"] for r in rows] == pytest.approx([0.60, 0.55, 0.55])
+    assert [r["probe_cost"] for r in rows] == pytest.approx([0.15, 0.13, 0.13])
 
 
 @pytest.mark.parametrize("mode", A._ARMS)
@@ -469,7 +477,7 @@ def test_checks_prospective_decode_is_metered_and_precedes_production(mode):
     first, second, target = [engine.run_episode(eid) for eid in arena.episode_ids()[:3]]
     assert not first["cal_certified"] and second["distinct_controls"] == 2
     assert target["cal_reused"] and target["cal_helped"] and target["optimal"]
-    assert target["probe_cost"] == pytest.approx(0.40)
+    assert target["probe_cost"] == pytest.approx(0.10)
     assert target["probe_cost"] == pytest.approx(arena.open_replica(target["episode_id"]).spent_cost)
     kinds = [r["kind"] for r in target["receipts"]]
     assert kinds.index("read_channel") < kinds.index("decode_commitment") < kinds.index("decode_verification")
@@ -508,7 +516,7 @@ def test_evpi_positive_partial_measurement_still_permits_repair(mode, ids):
                           solver='def solve(p,f,r): return r.get("best_actions",list("ab"))')
     proposal.programs["predicate_code"] = 'def extract_features(p): return dict(complete=bool(p["raw_passive_log"]))'
     row = _run(RHT2DEngine(arena, mode, proposal))[-1]
-    assert row["utility"] == 2 and row["optimal"] and row["probe_cost"] == pytest.approx(0.55)
+    assert row["utility"] == 2 and row["optimal"] and row["probe_cost"] == pytest.approx(0.13)
     assert "invent_probe_and_predicate" in row["calls"] and "probe_repair" not in row.get("suppressed_inquiries", [])
 
 
@@ -521,6 +529,8 @@ def test_heavy_cached_transfer_demotes_to_an_opening_context_local_probe():
     class Heavy(A._Inquiry):
         def abstract_diagonal_template(self, bundle):
             return dict(self.programs, probe_code="""def run_probe(r,c):
+    # Redundant paid reads keep this transfer above the demotion threshold.
+    for i in range(10): r.read_channel("ch_0")
     for i in range(5):
         if i: r.reset()
         r.step_batch(list("cd"))
@@ -612,6 +622,8 @@ def test_growth_deferred_refinement_observes_once_per_episode(n):
     with patch.object(arena, "observe_public", wraps=arena.observe_public) as observe:
         rows = [engine.run_episode(eid) for eid in arena.episode_ids()]
     assert all(row["optimal"] for row in rows)
+    assert "propose_horizontal_revision" not in rows[0]["calls"]
+    assert "propose_horizontal_revision" in rows[1]["calls"]
     assert observe.call_count == n
 
 
@@ -699,14 +711,16 @@ def test_flat_alternative_conditional_selector_still_requires_a_fresh_measuremen
 def test_distinct_untied_fitted_winners_promote_after_prospective_confirmation():
     # The switch occurs during fit. Every prospective rival repeats the correct order.
     arena = TxRecoveryArena([B._transaction(0)] + [B._transaction(i, undos=1) for i in range(1, 6)])
-    engine = RHT2DEngine(arena, "full_no_diag", B._ProbeThenPassive(defer=1))
+    engine = RHT2DEngine(arena, "full_no_diag", B._ProbeThenPassive())
     rows = _run(engine)
     candidate = B._only_shadow_record(engine)
+    assert candidate.fitted_episode_ids == {"ep_00", "ep_01"}
+    assert candidate.prospective_episode_ids == {"ep_02"}
     assert candidate.distinguishable_count == 0 and candidate.distinct_winners == {tuple("ABC"), tuple("BAC")}
     assert [r["shadow_promoted"] for r in rows] == [0, 0, 1, 0, 0, 0]
     assert all(r["optimal"] for r in rows)
-    assert [r["probe_cost"] for r in rows] == pytest.approx([0.90, 0.45, 0.45, 0, 0, 0])
-    assert sum(rows[2]["probe_cost"] - r["probe_cost"] for r in rows[3:]) == pytest.approx(1.35)
+    assert [r["probe_cost"] for r in rows] == pytest.approx([0.18, 0.09, 0.09, 0, 0, 0])
+    assert sum(rows[2]["probe_cost"] - r["probe_cost"] for r in rows[3:]) == pytest.approx(0.27)
 
 
 def test_alternating_tie_breaks_do_not_create_distinct_shadow_winners():
@@ -735,7 +749,7 @@ def test_duplicate_public_controls_have_the_same_spending_limit_in_all_arms(mode
     rows = _run(RHT2DEngine(HyperProtoArena(specs), mode, program))
     assert all(r["optimal"] for r in rows)
     assert [r["control_acquired"] for r in rows] == [True, True, False, False, True, False]
-    assert sum(r["probe_cost"] for r in rows) == pytest.approx(0.95)
+    assert sum(r["probe_cost"] for r in rows) == pytest.approx(0.25)
 
 
 @pytest.mark.parametrize("mode", A._ARMS)
@@ -772,12 +786,12 @@ def test_complete_proposal_payload_is_bounded_even_with_large_public_logs(mode):
 def test_tight_upgrade_recovery_keeps_incumbent_probe_and_solver_healthy(mode, partial):
     weak = A._WEAK
     if partial:
-        weak = weak.replace("    replica.step_batch", """    if context["probe_budget"] < 0.25:
+        weak = weak.replace("    replica.step_batch", """    if context["probe_budget"] < 0.06:
         return {"resolved": True}
     replica.step_batch""")
     incompatible = A._STRONG.replace("best_actions", "candidate_actions")
     specs = A._hidden_sets(6).stream_summary(include_audit=True).audit_metadata
-    arena = HyperProtoArena(replace(s, probe_budget=0.70) for s in specs.values())
+    arena = HyperProtoArena(replace(s, probe_budget=0.17) for s in specs.values())
     engine = RHT2DEngine(arena, mode, A._Inquiry(probe=weak, upgrade=incompatible))
     first, trial, *later = _run(engine)
     assert trial["probe_upgrade"]["candidate"] == canonical_sha256(incompatible)
@@ -846,7 +860,7 @@ def test_upgrade_only_channel_read_does_not_reopen_unchanged_evidence(mode):
     candidate = A._WEAK.replace("    return", '    replica.read_channel("ch_0")\n    return')
     rows = _run(RHT2DEngine(A._hidden_sets(6), mode, A._Inquiry(upgrade=candidate)))
     assert [i for i, r in enumerate(rows) if "probe_upgrade" in r] == [1]
-    assert sum(r["probe_cost"] for r in rows) == pytest.approx(3.75)
+    assert sum(r["probe_cost"] for r in rows) == pytest.approx(0.94)
 
 
 @pytest.mark.parametrize("forget_price_receipts", [False, True], ids=["reuse", "repropose"])
@@ -854,6 +868,8 @@ def test_heavy_cached_transfer_demotes_across_deployments(forget_price_receipts)
     class Heavy(A._Inquiry):
         def abstract_diagonal_template(self, bundle):
             return dict(self.programs, probe_code="""def run_probe(r,c):
+    # Redundant paid reads keep this transfer above the demotion threshold.
+    for i in range(10): r.read_channel("ch_0")
     for i in range(5):
         if i: r.reset()
         r.step_batch(list("cd"))
@@ -893,7 +909,7 @@ def _calibration_target(mode, probe, budget):
     program.programs["predicate_code"] = 'def extract_features(p): return {"complete": bool(p["raw_passive_log"])}'
     target = _run(RHT2DEngine(arena, mode, program))[-1]
     assert target["cal_certified"] and target["optimal"] and target["actions"] == list("ab")
-    assert target["probe_cost"] == pytest.approx(0.15)
+    assert target["probe_cost"] == pytest.approx(0.04)
     return target, arena.open_replica("2")
 
 
@@ -909,7 +925,7 @@ def test_counterfactual_read_preserves_paid_cost_before_awarding_credit(mode):
 
 
 @pytest.mark.parametrize("mode", A._ARMS)
-@pytest.mark.parametrize("budget, affordable", [(0.15, False), (0.30, True)])
+@pytest.mark.parametrize("budget, affordable", [(0.04, False), (0.08, True)])
 def test_counterfactual_second_read_requires_remaining_budget(mode, budget, affordable):
     probe = """def run_probe(r, c):
     z = r.read_channel("ch_0").payload["encoded_signal"]
@@ -923,14 +939,14 @@ def test_counterfactual_second_read_requires_remaining_budget(mode, budget, affo
     second = replica.read_channel("ch_0")
     assert second.ok is affordable
     if not affordable:
-        assert second.error == "probe_budget_exceeded" and replica.spent_cost == 0.15
+        assert second.error == "probe_budget_exceeded" and replica.spent_cost == 0.04
 
 
 def test_counterfactual_refused_verification_preserves_balance_and_commitment():
-    replay = _SignalReplay({}, spent_cost=0.15, remaining_budget=0.20, verification_cost=0.25)
+    replay = _SignalReplay({}, spent_cost=0.04, remaining_budget=0.05, verification_cost=0.06)
     refused = replay.step_batch(list("ab"))
     assert not refused.ok and refused.cost == 0 and refused.error == "probe_budget_exceeded"
-    assert not replay.verification and (replay.spent_cost, replay.remaining_budget) == (0.15, 0.20)
+    assert not replay.verification and (replay.spent_cost, replay.remaining_budget) == (0.04, 0.05)
 
 
 @pytest.mark.parametrize("uses_template, refresh", [
