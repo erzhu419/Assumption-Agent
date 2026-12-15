@@ -66,6 +66,9 @@ class EpistemicNode:
     credit: dict[str, float] = field(default_factory=dict)
     proven_scopes: set[str] = field(default_factory=set)
     scoped_failures: dict[str, EvidenceStatus] = field(default_factory=dict)
+    # None retains the ordinary proof rules for claims without budget bindings.
+    proof_overrides: dict[str, frozenset[str]] | None = None
+    local_failure_scopes: set[str] = field(default_factory=set)
 
     @property
     def status(self) -> EvidenceStatus:
@@ -85,10 +88,16 @@ class EpistemicNode:
         deployment = canonical_sha256((features.get("family_tag"), features.get("deploy_mode", "")))
         return self.scoped_failures.get(deployment, self.status)
 
+    def permission_for(self, scope: str) -> PermissionTier:
+        if self.proof_overrides is not None and scope not in self.proven_scopes:
+            return min(self.claim.permission_tier, PermissionTier.BOUNDED_TRIAL)
+        return self.claim.permission_tier
+
     def invalidate(self, scope: str, status: EvidenceStatus, *, deployment: str = "") -> EvidenceStatus:
         """An extrapolation can fail while the source law remains grounded."""
-        if scope and self.claim.claim_kind == ClaimKind.LAW and self.proven_scopes - {scope}:
-            if deployment:
+        local = scope in self.local_failure_scopes
+        if scope and self.claim.claim_kind == ClaimKind.LAW and (local or self.proven_scopes - {scope}):
+            if deployment and not local:
                 self.scoped_failures.setdefault(deployment, EvidenceStatus.SUSPENDED)
             if self.scoped_failures.get(scope) != EvidenceStatus.REFUTED_IN_SCOPE:
                 self.scoped_failures[scope] = status
@@ -237,13 +246,21 @@ class UnifiedEventGraph:
     def resolve(self, premise: str) -> str:
         return self._claim_ids.get(premise, premise)
 
-    def _rules(self) -> Iterator[tuple[str, tuple[str, ...], WormholeBridge | None]]:
+    def _rules(self, scope: str = "") -> Iterator[tuple[str, tuple[str, ...], WormholeBridge | None]]:
         incoming: dict[str, list[WormholeBridge]] = defaultdict(list)
         for w in self.bridges.values():
             incoming[self.resolve(w.target_id)].append(w)
         for key, node in self.nodes.items():
+            roots = node.justifications
+            if node.proof_overrides:
+                if not scope:
+                    roots = [*roots, *node.proof_overrides.values()]
+                elif scope in node.proof_overrides:
+                    roots = [node.proof_overrides[scope]]
+                    if not roots[0]:
+                        continue  # The local conditional selector supersedes this law.
             # Empty ANDs are never implicit axioms.
-            groups = {frozenset(map(self.resolve, group)) for group in node.justifications if group}
+            groups = {frozenset(map(self.resolve, group)) for group in roots if group}
             ordinary = groups.copy()
             for w in incoming.get(key, ()):
                 pair = self.resolve(w.source_id), self.resolve(w.bridge_claim_id)
@@ -331,7 +348,8 @@ class ProofProjection:
         consumers = defaultdict(list)
         roots = set(g.axioms)
         version = g.version_for(features)
-        for target, premises, bridge in g._rules():
+        scope = canonical_sha256(representation_scope(features, g.observation_protocol_version))
+        for target, premises, bridge in g._rules(scope):
             node = g.nodes.get(target)
             if not node or not node.active(features, version, g.observation_protocol_version):
                 continue
@@ -365,14 +383,14 @@ class ProofProjection:
                 if any(p not in labels for p in premises):
                     continue
                 for inputs in product(*((label,) if p == key else labels[p] for p in premises)):
-                    proof = self._derive(node, inputs, bridge)
+                    proof = self._derive(node, inputs, bridge, scope)
                     if proof is not None:
                         pending.append((node.node_id, proof))
         return labels
 
     @staticmethod
     def _derive(
-        node: EpistemicNode, inputs: tuple[ProofLabel, ...], bridge: WormholeBridge | None,
+        node: EpistemicNode, inputs: tuple[ProofLabel, ...], bridge: WormholeBridge | None, scope: str,
     ) -> ProofLabel | None:
         # Positive error and weakest-link permission mean a repeated node can never improve a proof.
         if any(node.node_id in p.assumptions for p in inputs):
@@ -380,7 +398,7 @@ class ProofProjection:
         if not math.isfinite(node.error_bound) or node.error_bound < 0:
             return None
         assumptions = frozenset((node.node_id, node.claim.claim_id)).union(*(p.assumptions for p in inputs))
-        tier = min(node.claim.permission_tier, *(p.permission_tier for p in inputs))
+        tier = min(node.permission_for(scope), *(p.permission_tier for p in inputs))
         errors = [p.error_bound for p in inputs]
         if bridge is not None:
             assumptions |= {bridge.bridge_id}

@@ -10,8 +10,9 @@ from math import fsum
 import threading
 
 from .contracts import InteractiveArena
-from .engine import RHT2DEngine, _TemplateCalibration
+from .engine import RHT2DEngine
 from .llm import CodexCLIProposer
+from .sandbox import TemplateCalibration
 
 
 def _snapshot(engine: RHT2DEngine) -> RHT2DEngine:
@@ -160,15 +161,13 @@ def evaluate_kappa_reg_fork(
 
 
 def _mask_template_calibration(branch: RHT2DEngine) -> None:
-    """Erase authored calibration copies, preserving host-only proofs and measurements."""
-    for scope in branch._template_calibrations:
-        branch._calibration_contexts[scope].clear()
-    branch._template_calibrations.clear()
-
+    """Keep paid fields even when a sibling came directly from the package."""
     def mask(params):
-        if isinstance(params, _TemplateCalibration):
-            params.clear()
+        if isinstance(params, TemplateCalibration):
+            params.mask()
 
+    for params in branch._calibration_contexts.values():
+        mask(params)
     for node in branch.graph.nodes.values():
         mask(node.observation_map.calibration_params)
     for case in branch._cases:
@@ -198,7 +197,10 @@ def _diagonal_cell(source, target, ids, visible, priority, *, sham=False) -> dic
     # Fresh package interventions historically report attempted lookups,
     # including missing keys. For a cached dispatch distinguish an empty
     # mapping lookup from consumption of the copied metadata.
-    lookup = invoked and visible and any(r.get("template_lookup_attempted") for r in rows)
+    access = {field: any(r[field] for r in rows)
+              for field in ("template_lookup_attempted", "template_value_hit", "template_value_miss",
+                            "template_shape_access", "read_template_metadata")}
+    lookup = invoked and visible and access["template_lookup_attempted"]
     fresh = any(r["diagonal_transfer"] for r in rows)
     changed = any(r.get("priority_changed_order", False) for r in rows)
     resynthesis = {"propose_hypotheses_and_inquiries", "invent_probe_and_predicate",
@@ -207,9 +209,7 @@ def _diagonal_cell(source, target, ids, visible, priority, *, sham=False) -> dic
         template_visible=visible, transferred_priority=priority, sham=sham,
         transfers=sum(r["diagonal_transfer"] for r in rows),
         has_template=has_template, invoked_transfer_program=invoked,
-        read_template_fields=lookup and (has_template or fresh),
-        template_lookup_attempted=lookup,
-        read_template_metadata=lookup and any(r["read_template_metadata"] for r in rows),
+        read_template_fields=lookup and (has_template or fresh), **access,
         priority_changed_order=changed,
         resynthesized=any(resynthesis.intersection(r["calls"]) for r in rows),
         effective_intervention=invoked or changed, **_summary(rows),
@@ -233,6 +233,7 @@ def evaluate_diagonal_snapshot_fork(
     cells = {f"F_{int(visible)}{int(priority)}": _diagonal_cell(source, target, ids, visible, priority)
              for visible, priority in product((False, True), repeat=2)}
     sham = _diagonal_cell(source, target, ids, True, False, sham=True)
+    warm_start = any(row["family_tag"] in source.contacted_families for row in sham["episodes"])
 
     effects = {}
     for metric in ("G_tau", "cost", "optimal_rate", "error_rate"):
@@ -250,6 +251,7 @@ def evaluate_diagonal_snapshot_fork(
     }
     return dict(
         episode_ids=ids, cells=list(cells.values()), effects=effects, **cells, F_sham=sham, **diagnostics,
+        warm_start_target_contact=warm_start, delta_structure=sham["G_tau"] - g00,
         delta_package=g10 - g00, delta_metadata=g10 - sham["G_tau"],
         delta_priority=g11 - g10, I_TP=g11 - g10 - g01 + g00,
     )

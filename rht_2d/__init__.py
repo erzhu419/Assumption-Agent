@@ -1,6 +1,8 @@
 """2D Recursive Hegel Machine (RHT-2D) package."""
 
 from rht_2d.contracts import (
+    AmortizationReceipt,
+    Artifact,
     ArtifactHealth,
     ArtifactHealthState,
     ArtifactIncident,
@@ -26,6 +28,7 @@ from rht_2d.contracts import (
     InteractiveArena,
     KleeneGuard,
     KleeneValue,
+    LocalBinding,
     ObservationMap,
     OptionStats,
     PendingInquiryUpgrade,
@@ -45,6 +48,8 @@ from rht_2d.contracts import (
 from rht_2d.health import ArtifactHealthRegistry
 
 __all__ = [
+    "AmortizationReceipt",
+    "Artifact",
     "ArtifactHealth",
     "ArtifactHealthRegistry",
     "ArtifactHealthState",
@@ -71,6 +76,7 @@ __all__ = [
     "InteractiveArena",
     "KleeneGuard",
     "KleeneValue",
+    "LocalBinding",
     "ObservationMap",
     "OptionStats",
     "PendingInquiryUpgrade",

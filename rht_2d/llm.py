@@ -339,7 +339,10 @@ control in arena_contract. The host obtains and pays for the control.
 probe_code defines run_probe(replica, context). context contains public, features,
 bridge_consistent, channel_ids, probe_budget (remaining), calibration (dict),
 passive_decision, prior_observations, control_observations, suffix, rivals
-(list, [] when none) and template (dict). Each prior control provides a
+(list, [] when none) and template (a read-only collections.abc.Mapping).
+Use context["template"] with [], .get(), in, iteration and len(). Do not
+assume isinstance(template, dict) or call dict.get(template, ...).
+Each prior control provides a
 host-verified winner and channel_signals from that scope. The host checks
 decoder readiness independently. Return a dict of the form
 {"resolved": bool, "observations": [{"actions": list[str], "utility": float}, ...],

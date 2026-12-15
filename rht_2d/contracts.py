@@ -57,6 +57,31 @@ class ArtifactKey:
 
 
 @dataclass(frozen=True)
+class Artifact:
+    """Executable source under an interface, without any execution authority."""
+
+    digest: str
+    code: str
+    role: str
+    structural_scope: tuple
+    parameter_contract: tuple
+
+
+@dataclass
+class LocalBinding:
+    """Evidence and permissions for one implementation at one pair of budgets."""
+
+    artifact_digest: str
+    parameter_scope: tuple
+    status: str = "candidate"
+    permission_tier: int = PermissionTier.BOUNDED_TRIAL
+    support_receipts: set[str] = field(default_factory=set)
+    failures: set[str] = field(default_factory=set)
+    node_id: str = ""
+    conditional: bool = False
+
+
+@dataclass(frozen=True)
 class ExecutionScope:
     """Stable input contract shared by matching episodes and source slots."""
 
@@ -191,6 +216,22 @@ class DecisionLoss:
     measurements_comparable: bool
     bridge_verified: bool
     unresolved: bool
+
+
+@dataclass(frozen=True)
+class AmortizationReceipt:
+    """Asset used at decision time, with the final cost of the entire window."""
+
+    episode_id: str
+    executed_digest: str
+    producing_claim_id: str
+    representation_version: int
+    origin_event: str
+    origin_step: int
+    ancestor_receipts: tuple[str, ...]
+    llm_calls: int
+    probe_cost: float
+    optimal: bool
 
 
 # Control validity and solver failures have independent lifetimes. In particular,
@@ -374,6 +415,8 @@ class ClaimContract:
     node_version: int = 1
     artifact_code: str = ""
     artifact_digest: str = ""
+    origin_event: str = ""
+    origin_step: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -520,11 +563,17 @@ class ExecutionReceipt:
     error_detail: str = ""
     subject_id: str = ""
     scope_digest: str = ""
+    template_accesses: tuple[dict, ...] = ()
 
     def __post_init__(self) -> None:
+        if not self.template_accesses:
+            # Use the immutable class default so legacy vars(receipt) payloads
+            # and their hashes remain byte-for-byte identical without a trace.
+            object.__delattr__(self, "template_accesses")
         if not self.sha256:
             # Empty optional fields must leave legacy receipt hashes unchanged.
-            metadata = {name: getattr(self, name) for name in ("error_detail", "subject_id", "scope_digest")
+            metadata = {name: getattr(self, name)
+                        for name in ("error_detail", "subject_id", "scope_digest", "template_accesses")
                         if getattr(self, name)}
             digest = canonical_sha256(
                 {
