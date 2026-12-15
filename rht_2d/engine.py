@@ -812,21 +812,20 @@ class RHT2DEngine:
                           or ("failed_probe" in context and w.probes.get("resolved") is not True))
         if not unresolved or w.replica_sealed or w.budget <= 0:
             return False
+        atom = w.view.context.get("atom_cost")
+        has_atom = isinstance(atom, (int, float)) and not isinstance(atom, bool)
+        word_price = Decimal(str(atom)) * w.view.action_budget if has_atom else None
+        control_price = word_price if word_price is not None else Decimal(str(w.semantics.control_cost(w.view)))
         prices = w.semantics.public_contract().get("pricing", {})
         operations = ("step_batch", "read_channel") if w.semantics.channel_ids(w.view) else ("step_batch",)
         price = min((Decimal(str(prices[k])) for k in operations if isinstance(prices.get(k), (int, float))),
-                    default=Decimal(str(w.semantics.control_cost(w.view))))
+                    default=control_price)
         if (self.vertical and not w.trust and not w.failure
                 and not w.reserve_target and w.row["bridge_consistent"] is not True):
-            price += Decimal(str(w.semantics.control_cost(w.view)))
+            price += control_price
         budget_raw = min(w.view.probe_budget, w.view.task_view.probe_budget)
-        atom = w.view.context.get("atom_cost")
-        if isinstance(atom, (int, float)) and not isinstance(atom, bool):
-            word_price = Decimal(str(atom)) * w.view.action_budget
-            budget_dec = (word_price if budget_raw in (float(word_price), w.view.action_budget * atom)
-                          else Decimal(str(budget_raw)))
-        else:
-            budget_dec = Decimal(str(budget_raw))
+        budget_dec = (word_price if word_price is not None and budget_raw in (float(word_price), w.view.action_budget * atom)
+                      else Decimal(str(budget_raw)))
         remaining = budget_dec - Decimal(str(w.row["probe_cost"]))
         if price > remaining:
             return False

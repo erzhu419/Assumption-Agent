@@ -465,6 +465,8 @@ def test_cold_fork_probe_exception_cannot_supply_template_metadata_to_repair():
         (0.15, 0.89, 2, True),
         (0.125, nextafter(0.375, 0), 1, False),
         (0.125, 0.375, 2, True),
+        (1 / 12, 0.25, 2, True),
+        (1 / 15, 0.40, 1, False),
     ],
 )
 def test_reserve_target_tx_recovery_skips_canary_surcharge(atom_cost, budget, attempts, passed):
