@@ -1625,6 +1625,21 @@ class RHT2DEngine:
                      if family == w.view.family_tag and mode != w.scope[1]), None)
 
     @staticmethod
+    def _valid_bounds(bounds: Any) -> bool:
+        if not isinstance(bounds, (list, tuple)) or not bounds:
+            return False
+        try:
+            return all(
+                isinstance(item, (list, tuple)) and len(item) >= 3 and item[0] is not None
+                and all(isinstance(v, (int, float)) and not isinstance(v, bool) and isfinite(v)
+                        for v in item[1:3])
+                and item[1] <= item[2]
+                for item in bounds
+            )
+        except OverflowError:  # An integer can exceed the range accepted by isfinite.
+            return False
+
+    @staticmethod
     def _interval_rivals(bounds: list) -> dict:
         """For interval utilities, one world per possible optimistic challenger
         suffices to realize the worst regret of every deterministic action.
@@ -1637,7 +1652,7 @@ class RHT2DEngine:
 
     def _interval_decision(self, w: _Window, budget: float) -> bool:
         bounds = w.features.get("bounds")
-        if not w.passive_complete or not bounds:
+        if not w.passive_complete or not self._valid_bounds(bounds):
             return False
         rivals = self._interval_rivals(bounds)
         name = w.method.probe.node_id if w.method.probe else "distinguish"
@@ -2190,7 +2205,7 @@ class RHT2DEngine:
         w.row["calibration"] = deepcopy(calibration) or None
         w.row.update(cal_certified=cert.ready, decoder_identified=cert.ready,
                      distinct_controls=len(cert.distinct_controls))
-        if not rivals and w.features.get("bounds"):
+        if not rivals and self._valid_bounds(w.features.get("bounds")):
             if complete:
                 if self._interval_decision(w, min(w.budget, self._replica(w).remaining_budget)):
                     return

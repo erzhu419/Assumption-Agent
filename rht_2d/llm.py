@@ -789,6 +789,11 @@ class CodexCLIProposer(LLMProposer):
                 # Large working probes can require the space used by general
                 # synthesis guidance. Keep the sandbox rules and public contract.
                 header, limit = header_and_limit(_DIAGONAL_REQUEST)
+        elif (output_schema is _SCHEMA_REVISION and data.get("programs")
+              and len(canonical_json(_mandatory_inputs(data)).encode("utf-8")) > limit):
+            # Revision can reuse the incumbent probe and bridge without resending their source.
+            programs = {k: v for k, v in data["programs"].items() if k not in ("probe_code", "bridge_code")}
+            data = {**data, "programs": programs, "prompt_truncated": True}
         return header + canonical_json(_compact_bundle(data, limit, wire=True))
 
     def _request(self, task: str, data: dict, output_schema: dict, *, single_attempt=False) -> dict:

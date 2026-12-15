@@ -16,12 +16,60 @@ from rht_2d.llm import (
     CodexCLIProposer, PromptTooLarge, ScriptedProposer, _compact_bundle, _PROMPT_BYTES, _RETRY_INSTRUCTION,
 )
 from rht_2d.runner import ARENAS, run_multi_seed_suite
+from test_p0_clear_batch001 import Bundle, set_stream
 from test_phase1e_a_proof_and_credit import _Inquiry, _hidden_sets
 from test_phase1e_b_shadow_and_cost import _ProbeThenPassive, _REPEAT, _only_shadow_record, _transaction
 
 
 _SEEDS = (101, 102, 103, 104)
 _ORDERED, = (name for name, cls in ARENAS.items() if cls([]).semantics().ordered)
+
+
+@pytest.mark.parametrize("complete", [False, True])
+@pytest.mark.parametrize("bounds", [
+    {"min": 0, "max": 2}, [1, 2], [], [[[], 0]], [[[], 2, 1]], [[None, 0, 1]],
+    [[[], 0, 1], [[], False, 2]], [[[], 0, "1"]], [[[], 0, 10**400]],
+])
+def test_malformed_bounds_skip_arbitration_and_preserve_normal_decisions(complete, bounds):
+    features = dict(complete=complete, bounds=bounds)
+    proposer = Bundle(predicate_code=f"def extract_features(p): return {features!r}")
+    engine = RHT2DEngine(set_stream(1), "vertical_only", proposer)
+    row = engine.run_episode("0")
+    assert row["optimal"] and "pre_regret" not in row and row["rho_bound"] is None
+    assert any(r["kind"] == "probe" and r["passed"] for r in row["receipts"]) == (not complete)
+
+
+@pytest.mark.parametrize("complete", [False, True])
+def test_nonfinite_bounds_are_ignored_before_arbitration(complete):
+    proposer = Bundle(predicate_code=f"def extract_features(p): return {{'complete': {complete}}}")
+    engine = RHT2DEngine(set_stream(1), "vertical_only", proposer)
+    probe = engine._probe
+
+    def check_bounds(w):
+        # Nonfinite values cannot cross the sandbox's JSON boundary.
+        with patch.dict(w.features, bounds=[[[], 0, float("nan")]]):
+            assert not engine._interval_decision(w, w.budget)
+            with patch.object(engine, "_run_experiment", return_value=(None, None)) as experiment:
+                probe(w)
+            assert experiment.called == (not complete)
+
+    with patch.object(engine, "_probe", side_effect=check_bounds) as guarded:
+        row = engine.run_episode("0")
+    guarded.assert_called_once()
+    assert row["optimal"] and "pre_regret" not in row and row["rho_bound"] is None
+
+
+@pytest.mark.parametrize("complete", [False, True])
+def test_valid_bounds_certify_only_complete_decisions(complete):
+    proposer = Bundle(predicate_code=f"""def extract_features(p):
+    actions = p["available_actions"]
+    return {{"complete": {complete}, "bounds": [[actions[2:], 0, 1.5], [actions[:2], 2, 2]]}}""")
+    engine = RHT2DEngine(set_stream(1), "vertical_only", proposer)
+    row = engine.run_episode("0")
+    assert row["optimal"] and row["pre_regret"] == 0
+    assert row["rho_bound"] == (0 if complete else None)
+    assert engine._cases[-1].probes.get("identified") == (row["actions"] if complete else None)
+    assert any(r["kind"] == "probe" for r in row["receipts"]) == (not complete)
 
 
 def test_transfer_context_precedence_and_public_scale_isolation():
@@ -176,6 +224,17 @@ def _wire_payload(method, bundle):
     return json.loads(payload)
 
 
+@pytest.mark.parametrize("oversized", [False, True])
+def test_revision_omits_probe_and_bridge_only_for_oversized_mandatory_inputs(oversized):
+    core = dict(predicate_code="p" * 3000, solver_code="s" * 3000)
+    programs = dict(core, probe_code="測" * (4000 if oversized else 1000), bridge_code="b" * 2000)
+    bundle = dict(public={"available_actions": ["測"]}, arena_contract={"ordered": False}, programs=programs)
+    original = deepcopy(bundle)
+    wire = _wire_payload("propose_horizontal_revision", bundle)
+    assert bundle == original
+    assert wire == (dict(original, programs=core, prompt_truncated=True) if oversized else original)
+
+
 @pytest.mark.parametrize("method", ["abstract_diagonal_template", "propose_horizontal_revision"])
 def test_track1_prompts_fit_optional_evidence_after_preserving_current_inputs(method):
     arena = ARENAS["hyper_proto"].build_standard_stream(101)
@@ -258,6 +317,20 @@ def _cli_window():
     row = dict(calls=[], llm_calls=0, llm_cost=0.0, receipts=[], actions=[], decision_loss=None,
                bridge_consistent=None, zero_new_evidence_revision_loops=0)
     return engine, _Window(view, asdict(view), engine._public_features(view), row, engine.semantics)
+
+
+def test_oversized_revision_after_trimming_declines_before_billing():
+    engine, w = _cli_window()
+    programs = dict(predicate_code="p" * 9000, solver_code="s" * 9000,
+                    probe_code="q" * 12_000, bridge_code="b" * 2000)
+    with patch.object(engine.proposer, "_invoke") as invoke:
+        with pytest.raises(PromptTooLarge):
+            engine.proposer.propose_horizontal_revision(dict(programs=programs, public=w.public,
+                                                             arena_contract=w.semantics.public_contract()))
+        assert engine._propose(w, "propose_horizontal_revision", programs=programs) == {}
+    invoke.assert_not_called()
+    assert w.row["llm_calls"] == w.row["llm_cost"] == engine.proposer.call_count == 0
+    assert w.row["calls"] == w.attempts == []
 
 
 def test_engine_preserves_long_examples_through_wire_and_reserves_retry_bytes():
