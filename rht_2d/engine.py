@@ -816,9 +816,10 @@ class RHT2DEngine:
         operations = ("step_batch", "read_channel") if w.semantics.channel_ids(w.view) else ("step_batch",)
         price = min((prices[k] for k in operations if isinstance(prices.get(k), (int, float))),
                     default=w.semantics.control_cost(w.view))
-        if self.vertical and not w.trust and not w.failure and w.row["bridge_consistent"] is not True:
+        if (self.vertical and not w.trust and not w.failure
+                and not w.reserve_target and w.row["bridge_consistent"] is not True):
             price += w.semantics.control_cost(w.view)
-        if price > w.budget:
+        if price > w.budget + 1e-9:
             return False
         # The controller's repair history already includes synthesis cost.
         # During its two exploratory trials, bound the recoverable utility by

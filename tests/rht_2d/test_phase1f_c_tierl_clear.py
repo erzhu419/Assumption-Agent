@@ -14,6 +14,7 @@ import test_phase1f_a_bridge_and_passive as a
 import test_phase1f_b_cow_invent_and_mapping as b
 from rht_2d import PermissionTier, RHT2DEngine
 from rht_2d.arenas import HyperProtoArena, TxRecoveryArena
+from rht_2d.arenas.tx_recovery import TxEpisodeSpec
 from rht_2d.fork_eval import _snapshot, evaluate_diagonal_snapshot_fork
 from rht_2d.llm import CodexAccountPool, CodexCLIProposer
 from rht_2d.sandbox import SafeCodeSandbox
@@ -451,3 +452,36 @@ def test_cold_fork_probe_exception_cannot_supply_template_metadata_to_repair():
         row, = cell["episodes"]
         assert row["probe_errors"] == ["ValueError: <TemplateView>"] and row["actions"] == list("ab")
         assert not cell["template_lookup_attempted"] and not cell["read_template_metadata"]
+
+
+@pytest.mark.parametrize("budget,attempts,passed", [(0.44, 1, False), (0.45, 2, True), (0.89, 2, True)])
+def test_reserve_target_tx_recovery_skips_canary_surcharge(budget, attempts, passed):
+    spec = TxEpisodeSpec("test", 0, "synthetic", 2, 1, checkpoint_erased=True, probe_budget=budget)
+    arena = TxRecoveryArena([spec])
+    valid_proposal = json.dumps({
+        "predicate_code": "def extract_features(public): return {'complete': False}",
+        "bridge_code": "def check_bridge(replica, payload): return payload['replica_commit'] == payload['production_commit']",
+        "probe_code": (
+            "def run_probe(replica, context):\n"
+            "    word = ['A', 'B', 'C']\n"
+            "    res = replica.step_batch(word)\n"
+            "    return {'resolved': bool(res.ok), 'best_actions': word, "
+            "'observations': [{'actions': word, 'utility': float(res.payload.get('utility', 0.0))}] if res.ok else []}\n"
+        ),
+        "solver_code": "def solve(p, f, r): return list(r.get('best_actions') or ['A', 'B', 'C'])",
+    })
+    cli = CodexCLIProposer(executable="mock-cli")
+    replies = iter(["{}", "malformed", valid_proposal])
+    original_run = subprocess.run
+
+    def run_mock(command, *args, **kwargs):
+        if command[0] == "mock-cli":
+            return subprocess.CompletedProcess(command, 0, next(replies, "{}"))
+        return original_run(command, *args, **kwargs)
+
+    with patch("subprocess.run", side_effect=run_mock):
+        row = RHT2DEngine(arena, "full", cli).run_episode("test")
+    assert row["invent_attempts"] == attempts
+    assert row["passed"] is passed
+    assert row["bridge_tested"] is False
+    assert row["probe_cost"] == pytest.approx(0.45 if passed else 0.0)
