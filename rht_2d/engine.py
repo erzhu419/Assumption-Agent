@@ -33,7 +33,7 @@ from .invention import (
     ArbitrationOption, DistinguishingSuffixCompiler, arbitrate, compute_decision_regret,
     compute_minimax_decision_regret,
 )
-from .llm import CodexCLIProposer, LLMProposer, MalformedProposal, ScriptedProposer, _compact_bundle
+from .llm import CodexCLIProposer, LLMProposer, MalformedProposal, PromptTooLarge, ScriptedProposer, _compact_bundle
 from .sandbox import ReceiptLedger, SafeCodeSandbox, probe_trial_limit
 from .state import EpistemicNode, UnifiedEventGraph, representation_scope, score_consistent
 from .wormholes import DiagonalInquiryTemplate, HorizontalBridge, VerticalLens, support_class
@@ -480,6 +480,7 @@ class RHT2DEngine:
         self._controls: dict[tuple, dict] = {}
         self._fallbacks: dict[tuple, EpistemicNode] = {}
         self._bridge_failures: dict[NegativeBridgeKey, _Failure] = {}
+        self._pending_bridge_recheck: set[NegativeBridgeKey] = set()
         self._passive_recoveries: dict[tuple, PassiveRecovery] = {}
         self._passive_failures: dict[PassiveFailureKey, _Failure] = {}
         self._failed_revisions: dict[tuple, list[dict]] = {}
@@ -602,12 +603,14 @@ class RHT2DEngine:
         w.frozen = True
 
     @staticmethod
-    def _transfer_context(w: _Window) -> str:
+    def _transfer_context(w: _Window) -> tuple[str, int, int]:
         if w.opening:
-            return "opening"
-        if w.row["control_eligible"]:
-            return "control"
-        return "visible" if w.semantics.passive_coverage(w.view, {}) else "hidden"
+            base = "opening"
+        elif w.row["control_eligible"]:
+            base = "control"
+        else:
+            base = "visible" if w.semantics.passive_coverage(w.view, {}) else "hidden"
+        return base, len(w.view.available_actions), w.view.action_budget
 
     def _settle_options(self, w: _Window, baseline: float, cost: float) -> None:
         """Update past-only statistics once both action and billing are final."""
@@ -913,7 +916,7 @@ class RHT2DEngine:
             bundle["failed_code"] = self._solver_source(
                 context["failed_code"], context.get("programs", {}).get("solver_code"))
         if not isinstance(self.proposer, ScriptedProposer):
-            bundle = {k: (v if k in ("public", "prior_observations", "actual_input_schema")
+            bundle = {k: (v if k in ("public", "prior_observations", "prior_solved_cases", "actual_input_schema")
                           else self._compact_for_prompt(v))
                       for k, v in bundle.items()}
         if w.flat:
@@ -928,30 +931,39 @@ class RHT2DEngine:
             # for the CLI is separate and never exceeds one process invocation.
             bundle["remaining_llm_calls"] = min(2, w.llm_remaining) if cli else left
         before = getattr(self.proposer, "call_count", 0)
+        delta = None
         try:
             if invent and cli:
                 proposal = self.proposer.invent_probe_and_predicate(deepcopy(bundle), single_attempt=capped)
             else:
                 proposal = getattr(self.proposer, method)(deepcopy(bundle))
+        except PromptTooLarge as exc:
+            w.row["proposal_error"] = str(exc)
+            delta = getattr(self.proposer, "call_count", 0) - before
+            if delta <= 0:
+                # The pending option only enters w.attempts after billing below.
+                return {}
+            proposal = {}
         except RuntimeError as exc:
             w.row["proposal_error"] = str(exc)
             if capped and isinstance(exc, MalformedProposal):
                 w.row["invention_validation"] = dict(call_index=before, error_kind="malformed_json")
             proposal = {}
-        finally:
-            attempts = max(1, getattr(self.proposer, "call_count", 0) - before)
-            w.row["calls"].extend([method] * attempts)
-            w.row["llm_calls"] += attempts
-            w.row["llm_cost"] = w.row["llm_calls"] * self.llm_call_cost
-            if invent:
-                w.invent_attempts += attempts
-                w.row["invent_attempts"] = w.invent_attempts
-                if capped:
-                    w.attempted_inquiries.add(fingerprint)
-                    w.last_invent_evidence_digest = evidence
-                if self.mode == "flat_strong":
-                    w.row.update(flat_invent_attempts=w.invent_attempts,
-                                 flat_invent_cap_would_trigger=w.invent_attempts > 2)
+        if delta is None:
+            delta = getattr(self.proposer, "call_count", 0) - before
+        attempts = max(1, delta)
+        w.row["calls"].extend([method] * attempts)
+        w.row["llm_calls"] += attempts
+        w.row["llm_cost"] = w.row["llm_calls"] * self.llm_call_cost
+        if invent:
+            w.invent_attempts += attempts
+            w.row["invent_attempts"] = w.invent_attempts
+            if capped:
+                w.attempted_inquiries.add(fingerprint)
+                w.last_invent_evidence_digest = evidence
+            if self.mode == "flat_strong":
+                w.row.update(flat_invent_attempts=w.invent_attempts,
+                             flat_invent_cap_would_trigger=w.invent_attempts > 2)
         if not isinstance(proposal, dict) or any(
             key.endswith("_code") and not isinstance(value, str)
             for key, value in proposal.items()
@@ -1545,7 +1557,7 @@ class RHT2DEngine:
         if old and not w.semantics.control_applies(w.view, self._controls.get(w.scope)):
             self._invalidate_bridge(w)
             old = None
-        if old and self._valid(w, old):
+        if old and key not in self._pending_bridge_recheck and self._valid(w, old):
             w.trust = old
             w.historical_control = True
             w.row["bridge_consistent"] = True
@@ -1581,6 +1593,7 @@ class RHT2DEngine:
             if "bridge_control" in w.row:
                 self._controls[w.scope] = deepcopy(w.row["bridge_control"])
             self._bridge_failures.pop(key, None)
+            self._pending_bridge_recheck.discard(key)
             return
 
         # Only the extrapolation to this deployment failed. The source law
@@ -3385,7 +3398,9 @@ class RHT2DEngine:
         # Both the predicate and the public log must establish completeness
         # before a transfer can bypass active verification.
         laws = []
-        needs_bridge = w.semantics.recheck_bridge or self._negative_bridge_key(w) in self._bridge_failures
+        key = self._negative_bridge_key(w)
+        needs_bridge = (w.semantics.recheck_bridge or key in self._bridge_failures
+                        or key in self._pending_bridge_recheck)
         if (self.vertical and not needs_bridge
                 and not w.method.transferred
                 and w.passive_complete and w.features.get("calibration_key") is None
@@ -3619,7 +3634,7 @@ class RHT2DEngine:
             if (law and self.horizontal and not w.flat and w.row["bridge_consistent"] is not False
                     and w.semantics.passive_coverage(w.view, w.features)):
                 self._stage_passive(w, law, proposal, case)
-            if not self._cow or w.invent_attempts > before:
+            if w.invent_attempts > before:
                 _remember(self._failed_inquiries, key)
         return False
 
@@ -3718,6 +3733,7 @@ class RHT2DEngine:
                     self._invalidate_bridge(w)
                     self._loss(w, production)
                 if w.row["bridge_consistent"] is False:
+                    self._pending_bridge_recheck.add(self._negative_bridge_key(w))
                     failure = self._suspend(w, w.trust, canary, bridge=True, evidence={
                         **canary.output, "production_receipt": production.receipt_id,
                     })
@@ -3990,7 +4006,7 @@ class RHT2DEngine:
             "repair_gain": max(diagnosis.deltas.values()), "latent_cause": diagnosis.latent_cause,
         })
 
-    def _revision(self, w: _Window, node: EpistemicNode, *, prior_passed_count: int = 0) -> dict:
+    def _revision(self, w: _Window, node: EpistemicNode, *, prior_cases: list[_Case]) -> dict:
         self._inquire(w, "horizontal_revision", [node.node_id])
         failure = w.row["counterexamples"][-1]
         witness = failure["witness"]
@@ -4002,7 +4018,8 @@ class RHT2DEngine:
                            penalty=committed.output["penalty"], unlocked_count=witness.get("unlocked_count"),
                            deploy_mode=w.scope[1])
         return self._propose(w, "propose_horizontal_revision", failure=failure,
-                             counterexample_summary=summary, prior_passed_count=prior_passed_count,
+                             counterexample_summary=summary, prior_passed_count=len(prior_cases),
+                             prior_solved_cases=self._prior_solved_cases(prior_cases),
                              prior_failed_revisions=self._failed_revisions.get(self._repair_scope(w), []),
                              features=w.features, programs=w.method.programs,
                              failed_code=node.claim.artifact_code, observations=w.probes)
@@ -4133,9 +4150,12 @@ class RHT2DEngine:
 
     def _dispatch_passive(self, w: _Window) -> bool:
         """Try the scoped passive policy before touching any paid or cached control."""
-        failure = self._bridge_failures.get(self._negative_bridge_key(w))
+        key = self._negative_bridge_key(w)
+        failure = self._bridge_failures.get(key)
         if failure:
             self._reuse_negative_bridge(w, failure)
+            return False
+        if key in self._pending_bridge_recheck:
             return False
         scope = self._representation_scope(w.view)
         policy = self._passive_methods.get(scope)
@@ -4173,9 +4193,26 @@ class RHT2DEngine:
         )
 
     def _fitted_cases(self, w: _Window, law: EpistemicNode) -> list[_Case]:
-        # Empty proposals only need the count. Re-extract all eligible cases
-        # when a real candidate arrives, preserving the full replay gate.
         return self._fit_history.get((law.node_id, self._representation_scope(w.view)), [])
+
+    @staticmethod
+    def _prior_solved_cases(history: list[_Case]) -> list[dict]:
+        """Project committed successes for synthesis, leaving replay history intact."""
+        return [
+            {
+                "public": {
+                    "context": deepcopy(c.view.context),
+                    "coarse_features": deepcopy(c.view.coarse_features),
+                    "raw_passive_log": deepcopy(c.view.raw_passive_log),
+                    "available_actions": list(c.view.available_actions),
+                    "action_budget": c.view.action_budget,
+                },
+                "chosen_actions": list(c.production.output["chosen_actions"]),
+                "utility": c.production.utility,
+            }
+            for c in reversed(history)
+            if c.production.kind == "production" and c.production.passed
+        ]
 
     def _refine_representation(self, w: _Window, law: EpistemicNode, case: _Case) -> None:
         """Fit on at least two successes and require prospective confirmation."""
@@ -4187,6 +4224,7 @@ class RHT2DEngine:
             w, "propose_horizontal_revision", features=case.features, observations=case.probes,
             programs={**w.method.programs, "solver_code": law.claim.artifact_code},
             prior_passed_count=len(history),
+            prior_solved_cases=self._prior_solved_cases(history),
             refinement_reason="Active probing was spent despite full public log coverage. "
                               "Check whether the decision can be reproduced from passive evidence.",
         )
@@ -4330,9 +4368,14 @@ class RHT2DEngine:
                 # With no prior success, the failed witness is a fit sample
                 # only. Keep the suspension and require future passive wins.
                 self._diagnose(w, failure, False)
-        elif (w.view.step_index <= c.created_at_step or not w.semantics.passive_coverage(w.view, evidence.features)
-              or w.eid in c.fitted_episode_ids | c.prospective_episode_ids):
-            return
+        else:
+            key = self._negative_bridge_key(w)
+            if (w.row["bridge_consistent"] is False or key in self._bridge_failures
+                    or key in self._pending_bridge_recheck):
+                return
+            if (w.view.step_index <= c.created_at_step or not w.semantics.passive_coverage(w.view, evidence.features)
+                    or w.eid in c.fitted_episode_ids | c.prospective_episode_ids):
+                return
 
         history = self._fitted_cases(w, old) if prior is None else []
         if coverage_fit:
@@ -4422,7 +4465,7 @@ class RHT2DEngine:
     def _lift(self, w: _Window, failure, current: _Case) -> None:
         old, _, _ = failure
         history = self._lift_history(failure)
-        proposal = self._revision(w, old, prior_passed_count=len(history))
+        proposal = self._revision(w, old, prior_cases=history)
         code = proposal.get("solver_code")
         if not code:
             self._diagnose(w, failure, False)

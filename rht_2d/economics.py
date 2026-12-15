@@ -7,6 +7,7 @@ changes scheduling only. Billing always belongs to the execution kernel.
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Hashable
 from dataclasses import dataclass, field
 from math import isfinite, sqrt
 
@@ -53,8 +54,9 @@ class _Template:
     uses: int = 0
     failures: int = 0
     # Keep one-time opening costs separate from steady-state execution.
-    transfer: dict[str, _History] = field(default_factory=dict)
-    comparator: dict[str, _History] = field(default_factory=dict)
+    transfer: dict[Hashable, _History] = field(default_factory=dict)
+    comparator: dict[Hashable, _History] = field(default_factory=dict)
+    context_failures: dict[Hashable, int] = field(default_factory=dict)
 
     @property
     def value(self) -> float:
@@ -73,7 +75,7 @@ class CostAwareController:
         self._gain_m2: dict[OptionKey, float] = defaultdict(float)
         self.utility_scale: float | None = None
         self._baseline_count = self._baseline_successes = 0
-        self._local: dict[str, _History] = defaultdict(_History)
+        self._local: dict[Hashable, _History] = defaultdict(_History)
         self._templates: dict[str, _Template] = defaultdict(_Template)
 
     @staticmethod
@@ -168,15 +170,15 @@ class CostAwareController:
     def record_build(self, template_id: str, cost: float) -> None:
         self._templates[template_id].build_cost += _cost(cost)
 
-    def record_local(self, *, utility: float, cost: float, context: str = "default") -> None:
+    def record_local(self, *, utility: float, cost: float, context: Hashable = "default") -> None:
         self._local[context] = self._local[context].adding(utility, cost)
 
     def record_transfer(self, template_id: str, *, utility: float, cost: float,
                         local_utility: float | None = None, local_cost: float | None = None,
-                        context: str = "default", success: bool = True) -> None:
+                        context: Hashable = "default", success: bool = True) -> None:
         """Compare with a scored local action or freeze the prior local receipt means.
 
-        Without either comparator the use supplies a cost sample only. Never
+        Without either comparator the use supplies a payoff sample only. Never
         impute a gain from an unavailable counterfactual.
         """
         if (local_utility is None) != (local_cost is None):
@@ -191,23 +193,32 @@ class CostAwareController:
             template.net_gain += (utility - local_utility) - (cost - local_cost)
         template.transfer[context] = updated
         template.uses += 1
-        template.failures += int(not success)
+        if not success:
+            template.failures += 1
+            template.context_failures[context] = template.context_failures.get(context, 0) + 1
 
     def lifecycle_value(self, template_id: str) -> float:
         return self._templates[template_id].value
 
     def diagonal_gate(self, template_id: str, *, shift_risk: float | None = None,
-                      context: str = "default") -> str:
+                      context: Hashable = "default") -> str:
         template = self._templates[template_id]
-        if template.uses and template.value < -0.5:
+        if template.comparator and template.uses and template.value < -0.5:
             return "demote_expensive"
-        local = self._local[context]
-        if not local.count:
+        local = self._local.get(context)
+        if not local or not local.count:
             local = template.comparator.get(context)
         if context not in template.transfer:
             return "allow_explore"
         if not local:
-            return "allow_explore" if template.transfer[context].count < 2 else "demote_expensive"
+            history = template.transfer[context]
+            if history.count < 2:
+                return "allow_explore"
+            u_t, c_t = history.means()
+            risk = _cost(shift_risk or 0.0)
+            if template.context_failures.get(context, 0) == 0 and u_t - c_t - risk > 0:
+                return "allow_explore"
+            return "demote_expensive"
         u_t, c_t = template.transfer[context].means()
         u_l, c_l = local.means()
         if shift_risk is None:

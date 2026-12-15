@@ -461,6 +461,10 @@ class MalformedProposal(RuntimeError):
     """A completed CLI invocation whose response failed JSON validation."""
 
 
+class PromptTooLarge(RuntimeError):
+    """Mandatory input exceeded the wire budget before any CLI invocation."""
+
+
 def _compact_bundle(bundle: dict, limit: int = _PROMPT_BYTES, *, wire: bool = False) -> dict:
     """Bound the complete JSON input without changing execution or replay data."""
     def size(value):
@@ -472,7 +476,7 @@ def _compact_bundle(bundle: dict, limit: int = _PROMPT_BYTES, *, wire: bool = Fa
     if size(bundle) <= limit:
         return bundle
 
-    def fit(value, budget):
+    def fit(value, budget, *, skip_oversized=False):
         if size(value) <= budget:
             return value
         if isinstance(value, (tuple, list)):
@@ -481,6 +485,8 @@ def _compact_bundle(bundle: dict, limit: int = _PROMPT_BYTES, *, wire: bool = Fa
             for item in value:
                 cost = size(item) + (separator if items else 0)
                 if cost > remaining:
+                    if skip_oversized:
+                        continue
                     break
                 items.append(item)
                 remaining -= cost
@@ -501,11 +507,33 @@ def _compact_bundle(bundle: dict, limit: int = _PROMPT_BYTES, *, wire: bool = Fa
                 remaining -= overhead + size(result[key])
         return result
 
-    bundle = {**bundle, "prompt_truncated": True}
+    bundle = bundle.copy()
+    cases = bundle.pop("prior_solved_cases", None)
+    solver = bundle.get("programs", {}).get("solver_code")
+    if isinstance(solver, str) and solver == bundle.get("failed_code"):
+        del bundle["failed_code"]
+
+    # Reserve all current inputs and other history before packing complete
+    # solved cases in recency order. Never recursively sample a solved case.
+    if size(bundle) <= limit:
+        marked = {**bundle, "prompt_truncated": True}
+        if size(marked) <= limit:
+            bundle = marked
+        if cases:
+            space = limit - size({**bundle, "prior_solved_cases": []})
+            if space >= 0:
+                bundle["prior_solved_cases"] = fit(cases, space + 2, skip_oversized=True)
+        return bundle
+
+    bundle["prompt_truncated"] = True
     reserved = {}
     if wire:
+        mandatory = {k: bundle[k] for k in ("public", "arena_contract", "programs") if k in bundle}
+        if size(mandatory) > limit:
+            raise PromptTooLarge("Mandatory CLI input exceeds byte budget")
+    if wire or cases is not None:
         history_fields = ("archive", "prior_failed_revisions")
-        repair = "probe_error" in bundle or "failed_probe" in bundle
+        repair = wire and ("probe_error" in bundle or "failed_probe" in bundle)
         if not repair:
             history_fields += ("prior_observations",)
         elif bundle.get("prior_observations"):
@@ -521,12 +549,35 @@ def _compact_bundle(bundle: dict, limit: int = _PROMPT_BYTES, *, wire: bool = Fa
         # historical examples can absorb the excess.
         for key in history_fields:
             history = bundle.get(key)
-            if isinstance(history, (list, tuple)) and history:
+            if isinstance(history, (list, tuple)):
                 bundle[key] = []
                 space = limit - size(bundle)
                 if space >= 0:
                     bundle[key] = fit(history, space + 2)
                     return reserved | bundle
+                del bundle[key]
+                if size(bundle) <= limit:
+                    return reserved | bundle
+    if wire:
+        # Failed snippets are diagnostics. Keep the executable bundle intact.
+        sources = ("failed_probe", "failed_code", "failed_predicate")
+        if reserved:
+            sources += ("observations",)  # Paid trials are already reserved.
+        for key in sorted((k for k in sources if k in bundle), key=lambda k: size(bundle[k]), reverse=True):
+            del bundle[key]
+            if size(bundle) <= limit:
+                return reserved | bundle
+        if reserved and size(mandatory) <= limit:
+            # Only retry diagnostics need fitting when the full current view
+            # and contract still fit alongside the paid trials.
+            extra = {k: v for k, v in bundle.items() if k not in mandatory}
+            return reserved | mandatory | fit(extra, limit - size(mandatory) + 1)
+        if not reserved or "programs" in bundle:
+            bundle.pop("prompt_truncated", None)
+            if size(bundle) > limit:
+                raise PromptTooLarge("Mandatory CLI input exceeds byte budget")
+            return reserved | bundle
+
     # Sample long event streams, retaining real records and the original totals.
     public = bundle.get("public", {})
     if "raw_passive_log" in public:
@@ -534,13 +585,6 @@ def _compact_bundle(bundle: dict, limit: int = _PROMPT_BYTES, *, wire: bool = Fa
                for k, v in public["raw_passive_log"].items()}
         bundle["public"] = {**public, "raw_passive_log": log}
     if wire and size(bundle) > limit:
-        # Drop bulky sources and duplicate evidence before sharing space with
-        # the public action list. Keep smaller diagnostics when they still fit.
-        sources = ("failed_probe", "failed_code", "failed_predicate", "programs", "observations")
-        for key in sorted((k for k in sources if k in bundle), key=lambda k: size(bundle[k]), reverse=True):
-            del bundle[key]
-            if size(bundle) <= limit:
-                return reserved | bundle
         # A large feature map can still force a generic fit. Keep the action
         # contract alongside the paid trials whenever both fit in full.
         if reserved and "public" in bundle:
@@ -706,18 +750,19 @@ class CodexCLIProposer(LLMProposer):
         # Reserve space for the one optional retry line before fitting JSON.
         limit = _PROMPT_BYTES - len((header + _RETRY_INSTRUCTION).encode("utf-8"))
         if limit < 2:
-            raise RuntimeError("CLI instructions exceed byte budget")
+            raise PromptTooLarge("CLI instructions exceed byte budget")
         solver = data.get("programs", {}).get("solver_code")
-        if (solver and (output_schema is _SCHEMA_DIAGONAL or solver == data.get("failed_code"))
+        if (solver and output_schema is _SCHEMA_DIAGONAL
                 and len(canonical_json(data).encode("utf-8")) > limit):
-            # Skip redundant source when the task excludes the solver or
-            # already supplies its full text as the failed artifact.
+            # This task explicitly excludes the solver.
             programs = {k: v for k, v in data["programs"].items() if k != "solver_code"}
             data = {**data, "programs": programs, "prompt_truncated": True}
         return header + canonical_json(_compact_bundle(data, limit, wire=True))
 
     def _request(self, task: str, data: dict, output_schema: dict, *, single_attempt=False) -> dict:
         prompt = self._build_prompt(task, data, output_schema)
+        if len((prompt + _RETRY_INSTRUCTION).encode("utf-8")) > _PROMPT_BYTES:
+            raise PromptTooLarge("Complete CLI prompt exceeds byte budget")
         allowance = data.get("remaining_llm_calls")
         if single_attempt:
             allowance = 1 if allowance is None else min(allowance, 1)
@@ -770,6 +815,11 @@ class CodexCLIProposer(LLMProposer):
                 "bridge mismatch (such as a hidden contention penalty), a scope limit or a narrow "
                 "rule that needs conservative generalization. For a witnessed failing decision, "
                 "your revised solver_code MUST change that decision to improve utility with zero penalty. "
+            )
+        if "prior_solved_cases" in failure_bundle:
+            goal += (
+                "When prior_solved_cases is present, use those committed public examples and their successful "
+                "chosen_actions to synthesize a general passive representation and solver consistent with all of them. "
             )
         return self._request(
             "Propose a general revision that preserves all previously verified cases. "
