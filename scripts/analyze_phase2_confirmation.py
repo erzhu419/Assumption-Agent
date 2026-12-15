@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter, defaultdict
+from decimal import Decimal
+from fractions import Fraction
 from functools import lru_cache
 import hashlib
 import json
@@ -12,12 +14,17 @@ import math
 import os
 from pathlib import Path
 import statistics
+import sys
 import tempfile
 
 import yaml
 
 
 ROOT = Path(__file__).resolve().parents[1]
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(ROOT))
+
 FREEZE = ROOT / "docs/rht_2d/RHT2D_Phase2_freeze.yaml"
 T1, TX = "hyper_proto", "tx_recovery"
 F, D, L, B, H, V = "flat_strong", "full", "full_no_diag", "flat_base", "horizontal_only", "vertical_only"
@@ -26,6 +33,8 @@ ARM_METRICS = ("G_tau", "utility", "optimal_rate", "probe_cost", "llm_calls",
 FORK_A_METRICS = ("delta_package", "delta_structure", "delta_metadata", "delta_priority", "I_TP")
 FLOAT_TIE_TOLERANCE = 1e-12
 AUDIT_TOLERANCE = 1e-12
+_PRICE_UNIT = Fraction(1, 100)
+_LLM_CALL_COST = Fraction(1, 5)
 # Standard main-stream bins in rht_2d.runner, kept independent of engine imports.
 PHASES = {"S1": slice(0, 5), "S2": slice(5, 9), "S3": slice(9, 12),
           "S4": slice(12, 15), "S5": slice(15, 20)}
@@ -98,11 +107,23 @@ def student_t_ppf(p: float, df: int) -> float:
 
 
 def _descriptive(xs):
-    data = list(xs)
+    data = list(map(float, xs))
     return dict(n=len(data), mean=statistics.fmean(data) if data else None,
                 median=statistics.median(data) if data else None,
                 sample_sd_ddof1=statistics.stdev(data) if len(data) >= 2 else None,
                 pop_sd_ddof0=statistics.pstdev(data) if data else None)
+
+
+def _fraction(value):
+    """Interpret a recorded price or margin by its decimal spelling."""
+    return Fraction(Decimal(str(value))) if isinstance(value, float) else Fraction(value)
+
+
+def _sqrt_variance(variance):
+    # A representable SD can have a variance outside the normal float range.
+    if variance < sys.float_info.min or variance > sys.float_info.max:
+        return float((Decimal(variance.numerator) / variance.denominator).sqrt())
+    return math.sqrt(float(variance))
 
 
 def compute_paired_contrast(seeds, values_by_seed, margin=0.0, tie_tol=FLOAT_TIE_TOLERANCE):
@@ -110,29 +131,56 @@ def compute_paired_contrast(seeds, values_by_seed, margin=0.0, tie_tol=FLOAT_TIE
     seeds = list(seeds)
     if len(set(seeds)) != len(seeds) or tie_tol < 0:
         raise ValueError("Seeds must be distinct and tie tolerance nonnegative")
-    raw = {str(s): float(values_by_seed[s] if s in values_by_seed else values_by_seed[str(s)])
-           for s in seeds}
-    adjusted = {k: d + margin for k, d in raw.items()}
-    if not all(map(math.isfinite, adjusted.values())):
+    values = {str(s): values_by_seed[s] if s in values_by_seed else values_by_seed[str(s)] for s in seeds}
+    raw = {k: float(v) for k, v in values.items()}
+    if not math.isfinite(float(margin)) or not all(map(math.isfinite, raw.values())):
         raise ValueError("Non-finite paired difference")
-    result = _descriptive(adjusted.values())
-    n, sd, mean = result["n"], result["sample_sd_ddof1"], result["mean"]
-    degenerate = n < 2 or sd == 0.0
+    n = len(values)
+    exact = all(isinstance(v, (int, Fraction, Decimal)) and not isinstance(v, bool) for v in values.values())
+    if exact and n:
+        offset = _fraction(margin)
+        adjusted_exact = {k: Fraction(v) + offset for k, v in values.items()}
+        vals = adjusted_exact.values()
+        tie_tol = _fraction(tie_tol)
+        total = sum(vals)
+        mean_exact = total / n
+        all_equal = n >= 2 and len(set(vals)) == 1
+        degenerate = n < 2 or all_equal
+        if degenerate:
+            sd = 0.0 if all_equal else None
+            pop_sd = 0.0
+        else:
+            squared = sum((x - mean_exact) ** 2 for x in vals)
+            sd = _sqrt_variance(squared / (n - 1))
+            pop_sd = _sqrt_variance(squared / n)
+        result = dict(n=n, mean=float(mean_exact), median=float(statistics.median(vals)),
+                      sample_sd_ddof1=sd, pop_sd_ddof0=pop_sd)
+        adjusted = {k: float(x) for k, x in adjusted_exact.items()}
+        leave_one_out = {k: float((total - x) / (n - 1)) if n > 1 else None
+                         for k, x in adjusted_exact.items()}
+    else:
+        adjusted = {k: d + float(margin) for k, d in raw.items()}
+        if not all(map(math.isfinite, adjusted.values())):
+            raise ValueError("Non-finite paired difference")
+        vals = adjusted.values()
+        result = _descriptive(vals)
+        sd = result["sample_sd_ddof1"]
+        degenerate = n < 2 or sd == 0.0
+        leave_one_out = {k: statistics.fmean(x for j, x in adjusted.items() if j != k) if n > 1 else None
+                         for k in adjusted}
+    mean = result["mean"]
     se = sd / math.sqrt(n) if n >= 2 else None
     t1 = student_t_ppf(0.95, n-1) if n >= 2 else None
     t2 = student_t_ppf(0.975, n-1) if n >= 2 else None
     lcb = None if degenerate else mean - t1 * se
     interval = None if degenerate else [mean - t2 * se, mean + t2 * se]
-    counts = Counter("ties" if abs(d) <= tie_tol else "wins" if d > 0 else "losses"
-                     for d in adjusted.values())
-    return dict(**result, seeds=seeds, margin=margin, raw_per_seed_diffs=raw, per_seed_diffs=adjusted,
+    counts = Counter("ties" if abs(d) <= tie_tol else "wins" if d > 0 else "losses" for d in vals)
+    return dict(**result, seeds=seeds, margin=float(margin), raw_per_seed_diffs=raw, per_seed_diffs=adjusted,
                 se=se, t_crit_95_one_sided=t1, t_crit_95_two_sided=t2, lcb_95_one_sided=lcb,
                 ci_95_two_sided=interval, t_test_degenerate=degenerate,
                 one_sided_lcb_strictly_positive=lcb is not None and lcb > 0,
                 win_tie_loss={k: counts[k] for k in ("wins", "ties", "losses")},
-                leave_one_seed_out_means={
-                    k: statistics.fmean(x for j, x in adjusted.items() if j != k) if n > 1 else None
-                    for k in adjusted})
+                leave_one_seed_out_means=leave_one_out)
 
 
 def _paired(values, margin=0.0):
@@ -209,45 +257,103 @@ def _lineage(model, arena, seed, arm, row, stream):
                 decision_evidence=row["decision_evidence"])
 
 
+def _exact_unit(value, unit=_PRICE_UNIT, label="amount") -> Fraction:
+    """Recover frozen price ticks only when the recorded amount agrees within audit tolerance."""
+    ticks = round(Decimal(str(value)) / Decimal(unit.numerator) * unit.denominator)
+    exact = Fraction(ticks, 1) * unit
+    _check(abs(float(exact) - value) <= AUDIT_TOLERANCE, f"{label} {value!r} off exact unit grid")
+    return exact
+
+
+def _exact_row(row) -> tuple[Fraction, Fraction, Fraction, Fraction]:
+    """Reconstruct the episode economics before summing or differencing recorded floats."""
+    llm_calls = int(row["llm_calls"])
+    _check(type(row["llm_calls"]) is int and llm_calls >= 0, f"invalid llm_calls {row['llm_calls']!r}")
+    llm_cost = _LLM_CALL_COST * llm_calls
+    _equal(row["llm_cost"], llm_cost)
+    probe_cost = _exact_unit(row["probe_cost"], _PRICE_UNIT, "probe_cost")
+    utility = _exact_unit(row["utility"], _PRICE_UNIT, "utility")
+    payoff = utility - probe_cost - llm_cost
+    _equal(row["G_tau"], payoff)
+    return utility, probe_cost, llm_cost, payoff
+
+
 def _main_metrics(directory, rows, seed, arm):
     _check([r["episode_id"] for r in rows] == MAIN_EPISODES, "main episode IDs")
     report = _read(directory / "summary.json")
     _check(report["mode"] == arm and report["seed"] == seed, "summary identity")
     summary = report["summary"]
     _check(summary["episodes"] == 20, "summary episode count")
-    for row in rows:
-        _check(row["mode"] == arm, "arm mismatch")
-        _equal(row["llm_cost"], 0.2 * row["llm_calls"])
-        _equal(row["G_tau"], row["utility"] - row["probe_cost"] - row["llm_cost"])
-    metrics = {key: math.fsum(r[key] for r in rows) for key in ("G_tau", "utility", "probe_cost", "llm_calls")}
-    metrics.update(abstentions=sum(r["abstained"] for r in rows), optimal_rate=sum(r["optimal"] for r in rows)/20)
+    _check(all(row["mode"] == arm for row in rows), "arm mismatch")
+    # Keep exact metrics internal until all paired differences have been formed.
+    utilities, probes, llm_costs, payoffs = zip(*map(_exact_row, rows))
+    metrics = dict(utility=sum(utilities), probe_cost=sum(probes), llm_cost=sum(llm_costs), G_tau=sum(payoffs))
+    metrics.update(llm_calls=sum(r["llm_calls"] for r in rows), abstentions=sum(r["abstained"] for r in rows),
+                   optimal_rate=Fraction(sum(1 for r in rows if r["optimal"]), 20))
     for key, value in metrics.items():
         _equal(summary[key], value)
     hits = [r for r in rows[PHASES["S4"]] if r["optimal"] and r["llm_calls"] == 0]
-    suffix = rows[PHASES["S5"]]
-    metrics.update(S4_R0=len(hits)/3, S4_R00=sum(r["probe_cost"] == 0 for r in hits)/3,
-                   S5_cost=math.fsum(r["probe_cost"] + r["llm_cost"] for r in suffix),
-                   S5_G_tau=math.fsum(r["G_tau"] for r in suffix),
-                   cost=metrics["probe_cost"] + math.fsum(r["llm_cost"] for r in rows))
+    suffix = PHASES["S5"]
+    metrics.update(S4_R0=Fraction(len(hits), 3),
+                   S4_R00=Fraction(sum(1 for r in hits if r["probe_cost"] == 0), 3),
+                   S5_cost=sum(probes[suffix]) + sum(llm_costs[suffix]), S5_G_tau=sum(payoffs[suffix]),
+                   cost=metrics["probe_cost"] + metrics["llm_cost"])
     for field, key in (("R0", "S4_R0"), ("R00", "S4_R00"), ("C_S5", "S5_cost")):
         _equal(summary[field], metrics[key])
-    refs = summary["external_references"]
+    refs = {policy: dict(ref, G_tau=_fraction(ref["G_tau"]))
+            for policy, ref in summary["external_references"].items()}
     _check("random_legal" in refs, "missing external reference")
     return metrics, refs
+
+
+def _fork_a_deltas(result, spec):
+    def payoff(cell):
+        total = sum(g for _, _, _, g in map(_exact_row, cell["episodes"]))
+        _equal(cell["G_tau"], total)
+        return total
+
+    a, b, c, d, sham = (payoff(result[name]) for name in spec["cells"])
+    return dict(zip(FORK_A_METRICS, (c-a, sham-a, c-sham, d-c, d-c-b+a), strict=True))
 
 
 def _audit_a(result, spec):
     cells = [result[name] for name in spec["cells"]]
     for cell in cells:
         _check([r["episode_id"] for r in cell["episodes"]] == spec["ids"], "Fork A suffix")
-        _equal(cell["G_tau"], math.fsum(r["G_tau"] for r in cell["episodes"]))
-    a, b, c, d, sham = [cell["G_tau"] for cell in cells]
-    for name, expected in zip(FORK_A_METRICS, (c-a, sham-a, c-sham, d-c, d-c-b+a), strict=True):
+    for name, expected in _fork_a_deltas(result, spec).items():
         _equal(result[name], expected)
     _equal(result["delta_package"], result["delta_structure"] + result["delta_metadata"])
     for key in spec["report"]:
         _check(result[key] is any(cell[key] for cell in cells), f"aggregate {key}")
     _check(type(result["warm_start_target_contact"]) is bool, "missing warm-start flag")
+
+
+def _fork_b_snapshot(rows):
+    errors = sum(r["abstained"] or not r["passed"] for r in rows)
+    cost = sum(probe + llm for _, probe, llm, _ in map(_exact_row, rows))
+    return cost / len(rows), Fraction(errors, len(rows))
+
+
+def _fork_b_metrics(result, spec):
+    costs, rates, deltas = {}, {}, {}
+    for name in spec["snapshots"]:
+        cell = result[name]
+        costs[name], rates[name] = _fork_b_snapshot(cell["episodes"])
+        _equal(cell["mean_cost"], costs[name])
+    for source, prefix, metric in (("before", "", "delta_kappa_reg"),
+                                   ("without_asset", "asset_", "asset_cost_saving")):
+        x, y = result[source], result["after"]
+        transition = {(True, True): "both_feasible", (True, False): "became_infeasible",
+                      (False, True): "became_feasible", (False, False): "neither_feasible"}[
+                          x["kappa_feasible_at_delta"], y["kappa_feasible_at_delta"]]
+        _check(result[prefix + "feasibility_transition"] == transition, "transition")
+        if transition == "both_feasible":
+            deltas[metric] = costs[source] - costs["after"]
+            _equal(result[metric], deltas[metric])
+        else:
+            _check(result[metric] is None, "infeasible cost comparison")
+            deltas[metric] = None
+    return costs, rates, deltas
 
 
 def _audit_b(result, spec, worlds, arena):
@@ -259,27 +365,15 @@ def _audit_b(result, spec, worlds, arena):
     _check(result["intervention_active"] is (result["passive_methods_before_clear"] > 0), "asset flag")
     aliases = set()
     _equal(result["delta"], spec["delta"])
+    _, rates, _ = _fork_b_metrics(result, spec)
     for name in spec["snapshots"]:
         cell = result[name]
         rows = cell["episodes"]
         _check([r["episode_id"] for r in rows] == ids, f"Fork B world pairing in {name}")
         aliases.update((r["public_episode_id"], r["step_index"]) for r in rows)
-        errors = sum(r["abstained"] or not r["passed"] for r in rows) / len(ids)
-        _equal(cell["error_rate"], errors)
-        _check(cell["kappa_feasible_at_delta"] is (errors <= spec["delta"]), "feasibility")
-        _equal(cell["mean_cost"], math.fsum(r["probe_cost"] + r["llm_cost"] for r in rows)/len(ids))
+        _equal(cell["error_rate"], rates[name])
+        _check(cell["kappa_feasible_at_delta"] is (rates[name] <= _fraction(spec["delta"])), "feasibility")
     _check(len(aliases) == 1, "Fork B public alias/time differs")
-    for source, prefix, metric in (("before", "", "delta_kappa_reg"),
-                                   ("without_asset", "asset_", "asset_cost_saving")):
-        x, y = result[source], result["after"]
-        transition = {(True, True): "both_feasible", (True, False): "became_infeasible",
-                      (False, True): "became_feasible", (False, False): "neither_feasible"}[
-                          x["kappa_feasible_at_delta"], y["kappa_feasible_at_delta"]]
-        _check(result[prefix + "feasibility_transition"] == transition, "transition")
-        if transition == "both_feasible":
-            _equal(result[metric], x["mean_cost"] - y["mean_cost"])
-        else:
-            _check(result[metric] is None, "infeasible cost comparison")
 
 
 def _schedule(manifest, freeze):
@@ -297,24 +391,33 @@ def _schedule(manifest, freeze):
                     yield f"fork_b/{folder}", model, arena, seed, "fork_b", 9 if arena == T1 else 21
 
 
-def _audit_live_receipts(directory, provenance, physical, totals):
+def _audit_live_receipts(directory, provenance, physical, totals, *, pooled, completed):
+    from scripts.run_phase2_confirmation import fold_attempt_journal
+
+    journal = directory / "attempts.jsonl"
+    if physical or journal.exists():
+        with journal.open(encoding="utf-8") as stream:
+            folded = fold_attempt_journal(json.loads(line) for line in stream)
+        _check(folded == physical, "physical attempt journal mismatch")
+    expected_state = "released" if pooled else "returned"
     for call in physical:
         account = call["account"]
         digest = call["prompt_sha256"]
-        _check(isinstance(account, str) and account.strip() and account.lower() != "none"
+        unknown = call["outcome_unknown"]
+        valid_account = isinstance(account, str) and account.strip() and account.lower() != "none"
+        _check((valid_account if pooled else account == "")
+               and (not completed or (unknown is False and call["attempt_state"] == expected_state))
                and call["model"] == provenance["model_version"] and call["effort"] == provenance["effort"]
                and isinstance(digest, str) and len(digest) == 64 and all(c in "0123456789abcdef" for c in digest)
                and type(call["ok"]) is bool and isinstance(call["error"], str)
                and type(call["timeout"]) is bool and call["timeout"] == call["error"].startswith("timeout after ")
-               and math.isfinite(call["elapsed_sec"]) and call["elapsed_sec"] >= 0
+               and (unknown or (math.isfinite(call["elapsed_sec"]) and call["elapsed_sec"] >= 0))
                and call["failovers"] in (0, 1) and call["rate_limits"] in (0, 1), "physical call provenance")
         totals[account].update(calls=1, ok=int(call["ok"]), errors=int(not call["ok"]),
                                timeouts=int(call["timeout"]), failovers=call["failovers"],
-                               rate_limits=call["rate_limits"])
-    journal = directory / "attempts.jsonl"
-    if physical or journal.exists():
-        with journal.open(encoding="utf-8") as stream:
-            _check([json.loads(line) for line in stream] == physical, "physical attempt journal mismatch")
+                               rate_limits=call["rate_limits"], outcome_unknown=int(unknown))
+    _check(provenance["outcome_unknown_calls"] == sum(c["outcome_unknown"] for c in physical),
+           "outcome_unknown_calls disagrees with physical receipts")
 
 
 def _reconcile_live_calls(manifest, safety, totals, errors):
@@ -326,19 +429,22 @@ def _reconcile_live_calls(manifest, safety, totals, errors):
         errors.append("Missing or empty live account_pool_stats")
         return
     accounts = manifest.get("accounts")
+    # Without a pool the frozen proposer records the empty alias.
+    expected = [""] if accounts == [] else accounts
     if (not isinstance(accounts, list) or not all(isinstance(a, str) and a.strip() for a in accounts)
-            or len(accounts) != len(stats) or set(stats) != set(accounts) or not totals.keys() <= stats.keys()):
+            or len(expected) != len(stats) or set(stats) != set(expected) or not totals.keys() <= stats.keys()):
         errors.append("account_pool_stats accounts disagree with the manifest or physical receipts")
     pooled = 0
     for account, record in stats.items():
-        for field in ("calls", "ok", "errors", "timeouts", "failovers", "rate_limits"):
-            value = record.get(field) if isinstance(record, dict) else None
+        for field in ("calls", "ok", "errors", "timeouts", "failovers", "rate_limits", "outcome_unknown"):
+            default = 0 if field == "outcome_unknown" else None
+            value = record.get(field, default) if isinstance(record, dict) else None
             if type(value) is not int or value != totals[account][field]:
                 errors.append(f"account_pool_stats {account} {field} disagrees with physical receipts")
             if field == "calls" and type(value) is int:
                 pooled += value
-    if not pooled or pooled != billed:
-        errors.append(f"account_pool_stats calls ({pooled}) must match billed calls ({billed})")
+    if not pooled or pooled != physical:
+        errors.append(f"account_pool_stats calls ({pooled}) must match physical receipts ({physical})")
 
 
 def _audit(root, manifest, freeze, freeze_path):
@@ -428,8 +534,10 @@ def _audit(root, manifest, freeze, freeze_path):
             physical = [c for c in provenance["calls"] if c["physical"] is True]
             safety["physical_calls"] += len(physical)
             if manifest["mode"] == "live":
-                _audit_live_receipts(directory, provenance, physical, totals)
-                _check(len(physical) == sum(r["llm_calls"] for r in rows), "physical receipts vs billed calls")
+                _audit_live_receipts(directory, provenance, physical, totals, pooled=bool(manifest.get("accounts")),
+                                     completed=status == "completed")
+                if status == "completed":
+                    _check(len(physical) == sum(r["llm_calls"] for r in rows), "physical receipts vs billed calls")
             _check(status == "completed", f"{status} ({len(rows)}/{count} episodes)")
             _check(starts[path] == 1, f"expected one start, found {starts[path]}")
             _check(record["unit"] == path and record["episodes"] == count, "status identity or count")
@@ -512,7 +620,7 @@ def _summarize_main(manifest, freeze, main, references, integrity):
                 continue
             x = complete[s] = _factorial(arms)
             ok = abs(x["I_VH"] - (x["I_local"] + x["delta_D_lifecycle"])) <= AUDIT_TOLERANCE
-            integrity["identities"].append(dict(arena=arena, seed=s, ok=ok, **x))
+            integrity["identities"].append(dict(arena=arena, seed=s, ok=ok, **{k: float(v) for k, v in x.items()}))
             if not ok:
                 integrity["errors"].append(f"{arena} seed {s} violates the interaction identity")
         comparisons = {k: _paired({s: x[k] for s, x in complete.items()})
@@ -529,10 +637,23 @@ def _summarize_main(manifest, freeze, main, references, integrity):
 
 
 def _hierarchy(main, seeds, spec):
+    def metric(arm, key):
+        value = arm[key]
+        # Accept precomputed rates when they round-trip to a scheduled count.
+        if isinstance(value, float) and key in ("optimal_rate", "S4_R00"):
+            denominator = 20 if key == "optimal_rate" else 3
+            rate = Fraction(round(value * denominator), denominator)
+            if float(rate) == value:
+                return rate
+        return _fraction(value)
+
+    def difference(arms, x, y, key):
+        return metric(arms[x], key) - metric(arms[y], key)
+
     def differences(arena):
         def pair(x, y, key, margin=0.0):
             sample = {s: main["sol", arena, s] for s in seeds}
-            return _paired({s: a[x][key] - a[y][key] for s, a in sample.items() if x in a and y in a}, margin)
+            return _paired({s: difference(a, x, y, key) for s, a in sample.items() if x in a and y in a}, margin)
         return {
             "G_D-G_F": pair(D, F, "G_tau"), "G_L-G_F": pair(L, F, "G_tau"),
             "Opt_D-Opt_F": pair(D, F, "optimal_rate"), "Opt_L-Opt_F": pair(L, F, "optimal_rate"),
@@ -544,7 +665,7 @@ def _hierarchy(main, seeds, spec):
 
     def capability(arena):
         pairs = {s: (main["sol", arena, s], main["luna", arena, s]) for s in seeds}
-        return {k: _paired({s: (a[D][k] - a[F][k]) - (b[D][k] - b[F][k])
+        return {k: _paired({s: difference(a, D, F, k) - difference(b, D, F, k)
                             for s, (a, b) in pairs.items() if {D, F} <= a.keys() & b.keys()})
                 for k in spec["capability"]["metrics"]}
 
@@ -569,12 +690,14 @@ def _hierarchy(main, seeds, spec):
 
 
 def _fork_a(results, spec):
+    deltas = {s: _fork_a_deltas(r, spec) for s, r in results.items()}
+
     def flags(units):
         counts = {key: sum(x[key] for x in units) for key in (*spec["report"], "warm_start_target_contact")}
         return {k: dict(count=v, rate=v/len(units) if units else None) for k, v in counts.items()}
 
     def estimates(warm):
-        return {key: _paired({s: r[key] for s, r in results.items() if r["warm_start_target_contact"] is warm})
+        return {key: _paired({s: deltas[s][key] for s, r in results.items() if r["warm_start_target_contact"] is warm})
                 for key in FORK_A_METRICS}
 
     return dict(n=len(results), flags=flags(list(results.values())),
@@ -586,12 +709,17 @@ def _fork_a(results, spec):
 
 def _fork_b(results, spec):
     fields = ("intervention_active", "passive_methods_before_clear", "feasibility_transition",
-              "asset_feasibility_transition", "delta_kappa_reg", "asset_cost_saving")
+              "asset_feasibility_transition")
     per_seed = {s: {k: r[k] for k in fields} for s, r in results.items()}
+    deltas = {}
     for s, r in results.items():
-        per_seed[s]["snapshots"] = {
-            name: {key: r[name][key] for key in ("mean_cost", "error_rate", "kappa_feasible_at_delta")}
-            for name in spec["snapshots"]}
+        snapshots = per_seed[s]["snapshots"] = {}
+        costs, rates, deltas[s] = _fork_b_metrics(r, spec)
+        for name in spec["snapshots"]:
+            snapshots[name] = dict(mean_cost=float(costs[name]), error_rate=float(rates[name]),
+                                   kappa_feasible_at_delta=r[name]["kappa_feasible_at_delta"])
+        for key, diff in deltas[s].items():
+            per_seed[s][key] = float(diff) if diff is not None else None
 
     def subset(active):
         rows = {s: r for s, r in per_seed.items() if active is None or r["intervention_active"] is active}
@@ -599,7 +727,7 @@ def _fork_b(results, spec):
         for name in ("feasibility_transition", "asset_feasibility_transition"):
             stats[name] = {k: sum(r[name] == k for r in rows.values()) for k in spec["transitions"]}
         for name in ("delta_kappa_reg", "asset_cost_saving"):
-            stats[name] = _paired({s: r[name] for s, r in rows.items() if r[name] is not None})
+            stats[name] = _paired({s: deltas[s][name] for s in rows if deltas[s][name] is not None})
         return stats
 
     active = subset(True)
@@ -626,7 +754,7 @@ def analyze(root: Path, freeze_path: Path = FREEZE) -> dict:
     integrity["complete"] = (not integrity["errors"]
                              and integrity["completed_units"] == integrity["expected_units"]
                              and safety["total_episodes"] == integrity["expected_episodes"])
-    eligible = (integrity["complete"] and manifest["mode"] == "live"
+    eligible = (integrity["complete"] and manifest["mode"] == "live" and bool(manifest.get("accounts"))
                 and integrity["expected_episodes"] == freeze["total_episodes"]
                 and seeds == freeze["seeds"] and arenas == freeze["arenas"]
                 and all(manifest["models"][m] == cfg["model"] and manifest["effort"][m] == cfg["effort"]

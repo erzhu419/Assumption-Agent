@@ -1,10 +1,14 @@
 """Phase 2 protocol checks. All executed streams are offline development streams."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from copy import deepcopy
 from dataclasses import asdict
+from decimal import Decimal
+from fractions import Fraction
 from hashlib import sha256
 import json
+import multiprocessing
+import os
 from pathlib import Path
 import sys
 import threading
@@ -84,16 +88,22 @@ def test_frozen_core():
 
 
 def test_freeze_matches_batch_008():
-    source = (driver.ROOT / "workflow/03_diagnosis/batch_008_phase1g-6arm-dev-verify-and-refreeze"
-              / "attachments/RHT2D_Phase2_freeze.yaml")
-    original = yaml.safe_load(source.read_bytes())
-    copied = yaml.safe_load(driver.FREEZE.read_bytes())
-    for field in driver.PROTOCOL_FIELDS:
-        assert copied[field] == original[field]
+    raw = driver.FREEZE.read_bytes()
+    copied = yaml.safe_load(raw)
+    assert sha256(raw).hexdigest() == driver.APPROVED_FREEZE_YAML_SHA256 == (
+        "24e1ea5e68d93f2287befc1ee81efd383db010acab0479d01b43226dbf218fd0")
+    assert driver._digest({k: copied[k] for k in driver.PROTOCOL_FIELDS}) == driver.PROTOCOL_DIGEST == (
+        "7fbc719fe67c0bd0d6afb95196dbbe07b82d27e487723319a3a484e3923dc8da")
     assert copied["status"] == "reviewer_approved_protocol_not_executed"
     assert copied["review_declaration"]["phase_2_freeze"] == "approved"
     assert copied["code_commit"] == copied["review_declaration"]["reviewed_code_commit"] == COMMIT
     assert copied["total_episodes"] == 3520
+    source = (driver.ROOT / "workflow/03_diagnosis/batch_008_phase1g-6arm-dev-verify-and-refreeze"
+              / "attachments/RHT2D_Phase2_freeze.yaml")
+    if source.exists():
+        original = yaml.safe_load(source.read_bytes())
+        for field in driver.PROTOCOL_FIELDS:
+            assert copied[field] == original[field]
 
 
 def test_untracked_core_guard(monkeypatch):
@@ -183,7 +193,7 @@ def test_run_order_recovery_only_tolerates_a_torn_tail(tmp_path):
     assert path.read_bytes() == line + b"\n" and len(warnings) == 1
     path.write_bytes(line)
     assert driver._resume_journal(path, warnings) == [first]
-    driver._append(path, first)
+    driver._append_durable(path, first)
     assert rows(path) == [first, first]
     for separator in (b"\n", b"\r"):
         corrupt = line + b"\n{not json" + separator + line + b"\n"
@@ -263,8 +273,8 @@ class MockCLI(CodexCLIProposer):
     """Use the real request machinery with a deterministic offline timeout."""
 
     def _attempt(self, command, prompt, alias):
-        record = LLMResponse("", None, "mock", "low", 1, len(prompt), 0, 1, False, "timeout after 1s",
-                             "offline", sha256(prompt.encode()).hexdigest())
+        record = LLMResponse("", None, self.model, self.effort, 1, len(prompt), 0, 1, False, "timeout after 1s",
+                             alias, sha256(prompt.encode()).hexdigest())
         with self._lock:
             self.call_ledger.append(record)
         return record, True, ""
@@ -329,6 +339,266 @@ def test_paired_inference_degeneracy_ties_and_margin():
     assert result["lcb_95_one_sided"] == pytest.approx(.0295 - .0005 * 6.313751514675043)
     assert result["one_sided_lcb_strictly_positive"]
     assert result["leave_one_seed_out_means"] == pytest.approx({"101": .029, "102": .03})
+
+
+def assert_constant_contrast(result, mean):
+    assert result["mean"] == result["median"] == mean
+    assert set(result["per_seed_diffs"].values()) == set(result["leave_one_seed_out_means"].values()) == {mean}
+    assert result["sample_sd_ddof1"] == result["pop_sd_ddof0"] == 0.0
+    assert result["t_test_degenerate"] is True
+    assert result["lcb_95_one_sided"] is result["ci_95_two_sided"] is None
+    assert result["one_sided_lcb_strictly_positive"] is False
+
+
+@pytest.mark.parametrize("constant,failed,mean,steps", [
+    ("optimal", {"Opt_D-Opt_F+0.05", "Opt_L-Opt_F+0.05"}, 0.0, (False, False, False)),
+    ("hits", {"S4_R00_D-S4_R00_F"}, 1/3, (True, False, False)),
+    ("cost", {"PC_F-PC_D"}, 0.06, (True, False, False)),
+    ("capability_hits", {"S4_R00"}, 1/3, (True, True, False)),
+    ("capability_payoff", {"G_tau"}, 0.06, (True, True, False)),
+])
+def test_constant_contrasts_block_hierarchy(constant, failed, mean, steps):
+    spec = yaml.safe_load(driver.FREEZE.read_bytes())["statistics_review_spec"]
+    seeds = [f"synthetic-{i}" for i in range(8)]
+    streams = {}
+    # Include prices where float subtraction rounds both above and below 0.06.
+    prices = ((.26, .20), (.16, .10), (.36, .30), (.46, .40), (.56, .50), (.86, .80))
+    for i, seed in enumerate(seeds):
+        high, low = prices[i % len(prices)]
+        d_opt, f_opt = (18, 17 - i % 2)
+        if constant == "optimal":
+            d_opt, f_opt = (18, 19) if i < 7 else (17, 18)
+        # The default Sol contrast alternates between 1/3 - 0/3 and 3/3 - 1/3.
+        d_hits, f_hits = (1, 0) if i % 2 == 0 else (3, 1)
+        luna_d = luna_f = 0
+        if constant == "hits":
+            d_hits, f_hits = i % 3 + 1, i % 3
+            luna_f = i % 2  # Keep the capability contrast nonconstant.
+        elif constant == "capability_hits":
+            luna_d = i % 2
+        full = dict(optimal_rate=d_opt/20, S4_R00=d_hits/3, G_tau=high, probe_cost=low if constant == "cost" else 0)
+        flat = dict(optimal_rate=f_opt/20, S4_R00=f_hits/3, G_tau=0, probe_cost=high)
+        for arena in ARENAS:
+            sol = streams["sol", arena, seed] = dict.fromkeys(ARMS["sol"], flat)
+            sol["full"] = sol["full_no_diag"] = full
+            streams["luna", arena, seed] = {
+                "full": dict(S4_R00=luna_d/3, G_tau=low if constant == "capability_payoff" else 0),
+                "flat_strong": dict(S4_R00=luna_f/3, G_tau=0)}
+
+    result = analyzer._hierarchy(streams, seeds, spec)
+    json.dumps(result, allow_nan=False)
+    primary, knowledge, capability = (result[k] for k in
+                                      ("primary_T1_sol", "T1_knowledge_after_primary", "capability"))
+    assert (primary["passed"], knowledge["confirmatory_passed"], capability["confirmatory_passed"]) == steps
+    contrasts = {**primary["contrasts"], **knowledge["contrasts"], **capability["T1"]}
+    assert {k for k, c in contrasts.items() if not c["one_sided_lcb_strictly_positive"]} == failed
+    for key in failed:
+        c = contrasts[key]
+        assert c["n"] == 8
+        assert_constant_contrast(c, mean)
+        if constant == "optimal":
+            assert c["win_tie_loss"] == {"wins": 0, "ties": 8, "losses": 0}
+            assert set(c["raw_per_seed_diffs"].values()) == {-0.05}
+            assert_constant_contrast(result["TX_sol"]["contrasts"][key.removesuffix("+0.05")], -0.05)
+
+
+@pytest.mark.parametrize("last", [Fraction(21, 20), Decimal("1.001"), Decimal("1.00000000000000000001"), 1 + 1e-9])
+def test_paired_contrast_preserves_nonzero_spreads(last):
+    sample = dict(enumerate([1] * 7 + [last]))
+    result = analyzer.compute_paired_contrast(sample, sample, margin=Decimal("0.05"))
+    assert result["t_test_degenerate"] is False
+    assert result["sample_sd_ddof1"] == pytest.approx(float(last - 1) / 8**.5, rel=1e-6, abs=0)
+    assert result["pop_sd_ddof0"] > 0 and result["one_sided_lcb_strictly_positive"] is True
+    json.dumps(result, allow_nan=False)
+
+
+def test_exact_sd_survives_variance_underflow():
+    sample = dict(enumerate([0] * 7 + [Decimal("1e-200")]))
+    result = analyzer.compute_paired_contrast(sample, sample)
+    assert result["sample_sd_ddof1"] == pytest.approx(1e-200 / 8**.5, abs=0)
+    assert result["pop_sd_ddof0"] > 0 and result["t_test_degenerate"] is False
+    assert result["lcb_95_one_sided"] < 0 and result["one_sided_lcb_strictly_positive"] is False
+
+
+def test_exact_sd_survives_variance_overflow():
+    sample = {101: 0, 102: 10**180}
+    result = analyzer.compute_paired_contrast(sample, sample)
+    assert result["sample_sd_ddof1"] == pytest.approx(1e180 / 2**.5)
+    assert result["pop_sd_ddof0"] == 5e179
+    assert result["t_test_degenerate"] is False
+    json.dumps(result, allow_nan=False)
+
+
+def test_exact_ties_before_float_rounding():
+    boundary = Fraction(1, 10**12)
+    outside = boundary + Fraction(1, 10**30)
+    assert float(outside) == float(boundary) == analyzer.FLOAT_TIE_TOLERANCE
+    sample = dict(enumerate([boundary, -boundary, outside, -outside]))
+    result = analyzer.compute_paired_contrast(sample, sample)
+    assert result["win_tie_loss"] == {"wins": 1, "ties": 2, "losses": 1}
+
+
+def economic_row(probes=(), calls=0):
+    probe_cost = sum(probes, 0.0)
+    llm_cost = .2 * calls
+    return dict(utility=0, probe_cost=probe_cost, llm_calls=calls, llm_cost=llm_cost,
+                G_tau=0 - probe_cost - llm_cost)
+
+
+@pytest.mark.parametrize("field,value,error", [
+    ("probe_cost", .060001, "probe_cost .* off exact unit grid"),
+    ("utility", .001, "utility .* off exact unit grid"),
+    ("llm_calls", True, "invalid llm_calls"),
+    ("llm_calls", 1.0, "invalid llm_calls"),
+    ("llm_calls", -1, "invalid llm_calls"),
+    ("llm_cost", .21, "differs from"),
+    ("G_tau", -.25, "differs from"),
+])
+def test_exact_row_rejects_corrupt_economics(field, value, error):
+    row = economic_row([.06], calls=1)
+    row[field] = value
+    with pytest.raises(ValueError, match=error):
+        analyzer._exact_row(row)
+
+
+@pytest.fixture(params=["probe_cost", "llm_cost"])
+def constant_cost_gap(request):
+    # Alternate two ways to incur the same extra cost using the engine's float arithmetic.
+    if request.param == "probe_cost":
+        return Fraction(6, 100), [
+            (economic_row([.06]), economic_row()),
+            (economic_row([.06, .01]), economic_row([.01])),
+        ]
+    return Fraction(1, 5), [(economic_row(calls=k+1), economic_row(calls=k)) for k in (1, 2)]
+
+
+def test_trace_cost_drift_blocks_hierarchy(tmp_path, constant_cost_gap):
+    gap, pairs = constant_cost_gap
+    spec = yaml.safe_load(driver.FREEZE.read_bytes())["statistics_review_spec"]
+    seeds = list(range(101, 109))
+    streams = defaultdict(dict)
+    for i, seed in enumerate(seeds):
+        expensive, cheap = pairs[i % 2]
+        sol = streams["sol", analyzer.T1, seed]
+        for arm in ARMS["sol"]:
+            full = arm in ("full", "full_no_diag")
+            hits = 1 + i % 2 if full else 0
+            episodes = [dict(economic_row(), episode_id=eid, mode=arm, optimal=12 <= j < 12 + hits,
+                             abstained=False, D_tau=0) for j, eid in enumerate(analyzer.MAIN_EPISODES)]
+            episodes[15].update(cheap if full else expensive)
+            summary = driver._summarize(episodes)
+            summary.update(driver._s4_rates(episodes[12:15]), C_S5=summary["cost"],
+                           external_references={"random_legal": {"G_tau": 0}})
+            driver.write_json_atomic(tmp_path / "summary.json", dict(mode=arm, seed=seed, summary=summary))
+            trace = tmp_path / "trace.jsonl"
+            trace.write_text("".join(json.dumps(r) + "\n" for r in episodes), encoding="utf-8")
+            sol[arm], _ = analyzer._main_metrics(tmp_path, rows(trace), seed, arm)
+        streams["luna", analyzer.T1, seed] = dict.fromkeys(ARMS["luna"], sol["flat_strong"])
+
+    result = analyzer._hierarchy(streams, seeds, spec)
+    primary, knowledge = result["primary_T1_sol"], result["T1_knowledge_after_primary"]
+    assert primary["all_T1_sol_complete"]
+    assert primary["passed"] is False
+    assert knowledge["confirmatory_passed"] is False
+    assert result["capability"]["confirmatory_passed"] is False
+    assert primary["contrasts"]["Opt_D-Opt_F+0.05"]["one_sided_lcb_strictly_positive"]
+    assert knowledge["contrasts"]["S4_R00_D-S4_R00_F"]["one_sided_lcb_strictly_positive"]
+    probe_gap = gap if gap == Fraction(6, 100) else 0
+    pc = knowledge["contrasts"]["PC_F-PC_D"]
+    assert pc["n"] == len(seeds)
+    assert_constant_contrast(pc, float(probe_gap))
+    for key in ("G_D-G_F", "G_L-G_F"):
+        assert primary["contrasts"][key]["n"] == len(seeds)
+        assert_constant_contrast(primary["contrasts"][key], float(gap))
+    assert_constant_contrast(result["capability"]["T1"]["G_tau"], float(gap))
+    for seed in seeds:
+        sol = streams["sol", analyzer.T1, seed]
+        for key, expected in (("probe_cost", probe_gap), ("llm_cost", gap - probe_gap),
+                              ("cost", gap), ("S5_cost", gap), ("S5_G_tau", -gap)):
+            assert sol["flat_strong"][key] - sol["full"][key] == expected
+
+
+def test_exact_stream_totals_and_factorial_contrasts(tmp_path):
+    freeze = yaml.safe_load(driver.FREEZE.read_bytes())
+    main, refs = {}, {}
+    for seed, high, low in ((101, .26, .20), (102, .56, .50)):
+        arms = main["sol", analyzer.T1, seed] = {}
+        main["luna", analyzer.T1, seed] = {}
+        for arm in ("full", "flat_base"):
+            price = high if arm == "full" else low
+            episodes = [dict(episode_id=eid, mode=arm, optimal=i < 17, abstained=False,
+                             G_tau=0, utility=0, probe_cost=0, llm_cost=0, llm_calls=0)
+                        for i, eid in enumerate(analyzer.MAIN_EPISODES)]
+            episodes[12].update(llm_calls=1, llm_cost=.2, G_tau=-.2)
+            episodes[13].update(probe_cost=.01, G_tau=-.01)
+            episodes[15].update(utility=.21, G_tau=.21)
+            episodes[16].update(probe_cost=price, utility=2*price, G_tau=price)
+            summary = dict(episodes=20, optimal_rate=.85, abstentions=0, G_tau=price, utility=.21 + 2*price,
+                           probe_cost=price + .01, llm_cost=.2, llm_calls=1, R0=2/3, R00=1/3, C_S5=price,
+                           external_references={"random_legal": {"G_tau": low}, "mirror": {"G_tau": low}})
+            driver.write_json_atomic(tmp_path / "summary.json", dict(mode=arm, seed=seed, summary=summary))
+            metrics, refs[seed] = analyzer._main_metrics(tmp_path, episodes, seed, arm)
+            assert metrics["optimal_rate"] == Fraction(17, 20)
+            assert metrics["S4_R0"] == Fraction(2, 3) and metrics["S4_R00"] == Fraction(1, 3)
+            assert metrics["G_tau"] == metrics["S5_cost"] == Fraction(str(price))
+            assert metrics["cost"] == metrics["S5_G_tau"] == Fraction(str(price)) + Fraction(21, 100)
+            assert all(ref["G_tau"] == Fraction(str(low)) for ref in refs[seed].values())
+            arms[arm] = metrics
+        for arm in ARMS["sol"]:
+            arms.setdefault(arm, arms["flat_base"])
+    manifest = dict(arenas=[analyzer.T1], seeds=[101, 102])
+    audit = dict(identities=[], errors=[])
+    tables = analyzer._summarize_main(manifest, freeze, main, {analyzer.T1: refs}, audit)
+    json.dumps([tables, audit], allow_nan=False)
+    factorial = tables[2][analyzer.T1]
+    for name in ("I_VH", "delta_D_lifecycle", "delta_D_suffix", "G_D-G_H", "G_D-random_legal"):
+        assert_constant_contrast(factorial[name], .06)
+    assert_constant_contrast(factorial["I_U"], .12)
+    assert_constant_contrast(factorial["I_cost_savings"], -.06)
+    assert_constant_contrast(factorial["phi_V"], .03)
+
+
+def test_fork_differences_use_episode_prices(constant_cost_gap):
+    gap, pairs = constant_cost_gap
+    freeze = yaml.safe_load(driver.FREEZE.read_bytes())
+    diagonal, held_out = {}, {}
+    for seed, (expensive, cheap) in enumerate(pairs, 101):
+        flags = dict.fromkeys(FLAGS, False)
+        result = diagonal[seed] = dict(flags, warm_start_target_contact=False)
+        for cell in CELLS:
+            row = cheap if cell == "F_10" else expensive
+            result[cell] = dict(flags, episodes=[row] + [economic_row()] * 4, G_tau=row["G_tau"])
+        result["delta_package"] = result["F_10"]["G_tau"] - result["F_00"]["G_tau"]
+        held_out[seed] = dict(intervention_active=True, passive_methods_before_clear=1,
+                              feasibility_transition="both_feasible", asset_feasibility_transition="both_feasible")
+        for name in freeze["fork_B_review_spec"]["snapshots"]:
+            row = cheap if name == "after" else expensive
+            episodes = [dict(r, abstained=False, passed=True) for r in (row, economic_row(), economic_row())]
+            held_out[seed][name] = dict(episodes=episodes, kappa_feasible_at_delta=True,
+                                        mean_cost=(row["probe_cost"] + row["llm_cost"]) / 3)
+        for key, source in (("delta_kappa_reg", "before"), ("asset_cost_saving", "without_asset")):
+            held_out[seed][key] = held_out[seed][source]["mean_cost"] - held_out[seed]["after"]["mean_cost"]
+    a = analyzer._fork_a(diagonal, freeze["fork_A"])
+    b = analyzer._fork_b(held_out, freeze["fork_B_review_spec"])
+    json.dumps([a, b], allow_nan=False)
+    assert_constant_contrast(a["cold_start"]["delta_package"], float(gap))
+    assert_constant_contrast(a["cold_start"]["I_TP"], -float(gap))
+    expected_mean = Fraction(7, 300) if gap == Fraction(6, 100) else Fraction(1, 5)
+    for name in ("before", "without_asset"):
+        assert b["per_seed"][102]["snapshots"][name]["mean_cost"] == float(expected_mean)
+    for key in ("delta_kappa_reg", "asset_cost_saving"):
+        assert_constant_contrast(b["all"][key], float(gap / 3))
+        assert_constant_contrast(b["active"][key], float(gap / 3))
+
+    diagonal[101]["F_10"]["G_tau"] += .01
+    with pytest.raises(ValueError, match="differs from"):
+        analyzer._fork_a(diagonal, freeze["fork_A"])
+    for field in ("mean_cost", "delta_kappa_reg", "asset_cost_saving"):
+        corrupted = deepcopy(held_out)
+        target = corrupted[101]["after"] if field == "mean_cost" else corrupted[101]
+        target[field] += .01
+        with pytest.raises(ValueError, match="differs from"):
+            analyzer._fork_b(corrupted, freeze["fork_B_review_spec"])
 
 
 def test_hierarchy_propagates_a_failed_gate():
@@ -520,10 +790,9 @@ def test_scripted_matrix_analysis_and_resume(tmp_path, monkeypatch):
 
 def test_offline_timeouts_partial_failure_and_resume_only_pending_fork(tmp_path, monkeypatch):
     root = tmp_path / "run"
-    args = ["--mode", "scripted", "--stage", "sol_main_and_forks", "--seeds", "101",
+    args = ["--mode", "live", "--accounts", "none", "--stage", "sol_main_and_forks", "--seeds", "101",
             "--arenas", "hyper_proto", "--output-dir", str(root), "--quiet", "--max-workers", "1"]
     monkeypatch.setattr(CodexCLIProposer, "_attempt", MockCLI._attempt)
-    monkeypatch.setattr(driver, "_proposer", lambda config, tag, pool: driver._RecordingProposer())
     original = RHT2DEngine.run_episode
     submit = driver._Run.submit_forks
 
@@ -544,7 +813,7 @@ def test_offline_timeouts_partial_failure_and_resume_only_pending_fork(tmp_path,
     status = read(failed / "status.json")
     assert status["status"] == "incomplete_error" and "simulated unit error" in status["traceback"]
     assert [r["episode_id"] for r in rows(failed / "trace.jsonl")] == ["ep_00"]
-    assert read(failed / "provenance.json")["calls"] == rows(failed / "attempts.jsonl")
+    assert read(failed / "provenance.json")["calls"] == driver.fold_attempt_journal(rows(failed / "attempts.jsonl"))
     a, b = (root / fork / "hyper_proto/seed_101" for fork in ("fork_a", "fork_b"))
     assert a.exists() and not b.exists()
     monkeypatch.setattr(driver._Run, "submit_forks", submit)
@@ -553,8 +822,8 @@ def test_offline_timeouts_partial_failure_and_resume_only_pending_fork(tmp_path,
     resumed = driver.main(args)
     assert resumed["executed_episodes"] == 9 and resumed["skipped_incomplete"] == 1
     assert read(failed / "status.json") == status
-    expected = sum(len(rows(path)) for path in root.rglob("attempts.jsonl"))
-    assert read(root / "account_pool_stats.json")["offline"]["calls"] == expected
+    expected = sum(r["phase"] == "started" for path in root.rglob("attempts.jsonl") for r in rows(path))
+    assert read(root / "account_pool_stats.json")[""]["calls"] == expected
     for path, names in ((main / "full", ()), (a, CELLS), (b, ("before", "after", "without_asset"))):
         if names:
             report = read(path / "result.json")
@@ -564,10 +833,11 @@ def test_offline_timeouts_partial_failure_and_resume_only_pending_fork(tmp_path,
         verify_unit(path, cells)
         log = read(path / "provenance.json")
         assert log["physical_calls"] == len(log["calls"]) > 0
-        assert rows(path / "attempts.jsonl") == log["calls"]
+        assert driver.fold_attempt_journal(rows(path / "attempts.jsonl")) == log["calls"]
         for call in log["calls"]:
-            assert call["model"] == "mock" and call["effort"] == "low"
-            assert call["account"] == "offline" and len(call["prompt_sha256"]) == 64
+            assert call["attempt_state"] == "returned" and call["outcome_unknown"] is False
+            assert call["model"] == "gpt-6.2-sol" and call["effort"] == "low"
+            assert call["account"] == "" and len(call["prompt_sha256"]) == 64
             assert call["timeout"] and call["error"] == "timeout after 1s"
             assert call["elapsed_sec"] == 1
 
@@ -577,6 +847,102 @@ def test_offline_timeouts_partial_failure_and_resume_only_pending_fork(tmp_path,
     assert read(b / "status.json")["status"] == "incomplete_error"
 
 
+def test_completed_nonpooled_live_receipts(tmp_path, monkeypatch):
+    monkeypatch.setattr(CodexCLIProposer, "_attempt", MockCLI._attempt)
+    run = driver.main(["--mode", "live", "--accounts", "none", "--stage", "luna_contrast", "--seeds", "101",
+                       "--arenas", "hyper_proto", "--output-dir", str(tmp_path), "--quiet"])
+    assert run["completed"] == 3
+    report = analyzer.analyze(tmp_path)
+    assert report["integrity"]["complete"], report["integrity"]["errors"]
+    assert report["safety"]["physical_calls"] == report["safety"]["account_pool_stats"][""]["timeouts"] > 0
+
+
+def _offline_pool(monkeypatch):
+    pool_init = driver._RecordingPool.__init__
+
+    def offline_init(self, *args, **kwargs):
+        pool_init(self, *args, **kwargs, verify_auth=False, cooldown_sec=0)
+
+    monkeypatch.setattr(driver._RecordingPool, "__init__", offline_init)
+
+
+def _crash_pooled_worker(args, phase):
+    def crash(*args, **kwargs):
+        os._exit(73)  # Bypass both the pool release and unit finalization.
+
+    with pytest.MonkeyPatch.context() as patch:
+        _offline_pool(patch)
+        patch.setattr(CodexCLIProposer, "_attempt", crash if phase == "started" else MockCLI._attempt)
+        if phase == "returned":
+            patch.setattr(driver._RecordingPool, "release", crash)
+        driver.main(args)
+
+
+@pytest.mark.parametrize("phase", ["started", "returned"], ids=["mid-call", "timeout-before-release"])
+def test_pooled_crash_recovers_one_attempt_without_retry(tmp_path, monkeypatch, phase):
+    root = tmp_path / "run"
+    args = ["--mode", "live", "--stage", "luna_contrast", "--seeds", "101", "--arenas", "hyper_proto",
+            "--accounts", "a,b", "--accounts-root", str(tmp_path), "--max-workers", "1",
+            "--output-dir", str(root), "--quiet"]
+    monkeypatch.setenv("TMPDIR", str(tmp_path))  # Keep the interrupted schema file inside the fixture.
+    worker = multiprocessing.get_context("spawn").Process(target=_crash_pooled_worker, args=(args, phase))
+    worker.start()
+    worker.join(30)
+    if worker.is_alive():
+        worker.kill()
+        worker.join()
+    assert worker.exitcode == 73
+
+    start, = rows(root / "run_order.jsonl")
+    unit = root / start["unit"]
+    assert start["event"] == "started" and read(unit / "status.json")["status"] == "running"
+    assert not (unit / "provenance.json").exists()
+    events = rows(unit / "attempts.jsonl")
+    unknown = phase == "started"
+    assert [e["phase"] for e in events] == (["started"] if unknown else ["started", "returned"])
+    first = events[0]
+    assert first["account"] == "a" and first["physical"] is True
+    assert len(first["attempt_id"]) == 32 and len(first["prompt_sha256"]) == 64
+    assert all(e["attempt_id"] == first["attempt_id"] for e in events)
+
+    # Run the normal resume checks, omitting unrelated streams that never started.
+    plan = driver._Run._plan
+
+    def resume_only_interrupted(run):
+        _, streams, _ = plan(run)
+        return [], [entry for entry in streams if entry[0].path == unit], []
+
+    _offline_pool(monkeypatch)
+    monkeypatch.setattr(driver._Run, "_plan", resume_only_interrupted)
+    resumed = driver.main(args)
+    assert resumed["skipped_incomplete"] == 1 and resumed["executed_episodes"] == 0
+    assert read(unit / "status.json")["status"] == "incomplete_error"
+    assert [r["event"] for r in rows(root / "run_order.jsonl")] == ["started", "skipped_incomplete"]
+    assert rows(unit / "attempts.jsonl") == events
+    provenance = read(unit / "provenance.json")
+    assert provenance["physical_calls"] == 1 and provenance["outcome_unknown_calls"] == int(unknown)
+    call, = provenance["calls"]
+    for key in ("attempt_id", "account", "model", "effort", "episode_id", "method", "prompt_sha256", "started_at_utc"):
+        assert call[key] == first[key]
+    assert call["physical"] is True and call["ok"] is False and call["outcome_unknown"] is unknown
+    assert call["failovers"] == call["rate_limits"] == 0
+    if unknown:
+        assert call["attempt_state"] == "started_only" and call["timeout"] is False
+        assert call["error"] == "outcome_unknown: process interrupted during physical call"
+        assert call["elapsed_sec"] is call["latency_sec"] is call["estimated_tokens"] is None
+    else:
+        assert call["attempt_state"] == "returned" and call["timeout"] is True
+        assert call["error"] == "timeout after 1s" and call["elapsed_sec"] == call["latency_sec"] == 1
+        assert call["estimated_tokens"] == events[1]["estimated_tokens"] > 0
+    stats = read(root / "account_pool_stats.json")
+    assert stats["a"]["calls"] == stats["a"]["errors"] == 1 and stats["b"]["calls"] == 0
+    assert stats["a"]["outcome_unknown"] == int(unknown) and stats["a"]["timeouts"] == int(not unknown)
+    assert stats["a"]["ok"] == stats["a"]["failovers"] == stats["a"]["rate_limits"] == 0
+    audit = analyzer.analyze(root)
+    assert not audit["integrity"]["complete"] and audit["safety"]["physical_calls"] == 1
+    assert not any("account_pool_stats" in error for error in audit["integrity"]["errors"])
+
+
 @pytest.fixture
 def offline_pooled_run(tmp_path, monkeypatch):
     """Use the live accounting path with offline responses and no account access."""
@@ -584,12 +950,8 @@ def offline_pooled_run(tmp_path, monkeypatch):
     args = ["--mode", "live", "--stage", "sol_main_and_forks", "--seeds", "101", "--arenas", "hyper_proto",
             "--accounts", "a,b", "--accounts-root", str(tmp_path), "--max-workers", "1",
             "--output-dir", str(root), "--quiet"]
-    pool_init = driver._RecordingPool.__init__
     stats_path = root / "account_pool_stats.json"
     attempts = []
-
-    def offline_init(self, *args, **kwargs):
-        pool_init(self, *args, **kwargs, verify_auth=False, cooldown_sec=0)
 
     def offline_attempt(self, command, prompt, alias):
         # Only the first process failure should trigger a real account failover.
@@ -601,7 +963,7 @@ def offline_pooled_run(tmp_path, monkeypatch):
             self.call_ledger.append(response)
         return response, bool(error), error
 
-    monkeypatch.setattr(driver._RecordingPool, "__init__", offline_init)
+    _offline_pool(monkeypatch)
     monkeypatch.setattr(CodexCLIProposer, "_attempt", offline_attempt)
     write = driver.write_json_atomic
     before_commit = []
@@ -609,7 +971,11 @@ def offline_pooled_run(tmp_path, monkeypatch):
     def inspect_commit(path, value):
         if path.name == "status.json" and value["status"] == "completed":
             calls = read(path.parent / "provenance.json")["calls"]
-            assert calls == rows(path.parent / "attempts.jsonl")
+            events = rows(path.parent / "attempts.jsonl")
+            assert calls == driver.fold_attempt_journal(events)
+            assert [e["phase"] for e in events] == ["started", "returned", "released"] * len(calls)
+            assert len({e["attempt_id"] for e in events}) == len(calls)
+            assert all(c["attempt_state"] == "released" and c["outcome_unknown"] is False for c in calls)
             assert len(calls) == value["physical_calls"] == value["llm_calls"]
             before_commit.append(read(stats_path))
         write(path, value)
@@ -625,6 +991,14 @@ def offline_pooled_run(tmp_path, monkeypatch):
 
 def test_pooled_receipts_recover_from_crash_after_status(offline_pooled_run):
     run = offline_pooled_run
+    # Stateless workers can finish in the opposite order to their first writes.
+    unit = run.root / "main/sol/hyper_proto/seed_101/flat_base"
+    events = rows(unit / "attempts.jsonl")
+    interleaved = [events[0], *events[3:6], *events[1:3]]
+    assert driver.fold_attempt_journal(interleaved) == read(unit / "provenance.json")["calls"][:2]
+    with pytest.raises(ValueError, match="attempt journal"):
+        driver.fold_attempt_journal([events[0], events[2]])
+
     calls = [call for path in run.root.rglob("provenance.json") for call in read(path)["calls"]]
     attempts = run.attempts
     assert len(calls) == len(attempts) > 2
@@ -636,6 +1010,7 @@ def test_pooled_receipts_recover_from_crash_after_status(offline_pooled_run):
         assert data["calls"] == data["live"]["calls"] == len(receipts) == attempts.count(alias)
         assert data["ok"] == data["live"]["ok"] == sum(c["ok"] for c in receipts)
         assert data["errors"] == len(receipts) - data["ok"]
+        assert data["outcome_unknown"] == 0
         assert data["timeouts"] == sum(c["timeout"] for c in receipts)
         assert data["failovers"] == data["live"]["failovers"] == sum(c["failovers"] for c in receipts)
 
@@ -668,13 +1043,18 @@ def test_live_analyzer_rejects_receipt_and_account_discrepancies(offline_pooled_
     write(root / "manifest.json", manifest)
     write(stats_path, {})
     rejected("account_pool_stats")
-    for field in ("calls", "ok", "errors", "timeouts", "failovers", "rate_limits"):
+    for field in ("calls", "ok", "errors", "timeouts", "failovers", "rate_limits", "outcome_unknown"):
         changed = deepcopy(run.stats)
         changed["a"][field] += 1
         if field == "calls":
             changed["b"][field] -= 1  # The global count alone still agrees.
         write(stats_path, changed)
         rejected(f"account_pool_stats a {field}")
+    legacy = deepcopy(run.stats)
+    for data in legacy.values():
+        del data["outcome_unknown"]
+    write(stats_path, legacy)
+    assert analyzer.analyze(root)["integrity"]["complete"]
     write(stats_path, run.stats)
 
     fork = root / "fork_b/hyper_proto/seed_101"
@@ -682,6 +1062,13 @@ def test_live_analyzer_rejects_receipt_and_account_discrepancies(offline_pooled_
     original = journal.read_bytes()
     journal.write_bytes(b"")
     rejected("attempt journal mismatch")
+    # A matching folded receipt is still incomplete if the pool never released it.
+    provenance = fork / "provenance.json"
+    original_provenance = read(provenance)
+    journal.write_bytes(b"".join(original.splitlines(keepends=True)[:-1]))
+    write(provenance, dict(original_provenance, calls=driver.fold_attempt_journal(rows(journal))))
+    rejected("physical call provenance")
+    write(provenance, original_provenance)
     journal.write_bytes(original)
     trace = fork / "trace.jsonl"
     original = trace.read_bytes()
@@ -710,7 +1097,7 @@ def test_interrupted_attempts_recovered_before_marking_incomplete(offline_pooled
     driver.write_json_atomic(run.stats_path, {})
     resumed = driver.main(run.args)
     assert resumed["skipped_incomplete"] == 1 and resumed["executed_episodes"] == 0
-    assert read(provenance)["calls"] == rows(interrupted / "attempts.jsonl")
+    assert read(provenance)["calls"] == driver.fold_attempt_journal(rows(interrupted / "attempts.jsonl"))
     assert read(interrupted / "status.json")["status"] == "incomplete_error"
     assert not analyzer.analyze(run.root)["integrity"]["complete"]
     for alias, data in read(run.stats_path).items():

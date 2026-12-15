@@ -28,6 +28,7 @@ import sys
 import tempfile
 import threading
 import traceback
+import uuid
 
 import yaml
 
@@ -104,9 +105,9 @@ def write_json_atomic(path: Path, value):
     _write_atomic(path, (json.dumps(value, ensure_ascii=False, allow_nan=False, indent=2) + "\n").encode())
 
 
-def _append(path, value):
+def _append_durable(path, record):
     with path.open("a", encoding="utf-8") as stream:
-        stream.write(json.dumps(value, ensure_ascii=False, allow_nan=False) + "\n")
+        stream.write(json.dumps(record, ensure_ascii=False, allow_nan=False) + "\n")
         stream.flush()
         os.fsync(stream.fileno())
 
@@ -384,35 +385,78 @@ _current_unit = ContextVar("current_unit", default=None)
 _current_attempt = ContextVar("current_attempt")
 
 
-def _journal_attempt(call, *, failed_over=False, rate_limited=False):
-    unit = _current_unit.get()
-    receipt = dict(**_current_attempt.get(), **asdict(call), physical=True, elapsed_sec=call.latency_sec,
-                   timeout=call.error.startswith("timeout after "), estimated_tokens=call.estimated_tokens,
-                   failovers=int(failed_over), rate_limits=int(rate_limited))
+def _journal_attempt(unit, **event):
     with unit.lock:
-        _append(unit.path / "attempts.jsonl", receipt)
+        _append_durable(unit.path / "attempts.jsonl", event)
+
+
+def fold_attempt_journal(events):
+    """Fold interleaved worker events into one receipt per attempt in start order."""
+    calls = {}
+    for event in events:
+        attempt_id, phase = event["attempt_id"], event["phase"]
+        call = calls.get(attempt_id)
+        if phase == "started" and call is None:
+            calls[attempt_id] = dict(event)
+        elif phase == "returned" and call and call["phase"] == "started":
+            shared = (call.keys() & event.keys()) - {"phase"}
+            if any(call[key] != event[key] for key in shared):
+                raise ValueError(f"Invalid attempt journal identity for {attempt_id}")
+            call.update(event)
+        elif (phase == "released" and call and call["phase"] == "returned"
+              and call["account"] == event["account"]):
+            call.update(phase=phase, released_at_utc=event["released_at_utc"],
+                        failovers=event["failovers"], rate_limits=event["rate_limits"])
+        else:
+            raise ValueError(f"Invalid attempt journal phase {phase} for {attempt_id}")
+
+    for call in calls.values():
+        phase = call.pop("phase")
+        if phase == "started":
+            call.update(physical=True, attempt_state="started_only", outcome_unknown=True, ok=False,
+                        timeout=False, error="outcome_unknown: process interrupted during physical call",
+                        elapsed_sec=None, latency_sec=None, estimated_tokens=None, failovers=0, rate_limits=0)
+        else:
+            call.update(attempt_state=phase, outcome_unknown=False)
+    return list(calls.values())
+
+
+def _attempt_counts(calls):
+    return dict(physical_calls=sum(1 for call in calls if call.get("physical")),
+                outcome_unknown_calls=sum(1 for call in calls if call.get("outcome_unknown")))
 
 
 class _RecordingPool(CodexAccountPool):
     def release(self, alias, **outcome):
         # The frozen proposer decides whether to fail over only after _attempt returns.
         try:
-            pending = _current_attempt.get({}).pop("pending", None)
-            if pending is not None:
-                _journal_attempt(pending, failed_over=outcome.get("failed_over", False),
-                                 rate_limited=outcome.get("rate_limited", False))
+            attempt_id = _current_attempt.get({}).pop("last_attempt_id", None)
+            unit = _current_unit.get()
+            if attempt_id is not None and unit is not None:
+                _journal_attempt(unit, attempt_id=attempt_id, phase="released", released_at_utc=_utc(),
+                                 account=alias, failovers=int(outcome.get("failed_over", False)),
+                                 rate_limits=int(outcome.get("rate_limited", False)))
         finally:
             super().release(alias, **outcome)
 
 
 class _RecordingProposer(CodexCLIProposer):
     def _attempt(self, command, prompt, alias):
+        unit = _current_unit.get()
+        if unit is None:
+            return super()._attempt(command, prompt, alias)
+        attempt = _current_attempt.get()
+        attempt_id = attempt["attempt_id"] = uuid.uuid4().hex
+        context = dict(attempt["context"], attempt_id=attempt_id, physical=True)
+        _journal_attempt(unit, **context, phase="started", started_at_utc=_utc(), account=alias,
+                         model=self.model, effort=self.effort, prompt_sha256=_sha(prompt.encode("utf-8")))
         result = super()._attempt(command, prompt, alias)
-        if _current_unit.get() is not None:
-            if isinstance(self.account_pool, _RecordingPool):
-                _current_attempt.get()["pending"] = result[0]
-            else:
-                _journal_attempt(result[0])
+        call = result[0]
+        _journal_attempt(unit, **context, phase="returned", returned_at_utc=_utc(), **asdict(call),
+                         elapsed_sec=call.latency_sec, timeout=call.error.startswith("timeout after "),
+                         estimated_tokens=call.estimated_tokens, failovers=0, rate_limits=0)
+        if isinstance(self.account_pool, _RecordingPool):
+            attempt["last_attempt_id"] = attempt_id
         return result
 
 
@@ -436,7 +480,7 @@ class _RecordingEngine(RHT2DEngine):
         if unit is None:
             return super()._propose(w, method, **context)
         info = dict(self._identity(w.eid), method=method)
-        token = _current_attempt.set(info)
+        token = _current_attempt.set({"context": info})
         billed = w.row["llm_calls"]
         try:
             return super()._propose(w, method, **context)
@@ -484,18 +528,14 @@ class _Unit:
             self.status = _read(self.status_path)
         state = self.status.get("status")
         if state not in ("completed", "incomplete_error"):
-            if not (self.path / "provenance.json").exists():
-                self.run.recover_provenance(self.path)
-            self.status.update(unit=self.key, status="incomplete_error", finished_at_utc=_utc(),
-                               error="Interrupted or missing unit status. No retry permitted.")
-            write_json_atomic(self.status_path, self.status)
+            self.status = self.run.recover_provenance(self.path)
         event = "skipped_completed" if state == "completed" else "skipped_incomplete"
         self.run.event(self, event)
         return True
 
     def record(self, row, programs):
         with self.lock:
-            _append(self.path / "trace.jsonl", row)
+            _append_durable(self.path / "trace.jsonl", row)
             self.rows.append(row)
             ids = list(dict.fromkeys(r["code_digest"] for r in row["receipts"]))
             mapping = self.digests if self.kind == "main" else self.digests.setdefault(row["cell"], {})
@@ -534,9 +574,8 @@ class _Unit:
         journal = self.path / "attempts.jsonl"
         if journal.exists():
             with journal.open(encoding="utf-8") as stream:
-                self.calls.extend(json.loads(line) for line in stream)
-        counts = dict(llm_calls=sum(r["llm_calls"] for r in self.rows),
-                      physical_calls=sum(c["physical"] for c in self.calls))
+                self.calls.extend(fold_attempt_journal(json.loads(line) for line in stream))
+        counts = dict(llm_calls=sum(r["llm_calls"] for r in self.rows), **_attempt_counts(self.calls))
         provenance = dict(unit=self.key, model_version=self.model, effort=self.effort, calls=self.calls,
                           program_digests=self.digests, programs_by_digest=self.programs, **counts)
         # A failed provenance write must leave the unit running for recovery.
@@ -547,6 +586,9 @@ class _Unit:
                 _write_atomic(self.path / "trace.jsonl", b"".join(
                     (json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n").encode() for row in self.rows))
             if not self.errors:
+                expected_state = "released" if self.run.pool else "returned"
+                if any(c["physical"] and c["attempt_state"] != expected_state for c in self.calls):
+                    raise RuntimeError("Unfinished physical attempt")
                 if counts["llm_calls"] != len(self.calls):
                     raise RuntimeError("Call provenance does not match billed attempts")
                 if self.kind == "main":
@@ -686,14 +728,22 @@ class _Run:
 
     def recover_provenance(self, directory):
         key = directory.relative_to(self.root)
-        tag = key.parts[1] if key.parts[0] == "main" else "sol"
-        journal = directory / "attempts.jsonl"
-        calls = _resume_journal(journal, self.warnings) if journal.exists() else []
-        # An interrupted episode can have physical attempts but no settled trace.
-        write_json_atomic(directory / "provenance.json", dict(
-            unit=str(key), model_version=self.config["models"][tag], effort=self.config["effort"][tag],
-            recovered=True, calls=calls, physical_calls=len(calls), llm_calls=None,
-            program_digests={}, programs_by_digest={}))
+        provenance = directory / "provenance.json"
+        if not provenance.exists():
+            tag = key.parts[1] if key.parts[0] == "main" else "sol"
+            journal = directory / "attempts.jsonl"
+            calls = fold_attempt_journal(_resume_journal(journal, self.warnings)) if journal.exists() else []
+            # An interrupted episode can have physical attempts but no settled trace.
+            write_json_atomic(provenance, dict(
+                unit=str(key), model_version=self.config["models"][tag], effort=self.config["effort"][tag],
+                recovered=True, calls=calls, llm_calls=None, **_attempt_counts(calls),
+                program_digests={}, programs_by_digest={}))
+        status_path = directory / "status.json"
+        status = _read(status_path) if status_path.exists() else {}
+        status.update(unit=str(key), status="incomplete_error", finished_at_utc=_utc(),
+                      error="Interrupted or missing unit status. No retry permitted.")
+        write_json_atomic(status_path, status)
+        return status
 
     def _save_pool_stats(self, finished=None):
         # Rebuild from disk on resume and finalization. Between these boundaries
@@ -709,7 +759,8 @@ class _Run:
                 if call["physical"]:
                     self.totals[call["account"]].update(
                         calls=1, ok=int(call["ok"]), errors=int(not call["ok"]), timeouts=int(call["timeout"]),
-                        failovers=call["failovers"], rate_limits=call["rate_limits"])
+                        failovers=call["failovers"], rate_limits=call["rate_limits"],
+                        outcome_unknown=int(call.get("outcome_unknown", False)))
 
         # Pool acquisitions include in-flight work. Keep those observations
         # separate from the durable counts so a stale snapshot cannot erase calls.
@@ -722,15 +773,15 @@ class _Run:
             observed["in_flight"] = current.get("in_flight", 0)
             observed["max_in_flight"] = max(current.get("max_in_flight", 0), previous.get("max_in_flight", 0))
             stats[account] = {k: self.totals[account][k] for k in
-                              ("calls", "ok", "errors", "timeouts", "failovers", "rate_limits")}
+                              ("calls", "ok", "errors", "timeouts", "failovers", "rate_limits", "outcome_unknown")}
             stats[account].update(in_flight=observed["in_flight"], max_in_flight=observed["max_in_flight"],
                                   live=observed)
         write_json_atomic(self.stats_path, stats)
 
     def event(self, unit, event):
         with self.lock:
-            _append(self.root / "run_order.jsonl", dict(unit=unit.key, event=event, timestamp_utc=_utc(),
-                                                       stage=self.args.stage))
+            _append_durable(self.root / "run_order.jsonl", dict(unit=unit.key, event=event, timestamp_utc=_utc(),
+                                                               stage=self.args.stage))
             self.counts[event] += 1
             if event in ("completed", "incomplete_error"):
                 self.counts["executed_episodes"] += unit.status["episodes"]
