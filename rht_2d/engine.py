@@ -272,6 +272,15 @@ class _Window:
     def parameters(self) -> tuple[int, float]:
         return self.view.action_budget, float(min(self.view.probe_budget, self.view.task_view.probe_budget))
 
+    def decoder_parameters(self, raw: dict) -> tuple:
+        """Fit, identify and transfer the same decoder even for equivalent offsets."""
+        params = self.semantics.decoder_parameters(raw)
+        if params and isinstance(self.semantics, SetArenaSemantics):
+            channel, offset = params
+            count = comb(len(self.view.available_actions), 2)
+            return (channel, offset % count) if count else ()
+        return params
+
     @property
     def has_passive_structure(self) -> bool:
         return self.semantics.has_passive_structure(self.view, self.features)
@@ -807,7 +816,9 @@ class RHT2DEngine:
         operations = ("step_batch", "read_channel") if w.semantics.channel_ids(w.view) else ("step_batch",)
         price = min((prices[k] for k in operations if isinstance(prices.get(k), (int, float))),
                     default=w.semantics.control_cost(w.view))
-        if price > w.budget + 1e-9:
+        if self.vertical and not w.trust and not w.failure and w.row["bridge_consistent"] is not True:
+            price += w.semantics.control_cost(w.view)
+        if price > w.budget:
             return False
         # The controller's repair history already includes synthesis cost.
         # During its two exploratory trials, bound the recoverable utility by
@@ -1212,6 +1223,12 @@ class RHT2DEngine:
                     return bridge
         return None
 
+    def _public_schema_digest(self, view: EpisodePublicView, objective: str) -> str:
+        # Missing log entries and measurement values vary within the same interface.
+        semantics = type(self.semantics)
+        return canonical_sha256((semantics.__module__, semantics.__qualname__, objective,
+                                 sorted(view.context), sorted(view.coarse_features)))
+
     def _public_features(self, view: EpisodePublicView) -> dict:
         features = {**view.coarse_features, **view.context,
                     "family_tag": view.family_tag, "deploy_mode": view.context.get("deploy_mode", ""),
@@ -1219,12 +1236,7 @@ class RHT2DEngine:
                     "probe_budget": float(min(view.probe_budget, view.task_view.probe_budget)),
                     "objective": view.task_view.goal_kind + "/" + view.task_view.target_metric}
         if self._cow:
-            # Missing log entries and measurement values vary within the same interface.
-            semantics = type(self.semantics)
-            features["public_schema_digest"] = canonical_sha256((
-                semantics.__module__, semantics.__qualname__, features["objective"],
-                sorted(view.context), sorted(view.coarse_features),
-            ))
+            features["public_schema_digest"] = self._public_schema_digest(view, features["objective"])
         return features
 
     def _features(self, view: EpisodePublicView, receipt: ExecutionReceipt) -> dict:
@@ -1671,10 +1683,11 @@ class RHT2DEngine:
         return {**out, "observations": deepcopy(w.prior_observations)}
 
     def _calibration_key(self, w: _Window) -> _CalibrationKey:
-        semantics = type(w.semantics)
+        # Flat keeps the same host scope without exposing a new predicate feature.
+        schema = (w.features["public_schema_digest"] if self._cow
+                  else self._public_schema_digest(w.view, w.features["objective"]))
         space = canonical_sha256((w.view.action_budget, w.view.available_actions, w.semantics.channel_ids(w.view)))
-        channel = (*w.scope, self.graph.observation_protocol_version, space,
-                   f"{semantics.__module__}.{semantics.__qualname__}")
+        channel = (*w.scope, self.graph.observation_protocol_version, space, schema)
         # Raw measurements and authored dictionaries belong to the exact budget pair.
         return channel, w.parameters
 
@@ -1689,8 +1702,8 @@ class RHT2DEngine:
         digest = canonical_sha256(w.programs.get("probe_code", ""))
         key = self._certified_channels.get((local[0], digest))
         if key and (not parameters_digest or parameters_digest == key[2]) and self._decoder_certificates[key].ready:
-            # A changed or sham-masked parameter invalidates the original certificate.
-            params = w.semantics.decoder_parameters(self._calibration_contexts[key[0]])
+            # A changed or sham-masked mapping invalidates the original certificate.
+            params = w.decoder_parameters(self._calibration_contexts[key[0]])
             if len(params) == 2 and canonical_sha256(params) == key[2]:
                 return key[0]
         return local
@@ -1701,7 +1714,7 @@ class RHT2DEngine:
         # The decoder is embedded in the probe. Conservatively bind the whole
         # implementation, separately from the parameters the host can execute.
         digest = canonical_sha256(w.programs.get("probe_code", ""))
-        params = canonical_sha256(w.semantics.decoder_parameters(raw))
+        params = canonical_sha256(w.decoder_parameters(raw))
         key = self._decoder_scope(w, params)
         previous = self._decoder_certificates.get((key, digest, params))
         return previous or CalCertificate(digest, key[0][2], w.view.available_actions, (), (), (),
@@ -1713,8 +1726,8 @@ class RHT2DEngine:
         if key == self._calibration_key(w):
             context = deepcopy(raw)
         else:
-            # Never copy sibling fields, even from an otherwise certified result.
-            channel, offset = w.semantics.decoder_parameters(raw)
+            # Only the certified mapping crosses budgets, without raw fields or offset multiples.
+            channel, offset = w.decoder_parameters(raw)
             context = dict(channel=channel, offset=offset)
         if context:
             cert = self._certificate(w)
@@ -1737,7 +1750,7 @@ class RHT2DEngine:
                 or any(r["ok"] and r["method"] == "step_batch" for r in replica.inspect_state()["history"])
                 or any(case.episode_id == w.eid for case in self._cases)):
             return
-        params = w.semantics.decoder_parameters(self._calibration_contexts[self._decoder_scope(w)])
+        params = w.decoder_parameters(self._calibration_contexts[self._decoder_scope(w)])
         prediction = w.semantics.decode({channel: signal}, cert.candidate_space, params)
         if not prediction or w.semantics.validate(w.view, prediction):
             return
@@ -1828,7 +1841,7 @@ class RHT2DEngine:
         controls = cert.distinct_controls
         ready = cert.ready
         if sample:
-            parameters = w.semantics.decoder_parameters(proposed)
+            parameters = w.decoder_parameters(proposed)
             if parameters:
                 controls = self._fit_decoder(w, key, parameters)
                 ready = len(controls) >= 2
@@ -1852,7 +1865,7 @@ class RHT2DEngine:
                       and w.semantics.action_key(reported) == w.semantics.action_key(prediction.predicted_action))
         certified = bool(ready and (sample or reused))
         identified = key in self.decoder_candidates or bool(
-            w.semantics.decoder_parameters(proposed) and proposed.get("channel") in w.semantics.channel_ids(w.view))
+            w.decoder_parameters(proposed) and proposed.get("channel") in w.semantics.channel_ids(w.view))
         w.row.update(decoder_identified=identified, cal_certified=certified)
         if not isinstance(raw, dict) and not paid_control:
             if certified:

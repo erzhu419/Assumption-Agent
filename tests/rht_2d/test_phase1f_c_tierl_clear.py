@@ -372,3 +372,82 @@ def test_whole_prompt_utf8_cap_including_retry_and_contract(method):
         assert "solver_code" in bundle["programs"]
     if "prior_observations" in bundle:
         assert 0 < len(data["prior_observations"]) < len(bundle["prior_observations"])
+
+
+@pytest.mark.parametrize("mode", A._ARMS)
+def test_unready_calibration_and_controls_stay_in_their_public_schema_and_budget(mode, monkeypatch):
+    source, extended, cheaper = _worlds(b._budget_engine(budgets=[(2, 4), (2, 4), (2, 3)]).arena)
+    arena = HyperProtoArena([replace(source, hidden_edge_mask=frozenset()), extended, cheaper])
+    original = arena.observe_public
+
+    def observe(eid):
+        view = original(eid)
+        if eid == extended.episode_id:
+            return replace(view, coarse_features=dict(view.coarse_features, new=1))
+        return view
+
+    monkeypatch.setattr(arena, "observe_public", observe)
+    proposer = A._Inquiry(probe="""def run_probe(r, c):
+    if c["features"]["complete"]:
+        r.read_channel("ch_0")
+        paid = r.step_batch(list("ab")).payload
+        return dict(resolved=True, best_actions=list("ab"), calibration=dict(paid, channel="ch_0", offset=7))
+    if not c["calibration"] and not c["control_observations"]:
+        r.step_batch(list("ab"))
+    return dict(resolved=True, best_actions=list("ab"))""")
+    proposer.programs["predicate_code"] = 'def extract_features(p): return dict(complete=bool(p["raw_passive_log"]))'
+    engine = RHT2DEngine(arena, mode, proposer)
+    first, changed_schema, changed_budget = map(engine.run_episode, "012")
+    assert first["control_acquired"] and not first["cal_certified"]
+    assert first["calibration"]["selected_actions"] == list("ab")
+    for target in (changed_schema, changed_budget):
+        assert not target["calibration"] and target["probe_cost"] == pytest.approx(0.25)
+        assert target["decision_evidence"]["paid_receipts"]
+
+
+@pytest.mark.parametrize("mode", A._ARMS)
+def test_cross_budget_certificate_exposes_only_the_canonical_pair_offset(mode):
+    probe = """def run_probe(r, c):
+    z = r.read_channel("ch_0").payload["encoded_signal"]
+    if c["features"]["complete"]:
+        paid = r.step_batch(list("ab")).payload
+        offset = 1 if paid["utility"] else 7
+        return dict(resolved=True, calibration=dict(channel="ch_0", offset=offset))
+    cal = c["calibration"]
+    return dict(resolved=True, decoded=list("ab" if z else "cd"), calibration=cal)"""
+    target, _ = audit._calibration_target(mode, probe, 0.30)
+    assert target["calibration"]["offset"] == 1
+    assert target["cal_reused"] and target["cal_helped"]
+
+
+@pytest.mark.parametrize("budget,attempts", [(0.30, 1), (0.49, 1), (0.50, 2)])
+def test_cold_second_invention_requires_both_canary_and_probe_budget(budget, attempts):
+    arena = HyperProtoArena([replace(b._burst_specs()[0], probe_budget=budget)])
+    cli = CodexCLIProposer(executable="mock-cli")
+    replies = [subprocess.CompletedProcess([], 0, x) for x in ("{}", "malformed", "{}")]
+    with patch("subprocess.run", side_effect=replies) as run:
+        row = RHT2DEngine(arena, "full", cli).run_episode("burst_16")
+    assert row["invent_attempts"] == row["calls"].count(b._INVENT) == attempts
+    assert cli.call_count == run.call_count == 1 + attempts
+
+
+def test_cold_fork_probe_exception_cannot_supply_template_metadata_to_repair():
+    class Repair(A._Inquiry):
+        def abstract_diagonal_template(self, bundle):
+            return dict(self.programs, template={"strategy": "cd"},
+                        probe_code='def run_probe(r, c): raise ValueError(c["template"])')
+
+        def invent_probe_and_predicate(self, bundle):
+            return dict(probe_code=A._STRONG if "cd" in bundle.get("probe_error", "") else A._WEAK)
+
+    specs = _worlds(A._hidden_sets(2))
+    arena = HyperProtoArena([replace(specs[0], step_index=14),
+                             replace(specs[1], step_index=15, family_tag="target")])
+    engine = RHT2DEngine(arena, "full", Repair(probe=A._STRONG))
+    engine.run_episode("0")
+    fork = evaluate_diagonal_snapshot_fork(engine, arena, ["1"])
+    assert not fork["warm_start_target_contact"] and fork["delta_metadata"] == 0
+    for cell in (fork["F_10"], fork["F_sham"]):
+        row, = cell["episodes"]
+        assert row["probe_errors"] == ["ValueError: <TemplateView>"] and row["actions"] == list("ab")
+        assert not cell["template_lookup_attempted"] and not cell["read_template_metadata"]

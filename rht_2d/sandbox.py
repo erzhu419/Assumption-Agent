@@ -412,6 +412,8 @@ class _TemplateContainer:
         return len(self._payload)
 
     def __repr__(self):
+        if _SUPPRESS_TEMPLATE_RECEIPT.get():
+            return f"<{type(self).__name__}>"
         self._content_read("repr")
         return repr(self._payload)
 
