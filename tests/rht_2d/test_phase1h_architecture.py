@@ -132,6 +132,7 @@ def test_compaction_skips_indivisible_oversized_records_before_other_evidence(wi
              for label, length in (("新", 20), ("大", 2000), ("中", 20), ("古", 20))]
     current = dict(public={"raw_passive_log": {"events": list(range(50))}},
                    programs={"solver_code": "source" * 100}, archive=[{"record": 1}],
+                   features={"events": list(range(30))}, observations=[{"actions": ["測"]}],
                    prior_observations=[{"value": 2}], prior_failed_revisions=[{"error": 3}],
                    prior_passed_count=len(cases))
     bundle = dict(current, prior_solved_cases=cases)
@@ -164,6 +165,93 @@ def test_paid_retry_preserves_current_log_before_fitting_duplicate_evidence_and_
     assert not wire.get("prior_solved_cases")
 
 
+def _wire_payload(method, bundle):
+    proposer = CodexCLIProposer()
+    with patch.object(proposer, "_invoke", return_value=SimpleNamespace(parsed_json={})) as invoke:
+        getattr(proposer, method)(bundle)
+    prompt, = invoke.call_args.args
+    assert len((prompt + _RETRY_INSTRUCTION).encode("utf-8")) <= 24_000
+    header, payload = prompt.split("\nInput data\n", 1)
+    assert "Strict sandbox Python rules" in header and "Public data contract" in header
+    return json.loads(payload)
+
+
+@pytest.mark.parametrize("method", ["abstract_diagonal_template", "propose_horizontal_revision"])
+def test_track1_prompts_fit_optional_evidence_after_preserving_current_inputs(method):
+    arena = ARENAS["hyper_proto"].build_standard_stream(101)
+    public = asdict(arena.observe_public("ep_00"))
+    mandatory = dict(public=public, arena_contract=arena.semantics().public_contract(),
+                     programs=ScriptedProposer().invent_probe_and_predicate({}))
+    assert 10_000 <= len(canonical_json(mandatory).encode()) <= 14_000
+    events = [{"event_id": i, "label": "測定"} for i in range(500)]
+    trials = [{"actions": ["a1", "a5"], "utility": i} for i in range(500)]
+    bundle = dict(mandatory, features={"events": events}, observations={"observations": trials})
+    assert len(canonical_json(bundle).encode()) > _PROMPT_BYTES
+
+    wire = _wire_payload(method, bundle)
+    assert wire["prompt_truncated"] is True
+    assert {k: wire[k] for k in mandatory} == json.loads(canonical_json(mandatory))
+    for retained, original in ((wire["features"]["events"], events),
+                               (wire["observations"]["observations"], trials)):
+        assert 0 < len(retained) < len(original)
+        assert retained == original[:len(retained)]
+
+
+@pytest.mark.parametrize("mode,method", [("full", "abstract_diagonal_template"),
+                                        ("horizontal_only", "propose_horizontal_revision")])
+def test_track1_seed_101_opening_trace_fits_with_retry(mode, method):
+    arena = ARENAS["hyper_proto"].build_standard_stream(101)
+    public = asdict(arena.observe_public("ep_00"))
+    contract = arena.semantics().public_contract()
+    # Match the escaped source lengths (without JSON quotes) from the Phase 1H
+    # ep_00 receipts without depending on untracked pilot files.
+    if mode == "full":
+        programs = dict(predicate_code="p" * 2530, probe_code="q" * 15_104,
+                        bridge_code="b" * 95, solver_code="s" * 3169)
+        context = dict(observations={"resolved": True, "observations": [], "best_actions": None,
+                                     "calibration": {"status": "WAITING"}}, nvoi=1.79)
+    else:
+        programs = dict(predicate_code="p" * 2248, solver_code="s" * 2685)
+        events = public["raw_passive_log"]["partial_incidence_events"]
+        context = dict(features={"complete": True, "event_actions": [e["actions"] for e in events]},
+                       observations={}, failed_code=programs["solver_code"], prior_solved_cases=[])
+    bundle = dict(public=public, arena_contract=contract, programs=programs, mode=mode,
+                  remaining_llm_calls=5, **context)
+    wire = _wire_payload(method, bundle)
+    assert wire["public"] == json.loads(canonical_json(public))
+    assert wire["arena_contract"] == json.loads(canonical_json(contract))
+    # Only the diagonal task excludes the solver when the programs alone overflow.
+    expected = {k: v for k, v in programs.items() if mode != "full" or k != "solver_code"}
+    assert wire["programs"] == expected
+
+
+@pytest.mark.parametrize("repair", [False, True])
+def test_wire_exact_fit_keeps_mandatory_inputs_without_optional_fields(repair):
+    mandatory = dict(public={"available_actions": ["測"]}, arena_contract={"ordered": True},
+                     programs={"solver_code": "def solve(p, f, r): return ['測']"})
+    reserved = {"prior_observations": [{"actions": ["測"], "utility": 1}]} if repair else {}
+    expected = reserved | mandatory
+    bundle = dict(expected, features={"details": "測" * 100})
+    if repair:
+        bundle["probe_error"] = "retry"
+    limit = len(canonical_json(expected).encode())
+    assert _compact_bundle(bundle, limit, wire=True) == expected
+    with pytest.raises(PromptTooLarge):
+        _compact_bundle(bundle, limit - 1, wire=True)
+
+
+@pytest.mark.parametrize("mandatory", [{}, {"public": {"available_actions": ["測"]}}])
+def test_wire_uses_the_exact_remaining_bytes_for_whole_optional_fields(mandatory):
+    bundle = dict(mandatory, features=["測"] * 100)
+    expected = dict(mandatory, prompt_truncated=True)
+    limit = len(canonical_json(expected).encode())
+    assert "prompt_truncated" not in _compact_bundle(bundle, limit - 1, wire=True)
+    assert _compact_bundle(bundle, limit, wire=True) == expected
+    expected["features"] = bundle["features"][:10]
+    limit = len(canonical_json(expected).encode())
+    assert _compact_bundle(bundle, limit, wire=True) == expected
+
+
 def _cli_window():
     engine, _ = _covered_stream(CodexCLIProposer())
     view = engine.arena.observe_public(engine.arena.episode_ids()[0])
@@ -188,14 +276,16 @@ def test_engine_preserves_long_examples_through_wire_and_reserves_retry_bytes():
     assert 12 < len(retained) < len(cases) and retained == cases[:len(retained)]
 
 
+@pytest.mark.parametrize("method", ["abstract_diagonal_template", "propose_horizontal_revision"])
 @pytest.mark.parametrize("field", ["public", "programs", "arena_contract"])
-def test_oversized_mandatory_input_declines_before_invocation_or_billing(field):
+def test_oversized_mandatory_input_declines_before_invocation_or_billing(field, method):
     engine, w = _cli_window()
-    data = {field: {"solver_code" if field == "programs" else "description": "測" * 8000}}
+    source = "probe_code" if method == "abstract_diagonal_template" else "solver_code"
+    data = {field: {source if field == "programs" else "description": "測" * 8000}}
     with patch.object(engine.proposer, "_invoke") as invoke:
         with pytest.raises(PromptTooLarge):
-            engine.proposer.propose_horizontal_revision(data)
-        assert engine._propose(w, "propose_horizontal_revision", **data) == {}
+            getattr(engine.proposer, method)(data)
+        assert engine._propose(w, method, **data) == {}
     invoke.assert_not_called()
     assert "byte budget" in w.row["proposal_error"]
     assert w.row["llm_calls"] == w.row["llm_cost"] == engine.proposer.call_count == 0

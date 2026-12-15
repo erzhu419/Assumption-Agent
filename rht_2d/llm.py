@@ -287,7 +287,7 @@ _SCHEMA_DIAGONAL = _strict_object(
 )
 
 
-_PROGRAM_REQUEST = """Return one JSON object. Include all four programs unless the
+_PROGRAM_CONTRACT = """Return one JSON object. Include all four programs unless the
 task specifies a smaller schema. Each program must be an independent top-level
 Python 3.10 source string. Use only decision-time observations, handle arbitrary
 action names and sizes, and never key answers by episode or family.
@@ -316,7 +316,18 @@ NEVER .get() on a ProbeResult. Check result.ok before reading result.payload.
 replica.reset() and replica.inspect_state() return plain Python dicts. Read
 res["ok"] and res["cost"] from the reset result and selected actions from
 replica.inspect_state()["selected_actions"]. NEVER use .ok or .cost attributes
-on these dicts. Access replica.remaining_budget directly as an attribute.
+on these dicts. Access replica.remaining_budget directly as an attribute."""
+
+
+_DIAGONAL_REQUEST = _PROGRAM_CONTRACT + """
+
+Preserve the signatures and return formats of extract_features(public),
+run_probe(replica, context) and check_bridge(replica, payload). Handle arbitrary
+action_budget >= 2. Preserve the checks on passive_decision, prior_observations,
+calibration, bridge consistency and the remaining probe budget."""
+
+
+_PROGRAM_REQUEST = _PROGRAM_CONTRACT + """
 
 Passive inference and decision
 predicate_code defines extract_features(public) returning a JSON-safe dict
@@ -465,6 +476,10 @@ class PromptTooLarge(RuntimeError):
     """Mandatory input exceeded the wire budget before any CLI invocation."""
 
 
+def _mandatory_inputs(bundle: dict) -> dict:
+    return {k: bundle[k] for k in ("public", "arena_contract", "programs") if k in bundle}
+
+
 def _compact_bundle(bundle: dict, limit: int = _PROMPT_BYTES, *, wire: bool = False) -> dict:
     """Bound the complete JSON input without changing execution or replay data."""
     def size(value):
@@ -498,6 +513,13 @@ def _compact_bundle(bundle: dict, limit: int = _PROMPT_BYTES, *, wire: bool = Fa
         fields = sorted(value, key=lambda k: size(value[k]))
         result = {}
         remaining = budget - 2
+        if wire and value.get("prompt_truncated") is True:
+            # A per-field share can turn True into "" even when the flag fits.
+            fields.remove("prompt_truncated")
+            marker_size = size({"prompt_truncated": True})
+            if marker_size <= budget:
+                result["prompt_truncated"] = True
+                remaining = budget - marker_size
         for i, key in enumerate(fields):
             # Remove the braces and empty string, then account for the separator.
             overhead = size({key: ""}) - 4 + (separator if result else 0)
@@ -528,8 +550,9 @@ def _compact_bundle(bundle: dict, limit: int = _PROMPT_BYTES, *, wire: bool = Fa
     bundle["prompt_truncated"] = True
     reserved = {}
     if wire:
-        mandatory = {k: bundle[k] for k in ("public", "arena_contract", "programs") if k in bundle}
-        if size(mandatory) > limit:
+        mandatory = _mandatory_inputs(bundle)
+        mandatory_size = size(mandatory)
+        if mandatory_size > limit:
             raise PromptTooLarge("Mandatory CLI input exceeds byte budget")
     if wire or cases is not None:
         history_fields = ("archive", "prior_failed_revisions")
@@ -567,16 +590,19 @@ def _compact_bundle(bundle: dict, limit: int = _PROMPT_BYTES, *, wire: bool = Fa
             del bundle[key]
             if size(bundle) <= limit:
                 return reserved | bundle
-        if reserved and size(mandatory) <= limit:
-            # Only retry diagnostics need fitting when the full current view
-            # and contract still fit alongside the paid trials.
+        if mandatory_size <= limit:
             extra = {k: v for k, v in bundle.items() if k not in mandatory}
-            return reserved | mandatory | fit(extra, limit - size(mandatory) + 1)
-        if not reserved or "programs" in bundle:
-            bundle.pop("prompt_truncated", None)
-            if size(bundle) > limit:
-                raise PromptTooLarge("Mandatory CLI input exceeds byte budget")
-            return reserved | bundle
+            if not mandatory:
+                return reserved | fit(extra, limit)
+            # Joining two nonempty JSON objects trades two braces for one comma.
+            extra_budget = limit - mandatory_size + 1
+            if extra and extra_budget >= 2:
+                fitted_extra = fit(extra, extra_budget)
+                if fitted_extra:
+                    return reserved | mandatory | fitted_extra
+            return reserved | mandatory
+        if "programs" in mandatory:
+            raise PromptTooLarge("Mandatory CLI input exceeds byte budget")
 
     # Sample long event streams, retaining real records and the original totals.
     public = bundle.get("public", {})
@@ -746,17 +772,23 @@ class CodexCLIProposer(LLMProposer):
 
     @staticmethod
     def _build_prompt(task: str, data: dict, output_schema: dict) -> str:
-        header = f"{task}\n{_program_request(data)}\nInput data\n"
-        # Reserve space for the one optional retry line before fitting JSON.
-        limit = _PROMPT_BYTES - len((header + _RETRY_INSTRUCTION).encode("utf-8"))
+        def header_and_limit(instructions):
+            header = f"{task}\n{instructions}\nInput data\n"
+            # Reserve space for the one optional retry line before fitting JSON.
+            return header, _PROMPT_BYTES - len((header + _RETRY_INSTRUCTION).encode("utf-8"))
+
+        header, limit = header_and_limit(_program_request(data))
         if limit < 2:
             raise PromptTooLarge("CLI instructions exceed byte budget")
-        solver = data.get("programs", {}).get("solver_code")
-        if (solver and output_schema is _SCHEMA_DIAGONAL
-                and len(canonical_json(data).encode("utf-8")) > limit):
-            # This task explicitly excludes the solver.
+        if (output_schema is _SCHEMA_DIAGONAL and data.get("programs")
+                and len(canonical_json(_mandatory_inputs(data)).encode("utf-8")) > limit):
+            # Omit the excluded solver only when the current programs cannot fit.
             programs = {k: v for k, v in data["programs"].items() if k != "solver_code"}
             data = {**data, "programs": programs, "prompt_truncated": True}
+            if len(canonical_json(_mandatory_inputs(data)).encode("utf-8")) > limit:
+                # Large working probes can require the space used by general
+                # synthesis guidance. Keep the sandbox rules and public contract.
+                header, limit = header_and_limit(_DIAGONAL_REQUEST)
         return header + canonical_json(_compact_bundle(data, limit, wire=True))
 
     def _request(self, task: str, data: dict, output_schema: dict, *, single_attempt=False) -> dict:
