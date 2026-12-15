@@ -3,6 +3,7 @@
 from copy import deepcopy
 from dataclasses import asdict, replace
 import json
+from math import nextafter
 import subprocess
 from unittest.mock import patch
 
@@ -421,7 +422,7 @@ def test_cross_budget_certificate_exposes_only_the_canonical_pair_offset(mode):
     assert target["cal_reused"] and target["cal_helped"]
 
 
-@pytest.mark.parametrize("budget,attempts", [(0.30, 1), (0.49, 1), (0.50, 2)])
+@pytest.mark.parametrize("budget,attempts", [(0.30, 1), (0.49, 1), (0.4999999995, 1), (0.50, 2)])
 def test_cold_second_invention_requires_both_canary_and_probe_budget(budget, attempts):
     arena = HyperProtoArena([replace(b._burst_specs()[0], probe_budget=budget)])
     cli = CodexCLIProposer(executable="mock-cli")
@@ -454,9 +455,21 @@ def test_cold_fork_probe_exception_cannot_supply_template_metadata_to_repair():
         assert not cell["template_lookup_attempted"] and not cell["read_template_metadata"]
 
 
-@pytest.mark.parametrize("budget,attempts,passed", [(0.44, 1, False), (0.45, 2, True), (0.89, 2, True)])
-def test_reserve_target_tx_recovery_skips_canary_surcharge(budget, attempts, passed):
-    spec = TxEpisodeSpec("test", 0, "synthetic", 2, 1, checkpoint_erased=True, probe_budget=budget)
+@pytest.mark.parametrize(
+    "atom_cost,budget,attempts,passed",
+    [
+        (0.15, 0.44, 1, False),
+        (0.15, 0.4499999995, 1, False),
+        (0.15, 3 * 0.15, 2, True),
+        (0.15, 0.45, 2, True),
+        (0.15, 0.89, 2, True),
+        (0.125, nextafter(0.375, 0), 1, False),
+        (0.125, 0.375, 2, True),
+    ],
+)
+def test_reserve_target_tx_recovery_skips_canary_surcharge(atom_cost, budget, attempts, passed):
+    spec = TxEpisodeSpec("test", 0, "synthetic", 2, 1, checkpoint_erased=True,
+                         probe_budget=budget, atom_cost=atom_cost)
     arena = TxRecoveryArena([spec])
     valid_proposal = json.dumps({
         "predicate_code": "def extract_features(public): return {'complete': False}",
@@ -484,4 +497,4 @@ def test_reserve_target_tx_recovery_skips_canary_surcharge(budget, attempts, pas
     assert row["invent_attempts"] == attempts
     assert row["passed"] is passed
     assert row["bridge_tested"] is False
-    assert row["probe_cost"] == pytest.approx(0.45 if passed else 0.0)
+    assert row["probe_cost"] == pytest.approx(3 * atom_cost if passed else 0.0)

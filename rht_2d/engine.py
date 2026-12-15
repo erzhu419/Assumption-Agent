@@ -814,21 +814,31 @@ class RHT2DEngine:
             return False
         prices = w.semantics.public_contract().get("pricing", {})
         operations = ("step_batch", "read_channel") if w.semantics.channel_ids(w.view) else ("step_batch",)
-        price = min((prices[k] for k in operations if isinstance(prices.get(k), (int, float))),
-                    default=w.semantics.control_cost(w.view))
+        price = min((Decimal(str(prices[k])) for k in operations if isinstance(prices.get(k), (int, float))),
+                    default=Decimal(str(w.semantics.control_cost(w.view))))
         if (self.vertical and not w.trust and not w.failure
                 and not w.reserve_target and w.row["bridge_consistent"] is not True):
-            price += w.semantics.control_cost(w.view)
-        if price > w.budget + 1e-9:
+            price += Decimal(str(w.semantics.control_cost(w.view)))
+        budget_raw = min(w.view.probe_budget, w.view.task_view.probe_budget)
+        atom = w.view.context.get("atom_cost")
+        if isinstance(atom, (int, float)) and not isinstance(atom, bool):
+            word_price = Decimal(str(atom)) * w.view.action_budget
+            budget_dec = (word_price if budget_raw in (float(word_price), w.view.action_budget * atom)
+                          else Decimal(str(budget_raw)))
+        else:
+            budget_dec = Decimal(str(budget_raw))
+        remaining = budget_dec - Decimal(str(w.row["probe_cost"]))
+        if price > remaining:
             return False
+        price_f = float(price)
         # The controller's repair history already includes synthesis cost.
         # During its two exploratory trials, bound the recoverable utility by
         # the observed scale (one unit before the first production sample).
         if self.controller.stats[key].attempts >= 2:
-            return self.controller.safe_value(key) > price
+            return self.controller.safe_value(key) > price_f
         scale = self.controller.utility_scale
         gain = loss["coverage_loss"] if loss else (1.0 if scale is None else scale)
-        return gain > self.llm_call_cost + price
+        return gain > self.llm_call_cost + price_f
 
     def _propose(self, w: _Window, method: str, **context) -> dict:
         invent = method == "invent_probe_and_predicate"
