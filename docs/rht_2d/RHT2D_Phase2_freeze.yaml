@@ -1,0 +1,174 @@
+document: RHT-2D Phase 2 pre-registration decision
+status: reviewer_approved_protocol_not_executed
+scope: "Phase 1H 盲测前增量复签。更新核心代码、档案与评审记录，保留方案 2A、3,520 回合矩阵、分层 IUT 和 Fork A/B 规范。"
+repository: https://github.com/erzhu419/Assumption-Agent
+branch: feat/hegel-rht-2d
+code_commit: 823a77169fbf953c6e516f4e4332471c4dbc7e45
+dossier_commit: ce09173a180bbf8b6f05e720c6d1ddb8a319c8ce
+review_runs_on_confirmation_seeds: 0
+seeds: [201, 202, 203, 204, 205, 206, 207, 208]
+arenas: [hyper_proto, tx_recovery]
+models:
+  sol:
+    model: gpt-6.2-sol
+    effort: low
+    arms: [flat_base, horizontal_only, vertical_only, full_no_diag, full, flat_strong]
+    episodes: 1920
+  luna:
+    model: gpt-6-luna
+    effort: low
+    arms: [flat_strong, full_no_diag, full]
+    episodes: 960
+arena_pricing:
+  scheme: "2A"
+  applies_to: all_arms_and_forks
+  hyper_proto: {step_cost: 0.06, channel_cost: 0.04, reset_cost: 0.01, bridge_cost: 0.09}
+  tx_recovery: {atom_cost: 0.03, reset_cost: 0.01, bridge_cost: "action_budget * atom_cost"}
+# preserve_arena_prices refers to the Phase 1G schedule above.
+main_stream:
+  episodes_per_stream: 20
+  independent_unit: paired_seed_stream
+  reward: "sum(utility - probe_cost - 0.2 * llm_calls)"
+  call_price: 0.2
+  preserve_arena_prices: true
+  preserve_original_flat_policy: true
+  flat_invention_cap: telemetry_only
+  structural_arm_invent_physical_limit: 2
+  passive_retention: true
+  cow_budget_and_invent_cap: true
+  one_run_per_stream: true
+  include_abstentions_and_charged_failures: true
+  keep_all_attempts_and_timeout_receipts: true
+  outcome_dependent_retries_or_seed_extensions: false
+  incomplete_stream: "报告为未完成并保留全部材料，不用替换种子或择优重跑补齐。"
+  record: [model_version, effort, run_order, code_commit, execution_config_digest, driver_digest, world_recipe_digest, prompt_digest, trace, provenance, calls, program_digests, account_pool_stats]
+  preserve_first_pass_snapshots: [sol_full_before_ep00, sol_full_after_ep14]
+  never_feed_fork_results_into_main_stream: true
+statistics_review_spec:
+  unit: "每个模型、赛道与种子分别构造配对差，按 8 个种子等权平均。"
+  aliases: {F: flat_strong, D: full, L: full_no_diag, B: flat_base, H: horizontal_only, V: vertical_only}
+  float_tie_tolerance: 1.0e-12
+  opt_margin: 0.05
+  distributional_assumption: "配对差独立且近似正态时用配对 t 区间，推断面向固定生成器下的种子平均效应。"
+  primary_T1_sol:
+    test: intersection_union
+    one_sided_alpha: 0.05
+    pass_rule: "四项差的配对均值单侧 95% 下界全部严格大于 0。标准差为零时不机械使用 t 检验，退回描述性结果。"
+    contrasts: ["G_D-G_F", "G_L-G_F", "Opt_D-Opt_F+0.05", "Opt_L-Opt_F+0.05"]
+  T1_knowledge_after_primary:
+    test: intersection_union
+    one_sided_alpha: 0.05
+    contrasts: ["S4_R00_D-S4_R00_F", "PC_F-PC_D"]
+    pass_rule: "主检验通过后，两项单侧 95% 下界都大于 0 才作联合优势声明。另列所有零成本最优决策的收据谱系。"
+    S4_R00: "S4 三回合中 optimal 且 llm_calls=0 且 probe_cost=0 的回合数除以 3，含弃权。"
+  TX_sol:
+    two_sided_intervals: 0.95
+    contrasts: ["G_D-G_F", "G_L-G_F", "Opt_D-Opt_F", "Opt_L-Opt_F", "PC_F-PC_D", "PC_F-PC_L"]
+    report: [S4_R0, S4_R00, I_local, I_VH, delta_D_lifecycle, delta_D_suffix, S5_cost]
+    inference: "双侧压力测试，另报 Opt 非劣下界。无等效界，不作等效声明。"
+  capability:
+    methods: ["(D_sol-F_sol)-(D_luna-F_luna)"]
+    metrics: [G_tau, S4_R00]
+    test: "T1 知识摊销通过后，T1 两个交互量各用单侧 95% 下界大于 0 作联合判定。TX 单独双侧报告。"
+  report_always: [all_paired_differences, means, medians, paired_sample_sd, confidence_intervals, paired_win_tie_loss, leave_one_seed_out_means]
+  descriptive_runner_std: "population SD, ddof=0"
+  paired_inference_sd: "sample SD, ddof=1"
+  interaction: "I_local = L-H-V+B, delta_D_lifecycle = D-L, I_VH = I_local+delta_D_lifecycle"
+  claims: "仅把通过预定顺序的联合检验写成确认性阳性。其余报告估计量、完整性和区间。"
+fork_A:
+  model: sol
+  source: full_after_ep14_before_first_target_contact
+  ids: [ep_15, ep_16, ep_17, ep_18, ep_19]
+  cells: [F_00, F_01, F_10, F_11, F_sham]
+  warm_start_target_contact_required: false
+  on_warm_start: "保留结果并报告协议偏差，不混入冷启动主估计，不补跑。"
+  within_branch: online
+  between_branches: independent_copies
+  formulas:
+    package: "G10-G00"
+    structure: "Gsham-G00"
+    metadata: "G10-Gsham"
+    priority: "G11-G10"
+    I_TP: "G11-G10-G01+G00"
+  include_nonactivation: true
+  report: [template_lookup_attempted, template_value_hit, template_value_miss, template_shape_access, read_template_metadata, priority_changed_order, resynthesized]
+  episodes: 400
+fork_B_review_spec:
+  model: sol
+  source: full
+  snapshots: [before, after, without_asset]
+  before: "ep_00 之前"
+  after: "ep_14 提交、结算和影子发布完毕"
+  without_asset: "只在 after 的深副本清空 _passive_methods，即移除该快照已晋升被动策略的优先调度绑定。保留历史收据、原域方法、其他资产、账本与预算。"
+  missing_asset: "仍执行三格，登记 intervention_active=false。全样本报告机制可用性，活跃子集另报，空干预的随机差不解释为资产贡献。"
+  interpretation: "资产效应限于已晋升被动调度路径。不会删除历史学习影响。"
+  reference_slots: {HyperProtoArena: [12, 13, 14], TxRecoveryArena: [0, 2, 5, 6, 12, 13, 14]}
+  world_generation: "每格世界由独立派生流取得指定槽位，槽位仅指定生成分布，不能回放主流原题。以 UTF-8 字符串 RHT2D-ForkB-v1|{class_name}|{seed}|{slot}|{j} 的 SHA256 转无符号大端整数作为派生随机数种子，slot 和 j 为不补零十进制。j 从 0 到 127。"
+  same_mechanism: "仅评估端将 T1 的 channel_map、channel_offsets 或 TX 的 sigma 固定到对应主流 ep_00。所有三格共用新题。"
+  dedup: "剔除 episode_id 和 step_index 后，若完整任务等于本种子任一主流题或已选题，则递增 j。在运行前确定题单并存摘要。无候选时报告设计失败，禁止按得分选题。"
+  reset_per_world: true
+  common_public_alias_and_time: true
+  error: "abstained or not passed"
+  delta: 0.05
+  cost: "mean(probe_cost+llm_cost)"
+  reg: "before.mean_cost - after.mean_cost"
+  asset: "without_asset.mean_cost - after.mean_cost"
+  asset_result_field: asset_cost_saving
+  when_not_both_feasible: null
+  transitions: [both_feasible, became_feasible, became_infeasible, neither_feasible]
+  episodes: 240
+total_episodes: 3520
+review_declaration:
+  reviewed_code_commit: 823a77169fbf953c6e516f4e4332471c4dbc7e45
+  reviewed_dossier_commit: ce09173a180bbf8b6f05e720c6d1ddb8a319c8ce
+  P0: 0
+  P1: 0
+  P2: 1
+  new_direction_proposed: "no"
+  disagreement_status: minor
+  goal_achieved: "yes"
+  phase_1h_closure: passed_with_accepted_p2
+  phase_2_freeze: approved
+  verdict: code_stage_complete
+review_scope:
+  issue_counts: "Phase 1H 核心代码增量及冻结协议。外层确认驱动和盲测结果不在签字范围内。"
+  previous_code_commit: 4b1a91a28b40796b9a5ee990a1d69acb094542a5
+  previous_dossier_commit: 7e3a1ae33a969ead1fd2c40568d1b591f08f962e
+  previous_freeze_sha256: afc92997010945c4f81a7eddd6a9fd0d1e58896ec3fff616ac9e0cf056cda423
+  reviewed_core_tree: 49b40aa7301a8c946e2f1cfae7876c22b23c78e0
+  changed_core_files: [rht_2d/economics.py, rht_2d/engine.py, rht_2d/llm.py]
+  tier_l_final_attachment:
+    file: 02g_codex_1h3_confirm.md
+    verdict: needs_targeted_fix
+    open_p0: 0
+    open_p1: 0
+    open_p2: 1
+  accepted_residual:
+    severity: P2
+    status: open_accepted_nonblocking
+    location: "rht_2d/engine.py:1633"
+    finding: "区间行允许超过三项。后续使用前三项，可能产生误导性的内部 rho_bound。"
+    basis: "已复现。沿用原行为，生产评分独立，rho_bound 不进入预注册判据。保留全部实际产出及费用。"
+    disposition: "接受 PI 保留此项的决定。确认期间不修改核心代码，不按该标记删样、重新判分或补跑。"
+  regression_tests:
+    collected: 911
+    warnings_as_errors: true
+    dossier_reported_passed: 911
+    independent_first_run: {shards: 8, passed: 910, failed: 1, warnings: 0, new_phase_1h_passed: 59}
+    independent_failure: "test_phase1f_c_tierl_clear.py::test_ancestry_keeps_roots_and_recent_support_with_bounded_row_size"
+    failure_observation: "并发首跑一次读到空 amortization_receipt，原因未确定。"
+    isolated_recheck: {passed: 1, failed: 0}
+    two_file_recheck: {phase_1f_c: 53, phase_1h: 59, passed: 112, failed: 0}
+  scripted_flat_parity:
+    reference: 4b1a91a28b40796b9a5ee990a1d69acb094542a5
+    dev_seeds: [101, 102, 103, 104]
+    simultaneous_first_run: {pairs: 160, equal: 156}
+    sequential_version_recheck: {pairs: 160, equal: 160}
+    note: "首轮两版本与测试并发，复核时依次完整运行两版本。仅限脚本下列字段，首轮差异保留。"
+    fields: [actions, utility, G_tau, probe_cost, llm_cost, llm_calls, optimal, passed, calls, abstained, bridge_consistent, cal_certified, evidence_source_class, reason, "dispatch(digest, source_slot, committed)"]
+  scripted_fork_check: {dev_seed: 101, arenas: [hyper_proto, tx_recovery], fork_A_episodes: 50, fork_B_episodes: 30}
+  live_replay: false
+  dev_numbers_source: "Phase 1H 档案汇总。未独立验读完整 live 轨迹。"
+  reporting_notes:
+    - "跨臂共同使用公开信息、物理定价与调用计费。历史选取与提示组织是被比较的系统差异。"
+    - "正交互与对角增益分别报告。双轨简单平均仅作描述。"
