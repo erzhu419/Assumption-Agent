@@ -296,9 +296,9 @@ Strict sandbox Python rules
 Write pure functions apart from the public replica calls below. Return only
 finite JSON data. Import only allowed exports from math, itertools, collections,
 statistics, functools, copy, heapq. No tools, files, introspection, dynamic
-execution or global state. Forbidden names include open, eval, exec, compile,
+execution or global state. Forbidden names include type, open, eval, exec, compile,
 getattr, setattr, delattr, hasattr, globals, locals, vars, dir, input, breakpoint
-and names starting with __. No class definitions or class patterns, async def,
+and names starting with __. Use isinstance(...) instead of type(...). No class definitions or class patterns, async def,
 with, try/finally or bare except. Use typed exception handlers. Attributes are
 read-only. The sandbox forbids .format(), .format_map() and attributes starting
 with _, gi_, cr_, ag_, tb_ or f_.

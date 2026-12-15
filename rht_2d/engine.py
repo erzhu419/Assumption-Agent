@@ -832,21 +832,24 @@ class RHT2DEngine:
             atom_dec = Decimal(str(atom))
             reset_raw = w.view.context.get("reset_cost", 0.0)
             reset_dec = Decimal(str(reset_raw)) if isinstance(reset_raw, (int, float)) else Decimal(0)
-            spent_dec = Decimal(0)
-            for item in self.arena.open_replica(w.eid).inspect_state().get("history", ()):
-                if not item.get("ok"):
-                    continue
-                op = item.get("method")
-                if op == "check_bridge_probe":
-                    spent_dec += word_price
-                elif op == "step_batch" and isinstance(item.get("args"), (list, tuple)):
-                    spent_dec += atom_dec * len(item["args"])
-                elif op == "reset":
-                    spent_dec += reset_dec
-                else:
-                    spent_dec += Decimal(str(item.get("cost", 0.0)))
+            billed = [item for item in self.arena.open_replica(w.eid).inspect_state().get("history", ())
+                      if item.get("ok")]
+            if billed:
+                spent_dec = Decimal(0)
+                for item in billed:
+                    op = item.get("method")
+                    if op == "check_bridge_probe":
+                        spent_dec += word_price
+                    elif op == "step_batch" and isinstance(item.get("args"), (list, tuple)):
+                        spent_dec += atom_dec * len(item["args"])
+                    elif op == "reset":
+                        spent_dec += reset_dec
+                    else:
+                        spent_dec += Decimal(str(item.get("cost", 0.0)))
+            else:
+                spent_dec = Decimal(str(w.row["probe_cost"]))
         else:
-            spent_dec = sum((Decimal(str(r["cost"])) for r in w.row["receipts"] if r.get("cost")), Decimal(0))
+            spent_dec = Decimal(str(w.row["probe_cost"]))
         remaining = budget_dec - spent_dec
         if price > remaining:
             return False
