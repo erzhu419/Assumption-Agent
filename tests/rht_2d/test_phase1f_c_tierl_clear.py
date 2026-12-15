@@ -500,3 +500,52 @@ def test_reserve_target_tx_recovery_skips_canary_surcharge(atom_cost, budget, at
     assert row["passed"] is passed
     assert row["bridge_tested"] is False
     assert row["probe_cost"] == pytest.approx(3 * atom_cost if passed else 0.0)
+
+
+@pytest.mark.parametrize(
+    "atom_cost,prefix,budget,attempts,passed",
+    [
+        (1 / 15, ["A"], 0.5166666666666667, 2, True),
+        (1 / 18, ["A", "B"], 0.49444444444444435, 1, False),
+    ],
+)
+def test_prior_tx_spend_uses_exact_decimal_accounting(atom_cost, prefix, budget, attempts, passed):
+    spec = TxEpisodeSpec("test", 0, "synthetic", 2, 1, checkpoint_erased=True,
+                         probe_budget=budget, atom_cost=atom_cost)
+    arena = TxRecoveryArena([spec])
+    prefix_probe = json.dumps({
+        "predicate_code": "def extract_features(public): return {'complete': False}",
+        "bridge_code": "def check_bridge(replica, payload): return payload['replica_commit'] == payload['production_commit']",
+        "probe_code": (
+            f"def run_probe(replica, context):\n"
+            f"    replica.step_batch({prefix!r})\n"
+            f"    replica.reset()\n"
+            f"    return {{'resolved': False, 'observations': []}}\n"
+        ),
+        "solver_code": "def solve(p, f, r): return list(r.get('best_actions') or ['A', 'B', 'C'])",
+    })
+    second_probe = json.dumps({
+        "probe_code": (
+            "def run_probe(replica, context):\n"
+            "    word = ['A', 'B', 'C']\n"
+            "    res = replica.step_batch(word)\n"
+            "    return {'resolved': bool(res.ok), 'best_actions': word, "
+            "'observations': [{'actions': word, 'utility': float(res.payload.get('utility', 0.0))}] if res.ok else []}\n"
+        ),
+    })
+    cli = CodexCLIProposer(executable="mock-cli")
+    replies = iter(["{}", prefix_probe, second_probe])
+    original_run = subprocess.run
+
+    def run_mock(command, *args, **kwargs):
+        if command[0] == "mock-cli":
+            return subprocess.CompletedProcess(command, 0, next(replies, "{}"))
+        return original_run(command, *args, **kwargs)
+
+    with patch("subprocess.run", side_effect=run_mock):
+        row = RHT2DEngine(arena, "full", cli).run_episode("test")
+    assert row["invent_attempts"] == attempts
+    assert row["passed"] is passed
+    assert row["bridge_tested"] is True
+    assert not any(item.get("error") == "probe_budget_exceeded"
+                   for item in arena.open_replica("test").inspect_state()["history"])

@@ -826,7 +826,28 @@ class RHT2DEngine:
         budget_raw = min(w.view.probe_budget, w.view.task_view.probe_budget)
         budget_dec = (word_price if word_price is not None and budget_raw in (float(word_price), w.view.action_budget * atom)
                       else Decimal(str(budget_raw)))
-        remaining = budget_dec - Decimal(str(w.row["probe_cost"]))
+        if w.row["probe_cost"] == 0:
+            spent_dec = Decimal(0)
+        elif has_atom:
+            atom_dec = Decimal(str(atom))
+            reset_raw = w.view.context.get("reset_cost", 0.0)
+            reset_dec = Decimal(str(reset_raw)) if isinstance(reset_raw, (int, float)) else Decimal(0)
+            spent_dec = Decimal(0)
+            for item in self.arena.open_replica(w.eid).inspect_state().get("history", ()):
+                if not item.get("ok"):
+                    continue
+                op = item.get("method")
+                if op == "check_bridge_probe":
+                    spent_dec += word_price
+                elif op == "step_batch" and isinstance(item.get("args"), (list, tuple)):
+                    spent_dec += atom_dec * len(item["args"])
+                elif op == "reset":
+                    spent_dec += reset_dec
+                else:
+                    spent_dec += Decimal(str(item.get("cost", 0.0)))
+        else:
+            spent_dec = sum((Decimal(str(r["cost"])) for r in w.row["receipts"] if r.get("cost")), Decimal(0))
+        remaining = budget_dec - spent_dec
         if price > remaining:
             return False
         price_f = float(price)
