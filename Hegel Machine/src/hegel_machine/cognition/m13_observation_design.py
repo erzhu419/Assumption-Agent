@@ -1,0 +1,450 @@
+"""Deterministic public-evidence diagnostics, experimental value and support checks."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from decimal import Decimal
+from itertools import combinations
+import math
+from typing import Sequence
+
+import numpy as np
+from scipy.optimize import LinearConstraint, minimize
+from scipy.spatial.distance import pdist
+
+from .m13_contracts import IndependentTrialLedger
+
+
+def _array(data, ndim):
+    x = np.asarray(data, dtype=float)
+    if x.ndim != ndim or not x.size or not np.isfinite(x).all():
+        raise ValueError(f"Expected a finite nonempty {ndim}-dimensional array")
+    return x
+
+
+def _nonnegative(*numbers):
+    if any(not math.isfinite(x) or x < 0 for x in numbers):
+        raise ValueError("Expected finite nonnegative quantities")
+
+
+def within_explore_budget(spent: float, amount: float, budget: float) -> bool:
+    """Compare published decimal tariffs without binary addition at the cutoff."""
+    _nonnegative(spent, amount, budget)
+    return amount > 0 and Decimal(str(spent)) + Decimal(str(amount)) <= Decimal(str(budget))
+
+
+def _rows(x, y):
+    x, y = _array(x, 2), _array(y, 1)
+    if len(y) != len(x):
+        raise ValueError("Observation counts disagree")
+    return x, y
+
+
+def _trajectories(n, ids):
+    if ids is None:
+        return [list(range(n))]
+    if len(ids) != n:
+        raise ValueError("Missing trajectory IDs")
+    groups = {}
+    for i, key in enumerate(ids):
+        groups.setdefault(key, []).append(i)
+    return list(groups.values())
+
+
+@dataclass(frozen=True)
+class PassiveScreen:
+    passive_sufficient: bool
+    challenger: str
+    rmse: dict[str, float]
+    explained_excess: float
+    residuals: tuple[float, ...]
+
+
+def screen_passive_misspecification(
+    x, y, *, tolerance: float, trajectory_ids=None, noise_variance: float = 0,
+    baseline_predictions=None, folds: int = 5,
+) -> PassiveScreen:
+    """Cross-fit whole trajectories, or contiguous blocks of one ordered trajectory.
+
+    Input is acquisition ordered. Lags use only earlier public covariates within
+    the same trajectory. Centering, scaling and spline knots use training rows.
+    The reference is OOF linear regression unless prior predictions are supplied.
+    """
+    _nonnegative(tolerance, noise_variance)
+    x, y = _rows(x, y)
+    n, p = x.shape
+    if folds < 2 or n < 2:
+        raise ValueError("Cross-fitting requires at least two rows and folds")
+    groups = _trajectories(n, trajectory_ids)
+    lag = np.zeros_like(x)
+    has_lag = np.zeros(n)
+    for group in groups:
+        lag[group[1:]] = x[group[:-1]]
+        has_lag[group[1:]] = 1
+    blocks = groups if len(groups) > 1 else [[i] for i in range(n)]
+    predictions = {}
+    for chunk in np.array_split(np.arange(len(blocks)), min(folds, len(blocks))):
+        test = np.concatenate([blocks[i] for i in chunk])
+        train = np.ones(n, dtype=bool)
+        train[test] = False
+        scale = x[train].std(axis=0)
+        z = (x - x[train].mean(axis=0)) / np.where(scale > 0, scale, 1)
+        linear = np.column_stack((np.ones(n), z))
+        knots = np.quantile(z[train], [0.25, 0.5, 0.75], axis=0)
+        designs = {
+            "linear": linear,
+            "quadratic": np.column_stack((linear, z**2)),
+            "cubic": np.column_stack((linear, z**2, z**3)),
+            "spline": np.column_stack([linear] + [np.maximum(0, z - k) for k in knots]),
+            "interaction": np.column_stack([linear] + [z[:, i] * z[:, j]
+                                                       for i, j in combinations(range(p), 2)]),
+            "lag": np.column_stack((linear, lag, has_lag)),
+        }
+        for name, design in designs.items():
+            weights = np.linalg.lstsq(design[train], y[train], rcond=None)[0]
+            predictions.setdefault(name, np.empty(n))[test] = design[test] @ weights
+
+    if baseline_predictions is not None:
+        _, baseline = _rows(x, baseline_predictions)
+        predictions["incumbent"] = baseline
+    mse = {k: float(np.mean((y - pred)**2)) for k, pred in predictions.items()}
+    best = min(mse, key=mse.get)
+    excess = mse.get("incumbent", mse["linear"]) - noise_variance
+    explained = 1 - max(0.0, mse[best] - noise_variance) / excess if excess > 0 else 0.0
+    return PassiveScreen(
+        mse[best] <= tolerance**2 or explained >= 0.9, best,
+        {k: math.sqrt(v) for k, v in mse.items()}, explained,
+        tuple(map(float, y - predictions[best])),
+    )
+
+
+def _key(view):
+    if isinstance(view, tuple):
+        return tuple(map(_key, view))
+    if hasattr(view, "items"):
+        return frozenset((k, _key(v)) for k, v in view.items())
+    return (type(view) is bool, view)
+
+
+def compute_exact_collision_bound(ledger: IndependentTrialLedger) -> float:
+    """Empirical MSE floor for deterministic functions of the declared public view."""
+    groups = {}
+    rows = ledger.targets
+    if not rows:
+        raise ValueError("No independent target observations")
+    for r in rows:
+        groups.setdefault(_key(r.public_view), []).append(r.target_value)
+    return math.fsum(len(g) * float(np.var(g)) for g in groups.values()) / len(rows)
+
+
+@dataclass(frozen=True)
+class LipschitzBound:
+    lower_bound: float
+    pairs: tuple[tuple[int, int], ...]
+    optimum: float | None
+
+
+def compute_lipschitz_collision_bound(x, y, lipschitz: float, *, solve_qp=False) -> LipschitzBound:
+    """Greedy disjoint witness and optional constrained least squares for small n."""
+    _nonnegative(lipschitz)
+    x, y = _rows(x, y)
+    i, j = np.triu_indices(len(y), 1)
+    gaps = np.abs(y[i] - y[j]) - lipschitz * pdist(x)
+    pairs, used, terms = [], set(), []
+    for k in np.argsort(-gaps, kind="stable"):
+        if gaps[k] <= 0:
+            break
+        a, b = int(i[k]), int(j[k])
+        if a not in used and b not in used:
+            pairs.append((a, b))
+            used.update((a, b))
+            terms.append(float(gaps[k])**2)
+    lower = math.fsum(terms) / (2 * len(y))
+    if not solve_qp:
+        return LipschitzBound(lower, tuple(pairs), None)
+
+    # One variable per unique coordinate avoids redundant equality constraints.
+    points, index = np.unique(x, axis=0, return_inverse=True)
+    index = index.reshape(-1)
+    if len(points) == 1 or lipschitz == 0:
+        optimum = float(np.var(y))
+    else:
+        if len(points) > 128:
+            raise ValueError("Dense SLSQP limited to 128 distinct points")
+        i, j = np.triu_indices(len(points), 1)
+        basis = np.eye(len(points))
+        differences = basis[i] - basis[j]
+        radii = lipschitz * pdist(points)
+        # Scale both axes of the objective together for stable line searches.
+        scale = max(1.0, float(np.std(y)))
+        centered = (y - y.mean()) / scale
+
+        def objective(v):
+            residual = v[index] - centered
+            return np.mean(residual**2), 2 * np.bincount(index, residual) / len(y)
+
+        fit = minimize(objective, np.zeros(len(points)), method="SLSQP", jac=True,
+                       constraints=LinearConstraint(differences, -radii / scale, radii / scale),
+                       options={"ftol": 1e-13, "maxiter": 1000})
+        optimum = float(fit.fun * scale**2)
+        if (not fit.success or np.any(abs(differences @ fit.x) * scale > radii + 1e-8)
+                or optimum + 1e-8 < lower):
+            raise ArithmeticError(f"Unverified Lipschitz QP solution: {fit.message}")
+    return LipschitzBound(lower, tuple(pairs), optimum)
+
+
+def lag_one_correlation(residuals, trajectory_ids=None) -> float:
+    """Pool adjacent pairs without splicing independent trajectories together."""
+    r = _array(residuals, 1)
+    pairs = [(i, j) for g in _trajectories(len(r), trajectory_ids) for i, j in zip(g, g[1:])]
+    if len(pairs) < 3:
+        return 0.0
+    i, j = np.asarray(pairs).T
+    a, b = r[i] - r[i].mean(), r[j] - r[j].mean()
+    norm = np.linalg.norm(a) * np.linalg.norm(b)
+    return float(a @ b / norm) if norm else 0.0
+
+
+@dataclass(frozen=True)
+class LocalWitness:
+    identifiable: bool
+    rank: int
+    nullity: int
+    decision_residual: float
+
+
+def check_decision_relevant_identifiability(
+    jacobian, decision_jacobian, *, noise_scales=None, parameter_scales=None,
+    decision_scales=None, tol: float = 1e-9, rcond: float | None = None,
+) -> LocalWitness:
+    """Test ker(J) subset ker(D) directly, using public model sensitivities.
+
+    Unit scales default to one for already whitened dimensionless inputs.
+    Scale parameter columns of BOTH Jacobians before taking the full right basis.
+    """
+    _nonnegative(tol)
+    j, d = _array(jacobian, 2), _array(decision_jacobian, 2)
+    if j.shape[1] != d.shape[1]:
+        raise ValueError("Parameter spaces disagree")
+
+    def scales(values, n):
+        a = np.ones(n) if values is None else _array(values, 1)
+        if len(a) != n or np.any(a <= 0):
+            raise ValueError("Scale dimensions or signs invalid")
+        return a
+
+    columns = scales(parameter_scales, j.shape[1])
+    j = j * columns / scales(noise_scales, len(j))[:, None]
+    d = d * columns / scales(decision_scales, len(d))[:, None]
+    _, singular, vh = np.linalg.svd(j, full_matrices=len(j) < j.shape[1])
+    cutoff = np.finfo(float).eps * max(j.shape) if rcond is None else rcond
+    _nonnegative(cutoff)
+    rank = int(np.sum(singular > singular[0] * cutoff))
+    residual = float(np.linalg.norm(d @ vh[rank:].T, "fro"))
+    return LocalWitness(residual <= tol, rank, j.shape[1] - rank, residual)
+
+
+@dataclass(frozen=True)
+class GlobalWitness:
+    ambiguous: bool
+    action_sets: tuple[frozenset[int], ...]
+    common_actions: frozenset[int]
+
+
+def check_global_decision_ambiguity(action_utilities, epsilon: float = 0) -> GlobalWitness:
+    """Each row indexes a plausible model. Columns share the same action order."""
+    _nonnegative(epsilon)
+    u = _array(action_utilities, 2)
+    sets = tuple(frozenset(map(int, np.flatnonzero(row >= row.max() - epsilon))) for row in u)
+    common = frozenset.intersection(*sets)
+    return GlobalWitness(not common, sets, common)
+
+
+@dataclass(frozen=True)
+class Experiment:
+    """Finite public belief, utilities U[model, action] and P[outcome | model]."""
+
+    prior: Sequence[float]
+    utilities: Sequence[Sequence[float]]
+    likelihood: Sequence[Sequence[float]]
+    probe_cost: float
+    validation_cost: float = 0
+    synthesis_cost: float = 0
+    delay_cost: float = 0
+
+    @property
+    def cost(self) -> float:
+        costs = (self.probe_cost, self.validation_cost, self.synthesis_cost, self.delay_cost)
+        _nonnegative(*costs)
+        return float(sum(Decimal(str(x)) for x in costs))
+
+
+def compute_experimental_nvoi(experiment: Experiment) -> float:
+    """Weight posterior utility by outcome mass before maximizing, including zero mass."""
+    p = _array(experiment.prior, 1)
+    u, likelihood = _array(experiment.utilities, 2), _array(experiment.likelihood, 2)
+    if (len(p) != len(u) or len(p) != len(likelihood) or np.any(p < 0)
+            or np.any(likelihood < 0) or not math.isclose(p.sum(), 1)
+            or not np.allclose(likelihood.sum(axis=1), 1, rtol=1e-10, atol=1e-12)):
+        raise ValueError("Invalid experiment probabilities or model count")
+    after = (likelihood.T @ (p[:, None] * u)).max(axis=1).sum()
+    return float(after - (p @ u).max() - experiment.cost)
+
+
+@dataclass(frozen=True)
+class VerticalTriggerDecision:
+    should_trigger: bool
+    stage_reached: int
+    reason: str
+    nvoi: float | None = None
+    ambiguity_witness: GlobalWitness | None = None
+
+
+def evaluate_vertical_trigger(
+    experiment: Experiment, *, explore_budget: float, explore_spent: float = 0,
+    passive: PassiveScreen | None = None, collision_bound: float | None = None,
+    noise_variance: float = 0, residuals=None, trajectory_ids=None,
+    correlation_limit: float = 0.6, local: LocalWitness | None = None,
+    epsilon: float = 0,
+) -> VerticalTriggerDecision:
+    """Gate a proposed experiment. Collision evidence alone never certifies a cause.
+
+    A decision-only investigation may lack regression targets or collision data.
+    Actual acquisition must also reserve costs against the cumulative ledger.
+    """
+    _nonnegative(explore_budget, explore_spent, noise_variance, correlation_limit)
+    if passive is not None and passive.passive_sufficient:
+        return VerticalTriggerDecision(False, 1, "passive sufficient")
+    if residuals is None and passive is not None:
+        residuals = passive.residuals
+    if collision_bound is not None:
+        _nonnegative(collision_bound)
+        if collision_bound <= noise_variance:
+            return VerticalTriggerDecision(False, 2, "no excess over calibrated noise")
+    if residuals is not None and abs(lag_one_correlation(residuals, trajectory_ids)) > correlation_limit:
+        return VerticalTriggerDecision(False, 2, "correlated residuals need noise calibration")
+    prior = _array(experiment.prior, 1)
+    utilities = _array(experiment.utilities, 2)
+    if len(prior) != len(utilities):
+        raise ValueError("Model count mismatch")
+    witness = check_global_decision_ambiguity(utilities[prior > 0], epsilon)
+    if not witness.ambiguous and (local is None or local.identifiable):
+        return VerticalTriggerDecision(False, 3, "common decision", ambiguity_witness=witness)
+    nvoi = compute_experimental_nvoi(experiment)
+    if not within_explore_budget(explore_spent, experiment.cost, explore_budget):
+        return VerticalTriggerDecision(False, 4, "exploration budget", nvoi, witness)
+    if nvoi <= 0:
+        return VerticalTriggerDecision(False, 4, "nonpositive NVOI", nvoi, witness)
+    return VerticalTriggerDecision(True, 4, "valuable bounded experiment", nvoi, witness)
+
+
+@dataclass(frozen=True)
+class RiskSnapshot:
+    """Public covariates and model predictions available at one decision time."""
+
+    support: Sequence[Sequence[float]]
+    point: Sequence[float]
+    design: Sequence[Sequence[float]]
+    features: Sequence[float]
+    predictions: Sequence[float]  # candidate first, then ensemble or ancestor
+    action_scores: Sequence[Sequence[float]]  # models by actions
+    weights: Sequence[float] | None = None
+    denominators: Sequence[float] = ()
+    log_arguments: Sequence[float] = ()
+    fractional_bases: Sequence[float] = ()
+    calibration_age: float = 0
+    saturated: bool = False
+    measurement_valid: bool = True
+
+
+@dataclass(frozen=True)
+class RiskLimits:
+    max_distance: float
+    max_leverage: float
+    max_disagreement: float
+    max_age: float
+    ridge: float = 1e-6
+    denominator_floor: float = 1e-9
+
+
+@dataclass(frozen=True)
+class RiskAssessment:
+    distance: float
+    leverage: float
+    disagreement: float
+    failed_factors: frozenset[str]
+    prediction: float | None
+
+    @property
+    def safe(self) -> bool:
+        return not self.failed_factors
+
+
+@dataclass(frozen=True)
+class ProspectiveRisk:
+    pre: RiskAssessment
+    post: RiskAssessment | None
+
+    @property
+    def can_deploy(self) -> bool:
+        return self.pre.safe and self.post is not None and self.post.safe
+
+
+def evaluate_prospective_risk_guard(
+    pre: RiskSnapshot, post: RiskSnapshot | None = None, *, limits: RiskLimits,
+    physical_interval: tuple[float, float] | None = None,
+) -> ProspectiveRisk:
+    """Evaluate pre-acquisition and post-acquisition risks without future targets.
+
+    Projection is pointwise non-worsening for absolute and squared loss only
+    conditional on the true value being in an independently declared interval.
+    Clipping never clears a failed guard.
+    """
+    _nonnegative(limits.max_distance, limits.max_leverage, limits.max_disagreement,
+                 limits.max_age, limits.ridge, limits.denominator_floor)
+    if limits.ridge == 0:
+        raise ValueError("A positive ridge is required")
+    if physical_interval is not None:
+        lower, upper = _array(physical_interval, 1)
+        if lower > upper:
+            raise ValueError("Inverted physical interval")
+
+    def assess(s: RiskSnapshot) -> RiskAssessment:
+        support, point = _array(s.support, 2), _array(s.point, 1)
+        design, phi = _array(s.design, 2), _array(s.features, 1)
+        if (support.shape != (len(design), len(point)) or design.shape[1] != len(phi)):
+            raise ValueError("Incompatible support and feature dimensions")
+        weights = np.ones(len(design)) if s.weights is None else _array(s.weights, 1)
+        if len(weights) != len(design) or np.any(weights < 0) or not np.any(weights):
+            raise ValueError("Invalid support weights")
+        centered = support - np.average(support, axis=0, weights=weights)
+        cov = (centered.T * weights) @ centered / weights.sum()
+        delta = support[weights > 0] - point
+        solved = np.linalg.solve(cov + limits.ridge * np.eye(len(point)), delta.T)
+        distance = float(np.sqrt(np.maximum(0, np.sum(delta * solved.T, axis=1))).min())
+        gram = (design.T * weights) @ design + limits.ridge * np.eye(len(phi))
+        leverage = float(phi @ np.linalg.solve(gram, phi))
+        preds = np.asarray(s.predictions, dtype=float)
+        if preds.ndim != 1 or not preds.size:
+            raise ValueError("Missing predictions")
+        numeric_ok = (
+            np.isfinite(preds).all()
+            and all(math.isfinite(x) and abs(x) > limits.denominator_floor for x in s.denominators)
+            and all(math.isfinite(x) and x > 0 for x in s.log_arguments)
+            and all(math.isfinite(x) and x >= 0 for x in s.fractional_bases)
+        )
+        disagreement = float(np.ptp(preds)) if np.isfinite(preds).all() else math.inf
+        checks = {
+            "geometry": distance <= limits.max_distance,
+            "leverage": leverage <= limits.max_leverage,
+            "domain": numeric_ok,
+            "disagreement": disagreement <= limits.max_disagreement,
+            "measurement": s.measurement_valid and not s.saturated and 0 <= s.calibration_age <= limits.max_age,
+            "decision": not check_global_decision_ambiguity(s.action_scores).ambiguous,
+        }
+        prediction = float(preds[0]) if numeric_ok else None
+        if prediction is not None and physical_interval is not None:
+            prediction = float(np.clip(prediction, lower, upper))
+        return RiskAssessment(distance, leverage, disagreement,
+                              frozenset(k for k, ok in checks.items() if not ok), prediction)
+
+    return ProspectiveRisk(assess(pre), assess(post) if post is not None else None)
