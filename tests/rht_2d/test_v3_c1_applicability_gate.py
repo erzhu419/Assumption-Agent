@@ -1,6 +1,7 @@
 """Offline V3-C1 contracts. The only real streams here use development seeds."""
 from __future__ import annotations
 
+import ast
 from copy import deepcopy
 from dataclasses import FrozenInstanceError, asdict, replace
 from fractions import Fraction
@@ -23,9 +24,13 @@ from rht_2d.arenas import HyperProtoArena, ServiceFlow, ServiceIncidentSpec, Sta
 from rht_2d.arenas.hyper_proto import HyperEpisodeSpec, HyperTask
 from rht_2d.arenas.tx_recovery import TxEpisodeSpec
 from rht_2d.applicability import (
-    ApplicabilityLedger, ReuseOffer, evaluate_applicability_gate, public_structural_signature,
+    ApplicabilityLedger, ReuseOffer, active_refs_from_row, evaluate_applicability_gate,
+    public_structural_signature, replica_certified_from_row,
 )
-from rht_2d.contracts import ClaimKind, DecisionLoss, EvidenceStatus, PendingInquiryUpgrade, canonical_sha256
+from rht_2d.contracts import (
+    ClaimKind, CounterexampleRecord, DecisionLoss, EvidenceStatus, GuardClause, KleeneValue,
+    PendingInquiryUpgrade, canonical_sha256,
+)
 from rht_2d.engine import RHT2DEngine, _Abstain
 from rht_2d.wormholes import DiagonalInquiryTemplate
 from rht_2d.llm import CodexCLIProposer, LLMResponse, ScriptedProposer
@@ -68,11 +73,38 @@ def test_seed_barrier_precedes_world_or_pool_construction(tmp_path, monkeypatch,
 def test_schedule_cap_and_defaults(tmp_path):
     args = ["--output-dir", str(tmp_path)]
     config = driver.parse_args(args)
+    assert config.gate_version == "v3_c1" and config.seeds == [111, 112, 113, 114]
     assert config.max_episodes == 320 and (config.per_account_workers, config.max_workers) == (8, 24)
     assert (config.model, config.effort) == ("gpt-6.2-sol", "low")
     for seeds in ("101,102,103,104,105", "101,101", "101,301", "101,-201"):
         with pytest.raises(SystemExit):
             driver.main([*args, "--seeds", seeds])
+    assert not list(tmp_path.iterdir())
+
+
+def test_v3_c1b_schedule_and_gate_version(tmp_path):
+    args = ["--output-dir", str(tmp_path), "--mode", "live"]
+    assert driver.parse_args(args).seeds == [111, 112, 113, 114]
+    for seeds in ("115", "115,116,117,118", "114,115"):
+        with pytest.raises(SystemExit):
+            driver.parse_args([*args, "--seeds", seeds])
+    args += ["--gate-version", "v3_c1b"]
+    assert driver.parse_args(args).seeds == [115, 116, 117, 118]
+    assert driver.parse_args([*args, "--seeds", "116,118"]).seeds == [116, 118]
+    config = driver.parse_args([*args, "--seeds", "115,116,117,118"])
+    assert config.seeds == [115, 116, 117, 118] and config.max_episodes == driver.MAX_EPISODES == 320
+    assert config.gate_version == "v3_c1b"
+    for seed in (*range(201, 209), *range(301, 309)):
+        for value in (seed, -seed):
+            assert driver.is_blind_seed(value)
+            for version in ("v3_c1", "v3_c1b"):
+                for mode in ("live", "scripted"):
+                    with pytest.raises(ValueError, match="non-blind"):
+                        driver.validate_schedule([value], driver.ARENAS, mode=mode, gate_version=version)
+    with pytest.raises(SystemExit):
+        driver.parse_args([*args, "--seeds", "111,112,113,114"])
+    with pytest.raises(SystemExit):
+        driver.parse_args([*args, "--gate-version", "unknown"])
     assert not list(tmp_path.iterdir())
 
 
@@ -125,6 +157,174 @@ def test_gate_one_locked_thresholds_use_exact_signs():
         assert not any(analyzer.evaluate_gate_1(arenas, integrity, manifest)["criteria"].values())
 
 
+def test_gate_1b_locked_design_and_exact_boundaries():
+    seeds = [115, 116, 117, 118]
+    manifest = dict(mode="live", gate_version="v3_c1b", seeds=seeds, arenas=list(driver.ARENAS),
+                    model="gpt-6.2-sol", effort="low")
+    integrity = dict(complete=True, errors=[], physical_calls=1, billed_calls=1, outcome_unknown=0,
+                     post_neg_io=0, blind_seeds=0, domain_agnostic_ok=True, shuffled_schedule_invariance_ok=True)
+    epsilon = Fraction(1, 10**20)
+
+    def contrast(value):
+        return analyzer._contrast(dict.fromkeys(seeds, Fraction(value)))
+
+    a = dict(V_select=contrast(epsilon), delta_G_gated=contrast(epsilon), delta_opt_gated=contrast(0),
+             p_exact="1/2", distinct_slots_g1=3, distinct_slots_g0=3)
+    b = dict(delta_G_gated=contrast("-1/40"), delta_opt_gated=contrast("-3/200"),
+             p_exact=str(Fraction(7, 10) + epsilon))
+    pooled = dict(pooled_delta_G_gated=contrast(Fraction(3, 100) + epsilon),
+                  pooled_delta_opt_gated=contrast(epsilon))
+    comparison = dict(delta_G_vs_v3_c1=contrast(Fraction(1, 20) + epsilon))
+
+    def evaluate(**changes):
+        return analyzer.evaluate_gate_1b({"hyper_proto": a, "tx_recovery": b}, pooled,
+                                         {"tx_recovery": comparison}, integrity, {**manifest, **changes})
+
+    gate = evaluate()
+    assert gate["go"] and gate["locked_design"] and len(gate["criteria"]) == 8
+    for change in (dict(mode="scripted"), dict(gate_version="v3_c1"), dict(seeds=[111, 112, 113, 114]),
+                   dict(model="other"), dict(effort="other"), dict(arenas=["hyper_proto"])):
+        assert not evaluate(**change)["locked_design"] and not evaluate(**change)["go"]
+
+    def fails(criterion, group, key, value):
+        original = group[key]
+        group[key] = value
+        result = evaluate()
+        group[key] = original
+        assert not result["criteria"][criterion] and not result["go"], (criterion, key, value)
+
+    fails("regime_a_selection", a["V_select"]["exact"], "mean", "0")
+    fails("regime_a_selection", a["V_select"]["exact"]["leave_one_seed_out_means"], "115", "0")
+    fails("regime_a_payoff_quality", a["delta_G_gated"]["exact"], "mean", "0")
+    fails("regime_a_payoff_quality", a["delta_opt_gated"]["exact"], "mean", str(-epsilon))
+    for key, value in (("p_exact", "1/20"), ("p_exact", "19/20"),
+                       ("distinct_slots_g0", 2), ("distinct_slots_g1", 2)):
+        fails("regime_a_selectivity", a, key, value)
+    fails("two_regime_separation", b, "p_exact", "7/10")
+    for key, bound in (("delta_G_gated", "-1/40"), ("delta_opt_gated", "-3/200")):
+        fails("regime_b_non_degradation", b[key]["exact"], "mean", str(Fraction(bound) - epsilon))
+    for group, key, criterion, bound in (
+            (comparison, "delta_G_vs_v3_c1", "regime_b_beats_v3_c1", "1/20"),
+            (pooled, "pooled_delta_G_gated", "pooled_net_value", "3/100")):
+        exact = group[key]["exact"]
+        fails(criterion, exact, "mean", bound)
+        fails(criterion, exact["per_seed_diffs"], "118", "0")
+        fails(criterion, exact, "per_seed_diffs", dict.fromkeys("abc", "1"))
+    fails("pooled_net_value", pooled["pooled_delta_opt_gated"]["exact"], "mean", "0")
+    for key, value in (("complete", False), ("errors", ["failure"]), ("physical_calls", 0),
+                       ("outcome_unknown", 1), ("post_neg_io", 1), ("blind_seeds", 1)):
+        fails("integrity", integrity, key, value)
+    for key in ("domain_agnostic_ok", "shuffled_schedule_invariance_ok"):
+        fails("integrity", integrity, key, False)
+        del integrity[key]
+        result = evaluate()
+        assert not result["criteria"]["integrity"] and result["decision"] == "NO-GO"
+        integrity[key] = True
+
+
+def test_v3_c1b_contrasts_pair_by_seed_and_keep_opposite_shadow_gains():
+    def stream(bit, delta):
+        return [dict(eligible=True, gate_decision=dict(g_i=bit), delta_G=delta,
+                     v3_c1_shadow=dict(gate_decision=dict(g_i=1 - bit))),
+                *[dict(eligible=False) for _ in range(19)]]
+
+    def effects(gains, quality):
+        return dict(delta_G_gated=analyzer._contrast(gains), delta_opt_gated=analyzer._contrast(quality))
+
+    a, b = "hyper_proto", "tx_recovery"
+    streams = {a: {101: stream(0, 0.6), 102: stream(1, -0.2)},
+               b: {102: stream(0, -0.8), 101: stream(1, 0.7)}}
+    arenas = {a: effects({101: Fraction(-3, 100), 102: Fraction()}, {101: Fraction(1, 20), 102: Fraction()}),
+              b: effects({102: Fraction(1, 25), 101: Fraction()}, {102: Fraction(-1, 20), 101: Fraction()})}
+    pooled, gains = analyzer._two_regime_contrasts(arenas, streams)
+    assert pooled["pooled_delta_G_gated"]["exact"]["per_seed_diffs"] == {"101": "-3/200", "102": "1/50"}
+    assert pooled["pooled_delta_opt_gated"]["exact"]["per_seed_diffs"] == {"101": "1/40", "102": "-1/40"}
+    assert gains[a]["delta_G_vs_v3_c1"]["exact"]["mean"] == "-1/50"
+    assert gains[b]["delta_G_vs_v3_c1"]["exact"]["per_seed_diffs"] == {"101": "7/200", "102": "1/25"}
+    del streams[b][102]
+    pooled, _ = analyzer._two_regime_contrasts(arenas, streams)
+    assert pooled["pooled_delta_G_gated"]["exact"]["per_seed_diffs"] == {"101": "-3/200"}
+
+
+def test_v3_c1b_scripted_replay_and_paired_contrasts(tmp_path):
+    args = ["--mode", "scripted", "--gate-version", "v3_c1b", "--seeds", "101,102",
+            "--output-dir", str(tmp_path), "--quiet"]
+    run = driver.main(args)
+    assert run["completed"] == 4 and run["on_episodes"] == 80 and run["physical_calls"] == 0
+    summary = analyzer.main(["--input-dir", str(tmp_path)])
+    assert summary == _read(tmp_path / "v3_c1_summary.json")
+    assert summary["manifest"]["gate_version"] == "v3_c1b"
+    assert summary["integrity"]["complete"], summary["integrity"]
+    assert summary["integrity"]["domain_agnostic_ok"] is True
+    assert summary["integrity"]["shuffled_schedule_invariance_ok"] is True
+    assert not summary["gate_1b"]["go"] and not summary["gate_1"]["go"]
+    report = (tmp_path / "v3_c1_report.md").read_text(encoding="utf-8")
+    assert all(label in report for label in ("Gate 1b", "Pooled", "vs V3-C1", "Legacy Gate 1"))
+
+    exempted = False
+    for seed in (101, 102):
+        gain, quality = Fraction(), Fraction()
+        for arena, cls in driver.ARENAS.items():
+            path = tmp_path / arena / f"seed_{seed}" / "counterfactuals.jsonl"
+            rows = _lines(path)
+            assert len(rows) == 20 and all(r["gate_version"] == "v3_c1b" for r in rows)
+            advantage = Fraction()
+            # Independently run a legacy stream with no OFF continuations.
+            legacy = RHT2DEngine(cls.build_standard_stream(seed), seed=seed) if seed == 101 else None
+            for row in rows:
+                shadow = row["v3_c1_shadow"]
+                if legacy:
+                    reference = legacy.run_episode_with_counterfactual(row["episode_id"], fork_off=False)
+                    expected = {key: reference[key] for key in ("offer", "gate_decision")}
+                    expected["superseded_law_ce_exempted"] = False
+                    assert shadow == (json.loads(json.dumps(expected)) if reference["eligible"] else None)
+                if not row["eligible"]:
+                    assert shadow is None
+                    continue
+                gate, old = row["gate_decision"], shadow["gate_decision"]
+                assert old["self_certifying_active"] is False
+                if gate["D_i"] and gate["allow"]:
+                    assert gate["self_certifying_active"] and not gate["reasons"] and not old["allow"]
+                    exempted = True
+                delta = Fraction(str(row["delta_G"]))
+                advantage += (gate["g_i"] - old["g_i"]) * delta
+                if not gate["allow"]:
+                    gain -= delta
+                    quality -= row["delta_opt"]
+            exact = summary["vs_v3_c1"][arena]["delta_G_vs_v3_c1"]["exact"]
+            assert exact["per_seed_diffs"][str(seed)] == str(advantage / 20)
+        for key, total in (("pooled_delta_G_gated", gain), ("pooled_delta_opt_gated", quality)):
+            exact = summary["pooled"][key]["exact"]
+            assert exact["per_seed_diffs"][str(seed)] == str(total / 40)
+    assert exempted
+
+    path = tmp_path / "tx_recovery" / "seed_101" / "counterfactuals.jsonl"
+    original = _lines(path)
+    assert [(row["gate_decision"]["C_i"], row["gate_decision"]["g_i"]) for row in original[10:13]] == [
+        (True, 0), (False, 1), (False, 1)]
+    for field in ("gate_decision", "v3_c1_shadow", "missing_shadow", "fabricated_conflict", "false_exemption"):
+        rows = deepcopy(original)
+        row = next(r for r in rows if r["eligible"] and not r["gate_decision"]["D_i"])
+        if field == "gate_decision":
+            # Keep the gate equation valid so only history replay can detect the forgery.
+            gate = row[field]
+            gate["self_certifying_active"] = not gate["self_certifying_active"]
+        elif field == "v3_c1_shadow":
+            row[field]["gate_decision"]["reasons"] = ["fabricated"]
+        elif field in ("fabricated_conflict", "false_exemption"):
+            shadow = next(r["v3_c1_shadow"] for r in rows if r["eligible"]
+                          and r["v3_c1_shadow"]["gate_decision"]["allow"] and r["offer"]["role"] == "method")
+            if field == "fabricated_conflict":
+                shadow["offer"]["conflict_or_refuted"] = True
+                shadow["gate_decision"].update(C_i=True, allow=False, g_i=0, reasons=["conflict_or_refuted"])
+            shadow["superseded_law_ce_exempted"] = True
+        else:
+            row.pop("v3_c1_shadow")
+        path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        audit = analyzer.analyze(tmp_path)["integrity"]
+        assert not audit["complete"] and any("shadow" in e or "gate replay" in e for e in audit["errors"]), audit
+
+
 def test_scripted_study_and_exact_arena_pooled_selection(tmp_path):
     args = ["--mode", "scripted", "--seeds", "101,102", "--output-dir", str(tmp_path), "--quiet"]
     run = driver.main(args)
@@ -132,6 +332,7 @@ def test_scripted_study_and_exact_arena_pooled_selection(tmp_path):
     assert run["physical_calls"] == 0 < run["billed_calls"]
     summary = analyzer.main(["--input-dir", str(tmp_path)])
     assert summary["integrity"]["complete"], summary["integrity"]
+    assert {"domain_agnostic_ok", "shuffled_schedule_invariance_ok"}.isdisjoint(summary["integrity"])
     assert not summary["gate_1"]["go"]
     assert _read(tmp_path / "v3_c1_summary.json") == summary
     assert "V_select" in (tmp_path / "v3_c1_report.md").read_text(encoding="utf-8")
@@ -431,7 +632,8 @@ def test_public_gate_is_invariant_to_shuffled_positions(arena):
     assert values == {0, 1}
 
 
-def test_gate_follows_public_structure_when_executing_a_shuffled_schedule():
+@pytest.mark.parametrize("version", ["v3_c1", "v3_c1b"])
+def test_gate_follows_public_structure_when_executing_a_shuffled_schedule(version):
     original = HyperProtoArena.build_standard_stream(101)
     specs = original.stream_summary(include_audit=True).audit_metadata
     slots = original.episode_ids()
@@ -443,7 +645,7 @@ def test_gate_follows_public_structure_when_executing_a_shuffled_schedule():
                                for i, source in enumerate(order))
 
     def execute(arena):
-        engine = RHT2DEngine(arena, mode="full", seed=101)
+        engine = RHT2DEngine(arena, mode="full", seed=101, applicability_gate_version=version)
         return [engine.run_episode_with_counterfactual(eid, fork_off=False)
                 for eid in arena.episode_ids()]
 
@@ -1196,3 +1398,375 @@ def test_upgrade_requires_comparable_source_receipts_on_every_path(promotion, ba
     monkeypatch.setattr(engine, "_finish_upgrade", lambda w, promote: promoted.append(promote))
     engine._evaluate_upgrade(w, production, DecisionLoss(0, 0, 0, baseline != "incomparable", True, False))
     assert promoted == [baseline == "matched"]
+
+
+@pytest.mark.parametrize("module", ["applicability", "engine"])
+def test_v3_c1b_domain_agnostic_gate_ast(module):
+    tree = ast.parse((ROOT / f"rht_2d/{module}.py").read_text(encoding="utf-8"))
+    # Existing sandbox docstrings use "isolated" in its ordinary English sense.
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef)) and ast.get_docstring(node):
+            node.body.pop(0)
+    code = ast.unparse(tree).lower()
+    for token in ("hyper_proto", "tx_recovery", "stateful_service", "deficit_histogram",
+                  "single_action_unlocks", "partial_incidence_events", "edits", "undo",
+                  "shared_bus", "isolated", "journal"):
+        assert token not in code
+    assert not re.search(r"ep_\d+|\b(?:10[12]|11[1-8]|[23]0[1-8])\b", code)
+
+    # The engine also maintains ordinary episode bookkeeping outside the gate.
+    gate_methods = {"_signature", "_inspect_offer", "_offer", "_evaluate", "_reuse_allowed"}
+    gates = [tree] if module == "applicability" else [
+        f for f in ast.walk(tree) if isinstance(f, ast.FunctionDef) and f.name in gate_methods]
+    for gate in gates:
+        assert not re.search(r"episode_id|step_index|seed|max_possible_utility", ast.unparse(gate))
+    if module == "engine":
+        gates.extend(f for f in ast.walk(tree) if isinstance(f, ast.FunctionDef) and f.name in (
+            "_reset_history", "_continue_episode", "run_episode_with_counterfactual"))
+    for gate in gates:
+        for node in ast.walk(gate):
+            if isinstance(node, ast.Constant) and type(node.value) in (int, float):
+                assert node.value in ((0, 1, 2) if type(node.value) is int else (0.0,))
+
+
+@pytest.mark.parametrize("module,literal", [
+    ("applicability", "tx_recovery"), ("applicability", "single_action_unlocks"),
+    ("engine", "isolated"), ("engine", "ep_07"), ("engine", 115),
+])
+def test_gate_1b_source_check_rejects_domain_or_schedule_literals(monkeypatch, module, literal):
+    read = Path.read_text
+
+    def altered(path, *args, **kwargs):
+        source = read(path, *args, **kwargs)
+        if path.name != module + ".py":
+            return source
+        if module == "applicability":
+            return source + f"\nforbidden = {literal!r}\n"
+        return source.replace("gv = gate_version", f"forbidden = {literal!r}\n        gv = gate_version")
+
+    monkeypatch.setattr(Path, "read_text", altered)
+    assert analyzer._verify_domain_agnostic_sources() is False
+
+
+@pytest.mark.parametrize("field", ["episode_id", "step_index"])
+def test_gate_1b_shuffled_verifier_detects_even_reason_only_dependence(monkeypatch, field):
+    def dependent(offer, signature, ledger, **kwargs):
+        decision = evaluate_applicability_gate(offer, signature, ledger, **kwargs)
+        return replace(decision, reasons=(*decision.reasons, str(signature[field])))
+
+    monkeypatch.setattr(analyzer, "evaluate_applicability_gate", dependent)
+    assert analyzer._verify_shuffled_schedule_invariance() is False
+
+
+def _gate_1b(ledger, offer, sig):
+    return evaluate_applicability_gate(
+        offer, sig, ledger, admission_ok=offer.admission_ok,
+        conflict_or_refuted=offer.conflict_or_refuted, two_regime=True)
+
+
+def test_v3_c1b_certification_requires_present_prediction_and_both_zero_losses():
+    row = dict(passed=True, decision_proof=dict(replica_predicted_utility=0),
+               decision_loss=dict(coverage_loss=0, selector_loss=0))
+    assert replica_certified_from_row(row)
+    assert not replica_certified_from_row(dict(row, passed=False))
+    assert not replica_certified_from_row(dict(row, decision_proof=None))
+    assert not replica_certified_from_row(dict(row, decision_proof=dict(replica_predicted_utility=None)))
+    for field in ("coverage_loss", "selector_loss"):
+        loss = row["decision_loss"].copy()
+        loss.pop(field)
+        assert not replica_certified_from_row(dict(row, decision_loss=loss))
+        loss[field] = 1
+        assert not replica_certified_from_row(dict(row, decision_loss=loss))
+
+
+def test_v3_c1b_failure_reconstruction_follows_producing_predicate_receipt():
+    predicate = dict(kind="predicate", subject_id=_OFFER.identity, code_digest=_OFFER.impl_digest, passed=True)
+    row = dict(decision_evidence=dict(predicate_id=_OFFER.identity), receipts=[
+        predicate, dict(predicate, subject_id="repair", code_digest="unrelated"),
+        dict(predicate, kind="probe", code_digest="probe"),
+    ])
+    assert active_refs_from_row(row, _OFFER.scope) == [replace(_OFFER, evidence_mode="active")]
+    assert active_refs_from_row(dict(row, decision_evidence=None), _OFFER.scope) == []
+    assert active_refs_from_row(dict(row, receipts=row["receipts"][1:]), _OFFER.scope) == []
+
+
+@pytest.mark.parametrize("prior_success", [True, False])
+def test_v3_c1b_failed_solver_revokes_law_and_cached_trial_across_aliases(prior_success):
+    ledger, sig = ApplicabilityLedger(), _signature(_public())
+    row = dict(decision_evidence=dict(law_id="law", solver_digest="solver"),
+               dispatch_events=[dict(committed=True, source_slot="proposed_trial", trial_cache_id="cache")])
+    law = replace(_OFFER, role="registered_law", identity="law", impl_digest="solver", evidence_mode="active")
+    trial = replace(law, role="trial_cache", identity="cache")
+    assert active_refs_from_row(row, _OFFER.scope) == [law, trial]
+    # The archived dispatch format freezes only the solver digest. It must
+    # still revoke support for this solver even under another trial cache ID.
+    refs = active_refs_from_row(dict(row, dispatch_events=[]), _OFFER.scope)
+    if prior_success:
+        ledger.record_committed([law, trial], sig, passed=True, abstained=False, replica_certified=True)
+    ledger.record_active_failure(refs, sig, bridge_consistent=True, coverage_loss=0, selector_loss=1)
+    for asset in (law, trial):
+        assert (ledger.support(asset, sig) is not None) is prior_success
+        ledger.record_success(asset, sig, replica_certified=True)
+        assert ledger.support(asset, sig).active_uncertified_seen
+        decision = _gate_1b(ledger, asset, dict(sig, action_budget=sig["action_budget"] + 1))
+        assert decision.H_pos and decision.D_i and not decision.self_certifying_active and not decision.allow
+    assert not ledger.is_deploy_self_certifying_active(sig["deploy_mode"])
+
+
+def test_v3_c1b_active_law_certifies_method_but_only_active_reuse_can_ignore_shift():
+    ledger, sig = ApplicabilityLedger(), _signature(_public())
+    shifted = dict(sig, action_budget=sig["action_budget"] + 1)
+    active = replace(_OFFER, evidence_mode="active")
+    law = replace(active, role="registered_law", impl_digest="solver")
+    ledger.record_success(active, sig)
+    assert not _gate_1b(ledger, active, shifted).allow
+    ledger.record_committed([_OFFER, law], sig, passed=True, abstained=False, replica_certified=True)
+    prior = ledger.support(active, sig)
+    assert prior.passive_success_count == prior.active_certified_count == 1
+    assert prior.is_self_certifying_active and not ledger.has_active_only_support(active, sig)
+    legacy = evaluate_applicability_gate(active, shifted, ledger, admission_ok=True, conflict_or_refuted=False)
+    assert legacy.D_i and not legacy.allow and not legacy.self_certifying_active
+    for offer in (active, law):
+        decision = _gate_1b(ledger, offer, shifted)
+        assert decision.D_i and decision.self_certifying_active and decision.allow
+        assert decision.g_i == 1 and not decision.reasons
+    for mode in ("passive", "sealed_passive"):
+        passive = _gate_1b(ledger, replace(active, evidence_mode=mode), shifted)
+        assert passive.H_pos and passive.D_i and not passive.allow and not passive.self_certifying_active
+        assert passive.reasons == ("unseen_action_budget",)
+    blocked = _gate_1b(ledger, replace(active, admission_ok=False, conflict_or_refuted=True), shifted)
+    assert blocked.D_i and blocked.self_certifying_active and not blocked.allow
+    assert blocked.reasons == ("admission_denied", "conflict_or_refuted")
+
+    ledger.record_committed([_OFFER, law], sig, passed=True, abstained=False, replica_certified=False)
+    ledger.record_success(active, sig, replica_certified=True)
+    assert prior.active_uncertified_seen and not prior.is_self_certifying_active
+    assert not ledger.is_deploy_self_certifying_active(sig["deploy_mode"])
+    assert not _gate_1b(ledger, active, shifted).allow
+
+
+@pytest.mark.parametrize("bridge,coverage,selector,revoked", [
+    (True, 1, None, True), (None, 0, 1, True), (False, 1, 1, False), (True, None, 0, False),
+])
+def test_v3_c1b_failure_revokes_before_or_after_first_success(bridge, coverage, selector, revoked):
+    ledger, sig = ApplicabilityLedger(), _signature(_public())
+    active = replace(_OFFER, evidence_mode="active")
+    new = replace(active, impl_digest="new")
+    ledger.record_success(active, sig, replica_certified=True)
+    ledger.record_active_failure([active, new], sig, bridge_consistent=bridge,
+                                 coverage_loss=coverage, selector_loss=selector)
+    assert ledger.support(new, sig) is None
+    assert not _gate_1b(ledger, new, sig).D_i
+    for asset in (active, new):
+        ledger.record_success(asset, sig, replica_certified=True)
+        alias = replace(asset, identity="alias")
+        decision = _gate_1b(ledger, alias, dict(sig, action_budget=sig["action_budget"] + 1))
+        assert decision.H_pos and decision.D_i
+        assert decision.allow == decision.self_certifying_active == (not revoked)
+        assert ledger.support(alias, sig).active_uncertified_seen is revoked
+    assert ledger.is_deploy_self_certifying_active(sig["deploy_mode"]) == (not revoked)
+
+
+def test_v3_c1b_promoted_passive_needs_two_independent_commits():
+    ledger, sig = ApplicabilityLedger(), _signature(_public())
+    offer = replace(_OFFER, role="promoted_passive")
+    ledger.record_success(replace(offer, evidence_mode="active"), sig)
+    assert ledger.support(offer, sig).passive_success_count == 0
+    for role in ("promoted_passive", "passive_candidate"):
+        with pytest.raises(ValueError, match="mode"):
+            analyzer._read_offer(asdict(replace(offer, role=role, evidence_mode="active")), offer.scope)
+    ledger.record_success(offer, sig)
+    ledger.record_committed([offer], sig, passed=False, abstained=False)
+    ledger.record_committed([offer], sig, passed=True, abstained=True)
+    assert _gate(ledger, _public(), offer).allow
+    single = _gate_1b(ledger, offer, sig)
+    assert not single.H_pos and not single.allow
+    assert single.reasons == ("insufficient_passive_confirmations",)
+    ledger.record_success(replace(offer, evidence_mode="sealed_passive"), sig)
+    assert ledger.support(offer, sig).passive_success_count == 2
+    assert _gate_1b(ledger, offer, sig).allow
+    assert not _gate_1b(ledger, offer, dict(sig, action_budget=sig["action_budget"] + 1)).allow
+
+
+def test_v3_c1b_diagonal_transfers_only_within_certified_deployment():
+    ledger, sig = ApplicabilityLedger(), _signature(_public())
+    active = replace(_OFFER, evidence_mode="active")
+    diagonal = replace(active, role="diagonal", impl_digest="package", scope=("new", sig["deploy_mode"]))
+    ledger.record_success(active, sig, replica_certified=True)
+    assert not _gate(ledger, _public(), diagonal).allow
+    assert ledger.support(diagonal, sig) is None
+    transfer = _gate_1b(ledger, replace(diagonal, source_deploy=sig["deploy_mode"]), sig)
+    assert transfer.allow and transfer.H_pos and transfer.self_certifying_active
+    assert not _gate_1b(ledger, replace(diagonal, source_deploy=""), sig).H_pos
+    assert not _gate_1b(ledger, replace(diagonal, source_deploy="elsewhere"), sig).H_pos
+    assert not _gate_1b(ledger, replace(diagonal, evidence_mode="passive"), sig).allow
+    assert not _gate_1b(ledger, replace(diagonal, role="method"), sig).allow
+    ledger.record_success(replace(active, impl_digest="other"), sig, replica_certified=False)
+    assert _gate_1b(ledger, active, sig).self_certifying_active
+    denied = _gate_1b(ledger, diagonal, sig)
+    assert not denied.H_pos and not denied.allow and not denied.self_certifying_active
+
+
+def test_v3_c1b_diagonal_rebinding_preserves_origin_across_deployments():
+    specs = HyperProtoArena.build_standard_stream(101).stream_summary(include_audit=True).audit_metadata
+    arena = HyperProtoArena([specs["ep_00"], replace(specs["ep_15"], step_index=1, deploy_mode="shared_bus")])
+    engine = RHT2DEngine(arena, seed=101, applicability_gate_version="v3_c1b")
+    first = engine._open_window("ep_00")
+    assert engine._continue_episode(first)["passed"]
+    target = engine._open_window("ep_15")
+    assert target.scope[1] != first.scope[1]
+    sig = engine._signature(target)
+    active = replace(_OFFER, scope=target.scope, source_deploy=target.scope[1], evidence_mode="active")
+    engine._applicability_ledger.record_success(active, sig, replica_certified=True)
+    assert engine._applicability_ledger.is_deploy_self_certifying_active(target.scope[1])
+    # Fresh proofs in the target deployment must not relabel the original template.
+    rebound = replace(first.view, context=dict(first.view.context, deploy_mode=target.scope[1]))
+    engine._install_diagonal(replace(first, view=rebound), first.method.programs)
+    engine.applicability_gate_v3 = True
+    assert engine._transfer(target) is None
+    decision, = target.row["applicability"]
+    assert decision["offer"]["role"] == "diagonal" and decision["offer"]["source_deploy"] == first.scope[1]
+    assert not decision["H_pos"] and not decision["self_certifying_active"] and not decision["allow"]
+
+
+def test_v3_c1b_method_mode_reconciles_only_until_actual_passive_support():
+    arena = TxRecoveryArena([TxEpisodeSpec(name, i, "sample", 2, 1, checkpoint_erased=i == 0)
+                             for i, name in enumerate(("first", "second", "third"))])
+    with pytest.raises(ValueError):
+        RHT2DEngine(arena, applicability_gate_version="unknown")
+    engine = RHT2DEngine(arena, seed=101, applicability_gate_version="v3_c1b")
+    first, second, third = [engine.run_episode_with_counterfactual(eid, fork_off=False)
+                            for eid in arena.episode_ids()]
+    assert first["offer"] is first["v3_c1_shadow"] is None
+    assert second["x_i"]["host_passive_coverage"]
+    assert second["offer"]["role"] == "method" and second["offer"]["evidence_mode"] == "active"
+    assert second["gate_decision"]["allow"] and second["gate_decision"]["self_certifying_active"]
+    shadow = second["v3_c1_shadow"]
+    assert shadow["offer"] == dict(second["offer"], evidence_mode="passive")
+    assert not shadow["gate_decision"]["H_pos"]
+    assert third["offer"]["evidence_mode"] == "passive" and third["gate_decision"]["allow"]
+    assert not third["gate_decision"]["self_certifying_active"]
+
+
+def test_v3_c1b_superseded_law_conflict_exemption_is_method_only_and_preserves_bridge_blocks():
+    engine, _, law = _repeated_public_view(erased=True)
+    w = engine._open_window("second")
+    method = engine._methods["sample"]
+    stale = deepcopy(law)
+    stale.node_id = "old"
+    stale.status = EvidenceStatus.REFUTED_IN_SCOPE
+    engine.graph.nodes[stale.node_id] = stale
+    record = CounterexampleRecord("ce:old", {}, frozenset({stale.node_id}))
+    engine.graph.add_counterexample(record)
+
+    def offer(version="v3_c1b", role="method", node=method.predicate):
+        return engine._offer(w, role, node.node_id, node.claim.artifact_digest, w.scope[1],
+                             gate_version=version)
+
+    assert offer("v3_c1").conflict_or_refuted
+    assert not offer().conflict_or_refuted
+    assert offer(role="registered_law", node=law).conflict_or_refuted
+    law.guard.clauses.append(GuardClause("missing", "==", True))
+    features = dict(w.features, representation=method.predicate.claim.artifact_digest)
+    assert law.guard.evaluate(features) == KleeneValue.UNKNOWN
+    assert offer().conflict_or_refuted
+    law.guard.clauses.pop()
+    for other in (method.predicate.node_id, method.probe.node_id, "unknown"):
+        engine.graph.revise_interpretation(record.ce_id, frozenset({stale.node_id, other}), "mixed")
+        assert offer().conflict_or_refuted
+    engine.graph.revise_interpretation(record.ce_id, record.conflict_assumptions, "law only")
+    key = engine._negative_bridge_key(w)
+    engine._pending_bridge_recheck.add(key)
+    assert offer().conflict_or_refuted
+    engine._pending_bridge_recheck.remove(key)
+    w.row["bridge_consistent"] = False
+    assert offer().conflict_or_refuted
+    w.row["bridge_consistent"] = None
+    w.replica_sealed = True
+    assert offer().conflict_or_refuted and offer().evidence_mode == "sealed_passive"
+    w.replica_sealed = False
+    assert not offer().conflict_or_refuted
+    law.status = EvidenceStatus.SUSPENDED
+    assert offer().conflict_or_refuted
+
+
+def test_v3_c1b_keeps_mixed_bridge_conflicts_but_ignores_bridge_only_history():
+    engine, first, _ = _repeated_public_view(erased=True)
+    w = engine._open_window("second")
+    predicate = first.method.predicate
+    bridge = first.evidence.bridge_id
+    record = CounterexampleRecord("ce:bridge", {}, frozenset({bridge}))
+    engine.graph.add_counterexample(record)
+
+    def conflict(version):
+        return engine._offer(w, "method", predicate.node_id, predicate.claim.artifact_digest, w.scope[1],
+                             gate_version=version).conflict_or_refuted
+
+    assert not conflict("v3_c1b")
+    for other in (predicate.node_id, first.method.probe.node_id, "unknown"):
+        engine.graph.revise_interpretation(record.ce_id, frozenset({bridge, other}), "mixed")
+        assert not conflict("v3_c1") and conflict("v3_c1b")
+
+
+def _law_failure_stream(version):
+    arena = TxRecoveryArena([TxEpisodeSpec(eid, i, "sample", 2, 1, checkpoint_erased=True)
+                             for i, eid in enumerate(("ep_00", "ep_01", "ep_02"))])
+    engine = RHT2DEngine(arena, seed=101, proposer=_ControlOverride(True), applicability_gate_version=version)
+    for eid in arena.episode_ids():
+        pair = driver._pair(engine.run_episode_with_counterfactual(eid))
+        yield engine, json.loads(json.dumps(pair))
+
+
+@pytest.mark.parametrize("version", ["v3_c1", "v3_c1b"])
+def test_online_replay_ledgers_agree_after_failed_law_and_replacement(version):
+    ledger, historical, law_ces = ApplicabilityLedger(), set(), {}
+    shadow = ApplicabilityLedger() if version == "v3_c1b" else None
+    for engine, pair in _law_failure_stream(version):
+        trace = pair["on_row"]
+        analyzer._audit_pair(pair, trace, ledger, historical, shadow, law_ces)
+        assert vars(engine._applicability_ledger) == vars(ledger)
+        if shadow is not None:
+            assert vars(engine._v3_c1_shadow_ledger) == vars(shadow)
+        if not pair["eligible"]:
+            assert not trace["passed"] and trace["bridge_consistent"] and trace["decision_loss"]["selector_loss"] > 0
+            assert bool(ledger._revoked_self_cert) == (shadow is not None)
+        elif shadow is not None:
+            assert pair["v3_c1_shadow"]["superseded_law_ce_exempted"] is True
+            assert pair["v3_c1_shadow"]["gate_decision"]["C_i"] and not pair["gate_decision"]["C_i"]
+    assert bool(ledger._deploy_active_certified) == bool(ledger._deploy_active_uncertified) == (shadow is not None)
+
+
+def test_shadow_exemption_requires_matching_prior_settled_law_failure():
+    first, second, _ = [pair for _, pair in _law_failure_stream("v3_c1b")]
+    for invalid in ("missing", "mixed", "inactive", "withdrawn", "wrong_scope", "probe_budget",
+                    "extra_clause", "version", "protocol", "receipt", "flag"):
+        prior, current = deepcopy(first), deepcopy(second)
+        history = ApplicabilityLedger(), set(), ApplicabilityLedger(), {}
+        trace = prior["on_row"]
+        ce, = trace["counterexamples"]
+        if invalid == "missing":
+            current["on_row"]["counterexamples"] = trace.pop("counterexamples")
+            trace["counterexamples"] = []
+        elif invalid == "mixed":
+            ce["conflict_assumptions"].append(trace["decision_evidence"]["bridge_id"])
+        elif invalid == "inactive":
+            ce["active"] = False
+        elif invalid == "withdrawn":
+            trace["withdrawals"].append(dict(rho_fail=ce["witness"]["receipt_id"], rho_new="replacement"))
+        elif invalid == "wrong_scope":
+            prior["x_i"]["action_budget"] += 1
+        elif invalid == "probe_budget":
+            next(c for c in ce["scope_guard"]["clauses"] if c["field_name"] == "probe_budget")["value"] += 1
+        elif invalid == "extra_clause":
+            ce["scope_guard"]["clauses"].append(asdict(GuardClause("absent", "==", True)))
+        elif invalid == "version":
+            current["on_row"]["decision_evidence"]["representation_version"] += 1
+        elif invalid == "protocol":
+            current["on_row"]["decision_evidence"]["protocol_version"] += 1
+        elif invalid == "receipt":
+            ce["witness"]["receipt_id"] = "absent"
+        else:
+            del current["v3_c1_shadow"]["superseded_law_ce_exempted"]
+        analyzer._audit_pair(prior, trace, *history)
+        with pytest.raises(ValueError, match="shadow conflict"):
+            analyzer._audit_pair(current, current["on_row"], *history)

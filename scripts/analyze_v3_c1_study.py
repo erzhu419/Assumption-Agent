@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Audit a V3-C1 same-state study and evaluate the pre-locked Gate 1 criteria."""
+"""Audit a V3-C1 or V3-C1b same-state study and evaluate the pre-locked gates."""
 
 from __future__ import annotations
 
 import argparse
+import ast
 from collections import Counter, defaultdict
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from fractions import Fraction
 import json
 import math
 from pathlib import Path
+import re
 import statistics
 import sys
 
@@ -17,16 +19,22 @@ if __name__ == "__main__":
     sys.dont_write_bytecode = True
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from rht_2d.applicability import ApplicabilityLedger, ReuseOffer, evaluate_applicability_gate
+from rht_2d.applicability import (
+    ApplicabilityLedger, ReuseOffer, active_refs_from_row, evaluate_applicability_gate,
+    public_structural_signature, replica_certified_from_row,
+)
+from rht_2d.contracts import canonical_sha256
+from rht_2d.state import representation_scope
 from scripts.analyze_phase2_confirmation import (
     MAIN_EPISODES, PHASES, PHASE_BY_EPISODE, T1, TX, _check, _exact_row,
     _read, _reconcile_live_calls, _telemetry, compute_paired_contrast,
 )
-from scripts.run_phase2_confirmation import _write_atomic, write_json_atomic
+from scripts.run_phase2_confirmation import _sha, _write_atomic, write_json_atomic
 
 _PRICE_UNIT = Fraction(1, 100)
 _LLM_CALL_COST = Fraction(1, 5)
 _LOCKED_SEEDS = {111, 112, 113, 114}
+_LOCKED_SEEDS_V3_C1B = {115, 116, 117, 118}
 _AUDIT_ERRORS = (OSError, ValueError, KeyError, TypeError, ArithmeticError, IndexError, AttributeError)
 
 
@@ -182,12 +190,13 @@ def _read_offer(asset, scope):
     offer = ReuseOffer(**{**asset, "scope": tuple(asset["scope"])})
     _check(offer.scope == scope and isinstance(offer.source_deploy, str)
            and offer.evidence_mode in ("passive", "sealed_passive", "active")
+           and not (offer.role in ("promoted_passive", "passive_candidate") and offer.evidence_mode == "active")
            and type(asset["admission_ok"]) is bool and type(asset["conflict_or_refuted"]) is bool,
            "invalid reuse scope, mode or admission flags")
     return offer
 
 
-def _settle(record, trace, signature, scope, ledger, historical):
+def _settle(record, trace, signature, scope, ledger, historical, shadow_ledger=None):
     """Advance only from settled ON history. A registered candidate need not have succeeded."""
     eid = trace["episode_id"]
     committed, settled = record["committed_assets"], record["settled_assets"]
@@ -216,14 +225,82 @@ def _settle(record, trace, signature, scope, ledger, historical):
                      and ("production", identity, digest) in receipts)
         _check(valid, f"{eid} committed asset disagrees with ON execution")
         winners.append(winner)
-    ledger.record_committed(winners, signature, passed=passed, abstained=abstained)
+    certified = replica_certified_from_row(trace) if shadow_ledger is not None else None
+    ledger.record_committed(winners, signature, passed=passed, abstained=abstained,
+                            replica_certified=certified)
+    if shadow_ledger is not None:
+        shadow_ledger.record_committed(winners, signature, passed=passed, abstained=abstained)
+        if not passed and not abstained:
+            loss = trace.get("decision_loss") or {}
+            ledger.record_active_failure(
+                active_refs_from_row(trace, scope), signature, bridge_consistent=trace.get("bridge_consistent"),
+                coverage_loss=loss.get("coverage_loss"), selector_loss=loss.get("selector_loss"))
     historical.update(map(_asset_key, settled))
     historical.update(map(_asset_key, committed))
 
 
-def _audit_pair(record, trace, ledger, historical):
+def _audit_gate(entry, signature, scope, ledger, historical, eid, *, two_regime=False, shadow=False):
+    asset, gate = entry["offer"], entry["gate_decision"]
+    _check(_asset_key(asset) in historical, f"{eid} reuse offer lacks prior ON provenance")
+    offer = _read_offer(asset, scope)
+    a, h, c, d = (gate[k] for k in ("A_i", "H_pos", "C_i", "D_i"))
+    # Historical V3-C1 records predate the self-certification field.
+    if not two_regime and not shadow and "self_certifying_active" not in gate:
+        gate = dict(gate, self_certifying_active=False)
+    sc = gate["self_certifying_active"]
+    allow = bool(a and h and not c and not (d and not sc))
+    _check(all(type(x) is bool for x in (a, h, c, d, sc))
+           and a is offer.admission_ok and c is offer.conflict_or_refuted
+           and gate["allow"] is allow and type(gate["g_i"]) is int and gate["g_i"] == int(allow),
+           f"{eid} inconsistent gate decision")
+    expected = evaluate_applicability_gate(
+        offer, signature, ledger, admission_ok=offer.admission_ok,
+        conflict_or_refuted=offer.conflict_or_refuted, two_regime=two_regime)
+    _check(gate == dict(asdict(expected), reasons=list(expected.reasons)), f"{eid} gate replay mismatch")
+    return offer
+
+
+def _settle_law_counterexamples(trace, signature, scope, historical, law_ces):
+    """Index only failed ON productions with an active, LAW-only suspension."""
+    evidence = trace["decision_evidence"] or {}
+    required = {"family_tag", "deploy_mode", "action_budget", "probe_budget"}
+    for ce in trace["counterexamples"]:
+        witness = ce["witness"]
+        assumptions = ce["conflict_assumptions"]
+        if (trace["passed"] or trace["abstained"] or ce["active"] is not True or "passive_failure_key" in witness
+                or witness.get("episode_id") != trace["episode_id"]
+                or evidence.get("law_id") not in assumptions
+                or not set(assumptions) <= {i for role, i, _ in historical if role == "registered_law"}
+                or ce["representation_version"] != evidence["representation_version"]
+                or ce["protocol_version"] != evidence["protocol_version"]):
+            continue
+        receipt = witness["receipt_id"]
+        if not any(r["receipt_id"] == receipt and r["kind"] == "production" and r["passed"] is False
+                   and r["episode_id"] == trace["episode_id"] and r["scope_digest"] == canonical_sha256(scope)
+                   and r["subject_id"] == evidence["law_id"] and r["code_digest"] == evidence["solver_digest"]
+                   for r in trace["receipts"]):
+            continue
+        # _suspend freezes the complete public interface as equality clauses.
+        guard = ce["scope_guard"]
+        fields = {c["field_name"]: c["value"] for c in guard["clauses"] if c["op"] == "=="}
+        protocol = ce["protocol_version"]
+        interface = representation_scope(fields, protocol)
+        if (not guard["exclusions"] and len(fields) == len(guard["clauses"])
+                and required <= fields.keys() <= required | {"public_schema_digest"}
+                and interface[:3] == (*scope, signature["action_budget"])):
+            version = ce["representation_version"]
+            law_ces[receipt] = (interface[:3], version, protocol, canonical_sha256((version, interface)))
+    for ticket in trace["withdrawals"]:
+        if ticket["rho_new"]:
+            law_ces.pop(ticket["rho_fail"], None)
+
+
+def _audit_pair(record, trace, ledger, historical, shadow_ledger=None, law_ces=None):
     pair = _Pair.read(record)
     eid = pair.episode_id
+    two_regime = shadow_ledger is not None
+    _check(record.get("gate_version", "v3_c1") == ("v3_c1b" if two_regime else "v3_c1"),
+           f"{eid} gate version mismatch")
     _check(record["on_row"] == trace and record["phase"] == PHASE_BY_EPISODE[eid],
            f"{eid} trace or phase mismatch")
     signature = record["x_i"]
@@ -238,27 +315,54 @@ def _audit_pair(record, trace, ledger, historical):
              container_tag_parity=tuple(map(tuple, r["container_tag_parity"])))
         for r in signature["record_lists"]))
     scope = trace["family_tag"], signature["deploy_mode"]
-    offer, gate = record["offer"], record["gate_decision"]
     if pair.gate is None:
-        _check(offer is None and gate is None, f"{eid} unexpected offer or decision")
+        _check(record["offer"] is None and record["gate_decision"] is None
+               and record.get("v3_c1_shadow") is None, f"{eid} unexpected offer or decision")
     else:
-        _check(_asset_key(offer) in historical, f"{eid} reuse offer lacks prior ON provenance")
-        offer = _read_offer(offer, scope)
         _check(all(record["off_row"][key] == trace[key]
                    for key in ("step_index", "family_tag", "control_eligible")),
                f"{eid} inconsistent ON/OFF public state")
-        a, h, c, d = (gate[k] for k in ("A_i", "H_pos", "C_i", "D_i"))
-        allow = bool(a and h and not c and not d)
-        _check(all(type(x) is bool for x in (a, h, c, d))
-               and a is offer.admission_ok and c is offer.conflict_or_refuted
-               and gate["allow"] is allow and pair.gate == int(allow),
-               f"{eid} inconsistent gate decision")
-        expected = evaluate_applicability_gate(
-            offer, signature, ledger, admission_ok=offer.admission_ok, conflict_or_refuted=offer.conflict_or_refuted)
-        _check(gate == dict(asdict(expected), reasons=list(expected.reasons)), f"{eid} gate replay mismatch")
+        offer = _audit_gate(record, signature, scope, ledger, historical, eid, two_regime=two_regime)
+        if two_regime:
+            shadow = record.get("v3_c1_shadow")
+            _check(isinstance(shadow, dict), f"{eid} missing V3-C1 shadow")
+            legacy = _audit_gate(shadow, signature, scope, shadow_ledger, historical, f"{eid} shadow", shadow=True)
+            # Both policies price the same OFF fork. Only method mode and a
+            # superseded law's conflict flag can change between the two offers.
+            expected_offer = legacy
+            if legacy.role == "method" and legacy.evidence_mode != "sealed_passive":
+                mode = "passive" if signature["host_passive_coverage"] else "active"
+                _check(legacy.evidence_mode == mode, f"{eid} shadow offer mode mismatch")
+                if ledger.has_active_only_support(legacy, signature):
+                    expected_offer = replace(expected_offer, evidence_mode="active")
+            exempted = shadow.get("superseded_law_ce_exempted", False)
+            mixed_enforced = shadow.get("mixed_bridge_ce_enforced", False)
+            changed = legacy.conflict_or_refuted != offer.conflict_or_refuted
+            _check((exempted ^ mixed_enforced) is changed and not (exempted and mixed_enforced),
+                   f"{eid} shadow conflict exemption mismatch")
+            if exempted:
+                # An ON repair can change the selected predicate after inspection.
+                # Cross-check its version when the original predicate executed.
+                evidence = trace["decision_evidence"] or {}
+                _check(offer.role == "method" and not offer.conflict_or_refuted and legacy.conflict_or_refuted
+                       and legacy.evidence_mode != "sealed_passive" and law_ces
+                       and any(origin == (*scope, signature["action_budget"]) and digest == shadow.get("law_ce_scope")
+                               and evidence.get("protocol_version", protocol) == protocol
+                               and (evidence.get("predicate_id") != offer.identity
+                                    or evidence["representation_version"] == version)
+                               for origin, version, protocol, digest in law_ces.values()),
+                       f"{eid} shadow conflict lacks prior LAW counterexample")
+                expected_offer = replace(expected_offer, conflict_or_refuted=False)
+            elif mixed_enforced:
+                _check(offer.conflict_or_refuted and not legacy.conflict_or_refuted,
+                       f"{eid} invalid mixed bridge conflict enforcement")
+                expected_offer = replace(expected_offer, conflict_or_refuted=True)
+            _check(offer == expected_offer, f"{eid} shadow offer mismatch")
     for name, expected in pair.deltas().items():
         _check(Fraction(str(record[name])) == expected, f"{eid} {name} mismatch")
-    _settle(record, trace, signature, scope, ledger, historical)
+    _settle(record, trace, signature, scope, ledger, historical, shadow_ledger)
+    if two_regime and law_ces is not None:
+        _settle_law_counterexamples(trace, signature, scope, historical, law_ces)
 
 
 def _audit_calls(directory, manifest, provenance, totals, seen, safety):
@@ -308,8 +412,10 @@ def _audit_stream(root, unit, manifest, totals, seen, safety):
     expected = []
     programs = {"on": {}, "off": {}}
     ledger, historical, executed = ApplicabilityLedger(), set(), set()
+    shadow_ledger = ApplicabilityLedger() if manifest.get("gate_version") == "v3_c1b" else None
+    law_ces = {}
     for record, reference in zip(records, trace):
-        _audit_pair(record, reference, ledger, historical)
+        _audit_pair(record, reference, ledger, historical, shadow_ledger, law_ces)
         eid = record["episode_id"]
         # New bindings can share an earlier implementation. A diagonal package
         # is registered as a whole and has no individual execution receipt.
@@ -342,12 +448,93 @@ def _audit_stream(root, unit, manifest, totals, seen, safety):
     return records
 
 
+def _verify_domain_agnostic_sources() -> bool:
+    """Inspect this checkout's gate code, excluding the engine's unrelated defaults and bookkeeping."""
+    root = Path(__file__).resolve().parents[1] / "rht_2d"
+    forbidden = re.compile(
+        r"hyper_proto|tx_recovery|stateful_service|deficit_histogram|single_action_unlocks|"
+        r"partial_incidence_events|edits|undo|shared_bus|isolated|journal|ep_\d+|\b(?:10[12]|11[1-8]|[23]0[1-8])\b",
+        re.IGNORECASE)
+    gate = {"_signature", "_inspect_offer", "_offer", "_evaluate", "_reuse_allowed"}
+    bookkeeping = {"_reset_history", "run_episode_with_counterfactual", "_continue_episode"}
+    methods = gate | bookkeeping | {"_joint_copy", "_snapshot_digest", "_registered_assets", "_mask_aliases",
+                                    "_freeze_assets", "_transfer", "_install_diagonal"}
+    try:
+        module = ast.parse((root / "applicability.py").read_text(encoding="utf-8"))
+        engine = ast.parse((root / "engine.py").read_text(encoding="utf-8"))
+    except (OSError, SyntaxError, ValueError):
+        return False
+    sections = {f.name: f for cls in engine.body if isinstance(cls, ast.ClassDef) and cls.name == "RHT2DEngine"
+                for f in cls.body if isinstance(f, ast.FunctionDef) and f.name in methods}
+    if sections.keys() != methods:
+        return False
+    sections["applicability"] = module
+    for name, section in sections.items():
+        for node in ast.walk(section):
+            if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef)) and ast.get_docstring(node):
+                node.body.pop(0)
+        code = ast.unparse(section).lower()
+        if forbidden.search(code):
+            return False
+        if name not in bookkeeping and re.search(r"episode_id|step_index|seed|max_possible_utility", code):
+            return False
+        if section is module and re.search(r"family_tag|\b\d{3}\b", code):
+            return False
+        for node in ast.walk(section):
+            if not isinstance(node, ast.Constant):
+                continue
+            value = node.value
+            if value == "full":
+                return False
+            if section is module or name in gate or name in bookkeeping:
+                if type(value) in (int, float) and value not in ((0, 1, 2) if type(value) is int else (0.0,)):
+                    return False
+    return True
+
+
+def _verify_shuffled_schedule_invariance() -> bool:
+    """Permute the same opportunities and slot labels against one fixed, settled ledger."""
+    public = dict(available_actions=["a", "b"], action_budget=1, context={"deploy_mode": "d"},
+                  raw_passive_log={}, coarse_features={"counts": {"a": 1, "b": 0}})
+    sig = public_structural_signature(public, host_passive_coverage=True, control_eligible=False)
+    shifted = dict(sig, action_budget=2)
+    passive = ReuseOffer("method", "m", "p", ("f", "d"), "d", "passive")
+    active = replace(passive, impl_digest="v", evidence_mode="active")
+    promoted = replace(passive, role="promoted_passive")
+    diagonal = replace(active, role="diagonal", scope=("other", "d"))
+    ledger = ApplicabilityLedger()
+    ledger.record_success(passive, sig)
+    ledger.record_success(active, sig, replica_certified=True)
+    ledger.record_success(promoted, sig)
+    cases = [(passive, sig), (passive, shifted), (active, shifted), (promoted, sig),
+             (diagonal, shifted), (replace(active, conflict_or_refuted=True), sig),
+             (replace(diagonal, admission_ok=False), sig)]
+
+    def evaluate(order, slots):
+        results = {}
+        for step, (index, slot) in enumerate(zip(order, slots)):
+            offer, signature = cases[index]
+            results[index] = evaluate_applicability_gate(
+                offer, dict(signature, episode_id=f"ep_{slot:02d}", step_index=step), ledger,
+                admission_ok=offer.admission_ok, conflict_or_refuted=offer.conflict_or_refuted, two_regime=True)
+        return results
+
+    # GateDecision equality covers all four signals, both decisions, certification and reasons.
+    indices = list(range(len(cases)))
+    baseline = evaluate(indices, indices)
+    return all(evaluate(order, slots) == baseline for order, slots in (
+        (indices[::-1], indices), (indices, indices[1:] + indices[:1]),
+        (indices[::2] + indices[1::2], indices[::-1])))
+
+
 def _audit(root, manifest):
     from scripts.run_v3_c1_study import MAX_EPISODES, is_blind_seed, validate_schedule
 
     arenas, seeds = manifest["arenas"], manifest["seeds"]
     _check(manifest["mode"] in ("live", "scripted"), "invalid study mode")
-    _check(validate_schedule(seeds, arenas, mode=manifest["mode"]) == manifest["max_episodes"],
+    _check(manifest.get("gate_version", "v3_c1") in ("v3_c1", "v3_c1b"), "invalid gate version")
+    _check(validate_schedule(seeds, arenas, mode=manifest["mode"],
+                             gate_version=manifest.get("gate_version", "v3_c1")) == manifest["max_episodes"],
            "episode cap mismatch")
     units = {f"{arena}/seed_{seed}": (arena, seed) for arena in arenas for seed in seeds}
     errors, seen = [], set()
@@ -400,7 +587,14 @@ def _audit(root, manifest):
     complete = sum(map(len, streams.values()))
     integrity = dict(safety, errors=errors, complete=not errors and complete == len(units),
                      completed_units=complete, expected_units=len(units), blind_seeds=len(blind))
-    return {a: summarize_arena(s) for a, s in streams.items() if s}, integrity
+    if manifest.get("gate_version") == "v3_c1b":
+        core_root = Path(__file__).resolve().parents[1] / "rht_2d"
+        current_core_digest = _sha(b"".join(p.read_bytes() for p in sorted(core_root.rglob("*.py"))))
+        digest_ok = manifest.get("core_digest") == current_core_digest
+        integrity.update(core_digest_ok=digest_ok,
+                         domain_agnostic_ok=digest_ok and _verify_domain_agnostic_sources(),
+                         shuffled_schedule_invariance_ok=digest_ok and _verify_shuffled_schedule_invariance())
+    return {arena: data for arena, data in streams.items() if data}, integrity
 
 
 _CRITERIA = {
@@ -411,6 +605,12 @@ _CRITERIA = {
     "selectivity": "0.05 < p < 0.95 and at least three slots per gate value in both arenas",
     "integrity": "Full accounting, equal physical and billed calls, no safety violations",
 }
+
+
+def _integrity_ok(integrity):
+    return (integrity["complete"] and not integrity["errors"]
+            and integrity["physical_calls"] == integrity["billed_calls"]
+            and integrity["outcome_unknown"] == integrity["post_neg_io"] == integrity["blind_seeds"] == 0)
 
 
 def evaluate_gate_1(arenas, integrity, manifest):
@@ -434,9 +634,87 @@ def evaluate_gate_1(arenas, integrity, manifest):
         selectivity=both(lambda a: a["p_exact"] is not None
                          and Fraction(1, 20) < Fraction(a["p_exact"]) < Fraction(19, 20)
                          and min(a["distinct_slots_g0"], a["distinct_slots_g1"]) >= 3),
-        integrity=(integrity["complete"] and not integrity["errors"]
-                   and integrity["physical_calls"] == integrity["billed_calls"]
-                   and integrity["outcome_unknown"] == integrity["post_neg_io"] == integrity["blind_seeds"] == 0),
+        integrity=_integrity_ok(integrity),
+    )
+    go = locked and all(criteria.values())
+    return dict(go=go, decision="GO" if go else "NO-GO", locked_design=locked, criteria=criteria)
+
+
+def _two_regime_contrasts(arenas, streams):
+    """Pair the same seeds across two 20-slot arenas and the same forks across policies."""
+    pooled = {}
+    paired_seeds = sorted(set(streams.get(T1, {})) & set(streams.get(TX, {})))
+    if paired_seeds:
+        for metric in ("delta_G_gated", "delta_opt_gated"):
+            left, right = (arenas[a][metric]["exact"]["per_seed_diffs"] for a in (T1, TX))
+            pooled["pooled_" + metric] = _contrast({
+                seed: (Fraction(left[str(seed)]) + Fraction(right[str(seed)])) / 2
+                for seed in paired_seeds})
+
+    # The common ON reference cancels. Each audited delta_G is the exact
+    # ON-minus-OFF difference. Ineligible slots contribute zero to both policies.
+    vs_v3_c1 = {}
+    for arena, data in streams.items():
+        diffs = {}
+        for seed, rows in data.items():
+            gain = Fraction()
+            for row in rows:
+                if row["eligible"]:
+                    difference = row["gate_decision"]["g_i"] - row["v3_c1_shadow"]["gate_decision"]["g_i"]
+                    gain += difference * Fraction(str(row["delta_G"]))
+            diffs[seed] = gain / len(rows)
+        vs_v3_c1[arena] = dict(delta_G_vs_v3_c1=_contrast(diffs))
+    return pooled, vs_v3_c1
+
+
+_CRITERIA_1B = {
+    "regime_a_selection": "A · Mean V_select and all four LOSO means > 0",
+    "regime_a_payoff_quality": "A · Mean ΔG gated > 0 and mean ΔOpt gated ≥ 0",
+    "regime_a_selectivity": "A · 0.05 < p < 0.95 and at least three slots per gate value",
+    "two_regime_separation": "p(B) − p(A) > 0.20",
+    "regime_b_non_degradation": "B · Mean ΔG gated ≥ −0.025 and mean ΔOpt gated ≥ −0.015",
+    "regime_b_beats_v3_c1": "B · Mean gain over V3-C1 > 0.05 and all four gains > 0",
+    "pooled_net_value": "Pooled mean ΔG gated > 0.03, all four gains > 0 and mean ΔOpt gated > 0",
+    "integrity": _CRITERIA["integrity"] + ", domain-agnostic sources and shuffle invariance",
+}
+
+
+def evaluate_gate_1b(arenas, pooled, vs_v3_c1, integrity, manifest):
+    """Apply the eight locked criteria to exact estimates from audited streams."""
+    locked = (manifest["mode"] == "live" and manifest.get("gate_version") == "v3_c1b"
+              and set(manifest["seeds"]) == _LOCKED_SEEDS_V3_C1B
+              and set(manifest["arenas"]) == {T1, TX}
+              and manifest["model"] == "gpt-6.2-sol" and manifest["effort"] == "low")
+    a, b = arenas.get(T1), arenas.get(TX)
+    comparison = vs_v3_c1.get(TX)
+
+    def mean(group, metric):
+        return Fraction(group[metric]["exact"]["mean"])
+
+    def four_positive(contrast, field="per_seed_diffs"):
+        values = contrast["exact"][field]
+        return len(values) == 4 and all(Fraction(x) > 0 for x in values.values())
+
+    criteria = dict(
+        regime_a_selection=(a is not None and mean(a, "V_select") > 0
+                            and four_positive(a["V_select"], "leave_one_seed_out_means")),
+        regime_a_payoff_quality=(a is not None and mean(a, "delta_G_gated") > 0
+                                 and mean(a, "delta_opt_gated") >= 0),
+        regime_a_selectivity=(a is not None and a["p_exact"] is not None
+                              and Fraction(1, 20) < Fraction(a["p_exact"]) < Fraction(19, 20)
+                              and min(a["distinct_slots_g0"], a["distinct_slots_g1"]) >= 3),
+        two_regime_separation=(a is not None and b is not None
+                               and a["p_exact"] is not None and b["p_exact"] is not None
+                               and Fraction(b["p_exact"]) - Fraction(a["p_exact"]) > Fraction(1, 5)),
+        regime_b_non_degradation=(b is not None and mean(b, "delta_G_gated") >= -Fraction(1, 40)
+                                  and mean(b, "delta_opt_gated") >= -Fraction(3, 200)),
+        regime_b_beats_v3_c1=(comparison is not None and mean(comparison, "delta_G_vs_v3_c1") > Fraction(1, 20)
+                              and four_positive(comparison["delta_G_vs_v3_c1"])),
+        pooled_net_value=(bool(pooled) and mean(pooled, "pooled_delta_G_gated") > Fraction(3, 100)
+                          and four_positive(pooled["pooled_delta_G_gated"])
+                          and mean(pooled, "pooled_delta_opt_gated") > 0),
+        integrity=(_integrity_ok(integrity) and bool(integrity.get("domain_agnostic_ok"))
+                   and bool(integrity.get("shuffled_schedule_invariance_ok"))),
     )
     go = locked and all(criteria.values())
     return dict(go=go, decision="GO" if go else "NO-GO", locked_design=locked, criteria=criteria)
@@ -445,26 +723,61 @@ def evaluate_gate_1(arenas, integrity, manifest):
 def analyze(root: Path) -> dict:
     root = Path(root)
     manifest = _read(root / "manifest.json")
-    arenas, integrity = _audit(root, manifest)
-    return dict(manifest=manifest, integrity=integrity, arenas=arenas,
-                gate_1=evaluate_gate_1(arenas, integrity, manifest))
+    streams, integrity = _audit(root, manifest)
+    arenas = {arena: summarize_arena(data) for arena, data in streams.items()}
+    summary = dict(manifest=manifest, integrity=integrity, arenas=arenas,
+                   gate_1=evaluate_gate_1(arenas, integrity, manifest))
+    if manifest.get("gate_version", "v3_c1") == "v3_c1b":
+        pooled, vs_v3_c1 = _two_regime_contrasts(arenas, streams)
+        summary.update(pooled=pooled, vs_v3_c1=vs_v3_c1,
+                       gate_1b=evaluate_gate_1b(arenas, pooled, vs_v3_c1, integrity, manifest))
+    return summary
 
 
 def _fmt(number):
     return "—" if number is None else f"{number:.6f}"
 
 
+def _two_regime_tables(summary):
+    gate = summary["gate_1b"]
+    lines = [f"Regime A is {T1} and regime B is {TX}.", "",
+             "| Gate 1b criterion | Result |", "|---|---|"]
+    for key, label in _CRITERIA_1B.items():
+        lines.append(f"| {label} | {'PASS' if gate['criteria'][key] else 'FAIL'} |")
+    lines += ["", "## Pooled effects and paired gains over V3-C1", "",
+              "Pooled effects use 40 episodes per matched seed. Each gain compares V3-C1b with "
+              "the V3-C1 shadow on the same 20 episodes in one arena.", ""]
+    contrasts = [
+        ("Pooled ΔG gated", summary["pooled"].get("pooled_delta_G_gated")),
+        ("Pooled ΔOpt gated", summary["pooled"].get("pooled_delta_opt_gated")),
+        *((f"{arena} ΔG vs V3-C1", summary["vs_v3_c1"].get(arena, {}).get("delta_G_vs_v3_c1"))
+          for arena in (T1, TX)),
+    ]
+    lines += ["| Seed | " + " | ".join(name for name, _ in contrasts) + " |", "|---|---:|---:|---:|---:|"]
+    for seed in summary["manifest"]["seeds"]:
+        values = [result["per_seed_diffs"].get(str(seed)) if result else None for _, result in contrasts]
+        lines.append(f"| {seed} | " + " | ".join(map(_fmt, values)) + " |")
+    means = [result["mean"] if result else None for _, result in contrasts]
+    lines.append("| Mean | " + " | ".join(map(_fmt, means)) + " |")
+    return lines
+
+
 def markdown(summary):
     gate, audit, manifest = summary["gate_1"], summary["integrity"], summary["manifest"]
-    lines = ["# V3-C1 same-state ON/OFF study", "",
-             f"**Gate 1 {gate['decision']}** · {manifest['mode']} · seeds {', '.join(map(str, manifest['seeds']))}",
+    suffix = "b" if "gate_1b" in summary else ""
+    primary = summary["gate_1" + suffix]
+    lines = [f"# V3-C1{suffix} same-state ON/OFF study", "",
+             f"**Gate 1{suffix} {primary['decision']}** · {manifest['mode']} · seeds {', '.join(map(str, manifest['seeds']))}",
              "", f"Recorded {audit['on_episodes']} ON and {audit['off_episodes']} OFF episodes, "
              f"{audit['physical_calls']} physical calls, {audit['billed_calls']} billed calls "
              f"({audit['simulated_calls']} simulated), {audit['outcome_unknown']} unknown outcomes "
              f"and {audit['post_neg_io']} post-negative I/O violations. "
              f"Found {audit['blind_seeds']} holdout seeds and {len(audit['errors'])} integrity errors.", ""]
-    if not gate["locked_design"]:
+    if not primary["locked_design"]:
         lines += ["This run is outside the locked live design. Its results are descriptive.", ""]
+    if "gate_1b" in summary:
+        lines += _two_regime_tables(summary)
+        lines += ["", f"## Legacy Gate 1 {gate['decision']}", ""]
     lines += [f"- {'PASS' if gate['criteria'][k] else 'FAIL'} — {label}" for k, label in _CRITERIA.items()]
     if audit["errors"]:
         lines += ["", "## Integrity errors", ""] + [f"- {error}" for error in audit["errors"]]
@@ -517,5 +830,5 @@ def main(argv=None):
 
 if __name__ == "__main__":
     result = main()
-    print(json.dumps(result["gate_1"], allow_nan=False))
+    print(json.dumps(result.get("gate_1b", result["gate_1"]), allow_nan=False))
     sys.exit(0 if result["integrity"]["complete"] else 1)

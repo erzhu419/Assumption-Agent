@@ -35,7 +35,10 @@ from scripts.run_phase2_confirmation import (
 
 
 MAX_EPISODES = 320
-LIVE_SEEDS = (111, 112, 113, 114)
+LIVE_SEEDS_BY_VERSION = {
+    "v3_c1": (111, 112, 113, 114),
+    "v3_c1b": (115, 116, 117, 118),
+}
 
 
 def is_blind_seed(seed: int) -> bool:
@@ -43,11 +46,14 @@ def is_blind_seed(seed: int) -> bool:
     return abs(seed) in range(201, 209) or abs(seed) in range(301, 309)
 
 
-def validate_schedule(seeds, arenas, *, mode="scripted"):
+def validate_schedule(seeds, arenas, *, mode="scripted", gate_version="v3_c1"):
     if not seeds or any(type(s) is not int or s <= 0 or is_blind_seed(s) for s in seeds):
         raise ValueError("Only positive, non-blind development seeds are permitted")
-    if mode == "live" and not set(seeds).issubset(LIVE_SEEDS):
-        raise ValueError(f"Live seeds must be drawn from {LIVE_SEEDS}")
+    if gate_version not in LIVE_SEEDS_BY_VERSION:
+        raise ValueError("Unknown gate version")
+    allowed = LIVE_SEEDS_BY_VERSION[gate_version]
+    if mode == "live" and not set(seeds).issubset(allowed):
+        raise ValueError(f"Live seeds for {gate_version} must be drawn from {allowed}")
     if not arenas or not set(arenas) <= ARENAS.keys():
         raise ValueError("Unknown arena")
     if len(set(seeds)) != len(seeds) or len(set(arenas)) != len(arenas):
@@ -61,7 +67,8 @@ def validate_schedule(seeds, arenas, *, mode="scripted"):
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--mode", choices=("scripted", "live"), default="scripted")
-    parser.add_argument("--seeds", default=",".join(map(str, LIVE_SEEDS)))
+    parser.add_argument("--seeds")
+    parser.add_argument("--gate-version", choices=tuple(LIVE_SEEDS_BY_VERSION), default="v3_c1")
     parser.add_argument("--arenas", default=",".join(ARENAS))
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--model", default="gpt-6.2-sol")
@@ -74,9 +81,11 @@ def parse_args(argv=None):
     parser.add_argument("--quiet", action="store_true")
     args = parser.parse_args(argv)
     try:
-        args.seeds = [int(s) for s in args.seeds.split(",")]
+        args.seeds = (list(LIVE_SEEDS_BY_VERSION[args.gate_version]) if args.seeds is None
+                      else [int(s) for s in args.seeds.split(",")])
         args.arenas = [a.strip() for a in args.arenas.split(",")]
-        args.max_episodes = validate_schedule(args.seeds, args.arenas, mode=args.mode)
+        args.max_episodes = validate_schedule(args.seeds, args.arenas, mode=args.mode,
+                                              gate_version=args.gate_version)
     except ValueError as exc:
         parser.error(str(exc))
     args.accounts = [a.strip() for a in args.accounts.split(",")] if args.mode == "live" else []
@@ -193,11 +202,12 @@ class _Stream:
 
     def execute(self):
         args = self.args
-        validate_schedule([self.seed], [self.arena], mode=args.mode)
+        validate_schedule([self.seed], [self.arena], mode=args.mode, gate_version=args.gate_version)
         arena = ARENAS[self.arena].build_standard_stream(self.seed)
         proposer = (_RecordingProposer(model=args.model, effort=args.effort, timeout_sec=args.timeout,
                                        account_pool=self.pool) if self.pool else ScriptedProposer())
-        engine = _RecordingEngine(arena, mode="full", seed=self.seed, proposer=proposer)
+        engine = _RecordingEngine(arena, mode="full", seed=self.seed, proposer=proposer,
+                                  applicability_gate_version=args.gate_version)
         for eid in EPISODES:
             programs = {}
 
@@ -275,7 +285,8 @@ class _Stream:
 
 
 def _prepare(args, pool):
-    manifest = dict(mode=args.mode, seeds=args.seeds, arenas=args.arenas, model=args.model,
+    manifest = dict(mode=args.mode, gate_version=args.gate_version, seeds=args.seeds,
+                    arenas=args.arenas, model=args.model,
                     effort=args.effort, accounts=args.accounts, accounts_root=str(pool.accounts_root) if pool else None,
                     per_account_workers=args.per_account_workers, max_workers=args.max_workers,
                     timeout_sec=args.timeout, max_episodes=args.max_episodes,
