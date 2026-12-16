@@ -1,6 +1,7 @@
 """Structural description lengths, irreversible economics and asset retention."""
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import dataclass, field
 from decimal import Decimal
 from math import fsum, isfinite
@@ -197,7 +198,7 @@ class M13CreditLedger:
 
     def structural_snapshot(self):
         """Only asset bindings and lengths participate in proposal rollback."""
-        return self.structure.copy(), self._assets.copy()
+        return self.structure.copy(), deepcopy(self._assets)
 
     def restore_structure(self, snapshot):
         self.structure, self._assets = snapshot

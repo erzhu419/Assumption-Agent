@@ -419,6 +419,28 @@ def test_10_failed_paid_transaction_preserves_cost_and_telemetry():
         engine.measure(_receipt(3), lambda: pytest.fail("Free probe"))
 
 
+def test_rollback_restores_existing_asset_gains_and_status_but_keeps_payment():
+    engine = Hegel2DHybridEngine(explore_budget=0.2)
+    ledger = engine.credit
+    key = AssetKey("existing", 1, "local", 1)
+    ledger.register_asset(key, StructuralBits(1, 2, 3), built_at=1, build_cost=1)
+    ledger.record_gain(key, step=1, delta_g=2)
+    forecast = [(1, 1)]
+    assert ledger.retention(key, t=1, forecast=forecast) == Status.ACTIVE
+
+    def revise(h):
+        h.credit.record_gain(key, step=2, delta_g=-4)
+        assert h.credit.retention(key, t=2, valid=False) == Status.QUARANTINED
+        h.charge_llm_call("revision", "trial", cost=0.2, token_cost=17)
+
+    assert not engine.apply_proposal_transaction(revise, lambda _: False)
+    assert ledger.lifecycle_value(key, 2) == 1
+    assert ledger.retention(key, t=2, forecast=forecast) == Status.ACTIVE
+    ledger.record_gain(key, step=2, delta_g=3)
+    assert ledger.lifecycle_value(key, 2) == 4
+    assert ledger.explore_spent == 0.2 and ledger.payoff(token_tariff=True).C == 17
+
+
 def test_11_forward_option_value_and_separated_ledgers():
     ledger = M13CreditLedger(gamma=0.5)
     asset = AssetKey("decoder", 1, "pilot", 1)

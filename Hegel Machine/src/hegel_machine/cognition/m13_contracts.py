@@ -184,6 +184,7 @@ _BINARY = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
 _COMPARE = {ast.Lt: operator.lt, ast.LtE: operator.le, ast.Gt: operator.gt,
             ast.GtE: operator.ge, ast.Eq: operator.eq, ast.NotEq: operator.ne}
 _FUNCS = {"log": math.log, "sqrt": math.sqrt, "abs": abs, "exp": math.exp}
+_PAIR_FUNCS = {"min": min, "max": max}
 
 
 @lru_cache(512)
@@ -208,14 +209,23 @@ def _expression(source: str, namespaces: tuple[str, ...]) -> ast.expr:
         elif isinstance(n, ast.BinOp) and type(n.op) in _BINARY:
             validate(n.left)
             validate(n.right)
-        elif isinstance(n, ast.UnaryOp) and isinstance(n.op, (ast.USub, ast.UAdd)):
+        elif isinstance(n, ast.UnaryOp) and isinstance(n.op, (ast.USub, ast.UAdd, ast.Not)):
             validate(n.operand)
+        elif isinstance(n, ast.IfExp):
+            validate(n.test)
+            validate(n.body)
+            validate(n.orelse)
+        elif isinstance(n, ast.BoolOp) and isinstance(n.op, (ast.And, ast.Or)):
+            for value in n.values:
+                validate(value)
         elif isinstance(n, ast.Compare) and len(n.ops) == 1 and type(n.ops[0]) in _COMPARE:
             validate(n.left)
             validate(n.comparators[0])
-        elif (isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
-              and n.func.id in _FUNCS and len(n.args) == 1 and not n.keywords):
-            validate(n.args[0])
+        elif (isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and not n.keywords
+              and ((n.func.id in _FUNCS and len(n.args) == 1)
+                   or (n.func.id in _PAIR_FUNCS and len(n.args) == 2))):
+            for arg in n.args:
+                validate(arg)
         else:
             raise ValueError("Unsupported expression syntax")
 
@@ -232,9 +242,23 @@ def _evaluate(source: str, **env):
         if isinstance(n, ast.BinOp):
             return _number(_BINARY[type(n.op)](visit(n.left), visit(n.right)))
         if isinstance(n, ast.UnaryOp):
+            if isinstance(n.op, ast.Not):
+                return not visit(n.operand)
             return (-1 if isinstance(n.op, ast.USub) else 1) * visit(n.operand)
+        if isinstance(n, ast.IfExp):
+            return visit(n.body if visit(n.test) else n.orelse)
+        if isinstance(n, ast.BoolOp):
+            # Validate every branch above, but evaluate only reachable operands.
+            value = visit(n.values[0])
+            for operand in n.values[1:]:
+                if bool(value) == isinstance(n.op, ast.Or):
+                    break
+                value = visit(operand)
+            return value
         if isinstance(n, ast.Compare):
             return _COMPARE[type(n.ops[0])](visit(n.left), visit(n.comparators[0]))
+        if n.func.id in _PAIR_FUNCS:
+            return _PAIR_FUNCS[n.func.id](_number(visit(n.args[0])), _number(visit(n.args[1])))
         return _number(_FUNCS[n.func.id](visit(n.args[0])))
 
     return visit(_expression(source, tuple(env)))
