@@ -12,7 +12,10 @@ from functools import lru_cache
 from itertools import product
 import math
 from random import Random
-from typing import NamedTuple
+from typing import Callable, NamedTuple
+
+
+EpisodeSeed = str | Callable[[int], str]
 
 
 READ_COST = F(3, 100)
@@ -22,16 +25,21 @@ HORIZON = 3
 class LinearChannelInstrument:
     """One persistent signed gain. A new episode draws an independent offset."""
 
-    def __init__(self, gain: float, *, seed: str) -> None:
+    def __init__(self, gain: float, *, seed: EpisodeSeed) -> None:
         if not math.isfinite(gain) or gain == 0:
             raise ValueError("A finite nonzero gain is required")
         self._gain = gain
-        self._rng = Random(f"offset/{seed}")
+        self._episode_seed = seed if callable(seed) else None
+        self._episode = 0
+        self._rng = Random(0 if callable(seed) else f"offset/{seed}")
         self._channels = ()
         self._open = False
         self._count = 0
 
     def _start(self, channels: tuple[F, F]) -> None:
+        if self._episode_seed:
+            self._rng.seed(self._episode_seed(self._episode))
+            self._episode += 1
         self._channels = channels
         self._offset = self._rng.uniform(-1, 1)
         self._count = 0
@@ -67,12 +75,17 @@ class _Environment:
     initial: tuple
     shocks: tuple
 
-    def __init__(self, instrument: LinearChannelInstrument, *, seed: str) -> None:
+    def __init__(self, instrument: LinearChannelInstrument, *, seed: EpisodeSeed) -> None:
         self._instrument = instrument
-        self._rng = Random(f"world/{seed}")
+        self._episode_seed = seed if callable(seed) else None
+        self._episode = 0
+        self._rng = Random(0 if callable(seed) else f"world/{seed}")
         self.reset()
 
     def reset(self) -> dict:
+        if self._episode_seed:
+            self._rng.seed(self._episode_seed(self._episode))
+            self._episode += 1
         self._state = self._rng.choice(self.initial)
         self._step = 0
         values = self._state[:2]

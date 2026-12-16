@@ -5,6 +5,7 @@ from collections import defaultdict
 from copy import deepcopy
 from dataclasses import dataclass, replace
 import math
+from statistics import NormalDist
 from typing import Callable, Mapping, Sequence
 
 import numpy as np
@@ -82,7 +83,25 @@ class CrossedEstimate:
 
 
 class CrossedCalibrationEstimator:
-    """Independent equal-noise cells of an additive instrument/role model."""
+    """Additive instrument/role contrast of three estimated cell means."""
+
+    @staticmethod
+    def estimate_correlated(means, cov_matrix, local_variance: float) -> CrossedEstimate:
+        """Use the covariance of the means, including any shared observations."""
+        values = _samples(means)
+        cov = np.asarray(cov_matrix, dtype=float)
+        if (values.shape != (3,) or cov.shape != (3, 3) or not np.isfinite(cov).all()
+                or not np.allclose(cov, cov.T, rtol=1e-12, atol=0)):
+            raise ValueError("Expected three means and their finite symmetric covariance")
+        # Permit rounding error in a singular covariance, e.g. a reused anchor.
+        tol = 16 * np.finfo(float).eps * np.max(np.abs(cov))
+        if np.any(cov.diagonal() < 0) or np.linalg.eigvalsh(cov).min() < -tol:
+            raise ValueError("Covariance must be positive semidefinite")
+        w = np.array([1, 1, -1])
+        # Sum the signed terms of w.T @ cov @ w without losing small terms
+        # to cancellation between shared measurements.
+        variance = math.fsum((np.outer(w, w) * cov).flat)
+        return CrossedEstimate(math.fsum(w * values), max(0.0, variance), local_variance)
 
     @staticmethod
     def estimate(bp, aq, ap, *, sigma_squared: float, m: int) -> CrossedEstimate:
@@ -127,11 +146,17 @@ class M13TransportRegistry:
     support_envelope declares this schema and the units of its latent roles.
     """
 
-    def __init__(self):
+    def __init__(self, blanket: M13DependencyBlanket | None = None,
+                 verified_map: Mapping[str, bool] | None = None):
         self._bindings: dict[str, Binding] = {}
         self._edges: dict[str, TransportEdge] = {}
         self._sources: dict[str, tuple[str, str]] = {}
         self._versions: dict[tuple[type, str], tuple[int, str]] = {}
+        self._blanket = blanket
+        self._verified = verified_map
+        self._rejected_pairs: set[tuple[str, str]] = set()
+        self._calibration_bounds: dict[str, float] = {}
+        self._validations = 0
 
     @staticmethod
     def _versions_of(binding: Binding):
@@ -144,11 +169,75 @@ class M13TransportRegistry:
     def edges(self) -> tuple[TransportEdge, ...]:
         return tuple(self._edges.values())
 
+    def _versions_current(self, versions) -> bool:
+        for identity, version in versions.items():
+            current = self._versions.get(identity)
+            if current and current != version and current[0] >= version[0]:
+                return False
+        return True
+
     @property
     def bindings(self) -> tuple[Binding, ...]:
         return tuple(self._bindings.values())
 
-    def register(self, binding: Binding) -> str:
+    def _rejected(self, left_id: str, right_id: str) -> bool:
+        if not self._rejected_pairs:
+            return False
+        left, right = self._bindings[left_id], self._bindings[right_id]
+        return ((left_id, right_id) in self._rejected_pairs or
+                (left.decoder.digest(), right.policy.digest()) in self._rejected_pairs)
+
+    def is_eligible(self, key: str) -> bool:
+        """Check a validated binding against current verification and rejection records."""
+        if key not in self._bindings or self._rejected(key, key):
+            return False
+        # A standalone registry accepts only validated contracts at registration.
+        verified = {key: True} if self._verified is None else self._verified
+        if self._blanket is None:
+            return verified.get(key) is True
+        return self._blanket.is_eligible(key, verified)
+
+    def is_pair_eligible(self, left_id: str, right_id: str) -> bool:
+        return (self.is_eligible(left_id) and self.is_eligible(right_id)
+                and not self._rejected(left_id, right_id))
+
+    def allows_candidate(self, binding: Binding) -> bool:
+        """A proposal may combine new sources but cannot relabel a rejected pair."""
+        key = binding.key()
+        if key in self._bindings:
+            return self.is_eligible(key)
+        if (binding.decoder.digest(), binding.policy.digest()) in self._rejected_pairs:
+            return False
+        if not self._versions_current(self._versions_of(binding)):
+            return False
+        if self._blanket is not None:
+            for node in (key, binding.lens.digest(), binding.decoder.digest(), binding.policy.digest()):
+                if not self._blanket.is_eligible(node, {node: True}):
+                    return False
+        return True
+
+    def edge_sources(self, edge_id: str) -> tuple[Binding, Binding]:
+        """Resolve the original source versions without reselecting by name."""
+        left_id, right_id = self._sources[edge_id]
+        if not self.is_pair_eligible(left_id, right_id):
+            raise ValueError("Ineligible or superseded transport sources")
+        return self._bindings[left_id], self._bindings[right_id]
+
+    def _reject_pair(self, edge_id: str):
+        """Quarantine all existing variants and forbid new budget or domain aliases."""
+        left_id, right_id = self._sources[edge_id]
+        self._rejected_pairs.add((left_id, right_id))
+        self._rejected_pairs.add((self._bindings[left_id].decoder.digest(),
+                                  self._bindings[right_id].policy.digest()))
+        for key, (left, right) in self._sources.items():
+            if left in self._bindings and right in self._bindings and self._rejected(left, right):
+                self._edges[key] = replace(
+                    self._edges[key], permission=TransportPermission.CANDIDATE,
+                    status=AssetRetentionStatus.QUARANTINED,
+                )
+                self._calibration_bounds.pop(key, None)
+
+    def register(self, binding: Binding, *, on_scan: Callable[[str], None] | None = None) -> str:
         lens, decoder, policy = binding.lens, binding.decoder, binding.policy
         if any(c.lifecycle not in (ContractLifecycle.VALIDATED, ContractLifecycle.PROMOTED)
                for c in (lens, decoder, policy)):
@@ -165,31 +254,44 @@ class M13TransportRegistry:
         # A replacement decoder can supersede every dependent pair without
         # imposing a new version on its unchanged protocol or policy.
         versions = self._versions_of(binding)
-        for identity, version in versions.items():
-            current = self._versions.get(identity)
-            if current and current != version and current[0] >= version[0]:
-                raise ValueError("Stale or conflicting contract version")
+        if not self._versions_current(versions):
+            raise ValueError("Stale or conflicting contract version")
+        replacing = any(k in self._versions and self._versions[k] != v for k, v in versions.items())
         self._versions.update(versions)
-        stale = {key for key, prior in self._bindings.items()
-                 if any(self._versions[name] != value
-                        for name, value in self._versions_of(prior).items())}
+        stale = set()
+        if replacing:
+            for key, prior in self._bindings.items():
+                if on_scan is not None:
+                    on_scan(key)
+                if not self._versions_current(self._versions_of(prior)):
+                    stale.add(key)
         for key in stale:
             del self._bindings[key]
         for edge_id, sources in self._sources.items():
-            if stale.intersection(sources):
+            if (stale.intersection(sources)
+                    and self._edges[edge_id].status != AssetRetentionStatus.QUARANTINED):
                 self._edges[edge_id] = replace(
                     self._edges[edge_id], permission=TransportPermission.CANDIDATE,
                     status=AssetRetentionStatus.DORMANT,
                 )
+                self._calibration_bounds.pop(edge_id, None)
         key = binding.key()
         self._bindings[key] = binding
+        if self._blanket is not None:
+            self._blanket.add_obligation(key, (lens.digest(), decoder.digest(), policy.digest()))
         return key
 
     def recombine(self, *, target_domain: str, inputs: Mapping, control: Mapping,
                   response: ResponseSignature, error_budget: Mapping[str, float],
-                  gain_tolerance: float = 1e-8) -> TransportEdge | None:
+                  gain_tolerance: float = 1e-8, instrument_id: str | None = None,
+                  on_scan: Callable[[str], None] | None = None) -> TransportEdge | None:
         """Retrieve an instrument and a policy independently. No proposer is involved."""
         for left_id, left in sorted(self._bindings.items()):
+            if on_scan is not None:
+                on_scan(left_id)
+            if not self.is_eligible(left_id) or (instrument_id is not None
+                                                 and left.decoder.instrument_id != instrument_id):
+                continue
             schema = left.lens.schema_spec
             if not left.response.compatible(response, gain_tolerance):
                 continue
@@ -197,6 +299,10 @@ class M13TransportRegistry:
             if not role_map or role_map.keys() != schema["inputs"].keys():
                 continue
             for right_id, right in sorted(self._bindings.items()):
+                if on_scan is not None:
+                    on_scan(right_id)
+                if not self.is_eligible(right_id) or self._rejected(left_id, right_id):
+                    continue
                 # The left instrument supplies the measurement. Only the typed
                 # policy interface and allowed operations travel from the right.
                 support = right.policy.support_envelope
@@ -226,33 +332,38 @@ class M13TransportRegistry:
     def validate(self, edge_id: str, estimate: CrossedEstimate, target, *,
                  observed: ResponseSignature, max_bias_squared: float,
                  gain_tolerance: float = 1e-8) -> TransportEdge:
-        """Reject empirical bias exceeding either tolerance or the calibration allocation.
+        """Test empirical compatibility and retain a separate certification bound.
 
-        The target contrasts here must be expressed in the same payoff units as
-        eps_calibration. A passing sample is evidence, not a universal guarantee.
+        Treat the target mean as a fixed reference in payoff units. Conditional
+        on Gaussian estimation errors with known variance, assigning test k
+        alpha = 0.05 / (k * (k + 1)) bounds the family error by 5% over all
+        validations in this registry. This union bound allows correlated tests.
         """
         edge = self._edges[edge_id]
-        if edge.status == AssetRetentionStatus.DORMANT:
-            raise ValueError("A source contract was superseded")
-        source = self._bindings[self._sources[edge_id][0]]
+        source, _ = self.edge_sources(edge_id)
         valid = estimate.consistent(
             target, max_bias_squared=max_bias_squared, expected=source.response,
             observed=observed, gain_tolerance=gain_tolerance,
         )
-        if valid and math.sqrt(estimate.bias_squared(target)) <= edge.error_budget["eps_calibration"]:
-            if edge.status == AssetRetentionStatus.QUARANTINED:
-                raise ValueError("Recalibrate under a new version before revalidation")
-            edge = replace(edge, permission=TransportPermission.EMPIRICALLY_VALIDATED,
-                           status=AssetRetentionStatus.ACTIVE)
-        else:
-            edge = replace(edge, permission=TransportPermission.CANDIDATE,
-                           status=AssetRetentionStatus.QUARANTINED)
-        self._edges[edge_id] = edge
-        return edge
+        self._validations += 1
+        bias = math.sqrt(estimate.bias_squared(target))
+        if not valid or bias > edge.error_budget["eps_calibration"]:
+            self._reject_pair(edge_id)
+            return self._edges[edge_id]
+        k = self._validations
+        z_crit = -NormalDist().inv_cdf(0.025 / (k * (k + 1)))
+        self._calibration_bounds[edge_id] = bias + z_crit * math.sqrt(estimate.variance)
+        self._edges[edge_id] = replace(edge, permission=TransportPermission.EMPIRICALLY_VALIDATED,
+                                       status=AssetRetentionStatus.ACTIVE)
+        return self._edges[edge_id]
 
     def certify(self, edge_id: str, *, action_margin: float) -> TransportEdge:
         """Certification is conditional on the declared conservative error bounds."""
         edge = self._edges[edge_id]
+        self.edge_sources(edge_id)
+        if (edge.permission == TransportPermission.EMPIRICALLY_VALIDATED
+                and edge.error_budget["eps_calibration"] < self._calibration_bounds[edge_id]):
+            raise ValueError("Calibration allocation below the simultaneous uncertainty bound")
         if (edge.permission != TransportPermission.EMPIRICALLY_VALIDATED
                 or not math.isfinite(action_margin) or action_margin <= 2 * edge.total_eps_q()):
             raise ValueError("Insufficient evidence or action margin")
@@ -265,7 +376,7 @@ class M13TransportRegistry:
         edge = self._edges[edge_id]
         if edge.permission != TransportPermission.CERTIFIED or edge.status != AssetRetentionStatus.ACTIVE:
             raise ValueError("Uncertified or inactive transport")
-        left, right = (self._bindings[k] for k in self._sources[edge_id])
+        left, right = self.edge_sources(edge_id)
         source_view = {k: public_view[v] for k, v in edge.role_map_u.items()}
         z, variance, valid = left.decoder.decode(source_view, telemetry)
         if not valid or len(edge.latent_map_r) != 1:
@@ -287,13 +398,20 @@ class M13DependencyBlanket:
 
     def __init__(self):
         self._children: dict[str, set[str]] = defaultdict(set)
+        self._parents: dict[str, set[str]] = defaultdict(set)
         self._guards: dict[str, bool] = {}
         self._routes: dict[str, str] = {}
         self._obligations: set[str] = set()
-        self._quarantined: set[str] = set()
+        self._revoked: set[str] = set()
 
     def add_dependency(self, parent: str, child: str):
         self._children[parent].add(child)
+        self._parents[child].add(parent)
+
+    def add_obligation(self, obligation: str, dependencies: Sequence[str]):
+        self._obligations.add(obligation)
+        for parent in dependencies:
+            self.add_dependency(parent, obligation)
 
     def add_binding(self, instrument: str, calibration: str, decoder: str, latent_role: str,
                     policy: str, obligation: str, *, protocol: str | None = None):
@@ -318,6 +436,27 @@ class M13DependencyBlanket:
         guard = self._routes.get(node)
         return guard is None or updates.get(guard, self._guards[guard])
 
+    def _admissible(self, node: str, updates: Mapping) -> bool:
+        """Check all ancestors, including dependencies added after revocation."""
+        pending = [node]
+        seen = set()
+        while pending:
+            current = pending.pop()
+            if current in seen:
+                continue
+            if current in self._revoked or not self._enabled(current, updates):
+                return False
+            seen.add(current)
+            pending.extend(self._parents.get(current, ()))
+        return True
+
+    def is_eligible(self, node_id: str, verified_map: Mapping) -> bool:
+        """A cached verdict is usable only on a live route outside the cut."""
+        return verified_map.get(node_id) is True and self._admissible(node_id, {})
+
+    def eligible_obligations(self, verified_map: Mapping) -> set[str]:
+        return {k for k in self._obligations if self.is_eligible(k, verified_map)}
+
     def _reachable(self, changed, *, guard_updates=None) -> set[str]:
         """Reachability in the union of old and prospective active routes."""
         updates = guard_updates or {}
@@ -336,21 +475,29 @@ class M13DependencyBlanket:
     def compute_impacted_set(self, changed, *, guard_updates=None) -> set[str]:
         return self._reachable(changed, guard_updates=guard_updates) & self._obligations
 
-    def quarantine(self, node: str, previous: Mapping) -> dict:
+    def quarantine(self, node: str, previous: Mapping, *, on_reverify=None) -> dict:
         """Revoke a versioned source and invalidate its dependent obligations."""
-        self._quarantined.add(node)
-        return self.reverify({node}, previous, lambda _: False)
+        self._revoked.add(node)
+        return self.reverify({node}, previous, lambda _: False, on_reverify=on_reverify)
 
     def live_dependents(self, node: str) -> set[str]:
         """Exclude all descendants of revoked sources, including late evidence."""
-        return self._reachable({node}) - self._reachable(self._quarantined) - {node}
+        return {k for k in self._reachable({node}) if k != node and self._admissible(k, {})}
 
-    def reverify(self, changed, previous: Mapping, verify: Callable, *, guard_updates=None) -> dict:
+    def reverify(self, changed, previous: Mapping, verify: Callable, *,
+                 guard_updates=None, on_reverify=None) -> dict:
         """Apply selective invalidation and commit new guard states after verification."""
         updates = guard_updates or {}
         impacted = self.compute_impacted_set(changed, guard_updates=updates)
-        result = {k: verify(k) if k in impacted or k not in previous else previous[k]
-                  for k in sorted(self._obligations) if self._enabled(k, updates)}
+        result = {}
+        for key in sorted(self._obligations):
+            if not self._enabled(key, updates):
+                continue
+            refresh = key in impacted or key not in previous
+            if refresh and on_reverify is not None:
+                on_reverify(key)
+            result[key] = (self._admissible(key, updates)
+                           and (verify(key) if refresh else previous[key]) is True)
         self._guards.update(updates)
         return result
 
@@ -359,6 +506,7 @@ class M13DependencyBlanket:
     ) -> bool:
         """Compare every reused or refreshed verdict with a fresh full pass."""
         selective = deepcopy(self).reverify(changed, previous, verify, guard_updates=guard_updates)
-        full = {k: verify(k) for k in sorted(self._obligations)
+        full = {k: self._admissible(k, guard_updates or {}) and verify(k) is True
+                for k in sorted(self._obligations)
                 if self._enabled(k, guard_updates or {})}
         return selective == full

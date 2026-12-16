@@ -1,15 +1,15 @@
-"""Step-local Bayesian linear action values from completed public trajectories."""
+"""Proposal-guided centered ridge regression with uncertainty-gated overrides."""
 from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
-from math import isfinite, sqrt, tanh
+from math import erfc, exp, hypot, isfinite, pi, sqrt
 import re
 
 import numpy as np
 
-from .m13_contracts import PolicyContract
+from .m13_contracts import EvidenceVerdict, PolicyContract
 
 
 @dataclass(frozen=True)
@@ -29,6 +29,7 @@ class TransitionRecord:
     reward: float
     return_to_go: float
     quarantined: bool = False
+    verdict: EvidenceVerdict = EvidenceVerdict.VERIFIED
 
     def __post_init__(self):
         if not all(type(x) is str and x for x in
@@ -38,6 +39,9 @@ class TransitionRecord:
                 or type(self.calibration_version) is not int or self.calibration_version < 0
                 or type(self.quarantined) is not bool):
             raise ValueError("Invalid transition stamp")
+        verdict = EvidenceVerdict.REJECTED if self.quarantined else EvidenceVerdict(self.verdict)
+        object.__setattr__(self, "verdict", verdict)
+        object.__setattr__(self, "quarantined", verdict is EvidenceVerdict.REJECTED)
         if (type(self.action) is not int or self.action not in (0, 1)
                 or type(self.previous) is not int
                 or self.previous not in ((0, 1) if self.step else (-1,))):
@@ -48,17 +52,32 @@ class TransitionRecord:
         if any(type(x) not in (float, int) or not isfinite(x) for x in values):
             raise ValueError("Nonfinite transition data")
 
+    @property
+    def is_verified(self) -> bool:
+        return self.verdict is EvidenceVerdict.VERIFIED
 
-_FEATURES = ("bias", "align", "abs_z", "stay", "total", "total_stay", "prev_reward_stay")
+
+_BASELINE = ("bias", "total", "abs_z", "prev_reward")
+_FEATURES = _BASELINE + ("action", "align", "stay", "total_stay", "prev_reward_stay")
 _COEFFICIENT = re.compile(r"map_step[0-9]+_(?:" + "|".join(_FEATURES) + ")")
 
 
 def _features(total, previous, prev_reward, z_hat, action):
-    # Independent step blocks are equivalent to one step-indicator design matrix.
+    """Raw state baseline followed by a contrast whose sum over actions is zero."""
     z = 0.0 if z_hat is None else z_hat
-    stay = 0 if previous == -1 else (1 if previous == action else -1)
-    return np.array([1, (1 - 2 * action) * z, abs(z), stay, total, total * stay,
-                     prev_reward * stay], dtype=float)
+    sign = 2 * action - 1
+    stay = 0 if previous == -1 else sign * (2 * previous - 1)
+    return np.array([1, total, abs(z), prev_reward, sign, -sign * z, stay,
+                     total * stay, prev_reward * stay], dtype=float)
+
+
+def _center_reward(features, origin):
+    # Translating raw previous reward also shears the penalized stay column.
+    # Use the same training origin for the main effect and its interaction.
+    centered = np.array(features, dtype=float, copy=True)
+    centered[..., 3] -= origin * centered[..., 0]
+    centered[..., 8] -= origin * centered[..., 6]
+    return centered
 
 
 def _contrast(previous, z_hat, action):
@@ -71,40 +90,98 @@ def _contrast(previous, z_hat, action):
 
 @dataclass(frozen=True)
 class ActionValueFit:
+    """Step-local coefficients and inverse-curvature uncertainty in centered units."""
+
     weights: np.ndarray
     covariance: np.ndarray
+    reward_origin: float
+    noise_variance: float
+    effective_dof: float
+
+    @property
+    def theta(self):
+        return self.weights[len(_BASELINE):]
 
     def predict(self, phi):
-        """Return the posterior mean and variance of a value or linear contrast."""
+        """Predict a raw feature vector or linear contrast with its fitted variance."""
+        phi = _center_reward(phi, self.reward_origin)
         return float(phi @ self.weights), max(0.0, float(phi @ self.covariance @ phi))
+
+    def predict_contrast(self, total, previous, prev_reward, z_hat):
+        """Return Q(1) minus Q(0) and its variance, retaining cross-covariance."""
+        state = total, previous, prev_reward, z_hat
+        return self.predict(_features(*state, 1) - _features(*state, 0))
 
 
 def _weighted_ridge(rows, ridge):
-    """Unit weight per realized trial, isotropic zero prior, plug-in residual noise."""
+    """Project out the unpenalized baseline, then ridge-fit the residual contrast."""
     design = np.array([_features(r.total, r.previous, r.prev_reward, r.z_hat, r.action)
                        for r in rows])
-    returns = np.array([r.return_to_go for r in rows])
-    identity = np.eye(design.shape[1])
-    precision = design.T @ design + ridge * identity
-    solution = np.linalg.solve(precision, np.column_stack((design.T @ returns, identity)))
-    weights = solution[:, 0]
-    residual = returns - design @ weights
-    noise_variance = float(residual @ residual) / len(rows)
-    return ActionValueFit(weights, noise_variance * solution[:, 1:])
+    origin = float(design[:, 3].mean())
+    design = _center_reward(design, origin)
+    baseline, psi = np.split(design, [len(_BASELINE)], axis=1)
+    returns = np.array([r.return_to_go for r in rows], dtype=float)
+    level = returns.mean()
+    y = returns - level
+
+    # Center nuisance columns before the SVD so constants cannot share the
+    # intercept. The cutoff removes roundoff in nearly constant decoded shares.
+    offsets = baseline.mean(axis=0)
+    offsets[0] = 0
+    inverse = np.linalg.pinv(baseline - offsets, rcond=1e-10)
+    inverse[0] -= offsets @ inverse
+    coupling = inverse @ psi
+    x = psi - baseline @ coupling
+    target = y - baseline @ (inverse @ y)
+    gram = x.T @ x
+    identity = np.eye(psi.shape[1])
+    precision = gram + ridge * identity
+    curvature = np.linalg.solve(precision, identity)
+    theta = curvature @ (x.T @ target)
+    beta = inverse @ (y - psi @ theta)
+    residual = y - baseline @ beta - psi @ theta
+    beta[0] += level
+
+    # Trace of the full smoother, including the unpenalized baseline rank.
+    dof = float(np.trace(inverse @ baseline) + np.trace(curvature @ gram))
+    noise = max(1e-4, float(residual @ residual) / max(1, len(rows) - dof))
+    transform = np.vstack((-coupling, identity))
+    covariance = transform @ curvature @ transform.T
+    covariance[:len(beta), :len(beta)] += inverse @ inverse.T
+    return ActionValueFit(np.r_[beta, theta], noise * covariance, origin, noise, dof)
+
+
+def compute_contrast_evsi(mean: float, sigma_delta: float, noise_variance: float = 0) -> float:
+    """Gaussian one-sample approximation to the value of learning an action gap.
+
+    For a noisy observation of the gap, the updated mean has standard deviation
+    tau before observing the sample. Integrate the positive part of that mean
+    and subtract the best current value. Only differences enter this calculation.
+    """
+    if (not all(map(isfinite, (mean, sigma_delta, noise_variance)))
+            or sigma_delta < 0 or noise_variance < 0):
+        raise ValueError("Invalid contrast uncertainty")
+    if not sigma_delta:
+        return 0.0
+    tau = sigma_delta * (sigma_delta / hypot(sigma_delta, sqrt(noise_variance)))
+    if not tau:
+        return 0.0
+    z = abs(mean) / tau
+    return max(0.0, tau * exp(-z * z / 2) / sqrt(2 * pi) - abs(mean) * erfc(z / sqrt(2)) / 2)
 
 
 class EmpiricalPolicyFitter:
     """One contrast budget per evidence pool, independent of calibration revisions.
 
     Rebuild every step block from the supplied clean pool before each episode.
-    The proposal supplies the prior vote. Only parameters named
-    map_step{index}_{feature} are fitted. Missing blocks revert to the zero prior
+    The proposal supplies the initial vote. Only parameters named
+    map_step{index}_{feature} are fitted. Missing blocks revert to zero
     even if the input contract was itself fitted before a quarantine.
     """
 
     def __init__(self, *, ridge=0.1, kappa=0.8):
         if not isfinite(ridge) or ridge <= 0 or not isfinite(kappa) or kappa < 0:
-            raise ValueError("Invalid prior precision or uncertainty threshold")
+            raise ValueError("Invalid ridge penalty or uncertainty threshold")
         self.ridge = ridge
         self.kappa = kappa
         self.probe_used = False
@@ -116,7 +193,7 @@ class EmpiricalPolicyFitter:
         rows = defaultdict(list)
         seen = set()
         for row in clean_transitions:
-            if row.quarantined or row.control_sig != policy.environment_family:
+            if not row.is_verified or row.control_sig != policy.environment_family:
                 continue
             key = (row.trial_id, row.step)
             if key in seen:
@@ -131,51 +208,31 @@ class EmpiricalPolicyFitter:
                 parameters[f"map_step{step}_{name}"] = float(weight)
         return replace(policy, parameters=parameters, version=policy.version + 1)
 
-    def _probe_warranted(self, row, direction, confidence):
-        if row.step == 0:
-            # Sign-symmetric initial shock test: probe once only when Step-0
-            # reward drops sharply below the rest of the episode's average.
-            remaining = sum(r.trial_id == row.trial_id for t, block in self._rows.items()
-                            if t > row.step for r in block)
-            if not remaining:
-                return False
-            after = (row.return_to_go - row.reward) / remaining
-            return after - row.reward > (0.55 + 0.15 * confidence) * abs(after)
-        if direction > 0:
-            # Test persistence only if its relative reward decline exceeds
-            # the bounded score margin. Small fluctuations need no intervention.
-            before, after = row.prev_reward, row.reward
-        else:
-            # A switch can pay immediately but lose utility later in the trial.
-            remaining = sum(r.trial_id == row.trial_id for t, block in self._rows.items()
-                            if t > row.step for r in block)
-            if not remaining:
-                return False
-            before, after = row.reward, (row.return_to_go - row.reward) / remaining
-        return before - after > confidence * abs(after)
-
     def select_action(self, scores: Mapping[str, float], public_view: Mapping,
                       z_hat: float | None, *, allow_probe: bool = True) -> int:
-        """Test a missing contrast once, then require a resolved posterior advantage."""
+        """Acquire a missing contrast once, then require a resolved advantage."""
         step, previous = public_view["step"], public_view["previous"]
         preferred = int(scores["1"] > scores["0"])
         direction = _contrast(previous, z_hat, preferred)
         rows = self._rows.get(step, ())
         if not direction or not rows:
             return preferred
-        observed = {_contrast(r.previous, r.z_hat, r.action) for r in rows}
+        observed = {_contrast(r.previous, r.z_hat, r.action) for r in rows} - {0}
+        fit = self.fits[step]
+        advantage, variance = fit.predict_contrast(
+            public_view["total"], previous, public_view["reward"], z_hat,
+        )
         if not {-1, 1} <= observed:
-            confidence = abs(tanh(scores["1"] - scores["0"]))
-            if (allow_probe and not self.probe_used and direction in observed
-                    and self._probe_warranted(rows[-1], direction, confidence)):
-                self.probe_used = True
-                return 1 - preferred
+            if allow_probe and not self.probe_used and direction in observed:
+                # Both terms are in payoff units. A paired contrast has two
+                # independent reward errors in this one-sample approximation.
+                value = compute_contrast_evsi(advantage, sqrt(variance), 2 * fit.noise_variance)
+                opportunity_cost = max(0.0, (2 * preferred - 1) * advantage)
+                if value > opportunity_cost:
+                    self.probe_used = True
+                    return 1 - preferred
             return preferred
 
-        state = (public_view["total"], previous, public_view["reward"], z_hat)
-        difference = _features(*state, 1) - _features(*state, 0)
-        # Computing the variance of the difference retains the cross-covariance.
-        advantage, variance = self.fits[step].predict(difference)
         if abs(advantage) > self.kappa * sqrt(variance):
             return int(advantage > 0)
         return preferred

@@ -18,7 +18,15 @@ from scipy.stats import t
 from hegel_machine.cognition.m11_contracts import WorldObservation, canonical_json_hash
 from hegel_machine.cognition.m13_hybrid_engine import Hegel2DHybridEngine
 from m13_llm_bridge import Bridge, MODEL, EFFORT, INPUT_CAP, OUTPUT_CAP
-from m13_pilot_arms import ARMS, CALL_COST, METRICS, PARTS, READ_COST, STREAMS, run_arm, stream_result
+from m13_pilot_arms import ARMS, CALL_COST, METRICS, PARTS, READ_COST, STREAMS, WORK, run_arm, stream_result
+
+# The bridge's absolute dispatch ceiling still applies to the expanded design.
+ROUNDS_PER_STREAM = len(ARMS) * sum(map(len, PARTS.values())) + 1
+
+
+def call_cap(streams):
+    return min(232, ROUNDS_PER_STREAM * streams)
+
 
 PARITY_TEST = "tests/test_m13_stage0_falsification.py::test_01_invariant_1a_exact_conditional_v1_parity"
 
@@ -64,7 +72,7 @@ def audit(streams, bridge, parity):
     attempts = bridge.attempts
     requested = [r for r in rounds if r["N_LLM"]]
     count = len(attempts)
-    cap = 29 * len(streams)
+    cap = call_cap(len(streams))
     match = (len(requested) == count and {r["id"] for r in requested} == attempts.keys()
              and all(r["prompt_sha256"] == attempts[r["id"]].prompt_sha256 and
                      r["C_tok"] == attempts[r["id"]].C_tok for r in requested))
@@ -83,8 +91,9 @@ def audit(streams, bridge, parity):
     invalid = sum(r["certificates"] for r in rounds)
     tariff = all(math.isclose(r["C"], CALL_COST * r["N_LLM"] + float(READ_COST) * r["N_read"])
                  and math.isclose(r["G"], r["U"] - r["C"]) for r in rounds)
-    complete = (len(rounds) == len({r["id"] for r in rounds}) == cap
-                and all(len(r["episodes"]) == 3 for r in rounds))
+    complete = (len(rounds) == len({r["id"] for r in rounds}) == ROUNDS_PER_STREAM * len(streams)
+                and all(len(r["episodes"]) == 3 and all(type(r.get(k)) is int and r[k] >= 0
+                                                        for k in WORK) for r in rounds))
     return dict(physical_calls=physical, billed_calls=billed, calls_match=matched,
                 simulated_calls=count if bridge.mock else 0, call_cap=cap,
                 arm_rounds=len(rounds) - len(streams), deletion_rounds=len(streams),
@@ -107,11 +116,12 @@ def _diagnose(integrity, paired, means, attribution, transport, controls, mechan
     stable = sum(t["target"] == "Q" and t["bound_zero_call"] and t["utility_valid"]
                  and t["deletion_valid"] and t["delta_G_transport"] > 0 for t in transport)
     delta = paired["mean"]
-    reduction = -delta["C"] / means["F_01"]["C"] if means["F_01"]["C"] else 0
+    passive = max(means[a]["G"] for a in ("F_00_bundle", "F_00_scan", "H_10"))
+    reduction = -delta["C"] / means["F_01_scan"]["C"] if means["F_01_scan"]["C"] else 0
     gates = dict(six_wins=paired["wins"] >= 6, utility_gain=delta["U"] > 0,
                  cost_reduction=delta["C"] < 0 and reduction >= 0.15,
                  positive_interaction=attribution["G"]["I_HV"] > 0,
-                 beats_passive=means["G_11"]["G"] > max(means[a]["G"] for a in ("F_00", "H_10")),
+                 beats_passive=means["G_11"]["G"] > passive,
                  causal_transport=stable >= 2, negative_transfer=min(c["G"] for c in controls.values()) >= 0)
     if not (integrity["G0"] and integrity["G1"]):
         verdict = "HARD_STOP"
@@ -135,7 +145,7 @@ def summarize(streams, bridge, parity):
     means = {a: _means([row[a] for row in scores.values()]) for a in ARMS}
     breakdown = {a: {part: _means([s["arms"][a]["breakdown"][part] for s in streams])
                      for part in PARTS} for a in ARMS}
-    diff = {k: _delta(row["G_11"], row["F_01"]) for k, row in scores.items()}
+    diff = {k: _delta(row["G_11"], row["F_01_scan"]) for k, row in scores.items()}
     xs = [d["G"] for d in diff.values()]
     n = len(xs)
     half = float(t.ppf(0.975, n - 1)) * stdev(xs) / math.sqrt(n)
@@ -156,7 +166,7 @@ def summarize(streams, bridge, parity):
         transport.append(dict(stream_id=s["stream_id"], target=s["target"],
                               G_with=factual["G"], G_without=deleted["G"],
                               calls_without=deleted["N_LLM"], **tr))
-    controls = {k: _delta(breakdown["G_11"][k], breakdown["F_01"][k])
+    controls = {k: _delta(breakdown["G_11"][k], breakdown["F_01_scan"][k])
                 for k in ("broken_target", "valid_return", "broken_return")}
     failures = Counter(r["status"] for r in all_rounds(streams) if r["status"] != "ok")
     mechanical_losses = {}
@@ -164,7 +174,7 @@ def summarize(streams, bridge, parity):
         if diff[stream["stream_id"]]["G"] > 0:
             continue
         for label, row in stream["arms"]["G_11"]["rounds"].items():
-            flat = stream["arms"]["F_01"]["rounds"][label]
+            flat = stream["arms"]["F_01_scan"]["rounds"][label]
             if (row["status"] in ("malformed", "invalid_proposal", "invalid_decoder", "invalid_policy")
                     and flat["utility_valid"] and row["G"] < flat["G"]):
                 mechanical_losses[row["id"]] = row["status"]
@@ -175,7 +185,8 @@ def summarize(streams, bridge, parity):
     tokens["C_tok"] = math.fsum(a.C_tok for a in bridge.attempts.values())
     reads = sum(r["N_read"] for r in all_rounds(streams))
     executed = dict(N_LLM=len(bridge.attempts), N_read=reads,
-                    C=(20 * len(bridge.attempts) + 3 * reads) / 100, **tokens)
+                    C=(20 * len(bridge.attempts) + 3 * reads) / 100, **tokens,
+                    **{k: sum(r[k] for r in all_rounds(streams)) for k in WORK})
     return dict(mode="mock" if bridge.mock else "live", streams=n, model=MODEL, effort=EFFORT,
                 integrity=integrity, executed=executed, errors=dict(failures), scores=scores,
                 arm_means=means, breakdown=breakdown, paired=paired, attribution=attributes,
@@ -215,6 +226,9 @@ def report(summary):
     lines += ["Stream means weight sources once and each continuation by one half. "
               "The deletion fork is excluded. C charges 0.20 per proposal and 0.03 per read. "
               "C_tok counts uncached input plus 0.1 times cached input plus 4 times output.", ""]
+    lines += ["The primary flat controls use scan-based reuse. Bundle arms preserve the original scope. "
+              "Work counts archive entries visited during retrieval and pooling, binding visits, "
+              "obligations rechecked and eligibility queries. Scores use the same branch weights.", ""]
     metrics("Arm", summary["arm_means"])
     lines.append("")
     table(["Stream", *ARMS, "ΔG"], [[k, *(v[a]["G"] for a in ARMS), p["deltas"][k]["G"]]
@@ -222,7 +236,7 @@ def report(summary):
     section("Source, target and return means")
     metrics("Arm and part", {f"{arm} {part}": summary["breakdown"][arm][part]
                              for arm in ARMS for part in PARTS})
-    section("Paired G_11 minus F_01")
+    section("Paired G_11 minus F_01_scan")
     lo, hi = p["ci95_G"]
     lines += [f"{p['wins']} wins, {p['ties']} ties, {p['losses']} losses. "
               f"Paired 95% t interval for mean ΔG [{lo:.6f}, {hi:.6f}].", ""]
@@ -237,7 +251,7 @@ def report(summary):
             "utility_valid", "deletion_valid", "calls_without"]
     table(keys, [[row[k] for k in keys] for row in summary["transport"]])
     section("Negative transfer on broken targets and returns")
-    metrics("G_11 minus F_01", summary["negative_transfer"])
+    metrics("G_11 minus F_01_scan", summary["negative_transfer"])
     section("Neon diagnostic verdict")
     lines += [f"**{summary['verdict']}** over {summary['streams']} streams. "
               f"Cost reduction {summary['cost_reduction_fraction']:.2%}. "
@@ -296,7 +310,7 @@ def run(directory, *, mock, streams, workers):
                 raise ValueError("Output directory belongs to a different mode or harness version")
         else:
             atomic_write(manifest, encode(config))
-        bridge = Bridge(mock=mock, limit=29 * streams, journal=directory / "attempts")
+        bridge = Bridge(mock=mock, limit=call_cap(streams), journal=directory / "attempts")
         parity = legacy_parity()
         if not parity:
             summary = dict(mode=config["mode"], streams=0, verdict="HARD_STOP",
@@ -334,7 +348,8 @@ def main(argv=None):
     if args.workers < 1:
         parser.error("--workers must be positive")
     summary = run(args.out_dir, mock=args.mock, streams=args.streams, workers=args.workers)
-    print(encode({k: summary[k] for k in ("mode", "streams", "verdict", "integrity", "executed")}))
+    keys = ("mode", "streams", "verdict", "integrity", "executed", "arm_means")
+    print(encode({k: summary[k] for k in keys if k in summary}))
     return int(summary["verdict"] == "HARD_STOP")
 
 

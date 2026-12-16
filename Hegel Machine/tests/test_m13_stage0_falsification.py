@@ -284,6 +284,15 @@ def test_07_crossed_calibration_and_zero_call_recombination():
     assert valid.permission == TransportPermission.EMPIRICALLY_VALIDATED
     with pytest.raises(ValueError):
         registry.certify(edge.edge_id, action_margin=2 * valid.total_eps_q())
+    # R8 requires the estimate itself to support the calibration allocation.
+    # A large action margin cannot make SE sqrt(12/7) fit a 0.01 error budget.
+    with pytest.raises(ValueError):
+        registry.certify(edge.edge_id, action_margin=0.5)
+    precise = CrossedCalibrationEstimator.estimate(
+        [0.5] * 7, [0.3] * 7, [0.1] * 7, sigma_squared=1e-6, m=2,
+    )
+    registry.validate(edge.edge_id, precise, [0.69, 0.71], observed=_response(-2),
+                      max_bias_squared=1e-5)
     certified = registry.certify(edge.edge_id, action_margin=0.5)
     assert certified.permission == TransportPermission.CERTIFIED
     scores = registry.score(edge.edge_id, {"total": 4}, {"x": 0.5, "zero": 2})

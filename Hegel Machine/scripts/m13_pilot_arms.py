@@ -1,18 +1,21 @@
-"""Paired development worlds and one shared typed executor for the four M13 arms."""
+"""Paired development worlds and one shared typed executor for the six M13 arms."""
 from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
+from functools import partial
+from hashlib import sha256
 import json
-from math import fsum, isclose
+from math import fsum, isclose, isfinite
 from random import Random
 
 from hegel_machine.cognition.m11_contracts import canonical_json_hash
 from hegel_machine.cognition.m13_contracts import (
     MAX_EXPRESSION_CHARS, AssetRetentionStatus, ContractLifecycle, DecoderContract, IndependentTrialLedger,
-    MeasurementReceipt, ObservationContract, PolicyContract, TransportPermission,
+    EvidenceVerdict, MeasurementReceipt, ObservationContract, PolicyContract, TransportPermission,
 )
+from hegel_machine.cognition.m13_observation_design import within_explore_budget
 from hegel_machine.cognition.m13_credit import (
     AssetKey, EconomicEntry, M13CreditLedger, Payoff, StructuralBits, compute_four_world_attribution,
 )
@@ -26,7 +29,9 @@ from m13_pilot_environments import (
 )
 
 STREAMS = tuple(f"h2d_dev_{i:02d}" for i in range(1, 9))
-ARMS = ("F_00", "H_10", "F_01", "G_11")
+ARMS = ("F_00_bundle", "F_01_bundle", "F_00_scan", "F_01_scan", "H_10", "G_11")
+ALIASES = {"F_00": "F_00_bundle", "F_01": "F_01_bundle"}
+FACTORIAL = ("F_00_scan", "H_10", "F_01_scan", "G_11")
 P, Q = "storage_2tank_h3", "queue_2lane_h3"
 WORLDS = {P: CoupledStorageEnv, Q: DeadlineQueueEnv}
 EPISODES = 3
@@ -35,38 +40,57 @@ TOL = 1e-8
 INPUTS = {"step": "index", "total": "quantity", "previous": "action", "reward": "utility"}
 ROLES = {"balance": "fraction"}
 PROPOSED, VALIDATED = ContractLifecycle.PROPOSED, ContractLifecycle.VALIDATED
-METRICS = ("U", "C", "G", "C_tok", "N_LLM", "N_read")
+WORK = ("archive_scans", "bindings_scanned", "obligations_reverified", "eligibility_checks")
+METRICS = ("U", "C", "G", "C_tok", "N_LLM", "N_read", *WORK)
 PARTS = {"source": ("1", "2", "3"), "valid_target": ("4v",), "broken_target": ("4b",),
          "valid_return": ("5v",), "broken_return": ("5b",)}
 
 
+def _seed(name, substream, round_idx=0, episode_idx=0, *detail):
+    """Address a physical draw independently of the arm, branch and read count."""
+    key = json.dumps((name, substream, round_idx, episode_idx, *detail), separators=(",", ":"))
+    return sha256(key.encode()).hexdigest()
+
+
+def _first_half(name, substream):
+    """Independently permute the eight streams for each balanced binary factor."""
+    order = sorted(STREAMS, key=lambda stream: _seed(stream, substream))
+    return order.index(name) < len(order) // 2
+
+
 @dataclass
 class Stream:
-    """Private exogenous generator. A continuation copies its next seed, even across arms."""
+    """Private exogenous schedule with counter-based per-episode noise."""
 
     name: str
+    round_idx: int = 0
 
     def __post_init__(self):
-        i = STREAMS.index(self.name) + 1
-        self.odd = bool(i % 2)
-        self.rng = Random(self.name)
-        sign = self.rng.choice((-1, 1))
-        self.gains = {"inst_0": sign * self.rng.uniform(0.7, 2.3),
-                      "inst_1": -sign * self.rng.uniform(0.7, 2.3)}
-        base, target = (P, Q) if i <= 4 else (Q, P)
-        other = [("inst_1", base), ("inst_0", target)]
-        self.initial = ("inst_0", base)
-        self.sources = [self.initial, *(other if self.odd else reversed(other))]
-        self.target = ("inst_1", target)
+        self.gains = {}
+        for handle in ("inst_0", "inst_1"):
+            key = (self.name, "instrument_params", 0, 0, handle)
+            sign = Random(_seed(*key, "sign")).choice((-1, 1))
+            self.gains[handle] = sign * Random(_seed(*key, "magnitude")).uniform(0.7, 2.3)
+        base, target = (P, Q) if _first_half(self.name, "topology") else (Q, P)
+        self.fault_factor = -1 if _first_half(self.name, "fault_type") else 2
+        first, held = ("inst_0", "inst_1") if _first_half(self.name, "fault_location") else ("inst_1", "inst_0")
+        self.initial = (first, base)
+        other = [(held, base), (first, target)]
+        self.sources = [self.initial, *(other if _first_half(self.name, "source_order") else reversed(other))]
+        self.target = (held, target)
 
-    def world(self, pair, *, broken=False):
+    def world(self, pair, *, broken=False, round_idx=None):
+        if round_idx is None:
+            self.round_idx += 1
+            round_idx = self.round_idx
         handle, control = pair
         gain = self.gains[handle]
-        if broken and handle == "inst_1":
-            gain *= -1 if self.odd else 2
-        seed = f"{self.name}/{self.rng.getrandbits(128)}"
-        instrument = LinearChannelInstrument(gain, seed=seed)
-        return WORLDS[control](instrument, seed=seed), instrument
+        if broken and handle == self.target[0]:
+            gain *= self.fault_factor
+        measurement = partial(_seed, self.name, "measurement_noise", round_idx)
+        process = partial(_seed, self.name, "process_noise", round_idx)
+        instrument = LinearChannelInstrument(gain, seed=measurement)
+        return WORLDS[control](instrument, seed=process), instrument
 
 
 def _schema(control):
@@ -241,26 +265,36 @@ def _node(key):
 class Graph:
     """Keep policy assets independent of the calibration obligations of their uses."""
 
-    registry: M13TransportRegistry = field(default_factory=M13TransportRegistry)
+    registry: M13TransportRegistry = field(init=False)
     blanket: M13DependencyBlanket = field(default_factory=M13DependencyBlanket)
     verified: dict = field(default_factory=dict)
+    verified_evidence: dict = field(default_factory=dict)
     policies: dict = field(default_factory=dict)
 
-    def link_trial(self, program, trial):
+    def __post_init__(self):
+        self.registry = M13TransportRegistry(self.blanket, self.verified)
+
+    def is_eligible(self, program):
+        if program.decoder:
+            return self.registry.is_eligible(program.binding().key())
+        return self.blanket.is_eligible(program.policy.digest(), self.verified)
+
+    def link_trial(self, program, trial, verdict):
         """A calibration owns observations of a policy, never the policy itself."""
         node = f"evidence/{trial}"
+        self.verified_evidence[node] = verdict is EvidenceVerdict.VERIFIED
         self.blanket.add_dependency(f"control/{program.policy.environment_family}", node)
         self.blanket.add_dependency(program.policy.policy_id, node)
         if program.decoder:
             self.blanket.add_dependency(_node(_calibration(program)), node)
 
-    def retain(self, program, credit, step, build_cost):
+    def retain(self, program, credit, step, build_cost, *, on_scan=None):
         policy = program.policy
         control = policy.environment_family
         policy_key = AssetKey(policy.policy_id, policy.version, control, 0)
         assets = [(policy_key, StructuralBits(8 * len(json.dumps(policy.to_dict())), 0, 0))]
         if program.decoder:
-            obligation = self.registry.register(program.binding())
+            obligation = self.registry.register(program.binding(), on_scan=on_scan)
             key = _calibration(program)
             bits = StructuralBits(0, program.lens.mdl_bits(), 8 * len(json.dumps(program.decoder.to_dict())))
             assets.append((key, bits))
@@ -282,27 +316,69 @@ class Graph:
                 raise ValueError("Cannot reuse an invalidated asset")
         self.policies[control] = policy
 
-    def quarantine(self, program, credit, step):
+    def quarantine(self, program, credit, step, *, on_reverify=None):
         key = _calibration(program)
-        before = self.verified
-        self.verified = self.blanket.quarantine(_node(key), before)
+        before = self.verified.copy()
+        updated = self.blanket.quarantine(_node(key), before, on_reverify=on_reverify)
+        self.verified.clear()
+        self.verified.update(updated)
         if key in credit.structure:
             credit.retention(key, t=step, valid=False)
-        return sorted(k for k, ok in before.items() if ok and not self.verified[k])
+        return sorted(k for k, ok in before.items() if ok and not self.verified.get(k))
+
+    def template_transfer(self, handle, control, archive):
+        return Retrieval(self.registry, VerificationWork()).template_transfer(handle, control, archive)
+
+    def crossed(self, handle, control, archive):
+        return Retrieval(self.registry, VerificationWork()).crossed(handle, control, archive)
+
+
+@dataclass
+class VerificationWork:
+    """Count archive entries visited, binding visits, rechecks and eligibility queries."""
+
+    archive_scans: int = 0
+    bindings_scanned: int = 0
+    obligations_reverified: int = 0
+    eligibility_checks: int = 0
+
+    def scan(self, records):
+        for record in records:
+            self.archive_scans += 1
+            yield record
+
+    def binding(self, key):
+        self.bindings_scanned += 1
+        self.eligibility_checks += 1
+
+    def recheck(self, key):
+        self.obligations_reverified += 1
+
+    def check_version(self, key):
+        self.bindings_scanned += 1
+        self.recheck(key)
+
+
+@dataclass
+class Retrieval:
+    registry: M13TransportRegistry
+    work: VerificationWork
 
     def template_transfer(self, handle, control, archive):
         """Reuse verified structure on a new instrument. Its first fit is still paid."""
-        bindings = self.registry.bindings
-        if any(b.decoder.instrument_id == handle for b in bindings):
-            # Known instruments must pass the crossed compatibility check.
-            return None
-        for record in reversed(archive):
+        for binding in self.registry.bindings:
+            key = binding.key()
+            self.work.binding(key)
+            if self.registry.is_eligible(key) and binding.decoder.instrument_id == handle:
+                return None
+        for record in self.work.scan(reversed(archive)):
             p = record.program
             if (not record.usable or record.handle == handle or record.control != control
                     or not p or not p.response or p.policy.support_envelope["control"] != _schema(control)):
                 continue
-            source = p.binding()
-            if source not in bindings or not self.verified.get(source.key()):
+            key = p.binding().key()
+            self.work.binding(key)
+            if not self.registry.is_eligible(key):
                 continue
             probe = p.channels()
             decoder_id = _decoder_id(handle, probe, p.decoder.ast_expr["z_hat"])
@@ -314,38 +390,70 @@ class Graph:
         return None
 
     def crossed(self, handle, control, archive):
-        source = next((r.program for r in reversed(archive) if r.usable and r.handle == handle
+        source = next((r.program for r in self.work.scan(reversed(archive)) if r.usable and r.handle == handle
                        and r.program.response), None)
         if not source:
             return None
         edge = self.registry.recombine(
             target_domain=control, inputs=INPUTS, control=_schema(control), response=source.response,
             error_budget=dict(eps_law=0, L_z=1, eps_lens=TOL, eps_calibration=TOL, eps_dynamics=0),
+            instrument_id=handle, on_scan=self.work.binding,
         )
         if not edge or edge.permission != TransportPermission.CANDIDATE:
             return None
         # Transport is a monitored experiment. No payoff-bound certificate is asserted.
-        eligible = [b for b in self.registry.bindings if self.verified[b.key()]]
-        left = next((b for b in eligible if b.decoder.decoder_id == edge.source_decoder_id
-                     and b.decoder.instrument_id == handle), None)
-        right = next((b for b in eligible if b.policy.policy_id == edge.source_policy_id), None)
-        if not left or not right:
-            return None
-        original = next(r.program for r in archive if r.usable and r.program.decoder == left.decoder)
+        left, right = self.registry.edge_sources(edge.edge_id)
+        self.work.eligibility_checks += 2
+        original = next(r.program for r in self.work.scan(archive)
+                        if r.usable and r.program.response and r.program.binding() == left)
         return replace(original, policy=right.policy), edge.edge_id
 
 
-def reward_check(control, z, action, total, reward):
-    """Check first-step public feedback. None means overlapping storage support."""
-    chose_larger = (z > 0) == (action == 0)
-    if control == Q:
-        return isclose(reward, 0.5 if chose_larger else 0.25)
-    no_loss = isclose(reward, 1 - 0.116 * total)
-    if no_loss and total in (1, 1.25):
-        return None
-    if chose_larger:
-        return no_loss and total == 0.75
-    return total in (1.125, 1.375) and isclose(reward, 1 - 0.116 * total - 1647 / 22000)
+class PredictiveConsistencyMonitor:
+    """Empirical support learned only from episodes with paid reference readings."""
+
+    def __init__(self):
+        self.envelopes = {}
+        self.support = {}
+
+    @staticmethod
+    def _alignment(z, action):
+        return (1 - 2 * action) * (1 if z > 0 else -1 if z < 0 else 0)
+
+    def observe_reference(self, control, z, action, total_after, reward):
+        if not all(map(isfinite, (z, total_after, reward))) or abs(z) > 1 + TOL:
+            raise ValueError("Invalid reference observation")
+        magnitude = abs(z)
+        low, high = self.envelopes.get(control, (magnitude, magnitude))
+        self.envelopes[control] = min(low, magnitude), max(high, magnitude)
+        key = control, self._alignment(z, action)
+        self.support.setdefault(key, []).append((total_after, reward))
+
+    def magnitude_supported(self, control, z):
+        # A difference of normalized shares must lie in [-1, 1].
+        low, high = self.envelopes.get(control, (0, 1))
+        return isfinite(z) and low - TOL <= abs(z) <= high + TOL
+
+    def has_both_alignments(self, control):
+        return all((control, sign) in self.support for sign in (-1, 1))
+
+    def assess(self, control, z, action, total_after, reward):
+        if not self.magnitude_supported(control, z):
+            return EvidenceVerdict.UNRESOLVED
+        sign = self._alignment(z, action)
+
+        def matches(direction):
+            return any(abs(total_after - t) <= TOL and abs(reward - r) <= TOL
+                       for t, r in self.support.get((control, direction), ()))
+
+        predicted, opposite = matches(sign), matches(-sign)
+        if not sign or (predicted and opposite):
+            return EvidenceVerdict.UNRESOLVED
+        if opposite or (not predicted and (control, sign) in self.support):
+            return EvidenceVerdict.REJECTED
+        if not self.has_both_alignments(control):
+            return EvidenceVerdict.UNRESOLVED
+        return EvidenceVerdict.VERIFIED
 
 
 def _fallback(control):
@@ -354,54 +462,102 @@ def _fallback(control):
 
 
 class Agent:
-    def __init__(self, arm):
+    def __init__(self, arm, *, explore_budget=None):
+        arm = ALIASES.get(arm, arm)
         if arm not in ARMS:
             raise ValueError("Unknown arm")
         self.arm = arm
-        self.active = arm in ("F_01", "G_11")
+        self.active = arm in ("F_01_bundle", "F_01_scan", "G_11")
         self.graph = Graph() if arm in ("H_10", "G_11") else None
+        self.empowered = self.graph is not None or arm.endswith("_scan")
         self.archive = []
         self.credit = M13CreditLedger()
         self.trials = IndependentTrialLedger()
+        self.explore_budget = explore_budget
+        self.monitor = PredictiveConsistencyMonitor()
+        self.work = VerificationWork()
+        self._pending_checks = {}
+        self._revoked = set()
+
+    def _eligible(self, record):
+        self.work.eligibility_checks += 1
+        if not record.usable or not record.program:
+            return False
+        if self.graph:
+            return self.graph.is_eligible(record.program)
+        return not record.program.decoder or _calibration(record.program) not in self._revoked
 
     def _records(self, pair):
         handle, control = pair
-        return [r for r in self.archive if r.control == control
-                and (self.graph is not None or r.handle == handle)]
+        return [r for r in self.work.scan(self.archive) if r.control == control
+                and (self.empowered or r.handle == handle) and self._eligible(r)]
+
+    def _eligible_row(self, row):
+        self.work.eligibility_checks += 1
+        if not row.is_verified:
+            return False
+        key = AssetKey("fit", 1, row.instrument_handle, row.calibration_version)
+        if not self.graph:
+            return key not in self._revoked
+        if row.calibration_version:
+            node = _node(key)
+            if not self.graph.blanket.is_eligible(node, {node: row.is_verified}):
+                return False
+            self.work.eligibility_checks += 1
+        return self.graph.blanket.is_eligible(f"evidence/{row.trial_id}", self.graph.verified_evidence)
 
     def clean_transitions(self, pair, pending=()):
-        """Include only completed, verified episodes in this evidence pool."""
-        live = self.graph.blanket.live_dependents(f"control/{pair[1]}") if self.graph else None
-        rows = [row for r in self._records(pair) if r.usable for row in r.transitions]
+        """Use the same verdict and version checks for archived and current trials."""
+        rows = [row for r in self._records(pair) for row in r.transitions]
         rows.extend(r for r in pending if (r.instrument_handle, r.control_sig) == pair)
-        return tuple(r for r in rows if not r.quarantined
-                     and (live is None or f"evidence/{r.trial_id}" in live))
+        return tuple(row for row in rows if self._eligible_row(row))
+
+    def _retrieval(self, archive):
+        if self.graph:
+            return Retrieval(self.graph.registry, self.work)
+        # Reconstruct the typed candidates without retaining a graph or an index.
+        registry = M13TransportRegistry()
+        for r in self.work.scan(archive):
+            if r.usable and r.program.decoder:
+                self.work.bindings_scanned += 1
+                registry.register(r.program.binding(), on_scan=self.work.check_version)
+                self.work.obligations_reverified += 1
+        return Retrieval(registry, self.work)
 
     def choose(self, pair, bridge: Bridge, result, *, delete_edge):
         handle, control = pair
-        for record in reversed(self.archive):
+        # Keep indices stable while masking all ineligible prompt and decoder handles.
+        archive = [r if self._eligible(r) else replace(r, usable=False)
+                   for r in self.work.scan(self.archive)]
+        for record in self.work.scan(reversed(archive)):
             if record.usable and (record.handle, record.control) == pair:
                 result["route"] = "exact"
                 return record.program
-        if self.graph:
-            if not self.active and control in self.graph.policies:
-                policy = self.graph.policies[control]
-                if self.graph.verified[policy.digest()]:
+        if self.empowered:
+            if self.graph and not self.active and control in self.graph.policies:
+                indexed = Program(self.graph.policies[control])
+                self.work.eligibility_checks += 1
+                if self.graph.is_eligible(indexed):
                     result["route"] = "horizontal"
-                    return Program(policy)
+                    return indexed
+            for record in self.work.scan(reversed(archive)):
+                if record.usable and record.control == control and not record.program.decoder:
+                    result["route"] = "horizontal"
+                    return Program(record.program.policy)
             if self.active and not delete_edge:
-                bound = self.graph.crossed(handle, control, self.archive)
+                retrieval = self._retrieval(archive)
+                bound = retrieval.crossed(handle, control, archive)
                 if bound:
                     program, result["edge_id"] = bound
                     result["route"] = "crossed"
                     return program
-                template = self.graph.template_transfer(handle, control, self.archive)
+                template = retrieval.template_transfer(handle, control, archive)
                 if template:
                     result["route"] = "template_transfer"
                     return template
 
-        prompt = public_prompt(handle, control, self.active, self.archive)
-        if not audit_prompt(prompt, pair, self.active, self.archive):
+        prompt = public_prompt(handle, control, self.active, archive)
+        if not audit_prompt(prompt, pair, self.active, archive):
             result.update(status="leakage", route="fallback")
             return _fallback(control)
         key = result["id"]
@@ -411,7 +567,12 @@ class Agent:
         result.update(route="proposal", status=attempt.status, prompt_bytes=len(prompt.encode()),
                       prompt_sha256=attempt.prompt_sha256)
         try:
-            return compile_proposal(attempt.proposal, handle, control, self.active, self.archive)
+            program = compile_proposal(attempt.proposal, handle, control, self.active, archive)
+            if self.graph and program.response:
+                self.work.eligibility_checks += 1
+                if not self.graph.registry.allows_candidate(program.validated().binding()):
+                    raise ValueError("Proposal reproduces an ineligible binding")
+            return program
         except (ValueError, ArithmeticError, TypeError, RecursionError):
             if attempt.status == "ok":
                 result["status"] = "invalid_proposal"
@@ -419,17 +580,29 @@ class Agent:
             return _fallback(control)
 
     def read(self, protocol, version, trial, view, primitives):
-        raw = protocol.execute(primitives)
-        key = f"{trial}/{protocol.lens_id}"
-        cost = len(raw) * protocol.cost_per_call
-        self.credit.record(EconomicEntry(key, trial, c_probe=cost, exploratory=True))
-        self.trials.append(MeasurementReceipt(
-            key, protocol.lens_id, protocol.validity_spec["instrument"], 1, version,
-            trial, trial, trial, len(self.trials.receipts), None,
-            tuple(f'{op["op"]}({op["args"][0]})' for op in protocol.protocol_ops),
-            view, raw, None, cost, False,
-        ))
-        return raw
+        """Reserve each scalar tariff before dispatch, preserving successful prefixes."""
+        history = []
+        cost = protocol.cost_per_call
+
+        def metered(op, primitive):
+            def invoke(*args):
+                if self.explore_budget is not None and not within_explore_budget(
+                    self.credit.explore_spent, cost, self.explore_budget
+                ):
+                    raise ValueError("Exploration budget exhausted")
+                history.append(json.dumps([op, *args], separators=(",", ":")))
+                key = f"{trial}/{protocol.lens_id}/{len(history)}"
+                self.credit.record(EconomicEntry(key, trial, c_probe=cost, exploratory=True))
+                value = primitive(*args)
+                self.trials.append(MeasurementReceipt(
+                    key, protocol.lens_id, protocol.validity_spec["instrument"], 1, version,
+                    trial, trial, trial, len(self.trials.receipts), None, tuple(history),
+                    view, {op: value}, None, cost, protocol.side_effect_flag,
+                ))
+                return value
+            return invoke
+
+        return protocol.execute({op: metered(op, fn) for op, fn in primitives.items()})
 
     def refit(self, program, trial, view, primitives, result, reason):
         old = program.response
@@ -440,26 +613,36 @@ class Agent:
         raw = self.read(protocol, decoder.version, trial, view, primitives)
         response = ResponseSignature.from_readings(refs, [raw["x"], raw["y"]])
         if old is None:
-            return program.calibrated(response, 1)
+            previous = max((r.program.decoder.version for r in self.work.scan(self.archive)
+                            if r.handle == handle and r.program and r.program.decoder), default=0)
+            return program.calibrated(response, previous + 1)
+        self.work.obligations_reverified += 1
         if old.compatible(response, TOL):
             return program
         result["repairs"].append(reason)
         if self.graph:
-            result["invalidated"] = self.graph.quarantine(program, self.credit, len(self.archive) + 1)
-        for i, record in enumerate(self.archive):
+            invalidated = self.graph.quarantine(program, self.credit, len(self.archive) + 1,
+                                                on_reverify=self.work.recheck)
+        else:
+            self._revoked.add(_calibration(program))
+            invalidated = []
+        for i, record in enumerate(self.work.scan(self.archive)):
             if not record.usable or not record.program.response:
                 continue
-            # Graph edits follow the blanket. Flat repair scans for the same handle.
-            stale = (record.program.binding().key() in result["invalidated"]
-                     if self.graph else record.handle == handle)
-            if stale:
+            if not self.graph:
+                self.work.obligations_reverified += 1
+            if not self._eligible(record):
+                if not self.graph:
+                    invalidated.append(record.program.binding().key())
                 masked = tuple(replace(r, quarantined=True) for r in record.transitions)
                 self.archive[i] = replace(record, usable=False, transitions=masked)
+        result["invalidated"] = sorted(set(result["invalidated"] + invalidated))
         return program.calibrated(response, decoder.version + 1)
 
     def run_round(self, pair, world, bridge, key, *, delete_edge=False):
         handle, control = pair
         env, instrument = world
+        self.work = VerificationWork()
         primitives = {"read_channel": instrument.read_channel, "read_reference": instrument.read_reference}
         start = len(self.credit.events)
         result = dict(id=key, instrument_handle=handle, control_sig=control, episodes=[],
@@ -469,7 +652,6 @@ class Agent:
         result["policy_id"] = program.policy.policy_id
         fitter = EmpiricalPolicyFitter()
         history = self._records(pair)
-        cold = not history
         # Keep the transport contract stable. Version its empirical snapshots
         # independently so a refit cannot evict unrelated instrument bindings.
         prior = program.policy
@@ -478,40 +660,45 @@ class Agent:
         prior = replace(prior, version=version)
         transitions = []
         result.update(contrast_probe=None, overrides=[], evidence_counts=[])
-        check = "initial" if program.decoder and not program.response else None
-        confirmed = False
+        check = self._pending_checks.get(handle) if program.decoder else None
+        if program.decoder and not program.response:
+            check = "initial"
         for episode in range(EPISODES):
-            if result["route"] == "exact":
-                # Each return episode can still contradict a previously verified fit.
-                confirmed = False
             trial = f"{key}/{episode}"
             view = dict(env.reset() if episode else env.public_view(), previous=-1, reward=0)
             z = variance = 0.0
             actions = []
             rewards = []
             observations = []
-            reference_check = check
+            verdict = EvidenceVerdict.VERIFIED
+            pending_reference = None
+            initial_verdict = None
+            reference_check = None
             if program.decoder:
-                if check:
-                    program = self.refit(program, trial, view, primitives, result, check)
+                # Pay to learn the missing alignment when testing a new contrast.
+                if episode and not check and not self.monitor.has_both_alignments(control):
+                    check = "coverage"
+                reference_check = check
+                if reference_check:
+                    program = self.refit(program, trial, view, primitives, result, reference_check)
                     check = None
-                    confirmed = True
+                    self._pending_checks.pop(handle, None)
                 raw = self.read(program.lens, program.decoder.version, trial, view, primitives)
                 z, variance, valid = program.decoder.decode(view, raw)
-                if not (valid and isclose(abs(z), 0.5, abs_tol=TOL)) and not confirmed:
-                    # Two remaining reads are sufficient before the window closes.
+                if not reference_check and not (valid and self.monitor.magnitude_supported(control, z)):
+                    # Re-decode the same paid readings under the confirmed response.
+                    initial_verdict = EvidenceVerdict.UNRESOLVED.value
                     reference_check = "magnitude"
                     program = self.refit(program, trial, view, primitives, result, reference_check)
-                    confirmed = True
                     z, variance, valid = program.decoder.decode(view, raw)
-                if not (valid and isclose(abs(z), 0.5, abs_tol=TOL)):
+                if not valid or not isfinite(z) or abs(z) > 1 + TOL:
                     result["status"] = "invalid_decoder"
                     program = _fallback(control)
 
             calibration = program.decoder.version if program.decoder else 0
             latent = z if program.decoder else None
             # A repair at this opening also revokes the previous episode in
-            # the current round, before it can enter the next posterior.
+            # the current round, before it can enter the next fit.
             if result["repairs"] and program.decoder:
                 transitions = [replace(r, quarantined=True) if r.calibration_version != calibration
                                else r for r in transitions]
@@ -519,7 +706,6 @@ class Agent:
             result["evidence_counts"].append(len(evidence))
             if result["status"] == "ok":
                 fitted = fitter.update_policy_parameters(prior, evidence)
-            consistent = None
             for step in range(HORIZON):
                 action = 0
                 if result["status"] == "ok":
@@ -530,7 +716,7 @@ class Agent:
                         program = _fallback(control)
                     else:
                         probed = fitter.probe_used
-                        action = fitter.select_action(scores, view, latent, allow_probe=cold and episode > 0)
+                        action = fitter.select_action(scores, view, latent)
                         if fitter.probe_used != probed:
                             result["contrast_probe"] = [episode, step]
                         elif action != int(scores["1"] > scores["0"]):
@@ -544,33 +730,35 @@ class Agent:
                 rewards.append(reward)
                 view = dict(public, previous=action, reward=reward)
                 if step == 0 and program.decoder:
-                    consistent = reward_check(control, z, action, public["total"], reward)
-                    if consistent is False and confirmed:
-                        result["status"] = "invalid_decoder"
-                        program = _fallback(control)
-                    elif not confirmed:
-                        # Step feedback arrives after the window closes. Refit at
-                        # the next opening for contradictions on every route.
-                        if consistent is True:
-                            confirmed = True
-                        elif consistent is False:
-                            check = "reward"
-                        elif result["route"] != "exact":
-                            check = "ambiguous"
+                    feedback = control, z, action, public["total"], reward
+                    if reference_check:
+                        pending_reference = feedback
+                    else:
+                        verdict = self.monitor.assess(*feedback)
+                        if verdict != EvidenceVerdict.VERIFIED:
+                            # Feedback arrives after closure. Carry the obligation even
+                            # across a round boundary, without upgrading these rows.
+                            check = "reward" if verdict == EvidenceVerdict.REJECTED else "ambiguous"
+                            self._pending_checks[handle] = check
             if not done:
                 raise RuntimeError("Unexpected horizon")
             if result["status"] == "ok":
+                if pending_reference:
+                    self.monitor.observe_reference(*pending_reference)
                 if self.graph:
-                    self.graph.link_trial(program, trial)
+                    self.graph.link_trial(program, trial, verdict)
                 transitions.extend(TransitionRecord(
                     trial, handle, calibration, control, t, state["total"], state["previous"],
                     state["reward"], latent, actions[t], rewards[t], fsum(rewards[t:]),
-                    quarantined=consistent is False,
+                    verdict=verdict,
                 ) for t, state in enumerate(observations))
+            else:
+                verdict = EvidenceVerdict.REJECTED
             self.credit.record(EconomicEntry(trial, trial, utility=fsum(rewards)))
             result["episodes"].append(dict(actions=actions, U=fsum(rewards),
                                            N_read=int(instrument.cost / READ_COST),
-                                           reference_check=reference_check, consistent=consistent))
+                                           initial_verdict=initial_verdict,
+                                           reference_check=reference_check, verdict=verdict.value))
 
         events = self.credit.events[start:]
         reads = sum(ep["N_read"] for ep in result["episodes"])
@@ -579,7 +767,7 @@ class Agent:
         cost = fsum(e.c_probe + e.c_llm for e in events)
         if not isclose(cost, calls * CALL_COST + reads * float(READ_COST)):
             raise RuntimeError("Unmetered action")
-        usable = result["status"] == "ok" and check is None
+        usable = result["status"] == "ok" and any(row.is_verified for row in transitions)
         snapshot = None
         if usable:
             program = program.validated()
@@ -587,10 +775,12 @@ class Agent:
                                                        self.clean_transitions(pair, transitions))
             result["policy_fit"] = dict(version=snapshot.version, parameters=dict(snapshot.parameters))
             if self.graph:
-                self.graph.retain(program, self.credit, len(self.archive) + 1, cost)
+                self.graph.retain(program, self.credit, len(self.archive) + 1, cost,
+                                  on_scan=self.work.check_version)
         self.archive.append(Record(handle, control, program, utility, reads, usable,
                                    tuple(transitions), snapshot))
-        result.update(U=utility, C=cost, G=utility - cost, N_read=reads, N_LLM=calls,
+        result.update(**vars(self.work), pending_check=check,
+                      U=utility, C=cost, G=utility - cost, N_read=reads, N_LLM=calls,
                       C_tok=fsum(e.c_tok for e in events), utility_valid=usable,
                       calibration_version=program.decoder.version if program.decoder else None,
                       certificates=sum(e.permission == TransportPermission.CERTIFIED
@@ -609,21 +799,21 @@ def run_arm(name, arm, bridge):
     rounds = {}
     prefix = f"{name}_{arm}_"
     for i, pair in enumerate(stream.sources, 1):
-        rounds[str(i)] = agent.run_round(pair, stream.world(pair), bridge, prefix + str(i))
-    snapshot = deepcopy((agent, stream))
+        world = stream.world(pair, round_idx=i)
+        rounds[str(i)] = agent.run_round(pair, world, bridge, prefix + str(i))
     for suffix in ("v", "b"):
-        branch, exogenous = deepcopy(snapshot)
+        branch = deepcopy(agent)
         for digit, pair in (("4", stream.target), ("5", stream.initial)):
             label = digit + suffix
-            world = exogenous.world(pair, broken=label == "4b")
+            world = stream.world(pair, round_idx=int(digit), broken=label == "4b")
             rounds[label] = branch.run_round(pair, world, bridge, prefix + label)
 
     parts = {part: aggregate([(1, rounds[k]) for k in labels]) for part, labels in PARTS.items()}
-    score = aggregate([(1 if part == "source" else 0.5, row) for part, row in parts.items()])
+    score = aggregate([(1 if part == "source" else 1 / 2, row) for part, row in parts.items()])
     result = dict(rounds=rounds, breakdown=parts, score=score)
     if arm == "G_11":
-        branch, exogenous = deepcopy(snapshot)
-        deleted = branch.run_round(stream.target, exogenous.world(stream.target), bridge,
+        branch = deepcopy(agent)
+        deleted = branch.run_round(stream.target, stream.world(stream.target, round_idx=4), bridge,
                                    prefix + "deleted", delete_edge=True)
         actual = rounds["4v"]
         result["transport"] = dict(
@@ -638,7 +828,7 @@ def stream_result(name, arms):
     # Keep the half-weighted tariffs exact until after the four-way subtraction.
     # Otherwise cancellation can make a zero interaction pass the strict positive gate.
     worlds = []
-    for arm in ARMS:
+    for arm in FACTORIAL:
         score = arms[arm]["score"]
         tariff = Fraction(str(CALL_COST)) * Fraction(score["N_LLM"]) + READ_COST * Fraction(score["N_read"])
         worlds.append(Payoff(Fraction(score["U"]), tariff))

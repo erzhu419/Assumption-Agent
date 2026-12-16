@@ -18,6 +18,14 @@ import numpy as np
 from .m11_contracts import FORBIDDEN_OBSERVATION_KEYS, canonical_json_hash
 
 
+class EvidenceVerdict(str, Enum):
+    """Only verified observations may enter a trusted evidence pool."""
+
+    VERIFIED = "VERIFIED"
+    UNRESOLVED = "UNRESOLVED"
+    REJECTED = "REJECTED"
+
+
 class ContractLifecycle(str, Enum):
     PROPOSED = "proposed"
     CALIBRATED = "calibrated"
@@ -144,8 +152,14 @@ class MeasurementReceipt(_Record):
     target_value: float | None
     probe_cost: float
     state_changed: bool
+    measurement_id: str | None = None
+    experimental_unit_id: str | None = None
 
     def __post_init__(self):
+        if self.measurement_id is None:
+            object.__setattr__(self, "measurement_id", self.receipt_id)
+        if self.experimental_unit_id is None:
+            object.__setattr__(self, "experimental_unit_id", self.trial_id)
         super().__post_init__()
         if self.probe_cost < 0 or min(self.instrument_version, self.calibration_version) < 0:
             raise ValueError("Negative cost or version")
@@ -155,10 +169,11 @@ class MeasurementReceipt(_Record):
 
 
 class IndependentTrialLedger:
-    """Append all receipts. Only non-replay target observations support variance."""
+    """Keep all payment receipts but count each original physical observation once."""
 
     def __init__(self, receipts=()):
         self._receipts: dict[str, MeasurementReceipt] = {}
+        self._measurements: dict[str, MeasurementReceipt] = {}
         for receipt in receipts:
             self.append(receipt)
 
@@ -166,6 +181,8 @@ class IndependentTrialLedger:
         if not isinstance(receipt, MeasurementReceipt) or receipt.receipt_id in self._receipts:
             raise ValueError("Expected a new measurement receipt")
         self._receipts[receipt.receipt_id] = receipt
+        if not receipt.is_exact_replay():
+            self._measurements.setdefault(receipt.measurement_id, receipt)
 
     @property
     def receipts(self) -> tuple[MeasurementReceipt, ...]:
@@ -173,11 +190,27 @@ class IndependentTrialLedger:
 
     @property
     def independent_trials(self) -> tuple[MeasurementReceipt, ...]:
-        return tuple(r for r in self.receipts if not r.is_exact_replay())
+        return tuple(self._measurements.values())
 
     @property
     def targets(self) -> tuple[MeasurementReceipt, ...]:
         return tuple(r for r in self.independent_trials if r.target_value is not None)
+
+    @property
+    def target_clusters(self) -> dict[str, tuple[float, ...]]:
+        groups: dict[str, list[float]] = {}
+        for r in self.targets:
+            groups.setdefault(r.experimental_unit_id, []).append(r.target_value)
+        return {key: tuple(values) for key, values in groups.items()}
+
+    def clustered_variance(self) -> float:
+        """Estimate variance of the equally weighted mean of independent unit means."""
+        means = [math.fsum(v) / len(v) for v in self.target_clusters.values()]
+        n = len(means)
+        if n < 2:
+            raise ValueError("Need at least two independent experimental units")
+        center = math.fsum(means) / n
+        return math.fsum((x - center) ** 2 for x in means) / (n * (n - 1))
 
 
 MAX_EXPRESSION_CHARS = 1024

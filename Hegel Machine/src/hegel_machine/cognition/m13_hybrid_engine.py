@@ -35,13 +35,14 @@ class Hegel2DHybridEngine:
         self.vertical_enabled = vertical_enabled
         self.explore_budget = explore_budget
         self.trials = IndependentTrialLedger()
-        self.registry = M13TransportRegistry()
         self.blanket = M13DependencyBlanket()
+        self.registry = M13TransportRegistry(self.blanket)
         self.credit = M13CreditLedger()
         self.contracts = {}
         self.elapsed_steps = 0
         self.last_decision: VerticalTriggerDecision | None = None
         self.last_committed: bool | None = None
+        self._calibrating_only = False
 
     def step(self, obs: WorldObservation, *, experiment: Experiment | None = None,
              diagnostics: Mapping | None = None, propose: Callable | None = None,
@@ -58,7 +59,8 @@ class Hegel2DHybridEngine:
         self.last_committed = None
         if self.vertical_enabled and experiment is not None:
             inputs = dict(diagnostics or {})
-            if "passive" not in inputs and len(obs.x_rows) > 1 and obs.feature_names:
+            if (experiment.option != "calibrate_only" and "passive" not in inputs
+                    and len(obs.x_rows) > 1 and obs.feature_names):
                 inputs["passive"] = screen_passive_misspecification(
                     obs.x_rows, obs.y_values, tolerance=obs.tolerance,
                     trajectory_ids=inputs.get("trajectory_ids"),
@@ -71,7 +73,11 @@ class Hegel2DHybridEngine:
             if self.last_decision.should_trigger:
                 if propose is None or validate is None:
                     raise ValueError("An active investigation needs a proposal and validator")
-                self.last_committed = self.apply_proposal_transaction(propose, validate)
+                self._calibrating_only = experiment.option == "calibrate_only"
+                try:
+                    self.last_committed = self.apply_proposal_transaction(propose, validate)
+                finally:
+                    self._calibrating_only = False
         return self.engine.hegel_step(self.theory, obs)
 
     def register_contract(self, contract: ObservationContract | DecoderContract | PolicyContract):
@@ -102,6 +108,11 @@ class Hegel2DHybridEngine:
     def measure(self, request: MeasurementReceipt,
                 acquire: Callable[[], Mapping[str, float]]) -> MeasurementReceipt:
         """Meter an acquisition before invoking its irreversible primitive."""
+        if self._calibrating_only:
+            raise ValueError("Calibration-only acquisition requires a reference protocol")
+        return self._measure(request, acquire)
+
+    def _measure(self, request, acquire):
         if (request.is_exact_replay() or request.raw_telemetry
                 or any(r.receipt_id == request.receipt_id for r in self.trials.receipts)):
             raise ValueError("Expected a fresh, empty measurement request")
@@ -121,15 +132,21 @@ class Hegel2DHybridEngine:
         if (request.protocol_id != lens.lens_id or request.target_value is not None
                 or request.probe_cost != lens.cost_per_call):
             raise ValueError("Measurement request and observation protocol disagree")
+        if self._calibrating_only and any(
+            ins["op"] not in ("read_reference", "difference", "ratio", "log")
+            for ins in lens.protocol_ops
+        ):
+            raise ValueError("Calibration-only protocols may read only references")
         history = list(request.intervention_history)
 
         def metered(op, primitive):
             def invoke(*args):
                 history.append(json.dumps([op, *args], separators=(",", ":"), allow_nan=False))
                 reading = replace(request, receipt_id=f"{request.receipt_id}/{len(history)}",
+                                  measurement_id=f"{request.measurement_id}/{len(history)}",
                                   intervention_history=tuple(history),
                                   state_changed=lens.side_effect_flag)
-                paid = self.measure(reading, lambda: {op: primitive(*args)})
+                paid = self._measure(reading, lambda: {op: primitive(*args)})
                 return paid.raw_telemetry[op]
             return invoke
 

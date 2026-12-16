@@ -261,7 +261,12 @@ def check_global_decision_ambiguity(action_utilities, epsilon: float = 0) -> Glo
 
 @dataclass(frozen=True)
 class Experiment:
-    """Finite public belief, utilities U[model, action] and P[outcome | model]."""
+    """Finite belief, current utilities and outcome likelihoods by model.
+
+    Probe cost covers all reads in this option. Future value is the discounted
+    incremental continuation payoff, e.g. from M13CreditLedger.future_value,
+    excluding the current acquisition costs and the current action's payoff.
+    """
 
     prior: Sequence[float]
     utilities: Sequence[Sequence[float]]
@@ -270,6 +275,14 @@ class Experiment:
     validation_cost: float = 0
     synthesis_cost: float = 0
     delay_cost: float = 0
+    option: str = "measure"
+    future_value: float = 0
+
+    def __post_init__(self):
+        if self.option not in ("measure", "calibrate_only", "calibrate_and_measure"):
+            raise ValueError("Unknown acquisition option")
+        if not math.isfinite(self.future_value):
+            raise ValueError("Nonfinite continuation value")
 
     @property
     def cost(self) -> float:
@@ -279,15 +292,22 @@ class Experiment:
 
 
 def compute_experimental_nvoi(experiment: Experiment) -> float:
-    """Weight posterior utility by outcome mass before maximizing, including zero mass."""
+    """Dynamic ENVOI equals current decision gain plus future value less cost.
+
+    Reference readings alone reveal no current state. For channel measurements
+    weight posterior utility by outcome mass before maximizing, including zero mass.
+    """
     p = _array(experiment.prior, 1)
     u, likelihood = _array(experiment.utilities, 2), _array(experiment.likelihood, 2)
     if (len(p) != len(u) or len(p) != len(likelihood) or np.any(p < 0)
             or np.any(likelihood < 0) or not math.isclose(p.sum(), 1)
             or not np.allclose(likelihood.sum(axis=1), 1, rtol=1e-10, atol=1e-12)):
         raise ValueError("Invalid experiment probabilities or model count")
-    after = (likelihood.T @ (p[:, None] * u)).max(axis=1).sum()
-    return float(after - (p @ u).max() - experiment.cost)
+    current = 0.0
+    if experiment.option != "calibrate_only":
+        after = (likelihood.T @ (p[:, None] * u)).max(axis=1).sum()
+        current = after - (p @ u).max()
+    return math.fsum((current, experiment.future_value, -experiment.cost))
 
 
 @dataclass(frozen=True)
@@ -304,7 +324,7 @@ def evaluate_vertical_trigger(
     passive: PassiveScreen | None = None, collision_bound: float | None = None,
     noise_variance: float = 0, residuals=None, trajectory_ids=None,
     correlation_limit: float = 0.6, local: LocalWitness | None = None,
-    epsilon: float = 0,
+    epsilon: float = 0, risk: ProspectiveRisk | None = None,
 ) -> VerticalTriggerDecision:
     """Gate a proposed experiment. Collision evidence alone never certifies a cause.
 
@@ -312,6 +332,20 @@ def evaluate_vertical_trigger(
     Actual acquisition must also reserve costs against the cumulative ledger.
     """
     _nonnegative(explore_budget, explore_spent, noise_variance, correlation_limit)
+    if risk is not None and not risk.may_acquire:
+        return VerticalTriggerDecision(False, 0, "unsafe acquisition")
+
+    def bounded(nvoi, witness=None):
+        if not within_explore_budget(explore_spent, experiment.cost, explore_budget):
+            return VerticalTriggerDecision(False, 4, "exploration budget", nvoi, witness)
+        if nvoi <= 0:
+            return VerticalTriggerDecision(False, 4, "nonpositive NVOI", nvoi, witness)
+        return VerticalTriggerDecision(True, 4, "valuable bounded experiment", nvoi, witness)
+
+    # Current-state ambiguity is unnecessary when the continuation alone
+    # pays for calibration. A reference-only experiment never uses it.
+    if experiment.option == "calibrate_only" or experiment.future_value > experiment.cost:
+        return bounded(compute_experimental_nvoi(experiment))
     if passive is not None and passive.passive_sufficient:
         return VerticalTriggerDecision(False, 1, "passive sufficient")
     if residuals is None and passive is not None:
@@ -329,12 +363,7 @@ def evaluate_vertical_trigger(
     witness = check_global_decision_ambiguity(utilities[prior > 0], epsilon)
     if not witness.ambiguous and (local is None or local.identifiable):
         return VerticalTriggerDecision(False, 3, "common decision", ambiguity_witness=witness)
-    nvoi = compute_experimental_nvoi(experiment)
-    if not within_explore_budget(explore_spent, experiment.cost, explore_budget):
-        return VerticalTriggerDecision(False, 4, "exploration budget", nvoi, witness)
-    if nvoi <= 0:
-        return VerticalTriggerDecision(False, 4, "nonpositive NVOI", nvoi, witness)
-    return VerticalTriggerDecision(True, 4, "valuable bounded experiment", nvoi, witness)
+    return bounded(compute_experimental_nvoi(experiment), witness)
 
 
 @dataclass(frozen=True)
@@ -383,22 +412,36 @@ class RiskAssessment:
 class ProspectiveRisk:
     pre: RiskAssessment
     post: RiskAssessment | None
+    may_acquire: bool = True
+
+    @property
+    def may_deploy_passive(self) -> bool:
+        return self.pre.safe
+
+    @property
+    def may_deploy_after_measurement(self) -> bool:
+        return self.may_acquire and self.post is not None and self.post.safe
 
     @property
     def can_deploy(self) -> bool:
-        return self.pre.safe and self.post is not None and self.post.safe
+        """Legacy joint check for callers requiring both predictions to be safe."""
+        return self.may_deploy_passive and self.may_deploy_after_measurement
 
 
 def evaluate_prospective_risk_guard(
     pre: RiskSnapshot, post: RiskSnapshot | None = None, *, limits: RiskLimits,
-    physical_interval: tuple[float, float] | None = None,
+    physical_interval: tuple[float, float] | None = None, acquisition_safe: bool = True,
 ) -> ProspectiveRisk:
     """Evaluate pre-acquisition and post-acquisition risks without future targets.
 
+    Acquisition safety describes physical and procedural feasibility separately
+    from the passive prediction. Budget and value are checked by the trigger.
     Projection is pointwise non-worsening for absolute and squared loss only
     conditional on the true value being in an independently declared interval.
     Clipping never clears a failed guard.
     """
+    if type(acquisition_safe) is not bool:
+        raise ValueError("Expected a boolean acquisition safety decision")
     _nonnegative(limits.max_distance, limits.max_leverage, limits.max_disagreement,
                  limits.max_age, limits.ridge, limits.denominator_floor)
     if limits.ridge == 0:
@@ -447,4 +490,4 @@ def evaluate_prospective_risk_guard(
         return RiskAssessment(distance, leverage, disagreement,
                               frozenset(k for k, ok in checks.items() if not ok), prediction)
 
-    return ProspectiveRisk(assess(pre), assess(post) if post is not None else None)
+    return ProspectiveRisk(assess(pre), assess(post) if post is not None else None, acquisition_safe)
