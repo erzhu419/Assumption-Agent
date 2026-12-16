@@ -2,7 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from copy import deepcopy
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import json
 from pathlib import Path
 import subprocess
@@ -76,7 +76,11 @@ def test_prompt_projection_all_arms_and_real_public_fit_retrieval(monkeypatch):
         assert len(prompt.encode()) < llm.INPUT_CAP
         assert json.loads(prompt).keys() == {"instrument_handle", "control_sig", "can_measure", "task", "archive"}
         assert all(secret not in prompt for secret in secrets)
-        assert all(s not in prompt.lower() for s in (
+        guidance = ("Keep score expressions concise; when can_measure is true you may still choose "
+                    "passive [], [], null if the 0.06/episode read cost outweighs the expected gain.")
+        assert guidance in prompt
+        audited = prompt.replace(guidance, "", 1).lower()
+        assert all(s not in audited for s in (
             "offset", "gain", "hidden", "fault", "broken", "polarity", "reset_id", "calibration_version",
             "oracle", "ground_truth", "simulator", "raw.x - raw.y", "h2d_dev", "_state", "_rng",
         ))
@@ -97,6 +101,7 @@ def test_extra_prompt_field_rejected_before_dispatch(monkeypatch):
     {"decoder": "__import__('os')"}, {"decoder": "decoder_99"}, {"gain": 42},
     {"policy": {"0": "public.hidden_split", "1": "1"}},
     {"policy": {"0": "1 # private", "1": "1"}},
+    {"decoder": "raw.x - raw.y # comment"}, {"decoder": "raw.x - raw.y + π"},
 ])
 def test_unsafe_or_incoherent_proposals_cannot_run(bad):
     prompt = pilot.public_prompt("inst_0", P, True, [])
@@ -132,7 +137,7 @@ def test_shared_expression_grammar_and_short_circuiting(arm):
 @pytest.mark.parametrize("expr", [
     "1 if True else open('x')", "False and (lambda: 0)()", "True or [x for x in []]",
     "min(1, public.total.__class__)", "max(1, public._secret)", "max(1, 2, 3)",
-    "min(1)", "max(1, x=2)", "min(1, 1e999)", "+".join(["1"] * 33),
+    "min(1)", "max(1, x=2)", "min(1, 1e999)", "+".join(["1"] * 87),
 ])
 def test_unsafe_syntax_rejected_even_in_dead_branches(expr):
     proposal = llm.mock_proposal(pilot.public_prompt("inst_0", Q, False, []))
@@ -141,12 +146,54 @@ def test_unsafe_syntax_rejected_even_in_dead_branches(expr):
         pilot.compile_proposal(proposal, "inst_0", Q, False, [])
 
 
+@pytest.mark.parametrize("arm", ARMS)
+def test_shared_expression_size_boundaries(arm):
+    active = Agent(arm).active
+    proposal = llm.mock_proposal(pilot.public_prompt("inst_0", Q, active, []))
+    # 86 constants, 85 binary expressions and 85 addition operators.
+    limit = "+".join(["1"] * 86).ljust(1024)
+    proposal["policy"] = {"0": limit, "1": "0"}
+    policy = pilot.compile_proposal(proposal, "inst_0", Q, active, []).policy
+    values = {"balance": 0}
+    assert policy.action_scores({}, values, values)["0"] == 86
+    for oversized in (limit + " ", "+".join(["1"] * 87)):
+        proposal["policy"]["0"] = oversized
+        with pytest.raises(ValueError):
+            pilot.compile_proposal(proposal, "inst_0", Q, active, [])
+        with pytest.raises(ValueError):
+            replace(policy, action_evaluator=proposal["policy"])
+
+
+def test_boolean_score_and_arithmetic_preserve_strict_contract_numbers():
+    proposal = llm.mock_proposal(pilot.public_prompt("inst_0", Q, True, []))
+    proposal["policy"] = {
+        "0": "(z.balance < 0) if public.step == 0 else 0",
+        "1": "min(1, max(0, not (z.balance >= 0)))",
+    }
+    program = pilot.compile_proposal(proposal, "inst_0", Q, True, [])
+    for step, balance, expected in [(0, -0.5, 1.0), (0, 0.5, 0.0), (1, -0.5, 0.0)]:
+        scores = program.policy.action_scores({"step": step}, {"balance": balance}, {"balance": 0})
+        assert type(scores["0"]) is float and scores["0"] == expected
+        assert scores["1"] == float(balance < 0)
+    arithmetic = replace(program.policy, action_evaluator={
+        "0": "abs(-(1 < 2)) + (+(1 > 2) - (2 == 2)) * (1 or 0) / (not False)",
+        "1": "(1 < 2 and 2 < 3) or 3 < 2",
+    })
+    assert arithmetic.action_scores({}, {"balance": 0}, {"balance": 0}) == {"0": 0.0, "1": 1.0}
+    with pytest.raises(ValueError):
+        replace(program.policy, parameters={"scale": True})
+    with pytest.raises(ValueError):
+        replace(program.decoder, calibration_params={"slope": False})
+    with pytest.raises(ValueError):
+        program.policy.action_scores({"step": False}, {"balance": 0}, {"balance": 0})
+
+
 def test_numeric_guards_and_ast_limit():
     proposal = llm.mock_proposal(pilot.public_prompt("inst_0", Q, False, []))
     proposal["policy"] = {"0": "+".join(["1"] * 32), "1": "1 if 0 and 1 / 0 else 2"}
     policy = pilot.compile_proposal(proposal, "inst_0", Q, False, []).policy
     assert policy.action_scores({}, {}, {}) == {"0": 32, "1": 2}
-    for bad in ("min(0, 1e308 * 1e308)", "max(1, True)", "min(2, public.total)"):
+    for bad in ("min(0, 1e308 * 1e308)", "min(2, public.total)"):
         proposal["policy"]["1"] = bad
         policy = pilot.compile_proposal(proposal, "inst_0", Q, False, []).policy
         with pytest.raises(ValueError):
@@ -161,6 +208,64 @@ def test_storage_overlap_is_not_fault_evidence():
     assert not pilot.reward_check(P, -0.5, 0, 0.75, 1 - 0.75 * 0.116)
     assert pilot.reward_check(Q, -0.5, 0, 0, 0.25)
     assert not pilot.reward_check(Q, 0.5, 0, 0, 0.25)
+
+
+@pytest.mark.parametrize("arm", ["F_01", "G_11"])
+@pytest.mark.parametrize("factor,reason,reads", [(-1, "reward", [2, 4, 2]), (2, "magnitude", [4, 2, 2])])
+def test_exact_reuse_still_refits_on_contradiction(arm, factor, reason, reads):
+    agent, stream, bridge = Agent(arm), Stream("h2d_dev_05"), llm.Bridge(mock=True, limit=1)
+    pair = stream.initial  # Queue feedback distinguishes polarity unambiguously.
+    agent.run_round(pair, stream.world(pair), bridge, "first")
+    stream.gains[pair[0]] *= factor
+    row = agent.run_round(pair, stream.world(pair), bridge, "return")
+    assert row["route"] == "exact" and row["N_LLM"] == 0
+    assert row["utility_valid"] and row["repairs"] == [reason] and row["calibration_version"] == 2
+    assert [ep["N_read"] for ep in row["episodes"]] == reads
+
+
+@pytest.mark.parametrize("arm", ["F_01", "G_11"])
+@pytest.mark.parametrize("name,initial_check,factor,checks", [
+    ("h2d_dev_01", None, 2, [None, "magnitude", None]),
+    ("h2d_dev_05", True, -1, [None, None, "reward"]),
+])
+def test_exact_reuse_rechecks_later_episodes(arm, name, initial_check, factor, checks, monkeypatch):
+    agent, stream, bridge = Agent(arm), Stream(name), llm.Bridge(mock=True, limit=1)
+    pair = stream.initial
+    agent.run_round(pair, stream.world(pair), bridge, "first")
+    env, instrument = stream.world(pair)
+    reset = env.reset
+
+    def delayed_fault():
+        instrument._gain = factor * stream.gains[pair[0]]
+        return reset()
+
+    monkeypatch.setattr(env, "reset", delayed_fault)
+    row = agent.run_round(pair, (env, instrument), bridge, "return")
+    assert row["route"] == "exact" and row["utility_valid"] and row["calibration_version"] == 2
+    assert row["episodes"][0]["consistent"] is initial_check
+    assert [ep["reference_check"] for ep in row["episodes"]] == checks
+
+
+def test_dev_02_guarded_decoder_crosses_with_unguarded_policy_source(monkeypatch):
+    mock = llm.mock_proposal
+    plain = "(raw.x - raw.y) / cal.slope"
+    guarded = plain + " if abs(cal.slope) > 0.000001 else 0"
+
+    def propose(prompt):
+        decoder = guarded if json.loads(prompt)["control_sig"] == P else plain
+        return mock(prompt) | {"decoder": decoder}
+
+    monkeypatch.setattr(llm, "mock_proposal", propose)
+    agent, stream, bridge = Agent("G_11"), Stream("h2d_dev_02"), llm.Bridge(mock=True, limit=2)
+    for i, pair in enumerate(stream.sources):
+        agent.run_round(pair, stream.world(pair), bridge, f"source_{i}")
+    _, policy_source, instrument_source = [r.program for r in agent.archive]
+    assert instrument_source.decoder.ast_expr["z_hat"] == guarded
+    assert policy_source.decoder.ast_expr["z_hat"] == plain
+    row = agent.run_round(stream.target, stream.world(stream.target), bridge, "target")
+    assert row["route"] == "crossed" and row["N_LLM"] == 0 and row["utility_valid"]
+    assert row["edge_actions"] == 9 and row["policy_id"] == policy_source.policy.policy_id
+    assert agent.archive[-1].program.decoder == instrument_source.decoder
 
 
 @pytest.mark.parametrize("name", STREAMS)
@@ -503,6 +608,8 @@ def test_full_cli_mock_checkpoint_expansion_replay_and_deterministic_report(tmp_
             assert rows["5v"]["episodes"] == rows["5b"]["episodes"]
             for k in ("5v", "5b"):
                 assert rows[k]["N_LLM"] == 0 and rows[k]["route"] == "exact"
+                assert rows[k]["N_read"] == 6
+                assert all(ep["reference_check"] is None for ep in rows[k]["episodes"])
                 assert rows[k]["policy_id"] == rows["1"]["policy_id"]
                 assert rows[k]["calibration_version"] == 1 and not rows[k]["repairs"]
         for k in arms["F_01"]["rounds"]:

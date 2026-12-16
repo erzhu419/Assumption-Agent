@@ -111,7 +111,7 @@ def _role_map(source: Mapping, required: Mapping) -> dict[str, str] | None:
     """Prefer equal typed names, then a unique remaining compatible unit."""
     mapping = {k: k for k, unit in required.items() if source.get(k) == unit}
     for role, unit in required.items():
-        if role in mapping:
+        if role in mapping.values():
             continue
         candidates = [k for k, v in source.items() if k not in mapping and v == unit]
         if len(candidates) != 1:
@@ -194,17 +194,18 @@ class M13TransportRegistry:
             if not left.response.compatible(response, gain_tolerance):
                 continue
             role_map = _role_map(schema["inputs"], inputs)
-            if not role_map or len(role_map) != len(schema["inputs"]):
+            if not role_map or role_map.keys() != schema["inputs"].keys():
                 continue
             for right_id, right in sorted(self._bindings.items()):
+                # The left instrument supplies the measurement. Only the typed
+                # policy interface and allowed operations travel from the right.
                 support = right.policy.support_envelope
-                if (support["control"] != control or right.response.max_residual > gain_tolerance
+                if (support["control"] != control
                         or any(inputs.get(k) != right.lens.schema_spec["inputs"][k]
                                for k in right.policy.public_dependencies())):
                     continue
                 latent_map = _role_map(schema["outputs"], support["roles"])
-                if (not latent_map or left.decoder.ast_signature() != right.decoder.ast_signature()
-                        or left.lens.protocol_ops != right.lens.protocol_ops):
+                if not latent_map:
                     continue
                 ops = {op["op"]: op["op"] for op in left.lens.protocol_ops}
                 if not ops.keys() <= set(right.lens.schema_spec["allowed_ops"]):

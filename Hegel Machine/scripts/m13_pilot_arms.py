@@ -10,7 +10,7 @@ from random import Random
 
 from hegel_machine.cognition.m11_contracts import canonical_json_hash
 from hegel_machine.cognition.m13_contracts import (
-    AssetRetentionStatus, ContractLifecycle, DecoderContract, IndependentTrialLedger,
+    MAX_EXPRESSION_CHARS, AssetRetentionStatus, ContractLifecycle, DecoderContract, IndependentTrialLedger,
     MeasurementReceipt, ObservationContract, PolicyContract, TransportPermission,
 )
 from hegel_machine.cognition.m13_credit import (
@@ -128,7 +128,9 @@ TASK = (
     "for min and max. Policy inputs include public.step (0..2), public.total, public.previous (-1 initially), "
     "public.reward (previous, initially 0). Return keys probe, references, decoder, policy. "
     "policy maps '0' and '1' to score expression strings. For passive control use [], [], "
-    "null for the first three fields. Only when can_measure is true, you may design a probe. "
+    "null for the first three fields. Keep score expressions concise; when can_measure is true "
+    "you may still choose passive [], [], null if the 0.06/episode read cost outweighs the expected gain. "
+    "Only when can_measure is true, you may design a probe. "
     "probe lists the two distinct read_channel indices in order, producing raw.x and raw.y "
     "before the first action. Channels sense shares of the total. references lists two "
     "distinct read_reference levels in [0,1] for numerical response fitting. Each read costs "
@@ -184,7 +186,7 @@ def compile_proposal(obj, handle, control, can_measure, archive):
     probe, refs, expr, scores = (obj[k] for k in ("probe", "references", "decoder", "policy"))
     if not isinstance(scores, dict) or scores.keys() != {"0", "1"}:
         raise ValueError("Two action scores required")
-    if any(type(s) is not str or not s.isascii() or "#" in s or len(s) > 320
+    if any(type(s) is not str or not s.isascii() or "#" in s or len(s) > MAX_EXPRESSION_CHARS
            for s in scores.values()):
         raise ValueError("Invalid score expression")
     roles = ROLES if probe else {}
@@ -443,6 +445,9 @@ class Agent:
         check = "initial" if program.decoder and not program.response else None
         confirmed = False
         for episode in range(EPISODES):
+            if result["route"] == "exact":
+                # Each return episode can still contradict a previously verified fit.
+                confirmed = False
             trial = f"{key}/{episode}"
             view = dict(env.reset() if episode else env.public_view(), previous=-1, reward=0)
             z = variance = 0.0
@@ -488,12 +493,14 @@ class Agent:
                         result["status"] = "invalid_decoder"
                         program = _fallback(control)
                     elif not confirmed:
-                        # The window has closed. Resolve ambiguous feedback with a paid
-                        # reference pair next episode, even on a stationary device.
+                        # Step feedback arrives after the window closes. Refit at
+                        # the next opening for contradictions on every route.
                         if consistent is True:
                             confirmed = True
-                        else:
-                            check = "reward" if consistent is False else "ambiguous"
+                        elif consistent is False:
+                            check = "reward"
+                        elif result["route"] != "exact":
+                            check = "ambiguous"
             if not done:
                 raise RuntimeError("Unexpected horizon")
             self.credit.record(EconomicEntry(trial, trial, utility=fsum(rewards)))

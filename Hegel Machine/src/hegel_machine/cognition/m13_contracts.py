@@ -179,6 +179,8 @@ class IndependentTrialLedger:
         return tuple(r for r in self.independent_trials if r.target_value is not None)
 
 
+MAX_EXPRESSION_CHARS = 1024
+MAX_EXPRESSION_NODES = 256
 _BINARY = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
            ast.Div: operator.truediv}
 _COMPARE = {ast.Lt: operator.lt, ast.LtE: operator.le, ast.Gt: operator.gt,
@@ -190,13 +192,15 @@ _PAIR_FUNCS = {"min": min, "max": max}
 @lru_cache(512)
 def _expression(source: str, namespaces: tuple[str, ...]) -> ast.expr:
     """Parse a bounded scalar grammar. Attributes are single-level data keys."""
-    if len(source) > 512:
+    if len(source) > MAX_EXPRESSION_CHARS:
         raise ValueError("Expression too long")
+    if not source.isascii() or "#" in source:
+        raise ValueError("Expected an ASCII expression without comments")
     try:
         node = ast.parse(source, mode="eval").body
     except (SyntaxError, RecursionError) as exc:
         raise ValueError("Invalid expression") from exc
-    if len(list(ast.walk(node))) > 96:
+    if len(list(ast.walk(node))) > MAX_EXPRESSION_NODES:
         raise ValueError("Expression too large")
 
     def validate(n):
@@ -233,18 +237,26 @@ def _expression(source: str, namespaces: tuple[str, ...]) -> ast.expr:
     return node
 
 
+def _expression_number(value):
+    """Coerce predicate results only in numeric contexts, never in contract data."""
+    return float(value) if type(value) is bool else _number(value)
+
+
 def _evaluate(source: str, **env):
+    def numeric(n):
+        return _expression_number(visit(n))
+
     def visit(n):
         if isinstance(n, ast.Constant):
             return n.value if type(n.value) is bool else _number(n.value)
         if isinstance(n, ast.Attribute):
             return _number(env[n.value.id][n.attr])
         if isinstance(n, ast.BinOp):
-            return _number(_BINARY[type(n.op)](visit(n.left), visit(n.right)))
+            return _number(_BINARY[type(n.op)](numeric(n.left), numeric(n.right)))
         if isinstance(n, ast.UnaryOp):
             if isinstance(n.op, ast.Not):
                 return not visit(n.operand)
-            return (-1 if isinstance(n.op, ast.USub) else 1) * visit(n.operand)
+            return (-1 if isinstance(n.op, ast.USub) else 1) * numeric(n.operand)
         if isinstance(n, ast.IfExp):
             return visit(n.body if visit(n.test) else n.orelse)
         if isinstance(n, ast.BoolOp):
@@ -258,8 +270,8 @@ def _evaluate(source: str, **env):
         if isinstance(n, ast.Compare):
             return _COMPARE[type(n.ops[0])](visit(n.left), visit(n.comparators[0]))
         if n.func.id in _PAIR_FUNCS:
-            return _PAIR_FUNCS[n.func.id](_number(visit(n.args[0])), _number(visit(n.args[1])))
-        return _number(_FUNCS[n.func.id](visit(n.args[0])))
+            return _PAIR_FUNCS[n.func.id](numeric(n.args[0]), numeric(n.args[1]))
+        return _number(_FUNCS[n.func.id](numeric(n.args[0])))
 
     return visit(_expression(source, tuple(env)))
 
@@ -424,8 +436,8 @@ class PolicyContract(_Record):
             if _number(z_var[role]) < 0:
                 raise ValueError("Negative variance")
             _number(z_hat[role])
-        return {name: _number(_evaluate(expr, public=public_view, z=z_hat, var=z_var,
-                                        param=self.parameters))
+        return {name: _expression_number(_evaluate(expr, public=public_view, z=z_hat, var=z_var,
+                                                   param=self.parameters))
                 for name, expr in self.action_evaluator.items()}
 
 

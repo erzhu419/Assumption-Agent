@@ -328,10 +328,28 @@ def test_08_broken_calibration_and_false_analogue_rejection():
     assert _match(registry, inputs={"total": "seconds"}) is None
     assert _match(registry, response=_response(2)) is None
     assert _match(registry, control={"service_capacity": 9}) is None
+    # The right policy can consume the left decoder's typed output even if
+    # its own decoder or acquisition order differs.
     changed = replace(policy.decoder, ast_expr={**policy.decoder.ast_expr, "z_hat": "raw.x * cal.gain"})
-    assert _match(_registry(source, replace(policy, decoder=changed))) is None
-    bad_ops = replace(policy.lens, protocol_ops=policy.lens.protocol_ops[::-1])
-    assert _match(_registry(source, replace(policy, lens=bad_ops))) is None
+    reordered = replace(policy.lens, protocol_ops=policy.lens.protocol_ops[::-1])
+    for alternate in (replace(policy, decoder=changed), replace(policy, lens=reordered),
+                      replace(policy, response=ResponseSignature(3, 0.1))):
+        matched = _match(_registry(source, alternate))
+        assert matched.source_decoder_id == source.decoder.decoder_id
+        assert matched.source_policy_id == policy.policy.policy_id
+
+    # A different unit or an unavailable acquisition primitive still blocks transfer.
+    schema = policy.lens.schema_spec
+    other_units = replace(policy.lens, schema_spec={**schema, "outputs": {"load": "seconds"}})
+    other_policy = replace(policy.policy, support_envelope={"roles": {"load": "seconds"}, "control": CONTROL})
+    assert _match(_registry(source, replace(policy, lens=other_units, policy=other_policy))) is None
+    restricted = replace(policy.lens, schema_spec={**schema, "allowed_ops": ["read_channel"]},
+                         protocol_ops=(policy.lens.protocol_ops[0],
+                                       {"op": "read_channel", "args": [1], "out": "zero"}))
+    assert _match(_registry(source, replace(policy, lens=restricted))) is None
+    other_inputs = replace(policy.lens, schema_spec={**schema, "inputs": {"total": "seconds"}})
+    reads_total = replace(policy.policy, action_evaluator={"left": "public.total", "right": "0"})
+    assert _match(_registry(source, replace(policy, lens=other_inputs, policy=reads_total))) is None
     with pytest.raises(ValueError, match="Unbound"):
         _registry(replace(source, lens=replace(source.lens, protocol_ops=source.lens.protocol_ops[:1])))
     assert not _response(-2).compatible(ResponseSignature.from_readings([0, 0.5, 1], [2, 1.2, 0]), 0.01)
