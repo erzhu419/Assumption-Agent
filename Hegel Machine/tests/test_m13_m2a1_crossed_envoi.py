@@ -327,23 +327,26 @@ def test_dynamic_envoi_no_double_counting_and_delayed_amortization():
     for size in (1, 2, 17):
         forecast = [(.37, .129)] * size
         for price in (.05, .06):
-            assert compute_continuation_option_value(
+            # Waiting incurs the full price iff there is at least one arrival.
+            value = compute_continuation_option_value(
                 forecast, current_cal_cost=.06, future_cal_cost=price,
-            ) == 0
+            )
+            assert value == pytest.approx(price * (1 - .63**size))
+            assert ExperimentalOption("calibrate_only", continuation_value=value, cost=.06).envoi <= 0
     repeated = [(1., .065)] * 3
     # One later calibration covers all remaining opportunities.
     assert compute_continuation_option_value(
         repeated, current_cal_cost=.06, future_cal_cost=.08,
-    ) == pytest.approx(.02)
+    ) == pytest.approx(.08)
     assert compute_continuation_option_value(
         repeated, current_cal_cost=.06, window_restricted_prob=.5,
-    ) == pytest.approx(.065 * (.5 + .25 + .125))
+    ) == pytest.approx((.065 + .06) * (.5 + .25 + .125))
     assert compute_continuation_option_value(
         repeated, current_cal_cost=.06, can_calibrate_later=False,
     ) == pytest.approx(.195)
     assert compute_continuation_option_value(
         repeated, current_cal_cost=.06, spillover=.02,
-    ) == .02
+    ) == pytest.approx(.08)
 
     safety = RiskAssessment(0., 0., 0., frozenset(), None)
     unsafe = ProspectiveRisk(safety, None, False)

@@ -104,11 +104,32 @@ class Program:
     decoder: DecoderContract | None = None
     references: tuple = ()
     response: ResponseSignature | None = None
+    reference_samples: tuple[tuple[float, float], ...] = ()
 
-    def calibrated(self, response, version):
+    def calibrated(self, response, version, *, reference_samples=()):
         decoder = replace(self.decoder, calibration_params={"slope": response.slope},
                           version=version, lifecycle=ContractLifecycle.CALIBRATED)
-        return replace(self, decoder=decoder, response=response)
+        # Legacy fits retained only the slope. Replay those at zero offset.
+        if not reference_samples:
+            reference_samples = tuple((x, response.slope * x) for x in self.references)
+        return replace(self, decoder=decoder, response=response, reference_samples=reference_samples)
+
+    def decodes_references(self, view):
+        """Replay the two paid readings in both channel assignments.
+
+        The latent role is channel 0 share minus channel 1 share, independent
+        of acquisition order. Opposite signs also rule out a constant decoder
+        when the two reference levels are closer than the absolute tolerance.
+        """
+        if not self.response or len(self.reference_samples) != 2:
+            return False
+        for pair in (self.reference_samples, self.reference_samples[::-1]):
+            expected = pair[0][0] - pair[1][0]
+            raw = {name: pair[i][1] for name, i in zip("xy", self.channels())}
+            z, _, valid = self.decoder.decode(view, raw)
+            if not valid or not isfinite(z) or z * expected <= 0 or abs(z - expected) > 1e-2:
+                return False
+        return True
 
     def validated(self):
         def promote(obj):
@@ -250,7 +271,10 @@ def compile_proposal(obj, handle, control, can_measure, archive):
         raise ValueError("Decoder needs the two channel readings")
     lens = _protocol(handle, decoder_id, "read_channel", probe)
     program = Program(policy, lens, decoder, tuple(refs))
-    return program.calibrated(cached.response, cached.decoder.version) if cached else program
+    if cached:
+        return program.calibrated(cached.response, cached.decoder.version,
+                                  reference_samples=cached.reference_samples)
+    return program
 
 
 def _calibration(p):
@@ -611,14 +635,16 @@ class Agent:
         refs = program.references
         protocol = _protocol(handle, decoder.decoder_id, "read_reference", refs)
         raw = self.read(protocol, decoder.version, trial, view, primitives)
-        response = ResponseSignature.from_readings(refs, [raw["x"], raw["y"]])
+        readings = raw["x"], raw["y"]
+        response = ResponseSignature.from_readings(refs, readings)
+        samples = tuple(zip(refs, readings))
         if old is None:
             previous = max((r.program.decoder.version for r in self.work.scan(self.archive)
                             if r.handle == handle and r.program and r.program.decoder), default=0)
-            return program.calibrated(response, previous + 1)
+            return program.calibrated(response, previous + 1, reference_samples=samples)
         self.work.obligations_reverified += 1
         if old.compatible(response, TOL):
-            return program
+            return replace(program, reference_samples=samples)
         result["repairs"].append(reason)
         if self.graph:
             invalidated = self.graph.quarantine(program, self.credit, len(self.archive) + 1,
@@ -637,7 +663,7 @@ class Agent:
                 masked = tuple(replace(r, quarantined=True) for r in record.transitions)
                 self.archive[i] = replace(record, usable=False, transitions=masked)
         result["invalidated"] = sorted(set(result["invalidated"] + invalidated))
-        return program.calibrated(response, decoder.version + 1)
+        return program.calibrated(response, decoder.version + 1, reference_samples=samples)
 
     def run_round(self, pair, world, bridge, key, *, delete_edge=False):
         handle, control = pair
@@ -670,7 +696,7 @@ class Agent:
             actions = []
             rewards = []
             observations = []
-            verdict = EvidenceVerdict.VERIFIED
+            verdict = EvidenceVerdict.UNRESOLVED
             pending_reference = None
             initial_verdict = None
             reference_check = None
@@ -683,16 +709,22 @@ class Agent:
                     program = self.refit(program, trial, view, primitives, result, reference_check)
                     check = None
                     self._pending_checks.pop(handle, None)
-                raw = self.read(program.lens, program.decoder.version, trial, view, primitives)
-                z, variance, valid = program.decoder.decode(view, raw)
-                if not reference_check and not (valid and self.monitor.magnitude_supported(control, z)):
-                    # Re-decode the same paid readings under the confirmed response.
-                    initial_verdict = EvidenceVerdict.UNRESOLVED.value
-                    reference_check = "magnitude"
-                    program = self.refit(program, trial, view, primitives, result, reference_check)
+                # A fit validates the instrument response alone. Check even a
+                # newly proposed decoder that inherits an existing paid fit.
+                valid = program.decodes_references(view)
+                if valid:
+                    raw = self.read(program.lens, program.decoder.version, trial, view, primitives)
                     z, variance, valid = program.decoder.decode(view, raw)
+                    if not reference_check and not (valid and self.monitor.magnitude_supported(control, z)):
+                        # Re-decode the same paid readings under the confirmed response.
+                        initial_verdict = EvidenceVerdict.UNRESOLVED.value
+                        reference_check = "magnitude"
+                        program = self.refit(program, trial, view, primitives, result, reference_check)
+                        z, variance, valid = program.decoder.decode(view, raw)
+                        valid = valid and program.decodes_references(view)
                 if not valid or not isfinite(z) or abs(z) > 1 + TOL:
                     result["status"] = "invalid_decoder"
+                    verdict = EvidenceVerdict.REJECTED
                     program = _fallback(control)
 
             calibration = program.decoder.version if program.decoder else 0
@@ -743,8 +775,13 @@ class Agent:
             if not done:
                 raise RuntimeError("Unexpected horizon")
             if result["status"] == "ok":
+                # Admit a reference episode only after the checked decoder
+                # and the policy both executed successfully for the horizon.
                 if pending_reference:
                     self.monitor.observe_reference(*pending_reference)
+                    verdict = EvidenceVerdict.VERIFIED
+                elif not program.decoder:
+                    verdict = EvidenceVerdict.VERIFIED
                 if self.graph:
                     self.graph.link_trial(program, trial, verdict)
                 transitions.extend(TransitionRecord(

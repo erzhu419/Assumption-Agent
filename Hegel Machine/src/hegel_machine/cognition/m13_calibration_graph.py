@@ -5,7 +5,9 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from enum import Enum
 from functools import lru_cache
+import heapq
 import math
+from types import MappingProxyType
 
 import numpy as np
 from scipy.special import ndtr, ndtri
@@ -80,6 +82,7 @@ class CellPosterior:
     cycle_z_score: float | None = None
     cycle_p_value: float | None = None
     negative_transfer_flagged: bool = False
+    posterior_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -90,6 +93,142 @@ class CycleDiagnostic:
     max_abs_z: float
     additivity_consistent: bool
     residual_vector: tuple[float, ...]
+
+
+@dataclass(frozen=True)
+class DecisionMarginCertificate:
+    """One action's margin and its sensitivity to a versioned set of premises."""
+
+    cert_id: str
+    action_id: str
+    margin: float
+    dependencies: tuple[str, ...]
+    uncertainty_bound: float
+    sensitivity_by_dep: Mapping[str, float]
+    second_order_coeff: float
+    expected_regret: float
+    revalidation_cost: float
+    posterior_ids: Mapping[str, str]
+    status: str = "CERTIFIED"
+    change_prob: float = 1.
+    version: int = 1
+
+    def __post_init__(self):
+        deps = tuple(self.dependencies)
+        bounds = (self.margin, self.uncertainty_bound, self.second_order_coeff,
+                  self.expected_regret, self.revalidation_cost, *self.sensitivity_by_dep.values())
+        if (not self.cert_id or not self.action_id or len(set(deps)) != len(deps)
+                or set(deps) != self.sensitivity_by_dep.keys()
+                or not self.posterior_ids.keys() <= set(deps)
+                or any(not math.isfinite(v) or v < 0 for v in bounds)
+                or not 0 <= self.change_prob <= 1
+                or type(self.version) is not int or self.version < 1
+                or self.status not in ("CERTIFIED", "NEEDS_RECERTIFICATION", "REVOKED")):
+            raise ValueError("Invalid decision margin certificate")
+        object.__setattr__(self, "dependencies", deps)
+        for name in ("sensitivity_by_dep", "posterior_ids"):
+            object.__setattr__(self, name, MappingProxyType(dict(getattr(self, name))))
+
+    @property
+    def priority(self) -> float:
+        return self.change_prob * self.expected_regret / max(self.revalidation_cost, 1e-9)
+
+
+class IncrementalRecertificationIndex:
+    """Visit only adjacent decisions. Unchecked decisions lose eligibility immediately."""
+
+    def __init__(self):
+        self._certificates: dict[str, DecisionMarginCertificate] = {}
+        self._by_dep: dict[str, set[str]] = {}
+        self._pending: list[tuple[float, str]] = []
+        self.scalar_margin_checks = self.renewals_saved = self.full_recertifications = 0
+
+    @property
+    def certificates(self) -> Mapping[str, DecisionMarginCertificate]:
+        return MappingProxyType(self._certificates)
+
+    @property
+    def pending_queue_len(self) -> int:
+        return len(self._pending)
+
+    def register(self, certificate: DecisionMarginCertificate) -> None:
+        key = certificate.cert_id
+        if key in self._certificates:
+            raise ValueError("Duplicate decision certificate")
+        self._certificates[key] = certificate
+        for dep in certificate.dependencies:
+            self._by_dep.setdefault(dep, set()).add(key)
+        if certificate.status == "NEEDS_RECERTIFICATION":
+            heapq.heappush(self._pending, (-certificate.priority, key))
+
+    def propagate_update(self, dep_id: str, delta_theta: float, new_uncertainty_bound: float,
+                         new_posterior_id: str, *, max_checks: int | None = None) -> None:
+        """Renew provably safe margins and enqueue crossings or unexamined decisions."""
+        if (not math.isfinite(delta_theta) or not math.isfinite(new_uncertainty_bound)
+                or new_uncertainty_bound < 0 or not new_posterior_id
+                or (max_checks is not None and (type(max_checks) is not int or max_checks < 0))):
+            raise ValueError("Invalid premise update or check budget")
+        checks = 0
+        for key in sorted(self._by_dep.get(dep_id, ())):
+            cert = self._certificates[key]
+            if cert.status == "REVOKED":
+                continue
+            # Pending records describe the latest inputs to the full check.
+            # A further update cannot promote them by a scalar check alone.
+            ids = dict(cert.posterior_ids)
+            ids[dep_id] = new_posterior_id
+            margin, status = cert.margin, "NEEDS_RECERTIFICATION"
+            if cert.status == "CERTIFIED":
+                if max_checks is None or checks < max_checks:
+                    checks += 1
+                    self.scalar_margin_checks += 1
+                    rho = (abs(cert.sensitivity_by_dep[dep_id] * delta_theta)
+                           + cert.second_order_coeff * delta_theta**2
+                           + max(0., new_uncertainty_bound - cert.uncertainty_bound))
+                    if margin > 2 * cert.uncertainty_bound + rho:
+                        margin -= rho
+                        status = "CERTIFIED"
+                        self.renewals_saved += 1
+                if status == "NEEDS_RECERTIFICATION":
+                    heapq.heappush(self._pending, (-cert.priority, key))
+            self._certificates[key] = replace(
+                cert, margin=margin, uncertainty_bound=new_uncertainty_bound,
+                posterior_ids=ids, status=status, version=cert.version + 1,
+            )
+
+    def drain_priority_queue(self, revalidator_fn: Callable, *,
+                             budget_ops: int | None = None) -> tuple[str, ...]:
+        """Charge one operation per reconstruction, retaining the head on exceptions.
+
+        A revalidator accepts the pending record and returns a new certificate
+        or a boolean verdict on that record's current inputs.
+        """
+        if budget_ops is not None and (type(budget_ops) is not int or budget_ops < 0):
+            raise ValueError("Invalid recertification budget")
+        completed = []
+        while self._pending and (budget_ops is None or len(completed) < budget_ops):
+            _, key = self._pending[0]
+            cert = self._certificates[key]
+            self.full_recertifications += 1
+            result = revalidator_fn(cert)
+            if isinstance(result, bool):
+                result = replace(cert, status="CERTIFIED" if result else "REVOKED")
+            if (not isinstance(result, DecisionMarginCertificate) or result.cert_id != key
+                    or result.status == "NEEDS_RECERTIFICATION"):
+                raise ValueError("Expected a final verdict on the pending certificate")
+            if result.status == "CERTIFIED" and any(
+                result.posterior_ids.get(dep) != cert.posterior_ids[dep]
+                for dep in cert.posterior_ids.keys() & set(result.dependencies)
+            ):
+                raise ValueError("Stale posterior certificate")
+            result = replace(result, version=cert.version + 1)
+            heapq.heappop(self._pending)
+            for dep in cert.dependencies:
+                self._by_dep[dep].remove(key)
+            del self._certificates[key]
+            self.register(result)
+            completed.append(key)
+        return tuple(completed)
 
 
 @dataclass(frozen=True)
@@ -139,6 +278,26 @@ def _covariance(matrix, n):
               or np.linalg.eigvalsh(cov)[0] < -1e-12 * np.max(abs(cov))):
         raise ValueError("Covariance must be positive semidefinite")
     return cov
+
+
+def _contrast_test(x, y, covariance):
+    """Test all contrasts orthogonal to the design, including exact constraints."""
+    u, singular, _ = np.linalg.svd(x, full_matrices=True)
+    cutoff = np.finfo(float).eps * max(x.shape) * singular.max(initial=0.)
+    cycles = u[:, np.count_nonzero(singular > cutoff):].T
+    if not len(cycles):
+        return 0., 0, 1.
+    residual = cycles @ y
+    weighted = cycles * covariance if covariance.ndim == 1 else cycles @ covariance
+    s = weighted @ cycles.T
+    eigenvalues, directions = np.linalg.eigh((s + s.T) / 2)
+    noisy = eigenvalues > 1e-10 * max(1., eigenvalues[-1])
+    dof = int(noisy.sum())
+    projected = directions.T @ residual
+    if np.linalg.norm(projected[~noisy]) > 1e-10 * max(1., np.linalg.norm(y)):
+        return math.inf, dof, 0.
+    statistic = float(np.sum(projected[noisy]**2 / eigenvalues[noisy]))
+    return statistic, dof, float(chi2.sf(statistic, dof)) if dof else 1.
 
 
 class _Fit:
@@ -247,28 +406,22 @@ class _Fit:
         self.precision = np.array([1 / r.variance for r in self.rows.values()])
 
     def diagnose(self, alpha):
-        # Evaluate sparse contrasts without multiplying dense E by V matrices.
+        y = self.means()
+        covariance = 1 / self.precision if self.precision.ndim == 1 else self.sigma()
+        statistic, dof, p = _contrast_test(self.incidence(), y, covariance)
+        # Retain the original observation-space residuals for localization.
         left = [self.left[i] for i, _ in self.rows]
         right = [self.right[j] for _, j in self.rows]
-        r = self.means() - (self.theta[left] - self.theta[right])
-        dof = len(r) - self.size + len(set(self.component))
-        if self.precision.ndim == 1:
-            statistic = float((r * self.precision) @ r)
-            variances = 1 / self.precision
-        else:
-            statistic = float(r @ self.precision @ r)
-            variances = self.sigma().diagonal()
-            if np.linalg.norm(self.null @ r) > 1e-10 * max(1, np.linalg.norm(self.means())):
-                statistic = math.inf
+        r = y - (self.theta[left] - self.theta[right])
+        variances = covariance if covariance.ndim == 1 else covariance.diagonal()
         # Residuals have covariance Sigma - X Cov(theta) X.T.
         residual_var = variances - (self.inverse[left, left] + self.inverse[right, right]
                                     - 2 * self.inverse[left, right])
         estimable = residual_var > 1e-12 * variances
         z = np.divide(abs(r), np.sqrt(np.maximum(0, residual_var)),
                       out=np.zeros_like(r), where=estimable)
-        p = float(chi2.sf(max(0., statistic), dof)) if dof else 1.
-        return CycleDiagnostic(max(0., statistic), dof, p, float(z.max(initial=0)),
-                               p >= alpha, tuple(map(float, r)))
+        max_z = math.inf if math.isinf(statistic) else float(z.max(initial=0))
+        return CycleDiagnostic(statistic, dof, p, max_z, p >= alpha, tuple(map(float, r)))
 
 
 class BipartiteCalibrationGraph:
@@ -302,6 +455,9 @@ class BipartiteCalibrationGraph:
         self._checks = {}
         self._predictions = {}
         self._pooled_predictions: dict[Cell, set[str]] = {}
+        # A missing coordinate denotes an entire instrument or family. A new
+        # cell can change a pooled posterior before it has a cell node.
+        self._posterior_dependents: dict[tuple[str | None, str | None], set[str]] = {}
         for obs in observations:
             self._admit(obs, initial=True)
         if covariance is not None:
@@ -409,6 +565,14 @@ class BipartiteCalibrationGraph:
                         obs = replace(obs, is_local_override=True)
                         self._checks[cell] = (z, p)
         aggregate = obs if old is None or replacing else _combine(old, obs)
+        # A repeat or a new pool member supersedes prior decisions. Preserve
+        # independent uses of the original measurement itself.
+        affected = self._posterior_dependents.pop(cell, set())
+        if not aggregate.is_local_override or (old and not old.is_local_override):
+            for scope in ((cell[0], None), (None, cell[1])):
+                affected.update(self._posterior_dependents.pop(scope, ()))
+        for posterior_id in sorted(affected):
+            self._revoke(posterior_id)
         if replacing:
             self._revoke(old.node)
             self._checks.pop(cell, None)
@@ -479,16 +643,43 @@ class BipartiteCalibrationGraph:
         self.matrix_rebuilds += 1
         return _Fit(*self._inputs(rows)).diagnose(self.alpha)
 
-    def _track(self, cell, source, rows):
-        if self.blanket is None:
-            return
-        parents = sorted(r.node for r in rows)
-        key = "prediction/" + canonical_json_hash([*cell, source, parents], length=64)
+    def _track(self, posterior, model_family, rows, covariance=None, *, parents=None):
+        """Bind an immutable posterior to its evidence, including same-epoch repeats."""
+        cell = posterior.instrument_id, posterior.family_id
+        order = sorted(range(len(rows)), key=lambda k: rows[k].cell)
+        evidence = [rows[k] for k in order]
+        revisions = [(r.cell, r.version, r.n_trials, round(float(r.slope_estimate), 12),
+                      round(r.variance, 12), sorted(r.measurement_unit_ids), r.is_local_override)
+                     for r in evidence]
+        epochs = [(r.cell, r.version) for r in evidence]
+        sigma = ([r.variance for r in evidence] if covariance is None
+                 else covariance[np.ix_(order, order)].tolist())
+        posterior_id = "posterior/" + canonical_json_hash([
+            model_family.value, cell, posterior.source, epochs, revisions,
+            canonical_json_hash(sigma, length=64), not posterior.negative_transfer_flagged, "v2",
+        ], length=64)
+        posterior = replace(posterior, posterior_id=posterior_id)
+        if not posterior.identifiable:
+            self._predictions.pop(cell, None)
+            return posterior
+        key = "prediction/" + canonical_json_hash([cell, posterior_id], length=64)
         self._predictions[cell] = key
-        if source != "local_only":
+        if self.blanket is None:
+            return posterior
+        if posterior.source != "local_only":
             self._pooled_predictions.setdefault(cell, set()).add(key)
-        for parent in parents:
-            self.blanket.add_dependency(parent, key)
+        for r in (rows if parents is None else parents):
+            self.blanket.add_dependency(r.node, key)
+        self.blanket.add_dependency(key, posterior_id)
+        scopes = {cell}
+        if posterior.source == "direct_pool":
+            scopes.add((cell[0], None))
+        elif model_family == SensorModelFamily.ADDITIVE_CROSSED and parents is not None:
+            scopes.update((r.instrument_id, None) for r in evidence)
+            scopes.update((None, r.family_id) for r in evidence)
+        for scope in scopes:
+            self._posterior_dependents.setdefault(scope, set()).add(posterior_id)
+        return posterior
 
     def prediction_node(self, instrument_id, family_id):
         """Dependency ID for the last issued estimate, for binding a decoder."""
@@ -503,35 +694,41 @@ class BipartiteCalibrationGraph:
         local = active.get(cell)
         unknown = CellPosterior(*cell, 0., math.inf, False, "unidentified")
         if local is None and cell in self._cells:
-            return replace(unknown, negative_transfer_flagged=True)
+            return self._track(replace(unknown, negative_transfer_flagged=True), model_family, [])
         if local is not None and self._covariance is not None:
             local = self._inputs({cell: local})[0][cell]
         if local and (local.is_local_override or model_family == SensorModelFamily.NONLINEAR_DRIFTING):
             z, p = self._checks.get(cell, (None, None))
-            self._track(cell, "local_only", [local])
-            return CellPosterior(*cell, local.slope_estimate, local.variance, True,
-                                 "local_only", z, p, local.is_local_override)
+            result = CellPosterior(*cell, local.slope_estimate, local.variance, True,
+                                   "local_only", z, p, local.is_local_override)
+            return self._track(result, model_family, [local])
         if model_family == SensorModelFamily.NONLINEAR_DRIFTING:
-            return unknown
+            return self._track(unknown, model_family, [])
         if model_family == SensorModelFamily.SHARED_GAIN:
             rows, cov = self._inputs({c: active[c] for c in fit.rows if c[0] == instrument_id})
             pool = list(rows.values())
             if not pool:
-                return unknown
+                return self._track(unknown, model_family, [])
             if cov is None:
                 cov = np.diag([r.variance for r in pool])
             # Minimum-variance constant fit, including exact linear constraints.
             ones = np.ones(len(pool))
+            y = np.array([r.slope_estimate for r in pool])
+            q, _, p = _contrast_test(ones[:, None], y, cov)
+            if p < self.alpha:
+                conflict = CellPosterior(*cell, 0., math.inf, False, "conflicting_shared_gain",
+                                         math.sqrt(q), 0., True)
+                return self._track(conflict, model_family, pool, cov)
             precision = _pinv(cov)
             weights = ones - cov @ (precision @ ones)
             if np.linalg.norm(weights) < 1e-10:
                 weights = precision @ ones
             weights /= weights.sum()
-            self._track(cell, "direct_pool", pool)
-            return CellPosterior(*cell, float(weights @ [r.slope_estimate for r in pool]),
-                                 max(0., float(weights @ cov @ weights)), True, "direct_pool")
+            result = CellPosterior(*cell, float(weights @ y), max(0., float(weights @ cov @ weights)),
+                                   True, "direct_pool")
+            return self._track(result, model_family, pool, cov)
         if not fit.connected(cell):
-            return unknown
+            return self._track(unknown, model_family, [])
         diag = self._diagnostic(fit, cell)
         bad = not diag.additivity_consistent
         c = fit.contrast(cell)
@@ -553,13 +750,17 @@ class BipartiteCalibrationGraph:
             # prediction for planning a check, never as a certified calibration.
             var = var * max(1., diag.chi2_stat / diag.dof) if math.isfinite(diag.chi2_stat) else math.inf
             source = "partial_pool"
-        if self.blanket is not None:
-            if source == "local_only":
-                self._track(cell, source, [local])
-            else:
-                self._track(cell, source, fit.dependencies(c, self._repeats))
-        return CellPosterior(*cell, float(mean), float(var), True, source,
-                             diag.max_abs_z, diag.p_value, bad)
+        result = CellPosterior(*cell, float(mean), float(var), True, source,
+                               diag.max_abs_z, diag.p_value, bad)
+        # The component supplies the cycle test. Only nonzero GLS coefficients
+        # are parents of the estimate, including correlated off-component rows.
+        parents = [local] if source == "local_only" else fit.dependencies(c, self._repeats)
+        participating = {r.cell for r in parents}
+        rows = list(fit.rows.values())
+        idx = [k for k, r in enumerate(rows)
+               if r.cell in participating or fit.connected((instrument_id, r.family_id))]
+        covariance = None if fit.covariance is None else fit.covariance[np.ix_(idx, idx)]
+        return self._track(result, model_family, [rows[k] for k in idx], covariance, parents=parents)
 
     def partial_pool_cell(self, instrument_id, family_id):
         return self.posterior(instrument_id, family_id, partial_pool=True)
@@ -612,6 +813,29 @@ def _bounded_gains(mean, sd, floor, nodes):
             np.r_[(tails * weights).ravel(), centers.ravel()])
 
 
+def _fixed_signal_regret(mean, sd, floor, signal, thresholds, losses):
+    """Integrate the piecewise constant loss of a fixed numerator exactly."""
+    crossings = {signal / float(t) for t in thresholds if t != 0}
+    cuts = sorted({-math.inf, -floor, 0., floor, math.inf}
+                  | {d for d in crossings if math.isfinite(d) and abs(d) > floor})
+    terms = []
+    for lo, hi in zip(cuts, cuts[1:]):
+        if hi == 0. or lo == 0.:
+            gain = -floor if hi == 0. else floor
+        elif math.isinf(lo):
+            gain = 2 * hi
+        elif math.isinf(hi):
+            gain = 2 * lo
+        else:
+            gain = lo / 2 + hi / 2
+        loss = losses[np.searchsorted(thresholds, signal / gain, side="right")]
+        a, b = (lo - mean) / sd, (hi - mean) / sd
+        # Reflect right tails to avoid subtracting two numbers close to one.
+        mass = ndtr(-a) - ndtr(-b) if a > 0 else ndtr(b) - ndtr(a)
+        terms.append(loss * mass)
+    return math.fsum(terms)
+
+
 def posterior_predictive_regret_from_slope(
     mean: float, variance: float, *, signal: float, thresholds, utilities,
     noise_variance: float = 0.0, gain_floor: float = 0.05, mass_limit: float = 0.05,
@@ -639,8 +863,11 @@ def posterior_predictive_regret_from_slope(
     else:
         unsafe = near_zero = float(abs(mean) < gain_floor)
 
-    d, weights = _bounded_gains(mean, math.sqrt(variance), gain_floor, nodes)
     losses = u.max() - u
+    if not noise_variance and variance:
+        regret = _fixed_signal_regret(mean, sd, gain_floor, signal, t, losses)
+        return PredictiveRegret(regret, near_zero, unsafe > mass_limit)
+    d, weights = _bounded_gains(mean, math.sqrt(variance), gain_floor, nodes)
     if noise_variance:
         # Multiplying by |d| avoids ever forming an unbounded Gaussian ratio.
         margins = abs(d[:, None]) * t - np.sign(d[:, None]) * signal

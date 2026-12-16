@@ -12,7 +12,7 @@ from .m11_dialectical_engine import DialecticalRevisionEngine
 from .m11_theory_state import GlobalTheoryState
 from .m13_calibration_graph import BipartiteCalibrationGraph, SensorModelFamily
 from .m13_contracts import (
-    DecoderContract, IndependentTrialLedger, MeasurementReceipt,
+    AssetRetentionStatus, DecoderContract, IndependentTrialLedger, MeasurementReceipt,
     ObservationContract, PolicyContract,
 )
 from .m13_credit import EconomicEntry, M13CreditLedger
@@ -22,6 +22,28 @@ from .m13_observation_design import (
     screen_passive_misspecification, select_experimental_option, within_explore_budget,
 )
 from .m13_transport import M13DependencyBlanket, M13TransportRegistry
+
+
+def _retain_validation_evidence(original: M13TransportRegistry, staged: M13TransportRegistry):
+    """Keep the test sequence and its outcomes without installing proposed bindings."""
+    original._validations = staged._validations
+    original._rejected_pairs.update(staged._rejected_pairs)
+    original._invalidated_posteriors.update(staged._invalidated_posteriors)
+    for key, edge in staged._edges.items():
+        # Registration can make a previously active edge dormant merely by
+        # proposing a new version. Only observed outcomes survive rollback.
+        if edge.status in (AssetRetentionStatus.PROVISIONAL, AssetRetentionStatus.DORMANT):
+            continue
+        # Keep the exact source IDs of tested edges. edge_sources() still
+        # requires both bindings to be registered and eligible before use.
+        original._edges[key] = edge
+        original._sources[key] = staged._sources[key]
+        for records, observed in ((original._calibration_bounds, staged._calibration_bounds),
+                                  (original._posterior_ids, staged._posterior_ids)):
+            if key in observed:
+                records[key] = observed[key]
+            else:
+                records.pop(key, None)
 
 
 class Hegel2DHybridEngine:
@@ -232,8 +254,12 @@ class Hegel2DHybridEngine:
             return True
         finally:
             if not committed:
-                # Rollback does not refund verification work.
-                original[-1].verification_ops = self.calibration_graph.verification_ops
-                original[-1].matrix_rebuilds = self.calibration_graph.matrix_rebuilds
+                # The original graph still owns all pre-existing dependencies.
+                # Restore it in place so external references see every cut.
+                registry, blanket, _, calibration = original
+                _retain_validation_evidence(registry, self.registry)
+                blanket._revoked.update(self.blanket._revoked)
+                calibration.verification_ops = self.calibration_graph.verification_ops
+                calibration.matrix_rebuilds = self.calibration_graph.matrix_rebuilds
                 self.registry, self.blanket, self.contracts, self.calibration_graph = original
                 self.credit.restore_structure(credit_snapshot)

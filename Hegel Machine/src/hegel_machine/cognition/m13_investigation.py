@@ -5,10 +5,12 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 from enum import Enum
 from fractions import Fraction as F
+from inspect import signature
 from itertools import combinations, product
 import math
 from random import Random
-from typing import Callable, Sequence
+from types import MappingProxyType
+from typing import Callable, Hashable, Mapping, Sequence
 
 import numpy as np
 from numpy.polynomial import Polynomial
@@ -50,7 +52,7 @@ class InvestigationObligation:
     allowed_protocol_ids: tuple[str, ...]
     evidence_refs: tuple[str, ...]
     remaining_reads: int
-    remaining_cost: float
+    remaining_cost: float | F
     remaining_time: int
 
     def __post_init__(self):
@@ -115,11 +117,20 @@ class RecursiveInvestigationExecutor:
     """
 
     def __init__(self, root: InvestigationObligation, *, instrument_id: str = "instrument",
-                 credit: M13CreditLedger | None = None, trials: IndependentTrialLedger | None = None):
+                 credit: M13CreditLedger | None = None, trials: IndependentTrialLedger | None = None,
+                 read_cost: float | F = READ_COST, measurement_epoch: int = 1,
+                 calibration_generation: int = 1):
         if root.depth != 1 or not _text(instrument_id):
             raise ValueError("Expected a root obligation and an instrument")
+        if isinstance(read_cost, bool) or not math.isfinite(read_cost) or read_cost < 0:
+            raise ValueError("Expected a finite nonnegative read tariff")
+        if any(type(v) is not int or v < 0 for v in (measurement_epoch, calibration_generation)):
+            raise ValueError("Expected nonnegative integer measurement and calibration versions")
         self.root = root
         self.instrument_id = instrument_id
+        self.read_cost = F(str(read_cost))
+        self.measurement_epoch = measurement_epoch
+        self.calibration_generation = calibration_generation
         self.credit = credit if credit is not None else M13CreditLedger()
         self.trials = trials if trials is not None else IndependentTrialLedger()
         self._active = root
@@ -146,7 +157,7 @@ class RecursiveInvestigationExecutor:
 
     @property
     def cost(self) -> float:
-        return float(self.reads * READ_COST)
+        return float(self.reads * self.read_cost)
 
     @property
     def receipt_ids(self) -> tuple[str, ...]:
@@ -156,7 +167,7 @@ class RecursiveInvestigationExecutor:
         used = self.reads - self._start
         return (used + reads <= self._active.remaining_reads
                 and used + time <= self._active.remaining_time
-                and used * READ_COST + cost <= F(str(self._active.remaining_cost)))
+                and used * self.read_cost + cost <= F(str(self._active.remaining_cost)))
 
     def reserve_child_budget(
         self, child: InvestigationObligation,
@@ -183,20 +194,21 @@ class RecursiveInvestigationExecutor:
             raise ValueError("Inactive investigation frame")
         if protocol_id not in self._active.allowed_protocol_ids:
             raise ValueError("Unauthorized protocol")
-        if not self._fits(1, READ_COST, 1):
+        if not self._fits(1, self.read_cost, 1):
             return self.finish(InvestigationStatus.BUDGET_EXHAUSTED)
         trial = self.root.obligation_id
         key = f"{trial}/read/{self.reads + 1}"
         if any(r.receipt_id == key for r in self.trials.receipts):
             raise ValueError("Duplicate physical acquisition")
-        self.credit.record(EconomicEntry(key, trial, c_probe=float(READ_COST),
+        self.credit.record(EconomicEntry(key, trial, c_probe=float(self.read_cost),
                                          exploratory=True, step=self.reads + 1))
         self._history.append(f"{protocol_id}{args}")
         value = float(acquire(*args))
         self.trials.append(MeasurementReceipt(
-            key, protocol_id, self.instrument_id, 1, 1, trial, trial, trial,
+            key, protocol_id, self.instrument_id, self.measurement_epoch,
+            self.calibration_generation, trial, trial, trial,
             self.elapsed_time, None, tuple(self._history), {"depth": self._active.depth},
-            {protocol_id: value}, None, float(READ_COST), False,
+            {protocol_id: value}, None, float(self.read_cost), False,
         ))
         self._receipts.append(key)
         return value
@@ -206,7 +218,7 @@ class RecursiveInvestigationExecutor:
         """Return only the child's own receipts and cost, or the entire root trial."""
         result = InvestigationResult(
             self._active.obligation_id, status, posterior, established, invalidated,
-            self.receipt_ids[self._first_receipt:], float((self.reads - self._start) * READ_COST),
+            self.receipt_ids[self._first_receipt:], float((self.reads - self._start) * self.read_cost),
         )
         self._active = self.root
         self._start = 0
@@ -214,12 +226,113 @@ class RecursiveInvestigationExecutor:
         return result
 
 
+InvestigationExecutor = RecursiveInvestigationExecutor
+
+
+@dataclass(frozen=True)
+class NoisyShapePosterior:
+    """Shape probabilities and conditional gain moments from one reference triplet."""
+
+    status: InvestigationStatus
+    shape_probabilities: Mapping[Hashable, float]
+    gain_means: Mapping[Hashable, float]
+    gain_variances: Mapping[Hashable, float]
+    action: Hashable | None
+    action_error_probability: float
+    further_read_net_value_upper_bound: float
+
+
+def _shape_responses(shape_weights, sigma):
+    weights = (dict(shape_weights) if isinstance(shape_weights, Mapping)
+               else dict(enumerate(shape_weights)))
+    if not weights or not all(map(math.isfinite, weights.values())) or not math.isfinite(sigma) or sigma < 0:
+        raise ValueError("Expected finite shape responses and nonnegative noise")
+    return weights
+
+
+def infer_noisy_shape_posterior(
+    y0: float, y1: float, y_quarter: float, sigma: float,
+    shape_weights: Mapping[Hashable, float] | Sequence[float], *,
+    prior_gain_mean: float = 0.0, prior_gain_var: float = 4.0, action_fn: Callable | None = None,
+    read_cost: float = 0.03, unresolved_prob_threshold: float = 0.10,
+) -> NoisyShapePosterior:
+    """Infer a uniform mixture of shapes given their quarter-level response coefficients.
+
+    A sequence labels shapes by index. The optional decision rule takes a shape
+    and optionally its posterior gain mean. Under unit misclassification loss,
+    distinct shapes can support the same action. The remaining Bayes error bounds
+    the value of even a perfect further read. Cost cannot resolve an unsafe tie.
+    """
+    weights = _shape_responses(shape_weights, sigma)
+    if (not all(map(math.isfinite, (y0, y1, y_quarter, prior_gain_mean, prior_gain_var, read_cost)))
+            or prior_gain_var < 0 or read_cost < 0
+            or not 0 <= unresolved_prob_threshold <= 1):
+        raise ValueError("Invalid shape observations, noise, prior or decision parameters")
+
+    z1, zq = float(y1 - y0), float(y_quarter - y0)
+    noise = sigma ** 2
+    log_mass, means, variances = {}, {}, {}
+    for shape, w in weights.items():
+        residual = zq - w * z1
+        if noise == 0:
+            tol = 16 * math.ulp(max(abs(y0), abs(y1), abs(y_quarter)))
+            compatible = (abs(residual) <= tol
+                          and (prior_gain_var > 0 or abs(z1 - prior_gain_mean) <= tol))
+            log_mass[shape] = 0.0 if compatible else -math.inf
+            means[shape], variances[shape] = z1, 0.0
+            continue
+
+        # With A = [[2, 1], [1, 2]], b = [1, w], q = b' A^-1 b, the
+        # GLS gain t = b' A^-1 z / q and residual zq - w*z1 are independent.
+        # The transform has determinant one. Marginalizing gain gives variances
+        # prior_gain_var + noise/q and 3*q*noise respectively.
+        q = 2 * (1 - w + w * w) / 3
+        t = ((2 - w) * z1 + (2 * w - 1) * zq) / (3 * q)
+        denom = noise + q * prior_gain_var
+        means[shape] = (noise * prior_gain_mean + q * prior_gain_var * t) / denom
+        variances[shape] = noise * prior_gain_var / denom
+        log_mass[shape] = -0.5 * (math.log(denom) + q * (t - prior_gain_mean) ** 2 / denom
+                                  + residual ** 2 / (3 * q * noise))
+
+    peak = max(log_mass.values())
+    if peak == -math.inf:
+        empty = MappingProxyType({})
+        return NoisyShapePosterior(InvestigationStatus.REFUTED, empty, empty, empty,
+                                   None, 1.0, 1.0 - read_cost)
+    mass = {m: math.exp(ll - peak) for m, ll in log_mass.items()}
+    total = math.fsum(mass.values())
+    probabilities = {m: p / total for m, p in mass.items()}
+
+    if action_fn is not None:
+        try:
+            signature(action_fn).bind(None, 0.0)
+            takes_gain = True
+        except (TypeError, ValueError):
+            takes_gain = False
+    actions = Counter()
+    for shape, probability in probabilities.items():
+        if probability:
+            action = shape
+            if action_fn is not None:
+                action = action_fn(shape, means[shape]) if takes_gain else action_fn(shape)
+            actions[action] += probability
+    best = max(actions, key=actions.get)
+    error = math.fsum(p for action, p in actions.items() if action != best)
+    resolved = error <= unresolved_prob_threshold
+    return NoisyShapePosterior(
+        InvestigationStatus.RESOLVED if resolved else InvestigationStatus.UNRESOLVED,
+        MappingProxyType(probabilities), MappingProxyType(means), MappingProxyType(variances),
+        best if resolved else None, error, error - read_cost,
+    )
+
+
 @dataclass(frozen=True)
 class InvestigationRun:
     result: InvestigationResult
     child: InvestigationResult | None = None
-    action: float | None = None
+    action: Hashable | None = None
     ratios: tuple[float, ...] = ()
+    shape_posterior: NoisyShapePosterior | None = None
 
     @property
     def eligible(self) -> bool:
@@ -234,12 +347,52 @@ def _child_read(executor, premise, hypotheses, criterion, protocol, acquire, *ar
     trial = executor.root.obligation_id
     child = InvestigationObligation(
         trial + "/child", trial, 2, premise, hypotheses, (criterion,), (protocol,),
-        executor.receipt_ids, 1, float(READ_COST), 1,
+        executor.receipt_ids, 1, executor.read_cost, 1,
     )
     reservation = executor.reserve_child_budget(child)
     if isinstance(reservation, InvestigationResult):
         return reservation
     return executor.read(protocol, acquire, *args, frame=reservation)
+
+
+def run_depth2_nonlinear_investigation(
+    reference: Callable[[float], float], sigma: float,
+    shape_weights: Mapping[Hashable, float] | Sequence[float], *,
+    action_fn: Callable | None = None, read_cost: float | F = READ_COST,
+    measurement_epoch: int = 1, calibration_generation: int = 1,
+    max_cost: float | F | None = None, max_reads: int = 3, max_time: int = 3,
+    trial_id: str = "shape", instrument_id: str = "instrument",
+    credit: M13CreditLedger | None = None, trials: IndependentTrialLedger | None = None,
+) -> InvestigationRun:
+    """Read two anchors, then reserve a single interior read to resolve the decision."""
+    weights = _shape_responses(shape_weights, sigma)
+    hypotheses = tuple(f"shape={m}" for m in weights)
+    root = InvestigationObligation(
+        trial_id, None, 1, "calibrated decision", hypotheses, ("posterior action error",),
+        ("reference",), (), max_reads, 3 * F(str(read_cost)) if max_cost is None else max_cost,
+        max_time,
+    )
+    executor = InvestigationExecutor(
+        root, instrument_id=instrument_id, credit=credit, trials=trials, read_cost=read_cost,
+        measurement_epoch=measurement_epoch, calibration_generation=calibration_generation,
+    )
+    anchors = []
+    for level in (0.0, 1.0):
+        value = executor.read("reference", reference, level)
+        if isinstance(value, InvestigationResult):
+            return InvestigationRun(value)
+        anchors.append(value)
+    quarter = _child_read(executor, "interior shape", hypotheses, "joint gain and shape posterior",
+                          "reference", reference, 0.25)
+    if isinstance(quarter, InvestigationResult):
+        return InvestigationRun(executor.finish(quarter.status), quarter)
+    posterior = infer_noisy_shape_posterior(
+        *anchors, quarter, sigma, weights, action_fn=action_fn, read_cost=float(read_cost),
+    )
+    summary = tuple((f"shape={m}", p) for m, p in posterior.shape_probabilities.items())
+    child = executor.finish(posterior.status, posterior=summary)
+    result = executor.finish(posterior.status, posterior=summary)
+    return InvestigationRun(result, child, posterior.action, shape_posterior=posterior)
 
 
 _TARGETS = (F(2, 5), F(3, 5))
@@ -357,30 +510,38 @@ def _run_local(instrument: LocalNonlinearInstrument, strategy: str,
                             child, action)
 
 
-def _local_executor(trial_id, max_reads, max_cost, max_time, credit, trials):
+def _local_executor(trial_id, max_reads, max_cost, max_time, credit, trials,
+                    read_cost=READ_COST, measurement_epoch=1, calibration_generation=1):
     root = InvestigationObligation(
         trial_id, None, 1, "nearest actuator", ("X=0.4", "X=0.6"), ("unique target",),
         ("target", "reference"), (), max_reads, max_cost, max_time,
     )
-    return RecursiveInvestigationExecutor(root, instrument_id="local", credit=credit, trials=trials)
+    return RecursiveInvestigationExecutor(
+        root, instrument_id="local", credit=credit, trials=trials, read_cost=read_cost,
+        measurement_epoch=measurement_epoch, calibration_generation=calibration_generation,
+    )
 
 
 def run_local_nonlinear_investigation(
     instrument: LocalNonlinearInstrument, *, max_reads: int = 4, max_cost: float = 0.12,
     max_time: int = 4, trial_id: str = "local", credit: M13CreditLedger | None = None,
-    trials: IndependentTrialLedger | None = None,
+    trials: IndependentTrialLedger | None = None, read_cost: float | F = READ_COST,
+    measurement_epoch: int = 1, calibration_generation: int = 1,
 ) -> InvestigationRun:
-    executor = _local_executor(trial_id, max_reads, max_cost, max_time, credit, trials)
+    executor = _local_executor(trial_id, max_reads, max_cost, max_time, credit, trials,
+                               read_cost, measurement_epoch, calibration_generation)
     return _run_local(instrument, "recursive", executor)
 
 
 def run_adaptive_flat_nonlinear_planner(
     instrument: LocalNonlinearInstrument, *, max_reads: int = 4, max_cost: float = 0.12,
     max_time: int = 4, trial_id: str = "flat", credit: M13CreditLedger | None = None,
-    trials: IndependentTrialLedger | None = None,
+    trials: IndependentTrialLedger | None = None, read_cost: float | F = READ_COST,
+    measurement_epoch: int = 1, calibration_generation: int = 1,
 ) -> InvestigationRun:
     """Use the same conditional fourth probe directly in the root frame."""
-    executor = _local_executor(trial_id, max_reads, max_cost, max_time, credit, trials)
+    executor = _local_executor(trial_id, max_reads, max_cost, max_time, credit, trials,
+                               read_cost, measurement_epoch, calibration_generation)
     return _run_local(instrument, "flat", executor)
 
 
@@ -513,6 +674,7 @@ def run_exponential_relaxation_investigation(
     min_snr: float = 3, residual_limit: float = 3, max_reads: int = 4,
     max_cost: float = 0.12, max_time: int = 4, trial_id: str = "relaxation",
     credit: M13CreditLedger | None = None, trials: IndependentTrialLedger | None = None,
+    read_cost: float | F = READ_COST, measurement_epoch: int = 1, calibration_generation: int = 1,
 ) -> InvestigationRun:
     if (not math.isfinite(tol) or tol < 0
             or any(not math.isfinite(x) or x <= 0 for x in (delta, min_snr, residual_limit))):
@@ -521,8 +683,10 @@ def run_exponential_relaxation_investigation(
         trial_id, None, 1, "single exponential", ("single", "multiple"),
         ("consistent decay",), ("sample",), (), max_reads, max_cost, max_time,
     )
-    executor = RecursiveInvestigationExecutor(root, instrument_id="relaxation",
-                                               credit=credit, trials=trials)
+    executor = RecursiveInvestigationExecutor(
+        root, instrument_id="relaxation", credit=credit, trials=trials, read_cost=read_cost,
+        measurement_epoch=measurement_epoch, calibration_generation=calibration_generation,
+    )
     y = []
     for m in range(3):
         value = executor.read("sample", instrument.read, m * delta)

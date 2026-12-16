@@ -157,6 +157,8 @@ class M13TransportRegistry:
         self._rejected_pairs: set[tuple[str, str]] = set()
         self._calibration_bounds: dict[str, float] = {}
         self._validations = 0
+        self._posterior_ids: dict[str, str] = {}
+        self._invalidated_posteriors: set[str] = set()
 
     @staticmethod
     def _versions_of(binding: Binding):
@@ -329,18 +331,36 @@ class M13TransportRegistry:
                 return self._edges[key]
         return None
 
+    def invalidate_posterior(self, posterior_id: str) -> None:
+        """Permanently retire certificates derived from this evidence revision."""
+        self._invalidated_posteriors.add(posterior_id)
+
+    def _check_posterior(self, posterior_id, *required):
+        if (any(value is not None and value != posterior_id for value in required)
+                or posterior_id in self._invalidated_posteriors
+                or (posterior_id is not None and self._blanket is not None
+                    and not self._blanket.is_eligible(posterior_id, {posterior_id: True}))):
+            raise ValueError("Stale posterior certificate")
+
     def validate(self, edge_id: str, estimate: CrossedEstimate, target, *,
                  observed: ResponseSignature, max_bias_squared: float,
-                 gain_tolerance: float = 1e-8) -> TransportEdge:
+                 gain_tolerance: float = 1e-8, target_variance: float = 0.,
+                 covariance: float = 0., posterior_id: str | None = None) -> TransportEdge:
         """Test empirical compatibility and retain a separate certification bound.
 
-        Treat the target mean as a fixed reference in payoff units. Conditional
-        on Gaussian estimation errors with known variance, assigning test k
+        The target is fixed by default. For a noisy target use the variance
+        of the paired difference. Under Gaussian errors, assigning test k
         alpha = 0.05 / (k * (k + 1)) bounds the family error by 5% over all
         validations in this registry. This union bound allows correlated tests.
         """
         edge = self._edges[edge_id]
         source, _ = self.edge_sources(edge_id)
+        self._check_posterior(posterior_id)
+        if (not math.isfinite(target_variance) or target_variance < 0
+                or not math.isfinite(covariance)
+                or abs(covariance) > (1 + 1e-12) * math.sqrt(estimate.variance) * math.sqrt(target_variance)):
+            raise ValueError("Invalid target variance or covariance")
+        diff_var = max(0., estimate.variance + target_variance - 2 * covariance)
         valid = estimate.consistent(
             target, max_bias_squared=max_bias_squared, expected=source.response,
             observed=observed, gain_tolerance=gain_tolerance,
@@ -352,14 +372,21 @@ class M13TransportRegistry:
             return self._edges[edge_id]
         k = self._validations
         z_crit = -NormalDist().inv_cdf(0.025 / (k * (k + 1)))
-        self._calibration_bounds[edge_id] = bias + z_crit * math.sqrt(estimate.variance)
+        self._calibration_bounds[edge_id] = bias + z_crit * math.sqrt(diff_var)
+        if posterior_id is None:
+            self._posterior_ids.pop(edge_id, None)
+        else:
+            self._posterior_ids[edge_id] = posterior_id
         self._edges[edge_id] = replace(edge, permission=TransportPermission.EMPIRICALLY_VALIDATED,
                                        status=AssetRetentionStatus.ACTIVE)
         return self._edges[edge_id]
 
-    def certify(self, edge_id: str, *, action_margin: float) -> TransportEdge:
+    def certify(self, edge_id: str, *, action_margin: float,
+                expected_posterior_id: str | None = None) -> TransportEdge:
         """Certification is conditional on the declared conservative error bounds."""
         edge = self._edges[edge_id]
+        posterior_id = self._posterior_ids.get(edge_id, expected_posterior_id)
+        self._check_posterior(posterior_id, expected_posterior_id)
         self.edge_sources(edge_id)
         if (edge.permission == TransportPermission.EMPIRICALLY_VALIDATED
                 and edge.error_budget["eps_calibration"] < self._calibration_bounds[edge_id]):
@@ -369,11 +396,17 @@ class M13TransportRegistry:
             raise ValueError("Insufficient evidence or action margin")
         edge = replace(edge, permission=TransportPermission.CERTIFIED)
         self._edges[edge_id] = edge
+        if posterior_id is not None:
+            self._posterior_ids[edge_id] = posterior_id
         return edge
 
-    def score(self, edge_id: str, public_view: Mapping, telemetry: Mapping) -> dict[str, float]:
+    def score(self, edge_id: str, public_view: Mapping, telemetry: Mapping, *,
+              expected_posterior_id: str | None = None,
+              current_posterior_id: str | None = None) -> dict[str, float]:
         """Run a certified scalar binding and recheck its margin at the new point."""
         edge = self._edges[edge_id]
+        self._check_posterior(self._posterior_ids.get(edge_id),
+                              expected_posterior_id, current_posterior_id)
         if edge.permission != TransportPermission.CERTIFIED or edge.status != AssetRetentionStatus.ACTIVE:
             raise ValueError("Uncertified or inactive transport")
         left, right = self.edge_sources(edge_id)
@@ -387,6 +420,9 @@ class M13TransportRegistry:
         if len(ordered) < 2 or ordered[0] - ordered[1] <= 2 * edge.total_eps_q():
             raise ValueError("Insufficient deployment margin")
         return scores
+
+
+CrossedTransportRegistry = M13TransportRegistry
 
 
 class M13DependencyBlanket:

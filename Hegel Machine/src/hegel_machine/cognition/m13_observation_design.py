@@ -3,11 +3,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from decimal import Decimal
+from heapq import nlargest
+from inspect import signature
 from itertools import combinations
 import math
-from typing import Callable, Sequence
+from typing import Callable, Mapping, Sequence
 
 import numpy as np
+from scipy.integrate import quad_vec
 from scipy.optimize import LinearConstraint, brentq, minimize
 from scipy.spatial.distance import pdist
 from scipy.special import log_ndtr, logsumexp
@@ -502,8 +505,9 @@ def compute_continuation_option_value(
     """Compare ready and deferred use over independent future opportunities.
 
     Each forecast entry gives arrival probability and payoff net of use costs.
-    The current price is charged in ENVOI. Credit only the premium over that
-    price for deferring, so equally available calibration earns no reuse bonus.
+    Return the gross difference in value between being ready and waiting.
+    Waiting incurs the full future price if the option is exercised. ENVOI
+    charges the current price once when comparing those alternatives.
     After one later calibration all subsequent windows are usable. Spillover
     is the incremental regret reduction on other cells, excluding these uses.
     """
@@ -513,17 +517,204 @@ def compute_continuation_option_value(
     if type(can_calibrate_later) is not bool or not 0 <= window_restricted_prob <= 1:
         raise ValueError("Invalid future calibration opportunity")
     access = 1 - window_restricted_prob if can_calibrate_later else 0
-    premium = max(0.0, future_cal_cost - current_cal_cost)
     gap = 0.0
     for probability, net in reversed(forecast):
         if not 0 <= probability <= 1 or not math.isfinite(net):
             raise ValueError("Invalid future use forecast")
-        use = max(0.0, net)
-        # Track V(ready) - V(waiting). Exercise at most once, only if the
-        # immediate use and remaining advantage cover the deferred premium.
-        exercise = max(0.0, use + gap - premium)
-        gap += probability * (use - access * exercise)
+        ready = max(0.0, net) + gap
+        # ready - max(0, ready - future_cal_cost) equals the smaller
+        # operand. Avoid subtracting two large payoffs to recover a tariff.
+        arrival_gap = (1 - access) * ready + access * min(ready, future_cal_cost)
+        gap = (1 - probability) * gap + probability * arrival_gap
     return gap + spillover
+
+
+def _gaussian_state(mu, P):
+    mu, P = _array(mu, 1), _array(P, 2)
+    if (P.shape != (len(mu), len(mu)) or not np.allclose(P, P.T, atol=1e-12, rtol=1e-12)
+            or np.linalg.eigvalsh(P)[0] < -1e-12 * max(1., abs(P).max())):
+        raise ValueError("Expected a symmetric PSD covariance matching the mean")
+    return mu.copy(), (P + P.T) / 2
+
+
+@dataclass(frozen=True)
+class CalibrationExperiment:
+    """One offer to observe b @ theta with independent Gaussian error."""
+
+    b: tuple[float, ...]
+    variance: float
+    cost: float
+
+    def __post_init__(self):
+        object.__setattr__(self, "b", tuple(map(float, _array(self.b, 1))))
+        _nonnegative(self.variance, self.cost)
+
+
+def _payoff_moments(value_fn):
+    """Adapt a point payoff Q(theta) or use exact model-supplied moments."""
+    try:
+        signature(value_fn).bind(None)
+    except TypeError:
+        # A two-argument function provides E[Q] and E[max Q] directly.
+        return value_fn
+
+    def moments(mu, P):
+        def values(theta):
+            q = _array(value_fn(theta), 1)
+            return np.r_[q, q.max()]
+
+        # Adaptive integration resolves action switches that a fixed Hermite
+        # rule over theta can miss. Keep this convenience path low-dimensional.
+        variances, basis = np.linalg.eigh(P)
+        active = variances > np.finfo(float).eps * len(mu) * max(0., variances[-1])
+        if active.sum() > 2:
+            raise ValueError("Supply payoff moments (mu, P) for Gaussian rank above two")
+        axes = (basis[:, active] * np.sqrt(variances[active])).T
+
+        def integrate(theta, i):
+            if i == len(axes):
+                return values(theta)
+
+            def integrand(x):
+                return (math.exp(-x * x / 2) / math.sqrt(2 * math.pi)
+                        * integrate(theta + x * axes[i], i + 1))
+
+            result, error = quad_vec(integrand, -np.inf, np.inf, epsabs=1e-11, epsrel=1e-11)
+            if error > 1e-9 * max(1., abs(result).max()):
+                raise ArithmeticError("Gaussian payoff integral failed to converge")
+            return result
+
+        integrated = integrate(mu, 0)
+        return integrated[:-1], integrated[-1]
+
+    return moments
+
+
+def _decision_values(mu, P, moments):
+    expected, oracle = moments(mu, P)
+    best = float(_array(expected, 1).max())
+    if not math.isfinite(oracle) or oracle < best - 1e-10 * max(1., abs(best)):
+        raise ValueError("Invalid perfect-information payoff")
+    return best, float(oracle)
+
+
+def bayes_risk(mu, P, value_fn) -> float:
+    """Expected perfect-information payoff minus the best fixed action payoff.
+
+    Supply exact moments via value_fn(mu, P) -> (E[Q by action], E[max Q]).
+    For Gaussian rank <= 2, value_fn(theta) -> Q by action is also supported
+    through adaptive integration. Prefer exact moments for multidimensional
+    tasks. Nested adaptive integrals can be very slow near decision boundaries
+    and are repeated at every branch of a rollout.
+    """
+    best, oracle = _decision_values(*_gaussian_state(mu, P), _payoff_moments(value_fn))
+    return max(0., oracle - best)
+
+
+class TwoStageBayesianExperimentPlanner:
+    """Price a purchase now against the best contingent purchase one step later.
+
+    Tasks are (arrival weight, payoff function) pairs using the bayes_risk
+    interface. P can include a proper diffuse prior on disconnected directions.
+    Only the scalar predictive readings require Hermite quadrature when payoff
+    moments are supplied. Hypothetical updates leave the prior unchanged.
+    """
+
+    bayes_risk = staticmethod(bayes_risk)
+
+    def __init__(self, mu, P, tasks=(), *, n_quad: int = 9, k: int = 3):
+        self.mu, self.P = _gaussian_state(mu, P)
+        if type(n_quad) is not int or not 1 <= n_quad <= 256 or type(k) is not int or k < 0:
+            raise ValueError("Invalid quadrature order or shortlist size")
+        self.k = k
+        self.tasks = tuple((w, _payoff_moments(fn)) for w, fn in tasks)
+        _nonnegative(*(w for w, _ in self.tasks))
+        nodes, weights = np.polynomial.hermite.hermgauss(n_quad)
+        self.nodes = nodes * math.sqrt(2)
+        self.weights = weights / math.sqrt(math.pi)
+
+    @staticmethod
+    def _innovation(P, edge):
+        projected = P @ edge.b
+        variance = max(0., float(edge.b @ projected)) + edge.variance
+        return projected, variance
+
+    @staticmethod
+    def _condition(P, edge, projected, variance):
+        # Rank-one Joseph form of P - (Pb)(Pb)' / s². The residual noise
+        # survives even if it rounds away in the sum b'Pb + r.
+        gain = projected / variance
+        left = P - np.outer(gain, projected)
+        updated = left - np.outer(left @ edge.b, gain) + edge.variance * np.outer(gain, gain)
+        return (updated + updated.T) / 2
+
+    def kalman_update(self, edge: CalibrationExperiment, y: float):
+        """Posterior mean and covariance after a given observation."""
+        if not math.isfinite(y):
+            raise ValueError("Expected a finite observation")
+        projected, variance = self._innovation(self.P, edge)
+        residual = y - edge.b @ self.mu
+        if not variance:
+            if not math.isclose(y, edge.b @ self.mu, abs_tol=1e-12, rel_tol=1e-12):
+                raise ValueError("Observation contradicts a deterministic prediction")
+            return self.mu.copy(), self.P.copy()
+        return (self.mu + projected * (residual / variance),
+                self._condition(self.P, edge, projected, variance))
+
+    def variance_reduction(self, contrast, edge: CalibrationExperiment) -> float:
+        projected, variance = self._innovation(self.P, edge)
+        return float((_array(contrast, 1) @ projected)**2 / variance) if variance else 0.
+
+    def shortlist(self, candidates, contrast, *, local=None):
+        """Screen by target variance reduction, retaining local and abstain."""
+        selected = nlargest(self.k, candidates, key=lambda e: self.variance_reduction(contrast, e))
+        if local is not None and local not in selected:
+            selected.append(local)
+        return (*selected, None)
+
+    def _after(self, mu, P, edge, value):
+        projected, variance = self._innovation(P, edge)
+        if not variance:
+            return value(mu, P)
+        # Standardize Y once. The covariance is common to every branch.
+        shift = projected / math.sqrt(variance)
+        updated = self._condition(P, edge, projected, variance)
+        return math.fsum(w * value(mu + x * shift, updated)
+                         for x, w in zip(self.nodes, self.weights))
+
+    def v0(self, mu, P) -> float:
+        """Optimal expected task payoff with no further experiments."""
+        mu, P = np.asarray(mu, dtype=float), np.asarray(P, dtype=float)
+        return math.fsum(w * _decision_values(mu, P, moments)[0]
+                         for w, moments in self.tasks if w)
+
+    def v1(self, mu, P, next_candidates) -> float:
+        """Optimal value with at most one more experiment."""
+        mu, P = np.asarray(mu, dtype=float), np.asarray(P, dtype=float)
+        best = self.v0(mu, P)
+        for edge in next_candidates:
+            if edge is not None:
+                best = max(best, self._after(mu, P, edge, self.v0) - edge.cost)
+        return best
+
+    def envoi(self, edge: CalibrationExperiment | None, next_candidates=(), *,
+              current_reward_delta: float = 0.) -> float:
+        """Net value over waiting, including any current-step payoff change."""
+        if edge is None:
+            return 0.
+        if not math.isfinite(current_reward_delta):
+            raise ValueError("Invalid current reward difference")
+        offers = tuple(next_candidates)
+
+        def continuation(mu, P):
+            return self.v1(mu, P, offers)
+
+        waiting = continuation(self.mu, self.P)
+        ready = self._after(self.mu, self.P, edge, continuation)
+        net = math.fsum((current_reward_delta, -edge.cost, ready, -waiting))
+        # Either branch can round by an ulp before subtraction.
+        tolerance = max(map(math.ulp, (edge.cost, ready, waiting)))
+        return 0. if abs(net) <= tolerance else net
 
 
 @dataclass(frozen=True)
@@ -656,6 +847,106 @@ def _posterior(log_weights):
     if not math.isfinite(log_total):
         raise ValueError("Reading outside the declared support")
     return np.exp(log_weights - log_total)
+
+
+MECHANISM_HYPOTHESES = ("stable", "measurement_change", "decision_change",
+                        "structural_discrepancy")
+
+
+def _by_mechanism(values: Mapping):
+    if values.keys() != set(MECHANISM_HYPOTHESES):
+        raise ValueError("Expected one entry per mechanism")
+    return [values[m] for m in MECHANISM_HYPOTHESES]
+
+
+def _probabilities(values, ndim):
+    p = _array(values, ndim)
+    if np.any(p < 0) or not np.allclose(p.sum(axis=-1), 1., atol=1e-12, rtol=1e-12):
+        raise ValueError("Expected probability vectors summing to one")
+    return p
+
+
+class MechanismUncertaintyFilter:
+    """Hidden Markov belief over mechanisms, each with a Gaussian parameter state.
+
+    Transition rows give the next mechanism conditional on the current one,
+    in MECHANISM_HYPOTHESES order. With no initial state supplied, each
+    mechanism starts with an independent scalar standard normal.
+    """
+
+    def __init__(self, pi: Mapping[str, float] | None = None, transition_matrix=None,
+                 states: Mapping[str, tuple] | None = None):
+        names = MECHANISM_HYPOTHESES
+        n = len(names)
+        weights = np.full(n, 1 / n) if pi is None else _probabilities(_by_mechanism(pi), 1)
+        with np.errstate(divide="ignore"):
+            self._log_pi = np.log(weights)
+        if transition_matrix is None:
+            transition_matrix = np.eye(n)
+        self.transition_matrix = _probabilities(transition_matrix, 2).copy()
+        if self.transition_matrix.shape != (n, n):
+            raise ValueError("Expected a square mechanism transition matrix")
+        if states is None:
+            states = dict.fromkeys(names, ([0.], [[1.]]))
+        self.states = {m: _gaussian_state(*state)
+                       for m, state in zip(names, _by_mechanism(states))}
+
+    @property
+    def pi(self) -> dict[str, float]:
+        return dict(zip(MECHANISM_HYPOTHESES, map(float, np.exp(self._log_pi))))
+
+    def update(self, log_likelihoods: Mapping[str, float]) -> dict[str, float]:
+        """Advance one time step and condition on new evidence in log space."""
+        ll = np.asarray(_by_mechanism(log_likelihoods), dtype=float)
+        if ll.shape != self._log_pi.shape or np.isnan(ll).any() or np.isposinf(ll).any():
+            raise ValueError("Invalid mechanism log likelihood")
+        # Retain log weights between updates so that future evidence can
+        # restore a hypothesis whose displayed probability underflowed.
+        with np.errstate(divide="ignore"):
+            prior = logsumexp(self._log_pi[:, None] + np.log(self.transition_matrix), axis=0)
+        reachable = np.isfinite(prior) & np.isfinite(ll)
+        if not reachable.any():
+            raise ValueError("Observation impossible under all reachable mechanisms")
+        scores = np.full_like(prior, -np.inf)
+        with np.errstate(over="ignore"):
+            scores[reachable] = prior[reachable] + (ll[reachable] - ll[reachable].max())
+        scores -= scores.max()
+        self._log_pi = scores - logsumexp(scores)
+        return self.pi
+
+    def decision_risk(self, expected_losses_by_mechanism: Mapping[str, Sequence[float]]) -> float:
+        """Minimize posterior expected loss using a common action order."""
+        losses = _array(_by_mechanism(expected_losses_by_mechanism), 2)
+        return float((np.exp(self._log_pi) @ losses).min())
+
+    def diagnostic_evsi(self, candidate_obs_distributions: Mapping[str, Sequence[float]],
+                        expected_losses_fn: Callable, cost: float, *, state_update=None) -> float:
+        """Exact same-period EVSI for a finite set of diagnostic outcomes.
+
+        Each likelihood row is P(outcome | mechanism). expected_losses_fn(belief)
+        returns the loss rows for decision_risk. Optional state_update(m, (mu, P),
+        outcome_index) supplies conditional Gaussian moments for that outcome.
+        No Markov transition or physical update occurs during hypothetical reads.
+        """
+        _nonnegative(cost)
+        likelihood = _probabilities(_by_mechanism(candidate_obs_distributions), 2)
+        before = self.decision_risk(expected_losses_fn(self))
+        joint = np.exp(self._log_pi)[:, None] * likelihood
+        risks = []
+        for index, column in enumerate(joint.T):
+            mass = float(column.sum())
+            if not mass:
+                continue
+            posterior = dict(zip(MECHANISM_HYPOTHESES, column / mass))
+            states = self.states.copy()
+            if state_update is not None:
+                for m, p in posterior.items():
+                    if p:
+                        mu, P = states[m]
+                        states[m] = state_update(m, (mu.copy(), P.copy()), index)
+            updated = MechanismUncertaintyFilter(posterior, self.transition_matrix, states)
+            risks.append(mass * updated.decision_risk(expected_losses_fn(updated)))
+        return math.fsum((before, -math.fsum(risks), -cost))
 
 
 class AdaptiveChannelReader:
