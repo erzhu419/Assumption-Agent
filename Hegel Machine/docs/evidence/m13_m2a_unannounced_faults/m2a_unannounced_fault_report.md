@@ -1,214 +1,350 @@
-# M2a unannounced fault benchmark
+# M2c paired hidden faults
 
-## Headline results
+Each budget covers 72 unannounced faults, 72 announced counterparts and 24 distinct clean controls. The three regimes share each of 24 roots. M4 is G_11. G is realized utility U minus paid cost C. Higher G is better.
 
-Each budget covers 72 hidden faults in 2,592 rounds and 24 fault-free controls in 864 separate rounds. Payoff contrasts subtract the named comparator from G_11. The intervals below are paired 95% t intervals.
+## Clean calibration
 
-| Budget | Comparator | ΔU/T | ΔC/T | ΔG/T | 95% CI for ΔG/T | G W/T/L |
-|---|---|---|---|---|---|---|
-| generous | F_01_scan_laplacian | 0.000000 | 0.000000 | 0.000000 | [0.000000, 0.000000] | 0/72/0 |
-| generous | G_11_no_quarantine | 0.045168 | 0.004141 | 0.041027 | [0.029329, 0.052725] | 59/2/11 |
-| generous | G_11_full_wipe | -0.000096 | -0.008151 | 0.008055 | [0.006008, 0.010101] | 62/5/5 |
-| restricted | F_01_scan_laplacian | 0.012809 | -0.041076 | 0.053885 | [0.045787, 0.061983] | 66/0/6 |
-| restricted | G_11_no_quarantine | 0.045168 | 0.004141 | 0.041027 | [0.029329, 0.052725] | 59/2/11 |
-| restricted | G_11_full_wipe | -0.000096 | -0.008151 | 0.008055 | [0.006008, 0.010101] | 62/5/5 |
+The stress run uses independent counter roots clean_cal/0 through clean_cal/299, 36 rounds each, restricted verification, and 25 roots per matching and noise level. All 10,800 rounds enter the round rates. Each stream counts once for the stream rates even when a repair recurs. The upper limit is the exact one-sided 95% Clopper–Pearson bound on the probability of at least one false installation. The odds threshold was selected on separate clean_dev worlds.
 
-| G_11 budget | Detected | Mean lag | Affected | Stale regret | Repair cost | Collateral | Recovery U | Control alarms |
-|---|---|---|---|---|---|---|---|---|
-| generous | 68/72 | 4.323529 | 139 | 48.391866 | 7.680000 | 0/123 | 786.800000 | 14/864 |
-| restricted | 68/72 | 4.323529 | 139 | 48.391866 | 7.680000 | 0/123 | 786.800000 | 14/864 |
+### 300 fresh clean streams
 
-## Detection limits
-
-The following restricted G_11 streams ended without a correct diagnosis. Counts cover affected visits from onset through the horizon. A central command has the same effect under either polarity. An unread sensor cannot produce an envelope violation. A shortfall counts any return below its forecast, even if the accumulated evidence stayed below the alarm threshold.
-
-| Regime | Matching | T | σ | Target | Onset | Visits | Channel reads | Noncentral commands | Shortfalls |
-|---|---|---|---|---|---|---|---|---|---|
-| hidden_policy_shift | 0 | 24 | 0.06 | Fam_B | 15 | 3 | 6 | 0 | 2 |
-| abrupt_cal_reversal | 2 | 48 | 0.12 | inst_2 | 22 | 8 | 0 | 0 | 3 |
-| abrupt_cal_reversal | 5 | 24 | 0.06 | inst_1 | 16 | 2 | 3 | 1 | 0 |
-| hidden_policy_shift | 5 | 24 | 0.12 | Fam_A | 9 | 5 | 10 | 1 | 3 |
-
-Under restricted verification, flat scans often exhaust their allowance and buy fresh local measurements. This can keep stale regret low even when there is no verified old slope to support a diagnosis. The cost of those measurements and policy synthesis enters C.
-
-## Protocol and interpretation
-
-The six missing matchings cross T = 24 or 48, sensor noise σ = 0.06 or 0.12, and three fault regimes. Each design also has an independent clean control. The known M2a schedule shuffles the six observed cells in the first half and the three held-out cells in the second. Each regime has distinct SHA-256 addresses for gains, installations, fault selection, physics, channels and references. Arms and budgets share every address within a stream. Extra reads cannot advance the physical process.
-
-Signed gain magnitudes are uniform on [0.8, 1.6] and additive installation effects on [−0.18, 0.18], rounded to four decimals. The simulator draws one target uniformly and an inclusive zero-based onset in [T/3, 2T/3]. Abrupt reversal negates the instrument gain. Drift moves linearly to its negative over 6 rounds starting at onset and then holds. A policy shift persistently reverses the selected family’s first command. Storage and queue sum three rewards under the M2a public-history continuation. Traffic uses next discharge divided by six on the three aliasing states.
-
-Only the round index, cell and remaining schedule are announced. The controller receives paid readings and the realized return. Before acting it forecasts the mean and standard deviation of that return using the channel posterior and exact process shock enumeration. The one-sided instrument and family CUSUMs accumulate standardized shortfall with SD floor 0.04, allowance 0.5 and threshold 3.0. The monitor also checks the bounded offset and complementary signal envelopes at 3.5 SD, independent reference innovations and the M2a χ² cycle guard at α = 0.01.
-
-An alarm reserves a metered reference pair on the flagged cell immediately after the outcome or in the next round if the slot was occupied. A pre-admission innovation withholds the suspect pair pending this independent check. Cycle alerts take priority when signals coincide. A diagnostic without an eligible prior stays inconclusive. A slope difference above 3.5 combined standard errors replaces the instrument version. For an agreeing pair, reversal requires a shortfall favoring the opposite command, a running log likelihood ratio above log(100) since its last minimum, and corroboration when the same paid channels are decoded with the diagnostic slope. Only that family’s policy mapping changes. A confirmed invalidation cancels outstanding alarms on the retired source. Repeated repairs are possible during continuing drift.
-
-F_01_bundle stores local cell bundles. F_01_scan buys myopic local calibrations. F_01_scan_laplacian and all three graph arms use the same M2a Laplacian planner and adaptive reader with no announced hazard. The flat scans reverify historical records and rebuild the crossed fit each round. Indexed arms use the M2a dependency blanket. G_11_no_quarantine disables the monitor. G_11_full_wipe revokes every active calibration and policy on confirmation. G_11 cuts only the implicated root and its dependents.
-
-Each scalar costs 0.03 and each policy synthesis costs 0.06. A round permits one reference pair and up to two channel reads. Generous verification is uncapped. Restricted verification allows 9 + ceil(√T) checks per round. An incomplete scan discards uncertified results and permits a fresh local pair or passive action. An exhausted post-outcome admission queues the paid pair before the next scan while the old source remains revoked. Rebuild counts include hypothetical bridge solves.
-
-## Scoring
-
-The offline scorer matches the first confirmation with the correct cause and target after onset. Detection at the end of round t has boundary t + 1. Lag counts elapsed rounds from onset, including that action. Mean lag is conditional on detection. Affected visits count all rounds using the targeted instrument or family up to that boundary, including passive decisions. Misses contribute exposure through T. An em dash indicates no detected events or no remaining recovery rounds.
-
-Stale regret sums the expected action-value gap on those visits. The scorer corrects only the faulty slope or actuator polarity with the same purchased readings. It has no extra channel observations or future shocks. Recovery U sums all realized returns from the first correct installation onward. Compare it alongside recovery rounds because time at risk differs between arms.
-
-Repair cost is the portion of C spent on diagnostics, including inconclusive checks, and the first repurchase or resynthesis of each invalidated source. Collateral is the fraction of removed calibration cells and cached policies outside the actual fault scope, zero for empty cuts. The control false-alarm rate counts all flagged rounds, including checks that led to no repair. All control repair spending is unnecessary.
-
-G equals U minus C. Each paired difference is divided by its horizon before averaging over streams. The percentile bootstrap uses 4,096 shared draws of whole streams with seed 5059137. Wins favor lower C and higher U and G. Exact two-sided sign tests omit ties within 1e−12 of zero in stream totals and return 1 for all ties. P-values are unadjusted. The JSON also includes one-sided tests, t tests, control contrasts, regime contrasts and per-stream evidence.
-
-The run recorded 0 live LLM calls and 0 budget violations. Every generous stream passed exact payoff and repair parity against the full Laplacian scan.
+| Arm | Alarm rounds | Alarm/round | Streams flagged | Alarm/stream | Repair rounds | Repair/round | Streams repaired | Repair/stream | 95% upper |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| M4_targeted_repair | 139 | 1.29% | 103 | 34.33% | 1 | 0.01% | 1 | 0.33% | 1.57% |
+| G_11_mech_evsi | 288 | 2.67% | 174 | 58.00% | 0 | 0.00% | 0 | 0.00% | 0.99% |
 
 ## Generous verification
 
-### Hidden-fault payoff and work
+### Payoff and work over hidden faults
 
-| Arm | U | C | G | Mean U/T | Mean C/T | Mean G/T | Scalar reads | Verification ops | Matrix rebuilds | Fail closed | Deferred admissions |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| F_01_bundle | 2182.900000 | 226.050000 | 1956.850000 | 0.843605 | 0.089991 | 0.753614 | 6199 | 5754 | 0 | 0 | 0 |
-| F_01_scan | 2102.800000 | 136.710000 | 1966.090000 | 0.812616 | 0.054340 | 0.758275 | 4103 | 61527 | 2964 | 0 | 0 |
-| F_01_scan_laplacian | 2176.716667 | 196.740000 | 1979.976667 | 0.841165 | 0.077665 | 0.763500 | 6082 | 68920 | 4705 | 0 | 0 |
-| G_11_no_quarantine | 2055.466667 | 186.600000 | 1868.866667 | 0.795997 | 0.073524 | 0.722473 | 5788 | 3060 | 2032 | 0 | 0 |
-| G_11_full_wipe | 2175.950000 | 215.820000 | 1960.130000 | 0.841262 | 0.085816 | 0.755446 | 6350 | 3934 | 3317 | 0 | 0 |
-| G_11 | 2176.716667 | 196.740000 | 1979.976667 | 0.841165 | 0.077665 | 0.763500 | 6082 | 3252 | 2110 | 0 | 0 |
+| Arm | U | C | G | Mean G/T | Reads | Verification ops | Max/round | Matrix rebuilds | Failed closed | Deferred |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| F_01_bundle | 2149.50000 | 226.80000 | 1922.70000 | 0.73836 | 6228 | 5784 | 3 | 0 | 0 | 0 |
+| F_01_scan | 2132.03333 | 191.70000 | 1940.33333 | 0.74663 | 5912 | 67725 | 58 | 3218 | 0 | 0 |
+| F_01_scan_laplacian | 2138.38333 | 196.11000 | 1942.27333 | 0.74767 | 6059 | 69082 | 59 | 4869 | 0 | 0 |
+| F_01_inc_local | 2132.03333 | 191.70000 | 1940.33333 | 0.74663 | 5912 | 3122 | 2 | 663 | 0 | 0 |
+| F_01_inc_laplacian | 2138.38333 | 196.11000 | 1942.27333 | 0.74767 | 6059 | 3153 | 2 | 2273 | 0 | 0 |
+| M0_no_monitor | 2007.63333 | 185.28000 | 1822.35333 | 0.70785 | 5744 | 3060 | 2 | 2195 | 0 | 0 |
+| M1_diagnose_only | 2002.18333 | 202.38000 | 1799.80333 | 0.70000 | 6314 | 3058 | 2 | 2193 | 0 | 0 |
+| M2_targeted_invalidate_only | 2129.20000 | 190.59000 | 1938.61000 | 0.74652 | 5921 | 3227 | 4 | 2378 | 0 | 0 |
+| M3_full_wipe | 2136.46667 | 214.89000 | 1921.57667 | 0.73930 | 6313 | 3978 | 13 | 3391 | 0 | 0 |
+| M4_targeted_repair | 2138.38333 | 196.11000 | 1942.27333 | 0.74767 | 6059 | 3272 | 5 | 2273 | 0 | 0 |
+| G_11_mech_evsi | 2151.08333 | 197.64000 | 1953.44333 | 0.75234 | 6112 | 3273 | 5 | 2305 | 0 | 0 |
 
-### Hidden-fault detection and recovery
+### Detection
 
-| Arm | Alarms | Pairs | Detected | Rate | Mean lag | Affected | Stale regret | Repairs | Incorrect | Repair cost | Collateral | Recovery rounds | Recovery U | U/round |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| F_01_bundle | 90 | 89 | 56 | 77.78% | 5.285714 | 204 | 41.366241 | 59 | 0 | 6.660000 | 0.00% | 708 | 607.666667 | 0.858286 |
-| F_01_scan | 84 | 84 | 45 | 62.50% | 5.711111 | 244 | 47.428151 | 46 | 0 | 5.760000 | 0.00% | 582 | 479.016667 | 0.823053 |
-| F_01_scan_laplacian | 104 | 104 | 68 | 94.44% | 4.323529 | 139 | 48.391866 | 72 | 0 | 7.680000 | 0.00% | 920 | 786.800000 | 0.855217 |
-| G_11_no_quarantine | 0 | 0 | 0 | 0.00% | — | 425 | 157.355635 | 0 | 0 | 0.000000 | 0.00% | 0 | — | — |
-| G_11_full_wipe | 100 | 100 | 68 | 94.44% | 4.323529 | 139 | 48.391866 | 71 | 0 | 20.700000 | 81.40% | 920 | 786.033333 | 0.854384 |
-| G_11 | 104 | 104 | 68 | 94.44% | 4.323529 | 139 | 48.391866 | 72 | 0 | 7.680000 | 0.00% | 920 | 786.800000 | 0.855217 |
+| Arm | Alarms | EVSI triggers | Pairs | Detected | Rate | Conditional lag | Restricted mean time | Correct diagnoses | Attribution |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| F_01_bundle | 85 | 0 | 85 | 57/72 | 79.17% | 4.82456 | 7.13889 | 59/59 | 100.00% |
+| F_01_scan | 100 | 0 | 100 | 68/72 | 94.44% | 4.79412 | 4.98611 | 72/72 | 100.00% |
+| F_01_scan_laplacian | 101 | 0 | 100 | 68/72 | 94.44% | 4.55882 | 4.76389 | 72/72 | 100.00% |
+| F_01_inc_local | 100 | 0 | 100 | 68/72 | 94.44% | 4.79412 | 4.98611 | 72/72 | 100.00% |
+| F_01_inc_laplacian | 101 | 0 | 100 | 68/72 | 94.44% | 4.55882 | 4.76389 | 72/72 | 100.00% |
+| M0_no_monitor | 0 | 0 | 0 | 0/72 | 0.00% | — | 18.45833 | 0/0 | — |
+| M1_diagnose_only | 286 | 0 | 286 | 68/72 | 94.44% | 4.55882 | 4.76389 | 263/263 | 100.00% |
+| M2_targeted_invalidate_only | 91 | 0 | 90 | 68/72 | 94.44% | 4.55882 | 4.76389 | 68/68 | 100.00% |
+| M3_full_wipe | 92 | 0 | 91 | 68/72 | 94.44% | 4.55882 | 4.76389 | 71/72 | 98.61% |
+| M4_targeted_repair | 101 | 0 | 100 | 68/72 | 94.44% | 4.55882 | 4.76389 | 72/72 | 100.00% |
+| G_11_mech_evsi | 149 | 149 | 148 | 67/72 | 93.06% | 4.08955 | 4.40278 | 72/72 | 100.00% |
 
-### Paired hidden-fault contrasts
+### Recovery
 
-| Comparator | Effect | Mean | 95% t CI | 95% bootstrap CI | W/T/L | Sign p |
-|---|---|---|---|---|---|---|
-| F_01_bundle | ΔU/T | -0.002440 | [-0.006754, 0.001874] | [-0.006761, 0.001549] | 22/22/28 | 0.479888 |
-| F_01_bundle | ΔC/T | -0.012326 | [-0.013765, -0.010888] | [-0.013811, -0.010920] | 71/0/1 | 3.09167e-20 |
-| F_01_bundle | ΔG/T | 0.009886 | [0.005248, 0.014525] | [0.005147, 0.014195] | 58/0/14 | 1.64643e-07 |
-| F_01_scan | ΔU/T | 0.028549 | [0.023543, 0.033555] | [0.023700, 0.033549] | 69/0/3 | 2.63719e-17 |
-| F_01_scan | ΔC/T | 0.023325 | [0.022517, 0.024132] | [0.022543, 0.024089] | 0/0/72 | 4.23516e-22 |
-| F_01_scan | ΔG/T | 0.005225 | [0.000003, 0.010447] | [0.000227, 0.010357] | 41/0/31 | 0.288784 |
-| F_01_scan_laplacian | ΔU/T | 0.000000 | [0.000000, 0.000000] | [0.000000, 0.000000] | 0/72/0 | 1 |
-| F_01_scan_laplacian | ΔC/T | 0.000000 | [0.000000, 0.000000] | [0.000000, 0.000000] | 0/72/0 | 1 |
-| F_01_scan_laplacian | ΔG/T | 0.000000 | [0.000000, 0.000000] | [0.000000, 0.000000] | 0/72/0 | 1 |
-| G_11_no_quarantine | ΔU/T | 0.045168 | [0.033519, 0.056817] | [0.034603, 0.056938] | 59/9/4 | 1.38213e-13 |
-| G_11_no_quarantine | ΔC/T | 0.004141 | [0.003432, 0.004849] | [0.003464, 0.004844] | 3/2/67 | 9.69446e-17 |
-| G_11_no_quarantine | ΔG/T | 0.041027 | [0.029329, 0.052725] | [0.030324, 0.052661] | 59/2/11 | 4.46617e-09 |
-| G_11_full_wipe | ΔU/T | -0.000096 | [-0.002343, 0.002150] | [-0.002508, 0.001848] | 21/40/11 | 0.110184 |
-| G_11_full_wipe | ΔC/T | -0.008151 | [-0.009220, -0.007082] | [-0.009210, -0.007118] | 67/5/0 | 1.35525e-20 |
-| G_11_full_wipe | ΔG/T | 0.008055 | [0.006008, 0.010101] | [0.005974, 0.009966] | 62/5/5 | 1.41953e-13 |
+| Arm | Successful streams | Valid installs | Recurrence | Regret before | Full regret | Retention | Collateral | Repair spend | Recovery U | Recovery rounds |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| F_01_bundle | 72.22% | 53/59 | 1.75% | 43.25129 | 44.11180 | 100.00% | 0.00% | 6.42000 | 582.45000 | 695 |
+| F_01_scan | 87.50% | 64/72 | 1.47% | 51.00675 | 54.56936 | 100.00% | 0.00% | 7.62000 | 716.80000 | 858 |
+| F_01_scan_laplacian | 87.50% | 64/72 | 1.47% | 48.99485 | 53.14899 | 100.00% | 0.00% | 7.62000 | 731.08333 | 875 |
+| F_01_inc_local | 87.50% | 64/72 | 1.47% | 51.00675 | 54.56936 | 100.00% | 0.00% | 7.62000 | 716.80000 | 858 |
+| F_01_inc_laplacian | 87.50% | 64/72 | 1.47% | 48.99485 | 53.14899 | 100.00% | 0.00% | 7.62000 | 731.08333 | 875 |
+| M0_no_monitor | 0.00% | 0/0 | — | 164.95566 | 164.95566 | 100.00% | 0.00% | 0.00000 | 0.00000 | 0 |
+| M1_diagnose_only | 0.00% | 0/0 | 0.00% | 48.99485 | 172.31919 | 100.00% | 0.00% | 17.16000 | 0.00000 | 0 |
+| M2_targeted_invalidate_only | 0.00% | 0/0 | 0.00% | 48.99485 | 49.73070 | 100.00% | 0.00% | 5.82000 | 0.00000 | 0 |
+| M3_full_wipe | 86.11% | 63/72 | 1.47% | 48.99485 | 51.05484 | 0.00% | 81.90% | 22.02000 | 710.01667 | 853 |
+| M4_targeted_repair | 87.50% | 64/72 | 1.47% | 48.99485 | 53.14899 | 100.00% | 0.00% | 7.62000 | 731.08333 | 875 |
+| G_11_mech_evsi | 90.28% | 67/72 | 0.00% | 41.87454 | 43.99749 | 100.00% | 0.00% | 10.44000 | 818.96667 | 976 |
 
-### By fault regime
+### Fault-specific difference in differences
 
-| Regime | Arm | Detected | Mean lag | Affected | Stale regret | Repair cost | Collateral | Recovery U | Mean G/T |
-|---|---|---|---|---|---|---|---|---|---|
-| abrupt_cal_reversal | F_01_bundle | 15/24 | 3.133333 | 71 | 7.721668 | 1.440000 | 0.00% | 210.816667 | 0.782703 |
-| abrupt_cal_reversal | F_01_scan | 17/24 | 3.647059 | 63 | 13.671727 | 1.680000 | 0.00% | 221.433333 | 0.771988 |
-| abrupt_cal_reversal | F_01_scan_laplacian | 22/24 | 2.954545 | 37 | 13.730905 | 2.040000 | 0.00% | 301.716667 | 0.781172 |
-| abrupt_cal_reversal | G_11_no_quarantine | 0/24 | — | 144 | 58.795685 | 0.000000 | 0.00% | — | 0.721733 |
-| abrupt_cal_reversal | G_11_full_wipe | 22/24 | 2.954545 | 37 | 13.730905 | 6.720000 | 77.67% | 303.216667 | 0.774618 |
-| abrupt_cal_reversal | G_11 | 22/24 | 2.954545 | 37 | 13.730905 | 2.040000 | 0.00% | 301.716667 | 0.781172 |
-| gradual_cal_drift | F_01_bundle | 19/24 | 6.947368 | 80 | 9.706416 | 1.860000 | 0.00% | 152.883333 | 0.746516 |
-| gradual_cal_drift | F_01_scan | 16/24 | 7.437500 | 84 | 13.536689 | 1.800000 | 0.00% | 135.333333 | 0.755454 |
-| gradual_cal_drift | F_01_scan_laplacian | 24/24 | 5.750000 | 56 | 12.185957 | 2.160000 | 0.00% | 218.366667 | 0.758244 |
-| gradual_cal_drift | G_11_no_quarantine | 0/24 | — | 137 | 38.595630 | 0.000000 | 0.00% | — | 0.733828 |
-| gradual_cal_drift | G_11_full_wipe | 24/24 | 5.750000 | 56 | 12.185957 | 7.200000 | 77.69% | 219.100000 | 0.751236 |
-| gradual_cal_drift | G_11 | 24/24 | 5.750000 | 56 | 12.185957 | 2.160000 | 0.00% | 218.366667 | 0.758244 |
-| hidden_policy_shift | F_01_bundle | 22/24 | 5.318182 | 53 | 23.938157 | 3.360000 | 0.00% | 243.966667 | 0.731623 |
-| hidden_policy_shift | F_01_scan | 12/24 | 6.333333 | 97 | 20.219735 | 2.280000 | 0.00% | 122.250000 | 0.747384 |
-| hidden_policy_shift | F_01_scan_laplacian | 22/24 | 4.136364 | 46 | 22.475004 | 3.480000 | 0.00% | 266.716667 | 0.751085 |
-| hidden_policy_shift | G_11_no_quarantine | 0/24 | — | 144 | 59.964320 | 0.000000 | 0.00% | — | 0.711858 |
-| hidden_policy_shift | G_11_full_wipe | 22/24 | 4.136364 | 46 | 22.475004 | 6.780000 | 89.42% | 263.716667 | 0.740483 |
-| hidden_policy_shift | G_11 | 22/24 | 4.136364 | 46 | 22.475004 | 3.480000 | 0.00% | 266.716667 | 0.751085 |
+| Arm A − arm B | Mean ΔG | 95% t CI | 95% bootstrap CI | W/T/L | One-sided sign p |
+| --- | --- | --- | --- | --- | --- |
+| M4_targeted_repair - M0_no_monitor | 1.68806 | [0.72539, 2.65072] | [0.86318, 2.61447] | 53/4/15 | 2.861e-06 |
+| M4_targeted_repair - M3_full_wipe | 0.28745 | [0.12437, 0.45054] | [0.13761, 0.44598] | 55/7/10 | 0.00024414 |
+| M4_targeted_repair - F_01_inc_local | 0.00181 | [-0.11373, 0.11734] | [-0.08813, 0.11870] | 15/36/21 | 0.86841 |
+| G_11_mech_evsi - F_01_inc_local | 0.14569 | [-0.01990, 0.31129] | [0.00266, 0.31226] | 26/30/16 | 0.14314 |
+| M4_targeted_repair - F_01_inc_laplacian | 0.00000 | [0.00000, 0.00000] | [0.00000, 0.00000] | 0/72/0 | 1 |
 
-### Fault-free controls
+### Cost of hiddenness, announced minus hidden
 
-| Arm | Alarms | Alarms/stream | Alarms/round | Repairs | Unnecessary cost | U | C | G | Verification ops | Matrix rebuilds | Fail closed |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| F_01_bundle | 10 | 0.416667 | 1.157% | 0 | 0.600000 | 734.983333 | 74.790000 | 660.193333 | 1907 | 0 | 0 |
-| F_01_scan | 7 | 0.291667 | 0.810% | 0 | 0.420000 | 710.616667 | 44.490000 | 666.126667 | 20302 | 977 | 0 |
-| F_01_scan_laplacian | 14 | 0.583333 | 1.620% | 0 | 0.840000 | 736.233333 | 64.620000 | 671.613333 | 22595 | 1556 | 0 |
-| G_11_no_quarantine | 0 | 0.000000 | 0.000% | 0 | 0.000000 | 736.233333 | 63.780000 | 672.453333 | 1023 | 676 | 0 |
-| G_11_full_wipe | 14 | 0.583333 | 1.620% | 0 | 0.840000 | 736.233333 | 64.620000 | 671.613333 | 1024 | 676 | 0 |
-| G_11 | 14 | 0.583333 | 1.620% | 0 | 0.840000 | 736.233333 | 64.620000 | 671.613333 | 1024 | 676 | 0 |
+| Arm | Mean ΔG | 95% t CI | 95% bootstrap CI | W/T/L | One-sided sign p |
+| --- | --- | --- | --- | --- | --- |
+| F_01_bundle | 0.63255 | [0.45638, 0.80871] | [0.47319, 0.79303] | 54/7/11 | 1.4901e-06 |
+| F_01_scan | 0.72218 | [0.45705, 0.98731] | [0.51282, 0.99855] | 57/2/13 | 5.9605e-08 |
+| F_01_scan_laplacian | 0.70611 | [0.50923, 0.90300] | [0.53488, 0.90394] | 58/2/12 | 5.9605e-08 |
+| F_01_inc_local | 0.72218 | [0.45705, 0.98731] | [0.51282, 0.99855] | 57/2/13 | 5.9605e-08 |
+| F_01_inc_laplacian | 0.70611 | [0.50923, 0.90300] | [0.53488, 0.90394] | 58/2/12 | 5.9605e-08 |
+| M0_no_monitor | 2.10481 | [1.30886, 2.90077] | [1.41575, 2.86174] | 64/1/7 | 5.9605e-08 |
+| M1_diagnose_only | 2.35690 | [1.54859, 3.16521] | [1.64982, 3.13091] | 65/0/7 | 5.9605e-08 |
+| M2_targeted_invalidate_only | 0.74556 | [0.55071, 0.94040] | [0.57116, 0.93634] | 57/1/14 | 5.9605e-08 |
+| M3_full_wipe | 0.64111 | [0.41754, 0.86468] | [0.44954, 0.86429] | 54/1/17 | 1.4901e-06 |
+| M4_targeted_repair | 0.70611 | [0.50923, 0.90300] | [0.53488, 0.90394] | 58/2/12 | 5.9605e-08 |
+| G_11_mech_evsi | 0.62083 | [0.43088, 0.81078] | [0.46030, 0.80855] | 55/3/14 | 1.4901e-06 |
+
+### Replay of M4 alarm and diagnosis times
+
+| Arm | Alarms | Pairs | Detected | G | M4 − arm per stream | Full regret | Retention | Collateral |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| M2_targeted_invalidate_only | 101 | 100 | 68 | 1937.52667 | 0.06593 | 49.73070 | 100.00% | 0.00% |
+| M3_full_wipe | 101 | 100 | 68 | 1920.77667 | 0.29856 | 51.05484 | 0.00% | 81.87% |
+| M4_targeted_repair | 101 | 100 | 68 | 1942.27333 | 0.00000 | 53.14899 | 100.00% | 0.00% |
+
+### Hidden faults by regime
+
+| Regime | Arm | G | EVSI triggers | Detected | Lag | Restricted mean time | Attribution | Successful streams | Full regret |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| abrupt_cal_reversal | F_01_bundle | 645.79667 | 0 | 19/24 | 3.10526 | 5.91667 | 100.00% | 79.17% | 8.48705 |
+| abrupt_cal_reversal | F_01_scan | 652.30333 | 0 | 22/24 | 3.50000 | 3.91667 | 100.00% | 91.67% | 12.14277 |
+| abrupt_cal_reversal | F_01_scan_laplacian | 654.06000 | 0 | 22/24 | 3.04545 | 3.50000 | 100.00% | 91.67% | 10.28313 |
+| abrupt_cal_reversal | F_01_inc_local | 652.30333 | 0 | 22/24 | 3.50000 | 3.91667 | 100.00% | 91.67% | 12.14277 |
+| abrupt_cal_reversal | F_01_inc_laplacian | 654.06000 | 0 | 22/24 | 3.04545 | 3.50000 | 100.00% | 91.67% | 10.28313 |
+| abrupt_cal_reversal | M0_no_monitor | 604.23667 | 0 | 0/24 | — | 18.45833 | — | 0.00% | 51.42727 |
+| abrupt_cal_reversal | M1_diagnose_only | 594.81667 | 0 | 22/24 | 3.04545 | 3.50000 | 100.00% | 0.00% | 55.35194 |
+| abrupt_cal_reversal | M2_targeted_invalidate_only | 654.01667 | 0 | 22/24 | 3.04545 | 3.50000 | 100.00% | 0.00% | 10.02634 |
+| abrupt_cal_reversal | M3_full_wipe | 647.97000 | 0 | 22/24 | 3.04545 | 3.50000 | 100.00% | 91.67% | 10.02634 |
+| abrupt_cal_reversal | M4_targeted_repair | 654.06000 | 0 | 22/24 | 3.04545 | 3.50000 | 100.00% | 91.67% | 10.28313 |
+| abrupt_cal_reversal | G_11_mech_evsi | 660.84000 | 44 | 22/24 | 2.27273 | 2.79167 | 100.00% | 91.67% | 4.02102 |
+| gradual_cal_drift | F_01_bundle | 645.34000 | 0 | 16/24 | 5.31250 | 9.37500 | 100.00% | 45.83% | 9.78909 |
+| gradual_cal_drift | F_01_scan | 645.96000 | 0 | 23/24 | 5.00000 | 5.12500 | 100.00% | 75.00% | 16.46210 |
+| gradual_cal_drift | F_01_scan_laplacian | 645.93333 | 0 | 23/24 | 4.95652 | 5.08333 | 100.00% | 75.00% | 15.95107 |
+| gradual_cal_drift | F_01_inc_local | 645.96000 | 0 | 23/24 | 5.00000 | 5.12500 | 100.00% | 75.00% | 16.46210 |
+| gradual_cal_drift | F_01_inc_laplacian | 645.93333 | 0 | 23/24 | 4.95652 | 5.08333 | 100.00% | 75.00% | 15.95107 |
+| gradual_cal_drift | M0_no_monitor | 609.43667 | 0 | 0/24 | — | 18.45833 | — | 0.00% | 47.55558 |
+| gradual_cal_drift | M1_diagnose_only | 601.10667 | 0 | 23/24 | 4.95652 | 5.08333 | 100.00% | 0.00% | 50.99439 |
+| gradual_cal_drift | M2_targeted_invalidate_only | 649.44333 | 0 | 23/24 | 4.95652 | 5.08333 | 100.00% | 0.00% | 12.78957 |
+| gradual_cal_drift | M3_full_wipe | 641.74667 | 0 | 23/24 | 4.95652 | 5.08333 | 96.30% | 70.83% | 14.11371 |
+| gradual_cal_drift | M4_targeted_repair | 645.93333 | 0 | 23/24 | 4.95652 | 5.08333 | 100.00% | 75.00% | 15.95107 |
+| gradual_cal_drift | G_11_mech_evsi | 651.36333 | 57 | 23/24 | 4.56522 | 4.70833 | 100.00% | 87.50% | 11.67366 |
+| hidden_policy_shift | F_01_bundle | 631.56333 | 0 | 22/24 | 5.95455 | 6.12500 | 100.00% | 91.67% | 25.83566 |
+| hidden_policy_shift | F_01_scan | 642.07000 | 0 | 23/24 | 5.82609 | 5.91667 | 100.00% | 95.83% | 25.96449 |
+| hidden_policy_shift | F_01_scan_laplacian | 642.28000 | 0 | 23/24 | 5.60870 | 5.70833 | 100.00% | 95.83% | 26.91479 |
+| hidden_policy_shift | F_01_inc_local | 642.07000 | 0 | 23/24 | 5.82609 | 5.91667 | 100.00% | 95.83% | 25.96449 |
+| hidden_policy_shift | F_01_inc_laplacian | 642.28000 | 0 | 23/24 | 5.60870 | 5.70833 | 100.00% | 95.83% | 26.91479 |
+| hidden_policy_shift | M0_no_monitor | 608.68000 | 0 | 0/24 | — | 18.45833 | — | 0.00% | 65.97281 |
+| hidden_policy_shift | M1_diagnose_only | 603.88000 | 0 | 23/24 | 5.60870 | 5.70833 | 100.00% | 0.00% | 65.97285 |
+| hidden_policy_shift | M2_targeted_invalidate_only | 635.15000 | 0 | 23/24 | 5.60870 | 5.70833 | 100.00% | 0.00% | 26.91479 |
+| hidden_policy_shift | M3_full_wipe | 631.86000 | 0 | 23/24 | 5.60870 | 5.70833 | 100.00% | 95.83% | 26.91479 |
+| hidden_policy_shift | M4_targeted_repair | 642.28000 | 0 | 23/24 | 5.60870 | 5.70833 | 100.00% | 95.83% | 26.91479 |
+| hidden_policy_shift | G_11_mech_evsi | 641.24000 | 48 | 22/24 | 5.40909 | 5.70833 | 100.00% | 91.67% | 28.30281 |
+
+### Interactions by regime
+
+| Regime and contrast | Mean ΔG | 95% t CI | 95% bootstrap CI | W/T/L | One-sided sign p |
+| --- | --- | --- | --- | --- | --- |
+| abrupt_cal_reversal M4_targeted_repair - M0_no_monitor | 2.09847 | [0.84433, 3.35261] | [1.00653, 3.27773] | 19/2/3 | 0.00042772 |
+| abrupt_cal_reversal M4_targeted_repair - M3_full_wipe | 0.25375 | [0.09978, 0.40772] | [0.11470, 0.40328] | 17/3/4 | 0.0035987 |
+| abrupt_cal_reversal M4_targeted_repair - F_01_inc_local | 0.04806 | [-0.28811, 0.38422] | [-0.18795, 0.39865] | 6/8/10 | 0.89494 |
+| abrupt_cal_reversal G_11_mech_evsi - F_01_inc_local | 0.31931 | [-0.08325, 0.72186] | [-0.01583, 0.73641] | 12/5/7 | 0.17964 |
+| abrupt_cal_reversal M4_targeted_repair - F_01_inc_laplacian | 0.00000 | [0.00000, 0.00000] | [0.00000, 0.00000] | 0/24/0 | 1 |
+| gradual_cal_drift M4_targeted_repair - M0_no_monitor | 1.54319 | [0.49883, 2.58756] | [0.62406, 2.53679] | 17/1/6 | 0.017345 |
+| gradual_cal_drift M4_targeted_repair - M3_full_wipe | 0.17444 | [-0.04274, 0.39163] | [-0.04300, 0.37118] | 16/3/5 | 0.013302 |
+| gradual_cal_drift M4_targeted_repair - F_01_inc_local | -0.02625 | [-0.12888, 0.07638] | [-0.12036, 0.06953] | 9/6/9 | 0.59274 |
+| gradual_cal_drift G_11_mech_evsi - F_01_inc_local | 0.18875 | [-0.05321, 0.43071] | [-0.01531, 0.42833] | 14/4/6 | 0.057659 |
+| gradual_cal_drift M4_targeted_repair - F_01_inc_laplacian | 0.00000 | [0.00000, 0.00000] | [0.00000, 0.00000] | 0/24/0 | 1 |
+| hidden_policy_shift M4_targeted_repair - M0_no_monitor | 1.42250 | [0.70518, 2.13982] | [0.80144, 2.11521] | 17/1/6 | 0.017345 |
+| hidden_policy_shift M4_targeted_repair - M3_full_wipe | 0.43417 | [0.18786, 0.68047] | [0.23877, 0.68740] | 22/1/1 | 2.861e-06 |
+| hidden_policy_shift M4_targeted_repair - F_01_inc_local | -0.01639 | [-0.04536, 0.01258] | [-0.04667, 0.00000] | 0/22/2 | 1 |
+| hidden_policy_shift G_11_mech_evsi - F_01_inc_local | -0.07097 | [-0.17658, 0.03464] | [-0.18403, 0.00000] | 0/21/3 | 1 |
+| hidden_policy_shift M4_targeted_repair - F_01_inc_laplacian | 0.00000 | [0.00000, 0.00000] | [0.00000, 0.00000] | 0/24/0 | 1 |
+
+### 24 coupled clean controls, 864 rounds
+
+| Arm | Alarm rounds | Alarm/round | Streams flagged | Alarm/stream | Repair rounds | Repair/round | Streams repaired | Repair/stream | 95% upper |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| F_01_bundle | 9 | 1.04% | 7 | 29.17% | 0 | 0.00% | 0 | 0.00% | 11.73% |
+| F_01_scan | 9 | 1.04% | 7 | 29.17% | 0 | 0.00% | 0 | 0.00% | 11.73% |
+| F_01_scan_laplacian | 9 | 1.04% | 7 | 29.17% | 0 | 0.00% | 0 | 0.00% | 11.73% |
+| F_01_inc_local | 9 | 1.04% | 7 | 29.17% | 0 | 0.00% | 0 | 0.00% | 11.73% |
+| F_01_inc_laplacian | 9 | 1.04% | 7 | 29.17% | 0 | 0.00% | 0 | 0.00% | 11.73% |
+| M0_no_monitor | 0 | 0.00% | 0 | 0.00% | 0 | 0.00% | 0 | 0.00% | 11.73% |
+| M1_diagnose_only | 9 | 1.04% | 7 | 29.17% | 0 | 0.00% | 0 | 0.00% | 11.73% |
+| M2_targeted_invalidate_only | 9 | 1.04% | 7 | 29.17% | 0 | 0.00% | 0 | 0.00% | 11.73% |
+| M3_full_wipe | 9 | 1.04% | 7 | 29.17% | 0 | 0.00% | 0 | 0.00% | 11.73% |
+| M4_targeted_repair | 9 | 1.04% | 7 | 29.17% | 0 | 0.00% | 0 | 0.00% | 11.73% |
+| G_11_mech_evsi | 22 | 2.55% | 12 | 50.00% | 0 | 0.00% | 0 | 0.00% | 11.73% |
 
 ## Restricted verification
 
-### Hidden-fault payoff and work
+### Payoff and work over hidden faults
 
-| Arm | U | C | G | Mean U/T | Mean C/T | Mean G/T | Scalar reads | Verification ops | Matrix rebuilds | Fail closed | Deferred admissions |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| F_01_bundle | 2182.900000 | 226.050000 | 1956.850000 | 0.843605 | 0.089991 | 0.753614 | 6199 | 5754 | 0 | 0 | 0 |
-| F_01_scan | 2128.950000 | 288.060000 | 1840.890000 | 0.825651 | 0.108741 | 0.716910 | 6290 | 34941 | 1204 | 1730 | 1 |
-| F_01_scan_laplacian | 2137.916667 | 312.180000 | 1825.736667 | 0.828356 | 0.118741 | 0.709615 | 7094 | 36631 | 2661 | 1959 | 0 |
-| G_11_no_quarantine | 2055.466667 | 186.600000 | 1868.866667 | 0.795997 | 0.073524 | 0.722473 | 5788 | 3060 | 2032 | 0 | 0 |
-| G_11_full_wipe | 2175.950000 | 215.820000 | 1960.130000 | 0.841262 | 0.085816 | 0.755446 | 6350 | 3934 | 3317 | 0 | 0 |
-| G_11 | 2176.716667 | 196.740000 | 1979.976667 | 0.841165 | 0.077665 | 0.763500 | 6082 | 3252 | 2110 | 0 | 0 |
+| Arm | U | C | G | Mean G/T | Reads | Verification ops | Max/round | Matrix rebuilds | Failed closed | Deferred |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| F_01_bundle | 2149.50000 | 226.80000 | 1922.70000 | 0.73836 | 6228 | 5784 | 3 | 0 | 0 | 0 |
+| F_01_scan | 2117.08333 | 305.61000 | 1811.47333 | 0.70270 | 6873 | 36101 | 16 | 1247 | 1831 | 14 |
+| F_01_scan_laplacian | 2109.13333 | 308.97000 | 1800.16333 | 0.69737 | 6985 | 36456 | 16 | 2841 | 1938 | 16 |
+| F_01_inc_local | 2132.03333 | 191.70000 | 1940.33333 | 0.74663 | 5912 | 3122 | 2 | 663 | 0 | 0 |
+| F_01_inc_laplacian | 2138.38333 | 196.11000 | 1942.27333 | 0.74767 | 6059 | 3153 | 2 | 2273 | 0 | 0 |
+| M0_no_monitor | 2007.63333 | 185.28000 | 1822.35333 | 0.70785 | 5744 | 3060 | 2 | 2195 | 0 | 0 |
+| M1_diagnose_only | 2002.18333 | 202.38000 | 1799.80333 | 0.70000 | 6314 | 3058 | 2 | 2193 | 0 | 0 |
+| M2_targeted_invalidate_only | 2129.20000 | 190.59000 | 1938.61000 | 0.74652 | 5921 | 3227 | 4 | 2378 | 0 | 0 |
+| M3_full_wipe | 2136.46667 | 214.89000 | 1921.57667 | 0.73930 | 6313 | 3978 | 13 | 3391 | 0 | 0 |
+| M4_targeted_repair | 2138.38333 | 196.11000 | 1942.27333 | 0.74767 | 6059 | 3272 | 5 | 2273 | 0 | 0 |
+| G_11_mech_evsi | 2151.08333 | 197.64000 | 1953.44333 | 0.75234 | 6112 | 3273 | 5 | 2305 | 0 | 0 |
 
-### Hidden-fault detection and recovery
+### Detection
 
-| Arm | Alarms | Pairs | Detected | Rate | Mean lag | Affected | Stale regret | Repairs | Incorrect | Repair cost | Collateral | Recovery rounds | Recovery U | U/round |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| F_01_bundle | 90 | 89 | 56 | 77.78% | 5.285714 | 204 | 41.366241 | 59 | 0 | 6.660000 | 0.00% | 708 | 607.666667 | 0.858286 |
-| F_01_scan | 51 | 51 | 14 | 19.44% | 5.857143 | 367 | 21.610400 | 14 | 0 | 3.780000 | 0.00% | 177 | 142.666667 | 0.806026 |
-| F_01_scan_laplacian | 48 | 48 | 12 | 16.67% | 6.583333 | 376 | 20.183963 | 12 | 0 | 3.600000 | 0.00% | 150 | 118.616667 | 0.790778 |
-| G_11_no_quarantine | 0 | 0 | 0 | 0.00% | — | 425 | 157.355635 | 0 | 0 | 0.000000 | 0.00% | 0 | — | — |
-| G_11_full_wipe | 100 | 100 | 68 | 94.44% | 4.323529 | 139 | 48.391866 | 71 | 0 | 20.700000 | 81.40% | 920 | 786.033333 | 0.854384 |
-| G_11 | 104 | 104 | 68 | 94.44% | 4.323529 | 139 | 48.391866 | 72 | 0 | 7.680000 | 0.00% | 920 | 786.800000 | 0.855217 |
+| Arm | Alarms | EVSI triggers | Pairs | Detected | Rate | Conditional lag | Restricted mean time | Correct diagnoses | Attribution |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| F_01_bundle | 85 | 0 | 85 | 57/72 | 79.17% | 4.82456 | 7.13889 | 59/59 | 100.00% |
+| F_01_scan | 40 | 0 | 38 | 16/72 | 22.22% | 6.81250 | 15.90278 | 16/16 | 100.00% |
+| F_01_scan_laplacian | 37 | 0 | 35 | 16/72 | 22.22% | 6.81250 | 15.90278 | 16/16 | 100.00% |
+| F_01_inc_local | 100 | 0 | 100 | 68/72 | 94.44% | 4.79412 | 4.98611 | 72/72 | 100.00% |
+| F_01_inc_laplacian | 101 | 0 | 100 | 68/72 | 94.44% | 4.55882 | 4.76389 | 72/72 | 100.00% |
+| M0_no_monitor | 0 | 0 | 0 | 0/72 | 0.00% | — | 18.45833 | 0/0 | — |
+| M1_diagnose_only | 286 | 0 | 286 | 68/72 | 94.44% | 4.55882 | 4.76389 | 263/263 | 100.00% |
+| M2_targeted_invalidate_only | 91 | 0 | 90 | 68/72 | 94.44% | 4.55882 | 4.76389 | 68/68 | 100.00% |
+| M3_full_wipe | 92 | 0 | 91 | 68/72 | 94.44% | 4.55882 | 4.76389 | 71/72 | 98.61% |
+| M4_targeted_repair | 101 | 0 | 100 | 68/72 | 94.44% | 4.55882 | 4.76389 | 72/72 | 100.00% |
+| G_11_mech_evsi | 149 | 149 | 148 | 67/72 | 93.06% | 4.08955 | 4.40278 | 72/72 | 100.00% |
 
-### Paired hidden-fault contrasts
+### Recovery
 
-| Comparator | Effect | Mean | 95% t CI | 95% bootstrap CI | W/T/L | Sign p |
-|---|---|---|---|---|---|---|
-| F_01_bundle | ΔU/T | -0.002440 | [-0.006754, 0.001874] | [-0.006761, 0.001549] | 22/22/28 | 0.479888 |
-| F_01_bundle | ΔC/T | -0.012326 | [-0.013765, -0.010888] | [-0.013811, -0.010920] | 71/0/1 | 3.09167e-20 |
-| F_01_bundle | ΔG/T | 0.009886 | [0.005248, 0.014525] | [0.005147, 0.014195] | 58/0/14 | 1.64643e-07 |
-| F_01_scan | ΔU/T | 0.015514 | [0.008499, 0.022529] | [0.008196, 0.022019] | 58/0/14 | 1.64643e-07 |
-| F_01_scan | ΔC/T | -0.031076 | [-0.034129, -0.028024] | [-0.034047, -0.027960] | 72/0/0 | 4.23516e-22 |
-| F_01_scan | ΔG/T | 0.046590 | [0.038246, 0.054935] | [0.037865, 0.054255] | 65/0/7 | 6.96444e-13 |
-| F_01_scan_laplacian | ΔU/T | 0.012809 | [0.005337, 0.020280] | [0.005127, 0.019824] | 54/1/17 | 1.25268e-05 |
-| F_01_scan_laplacian | ΔC/T | -0.041076 | [-0.043735, -0.038418] | [-0.043663, -0.038325] | 72/0/0 | 4.23516e-22 |
-| F_01_scan_laplacian | ΔG/T | 0.053885 | [0.045787, 0.061983] | [0.045604, 0.061495] | 66/0/6 | 7.25575e-14 |
-| G_11_no_quarantine | ΔU/T | 0.045168 | [0.033519, 0.056817] | [0.034603, 0.056938] | 59/9/4 | 1.38213e-13 |
-| G_11_no_quarantine | ΔC/T | 0.004141 | [0.003432, 0.004849] | [0.003464, 0.004844] | 3/2/67 | 9.69446e-17 |
-| G_11_no_quarantine | ΔG/T | 0.041027 | [0.029329, 0.052725] | [0.030324, 0.052661] | 59/2/11 | 4.46617e-09 |
-| G_11_full_wipe | ΔU/T | -0.000096 | [-0.002343, 0.002150] | [-0.002508, 0.001848] | 21/40/11 | 0.110184 |
-| G_11_full_wipe | ΔC/T | -0.008151 | [-0.009220, -0.007082] | [-0.009210, -0.007118] | 67/5/0 | 1.35525e-20 |
-| G_11_full_wipe | ΔG/T | 0.008055 | [0.006008, 0.010101] | [0.005974, 0.009966] | 62/5/5 | 1.41953e-13 |
+| Arm | Successful streams | Valid installs | Recurrence | Regret before | Full regret | Retention | Collateral | Repair spend | Recovery U | Recovery rounds |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| F_01_bundle | 72.22% | 53/59 | 1.75% | 43.25129 | 44.11180 | 100.00% | 0.00% | 6.42000 | 582.45000 | 695 |
+| F_01_scan | 22.22% | 16/16 | 0.00% | 23.89418 | 23.89418 | 100.00% | 0.00% | 3.18000 | 146.51667 | 184 |
+| F_01_scan_laplacian | 22.22% | 16/16 | 0.00% | 23.66037 | 23.66037 | 100.00% | 0.00% | 3.00000 | 146.51667 | 184 |
+| F_01_inc_local | 87.50% | 64/72 | 1.47% | 51.00675 | 54.56936 | 100.00% | 0.00% | 7.62000 | 716.80000 | 858 |
+| F_01_inc_laplacian | 87.50% | 64/72 | 1.47% | 48.99485 | 53.14899 | 100.00% | 0.00% | 7.62000 | 731.08333 | 875 |
+| M0_no_monitor | 0.00% | 0/0 | — | 164.95566 | 164.95566 | 100.00% | 0.00% | 0.00000 | 0.00000 | 0 |
+| M1_diagnose_only | 0.00% | 0/0 | 0.00% | 48.99485 | 172.31919 | 100.00% | 0.00% | 17.16000 | 0.00000 | 0 |
+| M2_targeted_invalidate_only | 0.00% | 0/0 | 0.00% | 48.99485 | 49.73070 | 100.00% | 0.00% | 5.82000 | 0.00000 | 0 |
+| M3_full_wipe | 86.11% | 63/72 | 1.47% | 48.99485 | 51.05484 | 0.00% | 81.90% | 22.02000 | 710.01667 | 853 |
+| M4_targeted_repair | 87.50% | 64/72 | 1.47% | 48.99485 | 53.14899 | 100.00% | 0.00% | 7.62000 | 731.08333 | 875 |
+| G_11_mech_evsi | 90.28% | 67/72 | 0.00% | 41.87454 | 43.99749 | 100.00% | 0.00% | 10.44000 | 818.96667 | 976 |
 
-### By fault regime
+### Fault-specific difference in differences
 
-| Regime | Arm | Detected | Mean lag | Affected | Stale regret | Repair cost | Collateral | Recovery U | Mean G/T |
-|---|---|---|---|---|---|---|---|---|---|
-| abrupt_cal_reversal | F_01_bundle | 15/24 | 3.133333 | 71 | 7.721668 | 1.440000 | 0.00% | 210.816667 | 0.782703 |
-| abrupt_cal_reversal | F_01_scan | 2/24 | 1.500000 | 135 | 1.574716 | 0.660000 | 0.00% | 24.050000 | 0.738854 |
-| abrupt_cal_reversal | F_01_scan_laplacian | 0/24 | — | 144 | 0.489264 | 0.840000 | 0.00% | — | 0.729797 |
-| abrupt_cal_reversal | G_11_no_quarantine | 0/24 | — | 144 | 58.795685 | 0.000000 | 0.00% | — | 0.721733 |
-| abrupt_cal_reversal | G_11_full_wipe | 22/24 | 2.954545 | 37 | 13.730905 | 6.720000 | 77.67% | 303.216667 | 0.774618 |
-| abrupt_cal_reversal | G_11 | 22/24 | 2.954545 | 37 | 13.730905 | 2.040000 | 0.00% | 301.716667 | 0.781172 |
-| gradual_cal_drift | F_01_bundle | 19/24 | 6.947368 | 80 | 9.706416 | 1.860000 | 0.00% | 152.883333 | 0.746516 |
-| gradual_cal_drift | F_01_scan | 0/24 | — | 137 | 0.735661 | 0.660000 | 0.00% | — | 0.720098 |
-| gradual_cal_drift | F_01_scan_laplacian | 0/24 | — | 137 | 0.394676 | 0.540000 | 0.00% | — | 0.713264 |
-| gradual_cal_drift | G_11_no_quarantine | 0/24 | — | 137 | 38.595630 | 0.000000 | 0.00% | — | 0.733828 |
-| gradual_cal_drift | G_11_full_wipe | 24/24 | 5.750000 | 56 | 12.185957 | 7.200000 | 77.69% | 219.100000 | 0.751236 |
-| gradual_cal_drift | G_11 | 24/24 | 5.750000 | 56 | 12.185957 | 2.160000 | 0.00% | 218.366667 | 0.758244 |
-| hidden_policy_shift | F_01_bundle | 22/24 | 5.318182 | 53 | 23.938157 | 3.360000 | 0.00% | 243.966667 | 0.731623 |
-| hidden_policy_shift | F_01_scan | 12/24 | 6.583333 | 95 | 19.300023 | 2.460000 | 0.00% | 118.616667 | 0.691777 |
-| hidden_policy_shift | F_01_scan_laplacian | 12/24 | 6.583333 | 95 | 19.300023 | 2.220000 | 0.00% | 118.616667 | 0.685784 |
-| hidden_policy_shift | G_11_no_quarantine | 0/24 | — | 144 | 59.964320 | 0.000000 | 0.00% | — | 0.711858 |
-| hidden_policy_shift | G_11_full_wipe | 22/24 | 4.136364 | 46 | 22.475004 | 6.780000 | 89.42% | 263.716667 | 0.740483 |
-| hidden_policy_shift | G_11 | 22/24 | 4.136364 | 46 | 22.475004 | 3.480000 | 0.00% | 266.716667 | 0.751085 |
+| Arm A − arm B | Mean ΔG | 95% t CI | 95% bootstrap CI | W/T/L | One-sided sign p |
+| --- | --- | --- | --- | --- | --- |
+| M4_targeted_repair - M0_no_monitor | 1.68806 | [0.72539, 2.65072] | [0.86318, 2.61447] | 53/4/15 | 2.861e-06 |
+| M4_targeted_repair - M3_full_wipe | 0.28745 | [0.12437, 0.45054] | [0.13761, 0.44598] | 55/7/10 | 0.00024414 |
+| M4_targeted_repair - F_01_inc_local | 0.00181 | [-0.11373, 0.11734] | [-0.08813, 0.11870] | 15/36/21 | 0.86841 |
+| G_11_mech_evsi - F_01_inc_local | 0.14569 | [-0.01990, 0.31129] | [0.00266, 0.31226] | 26/30/16 | 0.14314 |
+| M4_targeted_repair - F_01_inc_laplacian | 0.00000 | [0.00000, 0.00000] | [0.00000, 0.00000] | 0/72/0 | 1 |
 
-### Fault-free controls
+### Cost of hiddenness, announced minus hidden
 
-| Arm | Alarms | Alarms/stream | Alarms/round | Repairs | Unnecessary cost | U | C | G | Verification ops | Matrix rebuilds | Fail closed |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| F_01_bundle | 10 | 0.416667 | 1.157% | 0 | 0.600000 | 734.983333 | 74.790000 | 660.193333 | 1907 | 0 | 0 |
-| F_01_scan | 7 | 0.291667 | 0.810% | 0 | 0.420000 | 709.766667 | 95.850000 | 613.916667 | 11650 | 401 | 576 |
-| F_01_scan_laplacian | 6 | 0.250000 | 0.694% | 0 | 0.360000 | 716.133333 | 103.950000 | 612.183333 | 12212 | 887 | 653 |
-| G_11_no_quarantine | 0 | 0.000000 | 0.000% | 0 | 0.000000 | 736.233333 | 63.780000 | 672.453333 | 1023 | 676 | 0 |
-| G_11_full_wipe | 14 | 0.583333 | 1.620% | 0 | 0.840000 | 736.233333 | 64.620000 | 671.613333 | 1024 | 676 | 0 |
-| G_11 | 14 | 0.583333 | 1.620% | 0 | 0.840000 | 736.233333 | 64.620000 | 671.613333 | 1024 | 676 | 0 |
+| Arm | Mean ΔG | 95% t CI | 95% bootstrap CI | W/T/L | One-sided sign p |
+| --- | --- | --- | --- | --- | --- |
+| F_01_bundle | 0.63255 | [0.45638, 0.80871] | [0.47319, 0.79303] | 54/7/11 | 1.4901e-06 |
+| F_01_scan | 0.37093 | [0.23598, 0.50587] | [0.24936, 0.49740] | 21/49/2 | 0.00013733 |
+| F_01_scan_laplacian | 0.36690 | [0.23246, 0.50134] | [0.24496, 0.49140] | 20/51/1 | 7.6294e-06 |
+| F_01_inc_local | 0.72218 | [0.45705, 0.98731] | [0.51282, 0.99855] | 57/2/13 | 5.9605e-08 |
+| F_01_inc_laplacian | 0.70611 | [0.50923, 0.90300] | [0.53488, 0.90394] | 58/2/12 | 5.9605e-08 |
+| M0_no_monitor | 2.10481 | [1.30886, 2.90077] | [1.41575, 2.86174] | 64/1/7 | 5.9605e-08 |
+| M1_diagnose_only | 2.35690 | [1.54859, 3.16521] | [1.64982, 3.13091] | 65/0/7 | 5.9605e-08 |
+| M2_targeted_invalidate_only | 0.74556 | [0.55071, 0.94040] | [0.57116, 0.93634] | 57/1/14 | 5.9605e-08 |
+| M3_full_wipe | 0.64111 | [0.41754, 0.86468] | [0.44954, 0.86429] | 54/1/17 | 1.4901e-06 |
+| M4_targeted_repair | 0.70611 | [0.50923, 0.90300] | [0.53488, 0.90394] | 58/2/12 | 5.9605e-08 |
+| G_11_mech_evsi | 0.62083 | [0.43088, 0.81078] | [0.46030, 0.80855] | 55/3/14 | 1.4901e-06 |
+
+### Replay of M4 alarm and diagnosis times
+
+| Arm | Alarms | Pairs | Detected | G | M4 − arm per stream | Full regret | Retention | Collateral |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| M2_targeted_invalidate_only | 101 | 100 | 68 | 1937.52667 | 0.06593 | 49.73070 | 100.00% | 0.00% |
+| M3_full_wipe | 101 | 100 | 68 | 1920.77667 | 0.29856 | 51.05484 | 0.00% | 81.87% |
+| M4_targeted_repair | 101 | 100 | 68 | 1942.27333 | 0.00000 | 53.14899 | 100.00% | 0.00% |
+
+### Hidden faults by regime
+
+| Regime | Arm | G | EVSI triggers | Detected | Lag | Restricted mean time | Attribution | Successful streams | Full regret |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| abrupt_cal_reversal | F_01_bundle | 645.79667 | 0 | 19/24 | 3.10526 | 5.91667 | 100.00% | 79.17% | 8.48705 |
+| abrupt_cal_reversal | F_01_scan | 613.52667 | 0 | 1/24 | 1.00000 | 17.83333 | 100.00% | 4.17% | 0.30186 |
+| abrupt_cal_reversal | F_01_scan_laplacian | 609.68000 | 0 | 1/24 | 1.00000 | 17.83333 | 100.00% | 4.17% | 0.30186 |
+| abrupt_cal_reversal | F_01_inc_local | 652.30333 | 0 | 22/24 | 3.50000 | 3.91667 | 100.00% | 91.67% | 12.14277 |
+| abrupt_cal_reversal | F_01_inc_laplacian | 654.06000 | 0 | 22/24 | 3.04545 | 3.50000 | 100.00% | 91.67% | 10.28313 |
+| abrupt_cal_reversal | M0_no_monitor | 604.23667 | 0 | 0/24 | — | 18.45833 | — | 0.00% | 51.42727 |
+| abrupt_cal_reversal | M1_diagnose_only | 594.81667 | 0 | 22/24 | 3.04545 | 3.50000 | 100.00% | 0.00% | 55.35194 |
+| abrupt_cal_reversal | M2_targeted_invalidate_only | 654.01667 | 0 | 22/24 | 3.04545 | 3.50000 | 100.00% | 0.00% | 10.02634 |
+| abrupt_cal_reversal | M3_full_wipe | 647.97000 | 0 | 22/24 | 3.04545 | 3.50000 | 100.00% | 91.67% | 10.02634 |
+| abrupt_cal_reversal | M4_targeted_repair | 654.06000 | 0 | 22/24 | 3.04545 | 3.50000 | 100.00% | 91.67% | 10.28313 |
+| abrupt_cal_reversal | G_11_mech_evsi | 660.84000 | 44 | 22/24 | 2.27273 | 2.79167 | 100.00% | 91.67% | 4.02102 |
+| gradual_cal_drift | F_01_bundle | 645.34000 | 0 | 16/24 | 5.31250 | 9.37500 | 100.00% | 45.83% | 9.78909 |
+| gradual_cal_drift | F_01_scan | 610.67667 | 0 | 0/24 | — | 18.45833 | — | 0.00% | 0.51988 |
+| gradual_cal_drift | F_01_scan_laplacian | 607.12000 | 0 | 0/24 | — | 18.45833 | — | 0.00% | 0.28669 |
+| gradual_cal_drift | F_01_inc_local | 645.96000 | 0 | 23/24 | 5.00000 | 5.12500 | 100.00% | 75.00% | 16.46210 |
+| gradual_cal_drift | F_01_inc_laplacian | 645.93333 | 0 | 23/24 | 4.95652 | 5.08333 | 100.00% | 75.00% | 15.95107 |
+| gradual_cal_drift | M0_no_monitor | 609.43667 | 0 | 0/24 | — | 18.45833 | — | 0.00% | 47.55558 |
+| gradual_cal_drift | M1_diagnose_only | 601.10667 | 0 | 23/24 | 4.95652 | 5.08333 | 100.00% | 0.00% | 50.99439 |
+| gradual_cal_drift | M2_targeted_invalidate_only | 649.44333 | 0 | 23/24 | 4.95652 | 5.08333 | 100.00% | 0.00% | 12.78957 |
+| gradual_cal_drift | M3_full_wipe | 641.74667 | 0 | 23/24 | 4.95652 | 5.08333 | 96.30% | 70.83% | 14.11371 |
+| gradual_cal_drift | M4_targeted_repair | 645.93333 | 0 | 23/24 | 4.95652 | 5.08333 | 100.00% | 75.00% | 15.95107 |
+| gradual_cal_drift | G_11_mech_evsi | 651.36333 | 57 | 23/24 | 4.56522 | 4.70833 | 100.00% | 87.50% | 11.67366 |
+| hidden_policy_shift | F_01_bundle | 631.56333 | 0 | 22/24 | 5.95455 | 6.12500 | 100.00% | 91.67% | 25.83566 |
+| hidden_policy_shift | F_01_scan | 587.27000 | 0 | 15/24 | 7.20000 | 11.41667 | 100.00% | 62.50% | 23.07244 |
+| hidden_policy_shift | F_01_scan_laplacian | 583.36333 | 0 | 15/24 | 7.20000 | 11.41667 | 100.00% | 62.50% | 23.07182 |
+| hidden_policy_shift | F_01_inc_local | 642.07000 | 0 | 23/24 | 5.82609 | 5.91667 | 100.00% | 95.83% | 25.96449 |
+| hidden_policy_shift | F_01_inc_laplacian | 642.28000 | 0 | 23/24 | 5.60870 | 5.70833 | 100.00% | 95.83% | 26.91479 |
+| hidden_policy_shift | M0_no_monitor | 608.68000 | 0 | 0/24 | — | 18.45833 | — | 0.00% | 65.97281 |
+| hidden_policy_shift | M1_diagnose_only | 603.88000 | 0 | 23/24 | 5.60870 | 5.70833 | 100.00% | 0.00% | 65.97285 |
+| hidden_policy_shift | M2_targeted_invalidate_only | 635.15000 | 0 | 23/24 | 5.60870 | 5.70833 | 100.00% | 0.00% | 26.91479 |
+| hidden_policy_shift | M3_full_wipe | 631.86000 | 0 | 23/24 | 5.60870 | 5.70833 | 100.00% | 95.83% | 26.91479 |
+| hidden_policy_shift | M4_targeted_repair | 642.28000 | 0 | 23/24 | 5.60870 | 5.70833 | 100.00% | 95.83% | 26.91479 |
+| hidden_policy_shift | G_11_mech_evsi | 641.24000 | 48 | 22/24 | 5.40909 | 5.70833 | 100.00% | 91.67% | 28.30281 |
+
+### Interactions by regime
+
+| Regime and contrast | Mean ΔG | 95% t CI | 95% bootstrap CI | W/T/L | One-sided sign p |
+| --- | --- | --- | --- | --- | --- |
+| abrupt_cal_reversal M4_targeted_repair - M0_no_monitor | 2.09847 | [0.84433, 3.35261] | [1.00653, 3.27773] | 19/2/3 | 0.00042772 |
+| abrupt_cal_reversal M4_targeted_repair - M3_full_wipe | 0.25375 | [0.09978, 0.40772] | [0.11470, 0.40328] | 17/3/4 | 0.0035987 |
+| abrupt_cal_reversal M4_targeted_repair - F_01_inc_local | 0.04806 | [-0.28811, 0.38422] | [-0.18795, 0.39865] | 6/8/10 | 0.89494 |
+| abrupt_cal_reversal G_11_mech_evsi - F_01_inc_local | 0.31931 | [-0.08325, 0.72186] | [-0.01583, 0.73641] | 12/5/7 | 0.17964 |
+| abrupt_cal_reversal M4_targeted_repair - F_01_inc_laplacian | 0.00000 | [0.00000, 0.00000] | [0.00000, 0.00000] | 0/24/0 | 1 |
+| gradual_cal_drift M4_targeted_repair - M0_no_monitor | 1.54319 | [0.49883, 2.58756] | [0.62406, 2.53679] | 17/1/6 | 0.017345 |
+| gradual_cal_drift M4_targeted_repair - M3_full_wipe | 0.17444 | [-0.04274, 0.39163] | [-0.04300, 0.37118] | 16/3/5 | 0.013302 |
+| gradual_cal_drift M4_targeted_repair - F_01_inc_local | -0.02625 | [-0.12888, 0.07638] | [-0.12036, 0.06953] | 9/6/9 | 0.59274 |
+| gradual_cal_drift G_11_mech_evsi - F_01_inc_local | 0.18875 | [-0.05321, 0.43071] | [-0.01531, 0.42833] | 14/4/6 | 0.057659 |
+| gradual_cal_drift M4_targeted_repair - F_01_inc_laplacian | 0.00000 | [0.00000, 0.00000] | [0.00000, 0.00000] | 0/24/0 | 1 |
+| hidden_policy_shift M4_targeted_repair - M0_no_monitor | 1.42250 | [0.70518, 2.13982] | [0.80144, 2.11521] | 17/1/6 | 0.017345 |
+| hidden_policy_shift M4_targeted_repair - M3_full_wipe | 0.43417 | [0.18786, 0.68047] | [0.23877, 0.68740] | 22/1/1 | 2.861e-06 |
+| hidden_policy_shift M4_targeted_repair - F_01_inc_local | -0.01639 | [-0.04536, 0.01258] | [-0.04667, 0.00000] | 0/22/2 | 1 |
+| hidden_policy_shift G_11_mech_evsi - F_01_inc_local | -0.07097 | [-0.17658, 0.03464] | [-0.18403, 0.00000] | 0/21/3 | 1 |
+| hidden_policy_shift M4_targeted_repair - F_01_inc_laplacian | 0.00000 | [0.00000, 0.00000] | [0.00000, 0.00000] | 0/24/0 | 1 |
+
+### 24 coupled clean controls, 864 rounds
+
+| Arm | Alarm rounds | Alarm/round | Streams flagged | Alarm/stream | Repair rounds | Repair/round | Streams repaired | Repair/stream | 95% upper |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| F_01_bundle | 9 | 1.04% | 7 | 29.17% | 0 | 0.00% | 0 | 0.00% | 11.73% |
+| F_01_scan | 9 | 1.04% | 9 | 37.50% | 0 | 0.00% | 0 | 0.00% | 11.73% |
+| F_01_scan_laplacian | 8 | 0.93% | 8 | 33.33% | 0 | 0.00% | 0 | 0.00% | 11.73% |
+| F_01_inc_local | 9 | 1.04% | 7 | 29.17% | 0 | 0.00% | 0 | 0.00% | 11.73% |
+| F_01_inc_laplacian | 9 | 1.04% | 7 | 29.17% | 0 | 0.00% | 0 | 0.00% | 11.73% |
+| M0_no_monitor | 0 | 0.00% | 0 | 0.00% | 0 | 0.00% | 0 | 0.00% | 11.73% |
+| M1_diagnose_only | 9 | 1.04% | 7 | 29.17% | 0 | 0.00% | 0 | 0.00% | 11.73% |
+| M2_targeted_invalidate_only | 9 | 1.04% | 7 | 29.17% | 0 | 0.00% | 0 | 0.00% | 11.73% |
+| M3_full_wipe | 9 | 1.04% | 7 | 29.17% | 0 | 0.00% | 0 | 0.00% | 11.73% |
+| M4_targeted_repair | 9 | 1.04% | 7 | 29.17% | 0 | 0.00% | 0 | 0.00% | 11.73% |
+| G_11_mech_evsi | 22 | 2.55% | 12 | 50.00% | 0 | 0.00% | 0 | 0.00% | 11.73% |
+
+## Design and interpretation
+
+Each root unannounced/{matching}/{T}/{sigma} fixes the schedule, signed gains, installation offsets, onset, target draw, physics, channels and reference noise. The six matchings cross T of 24 or 48 with σ of 0.06 or 0.12. Each first half shuffles six observed cells, each second half three held-out cells. The three clean trajectories must agree exactly. The selected coordinate is an instrument for calibration and a family for policy. The clean fork leaves the latent intervention inactive. Onset is uniform from T/3 to 2T/3 inclusive. Reversal negates the gain immediately. Drift reaches its negative over six rounds. A policy shift reverses the first command. Only the announced fork supplies a validity notice at onset, before planning. All arms can then retire the affected calibration and buy a new one or switch to the other binary command mapping. The notice contains no slope. Hidden and clean rounds expose time, cell and remaining schedule, plus paid readings and the realized return.
+
+Scalar reads cost 0.03 and synthesis costs 0.06. The per-round limit is one reference pair and two channel reads. Restricted verification allows 9 + ceil(√T) checks per round. Generous verification is uncapped. The bundle caches per cell. Both local flat planners count future visits, with acquisition confined to the current cell. Laplacian planning also prices off-cell experiments. The raw scans recheck history. The incremental flat arms use a keyed policy cache and nine versioned GLS statistics without a dependency blanket. Every generous trajectory checks M4 payoff and repair parity with both Laplacian flat arms. Equal outcomes give no evidence of a payoff advantage over that comparator.
+
+M0 has no monitor. M1 pays for diagnosis alone. M2 retires the implicated source and permits ordinary reacquisition or a passive neutral command for unknown polarity. M3 wipes all sources before repair. M4 repairs the implicated source. Revocation changes epoch or policy generation immediately. The blanket blocks descendants while checks and admission resume under subsequent budgets. The matched experiment reserves M4’s diagnostic slots and replays its alarms, cells, diagnoses and proposals, including inconclusive checks. Each arm repays the same physical pair and controls its own recovery. M4 self-replay must reproduce all scores.
+
+The public CUSUM uses standardized return shortfall with SD floor 0.04, allowance 0.5 and limit 3.0. The channel envelope and independent reference cutoffs are 3.5 and 3.5 SD. The crossed cycle guard uses α = 0.01. Policy repair requires cumulative opposite-command odds above 300 and a corroborating return after re-decoding with the fresh pair. A deferred alarm gets the next reference slot unless superseded by revocation.
+
+Mechanism EVSI tracks stable, measurement, decision and structural states per cell. Each update retains 80% of the previous distribution and mixes in 20% of the prior (0.97, 0.012, 0.012, 0.006). Working likelihoods combine shortfall, public command likelihood, accumulated evidence, envelope and cycle consistency. The binary reference test uses a Gaussian null tail and assumed powers 0.8 for measurement change and 0.1 for structural discrepancy. A diagnostic unlocks recalibration and, with corroboration, policy reversal. Expected decision losses use the public mean regret of reversing the best command over remaining affected-scope visits. Positive EVSI after paying 0.06 triggers a request. An envelope violation can trigger before acting, when the current decision can still benefit. A confirmed repair also requires posterior mass above 0.5 on the proposed cause. These are working assumptions. The monitor thresholds use clean development data. The pre-action EVSI design was refined during benchmark development, so fault-stream comparisons are exploratory.
+
+The private scorer uses the first correct post-onset diagnosis. Before-action checks have boundary t, after-action checks t + 1. Misses contribute T − onset to restricted mean time. Attribution divides correct diagnoses by all conclusive diagnoses. Success requires the last installed target parameter to be correct at its first usable boundary (capped at T − 1), divided by all fault streams. Polarity must be reversed. A calibrated slope must match the sign of gain plus installation offset and be within 3√2 σ. Recurrence counts detected streams with a subsequent wrong flip on that target. A dash marks an empty denominator.
+
+Regret uses the same paid observations with only the faulty slope or command mapping corrected. The full window includes every affected visit from onset through T − 1, even after detection. Retention counts unaffected calibration cells and policy sources surviving each cut divided by those available just before it. Empty cuts retain all. Collateral divides unaffected removals by all removals, with zero for no removals. Repair spend includes diagnostics and first replacement purchases. Recovery utility starts at the first truth-valid installation.
+
+The interaction is (G_A − G_B) hidden minus (G_A − G_B) clean. Cost of hiddenness is G announced minus G hidden. Tables report mean stream totals, with G/T results also in JSON. W/T/L counts paired streams at tolerance 1e−12. Inference uses 24 independent root averages to account for shared controls. The t intervals and percentile bootstrap intervals use 95% coverage, with 4,096 whole-root resamples and seed 5059139. The unadjusted one-sided exact sign test favors positive effects, omits tied roots and returns 1 for all ties.
+
+Safety checks found 0 live LLM calls, 0 budget violations and 0 lost physical receipts.

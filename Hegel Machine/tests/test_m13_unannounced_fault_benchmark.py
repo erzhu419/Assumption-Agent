@@ -1,10 +1,13 @@
-"""Offline contract checks for unannounced M2a faults, matched arms and control streams."""
-from dataclasses import fields
-from itertools import product
+"""Offline contracts for coupled M2c worlds, public decisions and private scoring."""
+from collections import Counter
+from dataclasses import fields, replace
+import inspect
 import json
 import math
 
+import numpy as np
 import pytest
+from scipy.stats import binom, t as student
 
 import run_m13_unannounced_fault_benchmark as bench
 
@@ -12,180 +15,332 @@ import run_m13_unannounced_fault_benchmark as bench
 @pytest.fixture(scope="module")
 def data():
     result = bench.run_benchmark()
-    assert result["safety"] == {"llm_calls": 0, "budget_violations": 0}
-    assert len(result["paired_streams"]) == 192
+    assert result["safety"] == {"llm_calls": 0, "budget_violations": 0, "lost_receipts": 0}
     return result
 
 
-def test_unannounced_faults_expose_zero_notice_and_nonzero_detection_lag(data):
+def run(spec, arm=bench.M4, budget="restricted", cap="default"):
+    agent = bench.Controller(spec.design, arm, budget)
+    if cap != "default":
+        agent.cap = cap
+    return bench.execute(bench.World(spec), agent)
+
+
+def test_public_view_and_three_way_coupling():
     assert [f.name for f in fields(bench.PublicRoundView)] == ["t", "cell", "schedule_remaining"]
-    worlds = {spec.key: bench.World(spec) for spec in bench.streams()}
-    assert len({w.fingerprint for w in worlds.values()}) == len(worlds) == 96
-    for matching, horizon, sigma in product(range(6), (24, 48), (.06, .12)):
-        clean = worlds[bench.Stream(matching, horizon, sigma, bench.CONTROL).key]
-        assert clean.onset is clean.target is None
-        assert set(clean.cells[:horizon // 2]) == set(clean.spec.design.observed)
-        assert set(clean.cells[horizon // 2:]) == set(clean.spec.design.targets)
-        for regime in bench.REGIMES:
-            world = worlds[bench.Stream(matching, horizon, sigma, regime).key]
-            assert horizon // 3 <= world.onset <= 2 * horizon // 3
-            assert all(world.view(t) == clean.view(t) for t in range(horizon))
-            for i, g in world.gains.items():
-                assert world.gain(world.onset - 1, i) == g
-                if i != world.target:
-                    assert world.gain(horizon - 1, i) == g
-                elif regime == "abrupt_cal_reversal":
-                    assert world.gain(world.onset, i) == -g
-                else:
-                    for k in range(bench.DRIFT_ROUNDS):
-                        expected = g - 2 * g * (k + 1) / bench.DRIFT_ROUNDS
-                        assert world.gain(world.onset + k, i) == pytest.approx(expected)
+    assert len(bench.streams()) == 72
+    for spec in bench.streams():
+        assert spec.root_key == f"unannounced/{spec.matching}/{spec.T}/{spec.sigma}"
+        clean, hidden, announced = worlds = [
+            bench.World(replace(spec, variant=v)) for v in bench.FORKS]
+        for key in ("cells", "gains", "install", "onset", "target", "physics_seeds",
+                    "channel_seeds", "reference_seeds", "fingerprint"):
+            assert getattr(clean, key) == getattr(hidden, key) == getattr(announced, key)
+        assert spec.T // 3 <= hidden.onset <= 2 * spec.T // 3
+        assert set(hidden.cells[:spec.T // 2]) == set(spec.design.observed)
+        assert set(hidden.cells[spec.T // 2:]) == set(spec.design.targets)
+        for t, cell in enumerate(hidden.cells):
+            assert clean.view(t) == hidden.view(t) == announced.view(t)
+            assert clean.notice(t) is hidden.notice(t) is None
+            expected = bench.ValidityNotice(hidden.kind, hidden.target) if t == hidden.onset else None
+            assert announced.notice(t) == expected
+            assert not clean.affected(t, cell)
+            for i, gain in clean.gains.items():
+                assert clean.gain(t, i) == gain
+                factor = 1.
+                if t >= hidden.onset and i == hidden.target:
+                    drift = min(1., (t + 1 - hidden.onset) / bench.DRIFT_ROUNDS)
+                    factor = 1 - 2 * drift if spec.regime == "gradual_cal_drift" else -1.
+                assert hidden.gain(t, i) == announced.gain(t, i) == pytest.approx(gain * factor)
 
-    # Extra reads cannot perturb the physical reset, process shocks or other reference addresses.
-    world = next(iter(worlds.values()))
-    for t, cell in enumerate(world.cells):
-        read, act = world.episode(t)
-        other_read, other_act = world.episode(t)
-        reference = world.reference(t, cell, 1)
-        reference(0.)
-        reference(1.)
-        assert read(0) == other_read(0)
-        read(1)
-        assert act(t % 3) == other_act(t % 3)
-        with pytest.raises(RuntimeError):
-            act(0)
-
-    for row in data["paired_streams"]:
-        w = worlds[row["stream"]]
-        assert row["world"] == w.fingerprint
-        for a in row["arms"].values():
-            lag = a["time_to_detect_fault"]
-            if lag is not None:
-                assert lag > 0 and w.onset + lag == a["repairs"][0]["boundary"]
-            stop = w.onset + lag if lag else w.spec.T
-            assert a["downstream_affected_before_detect"] == sum(
-                w.affected(t, w.cells[t]) for t in range(stop))
-    for group in data["primary"].values():
-        for regime in bench.REGIMES:
-            a = group["by_regime"][regime]["arms"]["G_11"]
-            assert a["detection_rate"] > .75 and 0 < a["mean_detection_lag"] < 10
+        # Compare realized randomness as well as addresses, including an extra reference.
+        for t in (hidden.onset - 1, hidden.onset, spec.T - 1):
+            cell = hidden.cells[t]
+            draws = []
+            for w in worlds:
+                read, act = w.episode(t)
+                ref = w.reference(t, cell)
+                if w is hidden:
+                    w.reference(t, cell, 1)(0.)
+                draws.append((read(0), read(1), ref(0.), ref(1.), act(0)))
+                with pytest.raises(RuntimeError):
+                    act(0)
+            assert draws[1] == draws[2]
+            if not hidden.affected(t, cell):
+                assert draws[0] == draws[1]
+            else:
+                assert draws[1][3] - draws[0][3] == pytest.approx(
+                    hidden.gain(t, cell[0]) - clean.gain(t, cell[0]))
 
 
-def test_online_detector_distinguishes_calibration_fault_from_policy_shift(data):
-    for row in data["paired_streams"]:
-        for arm, a in row["arms"].items():
-            assert a["incorrect_repairs"] == 0
-            for check in a["diagnostics"]:
-                assert check["t"] - check["alarm_t"] in (0, 1)
-                if check["decision"]:
-                    assert check["decision"] == row["kind"] and row["target"] in check["cell"]
-                    mean, v = check["old"]
-                    fresh, variance = check["fresh"]
-                    z = abs(mean - fresh) / math.sqrt(v + variance)
-                    assert z == pytest.approx(check["slope_z"])
-                    assert (z > bench.REFERENCE_Z) == (row["kind"] == "calibration")
-            if arm != "G_11_full_wipe":
-                assert all(tuple(key[:2]) == (row["kind"], row["target"])
-                           for repair in a["repairs"] for key in repair["removed"])
+def test_local_forward_planning_and_independent_flat_index(monkeypatch):
+    calls = []
+    original = bench.Controller.plan
 
-    # Inspect real blanket eligibility and independent paid receipts on an example of each cause.
-    for regime in bench.REGIMES:
-        row = next(r for r in data["paired_streams"] if r["regime"] == regime
-                   and r["arms"]["G_11"]["detections"])
-        spec = bench.Stream(row["matching"], row["T"], row["sigma"], regime)
-        agent = bench.execute(bench.World(spec), bench.Controller(spec.design, "G_11", "restricted"))
-        graph = agent.graph
-        assert graph.incremental and graph.blanket is not None
-        for i, version in graph.epochs.items():
-            node = graph.instrument_node(i, 1)
-            assert graph.blanket.is_eligible(node, {node: True}) == (i != row["target"])
-            assert (version > 1) == (i == row["target"])
-        assert {f for f, flipped in agent.polarity.items() if flipped} == (
-            {row["target"]} if row["kind"] == "policy" else set())
-        assert all(obs.version == graph.epochs[i] for (i, _), obs in graph.live.items())
-        events = {e.event_id: e for e in agent.meter.credit.events}
-        for check in agent.diagnostics:
-            receipts = [r for r in agent.meter.trials.independent_trials if r.trial_id == check["unit"]]
-            assert len(receipts) == 2
-            assert all(r.protocol_id == "reference" and events[r.receipt_id].c_probe == .03
-                       for r in receipts)
+    def plan(self, t, cell, estimate, *, fallback=False):
+        calls.append((self.arm, t, fallback))
+        return original(self, t, cell, estimate, fallback=fallback)
+
+    monkeypatch.setattr(bench.Controller, "plan", plan)
+    spec = bench.Stream(0, 48, .12, bench.REGIMES[0], "clean")
+    for arm in ("F_01_scan", bench.LOCAL):
+        a = run(spec, arm, "generous")
+        assert not a.laplacian
+        assert all(r["edge"] in (None, c) for c, r in zip(a.cells, a.log))
+        assert (arm, 0, False) in calls and not any(fallback for _, _, fallback in calls)
+    for arm in (bench.LOCAL, bench.LAP):
+        a = run(spec, arm)
+        assert a.keyed and a.index and a.graph.incremental and a.graph.blanket is None
+        assert a.laplacian == (arm == bench.LAP)
+        assert 0 < len(a.graph.live) <= 9
+        assert all(obs.version == a.graph.epochs[i] for (i, _), obs in a.graph.live.items())
+        assert a.finish()["archive_scans"] == 0
+
+
+@pytest.mark.parametrize("cap", [0, 1, 2, 4, 8, 12, 16, None])
+def test_cap_grid_preserves_every_paid_scalar(cap):
+    spec = bench.Stream(0, 24, .06, "abrupt_cal_reversal")
+    for arm in bench.ARMS:
+        a = run(spec, arm, cap=cap)
+        result = a.finish()
+        assert len(a.log) == spec.T and result["lost_receipts"] == result["budget_violations"] == 0
+        assert all(r["reads"] <= 4 and (cap is None or r["ops"] <= cap) for r in a.log)
+        receipts = a.meter.trials.independent_trials
+        paid = {e.event_id for e in a.meter.credit.events if e.exploratory}
+        assert {r.receipt_id for r in receipts} == paid
+        assert len(receipts) == len(paid) == sum(r["reads"] for r in a.log)
+        assert result["C"] == pytest.approx(len(paid) * a.price + result["syntheses"] * bench.m2a.SYNTHESIS)
+        assert result["G"] == result["U"] - result["C"]
+        for check in a.diagnostics:
+            pair = [r for r in receipts if r.trial_id == check["unit"]]
+            assert len(pair) == 2 and all(r.protocol_id == "reference" for r in pair)
             assert check["fresh"][0] == pytest.approx(
-                receipts[1].raw_telemetry["reference"] - receipts[0].raw_telemetry["reference"])
+                pair[1].raw_telemetry["reference"] - pair[0].raw_telemetry["reference"])
 
 
-def test_selective_quarantine_beats_no_quarantine_and_full_wipe(data):
-    for group in data["primary"].values():
-        arms = group["arms"]
-        full, stale, wipe = (arms[k] for k in ("G_11", "G_11_no_quarantine", "G_11_full_wipe"))
-        assert stale["alarms"] == stale["detections"] == stale["repair_cost"] == 0
-        assert stale["mean_detection_lag"] is stale["post_repair_recovery_utility"] is None
-        for key in ("downstream_affected_before_detect", "cumulative_stale_belief_regret"):
-            assert 0 < full[key] == wipe[key] < stale[key]
-        assert full["collateral_invalidation_rate"] == 0 < wipe["collateral_invalidation_rate"]
-        assert 0 < full["repair_cost"] < wipe["repair_cost"]
-        assert full["recovery_rounds"] == wipe["recovery_rounds"] > 0
-        assert full["post_repair_recovery_utility"] > wipe["post_repair_recovery_utility"]
-        for arm in ("G_11_no_quarantine", "G_11_full_wipe"):
-            effect = group["paired"][arm]["G"]
-            assert effect["t_ci95"][0] > 0 and effect["sign_p_two"] < .05
-
-
-def test_unannounced_generous_parity_and_restricted_budget_dominance(data):
-    scan = "F_01_scan_laplacian"
-    for row in data["paired_streams"]:
-        arms = row["arms"]
-        assert set(arms) == set(bench.ARMS)
-        for a in arms.values():
-            assert a["G"] == a["U"] - a["C"]
-            assert a["C"] == pytest.approx(.03 * a["N_read"] + .06 * a["syntheses"])
-            assert a["repair_cost"] <= a["C"]
-            if row["budget"] == "restricted":
-                assert a["max_ops"] <= 9 + math.ceil(math.sqrt(row["T"]))
-        if row["budget"] == "generous":
-            for metric in ("U", "C", "G", "repairs", "time_to_detect_fault"):
-                assert arms["G_11"][metric] == arms[scan][metric]
-    generous = data["primary"]["generous"]
-    assert generous["paired"][scan]["G"]["ties"] == 72
-    for k in ("verification_ops", "matrix_rebuilds"):
-        assert generous["arms"]["G_11"][k] < generous["arms"][scan][k]
-    restricted = data["primary"]["restricted"]
-    assert restricted["arms"]["G_11"]["fail_closed"] == 0 < restricted["arms"][scan]["fail_closed"]
-    for arm in ("F_01_bundle", "F_01_scan", scan):
-        effects = restricted["paired"][arm]
-        assert effects["G"]["bootstrap_ci95"][0] > 0 and effects["C"]["mean"] < 0
-        for k, effect in effects.items():
-            deltas = [(r["arms"]["G_11"][k] - r["arms"][arm][k]) / r["T"]
-                      for r in data["paired_streams"]
-                      if r["budget"] == "restricted" and r["regime"] != bench.CONTROL]
-            assert effect["mean"] == pytest.approx(math.fsum(deltas) / 72)
-            assert effect["wins"] + effect["ties"] + effect["losses"] == 72
-
-    # A paid repair can exhaust the last check after action. Admit it on the next budget.
-    spec = bench.Stream(2, 24, .06, "abrupt_cal_reversal")
+def test_cap_two_revokes_before_any_deferred_install():
+    spec = bench.Stream(0, 24, .06, "abrupt_cal_reversal")
     world = bench.World(spec)
-    agent = bench.execute(world, bench.Controller(spec.design, "F_01_scan", "restricted"))
-    assert agent.work["deferred_installs"] == 1 and agent.pending_install is None
-    unit = agent.diagnostics[0]["unit"]
-    assert sum(unit in obs.measurement_unit_ids for obs in agent.graph._archive) == 1
-    assert sum(r.trial_id == unit for r in agent.meter.trials.receipts) == 2
-    for cell, step in zip(world.cells, agent.log, strict=True):
-        if step["failed"]:
-            assert step["ops"] == agent.cap
-            assert not step["raw"] or (step["edge"] == cell and step["reads"] >= 3)
+    a = bench.Controller(spec.design, bench.M4, "restricted")
+    a.cap = 2
+    graph = a.graph
+    for t in range(spec.T):
+        read, act = world.episode(t)
+        a.run_round(world.view(t), read, lambda cell: world.reference(t, cell), act)
+        if a.pending_install:
+            obs, event, version = a.pending_install[0]
+            assert version == graph.epochs[world.target] == 2
+            node = graph.instrument_node(world.target, 1)
+            assert not graph.blanket.is_eligible(node, {node: True})
+            assert all(i != world.target for i, _ in graph.live)
+            assert event["theta_installed"] is event["t_installed"] is None
+            assert event["t_diagnosed"] == t
+            assert obs.measurement_unit_ids == (a.diagnostics[0]["unit"],)
+            assert len([r for r in a.meter.trials.receipts if r.trial_id == obs.measurement_unit_ids[0]]) == 2
+    assert a.finish()["deferred_installs"] == 1
+    assert not (a.pending_install or a.pending_checks or a.pending_revocations)
+    assert a.repairs[0]["theta_installed"] == a.diagnostics[0]["fresh"][0]
+    assert sum(a.diagnostics[0]["unit"] in r.measurement_unit_ids for r in graph._archive) == 1
+    assert all(obs.version == graph.epochs[i] for (i, _), obs in graph.live.items())
 
 
-def test_unannounced_benchmark_determinism_and_low_false_alarm_rate(data):
-    payload = bench.serialize(data)
-    assert payload == bench.serialize(json.loads(payload))
-    for budget, controls in data["controls"].items():
-        assert controls["streams"] == 24 and controls["opportunities"] == 864
-        assert data["primary"][budget]["streams"] == 72
-        for a in controls["arms"].values():
-            assert a["false_alarm_rate"] == a["alarms"] / 864 < .05
-            assert a["false_alarms_per_stream"] == a["alarms"] / 24
-            assert a["repairs"] == 0
-            assert a["unnecessary_repair_cost"] == pytest.approx(.06 * a["diagnostic_pairs"])
-        spec = bench.Stream(1, 24, .06, "gradual_cal_drift")
-        original = next(r for r in data["paired_streams"] if r["stream"] == spec.key
-                        and r["budget"] == budget)
-        assert bench.serialize(bench.run_stream(spec, budget)) == bench.serialize(original)
+def test_mechanism_pays_only_for_positive_evsi(monkeypatch):
+    spec = bench.Stream(0, 24, .06, "abrupt_cal_reversal")
+    a = run(spec, bench.EVSI)
+    monitor = a.monitor
+    assert tuple(bench.MECHANISM_HYPOTHESES) == (
+        "stable", "measurement_change", "decision_change", "structural_discrepancy")
+    assert all(isinstance(f, bench.MechanismUncertaintyFilter) for f in monitor.filters.values())
+    assert set(monitor.filters) <= set(a.cells)
+    assert a.finish()["diagnostic_evsi_triggers"] > 0 and a.diagnostics
+    for d in a.diagnostics:
+        assert d["evsi"] > 0
+        assert sum(d["pi"].values()) == pytest.approx(1.)
+        if d["decision"]:
+            cause = "measurement_change" if d["decision"] == "calibration" else "decision_change"
+            assert d["pi"][cause] > .5
+    monitor_source = inspect.getsource(bench.MechanismMonitor)
+    assert not any(key in monitor_source for key in (
+        "World", "world.", "spec.", "onset", "regime", ".gains", ".target", "DRIFT_ROUNDS"))
+    offers = []
+
+    def prohibit(self, distributions, losses, cost):
+        offers.append((self.pi, cost))
+        return -cost
+
+    monkeypatch.setattr(bench.MechanismUncertaintyFilter, "diagnostic_evsi", prohibit)
+    blocked = run(spec, bench.EVSI)
+    assert offers and all(cost == 2 * blocked.price for _, cost in offers)
+    assert not blocked.diagnostics and not blocked.repairs
+    assert blocked.finish()["diagnostic_evsi_triggers"] == 0
+
+
+def test_ablation_and_exact_matched_replay(data):
+    assert len(set(bench.ARMS)) == 11
+    for budget in bench.BUDGETS:
+        group = data["primary"][budget]
+        assert (group["streams"], group["opportunities"]) == (72, 2592)
+        arms = group["arms"]
+        m0, m1, m2, m3, m4 = [arms[k] for k in bench.ABLATIONS]
+        assert m0["alarms"] == m0["diagnostic_pairs"] == m0["installations"] == 0
+        assert m1["diagnostic_pairs"] > 0 and m1["detections"] > 0
+        assert m1["repair_cost"] == pytest.approx(.06 * m1["diagnostic_pairs"])
+        assert m1["invalidations"] == m1["installations"] == 0
+        assert m2["invalidations"] > 0 and m2["installations"] == 0
+        assert m3["installations"] and m4["installations"]
+        assert m3["unaffected_capability_retention"] < m4["unaffected_capability_retention"]
+        assert m3["collateral_invalidation_rate"] > m4["collateral_invalidation_rate"]
+        assert m4["full_window_stale_regret"] < m0["full_window_stale_regret"]
+        replay = data["matched_replay"][budget]["arms"]
+        assert replay[bench.M4] == m4
+        for k in ("alarms", "diagnostic_pairs", "diagnoses", "detections", "conditional_detection_lag"):
+            assert all(a[k] == m4[k] for a in replay.values())
+        for a in arms.values():
+            assert a["full_window_stale_regret"] >= a["pre_detection_stale_regret"]
+            assert a["G"] == pytest.approx(a["U"] - a["C"])
+        for arm in (bench.M4, bench.EVSI):
+            assert arms[arm]["detection_rate"] >= .90
+            assert arms[arm]["successful_installation_rate"] <= arms[arm]["detection_rate"]
+        assert all(x["arms"][bench.EVSI]["diagnostic_evsi_triggers"] > 0
+                   for x in group["by_regime"].values())
+    for regime in bench.REGIMES:
+        spec = bench.Stream(1, 48, .12, regime)
+        reference = run(spec)
+        for arm in bench.REPLAY:
+            a = bench.execute(bench.World(spec), bench.Controller(spec.design, arm, "restricted"),
+                              reference.trace)
+            assert a.trace == reference.trace and a.diagnostics == reference.diagnostics
+            assert a.finish()["lost_receipts"] == 0
+
+
+def test_private_scoring_rejects_flip_back_counts_late_regret_and_censors_misses():
+    spec = next(s for s in bench.streams() if s.regime == "hidden_policy_shift" and s.T == 48)
+    w = bench.World(spec)
+    agent = run(spec, bench.M0)
+    missed = bench.score(w, agent)
+    assert missed["detections"] == 0 and missed["time_to_detect_fault"] is None
+    assert missed["restricted_mean_detection_time"] == spec.T - w.onset
+    visits = [t for t, cell in enumerate(w.cells) if w.affected(t, cell)]
+    assert len(visits) >= 3
+    assert missed["affected_visits"] == len(visits)
+    for t in visits:
+        # Use the wrong command for this posterior, even after a putative detection.
+        q = bench.m2a.control(w.cells[t][1])[1][:, ::-1]
+        agent.log[t]["action"] = int(np.argmin(agent.log[t]["posterior"] @ q))
+    for t, installed in zip(visits[:2], (True, False)):
+        agent.work["alarms"] += 1
+        agent.diagnostics.append(dict(t=t, boundary=t + 1, decision=w.kind, cell=w.cells[t]))
+        agent.repairs.append(dict(theta_before=not installed, theta_proposed=installed,
+                                  theta_installed=installed, t_diagnosed=t, t_installed=t + 1,
+                                  kind=w.kind, target=w.target, boundary=t + 1, cell=w.cells[t],
+                                  removed=[], available=[], retained=[]))
+        result = bench.score(w, agent)
+        assert result["successful_installations"] == int(installed)
+    assert result["recurrences"] == result["incorrect_repairs"] == 1
+    assert result["time_to_detect_fault"] == visits[0] + 1 - w.onset
+    assert result["full_window_stale_regret"] > result["pre_detection_stale_regret"]
+    assert result["full_window_stale_regret"] == pytest.approx(
+        math.fsum(bench.stale_regret(w, t, agent.log[t]) for t in visits))
+
+    spec = bench.streams()[0]
+    w = bench.World(spec)
+    e = run(spec).repairs[0]
+    assert bench.valid_install(w, e)
+    for bad in (-e["theta_installed"], 10 * e["theta_installed"], None):
+        assert not bench.valid_install(w, dict(e, theta_installed=bad))
+
+
+def test_coupled_did_with_root_level_inference_and_generous_parity(data):
+    for budget, group in data["primary"].items():
+        rows = data["paired_streams"][budget]
+        assert len(rows) == 72 and len({r["root"] for r in rows}) == 24
+        assert len(group["fault_did"]) == 5
+        for row in rows:
+            arms = row["arms"]
+            if budget == "generous":
+                for arm in (bench.LAP, "F_01_scan_laplacian"):
+                    for k in ("G", "clean_G", "announced_G", "lag", "success"):
+                        assert arms[bench.M4][k] == arms[arm][k]
+                    assert row["repairs"][bench.M4] == row["repairs"][arm]
+                assert arms["F_01_scan"]["G"] == arms[bench.LOCAL]["G"]
+            else:
+                assert all(a["max_ops"] <= 9 + math.ceil(math.sqrt(row["T"])) for a in arms.values())
+            assert row["replay_G"][bench.M4] == arms[bench.M4]["G"]
+            assert all(t in row["alarm_times"] and diagnosed - t in (0, 1)
+                       for t, diagnosed, _, _ in row["diagnoses"])
+        for a, b in bench.CONTRASTS:
+            effect = group["fault_did"][f"{a} - {b}"]["G"]
+            ds = [(r["arms"][a]["G"] - r["arms"][b]["G"])
+                  - (r["arms"][a]["clean_G"] - r["arms"][b]["clean_G"]) for r in rows]
+            assert effect["mean"] == pytest.approx(math.fsum(ds) / 72)
+            assert effect["wins"] == sum(d > 1e-12 for d in ds)
+            assert effect["losses"] == sum(d < -1e-12 for d in ds)
+            assert effect["wins"] + effect["losses"] + effect["ties"] == 72
+            clusters = np.array(ds).reshape(24, 3).mean(axis=1)
+            width = student.ppf(.975, 23) * clusters.std(ddof=1) / math.sqrt(24)
+            assert effect["t_ci95"] == pytest.approx([clusters.mean() - width, clusters.mean() + width])
+            assert effect["bootstrap_ci95"][0] <= effect["bootstrap_ci95"][1]
+            assert 0 <= effect["sign_p_one"] <= 1
+        for arm, effect in group["cost_of_hiddenness"].items():
+            assert effect["G"]["mean"] == pytest.approx(math.fsum(
+                r["arms"][arm]["announced_G"] - r["arms"][arm]["G"] for r in rows) / 72)
+    assert data["primary"]["generous"]["arms"]["F_01_scan"]["verification_ops"] > (
+        data["primary"]["generous"]["arms"][bench.LOCAL]["verification_ops"])
+    assert data["primary"]["restricted"]["arms"]["F_01_scan"]["fail_closed"] > 0
+
+
+def test_clean_calibration_streams_and_exact_upper_bound(data):
+    specs = bench.clean_streams()
+    assert [s.root_key for s in specs] == [f"clean_cal/{j}" for j in range(300)]
+    strata = Counter((s.matching, s.sigma) for s in specs)
+    assert len(strata) == 12 and set(strata.values()) == {25}
+    assert all(s.T == 36 and s.variant == "clean" for s in specs)
+    calibration = data["clean_calibration"]
+    assert (calibration["streams"], calibration["opportunities"]) == (300, 10800)
+    assert set(calibration["arms"]) == {bench.M4, bench.EVSI}
+    for group in [*data["controls"].values(), calibration]:
+        n, rounds = group["streams"], group["opportunities"]
+        assert (n, rounds) in ((24, 864), (300, 10800))
+        for a in group["arms"].values():
+            k = a["false_repair_streams"]
+            assert a["stream_false_repair_rate"] == k / n
+            assert a["round_false_repair_rate"] == a["installations"] / rounds
+            assert a["stream_false_alarm_rate"] == a["false_alarm_streams"] / n
+            assert a["round_false_alarm_rate"] == a["alarms"] / rounds
+            assert binom.cdf(k, n, a["false_repair_upper95"]) == pytest.approx(.05)
+            if group is calibration:
+                assert k / n <= .02
+
+
+def test_fresh_run_is_byte_identical_to_committed_evidence(data):
+    # The fixture performs an independent complete run, including all 300 stress worlds.
+    payload = bench.serialize(data).encode()
+    assert len(payload) < 2_000_000 and payload == bench.serialize(json.loads(payload)).encode()
+    directory = bench.DEFAULT_DIR
+    assert payload == (directory / f"{bench.STEM}_summary.json").read_bytes()
+    assert bench.report(data) == (directory / f"{bench.STEM}_report.md").read_text(encoding="utf-8")
+
+
+def test_policy_revocation_survives_multi_round_wipe():
+    spec = bench.Stream(0, 48, .06, "hidden_policy_shift")
+    w = bench.World(spec)
+    a = bench.Controller(spec.design, bench.M3, "restricted")
+    a.cap = 2
+    suspended = []
+    for t in range(spec.T):
+        old = [r for r in a.index.values() if r.cell[1] == w.target]
+        read, act = w.episode(t)
+        a.run_round(w.view(t), read, lambda cell: w.reference(t, cell), act)
+        if a.pending_install:
+            if not suspended:
+                key = f"policy/{old[0].policy.built}"
+            assert not a.graph.blanket.is_eligible(key, {key: True})
+            assert a.polarity[w.target] is None
+            assert all(r.cell[1] != w.target for r in a.index.values())
+            if suspended and w.target in w.cells[t]:
+                assert a.log[t]["action"] == 1
+            suspended.append(t)
+    assert len(suspended) > 1 and a.polarity[w.target] is True
+    assert a.repairs[0]["t_installed"] == suspended[-1] + 1
+    assert a.finish()["deferred_installs"] == 1
+    assert not (a.pending_checks or a.pending_revocations or a.pending_install)
