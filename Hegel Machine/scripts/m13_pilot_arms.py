@@ -16,6 +16,7 @@ from hegel_machine.cognition.m13_contracts import (
 from hegel_machine.cognition.m13_credit import (
     AssetKey, EconomicEntry, M13CreditLedger, Payoff, StructuralBits, compute_four_world_attribution,
 )
+from hegel_machine.cognition.m13_policy_fit import EmpiricalPolicyFitter, TransitionRecord
 from hegel_machine.cognition.m13_transport import (
     Binding, M13DependencyBlanket, M13TransportRegistry, ResponseSignature,
 )
@@ -106,6 +107,8 @@ class Record:
     utility: float
     reads: int
     usable: bool
+    transitions: tuple[TransitionRecord, ...] = ()
+    fitted_policy: PolicyContract | None = None
 
     def digest(self, index):
         """Expose callable references to paid fits and decoders, never their internals."""
@@ -243,6 +246,14 @@ class Graph:
     verified: dict = field(default_factory=dict)
     policies: dict = field(default_factory=dict)
 
+    def link_trial(self, program, trial):
+        """A calibration owns observations of a policy, never the policy itself."""
+        node = f"evidence/{trial}"
+        self.blanket.add_dependency(f"control/{program.policy.environment_family}", node)
+        self.blanket.add_dependency(program.policy.policy_id, node)
+        if program.decoder:
+            self.blanket.add_dependency(_node(_calibration(program)), node)
+
     def retain(self, program, credit, step, build_cost):
         policy = program.policy
         control = policy.environment_family
@@ -274,7 +285,7 @@ class Graph:
     def quarantine(self, program, credit, step):
         key = _calibration(program)
         before = self.verified
-        self.verified = self.blanket.reverify({_node(key)}, before, lambda _: False)
+        self.verified = self.blanket.quarantine(_node(key), before)
         if key in credit.structure:
             credit.retention(key, t=step, valid=False)
         return sorted(k for k, ok in before.items() if ok and not self.verified[k])
@@ -353,6 +364,19 @@ class Agent:
         self.credit = M13CreditLedger()
         self.trials = IndependentTrialLedger()
 
+    def _records(self, pair):
+        handle, control = pair
+        return [r for r in self.archive if r.control == control
+                and (self.graph is not None or r.handle == handle)]
+
+    def clean_transitions(self, pair, pending=()):
+        """Include only completed, verified episodes in this evidence pool."""
+        live = self.graph.blanket.live_dependents(f"control/{pair[1]}") if self.graph else None
+        rows = [row for r in self._records(pair) if r.usable for row in r.transitions]
+        rows.extend(r for r in pending if (r.instrument_handle, r.control_sig) == pair)
+        return tuple(r for r in rows if not r.quarantined
+                     and (live is None or f"evidence/{r.trial_id}" in live))
+
     def choose(self, pair, bridge: Bridge, result, *, delete_edge):
         handle, control = pair
         for record in reversed(self.archive):
@@ -429,7 +453,8 @@ class Agent:
             stale = (record.program.binding().key() in result["invalidated"]
                      if self.graph else record.handle == handle)
             if stale:
-                self.archive[i] = replace(record, usable=False)
+                masked = tuple(replace(r, quarantined=True) for r in record.transitions)
+                self.archive[i] = replace(record, usable=False, transitions=masked)
         return program.calibrated(response, decoder.version + 1)
 
     def run_round(self, pair, world, bridge, key, *, delete_edge=False):
@@ -442,6 +467,17 @@ class Agent:
         program = self.choose(pair, bridge, result, delete_edge=delete_edge)
         bound_decoder = program.decoder if result["edge_id"] else None
         result["policy_id"] = program.policy.policy_id
+        fitter = EmpiricalPolicyFitter()
+        history = self._records(pair)
+        cold = not history
+        # Keep the transport contract stable. Version its empirical snapshots
+        # independently so a refit cannot evict unrelated instrument bindings.
+        prior = program.policy
+        version = max((r.fitted_policy.version for r in history if r.fitted_policy
+                       and r.fitted_policy.policy_id == prior.policy_id), default=prior.version)
+        prior = replace(prior, version=version)
+        transitions = []
+        result.update(contrast_probe=None, overrides=[], evidence_counts=[])
         check = "initial" if program.decoder and not program.response else None
         confirmed = False
         for episode in range(EPISODES):
@@ -453,6 +489,7 @@ class Agent:
             z = variance = 0.0
             actions = []
             rewards = []
+            observations = []
             reference_check = check
             if program.decoder:
                 if check:
@@ -471,17 +508,36 @@ class Agent:
                     result["status"] = "invalid_decoder"
                     program = _fallback(control)
 
+            calibration = program.decoder.version if program.decoder else 0
+            latent = z if program.decoder else None
+            # A repair at this opening also revokes the previous episode in
+            # the current round, before it can enter the next posterior.
+            if result["repairs"] and program.decoder:
+                transitions = [replace(r, quarantined=True) if r.calibration_version != calibration
+                               else r for r in transitions]
+            evidence = self.clean_transitions(pair, transitions)
+            result["evidence_counts"].append(len(evidence))
+            if result["status"] == "ok":
+                fitted = fitter.update_policy_parameters(prior, evidence)
             consistent = None
             for step in range(HORIZON):
-                try:
-                    scores = program.policy.action_scores(view, {"balance": z}, {"balance": variance})
-                    action = int(scores["1"] > scores["0"])
-                    if bound_decoder and program.decoder == bound_decoder:
-                        result["edge_actions"] += 1
-                except (KeyError, ArithmeticError, ValueError):
-                    result["status"] = "invalid_policy"
-                    program = _fallback(control)
-                    action = 0
+                action = 0
+                if result["status"] == "ok":
+                    try:
+                        scores = fitted.action_scores(view, {"balance": z}, {"balance": variance})
+                    except (KeyError, ArithmeticError, ValueError):
+                        result["status"] = "invalid_policy"
+                        program = _fallback(control)
+                    else:
+                        probed = fitter.probe_used
+                        action = fitter.select_action(scores, view, latent, allow_probe=cold and episode > 0)
+                        if fitter.probe_used != probed:
+                            result["contrast_probe"] = [episode, step]
+                        elif action != int(scores["1"] > scores["0"]):
+                            result["overrides"].append([episode, step])
+                        if bound_decoder and program.decoder == bound_decoder:
+                            result["edge_actions"] += 1
+                observations.append(view)
                 public, payoff, done = env.step(action)
                 reward = float(payoff)
                 actions.append(action)
@@ -503,6 +559,14 @@ class Agent:
                             check = "ambiguous"
             if not done:
                 raise RuntimeError("Unexpected horizon")
+            if result["status"] == "ok":
+                if self.graph:
+                    self.graph.link_trial(program, trial)
+                transitions.extend(TransitionRecord(
+                    trial, handle, calibration, control, t, state["total"], state["previous"],
+                    state["reward"], latent, actions[t], rewards[t], fsum(rewards[t:]),
+                    quarantined=consistent is False,
+                ) for t, state in enumerate(observations))
             self.credit.record(EconomicEntry(trial, trial, utility=fsum(rewards)))
             result["episodes"].append(dict(actions=actions, U=fsum(rewards),
                                            N_read=int(instrument.cost / READ_COST),
@@ -516,11 +580,16 @@ class Agent:
         if not isclose(cost, calls * CALL_COST + reads * float(READ_COST)):
             raise RuntimeError("Unmetered action")
         usable = result["status"] == "ok" and check is None
+        snapshot = None
         if usable:
             program = program.validated()
+            snapshot = fitter.update_policy_parameters(replace(prior, lifecycle=VALIDATED),
+                                                       self.clean_transitions(pair, transitions))
+            result["policy_fit"] = dict(version=snapshot.version, parameters=dict(snapshot.parameters))
             if self.graph:
                 self.graph.retain(program, self.credit, len(self.archive) + 1, cost)
-        self.archive.append(Record(handle, control, program, utility, reads, usable))
+        self.archive.append(Record(handle, control, program, utility, reads, usable,
+                                   tuple(transitions), snapshot))
         result.update(U=utility, C=cost, G=utility - cost, N_read=reads, N_LLM=calls,
                       C_tok=fsum(e.c_tok for e in events), utility_valid=usable,
                       calibration_version=program.decoder.version if program.decoder else None,

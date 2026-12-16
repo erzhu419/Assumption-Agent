@@ -7,6 +7,7 @@ from dataclasses import dataclass, fields
 from enum import Enum
 from functools import lru_cache
 import json
+import keyword
 import math
 import operator
 from types import MappingProxyType, UnionType
@@ -187,6 +188,7 @@ _COMPARE = {ast.Lt: operator.lt, ast.LtE: operator.le, ast.Gt: operator.gt,
             ast.GtE: operator.ge, ast.Eq: operator.eq, ast.NotEq: operator.ne}
 _FUNCS = {"log": math.log, "sqrt": math.sqrt, "abs": abs, "exp": math.exp}
 _PAIR_FUNCS = {"min": min, "max": max}
+_POLICY_NAMESPACES = ("public", "z", "var", "param")
 
 
 @lru_cache(512)
@@ -416,8 +418,13 @@ class PolicyContract(_Record):
         super().__post_init__()
         if not self.action_evaluator:
             raise ValueError("Policy needs actions")
+        # Every stored weight must be addressable by the scalar grammar, including
+        # fitted summaries that the current proposal does not reference yet.
+        if any(not name.isascii() or not name.isidentifier() or name.startswith("_")
+               or keyword.iskeyword(name) for name in self.parameters):
+            raise ValueError("Invalid policy parameter name")
         for source in self.action_evaluator.values():
-            tree = _expression(source, ("public", "z", "var", "param"))
+            tree = _expression(source, _POLICY_NAMESPACES)
             for n in ast.walk(tree):
                 if (isinstance(n, ast.Attribute) and n.value.id == "param"
                         and n.attr not in self.parameters):
@@ -428,7 +435,7 @@ class PolicyContract(_Record):
 
     def public_dependencies(self) -> set[str]:
         return {n.attr for expr in self.action_evaluator.values()
-                for n in ast.walk(_expression(expr, ("public", "z", "var", "param")))
+                for n in ast.walk(_expression(expr, _POLICY_NAMESPACES))
                 if isinstance(n, ast.Attribute) and n.value.id == "public"}
 
     def action_scores(self, public_view: Mapping, z_hat: Mapping, z_var: Mapping) -> dict[str, float]:

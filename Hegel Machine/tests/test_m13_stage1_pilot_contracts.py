@@ -1,18 +1,23 @@
 """Offline Stage 1 controls. No test dispatches a live proposer."""
+import ast
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from copy import deepcopy
-from dataclasses import asdict, replace
+from dataclasses import FrozenInstanceError, asdict, replace
 import json
 from pathlib import Path
+from statistics import fmean
 import subprocess
 import sys
 from threading import Barrier
 
+import numpy as np
 import pytest
 
+from hegel_machine.cognition import m13_policy_fit as fitting
 from hegel_machine.cognition.m13_contracts import AssetRetentionStatus as Status, DecoderContract
 from hegel_machine.cognition.m13_credit import AssetKey, EconomicEntry, M13CreditLedger, StructuralBits
+from hegel_machine.cognition.m13_policy_fit import EmpiricalPolicyFitter, TransitionRecord
 from hegel_machine.cognition.m13_transport import M13TransportRegistry, ResponseSignature
 import m13_llm_bridge as llm
 import m13_pilot_arms as pilot
@@ -589,6 +594,7 @@ def test_full_cli_mock_checkpoint_expansion_replay_and_deterministic_report(tmp_
             rows = arms[arm]["rounds"]
             assert set(rows) == {"1", "2", "3", "4v", "4b", "5v", "5b"}
             assert all(len(r["episodes"]) == 3 and r["N_LLM"] <= 1 for r in rows.values())
+            assert all(r["contrast_probe"] is None and not r["overrides"] for r in rows.values())
             assert all(r["C"] == pytest.approx(0.20*r["N_LLM"] + 0.03*r["N_read"])
                        and r["G"] == pytest.approx(r["U"] - r["C"]) for r in rows.values())
             for metric in METRICS:
@@ -686,3 +692,358 @@ def test_failed_legacy_preflight_stops_before_proposing(tmp_path, monkeypatch):
     assert not result["integrity"]["G1"] and result["executed"]["N_LLM"] == 0
     assert result["verdict"] == "HARD_STOP" and result["streams"] == 0
     assert "HARD_STOP" in (tmp_path / "stage1_pilot_report.md").read_text()
+
+
+def test_map_posterior_contrast_and_versioned_parameters():
+    proposal = llm.mock_proposal(pilot.public_prompt("inst_0", P, True, []))
+    policy = pilot.compile_proposal(proposal, "inst_0", P, True, []).policy
+    policy = replace(policy, parameters={"map_step_size": 3, "map_step0_align": 0},
+                     action_evaluator={"0": "param.map_step0_align * z.balance", "1": "0"})
+    first = TransitionRecord("a", "left", 1, P, 0, 3, -1, 0, 1, 0, 1, 2)
+    second = replace(first, trial_id="b", z_hat=-1, return_to_go=6)
+    with pytest.raises(FrozenInstanceError):
+        first.action = 1
+    for bad in (dict(step=-1), dict(action=True), dict(previous=1), dict(total=float("inf")),
+                dict(z_hat=float("nan")), dict(return_to_go=False), dict(calibration_version=-1)):
+        with pytest.raises(ValueError):
+            replace(first, **bad)
+    with pytest.raises(ValueError):
+        EmpiricalPolicyFitter(ridge=0)
+    fitter = EmpiricalPolicyFitter(ridge=0.2)
+    with pytest.raises(ValueError, match="Duplicate"):
+        fitter.update_policy_parameters(policy, [first, first])
+    excluded = [replace(second, quarantined=True, return_to_go=-999),
+                replace(first, control_sig=Q, return_to_go=999)]
+    updated = fitter.update_policy_parameters(policy, [first, second, *excluded])
+    assert updated.version == policy.version + 1 and updated.policy_id == policy.policy_id
+    assert updated.parameters["map_step_size"] == 3 and policy.parameters["map_step0_align"] == 0
+    design = np.array([[1, 1, 1, 0, 3, 0, 0], [1, -1, 1, 0, 3, 0, 0]])
+    inv = np.linalg.inv(design.T @ design + fitter.ridge * np.eye(7))
+    weights = inv @ design.T @ [2, 6]
+    covariance = inv * np.mean((design @ weights - [2, 6]) ** 2)
+    fit = fitter.fits[0]
+    assert fit.weights == pytest.approx(weights)
+    for phi in (*design, design[1] - design[0]):
+        assert fit.predict(phi) == pytest.approx((phi @ weights, phi @ covariance @ phi))
+    assert updated.action_scores({}, {"balance": 1}, {"balance": 0})["0"] == pytest.approx(weights[1])
+    # Both orientations were observed with the same physical action. The data
+    # favor negative alignment, contrary to the initial vote.
+    public = dict(step=0, total=3, previous=-1, reward=0)
+    assert fitter.select_action({"0": 9, "1": 0}, public, 1) == 1
+    assert not fitter.probe_used
+    reset = fitter.update_policy_parameters(updated, excluded)
+    assert reset.parameters["map_step0_align"] == 0 and not fitter.fits
+
+
+def test_contrast_budget_is_one_shot_and_uncertain_fits_keep_the_prior():
+    policy = pilot.compile_proposal(llm.mock_proposal(pilot.public_prompt(
+        "inst_0", Q, True, [])), "inst_0", Q, True, []).policy
+    first = TransitionRecord("a", "inst_0", 1, Q, 0, 3, -1, 0, 1, 1, 0.25, 2.0)
+    first_next = TransitionRecord("a", "inst_0", 1, Q, 1, 2, 1, 0.25, 1, 1, 0.875, 1.75)
+    first_end = TransitionRecord("a", "inst_0", 1, Q, 2, 2, 1, 0.875, 1, 0, 0.875, 0.875)
+    mirrored = replace(first, trial_id="b", action=0, z_hat=-1)
+    mirrored_next = replace(first_next, trial_id="b", previous=0, action=0, z_hat=-1)
+    mirrored_end = replace(first_end, trial_id="b", previous=0, action=1, z_hat=-1)
+    opposite = replace(first, trial_id="c", action=0, reward=0.6, return_to_go=3.0)
+    scores = {"0": 0, "1": 1}
+    public = dict(step=0, total=3, previous=-1, reward=0)
+    fitter = EmpiricalPolicyFitter()
+    assert fitter.select_action(scores, public, 1) == 1
+    fitter.update_policy_parameters(policy, [first, first_next, first_end, mirrored, mirrored_next, mirrored_end])
+    assert fitter.select_action(scores, public, 1, allow_probe=False) == 1
+    assert fitter.select_action(scores, public, 1) == 0
+    assert fitter.probe_used
+    # Sign-inversion symmetry: an equally severe Step-0 drop with direction > 0
+    # must also trigger the single contrast probe (no hardcoded sign preference).
+    pos_scores = {"0": 1, "1": 0}
+    pos_first = replace(first, trial_id="p", action=0, z_hat=1)
+    pos_next = replace(first_next, trial_id="p", previous=0, action=0, z_hat=1)
+    pos_end = replace(first_end, trial_id="p", previous=0, action=1, z_hat=1)
+    pos_fitter = EmpiricalPolicyFitter()
+    pos_fitter.update_policy_parameters(policy, [pos_first, pos_next, pos_end])
+    assert pos_fitter.select_action(pos_scores, public, 1) == 1
+    assert pos_fitter.probe_used
+    fitter.update_policy_parameters(policy, [first, replace(opposite, quarantined=True)])
+    assert fitter.select_action(scores, public, 1) == 1
+    uncertain = EmpiricalPolicyFitter(kappa=1e6)
+    uncertain.update_policy_parameters(policy, [first, opposite])
+    assert uncertain.select_action(scores, public, 1) == 1
+    assert not uncertain.probe_used
+
+
+def _override_mock(monkeypatch, score, **changes):
+    mock = llm.mock_proposal
+
+    def propose(prompt):
+        return mock(prompt) | dict(policy={"0": "0", "1": score}, **changes)
+
+    monkeypatch.setattr(llm, "mock_proposal", propose)
+
+
+@pytest.mark.parametrize("name,world_type", [
+    ("h2d_dev_05", pilot.DeadlineQueueEnv),
+])
+def test_reversed_first_action_corrects_from_one_contrast(monkeypatch, name, world_type):
+    _override_mock(monkeypatch, "z.balance")
+    stream = Stream(name)
+    pair = stream.initial
+    world = stream.world(pair)
+    assert isinstance(world[0], world_type)
+    bridge = llm.Bridge(mock=True, limit=1)
+    agent = Agent("G_11")
+    result = agent.run_round(pair, deepcopy(world), bridge, "fit")
+    assert result["contrast_probe"] == [1, 0] and [2, 0] in result["overrides"]
+    first_steps = agent.archive[0].transitions[::pilot.HORIZON]
+    assert [(1 - 2 * r.action) * r.z_hat > 0 for r in first_steps] == [False, True, True]
+    assert len(bridge.attempts) == result["N_LLM"] == 1 and bridge.physical_calls == 0
+
+    # Repeat the exact same draws with just the proposal vote.
+    monkeypatch.setattr(EmpiricalPolicyFitter, "select_action",
+                        lambda self, scores, *a, **kw: int(scores["1"] > scores["0"]))
+    original = Agent("G_11").run_round(pair, world, llm.Bridge(mock=True, limit=1), "prior")
+    assert result["C"] == original["C"]
+    assert result["episodes"][2]["U"] > original["episodes"][2]["U"]
+    assert result["U"] > original["U"]
+
+
+@pytest.mark.parametrize("bad_step,threshold", [
+    (1, "(0.01 if public.previous == 0 else -0.01) if public.step == 1 "
+        "else (1 if public.previous == 0 else -1)"),
+    (2, "1 if public.previous == 1 else -1"),
+])
+def test_switching_threshold_learned_from_completed_returns(monkeypatch, bad_step, threshold):
+    _override_mock(monkeypatch, "-z.balance if public.step == 0 else " + threshold)
+    agent, stream = Agent("G_11"), Stream("h2d_dev_07")
+    bridge = llm.Bridge(mock=True, limit=1)
+    pair, transfer = stream.sources[:2]
+    first = agent.run_round(pair, stream.world(pair), bridge, "first")
+    assert first["contrast_probe"] == [1, bad_step] and [2, bad_step] in first["overrides"]
+    initial, probe, learned = agent.archive[0].transitions[bad_step::pilot.HORIZON]
+    if bad_step == 1:
+        # Immediate rewards are uninformative. Only the final payoff separates the actions.
+        assert initial.reward == probe.reward == learned.reward
+    assert initial.return_to_go < probe.return_to_go == learned.return_to_go
+    later = agent.run_round(transfer, stream.world(transfer), bridge, "later")
+    assert later["route"] == "template_transfer" and later["N_LLM"] == 0
+    assert later["contrast_probe"] is None
+    assert later["overrides"] == [[i, bad_step] for i in range(pilot.EPISODES)]
+    for episode in later["episodes"]:
+        a, b, c = episode["actions"]
+        assert a == b != c
+
+
+@pytest.mark.parametrize("arm", ARMS)
+def test_common_executor_and_evidence_scope(arm, monkeypatch):
+    agent, stream = Agent(arm), Stream(STREAMS[0])
+    bridge = llm.Bridge(mock=True, limit=3)
+    select = EmpiricalPolicyFitter.select_action
+    calls = []
+
+    def trace(fitter, scores, public_view, z_hat, **kwargs):
+        calls.append((fitter.ridge, fitter.kappa, z_hat is not None))
+        return select(fitter, scores, public_view, z_hat, **kwargs)
+
+    monkeypatch.setattr(EmpiricalPolicyFitter, "select_action", trace)
+    left, right = stream.sources[:2]
+    for i, pair in enumerate([left, right, left]):
+        result = agent.run_round(pair, stream.world(pair), bridge, f"round{i}")
+        offset = (0, 9, 18)[i] if agent.graph else (0, 0, 9)[i]
+        assert result["evidence_counts"] == [offset, offset + 3, offset + 6]
+        assert result["contrast_probe"] is None and not result["overrides"]
+        record = agent.archive[-1]
+        assert len(record.transitions) == 9
+        assert record.fitted_policy.version == 2 + offset // 9
+        assert result["policy_fit"]["parameters"] == record.fitted_policy.parameters
+        assert "transitions" not in record.digest(i)
+        for j, row in enumerate(record.transitions):
+            assert row.instrument_handle == pair[0] and row.control_sig == pair[1]
+            assert row.calibration_version == int(agent.active)
+            assert row.return_to_go == pytest.approx(sum(
+                x.reward for x in record.transitions[j:] if x.trial_id == row.trial_id))
+    assert len(calls) == 27
+    defaults = EmpiricalPolicyFitter()
+    assert set(calls) == {(defaults.ridge, defaults.kappa, agent.active)}
+    assert not agent.clean_transitions(("inst_0", Q))
+    assert len(agent.clean_transitions(right)) == (27 if agent.graph else 9)
+
+
+def test_blanket_masks_bad_polarity_even_if_trial_flag_is_missing():
+    agent, stream = Agent("G_11"), Stream(STREAMS[0])
+    bridge = llm.Bridge(mock=True, limit=2)
+    for i, pair in enumerate(stream.sources):
+        agent.run_round(pair, stream.world(pair), bridge, f"source{i}")
+    pair = stream.target
+    assert pair == ("inst_1", Q)
+    original = agent.clean_transitions(pair)
+    assert len(original) == 9 and len(agent.clean_transitions(stream.initial)) == 18
+    result = agent.run_round(pair, stream.world(pair, broken=True), bridge, "fault")
+    assert result["repairs"] == ["reward"] and result["evidence_counts"] == [9, 9, 12]
+    record = agent.archive[-1]
+    old, new = record.transitions[:3], record.transitions[3:]
+    assert all(t.quarantined and t.calibration_version == 1 for t in old)
+    assert all(not t.quarantined and t.calibration_version == 2 for t in new)
+    assert result["episodes"][0]["consistent"] is False
+    assert len(agent.clean_transitions(stream.initial)) == 9
+    # Reintroduce the faulty readings without their flag. The calibration edge
+    # alone must exclude them, even when their targets would dominate the fit.
+    corrupted = tuple(replace(t, quarantined=False, return_to_go=-1e6) for t in old)
+    agent.archive[-1] = replace(record, transitions=corrupted + new)
+    pool = agent.clean_transitions(pair)
+    assert pool == original + new
+    fitter = EmpiricalPolicyFitter()
+    expected = fitter.update_policy_parameters(record.program.policy, pool)
+    assert expected.parameters == record.fitted_policy.parameters
+    assert fitter.update_policy_parameters(expected, pool + corrupted).parameters != expected.parameters
+    assert result["N_LLM"] == 0
+
+
+@pytest.mark.parametrize("score,changes,status,initial", [
+    ("1", {"decoder": "2 * (raw.x - raw.y) / cal.slope"}, "invalid_decoder", 0),
+    ("1 / 0 if public.step == 1 else 1", {}, "invalid_policy", 1),
+])
+def test_invalid_program_does_not_continue_fitting(monkeypatch, score, changes, status, initial):
+    _override_mock(monkeypatch, score, **changes)
+    agent, stream = Agent("G_11"), Stream(STREAMS[0])
+    pair = stream.initial
+    result = agent.run_round(pair, stream.world(pair), llm.Bridge(mock=True, limit=1), "failure")
+    assert result["status"] == status
+    assert [ep["actions"] for ep in result["episodes"]] == [[initial, 0, 0], [0, 0, 0], [0, 0, 0]]
+    assert not agent.clean_transitions(pair) and agent.archive[-1].fitted_policy is None
+
+
+def test_policy_fit_has_no_simulator_dependencies_or_reward_literals():
+    source = Path(fitting.__file__).read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    modules = {node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
+    modules.update(alias.name for node in ast.walk(tree) if isinstance(node, ast.Import)
+                   for alias in node.names)
+    assert modules <= {"__future__", "collections", "collections.abc", "dataclasses",
+                       "math", "re", "numpy", "m13_contracts"}
+    for forbidden in ("m13_pilot_environments", "CoupledStorageEnv", "DeadlineQueueEnv",
+                      P, Q, "__import__", "importlib", "h2d_dev"):
+        assert forbidden not in source
+    numbers = {node.value for node in ast.walk(tree) if isinstance(node, ast.Constant)
+               and type(node.value) in (float, int)}
+    assert not numbers.intersection({0.5, 0.25, 0.116, 1647, 2750, 22000})
+
+
+def test_policy_parameters_are_bound_immutable_and_scoped():
+    proposal = llm.mock_proposal(pilot.public_prompt("inst_0", Q, True, []))
+    program = pilot.compile_proposal(proposal, "inst_0", Q, True, [])
+    weights = {"scale": -2, "bias": 3}
+    scores = {"0": "param.bias if public.step == 0 else 0",
+              "1": "param.scale * z.balance + var.balance"}
+    policy = replace(program.policy, parameters=weights, action_evaluator=scores)
+    weights["scale"] = 20
+    restored = type(policy).from_dict(policy.to_dict())
+    assert restored.public_dependencies() == {"step"}
+    assert restored.action_scores({"step": 0, "scale": 99}, {"balance": -1}, {"balance": 0}) == {
+        "0": 3, "1": 2,
+    }
+    with pytest.raises(TypeError):
+        policy.parameters["scale"] = 9
+    for expr in ("param", "param.__class__", "param.scale.real", "param['scale']",
+                 "param.scale()", "cal.slope", "0 if True else param.missing"):
+        with pytest.raises(ValueError):
+            replace(policy, action_evaluator={"0": expr, "1": "1"})
+    for name in ("_private", "class", "a.b", "1st", "π", "ground_truth"):
+        with pytest.raises(ValueError):
+            replace(policy, parameters={**policy.parameters, name: 1})
+    for bad in (True, float("inf"), float("nan"), "2"):
+        with pytest.raises(ValueError):
+            replace(policy, parameters={"scale": bad, "bias": 3})
+    with pytest.raises(ValueError):
+        replace(program.decoder, ast_expr={**program.decoder.ast_expr, "z_hat": "param.scale"})
+
+
+def test_imperfect_first_shot_mock_balanced_over_all_streams(monkeypatch):
+    """Rotate two sign and two persistence errors over 16 stream/control pairs."""
+    mock = llm.mock_proposal
+    summaries = []
+    parity = runner.legacy_parity()
+    for rotation in range(len(STREAMS)):
+        # Every pair sees each error once across the eight matched schedules.
+        schedule = {(STREAMS[(rotation + i) % len(STREAMS)], control): i % 2
+                    for i, control in enumerate((P, Q, Q, P))}
+        first_shots, errors = [], []
+
+        def imperfect(prompt):
+            task = json.loads(prompt)
+            proposal = mock(prompt)
+            control = task["control_sig"]
+            if any(r["control_sig"] == control for r in task["archive"]):
+                return proposal
+            pair = (name, control)
+            first_shots.append(pair)
+            if pair not in schedule:
+                return proposal
+            errors.append(pair)
+            if task["can_measure"] and schedule[pair] == 0:
+                proposal["policy"] = {k: expr.replace("z.balance", "(-z.balance)")
+                                      for k, expr in proposal["policy"].items()}
+            else:
+                # Passive arms have no latent sign, so both errors are persistence errors.
+                first = "-z.balance" if task["can_measure"] else "0"
+                proposal["policy"] = {"0": "0", "1": first + " if public.step == 0 else "
+                                      "(1 if public.previous == 1 else -1)"}
+            return proposal
+
+        monkeypatch.setattr(llm, "mock_proposal", imperfect)
+        bridge = llm.Bridge(mock=True, limit=232)
+        streams = []
+        for name in STREAMS:
+            arms = {arm: pilot.run_arm(name, arm, bridge) for arm in ARMS}
+            streams.append(pilot.stream_result(name, arms))
+        assert len(errors) * 4 == len(first_shots) == 64
+        assert all(errors.count(key) == len(ARMS) for key in schedule)
+        summary = runner.summarize(streams, bridge, parity)
+        assert summary["integrity"]["G0"] and summary["integrity"]["G1"]
+        assert not summary["errors"] and bridge.physical_calls == 0
+        summaries.append(summary)
+    assert fmean(s["paired"]["mean"]["U"] for s in summaries) > 0
+    assert fmean(s["paired"]["mean"]["C"] for s in summaries) < 0
+    assert fmean(s["attribution"]["G"]["I_HV"] for s in summaries) > 0
+
+
+def test_saved_stage1_proposals_offline_replay():
+    """Run a fixed-proposal counterfactual when the local development archive is present."""
+    root = Path(__file__).resolve().parents[2] / "workflow/04_pilots/stage1_live_tune_4ea3b198e"
+    if not root.exists():
+        pytest.skip("Local development proposals are outside the public repository")
+    attempts = {path.stem: llm.Attempt(**json.loads(path.read_text(encoding="utf-8")))
+                for path in (root / "attempts").glob("*.json")}
+
+    class Replay:
+        def propose(self, key, prompt):
+            # Utilities in later prompts can change. Never dispatch or substitute a proposal.
+            return attempts.pop(key)
+
+    original = json.loads((root / "summary.json").read_text(encoding="utf-8"))
+    assert len(attempts) == original["executed"]["N_LLM"]
+    replay = Replay()
+    results = {}
+    for name in STREAMS:
+        arms = {arm: pilot.run_arm(name, arm, replay) for arm in ARMS}
+        graph = arms["G_11"]
+        rounds = graph["rounds"]
+        assert any(r["route"] == "template_transfer" and not r["N_LLM"] for r in rounds.values())
+        for label in ("4v", "4b"):
+            assert rounds[label]["route"] == "crossed" and rounds[label]["N_LLM"] == 0
+        assert graph["transport"]["bound_zero_call"]
+        assert graph["score"]["U"] >= original["scores"][name]["G_11"]["U"]
+        results[name] = pilot.stream_result(name, arms)
+    assert not attempts
+    for name in ("h2d_dev_02", "h2d_dev_05", "h2d_dev_07"):
+        graph = results[name]["arms"]["G_11"]
+        assert graph["score"]["U"] > original["scores"][name]["G_11"]["U"]
+        if name == "h2d_dev_05":
+            assert graph["rounds"]["1"]["contrast_probe"] == [1, 0]
+            for label in ("2", "5v"):
+                assert all([i, 0] in graph["rounds"][label]["overrides"] for i in range(3))
+        else:
+            for row in graph["rounds"].values():
+                if row["control_sig"] == Q and row["route"] != "proposal":
+                    assert all(ep["actions"][0] == ep["actions"][1] != ep["actions"][2]
+                               for ep in row["episodes"])
+    assert all(results[n]["arms"]["G_11"]["score"]["G"] > results[n]["arms"]["F_01"]["score"]["G"]
+               for n in STREAMS)

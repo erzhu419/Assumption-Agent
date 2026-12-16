@@ -290,6 +290,7 @@ class M13DependencyBlanket:
         self._guards: dict[str, bool] = {}
         self._routes: dict[str, str] = {}
         self._obligations: set[str] = set()
+        self._quarantined: set[str] = set()
 
     def add_dependency(self, parent: str, child: str):
         self._children[parent].add(child)
@@ -317,7 +318,7 @@ class M13DependencyBlanket:
         guard = self._routes.get(node)
         return guard is None or updates.get(guard, self._guards[guard])
 
-    def compute_impacted_set(self, changed, *, guard_updates=None) -> set[str]:
+    def _reachable(self, changed, *, guard_updates=None) -> set[str]:
         """Reachability in the union of old and prospective active routes."""
         updates = guard_updates or {}
         if updates.keys() - self._guards.keys():
@@ -330,7 +331,19 @@ class M13DependencyBlanket:
                 continue
             seen.add(node)
             pending.extend(self._children.get(node, ()))
-        return seen & self._obligations
+        return seen
+
+    def compute_impacted_set(self, changed, *, guard_updates=None) -> set[str]:
+        return self._reachable(changed, guard_updates=guard_updates) & self._obligations
+
+    def quarantine(self, node: str, previous: Mapping) -> dict:
+        """Revoke a versioned source and invalidate its dependent obligations."""
+        self._quarantined.add(node)
+        return self.reverify({node}, previous, lambda _: False)
+
+    def live_dependents(self, node: str) -> set[str]:
+        """Exclude all descendants of revoked sources, including late evidence."""
+        return self._reachable({node}) - self._reachable(self._quarantined) - {node}
 
     def reverify(self, changed, previous: Mapping, verify: Callable, *, guard_updates=None) -> dict:
         """Apply selective invalidation and commit new guard states after verification."""
