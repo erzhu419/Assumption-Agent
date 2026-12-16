@@ -5,19 +5,21 @@ from copy import deepcopy
 from dataclasses import replace
 import json
 import math
-from typing import Callable, Mapping
+from typing import Callable, Mapping, Sequence
 
 from .m11_contracts import M11StepReport, WorldObservation
 from .m11_dialectical_engine import DialecticalRevisionEngine
 from .m11_theory_state import GlobalTheoryState
+from .m13_calibration_graph import BipartiteCalibrationGraph, SensorModelFamily
 from .m13_contracts import (
     DecoderContract, IndependentTrialLedger, MeasurementReceipt,
     ObservationContract, PolicyContract,
 )
 from .m13_credit import EconomicEntry, M13CreditLedger
 from .m13_observation_design import (
-    Experiment, VerticalTriggerDecision, evaluate_vertical_trigger,
-    screen_passive_misspecification, within_explore_budget,
+    AdaptiveChannelReader, AdaptiveRead, Experiment, ExperimentalDecision, ExperimentalOption,
+    ProspectiveRisk, VerticalTriggerDecision, evaluate_vertical_trigger,
+    screen_passive_misspecification, select_experimental_option, within_explore_budget,
 )
 from .m13_transport import M13DependencyBlanket, M13TransportRegistry
 
@@ -27,7 +29,8 @@ class Hegel2DHybridEngine:
 
     def __init__(self, engine: DialecticalRevisionEngine | None = None,
                  theory: GlobalTheoryState | None = None, *, vertical_enabled: bool = False,
-                 explore_budget: float = 0):
+                 explore_budget: float = 0, verification_budget: int | None = None,
+                 incremental_calibration: bool = True):
         if not math.isfinite(explore_budget) or explore_budget < 0:
             raise ValueError("Invalid exploration budget")
         self.engine = engine if engine is not None else DialecticalRevisionEngine()
@@ -37,6 +40,10 @@ class Hegel2DHybridEngine:
         self.trials = IndependentTrialLedger()
         self.blanket = M13DependencyBlanket()
         self.registry = M13TransportRegistry(self.blanket)
+        self.calibration_graph = BipartiteCalibrationGraph(
+            blanket=self.blanket, verification_budget=verification_budget,
+            incremental=incremental_calibration,
+        )
         self.credit = M13CreditLedger()
         self.contracts = {}
         self.elapsed_steps = 0
@@ -80,6 +87,36 @@ class Hegel2DHybridEngine:
                     self._calibrating_only = False
         return self.engine.hegel_step(self.theory, obs)
 
+    def plan_experiment(self, options: Sequence[ExperimentalOption], *,
+                        diagnostics: Mapping) -> ExperimentalDecision:
+        """Choose against the live balance. Only execution makes a payment."""
+        if not self.vertical_enabled:
+            return ExperimentalDecision("abstain", 0., {"abstain": 0.}, "vertical disabled")
+        return select_experimental_option(
+            options, explore_budget=self.explore_budget, explore_spent=self.credit.explore_spent,
+            **diagnostics,
+        )
+
+    def _eligible_decoder(self, binding_id):
+        if not self.registry.is_eligible(binding_id):
+            raise ValueError("Ineligible binding")
+        return next(b.decoder for b in self.registry.bindings if b.key() == binding_id)
+
+    def bind_calibration(self, binding_id: str, family_id: str, *,
+                         model_family=SensorModelFamily.ADDITIVE_CROSSED):
+        """Attach the actual calibration dependencies to a registered decoder."""
+        decoder = self._eligible_decoder(binding_id)
+        cell = decoder.instrument_id, family_id
+        estimate = self.calibration_graph.posterior(*cell, model_family=model_family)
+        if not estimate.identifiable or (estimate.negative_transfer_flagged
+                                         and estimate.source != "local_only"):
+            raise ValueError("No safe calibration available")
+        node = self.calibration_graph.prediction_node(*cell)
+        if not self.blanket.is_eligible(node, {node: True}):
+            raise ValueError("Revoked calibration")
+        self.blanket.add_dependency(node, decoder.digest())
+        return estimate
+
     def register_contract(self, contract: ObservationContract | DecoderContract | PolicyContract):
         if isinstance(contract, ObservationContract):
             key = contract.lens_id
@@ -122,6 +159,37 @@ class Hegel2DHybridEngine:
         self.trials.append(receipt)
         return receipt
 
+    def _metered_primitive(self, request, history, op, primitive, state_changed):
+        def invoke(*args):
+            history.append(json.dumps([op, *args], separators=(",", ":"), allow_nan=False))
+            reading = replace(request, receipt_id=f"{request.receipt_id}/{len(history)}",
+                              measurement_id=f"{request.measurement_id}/{len(history)}",
+                              intervention_history=tuple(history), state_changed=state_changed)
+            paid = self._measure(reading, lambda: {op: primitive(*args)})
+            return paid.raw_telemetry[op]
+        return invoke
+
+    def run_metered_adaptive_read(
+        self, reader: AdaptiveChannelReader, request: MeasurementReceipt,
+        read_channel: Callable[[int], float], *, risk: ProspectiveRisk | None = None,
+        binding_id: str | None = None,
+    ) -> AdaptiveRead:
+        """Reserve each scalar read independently, including an attempted failure."""
+        if (not self.vertical_enabled or self._calibrating_only
+                or (risk is not None and not risk.may_acquire)):
+            raise ValueError("Adaptive acquisition disabled or unsafe")
+        if (request.probe_cost != reader.read_cost or request.target_value is not None
+                or request.state_changed):
+            raise ValueError("Invalid adaptive read request or tariff")
+        if binding_id is not None:
+            decoder = self._eligible_decoder(binding_id)
+            if decoder.instrument_id != request.instrument_id:
+                raise ValueError("Binding and instrument disagree")
+        primitive = self._metered_primitive(
+            request, list(request.intervention_history), "read_channel", read_channel, False,
+        )
+        return reader.read(primitive)
+
     def execute_protocol(self, lens: ObservationContract, request: MeasurementReceipt,
                          primitives: Mapping[str, Callable]) -> dict[str, float]:
         """Meter each physical primitive, retaining prefixes if a later operation fails.
@@ -139,18 +207,10 @@ class Hegel2DHybridEngine:
             raise ValueError("Calibration-only protocols may read only references")
         history = list(request.intervention_history)
 
-        def metered(op, primitive):
-            def invoke(*args):
-                history.append(json.dumps([op, *args], separators=(",", ":"), allow_nan=False))
-                reading = replace(request, receipt_id=f"{request.receipt_id}/{len(history)}",
-                                  measurement_id=f"{request.measurement_id}/{len(history)}",
-                                  intervention_history=tuple(history),
-                                  state_changed=lens.side_effect_flag)
-                paid = self._measure(reading, lambda: {op: primitive(*args)})
-                return paid.raw_telemetry[op]
-            return invoke
-
-        return lens.execute({op: metered(op, fn) for op, fn in primitives.items()})
+        return lens.execute({
+            op: self._metered_primitive(request, history, op, fn, lens.side_effect_flag)
+            for op, fn in primitives.items()
+        })
 
     def apply_proposal_transaction(self, propose: Callable, validate: Callable) -> bool:
         """Stage editable graphs separately and use V1's own revision transaction.
@@ -158,8 +218,8 @@ class Hegel2DHybridEngine:
         Both callbacks receive this engine. A false verdict or an exception
         discards staged structure only. Exceptions propagate after restoration.
         """
-        original = self.registry, self.blanket, self.contracts
-        self.registry, self.blanket, self.contracts = deepcopy(original)
+        original = self.registry, self.blanket, self.contracts, self.calibration_graph
+        self.registry, self.blanket, self.contracts, self.calibration_graph = deepcopy(original)
         credit_snapshot = self.credit.structural_snapshot()
         committed = False
         try:
@@ -172,5 +232,8 @@ class Hegel2DHybridEngine:
             return True
         finally:
             if not committed:
-                self.registry, self.blanket, self.contracts = original
+                # Rollback does not refund verification work.
+                original[-1].verification_ops = self.calibration_graph.verification_ops
+                original[-1].matrix_rebuilds = self.calibration_graph.matrix_rebuilds
+                self.registry, self.blanket, self.contracts, self.calibration_graph = original
                 self.credit.restore_structure(credit_snapshot)

@@ -5,11 +5,12 @@ from dataclasses import dataclass
 from decimal import Decimal
 from itertools import combinations
 import math
-from typing import Sequence
+from typing import Callable, Sequence
 
 import numpy as np
-from scipy.optimize import LinearConstraint, minimize
+from scipy.optimize import LinearConstraint, brentq, minimize
 from scipy.spatial.distance import pdist
+from scipy.special import log_ndtr, logsumexp
 
 from .m13_contracts import IndependentTrialLedger
 
@@ -491,3 +492,332 @@ def evaluate_prospective_risk_guard(
                               frozenset(k for k, ok in checks.items() if not ok), prediction)
 
     return ProspectiveRisk(assess(pre), assess(post) if post is not None else None, acquisition_safe)
+
+
+def compute_continuation_option_value(
+    forecast: Sequence[tuple[float, float]], *, current_cal_cost: float,
+    can_calibrate_later: bool = True, future_cal_cost: float | None = None,
+    window_restricted_prob: float = 0, spillover: float = 0,
+) -> float:
+    """Compare ready and deferred use over independent future opportunities.
+
+    Each forecast entry gives arrival probability and payoff net of use costs.
+    The current price is charged in ENVOI. Credit only the premium over that
+    price for deferring, so equally available calibration earns no reuse bonus.
+    After one later calibration all subsequent windows are usable. Spillover
+    is the incremental regret reduction on other cells, excluding these uses.
+    """
+    if future_cal_cost is None:
+        future_cal_cost = current_cal_cost
+    _nonnegative(current_cal_cost, future_cal_cost, spillover)
+    if type(can_calibrate_later) is not bool or not 0 <= window_restricted_prob <= 1:
+        raise ValueError("Invalid future calibration opportunity")
+    access = 1 - window_restricted_prob if can_calibrate_later else 0
+    premium = max(0.0, future_cal_cost - current_cal_cost)
+    gap = 0.0
+    for probability, net in reversed(forecast):
+        if not 0 <= probability <= 1 or not math.isfinite(net):
+            raise ValueError("Invalid future use forecast")
+        use = max(0.0, net)
+        # Track V(ready) - V(waiting). Exercise at most once, only if the
+        # immediate use and remaining advantage cover the deferred premium.
+        exercise = max(0.0, use + gap - premium)
+        gap += probability * (use - access * exercise)
+    return gap + spillover
+
+
+@dataclass(frozen=True)
+class ExperimentalOption:
+    """One priced intervention, optionally identified by a specific target."""
+
+    option: str
+    current_value: float = 0
+    continuation_value: float = 0
+    cost: float = 0
+    option_id: str | None = None
+    risk: ProspectiveRisk | None = None
+
+    def __post_init__(self):
+        if self.option not in ("abstain", "measure", "measure_adaptive", "calibrate_only",
+                               "calibrate_and_measure", "verify", "resynthesize"):
+            raise ValueError("Unknown experimental option")
+        if self.option_id is not None and (not isinstance(self.option_id, str) or not self.option_id):
+            raise ValueError("Invalid experimental option identifier")
+        _nonnegative(self.cost)
+        if not all(map(math.isfinite, (self.current_value, self.continuation_value))):
+            raise ValueError("Invalid experimental value")
+        if self.option == "calibrate_only" and self.current_value:
+            raise ValueError("References alone reveal no current state")
+        if self.option == "abstain" and (self.current_value or self.continuation_value
+                                         or self.cost or self.option_id is not None):
+            raise ValueError("Abstention is the zero baseline")
+
+    @property
+    def envoi(self) -> float:
+        net = math.fsum((self.current_value, self.continuation_value, -self.cost))
+        # Products of rounded probabilities can miss an exact tie by one ulp.
+        return 0.0 if abs(net) <= math.ulp(float(self.cost)) else net
+
+
+@dataclass(frozen=True)
+class ExperimentalDecision:
+    chosen_option: str
+    envoi: float
+    all_scores: dict[str, float]
+    reason: str
+
+
+def select_experimental_option(
+    options: Sequence[ExperimentalOption], *, explore_budget: float, explore_spent: float = 0,
+    current_decision_need: bool = False, future_reusable_need: bool = False,
+    passive: PassiveScreen | None = None, risk: ProspectiveRisk | None = None,
+) -> ExperimentalDecision:
+    """Rank feasible options, retaining even blocked ENVOI scores for audit."""
+    _nonnegative(explore_spent, explore_budget)
+    current = current_decision_need and (passive is None or not passive.passive_sufficient)
+    scores = {"abstain": 0.0}
+    chosen = "abstain"
+    reason = "no decision or reuse need"
+    for candidate in options:
+        if candidate.option == "abstain":
+            continue
+        key = candidate.option_id or candidate.option
+        if key in scores:
+            raise ValueError("Duplicate experimental option identifier")
+        scores[key] = candidate.envoi
+        if not (current or future_reusable_need):
+            continue
+        if any(r is not None and not r.may_acquire for r in (risk, candidate.risk)):
+            reason = "unsafe acquisition"
+        elif not within_explore_budget(explore_spent, candidate.cost, explore_budget):
+            reason = "exploration budget"
+        elif candidate.envoi > scores[chosen]:
+            chosen = key
+        else:
+            reason = "nonpositive ENVOI"
+    if chosen != "abstain":
+        reason = "highest positive feasible ENVOI"
+    return ExperimentalDecision(chosen, scores[chosen], scores, reason)
+
+
+@dataclass(frozen=True)
+class AdaptiveRead:
+    raw_0: float
+    raw_1: float | None
+    posterior: tuple[float, ...]
+    action: int
+    remaining_voi: float
+    z: float | None
+
+    @property
+    def read_count(self) -> int:
+        return 1 if self.raw_1 is None else 2
+
+
+@dataclass(frozen=True)
+class AdaptiveProtocolValue:
+    early_stop_probability: float
+    expected_cost: float
+    current_value: float
+    net_value: float
+
+
+def _log_offset_density(x, sd, lower, upper):
+    """Log density of a uniform offset convolved with independent normal noise."""
+    half = (upper - lower) / 2
+    distance = np.abs(x - (upper + lower) / 2)
+    scale = np.where(sd > 0, sd, 1.0)
+    # Reflect into the left tail to avoid subtracting two CDFs rounded to one.
+    high = log_ndtr((half - distance) / scale)
+    low = log_ndtr((-half - distance) / scale)
+    with np.errstate(divide="ignore"):
+        log_mass = high + np.log(-np.expm1(low - high))
+    inside = distance <= half + 4 * math.ulp(half)
+    return np.where(sd > 0, log_mass, np.where(inside, 0., -np.inf)) - math.log(2 * half)
+
+
+_LEGENDRE_X, _LEGENDRE_W = np.polynomial.legendre.leggauss(16)
+
+
+def _normal_knots(mean, sd):
+    return (mean + sd * np.array([-9., -4., 0., 4., 9.])[:, None]).ravel()
+
+
+def _quadrature(knots):
+    """Partition at density transitions, then integrate on each interval."""
+    points = np.unique(knots)
+    radius = np.diff(points)[:, None] / 2
+    x = points[:-1, None] + radius * (1 + _LEGENDRE_X)
+    return x.ravel(), (radius * _LEGENDRE_W).ravel()
+
+
+def _posterior(log_weights):
+    log_total = logsumexp(log_weights)
+    if not math.isfinite(log_total):
+        raise ValueError("Reading outside the declared support")
+    return np.exp(log_weights - log_total)
+
+
+class AdaptiveChannelReader:
+    """Bayes action and one-step value for complementary scalar channels.
+
+    Utility rows follow the share support. Both reads share one uniform offset
+    and one signed gain, optionally Gaussian with the supplied mean and variance.
+    Each read has its own independent Gaussian measurement error.
+    """
+
+    def __init__(self, share_support, gain: float, utilities, *, prior=None,
+                 offset_bounds=(-1., 1.), sigma: float = 0, read_cost: float = .03,
+                 gain_variance: float = 0):
+        _nonnegative(sigma, read_cost, gain_variance)
+        s = _array(share_support, 1)
+        self.utilities = _array(utilities, 2)
+        self.prior = np.full(len(s), 1 / len(s)) if prior is None else _array(prior, 1)
+        self.lower, self.upper = _array(offset_bounds, 1)
+        if (not math.isfinite(gain) or gain == 0 or self.lower >= self.upper
+                or len(s) != len(self.utilities) or len(np.unique(s)) != len(s)
+                or np.any((s < 0) | (s > 1)) or len(self.prior) != len(s)
+                or np.any(self.prior < 0) or not math.isclose(sum(self.prior), 1)):
+            raise ValueError("Invalid share, prior, gain or offset specification")
+        self.gain, self.read_cost, self.sigma = float(gain), float(read_cost), float(sigma)
+        with np.errstate(divide="ignore"):
+            self._log_prior = np.log(self.prior)
+        z = 2 * s - 1
+        self._mean = gain * s
+        self._sd = np.sqrt(sigma**2 + gain_variance * s**2)
+        self._difference = gain * z
+        variance = 2 * sigma**2 + gain_variance * z**2
+        self._diff_sd = np.sqrt(variance)
+        # Condition Y0 - b on D = Y0 - Y1 before integrating out the offset.
+        # This retains the covariance due to the first read and uncertain gain.
+        cov = sigma**2 + gain_variance * s * z
+        self._beta = np.divide(cov, variance, out=np.zeros_like(s), where=variance > 0)
+        determinant = sigma**2 * (sigma**2 + gain_variance * (s**2 + (1 - s)**2))
+        residual = np.divide(determinant, variance, out=self._sd**2, where=variance > 0)
+        self._conditional_sd = np.sqrt(residual)
+
+    def _first(self, raw_0):
+        if not math.isfinite(raw_0):
+            raise ValueError("Expected a finite channel reading")
+        return self._log_prior + _log_offset_density(
+            raw_0 - self._mean, self._sd, self.lower, self.upper,
+        )
+
+    def posterior_after_first(self, raw_0: float) -> np.ndarray:
+        return _posterior(self._first(raw_0))
+
+    def _joint(self, raw_0, difference):
+        """Continuous joint log density in (Y0, D), excluding point masses."""
+        residual = difference - self._difference
+        scale = np.where(self._diff_sd > 0, self._diff_sd, 1.0)
+        offset = raw_0 - self._mean - self._beta * residual
+        joint = (_log_offset_density(offset, self._conditional_sd, self.lower, self.upper)
+                 - .5 * (residual / scale)**2 - np.log(scale * math.sqrt(2 * math.pi)))
+        return np.where(self._diff_sd > 0, joint, -np.inf)
+
+    def posterior_after_pair(self, raw_0: float, raw_1: float) -> np.ndarray:
+        if not all(map(math.isfinite, (raw_0, raw_1))):
+            raise ValueError("Expected finite channel readings")
+        d = raw_0 - raw_1
+        tol = 8 * math.ulp(max(abs(raw_0), abs(raw_1), abs(self.gain)))
+        atom = (self._diff_sd == 0) & (abs(d - self._difference) <= tol)
+        if np.any(atom):
+            return _posterior(np.where(atom, self._first(raw_0), -np.inf))
+        return _posterior(self._log_prior + self._joint(raw_0, d))
+
+    def remaining_voi(self, raw_0: float) -> float:
+        """Integrate the improvement over the best action given the first read."""
+        p = self.posterior_after_first(raw_0)
+        best = int(np.argmax(p @ self.utilities))
+        improvements = self.utilities - self.utilities[:, [best]]
+        perfect = float(p @ improvements.max(axis=1))
+        continuous = (self._diff_sd > 0) & (p > 0)
+        if not perfect or not np.any(continuous):
+            return perfect
+
+        # Split the difference integral at both Gaussian and offset transitions.
+        knots = [_normal_knots(self._difference, self._diff_sd)]
+        varying = self._beta != 0
+        for bound in (self.lower, self.upper):
+            delta = (raw_0 - self._mean[varying] - bound) / self._beta[varying]
+            sd = self._conditional_sd[varying] / abs(self._beta[varying])
+            knots.append(_normal_knots(self._difference[varying] + delta, sd))
+        if self.sigma:
+            # The maximum has kinks where the best action changes. Locate
+            # these switches before applying smooth quadrature on each piece.
+            def scores(x):
+                logits = self._log_prior + self._joint(raw_0, x)
+                return np.exp(logits - logits.max(axis=-1, keepdims=True)) @ improvements
+
+            points = np.unique(np.concatenate(knots))
+            actions = scores(points[:, None]).argmax(axis=1)
+            for i in np.flatnonzero(np.diff(actions)):
+                a, b = actions[i:i + 2]
+
+                def gap(x):
+                    u = scores(x)
+                    return u[a] - u[b]
+
+                knots.append([brentq(gap, points[i], points[i + 1])])
+        d, weights = _quadrature(np.concatenate(knots))
+        joint = self._joint(raw_0, d[:, None])[:, continuous] + np.log(weights[:, None])
+        conditional = np.exp(joint - logsumexp(joint, axis=0))
+        gain = (conditional * p[continuous]) @ improvements[continuous]
+        # A deterministic difference uniquely identifies its share.
+        atoms = p[~continuous] @ improvements[~continuous].max(axis=1)
+        return min(perfect, float(atoms + gain.max(axis=1).sum()))
+
+    def read(self, read_channel: Callable[[int], float]) -> AdaptiveRead:
+        raw_0 = read_channel(0)
+        value = self.remaining_voi(raw_0)
+        if value > self.read_cost:
+            raw_1 = read_channel(1)
+            p = self.posterior_after_pair(raw_0, raw_1)
+            z = (raw_0 - raw_1) / self.gain
+        else:
+            raw_1 = z = None
+            p = self.posterior_after_first(raw_0)
+        return AdaptiveRead(raw_0, raw_1, tuple(map(float, p)),
+                            int(np.argmax(p @ self.utilities)), value, z)
+
+
+def evaluate_adaptive_channel_protocol(reader: AdaptiveChannelReader) -> AdaptiveProtocolValue:
+    """Integrate the stopping policy over first readings before spending.
+
+    With deterministic gain and zero noise the posterior is constant between
+    consecutive translated offset endpoints, so midpoint integration is exact.
+    With noise, use deterministic quadrature around the smoothed endpoints.
+    """
+    endpoints = [reader._mean + b for b in (reader.lower, reader.upper)]
+    if np.any(reader._sd):
+        knots = np.unique([_normal_knots(x, reader._sd) for x in endpoints])
+
+        def net(y):
+            return reader.remaining_voi(y) - reader.read_cost
+
+        # Split at stopping boundaries as well as density transitions.
+        signs = np.array([net(y) > 0 for y in knots])
+        cuts = [brentq(net, knots[i], knots[i + 1]) for i in np.flatnonzero(np.diff(signs))]
+        observations, widths = _quadrature(np.concatenate((knots, cuts)))
+    else:
+        knots = np.unique(endpoints)
+        widths = np.diff(knots)
+        observations = knots[:-1] + widths / 2
+    passive = int(np.argmax(reader.prior @ reader.utilities))
+    increments = reader.utilities - reader.utilities[:, [passive]]
+    stops, gains = [], []
+    for y, width in zip(observations, widths):
+        mass = width * np.exp(reader._first(y))
+        probability = float(mass.sum())
+        if probability == 0:
+            continue
+        extra = reader.remaining_voi(y)
+        stop = extra <= reader.read_cost
+        if stop:
+            stops.append(probability)
+        gains.append(float((mass @ increments).max()) + (0 if stop else probability * extra))
+    early = min(1., math.fsum(stops))
+    cost = float(reader.read_cost * (2 - early))
+    gain = math.fsum(gains)
+    net = ExperimentalOption("measure_adaptive", gain, cost=cost).envoi
+    return AdaptiveProtocolValue(early, cost, gain, net)
