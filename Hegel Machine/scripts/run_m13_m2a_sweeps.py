@@ -1,4 +1,4 @@
-"""Offline M2a continual sweeps. Run from Hegel Machine with PYTHONPATH=src:scripts."""
+"""Offline M2c continual sweeps. Run from Hegel Machine with PYTHONPATH=src:scripts."""
 from __future__ import annotations
 
 import argparse
@@ -15,7 +15,7 @@ import math
 import os
 from pathlib import Path
 from random import Random
-from time import perf_counter
+from time import perf_counter, process_time
 
 import numpy as np
 from scipy.special import ndtr, stdtr, stdtrit
@@ -23,17 +23,19 @@ from scipy.stats import binomtest
 from threadpoolctl import threadpool_limits
 
 from hegel_machine.cognition.m13_calibration_graph import (
-    BipartiteCalibrationGraph, CalibrationCellObservation, LaplacianExperimentPlanner,
+    BipartiteCalibrationGraph, CalibrationCellObservation, DecisionMarginCertificate,
+    IncrementalRecertificationIndex, LaplacianExperimentPlanner,
 )
 from hegel_machine.cognition.m13_contracts import (
     EvidenceVerdict, IndependentTrialLedger, MeasurementReceipt,
 )
 from hegel_machine.cognition.m13_credit import EconomicEntry, M13CreditLedger
 from hegel_machine.cognition.m13_investigation import (
-    InvestigationObligation, InvestigationStatus, RecursiveInvestigationExecutor,
+    InvestigationStatus, run_depth2_nonlinear_investigation,
 )
 from hegel_machine.cognition.m13_observation_design import (
-    AdaptiveChannelReader, ExperimentalOption, select_experimental_option,
+    AdaptiveChannelReader, CalibrationExperiment, TwoStageBayesianExperimentPlanner,
+    ExperimentalOption, select_experimental_option,
 )
 from hegel_machine.cognition.m13_transport import M13DependencyBlanket
 from m13_family_c_traffic import ArterialBottleneckEnv, family_c_aliasing_witness
@@ -44,14 +46,21 @@ from m13_m2_environments import (
 from m13_pilot_environments import HORIZON
 
 
-ARMS = ("F_00_bundle", "F_01_bundle", "F_00_scan", "F_01_scan",
-        "F_01_scan_laplacian", "H_10", "G_11")
+HIERARCHY = (
+    ("F_00_bundle", "F_01_bundle"),
+    ("F_00_scan", "F_01_scan", "F_01_scan_laplacian"),
+    ("F_01_key",),
+    ("F_01_suff",),
+    ("F_00_inc", "F_01_inc_local", "F_01_inc_laplacian"),
+    ("H_10", "G_11"),
+)
+ARMS = sum(HIERARCHY, ())
 INSTRUMENTS = ("inst_0", "inst_1", "inst_2")
 FAMILIES = ("Fam_A", "Fam_B", "Fam_C")
 CELLS = tuple(product(INSTRUMENTS, FAMILIES))
 MATCHINGS = tuple(permutations(FAMILIES))
 BUDGETS = ("generous", "restricted")
-DELETIONS = ("binding_deletion", "evidence_deletion", "dependency_deletion",
+DELETIONS = ("binding_deletion", "evidence_deletion", "dependency_deletion", "dependency_deletion_inc",
              "calibration_deletion", "policy_deletion")
 TARIFFS = (.015, .03, .06)
 BIASES = {"exact": 0, "moderate": 1, "severe": 6}
@@ -61,6 +70,10 @@ PRIOR_VARIANCE = 2.
 ENVS = dict(zip(FAMILIES, (MagnitudeStorageEnv, MagnitudeQueueEnv, ArterialBottleneckEnv)))
 WITNESS = family_c_aliasing_witness()
 STEM = "m2a_zero_llm_sweep"
+RATIOS = (1., .75, .58, .50, .25)
+PHASE_ARMS = ("F_00_inc", "F_01_inc_local", "G_11")
+FIRST_VISIT = ("held_out_at_prefix", "pre_calibrated_before_first_use",
+               "first_visit_local_calibration", "genuine_zero_target_reference_transfer")
 
 
 def digest(*parts):
@@ -98,6 +111,15 @@ class Stream:
             for _ in range(self.T // (2 * len(cells))):
                 order.extend(Random(digest(self.key, len(order), "order")).sample(cells, len(cells)))
         return tuple(order)
+
+
+@dataclass(frozen=True)
+class PrecisionStream(Stream):
+    replicate: int = 0
+
+    @property
+    def key(self):
+        return f"precision/{self.matching}/{self.T}/{self.sigma}/{self.p_fault}/{self.replicate}"
 
 
 def streams(*, quick=False):
@@ -299,12 +321,15 @@ class Exhausted(Exception):
 class RoundGraph(BipartiteCalibrationGraph):
     """Share one verified fit within a round, expiring it on every admission.
 
-    A flat fit is always rebuilt on the first query of a new round. Indexed
-    admissions remain eligible until a public version change revokes them.
+    Scans and the round table rebuild on the first query of a new round.
+    Incremental admissions remain eligible until a version change revokes them.
     """
 
-    def __init__(self, indexed):
-        super().__init__(incremental=indexed, blanket=M13DependencyBlanket() if indexed else None)
+    def __init__(self, indexed, *, incremental=False, sufficient=False):
+        super().__init__(incremental=indexed or incremental,
+                         blanket=M13DependencyBlanket() if indexed else None)
+        self.sufficient = sufficient
+        self.round_table = None
         self.epochs = dict.fromkeys(INSTRUMENTS, 1)
         self.live = {}
         self.snapshot = None
@@ -325,13 +350,19 @@ class RoundGraph(BipartiteCalibrationGraph):
         return super()._verify(obs) and obs.version == self.epochs[obs.instrument_id]
 
     def _revoke(self, node):
-        if self.incremental and self.blanket.is_eligible(node, {node: True}):
+        if self.blanket is not None and self.blanket.is_eligible(node, {node: True}):
             self.verdicts = self.blanket.quarantine(node, self.verdicts,
                                                       on_reverify=lambda _: self.check())
 
     def _active(self):
         if self.incremental:
             return self.live
+        if self.sufficient:
+            if self.round_table is None:
+                # Check each stored cell at most once per round. New evidence
+                # is verified at admission.
+                self.round_table = {c: r for c, r in self._cells.items() if self._verify(r)}
+            return self.round_table
         self.scans += 1
         return super()._active()
 
@@ -345,6 +376,9 @@ class RoundGraph(BipartiteCalibrationGraph):
             raise ValueError("Rejected or duplicate measurement")
         if self.incremental:
             self.live[obs.cell] = self._cells[obs.cell]
+        if self.sufficient and self.round_table is not None:
+            self.round_table[obs.cell] = self._cells[obs.cell]
+        if self.blanket is not None:
             self.blanket.add_obligation("validate/" + obs.node, (obs.node,))
             self.verdicts["validate/" + obs.node] = True
         self.snapshot = None
@@ -356,7 +390,12 @@ class RoundGraph(BipartiteCalibrationGraph):
         if self.incremental:
             version = self.instrument_node(instrument, old)
             try:
-                self._revoke(version)
+                if self.blanket is None:
+                    for c in self.live:
+                        if c[0] == instrument:
+                            self.check()
+                else:
+                    self._revoke(version)
             finally:
                 # Always cut stale sources, including on interrupted verification.
                 for c in tuple(self.live):
@@ -366,6 +405,9 @@ class RoundGraph(BipartiteCalibrationGraph):
         self.snapshot = None
 
 
+Graph = RoundGraph
+
+
 class Meter:
     """Debit before each physical scalar. A reference pair is one independent unit."""
 
@@ -373,6 +415,7 @@ class Meter:
         self.price = price
         self.credit = M13CreditLedger()
         self.trials = IndependentTrialLedger()
+        self.depth2 = self.unresolved_inst_c = self.exhausted_inst_c = 0
 
     def read(self, unit, t, cell, epoch, op, fn, arg):
         key = f"{unit}/{op}/{arg}"
@@ -387,24 +430,24 @@ class Meter:
         unit = f"{t}/{cell[0]}/{cell[1]}/pair/{pair}"
         mode = None
         if nonlinear:
-            # The two endpoint responses coincide for both shapes. The child
-            # resolves the interior ambiguity before the parent binds a decoder.
-            root = InvestigationObligation(unit, None, 1, "recover gain and shape",
-                                           ("inward", "outward"), ("separate interior levels",),
-                                           ("reference",), (), 3, 3 * self.price, 3)
-            executor = RecursiveInvestigationExecutor(root, instrument_id=cell[0],
-                                                       credit=self.credit, trials=self.trials)
-            zero, one = (executor.read("reference", reference, x) for x in (0., 1.))
-            child = InvestigationObligation(unit + "/child", unit, 2, "quarter interval shape",
-                                            root.competing_hypotheses, ("nearest response",),
-                                            root.allowed_protocol_ids, executor.receipt_ids,
-                                            1, self.price, 1)
-            frame = executor.reserve_child_budget(child)
-            quarter = executor.read("reference", reference, .25, frame=frame)
-            shape = min((-.999, .999), key=lambda m: abs(quarter - zero - (one-zero)*warp(.25, m)))
-            result = executor.finish(InvestigationStatus.RESOLVED, posterior=(("shape", shape),))
-            mode = dict(result.posterior_summary)["shape"]
-            executor.finish(result.status, posterior=(("slope", one-zero), ("shape", mode)))
+            # The child uses infer_noisy_shape_posterior on the three paid
+            # scalars. Only the unit-span anchors enter the slope statistic.
+            run = run_depth2_nonlinear_investigation(
+                reference, sigma, {m: warp(.25, m) for m in (-.999, .999)},
+                read_cost=self.price, max_cost=3 * Fraction(str(self.price)),
+                measurement_epoch=epoch, calibration_generation=epoch,
+                trial_id=unit, instrument_id=cell[0], credit=self.credit, trials=self.trials,
+            )
+            if run.child:
+                self.depth2 += len(run.child.receipt_ids)
+            if not run.eligible:
+                if run.result.status == InvestigationStatus.BUDGET_EXHAUSTED:
+                    self.exhausted_inst_c += 1
+                elif run.result.status == InvestigationStatus.UNRESOLVED:
+                    self.unresolved_inst_c += 1
+                return None, None
+            mode, span = run.action, 1.
+            zero, one = (r.raw_telemetry["reference"] for r in self.trials.receipts[-3:-1])
         else:
             zero, one = (self.read(unit, t, cell, epoch, "reference", reference, x) for x in (0., span))
         return CalibrationCellObservation(*cell, (one - zero)/span, 2*(sigma/span)**2, 1, epoch, (unit,)), mode
@@ -440,6 +483,106 @@ class Binding:
         return self.verdict is EvidenceVerdict.VERIFIED and self.seal == self.checksum()
 
 
+_CELL_INDEX = {c: j for j, c in enumerate(CELLS)}
+_CONTRASTS = np.eye(len(CELLS))
+_INCIDENCE = np.array([[int(i == left) for i in INSTRUMENTS] +
+                       [-int(f == right) for f in FAMILIES] for left, right in CELLS])
+
+
+def slope_state(graph):
+    """Project GLS to the nine cell slopes, with proper priors across components.
+
+    Give each component an independent offset with variance PRIOR_VARIANCE/2.
+    These offsets cancel exactly in every estimable within-component contrast.
+    """
+    fit, active = graph._snapshot()
+    vertices = (*INSTRUMENTS, *FAMILIES)
+    nodes = {**fit.left, **fit.right}
+    indices = [vertices.index(k) for k in nodes]
+    theta = np.zeros(len(vertices))
+    theta[indices] = fit.theta
+    labels = np.array([fit.component[nodes[k]] if k in nodes else -i - 1
+                       for i, k in enumerate(vertices)])
+    covariance = np.equal.outer(labels, labels) * (PRIOR_VARIANCE / 2)
+    covariance[np.ix_(indices, indices)] += fit.inverse
+    mu = _INCIDENCE @ theta
+    P = _INCIDENCE @ covariance @ _INCIDENCE.T
+    for c, r in active.items():
+        if r.is_local_override:
+            j = _CELL_INDEX[c]
+            mu[j] = r.slope_estimate
+            P[j, :] = P[:, j] = 0.
+            P[j, j] = r.variance
+    # Avoid ordering numerical ties differently after rank-one vs dense solves.
+    return mu.round(13), P.round(13)
+
+
+@lru_cache(None)
+def orientation_payoffs(family, sigma, price):
+    """Net return for a correctly oriented decoder and loss if reversed."""
+    q = control(family)[1]
+    reverse = q[np.arange(len(q)), q.argmax(axis=1)[::-1]]
+    return (benefit((None, family), sigma, 0., price),
+            float(q.mean(axis=0).max() - reverse.mean() + 2 * price))
+
+
+class DecoderRollout(TwoStageBayesianExperimentPlanner):
+    """Batch the independent future decoder choices across predictive branches.
+
+    Each future task can abstain or choose a signed decoder. Correct orientation
+    earns the design payoff and reversing it incurs the reversed policy loss.
+    The sufficient event is the sign of a normal slope. Weights include survival.
+    """
+
+    def __init__(self, mu, P, future, sigma, price):
+        self.rewards, self.losses = np.array([
+            np.multiply(future[c], orientation_payoffs(c[1], sigma, price)) for c in CELLS
+        ]).T
+        super().__init__(mu, P, n_quad=7, k=2)
+        self.waiting = {}
+
+    def value_fn(self, mu, P):
+        """Per-cell E[Q] and E[max Q], also accepting batches of means."""
+        sd = np.sqrt(np.maximum(np.diag(P), 0.))
+        positive = np.where(sd > 0, ndtr(mu / np.where(sd > 0, sd, 1.)), mu > 0)
+        # A deterministic zero slope has no useful polarity.
+        upside = np.where((sd == 0) & (mu == 0), 0., self.rewards)
+        span = upside + self.losses
+        return (np.stack((np.zeros_like(mu), positive * span - self.losses,
+                          upside - positive * span), axis=-1), upside)
+
+    def v0(self, mu, P):
+        expected, _ = self.value_fn(mu, P)
+        return expected.max(axis=-1).sum(axis=-1)
+
+    def _after(self, mu, P, edge, value):
+        # The Kalman covariance is independent of the hypothetical reading.
+        # Broadcast both Hermite axes, preserving the maximum *inside* the
+        # first expectation so the later choice sees the earlier reading.
+        projected, variance = self._innovation(P, edge)
+        if not variance:
+            return value(mu, P)
+        next_P = self._condition(P, edge, projected, variance)
+        branches = mu[..., None, :] + np.outer(self.nodes, projected / math.sqrt(variance))
+        return value(branches, next_P) @ self.weights
+
+    def v1(self, mu, P, next_candidates):
+        if mu is self.mu and next_candidates in self.waiting:
+            return self.waiting[next_candidates]
+        best = self.v0(mu, P)
+        for edge in next_candidates:
+            if edge is not None:
+                best = np.maximum(best, self._after(mu, P, edge, self.v0) - edge.cost)
+        if mu is self.mu:
+            self.waiting[next_candidates] = best
+        return best
+
+
+@lru_cache(None)
+def calibration_offer(cell, sigma, span, price):
+    return CalibrationExperiment(_CONTRASTS[_CELL_INDEX[cell]], 2 * (sigma / span)**2, 2 * price)
+
+
 class Controller:
     """One arm, a persistent execution journal and a per-round verification cap."""
 
@@ -455,10 +598,13 @@ class Controller:
         self.sensor = spec.sensor
         self.active = arm.startswith("F_01") or arm == "G_11"
         self.bundle = arm.endswith("bundle")
-        self.laplacian = arm in ("G_11", "F_01_scan_laplacian")
+        self.laplacian = arm in ("G_11", "F_01_scan_laplacian", "F_01_key", "F_01_suff",
+                                 "F_01_inc_laplacian")
         self.indexed = arm in ("G_11", "H_10")
+        self.keyed = self.bundle or "scan" not in arm
         self.cap = {"generous": None, "restricted": 9 + math.ceil(math.sqrt(spec.T))}[verification_budget]
-        self.graph = RoundGraph(self.indexed)
+        self.graph = RoundGraph(self.indexed, incremental=arm in HIERARCHY[4],
+                                sufficient=arm == "F_01_suff")
         self.planner = LaplacianExperimentPlanner(self.graph, prior_variance=PRIOR_VARIANCE)
         self.meter = Meter(self.price)
         self.bindings = []
@@ -473,7 +619,7 @@ class Controller:
         """Each execution record certifies a policy independently of its decoder."""
         i, family = notice.cell
         signature = (family, notice.reversed_controls, i if self.bundle else None)
-        if self.indexed or self.bundle:
+        if self.keyed:
             self.graph.check()
             record = self.index.get(signature)
             policy = record.policy if record and record.eligible() else None
@@ -516,8 +662,62 @@ class Controller:
             return post.mean, post.variance
         return None
 
+    def plan_two_stage_bayesian(self, t, cell, estimate, future):
+        """Compare acting now with waiting for the next scheduled experiment."""
+        mu, P = slope_state(self.graph)
+        trial = DecoderRollout(mu, P, future, self.sigma, self.price)
+        self.work["two_stage_plans"] += 1
+        fit, _ = self.graph._snapshot()
+
+        def components(c):
+            return {fit.component[nodes[x]] if x in nodes else x
+                    for x, nodes in zip(c, (fit.left, fit.right))}
+
+        def shortlist(step):
+            target = self.cells[step]
+            local = calibration_offer(target, self.sigma, self.spans[target], self.price)
+            if not self.laplacian:
+                return local, None
+            available = self.observed if step < len(self.cells) // 2 else CELLS
+            candidates = [calibration_offer(c, self.sigma, self.spans[c], self.price)
+                          for c in available]
+            return trial.shortlist(candidates, local.b, local=local)
+
+        later = shortlist(t + 1) if t + 1 < len(self.cells) else ()
+        gain, variance = estimate or (1.2, PRIOR_VARIANCE)
+        current = benefit(cell, self.sigma, variance, self.price, gain)
+        best, chosen = 0., None
+        for offer in shortlist(t):
+            if offer is None:
+                continue  # envoi is already relative to waiting.
+            edge = CELLS[offer.b.index(1.)]
+            j = _CELL_INDEX[cell]
+            after = max(0., P[j, j] - trial.variance_reduction(_CONTRASTS[j], offer))
+            # A proper prior makes disconnected slopes finite for planning.
+            # Acting on a new contrast still requires an actual GLS path.
+            usable = estimate is not None or components(edge) == components(cell)
+            immediate = benefit(cell, self.sigma, after, self.price, gain) - current if usable else 0.
+            score = round(trial.envoi(offer, later, current_reward_delta=immediate), 12)
+            if score > best:
+                best, chosen = score, edge
+        return chosen, "/".join(chosen) if chosen else ("measure_adaptive" if current else "abstain")
+
+    def _sweep_plan(self, t, cell, estimate, *, fallback=False):
+        if (not fallback and self.sensor == "Inst_B" and not self.bad_cycle
+                and (self.laplacian or self.arm == "F_01_inc_local")
+                and (not self.forbidden or cell != self.forbidden[0])):
+            future = Counter()
+            survival = 1.
+            for c in self.cells[t + 1:]:
+                survival *= 1 - self.p_fault / 2
+                future[c] += survival
+            return self.plan_two_stage_bayesian(t, cell, estimate, future)
+        # Only the single-cell and fail-closed paths are shared with the
+        # historical benchmark. Its crossed forecast is never used here.
+        return self.plan(t, cell, estimate, fallback=fallback)
+
     def plan(self, t, cell, estimate, *, fallback=False):
-        """Choose between deferred use, local confirmation and multi-cell experiments.
+        """Preserve the direct planning API used by the unannounced-fault benchmark.
 
         Forecast all scheduled visits before the next calibration break.
         A local pair remains available later at its normal price. Only credit
@@ -615,6 +815,7 @@ class Controller:
         start = graph.verification_ops
         graph.verification_budget = None if self.cap is None else start + self.cap
         graph.snapshot = None
+        graph.round_table = None
         before = len(meter.trials.receipts)
         self.bad_cycle = failed = False
         drift = graph.epochs[cell[0]] != notice.epoch
@@ -641,20 +842,23 @@ class Controller:
         action = int(np.argmax(utilities.mean(axis=0)))
         choice, edge, measured = "abstain", None, False
         if self.active:
-            edge, choice = self.plan(t, cell, estimate, fallback=failed)
+            edge, choice = self._sweep_plan(t, cell, estimate, fallback=failed)
             if edge is not None:
                 obs, mode = meter.calibrate(t, edge, graph.epochs[edge[0]], get_reference(edge),
                                              self.sigma, self.sensor == "Inst_C", span=self.spans[edge])
                 if mode is not None:
                     self.shapes[edge] = mode
-                    self.work["depth2"] += 1
                 if edge != cell:
                     self.work["nonlocal"] += 1
-                if edge == cell:
+                if obs is None:
+                    # No certified nonlinear decoder. Do not use a previous
+                    # shape or admit an ambiguous trial into the estimator.
+                    estimate = None
+                elif edge == cell:
                     estimate = obs.slope_estimate, obs.variance
                     if self.forbidden == (cell, policy.built):
                         self.forbidden = None  # The fresh decoder is a different binding.
-                if not failed:
+                if not failed and obs is not None:
                     try:
                         if self.bundle:
                             graph.check()
@@ -671,7 +875,7 @@ class Controller:
                     except Exhausted:
                         failed = True
                         estimate = (obs.slope_estimate, obs.variance) if edge == cell else None
-            if self.indexed and t == len(self.cells)//2 - 1:
+            if graph.incremental and t == len(self.cells)//2 - 1:
                 self.work["cycle_complete"] = int(all(c in graph.live for c in self.observed))
             if failed:
                 self.work["fail_closed"] += 1
@@ -698,7 +902,7 @@ class Controller:
         record = Binding(cell, policy, notice.epoch, EvidenceVerdict.VERIFIED, t, action, utility)
         record = replace(record, seal=record.checksum())
         self.bindings.append(record)
-        if self.indexed or self.bundle:
+        if self.keyed:
             self.index[policy.signature] = record
         if self.indexed and synthesis:
             key = f"policy/{policy.built}"
@@ -737,7 +941,23 @@ class Controller:
         w["archive_scans"] += self.graph.scans
         w["obligations_reverified"] = self.graph.obligations
         w["quarantines"] = self.graph.quarantines
-        metrics = (*_WORK, "guard", "nonlocal", "depth2", "quarantines", "max_ops",
+        for key in ("depth2", "unresolved_inst_c", "exhausted_inst_c"):
+            w[key] = getattr(self.meter, key)
+        for cell in set(self.cells) - set(self.observed):
+            first = self.cells.index(cell)
+            if first >= len(self.log):
+                continue
+            prefix = self.log[:len(self.cells)//2]
+            prior = any(r["edge"] == cell for r in self.log[:first])
+            current = self.log[first]
+            local = current["edge"] == cell
+            w["held_out_at_prefix"] += int(all(r["edge"] != cell for r in prefix))
+            w["pre_calibrated_before_first_use"] += int(prior)
+            w["first_visit_local_calibration"] += int(local)
+            w["genuine_zero_target_reference_transfer"] += int(
+                current["measured"] and not prior and not local and not current["failed"])
+        metrics = (*_WORK, *FIRST_VISIT, "guard", "nonlocal", "depth2", "quarantines", "max_ops",
+                   "unresolved_inst_c", "exhausted_inst_c", "two_stage_plans",
                    "direct_pool", "gls_crossed", "local_only", "stale", "cycle_complete")
         return dict(U=payoff.U, C=payoff.C, G=payoff.G, families=families,
                     llm_calls=calls, budget_violations=0, **{k: w[k] for k in metrics})
@@ -809,14 +1029,15 @@ _WORK = ("verification_ops", "matrix_rebuilds", "archive_scans", "bindings_scann
          "obligations_reverified", "N_read", "N_cal_only", "N_adaptive_early_stops",
          "N_faults_detected", "time_to_detect_fault", "downstream_affected_before_detect",
          "fail_closed", "abstain")
-_COMPARATORS = ("F_01_scan_laplacian", "F_01_scan", "F_01_bundle")
+_COMPARATORS = ("F_01_inc_laplacian", "F_01_inc_local", "F_01_suff", "F_01_key",
+                "F_01_scan_laplacian", "F_01_scan", "F_01_bundle")
 _BOOTSTRAP_DRAWS = 4096
 _BOOTSTRAP_SEED = 0x4D3241
 
 
-def _interaction(arms):
+def _interaction(arms, kind="inc"):
     return math.fsum((arms["G_11"]["G"], -arms["H_10"]["G"],
-                      -arms["F_01_scan"]["G"], arms["F_00_scan"]["G"]))
+                      -arms[f"F_01_{kind}_laplacian"]["G"], arms[f"F_00_{kind}"]["G"]))
 
 
 def _paired(deltas, horizons, indices, *, lower=False):
@@ -859,7 +1080,7 @@ def _rollup(rows, family=None):
         if not family:
             totals[arm].update({k: sum(e[k] for e in entries) for k in _WORK})
     return {"streams": len(rows), "opportunities": sum(sizes), "arms": totals,
-            "interaction": _interaction(totals)}
+            "I_HV_inc": _interaction(totals), "I_HV_scan": _interaction(totals, "scan")}
 
 
 def summarize_primary(rows):
@@ -873,7 +1094,12 @@ def summarize_primary(rows):
                          horizons, indices, lower=m == "C") for m in "UCG"}
         for arm in _COMPARATORS
     }
-    summary["interaction"] = _paired([_interaction(r["arms"]) for r in rows], horizons, indices)
+    for kind in ("inc", "scan"):
+        summary[f"I_HV_{kind}"] = _paired([_interaction(r["arms"], kind) for r in rows],
+                                         horizons, indices)
+    for arm in ARMS:
+        summary["arms"][arm].update({k: sum(r["arms"][arm][k] for r in rows)
+                                     for k in (*FIRST_VISIT, "two_stage_plans", "nonlocal")})
     strata = summary["strata"] = {}
     for axis in ("T", "sigma", "p_fault"):
         strata[axis] = {str(v): _rollup([r for r in rows if r[axis] == v])
@@ -904,8 +1130,8 @@ def primary_markdown(primary, timings):
         row(arm, *(f"{values[m]:.6f}" for values in (a, a["macro"]) for m in "UCG"))
 
     lines.extend(["", "### Paired effects", "",
-                  "Each contrast subtracts the named arm from G_11. Interaction is G_11 − H_10 "
-                  "− F_01_scan + F_00_scan on net payoff. The mean and both 95% intervals "
+                  "Each contrast subtracts the named arm from G_11. Both interactions use the "
+                  "corresponding Laplacian arm and its passive control. The mean and both 95% intervals "
                   "weight streams equally after dividing by T. The percentile bootstrap uses "
                   f"{_BOOTSTRAP_DRAWS:,} shared stream resamples with seed {_BOOTSTRAP_SEED}. "
                   "Wins and one-sided tests favor lower C and higher U, G and interaction. "
@@ -914,7 +1140,8 @@ def primary_markdown(primary, timings):
                   "All p-values are unadjusted."])
     table(("Comparator", "Effect", "Total", "Mean", "t CI", "Bootstrap CI", "W/T/L",
            "t p (two)", "t p (one)", "Sign p (two)", "Sign p (one)"))
-    for arm, effects in (*primary["paired"].items(), ("Interaction", {"I_HV(G)": primary["interaction"]})):
+    for arm, effects in (*primary["paired"].items(),
+                         ("Interaction", {k: primary[k] for k in ("I_HV_inc", "I_HV_scan")})):
         for m, s in effects.items():
             row(arm, m, f"{s['total']:.6f}", f"{s['mean']:.6f}", interval(s["t_ci95"]),
                 interval(s["bootstrap_ci95"]), f"{s['wins']}/{s['ties']}/{s['losses']}",
@@ -933,13 +1160,25 @@ def primary_markdown(primary, timings):
     for arm, a in primary["arms"].items():
         row(arm, *(a[k] for k in _WORK[5:11]), a["abstain"])
 
+    lines.extend(["", "First visits count target cells. Prefix holdout requires no prefix pair. "
+                  "Pre-calibration counts any earlier target purchase, including stale ones. "
+                  "These flags can overlap. A target pair on the visit "
+                  "itself counts as local even if one was bought earlier. Genuine transfer "
+                  "requires a measured action without any target pair through that decision. "
+                  "Abstaining on an uncalibrated target earns no transfer credit."])
+    table(("Arm", "Held out at prefix", "Pre-calibrated", "First-visit local",
+           "Zero-target-reference transfer", "Two-stage plans", "Off-cell pairs"))
+    for arm, a in primary["arms"].items():
+        if a["N_read"]:
+            row(arm, *(a[k] for k in (*FIRST_VISIT, "two_stage_plans", "nonlocal")))
+
     lines.extend(["", "### Work by horizon", "",
                   "Savings compare G_11 with F_01_scan_laplacian at the same horizon."])
     table(("T", "Arm", "Verification ops", "Rebuilds", "Scans", "Bindings scanned",
            "Obligations reverified", "Wall ms", "Ops saved", "Rebuilds saved"))
     for t, group in primary["strata"]["T"].items():
         scan = group["arms"]["F_01_scan_laplacian"]
-        for arm in ("F_01_scan_laplacian", "G_11"):
+        for arm in ("F_01_scan_laplacian", "F_01_inc_laplacian", "G_11"):
             a = group["arms"][arm]
             row(t, arm, *(a[k] for k in _WORK[:5]), f"{timings[int(t)][arm]:.2f}",
                 *(f"{1 - a[k] / scan[k]:.2%}" if arm == "G_11" and scan[k] else "—"
@@ -947,13 +1186,124 @@ def primary_markdown(primary, timings):
 
     lines.extend(["", "### Cumulative outcomes by stratum", "",
                   "Each arm column reports U / C / G. Each axis partitions the same opportunities."])
-    table(("Axis", "Level", "Opportunities", *ARMS, "I_HV(G)"))
+    table(("Axis", "Level", "Opportunities", *ARMS, "I_HV_inc", "I_HV_scan"))
     for axis, groups in primary["strata"].items():
         for level, group in groups.items():
             row(axis, level, group["opportunities"],
                 *(" / ".join(f"{group['arms'][arm][m]:.4f}" for m in "UCG") for arm in ARMS),
-                f"{group['interaction']:.4f}")
+                f"{group['I_HV_inc']:.4f}", f"{group['I_HV_scan']:.4f}")
     return lines + [""]
+
+
+def traffic_sweep():
+    """Exact, uniform H=3 prior. Build public decision trees, then execute both."""
+    from m13_family_c_traffic import ACTIONS, READ_COST, TrafficState
+
+    @dataclass(frozen=True)
+    class TrafficWithGainDrift(TrafficState):
+        # TrafficState.drift shifts the offset. Here the detector slope changes.
+        gain_step: Fraction = Fraction(0)
+
+        def transition(self, k):
+            return replace(super().transition(k), gains=tuple(g + self.gain_step for g in self.gains))
+
+    horizon = 3
+    regimes = (dict(n=(1, 1)),
+               dict(n=(1, 1), c=(1, 3)), dict(n=(1, 1), c=(3, 1)),
+               dict(n=(3, 1), r=(0, 3)), dict(n=(1, 3), r=(3, 0)))
+    states = tuple(TrafficWithGainDrift(q=q, gain_step=Fraction(drift, 4),
+                                        arrivals=(demand, demand[::-1], (1, 1)), **regime)
+                   for q, demand, drift, regime in product(
+                       ((5, 1), (3, 3), (1, 5)), ((3, 0), (0, 3)), (-1, 0, 1), regimes))
+
+    @lru_cache(None)
+    def advance(state, action):
+        return state.transition(action)
+
+    checks = 0
+
+    def evaluate(active):
+        nonlocal checks
+
+        # Every hypothesis has equal mass. Store summed values so grouping
+        # by a public outcome requires no posterior reweighting or rounding.
+        def branch(belief, *, reading=False):
+            groups = defaultdict(list)
+            for state in belief:
+                signal = state.response("q0") if reading else tuple(state.public_view().values())
+                groups[signal].append(state)
+            tree = {key: solve(tuple(group), active and not reading) for key, group in groups.items()}
+            return sum(node[0] for node in tree.values()), tree
+
+        @lru_cache(None)
+        def solve(belief, may_probe):
+            if belief[0].t == horizon:
+                return 0, None, None
+            choices = []
+            for action in ACTIONS:
+                after = tuple(advance(s, action) for s in belief)
+                future, tree = branch(after)
+                choices.append((sum(s.prev_reward for s in after) + future, action, tree))
+            if may_probe:
+                value, tree = branch(belief, reading=True)
+                choices.append((value - READ_COST * len(belief), "q0", tree))
+            return max(choices, key=lambda item: item[0])
+
+        optimum, root = branch(states)
+        utility = cost = Fraction(0)
+        reads = [0] * horizon
+        for state in states:
+            env = ArterialBottleneckEnv(state)
+            view, tree = env.public_view(), root
+            for t in range(horizon):
+                _, action, tree = tree[tuple(view.values())]
+                if action == "q0":
+                    _, action, tree = tree[env.read_channel("q0")]
+                    reads[t] += 1
+                before = env.state
+                view, reward = env.step(action)
+                after = env.state
+                if (view["N"] != before.N + sum(before.arrivals[t]) - before.D or
+                        any(after.q[i] != before.q[i] + before.arrivals[t][i] - after.f[i] or
+                            after.n[i] != before.n[i] - min(before.n[i], before.r[i]) + after.f[i]
+                            for i in range(2))):
+                    raise AssertionError("Traffic conservation failed")
+                checks += 1
+                utility += reward
+            cost += env.outcome().measurement_cost
+        if utility - cost != optimum or cost != sum(reads) * READ_COST:
+            raise AssertionError("Traffic rollout disagrees with public-history optimum")
+        return dict(U=float(utility / len(states)), C=float(cost / len(states)),
+                    G=float(optimum / len(states)), reads=sum(reads), reads_by_step=reads)
+
+    passive, active = evaluate(False), evaluate(True)
+    witness = dict(passive=str(WITNESS.V_passive), revealed=str(WITNESS.V_revealed),
+                   voi=str(WITNESS.VOI_C), net_voi=str(WITNESS.NVOI_C),
+                   actions=list(WITNESS.protocol_actions))
+    return dict(horizon=horizon, episodes=len(states), read_cost=float(READ_COST),
+                conservation_checks=checks, conservation_violations=0,
+                passive=passive, active=active, delta_G=active["G"] - passive["G"], witness=witness)
+
+
+def traffic_markdown(data):
+    w = data["witness"]
+    lines = ["## Family C traffic", "",
+             f"The exact one-step witness gives passive {w['passive']} and revealed {w['revealed']}. "
+             f"Actions {w['actions']} after the queue and zero-reference reads yield gross "
+             f"information value {w['voi']} and net {w['net_voi']}.", "",
+             f"The H=3 subset covers {data['episodes']} equally weighted trajectories. "
+             "Three initial queue splits cross two demand traces, normal flow or either orientation "
+             "of a capacity limit or spillback, and detector gain increments −¼, 0 or +¼ from 1. "
+             "Both policies optimize summed discharge divided by six using public feedback. "
+             f"The active policy may buy one noiseless q0 reading per step for {data['read_cost']}. "
+             f"All {data['conservation_checks']} simulated transitions conserve vehicles.", "",
+             "| Policy | Mean U | Mean C | Mean G | Reads by step |",
+             "|---|---|---|---|---|"]
+    for name in ("passive", "active"):
+        arm = data[name]
+        lines.append(f"| {name} | {arm['U']:.6f} | {arm['C']:.6f} | {arm['G']:.6f} | "
+                     f"{arm['reads_by_step']} |")
+    return lines + ["", f"Mean net gain per episode is {data['delta_G']:.6f}.", ""]
 
 
 def boundary(spec):
@@ -1001,11 +1351,14 @@ def delete_asset(agent, intervention, target, source):
         signature = (target[1], True, None)
     if intervention == "binding_deletion":
         agent.forbidden = target, agent.index[signature].policy.built
-    elif intervention == "dependency_deletion":
-        agent.indexed = graph.incremental = False
-        agent.index.clear()
+    elif intervention in ("dependency_deletion", "dependency_deletion_inc"):
+        agent.indexed = False
+        if intervention == "dependency_deletion":
+            agent.keyed = graph.incremental = False
+            agent.index.clear()
+            graph.live.clear()
         graph.blanket = None
-        graph.live.clear()
+        graph._posterior_dependents.clear()
         graph.verdicts.clear()
     elif intervention == "policy_deletion":
         record = agent.index.pop(signature)
@@ -1022,14 +1375,14 @@ def delete_asset(agent, intervention, target, source):
             graph._checks.pop(c, None)
     else:
         raise ValueError("Unknown intervention")
-    if intervention not in ("binding_deletion", "policy_deletion"):
+    if intervention not in ("binding_deletion", "policy_deletion", "dependency_deletion_inc"):
         graph.snapshot = graph._fit = None
         graph._predictions.clear()
         graph._pooled_predictions.clear()
 
 
 def interventions(spec):
-    """Replay the same matched suffix from six independent copies of one prefix."""
+    """Replay the same matched suffix from independent copies of one prefix."""
     world = World(spec)
     cut = spec.T // 2
     prefix = execute(world, Controller(spec, "G_11", "restricted"), cut)
@@ -1084,7 +1437,8 @@ def _evaluate(job):
 def _sensitivity(rows):
     summary = _rollup(rows)
     for name in ARMS:
-        for metric in ("guard", "nonlocal", "depth2", "quarantines", "direct_pool", "gls_crossed", "cycle_complete"):
+        for metric in ("guard", "nonlocal", "depth2", "unresolved_inst_c", "exhausted_inst_c",
+                       "quarantines", "direct_pool", "gls_crossed", "cycle_complete"):
             summary["arms"][name][metric] = sum(r["arms"][name][metric] for r in rows)
     return summary
 
@@ -1101,6 +1455,67 @@ def _diagnostics(specs, pool):
                              for key in ("crossed", "guarded", "local")},
                           **{key: sum(r[key] for r in records) for key in ("rejected", "reads", "cost")})
     return out
+
+
+def _precision_stream(spec):
+    """Paired online decisions and an independent fixed-design precision audit."""
+    row = run_stream(spec, arms=PHASE_ARMS)
+    world = World(spec)
+    errors, variances, costs = {}, {}, {}
+    # Six pairs in either design. The audit uses disjoint reference addresses
+    # and initial epochs, never feeding the online controllers.
+    for name, cells, count, span in (("crossed", spec.observed, 1, 1.),
+                                     ("local", spec.targets, 2, spec.field_span)):
+        meter = Meter(spec.tariff)
+        graph = BipartiteCalibrationGraph()
+        for cell, k in product(cells, range(count)):
+            ref = world.reference(0, cell, k, design="precision_audit")
+            obs, _ = meter.calibrate(0, cell, 1, ref, spec.sigma, pair=k, span=span)
+            if not graph.add_observation(obs):
+                raise AssertionError("Duplicate audit observation")
+        residuals, v = [], []
+        for i, f in spec.targets:
+            # Unconditional GLS, including samples that reject the cycle guard.
+            residuals.append((graph.contrast(i, f) @ graph.theta_hat - world.gains[i]
+                              - world.install[f])**2)
+            v.append(graph.variance(i, f))
+        errors[name] = math.fsum(residuals) / len(v)
+        variances[name] = math.fsum(v) / len(v)
+        costs[name] = meter.credit.payoff().C
+        if len(meter.trials.receipts) != 12 or not math.isclose(costs[name], 12 * spec.tariff):
+            raise AssertionError("Unbalanced precision audit")
+    ratio = variances["crossed"] / variances["local"]
+    if costs["crossed"] != costs["local"] or not math.isclose(ratio, 3 * spec.field_span**2):
+        raise AssertionError("Equal-cost GLS curve mismatch")
+    return dict(stream=spec.key, world=row["world"], variance_ratio=ratio, mse=errors,
+                totals={a: [r[m] for m in "UCG"] for a, r in row["arms"].items()},
+                off_cell=row["arms"]["G_11"]["nonlocal"])
+
+
+def precision_sweep(pool, *, quick=False):
+    """Theorem B fixes the variance ratio. Realized policy effects are measured."""
+    replicates = 1 if quick else 3
+    result = dict(T=24, p_fault=.10, source_span=1., threshold=1 / math.sqrt(3),
+                  sigmas=[.06, .12], replicates=replicates, pairs_per_design=6,
+                  verification_budget="generous", tariff=Stream.tariff,
+                  fixed_design_cost=12 * Stream.tariff, levels={})
+    specs = [PrecisionStream(m, 24, sigma, .10, field_span=ratio, replicate=r)
+             for ratio, m, sigma, r in product(RATIOS, range(6), result["sigmas"], range(replicates))]
+    records = list(pool.map(_precision_stream, specs))
+    n = len(records) // len(RATIOS)
+    rng = np.random.default_rng(_BOOTSTRAP_SEED)
+    indices = rng.integers(n, size=(_BOOTSTRAP_DRAWS, n))
+    for j, ratio in enumerate(RATIOS):
+        rows = records[j*n:(j+1)*n]
+        paired = {a: {m: _paired([r["totals"]["G_11"][k] - r["totals"][a][k] for r in rows],
+                                 24, indices, lower=m == "C") for k, m in enumerate("UCG")}
+                  for a in PHASE_ARMS[:-1]}
+        result["levels"][str(ratio)] = dict(
+            streams=n, predicted_variance_ratio=3 * ratio**2,
+            gls_variance_ratio=math.fsum(r["variance_ratio"] for r in rows) / n,
+            mse={a: math.fsum(r["mse"][a] for r in rows) / n for a in ("crossed", "local")},
+            off_cell=sum(r["off_cell"] for r in rows), paired=paired, paired_streams=rows)
+    return result
 
 
 def run_sweep(*, full, workers):
@@ -1120,6 +1535,8 @@ def run_sweep(*, full, workers):
         control(family)
     with threadpool_limits(limits=1), ProcessPoolExecutor(max_workers=workers) as pool:
         results = dict(zip(jobs, pool.map(_evaluate, jobs), strict=True))
+        precision = precision_sweep(pool, quick=not full)
+        frontier, frontier_times = dependency_sweep(pool, quick=not full)
         if full:
             diagnostic = _diagnostics(slices, pool)
             trials = list(pool.map(interventions, slices))
@@ -1127,6 +1544,9 @@ def run_sweep(*, full, workers):
     safety = Counter(llm_calls=0, budget_violations=0)
     for (s, b), (row, _) in results.items():
         arms = row["arms"]
+        for m in ("U", "C", "G", "verification_ops", "matrix_rebuilds", *FIRST_VISIT):
+            if arms["G_11"][m] != arms["F_01_inc_laplacian"][m]:
+                raise AssertionError(f"Optimized flat mismatch on {s}, {b}, {m}")
         if b == "generous":
             for m in "UCG":
                 if abs(arms["G_11"][m] - arms["F_01_scan_laplacian"][m]) >= 1e-12:
@@ -1140,7 +1560,9 @@ def run_sweep(*, full, workers):
                 raise AssertionError("Invalid payoff")
     summary = dict(mode="full" if full else "quick", safety=dict(safety),
                    distinct_online_stream_budgets=len(results), arms=ARMS, matchings=MATCHINGS)
-    timings = {}
+    summary.update(hierarchy=HIERARCHY, precision=precision, dependency_frontier=frontier,
+                   traffic=traffic_sweep())
+    timings = {"dependency_frontier": frontier_times}
     for design, specs in designs.items():
         summary[design], timings[design] = {}, {}
         for budget in BUDGETS:
@@ -1151,8 +1573,8 @@ def run_sweep(*, full, workers):
             group["returns"] = dict(sum((r["arms"]["G_11"]["returns"] for r in rows), Counter()))
             group["cycle_complete"] = sum(r["arms"]["G_11"]["cycle_complete"] for r in rows)
             group["nonlocal"] = sum(r["arms"]["G_11"]["nonlocal"] for r in rows)
-            group["interaction_by_noise"] = {
-                str(sigma): math.fsum(_interaction(r["arms"]) / r["T"] for r in rows
+            group["I_HV_scan_by_noise"] = {
+                str(sigma): math.fsum(_interaction(r["arms"], "scan") / r["T"] for r in rows
                                       if r["sigma"] == sigma) / sum(r["sigma"] == sigma for r in rows)
                 for sigma in sorted({s.sigma for s in specs})}
             summary[design][budget] = group
@@ -1162,6 +1584,7 @@ def run_sweep(*, full, workers):
     # Compact paired records allow independent verification of every primary CI.
     summary["paired_streams"] = [
         dict(stream=s.key, world=row["world"], budget=b, field_span=s.field_span,
+             first_visit={k: row["arms"]["G_11"][k] for k in FIRST_VISIT},
              totals={a: [v[m] for m in "UCG"] for a, v in row["arms"].items()})
         for (s, b), (row, _) in results.items() if s in primary_specs or
         (full and s in designs["quarter_span"])]
@@ -1183,46 +1606,100 @@ def run_sweep(*, full, workers):
     return summary, timings
 
 
+def precision_markdown(data):
+    lines = [
+        "## Theorem B · Equal-budget precision boundary", "",
+        f"At each target span the sweep crosses six matchings, two noise levels (0.06 and 0.12) "
+        f"and {data['replicates']} independent replicates. Paired arms share each 24-round stream "
+        "with fault probability 0.10 and generous verification. Each ratio reuses the same "
+        "physical seeds. Only the available target reference span changes.", "",
+        f"The fixed-design audit spends six pairs ({data['fixed_design_cost']:.2f}) per design "
+        "on separate initial-epoch draws. "
+        "One unit-span pair per source gives crossed target variance 3σ² by GLS. Two pairs "
+        "per target give local variance σ²/r² at r = s_T/s_X. Their ratio is 3r². "
+        f"The tie is at 1/√3 = {data['threshold']:.6f}, just below 0.58. "
+        "The crossed design loses precision at 1.00, 0.75 and 0.58 and gains precision at "
+        "0.50 and 0.25. The empirical MSE uses all targets including rejected cycles.", "",
+        "| r | Streams | 3r² | GLS ratio | Crossed MSE | Local MSE | Online off-cell pairs |",
+        "|---|---|---|---|---|---|---|"]
+    for ratio, g in data["levels"].items():
+        lines.append(f"| {float(ratio):.2f} | {g['streams']} | {g['predicted_variance_ratio']:.6f} | "
+                     f"{g['gls_variance_ratio']:.6f} | {g['mse']['crossed']:.6f} | "
+                     f"{g['mse']['local']:.6f} | {g['off_cell']} |")
+    lines.extend(["", "The MSE columns are finite-sample estimates. At 0.58, sampling variation "
+                  "can outweigh the 0.92% population variance difference.", "",
+                  "Online arms choose when to spend under a common verification allowance and "
+                  "tariff. Both active arms can use crossed evidence. Only G_11 can buy off-cell "
+                  "references. The precision boundary alone does not determine realized payoff. "
+                  "The following effects subtract each comparator from G_11, per round. Wins and "
+                  "one-sided paired t tests favor lower costs and higher utility and net payoff. "
+                  "Intervals are two-sided 95% paired t intervals. Tests are unadjusted.", "",
+                  "| r | Comparator | Effect | Mean | 95% CI | W/T/L | One-sided p |",
+                  "|---|---|---|---|---|---|---|"])
+    for ratio, group in data["levels"].items():
+        for arm in ("F_01_inc_local", "F_00_inc"):
+            for m, effect in group["paired"][arm].items():
+                lo, hi = effect["t_ci95"]
+                p = effect["t_p_one"]
+                pval = "n/a" if p is None else f"{p:.5g}"
+                lines.append(f"| {float(ratio):.2f} | {arm} | Δ{m}/T | {effect['mean']:.6f} | "
+                             f"[{lo:.6f}, {hi:.6f}] | {effect['wins']}/{effect['ties']}/"
+                             f"{effect['losses']} | {pval} |")
+    effects = [g["paired"]["F_01_inc_local"]["G"] for g in data["levels"].values()]
+    return lines + ["", f"Against local-forward planning the mean net difference was positive "
+                    f"at {sum(e['mean'] > 0 for e in effects)}/{len(effects)} ratios. "
+                    f"The 95% interval excluded zero on the positive side at "
+                    f"{sum(e['t_ci95'][0] > 0 for e in effects)}/{len(effects)} ratios.", ""]
+
+
 def report(data, timings, elapsed, workers):
     primary = data["primary"]
     lines = [
-        "# M2a crossed continual sweeps", "",
-        f"The {data['mode']} run used {workers} workers and took {elapsed:.6f} s through "
+        "# M2c · Continual calibration and decision verification", "",
+        f"The {data['mode']} run used {workers} workers and took {elapsed:.3f} s through "
         "simulation, aggregation and JSON archival. Process startup and Markdown output are excluded. "
-        "Only this report contains timing observations. The JSON contains deterministic estimates.", "",
+        "The JSON contains deterministic estimates. Timing measurements appear only here.", "",
         f"The audit recorded {data['safety']['llm_calls']} live LLM calls and "
-        f"{data['safety']['budget_violations']} budget violations. Every generous-budget stream "
-        "passed the 1e−12 U, C and G parity checks against the full Laplacian scan. "
-        "An exhausted verification allowance counts as a safe fallback, separately from violations.",
-        "", "## Main findings", "",
-        "| Design | Budget | ΔU/T | ΔC/T | ΔG/T | I_HV(G)/T | Interaction 95% t CI |",
-        "|---|---|---|---|---|---|---|"]
+        f"{data['safety']['budget_violations']} budget violations. An exhausted allowance "
+        "counts as a safe fallback, separately from violations.", "",
+        "## Nine-cell comparator hierarchy", "",
+        "The primary interaction is I_HV_inc = G_11 − H_10 − F_01_inc_laplacian + F_00_inc. "
+        "The archival diagnostic is I_HV_scan = G_11 − H_10 − F_01_scan_laplacian + F_00_scan. "
+        "Both use net payoff. All differences below are paired stream means per round.", "",
+        "| Design | Budget | ΔG vs optimized flat | ΔG vs scan | I_HV_inc | I_HV_scan | "
+        "Scan 95% t CI | Ops G / flat | Rebuilds G / flat |",
+        "|---|---|---|---|---|---|---|---|---|"]
     for design in ("primary", "quarter_span"):
         if design not in data:
             continue
         for budget, group in data[design].items():
-            effect = group["paired"]["F_01_scan_laplacian"]
-            interaction = group["interaction"]
-            lo, hi = interaction["t_ci95"]
-            lines.append(f"| {design} | {budget} | " +
-                         " | ".join(f"{effect[m]['mean']:.6f}" for m in "UCG") +
-                         f" | {interaction['mean']:.6f} | [{lo:.6f}, {hi:.6f}] |")
-    lines.extend(["", "The Δ columns compare G_11 to F_01_scan_laplacian. The four-world "
-                  "interaction uses the myopic F_01_scan. All entries are stream means per opportunity."])
-    lines.extend(["", "### Primary interaction by noise", "",
-                  "| Sensor σ | Generous I_HV(G)/T | Restricted I_HV(G)/T |", "|---|---|---|"])
-    for sigma, value in primary["generous"]["interaction_by_noise"].items():
-        other = primary["restricted"]["interaction_by_noise"][sigma]
-        lines.append(f"| {sigma} | {value:.9f} | {other:.9f} |")
-    if "quarter_span" in data:
-        lines.extend(["", "The primary factorial uses unit-span references everywhere. The generous "
-                      "interaction changes sign across noise levels. The quarter-span follow-up was "
-                      "added during development after a negative generous result. It shortens the "
-                      "available reference interval on held-out cells to "
-                      "[0, 0.25] for every arm, multiplying the local slope variance by 16. "
-                      "Both generous interaction intervals include zero. The acquisition results are "
-                      "exploratory and do not establish an unconditional benefit from planning. "
-                      "The restricted comparison also includes the cost of rebuilding policies after incomplete scans."])
+            paired = group["paired"]
+            lo, hi = group["I_HV_scan"]["t_ci95"]
+            g, f = (group["arms"][a] for a in ("G_11", "F_01_inc_laplacian"))
+            lines.append(f"| {design} | {budget} | {paired['F_01_inc_laplacian']['G']['mean']:.6f} | "
+                         f"{paired['F_01_scan_laplacian']['G']['mean']:.6f} | "
+                         f"{group['I_HV_inc']['mean']:.6f} | {group['I_HV_scan']['mean']:.6f} | "
+                         f"[{lo:.6f}, {hi:.6f}] | {g['verification_ops']} / {f['verification_ops']} | "
+                         f"{g['matrix_rebuilds']} / {f['matrix_rebuilds']} |")
+    lines.extend(["", "G_11 and F_01_inc_laplacian matched exactly on every nine-cell stream in "
+                  "U, C, G, verification operations and matrix rebuilds. Coarse version invalidation "
+                  "already suffices here. Savings against archival scans cannot isolate the value "
+                  "of explicit dependencies. Theorem C tests that question with many overlapping "
+                  "decisions sharing the same estimates.", "",
+                  "The primary design has unit spans. The exploratory quarter-span replication "
+                  "shortens target references to [0, 0.25], increasing local slope variance 16-fold. "
+                  "All generous-budget runs also matched the full Laplacian scan within 1e−12.", "",
+                  "| Level | Arms | Reuse and estimation |", "|---|---|---|"])
+    descriptions = ("Bundle-local policy and calibration", "Full policy and calibration archive scans",
+                    "Policy dictionary with raw calibration scans",
+                    "Policy dictionary and once-per-round cell table verification with dense GLS",
+                    "Policy dictionary, versioned cell statistics and incremental GLS",
+                    "Explicit dependency graph and incremental GLS")
+    for j, (arms, description) in enumerate(zip(HIERARCHY, descriptions), 1):
+        lines.append(f"| {j} | {', '.join(arms)} | {description} |")
+    lines.extend(["", *precision_markdown(data["precision"]),
+                  *dependency_markdown(data["dependency_frontier"], timings["dependency_frontier"]),
+                  *traffic_markdown(data["traffic"])])
     lines.extend(["", "## Protocol", "",
                   "Each missing matching selects three targets. The first half of T consists of shuffled "
                   "passes over the other six cells and the second half visits only the targets. "
@@ -1255,11 +1732,24 @@ def report(data, timings, elapsed, workers):
                   "using channel zero or a channel difference. The lookup rounds gain magnitude to 0.001 "
                   "and variance to 1e−8. Unknown gains use the prior mean magnitude 1.2 for planning. "
                   "The reader uses the fitted posterior and continuous conditional VOI for the actual "
-                  "second-read decision. The forecast weights scheduled visits by survival to the next "
-                  "calibration break, allows a later local pair and discounts coverage overlapping the best "
-                  "deferred graph experiment. This is an approximate continuation model. "
-                  "The graph uses a 1e−14 planning variance for noiseless offers and exact zero in inference.", "",
-                  "Matrix counts include hypothetical bridge solves. Each arm starts with the same static "
+                  "second-read decision. The adaptive reader and actual environment determine scored returns.", "",
+                  "For each additive crossed plan, GLS gives a joint Gaussian over cell slopes. "
+                  "Independent component offsets of variance 1 give a proper prior for disconnected "
+                  "contrasts. Deployment requires a verified path. The planner screens the top two "
+                  "edges by Laplacian variance reduction, retaining the scheduled local edge and "
+                  "abstention at each stage. The optimized local arm uses the same timing with "
+                  "only the scheduled local edge and abstention. Flagged cycles use local evidence.", "",
+                  "The continuation task chooses a positive or negative decoder or abstains. "
+                  "Correct polarity earns the nominal binned benefit at gain 1.2, reversed polarity "
+                  "loses the reversed-control regret plus two read fees, and abstention pays zero. "
+                  "Normal sign probabilities give exact payoff moments for this planning model. "
+                  "The current-round increment uses the protocol benefit at updated variance. "
+                  "Future visits are weighted by survival to the next calibration break. "
+                  "Two-stage Bayesian rollout uses seven-point Gauss–Hermite integration per "
+                  "predictive reading. The second offer is chosen after observing the first. "
+                  "Waiting retains the same second-stage menu. This is a two-stage forecast, "
+                  "with an approximate decoder model for later tasks.", "",
+                  "Matrix counts track actual GLS rebuilds. Each arm starts with the same static "
                   "control tables and an empty protocol cache. Worker timings include simulated control "
                   "and concurrent scheduling overhead. Their sum can exceed elapsed time.", ""])
     for budget, group in primary.items():
@@ -1290,20 +1780,22 @@ def sensitivity_markdown(data):
              "Identical baseline cells are shared across slices. Tables show cumulative values. "
              "Abstention means no purchase. The JSON includes work and economic totals for every arm.", "",
              "| Axis | Level | G_11 U | C | G | Reads | Abstentions | Calibration only | Early stops | "
-             "Guard flags | Direct pools | Quarantined cells | Depth-2 |",
-             "|" + "---|" * 13]
+             "Guard flags | Direct pools | Quarantined cells | Depth-2 | Unresolved Inst_C | Exhausted Inst_C |",
+             "|" + "---|" * 15]
     for axis, levels in data["sensitivity"].items():
         for label, group in levels.items():
             a = group["arms"]["G_11"]
             lines.append(f"| {axis} | {label} | " + " | ".join(f"{a[m]:.6f}" for m in "UCG") +
                          " | " + " | ".join(str(a[m]) for m in
                            ("N_read", "abstain", "N_cal_only", "N_adaptive_early_stops",
-                            "guard", "direct_pool", "quarantines", "depth2")) + " |")
+                            "guard", "direct_pool", "quarantines", "depth2",
+                            "unresolved_inst_c", "exhausted_inst_c")) + " |")
     lines.extend(["", "Inst_A pools direct instrument references. Inst_C adds an abrupt change at "
                   "handoff and a symmetric piecewise-linear response. Two endpoint references leave "
                   "the interior shape ambiguous. A reserved child buys a quarter-level reference and "
-                  "the parent uses its nearest shape in the channel likelihood. Every active arm has "
-                  "the same option. Counts refer to actual child probes.", "",
+                  "the joint gain and shape posterior must resolve the shape at ≤10% Bayes error. "
+                  "An unresolved or exhausted investigation retains its charges and takes the passive "
+                  "action without admitting a decoder. Depth counts refer to actual child probes.", "",
                   "### Theorem B and negative transfer", "",
                   "One observed edge has a slope perturbation of twice the listed absolute target bias. "
                   "The online guard count above includes flagged posterior queries and local overrides, "
@@ -1327,7 +1819,9 @@ def sensitivity_markdown(data):
                   "predicted variance reduction. The binding cut blocks one decoder-policy pair until "
                   "local repair. The evidence cut removes one source block. The calibration cut removes "
                   "the target instrument’s frozen calibration blocks. The policy cut permits recompilation. "
-                  "The dependency cut expunges the index and requires a fresh scan each round.", "",
+                  "The legacy dependency cut removes indexes and falls back to a raw scan. "
+                  "The incremental cut removes graph dependencies but retains the policy dictionary, "
+                  "versioned table and incremental GLS of F_01_inc_laplacian.", "",
                   "Δ subtracts the intervened suffix from the factual suffix. Changes count first actions "
                   "and acquisition protocols separately. Variance and reads subtract factual from intervened. "
                   "Variance is the sum of decision-time posterior variances, using the planner prior of 2 "
@@ -1342,6 +1836,370 @@ def sensitivity_markdown(data):
     return lines + [""]
 
 
+# Theorem C. Independent GLS contrasts are shared by overlapping decision tasks.
+DEP_ARMS = ("F_00_inc_dep", "F_scan_dep", "F_01_inc_coarse", "F_01_inc_stale_ignore",
+            "H_10_dep", "G_11_no_margin_renewal", "G_11_margin_cert")
+DEP_LEVELS = (16, 32, 64)
+DEP_BUDGETS = (4, 8, 12, 16, 24, 32, None)
+DEP_T, K_DEPS = 36, 12
+RECERT_OPS, RECERT_PRICE = 4, .04
+DEP_TOLERANCE = .001
+
+
+@dataclass(frozen=True)
+class DependencyDecision:
+    key: str
+    weights: dict
+    intercept: float
+    curvature: float
+
+    def gap(self, x):
+        return self.intercept + sum((w + self.curvature * x[d]) * x[d]
+                                    for d, w in self.weights.items())
+
+    def reconstruct(self, x, ids, *, margin):
+        """Flat policies store only an action and the versions which produced it."""
+        gap = self.gap(x)
+        action = "+" if gap >= 0 else "-"
+        versions = {d: ids[d] for d in self.weights}
+        if not margin:
+            return action, versions
+        # x is a change from the initial GLS estimate. Bounded noise and faults
+        # give |x| <= .49. Use the exact worst-case absolute linear coefficient
+        # on [-.5,.5], so the bound survives multiple renewals without refitting.
+        sensitivity = {d: abs(w) + self.curvature for d, w in self.weights.items()}
+        # A prospective Gaussian risk score, computed only at reconstruction.
+        # Neither the innovation nor the query schedule enters this priority.
+        z = abs(gap) / (max(sensitivity.values()) * math.sqrt(2))
+        p = (11 * math.erfc(z / .06) + math.erfc(z / .25)) / 24
+        return DecisionMarginCertificate(
+            self.key, action, abs(gap), tuple(self.weights), DEP_TOLERANCE,
+            sensitivity, self.curvature, abs(gap), RECERT_PRICE, versions, change_prob=p)
+
+
+def _dependency_tasks(seed, size):
+    rng = Random(digest("dependency/tasks", seed, size))
+    deps = [f"theta_{i}" for i in range(K_DEPS)]
+    rng.shuffle(deps)
+    # Two shared hubs and ten peripheral premises. Alternate hubs and balance
+    # fan-in within each hub. Arrival order is independent of margin and sign.
+    tasks = {}
+    for j in range(size):
+        support = [deps[j % 2], deps[2 + j % 10]]
+        if (j // 2) % 2:
+            support.append(deps[2 + (j + 3) % 10])
+        weights = {d: rng.choice((-1, 1)) * rng.uniform(.5, 1.2) for d in support}
+        margin = rng.uniform(.002, .03) if rng.random() < .25 else rng.uniform(.5, 1.4)
+        key = f"decision_{j:02d}"
+        # Each hub and fan-in has equal numbers of linear and quadratic tasks.
+        q = rng.uniform(.01, .04) if (j // 4) % 2 else 0.
+        tasks[key] = DependencyDecision(key, weights, rng.choice((-1, 1)) * margin, q)
+    return tasks
+
+
+def _dependency_observations(seed):
+    """Fit a single common tape. Disjoint edges make each refinement local."""
+    rng = Random(digest("dependency/physics", seed))
+    deps = [f"theta_{i}" for i in range(K_DEPS)]
+    shifts, epochs = dict.fromkeys(deps, 0.), dict.fromkeys(deps, 1)
+
+    def observe(d, t):
+        return CalibrationCellObservation(
+            d, "ref_" + d, 1 + shifts[d] + rng.uniform(-.12, .12),
+            .12**2 / 3, 1, epochs[d], (f"{d}/{t}",))
+
+    initial = tuple(observe(d, 0) for d in deps)
+    graph = BipartiteCalibrationGraph(initial, incremental=True)
+    start = {o.instrument_id: graph.posterior(*o.cell) for o in initial}
+    posterior = start.copy()
+    tape = []
+    for cycle in range(DEP_T // K_DEPS):
+        fault_at = rng.randrange(K_DEPS)
+        for i, d in enumerate(rng.sample(deps, K_DEPS)):
+            fault = i == fault_at
+            if fault:
+                epochs[d] += 1
+                shifts[d] = -shifts[d] if shifts[d] else rng.choice((-.25, .25))
+            obs = observe(d, cycle * K_DEPS + i + 1)
+            if not graph.add_observation(obs):
+                raise AssertionError("Invalid dependency observation")
+            old = posterior[d]
+            posterior[d] = graph.posterior(*obs.cell)
+            if posterior[d].posterior_id == old.posterior_id:
+                raise AssertionError("Unversioned refinement")
+            tape.append((obs, fault, posterior[d].mean - old.mean, posterior[d].posterior_id))
+    return initial, {d: p.posterior_id for d, p in start.items()}, tape
+
+
+def _dependency_arm(name, budget, tasks, initial, first_ids, rounds):
+    """Only the scorer sees the correct query gaps. Verification precedes deployment."""
+    passive, scan, coarse, stale, graph_passive, priority, full = DEP_ARMS
+    indexed = name in (priority, full)
+    ids, x = first_ids.copy(), dict.fromkeys(first_ids, 0.)
+    adjacent = {d: [k for k, task in tasks.items() if d in task.weights] for d in ids}
+    index = IncrementalRecertificationIndex()
+    flat, pending = {}, {}
+    for k, task in tasks.items():
+        policy = task.reconstruct(x, ids, margin=indexed)
+        if indexed:
+            index.register(policy)
+        else:
+            flat[k] = policy
+    archive = list(initial)
+    counts = dict(scalar_margin_checks=0, renewals_saved=0, full_recertifications=0,
+                  fail_closed_decisions=0, stale_action_flips=0, stale_deployments=0,
+                  stale_action_regret=0.,
+                  verification_ops=0, max_ops=0, priority_comparisons=0, priority_violations=0)
+    utility = 0.
+    for obs, fault, delta, version, queries in rounds:
+        d = obs.instrument_id
+        x[d] += delta
+        ids[d] = version
+        if abs(x[d]) > .5:
+            raise AssertionError("Exceeded certified sensitivity range")
+        ops = 0
+        if indexed:
+            before = index.scalar_margin_checks
+            index.propagate_update(d, delta, DEP_TOLERANCE, version,
+                                   max_checks=budget if name == full else 0)
+            ops = index.scalar_margin_checks - before
+            limit = None if budget is None else (budget - ops) // RECERT_OPS
+            # Observe callback order without scanning unaffected certificates.
+            order = []
+
+            def revalidate(cert):
+                order.append((-cert.priority, cert.cert_id))
+                return tasks[cert.cert_id].reconstruct(x, ids, margin=True)
+
+            done = index.drain_priority_queue(revalidate, budget_ops=limit)
+            counts["priority_comparisons"] += max(0, len(order) - 1)
+            counts["priority_violations"] += sum(a > b for a, b in zip(order, order[1:]))
+            ops += RECERT_OPS * len(done)
+        else:
+            if name == scan:
+                archive.append(obs)
+                pending = dict.fromkeys(tasks)
+                for record in archive:
+                    if ops == budget:
+                        break
+                    ops += 1
+                    if record.verdict is not EvidenceVerdict.VERIFIED:
+                        raise AssertionError("Unverified archive entry")
+            elif name in (graph_passive, coarse) or (name == stale and fault):
+                pending.update(dict.fromkeys(adjacent[d]))
+            if name not in (passive, graph_passive):
+                # Python dictionaries preserve the first arrival of a pending
+                # task. Overlaps invalidate immediately and do not duplicate it.
+                while pending and (budget is None or ops + RECERT_OPS <= budget):
+                    k = next(iter(pending))
+                    flat[k] = tasks[k].reconstruct(x, ids, margin=False)
+                    del pending[k]
+                    ops += RECERT_OPS
+                    counts["full_recertifications"] += 1
+        if budget is not None and ops > budget:
+            raise AssertionError("Overspent dependency budget")
+        counts["verification_ops"] += ops
+        counts["max_ops"] = max(counts["max_ops"], ops)
+        for k, gap in queries:
+            if indexed:
+                cert = index.certificates[k]
+                eligible = cert.status == "CERTIFIED"
+                action, sources = cert.action_id, cert.posterior_ids
+            else:
+                action, sources = flat[k]
+                eligible = k not in pending
+            outdated = any(ids[dep] != v for dep, v in sources.items())
+            if not eligible or (name == passive and outdated):
+                counts["fail_closed_decisions"] += 1
+                continue
+            wrong = (action == "+") != (gap >= 0)
+            if (outdated or wrong) and name != stale:
+                raise AssertionError("Invalid certified deployment")
+            counts["stale_deployments"] += int(outdated)
+            counts["stale_action_flips"] += int(wrong)
+            if wrong:
+                counts["stale_action_regret"] += abs(gap)
+            utility += gap / 2 if action == "+" else -gap / 2
+    if indexed:
+        for k in ("scalar_margin_checks", "renewals_saved", "full_recertifications"):
+            counts[k] = getattr(index, k)
+    cost = RECERT_PRICE * counts["full_recertifications"]
+    return dict(U=utility, C=cost, G=utility - cost, **counts)
+
+
+def _dependency_stream(job):
+    seed, size = job
+    tasks = _dependency_tasks(seed, size)
+    initial, first_ids, tape = _dependency_observations((seed, size))
+    rng = Random(digest("dependency/queries", seed, size))
+    x = dict.fromkeys(first_ids, 0.)
+    rounds = []
+    for obs, fault, delta, version in tape:
+        x[obs.instrument_id] += delta
+        queries = tuple((k, tasks[k].gap(x)) for k in rng.sample(tuple(tasks), size // 2))
+        rounds.append((obs, fault, delta, version, queries))
+    results, timings = {}, {}
+    for b, arm in product(DEP_BUDGETS, DEP_ARMS):
+        start, cpu = perf_counter(), process_time()
+        results[b, arm] = _dependency_arm(arm, b, tasks, initial, first_ids, rounds)
+        timings[b, arm] = (process_time() - cpu, perf_counter() - start)
+    # The scorer has already checked every deployed action against its actual
+    # updated gap. With no abstentions, both streams must match decision by decision.
+    for arm in ("G_11_margin_cert", "F_01_inc_coarse"):
+        if results[None, arm]["fail_closed_decisions"]:
+            raise AssertionError("Unlimited budget failed to cover every query")
+    return results, timings
+
+
+def _dependency_stats(values, *, lower=False):
+    n = len(values)
+    x = np.asarray(values) / DEP_T
+    mean = math.fsum(x) / n
+    se = float(x.std(ddof=1)) / math.sqrt(n) if np.ptp(x) else 0.
+    width = float(stdtrit(n - 1, .975)) * se
+    direction = -1 if lower else 1
+    return dict(mean=mean, t_ci95=[mean - width, mean + width],
+                wins=sum(direction * v > 1e-12 for v in values),
+                ties=sum(abs(v) <= 1e-12 for v in values),
+                losses=sum(direction * v < -1e-12 for v in values),
+                t_p_one=float(stdtr(n - 1, -direction * mean / se)) if se else None)
+
+
+def dependency_sweep(pool, *, quick=False):
+    n = 4 if quick else 24
+    data = dict(T=DEP_T, K_deps=K_DEPS, streams_per_level=n, arms=DEP_ARMS,
+                recert_ops=RECERT_OPS, recert_price=RECERT_PRICE,
+                stream_fields="U,full_recertifications per arm in listed order, seed by row",
+                levels={})
+    timings = {}
+    passive, _, coarse, stale, graph_passive, priority, full = DEP_ARMS
+    for size in DEP_LEVELS:
+        rows, times = zip(*pool.map(_dependency_stream, product(range(n), [size])))
+        groups = data["levels"][str(size)] = {}
+        timings[str(size)] = {}
+        for b in DEP_BUDGETS:
+            key = "inf" if b is None else str(b)
+            arms, timing = {}, {}
+            for a in DEP_ARMS:
+                arm = [r[b, a] for r in rows]
+                arms[a] = {k: (max if k == "max_ops" else sum)(v[k] for v in arm) for k in arm[0]}
+                timing[a] = dict(cpu=sum(t[b, a][0] for t in times),
+                                 wall=sum(t[b, a][1] for t in times))
+            timings[str(size)][key] = timing
+            paired = {a: {m: _dependency_stats([r[b, full][m] - r[b, a][m] for r in rows],
+                                              lower=m == "C")
+                          for m in "UCG"} for a in (coarse, stale, priority)}
+            interaction = _dependency_stats([
+                r[b, full]["G"] - r[b, graph_passive]["G"] - r[b, coarse]["G"] + r[b, passive]["G"]
+                for r in rows])
+            streams = [[r[b, a][m] for a in DEP_ARMS for m in ("U", "full_recertifications")]
+                       for r in rows]
+            groups[key] = dict(arms=arms, paired=paired, I_HV_inc=interaction, streams=streams)
+    return data, timings
+
+
+def dependency_markdown(data, timings):
+    passive, _, coarse, stale, graph_passive, priority, full = DEP_ARMS
+    groups = [(size, b, g) for size, grid in data["levels"].items() for b, g in grid.items()]
+    bounded = [g for _, b, g in groups if b in ("8", "12", "16", "24")]
+    pareto = sum(g["paired"][coarse]["U"]["mean"] > 0 and
+                 g["paired"][coarse]["C"]["mean"] < 0 and
+                 g["paired"][coarse]["G"]["mean"] > 0 and g["I_HV_inc"]["mean"] > 0
+                 for g in bounded)
+    parity = sum(g["paired"][coarse]["U"]["ties"] for _, b, g in groups if b == "inf")
+    lines = [
+        "## Theorem C · Overlapping decisions under a verification cap", "",
+        f"Each M uses {data['streams_per_level']} independent paired streams of {DEP_T} rounds. "
+        "Seeds vary independently across sizes. Twelve disjoint calibration edges feed one incremental "
+        "GLS fit shared by all arms. Each random permutation of the twelve premises includes "
+        "one local epoch change (shift to ±0.25) and eleven same-epoch refinements. Independent "
+        "uniform noise spans ±0.12. Every admission changes its premise posterior ID.", "",
+        "Each decision uses one of two hubs and one or two peripheral premises. Half the "
+        "decisions are queried uniformly after each update. For GLS changes x from the initial fit, "
+        "the action gap is g = a + Σ(wᵢxᵢ + qxᵢ²). Initial |a| is uniform on [0.002, 0.03] with "
+        "probability ¼ and [0.5, 1.4] otherwise. Signs are random, |wᵢ| is uniform on [0.5, 1.2] "
+        "and half the tasks are linear (q = 0). The rest draw q uniformly on [0.01, 0.04]. "
+        "Payoffs are ±g/2 and passive fallback earns zero. "
+        "This scores decisions against the current posterior, so it isolates compute from estimation error.", "",
+        "The flat comparator invalidates adjacent decisions in arrival order, coalescing repeated "
+        "updates. Both passive arms retain unaffected initial actions and fall back after revocation. "
+        "The scan verifies one raw record per op before rebuilding all policies. The stale control "
+        "ignores same-epoch changes. Both active graph arms prioritize estimated flip probability "
+        "times |g| divided by price, using a Gaussian mixture with scales 0.06 and 0.25. "
+        "Only the full arm checks M > 2B + ρ, with B = 0.001 and ρ = (|wᵢ| + q)|Δxᵢ| + qΔxᵢ². "
+        "This uses the exact linear sensitivity for q = 0 and the worst-case absolute "
+        "derivative on |xᵢ| ≤ 0.5 otherwise. Checks cost 1 op, reconstructions "
+        "cost 4 ops and 0.04. Unchecked policies lose eligibility immediately.", "",
+        f"The full arm improved U, C and G over coarse with positive I_HV_inc in {pareto}/{len(bounded)} "
+        f"cells at b ∈ {{8, 12, 16, 24}}. Unlimited-budget utility ties covered {parity}/"
+        f"{len(data['levels']) * data['streams_per_level']} pairs. "
+        f"Certified stale deployments across the grid totaled "
+        f"{sum(g['arms'][full]['stale_deployments'] for _, _, g in groups)}. "
+        "The stale control can earn more by deploying unchecked actions. Its flips count "
+        "deployments that chose the wrong action. Each costs the full absolute gap in utility. "
+        f"Across all budget replays these mistakes cost the stale control "
+        f"{math.fsum(g['arms'][stale]['stale_action_regret'] for _, _, g in groups):.3f} "
+        "utility units relative to choosing correctly on those same deployments.", "",
+        "Entries are paired differences per round, full minus comparator. Triples show ΔU, "
+        "ΔC and ΔG. Brackets give the 95% paired t interval on ΔG against coarse. "
+        f"I_HV_inc subtracts {graph_passive} and {coarse} from full and adds {passive}, all on G.", "",
+        "| M | b | Coarse ΔU | ΔC | ΔG [95% CI] | Stale ΔU / ΔC / ΔG | No renewal ΔU / ΔC / ΔG | I_HV_inc |",
+        "|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    for size, b, g in groups:
+        p = g["paired"]
+        c = p[coarse]
+        lo, hi = c["G"]["t_ci95"]
+        triples = [" / ".join(f"{p[a][m]['mean']:.4f}" for m in "UCG") for a in (stale, priority)]
+        lines.append(f"| {size} | {b} | {c['U']['mean']:.4f} | {c['C']['mean']:.4f} | "
+                     f"{c['G']['mean']:.4f} [{lo:.4f}, {hi:.4f}] | {triples[0]} | {triples[1]} | "
+                     f"{g['I_HV_inc']['mean']:.4f} |")
+    lines.extend([
+        "", "Work totals pair the full arm with coarse in that order. Checks and renewals "
+        "are for the full arm alone. CPU and wall seconds sum process and elapsed times "
+        "per arm, including setup and scoring, excluding the common GLS and task generation. "
+        "The op schedule prices verification work separately from Python execution time. "
+        "Under these prices a scalar check costs one quarter of a policy rebuild. "
+        "The measured CPU times include the Python overhead of immutable certificate and heap updates.", "",
+        "| M | b | Checks | Renewals | Rebuilds | Fallbacks | Ops | Stale control flips | CPU s | Wall s |",
+        "|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ])
+    for size, b, g in groups:
+        a, t = g["arms"], timings[size][b]
+        pairs = [f"{a[full][k]} / {a[coarse][k]}" for k in
+                 ("full_recertifications", "fail_closed_decisions", "verification_ops")]
+        lines.append(f"| {size} | {b} | {a[full]['scalar_margin_checks']} | "
+                     f"{a[full]['renewals_saved']} | {' | '.join(pairs)} | "
+                     f"{a[stale]['stale_action_flips']} | {t[full]['cpu']:.4f} / {t[coarse]['cpu']:.4f} | "
+                     f"{t[full]['wall']:.4f} / {t[coarse]['wall']:.4f} |")
+    lines.extend(["", "Totals below count every budget replay. The JSON separates each grid cell.", "",
+                  "| Arm | U | C | G | Checks | Renewals | Rebuilds | Fallbacks | Flips | Ops | CPU s | Wall s |",
+                  "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"])
+    for arm in DEP_ARMS:
+        entries = [g["arms"][arm] for _, _, g in groups]
+        scores = [f"{math.fsum(e[k] for e in entries):.3f}" for k in "UCG"]
+        counts = [str(sum(e[k] for e in entries)) for k in
+                  ("scalar_margin_checks", "renewals_saved", "full_recertifications",
+                   "fail_closed_decisions", "stale_action_flips", "verification_ops")]
+        times = [f"{sum(timings[s][b][arm][k] for s, b, _ in groups):.4f}" for k in ("cpu", "wall")]
+        lines.append("| " + " | ".join([arm, *scores, *counts, *times]) + " |")
+    cpu = {arm: sum(timings[s][b][arm]["cpu"] for s, b, _ in groups) for arm in (full, coarse)}
+    ops = {arm: sum(g["arms"][arm]["verification_ops"] for _, _, g in groups)
+           for arm in (full, coarse)}
+    lines.extend(["", f"Across these replays the full arm used {ops[full] / ops[coarse]:.1%} "
+                  f"of the coarse arm’s charged verification operations and "
+                  f"{cpu[full] / cpu[coarse]:.2f} times its measured CPU time. "
+                  "The economic results depend on the specified price of reconstruction."])
+    return lines + [""]
+
+
+def serialize(data):
+    payload = json.dumps(data, allow_nan=False, sort_keys=True, indent=1) + "\n"
+    if len(payload.encode()) >= 2_000_000:
+        raise AssertionError("Sweep JSON exceeds the 2 MB archive limit")
+    return payload
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -1353,15 +2211,16 @@ def main():
     start = perf_counter()
     data, timings = run_sweep(full=args.full, workers=args.workers)
     args.out_dir.mkdir(parents=True, exist_ok=True)
-    payload = json.dumps(data, allow_nan=False, sort_keys=True, indent=2) + "\n"
+    payload = serialize(data)
     (args.out_dir / f"{STEM}_summary.json").write_text(payload, encoding="utf-8")
     markdown = report(data, timings, perf_counter() - start, args.workers)
     (args.out_dir / f"{STEM}_report.md").write_text(markdown, encoding="utf-8")
     print(f"{data['mode']} sweep completed in {perf_counter() - start:.6f} s")
     for budget, group in data["primary"].items():
-        effect = group["paired"]["F_01_scan_laplacian"]
+        effect = group["paired"]["F_01_inc_laplacian"]
         print(budget, *(f"Δ{m}/T={effect[m]['mean']:.9f}" for m in "UCG"),
-              f"I_HV(G)/T={group['interaction']['mean']:.9f}")
+              f"I_HV_inc/T={group['I_HV_inc']['mean']:.9f}",
+              f"I_HV_scan/T={group['I_HV_scan']['mean']:.9f}")
     print("Summary SHA-256", sha256(payload.encode()).hexdigest())
 
 
