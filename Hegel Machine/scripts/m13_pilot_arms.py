@@ -133,6 +133,7 @@ class Program:
         subdivisions = 4
         interior = [k / subdivisions for k in range(1, subdivisions)]
         probes.extend(affine_pair(s) for s in interior)
+        probes.extend(affine_pair(s) for s in (.2, .35, .65, .8))
         probes.append(affine_pair(interior[-1], shift=.3))
         channels = self.channels()
         for pair in probes:
@@ -737,6 +738,9 @@ class Agent:
                         program = self.refit(program, trial, view, primitives, result, reference_check)
                         z, variance, valid = program.decoder.decode(view, raw)
                         valid = valid and program.decodes_references(view)
+                    if valid and isinstance(instrument, LinearChannelInstrument):
+                        x, y = (raw[k] for k in ("xy" if program.channels()[0] == 0 else "yx"))
+                        valid = abs(z - (x - y) / program.response.slope) <= 1e-2
                 if not valid or not isfinite(z) or abs(z) > 1 + TOL:
                     result["status"] = "invalid_decoder"
                     verdict = EvidenceVerdict.REJECTED

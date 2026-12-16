@@ -29,29 +29,20 @@ def _retain_validation_evidence(original: M13TransportRegistry, staged: M13Trans
     original._validations = max(original._validations, staged._validations)
     original._rejected_pairs.update(staged._rejected_pairs)
     original._invalidated_posteriors.update(staged._invalidated_posteriors)
-    for key, edge in staged._edges.items():
-        # Roll back a speculative version change, but never its test results.
-        if edge.status in (AssetRetentionStatus.PROVISIONAL, AssetRetentionStatus.DORMANT):
-            if key not in original._edges:
-                continue
-            edge = original._edges[key]
-        else:
-            original._sources[key] = staged._sources[key]
-            if key in staged._posterior_ids:
-                original._posterior_ids[key] = staged._posterior_ids[key]
-            else:
-                original._posterior_ids.pop(key, None)
+    # Only committed edges and their original posterior bindings survive.
+    for key, edge in original._edges.items():
         for bounds in (staged._calibration_bounds, staged._rollback_bounds or {}):
-            if key in bounds:
-                original._calibration_bounds[key] = max(
-                    original._calibration_bounds.get(key, 0.), bounds[key])
-        if edge.permission == TransportPermission.CERTIFIED:
-            if (edge.status != AssetRetentionStatus.ACTIVE or staged._revoked(key)
-                    or staged._revoked(original._posterior_ids.get(key))):
-                edge = replace(edge, permission=TransportPermission.CANDIDATE)
-            elif original._calibration_bounds.get(key, math.inf) > edge.error_budget["eps_calibration"]:
-                edge = replace(edge, permission=TransportPermission.EMPIRICALLY_VALIDATED)
-        original._edges[key] = edge
+            if bounds.get(key, 0.) > original._calibration_bounds.get(key, 0.):
+                original._calibration_bounds[key] = bounds[key]
+        status = staged._edges.get(key, edge).status
+        if status in (AssetRetentionStatus.QUARANTINED, AssetRetentionStatus.RETIRED):
+            original._edges[key] = replace(edge, status=status, permission=TransportPermission.CANDIDATE)
+        elif staged._revoked(key) or staged._revoked(original._posterior_ids.get(key)):
+            original._edges[key] = replace(edge, status=AssetRetentionStatus.QUARANTINED,
+                                           permission=TransportPermission.CANDIDATE)
+        elif (edge.permission == TransportPermission.CERTIFIED
+              and original._calibration_bounds.get(key, math.inf) > edge.error_budget["eps_calibration"]):
+            original._edges[key] = replace(edge, permission=TransportPermission.EMPIRICALLY_VALIDATED)
 
 
 class Hegel2DHybridEngine:

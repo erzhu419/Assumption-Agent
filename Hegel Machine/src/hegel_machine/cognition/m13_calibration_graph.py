@@ -281,18 +281,29 @@ def _covariance(matrix, n):
     return cov
 
 
-def _contrast_test(x, y, covariance):
-    """Test all contrasts orthogonal to the design, including exact constraints."""
+def _contrast_basis(x):
+    """Left nullspace of the design, with numerical zeros on leaf edges."""
     u, singular, _ = np.linalg.svd(x, full_matrices=True)
     cutoff = np.finfo(float).eps * max(x.shape) * singular.max(initial=0.)
     cycles = u[:, np.count_nonzero(singular > cutoff):].T
+    cycles[abs(cycles) < 1e-12 * np.max(abs(cycles), initial=0.)] = 0.
+    return cycles
+
+
+def _contrast_test(x, y, covariance):
+    """Test all contrasts orthogonal to the design, including exact constraints."""
+    cycles = _contrast_basis(x)
     if not len(cycles):
         return 0., 0, 1.
     residual = cycles @ y
     if covariance.ndim == 1:
         weighted = cycles * covariance
+        sigma_norm = float(covariance.max())
+        exact = covariance == 0
     else:
         weighted = cycles @ covariance
+        sigma_norm = float(np.linalg.norm(covariance, ord=2))
+        exact = np.all(covariance == 0, axis=1)
         # If all noise lies in the design (e.g. a common offset), the entire
         # projection is zero up to dot-product roundoff at the input scale.
         roundoff = len(y) * np.finfo(float).eps * (abs(cycles) @ abs(covariance))
@@ -301,12 +312,18 @@ def _contrast_test(x, y, covariance):
     s = weighted @ cycles.T
     eigenvalues, directions = np.linalg.eigh((s + s.T) / 2)
     lambda_max = max(0., float(eigenvalues[-1]))
-    noisy = eigenvalues > 1e-10 * lambda_max
+    # A projection consisting only of roundoff has no reliable relative scale.
+    noisy = eigenvalues > max(1e-10 * lambda_max, 1e-18 * sigma_norm)
     dof = int(noisy.sum())
     projected = directions.T @ residual
-    scale = max(np.linalg.norm(y), math.sqrt(lambda_max))
-    if np.linalg.norm(projected[~noisy]) > 1e-10 * scale:
+    if np.linalg.norm(projected[~noisy]) > 1e-10 * max(np.linalg.norm(y), 1e-300):
         return math.inf, dof, 0.
+    # An unrelated large reading must not set the tolerance for exact rows.
+    if 1 < np.count_nonzero(exact) < len(y):
+        y_exact = y[exact]
+        residual_exact = _contrast_basis(x[exact]) @ y_exact
+        if np.linalg.norm(residual_exact) > 1e-10 * max(np.linalg.norm(y_exact), 1e-300):
+            return math.inf, dof, 0.
     statistic = float(np.sum(projected[noisy]**2 / eigenvalues[noisy]))
     return statistic, dof, float(chi2.sf(statistic, dof)) if dof else 1.
 
@@ -493,6 +510,16 @@ class BipartiteCalibrationGraph:
         if self.blanket is not None:
             self.blanket.quarantine(node, {})
 
+    def quarantine_cell(self, cell: Cell) -> None:
+        """Retire the current measurement and every estimate indexed under it."""
+        row = self._cells[cell]
+        if self.blanket is None:
+            self.blanket = M13DependencyBlanket()
+        self._revoke(row.node)
+        for prediction, posterior_id in self._posterior_dependents.pop(cell, ()):
+            self._revoke(prediction)
+            self._revoke(posterior_id)
+
     def _active(self):
         if self.incremental:
             if self.blanket is None:
@@ -596,7 +623,7 @@ class BipartiteCalibrationGraph:
             self._posterior_dependents[cell] = affected
         retiring = self._pooled_predictions.pop(cell, set()) if aggregate.is_local_override else set()
         for prediction, posterior_id in sorted(affected):
-            if self.blanket.is_eligible(posterior_id, {posterior_id: True}):
+            if self.blanket is not None and self.blanket.is_eligible(posterior_id, {posterior_id: True}):
                 self._superseded_posteriors.add(posterior_id)
             self._revoke(posterior_id)
             if not unchanged_override:
@@ -670,6 +697,23 @@ class BipartiteCalibrationGraph:
         self.matrix_rebuilds += 1
         return _Fit(*self._inputs(rows)).diagnose(self.alpha)
 
+    def _conditioning_cells(self, fit, sources):
+        """Recover dependencies that exact repeats can erase from the fitted covariance."""
+        if not self._repeats:
+            return set()
+        # Follow the original covariance, including links across components.
+        # Only active rows participated in conditioning.
+        order = {cell: k for k, cell in enumerate(self._cells)}
+        coupled = set(sources)
+        pending = list(coupled)
+        while pending:
+            row = self._covariance[order[pending.pop()]]
+            for cell in fit.rows.keys() - coupled:
+                if row[order[cell]] != 0:
+                    coupled.add(cell)
+                    pending.append(cell)
+        return coupled if not coupled.isdisjoint(self._repeats) else set()
+
     def _track(self, posterior, model_family, rows, covariance=None, *, component=None):
         """Bind an immutable posterior to its evidence, including same-epoch repeats."""
         cell = posterior.instrument_id, posterior.family_id
@@ -701,14 +745,14 @@ class BipartiteCalibrationGraph:
             return posterior
         key = "prediction/" + canonical_json_hash([cell, posterior_id], length=64)
         self._predictions[cell] = key
-        if self.blanket is None:
-            return posterior
-        if posterior.source != "local_only":
-            self._pooled_predictions.setdefault(cell, set()).add(key)
+        if self.blanket is not None:
+            if posterior.source != "local_only":
+                self._pooled_predictions.setdefault(cell, set()).add(key)
+            for r in evidence:
+                self.blanket.add_dependency(r.node, key)
+            self.blanket.add_dependency(key, posterior_id)
+        # Standalone graphs can also quarantine a cell after issuing estimates.
         scopes = {cell, *topology}
-        for r in evidence:
-            self.blanket.add_dependency(r.node, key)
-        self.blanket.add_dependency(key, posterior_id)
         if posterior.source == "direct_pool":
             scopes.add((cell[0], None))
         elif component is not None:
@@ -791,14 +835,15 @@ class BipartiteCalibrationGraph:
         result = CellPosterior(*cell, float(mean), float(var), True, source,
                                diag.max_abs_z, diag.p_value, bad)
         # Every cell in a cyclic component supplies the diagnostic, even with
-        # zero GLS weight. A tree has no cycle test and keeps independent edges
-        # separate. Include correlated off-component sources in either case.
+        # zero GLS weight. A tree keeps independent edges separate until a
+        # repeat conditions the component.
         participating, innovations = (({cell}, set()) if source == "local_only"
                                       else fit.dependencies(c, self._repeats))
         component = {c for c in fit.rows if fit.connected((instrument_id, c[1]))}
         vertices = fit.component.count(fit.component[fit.left[instrument_id]])
         if len(component) >= vertices:
             participating.update(component)
+        participating.update(self._conditioning_cells(fit, component | participating))
         rows = list(fit.rows.values())
         idx = [k for k, r in enumerate(rows) if r.cell in participating]
         covariance = None if fit.covariance is None else fit.covariance[np.ix_(idx, idx)]

@@ -345,6 +345,15 @@ class M13TransportRegistry:
     def invalidate_posterior(self, posterior_id: str) -> None:
         """Permanently retire certificates derived from this evidence revision."""
         self._invalidated_posteriors.add(posterior_id)
+        # Implicit calibrations reach edges through the decoder and its binding.
+        affected = set()
+        if self._blanket is not None:
+            affected = self._blanket._reachable({posterior_id})
+            self._blanket.quarantine(posterior_id, {})
+        for key, edge in self._edges.items():
+            if key in affected or self._posterior_ids.get(key) == posterior_id:
+                self._edges[key] = replace(edge, permission=TransportPermission.CANDIDATE,
+                                           status=AssetRetentionStatus.QUARANTINED)
 
     def _check_posterior(self, posterior_id, *required):
         if (any(value is not None and value != posterior_id for value in required)
@@ -397,13 +406,16 @@ class M13TransportRegistry:
                 expected_posterior_id: str | None = None) -> TransportEdge:
         """Certification is conditional on the declared conservative error bounds."""
         edge = self._edges[edge_id]
-        posterior_id = self._posterior_ids.get(edge_id, expected_posterior_id)
+        posterior_id = self._posterior_ids.get(edge_id)
+        if posterior_id is None and edge.permission == TransportPermission.EMPIRICALLY_VALIDATED:
+            posterior_id = expected_posterior_id
         self._check_posterior(posterior_id, expected_posterior_id)
         self.edge_sources(edge_id)
-        if (edge.permission == TransportPermission.EMPIRICALLY_VALIDATED
-                and edge.error_budget["eps_calibration"] < self._calibration_bounds[edge_id]):
+        # A failed proposal can retain an adverse bound without granting validation.
+        bound = self._calibration_bounds.get(edge_id)
+        if bound is not None and bound > edge.error_budget["eps_calibration"]:
             raise ValueError("Calibration allocation below the simultaneous uncertainty bound")
-        if (edge.permission != TransportPermission.EMPIRICALLY_VALIDATED
+        if (edge.permission != TransportPermission.EMPIRICALLY_VALIDATED or bound is None
                 or not math.isfinite(action_margin) or action_margin <= 2 * edge.total_eps_q()):
             raise ValueError("Insufficient evidence or action margin")
         edge = replace(edge, permission=TransportPermission.CERTIFIED)

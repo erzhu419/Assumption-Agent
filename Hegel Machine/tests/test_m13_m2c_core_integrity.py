@@ -71,6 +71,18 @@ def test_psd_cycle_rank_and_probability_are_invariant_to_units(scale):
     assert result.p_value == pytest.approx(.6170750774519738)
 
 
+def test_noisy_leaf_does_not_give_an_exact_cycle_stochastic_rank():
+    rows = [_reading(i, j, -2., 0.) for i, j in product("AB", "12")]
+    rows.append(_reading("B", "3", -2., 1.))
+    graph = BipartiteCalibrationGraph(rows)
+    result = graph.diagnose_cycles()
+    assert (result.dof, result.chi2_stat, result.p_value) == (0, 0., 1.)
+    assert result.additivity_consistent
+    prediction = graph.posterior("A", "3")
+    assert prediction.mean == pytest.approx(-2.) and prediction.variance == pytest.approx(1.)
+    assert not prediction.negative_transfer_flagged
+
+
 def test_noiseless_cycle_residual_is_relative_even_at_small_scales():
     rows = [_reading(i, j, 0., 0.) for i, j in product("AB", "12")]
     zero = BipartiteCalibrationGraph(rows).diagnose_cycles()
@@ -109,6 +121,17 @@ def test_shared_gain_requires_compatible_reference_levels(variance):
     expected = chi2.sf(1 / (2 * variance), 1) if variance else 0.
     assert result.cycle_p_value == pytest.approx(expected, rel=1e-12, abs=0.)
     assert result.negative_transfer_flagged
+
+
+@pytest.mark.parametrize("noisy_slope", [-2., 1e12])
+def test_noisy_family_cannot_mask_an_exact_shared_gain_conflict(noisy_slope):
+    rows = [_reading("A", "1", -6., 0.), _reading("A", "2", 2., 0.),
+            _reading("A", "3", noisy_slope, 1e24)]
+    result = BipartiteCalibrationGraph(rows).posterior(
+        "A", "1", model_family=SensorModelFamily.SHARED_GAIN,
+    )
+    assert result.source == "conflicting_shared_gain" and not result.identifiable
+    assert result.cycle_z_score == math.inf and result.cycle_p_value == 0.
 
 
 def test_posterior_identity_preserves_full_slope_precision():
@@ -172,6 +195,28 @@ def test_shared_gain_conflict_revokes_bound_decoder_and_transport_without_explic
         registry.score(*args)
 
 
+def test_invalidating_implicit_posterior_retires_bound_decoder_and_edge():
+    engine = Hegel2DHybridEngine()
+    registry = engine.registry
+    source, other = _sources()
+    key = _edge(registry)
+    assert engine.calibration_graph.add_observation(_reading(source.decoder.instrument_id, "1", -2., 0.))
+    old = engine.bind_calibration(source.key(), "1", model_family=SensorModelFamily.SHARED_GAIN)
+    _validate(registry, key)
+    registry.certify(key, action_margin=1.)
+    args = (key, {"total": 4}, {"x": .5, "zero": 2})
+    assert registry.score(*args)["left"] == 1.5
+
+    registry.invalidate_posterior(old.posterior_id)
+    assert not registry.is_eligible(source.key()) and registry.is_eligible(other.key())
+    for node in (old.posterior_id, source.decoder.digest(), key):
+        assert not engine.blanket.is_eligible(node, {node: True})
+    assert registry.edges[0].status == AssetRetentionStatus.QUARANTINED
+    assert registry.edges[0].permission == TransportPermission.CANDIDATE
+    with pytest.raises(ValueError):
+        registry.score(*args)
+
+
 def test_zero_weight_cycle_evidence_revokes_the_prediction_and_its_certificate():
     cells = ("A1", "A2", "B1", "B2", "B3", "C3", "C4", "D3", "D4")
     rows = {c: _reading(*c, {"A1": .0005, "A2": -.005}.get(c, 0.), 1e-6) for c in cells}
@@ -227,6 +272,52 @@ def test_first_correlated_repeat_retires_the_previous_tree_estimate():
     assert revised.mean == pytest.approx(.9) and revised.variance == pytest.approx(.595)
 
 
+@pytest.mark.parametrize("off_component", [False, True])
+def test_exact_correlated_repeat_remains_a_dependency_after_conditioning(off_component):
+    engine = Hegel2DHybridEngine()
+    source, _ = _sources()
+    key = _edge(engine.registry)
+    instrument = source.decoder.instrument_id
+    first = _reading(instrument, "1", .5, 1.)
+    second = _reading("B" if off_component else instrument, "2", 0., 1.)
+    graph = engine.calibration_graph = BipartiteCalibrationGraph(
+        [first, second], covariance=np.ones((2, 2)), blanket=engine.blanket,
+    )
+    assert graph.add_observation(_reading(*second.cell, -2.5, 0., "repeat"))
+    old = engine.bind_calibration(source.key(), "1")
+    assert old.mean == pytest.approx(-2.) and old.variance == pytest.approx(0.)
+    prediction = graph.prediction_node(*first.cell)
+    _validate(engine.registry, key)
+    engine.registry.certify(key, action_margin=1.)
+    args = (key, {"total": 4}, {"x": .5, "zero": 2})
+    assert engine.registry.score(*args)["left"] == 1.5
+    assert (prediction, old.posterior_id) in graph._posterior_dependents[second.cell]
+    assert prediction in engine.blanket.live_dependents(second.node)
+
+    if off_component:
+        graph.quarantine_cell(second.cell)
+    else:
+        engine.blanket.quarantine(second.node, {})
+    revised = graph.posterior(*first.cell)
+    assert revised.mean == pytest.approx(.5) and revised.variance == pytest.approx(1.)
+    for node in (prediction, old.posterior_id):
+        assert not engine.blanket.is_eligible(node, {node: True})
+    with pytest.raises(ValueError):
+        engine.registry.score(*args)
+
+
+def test_standalone_cell_quarantine_revokes_all_indexed_estimates():
+    rows = [_reading("A", "1", .5, 1.), _reading("A", "2", 0., 1.)]
+    graph = BipartiteCalibrationGraph(rows, covariance=np.ones((2, 2)))
+    assert graph.add_observation(_reading("A", "2", -2.5, 0., "repeat"))
+    issued = [graph.posterior(*row.cell) for row in rows]
+    predictions = [graph.prediction_node(*row.cell) for row in rows]
+    graph.quarantine_cell(("A", "2"))
+    for node in predictions + [p.posterior_id for p in issued]:
+        assert not graph.blanket.is_eligible(node, {node: True})
+    assert graph.posterior("A", "1").mean == pytest.approx(.5)
+
+
 def test_posterior_revisions_invalidate_certificates_even_at_a_fixed_epoch():
     blanket = M13DependencyBlanket()
     rows = [_reading("A", "1", 1., .02), _reading("A", "2", 1., .02),
@@ -259,6 +350,7 @@ def test_posterior_revisions_invalidate_certificates_even_at_a_fixed_epoch():
     registry.certify(key, action_margin=1.)
     assert registry.score(*args, expected_posterior_id=new)["left"] == 1.5
     registry.invalidate_posterior(new)
+    assert registry.edges[0].status == AssetRetentionStatus.QUARANTINED
     with pytest.raises(ValueError, match="Stale posterior certificate"):
         registry.score(*args)
 
@@ -344,6 +436,37 @@ def test_aborted_proposal_keeps_refutations_validations_revocations_and_work(rai
     assert not blanket.live_dependents("speculative")
     assert graph.verification_ops > 0 and graph.matrix_rebuilds > 0 and not graph.observations
     assert engine.credit.explore_spent == .03 and len(engine.trials.receipts) == 1
+
+
+@pytest.mark.parametrize("certify", [False, True])
+def test_aborted_validation_cannot_promote_a_provisional_edge(certify):
+    engine = Hegel2DHybridEngine()
+    registry, graph = engine.registry, engine.calibration_graph
+    source, _ = _sources()
+    key = _edge(registry)
+    instrument = source.decoder.instrument_id
+    family = SensorModelFamily.SHARED_GAIN
+    assert graph.add_observation(_reading(instrument, "1", -2., 0.))
+    args = (key, {"total": 4}, {"x": .5, "zero": 2})
+
+    def validate(h):
+        old = h.bind_calibration(source.key(), "1", model_family=family)
+        _validate(h.registry, key, posterior_id=old.posterior_id)
+        if certify:
+            h.registry.certify(key, action_margin=1.)
+            assert h.registry.score(*args)["left"] == 1.5
+        return False
+
+    assert not engine.apply_proposal_transaction(lambda h: None, validate)
+    assert registry._validations == 1 and key not in registry._posterior_ids
+    assert registry.edges[0].status == AssetRetentionStatus.PROVISIONAL
+    assert registry.edges[0].permission == TransportPermission.CANDIDATE
+    with pytest.raises(ValueError):
+        registry.score(*args)
+    assert graph.add_observation(_reading(instrument, "2", 2., 0.))
+    assert graph.posterior(instrument, "1", model_family=family).source == "conflicting_shared_gain"
+    with pytest.raises(ValueError):
+        registry.score(*args)
 
 
 @pytest.mark.parametrize("replace_decoder", [False, True])
@@ -432,6 +555,30 @@ def test_invalid_decoder_rejected_before_channel_reads_or_transition_admission(m
         assert all(ep["verdict"] == EvidenceVerdict.REJECTED.value for ep in result["episodes"])
         assert not agent.clean_transitions(pair) and not agent.archive[-1].transitions
         assert not result["utility_valid"] and not agent.graph.verified_evidence
+
+
+@pytest.mark.parametrize("name, references, comparison, reads", [
+    ("h2d_dev_05", [0, 1], ">", 2),
+    ("h2d_dev_05", [0, 1], ">=", 2),
+    ("h2d_dev_07", [.1, .9], ">", 2),
+    ("h2d_dev_07", [.1, .9], ">=", 2),
+    # The synthetic differences miss exact equality on this stream.
+    ("h2d_dev_07", [.1, .9], "!=", 4),
+])
+def test_half_slope_threshold_decoder_cannot_admit_verified_transitions(
+        monkeypatch, name, references, comparison, reads):
+    original = llm.mock_proposal
+    decoder = f"(raw.x - raw.y) / cal.slope if abs(raw.x - raw.y) {comparison} .5 * abs(cal.slope) else 0"
+    monkeypatch.setattr(llm, "mock_proposal", lambda prompt: original(prompt) | {
+        "decoder": decoder, "references": references,
+    })
+    agent, stream = Agent("G_11"), Stream(name)
+    pair = stream.initial
+    result = agent.run_round(pair, stream.world(pair), llm.Bridge(mock=True, limit=1), "threshold")
+    assert result["status"] == "invalid_decoder" and result["N_read"] == reads
+    assert not result["utility_valid"] and not agent.graph.verified_evidence
+    assert not agent.archive[-1].transitions and not agent.clean_transitions(pair)
+    assert all(ep["verdict"] == EvidenceVerdict.REJECTED.value for ep in result["episodes"])
 
 
 def test_decoder_must_preserve_balance_under_a_common_offset(monkeypatch):
