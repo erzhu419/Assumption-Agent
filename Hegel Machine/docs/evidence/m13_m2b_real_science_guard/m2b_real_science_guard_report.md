@@ -34,7 +34,7 @@ On historical C-MAPSS, G0 to G1 changes negative R² from 30 to 38, NRMSE above 
 
 ## B1-3B prospective FD003 results
 
-The 50 confirmation engines were **held out from prospective fit, with partial prior project-level exposure**. Across both frozen L2 variants, 29/50 appear online. Including nested calibration raises exposure to 37/50. Historical training IDs include cycle 100 for engines 6, 25, 95, 97. The audit uses unit and cycle identifiers only after all decisions are committed. It matches public training cycle sets to separate online domains from nested records. Both subset analyses reuse the original confirmation forecasts.
+The 50 confirmation engines were **held out from prospective fitting and previously scored in the M2b ledger at c2cecadec**. Across both frozen L2 variants, 29/50 appear online. Including nested calibration raises L2 overlap to 37/50. Historical training IDs include cycle 100 for engines 6, 25, 95, 97. The audit uses unit and cycle identifiers only after all decisions are committed. It matches public training cycle sets to separate online domains from nested records. Both subset analyses reuse the original confirmation forecasts.
 
 Higher mean G is better. The two fixed purchases are s15, then s14. On the full cohort, Fixed_2_Sensor leads at 0.005 and Fixed_1_Sensor leads at 0.015 and 0.060. The three adaptive arms tie for first at 0.030. Every full-cohort paired interval against the one- and two-sensor controls includes zero. The small subsets share engines with the full cohort, so their estimates are dependent and imprecise.
 
@@ -139,7 +139,7 @@ Engine IDs in confirmation order are 7, 71, 92, 14, 34, 72, 99, 48, 82, 77, 100,
 | 0.030 | +0.16779 [-0.03633, +0.37192] | +0.17634 [+0.03845, +0.31422] | +0.01593 [-0.01580, +0.04765] | -0.03880 [-0.14786, +0.07026] | +0.00000 [+0.00000, +0.00000] |
 | 0.060 | +0.10826 [-0.06767, +0.28419] | +0.32680 [+0.16771, +0.48589] | -0.01361 [-0.08283, +0.05561] | -0.03834 [-0.17500, +0.09833] | +0.00000 [+0.00000, +0.00000] |
 
-### Strictly project-unseen, including nested exclusions (13 engines)
+### L2-unseen subset (excluded from all historical L2 records; note all 50 confirmation engines were previously scored in the M2b ledger at c2cecadec) (13 engines)
 
 Engine IDs in confirmation order are 7, 92, 34, 99, 48, 82, 100, 24, 69, 57, 89, 31, 76.
 

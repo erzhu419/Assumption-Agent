@@ -212,7 +212,8 @@ class IncrementalRecertificationIndex:
             self.full_recertifications += 1
             result = revalidator_fn(cert)
             if isinstance(result, bool):
-                result = replace(cert, status="CERTIFIED" if result else "REVOKED")
+                # A verdict on the current action supplies no reusable positive margin.
+                result = replace(cert, margin=0., status="CERTIFIED" if result else "REVOKED")
             if (not isinstance(result, DecisionMarginCertificate) or result.cert_id != key
                     or result.status == "NEEDS_RECERTIFICATION"):
                 raise ValueError("Expected a final verdict on the pending certificate")
@@ -288,13 +289,23 @@ def _contrast_test(x, y, covariance):
     if not len(cycles):
         return 0., 0, 1.
     residual = cycles @ y
-    weighted = cycles * covariance if covariance.ndim == 1 else cycles @ covariance
+    if covariance.ndim == 1:
+        weighted = cycles * covariance
+    else:
+        weighted = cycles @ covariance
+        # If all noise lies in the design (e.g. a common offset), the entire
+        # projection is zero up to dot-product roundoff at the input scale.
+        roundoff = len(y) * np.finfo(float).eps * (abs(cycles) @ abs(covariance))
+        if np.all(abs(weighted) <= roundoff):
+            weighted.fill(0.)
     s = weighted @ cycles.T
     eigenvalues, directions = np.linalg.eigh((s + s.T) / 2)
-    noisy = eigenvalues > 1e-10 * max(1., eigenvalues[-1])
+    lambda_max = max(0., float(eigenvalues[-1]))
+    noisy = eigenvalues > 1e-10 * lambda_max
     dof = int(noisy.sum())
     projected = directions.T @ residual
-    if np.linalg.norm(projected[~noisy]) > 1e-10 * max(1., np.linalg.norm(y)):
+    scale = max(np.linalg.norm(y), math.sqrt(lambda_max))
+    if np.linalg.norm(projected[~noisy]) > 1e-10 * scale:
         return math.inf, dof, 0.
     statistic = float(np.sum(projected[noisy]**2 / eigenvalues[noisy]))
     return statistic, dof, float(chi2.sf(statistic, dof)) if dof else 1.
@@ -384,15 +395,18 @@ class _Fit:
         return max(0., float(b @ self.inverse @ b))
 
     def dependencies(self, contrast, repeats):
-        """Sources with nonzero coefficients in the issued contrast estimate."""
+        """Current estimate sources and cells whose first repeat could change it."""
         x = self.incidence()
         scores = x @ (self.inverse @ contrast)
         weights = scores * self.precision if self.precision.ndim == 1 else scores @ self.precision
         if self.free is not None:
             weights += (contrast - weights @ x) @ self.exact_map
-        # A repeated cell also has an independent innovation coefficient.
-        return [r for r, w, s in zip(self.rows.values(), weights, scores)
-                if abs(w) > 1e-12 or (r.cell in repeats and abs(s) > 1e-12)]
+        sources = {cell for cell, w in zip(self.rows, weights) if abs(w) > 1e-12}
+        # Under correlated noise, an independent repeat can inform another
+        # cell even when the original observation had zero GLS weight.
+        innovations = {cell for cell, s in zip(self.rows, scores)
+                       if self.covariance is not None and abs(s) > 1e-12}
+        return sources | (innovations & repeats.keys()), innovations
 
     def update(self, batch, aggregate):
         """Add an independent batch in the existing estimable subspace."""
@@ -457,7 +471,8 @@ class BipartiteCalibrationGraph:
         self._pooled_predictions: dict[Cell, set[str]] = {}
         # A missing coordinate denotes an entire instrument or family. A new
         # cell can change a pooled posterior before it has a cell node.
-        self._posterior_dependents: dict[tuple[str | None, str | None], set[str]] = {}
+        self._posterior_dependents: dict[tuple[str | None, str | None], set[tuple[str, str]]] = {}
+        self._superseded_posteriors: set[str] = set()
         for obs in observations:
             self._admit(obs, initial=True)
         if covariance is not None:
@@ -568,17 +583,29 @@ class BipartiteCalibrationGraph:
         # A repeat or a new pool member supersedes prior decisions. Preserve
         # independent uses of the original measurement itself.
         affected = self._posterior_dependents.pop(cell, set())
-        if not aggregate.is_local_override or (old and not old.is_local_override):
+        # Repeats are covered by the precise cell scopes. Wildcards catch
+        # additions and new epochs that can change the component topology.
+        if (old is None or replacing) and not aggregate.is_local_override:
             for scope in ((cell[0], None), (None, cell[1])):
                 affected.update(self._posterior_dependents.pop(scope, ()))
-        for posterior_id in sorted(affected):
+        # An unchanged isolated override still supports the old point estimate.
+        # Its uncertainty certificate expires even on a same-value repeat.
+        unchanged_override = (old is not None and old.is_local_override and not replacing
+                              and old.slope_estimate == aggregate.slope_estimate)
+        if unchanged_override:
+            self._posterior_dependents[cell] = affected
+        retiring = self._pooled_predictions.pop(cell, set()) if aggregate.is_local_override else set()
+        for prediction, posterior_id in sorted(affected):
+            if self.blanket.is_eligible(posterior_id, {posterior_id: True}):
+                self._superseded_posteriors.add(posterior_id)
             self._revoke(posterior_id)
+            if not unchanged_override:
+                retiring.add(prediction)
+        for prediction in sorted(retiring):
+            self._revoke(prediction)
         if replacing:
             self._revoke(old.node)
             self._checks.pop(cell, None)
-        if aggregate.is_local_override:
-            for prediction in self._pooled_predictions.pop(cell, ()):
-                self._revoke(prediction)
         if self._covariance is not None:
             # A newly purchased batch is independent of the existing means.
             if old is None:
@@ -643,21 +670,31 @@ class BipartiteCalibrationGraph:
         self.matrix_rebuilds += 1
         return _Fit(*self._inputs(rows)).diagnose(self.alpha)
 
-    def _track(self, posterior, model_family, rows, covariance=None, *, parents=None):
+    def _track(self, posterior, model_family, rows, covariance=None, *, component=None):
         """Bind an immutable posterior to its evidence, including same-epoch repeats."""
         cell = posterior.instrument_id, posterior.family_id
         order = sorted(range(len(rows)), key=lambda k: rows[k].cell)
         evidence = [rows[k] for k in order]
-        revisions = [(r.cell, r.version, r.n_trials, round(float(r.slope_estimate), 12),
-                      round(r.variance, 12), sorted(r.measurement_unit_ids), r.is_local_override)
+        revisions = [(r.cell, r.version, r.n_trials, float(r.slope_estimate).hex(),
+                      float(r.variance).hex(), sorted(r.measurement_unit_ids), r.is_local_override)
                      for r in evidence]
-        epochs = [(r.cell, r.version) for r in evidence]
+        # Distinguish a newly connected tree from a previously superseded
+        # tree even when the contributing estimates happen to be identical.
+        topology = {r.cell for r in evidence}
+        if component is not None:
+            topology.update(component)
+        epochs = [(c, self._cells[c].version) for c in sorted(topology)]
         sigma = ([r.variance for r in evidence] if covariance is None
                  else covariance[np.ix_(order, order)].tolist())
         posterior_id = "posterior/" + canonical_json_hash([
             model_family.value, cell, posterior.source, epochs, revisions,
             canonical_json_hash(sigma, length=64), not posterior.negative_transfer_flagged, "v2",
         ], length=64)
+        # Removing a pool member can restore an earlier evidence set. A new
+        # fit gets a fresh revision only after graph-driven supersession,
+        # never to bypass a direct quarantine of the estimate.
+        while posterior_id in self._superseded_posteriors:
+            posterior_id = "posterior/" + canonical_json_hash([posterior_id, "reissue"], length=64)
         posterior = replace(posterior, posterior_id=posterior_id)
         if not posterior.identifiable:
             self._predictions.pop(cell, None)
@@ -668,17 +705,18 @@ class BipartiteCalibrationGraph:
             return posterior
         if posterior.source != "local_only":
             self._pooled_predictions.setdefault(cell, set()).add(key)
-        for r in (rows if parents is None else parents):
+        scopes = {cell, *topology}
+        for r in evidence:
             self.blanket.add_dependency(r.node, key)
         self.blanket.add_dependency(key, posterior_id)
-        scopes = {cell}
         if posterior.source == "direct_pool":
             scopes.add((cell[0], None))
-        elif model_family == SensorModelFamily.ADDITIVE_CROSSED and parents is not None:
-            scopes.update((r.instrument_id, None) for r in evidence)
-            scopes.update((None, r.family_id) for r in evidence)
+        elif component is not None:
+            # New members can close a first cycle even in a tree.
+            for i, j in topology:
+                scopes.update(((i, None), (None, j)))
         for scope in scopes:
-            self._posterior_dependents.setdefault(scope, set()).add(posterior_id)
+            self._posterior_dependents.setdefault(scope, set()).add((key, posterior_id))
         return posterior
 
     def prediction_node(self, instrument_id, family_id):
@@ -717,7 +755,7 @@ class BipartiteCalibrationGraph:
             q, _, p = _contrast_test(ones[:, None], y, cov)
             if p < self.alpha:
                 conflict = CellPosterior(*cell, 0., math.inf, False, "conflicting_shared_gain",
-                                         math.sqrt(q), 0., True)
+                                         math.sqrt(q), float(p), True)
                 return self._track(conflict, model_family, pool, cov)
             precision = _pinv(cov)
             weights = ones - cov @ (precision @ ones)
@@ -752,15 +790,20 @@ class BipartiteCalibrationGraph:
             source = "partial_pool"
         result = CellPosterior(*cell, float(mean), float(var), True, source,
                                diag.max_abs_z, diag.p_value, bad)
-        # The component supplies the cycle test. Only nonzero GLS coefficients
-        # are parents of the estimate, including correlated off-component rows.
-        parents = [local] if source == "local_only" else fit.dependencies(c, self._repeats)
-        participating = {r.cell for r in parents}
+        # Every cell in a cyclic component supplies the diagnostic, even with
+        # zero GLS weight. A tree has no cycle test and keeps independent edges
+        # separate. Include correlated off-component sources in either case.
+        participating, innovations = (({cell}, set()) if source == "local_only"
+                                      else fit.dependencies(c, self._repeats))
+        component = {c for c in fit.rows if fit.connected((instrument_id, c[1]))}
+        vertices = fit.component.count(fit.component[fit.left[instrument_id]])
+        if len(component) >= vertices:
+            participating.update(component)
         rows = list(fit.rows.values())
-        idx = [k for k, r in enumerate(rows)
-               if r.cell in participating or fit.connected((instrument_id, r.family_id))]
+        idx = [k for k, r in enumerate(rows) if r.cell in participating]
         covariance = None if fit.covariance is None else fit.covariance[np.ix_(idx, idx)]
-        return self._track(result, model_family, [rows[k] for k in idx], covariance, parents=parents)
+        return self._track(result, model_family, [rows[k] for k in idx], covariance,
+                           component=component | innovations)
 
     def partial_pool_cell(self, instrument_id, family_id):
         return self.posterior(instrument_id, family_id, partial_pool=True)

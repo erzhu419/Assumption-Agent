@@ -1030,7 +1030,7 @@ def _historical_overlap(confirm):
             raise ValueError("Cannot uniquely separate online and nested L2 membership")
         online.update(matched)
     return {
-        "confirmation_label": "held out from prospective fit, with partial prior project-level exposure",
+        "confirmation_label": "held out from prospective fitting and previously scored in the M2b ledger at c2cecadec",
         "online_ids": sorted(online), "historical_ids": sorted(historical),
         "online_overlap_count": len(online.intersection(confirm)),
         "historical_overlap_count": len(historical.intersection(confirm)),
@@ -1079,6 +1079,7 @@ def run_prospective(raw=None):
     endpoints = {**dev_end, **_responses(raw, confirm)}
     overlap = _historical_overlap(confirm)
     cohorts["online_unseen"] = [u for u in confirm if u not in overlap["online_ids"]]
+    # Preserve the ledger key for compatibility. Only historical L2 membership is excluded.
     cohorts["project_unseen"] = [u for u in confirm if u not in overlap["historical_ids"]]
     results, paired = {}, {}
     for cohort, ids in cohorts.items():
@@ -1181,7 +1182,7 @@ def _prospective_results(b):
         "## B1-3B prospective FD003 results",
         f"The {n} confirmation engines were **{overlap['confirmation_label']}**. "
         f"Across both frozen L2 variants, {overlap['online_overlap_count']}/{n} appear online. "
-        f"Including nested calibration raises exposure to {overlap['historical_overlap_count']}/{n}. "
+        f"Including nested calibration raises L2 overlap to {overlap['historical_overlap_count']}/{n}. "
         f"Historical training IDs include cycle 100 for engines "
         f"{', '.join(map(str, overlap['training_endpoint_units']))}. "
         "The audit uses unit and cycle identifiers only after all decisions are committed. "
@@ -1215,7 +1216,8 @@ def _prospective_results(b):
     ]
     for key, title in (("confirm", "Full confirmation cohort"),
                        ("online_unseen", "Unseen in historical online splits"),
-                       ("project_unseen", "Strictly project-unseen, including nested exclusions")):
+                       ("project_unseen", "L2-unseen subset (excluded from all historical L2 records; "
+                        f"note all {n} confirmation engines were previously scored in the M2b ledger at c2cecadec)")):
         ids = cohorts[key]
         report.append(f"### {title} ({len(ids)} engines)")
         if key != "confirm":

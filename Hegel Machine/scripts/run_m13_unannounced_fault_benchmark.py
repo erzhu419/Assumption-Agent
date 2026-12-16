@@ -6,7 +6,7 @@ from collections import Counter, deque
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass, replace
 from fractions import Fraction
-from functools import lru_cache
+from functools import lru_cache, partial
 from hashlib import sha256
 from itertools import permutations, product
 import json
@@ -301,7 +301,8 @@ class Alarm:
 class ResidualMonitor:
     """Public one-sided CUSUMs. A reference agreement alone cannot flip a policy."""
 
-    def __init__(self):
+    def __init__(self, policy_odds=POLICY_ODDS):
+        self.policy_odds = policy_odds
         self.sums = Counter()
         self.evidence = Counter()
 
@@ -314,7 +315,7 @@ class ResidualMonitor:
         llr = prediction.log_evidence(utility)
         self.evidence[family] = max(0., self.evidence[family] + llr)
         supported = (z > 0 and llr > 0 and prediction.alternative < prediction.mean
-                     and self.evidence[family] > math.log(POLICY_ODDS))
+                     and self.evidence[family] > math.log(self.policy_odds))
         if envelope or max(self.sums[i], self.sums[family]) > CUSUM_LIMIT or supported:
             cusum = self.sums[i], self.sums[family]
             self.sums[i] = self.sums[family] = 0.
@@ -343,7 +344,7 @@ class ResidualMonitor:
 
     def reset(self, cell, wipe):
         if wipe:
-            self.__init__()
+            self.__init__(self.policy_odds)
         else:
             for key in cell:
                 self.sums[key] = 0.
@@ -353,8 +354,8 @@ class ResidualMonitor:
 class MechanismMonitor(ResidualMonitor):
     """One four-state filter per instrument/family pair, with public evidence only."""
 
-    def __init__(self, price):
-        super().__init__()
+    def __init__(self, price, policy_odds=POLICY_ODDS):
+        super().__init__(policy_odds)
         self.price = price
         self.filters = {}
         # Model the independent reference as a binary test. Use the nominal
@@ -408,7 +409,7 @@ class MechanismMonitor(ResidualMonitor):
         return self.offer(alarm, (view.cell, *view.schedule_remaining))
 
     def observe(self, view, prediction, utility, estimate, envelope, raw, cycle=None, *,
-                envelope_seen=False, spent=False):
+                envelope_seen=False, spent=False, deferred=False):
         residual = super().observe(view, prediction, utility, estimate, envelope, raw)
         z = (prediction.mean - utility) / max(prediction.sd, SD_FLOOR)
         reversal = prediction.log_evidence(utility)
@@ -422,7 +423,8 @@ class MechanismMonitor(ResidualMonitor):
         if alarm.cell != view.cell:
             # An off-cell calibration has no associated return observation.
             self.update(alarm.cell, 1., 0., False, True)
-        return self.offer(alarm, view.schedule_remaining)
+        # A queued pair is read after action t+1 and first usable at t+2.
+        return self.offer(alarm, view.schedule_remaining[1:] if deferred else view.schedule_remaining)
 
     def offer(self, alarm, remaining):
         if alarm.old is None:
@@ -435,14 +437,28 @@ class MechanismMonitor(ResidualMonitor):
         if pi["measurement_change"] * m + pi["decision_change"] * d <= cost:
             return None  # Even perfect information cannot cover its price.
         belief = self.filters[alarm.cell]
+        failed = None
+
+        def reference_outcome(mechanism, moments, index):
+            # The filter exposes the outcome index through its per-branch state
+            # update. This binary test leaves the Gaussian moments unchanged.
+            nonlocal failed
+            failed = bool(index)
+            return moments
 
         def losses(state):
-            # Keep, recalibrate, reverse. A repair requires independent evidence.
+            # Keep is always feasible. Only failure unlocks recalibration,
+            # and only agreement with policy evidence unlocks reversal.
             rows = ((0., m, d), (m, 0., m + d), (d, m + d, 0.), (0., m, d))
-            actions = 1 if state is belief else 3 if alarm.policy_evidence else 2
-            return {key: row[:actions] for key, row in zip(MECHANISM_HYPOTHESES, rows)}
+            actions = (0,)
+            if state is not belief:
+                if failed:
+                    actions = (0, 1)
+                elif alarm.policy_evidence:
+                    actions = (0, 2)
+            return {key: tuple(row[j] for j in actions) for key, row in zip(MECHANISM_HYPOTHESES, rows)}
 
-        value = belief.diagnostic_evsi(self.outcomes, losses, cost)
+        value = belief.diagnostic_evsi(self.outcomes, losses, cost, state_update=reference_outcome)
         return replace(alarm, evsi=value) if value > 0 else None
 
     def classify(self, alarm, fresh, sigma):
@@ -459,7 +475,7 @@ class MechanismMonitor(ResidualMonitor):
 
     def reset(self, cell, wipe):
         if wipe:
-            self.__init__(self.price)
+            self.__init__(self.price, self.policy_odds)
         else:
             super().reset(cell, False)
             self.filters.pop(cell, None)
@@ -526,7 +542,7 @@ class ReplayStep:
 class Controller(m2a.Controller):
     """All calibration versions and policy orientations originate inside the agent."""
 
-    def __init__(self, design, arm, budget):
+    def __init__(self, design, arm, budget, *, policy_odds=POLICY_ODDS):
         if arm not in ARMS:
             raise ValueError(arm)
         graph_arm = arm in ABLATIONS or arm == EVSI
@@ -543,9 +559,9 @@ class Controller(m2a.Controller):
             self.laplacian = arm == LAP
             self.indexed = False
         self.keyed = self.indexed or self.bundle or arm in (LOCAL, LAP)
-        self.monitor = None if arm == M0 else ResidualMonitor()
+        self.monitor = None if arm == M0 else ResidualMonitor(policy_odds)
         if arm == EVSI:
-            self.monitor = MechanismMonitor(self.price)
+            self.monitor = MechanismMonitor(self.price, policy_odds)
         self.polarity = dict.fromkeys(m2a.FAMILIES, False)
         self.generations = Counter()
         self.pending = None
@@ -811,14 +827,15 @@ class Controller(m2a.Controller):
             alarm, request = replay.alarm, replay.request
             self.pending = None
         elif self.monitor and not early:
+            deferred = self.pending is not None or edge is not None
             if self.arm == EVSI:
                 alarm = self.monitor.observe(view, prediction, utility, estimate, envelope, raw, cycle,
-                                             envelope_seen=envelope_seen)
+                                             envelope_seen=envelope_seen, deferred=deferred)
             else:
                 residual = self.monitor.observe(view, prediction, utility, estimate, envelope, raw)
                 alarm = cycle or residual
-            request = self.pending or (alarm if edge is None else None)
-            self.pending = alarm if self.pending or edge else None
+            request = self.pending if deferred else alarm
+            self.pending = alarm if deferred else None
         self.work["alarms"] += int(alarm is not None)
         self.work["diagnostic_evsi_triggers"] += int(alarm is not None and alarm.evsi is not None)
         if request and not early:
@@ -962,11 +979,11 @@ def score(world, agent):
     return result
 
 
-def run_stream(spec, budget, arms=ARMS, *, matched=False):
+def run_stream(spec, budget, arms=ARMS, *, matched=False, policy_odds=POLICY_ODDS):
     world = World(spec)
     results = {}
     for arm in arms:
-        agent = execute(world, Controller(spec.design, arm, budget))
+        agent = execute(world, Controller(spec.design, arm, budget, policy_odds=policy_odds))
         results[arm] = score(world, agent)
         if arm == M4:
             trace = agent.trace
@@ -981,7 +998,7 @@ def run_stream(spec, budget, arms=ARMS, *, matched=False):
     if matched:
         replay = {}
         for arm in REPLAY:
-            agent = execute(world, Controller(spec.design, arm, budget), trace)
+            agent = execute(world, Controller(spec.design, arm, budget, policy_odds=policy_odds), trace)
             replay[arm] = score(world, agent)
             if agent.trace != trace or agent.diagnostics != results[M4]["diagnostics"]:
                 raise AssertionError(f"Unmatched diagnostic replay for {spec.key}, {arm}")
@@ -1123,6 +1140,32 @@ def evaluate(job):
 WORKERS = min(24, os.cpu_count() or 1)
 
 
+def calibrate_monitor_thresholds(map_fn=map):
+    """Replay the two policy thresholds on balanced, development-only clean roots."""
+    specs = clean_streams("clean_dev", 60)
+    arms = (M4, EVSI)
+    limit = .02
+    candidates = []
+    for odds in (100, 300):
+        run = partial(run_stream, budget="restricted", arms=arms, policy_odds=odds)
+        rows = list(map_fn(run, specs))
+        worlds = [r["world"] for r in rows]
+        if len(set(worlds)) != len(specs):
+            raise AssertionError("Duplicated development world")
+        outcomes = {}
+        for arm in arms:
+            repaired = [r["seed"] for r in rows if r["arms"][arm]["installations"]]
+            outcomes[arm] = dict(false_repair_worlds=repaired, false_repair_streams=len(repaired),
+                                 stream_false_repair_rate=len(repaired) / len(specs))
+        candidates.append(dict(policy_odds=odds, arms=outcomes))
+    selected = min(c["policy_odds"] for c in candidates
+                   if all(a["stream_false_repair_rate"] <= limit for a in c["arms"].values()))
+    return dict(seed_pattern="clean_dev/0..59", streams=len(specs), budget="restricted", T=36,
+                per_matching_noise=5, worlds_sha256=m2a.digest(worlds), candidates=candidates,
+                selection_rule="Lowest odds with stream false-repair rate at or below the limit for both arms",
+                limit=limit, selected_policy_odds=selected)
+
+
 def run_benchmark(workers=WORKERS):
     specs = streams()
     controls = [replace(s, variant=CONTROL) for s in specs]
@@ -1133,6 +1176,9 @@ def run_benchmark(workers=WORKERS):
         for family in m2a.FAMILIES:
             return_distribution(family)
         with ProcessPoolExecutor(max_workers=workers) as pool:
+            development = calibrate_monitor_thresholds(pool.map)
+            if development["selected_policy_odds"] != POLICY_ODDS:
+                raise AssertionError("Clean development selection differs from the frozen policy odds")
             results = list(pool.map(evaluate, jobs))
     stress = [r for r in results if r["seed"]]
     if len({r["world"] for r in stress}) != 300:
@@ -1149,7 +1195,7 @@ def run_benchmark(workers=WORKERS):
                               envelope_z=ENVELOPE_Z, reference_z=REFERENCE_Z, policy_odds=POLICY_ODDS,
                               hypotheses=MECHANISM_HYPOTHESES),
                 safety=safety, primary={}, announced={}, controls={}, matched_replay={},
-                paired_streams={}, clean_calibration=calibration)
+                paired_streams={}, clean_development=development, clean_calibration=calibration)
     for budget in BUDGETS:
         rows = [r for r in results if not r["seed"] and r["budget"] == budget]
         hidden = [r for r in rows if r["variant"] == "unannounced"]
@@ -1218,13 +1264,27 @@ def report(data):
                 pct(a["stream_false_alarm_rate"]), a["installations"], pct(a["round_false_repair_rate"]),
                 a["false_repair_streams"], pct(a["stream_false_repair_rate"]), pct(a["false_repair_upper95"]))
 
+    dev = data["clean_development"]
+    lines.extend(["", "## Clean development", "",
+                  f"This replay selects POLICY_ODDS = {dev['selected_policy_odds']} on "
+                  f"{dev['streams']} separate roots ({dev['seed_pattern']}). Each has {dev['T']} "
+                  f"rounds under {dev['budget']} verification, with {dev['per_matching_noise']} "
+                  "roots per matching and noise level. We take the lowest candidate for which "
+                  f"both arms install a false repair on at most {pct(dev['limit'])} of streams. "
+                  "All other thresholds stay fixed. The replay runs before evaluation and does "
+                  "not establish how the threshold was chosen in earlier runs."])
+    table("Development false repairs", "Policy odds", "Arm", "Streams repaired", "Repair/stream")
+    for candidate in dev["candidates"]:
+        for arm, a in candidate["arms"].items():
+            row(candidate["policy_odds"], arm, f'{a["false_repair_streams"]}/{dev["streams"]}',
+                pct(a["stream_false_repair_rate"]))
+
     lines.extend(["", "## Clean calibration", "",
                   "The stress run uses independent counter roots clean_cal/0 through clean_cal/299, "
                   "36 rounds each, restricted verification, and 25 roots per matching and noise level. "
                   "All 10,800 rounds enter the round rates. Each stream counts once for the stream "
                   "rates even when a repair recurs. The upper limit is the exact one-sided 95% "
-                  "Clopper–Pearson bound on the probability of at least one false installation. "
-                  "The odds threshold was selected on separate clean_dev worlds."])
+                  "Clopper–Pearson bound on the probability of at least one false installation."])
     clean_table("300 fresh clean streams", data["clean_calibration"])
 
     effect_columns = ("Mean ΔG", "95% t CI", "95% bootstrap CI", "W/T/L", "One-sided sign p")
@@ -1323,13 +1383,15 @@ def report(data):
         "(0.97, 0.012, 0.012, 0.006). Working likelihoods combine shortfall, public command "
         "likelihood, accumulated evidence, envelope and cycle consistency. The binary reference "
         "test uses a Gaussian null tail and assumed powers 0.8 for measurement change and 0.1 "
-        "for structural discrepancy. A diagnostic unlocks recalibration and, with corroboration, "
-        "policy reversal. Expected decision losses use the public mean regret of reversing the "
-        "best command over remaining affected-scope visits. Positive EVSI after paying 0.06 "
+        "for structural discrepancy. Only a failed reference allows recalibration. An agreeing "
+        "reference allows policy reversal with corroboration. Expected decision losses use the "
+        "public mean regret of reversing the best command over visits that can benefit from the "
+        "result. After action t, these begin at t + 1 for an immediate diagnostic and t + 2 "
+        "for a queued pair read after action t + 1. Positive EVSI after paying 0.06 "
         "triggers a request. An envelope violation can trigger before acting, when the current "
         "decision can still benefit. A confirmed repair also requires posterior mass above 0.5 "
-        "on the proposed cause. These are working assumptions. The monitor thresholds use clean "
-        "development data. The pre-action EVSI design was refined during benchmark development, "
+        "on the proposed cause. These are working assumptions. The pre-action EVSI design "
+        "was refined during benchmark development, "
         "so fault-stream comparisons are exploratory.", "",
         "The private scorer uses the first correct post-onset diagnosis. Before-action checks "
         "have boundary t, after-action checks t + 1. Misses contribute T − onset to restricted "

@@ -2,16 +2,29 @@
 
 Each budget covers 72 unannounced faults, 72 announced counterparts and 24 distinct clean controls. The three regimes share each of 24 roots. M4 is G_11. G is realized utility U minus paid cost C. Higher G is better.
 
+## Clean development
+
+This replay selects POLICY_ODDS = 300 on 60 separate roots (clean_dev/0..59). Each has 36 rounds under restricted verification, with 5 roots per matching and noise level. We take the lowest candidate for which both arms install a false repair on at most 2.00% of streams. All other thresholds stay fixed. The replay runs before evaluation and does not establish how the threshold was chosen in earlier runs.
+
+### Development false repairs
+
+| Policy odds | Arm | Streams repaired | Repair/stream |
+| --- | --- | --- | --- |
+| 100 | M4_targeted_repair | 2/60 | 3.33% |
+| 100 | G_11_mech_evsi | 1/60 | 1.67% |
+| 300 | M4_targeted_repair | 1/60 | 1.67% |
+| 300 | G_11_mech_evsi | 1/60 | 1.67% |
+
 ## Clean calibration
 
-The stress run uses independent counter roots clean_cal/0 through clean_cal/299, 36 rounds each, restricted verification, and 25 roots per matching and noise level. All 10,800 rounds enter the round rates. Each stream counts once for the stream rates even when a repair recurs. The upper limit is the exact one-sided 95% Clopper–Pearson bound on the probability of at least one false installation. The odds threshold was selected on separate clean_dev worlds.
+The stress run uses independent counter roots clean_cal/0 through clean_cal/299, 36 rounds each, restricted verification, and 25 roots per matching and noise level. All 10,800 rounds enter the round rates. Each stream counts once for the stream rates even when a repair recurs. The upper limit is the exact one-sided 95% Clopper–Pearson bound on the probability of at least one false installation.
 
 ### 300 fresh clean streams
 
 | Arm | Alarm rounds | Alarm/round | Streams flagged | Alarm/stream | Repair rounds | Repair/round | Streams repaired | Repair/stream | 95% upper |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | M4_targeted_repair | 139 | 1.29% | 103 | 34.33% | 1 | 0.01% | 1 | 0.33% | 1.57% |
-| G_11_mech_evsi | 288 | 2.67% | 174 | 58.00% | 0 | 0.00% | 0 | 0.00% | 0.99% |
+| G_11_mech_evsi | 285 | 2.64% | 172 | 57.33% | 0 | 0.00% | 0 | 0.00% | 0.99% |
 
 ## Generous verification
 
@@ -339,7 +352,7 @@ M0 has no monitor. M1 pays for diagnosis alone. M2 retires the implicated source
 
 The public CUSUM uses standardized return shortfall with SD floor 0.04, allowance 0.5 and limit 3.0. The channel envelope and independent reference cutoffs are 3.5 and 3.5 SD. The crossed cycle guard uses α = 0.01. Policy repair requires cumulative opposite-command odds above 300 and a corroborating return after re-decoding with the fresh pair. A deferred alarm gets the next reference slot unless superseded by revocation.
 
-Mechanism EVSI tracks stable, measurement, decision and structural states per cell. Each update retains 80% of the previous distribution and mixes in 20% of the prior (0.97, 0.012, 0.012, 0.006). Working likelihoods combine shortfall, public command likelihood, accumulated evidence, envelope and cycle consistency. The binary reference test uses a Gaussian null tail and assumed powers 0.8 for measurement change and 0.1 for structural discrepancy. A diagnostic unlocks recalibration and, with corroboration, policy reversal. Expected decision losses use the public mean regret of reversing the best command over remaining affected-scope visits. Positive EVSI after paying 0.06 triggers a request. An envelope violation can trigger before acting, when the current decision can still benefit. A confirmed repair also requires posterior mass above 0.5 on the proposed cause. These are working assumptions. The monitor thresholds use clean development data. The pre-action EVSI design was refined during benchmark development, so fault-stream comparisons are exploratory.
+Mechanism EVSI tracks stable, measurement, decision and structural states per cell. Each update retains 80% of the previous distribution and mixes in 20% of the prior (0.97, 0.012, 0.012, 0.006). Working likelihoods combine shortfall, public command likelihood, accumulated evidence, envelope and cycle consistency. The binary reference test uses a Gaussian null tail and assumed powers 0.8 for measurement change and 0.1 for structural discrepancy. Only a failed reference allows recalibration. An agreeing reference allows policy reversal with corroboration. Expected decision losses use the public mean regret of reversing the best command over visits that can benefit from the result. After action t, these begin at t + 1 for an immediate diagnostic and t + 2 for a queued pair read after action t + 1. Positive EVSI after paying 0.06 triggers a request. An envelope violation can trigger before acting, when the current decision can still benefit. A confirmed repair also requires posterior mass above 0.5 on the proposed cause. These are working assumptions. The pre-action EVSI design was refined during benchmark development, so fault-stream comparisons are exploratory.
 
 The private scorer uses the first correct post-onset diagnosis. Before-action checks have boundary t, after-action checks t + 1. Misses contribute T − onset to restricted mean time. Attribution divides correct diagnoses by all conclusive diagnoses. Success requires the last installed target parameter to be correct at its first usable boundary (capped at T − 1), divided by all fault streams. Polarity must be reversed. A calibrated slope must match the sign of gain plus installation offset and be within 3√2 σ. Recurrence counts detected streams with a subsequent wrong flip on that target. A dash marks an empty denominator.
 

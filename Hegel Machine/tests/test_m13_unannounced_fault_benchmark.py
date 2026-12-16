@@ -164,7 +164,7 @@ def test_mechanism_pays_only_for_positive_evsi(monkeypatch):
         "World", "world.", "spec.", "onset", "regime", ".gains", ".target", "DRIFT_ROUNDS"))
     offers = []
 
-    def prohibit(self, distributions, losses, cost):
+    def prohibit(self, distributions, losses, cost, *, state_update=None):
         offers.append((self.pi, cost))
         return -cost
 
@@ -173,6 +173,60 @@ def test_mechanism_pays_only_for_positive_evsi(monkeypatch):
     assert offers and all(cost == 2 * blocked.price for _, cost in offers)
     assert not blocked.diagnostics and not blocked.repairs
     assert blocked.finish()["diagnostic_evsi_triggers"] == 0
+
+
+@pytest.mark.parametrize("seed, target, immediate, deferred", [
+    (43, 5, .00127097650108, -.00132525131676),
+    (197, 4, .00001527172272, -.00253639799338),
+    (259, 4, .00072404572529, -.00798453292712),
+])
+def test_deferred_evsi_excludes_the_next_action(monkeypatch, seed, target, immediate, deferred):
+    spec = bench.clean_streams()[seed]
+    world = bench.World(spec)
+    agent = bench.Controller(spec.design, bench.EVSI, "restricted")
+    values = []
+    diagnostic_evsi = bench.MechanismUncertaintyFilter.diagnostic_evsi
+
+    def record(self, *args, **kwargs):
+        value = diagnostic_evsi(self, *args, **kwargs)
+        values.append(value)
+        return value
+
+    monkeypatch.setattr(bench.MechanismUncertaintyFilter, "diagnostic_evsi", record)
+    offer = agent.monitor.offer
+
+    def compare(alarm, remaining):
+        if alarm.t == target:
+            # Compare the same alarm and belief with one more usable action.
+            future = world.view(target).schedule_remaining
+            assert remaining == future[1:]
+            offer(alarm, future)
+        return offer(alarm, remaining)
+
+    monkeypatch.setattr(agent.monitor, "offer", compare)
+    for t in range(target + 1):
+        values.clear()
+        view = world.view(t)
+        read, act = world.episode(t)
+        agent.run_round(view, read, lambda cell: world.reference(t, cell), act)
+    assert agent.log[target]["edge"] == view.cell
+    assert values == pytest.approx([immediate, deferred])
+    assert values[0] > 0 > values[1]
+    assert agent.trace[target].alarm is agent.pending is None
+
+
+def test_evsi_only_values_recalibration_after_failed_reference():
+    agent = run(bench.Stream(1, 48, .12, "gradual_cal_drift"), bench.EVSI)
+    alarm = agent.trace[36].request
+    assert alarm.t == 36 and alarm.reason == "pre_action_envelope"
+    assert alarm.policy_evidence is None
+    # Four visits at 0.615 loss each. An agreeing reference cannot unlock a repair,
+    # even when measurement change remains more likely than all other causes.
+    prior = (.1517158557768642, .8360620235764464, .002072390560768199, .010149730085921165)
+    fails = [p * agent.monitor.outcomes[k][1] for k, p in zip(bench.MECHANISM_HYPOTHESES, prior)]
+    expected = 4 * .615 * (2 * fails[1] - sum(fails)) - 2 * agent.price
+    assert expected == pytest.approx(1.582697212756199)
+    assert alarm.evsi == pytest.approx(expected)
 
 
 def test_ablation_and_exact_matched_replay(data):
@@ -287,6 +341,33 @@ def test_coupled_did_with_root_level_inference_and_generous_parity(data):
     assert data["primary"]["generous"]["arms"]["F_01_scan"]["verification_ops"] > (
         data["primary"]["generous"]["arms"][bench.LOCAL]["verification_ops"])
     assert data["primary"]["restricted"]["arms"]["F_01_scan"]["fail_closed"] > 0
+
+
+def test_threshold_selection_uses_disjoint_clean_development_roots(data):
+    specs = bench.clean_streams("clean_dev", 60)
+    roots = {s.root_key for s in specs}
+    assert roots == {f"clean_dev/{j}" for j in range(60)}
+    assert roots.isdisjoint(s.root_key for s in bench.clean_streams() + bench.streams())
+    assert all(s.variant == "clean" and s.T == 36 for s in specs)
+    assert set(Counter((s.matching, s.sigma) for s in specs).values()) == {5}
+    dev = data["clean_development"]
+    assert dev["worlds_sha256"] == bench.m2a.digest([bench.World(s).fingerprint for s in specs])
+    assert dev["streams"] == 60 and dev["limit"] == .02
+    assert [c["policy_odds"] for c in dev["candidates"]] == [100, 300]
+    eligible = []
+    for candidate in dev["candidates"]:
+        arms = candidate["arms"]
+        assert set(arms) == {bench.M4, bench.EVSI}
+        for arm, stats in arms.items():
+            expected = ["clean_dev/6"]
+            if arm == bench.M4 and candidate["policy_odds"] == 100:
+                expected.append("clean_dev/38")
+            assert stats["false_repair_worlds"] == expected
+            assert stats["false_repair_streams"] == len(expected)
+            assert stats["stream_false_repair_rate"] == len(expected) / len(specs)
+        if max(a["stream_false_repair_rate"] for a in arms.values()) <= dev["limit"]:
+            eligible.append(candidate["policy_odds"])
+    assert min(eligible) == dev["selected_policy_odds"] == data["detector"]["policy_odds"] == 300
 
 
 def test_clean_calibration_streams_and_exact_upper_bound(data):

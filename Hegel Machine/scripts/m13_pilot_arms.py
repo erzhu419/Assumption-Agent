@@ -115,19 +115,34 @@ class Program:
         return replace(self, decoder=decoder, response=response, reference_samples=reference_samples)
 
     def decodes_references(self, view):
-        """Replay the two paid readings in both channel assignments.
-
-        The latent role is channel 0 share minus channel 1 share, independent
-        of acquisition order. Opposite signs also rule out a constant decoder
-        when the two reference levels are closer than the absolute tolerance.
-        """
+        """Check paid readings and complementary shares under the fitted affine response."""
         if not self.response or len(self.reference_samples) != 2:
             return False
-        for pair in (self.reference_samples, self.reference_samples[::-1]):
+        slope = self.response.slope
+        level, reading = self.reference_samples[0]
+        baseline = reading - slope * level
+
+        def affine_pair(share, shift=0.):
+            return tuple((s, baseline + shift + slope * s) for s in (share, 1 - share))
+
+        # Replay both assignments, then check the interior and a new common
+        # offset without reading either channel or the instrument again.
+        probes = [self.reference_samples, self.reference_samples[::-1]]
+        if {s for s, _ in self.reference_samples} != {0., 1.}:
+            probes.extend((affine_pair(0.), affine_pair(1.)))
+        subdivisions = 4
+        interior = [k / subdivisions for k in range(1, subdivisions)]
+        probes.extend(affine_pair(s) for s in interior)
+        probes.append(affine_pair(interior[-1], shift=.3))
+        channels = self.channels()
+        for pair in probes:
             expected = pair[0][0] - pair[1][0]
-            raw = {name: pair[i][1] for name, i in zip("xy", self.channels())}
+            raw = {name: pair[i][1] for name, i in zip("xy", channels)}
             z, _, valid = self.decoder.decode(view, raw)
-            if not valid or not isfinite(z) or z * expected <= 0 or abs(z - expected) > 1e-2:
+            if not valid or not isfinite(z) or abs(z - expected) > 1e-2:
+                return False
+            # Retain the sign check for closely spaced paid reference levels.
+            if expected != 0 and z * expected <= 0:
                 return False
         return True
 

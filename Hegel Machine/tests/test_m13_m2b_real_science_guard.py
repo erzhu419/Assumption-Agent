@@ -364,6 +364,16 @@ def test_b1_3b_cmapss_strict_causal_landmark_and_cohort_isolation(studies):
                     assert t[key] == u[key]
 
 
+def test_b1_3b_report_limits_unseen_claim_to_historical_l2(recording):
+    data, _ = recording
+    report = guard.render_report(data)
+    assert "project-unseen" not in report
+    assert "partial prior project-level exposure" not in report
+    assert ("### L2-unseen subset (excluded from all historical L2 records; "
+            "note all 50 confirmation engines were previously scored in the M2b ledger at c2cecadec) "
+            "(13 engines)") in report
+
+
 def test_b1_3b_historical_overlap_exact_subsets_and_paired_intervals(studies):
     _, b, _ = studies
     seen = set()

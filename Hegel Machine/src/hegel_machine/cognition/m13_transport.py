@@ -156,6 +156,9 @@ class M13TransportRegistry:
         self._verified = verified_map
         self._rejected_pairs: set[tuple[str, str]] = set()
         self._calibration_bounds: dict[str, float] = {}
+        # A transaction can test an edge repeatedly, then supersede its sources.
+        # Keep the worst observation separately from the latest usable bound.
+        self._rollback_bounds: dict[str, float] | None = None
         self._validations = 0
         self._posterior_ids: dict[str, str] = {}
         self._invalidated_posteriors: set[str] = set()
@@ -218,10 +221,15 @@ class M13TransportRegistry:
                     return False
         return True
 
+    def _revoked(self, node):
+        return (node in self._invalidated_posteriors
+                or (node is not None and self._blanket is not None
+                    and not self._blanket.is_eligible(node, {node: True})))
+
     def edge_sources(self, edge_id: str) -> tuple[Binding, Binding]:
         """Resolve the original source versions without reselecting by name."""
         left_id, right_id = self._sources[edge_id]
-        if not self.is_pair_eligible(left_id, right_id):
+        if not self.is_pair_eligible(left_id, right_id) or self._revoked(edge_id):
             raise ValueError("Ineligible or superseded transport sources")
         return self._bindings[left_id], self._bindings[right_id]
 
@@ -328,6 +336,9 @@ class M13TransportRegistry:
                         TransportPermission.CANDIDATE, error_budget, AssetRetentionStatus.PROVISIONAL,
                     )
                     self._sources[key] = left_id, right_id
+                    if self._blanket is not None:
+                        self._blanket.add_dependency(left_id, key)
+                        self._blanket.add_dependency(right_id, key)
                 return self._edges[key]
         return None
 
@@ -337,9 +348,7 @@ class M13TransportRegistry:
 
     def _check_posterior(self, posterior_id, *required):
         if (any(value is not None and value != posterior_id for value in required)
-                or posterior_id in self._invalidated_posteriors
-                or (posterior_id is not None and self._blanket is not None
-                    and not self._blanket.is_eligible(posterior_id, {posterior_id: True}))):
+                or self._revoked(posterior_id)):
             raise ValueError("Stale posterior certificate")
 
     def validate(self, edge_id: str, estimate: CrossedEstimate, target, *,
@@ -372,7 +381,10 @@ class M13TransportRegistry:
             return self._edges[edge_id]
         k = self._validations
         z_crit = -NormalDist().inv_cdf(0.025 / (k * (k + 1)))
-        self._calibration_bounds[edge_id] = bias + z_crit * math.sqrt(diff_var)
+        bound = bias + z_crit * math.sqrt(diff_var)
+        self._calibration_bounds[edge_id] = bound
+        if self._rollback_bounds is not None:
+            self._rollback_bounds[edge_id] = max(bound, self._rollback_bounds.get(edge_id, 0.))
         if posterior_id is None:
             self._posterior_ids.pop(edge_id, None)
         else:

@@ -13,7 +13,7 @@ from .m11_theory_state import GlobalTheoryState
 from .m13_calibration_graph import BipartiteCalibrationGraph, SensorModelFamily
 from .m13_contracts import (
     AssetRetentionStatus, DecoderContract, IndependentTrialLedger, MeasurementReceipt,
-    ObservationContract, PolicyContract,
+    ObservationContract, PolicyContract, TransportPermission,
 )
 from .m13_credit import EconomicEntry, M13CreditLedger
 from .m13_observation_design import (
@@ -26,24 +26,32 @@ from .m13_transport import M13DependencyBlanket, M13TransportRegistry
 
 def _retain_validation_evidence(original: M13TransportRegistry, staged: M13TransportRegistry):
     """Keep the test sequence and its outcomes without installing proposed bindings."""
-    original._validations = staged._validations
+    original._validations = max(original._validations, staged._validations)
     original._rejected_pairs.update(staged._rejected_pairs)
     original._invalidated_posteriors.update(staged._invalidated_posteriors)
     for key, edge in staged._edges.items():
-        # Registration can make a previously active edge dormant merely by
-        # proposing a new version. Only observed outcomes survive rollback.
+        # Roll back a speculative version change, but never its test results.
         if edge.status in (AssetRetentionStatus.PROVISIONAL, AssetRetentionStatus.DORMANT):
-            continue
-        # Keep the exact source IDs of tested edges. edge_sources() still
-        # requires both bindings to be registered and eligible before use.
-        original._edges[key] = edge
-        original._sources[key] = staged._sources[key]
-        for records, observed in ((original._calibration_bounds, staged._calibration_bounds),
-                                  (original._posterior_ids, staged._posterior_ids)):
-            if key in observed:
-                records[key] = observed[key]
+            if key not in original._edges:
+                continue
+            edge = original._edges[key]
+        else:
+            original._sources[key] = staged._sources[key]
+            if key in staged._posterior_ids:
+                original._posterior_ids[key] = staged._posterior_ids[key]
             else:
-                records.pop(key, None)
+                original._posterior_ids.pop(key, None)
+        for bounds in (staged._calibration_bounds, staged._rollback_bounds or {}):
+            if key in bounds:
+                original._calibration_bounds[key] = max(
+                    original._calibration_bounds.get(key, 0.), bounds[key])
+        if edge.permission == TransportPermission.CERTIFIED:
+            if (edge.status != AssetRetentionStatus.ACTIVE or staged._revoked(key)
+                    or staged._revoked(original._posterior_ids.get(key))):
+                edge = replace(edge, permission=TransportPermission.CANDIDATE)
+            elif original._calibration_bounds.get(key, math.inf) > edge.error_budget["eps_calibration"]:
+                edge = replace(edge, permission=TransportPermission.EMPIRICALLY_VALIDATED)
+        original._edges[key] = edge
 
 
 class Hegel2DHybridEngine:
@@ -133,7 +141,8 @@ class Hegel2DHybridEngine:
         if not estimate.identifiable or (estimate.negative_transfer_flagged
                                          and estimate.source != "local_only"):
             raise ValueError("No safe calibration available")
-        node = self.calibration_graph.prediction_node(*cell)
+        # The posterior also depends on the prediction, so either cut retires the decoder.
+        node = estimate.posterior_id
         if not self.blanket.is_eligible(node, {node: True}):
             raise ValueError("Revoked calibration")
         self.blanket.add_dependency(node, decoder.digest())
@@ -242,6 +251,9 @@ class Hegel2DHybridEngine:
         """
         original = self.registry, self.blanket, self.contracts, self.calibration_graph
         self.registry, self.blanket, self.contracts, self.calibration_graph = deepcopy(original)
+        # Nested proposals share observed peaks regardless of which edits commit.
+        outer_bounds = original[0]._rollback_bounds
+        self.registry._rollback_bounds = {} if outer_bounds is None else outer_bounds
         credit_snapshot = self.credit.structural_snapshot()
         committed = False
         try:
@@ -253,7 +265,9 @@ class Hegel2DHybridEngine:
             committed = True
             return True
         finally:
-            if not committed:
+            if committed:
+                self.registry._rollback_bounds = outer_bounds
+            else:
                 # The original graph still owns all pre-existing dependencies.
                 # Restore it in place so external references see every cut.
                 registry, blanket, _, calibration = original
