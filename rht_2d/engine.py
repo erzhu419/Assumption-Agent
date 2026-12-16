@@ -6,12 +6,18 @@ import ast
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
 from decimal import Decimal
+from hashlib import sha256
 import json
+import pickle
+import threading
 from itertools import combinations, permutations
 from math import comb, isfinite, perm
 from typing import Any, Iterator
 from uuid import uuid4
 
+from .applicability import (
+    ApplicabilityLedger, ReuseOffer, evaluate_applicability_gate, public_structural_signature,
+)
 from .arenas.base import ArenaSemantics, BudgetedReplicaBase, SetArenaSemantics
 from .blanket import BayesianDiagnosisEngine, BlanketSets, RevisionBlanket2D
 from .contracts import (
@@ -87,6 +93,10 @@ def _synthesize_limiting_guard(history_features: list[dict], current_features: d
             if _separates(guard, history_features, current_features):
                 return guard
     return None
+
+
+class _InspectionComplete(Exception):
+    """Stop a disposable lookup before executing a program or buying synthesis."""
 
 
 class _IncompatibleUpgrade(Exception):
@@ -196,6 +206,7 @@ class _Case:
     arena: InteractiveArena  # Historical replays remain bound to their original world across forks.
     view: EpisodePublicView
     fresh_control: bool = False
+    trial_key: tuple = ()
 
 
 @dataclass
@@ -254,6 +265,13 @@ class _Window:
     last_invent_evidence_digest: str = ""
     attempts: list[tuple[OptionKey, str, float, str]] = field(default_factory=list)
     baseline_passed: bool | None = None
+    inspect_only: bool = False
+    transferred_package: dict | None = None
+    trial_cache_id: str = ""
+    promoted_passive: bool = False
+    committed_assets: list[ReuseOffer] = field(default_factory=list)
+    denied_aliases: set[tuple[str, str]] = field(default_factory=set)
+    evidence_mode: str = ""
 
     @property
     def eid(self) -> str:
@@ -422,7 +440,7 @@ class RHT2DEngine:
     def __init__(self, arena: InteractiveArena, mode: str = "full",
                  proposer: LLMProposer | None = None, seed: int = 42, *,
                  llm_call_cost: float = 0.2, enable_passive_retention: bool = True,
-                 enable_cow_budget_and_invent_cap: bool = True):
+                 enable_cow_budget_and_invent_cap: bool = True, applicability_gate_v3: bool = False):
         if mode not in MODES:
             raise ValueError(f"Unknown mode {mode!r}")
         if not isfinite(llm_call_cost) or llm_call_cost < 0:
@@ -432,6 +450,8 @@ class RHT2DEngine:
         self.proposer = proposer if proposer is not None else ScriptedProposer()
         self.seed = seed
         self.llm_call_cost = llm_call_cost
+        self.applicability_gate_v3 = applicability_gate_v3
+        self._denied_offer: ReuseOffer | None = None
         self.enable_passive_retention = enable_passive_retention
         self.enable_cow_budget_and_invent_cap = enable_cow_budget_and_invent_cap
         self._cow = enable_cow_budget_and_invent_cap and mode not in ("flat_strong", "flat_base")
@@ -451,6 +471,7 @@ class RHT2DEngine:
         self._reset_history()
 
     def _reset_history(self) -> None:
+        self._applicability_ledger = ApplicabilityLedger()
         self.graph = UnifiedEventGraph(self.ledger)
         self._evidence = self.graph.evidence_refs
         self._pending_upgrades: dict[str, list[PendingInquiryUpgrade]] = {}
@@ -481,6 +502,7 @@ class RHT2DEngine:
         self._fallbacks: dict[tuple, EpistemicNode] = {}
         self._bridge_failures: dict[NegativeBridgeKey, _Failure] = {}
         self._pending_bridge_recheck: set[NegativeBridgeKey] = set()
+        self._bridge_conflict_scopes: dict[NegativeBridgeKey, tuple] = {}
         self._passive_recoveries: dict[tuple, PassiveRecovery] = {}
         self._passive_failures: dict[PassiveFailureKey, _Failure] = {}
         self._failed_revisions: dict[tuple, list[dict]] = {}
@@ -503,6 +525,9 @@ class RHT2DEngine:
         return getattr(self.arena, "semantics", SetArenaSemantics)()
 
     def run_episode(self, episode_id: str) -> dict:
+        return self._continue_episode(self._open_window(episode_id))
+
+    def _open_window(self, episode_id: str) -> _Window:
         if self.mode in ("vertical_only", "flat_base"):
             self._reset_history()
         view = self.arena.observe_public(episode_id)
@@ -531,12 +556,270 @@ class RHT2DEngine:
             row.update(flat_invent_attempts=0, flat_invent_cap_would_trigger=False)
         row["cal_applicable"] = bool(w.semantics.channel_ids(view))
         row["control_eligible"] = row["cal_applicable"] and bool(w.semantics.visible_control(view))
+        self._passive_measurements(w)
+        return w
+
+    @staticmethod
+    def _signature(w: _Window) -> dict:
+        return public_structural_signature(
+            w.public, host_passive_coverage=w.semantics.passive_coverage(w.view, {}),
+            control_eligible=w.row["control_eligible"],
+        )
+
+    def _joint_copy(self, w: _Window):
+        """Keep graph/ledger/window aliases local, sharing only the live scheduler."""
+        memo = {}
+        if isinstance(self.proposer, CodexCLIProposer):
+            memo[id(self.proposer._lock)] = threading.Lock()
+            pool = self.proposer.account_pool
+            if pool is not None:
+                memo[id(pool)] = pool
+        return deepcopy((self, w), memo)
+
+    def _snapshot_digest(self, w: _Window) -> str:
+        """Hash a private joint snapshot, excluding process-local scheduler resources."""
+        proposer = self.proposer
+        similarity = self.credit.context_similarity
+        if isinstance(proposer, CodexCLIProposer):
+            lock, pool = proposer._lock, proposer.account_pool
+            proposer._lock = proposer.account_pool = None
         try:
-            self._passive_measurements(w)
+            if getattr(similarity, "__code__", None) is CreditLedger2D().context_similarity.__code__:
+                self.credit.context_similarity = None
+            return sha256(pickle.dumps((self, w), protocol=5)).hexdigest()
+        finally:
+            self.credit.context_similarity = similarity
+            if isinstance(proposer, CodexCLIProposer):
+                proposer._lock, proposer.account_pool = lock, pool
+
+    def run_episode_with_counterfactual(self, episode_id: str, *, fork_off: bool = True,
+                                        branch_callback=None, on_settled=None) -> dict:
+        """Freeze the opportunity on public inputs. Only ON advances the stream."""
+        if self.applicability_gate_v3 or self._denied_offer:
+            raise ValueError("The study requires an unmasked V2 reference")
+        w = self._open_window(episode_id)
+        off, other = self._joint_copy(w)
+        digest = off._snapshot_digest(other)
+        signature = self._signature(w)
+        scout, trial = self._joint_copy(w)
+        offer = scout._inspect_offer(trial)
+        decision = self._evaluate(offer, signature) if offer else None
+
+        if branch_callback:
+            branch_callback("on", self)
+        on_row = self._continue_episode(w)
+        if on_settled:
+            on_settled(on_row)
+        settled = sorted(self._registered_assets() - off._registered_assets())
+        off_row = None
+        if offer and fork_off:
+            off._denied_offer = offer
+            if branch_callback:
+                branch_callback("off", off)
+            off_row = off._continue_episode(other)
+        return dict(episode_id=episode_id, eligible=offer is not None,
+                    offer=asdict(offer) if offer else None, x_i=signature,
+                    gate_decision=asdict(decision) if decision else None, snapshot_digest=digest,
+                    committed_assets=[asdict(asset) for asset in w.committed_assets],
+                    settled_assets=[dict(role=r, identity=i, impl_digest=d) for r, i, d in settled],
+                    on_row=on_row, off_row=off_row)
+
+    def _registered_assets(self) -> set[tuple[str, str, str]]:
+        """Registration establishes provenance even for an untried or unsuccessful candidate."""
+        assets = {(role, node.node_id, node.claim.artifact_digest)
+                  for kind, role in ((ClaimKind.PREDICATE, "method"), (ClaimKind.LAW, "registered_law"))
+                  for node in self.graph.nodes_of_kind(kind).values()}
+        assets.update(("diagonal", b.bridge_id, canonical_sha256(b.postcondition_contract["programs"]))
+                      for b in self.graph.bridges.values() if isinstance(b, DiagonalInquiryTemplate))
+        assets.update(("trial_cache", canonical_sha256(key), canonical_sha256(programs["solver_code"]))
+                      for key, programs in self._trial_programs.items())
+        return assets
+
+    def _inspect_offer(self, w: _Window) -> ReuseOffer | None:
+        """Disposable lookup. Never open a replica, buy synthesis or follow ON."""
+        w.inspect_only = True
+        try:
+            self._dispatch_passive(w)
+            self._method(w)
+        except _InspectionComplete as stop:
+            if stop.args:
+                return stop.args[0]
+        except _Abstain:
+            return None
+
+        # The first method would require synthesis. Only a historical interface
+        # already identifiable from this public view can offer a separate solver.
+        w.method = self._method_source(w)
+        if w.method:
+            w.features["representation"] = w.method.predicate.claim.artifact_digest
+            if w.failure:
+                case = next((c for c in reversed(self._cases) if c.passive_digest == w.passive_digest
+                             and c.features.get("representation") == w.features["representation"]), None)
+                if not case:
+                    return None
+                w.features = {**case.features, **w.features}
+                try:
+                    self._choose_passive(w)
+                except _InspectionComplete as stop:
+                    return stop.args[0] if stop.args else None
+                except _Abstain:
+                    return None
+            for law in self._laws(w):
+                if law.guard.evaluate(w.features) == KleeneValue.TRUE:
+                    return self._offer(w, "registered_law", law.node_id, law.claim.artifact_digest, w.scope[1])
+
+        # A trial may already match the public inputs, or have been settled
+        # under this same public interface. No new target evidence is bought
+        # to predict a cache hit. Execution still checks the full key anew.
+        if self._trial_programs and not w.failure:
+            context = self._trial_context(w)
+            current = self._trial_key(w) if w.method else None
+            keys = [current] if current else []
+            # An evicted probe leaves the historical representation intact.
+            probe = current[1] if current and w.programs.get("probe_code") else None
+            keys.extend(case.trial_key for case in reversed(self._cases)
+                        if case.trial_key and case.trial_key[0] == context
+                        and (not probe or case.trial_key[1] == probe)
+                        and (not current or case.features.get("representation") == w.features["representation"]))
+            for key in keys:
+                programs = self._trial_programs.get(key)
+                if programs:
+                    return self._offer(w, "trial_cache", canonical_sha256(key),
+                                       canonical_sha256(programs["solver_code"]), w.scope[1])
+        return None
+
+    def _offer(self, w: _Window, role: str, identity: str, digest: str, source: str) -> ReuseOffer:
+        key = self._negative_bridge_key(w)
+        failure = self._bridge_failures.get(key)
+        sealed = bool(w.failure or w.replica_sealed or role == "passive_candidate")
+        if failure and not w.semantics.recheck_bridge:
+            record = self.graph.counterexamples["ce:" + failure[1].receipt_id]
+            sealed |= record.active and record.scope_guard.evaluate(w.features) == KleeneValue.TRUE
+        passive = (role == "promoted_passive"
+                   or (role in ("method", "registered_law", "trial_cache")
+                       and (w.semantics.passive_coverage(w.view, {}) if w.inspect_only or not w.method
+                            else not w.target_probe)))
+        mode = "sealed_passive" if sealed else "passive" if passive else "active"
+        features = self._public_features(w.view)
+        if role == "method":
+            features["representation"] = digest
+        elif "representation" in w.features:
+            features["representation"] = w.features["representation"]
+        blocked = {EvidenceStatus.SUSPENDED, EvidenceStatus.REFUTED_IN_SCOPE}
+        node = self.graph.nodes.get(identity)
+        # A recheckable control belongs to the interface that actually failed.
+        # Permanent seals still apply across budgets, as in _reuse_negative_bridge.
+        current = (not w.semantics.recheck_bridge or key not in self._bridge_conflict_scopes
+                   or self._bridge_conflict_scopes[key] == self._representation_scope(w.view))
+        conflict = (current and (key in self._pending_bridge_recheck or failure is not None)
+                    or sealed or w.row["bridge_consistent"] is False
+                    or bool(node and node.status_for(features) in blocked))
+        if role == "method":
+            scope = canonical_sha256(self._representation_scope(w.view))
+            laws = [law for law in self._matching_laws(replace(w, features=features))
+                    if law.guard.evaluate(features) != KleeneValue.FALSE
+                    and (not law.proven_scopes or scope in law.proven_scopes
+                         or scope in law.scoped_failures or canonical_sha256(w.scope) in law.scoped_failures)]
+            conflict |= bool(laws) and all(law.status_for(features) in blocked for law in laws)
+        withdrawn = {t.rho_fail for t in self.graph.withdrawals.values() if t.rho_new}
+        for record in self.graph.counterexamples.values():
+            if (record.active and record.protocol_version == self.graph.observation_protocol_version
+                    and (sealed or "passive_failure_key" not in record.witness)
+                    and record.witness.get("receipt_id") not in withdrawn
+                    and record.representation_version == self.graph.version_for(features)
+                    and record.scope_guard.evaluate(features) == KleeneValue.TRUE
+                    # Bridge records are retained for audit after revalidation.
+                    # Only their current negative/recheck index above is live.
+                    and not any(n in self.graph.nodes and self.graph.nodes[n].claim.claim_kind == ClaimKind.BRIDGE
+                                for n in record.conflict_assumptions)):
+                conflict = True
+                break
+        return ReuseOffer(role, identity, digest, w.scope, source, mode, conflict, True)
+
+    def _evaluate(self, offer: ReuseOffer, signature: dict):
+        return evaluate_applicability_gate(
+            offer, signature, self._applicability_ledger,
+            admission_ok=offer.admission_ok, conflict_or_refuted=offer.conflict_or_refuted,
+        )
+
+    def _mask_aliases(self, w: _Window) -> None:
+        """Resolve aliases once, before OFF can introduce any new implementations."""
+        denied = self._denied_offer
+        law_roles = ("registered_law", "promoted_passive", "passive_candidate")
+        if not denied or denied.role not in (*law_roles, "trial_cache"):
+            return
+        for role, identity, digest in self._registered_assets():
+            if digest != denied.impl_digest:
+                continue
+            if role == "registered_law":
+                w.denied_aliases.update((route, identity) for route in law_roles)
+            elif role == "trial_cache":
+                w.denied_aliases.add((role, identity))
+
+    def _reuse_allowed(self, w: _Window, role: str, node: EpistemicNode | None, *,
+                       source=None, identity=None, digest=None) -> bool:
+        if not (w.inspect_only or self.applicability_gate_v3 or self._denied_offer):
+            return True
+        identity = identity or node.node_id
+        digest = digest or node.claim.artifact_digest
+        denied = self._denied_offer
+        if denied and ((role, identity) == (denied.role, denied.identity)
+                       or (role, identity) in w.denied_aliases):
+            return False
+        if source is None:
+            source = w.scope[1]
+            if role == "method":
+                source = next((scope[1] for scope, method in self._parameter_methods.items()
+                               if method.predicate is node), source)
+        if w.inspect_only:
+            raise _InspectionComplete(self._offer(w, role, identity, digest, source))
+        if not self.applicability_gate_v3:
+            return True
+        offer = self._offer(w, role, identity, digest, source)
+        decision = self._evaluate(offer, self._signature(w))
+        w.row.setdefault("applicability", []).append(dict(offer=asdict(offer), **asdict(decision)))
+        return decision.allow
+
+    def _freeze_assets(self, w: _Window) -> None:
+        """Capture the winning dispatch before publication can replace any of its components."""
+        evidence = w.evidence
+
+        def record(role, identity, digest, mode=w.evidence_mode):
+            w.committed_assets.append(ReuseOffer(role, identity, digest, w.scope, w.scope[1], mode))
+
+        predicate = next((r for r in reversed(w.row["receipts"]) if r["kind"] == "predicate"
+                          and r["passed"] and r["subject_id"] == evidence.predicate_id), None)
+        if predicate:
+            # The predicate can establish complete public coverage even when
+            # the solver also buys a target measurement on its first use.
+            mode = "passive" if w.passive_complete and not w.recovery else w.evidence_mode
+            record("method", evidence.predicate_id, predicate["code_digest"], mode)
+        record("registered_law", evidence.law_id, evidence.solver_digest)
+        if w.recovery:
+            record("passive_candidate", evidence.law_id, evidence.solver_digest)
+        if w.promoted_passive:
+            record("promoted_passive", evidence.law_id, evidence.solver_digest)
+        if w.trial_cache_id and any(event["committed"] and event["source_slot"] == "proposed_trial"
+                                    for event in w.row["dispatch_events"]):
+            record("trial_cache", w.trial_cache_id, evidence.solver_digest)
+        package = w.transferred_package
+        if package and predicate:
+            if (canonical_sha256(package["predicate_code"]) == predicate["code_digest"]
+                    and (not evidence.probe_digest or evidence.probe_digest == canonical_sha256(package["probe_code"]))
+                    and all(r["passed"] for r in w.row["receipts"]
+                            if r["kind"] in ("predicate", "probe", "bridge_check"))):
+                record("diagonal", w.template_id, canonical_sha256(package))
+
+    def _continue_episode(self, w: _Window) -> dict:
+        row, view, features, episode_id = w.row, w.view, w.features, w.eid
+        try:
+            self._mask_aliases(w)
             self._decide(w)
         except (_Abstain, _IncompatibleUpgrade) as exc:
             row.update(abstained=True, reason=str(exc))
             self._freeze_source(w)
+        finally:
+            self._denied_offer = None
         if w.upgrade:
             self._finish_upgrade(w, promote=False)
         self._queue_upgrades(w)
@@ -575,6 +858,11 @@ class RHT2DEngine:
             ))
         if w.flat:
             self._archive_episode(w)
+        if not row["passed"] or row["abstained"]:
+            w.committed_assets.clear()
+        if w.committed_assets:
+            self._applicability_ledger.record_committed(
+                w.committed_assets, self._signature(w), passed=row["passed"], abstained=row["abstained"])
         return row
 
     def _score_baseline(self, w: _Window) -> float:
@@ -891,6 +1179,8 @@ class RHT2DEngine:
         return remaining > 0
 
     def _propose(self, w: _Window, method: str, **context) -> dict:
+        if w.inspect_only:
+            raise _InspectionComplete
         invent = method == "invent_probe_and_predicate"
         capped = invent and self._cow
         left = w.llm_remaining
@@ -1289,6 +1579,13 @@ class RHT2DEngine:
                 if (isinstance(bridge, DiagonalInquiryTemplate) and bridge.is_active(w.features)
                         and self._valid(w, self.graph.nodes[bridge.target_id], _TRIAL)
                         and self._allow_transfer(w, bridge.bridge_id)):
+                    programs = bridge.postcondition_contract["programs"]
+                    digest = canonical_sha256(programs)
+                    if not self._reuse_allowed(w, "diagonal", self.graph.nodes[bridge.target_id],
+                                               identity=bridge.bridge_id, digest=digest):
+                        w.template_id = ""
+                        continue
+                    w.transferred_package = programs
                     w.row["diagonal_transfer"] = True
                     self._inquire(w, "diagonal_transfer", [bridge.bridge_id])
                     return bridge
@@ -1391,12 +1688,13 @@ class RHT2DEngine:
         w.row["local_method"] = predicate
         return {k: v for k, v in proposal.items() if k != "template"}
 
-    def _method(self, w: _Window, *, blind=False, probe_error: str = "", probe_only=False) -> _Method:
+    def _method_source(self, w: _Window) -> _Method | None:
         family = w.view.family_tag
-        method = w.method if blind else self._scoped_methods.get(
+        return (self._cached_method(w) if self._cow else None) or self._scoped_methods.get(
             self._representation_scope(w.view), self._original_methods.get(family, self._methods.get(family)))
-        if self._cow and not blind:
-            method = self._cached_method(w) or method
+
+    def _method(self, w: _Window, *, blind=False, probe_error: str = "", probe_only=False) -> _Method:
+        method = w.method if blind else self._method_source(w)
         rebound = None
         variants = self._probe_variants.get(w.view.family_tag)
         if not blind and variants and method and variants[""].predicate is method.predicate:
@@ -1435,7 +1733,8 @@ class RHT2DEngine:
                                probe_error="", failed_probe_code="")
             method = None
         elif (method and self._valid(w, method.predicate, _TRIAL if self._cow else _GUIDANCE)
-              and not self._quarantined(w, "predicate", method.programs["predicate_code"])):
+              and not self._quarantined(w, "predicate", method.programs["predicate_code"])
+              and self._reuse_allowed(w, "method", method.predicate)):
             programs = method.programs
             if self._cow and method is not self._cached_method(w):
                 programs = self._candidate_programs(w, method)
@@ -1443,6 +1742,9 @@ class RHT2DEngine:
         else:
             self._freeze(w)
             w.opening = True
+            if self._denied_offer or self.applicability_gate_v3:
+                w.template_id = ""
+                w.row.pop("cached_transfer", None)
             transfer = self._transfer(w)
             if transfer:
                 programs = deepcopy(transfer.postcondition_contract["programs"])
@@ -1594,6 +1896,7 @@ class RHT2DEngine:
                 self._controls[w.scope] = deepcopy(w.row["bridge_control"])
             self._bridge_failures.pop(key, None)
             self._pending_bridge_recheck.discard(key)
+            self._bridge_conflict_scopes.pop(key, None)
             return
 
         # Only the extrapolation to this deployment failed. The source law
@@ -2380,8 +2683,12 @@ class RHT2DEngine:
                 self._evidence_signature(w))
 
     def _trial_solver(self, w: _Window, **feedback) -> str | None:
-        programs = self._trial_programs.get(self._trial_key(w))
-        if programs:
+        w.trial_cache_id = ""
+        key = self._trial_key(w)
+        programs = self._trial_programs.get(key)
+        if programs and self._reuse_allowed(w, "trial_cache", None, identity=canonical_sha256(key),
+                                             digest=canonical_sha256(programs["solver_code"])):
+            w.trial_cache_id = canonical_sha256(key)
             # Reuse the synthesis only. Execution, scope, health, trial proof
             # and scoring still require new receipts in the current window.
             w.row["synthesis_deduplicated"] = True
@@ -2549,8 +2856,15 @@ class RHT2DEngine:
             return
         prior = [self.ledger.get(rid) for rid in w.upgrade.evidence_refs]
         old = next((r for r in prior if r.kind == "production"), None)
+        if self.applicability_gate_v3:
+            # Price and coverage must describe the same incumbent execution.
+            prior = [r for r in prior if old and r.episode_id == old.episode_id
+                     and r.passed and r.code_digest == w.upgrade.source_probe_digest]
         previous = {w.semantics.action_key(o["actions"]) for r in prior if r.kind == "measurement"
                     for o in r.output["payload"]["observations"]}
+        if self.applicability_gate_v3 and not (previous and loss.measurements_comparable):
+            self._finish_upgrade(w, promote=False)
+            return
         measured = {w.semantics.action_key(o["actions"]) for rid in w.evidence.paid_receipts
                     if (r := self.ledger.get(rid)).subject_id == w.receipt.receipt_id
                     for o in r.output["payload"]["observations"]}
@@ -2969,6 +3283,27 @@ class RHT2DEngine:
         revised = proposal.get("solver_code")
         if not revised:
             raise _Abstain("No new passive solver proposed")
+        predicate = proposal.get("predicate_code")
+        if (self.applicability_gate_v3 and w.semantics.passive_coverage(w.view, {})
+                and not w.passive_complete and predicate and predicate != w.programs["predicate_code"]):
+            # Test the proposed pair on public inputs only. Never grant a
+            # different lens the old predicate's probe or active permission.
+            identity = self._reserve_id(ClaimKind.PREDICATE)
+            check = self._observe(w, predicate, "predicate", w.public, subject_id=identity)
+            if not check or not check.passed:
+                raise _Abstain("Invalid passive revision predicate")
+            w.features = self._features(w.view, check)
+            node = self._node(w, ClaimKind.PREDICATE, "Passive trial representation", predicate,
+                              [check.receipt_id], scope=("family_tag", "deploy_mode"), node_id=identity)
+            if not w.passive_complete or not self._valid(w, node):
+                raise _Abstain("Incomplete passive revision")
+            w.method = _Method({"predicate_code": predicate, "solver_code": revised}, node)
+            w.row["feature_digest"] = canonical_sha256(check.output)
+            w.row["passive_pair_revision"] = True
+            w.recovery = self._passive_recoveries.setdefault(
+                self._passive_context(w), PassiveRecovery(recovery.negative_bridge_receipt, (), None, set()))
+            if self._repeats_passive_failure(w, revised):
+                raise _Abstain("Repeated passive failure")
         return revised
 
     def _choose_passive(self, w: _Window) -> tuple[EpistemicNode, ExecutionReceipt]:
@@ -2992,6 +3327,12 @@ class RHT2DEngine:
         fallback = self._passive_fallback(w)
         for candidate in recovery.candidates:
             source = self.graph.nodes[self.graph.resolve(candidate.source_claim_id)]
+            if not self._reuse_allowed(w, "passive_candidate", source, source=candidate.source_scope[1]):
+                continue
+            if self.applicability_gate_v3 and (
+                    source.claim.statement == _CONDITIONAL
+                    or (w.semantics.passive_coverage(w.view, {}) and not w.passive_complete)):
+                continue
             cached = source is fallback and recovery.active_digest == candidate.code_digest
             try:
                 solve = self._solve(w, source.claim.artifact_code,
@@ -3034,13 +3375,87 @@ class RHT2DEngine:
             raise _Abstain("Inadmissible trial")
         return law
 
+    def _paid_observations(self, w: _Window) -> dict[tuple, float]:
+        """Intersect the solver's current observations with authenticated target measurements."""
+        if (w.failure or w.replica_sealed or not w.trust or not w.observation_receipts
+                or not w.prior_observations):
+            return {}
+        paid = {w.semantics.action_key(o["actions"]): o["utility"]
+                for rid in w.observation_receipts if (receipt := self.ledger.get(rid)).kind == "measurement"
+                and receipt.passed and receipt.episode_id == w.eid
+                for o in receipt.output["payload"]["observations"]}
+        measured = {}
+        for row in w.probes.get("observations", ()):
+            if not isinstance(row, dict) or w.semantics.validate(w.view, row.get("actions")):
+                continue
+            action = w.semantics.action_key(row["actions"])
+            if action in paid and paid[action] == row.get("utility"):
+                measured[action] = paid[action]
+        return measured
+
+    def _paid_winner(self, w: _Window, *, chosen=None, rivals=None) -> tuple | None:
+        measured = self._paid_observations(w)
+        if not measured:
+            return None
+        best = max(measured, key=measured.get)
+        best_utility = measured[best]
+        if chosen is not None:
+            # A partial sample can contradict a measured choice only.
+            return best if chosen in measured and measured[chosen] < best_utility else None
+        proposed = w.probes.get("best_actions")
+        if w.probes.get("resolved") is not True or w.semantics.validate(w.view, proposed):
+            return None
+        winner = w.semantics.action_key(proposed)
+        if measured.get(winner) != best_utility or best_utility <= 0:
+            return None
+        if rivals is None:
+            return winner  # Bounded trial in the absence of an admissible law.
+        actions = set(rivals)
+        if len(actions) < 2 or winner not in actions:
+            return None
+        actions.remove(winner)
+        if any(measured[a] >= best_utility for a in actions if a in measured):
+            return None
+        if actions <= measured.keys():
+            return winner
+        # Only the verified binary commit protocol can settle an unmeasured rival.
+        control = w.row.get("bridge_control", {})
+        if (w.semantics.ordered and control.get("replica_commit") == control.get("production_commit") in (0, 1)
+                and w.view.task_view.tolerance == 0 and best_utility == 1
+                and all(value in (0, 1) for value in measured.values())):
+            return winner
+        return None
+
+    def _paid_trial(self, w: _Window, winner: tuple) -> tuple[EpistemicNode, ExecutionReceipt]:
+        # Produce a separate receipt at bounded authority. The rejected solver
+        # receives neither a successful dispatch nor a change of proof status.
+        w.probes = {**w.probes, "paid_winner": list(winner)}
+        code = "def solve(public, features, probe_results): return probe_results['paid_winner']"
+        solve = self._solve(w, code, source_slot="paid_winner", law_id=self._reserve_id(ClaimKind.LAW))
+        if w.semantics.action_key(solve.output) != winner:
+            raise _Abstain("Inconsistent measured winner")
+        law = self._trial_law(w, code, solve)
+        law.claim.statement = _CONDITIONAL
+        w.row["paid_winner"] = True
+        return law, solve
+
     def _choose(self, w: _Window, laws: list[EpistemicNode]) -> tuple[EpistemicNode, ExecutionReceipt]:
+        law, solve = self._choose_solver(w, laws)
+        if self.applicability_gate_v3:
+            winner = self._paid_winner(w, chosen=w.semantics.action_key(solve.output))
+            if winner:
+                return self._paid_trial(w, winner)
+        return law, solve
+
+    def _choose_solver(self, w: _Window, laws: list[EpistemicNode]) -> tuple[EpistemicNode, ExecutionReceipt]:
         if w.failure:
             return self._choose_passive(w)
         decisions = {}
         surviving_laws = []
         failed_laws = []
         for law in laws:
+            if not self._reuse_allowed(w, "registered_law", law):
+                continue
             try:
                 decisions[law.node_id] = self._solve(
                     w, law.claim.artifact_code, law_id=law.node_id,
@@ -3063,6 +3478,10 @@ class RHT2DEngine:
             if failed_laws:
                 code, solve = self._repair_solver(w, failed_laws[0].claim.artifact_code, feedback)
             elif w.row.get("blocked"):
+                if self.applicability_gate_v3 and w.row["blocked"] == EvidenceStatus.REFUTED_IN_SCOPE.value:
+                    winner = self._paid_winner(w)
+                    if winner:
+                        return self._paid_trial(w, winner)
                 if w.row["blocked"] != EvidenceStatus.SUSPENDED.value or w.llm_remaining <= 0:
                     raise _Abstain("No grounded law in support")
                 # The suspended proof stays inactive. Only a fresh bounded trial can proceed.
@@ -3096,10 +3515,19 @@ class RHT2DEngine:
             if not w.frozen:
                 self._freeze(w)
             inputs = w.probes
-            if not w.upgrade:
+            certified = self.applicability_gate_v3 and self._paid_winner(w, rivals=batches.values())
+            if not certified and not w.upgrade:
                 self._probe(w, rivals=[r.output for r in decisions.values()])
-            observed = {w.semantics.action_key(r["actions"]): r["utility"]
-                        for r in w.probes.get("observations", [])}
+                if self.applicability_gate_v3:
+                    certified = self._paid_winner(w, rivals=batches.values())
+            if certified:
+                winner = next(n for n in laws if batches[n.node_id] == certified)
+                w.probes = inputs
+                w.row.update(regret=0.0, rho_bound=0.0, paid_winner=True)
+                return winner, decisions[winner.node_id]
+            observed = (self._paid_observations(w) if self.applicability_gate_v3 else
+                        {w.semantics.action_key(r["actions"]): r["utility"]
+                         for r in w.probes.get("observations", [])})
             if not all(batch in observed for batch in batches.values()):
                 raise _Abstain("Solver disagreement remains unresolved")
             winner = max(laws, key=lambda n: observed[batches[n.node_id]])
@@ -3487,6 +3915,7 @@ class RHT2DEngine:
 
     def _freeze_decision(self, w: _Window, solve: ExecutionReceipt) -> None:
         """This boundary is distinct from the earlier economic baseline freeze."""
+        w.evidence_mode = "sealed_passive" if w.recovery else "active" if w.target_probe else "passive"
         probe = next((r for r in reversed(w.row["receipts"]) if r["kind"] == "probe"), None)
         probe_node = w.method.probe if w.method and w.receipt else None
         bridge = w.trust or (w.failure[0] if w.failure else None)
@@ -3731,7 +4160,7 @@ class RHT2DEngine:
             return
         self._validate_decode(w, production)
         case = _Case(w.eid, law.node_id, w.features, w.probes, production, w.passive_digest, self.arena,
-                     deepcopy(w.view), w.row["bridge_tested"])
+                     deepcopy(w.view), w.row["bridge_tested"], self._trial_key(w))
         if not outcome.passed:
             if w.recovery:
                 self._refute_passive(w, law, production)
@@ -3865,6 +4294,7 @@ class RHT2DEngine:
         if w.method:
             RevisionBlanket2D(self.graph).record_decision(w.evidence, production)
         if outcome.passed:
+            self._freeze_assets(w)
             self._loss(w, production)
         return outcome, production
 
@@ -3951,6 +4381,8 @@ class RHT2DEngine:
     def _suspend(self, w: _Window, node: EpistemicNode, failed: ExecutionReceipt, *,
                  evidence: dict | None, bridge=False):
         graph = self.graph
+        if bridge:
+            self._bridge_conflict_scopes[self._negative_bridge_key(w)] = self._representation_scope(w.view)
         blanket = RevisionBlanket2D(graph)
         before = blanket.snapshot(w.features)
         explanation = classify_horizontal_failure(
@@ -4177,6 +4609,8 @@ class RHT2DEngine:
         if not policy:
             return False
         method, law = policy
+        if self._denied_offer and not self._reuse_allowed(w, "method", method.predicate):
+            return False
         if not self._valid(w, method.predicate) or not w.semantics.passive_coverage(w.view, w.features):
             return False
         check = self._observe(w, method.programs["predicate_code"], "predicate", w.public,
@@ -4185,7 +4619,9 @@ class RHT2DEngine:
             return False
         original = w.features
         w.features = self._features(w.view, check)
-        if not w.passive_complete or not self._valid(w, law):
+        if (not w.passive_complete or law.status_for(w.features) in (
+                EvidenceStatus.REFUTED_IN_SCOPE, EvidenceStatus.SUSPENDED)
+                or not self._valid(w, law) or not self._reuse_allowed(w, "promoted_passive", law)):
             w.features = original
             return False
         w.method = method
@@ -4195,6 +4631,7 @@ class RHT2DEngine:
         except _Abstain:
             w.method, w.features, w.probes = None, original, {}
             return False
+        w.promoted_passive = True
         w.row["feature_digest"] = canonical_sha256(check.output)
         self._freeze(w, solve.output, law.node_id)
         self._produce(w, law, solve)
