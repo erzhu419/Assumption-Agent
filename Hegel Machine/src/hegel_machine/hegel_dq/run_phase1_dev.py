@@ -1,16 +1,18 @@
-"""Offline Phase-1B development runner. No confirmatory execution path."""
+"""Offline Phase-1 development runner. No confirmatory execution path."""
 
 from __future__ import annotations
 
 import argparse
 import json
+from copy import deepcopy
 from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
 
-from .comparators import COMPARATORS, MENUS, SHARED, calibrate
-from .coupled_benchmark import build_benchmarks, run_g1a_theory_audit
+from .comparators import COMPARATORS, MENUS, SHARED, GroundingCheck, calibrate
+from .coupled_benchmark import build_benchmarks, build_twin, run_g1a_theory_audit
+from .nonlinear_renewal import run_g1b_audit
 
 
 def evaluate(arm, domain, calibration, episode):
@@ -47,12 +49,16 @@ def evaluate(arm, domain, calibration, episode):
             receipt["proposal"] = asdict(request.proposal)
         ledger.append(receipt)
         data = episode.probes[name]
-        reading = None if data is None else (data if shared else data[list(indices)]).copy()
-        if reading is not None:
-            if not np.isfinite(reading).all():
-                raise ValueError("Nonfinite physical reading")
-            reading.flags.writeable = False
-        receipt["available"] = reading is not None
+        if data is None:
+            raise ValueError("Missing physical reading")
+        reading = (data if shared else data[list(indices)]).copy()
+        if not np.isfinite(reading).all():
+            raise ValueError("Nonfinite physical reading")
+        reading.flags.writeable = False
+        receipt["available"] = True
+        if shared and domain in ("optical", "twin"):
+            reading = GroundingCheck(reading, name not in episode.ungrounded)
+            receipt["status"] = "GROUNDED" if reading.grounded else "UNGROUNDED_CHANNEL"
 
 
 NAMES = tuple(cls.__name__ for cls in COMPARATORS)
@@ -176,7 +182,35 @@ def _clusters(benchmark):
     return [min(cluster[e.cluster]) for e in benchmark.episodes]
 
 
+def _validate_dev(b):
+    """Check all physical roots before fitting or scoring any arm."""
+    dev, sealed, calibration = (
+        set(b.manifest[k]) for k in ("dev", "sealed_confirmatory", "calibration")
+    )
+    if not dev or not sealed or (dev | calibration) & sealed:
+        raise ValueError("Invalid dev and sealed partitions")
+    for e in b.episodes:
+        if e.root not in dev or e.root in sealed or e.key in sealed:
+            raise ValueError(f"Episode outside the permitted dev split: {e.root}")
+        roots = {e.root}
+        if b.domain == "twin":
+            roots.update((e.cluster, e.key.rsplit("/", 1)[0]))
+        elif b.domain == "optical" and e.stratum == "common_gain":
+            roots.update(f"{e.audit['experiment']}/{r // 50}" for r in e.audit["rows"])
+        else:
+            roots.add(e.key)
+            if b.domain == "optical":
+                roots.update(e.audit["windows"])
+        if not roots <= dev or roots & (sealed | calibration):
+            raise ValueError(f"Episode outside the permitted dev split: {e.key}")
+
+
+def _sum_stats(rows):
+    return {k: sum(row[k] for row in rows) for k in rows[0]}
+
+
 def _run_domain(b, draws, rng):
+    _validate_dev(b)
     cal = calibrate(b.domain, b.calibration)
     clusters = _clusters(b)
     unique, ids = np.unique(clusters, return_inverse=True)
@@ -194,7 +228,15 @@ def _run_domain(b, draws, rng):
             for site, cells in b.manifest["site_panels"].items()
         )
     blocks = [
-        dict(key=e.key, cluster=g, stratum=e.stratum, targets=e.targets, audit=e.audit, arms={})
+        dict(
+            key=e.key,
+            root=e.root,
+            cluster=g,
+            stratum=e.stratum,
+            targets=e.targets,
+            audit=e.audit,
+            arms={},
+        )
         for e, g in zip(b.episodes, clusters, strict=True)
     ]
     for cls in COMPARATORS:
@@ -202,6 +244,8 @@ def _run_domain(b, draws, rng):
         records = []
         for e, block in zip(b.episodes, blocks, strict=True):
             verdict, ledger = evaluate(arm, b.domain, cal, e)
+            if name == FULL:
+                block["live_blanket_stats"] = arm.live_blanket_stats.copy()
             if name in (HORIZ, VERT, NEITHER) and block["arms"][FULL]["ledger"] != ledger:
                 raise RuntimeError("Unpaired factorial acquisition")
             if name == ORACLE:
@@ -246,6 +290,7 @@ def _run_domain(b, draws, rng):
         blocks=blocks,
         totals=totals,
         by_stratum=strata,
+        live_blanket_stats=_sum_stats([block["live_blanket_stats"] for block in blocks]),
     )
     if b.domain == "optical":
         summary["calibration"] = cal
@@ -260,6 +305,11 @@ def _run_domain(b, draws, rng):
         summary["calibration"] = {
             "cell_held_out_bias_sd": cal["errors"].tolist(),
             "between_cell_sd": cal["shared"].tolist(),
+            "held_cell_hf_guard_mAh": cal["hf_guard"],
+            "margin_units": "asinh(min(capacity_mAh - 2500, 2700 * (SOH - 0.85)) / 25)",
+            "cross_band_and_invariant_cutoffs": {
+                path: list(cuts) for path, cuts in zip(("raw", "anchored"), cal["cutoffs"])
+            },
         }
     else:
         summary["calibration"] = {
@@ -327,14 +377,16 @@ def _g1d(twin):
     # conversion, so publish the break-even value in physical probe units.
     value = MENUS["twin"]["pulse_vrp"]
     demonstrated = bool(unresolved and b["verified"] and recovered == unresolved)
+    n_high = len(twin["manifest"]["operating_points"]) - 3
     return dict(
+        n_high_siblings=n_high,
+        H_future=n_high - 2,
         passed=demonstrated and future * value > cost,
         structural_headroom=demonstrated,
         break_even_at_one_pulse=bool(future and future * value == cost),
         sensitivity_net_units={str(v): future * v - cost for v in (0, value, 2 * value)},
-        horizon="One pilot, one confirmation and at most one later high-rate use. "
-        "At one pulse per use, the best possible within-block result is break-even. "
-        "No monetary value or longer reuse horizon is assumed.",
+        horizon="One pilot and one confirmation per verified block. Only subsequent "
+        "high-rate siblings can contribute avoided pulse costs.",
         proposals=proposals,
         verified=b["verified"],
         unresolved_decisions=unresolved,
@@ -356,6 +408,64 @@ def _g1d(twin):
     )
 
 
+def _horizon_sensitivity(twin, data_dir, seed, bootstrap, twin_rng):
+    """Keep the six-sibling result authoritative for expenditure decisions."""
+    primary = _g1d(twin)
+    rows = []
+    for n_high in (3, 6, 10):
+        if n_high == 3:
+            result = primary
+        else:
+            bench = build_twin(data_dir, seed, n_high_siblings=n_high)
+            # Reuse the same paired cluster resamples across extended horizons.
+            extended, _ = _run_domain(bench, bootstrap, deepcopy(twin_rng))
+            result = _g1d(extended)
+        rows.append(
+            {
+                k: result[k]
+                for k in (
+                    "n_high_siblings",
+                    "H_future",
+                    "proposals",
+                    "verified",
+                    "recovered",
+                    "future_recovered",
+                    "confirmation_cost",
+                    "net_future_value",
+                    "break_even_cost_per_future_decision",
+                    "delta_oracle",
+                    "passed",
+                )
+            }
+        )
+    confirmation_price = MENUS["twin"]["pulse_vrp"]
+    primary.update(
+        horizon_sensitivity=rows,
+        min_positive_H_future=int(confirmation_price // primary["value_per_future_decision"]) + 1,
+        horizon_assumptions="The default three high-rate siblings determine G1d. "
+        "Longer runs add independent read noise at the same three DFN operating points "
+        "under the same fixture. With successful transfer and one pulse per confirmation, "
+        "net value per block is (H_future - 1) times the pulse price.",
+    )
+    return primary
+
+
+def _g1b():
+    # Keep all audit checks, workload counters and parity results reproducible.
+    # Machine-dependent wall times and derived speedups remain in the raw API.
+    audit = run_g1b_audit()
+    for workload in audit.get("workloads", {}).values():
+        for name, stats in workload["controllers"].items():
+            workload["controllers"][name] = {
+                k: v for k, v in stats.items() if not k.endswith("_ms") and k != "speedup"
+            }
+    return audit
+
+
+def _authorized(gates):
+    return all(gates[k]["passed"] for k in ("G1a", "G1b", "G1c", "G1d"))
+
+
 def run_phase1_dev(data_dir, *, seed=20261218, n_trials=2000, bootstrap=2000):
     from threadpoolctl import threadpool_limits
 
@@ -364,15 +474,19 @@ def run_phase1_dev(data_dir, *, seed=20261218, n_trials=2000, bootstrap=2000):
     rng = np.random.default_rng(seed)
     with threadpool_limits(limits=1):
         theory = run_g1a_theory_audit(n_trials, seed)
+        renewal = _g1b()
         domains, samples = {}, []
         for benchmark in build_benchmarks(Path(data_dir), seed):
+            if benchmark.domain == "twin":
+                twin_rng = deepcopy(rng)
             report, series = _run_domain(benchmark, bootstrap, rng)
             domains[benchmark.domain] = report
             samples.append(series)
+        g1d = _horizon_sensitivity(domains["twin"], data_dir, seed, bootstrap, twin_rng)
     overall = _macro(samples)
-    g1c, g1d = _g1c(overall), _g1d(domains["twin"])
+    gates = dict(G1a=theory, G1b=renewal, G1c=_g1c(overall), G1d=g1d)
     return {
-        "phase": "1B",
+        "phase": "1",
         "split": "dev",
         "seed": seed,
         "llm_calls": 0,
@@ -380,10 +494,9 @@ def run_phase1_dev(data_dir, *, seed=20261218, n_trials=2000, bootstrap=2000):
         "bootstrap": bootstrap,
         "domains": domains,
         "overall": overall,
-        "G1a": theory,
-        "G1c": g1c,
-        "G1d": g1d,
-        "live_calls_warranted": theory["passed"] and g1c["passed"] and g1d["passed"],
+        "live_blanket_stats": _sum_stats([d["live_blanket_stats"] for d in domains.values()]),
+        **gates,
+        "live_calls_warranted": _authorized(gates),
         "protocol": {
             "aggregation": "Equal domain means of decision rates. Resample cells, connected "
             "optical experiments and fixture/noise roots within domain, paired "
@@ -397,10 +510,18 @@ def run_phase1_dev(data_dir, *, seed=20261218, n_trials=2000, bootstrap=2000):
             "battery": "Capacity >=2500 mAh with +/-25 indifference AND SOH >=0.85. "
             "20/50/80% SOC, middle SOC for HF/LF, highest cycle-zero SOC anchor. "
             "Institution 5 measurement and 6 calendar effects are site proxies.",
-            "optical": "Accept unchanged path including source changes, revoke rotations "
-            "and detector drift. Independent encoder check after inference.",
+            "optical": "Qualify an unchanged source and polarizer path even after detector drift. "
+            "Independent encoder check after inference. The single-count screen requires both "
+            "counts strictly between the calibration median and upper quartile. Each collision "
+            "sibling replays one fixed-angle exposure with no independent upstream channel.",
             "twin": "Only development simulation roots. Calibration uses separate initial SOC. "
-            "Novel means eightfold kinetics. Intervals condition on DFN protocols.",
+            "Novel means eightfold kinetics. Intervals condition on DFN protocols. "
+            "The HF screen uses a three-sigma calibration envelope and signed resistance margin.",
+            "renewal": "G1b omits machine-dependent timings and speedups. Live counts are for "
+            "HegelDQDet on primary blocks only. Revocations count previously eligible "
+            "certificates that failed renewal. Rebuilds include reactivations after abstention. "
+            "Each callback checks for a stale read before publication. Preserved certificates "
+            "were eligible and outside the affected set of a revision.",
             "design": "OptimalFixedDesign minimizes cost among the binary diagnostic paths "
             "using calibrated Eq.(1) radii, with least-excess fallback. "
             "The analytic guarantee applies only in G1a. Cost unit is a menu unit.",
@@ -426,7 +547,7 @@ def main(argv=None):
     path = out / "phase1_dev_g1_report.json"
     path.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     print(path)
-    for gate in ("G1a", "G1c", "G1d"):
+    for gate in ("G1a", "G1b", "G1c", "G1d"):
         print(gate, "PASS" if report[gate]["passed"] else "FAIL")
     for name, rates in report["overall"]["scoreboard"].items():
         print(

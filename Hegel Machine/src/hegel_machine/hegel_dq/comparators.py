@@ -6,11 +6,20 @@ Costs apply per checkup except for the final (common) probe of each menu.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 import numpy as np
 from scipy.special import ndtri
+
+from .nonlinear_renewal import (
+    BoxSet,
+    DecisionCertificate,
+    LiveDepBlanket,
+    ObligationSpec,
+    PremiseRef,
+    _fraction,
+)
 
 MENUS = {
     "battery": {"hf_eis": 1.0, "lf_eis": 4.0, "tri_soc_invariant": 6.0, "cycle0_anchor": 10.0},
@@ -23,6 +32,14 @@ MENUS = {
     "twin": {"hf_eis": 1.0, "lf_eis": 4.0, "pulse_vrp": 5.0, "reference_standard": 8.0},
 }
 SHARED = {domain: next(reversed(menu)) for domain, menu in MENUS.items()}
+
+
+@dataclass(frozen=True)
+class GroundingCheck:
+    """A paid reference reading and the result of checking its traceability."""
+
+    values: np.ndarray
+    grounded: bool
 
 
 @dataclass(frozen=True)
@@ -95,6 +112,136 @@ class HegelDQDet:
             self, n, calibration
         )
 
+    def start_certificates(self, domain, scores, regimes=None):
+        """Start a fresh block. Positive/negative scores accept/reject, zero abstains.
+
+        The proof coordinates are the siblings' signed qualification margins
+        after the physical fit. Each sign obligation is affine in one coordinate.
+        The proof concerns reuse conditional on the supplied model and envelope.
+        """
+        self._scores = np.asarray(scores)
+        self._keys = tuple(str(i) for i in range(len(scores)))
+        self.blanket = None
+        if self.strategy != "shared" or not (self.horizontal and self.vertical):
+            return
+        self.live_blanket_stats = dict(
+            renewals=0,
+            rebuilds=0,
+            revocations=0,
+            unaffected_preserved=0,
+            group_hits=0,
+            stale_reads=0,
+            mid_revision_reads=0,
+        )
+        self._channel = PremiseRef("channel_evidence", domain, 0)
+        certificates = []
+        for i, key in enumerate(self._keys):
+            # A twin law is shared within each rate regime. On the archives
+            # a local state change need not revise the other checkups.
+            regime = regimes[i] if regimes is not None else f"{domain}/{key}"
+            deps = (PremiseRef("law", regime, 0), PremiseRef("guard", regime, 0), self._channel)
+            certificates.append(
+                DecisionCertificate(
+                    key,
+                    regime if regimes is not None else domain,
+                    self._action(scores[i]),
+                    "abstain",
+                    deps,
+                    (),
+                    scores,
+                    self._obligations(i, scores),
+                    regime,
+                    eligible=bool(scores[i] != 0),
+                )
+            )
+        self.blanket = LiveDepBlanket(certificates)
+
+    @staticmethod
+    def _action(score):
+        return "accept" if score > 0 else "reject" if score < 0 else "abstain"
+
+    @staticmethod
+    def _obligations(i, scores):
+        grad = np.zeros(len(scores))
+        grad[i] = 1 if scores[i] >= 0 else -1
+        return (ObligationSpec("qualification", abs(scores[i]), grad, 0, 1),)
+
+    def _commit(self, superseded, domains, scores, widths, *, structural=(), mechanism=None):
+        stats = self.live_blanket_stats
+        eligible = {k for k in self._keys if self.blanket.certificate(k).eligible}
+
+        def rebuild(old):
+            key = old.decision_id
+            stats["mid_revision_reads"] += 1
+            if self.blanket.read(key) != old.fallback_action:
+                stats["stale_reads"] += 1
+                raise RuntimeError("Revoked action readable during publication")
+            i = int(key)
+            if abs(scores[i]) <= widths[i]:
+                return None
+            return replace(
+                old,
+                action=self._action(scores[i]),
+                eligible=True,
+                anchor_theta=scores,
+                obligations=self._obligations(i, scores),
+                structural_hash=mechanism or old.structural_hash,
+            )
+
+        # Scope comes from the live premise index alone. A structural change
+        # has no displacement envelope and hence forces fresh verification.
+        rev = self.blanket.commit_revision(superseded, (), set(), domains, {}, rebuild)
+        if structural and rev.affected != structural:
+            raise RuntimeError("Structural dependency scope differs from the revised regime")
+        stats["renewals"] += len(rev.renewed)
+        stats["rebuilds"] += len(rev.rebuilt)
+        stats["revocations"] += len(eligible & (rev.rebuilt | rev.abstained))
+        stats["unaffected_preserved"] += len(eligible - rev.affected)
+        stats["group_hits"] += len(rev.group_hits)
+
+    def update_channel(self, scores, widths=None):
+        """Revalidate from each original anchor, including any screening uncertainty."""
+        scores = np.asarray(scores)
+        widths = np.zeros_like(scores) if widths is None else np.asarray(widths)
+        if self.blanket is None:
+            self._scores = np.where(abs(scores) > widths, scores, 0)
+            return
+        domains = {}
+        for key in self._keys:
+            cert = self.blanket.certificate(key)
+            by_anchor = domains.setdefault(cert.group_id, {})
+            anchor = tuple(cert.anchor_theta)
+            if anchor not in by_anchor:
+                delta = [_fraction(s) - _fraction(a) for s, a in zip(scores, anchor, strict=True)]
+                by_anchor[anchor] = BoxSet(delta, widths)
+        self._commit([self._channel], domains, scores, widths)
+        self._channel = replace(self._channel, version=self._channel.version + 1)
+
+    def revise_law(self, mask, scores, mechanism):
+        """No structural bridge is assumed. Rebuild only the affected regime."""
+        if self.blanket is None:
+            self._scores = np.where(mask, scores, self._scores)
+            return
+        keys = {str(i) for i in np.flatnonzero(mask)}
+        if keys:
+            # An unresolved contradiction suspends the guard. Only verified
+            # replacements advance the law itself.
+            refs = {
+                p
+                for k in keys
+                for p in self.blanket.certificate(k).dep
+                if p.kind == "guard" or (p.kind == "law" and scores[int(k)] != 0)
+            }
+            self._commit(
+                refs, {}, scores, np.zeros_like(scores), structural=keys, mechanism=mechanism
+            )
+
+    def decisions(self):
+        if self.blanket is None:
+            return tuple(bool(s > 0) if s else None for s in self._scores)
+        actions = {"accept": True, "reject": False, "abstain": None}
+        return tuple(actions[self.blanket.read(k)] for k in self._keys)
+
 
 class JointMechanisticNumerical(HegelDQDet):
     strategy = "myopic"
@@ -165,6 +312,40 @@ def _margin(y):
     return np.minimum(y[:, 0] - 2500.0, 2700 * (y[:, 1] - 0.85))
 
 
+def _battery_score(y):
+    """Signed distance to qualification, with zero in the capacity indifference band."""
+    q, soh = y.T
+    health = 2700 * (soh - 0.85)
+    capacity = np.maximum(q - 2525, 0) + np.minimum(q - 2475, 0)
+    # SOH equality qualifies. Keep a strictly positive score at that boundary.
+    return np.minimum(capacity, np.where(health == 0, np.spacing(0.85), health))
+
+
+def _planning_margin(y):
+    # Symmetric log-like scale with the protocol's 25 mAh transition width.
+    # Very old cells far below threshold must not dominate near-boundary design.
+    return np.arcsinh(_margin(y) / 25)
+
+
+def _mahalanobis(z):
+    """Fit a regularized joint Re/Im envelope on calibration spectra alone."""
+    x = _features(z)
+    center, scale = x.mean(0), np.maximum(x.std(0), 1e-6)
+    # Shrink the correlation matrix toward identity with p pseudo-observations.
+    # This also handles the four cycle-zero references with p > n.
+    standardized = (x - center) / scale
+    n, p = x.shape
+    precision = np.linalg.inv((standardized.T @ standardized + p * np.eye(p)) / (n + p))
+
+    def distance(rows):
+        delta = (_features(rows) - center) / scale
+        return np.sqrt(np.sum((delta @ precision) * delta, axis=1))
+
+    scores = distance(z)
+    cutoff = max(np.quantile(scores, 0.99), scores.mean() + 3 * scores.std())
+    return lambda rows: distance(rows) > cutoff
+
+
 def _fit_battery(training):
     """Fit all admissible paths on calibration cells and estimate leave-cell-out errors."""
     probes, labels = zip(*training)
@@ -175,7 +356,6 @@ def _fit_battery(training):
     )
     baseline = np.array([p["cycle0_anchor"] for p in probes])
     anchor = baseline[:, 3:]
-    origin = anchor.mean(0)
     # The LF branch is robust to an additive HF fixture. The invariant branch
     # adds a nonlinear SOC-shape term to the old broadband degradation law.
     views = [
@@ -184,43 +364,64 @@ def _fit_battery(training):
         _features(lf - hf[:, :1]),
         _features(hf - anchor[owner]),
         _features(np.column_stack((lf, inv[:, :-1]))),
-        _features(np.column_stack((lf, hf)) - baseline[owner]),
+        _features(lf - baseline[owner, :3]),
+        _features(np.column_stack((lf - baseline[owner, :3], inv[:, :3]))),
     ]
-    models, errors, shared_sd = [], [], []
+    models, errors, shared_sd, held_margins = [], [], [], []
     valid = inv[:, -1].real > 0
     for j, x in enumerate(views):
-        use = valid if j == 4 else np.ones(len(x), bool)
+        use = valid if j in (4, 6) else np.ones(len(x), bool)
         x, target, group = x[use], y[use], owner[use]
         models.append(_degradation_map(x, target))
         held = np.empty_like(target)
         for k in range(len(training)):
             ix = group != k
             held[~ix] = _degradation_map(x[ix], target[ix])(x[~ix])
-        residual = _margin(held) - _margin(target)
+        if j == 3:
+            # Include *all* three-way disagreements, including indifference.
+            # This is a stopping heuristic within the calibrated HF envelope,
+            # not a guarantee of coverage for future cells.
+            scores = _battery_score(held)
+            disagree = np.sign(scores) != np.sign(_battery_score(target))
+            hf_guard = float(np.max(abs(scores[disagree]), initial=0.0))
+        held_margins.append(_planning_margin(held))
+        residual = held_margins[-1] - _planning_margin(target)
         means = np.array([residual[group == k].mean() for k in range(len(training))])
         shared_sd.append(float(np.std(means[group])))
         errors.append((abs(residual.mean()), np.std(residual - means[group])))
     # For T-optimal acquisition, fit the forward response of each probe as
     # capacity/SOH change. Under the fixture rival the HF offset reappears
-    # at cycle zero, while the LF and SOC-shape traces retain their old state.
+    # at cycle zero, while the LF trace retains its old state.
     reference = np.mean([a[0] for a in labels], axis=0, keepdims=True)
     forward = []
-    for j in (0, 1, 4):
-        use = valid if j == 4 else np.ones(len(y), bool)
-        x = views[j][use]
-        f = _degradation_map(y[use], x)
-        scale = np.maximum(np.std(x - f(y[use]), axis=0), 1e-6)
+    for x in views[:2]:
+        f = _degradation_map(y, x)
+        scale = np.maximum(np.std(x - f(y), axis=0), 1e-6)
         forward.append((f, f(reference), scale))
+    # Cross-band and invariant contrasts need their own paired error scales.
+    # The two estimates for each contrast always exclude the same cell.
+    cutoffs = []
+    for inc, cross, alt in ((0, 1, 4), (3, 5, 6)):
+        incumbent = held_margins[inc]
+        cutoffs.append(
+            (
+                np.quantile(abs(incumbent - held_margins[cross]), 0.90),
+                np.quantile(abs(incumbent[valid] - held_margins[alt]), 0.90),
+            )
+        )
     return dict(
         forward=forward,
         models=models,
         errors=np.array(errors),
         shared=np.array(shared_sd),
-        origin=origin,
-        center=hf.mean(0),
-        scale=abs(hf - hf.mean(0)).std(0) + 1e-4,
-        anchor_sd=np.maximum(anchor.std(0), 1e-4),
-        fixed_margin=float(np.median(abs(_margin(y)))),
+        hf_alarm=_mahalanobis(hf),
+        corrected_alarm=_mahalanobis(hf - anchor[owner]),
+        hf_guard=hf_guard,
+        lf_alarm=_mahalanobis(lf),
+        fixture_alarm=_mahalanobis(anchor),
+        baseline_alarm=_mahalanobis(baseline[:, :3]),
+        cutoffs=cutoffs,
+        fixed_margin=float(np.median(abs(_planning_margin(y)))),
     )
 
 
@@ -229,122 +430,129 @@ def calibrate(domain, data):
     if domain == "battery":
         return _fit_battery(data["training"])
     if domain == "twin":
-        return _fit_randles(data)
+        # Freeze the six-point fit before extending the evaluation horizon.
+        # Additional visits to a point must not reweight calibration or noise.
+        fit = _fit_randles(data)
+        if "operating_points" in data:
+            for field in ("high", "z0", "z1", "v0", "v1", "early0", "late0"):
+                fit[field] = fit[field][data["operating_points"]]
+        return fit
     return dict(data)
 
 
 def _battery(arm, n, c):
-    ids = tuple(range(n))
-    hf = yield Request("hf_eis", ids)
+    hf = yield Request("hf_eis", tuple(range(n)))
     models, errors = c["models"], c["errors"]
     plain = models[0](_features(hf))
-    margin = abs(_margin(plain))
-    # A high-frequency shape outside the clean calibration envelope makes
-    # direct extrapolation unsafe even when the fitted margin is large.
-    anomaly = np.max(abs(hf - c["center"]) / c["scale"], axis=1)
-    alarm = anomaly > 5
+    arm.start_certificates("battery", _battery_score(plain))
+    margin = abs(_planning_margin(plain))
+    alarm = c["hf_alarm"](hf)
     costs = MENUS["battery"]
-    ref = costs["cycle0_anchor"]
-    low = costs["lf_eis"]
-    tri = costs["tri_soc_invariant"]
+    ref, low, tri = costs["cycle0_anchor"], costs["lf_eis"], costs["tri_soc_invariant"]
 
     def route(cost, k):
         return (cost, *errors[k], c["shared"][k])
 
     local = [route(0, 0), route(low, 1), route(low + tri, 4)]
-    anchored = [route(0, 3), route(low, 5)]
-    if arm.strategy == "fixed":
+    anchored = [route(0, 3), route(low, 5), route(low + tri, 6)]
+    fixed = arm.strategy == "fixed"
+    screen = errors[0, 0] + ndtri(0.95) * np.hypot(errors[0, 1], c["shared"][0])
+    want = alarm | (margin <= screen)
+    if fixed:
         buy, plan = _panel(np.full(n, c["fixed_margin"]), local, anchored, ref)
     elif arm.strategy == "myopic":
-        # Compare the response to a broadband shift vs a fixture-only shift.
-        # Each decision values the *full* reference price on its own.
-        want = alarm | (margin < 1.645 * sum(errors[0]))
+        # Each decision values the full reference price on its own. If one
+        # buys it, all may use its actual reading in the subsequent screen.
         contrasts = []
         for j, (forward, initial, sd) in enumerate(c["forward"]):
             alternative = _features(hf) if j == 0 else forward(plain)
             contrasts.append(np.linalg.norm((alternative - initial) / sd, axis=1))
-        pick = _t_optimal(
-            [contrasts[1], contrasts[0], contrasts[2]], 1.0, [[low], [ref], [low + tri]]
-        )
+        pick = _t_optimal([contrasts[1], contrasts[0]], 1.0, [[low], [ref]])
         buy = bool(np.any(want & (pick == 1)))
-        plan = np.where(want, np.choose(pick, [1, 3, 2]), 0)
+        plan = np.where(want, np.choose(pick, [1, 3]), 0)
     else:
-        effective = np.where(alarm, 0.0, margin)
-        buy, plan = _panel(effective, local, anchored, ref)
+        buy, plan = _panel(np.where(alarm, 0.0, margin), local, anchored, ref)
         if arm.strategy == "reference":
-            buy = bool(np.any(alarm | (margin < 1.645 * sum(errors[0]))))
+            buy = bool(want.any())
+
     anchor = (yield Request("cycle0_anchor")) if buy else None
-    read_low = (plan == 1) | (plan == 2) | (plan == 4)
-    if arm.strategy != "fixed":
+    incumbent = plain
+    fixture = broadband = False
+    read_low = np.isin(plan, [1, 2, 4, 5])
+    if buy:
+        # Test the two bands separately. A fixture error in HF cannot explain
+        # a shifted LF reference or a persistent shift in LF degradation.
+        corrected = hf - anchor[3:]
+        residual_alarm = c["corrected_alarm"](corrected)
+        # Attribute a common fixture fault only if reference subtraction
+        # restores the majority of the checkups to their calibrated envelope.
+        fixture = bool(
+            c["fixture_alarm"](anchor[None, 3:])[0]
+            and alarm.mean() > 0.5
+            and residual_alarm.mean() < 0.5
+        )
+        broadband = bool(c["baseline_alarm"](anchor[None, :3])[0])
+        incumbent = models[3](_features(corrected))
+        if not fixed:
+            # Resolve local requests against the paid anchor. Escalate outside
+            # calibration support or inside the worst held-cell decision miss.
+            uncertain = abs(_battery_score(incumbent)) <= c["hf_guard"]
+            read_low = broadband | residual_alarm | uncertain
+    elif not fixed:
         read_low |= alarm
     index = np.flatnonzero(read_low)
-    # Once paid, the anchor is available for posterior refitting on every
-    # checkup. The planner prices complete panels before seeing this signal.
-    prediction = plain.copy()
-    drift = False
-    if anchor is not None and arm.vertical:
-        prediction = models[3](_features(hf - anchor[3:]))
-    promoted = False
+    prediction = incumbent.copy() if arm.vertical else plain.copy()
     unknown = np.zeros(n, bool)
+    revise = np.zeros(n, bool)
     if len(index):
         lf = yield Request("lf_eis", tuple(index.tolist()))
-        broad = models[1](_features(lf))
-        disagreement = abs(_margin(plain[index]) - _margin(broad))
-        # Acquisition uses the same raw discrepancy even with both revisions disabled.
-        investigate = plan[index] == 2
-        if arm.strategy != "fixed":
-            investigate |= disagreement > 2 * np.hypot(errors[0, 1], errors[1, 1])
-        if investigate.any() and arm.strategy == "shared":
-            # Re-plan after the LF cross-check. A common cycle-zero trace
-            # can replace many local SOC sweeps when the discrepancy recurs.
-            buy, follow = _panel(
-                disagreement[investigate],
-                [route(tri, 4)],
-                [route(0, 5)],
-                ref if anchor is None else 0,
-            )
-            investigate[investigate] = follow == 0
-            if buy and anchor is None:
-                anchor = yield Request("cycle0_anchor")
-        elif arm.strategy == "reference" and anchor is None and investigate.any():
-            anchor = yield Request("cycle0_anchor")
-        if anchor is not None and arm.vertical:
-            drift = bool(np.max(abs(anchor[3:] - c["origin"]) / c["anchor_sd"]) > 4)
-        corrected = hf[index].copy()
-        if drift:
-            corrected -= anchor[3:] - c["origin"]
-        shape = models[2](_features(lf - corrected[:, :1]))
-        # Switch between clean and contaminated instruments by MAP. The
-        # contaminated branch fits a free HF offset with a four-sigma prior.
-        variance = errors[0, 1] ** 2 + errors[1, 1] ** 2
-        score = disagreement**2 / variance
-        contaminated = (score > score / 17 + np.log(17)) | alarm[index]
+        # Retain the calibrated HF incumbent through both independent tests.
+        # Switching a prediction to LF must never erase the residual.
+        low_view = lf - anchor[:3] if buy else lf
+        broad = models[5 if buy else 1](_features(low_view))
+        hf_margin = _planning_margin(incumbent[index])
+        residual = abs(hf_margin - _planning_margin(broad))
+        cross_cut = c["cutoffs"][int(buy)][0]
+        persistent = (broadband | c["lf_alarm"](lf)) & (residual > cross_cut)
         if arm.vertical:
-            drift |= bool(contaminated.any())
-            prediction[index] = np.where(contaminated[:, None], broad, (broad + shape) / 2)
-            if anchor is not None:
-                anchored = models[5](_features(np.column_stack((lf, hf[index])) - anchor))
-                prediction[index] = (prediction[index] + anchored) / 2
+            prediction[index] = broad
+            prediction[index[persistent]] = incumbent[index[persistent]]
         else:
+            shape = models[2](_features(lf - hf[index, :1]))
             prediction[index] = (shape + plain[index]) / 2
+        arm.update_channel(_battery_score(prediction))
+        investigate = np.isin(plan[index], [2, 5]) if fixed else persistent
         if investigate.any():
             subset = index[investigate]
             inv = yield Request("tri_soc_invariant", tuple(subset.tolist()))
             valid = inv[:, -1].real > 0
             if arm.horizontal:
-                alt = models[4](_features(np.column_stack((lf[investigate], inv[:, :-1]))))
-                still_bad = abs(_margin(prediction[subset]) - _margin(broad[investigate]))
-                revise = valid & (still_bad > 2 * errors[1, 1])
-                promoted = bool(revise.any())
-                prediction[subset[revise]] = alt[revise]
-                unknown[subset] = ~valid & (still_bad > 3 * errors[1, 1])
-    elif anchor is not None and arm.vertical:
-        drift = bool(np.max(abs(anchor[3:] - c["origin"]) / c["anchor_sd"]) > 4)
-    decisions = tuple(
-        None if bad or (abs(q - 2500) <= 25 and soh >= 0.85) else bool(q >= 2500 and soh >= 0.85)
-        for (q, soh), bad in zip(prediction, unknown, strict=True)
+                # The anchored alternative uses the LF part of the guarded
+                # 20/50/80% SOC invariant, independent of the HF instrument.
+                unknown[subset] = ~valid & persistent[investigate]
+                valid &= persistent[investigate]
+                if valid.any():
+                    rows = subset[valid]
+                    anchored_fit = buy and arm.vertical
+                    shape = inv[valid, :3] if anchored_fit else inv[valid, :-1]
+                    spectrum = low_view if anchored_fit else lf
+                    x = np.column_stack((spectrum[investigate][valid], shape))
+                    alt = models[6 if anchored_fit else 4](_features(x))
+                    baseline = incumbent if arm.vertical else plain
+                    still_bad = abs(_planning_margin(baseline[rows]) - _planning_margin(alt))
+                    invariant_cut = c["cutoffs"][int(anchored_fit)][1]
+                    accept = still_bad > invariant_cut
+                    revise[rows] = accept
+                    prediction[rows[accept]] = alt[accept]
+    elif buy and arm.vertical:
+        arm.update_channel(_battery_score(prediction))
+    if (revise | unknown).any():
+        scores = _battery_score(prediction)
+        scores[unknown] = 0
+        arm.revise_law(revise | unknown, scores, "soc_shape_degradation")
+    return Verdict(
+        arm.decisions(), bool(revise.any()), arm.vertical and fixture, bool(unknown.any())
     )
-    return Verdict(decisions, promoted, drift, bool(unknown.any()))
 
 
 def _malus(c, crossed, anchor):
@@ -365,11 +573,9 @@ def _malus(c, crossed, anchor):
     residual = np.mean((actual[:, None] - rotated * gain[:, :, None]) ** 2, axis=2)
     best = residual.argmin(1)
     shift = phase[best]
-    fixed = np.mean((actual - nominal / sd) ** 2, axis=1)
-    moved = abs(shift) > c[prefix + "phase_floor"]
-    attenuated = gain[:, 90] < c[prefix + "gain_floor"]
+    phase_margin = 1 - abs(shift) / c[prefix + "phase_floor"]
     outside = residual.min(1) > 2 * c[prefix + "alarm"]
-    return moved, attenuated, outside, fixed, gain[:, 90]
+    return phase_margin, gain[:, 90], outside
 
 
 def _optical(arm, n, c):
@@ -377,63 +583,89 @@ def _optical(arm, n, c):
     menu = MENUS["optical"]
     price = menu["upstream_vis1_anchor"]
     cross = menu["crossed_angle_malus"]
+    radius = c["passive_gain_radius"]
 
-    # Gain uncertainties estimated on clean windows with and without vis_1.
-    def spread(prefix):
-        return (1 - c[prefix + "gain_floor"]) / ndtri(0.99)
+    def ground_panel(size, cost):
+        # With an unresolved scale, changing source intensity by one margin
+        # can be hidden completely by reciprocal detector gain. Charge that
+        # bias to the local path. Both paths require the same angular design.
+        local = [(cost, radius, radius / ndtri(0.99), 0)]
+        via = [(cost, 0, 0, c["gain_radius"] / ndtri(0.99))]
+        buy, _ = _panel(np.full(size, radius), local, via, price)
+        return buy
 
-    local = [(cross, 0, spread("passive_"), 0)]
-    via = [(cross, 0, 0, spread(""))]
-    anchor = None
-    if arm.strategy == "fixed":
-        buy, _ = _panel(np.full(n, 1 - c["passive_gain_floor"]), local, via, price)
+    reference = None
+    fixed = arm.strategy == "fixed"
+    if fixed:
+        buy = ground_panel(n, cross)
+        if buy:
+            reference = yield Request("upstream_vis1_anchor")
     else:
         y = yield Request("single_vis3", ids)
-        approx = c["brightness"] * (1 + c["extinction"]) / 2
-        single_alarm = abs(y[:, 0] - c["dark3"] - approx) > approx
-        if arm.strategy == "reference" and single_alarm.any():
-            anchor = yield Request("upstream_vis1_anchor")
-        repeat = yield Request("repeat_vis3", ids)
-        # A single downstream count alone cannot identify absolute gain.
-        if repeat is None:
-            return Verdict((None,) * n, unknown=True)
-        ratio = (np.column_stack((y, repeat)).mean(1) - c["dark3"]) / approx
-        if arm.strategy == "myopic":
-            # Rival detector attenuation vs rotation of equal mean brightness.
-            contrast = abs(1 - ratio)
-            # RMS separation of rotated and attenuated cos² curves over angle.
-            phase = 2 * c["phase_floor"]
-            angular = np.hypot(ratio - np.cos(phase), np.sin(phase)) / np.sqrt(2)
-            best = _t_optimal(
-                [contrast, angular], [[spread("")], [spread("passive_")]], [[price], [cross]]
-            )
-            buy = bool((best == 0).any())
-        elif arm.strategy == "reference":
-            buy = bool((abs(1 - ratio) > 1 - c["passive_gain_floor"]).any())
-        else:
-            buy, _ = _panel(abs(ratio - c["passive_gain_floor"]), local, via, price)
-    if buy and anchor is None:
-        anchor = yield Request("upstream_vis1_anchor")
+        counts = y[:, 0] - c["dark3"]
+        initial = np.minimum(counts - c["single_floor"], c["single_ceiling"] - counts)
+        arm.start_certificates("optical", initial / c["brightness"])
+        # A shared path is cleared only if every sibling has strict headroom.
+        if (initial > 0).all():
+            return Verdict(arm.decisions(), diagnosis=("nominal",) * n)
+        if arm.strategy == "reference":
+            reference = yield Request("upstream_vis1_anchor")
+
+    # Only the crossed design separates phase from amplitude. A repeat at
+    # unknown illumination adds no independent identifying contrast.
     crossed = yield Request("crossed_angle_malus", ids)
-    if crossed is None:
-        return Verdict((None,) * n, unknown=True)
-    fit = _malus(c, crossed, anchor)
-    if anchor is None and arm.strategy != "fixed" and (fit[3] > c["passive_alarm"]).any():
-        anchor = yield Request("upstream_vis1_anchor")
-        fit = _malus(c, crossed, anchor)
-    moved, attenuated, outside, _, _ = fit
-    detector = attenuated & ~moved
-    # Rotation is an in-family physical parameter. If detector repair is
-    # disabled, a horizontal edit instead changes the transmission law.
-    promote = arm.horizontal and bool(np.any(outside | (detector & (not arm.vertical))))
-    reject = moved | (detector & (arm.vertical or arm.horizontal))
-    decisions = tuple(None if bad else not failed for failed, bad in zip(reject, outside))
-    diagnosis = tuple(
-        "rotation" if m else "detector" if d and arm.vertical else "nominal"
-        for m, d in zip(moved, detector)
+    x = crossed[:, :, 0]
+    basis = np.stack((np.ones_like(x), np.cos(2 * x), np.sin(2 * x)), axis=-1)
+    deficient = np.linalg.matrix_rank(basis) < 3
+    phase, product, outside = _malus(c, crossed, None)
+    moved = (phase < 0) & ~deficient
+    amplitude = 1 - abs(product - 1) / radius
+    if fixed:
+        arm.start_certificates("optical", amplitude)
+    # Without a traceable upstream flux, the product g * source is unchanged
+    # under (g, source) -> (c*g, source/c), even in a full-rank sweep.
+    ambiguous = deficient | (~moved & (amplitude <= 0))
+    if not fixed and reference is None and ambiguous.any():
+        if arm.strategy == "myopic" or ground_panel(int(ambiguous.sum()), 0):
+            reference = yield Request("upstream_vis1_anchor")
+    grounded = reference is not None and reference.grounded
+    source = np.ones(n)
+    gain = product
+    if grounded:
+        flux = (reference.values - c["dark1"]).mean(1) / c["source_mean"]
+        source = 1 - abs(flux - 1) / c["source_radius"]
+        _, gain, outside = _malus(c, crossed, reference.values)
+    gauge = deficient | (ambiguous & (not grounded))
+    unknown = gauge | outside | (source == 0)
+    physical = moved | (source < 0)
+    detector = (amplitude < 0) & ~physical & ~unknown
+
+    # A vertical-only fit has no physical rotation parameter. It absorbs
+    # angular attenuation into a scalar gain. An independent upstream shift
+    # still disqualifies the source, even after a downstream recalibration.
+    repair = arm.vertical & (detector | (moved & (not arm.horizontal))) & ~unknown
+    corrected = np.divide(product, gain, out=product.copy(), where=repair & (gain > 0))
+    channel = np.minimum(source, 1 - abs(corrected - 1) / radius)
+    channel[unknown] = 0
+    arm.update_channel(channel)
+    # With detector correction disabled, the horizontal-only model attributes
+    # a failed transmission test to the law itself.
+    revise = arm.horizontal & (physical | (detector & (not arm.vertical))) & ~unknown
+    if revise.any():
+        arm.revise_law(
+            revise, np.where(revise, np.minimum(channel, phase), channel), "shifted_path"
+        )
+    diagnosis = np.select(
+        [gauge, unknown, moved & arm.horizontal, source < 0, repair, amplitude < 0],
+        ["gauge_ambiguous", "unidentified", "rotation", "source", "detector", "transmission"],
+        default="nominal",
     )
     return Verdict(
-        decisions, promote, arm.vertical and bool(detector.any()), bool(outside.any()), diagnosis
+        arm.decisions(),
+        bool(revise.any()),
+        bool(repair.any()),
+        bool(unknown.any()),
+        tuple(diagnosis.tolist()),
     )
 
 
@@ -550,7 +782,7 @@ def _propose(pilot, i, j, c):
     )
 
 
-def _joint_map(z, c, standard, allow_fixture):
+def _joint_map(z, c, standard, allow_fixture, rows):
     """Profile linear SEI growth and shared series R,L for both switching laws.
 
     Gaussian shrinkage scales are 3 mOhm for SEI, 6 mOhm and 0.4 uH for
@@ -561,7 +793,7 @@ def _joint_map(z, c, standard, allow_fixture):
     a = np.column_stack((1 / (1 + w * 0.02), np.ones_like(w), w)) * scale
     if not allow_fixture:
         a[:, 1:] = 0
-    residual = np.stack([z - c["z0"], z - c["z1"]])
+    residual = np.stack([z - c["z0"][rows], z - c["z1"][rows]])
     design = a / sd[:, None]
     y = residual / sd
     if standard is not None and allow_fixture:
@@ -576,30 +808,58 @@ def _joint_map(z, c, standard, allow_fixture):
     return score, state
 
 
+def _scale_ambiguity(hf, lf, rows, dummy, c):
+    """Profile the ungrounded series count k and voltage gain g.
+
+    The local dummy, EIS and open-circuit relaxation all scale as k*g.
+    Compare the physical 0.1 Hz decision under two observationally equivalent
+    factorizations. Outside the calibrated bank no certificate is issued.
+    """
+    product = np.median(dummy.real) / 0.01
+    if product <= 0:
+        raise ValueError("Nonpositive reference scale")
+    residual = abs(hf / product - c["z0"][:, 3:]) / c["sigma"][3:]
+    supported = np.max(residual, axis=1) < 3
+    resistance = c["z0"][:, 2].real.copy()
+    resistance[rows] = lf[:, -1].real / product
+    supported[rows] &= np.max(abs(lf / product - c["z0"][rows, :3]) / c["sigma"][:3], axis=1) < 3
+    margins = 0.047 - np.array([[1], [2]]) * resistance
+    ambiguous = np.sign(margins[0]) != np.sign(margins[1])
+    return np.where(supported & ~ambiguous, margins[0], 0), ambiguous
+
+
 def _twin(arm, n, c):
     ids = tuple(range(n))
     high = c["high"]
     menu = MENUS["twin"]
     price, pulse = menu["reference_standard"], menu["pulse_vrp"]
-    hf = yield Request("hf_eis", ids)
-    # Lock a fixed panel using the calibration gap before observing any residual.
+    fixed = arm.strategy == "fixed"
+    prior = 0.047 - c["z0"][:, 2].real
+    regimes = tuple("high_rate_sei" if h else "warm_low_rate_sei" for h in high)
+    arm.start_certificates("twin", prior, regimes)
     separation = abs(_drop(c["v1"]) - _drop(c["v0"]))
     sigma = float(np.linalg.norm(c["sigma"][3:]))
-    hf_alarm = np.max(abs(hf - c["z0"][:, 3:]), axis=1) > 3 * sigma
-    standard = None
+    hf = yield Request("hf_eis", ids)
+    gap = hf - c["z0"][:, 3:]
+    hf_alarm = np.max(abs(gap) / c["sigma"][3:], axis=1) >= 3
+    # Transport the series offset to 0.1 Hz only inside the clean HF envelope.
+    # Require a strictly positive lower margin after charging the calibrated
+    # model discrepancy and the largest residual across the three HF bands.
+    screen = prior - np.median(gap.real, axis=1)
+    widths = 3 * c["sigma"][2] + np.max(abs(gap), axis=1)
+    arm.update_channel(screen, widths)
+    safe = np.array([d is True for d in arm.decisions()])
+    read_low = high | (prior <= 3 * c["sigma"][2]) if fixed else high | hf_alarm | ~safe
+    rows = np.flatnonzero(read_low)
+    reference = None
     if arm.strategy == "reference" and hf_alarm.any():
-        standard = yield Request("reference_standard")
-        if standard is None:
-            return Verdict((None,) * n, unknown=True)
-    lf = yield Request("lf_eis", ids)
-    z = np.column_stack((lf, hf))
-    # Residual monitor compares phase excess at 10 kHz and diffusion at 10 mHz.
-    inductive = abs(hf[:, -1].imag - c["z0"][:, -1].imag)
-    slow = abs(lf[:, 0].imag - c["z0"][:, 0].imag)
-    physical = high & (slow > 1.5 * c["sigma"][0])
-    alarm = hf_alarm | physical | (inductive > 3 * c["sigma"][-1])
-    need_pulse = np.zeros(n, bool)
-    buy = False
+        reference = yield Request("reference_standard")
+    lf = yield Request("lf_eis", tuple(rows.tolist()))
+    z = np.column_stack((lf, hf[rows]))
+    slow = abs(lf[:, 0].imag - c["z0"][rows, 0].imag)
+    physical = np.zeros(n, bool)
+    physical[rows] = high[rows] & (slow > 1.5 * c["sigma"][0])
+    alarm = hf_alarm | physical
     if arm.strategy == "myopic":
         # Discrimination between a free series path and the plating bank.
         # The standard distinguishes path offsets, the pulse distinguishes
@@ -614,7 +874,6 @@ def _twin(arm, n, c):
     else:
         # Shared design on residual R uncertainty. Compare buying local
         # relaxation tests with grounding the whole fixture once.
-        fixed = arm.strategy == "fixed"
         uncertainty = float(np.linalg.norm(c["z1"] - c["z0"], axis=1).max())
         m = np.full(n, uncertainty) if fixed else np.where(alarm, sigma, 4 * uncertainty)
         # Convert residual voltage uncertainty to ohms at the protocol's
@@ -628,22 +887,28 @@ def _twin(arm, n, c):
             price,
         )
         need_pulse = plan == 1
-        if fixed:
-            need_pulse |= high & (separation > c["pulse_sd"])
-        elif physical.any():
+        if not fixed and physical.any():
             # One pilot tests a common high-rate mode. Keep a second, unobserved
             # sibling available for prospective verification of a new proposal.
             need_pulse[np.flatnonzero(physical)[0]] = True
-    if buy and standard is None:
-        standard = yield Request("reference_standard")
-        if standard is None and arm.strategy != "fixed":
-            return Verdict((None,) * n, unknown=True)
+    if buy and reference is None:
+        reference = yield Request("reference_standard")
+    if reference is not None and not reference.grounded:
+        margins, ambiguous = _scale_ambiguity(hf, lf, rows, reference.values, c)
+        arm.update_channel(margins)
+        modes = tuple(
+            "scale_gauge" if a else "unresolved" if m == 0 else "sei"
+            for a, m in zip(ambiguous, margins)
+        )
+        return Verdict(arm.decisions(), unknown=bool((margins == 0).any()), diagnosis=modes)
     index = np.flatnonzero(need_pulse)
     observed = (yield Request("pulse_vrp", tuple(index.tolist()))) if len(index) else None
-    if buy and standard is None:
-        return Verdict((None,) * n, unknown=True)
-    scores, state = _joint_map(z, c, standard, arm.vertical)
-    scores[1] += 2 * np.log(z.shape[1])  # extra mode penalty
+    # Fit only paid spectra. No pseudo-LF samples for renewed low-rate siblings.
+    standard = reference.values if reference is not None else None
+    scores = np.zeros((2, n))
+    state = np.zeros((2, n, 3))
+    scores[:, rows], state[:, rows] = _joint_map(z, c, standard, arm.vertical, rows)
+    scores[1, rows] += 2 * np.log(z.shape[1])  # extra mode penalty
     unknown = np.zeros(n, bool)
     if observed is not None:
         for k, model in enumerate((c["v0"], c["v1"])):
@@ -665,9 +930,27 @@ def _twin(arm, n, c):
     # Freeze calibration before considering the extra grammar production.
     # It cannot change a qualification already settled by the closed bank.
     fitted = state[active.astype(int), np.arange(n)]
-    path_r = fitted[:, 1]
+    path_r = fitted[:, 1].copy()
     if coupled:
-        path_r = np.median(path_r)
+        path_r[:] = np.median(path_r[rows])
+    elif standard is not None and arm.vertical:
+        path_r[~read_low] = np.median(standard.real) - 0.01
+    # First publish the raw LF evidence. A fixture update moves the signed
+    # impedance margins by +R without superseding either physical law.
+    margins = screen.copy()
+    margins[rows] = 0.047 - lf[:, -1].real
+    # A sibling without a paid LF reading retains its screening error budget.
+    arm.update_channel(margins, np.where(read_low, 0, widths))
+    if arm.vertical:
+        margins += path_r
+        path_l = fitted[:, 2].copy()
+        if coupled:
+            path_l[:] = np.median(path_l[rows])
+        elif standard is not None:
+            path_l[~read_low] = standard[-1].imag / c["w"][-1].imag
+        corrected = gap - path_r[:, None] - path_l[:, None] * c["w"][3:]
+        widths = 3 * c["sigma"][2] + np.max(abs(corrected), axis=1)
+        arm.update_channel(margins, np.where(read_low, 0, widths))
     verified = False
     actual = None
     accelerated = np.zeros(n, bool)
@@ -679,17 +962,20 @@ def _twin(arm, n, c):
             proposal = _propose(observed[pilot], index[pilot], j, c)
             if proposal is not None:
                 check = yield Request("pulse_vrp", (j,), proposal)
-                if check is not None:
-                    actual = _kinetic_excess(check[0], j, c)
-                    verified = all(
-                        lo <= actual[k] <= hi for k, (lo, hi) in proposal.signed_intervals_v.items()
-                    )
+                actual = _kinetic_excess(check[0], j, c)
+                verified = all(
+                    lo <= actual[k] <= hi for k, (lo, hi) in proposal.signed_intervals_v.items()
+                )
                 if verified:
                     accelerated = unknown.copy()
                     active |= accelerated
                     unknown[:] = False
-    qualified = (lf[:, -1].real - path_r <= 0.047) & ~(active & high)
-    predictions = tuple(None if u else bool(q) for u, q in zip(unknown, qualified))
+    # The new mode disqualifies high-rate operation even at low resistance.
+    # A failed structural check suspends the same regime pending verification.
+    if (high & (active | unknown)).any():
+        revised = np.where(active & high, -abs(margins), margins)
+        mechanism = "accelerated_stripping" if verified else "plating"
+        arm.revise_law(high, np.where(unknown, 0, revised), mechanism)
     modes = tuple(
         (
             "unknown"
@@ -704,5 +990,11 @@ def _twin(arm, n, c):
     )
     repair = np.any(abs(fitted[:, 1]) > 0.002) or np.any(abs(fitted[:, 2]) > 1e-7)
     return Verdict(
-        predictions, bool(active.any()), bool(repair), bool(unknown.any()), modes, verified, actual
+        arm.decisions(),
+        bool(active.any()),
+        bool(repair),
+        bool(unknown.any()),
+        modes,
+        verified,
+        actual,
     )

@@ -92,8 +92,9 @@ def test_splits_are_disjoint_and_only_dev_reached(suite, domain):
     assert dev and len(dev) == len(sealed) and not (dev | calibration) & sealed
     for e in b.episodes:
         assert len(e.targets) >= 2
+        assert e.root in dev - calibration and e.root not in sealed
         assert set(e.probes) == set(arms.MENUS[domain])
-        assert all(v is None or np.isfinite(v).all() for v in e.probes.values())
+        assert all(v is not None and np.isfinite(v).all() for v in e.probes.values())
         if domain == "battery":
             assert e.key in dev - calibration
         elif domain == "optical":
@@ -108,6 +109,27 @@ def test_splits_are_disjoint_and_only_dev_reached(suite, domain):
             assert e.cluster in dev - calibration and len(e.targets) == 6
     with pytest.raises(ValueError, match="overlapping"):
         replace(b, manifest={**b.manifest, "sealed_confirmatory": [next(iter(dev))]})
+
+
+@pytest.mark.parametrize("domain", ["battery", "optical", "twin"])
+def test_sealed_or_unlisted_root_is_rejected_before_any_scoring(suite, domain, monkeypatch):
+    b = suite[domain]
+
+    def forbidden(*args):
+        pytest.fail("A contaminated benchmark reached calibration")
+
+    monkeypatch.setattr(run, "calibrate", forbidden)
+    for root in (b.manifest["sealed_confirmatory"][0], "not-listed"):
+        # Exercise the scoring boundary even if a benchmark is changed after construction.
+        injected = replace(b, episodes=b.episodes.copy())
+        injected.episodes.append(replace(b.episodes[-1], root=root))
+        with pytest.raises(ValueError, match="dev"):
+            run._run_domain(injected, 1, np.random.default_rng(1))
+    if domain == "optical":
+        first = b.episodes[0]
+        audit = {**first.audit, "windows": [first.root, b.manifest["sealed_confirmatory"][0]]}
+        with pytest.raises(ValueError, match="dev"):
+            run._run_domain(replace(b, episodes=[replace(first, audit=audit)]), 1, None)
 
 
 def test_battery_protocol_and_independent_adjudication(suite):
@@ -132,6 +154,22 @@ def test_battery_protocol_and_independent_adjudication(suite):
                 assert y is None
             else:
                 assert y == (q >= 2500 and soh >= 0.85)
+
+
+def test_battery_shared_fixture_and_independent_broadband_residual(report):
+    blocks = report["domains"]["battery"]["blocks"]
+    for b in blocks:
+        if b["audit"]["site"] not in (5, 6):
+            continue
+        full = b["arms"][run.FULL]
+        probes = [r["probe"] for r in full["ledger"]]
+        assert probes[0] == "hf_eis" and probes.count("cycle0_anchor") == 1
+        if b["audit"]["site"] == 5:
+            assert full["recalibrated"] and not full["law_promoted"]
+        else:
+            assert probes.index("lf_eis") < probes.index("tri_soc_invariant")
+            assert full["law_promoted"]
+            assert full["decisions"] != b["arms"][run.VERT]["decisions"]
 
 
 def test_optical_projection_blind_to_hidden_inputs_and_absolute_angles():
@@ -166,8 +204,75 @@ def test_observationally_identical_worlds(suite, domain, stratum):
         assert a.cluster == b.cluster
         assert a.audit["gross_valid"] != b.audit["gross_valid"]
         for k in a.probes:
+            assert a.probes[k] is not None and np.isfinite(a.probes[k]).all()
+            assert a.probes[k].shape == suite[domain].episodes[0].probes[k].shape
             np.testing.assert_array_equal(a.probes[k], b.probes[k])
-        assert a.probes[arms.SHARED[domain]] is None
+        if domain == "optical":
+            x, y = a.probes["crossed_angle_malus"].transpose(2, 0, 1)
+            assert (np.ptp(x, axis=1) == 0).all()
+            np.testing.assert_array_equal(y[:, :1], a.probes["single_vis3"])
+            np.testing.assert_array_equal(y[:, 1:], a.probes["repeat_vis3"])
+        else:
+            assert [a.audit["series_units"], b.audit["series_units"]] == [1, 2]
+            assert a.audit["voltage_gain"] == 2 * b.audit["voltage_gain"]
+        c = arms.calibrate(domain, suite[domain].calibration)
+        verdict, ledger = run.evaluate(arms.HegelDQDet(), domain, c, a)
+        assert (verdict, ledger) == run.evaluate(arms.HegelDQDet(), domain, c, b)
+        assert verdict.unknown and all(d is None for d in verdict.decisions)
+        diagnosis = "scale_gauge" if domain == "twin" else "gauge_ambiguous"
+        assert set(verdict.diagnosis) == {diagnosis}
+        assert all(r["available"] for r in ledger)
+        assert [r["probe"] for r in ledger if r.get("status") == "UNGROUNDED_CHANNEL"] == [
+            arms.SHARED[domain]
+        ]
+
+
+def test_scale_gauge_only_blocks_decisions_that_depend_on_absolute_scale(suite):
+    c = arms.calibrate("twin", suite["twin"].calibration)
+    z = c["z0"].copy()
+    # The two possible series counts both qualify the first very low-R point.
+    z[0, 2] = 0.015
+    gain = 1.75
+    margins, ambiguous = arms._scale_ambiguity(
+        gain * z[:, 3:], gain * z[:, :3], np.arange(6), np.full(6, 0.01 * gain), {**c, "z0": z}
+    )
+    assert not ambiguous[0] and margins[0] > 0
+    assert ambiguous[1:].all() and (margins[1:] == 0).all()
+
+
+def test_optical_physical_factorial_and_adaptive_costs(report):
+    optical = report["domains"]["optical"]
+    exits = 0
+    for b in optical["blocks"]:
+        policies = b["arms"]
+        full = policies[run.FULL]
+        stratum = b["stratum"]
+        if stratum != "common_gain":
+            assert b["targets"] == (stratum in ("clean", "measurement_only"),) * 2
+        if stratum in ("clean", "measurement_only", "polarizer"):
+            assert full["decisions"] == b["targets"]
+        if stratum == "measurement_only":
+            assert full["recalibrated"] and not full["law_promoted"]
+            assert all(policies[run.VERT]["decisions"])
+            for name in (run.NEITHER, run.HORIZ):
+                assert policies[name]["decisions"] == (False, False)
+        if stratum == "polarizer":
+            assert full["law_promoted"] and set(full["diagnosis"]) == {"rotation"}
+            assert all(policies[run.VERT]["decisions"])
+            assert policies[run.HORIZ]["decisions"] == (False, False)
+        for name in (run.FULL, run.JOINT, run.REF):
+            ledger = policies[name]["ledger"]
+            probes = [r["probe"] for r in ledger]
+            assert probes[0] == "single_vis3" and "repeat_vis3" not in probes
+            if len(probes) == 1:
+                assert ledger[0]["cost"] / len(b["targets"]) == 1
+                exits += int(name == run.FULL and stratum == "clean")
+            elif name == run.REF:
+                assert probes[1] == "upstream_vis1_anchor"
+            else:
+                assert probes[1] == "crossed_angle_malus"
+        assert "single_vis3" not in [r["probe"] for r in policies[run.FIXED]["ledger"]]
+    assert exits and optical["I_HV"]["estimate"] > 0
 
 
 def test_comparators_cannot_import_truth_or_evaluator():
@@ -178,6 +283,7 @@ def test_comparators_cannot_import_truth_or_evaluator():
                 "__future__",
                 "typing",
                 "dataclasses",
+                "nonlinear_renewal",
                 "scipy.special",
                 "scipy.spatial.distance",
             )
@@ -264,6 +370,91 @@ def test_selective_revision_and_oracle_confirmation(suite):
         assert failed.decisions == v.decisions
 
 
+def test_live_blanket_drives_low_rate_screen_and_selective_revision(suite, monkeypatch):
+    b = suite["twin"]
+    cal = arms.calibrate("twin", b.calibration)
+    original = arms.LiveDepBlanket.commit_revision
+    commits = []
+
+    def trace(blanket, *args, **kwargs):
+        before = [blanket.certificate(str(i)) for i in range(6)]
+        result = original(blanket, *args, **kwargs)
+        after = [blanket.certificate(str(i)) for i in range(6)]
+        commits.append((before, after, result))
+        return result
+
+    monkeypatch.setattr(arms.LiveDepBlanket, "commit_revision", trace)
+    arm = arms.HegelDQDet()
+    for stratum in ("clean", "measurement_only", "physical_regime_shift", "combined_shift"):
+        e = next(x for x in b.episodes if x.stratum == stratum)
+        commits.clear()
+        v, ledger = run.evaluate(arm, "twin", cal, e)
+        assert v.decisions == arm.decisions() == e.targets
+        assert commits and isinstance(arm.blanket, arms.LiveDepBlanket)
+        stats = arm.live_blanket_stats
+        assert stats["renewals"] == sum(len(r.renewed) for _, _, r in commits) > 0
+        assert stats["rebuilds"] == sum(len(r.rebuilt) for _, _, r in commits)
+        failed = sum(
+            sum(old.eligible and old.decision_id in (r.rebuilt | r.abstained) for old in before)
+            for before, _, r in commits
+        )
+        assert stats["mid_revision_reads"] >= stats["revocations"] == failed > 0
+        assert stats["stale_reads"] == 0
+        first, final = commits[0][0], commits[-1][1]
+        for old, new in zip(first, final, strict=True):
+            assert tuple(p.kind for p in old.dep) == ("law", "guard", "channel_evidence")
+            assert new.dep[2].version > old.dep[2].version
+        if stratum == "clean":
+            assert {"0", "1", "2"} <= commits[0][2].renewed
+            assert [(r["probe"], r["indices"]) for r in ledger] == [
+                ("hf_eis", list(range(6))),
+                ("lf_eis", [3, 4, 5]),
+            ]
+        if stratum in ("clean", "measurement_only"):
+            assert all(c.dep[0].version == c.dep[1].version == 0 for c in final)
+        else:
+            before, after, rev = commits[-1]
+            assert rev.affected == rev.rebuilt == {"3", "4", "5"}
+            assert stats["unaffected_preserved"] == 3
+            for old, new in zip(before[:3], after[:3], strict=True):
+                assert old.dep == new.dep and old.obligations is new.obligations
+                assert old.eligible and new.eligible and old.action == new.action
+                np.testing.assert_array_equal(old.anchor_theta, new.anchor_theta)
+            assert all(x.dep[0].key == "warm_low_rate_sei" for x in after[:3])
+            assert all(x.dep[0].version == x.dep[1].version == 1 for x in after[3:])
+            assert all(x.structural_hash == "plating" for x in after[3:])
+
+
+def test_twin_fixed_pulses_are_exactly_optimizer_choices(suite, monkeypatch):
+    b = suite["twin"]
+    c = arms.calibrate("twin", b.calibration)
+    panel = arms._panel
+    choices = []
+
+    def record(*args):
+        buy, plan = panel(*args)
+        choices.append((buy, np.flatnonzero(plan == 1).tolist()))
+        return buy, plan
+
+    monkeypatch.setattr(arms, "_panel", record)
+    for e in b.episodes:
+        _, ledger = run.evaluate(arms.OptimalFixedDesign(), "twin", c, e)
+        pulses = [i for r in ledger if r["probe"] == "pulse_vrp" for i in r["indices"]]
+        assert choices.pop() == (any(r["probe"] == "reference_standard" for r in ledger), pulses)
+
+
+def test_live_telemetry_totals(report):
+    totals = report["live_blanket_stats"]
+    for key in ("renewals", "revocations", "rebuilds", "unaffected_preserved", "group_hits"):
+        assert totals[key] == sum(d["live_blanket_stats"][key] for d in report["domains"].values())
+        assert totals[key] > 0
+    for d in report["domains"].values():
+        for key, count in d["live_blanket_stats"].items():
+            assert count == sum(b["live_blanket_stats"][key] for b in d["blocks"])
+    assert totals["mid_revision_reads"] >= totals["revocations"]
+    assert totals["stale_reads"] == 0
+
+
 def test_all_arms_receipts_and_factorial_pairing(report):
     json.dumps(report, allow_nan=False)
     assert len(run.NAMES) == 8
@@ -312,7 +503,45 @@ def test_gates_and_offline_replay(report, data, monkeypatch):
     assert oracle["recovered"] == oracle["unresolved_decisions"]
     assert oracle["delta_oracle"]["estimate"] == pytest.approx(oracle["ceiling"])
     assert oracle["confirmation_cost"] == oracle["proposals"] * arms.MENUS["twin"]["pulse_vrp"]
-    assert report["live_calls_warranted"] == all(report[x]["passed"] for x in ("G1a", "G1c", "G1d"))
+    gates = ("G1a", "G1b", "G1c", "G1d")
+    assert report["G1b"]["passed"] and report["G1b"]["in_envelope_unsound"] == 0
+    assert report["live_calls_warranted"] == all(report[x]["passed"] for x in gates)
+    passing = {key: {"passed": True} for key in gates}
+    assert run._authorized(passing)
+    for key in gates:
+        assert not run._authorized({**passing, key: {"passed": False}})
+
+
+def test_extended_horizons_freeze_calibration_and_original_traces(suite, data):
+    primary = suite["twin"]
+    base = arms.calibrate("twin", primary.calibration)
+    for n_high in (6, 10):
+        extended = cb.build_twin(data, n_high_siblings=n_high)
+        fitted = arms.calibrate("twin", extended.calibration)
+        for key in ("sigma", "pulse_sd", "min_ratio"):
+            np.testing.assert_array_equal(fitted[key], base[key])
+        for key in ("z0", "z1", "v0", "v1", "high", "early0", "late0"):
+            np.testing.assert_array_equal(fitted[key][:6], base[key])
+        for original, more in zip(primary.episodes, extended.episodes, strict=True):
+            assert more.root == original.root and len(more.targets) == 3 + n_high
+            for name in original.probes:
+                np.testing.assert_array_equal(original.probes[name], more.probes[name][:6])
+            assert not np.array_equal(more.probes["hf_eis"][3:6], more.probes["hf_eis"][6:9])
+
+
+def test_g1d_horizon_sensitivity_preserves_primary_gate(report):
+    gate = report["G1d"]
+    assert gate["break_even_at_one_pulse"] and not gate["passed"]
+    assert gate["min_positive_H_future"] == 2
+    rows = gate["horizon_sensitivity"]
+    assert [row["n_high_siblings"] for row in rows] == [3, 6, 10]
+    assert [row["H_future"] for row in rows] == [1, 4, 8]
+    for row in rows:
+        assert row["verified"] == row["proposals"] == gate["verified"]
+        assert row["recovered"] == row["verified"] * row["n_high_siblings"]
+        assert row["future_recovered"] == row["verified"] * row["H_future"]
+        assert row["net_future_value"] == (row["H_future"] - 1) * row["confirmation_cost"]
+        assert row["passed"] == (row["H_future"] >= 2)
 
 
 def test_fixed_panel_does_not_adapt_to_measurements(report):

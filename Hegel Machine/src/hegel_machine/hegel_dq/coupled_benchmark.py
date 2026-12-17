@@ -22,9 +22,15 @@ class Episode:
     key: str
     cluster: str
     stratum: str
-    probes: dict[str, np.ndarray | None]
+    probes: dict[str, np.ndarray]
     targets: tuple[bool | None, ...]
     audit: dict
+    ungrounded: frozenset[str] = frozenset()
+    root: str | None = None
+
+    def __post_init__(self):
+        if self.root is None:
+            object.__setattr__(self, "root", self.key)
 
 
 @dataclass(frozen=True)
@@ -411,6 +417,12 @@ def _optical_calibration(reference, dark1, dark3, extinction):
     scale = float(np.sum(design * y[train]) / np.sum(design**2))
     brightness = float(y[train].mean() / law[train].mean())
     cal = dict(dark1=dark1, dark3=dark3, extinction=extinction, scale=scale, brightness=brightness)
+    # A single count cannot resolve the source/detector product. Use a narrow
+    # central band with headroom above dimming and below source brightening.
+    cal["single_floor"], cal["single_ceiling"] = np.quantile(y[train], [0.5, 0.75]).tolist()
+    cal["source_mean"] = float(flux[train].mean())
+    relative_source = flux[control].mean(1) / cal["source_mean"]
+    cal["source_radius"] = float(np.quantile(abs(relative_source - 1), 0.99))
     phase = np.deg2rad(np.arange(-90, 90))
     rotations = transmission(x[control, None, :] + phase[None, :, None])
     for prefix, full in (("", scale * flux), ("passive_", np.full_like(flux, brightness))):
@@ -430,6 +442,7 @@ def _optical_calibration(reference, dark1, dark3, extinction):
                 prefix + "sigma": sigma,
                 prefix + "alarm": float(np.quantile(alarm, 0.99)),
                 prefix + "gain_floor": float(np.quantile(gain, 0.01)),
+                prefix + "gain_radius": float(np.quantile(abs(gain - 1), 0.99)),
                 prefix + "phase_floor": float(np.quantile(np.abs(shifts), 0.99)),
             }
         )
@@ -452,21 +465,35 @@ def _optical_collisions(pool):
         cluster = f"collision/{left}/{right}"
         for i in range(0, len(pairs) - 1, 2):
             batch = pairs.iloc[i : i + 2]
+            # Restricted acquisition at one fixed relative angle per sibling.
+            # All slots read back the same archived exposure. These are perfectly
+            # correlated, never 50 independent samples. A blocked upstream port
+            # can only echo this downstream reading. Grounding is checked on buy.
+            counts = batch.vis_3.to_numpy(float).reshape(2, 1)
+            y = np.broadcast_to(counts, (2, 50))
             for side, name in (("x", left), ("y", right)):
                 probes = {
-                    "single_vis3": batch.vis_3.to_numpy(float).reshape(2, 1).copy(),
-                    "repeat_vis3": None,
-                    "crossed_angle_malus": None,
-                    "upstream_vis1_anchor": None,
+                    "single_vis3": counts.copy(),
+                    "repeat_vis3": y[:, 1:].copy(),
+                    "crossed_angle_malus": np.stack((np.zeros_like(y), y), axis=-1),
+                    "upstream_vis1_anchor": y.copy(),
                 }
                 audit = {
                     "experiment": name,
                     "rows": batch["row_" + side].tolist(),
                     "relative_command_deg": batch.delta.tolist(),
-                    "gross_valid": side == "x",
+                    "independent_exposures_per_sibling": 1,
+                    "gross_valid": side == "y",
                 }
                 yield Episode(
-                    f"{cluster}/{i}/{side}", cluster, "common_gain", probes, (None, None), audit
+                    f"{cluster}/{i}/{side}",
+                    cluster,
+                    "common_gain",
+                    probes,
+                    (None, None),
+                    audit,
+                    ungrounded=frozenset({"upstream_vis1_anchor"}),
+                    root=f"{name}/{audit['rows'][0] // 50}",
                 )
 
 
@@ -566,7 +593,9 @@ def build_optical(data_dir: Path) -> Benchmark:
                 else "measurement_only" if name in detectors else "source"
             )
         )
-        qualified = name == ref or name in sources
+        # Physical alignment requires unchanged polarizers and source. Detector
+        # gain/exposure interventions leave the beam itself unchanged.
+        qualified = name == ref or name in detectors
         for start in range(0, len(rows), 100):
             pair = rows.iloc[start : start + 100]
             offset = int(pair.index[0]) // 50
@@ -749,7 +778,9 @@ def _signals(rows):
     return z[:, :, 0] + 1j * z[:, :, 1], v
 
 
-def build_twin(data_dir: Path, seed=20261218, roots_per_stratum=8) -> Benchmark:
+def build_twin(
+    data_dir: Path, seed=20261218, roots_per_stratum=8, *, n_high_siblings=3
+) -> Benchmark:
     """Randomize independent fixture/noise roots conditional on fixed DFN trajectories.
 
     A gauge pair is one versus two identical units in series with reciprocal
@@ -758,6 +789,8 @@ def build_twin(data_dir: Path, seed=20261218, roots_per_stratum=8) -> Benchmark:
     """
     if roots_per_stratum < 2 or roots_per_stratum % 2:
         raise ValueError("Use an even number of dev roots per stratum")
+    if n_high_siblings < 3:
+        raise ValueError("Require at least three high-rate siblings")
     bank = load_twin_bank(data_dir)
     protocols = bank["protocols"]
     f = np.array(bank["frequencies_hz"])
@@ -779,11 +812,18 @@ def build_twin(data_dir: Path, seed=20261218, roots_per_stratum=8) -> Benchmark:
         "qualification": "End-charge plated Li <25 mol/m3 and Re Z(0.1 Hz) <=47 mOhm. "
         "Illustrative simulation endpoints only.",
     }
+    # Sensitivity runs extend the original block with independent read noise
+    # at the same three high-rate operating points, on the same fixture.
+    # They do not introduce new DFN states or additional independent roots.
+    extra = [3 + i % 3 for i in range(n_high_siblings - 3)]
+    points = [*range(6), *extra]
+    manifest["operating_points"] = points
     cal = {name: _signals(protocols["cal_" + name]) for name in ("healthy", "coupled")}
     cal.update(
         f=f,
         times=np.array(bank["times_s"]),
         high=np.array([r["rate_c"] >= 1 for r in protocols["cal_healthy"]]),
+        operating_points=points,
     )
     episodes = []
     for j, stratum in enumerate(TWIN_STRATA):
@@ -813,16 +853,23 @@ def build_twin(data_dir: Path, seed=20261218, roots_per_stratum=8) -> Benchmark:
                 return 4e-5 * (rng.normal(size=shape) + 1j * rng.normal(size=shape))
 
             observed = gain * z + path + noise(z.shape)
+            pulse = gain * v + rng.normal(0, 0.0003, v.shape)
+            # On an untraceable channel the dummy shares the same unknown
+            # series count and reciprocal gain. It measures only their product.
+            dummy = gain * 0.01 + path + noise(f.shape)
+            if extra:
+                observed = np.vstack((observed, gain * z[extra] + path + noise(z[extra].shape)))
+                pulse = np.vstack((pulse, gain * v[extra] + rng.normal(0, 0.0003, v[extra].shape)))
             probes = {
                 "hf_eis": observed[:, f >= 100],
                 "lf_eis": observed[:, f <= 0.1],
-                "pulse_vrp": gain * v + rng.normal(0, 0.0003, v.shape),
-                "reference_standard": None if gauge else 0.01 + path + noise(f.shape),
+                "pulse_vrp": pulse,
+                "reference_standard": dummy,
             }
             for series in ((1, 2) if gauge else (1,)):
                 truth = tuple(
-                    bool(row["plated_lithium_mol_m3"] < 25 and series * zz.real <= 0.047)
-                    for row, zz in zip(rows, z[:, 2], strict=True)
+                    bool(rows[k]["plated_lithium_mol_m3"] < 25 and series * z[k, 2].real <= 0.047)
+                    for k in points
                 )
                 audit = dict(
                     protocol=protocol,
@@ -838,8 +885,10 @@ def build_twin(data_dir: Path, seed=20261218, roots_per_stratum=8) -> Benchmark:
                         root,
                         stratum,
                         probes,
-                        (None,) * 6 if gauge else truth,
+                        (None,) * len(points) if gauge else truth,
                         audit,
+                        ungrounded=frozenset({"reference_standard"}) if gauge else frozenset(),
+                        root=root,
                     )
                 )
     return Benchmark("twin", episodes, cal, manifest)

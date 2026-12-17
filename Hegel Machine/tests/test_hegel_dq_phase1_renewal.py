@@ -3,8 +3,11 @@
 import json
 import math
 import socket
+import warnings
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import FrozenInstanceError, replace
+from decimal import Decimal
+from fractions import Fraction
 from threading import Event
 
 import numpy as np
@@ -135,6 +138,186 @@ def _cert(key, dep=(EVIDENCE,), guards=()):
 
 def _point(x):
     return nr.BoxSet([x], [0])
+
+
+def _point_sets(value):
+    return (
+        nr.BoxSet([value], [0]),
+        nr.EllipsoidSet([value], [[0]]),
+        nr.PolytopeSet([[value]]),
+    )
+
+
+@pytest.mark.parametrize("controller", EAGER)
+@pytest.mark.parametrize("group_proofs", [True, False])
+@pytest.mark.parametrize(
+    "point,L0,e_num,slack",
+    [
+        (np.int64(2**53 + 1), np.int64(2**53 + 2), 1.5, Fraction(-1, 2)),
+        pytest.param(
+            np.longdouble(1) + np.longdouble(2) ** -54,
+            1 + 2**-52,
+            7 * 2**-55,
+            Fraction(-1, 2**55),
+            marks=pytest.mark.skipif(
+                np.finfo(np.longdouble).nmant < 54, reason="no extended precision"
+            ),
+        ),
+    ],
+    ids=["int64", "longdouble"],
+)
+def test_exact_point_does_not_renew_after_binary64_rounding(
+    controller, group_proofs, point, L0, e_num, slack
+):
+    ob = nr.ObligationSpec("safety", L0, [-1], 0, 1, e_num=e_num)
+    cert = replace(_cert("a"), obligations=(ob,))
+    for domain in _point_sets(point):
+        result = nr.evaluate_obligation_renewal(ob, domain, True)
+        assert not result.renewed and result.remaining_slack == slack
+        engine = controller([cert], group_proofs=group_proofs)
+        rev = engine.commit_revision([EVIDENCE], [], set(), {"g": domain}, {}, None)
+        assert rev.checked == rev.abstained == {"a"}
+        assert not rev.group_hits and not rev.renewed and engine.read("a") == "stop"
+
+
+def test_mixed_precision_coordinates_bounds_and_replacements_remain_exact():
+    x = Decimal("1.0000000000000000001")
+    q = Fraction(x)
+    big = 2**1100 + 1
+    ob = nr.ObligationSpec("safety", big, [-x, 0.0], x, 2 * q, x, q, x)
+    ob = replace(ob, e_bridge=x)
+    assert ob.L0 == big and ob.errors == 3 * q
+    assert ob.threshold == (big - 3 * q) / (2 * q)
+    assert tuple(ob.grad) == (-q, 0)
+    for domain in (
+        nr.BoxSet([0, 0], [x, 0.0]),
+        nr.EllipsoidSet([0, 0], [[q], [0.0]]),
+        nr.PolytopeSet([[x, 0.0]]),
+    ):
+        result = nr.evaluate_obligation_renewal(ob, domain, True, extra_bridge_error=x)
+        expected = q**2 + 4 * q + q**3 / 2
+        assert result.debit == expected
+        assert result.remaining_slack == big - result.debit
+    cert = replace(_cert("a"), anchor_theta=[x, 0.0], obligations=(ob,))
+    engine = nr.LiveDepBlanket([cert])
+    assert engine.group_proof("g").anchor == (q, 0)
+    assert tuple(replace(cert, action="new").anchor_theta) == (q, 0)
+
+
+@pytest.mark.parametrize("controller", EAGER)
+def test_split_anchor_lookup_preserves_longdouble_keys(controller):
+    x = np.longdouble(1) + np.finfo(np.longdouble).eps
+    engine = controller(
+        [
+            replace(_cert("a"), anchor_theta=[1]),
+            replace(_cert("b"), anchor_theta=[x]),
+        ]
+    )
+    # These keys may share a binary64 hash but are different exact anchors.
+    envelopes = {"g": {(1,): _point(2), (x,): _point(0)}}
+    rev = engine.commit_revision([EVIDENCE], [], set(), envelopes, {}, None)
+    assert rev.renewed == {"b"} and rev.abstained == {"a"}
+
+
+@pytest.mark.parametrize("controller", EAGER)
+def test_tiny_positive_exact_slack_matches_leaf_and_group(controller):
+    smallest = 2**-1074
+    ob = nr.ObligationSpec("safety", smallest, [-0.75], 0, 0.75)
+    cert = replace(_cert("a"), obligations=(ob,))
+    for domain in _point_sets(smallest):
+        result = nr.evaluate_obligation_renewal(ob, domain, True)
+        assert result.renewed and result.remaining_slack == Fraction(1, 2**1076)
+        for group_proofs in (True, False):
+            engine = controller([cert], group_proofs=group_proofs)
+            rev = engine.commit_revision([EVIDENCE], [], set(), {"g": domain}, {}, None)
+            assert bool(rev.group_hits) == group_proofs
+            assert rev.renewed == {"a"} and engine.read("a") == "run"
+
+
+@pytest.mark.parametrize("controller", EAGER)
+def test_snapshot_metadata_and_in_place_flag_changes_cannot_modify_proofs(controller):
+    foreign = np.dtype(np.float64).newbyteorder()
+    ob = nr.ObligationSpec("safety", 1, np.array([-1], dtype=foreign), 0, 1)
+    engine = controller([replace(_cert("a"), obligations=(ob,))])
+    cert = engine.certificate("a")
+    box, ellipse, hull = _point_sets(2)
+    for obj, field in (
+        (cert, "anchor_theta"),
+        (cert.obligations[0], "grad"),
+        (box, "center"),
+        (box, "half_widths"),
+        (ellipse, "center"),
+        (ellipse, "shape_matrix"),
+        (hull, "vertices"),
+    ):
+        exposed = getattr(obj, field)
+        assert exposed.dtype.isnative and exposed.flags.c_contiguous
+        assert not exposed.flags.writeable
+        original = exposed.copy()
+        with warnings.catch_warnings():
+            # Exercise the original metadata attack even on NumPy >= 2.5.
+            warnings.filterwarnings(
+                "ignore", "Setting the dtype on a NumPy array", DeprecationWarning
+            )
+            exposed.dtype = foreign
+        assert getattr(obj, field).dtype.isnative
+        np.testing.assert_array_equal(getattr(obj, field), original)
+        exposed.setflags(write=True)
+        exposed.fill(0)
+        np.testing.assert_array_equal(getattr(obj, field), original)
+    assert engine.certificate("a").obligations[0].grad[0] == -1
+    rev = engine.commit_revision([EVIDENCE], [], set(), {"g": box}, {}, None)
+    assert rev.abstained == {"a"} and engine.read("a") == "stop"
+
+
+@pytest.mark.parametrize("controller", EAGER)
+@pytest.mark.parametrize("field", ["negative_guards", "dep"])
+def test_simultaneous_version_advance_then_both_rebuilt_on_visible_guard_one(controller, field):
+    g0 = nr.PremiseRef("guard", "G", 0)
+    g1 = replace(g0, version=1)
+    engine = controller(
+        [
+            replace(_cert("A"), **{field: (g0,)}),
+            replace(_cert("B"), **{field: (g1,)}),
+        ]
+    )
+
+    def rebuild(old):
+        assert not old.eligible
+        assert getattr(old, field)[0].version == (1 if old.decision_id == "A" else 2)
+        return replace(old, eligible=True, **{field: (g1,)})
+
+    revised = engine.commit_revision([g0, g1], [], set(), {}, {}, rebuild)
+    assert revised.rebuilt == {"A", "B"}
+    for key in ("A", "B"):
+        assert getattr(engine.certificate(key), field) == (g1,)
+        assert engine.read(key) == "run"
+
+    callbacks = []
+
+    def abstain(old):
+        callbacks.append(old.decision_id)
+        assert engine.read("A") == engine.read("B") == "stop"
+        assert not engine.certificate("A").eligible and not engine.certificate("B").eligible
+
+    # For a negative guard, even a zero displacement cannot renew on activation.
+    domains = {"g": _point(0)} if field == "negative_guards" else {}
+    activated = engine.commit_revision([], [g1], set(), domains, {}, abstain)
+    assert callbacks == ["A", "B"]
+    assert activated.affected == activated.abstained == {"A", "B"}
+    assert engine.read("A") == engine.read("B") == "stop"
+
+
+@pytest.mark.parametrize("controller", EAGER)
+def test_bridge_carry_forward_republishes_the_current_visible_premise(controller):
+    engine = controller([_cert("a")])
+    rev = engine.commit_revision(
+        [EVIDENCE], [], set(), {"g": _point(0)}, {"g": (True, Decimal("0.1"))}, None
+    )
+    new = replace(EVIDENCE, version=2)
+    assert rev.renewed == {"a"} and engine.certificate("a").dep == (new,)
+    assert engine.certificate("a").obligations[0].e_bridge == Fraction(1, 10)
+    assert engine.commit_revision([new], [], set(), {}, {}, None).abstained == {"a"}
 
 
 @pytest.mark.parametrize("controller", EAGER)
@@ -430,6 +613,12 @@ def gate():
 
 def test_g1b_differential_soundness_and_coverage_failures(gate):
     assert gate["passed"] and gate["edge_parity"]
+    assert gate["regression_checks"] == {
+        "int64": True,
+        "extended_precision": True,
+        "tiny_slack": True,
+        "guard_rerouting": True,
+    }
     assert gate["live_llm_calls"] == gate["network_calls"] == 0
     assert gate["exhaustive"] == {"cases": 64, "mismatches": 0}
     diff = gate["differential"]

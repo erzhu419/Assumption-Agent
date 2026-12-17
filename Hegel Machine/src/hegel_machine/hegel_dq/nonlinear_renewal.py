@@ -11,29 +11,72 @@ import math
 from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from decimal import Decimal
 from fractions import Fraction
 from functools import cached_property
 from graphlib import TopologicalSorter
-from itertools import product
+from itertools import chain, product
 from threading import RLock
 from time import perf_counter_ns
 
 import numpy as np
 
+Scalar = int | np.integer | Decimal | Fraction | float | np.floating
 
-def _array(values, ndim=1):
-    a = np.asarray(values, dtype=float)
-    if a.ndim != ndim or not a.size or not np.isfinite(a).all():
+
+def _fraction(value: Scalar) -> Fraction:
+    """Convert a finite input without first narrowing it to a Python float."""
+    if isinstance(value, Fraction):
+        return value
+    if isinstance(value, (int, np.integer)):
+        return Fraction(int(value))
+    try:
+        # Includes Decimal and NumPy's extended-precision binary floats.
+        return Fraction(*value.as_integer_ratio())
+    except (AttributeError, OverflowError, ValueError) as exc:
+        raise ValueError("expected a finite real scalar") from exc
+
+
+def _coordinates(values, ndim=1):
+    # Object dtype prevents NumPy promotion of mixed integer/float sequences.
+    a = np.asarray(values, dtype=object)
+    if a.ndim != ndim or not a.size:
         raise ValueError(f"expected a nonempty finite {ndim}D array")
-    # A bytes backing store also prevents re-enabling the WRITEABLE flag.
-    return np.frombuffer(a.tobytes(), dtype=float).reshape(a.shape)
+    if ndim == 1:
+        return tuple(map(_fraction, a))
+    return tuple(tuple(map(_fraction, row)) for row in a)
+
+
+class _SnapshotArray:
+    """Keep only immutable exact coordinates. Expose detached NumPy copies."""
+
+    def __init__(self, ndim=1):
+        self.ndim = ndim
+
+    def __set_name__(self, owner, name):
+        self.storage = "_" + name
+
+    def __set__(self, instance, values):
+        object.__setattr__(instance, self.storage, _coordinates(values, self.ndim))
+
+    def __get__(self, instance, owner=None):
+        if instance is None:
+            raise AttributeError  # Required dataclass field, no default value.
+        values = getattr(instance, self.storage)
+        flat = values if self.ndim == 1 else chain.from_iterable(values)
+        # dataclasses.replace also reads this attribute. Its result must
+        # round-trip exactly, including when binary64 cannot store an entry.
+        dtype = np.float64 if all(x == _float(x) for x in flat) else object
+        result = np.array(values, dtype=dtype, order="C", copy=True)
+        result.setflags(write=False)
+        return result
 
 
 def _nonnegative(value):
-    if not math.isfinite(value) or value < 0:
+    value = _fraction(value)
+    if value < 0:
         raise ValueError("expected a finite nonnegative bound")
-    # Accumulated bridge charges may be smaller than an ulp of the old budget.
-    return value if isinstance(value, Fraction) else float(value)
+    return value
 
 
 @dataclass(frozen=True, order=True)
@@ -60,28 +103,28 @@ class PremiseRef:
 @dataclass(frozen=True)
 class ObligationSpec:
     obligation_id: str
-    L0: float
-    grad: np.ndarray
-    hessian_bound: float
-    lipschitz_bound: float
-    e_num: float = 0.0
-    e_disc: float = 0.0
-    e_bridge: float = 0.0
+    L0: Scalar
+    grad: np.ndarray = _SnapshotArray()
+    hessian_bound: Scalar
+    lipschitz_bound: Scalar
+    e_num: Scalar = 0.0
+    e_disc: Scalar = 0.0
+    e_bridge: Scalar = 0.0
 
     def __post_init__(self):
-        object.__setattr__(self, "grad", _array(self.grad))
-        if not math.isfinite(self.L0) or not self.lipschitz_bound > 0:
-            raise ValueError("need finite L0 and positive Lipschitz bound")
+        object.__setattr__(self, "L0", _fraction(self.L0))
         for name in ("hessian_bound", "lipschitz_bound", "e_num", "e_disc", "e_bridge"):
             object.__setattr__(self, name, _nonnegative(getattr(self, name)))
+        if not self.lipschitz_bound:
+            raise ValueError("need a positive Lipschitz bound")
 
     @cached_property
     def errors(self):
-        return Fraction(self.e_num) + Fraction(self.e_disc) + Fraction(self.e_bridge)
+        return self.e_num + self.e_disc + self.e_bridge
 
     @cached_property
     def threshold(self):
-        return (Fraction(float(self.L0)) - self.errors) / Fraction(self.lipschitz_bound)
+        return (self.L0 - self.errors) / self.lipschitz_bound
 
 
 @dataclass(frozen=True)
@@ -92,7 +135,7 @@ class DecisionCertificate:
     fallback_action: str
     dep: tuple[PremiseRef, ...]
     negative_guards: tuple[PremiseRef, ...]
-    anchor_theta: np.ndarray
+    anchor_theta: np.ndarray = _SnapshotArray()
     obligations: tuple[ObligationSpec, ...]
     structural_hash: str
     eligible: bool = True
@@ -100,24 +143,19 @@ class DecisionCertificate:
     def __post_init__(self):
         for name in ("dep", "negative_guards", "obligations"):
             object.__setattr__(self, name, tuple(getattr(self, name)))
-        object.__setattr__(self, "anchor_theta", _array(self.anchor_theta))
         if not all(isinstance(p, PremiseRef) for p in self.dep + self.negative_guards):
             raise ValueError("dependencies must be versioned premises")
         if any(ref.kind != "guard" for ref in self.negative_guards):
             raise ValueError("negative guards must be guard references")
         if not self.obligations or any(
-            ob.grad.shape != self.anchor_theta.shape for ob in self.obligations
+            len(ob._grad) != len(self._anchor_theta) for ob in self.obligations
         ):
             raise ValueError("each decision needs obligations in the anchor coordinates")
 
 
-# Use the exact binary input ratios for dot products and squared distances.
+# Use exact input ratios for dot products and squared distances.
 # In particular a square outside binary64 range can have a finite contribution
 # after multiplication by M. Round irrational roots upward before cancellation.
-def _vector(xs):
-    return tuple(Fraction(float(x)) for x in xs)
-
-
 def _dot(x, y):
     return sum((a * b for a, b in zip(x, y, strict=True)), Fraction())
 
@@ -126,6 +164,9 @@ def _sqrt_upper(q):
     if not q:
         return Fraction()
     n, d = q.numerator, q.denominator
+    a, b = math.isqrt(n), math.isqrt(d)
+    if a * a == n and b * b == d:
+        return Fraction(a, b)
     bits = max(0, 112 + (d.bit_length() - n.bit_length()) // 2)
     n <<= 2 * bits
     root = math.isqrt(n // d)
@@ -144,7 +185,7 @@ class DisplacementSet:
 
     @property
     def dimension(self):
-        return len(self.center)
+        return len(self._center)
 
     def _support(self, direction):
         raise NotImplementedError
@@ -154,7 +195,7 @@ class DisplacementSet:
         raise NotImplementedError
 
     def support(self, direction) -> float:
-        return _float(self._support(_vector(_array(direction))))
+        return _float(self._support(_coordinates(direction)))
 
     def max_norm_squared(self) -> float:
         return _float(self._radius_squared)
@@ -165,18 +206,16 @@ class DisplacementSet:
 
 @dataclass(frozen=True)
 class BoxSet(DisplacementSet):
-    center: np.ndarray
-    half_widths: np.ndarray
+    center: np.ndarray = _SnapshotArray()
+    half_widths: np.ndarray = _SnapshotArray()
 
     def __post_init__(self):
-        object.__setattr__(self, "center", _array(self.center))
-        object.__setattr__(self, "half_widths", _array(self.half_widths))
-        if self.center.shape != self.half_widths.shape or np.any(self.half_widths < 0):
+        if len(self._center) != len(self._half_widths) or min(self._half_widths) < 0:
             raise ValueError("need one nonnegative half-width per dimension")
 
     @cached_property
     def _coordinates(self):
-        return tuple(zip(_vector(self.center), _vector(self.half_widths)))
+        return tuple(zip(self._center, self._half_widths))
 
     def _support(self, direction):
         return sum(
@@ -190,25 +229,18 @@ class BoxSet(DisplacementSet):
 
 @dataclass(frozen=True)
 class PolytopeSet(DisplacementSet):
-    vertices: np.ndarray
+    vertices: np.ndarray = _SnapshotArray(2)
 
     @property
     def dimension(self):
-        return self.vertices.shape[1]
-
-    def __post_init__(self):
-        object.__setattr__(self, "vertices", _array(self.vertices, 2))
-
-    @cached_property
-    def _points(self):
-        return tuple(map(_vector, self.vertices))
+        return len(self._vertices[0])
 
     def _support(self, direction):
-        return max(_dot(direction, v) for v in self._points)
+        return max(_dot(direction, v) for v in self._vertices)
 
     @cached_property
     def _radius_squared(self):
-        return max(_dot(v, v) for v in self._points)
+        return max(_dot(v, v) for v in self._vertices)
 
 
 def _ellipse_radius_squared(c, rows):
@@ -242,9 +274,9 @@ def _ellipse_radius_squared(c, rows):
     return bound
 
 
-def _spectral_upper(A, rows):
+def _spectral_upper(rows):
     """Certify a scaled SVD estimate against the smaller exact Gram matrix."""
-    scale = float(np.abs(A).max())
+    scale = max(abs(x) for row in rows for x in row)
     if not scale:
         return Fraction()
     if len(rows) > len(rows[0]):
@@ -267,7 +299,9 @@ def _spectral_upper(A, rows):
                     shifted[j][k] -= factor * row[k]
         return True
 
-    estimate = Fraction(scale) * Fraction(float(np.linalg.norm(A / scale, ord=2)))
+    # Binary64 only seeds the search. Acceptance uses the exact Gram matrix.
+    normalized = np.array([[float(x / scale) for x in row] for row in rows])
+    estimate = scale * _fraction(np.linalg.norm(normalized, ord=2))
     step = estimate / 2**50
     while not certifies(estimate):
         estimate += step
@@ -277,22 +311,16 @@ def _spectral_upper(A, rows):
 
 @dataclass(frozen=True)
 class EllipsoidSet(DisplacementSet):
-    center: np.ndarray
-    shape_matrix: np.ndarray
+    center: np.ndarray = _SnapshotArray()
+    shape_matrix: np.ndarray = _SnapshotArray(2)
 
     def __post_init__(self):
-        object.__setattr__(self, "center", _array(self.center))
-        object.__setattr__(self, "shape_matrix", _array(self.shape_matrix, 2))
-        if len(self.center) != len(self.shape_matrix):
+        if len(self._center) != len(self._shape_matrix):
             raise ValueError("shape matrix must map into the center's subspace")
 
-    @cached_property
-    def _rows(self):
-        return tuple(map(_vector, self.shape_matrix))
-
     def _support(self, direction):
-        projection = tuple(_dot(direction, col) for col in zip(*self._rows))
-        linear = _dot(direction, _vector(self.center))
+        projection = tuple(_dot(direction, col) for col in zip(*self._shape_matrix))
+        linear = _dot(direction, self._center)
         squared = _dot(projection, projection)
         radius = _sqrt_upper(squared)
         if linear < 0 and radius:
@@ -305,55 +333,55 @@ class EllipsoidSet(DisplacementSet):
 
     @cached_property
     def _radius_squared(self):
-        c = _vector(self.center)
+        c = self._center
         if len(c) == 1:
-            row = self._rows[0]
+            row = self._shape_matrix[0]
             return (abs(c[0]) + _sqrt_upper(_dot(row, row))) ** 2
         if len(c) == 2:
-            return _ellipse_radius_squared(c, self._rows)
+            return _ellipse_radius_squared(c, self._shape_matrix)
         # Triangle bound with a scaled spectral norm for larger subspaces.
-        return (_sqrt_upper(_dot(c, c)) + _spectral_upper(self.shape_matrix, self._rows)) ** 2
+        return (_sqrt_upper(_dot(c, c)) + _spectral_upper(self._shape_matrix)) ** 2
 
 
 @dataclass(frozen=True)
 class ObligationRenewalResult:
     renewed: bool
     reason: str
-    debit: float
-    remaining_slack: float
+    debit: Fraction | float
+    remaining_slack: Fraction | float
 
 
 def evaluate_obligation_renewal(
-    ob: ObligationSpec, D: DisplacementSet, bridge_valid: bool, extra_bridge_error: float = 0.0
+    ob: ObligationSpec, D: DisplacementSet, bridge_valid: bool, extra_bridge_error: Scalar = 0.0
 ) -> ObligationRenewalResult:
     if not bridge_valid:
         return ObligationRenewalResult(False, "MISSING_STRUCTURAL_BRIDGE", math.inf, -math.inf)
-    debit = D._support(_vector(-ob.grad)) + ob.errors + Fraction(_nonnegative(extra_bridge_error))
+    debit = D._support(tuple(-x for x in ob._grad)) + ob.errors + _nonnegative(extra_bridge_error)
     if ob.hessian_bound:
-        debit += Fraction(ob.hessian_bound) * D._radius_squared / 2
-    slack = _float(Fraction(float(ob.L0)) - debit)
-    renewed = slack > 0.0
+        debit += ob.hessian_bound * D._radius_squared / 2
+    slack = ob.L0 - debit
+    renewed = slack > 0
     return ObligationRenewalResult(
-        renewed, "RENEWED" if renewed else "INSUFFICIENT_MARGIN", _float(debit), slack
+        renewed, "RENEWED" if renewed else "INSUFFICIENT_MARGIN", debit, slack
     )
 
 
 Rebuild = Callable[[DecisionCertificate], DecisionCertificate | None]
-Domain = DisplacementSet | Mapping[tuple[float, ...], DisplacementSet]
-Bridge = bool | tuple[bool, float]
+Domain = DisplacementSet | Mapping[tuple[Scalar, ...], DisplacementSet]
+Bridge = bool | tuple[bool, Scalar]
 
 
 @dataclass(frozen=True)
 class GroupProof:
     members: frozenset[str]
-    anchor: tuple[float, ...] | None
+    anchor: tuple[Fraction, ...] | None
     group_threshold: Fraction
     clean: bool
 
     @classmethod
     def summarize(cls, members, certificates):
         rows = [certificates[k] for k in members]
-        anchors = {tuple(c.anchor_theta) for c in rows}
+        anchors = {c._anchor_theta for c in rows}
         threshold = min(ob.threshold for c in rows for ob in c.obligations)
         return cls(
             members,
@@ -509,6 +537,15 @@ def _domain(domains, anchor):
     return domains if anchor is not None else None
 
 
+def _normalize_anchors(domains):
+    if not isinstance(domains, Mapping):
+        return domains
+    # An extended-precision NumPy scalar may hash like a rounded float and
+    # compare unequal to its exact Fraction. Normalize lookup keys once.
+    normalized = {_coordinates(anchor): D for anchor, D in domains.items()}
+    return normalized if len(normalized) == len(domains) else None
+
+
 class _Controller:
     """Serialized writers, concurrent readers and a pre-publication revocation barrier.
 
@@ -596,11 +633,11 @@ class _Controller:
         # surviving slot's original edges even across a full recomputation.
         result = []
         for i, p in enumerate(refs):
-            if i < len(previous) and self._versions[previous[i]] == p:
-                result.append(previous[i])
-                continue
             sources = self._sources.get(p, ())
             if len(sources) > 1:
+                if i < len(previous) and previous[i] in sources:
+                    result.append(previous[i])
+                    continue
                 raise ValueError("ambiguous version on a new dependency slot")
             if not sources:
                 if p in self._versions:
@@ -614,27 +651,20 @@ class _Controller:
             return
         changed_groups = set()
         canonical = {}
-        rerouted = False
         for k, new in replacements.items():
             old = self._certs[k]
             if new is None or not new.eligible:
-                new = replace(old, eligible=False)
-            elif new.dep != old.dep or new.negative_guards != old.negative_guards:
-                deps = self._canonical_refs(new.dep, old.dep)
-                guards = self._canonical_refs(new.negative_guards, old.negative_guards)
-                if deps != new.dep or guards != new.negative_guards:
-                    new = replace(new, dep=deps, negative_guards=guards)
-            if (new.dep, new.negative_guards, new.structural_hash) != (
-                old.dep,
-                old.negative_guards,
-                old.structural_hash,
-            ):
-                rerouted = True
-            canonical[k] = new
+                new = replace(self.certificate(k), eligible=False)
+            # A requested visible ref can equal the old internal key while
+            # denoting a different slot after a simultaneous version advance.
+            canonical[k] = replace(
+                new,
+                dep=self._canonical_refs(new.dep, old.dep),
+                negative_guards=self._canonical_refs(new.negative_guards, old.negative_guards),
+            )
             changed_groups.add(old.group_id)
         self._certs.update(canonical)
-        if rerouted:
-            self._index.build(self._certs)
+        self._index.build(self._certs)
         for g in changed_groups:
             self._summarize(g)
 
@@ -707,7 +737,7 @@ class _Controller:
         for g, impact in impacts.items():
             proof = self._proofs.get(g)
             valid, extra = statuses.get(g, (True, 0.0))
-            envelope = domains.get(g)
+            envelope = _normalize_anchors(domains.get(g))
             if (
                 self._group_proofs
                 and proof
@@ -731,7 +761,7 @@ class _Controller:
                     and valid
                     and (not structural or g in statuses)
                 ):
-                    anchor = tuple(c.anchor_theta)
+                    anchor = c._anchor_theta
                     if proof and proof.anchor is None and not isinstance(envelope, Mapping):
                         D = None
                     else:
@@ -749,11 +779,10 @@ class _Controller:
                                 # Carry a new bridge debit forward to the next
                                 # revision, without moving the verified anchor.
                                 changes[k] = replace(
-                                    c,
+                                    self.certificate(k),
+                                    eligible=True,
                                     obligations=tuple(
-                                        replace(
-                                            ob, e_bridge=Fraction(ob.e_bridge) + Fraction(extra)
-                                        )
+                                        replace(ob, e_bridge=ob.e_bridge + extra)
                                         for ob in c.obligations
                                     ),
                                 )
@@ -981,10 +1010,59 @@ def _edge_audit(controller):
         "shifts": 50,
         "rebuild_steps": rebuild_steps,
         "final_action": engine.read("a"),
-        "signed_debit": signed.debit,
+        "signed_debit": float(signed.debit),
         "unsigned_debit": unsigned,
         "signed_advantage": signed.renewed and unsigned >= rival.L0,
     }
+
+
+def _regression_checks(controller):
+    """Require exact boundary decisions and guard rerouting for G1b admission."""
+    p = PremiseRef("channel_evidence", "sensor", 0)
+    g0 = PremiseRef("guard", "G", 0)
+    g1 = replace(g0, version=1)
+    ob = ObligationSpec("safety", 1, [-1], 0, 1)
+    a = DecisionCertificate("A", "g", "run", "stop", (p,), (g0,), [0], (ob,), "s")
+    b = replace(a, decision_id="B", negative_guards=(g1,))
+    checks = {}
+    extended = (
+        np.longdouble(1) + np.longdouble(2) ** -54
+        if np.finfo(np.longdouble).nmant >= 54
+        else 1 + Fraction(1, 2**54)
+    )
+    for name, x, margin, error, slack in (
+        ("int64", np.int64(2**53 + 1), np.int64(2**53 + 2), 1.5, Fraction(-1, 2)),
+        ("extended_precision", extended, 1 + 2**-52, 7 * 2**-55, Fraction(-1, 2**55)),
+        ("tiny_slack", 0, 1, 1 - Fraction(1, 2**1076), Fraction(1, 2**1076)),
+    ):
+        test = replace(ob, L0=margin, e_num=error)
+        cert = replace(a, obligations=(test,))
+        checks[name] = True
+        for D in (BoxSet([x], [0]), EllipsoidSet([x], [[0]]), PolytopeSet([[x]])):
+            result = evaluate_obligation_renewal(test, D, True)
+            checks[name] &= result.remaining_slack == slack and result.renewed == (slack > 0)
+            for groups in (True, False):
+                engine = controller([cert], group_proofs=groups)
+                rev = engine.commit_revision([p], [], set(), {"g": D}, {}, None)
+                checks[name] &= ("A" in rev.renewed) == (slack > 0)
+
+    engine = controller([a, b])
+    engine.commit_revision(
+        [g0, g1], [], set(), {}, {}, lambda c: replace(c, negative_guards=(g1,), eligible=True)
+    )
+    checks["guard_rerouting"] = all(
+        engine.certificate(k).negative_guards == (g1,) and engine.read(k) == "run"
+        for k in ("A", "B")
+    )
+
+    def abstain(_):
+        checks["guard_rerouting"] &= engine.read("A") == engine.read("B") == "stop"
+
+    rev = engine.commit_revision([], [g1], set(), {"g": BoxSet([0], [0])}, {}, abstain)
+    checks["guard_rerouting"] &= (
+        rev.abstained == {"A", "B"} and engine.read("A") == engine.read("B") == "stop"
+    )
+    return checks
 
 
 def _exhaustive_routes():
@@ -1212,7 +1290,9 @@ def run_g1b_audit() -> dict:
     differential = _differential_audit()
     exhaustive = _exhaustive_routes()
     edges = _edge_audit(LiveDepBlanket)
-    edge_parity = edges == _edge_audit(MatchedIndexedClone)
+    regressions = _regression_checks(LiveDepBlanket)
+    clone_regressions = _regression_checks(MatchedIndexedClone)
+    edge_parity = edges == _edge_audit(MatchedIndexedClone) and regressions == clone_regressions
     workloads = {regime: _demand_audit(regime) for regime in _REGIMES}
     passed = (
         differential["in_envelope_unsound"] == 0
@@ -1220,6 +1300,7 @@ def run_g1b_audit() -> dict:
         and differential["out_of_envelope_trials"] > 0
         and exhaustive["mismatches"] == 0
         and edge_parity
+        and all(regressions.values())
         and edges["guard_rebuilt"]
         and edges["missing_bridge_abstained"]
         and edges["mid_revision_reads"]
@@ -1240,6 +1321,7 @@ def run_g1b_audit() -> dict:
         "differential": differential,
         "exhaustive": exhaustive,
         "edge_cases": edges,
+        "regression_checks": regressions,
         "edge_parity": edge_parity,
         "workloads": workloads,
         "live_llm_calls": 0,
