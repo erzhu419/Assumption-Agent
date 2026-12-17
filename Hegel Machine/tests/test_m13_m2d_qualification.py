@@ -9,9 +9,10 @@ import json
 import math
 import os
 from pathlib import Path
+from queue import Queue
 import stat
 from statistics import NormalDist
-from threading import Barrier
+from threading import Barrier, Event
 
 import pytest
 
@@ -483,6 +484,41 @@ def test_account_priority_quota_cooldown_and_two_slots_per_alias(tmp_path):
         assert unpinned != first
 
 
+def test_account_pool_per_model_concurrency(tmp_path, monkeypatch):
+    for alias in journal.ACCOUNTS:
+        (tmp_path / alias).mkdir()
+        (tmp_path / alias / "auth.json").write_text("{}")
+    pool = journal.AccountPool(tmp_path)
+    slots, release = Queue(), Event()
+    wait = pool._condition.wait
+
+    # Report contention explicitly so a delayed worker cannot look like a blocked one.
+    def report_wait(timeout=None):
+        slots.put(None)
+        assert wait(timeout=5)
+
+    monkeypatch.setattr(pool._condition, "wait", report_wait)
+
+    def hold(model):
+        with pool.account(model) as alias:
+            slots.put(alias)
+            assert release.wait(timeout=5)
+
+    sol, astra = MODELS
+    accounts = set(journal.ACCOUNTS)
+    with ThreadPoolExecutor(max_workers=9) as workers:
+        futures = []
+        try:
+            # Keep three Astra workers active and three waiting as Sol fills the other slots.
+            for model, expected in ((astra, accounts), (astra, {None}), (sol, accounts)):
+                futures.extend(workers.submit(hold, model) for _ in range(3))
+                assert {slots.get(timeout=5) for _ in range(3)} == expected
+        finally:
+            release.set()
+        for future in futures:
+            future.result()
+
+
 def test_synthetic_event_stream_metadata_failure_types_and_dual_tariffs(tmp_path):
     with _open(tmp_path) as book:
         pending = book.reserve("item", "public", MODELS[1])
@@ -622,6 +658,83 @@ def test_quota_with_archived_warning_cools_account_and_survives_restart(tmp_path
     pool._ready[alias] = 0.
     with journal.AttemptJournal(tmp_path / "journal", **config):
         assert pool._ready[alias] > journal.monotonic()
+
+
+@pytest.fixture
+def reconnect_events(context):
+    *notices, message, turn = map(json.loads, _archived_stdout("reconnect").splitlines())
+    message["item"]["text"] = json.dumps(_proposal(context))
+    turn["usage"]["output_tokens"] = 205
+    return [*notices, message, turn]
+
+
+@pytest.mark.parametrize("returncode, status, cooldown", ((0, "ok", 15), (1, "quota", 300)))
+def test_reconnect_proposal_and_cooldown_on_restart(
+    tmp_path, monkeypatch, context, reconnect_events, returncode, status, cooldown,
+):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    home = tmp_path / ".codex-accounts" / journal.ACCOUNTS[0]
+    home.mkdir(parents=True)
+    (home / "auth.json").write_text("{}")
+    monkeypatch.setattr(journal, "monotonic", lambda: 0.)
+
+    class Wrapper:
+        DEFAULT_GUEST_SANDBOX_DIR = "/work"
+
+        def __init__(self, cwd, guest_sandbox_dir):
+            pass
+
+        @contextmanager
+        def verified_codex_argv(self, args, codex_home):
+            yield ["bwrap", "--", "/usr/local/bin/codex-real", *args]
+
+    def dispatch(command, cwd, home, prompt, pending):
+        assert book._pool._model_load[pending.account, pending.model] == 1
+        stream = "\n".join(map(json.dumps, reconnect_events))
+        return journal.parse_response(stream, pending=pending, returncode=returncode)
+
+    monkeypatch.setattr(journal, "BwrapCodexIsolationWrapper", Wrapper)
+    monkeypatch.setattr(journal, "_dispatch", dispatch)
+    config = dict(stage="track_a_block1", assignment=[], mock=False)
+    with journal.AttemptJournal(tmp_path / "journal", **config) as book:
+        result = book.propose("req", compiler.build_m2d_proposer_prompt(context), MODELS[1])
+        assert result.status == status and result.completed_turns == 1 and result.output_tokens == 205
+        assert result.proposal == (_proposal(context) if status == "ok" else None)
+        assert result.transport_retries == 4 and result.quota_detected is True
+        assert sum(w.startswith("Reconnecting...") for w in result.warnings) == 4
+        assert any("Falling back from WebSockets to HTTPS transport" in w for w in result.warnings)
+        assert book._pool._ready[result.account] == cooldown
+
+    completed = journal.datetime.fromisoformat(result.completed_at).timestamp()
+    monkeypatch.setattr(journal, "time", lambda: completed + 5)
+    with journal.AttemptJournal(tmp_path / "journal", **config) as resumed:
+        assert resumed._pool._ready[result.account] == cooldown - 5
+
+
+def test_reconnect_keeps_failure_and_receipt_vetoes(tmp_path, reconnect_events):
+    *notices, message, turn = reconnect_events
+    with _open(tmp_path) as book:
+        pending = book.reserve("req", "public", MODELS[1])
+
+    def check(status, *events, stderr=""):
+        stream = "\n".join(map(json.dumps, [*notices, *events]))
+        result = journal.parse_response(stream, pending=pending, stderr=stderr)
+        assert result.status == status and result.proposal is None
+
+    check("quota", turn)
+    check("quota", dict(message, item=dict(message["item"], text="malformed")), turn)
+    check("quota", message, dict(type="turn.completed", usage={}))
+    check("quota", message, turn, stderr="429 Too Many Requests")
+    check("quota", message, turn, dict(type="error", message="429"))
+    check("quota", message, turn, dict(type="turn.failed", error={"message": "429 on reconnect"}))
+    tool = dict(type="item.started", item=dict(type="command_execution"))
+    check("tool_activity", tool, message, turn)
+    check("multiple_turns", message, turn, turn)
+    check("model_mismatch", message, dict(turn, model=MODELS[0]))
+    for excess in (dict(input_tokens=16001), dict(output_tokens=2001)):
+        over_cap = dict(turn, usage={**turn["usage"], **excess})
+        check("token_limit", message, over_cap)
+        check("tool_activity", tool, message, over_cap)
 
 
 def test_archived_reconnects_and_extra_turns_are_accounted(tmp_path):

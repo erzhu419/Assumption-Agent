@@ -25,6 +25,8 @@ MODELS = ("gpt-6.2-sol", "gpt-6.2-astra")
 EFFORT = "low"
 ACCOUNTS = ("erzhu419-me", "zl701465", "erzhu419-gmail")
 QUOTA_COOLDOWN_SEC = 300
+SOFT_QUOTA_COOLDOWN_SEC = 15
+MODEL_MAX_CONCURRENCY = {"gpt-6.2-astra": 1}
 INPUT_CAP = 16_000
 PROMPT_BYTE_CAP = 8_000
 GLOBAL_LIMIT = 528
@@ -87,7 +89,9 @@ class Receipt:
         object.__setattr__(self, "extra_turns", max(0, self.completed_turns - 1))
         # Apply the same vetoes to parsed, replayed and reconstructed receipts.
         status = self.status
-        if self.returned_model is not None and self.returned_model.lower() != self.model.lower():
+        if self.tool_activity:
+            status = "tool_activity"
+        elif self.returned_model is not None and self.returned_model.lower() != self.model.lower():
             status = "model_mismatch"
         elif self.extra_turns:
             status = "multiple_turns"
@@ -100,6 +104,12 @@ class Receipt:
     @property
     def over_token_cap(self) -> bool:
         return (self.input_tokens or 0) > INPUT_CAP or (self.output_tokens or 0) > OUTPUT_CAP
+
+    @property
+    def quota_cooldown_sec(self) -> int:
+        if self.status == "quota":
+            return QUOTA_COOLDOWN_SEC
+        return SOFT_QUOTA_COOLDOWN_SEC if self.quota_detected else 0
 
     @property
     def C_tok(self) -> float:
@@ -149,6 +159,7 @@ class AccountPool:
         if not self.aliases:
             raise RuntimeError("No enrolled Codex accounts available")
         self._load = dict.fromkeys(self.aliases, 0)
+        self._model_load = Counter()
         self._ready = dict.fromkeys(self.aliases, 0.0)
         self._cursor = 0
         self._condition = Condition()
@@ -166,18 +177,22 @@ class AccountPool:
         return None
 
     @contextmanager
-    def account(self):
+    def account(self, model: str | None = None):
         with self._condition:
             while True:
                 order = self.aliases[self._cursor:] + self.aliases[:self._cursor]
-                available = [a for a in order if self._load[a] < 2]
+                available = [a for a in order if self._load[a] < 2 and
+                             (model is None or self._model_load[a, model] < MODEL_MAX_CONCURRENCY.get(model, 2))]
                 now = monotonic()
                 ready = [a for a in available if self._ready[a] <= now]
                 if ready:
                     pin = self._priority()
-                    alias = pin if pin in ready else min(ready, key=self._load.get)
+                    # Break load ties in favor of mixing models so Astra can use every account.
+                    alias = pin if pin in ready else min(
+                        ready, key=lambda a: (self._load[a], self._model_load[a, model]))
                     self._cursor = (self.aliases.index(alias) + 1) % len(self.aliases)
                     self._load[alias] += 1
+                    self._model_load[alias, model] += 1
                     break
                 self._condition.wait(min((self._ready[a] - now for a in available), default=None))
         try:
@@ -185,6 +200,7 @@ class AccountPool:
         finally:
             with self._condition:
                 self._load[alias] -= 1
+                self._model_load[alias, model] -= 1
                 self._condition.notify_all()
 
     def cooldown(self, alias: str, seconds: float = QUOTA_COOLDOWN_SEC) -> None:
@@ -235,6 +251,14 @@ def _configuration_warning(message: str) -> bool:
             or ("codex is ignoring" in text and "unrecognized configuration settings" in text))
 
 
+def _transient_transport_notice(category: str | None, detail: str, retry_event: bool) -> bool:
+    # A terminal failure can quote an earlier reconnect in its error message.
+    if category == "turn.failed":
+        return False
+    return (retry_event or bool(_RETRY.search(detail))
+            or "falling back from websockets to https transport" in detail.lower())
+
+
 def _model_labels(event):
     """Inspect nested event metadata without interpreting the agent's answer text."""
     stack = [event]
@@ -256,7 +280,7 @@ def parse_m2d_codex_json(stdout: str, *, pending: Receipt, stderr: str = "",
     warnings = []
     turns = []
     retries = 0
-    quota = bool(_QUOTA.search(stderr))
+    quota = hard_quota = bool(_QUOTA.search(stderr))
     failed = tools = False
     for line in stdout.splitlines():
         try:
@@ -292,8 +316,11 @@ def parse_m2d_codex_json(stdout: str, *, pending: Receipt, stderr: str = "",
             retries += int(retry_event or bool(_RETRY.search(detail)))
             if category == "warning" or (category == "error" and _configuration_warning(detail)):
                 warnings.append(detail)
+            elif _transient_transport_notice(category, detail, retry_event):
+                warnings.append(detail)
             else:
                 failed = True
+                hard_quota |= bool(_QUOTA.search(str(diagnostic)))
 
     # Preserve known totals even if one turn's usage is incomplete.
     incomplete = not turns
@@ -307,11 +334,14 @@ def parse_m2d_codex_json(stdout: str, *, pending: Receipt, stderr: str = "",
         incomplete = True
         counts["cached_input_tokens"] = None
 
-    proposal = _object(message) if isinstance(message, str) else None
-    if quota:
-        status = "quota"
-    elif tools:
+    # The bridge returns an empty dict for malformed messages.
+    proposal = (_object(message) or None) if isinstance(message, str) else None
+    recovered = (returncode == 0 and not failed and not hard_quota
+                 and not tools and not incomplete and proposal is not None)
+    if tools:
         status = "tool_activity"
+    elif hard_quota or (quota and not recovered):
+        status = "quota"
     elif returncode or failed:
         status = "error"
     elif incomplete:
@@ -389,10 +419,10 @@ class AttemptJournal:
             self._pool = None if mock else AccountPool(Path.home() / ".codex-accounts")
             if self._pool:
                 for prior in self.attempts.values():
-                    if prior.quota_detected or prior.status == "quota":
+                    if cooldown := prior.quota_cooldown_sec:
                         elapsed = time() - datetime.fromisoformat(prior.completed_at).timestamp()
-                        if elapsed < QUOTA_COOLDOWN_SEC:
-                            self._pool.cooldown(prior.account, QUOTA_COOLDOWN_SEC - elapsed)
+                        if elapsed < cooldown:
+                            self._pool.cooldown(prior.account, cooldown - elapsed)
         except BaseException:
             self.close()
             raise
@@ -575,7 +605,7 @@ class AttemptJournal:
                 return pending
             return self._finish(_mock_response(prompt, pending), 0.0)
 
-        with self._pool.account() as alias, tempfile.TemporaryDirectory(dir="/tmp") as cwd:
+        with self._pool.account(model) as alias, tempfile.TemporaryDirectory(dir="/tmp") as cwd:
             home = self._pool.home / alias
             wrapper = BwrapCodexIsolationWrapper(
                 cwd, guest_sandbox_dir=BwrapCodexIsolationWrapper.DEFAULT_GUEST_SANDBOX_DIR)
@@ -586,8 +616,8 @@ class AttemptJournal:
                     return pending
                 start = monotonic()
                 result = _dispatch(command, cwd, home, prompt, pending)
-                if result.quota_detected or result.status == "quota":
-                    self._pool.cooldown(alias)
+                if cooldown := result.quota_cooldown_sec:
+                    self._pool.cooldown(alias, cooldown)
                 return self._finish(result, monotonic() - start)
 
     def physical_ledger(self) -> dict:
