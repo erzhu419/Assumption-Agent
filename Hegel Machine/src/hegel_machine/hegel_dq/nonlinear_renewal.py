@@ -27,12 +27,14 @@ Scalar = int | np.integer | Decimal | Fraction | float | np.floating
 def _fraction(value: Scalar) -> Fraction:
     """Convert a finite input without first narrowing it to a Python float."""
     if isinstance(value, Fraction):
-        return value
+        # Fraction can retain NumPy integers that overflow during later arithmetic.
+        return Fraction(int(value.numerator), int(value.denominator))
     if isinstance(value, (int, np.integer)):
         return Fraction(int(value))
     try:
         # Includes Decimal and NumPy's extended-precision binary floats.
-        return Fraction(*value.as_integer_ratio())
+        num, den = value.as_integer_ratio()
+        return Fraction(int(num), int(den))
     except (AttributeError, OverflowError, ValueError) as exc:
         raise ValueError("expected a finite real scalar") from exc
 
@@ -377,6 +379,11 @@ class GroupProof:
     anchor: tuple[Fraction, ...] | None
     group_threshold: Fraction
     clean: bool
+
+    def __post_init__(self):
+        if self.anchor is not None:
+            object.__setattr__(self, "anchor", tuple(map(_fraction, self.anchor)))
+        object.__setattr__(self, "group_threshold", _fraction(self.group_threshold))
 
     @classmethod
     def summarize(cls, members, certificates):

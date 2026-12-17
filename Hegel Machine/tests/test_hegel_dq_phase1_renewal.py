@@ -127,6 +127,7 @@ def test_strict_boundary_and_signed_advantage_over_unsigned_sum():
 
 
 EAGER = (nr.LiveDepBlanket, nr.MatchedIndexedClone)
+NUMPY_INTS = (np.int8, np.int16, np.int32, np.int64, np.uint8, np.uint16, np.uint32, np.uint64)
 EVIDENCE = nr.PremiseRef("channel_evidence", "sensor", 1)
 GUARD = nr.PremiseRef("guard", "bypass", 1)
 
@@ -146,6 +147,106 @@ def _point_sets(value):
         nr.EllipsoidSet([value], [[0]]),
         nr.PolytopeSet([[value]]),
     )
+
+
+def _assert_native_fractions(*values):
+    for q in values:
+        assert isinstance(q, Fraction)
+        assert type(q.numerator) is int and type(q.denominator) is int
+
+
+@pytest.mark.parametrize("controller", EAGER)
+@pytest.mark.parametrize("group_proofs", [True, False])
+@pytest.mark.parametrize("dtype", [np.int64, np.uint64])
+def test_numpy_fraction_square_cannot_renew_unsafe_point(controller, group_proofs, dtype):
+    x = Fraction(dtype(2**32))
+    ob = nr.ObligationSpec("safety", 1, [0], 2**-32, 1)
+    cert = replace(_cert("a"), obligations=(ob,))
+    for domain in _point_sets(x):
+        assert domain._radius_squared == 2**64
+        result = nr.evaluate_obligation_renewal(ob, domain, True)
+        _assert_native_fractions(domain._radius_squared, result.debit, result.remaining_slack)
+        assert result.debit == 2**31 and result.remaining_slack == -2147483647
+        assert not result.renewed
+        engine = controller([cert], group_proofs=group_proofs)
+        rev = engine.commit_revision([EVIDENCE], [], set(), {"g": domain}, {}, None)
+        assert rev.checked == rev.abstained == {"a"}
+        assert not rev.group_hits and not rev.renewed and engine.read("a") == "stop"
+
+
+@pytest.mark.parametrize("dtype", NUMPY_INTS)
+def test_numpy_fraction_displacement_coordinates_and_support(dtype):
+    n = 1 << (np.iinfo(dtype).bits // 2)  # n fits in dtype, n² wraps to zero.
+    x = Fraction(dtype(n), dtype(3))
+    r = Fraction(dtype(1), dtype(3))
+    box = nr.BoxSet([x], [r])
+    ellipse = nr.EllipsoidSet([x], [[r]])
+    hull = nr.PolytopeSet([[x], [r]])
+    _assert_native_fractions(*box._center, *box._half_widths, *ellipse._center)
+    _assert_native_fractions(*ellipse._shape_matrix[0], *hull._vertices[0], *hull._vertices[1])
+    assert box._radius_squared == ellipse._radius_squared == Fraction((n + 1) ** 2, 9)
+    assert hull._radius_squared == Fraction(n**2, 9)
+    assert hull.support([x]) == float(Fraction(n**2, 9))
+
+
+@pytest.mark.parametrize("dtype", NUMPY_INTS)
+def test_numpy_fraction_group_threshold_denominator_cannot_wrap(dtype):
+    n = 1 << (np.iinfo(dtype).bits // 2)
+    threshold = Fraction(dtype(1), dtype(n + 1))
+    proof = nr.GroupProof(frozenset({"a"}), (threshold,), threshold, True)
+    # A fixed-width square of the denominator would yield 2*n + 1.
+    assert not proof.proves(_point(Fraction(2, n)))
+    assert proof.proves(_point(Fraction(1, n + 2)))
+    _assert_native_fractions(*proof.anchor, proof.group_threshold)
+
+
+@pytest.mark.parametrize("controller", EAGER)
+@pytest.mark.parametrize("dtype", NUMPY_INTS)
+def test_numpy_fraction_bounds_bridge_and_split_anchors(controller, dtype):
+    def thirds(n):
+        return Fraction(dtype(n), dtype(3))
+
+    third = thirds(1)
+    ob = nr.ObligationSpec("safety", thirds(5), [third], third, thirds(4), third, third, third)
+    _assert_native_fractions(ob.L0, *ob._grad, ob.hessian_bound, ob.lipschitz_bound)
+    _assert_native_fractions(ob.e_num, ob.e_disc, ob.e_bridge, ob.errors, ob.threshold)
+    assert ob.errors == 1 and ob.threshold == Fraction(1, 2)
+    result = nr.evaluate_obligation_renewal(ob, _point(1), True, extra_bridge_error=third)
+    _assert_native_fractions(result.debit, result.remaining_slack)
+    assert result.debit == Fraction(7, 6) and result.remaining_slack == Fraction(1, 2)
+
+    a = replace(_cert("a"), anchor_theta=[third], obligations=(ob,))
+    b = replace(a, decision_id="b", anchor_theta=[thirds(7)])
+    _assert_native_fractions(*a._anchor_theta, *b._anchor_theta)
+
+    class AnchorFraction(Fraction):
+        # Python 3.12's Fraction hash can reject NumPy denominators at dict creation.
+        def __hash__(self):
+            return hash(Fraction(int(self.numerator), int(self.denominator)))
+
+    domains = {
+        (Fraction(dtype(1), 3),): _point(3),
+        (AnchorFraction(dtype(7), dtype(3)),): _point(1),
+    }
+    for anchor in nr._normalize_anchors(domains):
+        _assert_native_fractions(*anchor)
+    _assert_native_fractions(nr._bridge((True, third))[1])
+    engine = controller([a, b])
+    rev = engine.commit_revision([EVIDENCE], [], set(), {"g": domains}, {"g": (True, third)}, None)
+    assert rev.checked == {"a", "b"} and rev.abstained == {"a"} and rev.renewed == {"b"}
+    carried = engine.certificate("b").obligations[0].e_bridge
+    _assert_native_fractions(carried)
+    assert carried == Fraction(2, 3)
+
+
+def test_numpy_integer_ratio_components_become_native_ints():
+    class RatioFloat(float):
+        def as_integer_ratio(self):
+            return np.int64(3), np.uint64(4)
+
+    q = nr._fraction(RatioFloat(0.75))
+    _assert_native_fractions(q)
+    assert q == Fraction(3, 4)
 
 
 @pytest.mark.parametrize("controller", EAGER)
