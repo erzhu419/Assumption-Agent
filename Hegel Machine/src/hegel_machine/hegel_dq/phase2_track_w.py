@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from hashlib import sha256
 from itertools import groupby
+from math import isfinite
 from pathlib import Path
 
 import numpy as np
@@ -32,6 +33,7 @@ from .phase2_common import (
     fit_multinomial_logistic,
     fit_ridge_linear,
     fit_ridge_logistic,
+    hierarchical_weights,
     loss,
     score_predictions,
     stratified_paired_cluster_bootstrap,
@@ -39,7 +41,7 @@ from .phase2_common import (
 )
 
 REFERENCE = (0.5, 4)
-FEE = 3 / MENU_SCALE
+FEE = Fraction(3, MENU_SCALE)
 PRIMARY = ("load", "osr")
 STATIC = ("never", "always")
 ADAPTIVE = "adaptive_predictive"
@@ -71,7 +73,7 @@ def _command(value, *, allow_missing):
     return float(command[0])
 
 
-def _csv_experiments(rows):
+def _csv_experiments(rows, seen_samples):
     """Require documented impulse IDs and sample ordinals, never infer from hatch."""
     experiments = []
     for name, block in groupby(rows, key=lambda r: r["experiment_id"]):
@@ -85,17 +87,22 @@ def _csv_experiments(rows):
                 raise ValueError("Missing or discontiguous session/impulse ID")
             seen.add(key)
             chunk = list(values)
+            times = []
             for row in chunk:
                 if None in row or None in row.values():
                     raise ValueError("Ragged CSV row")
-                if "time" in row:
-                    t = float(row["time"])
+                if "time" in row or "timestamp" in row:
+                    t = float(row.get("time", row.get("timestamp")))
                     if not np.isfinite(t) or t <= clock.get(key[0], -np.inf):
                         raise ValueError("Unordered session times")
                     clock[key[0]] = t
+                    times.append(t)
             indices = [int(r["sample_index"]) for r in chunk]
             if len(chunk) > 50 or indices != list(range(len(chunk))):
                 raise ValueError("Expected 0-based consecutive samples within each impulse")
+            for field, expected in (("counter", indices), ("flag", [int(i == 0) for i in indices])):
+                if field in chunk[0] and [float(r[field]) for r in chunk] != expected:
+                    raise ValueError(f"Contradictory {field} metadata")
             settings = {_setting(r) for r in chunk}
             if len(settings) != 1:
                 raise ValueError("Setting changes within an impulse")
@@ -109,7 +116,22 @@ def _csv_experiments(rows):
                     **{s: [float(r[s] or "nan") for r in chunk] for s in SIGNALS},
                 )
             )
-            _validate(impulses[-1])
+            impulse = impulses[-1]
+            _validate(impulse)
+            if times:
+                impulse.update(start_timestamp=times[0], end_timestamp=times[-1])
+                for j, timestamp in enumerate(times):
+                    sample = [
+                        timestamp, load, osr, impulse["hatch"], *(impulse[k][j] for k in SIGNALS)
+                    ]
+                    digest = sha256(np.asarray(sample, "<f8").tobytes()).digest()
+                    if digest in seen_samples:
+                        raise ValueError("Duplicate wind record")
+                    seen_samples.add(digest)
+            values = [load, osr, impulse["hatch"], *times]
+            for channel in SIGNALS:
+                values.extend(impulse[channel])
+            impulse["content_sha256"] = sha256(np.asarray(values, "<f8").tobytes()).hexdigest()
         experiments.append(dict(experiment_id=name, impulses=impulses))
     return experiments
 
@@ -123,6 +145,7 @@ def load_wind_tunnel_impulse_records(dataset_dir: str | Path) -> dict:
     """
     try:
         experiments = []
+        seen_samples = set()
         required = {
             *SIGNALS,
             "hatch",
@@ -139,10 +162,17 @@ def load_wind_tunnel_impulse_records(dataset_dir: str | Path) -> dict:
                 header = rows.fieldnames or []
                 if not required.issubset(header) or len(set(header)) != len(header):
                     raise ValueError("Missing or ambiguous impulse schema/boundaries")
-                experiments.extend(_csv_experiments(rows))
+                experiments.extend(_csv_experiments(rows, seen_samples))
         if not experiments or len({e["experiment_id"] for e in experiments}) != len(experiments):
             raise ValueError("No records or ambiguous experiment chronology")
-        experiments.sort(key=lambda e: e["experiment_id"])
+
+        def canonical(experiment):
+            impulses = experiment["impulses"]
+            digest = sha256("".join(r["content_sha256"] for r in impulses).encode())
+            return _setting(impulses[0]), impulses[0].get("start_timestamp", 0), digest.hexdigest()
+
+        experiments.sort(key=canonical)
+        _check_provenance(experiments)
         return dict(status="ok", experiments=experiments)
     except (KeyError, ValueError, TypeError, OSError, csv.Error) as exc:
         return dict(status="unsupported", reason=str(exc), experiments=[])
@@ -175,7 +205,31 @@ def _validate(impulse):
     return size == 50
 
 
+def _check_provenance(experiments):
+    """Reject duplicate impulses and overlapping physical-session intervals before splitting."""
+    seen, clocks = set(), defaultdict(list)
+    for experiment in experiments:
+        for row in experiment["impulses"]:
+            digest = row.get("content_sha256")
+            if digest is not None:
+                if digest in seen:
+                    raise ValueError("Duplicate impulse content")
+                seen.add(digest)
+            if "start_timestamp" in row or "end_timestamp" in row:
+                start, end = float(row["start_timestamp"]), float(row["end_timestamp"])
+                if not isfinite(start) or not isfinite(end) or start > end:
+                    raise ValueError("Invalid impulse time interval")
+                session = row.get("session_id", experiment.get("session_id"))
+                clocks[session].append((start, end))
+    for intervals in clocks.values():
+        intervals.sort()
+        if any(a[1] >= b[0] for a, b in zip(intervals, intervals[1:])):
+            raise ValueError("Overlapping timestamps within session")
+
+
 def _partition(experiments):
+    experiments = list(experiments)
+    _check_provenance(experiments)
     parts = dict(fit=[], cal=[], test=[])
     audit = dict(tails=0, incomplete=0, experiments=[])
     previous = None
@@ -204,7 +258,7 @@ def _partition(experiments):
                 buf.clear()
         tails += len(buf)
         n = len(groups)
-        a, b = n // 2, n // 2 + n // 4
+        a, b = n // 2, 3 * n // 4
         parts["fit"].extend(groups[:a])
         parts["cal"].extend(groups[a:b])
         parts["test"].extend(groups[b:])
@@ -282,22 +336,16 @@ def _fit(groups):
 
 def _weights(rows):
     """Equal family, then equal setting, then equal campaign."""
-    by_family = defaultdict(lambda: defaultdict(list))
-    for i, r in enumerate(rows):
-        by_family[r["family"]][r["setting"]].append(i)
-    weights = np.empty(len(rows))
-    for family in by_family.values():
-        for indices in family.values():
-            weights[indices] = 1 / (len(by_family) * len(family) * len(indices))
-    return weights
+    return hierarchical_weights([r["setting"] for r in rows], [r["family"] for r in rows])
 
 
 def _mean(rows, key):
     get = key if callable(key) else lambda r: r[key]
-    pairs = [(r, float(v)) for r in rows if np.isfinite(v := get(r))]
+    pairs = [(r, v) for r in rows if isfinite(v := get(r))]
     if not pairs:
         return np.nan
-    return float(np.average([v for _, v in pairs], weights=_weights([r for r, _ in pairs])))
+    weights = _weights([r for r, _ in pairs])
+    return sum(weight * Fraction(v) for weight, (_, v) in zip(weights, pairs, strict=True))
 
 
 @dataclass(frozen=True)
@@ -317,7 +365,7 @@ class _Forecast:
     def verify(self):
         # The matched numerical selector and two-route enumerator both see
         # the same branch totals. Skip on an exact tie.
-        matched = min((self.skip, False), (self.query + Fraction(FEE), True))[1]
+        matched = min((self.skip, False), (self.query + FEE, True))[1]
         oracle = enumerate_two_routes(self.skip, self.query, FEE)
         return self.buy == matched == oracle["buy"]
 
@@ -325,14 +373,14 @@ class _Forecast:
 class _Calibration:
     def __init__(self, rows, standardizer):
         self.scaler = standardizer
-        valid = [r for r in rows if np.isfinite(r["D"]) and np.isfinite(r["x0"]).all()]
+        valid = [r for r in rows if isfinite(r["D"]) and np.isfinite(r["x0"]).all()]
         if not valid:
             raise ValueError("No adjudicated calibration groups with valid pressure pilots")
         self.pilots = standardizer.transform(np.stack([r["x0"] for r in valid]))
-        # Decision losses are exact multiples of a quarter. Storing integer
-        # ticks makes buy/skip ties independent of floating point summation.
+        # Store integer menu ticks for the calibration costs.
         self.losses = np.array(
-            [[round(4 * r["branches"][k]["loss"]) for k in STATIC] for r in valid], dtype=np.int64
+            [[int(MENU_SCALE * r["branches"][k]["loss"]) for k in STATIC] for r in valid],
+            dtype=np.int64,
         )
         self.changes = np.array([r["changes"] for r in valid])
         self.median = None
@@ -343,15 +391,23 @@ class _Calibration:
         self.static = _mean([r for r in rows if r["family"] in PRIMARY], "D") > FEE
 
     def _nearest(self, x, omit=None):
-        order = np.argsort(np.sum((self.pilots - x) ** 2, axis=1), kind="stable")
+        distances = np.sum((self.pilots - x) ** 2, axis=1)
+        n = min(50, len(distances) - int(omit is not None))
         if omit is not None:
-            order = order[order != omit]
-        indices = order[:50]
-        skip, query = self.losses[indices].sum(axis=0)
+            distances[omit] = np.inf
+        boundary = np.partition(distances, n - 1)[n - 1]
+        closer, tied = distances < boundary, distances == boundary
+        # Share the remaining slots uniformly among every boundary neighbor.
+        # This keeps the 50-neighbor mass even in leave-one-out calibration.
+        share = Fraction(n - int(closer.sum()), int(tied.sum()))
+
+        def average(values):
+            return (int(values[closer].sum()) + share * int(values[tied].sum())) / n
+
         return _Forecast(
-            Fraction(int(skip), 4 * len(indices)),
-            Fraction(int(query), 4 * len(indices)),
-            float(self.changes[indices].mean()),
+            average(self.losses[:, 0]) / MENU_SCALE,
+            average(self.losses[:, 1]) / MENU_SCALE,
+            float(average(self.changes)),
         )
 
     def forecast(self, x):
@@ -399,6 +455,8 @@ def _reference(skip, query, *, valid):
 class _Session:
     frozen: np.ndarray | None
     log_weights: np.ndarray | None
+    epoch: int
+    trace_index: int | None
 
 
 def _shams(groups):
@@ -429,7 +487,7 @@ def _function_id(models, calibration):
     return digest.hexdigest()
 
 
-def _issue(models, n, calibration, cache, x0, reveal, pressures, issue):
+def _issue(models, n, calibration, cache, x0, reveal, pressures, issue, pilot_index):
     """Sequential policy. Only the evaluator can advance the channels.
 
     All setting-specific challenger outputs are issued as vectors. Selecting
@@ -458,9 +516,11 @@ def _issue(models, n, calibration, cache, x0, reveal, pressures, issue):
             expired=True,
         )
     waiting = cache is None or cache.frozen is None
+    session_epoch = pilot_index if cache is None else cache.epoch
     scope = dict(channel="pilot", requests=4)
     if calibration:
         scope.update(
+            session_epoch=session_epoch,
             session_trace="first available" if waiting else "cached",
             session_expiry="session or setting change",
         )
@@ -476,6 +536,12 @@ def _issue(models, n, calibration, cache, x0, reveal, pressures, issue):
     # also carries earlier pressure evidence into the eventual update.
     prior = np.full(n, -np.log(n)) if cache is None else cache.log_weights
     frozen = w1 if waiting else cache.frozen
+    # The trace is issued immediately after the pilot. Keep its actual ledger
+    # index across campaigns, including a delayed first successful delivery.
+    if waiting:
+        trace_index = pilot_index + 1 if w1 is not None else None
+    else:
+        trace_index = cache.trace_index
     cumulative = _update(prior, w1 if waiting and w1 is not None else w0)
     issue(decide(pilot), pilot, explanation, benefit, False, "trace", 4)
     outputs, citations = [], 0
@@ -525,6 +591,8 @@ def _issue(models, n, calibration, cache, x0, reveal, pressures, issue):
             hatch={k: v if np.isfinite(v) else None for k, v in hatch.items()},
             expired_citation=bool(citations),
         )
+        if calibration:
+            scope.update(session_epoch=session_epoch, session_trace_index=trace_index)
         issue(actions, p, dist, benefit, False, scope, 4 - lag)
         outputs.append((p, hatch))
     return dict(
@@ -539,7 +607,7 @@ def _issue(models, n, calibration, cache, x0, reveal, pressures, issue):
         fees=purchases,
         outputs=outputs,
         expired_citations=citations,
-    ), _Session(frozen, cumulative)
+    ), _Session(frozen, cumulative, session_epoch, trace_index)
 
 
 def _replay(groups, settings, models, ledger, calibration=None):
@@ -573,8 +641,9 @@ def _replay(groups, settings, models, ledger, calibration=None):
             return ledger.append(*event, fn)
 
         x0 = _x(pilot)
+        pilot_index = len(ledger)
         out, next_cache = _issue(
-            models, len(settings), calibration, cache, x0, reveal, pressures(), commit
+            models, len(settings), calibration, cache, x0, reveal, pressures(), commit, pilot_index
         )
         # Re-run without the final pressure or any hidden metadata. Verify
         # the complete committed prefix (including every comparator).
@@ -588,6 +657,7 @@ def _replay(groups, settings, models, ledger, calibration=None):
             lambda: visible[0],
             iter(visible[1:-1]),
             lambda *event: scratch.append(*event, fn),
+            pilot_index,
         )
         out.update(
             x0=x0,
@@ -626,8 +696,8 @@ def _score(group, settings, out):
             probabilities=p,
             losses=losses,
             loss=sum(losses),
-            error=error / 4,
-            coverage=1 - actions.count(DEFER) / 4,
+            error=Fraction(int(error), 4),
+            coverage=Fraction(4 - actions.count(DEFER), 4),
             fee=fee,
             J=fee + sum(losses),
         )
@@ -677,13 +747,17 @@ def _paired(rows, first, second, *, error=False):
             def diff(y):
                 if error:
                     return int(u != DEFER and u != y) - int(v != DEFER and v != y)
-                return 4 * (loss(u, y) - loss(v, y)) + a["fee"] - b["fee"]
+                return 4 * (loss(u, y) - loss(v, y)) + Fraction(a["fee"]) - Fraction(b["fee"])
 
             known.append(diff(target) if np.isfinite(target) else np.nan)
             positive.append(diff(1))
             negative.append(diff(0))
     return worst_case_paired_bounds(
-        known, np.isnan(known), positive, negative, weights=np.repeat(_weights(rows), 4)
+        known,
+        [not isfinite(v) for v in known],
+        positive,
+        negative,
+        weights=np.repeat(_weights(rows), 4),
     )
 
 
@@ -745,7 +819,7 @@ def _summary(rows):
         gamma=min(contrasts.values()),
         savings=contrasts,
         buys=sum(r["buy"] for r in rows),
-        complete=sum(int(np.isfinite(r["D"])) for r in rows),
+        complete=sum(int(isfinite(r["D"])) for r in rows),
     )
 
 
@@ -753,24 +827,14 @@ def _policies(rows):
     if not rows:
         return {}
     targets = np.array([v for r in rows for v in r["targets"]])
-    valid = np.isfinite(targets)
-    weights = np.repeat(_weights(rows), 4)
-
-    def mean(values, mask):
-        return float(np.average(values[mask], weights=weights[mask])) if mask.any() else None
-
     out = {}
     for name in rows[0]["branches"]:
-        predictions = np.array([p for r in rows for p in r["branches"][name]["probabilities"]])
-        scores = score_predictions(predictions, targets)
-        high = predictions > 0.75
-        low = predictions < 0.25
-        scores.update(
-            brier=mean((predictions - targets) ** 2, valid),
-            success=mean((high & (targets == 1)) | (low & (targets == 0)), valid),
-            forced_error=mean((predictions >= 0.5) != targets, valid),
-            false_positive=float(np.average(high & (targets == 0), weights=weights)),
-            false_negative=float(np.average(low & (targets == 1), weights=weights)),
+        predictions = [p for r in rows for p in r["branches"][name]["probabilities"]]
+        scores = score_predictions(
+            predictions,
+            targets,
+            settings=[r["setting"] for r in rows for _ in r["targets"]],
+            families=[r["family"] for r in rows for _ in r["targets"]],
         )
         for key in ("fee", "J", "loss", "coverage", "error"):
             scores[key] = _mean(rows, lambda r: r["branches"][name][key])
@@ -779,7 +843,7 @@ def _policies(rows):
 
 
 def _support(rows):
-    complete = [r for r in rows if np.isfinite(r["D"])]
+    complete = [r for r in rows if isfinite(r["D"])]
     counts = {s: sum(r["setting"] == s for r in complete) for s in {r["setting"] for r in rows}}
     settings = {f: sum(_family(s) == f and n >= 20 for s, n in counts.items()) for f in PRIMARY}
     classes = {f: {y for r in complete if r["family"] == f for y in r["targets"]} for f in PRIMARY}
@@ -806,7 +870,7 @@ def _bootstrap(rows, independent):
 
     x = [pair(r, "J", 1) + pair(r, "error", -1) + pair(r, "coverage", 1) for r in rows]
     result = stratified_paired_cluster_bootstrap(
-        np.asarray(x).reshape(-1, 6),
+        np.asarray(x, dtype=object).reshape(-1, 6),
         [r["session"] for r in rows],
         [r["family"] for r in rows],
         [r["setting"] for r in rows],
@@ -819,9 +883,9 @@ def _bootstrap(rows, independent):
     ]
     result["joint_superiority"] = (
         result["status"] == "ok"
-        and min(result["lower"][:2]) > 0
-        and max(result["upper"][2:4]) < 0.01
-        and max(result["upper"][4:]) < 0.02
+        and min(result["lower_exact"][:2]) > 0
+        and max(result["upper_exact"][2:4]) < Fraction(1, 100)
+        and max(result["upper_exact"][4:]) < Fraction(1, 50)
     )
     return result
 
@@ -906,8 +970,8 @@ def _report(campaigns, calibration, independent):
         initially_correct=bool(correct) and all(nested[s]["lower"] > 0 for s in STATIC),
         direction=all(by_family.values())
         and direction["load"]["lower"] > direction["osr"]["upper"],
-        errors=bool(rows) and all(errors[s]["upper"] <= 0.01 for s in STATIC),
-        coverage=all(coverage[s] >= -0.02 for s in STATIC),
+        errors=bool(rows) and all(errors[s]["upper"] <= Fraction(1, 100) for s in STATIC),
+        coverage=all(coverage[s] >= -Fraction(1, 50) for s in STATIC),
         coupling=bool(rows) and sham["lower"] > 0,
         expiry=expiry["valid"],
     )
@@ -917,7 +981,10 @@ def _report(campaigns, calibration, independent):
             for b in [*bounds.values(), *nested.values(), *net.values(), sham]
             if b["missing"]
         )
-        or any(b["missing"] and b["lower"] <= 0.01 < b["upper"] for b in errors.values())
+        or any(
+            b["missing"] and b["lower"] <= Fraction(1, 100) < b["upper"]
+            for b in errors.values()
+        )
         or (
             all(by_family.values())
             and direction["load"]["lower"] <= direction["osr"]["upper"]
@@ -971,7 +1038,12 @@ def _report(campaigns, calibration, independent):
             [r for r in rows if r["predicted_benefit"] is not None],
             lambda r: abs(r["predicted_benefit"] - r["D"]),
         ),
-        pilot=score_predictions([r["pilot_p"] for r in rows], [r["pilot_target"] for r in rows]),
+        pilot=score_predictions(
+            [r["pilot_p"] for r in rows],
+            [r["pilot_target"] for r in rows],
+            settings=[r["setting"] for r in rows],
+            families=[r["family"] for r in rows],
+        ),
         by_pilot={
             k: _summary([r for r in rows if r["stratum"] == k])
             for k in ("correct", "deferred", "incorrect", "missing")

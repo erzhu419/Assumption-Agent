@@ -5,6 +5,7 @@ from copy import deepcopy
 from fractions import Fraction
 from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
 import sys
 
 import numpy as np
@@ -120,6 +121,36 @@ def test_worst_case_keeps_paired_targets_and_fees():
     assert bounds["missing"] == 2 and bounds["inconclusive"]
     assert bounds["lower"] == pytest.approx(-1.25 / 3)
     assert bounds["upper"] == pytest.approx(1.75 / 3)
+
+
+def test_equal_setting_risk_and_calibration_including_confidence_ties():
+    rows = [
+        dict(
+            setting=s, session=0, targets=[s], actions={"pooled": 0}, probabilities={"pooled": 0.1}
+        )
+        for s in [0] * 9 + [1]
+    ]
+    scores = light._summary(rows, lambda rs: light._warning_scores(rs, "pooled"))
+    assert scores["error"] == scores["forced_error"] == Fraction(1, 2)
+    assert scores["calibration_curve"][0]["rate"] == Fraction(1, 2)
+    assert all(p["risk"] == Fraction(1, 2) for p in scores["risk_coverage"])
+
+
+def test_bootstrap_exact_zero_with_uneven_counts_and_tiny_positive_offset():
+    # Every physical session has the same three settings, with paired contrasts
+    # (1/3, -1/2, 1/6). The change in the second column is much less than a float ulp.
+    rows = []
+    delta = Fraction(1, 10**22)
+    for session in range(20):
+        for s, n in enumerate((3, 2, 6)):
+            for i in range(n):
+                value = Fraction((1, -1, 1)[s] if not i else 0)
+                rows.append((session, s, [value, value + delta]))
+    sessions, settings, values = zip(*rows)
+    result = common.stratified_paired_cluster_bootstrap(
+        values, sessions, ["L"] * len(rows), settings, independent=True
+    )
+    assert result["lower_exact"] == result["upper_exact"] == [Fraction(), delta]
 
 
 def test_bootstrap_keeps_shared_sessions_whole_and_reweights_families():
@@ -305,9 +336,84 @@ def test_w_group_before_missingness_and_log_tails():
         )
     report = wind.run_track_w(experiments)
     partition = report["partition"]
-    assert [partition[key] for key in ("fit", "cal", "test")] == [18, 6, 18]
+    assert [partition[key] for key in ("fit", "cal", "test")] == [18, 12, 12]
     assert partition["incomplete"] == partition["tails"] == 6
     assert not report["support"]["adequate"]
+
+
+def test_w_exact_zero_gamma_cannot_pass():
+    settings = [(0.3, 4), (0.7, 4), (0.5, 2), (0.5, 8)]
+    campaigns = []
+    targets = (0, 1, 0, 1)
+    impulses = tuple(dict(hatch=45 * y) for y in (1, *targets))
+    for i, count in enumerate((20, 21, 20, 20)):
+        for j in range(count):
+            buy = (i == 0 and j < 10) or i == 1
+            # Five gains of 1/4 and five of 1/2, followed by zero gains.
+            deferrals = 1 + int(j >= 5) if i == 0 and buy else 0
+            predictions = []
+            for lag, y in enumerate(targets):
+                skip = 0.5 if lag < deferrals else y
+                p = dict(
+                    never=skip,
+                    always=y,
+                    adaptive_predictive=y if buy else skip,
+                    sham=1 - y,
+                    expired=skip,
+                    direct_discriminative=y,
+                )
+                predictions.append((p, dict(never=0, always=0)))
+            group = wind._Group(i, settings[i], i, impulses)
+            out = dict(
+                pilot_p=0.8 if i == 1 else 1,
+                pilot_action=1,
+                w0=None,
+                w1=None,
+                forecast=None,
+                predicted_benefit=None,
+                buy=buy,
+                outputs=predictions,
+                prefix_invariant=True,
+                expired_citations=0,
+                fees=dict(
+                    never=False,
+                    always=True,
+                    adaptive_predictive=buy,
+                    sham=True,
+                    expired=True,
+                    direct_discriminative=True,
+                ),
+            )
+            campaigns.append(wind._score(group, settings, out))
+    report = wind._report(campaigns, SimpleNamespace(median=None), False)
+    assert report["buys"] == 31 and report["support"]["adequate"]
+    # The 21-pilot setting has the same weight as each 20-pilot setting.
+    assert report["pilot"]["brier"] == pytest.approx(0.2**2 / 4)
+    assert report["pilot"]["calibration_curve"][0]["mass"] == Fraction(1, 4)
+    assert report["gamma"] == report["bounds"]["never"]["lower"] == 0
+    assert report["initially_correct_bounds"]["never"]["lower"] == 0
+    assert {k for k, v in report["passes"].items() if not v} == {"static", "initially_correct"}
+    assert report["passed"] is False
+
+
+def test_w_tied_neighbors_include_every_boundary_point_and_exclude_omitted_pilot():
+    rows = [
+        dict(
+            x0=np.array([0]),
+            D=gain,
+            changes=int(gain),
+            family="load",
+            setting=(0.3, 4),
+            branches={"never": {"loss": gain}, "always": {"loss": 0}},
+        )
+        for gain in [0] * 50 + [1] * 50
+    ]
+    scaler = common.Standardizer.fit([[0], [1]])
+    for ordered in (rows, rows[::-1]):
+        library = wind._Calibration(ordered, scaler)
+        assert library.forecast(np.array([0])).benefit == Fraction(1, 2)
+        omitted = next(i for i, row in enumerate(ordered) if row["D"])
+        assert library._nearest(library.pilots[0], omitted).benefit == Fraction(49, 99)
 
 
 def test_w_missing_rpm_retains_fee_and_session_break_resets_reuse():
@@ -317,7 +423,19 @@ def test_w_missing_rpm_retains_fee_and_session_break_resets_reuse():
     experiments[0]["impulses"][-10]["rpm_out"][0] = np.nan
     for impulse in experiments[1]["impulses"][-5:]:
         impulse["session_id"] = "other"
-    rows = wind.run_track_w(experiments)["campaigns"]
+    report = wind.run_track_w(experiments)
+    rows = report["campaigns"]
+    ledger = report["ledger"].entries
+    scopes = [
+        event["scope"]
+        for event in ledger
+        if isinstance(event["scope"], dict) and event["scope"].get("lag") == 1
+        and "session_epoch" in event["scope"]
+    ]
+    assert scopes[0]["session_trace_index"] is None
+    assert scopes[1]["session_trace_index"] == scopes[0]["session_epoch"] + 7
+    assert scopes[2]["session_epoch"] != scopes[3]["session_epoch"]
+    assert scopes[4]["session_trace_index"] == scopes[5]["session_trace_index"]
     failed = rows[0]["branches"]["always"]
     assert failed["probabilities"] == [0.5] * 4
     assert failed["actions"] == ["defer"] * 4 and failed["J"] == 1.125
@@ -489,13 +607,26 @@ def test_w_csv_loader_custodian_boundaries_and_filename_order(monkeypatch):
         )
         for j in range(50)
     ]
-    other = [dict(r, experiment_id="a", session_id="v") for r in rows]
+    other = [dict(r, experiment_id="a", session_id="v", rpm_out=999) for r in rows]
     first = _csv_directory(monkeypatch, {"1.csv": rows, "2.csv": other})
     result = wind.load_wind_tunnel_impulse_records(first)
     assert result["status"] == "ok"
     assert result["experiments"][0]["impulses"][0]["pressure_downwind"] == list(range(50))
     second = _csv_directory(monkeypatch, {"1.csv": other, "2.csv": rows})
     assert result == wind.load_wind_tunnel_impulse_records(second)
+    duplicate = [dict(r, experiment_id="different", session_id="renamed") for r in rows]
+    files = _csv_directory(monkeypatch, {"1.csv": rows, "other.csv": duplicate})
+    assert "Duplicate impulse" in wind.load_wind_tunnel_impulse_records(files)["reason"]
+    timed = [dict(r, time=j) for j, r in enumerate(rows)]
+    for overlap, reason in (
+        ([dict(r, time=j, session_id="u") for j, r in enumerate(other)], "Overlapping timestamps"),
+        (
+            [dict(r, time=j, rpm_out=999 if j else 1234) for j, r in enumerate(duplicate)],
+            "Duplicate wind",
+        ),
+    ):
+        files = _csv_directory(monkeypatch, {"1.csv": timed, "other.csv": overlap})
+        assert reason in wind.load_wind_tunnel_impulse_records(files)["reason"]
     no_boundary = [{k: v for k, v in r.items() if k != "impulse_id"} for r in rows]
     for invalid in (no_boundary, rows[1:], [*rows[:-1], dict(rows[-1], hatch=10)]):
         directory = _csv_directory(monkeypatch, {"bad.csv": invalid})
@@ -616,6 +747,26 @@ def test_l1_zero_slope_deferral_and_upper_empirical_guard():
     assert report["guard_radius"] == sorted(errors)[int(np.ceil(0.95 * (len(errors) - 1)))]
 
 
+def test_l1_all_low_commands_defer_with_no_evaluated_negative_support():
+    rows = _light_dwells()
+    for row in rows:
+        if row["red"] < 128 and (row["red"] // 3) % 5 in (3, 4):
+            row["ir_1"] = np.nan
+    result = light.run_track_l1(rows)
+    assert result["true_low"] == 48 and result["evaluated_low"] == 0
+    assert result["high_accepts"] == 54
+    assert result["status"] == "insufficient_support"
+    assert result["occurrence_falsified"] is False
+
+
+@pytest.mark.parametrize("key", ["photodiode_size", "integration_time", "osr", "osr_current"])
+@pytest.mark.parametrize("value", [0, -1])
+def test_l_rejects_nonpositive_units(key, value):
+    rows = _light_dwells()
+    rows[0][key] = value
+    assert light.run_track_l1(rows)["status"] == "unsupported"
+
+
 def test_l1_zero_concealments_with_adequate_negative_support_falsifies_occurrence():
     rows = [dict(r, ir_1=r["red"]) for r in _light_dwells()]
     result = light.run_track_l1(rows)
@@ -681,6 +832,36 @@ def test_l2_all_tariffs_with_complete_panels_and_exact_accounting(light_grid):
                 )
 
 
+def test_l2_exact_zero_savings_against_never_cannot_pass():
+    panels = []
+    for setting, count in enumerate((4, 3, 6)):
+        for j in range(count):
+            buy = (setting == 0 and j < 2) or setting == 1
+            choices = {}
+            for name, paid in (("always", True), ("never", False), ("adaptive", buy)):
+                # The first two bought panels gain six gross ticks. Every other
+                # panel gains zero. The once-per-panel tariff is two ticks.
+                p = (0.5 if setting == 0 and j < 2 and not paid else 0, 1, 0, 1)
+                choices[name] = dict(
+                    buy=paid,
+                    routes=(2 if paid else 0,) * 4,
+                    probabilities=p,
+                    actions=tuple(map(common.decide, p)),
+                    local_fee=0,
+                    shared_fee=Fraction(2 * paid, 24),
+                    fee_units=2 * paid,
+                )
+            row = dict(setting=setting, session=setting, buy=buy, choices=choices)
+            light._score_panel(row, [0, 1, 0, 1], 2)
+            panels.append(row)
+    cell = dict(K=4, rho=2, joint_supported=True, panels=panels)
+    light._evaluate_cell(cell, False)
+    assert cell["support"] and all(s["sign"] for s in cell["strata"].values())
+    assert cell["contrasts"]["always"]["passed"]
+    assert cell["contrasts"]["never"]["savings"]["lower"] == 0
+    assert cell["passed"] is False
+
+
 def test_l2_focal_reversal_and_unadjudicated_grid(light_grid):
     focal = light_grid["focal"]
     assert focal["support"] and not light_grid["passed"]
@@ -711,8 +892,6 @@ def test_l2_no_joint_selector_without_two_calibration_panels(sparse_grid):
 def test_l2_leave_whole_panel_out_and_break_ir_ties_by_input_order():
     # The left-out dwell and its sibling both have large costs. Holding out
     # just one would bias the branch quote used to train the joint selector.
-    from types import SimpleNamespace
-
     rows = [SimpleNamespace(session=1, setting=(1, 1)) for _ in range(4)]
     cal_ir = np.arange(4, dtype=float)
     panels, _ = light._panels(rows, 2)
@@ -749,7 +928,7 @@ def test_l2_cache_charged_once_and_empirical_joint_selector_uses_own_quote(light
                 assert cache["routes"] == choices["always"]["routes"]
                 reused += 1
             elif panel["buy"]:
-                assert cache["buy"] and cache["shared_fee"] == cell["rho"] / 24
+                assert cache["buy"] and cache["shared_fee"] == Fraction(cell["rho"]) / 24
                 purchased.add(setting)
                 purchases += 1
             joint = choices["empirical_whole_panel_joint_selector"]
@@ -780,16 +959,26 @@ def test_l2_masked_targets_and_missing_paid_current_do_not_change_pricing(sparse
     ]
     assert len(paid) == 3
     for branch in paid:
-        assert branch["actions"][0] == "defer" and branch["J"] == 0.25 + 1 / 24
+        assert branch["actions"][0] == "defer" and branch["J"] == Fraction(7, 24)
 
 
 @pytest.mark.parametrize("change", [{"green": 1}, {"blue": 1}, {"fixed_actuators": {"p": 2}}])
 def test_l_walks_scope_rejected_after_invalidation(change):
     base = dict(green=0, blue=0, fixed_actuators={"p": 1})
-    report = light.run_ancillary_lt_walks([base, base, {**base, **change}, base])
+    report = light.run_ancillary_lt_walks([base, base, {**base, **change}, base], fixed_scope=base)
     assert report["receipts"] and report["post_invalidation_citations"] == 0
     assert report["passed"]
     assert [d["transfer"] for d in report["decisions"]] == [True, True, False, False]
+
+
+def test_l_walks_declines_out_of_scope_transfer_from_first_row():
+    rows = [dict(r, polarizer_1=30, polarizer_2=60) for r in _light_dwells()]
+    scope = light.run_track_l1(rows)["fixed_scope"]
+    walk = [dict(green=g, blue=0, polarizer_1=90, polarizer_2=60) for g in (0, 0, 1)]
+    report = light.run_ancillary_lt_walks(walk, fixed_scope=scope)
+    assert report["receipts"][0]["index"] == 0
+    assert all(not d["transfer"] for d in report["decisions"])
+    assert light.run_ancillary_lt_walks(walk)["status"] == "unsupported"
 
 
 def test_l_csv_loader_closed_schedule_and_schema(monkeypatch):

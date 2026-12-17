@@ -10,7 +10,6 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
-import importlib.util
 import io
 import json
 import math
@@ -22,7 +21,6 @@ from collections import defaultdict
 from contextlib import ExitStack
 from datetime import datetime, timezone
 from fractions import Fraction
-from itertools import groupby
 from pathlib import Path, PurePosixPath
 
 import numpy as np
@@ -101,6 +99,70 @@ def _unique(names, basename):
     return matches[0]
 
 
+def _record_digest(row):
+    """Exclude mutable identifiers, column order and redundant boundary markers.
+
+    The timestamp is part of the measurement. Repeated readings at distinct
+    sampling instants do not by themselves constitute duplicate observations.
+    """
+    keys = _WIND_RECORD if _WIND_RECORD <= row.keys() else row.keys()
+    values = {}
+    for key in sorted(keys):
+        value = row[key]
+        try:
+            number = float(value)
+            value = number.hex() if number else "0"
+        except ValueError:
+            pass
+        values[key] = value
+    return hashlib.sha256(custody._canonical(values)).hexdigest()
+
+
+class _OverlapCheck:
+    """One index for an entire release, before splitting any experiments."""
+
+    def __init__(self, prior, audit):
+        self.prior = prior if prior is not None else set()
+        self.audit = audit
+        self.seen = set()
+        self.sessions = defaultdict(list)
+
+    def reject(self, reason):
+        self.audit["no_prior_duplicates"] = False
+        raise ValueError(reason)
+
+    def records(self, rows, data, *, wind_impulses):
+        hashes = []
+        spans = {}
+        for i, row in enumerate(rows):
+            digest = _record_digest(row)
+            if digest in self.prior:
+                self.reject(f"Phase 0 duplicate record at row {i}")
+            if wind_impulses:
+                if digest in self.seen:
+                    self.reject(f"overlapping wind record at row {i}")
+                self.seen.add(digest)
+                hashes.append(bytes.fromhex(digest))
+                if "session_id" in row:
+                    t = float(row["timestamp"])
+                    spans.setdefault(row["session_id"], [t, t])[1] = t
+        for session, (start, end) in spans.items():
+            if any(start <= hi and lo <= end for lo, hi in self.sessions[session]):
+                self.reject(f"overlapping timestamp ranges in physical session {session}")
+            self.sessions[session].append((start, end))
+        if wind_impulses:
+            # Also honor previously pinned, standalone impulse/campaign CSVs
+            # when an offline caller supplies only the digest of a slice.
+            lines = data.splitlines(keepends=True)
+            if self.prior and len(lines) == len(rows) + 1:
+                for width in (50, 250):
+                    for i in range(1, len(lines) - width + 1, width):
+                        block = lines[0] + b"".join(lines[i : i + width])
+                        if hashlib.sha256(block).hexdigest() in self.prior:
+                            self.reject(f"Phase 0 duplicate wind block at row {i - 1}")
+        return hashes
+
+
 def _csv_rows(data, required, log):
     reader = csv.reader(io.StringIO(data.decode("utf-8-sig"), newline=""), strict=True)
     header = [k.strip() for k in next(reader, [])]
@@ -142,24 +204,33 @@ def _eth_zip(blob, adapter, *, target=None, prior=None):
                 audit["csv_sha256"][item.filename] = digest
                 if "__MACOSX" not in path.parts:
                     files[item.filename] = path.stem
+            checks = _OverlapCheck(prior, audit)
             if prior:
                 overlap = {n: d for n, d in audit["csv_sha256"].items() if d in prior}
                 if overlap:
-                    raise CustodyViolationError(f"Phase 0 duplicate CSV: {overlap}")
+                    checks.reject(f"Phase 0 duplicate CSV: {overlap}")
             audit["no_prior_duplicates"] = prior is not None
             _check(files, "no CSV experiment")
             if target:
                 names = [_unique(files, target + ".csv")]
             else:
                 _check(len(files) == len(set(files.values())), "ambiguous experiment stems")
-                names = sorted(files, key=files.get)
+                names = list(files)
             experiments = []
             for name in names:
                 log = audit["experiments"][name] = {}
                 try:
-                    experiments.append(adapter(archive.read(name), files[name], log))
+                    experiments.append(adapter(archive.read(name), files[name], log, checks))
                 except _FORMAT_ERRORS as exc:
                     raise ValueError(f"{name}: {exc}") from exc
+            if adapter is _impulses:
+                experiments.sort(
+                    key=lambda e: (
+                        wind._setting(e["impulses"][0]),
+                        e["impulses"][0]["start_timestamp"],
+                        e["content_sha256"],
+                    )
+                )
         result = {"records": experiments[0]} if target else {"experiments": experiments}
         return dict(status="ok", audit=audit, **result)
     except _FORMAT_ERRORS as exc:
@@ -167,12 +238,14 @@ def _eth_zip(blob, adapter, *, target=None, prior=None):
 
 
 _WIND = {"timestamp", "hatch", "load_out", "osr_downwind", "pressure_downwind", "pressure_ambient"}
+_WIND_RECORD = _WIND | {"rpm_out"}
 
 
-def _boundaries(rows):
+def _boundaries(rows, log):
     """Accept only boundaries aligned to the original first sample, with no tail."""
     _check(len(rows) % 50 == 0, f"{len(rows)} rows, incomplete 50-sample impulse")
     fields = rows[0].keys()
+    evidence = []
     ids = {"impulse_id", "sample_index"}
     if ids & fields:
         _check(ids <= fields, "partial impulse_id/sample_index metadata")
@@ -187,37 +260,65 @@ def _boundaries(rows):
                 key == current and _int(row["sample_index"], "sample_index") == i % 50,
                 f"row {i}: contradictory impulse_id/sample_index",
             )
-        return "impulse_id/sample_index"
+        evidence.append("impulse_id/sample_index")
 
-    evidence = []
     if "counter" in fields:
         counter = [_int(r["counter"], "counter") for r in rows]
         if all(x == i % 50 for i, x in enumerate(counter)):
             evidence.append("counter")
-        elif len(set(counter)) > 1:
+        else:
             _check(
-                all(x == counter[0] + i for i, x in enumerate(counter)),
+                all(x == counter[0] + i for i, x in enumerate(counter))
+                and (not ids <= fields or counter[0] % 50 == 0),
                 "counter is neither consecutive nor repeated 0..49",
             )
+    starts = list(range(0, len(rows), 50))
+    edges = []
+    if "load_in" in fields:
+        for start in starts:
+            intake = [_number(r["load_in"], "load_in") for r in rows[start : start + 50]]
+            lo, hi = min(intake), max(intake)
+            first = intake.index(hi)
+            end = first + intake.count(hi)
+            _check(
+                0 <= lo < hi <= 1
+                and end < 50
+                and intake == [lo] * first + [hi] * (end - first) + [lo] * (50 - end),
+                f"row {start}: ambiguous load_in pulse {intake}",
+            )
+            _check(
+                log.setdefault("pulse_samples", [first, end]) == [first, end],
+                f"row {start}: inconsistent load_in pulse interval {[first, end]}",
+            )
+            edges.extend((start + first, start + end))
+        if log["pulse_samples"][0] == 0:
+            evidence.append("load_in")
     for key in ("flag", "intervention"):
         if key in fields:
             flags = [_int(r[key], key) for r in rows]
             _check(set(flags) <= {0, 1}, f"nonbinary {key}")
-            if len(set(flags)) > 1:
-                starts = [i for i, flag in enumerate(flags) if flag]
-                _check(starts == list(range(0, len(rows), 50)), f"ambiguous {key} markers {starts}")
-                evidence.append(key)
-    return "+".join(evidence) or "contiguous blocks"
+            markers = [i for i, flag in enumerate(flags) if flag]
+            if not markers and not (key == "flag" and ids <= fields):
+                continue
+            _check(
+                markers == starts or (key == "intervention" and markers == edges),
+                f"ambiguous {key} markers {markers}",
+            )
+            evidence.append(key)
+    _check(evidence, "no documented boundary evidence for 50-sample impulses")
+    return "+".join(evidence)
 
 
-def _impulses(data, stem, log):
-    rows = _csv_rows(data, _WIND | {"rpm_out"}, log)
-    log["boundaries"] = _boundaries(rows)
+def _impulses(data, stem, log, checks):
+    rows = _csv_rows(data, _WIND_RECORD, log)
+    hashes = checks.records(rows, data, wind_impulses=True)
+    digest = hashlib.sha256(b"".join(hashes)).hexdigest()
+    log["boundaries"] = _boundaries(rows, log)
     impulses = []
     for start in range(0, len(rows), 50):
         block = rows[start : start + 50]
         where = f"rows {start}..{start + 49}"
-        sessions = {r.get("session_id", "0") for r in block}
+        sessions = {r.get("session_id", digest) for r in block}
         settings = {wind._setting(r) for r in block}
         _check(len(sessions) == len(settings) == 1, f"{where}: session or setting change")
         hatch = [_number(r["hatch"], "hatch") for r in block]
@@ -225,26 +326,16 @@ def _impulses(data, stem, log):
             len(set(hatch)) == 1 and 0 <= hatch[0] <= 45,
             f"{where}: nonconstant or invalid hatch {hatch}",
         )
-        if "load_in" in block[0]:
-            intake = [_number(r["load_in"], "load_in") for r in block]
-            lo, hi = min(intake), max(intake)
-            # One positive pulse and a return to baseline. No pressure-derived alignment.
-            first = intake.index(hi)
-            end = first + intake.count(hi)
-            _check(
-                0 <= lo < hi <= 1
-                and end < 50
-                and intake == [lo] * first + [hi] * (end - first) + [lo] * (50 - end),
-                f"{where}: ambiguous load_in pulse {intake}",
-            )
-            _check(
-                log.setdefault("pulse_samples", [first, end]) == [first, end],
-                f"{where}: inconsistent load_in pulse interval {[first, end]}",
-            )
+        impulse_digest = hashlib.sha256(b"".join(hashes[start : start + 50])).hexdigest()
+        if impulse_digest in checks.prior:
+            checks.reject(f"Phase 0 duplicate impulse at row {start}")
         load, osr = settings.pop()
         impulses.append(
             dict(
-                session_id=f"{stem}/{sessions.pop()}",
+                session_id=sessions.pop(),
+                start_timestamp=float(block[0]["timestamp"]),
+                end_timestamp=float(block[-1]["timestamp"]),
+                content_sha256=impulse_digest,
                 load_out=load,
                 osr_downwind=osr,
                 hatch=hatch[0],
@@ -252,15 +343,16 @@ def _impulses(data, stem, log):
             )
         )
     log["impulses"] = len(impulses)
-    return dict(experiment_id=stem, impulses=impulses)
+    return dict(experiment_id=stem, content_sha256=digest, impulses=impulses)
 
 
 def decode_eth_wt_intake_impulse_zip(zip_bytes, *, prior=None):
     return _eth_zip(zip_bytes, _impulses, prior=prior)
 
 
-def _changes(data, stem, log):
+def _changes(data, stem, log, checks):
     rows = _csv_rows(data, _WIND | {"load_in"}, log)
+    checks.records(rows, data, wind_impulses=False)
     for row in rows:
         wind._setting(row)
         wind._command(row["hatch"], allow_missing=False)
@@ -291,8 +383,9 @@ _LIGHT = {
 }
 
 
-def _light_rows(data, stem, log):
+def _light_rows(data, stem, log, checks):
     rows = _csv_rows(data, _LIGHT, log)
+    checks.records(rows, data, wind_impulses=False)
     fixed = [key for key in rows[0] if re.fullmatch(r"l_\d\d|camera|(?:t|diode)_vis_\d+", key)]
     log["fixed_columns"] = fixed
     records = []
@@ -314,6 +407,11 @@ def _light_rows(data, stem, log):
             ir_1=_reading(row["ir_1"]),
             current=_reading(row["current"]),
         )
+        for key in ("integration_time", "photodiode_size", "osr"):
+            _check(record[key] > 0, f"non-positive {key}")
+        for key in ("saturated", "adjudicated"):
+            if key in row:
+                record[key] = light._flag(row[key])
         for key in ("red", "green", "blue"):
             value = record[key] = _int(row[key], key)
             _check(0 <= value <= 255, f"invalid {key} command")
@@ -378,7 +476,7 @@ def _biologic(stream, log, *, eis):
         required = {cycle, "freq/Hz", "Re(Z)/Ohm", "-Im(Z)/Ohm"}
         _check("Im(Z)/Ohm" not in columns, f"ambiguous imaginary sign in header {fields}")
     else:
-        raw = bool({"ox/red", "time/s", "half cycle"} & columns)
+        raw = bool({"ox/red", "half cycle"} & columns)
         q = columns & {"Capacity/mA.h", "Q discharge/mA.h"}
         _check(len(q) == 1, f"ambiguous capacity header {fields}")
         _check(not {cycle, "half cycle"} <= columns, f"ambiguous cycle columns in header {fields}")
@@ -391,7 +489,7 @@ def _biologic(stream, log, *, eis):
     _check(required <= columns, f"missing header {sorted(required - columns)} in {fields}")
     previous = -1
     for line, text in enumerate(lines, 2):
-        values = [v.strip() for v in text.rstrip("\n\r").split("\t")] if tabs else text.split()
+        values = [v.strip() for v in text.rstrip().split("\t")] if tabs else text.split()
         _check(
             len(values) == len(fields),
             f"line {line}: expected {len(fields)} fields, got {len(values)}",
@@ -461,21 +559,33 @@ def _discharges(stream, log):
     return {t: value for t, value in values.items() if t % 2}
 
 
-def _pair_cell(cell, sweeps, discharge, log):
-    first = min(discharge)
-    expected = [t - 1 for t in discharge if t != first]
-    ids = list(sweeps)
-    log.update(first_odd_cycle=first, expected_even_cycles=expected)
-    if ids == expected:
-        mapping = "direct_even"
-    elif ids == list(range(1, len(ids) + 1)) and [first - 1 + 2 * i for i in ids] == expected:
-        mapping = "sequential_sweep"
-    else:
-        raise ValueError(f"ambiguous pairing: State V {ids}, odd discharge {list(discharge)}")
-    spectra = dict(zip(expected, sweeps.values(), strict=True))
-    record = capacity.CellRecord(spectra, discharge, expected[-1], first)
+def _pair_cell(cell, sweeps, discharge, log, metadata=None):
+    """Only documented, direct even t / odd t+1 pairs are interpretable."""
+    log.update(state_v_cycles=list(sweeps), odd_discharge_cycles=list(discharge))
+    _check(
+        metadata and type(metadata.get("cycle_ids_reset")) is bool,
+        "missing registered cycle origin",
+    )
+    first = 1 if metadata["cycle_ids_reset"] else 31
+    _check(min(discharge) == first, "cycle origin conflicts with registration")
+    definition = (
+        "terminal_discharge_capacity" if log["capacity"]["raw"] else "odd_cycle_discharge_capacity"
+    )
+    _check(metadata.get("discharge_definition") == definition, "discharge definition conflict")
+    _check(
+        all(t > first and t % 2 == 0 for t in sweeps)
+        and all(t >= first and t % 2 for t in discharge)
+        and any(t + 1 in discharge for t in sweeps),
+        f"ambiguous pairing: State V {list(sweeps)}, odd discharge {list(discharge)}",
+    )
+    # Either stream may end first. A missing counterpart stays missing, and
+    # the observed EIS endpoint is logged separately from the scheduled end.
+    last = max(sweeps)
+    observed_end = max(last, max(discharge) - 1)
+    end = metadata.get("scheduled_last_even_cycle", {}).get(cell, observed_end)
+    record = capacity.CellRecord(sweeps, discharge, end, first, truncated=max(discharge) < last + 1)
     capacity._check_schedule(cell, record)
-    log["mapping"] = mapping
+    log.update(mapping="direct_even", **capacity.cell_provenance(record))
     return record
 
 
@@ -493,10 +603,10 @@ def decode_cambridge_zips_authorized(eis_zip, cap_zip, *, token):
                     stream = stack.enter_context(path.open("rb"))
                     # Bind the handle actually used by ZipFile, even across a path replacement.
                     digest = hashlib.file_digest(stream, "sha256").hexdigest()
-                    custody._require(
-                        digest == custody.CAMBRIDGE_SHA256[path.name],
-                        f"Cambridge SHA-256 mismatch: {path.name}",
-                    )
+                    if digest != custody.CAMBRIDGE_SHA256[path.name]:
+                        raise custody.ChecksumConflictError(
+                            f"Cambridge SHA-256 mismatch: {path.name}"
+                        )
                     stream.seek(0)
                     archive = stack.enter_context(zipfile.ZipFile(stream))
                     archives.append(archive)
@@ -526,18 +636,11 @@ def decode_cambridge_zips_authorized(eis_zip, cap_zip, *, token):
                         sweeps = _spectra(member, state)
                     with cap.open(cycling["member"]) as member:
                         discharges = _discharges(member, cycling)
-                    records[cell] = _pair_cell(cell, sweeps, discharges, log)
+                    records[cell] = _pair_cell(cell, sweeps, discharges, log, metadata)
                 except _FORMAT_ERRORS as exc:
                     errors.append(f"{cell}: {exc}")
             if errors:
                 return {**_unsupported(errors[0], audit=audit), "diagnostics": errors}
-            conventions = {(log["first_odd_cycle"], log["mapping"]) for log in logs.values()}
-            _check(len(conventions) == 1, f"conflicting cycle conventions: {sorted(conventions)}")
-            if "cycle_ids_reset" in metadata:
-                reset = records[_CELLS[0]].first_odd_cycle == 1
-                _check(
-                    metadata["cycle_ids_reset"] is reset, "cycle origin conflicts with registration"
-                )
         return dict(status="ok", cell_records=records, audit=audit, diagnostics=[])
     except _FORMAT_ERRORS as exc:
         return _unsupported(exc, audit=audit)
@@ -581,6 +684,11 @@ def _native_events(name, result):
     for i in range(0, len(entries), width):
         group = entries[i : i + width]
         scope = dict(track=name[0], scope=name, epoch=i // width)
+        session = None
+        if name == "W" and "session_epoch" in group[0]["scope"]:
+            session = dict(
+                track="W", scope="continuous_session", epoch=group[0]["scope"]["session_epoch"]
+            )
         for entry in group:
             body = dict(entry)
             rid = body.pop("hash")
@@ -591,9 +699,16 @@ def _native_events(name, result):
                 field = body["scope"]
                 if field == "trace" and body["explanation_dist"]["query"] is not None:
                     events.append(dict(scope, event="update", receipt_id=rid))
+                    if session and group[2]["scope"]["session_trace_index"] == i + 1:
+                        events.append(dict(session, event="update", receipt_id=rid))
                 elif isinstance(field, dict) and "lag" in field:
                     if body["explanation_dist"]["query"] is not None:
                         events.append(dict(scope, event="read", receipt_id=group[1]["hash"]))
+                    if session and field["session_trace_index"] is not None:
+                        source = entries[field["session_trace_index"]]["hash"]
+                        events.append(
+                            dict(session, event="read", receipt_id=source, request_id=rid)
+                        )
                     if field["expired_citation"]:
                         events.append(dict(scope, event="read", source_scope="expired"))
         if name == "L2" and isinstance(group[0]["scope"], dict):
@@ -616,6 +731,11 @@ def _native_events(name, result):
                 if route & 2:
                     events.append(dict(scope, event="read", receipt_id=rid, dwell=j))
         events.append(dict(scope, event="expire"))
+        if session and (
+            i + width == len(entries)
+            or entries[i + width]["scope"].get("session_epoch") != session["epoch"]
+        ):
+            events.append(dict(session, event="expire"))
     return events
 
 
@@ -653,7 +773,10 @@ def _json_value(value):
     if isinstance(value, np.generic):
         return _json_value(value.item())
     if isinstance(value, Fraction):
-        return str(value)
+        # Comparisons have already used exact amounts. Keep ordinary report
+        # metrics numeric for existing readers, with rational bootstrap bounds
+        # retained alongside their floating-point presentation.
+        return float(value)
     if isinstance(value, (set, frozenset)):
         return [_json_value(v) for v in sorted(value)]
     if isinstance(value, float) and not math.isfinite(value):
@@ -661,29 +784,42 @@ def _json_value(value):
     if isinstance(value, (list, tuple)):
         return [_json_value(v) for v in value]
     if isinstance(value, dict):
-        return {str(k): _json_value(v) for k, v in value.items()}
+        result = {}
+        for k, v in value.items():
+            if k in ("lower_exact", "upper_exact"):
+                result[k] = list(map(str, v)) if isinstance(v, list) else str(v)
+            else:
+                result[str(k)] = _json_value(v)
+        return result
     return value
 
 
 # Registration and execution --------------------------------------------------
 
 
-def _register(receipt, protocol, synthetic_log):
+def _register(receipt, protocol, synthetic_log, cambridge_metadata):
     custody._require(
         re.fullmatch("[0-9a-fA-F]{64}", os.environ.get("HEGEL_DQ_REGISTRATION_KEY", "")),
         "Missing custodian authentication key",
     )
     transcript = synthetic_log.read_text(encoding="utf-8")
+    chronology = json.loads(cambridge_metadata.read_text(encoding="utf-8"))
+    custody._require(
+        isinstance(chronology, dict)
+        and chronology.keys()
+        <= {"provenance", "cycle_ids_reset", "discharge_definition", "scheduled_last_even_cycle"},
+        "Expected Cambridge chronology declaration",
+    )
+    ends = chronology.get("scheduled_last_even_cycle", {})
+    custody._require(
+        isinstance(ends, dict)
+        and all(
+            cell in _CELLS and type(t) is int and t > 0 and t % 2 == 0 for cell, t in ends.items()
+        ),
+        "Invalid registered Cambridge schedule",
+    )
     receipt.parent.mkdir(parents=True, exist_ok=True)
-    # The frozen builder always invokes _archives, even for registration. Give
-    # only the offline builder a private namespace with the published digests.
-    # The real verifier and both grant checks retain the original file hashing.
-    offline = importlib.util.module_from_spec(custody.__spec__)
-    custody.__spec__.loader.exec_module(offline)
-    offline.CustodyViolationError = CustodyViolationError
-    offline._git = custody._git
-    offline._archives = lambda: dict(custody.CAMBRIDGE_SHA256)
-    return offline.build_registration_receipt(
+    return custody.build_registration_receipt(
         receipt,
         _ROOT,
         protocol_path=protocol,
@@ -696,7 +832,7 @@ def _register(receipt, protocol, synthetic_log):
         eth_catalogue_revision=ETH_CATALOGUE_REVISION,
         source_urls=SOURCE_URLS,
         cambridge_metadata=dict(
-            provenance="Zhang et al. 2020, Zenodo 3633835, §6",
+            **chronology,
             state="V",
             conditioning_cycles=30,
             frequency_unit="Hz",
@@ -721,7 +857,7 @@ def _fetch(url):
         return response.read()
 
 
-def _prior_csv_hashes():
+def _prior_csv_hashes(*, record_hashes=None):
     root = custody._CAMBRIDGE_DIR.parent / "causal_chamber"
     prior = {}
     for release in ("lt_malus_v1", "lt_validate_v1", "lt_interventions_standard_v1"):
@@ -733,6 +869,17 @@ def _prior_csv_hashes():
         custody._require(paths, f"No Phase 0 CSVs for {release}")
         for path in paths:
             prior[str(path.relative_to(root))] = custody._file_hash(path)
+            if record_hashes is not None:
+                with path.open(encoding="utf-8-sig", newline="") as stream:
+                    reader = csv.reader(stream, strict=True)
+                    fields = [k.strip() for k in next(reader, [])]
+                    _check(
+                        fields and all(fields) and len(fields) == len(set(fields)),
+                        f"ambiguous Phase 0 CSV {path.name}",
+                    )
+                    for values in reader:
+                        row = dict(zip(fields, (v.strip() for v in values), strict=True))
+                        record_hashes.add(_record_digest(row))
     return prior
 
 
@@ -806,8 +953,11 @@ def _release(token, name, prior, staging):
             sha256=sha256,
         ),
     )
-    custody._require(md5 == PUBLISHED_ETH_MD5[name], f"{name} published MD5 mismatch")
-    custody._require(expected is None or sha256 == expected, f"{name} SHA-256 mismatch")
+    if md5 != PUBLISHED_ETH_MD5[name] or (expected is not None and sha256 != expected):
+        which = "published MD5" if md5 != PUBLISHED_ETH_MD5[name] else "SHA-256"
+        reason = f"{name} {which} mismatch"
+        result = dict(status="checksum_conflict", reason=reason, passed=False)
+        return result, dict(result, raw=raw)
     if staging:
         _write_once(staging / f"{name}.zip", blob)
     checks = _ReleaseChecks(lambda: _DECODERS[name](blob, prior=prior))
@@ -849,9 +999,99 @@ def _release(token, name, prior, staging):
     return decoded, audit
 
 
+def _failure(exc):
+    status = "checksum_conflict" if isinstance(exc, custody.ChecksumConflictError) else "failed"
+    return dict(status=status, passed=False, reason=f"{type(exc).__name__}: {exc}")
+
+
+def _score(method, *args, **kwargs):
+    """A failed endpoint cannot cancel independent tests on the same release."""
+    try:
+        result = method(*args, **kwargs)
+        _check(isinstance(result, dict), "missing track result")
+        return result
+    except Exception as exc:
+        return _failure(exc)
+
+
+def _evaluate(token, staging):
+    tracks, ancillary, eth = {}, {}, {}
+    prior, hashes = {}, set()
+    prior_failure = None
+    try:
+        prior = _prior_csv_hashes(record_hashes=hashes)
+        hashes.update(prior.values())
+    except Exception as exc:
+        # Every ETH release requires the complete Phase 0 duplicate check.
+        prior_failure = _failure(exc)
+
+    handlers = {
+        "wt_intake_impulse_v1": (tracks, "experiments", {"W": wind.run_track_w}),
+        "lt_test_v1": (tracks, "records", {"L1": light.run_track_l1, "L2": light.run_track_l2}),
+        "wt_changepoints_v1": (ancillary, "experiments", {"W": _ancillary_w}),
+        "lt_walks_v1": (ancillary, "records", {"L": light.run_ancillary_lt_walks}),
+    }
+    for name, (target, key, methods) in handlers.items():
+        if prior_failure:
+            records = eth[name] = prior_failure
+        else:
+            try:
+                records, eth[name] = _release(token, name, hashes, staging)
+                if records["status"] == "ok":
+                    _check(key in records, f"missing decoded {key}")
+                elif records["status"] == "unsupported":
+                    records = dict(records, status="failed", release_status="unsupported")
+            except Exception as exc:
+                records = eth[name] = _failure(exc)
+        for label, method in methods.items():
+            if records["status"] != "ok":
+                target[label] = records
+            elif name == "lt_walks_v1":
+                target[label] = _score(
+                    method, records[key], fixed_scope=tracks["L1"].get("fixed_scope")
+                )
+            else:
+                target[label] = _score(method, records[key])
+        del records
+
+    directory = custody._CAMBRIDGE_DIR
+    try:
+        decoded = decode_cambridge_zips_authorized(
+            directory / "EIS_data.zip", directory / "Capacity_data.zip", token=token
+        )
+        cambridge = decoded.pop("audit")
+        cambridge["status"] = decoded["status"]
+        if decoded["status"] == "ok":
+            cells = decoded["cell_records"]
+            tracks["C"] = _score(capacity.run_track_c, cells)
+            nonlinear = _score(
+                lambda: replay.run_track_s_cambridge_nonlinear(
+                    _interpolate(cells), measure_timing=True
+                )
+            )
+        else:
+            tracks["C"] = nonlinear = decoded
+    except Exception as exc:
+        tracks["C"] = nonlinear = cambridge = _failure(exc)
+
+    tracks["S"] = dict(
+        native_replay=_score(_native_replay, tracks),
+        cambridge_nonlinear=nonlinear,
+        dfn_portability=_score(replay.run_track_s_dfn_portability),
+    )
+    return dict(
+        phase0_csv_sha256=prior, eth=eth, cambridge=cambridge, tracks=tracks, ancillary=ancillary
+    )
+
+
 def _execute(receipt, output, staging):
     token = custody.issue_custodian_token(
-        receipt, _ROOT, execute_one_shot=True, requested_eth_datasets=ALLOWED_ETH_DATASETS
+        receipt,
+        _ROOT,
+        execute_one_shot=True,
+        requested_eth_datasets=ALLOWED_ETH_DATASETS,
+        expected_command=_COMMAND,
+        output_path=output,
     )
     try:
         registration, _ = custody._grant(token)
@@ -863,57 +1103,20 @@ def _execute(receipt, output, staging):
             and str(Path(__file__).resolve().relative_to(_ROOT)) in registration["code_sha256"],
             "Registration differs from the Phase 2 runner manifest",
         )
-        prior = _prior_csv_hashes()
-        tracks, ancillary, eth = {}, {}, {}
-        handlers = {
-            "wt_intake_impulse_v1": (tracks, "experiments", {"W": wind.run_track_w}),
-            "lt_test_v1": (tracks, "records", {"L1": light.run_track_l1, "L2": light.run_track_l2}),
-            "wt_changepoints_v1": (ancillary, "experiments", {"W": _ancillary_w}),
-            "lt_walks_v1": (ancillary, "records", {"L": light.run_ancillary_lt_walks}),
-        }
-        for name in ALLOWED_ETH_DATASETS:
-            records, eth[name] = _release(token, name, set(prior.values()), staging)
-            target, key, methods = handlers[name]
-            for label, method in methods.items():
-                target[label] = method(records[key]) if records["status"] == "ok" else records
-            del records
-
-        directory = custody._CAMBRIDGE_DIR
-        decoded = decode_cambridge_zips_authorized(
-            directory / "EIS_data.zip", directory / "Capacity_data.zip", token=token
+        report = _evaluate(token, staging)
+        tracks = report["tracks"]
+        results = (
+            *tracks.values(),
+            *report["ancillary"].values(),
+            *tracks["S"].values(),
+            *tracks["S"]["dfn_portability"].values(),
         )
-        cambridge = decoded.pop("audit")
-        if decoded["status"] == "ok":
-            cells = decoded["cell_records"]
-            tracks["C"] = capacity.run_track_c(cells)
-            nonlinear = replay.run_track_s_cambridge_nonlinear(
-                _interpolate(cells), measure_timing=True
-            )
-        else:
-            tracks["C"] = nonlinear = decoded
-        tracks["S"] = dict(
-            native_replay=_native_replay(tracks),
-            cambridge_nonlinear=nonlinear,
-            dfn_portability=replay.run_track_s_dfn_portability(),
-        )
-        spent = sum(
-            result.get("live_llm_calls_spent", 0)
-            for result in (
-                *tracks.values(),
-                *ancillary.values(),
-                *tracks["S"].values(),
-                *tracks["S"]["dfn_portability"].values(),
-            )
-        )
-        report = dict(
+        report.update(
             registration=registration,
-            phase0_csv_sha256=prior,
-            eth=eth,
-            cambridge=cambridge,
-            tracks=tracks,
-            ancillary=ancillary,
             completed_utc=datetime.now(timezone.utc).isoformat(),
-            live_llm_calls_spent=spent,
+            live_llm_calls_spent=sum(
+                r.get("live_llm_calls_spent", 0) for r in results if isinstance(r, dict)
+            ),
         )
         custody._require(report["live_llm_calls_spent"] == 0, "Live inference is prohibited")
         payload = custody._canonical(_json_value(report)) + b"\n"
@@ -933,18 +1136,31 @@ def main(argv=None):
     parser.add_argument("--receipt", type=Path, required=True)
     parser.add_argument("--protocol", type=Path)
     parser.add_argument("--synthetic-log", type=Path)
+    parser.add_argument(
+        "--cambridge-metadata",
+        type=Path,
+        help="Registration JSON with provenance, cycle_ids_reset (boolean), discharge_definition "
+        "(terminal_discharge_capacity or odd_cycle_discharge_capacity) and optional "
+        "scheduled_last_even_cycle by cell",
+    )
     parser.add_argument("--output", type=Path)
     parser.add_argument(
         "--staging-dir", type=Path, help="Deposit immutable copies of received ETH ZIPs"
     )
     args = parser.parse_args(argv)
     if args.register_only:
-        if not args.protocol or not args.synthetic_log or args.output or args.staging_dir:
-            parser.error("registration requires --protocol and --synthetic-log only with --receipt")
-        _register(args.receipt, args.protocol, args.synthetic_log)
+        if (
+            not all((args.protocol, args.synthetic_log, args.cambridge_metadata))
+            or args.output
+            or args.staging_dir
+        ):
+            parser.error(
+                "registration requires --protocol, --cambridge-metadata and --synthetic-log with --receipt"
+            )
+        _register(args.receipt, args.protocol, args.synthetic_log, args.cambridge_metadata)
         print(f"Registered {args.receipt}")
     else:
-        if not args.output or args.protocol or args.synthetic_log:
+        if not args.output or args.protocol or args.synthetic_log or args.cambridge_metadata:
             parser.error("execution requires --output with --receipt and optional --staging-dir")
         print(_execute(args.receipt, args.output, args.staging_dir))
 

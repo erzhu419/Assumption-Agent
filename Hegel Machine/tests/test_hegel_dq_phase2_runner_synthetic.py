@@ -6,6 +6,7 @@ import csv
 import hashlib
 import io
 import json
+import shlex
 import stat
 import sys
 import zipfile
@@ -176,6 +177,7 @@ def isolation(tmp_path, monkeypatch):
     monkeypatch.setattr(custody, "_CAMBRIDGE_DIR", tmp_path / "cambridge_eis")
     monkeypatch.setattr(custody, "_GRANTS", {})
     monkeypatch.setenv("HEGEL_DQ_REGISTRATION_KEY", "ac" * 32)
+    monkeypatch.setenv("HEGEL_DQ_REGISTRY_ROOT", str(tmp_path / "registry"))
     monkeypatch.setenv("PYBAMM_DISABLE_TELEMETRY", "true")
 
 
@@ -189,19 +191,34 @@ def checkout(tmp_path, monkeypatch):
     def fixture_git(root, *args):
         if args[0] == "status":
             return ""
-        if args[0] == "ls-files":
-            tracked = set(git(root, *args).split("\0"))
-            tracked.update(
-                str(Path(p).resolve().relative_to(root)) for p in (runner.__file__, __file__)
-            )
-            return "\0".join(sorted(tracked))
         return git(root, *args)
 
     monkeypatch.setattr(custody, "_git", fixture_git)
     receipt = tmp_path / "registration_receipt.json"
     output = tmp_path / "confirmation.json"
+    command = shlex.split(runner._COMMAND)
+    for option, value in (("--receipt", receipt), ("--output", output)):
+        command[command.index(option) + 1] = str(value)
+    monkeypatch.setattr(runner, "_COMMAND", shlex.join(command))
     log = tmp_path / "synthetic.log"
-    log.write_text("=== 3 passed in 0.24s ===\n")
+    log.write_text(
+        "collected 120 items\n"
+        + "".join(
+            f"Hegel Machine/tests/test_hegel_dq_phase2_{suite}_synthetic.py " + "." * 40 + "\n"
+            for suite in ("wl", "cs", "runner")
+        )
+        + "=== 120 passed in 0.24s ===\n"
+    )
+    metadata = tmp_path / "chronology.json"
+    metadata.write_text(
+        json.dumps(
+            dict(
+                provenance="synthetic postconditioning schedule",
+                cycle_ids_reset=True,
+                discharge_definition="terminal_discharge_capacity",
+            )
+        )
+    )
     register = [
         "--register-only",
         "--receipt",
@@ -210,6 +227,8 @@ def checkout(tmp_path, monkeypatch):
         str(PROTOCOL),
         "--synthetic-log",
         str(log),
+        "--cambridge-metadata",
+        str(metadata),
     ]
     execute = [
         "--execute-preregistered-one-shot",
@@ -221,7 +240,12 @@ def checkout(tmp_path, monkeypatch):
         str(tmp_path / "staged"),
     ]
     return SimpleNamespace(
-        receipt=receipt, output=output, log=log, register=register, execute=execute
+        receipt=receipt,
+        output=output,
+        log=log,
+        register=register,
+        execute=execute,
+        metadata=metadata,
     )
 
 
@@ -297,17 +321,19 @@ def test_synthetic_one_shot_and_replay_lock(releases, tmp_path):
     tracks = report["tracks"]
     assert set(tracks) == {"W", "L1", "L2", "C", "S"}
     assert tracks["W"]["partition"]["test"] == 2 and tracks["W"]["prefix_invariant"]
+    assert isinstance(tracks["W"]["gamma"], float)
     assert tracks["L1"]["prefix_verified"] and len(tracks["L2"]["cells"]) == 24
     assert len(tracks["C"]["rows"]) == 16 and tracks["C"]["prefix_verified"]
     for name in ("W", "L1", "L2"):
         track = tracks[name]
         assert runner.CommitmentLedger.verify_entries(track["ledger"], track["commitment_hash"])
     assert all(v["passed"] for v in report["ancillary"].values())
+    assert report["ancillary"]["L"]["receipts"][0]["index"] == 2
     assert set(report["ancillary"]) == {"W", "L"}
     native = tracks["S"]["native_replay"]
     assert native["passed"] and not native["failures"]
     counts = native["events_by_track"]
-    assert counts["W"]["read"] == 16 and counts["C"]["invalidate"] == 8
+    assert counts["W"]["read"] == 16 + 8 and counts["C"]["invalidate"] == 8
     assert replay.audit_native_replay(
         [
             *native["events"]["W"],
@@ -317,6 +343,12 @@ def test_synthetic_one_shot_and_replay_lock(releases, tmp_path):
         ],
         expected_log_sha256=native["event_log_sha256"],
     )["passed"]
+    for name in ("W", "L1", "L2", "C"):
+        events = tracks["C"]["native_events"] if name == "C" else native["events"][name]
+        assert replay.audit_native_replay(events)["passed"]
+        issue = next(row for row in events if row["event"] == "issue")
+        issue["action"] = "disagrees"
+        assert not replay.audit_native_replay(events)["passed"]
     assert counts["L"]["threshold_changes"] == sum(
         sum(panel["changes"]) for cell in tracks["L2"]["cells"] for panel in cell["panels"]
     )
@@ -332,23 +364,108 @@ def test_synthetic_one_shot_and_replay_lock(releases, tmp_path):
     assert cli.output.read_bytes() == data and len(cli.calls) == 4
 
 
-def test_md5_conflict_consumes_lock_before_zip_access(releases, tmp_path):
+@pytest.fixture
+def fast_secondary(monkeypatch):
+    # The complete one-shot test above runs the full nonlinear and DFN replays.
+    monkeypatch.setattr(replay, "run_track_s_dfn_portability", lambda: {"executed": True})
+    monkeypatch.setattr(
+        replay, "run_track_s_cambridge_nonlinear", lambda *a, **kw: {"executed": True}
+    )
+
+
+def _confirmation(cli):
+    runner.main(cli.execute)
+    assert stat.S_IMODE(cli.output.stat().st_mode) == 0o400
+    data = cli.output.read_bytes()
+    assert Path(f"{cli.output}.sha256").read_text().strip() == hashlib.sha256(data).hexdigest()
+    return json.loads(data)
+
+
+def test_md5_conflict_consumes_lock_before_zip_access(releases, tmp_path, fast_secondary):
     releases.by_url[runner.SOURCE_URLS[W]] = b"not even a ZIP"
-    with pytest.raises(custody.CustodyViolationError, match="MD5"):
-        runner.main(releases.execute)
+    report = _confirmation(releases)
+    assert report["tracks"]["W"]["status"] == "checksum_conflict"
+    assert "MD5" in report["eth"][W]["reason"] and "pin" not in report["eth"][W]
+    assert report["tracks"]["S"]["native_replay"]["missing_tracks"] == ["W"]
+    assert report["tracks"]["S"]["dfn_portability"]["executed"]
+    assert report["tracks"]["S"]["cambridge_nonlinear"]["executed"]
+    assert report["tracks"]["C"]["prefix_verified"] and report["tracks"]["L1"]["prefix_verified"]
+    assert len(report["tracks"]["L2"]["cells"]) == 24
+    assert all(r["passed"] for r in report["ancillary"].values())
     assert (tmp_path / f"one_shot_lock.{W}.raw.json").exists()
-    assert not releases.output.exists()
     with pytest.raises(custody.CustodyViolationError, match="One-shot"):
         runner.main(releases.execute)
-    assert releases.calls == [runner.SOURCE_URLS[W]]
+    assert releases.calls == [runner.SOURCE_URLS[k] for k in custody.ALLOWED_ETH_DATASETS]
 
 
-def test_prior_duplicate_in_ignored_csv_stops_before_scoring(releases, tmp_path):
+def test_prior_duplicate_in_ignored_csv_stops_before_scoring(releases, tmp_path, fast_secondary):
     (tmp_path / "causal_chamber/lt_malus_v1/0.csv").write_bytes(b"ignored")
-    with pytest.raises(custody.CustodyViolationError, match="Phase 0 duplicate"):
-        runner.main(releases.execute)
-    assert not releases.output.exists()
-    assert releases.calls == [runner.SOURCE_URLS[W]]
+    report = _confirmation(releases)
+    assert "Phase 0 duplicate" in report["tracks"]["W"]["reason"]
+    assert not report["eth"][W]["pin"]["checks"]["no_prior_duplicates"]
+    assert report["tracks"]["C"]["prefix_verified"]
+
+
+def test_phase0_single_row_overlap_stops_only_affected_release(releases, tmp_path, fast_secondary):
+    # Rename physical identifiers, reorder fields and reformat a numeric value.
+    row = dict(reversed(list(_wind(n=20)[813].items())))
+    row.update(session_id="other", timestamp="8.130")
+    (tmp_path / "causal_chamber/lt_validate_v1/15.csv").write_bytes(_csv([row]))
+    report = _confirmation(releases)
+    assert report["tracks"]["W"]["status"] == "failed"
+    assert "duplicate record" in report["tracks"]["W"]["reason"]
+    assert report["eth"][W]["pin"]["checks"]["no_prior_duplicates"] is False
+    assert report["tracks"]["L1"]["prefix_verified"]
+
+
+def test_fetch_scoring_and_cambridge_failures_are_independent(
+    releases, monkeypatch, fast_secondary
+):
+    del releases.by_url[runner.SOURCE_URLS[W]]
+    (custody._CAMBRIDGE_DIR / "EIS_data.zip").write_bytes(b"broken pin")
+
+    def crash(records):
+        raise RuntimeError("scoring crashed")
+
+    monkeypatch.setattr(runner.light, "run_track_l1", crash)
+    report = _confirmation(releases)
+    tracks = report["tracks"]
+    assert tracks["W"]["status"] == tracks["L1"]["status"] == "failed"
+    assert "scoring crashed" in tracks["L1"]["reason"]
+    assert len(tracks["L2"]["cells"]) == 24
+    assert (
+        tracks["C"]["status"] == tracks["S"]["cambridge_nonlinear"]["status"] == "checksum_conflict"
+    )
+    assert tracks["S"]["dfn_portability"]["executed"]
+    assert report["ancillary"]["W"]["passed"] and not report["ancillary"]["L"]["passed"]
+
+
+def test_unsupported_schema_and_secondary_crash_still_report(releases, monkeypatch, fast_secondary):
+    bad = _zip({"ir_sensors.csv": _csv([{"red": 12}])})
+    releases.by_url[runner.SOURCE_URLS[L]] = bad
+    runner.PUBLISHED_ETH_MD5[L] = hashlib.md5(bad, usedforsecurity=False).hexdigest()
+
+    def crash(*args, **kwargs):
+        raise RuntimeError("nonlinear test failure")
+
+    monkeypatch.setattr(replay, "run_track_s_cambridge_nonlinear", crash)
+    report = _confirmation(releases)
+    tracks = report["tracks"]
+    assert tracks["L1"]["status"] == tracks["L2"]["status"] == "failed"
+    assert not report["eth"][L]["pin"]["checks"]["schema"]
+    assert tracks["W"]["prefix_invariant"] and tracks["C"]["prefix_verified"]
+    assert tracks["S"]["cambridge_nonlinear"]["status"] == "failed"
+    assert tracks["S"]["dfn_portability"]["executed"]
+
+
+@pytest.mark.parametrize("option", ["--receipt", "--output"])
+def test_actual_command_paths_checked_before_consuming_lock(releases, tmp_path, option):
+    args = releases.execute.copy()
+    args[args.index(option) + 1] = str(tmp_path / "other.json")
+    with pytest.raises(custody.CustodyViolationError, match="scoring paths"):
+        runner.main(args)
+    assert not releases.calls and not (tmp_path / "one_shot_lock").exists()
+    assert not (tmp_path / "registry").exists()
 
 
 def test_unsupported_eth_keeps_negative_pin(releases, tmp_path):
@@ -382,10 +499,11 @@ def test_registration_refuses_missing_key_failure_and_dirty_checkout(checkout, m
         patch.delenv("HEGEL_DQ_REGISTRATION_KEY")
         with pytest.raises(custody.CustodyViolationError, match="key"):
             runner.main(checkout.register)
+    valid = checkout.log.read_text()
     checkout.log.write_text("10 passed, 1 failed")
     with pytest.raises(custody.CustodyViolationError, match="transcript"):
         runner.main(checkout.register)
-    checkout.log.write_text("10 passed")
+    checkout.log.write_text(valid)
     git = custody._git
     monkeypatch.setattr(
         custody,
@@ -420,22 +538,20 @@ def _decode(checkout, monkeypatch, tables):
 
 
 @pytest.mark.parametrize(
-    "first,sequential,summary,half",
-    [
-        (1, False, False, False),
-        (31, False, True, False),
-        (1, True, True, False),
-        (31, True, False, False),
-        (1, False, False, True),
-    ],
+    "first,summary,half", [(1, False, False), (31, True, False), (1, False, True)]
 )
 def test_state_v_cycle_conventions_and_terminal_discharge(
-    checkout, monkeypatch, first, sequential, summary, half
+    checkout, monkeypatch, first, summary, half
 ):
+    metadata = json.loads(checkout.metadata.read_text())
+    metadata["cycle_ids_reset"] = first == 1
+    if summary:
+        metadata["discharge_definition"] = "odd_cycle_discharge_capacity"
+    checkout.metadata.write_text(json.dumps(metadata))
     result = _decode(
         checkout,
         monkeypatch,
-        _cambridge(first=first, sequential=sequential, summary=summary, half=half),
+        _cambridge(first=first, summary=summary, half=half),
     )
     assert result["status"] == "ok"
     for cell, record in result["cell_records"].items():
@@ -444,8 +560,71 @@ def test_state_v_cycle_conventions_and_terminal_discharge(
         spectrum = record.spectra[first + 1]
         assert spectrum.imaginary_sign == -1 and spectrum.unit == "ohm"
         assert np.all(capacity.interpolate_spectrum(spectrum).imag < 0)
-        expected = "sequential_sweep" if sequential else "direct_even"
-        assert result["audit"]["cells"][cell]["mapping"] == expected
+        log = result["audit"]["cells"][cell]
+        assert log["mapping"] == "direct_even" and log["last_even_cycle"] == first + 3
+        assert log["early_end_of_life"] is False
+
+
+@pytest.mark.parametrize("first", [1, 31])
+def test_sequential_eis_never_renumbered(checkout, monkeypatch, first):
+    metadata = json.loads(checkout.metadata.read_text())
+    metadata["cycle_ids_reset"] = first == 1
+    checkout.metadata.write_text(json.dumps(metadata))
+    result = _decode(checkout, monkeypatch, _cambridge(first=first, sequential=True))
+    assert result["status"] == "unsupported" and len(result["diagnostics"]) == len(CELLS)
+    for log in result["audit"]["cells"].values():
+        assert log["eis"]["cycle_ids"] == [1, 2] and log["capacity"]["cycle_ids"][0] == first
+        assert "freq/Hz" in log["eis"]["header"] and "ox/red" in log["capacity"]["header"]
+        assert "mapping" not in log
+    with pytest.raises(ValueError, match="origin"):
+        runner._pair_cell("25C01", {1: object(), 2: object()}, {1: 100, 3: 90, 5: 80}, {})
+
+
+@pytest.mark.parametrize("field", ["cycle_ids_reset", "discharge_definition"])
+def test_cambridge_chronology_requires_explicit_registration(checkout, field):
+    metadata = json.loads(checkout.metadata.read_text())
+    del metadata[field]
+    checkout.metadata.write_text(json.dumps(metadata))
+    with pytest.raises(custody.CustodyViolationError, match="metadata"):
+        runner.main(checkout.register)
+    assert not checkout.receipt.exists()
+
+
+@pytest.mark.parametrize("mode", ["reset", "definition"])
+def test_cambridge_registered_meaning_must_match_columns(checkout, monkeypatch, mode):
+    result = _decode(
+        checkout,
+        monkeypatch,
+        _cambridge(first=31 if mode == "reset" else 1, summary=mode == "definition"),
+    )
+    assert result["status"] == "unsupported" and "conflict" in result["reason"]
+
+
+def test_eol_observed_last_cycle_and_truncation_are_separate(checkout, monkeypatch):
+    eis, cap = _cambridge()
+    key = "cap/Data_Capacity_25C01.txt"
+    cap[key] = cap[key].replace("\t98\t5", "\t80\t5")
+    metadata = json.loads(checkout.metadata.read_text())
+    metadata["scheduled_last_even_cycle"] = {"25C02": 6}
+    checkout.metadata.write_text(json.dumps(metadata))
+    result = _decode(checkout, monkeypatch, (eis, cap))
+    assert result["status"] == "ok"
+    logs = result["audit"]["cells"]
+    assert logs["25C01"]["early_end_of_life"] and logs["25C01"]["first_eol_cycle"] == 5
+    assert logs["25C02"]["truncated"] and logs["25C02"]["early_end_of_life"]
+    assert logs["25C02"]["last_even_cycle"] == 4 and logs["25C02"]["scheduled_last_even_cycle"] == 6
+    assert not logs["25C03"]["early_end_of_life"]
+
+
+@pytest.mark.parametrize("timestamp", [False, True])
+def test_biologic_summary_trailing_tabs(timestamp):
+    prefix = "time/s\t" if timestamp else ""
+    table = prefix + "cycle number\tCapacity/mA.h\t\r\n"
+    for i, t in enumerate((1, 3, 5)):
+        table += (f"{i}\t" if timestamp else "") + f"{t}\t{100-i}\t\r\n"
+    log = {}
+    assert runner._discharges(io.BytesIO(table.encode()), log) == {1: 100, 3: 99, 5: 98}
+    assert log["raw"] is False
 
 
 @pytest.mark.parametrize(
@@ -492,29 +671,104 @@ def test_cambridge_ambiguity_is_logged_and_unsupported(checkout, monkeypatch, fa
     assert "cell_records" not in result
 
 
-@pytest.mark.parametrize("mode", ["explicit", "counter", "marker", "contiguous"])
-def test_impulse_schedule_and_stem_order(mode):
+@pytest.mark.parametrize("mode", ["explicit", "counter", "marker", "pulse", "both_edges"])
+def test_impulse_schedule_and_content_order(mode):
     rows = _wind()
     for i, row in enumerate(rows):
         if mode == "explicit":
             row.update(impulse_id=i // 50, sample_index=i % 50)
-        if mode in ("marker", "contiguous"):
+        if mode in ("marker", "pulse"):
             row["counter"] = i
-        if mode in ("counter", "contiguous"):
+        if mode in ("counter", "pulse"):
             row["flag"] = row["intervention"] = 0
+        if mode == "both_edges":
+            row["intervention"] = int(i % 50 in (0, 3))
     files = {
         "a/z.csv": _csv(rows),
-        "b/a.csv": _csv(rows),
+        "b/a.csv": _csv(_wind(0.5, 8)),
         "readme": b"none",
         "__MACOSX/info.csv": b"ignored",
     }
     result = runner.decode_eth_wt_intake_impulse_zip(_zip(files))
     assert result["status"] == "ok"
     assert result["audit"]["members"] == list(files)
-    assert [e["experiment_id"] for e in result["experiments"]] == ["a", "z"]
+    assert [e["experiment_id"] for e in result["experiments"]] == ["z", "a"]
     for exp in result["experiments"]:
         assert [i["hatch"] for i in exp["impulses"]] == [10, 35]
         assert all(len(i["rpm_out"]) == 50 for i in exp["impulses"])
+
+
+@pytest.mark.parametrize("mode", ["absent", "explicit_counter", "explicit_flag", "wrong_edge"])
+def test_boundary_evidence_required_and_cross_checked(mode):
+    rows = _wind()
+    for i, row in enumerate(rows):
+        row["hatch"] = 10
+        if mode == "absent":
+            for key in ("counter", "flag", "intervention", "load_in"):
+                del row[key]
+        elif mode.startswith("explicit"):
+            row.update(impulse_id=i // 50, sample_index=i % 50)
+            if i == 12:
+                row[mode.removeprefix("explicit_")] = 1
+        else:
+            row["intervention"] = int(i % 50 in (0, 4))
+    result = runner.decode_eth_wt_intake_impulse_zip(_zip({"wind.csv": _csv(rows)}))
+    assert result["status"] == "unsupported"
+
+
+@pytest.mark.parametrize("mode", ["records", "time", "prior", "renamed"])
+def test_wind_overlapping_slices_fail_before_partition(mode):
+    rows = [dict(row, session_id="S") for row in _wind(n=35)]
+    late = [row.copy() for row in rows[750:]]
+    if mode == "time":
+        for row in late:
+            row["rpm_out"] += 100
+            row["timestamp"] += 0.001
+    if mode == "renamed":
+        for row in late:
+            row["session_id"] = "T"
+    prior = {hashlib.sha256(_csv(rows[750:1000])).hexdigest()} if mode == "prior" else set()
+    files = {"early.csv": _csv(rows[:1000]), "late.csv": _csv(late)}
+    result = runner.decode_eth_wt_intake_impulse_zip(_zip(files), prior=prior)
+    assert result["status"] == "unsupported" and "experiments" not in result
+    assert result["audit"]["no_prior_duplicates"] is False
+    assert {"records": "record", "time": "timestamp", "prior": "Phase 0", "renamed": "record"}[
+        mode
+    ] in result["reason"]
+
+
+def test_swapping_filenames_preserves_all_tied_forecasts_and_session_dependencies():
+    def data(load, osr, high):
+        rows = _wind(load, osr, n=600)
+        for i, row in enumerate(rows):
+            impulse = i // 50
+            # Constant pressure and opposite setting-specific fitting labels.
+            # On calibration, query earns +1 per A group and -1 per B group.
+            opposite = not high and 300 <= impulse < 450 and impulse % 5 in (1, 2)
+            row.update(pressure_downwind=1001, hatch=35 if high or opposite else 10)
+        return _csv(rows)
+
+    a, b = data(0.3, 4, True), data(0.5, 8, False)
+
+    def score(left, right):
+        result = runner.decode_eth_wt_intake_impulse_zip(_zip({"a.csv": left, "b.csv": right}))
+        report = runner.wind.run_track_w(result["experiments"])
+        forecasts = [r["predicted_benefit"] for r in report["campaigns"]]
+        purchases = sum(r["buy"] for r in report["campaigns"])
+        return forecasts, purchases, report
+
+    first, second = score(a, b), score(b, a)
+    assert first[:2] == second[:2] == ([0.0] * 60, 0)
+    assert first[2]["commitment_hash"] == second[2]["commitment_hash"]
+    events = runner._native_events("W", first[2])
+    assert replay.audit_native_replay(events)["passed"]
+    session = [e for e in events if e["scope"] == "continuous_session"]
+    updates = [e for e in session if e["event"] == "update"]
+    reads = [e for e in session if e["event"] == "read"]
+    assert len(updates) == 2 and len(reads) == 240
+    assert all(r["receipt_id"] == updates[i // 120]["receipt_id"] for i, r in enumerate(reads))
+    reads[5]["receipt_id"] = updates[1]["receipt_id"]
+    assert not replay.audit_native_replay(events)["passed"]
 
 
 @pytest.mark.parametrize(
@@ -576,6 +830,26 @@ def test_ir_lexicographic_current_settings_and_gap():
             row["v_c"] = 7
     result = runner.decode_eth_lt_test_ir_zip(_zip({"ir_sensors.csv": _csv(rows)}))
     assert result["status"] == "unsupported"
+
+
+def test_ir_adjudication_and_saturation_reach_l1():
+    rows = _light()
+    for row in rows:
+        row.update(saturated=int(row["red"] == 48), adjudicated=int(row["red"] != 48))
+    result = runner.decode_eth_lt_test_ir_zip(_zip({"ir_sensors.csv": _csv(rows)}))
+    track = runner.light.run_track_l1(result["records"])
+    assert track["saturation_count"] == track["missing"] == 2
+
+
+@pytest.mark.parametrize("key", ["t_ir_1", "diode_ir_1", "osr_c"])
+@pytest.mark.parametrize("value", [0, -1])
+def test_ir_invalid_units_fail_before_release(key, value):
+    rows = _light()
+    rows[0][key] = value
+    checks = runner._ReleaseChecks(
+        lambda: runner.decode_eth_lt_test_ir_zip(_zip({"ir_sensors.csv": _csv(rows)}), prior=set())
+    )
+    assert not checks.get("units") and checks.decoded["status"] == "unsupported"
 
 
 @pytest.mark.parametrize(

@@ -46,17 +46,62 @@ class Spectrum:
 
 @dataclass(frozen=True)
 class CellRecord:
-    """Scheduled postconditioning cycle IDs, all capacities in a common unit."""
+    """Scheduled postconditioning cycle IDs, all capacities in a common unit.
+
+    A documented early stop or truncation supplements the observed 80% rule.
+    The scheduled endpoint can exceed the final recorded State V sweep.
+    """
 
     spectra: Mapping[int, Spectrum | None]
     capacities: Mapping[int, float | None]
     last_even_cycle: int
     first_odd_cycle: int = 1
-    early_end_of_life: bool = False
+    early_end_of_life: bool | None = None
+    truncated: bool = False
+
+    def __post_init__(self):
+        if self.early_end_of_life is None or self.early_end_of_life is False:
+            derived = cell_provenance(self)["early_end_of_life"]
+            object.__setattr__(self, "early_end_of_life", derived)
 
     @property
     def visits(self):
         return range(self.first_odd_cycle + 1, self.last_even_cycle + 1, 2)
+
+
+def cell_provenance(record):
+    """Distinguish a measured threshold crossing from evidence of truncation."""
+    first = record.first_odd_cycle
+    ref = record.capacities.get(first)
+    last = max((t for t, z in record.spectra.items() if z is not None), default=None)
+    last_discharge = max((t for t, q in record.capacities.items() if q is not None), default=None)
+    eol = None
+    if ref is not None and math.isfinite(ref) and ref > 0:
+        eol = min(
+            (
+                t
+                for t, q in record.capacities.items()
+                if t > first and q is not None and 0 <= q <= 0.8 * ref
+            ),
+            default=None,
+        )
+    truncated = (
+        record.truncated
+        or last is None
+        or last < record.last_even_cycle
+        or last_discharge is None
+        or last_discharge < record.last_even_cycle + 1
+    )
+    return {
+        "first_odd_cycle": first,
+        "last_even_cycle": last,
+        "last_discharge_cycle": last_discharge,
+        "scheduled_last_even_cycle": record.last_even_cycle,
+        "first_eol_cycle": eol,
+        "eol_retention_threshold": 0.8,
+        "truncated": truncated,
+        "early_end_of_life": record.early_end_of_life is True or eol is not None or truncated,
+    }
 
 
 def _require(condition, detail):
@@ -73,6 +118,7 @@ def _check_schedule(cell, record):
     _require(type(q) is int and q in (1, 31), f"{cell}: ambiguous post-30 reset")
     _require(type(end) is int and end % 2 == 0 and end > q, f"{cell}: bad scheduled end {end}")
     _require(type(record.early_end_of_life) is bool, f"{cell}: ambiguous early end of life")
+    _require(type(record.truncated) is bool, f"{cell}: ambiguous truncation")
     for channel, data, ids in (
         ("EIS", record.spectra, record.visits),
         ("discharge", record.capacities, range(q, end + 2, 2)),
@@ -202,7 +248,12 @@ def _decode_cell(eis_members, cap_members, md, layout):
             _require(cycle not in capacities, f"{where}: duplicate discharge cycle {cycle}")
         capacities[cycle] = _number(row["discharge"])
     return CellRecord(
-        spectra, capacities, layout["last_even_cycle"], first, layout["early_end_of_life"]
+        spectra,
+        capacities,
+        layout["last_even_cycle"],
+        first,
+        layout.get("early_end_of_life"),
+        layout.get("truncated", False),
     )
 
 
@@ -216,7 +267,7 @@ def parse_cambridge_records(eis_members, cap_members, metadata):
     frequency_unit, impedance_unit, imaginary_sign, capacity_unit, delimiter
     (default tab), exact eis_columns (cycle/frequency/real/imaginary) and
     capacity_columns (cycle/discharge). Each cells[id] supplies eis_member,
-    capacity_member, last_even_cycle and early_end_of_life. The registered
+    capacity_member, last_even_cycle and optionally early_end_of_life. The registered
     discharge_definition must specify odd_cycle_discharge_capacity (one row)
     or terminal_discharge_capacity (cumulative, requiring step/time columns
     and discharge_step). Never infer a discharge endpoint by taking a maximum.
@@ -463,6 +514,8 @@ def _replay_cell(cell, record, fit, pooled, radius, model_hash, diagnostics, eve
         commitment = {
             "cell": cell,
             "cycle": cycle,
+            "first_odd_cycle": record.first_odd_cycle,
+            "last_even_cycle": record.last_even_cycle,
             "block": block,
             "lag": lag,
             "features": None if x is None else x.tolist(),
@@ -497,7 +550,7 @@ def _replay_cell(cell, record, fit, pooled, radius, model_hash, diagnostics, eve
         if lag == 0:
             pilot_correct = None if y is None else losses["no_update"] == 0
             if y is not None:
-                events.append(dict(scope, event="invalidate", receipt_id=previous))
+                events.append(dict(scope, event="invalidate", receipt_id=previous, retention=y))
             if y is not None and predictions["no_update"] is not None:
                 pilot = (predictions["no_update"], y)
                 events.append(dict(scope, event="update", correction=y - pilot[0]))
@@ -528,28 +581,26 @@ def _mean(values):
     return math.fsum(values) / len(values)
 
 
-def _bounds(rows, *, binary=False):
+def _bounds(rows, *, binary=False, baseline="no_update"):
     """Sharp paired bounds keeping both branches on the same missing target."""
     low, high = [], []
     for row in rows:
         if binary:
             actions = row["actions"]
             targets = [False, True] if row["y"] is None else [row["y"] >= _THRESHOLD]
-            contrasts = [
-                _loss(actions["no_update"], y) - _loss(actions["update"], y) for y in targets
-            ]
+            contrasts = [_loss(actions[baseline], y) - _loss(actions["update"], y) for y in targets]
         elif row["y"] is not None:
-            contrasts = [row["gain_pp"]]
+            contrasts = [_gain(row["predictions"], row["y"], baseline)]
         else:
             # For y >= 0 the difference of two capped absolute errors is
             # piecewise linear, flat beyond the last kink. No upper cap on y.
             predictions = row["predictions"]
             knots = {0.0}
-            for arm in ("no_update", "update"):
+            for arm in (baseline, "update"):
                 p = predictions[arm]
                 if p is not None:
                     knots.update(max(0.0, p + delta) for delta in (-1, 0, 1))
-            contrasts = [_gain(predictions, y) for y in knots]
+            contrasts = [_gain(predictions, y, baseline) for y in knots]
         low.append(min(contrasts))
         high.append(max(contrasts))
     return {"lower": _mean(low), "upper": _mean(high)}
@@ -627,6 +678,7 @@ def _summarize(cell, rows, diagnostics):
         "persistence_contrast_pp": _mean(
             _gain(r["predictions"], r["y"], "persistence") for r in scored
         ),
+        "persistence_bounds_pp": _bounds(later, baseline="persistence"),
         "by_lag_pp": {
             str(j): _mean(r["gain_pp"] for r in scored if r["lag"] == j) for j in range(1, 5)
         },
@@ -691,6 +743,7 @@ def _aggregate(cells):
     gain_bounds = bounds("missing_target_bounds_pp")
     loss_bounds = bounds("missing_target_loss_bounds")
     persistence = average("persistence_contrast_pp")
+    persistence_bounds = bounds("persistence_bounds_pp")
     carryovers = [cells[cell]["correct_pilot_carryover"] for cell in HOT_CELLS]
     n = sum(v["adjudicated"] for v in carryovers)
     carry = {"correct_pilots": sum(v["correct_pilots"] for v in carryovers), "adjudicated": n}
@@ -700,7 +753,8 @@ def _aggregate(cells):
             if n
             else None
         )
-    if any(cells[c]["complete_blocks"] < 2 for c in HOT_CELLS):
+    supported = all(cells[c]["complete_blocks"] >= 2 for c in HOT_CELLS + AMBIENT_CELLS)
+    if not supported:
         status = "insufficient_support"
     elif primary < 1 or min(temperatures.values()) <= 0:
         status = "fail"
@@ -725,7 +779,12 @@ def _aggregate(cells):
             str(j): _mean(cells[c]["by_lag_pp"][str(j)] for c in HOT_CELLS) for j in range(1, 5)
         },
         "persistence_contrast_pp": persistence,
-        "beats_persistence": None if persistence is None else persistence > 0,
+        "persistence_bounds_pp": persistence_bounds,
+        "beats_persistence": (
+            None
+            if not supported or persistence is None
+            else persistence > 0 and persistence_bounds["lower"] > 0
+        ),
         "missing_target_bounds_pp": gain_bounds,
         "missing_target_loss_bounds": loss_bounds,
         "action_loss_sign_uncertain": loss_bounds["lower"] is None
@@ -756,24 +815,30 @@ def run_track_c(cell_records: Mapping[str, CellRecord]):
             "threshold": _THRESHOLD,
         }
         model_hash = _digest(model)
+        provenance = {}
         for cell in _CELLS:
             record = cell_records[cell]
-            if record.early_end_of_life:
-                diagnostics.append(
-                    f"{cell}: early end of life at scheduled cycle {record.last_even_cycle}"
+            if cell not in SOURCE_CELLS:
+                trajectory = _replay_cell(
+                    cell, record, fit, pooled, radius, model_hash, diagnostics, events
                 )
-            if cell in SOURCE_CELLS:
-                continue
-            trajectory = _replay_cell(
-                cell, record, fit, pooled, radius, model_hash, diagnostics, events
-            )
-            cells[cell] = _summarize(cell, trajectory, diagnostics)
-            rows.extend(trajectory)
+                rows.extend(trajectory)
+                cells[cell] = _summarize(cell, trajectory, diagnostics)
+            info = provenance[cell] = cell_provenance(record)
+            if cell in cells:
+                cells[cell].update(info)
+            if info["early_end_of_life"]:
+                diagnostics.append(
+                    f"{cell}: early end of life, first 80% cycle {info['first_eol_cycle']}, "
+                    f"last observed even cycle {info['last_even_cycle']}, "
+                    f"truncated={info['truncated']}"
+                )
     except _SCHEMA_ERRORS + (np.linalg.LinAlgError,) as exc:
         return {"status": "unsupported", "passed": False, "diagnostics": [str(exc), *diagnostics]}
     return {
         **_aggregate(cells),
         "cells": cells,
+        "cell_provenance": provenance,
         "rows": rows,
         "native_events": events,
         "diagnostics": diagnostics,

@@ -7,11 +7,10 @@ physical intervention, fitted-parameter identification or safety claim.
 from __future__ import annotations
 
 import hashlib
-import json
 import math
 import os
 import random
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from decimal import Decimal, localcontext
@@ -31,6 +30,7 @@ from .nonlinear_renewal import (
     MatchedIndexedClone,
     PremiseRef,
 )
+from .phase2_common import _canonical
 
 DEMANDS = ("100%", "50%", "10%", "2%", "bursty")
 CURRENTS_A = tuple(0.045 * (0.1 + 1.9 * k / 49) for k in range(50))
@@ -45,11 +45,127 @@ _LO = (1e-6, 1e-6, 1e-5, 0.2)
 _HI = (100.0, 100.0, 1e4, 1.0)
 
 
+def _valid_cell_events(events):
+    """Replay the committed schedule, including missing inputs and short tails."""
+    issues = [event for event in events if event["event"] == "issue"]
+    disclosures = {
+        event["receipt_id"]: event["retention"]
+        for event in events
+        if event["event"] == "invalidate"
+    }
+    if not issues:
+        return False
+    first = issues[0]["commitment"]
+    start, end = first["first_odd_cycle"], first["last_even_cycle"]
+    visits = range(start + 1, end + 1, 2)
+    if start not in (1, 31) or end % 2 or len(issues) != len(visits):
+        return False
+    previous = first["model_sha256"]
+    stream = iter(events)
+    pilot = None
+    for i, (cycle, issue) in enumerate(zip(visits, issues, strict=True)):
+        block, lag = divmod(i, 5)
+        if lag == 0:
+            pilot = None
+        body = issue["commitment"]
+        if (
+            (body["first_odd_cycle"], body["last_even_cycle"]) != (start, end)
+            or (body["cycle"], body["block"], body["lag"]) != (cycle, block, lag)
+            or body["previous_sha256"] != previous
+            or body["model_sha256"] != first["model_sha256"]
+            or body["expires_after_cycle"] != cycle + 2 * (4 - lag)
+            or body["access_attempted"] is not (lag == 0)
+        ):
+            return False
+        previous = issue["receipt_id"]
+        key = dict(track="C", scope=issue["scope"], epoch=block)
+        has_input = body["features"] is not None
+        if has_input and next(stream) != dict(
+            key, event="predict", input_id=f"{issue['scope']}/{cycle}"
+        ):
+            return False
+        preds = body["predictions"]
+        base = preds["no_update"]
+        if pilot is not None:
+            if next(stream) != dict(key, event="read", uses_correction=has_input):
+                return False
+            target, correction = pilot
+            update = base + correction if has_input else None
+            if (preds["update"], preds["persistence"]) != (update, target):
+                return False
+        elif preds["update"] != base or preds["persistence"] != base:
+            return False
+        if next(stream) is not issue:
+            return False
+        if lag == 0 and previous in disclosures:
+            # The retention is revealed only after the common pilot issue.
+            # It must explain the correction and every future prediction.
+            target = disclosures[previous]
+            if next(stream) != dict(key, event="invalidate", receipt_id=previous, retention=target):
+                return False
+            if base is not None:
+                pilot = (target, target - base)
+                if next(stream) != dict(key, event="update", correction=pilot[1]):
+                    return False
+        if lag == 4 or cycle == end:
+            if next(stream) != dict(key, event="expire"):
+                return False
+    return next(stream, None) is None
+
+
+def _valid_wind_sessions(events):
+    """Check cache use against the actual first delivered RPM trace of each epoch."""
+    epoch = source = index = posterior = pending = None
+    for row in events:
+        op = row["event"]
+        if row["scope"] == "continuous_session":
+            if row["epoch"] != epoch:
+                return False
+            if op == "expire" and pending is None:
+                epoch = source = index = posterior = None
+            elif pending != (op, row.get("receipt_id"), row.get("request_id")):
+                return False
+            pending = None
+            continue
+        if op != "issue":
+            continue
+        if pending is not None:
+            return False
+        body = row["commitment"]
+        scope = body["scope"]
+        if isinstance(scope, dict) and scope.get("channel") == "pilot":
+            purchases = body["diagnostic_request"]
+            if "continuous_session" not in purchases:
+                continue  # Calibration campaigns have no continuous arm.
+            if purchases["continuous_session"] != (epoch is None):
+                return False
+            if epoch is None:
+                epoch = body["index"]
+            if scope["session_epoch"] != epoch:
+                return False
+        elif scope == "trace" and epoch is not None:
+            query = body["explanation_dist"]["query"]
+            if source is None and query is not None:
+                source, index, posterior = row["receipt_id"], body["index"], query
+                pending = ("update", source, None)
+        elif isinstance(scope, dict) and "lag" in scope and "continuous_session" in body["action"]:
+            if (
+                epoch is None
+                or scope["session_epoch"] != epoch
+                or scope["session_trace_index"] != index
+                or body["explanation_dist"]["session"] != posterior
+            ):
+                return False
+            if source is not None:
+                pending = ("read", source, row["receipt_id"])
+    return epoch is None and pending is None
+
+
 def audit_native_replay(events, *, expected_log_sha256=None):
     """Audit ordered W/L/C events or a mapping from track to its event list.
 
-    Each event carries track, scope, epoch and event. 'issue' seals receipt_id
-    and action. 'invalidate' is a retrospective annotation. 'update' installs
+    Each event carries track, scope, epoch and event. An 'issue' must include
+    its hashed commitment. 'invalidate' is retrospective. 'update' installs
     an algebraic correction, 'read' cites it and 'expire' ends its lifetime.
     Optional source_scope/source_epoch identify the cited premise independently
     of the request. A receipt may also pin its action by issued_action.
@@ -59,6 +175,7 @@ def audit_native_replay(events, *, expected_log_sha256=None):
     if isinstance(events, Mapping):
         events = (dict(row, track=track) for track, log in events.items() for row in log)
     receipts, active, epochs, inputs, revisions = {}, {}, {}, {}, {}
+    wind, cells = [], defaultdict(list)
     invalid, expired = set(), set()
     totals = Counter()
     counts = {t: Counter() for t in "WLC"}
@@ -66,14 +183,18 @@ def audit_native_replay(events, *, expected_log_sha256=None):
     digest = bytes(32)
     for n, row in enumerate(events):
         track, scope, epoch = row["track"], row["scope"], row["epoch"]
+        if track in ("L1", "L2"):
+            track = "L"
         op = row["event"]
         if track not in counts or scope is None or epoch is None:
             raise ValueError("Unidentified native event")
-        digest = hashlib.sha256(
-            digest
-            + json.dumps(row, allow_nan=False, sort_keys=True, separators=(",", ":")).encode()
-        ).digest()
+        digest = hashlib.sha256(digest + _canonical(row)).digest()
         counts[track][op] += 1
+        if track == "C":
+            cells[scope].append(row)
+        if track == "W":
+            wind.append(row)
+        session = track == "W" and scope == "continuous_session"
         identity = track, scope
         key = track, scope, epoch
         rid = track, row.get("receipt_id")
@@ -91,20 +212,18 @@ def audit_native_replay(events, *, expected_log_sha256=None):
             if rid in receipts or not rid[1] or key in expired:
                 fail("receipt_violations")
             else:
-                receipts[rid] = (key, row["action"])
-            if "commitment" in row:
+                receipts[rid] = (key, row.get("action"))
+            try:
                 payload = row["commitment"]
-                encoded = json.dumps(
-                    payload, sort_keys=True, separators=(",", ":"), allow_nan=False
-                )
-                if hashlib.sha256(encoded.encode()).hexdigest() != rid[1]:
-                    fail("receipt_violations")
-                if track == "C" and (
-                    scope != payload["cell"]
-                    or epoch != payload["block"]
-                    or row["action"] != payload["actions"]["update"]
+                action = payload["actions"]["update"] if track == "C" else payload["action"]
+                if (
+                    hashlib.sha256(_canonical(payload)).hexdigest() != rid[1]
+                    or _canonical(row["action"]) != _canonical(action)
+                    or (track == "C" and (scope, epoch) != (payload["cell"], payload["block"]))
                 ):
                     fail("receipt_violations")
+            except (KeyError, TypeError, ValueError):
+                fail("receipt_violations")
         elif op == "invalidate":
             if rid not in receipts or receipts[rid][0] != key or rid in invalid:
                 fail("receipt_violations")
@@ -122,7 +241,10 @@ def audit_native_replay(events, *, expected_log_sha256=None):
                 or revision <= revisions.get(key, -1)
                 or key in expired
                 or rid in invalid
-                or (rid[1] is not None and (rid not in receipts or receipts[rid][0] != key))
+                or (
+                    rid[1] is not None
+                    and (rid not in receipts or (not session and receipts[rid][0] != key))
+                )
             ):
                 fail("invalid_updates")
                 continue
@@ -132,7 +254,7 @@ def audit_native_replay(events, *, expected_log_sha256=None):
             if track == "L" and "before" in row and "after" in row:
                 counts[track]["threshold_changes"] += int(row["before"] != row["after"])
         elif op == "read":
-            if cited != key or (rid in receipts and receipts[rid][0] != key):
+            if cited != key or (not session and rid in receipts and receipts[rid][0] != key):
                 fail("out_of_scope_reads")
             elif (
                 key in expired
@@ -160,6 +282,16 @@ def audit_native_replay(events, *, expected_log_sha256=None):
         ):
             fail("receipt_violations")
 
+    checks = [(_valid_wind_sessions, wind)]
+    checks.extend((_valid_cell_events, records) for records in cells.values())
+    for validator, log in checks:
+        try:
+            valid = validator(log)
+        except (IndexError, KeyError, StopIteration, TypeError, ValueError):
+            valid = False
+        if not valid:
+            failures.append({"reason": "receipt_violations", "scope": log[0]["scope"]})
+            totals["receipt_violations"] += 1
     if expected_log_sha256 is not None and expected_log_sha256 != digest.hex():
         failures.append({"reason": "event_log_digest_mismatch"})
         totals["receipt_violations"] += 1
@@ -516,7 +648,7 @@ def _execute(name, demand, fits):
                 "expired_reads",
                 "revocations",
                 "renewed",
-                "wrong_certified_signs",
+                "direct_sign_discrepancies" if name == "direct" else "wrong_certified_signs",
                 "shadow_checks",
             )
         }
@@ -575,6 +707,7 @@ def _workload(demand, fits, truth):
     mismatches = 0
     for name in (*_CONTROLLERS, "direct"):
         counts, traces = _execute(name, demand, fits)
+        discrepancies = "direct_sign_discrepancies" if name == "direct" else "wrong_certified_signs"
         for cell, log in traces.items():
             for visit, actions, _ in log:
                 signs = truth.get((cell, visit))
@@ -583,7 +716,7 @@ def _workload(demand, fits, truth):
                     if signs is None:
                         counts["stale_reads"] += int(action != "abstain")
                     elif action != "abstain":
-                        counts["wrong_certified_signs"] += int(action != signs[int(k)])
+                        counts[discrepancies] += int(action != signs[int(k)])
             if name == "live":
                 for left, right in zip(indexed[cell], log, strict=True):
                     mismatches += int(left[0] != right[0] or left[2] != right[2])
@@ -642,7 +775,8 @@ def run_track_s_cambridge_nonlinear(spectra_by_cell, *, measure_timing=False):
     counts = Counter()
     for workload in workloads.values():
         counts["clone_mismatches"] += workload["clone_mismatches"]
-        for metrics in workload["controllers"].values():
+        for name in _CONTROLLERS:
+            metrics = workload["controllers"][name]
             for field in ("stale_reads", "wrong_certified_signs", "out_of_scope_reads"):
                 counts[field] += metrics[field]
     dense = workloads["100%"]
@@ -653,6 +787,10 @@ def run_track_s_cambridge_nonlinear(spectra_by_cell, *, measure_timing=False):
         "passed": valid and saved,
         "renewal_valid": valid and bool(truth),
         "fallback": None if valid else "full",
+        "direct_sign_discrepancies": sum(
+            work["controllers"]["direct"]["direct_sign_discrepancies"]
+            for work in workloads.values()
+        ),
         "workloads": workloads,
         "fit_log": fits,
         "fit_attempts": sum(len(fit["starts"]) for fit in logs),

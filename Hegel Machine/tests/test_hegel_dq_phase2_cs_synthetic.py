@@ -10,6 +10,7 @@ import math
 import sys
 import zipfile
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import numpy as np
@@ -192,6 +193,52 @@ def test_c_missing_pairs_bounds_and_anchor_reset():
         assert binary["lower"] - 1e-12 <= diff <= binary["upper"] + 1e-12
     for needle in ("absent spectrum", "incomplete", "missing", "early end of life"):
         assert any(needle in entry for entry in result["diagnostics"])
+    assert s.audit_native_replay(result["native_events"])["passed"]
+
+
+def test_c_ambient_controls_require_two_complete_blocks():
+    records = _cells(10)
+    records["25C05"] = _cells(5)["25C05"]
+    result = c.run_track_c(records)
+    assert not result["ambient_support"] and not result["passed"]
+    assert result["status"] == "insufficient_support"
+
+
+def test_c_adverse_missing_targets_preclude_persistence_superiority():
+    records = _cells(15)
+    for cell in c.HOT_CELLS:
+        record = records[cell]
+        for cycle in list(record.visits)[-4:]:
+            del record.capacities[cycle + 1]
+            record.spectra[cycle] = record.spectra[2]
+    result = c.run_track_c(records)
+    assert result["persistence_contrast_pp"] == pytest.approx(1.99833, abs=1e-5)
+    assert result["persistence_bounds_pp"]["lower"] < 0
+    assert result["beats_persistence"] is False
+    for cell in c.HOT_CELLS:
+        record = records[cell]
+        for cycle in list(record.visits)[-4:]:
+            record.capacities[cycle + 1] = record.capacities[23]
+    adverse = c.run_track_c(records)
+    assert adverse["persistence_contrast_pp"] == pytest.approx(-1.33222, abs=1e-5)
+    assert result["persistence_bounds_pp"]["lower"] == pytest.approx(
+        adverse["persistence_contrast_pp"]
+    )
+
+
+def test_c_end_of_life_and_observed_endpoint_provenance():
+    records = _cells(15)
+    ref = records["35C01"].capacities[1]
+    records["35C01"].capacities[31] = 0.80 * ref
+    del records["25C05"].spectra[30]
+    result = c.run_track_c(records)
+    observed = result["cells"]["35C01"]
+    assert observed["early_end_of_life"] and observed["first_eol_cycle"] == 31
+    assert not observed["truncated"] and observed["last_even_cycle"] == 30
+    short = result["cell_provenance"]["25C05"]
+    assert short["truncated"] and short["first_eol_cycle"] is None
+    assert short["last_even_cycle"] == 28 and short["scheduled_last_even_cycle"] == 30
+    assert not result["cell_provenance"]["25C01"]["early_end_of_life"]
 
 
 def test_c_retention_threshold_strict_and_errors_capped():
@@ -240,6 +287,7 @@ def test_c_pure_decoder_filename_order_and_unreset_conditioning():
     assert a == b and a["status"] == "ok"
     for i, cell in enumerate(CELLS):
         assert a["cell_records"][cell].capacities[1] == 100 + i
+        assert a["cell_records"][cell].early_end_of_life  # Q3 <= 80% of Q0
     for layout in md["cells"].values():
         layout["last_even_cycle"] = 32
     md["cycle_ids_reset"] = False
@@ -295,10 +343,9 @@ def test_s_native_replay_expiry_siblings_revised_receipts():
     key = {"scope": "session", "epoch": 0}
     w = [dict(key, event=op) for op in ("update", "read", "expire")]
     light = [dict(key, event="update", before="defer", after="reject"), dict(key, event="forward")]
-    cap = [
-        dict(key, event="issue", receipt_id="one", action="accept"),
-        dict(key, event="invalidate", receipt_id="one", issued_action="accept"),
-    ]
+    records = _cells(1)
+    records["25C05"].spectra.clear()  # A missing pilot cannot install a correction.
+    cap = [r for r in c.run_track_c(records)["native_events"] if r["scope"] == "25C05"]
     result = s.audit_native_replay({"W": w, "L": light, "C": cap})
     assert result["passed"] and result["events_by_track"]["L"]["threshold_changes"] == 1
     assert result["scalar_updates"] == 2 and result["physical_solves_avoided"] == 0
@@ -311,6 +358,25 @@ def test_s_native_replay_expiry_siblings_revised_receipts():
     bad = s.audit_native_replay({"W": w, "L": light, "C": cap})
     assert not bad["passed"] and bad["receipt_violations"] > 0
     assert bad["out_of_scope_reads"] == 3 and bad["stale_reads"] == 1
+
+
+@pytest.mark.parametrize("tamper", ["action", "correction", "omitted_issue", "short_tail"])
+def test_s_rejects_tampered_c_replay_without_external_digest(tamper):
+    events = c.run_track_c(_cells(12))["native_events"]
+    assert s.audit_native_replay(events)["passed"]
+    issues = [e for e in events if e["event"] == "issue"]
+    if tamper == "action":
+        issues[1]["action"] = issues[1]["issued_action"] = "disagrees"
+    elif tamper == "correction":
+        for event in events:
+            if event["event"] == "update":
+                event["correction"] = 99
+    elif tamper == "omitted_issue":
+        events.remove(issues[1])
+    else:
+        events.remove(issues[-1])
+    result = s.audit_native_replay(events)
+    assert not result["passed"] and result["receipt_violations"]
 
 
 def _z(s0=0.03, r=0.18, tau=0.47, p=0.78):
@@ -371,6 +437,17 @@ def test_s_rotating_indices_and_bursts():
             assert s.demand_indices(demand, r) == tuple((17 * j + 7 * r) % 50 for j in range(n))
     with pytest.raises(ValueError):
         s.demand_indices("10%", -1)
+
+
+def test_s_direct_near_zero_disagreement_is_not_a_certificate_failure():
+    spectrum = _z(8.18665092233654, 0.19, 0.34, 0.76)
+    result = s.run_track_s_cambridge_nonlinear({"cell": [spectrum, spectrum]})
+    assert result["wrong_certified_signs"] == 0 and result["renewal_valid"]
+    assert result["direct_sign_discrepancies"] > 0
+    for work in result["workloads"].values():
+        direct = work["controllers"]["direct"]
+        assert "wrong_certified_signs" not in direct
+        assert direct["direct_sign_discrepancies"] > 0
 
 
 def test_s_mixed_signs_dynamic_anchors_costs_and_revocation(monkeypatch):
@@ -498,6 +575,14 @@ def test_s_native_pybamm_dfn_portability(monkeypatch):
 
 @pytest.fixture
 def registration(tmp_path, monkeypatch):
+    class RegistrationClock(datetime):
+        instant = datetime(2026, 12, 18, tzinfo=timezone.utc)
+
+        @classmethod
+        def now(cls, tz):
+            return cls.instant.astimezone(tz)
+
+    monkeypatch.setattr(custody, "datetime", RegistrationClock)
     # Raw fake bytes intentionally have no possible ZIP directory.
     pins = {}
     for name in custody.CAMBRIDGE_SHA256:
@@ -508,27 +593,42 @@ def registration(tmp_path, monkeypatch):
     monkeypatch.setattr(custody, "CAMBRIDGE_SHA256", pins)
     monkeypatch.setattr(custody, "_GRANTS", {})
     monkeypatch.setenv("HEGEL_DQ_REGISTRATION_KEY", "12" * 32)
+    monkeypatch.setenv("HEGEL_DQ_REGISTRY_ROOT", str(tmp_path / "registry"))
     monkeypatch.setattr(custody, "_environment_lock", lambda: {"python": "fixture"})
     # Use a synthetic checkout. Dirty-tree refusal is exercised separately.
     monkeypatch.setattr(custody, "_clean_commit", lambda root: "1" * 40)
     monkeypatch.setattr(custody, "_code_paths", lambda root: [root / "phase2_stub.py"])
+    monkeypatch.setattr(custody, "_git", lambda root, *args: custody._PROTOCOL)
     (tmp_path / "phase2_stub.py").write_text("pass")
-    protocol = tmp_path / "protocol.md"
+    protocol = tmp_path / custody._PROTOCOL
+    protocol.parent.mkdir(parents=True)
     protocol.write_text("synthetic protocol")
+    receipt = tmp_path / "registration.json"
     fields = dict(
         protocol_path=protocol,
         authors=["test lead"],
         custodian="test custodian",
         registry_id="synthetic",
         marquis2019_exposure="synthetic exposure declaration",
-        synthetic_test_output="3 passed in 0.5s",
-        scoring_command="score --once",
+        synthetic_test_output=(
+            "collected 120 items\n"
+            + "".join(f"Hegel Machine/tests/{name} {'.' * 40}\n" for name in custody._SUITES)
+            + "=== 120 passed in 0.5s ===\n"
+        ),
+        scoring_command=f'score --receipt "{receipt}" --output "{tmp_path / "confirmation.json"}"',
+        cambridge_metadata=dict(
+            provenance="synthetic",
+            state="V",
+            conditioning_cycles=30,
+            cycle_ids_reset=True,
+            discharge_definition="terminal_discharge_capacity",
+        ),
         eth_catalogue_revision="test-revision",
         source_urls={
             k: f"https://test.invalid/{k}" for k in (*pins, *custody.ALLOWED_ETH_DATASETS)
         },
     )
-    return tmp_path / "registration.json", tmp_path, fields
+    return receipt, tmp_path, fields
 
 
 def test_registration_missing_incomplete_and_unsigned(registration, monkeypatch):
@@ -548,6 +648,129 @@ def test_registration_missing_incomplete_and_unsigned(registration, monkeypatch)
     with pytest.raises(custody.CustodyViolationError, match="key"):
         custody.build_registration_receipt(path, root, **fields)
     assert not path.exists()
+
+
+def test_registration_rejects_partial_or_failed_transcripts(registration):
+    path, root, fields = registration
+    transcript = fields["synthetic_test_output"]
+    for invalid in (
+        "1 passed",
+        "120 passed",
+        transcript.replace("120", "99"),
+        transcript.replace("120 passed", "119 passed"),
+        transcript.replace("120 passed", "120 passed, 1 error"),
+        transcript.replace("120 passed", "1 failed, 120 passed"),
+        *(transcript.replace(name, "other.py") for name in custody._SUITES),
+    ):
+        with pytest.raises(custody.CustodyViolationError, match="transcript"):
+            custody.build_registration_receipt(
+                path, root, **dict(fields, synthetic_test_output=invalid)
+            )
+
+
+def test_registration_quiet_transcript_requires_command_and_complete_progress():
+    command = "+ /bin/pytest -W error -p no:cacheprovider " + " ".join(
+        f"'Hegel Machine/tests/{name}'" for name in custody._SUITES
+    )
+    progress = f"{'.' * 72} [ 60%]\n{'.' * 48}     [100%]\n120 passed in 3.00s"
+    custody._check_transcript(command + "\n" + progress)
+    for invalid in (
+        progress,
+        command + "\n" + progress[1:],
+        command.replace("wl_synthetic", "cs_synthetic") + "\n" + progress,
+    ):
+        with pytest.raises(custody.CustodyViolationError, match="transcript"):
+            custody._check_transcript(invalid)
+
+
+def test_registration_scoring_paths_checked_before_consumption(registration):
+    path, root, fields = registration
+    receipt = custody.build_registration_receipt(path, root, **fields)
+    command = fields["scoring_command"]
+    output = root / "confirmation.json"
+    for actual, target, expected in (
+        (root / "elsewhere", output, command),
+        (path, root / "wrong", command),
+        (path, output, command + " --repeat"),
+    ):
+        with pytest.raises(custody.CustodyViolationError, match="scoring paths|Scoring command"):
+            custody.issue_custodian_token(
+                actual,
+                root,
+                execute_one_shot=True,
+                expected_command=expected,
+                output_path=target,
+            )
+        assert not Path(receipt["one_shot_lock"]).exists()
+        assert not Path(receipt["registry_lock"]).exists()
+
+
+def test_registration_requires_tracked_protocol(registration, monkeypatch):
+    path, root, fields = registration
+    other = root / "protocol.md"
+    other.write_bytes(fields["protocol_path"].read_bytes())
+    with pytest.raises(custody.CustodyViolationError, match="protocol"):
+        custody.build_registration_receipt(path, root, **dict(fields, protocol_path=other))
+    monkeypatch.setattr(custody, "_git", lambda *args: "")
+    with pytest.raises(custody.CustodyViolationError, match="protocol"):
+        custody.build_registration_receipt(path, root, **fields)
+
+
+def test_registration_requires_chronology_metadata(registration):
+    path, root, fields = registration
+    for key in ("provenance", "cycle_ids_reset", "discharge_definition"):
+        metadata = fields["cambridge_metadata"].copy()
+        del metadata[key]
+        with pytest.raises(custody.CustodyViolationError, match="metadata"):
+            custody.build_registration_receipt(
+                path, root, **dict(fields, cambridge_metadata=metadata)
+            )
+
+
+def test_registration_manifest_covers_only_phase2():
+    root = Path(custody.__file__).resolve().parents[4]
+    project = root / "Hegel Machine"
+    expected = {
+        project / "src/hegel_machine/hegel_dq" / f"phase2_{module}.py"
+        for module in (
+            "common",
+            "custodian",
+            "external_runner",
+            "track_c",
+            "track_s",
+            "track_l",
+            "track_w",
+        )
+    }
+    expected.update(project / "tests" / name for name in custody._SUITES)
+    assert set(custody._code_paths(root)) == expected
+
+
+def test_registry_id_is_one_shot_across_receipt_directories(registration):
+    path, root, fields = registration
+    other = root / "other" / path.name
+    other.parent.mkdir()
+    a = custody.build_registration_receipt(path, root, **fields)
+    b = custody.build_registration_receipt(
+        other,
+        root,
+        **dict(fields, scoring_command=fields["scoring_command"].replace(str(path), str(other))),
+    )
+    assert a["one_shot_lock"] != b["one_shot_lock"]
+    assert a["registry_lock"] == b["registry_lock"]
+    custody.issue_custodian_token(path, root, execute_one_shot=True)
+    assert Path(a["registry_lock"]).is_file()
+    with pytest.raises(custody.CustodyViolationError, match="One-shot"):
+        custody.issue_custodian_token(other, root, execute_one_shot=True)
+    assert not Path(b["one_shot_lock"]).exists()
+
+
+def test_registration_rejects_registry_relocation(registration, monkeypatch):
+    path, root, fields = registration
+    custody.build_registration_receipt(path, root, **fields)
+    monkeypatch.setenv("HEGEL_DQ_REGISTRY_ROOT", str(root / "other"))
+    with pytest.raises(custody.CustodyViolationError, match="registry_lock"):
+        custody.issue_custodian_token(path, root, execute_one_shot=True)
 
 
 def test_registration_opaque_pins_and_single_execution(registration):
@@ -579,7 +802,7 @@ def test_registration_opaque_pins_and_single_execution(registration):
     paths = (root / "EIS_data.zip", root / "Capacity_data.zip")
     with pytest.raises(custody.CustodyViolationError):
         custody.require_custodian_token(token, *reversed(paths))
-    assert custody.require_custodian_token(token, *paths) == {}
+    assert custody.require_custodian_token(token, *paths) == fields["cambridge_metadata"]
     with pytest.raises(custody.CustodyViolationError):
         custody.require_custodian_token(token, *paths)
 
@@ -601,13 +824,22 @@ def test_registration_excluded_ids(registration, release):
 
 
 @pytest.mark.parametrize(
-    "name", ["phase2_stub.py", "protocol.md", "EIS_data.zip", "Capacity_data.zip"]
+    "name", ["phase2_stub.py", custody._PROTOCOL, "EIS_data.zip", "Capacity_data.zip"]
 )
 def test_registration_rejects_changed_inputs(registration, name):
     path, root, fields = registration
     custody.build_registration_receipt(path, root, **fields)
+    custody.datetime.instant += timedelta(seconds=1)
     (root / name).write_bytes(b"changed")
     with pytest.raises(custody.CustodyViolationError, match="mismatch"):
+        custody.verify_registration_receipt(path, root)
+
+
+def test_registration_rejects_future_timestamp(registration):
+    path, root, fields = registration
+    custody.build_registration_receipt(path, root, **fields)
+    custody.datetime.instant -= timedelta(seconds=1)
+    with pytest.raises(custody.CustodyViolationError, match="Future registration timestamp"):
         custody.verify_registration_receipt(path, root)
 
 

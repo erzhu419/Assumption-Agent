@@ -13,7 +13,7 @@ import math
 from collections import Counter
 from dataclasses import dataclass
 from fractions import Fraction
-from itertools import product
+from itertools import groupby, product
 
 import numpy as np
 from scipy.optimize import minimize
@@ -21,7 +21,7 @@ from scipy.special import expit, log_softmax, softmax
 from threadpoolctl import threadpool_limits
 
 STUDY_SEED = 20261218
-MENU_SCALE = 24.0
+MENU_SCALE = 24
 DEFER = "defer"
 _BOOTSTRAP_DRAWS = 10_000
 _LOG = logging.getLogger(__name__)
@@ -44,47 +44,70 @@ def loss(action, y):
         return math.nan
     if action not in (0, 1, DEFER) or y not in (0, 1):
         raise ValueError("Expected binary label and binary or deferred action")
-    return 0.25 if action == DEFER else float(action != y)
+    ticks = 6 if action == DEFER else 24 * int(action != y)
+    return Fraction(ticks, MENU_SCALE)
 
 
-def _mean(values):
-    return float(np.mean(values)) if len(values) else None
+def hierarchical_weights(settings, families=None):
+    """Exact equal mass per family, then per setting, then per scheduled row."""
+    if families is None:
+        families = [None] * len(settings)
+    keys = [(_key(f), _key(s)) for f, s in zip(families, settings, strict=True)]
+    counts = Counter(keys)
+    sizes = Counter(f for f, _ in counts)
+    weights = {k: Fraction(1, len(sizes) * sizes[k[0]] * n) for k, n in counts.items()}
+    return [weights[k] for k in keys]
 
 
-def _probability_scores(p, y):
-    """Save calibration and risk at matched fractions of adjudicable requests.
+def _rate(mask, weights):
+    if not len(mask):
+        return None
+    return sum((w for active, w in zip(mask, weights, strict=True) if active), Fraction())
 
-    Within a confidence tie, interpolation in the cumulative *number* of
-    errors is equivalent to random selection independent of labels.
-    """
+
+def _probability_scores(p, y, weights):
+    """Interpolate cumulative weighted errors within each confidence tie."""
     bins = np.minimum((10 * p).astype(int), 9)
+    numeric_weights = np.asarray(weights, float)
     curve = []
     for b in np.unique(bins):
         mask = bins == b
-        curve.append(dict(bin=int(b), n=int(mask.sum()), p=_mean(p[mask]), rate=_mean(y[mask])))
-    wrong = ((p >= 0.5) != y).astype(float)
+        mass = _rate(mask, weights)
+        curve.append(
+            dict(
+                bin=int(b),
+                n=int(mask.sum()),
+                mass=mass,
+                p=float(np.average(p[mask], weights=numeric_weights[mask])),
+                rate=_rate(mask & (y == 1), weights) / mass,
+            )
+        )
+    wrong = (p >= 0.5) != y
     confidence = np.abs(p - 0.5)
-    order = np.argsort(-confidence, kind="stable")
-    n = len(y)
+    order = np.argsort(-confidence)
     risk = []
-    if n:
-        ends = np.flatnonzero(np.r_[np.diff(confidence[order]) != 0, True]) + 1
-        errors = np.cumsum(wrong[order])[ends - 1]
-        matched = np.arange(1, 11) * n / 10
-        expected = np.interp(matched, np.r_[0, ends], np.r_[0, errors])
-        risk = [
-            dict(coverage=k / 10, risk=float(value))
-            for k, value in enumerate(expected / matched, 1)
-        ]
+    if len(y):
+        mass = errors = Fraction()
+        # An entire confidence tie enters at the same rate, irrespective of
+        # setting sizes, row order and labels.
+        for _, group in groupby(order, key=confidence.__getitem__):
+            members = list(group)
+            width = sum(weights[i] for i in members)
+            delta = sum((weights[i] for i in members if wrong[i]), Fraction())
+            while len(risk) < 10 and (target := Fraction(len(risk) + 1, 10)) <= mass + width:
+                expected = errors + delta * (target - mass) / width
+                risk.append(dict(coverage=float(target), risk=expected / target))
+            mass += width
+            errors += delta
     return dict(
-        brier=_mean((p - y) ** 2),
-        forced_error=_mean(wrong),
+        brier=float(np.average((p - y) ** 2, weights=numeric_weights)) if len(y) else None,
+        forced_error=_rate(wrong, weights),
         calibration_curve=curve,
         risk_coverage=risk,
     )
 
 
-def score_predictions(probabilities, targets, *, actions=None):
+def score_predictions(probabilities, targets, *, actions=None, settings=None, families=None):
     """Summarize one arm. Explicit actions also support nonprobabilistic rules.
 
     Coverage and directional errors use the full scheduled denominator.
@@ -97,6 +120,17 @@ def score_predictions(probabilities, targets, *, actions=None):
     valid = np.isfinite(y)
     if not np.isin(y[valid], [0, 1]).all():
         raise ValueError("Nonbinary target")
+    settings = [None] * len(y) if settings is None else settings
+    families = [None] * len(y) if families is None else families
+    if len(settings) != len(y) or len(families) != len(y):
+        raise ValueError("Expected one setting and family per target")
+    weights = hierarchical_weights(settings, families)
+    observed = np.flatnonzero(valid)
+    valid_weights = weights
+    if len(observed) != len(y):
+        valid_weights = hierarchical_weights(
+            [settings[i] for i in observed], [families[i] for i in observed]
+        )
     if probabilities is not None:
         p = np.asarray(probabilities, dtype=np.float64)
         if p.shape != y.shape:
@@ -106,7 +140,7 @@ def score_predictions(probabilities, targets, *, actions=None):
             raise ValueError("Probability outside [0, 1]")
         if actions is None:
             actions = [decide(v) for v in p]
-        scores = _probability_scores(p[valid], y[valid])
+        scores = _probability_scores(p[valid], y[valid], valid_weights)
     else:
         scores = dict(brier=None, forced_error=None, calibration_curve=[], risk_coverage=[])
     a = np.asarray(actions, dtype=object)
@@ -119,14 +153,18 @@ def score_predictions(probabilities, targets, *, actions=None):
         n=len(y),
         adjudicated=int(valid.sum()),
         missing=int((~valid).sum()),
-        coverage=_mean(covered),
-        success=_mean((covered & ~errors)[valid]),
-        error=_mean(errors),
-        false_positive=_mean(fp),
-        false_negative=_mean(fn),
+        coverage=_rate(covered, weights),
+        success=_rate((covered & ~errors)[valid], valid_weights),
+        error=_rate(errors, weights),
+        false_positive=_rate(fp, weights),
+        false_negative=_rate(fn, weights),
         false_positives=int(fp.sum()),
         false_negatives=int(fn.sum()),
-        loss=_mean(np.where(covered, errors, 0.25)[valid]),
+        loss=(
+            _rate(errors[valid], valid_weights) + _rate(~covered[valid], valid_weights) / 4
+            if len(observed)
+            else None
+        ),
         **scores,
     )
 
@@ -148,28 +186,45 @@ def worst_case_paired_bounds(
     Include the incurred fee in *both* assignments. Never bound the two arms
     separately, which would allow inconsistent targets on the same request.
     """
-    d = np.asarray(diffs, dtype=np.float64)
+    d = np.asarray(diffs, dtype=object)
     missing = np.asarray(missing_mask, dtype=bool)
-    if d.ndim != 1 or d.shape != missing.shape or not np.isfinite(d[~missing]).all():
+    if d.ndim != 1 or d.shape != missing.shape:
         raise ValueError("Expected a paired vector and explicit mask of missing targets")
     if not len(d):
         return dict(lower=None, upper=None, inconclusive=True, missing=0)
-    w = _weights(weights, len(d))
+    weights = [1] * len(d) if weights is None else weights
+    w = [_fraction(v) for v in weights]
+    mass = sum(w)
+    if len(w) != len(d) or min(w) < 0 or mass <= 0:
+        raise ValueError("Expected nonnegative weights of positive total mass")
 
     def alternatives(values):
-        v = np.asarray(values, dtype=np.float64)
+        v = np.asarray(values, dtype=object)
         v = v[missing] if v.shape == d.shape else np.broadcast_to(v, (int(missing.sum()),))
-        if not np.isfinite(v).all():
-            raise ValueError("Both assignments must have finite paired differences")
-        return v
+        return iter(map(_fraction, v))
 
     x, y = alternatives(worst_if_missing_pos), alternatives(worst_if_missing_neg)
-    observed = w[~missing] * d[~missing]
-    lo = math.fsum(np.r_[observed, w[missing] * np.minimum(x, y)])
-    hi = math.fsum(np.r_[observed, w[missing] * np.maximum(x, y)])
+    lo = hi = Fraction()
+    for weight, value, unknown in zip(w, d, missing, strict=True):
+        if unknown:
+            a, b = next(x), next(y)
+            lo += weight * min(a, b)
+            hi += weight * max(a, b)
+        else:
+            observed = weight * _fraction(value)
+            lo += observed
+            hi += observed
+    lo, hi = lo / mass, hi / mass
     return dict(
         lower=lo, upper=hi, missing=int(missing.sum()), inconclusive=lo != hi and lo <= 0 <= hi
     )
+
+
+def _fraction(value):
+    # Convert NumPy scalars first to avoid fixed-width integer arithmetic inside Fraction.
+    if isinstance(value, np.generic):
+        value = value.item()
+    return value if isinstance(value, Fraction) else Fraction(str(value))
 
 
 def _key(value):
@@ -419,6 +474,9 @@ class CommitmentLedger:
         self.__records = []
         self.__head = self._GENESIS
 
+    def __len__(self):
+        return len(self.__records)
+
     @property
     def head(self):
         return self.__head
@@ -528,7 +586,7 @@ def stratified_paired_cluster_bootstrap(diffs, sessions, families, settings, *, 
     over blocks within setting, then settings within family, then families.
     A missing setting for *any* contrast invalidates the entire draw.
     """
-    values = np.asarray(diffs, dtype=np.float64)
+    values = np.asarray(diffs, dtype=object)
     scalar = values.ndim == 1
     if scalar:
         values = values[:, None]
@@ -569,35 +627,58 @@ def stratified_paired_cluster_bootstrap(diffs, sessions, families, settings, *, 
 
     # Aggregate once within session x setting. Missing adjudication for one
     # contrast cannot be used to silently change another contrast's weights.
+    valid = np.isfinite(values.astype(float))
+    exact = [_fraction(v) if ok else Fraction() for v, ok in zip(values.flat, valid.flat)]
+    unit = math.lcm(*(v.denominator for v in exact))
+    ticks = [int(v * unit) for v in exact]
+    # Integer matrix products are exact within this bound. Keep Python integers
+    # for larger inputs rather than overflowing a fixed-width accumulator.
+    bound = n * len(values) * max(map(abs, ticks))
+    dtype = np.int64 if bound <= np.iinfo(np.int64).max else object
     shape = (n, len(cells), values.shape[1])
-    sums, counts = np.zeros(shape), np.zeros(shape)
-    valid = np.isfinite(values)
-    np.add.at(sums, (row_ids, cell_ids), np.where(valid, values, 0.0))
+    sums, counts = np.zeros(shape, dtype=dtype), np.zeros(shape, dtype=np.int64)
+    np.add.at(sums, (row_ids, cell_ids), np.array(ticks, dtype=dtype).reshape(values.shape))
     np.add.at(counts, (row_ids, cell_ids), valid)
-    grouped = [[i for (f, _), i in cells.items() if f == family] for family in by_family]
+    sizes = Counter(f for f, _ in cells)
+    factors = [unit * len(sizes) * sizes[f] for f, _ in cells]
     rng = np.random.default_rng(STUDY_SEED)
-    complete = []
-    with threadpool_limits(limits=1, user_api="blas"):
-        for start in range(0, _BOOTSTRAP_DRAWS, 250):
-            size = min(250, _BOOTSTRAP_DRAWS - start)
-            multiplicity = np.empty((size, n))
-            for ids in strata.values():
-                m = len(ids)
-                multiplicity[:, ids] = rng.multinomial(m, np.full(m, 1 / m), size)
-            numerator = multiplicity @ sums.reshape(n, -1)
-            denominator = multiplicity @ counts.reshape(n, -1)
-            good = np.all(denominator > 0, axis=1)
-            means = (numerator[good] / denominator[good]).reshape(-1, *shape[1:])
-            complete.append(np.mean([means[:, ids].mean(axis=1) for ids in grouped], axis=0))
-    draws = np.concatenate(complete)
-    failures = _BOOTSTRAP_DRAWS - len(draws)
-    report.update(draws=_BOOTSTRAP_DRAWS, failures=failures, complete=len(draws))
+    draws = [[] for _ in range(values.shape[1])]
+    for start in range(0, _BOOTSTRAP_DRAWS, 250):
+        size = min(250, _BOOTSTRAP_DRAWS - start)
+        multiplicity = np.empty((size, n), dtype=np.int64)
+        for ids in strata.values():
+            m = len(ids)
+            multiplicity[:, ids] = rng.multinomial(m, np.full(m, 1 / m), size)
+        numerator = multiplicity @ sums.reshape(n, -1)
+        denominator = multiplicity @ counts.reshape(n, -1)
+        good = np.all(denominator > 0, axis=1)
+        for totals, sizes_drawn in zip(numerator[good], denominator[good], strict=True):
+            for j, column in enumerate(draws):
+                column.append(
+                    sum(
+                        Fraction(int(totals[i]), int(sizes_drawn[i]) * factor)
+                        for i, factor in zip(
+                            range(j, len(totals), len(draws)), factors, strict=True
+                        )
+                    )
+                )
+    complete = len(draws[0])
+    failures = _BOOTSTRAP_DRAWS - complete
+    report.update(draws=_BOOTSTRAP_DRAWS, failures=failures, complete=complete)
     if failures > _BOOTSTRAP_DRAWS / 100:
         return dict(report, reason="missing_strata")
-    lower, upper = np.percentile(draws, [5, 95], axis=0)
-    return dict(
-        report,
-        status="ok",
-        lower=float(lower[0]) if scalar else lower.tolist(),
-        upper=float(upper[0]) if scalar else upper.tolist(),
-    )
+
+    # Linear percentiles, including interpolation, stay rational through every gate.
+    def percentile(column, percent):
+        index, remainder = divmod((complete - 1) * percent, 100)
+        left = column[index]
+        return left + (column[index + 1] - left) * Fraction(remainder, 100) if remainder else left
+
+    for column in draws:
+        column.sort()
+    report["status"] = "ok"
+    for name, percent in (("lower", 5), ("upper", 95)):
+        bounds = [percentile(column, percent) for column in draws]
+        report[name + "_exact"] = bounds[0] if scalar else bounds
+        report[name] = float(bounds[0]) if scalar else list(map(float, bounds))
+    return report

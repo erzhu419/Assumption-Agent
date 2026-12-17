@@ -1,7 +1,9 @@
 """Offline Phase 2 registration and one-shot custodian capability.
 
-Keep the registration directory on persistent, append-only storage outside the
-checkout. The custodian supplies HEGEL_DQ_REGISTRATION_KEY (32 random bytes in
+Keep both the registration directory and HEGEL_DQ_REGISTRY_ROOT on persistent,
+append-only storage shared by all runners. The latter defaults to the custodian's
+~/.local/state/hegel_dq/phase2_registry, independent of the receipt directory.
+The custodian supplies HEGEL_DQ_REGISTRATION_KEY (32 random bytes in
 hex) out of band. HMAC authenticates the complete manifest within that trust
 boundary. It does not supply an independent public timestamp or attest that an
 exposure declaration is true. No data are touched at import.
@@ -15,6 +17,7 @@ import json
 import os
 import platform
 import re
+import shlex
 import subprocess
 import sys
 from copy import deepcopy
@@ -28,6 +31,8 @@ from .v2_external_seal import CAMBRIDGE_SHA256, _CAMBRIDGE_DIR
 FROZEN_BASE_COMMIT = "d80b649794519cb8dc6e4562454c0fd2280557ce"
 V2_REPORT_SHA256 = "80475b5fdc61444f982d6b4b81578a4d5207435c82125e41723d0794c471a06a"
 STUDY_SEED = 20261218
+_PROTOCOL = "Hegel Machine/docs/hegel_dq/PREREGISTRATION_PHASE2_EXTERNAL.md"
+_SUITES = tuple(f"test_hegel_dq_phase2_{part}_synthetic.py" for part in ("wl", "cs", "runner"))
 ALLOWED_ETH_DATASETS = (
     "wt_intake_impulse_v1",
     "lt_test_v1",
@@ -39,6 +44,10 @@ EXCLUDED_ETH_DATASETS = ("wt_pressure_control_v1", "lt_proximal_v1")
 
 class CustodyViolationError(RuntimeError):
     """Refuse access, including on incomplete or unverifiable registration."""
+
+
+class ChecksumConflictError(CustodyViolationError):
+    """Published or registered digests disagree with the delivered bytes."""
 
 
 def _require(condition, message):
@@ -82,7 +91,8 @@ def _file_hash(path):
 def _archives():
     # Only opaque byte streams. Never enumerate members or infer new pins.
     digests = {name: _file_hash(_CAMBRIDGE_DIR / name) for name in CAMBRIDGE_SHA256}
-    _require(digests == CAMBRIDGE_SHA256, "Cambridge archive SHA-256 mismatch")
+    if digests != CAMBRIDGE_SHA256:
+        raise ChecksumConflictError("Cambridge archive SHA-256 mismatch")
     return digests
 
 
@@ -111,10 +121,20 @@ def _clean_commit(root):
 
 def _code_paths(root):
     names = _git(
-        root, "ls-files", "-z", "--", "phase2_*.py", "*/phase2_*.py", "*/test_hegel_dq_phase2*.py"
+        root,
+        "ls-files",
+        "-z",
+        "--",
+        ":(top,glob)Hegel Machine/src/hegel_machine/hegel_dq/phase2_*.py",
+        ":(top,glob)Hegel Machine/tests/test_hegel_dq_phase2*.py",
     ).split("\0")
     paths = [root / name for name in names if name]
-    _require(Path(__file__).resolve() in paths, "Unregistered custodian code")
+    _require(
+        len(paths) == 10
+        and Path(__file__).resolve() in paths
+        and all(root / "Hegel Machine/tests" / name in paths for name in _SUITES),
+        "Incomplete or unexpected Phase 2 code manifest",
+    )
     return paths
 
 
@@ -147,13 +167,104 @@ def _eth_ids(ids):
     return tuple(ids)
 
 
-def _manifest(path, root, protocol):
+def _quiet_invocation(log):
+    # pyproject.toml selects -q. Preserve the actual command (e.g. bash set -x)
+    # immediately above the progress output, since quiet pytest omits filenames.
+    invocation = re.search(r"(?m)^([^\n]+)\n\.+ +\[ *\d+%\]$", log)
+    if not invocation or "[100%]" not in log:
+        return False
+    try:
+        words = shlex.split(invocation[1])
+    except ValueError:
+        return False
+    return (
+        len(words) >= 8
+        and Path(words[-8]).name == "pytest"
+        and words[-7:-3] == ["-W", "error", "-p", "no:cacheprovider"]
+        and set(words[-3:]) == {f"Hegel Machine/tests/{name}" for name in _SUITES}
+    )
+
+
+def _check_transcript(transcript):
+    log = re.sub(r"\x1b\[[0-9;]*m", "", transcript).strip()
+    collected = re.findall(r"(?m)^collected (\d+) items\s*$", log)
+    totals = re.findall(r"\b(\d+) passed\b", log)
+    # In standard mode pytest wraps a suite's dots onto continuation lines.
+    progress = re.findall(r"(?m)^(?:(?:[^\n]*/)?(test_\w+\.py) +)?(\.+) *(?:\[ *\d+%\])?$", log)
+    verbose = re.findall(r"(?m)^(?:[^\n]*/)?(test_\w+\.py)::[^\n]+ PASSED\b", log)
+    suites = {name for name, _ in progress if name} | set(verbose)
+    passed = sum(len(dots) for _, dots in progress) + len(verbose)
+    _require(
+        passed >= 100
+        and totals == [str(passed)]
+        and " passed" in log.splitlines()[-1]
+        and not re.search(
+            r"\b[1-9]\d* (failed|errors?|skipped|xfailed|xpassed|deselected)\b", log, re.I
+        )
+        and (
+            (collected == totals and suites == set(_SUITES))
+            or (not collected and not suites and _quiet_invocation(log))
+        ),
+        "Missing successful synthetic test transcript for all three Phase 2 suites",
+    )
+
+
+def _check_metadata(metadata):
+    _require(
+        isinstance(metadata, dict)
+        and isinstance(metadata.get("provenance"), str)
+        and metadata["provenance"].strip()
+        and metadata.get("state") == "V"
+        and metadata.get("conditioning_cycles") == 30
+        and isinstance(metadata.get("cycle_ids_reset"), bool)
+        and metadata.get("discharge_definition")
+        in ("terminal_discharge_capacity", "odd_cycle_discharge_capacity"),
+        "Missing or invalid registered Cambridge chronology metadata",
+    )
+
+
+def _check_scoring_paths(command, receipt, output=None):
+    try:
+        words = shlex.split(command)
+        receipt_path, output_path = (
+            Path(words[words.index(flag) + 1]) for flag in ("--receipt", "--output")
+        )
+    except (ValueError, IndexError) as exc:
+        raise CustodyViolationError("Missing registered scoring paths") from exc
+    _require(
+        words.count("--receipt") == words.count("--output") == 1
+        and receipt_path == receipt == receipt.resolve()
+        and output_path == output_path.resolve()
+        and output_path != receipt
+        and (output is None or output_path == Path(output).absolute()),
+        "Actual receipt or output path differs from registered scoring paths",
+    )
+
+
+def _registry_lock(registry_id):
+    _require(registry_id.strip() == registry_id and registry_id, "Invalid registry ID")
+    default = Path.home() / ".local/state/hegel_dq/phase2_registry"
+    root = Path(os.environ.get("HEGEL_DQ_REGISTRY_ROOT", default))
+    _require(root == root.resolve(), "Expected canonical absolute registry root")
+    return root / (hashlib.sha256(registry_id.encode()).hexdigest() + ".lock")
+
+
+def _manifest(path, root, protocol, registry_id, *, verify_archives):
     lock = path.parent / "one_shot_lock"
-    _require(not os.path.lexists(lock), "One-shot run already reserved or completed")
-    _require(protocol.suffix == ".md", "Expected registration protocol")
+    registry_lock = _registry_lock(registry_id)
+    _require(
+        not os.path.lexists(lock) and not os.path.lexists(registry_lock),
+        "One-shot run already reserved or completed",
+    )
+    _require(
+        protocol == root / _PROTOCOL == protocol.resolve()
+        and _git(root, "ls-files", "--error-unmatch", "--", _PROTOCOL) == _PROTOCOL,
+        "Expected tracked Phase 2 registration protocol",
+    )
     return {
         "registration_path": str(path),
         "one_shot_lock": str(lock),
+        "registry_lock": str(registry_lock),
         "frozen_base_commit": FROZEN_BASE_COMMIT,
         "v2_report_sha256": V2_REPORT_SHA256,
         "analysis_commit": _clean_commit(root),
@@ -162,7 +273,7 @@ def _manifest(path, root, protocol):
         "protocol_sha256": _file_hash(protocol),
         "code_sha256": {str(p.relative_to(root)): _file_hash(p) for p in _code_paths(root)},
         "environment": _environment_lock(),
-        "cambridge_sha256": _archives(),
+        "cambridge_sha256": _archives() if verify_archives else dict(CAMBRIDGE_SHA256),
         "allowed_eth_datasets": list(ALLOWED_ETH_DATASETS),
         "excluded_eth_datasets": list(EXCLUDED_ETH_DATASETS),
         "file_allowlist": [*CAMBRIDGE_SHA256, *ALLOWED_ETH_DATASETS],
@@ -226,7 +337,8 @@ def build_registration_receipt(
     """Sign and deposit once. Supply the actual pytest transcript and lead author first.
 
     Source URLs are keyed by the two sealed filenames and four exact ETH release
-    IDs. Contemporaneous Cambridge metadata, if available, is bound here too.
+    IDs. Require contemporaneous Cambridge metadata. Registration records
+    published pins without touching either sealed archive.
     """
     _require(isinstance(authors, (tuple, list)) and authors, "Missing authors")
     for field in (
@@ -239,11 +351,7 @@ def build_registration_receipt(
         eth_catalogue_revision,
     ):
         _require(isinstance(field, str) and field.strip(), "Incomplete registration declaration")
-    _require(
-        re.search(r"\b[1-9]\d* passed\b", synthetic_test_output)
-        and not re.search(r"\b[1-9]\d* (failed|errors?)\b", synthetic_test_output, re.I),
-        "Missing successful synthetic test transcript",
-    )
+    _check_transcript(synthetic_test_output)
     _require(
         isinstance(source_urls, dict)
         and set(source_urls) == {*CAMBRIDGE_SHA256, *ALLOWED_ETH_DATASETS}
@@ -264,9 +372,16 @@ def build_registration_receipt(
         ),
         "Invalid published ETH digests",
     )
-    _require(cambridge_metadata is None or isinstance(cambridge_metadata, dict), "Invalid metadata")
+    _check_metadata(cambridge_metadata)
     path = Path(receipt_path).absolute()
-    payload = _manifest(path, Path(repo_root).resolve(), Path(protocol_path).absolute())
+    _check_scoring_paths(scoring_command, path)
+    payload = _manifest(
+        path,
+        Path(repo_root).resolve(),
+        Path(protocol_path).absolute(),
+        registry_id,
+        verify_archives=False,
+    )
     payload.update(
         signed_utc=datetime.now(timezone.utc).isoformat(),
         authors=list(authors),
@@ -281,7 +396,7 @@ def build_registration_receipt(
         eth_catalogue_revision=eth_catalogue_revision,
         source_urls=source_urls,
         published_eth_sha256=published,
-        cambridge_metadata=cambridge_metadata or {},
+        cambridge_metadata=cambridge_metadata,
         synthetic_test_output=synthetic_test_output,
         synthetic_test_sha256=hashlib.sha256(synthetic_test_output.encode()).hexdigest(),
         scoring_command=scoring_command,
@@ -292,6 +407,10 @@ def build_registration_receipt(
 def verify_registration_receipt(receipt_path, repo_root, *, requested_eth_datasets=()):
     """Check the signature before trusting any paths or opening opaque archives."""
     _eth_ids(requested_eth_datasets)
+    return _verify_receipt(receipt_path, repo_root, verify_archives=True)
+
+
+def _verify_receipt(receipt_path, repo_root, *, verify_archives):
     path = Path(receipt_path).absolute()
     _require(not path.is_symlink() and path.is_file(), "Missing regular registration receipt")
     try:
@@ -322,7 +441,16 @@ def verify_registration_receipt(receipt_path, repo_root, *, requested_eth_datase
             datetime.fromisoformat(data["signed_utc"]) <= datetime.now(timezone.utc),
             "Future registration timestamp",
         )
-        expected = _manifest(path, Path(repo_root).resolve(), Path(data["protocol_path"]))
+        _check_transcript(data["synthetic_test_output"])
+        _check_metadata(data["cambridge_metadata"])
+        _check_scoring_paths(data["scoring_command"], path)
+        expected = _manifest(
+            path,
+            Path(repo_root).resolve(),
+            Path(data["protocol_path"]),
+            data["registry_id"],
+            verify_archives=verify_archives,
+        )
         for key, value in expected.items():
             _require(data[key] == value, f"Registration mismatch for {key}")
         return {**data, "signature_hmac_sha256": signature}
@@ -336,21 +464,45 @@ _GRANTS = {}
 
 
 def issue_custodian_token(
-    receipt_path, repo_root, *, execute_one_shot=False, requested_eth_datasets=()
+    receipt_path,
+    repo_root,
+    *,
+    execute_one_shot=False,
+    requested_eth_datasets=(),
+    expected_command=None,
+    output_path=None,
 ):
-    """Consume the run before any release. A crash cannot silently reopen it."""
+    """Consume the run before any release. A crash cannot silently reopen it.
+
+    The registered runner verifies sealed bytes at the Cambridge access gate
+    so a bad archive receives its own disposition alongside independent tracks.
+    """
     _require(execute_one_shot is True, "Explicit execute_one_shot=True required")
     releases = _eth_ids(requested_eth_datasets)
-    receipt = verify_registration_receipt(receipt_path, repo_root, requested_eth_datasets=releases)
-    lock = Path(receipt["one_shot_lock"])
-    _deposit(
-        lock,
-        {
-            "registration": receipt["signature_hmac_sha256"],
-            "reserved_utc": datetime.now(timezone.utc).isoformat(),
-            "requested_eth_datasets": releases,
-        },
+    _require(
+        (expected_command is None) == (output_path is None),
+        "Runner requires both command and output path",
     )
+    if expected_command is not None:
+        _check_scoring_paths(expected_command, Path(receipt_path).absolute(), output_path)
+    receipt = _verify_receipt(receipt_path, repo_root, verify_archives=expected_command is None)
+    if expected_command is not None:
+        _require(receipt["scoring_command"] == expected_command, "Scoring command mismatch")
+    reservation = {
+        "registration": receipt["signature_hmac_sha256"],
+        "registry_id": receipt["registry_id"],
+        "reserved_utc": datetime.now(timezone.utc).isoformat(),
+        "requested_eth_datasets": releases,
+    }
+    registry_lock = Path(receipt["registry_lock"])
+    try:
+        registry_lock.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    except OSError as exc:
+        raise CustodyViolationError("Cannot establish persistent registry") from exc
+    # Exclusive creation arbitrates simultaneous issuances, even for receipts
+    # in different directories. Never roll back a partially consumed run.
+    _deposit(registry_lock, reservation)
+    _deposit(Path(receipt["one_shot_lock"]), reservation)
     token = object()
     _GRANTS[token] = (os.getpid(), receipt, releases)
     return token
@@ -408,7 +560,8 @@ def require_custodian_token(token, eis_zip_path, cap_zip_path):
             Path(path).absolute() == (_CAMBRIDGE_DIR / name).absolute(),
             f"Unexpected Cambridge path for {name}",
         )
-    _require(_archives() == receipt["cambridge_sha256"], "Cambridge release mismatch")
+    if _archives() != receipt["cambridge_sha256"]:
+        raise ChecksumConflictError("Cambridge release mismatch")
     _deposit(
         Path(receipt["one_shot_lock"]).with_suffix(".cambridge"),
         {

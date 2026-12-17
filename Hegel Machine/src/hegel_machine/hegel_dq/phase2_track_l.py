@@ -40,8 +40,8 @@ RHO_GRID = (0.5, 1, 2, 4, 8, 16)
 _PREDICTORS = ("pooled", "ir_current", "setting_logistic", "current_augmented")
 # Bit 0 requests current, bit 1 uses the shared setting.
 _FIXED = {
-    "angle_1": ("angle_1", "polarizer_1"),
-    "angle_2": ("angle_2", "polarizer_2"),
+    "polarizer_1": ("angle_1", "polarizer_1"),
+    "polarizer_2": ("angle_2", "polarizer_2"),
     "vref_current": ("vref_current", "reference_voltage_current", "current_vref"),
     "osr_current": ("osr_current", "current_osr"),
 }
@@ -133,6 +133,8 @@ def _collapse(rows, *, strict=False):
         fixed = current_fixed
         pair = _metadata(row, _PAIR, strict)
         setting = tuple(_number(row[k]) for k in ("photodiode_size", "integration_time"))
+        if min(setting) <= 0 or any(v is not None and v <= 0 for v in (pair[1], fixed[0][3])):
+            raise ValueError("photodiode size, integration time and OSR must be positive")
         red = _number(row["red"])
         if not red.is_integer() or not 0 <= red <= 255:
             raise ValueError("invalid source command")
@@ -169,7 +171,11 @@ def _collapse(rows, *, strict=False):
         )
     if {d.setting for d in dwells} != {r[0][1] for r in samples}:
         raise ValueError("reference voltage/OSR not common to all settings")
+    # Export the declared schedule only after validating all training rows.
+    scope = {k: v for k, v in zip(_FIXED, fixed[0], strict=True) if v is not None}
+    scope.update(green=0, blue=0, fixed_actuators=dict(fixed[1]))
     return dwells, dict(
+        fixed_scope=scope,
         reference_pair=reference,
         samples=len(samples),
         excluded_samples=sum(r[0][3] != reference for r in samples),
@@ -279,7 +285,7 @@ def _probability(models, route, ir, settings, *, current=None, setting=None):
 
 def _mean(values):
     finite = [v for v in values if v is not None and isfinite(v)]
-    return float(np.mean(finite)) if finite else _NAN
+    return sum(finite) / len(finite) if finite else _NAN
 
 
 def _groups(rows, key):
@@ -297,21 +303,6 @@ def _summary(rows, scores):
     """Means within settings first. Absolute denominators remain unweighted."""
     result = scores(rows)
     by_setting = {s: scores(rs) for s, rs in _groups(rows, "setting").items()}
-    for field in (
-        "loss",
-        "coverage",
-        "error",
-        "false_positive",
-        "false_negative",
-        "success",
-        "brier",
-        "forced_error",
-        "J",
-        "local_fee",
-        "shared_fee",
-    ):
-        if result.get(field) is not None:
-            result[field] = _mean(v[field] for v in by_setting.values())
     result["by_setting"] = by_setting
     result["by_session"] = {s: scores(rs) for s, rs in _groups(rows, "session").items()}
     result["leave_one_setting_out"] = {
@@ -345,7 +336,7 @@ def _bounds(rows, diff):
             low.append(min(a, b))
             high.append(max(a, b))
             missing.append(not isfinite(y))
-            weights.append(1 / (len(row["targets"]) * counts[row["setting"]]))
+            weights.append(Fraction(1, len(row["targets"]) * counts[row["setting"]]))
     return worst_case_paired_bounds(low, missing, low, high, weights=weights)
 
 
@@ -397,7 +388,10 @@ def _warning(ir, setting, saturated, *, settings, models, affine, gain, radius):
 def _warning_scores(rows, policy):
     p = [r["probabilities"][policy] for r in rows] if policy in _PREDICTORS else None
     return score_predictions(
-        p, [r["targets"][0] for r in rows], actions=[r["actions"][policy] for r in rows]
+        p,
+        [r["targets"][0] for r in rows],
+        actions=[r["actions"][policy] for r in rows],
+        settings=[r["setting"] for r in rows],
     )
 
 
@@ -506,6 +500,14 @@ def run_track_l1(dwells, *, independent_sessions=False):
     false_warning = _balanced(high, lambda r: r["warning"])
     sensitivity_bounds = _warning_bounds(rows, "concealment")
     false_warning_bounds = _warning_bounds(rows, "high_accept")
+    evaluated_low = [
+        r
+        for r in rows
+        if r["targets"][0] == 0
+        and r["actions"]["raw"] != DEFER
+        and r["actions"]["gain"] != DEFER
+    ]
+    negative_support = len(evaluated_low) >= 5
     high_support = len(high) >= 5 and len(_groups(high, "setting")) >= 2
     support = high_support and len(concealed) >= 5 and len(_groups(concealed, "setting")) >= 2
     contrasts = {}
@@ -518,7 +520,7 @@ def run_track_l1(dwells, *, independent_sessions=False):
         contrasts[name] = dict(
             loss_savings=bounds,
             coverage_difference=gap,
-            passed=bounds["lower"] > 0 and gap >= -0.02,
+            passed=bounds["lower"] > 0 and gap >= -Fraction(1, 50),
         )
     missing = sum(not d.adjudicated for d in test)
     uncertain = bool(missing) and (
@@ -545,7 +547,11 @@ def run_track_l1(dwells, *, independent_sessions=False):
     )
     return dict(
         info,
-        status="inconclusive" if uncertain else "ok",
+        status=(
+            "insufficient_support"
+            if not negative_support
+            else "inconclusive" if uncertain else "ok"
+        ),
         rows=rows,
         metrics=metrics,
         affine=affine,
@@ -574,7 +580,9 @@ def run_track_l1(dwells, *, independent_sessions=False):
         sensitivity=sensitivity,
         false_warning_rate=false_warning,
         support=support,
-        occurrence_falsified=high_support and not concealed and not missing,
+        evaluated_low=len(evaluated_low),
+        negative_support=negative_support,
+        occurrence_falsified=negative_support and high_support and not concealed and not missing,
         guarded_contrasts=contrasts,
         bootstrap=bootstrap,
         passed=passed,
@@ -823,14 +831,15 @@ def _commit_panel(ledger, models, settings, panel, quote, joint, rho, choices, c
     for policy, (buy, routes) in choices.items():
         probs = _routes(models, settings, panel, routes)
         local_units = sum(a & 1 for a in routes)
+        setup = Fraction(rho) * int(buy)
         branches[policy] = dict(
             buy=buy,
             routes=routes,
             probabilities=probs,
             actions=tuple(map(decide, probs)),
-            fee_units=local_units + buy * rho,
-            local_fee=local_units / MENU_SCALE,
-            shared_fee=buy * rho / MENU_SCALE,
+            fee_units=local_units + setup,
+            local_fee=Fraction(local_units, MENU_SCALE),
+            shared_fee=setup / MENU_SCALE,
         )
     sealed = ledger.append(
         {n: b["actions"] for n, b in branches.items()},
@@ -853,7 +862,7 @@ def _commit_panel(ledger, models, settings, panel, quote, joint, rho, choices, c
             float(sum(a) - sum(b))
             for a, b in zip(quote.priced(quote.skip), quote.priced(quote.via), strict=True)
         ],
-        predicted_net=estimate["additive"] - rho,
+        predicted_net=sum(quote.savings) - Fraction(rho),
         cached=cached,
         access_commitment=initial,
         prediction_commitment=sealed,
@@ -864,18 +873,18 @@ def _score_panel(r, targets, rho):
     r["targets"] = targets
     for b in r["choices"].values():
         b["loss"] = sum(loss(a, y) for a, y in zip(b["actions"], targets, strict=True))
-        b["J"] = b["loss"] + b["local_fee"] + b["shared_fee"]
+        b["J"] = b["loss"] + Fraction(b["fee_units"]) / MENU_SCALE
         b["errors"] = sum(
             a != DEFER and isfinite(y) and a != y
             for a, y in zip(b["actions"], targets, strict=True)
         )
-        b["coverage"] = sum(a != DEFER for a in b["actions"]) / len(targets)
+        b["coverage"] = Fraction(sum(a != DEFER for a in b["actions"]), len(targets))
     skip, via = r["choices"]["never"], r["choices"]["always"]
     r["changes"] = tuple(a != b for a, b in zip(skip["actions"], via["actions"], strict=True))
     r["S_obs"] = MENU_SCALE * (skip["loss"] - via["loss"]) + sum(
         (a & 1) - (b & 1) for a, b in zip(skip["routes"], via["routes"], strict=True)
     )
-    r["observed_net"] = r["S_obs"] - rho
+    r["observed_net"] = r["S_obs"] - Fraction(rho)
 
 
 def _panel_scores(rows, name):
@@ -884,9 +893,13 @@ def _panel_scores(rows, name):
         [p for b in arms for p in b["probabilities"]],
         [y for r in rows for y in r["targets"]],
         actions=[a for b in arms for a in b["actions"]],
+        settings=[r["setting"] for r in rows for _ in r["targets"]],
     )
     metrics.update(
-        {field: _mean(b[field] for b in arms) for field in ("J", "local_fee", "shared_fee")}
+        {
+            field: _balanced(rows, lambda r: r["choices"][name][field])
+            for field in ("J", "local_fee", "shared_fee")
+        }
     )
     metrics.update(panels=len(arms), purchases=sum(b["buy"] for b in arms))
     return metrics
@@ -896,7 +909,7 @@ def _menu_savings(r, j, y, left, right):
     # Subtract before conversion to loss units. All fees are multiples of
     # half a menu unit, so an observed cost tie is represented exactly.
     def charge(b):
-        return len(r["targets"]) * MENU_SCALE * loss(b["actions"][j], y) + b["fee_units"]
+        return len(r["targets"]) * MENU_SCALE * loss(b["actions"][j], y) + Fraction(b["fee_units"])
 
     return charge(r["choices"][left]) - charge(r["choices"][right])
 
@@ -935,7 +948,9 @@ def _evaluate_cell(cell, independent):
             savings=bounds,
             error_gap=errors,
             coverage_gap=coverage,
-            passed=bounds["lower"] > 0 and errors["upper"] <= 0.01 and coverage >= -0.02,
+            passed=bounds["lower"] > 0
+            and errors["upper"] <= Fraction(1, 100)
+            and coverage >= -Fraction(1, 50),
         )
     strata = {}
     for buy in (False, True):
@@ -952,7 +967,8 @@ def _evaluate_cell(cell, independent):
         )
     support = all(s["support"] for s in strata.values())
     uncertain = any(
-        c["savings"]["inconclusive"] or c["error_gap"]["lower"] <= 0.01 < c["error_gap"]["upper"]
+        c["savings"]["inconclusive"]
+        or c["error_gap"]["lower"] <= Fraction(1, 100) < c["error_gap"]["upper"]
         for c in contrasts.values()
     ) or any(s["bounds"]["inconclusive"] for s in strata.values() if s["panels"])
     passed = (
@@ -969,7 +985,7 @@ def _evaluate_cell(cell, independent):
                 for name in ("always", "never")
                 for v in (
                     r["choices"][name]["J"] - adaptive["J"],
-                    (adaptive["errors"] - r["choices"][name]["errors"]) / cell["K"],
+                    Fraction(adaptive["errors"] - r["choices"][name]["errors"], cell["K"]),
                     r["choices"][name]["coverage"] - adaptive["coverage"],
                 )
             ]
@@ -1103,18 +1119,18 @@ def run_track_l2(dwells, *, independent_sessions=False):
     )
 
 
-def run_ancillary_lt_walks(records):
+def run_ancillary_lt_walks(records, *, fixed_scope=None):
     """Deliver an explicit invalidation before a red-only scope could be cited."""
     receipts, decisions = [], []
-    baseline = None
     valid = True
     try:
+        if not fixed_scope or _number(fixed_scope["green"]) or _number(fixed_scope["blue"]):
+            raise ValueError("missing or invalid L1 red-only fixed-actuator scope")
+        baseline = _fixed(fixed_scope)
         for index, row in enumerate(records):
             if row.get("experiment", "actuators_white") != "actuators_white":
                 raise ValueError("expected actuators_white")
             fixed = _fixed(row)
-            if baseline is None:
-                baseline = fixed
             in_scope = _number(row["green"]) == _number(row["blue"]) == 0 and fixed == baseline
             if valid and not in_scope:
                 receipts.append(dict(index=index, scope="red-only", invalidated=True))
