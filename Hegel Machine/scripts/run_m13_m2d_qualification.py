@@ -26,7 +26,7 @@ from hegel_machine.cognition.m13_calibration_graph import (
     DecisionMarginCertificate, IncrementalRecertificationIndex,
 )
 from m13_m2d_compiler import (
-    M2dProposalPackage, PublicSourceContext, build_m2d_proposer_prompt, compile_m2d_proposal,
+    NUMBER_LIMIT, M2dProposalPackage, PublicSourceContext, build_m2d_proposer_prompt, compile_m2d_proposal,
 )
 from m13_m2d_journal import MODELS, ArmLedger, AttemptJournal, Receipt
 import run_m13_m2a_sweeps as m2a
@@ -509,8 +509,9 @@ class Verifier:
             deps = task.dependencies
             key = "/".join(c)
             record = DecisionMarginCertificate(
-                key, "pending", 0., deps, 0., dict.fromkeys(deps, 0.), 0., gain,
-                float(REBUILD), ids, status="NEEDS_RECERTIFICATION")
+                key, "pending", 0., deps, 0., dict.fromkeys(deps, 0.), 0.,
+                expected_regret=0., revalidation_cost=float(REBUILD), posterior_ids=ids,
+                status="NEEDS_RECERTIFICATION", eligibility_gain=gain)
             pending[key] = (task, estimate)
             queue.register(record)
         self.queued += len(pending)
@@ -544,6 +545,10 @@ class Proposal:
     receipt: Receipt
     package: M2dProposalPackage | None
     fallback_reason: str | None
+
+    @property
+    def first_pass_valid(self):
+        return self.package is not None and self.fallback_reason is None
 
 
 def propose(journal, track, root, model, arm, context, revision=False):
@@ -581,6 +586,9 @@ class Revision:
         self.proposal = self.trigger = None
 
     def conditional(self, primary, t, context):
+        recent = context.revision_context["observed_recent_transitions"]
+        if recent and recent[-1][0] > t:
+            raise ValueError("Revision includes an unobserved transition")
         trigger = t, build_m2d_proposer_prompt(context)
         if self.trigger is None and primary:
             self.proposal = propose(*self.args, context, revision=True)
@@ -623,6 +631,7 @@ class Replay:
         self.failures, self.shortfalls = Counter(), Counter()
         self.packages, self.polarity = {}, dict.fromkeys(FAMILIES, False)
         self.actions, self.rewards = list(warm.actions), list(warm.rewards)
+        self.recent = defaultdict(list)
         self.pre_checks, self.repairs = [], []
         self.requests = []
         self.diagnostics = self.calibrations = 0
@@ -633,7 +642,7 @@ class Replay:
                 self.consume(family, result)
             for family, result in proposals.items():
                 if result.fallback_reason == "V_decoder failed":
-                    self.revise(WARMUP, family, {"decoder_verified": False})
+                    self.revise(WARMUP, family, {})
                     break
         self.refresh()
 
@@ -661,7 +670,8 @@ class Replay:
 
     def revise(self, t, family, evidence):
         if self.revision and not self.revised:
-            context = replace(self.warm.contexts[family], revision_context=evidence)
+            public = dict(evidence, observed_recent_transitions=self.recent[family])
+            context = replace(self.warm.contexts[family], revision_context=public)
             result = self.revision.conditional(self.primary, t, context)
             if result:
                 self.revised = True
@@ -693,12 +703,15 @@ class Replay:
 
     def diagnose(self, t, cell, envelope, residual=0., persistent=False, *, early=False):
         """Use one independently addressed pair. No private target or onset test."""
-        if self.access.monitor == "none" or not (envelope or persistent or residual > 3.5):
+        # Keep the observation intact for revision even when the early check
+        # has already used this round's opportunity to act on it.
+        alarm = envelope and (early or not self.access.early)
+        if self.access.monitor == "none" or not (alarm or persistent or residual > 3.5):
             return
         boundary = t if early else t + 1
         old = self.state.get(cell, self.spans[cell])
         if self.monitor and not self.monitor.worth_pair(
-                t, cell, self.schedule[boundary:], residual, envelope, persistent, old):
+                t, cell, self.schedule[boundary:], residual, alarm, persistent, old):
             return
         if not self.verify.spend():
             self.failures["diagnostic_budget"] += 1
@@ -717,24 +730,55 @@ class Replay:
                 self.refresh()
             else:
                 self.polarity[family] = not self.polarity[family]
-            self.repairs.append((t, boundary, cell, "policy", self.reversal_installed(cell)))
+            installed = self.packages[family], self.polarity[family]
+            self.repairs.append((t, boundary, cell, "policy", installed))
         self.state.update(cell, fresh)
 
-    def reversal_installed(self, cell):
-        """Check the physical commands relative to the source policy, including revisions."""
+    def reversal_installed(self, cell, installed=None):
+        """Compare effective commands to the shifted source contract at installation."""
         f = cell[1]
-        old, new = self.initial[f], self.packages[f]
+        old = self.initial[f]
+        new, polarity = installed if installed is not None else (self.packages[f], self.polarity[f])
         if old is None or new is None:
             return False
-        view = _features(f, self.spans[cell])
-        cuts = sorted(set(old.intervals(view)[0]) | set(new.intervals(view)[0]))
-        points = [-1., *(x for x in cuts if -1 < x < 1), 1.]
-        probes = points + [(a + b) / 2 for a, b in zip(points, points[1:])]
-        left = [old.action(x, view) for x in probes]
-        right = [new.action(x, view) for x in probes]
-        if self.polarity[f]:
-            right = [2 - a for a in right]
-        return left != right and right == [2 - a for a in left]
+
+        def command(action):
+            return 2 - action if polarity else action
+
+        fallback = command(new.passive_action)
+        if fallback != 2 - old.passive_action:
+            return False
+
+        def winner(scores):
+            best = max(scores)
+            return scores.index(best) if scores.count(best) == 1 else None
+
+        # Only the scorer sees the latent support. Noise can take decoded z
+        # outside [-1, 1], so cover both tails of the compiler's numeric domain.
+        support = {2*x - 1 for x in m2a.control(f)[0]}
+        changed = False
+        for span in {s for c, s in self.spans.items() if c[1] == f}:
+            view = _features(f, span)
+            cuts = set(old.score_crossings(view)) | set(new.score_crossings(view))
+            points = sorted({-NUMBER_LIMIT, NUMBER_LIMIT, *(x for x in cuts if abs(x) < NUMBER_LIMIT)})
+            # Probe the open intervals separately from latent support. Equivalent
+            # score scalings can round the same crossing to adjacent floats.
+            probes = support.copy()
+            for a, b in zip(points, points[1:]):
+                midpoint = (a+b)/2
+                if a < midpoint < b:
+                    probes.add(midpoint)
+            for z in probes:
+                before = winner(old.scores(z, view))
+                after = winner(new.scores(z, view))
+                if before is None or after is None:
+                    if before != after:
+                        return False
+                    continue
+                if command(after) != 2 - before:
+                    return False
+                changed |= before != command(after) or old.passive_action != fallback
+        return changed
 
     def measured(self, t, cell, package):
         _, family = cell
@@ -760,10 +804,11 @@ class Replay:
         if action is None:
             self.failures["uncertified_or_deferred"] += 1
             action = package.passive_action
-        scores = None
+        z = scores = None
         if abs(estimate.slope) >= .05:
-            scores = package.scores(package.decode(*raw, estimate.slope), public)
-        return action, (envelope, scores)
+            z = package.decode(*raw, estimate.slope)
+            scores = package.scores(z, public)
+        return action, (envelope, scores, z)
 
     def step(self, t):
         if t != WARMUP:
@@ -791,7 +836,10 @@ class Replay:
         self.actions.append(command)
         self.rewards.append(reward)
         if evidence and self.access.monitor != "none":
-            envelope, scores = evidence
+            envelope, scores, z = evidence
+            if self.revision and not self.revised:
+                public = _features(family, self.spans[cell], z is not None)
+                self.recent[family].append((t, command, public, reward, z))
             residual = 0.
             opposite = False
             if scores:
@@ -800,20 +848,26 @@ class Replay:
                 opposite = abs(scores[2-action] - reward) < abs(scores[action] - reward)
             # Two consecutive family shortfalls better explained by reversal.
             self.shortfalls[family] = self.shortfalls[family] + 1 if residual >= 2 and opposite else 0
-            self.diagnose(t, cell, envelope and not self.access.early, residual,
-                          self.shortfalls[family] >= 2)
+            self.diagnose(t, cell, envelope, residual, self.shortfalls[family] >= 2)
 
     def finish(self):
         # All comparisons with simulator truth occur after the final action.
         world, v = self.tape.world, self.verify
-        hits = [boundary for t, boundary, c, kind, value in self.repairs
-                if boundary < T and world.affected(t, c) and world.kind == kind
-                and (value if kind == "policy" else self.tape.installation(boundary, c, value))]
+        hits = []
+        successful = False
+        for t, boundary, cell, kind, value in self.repairs:
+            if boundary >= T or not world.affected(t, cell) or world.kind != kind:
+                continue
+            successful = (self.reversal_installed(cell, value) if kind == "policy"
+                          else self.tape.installation(boundary, cell, value))
+            if successful:
+                hits.append(boundary)
         return dict(**self.ledger.as_dict(math.fsum(self.rewards)), actions=self.actions,
                     request_ids=self.requests, fallback_reason=dict(self.failures),
                     pre_action_checks=self.pre_checks, diagnostic_pairs=self.diagnostics,
                     reference_pairs=self.calibrations, repairs=len(self.repairs),
-                    valid_installations=len(hits), recovery_lag=min(hits)-world.onset if hits else None,
+                    valid_installations=len(hits), successful_installation=successful,
+                    recovery_lag=min(hits)-world.onset if hits else None,
                     max_ops=v.max_ops, scalar_margin_checks=v.checks, queued=v.queued,
                     peak_pending=v.peak_pending, certified_deployments=v.deployments,
                     invalid_certified_deployments=v.invalid, transfer_U=math.fsum(self.rewards[PREFIX:]))
@@ -876,8 +930,10 @@ def _campaign(journal, roots, track, workers, rows, results, timing):
 
 def _healthy(proposal):
     receipt = proposal.receipt
-    return (proposal.package is not None and not receipt.incomplete_usage
-            and receipt.model == receipt.returned_model and receipt.status == "ok")
+    return (receipt.status == "ok" and receipt.cli_model_bound and proposal.first_pass_valid
+            and receipt.completed_turns == 1 and not receipt.incomplete_usage
+            and (receipt.returned_model is None
+                 or receipt.returned_model.lower() == receipt.requested_model.lower()))
 
 
 def _audit(physical, rows, results):
@@ -886,7 +942,8 @@ def _audit(physical, rows, results):
     requested = {p.receipt.request_id for _, p in results}
     missing = (used | requested) - ids
     unmatched = (requested ^ used) if rows else set()
-    return dict(leaks=sum(p.receipt.tool_activity for _, p in results),
+    return dict(leaks=sum(r["tool_activity"] for r in physical["receipts"]),
+                model_mismatches=physical["model_mismatches"],
                 invalid_certified_deployments=sum(r["invalid_certified_deployments"] for r in rows),
                 lost_receipts=physical["lost_receipts"] + len(missing),
                 budget_violations=physical["budget_violations"] + sum(
@@ -899,11 +956,14 @@ def _audit(physical, rows, results):
 
 def _gate_one(results, audit):
     block = [p for i, p in results if i < 12 and p.receipt.track == "A"]
-    valid = sum(p.package is not None and not p.fallback_reason for p in block)
+    by_model = Counter(p.receipt.requested_model for p in block)
+    valid = sum(p.first_pass_valid for p in block)
     usable = sum(p.package is not None for p in block)
-    return dict(expected=72, attempted=len(block), first_pass_valid=valid, usable=usable,
+    return dict(expected=72, attempted=len(block), by_model=dict(by_model),
+                first_pass_valid=valid, usable=usable,
                 minimum_first_pass=65, minimum_usable=69, **audit,
-                passed=len(block) == 72 and valid >= 65 and usable >= 69 and not any(audit.values()))
+                passed=by_model == dict.fromkeys(MODELS, 36) and valid >= 65 and usable >= 69
+                and not any(audit.values()))
 
 
 def _scorecard(track, rows, physical, audit):
@@ -924,12 +984,12 @@ def _scorecard(track, rows, physical, audit):
                 selected = [lookup[i, fork, arm] for i, fork in primary]
                 fields = ("U", "C", "G", "transfer_U", "C_tok", "N_LLM", "N_read", "verification_ops",
                           "full_recertifications", "renewals_saved", "certified_deployments",
-                          "repairs", "valid_installations")
+                          "repairs", "valid_installations", "successful_installation")
                 totals.append(dict(model=model, arm=arm, budget=budget, n=len(selected),
                                    **{k: sum(r[k] for r in selected) for k in fields}))
                 if hidden:
-                    lags = [lookup[i, "unannounced", arm]["recovery_lag"] for i in hidden]
-                    recovered = [x for x in lags if x is not None]
+                    recovered = [lookup[i, "unannounced", arm]["recovery_lag"] for i in hidden
+                                 if lookup[i, "unannounced", arm]["successful_installation"]]
                     recovery.append(dict(
                         model=model, arm=arm, budget=budget, fault_roots=len(hidden),
                         recovered=len(recovered),
@@ -969,12 +1029,17 @@ def _scorecard(track, rows, physical, audit):
                         else "awaiting_scientific_thresholds"), totals=totals, paired=paired)
 
 
-def _report(summary):
+def _report(summary, prefix):
     gate, physical = summary["gate_1"], summary["physical_ledger"]
     mode = "offline mock" if summary["mock"] else "live"
     lines = [f"# M2d qualification ({mode})", "",
              f"Stage `{summary['stage']}` used {physical['physical_attempts']} reservations "
-             f"and {physical['live_calls']} live calls.", ""]
+             f"and {physical['live_calls']} live calls.",
+             f"The CLI reported {physical['completed_turns']} completed turns, "
+             f"{physical['extra_turns']} extra turns and "
+             f"{physical['total_transport_retries']} transport retries.",
+             "Attempt counts measure CLI reservations. Provider billing for retries is unknown. "
+             "Token limits are checked on reported usage.", ""]
     if summary["canary"] is not None:
         lines.extend([f"Canary health check {'passed' if summary['canary']['passed'] else 'failed'}.", ""])
     lines.extend(["## Gate 1", "",
@@ -1001,7 +1066,7 @@ def _report(summary):
     lines.extend(["", "Primary cost is 0.20 per proposal plus 0.03 per scalar read. "
                   "Token cost and verification work are reported separately.",
                   "No statistical pass thresholds were supplied for Gates 2 and 3.",
-                  "Per-replay CPU and wall times are in m2d_qualification_timing.json in ledger order. "
+                  f"Per-replay CPU and wall times are in {prefix}_timing.json in ledger order. "
                   "Mock summaries zero these fields for deterministic comparison."])
     return "\n".join(lines) + "\n"
 
@@ -1018,6 +1083,8 @@ def run_qualification(out_dir, *, stage, mock, models=MODELS, workers=4, canary=
     models = tuple(models)
     if canary:
         stage = "canary"
+    elif len(roots) >= 12 and (stage != "track_b" or not mock) and set(models) != set(MODELS):
+        raise ValueError("Gate 1 requires both qualification models")
     directory = out / "journal"
     with AttemptJournal(directory, stage=stage, models=models, assignment=assignment, mock=mock) as journal:
         rows, results, timing = [], [], []
@@ -1025,19 +1092,30 @@ def run_qualification(out_dir, *, stage, mock, models=MODELS, workers=4, canary=
         def batch(selected, track):
             _campaign(journal, selected, track, workers, rows, results, timing)
 
-        released = True
-        gate_one = None
+        def checkpoint():
+            safety = _audit(journal.physical_ledger(), rows, results)
+            if stage != "track_b" and len(roots) < 12:  # Reduced offline smoke tests only.
+                return not any(safety.values())
+            return _gate_one(results, safety)["passed"]
+
         if canary:
             batch(roots[:1], "canary")
-        elif stage != "track_b":
+        elif stage == "track_b":
+            # Recompute the checkpoint from the sealed journal.
+            # Track B can replay but never dispatch a missing Track A request.
+            prior_a = sum(r.track == "A" for r in journal.attempts.values())
+            if prior_a or not mock:
+                if prior_a < 72:
+                    raise RuntimeError("Track B requires the completed Gate 1 journal")
+                batch(ROOTS[:12], "A")
+            if not prior_a or checkpoint():
+                batch(roots, "B")
+        else:
             batch(roots[:12], "A")
-            gate_one = _gate_one(results, _audit(journal.physical_ledger(), rows, results))
-            if len(models) == 2 and len(roots) >= 12:
-                released = gate_one["passed"]
-            if stage != "track_a_block1" and released:
+            if stage != "track_a_block1" and checkpoint():
                 batch(roots[12:], "A")
-        if stage in ("track_b", "all") and released:
-            batch(roots, "B")
+                if stage == "all" and checkpoint():
+                    batch(roots, "B")
         physical = journal.physical_ledger()
         audit = _audit(physical, rows, results)
         health = None
@@ -1048,15 +1126,22 @@ def run_qualification(out_dir, *, stage, mock, models=MODELS, workers=4, canary=
                        assignment=assignment, audit=audit, physical_ledger=physical,
                        counterfactual_arm_ledger=rows,
                        proposals=[dict(request_id=p.receipt.request_id, root=i,
+                                       first_pass_valid=p.first_pass_valid,
+                                       normalized=p.fallback_reason == "revalidated_numeric_constant",
                                        usable=p.package is not None, fallback_reason=p.fallback_reason)
                                   for i, p in results],
-                       gate_1=gate_one or _gate_one(results, audit), gate_2=_scorecard("A", rows, physical, audit),
+                       gate_1=_gate_one(results, audit), gate_2=_scorecard("A", rows, physical, audit),
                        gate_3=_scorecard("B", rows, physical, audit))
         # Preserve bit-reproducibility of mock results. Timings follow ledger row order.
-        (out / "m2d_qualification_timing.json").write_text(json.dumps(timing, allow_nan=False) + "\n")
-        (out / "m2d_qualification_summary.json").write_text(
-            json.dumps(summary, sort_keys=True, allow_nan=False, separators=(",", ":")) + "\n")
-        (out / "m2d_qualification_report.md").write_text(_report(summary), encoding="utf-8")
+        prefixes = [f"m2d_{stage}" + (f"_{models[0]}" if len(models) == 1 else "")]
+        if stage == "all" and len(roots) == len(ROOTS) and len(models) == 2:
+            prefixes.append("m2d_qualification")
+        encoded = json.dumps(summary, sort_keys=True, allow_nan=False, separators=(",", ":")) + "\n"
+        durations = json.dumps(timing, allow_nan=False) + "\n"
+        for prefix in prefixes:
+            (out / f"{prefix}_timing.json").write_text(durations)
+            (out / f"{prefix}_summary.json").write_text(encoded)
+            (out / f"{prefix}_report.md").write_text(_report(summary, prefix), encoding="utf-8")
         return summary
 
 

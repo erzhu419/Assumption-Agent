@@ -17,7 +17,7 @@ from threading import Condition, RLock
 from time import monotonic, time
 
 from hegel_machine.cognition.m11_os_isolation import BwrapCodexIsolationWrapper
-from m13_llm_bridge import INPUT_CAP, parse_codex_json
+from m13_llm_bridge import INPUT_CAP, OUTPUT_CAP, _object
 from m13_m2d_compiler import M2D_INSTRUCTIONS, mock_m2d_proposal
 
 
@@ -64,11 +64,45 @@ class Receipt:
     proposal: dict | None = None
     completed_at: str | None = None
     latency_sec: float | None = None
+    cli_model_bound: bool = False
+    warnings: tuple[str, ...] = ()
+    completed_turns: int = 0
+    transport_retries: int = 0
+    quota_detected: bool = False
+
+    # Keep the original model/effort keys in the journal for existing readers.
+    requested_model: str | None = None
+    requested_effort: str | None = None
+    extra_turns: int = 0
+
+    def __post_init__(self):
+        if (self.requested_model not in (None, self.model)
+                or self.requested_effort not in (None, self.effort)):
+            raise ValueError("Receipt contradicts the reserved model or effort")
+        object.__setattr__(self, "requested_model", self.model)
+        object.__setattr__(self, "requested_effort", self.effort)
+        object.__setattr__(self, "warnings", tuple(self.warnings))
+        object.__setattr__(self, "extra_turns", max(0, self.completed_turns - 1))
+        # Apply the same vetoes to parsed, replayed and reconstructed receipts.
+        status = self.status
+        if self.returned_model is not None and self.returned_model.lower() != self.model.lower():
+            status = "model_mismatch"
+        elif self.extra_turns:
+            status = "multiple_turns"
+        elif self.over_token_cap:
+            status = "token_limit"
+        if status != "ok":
+            object.__setattr__(self, "status", status)
+            object.__setattr__(self, "proposal", None)
+
+    @property
+    def over_token_cap(self) -> bool:
+        return (self.input_tokens or 0) > INPUT_CAP or (self.output_tokens or 0) > OUTPUT_CAP
 
     @property
     def C_tok(self) -> float:
         """Known token tariff from the M13 bridge. Unknown usage stays flagged."""
-        if self.input_tokens is None:
+        if None in (self.input_tokens, self.cached_input_tokens, self.output_tokens):
             return 0.0
         cached = self.cached_input_tokens
         return (10 * (self.input_tokens - cached) + cached + 40 * self.output_tokens) / 10
@@ -158,11 +192,13 @@ class AccountPool:
 
 
 def _command(model: str) -> list[str]:
+    # The built-in provider rejects generation/retry overrides in Codex 0.177.3.
+    # Enforce observed caps and record transport events in the receipt instead.
     args = ["-a", "never", "exec", "--skip-git-repo-check", "--sandbox", "read-only",
             "--ephemeral", "--json", "--model", model, "-c", f'model_reasoning_effort="{EFFORT}"',
             "-c", "project_doc_max_bytes=0", "-c", 'web_search="disabled"', "-c", "mcp_servers={}",
             "-c", f"developer_instructions={json.dumps(M2D_INSTRUCTIONS)}",
-            "--enable", "skip_host_skill_discovery"]
+            "--enable", "skip_host_skill_discovery", "-c", "suppress_unstable_features_warning=true"]
     for feature in ("code_mode", "code_mode_host", "shell_tool", "unified_exec", "apps",
                     "browser_use", "computer_use", "view_image", "tool_suggest", "sleep_tool",
                     "plugins", "remote_plugin", "memories", "multi_agent"):
@@ -170,29 +206,125 @@ def _command(model: str) -> list[str]:
     return [*args, "-"]
 
 
-def parse_response(stdout: str, *, pending: Receipt, stderr: str = "",
-                   returncode: int = 0) -> Receipt:
-    """Keep returned metadata distinct from the requested slug, even when absent."""
-    parsed = parse_codex_json(stdout, account=pending.account, stderr=stderr, returncode=returncode)
-    returned = None
+def _verify_binding(argv: list[str], model: str) -> None:
+    """Check the actual guest arguments before spending a reservation."""
+    pairs = list(zip(argv, argv[1:]))
+    efforts = [v for v in argv if v.startswith("model_reasoning_effort=")]
+    expected = f'model_reasoning_effort="{EFFORT}"'
+    if (argv.count("--model") != 1 or ("--model", model) not in pairs or "--" in argv
+            or any(a == "-m" or a.startswith(("--model=", "model=")) for a in argv)
+            or efforts != [expected] or ("-c", expected) not in pairs):
+        raise ValueError("Unbound Codex model or effort")
+
+
+_TOOLS = ("command_execution", "mcp_tool_call", "web_search", "file_change",
+          "collab_tool_call", "function_call", "custom_tool_call")
+_QUOTA = re.compile(r"\b429\b|http_429|quota|(?:usage|rate)[ _-]*limit|too[ _-]many[ _-]requests|"
+                    r"out[ _-]of[ _-]credits|credit[ _-]balance", re.I)
+_RETRY = re.compile(r"\breconnect(?:ing|ed)?\b|\bretrying\b|\bwill retry\b|"
+                    r"\bretry (?:attempt|in\b|#?\d+)", re.I)
+_RETRY_EVENTS = ("reconnect", "reconnecting", "retry", "retrying")
+
+
+def _configuration_warning(message: str) -> bool:
+    text = message.lower()
+    return ("skip_host_skill_discovery" in text or text.startswith("under-development features enabled")
+            or "code mode is unavailable because code-mode host is disabled" in text
+            or ("codex is ignoring" in text and "unrecognized configuration settings" in text))
+
+
+def _model_labels(event):
+    """Inspect nested event metadata without interpreting the agent's answer text."""
+    stack = [event]
+    while stack:
+        child = stack.pop()
+        if isinstance(child, dict):
+            for key in ("model", "model_slug"):
+                if isinstance(child.get(key), str):
+                    yield child[key]
+            stack.extend(child.values())
+        elif isinstance(child, list):
+            stack.extend(child)
+
+
+def parse_m2d_codex_json(stdout: str, *, pending: Receipt, stderr: str = "",
+                         returncode: int = 0) -> Receipt:
+    """Account for all completed turns and diagnostics, including on failed calls."""
+    returned = message = None
+    warnings = []
+    turns = []
+    retries = 0
+    quota = bool(_QUOTA.search(stderr))
+    failed = tools = False
     for line in stdout.splitlines():
         try:
             event = json.loads(line)
         except (ValueError, RecursionError):
             continue
-        if isinstance(event, dict):
-            item = event.get("item")
-            if isinstance(item, dict) and item.get("type") not in ("agent_message", "reasoning"):
-                parsed = replace(parsed, status="tool_activity", proposal=None, tool_activity=True)
-            for item in (event, event.get("metadata"), event.get("response"), event.get("item")):
-                if isinstance(item, dict):
-                    model = item.get("model") or item.get("model_slug")
-                    if isinstance(model, str):
-                        returned = model
-    return replace(pending, status=parsed.status, proposal=parsed.proposal, returned_model=returned,
-                   input_tokens=parsed.input_tokens, cached_input_tokens=parsed.cached_input_tokens,
-                   output_tokens=parsed.output_tokens, incomplete_usage=parsed.incomplete_usage,
-                   tool_activity=parsed.tool_activity)
+        if not isinstance(event, dict):
+            continue
+        for model in _model_labels(event):
+            # A later matching label cannot erase a contradiction.
+            if returned is None or returned.lower() == pending.model.lower():
+                returned = model
+        kind = event.get("type")
+        item = event.get("item")
+        if not isinstance(item, dict):
+            item = {}
+        tools |= kind in _TOOLS or item.get("type") in _TOOLS
+        if kind == "turn.completed":
+            usage = event.get("usage")
+            turns.append(usage if isinstance(usage, dict) else {})
+        elif kind == "item.completed" and item.get("type") == "agent_message":
+            message = item.get("text")
+        else:
+            diagnostic = item or event
+            category = diagnostic.get("type")
+            retry_event = isinstance(category, str) and category.rsplit(".", 1)[-1] in _RETRY_EVENTS
+            if not retry_event and category not in ("error", "warning", "turn.failed"):
+                continue
+            detail = str(diagnostic.get("message") or diagnostic.get("error") or diagnostic)
+            quota |= bool(_QUOTA.search(str(diagnostic)))
+            # The subsequent WebSockets -> HTTPS fallback repeats the last 429
+            # but does not announce another reconnect attempt.
+            retries += int(retry_event or bool(_RETRY.search(detail)))
+            if category == "warning" or (category == "error" and _configuration_warning(detail)):
+                warnings.append(detail)
+            else:
+                failed = True
+
+    # Preserve known totals even if one turn's usage is incomplete.
+    incomplete = not turns
+    counts = {}
+    for field_name in ("input_tokens", "cached_input_tokens", "output_tokens"):
+        valid = [u[field_name] for u in turns if type(u.get(field_name)) is int and u[field_name] >= 0]
+        incomplete |= len(valid) != len(turns)
+        counts[field_name] = sum(valid) if valid else None
+    if any(type(u.get("input_tokens")) is int and type(u.get("cached_input_tokens")) is int
+           and u["cached_input_tokens"] > u["input_tokens"] for u in turns):
+        incomplete = True
+        counts["cached_input_tokens"] = None
+
+    proposal = _object(message) if isinstance(message, str) else None
+    if quota:
+        status = "quota"
+    elif tools:
+        status = "tool_activity"
+    elif returncode or failed:
+        status = "error"
+    elif incomplete:
+        status = "unknown_usage"
+    else:
+        status = "ok" if proposal else "malformed"
+    return replace(pending, status=status, proposal=proposal, returned_model=returned,
+                   **counts, incomplete_usage=incomplete, tool_activity=tools,
+                   warnings=tuple(warnings), completed_turns=len(turns),
+                   transport_retries=retries, quota_detected=quota)
+
+
+def parse_response(stdout: str, *, pending: Receipt, stderr: str = "",
+                   returncode: int = 0) -> Receipt:
+    return parse_m2d_codex_json(stdout, pending=pending, stderr=stderr, returncode=returncode)
 
 
 def _mock_response(prompt: str, pending: Receipt) -> Receipt:
@@ -215,8 +347,11 @@ def _dispatch(command: list[str], cwd: str, home: Path, prompt: str, pending: Re
         partial = exc.stdout or ""
         if isinstance(partial, bytes):
             partial = partial.decode(errors="replace")
-        receipt = parse_response(partial, pending=pending, returncode=1)
-        return replace(receipt, status="timeout")
+        stderr = exc.stderr or ""
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode(errors="replace")
+        receipt = parse_response(partial, pending=pending, stderr=stderr, returncode=1)
+        return replace(receipt, status="timeout") if receipt.status == "error" else receipt
     except OSError:
         return replace(pending, status="error")
     return parse_response(proc.stdout, pending=pending, stderr=proc.stderr, returncode=proc.returncode)
@@ -252,7 +387,7 @@ class AttemptJournal:
             self._pool = None if mock else AccountPool(Path.home() / ".codex-accounts")
             if self._pool:
                 for prior in self.attempts.values():
-                    if prior.status == "quota":
+                    if prior.quota_detected or prior.status == "quota":
                         elapsed = time() - datetime.fromisoformat(prior.completed_at).timestamp()
                         if elapsed < QUOTA_COOLDOWN_SEC:
                             self._pool.cooldown(prior.account, QUOTA_COOLDOWN_SEC - elapsed)
@@ -276,6 +411,8 @@ class AttemptJournal:
     def physical_attempts(self) -> int:
         return len(self.attempts)
 
+    # These counters charge once per reserved CLI invocation. The provider's
+    # billing for internal retries is unknown and retries are reported separately.
     billed_attempts = physical_attempts
     physical_calls = physical_attempts
     billed_calls = physical_attempts
@@ -329,6 +466,7 @@ class AttemptJournal:
             entry = self.journal_dir / f"{key}.json"
             prior = Receipt(**json.loads(entry.read_text(encoding="utf-8")))
             if (prior.request_id != key or prior.model not in self.models or prior.effort != EFFORT
+                    or prior.cli_model_bound is not True
                     or prior.account not in (("mock",) if self.mock else ACCOUNTS)
                     or prior.track not in TRACK_LIMITS
                     or (self.stage == "canary" and prior.track != "canary")):
@@ -369,12 +507,13 @@ class AttemptJournal:
             raise RuntimeError("Closed journal")
         if not re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,199}", request_id) or request_id == "manifest":
             raise ValueError("Invalid request identifier")
-        if model not in self.models or track not in STAGE_TRACKS[self.stage]:
+        prior = self.attempts.get(request_id)
+        replay_a = self.stage == "track_b" and track == "A" and prior is not None
+        if model not in self.models or (track not in STAGE_TRACKS[self.stage] and not replay_a):
             raise ValueError("Model or track outside requested campaign")
         raw = prompt.encode("utf-8")
         if len(raw) > INPUT_CAP:
             raise ValueError("Public prompt exceeds input budget")
-        prior = self.attempts.get(request_id)
         if prior:
             if (prior.model, prior.track, prior.prompt_sha256) != (model, track, sha256(raw).hexdigest()):
                 raise ValueError("Request replay changed prompt, model or track")
@@ -386,14 +525,25 @@ class AttemptJournal:
         return prior
 
     def reserve(self, request_id: str, prompt: str, model: str, *, track: str = "A",
-                account: str = "mock") -> Receipt:
+                account: str = "mock", command: list[str] | None = None) -> Receipt:
         with self._lock:
             if prior := self._check(request_id, prompt, model, track):
                 return prior
             if account not in (("mock",) if self.mock else ACCOUNTS):
                 raise ValueError("Invalid account")
+            if self.mock:
+                # Exercise the same binding check on the synthetic guest command.
+                _verify_binding(_command(model), model)
+            elif command and "--" in command:
+                guest = command[command.index("--") + 1:]
+                if not guest or guest[0] != "/usr/local/bin/codex-real":
+                    raise ValueError("Missing verified Codex executable")
+                _verify_binding(guest[1:], model)
+            else:
+                raise ValueError("Missing verified Codex command")
             digest = sha256(prompt.encode("utf-8")).hexdigest()
-            pending = Receipt(request_id, track, model, account, digest, _timestamp())
+            pending = Receipt(request_id, track, model, account, digest, _timestamp(),
+                              cli_model_bound=True)
             self._write(self.journal_dir / f"{request_id}.json", vars(pending), create=True)
             self.attempts[request_id] = pending
             self._tracks[track] += 1
@@ -428,12 +578,13 @@ class AttemptJournal:
             wrapper = BwrapCodexIsolationWrapper(
                 cwd, guest_sandbox_dir=BwrapCodexIsolationWrapper.DEFAULT_GUEST_SANDBOX_DIR)
             with wrapper.verified_codex_argv(_command(model), codex_home=home) as command:
-                pending = self.reserve(request_id, prompt, model, track=track, account=alias)
+                pending = self.reserve(request_id, prompt, model, track=track, account=alias,
+                                       command=command)
                 if pending.status != "pending":
                     return pending
                 start = monotonic()
                 result = _dispatch(command, cwd, home, prompt, pending)
-                if result.status == "quota":
+                if result.quota_detected or result.status == "quota":
                     self._pool.cooldown(alias)
                 return self._finish(result, monotonic() - start)
 
@@ -456,7 +607,13 @@ class AttemptJournal:
                         input_tokens=sum(r["input_tokens"] or 0 for r in receipts),
                         cached_input_tokens=sum(r["cached_input_tokens"] or 0 for r in receipts),
                         output_tokens=sum(r["output_tokens"] or 0 for r in receipts),
-                        budget_violations=self._budget_violations(),
+                        model_mismatches=sum(r["status"] == "model_mismatch" for r in receipts),
+                        total_transport_retries=sum(r["transport_retries"] for r in receipts),
+                        completed_turns=sum(r["completed_turns"] for r in receipts),
+                        extra_turns=sum(r["extra_turns"] for r in receipts),
+                        budget_violations=self._budget_violations() + sum(
+                            int(r.over_token_cap or r.status == "token_limit") + r.extra_turns
+                            for r in self.attempts.values()),
                         lost_receipts=len((indexed | self.attempts.keys()) - actual),
                         unaccounted_attempts=len((indexed ^ self.attempts.keys()) | (actual - indexed)),
                         C_tok=sum(r.C_tok for r in self.attempts.values()), receipts=receipts)

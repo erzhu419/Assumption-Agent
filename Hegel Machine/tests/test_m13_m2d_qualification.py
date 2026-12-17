@@ -1,12 +1,14 @@
 """Offline Gate 0. All dispatches are mock, including simulated process loss."""
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import asdict, replace
 from itertools import permutations, product
 import json
 import math
 import os
+from pathlib import Path
 import stat
 from statistics import NormalDist
 from threading import Barrier
@@ -75,13 +77,19 @@ def test_fork_exogenous_draws_and_announcement_timing():
 
 def _assert_public_prompt(prompt):
     for secret in ("root_key", "m2d_qual_root", "schedule_key", "seed", "counter", "onset",
-                   "gain", "fault", "abrupt", "gradual", "hidden_policy", "target", "payoff"):
+                   "gain", "fault", "abrupt", "gradual", "hidden_policy", "target", "payoff",
+                   "swap", "exchange", "reverse", "reversal", "0 and 2", "2 - action", "polarity"):
         assert secret not in prompt.lower()
+        assert secret not in compiler.M2D_INSTRUCTIONS.lower()
     obj = json.loads(prompt)
     assert obj["action_space"] == ["0", "1", "2"]
     assert obj["instrument_handles"] == list(HANDLES)
-    for time, action, features, reward, z in obj["source_evidence_summary"]:
-        assert 0 <= time < 18 and action in (0, 1, 2)
+    revision = obj.get("revision_context", {})
+    assert revision.keys() <= {"residual_z", "envelope_violation", "observed_recent_transitions"}
+    recent = revision.get("observed_recent_transitions", [])
+    assert all(0 <= row[0] < 18 for row in obj["source_evidence_summary"])
+    for time, action, features, reward, z in obj["source_evidence_summary"] + recent:
+        assert action in (0, 1, 2)
         assert obj["literal_public_schedule"][time][2] == obj["family_id"]
         assert features.keys() <= {"step", "previous", "total", "has_measurement", "span"}
         assert math.isfinite(reward) and (z is None or math.isfinite(z))
@@ -122,6 +130,9 @@ def test_nested_contexts_cannot_smuggle_metadata_or_future_evidence(context):
     for changes in (
         dict(revision_context={"fault": "hidden_policy_shift"}),
         dict(revision_context={"residual_z": "private"}),
+        dict(revision_context={"cycle_p_value": .01}),
+        dict(revision_context={"decoder_verified": False}),
+        dict(revision_context={"observed_recent_transitions": [(future, a, dict(features, gain=2.), r, z)]}),
         dict(source_evidence_summary=((t, a, dict(features, gain=2.), r, z),)),
         dict(source_evidence_summary=((future, a, features, r, z),)),
         dict(declared_reference_span=.75),
@@ -129,8 +140,12 @@ def test_nested_contexts_cannot_smuggle_metadata_or_future_evidence(context):
     ):
         with pytest.raises(ValueError):
             compiler.build_m2d_proposer_prompt(replace(context, **changes))
-    revised = replace(context, revision_context={"residual_z": 3., "cycle_p_value": .01})
+    revised = replace(context, revision_context={"residual_z": 3., "envelope_violation": False})
     _assert_public_prompt(compiler.build_m2d_proposer_prompt(revised))
+    revised = replace(context, revision_context={"observed_recent_transitions": [(future, a, features, r, z)]})
+    revision = runner.Revision(None, runner.ROOTS[1], MODELS[0], runner.LAP)
+    with pytest.raises(ValueError, match="unobserved"):
+        revision.conditional(True, future - 1, revised)
 
 
 def _proposal(ctx):
@@ -143,6 +158,14 @@ def test_mock_uses_only_observed_rewards_and_produces_distinct_policies(context)
     assert len({json.dumps(_proposal(c)["policy"], sort_keys=True) for c in contexts.values()}) == 3
     proposal = _proposal(context)
     assert proposal == _proposal(context)
+    alert = {"residual_z": 4., "envelope_violation": True}
+    assert proposal == _proposal(replace(context, revision_context=alert))
+    t = next(t for t, _, f in context.literal_public_schedule if t >= 12 and f == context.family_id)
+    alert["observed_recent_transitions"] = [(t, 2, runner._features("Fam_A", 1.), 8., .15)]
+    revised = replace(context, revision_context=alert)
+    _assert_public_prompt(compiler.build_m2d_proposer_prompt(revised))
+    assert proposal["policy"] != _proposal(revised)["policy"]
+    assert _proposal(revised)["passive_action"] == 2
     changed = tuple((t, a, p, r + (10. if a == 0 else -10.), z)
                     for t, a, p, r, z in context.source_evidence_summary)
     assert proposal["policy"] != _proposal(replace(context, source_evidence_summary=changed))["policy"]
@@ -284,6 +307,8 @@ def test_overlapping_tasks_priority_renewal_and_exhausted_budget(context, arm):
     assert verifier.peak_pending == 2 and ledger.full_recertifications == 1
     assert verifier.tasks[first].certificate is None
     cert = verifier.tasks[second].certificate
+    assert cert.eligibility_gain == pytest.approx(verifier.tasks[second].priority_gain(reading))
+    assert cert.expected_regret == 0.
     assert set(cert.dependencies) == cert.posterior_ids.keys() == set(package.dependencies)
     verifier.ops = 0
     state.update(first, reading)
@@ -465,7 +490,7 @@ def test_synthetic_event_stream_metadata_failure_types_and_dual_tariffs(tmp_path
     def parse(text='{"policy":{}}', *, output=7, extra=None):
         events = [
             dict(type="item.completed", item=dict(type="agent_message", text=text)),
-            dict(type="turn.completed", metadata=dict(model="returned-id"),
+            dict(type="turn.completed", metadata=dict(model=MODELS[1]),
                  usage=dict(input_tokens=100, cached_input_tokens=30, output_tokens=output)),
         ]
         if extra:
@@ -473,7 +498,7 @@ def test_synthetic_event_stream_metadata_failure_types_and_dual_tariffs(tmp_path
         return journal.parse_response("\n".join(map(json.dumps, events)), pending=pending)
 
     ok = parse()
-    assert (ok.model, ok.returned_model, ok.effort) == (MODELS[1], "returned-id", "low")
+    assert (ok.requested_model, ok.returned_model, ok.requested_effort) == (MODELS[1], MODELS[1], "low")
     assert ok.status == "ok" and ok.C_tok == 101 and not ok.incomplete_usage
     assert parse("prose").status == "malformed"
     assert parse(output=2001).status == "token_limit"
@@ -490,11 +515,143 @@ def test_synthetic_event_stream_metadata_failure_types_and_dual_tariffs(tmp_path
             arm.charge(ok)
 
 
+def _archived_stdout(name):
+    paths = {
+        "warning": ("u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/"
+                    "u3conf_00__00_Frozen__g0/c0001_a01.jsonl"),
+        "reconnect": ("u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/"
+                      "u24live_04__D_Full_Dialectical_Retrospective/c0002_a01.jsonl"),
+    }
+    path = Path(__file__).resolve().parents[1] / "docs/evidence" / paths[name]
+    return json.loads(path.read_bytes())["stdout"]
+
+
+@pytest.mark.parametrize("warnings", (True, False))
+def test_archived_unlabelled_canary_with_verified_model(tmp_path, monkeypatch, warnings):
+    events = list(map(json.loads, _archived_stdout("warning").splitlines()))
+    diagnostics = [e for e in events if e.get("item", {}).get("type") == "error"]
+    assert len(diagnostics) == 2 and "skip_host_skill_discovery" in diagnostics[0]["item"]["message"]
+    if not warnings:
+        events = [e for e in events if e not in diagnostics]
+
+    def replay(prompt, pending):
+        # Preserve the real thread, warning and usage events. Substitute only the answer.
+        answer = compiler.mock_m2d_proposal(prompt)
+        stream = deepcopy(events)
+        for event in stream:
+            if event.get("item", {}).get("type") == "agent_message":
+                event["item"]["text"] = json.dumps(answer)
+        receipt = journal.parse_m2d_codex_json("\n".join(map(json.dumps, stream)), pending=pending)
+        assert receipt.status == "ok" and not receipt.tool_activity and receipt.proposal == answer
+        assert receipt.returned_model is None and receipt.cli_model_bound
+        assert receipt.warnings == tuple(e["item"]["message"] for e in diagnostics if warnings)
+        return receipt
+
+    monkeypatch.setattr(journal, "_mock_response", replay)
+    result = runner.run_qualification(tmp_path, stage="track_a_block1", canary=True, mock=True)
+    assert result["canary"]["passed"] and not any(result["audit"].values())
+
+
+def test_quota_with_archived_warning_cools_account_and_survives_restart(tmp_path, monkeypatch):
+    # Stub the wrapper and dispatch to exercise the account pool without starting a CLI.
+    alias = journal.ACCOUNTS[0]
+    (tmp_path / alias).mkdir()
+    (tmp_path / alias / "auth.json").write_text("{}")
+    pool = journal.AccountPool(tmp_path)
+    monkeypatch.setattr(journal, "AccountPool", lambda home: pool)
+    warning = _archived_stdout("warning").splitlines()[1]
+    stream = warning + '\n{"type":"turn.failed","error":{"message":"429 rate_limit_exceeded"}}'
+
+    class Wrapper:
+        DEFAULT_GUEST_SANDBOX_DIR = "/work"
+
+        def __init__(self, cwd, guest_sandbox_dir):
+            pass
+
+        @contextmanager
+        def verified_codex_argv(self, args, codex_home):
+            yield ["bwrap", "--", "/usr/local/bin/codex-real", *args]
+
+    def dispatch(command, cwd, home, prompt, pending):
+        return journal.parse_response(stream, pending=pending, returncode=1)
+
+    monkeypatch.setattr(journal, "BwrapCodexIsolationWrapper", Wrapper)
+    monkeypatch.setattr(journal, "_dispatch", dispatch)
+    config = dict(stage="canary", assignment=[], mock=False)
+    with journal.AttemptJournal(tmp_path / "journal", **config) as book:
+        with pytest.raises(ValueError, match="Unbound"):
+            book.reserve("bad", "public", MODELS[1], account=alias, track="canary",
+                         command=["bwrap", "--", "/usr/local/bin/codex-real", *journal._command(MODELS[0])])
+        assert book.physical_attempts == 0
+        result = book.propose("test", "public", MODELS[1], track="canary")
+        assert result.status == "quota" and result.warnings and not result.tool_activity
+        assert result.cli_model_bound and pool._ready[alias] > journal.monotonic()
+    pool._ready[alias] = 0.
+    with journal.AttemptJournal(tmp_path / "journal", **config):
+        assert pool._ready[alias] > journal.monotonic()
+
+
+def test_archived_reconnects_and_extra_turns_are_accounted(tmp_path):
+    with _open(tmp_path) as book:
+        pending = book.reserve("reconnect", "public", MODELS[1])
+        result = journal.parse_response(_archived_stdout("reconnect"), pending=pending)
+        assert result.transport_retries == 4 and result.quota_detected and not result.tool_activity
+        assert result.output_tokens == 2250 and result.status == "token_limit"
+        book._finish(result, 0.)
+        pending = book.reserve("multiple", "public", MODELS[0])
+        turn = dict(type="turn.completed", usage=dict(input_tokens=100, cached_input_tokens=10,
+                                                       output_tokens=800))
+        message = dict(type="item.completed", item=dict(type="agent_message", text='{"answer":1}'))
+        result = journal.parse_response("\n".join(map(json.dumps, (message, turn, turn))), pending=pending)
+        assert result.status == "multiple_turns" and result.proposal is None
+        assert result.completed_turns == 2 and result.extra_turns == 1
+        assert result.output_tokens == 1600 and result.input_tokens == 200
+        book._finish(result, 0.)
+    with _open(tmp_path) as resumed:
+        ledger = resumed.physical_ledger()
+        assert ledger["completed_turns"] == 3 and ledger["extra_turns"] == 1
+        assert ledger["budget_violations"] == 2 and ledger["total_transport_retries"] == 4
+
+
+def test_tool_allowlist_and_contradictory_nested_labels(context, tmp_path):
+    with _open(tmp_path) as book:
+        pending = book.reserve("req", "public", MODELS[1])
+        good = journal._mock_response(compiler.build_m2d_proposer_prompt(context), pending)
+    package = compiler.compile_m2d_proposal(good.proposal, context)
+    assert not runner._healthy(runner.Proposal(replace(good, cli_model_bound=False), package, None))
+    for category in ("command_execution", "mcp_tool_call", "web_search", "file_change",
+                     "collab_tool_call", "function_call", "custom_tool_call"):
+        event = dict(type="item.started", item=dict(type=category))
+        result = journal.parse_response(json.dumps(event), pending=pending)
+        assert result.tool_activity and result.status == "tool_activity"
+    for category, text in (("error", "Codex is ignoring 2 unrecognized configuration settings"),
+                           ("reasoning", "429"), ("todo_list", "")):
+        event = dict(type="item.completed", item=dict(type=category, message=text))
+        result = journal.parse_response(json.dumps(event), pending=pending)
+        assert not result.tool_activity and result.status == "unknown_usage"
+        assert bool(result.warnings) == (category == "error")
+    events = [dict(type="turn.started", response={"metadata": {"model_slug": MODELS[0]}}),
+              dict(type="turn.completed", model=MODELS[1], usage=dict(
+                  input_tokens=12000, cached_input_tokens=0, output_tokens=2000))]
+    result = journal.parse_response("\n".join(map(json.dumps, events)), pending=pending)
+    assert result.returned_model == MODELS[0] and result.status == "model_mismatch"
+    assert not result.over_token_cap and result.proposal is None
+    assert replace(good, returned_model=MODELS[1].upper()).status == "ok"
+
+
 def test_sandbox_argv_does_not_enable_tools():
     for model in MODELS:
         args = journal._command(model)
         assert args[args.index("--model") + 1] == model
         assert args[args.index("--sandbox") + 1] == "read-only"
+        instructions = next(arg for arg in args if arg.startswith("developer_instructions="))
+        assert json.loads(instructions.split("=", 1)[1]) == compiler.M2D_INSTRUCTIONS
+        assert "(raw.x - raw.y)" not in instructions
+        assert all(s in instructions for s in ("384", "96 AST", "flat array", "10000", "1e-14"))
+        text = compiler.M2D_INSTRUCTIONS
+        skeleton = json.loads(text[text.index("{"):text.rindex("}")+1])
+        assert skeleton["decoder"] == "<expression>"
+        assert skeleton["policy"] == dict.fromkeys(("0", "1", "2"), "<expression>")
         assert {"--json", "--ephemeral", 'model_reasoning_effort="low"', 'web_search="disabled"',
                 "mcp_servers={}", "features.plugins=false", "features.memories=false",
                 "features.multi_agent=false", "features.shell_tool=false"} <= set(args)
@@ -514,6 +671,81 @@ def test_conditional_revision_is_one_shot_and_cannot_cross_arms_or_histories(con
             assert revision.conditional(True, 22, anomaly) is None
             assert revision.conditional(False, 21, different) is None
         assert book.physical_attempts == book.billed_attempts == 2
+
+
+@pytest.mark.parametrize("index,original,revision,passive,credited", (
+    # At t=17 root 22 moves from a span-1 source to six span-.5 decisions.
+    (22, ("2", "0", ".5"), ("1-public.span", "0", "public.span-.5"), 2, False),
+    (22, ("2", "0", ".5"), (".125", "0", ".5"), 2, True),
+    # Root 2 uses passive fallback on several deferred decisions.
+    (2, ("1.5+.125*z-.75*z*z", "0", ".5"), (".5", "0", "1.5+.125*z-.75*z*z"), 0, False),
+    # A tie at z=-1 is not a deployable argmax in either policy.
+    (2, ("1.5+.125*z-.875*z*z", "0", ".5"), (".5", "0", "1.5+.125*z-.875*z*z"), 2, True),
+))
+def test_track_b_policy_installation_across_spans_and_passive_fallback(
+    tmp_path, monkeypatch, index, original, revision, passive, credited,
+):
+    root = runner.ROOTS[index]
+    world = runner.world_for(root, "unannounced")
+    assert world.target == "Fam_C" and world.kind == "policy"
+    warm = runner.warmup(world, root)
+
+    def synthetic(prompt):
+        _assert_public_prompt(prompt)
+        public = json.loads(prompt)
+        scores, fallback = ("0", "1", "0"), 1
+        if public["family_id"] == "Fam_C":
+            scores, fallback = ((revision, passive) if "revision_context" in public else (original, 0))
+        return dict(compiler.mock_m2d_proposal(prompt), policy=dict(zip(compiler.ACTIONS, scores)),
+                    passive_action=fallback)
+
+    monkeypatch.setattr(journal, "mock_m2d_proposal", synthetic)
+    with _open(tmp_path, "track_b") as book:
+        proposals = {f: runner.propose(book, "B", root, MODELS[0], runner.LAP, warm.contexts[f])
+                     for f in FAMILIES}
+        slot = runner.Revision(book, root, MODELS[0], runner.LAP)
+        replay = runner.Replay(runner.Tape(root, world), warm, proposals, runner.LAP, None, slot, True)
+        for t in range(runner.WARMUP, runner.T):
+            replay.step(t)
+        row = replay.finish()
+        assert slot.trigger[0] == 17 and book.physical_attempts == 4
+        evidence = json.loads(slot.trigger[1])["revision_context"]
+        assert set(evidence) == {"residual_z", "envelope_violation", "observed_recent_transitions"}
+        recent = evidence["observed_recent_transitions"]
+        assert recent[-1][0] == 17
+        for t, command, view, reward, z in recent:
+            assert runner.WARMUP <= t <= 17 and world.cells[t][1] == "Fam_C"
+            assert (command, reward) == (replay.actions[t], replay.rewards[t])
+            assert view["span"] == root.span(world.cells[t]) and math.isfinite(z)
+        if index == 22:
+            commands = [replay.actions[t] for t in range(18, runner.T) if world.cells[t][1] == "Fam_C"]
+            assert commands == [2 if credited else 0] * 6
+        assert row["successful_installation"] is credited
+        assert row["valid_installations"] == int(credited)
+        assert row["recovery_lag"] == (18 - world.onset if credited else None)
+
+
+def test_policy_installation_checks_open_intervals_and_decoded_support(context):
+    root = runner.ROOTS[1]
+    world = runner.world_for(root, "clean")
+    warm = runner.warmup(world, root)
+    receipt = journal.Receipt("example", "B", MODELS[0], "mock", "digest", "start", status="ok")
+    original = _package(context, ("z", "0", ".1"))
+    proposals = {"Fam_A": runner.Proposal(receipt, original, None)}
+    replay = runner.Replay(runner.Tape(root, world), warm, proposals, runner.LAP, None, None, True)
+    cell = ("inst_0", "Fam_A")
+
+    def installed(*scores):
+        return replay.reversal_installed(cell, (_package(context, scores), False))
+
+    # The crossing .3 / 3 rounds to the float immediately below .1.
+    assert installed(".3", "0", "3*z")
+    # An arbitrarily narrow but genuine interval with the wrong winner fails.
+    assert not installed(".300000003", "0", "3*z")
+    # At the supported z=0, a newly tied maximum must fall back to action 1.
+    assert not installed(".1", ".1-z*z", "z")
+    # A noise-tail change beyond the latent range is also deployable.
+    assert not installed(".1", "z*z-2", "z")
 
 
 def test_matched_rights_and_ablations():
@@ -565,7 +797,7 @@ def _clean_actions(summary, arm):
 
 
 def test_gate_one_exact_cutoffs_and_each_safety_veto(context):
-    audit = dict.fromkeys(("leaks", "invalid_certified_deployments", "budget_violations",
+    audit = dict.fromkeys(("leaks", "model_mismatches", "invalid_certified_deployments", "budget_violations",
                            "lost_receipts", "unaccounted_attempts"), 0)
     package = compiler.compile_m2d_proposal(_proposal(context), context)
 
@@ -585,6 +817,62 @@ def test_gate_one_exact_cutoffs_and_each_safety_veto(context):
         assert not runner._gate_one(invalid, audit)["passed"]
     for field in audit:
         assert not runner._gate_one(boundary, {**audit, field: 1})["passed"]
+    single_model = [(i, replace(p, receipt=replace(p.receipt, model=MODELS[0], requested_model=MODELS[0])))
+                    for i, p in boundary]
+    assert not runner._gate_one(single_model, audit)["passed"]
+
+
+def test_missing_passive_action_fails_entire_first_block(tmp_path, monkeypatch):
+    def missing(prompt):
+        proposal = compiler.mock_m2d_proposal(prompt)
+        del proposal["passive_action"]
+        return proposal
+
+    monkeypatch.setattr(journal, "mock_m2d_proposal", missing)
+    result = runner.run_qualification(tmp_path, stage="all", mock=True)
+    assert result["physical_ledger"]["by_track"] == {"A": 72}
+    gate = result["gate_1"]
+    assert gate["first_pass_valid"] == gate["usable"] == 0 and not gate["passed"]
+    assert all(not p["first_pass_valid"] and not p["normalized"] for p in result["proposals"])
+
+
+@pytest.mark.parametrize("failure", ("wrong_model", "output_tokens", "input_tokens"))
+def test_block_one_model_and_token_vetoes(tmp_path, monkeypatch, failure):
+    mock_response = journal._mock_response
+
+    def dispatch(prompt, pending):
+        receipt = mock_response(prompt, pending)
+        if failure == "wrong_model" and pending.model == MODELS[1]:
+            return replace(receipt, returned_model=MODELS[0])
+        if failure != "wrong_model" and pending.request_id == f"A_00_{MODELS[0]}_shared_Fam_A":
+            return replace(receipt, **{failure: 2001 if failure == "output_tokens" else 12001})
+        return receipt
+
+    monkeypatch.setattr(journal, "_mock_response", dispatch)
+    result = runner.run_qualification(tmp_path, stage="all", mock=True)
+    gate, physical = result["gate_1"], result["physical_ledger"]
+    assert not gate["passed"] and physical["by_track"] == {"A": 72}
+    if failure == "wrong_model":
+        assert result["audit"]["model_mismatches"] == physical["by_status"]["model_mismatch"] == 36
+        assert gate["first_pass_valid"] == gate["usable"] == 36
+    else:
+        assert gate["budget_violations"] == physical["by_status"]["token_limit"] == 1
+        assert gate["first_pass_valid"] == gate["usable"] == 71
+
+
+def test_standalone_reports_are_scoped_and_single_model_cannot_release_gate_one(tmp_path):
+    for stage in ("track_a_block1", "track_a_full", "all"):
+        with pytest.raises(ValueError, match="both qualification models"):
+            runner.run_qualification(tmp_path, stage=stage, models=MODELS[:1], mock=True)
+    assert not any(tmp_path.iterdir())
+    full_paths = [tmp_path / f"m2d_qualification_{name}" for name in ("summary.json", "report.md", "timing.json")]
+    for path in full_paths:
+        path.write_text("previous full report")
+    result = runner.run_qualification(tmp_path, stage="track_b", mock=True, root_count=1, models=MODELS[:1])
+    assert not result["gate_1"]["passed"]
+    assert all(path.read_text() == "previous full report" for path in full_paths)
+    report = (tmp_path / f"m2d_track_b_{MODELS[0]}_report.md").read_text()
+    assert "0 transport retries" in report and f"m2d_track_b_{MODELS[0]}_timing.json" in report
 
 
 def test_replay_executes_model_scores_and_meters_unsafe_fallback(tmp_path, monkeypatch):
@@ -618,13 +906,15 @@ def test_mock_canary_checks_each_backbone_once_and_persists_receipts(tmp_path):
     argv = ["--stage", "track_a_block1", "--models", ",".join(MODELS), "--out-dir",
             str(tmp_path), "--canary", "--mock", "--workers", "2"]
     runner.main(argv)
-    summary = json.loads((tmp_path / "m2d_qualification_summary.json").read_bytes())
+    summary = json.loads((tmp_path / "m2d_canary_summary.json").read_bytes())
     physical = summary["physical_ledger"]
     assert physical["physical_attempts"] == physical["billed_attempts"] == 2
     assert physical["live_calls"] == 0 and physical["by_track"] == {"canary": 2}
     assert {r["model"] for r in physical["receipts"]} == set(MODELS)
     for receipt in physical["receipts"]:
         assert receipt["model"] == receipt["returned_model"] and receipt["effort"] == "low"
+        assert receipt["requested_model"] == receipt["model"] and receipt["requested_effort"] == "low"
+        assert receipt["cli_model_bound"] and receipt["completed_turns"] == 1
         assert receipt["status"] == "ok" and receipt["latency_sec"] >= 0
         assert receipt["input_tokens"] == receipt["output_tokens"] == 0
         [saved] = tmp_path.rglob(receipt["request_id"] + ".json")
@@ -685,8 +975,9 @@ def test_mock_end_to_end_independent_workers_and_deterministic_bytes(
         out = tmp_path / str(workers)
         summary = runner.run_qualification(out, stage=stage, models=MODELS, workers=workers,
                                             root_count=count if track == "B" else None, mock=True)
-        encoded = (out / "m2d_qualification_summary.json").read_bytes()
-        report = (out / "m2d_qualification_report.md").read_text()
+        encoded = (out / f"m2d_{stage}_summary.json").read_bytes()
+        report = (out / f"m2d_{stage}_report.md").read_text()
+        assert not (out / "m2d_qualification_summary.json").exists()
         assert all(f"Gate {i}" in report for i in (1, 2, 3))
         if previous is not None:
             assert encoded == previous
@@ -769,6 +1060,7 @@ def test_numeric_score_revalidation_is_visible_and_does_not_retry(context, tmp_p
         p = runner.propose(book, "A", runner.ROOTS[1], MODELS[0], "shared", context)
         assert book.physical_attempts == 1
         assert p.fallback_reason == "revalidated_numeric_constant"
+        assert not p.first_pass_valid
         assert p.package.scores(.2)[2] == 2.
 
 

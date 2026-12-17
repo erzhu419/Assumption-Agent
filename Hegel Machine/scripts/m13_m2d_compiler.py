@@ -16,32 +16,43 @@ from types import MappingProxyType
 
 
 ACTIONS = ("0", "1", "2")
+NUMBER_LIMIT = 1e9
 HANDLES = ("inst_0", "inst_1", "inst_2")
 FAMILIES = ("Fam_A", "Fam_B", "Fam_C")
 DECODER_GRID = (0., .2, .25, .35, .5, .65, .75, .8, 1.)
 _FEATURES = ("step", "previous", "total", "has_measurement", "span")
-_REVISION = ("residual_z", "envelope_violation", "cycle_p_value", "decoder_verified")
+_REVISION = ("residual_z", "envelope_violation")
 _DECODER = "(raw.x - raw.y) / cal.slope"
 
-M2D_INSTRUCTIONS = """Use no tools. Return one JSON object only, under 2000 tokens.
-Infer three action scores maximizing reward from source_evidence_summary rows
+M2D_INSTRUCTIONS = """Use no tools. Return one JSON object only, at most 2000 tokens.
+Infer action scores to maximize reward from source_evidence_summary. Each row is
 [round, action, public features, reward, measured signed contrast z or null].
-Return exactly these fields. protocol has channels [0,1] and reference_levels
-[0.0,s] with s equal to declared_reference_span. decoder is the expression
-string (raw.x - raw.y) / cal.slope. policy maps the three string keys 0, 1,
-2 to arithmetic score strings. Use decimal constants, z, public.step,
-public.previous, public.total, public.has_measurement, public.span, parentheses,
-+ - * / and **2 only. Divide only by numeric constants in scores. Degree in z
-must be at most two. Highest score wins. passive_action is an integer from 0
-through 2. dependencies lists the instrument handles and family_id.
-applicable_domain equals family_id. A revision residual_z >= 2 denotes
-repeated reward shortfalls with public evidence favoring exchanging actions
-0 and 2 after checking calibration. Account for this in scores and passive_action.
-If decoder_verified is false, correct the decoder using the stated formula."""
+If revision_context is present, inspect the public evidence (residual_z,
+envelope_violation, observed_recent_transitions in the same row format, as
+available) and revise the contract if warranted.
+
+All fields are required. Replace the placeholders in this JSON skeleton.
+{"protocol":{"channels":[0,1],"reference_levels":[0.0,"<span>"]},
+ "decoder":"<expression>","policy":{"0":"<expression>","1":"<expression>","2":"<expression>"},
+ "passive_action":"<integer>","dependencies":["<handle>","<family_id>"],
+ "applicable_domain":"<family_id>"}
+Replace "<span>" with the numeric declared_reference_span. Replace "<integer>"
+with the unquoted integer 0, 1, or 2 to use without a measurement.
+dependencies is a flat array of unique strings containing one or more
+instrument_handles and the input family_id.
+
+The decoder expression gives the calibrated signed contrast z in channel order
+using only raw.x, raw.y, cal.slope, cal.offset. Each policy score uses only z,
+public.step, public.previous, public.total, public.has_measurement, public.span.
+Highest score wins. Each expression must be a string of <= 384 characters and
+<= 96 AST nodes. Use decimal numbers, parentheses, + - * / and **2 only.
+Divide by constants of magnitude >= 1e-6 or, in the decoder only, cal.slope.
+Use total degree <= 6 and degree in z <= 2. Use finite coefficients with
+magnitude <= 10000 and nonzero score coefficients of magnitude >= 1e-14."""
 
 
 def _number(value):
-    if type(value) not in (int, float) or not -1e9 <= value <= 1e9:
+    if type(value) not in (int, float) or not -NUMBER_LIMIT <= value <= NUMBER_LIMIT:
         raise ValueError("Expected a bounded finite number")
     return float(value)
 
@@ -51,20 +62,38 @@ def _public_values(values, keys):
         raise ValueError("Unauthorized public field")
     result = {}
     for key, value in values.items():
-        if key in ("has_measurement", "envelope_violation", "decoder_verified") and type(value) is bool:
+        if key in ("has_measurement", "envelope_violation") and type(value) is bool:
             result[key] = value
         elif key == "previous" and value is None:
             result[key] = None
         else:
             _number(value)
             if ((key == "span" and value not in (.5, 1.))
-                    or (key == "cycle_p_value" and not 0 <= value <= 1)
-                    or (key in ("has_measurement", "envelope_violation", "decoder_verified")
+                    or (key in ("has_measurement", "envelope_violation")
                         and value not in (0, 1))
                     or (key == "previous" and value not in (-1, 0, 1, 2))):
                 raise ValueError("Invalid public feature")
             result[key] = value
     return MappingProxyType(result)
+
+
+def _public_transitions(rows, schedule, family, start, stop):
+    if not isinstance(rows, (list, tuple)):
+        raise ValueError("Expected a public transition array")
+    evidence = []
+    for row in rows:
+        if not isinstance(row, (list, tuple)) or len(row) != 5:
+            raise ValueError("Invalid public transition")
+        t, action, features, reward, z = row
+        if (type(t) is not int or not start <= t < stop or schedule[t][2] != family
+                or type(action) is not int or action not in (0, 1, 2)):
+            raise ValueError("Expected ordered transitions for this family")
+        view = _public_values(features, _FEATURES)
+        if bool(view.get("has_measurement", z is not None)) != (z is not None):
+            raise ValueError("Inconsistent measurement receipt")
+        evidence.append((t, action, view, _number(reward), None if z is None else _number(z)))
+        start = t + 1
+    return tuple(evidence)
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,20 +118,23 @@ class PublicSourceContext:
                     or type(family) is not str or family not in FAMILIES):
                 raise ValueError("Invalid literal schedule")
             schedule.append((t, handle, family))
-        evidence = []
-        for t, action, features, reward, z in self.source_evidence_summary:
-            if (type(t) is not int or not 0 <= t < min(18, len(schedule))
-                    or (evidence and t <= evidence[-1][0]) or schedule[t][2] != self.family_id
-                    or type(action) is not int or action not in (0, 1, 2)):
-                raise ValueError("Expected ordered source transitions for this family")
-            view = _public_values(features, _FEATURES)
-            if bool(view.get("has_measurement", z is not None)) != (z is not None):
-                raise ValueError("Inconsistent measurement receipt")
-            evidence.append((t, action, view, _number(reward), None if z is None else _number(z)))
+        evidence = _public_transitions(self.source_evidence_summary, schedule, self.family_id,
+                                       0, min(18, len(schedule)))
         object.__setattr__(self, "literal_public_schedule", tuple(schedule))
-        object.__setattr__(self, "source_evidence_summary", tuple(evidence))
+        object.__setattr__(self, "source_evidence_summary", evidence)
         if self.revision_context is not None:
-            object.__setattr__(self, "revision_context", _public_values(self.revision_context, _REVISION))
+            if not isinstance(self.revision_context, Mapping):
+                raise ValueError("Expected public revision evidence")
+            values = dict(self.revision_context)
+            rows = values.pop("observed_recent_transitions", ())
+            recent = _public_transitions(rows, schedule, self.family_id,
+                                         evidence[-1][0] + 1 if evidence else 0, len(schedule))
+            revision = dict(_public_values(values, _REVISION), observed_recent_transitions=recent)
+            object.__setattr__(self, "revision_context", MappingProxyType(revision))
+
+
+def _wire_rows(rows):
+    return [(t, a, dict(view), r, z) for t, a, view, r, z in rows]
 
 
 def build_m2d_proposer_prompt(context: PublicSourceContext) -> str:
@@ -112,17 +144,19 @@ def build_m2d_proposer_prompt(context: PublicSourceContext) -> str:
     payload = dict(family_id=context.family_id, action_space=ACTIONS, instrument_handles=HANDLES,
                    literal_public_schedule=context.literal_public_schedule,
                    declared_reference_span=context.declared_reference_span,
-                   source_evidence_summary=[(t, a, dict(view), r, z)
-                                            for t, a, view, r, z in context.source_evidence_summary])
+                   source_evidence_summary=_wire_rows(context.source_evidence_summary))
     if context.revision_context is not None:
-        payload["revision_context"] = dict(context.revision_context)
+        revision = dict(context.revision_context)
+        revision["observed_recent_transitions"] = _wire_rows(revision["observed_recent_transitions"])
+        payload["revision_context"] = revision
     return json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
 def mock_m2d_proposal(prompt: str) -> dict:
     """Fit a local quadratic per action using only the supplied observations."""
     public = json.loads(prompt)
-    rows = public["source_evidence_summary"]
+    recent = public.get("revision_context", {}).get("observed_recent_transitions", [])
+    rows = public["source_evidence_summary"] + recent
     rewards = [row[3] for row in rows] or [0.]
     pooled = math.fsum(rewards) / len(rewards)
     scale = max(.1, max(rewards) - min(rewards))
@@ -134,9 +168,6 @@ def mock_m2d_proposal(prompt: str) -> dict:
         center = math.fsum(measured) / len(measured) if measured else 0.
         policy[str(action)] = f"{means[-1]:.8f} - {scale:.8f} * (z - ({center:.8f}))**2"
     passive = means.index(max(means))
-    if public.get("revision_context", {}).get("residual_z", 0.) >= 2.:
-        policy["0"], policy["2"] = policy["2"], policy["0"]
-        passive = 2 - passive
     return dict(protocol=dict(channels=[0, 1], reference_levels=[0., public["declared_reference_span"]]),
                 decoder=_DECODER, policy=policy, passive_action=passive,
                 dependencies=[*public["instrument_handles"], public["family_id"]],
@@ -316,15 +347,19 @@ def _evaluate(coefficients, z):
     return tuple(a + z * (b + c*z) for a, b, c in coefficients)
 
 
-def _intervals(coefficients):
+def _score_crossings(coefficients):
     cuts = set()
     for i, j in ((0, 1), (0, 2), (1, 2)):
         cuts.update(_roots(*(x-y for x, y in zip(coefficients[i], coefficients[j]))))
-    if not cuts:
+    return tuple(sorted(cuts))
+
+
+def _intervals(coefficients):
+    ordered = _score_crossings(coefficients)
+    if not ordered:
         scores = _evaluate(coefficients, 0.)
         return (), (scores.index(max(scores)),)
     thresholds, actions = [], []
-    ordered = sorted(cuts)
     points = [ordered[0] - max(1., abs(ordered[0]))]
     points.extend((x+y)/2 for x, y in zip(ordered, ordered[1:]))
     points.append(ordered[-1] + max(1., abs(ordered[-1])))
@@ -345,7 +380,7 @@ class M2dProposalPackage:
     policy: Mapping[str, str]
     dependencies: tuple[str, ...]
     applicable_domain: str
-    passive_action: int = 1
+    passive_action: int
     _terms: tuple = field(init=False, repr=False)
     _fixed: tuple | None = field(init=False, repr=False, default=None)
     _intervals: tuple | None = field(init=False, repr=False, default=None)
@@ -427,6 +462,10 @@ class M2dProposalPackage:
         """Thresholds and winning actions left to right for normal integration."""
         return self._intervals or _intervals(self.coefficients(public))
 
+    def score_crossings(self, public=None):
+        """All isolated pairwise score ties, including tangencies and losing rivals."""
+        return _score_crossings(self.coefficients(public))
+
     def bounds(self, z, g_hat, se, public=None, z_crit=1.96):
         """Bound all rivals. se is for the joint GLS contrast, including covariance."""
         if not all(map(math.isfinite, (g_hat, se, z_crit))) or se < 0 or z_crit <= 0:
@@ -451,9 +490,9 @@ class M2dProposalPackage:
 
 def compile_m2d_proposal(proposal: dict, context: PublicSourceContext) -> M2dProposalPackage:
     """Fail closed so that the caller can meter and record an explicit fallback."""
-    required = {"protocol", "decoder", "policy", "dependencies", "applicable_domain"}
+    required = {"protocol", "decoder", "policy", "passive_action", "dependencies", "applicable_domain"}
     if (not isinstance(proposal, dict)
-            or proposal.keys() - {"passive_action"} != required
+            or proposal.keys() != required
             or proposal["applicable_domain"] != context.family_id):
         raise ValueError("Invalid proposal shape or domain")
     package = M2dProposalPackage(**proposal)
