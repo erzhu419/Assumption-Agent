@@ -10,6 +10,7 @@ import argparse
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, replace
+from fractions import Fraction
 from functools import cached_property, lru_cache
 import json
 import math
@@ -749,9 +750,16 @@ class Replay:
         if fallback != 2 - old.passive_action:
             return False
 
-        def winner(scores):
-            best = max(scores)
-            return scores.index(best) if scores.count(best) == 1 else None
+        def winner(coeffs, z):
+            zf = Fraction(z)
+            fc = [tuple(Fraction(v) for v in row) for row in coeffs]
+            for i in range(3):
+                if all(
+                    (fc[i][0] - fc[j][0]) + zf * ((fc[i][1] - fc[j][1]) + (fc[i][2] - fc[j][2]) * zf) > 0
+                    for j in range(3) if j != i
+                ):
+                    return i
+            return None
 
         # Only the scorer sees the latent support. Noise can take decoded z
         # outside [-1, 1], so cover both tails of the compiler's numeric domain.
@@ -759,6 +767,8 @@ class Replay:
         changed = False
         for span in {s for c, s in self.spans.items() if c[1] == f}:
             view = _features(f, span)
+            old_coeffs = old.coefficients(view)
+            new_coeffs = new.coefficients(view)
             cuts = set(old.score_crossings(view)) | set(new.score_crossings(view))
             points = sorted({-NUMBER_LIMIT, NUMBER_LIMIT, *(x for x in cuts if abs(x) < NUMBER_LIMIT)})
             # Probe the open intervals separately from latent support. Equivalent
@@ -769,8 +779,8 @@ class Replay:
                 if a < midpoint < b:
                     probes.add(midpoint)
             for z in probes:
-                before = winner(old.scores(z, view))
-                after = winner(new.scores(z, view))
+                before = winner(old_coeffs, z)
+                after = winner(new_coeffs, z)
                 if before is None or after is None:
                     if before != after:
                         return False

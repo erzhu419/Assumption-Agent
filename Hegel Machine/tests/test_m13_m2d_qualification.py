@@ -1085,3 +1085,37 @@ def test_bad_canary_prevents_more_block_one_spend(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="Canary"):
         runner.run_qualification(tmp_path, **config)
     assert len(calls) == 2
+
+
+def test_p0_07_shared_quadratic_cancellation_does_not_credit_false_reversal():
+    """Exact pairwise coefficient differences prevent z^2 cancellation at extreme midpoints."""
+    root = runner.ROOTS[22]
+    assert root.fault == "hidden_policy_shift"
+    world = runner.world_for(root, "unannounced")
+    warm = runner.warmup(world, root)
+    ctx = warm.contexts["Fam_C"]
+    span = ctx.declared_reference_span
+    initial = {
+        "protocol": {"channels": [0, 1], "reference_levels": [0.0, span]},
+        "decoder": "(raw.x - raw.y) / cal.slope",
+        "policy": {"0": "z*z + 2", "1": "z*z", "2": "z*z + 0.5"},
+        "dependencies": ["inst_0", "Fam_C"],
+        "applicable_domain": "Fam_C",
+        "passive_action": 0,
+    }
+    revised = {
+        "protocol": {"channels": [0, 1], "reference_levels": [0.0, span]},
+        "decoder": "(raw.x - raw.y) / cal.slope",
+        "policy": {"0": "z*z - 1e-8*(z + 0.005)", "1": "z*z - 15", "2": "z*z"},
+        "dependencies": ["inst_0", "Fam_C"],
+        "applicable_domain": "Fam_C",
+        "passive_action": 2,
+    }
+    receipt = journal.Receipt("p0_07_example", "B", MODELS[0], "mock", "digest", "start", status="ok")
+    old_pkg = compiler.compile_m2d_proposal(initial, ctx)
+    new_pkg = compiler.compile_m2d_proposal(revised, ctx)
+    proposals = {"Fam_C": runner.Proposal(receipt, old_pkg, None)}
+    replay = runner.Replay(runner.Tape(root, world), warm, proposals, runner.LAP, None, None, True)
+    cell = next(c for c in world.cells if c[1] == "Fam_C")
+    assert replay.reversal_installed(cell, (new_pkg, False)) is False
+
