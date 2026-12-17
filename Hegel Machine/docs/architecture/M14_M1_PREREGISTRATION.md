@@ -1,6 +1,7 @@
 # Milestone M1 — Pre-Registered Authentic Multi-Theorem Recertification Benchmark (`M14_M1`)
 
-**Status**: PRE-REGISTERED BEFORE RUNNING ANY M1 COMPARATOR (`0` Live LLM Calls, `M14_ALLOW_LIVE_LLM=0`)
+**Original v1 status**: PRE-REGISTERED BEFORE RUNNING ANY M1 COMPARATOR (`0` Live LLM Calls, `M14_ALLOW_LIVE_LLM=0`)
+**Current protocol** — Amendment v1.1 below supersedes conflicting v1 language for the clean rerun.
 **Branch / Base Commit**: `feat/hegel-2d-bprr` on top of G0-cleared commit `22a7e0cbd7d7ff3748462512ddc340d182b508da`
 **Authoritative Contract**: `Hegel Machine/docs/architecture/M14_BPRR_2D_HYBRID_BLUEPRINT.md` (v2.1 §6.2 & §7) and `Hegel Machine/docs/architecture/M14_BPRR_2D_ROADMAP.md` (v2.1 §2 `G1`)
 **Pinned Runtime**: `leanprover/lean4:v4.15.0` (`11651562caae`), `Lake 5.0.0-1165156`, `bubblewrap 0.6.1`, `mathlib4 @ 9837ca9d65d9de6fad1ef4381750ca688774e608` (read-only mount; `_m14_lean_env` never mutated).
@@ -53,7 +54,7 @@ Populations are NEVER pooled into an unqualified natural failure rate; all metri
 3. **`H3_pr19888_ordinal_cancel`** (`Mathlib.SetTheory.Ordinal.Arithmetic`, `Ordinal.FixedPoint`): Real `IsLeftCancelAdd Ordinal` instance introduction + helper switch (`add_left_cancel` -> `add_left_cancel_iff`) on E1, followed by localized downstream update on E2.
 4. **`H4_pr20383_lp_norm`** (`Mathlib.Analysis.Normed.Lp.PiLp`, `ProdLp`, `Analysis.Matrix`): Pure localized refactor (`imp = 0`, `env = 0`) adding `L1` shorthand lemmas and switching `linfty_opNorm_def` + updating `prod_dist_eq_of_L2` while leaving sibling `L2` norms untouched, plus alternate-route clients across modules.
 
-### Population 2 — Interventional Mutations (`4` disjoint `mathlib4 @ 9837ca9d` multi-module cones, `5` modules each)
+### Population 2 — Interventional Mutations (`4` Mathlib entry modules at `9837ca9d`, `5` local modules per intervention)
 5. **`I1_number_theory_primes`** (`Mathlib.Data.Nat.Prime.Basic`): 5-module cone (`Base`, `Div`, `Coprime`, `Factor`, `Clients`); E1 localized proof refactor + same-type `def_data` body edit + helper switch `a -> b`; E2 targeted `Factor` edit with staggered high-value release.
 6. **`I2_order_lattices`** (`Mathlib.Order.Lattice`): 5-module cone (`Partial`, `Bounds`, `Sup`, `Inf`, `Clients`); E1 localized `Sup` refactor + partial quarantine of a broken route with surviving alternate independent route; E2 staggered tight-deadline `Inf`/`Clients` demand.
 7. **`I3_algebra_groups`** (`Mathlib.Algebra.Group.Basic`): 5-module cone (`Defs`, `Cancel`, `Conj`, `Comm`, `Clients`); E1 localized `Cancel` branch edit leaving `Conj`/`Comm` untouched + competing high-value vs low-value staggered deadlines; E2 localized `Conj` edit.
@@ -82,10 +83,10 @@ Populations are NEVER pooled into an unqualified natural failure rate; all metri
 
 | Service Class | Arms | Equal-Service & G1 Gate Contract |
 |---|---|---|
-| **Full-Grid Sound K-Service Arms (`7`)** | `M3_full_wipe`, `F_01_inc_coarse`, **`Flat-CAS`**, `F_01_inc_decl_fifo`, `F_01_inc_decl_priority`, **`Lazy_demand_only`**, **`G_11_formal`** | `0` unsafe publications ($A_b \subseteq R_K$ across all `180` cells via cold `m14_oracle.audit_finite_budget`) AND **`36/36` unlimited-budget manifest parity** ($A_\infty = R_K$ via `m14_oracle.audit_unlimited_drain`). |
-| **Crossed Diagnostic Ablations (`2`, Sound K)** | `G_11_conservative_reuse`, `G_11_no_quarantine` | Audited with identical sound K oracle contract; isolate conservative vs justified reuse and quarantine vs no-quarantine (alongside `Flat-CAS` vs `G_11_formal` for scan vs reverse index, and `F_01_inc_decl_fifo` / `F_01_inc_decl_priority` vs `G_11_formal` for scheduling). |
+| **Full-Grid Sound K-Service Arms (`7`)** | `M3_full_wipe`, `F_01_inc_coarse`, **`Flat-CAS`**, `F_01_inc_decl_fifo`, `F_01_inc_decl_priority`, **`Lazy_demand_only`**, **`G_11_formal`** | `0` unsafe publications ($A_b \subseteq R_K$ across all `180` cells via cold `m14_oracle.audit_finite_budget`) AND **`36/36` unlimited-budget manifest parity at both E1 and E2** ($A_\infty = R_K$ via `m14_oracle.audit_unlimited_drain`). |
+| **Crossed Diagnostic Ablations (`3`, Sound K)** | `G_11_conservative_reuse`, `G_11_no_cas_history`, `G_11_no_quarantine` | Same K safety and completeness checks at both edits. Amendment v1.1 defines each contrast. |
 | **Unsound Negative Control (`1`)** | `M0_unchecked_stale` | Type-digest-only reuse (`delta_theta = 0` skip on unchanged types); excluded from sound-arm pass gates; MUST expose real soundness faults caught by `m14_oracle`. |
-| **B-Service Build References (`2`)** | `Lake_cold`, `Lake_warm` | Real pinned `lake 5.0.0-1165156` / Lean `4.15.0` builds in read-only `bwrap` over `_m14_lean_env/.lake/packages` on all `36` `(stream, scale)` multi-module projects; audited separately for B-service correctness & timing. |
+| **B-Service Build References (`2`)** | `Lake_cold`, `Lake_warm` | Real pinned `lake 5.0.0-1165156` / Lean `4.15.0` builds in read-only `bwrap` over `_m14_lean_env/.lake/packages` on all `36` `(stream, scale)` multi-module projects and the two controls; audited separately for B-service correctness & timing. |
 | **Exact Scheduling Reference (`1`)** | `Exact_small_DAG_ref` | Offline exact branch-and-bound / DP optimal scheduler on the declared small-DAG subset (`M = 16` / `|V_pending| <= 20`), quantifying greedy opportunity loss $\widetilde{U}_b^* - \widetilde{U}_b(\text{G\_11\_formal})$. |
 
 ### Anti-Handicapping Equal-Service Guarantees
@@ -99,10 +100,63 @@ Populations are NEVER pooled into an unqualified natural failure rate; all metri
 ## 5. Measurement, Statistical Inference & Locked G1 Adverse/Null Policy
 
 - **Verification Op**: `1` op = `1` attempted declaration check (counting failures, prerequisites, edits, fallbacks; blocked/unstarted jobs logged separately).
-- **End-to-End Wall-Clock**: Measured from receipt of edit/query to publication, decomposed into `extract_sec`, `index_build_sec`, `invalidate_or_scan_sec`, `schedule_sec`, `lean_verify_sec`, `journal_sec`, and `total_e2e_sec`; reporting warm & cold medians, p95, CPU time, peak RSS, and preprocessing amortization. Cold `m14_oracle.reference_k` time is completely isolated.
+- **End-to-End Wall-Clock**: Reconstructed from isolated extraction and online execution through in-memory publication. Stages include `extract_sec`, `index_build_sec`, `invalidate_or_scan_sec`, `schedule_sec`, `lean_verify_sec`, `journal_sec`, and `total_e2e_sec`; reporting warm & cold medians, p95, CPU time, peak RSS, and preprocessing amortization. Cold `m14_oracle.reference_k` time is completely isolated.
 - **Evaluated Curves**:
   1. Normalized delivered external value at fixed verification ops: $\widetilde{U}_b = U_b / \sum_{q \in \mathcal{Q}} v_q$.
   2. Normalized delivered external value at fixed wall-clock horizons $T \in \{2, 4, 8, 16\}\text{s}$.
   3. Verification ops and end-to-end wall-clock at matched utility thresholds ($u \in \{0.50, 0.75, 1.00\} \cdot \widetilde{U}_{\max}$).
 - **Stream-Clustered Inference**: Within each independent source stream $s \in \{1, \dots, 12\}$, compute equal-weight mean $\bar{U}_s(a)$ across the `4` finite budgets × `3` nested scales (`12` repeated observations/stream). Report paired differences (`G_11_formal` vs `Flat-CAS`, `G_11_formal` vs `Lazy_demand_only`, plus all secondary/ablation contrasts) with paired $t$ 95% CIs ($df = N - 1$), deterministic `10,000`-resample stream-clustered bootstrap 95% CIs, exact $2^N$ sign-flip permutation p-values, and stream-level win/tie/loss counts both per population (`N = 4`) and overall (`N = 12`).
 - **Locked G1 Adverse / Null Rule (`Blueprint §7`)**: Any loss, tie, null, or inconclusive outcome on the primary paired contrasts (`G_11_formal` vs `Flat-CAS` or `Lazy_demand_only`) keeps ALL live M2-B work strictly on **HOLD** pending an explicit documented scope ruling. No comparator substitution and no automatic live spend.
+
+---
+
+## 6. Amendment v1.1 — Tier-1 Part A audit, 2026-12-18
+
+The Tier-1 Part A audit (`workflow/02_execution/48_codex_m1_g1_audit_part_a_report.md`) triggered this amendment after the original v1 run and **before the clean M1 rerun**. The v1 observations prompted these corrections. They cannot serve as v1.1 results. The census, query schedule, budgets, two primary controls, clustering and adverse/null rule remain fixed. The new campaign requires fresh checkpoints and evidence. M2-B stays on hold.
+
+### Stored expressions, builds and publication
+
+At E0, verify declarations in topological order and freeze each successful replay receipt's exact `m14-expr-v1:<decl_kind>:<payload>`. At each edit, only explicit non-deletion entries authorize new expressions. Keep an intentionally failing input for independent rejection. Retain all other expressions byte for byte. Both the cold oracle and every arm receive the same frozen stream. Only the source build and the normal scheduler apply the registered source quarantines. The oracle always sees the raw edit log.
+
+Combined checking excludes source references to `M14Goal`, `M14Certificate`, `M14Claim`, `M14Tagged`, `M14Prefix`, `M14Conclusion` and `BprrV2`. C3's E0 default stores `c3_inst_1`. The E2 priority swap makes fresh source choose `c3_inst_0`. The B build can succeed while K replay reports `source_mismatch` and blocks the corresponding clients. The default remains eligible for an actual attempt. C4's explicit revert must reproduce the E0 expression.
+
+Audit containment after every publication. Unlimited arms drain remaining ready work at **each** edit, with demand and completeness operations recorded separately. Audit exact artifact and route equality at E1 and E2 independently. A layout passes only if both pass. This requires 36/36 layouts per sound arm, including each of the three ablations.
+
+### Provenance registry
+
+`PROVENANCE_REGISTRY` and the inventory's `provenance_registry` bind the following origins, full Git revisions, module maps and interventions. **Level A** comprises the inventoried local read-only overlay builds of the raw multi-file parent and child revisions on Lean 4.15.0. Both endpoints passed for 4/4 historical commits. **Level B** measures monomorphic, universe-specialized projections of selected declarations, edits and module dependencies from those diffs over the pinned final Mathlib import closure. Local module splits, generated clients and E2 refinements are controlled benchmark choices. Level B measures no upstream build times. Its historical interpretation is limited to those projections.
+
+| Stream | Level A parent → child | Level B projection |
+|---|---|---|
+| H1 | `8d47a00443 → 464a3677e8` | Archimedean.Basic and Ring.Abs feed Field.Basic, CompleteField and Pow.Real. E0 uses the explicit natural upper bound from `Nat.lt_floor_add_one` to avoid implicitly selecting the rational instance. E1 changes the imports, rational instance and `exists_rat_gt` proof. |
+| H2 | `0061a577b4 → a36b4f2f1d` | Generators, Presentation, Kaehler.JacobiZariski and Smooth.StandardSmooth model the algebra projection registration and change from `rfl` to a proof using `algebraMap_apply`. |
+| H3 | `b43248be90 → 80fa5c2eaa` | Ordinal.Arithmetic and FixedPoint supply the cancellation and natural-cast clients. E1 introduces the local `IsLeftCancelAdd` instance and switches helpers. |
+| H4 | `d2a3986af5 → a5ae6711d1` | PiLp, ProdLp and Matrix supply the row norm, product distance and matrix clients. E0 expands the independent row proof with `PiLp.nnnorm_eq_sum ENNReal.one_ne_top`, `div_one`, `NNReal.rpow_one` and `Finset.sum_congr`. Only E1 introduces `h4_L1` via `PiLp.nnnorm_eq_of_L1`. |
+
+The parent-purity regression reads all four local Git diffs and checks E0 declaration sources and stored terms, including serialized constants. It excludes child-only identifiers and guards against using the revised spellings early. Some upstream edits moved declarations or revised their proofs, including the rational instance and the product distance theorem. Their names alone do not establish that the theorem first appeared in the child.
+
+The interventions use `mathlib4 @ 9837ca9d65d9de6fad1ef4381750ca688774e608`. Each entry import supplies a real ambient closure. The inventory gives defining files and line numbers, including laws imported transitively. The five local modules per stream, specialized statements, helper compositions, alternate routes and edits are constructed for this benchmark. No claim of verbatim upstream module boundaries or independent ambient libraries follows.
+
+| Stream and entry module under `Mathlib/` | Extracted laws used in the projection | Controlled mutations |
+|---|---|---|
+| I1 · `Data/Nat/Prime/Basic.lean` | `Nat.Prime.dvd_mul`, `Nat.Prime.coprime_iff_not_dvd`, `mul_comm`, `dvd_mul_right` | `prime_offset` data body, `prime_split` helper switch and `prime_factor` proof |
+| I2 · `Order/Lattice.lean` | `le_trans`, `inf_le_left`, `le_sup_left` | `lat_pick` data body, `lat_sup`, `lat_inf` proofs and alternate-route repair |
+| I3 · `Algebra/Group/Basic.lean` | `inv_mul_cancel_left`, `mul_left_cancel`, `inv_mul_cancel_right`, `mul_pow` | `group_cancel` and `group_conj` proof edits |
+| I4 · `Data/Finset/Basic.lean` | `Finset.mem_insert_self`, `Multiset.card_pos_iff_exists_mem`, `Finset.mem_erase`, `Finset.mem_union_left` | `fs_window` data body and `fs_erase`, `fs_union` proofs |
+
+The pre-rerun regression checks exposed a further consequence of the stored-expression rule in I4. The original `fs_hit` proof infers `Finset.range n` at E0. Enlarging `fs_window` at E1 leaves that argument frozen. Both subsequent K worlds reject the old proof and block its clients even though fresh source still elaborates. No replacement or quarantine is introduced.
+
+### Timing, accounting and reference subsets
+
+* Phase 0a freezes expressions, verifies E0 and runs the independent cold references across oracle workers. All workers join before Phase 0b measures extraction sequentially with one worker across the 38 layouts. No oracle or comparator runs during those measurements. Each arm is charged the same layout's measured E1 and E2 extraction times. The isolated single-worker audit remeasures extraction before its permutation. Report reconstructed service time, with E0 preprocessing separate.
+* `in_memory_publish_sec` measures manifest creation, delivery and trace recording. `journal_sec` is an identical compatibility alias counted once. Durable checkpoint persistence follows the cell outside the arm timers. Report worker process peak RSS separately from `lean_peak_rss_kb`, the maximum child-scoped peak across that arm's attempted verifications, zero for no attempts. Record child CPU via `wait4`. At epoch end, distinguish missing-prerequisite jobs (blocked), ready unattempted jobs (unstarted) and explicitly withheld jobs (quarantined).
+* The strict exact reference requires M = 16 and `initial_e1_pending_count <= 20` after safe E0 reuse and quarantine, before scheduling. Report the expanded 48 finite M = 16 cases separately. The exact solver can only schedule oracle-valid declarations.
+* `G_11_no_cas_history` disables only historical certificate restoration, preserving declaration-level invalidation, reverse indexing, quarantine and demand priority. `G_11_conservative_reuse` jointly adds module-level invalidation and disables historical restoration. Comparing these two isolates the incremental module invalidation effect without history. `G_11_no_quarantine` removes the supplied quarantine decisions only.
+
+### Matched utility and release policy
+
+For each control and finite pair define `common = min(U_treat, U_ctrl)` using attained normalized utility. For each fraction 0.50, 0.75 and 1.00, use the first publication in each arm's trace reaching `fraction × common` within absolute tolerance `1e-12`. Compare operations and reconstructed wall seconds at these crossings. The **conditional primary estimand** includes pairs with `common > 0`. Report `n_excluded` at each threshold. A missing positive crossing is incomplete evidence for both estimands. Report it in `n_missing_crossings` and `n_excluded`, omit that pair and fail offline checks.
+
+The **complete-grid sensitivity estimand** adds every zero-common pair as an exact tie. Both arms reach target zero at `(ops = 0, e2e_sec = 0.0)`. Complete observations yield **144/144 finite pairs, 0 excluded** per control and threshold. Apply the same paired stream-level inference to both estimands, averaging included cells equally within stream. The sensitivity analysis cannot replace a primary contrast.
+
+Before and after execution, verify the full 66-asset freeze, the blueprint and both roadmap copies, and all 20 G0 deliverables against `22a7e0cbd`. Any incomplete or failed offline checks force `HOLD_INCOMPLETE_OR_FAILED_OFFLINE_CHECKS`. Complete adverse or null evidence requires `HOLD_PENDING_SCOPE_RULING`. Even complete favorable evidence stays at `HOLD_PENDING_EXPLICIT_AUTHORIZATION`. No live calls are authorized.

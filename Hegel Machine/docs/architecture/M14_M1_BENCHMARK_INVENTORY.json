@@ -1,15 +1,16 @@
 {
-  "schema_version": "m14_m1_benchmark_inventory_v1",
-  "status": "PRE_REGISTERED_BEFORE_COMPARATOR_EXECUTION",
+  "schema_version": "m14_m1_benchmark_inventory_v1_1",
+  "status": "AMENDED_BEFORE_CLEAN_M1_RERUN",
   "base_g0_commit": "22a7e0cbd7d7ff3748462512ddc340d182b508da",
   "live_llm_calls_permitted": 0,
   "default_env": {
-    "M14_ALLOW_LIVE_LLM": "0"
+    "M14_ALLOW_LIVE_LLM": "0",
+    "PYTHONDONTWRITEBYTECODE": "1"
   },
   "preregistration_doc": {
     "path": "Hegel Machine/docs/architecture/M14_M1_PREREGISTRATION.md",
-    "sha256": "239a7e9435aa0995f4d542ef3c9f5e352fc536f4a33654141210cf9c37258fee",
-    "bytes": 14842
+    "sha256": "cdc515f0d577d7c89a2f620be92c8f4af56e99a15f5c12d0532ae2ff78aeefe8",
+    "bytes": 23946
   },
   "verified_host_pins": {
     "toolchain": "leanprover/lean4:v4.15.0",
@@ -490,6 +491,7 @@
     ],
     "crossed_diagnostic_ablations_sound_k": [
       "G_11_conservative_reuse",
+      "G_11_no_cas_history",
       "G_11_no_quarantine"
     ],
     "unsound_negative_control": [
@@ -543,7 +545,244 @@
       0.5,
       0.75,
       1.0
+    ],
+    "matched_utility": {
+      "common": "min(U_treat, U_ctrl)",
+      "conditional": "common > 0, report n_excluded",
+      "complete_grid": {
+        "pairs": 144,
+        "excluded": 0,
+        "zero_target_for_both": {
+          "ops": 0,
+          "e2e_sec": 0.0
+        }
+      },
+      "crossing": "First publication reaching fraction * common within 1e-12",
+      "missing_positive_crossing": "Report and exclude from both estimates, fail offline checks"
+    }
+  },
+  "locked_g1_adverse_null_policy": "Any loss, tie, null, or inconclusive outcome on primary contrasts keeps live M2-B strictly on HOLD pending an explicit documented scope ruling; no comparator substitution and no automatic live spend.",
+  "amendment": {
+    "version": "1.1",
+    "date": "2026-12-18",
+    "trigger": "workflow/02_execution/48_codex_m1_g1_audit_part_a_report.md",
+    "prior_evidence_eligible": false
+  },
+  "provenance_registry": {
+    "H1_pr20242_archimedean": {
+      "population": "historical",
+      "level_a": {
+        "parent_sha": "8d47a00443ecfd3ed7c1e5540730cd77d7a27956",
+        "child_sha": "464a3677e8b6545ffc1d10f0ed1c92e9c0a35f84",
+        "verification": "Raw multi-file parent and child builds PASS in the local read-only overlay. See mathlib_v415_commit_window.census for build records."
+      },
+      "level_b": {
+        "mathlib_sha": "9837ca9d65d9de6fad1ef4381750ca688774e608",
+        "scope": "Monomorphic K-replay projection with local modules, generated clients and a controlled E2 refinement. E0 excludes child-only symbols.",
+        "module_origins": {
+          "ArchBasic": "Mathlib/Algebra/Order/Archimedean/Basic.lean",
+          "RingAbs": "Mathlib/Algebra/Order/Ring/Abs.lean",
+          "FieldBasic": "Mathlib/Algebra/Order/Field/Basic.lean",
+          "CompleteField": "Mathlib/Algebra/Order/CompleteField.lean",
+          "PowReal": "Mathlib/Analysis/SpecialFunctions/Pow/Real.lean"
+        },
+        "migration": "Reorder Archimedean ℚ and change exists_rat_gt to use archimedean_iff_rat_lt. An explicit Ring.Abs import models the import reorganization."
+      }
+    },
+    "H2_pr14265_ring_generators": {
+      "population": "historical",
+      "level_a": {
+        "parent_sha": "0061a577b405448e5bd709c059c2ac246fc0b1d3",
+        "child_sha": "a36b4f2f1dc49c3c40c95b80d96fbba3f1ec98f1",
+        "verification": "Raw multi-file parent and child builds PASS in the local read-only overlay. See mathlib_v415_commit_window.census for build records."
+      },
+      "level_b": {
+        "mathlib_sha": "9837ca9d65d9de6fad1ef4381750ca688774e608",
+        "scope": "Monomorphic K-replay projection with local modules, generated clients and a controlled E2 refinement. E0 excludes child-only symbols.",
+        "module_origins": {
+          "GenCore": "Mathlib/RingTheory/Generators.lean",
+          "PresMap": "Mathlib/RingTheory/Presentation.lean",
+          "KaehlerSub": "Mathlib/RingTheory/Kaehler/JacobiZariski.lean",
+          "SmoothSub": "Mathlib/RingTheory/Smooth/StandardSmooth.lean"
+        },
+        "migration": "Register the algebra projection as an instance and replace the rfl proof of algebraMap_apply with a use of the revised theorem."
+      }
+    },
+    "H3_pr19888_ordinal_cancel": {
+      "population": "historical",
+      "level_a": {
+        "parent_sha": "b43248be90578db4b4158698029b1200ab4df641",
+        "child_sha": "80fa5c2eaa8a55241925d327439d0d8085c68cc8",
+        "verification": "Raw multi-file parent and child builds PASS in the local read-only overlay. See mathlib_v415_commit_window.census for build records."
+      },
+      "level_b": {
+        "mathlib_sha": "9837ca9d65d9de6fad1ef4381750ca688774e608",
+        "scope": "Monomorphic K-replay projection with local modules, generated clients and a controlled E2 refinement. E0 excludes child-only symbols.",
+        "module_origins": {
+          "OrdCancel": "Mathlib/SetTheory/Ordinal/Arithmetic.lean",
+          "OrdNatCast": "Mathlib/SetTheory/Ordinal/Arithmetic.lean",
+          "OrdFixed": "Mathlib/SetTheory/Ordinal/FixedPoint.lean"
+        },
+        "migration": "Introduce IsLeftCancelAdd Ordinal and switch natCast_sub and fixed-point cancellation to add_left_cancel_iff. OrdClients contains generated queries."
+      }
+    },
+    "H4_pr20383_lp_norm": {
+      "population": "historical",
+      "level_a": {
+        "parent_sha": "d2a3986af5cd87ce2465108c4ecc7f074f1e88c9",
+        "child_sha": "a5ae6711d1a1d4b81f729eb701161c24db3a6d9d",
+        "verification": "Raw multi-file parent and child builds PASS in the local read-only overlay. See mathlib_v415_commit_window.census for build records."
+      },
+      "level_b": {
+        "mathlib_sha": "9837ca9d65d9de6fad1ef4381750ca688774e608",
+        "scope": "Monomorphic K-replay projection with local modules, generated clients and a controlled E2 refinement. E0 excludes child-only symbols.",
+        "module_origins": {
+          "PiLpL1": "Mathlib/Analysis/Normed/Lp/PiLp.lean",
+          "PiLpL2": "Mathlib/Analysis/Normed/Lp/PiLp.lean",
+          "ProdLp": "Mathlib/Analysis/Normed/Lp/ProdLp.lean",
+          "MatrixOp": "Mathlib/Analysis/Matrix.lean"
+        },
+        "migration": "Replace the expanded L1 row sum in linfty_opNorm_def with PiLp.nnnorm_eq_of_L1 and revise the coordinate proof of WithLp.prod_dist_eq_of_L2."
+      }
+    },
+    "I1_number_theory_primes": {
+      "population": "interventional",
+      "mathlib_sha": "9837ca9d65d9de6fad1ef4381750ca688774e608",
+      "entry_module": "Mathlib/Data/Nat/Prime/Basic.lean",
+      "scope": "Specializations and consequences of laws from the pinned import closure. The five local modules, clients and mutations are controlled fixtures.",
+      "base_laws": {
+        "prime_split_a": {
+          "Nat.Prime.dvd_mul": "Mathlib/Data/Nat/Prime/Defs.lean:395"
+        },
+        "prime_split_b": {
+          "Nat.Prime.dvd_mul": "Mathlib/Data/Nat/Prime/Defs.lean:395",
+          "mul_comm": "Mathlib/Algebra/Group/Defs.lean:177"
+        },
+        "prime_exclude": {
+          "Nat.Prime.coprime_iff_not_dvd": "Mathlib/Data/Nat/Prime/Defs.lean:391"
+        },
+        "prime_multiple": {
+          "dvd_mul_right": "Mathlib/Algebra/Divisibility/Basic.lean:74"
+        }
+      },
+      "def_data_probes": [
+        "prime_offset"
+      ],
+      "proof_body_edits": [
+        "prime_split",
+        "prime_factor"
+      ]
+    },
+    "I2_order_lattices": {
+      "population": "interventional",
+      "mathlib_sha": "9837ca9d65d9de6fad1ef4381750ca688774e608",
+      "entry_module": "Mathlib/Order/Lattice.lean",
+      "scope": "Specializations and consequences of laws from the pinned import closure. The five local modules, clients and mutations are controlled fixtures.",
+      "base_laws": {
+        "lat_trans": {
+          "le_trans": "Mathlib/Order/Defs/PartialOrder.lean:43"
+        },
+        "lat_bridge": {
+          "inf_le_left": "Mathlib/Order/Lattice.lean:307",
+          "le_sup_left": "Mathlib/Order/Lattice.lean:103"
+        },
+        "lat_sup": {
+          "le_sup_left": "Mathlib/Order/Lattice.lean:103"
+        },
+        "lat_inf": {
+          "inf_le_left": "Mathlib/Order/Lattice.lean:307"
+        }
+      },
+      "def_data_probes": [
+        "lat_pick"
+      ],
+      "proof_body_edits": [
+        "lat_sup",
+        "lat_inf",
+        "i2_query_00_alt"
+      ]
+    },
+    "I3_algebra_groups": {
+      "population": "interventional",
+      "mathlib_sha": "9837ca9d65d9de6fad1ef4381750ca688774e608",
+      "entry_module": "Mathlib/Algebra/Group/Basic.lean",
+      "scope": "Specializations and consequences of laws from the pinned import closure. The five local modules, clients and mutations are controlled fixtures.",
+      "base_laws": {
+        "group_undo": {
+          "inv_mul_cancel_left": "Mathlib/Algebra/Group/Defs.lean:1059"
+        },
+        "group_cancel": {
+          "mul_left_cancel": "Mathlib/Algebra/Group/Defs.lean:99"
+        },
+        "group_conj": {
+          "inv_mul_cancel_right": "Mathlib/Algebra/Group/Defs.lean:1071"
+        },
+        "group_power": {
+          "mul_pow": "Mathlib/Algebra/Group/Basic.lean:219"
+        }
+      },
+      "def_data_probes": [],
+      "proof_body_edits": [
+        "group_cancel",
+        "group_conj"
+      ]
+    },
+    "I4_combinatorics_finset": {
+      "population": "interventional",
+      "mathlib_sha": "9837ca9d65d9de6fad1ef4381750ca688774e608",
+      "entry_module": "Mathlib/Data/Finset/Basic.lean",
+      "scope": "Specializations and consequences of laws from the pinned import closure. The five local modules, clients and mutations are controlled fixtures.",
+      "base_laws": {
+        "fs_hit": {
+          "Finset.mem_insert_self": "Mathlib/Data/Finset/Insert.lean:375"
+        },
+        "fs_pos": {
+          "Multiset.card_pos_iff_exists_mem": "Mathlib/Data/Multiset/Basic.lean:750"
+        },
+        "fs_erase": {
+          "Finset.mem_erase": "Mathlib/Data/Finset/Erase.lean:57"
+        },
+        "fs_union": {
+          "Finset.mem_union_left": "Mathlib/Data/Finset/Lattice/Basic.lean:107"
+        }
+      },
+      "def_data_probes": [
+        "fs_window"
+      ],
+      "proof_body_edits": [
+        "fs_erase",
+        "fs_union"
+      ]
+    }
+  },
+  "ablation_definitions": {
+    "G_11_conservative_reuse": "Joint module-level conservative invalidation and no historical CAS restoration",
+    "G_11_no_cas_history": "Disable only historical CAS restoration, keeping declaration-level reverse indexing, demand priority and quarantine",
+    "G_11_no_quarantine": "Disable only the supplied quarantine decisions"
+  },
+  "k_replay": {
+    "stored_term_format": "m14-expr-v1:<decl_kind>:<payload>",
+    "freeze_at": "E0 and successful explicit non-deletion changes only",
+    "unlimited_drain_and_equality_epochs": [
+      1,
+      2
     ]
   },
-  "locked_g1_adverse_null_policy": "Any loss, tie, null, or inconclusive outcome on primary contrasts keeps live M2-B strictly on HOLD pending an explicit documented scope ruling; no comparator substitution and no automatic live spend."
+  "measurement": {
+    "phase_0a": "Freeze, certify E0 and complete all cold oracle replays before joining workers",
+    "phase_0b": "Serial extraction of frozen layouts before arm execution",
+    "extraction_workers": 1,
+    "journal_sec": "Alias of in_memory_publish_sec. Durable persistence is outside arm timers.",
+    "lean_peak_rss_kb": "Maximum wait4 child RSS over this arm's verification attempts"
+  },
+  "exact_reference": {
+    "scale_m": 16,
+    "strict_initial_e1_pending_max": 20,
+    "expanded_finite_cells": 48
+  },
+  "offline_gate": {
+    "incomplete_or_failed": "HOLD_INCOMPLETE_OR_FAILED_OFFLINE_CHECKS",
+    "adverse_or_null": "HOLD_PENDING_SCOPE_RULING",
+    "otherwise": "HOLD_PENDING_EXPLICIT_AUTHORIZATION"
+  }
 }
