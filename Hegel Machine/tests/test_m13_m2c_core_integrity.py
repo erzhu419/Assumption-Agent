@@ -934,8 +934,10 @@ def test_incremental_renewal_is_local_and_reconstruction_is_prioritized_and_resu
         renewed.sensitivity_by_dep["shared"] = 0.
     assert index.scalar_margin_checks == index.renewals_saved == 1
     assert index.pending_queue_len == index.full_recertifications == 0
-    index.register(_certificate("cheap", .21, cost=.1, probability=.01))
-    index.register(_certificate("urgent", .25, regret=2.))
+    index.register(replace(_certificate("cheap", .21, cost=.1, probability=.01),
+                           posterior_ids=renewed.posterior_ids))
+    index.register(replace(_certificate("urgent", .25, regret=2.),
+                           posterior_ids=renewed.posterior_ids))
     index.propagate_update("shared", .1, .15, "latest")
     assert index.scalar_margin_checks == 4 and index.renewals_saved == 2
     assert index.pending_queue_len == 2 and index.certificates["other"] is other
@@ -1049,14 +1051,29 @@ def test_revalidator_cannot_swap_dependencies_or_invent_posterior_provenance():
         "decision",)
 
 
+def test_fresh_registration_rejects_stale_posterior_before_indexing():
+    index = IncrementalRecertificationIndex()
+    index.propagate_update("x", 0., .1, "v1")
+    cert = DecisionMarginCertificate("demo", "+", 1., ("x",), .1, {"x": 1.},
+                                     0., 1., 1., {"x": "v0"})
+    with pytest.raises(ValueError, match="Stale posterior on registration"):
+        index.register(cert)
+    assert not index.certificates and index.pending_queue_len == 0
+    index.register(replace(cert, posterior_ids={"x": "v1"}))
+    assert index.certificates["demo"].status == "CERTIFIED"
+
+
 def test_index_remembers_updates_even_before_pending_registration():
     index = IncrementalRecertificationIndex()
     index.propagate_update("shared", .1, .1, "latest")
     cert = _certificate("delayed", 1.)
-    index.register(replace(cert, status="NEEDS_RECERTIFICATION"))
+    with pytest.raises(ValueError, match="Stale posterior on registration"):
+        index.register(replace(cert, status="NEEDS_RECERTIFICATION"))
+    assert index.pending_queue_len == 0
+    fresh = replace(cert, posterior_ids={"shared": "latest"})
+    index.register(replace(fresh, status="NEEDS_RECERTIFICATION"))
     with pytest.raises(ValueError, match="Stale or unknown posterior"):
         index.drain_priority_queue(lambda _: cert)
-    fresh = replace(cert, posterior_ids={"shared": "latest"})
     assert index.drain_priority_queue(lambda _: fresh) == ("delayed",)
 
 

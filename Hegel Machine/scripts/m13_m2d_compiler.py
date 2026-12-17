@@ -12,7 +12,9 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 import json
 import math
+import sys
 from types import MappingProxyType
+from typing import Literal
 
 import numpy as np
 
@@ -32,9 +34,11 @@ Each row is [round, action, public features, reward, measured signed contrast z 
 If historical_source_evidence is present, each row is [action, reward, measured signed contrast z] from clean prior source rounds for the same family; use both historical_source_evidence and source_evidence_summary to estimate each action's expected reward.
 If revision_context is present, inspect the public evidence (residual_z,
 envelope_violation, observed_recent_transitions in the same row format, as
-available) and revise the contract if warranted.
+available) and revise the contract if warranted. Only then, you may add
+revision_action (KEEP, INVERT_MAP, or REFIT) to describe the contract you
+return relative to incumbent_policy and incumbent_passive_action, if supplied.
 
-All fields are required. Replace the placeholders in this JSON skeleton.
+All fields in this JSON skeleton are required. Replace the placeholders.
 {"protocol":{"channels":[0,1],"reference_levels":[0.0,"<span>"]},
  "decoder":"<expression>","policy":{"0":"<expression>","1":"<expression>","2":"<expression>"},
  "passive_action":"<integer>","dependencies":["<handle>","<family_id>"],
@@ -144,7 +148,21 @@ class PublicSourceContext:
             rows = values.pop("observed_recent_transitions", ())
             recent = _public_transitions(rows, schedule, self.family_id,
                                          evidence[-1][0] + 1 if evidence else 0, len(schedule))
-            revision = dict(_public_values(values, _REVISION), observed_recent_transitions=recent)
+            revision = dict(observed_recent_transitions=recent)
+            if "incumbent_policy" in values:
+                policy = values.pop("incumbent_policy")
+                if not isinstance(policy, Mapping) or policy.keys() != set(ACTIONS):
+                    raise ValueError("Expected three incumbent scores")
+                for expression in policy.values():
+                    # Restrict this channel to the same public arithmetic as the compiler.
+                    _polynomial(expression, _SCORE)
+                revision["incumbent_policy"] = MappingProxyType(dict(policy))
+            if "incumbent_passive_action" in values:
+                passive = values.pop("incumbent_passive_action")
+                if type(passive) is not int or passive not in (0, 1, 2):
+                    raise ValueError("Invalid incumbent passive action")
+                revision["incumbent_passive_action"] = passive
+            revision.update(_public_values(values, _REVISION))
             object.__setattr__(self, "revision_context", MappingProxyType(revision))
 
 
@@ -165,6 +183,8 @@ def build_m2d_proposer_prompt(context: PublicSourceContext) -> str:
     if context.revision_context is not None:
         revision = dict(context.revision_context)
         revision["observed_recent_transitions"] = _wire_rows(revision["observed_recent_transitions"])
+        if "incumbent_policy" in revision:
+            revision["incumbent_policy"] = dict(revision["incumbent_policy"])
         payload["revision_context"] = revision
     return json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
@@ -196,21 +216,49 @@ def _ridge_score(samples, mean):
 def mock_m2d_proposal(prompt: str) -> dict:
     """Fit a local quadratic per action using only the supplied observations."""
     public = json.loads(prompt)
-    recent = public.get("revision_context", {}).get("observed_recent_transitions", [])
+    revision = public.get("revision_context", {})
+    recent = revision.get("observed_recent_transitions", [])
+    incumbent = revision.get("incumbent_policy")
+    seen = {a for _, a, _, _, _ in recent}
     rows = public.get("historical_source_evidence", [])
-    rows.extend((a, r, z) for _, a, _, r, z in public["source_evidence_summary"] + recent)
+    rows.extend((a, r, z) for _, a, _, r, z in public["source_evidence_summary"])
+    if incumbent:
+        # Fit changed actions on recent observations, retaining unobserved scores.
+        rows = [row for row in rows if row[0] not in seen]
+    rows.extend((a, r, z) for _, a, _, r, z in recent)
     rewards = [r for _, r, _ in rows] or [0.]
     pooled = math.fsum(rewards) / len(rewards)
     means, policy = [], {}
     for action in range(3):
         samples = [(r, z) for a, r, z in rows if a == action]
         means.append(math.fsum(r for r, _ in samples) / len(samples) if samples else pooled)
-        policy[str(action)] = _ridge_score(samples, means[-1])
+        policy[str(action)] = (incumbent[str(action)] if incumbent and action not in seen
+                               else _ridge_score(samples, means[-1]))
     passive = means.index(max(means))
-    return dict(protocol=dict(channels=[0, 1], reference_levels=[0., public["declared_reference_span"]]),
-                decoder=_DECODER, policy=policy, passive_action=passive,
-                dependencies=[*public["instrument_handles"], public["family_id"]],
-                applicable_domain=public["family_id"])
+    proposal = dict(protocol=dict(channels=[0, 1], reference_levels=[0., public["declared_reference_span"]]),
+                    decoder=_DECODER, policy=policy, passive_action=passive,
+                    dependencies=[*public["instrument_handles"], public["family_id"]],
+                    applicable_domain=public["family_id"])
+    if not incumbent:
+        return proposal
+    old_passive = revision.get("incumbent_passive_action", passive)
+    old = M2dProposalPackage(**dict(proposal, policy=incumbent, passive_action=old_passive))
+    refit = M2dProposalPackage(**proposal)
+    # Prefer the simpler explanations on tied measured prediction errors.
+    losses = dict(KEEP=0., INVERT_MAP=0., REFIT=0.)
+    for _, action, view, reward, z in recent:
+        if z is not None:
+            scores = old.scores(z, view)
+            losses["KEEP"] += (scores[action] - reward)**2
+            losses["INVERT_MAP"] += (scores[2 - action] - reward)**2
+            losses["REFIT"] += (refit.scores(z, view)[action] - reward)**2
+    choice = min(losses, key=losses.get)
+    if choice == "KEEP":
+        proposal.update(policy=incumbent, passive_action=old_passive)
+    elif choice == "INVERT_MAP":
+        proposal.update(policy={a: incumbent[b] for a, b in zip(ACTIONS, reversed(ACTIONS))},
+                        passive_action=2 - old_passive)
+    return dict(proposal, revision_action=choice)
 
 
 # Lower the AST into a sparse polynomial with exact rational coefficients.
@@ -239,7 +287,8 @@ def _multiply(left, right):
 
 
 def _polynomial(expression, allowed):
-    if type(expression) is not str or not 0 < len(expression) <= 384:
+    # Incumbent scores can enter a subsequent prompt. Never accept embedded comments.
+    if type(expression) is not str or not 0 < len(expression) <= 384 or "#" in expression:
         raise ValueError("Expected a short arithmetic expression")
     try:
         tree = ast.parse(expression.strip(), mode="eval")
@@ -381,11 +430,24 @@ def _rival_bound(j, margin, b, c, mean, se, crit, score_scale=(0., 0., 0.)):
     return RivalBound(j, margin, lipschitz, curvature, lipschitz * se, .5 * exact_drop)
 
 
-def _roots(a, b, c):
+def _roots(a, b, c, exact_abc=None):
     """Real roots of a + b*z + c*z². Avoid cancellation near a linear score."""
+    discriminant = b*b - 4*a*c
+    eps_d = 64. * sys.float_info.epsilon * (b*b + 4.*abs(a*c))
+    if exact_abc is not None and abs(discriminant) <= eps_d:
+        # Use the original rational gap, including subtraction of the two scores.
+        ea, eb, ec = exact_abc
+        if not ec:
+            return (float(-ea / eb),) if eb else ()
+        ed = eb*eb - 4*ea*ec
+        if ed < 0:
+            return ()
+        if not ed:
+            return (float(-eb / (2*ec)),)
+        a, b, c = float(ea), float(eb), float(ec)
+        discriminant = float(ed)
     if not c:
         return (-a / b,) if b else ()
-    discriminant = b*b - 4*a*c
     if discriminant < 0:
         return ()
     if not discriminant:
@@ -417,15 +479,17 @@ def polynomial_bounds(coefficients, z, g_hat, se, z_crit):
                           worst.uncertainty_bound)
 
 
-def _score_crossings(coefficients):
+def _score_crossings(coefficients, exact=None):
     cuts = set()
     for i, j in ((0, 1), (0, 2), (1, 2)):
-        cuts.update(_roots(*(x-y for x, y in zip(coefficients[i], coefficients[j]))))
+        gap = tuple(x-y for x, y in zip(coefficients[i], coefficients[j]))
+        exact_gap = None if exact is None else tuple(x-y for x, y in zip(exact[i], exact[j]))
+        cuts.update(_roots(*gap, exact_abc=exact_gap))
     return tuple(sorted(cuts))
 
 
-def _intervals(coefficients):
-    ordered = _score_crossings(coefficients)
+def _intervals(coefficients, exact=None):
+    ordered = _score_crossings(coefficients, exact)
     if not ordered:
         scores = _evaluate(coefficients, 0.)
         return (), (scores.index(max(scores)),)
@@ -451,6 +515,8 @@ class M2dProposalPackage:
     dependencies: tuple[str, ...]
     applicable_domain: str
     passive_action: int
+    revision_action: Literal["KEEP", "INVERT_MAP", "REFIT"] | None = None
+    _exact_terms: tuple = field(init=False, repr=False)
     _terms: tuple = field(init=False, repr=False)
     _fixed: tuple | None = field(init=False, repr=False, default=None)
     _intervals: tuple | None = field(init=False, repr=False, default=None)
@@ -487,13 +553,15 @@ class M2dProposalPackage:
                     raise ValueError("Ill-conditioned score coefficient")
                 keys = tuple(x[7:] for x in factors if x != "z")
                 dynamic |= bool(keys)
-                score.append((factors.count("z"), float(value), keys))
+                score.append((factors.count("z"), value, keys))
             terms.append(tuple(score))
-        object.__setattr__(self, "_terms", tuple(terms))
+        object.__setattr__(self, "_exact_terms", tuple(terms))
+        object.__setattr__(self, "_terms", tuple(
+            tuple((degree, float(value), keys) for degree, value, keys in score) for score in terms))
         coefficients = self.coefficients()
         if not dynamic:
             object.__setattr__(self, "_fixed", coefficients)
-            object.__setattr__(self, "_intervals", _intervals(coefficients))
+            object.__setattr__(self, "_intervals", _intervals(coefficients, self.exact_coefficients()))
 
     decode = staticmethod(_decode)
 
@@ -501,15 +569,24 @@ class M2dProposalPackage:
         """Return (constant, linear, quadratic) in z for each action."""
         if self._fixed is not None:
             return self._fixed
+        return self._coefficients(public, exact=False)
+
+    def exact_coefficients(self, public=None) -> tuple[tuple[Fraction, Fraction, Fraction], ...]:
+        """Use the rational terms retained during lowering for near-tied roots."""
+        return self._coefficients(public, exact=True)
+
+    def _coefficients(self, public, *, exact):
         view = dict(step=0, previous=-1, total=20., has_measurement=True,
                     span=self.protocol["reference_levels"][1])
         if public is not None:
             view.update(_public_values(public, _FEATURES))
             if view["previous"] is None:
                 view["previous"] = -1
+        if exact:
+            view = {k: Fraction(str(v)) if type(v) is float else Fraction(v) for k, v in view.items()}
         result = []
-        for score in self._terms:
-            row = [0., 0., 0.]
+        for score in (self._exact_terms if exact else self._terms):
+            row = [Fraction(0) if exact else 0.] * 3
             for degree, value, keys in score:
                 for key in keys:
                     value *= view[key]
@@ -530,11 +607,11 @@ class M2dProposalPackage:
 
     def intervals(self, public=None):
         """Thresholds and winning actions left to right for normal integration."""
-        return self._intervals or _intervals(self.coefficients(public))
+        return self._intervals or _intervals(self.coefficients(public), self.exact_coefficients(public))
 
     def score_crossings(self, public=None):
         """All isolated pairwise score ties, including tangencies and losing rivals."""
-        return _score_crossings(self.coefficients(public))
+        return _score_crossings(self.coefficients(public), self.exact_coefficients(public))
 
     def bounds(self, z, g_hat, se, public=None, z_crit=1.96):
         """Bound all rivals. se is for the joint GLS contrast, including covariance."""
@@ -546,6 +623,12 @@ class M2dProposalPackage:
 def compile_m2d_proposal(proposal: dict, context: PublicSourceContext) -> M2dProposalPackage:
     """Fail closed so that the caller can meter and record an explicit fallback."""
     required = {"protocol", "decoder", "policy", "passive_action", "dependencies", "applicable_domain"}
+    if context.revision_context is not None and isinstance(proposal, dict):
+        action = proposal.get("revision_action", "REFIT")
+        if type(action) is not str or action not in ("KEEP", "INVERT_MAP", "REFIT"):
+            raise ValueError("Invalid revision action")
+        proposal = dict(proposal, revision_action=action)
+        required.add("revision_action")
     if (not isinstance(proposal, dict)
             or proposal.keys() != required
             or proposal["applicable_domain"] != context.family_id):

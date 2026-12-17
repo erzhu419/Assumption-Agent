@@ -221,6 +221,10 @@ class IncrementalRecertificationIndex:
         key = certificate.cert_id
         if key in self._certificates:
             raise ValueError("Duplicate decision certificate")
+        for dep in certificate.dependencies:
+            if (dep in self._current_posteriors
+                    and certificate.posterior_ids.get(dep) != self._current_posteriors[dep]):
+                raise ValueError("Stale posterior on registration")
         self._certificates[key] = certificate
         for dep in certificate.dependencies:
             self._by_dep.setdefault(dep, set()).add(key)

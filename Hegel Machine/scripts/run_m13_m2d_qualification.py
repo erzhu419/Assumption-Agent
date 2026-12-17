@@ -29,9 +29,9 @@ from hegel_machine.cognition.m13_calibration_graph import (
 )
 from m13_m2d_compiler import (
     NUMBER_LIMIT, M2dProposalPackage, PublicSourceContext, build_m2d_proposer_prompt, compile_m2d_proposal,
-    polynomial_bounds,
+    mock_m2d_proposal, polynomial_bounds,
 )
-from m13_m2d_journal import MODELS, ArmLedger, AttemptJournal, Receipt
+from m13_m2d_journal import MODELS, ArmLedger, AttemptJournal, Receipt, SealedTrackA
 import run_m13_m2a_sweeps as m2a
 import run_m13_unannounced_fault_benchmark as m2c
 
@@ -42,6 +42,13 @@ LAP, GRAPH, ORACLE = "F_01_inc_laplacian", "G_11", "Oracle_NoModel_Numerical"
 TRACK_A = ("F_00_inc", "F_01_inc_local", LAP, "F_01_inc_margin", "H_10", GRAPH,
            "G_11_no_margin", "M0", "M3", "M4", "M4_early", "EVSI", ORACLE)
 TRACK_B = (LAP, GRAPH)
+RIDGE = "PublicRidge_G11"
+CONTROLS = ("F_01_inc_evsi", "F_01_inc_margin_scope_veto", "G_11_current_only", RIDGE)
+PUBLIC_SUPPORTS = {
+    "Fam_A": (0., .15, .35, .5, .65, .85, 1.),
+    "Fam_B": (0., .15, .35, .5, .65, .85, 1.),
+    "Fam_C": (0., .5, 5/6, 1.),
+}
 STAGES = ("track_a_block1", "track_a_full", "track_b", "all")
 T, PREFIX, WARMUP, OPS, REBUILD = 36, 18, 12, 15, 4
 Z_CRIT = 1.96
@@ -268,9 +275,19 @@ class Rights:
     priority: bool
     monitor: str
     indexed: bool
+    current_only: bool = False
+    scope_veto: bool = False
 
 
 def rights(arm, track="A"):
+    if track == "A" and arm in CONTROLS:
+        if arm == "F_01_inc_evsi":
+            return replace(rights(GRAPH), indexed=False)
+        if arm == "F_01_inc_margin_scope_veto":
+            return replace(rights("F_01_inc_margin"), scope_veto=True)
+        if arm == "G_11_current_only":
+            return replace(rights(GRAPH), current_only=True, margin=False, priority=False)
+        return rights(GRAPH)
     if arm not in (TRACK_A if track == "A" else TRACK_B):
         raise ValueError("Unknown arm")
     passive = arm in ("F_00_inc", "H_10")
@@ -395,7 +412,15 @@ class Planner:
         hi_factor = abs(mean) / (abs(mean) - radius)
         # Both signs of z and mean give the same two band endpoints, up to order.
         edges = set(cuts)
-        for c in crossings:
+        candidates = set(crossings)
+        # The numerical verifier treats a nearly zero minimum as ambiguous,
+        # even when the exact polynomial has no real crossing.
+        for i, row in enumerate(coefficients):
+            for other in coefficients[:i]:
+                a, b, c = (x-y for x, y in zip(row, other))
+                if c and abs(a - b*b/(4*c)) <= 1e-9 * (1 + abs(a)):
+                    candidates.add(-b / (2*c))
+        for c in candidates:
             edges.update((c / lo_factor, c / hi_factor))
         edges = sorted(edges)
         thresholds, actions = [], []
@@ -541,9 +566,11 @@ class Verifier:
         self.versions = Counter()
         self.ops = self.max_ops = self.invalid = self.checks = self.deployments = 0
         self.queued = self.peak_pending = 0
+        self.blocked_current = self.background_ops = 0
+        self.diagnostic_reserve = 0
 
-    def spend(self, cost=1):
-        if self.budget is not None and self.ops + cost > self.budget:
+    def spend(self, cost=1, *, reserve=0):
+        if self.budget is not None and self.ops + cost + reserve > self.budget:
             return False
         self.ops += cost
         self.max_ops = max(self.max_ops, self.ops)
@@ -567,6 +594,9 @@ class Verifier:
 
     def decide(self, cell, package, raw, public, state, spans):
         signal = raw[0] - raw[1]
+        if self.access.current_only:
+            self.tasks.clear()
+            self.by_premise.clear()
         target = self.tasks.get(cell)
         if not target or target.package is not package or target.public != public:
             if self.access.indexed and target:
@@ -576,21 +606,25 @@ class Verifier:
         target.signal = signal
         queue = IncrementalRecertificationIndex()
         pending = {}
-        for c, task in self.tasks.items():
+
+        # The current decision has a deadline now. Only cached signals compete
+        # for the residual budget by eligibility gain.
+        def prepare(task, reserve=0):
+            c = task.cell
             old = task.certificate
             if c != cell and old and task.posterior_version == state.version:
-                continue
+                return None
             if self.access.indexed and task.posterior_version == -1:
                 for d in task.dependencies:
                     self.by_premise[d].add(c)
             task.posterior_version = state.version
             ids = self.ids(task, state)
             estimate = state.get(c, spans[c])
-            if self.access.margin and old and old.status == "CERTIFIED" and self.spend():
+            if self.access.margin and old and old.status == "CERTIFIED" and self.spend(reserve=reserve):
                 self.checks += 1
                 if task.renew(estimate, ids):
                     self.ledger.renewals_saved += 1
-                    continue
+                    return None
             task.certificate = None
             gain = task.priority_gain(estimate) if self.access.priority else 0.
             deps = task.dependencies
@@ -599,22 +633,39 @@ class Verifier:
                 key, "pending", 0., deps, 0., dict.fromkeys(deps, 0.), 0.,
                 expected_regret=0., revalidation_cost=float(REBUILD), posterior_ids=ids,
                 status="NEEDS_RECERTIFICATION", eligibility_gain=gain)
-            pending[key] = (task, estimate)
-            queue.register(record)
-        self.queued += len(pending)
-        self.peak_pending = max(self.peak_pending, len(pending))
+            return record, estimate
+
+        current = prepare(target)
+        if current:
+            if self.spend(REBUILD):
+                self.ledger.full_recertifications += 1
+                target.certificate = target.reconstruct(*current)
+            else:
+                self.blocked_current += 1
+        after_current = self.ops
+        # Preserve the current round's possible post-action diagnostics.
+        reserve = self.diagnostic_reserve
+        for c, task in self.tasks.items():
+            if c != cell and (work := prepare(task, reserve)):
+                record, estimate = work
+                pending[record.cert_id] = (task, estimate)
+                queue.register(record)
+        queued = int(bool(current)) + len(pending)
+        self.queued += queued
+        self.peak_pending = max(self.peak_pending, queued)
 
         def revalidate(record):
             task, estimate = pending[record.cert_id]
             return task.reconstruct(record, estimate)
 
-        limit = None if self.budget is None else (self.budget - self.ops) // REBUILD
+        limit = None if self.budget is None else max(0, self.budget - self.ops - reserve) // REBUILD
         done = queue.drain_priority_queue(revalidate, budget_ops=limit)
         for key in done:
             pending[key][0].certificate = queue.certificates[key]
         if not self.spend(REBUILD * len(done)):
             raise AssertionError("Recertification queue overspent")
         self.ledger.full_recertifications += len(done)
+        self.background_ops += self.ops - after_current
         cert = target.certificate
         if not cert or cert.status != "CERTIFIED":
             return None
@@ -632,6 +683,7 @@ class Proposal:
     receipt: Receipt
     package: M2dProposalPackage | None
     fallback_reason: str | None
+    normalization_attempted: bool = False
 
     @property
     def first_pass_valid(self):
@@ -656,14 +708,14 @@ def propose(journal, track, root, model, arm, context, revision=False):
             reason = str(exc)
             # The only mechanical repair is a numeric constant instead of
             # its expression string. Never synthesize a missing score.
-            policy = receipt.proposal.get("policy")
+            policy = receipt.proposal.get("policy") if isinstance(receipt.proposal, dict) else None
             if isinstance(policy, dict) and any(type(v) in (int, float) for v in policy.values()):
                 normalized = {k: str(v) if type(v) in (int, float) else v for k, v in policy.items()}
                 try:
                     package = compile_m2d_proposal(dict(receipt.proposal, policy=normalized), context)
-                    return Proposal(receipt, package, "revalidated_numeric_constant")
+                    return Proposal(receipt, package, "revalidated_numeric_constant", True)
                 except ValueError:
-                    pass
+                    return Proposal(receipt, None, reason, True)
     return Proposal(receipt, None, reason)
 
 
@@ -689,6 +741,10 @@ class Monitor(m2c.MechanismMonitor):
     """The diagnostic loss is determined by the contracted scores alone."""
     def __init__(self, packages, contexts):
         super().__init__(.03)
+        self.V_diag = 0.
+        self.refit(packages, contexts)
+
+    def refit(self, packages, contexts):
         self.loss = {}
         for f, package in packages.items():
             if package:
@@ -699,11 +755,31 @@ class Monitor(m2c.MechanismMonitor):
         return self.loss.get(family, 0.)
 
     def worth_pair(self, t, cell, remaining, z_res, policy_llr, cusum, envelope, persistent, old,
-                   *, innovation=False):
+                   *, innovation=False, revision_cost=0.):
         self.update(cell, z_res, policy_llr, envelope, innovation, cusum=cusum)
         alarm = m2c.Alarm(t, cell, (old.slope, old.variance), "public",
                           (policy_llr,) if persistent else None, shortfall_evidence=cusum)
-        return self.offer(alarm, remaining) is not None
+        return self.offer(alarm, remaining, revision_cost) is not None
+
+    def offer(self, alarm, remaining, revision_cost=0.):
+        """Binary-test EVSI, including negative offers for the abstention audit."""
+        instrument, family = alarm.cell
+        pi = self.filters[alarm.cell].pi
+        measurement = math.fsum(self.wrong_command_loss(f) for i, f in remaining if i == instrument)
+        decision = self.wrong_command_loss(family) * sum(f == family for _, f in remaining)
+
+        def saving(mechanism, outcome, exposure):
+            # Relative to KEEP, repair saves exposure on a correct diagnosis
+            # and loses it on any other state. Integrate joint branch mass.
+            mass = math.fsum(p * self.outcomes[k][outcome] for k, p in pi.items())
+            correct = pi[mechanism] * self.outcomes[mechanism][outcome]
+            return exposure * max(0., 2 * correct - mass)
+
+        value = saving("measurement_change", 1, measurement)
+        if alarm.policy_evidence:
+            value += saving("decision_change", 0, decision)
+        self.V_diag = value - 2 * self.price - pi["decision_change"] * revision_cost
+        return replace(alarm, evsi=self.V_diag) if self.V_diag > 0 else None
 
 
 def _residual_scale(package, context):
@@ -724,15 +800,22 @@ def _persists(package, fresh, raw, action, reward, public):
 
 class Replay:
     """An arm owns its observer state and can only spend against its own budget."""
-    def __init__(self, tape, warm, proposals, arm, budget, revision, primary):
+    def __init__(self, tape, warm, proposals, arm, budget, revision, primary, *,
+                 force_alarm=None, withhold_revision=False):
         self.tape, self.warm, self.arm = tape, warm, arm
         self.budget, self.revision, self.primary = budget, revision, primary
         self.access = rights(arm, "B" if revision else "A")
         self.schedule, self.sigma = tape.world.cells, tape.root.sigma
         self.spans = {c: tape.root.span(c) for c in CELLS}
+        self.supports = PUBLIC_SUPPORTS
         self.state = Calibration(warm.observations, self.access.planner == "local")
         self.ledger = ArmLedger(N_read=warm.reads)
         self.verify = Verifier(self.access, self.ledger, budget)
+        self.deployments = []
+        self.zero_ref_first_visits = 0
+        self.declines = []
+        self.force_alarm = force_alarm
+        self.forced = False
         self.failures = Counter()
         self.cusum_inst, self.cusum_fam = Counter(), Counter()
         self.policy_llr, self.policy_hits = Counter(), Counter()
@@ -744,27 +827,43 @@ class Replay:
         self.requests = []
         self.diagnostics = self.calibrations = self.channel_pairs = 0
         self.revised = False
+        self.proposals, self.withhold_revision = proposals, withhold_revision
+        self.revision_lifecycle = []
+        self.revision_attempted = self.revision_admitted = self.revision_installed = 0
+        self.revision_declined_no_future_use = self.revision_deferred_budget = 0
+        self.revision_action = self.revision_status = self.install_boundary = None
+        self.monitor = None
         self.initial = {f: p.package for f, p in proposals.items()} if arm != ORACLE else {}
         if arm != ORACLE:
             for family, result in proposals.items():
                 self.consume(family, result)
             for family, result in proposals.items():
                 if result.fallback_reason == "V_decoder failed":
-                    self.revise(WARMUP, family, {})
+                    self.revise(WARMUP, family, {}, pre_action=True)
                     break
-        self.refresh()
+        if not self.revision_installed:
+            self.refresh()
 
-    def consume(self, family, result):
-        self.requests.append(result.receipt.request_id)
-        self.ledger.charge(result.receipt)
+    def consume(self, family, result, *, reserved=False):
+        if self.arm != RIDGE:
+            self.requests.append(result.receipt.request_id)
+            self.ledger.charge(result.receipt)
         # One admission check, plus a second pass for normalized constants.
-        if not self.verify.spend(1 + int(result.fallback_reason == "revalidated_numeric_constant")):
+        normalized = result.normalization_attempted or result.fallback_reason == "revalidated_numeric_constant"
+        cost = int(not reserved) + int(normalized)
+        if cost and not self.verify.spend(cost):
+            if reserved:
+                raise AssertionError("Reserved admission was unavailable")
             self.failures["admission_budget"] += 1
             self.packages[family] = None
-            return
+            return False
         if result.fallback_reason:
             self.failures[result.fallback_reason] += 1
+        if result.package is None:
+            self.packages.setdefault(family, None)
+            return False
         self.packages[family] = result.package
+        return True
 
     def refresh(self):
         # Horizontal transport retains one family policy node and a binding
@@ -776,19 +875,60 @@ class Replay:
         self.sigma_r = {f: _residual_scale(p, self.warm.contexts[f])
                         for f, p in self.packages.items() if p}
         self.planner = Planner(self.warm.contexts, self.spans, self.sigma, self.packages)
-        self.monitor = Monitor(self.packages, self.warm.contexts) if self.access.monitor == "evsi" else None
+        if self.monitor:
+            self.monitor.refit(self.packages, self.warm.contexts)
+        elif self.access.monitor == "evsi":
+            self.monitor = Monitor(self.packages, self.warm.contexts)
 
-    def revise(self, t, family, evidence):
-        if self.revision and not self.revised:
-            public = dict(evidence, observed_recent_transitions=self.recent[family])
-            context = replace(self.warm.contexts[family], revision_context=public)
-            result = self.revision.conditional(self.primary, t, context)
-            if result:
+    def revise(self, t, family, evidence, *, pre_action=False):
+        if not self.revision or self.revised:
+            return False
+        boundary = t if pre_action else t + 1
+        visits = sum(f == family for _, f in self.schedule[boundary:])
+        event = dict(t=t, family=family, remaining_visits=visits)
+        if not visits:
+            self.revision_declined_no_future_use += 1
+            self.revision_lifecycle.append(dict(event, status="declined_no_future_use"))
+            return False
+        if self.verify.budget is not None and self.verify.ops + 2 > self.verify.budget:
+            self.revision_deferred_budget += 1
+            self.revision_lifecycle.append(dict(event, status="deferred_admission_budget"))
+            return False
+        if self.withhold_revision:
+            # Reconstruct the no-installation branch without consulting a journal.
+            if (boundary, family) == self.withhold_revision:
                 self.revised = True
-                self.consume(family, result)
-                self.verify.revoke(family)
-                return True
-        return False
+            return False
+        public = dict(evidence, observed_recent_transitions=self.recent[family])
+        incumbent = self.packages[family]
+        if incumbent:
+            public.update(incumbent_policy=dict(incumbent.policy),
+                          incumbent_passive_action=incumbent.passive_action)
+        context = replace(self.warm.contexts[family], revision_context=public)
+        # Each replay owns its verifier. Hold two slots across synchronous
+        # dispatch, billing the second only when normalization was necessary.
+        if self.primary and not self.verify.spend():
+            raise AssertionError("Admission reservation failed before dispatch")
+        result = self.revision.conditional(self.primary, t, context)
+        if result is None:  # No matching primary trigger for this shadow.
+            if self.primary:
+                raise AssertionError("Primary revision returned no receipt")
+            return False
+        self.revised = True
+        self.revision_attempted = 1
+        if not self.consume(family, result, reserved=self.primary):
+            self.revision_status = "attempted_rejected"
+            self.revision_lifecycle.append(dict(event, status="failed_validation"))
+            return False
+        self.revision_admitted = self.revision_installed = 1
+        self.revision_action = result.package.revision_action
+        self.revision_status = "installed"
+        self.install_boundary = boundary, family
+        self.revision_lifecycle.append(dict(event, status="installed", action=self.revision_action))
+        self.verify.revoke(family)
+        self.clear_family(family)
+        self.refresh()
+        return True
 
     def reference(self, t, cell, pair):
         self.ledger.N_read += 2
@@ -855,14 +995,28 @@ class Replay:
         if self.access.monitor == "none" or not (alarm or post_alarm):
             return
         boundary = t if early else t + 1
-        old = self.state.get(cell, self.spans[cell])
-        if self.monitor and not self.monitor.worth_pair(
-                t, cell, self.schedule[boundary:], z_res, self.policy_llr[family], cusum,
-                alarm, persistent, old, innovation=innovation):
+        remaining = self.schedule[boundary:]
+        direct = sum(i == instrument or f == family for i, f in remaining)
+        if self.access.scope_veto and not direct:
             return
+        old = self.state.get(cell, self.spans[cell])
+        force = False
+        if self.monitor and not self.monitor.worth_pair(
+                t, cell, remaining, z_res, self.policy_llr[family], cusum,
+                alarm, persistent, old, innovation=innovation,
+                revision_cost=.20 if self.revision and not self.revised and persistent else 0.):
+            event = dict(t=t, cell=cell, early=early, remaining_direct_visits=direct,
+                         V_diag=self.monitor.V_diag,
+                         prefix_reads=self.ledger.N_read, prefix_ops=self.ledger.verification_ops,
+                         decline_reason="nonpositive_evsi" if direct else "no_direct_visits")
+            self.declines.append(event)
+            if self.force_alarm != event:
+                return
+            force = True
         if not self.verify.spend():
             self.failures["diagnostic_budget"] += 1
             return
+        self.forced |= force
         self.diagnostics += 1
         fresh = self.reference(t, cell, 1 if early else 2)
         if cell == self.innovation:
@@ -870,6 +1024,8 @@ class Replay:
         if slope_z(fresh, old) > m2c.REFERENCE_Z:
             self.reset(instrument)
             self.clear_family(family)
+            if self.monitor:
+                self.monitor.filters.pop(cell, None)
             self.repairs.append((t, boundary, cell, "calibration", fresh))
         elif not early and persistent:
             self.check_policy(t, cell, fresh, raw, action, reward, public, z_res, envelope)
@@ -881,11 +1037,14 @@ class Replay:
             self.policy_llr[family] = 0.
             self.policy_hits[family] = 0
             return
-        self.reset(family)
-        if self.revise(t, family, {"residual_z": z_res, "envelope_violation": envelope}):
-            self.refresh()
+        if self.revision:
+            if not self.revise(t, family, {"residual_z": z_res, "envelope_violation": envelope}):
+                return
         else:
+            self.reset(family)
             self.polarity[family] = not self.polarity[family]
+        if self.monitor:
+            self.monitor.filters.pop(cell, None)
         installed = self.packages[family], self.polarity[family]
         self.repairs.append((t, t + 1, cell, "policy", installed))
 
@@ -904,9 +1063,8 @@ class Replay:
         if fallback != 2 - old.passive_action:
             return False
 
-        def winner(coeffs, z):
+        def winner(fc, z):
             zf = Fraction(z)
-            fc = [tuple(Fraction(v) for v in row) for row in coeffs]
             for i in range(3):
                 if all(
                     (fc[i][0] - fc[j][0]) + zf * ((fc[i][1] - fc[j][1]) + (fc[i][2] - fc[j][2]) * zf) > 0
@@ -921,8 +1079,8 @@ class Replay:
         changed = False
         for span in {s for c, s in self.spans.items() if c[1] == f}:
             view = _features(f, span)
-            old_coeffs = old.coefficients(view)
-            new_coeffs = new.coefficients(view)
+            old_coeffs = old.exact_coefficients(view)
+            new_coeffs = new.exact_coefficients(view)
             cuts = set(old.score_crossings(view)) | set(new.score_crossings(view))
             points = sorted({-NUMBER_LIMIT, NUMBER_LIMIT, *(x for x in cuts if abs(x) < NUMBER_LIMIT)})
             # Probe the open intervals separately from latent support. Equivalent
@@ -967,17 +1125,21 @@ class Replay:
         raw = self.tape.channels(t)
         if self.arm == ORACLE:
             return self.tape.numerical(t, estimate, raw), None
-        envelope = m2c.outside_envelope(raw, (0., .15, .35, .5, .65, .85, 1.),
+        envelope = m2c.outside_envelope(raw, self.supports[family],
                                         (estimate.slope, estimate.variance), self.sigma)
         if self.access.early:
             self.pre_checks.append(t)
             self.diagnose(t, cell, envelope, early=True)
             estimate = self.state.get(cell, span)
         public = _features(family, span)
+        self.verify.diagnostic_reserve = (int(self.access.monitor != "none")
+                                          + int(self.innovation is not None and self.innovation != cell))
         action = self.verify.decide(cell, package, raw, public, self.state, self.spans)
         if action is None:
             self.failures["uncertified_or_deferred"] += 1
             action = package.passive_action
+        else:
+            self.deployments.append((t, package, raw, public, estimate, action))
         z = scores = None
         if abs(estimate.slope) >= .05:
             z = package.decode(*raw, estimate.slope)
@@ -989,6 +1151,7 @@ class Replay:
             self.verify.ops = 0
         cell = self.schedule[t]
         family = cell[1]
+        pairs_before = self.calibrations
         notice = self.tape.world.notice(t)
         if notice:
             self.reset(notice.target)
@@ -1021,34 +1184,142 @@ class Replay:
                           raw=raw, action=action, reward=reward, public=public)
         self.innovation = None
 
+        if t >= PREFIX and cell not in self.schedule[PREFIX:t] and self.calibrations == pairs_before:
+            self.zero_ref_first_visits += 1
+
+    def _revision_outcome(self):
+        """Score the installed suffix against retaining the incumbent on the same tape."""
+        if self.install_boundary is None:
+            return dict(post_revision_U=None, post_revision_incumbent_U=None,
+                        post_revision_stale_regret=None, post_revision_valid=False)
+        start, family = self.install_boundary
+        keep = Replay(self.tape, self.warm, self.proposals, self.arm, self.budget,
+                      self.revision, False, withhold_revision=self.install_boundary)
+        for t in range(WARMUP, T):
+            keep.step(t)
+        if keep.actions[:start] != self.actions[:start]:
+            raise AssertionError("Incumbent counterfactual diverged before installation")
+        actual = math.fsum(self.rewards[start:])
+        baseline = math.fsum(keep.rewards[start:])
+        stale = None
+        if self.tape.world.spec.variant == "unannounced":
+            # As in Gate 2, stale regret compares matched announced and hidden
+            # utilities. A shadow can only reuse the exact original trigger.
+            root = self.tape.root
+            announced = Replay(Tape(root, world_for(root, "announced")), self.warm, self.proposals,
+                               self.arm, self.budget, self.revision, False)
+            for t in range(WARMUP, T):
+                announced.step(t)
+            stale = math.fsum(announced.rewards[start:]) - actual
+        return dict(post_revision_U=actual, post_revision_incumbent_U=baseline,
+                    post_revision_stale_regret=stale, post_revision_valid=actual >= baseline,
+                    post_revision_family_U=math.fsum(self.rewards[t] for t in range(start, T)
+                                                     if self.schedule[t][1] == family))
+
+    def _certificate_audit(self):
+        """Offline only. Re-decode the purchased signal using the realized gain."""
+        world = self.tape.world
+        outside = changed = inside = unusable = 0
+        for t, package, raw, public, estimate, action in self.deployments:
+            i, f = self.schedule[t]
+            truth = world.gain(t, i) + world.install[f]
+            missed = abs(truth - estimate.slope) > Z_CRIT * math.sqrt(estimate.variance)
+            outside += int(missed)
+            if abs(truth) <= 1e-8:
+                unusable += 1
+                continue
+            differs = package.action((raw[0] - raw[1]) / truth, public) != action
+            changed += int(differs)
+            inside += int(differs and not missed)
+        return dict(gain_outside=outside, true_gain_disagreement=changed,
+                    in_interval_disagreement=inside, unusable_true_gain=unusable,
+                    empirical_gain_coverage=1 - outside / len(self.deployments) if self.deployments else None)
+
     def finish(self):
         # All comparisons with simulator truth occur after the final action.
         world, v = self.tape.world, self.verify
         hits = []
-        successful = False
+        successful = exact = False
+        conclusive = correct = unaffected = collateral = 0
         for t, boundary, cell, kind, value in self.repairs:
+            # Count cell bindings, not posterior version changes due to GLS.
+            axis = 0 if kind == "calibration" else 1
+            for other in CELLS:
+                if not world.affected(t, other):
+                    unaffected += 1
+                    collateral += int(self.arm == "M3" or other[axis] == cell[axis])
+            conclusive += int(boundary < T)
+            if kind == "policy":
+                exact = self.reversal_installed(cell, value)
             if boundary >= T or not world.affected(t, cell) or world.kind != kind:
                 continue
-            successful = (self.reversal_installed(cell, value) if kind == "policy"
-                          else self.tape.installation(boundary, cell, value))
+            correct += 1
+            successful = exact if kind == "policy" else self.tape.installation(boundary, cell, value)
             if successful:
                 hits.append(boundary)
         return dict(**self.ledger.as_dict(math.fsum(self.rewards)), actions=self.actions,
                     request_ids=self.requests, fallback_reason=dict(self.failures),
                     pre_action_checks=self.pre_checks, diagnostic_pairs=self.diagnostics,
                     reference_pairs=self.calibrations, channel_pairs=self.channel_pairs, repairs=len(self.repairs),
+                    zero_ref_first_visits=self.zero_ref_first_visits, conclusive_repairs=conclusive,
+                    correct_attributions=correct, unaffected_scopes=unaffected, collateral_resets=collateral,
+                    unaffected_retention=1 - collateral / unaffected if unaffected else 1.,
                     valid_installations=len(hits), successful_installation=successful,
+                    revision_lifecycle=self.revision_lifecycle, revision_status=self.revision_status,
+                    revision_action=self.revision_action, revision_attempted=self.revision_attempted,
+                    revision_admitted=self.revision_admitted, revision_installed=self.revision_installed,
+                    revision_declined_no_future_use=self.revision_declined_no_future_use,
+                    revision_deferred_budget=self.revision_deferred_budget,
+                    exact_reversal_installed=exact, **self._revision_outcome(), **self._certificate_audit(),
                     recovery_lag=min(hits)-world.onset if hits else None,
+                    blocked_current=v.blocked_current, background_ops=v.background_ops,
                     max_ops=v.max_ops, scalar_margin_checks=v.checks, queued=v.queued,
                     peak_pending=v.peak_pending, certified_deployments=v.deployments,
                     invalid_certified_deployments=v.invalid, transfer_U=math.fsum(self.rewards[PREFIX:]))
 
 
-def _campaign(journal, roots, track, workers, rows, results, timing):
+def _public_ridge(contexts):
+    """Fit the same public rows with no journal entry or model tariff."""
+    proposals = {}
+    for f, ctx in contexts.items():
+        scores = mock_m2d_proposal(build_m2d_proposer_prompt(ctx))
+        receipt = Receipt(f, "A", RIDGE, "offline", "", "", status="ok")
+        proposals[f] = Proposal(receipt, compile_m2d_proposal(scores, ctx), None)
+    return proposals
+
+
+def _run_steps(run):
+    for t in range(WARMUP, T):
+        run.step(t)
+    return run.finish()
+
+
+def _forced_acceptance(run, row):
+    """Intervene on one decline at a time, leaving every other decision endogenous."""
+    for event in run.declines:
+        forced = Replay(run.tape, run.warm, run.proposals, GRAPH, run.budget, None, False,
+                        force_alarm=event)
+        result = _run_steps(forced)
+        stop = event["t"] + int(not event["early"])
+        if (not forced.forced or forced.actions[:stop] != run.actions[:stop]
+                or forced.rewards[:stop] != run.rewards[:stop]):
+            raise AssertionError("Forced diagnostic missed its original prefix")
+        yield dict(event, root=row["root"], model=row["model"], fork=row["fork"], budget=run.budget,
+                   baseline_G=row["G"], forced_G=result["G"],
+                   delta_G_forced_accept=result["G"] - row["G"],
+                   delta_U=result["U"] - row["U"], delta_C=result["C"] - row["C"],
+                   blocked_current=result["blocked_current"],
+                   invalid_certified_deployments=result["invalid_certified_deployments"],
+                   in_interval_disagreement=result["in_interval_disagreement"])
+
+
+def _campaign(journal, roots, track, workers, rows, results, timing, *, sealed=False):
     """Batch independent initial requests. Replay in a fixed order across worker counts."""
     if not roots:
         return
     arms = TRACK_A if track == "A" else TRACK_B
+    if sealed:
+        arms += CONTROLS
     owners = ("shared",) if track != "B" else TRACK_B
     families = FAMILIES[:1] if track == "canary" else FAMILIES
     tapes, warm = {}, {}
@@ -1076,24 +1347,36 @@ def _campaign(journal, roots, track, workers, rows, results, timing):
     if track == "canary":
         return
     for root in roots:
+        ridge = _public_ridge(warm[root].contexts) if sealed else None
         for model in journal.models:
             for arm in arms:
                 owner = "shared" if track == "A" else arm
-                proposals = {f: initial[root, model, owner, f] for f in families}
+                proposals = ridge if arm == RIDGE else {f: initial[root, model, owner, f] for f in families}
                 revision = Revision(journal, root, model, arm) if track == "B" else None
                 primary = True
                 for fork, tape in tapes[root].items():
                     for budget in (OPS, None):
                         wall, cpu = perf_counter(), thread_time()
                         run = Replay(tape, warm[root], proposals, arm, budget, revision, primary)
-                        for t in range(WARMUP, T):
-                            run.step(t)
+                        result = _run_steps(run)
                         elapsed = dict(cpu_sec=thread_time()-cpu, wall_sec=perf_counter()-wall)
                         timing.append(elapsed)
-                        if not journal.mock:
-                            run.ledger.cpu_sec, run.ledger.wall_sec = elapsed.values()
-                        rows.append(dict(root=root.index, model=model, arm=arm, track=track, fork=fork,
-                                         budget=budget, **run.finish()))
+                        if not journal.mock and not sealed:
+                            result.update(elapsed)
+                        row = dict(root=root.index, model=model, arm=arm, track=track, fork=fork,
+                                   budget=budget, **result)
+                        if sealed and arm == GRAPH:
+                            row["forced_acceptance"] = list(_forced_acceptance(run, row))
+                            if primary:
+                                # Isolate the scheduler change from the new Fam_C envelope.
+                                legacy = Replay(tape, warm[root], proposals, arm, budget, None, True)
+                                legacy.supports = dict.fromkeys(FAMILIES, PUBLIC_SUPPORTS["Fam_A"])
+                                prior = _run_steps(legacy)
+                                row["original_support"] = {k: prior[k] for k in
+                                    ("G", "U", "N_read", "actions", "diagnostic_pairs",
+                                     "blocked_current", "invalid_certified_deployments",
+                                     "in_interval_disagreement")}
+                        rows.append(row)
                         primary = False
                 if revision and revision.proposal:
                     results.append((root.index, revision.proposal))
@@ -1137,10 +1420,86 @@ def _gate_one(results, audit):
                 and not any(audit.values()))
 
 
-def _scorecard(track, rows, physical, audit):
+def _gate_two_metrics(lookup, primary, hidden, arm):
+    """Use the original Gate 2 denominators, including all no-read first visits."""
+    main = [lookup[i, fork, arm] for i, fork in primary]
+    faults = [lookup[i, "unannounced", arm] for i in hidden]
+
+    def stale(a):
+        return math.fsum(lookup[i, "announced", a]["U"] - lookup[i, "unannounced", a]["U"]
+                         for i in hidden)
+
+    def extra_pairs(a):
+        return sum(lookup[i, "unannounced", a]["reference_pairs"]
+                   - lookup[i, "unannounced", "M0"]["reference_pairs"] for i in hidden)
+
+    def total(key):
+        return sum(row[key] for row in main)
+
+    def reduction(value, baseline):
+        return 1 - value / baseline if baseline > 0 else None
+
+    stale_u, baseline_u = stale(arm), stale("M0")
+    pairs, baseline_pairs = extra_pairs(arm), extra_pairs("M3")
+    scopes, resets = total("unaffected_scopes"), total("collateral_resets")
+    correct = sum(row["correct_attributions"] for row in faults)
+    conclusive = sum(row["conclusive_repairs"] for row in faults)
+    zero_ref = total("zero_ref_first_visits")
+    deployed, outside = total("certified_deployments"), total("gain_outside")
+    delta = math.fsum(row["G"] - lookup[row["root"], row["fork"], "F_00_inc"]["G"] for row in main)
+    metrics = dict(
+        hidden_roots=len(hidden), detected=sum(row["repairs"] > 0 for row in faults),
+        installed=sum(row["successful_installation"] for row in faults),
+        correct_attributions=correct, conclusive_repairs=conclusive,
+        attribution_accuracy=correct / conclusive if conclusive else None,
+        primary_clean_roots=len(main)-len(hidden),
+        primary_clean_fp=sum(row["repairs"] > 0 for row in main if row["fork"] == "clean"),
+        all_clean_fp=sum(lookup[i, "clean", arm]["repairs"] > 0 for i, _ in primary),
+        stale_regret_U=stale_u, M0_stale_regret_U=baseline_u,
+        stale_regret_reduction=reduction(stale_u, baseline_u),
+        extra_reference_pairs=pairs, M3_extra_reference_pairs=baseline_pairs,
+        repair_spending_reduction=reduction(pairs, baseline_pairs),
+        zero_ref_first_visits=zero_ref, target_first_visits=3*len(main),
+        zero_ref_transfer=zero_ref / (3*len(main)),
+        invalid_certified_deployments=total("invalid_certified_deployments"),
+        delta_G_vs_passive=delta, beats_passive=delta > 0,
+        unaffected_scopes=scopes, collateral_resets=resets,
+        unaffected_retention=1 - resets / scopes if scopes else 1.,
+        gain_outside=outside, empirical_gain_coverage=1 - outside / deployed if deployed else None,
+        true_gain_disagreement=total("true_gain_disagreement"), unusable_true_gain=total("unusable_true_gain"),
+        in_interval_disagreement=total("in_interval_disagreement"),
+        background_ops=total("background_ops"), blocked_current=total("blocked_current"),
+        max_ops=max(row["max_ops"] for row in main), diagnostic_pairs=total("diagnostic_pairs"))
+    if arm == RIDGE:
+        metrics["tariffs"] = [
+            dict(N_LLM_per_root=n, C=total("C") + .20*n*len(main),
+                 G=total("G") - .20*n*len(main), delta_G_vs_passive=delta - .20*n*len(main))
+            for n in (0, 3)]
+    if arm == GRAPH:
+        effects = [e["delta_G_forced_accept"] for row in main for e in row["forced_acceptance"]]
+        metrics["abstention"] = dict(declined=len(effects), delta_G_forced_accept=math.fsum(effects),
+                                     saved=sum(x < -1e-12 for x in effects),
+                                     lost=sum(x > 1e-12 for x in effects),
+                                     neutral=sum(abs(x) <= 1e-12 for x in effects))
+    return metrics
+
+
+def _expected_replays(arms):
+    return {(r.index, f, a, m, b) for r in ROOTS for f in
+            (("clean",) if r.fault == "clean" else m2c.FORKS)
+            for a in arms for m in MODELS for b in (OPS, None)}
+
+
+def _replay_key(row):
+    return tuple(row[k] for k in ("root", "fork", "arm", "model", "budget"))
+
+
+def _scorecard(track, rows, physical, audit, *, controls=False):
     """Paired estimates use one primary fork per root. Report shadow results separately."""
     sample = [r for r in rows if r["track"] == track]
     arms = TRACK_A if track == "A" else TRACK_B
+    if controls:
+        arms += CONTROLS
     totals, paired, recovery = [], [], []
     for model in MODELS:
         for budget in (OPS, None):
@@ -1155,9 +1514,14 @@ def _scorecard(track, rows, physical, audit):
                 selected = [lookup[i, fork, arm] for i, fork in primary]
                 fields = ("U", "C", "G", "transfer_U", "C_tok", "N_LLM", "N_read", "verification_ops",
                           "full_recertifications", "renewals_saved", "certified_deployments",
-                          "repairs", "valid_installations", "successful_installation")
+                          "repairs", "valid_installations", "successful_installation",
+                          "revision_attempted", "revision_admitted", "revision_installed",
+                          "revision_declined_no_future_use", "revision_deferred_budget",
+                          "exact_reversal_installed", "post_revision_valid")
                 totals.append(dict(model=model, arm=arm, budget=budget, n=len(selected),
                                    **{k: sum(r[k] for r in selected) for k in fields}))
+                if controls:
+                    totals[-1].update(_gate_two_metrics(lookup, primary, hidden, arm))
                 if hidden:
                     recovered = [lookup[i, "unannounced", arm]["recovery_lag"] for i in hidden
                                  if lookup[i, "unannounced", arm]["successful_installation"]]
@@ -1183,10 +1547,8 @@ def _scorecard(track, rows, physical, audit):
                                    fault_did=(math.fsum(delta(i, "unannounced") - delta(i, "clean")
                                                         for i in hidden)/len(hidden) if hidden else None)))
     n = physical["by_track"].get(track, 0)
-    expected = {(r.index, f, a, m, b) for r in ROOTS for f in
-                (("clean",) if r.fault == "clean" else m2c.FORKS)
-                for a in arms for m in MODELS for b in (OPS, None)}
-    actual = {(r["root"], r["fork"], r["arm"], r["model"], r["budget"]) for r in sample}
+    expected = _expected_replays(arms)
+    actual = {_replay_key(r) for r in sample}
     complete = actual == expected and len(actual) == len(sample) and (
         n == 144 if track == "A" else 288 <= n <= 384)
     integrity = complete and not any(audit.values())
@@ -1242,7 +1604,160 @@ def _report(summary, prefix):
     return "\n".join(lines) + "\n"
 
 
-def run_qualification(out_dir, *, stage, mock, models=MODELS, workers=4, canary=False, root_count=None):
+def _safe_output(out, source, prefix):
+    """Reject aliases into the archive before creating any output."""
+    if out.resolve().is_relative_to(Path(source).resolve()):
+        raise ValueError("Output must be outside sealed Track A")
+    for suffix in ("summary.json", "report.md", "timing.json"):
+        dest = out / f"{prefix}_{suffix}"
+        if dest.is_symlink() or (dest.exists() and dest.stat().st_nlink > 1):
+            raise ValueError("Refusing linked report path")
+
+
+def _scheduler_comparisons(rows, archive):
+    """Separate the deadline change from the public support correction."""
+    grid = {_replay_key(row): row for row in rows}
+    comparisons = {}
+    for model in MODELS:
+        counts = Counter()
+        for root in ROOTS:
+            i, fork = root.index, "clean" if root.fault == "clean" else "unannounced"
+            row = grid[i, fork, GRAPH, model, OPS]
+            old = row["original_support"]
+            prior = archive[i, fork, GRAPH, model, None]
+            counts["original_support_G"] += old["G"]
+            counts["archived_unlimited_G"] += prior["G"]
+            counts["original_support_matches_archive"] += int(all(
+                old[k] == prior[k] for k in ("actions", "N_read", "G", "diagnostic_pairs")))
+            counts["original_support_blocked"] += old["blocked_current"]
+            counts["support_extra_pairs"] += row["diagnostic_pairs"] - old["diagnostic_pairs"]
+            for arm, budget, key in ((GRAPH, None, "matches_unlimited"),
+                                     ("G_11_current_only", OPS, "matches_current_only"),
+                                     ("F_01_inc_evsi", OPS, "matches_flat_evsi")):
+                other = grid[i, fork, arm, model, budget]
+                counts[key] += int(all(row[k] == other[k] for k in
+                    ("actions", "G", "N_read", "diagnostic_pairs", "repairs", "certified_deployments")))
+        comparisons[model] = dict(counts)
+    return comparisons
+
+
+def _sealed_report(summary):
+    def pct(x):
+        return "—" if x is None else f"{x:.2%}"
+
+    card = summary["gate_2"]
+    audit = summary["audit"]
+    lines = ["# M2d.2.1 sealed Track A replay", "",
+             f"Reused {summary['first_pass_valid']}/{summary['predecessor_track_a_attempts']} "
+             "first-pass valid proposals from "
+             f"`{summary['predecessor_track_a_git_head']}` with zero live calls.",
+             f"Ordered receipt SHA-256 `{summary['ordered_A_receipts_sha256']}`.",
+             f"Summary SHA-256 `{summary['predecessor_track_a_summary_sha256']}`.", "",
+             f"Replayed {card['observed_replays']}/{card['expected_replays']} trajectories across "
+             "13 original arms and four controls, with 15 operations per round and unlimited shadows.",
+             f"Recorded {audit['invalid_certified_deployments']} invalid deployments, "
+             f"{audit['in_interval_disagreement']} in-interval disagreements and "
+             f"{audit['blocked_current']} blocked current decisions.",
+             f"Forced one diagnostic in each of {len(summary['forced_acceptance'])} separate replays "
+             "across all forks and budgets.", "",
+             "Tables use the primary fork of each of 24 roots. The ridge fit uses only the same "
+             "18 historical and four warmup rows per family. Its second price charges three proposals "
+             "per root for comparison. All other costs and actions stay fixed.", ""]
+    for model, check in summary["scheduler_comparisons"].items():
+        lines += [f"## {model}", "",
+                  f"With the original public support, the 15-op scheduler earned "
+                  f"{check['original_support_G']:.3f} against {check['archived_unlimited_G']:.3f} "
+                  f"archived unlimited, matching {check['original_support_matches_archive']}/24 roots. "
+                  f"The change in diagnostic pairs from the corrected Fam_C support was "
+                  f"{check['support_extra_pairs']:+d}. With the corrected support, G_11 matched "
+                  f"unlimited on {check['matches_unlimited']}/24 roots, flat EVSI on "
+                  f"{check['matches_flat_evsi']}/24 and current-only on {check['matches_current_only']}/24.", ""]
+        for budget in (OPS, None):
+            totals = [r for r in card["totals"] if r["model"] == model and r["budget"] == budget]
+            lines += [f"### {budget or 'Unlimited'} operations per round", "",
+                      "| Arm | U | C | G | ΔG vs passive | Ops | Background ops | Certified | Invalid | "
+                      "In-interval errors | Gain coverage | True-gain errors | Retention |",
+                      "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
+            for r in totals:
+                for price in r.get("tariffs", [r]):
+                    tag = f" (N_LLM={price['N_LLM_per_root']})" if "tariffs" in r else ""
+                    lines.append(
+                        f"| {r['arm']}{tag} | {r['U']:.3f} | {price['C']:.3f} | {price['G']:.3f} | "
+                        f"{price['delta_G_vs_passive']:+.3f} | {r['verification_ops']} | {r['background_ops']} | "
+                        f"{r['certified_deployments']} | {r['invalid_certified_deployments']} | "
+                        f"{r['in_interval_disagreement']} | {pct(r['empirical_gain_coverage'])} | "
+                        f"{r['true_gain_disagreement']} | {pct(r['unaffected_retention'])} |")
+            lines += ["", "| Arm | Detected /18 | Installed /18 | Correct / conclusive | Clean FP /6 | "
+                      "All clean FP /24 | Stale U | Reduction vs M0 | Extra pairs | Reduction vs M3 | "
+                      "Zero-ref first visits /72 |", "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
+            for r in totals:
+                lines.append(f"| {r['arm']} | {r['detected']} | {r['installed']} | "
+                             f"{r['correct_attributions']}/{r['conclusive_repairs']} "
+                             f"({pct(r['attribution_accuracy'])}) | {r['primary_clean_fp']} | {r['all_clean_fp']} | "
+                             f"{r['stale_regret_U']:.3f} | {pct(r['stale_regret_reduction'])} | "
+                             f"{r['extra_reference_pairs']} | {pct(r['repair_spending_reduction'])} | "
+                             f"{r['zero_ref_first_visits']} ({pct(r['zero_ref_transfer'])}) |")
+            effect = next(r["abstention"] for r in totals if r["arm"] == GRAPH)
+            lines += ["", f"G_11 declined {effect['declined']} alarms. Abstaining saved payoff on "
+                      f"{effect['saved']}, lost payoff on {effect['lost']} and tied on {effect['neutral']}. "
+                      f"The sum of individual forced-acceptance ΔG values was "
+                      f"{effect['delta_G_forced_accept']:+.3f}.", ""]
+    lines += ["## Scoring conventions", "",
+              "Detection counts hidden roots with any repair. Attribution counts correct scope and kind "
+              "among repairs usable before the horizon. Clean false positives count roots with any repair. "
+              "Stale U is announced utility minus unannounced utility. Extra pairs are reference pairs "
+              "above M0 on the same 18 hidden roots. Arms buying fewer pairs than M0 have negative "
+              "extra pairs and reductions above 100%. First visits count rounds with no reference purchase.",
+              "", "Retention counts unaffected source and target cells that escaped reset across repairs. "
+              "With no exposed cells it defaults to 100%. Coverage uses the realized gain on certified "
+              "deployments. True-gain errors count changes on re-decoding the purchased signal. "
+              "A dash indicates an undefined fraction.", "",
+              "Each intervention forces only its selected alarm after the same prefix. "
+              "ΔG is forced minus observed payoff. Sums describe separate interventions, "
+              "which can interact if applied together. The JSON records each event.", ""]
+    return "\n".join(lines)
+
+
+def replay_sealed_track_a(sealed_dir, out_dir, *, workers=4):
+    preflight_spans()
+    out, prefix = Path(out_dir), "m2d_sealed_track_a_replay"
+    _safe_output(out, sealed_dir, prefix)
+    assignment = [dict(**asdict(r), block=r.block) for r in ROOTS]
+    source = SealedTrackA(sealed_dir, assignment)
+    saved = source.summary["counterfactual_arm_ledger"]
+    archive = {_replay_key(row): row for row in saved if row["track"] == "A"}
+    if len(archive) != len(saved) or archive.keys() != _expected_replays(TRACK_A):
+        raise ValueError("Incomplete sealed Track A replay grid")
+    rows, results = [], []
+    _campaign(source, ROOTS, "A", workers, rows, results, [], sealed=True)
+    physical = source.summary["physical_ledger"]
+    audit = _audit(physical, rows, results)
+    interventions = [event for row in rows for event in row.get("forced_acceptance", ())]
+    probes = [row["original_support"] for row in rows if "original_support" in row]
+    audit["invalid_certified_deployments"] += sum(
+        r["invalid_certified_deployments"] for r in interventions + probes)
+    audit["in_interval_disagreement"] = sum(r["in_interval_disagreement"] for r in rows + interventions + probes)
+    audit["blocked_current"] = sum(r["blocked_current"] for r in rows + interventions + probes)
+    gate = _scorecard("A", rows, physical, audit, controls=True)
+    for row in rows:
+        row.pop("forced_acceptance", None)
+    summary = dict(stage="replay_sealed_track_a", live_calls=0, **source.metadata,
+                   ordered_A_receipts_sha256=source.metadata["predecessor_track_a_receipts_sha256"],
+                   first_pass_valid=sum(p.first_pass_valid for _, p in results),
+                   original_replays=len(archive), control_replays=len(rows)-len(archive),
+                   scheduler_comparisons=_scheduler_comparisons(rows, archive), audit=audit,
+                   gate_1=_gate_one(results, audit), gate_2=gate, forced_acceptance=interventions,
+                   counterfactual_arm_ledger=rows)
+    encoded = json.dumps(summary, sort_keys=True, allow_nan=False, separators=(",", ":")) + "\n"
+    report = _sealed_report(summary)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / f"{prefix}_summary.json").write_text(encoded, encoding="utf-8")
+    (out / f"{prefix}_report.md").write_text(report, encoding="utf-8")
+    return summary
+
+
+def run_qualification(out_dir, *, stage, mock, models=MODELS, workers=4, canary=False, root_count=None,
+                      predecessor_track_a: Path | None = None):
     preflight_spans()
     if stage not in STAGES or workers < 1:
         raise ValueError("Invalid qualification stage or worker count")
@@ -1257,7 +1772,10 @@ def run_qualification(out_dir, *, stage, mock, models=MODELS, workers=4, canary=
     elif len(roots) >= 12 and (stage != "track_b" or not mock) and set(models) != set(MODELS):
         raise ValueError("Gate 1 requires both qualification models")
     directory = out / "journal"
-    with AttemptJournal(directory, stage=stage, models=models, assignment=assignment, mock=mock) as journal:
+    if predecessor_track_a is not None:
+        _safe_output(out, predecessor_track_a, "m2d_track_b")
+    with AttemptJournal(directory, stage=stage, models=models, assignment=assignment, mock=mock,
+                        predecessor_track_a=predecessor_track_a) as journal:
         rows, results, timing = [], [], []
 
         def batch(selected, track):
@@ -1278,7 +1796,7 @@ def run_qualification(out_dir, *, stage, mock, models=MODELS, workers=4, canary=
             if prior_a or not mock:
                 if prior_a < 72:
                     raise RuntimeError("Track B requires the completed Gate 1 journal")
-                batch(ROOTS[:12], "A")
+                batch(ROOTS if predecessor_track_a is not None else ROOTS[:12], "A")
             if not prior_a or checkpoint():
                 batch(roots, "B")
         else:
@@ -1318,15 +1836,27 @@ def run_qualification(out_dir, *, stage, mock, models=MODELS, workers=4, canary=
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--stage", choices=STAGES, required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--stage", choices=STAGES)
+    mode.add_argument("--replay-sealed-track-a", type=Path)
+    parser.add_argument("--predecessor-track-a", type=Path)
     parser.add_argument("--models", default=",".join(MODELS))
     parser.add_argument("--out-dir", type=Path, required=True)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--mock", action="store_true")
     parser.add_argument("--canary", action="store_true")
     args = parser.parse_args(argv)
+    if args.predecessor_track_a and (args.stage != "track_b" or args.canary):
+        parser.error("--predecessor-track-a requires --stage track_b without --canary")
+    if args.replay_sealed_track_a:
+        if args.canary or args.mock or args.models != ",".join(MODELS):
+            parser.error("Sealed replay reads both archived models without a canary or mock dispatch")
+        summary = replay_sealed_track_a(args.replay_sealed_track_a, args.out_dir, workers=args.workers)
+        print(_sealed_report(summary))
+        return int(not summary["gate_2"]["integrity_passed"])
     summary = run_qualification(args.out_dir, stage=args.stage, models=args.models.split(","),
-                                mock=args.mock, workers=args.workers, canary=args.canary)
+                                mock=args.mock, workers=args.workers, canary=args.canary,
+                                predecessor_track_a=args.predecessor_track_a)
     print(json.dumps(dict(stage=summary["stage"], attempts=summary["physical_ledger"]["physical_attempts"],
                           canary=summary["canary"], gate_1=summary["gate_1"]), sort_keys=True))
     if args.canary:

@@ -4,6 +4,8 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import asdict, replace
+from fractions import Fraction
+from hashlib import sha256
 from itertools import permutations, product
 import json
 import math
@@ -16,6 +18,7 @@ from statistics import NormalDist
 from threading import Barrier, Event
 
 import pytest
+from scipy.integrate import quad
 
 import m13_m2d_compiler as compiler
 import m13_m2d_journal as journal
@@ -95,7 +98,15 @@ def _assert_public_prompt(prompt):
         for value in (reward, z):
             assert type(value) in (int, float) and math.isfinite(value) and value == round(value, 5)
     revision = obj.get("revision_context", {})
-    assert revision.keys() <= {"residual_z", "envelope_violation", "observed_recent_transitions"}
+    assert revision.keys() <= {"residual_z", "envelope_violation", "observed_recent_transitions",
+                               "incumbent_policy", "incumbent_passive_action"}
+    if "incumbent_policy" in revision:
+        policy = revision["incumbent_policy"]
+        assert set(policy) == set(compiler.ACTIONS)
+        assert all(type(s) is str and 0 < len(s) <= 384 for s in policy.values())
+    if "incumbent_passive_action" in revision:
+        passive = revision["incumbent_passive_action"]
+        assert type(passive) is int and passive in (0, 1, 2)
     recent = revision.get("observed_recent_transitions", [])
     assert all(0 <= row[0] < 18 for row in obj["source_evidence_summary"])
     for time, action, features, reward, z in obj["source_evidence_summary"] + recent:
@@ -426,7 +437,7 @@ def test_renewal_tracks_each_rival_as_uncertainty_rises_within_anchor(context):
     assert not task.renew(estimate(.25), ids)  # P0-14 requires strict positive slack.
 
 
-@pytest.mark.parametrize("degree,sign", product((1, 2), (-1, 1)))
+@pytest.mark.parametrize("degree,sign", tuple(product((1, 2), (-1, 1))))
 def test_certified_and_renewed_actions_hold_on_101_point_slope_grid(context, degree, sign):
     rng = Random(28 + degree)
     public = runner._features("Fam_A", .5)
@@ -482,13 +493,14 @@ def test_overlapping_tasks_priority_renewal_and_exhausted_budget(context, arm):
     state = runner.Calibration([(c, reading) for c in spans], local=True)
     ledger = journal.ArmLedger()
     verifier = runner.Verifier(runner.rights(arm), ledger, runner.REBUILD)
-    # Both edges need recertification. Only the larger expected gain fits.
-    verifier.tasks[first] = runner.Task(first, package, .30, {})
+    # The queried edge must win even against a more valuable cached signal.
+    verifier.tasks[first] = runner.Task(first, package, 1.80, {})
     decision = (second, package, (.80, 0.), {}, state, spans)
     assert verifier.decide(*decision) == 0
     assert verifier.peak_pending == 2 and ledger.full_recertifications == 1
     assert verifier.tasks[first].certificate is None
     cert = verifier.tasks[second].certificate
+    assert verifier.tasks[first].priority_gain(reading) > cert.eligibility_gain
     assert cert.eligibility_gain == pytest.approx(verifier.tasks[second].priority_gain(reading))
     assert cert.expected_regret == 0.
     assert set(cert.dependencies) == cert.posterior_ids.keys() == set(package.dependencies)
@@ -508,7 +520,7 @@ def test_overlapping_tasks_priority_renewal_and_exhausted_budget(context, arm):
     assert not verifier.tasks
 
 
-@pytest.mark.parametrize("span,sigma", product((.5, 1.), (.06, .12)))
+@pytest.mark.parametrize("span,sigma", tuple(product((.5, 1.), (.06, .12))))
 def test_span_propagates_to_acquisition_planning_diagnosis_and_scorer(span, sigma):
     reads = []
 
@@ -1058,7 +1070,10 @@ def test_track_b_policy_installation_across_spans_and_passive_fallback(
         trigger, prompt = slot.trigger
         assert trigger == 28 and book.physical_attempts == 4
         evidence = json.loads(prompt)["revision_context"]
-        assert set(evidence) == {"residual_z", "envelope_violation", "observed_recent_transitions"}
+        assert set(evidence) == {"residual_z", "envelope_violation", "observed_recent_transitions",
+                                 "incumbent_policy", "incumbent_passive_action"}
+        assert evidence["incumbent_policy"] == dict(zip(compiler.ACTIONS, original))
+        assert evidence["incumbent_passive_action"] == 0
         recent = evidence["observed_recent_transitions"]
         assert recent[-1][0] == trigger
         assert {view["span"] for _, _, view, _, _ in recent} == {.5, 1.}
@@ -1069,6 +1084,11 @@ def test_track_b_policy_installation_across_spans_and_passive_fallback(
         assert replay.actions[-1] == passive
         assert replay.verify.tasks[world.cells[-1]].certificate.status == "REVOKED"
         assert row["successful_installation"] is credited
+        assert row["exact_reversal_installed"] is credited
+        assert row["revision_attempted"] == row["revision_admitted"] == row["revision_installed"] == 1
+        assert row["post_revision_U"] == math.fsum(replay.rewards[trigger+1:])
+        assert row["post_revision_valid"] == (row["post_revision_U"] >= row["post_revision_incumbent_U"])
+        assert math.isfinite(row["post_revision_stale_regret"])
         assert row["valid_installations"] == int(credited)
         assert row["recovery_lag"] == (trigger + 1 - world.onset if credited else None)
 
@@ -1158,6 +1178,131 @@ def test_evsi_uses_accumulated_public_evidence_only_after_reward(monkeypatch):
                     public=runner._features(family, 1.))
     assert updates == [((cell, 1.5, 3., False, False), {"cusum": (4., 3.)})]
     assert replay.diagnostics == 0 and not replay.repairs
+
+
+@pytest.mark.parametrize("arm", (runner.LAP, runner.GRAPH))
+def test_revision_defers_before_dispatch_and_preserves_rejected_incumbent(tmp_path, monkeypatch, arm):
+    run = _synthetic_replay(arm, ("z", "0", "-z"))
+    family = run.schedule[-1][1]
+    incumbent = run.packages[family]
+    before = dict(run.bindings)
+    with _open(tmp_path, "track_b") as book:
+        run.revision = runner.Revision(book, run.tape.root, MODELS[0], arm)
+        assert not run.revise(runner.T - 1, family, {})
+        assert run.revision_lifecycle[-1] == dict(t=35, family=family, remaining_visits=0,
+                                                  status="declined_no_future_use")
+        run.verify.ops = runner.OPS - 1
+        assert not run.revise(25, family, {})
+        assert run.revision_lifecycle[-1]["status"] == "deferred_admission_budget"
+        assert not run.revised and book.physical_attempts == 0
+        run.verify.ops = runner.OPS - 2
+
+        def reject(prompt):
+            assert run.verify.ops == runner.OPS - 1
+            assert run.packages[family] is incumbent
+            assert json.loads(prompt)["revision_context"]["incumbent_policy"] == incumbent.policy
+            return {"decoder": "0"}
+
+        monkeypatch.setattr(journal, "mock_m2d_proposal", reject)
+        assert not run.revise(26, family, {})
+        assert not run.revise(27, family, {})
+        assert run.revised and book.physical_attempts == 1
+        assert run.packages[family] is incumbent and run.bindings == before
+        assert not run.polarity[family] and not run.repairs
+        row = run.finish()
+        assert row["N_LLM"] == 4 and row["revision_status"] == "attempted_rejected"
+        assert row["revision_attempted"] == row["revision_declined_no_future_use"] == 1
+        assert row["revision_deferred_budget"] == 1
+        assert row["revision_admitted"] == row["revision_installed"] == 0
+        assert row["revision_lifecycle"][-1]["status"] == "failed_validation"
+
+
+@pytest.mark.parametrize("normalize", (False, True))
+def test_revision_reserves_worst_case_and_bills_actual_admission(tmp_path, monkeypatch, normalize):
+    run = _synthetic_replay(runner.GRAPH, ("z", "0", "-z"))
+    t = runner.WARMUP
+    family = run.schedule[t][1]
+    run.schedule = run.schedule[:t+1]  # Only the warmup decoder repair is useful here.
+    run.verify.ops = runner.OPS - 2
+
+    def response(prompt):
+        result = compiler.mock_m2d_proposal(prompt)
+        result.pop("revision_action")
+        if normalize:
+            result["policy"]["1"] = 1
+        return result
+
+    monkeypatch.setattr(journal, "mock_m2d_proposal", response)
+    with _open(tmp_path, "track_b") as book:
+        run.revision = runner.Revision(book, run.tape.root, MODELS[0], runner.GRAPH)
+        assert not run.revise(t, family, {})
+        assert run.revise(t, family, {}, pre_action=True)
+        assert run.revision_lifecycle[-1]["remaining_visits"] == 1
+        assert run.revision_action == "REFIT" and run.revision_installed == 1
+        assert run.verify.ops == runner.OPS - 1 + int(normalize)
+        assert run.failures["admission_budget"] == 0
+
+
+def test_contingent_revision_price_and_cell_filter_reset(monkeypatch):
+    run = _synthetic_replay(runner.GRAPH, ("z", "0", "-z"))
+    cell = run.schedule[runner.WARMUP]
+    estimate = run.state.get(cell, run.spans[cell])
+    values = []
+    for cost in (0., .20):
+        monitor = runner.Monitor(run.packages, run.warm.contexts)
+        monitor.worth_pair(15, cell, run.schedule[16:], 2., 6., (0., 5.), False, True,
+                           estimate, revision_cost=cost)
+        values.append(monitor.V_diag)
+    assert values[0] - values[1] == pytest.approx(.20 * monitor.filters[cell].pi["decision_change"])
+    other = next(c for c in run.schedule if c != cell)
+    run.monitor.update(other, 0., 0., False, False)
+    monkeypatch.setattr(run.tape, "reference", lambda *args: replace(
+        estimate, slope=estimate.slope + 5., variance=runner.reference_variance(run.sigma, estimate.span)))
+    run.diagnose(runner.WARMUP, cell, True, early=True)
+    assert run.repairs[-1][3] == "calibration"
+    assert set(run.monitor.filters) == {other}
+
+
+def test_new_controls_and_single_alarm_causal_replay():
+    assert runner.rights("F_01_inc_evsi") == replace(runner.rights(runner.GRAPH), indexed=False)
+    assert runner.rights("F_01_inc_margin_scope_veto").scope_veto
+    assert runner.PUBLIC_SUPPORTS["Fam_C"] == (0., .5, 5/6, 1.)
+    root = runner.ROOTS[5]
+    warm = runner.warmup(runner.world_for(root, "clean"), root)
+    tape = runner.Tape(root, runner.world_for(root, "unannounced"))
+    proposals = runner._public_ridge(warm.contexts)
+    runs = {}
+    for arm in (runner.GRAPH, *runner.CONTROLS):
+        run = runner.Replay(tape, warm, proposals, arm, runner.OPS, None, True)
+        row = runs[arm] = runner._run_steps(run)
+        assert not row["blocked_current"] and not row["in_interval_disagreement"]
+        if arm == runner.GRAPH:
+            observed = dict(row, root=root.index, model=MODELS[0], fork="unannounced")
+            effects = list(runner._forced_acceptance(run, observed))
+            assert len(effects) == len(run.declines) > 0
+            for e in effects:
+                assert e["V_diag"] <= 0
+                assert e["delta_G_forced_accept"] == pytest.approx(e["delta_U"] - e["delta_C"])
+    assert runs["G_11_current_only"]["background_ops"] == 0
+    assert runs["F_01_inc_evsi"]["G"] == runs[runner.GRAPH]["G"] == runs["G_11_current_only"]["G"]
+    assert runs[runner.RIDGE]["N_LLM"] == 0
+    assert runs[runner.RIDGE]["G"] == pytest.approx(runs[runner.GRAPH]["G"] + .60)
+
+
+def test_sealed_modes_cannot_write_reports_inside_the_archive(tmp_path):
+    source = tmp_path / "archive"
+    source.mkdir()
+    linked = tmp_path / "alias"
+    linked.symlink_to(source, target_is_directory=True)
+    with pytest.raises(ValueError, match="outside"):
+        runner.main(["--replay-sealed-track-a", str(source), "--out-dir", str(linked / "reports")])
+    with pytest.raises(ValueError, match="outside"):
+        runner.main(["--stage", "track_b", "--predecessor-track-a", str(source),
+                     "--mock", "--out-dir", str(linked)])
+    with pytest.raises(SystemExit):
+        runner.main(["--stage", "all", "--predecessor-track-a", str(source),
+                     "--mock", "--out-dir", str(tmp_path / "other")])
+    assert not any(source.iterdir())
 
 
 def test_public_residual_scale_floor_cap_and_missing_data(context):
@@ -1671,3 +1816,200 @@ def test_p0_07_shared_quadratic_cancellation_does_not_credit_false_reversal():
     cell = next(c for c in world.cells if c[1] == "Fam_C")
     assert replay.reversal_installed(cell, (new_pkg, False)) is False
 
+
+def test_initial_prompts_match_all_sealed_track_a_hashes():
+    # SHA-256 of the concatenated binary prompt digests in the 144 ee481ba72 receipts.
+    digest = sha256()
+    for root in runner.ROOTS:
+        contexts = runner.warmup(runner.world_for(root, "clean"), root).contexts
+        for _, family in product(MODELS, FAMILIES):
+            digest.update(sha256(compiler.build_m2d_proposer_prompt(contexts[family]).encode()).digest())
+    assert digest.hexdigest() == "fb2b3020039286113bdea869b71f2cc98c66a0ab4d344d106169420ce159528b"
+
+
+def test_revision_exposes_only_validated_immutable_incumbent(context):
+    policy = {"0": "z", "1": "public.span", "2": "1-z"}
+    evidence = dict(incumbent_policy=policy, incumbent_passive_action=2)
+    revision = replace(context, revision_context=evidence)
+    prompt = compiler.build_m2d_proposer_prompt(revision)
+    _assert_public_prompt(prompt)
+    assert json.loads(prompt)["revision_context"] == dict(evidence, observed_recent_transitions=[])
+    bad_scores = (1, None, "1" + " " * 384, "public.gain", "z # private")
+    for invalid in (None, ["z", "1", "0"], {"0": "z", "1": "0"}, dict(policy, seed="2"),
+                    *({**policy, "1": score} for score in bad_scores)):
+        with pytest.raises(ValueError):
+            replace(context, revision_context=dict(evidence, incumbent_policy=invalid))
+    for invalid in (None, True, 1., "1", -1, 3):
+        with pytest.raises(ValueError):
+            replace(context, revision_context=dict(evidence, incumbent_passive_action=invalid))
+    policy["0"] = "private"
+    assert compiler.build_m2d_proposer_prompt(revision) == prompt
+
+
+def test_optional_revision_action_is_typed_and_revision_only(context):
+    initial = _proposal(context)
+    assert "revision_action" not in initial
+    assert compiler.compile_m2d_proposal(initial, context).revision_action is None
+    revised = replace(context, revision_context={"residual_z": 3.})
+    assert compiler.compile_m2d_proposal(initial, revised).revision_action == "REFIT"
+    for tag in ("KEEP", "INVERT_MAP", "REFIT"):
+        proposal = dict(initial, revision_action=tag)
+        with pytest.raises(ValueError):
+            compiler.compile_m2d_proposal(proposal, context)
+        assert compiler.compile_m2d_proposal(proposal, revised).revision_action == tag
+    for invalid in ("REVERSE_ACTUATOR_MAP", "keep", None, 1, [], {}):
+        with pytest.raises(ValueError):
+            compiler.compile_m2d_proposal(dict(initial, revision_action=invalid), revised)
+
+
+@pytest.mark.parametrize("rewards,expected", (
+    ((1., 3., 5.), "KEEP"), ((5., 3., 1.), "INVERT_MAP"), ((20., 30., 40.), "REFIT"),
+))
+def test_revision_mock_uses_recent_observations_and_incumbent(context, rewards, expected):
+    times = [t for t, _, f in context.literal_public_schedule if t >= 18 and f == context.family_id]
+    features = runner._features(context.family_id, context.declared_reference_span)
+    recent = [(times[a], a, features, r, .5) for a, r in enumerate(rewards)]
+    policy = {"0": "1", "1": "3", "2": "5"}
+    revised = replace(context, revision_context=dict(incumbent_policy=policy, incumbent_passive_action=2,
+                                                     observed_recent_transitions=recent))
+    pkg = compiler.compile_m2d_proposal(_proposal(revised), revised)
+    assert pkg.revision_action == expected
+    assert pkg.scores(.5) == pytest.approx(rewards)
+    assert pkg.passive_action == rewards.index(max(rewards))
+
+
+def test_exact_discriminant_resolves_both_sides_of_a_rounded_tangency(context):
+    pkg = _package(context, ("(z-public.span)**2/10", "0", "0"))
+    exact = pkg.exact_coefficients({"span": .5})
+    assert all(isinstance(x, Fraction) for row in exact for x in row)
+    assert exact[0] == (Fraction(1, 40), Fraction(-1, 10), Fraction(1, 10))
+    # All three quadratics round to the same binary64 coefficients.
+    delta = Fraction(1, 10**20)
+
+    def roots(offset):
+        abc = (1 + offset, Fraction(-2), Fraction(1))
+        return sorted(compiler._roots(*map(float, abc), exact_abc=abc))
+
+    assert roots(delta) == []
+    assert roots(0) == [1.]
+    assert roots(-delta) == pytest.approx([1. - 1e-10, 1. + 1e-10], abs=1e-14)
+
+
+@pytest.mark.parametrize("scores,passive,tangent,exact_tie", (
+    (("0.4", "-0.09+1.4*z-z**2", "0"), 2, .7, True),
+    (("1", "0.9", "1-(z-0.2)**2"), 1, .2, True),
+    # A tiny positive minimum still triggers the verifier's rounding guard.
+    (("0.4", "-0.09+1.4*z-z**2-1e-14", "0"), 2, .7, False),
+))
+def test_planner_winning_tangencies_match_direct_integration(context, scores, passive, tangent, exact_tie):
+    z, mu, se, sigma = .35, 1., .05, .06
+    ctx = replace(context, source_evidence_summary=(), historical_source_evidence=((0, .4, z),))
+    pkg = replace(_package(ctx, scores), passive_action=passive)
+    assert (tangent in pkg.score_crossings()) == exact_tie
+    assert pkg.bounds(z, mu, se).certified and not pkg.bounds(tangent, mu, se).certified
+    spans = dict.fromkeys(runner.CELLS, 1.)
+    planner = runner.Planner({"Fam_A": ctx}, spans, sigma, {"Fam_A": pkg})
+    forecast = NormalDist(z, math.sqrt(z*z*se**2 + 2*sigma**2) / abs(mu))
+    rewards = pkg.scores(z)
+
+    def gain(x):
+        bounds = pkg.bounds(x, mu, se)
+        return (rewards[bounds.action] - rewards[passive]) * forecast.pdf(x) if bounds.certified else 0.
+
+    band = [tangent * (1 + sign * runner.Z_CRIT * se) for sign in (-1, 1)]
+    expected = quad(gain, -2., 2., points=band, epsabs=1e-8)[0] - .06
+    assert expected > 0.
+    assert planner.value(runner.INDEX["inst_0", "Fam_A"], mu, se**2) == pytest.approx(expected, abs=1e-4)
+
+
+@pytest.fixture
+def sealed_predecessor(tmp_path, monkeypatch):
+    """Generate the complete receipt grid locally, including two unmodified canary slots."""
+    source = tmp_path / "predecessor"
+    folder = source / "journal"
+    folder.mkdir(parents=True)
+    assignment = [dict(**asdict(r), block=r.block) for r in runner.ROOTS]
+    manifest = journal._campaign_manifest(journal.SEALED_TRACK_A_HEAD, MODELS, False, assignment)
+    (folder / "manifest.json").write_text(json.dumps(dict(manifest, started_at="start")))
+    summary = dict(stage="track_a_full", mock=False, assignment=assignment, models=MODELS,
+                   gate_1={"passed": True}, gate_2={"integrity_passed": True},
+                   physical_ledger={"by_track": {"A": 144}}, audit={})
+    (source / "m2d_track_a_full_summary.json").write_text(json.dumps(summary))
+    ordered = sha256()
+    for root in runner.ROOTS:
+        contexts = runner.warmup(runner.world_for(root, "clean"), root).contexts
+        for model, family in product(MODELS, FAMILIES):
+            key = f"A_{root.index:02d}_{model}_shared_{family}"
+            track = "canary" if root.index == 0 and family == "Fam_A" else "A"
+            prompt = compiler.build_m2d_proposer_prompt(contexts[family])
+            pending = journal.Receipt(key, track, model, journal.ACCOUNTS[0],
+                                      sha256(prompt.encode()).hexdigest(), "start", cli_model_bound=True)
+            entry = folder / f"{key}.json"
+            entry.with_suffix(".reserved").write_text(json.dumps(vars(pending)))
+            raw = json.dumps(vars(journal._mock_response(prompt, pending))).encode()
+            entry.write_bytes(raw)
+            ordered.update(key.encode() + b"\0" + sha256(raw).digest())
+    monkeypatch.setattr(journal, "SEALED_TRACK_A_SHA256", ordered.hexdigest())
+    return source, assignment
+
+
+def test_successor_promotes_canaries_read_only_and_resumes_at_lifetime_cap(
+        tmp_path, monkeypatch, sealed_predecessor):
+    source, assignment = sealed_predecessor
+    before = {p: p.read_bytes() for p in source.rglob("*") if p.is_file()}
+    config = dict(stage="track_b", mock=True, assignment=assignment, predecessor_track_a=source)
+    alias = tmp_path / "alias"
+    alias.symlink_to(source, target_is_directory=True)
+    with pytest.raises(ValueError, match="outside"):
+        journal.AttemptJournal(alias / "new", **config)
+    destination = tmp_path / "successor" / "journal"
+    monkeypatch.setattr(journal.os, "fsync", lambda fd: None)
+    monkeypatch.setattr(journal, "mock_m2d_proposal", lambda prompt: {"answer": prompt})
+    with journal.AttemptJournal(destination, **config) as book:
+        seal = json.loads((destination / "manifest.json").read_bytes())
+        assert seal["predecessor_track_a_git_head"] == journal.SEALED_TRACK_A_HEAD
+        assert seal["predecessor_track_a_attempts"] == book.physical_attempts == 144
+        assert seal["predecessor_track_a_receipts_sha256"] == journal.SEALED_TRACK_A_SHA256
+        assert seal["predecessor_track_a_summary_sha256"] == sha256(
+            before[source / "m2d_track_a_full_summary.json"]).hexdigest()
+        root = runner.ROOTS[0]
+        prompt = compiler.build_m2d_proposer_prompt(
+            runner.warmup(runner.world_for(root, "clean"), root).contexts["Fam_A"])
+        for model in MODELS:
+            key = f"A_00_{model}_shared_Fam_A"
+            assert book.propose(key, prompt, model, track="A").track == "A"
+            with pytest.raises(ValueError, match="changed prompt"):
+                book.propose(key, "wrong", model, track="A")
+        for i in range(384):
+            book.propose(f"B_{i}", str(i), MODELS[i % 2], track="B")
+    with journal.AttemptJournal(destination, **config) as book:
+        with pytest.raises(journal.BudgetExhaustedError):
+            book.propose("overflow", "public", MODELS[0], track="B")
+        ledger = book.physical_ledger()
+        assert ledger["physical_attempts"] == ledger["billed_attempts"] == 528
+        assert ledger["by_track"] == {"A": 144, "B": 384}
+        assert not any(ledger[k] for k in ("budget_violations", "lost_receipts",
+                                           "unaccounted_attempts", "live_calls"))
+    assert not list(destination.glob("A_*"))
+    assert before == {p: p.read_bytes() for p in source.rglob("*") if p.is_file()}
+
+
+def test_sealed_predecessor_rejects_mutations_before_successor_creation(tmp_path, sealed_predecessor):
+    source, assignment = sealed_predecessor
+    destination = tmp_path / "successor"
+    entry = source / "journal" / f"A_00_{MODELS[0]}_shared_Fam_B.json"
+    for path, changes, reason in (
+        (entry.parent / "manifest.json", {"git_head": "different"}, "manifest"),
+        (source / "m2d_track_a_full_summary.json", {"gate_1": {"passed": False}}, "summary"),
+        (entry, {"track": "canary"}, "canary"),
+        (entry, {"prompt_sha256": "different"}, "prompt"),
+        (entry.with_suffix(".reserved"), {"status": "ok"}, "reservation"),
+        (entry, {"latency_sec": 1.}, "ordered SHA-256"),
+    ):
+        original = path.read_bytes()
+        path.write_text(json.dumps(dict(json.loads(original), **changes)))
+        with pytest.raises(ValueError, match=reason):
+            journal.AttemptJournal(destination, stage="track_b", mock=True, assignment=assignment,
+                                   predecessor_track_a=source)
+        assert not destination.exists()
+        path.write_bytes(original)

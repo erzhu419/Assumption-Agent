@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections import Counter
 from contextlib import contextmanager
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 import fcntl
 from hashlib import sha256
@@ -18,7 +18,9 @@ from time import monotonic, time
 
 from hegel_machine.cognition.m11_os_isolation import BwrapCodexIsolationWrapper
 from m13_llm_bridge import OUTPUT_CAP, _object
-from m13_m2d_compiler import M2D_INSTRUCTIONS, mock_m2d_proposal
+from m13_m2d_compiler import (
+    M2D_INSTRUCTIONS, build_m2d_proposer_prompt, compile_m2d_proposal, mock_m2d_proposal,
+)
 
 
 MODELS = ("gpt-6.2-sol", "gpt-6.2-astra")
@@ -35,6 +37,8 @@ STAGE_LIMITS = {"track_a_block1": 72, "track_a_full": 144, "track_b": 528,
 TRACK_LIMITS = {"A": 144, "B": 384, "canary": 2}
 STAGE_TRACKS = {"track_a_block1": ("A",), "track_a_full": ("A",), "track_b": ("B",),
                 "all": ("A", "B"), "canary": ("canary",)}
+SEALED_TRACK_A_HEAD = "ee481ba7289d51e548ae103a0466f01567b0ffac"
+SEALED_TRACK_A_SHA256 = "47904cdf3854b3093cbb29b88659b9c1e60970e05ce389170581c9df28474e52"
 
 
 class BudgetExhaustedError(RuntimeError):
@@ -389,6 +393,93 @@ def _dispatch(command: list[str], cwd: str, home: Path, prompt: str, pending: Re
     return parse_response(proc.stdout, pending=pending, stderr=proc.stderr, returncode=proc.returncode)
 
 
+def _campaign_manifest(head, models, mock, assignment):
+    return dict(git_head=head, models=list(models), mock=mock,
+                efforts=dict.fromkeys(models, EFFORT), assignment=assignment,
+                stage_limits=STAGE_LIMITS, track_limits=TRACK_LIMITS,
+                canary_slot="A/00/shared/Fam_A", global_limit=GLOBAL_LIMIT)
+
+
+class SealedTrackA:
+    """Read-only replay source. Never take ownership of, or recover, the old journal."""
+    models = MODELS
+    mock = False
+    canary_models = frozenset()
+
+    def __init__(self, path: Path, assignment: list[dict]):
+        # The qualification runner owns the cohort and public evidence generator.
+        # Import only on opening an archive, after both modules have initialized.
+        from run_m13_m2d_qualification import FAMILIES, ROOTS, warmup, world_for
+
+        folder = Path(path) / "journal"
+        manifest = json.loads((folder / "manifest.json").read_bytes())
+        expected = _campaign_manifest(SEALED_TRACK_A_HEAD, MODELS, False, assignment)
+        if (assignment != [dict(**asdict(r), block=r.block) for r in ROOTS]
+                or not manifest.pop("started_at", None) or manifest != expected):
+            raise ValueError("Unexpected sealed Track A manifest or cohort")
+        raw_summary = (Path(path) / "m2d_track_a_full_summary.json").read_bytes()
+        summary = self.summary = json.loads(raw_summary)
+        if (summary["stage"] != "track_a_full" or summary["mock"] is not False
+                or summary["assignment"] != assignment or summary["models"] != list(MODELS)
+                or summary["gate_1"]["passed"] is not True
+                or summary["gate_2"]["integrity_passed"] is not True
+                or summary["physical_ledger"]["by_track"] != {"A": TRACK_LIMITS["A"]}
+                or any(summary["audit"].values())):
+            raise ValueError("Invalid sealed Track A summary")
+
+        requests = {}
+        for root in ROOTS:
+            contexts = warmup(world_for(root, "clean"), root).contexts
+            for model in MODELS:
+                for family in FAMILIES:
+                    key = f"A_{root.index:02d}_{model}_shared_{family}"
+                    requests[key] = model, contexts[family]
+        if (len(requests) != TRACK_LIMITS["A"]
+                or {p.stem for p in folder.glob("*.reserved")} != requests.keys()
+                or {p.stem for p in folder.glob("*.json")} != requests.keys() | {"manifest"}):
+            raise ValueError("Sealed Track A receipt or reservation set mismatch")
+
+        self.attempts = {}
+        digest = sha256()
+        # Hash the original bytes in cohort/model/family order, before any
+        # in-memory promotion of the two canary slots.
+        for key, (model, context) in requests.items():
+            prompt = build_m2d_proposer_prompt(context)
+            entry = folder / f"{key}.json"
+            raw = entry.read_bytes()
+            digest.update(key.encode() + b"\0" + sha256(raw).digest())
+            receipt = Receipt(**json.loads(raw))
+            track = receipt.track
+            if track == "canary" and key != f"A_00_{model}_shared_Fam_A":
+                raise ValueError(f"Unexpected canary slot {key}")
+            if (track not in ("A", "canary") or receipt.request_id != key
+                    or receipt.model != model or receipt.effort != EFFORT
+                    or receipt.account not in ACCOUNTS or not receipt.cli_model_bound
+                    or receipt.prompt_sha256 != sha256(prompt.encode()).hexdigest()
+                    or receipt.completed_turns != 1 or receipt.incomplete_usage
+                    or receipt.status != "ok" or not receipt.proposal):
+                raise ValueError(f"Invalid sealed receipt or prompt {key}")
+            pending = Receipt(key, track, model, receipt.account, receipt.prompt_sha256,
+                              receipt.started_at, cli_model_bound=True)
+            if json.loads(entry.with_suffix(".reserved").read_bytes()) != dict(vars(pending), warnings=[]):
+                raise ValueError(f"Invalid sealed reservation {key}")
+            compile_m2d_proposal(receipt.proposal, context)
+            self.attempts[key] = replace(receipt, track="A")
+        if digest.hexdigest() != SEALED_TRACK_A_SHA256:
+            raise ValueError("Sealed Track A ordered SHA-256 mismatch")
+        self.metadata = dict(predecessor_track_a_git_head=manifest["git_head"],
+                             predecessor_track_a_receipts_sha256=digest.hexdigest(),
+                             predecessor_track_a_summary_sha256=sha256(raw_summary).hexdigest(),
+                             predecessor_track_a_attempts=len(self.attempts))
+
+    def propose(self, request_id: str, prompt: str, model: str, *, track: str = "A") -> Receipt:
+        prior = self.attempts.get(request_id)
+        if (not prior or track != "A" or prior.model != model
+                or prior.prompt_sha256 != sha256(prompt.encode()).hexdigest()):
+            raise ValueError("Request differs from sealed Track A")
+        return prior
+
+
 class AttemptJournal:
     """One durable reservation per physical invocation, including failed calls.
 
@@ -397,7 +488,8 @@ class AttemptJournal:
     restart. The directory lock prevents runner processes racing on the cap.
     """
     def __init__(self, journal_dir: Path, *, stage: str, assignment: list[dict], mock: bool,
-                 models=MODELS, allow_count_pending_as_failed: bool = False):
+                 models=MODELS, allow_count_pending_as_failed: bool = False,
+                 predecessor_track_a: Path | None = None):
         self.models = tuple(models)
         if (stage not in STAGE_LIMITS or not self.models or len(set(self.models)) != len(self.models)
                 or not set(self.models) <= set(MODELS)):
@@ -407,11 +499,21 @@ class AttemptJournal:
         self.global_limit = GLOBAL_LIMIT
         self.mock = mock
         self.journal_dir = Path(journal_dir)
-        self.journal_dir.mkdir(parents=True, exist_ok=True)
         self._lock = RLock()
         self.attempts: dict[str, Receipt] = {}
+        self._predecessor = {}
+        if predecessor_track_a is not None:
+            if stage != "track_b" or set(self.models) != set(MODELS):
+                raise ValueError("A sealed predecessor requires Track B with both models")
+            if self.journal_dir.resolve().is_relative_to(Path(predecessor_track_a).resolve()):
+                raise ValueError("Successor journal must be outside the sealed predecessor")
+            source = SealedTrackA(predecessor_track_a, assignment)
+            self._predecessor = source.metadata
+            self.attempts.update(source.attempts)
+        self._inherited = frozenset(self.attempts)
         self.canary_models = set()
-        self._tracks = Counter()
+        self._tracks = Counter(r.track for r in self.attempts.values())
+        self.journal_dir.mkdir(parents=True, exist_ok=True)
         self._fd = os.open(self.journal_dir, os.O_DIRECTORY)
         try:
             fcntl.flock(self._fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -477,10 +579,8 @@ class AttemptJournal:
     def _open(self, assignment: list[dict], allow_pending: bool) -> None:
         head = subprocess.check_output(["git", "rev-parse", "HEAD"],
                                        cwd=Path(__file__).parent, text=True).strip()
-        manifest = dict(git_head=head, models=list(self.models), mock=self.mock,
-                        efforts=dict.fromkeys(self.models, EFFORT), assignment=assignment,
-                        stage_limits=STAGE_LIMITS, track_limits=TRACK_LIMITS,
-                        canary_slot="A/00/shared/Fam_A", global_limit=GLOBAL_LIMIT)
+        manifest = _campaign_manifest(head, self.models, self.mock, assignment)
+        manifest.update(self._predecessor)
         path = self.journal_dir / "manifest.json"
         indexed, actual = self._indexed_ids(), self._receipt_ids()
         if path.exists():
@@ -498,6 +598,7 @@ class AttemptJournal:
             entry = self.journal_dir / f"{key}.json"
             prior = Receipt(**json.loads(entry.read_text(encoding="utf-8")))
             if (prior.request_id != key or prior.model not in self.models or prior.effort != EFFORT
+                    or (self._predecessor and (prior.track != "B" or key in self._inherited))
                     or prior.cli_model_bound is not True
                     or prior.account not in (("mock",) if self.mock else ACCOUNTS)
                     or prior.track not in TRACK_LIMITS
@@ -623,6 +724,7 @@ class AttemptJournal:
     def physical_ledger(self) -> dict:
         with self._lock:
             indexed, actual = self._indexed_ids(), self._receipt_ids()
+            local = self.attempts.keys() - self._inherited
             receipts = []
             for key, receipt in sorted(self.attempts.items()):
                 summary = vars(receipt).copy()
@@ -633,7 +735,7 @@ class AttemptJournal:
                 receipts.append(summary)
             return dict(physical_attempts=self.physical_attempts, billed_attempts=self.billed_attempts,
                         physical_calls=self.physical_calls, billed_calls=self.billed_calls,
-                        live_calls=0 if self.mock else self.physical_attempts,
+                        live_calls=0 if self.mock else len(local), **self._predecessor,
                         by_track=dict(self._tracks), by_status=dict(Counter(r["status"] for r in receipts)),
                         incomplete_usage=sum(r["incomplete_usage"] for r in receipts),
                         input_tokens=sum(r["input_tokens"] or 0 for r in receipts),
@@ -646,6 +748,6 @@ class AttemptJournal:
                         budget_violations=self._budget_violations() + sum(
                             int(r.over_token_cap or r.status == "token_limit") + r.extra_turns
                             for r in self.attempts.values()),
-                        lost_receipts=len((indexed | self.attempts.keys()) - actual),
-                        unaccounted_attempts=len((indexed ^ self.attempts.keys()) | (actual - indexed)),
+                        lost_receipts=len((indexed | local) - actual),
+                        unaccounted_attempts=len((indexed ^ local) | (actual - indexed)),
                         C_tok=sum(r.C_tok for r in self.attempts.values()), receipts=receipts)
