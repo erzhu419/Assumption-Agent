@@ -7,7 +7,7 @@ from statistics import NormalDist
 
 import numpy as np
 import pytest
-from scipy.special import ndtr
+from scipy.special import ndtr, ndtri
 from scipy.stats import chi2, multivariate_normal
 
 from hegel_machine.cognition.m13_calibration_graph import (
@@ -26,6 +26,7 @@ from hegel_machine.cognition.m13_investigation import (
 from hegel_machine.cognition.m13_observation_design import (
     MECHANISM_HYPOTHESES, CalibrationExperiment, ExperimentalOption, MechanismUncertaintyFilter,
     TwoStageBayesianExperimentPlanner, compute_continuation_option_value,
+    expected_payoff_over_gaussian_gain, threshold_split_expected_value,
 )
 from hegel_machine.cognition.m13_transport import (
     CrossedEstimate, CrossedTransportRegistry, M13DependencyBlanket,
@@ -666,6 +667,117 @@ def test_correlated_shape_posterior_matches_dense_marginal_and_conditionals():
     assert exact.shape_probabilities == {"low": 1., "high": 0.} and exact.action == "low"
 
 
+def test_exact_and_adaptive_threshold_splits_match_normal_interval_masses():
+    mean, sd = .17, .64
+    cuts, payoffs = (-.37, -.05, 0., .05, .42), (1., -2., .3, .7, -.1, 3.)
+    normal = NormalDist(mean, sd)
+    cdf = (0., *map(normal.cdf, cuts), 1.)
+    reference = sum(p * (hi - lo) for p, lo, hi in zip(payoffs, cdf, cdf[1:]))
+    exact = threshold_split_expected_value(mean, sd**2, thresholds=cuts, interval_payoffs=payoffs)
+    adaptive = expected_payoff_over_gaussian_gain(
+        mean, sd**2, lambda g: payoffs[sum(g >= t for t in cuts)],
+        split_points=(.42, -.37, .42, math.inf, -math.inf),
+    )
+    assert abs(exact - reference) < 1e-12
+    assert abs(adaptive - reference) < 1e-9
+    # Retain both tails beyond six sigma, including positive-tail CDF cancellation.
+    tail = threshold_split_expected_value(0., 1., thresholds=(9.,), interval_payoffs=(0., 1.))
+    assert tail == pytest.approx(ndtr(-9.), abs=0., rel=1e-12)
+    tails = expected_payoff_over_gaussian_gain(0., 1., lambda g: abs(g) > 6.)
+    assert tails == pytest.approx(2 * ndtr(-6.), abs=1e-15)
+    assert threshold_split_expected_value(.2, 0., thresholds=(.2,), interval_payoffs=(2., 3.)) == 3.
+    assert expected_payoff_over_gaussian_gain(.2, 0., lambda g: g**2) == .2**2
+
+
+def test_gaussian_gain_integrates_a_smooth_payoff_with_a_stopping_kink():
+    mean, sd, stop = -.21, .73, .32
+    z = (mean - stop) / sd
+    positive_part = (mean - stop) * ndtr(z) + sd * NormalDist().pdf(z)
+    expected = positive_part + math.cos(9 * mean) * math.exp(-.5 * (9 * sd)**2)
+
+    def payoff(g):
+        return max(0., g - stop) + math.cos(9 * g)
+
+    result = expected_payoff_over_gaussian_gain(mean, sd**2, payoff, split_points=(stop,), tol=1e-11)
+    assert abs(result - expected) < 1e-9
+
+
+def test_gaussian_gain_rejects_invalid_intervals_and_integration_inputs():
+    for cuts, payoffs in [((1., 0.), (0., 1., 2.)), ((0.,), (1.,)), ((), (math.nan,))]:
+        with pytest.raises(ValueError):
+            threshold_split_expected_value(0., 1., thresholds=cuts, interval_payoffs=payoffs)
+    for options in (dict(tol=0.), dict(max_depth=-1)):
+        with pytest.raises(ValueError):
+            expected_payoff_over_gaussian_gain(0., 1., abs, **options)
+    with pytest.raises(ValueError):
+        expected_payoff_over_gaussian_gain(0., -1., abs)
+    with pytest.raises(ValueError):
+        expected_payoff_over_gaussian_gain(0., 1., lambda _: math.nan)
+
+
+def test_threshold_split_restores_the_first_crossed_decoder_ranking():
+    import run_m13_m2a_sweeps as sweep
+
+    spec = sweep.Stream(1, 12, .12, .10)
+    controller = sweep.Controller(spec, "G_11", "generous")
+    assert controller.cells[:2] == (("inst_2", "Fam_C"), ("inst_0", "Fam_C"))
+    mu, P = sweep.slope_state(controller.graph)
+    future = sweep.Counter()
+    for i, cell in enumerate(controller.cells[1:], 1):
+        future[cell] += (1 - spec.p_fault / 2)**i
+    trial = sweep.DecoderRollout(mu, P, future, spec.sigma, spec.tariff)
+
+    def offer(cell):
+        return sweep.calibration_offer(cell, spec.sigma, 1., spec.tariff)
+
+    local, other = map(offer, controller.cells[:2])
+    later = trial.shortlist(list(map(offer, spec.observed)), other.b, local=other)
+    variance = sweep.PRIOR_VARIANCE - trial.variance_reduction(local.b, local)
+    immediate = sweep.benefit(controller.cells[0], spec.sigma, variance, spec.tariff)
+
+    def scores():
+        return trial.envoi(local, later, current_reward_delta=immediate), trial.envoi(other, later)
+
+    hermite = scores()
+    assert hermite[0] < hermite[1]
+    active = trial.rewards > 0
+    z_star = ndtri(trial.losses[active] / (trial.rewards[active] + trial.losses[active]))
+
+    def integrated(mean, covariance, edge, value):
+        projected, var = trial._innovation(covariance, edge)
+        post = trial._condition(covariance, edge, projected, var)
+        shift = projected / math.sqrt(var)
+        # Standardized innovations where a signed decoder ties abstention.
+        bound = np.sqrt(post.diagonal()[active]) * z_star
+        moving = shift[active] != 0
+        offsets = np.outer([-1., 1.], bound) - mean[active]
+        cuts = (offsets[:, moving] / shift[active][moving]).ravel()
+        if value != trial.v0 and edge == other:
+            # The second purchase ties waiting at these two innovations.
+            cuts = np.r_[cuts, -2.703247337425185, 2.703247337425185]
+        if value == trial.v0:
+            # Express the inner decoder maximum as a scalar normal tail.
+            scale = np.sqrt(2 * post.diagonal()[active])
+            terms = np.column_stack((mean[active] / scale, shift[active] / scale,
+                                     trial.rewards[active], trial.losses[active])).tolist()
+
+            def payoff(z):
+                return sum(max(0., r - .5 * (r + loss) * math.erfc(abs(a + z * b)))
+                           for a, b, r, loss in terms)
+        else:
+            def payoff(z):
+                return value(mean + z * shift, post)
+
+        return expected_payoff_over_gaussian_gain(0., 1., payoff, split_points=cuts, tol=1e-9)
+
+    trial._after = integrated
+    trial.waiting.clear()
+    refined = scores()
+    assert refined[0] > refined[1]
+    # Independent nested adaptive integration of the signed normal payoffs.
+    assert refined == pytest.approx((.017391264331448, -.001019724807577), abs=1e-7)
+
+
 def test_planner_matches_exhaustive_contingent_decisions_on_a_small_state_space():
     # Each coordinate has the seven-point normal rule as its finite support.
     # Guess their product under quadratic loss. One observation alone has
@@ -815,7 +927,7 @@ def test_incremental_renewal_is_local_and_reconstruction_is_prioritized_and_resu
     index.register(other)
     index.propagate_update("shared", -.1, .15, "next")
     renewed = index.certificates["large"]
-    assert renewed.margin == pytest.approx(1. - (.2 + .005 + .05))
+    assert renewed.margin == pytest.approx(1. - (.2 + .005))
     assert renewed.posterior_ids["shared"] == "next" and renewed.version > large.version
     assert large.posterior_ids["shared"] == "old"
     with pytest.raises(TypeError):
@@ -840,7 +952,8 @@ def test_incremental_renewal_is_local_and_reconstruction_is_prioritized_and_resu
 def test_zero_check_budget_revokes_logically_and_coalesces_overlapping_updates():
     index = IncrementalRecertificationIndex()
     both = replace(_certificate("both", 2.), dependencies=("shared", "cell"),
-                   sensitivity_by_dep={"shared": 1., "cell": 2.})
+                   sensitivity_by_dep={"shared": 1., "cell": 2.},
+                   posterior_ids={"shared": "s1", "cell": "c1"})
     index.register(both)
     index.propagate_update("cell", .01, .1, "c2", max_checks=0)
     index.propagate_update("shared", .02, .1, "s2")
@@ -848,8 +961,116 @@ def test_zero_check_budget_revokes_logically_and_coalesces_overlapping_updates()
     assert pending.status == "NEEDS_RECERTIFICATION"
     assert pending.posterior_ids == {"cell": "c2", "shared": "s2"}
     assert index.scalar_margin_checks == 0 and index.pending_queue_len == 1
-    with pytest.raises(ValueError, match="Stale posterior certificate"):
+    with pytest.raises(ValueError, match="Stale or unknown posterior"):
         index.drain_priority_queue(lambda _: both, budget_ops=1)
     assert index.pending_queue_len == 1 and index.certificates["both"] is pending
     assert index.drain_priority_queue(lambda _: True, budget_ops=1) == ("both",)
     assert index.full_recertifications == 2 and index.pending_queue_len == 0
+
+
+def test_rising_uncertainty_charges_both_actions_without_eroding_nominal_margin():
+    index = IncrementalRecertificationIndex()
+    for key, margin in (("unsafe", .275), ("tie", .30), ("safe", .31)):
+        index.register(replace(_certificate(key, margin), guarantee="robust_bounded"))
+    index.propagate_update("shared", 0., .15, "next")
+    assert index.renewals_saved == 1 and index.pending_queue_len == 2
+    assert index.certificates["unsafe"].status == "NEEDS_RECERTIFICATION"
+    assert index.certificates["tie"].status == "NEEDS_RECERTIFICATION"
+    assert index.certificates["safe"].status == "CERTIFIED"
+    assert index.certificates["safe"].margin == .31
+    assert index.certificates["unsafe"].margin == .275
+
+
+def test_robust_guarantee_requires_positive_slack_on_registration_and_revalidation():
+    cert = _certificate("tie", .2)
+    assert cert.guarantee == "posterior_sign"
+    with pytest.raises(ValueError, match="robust"):
+        replace(cert, guarantee="robust_bounded")
+    with pytest.raises(ValueError):
+        replace(cert, guarantee="unchecked")
+    index = IncrementalRecertificationIndex()
+    index.register(replace(cert, guarantee="robust_bounded", status="NEEDS_RECERTIFICATION"))
+    with pytest.raises(ValueError, match="robust"):
+        index.drain_priority_queue(lambda _: True)
+    assert index.drain_priority_queue(lambda c: replace(c, status="CERTIFIED", margin=.21)) == ("tie",)
+
+
+def test_three_actions_require_positive_slack_against_every_rival():
+    slopes = {"left": {"shared": -.5}, "right": {"shared": 2.}}
+    cert = replace(_certificate("uniform", .4), guarantee="robust_bounded",
+                   rival_margins={"left": .4, "right": .54}, rival_sensitivities=slopes,
+                   rival_curvatures={"left": 1., "right": 2.})
+    slopes["right"]["shared"] = 0.
+    with pytest.raises(TypeError):
+        cert.rival_sensitivities["left"]["shared"] = 1.
+    index = IncrementalRecertificationIndex()
+    index.register(cert)
+    # The left rival has the larger nominal gap after drift but the smaller slack.
+    index.register(replace(cert, cert_id="asymmetric",
+                           rival_uncertainty_bounds={"left": .20, "right": .10}))
+    index.propagate_update("shared", -.1, .15, "next")
+    for c in index.certificates.values():
+        assert c.rival_margins == pytest.approx({"left": .34, "right": .32})
+        assert c.margin == pytest.approx(.32)
+    assert index.certificates["uniform"].status == "CERTIFIED"
+    assert index.certificates["asymmetric"].status == "NEEDS_RECERTIFICATION"
+    index.propagate_update("shared", .2, .10, "third")
+    crossed = index.certificates["uniform"]
+    assert crossed.rival_margins["right"] == pytest.approx(-.16)
+    assert crossed.margin == 0 and crossed.status == "NEEDS_RECERTIFICATION"
+
+    for invalid in (dict(rival_curvatures={"left": 1.}),
+                    dict(rival_uncertainty_bounds={"right": .1}),
+                    dict(rival_sensitivities={"left": {}, "right": {"shared": 1.}}),
+                    dict(rival_margins={})):
+        with pytest.raises(ValueError):
+            replace(cert, **invalid)
+
+
+def test_revalidator_cannot_swap_dependencies_or_invent_posterior_provenance():
+    index = IncrementalRecertificationIndex()
+    cert = _certificate("decision", .6, dep="a")
+    with pytest.raises(ValueError, match="Incomplete posterior provenance"):
+        replace(cert, dependencies=("a", "b"), sensitivity_by_dep={"a": 1., "b": 1.})
+    index.register(cert)
+    index.propagate_update("a", .1, .1, "current", max_checks=0)
+    pending = index.certificates["decision"]
+    swapped = replace(cert, dependencies=("b",), sensitivity_by_dep={"b": 1.},
+                      posterior_ids={"b": "unverified"})
+    with pytest.raises(ValueError, match="Changed dependencies require fresh registration"):
+        index.drain_priority_queue(lambda _: swapped)
+    with pytest.raises(ValueError, match="Stale or unknown posterior"):
+        index.drain_priority_queue(lambda _: cert)
+    for ids in ({}, {"a": "old"}):
+        with pytest.raises(ValueError, match="Stale or unknown posterior"):
+            index.drain_priority_queue(lambda _: True, current_posterior_ids=ids)
+    assert index.pending_queue_len == 1 and index.certificates["decision"] is pending
+    assert index.drain_priority_queue(lambda _: True, current_posterior_ids={"a": "current"}) == (
+        "decision",)
+
+
+def test_index_remembers_updates_even_before_pending_registration():
+    index = IncrementalRecertificationIndex()
+    index.propagate_update("shared", .1, .1, "latest")
+    cert = _certificate("delayed", 1.)
+    index.register(replace(cert, status="NEEDS_RECERTIFICATION"))
+    with pytest.raises(ValueError, match="Stale or unknown posterior"):
+        index.drain_priority_queue(lambda _: cert)
+    fresh = replace(cert, posterior_ids={"shared": "latest"})
+    assert index.drain_priority_queue(lambda _: fresh) == ("delayed",)
+
+
+def test_blocked_decisions_prioritize_restored_eligibility_per_unit_cost():
+    index = IncrementalRecertificationIndex()
+    high = _certificate("high", 5., cost=.5, probability=0.)
+    low = _certificate("low", .21, cost=2., regret=100.)
+    assert high.priority < low.priority
+    index.register(replace(low, eligibility_gain=1.))
+    index.register(replace(high, eligibility_gain=.4))
+    index.propagate_update("shared", .01, .1, "next", max_checks=0)
+    assert index.drain_priority_queue(lambda _: True, budget_ops=1) == ("high",)
+    assert index.drain_priority_queue(lambda _: True) == ("low",)
+    assert replace(low, eligibility_gain=0.).priority == 0.
+    for gain in (-1., math.inf, math.nan):
+        with pytest.raises(ValueError):
+            replace(low, eligibility_gain=gain)

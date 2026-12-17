@@ -1,8 +1,10 @@
 """Deterministic public-evidence diagnostics, experimental value and support checks."""
 from __future__ import annotations
 
+from bisect import bisect_right
 from dataclasses import dataclass
 from decimal import Decimal
+from functools import lru_cache
 from heapq import nlargest
 from inspect import signature
 from itertools import combinations
@@ -13,7 +15,7 @@ import numpy as np
 from scipy.integrate import quad_vec
 from scipy.optimize import LinearConstraint, brentq, minimize
 from scipy.spatial.distance import pdist
-from scipy.special import log_ndtr, logsumexp
+from scipy.special import log_ndtr, logsumexp, ndtr
 
 from .m13_contracts import IndependentTrialLedger
 
@@ -527,6 +529,97 @@ def compute_continuation_option_value(
         arrival_gap = (1 - access) * ready + access * min(ready, future_cal_cost)
         gap = (1 - probability) * gap + probability * arrival_gap
     return gap + spillover
+
+
+def _gain_sd(mean, variance):
+    if not math.isfinite(mean) or not math.isfinite(variance) or variance < 0:
+        raise ValueError("Invalid Gaussian gain distribution")
+    return math.sqrt(variance)
+
+
+def threshold_split_expected_value(
+    mean: float, variance: float, *, thresholds: Sequence[float],
+    interval_payoffs: Sequence[float], gain_floor: float = .05,
+) -> float:
+    """Integrate constant payoffs on successive gain intervals by normal CDF.
+
+    A threshold belongs to the interval on its right. Extra splits at zero
+    and the two gain floors preserve the payoff of the containing interval.
+    """
+    sd = _gain_sd(mean, variance)
+    cuts, payoffs = tuple(thresholds), tuple(interval_payoffs)
+    if (not math.isfinite(gain_floor) or gain_floor <= 0 or len(payoffs) != len(cuts) + 1
+            or not all(map(math.isfinite, (*cuts, *payoffs)))
+            or any(a >= b for a, b in zip(cuts, cuts[1:]))):
+        raise ValueError("Invalid gain thresholds or interval payoffs")
+    if not sd:
+        return float(payoffs[bisect_right(cuts, mean)])
+
+    def mass(lo, hi):
+        a, b = (lo - mean) / sd, (hi - mean) / sd
+        # Reflect the positive tail before subtracting nearly equal CDFs.
+        return ndtr(-a) - ndtr(-b) if a > 0 else ndtr(b) - ndtr(a)
+
+    edges = sorted({-math.inf, -gain_floor, 0., gain_floor, math.inf, *cuts})
+    return math.fsum(payoffs[bisect_right(cuts, lo)] * mass(lo, hi)
+                     for lo, hi in zip(edges, edges[1:]))
+
+
+@lru_cache(maxsize=2)
+def _legendre_rule(order):
+    nodes, weights = np.polynomial.legendre.leggauss(order)
+    return tuple(zip(nodes.tolist(), weights.tolist()))
+
+
+def expected_payoff_over_gaussian_gain(
+    mean: float, variance: float, value_fn: Callable[[float], float], *,
+    split_points: Sequence[float] = (), tol: float = 1e-7, max_depth: int = 8,
+) -> float:
+    """Integrate a piecewise smooth decoder payoff over the entire Gaussian.
+
+    Supply any additional action or stopping thresholds in gain units.
+    Compare adjacent Legendre orders on each piece, sharing the absolute
+    tolerance across pieces and returning the finer rule at the depth limit.
+    """
+    sd = _gain_sd(mean, variance)
+    if not math.isfinite(tol) or tol <= 0 or type(max_depth) is not int or max_depth < 0:
+        raise ValueError("Invalid quadrature tolerance or depth")
+
+    def payoff(gain):
+        value = float(value_fn(gain))
+        if not math.isfinite(value):
+            raise ValueError("Expected finite decoder payoff")
+        return value
+
+    if not sd:
+        return payoff(mean)
+    # z = 6 tan(t) puts the mean and both six-sigma cuts at quarter turns
+    # of the integration interval, retaining the two infinite tails.
+    edges = {-math.pi / 2, -math.pi / 4, 0., math.pi / 4, math.pi / 2}
+    edges.update(math.atan((x - mean) / (6 * sd)) for x in (-.05, 0., .05, *split_points)
+                 if math.isfinite(x))
+    edges = sorted(edges)
+    normalizer = math.sqrt(2 * math.pi)
+
+    def integrand(t):
+        z = 6 * math.tan(t)
+        density = math.exp(-.5 * z * z) / normalizer
+        return density * (6 + z * z / 6) * payoff(mean + sd * z) if density else 0.
+
+    def integrate(lo, hi, tolerance, depth):
+        mid, half = (lo + hi) / 2, (hi - lo) / 2
+
+        def rule(order):
+            return half * math.fsum(w * integrand(mid + half * x) for x, w in _legendre_rule(order))
+
+        coarse, fine = rule(15), rule(16)
+        if depth == 0 or abs(fine - coarse) <= tolerance:
+            return fine
+        return (integrate(lo, mid, tolerance / 2, depth - 1)
+                + integrate(mid, hi, tolerance / 2, depth - 1))
+
+    budget = tol / (len(edges) - 1)
+    return math.fsum(integrate(a, b, budget, max_depth) for a, b in zip(edges, edges[1:]))
 
 
 def _gaussian_state(mu, P):

@@ -393,12 +393,32 @@ def test_clean_calibration_streams_and_exact_upper_bound(data):
                 assert k / n <= .02
 
 
-def test_fresh_run_is_byte_identical_to_committed_evidence(data):
-    # The fixture performs an independent complete run, including all 300 stress worlds.
+def _assert_json_equivalent(actual, expected, path="$"):
+    # Permit cross-platform rounding only at floating-point leaves.
+    assert type(actual) is type(expected), path
+    if isinstance(expected, dict):
+        assert actual.keys() == expected.keys(), path
+        for key in expected:
+            _assert_json_equivalent(actual[key], expected[key], f"{path}.{key}")
+    elif isinstance(expected, list):
+        assert len(actual) == len(expected), path
+        for i, item in enumerate(expected):
+            _assert_json_equivalent(actual[i], item, f"{path}[{i}]")
+    elif isinstance(expected, float):
+        assert math.isclose(actual, expected, abs_tol=1e-12, rel_tol=1e-12), path
+    else:
+        assert actual == expected, path
+
+
+def test_fresh_runs_are_byte_identical_and_match_committed_evidence(data):
+    # The fixture and the repeat each include all 300 stress worlds.
     payload = bench.serialize(data).encode()
-    assert len(payload) < 2_000_000 and payload == bench.serialize(json.loads(payload)).encode()
+    assert payload == bench.serialize(bench.run_benchmark()).encode()
+    actual = json.loads(payload)
+    assert len(payload) < 2_000_000 and payload == bench.serialize(actual).encode()
     directory = bench.DEFAULT_DIR
-    assert payload == (directory / f"{bench.STEM}_summary.json").read_bytes()
+    expected = json.loads((directory / f"{bench.STEM}_summary.json").read_bytes())
+    _assert_json_equivalent(actual, expected)
     assert bench.report(data) == (directory / f"{bench.STEM}_report.md").read_text(encoding="utf-8")
 
 

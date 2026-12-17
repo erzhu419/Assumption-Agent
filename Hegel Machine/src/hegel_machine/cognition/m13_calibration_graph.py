@@ -112,26 +112,91 @@ class DecisionMarginCertificate:
     status: str = "CERTIFIED"
     change_prob: float = 1.
     version: int = 1
+    rival_margins: Mapping[str, float] | None = None
+    rival_sensitivities: Mapping[str, Mapping[str, float]] | None = None
+    rival_curvatures: Mapping[str, float] | None = None
+    rival_uncertainty_bounds: Mapping[str, float] | None = None
+    guarantee: str = "posterior_sign"
+    eligibility_gain: float | None = None
 
     def __post_init__(self):
         deps = tuple(self.dependencies)
+        if self.status == "CERTIFIED" and self.posterior_ids.keys() != set(deps):
+            raise ValueError("Incomplete posterior provenance")
         bounds = (self.margin, self.uncertainty_bound, self.second_order_coeff,
                   self.expected_regret, self.revalidation_cost, *self.sensitivity_by_dep.values())
+        if self.eligibility_gain is not None:
+            bounds += (self.eligibility_gain,)
         if (not self.cert_id or not self.action_id or len(set(deps)) != len(deps)
                 or set(deps) != self.sensitivity_by_dep.keys()
                 or not self.posterior_ids.keys() <= set(deps)
+                or any(not isinstance(p, str) or not p for p in self.posterior_ids.values())
                 or any(not math.isfinite(v) or v < 0 for v in bounds)
                 or not 0 <= self.change_prob <= 1
                 or type(self.version) is not int or self.version < 1
+                or self.guarantee not in ("posterior_sign", "robust_bounded")
                 or self.status not in ("CERTIFIED", "NEEDS_RECERTIFICATION", "REVOKED")):
             raise ValueError("Invalid decision margin certificate")
         object.__setattr__(self, "dependencies", deps)
-        for name in ("sensitivity_by_dep", "posterior_ids"):
-            object.__setattr__(self, name, MappingProxyType(dict(getattr(self, name))))
+        self._validate_rivals()
+        if (self.status == "CERTIFIED" and self.guarantee == "robust_bounded"
+                and not self._clears_bounds(self.margin, self.rival_margins, self.uncertainty_bound)):
+            raise ValueError("Insufficient robust decision margin")
+        for name in ("sensitivity_by_dep", "posterior_ids", "rival_margins",
+                     "rival_curvatures", "rival_uncertainty_bounds"):
+            values = getattr(self, name)
+            if values is not None:
+                object.__setattr__(self, name, MappingProxyType(dict(values)))
+
+    def _validate_rivals(self):
+        margins, slopes = self.rival_margins, self.rival_sensitivities
+        curves, bounds = self.rival_curvatures, self.rival_uncertainty_bounds
+        if margins is None:
+            if any(x is not None for x in (slopes, curves, bounds)):
+                raise ValueError("Missing rival margins")
+            return
+        if (not margins or self.action_id in margins or slopes is None or curves is None
+                or slopes.keys() != margins.keys() or curves.keys() != margins.keys()
+                or (bounds is not None and bounds.keys() != margins.keys())
+                or any(row.keys() != set(self.dependencies) or not all(map(math.isfinite, row.values()))
+                       for row in slopes.values())
+                or any(not math.isfinite(m) or (m < 0 and self.status == "CERTIFIED")
+                       for m in margins.values())
+                or any(not math.isfinite(v) or v < 0 for v in curves.values())
+                or (bounds is not None and any(not math.isfinite(v) or v < 0 for v in bounds.values()))):
+            raise ValueError("Invalid rival certificate")
+        object.__setattr__(self, "rival_sensitivities", MappingProxyType({
+            rival: MappingProxyType(dict(row)) for rival, row in slopes.items()
+        }))
+
+    def _clears_bounds(self, margin, rivals, bound):
+        """The selected action and each rival can both move adversely."""
+        if (rivals is None or self.guarantee == "robust_bounded") and margin <= 2 * bound:
+            return False
+        if rivals is None:
+            return True
+        bounds = self.rival_uncertainty_bounds
+        return all(gap > bound + (bounds[r] if bounds is not None else bound)
+                   for r, gap in rivals.items())
+
+    def _drifted_margins(self, dep_id, delta_theta):
+        def drift(sensitivity, curvature):
+            return abs(sensitivity[dep_id] * delta_theta) + curvature * delta_theta**2
+
+        if self.rival_margins is None:
+            return max(0., self.margin - drift(self.sensitivity_by_dep, self.second_order_coeff)), None
+        gaps = {
+            r: gap - drift(self.rival_sensitivities[r], self.rival_curvatures[r])
+            for r, gap in self.rival_margins.items()
+        }
+        return max(0., min(gaps.values())), gaps
 
     @property
     def priority(self) -> float:
-        return self.change_prob * self.expected_regret / max(self.revalidation_cost, 1e-9)
+        gain = self.eligibility_gain
+        if gain is None:
+            gain = self.change_prob * self.expected_regret
+        return gain / max(self.revalidation_cost, 1e-9)
 
 
 class IncrementalRecertificationIndex:
@@ -140,6 +205,7 @@ class IncrementalRecertificationIndex:
     def __init__(self):
         self._certificates: dict[str, DecisionMarginCertificate] = {}
         self._by_dep: dict[str, set[str]] = {}
+        self._current_posteriors: dict[str, str] = {}
         self._pending: list[tuple[float, str]] = []
         self.scalar_margin_checks = self.renewals_saved = self.full_recertifications = 0
 
@@ -165,9 +231,11 @@ class IncrementalRecertificationIndex:
                          new_posterior_id: str, *, max_checks: int | None = None) -> None:
         """Renew provably safe margins and enqueue crossings or unexamined decisions."""
         if (not math.isfinite(delta_theta) or not math.isfinite(new_uncertainty_bound)
-                or new_uncertainty_bound < 0 or not new_posterior_id
+                or new_uncertainty_bound < 0
+                or not isinstance(new_posterior_id, str) or not new_posterior_id
                 or (max_checks is not None and (type(max_checks) is not int or max_checks < 0))):
             raise ValueError("Invalid premise update or check budget")
+        self._current_posteriors[dep_id] = new_posterior_id
         checks = 0
         for key in sorted(self._by_dep.get(dep_id, ())):
             cert = self._certificates[key]
@@ -177,27 +245,26 @@ class IncrementalRecertificationIndex:
             # A further update cannot promote them by a scalar check alone.
             ids = dict(cert.posterior_ids)
             ids[dep_id] = new_posterior_id
-            margin, status = cert.margin, "NEEDS_RECERTIFICATION"
+            margin, rivals = cert.margin, cert.rival_margins
+            status = "NEEDS_RECERTIFICATION"
             if cert.status == "CERTIFIED":
                 if max_checks is None or checks < max_checks:
                     checks += 1
                     self.scalar_margin_checks += 1
-                    rho = (abs(cert.sensitivity_by_dep[dep_id] * delta_theta)
-                           + cert.second_order_coeff * delta_theta**2
-                           + max(0., new_uncertainty_bound - cert.uncertainty_bound))
-                    if margin > 2 * cert.uncertainty_bound + rho:
-                        margin -= rho
+                    margin, rivals = cert._drifted_margins(dep_id, delta_theta)
+                    if cert._clears_bounds(margin, rivals, new_uncertainty_bound):
                         status = "CERTIFIED"
                         self.renewals_saved += 1
                 if status == "NEEDS_RECERTIFICATION":
                     heapq.heappush(self._pending, (-cert.priority, key))
             self._certificates[key] = replace(
-                cert, margin=margin, uncertainty_bound=new_uncertainty_bound,
+                cert, margin=margin, rival_margins=rivals, uncertainty_bound=new_uncertainty_bound,
                 posterior_ids=ids, status=status, version=cert.version + 1,
             )
 
     def drain_priority_queue(self, revalidator_fn: Callable, *,
-                             budget_ops: int | None = None) -> tuple[str, ...]:
+                             budget_ops: int | None = None,
+                             current_posterior_ids: Mapping[str, str] | None = None) -> tuple[str, ...]:
         """Charge one operation per reconstruction, retaining the head on exceptions.
 
         A revalidator accepts the pending record and returns a new certificate
@@ -213,21 +280,27 @@ class IncrementalRecertificationIndex:
             result = revalidator_fn(cert)
             if isinstance(result, bool):
                 # A verdict on the current action supplies no reusable positive margin.
-                result = replace(cert, margin=0., status="CERTIFIED" if result else "REVOKED")
+                rivals = None if cert.rival_margins is None else dict.fromkeys(cert.rival_margins, 0.)
+                result = replace(cert, margin=0., rival_margins=rivals,
+                                 status="CERTIFIED" if result else "REVOKED")
             if (not isinstance(result, DecisionMarginCertificate) or result.cert_id != key
                     or result.status == "NEEDS_RECERTIFICATION"):
                 raise ValueError("Expected a final verdict on the pending certificate")
-            if result.status == "CERTIFIED" and any(
-                result.posterior_ids.get(dep) != cert.posterior_ids[dep]
-                for dep in cert.posterior_ids.keys() & set(result.dependencies)
-            ):
-                raise ValueError("Stale posterior certificate")
-            result = replace(result, version=cert.version + 1)
+            if set(result.dependencies) != set(cert.dependencies):
+                raise ValueError("Changed dependencies require fresh registration")
+            if result.status == "CERTIFIED":
+                if result.posterior_ids.keys() != set(result.dependencies):
+                    raise ValueError("Incomplete posterior provenance")
+                for dep in result.dependencies:
+                    known = self._current_posteriors.get(dep, cert.posterior_ids.get(dep))
+                    expected = (current_posterior_ids.get(dep)
+                                if current_posterior_ids is not None else known)
+                    if (expected is None or result.posterior_ids[dep] != expected
+                            or (known is not None and known != expected)):
+                        raise ValueError("Stale or unknown posterior")
+            # The unchanged dependency set keeps the reverse index valid.
+            self._certificates[key] = replace(result, version=cert.version + 1)
             heapq.heappop(self._pending)
-            for dep in cert.dependencies:
-                self._by_dep[dep].remove(key)
-            del self._certificates[key]
-            self.register(result)
             completed.append(key)
         return tuple(completed)
 
