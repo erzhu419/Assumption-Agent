@@ -14,6 +14,8 @@ import json
 import math
 from types import MappingProxyType
 
+import numpy as np
+
 
 ACTIONS = ("0", "1", "2")
 NUMBER_LIMIT = 1e9
@@ -27,6 +29,7 @@ _DECODER = "(raw.x - raw.y) / cal.slope"
 M2D_INSTRUCTIONS = """Use no tools. Return one JSON object only, at most 2000 tokens.
 Estimate each action's expected reward on the observed reward scale from source_evidence_summary.
 Each row is [round, action, public features, reward, measured signed contrast z or null].
+If historical_source_evidence is present, each row is [action, reward, measured signed contrast z] from clean prior source rounds for the same family; use both historical_source_evidence and source_evidence_summary to estimate each action's expected reward.
 If revision_context is present, inspect the public evidence (residual_z,
 envelope_violation, observed_recent_transitions in the same row format, as
 available) and revise the contract if warranted.
@@ -107,6 +110,7 @@ class PublicSourceContext:
     revision_context: Mapping | None = None
     action_space: tuple[str, ...] = ACTIONS
     instrument_handles: tuple[str, ...] = HANDLES
+    historical_source_evidence: tuple[tuple[int, float, float], ...] = ()
 
     def __post_init__(self):
         if (type(self.family_id) is not str or self.family_id not in FAMILIES
@@ -122,6 +126,15 @@ class PublicSourceContext:
             schedule.append((t, handle, family))
         evidence = _public_transitions(self.source_evidence_summary, schedule, self.family_id,
                                        0, min(18, len(schedule)))
+        if type(self.historical_source_evidence) not in (tuple, list):
+            raise ValueError("Expected a public history array")
+        history = []
+        for row in self.historical_source_evidence:
+            if (type(row) not in (tuple, list) or len(row) != 3
+                    or type(row[0]) is not int or row[0] not in (0, 1, 2)):
+                raise ValueError("Invalid historical source observation")
+            history.append((row[0], _number(row[1]), _number(row[2])))
+        object.__setattr__(self, "historical_source_evidence", tuple(history))
         object.__setattr__(self, "literal_public_schedule", tuple(schedule))
         object.__setattr__(self, "source_evidence_summary", evidence)
         if self.revision_context is not None:
@@ -147,6 +160,8 @@ def build_m2d_proposer_prompt(context: PublicSourceContext) -> str:
                    literal_public_schedule=context.literal_public_schedule,
                    declared_reference_span=context.declared_reference_span,
                    source_evidence_summary=_wire_rows(context.source_evidence_summary))
+    if context.historical_source_evidence:
+        payload["historical_source_evidence"] = context.historical_source_evidence
     if context.revision_context is not None:
         revision = dict(context.revision_context)
         revision["observed_recent_transitions"] = _wire_rows(revision["observed_recent_transitions"])
@@ -154,21 +169,43 @@ def build_m2d_proposer_prompt(context: PublicSourceContext) -> str:
     return json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
+def _ridge_score(samples, mean):
+    """Fit measured rows, centering the regressors to leave the intercept unpenalized."""
+    measured = [(z, reward) for reward, z in samples if z is not None]
+    a, b, c = mean, 0., 0.
+    if len(measured) >= 2:
+        z, rewards = np.asarray(measured, dtype=float).T
+        degree = min(2, len(measured) - 1)
+        design = np.vander(z, degree + 1, increasing=True)[:, 1:]
+        center = design.mean(axis=0)
+        # Penalize slopes relative to the variation in the observed rewards.
+        # Bound the penalty between .01 on summed and .01 on mean squared error.
+        centered = rewards - rewards.mean()
+        ridge = .01 * max(1., min(len(measured), centered @ centered))
+        slopes = np.linalg.lstsq(np.vstack((design - center, math.sqrt(ridge) * np.eye(degree))),
+                                 np.r_[centered, np.zeros(degree)],
+                                 rcond=None)[0]
+        a = rewards.mean() - center @ slopes
+        b = slopes[0]
+        if degree == 2:
+            c = slopes[1]
+    a, b, c = (max(-10000., min(10000., x)) for x in (a, b, c))
+    return f"{a:.8f} {b:+.8f} * z {c:+.8f} * z**2"
+
+
 def mock_m2d_proposal(prompt: str) -> dict:
     """Fit a local quadratic per action using only the supplied observations."""
     public = json.loads(prompt)
     recent = public.get("revision_context", {}).get("observed_recent_transitions", [])
-    rows = public["source_evidence_summary"] + recent
-    rewards = [row[3] for row in rows] or [0.]
+    rows = public.get("historical_source_evidence", [])
+    rows.extend((a, r, z) for _, a, _, r, z in public["source_evidence_summary"] + recent)
+    rewards = [r for _, r, _ in rows] or [0.]
     pooled = math.fsum(rewards) / len(rewards)
-    scale = max(.1, max(rewards) - min(rewards))
     means, policy = [], {}
     for action in range(3):
-        samples = [row for row in rows if row[1] == action]
-        means.append(math.fsum(row[3] for row in samples) / len(samples) if samples else pooled)
-        measured = [max(-1., min(1., row[4])) for row in samples if row[4] is not None]
-        center = math.fsum(measured) / len(measured) if measured else 0.
-        policy[str(action)] = f"{means[-1]:.8f} - {scale:.8f} * (z - ({center:.8f}))**2"
+        samples = [(r, z) for a, r, z in rows if a == action]
+        means.append(math.fsum(r for r, _ in samples) / len(samples) if samples else pooled)
+        policy[str(action)] = _ridge_score(samples, means[-1])
     passive = means.index(max(means))
     return dict(protocol=dict(channels=[0, 1], reference_levels=[0., public["declared_reference_span"]]),
                 decoder=_DECODER, policy=policy, passive_action=passive,
@@ -306,21 +343,21 @@ class DecisionBounds:
 
     @property
     def certified(self):
-        return self.margin > 2 * self.uncertainty_bound
+        return all(r.margin > 2 * r.uncertainty_bound for r in self.rivals)
 
 
-def _rival_bound(j, margin, b, c, mean, se, crit):
-    """Exact derivative extrema for h(g) = a + b/g + c/g² at fixed raw signal.
-
-    The deterministic (g, z = signal/g) grid includes both endpoints, the
-    center and *all* interior stationary points of h' and h''. A slope interval
-    spanning zero cannot certify a measured action.
-    """
+def _rival_bound(j, margin, b, c, mean, se, crit, score_scale=(0., 0., 0.)):
+    """Exact drop and derivative extrema for h(g) = a + b/g + c/g² at fixed signal."""
     lo, hi = mean - crit*se, mean + crit*se
     if lo <= 0 <= hi:
         return RivalBound(j, margin, math.inf, math.inf, math.inf, math.inf)
+    # The value minimum and the derivative extrema for renewal use distinct grids.
+    val_grid = [lo, hi]
     grid = [lo, mean, hi]
     if b:
+        stationary = -2*c/b
+        if lo < stationary < hi:
+            val_grid.append(stationary)
         for candidate in (-3*c/b, -4*c/b):
             if lo < candidate < hi:
                 grid.append(candidate)
@@ -328,8 +365,20 @@ def _rival_bound(j, margin, b, c, mean, se, crit):
     for g in grid:
         lipschitz = max(lipschitz, abs((b*g + 2*c) / g**3))
         curvature = max(curvature, abs((2*b*g + 6*c) / g**4))
-    se_gap = lipschitz * se
-    return RivalBound(j, margin, lipschitz, curvature, se_gap, crit*se_gap)
+    # Shared score terms can dwarf the gap, especially near the pole. Allow
+    # for rounding at the center and at each candidate, using only this pair.
+    scale_a, scale_b, scale_c = score_scale
+    tolerance = 1e-12 * (1. + abs(margin)) + 8 * math.ulp(scale_a + scale_b + scale_c)
+    exact_drop = 0.
+    for g in val_grid:
+        drop = b * (1/mean - 1/g) + c * (1/(mean*mean) - 1/(g*g))
+        factor = mean / g
+        rounding = 8 * math.ulp(scale_a + factor * (scale_b + factor*scale_c))
+        if se and 0. < margin - drop <= tolerance + rounding:
+            drop = margin  # An ambiguous boundary has zero certifiable slack.
+        exact_drop = max(exact_drop, drop)
+    # This drop already covers the pairwise gap, so allocate half to each action.
+    return RivalBound(j, margin, lipschitz, curvature, lipschitz * se, .5 * exact_drop)
 
 
 def _roots(a, b, c):
@@ -347,6 +396,25 @@ def _roots(a, b, c):
 
 def _evaluate(coefficients, z):
     return tuple(a + z * (b + c*z) for a, b, c in coefficients)
+
+
+def polynomial_bounds(coefficients, z, g_hat, se, z_crit):
+    """Shared certificate for validated inputs and unbounded Gaussian forecast pieces."""
+    scores = _evaluate(coefficients, z)
+    winner = scores.index(max(scores))
+    a, b, c = coefficients[winner]
+    signal = z * g_hat
+    rivals = tuple(
+        _rival_bound(j, scores[winner] - scores[j], (b-bj)*signal,
+                     (c-cj)*signal**2, g_hat, se, z_crit,
+                     (abs(a) + abs(aj), (abs(b) + abs(bj))*abs(z), (abs(c) + abs(cj))*z*z))
+        for j, (aj, bj, cj) in enumerate(coefficients) if j != winner
+    )
+    worst = min(rivals, key=lambda r: r.margin - 2 * r.uncertainty_bound)
+    return DecisionBounds(winner, rivals, worst.margin,
+                          max(r.sensitivity for r in rivals),
+                          .5 * max(r.curvature for r in rivals),
+                          worst.uncertainty_bound)
 
 
 def _score_crossings(coefficients):
@@ -472,22 +540,7 @@ class M2dProposalPackage:
         """Bound all rivals. se is for the joint GLS contrast, including covariance."""
         if not all(map(math.isfinite, (g_hat, se, z_crit))) or se < 0 or z_crit <= 0:
             raise ValueError("Invalid slope distribution")
-        z = _number(z)
-        coefficients = self.coefficients(public)
-        scores = _evaluate(coefficients, z)
-        winner = scores.index(max(scores))
-        _, b, c = coefficients[winner]
-        signal = z * g_hat
-        rivals = tuple(
-            _rival_bound(j, scores[winner] - scores[j], (b-bj)*signal,
-                         (c-cj)*signal**2, g_hat, se, z_crit)
-            for j, (_, bj, cj) in enumerate(coefficients) if j != winner
-        )
-        left, right = rivals
-        return DecisionBounds(winner, rivals, min(left.margin, right.margin),
-                              max(left.sensitivity, right.sensitivity),
-                              .5 * max(left.curvature, right.curvature),
-                              max(left.uncertainty_bound, right.uncertainty_bound))
+        return polynomial_bounds(self.coefficients(public), _number(z), g_hat, se, z_crit)
 
 
 def compile_m2d_proposal(proposal: dict, context: PublicSourceContext) -> M2dProposalPackage:

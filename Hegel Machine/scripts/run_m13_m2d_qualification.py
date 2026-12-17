@@ -15,6 +15,7 @@ from functools import cached_property, lru_cache
 import json
 import math
 from pathlib import Path
+from random import Random
 import sys
 from time import perf_counter, thread_time
 
@@ -28,6 +29,7 @@ from hegel_machine.cognition.m13_calibration_graph import (
 )
 from m13_m2d_compiler import (
     NUMBER_LIMIT, M2dProposalPackage, PublicSourceContext, build_m2d_proposer_prompt, compile_m2d_proposal,
+    polynomial_bounds,
 )
 from m13_m2d_journal import MODELS, ArmLedger, AttemptJournal, Receipt
 import run_m13_m2a_sweeps as m2a
@@ -76,7 +78,7 @@ class Root:
 # empty fault x precision strata, even though each block has only 12 roots.
 _FAULT_INDEX = (2, 1, 3, 2, 0, 3, 3, 0, 1, 0, 2, 1, 0, 2, 0, 3, 1, 0, 1, 3, 2, 1, 3, 2)
 ROOTS = tuple(Root(j, j % 6, FAULTS[k], *CONDITIONS[(j + j // 12) % 4],
-                   f"m2d_qual_root_{j:02d}") for j, k in enumerate(_FAULT_INDEX))
+                   f"m2d_qual_v2_root_{j:02d}") for j, k in enumerate(_FAULT_INDEX))
 
 
 def world_for(root, fork):
@@ -147,6 +149,49 @@ def _features(family, span, measured=True):
                 has_measurement=measured, span=span)
 
 
+def public_source_history(root, family):
+    """Balanced prior observations on a unit bench, independent of every online draw."""
+    env = m2a.ENVS[family]
+    rows = []
+    for k in range(18):
+        address = (root.root_key, "public_source_history_v2", family, k)
+        physics = m2a.digest(*address, "physics")
+        device = m2a.AdditiveCrossedInstrument(
+            1., installation_offset=0., sigma=root.sigma, seed=m2a.digest(*address, "channels"))
+        action = k % 3
+        if family == "Fam_C":
+            state = Random(m2a.digest(physics, "initial")).choice(m2a.WITNESS.states)
+            device.start_episode(state.q[0] / state.q_scale)
+            plant = env(state, seed=physics)
+        else:
+            plant = env(device, seed=physics)
+        z = device.read_channel(0) - device.read_channel(1)
+        if family == "Fam_C":
+            total = plant.step(action + 1)[1]
+        else:
+            continuation = m2a.control(family)[2]
+            history, total, command = (), Fraction(0), action
+            while True:
+                view, reward, done = plant.step(command)
+                total += reward
+                if done:
+                    break
+                history += ((command, view["total"], reward),)
+                command = continuation[history]
+        rows.append((action, round(float(total), 5), round(z, 5)))
+    return tuple(rows)
+
+
+def _source_rows(context):
+    """Measured public observations with the applicable features at collection."""
+    bench = _features(context.family_id, 1.)
+    for action, reward, z in context.historical_source_evidence:
+        yield action, reward, z, bench
+    for _, action, public, reward, z in context.source_evidence_summary:
+        if z is not None:
+            yield action, reward, z, public
+
+
 @dataclass(frozen=True)
 class Warmup:
     contexts: dict
@@ -175,7 +220,8 @@ def warmup(world, root):
         actions.append(action)
         rewards.append(reward)
     schedule = tuple((t, *cell) for t, cell in enumerate(world.cells))
-    contexts = {f: PublicSourceContext(f, schedule, tuple(evidence[f]), root.target_span)
+    contexts = {f: PublicSourceContext(f, schedule, tuple(evidence[f]), root.target_span,
+                                       historical_source_evidence=public_source_history(root, f))
                 for f in FAMILIES}
     return Warmup(contexts, tuple(observations), tuple(actions), tuple(rewards), 4 * WARMUP)
 
@@ -316,7 +362,7 @@ class Planner:
 
     For empirical latent z, Yx-Yy = g*z + noise. Conditional on the current
     GLS state the decoded contrast has variance (z² Pjj + 2 sigma²)/mu_j².
-    Integrate between every score crossing, both before and after each
+    Integrate the certified action (or passive fallback) before and after each
     rank-one covariance update. No hidden reward or gain enters the forecast.
     """
     def __init__(self, contexts, spans, sigma, packages):
@@ -326,28 +372,62 @@ class Planner:
         for f, package in packages.items():
             if not package:
                 continue
-            samples = tuple(max(-1., min(1., e[4])) for e in contexts[f].source_evidence_summary
-                            if e[4] is not None) or (0.,)
+            samples = tuple(z for _, _, z, _ in _source_rows(contexts[f])) or (0.,)
             for s in set(spans.values()):
                 public = _features(f, s)
-                thresholds, actions = package.intervals(public)
+                cuts, _ = package.intervals(public)
+                crossings = package.score_crossings(public)
                 profile = []
                 for z in samples:
                     scores = package.scores(z, public)
-                    profile.append((z, tuple(scores[a] - scores[package.passive_action] for a in actions)))
-                self.profiles[f, s] = (thresholds, profile)
+                    profile.append((z, tuple(score - scores[package.passive_action] for score in scores)))
+                self.profiles[f, s] = (cuts, profile, package.coefficients(public),
+                                       package.passive_action, crossings)
         self.cache = {}
         self.last_version = None
 
+    @staticmethod
+    @lru_cache(maxsize=4096)
+    def _certified_intervals(coefficients, passive, cuts, crossings, mean, se):
+        """Partition decoded z by every possible change in the strict certificate."""
+        radius = Z_CRIT * se
+        lo_factor = abs(mean) / (abs(mean) + radius)
+        hi_factor = abs(mean) / (abs(mean) - radius)
+        # Both signs of z and mean give the same two band endpoints, up to order.
+        edges = set(cuts)
+        for c in crossings:
+            edges.update((c / lo_factor, c / hi_factor))
+        edges = sorted(edges)
+        thresholds, actions = [], []
+        for a, b in zip([-math.inf, *edges], [*edges, math.inf]):
+            if math.isinf(a):
+                z = 0. if math.isinf(b) else b - max(1., abs(b))
+            elif math.isinf(b):
+                z = a + max(1., abs(a))
+            else:
+                z = (a + b) / 2
+            # A winning tangency blocks deployment, a tie between losers does not.
+            bounds = polynomial_bounds(coefficients, z, mean, se, Z_CRIT)
+            action = bounds.action if bounds.certified else passive
+            if not actions or action != actions[-1]:
+                if actions:
+                    thresholds.append(a)
+                actions.append(action)
+        return tuple(thresholds), tuple(actions)
+
     def value(self, j, mean, variance):
-        key = (j, mean, variance)
+        cell = CELLS[j]
+        profile = cell[1], self.spans[cell]
+        key = (profile, mean, variance)
         if key not in self.cache:
-            c = CELLS[j]
-            cuts, samples = self.profiles.get((c[1], self.spans[c]), ((), ()))
-            if abs(mean) < .05 or not samples:
+            se = math.sqrt(variance)
+            if abs(mean) <= max(.05, Z_CRIT * se) or profile not in self.profiles:
                 return 0.
+            cuts, samples, coefficients, passive, crossings = self.profiles[profile]
+            edges, actions = self._certified_intervals(coefficients, passive, cuts, crossings, mean, se)
             value = sum(normal_split(z, math.sqrt(z*z*variance + 2*self.sigma**2)/abs(mean),
-                                     cuts, values) for z, values in samples) / len(samples)
+                                     edges, tuple(gains[a] for a in actions))
+                        for z, gains in samples) / len(samples)
             self.cache[key] = max(0., value - .06)  # two channel reads
         return self.cache[key]
 
@@ -415,7 +495,7 @@ class Task:
             return replace(pending, status="REVOKED")
         z = self.package.decode(self.signal, 0., g)
         bounds = self.package.bounds(z, g, se, self.public, z_crit=Z_CRIT)
-        if not bounds.certified or bounds.margin <= 2 * bounds.uncertainty_bound:
+        if not bounds.certified:
             return replace(pending, status="REVOKED")
         self.anchor = (self.signal, g, se, bounds)
         return replace(pending, status="CERTIFIED", action_id=str(bounds.action),
@@ -428,7 +508,7 @@ class Task:
 
     def renew(self, estimate, ids):
         """D'/g' = D/(g' D/D'). Transport slope and SE back to the proven interval."""
-        if not self.anchor or not self.signal:
+        if not self.anchor or not self.signal or abs(estimate.slope) <= .05:
             return False
         signal, g, se, bounds = self.anchor
         scale = signal / self.signal
@@ -436,10 +516,16 @@ class Task:
         new_se = abs(scale) * math.sqrt(estimate.variance)
         if not scale or delta + Z_CRIT * new_se > Z_CRIT * se:
             return False
-        margin = bounds.margin - bounds.sensitivity * delta - bounds.second_order_coeff * delta**2
-        bound = Z_CRIT * bounds.sensitivity * new_se
-        if margin <= 2 * bound:
-            return False
+        # Containment keeps each rival's derivative bounds valid. The limiting
+        # rival can change after transport, so compare each gap with its own drop.
+        renewed = []
+        for r in bounds.rivals:
+            margin = r.margin - r.sensitivity * delta - .5 * r.curvature * delta**2
+            bound = .5 * Z_CRIT * r.sensitivity * new_se
+            if not margin > 2 * bound:
+                return False
+            renewed.append((margin, bound))
+        margin, bound = min(renewed, key=lambda pair: pair[0] - 2 * pair[1])
         old = self.certificate
         self.certificate = replace(old, margin=margin, uncertainty_bound=bound,
                                    posterior_ids=ids, version=old.version + 1)
@@ -557,7 +643,8 @@ def propose(journal, track, root, model, arm, context, revision=False):
     owner = "A" if track == "canary" else track
     key = f"{owner}_{root.index:02d}_{model}_{arm}_{tag}"
     prompt = build_m2d_proposer_prompt(context)
-    if any(word in prompt for word in ("root_key", "schedule_key", "onset", "fault",
+    if any(word in prompt for word in ("root_key", "m2d_qual_root", "m2d_qual_v2_root",
+                                       "schedule_key", "onset", "fault",
                                        "abrupt", "gradual", "hidden_policy", root.root_key)):
         raise AssertionError("Private material in public prompt")
     receipt = journal.propose(key, prompt, model, track=track)
@@ -605,17 +692,34 @@ class Monitor(m2c.MechanismMonitor):
         self.loss = {}
         for f, package in packages.items():
             if package:
-                scores = [package.scores(e[4], e[2]) for e in contexts[f].source_evidence_summary
-                          if e[4] is not None]
+                scores = [package.scores(z, public) for _, _, z, public in _source_rows(contexts[f])]
                 self.loss[f] = sum(abs(row[0] - row[2]) for row in scores) / max(1, len(scores))
 
     def wrong_command_loss(self, family):
         return self.loss.get(family, 0.)
 
-    def worth_pair(self, t, cell, remaining, residual, envelope, persistent, old):
-        self.update(cell, residual, residual if persistent else 0., envelope, False)
-        alarm = m2c.Alarm(t, cell, (old.slope, old.variance), "public", (residual,) if persistent else None)
+    def worth_pair(self, t, cell, remaining, z_res, policy_llr, cusum, envelope, persistent, old,
+                   *, innovation=False):
+        self.update(cell, z_res, policy_llr, envelope, innovation, cusum=cusum)
+        alarm = m2c.Alarm(t, cell, (old.slope, old.variance), "public",
+                          (policy_llr,) if persistent else None, shortfall_evidence=cusum)
         return self.offer(alarm, remaining) is not None
+
+
+def _residual_scale(package, context):
+    errors = [(reward - package.scores(z, public)[action])**2
+              for action, reward, z, public in _source_rows(context)]
+    rmse = math.sqrt(math.fsum(errors) / len(errors)) if errors else .4
+    return max(.15, min(1., 1.2 * rmse))
+
+
+def _persists(package, fresh, raw, action, reward, public):
+    if abs(fresh.slope) < .05:
+        return False
+    scores = package.scores(package.decode(*raw, fresh.slope), public)
+    nominal, alternative = scores[action], scores[2 - action]
+    return (nominal > alternative + .1 and reward < nominal
+            and abs(alternative - reward) < abs(nominal - reward))
 
 
 class Replay:
@@ -629,13 +733,16 @@ class Replay:
         self.state = Calibration(warm.observations, self.access.planner == "local")
         self.ledger = ArmLedger(N_read=warm.reads)
         self.verify = Verifier(self.access, self.ledger, budget)
-        self.failures, self.shortfalls = Counter(), Counter()
+        self.failures = Counter()
+        self.cusum_inst, self.cusum_fam = Counter(), Counter()
+        self.policy_llr, self.policy_hits = Counter(), Counter()
         self.packages, self.polarity = {}, dict.fromkeys(FAMILIES, False)
         self.actions, self.rewards = list(warm.actions), list(warm.rewards)
         self.recent = defaultdict(list)
         self.pre_checks, self.repairs = [], []
+        self.innovation = None
         self.requests = []
-        self.diagnostics = self.calibrations = 0
+        self.diagnostics = self.calibrations = self.channel_pairs = 0
         self.revised = False
         self.initial = {f: p.package for f, p in proposals.items()} if arm != ORACLE else {}
         if arm != ORACLE:
@@ -666,6 +773,8 @@ class Replay:
             self.bindings = {c: c[1] for c in CELLS}
         else:
             self.bindings = {c: self.packages.get(c[1]) for c in CELLS}
+        self.sigma_r = {f: _residual_scale(p, self.warm.contexts[f])
+                        for f, p in self.packages.items() if p}
         self.planner = Planner(self.warm.contexts, self.spans, self.sigma, self.packages)
         self.monitor = Monitor(self.packages, self.warm.contexts) if self.access.monitor == "evsi" else None
 
@@ -698,42 +807,87 @@ class Replay:
         if wipe:
             self.verify.tasks.clear()
             self.verify.by_premise.clear()
-            self.shortfalls.clear()
+            for counts in (self.cusum_inst, self.cusum_fam, self.policy_llr, self.policy_hits):
+                counts.clear()
             self.polarity = dict.fromkeys(FAMILIES, False)
+        elif dependency in INSTRUMENTS:
+            self.cusum_inst[dependency] = 0.
+        else:
+            self.clear_family(dependency)
         self.verify.revoke(dependency)
 
-    def diagnose(self, t, cell, envelope, residual=0., persistent=False, *, early=False):
+    def clear_family(self, family):
+        self.cusum_fam[family] = self.policy_llr[family] = 0.
+        self.policy_hits[family] = 0
+
+    def observe(self, cell, scores, action, reward):
+        """Update the shared public shortfall and reversal tests once per measured outcome."""
+        if scores is None:
+            return 0., False
+        instrument, family = cell
+        sd = self.sigma_r[family]
+        nominal, alternative = scores[action], scores[2 - action]
+        z_res = max(-4., min(4., (nominal - reward) / sd))
+        for counts, key in ((self.cusum_inst, instrument), (self.cusum_fam, family)):
+            counts[key] = max(0., counts[key] + z_res - .5)
+        if action == 1:
+            return z_res, False
+        raw_llr = ((reward - nominal)**2 - (reward - alternative)**2) / (2 * sd**2)
+        llr = max(-4., min(4., raw_llr))
+        self.policy_llr[family] = max(0., self.policy_llr[family] + llr)
+        support = llr > .25 and nominal > alternative + .1 and reward < nominal
+        if not self.policy_llr[family]:
+            self.policy_hits[family] = 0
+        elif support:
+            self.policy_hits[family] += 1
+        return z_res, support and self.policy_llr[family] >= 3. and self.policy_hits[family] >= 2
+
+    def diagnose(self, t, cell, envelope, z_res=0., persistent=False, *, early=False,
+                 raw=None, action=None, reward=None, public=None):
         """Use one independently addressed pair. No private target or onset test."""
         # Keep the observation intact for revision even when the early check
         # has already used this round's opportunity to act on it.
         alarm = envelope and (early or not self.access.early)
-        if self.access.monitor == "none" or not (alarm or persistent or residual > 3.5):
+        instrument, family = cell
+        cusum = self.cusum_inst[instrument], self.cusum_fam[family]
+        innovation = not early and cell == self.innovation
+        post_alarm = not early and (innovation or persistent or max(cusum) > 3.5)
+        if self.access.monitor == "none" or not (alarm or post_alarm):
             return
         boundary = t if early else t + 1
         old = self.state.get(cell, self.spans[cell])
         if self.monitor and not self.monitor.worth_pair(
-                t, cell, self.schedule[boundary:], residual, alarm, persistent, old):
+                t, cell, self.schedule[boundary:], z_res, self.policy_llr[family], cusum,
+                alarm, persistent, old, innovation=innovation):
             return
         if not self.verify.spend():
             self.failures["diagnostic_budget"] += 1
             return
         self.diagnostics += 1
-        instrument, family = cell
         fresh = self.reference(t, cell, 1 if early else 2)
+        if cell == self.innovation:
+            self.innovation = None
         if slope_z(fresh, old) > m2c.REFERENCE_Z:
             self.reset(instrument)
-            self.shortfalls[family] = 0
+            self.clear_family(family)
             self.repairs.append((t, boundary, cell, "calibration", fresh))
-        elif persistent:
-            self.reset(family)
-            self.shortfalls[family] = 0
-            if self.revise(t, family, {"residual_z": residual, "envelope_violation": envelope}):
-                self.refresh()
-            else:
-                self.polarity[family] = not self.polarity[family]
-            installed = self.packages[family], self.polarity[family]
-            self.repairs.append((t, boundary, cell, "policy", installed))
+        elif not early and persistent:
+            self.check_policy(t, cell, fresh, raw, action, reward, public, z_res, envelope)
         self.state.update(cell, fresh)
+
+    def check_policy(self, t, cell, fresh, raw, action, reward, public, z_res, envelope):
+        family = cell[1]
+        if not _persists(self.packages[family], fresh, raw, action, reward, public):
+            self.policy_llr[family] = 0.
+            self.policy_hits[family] = 0
+            return
+        self.reset(family)
+        if self.revise(t, family, {"residual_z": z_res, "envelope_violation": envelope}):
+            self.refresh()
+        else:
+            self.polarity[family] = not self.polarity[family]
+        installed = self.packages[family], self.polarity[family]
+        self.repairs.append((t, t + 1, cell, "policy", installed))
 
     def reversal_installed(self, cell, installed=None):
         """Compare effective commands to the shifted source contract at installation."""
@@ -796,11 +950,21 @@ class Replay:
         # Subsequent offers are priced jointly over the remaining literal schedule.
         edge = cell if t < PREFIX else self.planner.select(self.state, cell, self.schedule[t:])
         if edge and self.verify.spend():
-            self.state.update(edge, self.reference(t, edge, 0))
-        self.ledger.N_read += 2
-        raw = self.tape.channels(t)
+            fresh = self.reference(t, edge, 0)
+            # As in M2c, quarantine an inconsistent planned pair before it
+            # contaminates the fit. Only an independent diagnostic can repair it.
+            old = self.state.get(edge, self.spans[edge])
+            if self.access.monitor != "none" and slope_z(fresh, old) > m2c.REFERENCE_Z:
+                self.innovation = edge
+            else:
+                self.state.update(edge, fresh)
         span = self.spans[cell]
         estimate = self.state.get(cell, span)
+        if self.arm != ORACLE and self.planner.value(INDEX[cell], estimate.slope, estimate.variance) <= 0.:
+            return package.passive_action, None
+        self.channel_pairs += 1
+        self.ledger.N_read += 2
+        raw = self.tape.channels(t)
         if self.arm == ORACLE:
             return self.tape.numerical(t, estimate, raw), None
         envelope = m2c.outside_envelope(raw, (0., .15, .35, .5, .65, .85, 1.),
@@ -818,7 +982,7 @@ class Replay:
         if abs(estimate.slope) >= .05:
             z = package.decode(*raw, estimate.slope)
             scores = package.scores(z, public)
-        return action, (envelope, scores, z)
+        return action, (envelope, scores, z, raw, public)
 
     def step(self, t):
         if t != WARMUP:
@@ -845,20 +1009,17 @@ class Replay:
         reward = self.tape.reward(t, command)
         self.actions.append(command)
         self.rewards.append(reward)
+        if self.innovation and (self.innovation != cell or not evidence):
+            self.diagnose(t, self.innovation, False)
         if evidence and self.access.monitor != "none":
-            envelope, scores, z = evidence
+            envelope, scores, z, raw, public = evidence
             if self.revision and not self.revised:
-                public = _features(family, self.spans[cell], z is not None)
-                self.recent[family].append((t, command, public, reward, z))
-            residual = 0.
-            opposite = False
-            if scores:
-                scale = max(.1, .25 * (max(scores) - min(scores)))
-                residual = (scores[action] - reward) / scale
-                opposite = abs(scores[2-action] - reward) < abs(scores[action] - reward)
-            # Two consecutive family shortfalls better explained by reversal.
-            self.shortfalls[family] = self.shortfalls[family] + 1 if residual >= 2 and opposite else 0
-            self.diagnose(t, cell, envelope, residual, self.shortfalls[family] >= 2)
+                view = dict(public, has_measurement=z is not None)
+                self.recent[family].append((t, command, view, reward, z))
+            z_res, persistent = self.observe(cell, scores, action, reward)
+            self.diagnose(t, cell, envelope, z_res, persistent,
+                          raw=raw, action=action, reward=reward, public=public)
+        self.innovation = None
 
     def finish(self):
         # All comparisons with simulator truth occur after the final action.
@@ -875,7 +1036,7 @@ class Replay:
         return dict(**self.ledger.as_dict(math.fsum(self.rewards)), actions=self.actions,
                     request_ids=self.requests, fallback_reason=dict(self.failures),
                     pre_action_checks=self.pre_checks, diagnostic_pairs=self.diagnostics,
-                    reference_pairs=self.calibrations, repairs=len(self.repairs),
+                    reference_pairs=self.calibrations, channel_pairs=self.channel_pairs, repairs=len(self.repairs),
                     valid_installations=len(hits), successful_installation=successful,
                     recovery_lag=min(hits)-world.onset if hits else None,
                     max_ops=v.max_ops, scalar_margin_checks=v.checks, queued=v.queued,

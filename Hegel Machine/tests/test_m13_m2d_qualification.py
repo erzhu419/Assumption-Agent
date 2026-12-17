@@ -10,6 +10,7 @@ import math
 import os
 from pathlib import Path
 from queue import Queue
+from random import Random
 import stat
 from statistics import NormalDist
 from threading import Barrier, Event
@@ -44,7 +45,7 @@ def no_live_endpoint(monkeypatch):
 def test_block_balance_matching_crosses_and_isolated_root_keys():
     roots = runner.ROOTS
     assert tuple(r.index for r in roots) == tuple(range(24))
-    assert tuple(r.root_key for r in roots) == tuple(f"m2d_qual_root_{i:02d}" for i in range(24))
+    assert tuple(r.root_key for r in roots) == tuple(f"m2d_qual_v2_root_{i:02d}" for i in range(24))
     for block in (roots[:12], roots[12:]):
         assert Counter(r.matching for r in block) == dict.fromkeys(range(6), 2)
         assert Counter(r.fault for r in block) == dict.fromkeys(FAULTS, 3)
@@ -52,6 +53,7 @@ def test_block_balance_matching_crosses_and_isolated_root_keys():
     for index, matching in enumerate(permutations(FAMILIES)):
         selected = [r for r in roots if r.matching == index]
         assert Counter((r.sigma, r.target_span) for r in selected) == Counter(TREATMENTS)
+        assert Counter(r.fault for r in selected) == Counter(FAULTS)
         targets = set(zip(HANDLES, matching))
         for root in selected:
             assert set(root.targets) == targets
@@ -77,7 +79,8 @@ def test_fork_exogenous_draws_and_announcement_timing():
 
 
 def _assert_public_prompt(prompt):
-    for secret in ("root_key", "m2d_qual_root", "schedule_key", "seed", "counter", "onset",
+    assert len(prompt.encode()) <= 3000
+    for secret in ("root_key", "m2d_qual_root", "m2d_qual_v2_root", "schedule_key", "seed", "counter", "onset",
                    "gain", "fault", "abrupt", "gradual", "hidden_policy", "target", "payoff",
                    "swap", "exchange", "reverse", "reversal", "0 and 2", "2 - action", "polarity"):
         assert secret not in prompt.lower()
@@ -85,6 +88,12 @@ def _assert_public_prompt(prompt):
     obj = json.loads(prompt)
     assert obj["action_space"] == ["0", "1", "2"]
     assert obj["instrument_handles"] == list(HANDLES)
+    history = obj["historical_source_evidence"]
+    assert len(history) == 18
+    for k, (action, reward, z) in enumerate(history):
+        assert type(action) is int and action == k % 3
+        for value in (reward, z):
+            assert type(value) in (int, float) and math.isfinite(value) and value == round(value, 5)
     revision = obj.get("revision_context", {})
     assert revision.keys() <= {"residual_z", "envelope_violation", "observed_recent_transitions"}
     recent = revision.get("observed_recent_transitions", [])
@@ -94,6 +103,38 @@ def _assert_public_prompt(prompt):
         assert obj["literal_public_schedule"][time][2] == obj["family_id"]
         assert features.keys() <= {"step", "previous", "total", "has_measurement", "span"}
         assert math.isfinite(reward) and (z is None or math.isfinite(z))
+
+
+def test_balanced_public_history_and_identical_prompts_across_forks():
+    for root in runner.ROOTS:
+        clean = runner.warmup(runner.world_for(root, "clean"), root)
+        prompts = {f: compiler.build_m2d_proposer_prompt(clean.contexts[f]) for f in FAMILIES}
+        for family, prompt in prompts.items():
+            _assert_public_prompt(prompt)
+            assert len(clean.contexts[family].source_evidence_summary) == 4
+            assert clean.contexts[family].historical_source_evidence == runner.public_source_history(root, family)
+        if root.fault != "clean":
+            for fork in ("unannounced", "announced"):
+                warm = runner.warmup(runner.world_for(root, fork), root)
+                assert prompts == {f: compiler.build_m2d_proposer_prompt(warm.contexts[f]) for f in FAMILIES}
+
+
+def test_history_matches_clean_unit_calibration_on_disjoint_seeds():
+    root = runner.ROOTS[0]
+    bench = runner.world_for(root, "clean")
+    online = set(bench.physics_seeds + bench.channel_seeds + bench.reference_seeds)
+    bench.gains, bench.install = dict.fromkeys(HANDLES, 1.), dict.fromkeys(FAMILIES, 0.)
+    for family in FAMILIES:
+        bench.cells = ((HANDLES[0], family),) * 18
+        bench.physics_seeds, bench.channel_seeds = (
+            tuple(runner.m2a.digest(root.root_key, "public_source_history_v2", family, k, label)
+                  for k in range(18)) for label in ("physics", "channels")
+        )
+        assert online.isdisjoint(bench.physics_seeds + bench.channel_seeds)
+        for k, (action, reward, z) in enumerate(runner.public_source_history(root, family)):
+            read, rollout = bench.episode(k)
+            assert z == round(read(0) - read(1), 5)
+            assert reward == round(rollout(action), 5)
 
 
 def test_information_barrier_survives_private_state_mutation():
@@ -125,6 +166,23 @@ def context():
     return runner.warmup(runner.world_for(root, "clean"), root).contexts["Fam_A"]
 
 
+def test_history_rejects_metadata_non_integer_actions_and_non_finite_numbers(context):
+    for rows in (
+        {}, "private", [dict(action=1, reward=1., z=0.)], [(0, 1.)], [(0, 1., 0., "private")],
+        [(False, 1., 0.)], [(1., 1., 0.)], [("1", 1., 0.)], [(3, 1., 0.)],
+        [(0, {"gain": 1.}, 0.)], [(0, 1., {"fault": 2})], [(0, "private", 0.)],
+        [(1, True, 1.)], [(2, 1., None)], [(0, math.nan, 0.)], [(0, 1., math.inf)],
+    ):
+        with pytest.raises(ValueError):
+            replace(context, historical_source_evidence=rows)
+    row = [2, 1., .5]
+    validated = replace(context, historical_source_evidence=[row])
+    row[1] = "private"
+    assert validated.historical_source_evidence == ((2, 1., .5),)
+    empty = replace(context, historical_source_evidence=())
+    assert "historical_source_evidence" not in json.loads(compiler.build_m2d_proposer_prompt(empty))
+
+
 def test_nested_contexts_cannot_smuggle_metadata_or_future_evidence(context):
     t, a, features, r, z = context.source_evidence_summary[0]
     future = next(i for i, _, f in context.literal_public_schedule if i >= 18 and f == "Fam_A")
@@ -151,6 +209,23 @@ def test_nested_contexts_cannot_smuggle_metadata_or_future_evidence(context):
 
 def _proposal(ctx):
     return compiler.mock_m2d_proposal(compiler.build_m2d_proposer_prompt(ctx))
+
+
+def test_mock_fits_quadratic_linear_and_constant_from_public_rows(context):
+    history = tuple((0, 2 + 3*z - 4*z*z, z) for z in (-1., -.5, 0., .5, 1.))
+    history += ((1, -1., -1.), (1, 1., 1.), (2, .25, 0.))
+    source = replace(context, source_evidence_summary=(), historical_source_evidence=history)
+    package = compiler.compile_m2d_proposal(_proposal(source), source)
+    quadratic, linear, constant = package.coefficients()
+    # The centered z and z² columns are orthogonal on this grid.
+    slope = 3 * 2.5 / (2.5 + .05)
+    curvature = -4 * .875 / (.875 + .05)
+    assert quadratic == pytest.approx((-.5 * curvature, slope, curvature))
+    assert linear == pytest.approx((0., 2 / 2.02, 0.))
+    assert constant == (.25, 0., 0.)
+    for rows in ((), ((0, 1e9, 1e9), (0, -1e9, 1e9), (0, 1e9, 1e9))):
+        sparse = replace(source, historical_source_evidence=rows)
+        compiler.compile_m2d_proposal(_proposal(sparse), sparse)
 
 
 def test_mock_uses_only_observed_rewards_and_produces_distinct_policies(context):
@@ -241,22 +316,56 @@ def test_host_bounds_for_every_rival_match_analytic_extrema(context, slope):
     # Hold the raw contrast D fixed. For each gap k*D/g + D²/g² both absolute
     # derivative extrema are at the endpoint closest to zero, including signed gains.
     d, g = abs(slope * z), abs(slope) - crit * se
+    z_min = d / (abs(slope) + crit * se)
     for p in b.rivals:
         k = 2 if p.rival == 1 else 3
         assert p.margin == pytest.approx(k * z + z**2)
         assert p.sensitivity == pytest.approx(k * d / g**2 + 2 * d**2 / g**3)
         assert p.curvature == pytest.approx(2 * k * d / g**3 + 6 * d**2 / g**4)
-        assert p.uncertainty_bound == pytest.approx(crit * se * p.sensitivity)
-    assert b.margin == min(p.margin for p in b.rivals)
-    assert b.uncertainty_bound == max(p.uncertainty_bound for p in b.rivals)
+        assert p.se_gap == pytest.approx(se * p.sensitivity)
+        exact_drop = p.margin - (k * z_min + z_min**2)
+        assert 2 * p.uncertainty_bound == pytest.approx(exact_drop)
+        assert p.margin > 2 * p.uncertainty_bound
+    worst = min(b.rivals, key=lambda p: p.margin - 2 * p.uncertainty_bound)
+    assert (b.margin, b.uncertainty_bound) == (worst.margin, worst.uncertainty_bound)
+    assert b.sensitivity == max(p.sensitivity for p in b.rivals)
+    assert b.second_order_coeff == .5 * max(p.curvature for p in b.rivals)
 
 
 def test_margin_equality_is_not_certifiable_after_uncertainty_increases(context):
-    pkg = _package(context, ("1.5 + z", "0", "-2"))
+    pkg = _package(context, ("1 - z", "0", "-2"))
     assert pkg.bounds(.5, 2., .5, z_crit=1.).certified
     updated = pkg.bounds(.5, 2., 1., z_crit=1.)
-    assert updated.margin == 2 * updated.uncertainty_bound == 2.
+    # D = 1. The enlarged interval now includes the tie at g = 1.
+    assert updated.margin == .5
+    assert 2 * updated.uncertainty_bound == pytest.approx(updated.margin)
     assert not updated.certified
+
+
+def test_large_shared_intercept_cannot_round_an_endpoint_tie_into_a_certificate(context):
+    pkg = _package(context, ("9000", "9000.1 - .1*z", "0"))
+    # The nominal score difference rounds up to 0.050000000001091394.
+    assert pkg.action(.5) == 1 and pkg.action(1.) == 0
+    assert not pkg.bounds(.5, 2., 1., z_crit=1.).certified
+
+
+def test_large_shared_quadratic_can_hide_a_gap_near_the_slope_pole(context):
+    radius = 1. - 1e-7
+    pkg = _package(context, ("10000*z**2", "10000*z**2 + 1", "0"))
+    assert pkg.action(1.) == 1 and pkg.action(1. / (1. - radius)) == 0
+    assert not pkg.bounds(1., 1., radius, z_crit=1.).certified
+    # A large change in the winning score alone is safe here.
+    separated = _package(context, ("1", "10000*z**2 + 1", "0"))
+    assert separated.bounds(1., 1., radius, z_crit=1.).certified
+
+
+def test_interior_gap_minimum_blocks_certification_despite_winning_at_endpoints(context):
+    pkg = _package(context, ("(z - .75)**2 - .01", "0", "-2"))
+    # D = 1. The center and both endpoints win, but g = 4/3 loses.
+    assert [pkg.action(1 / g) for g in (1., 2., 3., 4/3)] == [0, 0, 0, 1]
+    result = pkg.bounds(.5, 2., 1., z_crit=1.)
+    assert 2 * result.uncertainty_bound == pytest.approx(.25**2)
+    assert not result.certified
 
 
 def test_interior_derivative_extrema_and_intervals_crossing_zero(context):
@@ -268,6 +377,16 @@ def test_interior_derivative_extrema_and_intervals_crossing_zero(context):
     assert not pkg.bounds(.4, .2, .5).certified
 
 
+def _pending_certificate(task, estimate):
+    deps = task.dependencies
+    return runner.DecisionMarginCertificate(
+        cert_id="first", action_id="0", margin=0., dependencies=deps,
+        uncertainty_bound=0., sensitivity_by_dep=dict.fromkeys(deps, 0.), second_order_coeff=0.,
+        expected_regret=task.priority_gain(estimate), revalidation_cost=4.,
+        posterior_ids={d: f"{d}/1" for d in deps}, status="NEEDS_RECERTIFICATION",
+    )
+
+
 def test_restoring_eligibility_and_renewal_with_overlapping_versions(context):
     package = _package(context, ("z", ".25", "-z"))
     task = runner.Task(("inst_0", "Fam_A"), package, .8, {})
@@ -277,12 +396,7 @@ def test_restoring_eligibility_and_renewal_with_overlapping_versions(context):
     # A positive improvement of .8 - .25 occurs exactly on 0 < g < .8/.25.
     dist = NormalDist(1., .5)
     assert task.priority_gain(estimate) == pytest.approx(.55 * (dist.cdf(3.2) - dist.cdf(0.)))
-    pending = runner.DecisionMarginCertificate(
-        cert_id="first", action_id="0", margin=0., dependencies=deps,
-        uncertainty_bound=0., sensitivity_by_dep=dict.fromkeys(deps, 0.), second_order_coeff=0.,
-        expected_regret=task.priority_gain(estimate), revalidation_cost=4.,
-        posterior_ids={d: f"{d}/1" for d in deps}, status="NEEDS_RECERTIFICATION",
-    )
+    pending = _pending_certificate(task, estimate)
     task.certificate = task.reconstruct(pending, replace(estimate, variance=.05**2))
     assert task.certificate.status == "CERTIFIED"
     ids = {d: f"{d}/2" for d in deps}
@@ -290,6 +404,73 @@ def test_restoring_eligibility_and_renewal_with_overlapping_versions(context):
     assert task.certificate.posterior_ids == ids
     assert task.certificate.margin > 2 * task.certificate.uncertainty_bound
     assert not task.renew(estimate, ids)
+
+
+def test_renewal_tracks_each_rival_as_uncertainty_rises_within_anchor(context):
+    pkg = _package(context, ("z", "z - .03125", ".25"))
+    task = runner.Task(("inst_0", "Fam_A"), pkg, 1., {})
+
+    def estimate(radius):
+        return runner.Estimate(2., (radius / runner.Z_CRIT)**2, .5)
+
+    # On [1, 3] the first gap is constant, the second has margin .25 and L = 1.
+    initial = estimate(1.)
+    task.certificate = task.reconstruct(_pending_certificate(task, initial), initial)
+    assert task.certificate.status == "CERTIFIED"
+    assert task.certificate.margin == .03125
+    ids = {d: f"{d}/2" for d in task.dependencies}
+    assert task.renew(estimate(.125), ids)
+    assert (task.certificate.margin, task.certificate.uncertainty_bound) == (.03125, 0.)
+    assert task.renew(estimate(.234375), ids)
+    assert (task.certificate.margin, task.certificate.uncertainty_bound) == (.25, .234375 / 2)
+    assert not task.renew(estimate(.25), ids)  # P0-14 requires strict positive slack.
+
+
+@pytest.mark.parametrize("degree,sign", product((1, 2), (-1, 1)))
+def test_certified_and_renewed_actions_hold_on_101_point_slope_grid(context, degree, sign):
+    rng = Random(28 + degree)
+    public = runner._features("Fam_A", .5)
+    contracts = [("10000*z", "public.span", "-10000*z") if degree == 1 else
+                 ("10000*z**2 - 9999*z", "public.span", "-9999*z**2 + 10000*z")]
+    for _ in range(5):
+        contracts.append(tuple(" + ".join(f"{rng.uniform(-5, 5)}{term}"
+                                           for term in ("", "*z", "*z**2")[:degree+1])
+                               for _ in range(3)))
+
+    def audit(task, estimate, action):
+        radius = runner.Z_CRIT * math.sqrt(estimate.variance)
+        for i in range(101):
+            g = estimate.slope + radius * ((i - 50) / 50)
+            assert task.package.action(task.signal / g, public) == action
+
+    certified = renewed = 0
+    for scores in contracts:
+        pkg = _package(context, scores)
+        for z, fraction in product((-1.5, -.01, .35, 2.), (.02, .4, .99)):
+            slope = sign * rng.uniform(.3, 3.)
+            se = fraction * abs(slope) / runner.Z_CRIT
+            estimate = runner.Estimate(slope, se**2, .5)
+            task = runner.Task(("inst_0", "Fam_A"), pkg, z*slope, public)
+            bounds = pkg.bounds(z, slope, se, public, z_crit=runner.Z_CRIT)
+            worst = min(bounds.rivals, key=lambda r: r.margin - 2 * r.uncertainty_bound)
+            assert (bounds.margin, bounds.uncertainty_bound) == (worst.margin, worst.uncertainty_bound)
+            assert bounds.certified == all(r.margin > 2 * r.uncertainty_bound for r in bounds.rivals)
+            assert bounds.certified == (bounds.margin > 2 * bounds.uncertainty_bound)
+            if not bounds.certified:
+                continue
+            audit(task, estimate, bounds.action)
+            certified += 1
+            task.certificate = task.reconstruct(_pending_certificate(task, estimate), estimate)
+            assert task.certificate.status == "CERTIFIED"
+            # Vary D and transport the new slope interval back into the anchor.
+            scale = rng.choice((.5, -1., 2.))
+            task.signal /= scale
+            fresh = runner.Estimate((slope + .2*se) / scale, (.25*se / scale)**2, .5)
+            if task.renew(fresh, {d: f"{d}/2" for d in task.dependencies}):
+                assert int(task.certificate.action_id) == bounds.action
+                audit(task, fresh, bounds.action)
+                renewed += 1
+    assert certified >= renewed > 0
 
 
 @pytest.mark.parametrize("arm", ("F_01_inc_margin", "G_11"))
@@ -839,28 +1020,28 @@ def test_conditional_revision_is_one_shot_and_cannot_cross_arms_or_histories(con
         assert book.physical_attempts == book.billed_attempts == 2
 
 
-@pytest.mark.parametrize("index,original,revision,passive,credited", (
-    # At t=17 root 22 moves from a span-1 source to six span-.5 decisions.
-    (22, ("2", "0", ".5"), ("1-public.span", "0", "public.span-.5"), 2, False),
-    (22, ("2", "0", ".5"), (".125", "0", ".5"), 2, True),
-    # Root 2 uses passive fallback on several deferred decisions.
-    (2, ("1.5+.125*z-.75*z*z", "0", ".5"), (".5", "0", "1.5+.125*z-.75*z*z"), 0, False),
-    # A tie at z=-1 is not a deployable argmax in either policy.
-    (2, ("1.5+.125*z-.875*z*z", "0", ".5"), (".5", "0", "1.5+.125*z-.875*z*z"), 2, True),
+@pytest.mark.parametrize("revision,passive,credited", (
+    # Reversing at just one of the two spans is insufficient.
+    ((".25-z", ".58", ".25+z+public.span-.5"), 2, False),
+    ((".25-z", ".58", ".25+z+public.span-1"), 2, False),
+    # The last visit's decoded interval includes the crossing at z = -.33.
+    ((".25-z", ".58", ".25+z"), 0, False),
+    ((".25-z", ".58", ".25+z"), 2, True),
 ))
 def test_track_b_policy_installation_across_spans_and_passive_fallback(
-    tmp_path, monkeypatch, index, original, revision, passive, credited,
+    tmp_path, monkeypatch, revision, passive, credited,
 ):
-    root = runner.ROOTS[index]
+    root = runner.ROOTS[5]
     world = runner.world_for(root, "unannounced")
-    assert world.target == "Fam_C" and world.kind == "policy"
+    assert world.target == "Fam_B" and world.kind == "policy"
     warm = runner.warmup(world, root)
+    original = (".25+z", ".58", ".25-z")
 
     def synthetic(prompt):
         _assert_public_prompt(prompt)
         public = json.loads(prompt)
         scores, fallback = ("0", "1", "0"), 1
-        if public["family_id"] == "Fam_C":
+        if public["family_id"] == "Fam_B":
             scores, fallback = ((revision, passive) if "revision_context" in public else (original, 0))
         return dict(compiler.mock_m2d_proposal(prompt), policy=dict(zip(compiler.ACTIONS, scores)),
                     passive_action=fallback)
@@ -874,21 +1055,22 @@ def test_track_b_policy_installation_across_spans_and_passive_fallback(
         for t in range(runner.WARMUP, runner.T):
             replay.step(t)
         row = replay.finish()
-        assert slot.trigger[0] == 17 and book.physical_attempts == 4
-        evidence = json.loads(slot.trigger[1])["revision_context"]
+        trigger, prompt = slot.trigger
+        assert trigger == 28 and book.physical_attempts == 4
+        evidence = json.loads(prompt)["revision_context"]
         assert set(evidence) == {"residual_z", "envelope_violation", "observed_recent_transitions"}
         recent = evidence["observed_recent_transitions"]
-        assert recent[-1][0] == 17
+        assert recent[-1][0] == trigger
+        assert {view["span"] for _, _, view, _, _ in recent} == {.5, 1.}
         for t, command, view, reward, z in recent:
-            assert runner.WARMUP <= t <= 17 and world.cells[t][1] == "Fam_C"
+            assert runner.WARMUP <= t <= trigger and world.cells[t][1] == "Fam_B"
             assert (command, reward) == (replay.actions[t], replay.rewards[t])
             assert view["span"] == root.span(world.cells[t]) and math.isfinite(z)
-        if index == 22:
-            commands = [replay.actions[t] for t in range(18, runner.T) if world.cells[t][1] == "Fam_C"]
-            assert commands == [2 if credited else 0] * 6
+        assert replay.actions[-1] == passive
+        assert replay.verify.tasks[world.cells[-1]].certificate.status == "REVOKED"
         assert row["successful_installation"] is credited
         assert row["valid_installations"] == int(credited)
-        assert row["recovery_lag"] == (18 - world.onset if credited else None)
+        assert row["recovery_lag"] == (trigger + 1 - world.onset if credited else None)
 
 
 def test_policy_installation_checks_open_intervals_and_decoded_support(context):
@@ -914,6 +1096,140 @@ def test_policy_installation_checks_open_intervals_and_decoded_support(context):
     assert not installed(".1", "z*z-2", "z")
 
 
+def _synthetic_replay(arm, scores):
+    root = runner.ROOTS[0]
+    world = runner.world_for(root, "clean")
+    warm = runner.warmup(world, root)
+    proposals = {}
+    for f, ctx in warm.contexts.items():
+        proposal = dict(_proposal(ctx), policy=dict(zip(compiler.ACTIONS, scores)), passive_action=1)
+        package = compiler.compile_m2d_proposal(proposal, ctx)
+        receipt = journal.Receipt(f, "A", MODELS[0], "mock", "digest", "start", status="ok")
+        proposals[f] = runner.Proposal(receipt, package, None)
+    return runner.Replay(runner.Tape(root, world), warm, proposals, arm, runner.OPS, None, True)
+
+
+@pytest.mark.parametrize("arm", [arm for arm in runner.TRACK_A if runner.rights(arm).monitor != "none"])
+def test_public_cusums_keep_neutral_evidence_and_require_two_supporting_rounds(arm):
+    replay = _synthetic_replay(arm, ("z", ".5", "-z"))
+    cell = instrument, family = replay.schedule[runner.WARMUP]
+    ctx = replay.warm.contexts[family]
+    pkg = replay.packages[family]
+    rows = list(ctx.historical_source_evidence)
+    rows.extend((a, r, z) for _, a, _, r, z in ctx.source_evidence_summary)
+    errors = [(r - pkg.scores(z)[a])**2 for a, r, z in rows]
+    sd = max(.15, min(1., 1.2 * math.sqrt(sum(errors) / 22)))
+    assert replay.sigma_r[family] == pytest.approx(sd)
+    assert len(replay.planner.profiles[family, 1.][1]) == len(rows) == 22
+    if replay.monitor:
+        assert replay.monitor.wrong_command_loss(family) == pytest.approx(sum(2*abs(z) for _, _, z in rows)/22)
+    scores = (1., .5, -1.)
+    assert replay.observe(cell, scores, 0, -10.) == (4., False)
+    assert replay.cusum_inst[instrument] == replay.cusum_fam[family] == 3.5
+    assert replay.observe(cell, scores, 1, .5) == (0., False)
+    assert replay.policy_llr[family] == 4. and replay.policy_hits[family] == 1
+    residual, supported = replay.observe(cell, scores, 0, -1.)
+    assert residual == pytest.approx(min(4., 2 / sd)) and supported
+    assert replay.policy_hits[family] == 2
+    for _ in range(5):
+        replay.observe(cell, scores, 0, 2.)
+    assert replay.policy_llr[family] == replay.policy_hits[family] == 0
+
+
+def test_evsi_uses_accumulated_public_evidence_only_after_reward(monkeypatch):
+    replay = _synthetic_replay("G_11", ("z", ".5", "-z"))
+    t = runner.WARMUP
+    cell = instrument, family = replay.schedule[t]
+    replay.sigma_r[family] = .5
+    # Each observed return supplies one nat of evidence. Two hits alone
+    # are insufficient, and the early check cannot use a return.
+    scores = (1., .5, 0.)
+    for n in (1, 2, 3):
+        residual, supported = replay.observe(cell, scores, 0, .25)
+        assert residual == 1.5 and supported == (n == 3)
+        assert replay.policy_llr[family] == replay.policy_hits[family] == n
+    replay.cusum_inst[instrument] = 4.
+    updates = []
+    monkeypatch.setattr(replay.monitor, "update", lambda *args, **kwargs: updates.append((args, kwargs)))
+    monkeypatch.setattr(replay.monitor, "offer", lambda *args: None)
+    replay.diagnose(t, cell, False, early=True)
+    assert not updates
+    replay.diagnose(t, cell, False, residual, supported, raw=(1., 0.), action=0, reward=.25,
+                    public=runner._features(family, 1.))
+    assert updates == [((cell, 1.5, 3., False, False), {"cusum": (4., 3.)})]
+    assert replay.diagnostics == 0 and not replay.repairs
+
+
+def test_public_residual_scale_floor_cap_and_missing_data(context):
+    package = _package(context, ("public.span", "0", "0"))
+    empty = replace(context, historical_source_evidence=(), source_evidence_summary=())
+    assert runner._residual_scale(package, empty) == pytest.approx(.48)
+    for reward, expected in ((1., .15), (.75, .3), (3., 1.)):
+        bench = replace(empty, historical_source_evidence=((0, reward, .2),))
+        assert runner._residual_scale(package, bench) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("fresh_slope,expected", ((1.2, None), (1., "policy"), (-1., "calibration")))
+def test_diagnosis_requires_persistence_after_fresh_decoding(fresh_slope, expected):
+    replay = _synthetic_replay("M4", ("40*z-18", "-1", "0"))
+    t = runner.WARMUP
+    cell = instrument, family = replay.schedule[t]
+    span = replay.spans[cell]
+    replay.state.mu[runner.INDEX[cell]] = 1.
+    replay.tape.reference = lambda *args: runner.Estimate(
+        fresh_slope, runner.reference_variance(replay.sigma, span), span)
+    public = runner._features(family, span)
+    raw = (.5, 0.)
+    scores = replay.packages[family].scores(.5, public)
+    for k in range(2):
+        residual, supported = replay.observe(cell, scores, 0, 0.)
+        assert supported == bool(k)
+        replay.diagnose(t, cell, False, residual, supported, raw=raw, action=0, reward=0., public=public)
+        if not k:
+            assert not replay.repairs and not replay.polarity[family]
+    assert replay.diagnostics == 1
+    assert [repair[3] for repair in replay.repairs] == ([expected] if expected else [])
+    assert replay.polarity[family] == (expected == "policy")
+    assert replay.policy_llr[family] == replay.policy_hits[family] == 0
+    if expected:
+        assert replay.cusum_fam[family] == 0
+    if expected == "calibration":
+        assert replay.cusum_inst[instrument] == 0
+
+
+@pytest.mark.parametrize("arm", ("M0", "M4", "G_11"))
+def test_planned_reference_is_checked_before_pooling_even_if_channels_are_skipped(arm):
+    replay = _synthetic_replay(arm, ("0", "2", "1"))
+    t = runner.WARMUP
+    cell = replay.schedule[t]
+    old = replay.state.get(cell, 1.)
+    fresh = runner.Estimate(-old.slope, runner.reference_variance(replay.sigma, 1.), 1.)
+    replay.tape.reference = lambda *args: fresh
+    replay.step(t)
+    assert replay.channel_pairs == 0
+    if arm == "M0":
+        assert replay.diagnostics == 0 and replay.calibrations == 1
+        assert not replay.repairs
+    else:
+        assert replay.diagnostics == 1 and replay.calibrations == 2
+        assert replay.repairs == [(t, t+1, cell, "calibration", fresh)]
+        assert replay.state.get(cell, 1.).slope == pytest.approx(fresh.slope)
+
+
+@pytest.mark.parametrize("arm", [a for a in runner.TRACK_A if runner.rights(a).planner != "passive"
+                                  and a != runner.ORACLE])
+def test_channel_acquisition_requires_positive_public_value(arm):
+    for scores, expected in ((("0", "1", "0"), 0), (("2*z", ".2", "-2*z"), 1)):
+        replay = _synthetic_replay(arm, scores)
+        replay.step(runner.WARMUP)
+        row = replay.finish()
+        assert row["channel_pairs"] == replay.tape.channels.cache_info().misses == expected
+        assert row["N_read"] == 4 * runner.WARMUP + 2 * (row["reference_pairs"] + expected)
+        if not expected:
+            assert row["actions"][-1] == 1
+            assert row["reference_pairs"] == 1 and not row["pre_action_checks"]
+
+
 def test_matched_rights_and_ablations():
     evsi, early = runner.rights("EVSI"), runner.rights("M4_early")
     assert evsi.early and early.early and not runner.rights("M4").early
@@ -924,6 +1240,70 @@ def test_matched_rights_and_ablations():
         assert rights.margin and rights.priority and rights.early and rights.planner == "crossed"
     ablated = runner.rights("G_11_no_margin")
     assert not ablated.margin and not ablated.priority
+
+
+def _single_sample_planner(context, package, z):
+    source = replace(context, source_evidence_summary=(), historical_source_evidence=((0, 0., z),))
+    spans = dict.fromkeys(runner.CELLS, .5)
+    return runner.Planner({"Fam_A": source}, spans, .06, {"Fam_A": package})
+
+
+@pytest.mark.parametrize("mean", (-1., 1.))
+def test_planner_integrates_certified_tails_and_stops_below_read_cost(context, mean):
+    pkg = _package(context, ("z", ".25", "-z"))
+    z = .35
+    planner = _single_sample_planner(context, pkg, z)
+    j = runner.INDEX["inst_0", "Fam_A"]
+    cuts, actions = pkg.intervals()
+    gains = [pkg.scores(z)[a] - pkg.scores(z)[pkg.passive_action] for a in actions]
+    baseline = runner.normal_split(z, math.sqrt(2)*planner.sigma, cuts, gains) - .06
+    assert planner.value(j, mean, 0.) == pytest.approx(baseline)
+    values = []
+    for se in (0., .04, .08, .12, .15, .20):
+        # A non-passive action survives iff |decoded| exceeds the outer band edge.
+        edge = .25 * (1 + runner.Z_CRIT * se)
+        dist = NormalDist(z, math.sqrt(z*z*se**2 + 2*planner.sigma**2))
+        gain = .1 * (1 - dist.cdf(edge)) - .6 * dist.cdf(-edge)
+        values.append(planner.value(j, mean, se**2))
+        assert values[-1] == pytest.approx(max(0., gain - .06))
+    assert all(a > b for a, b in zip(values, values[1:]))
+    assert values[-1] == 0.
+
+    # Even a constant winner worth .94 net must pass the slope guards.
+    constant = _single_sample_planner(context, _package(context, ("1", "0", "-1")), z)
+    assert constant.value(j, mean, 0.) == pytest.approx(.94)
+    assert constant.value(j, .05 * mean, 0.) == 0.
+    assert constant.value(j, mean, (1 / runner.Z_CRIT)**2) == 0.
+    assert constant.value(j, mean, 1.) == 0.
+
+
+@pytest.mark.parametrize("z", (-.5, .5))
+def test_planner_prices_winning_tangency_but_ignores_losing_crossings(context, z):
+    pkg = _package(context, ("1", "0", f"1 - 100*(z - {z})**2"))
+    assert pkg.intervals() == ((), (0,))
+    planner = _single_sample_planner(context, pkg, z)
+    j = runner.INDEX["inst_0", "Fam_A"]
+    # Only the tie at z blocks the winner. The other two roots tie the losers.
+    se = .1
+    dist = NormalDist(z, math.sqrt(z*z*se**2 + 2*planner.sigma**2))
+    width = abs(z) * runner.Z_CRIT * se
+    band_mass = dist.cdf(z + width) - dist.cdf(z - width)
+    assert planner.value(j, 1., se**2) == pytest.approx(1 - band_mass - .06)
+
+
+def test_planner_integrates_crossing_beyond_the_public_input_limit(context):
+    pkg = _package(context, ("11", "0", "1e-8*z"))
+    z, se = compiler.NUMBER_LIMIT, .3
+    planner = _single_sample_planner(context, pkg, z)
+    # The forecast has Gaussian tails even when the observation is bounded.
+    crossing = 1.1e9
+    with pytest.raises(ValueError):
+        pkg.bounds(crossing, 1., se)
+    dist = NormalDist(z, math.sqrt(z*z*se**2 + 2*planner.sigma**2))
+    left = dist.cdf(crossing * (1 - runner.Z_CRIT * se))
+    right = 1 - dist.cdf(crossing * (1 + runner.Z_CRIT * se))
+    j = runner.INDEX["inst_0", "Fam_A"]
+    assert planner.value(j, 1., se**2) == pytest.approx(11*left + 10*right - .06)
 
 
 def test_threshold_split_integration_and_incremental_gls_agree_with_closed_forms(context):
@@ -1097,8 +1477,10 @@ def _check_replay_rows(rows, track, roots):
             group = {r["arm"]: r for r in rows if r["root"] == root.index and r["fork"] == fork
                      and r["model"] == model and r["budget"] == budget}
             assert set(group) == arms
-            if track == "A":
-                assert group["EVSI"]["pre_action_checks"] == group["M4_early"]["pre_action_checks"]
+            for arm, row in group.items():
+                checks = row["pre_action_checks"]
+                assert len(checks) == (row["channel_pairs"] if runner.rights(arm, track).early else 0)
+                assert checks == sorted(set(checks))
     assert len(rows) == expected
     owners = {}
     for r in rows:
@@ -1114,8 +1496,12 @@ def _check_replay_rows(rows, track, roots):
             assert owners.setdefault(request, owner) == owner
         if r["budget"] is not None:
             assert r["max_ops"] <= 15 and r["verification_ops"] <= 15 * 36
-        pairs = 0 if r["arm"] in ("F_00_inc", "H_10") else 36 - runner.WARMUP
-        assert r["N_read"] == 4 * runner.WARMUP + 2 * (r["reference_pairs"] + pairs)
+        assert 0 <= r["channel_pairs"] <= 36 - runner.WARMUP
+        if r["arm"] in ("F_00_inc", "H_10"):
+            assert r["channel_pairs"] == 0
+        if r["arm"] == runner.ORACLE:
+            assert r["channel_pairs"] == 36 - runner.WARMUP
+        assert r["N_read"] == 4 * runner.WARMUP + 2 * (r["reference_pairs"] + r["channel_pairs"])
         assert r["C"] == pytest.approx(.2 * r["N_LLM"] + .03 * r["N_read"])
         assert r["G"] == pytest.approx(r["U"] - r["C"])
         assert r["C_tok"] == 0 and r["cpu_sec"] >= 0 and r["wall_sec"] >= 0
