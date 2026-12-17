@@ -229,16 +229,54 @@ def test_c_adverse_missing_targets_preclude_persistence_superiority():
 def test_c_end_of_life_and_observed_endpoint_provenance():
     records = _cells(15)
     ref = records["35C01"].capacities[1]
-    records["35C01"].capacities[31] = 0.80 * ref
+    records["35C01"].capacities[31] = 0.79 * ref
     del records["25C05"].spectra[30]
     result = c.run_track_c(records)
     observed = result["cells"]["35C01"]
     assert observed["early_end_of_life"] and observed["first_eol_cycle"] == 31
     assert not observed["truncated"] and observed["last_even_cycle"] == 30
     short = result["cell_provenance"]["25C05"]
-    assert short["truncated"] and short["first_eol_cycle"] is None
-    assert short["last_even_cycle"] == 28 and short["scheduled_last_even_cycle"] == 30
+    assert (
+        short["truncated"] and short["first_eol_cycle"] is None and not short["early_end_of_life"]
+    )
+    assert short["observed_last_even_cycle"] == 28 and short["last_even_cycle"] == 30
     assert not result["cell_provenance"]["25C01"]["early_end_of_life"]
+
+
+def test_c_registered_endpoint_keeps_missing_suffix_and_explicit_eol():
+    cell = "35C01"
+    records = _cells(10)
+    spectra = records[cell].spectra
+    rising = {t: 100 + t for t in range(1, 22, 2)}
+    layout = {"last_even_cycle": 30, "early_end_of_life": False}
+    metadata = {"cycle_ids_reset": True, "cells": {cell: layout}}
+    records[cell] = c._scheduled_record(cell, spectra, rising, metadata)
+    result = c.run_track_c(records)
+    info = result["cell_provenance"][cell]
+    assert info["schedule_source"] == info["eol_source"] == "registered"
+    assert info["last_even_cycle"] == 30 and info["observed_last_even_cycle"] == 20
+    assert info["truncated"] and info["early_end_of_life"] is False
+    assert len(_rows(result)) == 15 and all(row["y"] is None for row in _rows(result)[10:])
+    assert s.audit_native_replay(result["native_events"])["passed"]
+    layout["early_end_of_life"] = True
+    assert c._scheduled_record(cell, spectra, rising, metadata).early_end_of_life is True
+    metadata["scheduled_last_even_cycle"] = {cell: 20}
+    with pytest.raises(ValueError, match="conflicting scheduled ends"):
+        c._scheduled_record(cell, spectra, rising, metadata)
+
+
+@pytest.mark.parametrize("final,early", [(79, True), (80, False), (101, False)])
+def test_c_observed_span_uses_only_strict_final_retention(final, early):
+    eis, cap, md = _tables()
+    layout = md["cells"]["25C01"]
+    del layout["last_even_cycle"], layout["early_end_of_life"]
+    cap[layout["capacity_member"]] = f"t\tQ\n1\t100\n3\t70\n5\t{final}\n".encode()
+    record = c.parse_cambridge_records(eis, cap, md)["cell_records"]["25C01"]
+    info = c.cell_provenance(record)
+    assert info["schedule_source"] == "observed_archive_span" and record.last_even_cycle == 4
+    assert info["truncated"] and info["first_eol_cycle"] == 3
+    assert info["final_retention"] == final / 100
+    assert record.early_end_of_life is info["early_end_of_life"] is early
 
 
 def test_c_retention_threshold_strict_and_errors_capped():
@@ -287,7 +325,7 @@ def test_c_pure_decoder_filename_order_and_unreset_conditioning():
     assert a == b and a["status"] == "ok"
     for i, cell in enumerate(CELLS):
         assert a["cell_records"][cell].capacities[1] == 100 + i
-        assert a["cell_records"][cell].early_end_of_life  # Q3 <= 80% of Q0
+        assert a["cell_records"][cell].early_end_of_life is False  # Explicit registration.
     for layout in md["cells"].values():
         layout["last_even_cycle"] = 32
     md["cycle_ids_reset"] = False
@@ -342,25 +380,32 @@ def test_c_loader_guard_order_without_invoking_loader():
 def test_s_native_replay_expiry_siblings_revised_receipts():
     key = {"scope": "session", "epoch": 0}
     w = [dict(key, event=op) for op in ("update", "read", "expire")]
-    light = [dict(key, event="update", before="defer", after="reject"), dict(key, event="forward")]
+    action = {"never": ["defer"], "always": ["reject"]}
+    body = dict(scope={"K": 1}, action=action)
+    panel = dict(scope="L2", epoch=0, receipt_id=hashlib.sha256(s._canonical(body)).hexdigest())
+    light = [
+        dict(panel, event="issue", action=action, commitment=body),
+        dict(panel, event="update", before="defer", after="reject", dwell=0),
+        dict(panel, event="forward"),
+    ]
     records = _cells(1)
     records["25C05"].spectra.clear()  # A missing pilot cannot install a correction.
     cap = [r for r in c.run_track_c(records)["native_events"] if r["scope"] == "25C05"]
-    result = s.audit_native_replay({"W": w, "L": light, "C": cap})
+    result = s.audit_native_replay({"W": w, "L": light, "C": cap}, expected_cells={"25C05"})
     assert result["passed"] and result["events_by_track"]["L"]["threshold_changes"] == 1
     assert result["scalar_updates"] == 2 and result["physical_solves_avoided"] == 0
     assert result["nonlinear_forward_calls"] == 1
     w.append(dict(key, event="read"))
-    light.append(dict(key, event="read", source_scope="sibling"))
-    light.append(dict(key, event="read", source_epoch=1))
+    light.append(dict(panel, event="read", source_scope="sibling"))
+    light.append(dict(panel, event="read", source_epoch=1))
     cap.append(dict(key, event="issue", receipt_id="one", action="reject"))
     cap.append(dict(key, event="predict", input_id="fresh", reused_prediction=True))
-    bad = s.audit_native_replay({"W": w, "L": light, "C": cap})
+    bad = s.audit_native_replay({"W": w, "L": light, "C": cap}, expected_cells={"25C05"})
     assert not bad["passed"] and bad["receipt_violations"] > 0
     assert bad["out_of_scope_reads"] == 3 and bad["stale_reads"] == 1
 
 
-@pytest.mark.parametrize("tamper", ["action", "correction", "omitted_issue", "short_tail"])
+@pytest.mark.parametrize("tamper", ["action", "correction", "omitted_issue", "short_tail", "cell"])
 def test_s_rejects_tampered_c_replay_without_external_digest(tamper):
     events = c.run_track_c(_cells(12))["native_events"]
     assert s.audit_native_replay(events)["passed"]
@@ -373,10 +418,35 @@ def test_s_rejects_tampered_c_replay_without_external_digest(tamper):
                 event["correction"] = 99
     elif tamper == "omitted_issue":
         events.remove(issues[1])
+    elif tamper == "cell":
+        events = [event for event in events if event["scope"] != "35C01"]
+        assert len(issues) == 96 and sum(event["event"] == "issue" for event in events) == 84
     else:
         events.remove(issues[-1])
     result = s.audit_native_replay(events)
     assert not result["passed"] and result["receipt_violations"]
+
+
+def test_s_l2_updates_must_reproduce_each_committed_dwell_once():
+    events = []
+    for i in range(96):
+        scope = dict(track="L", scope="L2", epoch=i)
+        actions = {"never": [0] * 4, "always": [0] * 4}
+        body = dict(index=i, scope={"K": 4}, action=actions)
+        rid = hashlib.sha256(s._canonical(body)).hexdigest()
+        events.append(dict(scope, event="issue", receipt_id=rid, commitment=body, action=actions))
+        for j in range(4):
+            events.append(dict(scope, event="update", receipt_id=rid, dwell=j, before=0, after=0))
+        events.append(dict(scope, event="expire"))
+    audit = s.audit_native_replay(events)
+    assert audit["passed"] and audit["events_by_track"]["L"]["threshold_changes"] == 0
+    assert audit["events_by_track"]["L"]["update"] == 384
+    for field in ("before", "after"):
+        forged = [dict(e, **{field: 1}) if e["event"] == "update" else e for e in events]
+        bad = s.audit_native_replay(forged)
+        assert not bad["passed"] and bad["receipt_violations"] == 384
+    assert not s.audit_native_replay([events[0], *events[2:]])["passed"]
+    assert not s.audit_native_replay([events[0], events[1], *events[1:]])["passed"]
 
 
 def _z(s0=0.03, r=0.18, tau=0.47, p=0.78):
@@ -604,6 +674,11 @@ def registration(tmp_path, monkeypatch):
     protocol.parent.mkdir(parents=True)
     protocol.write_text("synthetic protocol")
     receipt = tmp_path / "registration.json"
+    nodes = custody._synthetic_nodeids()
+    progress = ""
+    for name in custody._SUITES:
+        dots = "." * sum(node.startswith(f"tests/{name}::") for node in nodes)
+        progress += f"Hegel Machine/tests/{name} {dots[:20]}\n{dots[20:]}\n"
     fields = dict(
         protocol_path=protocol,
         authors=["test lead"],
@@ -611,9 +686,7 @@ def registration(tmp_path, monkeypatch):
         registry_id="synthetic",
         marquis2019_exposure="synthetic exposure declaration",
         synthetic_test_output=(
-            "collected 120 items\n"
-            + "".join(f"Hegel Machine/tests/{name} {'.' * 40}\n" for name in custody._SUITES)
-            + "=== 120 passed in 0.5s ===\n"
+            f"collected {len(nodes)} items\n{progress}=== {len(nodes)} passed in 0.5s ===\n"
         ),
         scoring_command=f'score --receipt "{receipt}" --output "{tmp_path / "confirmation.json"}"',
         cambridge_metadata=dict(
@@ -653,13 +726,14 @@ def test_registration_missing_incomplete_and_unsigned(registration, monkeypatch)
 def test_registration_rejects_partial_or_failed_transcripts(registration):
     path, root, fields = registration
     transcript = fields["synthetic_test_output"]
+    n = len(custody._synthetic_nodeids())
+    statuses = ("error", "failed", "skipped", "deselected", "xfailed", "xpassed")
     for invalid in (
         "1 passed",
-        "120 passed",
-        transcript.replace("120", "99"),
-        transcript.replace("120 passed", "119 passed"),
-        transcript.replace("120 passed", "120 passed, 1 error"),
-        transcript.replace("120 passed", "1 failed, 120 passed"),
+        f"{n} passed",
+        transcript.replace(f"collected {n}", "collected 99"),
+        transcript.replace(f"{n} passed", f"{n-1} passed"),
+        *(transcript.replace("passed", f"passed, 1 {status}") for status in statuses),
         *(transcript.replace(name, "other.py") for name in custody._SUITES),
     ):
         with pytest.raises(custody.CustodyViolationError, match="transcript"):
@@ -672,11 +746,13 @@ def test_registration_quiet_transcript_requires_command_and_complete_progress():
     command = "+ /bin/pytest -W error -p no:cacheprovider " + " ".join(
         f"'Hegel Machine/tests/{name}'" for name in custody._SUITES
     )
-    progress = f"{'.' * 72} [ 60%]\n{'.' * 48}     [100%]\n120 passed in 3.00s"
+    n = len(custody._synthetic_nodeids())
+    progress = f"{'.' * 72} [{7200 // n:3}%]\n{'.' * (n-72)}     [100%]\n{n} passed in 3.00s"
     custody._check_transcript(command + "\n" + progress)
     for invalid in (
         progress,
         command + "\n" + progress[1:],
+        command + "\n" + "." * 100 + " [100%]\n100 passed in 3.00s",
         command.replace("wl_synthetic", "cs_synthetic") + "\n" + progress,
     ):
         with pytest.raises(custody.CustodyViolationError, match="transcript"):

@@ -20,8 +20,10 @@ import re
 import shlex
 import subprocess
 import sys
+from collections import Counter
 from copy import deepcopy
 from datetime import datetime, timezone
+from functools import lru_cache
 from importlib.metadata import distributions
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -167,18 +169,71 @@ def _eth_ids(ids):
     return tuple(ids)
 
 
-def _quiet_invocation(log):
+def _synthetic_nodeids():
+    project = Path(__file__).resolve().parents[3]
+    suites = tuple((f"tests/{name}", _file_hash(project / "tests" / name)) for name in _SUITES)
+    return _collect_synthetic(project, suites)
+
+
+@lru_cache(maxsize=1)
+def _collect_synthetic(project, suites):
+    """Count parametrized items from this checkout. Invalidate on any suite edit."""
+    paths = [path for path, _digest in suites]
+    env = dict(
+        os.environ,
+        PYTHONPATH=os.pathsep.join(("src", "scripts")),
+        PYTHONDONTWRITEBYTECODE="1",
+        PYTEST_DISABLE_PLUGIN_AUTOLOAD="1",
+        PYTEST_ADDOPTS="",
+    )
+    env.pop("PYTEST_PLUGINS", None)
+    env.pop("HEGEL_DQ_REGISTRATION_KEY", None)
+    try:
+        listing = subprocess.check_output(
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "--collect-only",
+                "-q",
+                "-o",
+                "addopts=",
+                "-W",
+                "error",
+                "-p",
+                "no:cacheprovider",
+                "--color=no",
+                *paths,
+            ],
+            cwd=project,
+            env=env,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise CustodyViolationError("Cannot collect Phase 2 synthetic tests") from exc
+    nodes = tuple(line for line in listing.splitlines() if "::" in line)
+    _require(
+        {node.partition("::")[0] for node in nodes} == set(paths)
+        and re.findall(r"(?m)^(\d+) tests collected in ", listing) == [str(len(nodes))],
+        "Incomplete Phase 2 synthetic collection",
+    )
+    return nodes
+
+
+def _quiet_invocation(command):
     # pyproject.toml selects -q. Preserve the actual command (e.g. bash set -x)
     # immediately above the progress output, since quiet pytest omits filenames.
-    invocation = re.search(r"(?m)^([^\n]+)\n\.+ +\[ *\d+%\]$", log)
-    if not invocation or "[100%]" not in log:
-        return False
     try:
-        words = shlex.split(invocation[1])
+        words = shlex.split(command)
     except ValueError:
         return False
     return (
         len(words) >= 8
+        and all(
+            w == "+" or w.startswith(("PYTHONPATH=", "PYTHONDONTWRITEBYTECODE="))
+            for w in words[:-8]
+        )
         and Path(words[-8]).name == "pytest"
         and words[-7:-3] == ["-W", "error", "-p", "no:cacheprovider"]
         and set(words[-3:]) == {f"Hegel Machine/tests/{name}" for name in _SUITES}
@@ -186,30 +241,54 @@ def _quiet_invocation(log):
 
 
 def _check_transcript(transcript):
-    log = re.sub(r"\x1b\[[0-9;]*m", "", transcript).strip()
-    collected = re.findall(r"(?m)^collected (\d+) items\s*$", log)
-    totals = re.findall(r"\b(\d+) passed\b", log)
-    # In standard mode pytest wraps a suite's dots onto continuation lines.
-    progress = re.findall(r"(?m)^(?:(?:[^\n]*/)?(test_\w+\.py) +)?(\.+) *(?:\[ *\d+%\])?$", log)
-    verbose = re.findall(r"(?m)^(?:[^\n]*/)?(test_\w+\.py)::[^\n]+ PASSED\b", log)
-    suites = {name for name, _ in progress if name} | set(verbose)
-    passed = sum(len(dots) for _, dots in progress) + len(verbose)
+    message = "Missing successful synthetic test transcript for all three Phase 2 suites"
+    log = re.sub(r"\x1b\[[0-9;]*m", "", transcript).strip().replace("\r\n", "\n")
+    body, _, summary = log.rpartition("\n")
+    nodes = _synthetic_nodeids()
+    total = str(len(nodes))
     _require(
-        passed >= 100
-        and totals == [str(passed)]
-        and " passed" in log.splitlines()[-1]
+        re.findall(r"\b(\d+) passed\b", summary) == [total]
+        and not re.search(r"\b\d+ passed\b", body)
         and not re.search(
-            r"\b[1-9]\d* (failed|errors?|skipped|xfailed|xpassed|deselected)\b", log, re.I
-        )
-        and (
-            (collected == totals and suites == set(_SUITES))
-            or (not collected and not suites and _quiet_invocation(log))
+            r"\b[1-9]\d*\s+(failed|errors?|skipped|xfailed|xpassed|deselected)\b", log, re.I
         ),
-        "Missing successful synthetic test transcript for all three Phase 2 suites",
+        message,
     )
+    collected = list(re.finditer(r"(?m)^(?:collecting \.\.\. )?collected (\d+) items *$", body))
+    if collected:
+        _require(len(collected) == 1 and collected[0][1] == total, message)
+        progress = body[collected[0].end() :]
+    else:
+        command = re.search(r"(?m)^([^\n]+)\n(?=\.+ +\[ *\d+%\]$)", body)
+        _require(command and _quiet_invocation(command[1]) and body.endswith("[100%]"), message)
+        progress = body[command.end() :]
+
+    # Standard pytest wraps dots onto continuation lines within each suite.
+    counts, verbose = Counter(), Counter()
+    module = None
+    for line in progress.strip().splitlines():
+        item = re.sub(r" *\[ *\d+%\]$", "", line).removeprefix("Hegel Machine/")
+        if item.startswith("test_"):  # pytest launched inside tests/
+            item = f"tests/{item}"
+        if item.endswith(" PASSED"):
+            verbose[item.removesuffix(" PASSED")] += 1
+        else:
+            name, _, dots = item.rpartition(" ")
+            _require(re.fullmatch(r"\.+", dots), message)
+            module = name or module
+            counts[module] += len(dots)
+    if verbose:
+        _require(collected and not counts and verbose == Counter(nodes), message)
+    elif collected:
+        _require(counts == Counter(node.partition("::")[0] for node in nodes), message)
+    else:
+        _require(counts == {None: len(nodes)}, message)
 
 
 def _check_metadata(metadata):
+    # Track C imports the custody gates, so share its schedule validator lazily.
+    from .phase2_track_c import _CELLS, _registered_schedule
+
     _require(
         isinstance(metadata, dict)
         and isinstance(metadata.get("provenance"), str)
@@ -221,6 +300,29 @@ def _check_metadata(metadata):
         in ("terminal_discharge_capacity", "odd_cycle_discharge_capacity"),
         "Missing or invalid registered Cambridge chronology metadata",
     )
+    cells = metadata.get("cells", {})
+    endpoints = metadata.get("scheduled_last_even_cycle", {})
+    _require(
+        isinstance(cells, dict)
+        and isinstance(endpoints, dict)
+        and (cells.keys() | endpoints.keys()) <= set(_CELLS),
+        "Invalid registered Cambridge schedule",
+    )
+    members = {"eis_member", "capacity_member"}
+    for cell in cells.keys() | endpoints.keys():
+        layout = cells.get(cell, {})
+        _require(
+            isinstance(layout, dict)
+            and layout.keys() <= members | {"last_even_cycle", "early_end_of_life", "truncated"}
+            and all(
+                isinstance(layout[k], str) and layout[k].strip() for k in members & layout.keys()
+            ),
+            f"Invalid registered Cambridge cell metadata for {cell}",
+        )
+        try:
+            _registered_schedule(cell, metadata)
+        except ValueError as exc:
+            raise CustodyViolationError(f"Invalid registered Cambridge schedule: {exc}") from exc
 
 
 def _check_scoring_paths(command, receipt, output=None):

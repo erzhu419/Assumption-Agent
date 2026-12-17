@@ -105,7 +105,12 @@ def _record_digest(row):
     The timestamp is part of the measurement. Repeated readings at distinct
     sampling instants do not by themselves constitute duplicate observations.
     """
-    keys = _WIND_RECORD if _WIND_RECORD <= row.keys() else row.keys()
+    if _WIND_RECORD <= row.keys():
+        keys = _WIND_RECORD
+    elif {"timestamp", "red", "green", "blue", "ir_1", "current"} <= row.keys():
+        keys = (_LIGHT & row.keys()) | set(_fixed_light_columns(row))
+    else:
+        keys = row.keys()
     values = {}
     for key in sorted(keys):
         value = row[key]
@@ -224,13 +229,7 @@ def _eth_zip(blob, adapter, *, target=None, prior=None):
                 except _FORMAT_ERRORS as exc:
                     raise ValueError(f"{name}: {exc}") from exc
             if adapter is _impulses:
-                experiments.sort(
-                    key=lambda e: (
-                        wind._setting(e["impulses"][0]),
-                        e["impulses"][0]["start_timestamp"],
-                        e["content_sha256"],
-                    )
-                )
+                wind._order_experiments(experiments, infer_sessions=True)
         result = {"records": experiments[0]} if target else {"experiments": experiments}
         return dict(status="ok", audit=audit, **result)
     except _FORMAT_ERRORS as exc:
@@ -318,7 +317,7 @@ def _impulses(data, stem, log, checks):
     for start in range(0, len(rows), 50):
         block = rows[start : start + 50]
         where = f"rows {start}..{start + 49}"
-        sessions = {r.get("session_id", digest) for r in block}
+        sessions = {r.get("session_id") for r in block}
         settings = {wind._setting(r) for r in block}
         _check(len(sessions) == len(settings) == 1, f"{where}: session or setting change")
         hatch = [_number(r["hatch"], "hatch") for r in block]
@@ -383,10 +382,14 @@ _LIGHT = {
 }
 
 
+def _fixed_light_columns(row):
+    return [key for key in row if re.fullmatch(r"l_\d\d|camera|(?:t|diode)_vis_\d+", key)]
+
+
 def _light_rows(data, stem, log, checks):
     rows = _csv_rows(data, _LIGHT, log)
     checks.records(rows, data, wind_impulses=False)
-    fixed = [key for key in rows[0] if re.fullmatch(r"l_\d\d|camera|(?:t|diode)_vis_\d+", key)]
+    fixed = _fixed_light_columns(rows[0])
     log["fixed_columns"] = fixed
     records = []
     for row in rows:
@@ -409,6 +412,9 @@ def _light_rows(data, stem, log, checks):
         )
         for key in ("integration_time", "photodiode_size", "osr"):
             _check(record[key] > 0, f"non-positive {key}")
+        if "ir_max" in row:
+            record["ir_max"] = _number(row["ir_max"], "ir_max")
+            _check(record["ir_max"] > 0, "non-positive ir_max")
         for key in ("saturated", "adjudicated"):
             if key in row:
                 record[key] = light._flag(row[key])
@@ -461,10 +467,11 @@ def decode_eth_lt_walks_zip(zip_bytes, *, prior=None):
 def _biologic(stream, log, *, eis):
     """Read the header before interpreting any field. Keep multiword column names."""
     lines = io.TextIOWrapper(stream, encoding="utf-8-sig", newline="")
-    header = next(lines, "").strip()
+    header = next(lines, "").rstrip("\r\n")
     tabs = "\t" in header
+    trailing_tab = header.endswith("\t")
     if tabs:
-        fields = [" ".join(k.split()) for k in header.split("\t")]
+        fields = [" ".join(k.split()) for k in header.removesuffix("\t").split("\t")]
     else:
         fields = re.findall(r"cycle\s+number|half\s+cycle|Q\s+discharge/mA\.h|\S+", header)
         fields = [" ".join(k.split()) for k in fields]
@@ -489,7 +496,14 @@ def _biologic(stream, log, *, eis):
     _check(required <= columns, f"missing header {sorted(required - columns)} in {fields}")
     previous = -1
     for line, text in enumerate(lines, 2):
-        values = [v.strip() for v in text.rstrip().split("\t")] if tabs else text.split()
+        if tabs:
+            values = text.rstrip("\r\n").split("\t")
+            # Only an extra field matching the header's terminator is padding.
+            if trailing_tab and len(values) == len(fields) + 1 and not values[-1]:
+                values.pop()
+            values = [v.strip() for v in values]
+        else:
+            values = text.split()
         _check(
             len(values) == len(fields),
             f"line {line}: expected {len(fields)} fields, got {len(values)}",
@@ -578,13 +592,7 @@ def _pair_cell(cell, sweeps, discharge, log, metadata=None):
         and any(t + 1 in discharge for t in sweeps),
         f"ambiguous pairing: State V {list(sweeps)}, odd discharge {list(discharge)}",
     )
-    # Either stream may end first. A missing counterpart stays missing, and
-    # the observed EIS endpoint is logged separately from the scheduled end.
-    last = max(sweeps)
-    observed_end = max(last, max(discharge) - 1)
-    end = metadata.get("scheduled_last_even_cycle", {}).get(cell, observed_end)
-    record = capacity.CellRecord(sweeps, discharge, end, first, truncated=max(discharge) < last + 1)
-    capacity._check_schedule(cell, record)
+    record = capacity._scheduled_record(cell, sweeps, discharge, metadata)
     log.update(mapping="direct_even", **capacity.cell_provenance(record))
     return record
 
@@ -742,7 +750,8 @@ def _native_events(name, result):
 def _native_replay(tracks):
     events = {k: _native_events(k, tracks[k]) for k in ("W", "L1", "L2", "C")}
     audit = replay.audit_native_replay(
-        {"W": events["W"], "L": events["L1"] + events["L2"], "C": events["C"]}
+        {"W": events["W"], "L": events["L1"] + events["L2"], "C": events["C"]},
+        expected_cells=capacity.AMBIENT_CELLS + capacity.HOT_CELLS,
     )
     audit["missing_tracks"] = [k for k, rows in events.items() if not rows]
     if audit["missing_tracks"]:
@@ -807,16 +816,14 @@ def _register(receipt, protocol, synthetic_log, cambridge_metadata):
     custody._require(
         isinstance(chronology, dict)
         and chronology.keys()
-        <= {"provenance", "cycle_ids_reset", "discharge_definition", "scheduled_last_even_cycle"},
+        <= {
+            "provenance",
+            "cycle_ids_reset",
+            "discharge_definition",
+            "scheduled_last_even_cycle",
+            "cells",
+        },
         "Expected Cambridge chronology declaration",
-    )
-    ends = chronology.get("scheduled_last_even_cycle", {})
-    custody._require(
-        isinstance(ends, dict)
-        and all(
-            cell in _CELLS and type(t) is int and t > 0 and t % 2 == 0 for cell, t in ends.items()
-        ),
-        "Invalid registered Cambridge schedule",
     )
     receipt.parent.mkdir(parents=True, exist_ok=True)
     return custody.build_registration_receipt(
@@ -1085,6 +1092,8 @@ def _evaluate(token, staging):
 
 
 def _execute(receipt, output, staging):
+    for path in (output, Path(f"{output}.sha256")):
+        custody._require(not os.path.lexists(path), f"One-shot output already exists: {path}")
     token = custody.issue_custodian_token(
         receipt,
         _ROOT,
@@ -1141,7 +1150,7 @@ def main(argv=None):
         type=Path,
         help="Registration JSON with provenance, cycle_ids_reset (boolean), discharge_definition "
         "(terminal_discharge_capacity or odd_cycle_discharge_capacity) and optional "
-        "scheduled_last_even_cycle by cell",
+        "scheduled_last_even_cycle by cell or cells with last_even_cycle and/or early_end_of_life",
     )
     parser.add_argument("--output", type=Path)
     parser.add_argument(

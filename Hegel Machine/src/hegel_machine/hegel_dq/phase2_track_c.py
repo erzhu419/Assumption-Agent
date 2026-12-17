@@ -1,7 +1,7 @@
 """Phase 2 §6. Custodian-only State V decoding and data-free capacity replay.
 
-CellRecord is the boundary between the custodian and the evaluator. Its schedule
-comes from the protocol even when a visit or an entire suffix is missing.
+CellRecord is the boundary between the custodian and the evaluator. Registered
+endpoints survive missing suffixes. Otherwise the observed span is identified.
 Only the evaluator joins cell IDs, cycle IDs, predictions and adjudications.
 """
 
@@ -15,7 +15,7 @@ import math
 import zipfile
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -48,8 +48,8 @@ class Spectrum:
 class CellRecord:
     """Scheduled postconditioning cycle IDs, all capacities in a common unit.
 
-    A documented early stop or truncation supplements the observed 80% rule.
     The scheduled endpoint can exceed the final recorded State V sweep.
+    A registered end-of-life declaration takes precedence over final retention.
     """
 
     spectra: Mapping[int, Spectrum | None]
@@ -58,9 +58,12 @@ class CellRecord:
     first_odd_cycle: int = 1
     early_end_of_life: bool | None = None
     truncated: bool = False
+    schedule_source: str = "registered"
+    eol_source: str = field(init=False, default="registered")
 
     def __post_init__(self):
-        if self.early_end_of_life is None or self.early_end_of_life is False:
+        if self.early_end_of_life is None:
+            object.__setattr__(self, "eol_source", "final_retention")
             derived = cell_provenance(self)["early_end_of_life"]
             object.__setattr__(self, "early_end_of_life", derived)
 
@@ -75,13 +78,16 @@ def cell_provenance(record):
     ref = record.capacities.get(first)
     last = max((t for t, z in record.spectra.items() if z is not None), default=None)
     last_discharge = max((t for t, q in record.capacities.items() if q is not None), default=None)
-    eol = None
+    eol = final_retention = None
     if ref is not None and math.isfinite(ref) and ref > 0:
+        final = record.capacities.get(last_discharge)
+        if final is not None and math.isfinite(final) and final >= 0:
+            final_retention = float(final) / float(ref)
         eol = min(
             (
                 t
                 for t, q in record.capacities.items()
-                if t > first and q is not None and 0 <= q <= 0.8 * ref
+                if t > first and q is not None and 0 <= q and float(q) / float(ref) < 0.8
             ),
             default=None,
         )
@@ -94,13 +100,21 @@ def cell_provenance(record):
     )
     return {
         "first_odd_cycle": first,
-        "last_even_cycle": last,
+        "schedule_source": record.schedule_source,
+        "last_even_cycle": record.last_even_cycle,
+        "observed_last_even_cycle": last,
         "last_discharge_cycle": last_discharge,
         "scheduled_last_even_cycle": record.last_even_cycle,
         "first_eol_cycle": eol,
+        "final_retention": final_retention,
+        "eol_source": record.eol_source,
         "eol_retention_threshold": 0.8,
         "truncated": truncated,
-        "early_end_of_life": record.early_end_of_life is True or eol is not None or truncated,
+        "early_end_of_life": (
+            record.early_end_of_life
+            if record.eol_source == "registered"
+            else final_retention is not None and final_retention < 0.8
+        ),
     }
 
 
@@ -130,6 +144,39 @@ def _check_schedule(cell, record):
         ref is not None and math.isfinite(ref) and ref > 0, f"{cell}: missing/invalid Q0 cycle {q}"
     )
     return float(ref)
+
+
+def _registered_schedule(cell, metadata):
+    """Reconcile both accepted declarations before considering any observations."""
+    first = 1 if metadata["cycle_ids_reset"] else 31
+    layout = metadata.get("cells", {}).get(cell, {})
+    endpoints = metadata.get("scheduled_last_even_cycle", {})
+    _require(isinstance(layout, Mapping), f"{cell}: ambiguous cell metadata")
+    end = None
+    for fields, key in ((layout, "last_even_cycle"), (endpoints, cell)):
+        if key in fields:
+            t = fields[key]
+            _require(type(t) is int and t > first and t % 2 == 0, f"{cell}: bad scheduled end")
+            _require(end is None or t == end, f"{cell}: conflicting scheduled ends")
+            end = t
+    for key in ("early_end_of_life", "truncated"):
+        _require(key not in layout or type(layout[key]) is bool, f"{cell}: ambiguous {key}")
+    return end, layout.get("early_end_of_life"), layout.get("truncated", False)
+
+
+def _scheduled_record(cell, spectra, capacities, metadata):
+    end, early, truncated = _registered_schedule(cell, metadata)
+    first = 1 if metadata["cycle_ids_reset"] else 31
+    last_sweep = max(spectra, default=first - 1)
+    last_discharge = max(capacities, default=first)
+    source = "registered"
+    if end is None:
+        source = "observed_archive_span"
+        end = max(last_sweep, last_discharge - 1)
+    truncated = truncated or last_sweep < end or last_discharge < end + 1
+    record = CellRecord(spectra, capacities, end, first, early, truncated, source)
+    _check_schedule(cell, record)
+    return record
 
 
 def _layout(metadata):
@@ -213,7 +260,8 @@ def _number(value):
     return float(value) if value else math.nan
 
 
-def _decode_cell(eis_members, cap_members, md, layout):
+def _decode_cell(eis_members, cap_members, md, cell):
+    layout = md["cells"][cell]
     first = 1 if md["cycle_ids_reset"] else 31
     delimiter = md.get("delimiter", "\t")
     samples = defaultdict(list)
@@ -247,14 +295,7 @@ def _decode_cell(eis_members, cap_members, md, layout):
         else:
             _require(cycle not in capacities, f"{where}: duplicate discharge cycle {cycle}")
         capacities[cycle] = _number(row["discharge"])
-    return CellRecord(
-        spectra,
-        capacities,
-        layout["last_even_cycle"],
-        first,
-        layout.get("early_end_of_life"),
-        layout.get("truncated", False),
-    )
+    return _scheduled_record(cell, spectra, capacities, md)
 
 
 _SCHEMA_ERRORS = (ValueError, KeyError, TypeError, AttributeError, OverflowError, csv.Error)
@@ -267,17 +308,16 @@ def parse_cambridge_records(eis_members, cap_members, metadata):
     frequency_unit, impedance_unit, imaginary_sign, capacity_unit, delimiter
     (default tab), exact eis_columns (cycle/frequency/real/imaginary) and
     capacity_columns (cycle/discharge). Each cells[id] supplies eis_member,
-    capacity_member, last_even_cycle and optionally early_end_of_life. The registered
+    capacity_member and optionally last_even_cycle and early_end_of_life. The registered
     discharge_definition must specify odd_cycle_discharge_capacity (one row)
     or terminal_discharge_capacity (cumulative, requiring step/time columns
     and discharge_step). Never infer a discharge endpoint by taking a maximum.
     """
     try:
-        cells = _layout(metadata)
+        _layout(metadata)
         records = {}
         for cell in _CELLS:
-            records[cell] = _decode_cell(eis_members, cap_members, metadata, cells[cell])
-            _check_schedule(cell, records[cell])
+            records[cell] = _decode_cell(eis_members, cap_members, metadata, cell)
     except _SCHEMA_ERRORS as exc:
         return _unsupported(f"Cambridge schema: {exc}")
     return {"status": "ok", "cell_records": records, "diagnostics": []}
@@ -829,8 +869,9 @@ def run_track_c(cell_records: Mapping[str, CellRecord]):
                 cells[cell].update(info)
             if info["early_end_of_life"]:
                 diagnostics.append(
-                    f"{cell}: early end of life, first 80% cycle {info['first_eol_cycle']}, "
-                    f"last observed even cycle {info['last_even_cycle']}, "
+                    f"{cell}: early end of life ({info['eol_source']}), "
+                    f"first cycle below 80% {info['first_eol_cycle']}, "
+                    f"last observed even cycle {info['observed_last_even_cycle']}, "
                     f"truncated={info['truncated']}"
                 )
     except _SCHEMA_ERRORS + (np.linalg.LinAlgError,) as exc:

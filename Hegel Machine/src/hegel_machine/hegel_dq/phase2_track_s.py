@@ -161,7 +161,7 @@ def _valid_wind_sessions(events):
     return epoch is None and pending is None
 
 
-def audit_native_replay(events, *, expected_log_sha256=None):
+def audit_native_replay(events, *, expected_log_sha256=None, expected_cells=None):
     """Audit ordered W/L/C events or a mapping from track to its event list.
 
     Each event carries track, scope, epoch and event. An 'issue' must include
@@ -171,11 +171,15 @@ def audit_native_replay(events, *, expected_log_sha256=None):
     of the request. A receipt may also pin its action by issued_action.
     Use revision on updates and reads to distinguish supersessions within
     one epoch. Optional expected_log_sha256 binds a replay to its prior seal.
+    Track C defaults to all scored ambient and hot cells, even if a whole
+    trajectory is absent from the event stream.
     """
+    has_c = isinstance(events, Mapping) and "C" in events
     if isinstance(events, Mapping):
         events = (dict(row, track=track) for track, log in events.items() for row in log)
     receipts, active, epochs, inputs, revisions = {}, {}, {}, {}, {}
     wind, cells = [], defaultdict(list)
+    pending_dwells = {}
     invalid, expired = set(), set()
     totals = Counter()
     counts = {t: Counter() for t in "WLC"}
@@ -222,6 +226,11 @@ def audit_native_replay(events, *, expected_log_sha256=None):
                     or (track == "C" and (scope, epoch) != (payload["cell"], payload["block"]))
                 ):
                     fail("receipt_violations")
+                elif track == "L" and isinstance(action, Mapping) and "never" in action:
+                    # Only the sealed arm predictions define a panel's changes.
+                    pairs = zip(action["never"], action["always"], strict=True)
+                    for dwell, pair in enumerate(pairs):
+                        pending_dwells[rid, dwell] = pair
             except (KeyError, TypeError, ValueError):
                 fail("receipt_violations")
         elif op == "invalidate":
@@ -248,11 +257,23 @@ def audit_native_replay(events, *, expected_log_sha256=None):
             ):
                 fail("invalid_updates")
                 continue
+            if track == "L" and (
+                scope == "L2" or row["track"] == "L2" or "before" in row or "after" in row
+            ):
+                dwell = row.get("dwell")
+                pair = pending_dwells.pop((rid, dwell), None) if type(dwell) is int else None
+                if (
+                    pair is None
+                    or "before" not in row
+                    or "after" not in row
+                    or _canonical((row["before"], row["after"])) != _canonical(pair)
+                ):
+                    fail("receipt_violations")
+                    continue
+                counts[track]["threshold_changes"] += int(pair[0] != pair[1])
             active[identity] = (epoch, rid)
             revisions[key] = revision
             totals["scalar_updates"] += 1
-            if track == "L" and "before" in row and "after" in row:
-                counts[track]["threshold_changes"] += int(row["before"] != row["after"])
         elif op == "read":
             if cited != key or (not session and rid in receipts and receipts[rid][0] != key):
                 fail("out_of_scope_reads")
@@ -282,6 +303,17 @@ def audit_native_replay(events, *, expected_log_sha256=None):
         ):
             fail("receipt_violations")
 
+    if pending_dwells:
+        failures.append({"reason": "receipt_violations", "missing_dwells": len(pending_dwells)})
+        totals["receipt_violations"] += 1
+    if expected_cells is None and (has_c or cells):
+        from .phase2_track_c import AMBIENT_CELLS, HOT_CELLS
+
+        expected_cells = AMBIENT_CELLS + HOT_CELLS
+    if expected_cells is not None:
+        for cell in sorted(set(expected_cells).symmetric_difference(cells)):
+            failures.append({"reason": "receipt_violations", "scope": cell})
+            totals["receipt_violations"] += 1
     checks = [(_valid_wind_sessions, wind)]
     checks.extend((_valid_cell_events, records) for records in cells.values())
     for validator, log in checks:

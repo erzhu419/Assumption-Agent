@@ -136,6 +136,35 @@ def _csv_experiments(rows, seen_samples):
     return experiments
 
 
+def _order_experiments(experiments, *, infer_sessions=False):
+    """Order by start time, resolving equal starts solely from observed signals and setting."""
+    seen = set()
+
+    def key(experiment):
+        impulses = experiment["impulses"]
+        first = impulses[0]
+        start = float(first.get("start_timestamp", 0))
+        setting = _setting({**experiment, **first})
+        digest = sha256()
+        for impulse in impulses:
+            for channel in SIGNALS:
+                signal = np.asarray(impulse.get(channel), dtype="<f8")
+                digest.update(signal.size.to_bytes(4, "little"))
+                digest.update(signal.tobytes())
+        order = start, setting, digest.hexdigest()
+        if order in seen:
+            raise ValueError("Duplicate impulse observations leave experiment order ambiguous")
+        seen.add(order)
+        if infer_sessions and first.get("session_id") is None:
+            # A CSV without session metadata is an independent session.
+            session = sha256(repr(order).encode()).hexdigest()
+            for impulse in impulses:
+                impulse["session_id"] = session
+        return order
+
+    experiments.sort(key=key)
+
+
 def load_wind_tunnel_impulse_records(dataset_dir: str | Path) -> dict:
     """Read local, authorized custodian CSVs only, in file-independent order.
 
@@ -166,12 +195,7 @@ def load_wind_tunnel_impulse_records(dataset_dir: str | Path) -> dict:
         if not experiments or len({e["experiment_id"] for e in experiments}) != len(experiments):
             raise ValueError("No records or ambiguous experiment chronology")
 
-        def canonical(experiment):
-            impulses = experiment["impulses"]
-            digest = sha256("".join(r["content_sha256"] for r in impulses).encode())
-            return _setting(impulses[0]), impulses[0].get("start_timestamp", 0), digest.hexdigest()
-
-        experiments.sort(key=canonical)
+        _order_experiments(experiments)
         _check_provenance(experiments)
         return dict(status="ok", experiments=experiments)
     except (KeyError, ValueError, TypeError, OSError, csv.Error) as exc:
@@ -207,7 +231,7 @@ def _validate(impulse):
 
 def _check_provenance(experiments):
     """Reject duplicate impulses and overlapping physical-session intervals before splitting."""
-    seen, clocks = set(), defaultdict(list)
+    seen, clocks = set(), {}
     for experiment in experiments:
         for row in experiment["impulses"]:
             digest = row.get("content_sha256")
@@ -220,15 +244,18 @@ def _check_provenance(experiments):
                 if not isfinite(start) or not isfinite(end) or start > end:
                     raise ValueError("Invalid impulse time interval")
                 session = row.get("session_id", experiment.get("session_id"))
-                clocks[session].append((start, end))
-    for intervals in clocks.values():
-        intervals.sort()
-        if any(a[1] >= b[0] for a, b in zip(intervals, intervals[1:])):
-            raise ValueError("Overlapping timestamps within session")
+                if start <= clocks.get(session, -np.inf):
+                    raise ValueError(
+                        "Overlapping timestamps or nonchronological impulses within session"
+                    )
+                clocks[session] = end
 
 
 def _partition(experiments):
     experiments = list(experiments)
+    # Timestamp-free callers supply their own custodian order.
+    if all(e["impulses"] and "start_timestamp" in e["impulses"][0] for e in experiments):
+        _order_experiments(experiments)
     _check_provenance(experiments)
     parts = dict(fit=[], cal=[], test=[])
     audit = dict(tails=0, incomplete=0, experiments=[])
@@ -392,22 +419,17 @@ class _Calibration:
 
     def _nearest(self, x, omit=None):
         distances = np.sum((self.pilots - x) ** 2, axis=1)
-        n = min(50, len(distances) - int(omit is not None))
+        # §4 keeps original calibration order at the 50-pilot boundary.
+        order = np.argsort(distances, kind="stable")
         if omit is not None:
-            distances[omit] = np.inf
-        boundary = np.partition(distances, n - 1)[n - 1]
-        closer, tied = distances < boundary, distances == boundary
-        # Share the remaining slots uniformly among every boundary neighbor.
-        # This keeps the 50-neighbor mass even in leave-one-out calibration.
-        share = Fraction(n - int(closer.sum()), int(tied.sum()))
-
-        def average(values):
-            return (int(values[closer].sum()) + share * int(values[tied].sum())) / n
-
+            order = order[order != omit]
+        neighbors = order[:50]
+        skip, query = self.losses[neighbors].sum(axis=0)
+        denominator = len(neighbors) * MENU_SCALE
         return _Forecast(
-            average(self.losses[:, 0]) / MENU_SCALE,
-            average(self.losses[:, 1]) / MENU_SCALE,
-            float(average(self.changes)),
+            Fraction(int(skip), denominator),
+            Fraction(int(query), denominator),
+            float(self.changes[neighbors].mean()),
         )
 
     def forecast(self, x):

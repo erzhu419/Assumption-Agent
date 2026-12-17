@@ -507,7 +507,9 @@ def run_track_l1(dwells, *, independent_sessions=False):
         and r["actions"]["raw"] != DEFER
         and r["actions"]["gain"] != DEFER
     ]
-    negative_support = len(evaluated_low) >= 5
+    # Only a raw-correct low can become a gain-induced concealment.
+    raw_correct_low = [r for r in evaluated_low if r["actions"]["raw"] == 0]
+    negative_support = len(raw_correct_low) >= 5 and len(_groups(raw_correct_low, "setting")) >= 2
     high_support = len(high) >= 5 and len(_groups(high, "setting")) >= 2
     support = high_support and len(concealed) >= 5 and len(_groups(concealed, "setting")) >= 2
     contrasts = {}
@@ -581,6 +583,7 @@ def run_track_l1(dwells, *, independent_sessions=False):
         false_warning_rate=false_warning,
         support=support,
         evaluated_low=len(evaluated_low),
+        raw_correct_low=len(raw_correct_low),
         negative_support=negative_support,
         occurrence_falsified=negative_support and high_support and not concealed and not missing,
         guarded_contrasts=contrasts,

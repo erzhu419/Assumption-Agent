@@ -396,7 +396,7 @@ def test_w_exact_zero_gamma_cannot_pass():
     assert report["passed"] is False
 
 
-def test_w_tied_neighbors_include_every_boundary_point_and_exclude_omitted_pilot():
+def test_w_tied_neighbors_keep_first_50_in_calibration_order_and_exclude_omitted_pilot():
     rows = [
         dict(
             x0=np.array([0]),
@@ -409,11 +409,15 @@ def test_w_tied_neighbors_include_every_boundary_point_and_exclude_omitted_pilot
         for gain in [0] * 50 + [1] * 50
     ]
     scaler = common.Standardizer.fit([[0], [1]])
-    for ordered in (rows, rows[::-1]):
-        library = wind._Calibration(ordered, scaler)
-        assert library.forecast(np.array([0])).benefit == Fraction(1, 2)
-        omitted = next(i for i, row in enumerate(ordered) if row["D"])
-        assert library._nearest(library.pilots[0], omitted).benefit == Fraction(49, 99)
+    library = wind._Calibration(rows, scaler)
+    forecast = library.forecast(np.array([0]))
+    assert forecast.benefit == forecast.changes == 0 and not forecast.buy
+    assert library._nearest(library.pilots[0], omit=0).benefit == Fraction(1, 50)
+    assert library._nearest(library.pilots[0], omit=50).benefit == 0
+    reverse = wind._Calibration(rows[::-1], scaler)
+    forecast = reverse.forecast(np.array([0]))
+    assert forecast.benefit == forecast.changes == 1 and forecast.buy
+    assert reverse._nearest(reverse.pilots[0], omit=0).benefit == Fraction(49, 50)
 
 
 def test_w_missing_rpm_retains_fee_and_session_break_resets_reuse():
@@ -614,6 +618,10 @@ def test_w_csv_loader_custodian_boundaries_and_filename_order(monkeypatch):
     assert result["experiments"][0]["impulses"][0]["pressure_downwind"] == list(range(50))
     second = _csv_directory(monkeypatch, {"1.csv": other, "2.csv": rows})
     assert result == wind.load_wind_tunnel_impulse_records(second)
+    # Changing a command cannot resolve a tie between identical observations.
+    target_only = [dict(r, experiment_id="a", session_id="v", hatch=0) for r in rows]
+    files = _csv_directory(monkeypatch, {"1.csv": rows, "other.csv": target_only})
+    assert "order ambiguous" in wind.load_wind_tunnel_impulse_records(files)["reason"]
     duplicate = [dict(r, experiment_id="different", session_id="renamed") for r in rows]
     files = _csv_directory(monkeypatch, {"1.csv": rows, "other.csv": duplicate})
     assert "Duplicate impulse" in wind.load_wind_tunnel_impulse_records(files)["reason"]
@@ -631,6 +639,23 @@ def test_w_csv_loader_custodian_boundaries_and_filename_order(monkeypatch):
     for invalid in (no_boundary, rows[1:], [*rows[:-1], dict(rows[-1], hatch=10)]):
         directory = _csv_directory(monkeypatch, {"bad.csv": invalid})
         assert wind.load_wind_tunnel_impulse_records(directory)["status"] == "unsupported"
+
+
+def test_w_timestamped_experiments_keep_intervening_setting_even_if_unscored():
+    # Input experiment order A, A, B. Even a one-impulse B tail invalidates A.
+    source = _wind_experiments(4)
+    experiments = []
+    for name, i, start, n in [("first", 0, 0, 20), ("last", 0, 30, 20), ("middle", 1, 20, 1)]:
+        impulses = [
+            dict(row, start_timestamp=start + j, end_timestamp=start + j + 0.5)
+            for j, row in enumerate(source[i]["impulses"][:n])
+        ]
+        experiments.append(dict(source[i], session_id="S", experiment_id=name, impulses=impulses))
+    split, audit = wind._partition(experiments)
+    assert [row["experiment_id"] for row in audit["experiments"]] == ["first", "middle", "last"]
+    left, right = split["test"]
+    assert left.session == right.session and left.setting == right.setting
+    assert left.epoch != right.epoch
 
 
 def _light_dwells(step=3):
@@ -757,6 +782,39 @@ def test_l1_all_low_commands_defer_with_no_evaluated_negative_support():
     assert result["high_accepts"] == 54
     assert result["status"] == "insufficient_support"
     assert result["occurrence_falsified"] is False
+
+
+@pytest.mark.parametrize(
+    "settings,correct,sufficient",
+    [
+        ([1, 2, 1, 2, 1], 0, False),
+        ([1, 2, 1, 2, 1], 4, False),
+        ([1, 1, 1, 1, 1], 5, False),
+        ([1, 2, 1, 2, 1], 5, True),
+    ],
+)
+def test_l1_occurrence_requires_five_raw_correct_low_opportunities_across_settings(
+    settings, correct, sufficient
+):
+    rows = [dict(r, ir_1=r["red"]) for r in _light_dwells()]
+    for row in rows:
+        if row["red"] < 128 and (row["red"] // 3) % 5 in (3, 4):
+            row["ir_1"] = np.nan
+    # Five separately adjudicated repeats of the same held-out low command.
+    for index, setting in enumerate(settings):
+        rows.append(
+            dict(
+                rows[3],
+                session=f"repeat{index}",
+                photodiode_size=setting,
+                ir_1=9 if index < correct else 200,
+            )
+        )
+    result = light.run_track_l1(rows)
+    assert result["evaluated_low"] == 5 and result["raw_correct_low"] == correct
+    assert not result["concealments"] and result["high_accepts"] >= 5
+    assert result["status"] == ("ok" if sufficient else "insufficient_support")
+    assert result["negative_support"] is result["occurrence_falsified"] is sufficient
 
 
 @pytest.mark.parametrize("key", ["photodiode_size", "integration_time", "osr", "osr_current"])
