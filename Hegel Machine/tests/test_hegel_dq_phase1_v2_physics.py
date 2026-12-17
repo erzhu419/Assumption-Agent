@@ -287,12 +287,80 @@ def test_randles_gradient_and_positive_curvature_envelope(theta):
     assert np.linalg.norm(np.array(hessian) - np.transpose(hessian)) < 1e-6
 
 
+@pytest.mark.parametrize("sign", [-1, 1])
+def test_fresh_certificate_must_strictly_clear_all_three_errors(sign):
+    law = renewal.PremiseRef("law", "leg", 0)
+    theta = (1.0,)
+    budget = 0.25 + 0.125 + 0.0625
+    for gap in (0.0, budget, np.nextafter(budget, np.inf)):
+        result = renewal.Margin(sign * gap, (1,), 1, 1, 0.25, 0.125, 0.0625)
+        slot = renewal._initial_slot(0, law, theta, result, "test")
+        rebuilt = renewal._fresh_certificate(slot, theta, result)
+        assert slot.eligible == (gap > budget)
+        assert (rebuilt is not None) == slot.eligible
+
+
+def test_dfn_unresolved_sign_flip_abstains_at_anchor_and_after_failed_renewal():
+    model = renewal._DFN()
+    meter = renewal._Meter()
+    anchor, theta = (1.0,), (1.007601080008901,)
+    coarse = model.solve(25, theta, meter)
+    refined = model.solve(25, theta, meter, refined=True)
+    exact = 1.4 - (np.sqrt(model.initial**2 + model.B * 110 * theta[0]) - model.initial)
+    assert 0 < coarse.margin < coarse.e_num + coarse.e_disc
+    assert refined.margin < 0 and refined.margin == pytest.approx(exact, abs=1e-10)
+
+    law = renewal.PremiseRef("law", "leg", 0)
+    initial = renewal._initial_slot(25, law, theta, coarse, "DFN")
+    assert not initial.eligible
+    rows = [
+        renewal._initial_slot(k, law, anchor, model.solve(k, anchor, meter), "DFN")
+        for k in range(renewal._N)
+    ]
+    assert rows[25].eligible
+    episode = theta, {anchor: renewal._displacement(theta, anchor)}, ("25",)
+    for controller in (renewal.LiveDepBlanket, renewal.MatchedIndexedClone):
+        assert controller([initial]).read("25") == "abstain"
+        run, answers, history = renewal._replay(
+            controller, rows, {renewal._SOURCE: (law,)}, [episode], model.solve, ()
+        )
+        _, _, renewed, rebuilt, _, abstained, _ = history[0]
+        assert "25" in abstained and "25" not in renewed | rebuilt
+        assert answers == ["abstain"]
+        assert run["rebuild_abstentions"] == 1 and run["wrong_actions"] == 0
+
+
+def test_truth_checks_detect_flips_shared_by_every_coarse_controller(monkeypatch):
+    # Inject disagreements just in the audit solver. A coarse-vs-coarse
+    # comparison misses all three publication paths.
+    monkeypatch.setattr(renewal, "_N", 10)
+
+    def solve(k, theta, meter, *, refined=False):
+        meter.calls += 1
+        gap = 0.01 if k == 0 else 1.0
+        if refined and ((k == 2 and theta == (1.0,)) or (k < 2 and theta == (1.1,))):
+            gap = -gap
+        return renewal.Margin(gap, (-1,), 1, 2, 0, 0)
+
+    audit = renewal._audit("test", solve, (1.0,), (0.1,), (0.5,), (1.5,), ((2.0,),))
+    assert not audit["passed"]
+    assert audit["in_envelope_unsound_anchors"] == 1
+    assert audit["in_envelope_unsound_rebuilds"] > 0
+    assert audit["in_envelope_unsound_renewals"] > 0
+    assert audit["wrong_actions"] == sum(
+        audit["in_envelope_unsound_" + path] for path in ("anchors", "rebuilds", "renewals")
+    )
+    for run in audit["workloads"]["100%"]["controllers"].values():
+        assert run["wrong_actions"] == 2
+
+
 def test_g1b_v2_real_solver_counts_and_forced_renewals(monkeypatch):
     monkeypatch.setenv("PYBAMM_DISABLE_TELEMETRY", "true")
     import pybamm as pb
 
     dfn_solve = pb.Simulation.solve
     eis_solve = renewal.nonlinear_eis_margin_solver
+    stress_attempt = renewal.evaluate_obligation_renewal
     calls = Counter()
 
     def count_dfn(self, *args, **kwargs):
@@ -304,11 +372,21 @@ def test_g1b_v2_real_solver_counts_and_forced_renewals(monkeypatch):
         calls["randles_cpe"] += 1
         return eis_solve(*args, **kwargs)
 
+    def count_stress(*args, **kwargs):
+        result = stress_attempt(*args, **kwargs)
+        calls["stress"] += 1
+        calls["accepted"] += int(result.renewed)
+        return result
+
     monkeypatch.setattr(pb.Simulation, "solve", count_dfn)
     monkeypatch.setattr(renewal, "nonlinear_eis_margin_solver", count_eis)
+    monkeypatch.setattr(renewal, "evaluate_obligation_renewal", count_stress)
     result = renewal.run_g1b_v2_audit()
     json.dumps(result, allow_nan=False)
     assert result["passed"] and result["v1"]["passed"]
+    assert result["out_of_envelope_trials"] == calls["stress"] == 192
+    assert result["out_of_envelope_renewal_attempts_accepted"] == calls["accepted"] > 0
+    assert result["out_of_envelope_unsound_if_attempted"] == 0
     for name in ("randles_cpe", "pybamm_dfn"):
         audit = result[name]
         assert audit["min_gradient_norm"] > 0 and audit["min_hessian_bound"] > 0
@@ -317,14 +395,19 @@ def test_g1b_v2_real_solver_counts_and_forced_renewals(monkeypatch):
         assert audit["in_envelope_unsound_renewals"] == audit["taylor_violations"] == 0
         assert audit["mid_revision_reads"] > 0 and audit["stale_reads"] == 0
         assert audit["wrong_actions"] == audit["matched_indexed_clone_mismatches"] == 0
-        assert 0 < audit["out_of_envelope_violations"] < audit["out_of_envelope_trials"]
-        assert audit["out_of_envelope_violation_rate"] == (
-            audit["out_of_envelope_violations"] / audit["out_of_envelope_trials"]
+        assert 0 < audit["out_of_envelope_action_flips"] < audit["out_of_envelope_trials"]
+        assert audit["out_of_envelope_action_flip_rate"] == (
+            audit["out_of_envelope_action_flips"] / audit["out_of_envelope_trials"]
+        )
+        assert (
+            audit["anchor_shadow_solves"] + audit["anchor_abstentions"] == audit["anchor_solves"]
         )
         total = (
             audit["anchor_solves"]
+            + audit["anchor_shadow_solves"]
             + audit["calibration_solves"]
             + audit["forced_shadow_solves"]
+            + audit["rebuilt_shadow_solves"]
             + audit["out_of_envelope_trials"]
         )
         assert set(audit["workloads"]) == {"100%", "50%", "10%", "2%", "bursty"}
@@ -336,6 +419,9 @@ def test_g1b_v2_real_solver_counts_and_forced_renewals(monkeypatch):
             assert workload["matched_indexed_clone_mismatches"] == 0
             for run in controllers.values():
                 total += run["nonlinear_solves_executed"]
+                assert run["rebuilt_shadow_solves"] + run["rebuild_abstentions"] == (
+                    run["nonlinear_solves_executed"]
+                )
                 assert run["wall_clock_ms"] >= run["solver_ms"] > 0
             assert executed + live["forced_shadow_solves"] == workload["revisions"] * 50
             for ctrl, label in (("CoarseFullRebuild", "coarse"), ("LazyOnDemand", "lazy")):

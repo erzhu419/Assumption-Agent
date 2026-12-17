@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from itertools import product
 
 import numpy as np
+from scipy.special import gammaln, logsumexp
 
 from . import v2_comparators as arms
 from .v2_boundaries import adaptive_vs_fixed, boundary2_evsi, predict_boundary1
@@ -67,6 +68,36 @@ FIXTURES = np.array(
 )
 OMEGA = 2 * np.pi * np.array(FREQUENCIES_HZ)
 
+# Synthetic instrument specification. Use 50 mOhm as a nominal scale
+# near the 47 mOhm decision threshold. Use the same rectangular error on
+# every real/imaginary coordinate, including after buying a standard.
+_EIS_NOMINAL = 50e-3
+_EIS_SD = 0.002 * _EIS_NOMINAL
+_EIS_BOUND = math.sqrt(3) * _EIS_SD
+_PULSE_SD = 10e-6
+
+
+def _noise_report(bank):
+    # Compare the instrument scale to independent dev handoff residuals.
+    # These are numerical checks, not measurements of a potentiostat.
+    residuals = {
+        mode: float(np.max(abs(np.asarray(r["aged_eis"]) - r["aged_td"])))
+        for mode, r in bank["eis_handoff"].items()
+    }
+    return dict(
+        eis="Independent uniform additive errors per real/imaginary coordinate, HF and LF",
+        nominal_impedance_ohm=_EIS_NOMINAL,
+        rms_fraction_of_nominal=_EIS_SD / _EIS_NOMINAL,
+        sd_ohm=_EIS_SD,
+        half_width_ohm=_EIS_BOUND,
+        pulse_sd_v=_PULSE_SD,
+        pulse="Independent Gaussian voltage errors",
+        calibration="Simulated instrument. Compare RMS with maximum absolute component "
+        "difference of equilibrated dev EIS and time-domain measurements.",
+        dev_handoff_max_component_error_ohm=residuals,
+        pairing="Common random numbers across arms and matched counterfactuals",
+    )
+
 
 def _fixture(r):
     return r["R_fix_ohm"], r["L_fix_H"], r["sensor_bias_K"]
@@ -103,10 +134,11 @@ class _Session:
 
     Stagger conditioning so all forks have a common time origin. HF, LF
     and reference are zero-duration linearisations at the diagnostic fork.
-    A batch of pilots starts simultaneously, before any pilot can be read.
+    Commit the whole pilot batch before reading any waveform. Each
+    dispatch retains its own acquisition and availability times.
     """
 
-    def __init__(self, rows, rho, channel=None, expired=False):
+    def __init__(self, rows, rho, channel=None, expired=False, *, seed=0):
         if not rows or not math.isfinite(rho) or rho < 0:
             raise ValueError("Invalid campaign or reference tariff")
         if len(set(map(_fixture, rows))) != 1:
@@ -122,8 +154,13 @@ class _Session:
         self.fork = self.time
         self.expiry = self.start if expired else self.time + 1200.0
         self.parent = "/".join(r["pre_decision_state_hash"] for r in rows)
+        # Pre-draw errors independently of mechanism, outcomes and which
+        # probes will be requested. Never load the corresponding data here.
+        rng = np.random.default_rng(seed)
+        self.eis_error = rng.uniform(-_EIS_BOUND, _EIS_BOUND, (len(rows), 7, 2))
+        self.pulse_error = rng.normal(0, _PULSE_SD, (len(rows), 14))
 
-    def _log(self, probe, i, value, start, available, price):
+    def _log(self, probe, i, value, start, available, price, *, deadline=math.inf):
         shared = probe == REF
         receipt = ChronologicalProbeEvent(
             probe,
@@ -135,26 +172,30 @@ class _Session:
             self.ids if shared else (),
             self.expiry if shared else self.start + 1201,
             self.parent if shared else self.rows[i]["pre_decision_state_hash"],
-            self.start + 1201,
+            min(deadline, self.start + 1201),
         )
         self.channel.log(receipt, value)
         return receipt.evidence_id
 
-    def screen(self, *, resolution=None):
+    def _eis(self, i, band):
+        return np.asarray(self.rows[i]["observations"]["z_ohm"][band]) + self.eis_error[i, band]
+
+    def screen(self):
         for i, r in enumerate(self.rows):
             y = r["observations"]
-            z = np.asarray(y["z_ohm"][4:])
-            if resolution is not None:
-                z = np.round(z / resolution) * resolution
+            z = self._eis(i, slice(4, None))
             # Reproducible bounded thermometry error, independent of mechanism.
             temp = y["temperature_k"] + (0.025 if i % 2 else -0.025)
             self._log(HF, i, (z, temp), self.start, self.time, PRICES[HF])
         return [self.channel.read(f"{HF}/{i}", self.time, i) for i in self.ids]
 
+    def _standard(self):
+        return _fixture(self.rows[0])
+
     def reference(self):
         if self.time != self.fork:
             raise ValueError("Cannot backdate a reference to the diagnostic fork")
-        self._log(REF, None, _fixture(self.rows[0]), self.time, self.time, self.rho)
+        self._log(REF, None, self._standard(), self.time, self.time, self.rho)
         # Check the entire scope, then give the fitter *one* observation.
         return [
             self.channel.read(REF, self.time, i, parent_state_hash=self.parent)
@@ -167,11 +208,14 @@ class _Session:
         if probe not in (LF, PULSE):
             raise ValueError("Unlogged or inadmissible intervention")
         end = self.time
+        indices = tuple(indices)
+        batch = []
         for i in indices:
             r = self.rows[i]
+            deadline = math.inf
             if probe == LF:
                 start = available = self.time
-                value = np.asarray(r["observations"]["z_ohm"][:4])
+                value = self._eis(i, slice(4))
             else:
                 branch = r["continuations"][PULSE]
                 if not r["availability_time"] < branch["start_time"] < branch[
@@ -181,12 +225,17 @@ class _Session:
                     for k in ("physical_state_hash", "pre_decision_state_hash")
                 ):
                     raise ValueError("Backdated or mismatched prospective pulse")
-                # Preserve the bank's strict next-representable-instant dispatch.
-                start = math.nextafter(self.fork, math.inf)
-                available = start + (branch["availability_time"] - branch["start_time"])
-                value = np.asarray(branch["observed_voltage_v"])
-            self._log(probe, i, value, start, available, PRICES[probe])
+                # Stagger the whole trajectory to the shared fork. A late
+                # dispatch must reach the channel with its delay intact.
+                shift = self.fork - r["availability_time"]
+                start = max(math.nextafter(self.fork, math.inf), branch["start_time"] + shift)
+                available = branch["availability_time"] + shift
+                deadline = branch.get("deadline", math.inf) + shift
+                value = np.asarray(branch["observed_voltage_v"]) + self.pulse_error[i]
+            batch.append((start, i, value, available, deadline))
             end = max(end, available)
+        for start, i, value, available, deadline in sorted(batch, key=lambda item: item[0]):
+            self._log(probe, i, value, start, available, PRICES[probe], deadline=deadline)
         self.time = end
         return {
             i: self.channel.read(
@@ -266,7 +315,7 @@ def calibrate_twin_v2(bank):
 
 
 # Normalized residuals in the order LF, HF, temperature, prospective pulse.
-_SD = np.r_[np.full(14, 2e-6), 0.05, np.full(14, 1e-5)]
+_SD = np.r_[np.full(14, _EIS_SD), 0.05, np.full(14, _PULSE_SD)]
 
 
 def _instrument(f):
@@ -296,6 +345,27 @@ def _readings(screen, lf, pulse):
     return data, mask
 
 
+def _student_t_logpdf(d2, p, log_det=0.0, *, nu=4.0):
+    """Multivariate t with Mahalanobis square d2 and log determinant of its scale."""
+    if not math.isfinite(nu) or nu <= 0:
+        raise ValueError("Positive finite degrees of freedom required")
+    return (
+        gammaln((nu + p) / 2)
+        - gammaln(nu / 2)
+        - (p * math.log(nu * math.pi) + log_det) / 2
+        - (nu + p) / 2 * np.log1p(d2 / nu)
+    )
+
+
+def _pilot_mask(policy, gauge, alarm, inadequate, ambiguous=False):
+    """Only a horizontal fit can use the waveform to rescue a failed model."""
+    return (
+        policy.horizontal
+        & ~gauge
+        & (alarm | inadequate | (ambiguous & (policy.strategy == "grammar")))
+    )
+
+
 def _joint(c, data, mask, standard, *, planning=False):
     """One fixture prior, one standard likelihood, sibling-local mechanisms.
 
@@ -308,8 +378,26 @@ def _joint(c, data, mask, standard, *, planning=False):
         :, None, None, :
     ]
     d2 = np.einsum("...i,...i->...", delta, delta)
-    unknown = -24 - 3 * np.log1p(d2.min(axis=2) / 100)
-    ll = np.concatenate((-0.5 * d2, unknown[..., None]), axis=2)
+    # Normalize on exactly the paid coordinates of each sibling. Given
+    # discrepancy, average over the same physical centers as the closed
+    # model. Nearest-center selection would break density normalization.
+    p = mask.sum(axis=1)[:, None, None]
+    log_det = 2 * (mask @ np.log(_SD))[:, None, None]
+    # EIS read errors are bounded uniform, temperature and voltage Gaussian.
+    p_eis = mask[:, :14].sum(axis=1)[:, None, None]
+    supported = np.all(np.abs(delta[..., :14]) <= math.sqrt(3), axis=-1)
+    log_scale = (mask[:, 14:] @ np.log(_SD[14:]))[:, None, None]
+    closed = (
+        -p_eis * math.log(2 * _EIS_BOUND)
+        - 0.5 * np.sum(delta[..., 14:] ** 2, axis=-1)
+        - 0.5 * (p - p_eis) * math.log(2 * math.pi)
+        - log_scale
+    )
+    # Four degrees of freedom and 5x the instrument scale retain the
+    # d²/100 tail scale with finite variance in every dimension.
+    tails = _student_t_logpdf(d2 / 25, p, log_det + p * math.log(25))
+    unknown = logsumexp(tails, axis=2, keepdims=True) - math.log(len(nodes))
+    ll = np.concatenate((np.where(supported, closed, -np.inf), unknown), axis=2)
     prior = np.log(np.r_[np.full(len(nodes), 0.98 / len(nodes)), 0.02])
     ref = np.zeros(len(FIXTURES))
     if standard is not None:
@@ -320,7 +408,8 @@ def _joint(c, data, mask, standard, *, planning=False):
         fixture, mass = arms._posterior_weights(*args)
         margins = np.concatenate((c.margins, (c.margins[a] + c.margins[b]) / 2))
         failed = np.r_[margins[:, 0].min(axis=1) < 0, 0.5]
-        return arms.reference_risks(fixture, mass @ failed, np.eye(len(ref)))
+        local, via = arms.reference_risks(fixture, mass @ failed, np.eye(len(ref)))
+        return local, via, fixture, mass[:, :, -1]
     fixture, posterior = arms.IndependentJointBayesV2.posterior(*args)
     return FIXTURES[fixture.argmax()], posterior
 
@@ -335,9 +424,29 @@ class _Fit:
     probability: np.ndarray
 
 
+def _profile_segments(start, basis):
+    """Minimize discrepancy on each segment inside the EIS read-error box."""
+    # For each EIS coordinate solve |start - alpha * basis| <= sqrt(3),
+    # intersecting the admissible alpha ranges with [0,1]. Flat
+    # coordinates either exclude the entire segment or impose no limit.
+    z, dz = start[:, :14], basis[:, :14]
+    bound = math.sqrt(3)
+    flat = dz == 0
+    slope = np.where(flat, 1, dz)
+    left, right = (z - bound) / slope, (z + bound) / slope
+    lower = np.maximum(0, np.where(flat, 0, np.minimum(left, right)).max(axis=1))
+    upper = np.minimum(1, np.where(flat, 1, np.maximum(left, right)).min(axis=1))
+    feasible = (lower <= upper) & ~np.any(flat & (abs(z) > bound), axis=1)
+    length = np.einsum("ij,ij->i", basis, basis)
+    alpha = np.einsum("ij,ij->i", start, basis) / np.maximum(length, 1e-30)
+    return np.where(feasible, np.clip(alpha, lower, upper), 0.0), feasible
+
+
 def _fit(c, residual, policy, weights=None):
     """Profile discrepancy on the allowed model set, or marginalize Bayes mass."""
     d2 = np.einsum("ij,ij->i", residual, residual)
+    if weights is None:
+        d2[np.any(abs(residual[:, :14]) > math.sqrt(3), axis=1)] = np.inf
     y, names, kappa = c.margins, list(c.models), c.kappa
     if not policy.horizontal:
         # Independently reject the nominal law. No horizontal rescue is
@@ -348,16 +457,13 @@ def _fit(c, residual, policy, weights=None):
         if policy.strategy == "grammar":
             a, b = np.hstack((c.segments, c.blends))
         basis = residual[a] - residual[b]
-        length = np.einsum("ij,ij->i", basis, basis)
-        alpha = (
-            np.full(len(a), 0.5)
-            if weights is not None
-            else np.clip(
-                np.einsum("ij,ij->i", residual[a], basis) / np.maximum(length, 1e-30), 0, 1
-            )
-        )
+        if weights is None:
+            alpha, feasible = _profile_segments(residual[a], basis)
+        else:
+            # The joint likelihood already tested box support at the midpoints.
+            alpha, feasible = np.full(len(a), 0.5), True
         error = residual[a] - alpha[:, None] * basis
-        d2 = np.r_[d2, np.einsum("ij,ij->i", error, error)]
+        d2 = np.r_[d2, np.where(feasible, np.einsum("ij,ij->i", error, error), np.inf)]
         y = np.concatenate((y, y[a] + alpha[:, None, None] * (y[b] - y[a])))
         kappa = np.r_[kappa, np.exp((1 - alpha) * np.log(kappa[a]) + alpha * np.log(kappa[b]))]
         names.extend(["partially reversible"] * c.segments.shape[1])
@@ -468,7 +574,7 @@ def _infer(policy, c, screen, lf, pulse, standard, when, remaining, stage):
                     )
                     if abs(raw[13]) < 0.001:
                         upper = 0.0  # all nonzero fixtures have a measurable inductance
-                    hi = min(hi, (0.047 - lf[i][1, 0] + upper) / 0.047)
+                    hi = min(hi, (0.047 - lf[i][1, 0] + upper + _EIS_BOUND) / 0.047)
                     if hi < 0:
                         lo, p = min(lo, hi), 1.0
             return decide_from_uncertainty_set(float(lo), float(hi), p, when)
@@ -502,51 +608,85 @@ def _infer(policy, c, screen, lf, pulse, standard, when, remaining, stage):
 
 
 def evaluate_twin_campaign(
-    policy, rows, calibration, *, rho=2.0, expired=False, channel=None, fixed_design=None
+    policy,
+    rows,
+    calibration,
+    *,
+    rho=2.0,
+    expired=False,
+    channel=None,
+    fixed_design=None,
+    seed=0,
 ):
     """Execute the two decisions without opening either charge branch.
 
     fixed_design is a pre-screen tuple (standard, LF, pilot). It also
     permits a common-transcript factorial replay. Prices are in menu units.
     """
-    session = _Session(rows, rho, channel, expired)
+    session = _Session(rows, rho, channel, expired, seed=seed)
     screen = session.screen()
     c = calibration
     design = fixed_design
     if policy.strategy == "fixed" and design is None:
         design = (False, True, False)
-    work = []
-    for z, t in screen:
-        alarm = abs(z[-1, 1]) > 0.001 or np.min(abs(t - c.observations[:, 14])) > 0.25
-        work.append(PRICES[PULSE] if alarm else 0.0)
-    if design is not None:
-        buy = design[0] and not expired
-    elif policy.strategy in ("joint", "myopic"):
-        local, via = _joint(c, *_readings(screen, {}, {}), None, planning=True)
-        buy = policy.rollout(
-            list(zip(work, UNIT * local, strict=True)),
-            list(zip([0] * len(work), UNIT * via, strict=True)),
-            rho,
-            expired=expired,
-        ).buy_reference
-    else:
-        buy = (
-            policy.vertical
-            and policy.rollout(work, [0] * len(work), rho, expired=expired).buy_reference
-        )
-    standard = session.reference() if buy else None
+    alarm = np.array(
+        [
+            abs(z[-1, 1]) > 0.001 or np.min(abs(t - c.observations[:, 14])) > 0.25
+            for z, t in screen
+        ]
+    )
+    gauge = np.array([z[-1, 0] < 0.8 * c.observations[:, 12].min() for z, _ in screen])
     if design is not None:
         lows = session.ids if design[1] else ()
     else:
         # Pay LF when different kinetic laws survive screening.
         lows = []
-        for i, (z, t) in enumerate(screen):
+        for i, (z, _) in enumerate(screen):
             dist = np.linalg.norm(c.observations[:, 8:14] - z.ravel(), axis=1)
-            if z[-1, 0] >= 0.8 * c.observations[:, 12].min() and (
-                work[i] or np.sum(dist < 12e-6) != 1
-            ):
+            if not gauge[i] and (alarm[i] or np.sum(dist < 6 * _SD[8]) != 1):
                 lows.append(i)
-    lf = session.local(LF, lows)
+    lf = None
+    if design is not None:
+        buy = design[0] and not expired
+    elif policy.strategy in ("joint", "myopic"):
+        # LF selection is independent of the reference. Pay first so
+        # both paths price the pilot rule on the same evidence as execution.
+        lf = session.local(LF, lows)
+        local, via, fixture, unknown = _joint(
+            c, *_readings(screen, lf, {}), None, planning=True
+        )
+        skip = _pilot_mask(policy, gauge, alarm, unknown.sum(axis=1) >= 0.5)
+        # Each possible standard reveals one fixture b. Test adequacy
+        # conditional on b, then integrate the corresponding pilot charge.
+        after = _pilot_mask(policy, gauge[:, None], False, unknown >= 0.5 * fixture)
+
+        def routes(pilot, risk):
+            charges = PRICES[PULSE] * pilot
+            if policy.strategy == "myopic":
+                return list(zip(charges, UNIT * risk, strict=True))
+            # The joint posterior uses a purchased standard for *all*
+            # siblings. Price that whole route, including any sibling
+            # where conditioning increases the chance of needing a pilot.
+            return [(math.fsum(charges), UNIT * math.fsum(risk))]
+
+        buy = policy.rollout(
+            routes(skip, local),
+            routes(np.average(after, weights=fixture, axis=1), via),
+            rho,
+            expired=expired,
+        ).buy_reference
+    else:
+        # Alarm heuristic: assume grounding settles the flagged case.
+        # Without waveform rescue the fallback is a deferral (0.25 loss).
+        fallback = PRICES[PULSE] if policy.horizontal else 0.25 * UNIT
+        work = fallback * (alarm & ~gauge)
+        buy = (
+            policy.vertical
+            and policy.rollout(work, [0] * len(work), rho, expired=expired).buy_reference
+        )
+    standard = session.reference() if buy else None
+    if lf is None:
+        lf = session.local(LF, lows)
 
     def verdict(pulse, stage):
         objects, fallback = _infer(
@@ -566,16 +706,15 @@ def evaluate_twin_campaign(
     if design is not None:
         pilots = session.ids if design[2] else ()
     else:
-        pilots = [
-            i
-            for i, e in enumerate(current.explanations)
-            if e.family != "scale_gauge"
-            and (
-                (work[i] and not buy)
-                or not e.structural_adequate
-                or (e.abstained and policy.strategy in ("template", "grammar"))
+        pilots = np.flatnonzero(
+            _pilot_mask(
+                policy,
+                gauge,
+                alarm & (not buy),
+                np.array([not e.structural_adequate for e in current.explanations]),
+                np.array([e.abstained for e in current.explanations]),
             )
-        ]
+        ).tolist()
     pulse = session.local(PULSE, pilots)
     return TwinVerdict(current, *verdict(pulse, 1))
 
@@ -618,13 +757,11 @@ def _score(rows, result):
     return counts
 
 
-# Boundary 1 is a closed-law metrology experiment. Only the k1 matched
-# worlds at the two warm temperatures are used. In this range both endpoint
-# signs agree across rates within each SOC class. The screened statistic is
-# Re Z(100 Hz), with 1 micro-ohm tolerance. An inductive lead raises its
-# ungrounded calibration uncertainty to 20 micro-ohm. An independent local
-# resolution uses Im Z(10 Hz), insensitive to series R. These are explicit
-# instrument assumptions, not estimated noise parameters of PyBaMM.
+# Closed-law metrology experiment at the actual resistance endpoint.
+# The narrow-band meter samples only Z(0.1 Hz). A parallel local HF
+# measurement can separate contact R from cell R. A common reference can
+# instead calibrate the lead once. The k1 HF differences alone are below
+# instrument precision even with the lead known.
 _PANEL_ARMS = (
     arms.HegelDQDetV2,
     arms.IndependentJointBayesV2,
@@ -632,65 +769,123 @@ _PANEL_ARMS = (
     arms.ReferenceFirstV2,
     arms.OptimalFixedDesignV2,
 )
+# One clean or inductive harness per session. On the latter, independent
+# channel contacts may add resistance without changing the inductance.
+_LEAD = 6e-3
+_CONTACT = 0.10 * _LEAD
+_PANEL_FIXTURES = ((0.0, 0.0), (_LEAD, 0.35e-6), (_LEAD + _CONTACT, 0.35e-6))
+_PANEL_OFFSETS = np.array([_instrument((r, l, 0)) for r, l in _PANEL_FIXTURES])
+_PANEL_REPLICATES = 4
 
 
-def _panel_support(policy, c, screen, reference=None, lf=None):
+class _PanelMeter(_Session):
+    """A single multiport short measures all channels simultaneously."""
+
+    def __init__(self, rows, rho, *, seed):
+        super().__init__(rows, rho, seed=seed)
+        rng = np.random.default_rng([seed, 1])
+        self.contact = rng.integers(2, size=len(rows)) * (
+            _CONTACT if rows[0]["R_fix_ohm"] else 0.0
+        )
+        self.standard_error = rng.uniform(-_EIS_BOUND, _EIS_BOUND, (len(rows), 2))
+
+    def _eis(self, i, band):
+        return super()._eis(i, band) + [self.contact[i], 0.0]
+
+    def _standard(self):
+        r, l, _ = _fixture(self.rows[0])
+        return (
+            self.standard_error
+            + [r, OMEGA[1] * l]
+            + np.column_stack((self.contact, np.zeros_like(self.contact)))
+        )
+
+    def resistance_screen(self):
+        for i in self.ids:
+            self._log("z_0p1Hz", i, self._eis(i, 1), self.start, self.time, PRICES[LF])
+        return np.array([self.channel.read(f"z_0p1Hz/{i}", self.time, i) for i in self.ids])
+
+    def parallel_hf(self, indices):
+        # Dispatch as one batch. No pilot result can cancel another request.
+        for i in indices:
+            self._log(HF, i, self._eis(i, slice(4, None)), self.time, self.time, PRICES[HF])
+        return {i: self.channel.read(f"{HF}/{i}", self.time, i) for i in indices}
+
+
+def _panel_support(policy, c, screen, reference=None, hf=None):
     nominal = np.array(c.models) == "k1"
     x = c.observations[nominal]
     y = c.margins[nominal, 0].min(axis=1)
-    # Two possible cable ranges, clean or inductive. A standard fixes the
-    # shared offset. The uncalibrated range has a flat discrepancy band.
-    ll = np.zeros((len(screen), 2, len(x)))
-    for i, (z, t) in enumerate(screen):
-        for b, (r, l) in enumerate(((0.0, 0.0), (0.006, 0.35e-6))):
-            if lf is not None and i in lf:
-                error = abs(lf[i][3, 1] - OMEGA[3] * l - x[:, 7])
-                tol = 1e-5
-            else:
-                error = abs(z[0, 0] - r - x[:, 8])
-                tol = 2e-5 if b and reference is None else 1e-6
-            valid = (
-                (error <= tol)
-                & (abs(x[:, 14] - t) < 0.1)
-                & (abs(z[-1, 1] - l * OMEGA[-1]) < 0.001)
-            )
-            ll[i, b] = np.where(valid, 0.0, -np.inf)
-    ref = np.zeros(2)
+    # Apply one likelihood throughout. The standard is another noisy
+    # observation of each channel offset, with no change in read precision.
+    templates = x[None, :, :14] + _PANEL_OFFSETS[:, None, :14]
+    good = (abs(screen[:, None, None, :] - templates[:, :, 2:4]) <= _EIS_BOUND).all(axis=-1)
+    for i, z in (hf or {}).items():
+        good[i] &= (abs(z.ravel() - templates[:, :, 8:14]) <= _EIS_BOUND).all(axis=-1)
     if reference is not None:
-        ref = np.where(np.isclose([0.0, 0.006], reference[0]), 0.0, -np.inf)
+        err = reference[:, None, :] - _PANEL_OFFSETS[:, 2:4]
+        good &= (abs(err) <= _EIS_BOUND).all(axis=-1, keepdims=True)
+    # Integrate the local contact before pooling evidence about the
+    # harness. One cell's HF cannot reveal another cell's contact.
+    likelihood = np.stack((good[:, 0], good[:, 1:].mean(axis=1)), axis=1)
     if policy.strategy == "hegel":
-        feasible = np.isfinite(ll + ref[None, :, None]).any(axis=1)
-        if not feasible.any(axis=1).all():
+        allowed = likelihood.any(axis=2).all(axis=0)
+        if not allowed.any():
             raise ValueError("Outside closed panel calibration")
-        return [float(np.mean(y[keep] < 0)) for keep in feasible]
+        return [float(np.mean(y[keep] < 0)) for keep in likelihood[:, allowed].any(axis=1)]
+    log_likelihood = np.full_like(likelihood, -np.inf)
+    np.log(likelihood, out=log_likelihood, where=likelihood > 0)
     _, posterior = arms.IndependentJointBayesV2.posterior(
-        np.log([0.5, 0.5]), ref, np.full(len(y), -math.log(len(y))), ll
+        np.log([0.5, 0.5]),
+        np.zeros(2),
+        np.full(len(y), -math.log(len(y))),
+        log_likelihood,
     )
     return np.clip(posterior @ (y < 0), 0, 1).tolist()
 
 
-def _panel(policy, rows, c, rho, *, fixed=None):
-    meter = _Session(rows, rho)
-    screen = meter.screen()
+def _panel(policy, panel, c, rho, *, fixed=None):
+    rows, seed = panel
+    meter = _PanelMeter(rows, rho, seed=seed)
+    screen = meter.resistance_screen()
     probs = _panel_support(policy, c, screen)
-    # Compare stopping, local resolution and one shared calibration.
     risks = [min(0.25, p, 1 - p) * UNIT for p in probs]
-    local = [min(PRICES[LF], v) if v > 1e-10 else 0.0 for v in risks]
+    local = [min(PRICES[HF], v) if v > 1e-10 else 0.0 for v in risks]
     buy = policy.rollout(local, [0] * len(rows), rho).buy_reference if fixed is None else fixed
     standard = meter.reference() if buy else None
-    lows = [] if buy else [i for i, v in enumerate(risks) if v > PRICES[LF]]
-    lf = meter.local(LF, lows)
-    post = _panel_support(policy, c, screen, standard, lf)
+    indices = [] if buy else [i for i, v in enumerate(risks) if v > PRICES[HF]]
+    hf = meter.parallel_hf(indices)
+    post = _panel_support(policy, c, screen, standard, hf)
     decisions = [decide_from_uncertainty_set(-1, 1, p, meter.time, bayes=True) for p in post]
     risk = sum(action_loss(a, r["Y0"]) for a, r in zip(decisions, rows, strict=True))
     cost = meter.channel.cost_breakdown["acquisition"]
     return dict(
         buy=buy,
-        local_probes=len(lows),
+        local_probes=len(indices),
         cost=cost,
         risk=risk,
         objective=cost + UNIT * risk,
         deltas=local,
+    )
+
+
+def _boundary1_gate(rows):
+    predictions = [p["prediction"] for row in rows for p in row["panels"]]
+    exposure = dict(
+        below_M=sum(p["rho"] < p["M"] for p in predictions),
+        between_M_S=sum(p["M"] < p["rho"] < p["S"] for p in predictions),
+        above_S=sum(p["rho"] > p["S"] > 0 for p in predictions),
+    )
+    crosses = sum(r["straddles"] for r in rows)
+    savings = math.fsum(r["gain"]["estimate"] for r in rows) / len(rows) if rows else 0.0
+    return dict(
+        straddling_cases=crosses,
+        adaptive_savings=savings,
+        exposure=exposure,
+        passed=crosses > 0
+        and savings > 0
+        and all(exposure.values())
+        and all(r["passed"] for r in rows),
     )
 
 
@@ -705,9 +900,14 @@ def run_boundary1_sweep(bank, calibration=None):
     grids = sorted({g for g, _ in worlds}, key=lambda g: (g[2], g[1], g[0]))
     rows = []
     for k in (1, 2, 4, 8):
-        # No root occurs twice within a given tariff/size comparison.
+        # Keep all noise repeats and both harnesses in one resampling block.
         groups = [grids[i : i + k] for i in range(0, len(grids) - k + 1, k)]
-        panels = [[worlds[g, r] for g in group] for group in groups for r in (0.0, 0.006)]
+        panels = [
+            ([worlds[g, r] for g in group], j * _PANEL_REPLICATES + repeat)
+            for j, group in enumerate(groups)
+            for repeat in range(_PANEL_REPLICATES)
+            for r in (0.0, _LEAD)
+        ]
         # Fix before observing which of the equally likely session types
         # occurred. Both designs retain identical local fallback rights.
         screens = [
@@ -735,6 +935,7 @@ def run_boundary1_sweep(bank, calibration=None):
                 predicted = predict_boundary1(deltas, rho)
                 ref = results[FULL]
                 error = max(
+                    abs(ref["objective"] - (k * PRICES[LF] + min(rho, predicted["S"]))),
                     abs(
                         results[MYOPIC]["objective"]
                         - ref["objective"]
@@ -749,6 +950,8 @@ def run_boundary1_sweep(bank, calibration=None):
                 records.append(
                     dict(
                         prediction=predicted,
+                        fixture_ohm=panel[0][0]["R_fix_ohm"],
+                        noise_seed=panel[1],
                         arms=results,
                         error=error,
                         static_repriced=_panel(
@@ -773,7 +976,7 @@ def run_boundary1_sweep(bank, calibration=None):
             gain = paired_cluster_bootstrap(
                 [r["arms"][FIXED]["objective"] for r in records],
                 [r["arms"][FULL]["objective"] for r in records],
-                [j // 2 for j in range(len(records))],
+                [j // (2 * _PANEL_REPLICATES) for j in range(len(records))],
             )
             rows.append(
                 dict(
@@ -798,10 +1001,16 @@ def run_boundary1_sweep(bank, calibration=None):
             )
     return dict(
         rows=rows,
-        straddling_cases=sum(r["straddles"] for r in rows),
         max_error=max(p["error"] for r in rows for p in r["panels"]),
-        instrument="k1, 298/308 K, Re100 tolerance 1/20 uOhm grounded/ungrounded lead, local Im10",
-        passed=bool(rows) and all(r["passed"] for r in rows),
+        instrument="Warm k1 R4. Single-frequency complex Z(0.1 Hz) screen at LF tariff, "
+        "then parallel local HF or one common standard. Same read noise on all ports.",
+        sessions="Equal clean and inductive bank leads. On the inductive harness each channel "
+        "independently has 50% probability of an extra simulated 10% contact resistance. "
+        "One shared multiport short returns a noisy offset vector at 0.1 Hz.",
+        paired_noise_repeats=_PANEL_REPLICATES,
+        fixture_ohm_and_henry=_PANEL_FIXTURES,
+        read_noise=_noise_report(bank),
+        **_boundary1_gate(rows),
     )
 
 
@@ -817,12 +1026,25 @@ _JOBS = (
 )
 
 
-def _diagnostic(pilot, templates, expired, *, channel=None):
-    """Buy on a separate witness. Deliver a time-limited diagnosis, never a future label."""
-    meter = _Session([pilot], 0, channel)
-    screen = meter.screen(resolution=1e-4)
+def _witness_screen(meter, nodes):
+    """Use all six HF coordinates and thermometry before pricing the pulse."""
+    z, temp = meter.screen()[0]
+    hf = np.array([r["z_ohm"][4:] for r in nodes])
+    supported = (abs(z - hf) <= _EIS_BOUND).all(axis=(1, 2))
+    temperatures = np.array([r["relaxed_T_K"] for r in nodes])
+    mass = supported * np.exp(-0.5 * ((temp - temperatures) / _SD[14]) ** 2)
+    if not mass.sum():
+        raise ValueError("Outside witness calibration")
+    return mass / mass.sum()
+
+
+def _diagnostic(meter, templates, weights, expired):
+    """Add a paid waveform to the HF posterior and time-limit the diagnosis."""
     trace = meter.local(PULSE, [0])[0]
-    signal = int(np.linalg.norm(templates - trace, axis=1).argmin())
+    error = np.sum(((templates - trace) / _PULSE_SD) ** 2, axis=1)
+    log_mass = np.full(len(weights), -np.inf)
+    np.log(weights, out=log_mass, where=weights > 0)
+    signal = int(np.argmax(log_mass - error / 2))
     at = meter.time
     event = ChronologicalProbeEvent(
         "diagnosis",
@@ -846,7 +1068,7 @@ def _diagnostic(pilot, templates, expired, *, channel=None):
         for i in event.shared_scope
     ]
     price = (meter.channel.cost_breakdown["acquisition"] - PRICES[HF]) / UNIT
-    return screen[0], decisions, price
+    return decisions, price, trace
 
 
 def run_boundary2_sweep(bank):
@@ -861,15 +1083,19 @@ def run_boundary2_sweep(bank):
         # Use undistorted representatives where the bank offers both.
         key = (_grid(r), REGIMES.index(r["regime"]), r["model"])
         worlds.setdefault(key, r)
-    pilots = [worlds[_PILOT, 0, m] for m in ("k1", "k8")]
     training = {
         (_grid(r), r["model"]): r for r in bank["physical_runs"] if r["model"] in CLOSED
     }
-    templates = np.array([training[_PILOT, m]["pulse_voltage_v"] for m in ("k1", "k8")])
-    # Current action for the witness is settled before buying any pulse.
-    settled = [_slack(training[_PILOT, m]) for m in ("k1", "k8")]
-    if min(map(min, settled)) <= 0 or not all(p["Y0"] for p in pilots):
-        raise ValueError("Unsettled witness")
+    # Every faster-kinetics alternative in the same cold, low-rate protocol.
+    # The witness grid is disjoint from the four prospective target grids.
+    witnesses = []
+    for other in ("k2", "k4", "k8"):
+        models = ("k1", other)
+        nodes = [training[_PILOT, m] for m in models]
+        pilots = [worlds[_PILOT, 0, m] for m in models]
+        if min(min(_slack(n)) for n in nodes) <= 0 or not all(p["Y0"] for p in pilots):
+            raise ValueError("Unsettled witness")
+        witnesses.append((nodes, pilots))
     controls, pairs, laws, invariants = [], [], [], []
     for g, left, right in _JOBS:
         controls.append([worlds[g, 7, m] for m in ("k1", "reversible")])
@@ -886,7 +1112,7 @@ def run_boundary2_sweep(bank):
     def choose(p, cd):
         return decide_from_uncertainty_set(-1, 1, p, 0, c_d=cd, bayes=True).decision
 
-    sweep = []
+    sweep, contrasts = [], []
     for expired, cd, h in product((False, True), (0.25, 1.0), (0, 1, 2, 4)):
         price = PRICES[PULSE] / UNIT
         benefits, baseline, after, clusters = [], [], [], []
@@ -894,40 +1120,66 @@ def run_boundary2_sweep(bank):
         for rotation in range(4):
             active = [(i - rotation) % 4 < h for i in range(4)]
             model = [laws[i] if a else invariants[i] for i, a in enumerate(active)]
-            priors = [sum(q) / 2 for q in model]
-            args = (priors, list(zip(*model, strict=True)), [0.5, 0.5], [int(not expired)] * 4)
-            planned.append(boundary2_evsi(*args, c_d=cd))
-            buy = arms.HegelDQDetV2.buy_explanation(*args, price, c_d=cd)
-            purchases.append(buy)
-            # Skip keeps the policy ledger empty. Run the forced alternative
-            # on a separate meter only after the purchase decision is sealed.
-            signals = [_diagnostic(r, templates, expired) for r in pilots]
-            first, second = [s[0] for s in signals]
-            if not np.array_equal(first[0], second[0]) or first[1] != second[1]:
-                raise ValueError("Distinguishable pilot before diagnosis")
-            if any(s[2] != price for s in signals):
-                raise ValueError("Pilot tariff mismatch")
-            for z, (_, signal, _) in enumerate(signals):
-                for i, p in enumerate(priors):
-                    post = model[i][signal[i]] if signal[i] is not None else p
-                    skip, diagnose = choose(p, cd), choose(post, cd)
-                    # Only the evaluator can open held-out target branches.
-                    family = pairs[i] if active[i] else controls[i]
-                    a, b = family
-                    if (
-                        a["Y0"] != b["Y0"]
-                        or not (a[DERATED + "_Y"] and b[DERATED + "_Y"])
-                        or (a[NOMINAL + "_Y"] != b[NOMINAL + "_Y"]) != active[i]
-                    ):
-                        raise ValueError("Invalid matched continuation contrast")
-                    outcome = family[z][NOMINAL + "_Y"]
-                    base = action_loss(skip, outcome, c_d=cd)
-                    tested = action_loss(diagnose, outcome, c_d=cd)
-                    baseline.append(base)
-                    after.append(tested)
-                    policy_loss.append(tested if buy else base)
-                    benefits.append(4 * (base - tested))
-                    clusters.append(i)
+            for seed, (nodes, pilots) in enumerate(witnesses):
+                templates = np.array([r["pulse_voltage_v"] for r in nodes])
+                traces, screens = [], []
+                for z, pilot in enumerate(pilots):
+                    meter = _Session([pilot], 0, seed=seed)
+                    weights = _witness_screen(meter, nodes)
+                    screens.append(weights.tolist())
+                    priors = [float(weights @ q) for q in model]
+                    args = (
+                        priors,
+                        list(zip(*model, strict=True)),
+                        weights,
+                        [int(not expired)] * 4,
+                    )
+                    planned.append(boundary2_evsi(*args, c_d=cd))
+                    buy = arms.HegelDQDetV2.buy_explanation(*args, price, c_d=cd)
+                    purchases.append(buy)
+                    # Forced counterfactual only after the skip/buy decision.
+                    signal, charge, trace = _diagnostic(meter, templates, weights, expired)
+                    if charge != price:
+                        raise ValueError("Pilot tariff mismatch")
+                    traces.append(trace)
+                    for i, p in enumerate(priors):
+                        post = model[i][signal[i]] if signal[i] is not None else p
+                        skip, diagnose = choose(p, cd), choose(post, cd)
+                        # Only the evaluator can open held-out target branches.
+                        family = pairs[i] if active[i] else controls[i]
+                        a, b = family
+                        if (
+                            a["Y0"] != b["Y0"]
+                            or not (a[DERATED + "_Y"] and b[DERATED + "_Y"])
+                            or (a[NOMINAL + "_Y"] != b[NOMINAL + "_Y"]) != active[i]
+                        ):
+                            raise ValueError("Invalid matched continuation contrast")
+                        outcome = family[z][NOMINAL + "_Y"]
+                        base = action_loss(skip, outcome, c_d=cd)
+                        tested = action_loss(diagnose, outcome, c_d=cd)
+                        baseline.append(base)
+                        after.append(tested)
+                        policy_loss.append(tested if buy else base)
+                        benefits.append(4 * (base - tested))
+                        clusters.append(i)
+                if not sweep and rotation == 0:
+                    hf = [np.asarray(p["observations"]["z_ohm"][4:]) for p in pilots]
+                    gap = abs(hf[0] - hf[1])
+                    # Exact common probability mass of the two uniform
+                    # observation boxes, independent of the simulated draw.
+                    overlap = np.prod(np.maximum(0, 1 - gap / (2 * _EIS_BOUND)))
+                    pulse_snr = float(np.linalg.norm(traces[0] - traces[1]) / _PULSE_SD)
+                    contrasts.append(
+                        dict(
+                            models=[r["model"] for r in nodes],
+                            noise_seed=seed,
+                            pre_diagnosis_hf_snr=float(np.linalg.norm(gap) / _EIS_SD),
+                            hf_overlap_mass=float(overlap),
+                            post_pulse_snr=pulse_snr,
+                            pulse_bayes_error=0.5 * math.erfc(pulse_snr / (2 * math.sqrt(2))),
+                            hf_posterior=screens,
+                        )
+                    )
         gross = paired_cluster_bootstrap(benefits, [0] * len(benefits), clusters)
         value = gross["estimate"]
         sweep.append(
@@ -939,13 +1191,14 @@ def run_boundary2_sweep(bank):
                 predicted=planned[0],
                 realized=value,
                 cluster_ci95=gross["ci95"],
-                skip_loss=sum(baseline) / 8,
-                tested_loss=sum(after) / 8,
+                skip_loss=sum(baseline) / len(purchases),
+                tested_loss=sum(after) / len(purchases),
                 price=price,
                 forced_net=value - price,
                 buy=purchases[0],
-                policy_pulses=2 * sum(purchases),
-                net_value=(sum(baseline) - sum(policy_loss)) / 8 - price * sum(purchases) / 4,
+                policy_pulses=sum(purchases),
+                net_value=(sum(baseline) - sum(policy_loss) - price * sum(purchases))
+                / len(purchases),
                 passed=all(math.isclose(v, value, abs_tol=1e-12) for v in planned)
                 and all(buy == (value > price) for buy in purchases),
             )
@@ -957,10 +1210,22 @@ def run_boundary2_sweep(bank):
     )
     return dict(
         rows=sweep,
-        passed=increasing and all(r["passed"] for r in sweep),
+        passed=increasing
+        and all(r["passed"] for r in sweep)
+        and all(
+            r["pre_diagnosis_hf_snr"] < 1 < r["post_pulse_snr"]
+            and r["hf_posterior"] == [[0.5, 0.5], [0.5, 0.5]]
+            for r in contrasts
+        ),
         matched_alternatives=list(_JOBS),
         pilot_grid=_PILOT,
-        design="Balanced assigned shock, R7 controls, conditional on one paired pilot. CI clusters by target grid.",
+        witnesses=contrasts,
+        snr_definition="Euclidean separation of paired means divided by single-read RMS. "
+        "Common errors cancel in paired differences. HF includes all six Re/Im coordinates.",
+        read_noise=_noise_report(bank),
+        design="Balanced assigned shock conditional on overlapping HF support. Each k1 vs "
+        "faster witness maps to the same k1/k8 planning contrast on future jobs. The planner "
+        "approximates the pulse as perfectly separating. R7 controls. CI clusters by target grid.",
     )
 
 
@@ -969,7 +1234,7 @@ def _training(rows):
     return r["rate_c"] == 0.75 and r["regime"] not in REGIMES[4:7]
 
 
-def _fit_fixed(sessions, c, rho):
+def _fit_fixed(paired, c, rho):
     # Select once from all eight non-contingent panels. A pilot is always
     # prospective, even for a design committed before seeing the HF screen.
     def risk(design):
@@ -977,10 +1242,10 @@ def _fit_fixed(sessions, c, rho):
             _score(
                 g,
                 evaluate_twin_campaign(
-                    arms.OptimalFixedDesignV2(), g, c, rho=rho, fixed_design=design
+                    arms.OptimalFixedDesignV2(), g, c, rho=rho, fixed_design=design, seed=i
                 ),
             )["objective"]
-            for g in sessions
+            for i, g in paired
             if _training(g)
         )
 
@@ -988,16 +1253,21 @@ def _fit_fixed(sessions, c, rho):
 
 
 def _replay(sessions, c, rho, *, common=False):
-    design = (True, True, True) if common else _fit_fixed(sessions, c, rho)
+    # Keep noise paired within each resampling block, in particular across
+    # the indistinguishable R6 worlds. A common factorial transcript uses
+    # the two EIS bands and standard, with no compulsory waveform work.
+    seeds = {key: i for i, key in enumerate(sorted(set(map(_cluster, sessions))))}
+    paired = [(seeds[_cluster(g)], g) for g in sessions]
+    design = (True, True, False) if common else _fit_fixed(paired, c, rho)
     scores, outputs = {}, {}
     for cls in (arms.FACTORIAL if common else ARMS):
         name = cls.__name__
         scores[name], outputs[name] = [], []
         fixed = design if common or name == FIXED else None
-        for group in sessions:
+        for i, group in paired:
             channel = ChronologicalChannel()
             result = evaluate_twin_campaign(
-                cls(), group, c, rho=rho, channel=channel, fixed_design=fixed
+                cls(), group, c, rho=rho, channel=channel, fixed_design=fixed, seed=i
             )
             score = _score(group, result)
             score.update(e.probe for e in channel.events)
@@ -1176,7 +1446,7 @@ def run_twin_v2_audit(bank=None):
     sessions, c = build_twin_campaigns(bank), calibrate_twin_v2(bank)
     scores, outputs, design = _replay(sessions, c, 2.0)
     adaptive = _summary(sessions, scores)
-    fixed, _, _ = _replay(sessions, c, 2.0, common=True)
+    fixed, _, common_design = _replay(sessions, c, 2.0, common=True)
     boundary1 = run_boundary1_sweep(bank, c)
     boundary2 = run_boundary2_sweep(bank)
     # Equal weight per (K,rho) and equal mass on the matched lead states.
@@ -1199,10 +1469,13 @@ def run_twin_v2_audit(bank=None):
         pybamm_version=bank["pybamm_version"],
         sessions=len(sessions),
         bank=summarize_pybamm_v2_bank(bank),
+        read_noise=_noise_report(bank),
+        campaign_noise_seed="Rank of (temperature, rate) block in sorted order, starting at 0",
         calibration_models=list(CLOSED),
         in_dictionary="R0/R1 forward-node recovery, not independent validation",
         decision="Nominal clearance first. On rejection check derated separately. Hold if neither qualifies.",
         fixed_design=dict(zip((REF, LF, PULSE), design, strict=True)),
+        common_design=dict(zip((REF, LF, PULSE), common_design, strict=True)),
         rho=2.0,
         end_to_end=adaptive,
         fixed_transcript=_summary(sessions, fixed),

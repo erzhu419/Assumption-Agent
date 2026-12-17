@@ -14,6 +14,8 @@ from hegel_machine.hegel_dq import v2_boundaries as bounds
 from hegel_machine.hegel_dq import v2_comparators as policies
 from hegel_machine.hegel_dq import v2_protocol as protocol
 
+ALL_ARMS = (*policies.CAMPAIGN, policies.TemplateBaselineV2, policies.DeterministicGrammarSearchV2)
+
 
 def test_frozen_v1_dev_decomposition():
     domains = protocol.decompose_v1_dev_report()["domains"]
@@ -206,9 +208,8 @@ def test_g1a_v2_grid_and_pivotal_transfers():
 
 
 def test_independent_policies_and_exact_rollout():
-    arms = (*policies.CAMPAIGN, policies.TemplateBaselineV2, policies.DeterministicGrammarSearchV2)
-    assert len(set(arms)) == 10
-    assert all(arm.__bases__ == (policies.V2Policy,) for arm in arms)
+    assert len(set(ALL_ARMS)) == 10
+    assert all(arm.__bases__ == (policies.V2Policy,) for arm in ALL_ARMS)
     joint = policies.IndependentJointBayesV2()
     for n, rho in product((1, 2, 4, 8), bounds.TARIFFS):
         savings = [0.25 if i % 2 else 1.5 for i in range(n)]
@@ -341,7 +342,7 @@ def test_optical_factorial_and_prospective_mixed_stress():
 
 
 def test_battery_causal_replay_and_scoped_reference():
-    b = cb.build_battery(protocol.dev_data_dir())
+    b = policies.build_battery_v2()
     calibration = policies.calibrate_battery_v2(b.calibration)
     e = b.episodes[0]
     ch = protocol.ChronologicalChannel()
@@ -371,12 +372,117 @@ def test_battery_causal_replay_and_scoped_reference():
     assert encode(v.commitments[cut:]) != encode(other.commitments[cut:])
 
 
+@pytest.mark.parametrize(
+    "cell,rho,n,count", [("Inst3-07", 10, 15, 4), ("Inst5-15", 20, 26, 4), ("Inst5-15", 20, 26, 1)]
+)
+def test_battery_future_capacity_sentinels_cannot_change_paid_prefix(cell, rho, n, count):
+    manifest, dev, spectra = policies._battery_tables(protocol.dev_data_dir())
+    before = policies._battery_benchmark(manifest, dev, spectra)
+    episode = next(e for e in before.episodes if e.key == cell)
+    assert len(episode.targets) == n
+    last = episode.audit["cycles"][-count:]
+    if cell == "Inst3-07":
+        assert last[0] == 2600
+    masked = dev.copy()
+    masked.loc[(dev.cell == cell) & dev.nCycle.isin(last), ["Qcap_mAh", "SOH"]] = -1
+    rebuilt = policies._battery_benchmark(manifest, masked, spectra)
+    other = next(e for e in rebuilt.episodes if e.key == cell)
+    assert other.audit["cycles"] == episode.audit["cycles"]
+    assert all(y is not None for y in episode.targets[-count:])
+    assert other.targets == episode.targets[:-count] + (None,) * count
+    assert all(episode.probes[k].tobytes() == v.tobytes() for k, v in other.probes.items())
+    c = policies.calibrate_battery_v2(before.calibration)
+
+    def replay(cls, e):
+        ch = protocol.ChronologicalChannel()
+        verdict = policies.evaluate_battery_episode(cls(), e, c, rho=rho, channel=ch)
+        receipts = [asdict(r) for r in ch.events if r.acquisition_time < n - count]
+        return (
+            json.dumps(receipts, sort_keys=True, allow_nan=False).encode(),
+            policies._prefix_bytes(verdict, n - count),
+        )
+
+    for cls in ALL_ARMS:
+        assert replay(cls, episode) == replay(cls, other)
+
+
+def test_battery_joint_reconditions_paid_history_once_at_delayed_anchor(monkeypatch):
+    bench = policies.build_battery_v2()
+    c = policies.calibrate_battery_v2(bench.calibration)
+    episode = next(e for e in bench.episodes if e.key == "Inst4-07")
+    references = []
+    update = policies._battery_mixture
+
+    def counted(c, observations, anchor, log_fixture, first_reference):
+        if first_reference:
+            references.append(anchor)
+        return update(c, observations, anchor, log_fixture, first_reference)
+
+    monkeypatch.setattr(policies, "_battery_mixture", counted)
+
+    def replay(at):
+        references.clear()
+        arm = policies.IndependentJointBayesV2()
+        arm.horizontal = False  # identical HF-only acquisitions in both replays
+        times = iter(range(len(episode.targets)))
+        rollout = arm.rollout
+        arm.rollout = lambda *args: replace(rollout(*args), buy_reference=next(times) == at)
+        ch = protocol.ChronologicalChannel()
+        verdict = policies.evaluate_battery_episode(arm, episode, c, channel=ch)
+        assert len(references) == 1
+        assert [r.acquisition_time for r in ch.events if r.probe == "cycle0_anchor"] == [at]
+        assert not any(r.probe == "lf_eis" for r in ch.events)
+        return verdict
+
+    early, delayed = replay(0), replay(2)
+    assert early.commitments[0] != delayed.commitments[0]
+    weight = early.explanations[2].fixture_state["anchor_weight"]
+    assert 0 < weight < 1
+    assert delayed.explanations[2].fixture_state == pytest.approx(
+        early.explanations[2].fixture_state, abs=1e-9
+    )
+    np.testing.assert_allclose(
+        delayed.commitments[2].signed_intervals["capacity_mAh"],
+        early.commitments[2].signed_intervals["capacity_mAh"],
+        rtol=0,
+        atol=1e-9,
+    )
+    assert delayed.actions[2] == early.actions[2]
+
+
+def test_battery_calibration_uses_first_measured_q0_for_capacity_change():
+    bench = policies.build_battery_v2()
+    q0 = {"Inst1-04": 2696.22, "Inst2-06": 2760.0, "Inst3-01": 2733.95, "Inst4-03": 2702.6}
+    assert bench.calibration["q0_mAh"] == q0
+    training = bench.calibration["training"]
+    x = np.vstack([v1._features(probes["hf_eis"]) for probes, _ in training.values()])
+    y = np.vstack(
+        [np.column_stack((y, y[:, 0] - q0[cell])) for cell, (_, y) in training.items()]
+    )
+    c = policies.calibrate_battery_v2(bench.calibration)
+    np.testing.assert_allclose(c["models"][False, 0].predict(x), v1._degradation_map(x, y)(x))
+
+
+def test_battery_factorial_uses_same_inference_with_matched_switches():
+    bench = policies.build_battery_v2()
+    c = policies.calibrate_battery_v2(bench.calibration)
+    for cls in policies.FACTORIAL[1:]:
+        full = policies.HegelDQDetV2()
+        full.horizontal, full.vertical = cls.horizontal, cls.vertical
+        for episode in bench.episodes:
+            assert policies.evaluate_battery_episode(
+                full, episode, c, rho=10
+            ) == policies.evaluate_battery_episode(cls(), episode, c, rho=10)
+
+
 def test_battery_dev_grid_all_cells_and_arms():
     result = policies.run_battery_v2_audit()
     json.dumps(result, allow_nan=False)
-    assert (result["cells"], result["checkups"], result["eligible"]) == (13, 369, 338)
+    assert (result["cells"], result["checkups"], result["eligible"]) == (13, 375, 340)
+    assert result["missing_labels"] == 4
     assert result["causal_invariance"] and result["prefix_mismatches"] == 0
     assert result["future_perturbation_checks"] == 13 * 8 * 6
+    assert result["availability_checks"] == 13 * 8 * 6 and result["availability_mismatches"] == 0
     assert [r["rho"] for r in result["rows"]] == [0.5, 1.0, 2.5, 5.0, 10.0, 20.0]
     for row in result["rows"]:
         totals = row["totals"]
@@ -384,8 +490,11 @@ def test_battery_dev_grid_all_cells_and_arms():
         assert totals["ReferenceFirstV2"]["references"] == 13
         assert row["full_minus_joint_loss"]["clusters"] == 13
         assert 0 < row["matched_coverage"] <= 1
+        f, h, v, n = (totals[cls.__name__]["loss"] for cls in policies.FACTORIAL)
+        assert row["I_HV"]["estimate"] == pytest.approx((h + v - f - n) / result["eligible"])
         for stats in totals.values():
-            assert stats["eligible"] == 338
+            assert stats["eligible"] == 340 and stats["scheduled"] == 375
+            assert stats["capacity_mAh"]["scored"] == stats["change_mAh"]["scored"] == 340
             assert stats["capacity_mAh"]["mae"] != stats["change_mAh"]["mae"]
             assert 0 <= stats["brier"] <= 1
     counts = [row["totals"]["IndependentJointBayesV2"]["references"] for row in result["rows"]]
@@ -411,3 +520,23 @@ def test_twin_joint_verdict_and_invalid_reference_fallback():
     closed = policies.evaluate_v2(policy, "twin", c, gauge)
     assert all(a.fail_closed_fallback and a.decision == "defer" for a in closed.actions)
     assert not closed.commitments and closed.transfer is None
+
+
+@pytest.mark.parametrize("rho", [None, 1e9])
+def test_frozen_twin_gauge_abstains_even_without_buying_reference(rho):
+    bench = cb.build_twin(protocol.dev_data_dir())
+    c = v1.calibrate("twin", bench.calibration)
+    gauges = [e for e in bench.episodes if e.stratum == "impossible_gauge"]
+    for cls in ALL_ARMS:
+        actions = []
+        for e in gauges:
+            # Strip all evaluator attribution and the unpaid reference at a
+            # prohibitive tariff. ReferenceFirst still pays by design.
+            probes = e.probes.copy()
+            if rho is not None and cls is not policies.ReferenceFirstV2:
+                del probes["reference_standard"]
+            blind = replace(e, stratum="", audit={}, probes=probes)
+            result = policies.evaluate_v2(cls(), "twin", c, blind, rho=rho)
+            actions.extend(result.actions)
+        assert len(actions) == 48
+        assert all(a.decision == "defer" and a.fail_closed_fallback for a in actions)

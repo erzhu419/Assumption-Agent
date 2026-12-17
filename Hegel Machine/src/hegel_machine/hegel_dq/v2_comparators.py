@@ -168,6 +168,13 @@ def _twin_posterior(c, z, standard, pulses, *, planning=False):
     return resistance, np.sqrt(variance), mechanism, kinetic, predictions, probability
 
 
+def _gauge_abstention(n, cost):
+    # Two spectral panels followed by a standard or a panel of local pulses.
+    action = ActionDecision("defer", 0.5, (-1, 1), 3.0, True)
+    report = ExplanationReport("scale_gauge", {}, {}, False, True)
+    return V2Verdict((action,) * n, (report,) * n, (), None, _cost(cost))
+
+
 def _twin(policy, n, c, rho=None):
     """Paid HF/LF panel with a shared standard or local waveform workup."""
     ids = tuple(range(n))
@@ -206,9 +213,7 @@ def _twin(policy, n, c, rho=None):
             check = yield v1.Request("reference_standard")
         cost += price
         if not check.grounded:
-            action = ActionDecision("defer", 0.5, (-1, 1), 3.0, True)
-            report = ExplanationReport("scale_gauge", {}, {}, False, True)
-            return V2Verdict((action,) * n, (report,) * n, (), None, _cost(cost))
+            return _gauge_abstention(n, cost)
         standard = check.values
 
     if not buy:
@@ -219,6 +224,16 @@ def _twin(policy, n, c, rho=None):
         raw = yield v1.Request("pulse_vrp", indices)
         pulses = dict(zip(indices, raw, strict=True))
         cost += len(pulses) * menu["pulse_vrp"]
+        if standard is None:
+            # A series path drops out at open circuit. If the paid relaxed
+            # voltages jointly leave the calibrated single-cell envelope,
+            # the common voltage gain and series count cannot be separated.
+            # Never consult an unpaid dummy (even its grounding flag).
+            volts = raw[:, -1]
+            limits = np.stack((c["v0"], c["v1"]))[:, list(indices), -1]
+            width = 3 * c["pulse_sd"]
+            if np.all(volts > limits.max(0) + width) or np.all(volts < limits.min(0) - width):
+                return _gauge_abstention(n, cost)
 
     actions, explanations, commitments = [], [], []
     if numerical:
@@ -939,6 +954,67 @@ BATTERY_TARIFFS = (0.5, 1.0, 2.5, 5.0, 10.0, 20.0)
 _BANDS = ("hf_eis", "lf_eis")
 
 
+def _battery_benchmark(manifest, dev, z):
+    """Build the physical schedule *before* looking at evaluator labels.
+
+    V2 observes only 50% SOC HF/LF. Missing 20% or 80% readings for the
+    unused v1 invariant cannot cancel a visit. The cycle-zero anchor is
+    measured separately at 100% SOC.
+    """
+    episodes, training, q0 = [], {}, {}
+    for cell in manifest["dev"]:
+        rows = dev[dev.cell == cell].sort_values("nCycle")
+        baseline = rows[(rows.nCycle == 0) & (rows.SOC == 100)]
+        if len(baseline) != 1 or not np.isfinite(z[baseline.index]).all():
+            raise ValueError(f"No cycle-zero anchor for {cell}")
+        anchor = z[baseline.index[0]]
+        visits = rows[(rows.nCycle > 0) & (rows.SOC == 50)]
+        visits = visits[np.isfinite(z[visits.index]).all(axis=1)]
+        spectra = z[visits.index]
+        labels = visits[["Qcap_mAh", "SOH"]].to_numpy()
+        measured = (np.isfinite(labels) & (labels > 0)).all(axis=1)
+        initial = rows[np.isfinite(rows.Qcap_mAh) & (rows.Qcap_mAh > 0)]
+        calibrating = cell in manifest["calibration"]
+        if calibrating:
+            if initial.empty or not measured.any():
+                raise ValueError(f"Missing calibration capacity for {cell}")
+            q0[cell] = float(initial.Qcap_mAh.iloc[0])
+            spectra = spectra[measured]
+        probes = dict(hf_eis=spectra[:, 3:], lf_eis=spectra[:, :3], cycle0_anchor=anchor)
+        if calibrating:
+            training[cell] = probes, labels[measured]
+            continue
+        targets = tuple(
+            None if not valid or 2475 <= q <= 2525 else bool(q > 2525 and soh >= 0.85)
+            for (q, soh), valid in zip(labels, measured, strict=True)
+        )
+        site = int(cell[4])
+        audit = dict(
+            site=site,
+            cycles=visits.nCycle.astype(int).tolist(),
+            capacity_mAh=labels[:, 0].tolist(),
+            soh=labels[:, 1].tolist(),
+            missing=int((~measured).sum()),
+            baseline_cycle=None if initial.empty else int(initial.nCycle.iloc[0]),
+            q0_mAh=None if initial.empty else float(initial.Qcap_mAh.iloc[0]),
+        )
+        stratum = {5: "measurement_only", 6: "calendar_aging"}.get(site, "clean")
+        episodes.append(cb.Episode(cell, cell, stratum, probes, targets, audit))
+    calibration = dict(training=training, q0_mAh=q0)
+    benchmark = cb.Benchmark("battery", episodes, calibration, manifest)
+    _validate_dev(benchmark)
+    return benchmark
+
+
+def _battery_tables(data_dir):
+    path = dev_data_dir(data_dir) / "libforsecuse_raw_v2" / "LCT_Data.mat"
+    return cb._battery_tables(path)
+
+
+def build_battery_v2(data_dir=None):
+    return _battery_benchmark(*_battery_tables(data_dir))
+
+
 def _spectrum(band, reading, anchor):
     if anchor is not None:
         reading = reading - (anchor[3:] if band == 0 else anchor[:3])
@@ -968,7 +1044,6 @@ class _BatteryModel:
     losses: np.ndarray
     precision: np.ndarray
     radius: float
-    nearest_change: float
 
     def outside(self, x, *, residual=False):
         if residual:
@@ -979,15 +1054,20 @@ class _BatteryModel:
 def calibrate_battery_v2(calibration):
     """Fit absolute and change endpoints separately on the four calibration cells.
 
-    Calibration SOH = Q/Q0. Leave entire cells out when pricing each route.
+    Use each cell's first measured Q, including cycle zero where available.
+    Reported SOH need not equal Q/Q0. Hold out entire cells to price routes.
     No scored-cell Q0, capacity, SOH or checkup enters these fits.
     """
-    probes, labels = zip(*calibration["training"])
+    training = calibration["training"]
+    probes, labels = zip(*training.values())
     group = np.repeat(np.arange(len(labels)), [len(y) for y in labels])
     y = np.vstack(labels)
-    q0 = np.array([np.median(t[:, 0] / t[:, 1]) for t in labels])
+    q0 = np.asarray([calibration["q0_mAh"][cell] for cell in training])
+    if q0.shape != (len(labels),) or not np.isfinite(q0).all() or (q0 <= 0).any():
+        raise ValueError("Require measured baseline capacities for all calibration cells")
     target = np.column_stack((y, y[:, 0] - q0[group]))
     truth = np.sign(v1._battery_score(y))
+    truth[(2475 <= y[:, 0]) & (y[:, 0] <= 2525)] = 0
     models = {}
     for grounded in (False, True):
         for band, key in enumerate(_BANDS):
@@ -1025,13 +1105,11 @@ def calibrate_battery_v2(calibration):
                 losses * _ERROR_PRICE,
                 precision,
                 float(distance.max()),
-                float(_battery_distance(x, precision).min()),
             )
     anchors = v1._features(np.array([p["cycle0_anchor"] for p in probes]))
     return dict(
         models=models,
         screening=screening,
-        cycle_zero=np.array([np.median(q0), 1.0, 0.0]),
         anchor_mean=anchors.mean(0),
         anchor_sd=np.maximum(anchors.std(0), 1e-6),
     )
@@ -1050,16 +1128,9 @@ def _battery_revision(c, band, reading, anchor):
         if not relative.outside(delta, residual=True) and (
             unsupported or np.all(relative.sd[:2] <= raw.sd[:2])
         ):
-            mean = relative.predict(delta)[0]
-            # Inside the innermost calibrated change, interpolate to the
-            # no-degradation limit. Keep the full predictive uncertainty.
-            distance = _battery_distance(delta, relative.precision)[0]
-            if distance == 0:
-                mean = c["cycle_zero"]
-            elif distance < relative.nearest_change:
-                w = distance / relative.nearest_change
-                mean = w * mean + (1 - w) * c["cycle_zero"]
-            return mean, relative.sd, False, True
+            # Even at cycle zero, 50% and 100% SOC spectra can differ.
+            # Spectral equality cannot identify zero capacity change.
+            return relative.predict(delta)[0], relative.sd, False, True
     return raw.predict(x)[0], raw.sd, unsupported, False
 
 
@@ -1079,7 +1150,7 @@ def _battery_route(c, grounded, horizontal, margin=None, outside=False):
 
 
 def _battery_mixture(c, observations, anchor, log_fixture, first_reference):
-    """Filter the fixture once per cell, then consume one new spectrum at a time.
+    """Update the shared fixture with one checkup conditional on a fixed anchor.
 
     The two fixture states are the raw and reference-relative models. In each,
     a narrow HF law competes with an HF disturbance (use the independent LF
@@ -1095,13 +1166,13 @@ def _battery_mixture(c, observations, anchor, log_fixture, first_reference):
     means, variances = [], []
     for b, offset in enumerate((None, anchor)):
         fits = []
-        for band, reading in enumerate(observations):
+        for band, reading in observations:
             x = _spectrum(band, reading, offset)
             model = c["models"][bool(b), band]
             center, scale = model.center, model.scale
             if b and offset is None:
                 # Before the first standard, marginalize an unknown offset.
-                # Retain both fixture odds across the purchase transition.
+                # Those marginalized odds are replaced upon purchase.
                 columns = [3, 4, 5, 6, 7, 11, 12, 13, 14, 15] if band == 0 else [0, 1, 2, 8, 9, 10]
                 center = center + c["anchor_mean"][columns]
                 scale = np.hypot(scale, 3 * c["anchor_sd"][columns])
@@ -1127,10 +1198,11 @@ def _battery(policy, n, c, rho):
     price = v1.MENUS["battery"]["cycle0_anchor"] if rho is None else rho
     fixed = policy.strategy == "fixed"
     numerical = policy.strategy in ("joint", "myopic", "reference", "fixed")
-    revise = policy.strategy == "hegel"
+    revise = isinstance(policy, FACTORIAL)
     # The known schedule supplies a horizon, never the future screening values.
     typical = [_battery_route(c, b, policy.horizontal) for b in (False, True)]
     owns, log_fixture = False, np.zeros(2)
+    pending = []
     for i in range(n):
         previously_owned = owns
         if policy.strategy == "reference":
@@ -1164,17 +1236,30 @@ def _battery(policy, n, c, rho):
         # Paying for a reference leaves the cheaper local route available.
         use_anchor = owns and routes[1][0] < routes[0][0]
         band = routes[int(use_anchor)][1]
-        observations = [hf]
-        if band:
-            observations.append((yield v1.Request("lf_eis", (i,))))
+        reading = (yield v1.Request("lf_eis", (i,))) if band else hf
         if numerical:
+            observations = ((0, hf), (1, reading)) if band else ((0, hf),)
+            first_reference = owns and not previously_owned
+            if not owns:
+                pending.append(observations)
+            elif first_reference:
+                # Replace, never augment, the offset-marginalized evidence.
+                # Replay only paid bands from earlier visits conditional on
+                # this same anchor. Its likelihood enters the first update.
+                log_fixture = np.zeros(2)
+                for paid in pending:
+                    *_, log_fixture = _battery_mixture(
+                        c, paid, anchor, log_fixture, first_reference
+                    )
+                    first_reference = False
+                pending.clear()
             mean, sd, unknown, log_fixture = _battery_mixture(
-                c, observations, anchor, log_fixture, owns and not previously_owned
+                c, observations, anchor, log_fixture, first_reference
             )
         elif revise:
-            mean, sd, unknown, use_anchor = _battery_revision(c, band, observations[-1], anchor)
+            mean, sd, unknown, use_anchor = _battery_revision(c, band, reading, anchor)
         else:
-            x = _spectrum(band, observations[-1], anchor if use_anchor else None)
+            x = _spectrum(band, reading, anchor if use_anchor else None)
             model = c["models"][use_anchor, band]
             mean, sd = model.predict(x)[0], model.sd
             unknown = model.outside(x)
@@ -1204,7 +1289,7 @@ def _battery(policy, n, c, rho):
             f"capacity_check/{i}",
             intervals,
             "outside_interval_or_missing",
-            "cycle_zero_change_is_zero",
+            "change_from_first_measured_capacity_50pct_checkup_100pct_anchor",
         )
         yield decision, report, forecast
 
@@ -1213,7 +1298,9 @@ def evaluate_battery_episode(policy, episode, calibration, *, rho=None, channel=
     """Release only the current paid checkup. A shared receipt can be reused,
     with its scope and expiry checked on every read. Times are checkup indices.
     """
-    n = len(episode.targets)
+    n = len(episode.probes["hf_eis"])
+    if len(episode.probes["lf_eis"]) != n:
+        raise ValueError("Inconsistent HF/LF checkup schedules")
     channel = ChronologicalChannel() if channel is None else channel
     learner = policy.infer("battery", n, calibration, rho=rho)
     response = None
@@ -1273,7 +1360,7 @@ def evaluate_battery_episode(policy, episode, calibration, *, rho=None, channel=
     )
 
 
-def _battery_endpoints(benchmark, baselines, outcomes):
+def _battery_endpoints(benchmark, outcomes):
     actions = [a for record in outcomes for a in record.actions]
     labels = [y for e in benchmark.episodes for y in e.targets]
     stats = _decision_summary(
@@ -1290,21 +1377,32 @@ def _battery_endpoints(benchmark, baselines, outcomes):
     for key in ("capacity_mAh", "change_mAh"):
         errors, hits = [], []
         for e, result in zip(benchmark.episodes, outcomes, strict=True):
-            for y, commitment in zip(e.audit["capacity_mAh"], result.commitments, strict=True):
-                value = y - (baselines[e.key] if key == "change_mAh" else 0)
+            for target, y, commitment in zip(
+                e.targets, e.audit["capacity_mAh"], result.commitments, strict=True
+            ):
+                if target is None:
+                    continue
+                value = y - (e.audit["q0_mAh"] if key == "change_mAh" else 0)
                 lo, hi = commitment.signed_intervals[key]
                 errors.append(abs(value - (lo + hi) / 2))
                 hits.append(lo <= value <= hi)
-        stats[key] = dict(mae=fsum(errors) / len(errors), interval_coverage=sum(hits) / len(hits))
+        stats[key] = dict(
+            scored=len(errors),
+            mae=fsum(errors) / len(errors),
+            interval_coverage=sum(hits) / len(hits),
+        )
     return stats, actions, [action_loss(a, y) for a, y in pairs]
 
 
 def _prefix_bytes(verdict, stop):
+    anchor = verdict.transfer.affected_siblings
     return json.dumps(
-        [
-            [asdict(x) for x in series[:stop]]
-            for series in (verdict.actions, verdict.explanations, verdict.commitments)
-        ],
+        dict(
+            anchor_purchase=anchor[0] if anchor and anchor[0] < stop else None,
+            actions=[asdict(x) for x in verdict.actions[:stop]],
+            explanations=[asdict(x) for x in verdict.explanations[:stop]],
+            commitments=[asdict(x) for x in verdict.commitments[:stop]],
+        ),
         sort_keys=True,
         allow_nan=False,
         separators=(",", ":"),
@@ -1325,41 +1423,48 @@ def _perturb_future(e, cut):
 def run_battery_v2_audit(data_dir=None):
     """Cell-level paired replay on the existing PTB development partition.
 
-    Only the evaluator joins measured Q0, and only after commitments close.
+    Only the evaluator joins scored-cell Q0, after commitments close.
     Missing cycle-zero capacity (-1) uses the first positive measurement at
-    that site. Neither endpoint is fed back to any arm during the campaign.
+    that cell. Neither endpoint is fed back to any arm during the campaign.
     """
-    root = dev_data_dir(data_dir)
-    bench = cb.build_battery(root)
-    _validate_dev(bench)
+    manifest, dev, z = _battery_tables(data_dir)
+    bench = _battery_benchmark(manifest, dev, z)
     calibration = calibrate_battery_v2(bench.calibration)
-    _, dev, _ = cb._battery_tables(root / "libforsecuse_raw_v2" / "LCT_Data.mat")
-    initial = dev[dev.Qcap_mAh > 0].sort_values("nCycle").groupby("cell").first()
-    baselines = {e.key: float(initial.loc[e.key, "Qcap_mAh"]) for e in bench.episodes}
+    # Reconstruct episodes from masked source rows, independently of the
+    # future-spectrum perturbation. No reference choice or prediction can
+    # depend on whether any of the final four labels will be available.
+    masked = dev.copy()
+    for e in bench.episodes:
+        tail = (dev.cell == e.key) & dev.nCycle.isin(e.audit["cycles"][-4:])
+        masked.loc[tail, ["Qcap_mAh", "SOH"]] = -1
+    unavailable = _battery_benchmark(manifest, masked, z)
     delayed = {
-        key: int(initial.loc[key, "nCycle"]) for key in baselines if initial.loc[key, "nCycle"] > 0
+        e.key: e.audit["baseline_cycle"] for e in bench.episodes if e.audit["baseline_cycle"]
     }
     labels = [y for e in bench.episodes for y in e.targets]
     clusters = [e.cluster for e in bench.episodes for y in e.targets if y is not None]
     rows = []
-    checks = mismatches = 0
+    checks = mismatches = availability_mismatches = 0
     for rho in BATTERY_TARIFFS:
         totals, actions, losses = {}, {}, {}
         for cls in CAMPAIGN:
             name = cls.__name__
             outcomes = []
-            for e in bench.episodes:
+            for e, missing in zip(bench.episodes, unavailable.episodes, strict=True):
                 verdict = evaluate_battery_episode(cls(), e, calibration, rho=rho)
-                cut = len(e.targets) // 2
+                n = len(verdict.actions)
+                cut = n // 2
                 replay = evaluate_battery_episode(
                     cls(), _perturb_future(e, cut), calibration, rho=rho
                 )
                 mismatches += _prefix_bytes(verdict, cut) != _prefix_bytes(replay, cut)
+                replay = evaluate_battery_episode(cls(), missing, calibration, rho=rho)
+                same_schedule = e.audit["cycles"] == missing.audit["cycles"]
+                same_forecasts = _prefix_bytes(verdict, n) == _prefix_bytes(replay, n)
+                availability_mismatches += not (same_schedule and same_forecasts)
                 checks += 1
                 outcomes.append(verdict)
-            totals[name], actions[name], losses[name] = _battery_endpoints(
-                bench, baselines, outcomes
-            )
+            totals[name], actions[name], losses[name] = _battery_endpoints(bench, outcomes)
         common = min(row["covered"] for row in totals.values()) / len(clusters)
         for name, row in totals.items():
             row["matched_risk"] = (
@@ -1386,10 +1491,18 @@ def run_battery_v2_audit(data_dir=None):
         cells=len(bench.episodes),
         checkups=len(labels),
         eligible=len(clusters),
+        missing_labels=sum(e.audit["missing"] for e in bench.episodes),
+        indifference_band=sum(
+            e.targets.count(None) - e.audit["missing"] for e in bench.episodes
+        ),
+        soc_percent=dict(cycle0_anchor=100, checkup=50),
+        calibration_q0_mAh=bench.calibration["q0_mAh"],
         baseline_fallback_cycles=delayed,
         error_price=_ERROR_PRICE,
         rows=rows,
         future_perturbation_checks=checks,
         prefix_mismatches=mismatches,
-        causal_invariance=mismatches == 0,
+        availability_checks=checks,
+        availability_mismatches=availability_mismatches,
+        causal_invariance=mismatches == availability_mismatches == 0,
     )

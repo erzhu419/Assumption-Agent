@@ -4,9 +4,11 @@ from copy import deepcopy
 from dataclasses import asdict
 from itertools import product
 import json
+import math
 
 import numpy as np
 import pytest
+from scipy.integrate import quad
 
 from hegel_machine.hegel_dq import v2_comparators as arms
 from hegel_machine.hegel_dq import v2_protocol as protocol
@@ -57,6 +59,63 @@ def test_physical_scope_and_disclosure(sessions, calibration):
     assert all(len({twin._fixture(r) for r in g}) == 1 for g in sessions)
     assert not issubclass(arms.IndependentJointBayesV2, arms.HegelDQDetV2)
     assert not issubclass(arms.HegelDQDetV2, arms.IndependentJointBayesV2)
+
+
+@pytest.mark.parametrize("p", [1, 7, 14, 15, 29])
+def test_twin_student_discrepancy_integrates_to_one(p):
+    # Whiten an anisotropic scale and integrate over spherical shells.
+    # Include the Jacobian so omissions of |Sigma|^(-1/2) also fail.
+    log_det = 2 * np.log(np.geomspace(1e-5, 0.05, p)).sum()
+    log_area = math.log(2) + p / 2 * math.log(math.pi) - math.lgamma(p / 2)
+
+    def shell(r):
+        log_density = twin._student_t_logpdf(r * r, p, log_det)
+        return math.exp(log_density + log_det / 2 + log_area + (p - 1) * math.log(r))
+
+    integral, error = quad(shell, 0, np.inf, epsabs=1e-11, epsrel=1e-11)
+    assert error < 1e-9 and integral == pytest.approx(1, abs=1e-9)
+
+
+def test_profile_respects_same_eis_support_as_discrete_nodes():
+    start, basis = np.zeros((2, 2, 15))
+    start[:, 0] = 2
+    basis[0, 0] = 1
+    basis[0, 14] = 100  # unconstrained optimum would violate the EIS support
+    alpha, feasible = twin._profile_segments(start, basis)
+    assert feasible.tolist() == [True, False]
+    assert alpha[0] == pytest.approx(2 - math.sqrt(3))
+
+
+def test_no_unusable_pilots_and_joint_prices_both_paths(sessions, calibration):
+    mixed = _group(sessions, 5, "mixed")
+    for cls, group in (
+        (arms.AblationVertOnlyV2, mixed),
+        (arms.AblationNeitherV2, mixed),
+        (arms.TemplateBaselineV2, _group(sessions, 0, "k1")),
+    ):
+        channel = protocol.ChronologicalChannel()
+        result = twin.evaluate_twin_campaign(cls(), group, calibration, channel=channel)
+        assert all(e.abstained for e in result.immediate.explanations)
+        assert all(
+            e.structural_adequate == (cls is arms.TemplateBaselineV2)
+            for e in result.immediate.explanations
+        )
+        assert not any(r.probe == twin.PULSE for r in channel.events)
+
+    class MeteredJoint(arms.IndependentJointBayesV2):
+        def rollout(self, local, via, price, **kwargs):
+            self.fees = [sum(cost for cost, _ in path) for path in (local, via)]
+            return super().rollout(local, via, price, **kwargs)
+
+    joint = MeteredJoint()
+    channel = protocol.ChronologicalChannel()
+    twin.evaluate_twin_campaign(joint, mixed, calibration, channel=channel)
+    paid = sum(
+        r.cost_components["acquisition"] for r in channel.events if r.probe == twin.PULSE
+    )
+    assert paid == len(mixed) * twin.PRICES[twin.PULSE]
+    assert joint.fees == pytest.approx([paid, paid])
+    assert all(r.probe != twin.REF for r in channel.events)
 
 
 def test_receipts_order_cost_and_expiry(sessions, calibration):
@@ -117,6 +176,24 @@ def test_pilot_cannot_resurrect_history_or_cross_world(sessions):
         session.screen()
         with pytest.raises(ValueError, match="Backdated or mismatched"):
             session.local(twin.PULSE, [0])
+
+
+@pytest.mark.parametrize("delay", [0, 100_000])
+def test_pulse_dispatch_and_deadline_are_not_reset(sessions, delay):
+    row = deepcopy(sessions[0][0])
+    pulse = row["continuations"][twin.PULSE]
+    for key in ("start_time", "excitation_end", "availability_time"):
+        pulse[key] += delay
+    if not delay:
+        pulse["deadline"] = pulse["availability_time"] - 1
+    meter = twin._Session([row], 0)
+    meter.screen()
+    with pytest.raises(ValueError, match="deadline"):
+        meter.local(twin.PULSE, [0])
+    receipt = meter.channel.events[-1]
+    assert receipt.acquisition_time == pulse["start_time"]
+    assert receipt.availability_time == pulse["availability_time"] > receipt.deadline
+    assert receipt.cost_components["acquisition"] == twin.PRICES[twin.PULSE]
 
 
 @pytest.mark.parametrize("cls", twin.ARMS)
@@ -200,14 +277,23 @@ def test_vertical_detector_and_nominal_limiting_case(sessions, calibration):
     assert b.choices == (twin.NOMINAL, "hold")
 
 
-def test_anchor_relative_battery_limit_and_outlier():
-    bench = arms.cb.build_battery(protocol.dev_data_dir())
+def test_cycle_zero_battery_checkup_and_anchor_at_different_soc():
+    manifest, dev, z = arms._battery_tables(protocol.dev_data_dir())
+    bench = arms._battery_benchmark(manifest, dev, z)
     c = arms.calibrate_battery_v2(bench.calibration)
-    anchor = bench.episodes[0].probes["cycle0_anchor"]
-    for band, reading in enumerate((anchor[3:], anchor[:3])):
+    cell = "Inst4-07"
+    zero = dev[(dev.cell == cell) & (dev.nCycle == 0)]
+    anchor = next(e for e in bench.episodes if e.key == cell).probes["cycle0_anchor"]
+    np.testing.assert_array_equal(anchor, z[zero[zero.SOC == 100].index.item()])
+    checkup = z[zero[zero.SOC == 50].index.item()]
+    # At cycle zero the actual change is zero. A different operating SOC
+    # produces a nonzero spectral contrast and a nonzero point estimate.
+    for band, reading in enumerate((checkup[3:], checkup[:3])):
         mean, sd, unknown, used = arms._battery_revision(c, band, reading, anchor)
         assert used and not unknown
-        assert tuple(mean[1:]) == (1.0, 0.0)
+        assert 0 < abs(mean[2]) < 1.96 * sd[2]
+        delta = arms._spectrum(band, reading, anchor)
+        np.testing.assert_allclose(mean, c["models"][True, band].predict(delta)[0])
         assert np.all(sd > 0)
         assert arms._battery_revision(c, band, reading + 1, anchor)[2]
 
@@ -222,8 +308,9 @@ def test_empirical_shared_boundary_signs_magnitudes_and_repricing(report):
     seen = set()
     for row in sweep["rows"]:
         k, rho = row["K"], row["rho"]
-        assert row["fixed_buy"] == (rho < k / 2)
-        assert row["static_buy"] == (0.5 < k / 2)
+        mean_s = np.mean([panel["prediction"]["S"] for panel in row["panels"]])
+        assert row["fixed_buy"] == (rho < mean_s)
+        assert row["static_buy"] == (twin.RATIOS[0] < mean_s)
         assert row["static_repriced"] >= row["means"][twin.FIXED]["objective"]
         assert row["gain"]["estimate"] == row["predicted_gain"]
         assert (row["gain"]["estimate"] > 0) == row["straddles"]
@@ -251,16 +338,82 @@ def test_empirical_shared_boundary_signs_magnitudes_and_repricing(report):
                 seen.add("tie")
                 assert not joint["buy"]
     assert seen == {"both", "joint", "skip", "tie"}
-    assert sweep["straddling_cases"] == 10
+    assert sweep["straddling_cases"] == sum(r["straddles"] for r in sweep["rows"]) > 0
+    assert sweep["adaptive_savings"] > 0 and min(sweep["exposure"].values()) > 0
+    assert sweep["read_noise"] == twin_report["read_noise"]
+    assert any(
+        any(p["fixture_ohm"] > 0 and p["prediction"]["S"] > row["rho"] for p in row["panels"])
+        and any(p["fixture_ohm"] == 0 and p["prediction"]["S"] == 0 for p in row["panels"])
+        for row in sweep["rows"]
+    )
     assert any(
         r["static_repriced"] > r["means"][twin.FIXED]["objective"] for r in sweep["rows"]
     )
     assert not twin_report["strict_policy_claim"]
 
 
+@pytest.mark.parametrize("cls", [arms.HegelDQDetV2, arms.IndependentJointBayesV2])
+def test_local_hf_cannot_calibrate_another_contact(bank, calibration, cls):
+    rows = sorted(
+        (
+            r
+            for r in bank["trajectories"]
+            if r["regime"] == REGIMES[4]
+            and r["model"] == "k1"
+            and r["temperature_k"] > 290
+            and r["R_fix_ohm"]
+        ),
+        key=lambda r: (r["rate_c"], r["initial_soc"], r["temperature_k"]),
+    )[:8]
+    meter = twin._PanelMeter(rows, 2, seed=0)
+    screen = meter.resistance_screen()
+    before = twin._panel_support(cls(), calibration, screen)
+    assert sum(0.1 < p < 0.9 for p in before) > 1
+    assert 0.1 < before[0] < 0.9
+    local = meter.parallel_hf([0])
+    post = twin._panel_support(cls(), calibration, screen, hf=local)
+    assert post[0] == pytest.approx(float(not rows[0]["Y0"]))
+    assert post[1:] == pytest.approx(before[1:])
+    standard = meter.reference()
+    assert any(abs(standard[:, 0] - meter.contact - rows[0]["R_fix_ohm"]) > 0)
+    via = twin._panel_support(cls(), calibration, screen, reference=standard)
+    assert via == pytest.approx([float(not r["Y0"]) for r in rows])
+
+
+def test_boundary1_gate_requires_exposure_and_observed_savings(report):
+    rows = report["twin_v2"]["boundary1"]["rows"]
+    assert not twin._boundary1_gate([r for r in rows if not r["straddles"]])["passed"]
+    assert not twin._boundary1_gate([r for r in rows if r["rho"] == 0.5])["passed"]
+    flat = [dict(r, gain={"estimate": 0}) for r in rows]
+    assert not twin._boundary1_gate(flat)["passed"]
+    assert not twin._boundary1_gate([dict(rows[0], passed=False), *rows[1:]])["passed"]
+
+
 def test_pivotality_real_control_expiry_and_signal_failure(bank, report):
     sweep = report["twin_v2"]["boundary2"]
     assert sweep["passed"] and len(sweep["rows"]) == 16
+    noise = sweep["read_noise"]
+    assert noise == report["twin_v2"]["read_noise"]
+    assert noise["sd_ohm"] == pytest.approx(100e-6)
+    assert max(noise["dev_handoff_max_component_error_ohm"].values()) < noise["sd_ohm"]
+    assert len(sweep["witnesses"]) == 3
+    nodes = {r["model"]: r for r in bank["physical_runs"] if twin._grid(r) == twin._PILOT}
+    for pair in sweep["witnesses"]:
+        a, b = [nodes[m] for m in pair["models"]]
+        hf = np.asarray(a["z_ohm"][4:]) - b["z_ohm"][4:]
+        pulse = np.asarray(a["pulse_voltage_v"]) - b["pulse_voltage_v"]
+        assert pair["pre_diagnosis_hf_snr"] == pytest.approx(
+            np.linalg.norm(hf) / noise["sd_ohm"]
+        )
+        assert pair["post_pulse_snr"] == pytest.approx(
+            np.linalg.norm(pulse) / noise["pulse_sd_v"]
+        )
+        assert 0 < pair["pre_diagnosis_hf_snr"] < 1 < pair["post_pulse_snr"]
+        assert pair["hf_overlap_mass"] == pytest.approx(
+            np.prod(1 - abs(hf) / (2 * noise["half_width_ohm"]))
+        )
+        assert 0.9 < pair["hf_overlap_mass"] < 1
+        assert pair["hf_posterior"] == [[0.5, 0.5], [0.5, 0.5]]
     for status, cd in product(("valid", "expired"), (0.25, 1.0)):
         rows = [r for r in sweep["rows"] if r["session"] == status and r["c_d"] == cd]
         assert [r["H_pivot"] for r in rows] == [0, 1, 2, 4]
@@ -289,6 +442,31 @@ def test_pivotality_real_control_expiry_and_signal_failure(bank, report):
     assert not twin.run_boundary2_sweep(altered)["passed"]
 
 
+def test_resolvable_hf_eliminates_the_incentive_to_buy_a_pulse(bank):
+    # Move a physical HF template and its matching observation together.
+    # Test pricing on the paid read, even when the pulse still separates.
+    rows = [r for r in bank["trajectories"] if r["regime"] == REGIMES[0]]
+    nodes, pilots = [], []
+    for name in ("k1", "k8"):
+        match = next(r for r in rows if twin._grid(r) == twin._PILOT and r["model"] == name)
+        pilots.append(deepcopy(match))
+        nodes.append(deepcopy(match))
+    nodes[1]["z_ohm"][4][0] += 1e-3
+    pilots[1]["observations"]["z_ohm"][4][0] += 1e-3
+    for i, pilot in enumerate(pilots):
+        meter = twin._Session([pilot], 0)
+        weights = twin._witness_screen(meter, nodes)
+        np.testing.assert_array_equal(weights, np.eye(2)[i])
+        assert not arms.HegelDQDetV2.buy_explanation(
+            [weights[1]] * 4,
+            [[0] * 4, [1] * 4],
+            weights,
+            [1] * 4,
+            twin.PRICES[twin.PULSE] / twin.UNIT,
+        )
+        assert [e.probe for e in meter.channel.events] == [twin.HF]
+
+
 def test_residual_headroom_all_roots_and_no_oracle_credit(report):
     d = report["g1d_v2"]
     scores = d["dev_train_objective"]
@@ -304,7 +482,18 @@ def test_residual_headroom_all_roots_and_no_oracle_credit(report):
     assert d["false_triggers"] > 0
     for i in (0, 1, 7):
         r = d["by_regime"][REGIMES[i]]
-        assert r["G"] == r["perfect_information"] == 0
+        # Read noise now leaves genuine unresolved decisions in the closed
+        # families too. No structural credit accrues for these losses.
+        assert (
+            r["perfect_information"]
+            == sum(
+                root["perfect_information"]
+                for root in d["roots"]
+                if root["regime"] == REGIMES[i]
+            )
+            > 0
+        )
+        assert r["G"] == 0 and r["triggers"] == r["false_triggers"]
         assert r["C"] > 0 and r["F"] > 0
     for r in d["roots"]:
         assert (r["C"] > 0) == r["trigger"]
@@ -353,6 +542,9 @@ def test_main_population_paired_factorial_and_safe_fallback(report):
         assert row["unsafe_derated_fallbacks"] == 0
         assert 0 <= row["interval_coverage"] <= 1
     h = summary["totals"][twin.FULL]
+    for name in (twin.VERT, twin.NEITHER):
+        assert not summary["totals"][name].get(twin.PULSE, 0)
+        assert not result["fixed_transcript"]["totals"][name].get(twin.PULSE, 0)
     assert h[twin.PULSE] > 0 and h["choice_cont_derated"] > 0 and h["choice_hold"] > 0
     assert h["serious"] == h["continuation_serious"] == 0
     for key in ("fixed_transcript", "end_to_end"):
@@ -398,9 +590,14 @@ def test_suite_schema_and_regressions(report):
         assert mixed["results"][arm]["predicted_failure"] == 40
     battery = report["battery_v2"]
     assert battery["future_perturbation_checks"] == 624 and battery["prefix_mismatches"] == 0
+    assert battery["availability_checks"] == 624 and battery["availability_mismatches"] == 0
+    assert (
+        battery["checkups"]
+        == battery["eligible"] + battery["missing_labels"] + battery["indifference_band"]
+    )
     for row in battery["rows"]:
         full, joint = (row["totals"][arm] for arm in (twin.FULL, twin.JOINT))
-        assert full["serious"] == 0 and full["negatives"] == 301
+        assert full["serious"] == 0 and full["negatives"] == 303
         assert full["correct"] >= joint["correct"]
         if row["rho"] == 10:
             assert full["correct"] > 161 and full["eligible_defers"] < 177
