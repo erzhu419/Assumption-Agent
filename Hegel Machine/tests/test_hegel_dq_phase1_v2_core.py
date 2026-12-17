@@ -406,6 +406,63 @@ def test_battery_future_capacity_sentinels_cannot_change_paid_prefix(cell, rho, 
         assert replay(cls, episode) == replay(cls, other)
 
 
+@pytest.mark.parametrize(
+    "cell,rho,n,start,count,frequency",
+    [
+        ("Inst3-07", 10, 15, 11, 4, 0.03),
+        ("Inst5-15", 20, 26, 25, 1, 0.03),
+        ("Inst3-07", 10, 15, 0, 1, 200.0),
+    ],
+)
+def test_battery_spectrum_dropouts_are_local_to_paid_visits(cell, rho, n, start, count, frequency):
+    manifest, dev, spectra = policies._battery_tables(protocol.dev_data_dir())
+    before = policies._battery_benchmark(manifest, dev, spectra)
+    episode = next(e for e in before.episodes if e.key == cell)
+    visits = dev[(dev.cell == cell) & (dev.nCycle > 0) & (dev.SOC == 50)].sort_values("nCycle")
+    assert len(visits) == len(episode.targets) == n
+    dropped = range(start, start + count)
+    column = manifest["frequencies_hz"].index(frequency)
+    band = "lf_eis" if column < 3 else "hf_eis"
+    damaged = spectra.copy()
+    damaged[visits.index[dropped], column] = np.nan
+    after = policies._battery_benchmark(manifest, dev, damaged)
+    other = next(e for e in after.episodes if e.key == cell)
+    assert other.audit["cycles"] == episode.audit["cycles"]
+    assert other.targets == episode.targets
+    c = policies.calibrate_battery_v2(before.calibration)
+
+    def replay(cls, e):
+        ch = protocol.ChronologicalChannel()
+        verdict = policies.evaluate_battery_episode(cls(), e, c, rho=rho, channel=ch)
+        receipts = [asdict(r) for r in ch.events if r.acquisition_time < start]
+        prefix = json.dumps(receipts, sort_keys=True, allow_nan=False).encode()
+        return verdict, ch, (prefix, policies._prefix_bytes(verdict, start))
+
+    failures = 0
+    for cls in ALL_ARMS:
+        clean, _, prefix = replay(cls, episode)
+        result, ch, changed_prefix = replay(cls, other)
+        assert changed_prefix == prefix, cls.__name__
+        assert len(result.actions) == len(result.commitments) == n
+        queried = {r.acquisition_time for r in ch.events if r.probe == band}
+        failed = queried.intersection(dropped)
+        if not failed:
+            assert result == clean
+        for i, action in enumerate(result.actions):
+            assert action.decision_time == i
+            assert action.fail_closed_fallback == (i in failed)
+            if i in failed:
+                failures += 1
+                assert action.decision == "defer" and result.explanations[i].abstained
+                assert not result.commitments[i].signed_intervals
+                if i == n - 1:
+                    with pytest.raises(ValueError, match="Invalidated"):
+                        ch.read(f"{band}/{i}", i, i)
+            else:
+                assert "capacity_mAh" in result.commitments[i].signed_intervals
+    assert failures > 0
+
+
 def test_battery_joint_reconditions_paid_history_once_at_delayed_anchor(monkeypatch):
     bench = policies.build_battery_v2()
     c = policies.calibrate_battery_v2(bench.calibration)

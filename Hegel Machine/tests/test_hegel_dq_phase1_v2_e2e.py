@@ -1,7 +1,7 @@
 """Real bank, blinded acquisition, paired boundaries and unified dev report."""
 
 from copy import deepcopy
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from itertools import product
 import json
 import math
@@ -30,6 +30,12 @@ def calibration(bank):
 @pytest.fixture(scope="module")
 def sessions(bank):
     return twin.build_twin_campaigns(bank)
+
+
+@pytest.fixture(scope="module")
+def paired_sessions(sessions):
+    seeds = {key: i for i, key in enumerate(sorted(set(map(twin._cluster, sessions))))}
+    return [(seeds[twin._cluster(group)], group) for group in sessions]
 
 
 @pytest.fixture(scope="module")
@@ -118,8 +124,61 @@ def test_no_unusable_pilots_and_joint_prices_both_paths(sessions, calibration):
     assert all(r.probe != twin.REF for r in channel.events)
 
 
+@pytest.mark.parametrize(
+    "cls,pilots,cost",
+    [
+        (arms.HegelDQDetV2, 51, 1315),
+        (arms.TemplateBaselineV2, 51, 1315),
+        (arms.AblationHorizOnlyV2, 68, 1176),
+        (arms.DeterministicGrammarSearchV2, 298, 2056),
+    ],
+)
+def test_paid_thermometry_excludes_unusable_pilots(
+    paired_sessions, calibration, monkeypatch, cls, pilots, cost
+):
+    count = spent = 0
+    for seed, group in paired_sessions:
+        channel = protocol.ChronologicalChannel()
+        result = twin.evaluate_twin_campaign(
+            cls(), group, calibration, channel=channel, seed=seed
+        )
+        spent += channel.cost_breakdown["acquisition"]
+        when = result.continuation.actions[0].decision_time
+        shared = any(e.probe == twin.REF for e in channel.events)
+        for event in channel.events:
+            if event.probe != twin.PULSE:
+                continue
+            (i,) = event.indices
+            _, temperature = channel.read(f"{twin.HF}/{i}", when, i)
+            bias = channel.read(twin.REF, when, i)[2] if shared else 0
+            residuals = (temperature - bias - calibration.observations[:, 14]) / twin._SD[14]
+            assert np.any(abs(residuals) <= 3)
+            count += 1
+
+        # Replay the old requests with identical noise. Skipping a batch may
+        # advance the clock, but must preserve both clearances and forecasts.
+        with monkeypatch.context() as patch:
+            patch.setattr(twin, "_pilot_supported", lambda *_: True)
+            old = twin.evaluate_twin_campaign(cls(), group, calibration, seed=seed)
+        assert result.immediate == old.immediate
+        assert result.continuation.explanations == old.continuation.explanations
+        assert result.continuation.commitments == old.continuation.commitments
+        for a, b in zip(
+            result.continuation.actions + result.derated_clearance,
+            old.continuation.actions + old.derated_clearance,
+            strict=True,
+        ):
+            assert replace(a, decision_time=b.decision_time) == b
+    assert (count, spent) == (pilots, cost)
+
+
 def test_receipts_order_cost_and_expiry(sessions, calibration):
-    group = _group(sessions, 5, "mixed")
+    # The mixed regime fails thermometry. This fixture admits both pilots.
+    group = next(
+        g
+        for g in sessions
+        if g[0]["regime"] == REGIMES[4] and g[0]["model"] == "mechanical" and g[0]["R_fix_ohm"]
+    )
     channel = protocol.ChronologicalChannel()
     result = twin.evaluate_twin_campaign(
         arms.HegelDQDetV2(), group, calibration, channel=channel
@@ -194,6 +253,83 @@ def test_pulse_dispatch_and_deadline_are_not_reset(sessions, delay):
     assert receipt.acquisition_time == pulse["start_time"]
     assert receipt.availability_time == pulse["availability_time"] > receipt.deadline
     assert receipt.cost_components["acquisition"] == twin.PRICES[twin.PULSE]
+
+
+@pytest.mark.parametrize("original_dispatch", [False, True])
+def test_delayed_pilot_rechecks_reference_at_transfer(
+    paired_sessions, calibration, monkeypatch, original_dispatch
+):
+    # The new thermometry screen skips the historical R3 pilot. Also replay
+    # the original dispatches so that this exact expiry remains exercised.
+    if original_dispatch:
+        monkeypatch.setattr(twin, "_pilot_supported", lambda *_: True)
+    expired = on_time_citations = changes = 0
+    reproduced = False
+    assert len(paired_sessions) == 252
+    for seed, group in paired_sessions:
+        delayed = deepcopy(group)
+        for row in delayed:
+            for key in ("start_time", "excitation_end", "availability_time"):
+                row["continuations"][twin.PULSE][key] += 590.5
+        channel = protocol.ChronologicalChannel()
+        result = twin.evaluate_twin_campaign(
+            arms.HegelDQDetV2(), delayed, calibration, channel=channel, seed=seed
+        )
+        later = result.continuation
+        when = later.actions[0].decision_time
+        events = channel.events
+        ref = next((e for e in events if e.probe == twin.REF), None)
+        if ref is None or when <= ref.expiry_time:
+            continue
+        expired += 1
+        with pytest.raises(ValueError, match="Expired"):
+            channel.read(twin.REF, when, 0)
+        assert twin.REF not in later.transfer.changed_premises
+
+        # Reconstruct inference from only the receipts still valid at transfer.
+        def local(probe):
+            return {
+                e.indices[0]: channel.read(e.evidence_id, when, e.indices[0])
+                for e in events
+                if e.probe == probe
+            }
+
+        objects, fallback = twin._infer(
+            arms.HegelDQDetV2(),
+            calibration,
+            list(local(twin.HF).values()),
+            local(twin.LF),
+            local(twin.PULSE),
+            None,
+            when,
+            0,
+            1,
+        )
+        assert later == protocol.V2Verdict(*objects, channel.cost_breakdown)
+        assert result.derated_clearance == fallback
+        on_time = twin.evaluate_twin_campaign(
+            arms.HegelDQDetV2(), group, calibration, seed=seed
+        )
+        assert on_time.immediate == result.immediate
+        on_time_citations += twin.REF in on_time.continuation.transfer.changed_premises
+        changes += sum(a != b for a, b in zip(on_time.choices, result.choices, strict=True))
+        r = group[0]
+        if (
+            r["regime"] == REGIMES[3]
+            and r["model"] == "h30"
+            and twin._cluster(group) == (298.15, 0.75)
+            and r["sensor_bias_K"] == 6
+        ):
+            (pilot,) = (e for e in events if e.probe == twin.PULSE)
+            assert seed == 4 and pilot.indices == (1,)
+            assert ref.expiry_time == 2760 and when == pytest.approx(2760.5)
+            assert pilot.availability_time == when < pilot.deadline
+            assert on_time.choices[0] == twin.NOMINAL and result.choices == ("defer", "defer")
+            assert not later.transfer.affected_siblings
+            reproduced = True
+    assert reproduced == original_dispatch
+    expected = (62, 48, 4) if original_dispatch else (11, 11, 0)
+    assert (expired, on_time_citations, changes) == expected
 
 
 @pytest.mark.parametrize("cls", twin.ARMS)

@@ -957,9 +957,9 @@ _BANDS = ("hf_eis", "lf_eis")
 def _battery_benchmark(manifest, dev, z):
     """Build the physical schedule *before* looking at evaluator labels.
 
-    V2 observes only 50% SOC HF/LF. Missing 20% or 80% readings for the
-    unused v1 invariant cannot cancel a visit. The cycle-zero anchor is
-    measured separately at 100% SOC.
+    Every scheduled 50% SOC visit counts. HF/LF dropouts are observable
+    only when that band is purchased at that visit. The cycle-zero anchor
+    is measured separately at 100% SOC.
     """
     episodes, training, q0 = [], {}, {}
     for cell in manifest["dev"]:
@@ -969,13 +969,13 @@ def _battery_benchmark(manifest, dev, z):
             raise ValueError(f"No cycle-zero anchor for {cell}")
         anchor = z[baseline.index[0]]
         visits = rows[(rows.nCycle > 0) & (rows.SOC == 50)]
-        visits = visits[np.isfinite(z[visits.index]).all(axis=1)]
         spectra = z[visits.index]
         labels = visits[["Qcap_mAh", "SOH"]].to_numpy()
         measured = (np.isfinite(labels) & (labels > 0)).all(axis=1)
         initial = rows[np.isfinite(rows.Qcap_mAh) & (rows.Qcap_mAh > 0)]
         calibrating = cell in manifest["calibration"]
         if calibrating:
+            measured &= np.isfinite(spectra).all(axis=1)
             if initial.empty or not measured.any():
                 raise ValueError(f"Missing calibration capacity for {cell}")
             q0[cell] = float(initial.Qcap_mAh.iloc[0])
@@ -1193,6 +1193,15 @@ def _battery_mixture(c, observations, anchor, log_fixture, first_reference):
     return mean, np.sqrt(variance), inadequate, np.log(np.maximum(fixture, 1e-300))
 
 
+def _invalid_checkup(i, probe):
+    """Preserve the visit and its charge without inventing an endpoint forecast."""
+    return (
+        ActionDecision("defer", 0.5, (-1, 1), float(i), True),
+        ExplanationReport(f"invalid_{probe}", {}, {}, False, True),
+        PredictiveCommitment(f"capacity_check/{i}", {}, "missing_measurement", "abstain"),
+    )
+
+
 def _battery(policy, n, c, rho):
     """Yield requests and then a finalized verdict before each next checkup."""
     price = v1.MENUS["battery"]["cycle0_anchor"] if rho is None else rho
@@ -1201,34 +1210,34 @@ def _battery(policy, n, c, rho):
     revise = isinstance(policy, FACTORIAL)
     # The known schedule supplies a horizon, never the future screening values.
     typical = [_battery_route(c, b, policy.horizontal) for b in (False, True)]
-    owns, log_fixture = False, np.zeros(2)
+    owns = reference_applied = False
+    log_fixture = np.zeros(2)
     pending = []
     for i in range(n):
-        previously_owned = owns
         if policy.strategy == "reference":
             owns = True
             anchor = yield v1.Request("cycle0_anchor", (i,))
         hf = yield v1.Request("hf_eis", (i,))
-        raw = c["models"][False, 0]
-        screen = _spectrum(0, hf, None)
-        plain = raw.predict(screen)
-        margin = float(v1._margin(plain)[0])
-        routes = (
-            typical
-            if fixed
-            else [
+        routes = typical
+        if not fixed and hf is not None:
+            raw = c["models"][False, 0]
+            screen = _spectrum(0, hf, None)
+            margin = float(v1._margin(raw.predict(screen))[0])
+            routes = [
                 _battery_route(
                     c, b, policy.horizontal, margin, not b and raw.outside(screen, residual=revise)
                 )
                 for b in (False, True)
             ]
-        )
-        if policy.vertical and not owns and (not fixed or i == 0):
+        if policy.vertical and not owns and (i == 0 if fixed else hf is not None):
             horizon = 1 if policy.strategy == "myopic" else n - i
             local, via = ([routes[b][0]] + [typical[b][0]] * (horizon - 1) for b in range(2))
             owns = policy.rollout(local, via, price).buy_reference
         if policy.strategy != "reference":
             anchor = (yield v1.Request("cycle0_anchor", (i,))) if owns else None
+        if hf is None:
+            yield _invalid_checkup(i, "hf_eis")
+            continue
         if owns and not fixed and c["models"][True, 0].outside(
             _spectrum(0, hf, anchor), residual=revise
         ):
@@ -1237,9 +1246,13 @@ def _battery(policy, n, c, rho):
         use_anchor = owns and routes[1][0] < routes[0][0]
         band = routes[int(use_anchor)][1]
         reading = (yield v1.Request("lf_eis", (i,))) if band else hf
+        if reading is None:
+            yield _invalid_checkup(i, "lf_eis")
+            continue
         if numerical:
             observations = ((0, hf), (1, reading)) if band else ((0, hf),)
-            first_reference = owns and not previously_owned
+            # A failed checkup may have paid for the anchor without using it.
+            first_reference = owns and not reference_applied
             if not owns:
                 pending.append(observations)
             elif first_reference:
@@ -1256,6 +1269,7 @@ def _battery(policy, n, c, rho):
             mean, sd, unknown, log_fixture = _battery_mixture(
                 c, observations, anchor, log_fixture, first_reference
             )
+            reference_applied = owns
         elif revise:
             mean, sd, unknown, use_anchor = _battery_revision(c, band, reading, anchor)
         else:
@@ -1342,9 +1356,11 @@ def evaluate_battery_episode(policy, episode, calibration, *, rho=None, channel=
                     n - 1 if shared else i,
                 )
                 raw = episode.probes[key] if shared else episode.probes[key][i]
-                channel.log(
-                    event, raw, valid=key not in episode.ungrounded and np.isfinite(raw).all()
-                )
+                finite = np.isfinite(raw).all()
+                channel.log(event, raw, valid=key not in episode.ungrounded and finite)
+                if not shared and not finite:
+                    response = None
+                    continue
             response = channel.read(evidence, i, i)
             response.flags.writeable = False
     scope = () if anchor_at is None else tuple(range(anchor_at, n))
@@ -1380,7 +1396,7 @@ def _battery_endpoints(benchmark, outcomes):
             for target, y, commitment in zip(
                 e.targets, e.audit["capacity_mAh"], result.commitments, strict=True
             ):
-                if target is None:
+                if target is None or key not in commitment.signed_intervals:
                     continue
                 value = y - (e.audit["q0_mAh"] if key == "change_mAh" else 0)
                 lo, hi = commitment.signed_intervals[key]
@@ -1388,8 +1404,8 @@ def _battery_endpoints(benchmark, outcomes):
                 hits.append(lo <= value <= hi)
         stats[key] = dict(
             scored=len(errors),
-            mae=fsum(errors) / len(errors),
-            interval_coverage=sum(hits) / len(hits),
+            mae=fsum(errors) / len(errors) if errors else None,
+            interval_coverage=sum(hits) / len(hits) if hits else None,
         )
     return stats, actions, [action_loss(a, y) for a, y in pairs]
 

@@ -196,6 +196,9 @@ class _Session:
         if self.time != self.fork:
             raise ValueError("Cannot backdate a reference to the diagnostic fork")
         self._log(REF, None, self._standard(), self.time, self.time, self.rho)
+        return self.read_reference()
+
+    def read_reference(self):
         # Check the entire scope, then give the fitter *one* observation.
         return [
             self.channel.read(REF, self.time, i, parent_state_hash=self.parent)
@@ -366,6 +369,19 @@ def _pilot_mask(policy, gauge, alarm, inadequate, ambiguous=False):
     )
 
 
+def _waveform_candidates(c, temperature, bias):
+    """Temperature support of the discrete templates used for waveform rescue."""
+    return abs(temperature - bias - c.observations[:, 14]) <= 3 * _SD[14]
+
+
+def _pilot_supported(policy, c, temperature, explanation):
+    # A waveform can still change the joint posterior. For the deterministic
+    # fits, a failed model can only be rescued by a compatible template.
+    if policy.strategy in ("joint", "myopic", "reference"):
+        return True
+    return _waveform_candidates(c, temperature, explanation.fixture_state["bias_K"]).any()
+
+
 def _joint(c, data, mask, standard, *, planning=False):
     """One fixture prior, one standard likelihood, sibling-local mechanisms.
 
@@ -525,7 +541,7 @@ def _infer(policy, c, screen, lf, pulse, standard, when, remaining, stage):
             if policy.strategy == "template":
                 # Remove a constant voltmeter offset, preserving the step.
                 errors = errors - errors.mean(axis=1, keepdims=True)
-            keep = (np.max(abs(errors), axis=1) <= 3) & (abs(residual[:, 14]) <= 3)
+            keep = (np.max(abs(errors), axis=1) <= 3) & _waveform_candidates(c, raw[14], f[2])
             if keep.any():
                 verified = True
                 accepted = c.margins[keep]
@@ -688,7 +704,7 @@ def evaluate_twin_campaign(
     if lf is None:
         lf = session.local(LF, lows)
 
-    def verdict(pulse, stage):
+    def verdict(pulse, stage, standard):
         objects, fallback = _infer(
             policy,
             c,
@@ -702,21 +718,34 @@ def evaluate_twin_campaign(
         )
         return V2Verdict(*objects, session.channel.cost_breakdown), fallback
 
-    current, _ = verdict({}, 0)
+    current, _ = verdict({}, 0, standard)
     if design is not None:
         pilots = session.ids if design[2] else ()
     else:
-        pilots = np.flatnonzero(
-            _pilot_mask(
-                policy,
-                gauge,
-                alarm & (not buy),
-                np.array([not e.structural_adequate for e in current.explanations]),
-                np.array([e.abstained for e in current.explanations]),
-            )
-        ).tolist()
+        requested = _pilot_mask(
+            policy,
+            gauge,
+            alarm & (not buy),
+            np.array([not e.structural_adequate for e in current.explanations]),
+            np.array([e.abstained for e in current.explanations]),
+        )
+        pilots = [
+            i
+            for i in session.ids
+            if requested[i]
+            and _pilot_supported(policy, c, screen[i][1], current.explanations[i])
+        ]
     pulse = session.local(PULSE, pilots)
-    return TwinVerdict(current, *verdict(pulse, 1))
+    # The pilot batch can outlive the shared standard. Revalidate the receipt
+    # at the batch decision time before fitting or attributing any transfer.
+    if buy:
+        try:
+            standard = session.read_reference()
+        except ValueError:
+            if session.time <= session.expiry:
+                raise
+            standard = None
+    return TwinVerdict(current, *verdict(pulse, 1, standard))
 
 
 def _score(rows, result):
