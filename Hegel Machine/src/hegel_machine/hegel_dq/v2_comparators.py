@@ -945,6 +945,19 @@ def _spectrum(band, reading, anchor):
     return v1._features(np.atleast_2d(reading))
 
 
+def _battery_precision(x):
+    """Shrink the joint Re/Im correlation toward identity by p pseudo-spectra."""
+    n, p = x.shape
+    scale = np.maximum(x.std(0), 1e-6)
+    z = (x - x.mean(0)) / scale
+    precision = np.linalg.inv((z.T @ z + p * np.eye(p)) / (n + p))
+    return precision / scale[:, None] / scale[None, :]
+
+
+def _battery_distance(delta, precision):
+    return np.sqrt(np.maximum(0, np.sum((delta @ precision) * delta, axis=1)))
+
+
 @dataclass(frozen=True)
 class _BatteryModel:
     predict: Callable
@@ -953,8 +966,13 @@ class _BatteryModel:
     scale: np.ndarray
     limit: float
     losses: np.ndarray
+    precision: np.ndarray
+    radius: float
+    nearest_change: float
 
-    def outside(self, x):
+    def outside(self, x, *, residual=False):
+        if residual:
+            return bool(_battery_distance(x - self.center, self.precision)[0] > self.radius)
         return bool(np.max(abs(x - self.center) / self.scale) > self.limit)
 
 
@@ -977,9 +995,15 @@ def calibrate_battery_v2(calibration):
                 [_spectrum(band, p[key], p["cycle0_anchor"] if grounded else None) for p in probes]
             )
             held = np.empty_like(target)
+            # Calibrate the envelope on unseen whole cells. The worst held
+            # distance is an empirical guard, with no nominal coverage claim.
+            distance = np.empty(len(x))
             for k in range(len(labels)):
                 train = group != k
                 held[~train] = v1._degradation_map(x[train], target[train])(x[~train])
+                distance[~train] = _battery_distance(
+                    x[~train] - x[train].mean(0), _battery_precision(x[train])
+                )
             sd = np.maximum(np.sqrt(np.mean((target - held) ** 2, axis=0)), 1e-8)
             if not band and not grounded:
                 screening = v1._margin(held)
@@ -991,6 +1015,7 @@ def calibrate_battery_v2(calibration):
             decisions = np.where(low > 0, 1, np.where(high < 0, -1, 0))
             losses = np.where(truth == 0, 0, np.where(decisions == 0, 0.25, decisions != truth))
             center, scale = x.mean(0), np.maximum(x.std(0), 1e-6)
+            precision = _battery_precision(x)
             models[grounded, band] = _BatteryModel(
                 v1._degradation_map(x, target),
                 sd,
@@ -998,14 +1023,44 @@ def calibrate_battery_v2(calibration):
                 scale,
                 float(np.max(abs(x - center) / scale)),
                 losses * _ERROR_PRICE,
+                precision,
+                float(distance.max()),
+                float(_battery_distance(x, precision).min()),
             )
     anchors = v1._features(np.array([p["cycle0_anchor"] for p in probes]))
     return dict(
         models=models,
         screening=screening,
+        cycle_zero=np.array([np.median(q0), 1.0, 0.0]),
         anchor_mean=anchors.mean(0),
         anchor_sd=np.maximum(anchors.std(0), 1e-6),
     )
+
+
+def _battery_revision(c, band, reading, anchor):
+    """Recheck both certificates on the current paid band at each checkup."""
+    raw = c["models"][False, band]
+    x = _spectrum(band, reading, None)
+    unsupported = raw.outside(x, residual=True)
+    if anchor is not None:
+        relative = c["models"][True, band]
+        delta = _spectrum(band, reading, anchor)
+        # Preserve the local fit unless subtraction restores support or
+        # reduces held-cell uncertainty on both qualification endpoints.
+        if not relative.outside(delta, residual=True) and (
+            unsupported or np.all(relative.sd[:2] <= raw.sd[:2])
+        ):
+            mean = relative.predict(delta)[0]
+            # Inside the innermost calibrated change, interpolate to the
+            # no-degradation limit. Keep the full predictive uncertainty.
+            distance = _battery_distance(delta, relative.precision)[0]
+            if distance == 0:
+                mean = c["cycle_zero"]
+            elif distance < relative.nearest_change:
+                w = distance / relative.nearest_change
+                mean = w * mean + (1 - w) * c["cycle_zero"]
+            return mean, relative.sd, False, True
+    return raw.predict(x)[0], raw.sd, unsupported, False
 
 
 def _battery_route(c, grounded, horizontal, margin=None, outside=False):
@@ -1072,6 +1127,7 @@ def _battery(policy, n, c, rho):
     price = v1.MENUS["battery"]["cycle0_anchor"] if rho is None else rho
     fixed = policy.strategy == "fixed"
     numerical = policy.strategy in ("joint", "myopic", "reference", "fixed")
+    revise = policy.strategy == "hegel"
     # The known schedule supplies a horizon, never the future screening values.
     typical = [_battery_route(c, b, policy.horizontal) for b in (False, True)]
     owns, log_fixture = False, np.zeros(2)
@@ -1089,7 +1145,9 @@ def _battery(policy, n, c, rho):
             typical
             if fixed
             else [
-                _battery_route(c, b, policy.horizontal, margin, not b and raw.outside(screen))
+                _battery_route(
+                    c, b, policy.horizontal, margin, not b and raw.outside(screen, residual=revise)
+                )
                 for b in (False, True)
             ]
         )
@@ -1099,7 +1157,9 @@ def _battery(policy, n, c, rho):
             owns = policy.rollout(local, via, price).buy_reference
         if policy.strategy != "reference":
             anchor = (yield v1.Request("cycle0_anchor", (i,))) if owns else None
-        if owns and not fixed and c["models"][True, 0].outside(_spectrum(0, hf, anchor)):
+        if owns and not fixed and c["models"][True, 0].outside(
+            _spectrum(0, hf, anchor), residual=revise
+        ):
             routes[1] = _battery_route(c, True, policy.horizontal, outside=True)
         # Paying for a reference leaves the cheaper local route available.
         use_anchor = owns and routes[1][0] < routes[0][0]
@@ -1111,6 +1171,8 @@ def _battery(policy, n, c, rho):
             mean, sd, unknown, log_fixture = _battery_mixture(
                 c, observations, anchor, log_fixture, owns and not previously_owned
             )
+        elif revise:
+            mean, sd, unknown, use_anchor = _battery_revision(c, band, observations[-1], anchor)
         else:
             x = _spectrum(band, observations[-1], anchor if use_anchor else None)
             model = c["models"][use_anchor, band]
