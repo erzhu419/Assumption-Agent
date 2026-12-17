@@ -4,7 +4,7 @@
 - **Commit Range (M2c)**: `c2cecadec..HEAD` (`e83097397`, `90a69e595`, `5b7aff183`, `88b4504e7`, `d740a3195`, `2078c3ada` + dossier commit)
 - **Live LLM Spend**: **`0` calls (`$0.00`)** across all of M2a + M2b + M2c
 - **Frozen V1 / Paper / Archived Stage-1 Edits**: **`0` files touched** (`ZERO_FROZEN_EDITS_OK`)
-- **Offline Verification (`-W error`, `OPENBLAS_NUM_THREADS=1`)**: **`248` M13 + `138` frozen V1 M11 = `386` tests passing, 0 warnings**
+- **Offline Verification (`-W error`, `OPENBLAS_NUM_THREADS=1`)**: **`256` M13 + `138` frozen V1 M11 = `394` tests passing, 0 warnings** (202 core/Stage0/Stage1/M2a/M2c + 54 sweep/hidden/M2b benchmark tests; in clean public checkouts without local Run-2 Stage-1 proposal cache, 255 passed + 1 skipped)
 
 ---
 
