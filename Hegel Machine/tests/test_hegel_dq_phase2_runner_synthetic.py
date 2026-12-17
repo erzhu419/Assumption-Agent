@@ -10,6 +10,7 @@ import shlex
 import stat
 import sys
 import zipfile
+from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -181,6 +182,17 @@ def isolation(tmp_path, monkeypatch):
     monkeypatch.setenv("PYBAMM_DISABLE_TELEMETRY", "true")
 
 
+def _verbose_transcript(nodes, root=runner._ROOT / "Hegel Machine"):
+    count = len(nodes)
+    progress = "".join(
+        f"Hegel Machine/{node} PASSED [{100 * i // count:3}%]\n" for i, node in enumerate(nodes, 1)
+    )
+    return (
+        f"=== test session starts ===\nrootdir: {root}\nconfigfile: pyproject.toml\n"
+        f"collecting ... collected {count} items\n\n{progress}\n=== {count} passed in 0.24s ===\n"
+    )
+
+
 @pytest.fixture
 def checkout(tmp_path, monkeypatch):
     # Supply the clean registration checkout as fixture metadata. No commits,
@@ -201,12 +213,7 @@ def checkout(tmp_path, monkeypatch):
         command[command.index(option) + 1] = str(value)
     monkeypatch.setattr(runner, "_COMMAND", shlex.join(command))
     log = tmp_path / "synthetic.log"
-    nodes = custody._synthetic_nodeids()
-    log.write_text(
-        f"collected {len(nodes)} items\n"
-        + "".join(f"{node} PASSED\n" for node in nodes)
-        + f"=== {len(nodes)} passed in 0.24s ===\n"
-    )
+    log.write_text(_verbose_transcript(custody._synthetic_nodeids()))
     metadata = tmp_path / "chronology.json"
     metadata.write_text(
         json.dumps(
@@ -332,6 +339,11 @@ def test_synthetic_one_shot_and_replay_lock(releases, tmp_path):
     assert native["passed"] and not native["failures"]
     counts = native["events_by_track"]
     assert counts["W"]["read"] == 16 + 8 and counts["C"]["invalidate"] == 8
+    heads = {name: tracks[name]["commitment_hash"] for name in ("W", "L1", "L2")}
+    for name in heads:
+        issues = [row for row in native["events"][name] if row["event"] == "issue"]
+        entries = [dict(row["commitment"], hash=row["receipt_id"]) for row in issues]
+        assert entries == tracks[name]["ledger"]
     assert replay.audit_native_replay(
         [
             *native["events"]["W"],
@@ -340,6 +352,7 @@ def test_synthetic_one_shot_and_replay_lock(releases, tmp_path):
             *tracks["C"]["native_events"],
         ],
         expected_log_sha256=native["event_log_sha256"],
+        expected_ledger_heads=heads,
     )["passed"]
     for name in ("W", "L1", "L2", "C"):
         events = tracks["C"]["native_events"] if name == "C" else native["events"][name]
@@ -377,6 +390,51 @@ def _confirmation(cli):
     data = cli.output.read_bytes()
     assert Path(f"{cli.output}.sha256").read_text().strip() == hashlib.sha256(data).hexdigest()
     return json.loads(data)
+
+
+@pytest.mark.parametrize(
+    "tamper", ["setting_used", "dwell", "delete_reads", "rehash", "rehash_tail"]
+)
+def test_native_replay_rejects_modified_l2_projection(
+    releases, fast_secondary, monkeypatch, tamper
+):
+    project = runner._native_events
+
+    def modified(name, result):
+        rows = project(name, result)
+        if name != "L2":
+            return rows
+        if tamper == "delete_reads":
+            return [row for row in rows if row["event"] != "read"]
+        if tamper == "dwell":
+            next(row for row in rows if row["event"] == "read")["dwell"] = 999
+        elif tamper == "setting_used":
+            for row in rows:
+                if row["event"] == "update":
+                    row["setting_used"] = not row["setting_used"]
+        else:
+            # Change an arm consistently in the issue, update, and local receipt.
+            # An interior rewrite breaks the next link. A tail rewrite leaves
+            # every link intact and must fail against the original ledger head.
+            issues = [r for r in rows if r["event"] == "issue" and isinstance(r["action"], dict)]
+            issue = issues[-1 if tamper == "rehash_tail" else 0]
+            old = issue["receipt_id"]
+            after = 0 if issue["action"]["always"][0] == 1 else 1
+            issue["action"]["always"][0] = issue["commitment"]["action"]["always"][0] = after
+            new = hashlib.sha256(replay._canonical(issue["commitment"])).hexdigest()
+            for row in rows:
+                if row.get("receipt_id") == old:
+                    row["receipt_id"] = new
+                    if row["event"] == "update" and row["dwell"] == 0:
+                        row["after"] = after
+        return rows
+
+    monkeypatch.setattr(runner, "_native_events", modified)
+    audit = _confirmation(releases)["tracks"]["S"]["native_replay"]
+    assert not audit["missing_tracks"]
+    assert audit["passed"] is False and audit["receipt_violations"] > 0
+    if tamper == "rehash_tail":
+        assert replay.audit_native_replay(audit["events"]["L2"])["passed"]
 
 
 def test_md5_conflict_consumes_lock_before_zip_access(releases, tmp_path, fast_secondary):
@@ -548,12 +606,46 @@ def test_registration_rejects_subset_and_repeated_verbose_nodeids(checkout):
     )
     for invalid in (
         f"collected 100 items\n{partial}=== 100 passed in 1s ===",
+        "\n".join(line for line in valid.splitlines() if f"{nodes[0]} PASSED" not in line),
         valid.replace(nodes[0] + " PASSED", nodes[1] + " PASSED"),
+        valid.replace(f"Hegel Machine/{nodes[0]} PASSED", "tests/other.py::test_other PASSED"),
+        valid.replace("Hegel Machine/tests/", "", 1),
+        f"{nodes[0]} PASSED\n{valid}",
+        valid.replace("Hegel Machine/", "tests/other.py::test_extra PASSED\nHegel Machine/", 1),
+        valid.replace(f"rootdir: {runner._ROOT / 'Hegel Machine'}\n", ""),
     ):
         checkout.log.write_text(invalid)
         with pytest.raises(custody.CustodyViolationError, match="transcript"):
             runner.main(checkout.register)
         assert not checkout.receipt.exists()
+
+
+@pytest.mark.parametrize("count", [212, None], ids=["original-212", "full-checkout"])
+def test_registration_requires_verbose_repository_nodes_and_rootdir(monkeypatch, tmp_path, count):
+    nodes = custody._synthetic_nodeids()
+    if count is not None:
+        # Reproduce the original item count without letting a count mismatch reject the fake.
+        nodes = nodes[:count]
+        assert len(nodes) == count
+        monkeypatch.setattr(custody, "_synthetic_nodeids", lambda: nodes)
+    foreign = tmp_path / "unrelated"
+    unrelated = tuple(
+        f"{node.partition('::')[0]}::test_standin_{i}" for i, node in enumerate(nodes)
+    )
+    counts = Counter(node.partition("::")[0] for node in nodes)
+    dots = "".join(f"Hegel Machine/{name} {'.' * n}\n" for name, n in counts.items())
+    for root in (foreign, runner._ROOT / "Hegel Machine"):
+        for transcript in (
+            f"=== test session starts ===\nrootdir: {root}\ncollected {len(nodes)} items\n\n"
+            f"{dots}\n=== {len(nodes)} passed in 0.24s ===\n",
+            _verbose_transcript(unrelated, root),
+        ):
+            with pytest.raises(custody.CustodyViolationError, match="transcript"):
+                custody._check_transcript(transcript)
+    with pytest.raises(custody.CustodyViolationError, match="transcript"):
+        custody._check_transcript(_verbose_transcript(nodes, foreign))
+    for root in (runner._ROOT, runner._ROOT / "Hegel Machine"):
+        custody._check_transcript(_verbose_transcript(nodes, root))
 
 
 def test_cambridge_grant_and_sha_checked_before_zip_access(releases):
@@ -639,6 +731,70 @@ def test_cambridge_registered_meaning_must_match_columns(checkout, monkeypatch, 
     assert result["status"] == "unsupported" and "conflict" in result["reason"]
 
 
+@pytest.mark.parametrize(
+    "key,member",
+    [
+        ("eis_member", "EIS/EIS_state_V_25C01.txt"),
+        ("capacity_member", "cap/Data_Capacity_25C01.txt"),
+    ],
+)
+def test_cambridge_registration_rejects_invalid_or_duplicate_members(checkout, key, member):
+    metadata = json.loads(checkout.metadata.read_text())
+    for invalid in (member, "./" + member, "", "  ", "../data.txt", "sub/../data.txt"):
+        metadata["cells"] = {"25C01": {key: member}, "35C01": {key: invalid}}
+        checkout.metadata.write_text(json.dumps(metadata))
+        with pytest.raises(custody.CustodyViolationError, match=key):
+            runner.main(checkout.register)
+        assert not checkout.receipt.exists()
+
+
+@pytest.mark.parametrize("key", ["eis_member", "capacity_member"])
+@pytest.mark.parametrize("fault", ["missing", "ambiguous", "alias"])
+def test_cambridge_signed_members_never_fall_back(checkout, monkeypatch, key, fault):
+    eis, cap = _cambridge()
+    tables, other = (
+        (eis, "EIS/EIS_state_V_25C01.txt")
+        if key == "eis_member"
+        else (cap, "cap/Data_Capacity_25C01.txt")
+    )
+    # The default for 35C01 is still present. A basename in another directory
+    # cannot satisfy an exact path, and a signed path can alias an implicit one.
+    tables["other/custom.txt"] = tables[other]
+    declared = "signed/custom.txt"
+    if fault == "ambiguous":
+        declared = "custom.txt"
+        tables["second/custom.txt"] = tables[other]
+    elif fault == "alias":
+        declared = other
+    metadata = json.loads(checkout.metadata.read_text())
+    metadata["cells"] = {"35C01": {key: declared}}
+    checkout.metadata.write_text(json.dumps(metadata))
+    result = _decode(checkout, monkeypatch, (eis, cap))
+    assert result["status"] == "unsupported" and "cell_records" not in result
+    diagnostic = "duplicate resolved" if fault == "alias" else "missing or ambiguous"
+    assert diagnostic in result["reason"]
+
+
+def test_cambridge_reads_signed_exact_path_and_unique_basename(checkout, monkeypatch):
+    eis, cap = _cambridge()
+    extra_eis, extra_cap = _cambridge(n=3)
+    eis["other/custom.txt"] = "wrong directory"
+    eis["signed/custom.txt"] = extra_eis["EIS/EIS_state_V_35C01.txt"]
+    cap["signed/Data_Capacity_25C09.txt"] = extra_cap["cap/Data_Capacity_35C01.txt"]
+    metadata = json.loads(checkout.metadata.read_text())
+    metadata["cells"] = {
+        "35C01": {"eis_member": "signed/./custom.txt", "capacity_member": "Data_Capacity_25C09.txt"}
+    }
+    checkout.metadata.write_text(json.dumps(metadata))
+    result = _decode(checkout, monkeypatch, (eis, cap))
+    assert result["status"] == "ok"
+    log = result["audit"]["cells"]["35C01"]
+    assert log["eis"]["member"] == "signed/custom.txt"
+    assert log["capacity"]["member"] == "signed/Data_Capacity_25C09.txt"
+    record = result["cell_records"]["35C01"]
+    assert 6 in record.spectra and record.capacities[7] == 97
+
+
 def test_eol_observed_last_cycle_and_truncation_are_separate(checkout, monkeypatch):
     eis, cap = _cambridge()
     key = "cap/Data_Capacity_25C01.txt"
@@ -679,6 +835,31 @@ def test_cambridge_rejects_conflicting_registered_endpoints(checkout):
     assert not checkout.receipt.exists()
 
 
+def test_cambridge_explicit_truncation_requires_registered_endpoint(checkout, monkeypatch):
+    metadata = json.loads(checkout.metadata.read_text())
+    metadata["cells"] = {
+        "35C01": {"truncated": True},
+        "35C02": {"truncated": False},
+    }
+    checkout.metadata.write_text(json.dumps(metadata))
+    with pytest.raises(custody.CustodyViolationError, match="truncated cell requires registered"):
+        runner.main(checkout.register)
+    assert not checkout.receipt.exists()
+
+    metadata["cells"]["35C01"]["last_even_cycle"] = 30
+    metadata["cells"]["45C01"] = {"truncated": True}
+    metadata["scheduled_last_even_cycle"] = {"45C01": 30}
+    checkout.metadata.write_text(json.dumps(metadata))
+    result = _decode(checkout, monkeypatch, _cambridge())
+    assert result["status"] == "ok"
+    logs = result["audit"]["cells"]
+    for cell in ("35C01", "45C01"):
+        assert logs[cell]["truncated"] and logs[cell]["schedule_source"] == "registered"
+        assert logs[cell]["observed_last_even_cycle"] == 4
+        assert list(result["cell_records"][cell].visits) == list(range(2, 31, 2))
+    assert logs["35C02"]["schedule_source"] == "observed_archive_span"
+
+
 @pytest.mark.parametrize("timestamp", [False, True])
 def test_biologic_summary_trailing_tabs(timestamp):
     prefix = "time/s\t" if timestamp else ""
@@ -690,14 +871,14 @@ def test_biologic_summary_trailing_tabs(timestamp):
     assert log["raw"] is False
 
 
-@pytest.mark.parametrize("padding", ["", "\t"])
+@pytest.mark.parametrize("padding", ["", "\t", "\t\t", "\t ", "\t\t  "])
 def test_biologic_empty_terminal_capacity_preserves_column(padding):
-    table = f"cycle number\tCapacity/mA.h{padding}\r\n1\t100{padding}\r\n3\t{padding}\r\n"
+    table = f"cycle number\tCapacity/mA.h{padding}\r\n1\t100{padding}\r\n3\t{padding}\r\n5\t\r\n"
     values = runner._discharges(io.BytesIO(table.encode()), {})
-    assert values[1] == 100 and np.isnan(values[3])
-    ragged = b"cycle number\tCapacity/mA.h\r\n1\t100\t\r\n"
+    assert values[1] == 100 and np.isnan(values[3]) and np.isnan(values[5])
+    ragged = f"cycle number\tCapacity/mA.h{padding}\r\n1\t100\t{padding}\r\n"
     with pytest.raises(ValueError, match="expected 2 fields"):
-        runner._discharges(io.BytesIO(ragged), {})
+        runner._discharges(io.BytesIO(ragged.encode()), {})
 
 
 @pytest.mark.parametrize(
@@ -810,13 +991,14 @@ def test_wind_overlapping_slices_fail_before_partition(mode):
     ] in result["reason"]
 
 
-def test_final_null_hatch_cannot_change_sham_donors_or_w_verdict():
-    # At equal start times the old label-bearing digest swapped the two null
-    # files. This moved the exceptional RPM donor from rank 0 to rank 1,
-    # changing the sham bound from 0 to 0.1 and W.passed from False to True.
+@pytest.mark.parametrize("mutation", ["hatch", "nonpilot_rpm"])
+def test_final_null_impulse_cannot_change_sham_donors_or_w_verdict(mutation):
+    # At equal start times the old digests swapped the two null files on a
+    # command or nonpilot RPM edit. Moving the exceptional donor from rank 0
+    # to rank 1 changed the sham bound from 0 to 0.1 and reversed W.passed.
     settings = [(0.25, 4), (0.75, 4), (0.5, 2), (0.5, 8), (0.5, 4), (0.5, 4)]
 
-    def experiment(i, final_hatch=0):
+    def experiment(i, *, altered=False):
         load, osr = settings[i]
         groups = (80, 80, 80, 80, 84, 4)[i]
         ambient = (100, 101, 102, 103, 106, 105)[i]
@@ -839,8 +1021,6 @@ def test_final_null_hatch_cannot_change_sham_donors_or_w_verdict():
                 if i in (2, 3):
                     curve[46:] = np.array([0, 1, 0, -1]) * sign / osr
                 hatch = 45 if sign > 0 else 0
-                if i == 4 and g == groups - 1 and j == 4:
-                    hatch = final_hatch
                 for k in range(50):
                     rows.append(
                         dict(
@@ -854,12 +1034,19 @@ def test_final_null_hatch_cannot_change_sham_donors_or_w_verdict():
                             rpm_out=1100 if k // 8 == channel else 1000,
                         )
                     )
+        if altered:
+            if mutation == "hatch":
+                for row in rows[-50:]:
+                    row["hatch"] = 1
+            else:
+                assert rows[-49]["rpm_out"] == 1000
+                rows[-49]["rpm_out"] = 1002
         return _csv(rows)
 
     files = {f"{i}.csv": experiment(i) for i in range(6) if i != 4}
 
-    def replay_hatch(angle):
-        files["4.csv"] = experiment(4, angle)
+    def replay_null(altered):
+        files["4.csv"] = experiment(4, altered=altered)
         experiments = runner.decode_eth_wt_intake_impulse_zip(_zip(files))["experiments"]
         order = [e["experiment_id"] for e in experiments]
         groups = runner.wind._partition(experiments)[0]["test"]
@@ -870,11 +1057,29 @@ def test_final_null_hatch_cannot_change_sham_donors_or_w_verdict():
 
         pairs = [(pilot(g), pilot(donors[id(g)])) for g in groups]
         report = runner.wind.run_track_w(experiments)
-        assert report["status"] == "ok"
+        assert report["status"] == "ok" and report["prefix_invariant"]
         assert all(v for k, v in report["passes"].items() if k != "coupling")
-        return order, pairs, report["sham"]["lower"], report["passed"], report["commitment_hash"]
+        forecasts = [
+            (
+                r["pilot_p"],
+                r["predicted_benefit"],
+                r["predicted_changes"],
+                r["estimated_losses"],
+                r["buy"],
+                {arm: b["probabilities"] for arm, b in r["branches"].items()},
+            )
+            for r in report["campaigns"]
+        ]
+        return dict(
+            order=order,
+            pairs=pairs,
+            forecasts=forecasts,
+            sham_lower=report["sham"]["lower"],
+            passed=report["passed"],
+            commitment_hash=report["commitment_hash"],
+        )
 
-    assert replay_hatch(0) == replay_hatch(1)
+    assert replay_null(False) == replay_null(True)
 
 
 def test_intervening_setting_in_same_session_requires_another_purchase():

@@ -30,7 +30,7 @@ from .nonlinear_renewal import (
     MatchedIndexedClone,
     PremiseRef,
 )
-from .phase2_common import _canonical
+from .phase2_common import CommitmentLedger, _canonical
 
 DEMANDS = ("100%", "50%", "10%", "2%", "bursty")
 CURRENTS_A = tuple(0.045 * (0.1 + 1.9 * k / 49) for k in range(50))
@@ -161,7 +161,24 @@ def _valid_wind_sessions(events):
     return epoch is None and pending is None
 
 
-def audit_native_replay(events, *, expected_log_sha256=None, expected_cells=None):
+def _l2_dwells(payload, key, pending_routes):
+    """Pair the access plan and subsequent arm decisions in one panel epoch."""
+    request, action = payload.get("diagnostic_request"), payload["action"]
+    if isinstance(request, Mapping) and "always" in request:
+        _, routes = request["always"]
+        if key in pending_routes or any(type(r) is not int or r not in range(4) for r in routes):
+            raise ValueError("Invalid L2 access plan")
+        pending_routes[key] = routes
+    elif isinstance(action, Mapping) and ("never" in action or "always" in action):
+        routes = pending_routes.pop(key)
+        dwells = zip(action["never"], action["always"], routes, strict=True)
+        for dwell, (before, after, route) in enumerate(dwells):
+            yield dwell, (before, after), bool(route & 2)
+
+
+def audit_native_replay(
+    events, *, expected_log_sha256=None, expected_cells=None, expected_ledger_heads=None
+):
     """Audit ordered W/L/C events or a mapping from track to its event list.
 
     Each event carries track, scope, epoch and event. An 'issue' must include
@@ -171,6 +188,7 @@ def audit_native_replay(events, *, expected_log_sha256=None, expected_cells=None
     of the request. A receipt may also pin its action by issued_action.
     Use revision on updates and reads to distinguish supersessions within
     one epoch. Optional expected_log_sha256 binds a replay to its prior seal.
+    expected_ledger_heads pins the last receipt of each supplied W/L1/L2 scope.
     Track C defaults to all scored ambient and hot cells, even if a whole
     trajectory is absent from the event stream.
     """
@@ -179,7 +197,8 @@ def audit_native_replay(events, *, expected_log_sha256=None, expected_cells=None
         events = (dict(row, track=track) for track, log in events.items() for row in log)
     receipts, active, epochs, inputs, revisions = {}, {}, {}, {}, {}
     wind, cells = [], defaultdict(list)
-    pending_dwells = {}
+    ledger_heads, positions = {}, Counter()
+    pending_routes, pending_dwells, pending_l2_reads = {}, {}, set()
     invalid, expired = set(), set()
     totals = Counter()
     counts = {t: Counter() for t in "WLC"}
@@ -199,6 +218,7 @@ def audit_native_replay(events, *, expected_log_sha256=None, expected_cells=None
         if track == "W":
             wind.append(row)
         session = track == "W" and scope == "continuous_session"
+        l2 = track == "L" and (scope == "L2" or row["track"] == "L2")
         identity = track, scope
         key = track, scope, epoch
         rid = track, row.get("receipt_id")
@@ -220,17 +240,29 @@ def audit_native_replay(events, *, expected_log_sha256=None, expected_cells=None
             try:
                 payload = row["commitment"]
                 action = payload["actions"]["update"] if track == "C" else payload["action"]
+                # CommitmentLedger uses a zero genesis and an indexed 'previous'
+                # link. Explicit 'prev_hash' links start with the empty string.
+                previous = ledger_heads.get(identity, "")
+                if "previous" in payload and (
+                    payload["previous"] != (previous or CommitmentLedger._GENESIS)
+                    or payload["index"] != positions[identity]
+                ):
+                    fail("receipt_violations")
+                if "prev_hash" in payload and payload["prev_hash"] != previous:
+                    fail("receipt_violations")
+                ledger_heads[identity] = rid[1]
+                positions[identity] += 1
                 if (
                     hashlib.sha256(_canonical(payload)).hexdigest() != rid[1]
                     or _canonical(row["action"]) != _canonical(action)
                     or (track == "C" and (scope, epoch) != (payload["cell"], payload["block"]))
                 ):
                     fail("receipt_violations")
-                elif track == "L" and isinstance(action, Mapping) and "never" in action:
-                    # Only the sealed arm predictions define a panel's changes.
-                    pairs = zip(action["never"], action["always"], strict=True)
-                    for dwell, pair in enumerate(pairs):
-                        pending_dwells[rid, dwell] = pair
+                elif l2:
+                    for dwell, pair, setting_used in _l2_dwells(payload, key, pending_routes):
+                        pending_dwells[rid, dwell] = pair, setting_used
+                        if setting_used:
+                            pending_l2_reads.add((rid, dwell))
             except (KeyError, TypeError, ValueError):
                 fail("receipt_violations")
         elif op == "invalidate":
@@ -257,24 +289,34 @@ def audit_native_replay(events, *, expected_log_sha256=None, expected_cells=None
             ):
                 fail("invalid_updates")
                 continue
-            if track == "L" and (
-                scope == "L2" or row["track"] == "L2" or "before" in row or "after" in row
-            ):
+            if l2 or (track == "L" and ("before" in row or "after" in row)):
                 dwell = row.get("dwell")
-                pair = pending_dwells.pop((rid, dwell), None) if type(dwell) is int else None
+                expected = pending_dwells.pop((rid, dwell), None) if type(dwell) is int else None
                 if (
-                    pair is None
+                    expected is None
+                    or row.get("setting_used") is not expected[1]
                     or "before" not in row
                     or "after" not in row
-                    or _canonical((row["before"], row["after"])) != _canonical(pair)
+                    or _canonical((row["before"], row["after"])) != _canonical(expected[0])
                 ):
                     fail("receipt_violations")
                     continue
+                pair = expected[0]
                 counts[track]["threshold_changes"] += int(pair[0] != pair[1])
             active[identity] = (epoch, rid)
             revisions[key] = revision
             totals["scalar_updates"] += 1
         elif op == "read":
+            if l2 or (track == "L" and "dwell" in row):
+                dwell = row.get("dwell")
+                if (
+                    type(dwell) is not int
+                    or (rid, dwell) not in pending_l2_reads
+                    or (rid, dwell) in pending_dwells
+                ):
+                    fail("receipt_violations")
+                else:
+                    pending_l2_reads.remove((rid, dwell))
             if cited != key or (not session and rid in receipts and receipts[rid][0] != key):
                 fail("out_of_scope_reads")
             elif (
@@ -303,9 +345,19 @@ def audit_native_replay(events, *, expected_log_sha256=None, expected_cells=None
         ):
             fail("receipt_violations")
 
-    if pending_dwells:
-        failures.append({"reason": "receipt_violations", "missing_dwells": len(pending_dwells)})
-        totals["receipt_violations"] += 1
+    for label, pending in (
+        ("missing_actions", pending_routes),
+        ("missing_dwells", pending_dwells),
+        ("missing_l2_reads", pending_l2_reads),
+    ):
+        if pending:
+            failures.append({"reason": "receipt_violations", label: len(pending)})
+            totals["receipt_violations"] += 1
+    if expected_ledger_heads is not None:
+        for scope, head in expected_ledger_heads.items():
+            if not head or ledger_heads.get((scope[0], scope)) != head:
+                failures.append({"reason": "receipt_violations", "scope": scope})
+                totals["receipt_violations"] += 1
     if expected_cells is None and (has_c or cells):
         from .phase2_track_c import AMBIENT_CELLS, HOT_CELLS
 

@@ -469,9 +469,11 @@ def _biologic(stream, log, *, eis):
     lines = io.TextIOWrapper(stream, encoding="utf-8-sig", newline="")
     header = next(lines, "").rstrip("\r\n")
     tabs = "\t" in header
-    trailing_tab = header.endswith("\t")
     if tabs:
-        fields = [" ".join(k.split()) for k in header.removesuffix("\t").split("\t")]
+        header = re.sub(r"[^\S\t]+$", "", header)
+        unpadded = header.rstrip("\t")
+        pad_tabs = len(header) - len(unpadded)
+        fields = [" ".join(k.split()) for k in unpadded.split("\t")]
     else:
         fields = re.findall(r"cycle\s+number|half\s+cycle|Q\s+discharge/mA\.h|\S+", header)
         fields = [" ".join(k.split()) for k in fields]
@@ -497,11 +499,12 @@ def _biologic(stream, log, *, eis):
     previous = -1
     for line, text in enumerate(lines, 2):
         if tabs:
-            values = text.rstrip("\r\n").split("\t")
-            # Only an extra field matching the header's terminator is padding.
-            if trailing_tab and len(values) == len(fields) + 1 and not values[-1]:
+            values = [v.strip() for v in text.rstrip("\r\n").split("\t")]
+            # Preserve a blank measurement in the last named column.
+            for _ in range(pad_tabs):
+                if len(values) <= len(fields) or values[-1]:
+                    break
                 values.pop()
-            values = [v.strip() for v in values]
         else:
             values = text.split()
         _check(
@@ -597,6 +600,28 @@ def _pair_cell(cell, sweeps, discharge, log, metadata=None):
     return record
 
 
+def _cambridge_members(archive, cells, key, prefix):
+    """Resolve the signed mapping one-to-one before interpreting any cell."""
+    names = [name for name in archive.namelist() if not name.endswith("/")]
+    resolved = {}
+    for cell in _CELLS:
+        declared = cells.get(cell, {}).get(key, f"{prefix}{cell}.txt")
+        if "/" in declared:
+            path = PurePosixPath(declared)
+            matches = [name for name in names if PurePosixPath(name) == path]
+            _check(len(matches) == 1, f"{cell}: missing or ambiguous {key} {declared}")
+            resolved[cell] = matches[0]
+        else:
+            resolved[cell] = _unique(names, declared)
+    selected = set(resolved.values())
+    _check(len(selected) == len(_CELLS), f"duplicate resolved {key} across cells")
+    for name in names:
+        if name not in selected:
+            match = re.fullmatch(prefix + r"(\d+C\d+)\.txt", PurePosixPath(name).name)
+            _check(not match or match[1] in _CELLS, f"unscheduled cell in {name}")
+    return resolved
+
+
 def decode_cambridge_zips_authorized(eis_zip, cap_zip, *, token):
     """Consume the Cambridge grant before any I/O, including member discovery."""
     metadata = custody.require_custodian_token(token, eis_zip, cap_zip)
@@ -629,17 +654,15 @@ def decode_cambridge_zips_authorized(eis_zip, cap_zip, *, token):
                 if hashes:
                     audit["input_receipt"] = custody.record_extracted_inputs(token, hashes)
             eis, cap = archives
-            for archive, prefix in ((eis, "EIS_state_V_"), (cap, "Data_Capacity_")):
-                for name in archive.namelist():
-                    match = re.fullmatch(prefix + r"(\d+C\d+)\.txt", PurePosixPath(name).name)
-                    _check(not match or match[1] in _CELLS, f"unscheduled cell in {name}")
+            cells = (metadata or {}).get("cells", {})
+            eis_members = _cambridge_members(eis, cells, "eis_member", "EIS_state_V_")
+            cap_members = _cambridge_members(cap, cells, "capacity_member", "Data_Capacity_")
             errors = []
             for cell in _CELLS:
-                state, cycling = {}, {}
+                state = {"member": eis_members[cell]}
+                cycling = {"member": cap_members[cell]}
                 log = logs[cell] = dict(eis=state, capacity=cycling)
                 try:
-                    state["member"] = _unique(eis.namelist(), f"EIS_state_V_{cell}.txt")
-                    cycling["member"] = _unique(cap.namelist(), f"Data_Capacity_{cell}.txt")
                     with eis.open(state["member"]) as member:
                         sweeps = _spectra(member, state)
                     with cap.open(cycling["member"]) as member:
@@ -676,8 +699,8 @@ def _interpolate(records):
 
 def _native_events(name, result):
     """Project verified disclosure commitments, in issue order, onto the S audit."""
-    if "native_events" in result:
-        return result["native_events"]
+    if name == "C":
+        return result.get("native_events", [])
     if "ledger" not in result:
         return []
     ledger = result["ledger"]
@@ -698,6 +721,7 @@ def _native_events(name, result):
                 track="W", scope="continuous_session", epoch=group[0]["scope"]["session_epoch"]
             )
         for entry in group:
+            # Keep every hashed field, including the ledger's 'previous' link.
             body = dict(entry)
             rid = body.pop("hash")
             events.append(
@@ -725,19 +749,18 @@ def _native_events(name, result):
             for j, (before, after, route) in enumerate(
                 zip(actions["never"], actions["always"], routes, strict=True)
             ):
+                dwell = dict(scope, receipt_id=group[1]["hash"], dwell=j)
                 events.append(
                     dict(
-                        scope,
+                        dwell,
                         event="update",
-                        receipt_id=rid,
-                        dwell=j,
                         before=before,
                         after=after,
                         setting_used=bool(route & 2),
                     )
                 )
                 if route & 2:
-                    events.append(dict(scope, event="read", receipt_id=rid, dwell=j))
+                    events.append(dict(dwell, event="read"))
         events.append(dict(scope, event="expire"))
         if session and (
             i + width == len(entries)
@@ -752,6 +775,9 @@ def _native_replay(tracks):
     audit = replay.audit_native_replay(
         {"W": events["W"], "L": events["L1"] + events["L2"], "C": events["C"]},
         expected_cells=capacity.AMBIENT_CELLS + capacity.HOT_CELLS,
+        expected_ledger_heads={
+            k: tracks[k]["commitment_hash"] for k in ("W", "L1", "L2") if "ledger" in tracks[k]
+        },
     )
     audit["missing_tracks"] = [k for k, rows in events.items() if not rows]
     if audit["missing_tracks"]:

@@ -611,17 +611,22 @@ def test_w_csv_loader_custodian_boundaries_and_filename_order(monkeypatch):
         )
         for j in range(50)
     ]
-    other = [dict(r, experiment_id="a", session_id="v", rpm_out=999) for r in rows]
+    other = [dict(r, experiment_id="a", session_id="v", pressure_ambient=1) for r in rows]
     first = _csv_directory(monkeypatch, {"1.csv": rows, "2.csv": other})
     result = wind.load_wind_tunnel_impulse_records(first)
     assert result["status"] == "ok"
     assert result["experiments"][0]["impulses"][0]["pressure_downwind"] == list(range(50))
     second = _csv_directory(monkeypatch, {"1.csv": other, "2.csv": rows})
     assert result == wind.load_wind_tunnel_impulse_records(second)
-    # Changing a command cannot resolve a tie between identical observations.
-    target_only = [dict(r, experiment_id="a", session_id="v", hatch=0) for r in rows]
-    files = _csv_directory(monkeypatch, {"1.csv": rows, "other.csv": target_only})
-    assert "order ambiguous" in wind.load_wind_tunnel_impulse_records(files)["reason"]
+    # Neither a command, a pilot RPM trace nor a later pressure can resolve a tie.
+    tied = [dict(r, experiment_id="a", session_id="v") for r in rows]
+    for changed in (
+        [dict(r, hatch=0) for r in tied],
+        [dict(r, rpm_out=999) for r in tied],
+        tied + [dict(r, impulse_id=1, pressure_downwind=100) for r in tied],
+    ):
+        files = _csv_directory(monkeypatch, {"1.csv": rows, "other.csv": changed})
+        assert "order ambiguous" in wind.load_wind_tunnel_impulse_records(files)["reason"]
     duplicate = [dict(r, experiment_id="different", session_id="renamed") for r in rows]
     files = _csv_directory(monkeypatch, {"1.csv": rows, "other.csv": duplicate})
     assert "Duplicate impulse" in wind.load_wind_tunnel_impulse_records(files)["reason"]

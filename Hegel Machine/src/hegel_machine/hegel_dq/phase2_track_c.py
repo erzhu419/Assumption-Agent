@@ -161,6 +161,8 @@ def _registered_schedule(cell, metadata):
             end = t
     for key in ("early_end_of_life", "truncated"):
         _require(key not in layout or type(layout[key]) is bool, f"{cell}: ambiguous {key}")
+    if layout.get("truncated") is True and end is None:
+        raise ValueError(f"{cell}: truncated cell requires registered last_even_cycle")
     return end, layout.get("early_end_of_life"), layout.get("truncated", False)
 
 

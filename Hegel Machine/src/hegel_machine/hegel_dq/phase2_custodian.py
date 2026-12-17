@@ -25,7 +25,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from functools import lru_cache
 from importlib.metadata import distributions
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
 from .v2_external_seal import CAMBRIDGE_SHA256, _CAMBRIDGE_DIR
@@ -34,6 +34,7 @@ FROZEN_BASE_COMMIT = "d80b649794519cb8dc6e4562454c0fd2280557ce"
 V2_REPORT_SHA256 = "80475b5fdc61444f982d6b4b81578a4d5207435c82125e41723d0794c471a06a"
 STUDY_SEED = 20261218
 _PROTOCOL = "Hegel Machine/docs/hegel_dq/PREREGISTRATION_PHASE2_EXTERNAL.md"
+_PROJECT = Path(__file__).resolve().parents[3]
 _SUITES = tuple(f"test_hegel_dq_phase2_{part}_synthetic.py" for part in ("wl", "cs", "runner"))
 ALLOWED_ETH_DATASETS = (
     "wt_intake_impulse_v1",
@@ -170,9 +171,8 @@ def _eth_ids(ids):
 
 
 def _synthetic_nodeids():
-    project = Path(__file__).resolve().parents[3]
-    suites = tuple((f"tests/{name}", _file_hash(project / "tests" / name)) for name in _SUITES)
-    return _collect_synthetic(project, suites)
+    suites = tuple((f"tests/{name}", _file_hash(_PROJECT / "tests" / name)) for name in _SUITES)
+    return _collect_synthetic(_PROJECT, suites)
 
 
 @lru_cache(maxsize=1)
@@ -221,27 +221,8 @@ def _collect_synthetic(project, suites):
     return nodes
 
 
-def _quiet_invocation(command):
-    # pyproject.toml selects -q. Preserve the actual command (e.g. bash set -x)
-    # immediately above the progress output, since quiet pytest omits filenames.
-    try:
-        words = shlex.split(command)
-    except ValueError:
-        return False
-    return (
-        len(words) >= 8
-        and all(
-            w == "+" or w.startswith(("PYTHONPATH=", "PYTHONDONTWRITEBYTECODE="))
-            for w in words[:-8]
-        )
-        and Path(words[-8]).name == "pytest"
-        and words[-7:-3] == ["-W", "error", "-p", "no:cacheprovider"]
-        and set(words[-3:]) == {f"Hegel Machine/tests/{name}" for name in _SUITES}
-    )
-
-
 def _check_transcript(transcript):
-    message = "Missing successful synthetic test transcript for all three Phase 2 suites"
+    message = "Missing successful verbose synthetic test transcript for all three Phase 2 suites"
     log = re.sub(r"\x1b\[[0-9;]*m", "", transcript).strip().replace("\r\n", "\n")
     body, _, summary = log.rpartition("\n")
     nodes = _synthetic_nodeids()
@@ -255,34 +236,25 @@ def _check_transcript(transcript):
         message,
     )
     collected = list(re.finditer(r"(?m)^(?:collecting \.\.\. )?collected (\d+) items *$", body))
-    if collected:
-        _require(len(collected) == 1 and collected[0][1] == total, message)
-        progress = body[collected[0].end() :]
-    else:
-        command = re.search(r"(?m)^([^\n]+)\n(?=\.+ +\[ *\d+%\]$)", body)
-        _require(command and _quiet_invocation(command[1]) and body.endswith("[100%]"), message)
-        progress = body[command.end() :]
+    _require(len(collected) == 1 and collected[0][1] == total, message)
+    header = body[: collected[0].start()]
+    roots = re.findall(r"(?m)^rootdir:[ \t]*(.+)$", header)
+    _require(len(roots) == 1 and " PASSED" not in header, message)
+    root = Path(roots[0].strip())
+    try:
+        resolved = root.resolve()
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise CustodyViolationError(message) from exc
+    _require(root.is_absolute() and resolved in (_PROJECT, _PROJECT.parent), message)
 
-    # Standard pytest wraps dots onto continuation lines within each suite.
-    counts, verbose = Counter(), Counter()
-    module = None
+    # Only verbose results identify each parametrized test in the registered checkout.
+    progress = body[collected[0].end() :]
+    verbose = Counter()
     for line in progress.strip().splitlines():
         item = re.sub(r" *\[ *\d+%\]$", "", line).removeprefix("Hegel Machine/")
-        if item.startswith("test_"):  # pytest launched inside tests/
-            item = f"tests/{item}"
-        if item.endswith(" PASSED"):
-            verbose[item.removesuffix(" PASSED")] += 1
-        else:
-            name, _, dots = item.rpartition(" ")
-            _require(re.fullmatch(r"\.+", dots), message)
-            module = name or module
-            counts[module] += len(dots)
-    if verbose:
-        _require(collected and not counts and verbose == Counter(nodes), message)
-    elif collected:
-        _require(counts == Counter(node.partition("::")[0] for node in nodes), message)
-    else:
-        _require(counts == {None: len(nodes)}, message)
+        _require(item.endswith(" PASSED"), message)
+        verbose[item.removesuffix(" PASSED")] += 1
+    _require(verbose == Counter(nodes), message)
 
 
 def _check_metadata(metadata):
@@ -308,17 +280,33 @@ def _check_metadata(metadata):
         and (cells.keys() | endpoints.keys()) <= set(_CELLS),
         "Invalid registered Cambridge schedule",
     )
-    members = {"eis_member", "capacity_member"}
-    for cell in cells.keys() | endpoints.keys():
+    members = {"eis_member": set(), "capacity_member": set()}
+    allowed = members.keys() | {"last_even_cycle", "early_end_of_life", "truncated"}
+    for cell in _CELLS:
         layout = cells.get(cell, {})
         _require(
-            isinstance(layout, dict)
-            and layout.keys() <= members | {"last_even_cycle", "early_end_of_life", "truncated"}
-            and all(
-                isinstance(layout[k], str) and layout[k].strip() for k in members & layout.keys()
-            ),
+            isinstance(layout, dict) and layout.keys() <= allowed,
             f"Invalid registered Cambridge cell metadata for {cell}",
         )
+        for key, seen in members.items():
+            if key not in layout:
+                continue
+            name = layout[key]
+            _require(
+                isinstance(name, str)
+                and name.strip()
+                and not name.endswith("/")
+                and "\\" not in name
+                and "\0" not in name,
+                f"Invalid registered {key} for {cell}",
+            )
+            path = PurePosixPath(name)
+            _require(
+                path.name and not path.is_absolute() and ".." not in path.parts,
+                f"Invalid registered {key} for {cell}",
+            )
+            _require(path not in seen, f"Duplicate registered {key} for {cell}: {name}")
+            seen.add(path)
         try:
             _registered_schedule(cell, metadata)
         except ValueError as exc:

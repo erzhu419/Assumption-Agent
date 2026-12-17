@@ -248,8 +248,13 @@ def test_c_registered_endpoint_keeps_missing_suffix_and_explicit_eol():
     records = _cells(10)
     spectra = records[cell].spectra
     rising = {t: 100 + t for t in range(1, 22, 2)}
-    layout = {"last_even_cycle": 30, "early_end_of_life": False}
+    layout = {"truncated": True, "early_end_of_life": False}
     metadata = {"cycle_ids_reset": True, "cells": {cell: layout}}
+    with pytest.raises(
+        ValueError, match="35C01: truncated cell requires registered last_even_cycle"
+    ):
+        c._scheduled_record(cell, spectra, rising, metadata)
+    layout["last_even_cycle"] = 30
     records[cell] = c._scheduled_record(cell, spectra, rising, metadata)
     result = c.run_track_c(records)
     info = result["cell_provenance"][cell]
@@ -257,6 +262,7 @@ def test_c_registered_endpoint_keeps_missing_suffix_and_explicit_eol():
     assert info["last_even_cycle"] == 30 and info["observed_last_even_cycle"] == 20
     assert info["truncated"] and info["early_end_of_life"] is False
     assert len(_rows(result)) == 15 and all(row["y"] is None for row in _rows(result)[10:])
+    assert result["cells"][cell]["branches"]["update"]["scheduled"] == 12
     assert s.audit_native_replay(result["native_events"])["passed"]
     layout["early_end_of_life"] = True
     assert c._scheduled_record(cell, spectra, rising, metadata).early_end_of_life is True
@@ -377,17 +383,39 @@ def test_c_loader_guard_order_without_invoking_loader():
             c.require_custodian_token(token, None, None)
 
 
+def _l2_events(n, routes, before=0, after=0):
+    events, previous = [], ""
+    k = len(routes)
+    for epoch in range(n):
+        key = dict(track="L", scope="L2", epoch=epoch)
+        actions = {"never": [before] * k, "always": [after] * k}
+        for action, request in (([before] * k, {"always": [True, routes]}), (actions, "none")):
+            body = dict(
+                scope={"K": k}, action=action, diagnostic_request=request, prev_hash=previous
+            )
+            previous = hashlib.sha256(s._canonical(body)).hexdigest()
+            events.append(
+                dict(key, event="issue", receipt_id=previous, commitment=body, action=action)
+            )
+        for j, route in enumerate(routes):
+            dwell = dict(key, receipt_id=previous, dwell=j)
+            events.append(
+                dict(
+                    dwell, event="update", before=before, after=after, setting_used=bool(route & 2)
+                )
+            )
+            if route & 2:
+                events.append(dict(dwell, event="read"))
+        events.append(dict(key, event="expire"))
+    return events
+
+
 def test_s_native_replay_expiry_siblings_revised_receipts():
     key = {"scope": "session", "epoch": 0}
     w = [dict(key, event=op) for op in ("update", "read", "expire")]
-    action = {"never": ["defer"], "always": ["reject"]}
-    body = dict(scope={"K": 1}, action=action)
-    panel = dict(scope="L2", epoch=0, receipt_id=hashlib.sha256(s._canonical(body)).hexdigest())
-    light = [
-        dict(panel, event="issue", action=action, commitment=body),
-        dict(panel, event="update", before="defer", after="reject", dwell=0),
-        dict(panel, event="forward"),
-    ]
+    light = _l2_events(1, [0], "defer", "reject")
+    panel = dict(scope="L2", epoch=0, receipt_id=light[1]["receipt_id"])
+    light[-1] = dict(panel, event="forward")
     records = _cells(1)
     records["25C05"].spectra.clear()  # A missing pilot cannot install a correction.
     cap = [r for r in c.run_track_c(records)["native_events"] if r["scope"] == "25C05"]
@@ -428,16 +456,7 @@ def test_s_rejects_tampered_c_replay_without_external_digest(tamper):
 
 
 def test_s_l2_updates_must_reproduce_each_committed_dwell_once():
-    events = []
-    for i in range(96):
-        scope = dict(track="L", scope="L2", epoch=i)
-        actions = {"never": [0] * 4, "always": [0] * 4}
-        body = dict(index=i, scope={"K": 4}, action=actions)
-        rid = hashlib.sha256(s._canonical(body)).hexdigest()
-        events.append(dict(scope, event="issue", receipt_id=rid, commitment=body, action=actions))
-        for j in range(4):
-            events.append(dict(scope, event="update", receipt_id=rid, dwell=j, before=0, after=0))
-        events.append(dict(scope, event="expire"))
+    events = _l2_events(96, [0, 1, 0, 1])
     audit = s.audit_native_replay(events)
     assert audit["passed"] and audit["events_by_track"]["L"]["threshold_changes"] == 0
     assert audit["events_by_track"]["L"]["update"] == 384
@@ -445,8 +464,66 @@ def test_s_l2_updates_must_reproduce_each_committed_dwell_once():
         forged = [dict(e, **{field: 1}) if e["event"] == "update" else e for e in events]
         bad = s.audit_native_replay(forged)
         assert not bad["passed"] and bad["receipt_violations"] == 384
-    assert not s.audit_native_replay([events[0], *events[2:]])["passed"]
-    assert not s.audit_native_replay([events[0], events[1], *events[1:]])["passed"]
+    assert not s.audit_native_replay(events[:2] + events[3:])["passed"]
+    assert not s.audit_native_replay(events[:3] + events[2:])["passed"]
+
+
+@pytest.mark.parametrize(
+    "tamper",
+    [
+        "invert_setting",
+        "integer_setting",
+        "missing_setting",
+        "foreign_dwell",
+        "missing_dwell",
+        "bool_dwell",
+        "unused_dwell",
+        "duplicate_read",
+        "missing_reads",
+        "rehash_first",
+        "rehash_last",
+    ],
+)
+def test_s_l2_binds_routes_reads_and_chain(tamper):
+    events = _l2_events(2, [2, 3, 0, 1])
+    issues = [e for e in events if e["event"] == "issue"]
+    heads = {"L2": issues[-1]["receipt_id"]}
+    assert s.audit_native_replay(events, expected_ledger_heads=heads)["passed"]
+    updates = [e for e in events if e["event"] == "update"]
+    read = next(e for e in events if e["event"] == "read")
+    if tamper == "invert_setting":
+        for update in updates:
+            update["setting_used"] = not update["setting_used"]
+    elif tamper == "integer_setting":
+        updates[0]["setting_used"] = 1
+    elif tamper == "missing_setting":
+        del updates[2]["setting_used"]
+    elif tamper == "foreign_dwell":
+        read["dwell"] = 999
+    elif tamper == "missing_dwell":
+        del read["dwell"]
+    elif tamper == "bool_dwell":
+        read["dwell"] = False
+    elif tamper == "unused_dwell":
+        read["dwell"] = 2
+    elif tamper == "duplicate_read":
+        events.insert(events.index(read), read.copy())
+    elif tamper == "missing_reads":
+        events = [e for e in events if e["event"] != "read"]
+    else:
+        issue = issues[1 if tamper == "rehash_first" else -1]
+        old = issue["receipt_id"]
+        issue["commitment"]["action"]["always"][0] = 1
+        new = hashlib.sha256(s._canonical(issue["commitment"])).hexdigest()
+        for event in events:
+            if event.get("receipt_id") == old:
+                event["receipt_id"] = new
+                if event["event"] == "update" and event["dwell"] == 0:
+                    event["after"] = 1
+        # An interior edit breaks the next link. A tail edit needs the pinned head.
+        assert s.audit_native_replay(events)["passed"] is (tamper == "rehash_last")
+    result = s.audit_native_replay(events, expected_ledger_heads=heads)
+    assert result["passed"] is False and result["receipt_violations"] > 0
 
 
 def _z(s0=0.03, r=0.18, tau=0.47, p=0.78):
@@ -675,10 +752,9 @@ def registration(tmp_path, monkeypatch):
     protocol.write_text("synthetic protocol")
     receipt = tmp_path / "registration.json"
     nodes = custody._synthetic_nodeids()
-    progress = ""
-    for name in custody._SUITES:
-        dots = "." * sum(node.startswith(f"tests/{name}::") for node in nodes)
-        progress += f"Hegel Machine/tests/{name} {dots[:20]}\n{dots[20:]}\n"
+    progress = "".join(
+        f"{node} PASSED [{100 * i // len(nodes):3}%]\n" for i, node in enumerate(nodes, 1)
+    )
     fields = dict(
         protocol_path=protocol,
         authors=["test lead"],
@@ -686,7 +762,9 @@ def registration(tmp_path, monkeypatch):
         registry_id="synthetic",
         marquis2019_exposure="synthetic exposure declaration",
         synthetic_test_output=(
-            f"collected {len(nodes)} items\n{progress}=== {len(nodes)} passed in 0.5s ===\n"
+            f"=== test session starts ===\nrootdir: {Path(__file__).resolve().parents[1]}\n"
+            f"collecting ... collected {len(nodes)} items\n\n{progress}\n"
+            f"=== {len(nodes)} passed in 0.5s ===\n"
         ),
         scoring_command=f'score --receipt "{receipt}" --output "{tmp_path / "confirmation.json"}"',
         cambridge_metadata=dict(
@@ -742,15 +820,15 @@ def test_registration_rejects_partial_or_failed_transcripts(registration):
             )
 
 
-def test_registration_quiet_transcript_requires_command_and_complete_progress():
+def test_registration_rejects_quiet_transcript_even_with_command_and_complete_progress():
     command = "+ /bin/pytest -W error -p no:cacheprovider " + " ".join(
         f"'Hegel Machine/tests/{name}'" for name in custody._SUITES
     )
     n = len(custody._synthetic_nodeids())
     progress = f"{'.' * 72} [{7200 // n:3}%]\n{'.' * (n-72)}     [100%]\n{n} passed in 3.00s"
-    custody._check_transcript(command + "\n" + progress)
     for invalid in (
         progress,
+        command + "\n" + progress,
         command + "\n" + progress[1:],
         command + "\n" + "." * 100 + " [100%]\n100 passed in 3.00s",
         command.replace("wl_synthetic", "cs_synthetic") + "\n" + progress,

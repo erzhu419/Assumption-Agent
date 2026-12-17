@@ -137,7 +137,7 @@ def _csv_experiments(rows, seen_samples):
 
 
 def _order_experiments(experiments, *, infer_sessions=False):
-    """Order by start time, resolving equal starts solely from observed signals and setting."""
+    """Break start-time ties only by setting and the initial pilot's ordinary pressures."""
     seen = set()
 
     def key(experiment):
@@ -146,11 +146,10 @@ def _order_experiments(experiments, *, infer_sessions=False):
         start = float(first.get("start_timestamp", 0))
         setting = _setting({**experiment, **first})
         digest = sha256()
-        for impulse in impulses:
-            for channel in SIGNALS:
-                signal = np.asarray(impulse.get(channel), dtype="<f8")
-                digest.update(signal.size.to_bytes(4, "little"))
-                digest.update(signal.tobytes())
+        for channel in ("pressure_downwind", "pressure_ambient"):
+            signal = np.asarray(first.get(channel), dtype="<f8")
+            digest.update(signal.size.to_bytes(4, "little"))
+            digest.update(signal.tobytes())
         order = start, setting, digest.hexdigest()
         if order in seen:
             raise ValueError("Duplicate impulse observations leave experiment order ambiguous")
