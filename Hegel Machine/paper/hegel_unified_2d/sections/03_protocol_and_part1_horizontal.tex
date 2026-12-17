@@ -1,0 +1,273 @@
+% ============================================================================
+\section{Unified Evaluation Protocol and Equal-Power Controls}
+\label{sec:protocol}
+% ============================================================================
+
+Because our horizontal living theory graph and vertical contract-maintenance layer test distinct scientific questions under different information rights and cost structures, we organize our evaluation into \textbf{two strictly separated suites} sharing the same zero-leakage isolation, deterministic host verification, and equal-power baseline discipline (Table~\ref{tab:eval-suites}). Preserving this separation prevents importing passive horizontal victories as independent confirmations of vertical modules while supporting contrast-specific attribution within each experimental suite.
+
+\begin{table}[!htbp]
+\centering
+\caption{\textbf{Overview of Unified Evaluation Suites, Information Rights, Tariffs, and Primary Correctness Criteria.} Suite~I evaluates horizontal theory evolution under passive observation and active disagreement probing (474 live runs + 256-episode stress test); Suite~II evaluates vertical extrapolation protection, crossed calibration, bounded-compute renewal, selective repair, and live LLM contract maintenance ($449$ active / $667$ cumulative live LLM qualification reservations).}
+\label{tab:eval-suites}
+\scriptsize
+\setlength{\tabcolsep}{3.4pt}
+\renewcommand{\arraystretch}{1.16}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.30cm}>{\raggedright\arraybackslash}p{2.15cm}>{\raggedright\arraybackslash}p{2.75cm}>{\raggedright\arraybackslash}p{2.35cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Evaluation Suite} & \textbf{Scale \& Backbones} & \textbf{Public Info \& Rights} & \textbf{Cost / Compute Tariff} & \textbf{Primary Correctness Metric} \\
+\midrule
+\textbf{I-A. Controlled Continual Discovery} (\S\ref{sec:main-results}--\ref{sec:ablations}) & 384 live runs (4 tiers: \texttt{Luna}, \texttt{Terra}, \texttt{Sol}, \texttt{Astra}); + 256-ep scale test & Anonymized 7-family batches ($T=24$, $N_{\mathrm{gen}}=6$); shared canonical fitter \& active oracle & API-weighted tokens $C_{\mathrm{tok}}(w_{\mathrm{out}})$ ($w_{\mathrm{out}}=4$); LLM calls; blanket ratio $\bar{r}(T)$ & Online/terminal held-out utility $\bar{U}_{\mathrm{online}} \in [0,1]$; Fam.\ B forgetting; 4-shot transfer \\
+\textbf{I-B. Passive Real-World Discovery} (\S\ref{sec:long-real-science}) & 90 live runs (\texttt{Sol}, \texttt{Terra}): 32 short ($T=14$--$18$) + 58 frozen (48 long, 2 diag., 8 short) & 4 physical archives + NOAA 4-Gas + C-MAPSS + Multi-Physics; zero active queries & $C_{\mathrm{tok}}(w_{\mathrm{out}})$ swept $w_{\mathrm{out}} \in [1,8]$; peak prompt tokens & Terminal/retrospective utility, physical RMSE, pooled $R^2$, catastrophic tail rate \\
+\midrule
+\textbf{II-A. Real-Science Guard \& Sensing} (\S\ref{sec:guard-results}) & 418 probes (8 frozen Suite~I-B lineages) + 50 C-MAPSS \texttt{FD003} engines (0 LLM calls) & Strictly public training splits; matched fallback vs.\ selective routing; prospective sensor protocol & Sensor read tariffs $0.005$--$0.060$; verification ops & Mean/worst NRMSE, $\mathrm{CVaR}_{90}$, composites ($R^2<0 \cup \mathrm{NRMSE}>5$); mean net payoff $J_{\mathrm{net}}$ \\
+\textbf{II-B. Calibration \& Renewal Frontiers} (\S\ref{sec:frontier-results}) & 180 span streams (Thm.~1); 21 budget$\times$size cells (Thm.~2); 72 hidden + 600 clean streams (0 LLM) & 3$\times$3 crossed designs; 12-premise overlapping quadratic tasks ($M\in\{16,32,64\}$); 3-way exogenous fault forks & Scalar check $c_{\mathrm{chk}}=1$ op, rebuild $c_{\mathrm{reb}}=4$ ops ($0.04$); read pair $0.06$; measured CPU/wall time & GLS variance ratio $3r^2$; bounded $J_{\mathrm{net}}$ vs.\ Coarse \& Flat FIFO; 0 certified sign errors; clean false installs \\
+\textbf{II-C. Live LLM Contract Qualification} (\S\ref{sec:live-shared}--\ref{sec:live-e2e}) & 24 balanced worlds (\texttt{Sol}, \texttt{Astra} at \texttt{low}): 449 active / 667 cum.\ calls; 4,560 replays & 18 pre-deployment source rows + 4 warmup rows/family; 3-action quadratic contracts; 15 ops/round + unlimited shadow & $K = 0.20 N_{\mathrm{LLM}} + 0.03 N_{\mathrm{read}}$ (token cost \& verification ops tracked separately) & Net payoff $J_{\mathrm{net}} = U - K$; 3-tier cert.\ soundness; forced-accept $\Delta J_{\mathrm{net}}$; common-horizon recovery $L_{12}$; revision suffix $U$ \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Suite I: Horizontal Continual Scientific Discovery Protocol}
+\label{sec:protocol-horiz}
+
+Evaluating continual law discovery requires preventing textbook memorization \citep{shojaee2025llmsrbench}, isolating private metadata, and matching numerical fitting power across every comparator. Each controlled world ($N=24$ disjoint confirmation worlds) instantiates $N_{\mathrm{dom}}=20$ anonymized domains ($16$ sequential stream domains plus $4$ held-out few-shot calibration domains) drawn from seven physical families: \textbf{Family~A} (saturation core $g_0(u) \in \{\frac{au}{1+bu}, a\tanh(bu)\}$ with a high-regime quadratic hinge $-\gamma_a\max(u-u_c,0)^2 + m_a u z$ under unknown per-domain affine gauges and axis permutations), \textbf{Family~B} (false-sharing control matching $g_0(u)$ in the low regime and at $z=0$ while diverging via $+\gamma_b\max(u-u_c,0) + m_b u z^2$), \textbf{Family~A Local Exception} (localized additive deviation on $z > z_{\mathrm{cut}}$), \textbf{Superseded Low-Regime Law} (pure low-regime Family~A), \textbf{Novel Damped Wave}, \textbf{Novel Exponential Surge}, and \textbf{Temporal Drift} (parameters varying linearly with observable time $c_t \in [0,2]$).
+
+Every controlled stream runs $T=24$ episodes across $N_{\mathrm{gen}}=6$ generations covering 15 episode modes. For each held-out probe $j$ with tolerance $\tau_j$, utility is $u_{t,j} = 1 - \min(10,\, \mathrm{RMSE}_{t,j}/\max(\tau_j, 10^{-6}))/10 \in [0,1]$ (abstentions score $0$), summarized by online mean $\bar{U}_{\mathrm{online}}$, frozen-state \emph{Terminal Utility}, \emph{Historical Retention}, \emph{Max Forgetting}, and \emph{Pooled $R^2$}. We distinguish \emph{Gate-Verified Zero-Call Closure} (\texttt{0-Call Clos.}, passing internal closure with zero LLM calls) from \emph{Zero-Call Held-Out Success} (\texttt{0-Call Held.}, zero LLM calls with all held-out probes within tolerance). After episode 23, two zero-call diagnostic suites probe each frozen terminal state: \emph{Selective Propagation} (Family~A high-regime utility, Family~B collateral degradation, local-exception retention, and early-domain retroactive relift) and \emph{Nested Few-Shot Calibration} ($n \in \{2,3,4,8,16\}$ on unseen valid-prior and adversarial-prior domains).
+
+Every online baseline---\textbf{Flat Archive} (equal-power dictionary archive with MAP pooling), \textbf{Self-Refine} (our continual-archive wrapper pairing \emph{Flat Archive} with up to two iterative self-feedback passes; \citealt{madaan2023selfrefine}), \textbf{Bare Prefix} (growing serialized observation history), and the paired $2\times 2$ ablation arms (\textbf{Local Only} \texttt{00}, \textbf{Local + Policy} \texttt{01}, \textbf{Tree Only} \texttt{10}, \textbf{Hegel (Full)} \texttt{11})---shares the exact same canonical regularized optimizer, active-query budget, and OS-level process isolation; \textbf{Offline Batch} observes all 24 episodes non-causally for terminal reference only. Token economics track API-weighted token cost $C_{\mathrm{tok}}(w_{\mathrm{out}}) = T_{\mathrm{unc}} + 0.1\,T_{\mathrm{cac}} + w_{\mathrm{out}}\,T_{\mathrm{out}}$ ($w_{\mathrm{out}}=4.0$ default). Primary paired contrasts treat each world as the paired unit and report exact two-sided Wilcoxon signed-rank $p$-values alongside 10,000-resample paired bootstrap 95\% CIs (seed \texttt{202701}; exact statistical conventions in Appendix~\ref{app:integrity}).
+
+\subsection{Suite II: Vertical Contract-Maintenance and Live Qualification Protocol}
+\label{sec:protocol-vert}
+
+Suite~II removes the fixed-instrument, passive-extrapolation, and unbounded-verification assumptions across three progressively integrated studies:
+\begin{enumerate}[leftmargin=1.6em,itemsep=1.5pt]
+  \item \textbf{Real-Science Extrapolation Guard and Prospective Sensor Acquisition (Suite~II-A):} Evaluates out-of-support selective routing against matched always-fallback controls on all 418 terminal probes (5,227 rows) spanning the exact eight frozen real-world lineages from Suite~I-B, plus a prospective sequential sensor-acquisition protocol evaluated on 50 C-MAPSS \texttt{FD003} engines (held out from prospective fitting, though all 50 were previously scored in the frozen real-science confirmation ledger and $29$--$37/50$ overlap Suite~I-B historical records). The \texttt{FD003} task predicts the 20-cycle fuel-flow ratio change $Y = s_{12}(100) - s_{12}(80)$ from cycle-80 public settings and recent $s_{12}$ statistics, scoring net payoff $J_{\mathrm{net}} = -(Y - \hat{Y})^2 / 0.340293 - \lambda N_{\mathrm{read}}$ across four sensor tariffs ($0.005$--$0.060$) against \emph{Passive}, \emph{Acquire All}, \emph{Fixed 1-Sensor}, \emph{Fixed 2-Sensor}, and cached flat baselines (reporting both the $21$-engine online-unseen subset and the $13$-engine subset completely disjoint from Suite~I-B records transparently).
+  \item \textbf{Analytical Boundaries and Unannounced-Fault Selective Repair (Suite~II-B):} Isolates Theorem~\ref{thm:calib-boundary} across five span ratios $r \in \{1.00, 0.75, 0.58, 0.50, 0.25\}$ ($36$ paired $24$-round streams reusing the same 36 seeds across ratios), Theorem~\ref{thm:renewal-frontier} across $M \in \{16, 32, 64\}$ overlapping quadratic decisions and budgets $b \in \{4, 8, 12, 16, 24, 32, \infty\}$ ($24$ separate $36$-round streams per size using the posterior-sign workload payoff specified in Section~\ref{sec:frontier-results}, augmented with post-hoc unsigned and exact signed quadratic \emph{Flat FIFO} sensitivity controls), and coupled 3-way exogenous fault forks ($72$ unannounced cases $= 24$ roots $\times$ $3$ fault regimes with $T \in \{24, 48\}$, $72$ announced counterparts, $24$ clean controls, plus $300 + 300$ clean-calibration streams at $T=36$). In the physical control environments used across Suites~II-B and~II-C (\emph{storage}, \emph{queue}, and \emph{arterial bottleneck}), \emph{storage} and \emph{queue} episodes comprise an initial command $a \in \{0, 1, 2\}$ followed by two decisions under a common public continuation policy (three steps total), \emph{arterial bottleneck} scores single-step discharge reward for action $a{+}1$, and hidden policy shifts invert the initial command via $a \mapsto 2 - a$; Suite~II-C evaluates $36$-round returns including $12$ public warmup rounds.
+  \item \textbf{Live LLM Contract Qualification (Suite~II-C):} Evaluates real LLM-synthesized 3-action quadratic contracts across 24 balanced worlds ($T=36$ rounds, noise $\sigma \in \{0.06, 0.12\}$, target spans $\{1.0, 0.5\}$, balanced across clean, abrupt calibration reversal, gradual calibration drift, and hidden policy shift) on two distinct reasoning backbones (\texttt{GPT-6.2-Sol} and \texttt{GPT-6.2-Astra} at \texttt{low} effort) under strict pre-dispatch reservation caps ($528$ active ceiling), 18 pre-deployment bench rows plus 4 online warmup rows per family, and symmetric 15 ops/round current-query-first scheduling (with unlimited shadow replay). \emph{Shared-Proposal Counterfactual Qualification} replays $144/144$ sealed live proposals across $4{,}080$ trajectories ($3{,}600$ LLM-proposal and $480$ numerical-control replays sharing the 24 roots) covering 13 mechanism arms plus four stronger zero-call controls (\emph{Horizon-Vetoed Margin Flat}, \emph{Matched Flat-EVSI}, \emph{Current-Query-Only}, and \emph{Public-Data Ridge} under both matched and zero proposal tariff) alongside 164 individual prefix-matched forced-acceptance interventions. \emph{Independent End-to-End Qualification} gives \emph{Hegel 2D} and equally-empowered \emph{Margin Flat} (which shares crossed GLS, early diagnosis, margin renewal, priority scheduling, and current-query-first verification) separate live initial proposals and conditional live revisions ($305$ new calls; $96$ primary trajectories and $384$ conditional shadow trajectories sharing the 24 roots). Primary qualification tariff is $K = 0.20 N_{\mathrm{LLM}} + 0.03 N_{\mathrm{read}}$, with net payoff $J_{\mathrm{net}} = U - K$ and token cost, transport retries, and verification ops reported separately.
+\end{enumerate}
+
+% ============================================================================
+\section{Empirical Results Part I: Horizontal Theory Sublation}
+\label{sec:results-horiz}
+% ============================================================================
+
+\subsection{Frontier Continual Performance, Call Amortization, and Regime Decomposition}
+\label{sec:main-results}
+
+\begin{table}[!htbp]
+\centering
+\caption{\textbf{Horizontal Frontier Continual Discovery (\texttt{GPT-6.2-Astra (ultra)}, $N=16$; \texttt{GPT-6.2-Sol (high)}, $N=24$).} All online methods share the identical canonical regularized optimizer and active-query budget; \emph{Offline Batch} observes all 24 episodes jointly for non-causal terminal reference only.}
+\label{tab:main-results}
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\renewcommand{\arraystretch}{1.14}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+\textbf{Method} & \shortstack{\textbf{Online}\\\textbf{Util.} $\uparrow$} & \shortstack{\textbf{Term.}\\\textbf{Util.} $\uparrow$} & \shortstack{\textbf{Hist.}\\\textbf{Ret.} $\uparrow$} & \shortstack{\textbf{0-Call}\\\textbf{Clos.} $\uparrow$} & \shortstack{\textbf{LLM}\\\textbf{Calls} $\downarrow$} & \shortstack{\textbf{API-Wtd.}\\\textbf{Tok.} $\downarrow$} \\
+\midrule
+\multicolumn{7}{@{}l}{\textbf{Panel A: Flagship \texttt{GPT-6.2-Astra (ultra)}} ($N=16$ worlds, 64 streams, 776 total calls)} \\
+\textbf{Hegel (Horizontal)} & \textbf{0.8671} & 0.7309 & \textbf{0.9634} & \textbf{54.2\%} & \textbf{170} & \textbf{5.84M} \\
+Flat Archive & 0.8512 & \textbf{0.7431} & 0.9564 & 19.5\% & 309 & 6.81M \\
+Bare Prefix & 0.7623 & 0.6865 & 0.8669 & 26.6\% & 281 & 14.74M \\
+Offline Batch (ref.) & --- & 0.6389 & --- & 0.0\% & 16 & 1.18M \\
+\midrule
+\multicolumn{7}{@{}l}{\textbf{Panel B: Confirmation \texttt{GPT-6.2-Sol (high)}} ($N=24$ worlds, 120 streams, 1,677 calls)} \\
+\textbf{Hegel (Horizontal)} & \textbf{0.8526} & \textbf{0.7172} & \textbf{0.9467} & \textbf{51.9\%} & \textbf{269} & \textbf{10.65M} \\
+Flat Archive & 0.8168 & 0.6960 & 0.9354 & 18.1\% & 472 & 11.70M \\
+Self-Refine & 0.8160 & 0.6935 & 0.9377 & 17.5\% & 486 & 11.61M \\
+Bare Prefix & 0.6845 & 0.6797 & 0.8408 & 25.9\% & 426 & 23.23M \\
+Offline Batch (ref.) & --- & 0.5144 & --- & 0.0\% & 24 & 1.95M \\
+\bottomrule
+\end{tabular}
+\par\smallskip\raggedright\footnotesize
+\textbf{Panel A paired contrasts (\texttt{Astra}, $N=16$):} vs.\ \emph{Flat Archive}, $\Delta=+0.0159$, 95\% CI $[+0.0023, +0.0300]$, 10/16 wins, $p=0.0833$, $-45.0\%$ calls, $0.859\times$ tokens; vs.\ \emph{Bare Prefix}, $\Delta=+0.1048$, CI $[+0.0755, +0.1347]$, \textbf{16/16 wins}, $p=3.05\times 10^{-5}$, $0.397\times$ tokens.\\
+\textbf{Panel B paired contrasts (\texttt{Sol}, $N=24$):} vs.\ \emph{Flat Archive}, $\Delta=+0.0358$, CI $[+0.0139, +0.0594]$, 17/24 wins, $p=0.00390$, $-43.0\%$ calls, $0.910\times$ tokens; vs.\ \emph{Self-Refine}, $\Delta=+0.0366$, CI $[+0.0186, +0.0556]$, \textbf{19/24 wins}, $p=9.63\times 10^{-4}$, $-44.7\%$ calls; vs.\ \emph{Bare Prefix}, $\Delta=+0.1681$, CI $[+0.1308, +0.2040]$, \textbf{23/24 wins}, $p=2.38\times 10^{-7}$, $0.458\times$ tokens.
+\end{table}
+
+On frontier backbones under a shared numerical optimizer, maintaining a living genealogy of scoped laws improves on or remains competitive with equal-power archives while cutting LLM calls nearly in half (Table~\ref{tab:main-results} and Figure~\ref{fig:traj-regimes}). On \texttt{GPT-6.2-Astra} ($N=16$), horizontal Hegel reaches $0.8671$ online utility ($+1.59$ pp over \emph{Flat Archive}, $p=0.0833$, 95\% CI $[+0.0023, +0.0300]$) while cutting calls by $45.0\%$ ($170$ vs.\ $309$) and tokens by $14.1\%$, and beats \emph{Bare Prefix} on all 16 worlds ($+10.48$ pp, $p=3.05\times 10^{-5}$) at $0.397\times$ the token cost. On \texttt{GPT-6.2-Sol} ($N=24$), the gain widens across every comparator: $+3.58$ pp over \emph{Flat Archive} ($p=0.00390$, $-43.0\%$ calls), $+3.66$ pp over two-pass \emph{Self-Refine} ($p=9.63\times 10^{-4}$, $-44.7\%$ calls), and $+16.81$ pp over \emph{Bare Prefix} ($p=2.38\times 10^{-7}$, $0.458\times$ tokens). Full-stream gate-verified zero-call closure reaches $51.9$--$54.2\%$, nearly triple \emph{Flat Archive}'s $18.1$--$19.5\%$ (rising to $59.2$--$61.3\%$ vs.\ $21.7$--$23.4\%$ across post-Generation~0 episodes).
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig5_continual_trajectory_and_regimes.pdf}
+  \caption{\textbf{Horizontal Continual Learning Trajectories and 15-Mode Epistemic Decomposition.}
+  \textbf{(a)} Gate-verified zero-call closure halves Hegel's cumulative LLM call slope after Generation~0 while running mean online utility leads both \emph{Flat Archive} and \emph{Bare Prefix}.
+  \textbf{(b)} Paired gains $\Delta U$ concentrate in late temporal drift, underdetermined inquiry, superseded re-emergence, and wormhole transfer, whereas sparse online adversarial-prior episodes show a minimal-commitment lag.}
+  \label{fig:traj-regimes}
+\end{figure}
+
+Decomposing all 15 episode modes (Figure~\ref{fig:traj-regimes}b) shows that gains concentrate where causal lineage matters most: late temporal drift ($0.9586$ vs.\ $0.7241$ \emph{Flat Archive} on \texttt{Astra}), underdetermined disagreement probing ($0.9877$ vs.\ $0.8361$), superseded re-emergence ($0.9888$ / $0.9552$), and scaled/permuted wormhole transfer ($0.9884$ / $0.9848$). Conversely, on sparse 3--4 point online adversarial-prior batches, \emph{Flat Archive} scores higher ($0.9579$ vs.\ $0.8307$ \texttt{Astra}; $0.8533$ vs.\ $0.7224$ \texttt{Sol}) because minimal commitment delays resynthesis until residuals accumulate (narrowing to $4.2$--$5.5$ pp by $n=4$; worst per-world paired deficit vs.\ \emph{Flat Archive}: $-2.73$ pp on \texttt{Astra} World~4, $-5.61$ pp on \texttt{Sol} World~7). Notably, the \texttt{Sol} World~7 deficit ($0.0561 > 0.05$) tripped the pre-specified Stage-1 worst-world screening check; the Stage-2 $2\times 2$ factorial was pursued under an explicit authorized override after examining sealed Stage-1 results and reuses the 24 Stage-1 \emph{Full} trajectories, so while the Stage-1 paired contrast in Table~\ref{tab:main-results} remains valid, the Stage-2 factorial in Table~\ref{tab:probes-and-ablation} is a conditionally pursued follow-up.
+
+\subsection{Blanket Isolation, Paired \texorpdfstring{$2\times 2$}{2x2} Ablation, Cross-Tier Scaling, and Stream Anatomy}
+\label{sec:ablations}
+
+\begin{table}[!htbp]
+\centering
+\caption{\textbf{Zero-LLM-Call Diagnostic Probes (\texttt{Sol} $N=24$; \texttt{Astra} $N=16$) and Paired $2\times 2$ Factorial Ablation (\texttt{Sol} $N=24$).} Panel~A isolates selective propagation and nested few-shot transfer on frozen terminal states; Panel~B separates bundled structural growth ($\mathcal{H}_t$) from outer contextual policy adaptation ($\pi_t$).}
+\label{tab:probes-and-ablation}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\renewcommand{\arraystretch}{1.13}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lcccc|cccc@{}}
+\toprule
+\multicolumn{9}{@{}l}{\textbf{Panel A: Zero-LLM-Call Diagnostic Probes (Selective Propagation on \texttt{Sol} $N=24$; Nested Cal.\ on \texttt{Astra} $N=16$)}} \\
+\midrule
+\textbf{Method} & \shortstack{\textbf{Fam.\ A}\\$\uparrow$} & \shortstack{\textbf{Fam.\ B}\\Deg.\ $\downarrow$} & \shortstack{\textbf{Loc.\ Exc.}\\$\uparrow$} & \shortstack{\textbf{Retro}\\Relift $\uparrow$} & \shortstack{\textbf{Valid}\\$n\!=\!3\ \uparrow$} & \shortstack{\textbf{Valid}\\$n\!=\!4\ \uparrow$} & \shortstack{\textbf{Valid}\\$n\!=\!16\ \uparrow$} & \shortstack{\textbf{Adv.}\\$n\!=\!16\ \uparrow$} \\
+\midrule
+\textbf{Hegel (Full, \texttt{11})} & 0.5996 & 0.0076 & \textbf{0.2459} & 0.1222 & \textbf{0.1674} & \textbf{0.2932} & \textbf{0.6877} & \textbf{0.9815} \\
+Tree Only ($\mathcal{H}_t$, \texttt{10}) & 0.5351 & \textbf{0.0056} & 0.2267 & 0.0946 & --- & --- & --- & --- \\
+Flat Archive & 0.4581 & 0.0326 & 0.1000 & 0.0000 & 0.0164 & 0.0246 & 0.6669 & 0.9230 \\
+Self-Refine & 0.4435 & 0.0108 & 0.1323 & 0.0000 & --- & --- & --- & --- \\
+Bare Prefix & \textbf{0.6267} & 0.0354 & 0.0852 & \textbf{0.1546} & 0.0117 & 0.0140 & 0.2510 & 0.9717 \\
+Local + Policy (\texttt{01}) / Local (\texttt{00}) & 0.0936 / 0.0903 & 0.0058 / 0.0059 & 0.1689 / 0.2165 & 0.0000 & --- & --- & --- & --- \\
+Offline Batch (ref.)$^\dagger$ & 0.3834 & 0.3021 & 0.0591 & 0.0332 & 0.0235 & 0.0235 & 0.2961 & 0.9811 \\
+\bottomrule
+\end{tabular}%
+}
+
+\vspace{0.55em}
+\setlength{\tabcolsep}{3.6pt}
+\renewcommand{\arraystretch}{1.14}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+\multicolumn{8}{@{}l}{\textbf{Panel B: Paired $2\times 2$ Mechanism Ablation (\texttt{GPT-6.2-Sol (high)}, $N=24$, Stage-2 Follow-Up)$^\ddagger$}} \\
+\midrule
+\textbf{Arm} & \shortstack{\textbf{Struct.\ Growth}\\\textbf{Enabled ($\mathcal{H}_t$)}} & \textbf{Policy $\pi_t$} & \textbf{Online Util.} & \textbf{Term.\ Util.} & \textbf{0-Call Clos.} & \textbf{Calls} & \textbf{API-Wtd.\ Tok.} \\
+\midrule
+Local Only (\texttt{00}) & $\times$ & $\times$ & 0.6049 & 0.3461 & 16.1\% & 483 & 13.46M \\
+Local + Policy (\texttt{01}) & $\times$ & $\checkmark$ & 0.6110 & 0.3506 & 16.5\% & 481 & 13.05M \\
+Tree Only (\texttt{10}) & $\checkmark$ & $\times$ & 0.8382 & 0.6981 & \textbf{54.0\%} & \textbf{249} & \textbf{9.73M} \\
+\textbf{Hegel (Full, \texttt{11})} & $\checkmark$ & $\checkmark$ & \textbf{0.8526} & \textbf{0.7172} & 51.9\% & 269 & 10.65M \\
+\bottomrule
+\end{tabular}%
+}
+\par\smallskip\raggedright\footnotesize
+\textbf{Panel B paired contrasts ($N=24$):} \texttt{11}$-$\texttt{00}: $+0.2477$ ($24/24$, $p=1.19\times 10^{-7}$); \textbf{Struct.\ Growth (\texttt{11}$-$\texttt{01}):} $+0.2416$ (95\% CI $[+0.2187, +0.2641]$, $24/24$, $p=1.19\times 10^{-7}$); \textbf{Policy (\texttt{11}$-$\texttt{10}):} $+0.0144$ (CI $[-0.0052, +0.0344]$, $p=0.169$, n.s.); \textbf{Interaction $I_U$:} $+0.0082$ ($p=0.178$, n.s.). \emph{Flat Archive} ($0.8168$) and \emph{Self-Refine} ($0.8160$) already recover $+20.58$ and $+20.50$ pp over \texttt{01}, leaving $+3.58$ and $+3.66$ pp for \emph{Full} over those baselines.\\
+$^\dagger$ \emph{Fam.\ B Deg.} averages pre/post degradation on 18 \texttt{Sol} worlds with both windows (Hegel $0.0027$ vs.\ Archive $0.0365$, $13.6\times$) and terminal shortfall on 6 remaining worlds for online arms; \emph{Offline Batch} uses terminal shortfall throughout. $^\ddagger$ Conditionally pursued after an authorized override of the $0.05$ Stage-1 worst-world screen (World~7 deficit $0.0561$); reuses the 24 Stage-1 \emph{Full} (\texttt{11}) trajectories.
+\end{table}
+
+Frozen diagnostic probes and the paired $2\times 2$ ablation (Table~\ref{tab:probes-and-ablation}, Figures~\ref{fig:probes}--\ref{fig:ablation}) clarify two causal points. First, \textbf{the bundled structural-growth package in $\mathcal{H}_t$ (enabling concept invention, evolution, instantiation, and retrospective relifting over the shared revision machinery) drives the $+24.16$ pp factorial gain over \emph{Local + Policy}, whereas outer policy adaptation $\pi_t$ remains statistically inconclusive}: toggling structural growth at the learned policy (\texttt{11}$-$\texttt{01}) yields $+24.16$ pp ($24/24$ wins, $p=1.19\times 10^{-7}$), while toggling $\pi_t$ (\texttt{11}$-$\texttt{10}) adds $+1.44$ pp ($p=0.169$; $I_U = +0.0082$, $p=0.178$). Relative to \emph{Local + Policy}, \emph{Flat Archive} ($0.8168$) and \emph{Self-Refine} ($0.8160$) recover $20.58$ and $20.50$ percentage points of the $24.16$-point factorial gain, respectively. \emph{Full} Hegel retains a system-level utility advantage of $+3.58$ to $+3.66$ percentage points over these stronger archival comparators, alongside $43$--$45\%$ fewer LLM calls; these external comparisons leave the individual contributions of genealogy, structural operators, and prior-precision handling unresolved. Second, the combined living-graph architecture (incorporating the Dynamic Revision Blanket) lowers \texttt{Sol} composite Family~B collateral degradation $4.3\times$ vs.\ \emph{Flat Archive} ($0.0076$ vs.\ $0.0326$; $13.6\times$ on direct pre/post windows; ordinary maximum-forgetting ratios remain $1.12\times$ on \texttt{Sol} and $1.03\times$ on \texttt{Astra}), retains local exceptions at $2.46\times$ utility ($0.2459$ vs.\ $0.1000$), delivers targeted retroactive relifting ($0.1222$ vs.\ $0.0000$ in \emph{Flat Archive} and \emph{Self-Refine}), and lifts 4-shot zero-call transfer by $+26.9$ pp on \texttt{Astra} ($11.9\times$ ratio) and $+13.5$ pp on \texttt{Sol} ($81.0\times$ ratio) alongside $0.9698$--$0.9815$ bad-prior recovery at $n=16$ (while noting an $n=16$ valid-prior compression trade-off on \texttt{Sol}, $0.4697$ vs.\ $0.7930$; full multi-backbone values in Appendix~\ref{app:prior-study}).
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig6_selective_propagation_and_calibration.pdf}
+  \caption{\textbf{Zero-LLM-Call Diagnostic Probes.}
+  \textbf{(a)} Selective propagation on \texttt{Sol} ($N=24$): targeted retroactive relift and $2.46\times$ exception retention alongside $4.3\times$ lower composite Family~B degradation vs.\ \emph{Flat Archive}.
+  \textbf{(b--c)} Flagship \texttt{Astra} ($N=16$) nested calibration: $11.9\times$ higher 4-shot valid-prior transfer paired with $0.9815$ adversarial-prior recovery at $n=16$.}
+  \label{fig:probes}
+\end{figure}
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig7_factorial_ablations_and_selfrefine.pdf}
+  \caption{\textbf{Bundled Structural Growth ($\mathcal{H}_t$) Drives Horizontal Ablation Gains; Outer Policy $\pi_t$ Remains Inconclusive (\texttt{Sol}, $N=24$, Stage-2 Follow-Up).}
+  Enabling structural growth (\texttt{11}$-$\texttt{01}) yields $+24.2$ pp ($p=1.19\times 10^{-7}$); two-pass \emph{Self-Refine} recovers $20.50$ of those points over \emph{Local + Policy}, leaving a $+3.66$ pp advantage for \emph{Full} ($p=9.63\times 10^{-4}$) alongside $44.7\%$ fewer LLM calls and nearly triple the zero-call closure.}
+  \label{fig:ablation}
+\end{figure}
+
+\begin{table}[!htbp]
+\centering
+\caption{\textbf{Four-Tier Cross-Model Scaling Matrix (Matched Worlds 1--16, $N=16$).} Each tier holds the codebase fixed across all methods; tiers ran sequentially across four revisions (\texttt{Astra} $\to$ \texttt{Sol} $\to$ \texttt{Luna} $\to$ \texttt{Terra}; Appendix~\ref{app:integrity}).}
+\label{tab:cross-model}
+\resizebox{\textwidth}{!}{%
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\renewcommand{\arraystretch}{1.14}
+\begin{tabular}{@{}llccccccccc@{}}
+\toprule
+\textbf{Backbone} & \textbf{Effort} & \textbf{Hegel} & \textbf{Archive} & \textbf{Bare} & \shortstack{\textbf{Offline}\\\textbf{(Term.)}} & \shortstack{\textbf{Hegel}\\\textbf{0-Call}} & \shortstack{\textbf{$\Delta(\text{H}-\text{Bare})$}\\($p$)} & \shortstack{\textbf{$\Delta(\text{H}-\text{Arch.})$}\\($p$)} & \shortstack{\textbf{Calls}\\(H/A)} & \shortstack{\textbf{Tokens}\\(H/A)} \\
+\midrule
+\texttt{GPT-6-Luna} & \texttt{high} & 0.5295 & \textbf{0.5872} & 0.3837 & 0.3984 & 7.6\% & $+0.1457$ ($7.63\times 10^{-4}$) & $-0.0577$ ($0.0577$) & 339 / 332 & \textbf{0.818$\times$} (5.44M/6.66M) \\
+\texttt{GPT-6.1-Terra} & \texttt{high} & 0.6880 & \textbf{0.7099} & 0.5797 & 0.4960 & 28.6\% & $+0.1083$ ($4.18\times 10^{-3}$) & $-0.0219$ ($0.404$) & \textbf{258} / 323 & \textbf{0.720$\times$} (3.78M/5.25M) \\
+\texttt{GPT-6.2-Sol} & \texttt{high} & \textbf{0.8573} & 0.8313 & 0.6623 & 0.5529 & 50.0\% & $+0.1949$ ($3.05\times 10^{-5}$) & $+0.0260$ ($0.0739$)$^\dagger$ & \textbf{187} / 315 & \textbf{0.974$\times$} (7.50M/7.70M) \\
+\texttt{GPT-6.2-Astra} & \texttt{ultra} & \textbf{0.8671} & 0.8512 & 0.7623 & 0.6389 & \textbf{54.2\%} & $+0.1048$ ($3.05\times 10^{-5}$) & $+0.0159$ ($0.0833$) & \textbf{170} / 309 & \textbf{0.859$\times$} (5.84M/6.81M) \\
+\bottomrule
+\end{tabular}%
+}
+\par\smallskip\raggedright\footnotesize
+$^\dagger$ Full $N=24$ \texttt{Sol}: $\Delta(\text{H}-\text{Arch.}) = +0.0358$ ($p=0.00390$, 17/24 wins). Matched $N=16$ bootstrap 95\% CIs vs.\ Archive: Luna $[-0.1040, -0.0044]$; Terra $[-0.0759, +0.0386]$; Sol $[+0.0008, +0.0542]$; Astra $[+0.0023, +0.0300]$.
+\end{table}
+
+Across four reasoning tiers (Table~\ref{tab:cross-model} and Figure~\ref{fig:cross-model}), Hegel beats \emph{Bare Prefix} at every tier ($+10.48$ to $+19.49$ pp, $p \le 0.0042$) and uses fewer API-weighted tokens than \emph{Flat Archive} at every tier ($0.720\times$--$0.974\times$), while revealing a clear symbolic-synthesis crossover: zero-call closure rises from $7.6\%$ (\texttt{Luna}, where \emph{Flat Archive} leads utility by $+5.77$ pp) and $28.6\%$ (\texttt{Terra}, no significant difference at $p=0.404$, CI $[-0.0759, +0.0386]$, with $-28.0\%$ tokens) to $50.0$--$54.2\%$ on \texttt{Sol} and \texttt{Astra} (where \texttt{Sol + Hegel} beats \texttt{Astra + Bare} by $+9.49$ pp at half the tokens and sits close to \texttt{Astra + Archive}, $+0.61$ pp, $p=0.706$, at $-39.5\%$ calls). In our zero-LLM long-horizon stress test (Figure~\ref{fig:scalability}), as serialized prefix grows $25.9\times$ ($3.9\mathrm{k} \to 100.1\mathrm{k}$ tokens from 8 to 256 episodes across 64 domains), the blanket reverification ratio drops from $0.833$ to $0.640$ (live frontier averages: $23.6\%$--$27.6\%$; zero blanket-audit failures across $311$ scheduled full-ledger parity recomputations and $2{,}459$ logged revisions). Figure~\ref{fig:real-anatomy} (expanded in Appendix~\ref{app:prior-study}) traces unedited World~16 on \texttt{Astra}, reaching $0.972$ online utility in just 7 LLM calls versus 18 for \emph{Flat Archive} ($-61\%$).
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig8_cross_model_scaling_and_pareto.pdf}
+  \caption{\textbf{Cross-Tier Scaling Trajectory and Utility--Cost Pareto Frontier (Matched $N=16$).}
+  \textbf{(a)} Sparse abstraction on weaker tiers (\texttt{Luna}, \texttt{Terra}) yields a capability crossover, whereas stronger tiers (\texttt{Sol}, \texttt{Astra}) reach $50$--$54\%$ zero-call closure. \textbf{(b)} Hegel anchors both ends of the utility--cost Pareto frontier.}
+  \label{fig:cross-model}
+\end{figure}
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig9_scalability_stress_test.pdf}
+  \caption{\textbf{Long-Horizon Blanket Scaling Stress Test (8 to 256 Episodes, 0 LLM Calls).}
+  Serialized prefix grows $25.9\times$ ($3.9\mathrm{k} \to 100.1\mathrm{k}$ tokens) while the blanket reverification ratio drops to $0.640$ (live $T=24$ runs: $23.6\%$--$27.6\%$).}
+  \label{fig:scalability}
+\end{figure}
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=0.88\textwidth]{figures/fig10_real_world_living_graph_anatomy.pdf}
+  \caption{\textbf{End-to-End Anatomy of a Live Stream (Controlled World~16, \texttt{GPT-6.2-Astra}).}
+  Online utility reaches $0.972$ in 7 LLM calls ($237\mathrm{k}$ tokens) vs.\ 18 calls ($522\mathrm{k}$ tokens) for \emph{Flat Archive}, building an 18-node living graph with $0.775$ retroactive relift and $0.0048$ Family~B degradation.}
+  \label{fig:real-anatomy}
+\end{figure}
+
+\subsection{Passive Real-World Discovery and the Exposed High-Regime Extrapolation Bottleneck}
+\label{sec:long-real-science}
+
+We next evaluate the unmodified horizontal engine under strictly passive observation (zero active queries, fixed public unit scaling) on 90 real-world runs: 32 short-horizon runs ($T=14$--$18$) across four third-party archives---TU~Delft Yacht Hydrodynamics \citep{gerritsma1981delft}, NASA Langley Airfoil Self-Noise \citep{brooks1989airfoil}, NOAA Global Atmospheric $\mathrm{CO}_2$ \citep{petron2026noaacontinuous,lan2026noaaflask}, and NIST StRD Laboratory Physics \citep{guthrie1999strd}---and 58 frozen-implementation runs anchored by 48 paired long-horizon multi-family runs ($T=48$--$56$) across NOAA 4-Gas \citep{noaagml2019ch4,noaagml2019n2o,noaagml2019sf6}, NASA C-MAPSS Turbofan Fleet \texttt{FD003} \citep{saxena2008damage}, and a 56-episode Four-Discipline Multi-Physics Super-Stream (Table~\ref{tab:long-real-science}, Figures~\ref{fig:real-science}--\ref{fig:long-real-science}; complete short-archive and per-block tables in Appendix~\ref{app:prior-study}).
+
+\begin{table}[!htbp]
+\centering
+\caption{\textbf{Passive Real-World Discovery Summary: Short-Horizon Archives (32 Live Runs, \texttt{Sol}) and Long-Horizon Multi-Family Replication (48 Paired Runs, $T=48$--$56$, 6 Blocks/Backend).} Highlights strong wave-drag transfer and lowest system-level API-weighted token cost alongside the severe high-regime extrapolation tails ($R^2 = -150.45$ and $-1{,}625.61$) that directly motivate our vertical extrapolation guard in Section~\ref{sec:guard-results}.}
+\label{tab:long-real-science}
+\footnotesize
+\setlength{\tabcolsep}{3.6pt}
+\renewcommand{\arraystretch}{1.12}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llcccccc@{}}
+\toprule
+\textbf{Suite / Backend} & \textbf{Method} & \shortstack{\textbf{Online / Term.}\\\textbf{Util.} $\uparrow$} & \shortstack{\textbf{Retro.}\\\textbf{$U$} $\uparrow$} & \shortstack{\textbf{Mean / Med.}\\\textbf{Pooled $R^2$}} & \shortstack{\textbf{Worst}\\\textbf{$R^2$}} & \shortstack{\textbf{Cat.\ Rate}\\(450 probes) $\downarrow$} & \shortstack{\textbf{Peak In /}\\\textbf{$C_{\mathrm{tok}}$ (M)} $\downarrow$} \\
+\midrule
+\multirow{3}{*}{\shortstack[l]{\textbf{Short Archives}\\(All-8 / Clean-7, \texttt{Sol})}}
+ & \textbf{Hegel (Horiz.)}$^\dagger$ & --- / 0.9347 (0.9463) & 0.8028$^\star$ & --- / 0.9459$^\ddagger$ & --- & 3 dom.\ err.$^\dagger$ & 90 calls / 2.09M$^\ddagger$ \\
+ & Flat Archive & --- / 0.9267 (0.9251) & 0.3510$^\star$ & --- / 0.9183$^\ddagger$ & --- & 0 dom.\ err. & 101 calls \\
+ & Bare Prefix & --- / \textbf{0.9385} (0.9374) & 0.7171$^\star$ & --- / \textbf{0.9651}$^\ddagger$ & --- & 0 dom.\ err. & \textbf{55 calls} / 1.42M$^\ddagger$ \\
+\midrule
+\multirow{4}{*}{\shortstack[l]{\textbf{Long Multi-Family}\\\texttt{GPT-6.2-Sol}\\(6 blocks, $T=48$--$56$)}}
+ & \textbf{Hegel (Horiz.)} & \textbf{0.9542} / 0.9203 & 0.7050 & 0.8142 / 0.9471 & $-150.45$ & 9.33\% (42) & \textbf{20.8K} / \textbf{6.192} \\
+ & Flat Archive & 0.9482 / 0.9172 & 0.6850 & \textbf{0.9420} / 0.9643 & \textbf{$-3.00$} & 12.67\% (57) & 59.1K / 7.168 \\
+ & Bare Prefix & 0.9457 / \textbf{0.9454} & \textbf{0.8653} & 0.8541 / \textbf{0.9828} & $-26.67$ & \textbf{7.11\% (32)} & 25.6K / 7.778 \\
+ & Local Only & 0.9372 / 0.9083 & 0.7303 & 0.9198 / 0.9589 & $-4.19$ & 12.89\% (58) & 21.5K / 7.420 \\
+\midrule
+\multirow{4}{*}{\shortstack[l]{\textbf{Long Multi-Family}\\\texttt{GPT-6.1-Terra}\\(6 blocks, $T=48$--$56$)}}
+ & \textbf{Hegel (Horiz.)} & 0.9495 / 0.9102 & 0.6504 & 0.3756 / 0.9431 & $-1{,}625.61$ & \textbf{10.00\% (45)} & 17.4K / \textbf{2.614} \\
+ & Flat Archive & \textbf{0.9563} / \textbf{0.9252} & \textbf{0.7300} & \textbf{0.9441 / 0.9578} & $-15.54$ & 10.89\% (49) & 50.5K / 5.548 \\
+ & Bare Prefix & 0.8224 / 0.8728 & 0.6528 & $-3{,}626.7$ / 0.9492 & $-1.15{\times}10^6$ & 14.44\% (65) & 25.4K / 5.191 \\
+ & Local Only & 0.9361 / 0.9026 & 0.6853 & 0.9247 / 0.9451 & \textbf{$-4.19$} & 12.89\% (58) & \textbf{16.9K} / 3.007 \\
+\bottomrule
+\end{tabular}%
+}
+\par\smallskip\raggedright\footnotesize
+$^\dagger$ Short NASA Airfoil variant~1 logged 3 $\log(1{+}\xi)$ domain errors (resolved in long-horizon singular-primitive guards); All-8 failure-inclusive mean shown first, Clean-7 in parentheses. $^\star$ TU~Delft retrospective high-Froude wave-drag utility ($3.3\times$ lower retrospective $\log(1{+}R_r)$ RMSE vs.\ \emph{Flat Archive}). $^\ddagger$ Clean-7 pooled $R^2$ / tokens. Complete short-archive and per-block tables in Appendix~\ref{app:prior-study}.
+\end{table}
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig11_external_real_science.pdf}
+  \caption{\textbf{Short-Horizon Passive Real-World Validation (\texttt{GPT-6.2-Sol}, 32 Live Runs).}
+  Hegel cuts retrospective high-Froude yacht wave-drag $\log(1{+}R_r)$ RMSE $3.3\times$ vs.\ \emph{Flat Archive} on initially low-regime-only hulls ($4.8\times$ on variant~1; overall terminal RMSE ratio $2.25\times$, $0.0451$ vs.\ $0.1014$) and synthesizes a reusable wave-transition Concept Contract across 15 hulls ($R^2=0.9981$).}
+  \label{fig:real-science}
+\end{figure}
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig12_long_horizon_real_science.pdf}
+  \caption{\textbf{Long-Horizon Multi-Family Replication (48 Paired Runs, $T=48$--$56$).}
+  Bounded-prefix living-graph curation achieves the lowest aggregate API-weighted token cost ($w_{\mathrm{out}}=4$) on both \texttt{Sol} ($6.19\text{M}$, $-13.6\%$ vs.\ \emph{Flat Archive}, $-20.4\%$ vs.\ \emph{Bare Prefix}) and \texttt{Terra} ($2.61\text{M}$, $-52.9\%$ vs.\ \emph{Flat Archive}, $-13.1\%$ vs.\ \emph{Local Only}) with $65\%$ smaller peak prompts than unbudgeted \emph{Flat Archive}, while clipped terminal utility masks severe worst-probe $R^2$ extrapolation tails.}
+  \label{fig:long-real-science}
+\end{figure}
+
+Two sharp lessons emerge from Table~\ref{tab:long-real-science} and Figures~\ref{fig:real-science}--\ref{fig:long-real-science}. First, horizontal sublation transfers to noisy third-party data: on TU~Delft Yachts it cuts retrospective high-Froude wave-drag $\log(1{+}R_r)$ RMSE $3.3\times$ vs.\ \emph{Flat Archive} on initially low-regime-only hulls (overall terminal RMSE $2.25\times$, $0.0451$ vs.\ $0.1014$), and on long multi-family streams ($T=48$--$56$, zero runtime errors, $100\%$ validated-obligation retention, $106$ multi-arity concept bindings and $27$ in-place upgrades), bounded-prefix curation achieves the lowest aggregate API-weighted token cost on both backends ($6.19\text{M}$ \texttt{Sol}, $2.61\text{M}$ \texttt{Terra}, $65\%$ smaller peak prompts than unbudgeted \emph{Flat Archive}; note that this is a system-level comparison against unbudgeted archive serialization, as discussed in Section~\ref{sec:limitations}). Second, \textbf{remembering a law cheaply does not make it safe to extrapolate}: optimistic falsification-driven scoping leaves horizontal Hegel with the lowest median pooled $R^2$ ($0.9471$ / $0.9431$) and severe high-regime extrapolation blowups up to $R^2 = -150.45$ ($\mathrm{RMSE}/\tau = 23.70$) on \texttt{Sol} Multi-Physics and $R^2 = -1{,}625.61$ ($\mathrm{RMSE}/\tau = 43.79$) on \texttt{Terra} C-MAPSS. This concrete failure mode motivates Part~II directly.

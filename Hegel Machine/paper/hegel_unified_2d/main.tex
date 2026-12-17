@@ -1,0 +1,150 @@
+\pdfminorversion=7
+\documentclass[11pt]{article}
+
+\usepackage[margin=0.92in,headheight=22pt]{geometry}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage{booktabs,multirow,array,tabularx}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage[authoryear,round]{natbib}
+\usepackage{xurl}
+\usepackage[colorlinks=true,linkcolor=HegelNavy,citecolor=HegelSteel,urlcolor=HegelSage]{hyperref}
+\hypersetup{pdftitle={The Hegel Machine: Epistemic Recursive Self-Improvement Where the History of Assumptions Is the Theory Itself},pdfauthor={Yifan Zhang, Liang Zheng, Haoming Li, Qifan Zhang}}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage[most]{tcolorbox}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{placeins}
+\usepackage{fancyhdr}
+
+\renewcommand{\topfraction}{0.92}
+\renewcommand{\bottomfraction}{0.85}
+\renewcommand{\textfraction}{0.07}
+\renewcommand{\floatpagefraction}{0.75}
+\setcounter{topnumber}{4}
+\setcounter{bottomnumber}{3}
+\setcounter{totalnumber}{6}
+
+\definecolor{HegelNavy}{HTML}{1E3A5F}
+\definecolor{HegelInk}{HTML}{243447}
+\definecolor{HegelSage}{HTML}{2B6E63}
+\definecolor{HegelSageBg}{HTML}{EBF4F2}
+\definecolor{HegelPlum}{HTML}{5A5296}
+\definecolor{HegelPlumBg}{HTML}{F2F0FA}
+\definecolor{HegelSteel}{HTML}{4B7299}
+\definecolor{HegelSurface}{HTML}{F7F9FC}
+\definecolor{HegelBorder}{HTML}{D4DCE6}
+\definecolor{HegelMuted}{HTML}{5A6B7D}
+
+\DeclareCaptionLabelSeparator{bar}{\;\textbar\;}
+\captionsetup{font=small,labelfont={bf,color=HegelNavy},labelsep=bar}
+\setlength{\parskip}{0.42em}
+\setlength{\parindent}{0pt}
+\emergencystretch=2.2em
+
+\pagestyle{fancy}
+\fancyhf{}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\headrule}{\hbox to\headwidth{\color{HegelBorder}\leaders\hrule height \headrulewidth\hfill}}
+\fancyhead[C]{\footnotesize\color{HegelMuted}\itshape The Hegel Machine: Epistemic Recursive Self-Improvement Where the History of Assumptions Is the Theory Itself}
+\fancyfoot[C]{\small\color{HegelMuted}\thepage}
+
+\newtcolorbox{abstractbox}{%
+  colback=HegelSurface,
+  colframe=HegelBorder,
+  boxrule=0.6pt,
+  borderline west={2.4pt}{0pt}{HegelSage},
+  arc=3pt,
+  left=8pt,right=8pt,top=5pt,bottom=5pt,
+  before skip=1pt,after skip=4pt
+}
+
+\newtcolorbox{insightbox}[2][]{%
+  colback=HegelSageBg,
+  colframe=HegelSage,
+  coltitle=white,
+  fonttitle=\bfseries\small,
+  title=#2,
+  arc=3pt,
+  boxrule=0.75pt,
+  left=8pt,right=8pt,top=6pt,bottom=6pt,
+  #1
+}
+
+\newtcolorbox{tracebox}[2][]{%
+  colback=HegelPlumBg,
+  colframe=HegelPlum,
+  coltitle=white,
+  fonttitle=\bfseries\small,
+  title=#2,
+  arc=3pt,
+  boxrule=0.75pt,
+  left=8pt,right=8pt,top=6pt,bottom=6pt,
+  #1
+}
+
+\newtheorem{definition}{Definition}
+\newtheorem{proposition}{Proposition}
+\newtheorem{theorem}{Theorem}
+
+\title{\vspace{-4.2em}{\color{HegelNavy}\rule{\textwidth}{1.5pt}}\\[0.28em]
+\bfseries\LARGE\color{HegelNavy} The Hegel Machine:\\[0.10em]
+\large\color{HegelInk} Epistemic Recursive Self-Improvement\\[0.02em]
+Where the History of Assumptions Is the Theory Itself}
+
+\author{\color{HegelInk}\textbf{Yifan Zhang}$^{1}$,\;\; \textbf{Liang Zheng}$^{1}$,\;\; \textbf{Haoming Li}$^{2}$,\;\; \textbf{Qifan Zhang}$^{3}$\\[-0.08em]
+\footnotesize\color{HegelMuted}$^{1}$Central South University \;$\cdot$\; $^{2}$Shanghai Jiao Tong University \;$\cdot$\; $^{3}$Monash University Malaysia\\[-0.18em]
+\footnotesize\color{HegelMuted}\href{mailto:erzhu419@gmail.com}{\texttt{erzhu419@gmail.com}},\; \href{mailto:zhengliang@csu.edu.cn}{\texttt{zhengliang@csu.edu.cn}},\; \href{mailto:lihaoming@sjtu.edu.cn}{\texttt{lihaoming@sjtu.edu.cn}},\; \href{mailto:zhangqifan0419@gmail.com}{\texttt{zhangqifan0419@gmail.com}}}
+\date{\vspace{-0.75em}\small\color{HegelMuted}Preprint $\cdot$ December 2026 \;$\cdot$\; Code: \href{https://github.com/erzhu419/Assumption-Agent}{\texttt{github.com/erzhu419/Assumption-Agent}}\vspace{-1.25em}}
+
+\begin{document}
+\maketitle
+\thispagestyle{plain}
+\vspace{-1.05em}
+
+\begin{abstractbox}
+\footnotesize\setlength{\parskip}{0.06em}\noindent\textbf{\color{HegelNavy}Abstract.}\quad
+Continual scientific reasoning turns on maintaining the validity of derived knowledge as its supporting assumptions change. Continual LLM agents sit at two brittle extremes: raw-history prompting inflates compute and degrades under drift, whereas unlinked patch archives discard the lineage needed to preserve limiting cases, curb out-of-support extrapolation, or coordinate selective revalidation under shifting measurements.
+
+\vspace{0.03em}\noindent
+We introduce the two-axis \textbf{Hegel Machine}, an \emph{epistemic recursive self-improvement} (epistemic RSI) formalism grounded in our computational adaptation of \citet{hegel1892lectures}'s thesis---\emph{the history of assumptions is the theory itself}---improving maintained theories and contracts rather than model weights. Horizontally, a \textbf{Tree-as-a-Hypothesis} graph $\mathcal{H}_t$ executes operational \emph{Aufhebung} (narrowing broken scopes, retaining superseded fits as zero-call limiting cases, and lifting concepts behind a Dynamic Revision Blanket). Vertically, $\mathcal{H}_t^{2\mathrm{D}}$ specifies a versioned premise interface $\operatorname{dep}(k)$ linking laws to observation, decoding, and decision contracts with exact passive specialization $\Pi(T_{2\mathrm{D}})=T_1$, crossed calibration transport, margin-based decision renewal, selective repair, and extrapolation guards, evaluated via complementary horizontal and vertical suites.
+
+\vspace{0.03em}\noindent
+Across 474 horizontal runs, $\mathcal{H}_t$ beats raw-history prompting on every tier, raises \texttt{GPT-6.2-Sol} utility over \emph{Flat Archive} by $+3.58$ pp while cutting frontier calls $43$--$45\%$ and \texttt{Sol} Family~B degradation $4.3\times$ ($+24.16$ pp for bundled structural growth over \emph{Local + Policy}), and cuts retrospective high-Froude yacht wave-drag $\log(1{+}R_r)$ RMSE $3.3\times$---while exposing high-regime extrapolation tails. On numerical refits across those eight frozen splits (418 probes), fallback estimation cuts $\mathrm{CVaR}_{90}$ from $47.73$ to $3.59$; at matched $25\%$ blend, selective routing further cuts mean NRMSE ($1.040 \to 0.971$) and composite failures ($56 \to 46$, vs.\ $63$ unguarded; $\mathrm{CVaR}_{90}=3.65$). Across calibration/renewal sweeps ($-59{,}902$ rebuilds vs.\ coarse rebuilding, $0$ sign flips) and $449$ active live qualification calls ($0$ leaks; $0/62{,}926$ in-interval and $578/3{,}168$ out-of-interval disagreements across $66{,}094$ dependent deployments; $17/17$ installed revisions, $+10.05$ suffix utility, $0/17$ exact reversals), we separate analytical guarantees from operating regimes where flat, numerical, or demand-driven baselines match or surpass graph bookkeeping.
+\end{abstractbox}
+
+\vspace{-0.18em}
+\noindent\begin{minipage}{\textwidth}
+  \centering
+  \captionsetup{hypcap=false,font=footnotesize,skip=3pt}
+  \includegraphics[width=0.80\textwidth]{figures/fig1_two_axis_overview.pdf}
+  \captionof{figure}{\textbf{The Two-Axis Hegel Machine: Horizontal Theory Sublation and Vertical Contract Maintenance.}
+  \textbf{(a)} Horizontally, falsified and surviving laws compile into $\mathcal{H}_t$; vertically, $\mathcal{H}_t^{2\mathrm{D}}$ binds decisions to versioned premise sets $\operatorname{dep}(k)$, calibration, decoding, and policy contracts with exact passive specialization $\Pi(T_{2\mathrm{D}})=T_1$ (evaluated via complementary horizontal and vertical suites).
+  \textbf{(b)} Dual signatures: frontier call amortization (\texttt{GPT-6.2-Astra}, $N=16$, $-45\%$ calls, $54.2\%$ zero-call closure; top) and real-world tail protection via numerical refits across the eight frozen Part~I splits (418 probes, matched $25\%$ blend: $\mathrm{CVaR}_{90}$ drops $47.7 \to 3.59$ fallback and $3.65$ selective; unguarded-to-selective mean NRMSE $5.41 \to 0.97$ and composites $63 \to 46$, vs.\ $1.04$ and $56$ matched fallback; bottom).}
+  \label{fig:hero}
+\end{minipage}
+\clearpage
+
+\input{sections/01_intro_and_cognition}
+\input{sections/02_framework_unified}
+\input{sections/03_protocol_and_part1_horizontal}
+\input{sections/04_part2_vertical_results}
+\input{sections/05_synthesis_related_limitations_conclusion}
+
+\vspace{0.8em}
+{\sloppy\raggedright
+\bibliographystyle{elsarticle-harv}
+\bibliography{references}
+}
+
+\clearpage
+\appendix
+\input{sections/06_appendices}
+
+\end{document}

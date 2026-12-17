@@ -1,0 +1,239 @@
+% ============================================================================
+\section{Empirical Results Part II: Vertical Contract Maintenance and Operating Regimes}
+\label{sec:results-vert}
+% ============================================================================
+
+Part~II directly addresses the extrapolation bottleneck and fixed-instrument assumptions left open by Part~I. Across four escalating studies---real-science tail protection on Part~I's exact eight frozen lineages, analytical calibration and bounded-verification frontiers, unannounced-fault selective repair, and end-to-end live LLM qualification---we establish where vertical contract maintenance improves reliability or lowers reconstruction cost and characterize the empirical operating regimes where specialized flat, numerical, or demand-driven baselines match or overtake it.
+
+% ----------------------------------------------------------------------------
+\subsection{Closing Real-World Extrapolation Tails and Prospective Sensing Limits}
+\label{sec:guard-results}
+% ----------------------------------------------------------------------------
+
+\begin{table}[!htbp]
+\centering
+\caption{\textbf{Real-Science Extrapolation Guard Across All 8 Frozen Part~I Lineages (418 Terminal Probes, 5,227 Rows, 0 LLM Calls) and Prospective C-MAPSS \texttt{FD003} Sensor Acquisition (50 Engines).} Panel~A isolates fallback protection versus selective routing at matched consensus blend weight ($25\%$); Panel~B evaluates prospective sensor stopping across four tariffs on retrospective \texttt{FD003} trajectories (complete per-suite and unseen-subset breakdowns in Appendix~\ref{app:real-guard}).}
+\label{tab:guard-results}
+\footnotesize
+\setlength{\tabcolsep}{3.8pt}
+\renewcommand{\arraystretch}{1.13}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+\multicolumn{8}{@{}l}{\textbf{Panel A: Out-of-Support Extrapolation Guard on Frozen Part~I Real-World Lineages (418 Probes)}} \\
+\midrule
+\textbf{Arm} & \textbf{Direct \%} & \textbf{Mean NRMSE $\downarrow$} & \textbf{P90 $\downarrow$} & \textbf{$\mathrm{CVaR}_{90}$ $\downarrow$} & \textbf{Worst $\downarrow$} & \textbf{Pooled $R^2$ $\uparrow$} & \textbf{Composites $\downarrow$} \\
+\midrule
+Unguarded Flat ($F_0$) & 100.0\% & 6.8156 & 2.7087 & 61.7115 & 480.02 & $-42.57$ & 75 \\
+Unguarded Graph ($G_0$) & 100.0\% & 5.4082 & 2.3642 & 47.7260 & 359.78 & $-23.92$ & 63 \\
+Clipped Graph ($G_{\mathrm{clip}}$) & 100.0\% & 1.3793 & 3.9619 & 7.3588 & 15.07 & 0.8656 & 75 \\
+Matched Always-Fallback & 0.0\% & 1.0399 & 1.9301 & \textbf{3.5931} & \textbf{8.37} & 0.9216 & 56 \\
+\textbf{Matched-Blend Selective Guard} & 38.3\% & \textbf{0.9713} & \textbf{1.8244} & 3.6506 & 8.44 & 0.9218 & \textbf{46} \\
+\midrule
+High-Consensus Always-Fallback & 0.0\% & 1.0194 & 1.8184 & \textbf{2.7278} & \textbf{7.96} & 0.9257 & 57 \\
+\textbf{Guarded Graph ($G_1$, 75\% fallback)} & 38.3\% & \textbf{0.9171} & \textbf{1.7926} & 2.7626 & 8.06 & \textbf{0.9275} & 50 \\
+\bottomrule
+\end{tabular}%
+}
+
+\vspace{0.45em}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+\multicolumn{7}{@{}l}{\textbf{Panel B: Prospective Sensor Acquisition on C-MAPSS \texttt{FD003} (50 Engines; Adaptive \emph{Hegel 2D} $\equiv$ \emph{Flat Inc.})}} \\
+\midrule
+\textbf{Tariff} & \textbf{Passive $J_{\mathrm{net}}$} & \textbf{AcquireAll $J_{\mathrm{net}}$} & \textbf{Fixed-1 $J_{\mathrm{net}}$} & \textbf{Fixed-2 $J_{\mathrm{net}}$} & \textbf{Adaptive $J_{\mathrm{net}}$ (Reads / Paths)} & \textbf{$\Delta(\text{Adap.}-\text{Fixed-1})$ [95\% CI]} \\
+\midrule
+0.005 & $-0.8911$ & $-0.7376$ & $-0.7257$ & \textbf{$-0.7180$} & $-0.7511$ (3.46 / 25) & $-0.0254$ $[-0.0974, +0.0467]$ \\
+0.015 & $-0.8911$ & $-0.8076$ & \textbf{$-0.7357$} & $-0.7380$ & $-0.7584$ (2.04 / 9) & $-0.0227$ $[-0.0950, +0.0496]$ \\
+0.030 & $-0.8911$ & $-0.9126$ & $-0.7507$ & $-0.7680$ & \textbf{$-0.7462$} (1.10 / 3) & $+0.0045$ $[-0.0232, +0.0323]$ \\
+0.060 & $-0.8911$ & $-1.1226$ & \textbf{$-0.7807$} & $-0.8280$ & $-0.8433$ (0.58 / 2) & $-0.0626$ $[-0.1535, +0.0282]$ \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig13_real_science_guard_and_fd003.pdf}
+  \caption{\textbf{Real-Science Extrapolation Guard via Numerical Refits on Frozen Part~I Splits (418 Probes) and C-MAPSS \texttt{FD003} Prospective Acquisition.}
+  \textbf{(a)} Matched-operating-point separation: at $25\%$ consensus blend, fallback estimation cuts $\mathrm{CVaR}_{90}$ from $47.73$ to $3.59$ ($63 \to 56$ composites), and selective routing further cuts mean NRMSE ($1.040 \to 0.971$) and composites ($56 \to 46$, with $\mathrm{CVaR}_{90}=3.65$); separately, $75\%$ fallback reaches $\mathrm{CVaR}_{90}=2.73$/$2.76$ with $57$/$50$ composites.
+  \textbf{(b)} On \texttt{FD003}, adaptive sensing beats \emph{Passive} across tariffs (95\% CI $>0$ at $0.030$) and beats \emph{Acquire All} at $0.015$--$0.060$ (trailing at $0.005$), edging \emph{Fixed-1} at $0.030$ ($+0.0045$, CI includes $0$) with zero graph-vs-flat gap.}
+  \label{fig:guard-fd003}
+\end{figure}
+
+Evaluated via zero-LLM numerical refits on all 418 terminal probes (5,227 rows) from the eight frozen Part~I real-world splits, the support-anchored extrapolation guard sharply curbs the extreme high-regime tails exposed in Section~\ref{sec:long-real-science} (Table~\ref{tab:guard-results} Panel~A and Figure~\ref{fig:guard-fd003}a). Unguarded numerical graph refits ($G_0$) suffer mean NRMSE $5.4082$, $\mathrm{CVaR}_{90} = 47.7260$, worst NRMSE $359.78$, and $63$ composite failures ($R^2<0$ or $\mathrm{NRMSE}>5$); naive response clipping ($G_{\mathrm{clip}}$) removes two failures while introducing $14$ new ones ($75$ composites). On the two historically catastrophic Part~I probes (details in Appendix~\ref{app:real-guard}), numerical refitting separates refit effects from guard routing: on \texttt{Sol} Multi-Physics $d_{26}$ (historical $R^2 = -150.45$; numerical refit $G_0$ $R^2 = -16{,}106$), matched-blend guard routing rescues the probe to NRMSE $1.775$ ($R^2 = +0.151$); on \texttt{Terra} C-MAPSS $d_{28}$ (historical $R^2 = -1{,}625.61$), the numerical refit $G_0$ already achieves $R^2 = +0.186$ before routing (matched-blend selective scores NRMSE $0.952$, $R^2 = +0.230$, whereas high-consensus $G_1$ drops back to $R^2 = -0.064$, a composite failure).
+
+Crucially, evaluating both policies at a single operating point ($25\%$ consensus blend) separates \emph{what the fallback estimator contributes} from \emph{what selective routing contributes}: the fallback estimator supplies the extreme-tail collapse (\emph{Matched Always-Fallback}: $\mathrm{CVaR}_{90} = 3.5931$, worst $8.37$, mean NRMSE $1.0399$, $56$ composites, pooled $R^2 = 0.9216$), while \emph{Matched-Blend Selective Guard} retains direct symbolic predictions on $38.3\%$ of probes to cut mean NRMSE by $6.59\%$ ($1.0399 \to 0.9713$) and composite failures by $17.86\%$ ($56 \to 46$, retaining $8$ $\mathrm{NRMSE}>5$ probes), at a $1.60\%$ increase in $\mathrm{CVaR}_{90}$ ($3.5931 \to 3.6506$) and slightly higher maximum error ($8.37 \to 8.44$). The $10$-failure composite reduction is concentrated entirely in two suites: $7/10$ on NASA Airfoil ($14 \to 7$) and $3/10$ on Multi-Physics ($9 \to 6$), with zero net change on TU~Delft Yachts ($2 \to 2$) and C-MAPSS ($31 \to 31$). At a separate $75\%$ fallback operating point, \emph{High-Consensus Always-Fallback} reaches the lowest extreme-tail $\mathrm{CVaR}_{90}$ ($2.7278$, worst $7.96$, $57$ composites), whereas \emph{Guarded Graph ($G_1$)} attains the lowest mean NRMSE ($0.9171$, $\mathrm{CVaR}_{90} = 2.7626$, $50$ composites, retaining $3$ $\mathrm{NRMSE}>5$ probes).
+
+On C-MAPSS \texttt{FD003} (Table~\ref{tab:guard-results} Panel~B and Figure~\ref{fig:guard-fd003}b; predicting $Y = s_{12}(100) - s_{12}(80)$ from cycle-80 inputs under $J_{\mathrm{net}} = -(Y-\hat{Y})^2 / 0.340293 - \lambda N_{\mathrm{read}}$), adaptive sensing outperforms \emph{Passive} in mean payoff at all four tariffs (with a strictly positive 95\% CI lower bound only at tariff $0.030$: $[+0.00075, +0.28922]$) and outperforms \emph{Acquire All} at tariffs $0.015$, $0.030$, and $0.060$ (CIs strictly positive at $0.030$ and $0.060$), while trailing \emph{Acquire All} at $0.005$ ($-0.7511$ vs.\ $-0.7376$, $\Delta = -0.0135$, CI $[-0.0654, +0.0384]$), displaying genuine path adaptivity ($25$ distinct ordered paths at $0.005$, tightening to $9, 3, 2$). Four explicit evidence boundaries qualify this study: (i) all 50 engines were held out from prospective fitting yet previously scored in the frozen real-science confirmation ledger (overlapping $29$--$37/50$ engines with historical Suite~I-B records; ``disjoint'' in Appendix~\ref{app:real-guard} refers specifically to Suite~I-B records); (ii) cached flat and graph adaptive controllers produce identical predictions and payoff ($0.00000$ gap); (iii) fixed-sensor baselines emit posterior means whereas adaptive policies also apply guard shrinkage, bundling stopping, sensor selection, and estimation; and (iv) against \emph{Fixed-1} ($s_{15}$) and \emph{Fixed-2} ($s_{15}, s_{14}$), adaptive sensing edges \emph{Fixed-1} only at tariff $0.030$ ($\Delta J_{\mathrm{net}} = +0.00453$, 95\% CI $[-0.02320, +0.03226]$, tying identically on the $13$-engine Suite~I-B-disjoint subset) while incurring $376{,}965$ recorded verification operations ($376{,}750$ quadrature nodes, $160$ risk assessments, $55$ Schur updates) versus $50$ Schur updates for \emph{Fixed-1} (excluded from $J_{\mathrm{net}}$) and trailing at the other three tariffs.
+
+% ----------------------------------------------------------------------------
+\subsection{Crossed Calibration Precision Boundary and Bounded-Verification Renewal Frontier}
+\label{sec:frontier-results}
+% ----------------------------------------------------------------------------
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig14_theorem_b_calibration_boundary.pdf}
+  \caption{\textbf{Equal-Budget Crossed Calibration Precision and Misspecification Boundary (Theorem~\ref{thm:calib-boundary}).}
+  \textbf{(a)} Exact theoretical GLS variance ratio $3r^2$ (solid curve, crossing unity at $r^* = 1/\sqrt{3} \approx 0.577$) alongside finite-sample empirical Crossed-to-Local MSE ratios (markers, whose sampled ordering crosses between $0.58$ and $0.75$) across $r = s_T/s_X \in \{1.00, 0.75, 0.58, 0.50, 0.25\}$ ($36$ streams/ratio).
+  \textbf{(b)} Analytical misspecification phase boundary $b_X^2 < \sigma^2/s_T^2 - 3\sigma^2/s_X^2$ separating where crossed bias $b_X$ erases the narrow-span precision gain.}
+  \label{fig:thm-b}
+\end{figure}
+
+\paragraph{Empirical Verification of Theorem~\ref{thm:calib-boundary} (Crossed Calibration Marginal Precision Boundary).}
+Across five target-to-source span ratios ($36$ paired streams reusing the same 36 seeds across ratios), the fixed-budget GLS variance ratio matches $3r^2$ to machine precision ($3.0000, 1.6875, 1.0092, 0.7500, 0.1875$; crossing unity analytically at $r^* = 1/\sqrt{3} \approx 0.5774$, Figure~\ref{fig:thm-b}a). Sampled finite-sample crossed MSE stays invariant at $0.02449$ while local MSE rises from $0.01099$ ($r=1.00$) to $0.03267$ ($r=0.58$), $0.04396$ ($r=0.50$), and $0.17584$ ($r=0.25$), so the realized finite-sample MSE ordering crosses between $r=0.58$ and $r=0.75$ (sampling variation at $r=0.58$ exceeds the $0.92\%$ population variance gap). Separating this fixed-design theorem from online acquisition: on coarse nine-cell $3\times 3$ streams with 1-hop version invalidation, \emph{Crossed Incremental Flat} matches \emph{Hegel 2D} identically ($0.000000$ gap, identical ops and rebuilds, confirming that nine-cell coarse invalidation cannot isolate explicit dependency graphs). Both online active arms can pool crossed evidence while differing in off-cell acquisition rights; under common tariffs, \emph{Hegel 2D} beats \emph{Passive Flat/Horizontal} on $36/36$ streams at every ratio ($\Delta J_{\mathrm{net}}/T \approx +0.101$, $p \le 3.9\times 10^{-11}$) and records positive mean $\Delta J_{\mathrm{net}}/T$ against \emph{Local Flat} at $5/5$ ratios ($+0.00036$ to $+0.00185$), though every online 95\% CI vs.\ \emph{Local Flat} includes zero (Appendix~\ref{app:vertical-tables}).
+
+\paragraph{Empirical Verification of Theorem~\ref{thm:renewal-frontier} (Overlapping-Dependency Renewal Frontier).}
+To test bounded verification where multiple cached decisions remain simultaneously active after a shared calibration update, we evaluate $M \in \{16, 32, 64\}$ overlapping quadratic decisions across budgets $b \in \{4, 8, 12, 16, 24, 32, \infty\}$ ($24$ streams per size; $c_{\mathrm{chk}}=1$ op, $c_{\mathrm{reb}}=4$ ops; Table~\ref{tab:thm-c} and Figure~\ref{fig:thm-c}). Each round applies one premise update, allows up to $b$ verification operations, and then reveals $M/2$ held-out queries (scoring posterior-sign utility for active certified decisions and $0$ fallback for pending decisions); monetary cost charges $0.04$ per full reconstruction only, while scalar checks consume verification budget without monetary charge.
+
+\begin{table}[!htbp]
+\centering
+\caption{\textbf{Overlapping-Dependency Bounded-Verification Frontier (Theorem~\ref{thm:renewal-frontier}; Totals Across All 21 Size$\times$Budget Cells, Including Post-Hoc \emph{Flat FIFO} Controls).} Margin-based renewal cuts reconstructions by $59{,}902$ and charged verification operations by $46.7\%$ vs.\ coarse rebuilding with zero certified sign errors, while post-hoc unsigned and exact signed \emph{Flat FIFO} controls directly beside it show that \emph{margin-based validity preservation}---not graph storage alone---drives the frontier.}
+\label{tab:thm-c}
+\footnotesize
+\setlength{\tabcolsep}{3.4pt}
+\renewcommand{\arraystretch}{1.13}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lcccccccc@{}}
+\toprule
+\textbf{Arm (Aggregated Over All 21 Cells)} & \textbf{$U$} & \textbf{$K$} & \textbf{$J_{\mathrm{net}}$ $\uparrow$} & \textbf{Renewals} & \textbf{Rebuilds $\downarrow$} & \textbf{Flips $\downarrow$} & \textbf{Ops $\downarrow$} & \textbf{CPU / Wall (s)} \\
+\midrule
+Passive Flat / Passive Horizontal & 9,330.2 & 0.0 & 9,330.2 & 0 & 0 & 0 & 0 & 0.50, 0.47 / 0.82, 0.72 \\
+Raw-Scan Flat & 18,045.5 & 4,020.5 & 14,025.0 & 0 & 100,512 & 0 & 711,072 & 0.86 / 1.23 \\
+No-Renewal Graph & 51,858.1 & 2,937.1 & 48,921.0 & 0 & 73,428 & 0 & 293,712 & 5.97 / 8.35 \\
+Coarse-Invalidation Flat & 65,350.1 & 2,938.6 & 62,411.6 & 0 & 73,464 & 0 & 293,856 & 0.82 / 1.17 \\
+\textbf{Hegel 2D (Margin Renewal)} & \textbf{92,461.4} & \textbf{542.5} & \textbf{91,918.9} & \textbf{91,326} & \textbf{13,562} & \textbf{0} & \textbf{156,481} & 3.79 / 5.26 \\
+\midrule
+Post-Hoc Flat FIFO (Unsigned Margin) & 95,893.9 & 539.5 & 95,354.4 & 91,957 & 13,488 & 0 & 156,263 & --- \\
+Post-Hoc Flat FIFO (Signed Quadratic) & \textbf{95,907.7} & \textbf{348.0} & \textbf{95,559.8} & \textbf{98,905} & \textbf{8,699} & \textbf{0} & \textbf{138,245} & --- \\
+\midrule
+Unchecked Stale Control (unsafe ref.) & 116,990.5 & 434.8 & 116,555.8 & 0 & 10,869 & \textbf{21,220} & 43,476 & 0.69 / 1.04 \\
+\bottomrule
+\end{tabular}%
+}
+\par\smallskip\raggedright\footnotesize
+\textbf{12 Intermediate-Budget Cells ($b \in \{8, 12, 16, 24\}$, $M \in \{16, 32, 64\}$):} \emph{Hegel 2D (Margin Renewal)} improves $U$, $K$, and $J_{\mathrm{net}}$ over \emph{Coarse Flat} in \textbf{12/12} cells (per-round $\Delta J_{\mathrm{net}}$ from $+0.1873$ to $+5.2183$, all 95\% CIs strictly positive; $26{,}563$ fewer rebuilds and $34.73\%$ fewer ops, fixed-schedule critical cost ratio $26{,}563/57{,}013 = 0.46591$; full 21-cell grid: $59{,}902$ fewer rebuilds, $137{,}375$ fewer ops, ratio $59{,}902/102{,}233 = 0.58594$, $72/72$ unlimited utility ties). \textbf{Post-hoc \emph{Flat FIFO} controls:} \emph{Unsigned Margin} leads \emph{Hegel 2D} on mean payoff in $8/12$ intermediate cells ($1$ tie; per-round diff $-0.0004$ to $+1.0714$) and \emph{Exact Signed Quadratic} leads in $12/12$ cells (per-round diff $+0.0079$ to $+1.1758$); $H_{10}$ and $F_{00}$ coincide in payoff by construction ($I_{HV}$ collapses to the coarse contrast); $965$ posterior-sign-correct query instances across the grid satisfy $|g| \le 2\beta_{\mathrm{sw}}$ ($\beta_{\mathrm{sw}} = 0.001$). Complete 21-cell table in Appendix~\ref{app:vertical-tables}.
+\end{table}
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig15_theorem_c_renewal_frontier.pdf}
+  \caption{\textbf{Bounded-Verification Decision-Renewal Frontier (Theorem~\ref{thm:renewal-frontier}, $M \in \{16, 32, 64\}$).}
+  Margin-certified renewal beats coarse rebuilding and no-renewal graphs across all 12 intermediate-budget cells ($34.7\%$ fewer ops, $26{,}563$ fewer rebuilds; full 21-cell grid: $46.7\%$ fewer charged ops, $59{,}902$ fewer rebuilds, $0$ certified sign errors), while post-hoc unsigned/signed \emph{Flat FIFO} controls and $4.61\times$ Python CPU overhead show that \emph{preserving decision validity via margin certificates} matters more than graph-vs-flat storage alone.}
+  \label{fig:thm-c}
+\end{figure}
+
+Table~\ref{tab:thm-c} and Figure~\ref{fig:thm-c} establish margin-based decision renewal as our central analytical and systems finding while clarifying four essential distinctions:
+\begin{enumerate}[leftmargin=1.6em,itemsep=1.5pt]
+  \item \textbf{Single-Update Identity vs.\ Realized Capped-Workload Accounting:} While Theorem~\ref{thm:renewal-frontier} (Eq.~\ref{eq:thm-breakeven}) states the exact single-update break-even condition $\eta_{\mathrm{ren}} > c_{\mathrm{chk}}/c_{\mathrm{reb}} = 0.25$, queued, deferred, and repeated updates under finite per-round caps decouple failed checks ($10{,}907$) from total reconstructions ($13{,}562$). On realized fixed schedules, operation savings obey $W_C - W_H = c_{\mathrm{reb}}(R_C - R_H) - c_{\mathrm{chk}}N_{\mathrm{chk}} = 4(73{,}464 - 13{,}562) - 102{,}233 = 137{,}375$ ops ($-46.7\%$), giving descriptive fixed-schedule critical cost ratios $(R_C - R_H)/N_{\mathrm{chk}} = 59{,}902/102{,}233 = 0.58594$ across all 21 cells and $26{,}563/57{,}013 = 0.46591$ across the 12 intermediate cells (descriptive repricing thresholds, as changing costs can alter feasible schedules). Across the 12 intermediate-budget cells, \emph{Hegel 2D (Margin Renewal)} beats \emph{Coarse Flat} in $12/12$ cells ($\Delta J_{\mathrm{net}}$ up to $+5.2183$/round at $M=64, b=24$), matches unlimited-budget utility on $72/72$ pairs, and incurs $0$ certified sign flips---whereas the \emph{Unchecked Stale Control} suffers $21{,}220$ wrong-action flips costing $894.07$ utility units.
+  \item \textbf{Certificate Mechanism vs.\ Storage Representation:} Equipping a flat FIFO queue directly with the same unsigned margin bound leads \emph{Hegel 2D} on mean payoff in $8/12$ intermediate cells ($1$ tie; 21-cell $J_{\mathrm{net}} = 95{,}354.4$ vs.\ $91{,}918.9$), and equipping \emph{Flat FIFO} with an exact signed one-coordinate quadratic update $g(x') = g(x) + (x'_d - x_d)[w_d + q(x'_d + x_d)]$ leads in $12/12$ intermediate cells by $+0.0079$ to $+1.1758$ payoff/round ($95{,}559.8$ total, $8{,}699$ rebuilds). Thus, \emph{exploiting bounded validity changes via margin certificates} sharply reduces reconstruction relative to coarse invalidation, and specialized flat implementations can exploit that same principle even more efficiently than graph bookkeeping.
+  \item \textbf{Charged Ops vs.\ Wall-Clock Overhead:} Because Python certificate objects and priority-heap bookkeeping carry runtime overhead, the $46.7\%$ reduction in charged operations coexists with $4.61\times$ higher CPU time ($3.79$ vs.\ $0.82$\,s) and $4.51\times$ higher wall time ($5.26$ vs.\ $1.17$\,s) on lightweight synthetic reconstructions.
+  \item \textbf{Criterion and Factorial Disclaimers:} Reconstructed decisions use a posterior-sign criterion ($965$ deployed query instances across the grid had $|g| \le 2\beta_{\mathrm{sw}}$ with fixed sweep half-gap $\beta_{\mathrm{sw}} = 0.001$, lacking a strict uncertainty-robust margin), and because \emph{Passive Flat} and \emph{Passive Horizontal} coincide in payoff by construction, the factorial contrast $I_{HV}$ reduces identically to the coarse contrast rather than proving independent horizontal--vertical synergy.
+\end{enumerate}
+
+% ----------------------------------------------------------------------------
+\subsection{Unannounced Faults, Selective Repair, and Shared-Proposal Qualification}
+\label{sec:live-shared}
+% ----------------------------------------------------------------------------
+
+On the zero-LLM coupled unannounced-fault benchmark ($72$ hidden cases $= 24$ underlying roots $\times$ $3$ fault regimes, $72$ announced counterparts, $24$ clean controls; full table in Appendix~\ref{app:vertical-tables}), EVSI-guided selective repair achieves the highest archived net payoff ($J_{\mathrm{net}} = 1953.44$ vs.\ $1822.35$ \emph{Unmonitored}, $1921.58$ \emph{Full-Reset}, $1940.33$ \emph{Local Flat}, and $1942.27$ \emph{Crossed Flat} / $M_4$) while keeping $100\%$ nominal unaffected-binding retention (vs.\ $0\%$ \emph{Full-Reset}) and $0\%$ recurrence. However, a post-hoc zero-call matched-timing control reveals a critical attribution boundary: in the original runner, EVSI receives a pre-action envelope check unavailable to $M_4$. Granting threshold $M_4$ that exact same pre-action envelope opportunity (\emph{Matched-Early $M_4$}, Table~\ref{tab:unannounced-appendix}) raises its payoff from $1942.2733$ to $1953.0733$, recovering \textbf{$96.69\%$} of EVSI's original advantage and leaving a statistically unresolved residual $\Delta J_{\mathrm{net}}/T = +0.0002344$ (24-root paired 95\% CI $[-0.003520, +0.003989]$); moreover, an incremental flat controller equipped with the identical mechanism monitor reproduces EVSI's actions and payoff on $72/72$ cases using $3{,}154$ versus $3{,}273$ verification ops. Thus, the offline benchmark establishes strong value for \textbf{timely diagnostic access and targeted selective repair}, while the isolated incremental value of the mechanism-EVSI heuristic over matched-timing thresholds remains unresolved. Across two independent 300-root clean-calibration cohorts ($T=36$), false-installation counts remain low across all monitors: on the archived cohort, EVSI records $0/300$ (one-sided 95\% Clopper--Pearson upper bound $0.994\%$) versus $1/300$ for both threshold $M_4$ and \emph{Matched-Early $M_4$}; on the independent-seed audit cohort, EVSI records $1/300$ versus $0/300$ for both threshold $M_4$ and \emph{Matched-Early $M_4$}, supporting low observed incidence rather than absolute immunity.
+
+We next move to real LLM-synthesized 3-action quadratic contracts via \emph{Shared-Proposal Counterfactual Qualification}: $144/144$ first-pass valid live proposals ($72$ \texttt{GPT-6.2-Sol}, $72$ \texttt{GPT-6.2-Astra}; $64/72$ and $66/72$ genuine 3-action contracts, $0$ degenerate 1-action contracts) replayed across $4{,}080$ dependent trajectories ($3{,}600$ LLM-proposal + $480$ numerical-control replays sharing 24 roots) covering 13 arms and four stronger zero-call controls (Table~\ref{tab:live-shared} and Figure~\ref{fig:live-qual}a--b).
+
+\begin{table}[!htbp]
+\centering
+\caption{\textbf{Shared-Proposal Counterfactual Live LLM Qualification (24 Worlds, 144 First-Pass Valid Proposals, 15 Ops/Round Primary Fork).} Positive $\Delta J_{\mathrm{net}}$ denotes net payoff gain over \emph{Passive}. Under symmetric current-query-first scheduling, \emph{Hegel 2D}, \emph{Matched Flat-EVSI}, and \emph{Current-Query-Only} achieve identical utility and net payoff on $24/24$ worlds.}
+\label{tab:live-shared}
+\footnotesize
+\setlength{\tabcolsep}{3.3pt}
+\renewcommand{\arraystretch}{1.13}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lcccc|cccc@{}}
+\toprule
+& \multicolumn{4}{c|}{\textbf{\texttt{GPT-6.2-Sol (low)} (24 Worlds)}} & \multicolumn{4}{c}{\textbf{\texttt{GPT-6.2-Astra (low)} (24 Worlds)}} \\
+\textbf{Controller} & \textbf{$U$ / $K$} & \textbf{$J_{\mathrm{net}}$ ($\Delta$)} & \textbf{Ops} & \shortstack{\textbf{Ret.\ /}\\\textbf{Clean FP}} & \textbf{$U$ / $K$} & \textbf{$J_{\mathrm{net}}$ ($\Delta$)} & \textbf{Ops} & \shortstack{\textbf{Ret.\ /}\\\textbf{Clean FP}} \\
+\midrule
+Passive (Flat $\equiv$ Horiz.) & 522.60 / 48.96 & 473.64 ($+0.00$) & 72 & 100\% / 0, 0 & 531.73 / 48.96 & 482.77 ($+0.00$) & 72 & 100\% / 0, 0 \\
+Unmonitored ($M_0$) & 575.23 / 88.86 & 486.37 ($+12.73$) & 3,323 & 100\% / 0, 0 & 579.87 / 87.66 & 492.21 ($+9.43$) & 3,234 & 100\% / 0, 0 \\
+Full-Reset ($M_3$) & 589.77 / 93.12 & 496.65 ($+23.01$) & 3,763 & \textbf{0.0\%} / 2, 5 & 598.60 / 91.74 & 506.86 ($+24.09$) & 3,689 & \textbf{0.0\%} / 0, 1 \\
+Local Flat & 593.57 / 95.04 & 498.53 ($+24.89$) & 4,370 & 89.5\% / 2, 5 & 596.88 / 94.14 & 502.74 ($+19.97$) & 4,197 & 93.8\% / 0, 2 \\
+Crossed Flat & 593.47 / 91.80 & 501.67 ($+28.03$) & 3,673 & 91.3\% / 2, 5 & 605.48 / 91.26 & 514.22 ($+31.45$) & 3,693 & 98.0\% / 0, 1 \\
+Margin Flat & 596.32 / 91.80 & 504.52 ($+30.88$) & 3,874 & 91.3\% / 2, 5 & 608.33 / 91.26 & 517.07 ($+34.30$) & 3,810 & 98.0\% / 0, 1 \\
+Scope-Veto Flat & 596.32 / 90.84 & 505.48 ($+31.84$) & 3,828 & 95.2\% / 1, 3 & 608.33 / 90.42 & 517.91 ($+35.14$) & 3,757 & 100\% / 0, 0 \\
+\textbf{Hegel 2D $\equiv$ Flat-EVSI} & \textbf{596.32 / 90.66} & \textbf{505.66 ($+32.02$)} & 3,793 & \textbf{95.2\%} / 1, 3 & \textbf{608.33 / 90.18} & \textbf{518.15 ($+35.38$)} & 3,725 & \textbf{100\%} / \textbf{0, 0} \\
+Current-Query-Only & 596.32 / 90.66 & 505.66 ($+32.02$) & \textbf{2,258} & 95.2\% / 1, 3 & 608.33 / 90.18 & 518.15 ($+35.38$) & \textbf{2,211} & 100\% / 0, 0 \\
+\midrule
+Public Ridge ($\lambda_{\mathrm{LLM}}{=}0.20$) & 597.45 / 88.56 & 508.89 ($+35.25$) & 3,504 & 97.9\% / 0, 0 & 597.45 / 88.56 & 508.89 ($+26.12$) & 3,504 & 97.9\% / 0, 0 \\
+Public Ridge ($\lambda_{\mathrm{LLM}}{=}0$) & 597.45 / 74.16 & \textbf{523.29 ($+49.65$)} & 3,504 & 97.9\% / 0, 0 & 597.45 / 74.16 & \textbf{523.29 ($+40.52$)} & 3,504 & 97.9\% / 0, 0 \\
+Model-Informed Num.\ Ref. & 597.57 / 77.76 & 519.81 ($+46.17$) & 144 & 100\% / 0, 0 & 597.57 / 77.76 & 519.81 ($+37.03$) & 144 & 100\% / 0, 0 \\
+\bottomrule
+\end{tabular}%
+}
+\par\smallskip\raggedright\footnotesize
+Clean FP lists primary clean repairs ($/6$) followed by all-clean-fork repairs ($/24$; 6 primary + 18 conditional replay shadows). Across all $4{,}080$ dependent replays ($58{,}550$ certified deployments, including $3{,}960$ \emph{Public Ridge} numerical-control events): all $55{,}716$ in-interval decisions agreed with true-gain re-decoding ($0/55{,}716$ disagreements, $0$ invalid, $0$ blocked current), while the remaining $2{,}834$ out-of-interval deployments produced $524$ disagreements; primary \emph{Hegel 2D} realized-gain coverage is $94.00\%$ (\texttt{Sol}, $5$ outside-CI disagreements) and $92.86\%$ (\texttt{Astra}, $7$ outside-CI disagreements).
+\end{table}
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig16_live_qualification_and_boundaries.pdf}
+  \caption{\textbf{Live LLM Contract Qualification: Mechanism Ladder, Tariff Break-Even, and Independent Revision Utility.}
+  \textbf{(a)} Shared-proposal mechanism ladder across 24 worlds (15 ops/round): \emph{Hegel 2D} beats passive, unmonitored, full-reset, local, crossed, margin, and scope-veto comparators on both backbones while matching \emph{Matched Flat-EVSI} and \emph{Current-Query-Only}.
+  \textbf{(b)} Fixed-trajectory repricing vs.\ zero-tariff \emph{Public Ridge} reveals exact break-even proposal tariff $\lambda_{\mathrm{LLM}}^* \approx 0.129$ for \texttt{Astra} ($9.2633 - 72\lambda_{\mathrm{LLM}}$).
+  \textbf{(c)} Across 8 worlds and both controllers ($6$ \emph{Hegel 2D}, $11$ \emph{Margin Flat}), all $17/17$ independent live revisions were installed ($11$ improved recorded suffix utility, $6$ tied, $0$ degraded; $+10.05$ total), while $0/17$ passed the source-contract exact-reversal diagnostic (including $0/5$ \emph{Polarity Inversion} proposals).}
+  \label{fig:live-qual}
+\end{figure}
+
+Table~\ref{tab:live-shared} sharpens four structural conclusions:
+\begin{enumerate}[leftmargin=1.6em,itemsep=1.5pt]
+  \item \textbf{Substantial Value Over Passive, Local, and Full-Reset Baselines:} Active LLM contracts with vertical maintenance beat passive execution by $+32.02$ (\texttt{Sol}) and $+35.38$ (\texttt{Astra}), beat \emph{Local Flat} by $+7.13$ and $+15.41$, cut the announcement utility gap $\Delta U_{\mathrm{ann}}$ relative to \emph{Unmonitored} by $67.2\%$ and $70.1\%$, and beat \emph{Full-Reset} by $+9.01$ and $+11.29$ while maintaining $95.24\%$ and $100.0\%$ nominal unaffected-binding retention (vs.\ $0.0\%$).
+  \item \textbf{Single-Query Parity as an Empirical Workload Contrast:} On the 24 qualification worlds under current-query-first scheduling and the 15-operation budget, proactive background recertification produced no observed utility or payoff advantage over \emph{Current-Query-Only} verification (with \emph{Hegel 2D}, \emph{Matched Flat-EVSI}, and \emph{Current-Query-Only} matching on $24/24$ worlds), while \emph{Current-Query-Only} reduced verification ops by $40.5\%$ (\texttt{Sol}) and $40.6\%$ (\texttt{Astra}). Contrasted with Theorem~\ref{thm:renewal-frontier}'s overlapping multi-decision workload (which also differs in demand revelation, decision form, and payoff construction), this pattern motivates further investigation of future-demand structure without identifying a general crossover condition.
+  \item \textbf{Prefix-Matched Diagnostic Abstention, Gate-2 Scientific Misses, and Track Non-Pooling:} Across all $164$ prefix-matched single-diagnostic forced-acceptance interventions ($15$ distinct roots), every forced acquisition increased cost ($+0.06$) with zero utility gain ($\Delta J_{\mathrm{net}} = -0.06$). However, $120/164$ events ($30/37$ primary) had no remaining direct visit, and only four primary events (all on World~21 at $t=29,30$) had remaining fault-affected exposure. Consistently, \emph{Scope-Veto Flat} captures $84.2\%$ (\texttt{Sol}) and $77.8\%$ (\texttt{Astra}) of \emph{Hegel 2D}'s gain over \emph{Margin Flat}, while EVSI avoids $3$ and $4$ additional pairs ($+0.180$ and $+0.240$, $\Delta U=0$). Under the frozen Gate-2 audit (\textbf{Gate~1 engineering: PASS; Gate~2 integrity: PASS; Gate~2 scientific qualification: NOT MET}), detection---operationalized in the Gate-2 scorer as \emph{any recorded repair on a hidden root}, distinct from the offline benchmark's \emph{first correct post-onset diagnosis}---stood at $13/18$ (\texttt{Sol}) and $12/18$ (\texttt{Astra}), below the $\ge 15/18$ target; \texttt{Sol} also missed the $\ge 95\%$ conclusive attribution target ($15/16 = 93.75\%$, vs.\ $14/14 = 100\%$ on \texttt{Astra}) and the $0/6$ primary clean-repair target ($1/6$, vs.\ $0/6$ on \texttt{Astra}), while the $11/18$ and $10/18$ valid installations are reported descriptively. Forced-acceptance interventions establish local abstention effects without identifying every missed detection's cause. Furthermore, shared-proposal replay toggles policy polarity deterministically after corroboration, whereas independent live qualification (Section~\ref{sec:live-e2e}) requires synthesizing and installing a replacement contract; recovery outcomes therefore cannot be pooled across tracks.
+  \item \textbf{Exact Fixed-Trajectory Repricing Boundary Against Public-Data Ridge:} Using the identical 18 historical + 4 warmup public rows per family, \texttt{Astra} \emph{Hegel 2D} ($U=608.33, J_{\mathrm{net}}=518.15$) beats matched-tariff \emph{Public Ridge} ($U=597.45, J_{\mathrm{net}}=508.89$) by $+9.26$ in net payoff and $+10.88$ in raw utility (also exceeding the model-informed numerical reference in raw utility). Under fixed-trajectory repricing at proposal tariff $\lambda_{\mathrm{LLM}}$ (Figure~\ref{fig:live-qual}b), $J_{\mathrm{net}}^{\mathrm{Astra}}(\lambda_{\mathrm{LLM}}) - J_{\mathrm{net}}^{\mathrm{Ridge}}(0) = 9.2633 - 72\lambda_{\mathrm{LLM}}$, yielding break-even tariff $\lambda_{\mathrm{LLM}}^* \approx 0.12866$ (whereas \texttt{Sol} trails zero-tariff Ridge by $-3.2333 - 72\lambda_{\mathrm{LLM}}$ at all $\lambda_{\mathrm{LLM}} \ge 0$).
+\end{enumerate}
+
+% ----------------------------------------------------------------------------
+\subsection{Independent End-to-End Live LLM Qualification}
+\label{sec:live-e2e}
+% ----------------------------------------------------------------------------
+
+Finally, we dispatch \emph{Hegel 2D} and equally-empowered \emph{Margin Flat} independently end-to-end across all 24 worlds ($305$ new live calls: $288$ initial proposals + $17$ conditional live revisions; $449/528$ active qualification reservations, $667$ cumulative historical reservations including $218$ archived development runs; $425$ completed CLI turns, $37$ transport retries, $24$ incomplete-usage records, $0$ extra turns). Independent read-only replay of the raw private archives reconciles all non-timing fields within $10^{-10}$ across all $4{,}080$ shared-proposal trajectories ($3{,}600$ LLM + $480$ numerical control) and all $96$ primary plus $384$ conditional shadow trajectories in independent qualification (all sharing the $24$ world roots), plus all $432$ initial prompt hashes, all $17$ revision prompt hashes, $0$ recovery-flag discrepancies, $0$ leaks, and $0$ near-tie planner flags on any archived live contract. Model identity is verified via observed CLI model-binding checks ($0$ mismatches; receipts bind the requested CLI model while provider-returned model identifiers are unavailable). Across all $66{,}094$ dependent certified deployment events ($58{,}550$ shared-proposal including $3{,}960$ numerical-control events $+$ $7{,}544$ independent; full breakdown in Table~\ref{tab:live-shared} and Appendix~\ref{app:live-qual}), all $62{,}926$ in-interval decisions ($55{,}716 + 7{,}210$) agreed with true-gain re-decoding ($0/62{,}926$ disagreements; $0$ invalid; $0$ blocked current), while the remaining $3{,}168$ out-of-interval deployments ($2{,}834 + 334$) produced $578$ disagreements ($524 + 54$, $18.24\%$; overall incidence $578/66{,}094 = 0.875\%$). Table~\ref{tab:live-e2e} and Figure~\ref{fig:live-qual}c summarize the independent end-to-end qualification outcomes and live revision gains.
+
+\begin{table}[!htbp]
+\centering
+\caption{\textbf{Independent End-to-End Live LLM Qualification: \emph{Hegel 2D} vs.\ Equally-Empowered \emph{Margin Flat} (24 Worlds, 15 Ops/Round Primary Fork, 305 New Calls).} Positive $\Delta U, \Delta J_{\mathrm{net}}$ and negative $\Delta K$ favor \emph{Hegel 2D}; 95\% intervals are paired two-sided $t$-intervals over the 24 worlds. All-24 \texttt{Astra} includes 24 differential provider capacity failures ($9$ on \emph{Hegel 2D} vs.\ $15$ on \emph{Margin Flat}); matched-mask subset ($n=5$) is shown strictly as a sensitivity check.}
+\label{tab:live-e2e}
+\footnotesize
+\setlength{\tabcolsep}{3.4pt}
+\renewcommand{\arraystretch}{1.14}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lcc|cc@{}}
+\toprule
+& \multicolumn{2}{c|}{\textbf{\texttt{GPT-6.2-Sol (low)} (0 Provider Failures)}} & \multicolumn{2}{c}{\textbf{\texttt{GPT-6.2-Astra (low)} (24/144 Capacity Failures)}} \\
+\textbf{Metric (24 Worlds, 15 Ops/Round)} & \textbf{Hegel 2D} & \textbf{Margin Flat} & \textbf{Hegel 2D} & \textbf{Margin Flat} \\
+\midrule
+Total $U$ / $K$ / $J_{\mathrm{net}}$ & 601.22 / \textbf{88.92} / \textbf{512.30} & 604.30 / 92.80 / 511.50 & 600.82 / 85.08 / 515.74 & 606.98 / 84.18 / 522.80 \\
+Paired $\Delta U$/world [95\% CI] & \multicolumn{2}{c|}{$-0.1285$ $[-0.5942, +0.3372]$ ($\Delta U/T = -0.00357$)} & \multicolumn{2}{c}{$-0.2569$ $[-0.8655, +0.3516]$ ($\Delta U/T = -0.00714$)} \\
+Paired $\Delta K$/world [95\% CI] & \multicolumn{2}{c|}{\textbf{$-0.1617$ $[-0.3043, -0.0190]$} ($\Delta K/T = -0.00449$)} & \multicolumn{2}{c}{$+0.0375$ $[-0.2519, +0.3269]$ ($n{=}5$ mask: $-0.1120$)} \\
+Paired $\Delta J_{\mathrm{net}}$/world [95\% CI] & \multicolumn{2}{c|}{$+0.0332$ $[-0.3941, +0.4605]$ (\textbf{W/T/L = 16/5/3})} & \multicolumn{2}{c}{$-0.2944$ $[-0.8234, +0.2345]$ (W/T/L = 9/3/12)} \\
+Matched-Mask Sensitivity ($n=5$) & \multicolumn{2}{c|}{(Identical to All-24 above)} & \multicolumn{2}{c}{$+0.0453$ $[-0.3715, +0.4622]$ (W/T/L = 2/2/1)} \\
+\midrule
+LLM Calls / Reads / Verification Ops & \textbf{75 / 2,464 / 3,406} & 77 / 2,580 / 3,939 & \textbf{75} / 2,336 / 3,087 & 78 / 2,286 / 3,016 \\
+Live Revisions (Paid / Installed / Suff.\ $\Delta U > 0$) & 3 / 3 / 3 & 5 / 5 / 2 & 3 / 3 / 3 & 6 / 6 / 3 \\
+Clean Repairs (Primary $/6$, All $/24$; Pairs) & \textbf{0/6, 0/24} (22 pairs) & 1/6, 1/24 (49 pairs) & \textbf{0/6, 0/24} (23 pairs) & 1/6, 1/24 (36 pairs) \\
+Nominal Unaffected-Binding Retention & \textbf{97.92\%} & 95.50\% & \textbf{97.44\%} & 94.02\% \\
+Recovered ($/18$) / Cond.\ Lag / \textbf{$L_{12}$ $\downarrow$} & 8 / 2.875 / \textbf{7.944} & 9 / 4.000 / 8.000 & 7 / 3.286 / 8.611 & 10 / 4.500 / \textbf{7.833} \\
+Certified Deploy.\ (Gain Cov.\ / Out-CI Err.) & 403 (93.05\% / 6) & 424 (93.63\% / 7) & 358 (93.30\% / 8) & 350 (90.86\% / 6) \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+Table~\ref{tab:live-e2e} delivers clear engineering feasibility evidence alongside properly calibrated comparative inference:
+\begin{enumerate}[leftmargin=1.6em,itemsep=1.5pt]
+  \item \textbf{Executable Guarded Revision Lifecycle vs.\ Unresolved Structural Recovery:} Every single one of the $17/17$ live revisions was pre-checked for positive remaining family visits and pre-reserved verification capacity ($3$ zero-future-use revisions declined pre-dispatch; $2$ over-budget revisions deferred; $0$ paid proposals discarded). Across eight worlds and both controllers ($6$ \emph{Hegel 2D} and $11$ \emph{Margin Flat}; Figure~\ref{fig:live-qual}c), all $17$ paid revisions were installed: $11$ improved recorded suffix utility over the quarantined incumbent, $6$ tied, and $0$ degraded utility, for an aggregate gain of $+10.05$. However, $0/17$ passed the source-contract inversion diagnostic---including all $0/5$ proposals labeled \emph{Polarity Inversion}---and all four model--controller cells recorded $0/6$ exact policy recoveries on hidden policy shifts. These results establish executable guarded revision while leaving structural policy recovery unresolved.
+  \item \textbf{Clean \texttt{Sol} Cost Economy and Calibration Limits:} With zero provider failures ($152/152$ ok), \emph{Hegel 2D} achieves a credible paired cost reduction ($\Delta K = -0.1617$/world, 95\% CI $[-0.3043, -0.0190]$, saving $2$ LLM calls, $116$ reads, $533$ verification ops, and $101$ full recertifications), wins $16/5/3$ worlds on net payoff ($\Delta J_{\mathrm{net}} = +0.0332$/world, CI $[-0.3941, +0.4605]$), records $0/6$ primary ($0/24$ all-clean) clean repairs (vs.\ $1/6$, $1/24$, while purchasing $22$ clean diagnostic pairs vs.\ $49$), and lifts nominal retention to $97.92\%$. Although $\Delta U/T = -0.00357$ sits above the $-0.005$ pilot tolerance (negative $\Delta U$ concentrates on Worlds~07 and~10), its 95\% CI extends to $-0.01651$, so statistical utility noninferiority is not established.
+  \item \textbf{Honest \texttt{Astra} Availability Confounding and Common-Horizon Recovery ($L_{12}$):} On \texttt{Astra}, $24/144$ initial calls hit provider availability failures ($23$ quota failures and $1$ timeout in recorded classifications: $9$ on \emph{Hegel 2D}, $15$ on \emph{Margin Flat}; $9/9$ revisions succeeded), leaving the headline all-24 contrast in favor of \emph{Margin Flat} ($\Delta J_{\mathrm{net}} = -0.2944$). Because initial jobs dispatched in fixed owner order rather than randomly across arms, differential availability prevents identifying the failure-free \texttt{Astra} effect (restricting to the $n=5$ worlds with identical failed-family masks gives $+0.0453$/world, 95\% CI $[-0.3715, +0.4622]$; safe-default fallbacks on failed families avoid channel reads descriptively without identifying the missing counterfactual). Likewise, conditional recovery lag ($2.875$ vs.\ $4.000$ \texttt{Sol}; $3.286$ vs.\ $4.500$ \texttt{Astra}) conditions on successful recoveries, where \emph{Hegel 2D} recovered on fewer hidden worlds ($8/18$ vs.\ $9/18$ \texttt{Sol}; $7/18$ vs.\ $10/18$ \texttt{Astra}; on common successful worlds, mean lag differences are $-0.250$ \texttt{Sol} and $+0.286$ \texttt{Astra}); under the common 12-round metric $L_{12}$ (unrecovered $= 12$), \texttt{Sol} is virtually tied ($7.944$ vs.\ $8.000$) and \texttt{Astra} favors \emph{Margin Flat} ($8.611$ vs.\ $7.833$).
+  \item \textbf{Canonical Frozen Gate Dispositions and NO-GO on 108-World Scaling:} The frozen qualification audit records \textbf{Gate~1 engineering: PASS}, \textbf{Gate~2 integrity: PASS}, \textbf{Gate~2 scientific qualification: NOT MET}, \textbf{Gate~3 integrity: PASS}, \textbf{Gate~3 flagship scaling: NOT MET}, and \textbf{108-world scaling: NO-GO}. Because \emph{Margin Flat} already shares crossed GLS, early diagnosis, margin renewal, and current-query-first scheduling, the observed clean-\texttt{Sol} net-payoff contrast ($+0.00092$/round, SD $1.012$/world, retaining independent proposal generation and controller path differences) falls well below the original Gate~3 $+0.005$/round scaling criterion (a pilot-effect power sensitivity indicates $\approx 7{,}300$ paired worlds for $80\%$ power at $\alpha=0.05$, complementing rather than replacing the Gate~3 bar). Scaling live qualification to 108 worlds is therefore scientifically unwarranted.
+\end{enumerate}

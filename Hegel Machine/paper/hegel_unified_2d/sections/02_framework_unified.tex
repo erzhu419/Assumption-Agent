@@ -1,0 +1,287 @@
+% ============================================================================
+\section{Unified Formal Framework: The Two-Axis Hegel Machine}
+\label{sec:method}
+% ============================================================================
+
+We formulate continual scientific discovery and decision maintenance over a sequential stream of episodes or rounds $t \in \{0, 1, \dots, T-1\}$. Along the \textbf{horizontal axis} (Sections~\ref{sec:state}--\ref{sec:aufhebung}), episodes are grouped into $N_{\mathrm{gen}}$ generations; at episode $t$, the environment reveals a public observation batch $\mathcal{O}_t = (d_t, \mathcal{F}_t, X_t, y_t, \tau_t)$ for an anonymized domain identifier $d_t \in \{1, \dots, N_{\mathrm{dom}}\}$, feature schema $\mathcal{F}_t$, design matrix $X_t \in \mathbb{R}^{n_t \times p_t}$, noisy targets $y_t \in \mathbb{R}^{n_t}$, and accuracy tolerance $\tau_t > 0$ (augmented in temporal-drift regimes by an observable time coordinate $c_t \in [0, 2]$), together with a public coordinate box $\mathcal{B}_t$ bounding budgeted active queries to the measurement oracle $\mathcal{Q}_t$. Along the \textbf{vertical axis} (Sections~\ref{sec:vertical-state}--\ref{sec:vertical-ops}), stored laws bind to noisy instrument calibrations, latent-state decoders, and downstream action policies under explicit measurement tariffs and per-round verification budgets.
+
+To keep one intuitive picture in mind across both axes, consider physical drag (illustrated in Figure~\ref{fig:aufhebung-loop}a): horizontally, when high-velocity data refute a linear law $H_0: F = a v$, operational \emph{Aufhebung} elevates it to $H_2: F = a v + b v|v|$ while retaining $H_0$ as a zero-call low-velocity limit and shielding unrelated domains behind a revision blanket. Vertically, if the velocity sensor's gain $\gamma$ drifts or is calibrated from a shared reference bench, the agent must decide whether crossed calibration beats local probing (Theorem~\ref{thm:calib-boundary}), which cached control decisions remain provably valid without recomputation (Theorem~\ref{thm:renewal-frontier}), whether a residual anomaly justifies buying a diagnostic pair or revising the policy, and when an out-of-support query must abstain to a safe fallback.
+
+% ----------------------------------------------------------------------------
+\subsection{Horizontal Living Theory State \texorpdfstring{$\mathcal{H}_t$}{H\_t}, MAP Pooling, and Wormhole Algebra}
+\label{sec:state}
+% ----------------------------------------------------------------------------
+
+\begin{definition}[Horizontal Living Theory State]
+\label{def:state}
+At episode $t$, the horizontal layer maintains a versioned, executable theory graph
+\[
+\mathcal{H}_t = \bigl(V_t,\; E_t,\; \mathcal{C}_t,\; \mathcal{W}_t,\; \mathcal{D}_t\bigr),
+\]
+comprising five coupled structures:
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+  \item \textbf{Theory Nodes ($V_t$):} Each node $v \in V_t$ stores a domain binding $d(v)$ (or wildcard for abstract principles), a layer role (abstract principle, mechanism, scoped branch, or concept), an executable symbolic law $f_v(x; \theta_v)$ with bounded parameters $\theta_v$, a conjunction of covariate applicability guards $g_v(x)$, an epistemic status $\sigma(v) \in \{\text{active}, \text{limiting-case}, \text{retired}\}$, a monotonic version counter, and an optional limiting-case parent pointer.
+  \item \textbf{Genealogical and Dependency Edges ($E_t$):} Directed edges recording specialization, conservative generalization, limiting-case reduction, and shared concept bindings.
+  \item \textbf{Concept Contracts ($\mathcal{C}_t$):} A versioned library of reusable $k$-ary parametric symbolic operators $C(u_1, \dots, u_k; \theta_C)$ paired with an optional multi-domain MAP prior $(\mu_C, R_C)$ (square-root precision matrix $R_C$) and per-parameter Schur identifiability status ($\text{identified}$, $\text{regularized}$, or $\text{unidentified}$).\footnote{Although the graph schema supports general $k$-ary contracts throughout, automated deferred instantiation was restricted to unary contracts on the controlled and short-archive suites and extended to $k$-ary instantiation with in-place version upgrades for long multi-family horizons (Section~\ref{sec:aufhebung}).}
+  \item \textbf{Generalized Wormholes ($\mathcal{W}_t$):} Typed cross-domain structural morphisms $w: v_a \to v_b$ specifying a variable-role routing matrix $P_w$ (reducing to a permutation matrix in the bijective case), affine input/output gauge parameters $(s_w, t_{0,w}, A_w, b_w)$, pulled-back scope guard $g_w$, preservation contract $(\varepsilon_w, L_w)$, and revocation status.
+  \item \textbf{Empirical Obligation Ledger ($\mathcal{D}_t$):} The cumulative archive of past observation batches $o \in \mathcal{D}_t$, storing validation status, cached prediction certificates, and accuracy tolerance $\tau_o$.
+\end{itemize}
+\end{definition}
+
+\paragraph{Multi-Domain MAP Pooling and Unique-Input Support.}
+When a Concept Contract $C$ with shared parameters $\theta$ binds to compatible domains $\mathcal{S}_C$ with local gauge or modifier parameters $\eta_d$, the canonical joint fitter merges repeated identical inputs within each domain $d \in \mathcal{S}_C$ into unique-input support rows $\{(\tilde{x}_{d,i}, \tilde{y}_{d,i}, \tilde{\sigma}_{d,i})\}_{i=1}^{\tilde{n}_d}$ preserving single-observation variance scales:
+\begin{equation}
+\tilde{y}_{d,i} \;=\; \frac{\sum_{k=1}^{m_{d,i}} \sigma_{d,i,k}^{-2}\, y_{d,i,k}}{\sum_{k=1}^{m_{d,i}} \sigma_{d,i,k}^{-2}},
+\qquad
+\tilde{\sigma}_{d,i} \;=\; \sqrt{\frac{m_{d,i}}{\sum_{k=1}^{m_{d,i}} \sigma_{d,i,k}^{-2}}}.
+\label{eq:dedup}
+\end{equation}
+Over this replay-weighted support, the canonical optimizer solves a working Gaussian prior-anchored weighted least-squares objective:
+\begin{equation}
+\min_{\theta,\,\{\eta_d\}_{d \in \mathcal{S}_C}}
+\;\sum_{d \in \mathcal{S}_C} \sum_{i=1}^{\tilde{n}_d} \frac{1}{\tilde{\sigma}_{d,i}^2}\bigl(\tilde{y}_{d,i} - f_{d}(\tilde{x}_{d,i};\,\theta,\eta_{d})\bigr)^2
+\;+\; \bigl\|R_C(\theta - \mu_C)\bigr\|_2^2,
+\label{eq:map-pool}
+\end{equation}
+with public noise scales $\sigma_o = \max(\sigma_o^{\mathrm{pub},+},\, 0.20\tau_o)$ on our evaluated regime ($q=0.20, \tau_o \ge 5{\times}10^{-6}$; full pathway mapping and equal-power Gauss--Newton precision carrying in Appendix~\ref{app:impl-notes}).
+
+\paragraph{Executable Wormhole Evaluation and Non-Transitive Multi-Hop Composition.}
+Motivated by typed morphisms and schema transport in applied category theory \citep{spivak2014category,fong2019seven}, a Generalized Wormhole $w: v_a \to v_b$ acts as a lens over function spaces: its input map $u_w$ pulls target covariates $x$ and donor guards $g_a$ back to the donor schema, evaluates $f_a(u_w(x))$, and pushes predictions forward covariantly:
+\begin{equation}
+\begin{aligned}
+u_w(x) &\;=\; \mathrm{diag}(s_w)\,P_w x + t_{0,w},
+\qquad
+(\mathcal{T}_w f_a)(x) \;=\; A_w\,f_a\bigl(u_w(x)\bigr) + b_w, \\
+g_w^{\mathrm{eff}}(x) &\;=\; g_a\bigl(u_w(x)\bigr) \land g_{v_b}(x) \land g_w^{\mathrm{stored}}(x).
+\end{aligned}
+\label{eq:wormhole-eval}
+\end{equation}
+Because approximate empirical laws are \emph{non-transitive}, along a flat chain $v_0 \xrightarrow{w_1} \cdots \xrightarrow{w_k} v_k$ with certified hop budgets $(\varepsilon_j, L_{w_j})$, clamped multipliers $L_j = \max(1, L_{w_j})$, and zero initial discrepancy $e_0 = 0$, worst-case transport error composes conservatively as
+\begin{equation}
+\varepsilon_{\mathrm{total}} \;=\; \sum_{j=1}^{k}\left(\prod_{m=j+1}^{k} L_m\right)\varepsilon_j.
+\label{eq:wormhole-comp}
+\end{equation}
+Whenever $\varepsilon_{\mathrm{total}} > \tau_{\mathrm{target}}$, multi-hop permissions downgrade to bounded candidate trial. Equation~\eqref{eq:wormhole-eval} implements the affine-gauge and role-permutation slice of cross-domain morphisms rather than general functorial calculi (Section~\ref{sec:limitations}).
+
+% ----------------------------------------------------------------------------
+\subsection{Horizontal Revision: MDL Selection, Schur Screening, Revision Blanket, and Policy \texorpdfstring{$\pi_t$}{pi\_t}}
+\label{sec:aufhebung}
+% ----------------------------------------------------------------------------
+
+Every unresolved residual enters a 2D revision phase plane (Figure~\ref{fig:phase-free-energy}a) separating quantitative updates (\emph{Ancestor Reweight}, \emph{Local Refit}) from structural edits (\emph{Local Split}, \emph{Concept Lift}), fronted by a three-case diagnostic pre-gate handling calibrated \emph{Abstention}, observable temporal drift ($c_t \in [0,2]$), and finite-pool \emph{Disagreement Active Probing} \citep{cortes2019disagreement}.
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig2_branch_reweight_phase_and_free_energy.pdf}
+  \caption{\textbf{Branch vs.\ Reweight: 2D Revision Phase Plane, Bit-Calibrated MDL, and Pure-Likelihood Schur Screening.}
+  \textbf{(a)} Residual scope and parametric explainability separate quantitative updates from structural edits, fronted by the three-case diagnostic pre-gate.
+  \textbf{(b)} Schematic bit-calibrated MDL trade-off (Eq.~\ref{eq:mdl}, left) paired with pure-likelihood Schur screening (Proposition~\ref{prop:schur}, right), showing why omitting $R_C^\top R_C$ on all coordinates blocks collinear local modifiers ($J_\eta \in \operatorname{col}(J_{-\eta}) \Rightarrow s_\eta = 0$) even when $s_\eta^{\mathrm{MAP}} > 0$.}
+  \label{fig:phase-free-energy}
+\end{figure}
+
+\paragraph{Bit-Calibrated MDL Selection and Pure-Likelihood Schur Screening.}
+Motivated by minimum description length \citep{mackay2003information,grunwald2019mdl}, every gate-passing candidate $\mathcal{H}'$ is ranked by an ordered piecewise structural score over unique historical obligation classes $\mathcal{D}_t^{\mathrm{uniq}}$ (excluding search cost):
+\begin{equation}
+\begin{aligned}
+\mathcal{J}_{\mathrm{MDL}}(\mathcal{H}'; \mathcal{D}_t)
+&\;=\; L_{\mathrm{graph}}(\mathcal{H}') \;+\; \frac{1}{2\ln 2}\sum_{o \in \mathcal{D}_t^{\mathrm{uniq}}} \ell_o(\mathcal{H}'), \\[2pt]
+\ell_o(\mathcal{H}')
+&\;=\; \begin{cases}
+n_o\,\bigl(4.0 / \max(q, 10^{-3})\bigr)^2, & \text{(1a) invalid on never-validated unres./ref.\ } o, \\[2pt]
++\infty, & \text{(1b) structurally invalid on any other } o, \\[2pt]
++\infty, & \text{(2) structurally valid, non-finite } \hat{y}_o(\mathcal{H}'), \\[2pt]
+\displaystyle\sum_{i=1}^{n_o} \left(\frac{y_{o,i} - \hat{y}_{o,i}(\mathcal{H}')}{\sigma_o}\right)^2, & \text{(3) structurally valid and finite on } o,
+\end{cases}
+\end{aligned}
+\label{eq:mdl}
+\end{equation}
+evaluated in strict order (1a)$\to$(1b)$\to$(2)$\to$(3) alongside a separate hard retention gate enforcing $\mathrm{RMSE}_o(\mathcal{H}') \le \tau_o$ on every previously validated obligation $o \in \mathcal{D}_t^{\mathrm{val}}$ (exact bit weights in Appendix~\ref{app:impl-notes}, Table~\ref{tab:mdl-weights}). To prevent \emph{phantom identifiability}---where inherited prior precision $R_C^\top R_C$ on shared parameters $\theta$ makes a locally collinear or unexcited modifier $\eta$ look informative under $I_{\mathrm{MAP}}$---we screen every free coordinate $\phi_j \in (\theta, \eta)$ via the pure-likelihood empirical Fisher matrix $I_{\mathrm{data}}(\hat{\phi}) = \omega\,J(\hat{\phi})^\top J(\hat{\phi})$ omitting $R_C^\top R_C$ on every coordinate:
+\begin{equation}
+s_j(\hat{\phi}) \;=\; \bigl[I_{\mathrm{data}}\bigr]_{j,j} - \bigl[I_{\mathrm{data}}\bigr]_{j,-j} \bigl[I_{\mathrm{data}}\bigr]_{-j,-j}^{+} \bigl[I_{\mathrm{data}}\bigr]_{-j,j}.
+\label{eq:schur}
+\end{equation}
+
+\begin{proposition}[Pure-Likelihood Schur Screening and Prior Non-Leakage]
+\label{prop:schur}
+Let $J(\hat{\phi}) = [J_\theta(\hat{\phi}),\, J_\eta(\hat{\phi})] \in \mathbb{R}^{m \times p}$ be the Jacobian on $m$ deduplicated rows at fitted point $\hat{\phi}$ under weight $\omega > 0$, with $I_{\mathrm{data}}(\hat{\phi}) = \omega\,J(\hat{\phi})^\top J(\hat{\phi})$ omitting $R_C^\top R_C$ on every coordinate. Then: (1) $s_j(\hat{\phi}) = 0$ if and only if $J_{\cdot, j}(\hat{\phi}) \in \operatorname{col}(J_{\cdot, -j}(\hat{\phi}))$; and (2) whereas $I_{\mathrm{MAP}} = I_{\mathrm{data}} + \mathrm{diag}(R_C^\top R_C, 0)$ can push $s_\eta^{\mathrm{MAP}} > 0$ for a nonzero collinear local modifier $\eta$, gating empirical identifiability on $s_j(\hat{\phi}) > \max(\epsilon_{\mathrm{schur}},\, 10^{-7}[I_{\mathrm{data}}]_{j,j})$ ($\epsilon_{\mathrm{schur}} = 10^{-6}$) eliminates prior leakage locally at $\hat{\phi}$ in exact arithmetic.
+\end{proposition}
+
+\paragraph{Fault-Audited Dynamic Revision Blanket and Contextual Policy $\pi_t$.}
+Given candidate structural diff $\Delta$, the engine constructs three concentric node sets over $E_t \cup \mathcal{W}_t$ (Figure~\ref{fig:blanket-wormhole}a):
+\begin{equation}
+B_{\mathrm{edit}}(\Delta) \;\subseteq\; B_{\mathrm{verify}}(\Delta) \;\subseteq\; B_{\mathrm{inspect}}(\Delta),
+\label{eq:blanket}
+\end{equation}
+bounding worst-case downstream perturbations along every active parent invocation slot in $\mathcal{I}_\partial(z)$ (crossing the blanket boundary) and $\mathcal{I}_{\mathrm{int}}(z)$ (interior exterior parents) recursively in topological order over the reachable DAG:
+\begin{equation}
+\delta_z(o) :=
+\sum_{\iota=(u \to z) \in \mathcal{I}_{\partial}(z)} L_\iota(o)\,\varepsilon_\iota(o)
++ \sum_{\iota=(p \to z) \in \mathcal{I}_{\mathrm{int}}(z)} L_\iota(o)\,\delta_p(o),
+\qquad
+\delta_w(o) \le \mathrm{slack}(o) := \tau_o - \mathrm{RMSE}_o(\mathcal{H}_t).
+\label{eq:lip-stop}
+\end{equation}
+
+\begin{proposition}[Conditional Bookkeeping Soundness of Blanket Retention Verification]
+\label{prop:blanket}
+Suppose $\mathcal{H}'$ mutates only nodes in $B_{\mathrm{edit}}(\Delta)$, every exterior previously validated obligation $o \in \mathcal{D}_t^{\mathrm{val}} \setminus \mathcal{D}_{\mathrm{reverify}}(\Delta)$ anchored at $w=v(o) \notin B_{\mathrm{verify}}(\Delta)$ retains an unchanged valid DAG routing path, fixed routed arguments, unchanged active guards, and a passing cached certificate from $\mathcal{H}_t$, and every exterior node $z$ reachable from $B_{\mathrm{edit}}(\Delta)$ is either structurally decoupled ($\delta_z(o)=0$) or satisfies Eq.~\eqref{eq:lip-stop} with valid boundary bounds $\varepsilon_\iota(o)$ and mixed-input slot Lipschitz constants $L_\iota(o)$ counted with exact invocation multiplicity. Then $\mathrm{RMSE}_o(\mathcal{H}') \le \tau_o$ for all such $o$, so blanket retention yields the exact same pass/fail verdict on $\mathcal{D}_t^{\mathrm{val}}$ as full-ledger re-verification.
+\end{proposition}
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig3_dynamic_revision_blanket_and_wormholes.pdf}
+  \caption{\textbf{Fault-Audited Dynamic Revision Blanket and Typed Affine Wormhole Transport.}
+  \textbf{(a)} Nested revision blanket ($B_{\mathrm{edit}} \subseteq B_{\mathrm{verify}} \subseteq B_{\mathrm{inspect}}$, Eq.~\ref{eq:blanket}). Live runs enforce exact decoupling cuts ($\delta_w = 0$); Proposition~\ref{prop:blanket} generalizes retention soundness to certified slack cuts ($\delta_w \le \mathrm{slack}(w)$).
+  \textbf{(b)} Typed affine-gauge Generalized Wormhole pipeline (Eq.~\ref{eq:wormhole-eval}) with singular-primitive domain guards ($\log(1{+}\xi)$, $\sqrt{\xi}$).}
+  \label{fig:blanket-wormhole}
+\end{figure}
+
+To coordinate reuse, active probing, and structural synthesis across episodes, $\mathcal{H}_t$ is paired with a lightweight contextual ranking policy $\pi_t$ scoring each operator family $a \in \mathcal{A}$ via cost-normalized ROI over public features $\psi_t$:
+\begin{equation}
+\mathrm{prio}_a(\psi_t) \;=\; \frac{\hat{p}_a(\psi_t)\,\hat{r}_a(\psi_t)}{\bigl(\hat{v}_a(\psi_t) + \epsilon_c\bigr)^{\beta_c}},
+\qquad (\epsilon_c = 0.5,\;\; \beta_c = 0.75),
+\label{eq:policy-roi}
+\end{equation}
+refitted conservatively at generation boundaries solely from executed trajectories (Figure~\ref{fig:aufhebung-loop} and Algorithm~\ref{alg:hegel}; long-horizon extensions---bounded $6{,}500$-token neighborhood curation, $k$-ary deferred concept upgrades, and singular-primitive domain checks---are documented in Appendix~\ref{app:impl-notes}).
+
+\begin{figure}[tbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig4_operational_aufhebung_and_rsi_loop.pdf}
+  \caption{\textbf{Operational Hegelian \emph{Aufhebung} and Dual-Level Horizontal Epistemic RSI Loop.}
+  \textbf{(a)} Four-stage dialectical sublation on physical drag (illustrative): low-regime thesis $H_0$, discontinuous split $H_1$, unified synthesis $H_2$ preserving $H_0$ as a zero-call limit, and retroactive relifting.
+  \textbf{(b)} Dual-level continual discovery (six-stage schematic of Algorithm~\ref{alg:hegel}): the solid inner loop ($\mathcal{H}_t$, primary driver in Section~\ref{sec:ablations}) isolates the bounded-prefix LLM proposer from deterministic blanket verification, while the dashed outer loop updates $\pi_t$ at generation boundaries.}
+  \label{fig:aufhebung-loop}
+\end{figure}
+
+\begin{algorithm}[tbp]
+\caption{\textsc{HegelStep}: Horizontal Closed-Loop Epistemic Revision at Episode $t$}
+\label{alg:hegel}
+\scriptsize
+\begin{algorithmic}[1]
+\Require Living theory state $\mathcal{H}_t=(V_t,E_t,\mathcal{C}_t,\mathcal{W}_t,\mathcal{D}_t)$, policy $\pi_t$, observation $\mathcal{O}_t=(d_t,\mathcal{F}_t,X_t,y_t,\tau_t)$, public box $\mathcal{B}_t$, oracle $\mathcal{Q}_t$
+\Ensure Updated state $\mathcal{H}_{t+1}$, held-out predictions $\hat{y}_t$ (and $\pi_{t+1}$ at generation boundary)
+\State Register $\mathcal{O}_t$ into $\mathcal{D}_t^+ \leftarrow \mathcal{D}_t \cup \{\mathcal{O}_t\}$; extract $B_{\mathrm{inspect}}$; rank operator families via $\pi_t$ (Eq.~\ref{eq:policy-roi}).
+\State Retrieve candidates from $\mathcal{H}_t^+$ (including archived limiting cases); evaluate incumbent reuse directly and fit internal candidates via Eq.~\eqref{eq:map-pool}.
+\If{zero-call gate passes (tolerance $\tau_t$, Schur check of Prop.~\ref{prop:schur}, blanket retention) \textbf{and} reuse is authorized}
+    \State Commit minimal revision $\mathcal{H}_{t+1}$ with \textbf{0 LLM calls} (fast-path reuse exit).
+\Else
+    \State If eligible and budgeted, execute finite-pool disagreement probing \textsc{Acquire} on $\mathcal{P}_t \subset \mathcal{B}_t$ ($\le 4$ points) and re-check reuse gates.
+    \State If still unresolved, generate OS-isolated LLM structural proposals alongside deterministic \emph{Aufhebung} operators; verify every candidate inside $B_{\mathrm{verify}}^{\mathrm{exact}}(\Delta)$ (Prop.~\ref{prop:blanket}) and commit $\arg\min_{\mathcal{H}' \in S}\mathcal{J}_{\mathrm{MDL}}(\mathcal{H}'; \mathcal{D}_t^+)$ (Eq.~\ref{eq:mdl}), archiving superseded laws (or abstain if $S = \varnothing$).
+\EndIf
+\State Predict held-out probes $\hat{y}_t$ using $\mathcal{H}_{t+1}$; update $\pi_t \to \pi_{t+1}$ at generation boundaries.
+\end{algorithmic}
+\end{algorithm}
+
+% ----------------------------------------------------------------------------
+\subsection{Vertical Extension \texorpdfstring{$\mathcal{H}_t^{2\mathrm{D}}$}{H\_t\^{}2D}: Linked Contracts and Exact Passive Reduction}
+\label{sec:vertical-state}
+% ----------------------------------------------------------------------------
+
+Horizontal theory evolution assumes that raw measurements accurately reflect latent covariates and that verification compute is unbounded. To lift both assumptions without breaking horizontal compatibility, we extend $\mathcal{H}_t$ into a two-axis state linking symbolic laws to noisy instruments, decoders, downstream actions, and validity certificates.
+
+\begin{definition}[Two-Axis Extended Epistemic State]
+\label{def:state-2d}
+At round $t$, the unified Hegel Machine maintains
+\[
+\mathcal{H}_t^{2\mathrm{D}} \;=\; \bigl(\mathcal{H}_t,\; \mathcal{M}_t,\; \mathcal{K}_t,\; \mathcal{B}_t^{\mathrm{cert}}\bigr),
+\]
+augmenting the horizontal theory graph $\mathcal{H}_t$ (Definition~\ref{def:state}) with three vertical structures:
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+  \item \textbf{Observation and Calibration Contracts ($\mathcal{M}_t$):} Instrument channels $e$ mapping latent physical states $z$ to raw reference-pair readings $y_{e,k} = \gamma_e z + b_{e,k} + \epsilon$ with unknown gain/slope $\gamma_e$ and arbitrary pair-specific nuisance offset $b_{e,k}$ (shared within each reference pair $k$ and cancelled by endpoint differencing), coupled across source and target cells by an incremental generalized least-squares (GLS) posterior $(\hat{\gamma}_e, \sigma_{\gamma_e})$ and monotonic version identifiers $\mathrm{ver}(e)$.
+  \item \textbf{Decoder and Policy Contracts ($\mathcal{K}_t$):} Per-family executable mappings pairing a calibrated state decoder $z(D; \hat{\gamma}_e) = D / \hat{\gamma}_e$ (for offset-cancelled channel contrast $D$) with bounded action-value functions $\{Q_a(z)\}_{a \in \mathcal{A}_{\mathrm{act}}}$, an explicit safe passive fallback action $a_{\mathrm{pass}} \in \mathcal{A}_{\mathrm{act}}$, and an out-of-support extrapolation guard.
+  \item \textbf{Immutable Validity Certificates ($\mathcal{B}_t^{\mathrm{cert}}$):} Version-bound records binding each cached decision $k$ to its immutable premise dependency set $\operatorname{dep}(k)$, certified action $a_k$, rival-specific margins $\{m_{a_k j}\}_{j \neq a_k}$, and full pairwise uncertainty margins $\{B_{a_k j}\}_{j \neq a_k}$.
+\end{itemize}
+\end{definition}
+
+\paragraph{Horizontal-to-Vertical Versioned Premise Interface.}
+To specify how horizontal theory revisions couple to vertical decision certificates beyond passive delegation, each cached decision $k$ records a versioned premise dependency tuple
+\begin{equation}
+\operatorname{dep}(k) \;=\; \bigl\{(\ell, v_\ell),\; (g, v_g),\; (d, v_d),\; (\pi, v_\pi),\; (e, v_e)\bigr\},
+\label{eq:dep-interface}
+\end{equation}
+binding its supporting horizontal law $\ell$, applicability guard $g$, decoder $d$, action policy $\pi$, and calibration evidence $e$ to their respective monotonic version counters. Given any horizontal or vertical revision set $\Delta_t$ of superseded versioned premises, the affected decision set is
+\begin{equation}
+\mathcal{A}_t \;=\; \bigl\{k \;:\; \operatorname{dep}(k) \cap \Delta_t \neq \varnothing\bigr\},
+\label{eq:affected-set}
+\end{equation}
+with intersection taken over superseded premises. The interface enforces a four-step lifecycle on every revision: (1) revoke deployment eligibility atomically for all $k \in \mathcal{A}_t$; (2) renew a revoked certificate without reconstruction only when a valid drift bound and updated uncertainty satisfy Theorem~\ref{thm:renewal-frontier}, Eq.~\eqref{eq:thm-renewal}; (3) reconstruct or abstain to $a_{\mathrm{pass}}$ whenever a structural law, guard, or polarity change lacks a valid numeric drift bound; and (4) preserve all unaffected bindings $k \notin \mathcal{A}_t$ untouched. For example, if horizontal \emph{Aufhebung} replaces the linear drag law $(\ell, v_\ell): F = a v$ by a quadratic high-velocity law $(\ell, v_\ell{+}1): F = a v + b v|v|$ while retaining the low-velocity guard $(g, v_g)$, every high-velocity control certificate referencing $(\ell, v_\ell)$ enters $\mathcal{A}_t$ and must be reconstructed or held at passive fallback, whereas low-velocity certificates bound to the preserved limiting-case version remain valid unless their velocity sensor calibration $(e, v_e)$ also shifts past Eq.~\eqref{eq:thm-renewal}. \emph{Scope of empirical realization:} Equations~\eqref{eq:dep-interface}--\eqref{eq:affected-set} define the general two-axis architecture specification; our frozen empirical implementations exercise the horizontal law-evolution engine (Part~I) and the vertical calibration, decoder, policy-contract, and certificate-maintenance engine (Part~II) through complementary experimental suites rather than a single end-to-end live loop coupling symbolic law synthesis to live control contracts.
+
+Let $\Pi(\mathcal{H}_t^{2\mathrm{D}}) := \mathcal{H}_t$ project the extended state back onto the horizontal living theory graph, and let $T_{2\mathrm{D}}$ and $T_1$ denote the respective one-step transition operators.
+
+\begin{proposition}[Exact Passive Specialization]
+\label{prop:passive-reduction}
+When vertical acquisition, calibration revision, and decision-certificate scheduling are disabled (pure passive observational regime), and given identical policy state, pseudorandom-number state, proposal-response tape, and economic accounting state, the extended transition operator reduces identically to the horizontal engine:
+\begin{equation}
+\Pi\bigl(T_{2\mathrm{D}}(s, o)\bigr) \;=\; T_1\bigl(\Pi(s), o\bigr),
+\label{eq:passive-reduction}
+\end{equation}
+with bitwise-identical action selection, proposal ordering, and accounting.
+\end{proposition}
+The specialization holds by construction of the additive delegation boundary and is verified deterministically by direct passive-specialization falsification controls (alongside the 191-test horizontal regression suite; proof sketch in Appendix~\ref{app:proofs}). Crucially, Proposition~\ref{prop:passive-reduction} guarantees backward compatibility without establishing active cross-axis coupling or importing passive horizontal victories as confirmations of vertical modules.
+
+% ----------------------------------------------------------------------------
+\subsection{Two Analytical Vertical Boundaries: Calibration Transport and Margin Renewal}
+\label{sec:vertical-theorems}
+% ----------------------------------------------------------------------------
+
+Vertical contract maintenance yields two conditional analytical thresholds characterizing when crossed calibration achieves lower per-target marginal risk than local measurement and when single-update margin renewal saves charged verification operations over full reconstruction.
+
+\begin{theorem}[Equal-Budget Crossed Calibration Marginal Precision and Misspecification Boundary]
+\label{thm:calib-boundary}
+Consider a $3\times 3$ crossed additive measurement design with three missing-matching target cells (span $s_T > 0$) coupled via six source benchmark edges forming a 6-cycle $C_6$ (span $s_X > 0$), where each reference pair $k$ on edge $e$ takes two endpoint readings sharing an arbitrary pair-specific nuisance offset $b_{e,k}$ plus independent zero-mean noise of variance $\sigma^2 > 0$. Under an equal total budget of six reference pairs per design, restricted to linear estimators over the six independent paired slope contrasts:
+\begin{enumerate}[leftmargin=1.6em,itemsep=1.5pt]
+  \item \textbf{Unbiased Marginal Precision Boundary:} Placing one span-$s_X$ pair on each of the six source edges yields the best linear unbiased (GLS) per-target variance $\operatorname{Var}(\hat{\gamma}_{\mathrm{cross}}) = 3\sigma^2 / s_X^2$, whereas placing two local span-$s_T$ reference pairs per target cell yields $\operatorname{Var}(\hat{\gamma}_{\mathrm{local}}) = \sigma^2 / s_T^2$. Defining the target-to-source span ratio $r := s_T / s_X$, their exact marginal variance ratio for each target cell is
+  \begin{equation}
+  \frac{\operatorname{Var}(\hat{\gamma}_{\mathrm{cross}})}{\operatorname{Var}(\hat{\gamma}_{\mathrm{local}})} \;=\; 3r^2,
+  \qquad\text{so}\qquad
+  \operatorname{Var}(\hat{\gamma}_{\mathrm{cross}}) < \operatorname{Var}(\hat{\gamma}_{\mathrm{local}}) \;\iff\; r < \frac{1}{\sqrt{3}} \approx 0.5774.
+  \label{eq:thm-calib-ratio}
+  \end{equation}
+  \item \textbf{Misspecification Robustness Boundary:} If structural transport misspecification introduces bias $b_X$ into $\hat{\gamma}_{\mathrm{cross}}$ while leaving the observation noise variance $\sigma^2$ unchanged and $\hat{\gamma}_{\mathrm{local}}$ unbiased, then $\operatorname{MSE}(\hat{\gamma}_{\mathrm{cross}}) < \operatorname{MSE}(\hat{\gamma}_{\mathrm{local}})$ for that target cell if and only if
+  \begin{equation}
+  b_X^2 \;<\; \frac{\sigma^2}{s_T^2} - \frac{3\sigma^2}{s_X^2}
+  \quad\text{(more generally, } b_X^2 < \operatorname{Var}(\hat{\gamma}_{\mathrm{local}}) - \operatorname{Var}(\hat{\gamma}_{\mathrm{cross}})\text{).}
+  \label{eq:thm-calib-bias}
+  \end{equation}
+\end{enumerate}
+\end{theorem}
+
+Theorem~\ref{thm:calib-boundary} (proved in Appendix~\ref{app:proofs}) explains why crossed measurement transport is neither universally superior nor universally wasteful: at equal spans ($r=1$) local probing enjoys a $3\times$ marginal variance advantage, whereas whenever target reference spans are narrow ($r < 1/\sqrt{3}$) and transport bias stays inside Eq.~\eqref{eq:thm-calib-bias}, crossed calibration achieves lower marginal MSE for each target cell at identical measurement cost. Because the crossed estimator correlates the three target estimates with joint covariance $\Sigma_X = \frac{\sigma^2}{s_X^2}(4I - \mathbf{1}\mathbf{1}^\top)$ (eigenvalues proportional to $1, 4, 4$), marginal dominance does not imply joint precision dominance across arbitrary between-target contrasts (e.g., at $r=0.55$, $3r^2 = 0.9075 < 1$ while $4r^2 = 1.21 > 1$).
+
+Next, consider a downstream decision $k$ whose incumbent certified action $a \in \mathcal{A}_{\mathrm{act}}$ depends on a shared calibration posterior $\theta$. For each rival action $j \neq a$, define the rival-specific action gap $m_{aj}(\theta) := Q_a(\theta) - Q_j(\theta)$. When new evidence shifts the posterior from $\theta$ to $\theta'$, full reconstruction recomputes all action values at cost $c_{\mathrm{reb}}$ operations, whereas a scalar margin renewal test costs $c_{\mathrm{chk}} < c_{\mathrm{reb}}$ operations.
+
+\begin{theorem}[Sufficient Margin-Based Decision Renewal and Single-Update Break-Even]
+\label{thm:renewal-frontier}
+Suppose an update $\theta \to \theta'$ admits valid rival-specific drift bounds $|m_{aj}(\theta') - m_{aj}(\theta)| \le \rho_{aj}$ and updated full pairwise uncertainty margins $B'_{aj} \ge 0$ guaranteeing that $m_{aj}(\theta') > B'_{aj}$ certifies strict preference of action $a$ over $j$ across the updated confidence region. Then:
+\begin{enumerate}[leftmargin=1.6em,itemsep=1.5pt]
+  \item \textbf{Conditional Renewal Soundness:} If the prior margin satisfies
+  \begin{equation}
+  m_{aj}(\theta) \;>\; \rho_{aj} + B'_{aj} \qquad \forall\, j \neq a,
+  \label{eq:thm-renewal}
+  \end{equation}
+  then action $a$ remains strictly certified under $\theta'$ without full reconstruction, and updating the certificate's bound to $m'_{aj} = \max(0, m_{aj}(\theta) - \rho_{aj})$ preserves soundness under both shrinking and rising posterior uncertainty. Setting $m_{\min} := \min_{j \neq a} m_{aj}(\theta)$, $\rho_{\max} := \max_{j \neq a} \rho_{aj}$, and symmetric per-action half-gap bound $\beta'$ (so $B'_{aj} \le 2\beta'$), the scalar summary $m_{\min} > 2\beta' + \rho_{\max}$ is a \emph{stronger sufficient condition} implying Eq.~\eqref{eq:thm-renewal} (pair-specific tests can pass when the scalar summary fails).
+  \item \textbf{Single-Update Computational Break-Even:} Under a single-update accounting model in which a fraction $\eta_{\mathrm{ren}} \in [0, 1]$ of affected decisions pass Eq.~\eqref{eq:thm-renewal} and failures fall back to full reconstruction, expected verification work per affected decision is $W_{\mathrm{renew}} = c_{\mathrm{chk}} + (1 - \eta_{\mathrm{ren}})c_{\mathrm{reb}}$, so margin renewal saves charged verification operations over coarse rebuilding ($W_{\mathrm{coarse}} = c_{\mathrm{reb}}$) if and only if
+  \begin{equation}
+  \eta_{\mathrm{ren}} \;>\; \frac{c_{\mathrm{chk}}}{c_{\mathrm{reb}}}.
+  \label{eq:thm-breakeven}
+  \end{equation}
+\end{enumerate}
+\end{theorem}
+
+For quadratic action-value contracts decoded from offset-cancelled contrast $D$ as $z = D/\gamma$, each rival gap takes the exact rational form $h_{aj}(\gamma) = \alpha + b/\gamma + c/\gamma^2$ with derivatives $h'_{aj}(\gamma) = -(b\gamma + 2c)/\gamma^3$ and $h''_{aj}(\gamma) = (2b\gamma + 6c)/\gamma^4$. Over any nonzero-sign posterior confidence interval $I = [\gamma_{\mathrm{lo}}, \gamma_{\mathrm{hi}}]$ (nominal 95\% interval $\hat{\gamma} \pm 1.96\sigma_\gamma$), the minimum of $h_{aj}(\gamma)$ is evaluated analytically over the endpoints and interior stationary point $-2c/b$ in floating-point arithmetic with a conservative numerical tolerance (while exact rational discriminant handling protects the separate planner root-crossing routine), assigning full pairwise gap drop $B_{aj} = h_{aj}(\hat{\gamma}) - \min_{\gamma \in I} h_{aj}(\gamma)$ (equivalently half-gap $\beta_{aj} = \tfrac{1}{2} B_{aj}$) so that $m_{aj}(\hat{\gamma}) > B_{aj} = 2\beta_{aj} \iff \min_{\gamma \in I} h_{aj}(\gamma) > 0$ with zero cross-rival double counting. Moreover, holding policy coefficients, decoder form, public context, and applicability conditions fixed across a new nonzero signal $D'$ ($DD' \neq 0$) with ratio $s = D/D'$, multi-rival interval containment $|s\hat{\gamma}' - \hat{\gamma}| + 1.96|s|\sigma_{\gamma'} \le 1.96\sigma_\gamma$ certifies every rival's ordering simultaneously. Under the $1{:}4$ scalar-to-reconstruction schedule evaluated in Section~\ref{sec:frontier-results}, Eq.~\eqref{eq:thm-breakeven} gives a single-update break-even renewal rate of $\eta_{\mathrm{ren}} > 0.25$ (distinct from realized capped-workload accounting across queued multi-round schedules, analyzed separately in Section~\ref{sec:frontier-results}).
+
+% ----------------------------------------------------------------------------
+\subsection{Value-Guided Diagnostics, Selective Repair, and Support-Anchored Extrapolation Guard}
+\label{sec:vertical-ops}
+% ----------------------------------------------------------------------------
+
+Three operational mechanisms complete the vertical loop under noisy execution and unannounced shifts:
+
+\paragraph{Certification-Aware Measurement Planning and Current-Query-First Scheduling.}
+Before purchasing a raw scalar channel read ($2$ scalars at tariff $\lambda_{\mathrm{read}} = 0.03$ each, i.e., $0.06$ per pair), the planner evaluates the closed-form expected incremental utility under an empirical plug-in model, expanding every pairwise decision crossing into its uncertifiable fallback band and integrating analytically via Gaussian split expectations; measurements are acquired only when estimated gross incremental utility exceeds the $0.06$ read cost (equivalently, when estimated net gain is positive). Under finite per-round verification caps, scheduling executes \emph{current-query-first} verification symmetrically across all controllers so background cache maintenance on unqueried cells never blocks an immediate decision, while stale-version registration checks reject outdated posteriors atomically.
+
+\paragraph{Page-CUSUM Monitoring, EVSI-Guided Diagnostics, and Guarded Live Revision.}
+To detect unannounced calibration drift versus latent policy polarity shifts without privileged fault indicators, the monitor tracks standardized sequential Page-CUSUM \citep{page1954cusum} and log-likelihood-ratio statistics tailored to each evaluation setting: the zero-LLM unannounced-fault benchmark uses predictive return-shortfall scaling (SD floor $0.04$, allowance $0.5$, limit $3.0$, and policy-reversal odds $>300$), whereas live contract qualification scales shortfalls by clipped public empirical residual RMSE $s_r = \max(0.15, \min(1.0, 1.2\,\mathrm{RMSE}_{\mathrm{pub}}))$ with shortfall threshold $3.5$ and reversal LLR threshold $3.0$ plus persistence (exact specifications in Appendix~\ref{app:impl-notes}). Neutral passive commands preserve accumulated policy evidence without resetting the statistic, and attributing a policy shift requires corroboration after fresh re-decoding under an agreeing calibration estimate. When an alarm fires, an \emph{EVSI-guided diagnostic rule} \citep{howard1966voi} acts as an exposure-weighted heuristic decision proxy comparing approximate expected future regret reduction against diagnostic pair cost ($0.06$, plus a conditional revision charge $\lambda_{\mathrm{LLM}}\pi_{\text{change}}$ in live qualification whenever persistent evidence and an unused revision slot are present), abstaining when remaining exposure is insufficient; because this working filter probability $\pi_{\text{change}}$ does not equal the true probability of a useful admissible live contract revision, the rule is a pragmatic gating proxy rather than a Bayes-optimal controller. Whenever a live LLM contract revision is triggered, pre-dispatch guards enforce two atomic invariants: (i) zero remaining applicable family visits decline dispatch outright, and (ii) admission verification operations are pre-reserved before calling the LLM, preserving the incumbent in quarantine until atomic installation. Revision prompts expose the current public contract and offer three typed proposal choices: \emph{Retain Contract}, \emph{Polarity Inversion}, or \emph{Contract Refit}.
+
+\paragraph{Support-Anchored Real-Science Extrapolation Guard.}
+To eliminate the high-regime extrapolation tails exposed in passive real-world discovery (Section~\ref{sec:long-real-science}), the vertical guard checks each query against four domain-general risk indicators computed strictly from public training observations: standardized nearest-neighbor Mahalanobis distance ($\sqrt{p+1}$ threshold), linear leverage, regularized challenger disagreement against leave-one-out residual scale, and singular-primitive domain bounds (denominators and log arguments). Queries failing the guard route selectively to a support-anchored local fallback (leave-one-out-selected spline or bounded inverse-hyperbolic-sine ridge continuation, optionally blended with compatible graph prototypes), isolating extrapolation protection from optimistic zero-call reuse.

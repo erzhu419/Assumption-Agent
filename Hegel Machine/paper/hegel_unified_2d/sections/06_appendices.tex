@@ -1,0 +1,542 @@
+% ============================================================================
+\section{Proofs of Propositions \ref{prop:schur}--\ref{prop:passive-reduction} and Theorems \ref{thm:calib-boundary}--\ref{thm:renewal-frontier}}
+\label{app:proofs}
+% ============================================================================
+
+\begin{proof}[Proof of Proposition~\ref{prop:schur}]
+Let $J(\hat{\phi}) = [J_\theta(\hat{\phi}),\, J_\eta(\hat{\phi})] \in \mathbb{R}^{m \times (p_\theta + p_\eta)}$ denote the Jacobian of the candidate mechanism evaluated at fitted parameters $\hat{\phi}$ on the $m$ deduplicated observed rows $(X_t, y_t)$, with variance weight $\omega = \sigma^{-2} > 0$, so that the pure-likelihood empirical Fisher matrix is $I_{\mathrm{data}} = \omega\,J(\hat{\phi})^\top J(\hat{\phi}) \succeq 0$. For any target coordinate $\phi_j$, let $v = J_{\cdot, j}(\hat{\phi}) \in \mathbb{R}^m$ and let $J_{-j} \in \mathbb{R}^{m \times (p-1)}$ collect the remaining columns, with Gram matrix $G_{-j} = J_{-j}^\top J_{-j}$. The scalar Schur complement in Eq.~\eqref{eq:schur} equals
+\[
+s_j(\hat{\phi})
+\;=\; \omega\bigl(v^\top v - v^\top J_{-j} G_{-j}^{+} J_{-j}^\top v\bigr)
+\;=\; \omega\,\bigl\|(I_m - P_{-j}) v\bigr\|_2^2,
+\]
+where $P_{-j} = J_{-j} G_{-j}^{+} J_{-j}^\top$ is the orthogonal projection onto $\operatorname{col}(J_{-j})$ and $G_{-j}^{+}$ is the Moore--Penrose pseudoinverse. Since $\omega > 0$, $s_j(\hat{\phi}) = 0$ if and only if $(I_m - P_{-j}) v = 0$, i.e., $v \in \operatorname{col}(J_{-j})$. This subsumes both zero local sensitivity ($v = 0$, e.g., an additive modifier $\eta_{\mathrm{mod}} u z$ on $z \equiv 0$) and exact local collinearity with shared parameters (e.g., an unanchored scale factor redundant with a shared slope).
+
+To establish Claim~(2), note that the profiled local MAP information of an unprioritized coordinate $\eta$ equals $\min_{\alpha} \bigl(\omega\|J_\eta - J_{-\eta}\alpha\|_2^2 + \|R_C \alpha_\theta\|_2^2\bigr)$, which is strictly positive whenever $J_\eta \neq 0$ and no zero-prior-penalty linear combination of the remaining columns reproduces $J_\eta$. Concretely, for a scalar shared parameter $\theta$ and collinear local modifier $\eta$ with $J_\eta = J_\theta = u \neq 0$ and inherited prior precision $r_C^2 > 0$ on $\theta$ alone,
+\[
+I_{\mathrm{MAP}}
+\;=\; \omega \begin{pmatrix} \|u\|_2^2 & \|u\|_2^2 \\ \|u\|_2^2 & \|u\|_2^2 \end{pmatrix}
++ \begin{pmatrix} r_C^2 & 0 \\ 0 & 0 \end{pmatrix}
+\quad\Longrightarrow\quad
+s_{\eta}^{\mathrm{MAP}}
+\;=\; \omega\|u\|_2^2 - \frac{(\omega\|u\|_2^2)^2}{\omega\|u\|_2^2 + r_C^2}
+\;=\; \frac{\omega\|u\|_2^2\, r_C^2}{\omega\|u\|_2^2 + r_C^2} \;>\; 0,
+\]
+purely because prior certainty $r_C^2$ on $\theta$ penalizes compensating perturbations in $\theta$. Because $I_{\mathrm{data}}$ omits $R_C^\top R_C$ on \emph{all} coordinates (including $\theta$), $s_\eta(\hat{\phi}) = 0$ identically whenever $J_\eta \in \operatorname{col}(J_{-\eta})$. In exact arithmetic, requiring $s_j(\hat{\phi}) > \max\bigl(\epsilon_{\mathrm{schur}},\, 10^{-7}\,[I_{\mathrm{data}}]_{j,j}\bigr)$ ($\epsilon_{\mathrm{schur}} = 10^{-6}$) therefore prevents parent prior certainty from certifying collinear or unobserved local modifiers locally at $\hat{\phi}$ (subject to the finite-precision truncated-pseudoinverse caveat in Appendix~\ref{app:impl-notes}).
+\end{proof}
+
+\begin{proof}[Proof of Proposition~\ref{prop:blanket}]
+Consider any previously validated obligation $o \in \mathcal{D}_t^{\mathrm{val}} \setminus \mathcal{D}_{\mathrm{reverify}}(\Delta)$ anchored at node $w = v(o) \notin B_{\mathrm{verify}}(\Delta)$ with observed inputs $X_o$, targets $y_o$, and accuracy tolerance $\tau_o$. By hypothesis, $\mathrm{RMSE}_o(\mathcal{H}_t) \le \tau_o$ and $o$ retains the same valid directed acyclic evaluation routing path in $\mathcal{H}'$. For each node $u$ on that path, let $X_o^{\mathrm{routed}}(u)$ denote the union of all transformed inputs evaluated at $u$ across every invocation along $o$'s routing path. Let $G_{\mathrm{act}}(w)$ be the subgraph of nodes outside $B_{\mathrm{verify}}(\Delta)$ reachable from $B_{\mathrm{edit}}(\Delta)$ along active edges that are not structurally decoupled on $o$'s routed inputs, ordered topologically.
+
+We prove by topological induction over every node $z \in G_{\mathrm{act}}(w)$ that $\sup_{x \in X_o^{\mathrm{routed}}(z)} |f'_z(x) - f_z(x)| \le \delta_z(o)$, where $\delta_z(o)$ obeys Eq.~\eqref{eq:lip-stop}. If $G_{\mathrm{act}}(w)$ is empty, $\delta_w(o) = 0$ and $\hat{y}_o(\mathcal{H}') = \hat{y}_o(\mathcal{H}_t)$ identically. Otherwise, for any $z \in G_{\mathrm{act}}(w)$ and $x \in X_o^{\mathrm{routed}}(z)$, every active parent invocation slot feeding $z$ lies either in the boundary slot multiset $\mathcal{I}_\partial(z)$ (shifting by at most $\varepsilon_\iota(o)$) or in the exterior slot multiset $\mathcal{I}_{\mathrm{int}}(z)$ (shifting by at most $\delta_p(o)$ by induction). Telescoping one slot at a time across mixed intermediate parent vectors inside the mixed old/new hyperrectangle via the valid mixed-input slot Lipschitz constants $L_\iota(o)$ yields
+\[
+\sup_{x \in X_o^{\mathrm{routed}}(z)} \bigl|f'_z(x) - f_z(x)\bigr|
+\;\le\; \sum_{\iota=(u \to z) \in \mathcal{I}_{\partial}(z)} L_\iota(o)\,\varepsilon_\iota(o)
+\;+\; \sum_{\iota=(p \to z) \in \mathcal{I}_{\mathrm{int}}(z)} L_\iota(o)\,\delta_p(o)
+\;=\; \delta_z(o).
+\]
+Evaluating at $z = w = v(o)$ and applying Eq.~\eqref{eq:lip-stop} gives $\mathrm{RMSE}(\hat{y}_o(\mathcal{H}'), \hat{y}_o(\mathcal{H}_t)) \le \|\hat{y}_o(\mathcal{H}') - \hat{y}_o(\mathcal{H}_t)\|_\infty \le \delta_w(o) \le \tau_o - \mathrm{RMSE}_o(\mathcal{H}_t)$. By the triangle inequality on the $\ell_2$ RMSE norm, $\mathrm{RMSE}_o(\mathcal{H}') \le \mathrm{RMSE}_o(\mathcal{H}_t) + (\tau_o - \mathrm{RMSE}_o(\mathcal{H}_t)) = \tau_o$. Since every previously validated obligation inside $\mathcal{D}_{\mathrm{reverify}}(\Delta)$ is explicitly re-evaluated in $\mathcal{H}'$, blanket retention yields the exact same pass/fail verdict on $\mathcal{D}_t^{\mathrm{val}}$ as full-ledger re-verification.
+\end{proof}
+
+\begin{proof}[Proof Sketch of Proposition~\ref{prop:passive-reduction}]
+Write an extended state $s = (\mathcal{H}_t, \mathcal{M}_t, \mathcal{K}_t, \mathcal{B}_t^{\mathrm{cert}})$ with projection $\Pi(s) = \mathcal{H}_t$. By architectural construction, $T_{2\mathrm{D}}$ separates vertical preprocessing (instrument calibration acquisition, diagnostic CUSUM/EVSI gating, certificate scheduling, and fallback routing) from the unmodified horizontal step $T_1$ behind an explicit passive-mode guard. When vertical acquisition, calibration updates, and certificate scheduling are disabled, the vertical wrapper performs zero reads, consumes zero PRNG draws, leaves $(\mathcal{M}_t, \mathcal{K}_t, \mathcal{B}_t^{\mathrm{cert}})$ inert, forwards the raw public observation batch $o$ unmodified to $T_1(\mathcal{H}_t, o)$, and returns $\mathcal{H}_{t+1} = T_1(\Pi(s), o)$ as the horizontal component of $T_{2\mathrm{D}}(s, o)$. Hence $\Pi(T_{2\mathrm{D}}(s, o)) = T_1(\Pi(s), o)$ identically, verified deterministically by direct passive-specialization falsification controls (with indirect compatibility coverage across the 191-test horizontal regression suite).
+\end{proof}
+
+\begin{proof}[Proof of Theorem~\ref{thm:calib-boundary}]
+Consider the $3\times 3$ crossed additive design indexed by rows (families) $i \in \{1, 2, 3\}$ and columns (instruments) $j \in \{1, 2, 3\}$, where each cell's effective gain decomposes additively as $\gamma_{ij} = \alpha_i + \beta_j$ (up to one additive gauge fix, e.g., $\beta_1 = 0$). Three cells form a missing matching $\mathcal{T} = \{(1,1), (2,2), (3,3)\}$ (the target cells), while the remaining six cells $\mathcal{S} = \{(i,j) : i \neq j\}$ form the 6-cycle bipartite source benchmark graph $C_6$.
+
+\emph{Part (1): Exact Marginal GLS Variance Ratio.}
+Each reference pair $k$ of span $s > 0$ on edge $e$ measures two calibrated endpoints separated by $s$ under an arbitrary pair-specific nuisance offset $b_{e,k}$ (shared within pair $k$, arbitrary across pairs) and independent zero-mean additive noise of variance $\sigma^2$ per reading; taking their difference divided by $s$, $\hat{\gamma}_{\mathrm{pair}} = (y_{e,k}(s) - y_{e,k}(0))/s$, eliminates $b_{e,k}$ and yields an unbiased direct slope observation on edge $e$ with noise variance $v(s) = 2\sigma^2 / s^2$. (Allowing arbitrary pair-specific intercepts $b_{e,k}$ restricts unbiased linear estimators to functions of the six independent paired slope contrasts; by contrast, a single globally shared intercept $b_0$ across all 12 raw endpoints would permit pooling the six lower-endpoint readings to achieve variance $\frac{5}{3}\sigma^2/s_X^2 < 3\sigma^2/s_X^2$.) Placing two independent local span-$s_T$ pairs on a target cell therefore gives $\operatorname{Var}(\hat{\gamma}_{\mathrm{local}}) = \tfrac{1}{2} v(s_T) = \sigma^2 / s_T^2$.
+
+For the crossed design, spend the same total budget of six reference pairs by placing exactly one pair of span $s_X$ on each of the six source edges in $\mathcal{S} = C_6$, giving each edge slope observation variance $v_X = 2\sigma^2 / s_X^2$. Consider target cell $(1,1)$, whose parameter $\gamma_{11} = \alpha_1 + \beta_1$ is identifiable from $C_6$ because $(1,1)$ connects row $1$ to column $1$ across two edge-disjoint alternating paths in $C_6$:
+\[
+P_1:\; (1,2) - (3,2) + (3,1) = \alpha_1 + \beta_1,
+\qquad
+P_2:\; (1,3) - (2,3) + (2,1) = \alpha_1 + \beta_1.
+\]
+Each path sums three distinct independent source observations (with signs $+1, -1, +1$), so each path estimator $\hat{\gamma}_{11}^{(k)}$ ($k \in \{1, 2\}$) is unbiased with variance $3 v_X = 6\sigma^2 / s_X^2$. Because $P_1$ and $P_2$ are edge-disjoint (together partitioning all six edges of $C_6$), $\hat{\gamma}_{11}^{(1)}$ and $\hat{\gamma}_{11}^{(2)}$ are independent. By the Gauss--Markov theorem over the six paired slope observations on $C_6$, the best linear unbiased (GLS) estimator of $\gamma_{11}$ is their equal-weight average $\hat{\gamma}_{\mathrm{cross}} = \tfrac{1}{2}(\hat{\gamma}_{11}^{(1)} + \hat{\gamma}_{11}^{(2)})$ (equivalently, the effective resistance between row node $1$ and column node $1$ in the unit-conductance 6-cycle $C_6$ is $(3^{-1} + 3^{-1})^{-1} = 3/2$, multiplied by edge variance $v_X = 2\sigma^2/s_X^2$). Thus
+\[
+\operatorname{Var}(\hat{\gamma}_{\mathrm{cross}})
+\;=\; \frac{1}{4}\bigl(3v_X + 3v_X\bigr)
+\;=\; \frac{3}{2}v_X
+\;=\; \frac{3\sigma^2}{s_X^2}.
+\]
+By symmetry of the 6-cycle, every target cell in $\mathcal{T}$ shares the identical marginal variance $3\sigma^2 / s_X^2$, while distinct target estimates share pairwise covariance $-\sigma^2 / s_X^2$, giving joint covariance $\Sigma_X = \frac{\sigma^2}{s_X^2}(4I - \mathbf{1}\mathbf{1}^\top)$ (eigenvalues proportional to $1, 4, 4$, vs.\ $\Sigma_L = \frac{\sigma^2}{s_X^2} r^{-2} I$). Comparing per-target marginal variances yields
+\[
+\frac{\operatorname{Var}(\hat{\gamma}_{\mathrm{cross}})}{\operatorname{Var}(\hat{\gamma}_{\mathrm{local}})}
+\;=\; \frac{3\sigma^2 / s_X^2}{\sigma^2 / s_T^2}
+\;=\; 3\left(\frac{s_T}{s_X}\right)^2
+\;=\; 3r^2,
+\]
+which is strictly less than $1$ if and only if $r < 1/\sqrt{3} \approx 0.577350$ (whereas between-target contrasts in the $4$-eigenvalue subspace require $4r^2 < 1$, i.e., $r < 1/2$).
+
+\emph{Part (2): Misspecification Bias Boundary.}
+If non-additive interaction or transport misspecification introduces bias $b_X = \mathbb{E}[\hat{\gamma}_{\mathrm{cross}}] - \gamma_{11}$ while leaving the observation noise variance $\sigma^2$ unchanged and $\hat{\gamma}_{\mathrm{local}}$ unbiased on the target cell, standard bias--variance decomposition gives $\operatorname{MSE}(\hat{\gamma}_{\mathrm{cross}}) = b_X^2 + 3\sigma^2 / s_X^2$ and $\operatorname{MSE}(\hat{\gamma}_{\mathrm{local}}) = \sigma^2 / s_T^2$. Therefore $\operatorname{MSE}(\hat{\gamma}_{\mathrm{cross}}) < \operatorname{MSE}(\hat{\gamma}_{\mathrm{local}})$ if and only if $b_X^2 < \sigma^2 / s_T^2 - 3\sigma^2 / s_X^2$ (more generally $b_X^2 < \operatorname{Var}(\hat{\gamma}_{\mathrm{local}}) - \operatorname{Var}(\hat{\gamma}_{\mathrm{cross}})$), establishing Eq.~\eqref{eq:thm-calib-bias}.
+\end{proof}
+
+\begin{proof}[Proof of Theorem~\ref{thm:renewal-frontier}]
+\emph{Part (1): Conditional Renewal Soundness.}
+Fix an incumbent certified action $a \in \mathcal{A}_{\mathrm{act}}$ and any rival action $j \neq a$. By the assumed rival-specific drift bound $|m_{aj}(\theta') - m_{aj}(\theta)| \le \rho_{aj}$, we have $m_{aj}(\theta') \ge m_{aj}(\theta) - \rho_{aj}$. Whenever the renewal check Eq.~\eqref{eq:thm-renewal} holds ($m_{aj}(\theta) > \rho_{aj} + B'_{aj}$), it follows immediately that
+\[
+m_{aj}(\theta') \;\ge\; m_{aj}(\theta) - \rho_{aj} \;>\; B'_{aj} \qquad \forall\, j \neq a.
+\]
+By definition of the updated full pairwise uncertainty margin $B'_{aj}$, this guarantees strict dominance of action $a$ over every rival $j \neq a$ across the updated confidence region under $\theta'$ without recomputing $\{Q_j(\theta')\}$. Updating the stored certified margin lower bound to $m'_{aj} := \max(0,\, m_{aj}(\theta) - \rho_{aj}) \le m_{aj}(\theta')$ preserves the invariant inductively across subsequent updates whether posterior uncertainty shrinks or expands. Taking $m_{\min} := \min_{j \neq a} m_{aj}(\theta)$, $\rho_{\max} := \max_{j \neq a} \rho_{aj}$, and a symmetric per-action half-gap bound $\beta'$ satisfying $B'_{aj} \le 2\beta'$, the scalar condition $m_{\min} > 2\beta' + \rho_{\max}$ implies Eq.~\eqref{eq:thm-renewal} for every $j \neq a$ (a strictly stronger sufficient condition: e.g., margins $(2, 5)$ with rival drifts $(0, 3)$ and $2\beta' = 1$ pass Eq.~\eqref{eq:thm-renewal} componentwise while failing $2 > 1 + 3$).
+
+For quadratic action-value contracts decoded via $z = D/\gamma$ with offset-cancelled contrast $D \neq 0$, each rival payoff difference $Q_a(z) - Q_j(z)$ expands as $h_{aj}(\gamma) = \alpha + b/\gamma + c/\gamma^2$ on a nonzero-sign interval $I = [\gamma_{\mathrm{lo}}, \gamma_{\mathrm{hi}}]$ ($0 \notin I$). Because $h_{aj}$ is smooth on $I$ with derivative $h'_{aj}(\gamma) = -(b\gamma + 2c)/\gamma^3$, its global minimum on $I$ is achieved at an endpoint $\{\gamma_{\mathrm{lo}}, \gamma_{\mathrm{hi}}\}$ or at the unique interior stationary point $\gamma^* = -2c/b$ (if $b \neq 0$ and $\gamma^* \in I$). Defining full pairwise gap drop $B_{aj} = h_{aj}(\hat{\gamma}) - \min_{\gamma \in I} h_{aj}(\gamma) \ge 0$ (equivalently half-gap $\beta_{aj} = \tfrac{1}{2} B_{aj}$) gives $m_{aj}(\hat{\gamma}) - B_{aj} = m_{aj}(\hat{\gamma}) - 2\beta_{aj} = \min_{\gamma \in I} h_{aj}(\gamma)$, so $m_{aj}(\hat{\gamma}) > B_{aj} = 2\beta_{aj} \iff \min_{\gamma \in I} h_{aj}(\gamma) > 0$. Moreover, holding policy coefficients, decoder form, public context, and applicability conditions fixed for a subsequent nonzero signal $D'$ ($DD' \neq 0$) with ratio $s = D/D'$, if $|s\hat{\gamma}' - \hat{\gamma}| + 1.96|s|\sigma_{\gamma'} \le 1.96\sigma_\gamma$, then for every $\gamma' \in [\hat{\gamma}' - 1.96\sigma_{\gamma'},\, \hat{\gamma}' + 1.96\sigma_{\gamma'}]$, the rescaled gain $s\gamma'$ lies inside $I = [\hat{\gamma} - 1.96\sigma_\gamma,\, \hat{\gamma} + 1.96\sigma_\gamma]$, implying $D'/\gamma' = D/(s\gamma') \in \{D/\gamma : \gamma \in I\}$ and simultaneously certifying every rival pair $j \neq a$.
+
+\emph{Part (2): Single-Update Break-Even.}
+Under single-update accounting, coarse invalidation pays $W_{\mathrm{coarse}} = c_{\mathrm{reb}}$ operations per affected decision. Margin renewal always pays the scalar check $c_{\mathrm{chk}}$ and incurs full reconstruction $c_{\mathrm{reb}}$ only on the failing fraction $1 - \eta_{\mathrm{ren}}$, giving expected work $W_{\mathrm{renew}} = c_{\mathrm{chk}} + (1 - \eta_{\mathrm{ren}})c_{\mathrm{reb}}$. Subtracting gives $W_{\mathrm{coarse}} - W_{\mathrm{renew}} = \eta_{\mathrm{ren}} c_{\mathrm{reb}} - c_{\mathrm{chk}} > 0 \iff \eta_{\mathrm{ren}} > c_{\mathrm{chk}} / c_{\mathrm{reb}}$, establishing Eq.~\eqref{eq:thm-breakeven}.
+\end{proof}
+
+\FloatBarrier
+% ============================================================================
+\section{Horizontal Supplementary Tables: Prior Protocol, Nested Calibration, and Per-Block Real-World Results}
+\label{app:prior-study}
+% ============================================================================
+
+\paragraph{Prior-Protocol Multi-Effort Robustness Study (256 Streams).}
+Before constructing the online equal-power benchmark of Section~\ref{sec:protocol-horiz}, nine earlier multi-effort campaigns ($N=8$ worlds each; 256 streams total) evaluated structural growth across \texttt{GPT-6.1-Terra}, \texttt{GPT-6.2-Sol}, and \texttt{GPT-6.2-Astra} at four reasoning efforts (Table~\ref{tab:u3-appendix}). Structural growth achieved unanimous $8/8$ ($p=0.00781$) gains over fixed-promotion \emph{Frozen} (\texttt{00}) in every cell, while policy increments (\texttt{11}$-$\texttt{10}) remained modest.
+
+\begin{table}[!htbp]
+\centering
+\caption{\textbf{Prior-Protocol Multi-Model and Multi-Effort Robustness Matrix ($N=8$ Worlds/Cell; 224 Factorial + 32 Legacy Bare-LLM Streams = 256 Total; 2,842 Factorial + 80 Legacy Bare = 2,922 Total Calls).} Every cell records unanimous $8/8$ ($p=0.00781$) gains for structural growth over fixed-promotion Frozen (\texttt{00}, whose Frozen-arm subtotal is 727 calls across cohorts).}
+\label{tab:u3-appendix}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.12}
+\begin{tabular}{@{}llcccccc@{}}
+\toprule
+\textbf{Backbone} & \textbf{Effort} & \shortstack{\textbf{Frozen}\\(\texttt{00})} & \shortstack{\textbf{Struct.}\\(\texttt{10})} & \shortstack{\textbf{Unified}\\(\texttt{11})} & \textbf{$\Delta(\texttt{10}-\texttt{00})$} & \shortstack{\textbf{$\Delta(\texttt{11}-\texttt{00})$}\\($p$)} & \shortstack{\textbf{$\Delta(\texttt{11}-\texttt{10})$}\\($p$)} \\
+\midrule
+\texttt{GPT-6.2-Astra} & \texttt{low} & 0.1228 & 0.5792 & 0.6879 & $+0.4564$ & $+0.5651$ ($0.00781$) & $+0.1087$ ($0.109$) \\
+\texttt{GPT-6.2-Astra} & \texttt{medium} & 0.1228 & 0.6450 & 0.6351 & $+0.5221$ & $+0.5123$ ($0.00781$) & $-0.0098$ ($0.813$) \\
+\texttt{GPT-6.2-Astra} & \texttt{high}$^\dagger$ & 0.1228 & 0.6346 & 0.6439 & $+0.5117$ & $+0.5211$ ($0.00781$) & $+0.0094$ ($0.938$) \\
+\texttt{GPT-6.2-Astra} & \texttt{xhigh}$^\dagger$ & 0.1228 & 0.6978 & \textbf{0.7042} & $+0.5750$ & $+0.5814$ ($0.00781$) & $+0.0064$ ($0.125$) \\
+\texttt{GPT-6.2-Sol} & \texttt{medium} & 0.1228 & 0.6332 & 0.6636 & $+0.5103$ & $+0.5408$ ($0.00781$) & $+0.0304$ ($0.313$) \\
+\texttt{GPT-6.2-Sol} & \texttt{xhigh} & 0.1228 & 0.6570 & 0.6725 & $+0.5342$ & $+0.5497$ ($0.00781$) & $+0.0155$ ($0.578$) \\
+\texttt{GPT-6.1-Terra} & \texttt{high} & 0.1228 & 0.6463 & 0.6262 & $+0.5234$ & $+0.5034$ ($0.00781$) & $-0.0201$ ($0.375$) \\
+\bottomrule
+\end{tabular}
+\par\smallskip\raggedright\footnotesize
+$^\dagger$ Legacy offline companion bare-LLM campaigns (150 joint rows in 1 Direct call): Direct mean $0.9513$ (\texttt{high}) and $0.9710$ (\texttt{xhigh}).
+\end{table}
+
+\paragraph{Multi-Backbone Nested Calibration, Short-Horizon Archives, and Per-Block Long-Horizon Tables.}
+Tables~\ref{tab:nested-appendix}, \ref{tab:short-real-appendix}, and \ref{tab:long-per-block-appendix} provide complete horizontal breakdowns complementing Tables~\ref{tab:probes-and-ablation} and~\ref{tab:long-real-science}.
+
+\begin{table}[!htbp]
+\centering
+\caption{\textbf{Selected Multi-Backbone Zero-LLM-Call Nested Calibration (\texttt{Sol} $N=24$, \texttt{Terra} $N=16$, \texttt{Luna} $N=16$).}}
+\label{tab:nested-appendix}
+\resizebox{\textwidth}{!}{%
+\renewcommand{\arraystretch}{1.08}
+\begin{tabular}{@{}llccccc@{}}
+\toprule
+\textbf{Backbone ($N$)} & \textbf{Method} & \textbf{Valid $n\!=\!4$} $\uparrow$ & \textbf{Valid $n\!=\!8$} $\uparrow$ & \textbf{Valid $n\!=\!16$} $\uparrow$ & \textbf{Adv.\ $n\!=\!8$} $\uparrow$ & \textbf{Adv.\ $n\!=\!16$} $\uparrow$ \\
+\midrule
+\multirow{4}{*}{\texttt{GPT-6.2-Sol} ($N=24$)}
+ & \textbf{Hegel (Horiz.)} & \textbf{0.1371} & \textbf{0.2066} & 0.4697 & 0.5431 & \textbf{0.9698} \\
+ & Flat Archive & 0.0017 & 0.1226 & \textbf{0.7930} & 0.0468 & 0.8847 \\
+ & Bare Prefix & 0.0992 & 0.1001 & 0.5414 & 0.3185 & 0.9275 \\
+ & Offline Batch (ref.) & 0.0000 & 0.0482 & 0.2669 & \textbf{0.6005} & 0.9357 \\
+\midrule
+\multirow{3}{*}{\texttt{GPT-6.1-Terra} ($N=16$)}
+ & \textbf{Hegel (Horiz.)} & \textbf{0.1048} & \textbf{0.2313} & 0.8321 & \textbf{0.2390} & \textbf{0.9113} \\
+ & Flat Archive & 0.0000 & 0.0257 & \textbf{0.8874} & 0.0000 & 0.6325 \\
+ & Bare Prefix & 0.0022 & 0.1076 & 0.8648 & 0.0586 & 0.6655 \\
+\midrule
+\multirow{3}{*}{\texttt{GPT-6-Luna} ($N=16$)}
+ & \textbf{Hegel (Horiz.)} & \textbf{0.0687} & \textbf{0.2706} & \textbf{0.8684} & 0.0624 & \textbf{0.9448} \\
+ & Flat Archive & 0.0467 & 0.1518 & 0.7711 & 0.0000 & 0.5825 \\
+ & Bare Prefix & 0.0000 & 0.1505 & 0.8573 & \textbf{0.0734} & 0.8399 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\begin{table}[!htbp]
+\centering
+\caption{\textbf{Short-Horizon Passive Real-World Validation Per-Archive Breakdown (\texttt{GPT-6.2-Sol (high)}, 32 Live Runs, Unmodified Horizontal Engine).} Per-archive means across two split/ordering variants (terminal physical RMSE in $\log(1{+}R_r)$ for TU~Delft, dB for NASA, ppm for NOAA, and fixed rescaled instrument units for NIST; Calls report mean calls/stream per archive and totals in the All-8/Clean-7 rows). Clean-case ($N=7$) omits NASA Airfoil variant~1 where Hegel logged 3 $\log(1{+}\xi)$ domain errors (resolved in long-horizon singular-primitive guards); All-8 scores its 2 failed terminal probes at zero ($0.8534$).}
+\label{tab:short-real-appendix}
+\footnotesize
+\setlength{\tabcolsep}{3.0pt}
+\renewcommand{\arraystretch}{1.12}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llccccccc@{}}
+\toprule
+\textbf{Archive} & \textbf{Method} & \shortstack{\textbf{Term.}\\\textbf{$U$} $\uparrow$} & \shortstack{\textbf{Phys.}\\\textbf{RMSE} $\downarrow$} & \shortstack{\textbf{Pooled}\\\textbf{$R^2$} $\uparrow$} & \shortstack{\textbf{Retro.}\\\textbf{$U$} $\uparrow$} & \shortstack{\textbf{Max}\\\textbf{Forg.} $\downarrow$} & \shortstack{\textbf{0-Call}\\\textbf{Clos.} $\uparrow$} & \textbf{Calls} \\
+\midrule
+\multirow{4}{*}{\shortstack[l]{TU~Delft Yachts\\(1D, 22 hulls, $n=2$)}}
+ & \textbf{Hegel (Horiz.)} & \textbf{0.9436} & \textbf{0.0451} & \textbf{0.9952} & \textbf{0.8028} & \textbf{0.0000} & 30.6\% & 12.5 \\
+ & Flat Archive & 0.8734 & 0.1014 & 0.9646 & 0.3510 & \textbf{0.0000} & 8.3\% & 16.5 \\
+ & Bare Prefix & 0.8862 & 0.0689 & 0.9907 & 0.7171 & 0.0104 & \textbf{55.6\%} & \textbf{8.0} \\
+ & Local Only & 0.9112 & 0.0827 & 0.9628 & 0.5906 & \textbf{0.0000} & 8.3\% & 16.5 \\
+\midrule
+\multirow{4}{*}{\shortstack[l]{NASA Airfoil\\(3D, 16 configs)}}
+ & \textbf{Hegel (Horiz., $n=1$)}$^\dagger$ & 0.9283 & 2.867\,dB & 0.6731 & 0.8518 & \textbf{0.0000} & 25.0\% & 12.0 \\
+ & Flat Archive ($n=2$) & 0.9339 & 2.645\,dB & 0.6093 & 0.8437 & \textbf{0.0000} & 18.8\% & 13.0 \\
+ & Bare Prefix ($n=2$) & \textbf{0.9414} & \textbf{2.345\,dB} & \textbf{0.7927} & \textbf{0.8810} & 0.0264 & \textbf{68.8\%} & \textbf{5.0} \\
+ & Local Only ($n=2$) & 0.8865 & 6.522\,dB & $-11.68$ & 0.5969 & \textbf{0.0000} & 9.4\% & 14.5 \\
+\midrule
+\multirow{4}{*}{\shortstack[l]{NOAA $\mathrm{CO}_2$\\(2D, 12 stns, $n=2$)}}
+ & \textbf{Hegel (Horiz.)} & 0.9371 & 1.762\,ppm & 0.9866 & 0.7550 & \textbf{0.0000} & 31.2\% & 11.0 \\
+ & Flat Archive & 0.9279 & 2.018\,ppm & 0.9787 & 0.7245 & \textbf{0.0000} & 21.9\% & 12.5 \\
+ & Bare Prefix & \textbf{0.9561} & \textbf{1.230\,ppm} & \textbf{0.9976} & \textbf{0.9443} & 0.0356 & \textbf{62.5\%} & \textbf{6.0} \\
+ & Local Only & 0.8753 & 3.493\,ppm & 0.9590 & 0.6483 & \textbf{0.0000} & 21.9\% & 12.5 \\
+\midrule
+\multirow{4}{*}{\shortstack[l]{NIST StRD Lab\\(1D/2D, 8 instr., $n=2$)}}
+ & \textbf{Hegel (Horiz.)} & 0.9672 & 0.0714 & 0.9923 & --- & 0.0321 & \textbf{39.3\%} & \textbf{8.5} \\
+ & Flat Archive & \textbf{0.9715} & \textbf{0.0638} & 0.9926 & --- & \textbf{0.0000} & \textbf{39.3\%} & \textbf{8.5} \\
+ & Bare Prefix & 0.9703 & 0.0718 & 0.9888 & --- & 0.0237 & \textbf{39.3\%} & \textbf{8.5} \\
+ & Local Only & 0.9687 & 0.0678 & \textbf{0.9928} & --- & \textbf{0.0000} & \textbf{39.3\%} & \textbf{8.5} \\
+\midrule
+\multirow{4}{*}{\shortstack[l]{\textbf{All-8 Overall}\\(failure-inclusive)}}
+ & \textbf{Hegel (Horiz.)} & 0.9347 & --- & --- & --- & 0.0080 & 30.0\% & 90 tot. \\
+ & Flat Archive & 0.9267 & --- & --- & --- & \textbf{0.0000} & 22.1\% & 101 tot. \\
+ & Bare Prefix & \textbf{0.9385} & --- & --- & --- & 0.0240 & \textbf{56.5\%} & \textbf{55 tot.} \\
+ & Local Only & 0.9104 & --- & --- & --- & \textbf{0.0000} & 19.7\% & 104 tot. \\
+\midrule
+\multirow{4}{*}{\shortstack[l]{\textbf{Clean-Case}\\($N=7$ streams)}}
+ & \textbf{Hegel (Horiz.)} & \textbf{0.9463} & --- & 0.9459 & --- & 0.0092 & 32.5\% & 76 tot. \\
+ & Flat Archive & 0.9251 & --- & 0.9183 & --- & \textbf{0.0000} & 22.5\% & 88 tot. \\
+ & Bare Prefix & 0.9374 & --- & \textbf{0.9651} & --- & 0.0237 & \textbf{54.8\%} & \textbf{50 tot.} \\
+ & Local Only & 0.9092 & --- & $-2.546$ & --- & \textbf{0.0000} & 21.6\% & 89 tot. \\
+\bottomrule
+\end{tabular}%
+}
+\par\smallskip\raggedright\footnotesize
+$^\dagger$ Matched variant-0 ($n=1$) Airfoil comparators: \emph{Flat Archive} $0.9304$ ($2.784$\,dB, $R^2=0.5566$), \emph{Bare Prefix} $0.9365$ ($2.539$\,dB, $R^2=0.8013$), \emph{Local Only} $0.8544$ ($9.791$\,dB, $R^2=-23.652$).
+\end{table}
+
+\begin{table}[!htbp]
+\centering
+\caption{\textbf{Complete Per-Block Long-Horizon Multi-Family Real-World Replication (48 Paired Runs, $T=48$--$56$).} Each stacked cell lists \textbf{Top:} Online / Terminal Utility; \textbf{Bottom:} Per-Stream Pooled $R^2$ / API-Weighted Token Cost $C_{\mathrm{tok}}$ (millions, $w_{\mathrm{out}}=4$).}
+\label{tab:long-per-block-appendix}
+\footnotesize
+\setlength{\tabcolsep}{4.5pt}
+\renewcommand{\arraystretch}{1.24}
+\begin{tabular}{@{}llcccc@{}}
+\toprule
+\textbf{Backend} & \textbf{Suite--Variant Block} & \textbf{Hegel (Horiz.)} & \textbf{Flat Archive} & \textbf{Bare Prefix} & \textbf{Local Only} \\
+\midrule
+\multirow{6}{*}{\texttt{GPT-6.2-Sol}}
+ & NOAA 4-Gas ($v=0$) & \shortstack{$0.9588 / 0.9402$\\$0.9737 / \mathbf{0.886}$} & \shortstack{$\mathbf{0.9724} / 0.9499$\\$0.9699 / 1.131$} & \shortstack{$0.9635 / \mathbf{0.9660}$\\$\mathbf{0.9947} / 1.383$} & \shortstack{$0.9608 / 0.9336$\\$0.9565 / 1.103$} \\
+\addlinespace[2pt]
+ & NOAA 4-Gas ($v=1$) & \shortstack{$\mathbf{0.9627} / 0.9416$\\$0.9595 / \mathbf{0.785}$} & \shortstack{$0.9273 / 0.9518$\\$0.9735 / 1.209$} & \shortstack{$0.9475 / \mathbf{0.9683}$\\$\mathbf{0.9934} / 0.822$} & \shortstack{$0.9614 / 0.9382$\\$0.9653 / 1.063$} \\
+\addlinespace[2pt]
+ & C-MAPSS Fleet ($v=0$) & \shortstack{$\mathbf{0.9412} / \mathbf{0.8980}$\\$\mathbf{0.8948} / \mathbf{0.749}$} & \shortstack{$0.9393 / 0.8898$\\$0.8780 / 0.889$} & \shortstack{$0.9375 / 0.8905$\\$0.2011 / 1.305$} & \shortstack{$0.8961 / 0.8557$\\$0.8717 / 0.972$} \\
+\addlinespace[2pt]
+ & C-MAPSS Fleet ($v=1$) & \shortstack{$\mathbf{0.9400} / 0.9098$\\$0.9347 / \mathbf{0.720}$} & \shortstack{$0.9398 / 0.9018$\\$0.9019 / 0.906$} & \shortstack{$0.9353 / \mathbf{0.9386}$\\$\mathbf{0.9864} / 0.911$} & \shortstack{$0.8945 / 0.8641$\\$0.7965 / 1.023$} \\
+\addlinespace[2pt]
+ & Multi-Physics ($v=0$) & \shortstack{$\mathbf{0.9607} / 0.9131$\\$0.9656 / 1.476$} & \shortstack{$0.9483 / 0.9019$\\$0.9636 / \mathbf{1.322}$} & \shortstack{$0.9326 / \mathbf{0.9554}$\\$\mathbf{0.9793} / 1.491$} & \shortstack{$0.9553 / 0.9286$\\$0.9673 / 1.690$} \\
+\addlinespace[2pt]
+ & Multi-Physics ($v=1$) & \shortstack{$0.9616 / 0.9191$\\$0.1571 / 1.576$} & \shortstack{$\mathbf{0.9624} / 0.9081$\\$0.9650 / 1.711$} & \shortstack{$0.9578 / \mathbf{0.9536}$\\$\mathbf{0.9697} / 1.867$} & \shortstack{$0.9551 / 0.9295$\\$0.9613 / \mathbf{1.568}$} \\
+\midrule
+\multirow{6}{*}{\texttt{GPT-6.1-Terra}}
+ & NOAA 4-Gas ($v=0$) & \shortstack{$0.9605 / 0.9383$\\$0.9700 / \mathbf{0.321}$} & \shortstack{$\mathbf{0.9729} / \mathbf{0.9635}$\\$\mathbf{0.9904} / 0.861$} & \shortstack{$0.9685 / 0.9566$\\$0.9866 / 0.849$} & \shortstack{$0.9538 / 0.9232$\\$0.9455 / 0.463$} \\
+\addlinespace[2pt]
+ & NOAA 4-Gas ($v=1$) & \shortstack{$0.9616 / 0.9441$\\$0.9607 / \mathbf{0.329}$} & \shortstack{$\mathbf{0.9676} / 0.9543$\\$0.9797 / 0.853$} & \shortstack{$0.9448 / \mathbf{0.9548}$\\$\mathbf{0.9801} / 0.794$} & \shortstack{$0.9596 / 0.9299$\\$0.9520 / 0.471$} \\
+\addlinespace[2pt]
+ & C-MAPSS Fleet ($v=0$) & \shortstack{$0.9385 / 0.8888$\\$0.8847 / \mathbf{0.421}$} & \shortstack{$\mathbf{0.9393} / 0.8905$\\$0.8774 / 0.683$} & \shortstack{$0.9281 / 0.8594$\\$-21{,}760 / 0.658$} & \shortstack{$0.9330 / \mathbf{0.8915}$\\$\mathbf{0.8969} / 0.423$} \\
+\addlinespace[2pt]
+ & C-MAPSS Fleet ($v=1$) & \shortstack{$0.9363 / 0.8644$\\$-2.463 / \mathbf{0.377}$} & \shortstack{$\mathbf{0.9398} / \mathbf{0.9012}$\\$\mathbf{0.9014} / 0.718$} & \shortstack{$0.8132 / 0.8260$\\$-4.489 / 0.648$} & \shortstack{$0.9071 / 0.8788$\\$0.8430 / 0.429$} \\
+\addlinespace[2pt]
+ & Multi-Physics ($v=0$) & \shortstack{$0.9456 / 0.9012$\\$0.9255 / \mathbf{0.618}$} & \shortstack{$\mathbf{0.9590} / 0.9177$\\$\mathbf{0.9656} / 1.299$} & \shortstack{$0.7926 / \mathbf{0.9227}$\\$0.9647 / 1.117$} & \shortstack{$0.9123 / 0.8783$\\$0.9447 / 0.630$} \\
+\addlinespace[2pt]
+ & Multi-Physics ($v=1$) & \shortstack{$0.9543 / \mathbf{0.9245}$\\$\mathbf{0.9754} / \mathbf{0.547}$} & \shortstack{$\mathbf{0.9590} / 0.9237$\\$0.9501 / 1.135$} & \shortstack{$0.4872 / 0.7175$\\$0.9337 / 1.126$} & \shortstack{$0.9508 / 0.9141$\\$0.9659 / 0.590$} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\FloatBarrier
+% ============================================================================
+\section{Vertical Analytical Sweeps and Unannounced-Fault Supplementary Tables}
+\label{app:vertical-tables}
+% ============================================================================
+
+Tables~\ref{tab:thm1-online-appendix}, \ref{tab:thm2-full-appendix}, and \ref{tab:unannounced-appendix} report the complete cell-level results underlying Section~\ref{sec:frontier-results} and Section~\ref{sec:live-shared}.
+
+\begin{table}[!htbp]
+\centering
+\caption{\textbf{Theorem~\ref{thm:calib-boundary} Equal-Budget Crossed Calibration Sweep (36 Paired Streams/Ratio, $T=24$).} Fixed-design GLS variance ratios match $3r^2$ to machine precision; online $\Delta J_{\mathrm{net}}/T$ reports two-sided 95\% paired $t$-CIs against \emph{Local Flat} (positive mean at $5/5$ ratios, every CI spanning zero) and unadjusted one-sided paired $t$-test $p$-values against \emph{Passive Flat/Horizontal} ($36/36$ wins at every ratio).}
+\label{tab:thm1-online-appendix}
+\footnotesize
+\setlength{\tabcolsep}{3.8pt}
+\renewcommand{\arraystretch}{1.12}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}cccccc@{}}
+\toprule
+\textbf{$r = s_T/s_X$} & \textbf{GLS Ratio ($3r^2$)} & \textbf{Crossed / Local MSE} & \textbf{Off-Cell Pairs} & \textbf{vs.\ Local Flat $\Delta J_{\mathrm{net}}/T$ [95\% CI]} & \textbf{vs.\ Passive $\Delta J_{\mathrm{net}}/T$ ($p$)} \\
+\midrule
+1.00 & 3.0000 & 0.02449 / 0.01099 & 40 & $+0.00139$ $[-0.00199, +0.00476]$ & $+0.10095$ ($3.67\times 10^{-11}$) \\
+0.75 & 1.6875 & 0.02449 / 0.01954 & 40 & $+0.00100$ $[-0.00283, +0.00483]$ & $+0.10044$ ($3.90\times 10^{-11}$) \\
+0.58 & 1.0092 & 0.02449 / 0.03267 & 47 & $+0.00185$ $[-0.00214, +0.00583]$ & $+0.10199$ ($1.89\times 10^{-11}$) \\
+0.50 & 0.7500 & 0.02449 / 0.04396 & 66 & $+0.00036$ $[-0.00335, +0.00408]$ & $+0.10063$ ($3.22\times 10^{-11}$) \\
+0.25 & 0.1875 & 0.02449 / 0.17584 & 67 & $+0.00086$ $[-0.00269, +0.00440]$ & $+0.10056$ ($3.35\times 10^{-11}$) \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\begin{table}[!htbp]
+\centering
+\caption{\textbf{Theorem~\ref{thm:renewal-frontier} Complete 21-Cell Overlapping-Dependency Verification Frontier ($M \in \{16, 32, 64\}$, $b \in \{4, \dots, \infty\}$, 24 Paired Streams/Size, $T=36$).} Paired per-round $\Delta J_{\mathrm{net}}$ [95\% CI] subtracts \emph{Coarse Flat} from \emph{Hegel 2D (Margin Renewal)}; work columns pair \emph{Hegel 2D} / \emph{Coarse Flat}. Post-hoc \emph{Flat FIFO (Unsigned Margin)} leads \emph{Hegel 2D} on mean payoff in $8/12$ intermediate cells (1 tie), and \emph{Flat FIFO (Exact Signed Quadratic)} leads in $12/12$ intermediate cells.}
+\label{tab:thm2-full-appendix}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\renewcommand{\arraystretch}{1.08}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}rrcccccc@{}}
+\toprule
+\textbf{$M$} & \textbf{$b$} & \textbf{vs.\ Coarse $\Delta U / \Delta K$} & \textbf{vs.\ Coarse $\Delta J_{\mathrm{net}}$ [95\% CI]} & \textbf{Renewals / Checks} & \textbf{Rebuilds (H/C)} & \textbf{Ops (H/C)} & \textbf{CPU s (H/C)} \\
+\midrule
+16 & 4 & $+0.8509 / -0.0356$ & $+0.8865$ $[0.7684, 1.0047]$ & 1,379 / 1,489 & 94 / 864 & 1,865 / 3,456 & 0.078 / 0.015 \\
+16 & 8 & $+1.2538 / -0.0673$ & $+1.3210$ $[1.2185, 1.4236]$ & 2,554 / 2,834 & 275 / 1,728 & 3,934 / 6,912 & 0.096 / 0.019 \\
+16 & 12 & $+0.4745 / -0.1008$ & $+0.5752$ $[0.5226, 0.6279]$ & 2,575 / 2,874 & 299 / 2,476 & 4,070 / 9,904 & 0.098 / 0.024 \\
+16 & 16 & $+0.2031 / -0.1114$ & $+0.3146$ $[0.2857, 0.3435]$ & 2,576 / 2,878 & 302 / 2,709 & 4,086 / 10,836 & 0.104 / 0.027 \\
+16 & 24 & $+0.0703 / -0.1170$ & $+0.1873$ $[0.1751, 0.1995]$ & 2,578 / 2,880 & 302 / 2,830 & 4,088 / 11,320 & 0.106 / 0.029 \\
+16 & 32 & $+0.0000 / -0.1194$ & $+0.1194$ $[0.1170, 0.1217]$ & 2,578 / 2,880 & 302 / 2,880 & 4,088 / 11,520 & 0.103 / 0.030 \\
+16 & $\infty$ & $+0.0000 / -0.1194$ & $+0.1194$ $[0.1170, 0.1217]$ & 2,578 / 2,880 & 302 / 2,880 & 4,088 / 11,520 & 0.098 / 0.027 \\
+\midrule
+32 & 4 & $+0.9318 / -0.0351$ & $+0.9669$ $[0.8016, 1.1322]$ & 1,551 / 1,705 & 105 / 864 & 2,125 / 3,456 & 0.152 / 0.028 \\
+32 & 8 & $+1.7246 / -0.0504$ & $+1.7750$ $[1.6010, 1.9491]$ & 3,016 / 3,371 & 639 / 1,728 & 5,927 / 6,912 & 0.183 / 0.032 \\
+32 & 12 & $+2.6122 / -0.0755$ & $+2.6877$ $[2.4902, 2.8852]$ & 4,323 / 4,822 & 962 / 2,592 & 8,670 / 10,368 & 0.210 / 0.036 \\
+32 & 16 & $+2.4194 / -0.1323$ & $+2.5517$ $[2.4070, 2.6964]$ & 5,098 / 5,698 & 598 / 3,456 & 8,090 / 13,824 & 0.186 / 0.041 \\
+32 & 24 & $+0.9800 / -0.2015$ & $+1.1815$ $[1.1174, 1.2457]$ & 5,129 / 5,745 & 616 / 4,968 & 8,209 / 19,872 & 0.193 / 0.048 \\
+32 & 32 & $+0.4138 / -0.2246$ & $+0.6383$ $[0.5978, 0.6789]$ & 5,134 / 5,756 & 622 / 5,473 & 8,244 / 21,892 & 0.182 / 0.051 \\
+32 & $\infty$ & $+0.0000 / -0.2378$ & $+0.2378$ $[0.2328, 0.2428]$ & 5,137 / 5,760 & 623 / 5,760 & 8,252 / 23,040 & 0.196 / 0.051 \\
+\midrule
+64 & 4 & $+1.1336 / -0.0352$ & $+1.1688$ $[1.0004, 1.3371]$ & 1,652 / 1,827 & 104 / 864 & 2,243 / 3,456 & 0.268 / 0.046 \\
+64 & 8 & $+2.0370 / -0.0544$ & $+2.0914$ $[1.8347, 2.3481]$ & 3,415 / 3,824 & 553 / 1,728 & 6,036 / 6,912 & 0.261 / 0.049 \\
+64 & 12 & $+2.9914 / -0.0762$ & $+3.0675$ $[2.8623, 3.2727]$ & 4,883 / 5,479 & 947 / 2,592 & 9,267 / 10,368 & 0.248 / 0.047 \\
+64 & 16 & $+3.5799 / -0.0945$ & $+3.6744$ $[3.4691, 3.8797]$ & 6,140 / 6,899 & 1,415 / 3,456 & 12,559 / 13,824 & 0.254 / 0.046 \\
+64 & 24 & $+5.0698 / -0.1485$ & $+5.2183$ $[4.9659, 5.4707]$ & 8,643 / 9,709 & 1,976 / 5,184 & 17,613 / 20,736 & 0.274 / 0.050 \\
+64 & 32 & $+4.6328 / -0.2627$ & $+4.8955$ $[4.6986, 5.0923]$ & 10,155 / 11,403 & 1,238 / 6,912 & 16,355 / 27,648 & 0.251 / 0.056 \\
+64 & $\infty$ & $+0.0000 / -0.4737$ & $+0.4737$ $[0.4677, 0.4797]$ & 10,232 / 11,520 & 1,288 / 11,520 & 16,672 / 46,080 & 0.245 / 0.072 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\begin{table}[!htbp]
+\centering
+\caption{\textbf{Zero-LLM Coupled Unannounced-Fault Selective Repair Benchmark (72 Hidden Cases $= 24$ Roots $\times$ $3$ Fault Regimes, Restricted Verification Budget) and 300-Root Clean Generalization Cohorts.} Includes two post-hoc zero-call controls: \emph{Matched-Early $M_4$} (granting threshold $M_4$ the identical pre-action envelope opportunity as EVSI) and \emph{Matched Flat-EVSI} (incremental flat table with the identical mechanism monitor). Across generous and restricted verification, incremental and graph controllers incur $0$ fail-closed rounds while raw full-history scans fail closed up to $1{,}938$ times.}
+\label{tab:unannounced-appendix}
+\footnotesize
+\setlength{\tabcolsep}{3.4pt}
+\renewcommand{\arraystretch}{1.12}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+\textbf{Controller (72 Hidden Cases $= 24 \times 3$)} & \textbf{$U$ / $K$} & \textbf{$J_{\mathrm{net}}$ $\uparrow$} & \textbf{Det.\ $/72$} & \textbf{Cond.\ Lag / RMT} & \textbf{Succ.\ \% / Recur.} & \textbf{Ret.\ / Collat.} & \textbf{Ops} \\
+\midrule
+Unmonitored ($M_0$) & 2007.63 / 185.28 & 1822.35 & 0 & --- / 18.46 & 0.0\% / --- & 100\% / 0.0\% & 3,060 \\
+Diagnose-Only ($M_1$) & 2002.18 / 202.38 & 1799.80 & 68 & 4.56 / 4.76 & 0.0\% / 0.0\% & 100\% / 0.0\% & 3,058 \\
+Invalidate-Only ($M_2$) & 2129.20 / 190.59 & 1938.61 & 68 & 4.56 / 4.76 & 0.0\% / 0.0\% & 100\% / 0.0\% & 3,227 \\
+Full-Reset ($M_3$) & 2136.47 / 214.89 & 1921.58 & 68 & 4.56 / 4.76 & 86.1\% / 1.47\% & \textbf{0.0\%} / \textbf{81.9\%} & 3,978 \\
+Local Flat & 2132.03 / 191.70 & 1940.33 & 68 & 4.79 / 4.99 & 87.5\% / 1.47\% & 100\% / 0.0\% & 3,122 \\
+Crossed Flat (incremental) & 2138.38 / 196.11 & 1942.27 & \textbf{68} & 4.56 / 4.76 & 87.5\% / 1.47\% & 100\% / 0.0\% & 3,153 \\
+Targeted Repair ($M_4$, graph) & 2138.38 / 196.11 & 1942.27 & \textbf{68} & 4.56 / 4.76 & 87.5\% / 1.47\% & 100\% / 0.0\% & 3,272 \\
+\textbf{Hegel 2D (EVSI Selective Repair)} & \textbf{2151.08} / 197.64 & \textbf{1953.44} & 67 & \textbf{4.09 / 4.40} & 90.3\% / \textbf{0.00\%} & \textbf{100\% / 0.0\%} & 3,273 \\
+Raw Scan Crossed (restricted cap) & 2109.13 / 308.97 & 1800.16 & 16 & 6.81 / 15.90 & 22.2\% / 0.00\% & 100\% / 0.0\% & 36,456 \\
+\midrule
+Post-Hoc Matched-Early $M_4$ & 2149.18 / 196.11 & 1953.07 & \textbf{68} & 4.25 / 4.47 & \textbf{91.7\%} / \textbf{0.00\%} & 100\% / 0.0\% & 3,272 \\
+Post-Hoc Matched Flat-EVSI & \textbf{2151.08} / 197.64 & \textbf{1953.44} & 67 & \textbf{4.09 / 4.40} & 90.3\% / \textbf{0.00\%} & 100\% / 0.0\% & \textbf{3,154} \\
+\bottomrule
+\end{tabular}%
+}
+\par\smallskip\raggedright\footnotesize
+\textbf{Post-hoc matched-timing contrast (24 underlying roots):} Granting $M_4$ the identical pre-action envelope check recovers $96.69\%$ of EVSI's original payoff advantage ($1942.2733 \to 1953.0733$ vs.\ $1953.4433$); the residual EVSI contrast is $\Delta J_{\mathrm{net}}/T = +0.0002344$ (paired 24-root 95\% $t$-CI $[-0.003520, +0.003989]$; $\Delta J_{\mathrm{net}} = +0.0051$, CI $[-0.1410, +0.1513]$), and \emph{Matched Flat-EVSI} matches EVSI on $72/72$ cases using $3{,}154$ vs.\ $3{,}273$ ops. \textbf{300-Root Clean-Calibration Cohorts ($T=36$, restricted cap):} Archived cohort: \emph{Hegel 2D (EVSI)} $0/300$ false installations (95\% Clopper--Pearson upper $0.994\%$, $172/300$ streams flagged by preliminary alarms) vs.\ $1/300$ ($0.33\%$, upper $1.57\%$) for both threshold $M_4$ and \emph{Matched-Early $M_4$} ($103/300$ alarms). Independent-seed audit cohort: \emph{Hegel 2D (EVSI)} $1/300$ vs.\ $0/300$ for both threshold $M_4$ and \emph{Matched-Early $M_4$}.
+\end{table}
+
+\FloatBarrier
+% ============================================================================
+\section{Live LLM Contract Qualification: Accounting, Gate Dispositions, Certification, and Sensitivities}
+\label{app:live-qual}
+% ============================================================================
+
+\paragraph{Canonical Frozen Gate Dispositions and Cumulative Live Call Accounting.}
+The frozen machine-readable qualification gate ledger records: \textbf{Gate~1 engineering: PASS}; \textbf{Gate~2 integrity: PASS}; \textbf{Gate~2 scientific qualification: NOT MET} (hidden detection $13/18$ \texttt{Sol} and $12/18$ \texttt{Astra} vs.\ $\ge 15/18$; \texttt{Sol} conclusive attribution $15/16 = 93.75\%$ vs.\ $\ge 95\%$; \texttt{Sol} primary clean repair $1/6$ vs.\ $0/6$); \textbf{Gate~3 integrity: PASS}; \textbf{Gate~3 flagship scaling: NOT MET} (clean \texttt{Sol} $+0.00092$/round vs.\ $+0.005$/round); and \textbf{108-root scaling: NO-GO} ($0$ additional live calls). Live qualification operated under a hard pre-dispatch reservation ledger with $528$ active ceiling: $144$ shared-proposal calls ($72$ \texttt{GPT-6.2-Sol}, $72$ \texttt{GPT-6.2-Astra}; $144/144$ first-pass valid) plus $305$ independent end-to-end calls ($288$ initial + $17$ conditional live revisions; $280/305$ first-pass valid, $24$ provider capacity failures on \texttt{Astra} initial calls, $1$ fallback), totaling $449/528$ active qualification reservations ($425$ completed CLI turns, $37$ transport retries, $24$ incomplete-usage records, $0$ extra turns). Including $218$ archived historical pre-qualification development reservations ($2 + 72 + 144$), cumulative project reservations equal $667$, with $0$ live calls executed after code freeze. Model-identity auditing confirms $0$ CLI model-binding mismatches (receipts bind the requested CLI model while provider-returned model identifiers are unavailable).
+
+\paragraph{Trajectory Accounting, Conditional Certification Denominators, and Revision Semantics.}
+All $4{,}560$ archived qualification trajectories share $24$ underlying world roots ($3{,}600$ Track~A LLM shared-proposal replays $+$ $480$ Track~A numerical-control replays $+$ $96$ Track~B primary independently proposed trajectories $+$ $384$ Track~B conditional shadow trajectories). Across all $66{,}094$ dependent certified deployment events ($58{,}550$ Track~A including $3{,}960$ \emph{Public Ridge} numerical-control events $+$ $7{,}544$ Track~B), all $62{,}926$ in-interval decisions ($55{,}716 + 7{,}210$) agreed with true-gain re-decoding ($0/62{,}926$ disagreements; $0$ invalid; $0$ blocked current), while the remaining $3{,}168$ out-of-interval deployments ($2{,}834 + 334$) produced $578$ disagreements ($524 + 54$, $18.24\%$; overall incidence $578/66{,}094 = 0.875\%$). Across all $164$ prefix-matched single-diagnostic forced-acceptance replays ($15$ distinct worlds; $19$ primary declines on \texttt{Sol}, $18$ on \texttt{Astra}), every forced acquisition yielded $\Delta U = 0$, $\Delta K = +0.06$, $\Delta J_{\mathrm{net}} = -0.06$; however, $120/164$ ($30/37$ primary) occurred with zero remaining direct visits to the affected cell, and only $4$ primary events (all on World~21 at $t=29,30$) had remaining fault-affected exposure. Across eight worlds and both controllers ($6$ \emph{Hegel 2D}, $11$ \emph{Margin Flat}), all $17/17$ independent live revisions were installed ($11$ positive suffix-utility gains over the incumbent, $6$ ties, $0$ degradations; $+10.05$ total), while $0/17$ passed the source-contract inversion diagnostic---including $0/5$ proposals labeled \emph{Polarity Inversion}---and all four model--controller cells recorded $0/6$ exact policy recoveries on hidden policy shifts.
+
+\paragraph{Independent End-to-End Sensitivity Breakdowns.}
+On clean \texttt{Sol} ($0$ provider failures), negative paired $\Delta U$ relative to \emph{Margin Flat} occurred on four worlds (Worlds~06, 07, 10, 14, dominated by Worlds~07 and~10); on World~07, \emph{Margin Flat}'s revision suffix utility tied the incumbent at $5.25$. On \texttt{Astra} ($24/144$ provider availability failures---$23$ quota failures and $1$ timeout in recorded classifications: $9$ on \emph{Hegel 2D}, $15$ on \emph{Margin Flat}), Table~\ref{tab:astra-sens} summarizes all three availability sensitivity subsets alongside the headline all-24 estimate; because initial dispatch order was non-randomized across arms, none of these subsets identifies the failure-free treatment effect.
+
+\begin{table}[!htbp]
+\centering
+\caption{\textbf{Independent End-to-End \texttt{Astra} Availability Sensitivity Breakdown (15 Ops/Round Primary Fork).}}
+\label{tab:astra-sens}
+\footnotesize
+\setlength{\tabcolsep}{4.5pt}
+\renewcommand{\arraystretch}{1.12}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{\texttt{Astra} World Subset} & \textbf{$n$} & \textbf{Paired $\Delta J_{\mathrm{net}}$/world} & \textbf{95\% Paired $t$-CI} & \textbf{W / T / L} \\
+\midrule
+\textbf{All Worlds (Headline)} & \textbf{24} & \textbf{$-0.29444$} & $[-0.82341, +0.23452]$ & 9 / 3 / 12 \\
+Equal-Failure-Count Subset (incl.\ Worlds 05, 12 diff.\ masks) & 7 & $+0.08667$ & $[-0.41433, +0.58766]$ & 3 / 2 / 2 \\
+Identical Failed-Family Mask Subset & 5 & $+0.04533$ & $[-0.37149, +0.46216]$ & 2 / 2 / 1 \\
+Zero-Failure Both-Arms Subset & 4 & $+0.05667$ & $[-0.55838, +0.67171]$ & 2 / 1 / 1 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\FloatBarrier
+% ============================================================================
+\section{Real-Science Extrapolation Guard Per-Suite and \texttt{FD003} Unseen-Subset Tables}
+\label{app:real-guard}
+% ============================================================================
+
+Tables~\ref{tab:guard-suites-appendix} and~\ref{tab:fd003-subsets-appendix} disaggregate the 418-probe Real-Science Extrapolation Guard across all four underlying physical suites and report the two historically unseen C-MAPSS \texttt{FD003} subsets ($n=21$ online-unseen and $n=13$ completely disjoint from Suite~I-B C-MAPSS records).
+
+\begin{table}[!htbp]
+\centering
+\caption{\textbf{Real-Science Extrapolation Guard Disaggregated by Suite (418 Probes via Numerical Refits on 8 Frozen Splits; 0 LLM Calls).} Compares unguarded numerical refit ($G_0$), matched always-fallback, matched-blend selective guard ($25\%$ consensus), and high-consensus guarded graph ($G_1$, $75\%$ fallback; aggregate naive clipping $G_{\mathrm{clip}}$ appears in Table~\ref{tab:guard-results}). On the two historically catastrophic Part~I probes: Multi-Physics $v=1$ $d_{26}$ (historical $R^2=-150.45$; numerical refit $G_0$ $R^2=-16{,}106$) improves to NRMSE $1.775$ ($R^2=+0.151$) under matched-blend selective ($1.912$ / $+0.015$ under $G_1$); C-MAPSS $v=1$ $d_{28}$ (historical $R^2=-1{,}625.61$) already passes under numerical refit $G_0$ ($R^2=+0.186$), scores NRMSE $0.952$ ($R^2=+0.230$) under matched-blend selective, and becomes a composite failure ($1.120$ / $-0.064$) under $G_1$.}
+\label{tab:guard-suites-appendix}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\renewcommand{\arraystretch}{1.11}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llcccccc@{}}
+\toprule
+\textbf{Suite (Probes)} & \textbf{Arm} & \textbf{Direct \%} & \textbf{Mean NRMSE} & \textbf{$\mathrm{CVaR}_{90}$} & \textbf{Worst} & \textbf{Pooled $R^2$} & \textbf{Composites} \\
+\midrule
+\multirow{4}{*}{\shortstack[l]{C-MAPSS Fleet\\(144 probes)}}
+ & Unguarded Graph ($G_0$) & 100.0\% & 1.1445 & 5.0328 & 10.44 & 0.8733 & 32 \\
+ & Matched Always-Fallback & 0.0\% & \textbf{0.9991} & 3.8473 & 8.37 & 0.9215 & \textbf{31} \\
+ & Matched-Blend Selective & 47.2\% & 1.0125 & 3.8565 & 8.44 & 0.9204 & \textbf{31} \\
+ & Guarded Graph ($G_1$, 75\%) & 47.2\% & 1.0753 & \textbf{3.5545} & \textbf{8.06} & \textbf{0.9257} & 39$^\dagger$ \\
+\midrule
+\multirow{4}{*}{\shortstack[l]{Multi-Physics\\(162 probes)}}
+ & Unguarded Graph ($G_0$) & 100.0\% & 6.4514 & 55.7873 & 251.20 & $-117.05$ & 19 \\
+ & Matched Always-Fallback & 0.0\% & 1.1083 & 3.3888 & 5.66 & 0.9351 & 9 \\
+ & Matched-Blend Selective & 29.0\% & 0.9866 & 3.5518 & 5.66 & 0.9466 & 6 \\
+ & Guarded Graph ($G_1$, 75\%) & 29.0\% & \textbf{0.8580} & \textbf{2.3339} & \textbf{5.35} & \textbf{0.9583} & \textbf{4} \\
+\midrule
+\multirow{4}{*}{\shortstack[l]{TU~Delft Yachts\\(64 probes)}}
+ & Unguarded Graph ($G_0$) & 100.0\% & 1.0854 & 5.3024 & 8.17 & 0.9825 & 4 \\
+ & Matched Always-Fallback & 0.0\% & 0.8831 & 3.7821 & 7.29 & 0.9897 & 2 \\
+ & Matched-Blend Selective & 37.5\% & 0.8986 & 3.7787 & 7.29 & 0.9897 & 2 \\
+ & Guarded Graph ($G_1$, 75\%) & 37.5\% & \textbf{0.7296} & \textbf{2.1026} & \textbf{3.49} & \textbf{0.9958} & \textbf{0} \\
+\midrule
+\multirow{4}{*}{\shortstack[l]{NASA Airfoil\\(48 probes)}}
+ & Unguarded Graph ($G_0$) & 100.0\% & 20.4427 & 189.3331 & 359.78 & $-3{,}521.3$ & 8 \\
+ & Matched Always-Fallback & 0.0\% & 1.1403 & 2.2649 & 2.68 & 0.3701 & 14 \\
+ & Matched-Blend Selective & 43.8\% & 0.8933 & 2.2649 & 2.68 & 0.4715 & \textbf{7} \\
+ & Guarded Graph ($G_1$, 75\%) & 43.8\% & \textbf{0.8923} & \textbf{2.2173} & \textbf{2.65} & \textbf{0.4805} & \textbf{7} \\
+\bottomrule
+\end{tabular}%
+}
+\par\smallskip\raggedright\footnotesize
+$^\dagger$ On C-MAPSS, $G_1$ cuts $\mathrm{NRMSE}>5$ from $7$ to $2$ while raising $R^2<0$ from $30$ to $38$, entirely concentrated inside 80 low-spread probes whose target standard deviation falls below public tolerance ($26 \to 33$ composites). Cross-fitted fallback controls ($G_{1,\mathrm{crossfit}}$: mean $1.0236$, $\mathrm{CVaR}_{90}$ $3.6876$, $54$ composites) confirm similar directional separation against cross-fitted always-fallback ($1.1029$, $62$ composites).
+\end{table}
+
+\begin{table}[!htbp]
+\centering
+\caption{\textbf{Prospective C-MAPSS \texttt{FD003} Sensor Acquisition on Suite~I-B-Unseen Engine Subsets ($n=21$ Online-Unseen and $n=13$ Disjoint from Suite~I-B Records).} All 50 confirmation engines were held out from prospective fitting yet previously scored in the frozen real-science confirmation ledger; ``Suite~I-B-Disjoint'' refers specifically to Suite~I-B C-MAPSS records. Cached flat and graph adaptive policies produce identical outputs ($0.00000$ gap); fixed schedules emit posterior means while adaptive policies also apply guard shrinkage, and at tariff $0.030$ adaptive verification logs $376{,}965$ recorded operations vs.\ $50$ for \emph{Fixed-1} (excluded from $J_{\mathrm{net}}$).}
+\label{tab:fd003-subsets-appendix}
+\footnotesize
+\setlength{\tabcolsep}{3.6pt}
+\renewcommand{\arraystretch}{1.12}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llccccc@{}}
+\toprule
+\textbf{Subset} & \textbf{Tariff} & \textbf{Passive $J_{\mathrm{net}}$} & \textbf{Fixed-1 $J_{\mathrm{net}}$} & \textbf{Fixed-2 $J_{\mathrm{net}}$} & \textbf{Adaptive $J_{\mathrm{net}}$ (Reads/Paths)} & \textbf{$\Delta(\text{Adap.}-\text{Fixed-1})$ [95\% CI]} \\
+\midrule
+\multirow{4}{*}{\shortstack[l]{Online-Unseen\\($n=21$ engines)}}
+ & 0.005 & $-0.8189$ & $-0.6420$ & \textbf{$-0.5623$} & $-0.6201$ (3.48 / 15) & $+0.0219$ $[-0.0963, +0.1402]$ \\
+ & 0.015 & $-0.8189$ & $-0.6520$ & \textbf{$-0.5823$} & $-0.6236$ (1.95 / 5) & $+0.0284$ $[-0.0816, +0.1385]$ \\
+ & 0.030 & $-0.8189$ & $-0.6670$ & \textbf{$-0.6123$} & $-0.6511$ (1.05 / 2) & $+0.0159$ $[-0.0158, +0.0477]$ \\
+ & 0.060 & $-0.8189$ & $-0.6970$ & \textbf{$-0.6723$} & $-0.7106$ (0.67 / 2) & $-0.0136$ $[-0.0828, +0.0556]$ \\
+\midrule
+\multirow{4}{*}{\shortstack[l]{Suite~I-B-Disjoint\\($n=13$ engines)}}
+ & 0.005 & $-0.5168$ & $-0.4356$ & \textbf{$-0.4082$} & $-0.4311$ (3.31 / 9) & $+0.0045$ $[-0.1051, +0.1141]$ \\
+ & 0.015 & $-0.5168$ & $-0.4456$ & \textbf{$-0.4282$} & $-0.4561$ (1.85 / 4) & $-0.0105$ $[-0.1609, +0.1399]$ \\
+ & 0.030 & $-0.5168$ & $-0.4606$ & \textbf{$-0.4582$} & $-0.4606$ (1.00 / 1) & $+0.0000$ $[+0.0000, +0.0000]$ \\
+ & 0.060 & $-0.5168$ & \textbf{$-0.4906$} & $-0.5182$ & $-0.4963$ (0.62 / 2) & $-0.0058$ $[-0.0909, +0.0793]$ \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\FloatBarrier
+% ============================================================================
+\section{Unified Contract-Integrity Audit, Implementation Pathways, and MDL Weights}
+\label{app:integrity}
+% ============================================================================
+
+Every horizontal and vertical campaign passed automated contract verification before and after execution: optimizer parity on identical inputs/bounds, zero private-label leakage into public prompts, exact domain-ID permutation invariance, fault-injected Dynamic Revision Blanket verification ($311$ scheduled full-ledger parity checks across $2{,}459$ logged horizontal revisions with $0$ failures), rational pole screening, OS-level namespace isolation for external LLM proposers, deterministic SHA-256 checksum inventories, and complete private-archive reconciliation across all $4{,}560$ dependent live-qualification trajectories sharing $24$ world roots ($3{,}600$ shared-proposal LLM + $480$ shared numerical controls + $96$ independent primary + $384$ conditional shadow trajectories, all reconciled within $10^{-10}$ with $0$ recovery-flag discrepancies, $0$ CLI model-binding discrepancies with provider-returned model IDs unavailable, $0$ flagged contracts on the near-tie planner edge-case check, and $0/17$ false structural reversal credits). Table~\ref{tab:campaign-summary} tallies the entire unified experimental campaign.
+
+\begin{table}[!htbp]
+\centering
+\caption{\textbf{Unified Contract-Integrity Audit Across Suite~I (Horizontal) and Suite~II (Vertical).} Summarizes every live LLM and zero-LLM campaign reported in Sections~\ref{sec:results-horiz}--\ref{sec:results-vert}.}
+\label{tab:campaign-summary}
+\footnotesize
+\setlength{\tabcolsep}{3.4pt}
+\renewcommand{\arraystretch}{1.12}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llcccc@{}}
+\toprule
+\textbf{Suite / Campaign Role} & \textbf{Backbone / Setting} & \textbf{Scope} & \textbf{Runs / Replays} & \textbf{Calls} & \textbf{Audit} \\
+\midrule
+I-A. Controlled Tiers 1--2 & \texttt{Luna}, \texttt{Terra (high)} & $16{+}16$ worlds & 128 streams & 1,951 & Passed \\
+I-A. Primary + $2{\times}2$ Abl.\ + Self-Ref. & \texttt{GPT-6.2-Sol (high)} & $24{+}24$ worlds & 192 streams & 2,890 & Passed \\
+I-A. Flagship Confirmation & \texttt{GPT-6.2-Astra (ultra)} & 16 worlds & 64 streams & 776 & Passed \\
+I-A. Blanket Scaling Stress Test & Zero-LLM (8--256 ep) & 4 presets & 4 streams & 0 & Recorded \\
+I-B. Short Real-World Archives & \texttt{GPT-6.2-Sol (high)} & 8 streams & 32 streams & 350 & 31/32$^\star$ \\
+I-B. Frozen Combined Campaign & \texttt{Sol}, \texttt{Terra (high)} & 48 long + 10 aux.$^\dagger$ & 58 streams & 2,099 & Passed$^\dagger$ \\
+\midrule
+II-A. Real-Science Guard + \texttt{FD003} & Zero-LLM numerical & 418 pr.\ + 50 eng. & 15 + 7 arms & 0 & Passed \\
+II-B. Thm.~\ref{thm:calib-boundary} + Thm.~\ref{thm:renewal-frontier} + Unann. & Zero-LLM sweeps & 180 + 504 + 336 + 600$^\parallel$ & 1,836 runs$^\parallel$ & 0 & Passed \\
+II-C. Shared-Proposal Live Qual. & \texttt{Sol}, \texttt{Astra (low)} & 24 worlds & 4,080 repl.$^\ddagger$ & 144 & 144/144 \\
+II-C. Independent E2E Live Qual. & \texttt{Sol}, \texttt{Astra (low)} & 24 worlds & 96+384 repl.$^\ddagger$ & 305 & 24 fail. \\
+\midrule
+\textbf{Unified Total} & \textbf{Horizontal + Vertical} & --- & \textbf{474 + 4,560} & \textbf{8,515}$^\S$ & \textbf{Verified} \\
+\bottomrule
+\end{tabular}%
+}
+\par\smallskip\raggedright\footnotesize
+$^\star$ NASA Airfoil $v=1$ logged 3 $\log(1{+}\xi)$ domain errors (resolved in I-B frozen campaign). $^\dagger$ 48 primary paired long runs ($T=48$--$56$, $44.92\text{M}$ paired API-weighted tokens) + 2 long upgrade diagnostics + 8 short-archive checks ($T=14$--$18$), totaling $\approx 50.16\text{M}$ rounded weighted tokens ($50{,}156{,}343.4$ archived) and $100\%$ validated retention across $1{,}456$ instrumented episodes. $^\parallel$ Suite~II-B comprises $180$ Theorem~\ref{thm:calib-boundary} span streams, $21\times 24 = 504$ Theorem~\ref{thm:renewal-frontier} frontier replays, $336$ fork-budget unannounced/announced/clean fault runs ($2$ budgets $\times$ $168$ runs), $600$ clean-generalization streams ($300$ archived + $300$ independent audit), and $216$ ancillary nine-cell comparator runs ($108$ generous + $108$ restricted). $^\ddagger$ Dependent replays sharing $24$ balanced world roots ($3{,}600$ Track~A LLM + $480$ Track~A numerical + $96$ Track~B primary + $384$ Track~B conditional shadow); across $66{,}094$ certified deployments (including $3{,}960$ numerical-control events), $0/62{,}926$ in-interval disagreements and $578/3{,}168$ out-of-interval disagreements ($0$ invalid, $0$ leaks; all non-timing fields reconciled within $10^{-10}$). $^\S$ Excludes $218$ archived pre-qualification vertical development calls ($667$ cumulative vertical reservations) and $256$ prior-protocol legacy horizontal streams ($2{,}922$ calls; Table~\ref{tab:u3-appendix}).
+\end{table}
+
+\subsection*{Implementation Pathways, Numerical Qualifications, and Bit-Calibrated MDL Weights}
+\label{app:impl-notes}
+
+{\small
+To ensure complete reproducibility of Equations~\eqref{eq:dedup}--\eqref{eq:thm-breakeven} and Propositions~\ref{prop:schur}--\ref{prop:passive-reduction}, we record seven operational implementation qualifications:
+\begin{enumerate}[leftmargin=1.5em,itemsep=1pt,topsep=2pt]
+  \item \textbf{Live MAP Prior Pathways and Baseline Precision Carrying (Eqs.~\ref{eq:dedup}--\ref{eq:map-pool}):} All online agents call the same canonical NumPy/SciPy regularized nonlinear least-squares optimizer. Along Hegel's executed pathways, partial pooling uses fixed donor-centered precision, nested calibration uses fixed-strength priors, and direct concept updates warm-start from shared parameters. By contrast, \emph{Flat Archive} can carry a local Gauss--Newton Schur-marginalized precision approximation $I_{\theta}^{\mathrm{post}} = I_{\theta \mid \eta}^{\mathrm{data}} + R_C^\top R_C = U\Lambda U^\top$, $R_{C'} = \Lambda_+^{1/2} U^\top$ (clamping eigenvalues $\le 10^{-9}$ to zero).
+  \item \textbf{Bit-Calibrated MDL Weights (Eq.~\ref{eq:mdl}, Table~\ref{tab:mdl-weights}):} Table~\ref{tab:mdl-weights} summarizes the principal structural bit weights and ordered penalty rules ($q=0.20$ default; non-identity affine gauge checks apply tolerance $10^{-9}$, referenced archived concepts carry active complexity weights, and implementation-defined literal/fallback charges live in the frozen codebase). Structural promotions emit conservative-extension certificates checking $100\%$ historical preservation, anti-bloat, and strict MDL decrease on \emph{Collapse}.
+  \item \textbf{Schur Screening Truncation (Prop.~\ref{prop:schur}):} The numerical analyzer computes $[I_{\mathrm{data}}]_{-j,-j}^{+}$ with relative singular-value cutoff $10^{-8}$ on the Fisher submatrix; extreme ill-conditioned collinearities falling below that cutoff can pass numerically even though exact algebra rejects them.
+  \item \textbf{Blanket Execution vs.\ Bookkeeping (Prop.~\ref{prop:blanket}):} Cached $L_{\mathrm{NLL}}$ reuse agrees identically with full recomputation on decoupled cuts ($\delta_w = 0$); the live candidate verifier conservatively re-checks all affected executable dependencies while logging perturbation certificates.
+  \item \textbf{Policy $\pi_t$ and Long-Horizon Serialization:} Each operator head in $\pi_t$ combines $L_2$-anchored logistic IRLS ($\hat{p}_a$), ridge regression ($\hat{r}_a$), and quasi-Poisson IRLS ($\hat{v}_a$) updated conservatively at generation boundaries. Long-horizon Hegel uses a $6{,}500$-token neighborhood-digest target outside fixed system/schema prefixes (producing $17.4$--$20.8\text{K}$ full prompts vs.\ unbudgeted \emph{Flat Archive}'s $50.5$--$59.1\text{K}$), $k$-ary deferred upgrades up to 8 candidate targets/trigger, and singular-primitive domain checks ($\log(1{+}\xi)$ for $\xi>-1$, $\sqrt{\xi}$ for $\xi \ge 0$). Controlled scaling tiers ran across four sequential defensive revisions (\texttt{Astra} $\to$ \texttt{Sol} 257-pt pole screening $\to$ \texttt{Luna} revoked-chain \& bound guards $\to$ \texttt{Terra} initialization clamping) with all arms inside each tier pinned to one frozen digest.
+  \item \textbf{Vertical Monitoring, EVSI, and Support-Guard Specifications (Section~\ref{sec:vertical-ops}):} The two vertical change-point settings use distinct detector parameters: (a) the zero-LLM unannounced-fault benchmark runs public CUSUM on predictive return shortfall (SD floor $0.04$, allowance $0.5$, limit $3.0$), channel envelope and reference cutoffs at $3.5$\,SD, crossed-cycle guard at $\alpha=0.01$, and policy-repair odds threshold $300$ (selected on $60$ separate clean development roots), with Mechanism EVSI retaining $80\%$ prior state over $\{\text{stable}, \text{measurement}, \text{decision}, \text{structural}\}$ mixed with $20\%$ baseline $(0.97, 0.012, 0.012, 0.006)$ against diagnostic pair cost $0.06$; (b) live contract qualification scales shortfalls by clipped public empirical RMSE $s_r = \max(0.15, \min(1.0, 1.2\,\mathrm{RMSE}_{\mathrm{pub}}))$, uses shortfall threshold $3.5$ and reversal LLR threshold $3.0$ with two-hit persistence, and adds conditional live-revision charge $0.20\,\pi_{\text{change}}$ to EVSI whenever persistent evidence and an unused revision slot exist. Real-science extrapolation guards test nearest Mahalanobis distance against $\sqrt{p+1}$, leverage against $1$, challenger spread against $\max(3\tau,\, 2\,\mathrm{LOO\text{-}RMSE})$, and singular domains; prospective \texttt{FD003} uses a 2-component Gaussian mixture over standardized development windows with 5-point Gauss--Hermite quadrature and two-step replanning ($V_0, V_1, V_2$).
+  \item \textbf{Statistical Inference Conventions:} Horizontal controlled comparisons (Suite~I-A) treat each world as the paired unit and report unadjusted exact two-sided Wilcoxon signed-rank $p$-values alongside 10,000-resample paired percentile bootstrap 95\% CIs (seed \texttt{202701}); long-horizon real-world blocks (Suite~I-B) share underlying archives across split variants and are reported descriptively without independent-sample $p$-values. Vertical sweeps (Suite~II-B) report two-sided 95\% paired Student-$t$ CIs (and unadjusted one-sided paired $t$-test $p$-values in Table~\ref{tab:thm1-online-appendix}); live qualification and \texttt{FD003} report unadjusted two-sided 95\% paired Student-$t$ CIs over worlds or engines ($n-1$ df). Non-significant $p$-values never imply statistical equivalence or noninferiority unless the full CI lies inside an equivalence margin.
+\end{enumerate}
+
+\begin{table}[!htbp]
+\centering
+\caption{\textbf{Principal Bit-Calibrated MDL Representation Weights and Ordered Evidence Penalty Rules (Eq.~\ref{eq:mdl}).} Used across horizontal experiments ($q = 0.20$ default; non-identity affine gauge tolerance $10^{-9}$).}
+\label{tab:mdl-weights}
+\footnotesize
+\setlength{\tabcolsep}{4.5pt}
+\renewcommand{\arraystretch}{1.12}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{4.5cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Graph / Evidence Component} & \textbf{Bit Weight / Penalty Rule} \\
+\midrule
+Archived Concept Contract / predictor & $0.25$ bits (Concept Contract) / $0.35$ bits (domain predictor node) \\
+Active Concept Contract & $1.5$ base $+$ AST bits $+ 0.5$/input role $+ 0.5$/dep.\ ver.\ $+ (1.0 + \text{num.\ bits})$/free param $+$ guards \\
+Active domain predictor node & $2.0$ base $+ 0.35$/feature role $+ (0.5 + |\text{map}|)$/domain map $+$ AST bits $+$ guards \\
+Wormhole call overhead & $0.75$ bits (Concept Contract call) vs.\ $6.0$ bits (ad-hoc domain-to-domain wormhole) \\
+Non-identity affine gauge / free param & $1.0 + \text{numeric bits}$ per non-identity scale ($\neq 1$), shift ($\neq 0$), or free local parameter \\
+AST primitive \& numeric precision & $0.5$ bits/AST node; $0.125$ bits/char float string; $0.25\lfloor \log_2|v|+1 \rfloor$ bits integer $v \neq 0$ ($0$ if $v=0$) \\
+$L_{\mathrm{NLL}}$ ordered evaluation rule & Checked in order: (1a) structurally invalid return on never-validated unresolved/refuted $o$ pays $(4.0/\max(q, 10^{-3}))^2$ per row ($\approx 288.54$ bits/row at $q=0.20$); (1b) structurally invalid on any other $o$ returns $+\infty$; (2) non-finite return gives $+\infty$; (3) finite return pays standardized squared residuals scaled by $\sigma_o = \max(\sigma_o^{\mathrm{pub},+},\, \max(q, 10^{-4})\max(\tau_o, 10^{-6}),\, 10^{-6})$ (separate hard retention gate enforces $\mathrm{RMSE}_o \le \tau_o$ on every $o \in \mathcal{D}_t^{\mathrm{val}}$) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+}
