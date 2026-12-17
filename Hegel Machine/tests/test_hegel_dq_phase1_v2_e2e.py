@@ -124,6 +124,30 @@ def test_no_unusable_pilots_and_joint_prices_both_paths(sessions, calibration):
     assert all(r.probe != twin.REF for r in channel.events)
 
 
+@pytest.mark.parametrize("seed", [166, 278, 287])
+def test_grammar_pilot_invalidates_ambiguous_nominal_clearance(sessions, calibration, seed):
+    group = next(
+        g
+        for g in sessions
+        if g[1]["regime"] == REGIMES[3]
+        and g[1]["model"] == "h30"
+        and twin._grid(g[1]) == (288.15, 0.65, 1.2)
+        and g[1]["sensor_bias_K"] == 0
+    )
+    channel = protocol.ChronologicalChannel()
+    result = twin.evaluate_twin_campaign(
+        arms.DeterministicGrammarSearchV2(), group, calibration, rho=2, channel=channel, seed=seed
+    )
+    initial = result.immediate.explanations[1]
+    assert initial.structural_adequate and initial.abstained
+    assert [e.indices for e in channel.events if e.probe == twin.PULSE] == [(1,)]
+    assert not result.continuation.explanations[1].structural_adequate
+    assert group[1]["cont_nominal_Y"] is False
+    action = result.continuation.actions[1]
+    assert action.decision == result.choices[1] == "defer"
+    assert action.p_disqualified == 0.5
+
+
 @pytest.mark.parametrize(
     "cls,pilots,cost",
     [
@@ -136,6 +160,7 @@ def test_no_unusable_pilots_and_joint_prices_both_paths(sessions, calibration):
 def test_paid_thermometry_excludes_unusable_pilots(
     paired_sessions, calibration, monkeypatch, cls, pilots, cost
 ):
+    assert len(paired_sessions) == 252
     count = spent = 0
     for seed, group in paired_sessions:
         channel = protocol.ChronologicalChannel()

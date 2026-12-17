@@ -375,9 +375,11 @@ def _waveform_candidates(c, temperature, bias):
 
 
 def _pilot_supported(policy, c, temperature, explanation):
-    # A waveform can still change the joint posterior. For the deterministic
-    # fits, a failed model can only be rescued by a compatible template.
+    # A waveform can change the joint posterior or invalidate an ambiguous
+    # Grammar fit. Only waveform rescue requires a compatible template.
     if policy.strategy in ("joint", "myopic", "reference"):
+        return True
+    if policy.strategy == "grammar" and explanation.structural_adequate:
         return True
     return _waveform_candidates(c, temperature, explanation.fixture_state["bias_K"]).any()
 
