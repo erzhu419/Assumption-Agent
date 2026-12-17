@@ -25,8 +25,8 @@ _REVISION = ("residual_z", "envelope_violation")
 _DECODER = "(raw.x - raw.y) / cal.slope"
 
 M2D_INSTRUCTIONS = """Use no tools. Return one JSON object only, at most 2000 tokens.
-Infer action scores to maximize reward from source_evidence_summary. Each row is
-[round, action, public features, reward, measured signed contrast z or null].
+Estimate each action's expected reward on the observed reward scale from source_evidence_summary.
+Each row is [round, action, public features, reward, measured signed contrast z or null].
 If revision_context is present, inspect the public evidence (residual_z,
 envelope_violation, observed_recent_transitions in the same row format, as
 available) and revise the contract if warranted.
@@ -41,11 +41,13 @@ with the unquoted integer 0, 1, or 2 to use without a measurement.
 dependencies is a flat array of unique strings containing one or more
 instrument_handles and the input family_id.
 
-The decoder expression gives the calibrated signed contrast z in channel order
-using only raw.x, raw.y, cal.slope, cal.offset. Each policy score uses only z,
+The decoder expression maps raw.x, raw.y, cal.slope, cal.offset to the calibrated
+signed contrast z, defined as calibrated channel 0 (raw.x) minus calibrated
+channel 1 (raw.y). Each policy score uses only z,
 public.step, public.previous, public.total, public.has_measurement, public.span.
 Highest score wins. Each expression must be a string of <= 384 characters and
-<= 96 AST nodes. Use decimal numbers, parentheses, + - * / and **2 only.
+<= 96 AST nodes.
+Use decimal numbers, parentheses, + - * / and **2 only (no functions or conditionals).
 Divide by constants of magnitude >= 1e-6 or, in the decoder only, cal.slope.
 Use total degree <= 6 and degree in z <= 2. Use finite coefficients with
 magnitude <= 10000 and nonzero score coefficients of magnitude >= 1e-14."""

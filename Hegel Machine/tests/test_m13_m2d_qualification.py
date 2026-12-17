@@ -552,6 +552,39 @@ def test_archived_unlabelled_canary_with_verified_model(tmp_path, monkeypatch, w
     assert result["canary"]["passed"] and not any(result["audit"].values())
 
 
+@pytest.mark.parametrize("model, decoder, policy, cached, output, reason", (
+    ("gpt-6.2-astra", "(raw.x-raw.y)/cal.slope", {"0": "z-0.5", "1": "0", "2": "-z-0.5"},
+     3712, 151, None),
+    ("gpt-6.2-sol", "(raw.y-raw.x)/cal.slope", {"0": "z-0.55", "1": "0", "2": "-z-0.25"},
+     9344, 364, "V_decoder failed"),
+))
+def test_canary_attempt_one_receipts(tmp_path, monkeypatch, model, decoder, policy, cached, output, reason):
+    # Replay the payloads from 8edf54019 without requiring the live journal.
+    root = runner.ROOTS[0]
+    context = runner.warmup(runner.world_for(root, "clean"), root).contexts["Fam_A"]
+    warning = ("Code Mode is unavailable because code-mode host is disabled. Code mode will fail closed; "
+               "enable `features.code_mode_host` and install `codex-code-mode-host`.")
+    payload = dict(protocol=dict(channels=[0, 1], reference_levels=[0., 1.]), decoder=decoder,
+                   policy=policy, passive_action=1, dependencies=[*HANDLES, "Fam_A"], applicable_domain="Fam_A")
+    events = [
+        dict(type="item.completed", item=dict(type="error", message=warning)),
+        dict(type="item.completed", item=dict(type="agent_message", text=json.dumps(payload))),
+        dict(type="turn.completed", usage=dict(input_tokens=11_992, cached_input_tokens=cached, output_tokens=output)),
+    ]
+
+    def replay(prompt, pending):
+        return journal.parse_response("\n".join(map(json.dumps, events)), pending=pending)
+
+    monkeypatch.setattr(journal, "_mock_response", replay)
+    with _open(tmp_path, "canary") as book:
+        result = runner.propose(book, "canary", root, model, "shared", context)
+    receipt = result.receipt
+    assert receipt.status == "ok" and receipt.input_tokens == 11_992 and receipt.warnings == (warning,)
+    assert receipt.returned_model is None and receipt.cli_model_bound
+    assert result.fallback_reason == reason
+    assert runner._healthy(result) == (reason is None)
+
+
 def test_quota_with_archived_warning_cools_account_and_survives_restart(tmp_path, monkeypatch):
     # Stub the wrapper and dispatch to exercise the account pool without starting a CLI.
     alias = journal.ACCOUNTS[0]
@@ -632,11 +665,28 @@ def test_tool_allowlist_and_contradictory_nested_labels(context, tmp_path):
         assert bool(result.warnings) == (category == "error")
     events = [dict(type="turn.started", response={"metadata": {"model_slug": MODELS[0]}}),
               dict(type="turn.completed", model=MODELS[1], usage=dict(
-                  input_tokens=12000, cached_input_tokens=0, output_tokens=2000))]
+                  input_tokens=journal.INPUT_CAP, cached_input_tokens=0, output_tokens=2000))]
     result = journal.parse_response("\n".join(map(json.dumps, events)), pending=pending)
     assert result.returned_model == MODELS[0] and result.status == "model_mismatch"
     assert not result.over_token_cap and result.proposal is None
     assert replace(good, returned_model=MODELS[1].upper()).status == "ok"
+
+
+def test_track_b_revision_token_and_prompt_byte_caps(context, tmp_path):
+    assert journal.INPUT_CAP == 16_000 and journal.PROMPT_BYTE_CAP == 8_000
+    revision = replace(context, revision_context={"residual_z": 3.5})
+    prompt = compiler.build_m2d_proposer_prompt(revision)
+    with _open(tmp_path, "track_b") as book:
+        oversized = "x" * (journal.PROMPT_BYTE_CAP - 1) + "é"
+        with pytest.raises(ValueError, match="^Public prompt exceeds input budget$"):
+            book.reserve("oversized", oversized, MODELS[0], track="B")
+        assert book.physical_attempts == 0
+        for tokens in (13_500, journal.INPUT_CAP + 1):
+            pending = book.reserve(f"revision_{tokens}", prompt, MODELS[0], track="B")
+            receipt = book._finish(replace(journal._mock_response(prompt, pending), input_tokens=tokens), 0.)
+            assert receipt.over_token_cap == (tokens > journal.INPUT_CAP)
+            assert receipt.status == ("ok" if tokens == 13_500 else "token_limit")
+        assert book.physical_ledger()["budget_violations"] == 1
 
 
 def test_sandbox_argv_does_not_enable_tools():
@@ -649,6 +699,9 @@ def test_sandbox_argv_does_not_enable_tools():
         assert "(raw.x - raw.y)" not in instructions
         assert all(s in instructions for s in ("384", "96 AST", "flat array", "10000", "1e-14"))
         text = compiler.M2D_INSTRUCTIONS
+        assert "calibrated channel 0 (raw.x) minus calibrated" in text
+        assert "expected reward on the observed reward scale" in text
+        assert "no functions or conditionals" in text
         skeleton = json.loads(text[text.index("{"):text.rindex("}")+1])
         assert skeleton["decoder"] == "<expression>"
         assert skeleton["policy"] == dict.fromkeys(("0", "1", "2"), "<expression>")
@@ -845,7 +898,7 @@ def test_block_one_model_and_token_vetoes(tmp_path, monkeypatch, failure):
         if failure == "wrong_model" and pending.model == MODELS[1]:
             return replace(receipt, returned_model=MODELS[0])
         if failure != "wrong_model" and pending.request_id == f"A_00_{MODELS[0]}_shared_Fam_A":
-            return replace(receipt, **{failure: 2001 if failure == "output_tokens" else 12001})
+            return replace(receipt, **{failure: 2001 if failure == "output_tokens" else journal.INPUT_CAP + 1})
         return receipt
 
     monkeypatch.setattr(journal, "_mock_response", dispatch)

@@ -17,7 +17,7 @@ from threading import Condition, RLock
 from time import monotonic, time
 
 from hegel_machine.cognition.m11_os_isolation import BwrapCodexIsolationWrapper
-from m13_llm_bridge import INPUT_CAP, OUTPUT_CAP, _object
+from m13_llm_bridge import OUTPUT_CAP, _object
 from m13_m2d_compiler import M2D_INSTRUCTIONS, mock_m2d_proposal
 
 
@@ -25,6 +25,8 @@ MODELS = ("gpt-6.2-sol", "gpt-6.2-astra")
 EFFORT = "low"
 ACCOUNTS = ("erzhu419-me", "zl701465", "erzhu419-gmail")
 QUOTA_COOLDOWN_SEC = 300
+INPUT_CAP = 16_000
+PROMPT_BYTE_CAP = 8_000
 GLOBAL_LIMIT = 528
 STAGE_LIMITS = {"track_a_block1": 72, "track_a_full": 144, "track_b": 528,
                 "all": 528, "canary": 2}
@@ -512,7 +514,7 @@ class AttemptJournal:
         if model not in self.models or (track not in STAGE_TRACKS[self.stage] and not replay_a):
             raise ValueError("Model or track outside requested campaign")
         raw = prompt.encode("utf-8")
-        if len(raw) > INPUT_CAP:
+        if len(raw) > PROMPT_BYTE_CAP:
             raise ValueError("Public prompt exceeds input budget")
         if prior:
             if (prior.model, prior.track, prior.prompt_sha256) != (model, track, sha256(raw).hexdigest()):
