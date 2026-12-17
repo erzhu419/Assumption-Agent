@@ -133,8 +133,8 @@ def _collapse(rows, *, strict=False):
         fixed = current_fixed
         pair = _metadata(row, _PAIR, strict)
         setting = tuple(_number(row[k]) for k in ("photodiode_size", "integration_time"))
-        if min(setting) <= 0 or any(v is not None and v <= 0 for v in (pair[1], fixed[0][3])):
-            raise ValueError("photodiode size, integration time and OSR must be positive")
+        if min(setting) < 0 or any(v is not None and v <= 0 for v in (pair[1], fixed[0][3])):
+            raise ValueError("photodiode size and integration time must be nonnegative, and OSR must be positive")
         red = _number(row["red"])
         if not red.is_integer() or not 0 <= red <= 255:
             raise ValueError("invalid source command")

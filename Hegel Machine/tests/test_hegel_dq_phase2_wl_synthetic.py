@@ -822,12 +822,26 @@ def test_l1_occurrence_requires_five_raw_correct_low_opportunities_across_settin
     assert result["negative_support"] is result["occurrence_falsified"] is sufficient
 
 
-@pytest.mark.parametrize("key", ["photodiode_size", "integration_time", "osr", "osr_current"])
-@pytest.mark.parametrize("value", [0, -1])
-def test_l_rejects_nonpositive_units(key, value):
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("photodiode_size", -1),
+        ("integration_time", -1),
+        ("osr", 0),
+        ("osr", -1),
+        ("osr_current", 0),
+        ("osr_current", -1),
+    ],
+)
+def test_l_rejects_negative_registers_and_nonpositive_osr(key, value):
     rows = _light_dwells()
     rows[0][key] = value
-    assert light.run_track_l1(rows)["status"] == "unsupported"
+    for track in (light.run_track_l1, light.run_track_l2):
+        result = track(rows)
+        assert result["status"] == "unsupported"
+        assert result["reason"] == (
+            "photodiode size and integration time must be nonnegative, and OSR must be positive"
+        )
 
 
 def test_l1_zero_concealments_with_adequate_negative_support_falsifies_occurrence():

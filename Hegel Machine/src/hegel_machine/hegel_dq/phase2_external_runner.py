@@ -15,6 +15,7 @@ import json
 import math
 import os
 import re
+import shlex
 import urllib.request
 import zipfile
 from collections import defaultdict
@@ -50,6 +51,7 @@ PUBLISHED_ETH_MD5 = {
 }
 _ROOT = Path(__file__).resolve().parents[4]
 _REGISTRY = "HEGEL-DQ-PHASE2-EXTERNAL-20261218"
+_INITIAL_DISPOSITION_SHA256 = "efacbe17fd12f4c5fffbc76dab50e5333161b932aca613c35f1d4456b6c0c128"
 _LEAD = "Yifan Zhang (erzhu419@gmail.com, Central South University)"
 _COMMAND = (
     'PYTHONPATH="Hegel Machine/src:Hegel Machine/scripts" '
@@ -266,9 +268,13 @@ def _boundaries(rows, log):
         if all(x == i % 50 for i, x in enumerate(counter)):
             evidence.append("counter")
         else:
+            # The Mk1 observation counter includes 100000 before returning to zero.
+            consecutive = all(x == counter[0] + i for i, x in enumerate(counter)) or (
+                0 <= counter[0] <= 100000
+                and all(x == (counter[0] + i) % 100001 for i, x in enumerate(counter))
+            )
             _check(
-                all(x == counter[0] + i for i, x in enumerate(counter))
-                and (not ids <= fields or counter[0] % 50 == 0),
+                consecutive and (not ids <= fields or counter[0] % 50 == 0),
                 "counter is neither consecutive nor repeated 0..49",
             )
     starts = list(range(0, len(rows), 50))
@@ -292,18 +298,36 @@ def _boundaries(rows, log):
             edges.extend((start + first, start + end))
         if log["pulse_samples"][0] == 0:
             evidence.append("load_in")
-    for key in ("flag", "intervention"):
-        if key in fields:
-            flags = [_int(r[key], key) for r in rows]
-            _check(set(flags) <= {0, 1}, f"nonbinary {key}")
-            markers = [i for i, flag in enumerate(flags) if flag]
-            if not markers and not (key == "flag" and ids <= fields):
-                continue
+    markers = []
+    if "intervention" in fields:
+        interventions = [_int(r["intervention"], "intervention") for r in rows]
+        _check(set(interventions) <= {0, 1}, "nonbinary intervention")
+        markers = [i for i, value in enumerate(interventions) if value]
+    indexed = False
+    if "flag" in fields:
+        flags = [_int(r["flag"], "flag") for r in rows]
+        # Two consecutive impulse indices can also use only 0 and 1.
+        indexed = flags[0] >= 0 and all(x == flags[0] + i // 50 for i, x in enumerate(flags))
+        if indexed:
+            log["flag_mode"] = "impulse_index"
+            evidence.append("flag")
+        elif markers or ids <= fields or any(flags):
+            # Legacy exports can leave both marker channels unused (all zeros).
             _check(
-                markers == starts or (key == "intervention" and markers == edges),
-                f"ambiguous {key} markers {markers}",
+                all(x == int(i % 50 == 0) for i, x in enumerate(flags)),
+                "ambiguous flag markers",
             )
-            evidence.append(key)
+            evidence.append("flag")
+    if markers or (indexed and "intervention" in fields):
+        _check(
+            markers == starts
+            or (
+                "load_in" in fields
+                and (markers == edges or markers == sorted(set(starts) | set(edges)))
+            ),
+            f"ambiguous intervention markers {markers}",
+        )
+        evidence.append("intervention")
     _check(evidence, "no documented boundary evidence for 50-sample impulses")
     return "+".join(evidence)
 
@@ -410,8 +434,9 @@ def _light_rows(data, stem, log, checks):
             ir_1=_reading(row["ir_1"]),
             current=_reading(row["current"]),
         )
-        for key in ("integration_time", "photodiode_size", "osr"):
-            _check(record[key] > 0, f"non-positive {key}")
+        for key in ("integration_time", "photodiode_size"):
+            _check(record[key] >= 0, f"negative {key}")
+        _check(osr > 0, "non-positive osr")
         if "ir_max" in row:
             record["ir_max"] = _number(row["ir_max"], "ir_max")
             _check(record["ir_max"] > 0, "non-positive ir_max")
@@ -832,7 +857,19 @@ def _json_value(value):
 # Registration and execution --------------------------------------------------
 
 
-def _register(receipt, protocol, synthetic_log, cambridge_metadata):
+def _scoring_spec(receipt, tag):
+    if tag is None:
+        return _REGISTRY, _COMMAND
+    receipt = receipt.absolute()
+    output = receipt.parent / "phase2_external_confirmation_report.json"
+    prefix = _COMMAND.partition(" --receipt ")[0]
+    # argparse needs the equals form for values that look like options.
+    separator = "=" if tag.startswith("-") else " "
+    paths = shlex.join(["--receipt", str(receipt), "--output", str(output)])
+    return f"{_REGISTRY}-{tag.upper()}", f"{prefix} --format-correction{separator}{tag} {paths}"
+
+
+def _register(receipt, protocol, synthetic_log, cambridge_metadata, format_correction=None):
     custody._require(
         re.fullmatch("[0-9a-fA-F]{64}", os.environ.get("HEGEL_DQ_REGISTRATION_KEY", "")),
         "Missing custodian authentication key",
@@ -851,6 +888,7 @@ def _register(receipt, protocol, synthetic_log, cambridge_metadata):
         },
         "Expected Cambridge chronology declaration",
     )
+    registry_id, command = _scoring_spec(receipt, format_correction)
     receipt.parent.mkdir(parents=True, exist_ok=True)
     return custody.build_registration_receipt(
         receipt,
@@ -858,10 +896,10 @@ def _register(receipt, protocol, synthetic_log, cambridge_metadata):
         protocol_path=protocol,
         authors=[_LEAD],
         custodian=_LEAD,
-        registry_id=_REGISTRY,
+        registry_id=registry_id,
         marquis2019_exposure="§10 exposure audit at d80b64979: sealed identifier only, no prior evaluation",
         synthetic_test_output=transcript,
-        scoring_command=_COMMAND,
+        scoring_command=command,
         eth_catalogue_revision=ETH_CATALOGUE_REVISION,
         source_urls=SOURCE_URLS,
         cambridge_metadata=dict(
@@ -1117,7 +1155,8 @@ def _evaluate(token, staging):
     )
 
 
-def _execute(receipt, output, staging):
+def _execute(receipt, output, staging, format_correction=None):
+    registry_id, command = _scoring_spec(receipt, format_correction)
     for path in (output, Path(f"{output}.sha256")):
         custody._require(not os.path.lexists(path), f"One-shot output already exists: {path}")
     token = custody.issue_custodian_token(
@@ -1125,7 +1164,7 @@ def _execute(receipt, output, staging):
         _ROOT,
         execute_one_shot=True,
         requested_eth_datasets=ALLOWED_ETH_DATASETS,
-        expected_command=_COMMAND,
+        expected_command=command,
         output_path=output,
     )
     try:
@@ -1133,8 +1172,8 @@ def _execute(receipt, output, staging):
         custody._require(
             registration["source_urls"] == SOURCE_URLS
             and registration["eth_catalogue_revision"] == ETH_CATALOGUE_REVISION
-            and registration["registry_id"] == _REGISTRY
-            and registration["scoring_command"] == _COMMAND
+            and registration["registry_id"] == registry_id
+            and registration["scoring_command"] == command
             and str(Path(__file__).resolve().relative_to(_ROOT)) in registration["code_sha256"],
             "Registration differs from the Phase 2 runner manifest",
         )
@@ -1153,6 +1192,11 @@ def _execute(receipt, output, staging):
                 r.get("live_llm_calls_spent", 0) for r in results if isinstance(r, dict)
             ),
         )
+        if format_correction is not None:
+            report.update(
+                initial_disposition_sha256=_INITIAL_DISPOSITION_SHA256,
+                format_correction_tag=format_correction,
+            )
         custody._require(report["live_llm_calls_spent"] == 0, "Live inference is prohibited")
         payload = custody._canonical(_json_value(report)) + b"\n"
         digest = hashlib.sha256(payload).hexdigest()
@@ -1168,6 +1212,12 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--register-only", action="store_true")
     mode.add_argument("--execute-preregistered-one-shot", action="store_true")
+    parser.add_argument(
+        "--format-correction",
+        metavar="TAG",
+        help="Section 2.5 rerun in a fresh receipt directory, with output named "
+        "phase2_external_confirmation_report.json beside the receipt",
+    )
     parser.add_argument("--receipt", type=Path, required=True)
     parser.add_argument("--protocol", type=Path)
     parser.add_argument("--synthetic-log", type=Path)
@@ -1183,6 +1233,9 @@ def main(argv=None):
         "--staging-dir", type=Path, help="Deposit immutable copies of received ETH ZIPs"
     )
     args = parser.parse_args(argv)
+    tag = args.format_correction
+    if tag is not None and not re.fullmatch("[a-z0-9_-]{1,16}", tag):
+        parser.error("--format-correction requires 1 to 16 lowercase letters, digits, '_' or '-'")
     if args.register_only:
         if (
             not all((args.protocol, args.synthetic_log, args.cambridge_metadata))
@@ -1192,12 +1245,12 @@ def main(argv=None):
             parser.error(
                 "registration requires --protocol, --cambridge-metadata and --synthetic-log with --receipt"
             )
-        _register(args.receipt, args.protocol, args.synthetic_log, args.cambridge_metadata)
+        _register(args.receipt, args.protocol, args.synthetic_log, args.cambridge_metadata, tag)
         print(f"Registered {args.receipt}")
     else:
         if not args.output or args.protocol or args.synthetic_log or args.cambridge_metadata:
             parser.error("execution requires --output with --receipt and optional --staging-dir")
-        print(_execute(args.receipt, args.output, args.staging_dir))
+        print(_execute(args.receipt, args.output, args.staging_dir, tag))
 
 
 if __name__ == "__main__":

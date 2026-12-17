@@ -392,6 +392,80 @@ def _confirmation(cli):
     return json.loads(data)
 
 
+def test_format_correction_has_independent_one_shot_and_preserves_initial_run(
+    releases, tmp_path, fast_secondary
+):
+    initial = _confirmation(releases)
+    original = initial["registration"]
+    assert original["registry_id"] == runner._REGISTRY == "HEGEL-DQ-PHASE2-EXTERNAL-20261218"
+    assert original["scoring_command"] == runner._COMMAND
+    assert "format_correction_tag" not in initial and "initial_disposition_sha256" not in initial
+    protected = [
+        releases.receipt,
+        releases.output,
+        Path(f"{releases.output}.sha256"),
+        Path(original["registry_lock"]),
+        Path(original["one_shot_lock"]),
+    ]
+    snapshot = {path: path.read_bytes() for path in protected}
+
+    receipt = tmp_path / "correction fc1" / "registration_receipt.json"
+    output = receipt.parent / "phase2_external_confirmation_report.json"
+    register = releases.register + ["--format-correction", "fc1"]
+    register[register.index("--receipt") + 1] = str(receipt)
+    with pytest.raises(SystemExit):
+        runner.main([*register, "--output", str(output)])
+    runner.main(register)
+    registration = json.loads(receipt.read_bytes())
+    assert registration["registry_id"] == runner._REGISTRY + "-FC1"
+    registry_lock = Path(registration["registry_lock"])
+    local_lock = Path(registration["one_shot_lock"])
+    assert registry_lock != Path(original["registry_lock"])
+    assert local_lock == receipt.parent / "one_shot_lock"
+    execute = [
+        "--execute-preregistered-one-shot",
+        "--format-correction",
+        "fc1",
+        "--receipt",
+        str(receipt),
+        "--output",
+        str(output),
+    ]
+    command = shlex.split(runner._COMMAND)
+    prefix = command[: command.index(execute[0])]
+    assert shlex.split(registration["scoring_command"]) == prefix + execute
+    with pytest.raises(custody.CustodyViolationError, match="scoring paths"):
+        runner.main([*execute[:-1], str(tmp_path / "other.json")])
+    with pytest.raises(custody.CustodyViolationError, match="Scoring command mismatch"):
+        runner.main([*execute[:2], "fc2", *execute[3:]])
+    assert not registry_lock.exists() and not local_lock.exists() and len(releases.calls) == 4
+
+    report = _confirmation(SimpleNamespace(execute=execute, output=output))
+    assert report["registration"] == registration and report["live_llm_calls_spent"] == 0
+    assert report["format_correction_tag"] == "fc1"
+    assert report["initial_disposition_sha256"] == (
+        "efacbe17fd12f4c5fffbc76dab50e5333161b932aca613c35f1d4456b6c0c128"
+    )
+    for lock in (registry_lock, local_lock):
+        reservation = json.loads(lock.read_bytes())
+        assert reservation["registration"] == registration["signature_hmac_sha256"]
+    with pytest.raises(custody.CustodyViolationError, match="One-shot output"):
+        runner.main(execute)
+    # A fresh output directory still cannot reuse the consumed correction tag.
+    register[register.index("--receipt") + 1] = str(tmp_path / "retry" / receipt.name)
+    with pytest.raises(custody.CustodyViolationError, match="already reserved or completed"):
+        runner.main(register)
+    assert releases.calls == [runner.SOURCE_URLS[k] for k in custody.ALLOWED_ETH_DATASETS] * 2
+    assert {path: path.read_bytes() for path in protected} == snapshot
+
+
+@pytest.mark.parametrize("tag", ["", "FC1", "a/b", "a b", "a" * 17])
+def test_format_correction_rejects_invalid_tag(checkout, tag):
+    with pytest.raises(SystemExit) as error:
+        runner.main([*checkout.register, "--format-correction", tag])
+    assert error.value.code == 2 and not checkout.receipt.exists()
+
+
 @pytest.mark.parametrize(
     "tamper", ["setting_used", "dwell", "delete_reads", "rehash", "rehash_tail"]
 )
@@ -952,6 +1026,69 @@ def test_impulse_schedule_and_content_order(mode):
         assert all(len(i["rpm_out"]) == 50 for i in exp["impulses"])
 
 
+def _firmware_impulses(n=3):
+    rows = _wind(n=n)
+    for i, row in enumerate(rows):
+        impulse, offset = divmod(i, 50)
+        # SET(flag, hatch, load), MSR(5), SET(load), MSR(20), SET(load), MSR(25).
+        row.update(
+            counter=(99_980 + i) % 100_001,
+            flag=impulse,
+            load_in=1 if 5 <= offset < 25 else 0.01,
+            intervention=int(offset in (0, 5, 25)),
+        )
+    return rows
+
+
+@pytest.mark.parametrize("n", [2, 3])
+def test_wind_firmware_wrap_impulse_indices_and_three_set_markers(n):
+    # Two impulses have only 0/1 flags, but these are still indices.
+    rows = _firmware_impulses(n)
+    name = "wt_intake_impulse_v1/ood.csv"
+    result = runner.decode_eth_wt_intake_impulse_zip(_zip({name: _csv(rows)}))
+    assert result["status"] == "ok"
+    log = result["audit"]["experiments"][name]
+    assert log["flag_mode"] == "impulse_index" and log["pulse_samples"] == [5, 25]
+    assert {"flag", "intervention"} <= set(log["boundaries"].split("+"))
+    impulses = result["experiments"][0]["impulses"]
+    assert len(impulses) == n
+    for i, impulse in enumerate(impulses):
+        block = rows[i * 50 : (i + 1) * 50]
+        assert impulse["hatch"] == block[0]["hatch"]
+        assert impulse["start_timestamp"] == block[0]["timestamp"]
+        assert impulse["end_timestamp"] == block[-1]["timestamp"]
+        for key in ("pressure_downwind", "pressure_ambient", "rpm_out"):
+            assert impulse[key] == [row[key] for row in block]
+
+
+@pytest.mark.parametrize(
+    "key,start,stop,delta",
+    [
+        ("flag", 49, 50, 1),  # early impulse boundary
+        ("flag", 100, 150, -1),  # duplicate index
+        ("flag", 100, 150, 1),  # skipped index
+        ("counter", 21, 150, 1),  # 100000 -> 1
+        ("intervention", 10, 11, 1),  # spurious SET
+        ("intervention", 25, 26, -1),  # missing SET
+    ],
+)
+def test_wind_firmware_rejects_contradictory_markers_and_wrap(key, start, stop, delta):
+    rows = _firmware_impulses()
+    for row in rows[start:stop]:
+        row[key] += delta
+    result = runner.decode_eth_wt_intake_impulse_zip(_zip({"ood.csv": _csv(rows)}))
+    assert result["status"] == "unsupported" and key in result["reason"]
+
+
+@pytest.mark.parametrize("key", ["flag", "intervention"])
+def test_wind_firmware_rejects_repeated_zero_index_or_missing_set_markers(key):
+    rows = _firmware_impulses(n=2)
+    for row in rows:
+        row[key] = 0
+    result = runner.decode_eth_wt_intake_impulse_zip(_zip({"ood.csv": _csv(rows)}))
+    assert result["status"] == "unsupported" and key in result["reason"]
+
+
 @pytest.mark.parametrize("mode", ["absent", "explicit_counter", "explicit_flag", "wrong_edge"])
 def test_boundary_evidence_required_and_cross_checked(mode):
     rows = _wind()
@@ -1232,11 +1369,46 @@ def test_prior_light_record_survives_renamed_session_and_file():
     assert result["audit"]["no_prior_duplicates"] is False
 
 
-@pytest.mark.parametrize("key", ["t_ir_1", "diode_ir_1", "osr_c", "ir_max"])
-@pytest.mark.parametrize("value", [0, -1])
+def test_ir_firmware_zero_based_register_grid_reaches_both_light_tracks():
+    settings = [(diode, exposure) for diode in range(3) for exposure in range(4)]
+    template = _light()[0]
+    rows = []
+    for diode, exposure in settings:
+        for red in range(0, 256, 6):
+            rows.append(
+                dict(
+                    template,
+                    timestamp=len(rows),
+                    diode_ir_1=diode,
+                    t_ir_1=exposure,
+                    red=red,
+                    ir_1=2 ** (diode + exposure) * red,
+                    current=red / 255,
+                )
+            )
+    decoded = runner.decode_eth_lt_test_ir_zip(_zip({"lt_test_v1/ir_sensors.csv": _csv(rows)}))
+    assert decoded["status"] == "ok"
+    for track in (runner.light.run_track_l1, runner.light.run_track_l2):
+        report = track(decoded)
+        assert report["status"] == "ok"
+        assert report["settings"] == settings and report["samples"] == len(rows)
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("t_ir_1", -1),
+        ("diode_ir_1", -1),
+        ("osr_c", 0),
+        ("osr_c", -1),
+        ("ir_max", 0),
+        ("ir_max", -1),
+    ],
+)
 def test_ir_invalid_units_fail_before_release(key, value):
     rows = _light()
-    rows[0][key] = value
+    for row in rows:
+        row[key] = value
     checks = runner._ReleaseChecks(
         lambda: runner.decode_eth_lt_test_ir_zip(_zip({"ir_sensors.csv": _csv(rows)}), prior=set())
     )
