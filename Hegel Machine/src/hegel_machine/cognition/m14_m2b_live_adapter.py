@@ -606,17 +606,30 @@ def _approved_rates(rates):
     return (rates == USD_PER_MILLION and all(type(value) in (int, float) for value in rates.values()))
 
 
+def _usd_decimal(value) -> Decimal:
+    return Decimal(str(value))
+
+
+def _usd_sum(*values) -> Decimal:
+    return sum((_usd_decimal(v) for v in values), Decimal("0"))
+
+
+def _max_call_usd_reserve_decimal(live_provider_token_cap: int) -> Decimal:
+    return Decimal(live_provider_token_cap) * _usd_decimal(USD_PER_MILLION["output"]) / Decimal("1000000")
+
+
 def max_call_usd_reserve(live_provider_token_cap: int) -> float:
     """Bound estimated USD for a token-cap-compliant call at the highest rate.
 
     codex-real 0.177.3 has no client-side max_output_tokens flag. A provider
     overrun is debited in full and stops the campaign at settlement.
     """
-    return live_provider_token_cap * USD_PER_MILLION["output"] / 1e6
+    return float(_max_call_usd_reserve_decimal(live_provider_token_cap))
 
 
 def _can_fund_call(usd, cap, tokens):
-    return usd < cap and usd + max_call_usd_reserve(tokens) <= cap
+    usd_d, cap_d = _usd_decimal(usd), _usd_decimal(cap)
+    return usd_d < cap_d and usd_d + _max_call_usd_reserve_decimal(tokens) <= cap_d
 
 
 def _file(path):
@@ -1476,7 +1489,7 @@ class MirroredLiveDispatchLedger:
             _conflict(not any(r.get("protocol_error") or r["visible_response_bytes"] > 4096
                               or r["total_provider_tokens"] > g.live_provider_token_cap
                               for r in rows[1::2]), "Unresolved protocol violation")
-            usd = g.prior_usd + fsum(r["estimated_usd"] for r in rows[1::2])
+            usd = _usd_sum(g.prior_usd, *(r["estimated_usd"] for r in rows[1::2]))
             _conflict(_can_fund_call(usd, g.max_usd_cap, g.live_provider_token_cap),
                       "USD ceiling cannot fund the next call")
             try:
@@ -1631,8 +1644,8 @@ class MirroredLiveDispatchLedger:
         if utc < started_utc:
             issues.append("Settlement UTC precedes dispatch start")
         settlement.update(**obs.record("post_quota_"), post_quota_wall_seconds=quota_wall, finished_utc=utc.isoformat())
-        usd = g.prior_usd + fsum(r["estimated_usd"] for r in [*rows[1::2], settlement])
-        if usd > g.max_usd_cap:
+        usd = _usd_sum(g.prior_usd, *(r["estimated_usd"] for r in rows[1::2]), settlement["estimated_usd"])
+        if usd > _usd_decimal(g.max_usd_cap):
             issues.append("USD ceiling exceeded after settlement")
         if details["total_provider_tokens"] > g.live_provider_token_cap:
             issues.append("Provider token ceiling exceeded after settlement")
@@ -2239,6 +2252,11 @@ _KERNEL_REASONS = frozenset({
 })
 
 
+def _within_wall_tolerance(bound, *parts):
+    total = sum((Decimal(str(part)) for part in parts), Decimal("0"))
+    return total <= Decimal(str(bound)) + Decimal(str(stats._WALL_TOLERANCE))
+
+
 def _validate_wall_time(row, receipt, history):
     """Bound the row and retain measured phases for sequential dispatch checks."""
     arm, wall = row["arm"], row["wall_seconds"]
@@ -2271,11 +2289,11 @@ def _validate_wall_time(row, receipt, history):
         transport_wall = receipt["wall_seconds"]
         if prove_only and receipt.get("settlement_status") in ("SETTLED_REJECTED", "SETTLED_COMMITTED"):
             deferred_quota_wall = quota_wall
-            _require(transport_wall <= work_wall + stats._WALL_TOLERANCE, "Transport exceeds journaled work")
+            _require(_within_wall_tolerance(work_wall, transport_wall), "Transport exceeds journaled work")
             post_wall = max(0.0, work_wall + deferred_quota_wall - transport_wall)
         else:
             # Both proof and repair failures settle inside the final transaction.
-            _require(transport_wall + quota_wall <= work_wall + stats._WALL_TOLERANCE,
+            _require(_within_wall_tolerance(work_wall, transport_wall, quota_wall),
                      "Immediate settlement exceeds journaled work")
             post_wall = max(quota_wall, work_wall - transport_wall)
         _require(transport_wall <= wall, "Row wall time below transport duration")
@@ -2421,7 +2439,8 @@ def _validate_provider_row(row, receipt, history, token_cap):
              and row["prompt_sha256"] == receipt["prompt_sha256"] == sha256(prompt).hexdigest()
              and receipt["visible_prompt_bytes"] == len(prompt) and work["llm_calls"] == 1
              and work["tokens"] == receipt["total_provider_tokens"]
-             and stats._amount(receipt["wall_seconds"]) and receipt["wall_seconds"] <= work["wall_seconds"],
+             and stats._amount(receipt["wall_seconds"])
+             and _within_wall_tolerance(work["wall_seconds"], receipt["wall_seconds"]),
              "Transport does not match charged work")
     terms = _validate_live_verdict(row, receipt, history, prove)
     _require(terms == row["certificates"]
@@ -2546,7 +2565,7 @@ def _replay_ledger(campaign, stages):
         previous_fetch = limits["prior_quota_fetched_at"]
         if stage == _REMAINING and receipts:
             carryover = _smoke_quota(campaign["ledger"][:2 * prior])
-            _require(limits["prior_usd"] == fsum(r["estimated_usd"] for r in receipts.values())
+            _require(limits["prior_usd"] == float(_usd_sum(*(r["estimated_usd"] for r in receipts.values())))
                      and all(type(limits[k]) is type(v) and limits[k] == v for k, v in carryover.items()),
                      "Incorrect smoke spending or quota carryover")
         tracked = grant.get("quota_cache_path") is not None
@@ -2592,7 +2611,7 @@ def _replay_ledger(campaign, stages):
             _require(_quota_allowed(baseline, pre.used_pct, window, post.used_pct, post.resets_at,
                                     grant["max_quota_pct_cap"], before=False), "Invalid post-settlement quota")
             latest = post.used_pct
-            _require(_can_fund_call(limits["prior_usd"] + fsum(spends), grant["max_usd_cap"],
+            _require(_can_fund_call(_usd_sum(limits["prior_usd"], *spends), grant["max_usd_cap"],
                                     grant["live_provider_token_cap"]), "Insufficient USD reserve")
             _require(first["stage"] == stage and first["run_id"] == limits["grant_sha256"]
                      and first["local_stub"] is grant["local_stub"]
@@ -2613,7 +2632,7 @@ def _replay_ledger(campaign, stages):
             details = _verified_measurement({k: v for k, v in last.items() if k not in envelope},
                                             last["settlement_status"], prove, threads)
             spends.append(details["estimated_usd"])
-            _require(limits["prior_usd"] + fsum(spends) <= grant["max_usd_cap"],
+            _require(_usd_sum(limits["prior_usd"], *spends) <= _usd_decimal(grant["max_usd_cap"]),
                      "USD ceiling exceeded after settlement")
             _require(not details["protocol_error"] and details["visible_response_bytes"] <= 4096
                      and details["total_provider_tokens"] <= limits["live_provider_token_cap"]
@@ -2650,7 +2669,7 @@ def _validate_stage_intervals(rows, receipts, token_cap):
 
 
 def _quota_summary(campaign):
-    """Use the first smoke reading even for a standalone continuation report."""
+    """Distinguish the stage's own observations from a carried smoke baseline."""
     if campaign["quota_limit_id"] is None:
         return dict(tracked=False)
     first, last = campaign["ledger"][0], campaign["ledger"][-1]
@@ -2659,6 +2678,9 @@ def _quota_summary(campaign):
     latest = last["post_quota_used_pct"]
     return dict(tracked=True, limit_id=first["quota_limit_id"], window_slot=first["quota_window_slot"],
                 window_duration_mins=first["quota_window_duration_mins"], resets_at=first["quota_resets_at"],
+                baseline_verified_against_smoke=campaign["stage"] != _REMAINING,
+                stage_baseline_used_pct=first["quota_used_pct"],
+                stage_delta_pct=float(Decimal(str(latest)) - Decimal(str(first["quota_used_pct"]))),
                 baseline_used_pct=baseline, latest_used_pct=latest,
                 delta_pct=float(Decimal(str(latest)) - Decimal(str(baseline))), ordinary_usage_only=True)
 
@@ -2733,7 +2755,8 @@ def _summarize(campaign, stage):
                                           for r in rows),
                    settlements={k: sum(r["settlement_status"] == k for r in receipts.values())
                                 for k in sorted(_TERMINAL)},
-                   **{k: fsum(r[k] for r in rows) for k in measured})
+                   estimated_usd=float(_usd_sum(*(r["estimated_usd"] for r in receipts.values()))),
+                   **{k: fsum(r[k] for r in rows) for k in measured if k != "estimated_usd"})
     if stage != _FULL:
         summary.update(label=_SMOKE_LABEL if stage == _SMOKE else "REMAINING_MATRIX — NO_INFERENCE_UNTIL_N8")
         if stage == _SMOKE:
@@ -2801,9 +2824,16 @@ def render_m2b_live_markdown_report(summary):
                   "| limit_id | window_slot | window_duration_mins | resets_at |",
                   "|---|---|---:|---|",
                   f"| {quota['limit_id']} | {quota['window_slot']} | {quota['window_duration_mins']} | "
-                  f"{quota['resets_at']} |", "",
-                  f"Smoke baseline {quota['baseline_used_pct']}%. Latest reading {quota['latest_used_pct']}%. "
-                  f"Cumulative increase {quota['delta_pct']} percentage points.", ""]
+                  f"{quota['resets_at']} |", ""]
+        if quota["baseline_verified_against_smoke"]:
+            lines += [f"Smoke baseline {quota['baseline_used_pct']}%. Latest reading {quota['latest_used_pct']}%. "
+                      f"Cumulative increase {quota['delta_pct']} percentage points.", ""]
+        else:
+            lines += [f"The carried-over smoke baseline ({quota['baseline_used_pct']}%) and cumulative increase "
+                      f"({quota['delta_pct']} percentage points) are unverified until merge with the pinned smoke archive.",
+                      "", f"Verified continuation-stage start {quota['stage_baseline_used_pct']}%. "
+                      f"Latest reading {quota['latest_used_pct']}%. "
+                      f"Stage increase {quota['stage_delta_pct']} percentage points.", ""]
     else:
         lines += ["This offline simulation did not track the weekly quota percentage.", ""]
     lines += ["| Settlement | Calls |", "|---|---:|"]

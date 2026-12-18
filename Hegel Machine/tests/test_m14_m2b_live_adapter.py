@@ -13,7 +13,7 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
-from time import time
+from time import monotonic, time
 from types import SimpleNamespace
 
 import pytest
@@ -32,7 +32,8 @@ from hegel_machine.cognition.m14_m2b_repair import M2BGuardChoice, M2BSubmission
 
 SMOKE, REMAINING = "smoke_f1_f2", "remaining_f3_f8"
 F1, F2 = M2B_FAMILY_IDS[:2]
-QUOTA_RESET = int(time()) + 86400
+_BASE_EPOCH, _BASE_MONO = time(), monotonic()
+QUOTA_RESET = int(_BASE_EPOCH) + 86400
 QUOTA_TERMS = dict(quota_limit_id="codex", quota_window_duration_mins=10080)
 PROOF = {"proof_body": "exact True.intro", "proof_is_term": False}
 REPAIR = dict(PROOF, guard_id="nonunit", arguments=["m"])
@@ -107,13 +108,22 @@ if mode == "timeout":
 '''
 
 
+def _offline_epoch():
+    """Keep synthetic quota and dispatch UTC on one clock across host clock steps."""
+    return _BASE_EPOCH + (monotonic() - _BASE_MONO)
+
+
 @pytest.fixture(scope="module", autouse=True)
 def offline():
     assert os.environ["M14_ALLOW_LIVE_LLM"] == "0"
     assert os.environ["PYTHONDONTWRITEBYTECODE"] == "1" and sys.dont_write_bytecode
     before = dispatch_snapshot()
     assert before["experimental_dispatches"] == 0
-    yield
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(live, "time", _offline_epoch)
+        patch.setattr(live, "datetime", SimpleNamespace(
+            now=lambda tz: datetime.fromtimestamp(_offline_epoch(), tz), fromisoformat=datetime.fromisoformat))
+        yield
     assert os.environ["M14_ALLOW_LIVE_LLM"] == "0"
     assert dispatch_snapshot() == before
 
@@ -1327,7 +1337,7 @@ def test_router_state_location():
 
 
 def _quota_sample(used_pct=15, *, router=False, resets_at=QUOTA_RESET, **changes):
-    entry = dict(limit_id="codex", ordinary_usage_allowed=True, fetched_at=time())
+    entry = dict(limit_id="codex", ordinary_usage_allowed=True, fetched_at=_offline_epoch())
     if router:
         entry.update(alias="offline", primary_used_pct=used_pct, primary_resets_at=resets_at, primary_window_mins=10080)
         entry.update(changes)
@@ -1384,9 +1394,9 @@ def _quota_rpc(directory, result, *, case="ok", **pins):
         with os.fdopen(write_fd, "wb") as stream:
             stream.writelines(live._bytes(row) + b"\n" for row in replies)
         process = SimpleNamespace(stdin=BytesIO(), stdout=stdout)
-        before = time()
+        before = _offline_epoch()
         snapshot = live._read_weekly_quota(process, account, **pins)
-        assert before <= snapshot["fetched_at"] <= time()
+        assert before <= snapshot["fetched_at"] <= _offline_epoch()
         requests = [json.loads(row) for row in process.stdin.getvalue().splitlines()]
         assert [r["method"] for r in requests] == ["initialize", "initialized", "account/rateLimits/read"]
         return snapshot
@@ -1737,7 +1747,7 @@ def test_quota_refresh_failure(sample, failure, postflight):
 
     def refresh(grant):
         path = Path(grant.quota_cache_path)
-        stamp = time()
+        stamp = _offline_epoch()
         reset = QUOTA_RESET
         changes = {}
         if observations or not postflight:
@@ -1813,7 +1823,7 @@ def test_delayed_quota_refresh_counted_once(sample, monkeypatch, arm, mode):
 
 
 def test_quota_refresh_equal_percent_and_order(sample):
-    start = time() - 10
+    start = _offline_epoch() - 10
     stamps = iter([start, start + 1, start, start + 3, start + 2])
 
     def refresh(grant):
@@ -1923,7 +1933,7 @@ def test_fractional_quota_ceiling_stops_next_dispatch(sample):
     snapshot = _quota_sample(15.0, account_id="A")
     path.write_bytes(live._bytes(snapshot))
     dispatch(transport)
-    path.write_bytes(live._bytes(dict(snapshot, used_pct=15.1, fetched_at=time())))
+    path.write_bytes(live._bytes(dict(snapshot, used_pct=15.1, fetched_at=_offline_epoch())))
     assert transport.settle("SETTLED_REJECTED")["post_quota_used_pct"] == 15.1
     with pytest.raises(JournalConflictError, match="Quota ceiling"):
         dispatch(transport, "H_10")
@@ -1964,7 +1974,7 @@ def test_next_dispatch_within_limits(sample, resource):
 @pytest.mark.parametrize("router", [False, True])
 def test_quota_rollback_and_reset_block_dispatch(sample, router):
     quota = sample.directory / "quota_cache.json"
-    fetched = time()
+    fetched = _offline_epoch()
 
     def observe(used, reset):
         snapshot = _quota_sample(used, router=router, resets_at=reset, fetched_at=fetched)
@@ -1991,7 +2001,7 @@ def test_quota_rollback_and_reset_block_dispatch(sample, router):
 @pytest.mark.parametrize("post,reset", [(16, QUOTA_RESET), (18, QUOTA_RESET + 1), (18, None)])
 def test_post_quota_continuity_retains_debit(sample, post, reset):
     quota = sample.directory / "quota.json"
-    fetched = time()
+    fetched = _offline_epoch()
 
     def observe(used, window=QUOTA_RESET):
         quota.write_text(json.dumps(_quota_sample(used, resets_at=window, fetched_at=fetched)))
@@ -2023,31 +2033,45 @@ def test_first_call_requires_usd_reserve(sample, monkeypatch):
     assert sample.count() == 0 and ledger.records() == []
 
 
-def test_tenth_call_requires_usd_reserve(sample, monkeypatch):
-    ledger, transport = sample.transport(max_usd_cap=1.30, live_provider_token_cap=4096)
+_USD_USAGE = {
+    4096: dict(input_tokens=1100, output_tokens=2000),
+    # Keep the smoke journals' 6,500 tokens per call when repricing the replay cases.
+    32768: dict(input_tokens=5897, cached_input_tokens=30, output_tokens=603),
+    131072: dict(input_tokens=5197, cached_input_tokens=70, output_tokens=1303),
+}
+_USD_BOUNDARIES = [
+    # Nine debits plus the next reserve cost exactly $2.82 or $9.03.
+    (32768, 2.819999, 0.09488, 9),
+    (32768, 2.820000, 0.09488, 10),
+    (32768, 2.820001, 0.09488, 10),
+    (131072, 9.03, 0.12952, 10),
+]
+
+
+@pytest.mark.parametrize("tokens,cap,price,expected_calls", [(4096, 1.30, 0.131, 9), *_USD_BOUNDARIES])
+def test_tenth_call_requires_usd_reserve(sample, monkeypatch, tokens, cap, price, expected_calls):
+    ledger, transport = sample.transport(max_usd_cap=cap, live_provider_token_cap=tokens)
     calls = []
 
     def execute(argv, env, prompt, timeout):
         calls.append(prompt)
-        assert len(calls) < 10
+        assert len(calls) <= expected_calls
         answer = REPAIR if prompt.startswith(live.LIVE_REPAIR_FRAMING_PREFIX) else PROOF
-        # $0.131 per call. Nine calls fit with the $0.24576 reservation, ten would cost $1.31.
-        usage = dict(input_tokens=1100, output_tokens=2000)
-        return events(thread=str(len(calls)), usage=usage, message=json.dumps(answer)), 0, False
+        return events(thread=str(len(calls)), usage=_USD_USAGE[tokens], message=json.dumps(answer)), 0, False
 
     monkeypatch.setattr(live, "_execute", execute)
     for index, (fid, arm) in enumerate(product((F1, F2), live.M2B_LIVE_ARMS), start=1):
         side = stats._ORIENTATION[fid]
         key = stats._expected_decision(stats._inventory()[fid], arm, side)["selected"]
         prompt = live.live_prompt(fid, key, prove_only=arm in stats._PROVE_ONLY)
-        if index == 10:
+        if index > expected_calls:
             with pytest.raises(JournalConflictError, match="USD ceiling"):
                 transport.dispatch(fid, side, arm, prompt)
         else:
             transport.dispatch(fid, side, arm, prompt)
             transport.settle("SETTLED_REJECTED")
-    assert len(calls) == 9 and len(ledger.records()) == 18
-    assert sum(r["estimated_usd"] for r in ledger.records()[1::2]) == pytest.approx(1.179)
+    assert len(calls) == expected_calls and len(ledger.records()) == 2 * expected_calls
+    assert [r["estimated_usd"] for r in ledger.records()[1::2]] == [price] * expected_calls
 
 
 @pytest.mark.parametrize("resource", ["USD", "Quota"])
@@ -2571,6 +2595,28 @@ def test_replay_requires_full_reserve(stages):
     assert live.summarize_m2b_live_campaign(campaign, stage=SMOKE)["pause_gate_passed"] is False
 
 
+@pytest.mark.parametrize("tokens,cap,price,expected_calls", _USD_BOUNDARIES)
+def test_replay_tenth_call_usd_boundary(stages, tokens, cap, price, expected_calls):
+    campaign = _synthetic_smoke(stages, max_usd_cap=cap, live_provider_token_cap=tokens)
+    rows = (row for row in campaign["rows"] if row["arm"] != ENUM)
+    for row, last in zip(rows, campaign["ledger"][1::2], strict=True):
+        records = [json.loads(line) for line in base64.b64decode(last["raw_jsonl"]).splitlines()]
+        records[-1]["usage"] = _USD_USAGE[tokens]
+        raw = b"".join(json.dumps(record).encode() + b"\n" for record in records)
+        last.update(live._usage(_USD_USAGE[tokens]), raw_jsonl=live._encode(raw),
+                    raw_jsonl_sha256=sha256(raw).hexdigest())
+        assert last["estimated_usd"] == price and last["total_provider_tokens"] == row["tokens"]
+        row["estimated_usd"] = price
+    _refresh_receipts(campaign)
+    if expected_calls == 9:
+        with pytest.raises(ValueError, match="Insufficient USD reserve"):
+            live._replay_ledger(campaign, (SMOKE,))
+    else:
+        assert len(live._replay_ledger(campaign, (SMOKE,))) == 10
+    if tokens == 131072:  # Original smoke journal reservation.
+        assert live.summarize_m2b_live_campaign(campaign, stage=SMOKE)["pause_gate_passed"] is True
+
+
 @pytest.mark.parametrize("field", ["prior_usd", "prior_quota", "prior_quota_latest", "prior_quota_limit_id",
                                    "prior_quota_window_slot", "prior_quota_window_duration_mins",
                                    "prior_quota_resets_at", "prior_quota_fetched_at", "prior_quota_account_id"])
@@ -2674,16 +2720,36 @@ def test_weekly_quota_report_across_pause_and_merge(stages, tmp_path):
     assert live.read_live_archive(tmp_path / "merged") == full
     for archive, latest, delta in ((first, 16.2, 1.1), (second, 18.3, 3.2), (full, 18.3, 3.2)):
         summary = archive["summary"]
+        verified = archive is not second
         assert {k: archive["manifest"][k] for k in QUOTA_TERMS} == QUOTA_TERMS
         assert summary["quota"] == dict(tracked=True, limit_id="codex", window_slot="secondary",
                                         window_duration_mins=10080, resets_at=QUOTA_RESET, baseline_used_pct=15.1,
+                                        baseline_verified_against_smoke=verified,
+                                        stage_baseline_used_pct=15.1 if verified else 16.2,
+                                        stage_delta_pct=delta if verified else 2.1,
                                         latest_used_pct=latest, delta_pct=delta, ordinary_usage_only=True)
         costs, quota = live.render_m2b_live_markdown_report(summary).split("## Weekly quota")
         assert "estimated_usd" in costs and f"{summary['estimated_usd']:.6f}" in costs
         assert "limit_id | window_slot | window_duration_mins | resets_at" in quota
         assert f"| codex | secondary | 10080 | {QUOTA_RESET} |" in quota
-        assert "Smoke baseline 15.1%" in quota and f"Latest reading {latest}%" in quota
-        assert f"Cumulative increase {delta} percentage points" in quota
+        if verified:
+            assert (f"Smoke baseline 15.1%. Latest reading {latest}%. "
+                    f"Cumulative increase {delta} percentage points.") in quota
+            assert "unverified" not in quota
+        else:
+            assert "carried-over smoke baseline (15.1%) and cumulative increase (3.2 percentage points)" in quota
+            assert "unverified until merge with the pinned smoke archive" in quota
+            assert "Verified continuation-stage start 16.2%. Latest reading 18.3%. Stage increase 2.1 percentage points." in quota
+
+    # Changing only the claimed baseline leaves the local readings and external pins intact.
+    changed = deepcopy(remaining)
+    changed["limits"][REMAINING]["prior_quota"] = 13.8
+    revised = live._archive(changed, live._summarize(changed, REMAINING))
+    assert revised["summary"]["quota"] == dict(second["summary"]["quota"], baseline_used_pct=13.8, delta_pct=4.5)
+    with pytest.raises(ValueError, match="Incomplete campaign evidence"):
+        live.merge_smoke_and_remaining_campaigns(
+            first, revised, expected_smoke_manifest_sha256=first["manifest_sha256"],
+            expected_remaining_grant_sha256=remaining["limits"][REMAINING]["grant_sha256"])
 
     # A consistent rewrite of the continuation alone cannot rebind the inspected window.
     for field, value in (("limit_id", "project"), ("window_slot", "primary"), ("window_duration_mins", 300)):
@@ -3168,6 +3234,101 @@ def test_immediate_failure_journal_tolerance(arm):
         live._validate_wall_time(row, receipt, history)
 
 
+def _timed_smoke_cell(stages, sample, smoke, arm, status):
+    """Regenerate just one F1 transaction with an integral journal duration."""
+    from shutil import copytree
+    from hegel_machine.cognition import m14_tx_manager
+
+    now = 0.0
+    expired = status == "SETTLED_TIMEOUT"
+
+    def execute(*args):
+        nonlocal now
+        now += 8.0 if expired else 2.0
+        return events(message="{" if status == "SETTLED_MALFORMED" else json.dumps(PROOF)), -9 if expired else 0, expired
+
+    ledger, transport = sample.transport(live_provider_token_cap=smoke["live_provider_token_cap"])
+    journals = Path(SMOKE) / "journals"
+    cell = journals / F1 / arm
+    prepared = stages[2].checked_work["prepare", digest(dict(family_ids=live.STAGE_FAMILIES[SMOKE]))]
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(live, "_execute", execute)
+        patch.setattr(live, "monotonic", lambda: now)
+        patch.setattr(m14_tx_manager, "monotonic", lambda: now)
+        row = live._cell(F1, arm, prepared[F1], transport, _local_request, sample.directory / cell)
+    row = json.loads(live._bytes(row))
+    row["wall_seconds"] += 0.01  # Keep the row bound independent of the journal tolerance.
+    for i, old in enumerate(smoke["rows"]):
+        path = journals / old["family_id"] / old["arm"]
+        if path == cell:
+            smoke["rows"][i] = row
+        else:
+            copytree(stages[2].directory / path, sample.directory / path)
+    index = 2 * live.M2B_LIVE_ARMS.index(arm)
+    start, end = smoke["ledger"][index:index + 2]
+    start["timeout_seconds"] = ledger.grant.per_call_timeout_seconds
+    end.update(ledger.records()[-1], execution_id=start["execution_id"], finished_utc=end["finished_utc"])
+    assert end["settlement_status"] == status
+    for later in smoke["ledger"][index + 2::2]:
+        later["started_monotonic"] += 10.0
+    return row, end
+
+
+@pytest.mark.parametrize("arm,status,transport,postflight", [
+    ("H_10", "SETTLED_TIMEOUT", 5.0, 3.000001),
+    ("H_10", "SETTLED_REJECTED", 2.000001, 0.0),
+    ("F_00", "SETTLED_REJECTED", 2.000001, 0.0),
+    ("F_00", "SETTLED_MALFORMED", 2.000001, 0.0),
+    ("F_00", "SETTLED_MALFORMED", 2.0000005, 0.0000005),
+])
+def test_wall_tolerance_through_pinned_merge(stages, sample, tmp_path, arm, status, transport, postflight):
+    terms = dict(quota_cache_path=str(tmp_path / "quota.json"), max_quota_age_seconds=120, **QUOTA_TERMS)
+    smoke = _synthetic_smoke(stages, **terms)
+    row, end = _timed_smoke_cell(stages, sample, smoke, arm, status)
+    end.update(wall_seconds=transport, post_quota_wall_seconds=postflight)
+    _supply_quota_readings(smoke)
+    history = stats._replay_journal(row, live.Resources(**row["family_budget"]))
+    assert history.outcomes["final"]["work"]["wall_seconds"] == (8.0 if status == "SETTLED_TIMEOUT" else 2.0)
+    receipt, = row["provider_receipts"]
+    live._validate_wall_time(row, receipt, history)
+    live._validate_row(row, receipt, smoke["live_provider_token_cap"])
+    summary = live._summarize(smoke, SMOKE)
+    assert summary["pause_gate_passed"]
+    first = _write_quota_smoke(sample, tmp_path / "boundary", smoke, summary)
+    assert live.read_live_archive(tmp_path / "boundary") == first
+
+    def merge(archive):
+        pin = archive["manifest_sha256"]
+        remaining = _stage_with_terms(stages[1], **terms, smoke_pause_audit_sha256=pin)
+        remaining["limits"][REMAINING]["smoke_pause_audit_sha256"] = pin
+        _supply_quota_readings(remaining, smoke)
+        second = live._archive(remaining, live._summarize(remaining, REMAINING))
+        return live.merge_smoke_and_remaining_campaigns(
+            archive, second, expected_smoke_manifest_sha256=pin,
+            expected_remaining_grant_sha256=remaining["limits"][REMAINING]["grant_sha256"])
+
+    merged = merge(first)
+    full = live.write_live_archive(tmp_path / "merged", merged, live._summarize(merged, "full_n8"))
+    assert live.read_live_archive(tmp_path / "merged") == full
+
+    if status == "SETTLED_TIMEOUT":
+        end["post_quota_wall_seconds"] = 3.000011
+    else:
+        end["wall_seconds"] += 1e-5
+    _refresh_receipts(smoke)
+    receipt, = row["provider_receipts"]
+    with pytest.raises(ValueError, match="exceeds journaled work"):
+        live._validate_wall_time(row, receipt, history)
+    with pytest.raises(ValueError, match="exceeds journaled work"):
+        live._validate_row(row, receipt, smoke["live_provider_token_cap"])
+    assert not live.summarize_m2b_live_campaign(smoke, stage=SMOKE)["pause_gate_passed"]
+    invalid = _write_quota_smoke(sample, tmp_path / "overrun", smoke, summary)
+    with pytest.raises(ValueError, match="Smoke inspection failed"):
+        live.read_live_archive(tmp_path / "overrun")
+    with pytest.raises(ValueError, match="Smoke inspection failed"):
+        merge(invalid)
+
+
 @pytest.mark.parametrize("arm", [ENUM, "F_00", "H_10"])
 def test_nonrepair_work_reservation_and_deferred_postflight(arm):
     work = {"wall_seconds": 600.0}
@@ -3453,9 +3614,6 @@ def test_regenerated_grants_require_host_evidence(stages, tmp_path, monkeypatch)
         live.render_m2b_live_markdown_report(summary))
     identity = dict(local_stub=False, pinned_account="reviewed", pinned_cli_bin=live.DEFAULT_LIVE_CLI_BIN,
                     pinned_cli_sha256=live._CODEX_REAL_LAUNCHER_SHA256, max_quota_age_seconds=120.0, **QUOTA_TERMS)
-    quota = dict(tracked=True, limit_id="codex", window_slot="primary", window_duration_mins=10080,
-                 resets_at=QUOTA_RESET, baseline_used_pct=15, latest_used_pct=15, delta_pct=0.0,
-                 ordinary_usage_only=True)
     records, campaigns = {}, {}
     for source in (smoke, remaining):
         campaign = deepcopy(source["campaign"])
@@ -3479,7 +3637,7 @@ def test_regenerated_grants_require_host_evidence(stages, tmp_path, monkeypatch)
             start.update(run_id=limits["grant_sha256"], local_stub=False, pinned_account="reviewed",
                          pinned_cli_sha256=live._CODEX_REAL_LAUNCHER_SHA256)
         _supply_quota_readings(campaign, campaigns.get(SMOKE))
-        revised = dict(source["summary"], local_stub=False, quota=quota,
+        revised = dict(source["summary"], local_stub=False, quota=live._quota_summary(campaign),
                        experimental_dispatches=len(campaign["ledger"]) // 2)
         live.write_live_archive(tmp_path / stage, campaign, revised)
         copytree(sample.directory / stage / "journals", tmp_path / stage / "journals")
@@ -3489,7 +3647,7 @@ def test_regenerated_grants_require_host_evidence(stages, tmp_path, monkeypatch)
                   limits={**first["limits"], **last["limits"]}, smoke_rows_sha256=digest(first["rows"]),
                   smoke_manifest_sha256=file_hash(tmp_path / SMOKE / live._MANIFEST))
     campaigns[live._FULL] = merged
-    revised = dict(summary, local_stub=False, quota=quota, experimental_dispatches=40)
+    revised = dict(summary, local_stub=False, quota=live._quota_summary(merged), experimental_dispatches=40)
     live.write_live_archive(tmp_path / live._FULL, merged, revised)
     assert ("Authorized single-account run (verified against permanent host ledgers and 5 pinned release checks)."
             in live.render_m2b_live_markdown_report(revised))
