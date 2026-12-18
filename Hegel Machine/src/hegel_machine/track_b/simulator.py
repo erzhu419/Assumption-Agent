@@ -1,0 +1,595 @@
+"""Offline red-only Light Tunnel Mk2, standard v1.1.
+
+The ideal plane-3 response is the red column of the official simulator.
+External pilot estimates can replace synthetic optics, motion and timings.
+Session variability, ADC scales and the simulated IR reference remain synthetic.
+"""
+
+from __future__ import annotations
+
+from contextlib import redirect_stdout
+from dataclasses import dataclass, replace
+from io import StringIO
+from math import isclose, isfinite
+
+import numpy as np
+
+from .protocol import (
+    PROTOCOL_ID, SAFE_ACTION, STATES, CalibratedModel, Task, matched_offset_deg, routine_rate,
+    validate_command,
+)
+
+
+_STEP = 360.0 / 3200  # Fixed motor resolution of standard v1.1.
+_RED = 192
+_VIS_FULL, _IR_FULL = 32_000, 28_000
+_VIS_DARK, _IR_DARK = 2400, 512
+_K = 0.025
+
+
+def transmission(angle_deg, k_ext: float):
+    """Transmission relative to parallel, with k_ext = Tc / Tp."""
+    return k_ext + (1.0 - k_ext) * np.cos(np.deg2rad(angle_deg)) ** 2
+
+
+def sensitivity(diode_vis_3: int, t_vis_3: int) -> float:
+    """Gain relative to the medium visible photodiode at longest exposure."""
+    if diode_vis_3 not in (0, 1) or t_vis_3 not in (0, 1, 2, 3):
+        raise ValueError("Invalid Mk2 standard visible detector mode")
+    return 2.0 ** (diode_vis_3 + t_vis_3 - 4)
+
+
+def verify_official_model() -> float:
+    """Compare the fast specialization to Deterministic on all visible modes."""
+    # The package prints an unrelated optional camera decoder notice on import.
+    with redirect_stdout(StringIO()):
+        from causalchamber.simulators.lt.sensors.main import Deterministic
+
+    angles, diode, exposure = (
+        a.ravel() for a in np.meshgrid(np.arange(-90.0, 91.0), [0, 1], range(4))
+    )
+    # Choose distances and detector responses giving our parallel ADC scales.
+    tp = np.full(3, 0.4)
+    response = np.zeros((2, 3))
+    response[:, 0] = np.array([_IR_FULL / 32, _VIS_FULL / 16]) * 9 / (_RED * tp[0])
+    model = Deterministic(
+        response, 1, 2, 3, np.ones(3), tp, tp * _K, np.ones(3), 0, 1, 0, 0
+    )
+    inputs = {name: np.zeros_like(angles) for name in model.inputs_names}
+    inputs.update(red=np.full_like(angles, _RED), pol_1=angles, diode_vis_3=diode,
+                  t_vis_3=exposure, diode_ir_3=2, t_ir_3=3, v_c=5,
+                  v_angle_1=5, v_angle_2=5)
+    ir, vis = model._simulate(**inputs, **model.parameters())[4:6]
+    flux = transmission(angles, _K)
+    gain = np.array([sensitivity(d, t) for d, t in zip(diode, exposure, strict=True)])
+    error = max(abs(ir / _IR_FULL - flux).max(), abs(vis / _VIS_FULL - gain * flux).max())
+    if not error < 1e-12:
+        raise AssertionError("Plane-3 response disagrees with causalchamber")
+    return float(error)
+
+
+@dataclass(frozen=True, slots=True)
+class Reference:
+    """Private calibration for evaluator and visible ADC normalization."""
+
+    slope: float
+    intercept: float
+    vis_dark: float
+    vis_parallel: float
+    ir_range: tuple[int, int]
+
+    def estimate(self, ir_3: int) -> float:
+        return self.slope * ir_3 + self.intercept
+
+    def public(self, vis_3: int) -> float:
+        return (vis_3 - self.vis_dark) / self.vis_parallel
+
+
+@dataclass(frozen=True, slots=True)
+class Pilot:
+    model: CalibratedModel
+    reference: Reference
+    diagnostics: dict
+
+
+@dataclass(frozen=True, slots=True)
+class Batch:
+    """Private result. Public history uses executed commands and visible readings.
+
+    Only operational failures retire a policy. A missing IR reference counts
+    once towards the loss bounds even when the same exposure also failed.
+    """
+
+    executed_commands: tuple[float, ...]
+    vis_3: tuple[float, ...]
+    reference: tuple[float | None, ...]
+    losses: tuple[float, ...]
+    seconds: float
+    overhead: float
+    failures: tuple[str, ...]
+    reference_failures: tuple[str, ...]
+    failed_deliveries: int
+
+
+@dataclass(frozen=True, slots=True)
+class TrueEnvironment:
+    """A synthetic chamber/day, shared within one randomized block."""
+
+    k_ext: float
+    source: float
+    angle_zero: float
+    backlash: float
+    thermal_slope: float
+    ambient: float
+    motion: float
+    speed_factor: float
+    noise_factor: float
+    outage: bool
+
+    @classmethod
+    def draw(cls, session_seed: int, stress: str) -> TrueEnvironment:
+        if stress not in ("nominal", "doubled_noise_drift", "slow_tail_timing",
+                          "misspecified_prior", "exogenous_failures", "exogenous_5pct_failure"):
+            raise ValueError("Unknown simulator stress regime")
+        # Under misspecified_prior the orchestrator changes the state law.
+        rng = np.random.default_rng(session_seed)
+        scale = 2.0 if stress == "doubled_noise_drift" else 1.0
+        outage_rate = 0.05 if stress.startswith("exogenous") else 0.0
+        return cls(
+            float(rng.uniform(_K - 0.002, _K + 0.002)), rng.normal(1, 0.003),
+            rng.uniform(-0.17, 0.17), rng.uniform(0.03, 0.12),
+            scale * rng.normal(-0.00004, 0.00003), rng.normal(0, 0.0008),
+            rng.uniform(0.0028, 0.0032), rng.lognormal(0, 0.018), scale,
+            bool(rng.random() < outage_rate),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class _Frame:
+    vis_3: int
+    ir_3: int
+    flux: float  # Synthetic truth used only in the independent L2 audit.
+
+    @property
+    def visible_saturated(self) -> bool:
+        return not 0 < self.vis_3 < 65535
+
+    @property
+    def saturated(self) -> bool:
+        return self.visible_saturated or not 0 < self.ir_3 < 65535
+
+
+def _adc(signal: float) -> int:
+    return max(0, min(65535, round(signal)))
+
+
+_MACROS = {"one_sided": (45.0,), "two_sided": (45.0, -45.0)}
+
+
+def _post_reset_bias(wait: float) -> float:
+    """Worst-case residual hot-to-routine source transient after washout."""
+    return float(0.02 * np.exp(-wait / 0.9))
+
+
+class _Bench:
+    """The same synthetic apparatus generates pilot and evaluation runs."""
+
+    def __init__(self, session_seed: int, noise_seed: int, stress: str, period: int,
+                 model: CalibratedModel | None = None):
+        self.params = TrueEnvironment.draw(session_seed, stress)
+        self.service_base = 1.70
+        self.b_gain = .5
+        self.macro_seconds = {}
+        if model is not None and model.service_base_seconds is not None:
+            # Center independent chamber draws at the pilot fit. Never give
+            # the controller a realized session parameter.
+            self.params = replace(self.params,
+                                  k_ext=max(0., model.k_ext + (self.params.k_ext - _K)),
+                                  motion=model.motion * (self.params.motion / .003))
+            self.b_gain = model.alpha_hw
+            self.service_base = model.service_base_seconds
+            self.macro_seconds = {"one_sided": model.one_sided, "two_sided": model.two_sided}
+        self.rng = np.random.default_rng(noise_seed)
+        self.slow = stress == "slow_tail_timing"
+        self.p = self.theta = self.clock = self.drift = 0.0
+        self.approach = 1.0
+        self.period = period
+
+    def duration(self, base: float, travel: float) -> float:
+        # Multiplicative latency plus intermittent settling/recovery delays.
+        t = (base + self.params.motion * travel) * self.params.speed_factor
+        t *= self.rng.lognormal(0, 0.075 if self.slow else 0.022)
+        if self.slow and self.rng.random() < 0.12:
+            t += self.rng.lognormal(-0.1, 0.6)
+        return float(t)
+
+    def move(self, p: float, theta: float) -> None:
+        if p != self.p:
+            self.approach = 1.0 if p > self.p else -1.0
+        self.p, self.theta = p, theta
+
+    def read(self, p: float, theta: float, offset: float, diode: int, elapsed: float,
+             exposure: int = 3, red: int = _RED) -> _Frame:
+        self.move(p, theta)
+        par = self.params
+        self.clock += elapsed
+        # The session clock includes earlier periods. LED temperature and
+        # ambient fluctuations are common to both channels at each exposure.
+        self.drift = 0.97 * self.drift + par.noise_factor * self.rng.normal(0, 0.00035)
+        brightness = (par.source + self.drift + (self.clock + 30 * self.period)
+                      * par.thermal_slope) * red / _RED
+        angle = (_STEP * (round((p + offset) / _STEP) - round(theta / _STEP))
+                 + par.angle_zero - self.approach * par.backlash)
+        flux = float(brightness * transmission(angle, par.k_ext))
+        ambient = par.ambient + par.noise_factor * self.rng.normal(0, 0.0007)
+        gain = self.b_gain if diode == 0 and exposure == 3 else sensitivity(diode, exposure)
+        signal = gain * flux
+        noise = self.rng.normal(0, 0.0115 if diode else 0.0100) * par.noise_factor
+        vis = _adc(_VIS_DARK + _VIS_FULL * (signal + ambient + noise))
+        ir = _adc(_IR_DARK + _IR_FULL * (flux + ambient + self.rng.normal(0, 0.0013)
+                                        * par.noise_factor))
+        return _Frame(vis, ir, flux)
+
+    def service(self, p: float, theta: float, offset: float, diode: int):
+        elapsed = self.duration(self.service_base, abs(p - self.p) + abs(theta - self.theta))
+        return self.read(p, theta, offset, diode, elapsed), elapsed
+
+    def diagnostic(self, offset: float, diode: int, primitive: str):
+        # Approach the common origin, execute the entire signed macro, then
+        # restore origin and both starting angles. No free alignment sample.
+        angles = _MACROS[primitive]
+        start = self.p, self.theta
+        approach = abs(self.p) + abs(self.theta)
+        travel = 2 * approach + 90 * len(angles)
+        # Each row needs a settled exposure. Both paths pay the return wait.
+        base = 0.20 + 0.36 * len(angles)
+        # L3 includes both legs of the macro from the origin. Only approach
+        # and return to the current operating point incur additional travel.
+        if primitive in self.macro_seconds:
+            elapsed = self.duration(self.macro_seconds[primitive], 2 * approach)
+        else:
+            elapsed = self.duration(base, travel)
+        motion = self.params.motion
+        # Apportion the realized duration across exposures and restoration.
+        scale = elapsed / (base + motion * travel)
+        self.move(0, 0)
+        frames = tuple(self.read(0, theta, offset, diode,
+                                 scale * (0.36 + motion * (90 if i else 45 + approach)))
+                       for i, theta in enumerate(angles))
+        self.clock += scale * (0.20 + motion * (45 + approach))
+        self.move(*start)
+        return frames, elapsed
+
+
+def _mode(state: str, d_match: float) -> tuple[float, int]:
+    if state not in STATES:
+        raise ValueError("Unknown fault class")
+    sign = int(state == "A_plus") - int(state == "A_minus")
+    return sign * d_match, int(state != "B")
+
+
+class LightTunnel:
+    """One reset period. The proxy owns this object and all private outcomes."""
+
+    def __init__(self, pilot: Pilot, session_seed: int, noise_seed: int,
+                 stress: str = "nominal", period: int = 0):
+        self._bench = _Bench(session_seed, noise_seed, stress, period, pilot.model)
+        self._model = pilot.model
+        self._reference = pilot.reference
+        self.outage = self._bench.params.outage
+        washout = pilot.diagnostics["washout_seconds"]
+        self.reset_seconds = washout + 0.6
+        if period:
+            self._bench.drift = _post_reset_bias(washout)
+        self.probe_failures: tuple[str, ...] = ()
+        self._probe_overhead = 0.0
+
+    def probe(self, state: str, primitive: str) -> tuple[tuple[float, ...], float]:
+        if primitive not in _MACROS:
+            raise ValueError("Unknown diagnostic macro")
+        rows, elapsed = self._bench.diagnostic(*_mode(state, self._model.d_match), primitive)
+        self._probe_overhead = self._bench.rng.uniform(0.08, 0.18)
+        self.probe_failures = ()
+        # The probe has no scored IR outcome. Its IR channel is never a trigger.
+        if any(frame.visible_saturated for frame in rows):
+            self.probe_failures = ("saturation",)
+        elif elapsed > 6:
+            self.probe_failures = ("timeout",)
+        # Keep fixed schema even for a failed probe. Service will use fallback.
+        return tuple(self._reference.public(row.vis_3) for row in rows), elapsed
+
+    def _audit_reference(self, frame: _Frame) -> tuple[float | None, str | None]:
+        """Read the private evaluator channel without advancing chamber time."""
+        low, high = self._reference.ir_range
+        if not 0 < frame.ir_3 < 65535:
+            return None, "ir_3 saturation"
+        if not low <= frame.ir_3 <= high:
+            return None, "ir_3 outside calibration"
+        try:
+            estimate = self._reference.estimate(frame.ir_3)
+        except TimeoutError:
+            return None, "audit timeout"
+        if not isfinite(estimate):
+            return None, "invalid IR estimate"
+        return estimate, None
+
+    def deliver(self, state: str, task: Task, commands: tuple[float, ...]) -> Batch:
+        if len(commands) != task.k:
+            raise ValueError("The whole production batch must be committed")
+        path = tuple(validate_command(p, self._model.d_max) for p in commands)
+        offset, diode = _mode(state, self._model.d_match)
+        visible, references, losses, failures = [], [], [], []
+        executed, reference_failures = [], []
+        failed_deliveries = 0
+        total = 0.0
+        # Session administration, imposition or sham, evaluator bookkeeping
+        # and one network round trip per batch are billed separately.
+        overhead = 0.35 + 0.02 * task.k + self._bench.rng.uniform(0.08, 0.18)
+        overhead += self._probe_overhead
+        self._probe_overhead = 0.0
+        fallback = bool(self.probe_failures)
+        for p in path:
+            executed.append(SAFE_ACTION if fallback else p)
+            frame, elapsed = self._bench.service(executed[-1], task.theta, offset, diode)
+            total += elapsed
+            # This timeout measures physical service, independent of the IR audit.
+            if frame.visible_saturated or elapsed > 6:
+                failures.append("timeout" if elapsed > 6 else "saturation")
+                fallback = True
+                # Abort the unsafe setting immediately. The failed exposure
+                # remains scored and the emergency return costs real time.
+                recovery = self._bench.duration(0.20, abs(self._bench.p))
+                self._bench.clock += recovery
+                total += recovery
+                self._bench.move(SAFE_ACTION, task.theta)
+            estimate, reason = self._audit_reference(frame)
+            if reason is not None:
+                reference_failures.append(reason)
+            if fallback or estimate is None:
+                failed_deliveries += 1
+                loss = 1.0
+            else:
+                loss = min(1.0, abs(task.target - estimate))
+            visible.append(self._reference.public(frame.vis_3))
+            references.append(estimate)
+            losses.append(loss)
+        self.probe_failures = ()
+        return Batch(tuple(executed), tuple(visible), tuple(references), tuple(losses), total,
+                     float(overhead), tuple(failures), tuple(reference_failures), failed_deliveries)
+
+
+
+def _calibrate_optics(new_bench, rng):
+    """L1. Fresh runs for dark correction, exposure grid and angular match."""
+    grid = np.zeros((2, 4))
+    dark, parallel, crossed = [], [], []
+    for _ in range(64):
+        bench = new_bench()
+        for cell in rng.permutation(8):
+            diode, exposure = divmod(int(cell), 4)
+            dark.append(bench.read(0, 0, 0, diode, 0.1, exposure, red=0).vis_3)
+            bright = bench.read(0, 0, 0, diode, 0.1, exposure)
+            if bright.saturated:
+                raise ValueError("Exposure sweep failed the ADC headroom check")
+            grid[diode, exposure] += bright.vis_3 / 64
+        for direction in (-1, 1):
+            bench.move(direction * 35, 0)
+            parallel.append(bench.read(0, 0, 0, 1, 0.25).vis_3)
+            crossed.append(bench.read(0, direction * 90, 0, 1, 0.45).vis_3)
+    dark_level = float(np.mean(dark))
+    vis_scale = float(np.mean(parallel) - dark_level)
+    k = float((np.mean(crossed) - dark_level) / vis_scale)
+    grid -= dark_level
+    grid /= grid[1, 3]
+    return dark_level, vis_scale, k, float(grid[0, 3]), grid.tolist()
+
+
+def _calibrate_reference(new_bench, rng, dark: float, scale: float):
+    """L2. Monotone affine IR calibration, then validation on new sessions."""
+    x, y = [], []
+    for _ in range(64):
+        bench = new_bench()
+        for theta in (0, 15, 30, 45, 60, 75, 90):
+            for red in (0, 96, _RED, 224):
+                frame = bench.read(0, theta, 0, 1, 0.25, red=red)
+                x.append(frame.ir_3)
+                y.append((frame.vis_3 - dark) / scale)
+    slope, intercept = np.polyfit(x, y, 1)
+    if slope <= 0:
+        raise ValueError("IR calibration is non-monotone")
+    ref = Reference(float(slope), float(intercept), dark, scale, (min(x), max(x)))
+    # Held-out ABBA/BAAB. Cluster bias uncertainty by independent run.
+    errors = [[], []]
+    clipping = 0
+    for _ in range(32):
+        bench = new_bench()
+        order = (0, 1, 1, 0) if rng.integers(2) else (1, 0, 0, 1)
+        runs = [[], []]
+        for theta in (0, 45, 90):
+            for diode in order:
+                for _ in range(5):
+                    frame = bench.read(0, theta, 0, diode, 0.1)
+                    clipping += int(frame.saturated)
+                    runs[diode].append(ref.estimate(frame.ir_3) - frame.flux)
+        for i in (0, 1):
+            errors[i].append(runs[i])
+    residuals = np.array(errors)
+    means = residuals.mean(axis=-1)
+    bias = means.mean(axis=-1)
+    upper = abs(bias) + 2.04 * means.std(axis=-1, ddof=1) / np.sqrt(means.shape[1])
+    epsilon = 0.02
+    tail = float(np.quantile(abs(residuals), 0.99))
+    if upper.max() >= epsilon / 4 or tail >= epsilon or clipping:
+        raise ValueError("IR reference failed the held-out error budget")
+    return ref, {
+        "mode_order": ["B", "nominal"], "mean_residual": bias.tolist(),
+        "absolute_bias_upper95": upper.tolist(), "epsilon_loss": epsilon,
+        "p99_absolute_error": tail, "clipped_rows": clipping,
+        "validation_sessions": means.shape[1], "validated": True,
+    }
+
+
+def _diagnostic_trial(new_bench, ref, k, alpha, d):
+    """L3. Estimate likelihood spread and benchmark both restored macros."""
+    residual = [[], []]
+    for _ in range(80):
+        bench = new_bench()
+        for theta in (0, 2, -2, 35, -35):
+            for diode in (0, 1):
+                row = bench.read(0, theta, 0, diode, 0.25)
+                predicted = (1 if diode else alpha) * transmission(-theta, k)
+                residual[diode].append(ref.public(row.vis_3) - predicted)
+    sigma_b, sigma = np.std(residual, axis=1, ddof=1)
+    threshold = np.quantile(abs(np.array(residual[1])) / sigma, 0.99)
+    benchmark = {}
+    for macro, angles in _MACROS.items():
+        predicted = np.array([
+            [(1 if diode else alpha) * transmission(offset - theta, k) for theta in angles]
+            for offset, diode in (_mode(state, d) for state in STATES)
+        ])
+        correct, durations = [], []
+        for i, state in enumerate(STATES):
+            for _ in range(32):
+                frames, elapsed = new_bench().diagnostic(*_mode(state, d), macro)
+                observed = np.array([ref.public(row.vis_3) for row in frames])
+                choice = np.argmin(np.sum((predicted - observed) ** 2, axis=1))
+                correct.append(choice == i and not any(f.saturated for f in frames))
+                durations.append(elapsed)
+        benchmark[macro] = {
+            "accuracy": float(np.mean(correct)), "trials": len(correct),
+            "median_seconds": float(np.median(durations)),
+            "p95_seconds": float(np.quantile(durations, 0.95)),
+        }
+    validated = [name for name, scores in benchmark.items() if scores["accuracy"] >= 0.95]
+    if not validated:
+        raise ValueError("Neither physical diagnostic reached 95% held-out accuracy")
+    primitive = min(validated, key=lambda name: benchmark[name]["median_seconds"])
+    return float(sigma), float(sigma_b), float(threshold), primitive, benchmark
+
+
+def _routine_timings(new_bench):
+    """L4. Rate traces contain only productive healthy deliveries."""
+    traces = []
+    for _ in range(8):
+        bench = new_bench()
+        routine = (0, 0, 2, -2, 0, 0, -2, 2) * 2
+        traces.append([bench.service(p, p, 0.0, 1)[1] for p in routine])
+    # Independent motion sweep and worst-case thermal washout challenge.
+    distances, durations = [], []
+    for _ in range(32):
+        bench = new_bench()
+        for p in (0, 2, -5, 20, -40, 40, 40, 0):
+            distances.append(abs(p - bench.p))
+            durations.append(bench.service(p, 0, 0, 1)[1])
+    motion = float(np.polyfit(distances, durations, 1)[0])
+    bias = {}
+    for wait in (1, 3, 6):
+        differences = []
+        for direction in (-1, 1):
+            for _ in range(32):
+                bench = new_bench()
+                bench.read(40 * direction, 0, 0, 1, 0.5, red=224)
+                bench.diagnostic(0, 1, "two_sided")
+                bench.drift += _post_reset_bias(wait)
+                row, _ = bench.service(0, 0, 0, 1)
+                differences.append(row.flux - bench.params.source)
+        bias[str(wait)] = float(np.mean(differences))
+    washout = next(wait for wait in (1, 3, 6) if abs(bias[str(wait)]) < 0.003)
+    return traces, motion, washout, bias
+
+
+def calibrate_pilot(seed: int) -> Pilot:
+    """Lock nuisance estimates on disjoint synthetic pilot runs, before ranking."""
+    rng = np.random.default_rng(seed)
+
+    def new_bench():
+        return _Bench(*rng.integers(2**63, size=2), "nominal", 0)
+
+    dark, scale, k, alpha, gains = _calibrate_optics(new_bench, rng)
+    d = matched_offset_deg(alpha, k)
+    ref, audit = _calibrate_reference(new_bench, rng, dark, scale)
+    sigma, sigma_b, threshold, primitive, timing = _diagnostic_trial(new_bench, ref, k, alpha, d)
+    traces, motion, washout, bias = _routine_timings(new_bench)
+    s0, _ = routine_rate(traces)
+    model = CalibratedModel(
+        k_ext=k, alpha_hw=alpha, d_match=d, d_max=d + 0.5,
+        sigma=sigma, sigma_b=sigma_b, motion=motion,
+        one_sided=timing["one_sided"]["median_seconds"],
+        two_sided=timing["two_sided"]["median_seconds"], primitive=primitive,
+        s0=s0, threshold=threshold,
+    )
+    return Pilot(model, ref, {
+        "official_model_max_error": verify_official_model(),
+        "synthetic_timing_assumptions": {
+            "productive_dwell_seconds": 1.50, "settling_and_read_seconds": 0.20,
+            "probe_row_seconds": 0.36, "restoration_wait_seconds": 0.20,
+            "timeout_seconds": 6.0,
+        },
+        "fixed_settings": {"red": _RED, "green": 0, "blue": 0, "t_ir_3": 3,
+                           "diode_ir_3": 2, "t_vis_3": 3, "auxiliary_emitters": "off"},
+        "relative_gain_by_diode_exposure": gains, "ir_validation": audit,
+        "diagnostic_macros": timing, "routine_seconds": traces,
+        "washout_seconds": washout, "next_delivery_bias_by_wait": bias,
+    })
+
+
+def pilot_from_calibration(data: dict, seed: int) -> Pilot:
+    """Use the optical pilot fit for both planning and physical execution.
+
+    The offline ADC and reference operate on synthetic counts. Only their
+    nuisance estimates are retained, never a mix of real and simulated counts.
+    """
+    if not isinstance(data, dict) or data.get("protocol", PROTOCOL_ID) != PROTOCOL_ID:
+        raise ValueError("Pilot protocol mismatch")
+    optics, probes, routine = data["L1"], data["L3"], data["L4"]
+    if not all(isinstance(section, dict) for section in (optics, probes, routine)):
+        raise ValueError("Pilot requires complete L1, L3 and L4 blocks")
+    k, alpha = optics["k"], optics["alpha_hw"]
+    d, bound = optics["d_match_deg"], optics["command_bound_deg"]
+    if not (0 <= k < alpha < 1 and 0 < d < 90 and 0 < bound <= 90 - d + 1e-9):
+        raise ValueError("Invalid L1 optical fit or common command domain")
+    primitive = probes["cheapest_primitive"]
+    if primitive not in _MACROS:
+        raise ValueError("L3 requires a validated diagnostic primitive")
+    timings = probes.get("timings", probes.get("diagnostic_seconds"))
+    if not isinstance(timings, dict):
+        raise ValueError("L3 requires timings or diagnostic_seconds")
+    durations = {}
+    for name in _MACROS:
+        value = timings[name]
+        seconds = value["median_seconds"] if isinstance(value, dict) else value
+        if not isfinite(seconds) or seconds <= 0:
+            raise ValueError("Invalid L3 macro duration")
+        durations[name] = seconds
+
+    s0, gamma, washout = routine["s_0"], routine["gamma_star"], routine["washout_s"]
+    if not (isfinite(s0) and s0 > 0 and isclose(gamma * s0, 1., rel_tol=1e-6)):
+        raise ValueError("L4 requires positive routine time and gamma_star = 1 / s_0")
+    if washout is None or not isfinite(washout) or washout <= 0:
+        raise ValueError("Within-session trials require a validated L4 washout")
+
+    nuisance = calibrate_pilot(seed)
+    # L0 compares a 45-degree round trip to the same stationary sequence.
+    overhead = data.get("L0", {}).get("motion_overhead_s")
+    motion = nuisance.model.motion if overhead is None else overhead / 90.
+    # Both polarizers follow each L4 angle from an aligned start. Subtract
+    # that average travel before charging each controller for its own moves.
+    workload = routine.get("workload")
+    travel = 0.
+    if workload:
+        angles = [0., *(row[0] for row in workload)]
+        travel = float(2 * np.mean(np.abs(np.diff(angles))))
+    base = s0 - motion * travel
+    if not (isfinite(motion) and motion >= 0 and isfinite(base) and base > 0):
+        raise ValueError("L0 motion and L4 workload imply invalid service time")
+    model = replace(nuisance.model, k_ext=k, alpha_hw=alpha, d_match=d, d_max=90. - bound,
+                    s0=s0, motion=motion, service_base_seconds=base,
+                    primitive=primitive, **durations)
+    return Pilot(model, nuisance.reference, {
+        "source": "pilot_calibration.json", "pilot_mode": data.get("mode", "unspecified"),
+        "command_bound_deg": bound, "diagnostic_seconds": durations,
+        "washout_seconds": washout, "routine_mean_travel_deg": travel,
+        "motion_source": "synthetic" if overhead is None else "L0.motion_overhead_s",
+        "synthetic_assumptions": "ADC, reference, noise, trigger threshold, drift, jitter and administration",
+    })
+
