@@ -1,0 +1,102 @@
+\section{Preregistration Protocol, Locked Gate Rules, and Algorithms}
+\label{app:protocol}
+
+\subsection{Protocol Freeze, Two-Stage Execution, and Anonymized Provenance Index}
+
+Before unsealing or scoring any external archive (\texttt{wt\_intake\_impulse\_v1}, \texttt{wt\_changepoints\_v1}, \texttt{lt\_test\_v1}, \texttt{lt\_walks\_v1}, and the Cambridge EIS/capacity archives---whose raw ZIP digests were recorded prior to unsealing without extracting records), all estimators, decision thresholds, acquisition fees, panel multiplicities, support floors, and gate tolerances were frozen under single-threaded numerical execution (\texttt{OMP\_NUM\_THREADS=1}, \texttt{OPENBLAS\_NUM\_THREADS=1}, \texttt{MKL\_NUM\_THREADS=1}, \texttt{NUMEXPR\_NUM\_THREADS=1}, \texttt{VECLIB\_MAXIMUM\_THREADS=1}, and \texttt{BLIS\_NUM\_THREADS=1}). The study lead also served as execution custodian; we therefore distinguish outcome-blind execution and subsequent technical code/ledger auditing from independently administered third-party custody.
+
+External confirmation ran in two recorded stages:
+\begin{enumerate}[leftmargin=1.8em, itemsep=2pt, topsep=2pt]
+  \item \textbf{Initial blinded execution.} Raw file-format parsers halted on Tracks W, L1, L2, C, and Cambridge replay before fitting any model, issuing any prediction, or scoring any outcome ($0$ models fitted, $0$ predictions, $0$ scored W/L/C outcomes). Two independent modules whose inputs parsed cleanly completed in that run: the ancillary wind-tunnel changepoint invalidation check ($10/10$ sessions) and the PyBaMM computational portability checks. The complete initial report is preserved unmodified.
+  \item \textbf{Data-free format-only correction and single complete execution.} Guided strictly by public Causal Chamber firmware and generator source code \citep{gamella2025causal}---the microcontroller modulo-$100{,}001$ counter wrap (\texttt{MAX\_COUNTER=100000} in \texttt{wt\_mk\_1.ino}), the impulse generator's integer flag encoding ($0\dots 4999$) with three-step intervention offsets ($[0, 5, 25]$ in \texttt{impulse.py}), and the infrared-sensor generator's nonnegative discrete configuration codes (\texttt{diode\_ir\_1} $\in \{0,1,2\}$, \texttt{t\_ir\_1} $\in \{0,1,2,3\}$ in \texttt{ir\_sensors.py})---a minimal format-only parser fix was applied. Technical abstract-syntax-tree inspection verified that zero lines changed in any estimator, threshold, tariff, split rule, scoring function, or Cambridge parser. By contrast, Cambridge EIS files contained sequential per-file cycle counters and headerless elevated-temperature matrices whose alignment would require unverified, data-dependent heuristics; Cambridge therefore remained untouched and unsupported. The confirmation harness then executed once on bit-identical Causal Chamber archives (verified via cross-run cryptographic digests; $0$ duplicate records against development splits). No subsequent refit, remapping, tariff selection, or rescoring occurred.
+\end{enumerate}
+
+\paragraph{Anonymized provenance index.}
+To support double-blind inspection, the planned anonymized supplementary archive contains: (i) the governing preregistration specification (whose header retains draft wording while its final registration section records the locked execution metadata and controlling receipt chronology), (ii) the data-free format-only parser diff and AST verification log, (iii) both the initial parser-stop JSON report and the complete confirmation JSON report alongside the development JSON report, and (iv) the relative-path figure/table extraction script (\texttt{scripts/build\_figures.py}) with identifying local paths and personal details redacted.
+
+\begin{table}[htbp]
+\centering
+\caption{\textbf{Summary of locked preregistered gates, support floors, and tolerances.} Population confidence intervals require independent cluster sampling plus at least $20$ independent clusters overall and at least $5$ per primary family; panels, tariffs, requests, forced copies, and solver clones never count as independent clusters.}
+\label{tab:app_gates}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{l>{\raggedright\arraybackslash}p{3.05in}>{\raggedright\arraybackslash}p{1.65in}}
+\toprule
+Track & Locked comparison, tolerance, and support floor & Recorded outcome \\
+\midrule
+Wind (W) & $\ge 2$ load-only and $\ge 2$ OSR-only settings ($\ge 20$ campaigns each, both hatch classes per family); $\ge 20$ buy and $\ge 20$ skip campaigns across $\ge 2$ settings each (overall and correct-pilot); $\Gamma_W > 0$ overall and in initially correct pilots; positive buy and negative skip mean $D - c$; $\overline{D}_{\rm load} > \overline{D}_{\rm OSR}$; error $\le +1\text{ pp}$ and coverage $\ge -2\text{ pp}$ vs.\ each static arm; sham and expiry checks. & $6/9$ constituent checks passed; overall \textbf{FAIL} ($\Gamma_W = -0.002875$). \\
+Light (L2) & Focal $(K=4, \rho=2)$: positive savings vs.\ both static shared-access arms; positive buy and negative skip mean excesses; $\ge 5$ panels per buy/skip stratum across $\ge 2$ settings; error $\le +1\text{ pp}$ and coverage $\ge -2\text{ pp}$ vs.\ each static arm. & \textbf{PASS} at focal $(4,2)$ ($+0.004969$); $23$ other cells are reused-data sensitivity sweeps. \\
+Light (L1) & $\ge 5$ correctly accepted high commands and $\ge 5$ induced concealments across $\ge 2$ settings; warning sensitivity $\ge 0.80$ and false-warning rate $\le 0.20$ among accepted highs; lower all-action loss than guarded gain at coverage $\ge -2\text{ pp}$. & $3$ concealments in $1$ setting; prediction claim \textbf{withheld}. \\
+Cambridge / S & Accepted EIS-to-capacity trajectory parsing; for C, $\ge 2$ complete blocks per hot cell, $\ge 1\text{ pp}$ mean retention-MAE reduction overall, and positive mean reduction at both elevated temperatures; for S, $0$ wrong certified signs, $0$ stale reads, $0$ indexed mismatches, and net solves avoided under dense demand. & Transfer and combined native replay \textbf{unsupported}; $31{,}564$ W/L scalar receipts clean. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Model Details and Algorithms}
+
+\paragraph{Archive-specific model specifications.}
+All regularized logistic classifiers use ridge penalty $0.001$ on the mean-loss scale with an unpenalized intercept, fit-set feature standardization, and deterministic zero-initialized optimization; study seed \texttt{20261218} governs panel permutations and bootstrap resampling. On Track W, each impulse feature vector comprises $50$ simultaneous downwind-minus-ambient pressure differences and their $49$ first differences; setting classifiers are fitted with and without RPM, pilot setting weights $\hat{w}_b(s)$ are frozen for the four subsequent requests (so downstream pressure does not update $\hat{w}_b(s)$), and request $j$ uses plug-in probability $\hat{p}_j^{(b)} = \sum_s \hat{w}_b(s)\hat{p}_s(Y_j=1 \mid X_j)$. Forecasted action changes include transitions to and from deferral. Note that the held-setting pooled baseline in Table~\ref{tab:app_w_all_policies} trains without the evaluated setting, distinct from the descriptive leave-one-setting-out reweightings in Table~\ref{tab:app_w_strata}. On Track L1/L2, shared red-command levels are ranked from zero and split modulo $5$ (residues $0, 2$ fit; $1$ calibration; $3, 4$ test, keeping all repeats of each level together). Panels group dwells sharing a detector setting in seeded random order; local risk estimates average up to $10$ nearest calibration neighbors in absolute IR distance, while the empirical whole-panel joint selector uses up to $10$ calibration panels nearest in sorted standardized IR readings. On Track L2, the episode-valid cache reuses a purchased setting in seeded panel order only for panels lying entirely within one uninterrupted detector episode at a given tariff ($13$ purchases in $1$ session).
+
+\begin{algorithm}[htbp]
+\caption{Sequential Fixed-Horizon Diagnostic Acquisition (Wind-Tunnel Replay, Track W)}
+\label{alg:hegel_w}
+\begin{algorithmic}[1]
+\REQUIRE Pilot pressure features $X_0$, calibration library $\mathcal{C}$ with observed paired counterfactual action-loss differences, candidate settings $\cS$, fitted setting posteriors $\hat{w}_0(s)$ (without RPM) and $\hat{w}_1(s)$ (with RPM), per-setting outcome models $\hat{p}_s(Y=1 \mid X)$, defer cost $d=0.25$, diagnostic fee $c=0.125$, horizon $H=4$.
+\STATE Compute local pilot probability $\hat{p}_0 = \sum_{s \in \cS} \hat{w}_0(s)\, \hat{p}_s(Y_0=1 \mid X_0)$ and apply the cost-sensitive plug-in rule \eqref{eq:bayes_action} to issue $\hat{a}(\hat{p}_0)$.
+\STATE Retrieve the $k = 50$ nearest calibration pilots to $X_0$ in standardized pilot-feature space and average their paired four-request action-loss differences to obtain $\widehat{B}(X_0)$.
+\IF{campaign scope is active \AND $\widehat{B}(X_0) > c$}
+  \STATE Set $A \leftarrow 1$; pay fee $c$, reveal pilot exhaust-fan RPM trace $Z_0$, and freeze weights $\hat{w}_1(s)$ for the campaign scope.
+\ELSE
+  \STATE Set $A \leftarrow 0$; retain frozen local weights $\hat{w}_0(s)$.
+\ENDIF
+\FOR{$j = 1, \dots, H$ prior to scope reset or invalidation receipt}
+  \STATE Compute $\hat{p}_j^{(A)} = \sum_{s \in \cS} \hat{w}_A(s)\, \hat{p}_s(Y_j=1 \mid X_j)$ and apply the cost-sensitive rule \eqref{eq:bayes_action}.
+\ENDFOR
+\STATE Upon horizon completion ($j=H$) or invalidation receipt, expire cached setting weights immediately.
+\end{algorithmic}
+\end{algorithm}
+
+\begin{algorithm}[htbp]
+\caption{Shared-Reference Panel Acquisition (Light-Tunnel Replay, Track L2). \normalfont\emph{Note:} The numerical parity check executes identical steps 1--10 using the identical risk estimates, thresholds, and tie rules.}
+\label{alg:hegel_l2}
+\begin{algorithmic}[1]
+\REQUIRE Panel of $K$ dwells $\{X_1,\dots,X_K\}$ sharing hidden detector setting $s$, calibration library $\mathcal{C}$, local current-probe fee $c_{\rm local}=1/24$, shared setting fee $c_{\rm ref} = \rho c_{\rm local}$, defer cost $d=0.25$.
+\FOR{each dwell $i = 1,\dots,K$}
+  \STATE Using up to $k = 10$ nearest calibration dwells to $X_i$ in absolute IR distance, estimate expected cost (action loss under \eqref{eq:bayes_action} plus local fee) across four routes: (a) IR only without setting, (b) IR $+$ local current ($+c_{\rm local}$) without setting, (c) IR given setting $s$, and (d) IR $+$ local current ($+c_{\rm local}$) given setting $s$.
+  \STATE Set $\widehat{R}_{\rm loc}(i) = \min\{(a), (b)\}$ and $\widehat{R}_{\rm ref}(i) = \min\{(a), (b), (c), (d)\}$ (retaining cheaper or tied local-only routes after revealing $s$), giving nonnegative saving $\widehat{\Delta}_i = (\widehat{R}_{\rm loc}(i) - \widehat{R}_{\rm ref}(i)) / c_{\rm local} \ge 0$.
+\ENDFOR
+\STATE Aggregate panel saving $\widehat{S} = \sum_{i=1}^K \widehat{\Delta}_i$.
+\IF{$\widehat{S} > \rho$}
+  \STATE Pay shared fee $\rho c_{\rm local}$, reveal setting $s$ for all $K$ dwells, and on each dwell choose the lowest-estimated-risk route in $\{(a), (b), (c), (d)\}$ (retaining local-only routes on ties).
+\ELSE
+  \STATE Skip shared setting and on each dwell choose the lowest-estimated-risk route in $\{(a), (b)\}$.
+\ENDIF
+\end{algorithmic}
+\end{algorithm}
+
+\begin{algorithm}[htbp]
+\caption{Two-Stage Group-Lipschitz and Sign-Preserving Taylor Renewal}
+\label{alg:cert_renewal}
+\begin{algorithmic}[1]
+\REQUIRE Revised physical parameter $\theta \in \Theta$, dependency-grouped certified records $\{(\theta_0, \hat{g}_{i0}, \hat{v}_{i0}, s_i, \cB, L_i, M_{i,\cB}, \varepsilon_i)\}$ with $|\hat{g}_{i0}| > \varepsilon_i$ and $s_i = \operatorname{sign}(\hat{g}_{i0})$, and stored group Lipschitz threshold $\tau_G = \min_{i \in G} (|\hat{g}_{i0}| - \varepsilon_i)/L_i$.
+\FOR{each dependency group $G$ impacted by $\theta$}
+  \IF{all members of $G$ are eligible, share anchor $\theta_0$ and valid scope, $\theta \in \cB$, face no invalidation event, and $\|\theta - \theta_0\|_2 < \tau_G$}
+    \STATE Renew all cached decisions in $G$ in $O(1)$ scalar arithmetic (group Lipschitz certificate, Eq.~\eqref{eq:group_lip}).
+  \ELSE
+    \FOR{each member record $i \in G$}
+      \IF{scope invalidated \OR $\theta \notin \cB$}
+        \STATE Revoke certificate; rebuild via exact nonlinear forward solve and refresh anchor (withholding if $|\hat{g}_i| \le \varepsilon_i$).
+      \ELSE
+        \STATE Compute $m_{{\rm cert},i}(\theta; \theta_0) = s_i\big(\hat{g}_{i0} + \hat{v}_{i0}^\top (\theta - \theta_0)\big) - \frac{1}{2} M_{i,\cB}\|\theta - \theta_0\|_2^2 - \varepsilon_i$ (Eq.~\eqref{eq:cert_margin}).
+        \IF{$m_{{\rm cert},i}(\theta; \theta_0) > 0$}
+          \STATE Renew cached anchor decision $s_i$ without calling the nonlinear forward solver (individual Taylor fallback).
+        \ELSE
+          \STATE Revoke certificate (including any linearized sign flip $s_i \hat{\ell}_i(\theta) \le 0$); rebuild via exact nonlinear forward solve and refresh anchor (withholding if $|\hat{g}_i| \le \varepsilon_i$).
+        \ENDIF
+      \ENDIF
+    \ENDFOR
+  \ENDIF
+\ENDFOR
+\end{algorithmic}
+\end{algorithm}
+\FloatBarrier

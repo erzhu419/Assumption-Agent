@@ -1,0 +1,129 @@
+\section{Controlled Validation, Verification Economics, and Certified Reuse}
+\label{sec:controlled}
+
+Before evaluating external archives, we test our analytical boundaries in controlled settings where true physical parameters, counterfactual branches, and solver errors are observable. All benchmarks in this section are development studies kept strictly outside the confirmatory counts of Section~\ref{sec:external}.
+
+\subsection{Exact Finite-Model Checks and Electrochemical Witness Pairs}
+\label{sec:controlled_exact}
+
+\paragraph{Exact checks of specified finite models.}
+We first verify Propositions~\ref{prop:amortization} and~\ref{prop:fixed_horizon} numerically across $3{,}060$ exhaustive finite-model dynamic-programming enumerations, $54$ shared-reference price--multiplicity configurations ($K \in \{1,2,4,8,16,32\}$, $\rho \in \{0.25, 0.5, 1, 2, 4, 8, 16, 32, 64\}$; $5$ homogeneous-grid boundary cases at $M = \rho < S$, and $33$ mixed-screen configurations where panel sum $S$ straddles $\rho$ across panels---$10$ of which admit $M = \rho < S$; note that across-panel straddling still occurs at $K=1$ even though the within-panel myopic gap $M \le \rho < S$ is empty there), and $36$ pivotal campaign checks ($24$ at primary horizon $H=4$, $6$ at $H=2$, and $6$ at $H=8$). Every check matched the analytical value with zero mismatches and maximum absolute error $0.0$ (Figure~\ref{fig:controlled}A).
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig2_controlled_validation.pdf}
+  \caption{\textbf{Controlled boundary verification, $10$-arm benchmark, and verification cost under fixed dispatch.}
+  (\textbf{A}) Exact finite-model checks ($3{,}060$ dynamic-programming enumerations, $54$ tariff cases in menu units with $33$ across-panel straddling cases, $36$ pivotal checks including $24$ at $H=4$; maximum error $0.0$).
+  (\textbf{B}) Three designed PyBaMM DFN witness pairs contrasting overlapping high-frequency EIS SNR ($0.016$--$0.121$) against pulse-probe SNR ($26.15$--$117.70$), and optimal net gain over $H=4$ requests at fee $c = 0.125$ across $0, 1, 2, 4$ pivotal requests under deferral ($d=0.25$) and the separate no-deferral zero--one control ($d=1$).
+  (\textbf{C}) Complete $10$-arm controlled benchmark across $504$ worlds ($468$ adjudicable, $36$ mandatory gauge abstentions, $936$ immediate plus continuation decisions), where \textsc{Hegel-DQ} trailed fixed design and joint Bayes.
+  (\textbf{D}) Frozen structural stress curve $NB(q)$ over $q \in [0, 1]$ on $156$ stress roots ($131$ fixed-dispatch triggers, $0$ live LLM calls): both the full-cost break-even ($q^* = 1.1043$, $NB(1) = -0.08226$) and free-proposal break-even ($q^*_{\rm free} = 1.0600$, $NB_{\rm free}(1) = -0.04728$) lie outside $[0, 1]$.}
+  \label{fig:controlled}
+\end{figure}
+
+\paragraph{Designed PyBaMM electrochemical witness pairs.}
+To illustrate Proposition~\ref{prop:fixed_horizon} on a nonlinear physical simulator, we construct three kinetic-degradation witness pairs (\texttt{k1/k2}, \texttt{k1/k4}, \texttt{k1/k8}) in PyBaMM \citep{sulzer2021pybamm,okane2022lithium} at a common pilot point ($288.15\,\text{K}$, $0.4\,\text{SOC}$, $0.25\,\text{C}$) with a balanced prior and overlapping high-frequency impedance support under calibrated read noise (HF SNR $0.016$, $0.049$, $0.121$; overlap mass $0.994$, $0.981$, $0.953$, leaving pilot posterior $[0.5, 0.5]$). An optional pulse probe separates each pair cleanly (SNR $26.15$, $59.98$, $117.70$; Figure~\ref{fig:controlled}B), and the planning rule treats the pulse as perfectly discriminating. Under programmed continuation coupling over horizon $H = 4$ at fee $c = 0.125$, the optimal policy yields net gains of $0, 0.125, 0.375, 0.875$ across $0, 1, 2, 4$ pivotal requests under deferral ($d=0.25$), and $0, 0.375, 0.875, 1.875$ under the separate no-deferral zero--one Bayes risk $r_0(p) = \min\{p, 1-p\}$ (labeled $d = 1$ in Figure~\ref{fig:controlled}B). At $0$ pivots or under an expired session, optimal selection skips ($0$ net gain) while forced disclosure loses $-0.125$. Because pilot-to-future coupling and near-perfect pulse separation are constructed by design, this witness does not measure real-world prevalence.
+
+\subsection{Controlled 10-Arm Benchmark and Shared-Reference Sweep}
+\label{sec:controlled_bench}
+
+We evaluate \textsc{Hegel-DQ} on two separate controlled development tests: a $10$-arm multi-regime benchmark spanning $504$ simulated electrochemical worlds and a separate $24$-cell shared-reference policy sweep. In the $504$-world benchmark, $36$ worlds represent uncalibrated-gauge negative controls requiring mandatory abstention, while the remaining $468$ adjudicable worlds each require an immediate and a continuation decision ($936$ adjudicable actions total). We compare deterministic \textsc{Hegel-DQ} against an optimal fixed design (chosen on the designated training split among eight noncontingent probe designs), equal-information joint Bayes, myopic joint selection, a template baseline, reference-first acquisition, deterministic grammar search, and three ablations removing either the vertical diagnostic axis (\emph{horizontal-only}), the horizontal cross-request scope axis (\emph{vertical-only}), or both (\emph{neither}; Figure~\ref{fig:controlled}C and Table~\ref{tab:controlled_summary}, with immediate/continuation breakdown in Appendix~\ref{app:extra_tables}).
+
+\begin{table}[t]
+\centering
+\caption{\textbf{All $10$ arms of the controlled development benchmark ($504$ worlds, $468$ adjudicable worlds, $36$ mandatory gauge abstentions; $936$ adjudicable immediate plus continuation actions).} Lower total objective $J = \text{action loss} + \text{fee}$ is better; menu cost equals $24 \times \text{fee}$. Immediate vs.\ continuation breakdowns appear in Table~\ref{tab:app_twin_all}.}
+\label{tab:controlled_summary}
+\footnotesize
+\setlength{\tabcolsep}{4.0pt}
+\begin{tabular}{lrrrrrrr}
+\toprule
+Strategy & Total $J$ & Action loss & Fee & Menu cost & Correct / 936 & False acc. & False rej. \\
+\midrule
+Optimal fixed design & \textbf{157.25} & 115.25 & 42.00 & 1{,}008 & 493 & 0 & 6 \\
+Joint Bayes (equal info) & 178.08 & 114.50 & 63.58 & 1{,}526 & \textbf{496} & 0 & 6 \\
+Myopic joint & 178.08 & 114.50 & 63.58 & 1{,}526 & \textbf{496} & 0 & 6 \\
+Template baseline & 187.79 & 133.00 & 54.79 & 1{,}315 & 413 & 0 & 3 \\
+\textsc{Hegel-DQ} (deterministic) & 188.54 & 133.75 & 54.79 & 1{,}315 & 410 & 0 & 3 \\
+Vertical-only ablation & 189.92 & 141.50 & 48.42 & 1{,}162 & 391 & 2 & 5 \\
+Reference-first & 196.00 & 114.50 & 81.50 & 1{,}956 & \textbf{496} & 0 & 6 \\
+Deterministic grammar search & 198.67 & \textbf{113.00} & 85.67 & 2{,}056 & 493 & 0 & 3 \\
+Horizontal-only ablation & 202.25 & 153.25 & 49.00 & 1{,}176 & 326 & 0 & 1 \\
+Neither ablation & 209.00 & 168.50 & 40.50 & 972 & 277 & 2 & 3 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+On the $10$-arm development aggregate, \textsc{Hegel-DQ} incurred zero false acceptances and outperformed all three ablations (vertical-only $189.92$, horizontal-only $202.25$, neither $209.00$), yet trailed optimal fixed design ($157.25$), joint Bayes ($178.08$), and the template baseline ($187.79$) in total objective ($188.54$; its $936$ adjudicable actions comprised $410$ correct decisions, $3$ false rejections, and $523$ deferrals, giving action loss $3 + 523/4 = 133.75$). Separately, on the $24$-cell controlled shared-reference sweep (evaluated in \emph{menu units} with all compared policies at zero realized action loss), the registered strict-superiority gate \textbf{failed}: although \textsc{Hegel-DQ} achieved positive equal-cell mean savings against optimal fixed design ($+0.114$ menu units) and reference-first ($+4.653$ menu units), it tied joint Bayes identically ($0.000$), confirming that matched whole-panel estimators share the same value boundary.
+
+\subsection{Verification Cost Under Fixed Dispatch}
+\label{sec:verification_barrier}
+
+Because an adaptive agent might also consider invoking an automated structural hypothesis generator (such as an LLM proposer) when parametric models fail to explain a regime shift, we audit the downstream verification economics before running any live generative calls. On the frozen $156$-root controlled stress benchmark (representing $156$ multi-regime root campaigns under fixed dispatch), the structural-repair detector triggers $131$ times, yet $113$ triggers occur on roots with zero credited structural headroom: only $9.0$ action-loss units are recoverable within the permitted mechanical/mixed repair class (out of $35.0$ total all-cause perfect-information headroom). Under the protocol's compulsory verification schedule ($3$ menu units $= 3/24$ loss units per physical verification), even a \emph{free, $100\%$-accurate} structural proposer with zero failure-transfer penalty faces an assumption-free upper bound of
+\begin{equation}
+\label{eq:nb_free_bound}
+NB_{\rm free,\ perfect} \;\le\; \frac{9 - 131\,(3/24)}{156} \;=\; -0.04728 \;<\; 0,
+\end{equation}
+because compulsory verification alone costs $16.375$ loss units against $9.0$ recoverable units. Including the $1$-menu-unit proposal charge (totaling $4/24$ loss units per trigger) and the protocol's stipulated $114.0$ loss units of wrong-transfer failure cost on unverified siblings yields the full linear curve
+\begin{equation}
+\label{eq:nb_q}
+NB(q) \;=\; \frac{9\, q \;-\; 114(1 - q) \;-\; 131\,(4/24)}{156},
+\end{equation}
+whose extrapolated break-even accuracies lie outside $[0, 1]$ under both paid ($q^* = 1.1043$, $NB(1) = -0.08226$) and free-proposal ($q^*_{\rm free} = 1.0600$, $NB_{\rm free}(1) = -0.04728$) schedules (Figure~\ref{fig:controlled}D). Conditional on this fixed dispatch, compulsory verification schedule, and repair class, no live proposer can break even; accordingly, we executed zero live generative synthesis calls. This calculation does not rule out learned selective dispatch or cheaper verification protocols.
+
+\subsection{Two-Stage Certified Computational Reuse}
+\label{sec:controlled_reuse}
+
+Independently of observation fees (the wind- and light-tunnel archives in Section~\ref{sec:external} involve zero nonlinear PDE solves), we evaluate Proposition~\ref{prop:certified_reuse}'s two-stage renewal controller---combining group-level Lipschitz certificates with individual sign-preserving Taylor fallbacks---upstream of two nonlinear electrochemical models: a $6$-parameter Randles constant-phase-element (CPE) circuit (analytic enclosure $[0.01,0.02] \times [0.02,0.03] \times [0.4,0.6] \times [0.7,0.9] \times [0.001,0.005] \times [10^{-6}, 2\times 10^{-5}]$, $\varepsilon_{\rm num}=10^{-12}, \varepsilon_{\rm disc}=0$) and the PyBaMM \citet{okane2022lithium} DFN model.
+
+\paragraph{DFN scope and analytic curvature provenance.}
+For isothermal solvent-diffusion-limited SEI growth at reference temperature with fixed specific area and uniform initial thickness $L_0 = 5{,}000\,\text{pm}$, let $u = D/D_{\rm nom} \in [0.875, 1.125]$. In picometres, the decision margin is $g(u) = 1.4 - [\sqrt{L_0^2 + B t u} - L_0]$, where the frozen rate constant is $B = 126.33030\,\text{pm}^2/\text{s}$ for \texttt{OKane2022} and $B = 63.16515\,\text{pm}^2/\text{s}$ for \texttt{Chen2020} and \texttt{Marquis2019}, yielding closed-form analytic Lipschitz and curvature bounds $L = B t / (2\sqrt{L_0^2 + B t u_{\min}})$ and $M_{\cB} = (B t)^2 / [4(L_0^2 + B t u_{\min})^{3/2}]$ on $[0.875, 1.125]$. Verified numerical errors remained $20$--$40\times$ below the budgets $\varepsilon_{\rm num} = \varepsilon_{\rm disc} = 10^{-5}\,\text{pm}$ (max solver error $4.97 \times 10^{-7}\,\text{pm}$ and mesh discrepancy $4.15 \times 10^{-7}\,\text{pm}$ on \texttt{OKane2022}; $2.97 \times 10^{-7}\,\text{pm}$ and $2.48 \times 10^{-7}\,\text{pm}$ on \texttt{Chen2020}). Because the analytic square-root formula also permits direct scalar evaluation on completed legs, we report the analytic comparator alongside our numerical controllers and make no speed claim against direct analytic evaluation or for arbitrary non-isothermal DFN outputs.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig3_certified_reuse.pdf}
+  \caption{\textbf{Two-stage certified computational reuse, DFN portability, and development metrology.}
+  (\textbf{A}) Executed renewal pipeline: parameter revisions first test a group-level Lipschitz certificate in $O(1)$ scalar arithmetic, falling back to individual sign-preserving Taylor bounds (Eq.~\eqref{eq:cert_margin}) and exact nonlinear rebuilds; mandatory shadow audits verify both paths.
+  (\textbf{B}) Net online nonlinear solves avoided versus lazy recomputation on development Randles-CPE and \texttt{OKane2022} DFN across five workloads ($4{,}124$ total development shadow checks; $0$ wrong actions, $0$ stale reads, $0$ indexed-table mismatches; sparse $2\%$ demand favors lazy recomputation).
+  (\textbf{C}) DFN portability: prior-development \texttt{Chen2020} avoided $(100, 50, 10, 2, 50)$ solves with $0$ errors across $3{,}174$ DFN calls and $1{,}200$ group renewals, yet failed its compound gate because $0$ leaf renewals occurred; newly evaluated \texttt{Marquis2019} reached its maximum-voltage cutoff during a charging leg at $128.148\,\text{s}$ of $132\,\text{s}$.
+  (\textbf{D}) Development-only observational summaries on chronological LiBforSecUse EIS cells ($\rho = 10$) and $40$-window semi-synthetic optical perturbations.}
+  \label{fig:reuse}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{\textbf{Online nonlinear forward solves executed across five demand workloads (development models and \texttt{Chen2020} portability).} Dependency-scoped renewal and its matched flat indexed table execute identical solve counts on every workload and incur $0$ wrong actions and $0$ stale reads across all forced shadow checks. Construction (anchor $+$ calibration) and renewal-only shadow counts are listed separately.}
+\label{tab:reuse_summary}
+\footnotesize
+\setlength{\tabcolsep}{3.8pt}
+\begin{tabular}{llrrrrrrr}
+\toprule
+Model & Controller & $100\%$ & $50\%$ & $10\%$ & $2\%$ & Bursty & Anchor+Cal & Ren.\ shadows \\
+\midrule
+\multirow{3}{*}{Randles-CPE (dev)}
+  & Full rebuild & 100 & 100 & 100 & 100 & 200 & 50 & \multirow{3}{*}{1{,}144} \\
+  & Lazy on-demand & 100 & 50 & 10 & 2 & 50 & 50 & \\
+  & Certified / Indexed (tie) & 4 & 4 & 4 & 4 & 12 & 50 & \\
+\midrule
+\multirow{3}{*}{\texttt{OKane2022} DFN (dev)}
+  & Full rebuild & 100 & 100 & 100 & 100 & 200 & 200 & \multirow{3}{*}{1{,}066} \\
+  & Lazy on-demand & 100 & 50 & 10 & 2 & 50 & 200 & \\
+  & Certified / Indexed (tie) & 10 & 10 & 10 & 10 & 27 & 200 & \\
+\midrule
+\multirow{3}{*}{\texttt{Chen2020} DFN (portability$^\dagger$)}
+  & Full rebuild & 100 & 100 & 100 & 100 & 200 & 200 & \multirow{3}{*}{1{,}200} \\
+  & Lazy on-demand & 100 & 50 & 10 & 2 & 50 & 200 & \\
+  & Certified / Indexed (tie) & 0 & 0 & 0 & 0 & 0 & 200 & \\
+\bottomrule
+\end{tabular}
+\vspace{2pt}
+\parbox{0.96\textwidth}{\footnotesize $^\dagger$Development forced shadows total $4{,}124$: $2{,}210$ renewed decisions ($1{,}105$ per matched implementation), $1{,}814$ rebuild checks, and $100$ anchor checks ($0$ discrepancies). Online counts exclude construction, calibration, and shadow solves. \texttt{Chen2020} executed $3{,}174$ total DFN calls ($600$ group renewals each for certified and indexed controllers; analytic comparator: $0$ DFN calls, $3{,}174$ scalar evaluations, $0$ sign differences) but failed its compound portability gate requiring nonzero leaf renewals ($0$ observed). Newly evaluated \texttt{Marquis2019} reached maximum-voltage cutoff during a charging leg ($-4.25\,\text{A}$, $128.148\,\text{s}$ of $132\,\text{s}$, leg~$36$, $37$ DFN calls; analytic comparator: $0$ DFN calls, $36$ scalar evaluations, $0$ sign differences on completed legs).}
+\end{table}
+
+Across all $4{,}124$ development shadow checks, the two-stage controller recorded zero wrong actions, zero stale reads, and zero mismatches against the matched flat indexed table (Figure~\ref{fig:reuse}B and Table~\ref{tab:reuse_summary}). Relative to lazy on-demand recomputation, eager certified renewal reduced online solves on dense and bursty workloads---saving $(+96, +46, +6, +38)$ on Randles-CPE (retaining $4$ and $12$ solves) and $(+90, +40, 0, +23)$ on \texttt{OKane2022} (retaining $10$ and $27$)---but underperformed lazy recomputation under sparse $2\%$ demand ($-2$ and $-8$ solves) because eager rebuilds update invalidated anchors that rare queries never read. Current counts reflect the combined group-Lipschitz and Taylor controller and do not isolate curvature alone.
+
+DFN portability exposed two operational boundaries (Figure~\ref{fig:reuse}C). On \citet{chen2020development} (which had prior development exposure as a portability set), the controller avoided $(100, 50, 10, 2, 50)$ online solves with zero errors across $3{,}174$ DFN calls ($600$ group renewals each for the certified and indexed controllers; analytic square-root comparator: $0$ DFN calls, $0$ sign differences). However, because $100\%$ of revisions cleared at the group Lipschitz stage, zero leaf-level Taylor renewals occurred; the compound portability gate required nonzero exercise of both group and leaf paths to verify leaf soundness, so the gate failed. On newly evaluated \citet{marquis2019asymptotic}, leg~$36$ terminated at its maximum-voltage cutoff during a $-4.25\,\text{A}$ charging leg at $128.148\,\text{s}$ of $132\,\text{s}$ ($37$ DFN calls; analytic comparator matched all $36$ completed legs with zero sign differences), leaving no valid enclosure rather than an artificial zero.
+
+\subsection{Development-Only Metrology Studies}
+\label{sec:dev_metrology}
+
+Two non-confirmatory development archives informed our protocol design and do not enter external confirmation (Figure~\ref{fig:reuse}D; complete tables in Appendix~\ref{app:extra_tables}). On the chronological $13$-cell LiBforSecUse EIS archive \citep{chan2022libforsecuse,guignard2025libforsecuse} ($375$ checkups, $340$ eligible visits, $0/624$ causal prefix violations, observations reused across six tariffs $\rho \in \{0.5, 1, 2.5, 5, 10, 20\}$), \textsc{Hegel-DQ} at $\rho = 10$ achieved $186/340$ correct decisions (cost $555$ menu units, capacity MAE $134.61\,\text{mAh}$, change MAE $100.76\,\text{mAh}$) versus joint Bayes ($179/340$, cost $619$, capacity MAE $173.23\,\text{mAh}$, change MAE $136.17\,\text{mAh}$), both with $0/303$ false acceptances and interaction contrast $I_{HV} = -0.0147$ ($95\%$ cluster CI $[-0.0393, +0.0007]$, crossing zero; Table~\ref{tab:app_dev_battery_optical}). On a separate $40$-window semi-synthetic optical stress test, naive gain-only correction concealed $36/40$ failures; pre-remeasurement warnings flagged $40/40$, vertical-only ablation incurred $14/40$ false acceptances on mixed perturbations ($0/40$ on pure polarizer shifts), and both \textsc{Hegel-DQ} and joint Bayes confirmed $40/40$ with zero false acceptances. (A separate $118$-item optical development evaluation is summarized in Appendix~\ref{app:extra_tables}.)
+\FloatBarrier

@@ -1,0 +1,124 @@
+\section{Proofs of Analytical Results}
+\label{app:proofs}
+
+\begin{proof}[Proof of Proposition~\ref{prop:amortization}]
+Condition throughout on the pre-purchase information $\mathcal{F}_0$. Let $R_{\rm loc}(i)$ denote the optimal conditional expected objective (action loss plus any local probe fee, averaged over hidden $s$ and local probe readings) on item $i \in \{1,\dots,K\}$ without revealing $s$, and let $R_{\rm ref}(i)$ denote the optimal conditional expected objective (action loss plus any residual local probe fee) on item $i$ once $s$ is revealed (with zero marginal dissemination fee). Because revealing $s$ expands available information while retaining optional local probes, $R_{\rm ref}(i) \le R_{\rm loc}(i)$, so $\Delta_i = (R_{\rm loc}(i) - R_{\rm ref}(i)) / c_{\rm local} \ge 0$.
+
+\emph{(1)} Under additive separability of branch objectives across items (with no unmodeled cross-item updating from local probes), the best local-only total expected cost is $\sum_{i=1}^K R_{\rm loc}(i)$, whereas purchasing the shared reference at fee $c_{\rm ref} = \rho c_{\rm local}$ yields total expected cost
+\[
+c_{\rm ref} + \sum_{i=1}^K R_{\rm ref}(i)
+\;=\;
+\sum_{i=1}^K R_{\rm loc}(i) + c_{\rm local}\!\left(\rho - \sum_{i=1}^K \Delta_i\right)
+\;=\;
+\sum_{i=1}^K R_{\rm loc}(i) + c_{\rm local}(\rho - S).
+\]
+Since $c_{\rm local} > 0$, this is strictly smaller than $\sum_{i=1}^K R_{\rm loc}(i)$ if and only if $\rho < S$, with equality at $\rho = S$.
+
+\emph{(2)} A strict-threshold myopic per-item planner compares each item's individual savings $\Delta_i c_{\rm local}$ against $c_{\rm ref} = \rho c_{\rm local}$ and purchases the shared reference only if $M = \max_{1 \le i \le K} \Delta_i > \rho$ (skipping on ties $M = \rho$). Whenever $M \le \rho < S$, the myopic planner declines the shared reference and pays $\sum_{i=1}^K R_{\rm loc}(i)$, whereas the whole-panel planner buys the shared reference and saves $(S - \rho) c_{\rm local} > 0$. When $K = 1$, $M = \Delta_1 = S$, so the set $\{\rho : M \le \rho < S\}$ is empty.
+
+\emph{(3)} For a panel distribution with $\mathcal{F}_0$-measurable random $S$, the expected cost saving of the oracle adaptive rule $A^* = \Ind\{S > \rho\}$ over never buying is $c_{\rm local}\,\E[(S - \rho)\Ind\{S > \rho\}] = c_{\rm local}\,\E[(S - \rho)_+]$, and its expected saving over always buying is $c_{\rm local}\,\E[(\rho - S)\Ind\{S \le \rho\}] = c_{\rm local}\,\E[(\rho - S)_+]$. Since $c_{\rm local} > 0$ and $(x)_+ \ge 0$, both expectations are strictly positive if and only if $\Prob(S > \rho) > 0$ and $\Prob(S < \rho) > 0$. (Regarding Remark~\ref{rem:parity_amort}, by the tower property, total expected objective equals $\E[(1-A) C_{\rm loc} + A(c_{\rm ref} + C_{\rm ref})]$, which depends solely on the indicator $A$ and the conditional expected branch costs $C_{\rm loc}, C_{\rm ref}$ on the selected branches; identical deterministic routing, predictors, and tie-breaking rules further yield identical realized actions on every sample path.)
+\end{proof}
+
+\begin{proof}[Proof of Proposition~\ref{prop:fixed_horizon}]
+Recall $r(p) = \min\{p, 1-p, d\}$ for $p \in [0, 1]$ and $d \in (0, 1/2)$. As the pointwise minimum of three affine functions, $r$ is concave on $[0, 1]$ with slope $+1$ on $[0, d)$, slope $0$ on $(d, 1-d)$, and slope $-1$ on $(1-d, 1]$. For each future request $j \in \{1,\dots,H\}$, let $P_j^{\rm skip} = \Prob(Y_j = 1 \mid X_0, X_j)$ and $P_j^{\rm query} = \Prob(Y_j = 1 \mid X_0, Z_0, X_j)$. By the tower property, $\E[P_j^{\rm query} \mid X_0, X_j] = P_j^{\rm skip}$.
+
+\emph{(1)} By Jensen's inequality applied to the concave function $r$,
+\[
+\E\!\left[r(P_j^{\rm query}) \,\middle|\, X_0, X_j\right]
+\;\le\;
+r\!\left(\E[P_j^{\rm query} \mid X_0, X_j]\right)
+\;=\;
+r(P_j^{\rm skip}).
+\]
+Taking expectation over $X_j$ given $X_0$ and summing over $j=1,\dots,H$ yields $B(Z_0 \mid X_0) \ge 0$. For any fixed action $a \in \{0, 1, \text{defer}\}$, the expected loss $L_a(p) \defeq \E[\ell(a, Y) \mid \Prob(Y=1)=p]$ is affine in $p$ ($1-p$ for $a=1$, $p$ for $a=0$, and $d$ for $a=\text{defer}$). If $\hat{a}(P_j^{\rm query}) = \hat{a}(P_j^{\rm skip})$ almost surely, then $\E[r(P_j^{\rm query}) \mid X_0, X_j] = \E[L_{\hat{a}(P_j^{\rm skip})}(P_j^{\rm query}) \mid X_0, X_j] = L_{\hat{a}(P_j^{\rm skip})}(P_j^{\rm skip}) = r(P_j^{\rm skip})$ almost surely for all $j$, so $B(Z_0 \mid X_0) = 0$.
+
+\emph{(2)} Let $a_j^{\rm skip} = \hat{a}(P_j^{\rm skip})$. Because $r(p) = \min_a L_a(p) \le L_{a_j^{\rm skip}}(p)$ for all $p \in [0, 1]$, with strict inequality $r(p) < L_{a_j^{\rm skip}}(p)$ if and only if $p$ lies strictly outside the optimal-action interval of $a_j^{\rm skip}$ ($p > d$ for $a_j^{\rm skip}=0$; $p < 1-d$ for $a_j^{\rm skip}=1$; $p \notin [d, 1-d]$ for $a_j^{\rm skip}=\text{defer}$), affinity of $L_{a_j^{\rm skip}}$ and $\E[P_j^{\rm query} \mid X_0, X_j] = P_j^{\rm skip}$ give
+\[
+r(P_j^{\rm skip}) - \E\!\left[r(P_j^{\rm query}) \,\middle|\, X_0, X_j\right]
+\;=\;
+\E\!\left[L_{a_j^{\rm skip}}(P_j^{\rm query}) - r(P_j^{\rm query}) \,\middle|\, X_0, X_j\right].
+\]
+Since the integrand is nonnegative everywhere, $B(Z_0 \mid X_0) > 0$ holds if and only if for at least one $j \in \{1,\dots,H\}$ the event $\{r(P_j^{\rm query}) < L_{a_j^{\rm skip}}(P_j^{\rm query})\}$ has positive conditional probability given $X_0$.
+
+For the constructive instance with $\Prob(\hat{a}(p_0) = Y_0 \mid X_0) = 1$, suppose $\Prob(s = s_1 \mid X_0) = \Prob(s = s_2 \mid X_0) = 1/2$ where both configurations imply $Y_0 = 1$ deterministically (so $p_0 = 1$ and $\hat{a}(p_0) = 1 = Y_0$ almost surely), future ordinary inputs $X_1,\dots,X_H$ are uninformative about $s$, no intervening label feedback is observed, and $Z_0$ reveals $s$ deterministically. On each of $m \le H$ pivotal requests where $\Prob(Y_j = 1 \mid X_j, s_1) = 1$ and $\Prob(Y_j = 1 \mid X_j, s_2) = 0$, we have $P_j^{\rm skip} = 1/2$ with $r(1/2) = d$, whereas $P_j^{\rm query} \in \{0, 1\}$ with $r(P_j^{\rm query}) = 0$. On the remaining $H - m$ non-pivotal requests, $r(P_j^{\rm skip}) - \E[r(P_j^{\rm query}) \mid X_0, X_j] = 0$. Summing gives $B(Z_0 \mid X_0) = m d$, which strictly exceeds $c$ if and only if $m d > c$.
+
+\emph{(3)} Conditioned on $X_0$, under Bayes-optimal downstream actions, the conditional expected total objective without $Z_0$ is $\sum_{j=1}^H \E[r(P_j^{\rm skip}) \mid X_0]$ and with $Z_0$ is $c + \sum_{j=1}^H \E[r(P_j^{\rm query}) \mid X_0]$. Their difference is $B(Z_0 \mid X_0) - c$, which is strictly positive if and only if $B(Z_0 \mid X_0) > c$. Under the expiry condition $Y_j \perp\!\!\!\perp Z_0 \mid (X_0, X_j)$ for all $j \in \{1,\dots,H\}$, $P_j^{\rm query} = P_j^{\rm skip}$ almost surely for every $j$, so $B_{\rm exp}(Z_0 \mid X_0) = 0$ and purchasing $Z_0$ increases conditional expected total objective by $+c$.
+\end{proof}
+
+\begin{proof}[Proof of Proposition~\ref{prop:accounting}]
+Because observations are unchanged across disclosure branches and both static and adaptive comparisons share the same branch policies, the realized total objectives on instance $i$ are
+\[
+J_i(0) = L_i^{\rm skip},
+\qquad
+J_i(1) = L_i^{\rm query} + c,
+\qquad
+J_i(A) = (1 - A_i) L_i^{\rm skip} + A_i (L_i^{\rm query} + c).
+\]
+Using $D_i = L_i^{\rm skip} - L_i^{\rm query}$, subtracting $J_i(A)$ from $J_i(0)$ and $J_i(1)$ gives the pointwise identities
+\[
+J_i(0) - J_i(A) = A_i (D_i - c),
+\qquad
+J_i(1) - J_i(A) = (1 - A_i)(c - D_i).
+\]
+Taking expectations under any common weighting $\E[\cdot]$ and taking the minimum over $b \in \{0, 1\}$ yields \eqref{eq:gamma_identity}.
+
+\emph{(1)} When $0 < \Prob(A=1) < 1$, $\E[A(D-c)] = \Prob(A=1)\big(\E[D \mid A=1] - c\big)$ and $\E[(1-A)(c-D)] = \Prob(A=0)\big(c - \E[D \mid A=0]\big)$. Since both probabilities are strictly positive, $\Gamma > 0$ holds if and only if $\E[D \mid A=1] > c$ and $c > \E[D \mid A=0]$.
+
+\emph{(2)} Under $\Prob(A=1) > 0$ and a finite partition $\cG$ with nonempty purchasing subset $\cG_+ = \{g \in \cG : \Prob(A=1, G=g) > 0\}$, the law of total expectation conditioned on $A = 1$ gives
+\[
+\E[D - c \mid A = 1]
+\;=\;
+\sum_{g \in \cG_+} \Prob(G = g \mid A = 1)\,\E[D - c \mid A = 1, G = g].
+\]
+For a two-stratum instance ($|\cG_+| = 2$) with stratum means $\mu_1 < 0 < \mu_2$ satisfying $|\mu_1| < \mu_2$, the equal-stratum mean $(\mu_1 + \mu_2)/2$ is strictly positive, whereas the purchase-weighted mean $w_1 \mu_1 + (1 - w_1)\mu_2$ is strictly negative whenever $w_1 > \mu_2 / (\mu_2 - \mu_1)$.
+\end{proof}
+
+\begin{proof}[Proof of Proposition~\ref{prop:certified_reuse}]
+Let $\delta = \theta - \theta_0$ and $r = \|\delta\|_2$. Because $\cB$ is convex and contains both $\theta_0$ and $\theta$, the line segment $\xi(t) = \theta_0 + t\delta$, $t \in [0, 1]$, lies entirely in $\cB$.
+
+\emph{(1) Group-level Lipschitz renewal.} For each eligible member $i \in G$, the fundamental theorem of calculus and Cauchy--Schwarz with $\sup_{\xi \in \cB} \|\nabla g_i(\xi)\|_2 \le L_i$ yield
+\[
+\big|g_i(\theta) - g_i(\theta_0)\big|
+\;=\;
+\left|\int_0^1 \nabla g_i(\theta_0 + t\delta)^\top \delta\,dt\right|
+\;\le\;
+L_i r.
+\]
+Combining this with $|\hat{g}_{i0} - g_i(\theta_0)| \le \varepsilon_i$ and multiplying by the anchor sign $s_i = \operatorname{sign}(\hat{g}_{i0}) \in \{-1, +1\}$ (so $s_i \hat{g}_{i0} = |\hat{g}_{i0}|$) gives
+\[
+s_i g_i(\theta)
+\;\ge\;
+s_i \hat{g}_{i0} - \big|\hat{g}_{i0} - g_i(\theta_0)\big| - \big|g_i(\theta) - g_i(\theta_0)\big|
+\;\ge\;
+|\hat{g}_{i0}| - \varepsilon_i - L_i r.
+\]
+Whenever \eqref{eq:group_lip} holds, $r < (|\hat{g}_{i0}| - \varepsilon_i)/L_i$ for every $i \in G$, so $s_i g_i(\theta) > 0$ for all $i \in G$, preserving every member's cached decision with zero error.
+
+\emph{(2) Individual sign-preserving Taylor fallback.} Because $g_i \in C^2(\cB)$, Taylor's theorem with integral remainder and $\sup_{\xi \in \cB} \|\nabla^2 g_i(\xi)\|_2 \le M_{i,\cB}$ give
+\[
+\big|g_i(\theta) - g_i(\theta_0) - \nabla g_i(\theta_0)^\top \delta\big|
+\;=\;
+\left|\int_0^1 (1 - t)\,\delta^\top \nabla^2 g_i(\theta_0 + t\delta)\,\delta\,dt\right|
+\;\le\;
+\frac{1}{2} M_{i,\cB}\, r^2.
+\]
+Let $\hat{\ell}_i(\theta) \defeq \hat{g}_{i0} + \hat{v}_{i0}^\top \delta$. By the triangle inequality and the verified solver/discretization bound $|\hat{g}_{i0} - g_i(\theta_0)| + \|\hat{v}_{i0} - \nabla g_i(\theta_0)\|_2\, r \le \varepsilon_i$,
+\[
+\big|g_i(\theta) - \hat{\ell}_i(\theta)\big|
+\;\le\;
+\frac{1}{2} M_{i,\cB}\, r^2 + \varepsilon_i.
+\]
+Multiplying by $s_i \in \{-1, +1\}$ gives
+\[
+s_i g_i(\theta)
+\;\ge\;
+s_i \hat{\ell}_i(\theta) - \big|g_i(\theta) - \hat{\ell}_i(\theta)\big|
+\;\ge\;
+s_i \hat{\ell}_i(\theta) - \frac{1}{2} M_{i,\cB}\, r^2 - \varepsilon_i
+\;=\;
+m_{{\rm cert},i}(\theta; \theta_0).
+\]
+Hence whenever $\theta \in \cB$ and $m_{{\rm cert},i}(\theta; \theta_0) > 0$, we have $s_i g_i(\theta) > 0$, proving $\operatorname{sign}(g_i(\theta)) = s_i$ with zero decision error without solving the nonlinear forward model at $\theta$.
+
+\emph{(3) Safe revocation.} Whenever $\theta \notin \cB$, $m_{{\rm cert},i}(\theta; \theta_0) \le 0$ (which holds automatically for any linearized sign flip $s_i \hat{\ell}_i(\theta) \le 0$), or an explicit scope invalidation arrives, revoking the certificate and evaluating $g_i(\theta)$ exactly (withholding decisions whose recomputed margin remains within $\varepsilon_i$) prevents any uncertified stale action.
+\end{proof}

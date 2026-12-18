@@ -1,0 +1,22 @@
+# Origin Genesis — First-Principles Intellectual Sparks (`hegel_dq_tmlr`)
+
+> **Boundary Discipline**: This document captures the *guiding intellectual questions and conceptual sparks* behind the work so the prose carries genuine first-principles depth rather than generic template writing. Every empirical and formal claim in the manuscript remains strictly governed by the frozen numerical ledgers and verified mathematical proofs.
+
+## 1. Core Philosophical & Statistical Spark (Duhem–Quine Underdetermination Under Costly Decisions)
+- **Origin** (`antigravity_chat` & `chatgpt_web` Turn 1–2): In real scientific and engineering systems, an anomaly rarely pinpoints a single culprit: a battery impedance shift can come from fixture lead inductance or true cell aging; an optical reading shift can come from polarizer displacement, source drift, or detector sensitivity. Classical hypothesis testing asks *which physical model is true*; operational ML asks *which immediate label minimizes risk today*. Neither addresses the coupling between the two: **you can take the exact right operational action today while relying on the wrong physical explanation—and pay for that mistake only on future decisions where the rival explanations diverge.**
+- **Conceptual Distillation**: Separating *diagnostic value* into three distinct questions:
+  1. **Predictive improvement** (does an auxiliary channel lower setting/explanation Brier loss?),
+  2. **Action-loss reduction** (does acting on the improved explanation reduce downstream errors and deferrals?), and
+  3. **Net economic justification after costs and reuse lifetime** (does the gross action-loss gain exceed the stipulated acquisition fee—and does it still beat static baselines and longer-lived session reuse?).
+
+## 2. Three Co-Created Theoretical & Empirical Sparks
+1. **The Static-Comparison Accounting Identity** (`chatgpt_web` Turn 4 + `antigravity_chat`):
+   - An adaptive acquisition policy beats *both* static extremes (`never` and `always`) if and only if
+     $$\Gamma = \min\big\{\mathbb{E}[A(D - c)],\; \mathbb{E}[(1 - A)(c - D)]\big\} > 0,$$
+     which for nondegenerate acquisition ($0 < \mathbb{P}(A=1) < 1$) requires the deployment-weighted conditional means $\mathbb{E}[D \mid A=1] > c > \mathbb{E}[D \mid A=0]$ to straddle the fee $c$.
+   - **Sharp insight revealed by blinded physical replay**: A learned selector can genuinely separate high-benefit from low-benefit campaigns ($\mathbb{E}[D \mid A=1] = 0.1086 \gg \mathbb{E}[D \mid A=0] = 0.0085$), improve posterior explanation Brier score (`0.243 -> 0.179`), and achieve the lowest action error rate of all arms (`2.15%`), yet STILL lose to never querying ($\Gamma_W = -0.002875$) because both purchase-weighted conditional averages sit below $c = 0.125$—and setting-equal vs. purchase-weighted averaging flip the sign (`+0.01264` vs. `-0.01643`)!
+2. **Amortized Shared Diagnostics vs. Myopic Local Probing** (`local_doc` `ROADMAP.md` + `chatgpt_web` Turn 2):
+   - When $K$ downstream measurements share a hidden calibration or sensor configuration, paying once ($\rho c_{\rm local}$) beats local per-item probing whenever $\rho < S = \sum_{i=1}^K \Delta_i$, even when every individual measurement falls below the myopic threshold ($\rho > M = \max_i \Delta_i$). Yet an equally informed whole-panel numerical selector matches this boundary—establishing that the gain comes from the *amortized decision rule and information contract*, not from a proprietary symbolic representation.
+3. **Two Separate Reuse Resources & The Verification-Cost Barrier** (`local_doc` `v2_upstream_renewal.py`, `v2_twin_campaigns.py`, `chatgpt_web` Turn 2–4):
+   - **Computational reuse**: When a model parameter revises, sound curvature-bounded certificates allow upstream nonlinear PDE/EIS solves to be skipped safely (`0` wrong actions across `4,124` forced shadow checks), winning under dense/bursty demand while honestly losing to lazy on-demand evaluation under sparse (`2%`) demand—and matching an indexed table implementation identically.
+   - **Verification-cost barrier for automated structural synthesis**: Before spending a single live LLM call, stress-testing the exact trigger-rate economics reveals that even **free, 100%-accurate structural proposals** with zero adverse transfer incur `16.375` verification units against `9` recoverable loss units ($NB_{\rm free,\ perfect} = -0.04728 < 0$, break-even accuracy $q^* = 1.1043 > 1$). Knowing when *not* to deploy generative hypothesis synthesis is itself a first-class quantitative result.

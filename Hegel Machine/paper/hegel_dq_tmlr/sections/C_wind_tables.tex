@@ -1,0 +1,84 @@
+\section{Complete Wind-Tunnel Confirmation Tables (Track W)}
+\label{app:wind_tables}
+
+Tables~\ref{tab:app_w_all_policies}--\ref{tab:app_w_strata} report every scored policy ($14$ total, spanning the $12$ preregistered arms---including full-setting disclosure---plus the cumulative-updating session and held-setting pooled comparators), per-setting outcomes including the separate no-shift reference $(0.5, 4)$, pilot-action strata, predicted-action-change strata, and descriptive leave-one-setting-out (LOSO) reweightings from the frozen \texttt{wt\_intake\_impulse\_v1} confirmation ledger.
+
+\begin{table}[htbp]
+\centering
+\caption{\textbf{All $14$ scored policies on primary Wind-Tunnel replay ($1{,}000$ campaigns, $4{,}000$ downstream requests across $4$ primary sessions).} Objectives and fees are mean loss units per campaign (lower is better). Error divides wrong issued decisions by all scheduled requests; coverage is the nondeferred fraction; Hatch Brier is the mean binary hatch-command Brier score across all scheduled requests (multiclass pilot setting Brier is reported separately in Section~\ref{sec:wind_results}).}
+\label{tab:app_w_all_policies}
+\footnotesize
+\setlength{\tabcolsep}{4.2pt}
+\begin{tabular}{lrrrrrr}
+\toprule
+Policy & Total $J$ & Action loss & Fee & Error (\%) & Coverage (\%) & Hatch Brier \\
+\midrule
+Continuous session & 0.160750 & 0.160250 & 0.000500 & 2.500 & 93.975 & 0.035669 \\
+Unpriced full-disclosure decoder & 0.165000 & 0.165000 & 0.000000 & 2.350 & 92.900 & 0.035444 \\
+Cumulative-updating session & 0.166750 & 0.166250 & 0.000500 & 2.500 & 93.375 & 0.036009 \\
+Never query & 0.187750 & 0.187750 & 0.000000 & 2.425 & 90.925 & 0.042073 \\
+Calibration-selected static & 0.187750 & 0.187750 & 0.000000 & 2.425 & 90.925 & 0.042073 \\
+Adaptive predictive (\textsc{Hegel-DQ}) & 0.190625 & 0.168750 & 0.021875 & 2.150 & 91.725 & 0.037542 \\
+Pooled (no setting model) & 0.280000 & 0.280000 & 0.000000 & 3.500 & 86.000 & 0.064053 \\
+Always query & 0.286750 & 0.161750 & 0.125000 & 2.400 & 93.425 & 0.035656 \\
+Fixed-horizon query & 0.286750 & 0.161750 & 0.125000 & 2.400 & 93.425 & 0.035656 \\
+Repeated updating & 0.288500 & 0.163500 & 0.125000 & 2.450 & 93.450 & 0.035896 \\
+Expired diagnostic control & 0.312750 & 0.187750 & 0.125000 & 2.425 & 90.925 & 0.042073 \\
+Direct discriminative predictor & 0.329500 & 0.204500 & 0.125000 & 2.450 & 89.350 & 0.046006 \\
+Leave-one-setting-out pooled (retrained) & 0.786500 & 0.786500 & 0.000000 & 16.825 & 88.650 & 0.176301 \\
+Wrong-setting sham control & 0.982750 & 0.857750 & 0.125000 & 19.625 & 92.725 & 0.199810 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{\textbf{Wind-Tunnel per-setting outcomes (four primary shifted settings plus separate no-shift reference).} Each setting contributes $250$ held-out campaigns ($1{,}000$ decisions) from one recorded session. Primary aggregates weight shift families equally and settings equally within families.}
+\label{tab:app_w_by_setting}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{llrrrrrrr}
+\toprule
+Setting $(\text{load}, \text{OSR})$ & Role & $n$ & Buys & Gross $D$ & $\Gamma_W$ & Never $J$ & Adapt.\ $J$ & Sess.\ $J$ \\
+\midrule
+$(0.01, 4)$ & Primary (load) & 250 & 114 & $+0.0230$ & $-0.038000$ & 0.199000 & 0.237000 & 0.176500 \\
+$(1.00, 4)$ & Primary (load) & 250 & 0 & $-0.0030$ & $0.000000$ & 0.123000 & 0.123000 & 0.126500 \\
+$(0.50, 2)$ & Primary (OSR) & 250 & 0 & $0.0000$ & $0.000000$ & 0.237000 & 0.237000 & 0.231500 \\
+$(0.50, 8)$ & Primary (OSR) & 250 & 61 & $+0.0840$ & $+0.026500$ & 0.192000 & 0.165500 & 0.108500 \\
+\midrule
+$(0.50, 4)$ & No-shift null (outside primary) & 250 & 0 & $0.0000$ & $0.000000$ & 0.113000 & 0.113000 & 0.106500 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{\textbf{Wind-Tunnel pilot-action strata, predicted-action-change split, and descriptive leave-one-setting-out (LOSO) reweightings.} Stratum and LOSO aggregates weight shift families (load vs.\ OSR) equally, then settings equally within each family (omitting $(0.5, 2)$ gives $(0.5, 8)$ weight $1/2$ and each load setting $1/4$, yielding $+0.003750$); for initially deferred pilots ($n=82$), unweighted pooled savings vs.\ never equal $-0.001524$ (vs.\ $+0.006250$ hierarchical). The action-change split uses calibration median $0.0$ (primary test median $0.12$).}
+\label{tab:app_w_strata}
+\footnotesize
+\setlength{\tabcolsep}{4.2pt}
+\begin{tabular}{llrrrrr}
+\toprule
+Grouping & Stratum / Omitted setting & $n$ & Buys & Gross $D$ & Savings vs.\ never & Savings vs.\ always \\
+\midrule
+\multirow{3}{*}{Pilot action}
+  & Initially correct & 891 & 157 & $+0.026944$ & $-0.002914$ & $+0.095142$ \\
+  & Initially deferred & 82 & 15 & $+0.037738$ & $+0.006250$ & $+0.093512$ \\
+  & Initially incorrect & 27 & 3 & $-0.026042$ & $-0.018229$ & $+0.132813$ \\
+\midrule
+\multirow{2}{*}{Pred.\ changes}
+  & High ($> \text{cal.\ median } 0$) & 583 & 175 & $+0.032500$ & $-0.012375$ & $+0.080125$ \\
+  & Low ($\le \text{cal.\ median } 0$) & 417 & 0 & $-0.001500$ & $0.000000$ & $+0.126500$ \\
+\midrule
+\multirow{4}{*}{LOSO ($n=750$)}
+  & Omit $(0.01, 4)$ & 750 & 61 & $+0.019500$ & $+0.006625$ & $+0.112125$ \\
+  & Omit $(0.50, 2)$ & 750 & 175 & $+0.047000$ & $+0.003750$ & $+0.081750$ \\
+  & Omit $(0.50, 8)$ & 750 & 114 & $+0.005000$ & $-0.009500$ & $+0.110500$ \\
+  & Omit $(1.00, 4)$ & 750 & 175 & $+0.032500$ & $-0.012375$ & $+0.080125$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Registered gate summary.}
+Six of the nine preregistered Wind-Tunnel checks passed (diagnostic coupling, coverage, error rate, expiry, equal-setting conditional signs, and stratum support) and three failed (static dominance, initially correct subgroup gain, and shift-family ordering), yielding overall Track W status FAIL (benefit-forecast MAE $0.083825$; coverage shift $+0.8\%$ vs.\ never querying and $-1.7\%$ vs.\ always querying).
+\FloatBarrier

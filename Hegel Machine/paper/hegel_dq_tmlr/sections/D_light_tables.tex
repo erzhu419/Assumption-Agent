@@ -1,0 +1,100 @@
+\section{Complete Light-Tunnel Confirmation Tables (Tracks L1 and L2)}
+\label{app:light_tables}
+
+Tables~\ref{tab:app_l1_rules}--\ref{tab:app_l2_24} report all seven Track L1 decision rules on $679$ held-out infrared dwells, the per-setting focal L2 denominators reproducing the registered equal-setting weighting, and the complete $24$-cell Track L2 tariff matrix across $(K, \rho) \in \{1,2,4,8\} \times \{0.5,1,2,4,8,16\}$. All six detector configurations $(0,3), (1,3), (2,0), (2,1), (2,2), (2,3)$ contributed training support ($98, 99, 99, 116, 110, 173$ fit dwells; $321$ calibration dwells; $679$ test dwells, $351$ high and $328$ low). At focal multiplicity $K=4$, panel grouping excluded $9$ calibration tail dwells and $7$ test tail dwells ($0, 3, 2, 1, 1, 0$ in the stated setting order).
+
+\paragraph{Track L2 equal-setting weighting identity.}
+For detector setting $g \in \{1,\dots,6\}$, let $n_g$ count complete panels and $b_g$ count shared purchases, assigning each panel weight $w_i = 1/(6 n_g)$. Letting $T_i$ denote realized panel saving in action loss plus displaced local fees (converted to menu units) minus the shared fee $\rho$, the registered margin against never buying the shared setting satisfies
+\begin{equation}
+\label{eq:l2_weight}
+J_{\rm never} - J_A
+\;=\;
+\frac{1}{24}\sum_{i} w_i A_i T_i
+\;=\;
+\frac{1}{6 \cdot 24} \sum_{g:\, b_g > 0} \frac{b_g}{n_g}\, \overline{T}_{g,\rm buy}.
+\end{equation}
+From Table~\ref{tab:app_l2_focal_settings}, the equal-setting weighted buy fraction is $\frac{1}{6}\sum_g b_g/n_g = 0.491076$ (yielding shared fee $0.491076 \times 2/24 = 0.040923$, vs.\ raw fraction $75/168 = 0.446429 \to 0.037202$), and \eqref{eq:l2_weight} reproduces the registered focal saving $+0.004969$ exactly (vs.\ unweighted raw pooling $75 \times 0.200000 / (168 \times 24) = +0.003720$).
+
+\begin{table}[htbp]
+\centering
+\caption{\textbf{All seven Track L1 decision rules on $679$ held-out light-tunnel dwells (action losses only; no purchase fees).} Error counts are unweighted across $679$ dwells; error rates, coverages, and action losses are equal-setting weighted across the six settings. Gain correction produced $147$ recoveries and $9$ induced errors overall ($3$ low-command concealments among $228$ raw-correct lows, all in $(2,0)$; support floor unmet). Pre-current-reveal warnings flagged $3/3$ concealments at $3.949\%$ equal-setting false-warning rate ($13/334$ unweighted accepted highs; distinct from $17$ false rejections).}
+\label{tab:app_l1_rules}
+\footnotesize
+\begin{tabular}{lrrrr}
+\toprule
+Decision rule & Errors (/679) & Error rate (\%) & Coverage (\%) & Action loss \\
+\midrule
+Current augmented & \textbf{0} & \textbf{0.000} & 91.82 & \textbf{0.020451} \\
+Setting-conditioned logistic & 4 & 0.581 & 89.55 & 0.031945 \\
+Affine correction & 25 & 3.666 & 100.00 & 0.036662 \\
+Gain correction only & 28 & 3.993 & 100.00 & 0.039927 \\
+Guarded gain & 3 & 0.413 & 85.09 & 0.041411 \\
+Pooled (no setting/current) & 41 & 4.164 & 52.56 & 0.160244 \\
+Raw reference & 166 & 22.651 & 100.00 & 0.226507 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{\textbf{Focal L2 ($K=4, \rho=2$) per-setting panel denominators, raw purchase counts, and excess means (menu units).} Substituting these six rows into \eqref{eq:l2_weight} reproduces the registered focal saving $+0.004969$ and shared fee $0.040923$ in Table~\ref{tab:light_focal}.}
+\label{tab:app_l2_focal_settings}
+\footnotesize
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{lrrrrrr}
+\toprule
+Setting $(d_{\rm ir}, t_{\rm ir})$ & Panels $n_g$ & Buys $b_g$ & Skips & Rate $b_g/n_g$ & Buy $\overline{T}_{g,\rm buy}$ & Skip $\overline{T}_{g,\rm skip}$ \\
+\midrule
+$(0, 3)$ & 24 & 22 & 2 & 0.9167 & $+0.7273$ & $+0.0000$ \\
+$(1, 3)$ & 24 & 13 & 11 & 0.5417 & $-1.0769$ & $-0.4545$ \\
+$(2, 0)$ & 29 & 9 & 20 & 0.3103 & $+0.2222$ & $-1.2500$ \\
+$(2, 1)$ & 23 & 10 & 13 & 0.4348 & $+2.3000$ & $-2.6923$ \\
+$(2, 2)$ & 23 & 13 & 10 & 0.5652 & $-0.6154$ & $-1.5000$ \\
+$(2, 3)$ & 45 & 8 & 37 & 0.1778 & $-0.5000$ & $-1.4595$ \\
+\midrule
+Total / Equal-setting mean & 168 & 75 & 93 & 0.4911 & $+0.1762$ & $-1.2261$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{\textbf{Complete $24$-cell Track L2 tariff matrix across panel multiplicity $K$ and fee ratio $\rho$ (reused observations across cells).} Objectives are equal-setting averages per panel (4 decimals; focal cell full 6-decimal precision appears in Table~\ref{tab:light_focal}); buy/skip counts are raw totals; Buy/Skip excess means are equal-setting averages in menu units. Marks: \texttt{P} = focal pass ($1$), \texttt{E} = exploratory pass ($6$), \texttt{F} = supported failure ($4$), \texttt{--} = unsupported ($13$: $11$ zero-buy, $2$ insufficient-skip). Numerical parity check tied Adaptive in all $24$ cells. Cache denotes the episode-valid cache in seeded panel order.}
+\label{tab:app_l2_24}
+\footnotesize
+\setlength{\tabcolsep}{2.6pt}
+\begin{tabular}{rrlrrrrrrrrrrr}
+\toprule
+$K$ & $\rho$ & M & Pan. & Buy & Skp & Adapt. & Never & Always & Myop. & Fixed & Joint & Cache & Buy / Skip \\
+\midrule
+1 & 0.5 & E & 679 & 275 & 404 & 0.0516 & 0.0576 & 0.0637 & 0.0516 & 0.0610 & 0.0525 & 0.0433 & $+0.353$ / $-0.495$ \\
+1 & 1 & E & 679 & 94 & 585 & 0.0576 & 0.0576 & 0.0845 & 0.0576 & 0.0632 & 0.0590 & 0.0439 & $+0.145$ / $-0.749$ \\
+1 & 2 & -- & 679 & 0 & 679 & 0.0576 & 0.0576 & 0.1262 & 0.0576 & 0.0632 & 0.0576 & 0.0576 & n/a / $-1.646$ \\
+1 & 4 & -- & 679 & 0 & 679 & 0.0576 & 0.0576 & 0.2095 & 0.0576 & 0.0632 & 0.0576 & 0.0576 & n/a / $-3.646$ \\
+1 & 8 & -- & 679 & 0 & 679 & 0.0576 & 0.0576 & 0.3762 & 0.0576 & 0.0632 & 0.0576 & 0.0576 & n/a / $-7.646$ \\
+1 & 16 & -- & 679 & 0 & 679 & 0.0576 & 0.0576 & 0.7095 & 0.0576 & 0.0632 & 0.0576 & 0.0576 & n/a / $-15.646$ \\
+\midrule
+2 & 0.5 & E & 338 & 220 & 118 & 0.0963 & 0.1136 & 0.1058 & 0.0965 & 0.1006 & 0.1023 & 0.0865 & $+0.593$ / $-0.622$ \\
+2 & 1 & E & 338 & 141 & 197 & 0.1064 & 0.1136 & 0.1267 & 0.1074 & 0.1215 & 0.1132 & 0.0884 & $+0.349$ / $-0.842$ \\
+2 & 2 & F & 338 & 32 & 306 & 0.1157 & 0.1136 & 0.1683 & 0.1136 & 0.1248 & 0.1128 & 0.0905 & $-0.318$ / $-1.403$ \\
+2 & 4 & -- & 338 & 0 & 338 & 0.1136 & 0.1136 & 0.2517 & 0.1136 & 0.1248 & 0.1136 & 0.1136 & n/a / $-3.314$ \\
+2 & 8 & -- & 338 & 0 & 338 & 0.1136 & 0.1136 & 0.4183 & 0.1136 & 0.1248 & 0.1136 & 0.1136 & n/a / $-7.314$ \\
+2 & 16 & -- & 338 & 0 & 338 & 0.1136 & 0.1136 & 0.7517 & 0.1136 & 0.1248 & 0.1136 & 0.1136 & n/a / $-15.314$ \\
+\midrule
+4 & 0.5 & F & 168 & 145 & 23 & 0.1917 & 0.2283 & 0.1917 & 0.1833 & 0.1812 & 0.1949 & 0.1728 & $+0.974$ / $+1.006$ \\
+4 & 1 & E & 168 & 124 & 44 & 0.2001 & 0.2283 & 0.2125 & 0.2065 & 0.2021 & 0.2124 & 0.1773 & $+0.846$ / $-0.869$ \\
+\textbf{4} & \textbf{2} & \textbf{P} & \textbf{168} & \textbf{75} & \textbf{93} & \textbf{0.2233} & \textbf{0.2283} & \textbf{0.2542} & \textbf{0.2283} & \textbf{0.2437} & \textbf{0.2224} & \textbf{0.1804} & $\mathbf{+0.176}$ / $\mathbf{-1.226}$ \\
+4 & 4 & F & 168 & 11 & 157 & 0.2354 & 0.2283 & 0.3375 & 0.2283 & 0.2500 & 0.2283 & 0.1923 & $-1.567$ / $-2.624$ \\
+4 & 8 & -- & 168 & 0 & 168 & 0.2283 & 0.2283 & 0.5042 & 0.2283 & 0.2500 & 0.2283 & 0.2283 & n/a / $-6.621$ \\
+4 & 16 & -- & 168 & 0 & 168 & 0.2283 & 0.2283 & 0.8375 & 0.2283 & 0.2500 & 0.2283 & 0.2283 & n/a / $-14.621$ \\
+\midrule
+8 & 0.5 & -- & 82 & 81 & 1 & 0.3611 & 0.4553 & 0.3609 & 0.3609 & 0.3424 & 0.3609 & 0.3452 & $+2.268$ / $+0.500$ \\
+8 & 1 & -- & 82 & 79 & 3 & 0.3802 & 0.4553 & 0.3818 & 0.3999 & 0.3632 & 0.3818 & 0.3484 & $+1.819$ / $-1.667$ \\
+8 & 2 & E & 82 & 71 & 11 & 0.4189 & 0.4553 & 0.4234 & 0.4553 & 0.4049 & 0.4286 & 0.3548 & $+0.896$ / $-0.250$ \\
+8 & 4 & F & 82 & 41 & 41 & 0.4563 & 0.4553 & 0.5068 & 0.4553 & 0.4882 & 0.4786 & 0.3455 & $-0.028$ / $-1.587$ \\
+8 & 8 & -- & 82 & 0 & 82 & 0.4553 & 0.4553 & 0.6734 & 0.4553 & 0.5038 & 0.4553 & 0.4553 & n/a / $-5.235$ \\
+8 & 16 & -- & 82 & 0 & 82 & 0.4553 & 0.4553 & 1.0068 & 0.4553 & 0.5038 & 0.4553 & 0.4553 & n/a / $-13.235$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+\FloatBarrier

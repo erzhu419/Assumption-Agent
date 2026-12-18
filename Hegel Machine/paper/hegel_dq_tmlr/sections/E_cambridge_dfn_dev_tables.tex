@@ -1,0 +1,74 @@
+\section{Cambridge Diagnostics, Controlled Benchmark, and Development Metrology Tables}
+\label{app:extra_tables}
+
+Tables~\ref{tab:app_cambridge}--\ref{tab:app_dev_battery_optical} supply the complete $12$-cell Cambridge EIS parsing diagnostics, the immediate-versus-continuation breakdown of the $10$-arm controlled benchmark, and the development-only LiBforSecUse battery and optical metrology summaries.
+
+\begin{table}[htbp]
+\centering
+\caption{\textbf{Cambridge EIS archive ($12$ cells): pre-scoring ingestion diagnostics (Track C and S-Cambridge unsupported).} Zero transfer or nonlinear replay trajectories were scored; elevated-temperature files lacked headers and were not parsed.}
+\label{tab:app_cambridge}
+\footnotesize
+\renewcommand{\arraystretch}{0.92}
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{llr>{\raggedright\arraybackslash}p{3.1in}}
+\toprule
+Cell ID(s) & Temp. & EIS cycles & Recorded ingestion failure \\
+\midrule
+\texttt{25C01}, \texttt{25C05} & $25^\circ\text{C}$ & 261, 275 & Sequential EIS IDs ($1,2,\dots$); malformed header (\texttt{cycle number ox/red}) \\
+\texttt{25C02}--\texttt{04}, \texttt{25C06}--\texttt{08} & $25^\circ\text{C}$ & 81--250 & Sequential EIS IDs ($1,2,\dots$); header conflict (\texttt{Capacity/mA.h}) \\
+\texttt{35C01}--\texttt{02}, \texttt{45C01}--\texttt{02} & $35, 45^\circ\text{C}$ & not parsed & Headerless numeric EIS file (failed prior to capacity check) \\
+\bottomrule
+\end{tabular}
+\vspace{-6pt}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{\textbf{Complete $10$-arm controlled benchmark breakdown ($504$ scheduled worlds, $468$ adjudicable, $36$ mandatory abstentions; $936$ adjudicable immediate plus continuation decisions).} Abbreviations: Imm.\ = immediate action loss, Cont.\ = continuation action loss, Imm.\ c.\ / Cont.\ c.\ = immediate / continuation correct counts (each out of $468$), FA = false acceptance (serious error), FR = false rejection.}
+\label{tab:app_twin_all}
+\footnotesize
+\renewcommand{\arraystretch}{0.88}
+\setlength{\tabcolsep}{3.4pt}
+\begin{tabular}{lrrrrrrrr}
+\toprule
+Strategy & $J$ & Imm. & Cont. & Fee & Menu & Imm.\ c. & Cont.\ c. & FA / FR \\
+\midrule
+Optimal fixed design & 157.25 & 63.25 & 52.00 & 42.00 & 1{,}008 & 233 & 260 & 0 / 6 \\
+Joint Bayes & 178.08 & 63.25 & 51.25 & 63.58 & 1{,}526 & 233 & 263 & 0 / 6 \\
+Myopic joint & 178.08 & 63.25 & 51.25 & 63.58 & 1{,}526 & 233 & 263 & 0 / 6 \\
+Template baseline & 187.79 & 71.25 & 61.75 & 54.79 & 1{,}315 & 192 & 221 & 0 / 3 \\
+\textsc{Hegel-DQ} (deterministic) & 188.54 & 71.25 & 62.50 & 54.79 & 1{,}315 & 192 & 218 & 0 / 3 \\
+Vertical-only ablation & 189.92 & 72.00 & 69.50 & 48.42 & 1{,}162 & 198 & 193 & 2 / 5 \\
+Reference-first & 196.00 & 63.25 & 51.25 & 81.50 & 1{,}956 & 233 & 263 & 0 / 6 \\
+Deterministic grammar search & 198.67 & 71.75 & 41.25 & 85.67 & 2{,}056 & 190 & 303 & 0 / 3 \\
+Horizontal-only ablation & 202.25 & 79.00 & 74.25 & 49.00 & 1{,}176 & 155 & 171 & 0 / 1 \\
+Neither ablation & 209.00 & 84.00 & 84.50 & 40.50 & 972 & 144 & 133 & 2 / 3 \\
+\bottomrule
+\end{tabular}
+\vspace{-6pt}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{\textbf{Development-only LiBforSecUse chronological battery study ($13$ cells, $340$ eligible checkups, $303$ negatives; observations reused across $\rho$).} Each cell displays correct decisions out of $340$ followed in parentheses by total acquisition cost in menu units ($24$ menu units per loss unit); all arms incurred $0/303$ false acceptances. $I_{HV} = \ell_{\rm Horiz} + \ell_{\rm Vert} - \ell_{\rm \textsc{Hegel-DQ}} - \ell_{\rm Neither}$ is the horizontal--vertical decision-loss interaction ($95\%$ cell-cluster bootstrap CI). At $\rho=10$, \textsc{Hegel-DQ} achieved capacity MAE $134.61\,\text{mAh}$ (change MAE $100.76\,\text{mAh}$) versus joint Bayes $173.23\,\text{mAh}$ ($136.17\,\text{mAh}$) and optimal fixed $161.68\,\text{mAh}$ ($126.83\,\text{mAh}$).}
+\label{tab:app_dev_battery_optical}
+\footnotesize
+\renewcommand{\arraystretch}{0.88}
+\setlength{\tabcolsep}{5.0pt}
+\begin{tabular}{lrrrrrr}
+\toprule
+$\rho$ & \textsc{Hegel-DQ} & Joint Bayes & Opt.\ fixed & Vert-only & $I_{HV}$ & $95\%$ CI \\
+\midrule
+0.5 & 188 (441.5) & 181 (505.5) & 178 (381.5) & 179 (381.5) & $-0.0147$ & $[-0.0393, +0.0007]$ \\
+1.0 & 188 (448.0) & 181 (512.0) & 178 (388.0) & 179 (388.0) & $-0.0147$ & $[-0.0393, +0.0007]$ \\
+2.5 & 187 (467.5) & 180 (531.5) & 178 (407.5) & 178 (407.5) & $-0.0147$ & $[-0.0393, +0.0007]$ \\
+5.0 & 186 (495.0) & 179 (559.0) & 176 (435.0) & 177 (435.0) & $-0.0147$ & $[-0.0393, +0.0007]$ \\
+10.0 & 186 (555.0) & 179 (619.0) & 176 (495.0) & 177 (495.0) & $-0.0147$ & $[-0.0393, +0.0007]$ \\
+20.0 & 180 (659.0) & 173 (767.0) & 167 (555.0) & 164 (555.0) & $-0.0096$ & $[-0.0287, +0.0014]$ \\
+\bottomrule
+\end{tabular}
+\vspace{-6pt}
+\end{table}
+
+\paragraph{Separate $118$-item optical development evaluation.}
+Distinct from the $40$-window semi-synthetic perturbation stress test reported in Section~\ref{sec:dev_metrology}, a separate $118$-item optical development evaluation ($110$ eligible items plus $8$ mandatory-abstention controls scored $0$ on deferral and $1$ on an issued decision; $76$ negatives; loss averaged over all $118$ scheduled items) yielded end-to-end decision loss $0.0106$ for \textsc{Hegel-DQ} ($108/110$ correct, cost $504$, $0$ false acceptances), $0.0678$ for joint Bayes ($99/110$, cost $439$, $6$ false acceptances), $0.0847$ for vertical-only ($70/110$, cost $604$, $0$ FA), $0.1017$ for horizontal-only ($86/110$, cost $484$, $0$ FA), and $0.1356$ for neither ($46/110$, cost $604$, $0$ FA), with $I_{HV} = +0.0403$ end-to-end ($+0.0042$ on fixed transcript, where joint Bayes achieved $110/110$ correct at cost $649$).

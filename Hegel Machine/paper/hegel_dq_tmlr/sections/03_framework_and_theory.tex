@@ -1,0 +1,144 @@
+\section{Problem Formulation and Analytical Boundaries}
+\label{sec:framework}
+
+\paragraph{Architecture of \textsc{Hegel-DQ} and separation of resources.}
+\textsc{Hegel-DQ} organizes decision-focused explanation maintenance along two orthogonal axes: a \emph{horizontal axis} that tracks cross-request validity scopes, amortizes shared configuration information across horizons or panels, and revokes cached state upon expiry or invalidation receipts; and a \emph{vertical axis} that decides when to pay for an auxiliary diagnostic to separate rival physical explanations (or, during model maintenance, when to certify versus recompute a downstream decision after a parameter revision). Crucially, we treat \emph{diagnostic acquisition} (observation fees paid to reduce latent-state uncertainty) and \emph{computational reuse} (nonlinear forward solves skipped via mathematical decision bounds) as separate resources so experimental costs and numerical solver counts are never conflated. In Section~\ref{sec:external}, the wind- and light-tunnel replays instantiate archive-specific acquisition rules from this framework rather than transferring the controlled battery controller intact.
+
+\subsection{Decision Contract, Abstention, and Scope}
+\label{sec:decision_contract}
+
+Consider a binary target label $Y \in \{0, 1\}$ and an operational action space $\mathcal{A} = \{0, 1, \text{defer}\}$. Following the classical error--reject formulation \citep{chow1970optimum}, we assign zero loss to a correct decision, unit loss to an error, and deferral loss $d \in (0, 1/2)$:
+\begin{equation}
+\label{eq:action_loss}
+\ell(\hat{a}, Y) \;=\;
+\begin{cases}
+0, & \hat{a} = Y, \\
+d, & \hat{a} = \text{defer}, \\
+1, & \hat{a} \in \{0, 1\} \setminus \{Y\}.
+\end{cases}
+\end{equation}
+Throughout our main empirical protocol we fix $d = 1/4$ (equivalently $6$ menu units under the common normalization of $24$ menu units per unit of decision loss). Given a posterior probability $p = \Prob(Y = 1 \mid \mathcal{F})$ measurable with respect to available information $\mathcal{F}$, the cost-sensitive decision rule is
+\begin{equation}
+\label{eq:bayes_action}
+\hat{a}(p) \;=\;
+\begin{cases}
+1, & p > 1 - d, \\
+0, & p < d, \\
+\text{defer}, & d \le p \le 1 - d,
+\end{cases}
+\qquad
+r(p) \;\defeq\; \min\{p,\, 1-p,\, d\},
+\end{equation}
+where $r(p)$ is the piecewise-linear concave Bayes risk with kinks at $p = d$ and $p = 1 - d$. Abstention is therefore always available at modest cost: diagnostic information alters expected action loss only insofar as it shifts posteriors strictly outside the optimal-action interval of the skip decision. (Section~\ref{sec:controlled_exact} also includes a separate no-deferral control governed by zero--one Bayes risk $r_0(p) = \min\{p, 1-p\}$.)
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig1_framework.pdf}
+  \caption{\textbf{Decision contract, shared-reference amortization, and fixed-horizon diagnostic value.}
+  (\textbf{A}) Timeline of a bounded wind-tunnel replay campaign: a pilot observation $X_0$ produces action $\hat{a}_0$ and value forecast $\widehat{B}(X_0)$; paying fee $c$ reveals the auxiliary diagnostic $Z_0$ before $H=4$ subsequent requests arrive under the same latent configuration $s$, resetting afterward (contrasted with continuous-session reuse below; hidden hatch commands are revealed only to the evaluator after actions are committed, and disclosure never alters the apparatus).
+  (\textbf{B}) Designed illustration of two rival explanations sharing the same pilot action but agreeing or diverging on subsequent requests; a pivotal continuation flips the preferred action, which can help or hurt depending on forecast accuracy.
+  (\textbf{C}) Theoretical shared-reference amortization regimes for panel multiplicity $K$ ($K=4$ shown) and fee ratio $\rho = c_{\rm ref}/c_{\rm local}$: acquiring a shared reference beats local-only probing for $\rho < S = \sum_{i=1}^K \Delta_i$ and beats strict-threshold myopic planning for $M \le \rho < S$, where $M = \max_i \Delta_i$.
+  (\textbf{D}) Expected downstream Bayes-risk reduction $B(Z_0 \mid X_0)$ versus fee $c$ across $0, 1, 2, 4$ valid pivotal requests at $H=4$, unit error loss, and deferral cost $d=0.25$ for a balanced binary diagnostic with sensitivity and specificity $0.9$ ($\delta = 0.25 - 0.10 = 0.15$ per pivot; a fully revealing diagnostic as in Appendix~\ref{app:proofs} gives $0.25$ per pivot), alongside the post-confirmation static-comparison accounting identity.}
+  \label{fig:framework}
+\end{figure}
+
+Every diagnostic measurement or cached computation carries an explicit \emph{validity scope}. In retrospective replay, each campaign operates under an unknown latent configuration $s \in \cS$ (such as a wind-tunnel intake setting or light-tunnel detector gain/exposure pair) that persists across a finite horizon $H$ or panel of $K$ related items and resets once the scope expires or an invalidation receipt arrives (Figure~\ref{fig:framework}A). All observation fees are expressed in normalized loss units (or menu units, $24$ per loss unit), never monetary currency, because fees in retrospective replays are stipulated design parameters.
+
+\subsection{Shared-Reference Amortization and Fixed-Horizon Diagnostic Value}
+\label{sec:amortization_and_value}
+
+Two structural regimes govern when acquiring an auxiliary configuration measurement is profitable. The first arises when a panel of $K \ge 1$ decision items shares a common latent configuration $s$. Conditioning on the pre-purchase observations $\mathcal{F}_0$ available before deciding whether to buy the shared reference, each item $i \in \{1,\dots,K\}$ always retains access to ordinary local measurements and an optional local probe at fee $c_{\rm local} > 0$; in addition, the panel may purchase a single shared reference revealing $s$ once at fee $c_{\rm ref} = \rho\, c_{\rm local}$, where $\rho > 0$ is the dimensionless fee ratio. Assume feasible branch policies separate across items (with no unmodeled cross-item updating from local probes) and let $R_{\rm loc}(i)$ and $R_{\rm ref}(i)$ denote the optimal conditional expected objectives on item $i$ (averaging over hidden $s$ and local probe readings, and including any local probe fees) without and with revealing $s$, respectively. Define the per-item shared-reference savings $\Delta_i \defeq (R_{\rm loc}(i) - R_{\rm ref}(i)) / c_{\rm local} \ge 0$, the myopic maximum $M \defeq \max_{1 \le i \le K} \Delta_i$, and the oracle panel sum $S \defeq \sum_{i=1}^K \Delta_i$, assumed measurable with respect to $\mathcal{F}_0$.
+
+\begin{proposition}[Shared-Reference Amortization Boundary]
+\label{prop:amortization}
+Under the pre-purchase conditioning, additive separability of branch objectives across items (with no cross-item updating from local probes), retention of optional local probes in both branches, and zero marginal dissemination fee once $s$ is acquired:
+\begin{enumerate}[leftmargin=1.8em, itemsep=2pt, topsep=2pt]
+  \item Acquiring the shared reference strictly improves expected total panel objective over the best local-only policy if and only if $\rho < S$, with indifference at $\rho = S$.
+  \item Under strict-threshold myopic per-item planning (which purchases the shared reference only if $M > \rho$, skipping on ties $M = \rho$), whenever $M \le \rho < S$ the myopic planner declines the shared reference and incurs strictly higher expected cost than the optimal whole-panel planner by $(S - \rho)\, c_{\rm local} > 0$. At $K = 1$, $M = S$, so this region is empty.
+  \item Across a distribution over panels with random $S$, the oracle adaptive panel rule $\Ind\{S > \rho\}$ strictly outperforms both static extremes (never buying and always buying the shared reference) if and only if $\E[(S - \rho)_+] > 0$ and $\E[(\rho - S)_+] > 0$ (equivalently $\Prob(S > \rho) > 0$ and $\Prob(S < \rho) > 0$).
+\end{enumerate}
+\end{proposition}
+
+\begin{remark}[Implementation parity]
+\label{rem:parity_amort}
+Two implementations with identical shared-purchase indicators $A$ and equal conditional expected costs on their selected branches achieve identical expected total objective (note that equal branch expected costs alone do not imply identical action distributions, since actions $0$ and $\text{defer}$ tie in expected risk at $p = d$). Identical deterministic routing, predictors, and tie-breaking rules on identical inputs further imply pathwise equality---motivating the matched numerical parity check in Section~\ref{sec:light_results}.
+\end{remark}
+
+\begin{remark}[Cross-item feature pooling]
+\label{rem:pooling}
+Additive separability in Proposition~\ref{prop:amortization} assumes each item's expected saving is estimated individually from $X_i$ without pooling across the panel. When an empirical whole-panel joint selector pools sorted standardized ordinary readings across $(X_1,\dots,X_K)$ to forecast the whole-panel purchase gain (while retaining the identical per-item branch routing rules), its shared-access indicator can differ from, and slightly outperform, per-item additive planning (Table~\ref{tab:light_focal}).
+\end{remark}
+
+The second regime tracks a sequential campaign over horizon $H \ge 1$ (Figure~\ref{fig:framework}A--B). At pilot time $t=0$, the decision maker observes an ordinary signal $X_0$ and selects $\hat{a}(p_0)$, where $p_0 = \Prob(Y_0 = 1 \mid X_0)$. Before observing $H$ subsequent ordinary inputs $X_1,\dots,X_H$ generated under the same configuration $s$, the decision maker may pay fee $c > 0$ to reveal a pilot auxiliary diagnostic $Z_0$. Define the expected downstream Bayes-risk reduction conditional on observable $X_0$:
+\begin{equation}
+\label{eq:b_of_z}
+B(Z_0 \mid X_0) \;\defeq\; \sum_{j=1}^{H} \E\!\left[ r\!\left(\Prob(Y_j = 1 \mid X_0, X_j)\right) - r\!\left(\Prob(Y_j = 1 \mid X_0, Z_0, X_j)\right) \,\middle|\, X_0 \right].
+\end{equation}
+Let $P_j^{\rm skip} \defeq \Prob(Y_j = 1 \mid X_0, X_j)$ and $P_j^{\rm query} \defeq \Prob(Y_j = 1 \mid X_0, Z_0, X_j)$. We distinguish three objects: diagnostic value conditional on observable $X_0$ in \eqref{eq:b_of_z}; diagnostic value conditional on additionally knowing pilot correctness (which can reduce value to zero if pilot correctness itself identifies $s$); and retrospective performance on the evaluator-defined subgroup whose pilot happened to be correct (which cannot enter the pilot acquisition rule).
+
+\begin{proposition}[Consequential Diagnostic Value After an Initially Correct Decision]
+\label{prop:fixed_horizon}
+Under the loss \eqref{eq:action_loss} with $d \in (0, 1/2)$ and fixed horizon $H \ge 1$, conditioned on observable $X_0$:
+\begin{enumerate}[leftmargin=1.8em, itemsep=2pt, topsep=2pt]
+  \item $B(Z_0 \mid X_0) \ge 0$ always holds, and $B(Z_0 \mid X_0) = 0$ if $\hat{a}(P_j^{\rm query}) = \hat{a}(P_j^{\rm skip})$ almost surely for every $j \in \{1,\dots,H\}$.
+  \item $B(Z_0 \mid X_0) > 0$ holds if and only if, for at least one $j \in \{1,\dots,H\}$, $P_j^{\rm query}$ places positive conditional probability strictly outside the optimal-action interval of $\hat{a}(P_j^{\rm skip})$ (i.e., the skip action is strictly suboptimal at $P_j^{\rm query}$ with positive probability). In particular, a pilot action can be correct almost surely ($\Prob(\hat{a}(p_0) = Y_0 \mid X_0) = 1$) while $B(Z_0 \mid X_0) > 0$: under a constructive model with uninformative future ordinary inputs, a fully revealing diagnostic $Z_0$, no intervening label feedback, and $m \le H$ pivotal requests, $B(Z_0 \mid X_0) = m d$, which exceeds $c$ whenever $m d > c$.
+  \item Conditioned on $X_0$, acquiring $Z_0$ strictly reduces conditional expected total campaign objective $\E\!\left[\sum_{j=1}^H \ell(\hat{a}_j, Y_j) \mid X_0\right] + c$ if and only if $B(Z_0 \mid X_0) > c$. If the diagnostic is expired in the sense that $Y_j \perp\!\!\!\perp Z_0 \mid (X_0, X_j)$ for all $j \in \{1,\dots,H\}$, then $B_{\rm exp}(Z_0 \mid X_0) = 0$ and purchasing $Z_0$ increases conditional expected total objective by $+c$.
+\end{enumerate}
+\end{proposition}
+
+Propositions~\ref{prop:amortization} and~\ref{prop:fixed_horizon} describe well-specified models; they specify \emph{what} an adaptive selector must estimate, not whether an empirical plug-in policy $A = \Ind\{\widehat{B} > c\}$ will beat static baselines on real physical data.
+
+\subsection{Static-Comparison Accounting Identity}
+\label{sec:accounting_identity}
+
+To diagnose empirical outcomes without adding post-hoc endpoints, we use an exact accounting identity linking deployment-level static comparisons to conditional gains. Its application in Section~\ref{sec:wind_results} is explicitly a \emph{post-confirmation explanatory derivation} from frozen aggregates, not an additional confirmatory test.
+
+For each campaign or panel $i$, let $L_i^{\rm skip}$ and $L_i^{\rm query}$ be the realized branch costs without and with the auxiliary diagnostic (excluding the fixed fee $c > 0$, but including any local-probe fees incurred within each branch when applied to shared-reference panels), let $D_i \defeq L_i^{\rm skip} - L_i^{\rm query}$ denote the realized gross branch saving, and let $A_i \in \{0, 1\}$ denote the frozen acquisition decision. Under counterfactual replay where observations are identical across disclosure branches and both static and adaptive arms use the same two branch policies, $J_i(b) = (1 - b_i) L_i^{\rm skip} + b_i (L_i^{\rm query} + c)$. Under any common campaign weighting $\E[\cdot]$, define
+\begin{equation}
+\label{eq:gamma_def}
+\Gamma \;\defeq\; \min_{b \in \{0, 1\}} \Big(\E[J(b)] - \E[J(A)]\Big).
+\end{equation}
+
+\begin{proposition}[Static-Comparison Accounting Identity and Stratification Reversal]
+\label{prop:accounting}
+If observations are identical across disclosure branches, the static and adaptive comparisons share the same two branch policies, and the fee $c > 0$ is constant, then under any common weighting $\E[\cdot]$,
+\begin{equation}
+\label{eq:gamma_identity}
+\Gamma \;=\; \min\!\Big\{\E\big[A(D - c)\big],\; \E\big[(1 - A)(c - D)\big]\Big\}.
+\end{equation}
+In particular:
+\begin{enumerate}[leftmargin=1.8em, itemsep=2pt, topsep=2pt]
+  \item For nondegenerate selection $0 < \Prob(A=1) < 1$, $\Gamma > 0$ holds if and only if $\E[D \mid A = 1] > c > \E[D \mid A = 0]$ under the same deployment weights.
+  \item Suppose $\Prob(A = 1) > 0$ and instances partition into a finite set of strata $G \in \cG$, with nonempty purchasing subset $\cG_+ = \{g \in \cG : \Prob(A=1, G=g) > 0\}$. Because $\E[D - c \mid A = 1] = \sum_{g \in \cG_+} w_g\, \E[D - c \mid A = 1, G = g]$ with purchase-share weights $w_g = \Prob(G = g \mid A = 1)$, the equal-stratum mean $|\cG_+|^{-1}\sum_{g \in \cG_+} \E[D - c \mid A = 1, G = g]$ and the purchase-weighted mean $\E[D - c \mid A = 1]$ can carry opposite signs whenever purchase volume concentrates in negative-surplus strata.
+\end{enumerate}
+\end{proposition}
+
+\subsection{Two-Stage Certified Computational Reuse}
+\label{sec:certified_reuse}
+
+Independently of observation fees, maintaining physical models requires updating cached downstream binary decisions when an upstream physical parameter $\theta \in \Theta \subset \R^p$ shifts from an anchor $\theta_0$ to a revised value $\theta$. Let $g_i : \Theta \to \R$ denote a twice continuously differentiable signed decision margin for dependent query $i$ whose binary action depends solely on $\operatorname{sign}(g_i(\theta))$. At a certified anchor $\theta_0$ with $|\hat{g}_{i0}| > \varepsilon_i$, let $s_i \defeq \operatorname{sign}(\hat{g}_{i0}) \in \{-1, +1\}$ denote the stored anchor decision sign. The implemented renewal controller executes two certified stages in sequence: a fast \emph{group-level Lipschitz check} across clean dependency groups sharing an anchor, followed on group failure by an \emph{individual sign-preserving Taylor check}.
+
+\begin{proposition}[Soundness of Two-Stage Group-Lipschitz and Sign-Preserving Taylor Renewal]
+\label{prop:certified_reuse}
+Let $\cB \subset \Theta$ be a convex parameter enclosure containing $\theta_0$ and $\theta$, with displacement norm $r \defeq \|\theta - \theta_0\|_2$. Suppose each eligible query $i$ in a clean dependency group $G$ satisfies $g_i \in C^2(\cB)$ with uniform Lipschitz bound $\sup_{\xi \in \cB} \|\nabla g_i(\xi)\|_2 \le L_i$ ($L_i > 0$), uniform Hessian spectral-norm bound $\sup_{\xi \in \cB} \|\nabla^2 g_i(\xi)\|_2 \le M_{i,\cB}$, and cached anchor value $\hat{g}_{i0}$ (with $|\hat{g}_{i0}| > \varepsilon_i$, $s_i = \operatorname{sign}(\hat{g}_{i0})$) and sensitivity $\hat{v}_{i0}$ satisfying $|\hat{g}_{i0} - g_i(\theta_0)| + \|\hat{v}_{i0} - \nabla g_i(\theta_0)\|_2\, r \le \varepsilon_i$ (and $|\hat{g}_{i0} - g_i(\theta_0)| \le \varepsilon_i$ for the zeroth-order bound), where $\varepsilon_i = \varepsilon_{i,\rm num} + \varepsilon_{i,\rm disc} \ge 0$ aggregates verified solver and discretization tolerances.
+\begin{enumerate}[leftmargin=1.8em, itemsep=2pt, topsep=2pt]
+  \item \textbf{Group-level Lipschitz renewal:} If all members $i \in G$ are eligible, share anchor $\theta_0$ and enclosure $\cB$, face no invalidating event, and
+  \begin{equation}
+  \label{eq:group_lip}
+  r \;<\; \min_{i \in G} \frac{|\hat{g}_{i0}| - \varepsilon_i}{L_i},
+  \end{equation}
+  then $s_i g_i(\theta) \ge |\hat{g}_{i0}| - \varepsilon_i - L_i r > 0$ for every $i \in G$, so all decisions in $G$ remain exact without invoking the nonlinear forward solver (checked in $O(1)$ scalar arithmetic against the stored group threshold at fixed parameter dimension).
+  \item \textbf{Individual sign-preserving Taylor fallback:} When the group test is unavailable or fails, define for each member $i$ the sign-preserving certified margin lower bound
+  \begin{equation}
+  \label{eq:cert_margin}
+  m_{{\rm cert},i}(\theta; \theta_0) \;\defeq\; s_i\big(\hat{g}_{i0} + \hat{v}_{i0}^\top (\theta - \theta_0)\big) - \frac{1}{2} M_{i,\cB}\, r^2 - \varepsilon_i.
+  \end{equation}
+  Whenever $\theta \in \cB$ and $m_{{\rm cert},i}(\theta; \theta_0) > 0$, we have $s_i g_i(\theta) > 0$, preserving the cached decision $s_i$ with zero error.
+  \item \textbf{Safe revocation:} If $\theta \notin \cB$, $m_{{\rm cert},i}(\theta; \theta_0) \le 0$ (including any linearized sign flip where $s_i \hat{\ell}_i(\theta) \le 0$), or an explicit scope invalidation arrives, revoking the certificate and rebuilding via exact forward evaluation---withholding decisions whose recomputed margin satisfies $|\hat{g}_i(\theta)| \le \varepsilon_i$ after any rebuild---guarantees zero silent stale decisions.
+\end{enumerate}
+\end{proposition}
+
+\begin{remark}[Indexed-table parity]
+\label{rem:indexed_parity}
+A flat indexed lookup table storing the identical anchor tuples, group thresholds, and scope-validity state---and executing the identical revision/invalidation event ordering, dependency-key transitions, demand sequence, and eager rebuild policy---produces identical renew/revoke outcomes and identical online forward-solve counts on every event. Any solve reduction therefore derives from the mathematical validity bounds in Proposition~\ref{prop:certified_reuse}, not from a specialized graph data structure. All proofs appear in Appendix~\ref{app:proofs}.
+\end{remark}

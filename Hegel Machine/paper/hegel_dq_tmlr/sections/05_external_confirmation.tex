@@ -1,0 +1,124 @@
+\section{Preregistered Blinded External Confirmation}
+\label{sec:external}
+
+We evaluate our frozen acquisition rules across three planned physical archives---two scored acquisition replays (Causal Chamber wind-tunnel impulses/changepoints and light-tunnel infrared sensors/walks; \citealp{gamella2025causal}) and one unsupported external battery archive (Cambridge EIS; \citealp{zhang2020identifying}; raw ZIP digests recorded prior to unsealing without extracting records, \citealp{zhang2020cambridge_data}). All estimators, decision thresholds, fee schedules, panel multiplicities, support floors, and gate tolerances were locked prior to archive unsealing (exact gate rules in Appendix~\ref{app:protocol}). After an initial blinded run halted at raw file-format parsers on W, L, and C with zero fitted models, predictions, or scored W/L/C outcomes (while two independent ancillary and portability components completed), a single data-free parser fix derived strictly from official Causal Chamber documentation was verified via AST comparison to leave all estimators, tariffs, splits, and scoring untouched, followed by one complete execution on bit-identical archives ($0$ duplicate records against development splits, $0$ live LLM calls).
+
+\begin{table}[t]
+\centering
+\caption{\textbf{Paired economic decomposition across the two scored external archives (two-directional reversal).} Net saving equals comparator minus adaptive (positive favors adaptive). Each row uses its own evaluation unit and the two rows are never averaged; L2 components are reconstructed from equal-setting rounded means in Table~\ref{tab:light_focal}.}
+\label{tab:two_way_decomp}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{llrrrr}
+\toprule
+Comparison & Unit & Action saved & Local fee saved & Added fee & Net saving \\
+\midrule
+Wind (W) vs.\ never buying RPM & Campaign & $+0.019000$ & $0.000000$ & $0.021875$ & $\mathbf{-0.002875}$ \\
+Light (L2) vs.\ never buying setting & Four-dwell panel & $-0.005760$ & $+0.051652$ & $0.040923$ & $\mathbf{+0.004969}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:two_way_decomp} previews the central empirical result in the locked hierarchy: wind-tunnel acquisition improved decisions yet lost on total cost, whereas light-tunnel acquisition worsened action loss yet won on total cost via local-probe substitution.
+
+\subsection{Primary Endpoint: Wind-Tunnel Impulse Replay (Track W — Failed)}
+\label{sec:wind_results}
+
+\paragraph{Setup and primary verdict.}
+From \texttt{wt\_intake\_impulse\_v1}, each campaign begins with a pilot downwind-pressure impulse $X_0$ under an unknown constant setting $s = (\text{load}, \text{OSR})$ drawn from four primary shifted configurations---load shifts $(0.01, 4), (1.0, 4)$ and oversampling-ratio shifts $(0.5, 2), (0.5, 8)$, each recorded in a single physical session---plus a separate no-shift reference $(0.5, 4)$ held outside the primary average. Each setting splits chronologically into $500$ fit, $250$ calibration, and $250$ test campaigns ($1{,}000$ primary campaigns, $4{,}000$ downstream hatch decisions $Y_j = \Ind\{H_{\rm cmd} \ge 22.5^\circ\}$). Paying $c = 0.125$ ($3$ menu units) reveals the pilot $50$-sample exhaust-fan RPM trace $Z_0$, whose inferred setting weights remain frozen across the $H = 4$ subsequent impulses before resetting (Appendix~\ref{app:protocol}).
+
+\begin{figure}[p]
+  \centering
+  \includegraphics[width=0.94\textwidth]{figures/fig4_external_confirmation.pdf}
+  \caption{\textbf{Preregistered blinded external confirmation across three physical archives.}
+  (\textbf{A}) Primary wind-tunnel replay ($1{,}000$ campaigns, $4{,}000$ decisions, $4$ sessions): adaptive acquisition failed the primary comparison ($\Gamma_W = -0.002875$) and nested initially-correct subgroup ($-0.002914$), with predicted vs.\ observed paired gains of $0.0535$ vs.\ $0.0260$ overall ($0.0538$ vs.\ $0.0269$ on initially correct pilots); continuous-session reuse reached $0.160750$.
+  (\textbf{B}) Wind-tunnel per-setting savings versus never querying, raw purchase counts ($114$ vs.\ $61$), setting-balanced versus purchase-weighted buy sign reversal ($+0.01264$ vs.\ $-0.01643$), and reversed family ordering ($D_{\rm load} = 0.010 < D_{\rm osr} = 0.042$).
+  (\textbf{C}) Complete $24$-cell light-tunnel L2 sensitivity grid ($1$ focal pass \texttt{P}, $6$ exploratory passes \texttt{E}, $4$ supported failures \texttt{F}, $13$ unsupported cells \texttt{--}; observations reused across cells).
+  (\textbf{D}) Focal L2 objective at $(K=4, \rho=2)$ ($168$ panels, setting-balanced objectives): adaptive and numerical parity check tie at $0.223290$, beating static/myopic ($0.228259$), fixed masks ($0.243721$), and always ($0.254153$), while whole-panel joint ($0.222439$) and episode-valid cache ($0.180427$) achieve lower cost.
+  (\textbf{E}) Light-tunnel L1 raw command ($328$ low / $351$ high; IR gain $24$--$193$/cmd across settings) and detector contrasts across $679$ held-out dwells: $3$ concealments in $1$ setting (insufficient support).
+  (\textbf{F}) Cambridge EIS unsupported disposition ($12/12$ cells) and ancillary invalidation guards.}
+  \label{fig:external}
+\end{figure}
+
+The preregistered primary test \textbf{failed} (Figure~\ref{fig:external}A and Table~\ref{tab:wind_main}; all $14$ scored policies in Appendix~\ref{app:wind_tables}). Adaptive acquisition reduced mean downstream hatch-command Brier score from $0.0421$ to $0.0375$ and action loss from $0.1878$ to $0.1688$ per campaign (lowering error rate to $2.15\%$, the lowest of all compared arms), yet including its $0.0219$ fee raised total objective from $0.187750$ (never querying, identical to calibration-selected static) to $0.190625$, yielding $\Gamma_W = -0.002875$ (while beating always querying at $0.2868$ by $+0.0961$). Failure persisted in the nested subgroup of $891$ initially correct pilots ($\Gamma_W = -0.002914$, $157$ buys); initially deferred pilots ($n=82$, $15$ buys) yielded $+0.006250$ under registered family/setting weighting ($-0.001524$ pooled), and incorrect pilots ($n=27$, $3$ buys) lost $-0.018229$.
+
+\begin{table}[t]
+\centering
+\caption{\textbf{Primary wind-tunnel impulse replay (Track W: $1{,}000$ primary campaigns, $4{,}000$ downstream requests across $4$ sessions).} Objectives and fees are mean loss units per campaign (lower is better). Error divides wrong issued decisions by all $4{,}000$ scheduled requests; coverage is the nondeferred fraction; Brier denotes mean binary hatch-command Brier score across all scheduled requests (multiclass pilot setting Brier is reported separately in text). All $14$ policies appear in Table~\ref{tab:app_w_all_policies}.}
+\label{tab:wind_main}
+\footnotesize
+\setlength{\tabcolsep}{4.2pt}
+\begin{tabular}{lrrrrrr}
+\toprule
+Policy & Total $J$ & Action loss & Fee & Error rate & Coverage & Hatch Brier \\
+\midrule
+Continuous session (challenger) & \textbf{0.160750} & 0.160250 & 0.000500 & 2.500\% & 93.975\% & 0.035669 \\
+Unpriced full-disclosure decoder$^\dagger$ & 0.165000 & 0.165000 & 0.000000 & 2.350\% & 92.900\% & 0.035444 \\
+Cumulative-updating session & 0.166750 & 0.166250 & 0.000500 & 2.500\% & 93.375\% & 0.036009 \\
+\midrule
+Never / calibration-selected static & 0.187750 & 0.187750 & 0.000000 & 2.425\% & 90.925\% & 0.042073 \\
+\textbf{Adaptive predictive (\textsc{Hegel-DQ})} & 0.190625 & 0.168750 & 0.021875 & \textbf{2.150\%} & 91.725\% & 0.037542 \\
+Pooled (no setting model) & 0.280000 & 0.280000 & 0.000000 & 3.500\% & 86.000\% & 0.064053 \\
+Always / fixed-horizon query & 0.286750 & 0.161750 & 0.125000 & 2.400\% & 93.425\% & 0.035656 \\
+Repeated updating & 0.288500 & 0.163500 & 0.125000 & 2.450\% & 93.450\% & 0.035896 \\
+Expired diagnostic control & 0.312750 & 0.187750 & 0.125000 & 2.425\% & 90.925\% & 0.042073 \\
+Direct discriminative predictor & 0.329500 & 0.204500 & 0.125000 & 2.450\% & 89.350\% & 0.046006 \\
+Wrong-setting sham control & 0.982750 & 0.857750 & 0.125000 & 19.625\% & 92.725\% & 0.199810 \\
+\bottomrule
+\end{tabular}
+\vspace{2pt}
+\parbox{0.96\textwidth}{\footnotesize $^\dagger$Fitted reference decoder conditioned on the true known setting without fee; because continuous session achieved $0.160750 < 0.165000$ via session-level posterior inference, this fitted reference is not an empirical lower bound.}
+\end{table}
+
+\paragraph{Accounting decomposition, forecast-error diagnosis, and distinct contrasts.}
+Applying the post-confirmation accounting identity (Proposition~\ref{prop:accounting}) to the frozen counts explains the loss. Relative to never querying ($97$ errors, $363$ deferrals), the $175$ adaptive purchases yielded $86$ errors and $331$ deferrals---a net reduction of $11$ errors ($12$ avoided, $1$ induced) and $32$ deferrals ($40$ avoided, $8$ induced), saving $19.0$ action-loss units at $21.875$ fee units. Across all campaigns, gross action-loss reduction averaged $D = 0.026$: $19/175 = 0.1086$ among selected campaigns and $7/825 = 0.0085$ among skipped campaigns. Although selection separated higher-benefit from lower-benefit campaigns, both conditional averages fell below $c = 0.125$, failing the strict-dominance condition of Proposition~\ref{prop:accounting}(1).
+
+Setting-level inspection reveals both a weighting reversal and the driver of over-triggering (Figure~\ref{fig:external}B). Only two settings triggered purchases: low load $(0.01, 4)$ triggered $114$ buys losing $-0.0380$ per campaign ($-0.0833$ per buy), whereas high oversampling $(0.5, 8)$ triggered $61$ buys gaining $+0.0265$ per campaign ($+0.1086$ per buy); $(1.0, 4)$ and $(0.5, 2)$ triggered $0$ buys. Equal-setting averaging across buying settings gives $+0.01264$ (skip mean $-0.1150$), whereas weighting by purchase volume ($114/175$ negative) flips the sign to $-0.01643$ (Proposition~\ref{prop:accounting}(2)). Descriptively, the frozen campaign records show sharp forecast optimism localized to $(0.01, 4)$: across all $1{,}000$ primary campaigns, predicted gross gain averaged $0.053505$ against realized $D = 0.026000$ ($0.053843$ vs.\ $0.026944$ on the $891$ initially correct pilots; overall benefit-forecast MAE $0.083825$), and on $(0.01, 4)$'s $114$ purchased campaigns the $k=50$ calibration-neighbor forecaster predicted mean gross reduction $0.1729$---virtually identical to its $0.1766$ prediction on $(0.5, 8)$---yet realized only $0.0417$ against $(0.5, 8)$'s $0.2336$. Moreover, the preregistered shift-family direction reversed ($D_{\rm osr} = 0.042 > D_{\rm load} = 0.010$; contrast $-0.032$), and with one session per primary setting, physical shift effects cannot be separated from session variation; leave-one-setting-out reweightings split evenly ($+0.0066, +0.0038, -0.0095, -0.0124$; Table~\ref{tab:app_w_strata}).
+
+Six of the nine preregistered checks passed (diagnostic coupling, coverage, error rate, expiry, equal-setting conditional signs, and stratum support), while three failed (static dominance, initially correct subgroup gain, and shift-family ordering), leaving both composite transfer criteria unmet. Keeping distinct contrasts separate: (1) under forced disclosure, pilot setting Brier fell from $0.2432$ to $0.1792$ (family Brier $0.1527 \to 0.0895$, hatch MAE $2.70^\circ \to 2.32^\circ$; campaign-weighted selection of forced vs.\ skip scores on adaptive buys yields setting Brier $\approx 0.2095$; lower Brier alone does not establish calibration); (2) the $+0.696$ coupling margin compares forced true RPM against forced wrong-setting sham ($J = 0.9828$), and forced true RPM beat the channel-matched direct discriminative predictor ($0.3295$) by $+0.0428$; (3) the expired diagnostic produced $0$ post-expiry citations and lost $-0.125$; and (4) high- vs.\ low-predicted-action-change strata split at the calibration median $0$ ($n=583$ vs.\ $417$; test median $0.12$) gave gross $D = +0.0325$ vs.\ $-0.0015$. Finally, the continuous-session challenger paid for the first trace in an unchanged session and carried its inferred setting across campaigns ($J = 0.160750$), beating adaptive acquisition by $0.0299$ ($0.0214$ lower fees plus $0.0085$ lower action loss); because it changes both purchase timing and reuse duration, this contrast does not isolate lifetime alone. Population intervals were withheld because $4$ sessions fall below the $20$-cluster floor.
+
+\subsection{Key Secondary Endpoints: Light-Tunnel Crossover (L2 — Focal Pass) and Concealment (L1 — Insufficient Support)}
+\label{sec:light_results}
+
+\paragraph{Shared-setting crossover and local-probe substitution (Track L2).}
+On held-out \texttt{lt\_test\_v1} infrared dwells ($1$ recorded session, $6$ detector settings, $695$ fit / $321$ calibration / $679$ test dwells split modulo $5$ by ranked red-command level, testing interpolation across held-out levels for $Y = \Ind\{R \ge 128\}$; Appendix~\ref{app:protocol}), each dwell observes an ordinary infrared reading and optional local current probe ($c_{\rm local} = 1/24$). Panels of $K$ dwells are formed via seeded random permutations within each session and setting (testing exchangeable shared-setting panels rather than contiguous time-ordered batches); buying the shared reference at fee $\rho c_{\rm local}$ reveals the detector setting for all $K$ dwells while keeping optional local probes available in both branches.
+
+\begin{table}[t]
+\centering
+\caption{\textbf{Focal light-tunnel shared-setting crossover (Track L2 at $K=4, \rho=2$: $168$ four-dwell panels covering $672$ of $679$ held-out dwells across $6$ settings).} All objectives, losses, fees, error rates, and coverages are averaged over complete panels within each detector setting and then equally across the six settings; shared-buy counts are raw totals out of $168$. Action loss is per dwell, fees and total objective are per panel ($J = K \times \text{per-dwell loss} + \text{local fee} + \text{shared fee}$, lower is better), and never/always refer to the shared setting only (local current probes remain available in both branches).}
+\label{tab:light_focal}
+\footnotesize
+\setlength{\tabcolsep}{3.8pt}
+\begin{tabular}{lrrrrrrr}
+\toprule
+Policy & Total $J$ & Per-dwell loss & Local fee & Shared fee & Error rate & Coverage & Raw buys \\
+\midrule
+Episode-valid cache (seeded order) & \textbf{0.180427} & 0.036149 & 0.030517 & 0.005313 & 1.661\% & 92.183\% & 13 \\
+Empirical whole-panel joint selector & 0.222439 & 0.030249 & 0.068884 & 0.032560 & 1.213\% & 92.754\% & 57 \\
+\midrule
+\textbf{Adaptive (\textsc{Hegel-DQ})} & 0.223290 & 0.032354 & 0.052950 & 0.040923 & 1.479\% & \textbf{92.976\%} & 75 \\
+Numerical parity check & 0.223290 & 0.032354 & 0.052950 & 0.040923 & 1.479\% & \textbf{92.976\%} & 75 \\
+Never / static / myopic (tie) & 0.228259 & 0.030914 & 0.104602 & 0.000000 & 1.213\% & 92.487\% & 0 \\
+Enumerated best fixed masks & 0.243721 & 0.040097 & 0.000000 & 0.083333 & 1.661\% & 90.604\% & 168 \\
+Always buy shared setting & 0.254153 & 0.036844 & 0.023445 & 0.083333 & 1.661\% & 91.905\% & 168 \\
+Pooled (no setting/current) & 0.643382 & 0.160845 & 0.000000 & 0.000000 & 4.184\% & 52.397\% & 0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+At the prespecified focal cell $(K=4, \rho=2)$ ($168$ panels, $672$ dwells; $7$ tail dwells excluded), adaptive acquisition \textbf{passed} every registered criterion (Figure~\ref{fig:external}D and Table~\ref{tab:light_focal}), achieving total objective $0.223290$ versus $0.228259$ for never buying, calibration-selected static, and myopic planning (net saving $+0.004969$), $+0.020432$ over enumerated fixed masks ($0.243721$), and $+0.030863$ over always buying ($0.254153$). Crucially, this win ran in the exact opposite direction to Track W (Table~\ref{tab:two_way_decomp}): relative to never buying the shared setting, adaptive acquisition \emph{increased} error rate ($1.213\% \to 1.479\%$) and coverage ($92.487\% \to 92.976\%$), raising action loss by $4(0.032354 - 0.030914) = 0.005760$ per panel. However, revealing the shared setting cut local current-probe fees by $0.051652$ per panel at a shared fee of $0.040923$, so net fee substitution ($+0.010729$) outweighed the higher action loss. All six detector settings contributed support to both strata, with equal-setting excess means $+0.1762$ (buy) and $-1.2261$ (skip) in menu units (pooled panel means $+0.2000$ across $75$ buys and $-1.4409$ across $93$ skips; two settings strictly straddled zero individually). Because Table~\ref{tab:light_focal} weights the six unevenly sized settings equally, the weighted buy fraction is $0.491076$ (yielding shared fee $0.491076 \times 2/24 = 0.040923$) rather than the raw fraction $75/168 = 0.446429$ ($0.037202$); Appendix~\ref{app:light_tables} provides the exact per-setting denominators and weighting identity reproducing $+0.004969$ (vs.\ $+0.003720$ raw-pooled).
+
+This positive crossover carries three boundaries: the numerical parity check tied \textsc{Hegel-DQ} identically ($0.2233$, as expected from common estimated savings, thresholds, and routing rules) while the empirical whole-panel joint selector reached $0.2224$ (a descriptive $0.000850$ gap); the episode-valid cache---which reuses a purchased setting in seeded panel order only for panels lying entirely within one uninterrupted detector episode ($13$ purchases in $1$ session)---saved $0.0429$ in total objective ($0.1804$) despite higher action loss; and across the remaining $23$ sensitivity cells reusing the same $679$ dwells (Figure~\ref{fig:external}C, Table~\ref{tab:app_l2_24}), $6$ were exploratory passes (with $K=1$ tying myopic and $K=8, \rho=2$ trailing fixed masks at $0.4189$ vs.\ $0.4049$), $4$ were supported failures at $(2,2), (4,0.5), (4,4), (8,4)$, and $13$ were unsupported ($11$ zero-buy, $2$ insufficient-skip).
+
+\paragraph{Gain-correction concealment (Track L1).}
+On the same $679$ held-out dwells (comparing action losses without purchase fees; detector setting known and local current masked prior to warning), gain correction induced only $3$ low-command concealments among $228$ raw-correct lows---all in setting $(2, 0)$---falling below the locked support floor ($\ge 5$ concealments across $\ge 2$ settings). The concealment-prediction claim is therefore withheld for insufficient support (Figure~\ref{fig:external}E, Table~\ref{tab:app_l1_rules}). Overall, gain correction delivered $147$ recoveries against $9$ induced errors across both directions, lowering equal-setting action loss from $0.2265$ ($166$ unweighted raw errors) to $0.0399$ ($28$ errors). Descriptively, pre-current-reveal warnings caught $3/3$ concealments at a $3.95\%$ equal-setting false-warning rate ($13/334$ unweighted accepted highs; distinct from $17$ false rejections); guarded gain yielded $3$ errors (loss $0.0414$), setting-conditioned logistic $4$ errors ($0.0319$), and current-augmented prediction $0/679$ wrong issued decisions ($0.0205$ loss at $91.82\%$ weighted coverage, with the remaining dwells deferred).
+
+\subsection{Cambridge EIS Unsupported Disposition (C), Scope Replay (S), and Ancillary Guards}
+\label{sec:cambridge_and_ancillary}
+
+\paragraph{Cambridge EIS archive (Track C and S-Cambridge — Unsupported).}
+All $12$ Cambridge cells \citep{zhang2020cambridge_data} failed the pre-committed ingestion contract and received an \texttt{unsupported} disposition with zero scored transfer or nonlinear replay trajectories (Figure~\ref{fig:external}F; per-cell diagnostics in Table~\ref{tab:app_cambridge}). All $8$ ambient cells (\texttt{25C01}--\texttt{25C08}) contained sequential per-file EIS cycle IDs ($1, 2, 3, \dots$) alongside capacity-header conflicts (\texttt{Capacity/mA.h} and merged \texttt{cycle number ox/red} on \texttt{25C01}/\texttt{25C05}), while all $4$ elevated-temperature EIS files (\texttt{35C01}--\texttt{45C02}) lacked header rows and failed prior to capacity checks. Unlike the Causal Chamber format fix---which implemented deterministic decoders documented in official apparatus firmware and generator code (Appendix~\ref{app:protocol})---linking Cambridge's sequential EIS files to capacity cycles or inferring missing headers would have required unverified, data-dependent heuristic alignment.
+
+\paragraph{Native scope replay and ancillary expiry guards.}
+Across the wind- and light-tunnel scope replays, all $31{,}564$ scope receipts ($15{,}000$ wind, $16{,}564$ light; $18{,}603$ scalar updates and $23{,}718$ scalar evaluations, with zero nonlinear forward solves) executed with zero stale or out-of-scope reads; because Cambridge contributed zero evaluable cell scopes, the combined cross-archive replay remains unsupported. Both ancillary invalidation guards passed: on \texttt{wt\_changepoints\_v1} ($10/10$ sessions, $90$ changepoints), supplying invalidation receipts produced $0$ cross-boundary citations, whereas separate autonomous pressure-only detection caught $44/90$ changes at median delay $58.0$ samples; on \texttt{lt\_walks\_v1} ($20{,}000$ rows), immediate invalidation at index $0$ yielded $0$ post-invalidation citations (a single immediate invalidation check rather than $20{,}000$ independent shift tests).
+\FloatBarrier
