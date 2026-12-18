@@ -10,6 +10,10 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--mode", choices=("dry-run", "live"), default="dry-run")
     parser.add_argument("--out-dir", type=Path, help="Defaults to workflow/02_p0_pilot/dry_run or live")
+    parser.add_argument("--parent-dir", type=Path, help="Read-only parent generation with sealed custody")
+    parser.add_argument("--global-budget-file", type=Path,
+                        help="Shared budget, defaults to pilot_global_budget.json beside --out-dir "
+                             "when --parent-dir is set")
     parser.add_argument("--light-chamber-id", help="Required for live mode")
     parser.add_argument("--wind-chamber-id", help="Enable live wind calibration on this chamber")
     parser.add_argument(
@@ -79,7 +83,8 @@ def main(argv=None) -> int:
             slowdown=args.mock_slowdown, switch_transient=args.mock_switch_transient,
         )
         result = run_pilot(
-            out_dir, mode=args.mode, light_chamber_id=args.light_chamber_id,
+            out_dir, mode=args.mode, parent_dir=args.parent_dir, global_budget_file=args.global_budget_file,
+            light_chamber_id=args.light_chamber_id,
             wind_chamber_id=args.wind_chamber_id, credentials_file=args.credentials_file,
             blocks=blocks, max_credits=args.max_credits, queue=args.queue,
             confirm_live=live, seed=args.seed, adapter=adapter, budget_ceiling_usd=args.budget_ceiling_usd,
