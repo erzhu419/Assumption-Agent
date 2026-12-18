@@ -9,8 +9,11 @@ and timeout limits, and public pins explicitly. Real grants use local_stub=false
 and are pinned by M14_LIVE_AUTH_GRANT_SHA256. Include the approved
 usd_per_million table and an ordered release_checks list of {path, sha256}
 pins for the steps in _RELEASE. Each points to a JSON record with step,
-commit and passed=true. Quota snapshots use {account, used_pct, resets_at?} or
-the router's primary_used_pct and primary_resets_at for the pinned account.
+commit and passed=true. Live grants specify a dedicated masked quota_cache_path
+and max_quota_age_seconds (recommended 120, maximum 300). Each dispatch reads
+the pinned account's primary quota before and after the call, recording
+{account, account_id, used_pct, resets_at, fetched_at}. The reader also accepts
+router entries with account_id, primary_used_pct, primary_resets_at and fetched_at.
 Keep private files under a masked directory
 such as ~/.cache, outside the checkout. Offline proposals use only the reviewed
 test fixture.
@@ -31,20 +34,28 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
+from decimal import Decimal
 import fcntl
 from hashlib import sha256
+import http.client
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from itertools import product
 import json
 from math import fsum, isclose, isfinite
 import os
 from pathlib import Path
 import re
+import select
 import signal
+import socket
+import ssl
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from time import monotonic
+import threading
+from time import monotonic, time
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from . import m14_lean_kernel as kernel
@@ -82,9 +93,14 @@ PRIMARY_LIVE_BUDGET = 40
 OUTER_SAFETY_INTERLOCK = 120  # The other 80 slots grant no authority.
 REQUIRED_MODEL = "gpt-6.3-astra"
 REQUIRED_EFFORT = "ultra"
+LIVE_PROVIDER_ID = "m14_single_shot"
+LIVE_PROVIDER_BASE_URL = "https://chatgpt.com/backend-api/codex"
+_PROVIDER_URL_SETTING = f"model_providers.{LIVE_PROVIDER_ID}.base_url="
+_RESPONSES_PATH = "/backend-api/codex/responses"
 DEFAULT_LIVE_CLI_BIN = "/home/erzhu419/.local/bin/codex-real"
 _CODEX_REAL_LAUNCHER_SHA256 = "64e1e7e25161621c1730e0905117791f27b00094e9d5eacbd5f9a3124ccf986c"
 DEFAULT_LIVE_TIMEOUT_SECONDS = 120.0
+DEFAULT_MAX_QUOTA_AGE_SECONDS = 120.0
 # Separate physical reservation for the CLI harness and ultra reasoning. The
 # public policy keeps its 4096 reservation and its 10.20 / 4.20 / 3.20 scores.
 DEFAULT_LIVE_PROVIDER_TOKEN_CAP = 32768
@@ -231,6 +247,21 @@ def _valid_account_name(account):
             and account != "_router_state" and re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*", account) is not None)
 
 
+def _bundled_model_catalog():
+    """Read the pinned CLI's catalog without an account or network access."""
+    argv = ["/usr/bin/bwrap", "--ro-bind", "/", "/", "--unshare-net", "--unshare-pid", "--cap-drop", "ALL"]
+    for path in CLI_TMPFS_PATHS:
+        argv += ["--tmpfs", str(path)]
+    argv += ["--dev", "/dev", "--proc", "/proc", "--die-with-parent", "--new-session",
+             "--", DEFAULT_LIVE_CLI_BIN, "debug", "models", "--bundled"]
+    env = dict(PATH="/usr/bin:/bin", HOME=str(_HOME), LANG="C.UTF-8", CODEX_HOME=str(_HOME / ".codex"),
+               M14_ALLOW_LIVE_LLM="0", PYTHONDONTWRITEBYTECODE="1")
+    catalog = subprocess.check_output(argv, cwd="/", env=env, timeout=10)
+    _require(_sha(catalog) == "64d913c365e4aeceadf0e7325df540e98b3bf926237c77e2304c54c03685fcac",
+             "Changed bundled model catalog")
+    return catalog
+
+
 def build_isolated_codex_command(cli_bin, codex_home, scratch, *, local_stub=False):
     """Python launches codex-real by explicit argv via bwrap, without shell=True
     or the multi-account router. The entry point is a SHA-256-pinned 167-byte
@@ -256,8 +287,19 @@ def build_isolated_codex_command(cli_bin, codex_home, scratch, *, local_stub=Fal
              "--chdir", str(call), "--", str(cli), "exec", "--ephemeral", "--ignore-user-config",
              "--ignore-rules", "--skip-git-repo-check", "--color", "never", "-s", "read-only",
              "-C", str(call), "-m", REQUIRED_MODEL, "-c", 'model_reasoning_effort="ultra"']
+    # The built-in provider has independent request, stream and WebSocket retries.
+    provider = f"model_providers.{LIVE_PROVIDER_ID}"
+    for setting in ("analytics.enabled=false", f'model_provider="{LIVE_PROVIDER_ID}"',
+                    f'{provider}.name="OpenAI Single Shot"', _PROVIDER_URL_SETTING + json.dumps(LIVE_PROVIDER_BASE_URL),
+                    f'{provider}.wire_api="responses"', f"{provider}.requires_openai_auth=true",
+                    f"{provider}.request_max_retries=0", f"{provider}.stream_max_retries=0",
+                    f"{provider}.supports_websockets=false"):
+        argv += ["-c", setting]
     for feature in _DISABLED:
         argv += ["--disable", feature]
+    if not local_stub:
+        # A cached model list still allows a startup GET in 0.177.3.
+        argv += ["-c", "model_catalog_json=" + json.dumps(str(call / "models.json"))]
     argv += ["--output-schema", str(call / "schema.json"), "--json", "-o", str(call / "output.json"), "-"]
     env = dict(PATH="/usr/bin:/bin", HOME=str(_HOME), LANG="C.UTF-8", CODEX_HOME=str(guest))
     return argv, env
@@ -639,6 +681,7 @@ class LiveAuthorizationGrant:
     repo_root: Path
     local_stub: bool
     quota_cache_path: str | None = None
+    max_quota_age_seconds: float | None = None
     smoke_pause_audit_path: str | None = None
     smoke_pause_audit_sha256: str | None = None
     prior_stage_dispatches: int = 0
@@ -647,7 +690,9 @@ class LiveAuthorizationGrant:
     prior_executions: tuple[str, ...] = ()
     prior_quota: float | None = None
     prior_quota_latest: float | None = None
+    prior_quota_account_id: str | None = None
     prior_quota_resets_at: int | float | str | None = None
+    prior_quota_fetched_at: int | float | None = None
     explicit_user_approval: bool = True
 
     @property
@@ -669,6 +714,9 @@ def _identity(grant):
                 pinned_cli_bin=grant.pinned_cli_bin, pinned_cli_sha256=grant.pinned_cli_sha256,
                 pinned_model=grant.pinned_model,
                 pinned_effort=grant.pinned_effort, authorized_commit_sha=grant.authorized_commit_sha,
+                live_provider_token_cap=grant.live_provider_token_cap,
+                per_call_timeout_seconds=grant.per_call_timeout_seconds,
+                max_quota_age_seconds=grant.max_quota_age_seconds,
                 adapter_sha256=_sha(Path(__file__).read_bytes()), local_stub=grant.local_stub,
                 usd_per_million=USD_PER_MILLION)
 
@@ -751,8 +799,16 @@ def _grant_terms(raw, expected_sha256, local_stub):
              and _bounded(obj["max_quota_pct_cap"], 100), "Invalid spending limits")
     _require(type(obj["authorized_commit_sha"]) is str and re.fullmatch("[0-9a-f]{40}", obj["authorized_commit_sha"]),
              "Missing commit")
-    if obj.get("quota_cache_path") is not None:
-        _require(_string(obj["quota_cache_path"], 4096), "Invalid quota path")
+    quota_path = obj.get("quota_cache_path")
+    if not local_stub or quota_path is not None:
+        _require(_string(quota_path, 4096), "Missing or invalid quota path")
+        if not local_stub:
+            _require(Path(quota_path).is_absolute() and Path(quota_path).resolve() == Path(quota_path),
+                     "Expected an absolute quota path without links")
+            _masked(quota_path)
+    if not local_stub or "max_quota_age_seconds" in obj:
+        _require(quota_path is not None and _bounded(obj.get("max_quota_age_seconds"), 300.0),
+                 "Missing or invalid maximum quota age")
     if stage == _REMAINING:
         _require(_string(obj.get("smoke_pause_audit_path"), 4096)
                  and Path(obj["smoke_pause_audit_path"]).name == "evidence_manifest.json"
@@ -780,6 +836,7 @@ def validate_authorization_grant(grant_path, expected_sha256, *, repo_root, cli_
         grant = LiveAuthorizationGrant(
             stage=stage, families=STAGE_FAMILIES[stage], grant_path=path, grant_sha256=expected_sha256,
             grant_raw=raw, repo_root=Path(repo_root).resolve(), quota_cache_path=obj.get("quota_cache_path"),
+            max_quota_age_seconds=obj.get("max_quota_age_seconds"),
             smoke_pause_audit_path=obj.get("smoke_pause_audit_path"),
             smoke_pause_audit_sha256=obj.get("smoke_pause_audit_sha256"),
             **{k: obj[k] for k in (*_GRANT_PINS, *_GRANT_LIMITS)})
@@ -787,9 +844,11 @@ def validate_authorization_grant(grant_path, expected_sha256, *, repo_root, cli_
         if allow_local_test_stub:
             _require(not (grant.account / "auth.json").exists(), "Offline account must be empty of credentials")
         else:
-            _file(grant.account / "auth.json")
+            account_id = _auth_account_id(grant.account)
             _check_release(obj, grant)
-        if grant.quota_cache_path is not None:
+        # A fresh source is sampled under the ledger lock. The first refresh
+        # can create the snapshot, including after the inspection pause.
+        if grant.quota_cache_path is not None and grant.max_quota_age_seconds is None:
             _quota(grant)
         if stage == _REMAINING:
             manifest = _file(grant.smoke_pause_audit_path)
@@ -801,7 +860,7 @@ def validate_authorization_grant(grant_path, expected_sha256, *, repo_root, cli_
                 _verify_ledger_copies(_LEDGERS / _SMOKE, smoke["ledger"])
             _require(archive["manifest_sha256"] == grant.smoke_pause_audit_sha256
                      and smoke["stage"] == _SMOKE and archive["summary"]["pause_gate_passed"] is True
-                     and all(smoke[k] == v for k, v in _identity(grant).items()),
+                     and all(type(smoke[k]) is type(v) and smoke[k] == v for k, v in _identity(grant).items()),
                      "Continuation requires unchanged, verified smoke observations")
             calls = smoke["ledger"][1::2]
             grant = replace(grant, prior_stage_dispatches=len(calls), prior_usd=archive["summary"]["estimated_usd"],
@@ -809,13 +868,43 @@ def validate_authorization_grant(grant_path, expected_sha256, *, repo_root, cli_
                             prior_executions=tuple(c["execution_id"] for c in calls),
                             prior_quota=smoke["ledger"][0]["quota_used_pct"],
                             prior_quota_latest=calls[-1]["post_quota_used_pct"],
-                            prior_quota_resets_at=calls[-1]["post_quota_resets_at"])
+                            prior_quota_account_id=calls[-1]["post_quota_account_id"],
+                            prior_quota_resets_at=calls[-1]["post_quota_resets_at"],
+                            prior_quota_fetched_at=calls[-1]["post_quota_fetched_at"])
             _require(grant.cumulative_primary_cap > len(calls)
                      and (grant.prior_quota is None) == (grant.quota_cache_path is None),
                      "No remaining authorization or changed quota measurement")
+            # A refresh may create the first snapshot after the pause. Compare
+            # existing identity here and check freshness at reservation time.
+            if not grant.local_stub:
+                _require(account_id == grant.prior_quota_account_id, "Changed quota account after smoke")
+            elif grant.quota_cache_path and Path(grant.quota_cache_path).exists():
+                _require(_quota_snapshot(grant)[3] == grant.prior_quota_account_id,
+                         "Changed quota account after smoke")
         return grant
     except (TypeError, KeyError, IndexError, OSError, OverflowError) as error:
         raise ValueError("Incomplete authorization grant") from error
+
+
+def _auth_account_id(account):
+    """Read the provider account selected in the pinned CLI directory."""
+    auth = _loads(_file(account / "auth.json").read_bytes())
+    tokens = auth.get("tokens") if type(auth) is dict else None
+    _require(type(tokens) is dict, "Missing quota account tokens")
+    account_id = tokens.get("account_id")
+    if account_id is None:
+        for key in ("id_token", "access_token"):
+            token = tokens.get(key)
+            if type(token) is not str or token.count(".") != 2:
+                continue
+            payload = token.split(".")[1]
+            claims = _loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+            profile = claims.get("https://api.openai.com/auth") if type(claims) is dict else None
+            if type(profile) is dict and "chatgpt_account_id" in profile:
+                account_id = profile["chatgpt_account_id"]
+                break
+    _require(_string(account_id, 512), "Missing quota account ID")
+    return account_id
 
 
 def _valid_quota_pct(used):
@@ -827,17 +916,55 @@ def _valid_reset(value):
     return value is None or _string(value, 512) or _bounded(value, sys.float_info.max)
 
 
-def _quota(grant):
-    """Read the used percentage and optional reset timestamp for one account."""
+def _quota_ordered(previous, current):
+    return (previous is current is None
+            or (_bounded(previous, sys.float_info.max) and _bounded(current, sys.float_info.max)
+                and previous <= current))
+
+
+def _check_quota_time(fetched_at, resets_at, max_age, now_epoch):
+    if max_age is fetched_at is resets_at is None:
+        return
+    _require(_bounded(fetched_at, sys.float_info.max), "Missing or invalid quota timestamp")
+    if max_age is not None or resets_at is not None:
+        _require(resets_at is not None and _valid_reset(resets_at), "Missing quota reset window")
+        reset_epoch = resets_at
+        if type(resets_at) is str:
+            try:
+                value = resets_at[:-1] + "+00:00" if resets_at.endswith("Z") else resets_at
+                reset = datetime.fromisoformat(value)
+                _require(reset.tzinfo is not None, "Missing quota reset time zone")
+                reset_epoch = reset.timestamp()
+            except (ValueError, OverflowError, OSError) as exc:
+                raise ValueError("Invalid quota reset window") from exc
+        _require(reset_epoch > max(fetched_at, now_epoch), "Expired quota reset window")
+    if max_age is not None:
+        _require(_bounded(max_age, 300.0) and -5.0 <= now_epoch - fetched_at <= max_age,
+                 "Stale or future quota observation")
+
+
+def _quota(grant, *, now_epoch=None):
+    """Read the pinned account's primary window at the observation time."""
     account = grant.pinned_account
     _require(_valid_account_name(account), "Invalid quota account")
+    max_age = grant.max_quota_age_seconds
+    _require(grant.local_stub or _bounded(max_age, 300.0), "Missing maximum quota age")
     if grant.quota_cache_path is None:
-        return None, None
+        _require(grant.local_stub and max_age is None, "Missing quota path")
+        return None, None, None, None
+    used, resets_at, fetched_at, account_id = _quota_snapshot(grant)
+    _check_quota_time(fetched_at, resets_at, max_age, time() if now_epoch is None else now_epoch)
+    return used, resets_at, fetched_at, account_id
+
+
+def _quota_snapshot(grant):
+    account = grant.pinned_account
     snapshot = _loads(_file(grant.quota_cache_path).read_bytes())
     _require(type(snapshot) is dict, "Invalid quota snapshot")
     if "entries" in snapshot:
         entries = snapshot["entries"]
-        _require(type(entries) is dict and not {"account", "used_pct", "resets_at"}.intersection(snapshot),
+        _require(type(entries) is dict and not {"account", "account_id", "used_pct", "resets_at",
+                                                "fetched_at"}.intersection(snapshot),
                  "Expected router quota entries")
         entry = entries.get(account)
         _require(type(entry) is dict and entry.get("alias", account) == account
@@ -845,29 +972,127 @@ def _quota(grant):
         used = entry.get("primary_used_pct")
         resets_at = entry.get("primary_resets_at")
     else:
-        _require(set(snapshot) - {"resets_at"} == {"account", "used_pct"} and snapshot["account"] == account,
+        _require(set(snapshot) - {"account_id", "resets_at", "fetched_at"} == {"account", "used_pct"}
+                 and snapshot["account"] == account,
                  "Expected pinned account quota")
+        entry = snapshot
         used = snapshot["used_pct"]
         resets_at = snapshot.get("resets_at")
+    account_id = entry.get("account_id")
+    if not grant.local_stub or "account_id" in entry:
+        _require(_string(account_id, 512), "Missing or invalid quota account ID")
+    if not grant.local_stub:
+        _require(account_id == _auth_account_id(grant.account), "Pinned quota account mismatch")
     _require(_valid_quota_pct(used) and _valid_reset(resets_at), "Invalid quota snapshot")
-    return used, resets_at
+    return used, resets_at, entry.get("fetched_at"), account_id
 
 
 def _quota_allowed(baseline, latest, window, used, resets_at, cap, *, before):
     """A single reset window spans both stages, including every settlement."""
     if baseline is None:
         return latest is window is used is resets_at is None
-    return (_valid_quota_pct(latest) and _valid_quota_pct(used) and baseline <= latest <= used
-            and _valid_reset(resets_at) and type(window) is type(resets_at) and resets_at == window
-            and (used - baseline < cap if before else used - baseline <= cap))
+    if not (_valid_quota_pct(baseline) and _valid_quota_pct(latest) and _valid_quota_pct(used)
+            and baseline <= latest <= used and _valid_reset(resets_at)
+            and type(window) is type(resets_at) and resets_at == window):
+        return False
+    delta = Decimal(str(used)) - Decimal(str(baseline))
+    cap_d = Decimal(str(cap))
+    return delta < cap_d if before else delta <= cap_d
 
 
-def _usage(usage):
+def _read_primary_quota(process, account):
+    """Read only the account quota. Keep stdio open until the matching reply arrives."""
+    deadline = monotonic() + 15.0
+    buffer = bytearray()
+
+    def send(message):
+        process.stdin.write(_bytes(message) + b"\n")
+        process.stdin.flush()
+
+    def receive(request_id):
+        while True:
+            while b"\n" not in buffer:
+                remaining = deadline - monotonic()
+                _require(remaining > 0 and select.select([process.stdout], [], [], remaining)[0],
+                         "Quota read timed out")
+                data = os.read(process.stdout.fileno(), 65536)
+                _require(data and len(buffer) < 1024 * 1024, "Incomplete quota reply")
+                buffer.extend(data)
+            line, _, tail = buffer.partition(b"\n")
+            buffer[:] = tail
+            reply = _loads(bytes(line))
+            _require(type(reply) is dict, "Invalid quota reply")
+            if "id" not in reply and "method" in reply:
+                continue  # App-server notifications can arrive between replies.
+            _require(type(reply.get("id")) is int and reply["id"] == request_id
+                     and "error" not in reply and type(reply.get("result")) is dict, "Quota read failed")
+            return reply["result"]
+
+    send(dict(id=1, method="initialize", params=dict(clientInfo=dict(name="m14_quota", version="1.0"))))
+    _require(receive(1).get("codexHome") == str(account), "Quota account directory mismatch")
+    send(dict(method="initialized", params={}))
+    send(dict(id=2, method="account/rateLimits/read", params=dict(excludeResetCreditDetails=True)))
+    result = receive(2)
+    account_id = result.get("accountId")
+    _require(_string(account_id, 512) and account_id == _auth_account_id(account), "Quota account mismatch")
+    primary = result["rateLimits"]["primary"]
+    used, reset = primary["usedPercent"], primary["resetsAt"]
+    _require(_valid_quota_pct(used) and reset is not None and _valid_reset(reset),
+             "Invalid primary quota window")
+    fetched_at = time()
+    _check_quota_time(fetched_at, reset, None, fetched_at)
+    return dict(account=account.name, account_id=account_id, used_pct=used, resets_at=reset, fetched_at=fetched_at)
+
+
+def refresh_pinned_account_quota(grant):
+    """Refresh a dedicated snapshot with the approved account's read-only RPC."""
+    assert_live_llm_allowed()
+    _require(not grant.local_stub and grant.pinned_cli_bin == DEFAULT_LIVE_CLI_BIN
+             and os.environ.get("M14_LIVE_AUTH_GRANT_SHA256") == grant.grant_sha256,
+             "Quota refresh requires the pinned live account")
+    # Dispatch already verifies the release and replays any smoke archive.
+    # Rebind the read to the exact approved account and destination here.
+    terms = _grant_terms(grant.grant_raw, grant.grant_sha256, False)
+    _require(grant.account == _ACCOUNTS / terms["pinned_account"]
+             and grant.quota_cache_path == terms["quota_cache_path"], "Changed quota source")
+    _file(grant.account / "auth.json")
+    check_cli_runtime()
+    path = Path(grant.quota_cache_path)
+    _require(not path.is_relative_to(_ROOT), "Keep quota data outside the checkout")
+    if path.exists():
+        existing = _loads(_file(path).read_bytes())
+        _require(type(existing) is dict and existing.get("account") == grant.pinned_account
+                 and set(existing) <= {"account", "account_id", "used_pct", "resets_at", "fetched_at"},
+                 "Expected a dedicated account quota snapshot")
+    env = dict(HOME=str(_HOME), CODEX_HOME=str(grant.account), PATH="/usr/bin:/bin", LANG="C.UTF-8",
+               PYTHONDONTWRITEBYTECODE="1")
+    command = [DEFAULT_LIVE_CLI_BIN, "app-server", "--stdio", "--disable", "plugins", "--disable", "apps",
+               "-c", "analytics.enabled=false", "-c", 'model_provider="openai"']
+    with subprocess.Popen(command, env=env, cwd="/", stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, start_new_session=True) as process:
+        try:
+            snapshot = _read_primary_quota(process, grant.account)
+            process.stdin.close()
+            # A completed read is the result. Some sessions keep serving
+            # background tasks after the client closes its input.
+            with suppress(subprocess.TimeoutExpired):
+                process.wait(timeout=0.2)
+        finally:
+            if process.poll() is None:
+                with suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGKILL)
+    _mkdir(path.parent)
+    _persist(path, _bytes(snapshot), root=True)
+
+
+def _usage(usage, *, allow_zero=False):
     if (type(usage) is not dict or not {"input_tokens", "output_tokens"} <= usage.keys()
             or any(not stats._count(value) for value in usage.values())):
         raise MalformedResponseError("Invalid usage measurements")
     counters = {key: usage.get(key, 0) for key in _USAGE}
     inp, cached, out = counters["input_tokens"], counters["cached_input_tokens"], counters["output_tokens"]
+    if not allow_zero and (inp == 0 or out == 0):
+        raise MalformedResponseError("Missing or zero provider usage")
     if cached + counters["cache_write_input_tokens"] > inp or counters["reasoning_output_tokens"] > out:
         raise MalformedResponseError("Invalid usage measurements")
     rates = USD_PER_MILLION
@@ -950,7 +1175,8 @@ def _verify_chain(rows):
             if row["settlement_status"] == "RECONCILED_ABORTED":
                 _conflict(_string(row.get("operator_evidence"), 4096), "Missing reconciliation evidence")
             try:
-                measured = _usage(row.get("provider_usage"))
+                measured = _usage(row.get("provider_usage"),
+                                  allow_zero=row["settlement_status"] == "RECONCILED_ABORTED")
             except MalformedResponseError as error:
                 raise JournalConflictError("Invalid settlement usage") from error
             _conflict(all(row.get(key) == value for key, value in measured.items()),
@@ -996,13 +1222,16 @@ class MirroredLiveDispatchLedger:
     stage. Further dispatches, replay and smoke approval then fail closed.
     """
 
-    def __init__(self, directory, grant):
+    def __init__(self, directory, grant, *, quota_refresher=None):
         grant.recheck()
         self.grant = grant
+        if quota_refresher is None and not grant.local_stub:
+            quota_refresher = refresh_pinned_account_quota
+        self._quota_refresher = quota_refresher
         self._clock = monotonic
         # A durable reservation alone cannot authorize settlement after a restart.
         self._active_tokens: dict[str, object] = {}
-        self._latest_token: tuple[str, object] | None = None
+        self._bound_measurements: dict[str, str] = {}
         base = Path(directory).resolve()
         if not grant.local_stub:
             base = _LEDGERS / grant.stage
@@ -1055,14 +1284,42 @@ class MirroredLiveDispatchLedger:
         record = dict(data, previous=rows[-1]["sha256"] if rows else "0" * 64)
         record["sha256"] = digest(record)
         _verify_chain([*rows, record])
-        for path in (self.primary, self.mirror):
-            with path.open("ab") as stream:
-                stream.write(_bytes(record) + b"\n")
-                stream.flush()
-                os.fsync(stream.fileno())
-        if self.marker is not None:
-            _persist(self.marker, record["sha256"].encode(), root=True)
+        line = _bytes(record) + b"\n"
+        try:
+            for path in (self.primary, self.mirror):
+                with path.open("ab") as stream:
+                    stream.write(line)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+            if self.marker is not None:
+                _persist(self.marker, record["sha256"].encode(), root=True)
+        except BaseException:
+            self._check_interrupted_write(rows, line, record["sha256"],
+                                          reservation=record["settlement_status"] == "DISPATCHED")
+            raise
         return record
+
+    def _check_interrupted_write(self, rows, line, tail, *, reservation):
+        """Keep a published reservation open. A debit requires both completed copies."""
+        before = b"".join(_bytes(row) + b"\n" for row in rows)
+        expected = before + line
+        paths = self.primary, self.mirror
+        copies = [_file(path).read_bytes() for path in paths]
+        _conflict(all(copy.startswith(before) and expected.startswith(copy) for copy in copies),
+                  "Unexpected ledger contents during publication")
+        complete = expected in copies if reservation else all(copy == expected for copy in copies)
+        for path, copy in zip(paths, copies, strict=True):
+            with path.open("r+b") as stream:
+                if not complete:
+                    # Discard only this call's uncommitted suffix.
+                    stream.truncate(len(before))
+                elif copy != expected:
+                    stream.seek(len(copy))
+                    stream.write(expected[len(copy):])
+                    stream.flush()
+                os.fsync(stream.fileno())
+        if complete and self.marker is not None and self.marker.read_bytes() != tail.encode():
+            _persist(self.marker, tail.encode(), root=True)
 
     def check_budget(self, dispatches_so_far):
         g = self.grant
@@ -1071,8 +1328,23 @@ class MirroredLiveDispatchLedger:
                   and count < min(g.cumulative_primary_cap, PRIMARY_LIVE_BUDGET, OUTER_SAFETY_INTERLOCK),
                   "No physical dispatch authority remaining")
 
+    def _observe_quota(self):
+        duration = 0.0
+        if self._quota_refresher is not None:
+            start = monotonic()
+            self._quota_refresher(self.grant)
+            duration = monotonic() - start
+        utc = datetime.now(timezone.utc)
+        return utc, _quota(self.grant, now_epoch=utc.timestamp()), duration
+
+    def _begin_handle(self, *args, execution_id, **kwargs):
+        handle = object()
+        started, seen = self.begin(*args, _owner=(execution_id, handle), **kwargs)
+        return started, seen, handle
+
     def begin(self, fid, side, arm, prompt, schema, timeout=None, *, decision_time=None, clock=None,
-              proof_start=None):
+              metered_start=None, _owner=None):
+        """Reserve once. A reservation without a transport owner requires reconciliation."""
         g = self.grant
         clock = monotonic if clock is None else clock
         if timeout is None:
@@ -1091,14 +1363,21 @@ class MirroredLiveDispatchLedger:
             usd = g.prior_usd + fsum(r["estimated_usd"] for r in rows[1::2])
             _conflict(_can_fund_call(usd, g.max_usd_cap, g.live_provider_token_cap),
                       "USD ceiling cannot fund the next call")
-            used, resets_at = _quota(g)
+            try:
+                utc, (used, resets_at, fetched_at, account_id), _ = self._observe_quota()
+            except Exception as error:
+                raise JournalConflictError("Missing or stale pre-dispatch quota") from error
             if rows or g.prior_stage_dispatches:
                 baseline = g.prior_quota if g.prior_stage_dispatches else rows[0]["quota_used_pct"]
                 latest = rows[-1]["post_quota_used_pct"] if rows else g.prior_quota_latest
+                pinned_id = g.prior_quota_account_id if g.prior_stage_dispatches else rows[0]["quota_account_id"]
+                _conflict(account_id == pinned_id, "Quota account changed before dispatch")
                 window = g.prior_quota_resets_at if g.prior_stage_dispatches else rows[0]["quota_resets_at"]
+                previous = rows[-1]["post_quota_fetched_at"] if rows else g.prior_quota_fetched_at
+                _conflict(_quota_ordered(previous, fetched_at), "Quota observation time moved backwards")
                 _conflict(_quota_allowed(baseline, latest, window, used, resets_at, g.max_quota_pct_cap,
                                          before=True), "Quota ceiling, rollback or window change")
-            execution_id = uuid4().hex
+            execution_id = uuid4().hex if _owner is None else _owner[0]
             _conflict(execution_id not in g.prior_executions, "Duplicate prior execution ID")
             now = clock()
             if decision_time is not None:
@@ -1107,37 +1386,45 @@ class MirroredLiveDispatchLedger:
                 remaining = 600.0 - elapsed - 5.0
                 _require(remaining > 0, "Insufficient time for dispatch")
                 timeout = min(timeout, remaining)
-            if proof_start is None:
-                start, utc = now, datetime.now(timezone.utc)
-            else:
-                start, utc = proof_start
-                _require(arm in stats._PROVE_ONLY and decision_time is not None
-                         and decision_time <= start <= now, "Invalid proof dispatch start")
+            # UTC identifies the quota check at reservation. Monotonic
+            # time also includes the metered preflight, after coarse work.
+            start = now if metered_start is None else metered_start
+            if metered_start is not None:
+                _require(decision_time is not None and decision_time <= start <= now,
+                         "Invalid dispatch start")
             started = self._append(rows, dict(
                 execution_id=execution_id, run_id=g.grant_sha256, stage=g.stage, family_id=fid,
                 orientation=side, arm=arm, attempt_index=1, pinned_account=g.pinned_account,
                 local_stub=g.local_stub, pinned_cli_sha256=g.pinned_cli_sha256,
                 pinned_model=g.pinned_model, pinned_effort=g.pinned_effort, prompt_sha256=_sha(prompt),
                 schema_sha256=_sha(schema), visible_prompt_bytes=len(prompt), quota_used_pct=used,
-                quota_resets_at=resets_at,
+                quota_resets_at=resets_at, quota_fetched_at=fetched_at, quota_account_id=account_id,
                 started_utc=utc.isoformat(), started_monotonic=start,
                 timeout_seconds=timeout, settlement_status="DISPATCHED"))
             self._clock = clock
             self._preflight_wall = now - start
-            token = object()
-            self._active_tokens[execution_id] = token
-            self._latest_token = (execution_id, token)
+            if _owner is not None:
+                self._active_tokens[execution_id] = _owner[1]
             return started, {*g.prior_threads, *(r["thread_id"] for r in rows[1::2])}
 
+    def bind_measurement(self, execution_id, token, details):
+        """Bind the original measurement once, before deferred validation begins."""
+        with self._locked():
+            _conflict(execution_id in self._active_tokens and token is self._active_tokens[execution_id],
+                      "Measurement requires its originating settlement token")
+            _conflict(execution_id not in self._bound_measurements, "Measurement already bound")
+            _conflict(type(details) is dict and details.get("execution_id") == execution_id,
+                      "Measurement belongs to another dispatch")
+            self._bound_measurements[execution_id] = digest(details)
+
     def _revoke_unlocked(self, execution_id):
-        self._active_tokens.pop(execution_id, None)
-        if self._latest_token is not None and self._latest_token[0] == execution_id:
-            self._latest_token = None
+        if type(execution_id) is str:
+            self._active_tokens.pop(execution_id, None)
+            self._bound_measurements.pop(execution_id, None)
 
     def revoke_active(self, execution_id):
         """Leave an ambiguous dispatch open for operator reconciliation only."""
-        with self._locked():
-            self._revoke_unlocked(execution_id)
+        self._revoke_unlocked(execution_id)
 
     def _outstanding(self, execution_id):
         rows = self._read()
@@ -1146,28 +1433,47 @@ class MirroredLiveDispatchLedger:
         return rows
 
     def finish(self, execution_id, status, details, *, settlement_token=None):
-        _conflict(type(status) is str and status in _TERMINAL - {"RECONCILED_ABORTED"},
-                  "Use reconcile_abort for operator reconciliation")
-        with self._locked():
-            rows = self._outstanding(execution_id)
-            _conflict(execution_id in self._active_tokens,
-                      "Crashed or reopened UNRESOLVED dispatch requires reconcile_abort")
-            _conflict(settlement_token is not None and settlement_token is self._active_tokens[execution_id],
-                      "UNRESOLVED dispatch requires its originating settlement token")
-            seen = {*self.grant.prior_threads, *(r["thread_id"] for r in rows[1::2])}
-            try:
-                _require(type(details) is dict and details.get("execution_id", execution_id) == execution_id,
-                         "Settlement belongs to another dispatch")
-                evidence = {k: v for k, v in details.items() if k != "execution_id"}
-                measured = _verified_measurement(evidence, status, rows[-1]["arm"] in stats._PROVE_ONLY, seen)
-                wall = measured["wall_seconds"]
-                _require(not measured["timed_out"] or wall >= self._preflight_wall + rows[-1]["timeout_seconds"],
-                         "Timeout precedes the dispatch deadline")
-                _require(wall <= self._clock() - rows[-1]["started_monotonic"] + stats._WALL_TOLERANCE,
-                         "Measurement exceeds elapsed dispatch time")
-            except (KeyError, ValueError, TypeError, TimeoutError, RecursionError, OverflowError) as exc:
-                raise JournalConflictError("UNRESOLVED dispatch lacks matching transport evidence") from exc
-            return self._finish_unlocked(rows, status, measured)
+        try:
+            with self._locked():
+                _conflict(type(status) is str and status in _TERMINAL - {"RECONCILED_ABORTED"},
+                          "Use reconcile_abort for operator reconciliation")
+                rows = self._outstanding(execution_id)
+                _conflict(execution_id in self._active_tokens,
+                          "Crashed or reopened UNRESOLVED dispatch requires reconcile_abort")
+                _conflict(settlement_token is not None and settlement_token is self._active_tokens[execution_id],
+                          "UNRESOLVED dispatch requires its originating settlement token")
+                measured = self._bound_evidence(rows, status, details)
+                return self._finish_unlocked(rows, status, measured)
+        except BaseException:
+            # Revocation must also work when opening or locking the directory failed.
+            self._revoke_unlocked(execution_id)
+            # A mistaken dispatch ID must also consume the handle presented with it.
+            for eid, token in tuple(self._active_tokens.items()):
+                if token is settlement_token:
+                    self._revoke_unlocked(eid)
+            raise
+
+    def _bound_evidence(self, rows, status, details):
+        started = rows[-1]
+        execution_id = started["execution_id"]
+        seen = {*self.grant.prior_threads, *(r["thread_id"] for r in rows[1::2])}
+        try:
+            _require(type(details) is dict, "Missing settlement details")
+            evidence = details.copy()
+            _require(evidence.get("execution_id") == execution_id, "Settlement belongs to another dispatch")
+            _require(execution_id in self._bound_measurements
+                     and digest(evidence) == self._bound_measurements[execution_id],
+                     "Settlement differs from the original measurement")
+            del evidence["execution_id"]
+            measured = _verified_measurement(evidence, status, started["arm"] in stats._PROVE_ONLY, seen)
+            wall = measured["wall_seconds"]
+            _require(not measured["timed_out"] or wall >= self._preflight_wall + started["timeout_seconds"],
+                     "Timeout precedes the dispatch deadline")
+            _require(wall <= self._clock() - started["started_monotonic"] + stats._WALL_TOLERANCE,
+                     "Measurement exceeds elapsed dispatch time")
+            return measured
+        except (KeyError, ValueError, TypeError, TimeoutError, RecursionError, OverflowError) as exc:
+            raise JournalConflictError("UNRESOLVED dispatch lacks matching transport evidence") from exc
 
     def _finish_unlocked(self, rows, status, details):
         g = self.grant
@@ -1175,16 +1481,27 @@ class MirroredLiveDispatchLedger:
         settlement = dict(details, execution_id=rows[-1]["execution_id"], settlement_status=status)
         issues = []
         try:
-            post, resets_at = _quota(g)
-        except (OSError, ValueError):
-            post = resets_at = None
-            issues.append("Missing post-settlement quota")
+            utc, (post, resets_at, fetched_at, account_id), quota_wall = self._observe_quota()
+        except Exception:
+            utc = datetime.now(timezone.utc)
+            quota_wall = 0.0
+            post = resets_at = fetched_at = account_id = None
+            issues.append("Missing or stale post-settlement quota")
         else:
             baseline = g.prior_quota if g.prior_stage_dispatches else rows[0]["quota_used_pct"]
+            if rows[-1]["quota_account_id"] != account_id:
+                issues.append("Quota account changed after settlement")
+            if not _quota_ordered(rows[-1]["quota_fetched_at"], fetched_at):
+                issues.append("Quota observation time moved backwards")
             if not _quota_allowed(baseline, rows[-1]["quota_used_pct"], rows[-1]["quota_resets_at"],
                                   post, resets_at, g.max_quota_pct_cap, before=False):
                 issues.append("Quota ceiling, rollback or window change after settlement")
-        settlement.update(post_quota_used_pct=post, post_quota_resets_at=resets_at)
+        started_utc = datetime.fromisoformat(rows[-1]["started_utc"])
+        if utc < started_utc:
+            issues.append("Settlement UTC precedes dispatch start")
+        settlement.update(post_quota_used_pct=post, post_quota_resets_at=resets_at, post_quota_account_id=account_id,
+                          post_quota_fetched_at=fetched_at, post_quota_wall_seconds=quota_wall,
+                          finished_utc=utc.isoformat())
         usd = g.prior_usd + fsum(r["estimated_usd"] for r in [*rows[1::2], settlement])
         if usd > g.max_usd_cap:
             issues.append("USD ceiling exceeded after settlement")
@@ -1192,8 +1509,9 @@ class MirroredLiveDispatchLedger:
             issues.append("Provider token ceiling exceeded after settlement")
         if issues:
             settlement["protocol_error"] = ". ".join(filter(None, [details.get("protocol_error"), *issues]))
+        # Once a terminal write starts, even an interrupted write cannot be retried.
+        self._revoke_unlocked(settlement["execution_id"])
         settled = self._append(rows, settlement)
-        self._revoke_unlocked(settled["execution_id"])
         if issues:
             raise JournalConflictError(settled["protocol_error"])
         return {**rows[-1], **settled}
@@ -1201,13 +1519,133 @@ class MirroredLiveDispatchLedger:
     def reconcile_abort(self, execution_id, *, operator_evidence, provider_usage=None):
         _conflict(_string(operator_evidence, 4096) and provider_usage is not None,
                   "Reconciliation requires operator evidence and measured charges")
-        usage = _usage(provider_usage)
+        usage = _usage(provider_usage, allow_zero=True)
         details = dict(
             **usage, operator_evidence=operator_evidence, thread_id=None, raw_jsonl_sha256=None,
             raw_output_sha256=None, response_sha256=None, visible_response_bytes=0, response=None,
             wall_seconds=None, exit_code=None)
         with self._locked():
             return self._finish_unlocked(self._outstanding(execution_id), "RECONCILED_ABORTED", details)
+
+
+class _ProviderRequest(BaseHTTPRequestHandler):
+    """One connection per response. The CLI receives SSE data as it arrives."""
+
+    def log_message(self, *args):
+        pass
+
+    def parse_request(self):
+        if not super().parse_request():
+            return False
+        # Check the original target before BaseHTTPRequestHandler's path normalization.
+        allowed = (self.command == "POST" and self.requestline.split()[1] == _RESPONSES_PATH
+                   and "Upgrade" not in self.headers and "Transfer-Encoding" not in self.headers
+                   and len(self.headers.get_all("Content-Length", [])) == 1
+                   and re.fullmatch("[0-9]{1,9}", self.headers["Content-Length"]))
+        gate = self.server
+        with gate.lock:
+            if allowed and not gate.upstream_submissions:
+                gate.upstream_submissions += 1
+                return True
+            gate.blocked_requests += 1
+        self.send_error(403)
+        return False
+
+    def do_POST(self):
+        sent_headers = False
+        try:
+            size = int(self.headers["Content-Length"])
+            body = self.rfile.read(size)
+            if len(body) != size:
+                self.send_error(400)
+                return
+            headers = {k: v for k, v in self.headers.items() if k.lower() not in {
+                "host", "content-length", "connection", "keep-alive", "te", "trailer",
+                "proxy-authorization", "proxy-connection", "expect"}}
+            connection = self.server.upstream_connection()
+            try:
+                connection.request("POST", _RESPONSES_PATH, body, headers)
+                self.server.upstream_socket = connection.sock
+                with connection.getresponse() as response:
+                    if response.status in (301, 302, 303, 307, 308):
+                        self.server.redirect_blocked = True
+                        self.send_error(502)
+                        return
+                    self.send_response(response.status)
+                    # http.client decodes chunk framing. EOF delimits the local response.
+                    for key, value in response.getheaders():
+                        if key.lower() not in {"connection", "keep-alive", "transfer-encoding",
+                                               "trailer", "upgrade", "location"}:
+                            self.send_header(key, value)
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    sent_headers = True
+                    while chunk := response.read1(65536):
+                        self.wfile.write(chunk)
+            finally:
+                connection.close()
+        except (OSError, ValueError, http.client.HTTPException):
+            if not sent_headers:
+                with suppress(OSError):
+                    self.send_error(502)
+
+
+class _SingleShotProviderGate(ThreadingHTTPServer):
+    """Reserve the sole upstream submission before reading the first request body."""
+
+    daemon_threads = False  # Join all handlers before inspecting the counters.
+
+    def __init__(self, upstream_base_url, *, timeout):
+        self.loopback_port = None
+        if upstream_base_url == LIVE_PROVIDER_BASE_URL:
+            assert_live_llm_allowed()
+        else:
+            match = re.fullmatch(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})/backend-api/codex", upstream_base_url)
+            _require(os.environ.get("M14_ALLOW_LIVE_LLM") == "0" and match and int(match[1]) <= 65535,
+                     "Expected the pinned provider or an offline loopback fixture")
+            self.loopback_port = int(match[1])
+        self.timeout = timeout
+        self.lock = threading.Lock()
+        self.upstream_submissions = self.blocked_requests = 0
+        self.redirect_blocked = False
+        self.upstream_socket = None
+        super().__init__(("127.0.0.1", 0), _ProviderRequest)
+        self.base_url = f"http://127.0.0.1:{self.server_port}/backend-api/codex"
+        self.worker = threading.Thread(target=self.serve_forever, args=(0.01,))
+
+    def get_request(self):
+        client, address = super().get_request()
+        client.settimeout(self.timeout)
+        return client, address
+
+    def upstream_connection(self):
+        if self.loopback_port is not None:
+            return http.client.HTTPConnection("127.0.0.1", self.loopback_port, timeout=self.timeout)
+        assert_live_llm_allowed()
+        context = ssl.create_default_context()
+        host = urlsplit(LIVE_PROVIDER_BASE_URL).hostname
+        proxy = os.environ.get("HTTPS_PROXY")
+        if not proxy:
+            return http.client.HTTPSConnection(host, timeout=self.timeout, context=context)
+        target = urlsplit(proxy)
+        _require(target.scheme == "http" and target.hostname, "Expected an HTTP CONNECT proxy")
+        connection = http.client.HTTPSConnection(target.hostname, target.port or 80,
+                                                  timeout=self.timeout, context=context)
+        connection.set_tunnel(host, 443)
+        return connection
+
+    def __enter__(self):
+        self.worker.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.shutdown()
+        self.worker.join()
+        # A timed-out CLI may leave a reader waiting for another event.
+        if self.upstream_socket is not None:
+            with suppress(OSError):
+                self.upstream_socket.shutdown(socket.SHUT_RDWR)
+        self.server_close()
 
 
 def _execute(argv, env, prompt, timeout):
@@ -1226,6 +1664,19 @@ def _execute(argv, env, prompt, timeout):
         return stdout, proc.returncode, expired
 
 
+def _execute_provider(argv, env, prompt, timeout, *, upstream_base_url):
+    if upstream_base_url is None:  # The reviewed offline stub uses stdin only.
+        return _execute(argv, env, prompt, timeout), None
+    # Keep the audited command deterministic. Only this invocation sees the port.
+    argv = list(argv)
+    index = argv.index(_PROVIDER_URL_SETTING + json.dumps(LIVE_PROVIDER_BASE_URL))
+    with _SingleShotProviderGate(upstream_base_url, timeout=timeout) as gate:
+        argv[index] = _PROVIDER_URL_SETTING + json.dumps(gate.base_url)
+        env = dict(env, NO_PROXY="127.0.0.1,localhost")
+        result = _execute(argv, env, prompt, timeout)
+    return result, gate
+
+
 def _encode(raw):
     return base64.b64encode(raw).decode("ascii") if raw is not None else None
 
@@ -1242,7 +1693,7 @@ def _measurement(stdout, output, code, expired, prove, seen):
         try:
             events = [_loads(line) for line in stdout.splitlines()]
             thread, = [r["thread_id"] for r in events if r["type"] == "thread.started"]
-            usage, = [r["usage"] for r in events if r["type"] == "turn.completed"]
+            usage, = [r.get("usage") for r in events if r["type"] == "turn.completed"]
             _require(_string(thread, 512), "Missing thread")
             parsed = dict(thread_id=thread, final_message=None, **_usage(usage))
             for event in events:
@@ -1253,6 +1704,8 @@ def _measurement(stdout, output, code, expired, prove, seen):
                         fallback_msg_bytes = max(fallback_msg_bytes, len(item["text"].encode("utf-8")))
                     except UnicodeEncodeError:
                         protocol_error = "Invalid UTF-8 agent_message"
+        except MalformedResponseError as missing:
+            raise JournalConflictError("UNRESOLVED missing provider usage") from missing
         except (ValueError, KeyError, TypeError, OverflowError, RecursionError) as missing:
             if expired:
                 raise TimeoutError("UNRESOLVED timeout without terminal usage") from missing
@@ -1317,12 +1770,13 @@ class M2BLiveTransport:
         self._settlement_token = None
 
     def dispatch(self, family_id, orientation, arm, prompt, *, decision_time=None, clock=None):
+        _conflict(self.pending is None, "UNRESOLVED dispatch awaiting validation")
         self.receipt = None
         clock = monotonic if clock is None else clock
-        # The proof transaction already meters grant and prompt checks. Include them
-        # in its receipt so final work minus transport measures only the work after it.
+        # Start after coarse work and before the grant, prompt and quota checks.
+        # Keep preflight in the transport duration and outside the provider timeout.
         prove = arm in stats._PROVE_ONLY
-        proof_start = (clock(), datetime.now(timezone.utc)) if prove and decision_time is not None else None
+        metered_start = clock() if decision_time is not None else None
         g = self.grant
         g.recheck()
         _require(arm in M2B_LIVE_ARMS and family_id in g.families, "Unregistered cell")
@@ -1335,56 +1789,72 @@ class M2BLiveTransport:
                 expected = request("prompt", fid=family_id, key=key, prove_only=prove).encode()
         _require(type(prompt) is bytes and prompt == expected, "Unexpected proposal bytes")
         schema = _wire(prove)[1]
-        with TemporaryDirectory(prefix="m14-call-", dir="/tmp") as tmp:
-            scratch = Path(tmp)
-            _persist(scratch / "schema.json", schema)
-            argv, env = build_isolated_codex_command(g.pinned_cli_bin, g.account, scratch, local_stub=g.local_stub)
-            check_wire_bytes(b"\0".join((prompt, schema, _bytes(argv), _bytes(env))))
-            if not g.local_stub:
-                assert_live_llm_allowed()
-            started, seen = self.ledger.begin(family_id, orientation, arm, prompt, schema,
-                                              decision_time=decision_time, clock=clock, proof_start=proof_start)
-            eid = started["execution_id"]
-            try:
-                latest = self.ledger._latest_token
-                _conflict(latest is not None and latest[0] == eid, "Missing active dispatch token")
+        # Identify this reservation before publication so cleanup also covers an
+        # interruption while begin is returning the newly created handle.
+        eid = uuid4().hex
+        try:
+            with TemporaryDirectory(prefix="m14-call-", dir="/tmp") as tmp:
+                scratch = Path(tmp)
+                _persist(scratch / "schema.json", schema)
+                argv, env = build_isolated_codex_command(
+                    g.pinned_cli_bin, g.account, scratch, local_stub=g.local_stub)
+                check_wire_bytes(b"\0".join((prompt, schema, _bytes(argv), _bytes(env))))
+                if not g.local_stub:
+                    assert_live_llm_allowed()
+                    _persist(scratch / "models.json", _bundled_model_catalog())
+                started, seen, handle = self.ledger._begin_handle(
+                    family_id, orientation, arm, prompt, schema, execution_id=eid,
+                    decision_time=decision_time, clock=clock, metered_start=metered_start)
                 exec_timeout = started["timeout_seconds"]
                 if decision_time is not None:
                     exec_remaining = 600.0 - (clock() - decision_time)
                     if exec_remaining <= 0:
                         raise TimeoutError("Decision deadline reached before process launch")
                     exec_timeout = min(exec_timeout, exec_remaining)
-                stdout, code, expired = _execute(argv, env, prompt, exec_timeout)
+                (stdout, code, expired), gate = _execute_provider(
+                    argv, env, prompt, exec_timeout, upstream_base_url=None if g.local_stub else LIVE_PROVIDER_BASE_URL)
+                if gate is not None:
+                    _conflict(gate.upstream_submissions == 1 and gate.blocked_requests == 0
+                              and not gate.redirect_blocked, "UNRESOLVED single-shot provider protocol")
                 path = scratch / "output.json"
                 output = _file(path).read_bytes() if path.exists() or path.is_symlink() else None
                 details, error = _measurement(stdout, output, code, expired, prove, seen)
                 details["execution_id"] = eid
                 details["wall_seconds"] = clock() - started["started_monotonic"]
-                self._settlement_token = latest[1]
+                self.ledger.bind_measurement(eid, handle, details)
+                self._settlement_token = handle
                 self.pending = eid, details
-            except BaseException:
-                self.ledger.revoke_active(eid)
-                raise
-            if error is not None:
-                self.settle(engine._PROVIDER_FAILURES[type(error).__name__])
-                raise error
-            return details["response"]
+                if error is not None:
+                    self.settle(engine._PROVIDER_FAILURES[type(error).__name__])
+                    raise error
+                return details["response"]
+        except BaseException:
+            self._revoke(eid)
+            raise
+
+    def _revoke(self, eid):
+        self.pending = self._settlement_token = None
+        self.ledger.revoke_active(eid)
 
     def settle(self, status):
-        _conflict(self.pending is not None and status in _TERMINAL - {"RECONCILED_ABORTED"},
-                  "No measured dispatch to settle")
-        eid, details = self.pending
+        _conflict(self.pending is not None, "No measured dispatch to settle")
         try:
+            eid, details = self.pending
             self.receipt = self.ledger.finish(eid, status, details, settlement_token=self._settlement_token)
-        except JournalConflictError:
-            # A ceiling breach is raised after both copies have been debited.
-            # Preserve that receipt and never attempt a second settlement.
+        except BaseException:
+            eid = self.pending[0]
+            # Receipt recovery can fail on the same lock as settlement.
+            self._revoke(eid)
+            # A ceiling breach or interruption can follow a durable debit.
+            # Recover its exact receipt from both copies without another write.
             rows = self.ledger.records()
-            if rows and rows[-1]["execution_id"] == eid and rows[-1]["settlement_status"] == status:
-                self.receipt = {**rows[-2], **rows[-1]}
-                self.pending = self._settlement_token = None
+            for started, settled in zip(rows[::2], rows[1::2]):
+                if settled["execution_id"] == eid and settled["settlement_status"] == status:
+                    self.receipt = {**started, **settled}
+                    break
             raise
-        self.pending = self._settlement_token = None
+        finally:
+            self.pending = self._settlement_token = None
         return self.receipt
 
 
@@ -1528,9 +1998,15 @@ def _cell(fid, arm, prepared, transport, request, folder):
         if transport.pending and manager.journal.recover().states.get("final") == TxState.ABORTED:
             transport.settle("SETTLED_REJECTED")
         raise
+    else:
+        if transport.pending:
+            status = "SETTLED_COMMITTED" if record.status == AttemptStatus.INSTALLED else "SETTLED_REJECTED"
+            transport.settle(status)
+    finally:
+        # The transaction owns the deferred handle only until validation and settlement finish.
+        if transport.pending:
+            transport._revoke(transport.pending[0])
     installed = record.status == AttemptStatus.INSTALLED
-    if transport.pending:
-        transport.settle("SETTLED_COMMITTED" if installed else "SETTLED_REJECTED")
     receipt = transport.receipt
     _require(receipt and not receipt["protocol_error"] and receipt["visible_response_bytes"] <= 4096,
              "Live event protocol or visible byte limit violation")
@@ -1586,7 +2062,7 @@ def _output(path):
     return path
 
 
-def run_live_stage(grant, output_dir):
+def run_live_stage(grant, output_dir, *, quota_refresher=None):
     """Run exactly one authorized batch and stop. No automatic continuation."""
     grant.recheck()
     _require(grant.max_stage_dispatches == STAGE_MAX_DISPATCHES[grant.stage]
@@ -1595,7 +2071,7 @@ def run_live_stage(grant, output_dir):
     output = _output(output_dir)
     _masked(output)
     _require(not output.exists() or not any(output.iterdir()), "Stage already started")
-    ledger = MirroredLiveDispatchLedger(output / "transport", grant)
+    ledger = MirroredLiveDispatchLedger(output / "transport", grant, quota_refresher=quota_refresher)
     _conflict(not ledger.records(), "Stage already has irreversible dispatches")
     transport = M2BLiveTransport(grant, ledger)
     rows = []
@@ -1616,7 +2092,8 @@ def run_live_stage(grant, output_dir):
     grant.recheck()
     limits = {k: getattr(grant, k) for k in (
         "grant_raw", "grant_sha256", *_GRANT_LIMITS, "prior_stage_dispatches",
-        "prior_usd", "prior_quota", "prior_quota_latest", "prior_quota_resets_at", "smoke_pause_audit_sha256")}
+        "prior_usd", "prior_quota", "prior_quota_latest", "prior_quota_resets_at",
+        "prior_quota_fetched_at", "prior_quota_account_id", "smoke_pause_audit_sha256")}
     campaign = dict(**_identity(grant), stage=grant.stage, rows=rows, ledger=ledger.records(),
                     limits={grant.stage: limits}, audits=audits, wire_audits=wire,
                     parity_rows=engine._parity_rows(), host=host)
@@ -1635,24 +2112,29 @@ _KERNEL_REASONS = frozenset({
 
 
 def _validate_wall_time(row, receipt, history):
-    """Bound the row and retain measured phases for adjacent dispatch checks."""
+    """Bound the row and retain measured phases for sequential dispatch checks."""
     arm, wall = row["arm"], row["wall_seconds"]
     coarse_wall = history.outcomes["coarse"]["work"]["wall_seconds"] if "coarse" in history.outcomes else 0.0
     max_wall = 810.0 if "coarse" in history.outcomes else 600.0
     _require(0 <= wall <= max_wall and (arm == ENUM or wall > 0), "Invalid row wall time")
+    quota_wall = receipt.get("post_quota_wall_seconds", 0.0) if receipt else 0.0
     if arm == ENUM:
         elapsed = fsum(history.private[event]["evaluator_wall_seconds"] if event in history.private
                        else outcome["work"]["wall_seconds"] for event, outcome in history.outcomes.items())
         phases = (0.0, 0.0, elapsed)
     elif arm in stats._PROVE_ONLY:
         final_wall = history.outcomes["final"]["work"]["wall_seconds"]
+        # Automatic failure settlement runs inside the proof transaction.
+        # Deferred settlement runs after the transaction's final measurement.
+        if receipt["settlement_status"] in ("SETTLED_REJECTED", "SETTLED_COMMITTED"):
+            final_wall += quota_wall
         elapsed = coarse_wall + final_wall
         _require(receipt["wall_seconds"] <= wall, "Row wall time below transport duration")
         phases = (coarse_wall, max(0.0, final_wall - receipt["wall_seconds"]), 0.0)
     else:
         # The fixed private fee covers the final phase only. Use its measured duration.
         audit = history.private.get("final")
-        post_dispatch_wall = audit["evaluator_wall_seconds"] if audit else 0.0
+        post_dispatch_wall = (audit["evaluator_wall_seconds"] if audit else 0.0) + quota_wall
         elapsed = coarse_wall + receipt["wall_seconds"] + post_dispatch_wall
         phases = (coarse_wall, post_dispatch_wall, 0.0)
     _require(elapsed - stats._WALL_TOLERANCE <= wall, "Row wall time below measured work")
@@ -1836,9 +2318,10 @@ def _validate_row(row, receipt, token_cap):
 # Standalone receipt reconstruction and staged analysis
 
 _SMOKE_LABEL = "SMOKE_PAUSE_INSPECTION_ONLY — NO_INFERENCE_UNTIL_N8"
+_CALL_PINS = ("live_provider_token_cap", "per_call_timeout_seconds", "max_quota_age_seconds")
 _PINS = ("authorization_mode", "framing_sha256", "schema_sha256", "preregistration_sha256", "pinned_account",
          "pinned_model", "pinned_effort", "pinned_cli_bin", "pinned_cli_sha256", "authorized_commit_sha",
-         "adapter_sha256", "local_stub", "usd_per_million")
+         "adapter_sha256", "local_stub", "usd_per_million", *_CALL_PINS)
 
 
 def _replay_wire(fid, audit):
@@ -1863,6 +2346,7 @@ def _replay_grant(campaign, stage, first):
     obj = _grant_terms(limits["grant_raw"], first["run_id"], campaign["local_stub"])
     _require(obj["stage"] == stage and _approved_rates(campaign["usd_per_million"])
              and all(campaign[k] == obj[k] for k in _GRANT_PINS)
+             and all(type(campaign[k]) is type(obj.get(k)) and campaign[k] == obj.get(k) for k in _CALL_PINS)
              and all(type(limits[k]) is type(obj[k]) and limits[k] == obj[k] for k in _GRANT_LIMITS)
              and limits["smoke_pause_audit_sha256"] == obj.get("smoke_pause_audit_sha256"),
              "Campaign differs from approved grant")
@@ -1894,30 +2378,59 @@ def _replay_ledger(campaign, stages):
         size = STAGE_MAX_DISPATCHES[stage]
         prior = STAGE_MAX_DISPATCHES[_SMOKE] if stage == _REMAINING else 0
         _require(type(limits["prior_stage_dispatches"]) is int and limits["prior_stage_dispatches"] == prior
+                 and {"prior_quota_fetched_at", "prior_quota_account_id"} <= limits.keys()
                  and (prior or (limits["prior_usd"] == 0 and limits["prior_quota"] is None
-                                and limits["prior_quota_latest"] is limits["prior_quota_resets_at"] is None))
+                                and limits["prior_quota_latest"] is limits["prior_quota_resets_at"] is None
+                                and limits["prior_quota_fetched_at"] is limits["prior_quota_account_id"] is None))
                  and grant["max_stage_dispatches"] == size and size + prior <= grant["cumulative_primary_cap"]
                  and stats._amount(limits["prior_usd"]), "Stage authorization mismatch")
         _verify_chain(block)
-        baseline = block[0]["quota_used_pct"] if not prior else limits["prior_quota"]
+        baseline = block[0].get("quota_used_pct") if not prior else limits["prior_quota"]
         latest = limits["prior_quota_latest"] if prior else baseline
-        window = limits["prior_quota_resets_at"] if prior else block[0]["quota_resets_at"]
+        account_id = limits["prior_quota_account_id"] if prior else block[0].get("quota_account_id")
+        window = limits["prior_quota_resets_at"] if prior else block[0].get("quota_resets_at")
+        previous_fetch = limits["prior_quota_fetched_at"]
         if stage == _REMAINING and receipts:
             smoke_end = campaign["ledger"][2 * prior - 1]
             _require(limits["prior_usd"] == fsum(r["estimated_usd"] for r in receipts.values())
                      and baseline == campaign["ledger"][0]["quota_used_pct"]
                      and latest == smoke_end["post_quota_used_pct"]
+                     and account_id == smoke_end["post_quota_account_id"]
                      and type(window) is type(smoke_end["post_quota_resets_at"])
-                     and window == smoke_end["post_quota_resets_at"],
+                     and window == smoke_end["post_quota_resets_at"]
+                     and previous_fetch == smoke_end["post_quota_fetched_at"],
                      "Incorrect smoke spending or quota carryover")
         tracked = grant.get("quota_cache_path") is not None
+        max_age = grant.get("max_quota_age_seconds")
         _require(_valid_quota_pct(baseline) if tracked else baseline is None, "Incorrect quota baseline")
+        _require((grant["local_stub"] and account_id is None) or (tracked and _string(account_id, 512)),
+                 "Missing or invalid quota account ID")
         spends = []
         previous_end = 0
         for first, last, cell in zip(block[::2], block[1::2],
                                      product(STAGE_FAMILIES[stage], M2B_LIVE_ARMS), strict=True):
             fid, arm = cell
             prove = arm in stats._PROVE_ONLY
+            _require({"quota_used_pct", "quota_resets_at", "quota_fetched_at", "quota_account_id",
+                      "started_utc"} <= first.keys()
+                     and {"post_quota_used_pct", "post_quota_resets_at", "post_quota_fetched_at",
+                          "post_quota_account_id", "finished_utc"} <= last.keys(), "Incomplete quota observations")
+            _require(first["quota_account_id"] == last["post_quota_account_id"] == account_id,
+                     "Changed quota account ID")
+            start = datetime.fromisoformat(first["started_utc"])
+            finish = datetime.fromisoformat(last["finished_utc"])
+            _require(start.tzinfo == finish.tzinfo == timezone.utc and start <= finish,
+                     "Invalid quota observation interval")
+            quota_wall = last.get("post_quota_wall_seconds")
+            _require(stats._amount(quota_wall) and quota_wall <= 600 and (tracked or quota_wall == 0),
+                     "Invalid quota measurement duration")
+            fetched, observed = first["quota_fetched_at"], last["post_quota_fetched_at"]
+            _check_quota_time(fetched, first["quota_resets_at"], max_age, start.timestamp())
+            _check_quota_time(observed, last["post_quota_resets_at"], max_age, finish.timestamp())
+            _require((tracked or fetched is observed is None)
+                     and (not (prior or spends) or _quota_ordered(previous_fetch, fetched))
+                     and _quota_ordered(fetched, observed), "Invalid quota observation order")
+            previous_fetch = observed
             used, post = first["quota_used_pct"], last["post_quota_used_pct"]
             _require(_quota_allowed(baseline, latest, window, used, first["quota_resets_at"],
                                     grant["max_quota_pct_cap"], before=True), "Invalid account quota")
@@ -1934,7 +2447,6 @@ def _replay_ledger(campaign, stages):
                      and all(first[k] == campaign[k] for k in ("pinned_model", "pinned_effort", "pinned_account"))
                      and first["schema_sha256"] == SCHEMA_SHA256[_mode(prove)]
                      and _bounded(first["timeout_seconds"], limits["per_call_timeout_seconds"])
-                     and datetime.fromisoformat(first["started_utc"]).tzinfo == timezone.utc
                      and stats._amount(first["started_monotonic"]) and first["started_monotonic"] >= previous_end
                      and _string(first["execution_id"], 128) and first["execution_id"] not in ids
                      and last["settlement_status"] != "RECONCILED_ABORTED"
@@ -1942,7 +2454,8 @@ def _replay_ledger(campaign, stages):
                      and _bounded(last["wall_seconds"], 600), "Inconsistent dispatch identity or timing")
             previous_end = first["started_monotonic"] + last["wall_seconds"]
             envelope = {"execution_id", "previous", "sha256", "settlement_status",
-                        "post_quota_used_pct", "post_quota_resets_at"}
+                        "post_quota_used_pct", "post_quota_resets_at", "post_quota_fetched_at",
+                        "post_quota_account_id", "post_quota_wall_seconds", "finished_utc"}
             details = _verified_measurement({k: v for k, v in last.items() if k not in envelope},
                                             last["settlement_status"], prove, threads)
             spends.append(details["estimated_usd"])
@@ -1958,6 +2471,28 @@ def _replay_ledger(campaign, stages):
     _require(len(threads) == len(ids) == len(receipts)
              <= PRIMARY_LIVE_BUDGET, "Unexpected, repeated or unresolved dispatches")
     return receipts
+
+
+def _validate_stage_intervals(rows, receipts, token_cap):
+    """Count each complete intervening cell once between every two dispatches."""
+    phases = [_validate_row(row, receipt, token_cap if receipt else 4096)
+              for row, receipt in zip(rows, receipts, strict=True)]
+    live_indices = [i for i, receipt in enumerate(receipts) if receipt is not None]
+    for a, i in enumerate(live_indices):
+        decision_wall, _, post_dispatch_wall, _ = phases[i]
+        end = receipts[i]["started_monotonic"] + receipts[i]["wall_seconds"]
+        for j in live_indices[a + 1:]:
+            coarse_wall = phases[j][1]
+            intervening = fsum(rows[k]["wall_seconds"] for k in range(i + 1, j))
+            available = receipts[j]["started_monotonic"] - end
+            _require(post_dispatch_wall + intervening + coarse_wall <= available + stats._WALL_TOLERANCE,
+                     "Combined sequential reported durations exceed physical dispatch interval")
+            if i == live_indices[0] and j == live_indices[1]:
+                # No earlier dispatch bounds the first cell's own coarse work.
+                first_post_span = (receipts[j]["started_monotonic"] - receipts[i]["started_monotonic"]
+                                   - intervening - coarse_wall)
+                _require(decision_wall <= first_post_span + _WALL_OVERHEAD,
+                         "First row wall time exceeds adjacent dispatch interval")
 
 
 def _summarize(campaign, stage):
@@ -2009,43 +2544,12 @@ def _summarize(campaign, stage):
     _require(all(n == len(ids) for n in counts.values()), "Incomplete clean or qualification controls")
     e2 = stats._erratum_e2(campaign["parity_rows"])
     _require(e2["all_pass"] and e2["identities_complete"] and e2["regression_pass"], "Erratum E2 mismatch")
-    cells = {}
-    prev_prev_receipt = prev_receipt = None
-    prev_prev_post_dispatch_wall = prev_post_dispatch_wall = 0.0
-    prev_intervening_enum_wall = intervening_enum_wall = 0.0
-    prior_decision_wall = 0.0
-    for row in rows:
-        key = row["family_id"], row["arm"]
-        receipt = receipts.get(key)
-        cap = campaign["limits"][receipt["stage"]]["live_provider_token_cap"] if receipt else 4096
-        decision_wall, coarse_wall, post_dispatch_wall, enum_wall = _validate_row(row, receipt, cap)
-        cells[key] = row
-        if receipt is None:
-            intervening_enum_wall += enum_wall
-            continue
-        if prev_receipt is None or prev_receipt["stage"] != receipt["stage"]:
-            # A stage's leading enumerator precedes its first observable interval.
-            prev_receipt = None
-            intervening_enum_wall = 0.0
-        elif prev_prev_receipt is None:
-            # The first cell's own coarse work precedes its dispatch.
-            first_post_span = (receipt["started_monotonic"] - prev_receipt["started_monotonic"]
-                               - intervening_enum_wall - coarse_wall)
-            _require(prior_decision_wall <= first_post_span + _WALL_OVERHEAD,
-                     "First row wall time exceeds adjacent dispatch interval")
-        else:
-            prior_cell = prev_receipt["family_id"], prev_receipt["arm"]
-            prev_prev_end = prev_prev_receipt["started_monotonic"] + prev_prev_receipt["wall_seconds"]
-            # Exclude work belonging to either neighbor and both gaps around the prior cell.
-            max_physical_span = (receipt["started_monotonic"] - prev_prev_end
-                                 - prev_prev_post_dispatch_wall - prev_intervening_enum_wall
-                                 - intervening_enum_wall - coarse_wall)
-            _require(cells[prior_cell]["wall_seconds"] <= max_physical_span + stats._WALL_TOLERANCE,
-                     "Row wall time exceeds adjacent dispatch interval")
-        prev_prev_receipt, prev_receipt = prev_receipt, receipt
-        prev_prev_post_dispatch_wall, prev_post_dispatch_wall = prev_post_dispatch_wall, post_dispatch_wall
-        prev_intervening_enum_wall, intervening_enum_wall = intervening_enum_wall, 0.0
-        prior_decision_wall = decision_wall
+    cells = {(row["family_id"], row["arm"]): row for row in rows}
+    # The mandatory smoke pause separates two independent monotonic timelines.
+    for name in stages:
+        keys = list(product(STAGE_FAMILIES[name], M2B_ARMS))
+        _validate_stage_intervals([cells[key] for key in keys], [receipts.get(key) for key in keys],
+                                  campaign["limits"][name]["live_provider_token_cap"])
     measured = ("C", "C_tok_provider", "C_tok_visible", "estimated_usd", "wall_seconds")
     summary = dict(stage=stage, n_families=len(ids), physical_dispatches=len(receipts),
                    experimental_dispatches=0 if campaign["local_stub"] else len(receipts),
@@ -2229,7 +2733,8 @@ def merge_smoke_and_remaining_campaigns(smoke_archive, remaining_archive, *,
     smoke, remaining = _verified(smoke_archive), _verified(remaining_archive)
     _require(smoke["stage"] == _SMOKE and remaining["stage"] == _REMAINING
              and smoke_archive["summary"]["pause_gate_passed"] is True
-             and all(smoke[k] == remaining[k] for k in (*_PINS, "host", "parity_rows")), "Stage mismatch")
+             and all(type(smoke[k]) is type(remaining[k]) and smoke[k] == remaining[k]
+                     for k in (*_PINS, "host", "parity_rows")), "Stage mismatch")
     first = remaining["ledger"][0]
     grant = _replay_grant(remaining, _REMAINING, first)
     _require(grant["smoke_pause_audit_sha256"] == smoke_archive["manifest_sha256"],

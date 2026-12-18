@@ -4,6 +4,7 @@ import base64
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import replace
+from datetime import datetime, timezone
 from hashlib import sha256
 from itertools import product
 import json
@@ -12,6 +13,8 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
+from time import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -29,6 +32,7 @@ from hegel_machine.cognition.m14_m2b_repair import M2BGuardChoice, M2BSubmission
 
 SMOKE, REMAINING = "smoke_f1_f2", "remaining_f3_f8"
 F1, F2 = M2B_FAMILY_IDS[:2]
+QUOTA_RESET = int(time()) + 86400
 PROOF = {"proof_body": "exact True.intro", "proof_is_term": False}
 REPAIR = dict(PROOF, guard_id="nonunit", arguments=["m"])
 USAGE = dict(input_tokens=5000, cached_input_tokens=500, cache_write_input_tokens=25,
@@ -280,6 +284,7 @@ def test_registered_protocol():
     assert live.PRIMARY_LIVE_BUDGET == 40 and live.OUTER_SAFETY_INTERLOCK == 120
     assert (live.REQUIRED_MODEL, live.REQUIRED_EFFORT) == ("gpt-6.3-astra", "ultra")
     assert live.DEFAULT_LIVE_TIMEOUT_SECONDS == 120.0
+    assert live.DEFAULT_MAX_QUOTA_AGE_SECONDS == 120.0
     assert live.DEFAULT_LIVE_PROVIDER_TOKEN_CAP == 32768
     assert live.DEFAULT_LIVE_CLI_BIN == "/home/erzhu419/.local/bin/codex-real"
     assert live.max_call_usd_reserve(32768) == 1.96608
@@ -329,10 +334,17 @@ def test_offline_review_of_live_grant_terms(sample):
     records = [dict(step=step, path=f"/reviews/{step}", sha256=digest(step)) for step in live._RELEASE]
     path = sample.write(local_stub=False, pinned_account="reviewed", pinned_cli_bin=live.DEFAULT_LIVE_CLI_BIN,
                         pinned_cli_sha256=live._CODEX_REAL_LAUNCHER_SHA256,
+                        quota_cache_path=str(sample.directory / "quota.json"), max_quota_age_seconds=120.0,
                         release_checks=records, usd_per_million=live.USD_PER_MILLION)
     obj = json.loads(path.read_bytes())
     assert live._grant_terms(path.read_text(), file_hash(path), False) == obj
+    for field in ("quota_cache_path", "max_quota_age_seconds"):
+        raw = json.dumps({k: v for k, v in obj.items() if k != field})
+        with pytest.raises(ValueError, match="quota"):
+            live._grant_terms(raw, sha256(raw.encode()).hexdigest(), False)
     for change in (dict(pinned_cli_sha256="a" * 64), dict(pinned_account="offline"),
+                   dict(quota_cache_path=None), dict(quota_cache_path="/home/erzhu419/shared.json"),
+                   *(dict(max_quota_age_seconds=age) for age in (None, False, 0, -1, 300.001, "120")),
                    dict(pinned_cli_bin=str(sample.cli)), dict(usd_per_million={}),
                    dict(usd_per_million=dict(live.USD_PER_MILLION, cached_input=True)),
                    dict(release_checks=records[:-1]), dict(release_checks=records[::-1]),
@@ -636,6 +648,16 @@ def test_invalid_turn_usage(usage):
         live.parse_codex_jsonl_events(events(usage=usage))
 
 
+@pytest.mark.parametrize("inputs,outputs", [(0, 15), (50, 0), (0, 0)])
+def test_provider_usage_requires_both_positive_counts(inputs, outputs):
+    raw = events(usage=dict(input_tokens=inputs, output_tokens=outputs))
+    with pytest.raises(live.MalformedResponseError, match="Missing or zero provider usage"):
+        live.parse_codex_jsonl_events(raw)
+    for expired in (False, True):
+        with pytest.raises(JournalConflictError, match="UNRESOLVED missing provider usage"):
+            live._measurement(raw, None, 0, expired, True, set())
+
+
 def test_timeout_measurement_requires_terminal_usage():
     raw = events()
     measurement, failure = live._measurement(raw, None, -9, True, True, set())
@@ -799,7 +821,7 @@ def test_deadline_during_ledger_write(sample, monkeypatch, delay):
         assert not ledger.records()
     else:
         assert ledger.unresolved()[0]["timeout_seconds"] == 1.0
-        assert not ledger._active_tokens and ledger._latest_token is None
+        assert not ledger._active_tokens and transport.pending is transport._settlement_token is None
 
 
 def test_launch_timeout_uses_remaining_seconds(sample, monkeypatch):
@@ -888,7 +910,8 @@ def test_zero_usage_cannot_release_unresolved_dispatch(sample):
     with pytest.raises(JournalConflictError, match="UNRESOLVED"):
         dispatch(transport)
     outstanding, = ledger.unresolved()
-    zero_usage = dict(**live._usage(dict.fromkeys(USAGE, 0)), thread_id=None,
+    zero_usage = dict(provider_usage=dict.fromkeys(USAGE, 0), total_provider_tokens=0,
+                      estimated_usd=0.0, thread_id=None,
                       visible_response_bytes=0, response=None, protocol_error=None)
     with pytest.raises(JournalConflictError, match="UNRESOLVED"):
         ledger.finish(outstanding["execution_id"], "SETTLED_REJECTED", zero_usage)
@@ -909,14 +932,44 @@ def _stub_timeout_receipt(tmp_path_factory, timeout, wall):
     start, end = ledger.records()
     assert start["timeout_seconds"] == timeout and end["timed_out"] and end["wall_seconds"] == wall
     assert end["settlement_status"] == "SETTLED_TIMEOUT" and not ledger._active_tokens
-    envelope = {"previous", "sha256", "settlement_status", "post_quota_used_pct", "post_quota_resets_at"}
+    assert not ledger._bound_measurements
+    envelope = {"previous", "sha256", "settlement_status", "post_quota_used_pct", "post_quota_resets_at",
+                "post_quota_fetched_at", "post_quota_account_id", "post_quota_wall_seconds", "finished_utc"}
     return {key: value for key, value in end.items() if key not in envelope}
 
 
-@pytest.mark.parametrize("timeout,wall", [(1.0, 1.015), (5.0, 5.014125)])
-def test_foreign_timeout_cannot_settle_crashed_dispatch(sample, tmp_path_factory, monkeypatch, timeout, wall):
-    details = _stub_timeout_receipt(tmp_path_factory, timeout, wall)
+@pytest.fixture(scope="module")
+def five_second_receipt(tmp_path_factory):
+    return _stub_timeout_receipt(tmp_path_factory, 5.0, 5.014125)
+
+
+def _assert_revoked(ledger, transport, captured, foreign):
+    assert transport.pending is transport._settlement_token is transport.receipt is None
+    details = foreign.copy()
     source_id = details.pop("execution_id")
+    outstanding, = ledger.unresolved()
+    (eid, revoked), = captured
+    assert eid == outstanding["execution_id"] != source_id and outstanding["timeout_seconds"] == 5.0
+    assert ledger._clock() - outstanding["started_monotonic"] > details["wall_seconds"]
+    before = ledger.primary.read_bytes()
+    reopened = live.MirroredLiveDispatchLedger(ledger.directory, ledger.grant)
+    conflict = "Crashed or reopened UNRESOLVED dispatch requires reconcile_abort"
+    for target in (ledger, reopened):
+        assert not target._active_tokens and not target._bound_measurements and not hasattr(target, "_latest_token")
+        for identity in ({}, dict(execution_id=source_id), dict(execution_id=eid)):
+            for token in ({}, dict(settlement_token=revoked)):
+                with pytest.raises(JournalConflictError, match=conflict):
+                    target.finish(eid, "SETTLED_TIMEOUT", dict(details, **identity), **token)
+                assert target.records() == target.unresolved() == [outstanding]
+                assert target.primary.read_bytes() == target.mirror.read_bytes() == before
+        with pytest.raises(JournalConflictError, match="UNRESOLVED"):
+            dispatch(live.M2BLiveTransport(ledger.grant, target), "H_10")
+
+
+@pytest.mark.parametrize("short", [True, False])
+def test_foreign_timeout_cannot_settle_crashed_dispatch(sample, tmp_path_factory, monkeypatch,
+                                                        five_second_receipt, short):
+    foreign = _stub_timeout_receipt(tmp_path_factory, 1.0, 1.015) if short else five_second_receipt
     ledger, transport = sample.transport("crash", per_call_timeout_seconds=5.0)
     prompt = live.live_prompt(F1, "fork_a", prove_only=True)
     now = 10.0
@@ -924,30 +977,88 @@ def test_foreign_timeout_cannot_settle_crashed_dispatch(sample, tmp_path_factory
     captured = []
 
     def observe_launch(*args):
-        captured.append(ledger._latest_token)
+        captured.extend(ledger._active_tokens.items())
         return execute(*args)
 
     monkeypatch.setattr(live, "_execute", observe_launch)
     with pytest.raises(JournalConflictError, match="UNRESOLVED"):
         transport.dispatch(F1, "a", "F_00", prompt, clock=lambda: now)
-    outstanding, = ledger.unresolved()
-    (eid, revoked), = captured
-    assert eid == outstanding["execution_id"] != source_id and outstanding["timeout_seconds"] == 5.0
-    now += 6.0  # Both receipts fit the elapsed interval of the target dispatch.
-    before = ledger.primary.read_bytes()
-    reopened = live.MirroredLiveDispatchLedger(ledger.directory, ledger.grant)
-    conflict = "Crashed or reopened UNRESOLVED dispatch requires reconcile_abort"
-    for target in (ledger, reopened):
-        assert not target._active_tokens and target._latest_token is None
-        for identity in ({}, dict(execution_id=source_id), dict(execution_id=eid)):
-            for token in ({}, dict(settlement_token=revoked)):
-                with pytest.raises(JournalConflictError, match=conflict):
-                    target.finish(eid, "SETTLED_TIMEOUT", dict(details, **identity), **token)
-                assert target.records() == target.unresolved() == [outstanding]
-                assert target.primary.read_bytes() == target.mirror.read_bytes() == before
-    with pytest.raises(JournalConflictError, match="UNRESOLVED"):
-        dispatch(live.M2BLiveTransport(ledger.grant, reopened), "H_10")
+    now += 6.0
+    _assert_revoked(ledger, transport, captured, foreign)
     assert sample.count() == 1
+
+
+@pytest.mark.parametrize("boundary", ["after_begin", "execute", "measurement", "after_binding", "automatic_settle",
+                                      "automatic_finish", "deferred_finish"])
+def test_interrupted_dispatch_revokes_handle(sample, five_second_receipt, boundary):
+    ledger, transport = sample.transport("malformed" if boundary.startswith("automatic") else "normal")
+    prompt = live.live_prompt(F1, "fork_a", prove_only=True)
+    begin, captured, now = ledger.begin, [], 10.0
+
+    def interrupt(*args, **kwargs):
+        raise KeyboardInterrupt(boundary)
+
+    def observe_begin(*args, **kwargs):
+        nonlocal now
+        result = begin(*args, **kwargs)
+        captured.extend(ledger._active_tokens.items())
+        now += 0.25
+        if boundary == "after_begin":
+            interrupt()
+        return result
+
+    bind = ledger.bind_measurement
+
+    def interrupt_after_binding(*args):
+        bind(*args)
+        interrupt()
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(ledger, "begin", observe_begin)
+        if boundary in ("execute", "measurement"):
+            patch.setattr(live, "_" + boundary, interrupt)
+        elif boundary == "after_binding":
+            patch.setattr(ledger, "bind_measurement", interrupt_after_binding)
+        elif boundary == "automatic_settle":
+            patch.setattr(transport, "settle", interrupt)
+        elif boundary.endswith("finish"):
+            patch.setattr(ledger, "finish", interrupt)
+        with pytest.raises(KeyboardInterrupt, match=boundary):
+            transport.dispatch(F1, "a", "F_00", prompt, clock=lambda: now)
+            assert boundary == "deferred_finish"
+            transport.settle("SETTLED_REJECTED")
+    now += 6.0
+    _assert_revoked(ledger, transport, captured, five_second_receipt)
+    assert sample.count() == (0 if boundary in ("after_begin", "execute") else 1)
+
+
+@pytest.mark.parametrize("interrupt", [False, True])
+def test_deferred_settlement_through_validation(sample, interrupt):
+    ledger, transport = sample.transport()
+    observed = []
+
+    def validate(op, **kwargs):
+        assert op == "evaluate" and transport.receipt is None
+        eid, details = transport.pending
+        assert details["execution_id"] == eid and ledger._active_tokens[eid] is transport._settlement_token
+        assert ledger._bound_measurements == {eid: digest(details)}
+        observed.append(eid)
+        if interrupt:
+            raise KeyboardInterrupt("validation")
+        return _local_request(op, **kwargs)
+
+    args = (F1, "H_10", _prepared_cell("H_10"), transport, validate, sample.directory / "cell")
+    if interrupt:
+        with pytest.raises(KeyboardInterrupt, match="validation"):
+            live._cell(*args)
+        assert ledger.unresolved() == ledger.records() and transport.receipt is None
+    else:
+        row = live._cell(*args)
+        assert row["provider_receipts"] == [transport.receipt] and not ledger.unresolved()
+    assert observed == [ledger.records()[0]["execution_id"]] and sample.count() == 1
+    assert not ledger._bound_measurements
+    assert not ledger._active_tokens and transport.pending is transport._settlement_token is None
+    assert ledger.primary.read_bytes() == ledger.mirror.read_bytes()
 
 
 def test_incomplete_timeout_revokes_settlement_token(sample, monkeypatch):
@@ -955,7 +1066,7 @@ def test_incomplete_timeout_revokes_settlement_token(sample, monkeypatch):
     monkeypatch.setattr(live, "_execute", lambda *args: (b"", -9, True))
     with pytest.raises(TimeoutError, match="UNRESOLVED timeout without terminal usage"):
         dispatch(transport)
-    assert ledger.unresolved() and not ledger._active_tokens and ledger._latest_token is None
+    assert ledger.unresolved() and not ledger._active_tokens
     assert transport.pending is transport._settlement_token is None
 
 
@@ -964,84 +1075,229 @@ def test_settlement_requires_single_use_dispatch_token(sample):
     dispatch(transport)
     eid, details = transport.pending
     token = transport._settlement_token
-    assert token is ledger._active_tokens[eid] and ledger._latest_token == (eid, token)
-    outstanding = ledger.unresolved()
-    for kwargs in ({}, dict(settlement_token=None), dict(settlement_token=object())):
-        with pytest.raises(JournalConflictError, match="originating settlement token"):
-            ledger.finish(eid, "SETTLED_REJECTED", details, **kwargs)
-        assert ledger.records() == ledger.unresolved() == outstanding
+    assert token is ledger._active_tokens[eid] and not hasattr(ledger, "_latest_token")
     reopened = live.MirroredLiveDispatchLedger(ledger.directory, ledger.grant)
     with pytest.raises(JournalConflictError, match="requires reconcile_abort"):
         reopened.finish(eid, "SETTLED_REJECTED", details, settlement_token=token)
-    assert reopened.unresolved() == outstanding
+    assert reopened.unresolved() == ledger.unresolved()
     transport.settle("SETTLED_REJECTED")
-    assert not ledger._active_tokens and ledger._latest_token is transport._settlement_token is None
+    assert not ledger._active_tokens and not ledger._bound_measurements
+    assert transport.pending is transport._settlement_token is None
     with pytest.raises(JournalConflictError):
         ledger.finish(eid, "SETTLED_REJECTED", details, settlement_token=token)
     dispatch(transport, "H_10")
     other, measured = transport.pending
     with pytest.raises(JournalConflictError, match="originating settlement token"):
         ledger.finish(other, "SETTLED_REJECTED", measured, settlement_token=token)
-    transport.settle("SETTLED_REJECTED")
-    assert len(ledger.records()) == 4 and not ledger.unresolved()
+    assert not ledger._active_tokens and not ledger._bound_measurements
+    with pytest.raises(JournalConflictError, match="requires reconcile_abort"):
+        transport.settle("SETTLED_REJECTED")
+    assert len(ledger.records()) == 3 and ledger.unresolved()[0]["execution_id"] == other
 
 
-def test_active_token_does_not_bypass_timeout_floor(sample):
-    ledger, _ = sample.transport(per_call_timeout_seconds=5.0)
-    now = 10.0
-    started, seen = ledger.begin(F1, "a", "F_00", live.live_prompt(F1, "fork_a", prove_only=True),
-                                 live._wire(True)[1], clock=lambda: now)
-    eid, token = ledger._latest_token
-    details, failure = live._measurement(events(), None, -9, True, True, seen)
-    assert isinstance(failure, TimeoutError)
-    now += 6.0
-    with pytest.raises(JournalConflictError, match="matching transport evidence") as failure:
-        ledger.finish(eid, "SETTLED_TIMEOUT", dict(details, wall_seconds=1.015), settlement_token=token)
-    assert "precedes the dispatch deadline" in str(failure.value.__cause__)
-    assert ledger.unresolved() == [started]
-    receipt = ledger.finish(eid, "SETTLED_TIMEOUT", dict(details, wall_seconds=5.014125), settlement_token=token)
-    assert receipt["execution_id"] == eid and not ledger.unresolved() and not ledger._active_tokens
-
-
-def test_settlement_matches_dispatch_identity_and_elapsed_time(sample):
+@pytest.mark.parametrize("change", ["65_tokens", "foreign_timeout", "missing_id", "other_id", "other_argument",
+                                    "no_token", "null_token", "wrong_token", "wrong_status", "changed_wall"])
+def test_failed_direct_finish_revokes_deferred_measurement(sample, five_second_receipt, change):
     ledger, transport = sample.transport()
     prompt = live.live_prompt(F1, "fork_a", prove_only=True)
+    # Allow both candidate durations to fit the elapsed interval at settlement.
     times = iter((1000.0, 1000.25))
-    transport.dispatch(F1, "a", "F_00", prompt, clock=lambda: next(times, 1000.25))
-    eid, details = transport.pending
-    outstanding, = ledger.unresolved()
-    assert details["execution_id"] == eid and details["wall_seconds"] == 0.25
-    for change in (dict(execution_id="another-execution"), dict(wall_seconds=0.25 + 2 * stats._WALL_TOLERANCE)):
+    transport.dispatch(F1, "a", "F_00", prompt, clock=lambda: next(times, 1006.0))
+    eid, original = transport.pending
+    token = transport._settlement_token
+    assert original["execution_id"] == eid and original["wall_seconds"] == 0.25
+    assert original["total_provider_tokens"] == 6500 and original["estimated_usd"] == 0.1355
+    assert ledger._bound_measurements == {eid: digest(original)}
+    before = ledger.primary.read_bytes()
+    attempted_id, status, details, kwargs = eid, "SETTLED_REJECTED", original.copy(), dict(settlement_token=token)
+    if change == "65_tokens":
+        raw = events(usage=dict(input_tokens=50, output_tokens=15))
+        details, error = live._measurement(raw, None, 0, False, True, set())
+        assert error is None and details["total_provider_tokens"] == 65 and details["estimated_usd"] == 0.0014
+        details.update(execution_id=eid, wall_seconds=original["wall_seconds"])
+    elif change == "foreign_timeout":
+        details = dict(five_second_receipt, execution_id=eid)
+        assert details["wall_seconds"] == 5.014125
+        status = "SETTLED_TIMEOUT"
+    elif change == "missing_id":
+        del details["execution_id"]
+    elif change == "other_id":
+        details["execution_id"] = "another-execution"
+    elif change == "other_argument":
+        attempted_id = "another-execution"
+    elif change == "no_token":
+        kwargs = {}
+    elif change == "null_token":
+        kwargs["settlement_token"] = None
+    elif change == "wrong_token":
+        kwargs["settlement_token"] = object()
+    elif change == "wrong_status":
+        status = "RECONCILED_ABORTED"
+    elif change == "changed_wall":
+        details["wall_seconds"] += 2 * stats._WALL_TOLERANCE
+    if change in ("65_tokens", "foreign_timeout"):
+        # Both substitutions independently reconstruct from valid original bytes.
+        evidence = {k: v for k, v in details.items() if k != "execution_id"}
+        assert live._verified_measurement(evidence, status, True, set()) == evidence
+    with pytest.raises(JournalConflictError) as conflict:
+        ledger.finish(attempted_id, status, details, **kwargs)
+    if change in ("65_tokens", "foreign_timeout"):
+        assert "differs from the original measurement" in str(conflict.value.__cause__)
+    _assert_settlement_retry_blocked(ledger, eid, original, token, before)
+    assert sample.count() == 1
+
+
+def _assert_settlement_retry_blocked(ledger, eid, original, token, before):
+    assert not ledger._active_tokens and not ledger._bound_measurements
+    for target in (ledger, live.MirroredLiveDispatchLedger(ledger.directory, ledger.grant)):
+        with pytest.raises(JournalConflictError, match="requires reconcile_abort"):
+            target.finish(eid, "SETTLED_REJECTED", original, settlement_token=token)
         with pytest.raises(JournalConflictError, match="UNRESOLVED"):
-            ledger.finish(eid, "SETTLED_REJECTED", dict(details, **change),
-                          settlement_token=transport._settlement_token)
-        assert ledger.records() == ledger.unresolved() == [outstanding]
-    assert transport.settle("SETTLED_REJECTED")["execution_id"] == eid
+            dispatch(live.M2BLiveTransport(ledger.grant, target), "H_10")
+        assert target.records() == target.unresolved() and len(target.records()) == 1
+        assert target.primary.read_bytes() == target.mirror.read_bytes() == before
 
 
-def test_finish_requires_exact_transport_evidence(sample):
+@pytest.mark.parametrize("boundary", ["flock", "open"])
+def test_settlement_lock_failure_revokes_authority(sample, monkeypatch, boundary):
     ledger, transport = sample.transport()
     dispatch(transport)
     eid, measured = transport.pending
     token = transport._settlement_token
-    outstanding = ledger.unresolved()
-    for change in (dict(raw_jsonl="!"), dict(raw_output="!"), dict(exit_code=False), dict(timed_out=0),
-                   dict(wall_seconds=0), dict(wall_seconds=601), dict(thread_id="substituted"),
-                   dict(operator_evidence="unmeasured"), live._usage(dict.fromkeys(USAGE, 0))):
+    before = ledger.primary.read_bytes()
+    assert measured["total_provider_tokens"] == 6500 and ledger._bound_measurements == {eid: digest(measured)}
+
+    def interrupt(fd, operation):
+        assert operation == live.fcntl.LOCK_EX
+        raise KeyboardInterrupt("Interrupted ledger lock")
+
+    def fail_open(path, flags):
+        assert path == ledger.directory and flags & os.O_DIRECTORY
+        raise OSError("Cannot open ledger directory")
+
+    with monkeypatch.context() as patch:
+        if boundary == "flock":
+            patch.setattr(live.fcntl, "flock", interrupt)
+            with pytest.raises(KeyboardInterrupt, match="Interrupted ledger lock"):
+                ledger.finish(eid, "SETTLED_REJECTED", measured, settlement_token=token)
+        else:
+            # The same failure prevents reading the ledger to recover a receipt.
+            patch.setattr(os, "open", fail_open)
+            with pytest.raises(OSError, match="Cannot open ledger directory"):
+                transport.settle("SETTLED_REJECTED")
+            assert transport.pending is transport._settlement_token is transport.receipt is None
+            with pytest.raises(JournalConflictError, match="No measured dispatch"):
+                transport.settle("SETTLED_REJECTED")
+        assert not ledger._active_tokens and not ledger._bound_measurements
+        ledger.revoke_active(eid)
+    _assert_settlement_retry_blocked(ledger, eid, measured, token, before)
+    assert sample.count() == 1
+
+
+def _direct_reservation(ledger):
+    eid = live.uuid4().hex
+    _, _, token = ledger._begin_handle(
+        F1, "a", "F_00", live.live_prompt(F1, "fork_a", prove_only=True),
+        live._wire(True)[1], clock=iter((10.0, 16.0)).__next__, execution_id=eid)
+    return eid, token
+
+
+@pytest.mark.parametrize("wall,reason", [(1.015, "precedes the dispatch deadline"), (5.014125, None),
+                                         (6.0 + 2 * stats._WALL_TOLERANCE, "exceeds elapsed dispatch time")])
+def test_bound_timeout_respects_dispatch_interval(sample, wall, reason):
+    ledger, _ = sample.transport(per_call_timeout_seconds=5.0)
+    eid, token = _direct_reservation(ledger)
+    details, failure = live._measurement(events(), None, -9, True, True, set())
+    assert isinstance(failure, TimeoutError)
+    details.update(execution_id=eid, wall_seconds=wall)
+    for wrong_token, changed in ((object(), details), (token, {}), (token, dict(details, execution_id="other"))):
         with pytest.raises(JournalConflictError):
-            ledger.finish(eid, "SETTLED_REJECTED", dict(measured, **change), settlement_token=token)
-    for key in measured.keys() - {"execution_id"}:
-        with pytest.raises(JournalConflictError):
-            ledger.finish(eid, "SETTLED_REJECTED", {k: v for k, v in measured.items() if k != key},
-                          settlement_token=token)
+            ledger.bind_measurement(eid, wrong_token, changed)
+    assert not ledger._bound_measurements
+    ledger.bind_measurement(eid, token, details)
+    for repeated in (details, dict(details, wall_seconds=5.5)):
+        with pytest.raises(JournalConflictError, match="already bound"):
+            ledger.bind_measurement(eid, token, repeated)
+    assert ledger._bound_measurements == {eid: digest(details)}
+    if reason:
+        with pytest.raises(JournalConflictError, match="matching transport evidence") as conflict:
+            ledger.finish(eid, "SETTLED_TIMEOUT", details, settlement_token=token)
+        assert reason in str(conflict.value.__cause__)
+        assert ledger.unresolved() == ledger.records()
+    else:
+        receipt = ledger.finish(eid, "SETTLED_TIMEOUT", details, settlement_token=token)
+        assert receipt["execution_id"] == eid and not ledger.unresolved()
+    assert not ledger._active_tokens and not ledger._bound_measurements
+
+
+def test_unbound_measurement_cannot_settle(sample):
+    ledger, _ = sample.transport()
+    eid, token = _direct_reservation(ledger)
+    measured, _ = live._measurement(events(), None, 0, False, True, set())
+    measured.update(execution_id=eid, wall_seconds=0.25)
+    with pytest.raises(JournalConflictError, match="matching transport evidence"):
+        ledger.finish(eid, "SETTLED_REJECTED", measured, settlement_token=token)
+    assert not ledger._active_tokens and not ledger._bound_measurements
+    with pytest.raises(JournalConflictError):
+        ledger.bind_measurement(eid, token, measured)
+    assert ledger.unresolved() == ledger.records()
+
+
+@pytest.mark.parametrize("boundary", ["verification", "before_write", "after_write"])
+def test_interrupted_direct_finish_consumes_bound_measurement(sample, monkeypatch, boundary):
+    ledger, _ = sample.transport()
+    eid, token = _direct_reservation(ledger)
+    measured, _ = live._measurement(events(), None, 0, False, True, set())
+    measured.update(execution_id=eid, wall_seconds=0.25)
+    ledger.bind_measurement(eid, token, measured)
+    append = ledger._append
+
+    def interrupt(*args):
+        if boundary == "after_write":
+            append(*args)
+        raise KeyboardInterrupt(boundary)
+
+    if boundary == "verification":
+        monkeypatch.setattr(live, "_verified_measurement", interrupt)
+    else:
+        monkeypatch.setattr(ledger, "_append", interrupt)
+    with pytest.raises(KeyboardInterrupt, match=boundary):
+        ledger.finish(eid, "SETTLED_REJECTED", measured, settlement_token=token)
+    assert not ledger._active_tokens and not ledger._bound_measurements
+    with pytest.raises(JournalConflictError):
+        ledger.finish(eid, "SETTLED_REJECTED", measured, settlement_token=token)
+    assert ledger.primary.read_bytes() == ledger.mirror.read_bytes()
+    if boundary == "after_write":
+        _, settled = ledger.records()
+        assert not ledger.unresolved() and settled["total_provider_tokens"] == 6500
+    else:
+        assert len(ledger.records()) == 1 and ledger.records() == ledger.unresolved()
+
+
+def test_finish_requires_exact_transport_evidence(sample):
+    grant = sample.validate(sample.write())
+    measured, _ = live._measurement(events(), None, 0, False, True, set())
+    measured["wall_seconds"] = 0.25
+    changes = (dict(raw_jsonl="!"), dict(raw_output="!"), dict(exit_code=False), dict(timed_out=0),
+               dict(wall_seconds=0), dict(wall_seconds=601), dict(thread_id="substituted"),
+               dict(operator_evidence="unmeasured"),
+               dict(provider_usage=dict.fromkeys(USAGE, 0), total_provider_tokens=0, estimated_usd=0.0))
+    cases = [("SETTLED_REJECTED", dict(measured, **change)) for change in changes]
+    cases.extend(("SETTLED_REJECTED", {k: v for k, v in measured.items() if k != key}) for key in measured)
     for code, expired, status in ((0, False, "SETTLED_MALFORMED"), (0, False, "SETTLED_TIMEOUT"),
                                   (1, False, "SETTLED_COMMITTED"), (-9, True, "SETTLED_REJECTED")):
         details, _ = live._measurement(events(), None, code, expired, True, set())
-        with pytest.raises(JournalConflictError):
-            ledger.finish(eid, status, dict(details, wall_seconds=5.0), settlement_token=token)
-    assert ledger.records() == ledger.unresolved() == outstanding
-    transport.settle("SETTLED_REJECTED")
-    assert not ledger.unresolved()
+        cases.append((status, dict(details, wall_seconds=5.0)))
+    # Each invalid measurement has its own reservation so verification runs on every case.
+    for index, (status, details) in enumerate(cases):
+        ledger = live.MirroredLiveDispatchLedger(sample.directory / str(index), grant)
+        eid, token = _direct_reservation(ledger)
+        details["execution_id"] = eid
+        ledger.bind_measurement(eid, token, details)
+        with pytest.raises(JournalConflictError, match="matching transport evidence"):
+            ledger.finish(eid, status, details, settlement_token=token)
+        assert not ledger._active_tokens and not ledger._bound_measurements
+        assert ledger.unresolved() == ledger.records()
 
 
 def test_router_state_location():
@@ -1051,8 +1307,283 @@ def test_router_state_location():
             live._masked(path)
 
 
+@pytest.mark.parametrize("router", [False, True])
+def test_quota_timestamp_boundaries(sample, router):
+    path = sample.directory / "quota.json"
+    grant = sample.validate(sample.write(quota_cache_path=str(path), max_quota_age_seconds=300.0))
+
+    def observe(fetched_at, reset=2000):
+        snapshot = dict(account="offline", used_pct=12, resets_at=reset, fetched_at=fetched_at)
+        if router:
+            entry = dict(alias="offline", primary_used_pct=12, primary_resets_at=reset, fetched_at=fetched_at)
+            snapshot = dict(entries=dict(offline=entry))
+        path.write_text(json.dumps(snapshot))
+        return live._quota(grant, now_epoch=1000)
+
+    for stamp in (700, 999.5, 1005):
+        assert observe(stamp) == (12, 2000, stamp, None)
+    for reset in (1000.1, "1970-01-01T00:16:41Z", "1970-01-01T01:16:41+01:00"):
+        assert observe(1000, reset) == (12, reset, 1000, None)
+    for reset in (999.9, 1000, "1970-01-01T00:16:40Z", "1970-01-01T01:16:39+01:00", "invalid"):
+        with pytest.raises(ValueError, match="quota reset"):
+            observe(1000, reset)
+    for fetched, reset in ((999.9, 1000), (999.9, "1970-01-01T00:16:40Z"), (1001, 1000.5)):
+        with pytest.raises(ValueError, match="Expired quota reset window"):
+            observe(fetched, reset)
+    for stamp in (699.999, 1005.001, None, False, -1, 0, "1000", 10**400, float("nan"), float("inf")):
+        with pytest.raises(ValueError):
+            observe(stamp)
+    with pytest.raises(ValueError, match="quota reset window"):
+        observe(1000, reset=None)
+    with pytest.raises(LiveDispatchDisabledError):
+        live.refresh_pinned_account_quota(grant)
+
+
+@pytest.mark.parametrize("case", ["ok", "wrong_home", "wrong_account", "missing_id",
+                                  "missing_window", "expired", "error", "eof"])
+def test_read_only_quota_rpc(tmp_path, case):
+    from io import BytesIO
+    from types import SimpleNamespace
+
+    account = tmp_path / "offline"
+    account.mkdir()
+    (account / "auth.json").write_bytes(live._bytes(dict(tokens=dict(account_id="synthetic"))))
+    home = str(tmp_path if case == "wrong_home" else account)
+    window = dict(usedPercent=15, resetsAt={"missing_window": None, "expired": 1000}.get(case, QUOTA_RESET))
+    result = dict(accountId="other" if case == "wrong_account" else "synthetic",
+                  rateLimits=dict(primary=window, secondary=dict(usedPercent=80, resetsAt=3000)))
+    if case == "missing_id":
+        result.pop("accountId")
+    replies = [dict(id=1, result=dict(codexHome=home)), dict(method="account/rateLimits/updated", params={})]
+    if case != "eof":
+        replies.append(dict(id=2, error={"code": -1}) if case == "error" else dict(id=2, result=result))
+    read_fd, write_fd = os.pipe()
+    with os.fdopen(read_fd, "rb") as stdout:
+        with os.fdopen(write_fd, "wb") as stream:
+            stream.writelines(live._bytes(row) + b"\n" for row in replies)
+        process = SimpleNamespace(stdin=BytesIO(), stdout=stdout)
+        if case != "ok":
+            with pytest.raises(ValueError, match="quota|Quota"):
+                live._read_primary_quota(process, account)
+            return
+        before = time()
+        snapshot = live._read_primary_quota(process, account)
+        assert before <= snapshot.pop("fetched_at") <= time()
+        assert snapshot == dict(account="offline", account_id="synthetic", used_pct=15, resets_at=QUOTA_RESET)
+        requests = [json.loads(row) for row in process.stdin.getvalue().splitlines()]
+        assert [r["method"] for r in requests] == ["initialize", "initialized", "account/rateLimits/read"]
+
+
+@pytest.mark.parametrize("source", ["account_id", "id_token", "access_token"])
+@pytest.mark.parametrize("router", [False, True])
+def test_quota_matches_underlying_account(sample, monkeypatch, source, router):
+    path = sample.directory / "quota.json"
+    grant = sample.validate(sample.write(quota_cache_path=str(path), max_quota_age_seconds=120))
+    monkeypatch.setattr(live, "_ACCOUNTS", sample.directory)
+    grant = replace(grant, local_stub=False)
+    claims = {"https://api.openai.com/auth": {"chatgpt_account_id": "A"}}
+    segment = base64.urlsafe_b64encode(live._bytes(claims)).decode().rstrip("=")
+    tokens = {source: "A" if source == "account_id" else f"header.{segment}.signature"}
+    auth = sample.account / "auth.json"
+    auth.write_bytes(live._bytes(dict(tokens=tokens)))
+    entry = dict(fetched_at=time())
+    if router:
+        entry.update(primary_used_pct=15, primary_resets_at=QUOTA_RESET)
+        snapshot = dict(entries=dict(offline=entry))
+    else:
+        entry.update(account="offline", used_pct=15, resets_at=QUOTA_RESET)
+        snapshot = entry
+    for fields in ({}, {"account_id": None}, {"account_id": " "}, {"account_id": 1}, {"account_id": "B"}):
+        entry.update(fields)
+        path.write_bytes(live._bytes(snapshot))
+        with pytest.raises(ValueError, match="quota account"):
+            live._quota(grant)
+    entry["account_id"] = "A"
+    path.write_bytes(live._bytes(snapshot))
+    assert live._quota(grant) == (15, QUOTA_RESET, entry["fetched_at"], "A")
+    auth.write_bytes(live._bytes(dict(tokens={})))
+    with pytest.raises(ValueError, match="quota account"):
+        live._quota(grant)
+
+
+def _tracked_transport(sample, refresher):
+    grant = sample.validate(sample.write(quota_cache_path=str(sample.directory / "quota.json"),
+                                         max_quota_age_seconds=120.0))
+    ledger = live.MirroredLiveDispatchLedger(sample.directory / "ledger", grant, quota_refresher=refresher)
+    return ledger, live.M2BLiveTransport(grant, ledger)
+
+
+def _observation_times(monkeypatch, *instants):
+    times = iter(instants)
+    monkeypatch.setattr(live, "datetime", SimpleNamespace(
+        now=lambda tz: next(times, instants[-1]), fromisoformat=datetime.fromisoformat))
+
+
+@pytest.mark.parametrize("postflight", [False, True])
+def test_cached_quota_expires_at_observation(sample, monkeypatch, postflight):
+    ledger, transport = _tracked_transport(sample, None)
+    reset = 1800000000
+    fetched = datetime.fromtimestamp(reset - 0.1, timezone.utc)
+    expired = datetime.fromtimestamp(reset + 0.1, timezone.utc)
+    Path(ledger.grant.quota_cache_path).write_bytes(live._bytes(
+        dict(account="offline", used_pct=15, resets_at=reset, fetched_at=fetched.timestamp())))
+    if postflight:
+        _observation_times(monkeypatch, fetched, expired)
+        dispatch(transport)
+        with pytest.raises(JournalConflictError, match="Missing or stale post-settlement quota"):
+            transport.settle("SETTLED_REJECTED")
+        first, last = ledger.records()
+        assert first["quota_resets_at"] == reset and last["total_provider_tokens"] == 6500
+        assert last["protocol_error"] == "Missing or stale post-settlement quota"
+        with pytest.raises(JournalConflictError, match="protocol violation"):
+            dispatch(transport, "H_10")
+        assert sample.count() == 1
+    else:
+        _observation_times(monkeypatch, expired)
+        with pytest.raises(JournalConflictError, match="Missing or stale pre-dispatch quota") as conflict:
+            dispatch(transport)
+        assert str(conflict.value.__cause__) == "Expired quota reset window"
+        assert ledger.records() == [] and sample.count() == 0
+    assert ledger.primary.read_bytes() == ledger.mirror.read_bytes()
+
+
+@pytest.mark.parametrize("tracked", [False, True])
+def test_reversed_settlement_utc_preserves_debit_and_stops_dispatch(sample, monkeypatch, tracked):
+    start = datetime.fromisoformat("2026-12-18T20:14:59.251698+00:00")
+    finish = datetime.fromisoformat("2026-12-18T20:14:59.229048+00:00")
+    _observation_times(monkeypatch, start, finish)
+    stamps = iter((finish.timestamp() - 0.1, finish.timestamp()))
+
+    def refresh(grant):
+        Path(grant.quota_cache_path).write_bytes(live._bytes(dict(
+            account="offline", used_pct=15, resets_at=start.timestamp() + 300, fetched_at=next(stamps))))
+
+    ledger, transport = _tracked_transport(sample, refresh) if tracked else sample.transport()
+    dispatch(transport)
+    with pytest.raises(JournalConflictError, match="Settlement UTC precedes dispatch start"):
+        transport.settle("SETTLED_REJECTED")
+    first, last = ledger.records()
+    assert first["started_utc"] == start.isoformat() and last["finished_utc"] == finish.isoformat()
+    if tracked:
+        assert first["quota_fetched_at"] < last["post_quota_fetched_at"]
+    assert last["protocol_error"] == "Settlement UTC precedes dispatch start"
+    assert last["total_provider_tokens"] == 6500 and last["provider_usage"] == USAGE
+    assert transport.receipt == {**first, **last} and not ledger.unresolved()
+    assert not ledger._active_tokens and not ledger._bound_measurements
+    assert transport.pending is transport._settlement_token is None
+    reopened = live.MirroredLiveDispatchLedger(ledger.directory, ledger.grant)
+    for target in (transport, live.M2BLiveTransport(ledger.grant, reopened)):
+        with pytest.raises(JournalConflictError, match="protocol violation"):
+            dispatch(target, "H_10")
+    assert reopened.records() == [first, last] and sample.count() == 1
+    assert ledger.primary.read_bytes() == ledger.mirror.read_bytes()
+
+
+@pytest.mark.parametrize("failure", ["missing", "stale", "future", "read_error", "expired", "equal", "iso_expired"])
+@pytest.mark.parametrize("postflight", [False, True])
+def test_quota_refresh_failure(sample, failure, postflight):
+    observations = []
+
+    def refresh(grant):
+        path = Path(grant.quota_cache_path)
+        stamp = time()
+        reset = QUOTA_RESET
+        if observations or not postflight:
+            if failure == "missing":
+                path.unlink(missing_ok=True)
+                return
+            if failure == "read_error":
+                raise TimeoutError("Quota read timed out")
+            if failure == "iso_expired":
+                reset = datetime.fromtimestamp(stamp - 1, timezone.utc).isoformat()
+            elif failure in ("expired", "equal"):
+                reset = stamp - (failure == "expired")
+            else:
+                stamp += -121 if failure == "stale" else 10
+        observations.append(stamp)
+        path.write_bytes(live._bytes(dict(account="offline", used_pct=15, resets_at=reset, fetched_at=stamp)))
+
+    ledger, transport = _tracked_transport(sample, refresh)
+    if not postflight:
+        with pytest.raises(JournalConflictError, match="Missing or stale pre-dispatch quota"):
+            dispatch(transport)
+        assert ledger.records() == [] and sample.count() == 0
+    else:
+        dispatch(transport)
+        with pytest.raises(JournalConflictError, match="Missing or stale post-settlement quota"):
+            transport.settle("SETTLED_REJECTED")
+        first, last = ledger.records()
+        assert first["quota_fetched_at"] == observations[0]
+        assert last["protocol_error"] == "Missing or stale post-settlement quota"
+        assert last["provider_usage"] == USAGE and last["total_provider_tokens"] == 6500
+        assert last["post_quota_fetched_at"] is last["post_quota_used_pct"] is None
+        assert transport.receipt == {**first, **last} and not ledger._active_tokens
+        reopened = live.MirroredLiveDispatchLedger(ledger.directory, ledger.grant)
+        for target in (transport, live.M2BLiveTransport(ledger.grant, reopened)):
+            with pytest.raises(JournalConflictError, match="protocol violation"):
+                dispatch(target, "H_10")
+        assert len(ledger.records()) == 2 and sample.count() == 1
+    assert ledger.primary.read_bytes() == ledger.mirror.read_bytes()
+
+
+@pytest.mark.parametrize("arm", ["H_10", FORMAL])
+@pytest.mark.parametrize("mode", ["normal", "malformed"])
+def test_delayed_quota_refresh_counted_once(sample, monkeypatch, arm, mode):
+    from hegel_machine.cognition import m14_tx_manager
+
+    sample.configure(mode)
+    prepared = _prepared_cell(arm)
+    monotonic = live.monotonic
+    delay = 0.0
+
+    def clock():
+        return monotonic() + delay
+
+    def refresh(grant):
+        nonlocal delay
+        delay += 3.0
+        Path(grant.quota_cache_path).write_bytes(live._bytes(
+            dict(account="offline", used_pct=15, resets_at=QUOTA_RESET, fetched_at=time())))
+
+    monkeypatch.setattr(live, "monotonic", clock)
+    monkeypatch.setattr(m14_tx_manager, "monotonic", clock)
+    ledger, transport = _tracked_transport(sample, refresh)
+    row = live._cell(F1, arm, prepared, transport, _local_request, sample.directory / "cell")
+    row = json.loads(live._bytes(row))  # Match the coordinator's verifier round trip.
+    receipt, = row["provider_receipts"]
+    assert delay == 6.0 and receipt["wall_seconds"] >= 3.0 and receipt["post_quota_wall_seconds"] >= 3.0
+    assert row["wall_seconds"] >= receipt["wall_seconds"] + receipt["post_quota_wall_seconds"]
+    _, _, post, _ = live._validate_row(row, receipt, ledger.grant.live_provider_token_cap)
+    assert post >= receipt["post_quota_wall_seconds"]
+
+
+def test_quota_refresh_equal_percent_and_order(sample):
+    start = time() - 10
+    stamps = iter([start, start + 1, start, start + 3, start + 2])
+
+    def refresh(grant):
+        Path(grant.quota_cache_path).write_bytes(live._bytes(
+            dict(account="offline", used_pct=15, resets_at=QUOTA_RESET, fetched_at=next(stamps))))
+
+    ledger, transport = _tracked_transport(sample, refresh)
+    dispatch(transport)
+    settled = transport.settle("SETTLED_REJECTED")
+    assert settled["quota_fetched_at"] == start < settled["post_quota_fetched_at"] == start + 1
+    assert settled["quota_used_pct"] == settled["post_quota_used_pct"] == 15
+    with pytest.raises(JournalConflictError, match="moved backwards"):
+        dispatch(transport, "H_10")
+    assert sample.count() == 1
+    dispatch(transport, "H_10")
+    with pytest.raises(JournalConflictError, match="moved backwards"):
+        transport.settle("SETTLED_REJECTED")
+    assert len(ledger.records()) == 4 and ledger.records()[-1]["provider_usage"] == USAGE
+
+
 @pytest.mark.parametrize("snapshot", [
     {"used_pct": 15}, {"account": "another", "used_pct": 15}, {"account": "offline", "used_pct": None},
+    {"account": "offline", "used_pct": 15, "resets_at": 1000},
+    {"account": "offline", "used_pct": 15, "account_id": ""},
+    {"entries": {"offline": {"primary_used_pct": 12, "account_id": None}}},
     {"entries": None}, {"entries": {"another": {"primary_used_pct": 12}}},
     {"entries": {"offline": None}}, {"entries": {"offline": {}}},
     {"entries": {"offline": {"alias": "another", "primary_used_pct": 12}}},
@@ -1066,6 +1597,68 @@ def test_invalid_quota_snapshot(sample, snapshot):
     with pytest.raises(ValueError):
         sample.validate(sample.write(quota_cache_path=str(quota)))
     assert sample.count() == 0
+
+
+@pytest.mark.parametrize("router", [False, True])
+def test_quota_account_change_between_families(sample, router):
+    account_id = "A"
+
+    def refresh(grant):
+        entry = dict(alias="offline", account_id=account_id, primary_used_pct=15,
+                     primary_resets_at=QUOTA_RESET, fetched_at=time())
+        snapshot = (dict(entries=dict(offline=entry)) if router else
+                    dict(account="offline", account_id=account_id, used_pct=15,
+                         resets_at=QUOTA_RESET, fetched_at=time()))
+        Path(grant.quota_cache_path).write_bytes(live._bytes(snapshot))
+
+    ledger, transport = _tracked_transport(sample, refresh)
+    for fid, arm in product((F1, F2), live.M2B_LIVE_ARMS):
+        side = stats._ORIENTATION[fid]
+        key = stats._expected_decision(stats._inventory()[fid], arm, side)["selected"]
+        prompt = live.live_prompt(fid, key, prove_only=arm in stats._PROVE_ONLY)
+        if fid == F2:
+            account_id = "B"
+            with pytest.raises(JournalConflictError, match="Quota account changed"):
+                transport.dispatch(fid, side, arm, prompt)
+            break
+        transport.dispatch(fid, side, arm, prompt)
+        receipt = transport.settle("SETTLED_REJECTED")
+        assert receipt["quota_account_id"] == receipt["post_quota_account_id"] == "A"
+    assert sample.count() == 5 and len(ledger.records()) == 10
+
+
+@pytest.mark.parametrize("change", [{"account_id": "B"}, {}])
+def test_quota_account_change_after_dispatch_retains_debit(sample, change):
+    identities = iter([{"account_id": "A"}, change])
+
+    def refresh(grant):
+        Path(grant.quota_cache_path).write_bytes(live._bytes(
+            dict(account="offline", used_pct=15, resets_at=QUOTA_RESET, fetched_at=time(), **next(identities))))
+
+    ledger, transport = _tracked_transport(sample, refresh)
+    dispatch(transport)
+    with pytest.raises(JournalConflictError, match="Quota account changed"):
+        transport.settle("SETTLED_REJECTED")
+    first, last = ledger.records()
+    assert first["quota_account_id"] == "A" and last["post_quota_account_id"] == change.get("account_id")
+    assert last["total_provider_tokens"] == 6500 and last["protocol_error"]
+    with pytest.raises(JournalConflictError, match="protocol violation"):
+        dispatch(transport, "H_10")
+    assert sample.count() == 1
+
+
+def test_fractional_quota_ceiling_stops_next_dispatch(sample):
+    path = sample.directory / "quota.json"
+    ledger, transport = sample.transport(quota_cache_path=str(path), max_quota_age_seconds=120,
+                                         max_quota_pct_cap=0.1)
+    snapshot = dict(account="offline", account_id="A", used_pct=15.0, resets_at=QUOTA_RESET, fetched_at=time())
+    path.write_bytes(live._bytes(snapshot))
+    dispatch(transport)
+    path.write_bytes(live._bytes(dict(snapshot, used_pct=15.1, fetched_at=time())))
+    assert transport.settle("SETTLED_REJECTED")["post_quota_used_pct"] == 15.1
+    with pytest.raises(JournalConflictError, match="Quota ceiling"):
+        dispatch(transport, "H_10")
+    assert sample.count() == 1 and len(ledger.records()) == 2
 
 
 def test_quota_integer_range(sample):
@@ -1102,42 +1695,45 @@ def test_next_dispatch_within_limits(sample, resource):
 @pytest.mark.parametrize("router", [False, True])
 def test_quota_rollback_and_reset_block_dispatch(sample, router):
     quota = sample.directory / "quota_cache.json"
+    fetched = time()
 
     def observe(used, reset):
-        snapshot = dict(account="offline", used_pct=used, resets_at=reset)
+        snapshot = dict(account="offline", used_pct=used, resets_at=reset, fetched_at=fetched)
         if router:
-            snapshot = dict(entries=dict(offline=dict(primary_used_pct=used, primary_resets_at=reset)))
+            entry = dict(primary_used_pct=used, primary_resets_at=reset, fetched_at=fetched)
+            snapshot = dict(entries=dict(offline=entry))
         quota.write_text(json.dumps(snapshot))
 
-    observe(15, 1000)
+    observe(15, QUOTA_RESET)
     ledger, transport = sample.transport(quota_cache_path=str(quota))
-    assert live._quota(ledger.grant) == (15, 1000)
+    assert live._quota(ledger.grant) == (15, QUOTA_RESET, fetched, None)
     dispatch(transport)
-    observe(20, 1000)
+    observe(20, QUOTA_RESET)
     transport.settle("SETTLED_REJECTED")
     first, last = ledger.records()
     assert first["quota_used_pct"] == 15 and last["post_quota_used_pct"] == 20
-    assert first["quota_resets_at"] == last["post_quota_resets_at"] == 1000
-    for used, reset in ((15, 1000), (15, 2000), (20, 1000)):
+    assert first["quota_resets_at"] == last["post_quota_resets_at"] == QUOTA_RESET
+    for used, reset in ((15, QUOTA_RESET), (15, QUOTA_RESET + 1), (20, QUOTA_RESET)):
         observe(used, reset)
         with pytest.raises(JournalConflictError, match="Quota ceiling"):
             dispatch(transport, "H_10")
     assert sample.count() == 1 and len(ledger.records()) == 2
 
 
-@pytest.mark.parametrize("post,reset", [(16, 1000), (18, 2000), (18, None)])
+@pytest.mark.parametrize("post,reset", [(16, QUOTA_RESET), (18, QUOTA_RESET + 1), (18, None)])
 def test_post_quota_continuity_retains_debit(sample, post, reset):
     quota = sample.directory / "quota.json"
+    fetched = time()
 
-    def observe(used, window=1000):
-        quota.write_text(json.dumps(dict(account="offline", used_pct=used, resets_at=window)))
+    def observe(used, window=QUOTA_RESET):
+        quota.write_text(json.dumps(dict(account="offline", used_pct=used, resets_at=window, fetched_at=fetched)))
 
     observe(15)
     ledger, transport = sample.transport(quota_cache_path=str(quota))
     dispatch(transport)
     observe(16)
     transport.settle("SETTLED_REJECTED")
-    observe(17, 2000)
+    observe(17, QUOTA_RESET + 1)
     with pytest.raises(JournalConflictError, match="window change"):
         dispatch(transport, "H_10")
     observe(17)
@@ -1190,7 +1786,7 @@ def test_settlement_breach_preserves_debit(sample, monkeypatch, resource):
     quota = sample.directory / "quota.json"
     quota.write_text(json.dumps(dict(account="offline", used_pct=12)))
     ledger, transport = sample.transport(quota_cache_path=str(quota), live_provider_token_cap=6500, max_usd_cap=0.39)
-    usage = dict(input_tokens=0, output_tokens=6501) if resource == "USD" else USAGE
+    usage = dict(input_tokens=1, output_tokens=6500) if resource == "USD" else USAGE
     monkeypatch.setattr(live, "_execute", lambda *args: (events(usage=usage), 0, False))
     dispatch(transport)
     post = 12 if resource == "USD" else 17.01
@@ -1203,6 +1799,92 @@ def test_settlement_breach_preserves_debit(sample, monkeypatch, resource):
     assert resource + " ceiling" in end["protocol_error"]
     with pytest.raises(JournalConflictError):
         dispatch(transport, "H_10")
+
+
+@pytest.mark.parametrize("copies_written", [1, 2])
+def test_interrupted_mirrored_reservation(sample, monkeypatch, copies_written):
+    ledger, transport = sample.transport()
+    sync = os.fsync
+    writes = 0
+
+    def interrupt(fd):
+        nonlocal writes
+        sync(fd)
+        if os.readlink(f"/proc/self/fd/{fd}") in (str(ledger.primary), str(ledger.mirror)):
+            writes += 1
+            if writes == copies_written:
+                raise KeyboardInterrupt("during mirrored reservation")
+
+    monkeypatch.setattr(os, "fsync", interrupt)
+    with pytest.raises(KeyboardInterrupt, match="during mirrored reservation"):
+        dispatch(transport)
+    assert not ledger._active_tokens and not ledger._bound_measurements
+    reopened = live.MirroredLiveDispatchLedger(ledger.directory, ledger.grant)
+    outstanding, = reopened.unresolved()
+    assert outstanding["settlement_status"] == "DISPATCHED"
+    assert ledger.primary.read_bytes() == ledger.mirror.read_bytes()
+    with pytest.raises(JournalConflictError, match="UNRESOLVED"):
+        dispatch(live.M2BLiveTransport(ledger.grant, reopened), "H_10")
+    assert sample.count() == 0
+
+
+@pytest.mark.parametrize("copies_written", [1, 2])
+def test_interrupted_mirrored_settlement(sample, monkeypatch, copies_written):
+    ledger, transport = sample.transport()
+    dispatch(transport)
+    reserved = ledger.primary.read_bytes()
+    sync = os.fsync
+    writes = 0
+
+    def interrupt(fd):
+        nonlocal writes
+        sync(fd)
+        writes += 1
+        if writes == copies_written:
+            raise KeyboardInterrupt("during mirrored settlement")
+
+    monkeypatch.setattr(os, "fsync", interrupt)
+    with pytest.raises(KeyboardInterrupt, match="during mirrored settlement"):
+        transport.settle("SETTLED_REJECTED")
+    assert not ledger._active_tokens and transport.pending is transport._settlement_token is None
+    reopened = live.MirroredLiveDispatchLedger(ledger.directory, ledger.grant)
+    assert ledger.primary.read_bytes() == ledger.mirror.read_bytes()
+    if copies_written == 1:
+        assert ledger.primary.read_bytes() == reserved and transport.receipt is None
+        assert reopened.unresolved() == ledger.records()
+    else:
+        first, last = reopened.records()
+        assert transport.receipt == {**first, **last} and not reopened.unresolved()
+        assert last["provider_usage"] == USAGE
+
+
+@pytest.mark.parametrize("stop", ["ceiling", "interruption"])
+def test_terminal_debit_consumes_handle_once(sample, monkeypatch, stop):
+    ledger, transport = sample.transport(live_provider_token_cap=4096 if stop == "ceiling" else 32768)
+    dispatch(transport)
+    eid, details = transport.pending
+    token = transport._settlement_token
+    append = ledger._append
+
+    def interrupt_after_debit(rows, settlement):
+        append(rows, settlement)
+        raise KeyboardInterrupt("after debit")
+
+    if stop == "interruption":
+        monkeypatch.setattr(ledger, "_append", interrupt_after_debit)
+    error = KeyboardInterrupt if stop == "interruption" else JournalConflictError
+    with pytest.raises(error, match="after debit|Provider token ceiling"):
+        transport.settle("SETTLED_REJECTED")
+    started, settled = ledger.records()
+    assert transport.receipt == {**started, **settled} and settled["total_provider_tokens"] == 6500
+    assert not ledger._active_tokens and transport.pending is transport._settlement_token is None
+    with pytest.raises(JournalConflictError, match="No measured dispatch"):
+        transport.settle("SETTLED_REJECTED")
+    for target in (ledger, live.MirroredLiveDispatchLedger(ledger.directory, ledger.grant)):
+        with pytest.raises(JournalConflictError, match="one outstanding attempt"):
+            target.finish(eid, "SETTLED_REJECTED", details, settlement_token=token)
+        assert target.records() == [started, settled] and not target.unresolved()
+        assert target.primary.read_bytes() == target.mirror.read_bytes()
 
 
 @pytest.mark.parametrize("cap", [0.24576, 1.0])
@@ -1228,7 +1910,7 @@ def test_cell_preserves_original_overrun_receipt(sample, mode, status):
     start, end = ledger.records()
     assert end["settlement_status"] == status and end["total_provider_tokens"] == 6500
     assert transport.receipt == {**start, **end} and transport.pending is None
-    assert not ledger._active_tokens and ledger._latest_token is transport._settlement_token is None
+    assert not ledger._active_tokens and transport.pending is transport._settlement_token is None
     assert sample.count() == 1 and not ledger.unresolved()
 
 
@@ -1274,23 +1956,47 @@ def _smoke_with_slow_coarse_phase(grant, directory):
 
 
 def _remaining_with_timed_f3(grant, directory):
-    """Reproduce the F3 dispatch interval without depending on host load."""
+    """Fix dispatch intervals for the F3–F8 timing probes independently of host load."""
     from hegel_machine.cognition import m14_tx_manager
 
     monotonic, execute, verifier = live.monotonic, live._execute, live._verifier
     begin = live.MirroredLiveDispatchLedger.begin
-    now, resumed = monotonic(), None
+    public_phase, settle = live.engine._public_phase, live.M2BLiveTransport.settle
+    # Each Report 127 interval spans BLIND -> FORMAL -> ENUM -> F_00 -> H_10.
+    previous = {M2B_FAMILY_IDS[i] for i in (2, 3, 6)}
+    following = {M2B_FAMILY_IDS[i] for i in (3, 4, 7)}
+    now, resumed, combined = monotonic(), None, False
     durations = {("F_00", "coarse"): 2.0, ("F_00", "evaluate"): 1.604587,
                  ("H_10", "evaluate"): 1.350705, ("F_01", "coarse"): 3.312037}
 
     def clock():
         return now if resumed is None else now + (monotonic() - resumed)
 
-    def timed_begin(ledger, fid, side, arm, *args, **kwargs):
+    def timed_phase(manager, event, *args, **kwargs):
         nonlocal now
+        result = public_phase(manager, event, *args, **kwargs)
+        if combined and event == "coarse":
+            now += 0.050  # F_00 setup between the coarse and final transactions
+        return result
+
+    def timed_settle(transport, status):
+        nonlocal now
+        receipt = settle(transport, status)
+        if receipt["family_id"] in previous and receipt["arm"] == FORMAL:
+            now += 0.050  # FORMAL cleanup, after its evaluation
+        return receipt
+
+    def timed_begin(ledger, fid, side, arm, *args, **kwargs):
+        nonlocal now, resumed, combined
         if fid == M2B_FAMILY_IDS[2] and arm == "F_00":
             # Setup precedes the ledger write and must never consume H_10's interval.
             now += 4.0
+        if fid in previous and arm == BLIND:
+            now, resumed, combined = clock(), None, True
+        if fid in following and arm == "H_10":
+            resumed, combined = monotonic(), False
+        if fid == M2B_FAMILY_IDS[5] and arm == FORMAL:
+            now, resumed = clock(), None
         return begin(ledger, fid, side, arm, *args, **kwargs)
 
     def timed_execute(*args):
@@ -1305,9 +2011,28 @@ def _remaining_with_timed_f3(grant, directory):
         with verifier() as request:
             def timed_request(op, **args):
                 nonlocal now, resumed
-                if args.get("fid") == M2B_FAMILY_IDS[2] and resumed is None:
+                if op == "enumerate" and resumed is None and args["fid"] != M2B_FAMILY_IDS[2]:
+                    row = request(op, **args)
+                    # Keep the worker's measured phases and fix setup at 100 ms.
+                    row["wall_seconds"] = (_journal_wall(row, "enumerate")
+                                           + row["private_audit"]["evaluator_wall_seconds"] + 0.100)
+                    # Preserve the original allowances in Reports 127 and 120.
+                    gap = (4.035400000 - 3.841183552 - 0.005288320) if combined else (6.760615 - 6.525404)
+                    now += row["wall_seconds"] + gap
+                    return row
+                if combined:
+                    if op in ("coarse", "evaluate"):
+                        now += 1.0
+                elif args.get("fid") == M2B_FAMILY_IDS[2] and resumed is None:
                     now += durations.get((args.get("arm"), op), 0.0)
                     if op == "evaluate" and args["arm"] == "F_01":
+                        resumed = monotonic()
+                elif args.get("fid") == M2B_FAMILY_IDS[5] and op == "evaluate" and args["arm"] == FORMAL:
+                    now += 1.0
+                elif args.get("fid") == M2B_FAMILY_IDS[6] and resumed is None:
+                    if op == "coarse":
+                        now += 2.0
+                    if op == "evaluate":
                         resumed = monotonic()
                 return request(op, **args)
 
@@ -1316,6 +2041,8 @@ def _remaining_with_timed_f3(grant, directory):
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(live, "monotonic", clock)
         patch.setattr(m14_tx_manager, "monotonic", clock)
+        patch.setattr(live.engine, "_public_phase", timed_phase)
+        patch.setattr(live.M2BLiveTransport, "settle", timed_settle)
         patch.setattr(live.MirroredLiveDispatchLedger, "begin", timed_begin)
         patch.setattr(live, "_execute", timed_execute)
         patch.setattr(live, "_verifier", timed_verifier)
@@ -1326,14 +2053,15 @@ def _remaining_with_timed_f3(grant, directory):
 def stages(tmp_path_factory):
     sample = LocalRun(tmp_path_factory.mktemp("stages"))
     sample.configure("campaign")
-    first = sample.validate(sample.write(per_call_timeout_seconds=120.0, live_provider_token_cap=131072))
+    settings = dict(per_call_timeout_seconds=120.0, live_provider_token_cap=131072)
+    first = sample.validate(sample.write(**settings))
     before = dispatch_snapshot()
     smoke_dir = sample.directory / SMOKE
     smoke = _smoke_with_slow_coarse_phase(first, smoke_dir)
     assert sample.count() == 10 and smoke["summary"]["pause_gate_passed"] is True
     gate = smoke_dir / "evidence_manifest.json"
     assert live.read_live_archive(smoke_dir) == smoke
-    approval = dict(smoke_pause_audit_path=str(gate), smoke_pause_audit_sha256=file_hash(gate))
+    approval = dict(smoke_pause_audit_path=str(gate), smoke_pause_audit_sha256=file_hash(gate), **settings)
     with pytest.raises(ValueError):
         sample.validate(sample.write(REMAINING, **dict(approval, smoke_pause_audit_sha256="0" * 64)))
     with pytest.raises(ValueError):
@@ -1367,16 +2095,177 @@ def _refresh_receipts(campaign):
 
 def _synthetic_smoke(stages, **terms):
     """Create a separately pinned simulation to exercise settlement checks with different caps."""
-    campaign = deepcopy(stages[0]["campaign"])
-    limits = campaign["limits"][SMOKE]
+    return _stage_with_terms(stages[0], **terms)
+
+
+def _stage_with_terms(archive, **terms):
+    campaign = deepcopy(archive["campaign"])
+    limits = campaign["limits"][campaign["stage"]]
     obj = dict(json.loads(limits["grant_raw"]), **terms)
     limits["grant_raw"] = json.dumps(obj)
     limits["grant_sha256"] = sha256(limits["grant_raw"].encode()).hexdigest()
     limits.update({k: obj[k] for k in live._GRANT_LIMITS})
+    campaign.update({k: obj.get(k) for k in live._CALL_PINS})
     for start in campaign["ledger"][::2]:
         start["run_id"] = limits["grant_sha256"]
     _refresh_receipts(campaign)
     return campaign
+
+
+def _supply_quota_readings(campaign, prior=None):
+    """Use the archived observation times to simulate an unchanged account percentage."""
+    stage = campaign["stage"]
+    limits = campaign["limits"][stage]
+    if prior is not None:
+        limits.update(prior_quota=15, prior_quota_latest=15, prior_quota_resets_at=QUOTA_RESET,
+                      prior_quota_account_id=prior["ledger"][-1]["post_quota_account_id"],
+                      prior_quota_fetched_at=prior["ledger"][-1]["post_quota_fetched_at"])
+    for first, last in zip(campaign["ledger"][::2], campaign["ledger"][1::2], strict=True):
+        first.update(quota_used_pct=15, quota_resets_at=QUOTA_RESET, quota_account_id="A",
+                     quota_fetched_at=datetime.fromisoformat(first["started_utc"]).timestamp())
+        last.update(post_quota_used_pct=15, post_quota_resets_at=QUOTA_RESET, post_quota_account_id="A",
+                    post_quota_fetched_at=datetime.fromisoformat(last["finished_utc"]).timestamp())
+    _refresh_receipts(campaign)
+
+
+@pytest.mark.parametrize("change", [
+    dict(per_call_timeout_seconds=119.0), dict(live_provider_token_cap=32768),
+    dict(max_quota_age_seconds=120.0, quota_cache_path="/tmp/observations.json"),
+])
+def test_continuation_requires_identical_call_settings(stages, tmp_path, change):
+    smoke, remaining, sample = stages
+    limits = remaining["campaign"]["limits"][REMAINING]
+    path = tmp_path / "remaining-grant.json"
+    path.write_text(json.dumps(dict(json.loads(limits["grant_raw"]), **change)))
+    with pytest.raises(ValueError, match="unchanged, verified smoke"):
+        sample.validate(path)
+    revised = _stage_with_terms(remaining, **change)
+    combined = dict(smoke["campaign"], stage=live._FULL,
+                    rows=smoke["campaign"]["rows"] + revised["rows"],
+                    ledger=smoke["campaign"]["ledger"] + revised["ledger"],
+                    limits={**smoke["campaign"]["limits"], **revised["limits"]},
+                    audits={**smoke["campaign"]["audits"], **revised["audits"]},
+                    wire_audits={**smoke["campaign"]["wire_audits"], **revised["wire_audits"]})
+    with pytest.raises(ValueError, match="differs from approved grant"):
+        live._summarize(combined, live._FULL)
+
+
+def test_merge_compares_independently_validated_timeouts(stages):
+    smoke, remaining, _ = stages
+    revised = _stage_with_terms(remaining, per_call_timeout_seconds=119.0)
+    for first in revised["ledger"][::2]:
+        first["timeout_seconds"] = 119.0
+    _refresh_receipts(revised)
+    summary = live._summarize(revised, REMAINING)
+    with pytest.raises(ValueError, match="Stage mismatch"):
+        live.merge_smoke_and_remaining_campaigns(smoke, live._archive(revised, summary))
+
+
+def test_independent_stage_spending_limits(stages, tmp_path):
+    smoke, remaining, sample = stages
+    revised = _stage_with_terms(remaining, max_usd_cap=900, max_quota_pct_cap=4.5)
+    path = tmp_path / "remaining-grant.json"
+    path.write_text(revised["limits"][REMAINING]["grant_raw"])
+    assert sample.validate(path).max_quota_pct_cap == 4.5
+    archive = live._archive(revised, live._summarize(revised, REMAINING))
+    merged = live.merge_smoke_and_remaining_campaigns(smoke, archive)
+    assert merged["limits"][REMAINING]["max_usd_cap"] == 900
+
+
+@pytest.mark.parametrize("stage", [SMOKE, REMAINING])
+@pytest.mark.parametrize("case", ["missing_pre", "missing_post", "stale_pre", "stale_post", "future",
+                                  "reversed", "rollback", "no_reset", "changed_reset", "postflight_error",
+                                  "expired_pre", "expired_post", "changed_id", "changed_post_id", "missing_id"])
+def test_quota_freshness_replay_across_stages(stages, stage, case):
+    terms = dict(max_quota_age_seconds=120.0, quota_cache_path="/tmp/observations.json")
+    smoke, remaining = [_stage_with_terms(archive, **terms) for archive in stages[:2]]
+    _supply_quota_readings(smoke)
+    _supply_quota_readings(remaining, smoke)
+    combined = dict(smoke, stage=live._FULL, ledger=smoke["ledger"] + remaining["ledger"],
+                    limits={**smoke["limits"], **remaining["limits"]})
+    assert len(live._replay_ledger(combined, (SMOKE, REMAINING))) == 40
+    campaign = smoke if stage == SMOKE else remaining
+    # For continuation, compare the first new observation directly with the inspected smoke tail.
+    previous, first, last = combined["ledger"][1:4] if stage == SMOKE else combined["ledger"][19:22]
+    if case == "missing_pre":
+        first.pop("quota_fetched_at")
+    elif case == "missing_post":
+        last["post_quota_fetched_at"] = None
+    elif case == "stale_pre":
+        first["quota_fetched_at"] -= 121
+    elif case == "stale_post":
+        last["post_quota_fetched_at"] -= 121
+    elif case == "future":
+        last["post_quota_fetched_at"] += 6
+    elif case == "reversed":
+        last["post_quota_fetched_at"] = first["quota_fetched_at"] - 1
+    elif case == "rollback":
+        first["quota_fetched_at"] = previous["post_quota_fetched_at"] - 1
+    elif case == "no_reset":
+        last["post_quota_resets_at"] = None
+    elif case == "changed_reset":
+        first["quota_resets_at"] += 1
+    elif case == "expired_pre":
+        first["quota_resets_at"] = first["quota_fetched_at"]
+    elif case == "expired_post":
+        last["post_quota_resets_at"] = last["post_quota_fetched_at"] - 1
+    elif case == "changed_id":
+        first["quota_account_id"] = "B"
+    elif case == "changed_post_id":
+        last["post_quota_account_id"] = "B"
+    elif case == "missing_id":
+        last.pop("post_quota_account_id")
+    else:
+        last.update(post_quota_used_pct=None, post_quota_resets_at=None, post_quota_fetched_at=None,
+                    protocol_error="Missing or stale post-settlement quota")
+    _refresh_receipts(campaign)
+    with pytest.raises(ValueError, match="quota"):
+        live._replay_ledger(combined, (SMOKE, REMAINING))
+
+
+@pytest.mark.parametrize("case", ["account_change", "expired", "equal", "iso_expired", "fractional_cap",
+                                  "cached_pre", "cached_post"])
+def test_quota_smoke_replay_and_continuation(stages, tmp_path, case):
+    smoke = _synthetic_smoke(stages, max_quota_age_seconds=120, quota_cache_path=str(tmp_path / "quota.json"),
+                             max_quota_pct_cap=0.1)
+    _supply_quota_readings(smoke)
+    ledger = smoke["ledger"]
+    stamp = ledger[0]["quota_fetched_at"]
+    first_finish = ledger[1]["post_quota_fetched_at"]
+    for first, last in zip(ledger[::2], ledger[1::2], strict=True):
+        if case == "account_change":
+            if first["family_id"] == F2:
+                first["quota_account_id"] = last["post_quota_account_id"] = "B"
+        elif case == "fractional_cap":
+            first["quota_used_pct"] = 15.0 if first is ledger[0] else 15.1
+            last["post_quota_used_pct"] = 15.1
+        elif case in ("cached_pre", "cached_post"):
+            # The cached window was open at fetch but expired by the first start or finish.
+            first["quota_fetched_at"] = last["post_quota_fetched_at"] = stamp - 0.2
+            reset = stamp - 0.1 if case == "cached_pre" else first_finish
+            first["quota_resets_at"] = last["post_quota_resets_at"] = reset
+        else:
+            reset = stamp if case == "equal" else stamp - 1
+            if case == "iso_expired":
+                reset = datetime.fromtimestamp(reset, timezone.utc).isoformat()
+            first["quota_resets_at"] = last["post_quota_resets_at"] = reset
+    _refresh_receipts(smoke)
+    with pytest.raises(ValueError, match="Expired quota reset window" if case.startswith("cached") else "quota"):
+        live._replay_ledger(smoke, (SMOKE,))
+    assert live.summarize_m2b_live_campaign(smoke, stage=SMOKE)["pause_gate_passed"] is False
+    # Even a newly pinned manifest claiming the original pass must be rechecked.
+    directory = tmp_path / SMOKE
+    archive = live.write_live_archive(directory, smoke, stages[0]["summary"])
+    with pytest.raises(ValueError, match="Smoke inspection failed"):
+        live.read_live_archive(directory)
+    terms = json.loads(stages[1]["campaign"]["limits"][REMAINING]["grant_raw"])
+    terms.update(max_quota_age_seconds=120, quota_cache_path=str(tmp_path / "quota.json"),
+                 smoke_pause_audit_path=str(directory / live._MANIFEST),
+                 smoke_pause_audit_sha256=archive["manifest_sha256"])
+    path = tmp_path / "continuation.json"
+    path.write_text(json.dumps(terms))
+    with pytest.raises(ValueError, match="Smoke inspection failed"):
+        stages[2].validate(path)
 
 
 def test_replay_requires_full_reserve(stages):
@@ -1386,7 +2275,8 @@ def test_replay_requires_full_reserve(stages):
     assert live.summarize_m2b_live_campaign(campaign, stage=SMOKE)["pause_gate_passed"] is False
 
 
-@pytest.mark.parametrize("field", ["prior_usd", "prior_quota", "prior_quota_latest", "prior_quota_resets_at"])
+@pytest.mark.parametrize("field", ["prior_usd", "prior_quota", "prior_quota_latest",
+                                   "prior_quota_resets_at", "prior_quota_fetched_at", "prior_quota_account_id"])
 def test_replay_uses_measured_smoke_carryover(stages, field):
     smoke, remaining, _ = stages
     first, last = smoke["campaign"], remaining["campaign"]
@@ -1404,7 +2294,7 @@ def test_final_usd_overrun_fails_pause(stages):
     last = campaign["ledger"][-1]
     raw = base64.b64decode(last["raw_jsonl"])
     records = [json.loads(line) for line in raw.splitlines()]
-    records[-1]["usage"] = dict(input_tokens=0, output_tokens=131080)
+    records[-1]["usage"] = dict(input_tokens=6, output_tokens=131079)
     raw = b"".join(json.dumps(r).encode() + b"\n" for r in records)
     details, failure = live._measurement(raw, base64.b64decode(last["raw_output"]), 0, False, False, set())
     assert failure is None and details["estimated_usd"] == 7.8648
@@ -1435,18 +2325,19 @@ def test_post_quota_replay(stages, post):
 def test_quota_window_replay_and_pause(stages, change):
     campaign = _synthetic_smoke(stages, quota_cache_path="/tmp/observations.json")
     ledger = campaign["ledger"]
+    fetched = datetime.fromisoformat(ledger[0]["started_utc"]).timestamp()
     for first, last in zip(ledger[::2], ledger[1::2], strict=True):
-        first.update(quota_used_pct=15, quota_resets_at=1000)
-        last.update(post_quota_used_pct=15, post_quota_resets_at=1000)
+        first.update(quota_used_pct=15, quota_resets_at=QUOTA_RESET, quota_fetched_at=fetched)
+        last.update(post_quota_used_pct=15, post_quota_resets_at=QUOTA_RESET, post_quota_fetched_at=fetched)
     _refresh_receipts(campaign)
     assert live.summarize_m2b_live_campaign(campaign, stage=SMOKE)["pause_gate_passed"] is True
     if change == "rollback":
         for last in ledger[1::2]:
             last["post_quota_used_pct"] = 20
     elif change == "pre_reset":
-        ledger[2]["quota_resets_at"] = 2000
+        ledger[2]["quota_resets_at"] = QUOTA_RESET + 1
     else:
-        ledger[3]["post_quota_resets_at"] = None if change == "missing_reset" else 2000
+        ledger[3]["post_quota_resets_at"] = None if change == "missing_reset" else QUOTA_RESET + 1
     _refresh_receipts(campaign)
     with pytest.raises(ValueError, match="quota"):
         live._replay_ledger(campaign, (SMOKE,))
@@ -1458,10 +2349,8 @@ def test_quota_continuity_across_smoke_pause(stages, tmp_path):
 
     _, remaining, sample = stages
     quota = tmp_path / "quota.json"
-    smoke = _synthetic_smoke(stages, quota_cache_path=str(quota))
-    for first, last in zip(smoke["ledger"][::2], smoke["ledger"][1::2], strict=True):
-        first.update(quota_used_pct=15, quota_resets_at=1000)
-        last.update(post_quota_used_pct=15, post_quota_resets_at=1000)
+    smoke = _synthetic_smoke(stages, quota_cache_path=str(quota), max_quota_age_seconds=120.0)
+    _supply_quota_readings(smoke)
     smoke["ledger"][-1]["post_quota_used_pct"] = 18
     _refresh_receipts(smoke)
     directory = tmp_path / SMOKE
@@ -1472,33 +2361,45 @@ def test_quota_continuity_across_smoke_pause(stages, tmp_path):
             b"".join(live._bytes(r) + b"\n" for r in smoke["ledger"]))
     gate = live.write_live_archive(directory, smoke, live.summarize_m2b_live_campaign(smoke, stage=SMOKE))
     campaign = deepcopy(remaining["campaign"])
+    campaign["max_quota_age_seconds"] = 120.0
+    _supply_quota_readings(campaign, smoke)
     limits = campaign["limits"][REMAINING]
     terms = dict(json.loads(limits["grant_raw"]), quota_cache_path=str(quota),
+                 max_quota_age_seconds=120.0,
                  smoke_pause_audit_path=str(directory / live._MANIFEST),
                  smoke_pause_audit_sha256=gate["manifest_sha256"])
     path = tmp_path / "continuation.json"
     path.write_text(json.dumps(terms))
-    quota.write_text(json.dumps(dict(account="offline", used_pct=18, resets_at=1000)))
+    snapshot = dict(account="offline", account_id="A", used_pct=18, resets_at=QUOTA_RESET, fetched_at=time())
+    quota.write_bytes(live._bytes(dict(snapshot, account_id="B")))
+    with pytest.raises(ValueError, match="Changed quota account after smoke"):
+        sample.validate(path)
+    quota.write_bytes(live._bytes(snapshot))
     grant = sample.validate(path)
-    assert (grant.prior_quota, grant.prior_quota_latest, grant.prior_quota_resets_at) == (15, 18, 1000)
+    assert grant.prior_quota_fetched_at == smoke["ledger"][-1]["post_quota_fetched_at"]
+    assert grant.prior_quota_account_id == "A"
+    assert (grant.prior_quota, grant.prior_quota_latest, grant.prior_quota_resets_at) == (15, 18, QUOTA_RESET)
     ledger = live.MirroredLiveDispatchLedger(tmp_path / "ledger", grant)
     limits.update(grant_raw=grant.grant_raw, grant_sha256=grant.grant_sha256,
                   smoke_pause_audit_sha256=gate["manifest_sha256"], prior_quota=15,
-                  prior_quota_latest=18, prior_quota_resets_at=1000)
+                  prior_quota_latest=18, prior_quota_resets_at=QUOTA_RESET)
     for first, last in zip(campaign["ledger"][::2], campaign["ledger"][1::2], strict=True):
-        first.update(run_id=grant.grant_sha256, quota_used_pct=18, quota_resets_at=1000)
-        last.update(post_quota_used_pct=18, post_quota_resets_at=1000)
+        first.update(run_id=grant.grant_sha256, quota_used_pct=18)
+        last.update(post_quota_used_pct=18)
     _refresh_receipts(campaign)
     combined = dict(smoke, stage=live._FULL, ledger=smoke["ledger"] + campaign["ledger"],
                     limits={**smoke["limits"], **campaign["limits"]})
     assert len(live._replay_ledger(combined, (SMOKE, REMAINING))) == 40
-    limits["prior_quota_resets_at"] = 1000.0
+    limits["prior_quota_resets_at"] = float(QUOTA_RESET)
     with pytest.raises(ValueError, match="Incorrect smoke spending or quota carryover"):
         live._replay_ledger(combined, (SMOKE, REMAINING))
-    limits["prior_quota_resets_at"] = 1000
-    for used, window in ((17, 1000), (18, 2000)):
-        quota.write_text(json.dumps(dict(account="offline", used_pct=used, resets_at=window)))
-        start = campaign["ledger"][0]
+    limits["prior_quota_resets_at"] = QUOTA_RESET
+    start = campaign["ledger"][0]
+    quota.write_bytes(live._bytes(dict(snapshot, account_id="B")))
+    with pytest.raises(JournalConflictError, match="Quota account changed"):
+        ledger.begin(start["family_id"], start["orientation"], start["arm"], b"prompt", b"schema")
+    for used, window in ((17, QUOTA_RESET), (18, QUOTA_RESET + 1)):
+        quota.write_bytes(live._bytes(dict(snapshot, used_pct=used, resets_at=window)))
         with pytest.raises(JournalConflictError, match="Quota ceiling"):
             ledger.begin(start["family_id"], start["orientation"], start["arm"], b"prompt", b"schema")
         start.update(quota_used_pct=used, quota_resets_at=window)
@@ -1591,8 +2492,8 @@ def test_replay_compares_every_grant_term(stages, key):
 def test_substituted_smoke_manifest(stages):
     smoke, remaining, _ = stages
     revised = deepcopy(smoke["campaign"])
-    # Keep this substitution inside the elapsed-time tolerance to isolate the manifest pin.
-    next(row for row in revised["rows"] if row["family_id"] == F2)["wall_seconds"] += 1
+    # The leading enumerator has no preceding dispatch, isolating the manifest pin.
+    next(row for row in revised["rows"] if row["family_id"] == F1 and row["arm"] == ENUM)["wall_seconds"] += 1
     summary = live.summarize_m2b_live_campaign(revised, stage=SMOKE)
     assert summary["pause_gate_passed"] is True
     assert summary["wall_seconds"] == pytest.approx(smoke["summary"]["wall_seconds"] + 1)
@@ -1626,18 +2527,45 @@ def _physical_hashes(directory):
             for p in (directory / name).rglob("*") if p.is_file()}
 
 
-@pytest.mark.parametrize("increase", [1.9, 5, 12, 50, 10_000])
-def test_inflated_remaining_wall_time_rejected_with_original_pins(stages, tmp_path, increase):
+def _check_wall_time_archive_and_pinned_merge(stages, tmp_path, campaign):
     from math import fsum
     from shutil import copytree
 
     smoke, remaining, sample = stages
+    stage = campaign["stage"]
+    original = smoke if stage == SMOKE else remaining
+    assert campaign["ledger"] == original["campaign"]["ledger"]
+    assert campaign["limits"] == original["campaign"]["limits"]
+    directory = tmp_path / stage
+    originals = _physical_hashes(sample.directory / stage)
+    assert originals and (stage == SMOKE or len(originals) == 350)
+    for name in ("transport", "journals"):
+        copytree(sample.directory / stage / name, directory / name)
+    summary = dict(original["summary"], wall_seconds=fsum(r["wall_seconds"] for r in campaign["rows"]))
+    live.write_live_archive(directory, campaign, summary)
+    assert _physical_hashes(directory) == originals
+    reason = "Smoke inspection failed" if stage == SMOKE else "Incomplete campaign evidence"
+    with pytest.raises(ValueError, match=reason):
+        live.read_live_archive(directory)
+    output = tmp_path / "merged"
+    result = subprocess.run(
+        [sys.executable, CLI, "--mode", "merge-and-summarize",
+         "--smoke-dir", directory if stage == SMOKE else sample.directory / SMOKE,
+         "--remaining-dir", directory if stage == REMAINING else sample.directory / REMAINING,
+         "--output-dir", output, "--expected-smoke-sha256", smoke["manifest_sha256"],
+         "--expected-remaining-grant-sha256", remaining["campaign"]["limits"][REMAINING]["grant_sha256"]],
+        cwd=ROOT, text=True, capture_output=True, timeout=120)
+    assert result.returncode == 1 and reason in result.stderr and not output.exists()
+    assert _physical_hashes(directory) == originals
+
+
+@pytest.mark.parametrize("increase", [1.9, 5, 12, 50, 10_000])
+def test_inflated_remaining_wall_time_rejected_with_original_pins(stages, tmp_path, increase):
+    smoke, remaining, _ = stages
     campaign = deepcopy(remaining["campaign"])
     family = {r["arm"]: r for r in campaign["rows"] if r["family_id"] == M2B_FAMILY_IDS[2]}
     row = family["H_10"]
     row["wall_seconds"] += increase
-    assert campaign["ledger"] == remaining["campaign"]["ledger"]
-    assert campaign["limits"] == remaining["campaign"]["limits"]
     if increase == 1.9:
         # This passes the row's overhead check and the unadjusted physical bound.
         live._validate_row(row, row["provider_receipts"][0], campaign["limits"][REMAINING]["live_provider_token_cap"])
@@ -1650,29 +2578,100 @@ def test_inflated_remaining_wall_time_rejected_with_original_pins(stages, tmp_pa
         assert row["wall_seconds"] <= span
         assert row["wall_seconds"] - (span - coarse) == pytest.approx(0.295413)
         assert span - coarse - post == pytest.approx(1.380705)
-    with pytest.raises(ValueError, match="adjacent dispatch interval" if increase == 1.9 else "wall time"):
+    with pytest.raises(ValueError, match="Combined sequential reported durations" if increase == 1.9 else "wall time"):
         live._summarize(campaign, REMAINING)
     merged = live.merge_smoke_and_remaining_campaigns(smoke, remaining)
     merged["rows"] = smoke["campaign"]["rows"] + campaign["rows"]
     with pytest.raises(ValueError):
         live.summarize_m2b_live_campaign(merged)
-    directory = tmp_path / REMAINING
-    originals = _physical_hashes(sample.directory / REMAINING)
-    assert len(originals) == 350
-    for name in ("transport", "journals"):
-        copytree(sample.directory / REMAINING / name, directory / name)
-    summary = dict(remaining["summary"], wall_seconds=fsum(r["wall_seconds"] for r in campaign["rows"]))
-    live.write_live_archive(directory, campaign, summary)
-    assert _physical_hashes(directory) == originals
-    output = tmp_path / "merged"
-    result = subprocess.run(
-        [sys.executable, CLI, "--mode", "merge-and-summarize", "--smoke-dir", sample.directory / SMOKE,
-         "--remaining-dir", directory, "--output-dir", output,
-         "--expected-smoke-sha256", smoke["manifest_sha256"],
-         "--expected-remaining-grant-sha256", remaining["campaign"]["limits"][REMAINING]["grant_sha256"]],
-        cwd=ROOT, text=True, capture_output=True, timeout=120)
-    assert result.returncode == 1 and "Incomplete campaign evidence" in result.stderr and not output.exists()
-    assert _physical_hashes(directory) == originals
+    _check_wall_time_archive_and_pinned_merge(stages, tmp_path, campaign)
+
+
+def _enumeration_interval(campaign, fid):
+    rows = {(r["family_id"], r["arm"]): r for r in campaign["rows"]}
+    prior = rows[M2B_FAMILY_IDS[M2B_FAMILY_IDS.index(fid) - 1], FORMAL]
+    following = rows[fid, "F_00"]
+    previous, = prior["provider_receipts"]
+    current, = following["provider_receipts"]
+    span = current["started_monotonic"] - (previous["started_monotonic"] + previous["wall_seconds"])
+    return rows[fid, ENUM], span, prior["private_audit"]["evaluator_wall_seconds"], _journal_wall(following, "coarse")
+
+
+@pytest.mark.parametrize("fid", [F2, *M2B_FAMILY_IDS[3:]])
+def test_reported_enumeration_between_dispatches(stages, tmp_path, fid):
+    smoke, remaining, _ = stages
+    campaign = deepcopy((smoke if fid == F2 else remaining)["campaign"])
+    row, span, post, coarse = _enumeration_interval(campaign, fid)
+    row["wall_seconds"] += 1.879 if fid == M2B_FAMILY_IDS[6] else 1.0
+    # Each edit fits the local two-second allowance, but exceeds the physical interval.
+    live._validate_row(row, None, 4096)
+    excess = post + row["wall_seconds"] + coarse - span
+    assert excess > stats._WALL_TOLERANCE
+    if fid == M2B_FAMILY_IDS[6]:
+        assert excess == pytest.approx(1.643789, rel=0, abs=1e-8)
+    with pytest.raises(ValueError, match="Combined sequential reported durations"):
+        live._summarize(campaign, campaign["stage"])
+    _check_wall_time_archive_and_pinned_merge(stages, tmp_path, campaign)
+
+
+@pytest.mark.parametrize("fid", [M2B_FAMILY_IDS[i] for i in (3, 4, 7)])
+def test_combined_enumeration_overlap(stages, tmp_path, fid):
+    """The three intervening rows fit every shorter interval but overlap in combination."""
+    from math import fsum
+
+    campaign = deepcopy(stages[1]["campaign"])
+    rows = campaign["rows"]
+    k = next(i for i, row in enumerate(rows) if row["family_id"] == fid and row["arm"] == ENUM)
+    left, formal, enum, proof, right = rows[k - 2:k + 3]
+    assert [row["arm"] for row in (left, formal, enum, proof, right)] == [BLIND, FORMAL, ENUM, "F_00", "H_10"]
+    a, b, c, d = (row["provider_receipts"][0] for row in (left, formal, proof, right))
+    a_end = a["started_monotonic"] + a["wall_seconds"]
+    b_end = b["started_monotonic"] + b["wall_seconds"]
+    left_post = left["private_audit"]["evaluator_wall_seconds"]
+    formal_post = formal["private_audit"]["evaluator_wall_seconds"]
+    coarse = _journal_wall(proof, "coarse")
+    span = d["started_monotonic"] - a_end
+    # Change only the enumerator. Reproduce Report 127's 5.288320 ms excess.
+    enum["wall_seconds"] += 4.035400000 - 3.841183552
+    live._validate_row(enum, None, 4096)
+    assert formal_post + enum["wall_seconds"] + coarse <= c["started_monotonic"] - b_end
+    assert left_post + formal["wall_seconds"] + enum["wall_seconds"] + coarse <= c["started_monotonic"] - a_end
+    assert formal_post + enum["wall_seconds"] + proof["wall_seconds"] <= d["started_monotonic"] - b_end
+    combined = fsum(row["wall_seconds"] for row in (formal, enum, proof))
+    assert left_post + combined - span == pytest.approx(0.005288320, rel=0, abs=1e-8)
+    with pytest.raises(ValueError, match="Combined sequential reported durations"):
+        live._summarize(campaign, REMAINING)
+    _check_wall_time_archive_and_pinned_merge(stages, tmp_path, campaign)
+
+
+def test_reported_enumeration_tolerance(stages):
+    campaign = deepcopy(stages[1]["campaign"])
+    row, span, post, coarse = _enumeration_interval(campaign, M2B_FAMILY_IDS[6])
+    assert stats._WALL_TOLERANCE == 1e-6 and post == 1.0 and coarse == 2.0
+    row["wall_seconds"] = span + stats._WALL_TOLERANCE - coarse - post
+    assert post + row["wall_seconds"] + coarse == span + stats._WALL_TOLERANCE
+    live._summarize(campaign, REMAINING)
+    row["wall_seconds"] += 1e-8
+    with pytest.raises(ValueError, match="Combined sequential reported durations"):
+        live._summarize(campaign, REMAINING)
+
+
+def test_merged_archive_rechecks_reported_enumeration(stages, tmp_path):
+    from math import fsum
+
+    smoke, remaining, _ = stages
+    campaign = deepcopy(live.merge_smoke_and_remaining_campaigns(smoke, remaining))
+    summary = live._summarize(campaign, live._FULL)
+    row, *_ = _enumeration_interval(campaign, M2B_FAMILY_IDS[6])
+    row["wall_seconds"] += 1.879
+    summary["wall_seconds"] = fsum(r["wall_seconds"] for r in campaign["rows"])
+    summary["arm_totals"][ENUM]["wall_seconds"] = fsum(
+        r["wall_seconds"] for r in campaign["rows"] if r["arm"] == ENUM)
+    with pytest.raises(ValueError, match="Combined sequential reported durations"):
+        live._summarize(campaign, live._FULL)
+    live.write_live_archive(tmp_path / "merged", campaign, summary)
+    with pytest.raises(ValueError, match="Incomplete campaign evidence"):
+        live.read_live_archive(tmp_path / "merged")
 
 
 @pytest.mark.parametrize("arm", M2B_ARMS)
@@ -1719,8 +2718,10 @@ def test_first_dispatch_bounds_post_coarse_wall_time(stages):
     history = stats._replay_journal(row, live.Resources(**row["family_budget"]))
     elapsed = sum(history.outcomes[phase]["work"]["wall_seconds"] for phase in ("coarse", "final"))
     row["wall_seconds"] = elapsed + live._WALL_OVERHEAD
-    first, end, following = campaign["ledger"][:3]
-    following["started_monotonic"] = first["started_monotonic"] + end["wall_seconds"]
+    first, _, following = campaign["ledger"][:3]
+    # The measured phases still fit to tolerance. The row has used all its setup allowance.
+    following["started_monotonic"] = (first["started_monotonic"] + _journal_wall(row, "final")
+                                     - stats._WALL_TOLERANCE / 2)
     _refresh_receipts(campaign)
     live._validate_row(row, row["provider_receipts"][0], campaign["limits"][REMAINING]["live_provider_token_cap"])
     with pytest.raises(ValueError, match="First row wall time exceeds adjacent dispatch interval"):
@@ -1740,7 +2741,7 @@ def test_wall_time_bounded_by_adjacent_dispatches(stages):
     assert live._summarize(campaign, SMOKE)["pause_gate_passed"] is True
     row["wall_seconds"] += 2 * stats._WALL_TOLERANCE
     live._validate_row(row, row["provider_receipts"][0], campaign["limits"][SMOKE]["live_provider_token_cap"])
-    with pytest.raises(ValueError, match="adjacent dispatch interval"):
+    with pytest.raises(ValueError, match="Combined sequential reported durations"):
         live._summarize(campaign, SMOKE)
 
 
@@ -1748,10 +2749,7 @@ def test_wall_time_bounded_by_adjacent_dispatches(stages):
 def test_dispatch_interval_excludes_enumeration_on_either_side(stages, cell):
     campaign = deepcopy(stages[0]["campaign"])
     rows = {(row["family_id"], row["arm"]): row for row in campaign["rows"]}
-    enum = rows[F2, ENUM]
-    history = stats._replay_journal(enum, live.Resources(**enum["family_budget"]))
-    enum_wall = sum(history.private[event]["evaluator_wall_seconds"] if event in history.private
-                    else outcome["work"]["wall_seconds"] for event, outcome in history.outcomes.items())
+    enum_wall = rows[F2, ENUM]["wall_seconds"]
     # The F2 enumerator follows F1's last live cell and precedes F2's first live cell.
     starts = campaign["ledger"][::2]
     index = next(i for i, start in enumerate(starts) if (start["family_id"], start["arm"]) == cell)
@@ -1772,7 +2770,7 @@ def test_dispatch_interval_excludes_enumeration_on_either_side(stages, cell):
     _refresh_receipts(campaign)
     assert live._summarize(campaign, SMOKE)["pause_gate_passed"] is True
     rows[cell]["wall_seconds"] += 2 * stats._WALL_TOLERANCE
-    with pytest.raises(ValueError, match="adjacent dispatch interval"):
+    with pytest.raises(ValueError, match="Combined sequential reported durations"):
         live._summarize(campaign, SMOKE)
 
 
@@ -1810,7 +2808,7 @@ def test_regenerated_grants_require_host_evidence(stages, tmp_path, monkeypatch)
     assert "Offline simulation with a local stub (experimental_dispatches = 0)." in (
         live.render_m2b_live_markdown_report(summary))
     identity = dict(local_stub=False, pinned_account="reviewed", pinned_cli_bin=live.DEFAULT_LIVE_CLI_BIN,
-                    pinned_cli_sha256=live._CODEX_REAL_LAUNCHER_SHA256)
+                    pinned_cli_sha256=live._CODEX_REAL_LAUNCHER_SHA256, max_quota_age_seconds=120.0)
     records, campaigns = {}, {}
     for source in (smoke, remaining):
         campaign = deepcopy(source["campaign"])
@@ -1823,7 +2821,7 @@ def test_regenerated_grants_require_host_evidence(stages, tmp_path, monkeypatch)
             checks.append(dict(path=str(path), sha256=sha256(records[path]).hexdigest()))
         limits = campaign["limits"][stage]
         grant = dict(json.loads(limits["grant_raw"]), **identity, release_checks=checks,
-                     usd_per_million=live.USD_PER_MILLION)
+                     usd_per_million=live.USD_PER_MILLION, quota_cache_path=str(tmp_path / "quota.json"))
         if stage == REMAINING:
             gate = tmp_path / SMOKE / live._MANIFEST
             grant.update(smoke_pause_audit_path=str(gate), smoke_pause_audit_sha256=file_hash(gate))
@@ -1833,7 +2831,7 @@ def test_regenerated_grants_require_host_evidence(stages, tmp_path, monkeypatch)
         for start in campaign["ledger"][::2]:
             start.update(run_id=limits["grant_sha256"], local_stub=False, pinned_account="reviewed",
                          pinned_cli_sha256=live._CODEX_REAL_LAUNCHER_SHA256)
-        _refresh_receipts(campaign)
+        _supply_quota_readings(campaign, campaigns.get(SMOKE))
         revised = dict(source["summary"], local_stub=False, experimental_dispatches=len(campaign["ledger"]) // 2)
         live.write_live_archive(tmp_path / stage, campaign, revised)
         copytree(sample.directory / stage / "journals", tmp_path / stage / "journals")
@@ -2145,3 +3143,314 @@ def test_launcher_offline_default(sample):
          "--auth-grant", sample.write(), "--output-dir", output],
         cwd=ROOT, text=True, capture_output=True, timeout=30)
     assert result.returncode != 0 and not output.exists() and sample.count() == 0
+
+
+def test_single_shot_provider_settings(tmp_path):
+    argv, _ = live.build_isolated_codex_command(live.DEFAULT_LIVE_CLI_BIN, live._ACCOUNTS / "offline", tmp_path)
+    assert "--unshare-net" not in argv and "--unshare-pid" in argv
+    assert [argv[i + 1] for i, flag in enumerate(argv) if flag == "-c"] == [
+        'model_reasoning_effort="ultra"', "analytics.enabled=false", 'model_provider="m14_single_shot"',
+        'model_providers.m14_single_shot.name="OpenAI Single Shot"',
+        'model_providers.m14_single_shot.base_url="https://chatgpt.com/backend-api/codex"',
+        'model_providers.m14_single_shot.wire_api="responses"',
+        "model_providers.m14_single_shot.requires_openai_auth=true",
+        "model_providers.m14_single_shot.request_max_retries=0",
+        "model_providers.m14_single_shot.stream_max_retries=0",
+        "model_providers.m14_single_shot.supports_websockets=false",
+        "model_catalog_json=" + json.dumps(str(tmp_path / "models.json")),
+    ]
+    assert ("--disable", "unbounded_connection_retries") in zip(argv, argv[1:])
+
+
+def test_provider_gate_restricts_upstream():
+    with pytest.raises(LiveDispatchDisabledError):
+        live._SingleShotProviderGate(live.LIVE_PROVIDER_BASE_URL, timeout=1)
+    for url in ("http://localhost:80", "http://127.0.0.2:80", "http://127.0.0.1:0",
+                "http://127.0.0.1:65536", "http://127.0.0.1:80/other", "https://example.test"):
+        with pytest.raises(ValueError):
+            live._SingleShotProviderGate(url + "/backend-api/codex", timeout=1)
+
+
+def _require_loopback_namespace():
+    import socket
+
+    live._offline()
+    if (os.getppid() != 1 or os.readlink("/proc/1/exe") != "/usr/bin/bwrap"
+            or socket.if_nameindex() != [(1, "lo")]):
+        raise ValueError("Expected an isolated loopback namespace")
+
+
+def _gate_controls():
+    """Exercise local refusals while an upstream SSE response is still open."""
+    from contextlib import closing
+    from http.client import HTTPConnection
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from threading import Event, Thread
+
+    received = []
+    release = Event()
+    path = "/backend-api/codex/responses"
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            received.append(self.rfile.read(int(self.headers["Content-Length"])))
+            self.send_response(status)
+            if status != 200:
+                self.send_header("Location", path)
+                self.end_headers()
+                return
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            self.wfile.write(b"data: first\n\n")
+            if release.wait(5):
+                self.wfile.write(b"data: last\n\n")
+
+    def client():
+        return closing(HTTPConnection("127.0.0.1", gate.server_port, timeout=3))
+
+    with HTTPServer(("127.0.0.1", 0), Handler) as upstream:
+        url = f"http://127.0.0.1:{upstream.server_port}/backend-api/codex"
+        worker = Thread(target=upstream.serve_forever, args=(0.01,))
+        worker.start()
+        try:
+            status = 200
+            with live._SingleShotProviderGate(url, timeout=5) as gate:
+                assert gate.server_address == ("127.0.0.1", gate.server_port)
+                for method, target, headers in (("GET", path, {}), ("PUT", path, {}), ("HEAD", path, {}),
+                                                ("POST", path + "?extra", {}), ("POST", "/" + path, {}),
+                                                ("POST", path, {"Upgrade": "websocket"})):
+                    with client() as c:
+                        c.request(method, target, b"", headers)
+                        with c.getresponse() as response:
+                            assert response.status == 403
+                assert not received and gate.upstream_submissions == 0 and gate.blocked_requests == 6
+                with client() as first, client() as second:
+                    first.request("POST", path, b"original")
+                    with first.getresponse() as stream:
+                        assert stream.status == 200 and stream.readline() == b"data: first\n"
+                        second.request("POST", path, b"second")
+                        with second.getresponse() as response:
+                            assert response.status == 403
+                        release.set()
+                        assert stream.read() == b"\ndata: last\n\n"
+                assert received == [b"original"] and gate.blocked_requests == 7
+            for status in (301, 302, 303, 307, 308):
+                with live._SingleShotProviderGate(url, timeout=5) as gate, client() as c:
+                    c.request("POST", path, b"redirect")
+                    with c.getresponse() as response:
+                        assert response.status == 502 and "Location" not in response.headers
+                assert gate.redirect_blocked and gate.upstream_submissions == 1
+            assert received == [b"original"] + [b"redirect"] * 5
+        finally:
+            release.set()
+            upstream.shutdown()
+            worker.join()
+
+
+def _loopback_provider(mode, parent_net):
+    """The CLI, forwarding gate and synthetic provider share one loopback namespace."""
+    from datetime import datetime, timezone
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from threading import Thread
+
+    _require_loopback_namespace()
+    assert os.readlink("/proc/self/ns/net") != parent_net
+    if mode == "gate_controls":
+        return _gate_controls()
+    home = live._ACCOUNTS / "offline"
+    home.mkdir()
+    account = "m14-synthetic-account"
+
+    def segment(obj):
+        return base64.urlsafe_b64encode(json.dumps(obj).encode()).decode().rstrip("=")
+
+    claims = {"sub": "m14-offline", "chatgpt_account_id": account, "email": "offline@example.test",
+              "exp": 4102444800, "https://api.openai.com/auth": {
+                  "chatgpt_account_id": account, "chatgpt_user_id": "m14-offline", "chatgpt_plan_type": "pro"}}
+    # The CLI requires all three segments to be nonempty. AA is a single placeholder byte.
+    jwt = segment({"alg": "none", "typ": "JWT"}) + "." + segment(claims) + ".AA"
+    tokens = dict(id_token=jwt, access_token=jwt, refresh_token="offline", account_id=account)
+    now = datetime.now(timezone.utc).isoformat()
+    (home / "auth.json").write_text(json.dumps(dict(auth_mode="chatgpt", OPENAI_API_KEY=None, tokens=tokens,
+                                                    last_refresh=now)))
+    requests = []
+
+    class Server(HTTPServer):
+        connections = 0
+
+        def get_request(self):
+            connection = super().get_request()
+            self.connections += 1
+            return connection
+
+    class Handler(BaseHTTPRequestHandler):
+        def parse_request(self):
+            if not super().parse_request():
+                return False
+            requests.append(dict(method=self.command, path=self.path, upgrade=self.headers.get("Upgrade"),
+                                 authorized=self.headers.get("Authorization") == f"Bearer {jwt}",
+                                 account=self.headers.get("ChatGPT-Account-Id") == account))
+            return True
+
+        def event(self, kind, **fields):
+            data = json.dumps(dict(type=kind, **fields))
+            self.wfile.write(f"event: {kind}\ndata: {data}\n\n".encode())
+            self.wfile.flush()
+
+        def do_POST(self):
+            if mode == "drop":
+                return  # Close immediately after the request headers, with no response.
+            self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            if mode in ("307", "308") and len(requests) == 1:
+                self.send_response(int(mode))
+                self.send_header("Location", url + "/responses")
+                self.end_headers()
+                return
+            if mode in ("500", "429"):
+                self.send_response(int(mode))
+                self.send_header("Content-Type", "application/json")
+                if mode == "429":
+                    self.send_header("Retry-After", "0")
+                self.end_headers()
+                self.wfile.write(b'{"error":{"message":"temporary provider failure"}}')
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            self.event("response.created", response={"id": "resp_offline"})
+            if mode == "interrupted_stream":
+                return  # End the stream before usage is available.
+            if mode == "function_call" and len(requests) == 1:
+                message = dict(id="fc_offline", type="function_call", call_id="call_offline",
+                               name="unadvertised", arguments="{}")
+            else:
+                message = dict(id="msg_offline", type="message", role="assistant",
+                               content=[dict(type="output_text", text=json.dumps(PROOF))])
+            self.event("response.output_item.done", output_index=0, item=message)
+            usage = dict(input_tokens=50, output_tokens=15, total_tokens=65)
+            response = dict(id="resp_offline", status="completed", usage=usage)
+            if mode == "missing_usage":
+                del response["usage"]
+            elif mode == "null_usage":
+                response["usage"] = None
+            elif mode == "zero_usage":
+                response["usage"] = dict.fromkeys(usage, 0)
+            self.event("response.completed", response=response)
+
+    with Server(("127.0.0.1", 0), Handler) as server:
+        url = f"http://127.0.0.1:{server.server_port}/backend-api/codex"
+        wrapped, env = live.build_isolated_codex_command(live.DEFAULT_LIVE_CLI_BIN, home, Path.cwd())
+        argv = wrapped[wrapped.index("--") + 1:]
+        env.update(M14_ALLOW_LIVE_LLM="0", PYTHONDONTWRITEBYTECODE="1")
+        version = subprocess.check_output([argv[0], "--version"], env=env, timeout=5)
+        assert version.strip() == b"codex-cli 0.177.3"
+        worker = Thread(target=server.serve_forever, args=(0.01,))
+        worker.start()
+        try:
+            (stdout, code, expired), gate = live._execute_provider(
+                argv, env, sys.stdin.buffer.read(), 45, upstream_base_url=url)
+            assert not expired and gate.socket.fileno() == -1
+        finally:
+            server.shutdown()
+            worker.join()
+        print(json.dumps(dict(connections=server.connections, requests=requests, code=code, stdout=stdout.decode(),
+                              gate=dict(upstream_submissions=gate.upstream_submissions,
+                                        blocked_requests=gate.blocked_requests, redirect_blocked=gate.redirect_blocked))))
+
+
+@pytest.fixture(scope="module")
+def pinned_provider():
+    live.check_cli_runtime()
+    return live._bundled_model_catalog()
+
+
+def _run_loopback(mode, scratch, prompt, timeout):
+    cmd = ["/usr/bin/bwrap", "--unshare-net", "--unshare-pid", "--ro-bind", "/", "/", "--cap-drop", "ALL"]
+    for path in live.CLI_TMPFS_PATHS:
+        cmd += ["--tmpfs", str(path)]
+    for path in (HEGEL / "src", Path(__file__).resolve()):
+        cmd += ["--ro-bind", str(path), str(path)]
+    cmd += ["--bind", scratch, scratch, "--chdir", scratch, "--dev", "/dev", "--proc", "/proc",
+            "--die-with-parent", "--new-session", "--", sys.executable, __file__, mode,
+            os.readlink("/proc/self/ns/net")]
+    isolated = dict(PATH="/usr/bin:/bin", HOME=str(live._HOME), LANG="C.UTF-8",
+                    M14_ALLOW_LIVE_LLM="0", PYTHONDONTWRITEBYTECODE="1")
+    run = subprocess.run(cmd, env=isolated, input=prompt, capture_output=True, timeout=timeout)
+    assert run.returncode == 0, run.stderr.decode()
+    return run
+
+
+def test_loopback_gate_controls(tmp_path):
+    _run_loopback("gate_controls", str(tmp_path), b"", 20)
+
+
+def _exercise_loopback(pinned_provider, sample, monkeypatch, mode):
+    ledger, transport = sample.transport(per_call_timeout_seconds=60)
+    observations = []
+
+    def execute(argv, env, prompt, timeout, *, upstream_base_url):
+        assert upstream_base_url is None
+        scratch = argv[argv.index("-C") + 1]
+        live._persist(Path(scratch) / "models.json", pinned_provider)
+        run = _run_loopback(mode, scratch, prompt, timeout)
+        result = json.loads(run.stdout)
+        observations.append(result)
+        assert result["connections"] == 1 and result["requests"] == [
+            dict(method="POST", path="/backend-api/codex/responses", upgrade=None, authorized=True, account=True)
+        ], run.stderr.decode()
+        return (result["stdout"].encode(), result["code"], False), SimpleNamespace(**result["gate"])
+
+    monkeypatch.setattr(live, "_execute_provider", execute)
+    if mode == "ok_sse":
+        assert dispatch(transport) == PROOF
+        parsed = live.parse_codex_jsonl_events(observations[0]["stdout"].encode())
+        assert live.parse_live_response(parsed["final_message"], prove_only=True).proof_body == PROOF["proof_body"]
+        assert transport.settle("SETTLED_REJECTED")["total_provider_tokens"] == 65
+    else:
+        reason = ("missing provider usage" if mode.endswith("_usage") else
+                  "single-shot provider protocol" if mode in ("307", "308", "function_call") else
+                  "provider settlement")
+        with pytest.raises(JournalConflictError, match="UNRESOLVED " + reason):
+            dispatch(transport)
+        assert ledger.records() == ledger.unresolved() and len(ledger.records()) == 1
+        assert ledger.primary.read_bytes() == ledger.mirror.read_bytes()
+        assert not ledger._active_tokens and not ledger._bound_measurements
+        with pytest.raises(JournalConflictError, match="UNRESOLVED"):
+            dispatch(transport, "H_10")
+    result, = observations
+    assert result["gate"] == dict(upstream_submissions=1, blocked_requests=int(mode == "function_call"),
+                                  redirect_blocked=mode in ("307", "308"))
+    assert result["code"] == (0 if mode == "ok_sse" or mode.endswith("_usage") else 1)
+    return result["stdout"].encode()
+
+
+@pytest.mark.parametrize("mode", ["ok_sse", "500", "429", "interrupted_stream", "drop",
+                                  "307", "308", "function_call"])
+def test_loopback_provider_single_submission(pinned_provider, sample, monkeypatch, mode):
+    raw = _exercise_loopback(pinned_provider, sample, monkeypatch, mode)
+    assert (b"turn.completed" in raw) == (mode == "ok_sse")
+
+
+@pytest.mark.parametrize("mode", ["missing_usage", "null_usage", "zero_usage"])
+def test_loopback_provider_unmeasured_completion(pinned_provider, sample, monkeypatch, mode, stages):
+    raw = _exercise_loopback(pinned_provider, sample, monkeypatch, mode)
+    events = [json.loads(line) for line in raw.splitlines()]
+    usage, = [r["usage"] for r in events if r["type"] == "turn.completed"]
+    assert usage["input_tokens"] == usage["output_tokens"] == 0
+    with pytest.raises(live.MalformedResponseError, match="Missing or zero provider usage"):
+        live.parse_codex_jsonl_events(raw)
+    # Recreate a complete, rehashed smoke campaign with the CLI's original zero counters.
+    campaign = deepcopy(stages[0]["campaign"])
+    start, end = campaign["ledger"][:2]
+    assert start["arm"] == "F_00"
+    end.update(raw_jsonl=live._encode(raw), raw_jsonl_sha256=sha256(raw).hexdigest(),
+               thread_id=events[0]["thread_id"], provider_usage=dict.fromkeys(USAGE, 0),
+               total_provider_tokens=0, estimated_usd=0.0)
+    _refresh_receipts(campaign)
+    with pytest.raises(JournalConflictError, match="Invalid settlement usage"):
+        live._replay_ledger(campaign, (SMOKE,))
+    assert live.summarize_m2b_live_campaign(campaign, stage=SMOKE)["pause_gate_passed"] is False
+
+
+if __name__ == "__main__":
+    _loopback_provider(*sys.argv[1:])
