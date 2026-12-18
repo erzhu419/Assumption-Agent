@@ -1419,11 +1419,41 @@ def test_read_only_quota_rpc(tmp_path, case):
 def test_quota_rpc_selects_pinned_bucket(tmp_path):
     result = _quota_rpc_result()
     bucket = dict(limitId="project", primary=dict(result["rateLimits"]["primary"], usedPercent=41))
+    result["rateLimits"]["spendControlReached"] = True
     result["rateLimitsByLimitId"] = dict(codex=result["rateLimits"], project=bucket)
     for inner_id in ("project", None):
         bucket["limitId"] = inner_id
         snapshot = _quota_rpc(tmp_path, result, limit_id="project", window_duration_mins=10080)
         assert snapshot["limit_id"] == "project" and snapshot["used_pct"] == 41
+        assert snapshot["ordinary_usage_allowed"] is None
+
+
+def _dual_quota_result():
+    result = _quota_rpc_result()
+    result["ordinaryUsageAllowed"] = True
+    legacy = result["rateLimits"]
+    legacy.update(spendControlReached=False, rateLimitReachedType=None)
+    result["rateLimitsByLimitId"] = {"codex": dict(legacy)}
+    return result
+
+
+def test_quota_rpc_unidentified_legacy_view(tmp_path):
+    result = _dual_quota_result()
+    result["rateLimits"].update(limitId=None, spendControlReached=True)
+    assert _quota_rpc(tmp_path, result)["ordinary_usage_allowed"] is False
+    result["rateLimitsByLimitId"]["project"] = dict(result["rateLimits"], limitId="project")
+    assert _quota_rpc(tmp_path, result)["ordinary_usage_allowed"] is True
+
+
+@pytest.mark.parametrize("field,value", [
+    ("spendControlReached", 0), ("rateLimitReachedType", " "), ("rateLimitReachedType", "x" * 129),
+])
+def test_quota_rpc_validates_matching_legacy_even_after_denial(tmp_path, field, value):
+    result = _dual_quota_result()
+    result["rateLimitsByLimitId"]["codex"]["spendControlReached"] = True
+    result["rateLimits"][field] = value
+    with pytest.raises(ValueError, match="Invalid quota usage permission"):
+        _quota_rpc(tmp_path, result)
 
 
 @pytest.mark.parametrize("case", [
@@ -1557,15 +1587,40 @@ def test_weekly_quota_independent_of_five_hour_window(sample, source, slot, week
 ])
 @pytest.mark.parametrize("postflight", [False, True])
 def test_quota_explicit_denial_stops_included_usage(sample, signal, value, postflight):
-    readings = iter([True, False] if postflight else [False])
+    result = dict(_quota_rpc_result(), ordinaryUsageAllowed=True)
+    target = result if signal == "ordinaryUsageAllowed" else result["rateLimits"]
+    target[signal] = value
+    _check_quota_denial(sample, result, postflight)
+
+
+@pytest.mark.parametrize("view", ["legacy", "keyed"])
+@pytest.mark.parametrize("signal,value", [
+    ("spendControlReached", True), ("rateLimitReachedType", "rate_limit_reached"),
+])
+@pytest.mark.parametrize("postflight", [False, True])
+def test_conflicting_quota_denial(sample, stages, view, signal, value, postflight):
+    result = _dual_quota_result()
+    target = result["rateLimits"] if view == "legacy" else result["rateLimitsByLimitId"]["codex"]
+    target[signal] = value
+    snapshot = _quota_rpc(sample.directory, result)
+    assert snapshot["ordinary_usage_allowed"] is False
+    _check_quota_denial(sample, result, postflight)
+
+    campaign = _synthetic_smoke(stages, quota_cache_path=str(sample.directory / "quota.json"), **QUOTA_TERMS)
+    _supply_quota_readings(campaign)
+    prefix = "post_quota_" if postflight else "quota_"
+    campaign["ledger"][1 if postflight else 0][prefix + "ordinary_usage_allowed"] = snapshot["ordinary_usage_allowed"]
+    _refresh_receipts(campaign)
+    with pytest.raises(ValueError, match="Invalid ordinary quota usage permission"):
+        live._replay_ledger(campaign, (SMOKE,))
+
+
+def _check_quota_denial(sample, denial, postflight):
+    allowed = dict(_quota_rpc_result(), ordinaryUsageAllowed=True)
+    readings = iter([allowed, denial] if postflight else [denial])
 
     def refresh(grant):
-        result = _quota_rpc_result()
-        result["ordinaryUsageAllowed"] = True
-        if not next(readings):
-            target = result if signal == "ordinaryUsageAllowed" else result["rateLimits"]
-            target[signal] = value
-        snapshot = _quota_rpc(sample.directory, result)
+        snapshot = _quota_rpc(sample.directory, next(readings))
         Path(grant.quota_cache_path).write_bytes(live._bytes(snapshot))
 
     ledger, transport = _tracked_transport(sample, refresh)
@@ -2648,9 +2703,48 @@ def test_weekly_quota_report_across_pause_and_merge(stages, tmp_path):
             live.merge_smoke_and_remaining_campaigns(first, revised)
 
 
-def test_quota_continuity_across_smoke_pause(stages, tmp_path):
+def _write_quota_smoke(sample, directory, smoke, summary):
     from shutil import copytree
 
+    copytree(sample.directory / SMOKE / "journals", directory / "journals")
+    (directory / "transport").mkdir()
+    for copy in ("primary", "mirror"):
+        (directory / "transport" / f"{copy}.jsonl").write_bytes(
+            b"".join(live._bytes(r) + b"\n" for r in smoke["ledger"]))
+    return live.write_live_archive(directory, smoke, summary)
+
+
+def test_immediate_failure_postflight_rejected_on_replay_and_pinned_merge(stages, tmp_path):
+    directory = tmp_path / SMOKE
+    terms = dict(quota_cache_path=str(tmp_path / "quota.json"), max_quota_age_seconds=120, **QUOTA_TERMS)
+    smoke = _synthetic_smoke(stages, **terms)
+    _supply_quota_readings(smoke)
+    summary = live._summarize(smoke, SMOKE)
+    failure, = (r for r in smoke["ledger"] if r.get("settlement_status") == "SETTLED_MALFORMED")
+    failure["post_quota_wall_seconds"] = 599.0
+    _refresh_receipts(smoke)
+    first = _write_quota_smoke(stages[2], directory, smoke, summary)
+    live._verify_stage_storage(directory, smoke)
+    with pytest.raises(ValueError, match="Immediate settlement exceeds journaled work"):
+        live._summarize(smoke, SMOKE)
+    assert live.summarize_m2b_live_campaign(smoke, stage=SMOKE)["pause_gate_passed"] is False
+    with pytest.raises(ValueError, match="Smoke inspection failed"):
+        live.read_live_archive(directory)
+
+    # Bind the continuation to the rehashed smoke so neither external pin causes the rejection.
+    pin = first["manifest_sha256"]
+    remaining = _stage_with_terms(stages[1], **terms, smoke_pause_audit_path=str(directory / live._MANIFEST),
+                                  smoke_pause_audit_sha256=pin)
+    remaining["limits"][REMAINING]["smoke_pause_audit_sha256"] = pin
+    _supply_quota_readings(remaining, smoke)
+    second = live._archive(remaining, live._summarize(remaining, REMAINING))
+    with pytest.raises(ValueError, match="Smoke inspection failed"):
+        live.merge_smoke_and_remaining_campaigns(
+            first, second, expected_smoke_manifest_sha256=pin,
+            expected_remaining_grant_sha256=remaining["limits"][REMAINING]["grant_sha256"])
+
+
+def test_quota_continuity_across_smoke_pause(stages, tmp_path):
     _, remaining, sample = stages
     quota = tmp_path / "quota.json"
     smoke = _synthetic_smoke(stages, quota_cache_path=str(quota), max_quota_age_seconds=120.0, **QUOTA_TERMS)
@@ -2658,12 +2752,7 @@ def test_quota_continuity_across_smoke_pause(stages, tmp_path):
     smoke["ledger"][-1]["post_quota_used_pct"] = 18
     _refresh_receipts(smoke)
     directory = tmp_path / SMOKE
-    copytree(sample.directory / SMOKE / "journals", directory / "journals")
-    (directory / "transport").mkdir()
-    for copy in ("primary", "mirror"):
-        (directory / "transport" / f"{copy}.jsonl").write_bytes(
-            b"".join(live._bytes(r) + b"\n" for r in smoke["ledger"]))
-    gate = live.write_live_archive(directory, smoke, live.summarize_m2b_live_campaign(smoke, stage=SMOKE))
+    gate = _write_quota_smoke(sample, directory, smoke, live.summarize_m2b_live_campaign(smoke, stage=SMOKE))
     campaign = deepcopy(remaining["campaign"])
     campaign.update(max_quota_age_seconds=120.0, **QUOTA_TERMS)
     _supply_quota_readings(campaign, smoke)
@@ -3051,6 +3140,34 @@ def test_immediate_failure_keeps_postflight_inside_work_reservation(arm, status)
                                  dict(receipt, wall_seconds=597.01), history)
 
 
+@pytest.mark.parametrize("arm,status,transport,postflight,work,wall", [
+    ("F_00", "SETTLED_MALFORMED", 2.0, 599.0, 5.0, 12.0),
+    ("H_10", "SETTLED_TIMEOUT", 5.0, 599.0, 8.0, 8.0),
+    (FORMAL, "SETTLED_MALFORMED", 2.0, 4.0, 5.0, 6.0),
+])
+def test_immediate_failure_exceeds_journaled_work(arm, status, transport, postflight, work, wall):
+    outcomes = {"final": {"work": {"wall_seconds": work}}}
+    if arm == "F_00":
+        outcomes["coarse"] = {"work": {"wall_seconds": 7.0}}
+    history = SimpleNamespace(outcomes=outcomes, private={})
+    receipt = dict(settlement_status=status, wall_seconds=transport, post_quota_wall_seconds=postflight)
+    with pytest.raises(ValueError, match="Immediate settlement exceeds journaled work"):
+        live._validate_wall_time(dict(arm=arm, wall_seconds=wall), receipt, history)
+
+
+@pytest.mark.parametrize("arm", (*_REPAIR_ARMS, "F_00", "H_10"))
+def test_immediate_failure_journal_tolerance(arm):
+    history = SimpleNamespace(outcomes={"final": {"work": {"wall_seconds": 5.0}}}, private={})
+    row = dict(arm=arm, wall_seconds=5.0)
+    receipt = dict(settlement_status="SETTLED_MALFORMED", wall_seconds=2.0, post_quota_wall_seconds=1.0)
+    assert live._validate_wall_time(row, receipt, history) == (0.0, 3.0, 0.0)
+    receipt["post_quota_wall_seconds"] = 3.0 + stats._WALL_TOLERANCE
+    live._validate_wall_time(row, receipt, history)
+    receipt["post_quota_wall_seconds"] += 1e-5
+    with pytest.raises(ValueError, match="Immediate settlement exceeds journaled work"):
+        live._validate_wall_time(row, receipt, history)
+
+
 @pytest.mark.parametrize("arm", [ENUM, "F_00", "H_10"])
 def test_nonrepair_work_reservation_and_deferred_postflight(arm):
     work = {"wall_seconds": 600.0}
@@ -3061,6 +3178,9 @@ def test_nonrepair_work_reservation_and_deferred_postflight(arm):
     row = dict(arm=arm, wall_seconds=600.0 if arm == ENUM else 603.0)
     expected = (0.0, 0.0, 600.0) if arm == ENUM else (0.0, 6.0, 0.0)
     assert live._validate_wall_time(row, receipt, history) == expected
+    if receipt:
+        with pytest.raises(ValueError, match="Transport exceeds journaled work"):
+            live._validate_wall_time(row, dict(receipt, wall_seconds=600.01), history)
     work["wall_seconds"] += 0.01
     row["wall_seconds"] += 0.01
     with pytest.raises(ValueError, match="wall time"):

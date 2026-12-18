@@ -1137,15 +1137,20 @@ def _read_weekly_quota(process, account, *, limit_id=DEFAULT_QUOTA_LIMIT_ID,
         _require(type(legacy) is dict and legacy.get("limitId") == limit_id, "Missing pinned quota bucket")
         bucket = legacy
     slot, used, reset = _rpc_weekly_window(bucket, window_duration_mins)
-    if buckets is not None and type(legacy) is dict and legacy.get("limitId") == limit_id:
+    views = [bucket]
+    if (buckets is not None and type(legacy) is dict
+            and (legacy.get("limitId") == limit_id or (legacy.get("limitId") is None and len(buckets) == 1))):
         _require(_rpc_weekly_window(legacy, window_duration_mins) == (slot, used, reset),
                  "Conflicting weekly quota windows")
+        views.append(legacy)
     ordinary = result.get("ordinaryUsageAllowed")
-    spend_reached, reached_type = bucket.get("spendControlReached"), bucket.get("rateLimitReachedType")
-    _require((ordinary is None or type(ordinary) is bool) and (spend_reached is None or type(spend_reached) is bool)
-             and (reached_type is None or _string(reached_type, 128)), "Invalid quota usage permission")
-    if spend_reached is True or reached_type is not None:
-        ordinary = False
+    _require(ordinary is None or type(ordinary) is bool, "Invalid quota usage permission")
+    for view in views:
+        spend_reached, reached_type = view.get("spendControlReached"), view.get("rateLimitReachedType")
+        _require((spend_reached is None or type(spend_reached) is bool)
+                 and (reached_type is None or _string(reached_type, 128)), "Invalid quota usage permission")
+        if spend_reached is True or reached_type is not None:
+            ordinary = False
     fetched_at = time()
     _check_quota_time(fetched_at, reset, None, fetched_at)
     return dict(account=account.name, account_id=account_id, limit_id=limit_id, window_slot=slot,
@@ -2243,31 +2248,38 @@ def _validate_wall_time(row, receipt, history):
              "Invalid coarse wall time")
     quota_wall = receipt.get("post_quota_wall_seconds", 0.0) if receipt else 0.0
     _require(stats._amount(quota_wall), "Invalid postflight quota wall time")
-    deferred_quota_wall = 0.0
+    prove_only = arm in stats._PROVE_ONLY
+    audit = None if prove_only else history.private.get("final")
     if arm == ENUM:
         work_wall = fsum(history.private[event]["evaluator_wall_seconds"] if event in history.private
                          else outcome["work"]["wall_seconds"] for event, outcome in history.outcomes.items())
-        phases = (0.0, 0.0, work_wall)
-    elif arm in stats._PROVE_ONLY:
-        # The proof transaction already measures automatic failure settlement.
-        work_wall = history.outcomes["final"]["work"]["wall_seconds"]
-        if receipt.get("settlement_status") in ("SETTLED_REJECTED", "SETTLED_COMMITTED"):
-            deferred_quota_wall = quota_wall
-        _require(receipt["wall_seconds"] <= wall, "Row wall time below transport duration")
-        phases = (coarse_wall, max(0.0, work_wall + deferred_quota_wall - receipt["wall_seconds"]), 0.0)
-    else:
+    elif audit is not None:
         # The private tariff bills the full reservation. Reconstruct actual work
         # from the transport and evaluator, with deferred settlement outside it.
-        audit = history.private.get("final")
-        if audit is not None:
-            work_wall = receipt["wall_seconds"] + audit["evaluator_wall_seconds"]
-            deferred_quota_wall = quota_wall
-            phases = (coarse_wall, audit["evaluator_wall_seconds"] + deferred_quota_wall, 0.0)
-        else:
-            # Failed proposals settle inside execute(), after transport timing ends.
-            work_wall = receipt["wall_seconds"] + quota_wall
-            phases = (coarse_wall, quota_wall, 0.0)
+        work_wall = receipt["wall_seconds"] + audit["evaluator_wall_seconds"]
+    else:
+        work_wall = history.outcomes["final"]["work"]["wall_seconds"]
     _require(stats._amount(work_wall) and work_wall <= 600.0, "Invalid reserved work wall time")
+
+    deferred_quota_wall = 0.0
+    if arm == ENUM:
+        phases = (0.0, 0.0, work_wall)
+    elif audit is not None:
+        deferred_quota_wall = quota_wall
+        phases = (coarse_wall, audit["evaluator_wall_seconds"] + deferred_quota_wall, 0.0)
+    else:
+        transport_wall = receipt["wall_seconds"]
+        if prove_only and receipt.get("settlement_status") in ("SETTLED_REJECTED", "SETTLED_COMMITTED"):
+            deferred_quota_wall = quota_wall
+            _require(transport_wall <= work_wall + stats._WALL_TOLERANCE, "Transport exceeds journaled work")
+            post_wall = max(0.0, work_wall + deferred_quota_wall - transport_wall)
+        else:
+            # Both proof and repair failures settle inside the final transaction.
+            _require(transport_wall + quota_wall <= work_wall + stats._WALL_TOLERANCE,
+                     "Immediate settlement exceeds journaled work")
+            post_wall = max(quota_wall, work_wall - transport_wall)
+        _require(transport_wall <= wall, "Row wall time below transport duration")
+        phases = (coarse_wall, post_wall, 0.0)
     elapsed = work_wall if arm == ENUM else coarse_wall + work_wall + deferred_quota_wall
     max_wall = (0.0 if arm == ENUM else coarse_wall) + 600.0 + deferred_quota_wall + _WALL_OVERHEAD
     _require(0 <= wall <= max_wall and (arm == ENUM or wall > 0), "Invalid row wall time")
