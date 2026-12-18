@@ -9,22 +9,24 @@ and timeout limits, and public pins explicitly. Real grants use local_stub=false
 and are pinned by M14_LIVE_AUTH_GRANT_SHA256. Include the approved
 usd_per_million table and an ordered release_checks list of {path, sha256}
 pins for the steps in _RELEASE. Each points to a JSON record with step,
-commit and passed=true. Live grants specify a dedicated masked quota_cache_path
-and max_quota_age_seconds (recommended 120, maximum 300). Each dispatch reads
-the pinned account's primary quota before and after the call, recording
-{account, account_id, used_pct, resets_at, fetched_at}. The reader also accepts
-router entries with account_id, primary_used_pct, primary_resets_at and fetched_at.
-Keep private files under a masked directory
-such as ~/.cache, outside the checkout. Offline proposals use only the reviewed
-test fixture.
+commit and passed=true. Live grants specify a dedicated masked quota_cache_path,
+max_quota_age_seconds (recommended 120, maximum 300), quota_limit_id (normally
+codex) and quota_window_duration_mins (10080). Each dispatch samples the unique
+weekly window in that bucket before and after the call. Dedicated snapshots
+and router entries must identify the same account, primary or secondary slot,
+duration and reset across both stages. Receipts record usage, observation time
+and ordinary usage permission. An explicit denial stops the stage.
+Keep private files under a masked directory such as ~/.cache, outside the
+checkout. Only offline test grants may omit quota tracking.
 
 Before dispatch, accrued estimated USD plus max_call_usd_reserve must fit
 max_usd_cap. This bounds spending when total_provider_tokens stays within
 live_provider_token_cap. codex-real 0.177.3 has no client-side max_output_tokens
 flag. An overrun can exceed the cap on that call. Settlement durably debits
 the measured amount and raises JournalConflictError, blocking further calls,
-replay and smoke approval. ChatGPT Pro uses a weekly quota percentage.
-The API token rates here serve only to estimate equivalent USD.
+replay and smoke approval. The weekly cap applies to the cumulative increase
+in percentage points since the first smoke observation. Reports show measured
+quota separately from equivalent USD estimates based on API token rates.
 """
 
 from __future__ import annotations
@@ -32,7 +34,7 @@ from __future__ import annotations
 import base64
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, fields, replace
 from datetime import datetime, timezone
 from decimal import Decimal
 import fcntl
@@ -101,6 +103,8 @@ DEFAULT_LIVE_CLI_BIN = "/home/erzhu419/.local/bin/codex-real"
 _CODEX_REAL_LAUNCHER_SHA256 = "64e1e7e25161621c1730e0905117791f27b00094e9d5eacbd5f9a3124ccf986c"
 DEFAULT_LIVE_TIMEOUT_SECONDS = 120.0
 DEFAULT_MAX_QUOTA_AGE_SECONDS = 120.0
+WEEKLY_QUOTA_WINDOW_MINUTES = 10080
+DEFAULT_QUOTA_LIMIT_ID = "codex"
 # Separate physical reservation for the CLI harness and ultra reasoning. The
 # public policy keeps its 4096 reservation and its 10.20 / 4.20 / 3.20 scores.
 DEFAULT_LIVE_PROVIDER_TOKEN_CAP = 32768
@@ -682,6 +686,8 @@ class LiveAuthorizationGrant:
     local_stub: bool
     quota_cache_path: str | None = None
     max_quota_age_seconds: float | None = None
+    quota_limit_id: str | None = None
+    quota_window_duration_mins: int | None = None
     smoke_pause_audit_path: str | None = None
     smoke_pause_audit_sha256: str | None = None
     prior_stage_dispatches: int = 0
@@ -691,6 +697,9 @@ class LiveAuthorizationGrant:
     prior_quota: float | None = None
     prior_quota_latest: float | None = None
     prior_quota_account_id: str | None = None
+    prior_quota_limit_id: str | None = None
+    prior_quota_window_slot: str | None = None
+    prior_quota_window_duration_mins: int | None = None
     prior_quota_resets_at: int | float | str | None = None
     prior_quota_fetched_at: int | float | None = None
     explicit_user_approval: bool = True
@@ -717,6 +726,7 @@ def _identity(grant):
                 live_provider_token_cap=grant.live_provider_token_cap,
                 per_call_timeout_seconds=grant.per_call_timeout_seconds,
                 max_quota_age_seconds=grant.max_quota_age_seconds,
+                quota_limit_id=grant.quota_limit_id, quota_window_duration_mins=grant.quota_window_duration_mins,
                 adapter_sha256=_sha(Path(__file__).read_bytes()), local_stub=grant.local_stub,
                 usd_per_million=USD_PER_MILLION)
 
@@ -762,6 +772,21 @@ _GRANT_LIMITS = ("max_stage_dispatches", "cumulative_primary_cap", "live_provide
                  "per_call_timeout_seconds", "max_usd_cap", "max_quota_pct_cap")
 
 
+def _smoke_quota(ledger):
+    """Carry the original baseline and the last settled observation across the pause."""
+    last = ledger[-1]
+    return dict(prior_quota=ledger[0]["quota_used_pct"], prior_quota_latest=last["post_quota_used_pct"],
+                prior_quota_account_id=last["post_quota_account_id"], prior_quota_limit_id=last["post_quota_limit_id"],
+                prior_quota_window_slot=last["post_quota_window_slot"],
+                prior_quota_window_duration_mins=last["post_quota_window_duration_mins"],
+                prior_quota_resets_at=last["post_quota_resets_at"], prior_quota_fetched_at=last["post_quota_fetched_at"])
+
+
+_PRIOR_QUOTA = ("prior_quota", "prior_quota_latest", "prior_quota_resets_at", "prior_quota_fetched_at",
+                "prior_quota_account_id", "prior_quota_limit_id", "prior_quota_window_slot",
+                "prior_quota_window_duration_mins")
+
+
 def _grant_terms(raw, expected_sha256, local_stub):
     """Validate the same exact UTF-8 grant at authorization and during offline replay."""
     _require(type(raw) is str and _sha(raw.encode("utf-8")) == expected_sha256, "Grant SHA-256 mismatch")
@@ -800,15 +825,19 @@ def _grant_terms(raw, expected_sha256, local_stub):
     _require(type(obj["authorized_commit_sha"]) is str and re.fullmatch("[0-9a-f]{40}", obj["authorized_commit_sha"]),
              "Missing commit")
     quota_path = obj.get("quota_cache_path")
+    max_age = obj.get("max_quota_age_seconds")
+    limit_id, duration = obj.get("quota_limit_id"), obj.get("quota_window_duration_mins")
     if not local_stub or quota_path is not None:
         _require(_string(quota_path, 4096), "Missing or invalid quota path")
         if not local_stub:
             _require(Path(quota_path).is_absolute() and Path(quota_path).resolve() == Path(quota_path),
                      "Expected an absolute quota path without links")
             _masked(quota_path)
-    if not local_stub or "max_quota_age_seconds" in obj:
-        _require(quota_path is not None and _bounded(obj.get("max_quota_age_seconds"), 300.0),
-                 "Missing or invalid maximum quota age")
+        _require((local_stub and max_age is None) or _bounded(max_age, 300.0), "Missing or invalid maximum quota age")
+        _require(_string(limit_id, 128) and type(duration) is int and duration == WEEKLY_QUOTA_WINDOW_MINUTES,
+                 "Missing or invalid weekly quota limit or duration")
+    else:
+        _require(max_age is limit_id is duration is None, "Unexpected quota terms without a quota path")
     if stage == _REMAINING:
         _require(_string(obj.get("smoke_pause_audit_path"), 4096)
                  and Path(obj["smoke_pause_audit_path"]).name == "evidence_manifest.json"
@@ -837,6 +866,7 @@ def validate_authorization_grant(grant_path, expected_sha256, *, repo_root, cli_
             stage=stage, families=STAGE_FAMILIES[stage], grant_path=path, grant_sha256=expected_sha256,
             grant_raw=raw, repo_root=Path(repo_root).resolve(), quota_cache_path=obj.get("quota_cache_path"),
             max_quota_age_seconds=obj.get("max_quota_age_seconds"),
+            quota_limit_id=obj.get("quota_limit_id"), quota_window_duration_mins=obj.get("quota_window_duration_mins"),
             smoke_pause_audit_path=obj.get("smoke_pause_audit_path"),
             smoke_pause_audit_sha256=obj.get("smoke_pause_audit_sha256"),
             **{k: obj[k] for k in (*_GRANT_PINS, *_GRANT_LIMITS)})
@@ -866,11 +896,7 @@ def validate_authorization_grant(grant_path, expected_sha256, *, repo_root, cli_
             grant = replace(grant, prior_stage_dispatches=len(calls), prior_usd=archive["summary"]["estimated_usd"],
                             prior_threads=tuple(c["thread_id"] for c in calls),
                             prior_executions=tuple(c["execution_id"] for c in calls),
-                            prior_quota=smoke["ledger"][0]["quota_used_pct"],
-                            prior_quota_latest=calls[-1]["post_quota_used_pct"],
-                            prior_quota_account_id=calls[-1]["post_quota_account_id"],
-                            prior_quota_resets_at=calls[-1]["post_quota_resets_at"],
-                            prior_quota_fetched_at=calls[-1]["post_quota_fetched_at"])
+                            **_smoke_quota(smoke["ledger"]))
             _require(grant.cumulative_primary_cap > len(calls)
                      and (grant.prior_quota is None) == (grant.quota_cache_path is None),
                      "No remaining authorization or changed quota measurement")
@@ -878,9 +904,13 @@ def validate_authorization_grant(grant_path, expected_sha256, *, repo_root, cli_
             # existing identity here and check freshness at reservation time.
             if not grant.local_stub:
                 _require(account_id == grant.prior_quota_account_id, "Changed quota account after smoke")
-            elif grant.quota_cache_path and Path(grant.quota_cache_path).exists():
-                _require(_quota_snapshot(grant)[3] == grant.prior_quota_account_id,
-                         "Changed quota account after smoke")
+            if grant.quota_cache_path and Path(grant.quota_cache_path).exists():
+                obs = _quota_snapshot(grant)
+                _require(obs.account_id == grant.prior_quota_account_id, "Changed quota account after smoke")
+                _require(obs.limit_id == grant.prior_quota_limit_id
+                         and obs.window_slot == grant.prior_quota_window_slot
+                         and obs.window_duration_mins == grant.prior_quota_window_duration_mins,
+                         "Changed quota window after smoke")
         return grant
     except (TypeError, KeyError, IndexError, OSError, OverflowError) as error:
         raise ValueError("Incomplete authorization grant") from error
@@ -943,18 +973,58 @@ def _check_quota_time(fetched_at, resets_at, max_age, now_epoch):
                  "Stale or future quota observation")
 
 
+@dataclass(frozen=True)
+class _QuotaObservation:
+    used_pct: int | float | None = None
+    resets_at: int | float | str | None = None
+    fetched_at: int | float | None = None
+    account_id: str | None = None
+    limit_id: str | None = None
+    window_slot: str | None = None
+    window_duration_mins: int | None = None
+    ordinary_usage_allowed: bool | None = None
+
+    def record(self, prefix):
+        return {prefix + key: value for key, value in asdict(self).items()}
+
+    def matches_limit(self, limit_id, duration):
+        if limit_id is None:
+            return duration is None and self == _QuotaObservation()
+        return (self.limit_id == limit_id and self.window_slot in _WINDOW_SLOTS
+                and type(self.window_duration_mins) is int
+                and self.window_duration_mins == duration == WEEKLY_QUOTA_WINDOW_MINUTES)
+
+    @classmethod
+    def from_record(cls, row, prefix):
+        _require(all(prefix + key in row for key in _QUOTA_FIELDS), "Incomplete quota observations")
+        return cls(**{key: row[prefix + key] for key in _QUOTA_FIELDS})
+
+
+_QUOTA_FIELDS = tuple(field.name for field in fields(_QuotaObservation))
+_SNAPSHOT_KEYS = {"account", *_QUOTA_FIELDS}
+_WINDOW_SLOTS = ("primary", "secondary")
+
+
+def _weekly_slot(durations, window_duration_mins):
+    matches = [slot for slot, mins in durations.items() if type(mins) is int and mins == window_duration_mins]
+    _require(type(window_duration_mins) is int and window_duration_mins == WEEKLY_QUOTA_WINDOW_MINUTES
+             and len(matches) == 1, "Expected one weekly quota window")
+    return matches[0]
+
+
 def _quota(grant, *, now_epoch=None):
-    """Read the pinned account's primary window at the observation time."""
+    """Read the pinned account's weekly window at the observation time."""
     account = grant.pinned_account
     _require(_valid_account_name(account), "Invalid quota account")
     max_age = grant.max_quota_age_seconds
     _require(grant.local_stub or _bounded(max_age, 300.0), "Missing maximum quota age")
     if grant.quota_cache_path is None:
-        _require(grant.local_stub and max_age is None, "Missing quota path")
-        return None, None, None, None
-    used, resets_at, fetched_at, account_id = _quota_snapshot(grant)
-    _check_quota_time(fetched_at, resets_at, max_age, time() if now_epoch is None else now_epoch)
-    return used, resets_at, fetched_at, account_id
+        _require(grant.local_stub and max_age is grant.quota_limit_id is grant.quota_window_duration_mins is None,
+                 "Missing quota path")
+        return _QuotaObservation()
+    obs = _quota_snapshot(grant)
+    _check_quota_time(obs.fetched_at, obs.resets_at, max_age, time() if now_epoch is None else now_epoch)
+    return obs
 
 
 def _quota_snapshot(grant):
@@ -963,28 +1033,38 @@ def _quota_snapshot(grant):
     _require(type(snapshot) is dict, "Invalid quota snapshot")
     if "entries" in snapshot:
         entries = snapshot["entries"]
-        _require(type(entries) is dict and not {"account", "account_id", "used_pct", "resets_at",
-                                                "fetched_at"}.intersection(snapshot),
+        _require(type(entries) is dict and _SNAPSHOT_KEYS.isdisjoint(snapshot),
                  "Expected router quota entries")
         entry = entries.get(account)
         _require(type(entry) is dict and entry.get("alias", account) == account
                  and entry.get("error") is None, "Expected pinned account quota")
-        used = entry.get("primary_used_pct")
-        resets_at = entry.get("primary_resets_at")
+        durations = {slot: entry.get(f"{slot}_window_mins") for slot in _WINDOW_SLOTS}
+        slot = _weekly_slot(durations, grant.quota_window_duration_mins)
+        duration = durations[slot]
+        used = entry.get(f"{slot}_used_pct")
+        resets_at = entry.get(f"{slot}_resets_at")
     else:
-        _require(set(snapshot) - {"account_id", "resets_at", "fetched_at"} == {"account", "used_pct"}
-                 and snapshot["account"] == account,
+        _require(snapshot.keys() <= _SNAPSHOT_KEYS and snapshot.get("account") == account,
                  "Expected pinned account quota")
         entry = snapshot
-        used = snapshot["used_pct"]
+        slot = snapshot.get("window_slot")
+        duration = snapshot.get("window_duration_mins")
+        used = snapshot.get("used_pct")
         resets_at = snapshot.get("resets_at")
+    limit_id, ordinary = entry.get("limit_id"), entry.get("ordinary_usage_allowed")
+    _require(_string(limit_id, 128) and limit_id == grant.quota_limit_id and slot in _WINDOW_SLOTS
+             and type(duration) is int and duration == grant.quota_window_duration_mins == WEEKLY_QUOTA_WINDOW_MINUTES
+             and (ordinary is None or type(ordinary) is bool), "Invalid weekly quota identity or usage permission")
     account_id = entry.get("account_id")
     if not grant.local_stub or "account_id" in entry:
         _require(_string(account_id, 512), "Missing or invalid quota account ID")
     if not grant.local_stub:
         _require(account_id == _auth_account_id(grant.account), "Pinned quota account mismatch")
     _require(_valid_quota_pct(used) and _valid_reset(resets_at), "Invalid quota snapshot")
-    return used, resets_at, entry.get("fetched_at"), account_id
+    _require(resets_at is not None, "Missing quota reset window")
+    return _QuotaObservation(used_pct=used, resets_at=resets_at, fetched_at=entry.get("fetched_at"),
+                             account_id=account_id, limit_id=limit_id, window_slot=slot,
+                             window_duration_mins=duration, ordinary_usage_allowed=ordinary)
 
 
 def _quota_allowed(baseline, latest, window, used, resets_at, cap, *, before):
@@ -1000,7 +1080,19 @@ def _quota_allowed(baseline, latest, window, used, resets_at, cap, *, before):
     return delta < cap_d if before else delta <= cap_d
 
 
-def _read_primary_quota(process, account):
+def _rpc_weekly_window(bucket, window_duration_mins):
+    windows = {slot: bucket.get(slot) for slot in _WINDOW_SLOTS}
+    _require(all(w is None or type(w) is dict for w in windows.values()), "Invalid quota window")
+    slot = _weekly_slot({k: w.get("windowDurationMins") for k, w in windows.items() if w is not None},
+                        window_duration_mins)
+    window = windows[slot]
+    used, reset = window.get("usedPercent"), window.get("resetsAt")
+    _require(_valid_quota_pct(used) and reset is not None and _valid_reset(reset), "Invalid weekly quota window")
+    return slot, used, reset
+
+
+def _read_weekly_quota(process, account, *, limit_id=DEFAULT_QUOTA_LIMIT_ID,
+                       window_duration_mins=WEEKLY_QUOTA_WINDOW_MINUTES):
     """Read only the account quota. Keep stdio open until the matching reply arrives."""
     deadline = monotonic() + 15.0
     buffer = bytearray()
@@ -1035,13 +1127,30 @@ def _read_primary_quota(process, account):
     result = receive(2)
     account_id = result.get("accountId")
     _require(_string(account_id, 512) and account_id == _auth_account_id(account), "Quota account mismatch")
-    primary = result["rateLimits"]["primary"]
-    used, reset = primary["usedPercent"], primary["resetsAt"]
-    _require(_valid_quota_pct(used) and reset is not None and _valid_reset(reset),
-             "Invalid primary quota window")
+    _require(_string(limit_id, 128), "Invalid quota limit ID")
+    buckets, legacy = result.get("rateLimitsByLimitId"), result.get("rateLimits")
+    if buckets is not None:
+        _require(type(buckets) is dict and type(buckets.get(limit_id)) is dict, "Missing quota bucket")
+        bucket = buckets[limit_id]
+        _require(bucket.get("limitId") in (None, limit_id), "Quota bucket ID mismatch")
+    else:
+        _require(type(legacy) is dict and legacy.get("limitId") == limit_id, "Missing pinned quota bucket")
+        bucket = legacy
+    slot, used, reset = _rpc_weekly_window(bucket, window_duration_mins)
+    if buckets is not None and type(legacy) is dict and legacy.get("limitId") == limit_id:
+        _require(_rpc_weekly_window(legacy, window_duration_mins) == (slot, used, reset),
+                 "Conflicting weekly quota windows")
+    ordinary = result.get("ordinaryUsageAllowed")
+    spend_reached, reached_type = bucket.get("spendControlReached"), bucket.get("rateLimitReachedType")
+    _require((ordinary is None or type(ordinary) is bool) and (spend_reached is None or type(spend_reached) is bool)
+             and (reached_type is None or _string(reached_type, 128)), "Invalid quota usage permission")
+    if spend_reached is True or reached_type is not None:
+        ordinary = False
     fetched_at = time()
     _check_quota_time(fetched_at, reset, None, fetched_at)
-    return dict(account=account.name, account_id=account_id, used_pct=used, resets_at=reset, fetched_at=fetched_at)
+    return dict(account=account.name, account_id=account_id, limit_id=limit_id, window_slot=slot,
+                window_duration_mins=window_duration_mins, ordinary_usage_allowed=ordinary,
+                used_pct=used, resets_at=reset, fetched_at=fetched_at)
 
 
 def refresh_pinned_account_quota(grant):
@@ -1054,7 +1163,8 @@ def refresh_pinned_account_quota(grant):
     # Rebind the read to the exact approved account and destination here.
     terms = _grant_terms(grant.grant_raw, grant.grant_sha256, False)
     _require(grant.account == _ACCOUNTS / terms["pinned_account"]
-             and grant.quota_cache_path == terms["quota_cache_path"], "Changed quota source")
+             and grant.quota_cache_path == terms["quota_cache_path"] and grant.quota_limit_id == terms["quota_limit_id"]
+             and grant.quota_window_duration_mins == terms["quota_window_duration_mins"], "Changed quota source")
     _file(grant.account / "auth.json")
     check_cli_runtime()
     path = Path(grant.quota_cache_path)
@@ -1062,7 +1172,7 @@ def refresh_pinned_account_quota(grant):
     if path.exists():
         existing = _loads(_file(path).read_bytes())
         _require(type(existing) is dict and existing.get("account") == grant.pinned_account
-                 and set(existing) <= {"account", "account_id", "used_pct", "resets_at", "fetched_at"},
+                 and existing.keys() <= _SNAPSHOT_KEYS,
                  "Expected a dedicated account quota snapshot")
     env = dict(HOME=str(_HOME), CODEX_HOME=str(grant.account), PATH="/usr/bin:/bin", LANG="C.UTF-8",
                PYTHONDONTWRITEBYTECODE="1")
@@ -1071,7 +1181,8 @@ def refresh_pinned_account_quota(grant):
     with subprocess.Popen(command, env=env, cwd="/", stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, start_new_session=True) as process:
         try:
-            snapshot = _read_primary_quota(process, grant.account)
+            snapshot = _read_weekly_quota(process, grant.account, limit_id=grant.quota_limit_id,
+                                          window_duration_mins=grant.quota_window_duration_mins)
             process.stdin.close()
             # A completed read is the result. Some sessions keep serving
             # background tasks after the client closes its input.
@@ -1364,18 +1475,29 @@ class MirroredLiveDispatchLedger:
             _conflict(_can_fund_call(usd, g.max_usd_cap, g.live_provider_token_cap),
                       "USD ceiling cannot fund the next call")
             try:
-                utc, (used, resets_at, fetched_at, account_id), _ = self._observe_quota()
+                utc, obs, _ = self._observe_quota()
             except Exception as error:
                 raise JournalConflictError("Missing or stale pre-dispatch quota") from error
+            _conflict(obs.ordinary_usage_allowed is not False, "Ordinary included usage is disallowed")
+            _conflict(obs.matches_limit(g.quota_limit_id, g.quota_window_duration_mins),
+                      "Unexpected weekly quota limit")
             if rows or g.prior_stage_dispatches:
                 baseline = g.prior_quota if g.prior_stage_dispatches else rows[0]["quota_used_pct"]
                 latest = rows[-1]["post_quota_used_pct"] if rows else g.prior_quota_latest
-                pinned_id = g.prior_quota_account_id if g.prior_stage_dispatches else rows[0]["quota_account_id"]
-                _conflict(account_id == pinned_id, "Quota account changed before dispatch")
-                window = g.prior_quota_resets_at if g.prior_stage_dispatches else rows[0]["quota_resets_at"]
+                if g.prior_stage_dispatches:
+                    pinned_id, window = g.prior_quota_account_id, g.prior_quota_resets_at
+                    limit_id, slot = g.prior_quota_limit_id, g.prior_quota_window_slot
+                    duration = g.prior_quota_window_duration_mins
+                else:
+                    pinned_id, window = rows[0]["quota_account_id"], rows[0]["quota_resets_at"]
+                    limit_id, slot = rows[0]["quota_limit_id"], rows[0]["quota_window_slot"]
+                    duration = rows[0]["quota_window_duration_mins"]
+                _conflict(obs.account_id == pinned_id, "Quota account changed before dispatch")
+                _conflict(obs.limit_id == limit_id and obs.window_slot == slot and obs.window_duration_mins == duration,
+                          "Quota window change before dispatch")
                 previous = rows[-1]["post_quota_fetched_at"] if rows else g.prior_quota_fetched_at
-                _conflict(_quota_ordered(previous, fetched_at), "Quota observation time moved backwards")
-                _conflict(_quota_allowed(baseline, latest, window, used, resets_at, g.max_quota_pct_cap,
+                _conflict(_quota_ordered(previous, obs.fetched_at), "Quota observation time moved backwards")
+                _conflict(_quota_allowed(baseline, latest, window, obs.used_pct, obs.resets_at, g.max_quota_pct_cap,
                                          before=True), "Quota ceiling, rollback or window change")
             execution_id = uuid4().hex if _owner is None else _owner[0]
             _conflict(execution_id not in g.prior_executions, "Duplicate prior execution ID")
@@ -1397,8 +1519,7 @@ class MirroredLiveDispatchLedger:
                 orientation=side, arm=arm, attempt_index=1, pinned_account=g.pinned_account,
                 local_stub=g.local_stub, pinned_cli_sha256=g.pinned_cli_sha256,
                 pinned_model=g.pinned_model, pinned_effort=g.pinned_effort, prompt_sha256=_sha(prompt),
-                schema_sha256=_sha(schema), visible_prompt_bytes=len(prompt), quota_used_pct=used,
-                quota_resets_at=resets_at, quota_fetched_at=fetched_at, quota_account_id=account_id,
+                schema_sha256=_sha(schema), visible_prompt_bytes=len(prompt), **obs.record("quota_"),
                 started_utc=utc.isoformat(), started_monotonic=start,
                 timeout_seconds=timeout, settlement_status="DISPATCHED"))
             self._clock = clock
@@ -1481,27 +1602,30 @@ class MirroredLiveDispatchLedger:
         settlement = dict(details, execution_id=rows[-1]["execution_id"], settlement_status=status)
         issues = []
         try:
-            utc, (post, resets_at, fetched_at, account_id), quota_wall = self._observe_quota()
+            utc, obs, quota_wall = self._observe_quota()
         except Exception:
             utc = datetime.now(timezone.utc)
             quota_wall = 0.0
-            post = resets_at = fetched_at = account_id = None
+            obs = _QuotaObservation()
             issues.append("Missing or stale post-settlement quota")
         else:
             baseline = g.prior_quota if g.prior_stage_dispatches else rows[0]["quota_used_pct"]
-            if rows[-1]["quota_account_id"] != account_id:
+            if obs.ordinary_usage_allowed is False:
+                issues.append("Ordinary included usage disallowed after settlement")
+            if rows[-1]["quota_account_id"] != obs.account_id:
                 issues.append("Quota account changed after settlement")
-            if not _quota_ordered(rows[-1]["quota_fetched_at"], fetched_at):
+            if (not obs.matches_limit(rows[-1]["quota_limit_id"], rows[-1]["quota_window_duration_mins"])
+                    or obs.window_slot != rows[-1]["quota_window_slot"]):
+                issues.append("Quota window change after settlement")
+            if not _quota_ordered(rows[-1]["quota_fetched_at"], obs.fetched_at):
                 issues.append("Quota observation time moved backwards")
             if not _quota_allowed(baseline, rows[-1]["quota_used_pct"], rows[-1]["quota_resets_at"],
-                                  post, resets_at, g.max_quota_pct_cap, before=False):
+                                  obs.used_pct, obs.resets_at, g.max_quota_pct_cap, before=False):
                 issues.append("Quota ceiling, rollback or window change after settlement")
         started_utc = datetime.fromisoformat(rows[-1]["started_utc"])
         if utc < started_utc:
             issues.append("Settlement UTC precedes dispatch start")
-        settlement.update(post_quota_used_pct=post, post_quota_resets_at=resets_at, post_quota_account_id=account_id,
-                          post_quota_fetched_at=fetched_at, post_quota_wall_seconds=quota_wall,
-                          finished_utc=utc.isoformat())
+        settlement.update(**obs.record("post_quota_"), post_quota_wall_seconds=quota_wall, finished_utc=utc.isoformat())
         usd = g.prior_usd + fsum(r["estimated_usd"] for r in [*rows[1::2], settlement])
         if usd > g.max_usd_cap:
             issues.append("USD ceiling exceeded after settlement")
@@ -2092,8 +2216,7 @@ def run_live_stage(grant, output_dir, *, quota_refresher=None):
     grant.recheck()
     limits = {k: getattr(grant, k) for k in (
         "grant_raw", "grant_sha256", *_GRANT_LIMITS, "prior_stage_dispatches",
-        "prior_usd", "prior_quota", "prior_quota_latest", "prior_quota_resets_at",
-        "prior_quota_fetched_at", "prior_quota_account_id", "smoke_pause_audit_sha256")}
+        "prior_usd", *_PRIOR_QUOTA, "smoke_pause_audit_sha256")}
     campaign = dict(**_identity(grant), stage=grant.stage, rows=rows, ledger=ledger.records(),
                     limits={grant.stage: limits}, audits=audits, wire_audits=wire,
                     parity_rows=engine._parity_rows(), host=host)
@@ -2114,29 +2237,40 @@ _KERNEL_REASONS = frozenset({
 def _validate_wall_time(row, receipt, history):
     """Bound the row and retain measured phases for sequential dispatch checks."""
     arm, wall = row["arm"], row["wall_seconds"]
-    coarse_wall = history.outcomes["coarse"]["work"]["wall_seconds"] if "coarse" in history.outcomes else 0.0
-    max_wall = 810.0 if "coarse" in history.outcomes else 600.0
-    _require(0 <= wall <= max_wall and (arm == ENUM or wall > 0), "Invalid row wall time")
+    has_coarse = "coarse" in history.outcomes
+    coarse_wall = history.outcomes["coarse"]["work"]["wall_seconds"] if has_coarse else 0.0
+    _require(stats._amount(coarse_wall) and coarse_wall <= (210.0 if has_coarse else 0.0),
+             "Invalid coarse wall time")
     quota_wall = receipt.get("post_quota_wall_seconds", 0.0) if receipt else 0.0
+    _require(stats._amount(quota_wall), "Invalid postflight quota wall time")
+    deferred_quota_wall = 0.0
     if arm == ENUM:
-        elapsed = fsum(history.private[event]["evaluator_wall_seconds"] if event in history.private
-                       else outcome["work"]["wall_seconds"] for event, outcome in history.outcomes.items())
-        phases = (0.0, 0.0, elapsed)
+        work_wall = fsum(history.private[event]["evaluator_wall_seconds"] if event in history.private
+                         else outcome["work"]["wall_seconds"] for event, outcome in history.outcomes.items())
+        phases = (0.0, 0.0, work_wall)
     elif arm in stats._PROVE_ONLY:
-        final_wall = history.outcomes["final"]["work"]["wall_seconds"]
-        # Automatic failure settlement runs inside the proof transaction.
-        # Deferred settlement runs after the transaction's final measurement.
-        if receipt["settlement_status"] in ("SETTLED_REJECTED", "SETTLED_COMMITTED"):
-            final_wall += quota_wall
-        elapsed = coarse_wall + final_wall
+        # The proof transaction already measures automatic failure settlement.
+        work_wall = history.outcomes["final"]["work"]["wall_seconds"]
+        if receipt.get("settlement_status") in ("SETTLED_REJECTED", "SETTLED_COMMITTED"):
+            deferred_quota_wall = quota_wall
         _require(receipt["wall_seconds"] <= wall, "Row wall time below transport duration")
-        phases = (coarse_wall, max(0.0, final_wall - receipt["wall_seconds"]), 0.0)
+        phases = (coarse_wall, max(0.0, work_wall + deferred_quota_wall - receipt["wall_seconds"]), 0.0)
     else:
-        # The fixed private fee covers the final phase only. Use its measured duration.
+        # The private tariff bills the full reservation. Reconstruct actual work
+        # from the transport and evaluator, with deferred settlement outside it.
         audit = history.private.get("final")
-        post_dispatch_wall = (audit["evaluator_wall_seconds"] if audit else 0.0) + quota_wall
-        elapsed = coarse_wall + receipt["wall_seconds"] + post_dispatch_wall
-        phases = (coarse_wall, post_dispatch_wall, 0.0)
+        if audit is not None:
+            work_wall = receipt["wall_seconds"] + audit["evaluator_wall_seconds"]
+            deferred_quota_wall = quota_wall
+            phases = (coarse_wall, audit["evaluator_wall_seconds"] + deferred_quota_wall, 0.0)
+        else:
+            # Failed proposals settle inside execute(), after transport timing ends.
+            work_wall = receipt["wall_seconds"] + quota_wall
+            phases = (coarse_wall, quota_wall, 0.0)
+    _require(stats._amount(work_wall) and work_wall <= 600.0, "Invalid reserved work wall time")
+    elapsed = work_wall if arm == ENUM else coarse_wall + work_wall + deferred_quota_wall
+    max_wall = (0.0 if arm == ENUM else coarse_wall) + 600.0 + deferred_quota_wall + _WALL_OVERHEAD
+    _require(0 <= wall <= max_wall and (arm == ENUM or wall > 0), "Invalid row wall time")
     _require(elapsed - stats._WALL_TOLERANCE <= wall, "Row wall time below measured work")
     _require(wall <= elapsed + _WALL_OVERHEAD, "Row wall time exceeds measured work and overhead")
     return phases
@@ -2206,10 +2340,17 @@ def _validate_live_verdict(row, receipt, history, prove_only):
 
     audit = history.private["final"]
     ops = audit["evaluator_lean_ops"]
-    elapsed = receipt["wall_seconds"] + audit["evaluator_wall_seconds"]
+    repair_work = receipt["wall_seconds"] + audit["evaluator_wall_seconds"]
+    pre_delivery = repair_work + receipt.get("post_quota_wall_seconds", 0.0)
+    expired = row.get("expired_deliveries")
     _require(set(history.private) == {"final"} and work["lean_ops"] == 16 and work["wall_seconds"] == 600
-             and elapsed <= 600 and elapsed <= history.decision_window[1] + stats._WALL_TOLERANCE
-             and all(q.delivery_time + stats._WALL_TOLERANCE >= elapsed for q in history.deliveries.values()),
+             and 0 <= repair_work <= 600.0 and pre_delivery <= history.decision_window[1] + stats._WALL_TOLERANCE
+             and all(stats._amount(q.delivery_time) and q.delivery_time + stats._WALL_TOLERANCE >= pre_delivery
+                     for q in history.deliveries.values())
+             and type(expired) is dict
+             and all(type(info) is dict and stats._amount(info.get("observed_time"))
+                     and info["observed_time"] + stats._WALL_TOLERANCE >= pre_delivery
+                     for info in expired.values()),
              "Incorrect private tariff or impossible timing")
     public = json.loads(view)
     guard = next((a for a in public["actions"] if a["guard_id"] == sub.choice.guard_id
@@ -2318,7 +2459,8 @@ def _validate_row(row, receipt, token_cap):
 # Standalone receipt reconstruction and staged analysis
 
 _SMOKE_LABEL = "SMOKE_PAUSE_INSPECTION_ONLY — NO_INFERENCE_UNTIL_N8"
-_CALL_PINS = ("live_provider_token_cap", "per_call_timeout_seconds", "max_quota_age_seconds")
+_CALL_PINS = ("live_provider_token_cap", "per_call_timeout_seconds", "max_quota_age_seconds",
+              "quota_limit_id", "quota_window_duration_mins")
 _PINS = ("authorization_mode", "framing_sha256", "schema_sha256", "preregistration_sha256", "pinned_account",
          "pinned_model", "pinned_effort", "pinned_cli_bin", "pinned_cli_sha256", "authorized_commit_sha",
          "adapter_sha256", "local_stub", "usd_per_million", *_CALL_PINS)
@@ -2378,31 +2520,32 @@ def _replay_ledger(campaign, stages):
         size = STAGE_MAX_DISPATCHES[stage]
         prior = STAGE_MAX_DISPATCHES[_SMOKE] if stage == _REMAINING else 0
         _require(type(limits["prior_stage_dispatches"]) is int and limits["prior_stage_dispatches"] == prior
-                 and {"prior_quota_fetched_at", "prior_quota_account_id"} <= limits.keys()
-                 and (prior or (limits["prior_usd"] == 0 and limits["prior_quota"] is None
-                                and limits["prior_quota_latest"] is limits["prior_quota_resets_at"] is None
-                                and limits["prior_quota_fetched_at"] is limits["prior_quota_account_id"] is None))
+                 and all(k in limits for k in _PRIOR_QUOTA)
+                 and (prior or (limits["prior_usd"] == 0 and all(limits[k] is None for k in _PRIOR_QUOTA)))
                  and grant["max_stage_dispatches"] == size and size + prior <= grant["cumulative_primary_cap"]
                  and stats._amount(limits["prior_usd"]), "Stage authorization mismatch")
         _verify_chain(block)
-        baseline = block[0].get("quota_used_pct") if not prior else limits["prior_quota"]
+        initial = _QuotaObservation.from_record(block[0], "quota_")
+        baseline = limits["prior_quota"] if prior else initial.used_pct
         latest = limits["prior_quota_latest"] if prior else baseline
-        account_id = limits["prior_quota_account_id"] if prior else block[0].get("quota_account_id")
-        window = limits["prior_quota_resets_at"] if prior else block[0].get("quota_resets_at")
+        account_id = limits["prior_quota_account_id"] if prior else initial.account_id
+        window = limits["prior_quota_resets_at"] if prior else initial.resets_at
+        slot = limits["prior_quota_window_slot"] if prior else initial.window_slot
         previous_fetch = limits["prior_quota_fetched_at"]
         if stage == _REMAINING and receipts:
-            smoke_end = campaign["ledger"][2 * prior - 1]
+            carryover = _smoke_quota(campaign["ledger"][:2 * prior])
             _require(limits["prior_usd"] == fsum(r["estimated_usd"] for r in receipts.values())
-                     and baseline == campaign["ledger"][0]["quota_used_pct"]
-                     and latest == smoke_end["post_quota_used_pct"]
-                     and account_id == smoke_end["post_quota_account_id"]
-                     and type(window) is type(smoke_end["post_quota_resets_at"])
-                     and window == smoke_end["post_quota_resets_at"]
-                     and previous_fetch == smoke_end["post_quota_fetched_at"],
+                     and all(type(limits[k]) is type(v) and limits[k] == v for k, v in carryover.items()),
                      "Incorrect smoke spending or quota carryover")
         tracked = grant.get("quota_cache_path") is not None
         max_age = grant.get("max_quota_age_seconds")
+        limit_id, duration = grant.get("quota_limit_id"), grant.get("quota_window_duration_mins")
+        if prior:
+            _require(limits["prior_quota_limit_id"] == limit_id
+                     and type(limits["prior_quota_window_duration_mins"]) is type(duration)
+                     and limits["prior_quota_window_duration_mins"] == duration, "Changed quota limit after smoke")
         _require(_valid_quota_pct(baseline) if tracked else baseline is None, "Incorrect quota baseline")
+        _require(not tracked or window is not None, "Missing quota reset window")
         _require((grant["local_stub"] and account_id is None) or (tracked and _string(account_id, 512)),
                  "Missing or invalid quota account ID")
         spends = []
@@ -2411,12 +2554,15 @@ def _replay_ledger(campaign, stages):
                                      product(STAGE_FAMILIES[stage], M2B_LIVE_ARMS), strict=True):
             fid, arm = cell
             prove = arm in stats._PROVE_ONLY
-            _require({"quota_used_pct", "quota_resets_at", "quota_fetched_at", "quota_account_id",
-                      "started_utc"} <= first.keys()
-                     and {"post_quota_used_pct", "post_quota_resets_at", "post_quota_fetched_at",
-                          "post_quota_account_id", "finished_utc"} <= last.keys(), "Incomplete quota observations")
-            _require(first["quota_account_id"] == last["post_quota_account_id"] == account_id,
-                     "Changed quota account ID")
+            pre = _QuotaObservation.from_record(first, "quota_")
+            post = _QuotaObservation.from_record(last, "post_quota_")
+            for obs in (pre, post):
+                _require(obs.account_id == account_id, "Changed quota account ID")
+                _require(obs.matches_limit(limit_id, duration) and obs.window_slot == slot,
+                         "Changed weekly quota window")
+                _require(obs.ordinary_usage_allowed is None or obs.ordinary_usage_allowed is True,
+                         "Invalid ordinary quota usage permission")
+            _require("started_utc" in first and "finished_utc" in last, "Incomplete quota observations")
             start = datetime.fromisoformat(first["started_utc"])
             finish = datetime.fromisoformat(last["finished_utc"])
             _require(start.tzinfo == finish.tzinfo == timezone.utc and start <= finish,
@@ -2424,19 +2570,16 @@ def _replay_ledger(campaign, stages):
             quota_wall = last.get("post_quota_wall_seconds")
             _require(stats._amount(quota_wall) and quota_wall <= 600 and (tracked or quota_wall == 0),
                      "Invalid quota measurement duration")
-            fetched, observed = first["quota_fetched_at"], last["post_quota_fetched_at"]
-            _check_quota_time(fetched, first["quota_resets_at"], max_age, start.timestamp())
-            _check_quota_time(observed, last["post_quota_resets_at"], max_age, finish.timestamp())
-            _require((tracked or fetched is observed is None)
-                     and (not (prior or spends) or _quota_ordered(previous_fetch, fetched))
-                     and _quota_ordered(fetched, observed), "Invalid quota observation order")
-            previous_fetch = observed
-            used, post = first["quota_used_pct"], last["post_quota_used_pct"]
-            _require(_quota_allowed(baseline, latest, window, used, first["quota_resets_at"],
+            _check_quota_time(pre.fetched_at, pre.resets_at, max_age, start.timestamp())
+            _check_quota_time(post.fetched_at, post.resets_at, max_age, finish.timestamp())
+            _require((not (prior or spends) or _quota_ordered(previous_fetch, pre.fetched_at))
+                     and _quota_ordered(pre.fetched_at, post.fetched_at), "Invalid quota observation order")
+            previous_fetch = post.fetched_at
+            _require(_quota_allowed(baseline, latest, window, pre.used_pct, pre.resets_at,
                                     grant["max_quota_pct_cap"], before=True), "Invalid account quota")
-            _require(_quota_allowed(baseline, used, window, post, last["post_quota_resets_at"],
+            _require(_quota_allowed(baseline, pre.used_pct, window, post.used_pct, post.resets_at,
                                     grant["max_quota_pct_cap"], before=False), "Invalid post-settlement quota")
-            latest = post
+            latest = post.used_pct
             _require(_can_fund_call(limits["prior_usd"] + fsum(spends), grant["max_usd_cap"],
                                     grant["live_provider_token_cap"]), "Insufficient USD reserve")
             _require(first["stage"] == stage and first["run_id"] == limits["grant_sha256"]
@@ -2454,8 +2597,7 @@ def _replay_ledger(campaign, stages):
                      and _bounded(last["wall_seconds"], 600), "Inconsistent dispatch identity or timing")
             previous_end = first["started_monotonic"] + last["wall_seconds"]
             envelope = {"execution_id", "previous", "sha256", "settlement_status",
-                        "post_quota_used_pct", "post_quota_resets_at", "post_quota_fetched_at",
-                        "post_quota_account_id", "post_quota_wall_seconds", "finished_utc"}
+                        *("post_quota_" + key for key in _QUOTA_FIELDS), "post_quota_wall_seconds", "finished_utc"}
             details = _verified_measurement({k: v for k, v in last.items() if k not in envelope},
                                             last["settlement_status"], prove, threads)
             spends.append(details["estimated_usd"])
@@ -2493,6 +2635,20 @@ def _validate_stage_intervals(rows, receipts, token_cap):
                                    - intervening - coarse_wall)
                 _require(decision_wall <= first_post_span + _WALL_OVERHEAD,
                          "First row wall time exceeds adjacent dispatch interval")
+
+
+def _quota_summary(campaign):
+    """Use the first smoke reading even for a standalone continuation report."""
+    if campaign["quota_limit_id"] is None:
+        return dict(tracked=False)
+    first, last = campaign["ledger"][0], campaign["ledger"][-1]
+    baseline = (campaign["limits"][_REMAINING]["prior_quota"]
+                if campaign["stage"] == _REMAINING else first["quota_used_pct"])
+    latest = last["post_quota_used_pct"]
+    return dict(tracked=True, limit_id=first["quota_limit_id"], window_slot=first["quota_window_slot"],
+                window_duration_mins=first["quota_window_duration_mins"], resets_at=first["quota_resets_at"],
+                baseline_used_pct=baseline, latest_used_pct=latest,
+                delta_pct=float(Decimal(str(latest)) - Decimal(str(baseline))), ordinary_usage_only=True)
 
 
 def _summarize(campaign, stage):
@@ -2553,7 +2709,7 @@ def _summarize(campaign, stage):
     measured = ("C", "C_tok_provider", "C_tok_visible", "estimated_usd", "wall_seconds")
     summary = dict(stage=stage, n_families=len(ids), physical_dispatches=len(receipts),
                    experimental_dispatches=0 if campaign["local_stub"] else len(receipts),
-                   local_stub=campaign["local_stub"], unresolved=0, audit_counts=counts,
+                   local_stub=campaign["local_stub"], unresolved=0, audit_counts=counts, quota=_quota_summary(campaign),
                    qualification_provenance_counts=qualification, erratum_e2=e2,
                    safety=dict(n_families=len(ids), failed_families=0, violations=dict.fromkeys(stats._SAFETY, 0)),
                    provider_tokens=sum(r["tokens"] for r in rows),
@@ -2622,12 +2778,23 @@ def render_m2b_live_markdown_report(summary):
              f"{s['estimated_usd']:.6f} | {s['wall_seconds']:.3f} |", "",
              "USD estimates assume $10 per million ordinary input tokens, $1 for cached input "
              "and $60 for output including reasoning. These assumptions need release approval.",
-             "ChatGPT Pro uses a weekly quota percentage. API token prices here estimate equivalent USD only.",
+             "API token prices here estimate equivalent USD only.",
              "Prospective USD reservation bounds token-cap-compliant calls by pricing every reserved token "
              "at the output rate. `codex-real` 0.177.3 has no client-side `max_output_tokens` flag. "
              "A provider overrun can exceed the USD cap on that call. Settlement records the full debit "
-             "durably and immediately halts further dispatches. Replay and smoke approval fail.", "",
-             "| Settlement | Calls |", "|---|---:|"]
+             "durably and immediately halts further dispatches. Replay and smoke approval fail.", ""]
+    quota = s["quota"]
+    if quota["tracked"]:
+        lines += ["## Weekly quota (ordinary included usage only)", "",
+                  "| limit_id | window_slot | window_duration_mins | resets_at |",
+                  "|---|---|---:|---|",
+                  f"| {quota['limit_id']} | {quota['window_slot']} | {quota['window_duration_mins']} | "
+                  f"{quota['resets_at']} |", "",
+                  f"Smoke baseline {quota['baseline_used_pct']}%. Latest reading {quota['latest_used_pct']}%. "
+                  f"Cumulative increase {quota['delta_pct']} percentage points.", ""]
+    else:
+        lines += ["This offline simulation did not track the weekly quota percentage.", ""]
+    lines += ["| Settlement | Calls |", "|---|---:|"]
     lines.extend(f"| {status} | {n} |" for status, n in sorted(s["settlements"].items()))
     lines.append("")
     if s["stage"] != _FULL:

@@ -33,6 +33,7 @@ from hegel_machine.cognition.m14_m2b_repair import M2BGuardChoice, M2BSubmission
 SMOKE, REMAINING = "smoke_f1_f2", "remaining_f3_f8"
 F1, F2 = M2B_FAMILY_IDS[:2]
 QUOTA_RESET = int(time()) + 86400
+QUOTA_TERMS = dict(quota_limit_id="codex", quota_window_duration_mins=10080)
 PROOF = {"proof_body": "exact True.intro", "proof_is_term": False}
 REPAIR = dict(PROOF, guard_id="nonunit", arguments=["m"])
 USAGE = dict(input_tokens=5000, cached_input_tokens=500, cache_write_input_tokens=25,
@@ -335,15 +336,17 @@ def test_offline_review_of_live_grant_terms(sample):
     path = sample.write(local_stub=False, pinned_account="reviewed", pinned_cli_bin=live.DEFAULT_LIVE_CLI_BIN,
                         pinned_cli_sha256=live._CODEX_REAL_LAUNCHER_SHA256,
                         quota_cache_path=str(sample.directory / "quota.json"), max_quota_age_seconds=120.0,
-                        release_checks=records, usd_per_million=live.USD_PER_MILLION)
+                        release_checks=records, usd_per_million=live.USD_PER_MILLION, **QUOTA_TERMS)
     obj = json.loads(path.read_bytes())
     assert live._grant_terms(path.read_text(), file_hash(path), False) == obj
-    for field in ("quota_cache_path", "max_quota_age_seconds"):
+    for field in ("quota_cache_path", "max_quota_age_seconds", *QUOTA_TERMS):
         raw = json.dumps({k: v for k, v in obj.items() if k != field})
         with pytest.raises(ValueError, match="quota"):
             live._grant_terms(raw, sha256(raw.encode()).hexdigest(), False)
     for change in (dict(pinned_cli_sha256="a" * 64), dict(pinned_account="offline"),
                    dict(quota_cache_path=None), dict(quota_cache_path="/home/erzhu419/shared.json"),
+                   dict(quota_limit_id=" "), dict(quota_limit_id="x" * 129),
+                   *(dict(quota_window_duration_mins=duration) for duration in (300, 10080.0, True)),
                    *(dict(max_quota_age_seconds=age) for age in (None, False, 0, -1, 300.001, "120")),
                    dict(pinned_cli_bin=str(sample.cli)), dict(usd_per_million={}),
                    dict(usd_per_million=dict(live.USD_PER_MILLION, cached_input=True)),
@@ -353,6 +356,23 @@ def test_offline_review_of_live_grant_terms(sample):
         raw = json.dumps(dict(obj, **change))
         with pytest.raises(ValueError):
             live._grant_terms(raw, sha256(raw.encode()).hexdigest(), False)
+
+
+def test_stub_grant_requires_complete_weekly_quota_terms(sample):
+    assert live.DEFAULT_QUOTA_LIMIT_ID == "codex" and live.WEEKLY_QUOTA_WINDOW_MINUTES == 10080
+    none = dict(max_quota_age_seconds=None, quota_limit_id=None, quota_window_duration_mins=None)
+    assert sample.validate(sample.write(**none)).quota_cache_path is None
+    tracked = dict(quota_cache_path=str(sample.directory / "quota.json"), max_quota_age_seconds=120)
+    for key, value in dict(QUOTA_TERMS, max_quota_age_seconds=120).items():
+        with pytest.raises(ValueError):
+            sample.validate(sample.write(**{key: value}))
+    for change in (dict(quota_limit_id=None), dict(quota_limit_id=" "), dict(quota_limit_id="x" * 129),
+                   *(dict(quota_window_duration_mins=d) for d in (None, 300, 1440, 10080.0, "10080"))):
+        with pytest.raises(ValueError):
+            sample.validate(sample.write(**tracked, **dict(QUOTA_TERMS, **change)))
+    grant = sample.validate(sample.write(**tracked, **QUOTA_TERMS))
+    assert {k: live._identity(grant)[k] for k in QUOTA_TERMS} == QUOTA_TERMS
+    assert set(QUOTA_TERMS) <= set(live._CALL_PINS)
 
 
 @pytest.mark.parametrize("change", [dict(step="unreviewed"), dict(commit="0" * 40), dict(passed=1), "symlink"])
@@ -933,9 +953,8 @@ def _stub_timeout_receipt(tmp_path_factory, timeout, wall):
     assert start["timeout_seconds"] == timeout and end["timed_out"] and end["wall_seconds"] == wall
     assert end["settlement_status"] == "SETTLED_TIMEOUT" and not ledger._active_tokens
     assert not ledger._bound_measurements
-    envelope = {"previous", "sha256", "settlement_status", "post_quota_used_pct", "post_quota_resets_at",
-                "post_quota_fetched_at", "post_quota_account_id", "post_quota_wall_seconds", "finished_utc"}
-    return {key: value for key, value in end.items() if key not in envelope}
+    envelope = {"previous", "sha256", "settlement_status", "finished_utc"}
+    return {key: value for key, value in end.items() if key not in envelope and not key.startswith("post_quota_")}
 
 
 @pytest.fixture(scope="module")
@@ -1307,23 +1326,34 @@ def test_router_state_location():
             live._masked(path)
 
 
+def _quota_sample(used_pct=15, *, router=False, resets_at=QUOTA_RESET, **changes):
+    entry = dict(limit_id="codex", ordinary_usage_allowed=True, fetched_at=time())
+    if router:
+        entry.update(alias="offline", primary_used_pct=used_pct, primary_resets_at=resets_at, primary_window_mins=10080)
+        entry.update(changes)
+        return dict(entries=dict(offline=entry))
+    entry.update(account="offline", used_pct=used_pct, resets_at=resets_at,
+                 window_slot="primary", window_duration_mins=10080)
+    entry.update(changes)
+    return entry
+
+
 @pytest.mark.parametrize("router", [False, True])
 def test_quota_timestamp_boundaries(sample, router):
     path = sample.directory / "quota.json"
-    grant = sample.validate(sample.write(quota_cache_path=str(path), max_quota_age_seconds=300.0))
+    grant = sample.validate(sample.write(quota_cache_path=str(path), max_quota_age_seconds=300.0, **QUOTA_TERMS))
 
     def observe(fetched_at, reset=2000):
-        snapshot = dict(account="offline", used_pct=12, resets_at=reset, fetched_at=fetched_at)
-        if router:
-            entry = dict(alias="offline", primary_used_pct=12, primary_resets_at=reset, fetched_at=fetched_at)
-            snapshot = dict(entries=dict(offline=entry))
+        snapshot = _quota_sample(12, router=router, resets_at=reset, fetched_at=fetched_at)
         path.write_text(json.dumps(snapshot))
         return live._quota(grant, now_epoch=1000)
 
     for stamp in (700, 999.5, 1005):
-        assert observe(stamp) == (12, 2000, stamp, None)
+        reading = observe(stamp)
+        assert reading.used_pct == 12 and reading.resets_at == 2000 and reading.fetched_at == stamp
+        assert reading.account_id is None and reading.ordinary_usage_allowed is True
     for reset in (1000.1, "1970-01-01T00:16:41Z", "1970-01-01T01:16:41+01:00"):
-        assert observe(1000, reset) == (12, reset, 1000, None)
+        assert observe(1000, reset) == replace(reading, resets_at=reset, fetched_at=1000)
     for reset in (999.9, 1000, "1970-01-01T00:16:40Z", "1970-01-01T01:16:39+01:00", "invalid"):
         with pytest.raises(ValueError, match="quota reset"):
             observe(1000, reset)
@@ -1339,21 +1369,13 @@ def test_quota_timestamp_boundaries(sample, router):
         live.refresh_pinned_account_quota(grant)
 
 
-@pytest.mark.parametrize("case", ["ok", "wrong_home", "wrong_account", "missing_id",
-                                  "missing_window", "expired", "error", "eof"])
-def test_read_only_quota_rpc(tmp_path, case):
+def _quota_rpc(directory, result, *, case="ok", **pins):
     from io import BytesIO
-    from types import SimpleNamespace
 
-    account = tmp_path / "offline"
-    account.mkdir()
+    account = directory / "rpc" / "offline"
+    account.mkdir(parents=True, exist_ok=True)
     (account / "auth.json").write_bytes(live._bytes(dict(tokens=dict(account_id="synthetic"))))
-    home = str(tmp_path if case == "wrong_home" else account)
-    window = dict(usedPercent=15, resetsAt={"missing_window": None, "expired": 1000}.get(case, QUOTA_RESET))
-    result = dict(accountId="other" if case == "wrong_account" else "synthetic",
-                  rateLimits=dict(primary=window, secondary=dict(usedPercent=80, resetsAt=3000)))
-    if case == "missing_id":
-        result.pop("accountId")
+    home = str(directory if case == "wrong_home" else account)
     replies = [dict(id=1, result=dict(codexHome=home)), dict(method="account/rateLimits/updated", params={})]
     if case != "eof":
         replies.append(dict(id=2, error={"code": -1}) if case == "error" else dict(id=2, result=result))
@@ -1362,23 +1384,100 @@ def test_read_only_quota_rpc(tmp_path, case):
         with os.fdopen(write_fd, "wb") as stream:
             stream.writelines(live._bytes(row) + b"\n" for row in replies)
         process = SimpleNamespace(stdin=BytesIO(), stdout=stdout)
-        if case != "ok":
-            with pytest.raises(ValueError, match="quota|Quota"):
-                live._read_primary_quota(process, account)
-            return
         before = time()
-        snapshot = live._read_primary_quota(process, account)
-        assert before <= snapshot.pop("fetched_at") <= time()
-        assert snapshot == dict(account="offline", account_id="synthetic", used_pct=15, resets_at=QUOTA_RESET)
+        snapshot = live._read_weekly_quota(process, account, **pins)
+        assert before <= snapshot["fetched_at"] <= time()
         requests = [json.loads(row) for row in process.stdin.getvalue().splitlines()]
         assert [r["method"] for r in requests] == ["initialize", "initialized", "account/rateLimits/read"]
+        return snapshot
+
+
+def _quota_rpc_result():
+    window = dict(usedPercent=15, resetsAt=QUOTA_RESET, windowDurationMins=10080)
+    return dict(accountId="synthetic", rateLimits=dict(limitId="codex", primary=window, secondary=None))
+
+
+@pytest.mark.parametrize("case", ["ok", "wrong_home", "wrong_account", "missing_id",
+                                  "missing_window", "expired", "error", "eof"])
+def test_read_only_quota_rpc(tmp_path, case):
+    result = _quota_rpc_result()
+    if case == "missing_id":
+        result.pop("accountId")
+    elif case == "wrong_account":
+        result["accountId"] = "other"
+    elif case in ("missing_window", "expired"):
+        result["rateLimits"]["primary"]["resetsAt"] = None if case == "missing_window" else 1000
+    if case == "ok":
+        snapshot = _quota_rpc(tmp_path, result)
+        assert snapshot == _quota_sample(account_id="synthetic", ordinary_usage_allowed=None,
+                                         fetched_at=snapshot["fetched_at"])
+    else:
+        with pytest.raises(ValueError, match="quota|Quota"):
+            _quota_rpc(tmp_path, result, case=case)
+
+
+def test_quota_rpc_selects_pinned_bucket(tmp_path):
+    result = _quota_rpc_result()
+    bucket = dict(limitId="project", primary=dict(result["rateLimits"]["primary"], usedPercent=41))
+    result["rateLimitsByLimitId"] = dict(codex=result["rateLimits"], project=bucket)
+    for inner_id in ("project", None):
+        bucket["limitId"] = inner_id
+        snapshot = _quota_rpc(tmp_path, result, limit_id="project", window_duration_mins=10080)
+        assert snapshot["limit_id"] == "project" and snapshot["used_pct"] == 41
+
+
+@pytest.mark.parametrize("case", [
+    "missing_duration", "short", "daily", "float", "dual", "bad_slot", "bad_pct",
+    "missing_id", "wrong_id", "bad_map", "missing_bucket", "bad_bucket", "wrong_bucket",
+    "conflicting_slot", "conflicting_pct", "conflicting_reset", "bad_ordinary", "bad_spend", "bad_reached",
+])
+def test_quota_rpc_rejects_invalid_evidence(tmp_path, case):
+    result = _quota_rpc_result()
+    bucket = result["rateLimits"]
+    window = bucket["primary"]
+    if case == "missing_duration":
+        del window["windowDurationMins"]
+    elif case in ("short", "daily", "float"):
+        window["windowDurationMins"] = {"short": 300, "daily": 1440, "float": 10080.0}[case]
+    elif case in ("dual", "bad_slot"):
+        bucket["secondary"] = window if case == "dual" else []
+    elif case == "bad_pct":
+        window["usedPercent"] = True
+    elif case == "missing_id":
+        del bucket["limitId"]
+    elif case == "wrong_id":
+        bucket["limitId"] = "other"
+    elif case == "bad_map":
+        result["rateLimitsByLimitId"] = []
+    elif case == "missing_bucket":
+        result["rateLimitsByLimitId"] = {"other": bucket}
+    elif case == "bad_bucket":
+        result["rateLimitsByLimitId"] = {"codex": None}
+    elif case == "wrong_bucket":
+        result["rateLimitsByLimitId"] = {"codex": dict(bucket, limitId="other")}
+    elif case.startswith("conflicting"):
+        result["rateLimitsByLimitId"] = {"codex": deepcopy(bucket)}
+        if case == "conflicting_slot":
+            bucket.update(primary=None, secondary=window)
+        elif case == "conflicting_pct":
+            window["usedPercent"] += 1
+        else:
+            window["resetsAt"] += 1
+    elif case == "bad_ordinary":
+        result["ordinaryUsageAllowed"] = 1
+    elif case == "bad_spend":
+        bucket["spendControlReached"] = 0
+    elif case == "bad_reached":
+        bucket["rateLimitReachedType"] = " "
+    with pytest.raises(ValueError):
+        _quota_rpc(tmp_path, result)
 
 
 @pytest.mark.parametrize("source", ["account_id", "id_token", "access_token"])
 @pytest.mark.parametrize("router", [False, True])
 def test_quota_matches_underlying_account(sample, monkeypatch, source, router):
     path = sample.directory / "quota.json"
-    grant = sample.validate(sample.write(quota_cache_path=str(path), max_quota_age_seconds=120))
+    grant = sample.validate(sample.write(quota_cache_path=str(path), max_quota_age_seconds=120, **QUOTA_TERMS))
     monkeypatch.setattr(live, "_ACCOUNTS", sample.directory)
     grant = replace(grant, local_stub=False)
     claims = {"https://api.openai.com/auth": {"chatgpt_account_id": "A"}}
@@ -1386,13 +1485,8 @@ def test_quota_matches_underlying_account(sample, monkeypatch, source, router):
     tokens = {source: "A" if source == "account_id" else f"header.{segment}.signature"}
     auth = sample.account / "auth.json"
     auth.write_bytes(live._bytes(dict(tokens=tokens)))
-    entry = dict(fetched_at=time())
-    if router:
-        entry.update(primary_used_pct=15, primary_resets_at=QUOTA_RESET)
-        snapshot = dict(entries=dict(offline=entry))
-    else:
-        entry.update(account="offline", used_pct=15, resets_at=QUOTA_RESET)
-        snapshot = entry
+    snapshot = _quota_sample(router=router)
+    entry = snapshot["entries"]["offline"] if router else snapshot
     for fields in ({}, {"account_id": None}, {"account_id": " "}, {"account_id": 1}, {"account_id": "B"}):
         entry.update(fields)
         path.write_bytes(live._bytes(snapshot))
@@ -1400,7 +1494,9 @@ def test_quota_matches_underlying_account(sample, monkeypatch, source, router):
             live._quota(grant)
     entry["account_id"] = "A"
     path.write_bytes(live._bytes(snapshot))
-    assert live._quota(grant) == (15, QUOTA_RESET, entry["fetched_at"], "A")
+    observation = live._quota(grant)
+    assert observation.account_id == "A" and observation.fetched_at == entry["fetched_at"]
+    assert observation.used_pct == 15 and observation.resets_at == QUOTA_RESET
     auth.write_bytes(live._bytes(dict(tokens={})))
     with pytest.raises(ValueError, match="quota account"):
         live._quota(grant)
@@ -1408,9 +1504,108 @@ def test_quota_matches_underlying_account(sample, monkeypatch, source, router):
 
 def _tracked_transport(sample, refresher):
     grant = sample.validate(sample.write(quota_cache_path=str(sample.directory / "quota.json"),
-                                         max_quota_age_seconds=120.0))
+                                         max_quota_age_seconds=120.0, **QUOTA_TERMS))
     ledger = live.MirroredLiveDispatchLedger(sample.directory / "ledger", grant, quota_refresher=refresher)
     return ledger, live.M2BLiveTransport(grant, ledger)
+
+
+@pytest.mark.parametrize("source", ["rpc", "router"])
+@pytest.mark.parametrize("slot,weekly,short", [
+    ("secondary", (80, 86), (15, 15)),
+    ("primary", (15, 18), (10, 90)),
+])
+def test_weekly_quota_independent_of_five_hour_window(sample, source, slot, weekly, short):
+    readings = iter(zip(weekly, short, strict=True))
+    other = "secondary" if slot == "primary" else "primary"
+
+    def refresh(grant):
+        used, short_used = next(readings)
+        if source == "rpc":
+            bucket = dict(limitId="codex", spendControlReached=False, rateLimitReachedType=None)
+            bucket[slot] = dict(usedPercent=used, windowDurationMins=10080, resetsAt=QUOTA_RESET)
+            bucket[other] = dict(usedPercent=short_used, windowDurationMins=300, resetsAt=QUOTA_RESET - 3600)
+            result = dict(accountId="synthetic", ordinaryUsageAllowed=True, rateLimits=bucket,
+                          rateLimitsByLimitId=dict(codex=bucket))
+            snapshot = _quota_rpc(sample.directory, result)
+        else:
+            snapshot = _quota_sample(router=True, account_id="synthetic")
+            entry = snapshot["entries"]["offline"]
+            for key, pct, mins, reset in ((slot, used, 10080, QUOTA_RESET),
+                                          (other, short_used, 300, QUOTA_RESET - 3600)):
+                entry.update({f"{key}_used_pct": pct, f"{key}_window_mins": mins, f"{key}_resets_at": reset})
+        Path(grant.quota_cache_path).write_bytes(live._bytes(snapshot))
+
+    ledger, transport = _tracked_transport(sample, refresh)
+    assert ledger.grant.max_quota_pct_cap == 5
+    dispatch(transport)
+    if weekly[1] - weekly[0] > 5:
+        with pytest.raises(JournalConflictError, match="Quota ceiling"):
+            transport.settle("SETTLED_REJECTED")
+    else:
+        assert transport.settle("SETTLED_REJECTED")["protocol_error"] is None
+    first, last = ledger.records()
+    assert (first["quota_used_pct"], last["post_quota_used_pct"]) == weekly
+    for record, prefix in ((first, "quota_"), (last, "post_quota_")):
+        assert record[prefix + "limit_id"] == "codex" and record[prefix + "window_slot"] == slot
+        assert record[prefix + "window_duration_mins"] == 10080 and record[prefix + "resets_at"] == QUOTA_RESET
+        assert record[prefix + "account_id"] == "synthetic" and record[prefix + "ordinary_usage_allowed"] is True
+    assert last["provider_usage"] == USAGE and ledger.primary.read_bytes() == ledger.mirror.read_bytes()
+
+
+@pytest.mark.parametrize("signal,value", [
+    ("ordinaryUsageAllowed", False), ("spendControlReached", True), ("rateLimitReachedType", "rate_limit_reached"),
+])
+@pytest.mark.parametrize("postflight", [False, True])
+def test_quota_explicit_denial_stops_included_usage(sample, signal, value, postflight):
+    readings = iter([True, False] if postflight else [False])
+
+    def refresh(grant):
+        result = _quota_rpc_result()
+        result["ordinaryUsageAllowed"] = True
+        if not next(readings):
+            target = result if signal == "ordinaryUsageAllowed" else result["rateLimits"]
+            target[signal] = value
+        snapshot = _quota_rpc(sample.directory, result)
+        Path(grant.quota_cache_path).write_bytes(live._bytes(snapshot))
+
+    ledger, transport = _tracked_transport(sample, refresh)
+    if not postflight:
+        with pytest.raises(JournalConflictError, match="Ordinary included usage is disallowed"):
+            dispatch(transport)
+        assert ledger.records() == [] and sample.count() == 0
+        return
+    dispatch(transport)
+    with pytest.raises(JournalConflictError, match="Ordinary included usage disallowed after settlement"):
+        transport.settle("SETTLED_REJECTED")
+    first, last = ledger.records()
+    assert first["quota_ordinary_usage_allowed"] is True and last["post_quota_ordinary_usage_allowed"] is False
+    assert last["provider_usage"] == USAGE and last["total_provider_tokens"] == 6500
+    assert last["estimated_usd"] == live._usage(USAGE)["estimated_usd"]
+    assert ledger.primary.read_bytes() == ledger.mirror.read_bytes() and transport.receipt == {**first, **last}
+    with pytest.raises(JournalConflictError, match="protocol violation"):
+        dispatch(transport, "H_10")
+    assert sample.count() == 1 and len(ledger.records()) == 2
+
+
+@pytest.mark.parametrize("postflight", [False, True])
+def test_quota_window_slot_switch_stops_dispatch(sample, postflight):
+    ledger, transport = _tracked_transport(sample, None)
+    path = Path(ledger.grant.quota_cache_path)
+    path.write_bytes(live._bytes(_quota_sample()))
+    dispatch(transport)
+    if not postflight:
+        transport.settle("SETTLED_REJECTED")
+    path.write_bytes(live._bytes(_quota_sample(window_slot="secondary")))
+    with pytest.raises(JournalConflictError, match="window change"):
+        if postflight:
+            transport.settle("SETTLED_REJECTED")
+        else:
+            dispatch(transport, "H_10")
+    first, last = ledger.records()
+    assert first["quota_window_slot"] == "primary"
+    assert last["post_quota_window_slot"] == ("secondary" if postflight else "primary")
+    assert last["provider_usage"] == USAGE and sample.count() == 1
+    assert ledger.primary.read_bytes() == ledger.mirror.read_bytes()
 
 
 def _observation_times(monkeypatch, *instants):
@@ -1426,7 +1621,7 @@ def test_cached_quota_expires_at_observation(sample, monkeypatch, postflight):
     fetched = datetime.fromtimestamp(reset - 0.1, timezone.utc)
     expired = datetime.fromtimestamp(reset + 0.1, timezone.utc)
     Path(ledger.grant.quota_cache_path).write_bytes(live._bytes(
-        dict(account="offline", used_pct=15, resets_at=reset, fetched_at=fetched.timestamp())))
+        _quota_sample(resets_at=reset, fetched_at=fetched.timestamp())))
     if postflight:
         _observation_times(monkeypatch, fetched, expired)
         dispatch(transport)
@@ -1455,8 +1650,8 @@ def test_reversed_settlement_utc_preserves_debit_and_stops_dispatch(sample, monk
     stamps = iter((finish.timestamp() - 0.1, finish.timestamp()))
 
     def refresh(grant):
-        Path(grant.quota_cache_path).write_bytes(live._bytes(dict(
-            account="offline", used_pct=15, resets_at=start.timestamp() + 300, fetched_at=next(stamps))))
+        Path(grant.quota_cache_path).write_bytes(live._bytes(
+            _quota_sample(resets_at=start.timestamp() + 300, fetched_at=next(stamps))))
 
     ledger, transport = _tracked_transport(sample, refresh) if tracked else sample.transport()
     dispatch(transport)
@@ -1479,7 +1674,8 @@ def test_reversed_settlement_utc_preserves_debit_and_stops_dispatch(sample, monk
     assert ledger.primary.read_bytes() == ledger.mirror.read_bytes()
 
 
-@pytest.mark.parametrize("failure", ["missing", "stale", "future", "read_error", "expired", "equal", "iso_expired"])
+@pytest.mark.parametrize("failure", ["missing", "stale", "future", "read_error", "expired", "equal", "iso_expired",
+                                     "wrong_limit", "wrong_duration"])
 @pytest.mark.parametrize("postflight", [False, True])
 def test_quota_refresh_failure(sample, failure, postflight):
     observations = []
@@ -1488,6 +1684,7 @@ def test_quota_refresh_failure(sample, failure, postflight):
         path = Path(grant.quota_cache_path)
         stamp = time()
         reset = QUOTA_RESET
+        changes = {}
         if observations or not postflight:
             if failure == "missing":
                 path.unlink(missing_ok=True)
@@ -1498,10 +1695,14 @@ def test_quota_refresh_failure(sample, failure, postflight):
                 reset = datetime.fromtimestamp(stamp - 1, timezone.utc).isoformat()
             elif failure in ("expired", "equal"):
                 reset = stamp - (failure == "expired")
+            elif failure == "wrong_limit":
+                changes["limit_id"] = "other"
+            elif failure == "wrong_duration":
+                changes["window_duration_mins"] = 300
             else:
                 stamp += -121 if failure == "stale" else 10
         observations.append(stamp)
-        path.write_bytes(live._bytes(dict(account="offline", used_pct=15, resets_at=reset, fetched_at=stamp)))
+        path.write_bytes(live._bytes(_quota_sample(resets_at=reset, fetched_at=stamp, **changes)))
 
     ledger, transport = _tracked_transport(sample, refresh)
     if not postflight:
@@ -1542,8 +1743,7 @@ def test_delayed_quota_refresh_counted_once(sample, monkeypatch, arm, mode):
     def refresh(grant):
         nonlocal delay
         delay += 3.0
-        Path(grant.quota_cache_path).write_bytes(live._bytes(
-            dict(account="offline", used_pct=15, resets_at=QUOTA_RESET, fetched_at=time())))
+        Path(grant.quota_cache_path).write_bytes(live._bytes(_quota_sample()))
 
     monkeypatch.setattr(live, "monotonic", clock)
     monkeypatch.setattr(m14_tx_manager, "monotonic", clock)
@@ -1562,8 +1762,7 @@ def test_quota_refresh_equal_percent_and_order(sample):
     stamps = iter([start, start + 1, start, start + 3, start + 2])
 
     def refresh(grant):
-        Path(grant.quota_cache_path).write_bytes(live._bytes(
-            dict(account="offline", used_pct=15, resets_at=QUOTA_RESET, fetched_at=next(stamps))))
+        Path(grant.quota_cache_path).write_bytes(live._bytes(_quota_sample(fetched_at=next(stamps))))
 
     ledger, transport = _tracked_transport(sample, refresh)
     dispatch(transport)
@@ -1580,23 +1779,43 @@ def test_quota_refresh_equal_percent_and_order(sample):
 
 
 @pytest.mark.parametrize("snapshot", [
-    {"used_pct": 15}, {"account": "another", "used_pct": 15}, {"account": "offline", "used_pct": None},
-    {"account": "offline", "used_pct": 15, "resets_at": 1000},
-    {"account": "offline", "used_pct": 15, "account_id": ""},
-    {"entries": {"offline": {"primary_used_pct": 12, "account_id": None}}},
+    {"used_pct": 15}, _quota_sample(account="another"), _quota_sample(None), _quota_sample(unexpected=1),
+    _quota_sample(resets_at=1000), _quota_sample(account_id=""), _quota_sample(router=True, account_id=None),
     {"entries": None}, {"entries": {"another": {"primary_used_pct": 12}}},
     {"entries": {"offline": None}}, {"entries": {"offline": {}}},
-    {"entries": {"offline": {"alias": "another", "primary_used_pct": 12}}},
-    {"entries": {"offline": {"error": "missing measurement", "primary_used_pct": 12}}},
-    {"entries": {"offline": {"primary_used_pct": 12}}, "account": "offline", "used_pct": 12},
-    *({"entries": {"offline": {"primary_used_pct": used}}} for used in (None, True, -1, 101, "15")),
+    _quota_sample(router=True, alias="another"), _quota_sample(router=True, error="missing measurement"),
+    dict(_quota_sample(router=True), account="offline", used_pct=12),
+    *(_quota_sample(used, router=True) for used in (None, True, -1, 101, "15")),
+    _quota_sample(window_slot=None), _quota_sample(window_slot="weekly"),
+    _quota_sample(router=True, secondary_window_mins=10080, secondary_used_pct=30, secondary_resets_at=QUOTA_RESET),
 ])
 def test_invalid_quota_snapshot(sample, snapshot):
     quota = sample.directory / "quota_cache.json"
     quota.write_text(json.dumps(snapshot))
     with pytest.raises(ValueError):
-        sample.validate(sample.write(quota_cache_path=str(quota)))
+        sample.validate(sample.write(quota_cache_path=str(quota), **QUOTA_TERMS))
     assert sample.count() == 0
+
+
+@pytest.mark.parametrize("router", [False, True])
+@pytest.mark.parametrize("field,value", [
+    ("limit_id", None), ("limit_id", "other"), ("duration", None), ("duration", 300), ("duration", 1440),
+    ("duration", 10080.0), ("duration", "10080"), ("ordinary_usage_allowed", 1), ("ordinary_usage_allowed", "true"),
+])
+def test_quota_snapshot_requires_pinned_weekly_window(sample, router, field, value):
+    ledger, transport = _tracked_transport(sample, None)
+    snapshot = _quota_sample(router=router)
+    entry = snapshot["entries"]["offline"] if router else snapshot
+    if field == "duration":
+        field = "primary_window_mins" if router else "window_duration_mins"
+    if value is None:
+        del entry[field]
+    else:
+        entry[field] = value
+    Path(ledger.grant.quota_cache_path).write_bytes(live._bytes(snapshot))
+    with pytest.raises(JournalConflictError, match="Missing or stale pre-dispatch quota"):
+        dispatch(transport)
+    assert sample.count() == 0 and ledger.records() == []
 
 
 @pytest.mark.parametrize("router", [False, True])
@@ -1604,11 +1823,7 @@ def test_quota_account_change_between_families(sample, router):
     account_id = "A"
 
     def refresh(grant):
-        entry = dict(alias="offline", account_id=account_id, primary_used_pct=15,
-                     primary_resets_at=QUOTA_RESET, fetched_at=time())
-        snapshot = (dict(entries=dict(offline=entry)) if router else
-                    dict(account="offline", account_id=account_id, used_pct=15,
-                         resets_at=QUOTA_RESET, fetched_at=time()))
+        snapshot = _quota_sample(router=router, account_id=account_id)
         Path(grant.quota_cache_path).write_bytes(live._bytes(snapshot))
 
     ledger, transport = _tracked_transport(sample, refresh)
@@ -1632,8 +1847,7 @@ def test_quota_account_change_after_dispatch_retains_debit(sample, change):
     identities = iter([{"account_id": "A"}, change])
 
     def refresh(grant):
-        Path(grant.quota_cache_path).write_bytes(live._bytes(
-            dict(account="offline", used_pct=15, resets_at=QUOTA_RESET, fetched_at=time(), **next(identities))))
+        Path(grant.quota_cache_path).write_bytes(live._bytes(_quota_sample(**next(identities))))
 
     ledger, transport = _tracked_transport(sample, refresh)
     dispatch(transport)
@@ -1650,8 +1864,8 @@ def test_quota_account_change_after_dispatch_retains_debit(sample, change):
 def test_fractional_quota_ceiling_stops_next_dispatch(sample):
     path = sample.directory / "quota.json"
     ledger, transport = sample.transport(quota_cache_path=str(path), max_quota_age_seconds=120,
-                                         max_quota_pct_cap=0.1)
-    snapshot = dict(account="offline", account_id="A", used_pct=15.0, resets_at=QUOTA_RESET, fetched_at=time())
+                                         max_quota_pct_cap=0.1, **QUOTA_TERMS)
+    snapshot = _quota_sample(15.0, account_id="A")
     path.write_bytes(live._bytes(snapshot))
     dispatch(transport)
     path.write_bytes(live._bytes(dict(snapshot, used_pct=15.1, fetched_at=time())))
@@ -1663,9 +1877,9 @@ def test_fractional_quota_ceiling_stops_next_dispatch(sample):
 
 def test_quota_integer_range(sample):
     quota = sample.directory / "quota_cache.json"
-    quota.write_text(json.dumps(dict(account="offline", used_pct=0)))
-    grant = sample.validate(sample.write(quota_cache_path=str(quota)))
-    quota.write_text(json.dumps(dict(account="offline", used_pct=10**400)))
+    quota.write_text(json.dumps(_quota_sample(0)))
+    grant = sample.validate(sample.write(quota_cache_path=str(quota), **QUOTA_TERMS))
+    quota.write_text(json.dumps(_quota_sample(10**400)))
     with pytest.raises(ValueError, match="Invalid quota snapshot"):
         live._quota(grant)
 
@@ -1675,14 +1889,14 @@ def test_next_dispatch_within_limits(sample, resource):
     quota = sample.directory / "quota_cache.json"
 
     def record_quota(used):
-        snapshot = {"account": "offline", "used_pct": used}
+        snapshot = _quota_sample(used, router=resource == "router")
         if resource == "router":
-            entry = dict(alias="offline", primary_used_pct=used, error=None, secondary_used_pct=0)
-            snapshot = {"entries": {"offline": entry}, "generations": {}}
+            snapshot["entries"]["offline"].update(error=None, secondary_used_pct=0, secondary_window_mins=300)
+            snapshot["generations"] = {}
         quota.write_text(json.dumps(snapshot))
 
     record_quota(15)
-    ledger, transport = sample.transport(quota_cache_path=str(quota))
+    ledger, transport = sample.transport(quota_cache_path=str(quota), **QUOTA_TERMS)
     dispatch(transport)
     transport.settle("SETTLED_REJECTED")
     assert ledger.records()[0]["quota_used_pct"] == ledger.records()[1]["post_quota_used_pct"] == 15
@@ -1698,15 +1912,14 @@ def test_quota_rollback_and_reset_block_dispatch(sample, router):
     fetched = time()
 
     def observe(used, reset):
-        snapshot = dict(account="offline", used_pct=used, resets_at=reset, fetched_at=fetched)
-        if router:
-            entry = dict(primary_used_pct=used, primary_resets_at=reset, fetched_at=fetched)
-            snapshot = dict(entries=dict(offline=entry))
+        snapshot = _quota_sample(used, router=router, resets_at=reset, fetched_at=fetched)
         quota.write_text(json.dumps(snapshot))
 
     observe(15, QUOTA_RESET)
-    ledger, transport = sample.transport(quota_cache_path=str(quota))
-    assert live._quota(ledger.grant) == (15, QUOTA_RESET, fetched, None)
+    ledger, transport = sample.transport(quota_cache_path=str(quota), **QUOTA_TERMS)
+    reading = live._quota(ledger.grant)
+    assert reading.used_pct == 15 and reading.resets_at == QUOTA_RESET
+    assert reading.fetched_at == fetched and reading.account_id is None
     dispatch(transport)
     observe(20, QUOTA_RESET)
     transport.settle("SETTLED_REJECTED")
@@ -1726,10 +1939,10 @@ def test_post_quota_continuity_retains_debit(sample, post, reset):
     fetched = time()
 
     def observe(used, window=QUOTA_RESET):
-        quota.write_text(json.dumps(dict(account="offline", used_pct=used, resets_at=window, fetched_at=fetched)))
+        quota.write_text(json.dumps(_quota_sample(used, resets_at=window, fetched_at=fetched)))
 
     observe(15)
-    ledger, transport = sample.transport(quota_cache_path=str(quota))
+    ledger, transport = sample.transport(quota_cache_path=str(quota), **QUOTA_TERMS)
     dispatch(transport)
     observe(16)
     transport.settle("SETTLED_REJECTED")
@@ -1739,10 +1952,11 @@ def test_post_quota_continuity_retains_debit(sample, post, reset):
     observe(17)
     dispatch(transport, "H_10")
     observe(post, reset)
-    with pytest.raises(JournalConflictError, match="Quota ceiling"):
+    message = "Quota ceiling" if reset is not None else "Missing or stale post-settlement quota"
+    with pytest.raises(JournalConflictError, match=message):
         transport.settle("SETTLED_REJECTED")
     last = ledger.records()[-1]
-    assert last["provider_usage"] == USAGE and last["post_quota_used_pct"] == post
+    assert last["provider_usage"] == USAGE and last["post_quota_used_pct"] == (post if reset is not None else None)
     assert last["post_quota_resets_at"] == reset and last["protocol_error"]
 
 
@@ -1784,13 +1998,14 @@ def test_tenth_call_requires_usd_reserve(sample, monkeypatch):
 @pytest.mark.parametrize("resource", ["USD", "Quota"])
 def test_settlement_breach_preserves_debit(sample, monkeypatch, resource):
     quota = sample.directory / "quota.json"
-    quota.write_text(json.dumps(dict(account="offline", used_pct=12)))
-    ledger, transport = sample.transport(quota_cache_path=str(quota), live_provider_token_cap=6500, max_usd_cap=0.39)
+    quota.write_text(json.dumps(_quota_sample(12)))
+    ledger, transport = sample.transport(quota_cache_path=str(quota), live_provider_token_cap=6500,
+                                         max_usd_cap=0.39, **QUOTA_TERMS)
     usage = dict(input_tokens=1, output_tokens=6500) if resource == "USD" else USAGE
     monkeypatch.setattr(live, "_execute", lambda *args: (events(usage=usage), 0, False))
     dispatch(transport)
     post = 12 if resource == "USD" else 17.01
-    quota.write_text(json.dumps(dict(account="offline", used_pct=post)))
+    quota.write_text(json.dumps(_quota_sample(post)))
     with pytest.raises(JournalConflictError, match=resource + " ceiling"):
         transport.settle("SETTLED_REJECTED")
     start, end = ledger.records()
@@ -1927,7 +2142,18 @@ def test_mirrored_record_consistency(sample):
     assert sample.count() == 1
 
 
-def _smoke_with_slow_coarse_phase(grant, directory):
+def _record_checked_work(request, checked):
+    """Save deterministic worker outputs for replay under different coordinator clocks."""
+    def record(op, on_progress=None, **args):
+        result = request(op, on_progress=on_progress, **args)
+        if op in ("host_preflight", "canary_audit", "prepare", "coarse", "evaluate", "enumerate"):
+            checked[op, digest(args)] = deepcopy(result)
+        return result
+
+    return record
+
+
+def _smoke_with_slow_coarse_phase(grant, directory, checked):
     """Advance both coordinator clocks during the six real F1 coarse checks."""
     from hegel_machine.cognition import m14_tx_manager
 
@@ -1939,7 +2165,9 @@ def _smoke_with_slow_coarse_phase(grant, directory):
 
     @contextmanager
     def delayed_verifier():
-        with verifier() as request:
+        with verifier() as worker:
+            request = _record_checked_work(worker, checked)
+
             def timed_request(op, **args):
                 nonlocal delay
                 if op == "coarse" and args["fid"] == F1 and args["arm"] == "F_01":
@@ -1955,7 +2183,7 @@ def _smoke_with_slow_coarse_phase(grant, directory):
         return live.run_live_stage(grant, directory)
 
 
-def _remaining_with_timed_f3(grant, directory):
+def _remaining_with_timed_f3(grant, directory, checked):
     """Fix dispatch intervals for the F3–F8 timing probes independently of host load."""
     from hegel_machine.cognition import m14_tx_manager
 
@@ -2008,7 +2236,9 @@ def _remaining_with_timed_f3(grant, directory):
 
     @contextmanager
     def timed_verifier():
-        with verifier() as request:
+        with verifier() as worker:
+            request = _record_checked_work(worker, checked)
+
             def timed_request(op, **args):
                 nonlocal now, resumed
                 if op == "enumerate" and resumed is None and args["fid"] != M2B_FAMILY_IDS[2]:
@@ -2057,7 +2287,8 @@ def stages(tmp_path_factory):
     first = sample.validate(sample.write(**settings))
     before = dispatch_snapshot()
     smoke_dir = sample.directory / SMOKE
-    smoke = _smoke_with_slow_coarse_phase(first, smoke_dir)
+    sample.checked_work = {}
+    smoke = _smoke_with_slow_coarse_phase(first, smoke_dir, sample.checked_work)
     assert sample.count() == 10 and smoke["summary"]["pause_gate_passed"] is True
     gate = smoke_dir / "evidence_manifest.json"
     assert live.read_live_archive(smoke_dir) == smoke
@@ -2074,7 +2305,7 @@ def stages(tmp_path_factory):
             ledger.check_budget(limit)
     assert sample.count() == 10
     remaining_dir = sample.directory / REMAINING
-    remaining = _remaining_with_timed_f3(second, remaining_dir)
+    remaining = _remaining_with_timed_f3(second, remaining_dir, sample.checked_work)
     assert sample.count() == 40 and live.read_live_archive(remaining_dir) == remaining
     assert dispatch_snapshot() == before
     return smoke, remaining, sample
@@ -2112,25 +2343,35 @@ def _stage_with_terms(archive, **terms):
     return campaign
 
 
-def _supply_quota_readings(campaign, prior=None):
+def _supply_quota_readings(campaign, prior=None, *, slot="primary", used=15):
     """Use the archived observation times to simulate an unchanged account percentage."""
     stage = campaign["stage"]
     limits = campaign["limits"][stage]
     if prior is not None:
-        limits.update(prior_quota=15, prior_quota_latest=15, prior_quota_resets_at=QUOTA_RESET,
-                      prior_quota_account_id=prior["ledger"][-1]["post_quota_account_id"],
-                      prior_quota_fetched_at=prior["ledger"][-1]["post_quota_fetched_at"])
+        last = prior["ledger"][-1]
+        used = last["post_quota_used_pct"]
+        limits.update(prior_quota=prior["ledger"][0]["quota_used_pct"], prior_quota_latest=used,
+                      prior_quota_resets_at=last["post_quota_resets_at"],
+                      prior_quota_account_id=last["post_quota_account_id"],
+                      prior_quota_limit_id=last["post_quota_limit_id"],
+                      prior_quota_window_slot=last["post_quota_window_slot"],
+                      prior_quota_window_duration_mins=last["post_quota_window_duration_mins"],
+                      prior_quota_fetched_at=last["post_quota_fetched_at"])
     for first, last in zip(campaign["ledger"][::2], campaign["ledger"][1::2], strict=True):
-        first.update(quota_used_pct=15, quota_resets_at=QUOTA_RESET, quota_account_id="A",
+        first.update(quota_used_pct=used, quota_resets_at=QUOTA_RESET, quota_account_id="A",
+                     quota_limit_id=campaign["quota_limit_id"], quota_window_slot=slot,
+                     quota_window_duration_mins=10080, quota_ordinary_usage_allowed=True,
                      quota_fetched_at=datetime.fromisoformat(first["started_utc"]).timestamp())
-        last.update(post_quota_used_pct=15, post_quota_resets_at=QUOTA_RESET, post_quota_account_id="A",
+        last.update(post_quota_used_pct=used, post_quota_resets_at=QUOTA_RESET, post_quota_account_id="A",
+                    post_quota_limit_id=campaign["quota_limit_id"], post_quota_window_slot=slot,
+                    post_quota_window_duration_mins=10080, post_quota_ordinary_usage_allowed=True,
                     post_quota_fetched_at=datetime.fromisoformat(last["finished_utc"]).timestamp())
     _refresh_receipts(campaign)
 
 
 @pytest.mark.parametrize("change", [
     dict(per_call_timeout_seconds=119.0), dict(live_provider_token_cap=32768),
-    dict(max_quota_age_seconds=120.0, quota_cache_path="/tmp/observations.json"),
+    dict(max_quota_age_seconds=120.0, quota_cache_path="/tmp/observations.json", **QUOTA_TERMS),
 ])
 def test_continuation_requires_identical_call_settings(stages, tmp_path, change):
     smoke, remaining, sample = stages
@@ -2177,7 +2418,7 @@ def test_independent_stage_spending_limits(stages, tmp_path):
                                   "reversed", "rollback", "no_reset", "changed_reset", "postflight_error",
                                   "expired_pre", "expired_post", "changed_id", "changed_post_id", "missing_id"])
 def test_quota_freshness_replay_across_stages(stages, stage, case):
-    terms = dict(max_quota_age_seconds=120.0, quota_cache_path="/tmp/observations.json")
+    terms = dict(max_quota_age_seconds=120.0, quota_cache_path="/tmp/observations.json", **QUOTA_TERMS)
     smoke, remaining = [_stage_with_terms(archive, **terms) for archive in stages[:2]]
     _supply_quota_readings(smoke)
     _supply_quota_readings(remaining, smoke)
@@ -2227,7 +2468,7 @@ def test_quota_freshness_replay_across_stages(stages, stage, case):
                                   "cached_pre", "cached_post"])
 def test_quota_smoke_replay_and_continuation(stages, tmp_path, case):
     smoke = _synthetic_smoke(stages, max_quota_age_seconds=120, quota_cache_path=str(tmp_path / "quota.json"),
-                             max_quota_pct_cap=0.1)
+                             max_quota_pct_cap=0.1, **QUOTA_TERMS)
     _supply_quota_readings(smoke)
     ledger = smoke["ledger"]
     stamp = ledger[0]["quota_fetched_at"]
@@ -2259,7 +2500,7 @@ def test_quota_smoke_replay_and_continuation(stages, tmp_path, case):
     with pytest.raises(ValueError, match="Smoke inspection failed"):
         live.read_live_archive(directory)
     terms = json.loads(stages[1]["campaign"]["limits"][REMAINING]["grant_raw"])
-    terms.update(max_quota_age_seconds=120, quota_cache_path=str(tmp_path / "quota.json"),
+    terms.update(max_quota_age_seconds=120, quota_cache_path=str(tmp_path / "quota.json"), **QUOTA_TERMS,
                  smoke_pause_audit_path=str(directory / live._MANIFEST),
                  smoke_pause_audit_sha256=archive["manifest_sha256"])
     path = tmp_path / "continuation.json"
@@ -2275,7 +2516,8 @@ def test_replay_requires_full_reserve(stages):
     assert live.summarize_m2b_live_campaign(campaign, stage=SMOKE)["pause_gate_passed"] is False
 
 
-@pytest.mark.parametrize("field", ["prior_usd", "prior_quota", "prior_quota_latest",
+@pytest.mark.parametrize("field", ["prior_usd", "prior_quota", "prior_quota_latest", "prior_quota_limit_id",
+                                   "prior_quota_window_slot", "prior_quota_window_duration_mins",
                                    "prior_quota_resets_at", "prior_quota_fetched_at", "prior_quota_account_id"])
 def test_replay_uses_measured_smoke_carryover(stages, field):
     smoke, remaining, _ = stages
@@ -2307,10 +2549,9 @@ def test_final_usd_overrun_fails_pause(stages):
 
 @pytest.mark.parametrize("post", [20.01, 14.99, None, False])
 def test_post_quota_replay(stages, post):
-    campaign = _synthetic_smoke(stages, quota_cache_path="/tmp/observations.json")
+    campaign = _synthetic_smoke(stages, quota_cache_path="/tmp/observations.json", **QUOTA_TERMS)
+    _supply_quota_readings(campaign)
     ledger = campaign["ledger"]
-    for first, last in zip(ledger[::2], ledger[1::2], strict=True):
-        first["quota_used_pct"] = last["post_quota_used_pct"] = 15
     ledger[-1]["post_quota_used_pct"] = 20
     _refresh_receipts(campaign)
     assert len(live._replay_ledger(campaign, (SMOKE,))) == 10
@@ -2323,13 +2564,9 @@ def test_post_quota_replay(stages, post):
 
 @pytest.mark.parametrize("change", ["rollback", "pre_reset", "post_reset", "missing_reset"])
 def test_quota_window_replay_and_pause(stages, change):
-    campaign = _synthetic_smoke(stages, quota_cache_path="/tmp/observations.json")
+    campaign = _synthetic_smoke(stages, quota_cache_path="/tmp/observations.json", **QUOTA_TERMS)
+    _supply_quota_readings(campaign)
     ledger = campaign["ledger"]
-    fetched = datetime.fromisoformat(ledger[0]["started_utc"]).timestamp()
-    for first, last in zip(ledger[::2], ledger[1::2], strict=True):
-        first.update(quota_used_pct=15, quota_resets_at=QUOTA_RESET, quota_fetched_at=fetched)
-        last.update(post_quota_used_pct=15, post_quota_resets_at=QUOTA_RESET, post_quota_fetched_at=fetched)
-    _refresh_receipts(campaign)
     assert live.summarize_m2b_live_campaign(campaign, stage=SMOKE)["pause_gate_passed"] is True
     if change == "rollback":
         for last in ledger[1::2]:
@@ -2344,12 +2581,79 @@ def test_quota_window_replay_and_pause(stages, change):
     assert live.summarize_m2b_live_campaign(campaign, stage=SMOKE)["pause_gate_passed"] is False
 
 
+@pytest.mark.parametrize("postflight", [False, True])
+@pytest.mark.parametrize("field,value", [
+    ("ordinary_usage_allowed", False), ("ordinary_usage_allowed", 1), ("window_slot", "secondary"),
+    ("window_duration_mins", 300), ("window_duration_mins", 10080.0), ("limit_id", "other"),
+    ("limit_id", None), ("window_slot", None), ("window_duration_mins", None), ("ordinary_usage_allowed", None),
+])
+def test_weekly_quota_required_on_every_receipt(stages, postflight, field, value):
+    campaign = _synthetic_smoke(stages, quota_cache_path="/tmp/observations.json", **QUOTA_TERMS)
+    _supply_quota_readings(campaign)
+    record = campaign["ledger"][11 if postflight else 10]
+    key = ("post_quota_" if postflight else "quota_") + field
+    if value is None:
+        del record[key]
+    else:
+        record[key] = value
+    _refresh_receipts(campaign)
+    with pytest.raises(ValueError, match="quota"):
+        live._replay_ledger(campaign, (SMOKE,))
+
+
+def test_weekly_quota_report_across_pause_and_merge(stages, tmp_path):
+    terms = dict(quota_cache_path=str(tmp_path / "quota.json"), max_quota_age_seconds=120, **QUOTA_TERMS)
+    smoke = _synthetic_smoke(stages, **terms)
+    _supply_quota_readings(smoke, slot="secondary", used=15.1)
+    smoke["ledger"][-1]["post_quota_used_pct"] = 16.2
+    _refresh_receipts(smoke)
+    first = live._archive(smoke, live._summarize(smoke, SMOKE))
+    remaining = _stage_with_terms(stages[1], **terms, smoke_pause_audit_sha256=first["manifest_sha256"])
+    remaining["limits"][REMAINING]["smoke_pause_audit_sha256"] = first["manifest_sha256"]
+    _supply_quota_readings(remaining, smoke, slot="secondary")
+    remaining["ledger"][-1]["post_quota_used_pct"] = 18.3
+    _refresh_receipts(remaining)
+    second = live._archive(remaining, live._summarize(remaining, REMAINING))
+    merged = live.merge_smoke_and_remaining_campaigns(first, second)
+    full = live.write_live_archive(tmp_path / "merged", merged, live._summarize(merged, live._FULL))
+    assert live.read_live_archive(tmp_path / "merged") == full
+    for archive, latest, delta in ((first, 16.2, 1.1), (second, 18.3, 3.2), (full, 18.3, 3.2)):
+        summary = archive["summary"]
+        assert {k: archive["manifest"][k] for k in QUOTA_TERMS} == QUOTA_TERMS
+        assert summary["quota"] == dict(tracked=True, limit_id="codex", window_slot="secondary",
+                                        window_duration_mins=10080, resets_at=QUOTA_RESET, baseline_used_pct=15.1,
+                                        latest_used_pct=latest, delta_pct=delta, ordinary_usage_only=True)
+        costs, quota = live.render_m2b_live_markdown_report(summary).split("## Weekly quota")
+        assert "estimated_usd" in costs and f"{summary['estimated_usd']:.6f}" in costs
+        assert "limit_id | window_slot | window_duration_mins | resets_at" in quota
+        assert f"| codex | secondary | 10080 | {QUOTA_RESET} |" in quota
+        assert "Smoke baseline 15.1%" in quota and f"Latest reading {latest}%" in quota
+        assert f"Cumulative increase {delta} percentage points" in quota
+
+    # A consistent rewrite of the continuation alone cannot rebind the inspected window.
+    for field, value in (("limit_id", "project"), ("window_slot", "primary"), ("window_duration_mins", 300)):
+        change = {} if field == "window_slot" else {"quota_" + field: value}
+        changed = _stage_with_terms(second, **change)
+        changed["limits"][REMAINING]["prior_quota_" + field] = value
+        for start, end in zip(changed["ledger"][::2], changed["ledger"][1::2], strict=True):
+            start["quota_" + field] = end["post_quota_" + field] = value
+        _refresh_receipts(changed)
+        if field == "window_duration_mins":
+            with pytest.raises(ValueError, match="weekly quota"):
+                live._replay_ledger(changed, (REMAINING,))
+            revised = live._archive(changed, second["summary"])
+        else:
+            revised = live._archive(changed, live._summarize(changed, REMAINING))
+        with pytest.raises(ValueError):
+            live.merge_smoke_and_remaining_campaigns(first, revised)
+
+
 def test_quota_continuity_across_smoke_pause(stages, tmp_path):
     from shutil import copytree
 
     _, remaining, sample = stages
     quota = tmp_path / "quota.json"
-    smoke = _synthetic_smoke(stages, quota_cache_path=str(quota), max_quota_age_seconds=120.0)
+    smoke = _synthetic_smoke(stages, quota_cache_path=str(quota), max_quota_age_seconds=120.0, **QUOTA_TERMS)
     _supply_quota_readings(smoke)
     smoke["ledger"][-1]["post_quota_used_pct"] = 18
     _refresh_receipts(smoke)
@@ -2361,31 +2665,39 @@ def test_quota_continuity_across_smoke_pause(stages, tmp_path):
             b"".join(live._bytes(r) + b"\n" for r in smoke["ledger"]))
     gate = live.write_live_archive(directory, smoke, live.summarize_m2b_live_campaign(smoke, stage=SMOKE))
     campaign = deepcopy(remaining["campaign"])
-    campaign["max_quota_age_seconds"] = 120.0
+    campaign.update(max_quota_age_seconds=120.0, **QUOTA_TERMS)
     _supply_quota_readings(campaign, smoke)
     limits = campaign["limits"][REMAINING]
     terms = dict(json.loads(limits["grant_raw"]), quota_cache_path=str(quota),
-                 max_quota_age_seconds=120.0,
+                 max_quota_age_seconds=120.0, **QUOTA_TERMS,
                  smoke_pause_audit_path=str(directory / live._MANIFEST),
                  smoke_pause_audit_sha256=gate["manifest_sha256"])
     path = tmp_path / "continuation.json"
     path.write_text(json.dumps(terms))
-    snapshot = dict(account="offline", account_id="A", used_pct=18, resets_at=QUOTA_RESET, fetched_at=time())
+    snapshot = _quota_sample(18, account_id="A")
     quota.write_bytes(live._bytes(dict(snapshot, account_id="B")))
     with pytest.raises(ValueError, match="Changed quota account after smoke"):
         sample.validate(path)
+    quota.write_bytes(live._bytes(dict(snapshot, window_slot="secondary")))
+    with pytest.raises(ValueError, match="Changed quota window after smoke"):
+        sample.validate(path)
     quota.write_bytes(live._bytes(snapshot))
+    for change in (dict(quota_limit_id="project"), dict(quota_window_duration_mins=300)):
+        path.write_text(json.dumps(dict(terms, **change)))
+        with pytest.raises(ValueError, match="unchanged, verified smoke|weekly quota"):
+            sample.validate(path)
+    path.write_text(json.dumps(terms))
     grant = sample.validate(path)
     assert grant.prior_quota_fetched_at == smoke["ledger"][-1]["post_quota_fetched_at"]
     assert grant.prior_quota_account_id == "A"
+    assert grant.prior_quota_limit_id == "codex" and grant.prior_quota_window_slot == "primary"
+    assert grant.prior_quota_window_duration_mins == 10080
     assert (grant.prior_quota, grant.prior_quota_latest, grant.prior_quota_resets_at) == (15, 18, QUOTA_RESET)
     ledger = live.MirroredLiveDispatchLedger(tmp_path / "ledger", grant)
     limits.update(grant_raw=grant.grant_raw, grant_sha256=grant.grant_sha256,
-                  smoke_pause_audit_sha256=gate["manifest_sha256"], prior_quota=15,
-                  prior_quota_latest=18, prior_quota_resets_at=QUOTA_RESET)
-    for first, last in zip(campaign["ledger"][::2], campaign["ledger"][1::2], strict=True):
-        first.update(run_id=grant.grant_sha256, quota_used_pct=18)
-        last.update(post_quota_used_pct=18)
+                  smoke_pause_audit_sha256=gate["manifest_sha256"])
+    for first in campaign["ledger"][::2]:
+        first["run_id"] = grant.grant_sha256
     _refresh_receipts(campaign)
     combined = dict(smoke, stage=live._FULL, ledger=smoke["ledger"] + campaign["ledger"],
                     limits={**smoke["limits"], **campaign["limits"]})
@@ -2395,6 +2707,9 @@ def test_quota_continuity_across_smoke_pause(stages, tmp_path):
         live._replay_ledger(combined, (SMOKE, REMAINING))
     limits["prior_quota_resets_at"] = QUOTA_RESET
     start = campaign["ledger"][0]
+    quota.write_bytes(live._bytes(dict(snapshot, window_slot="secondary")))
+    with pytest.raises(JournalConflictError, match="window change"):
+        ledger.begin(start["family_id"], start["orientation"], start["arm"], b"prompt", b"schema")
     quota.write_bytes(live._bytes(dict(snapshot, account_id="B")))
     with pytest.raises(JournalConflictError, match="Quota account changed"):
         ledger.begin(start["family_id"], start["orientation"], start["arm"], b"prompt", b"schema")
@@ -2417,6 +2732,7 @@ def test_operational_pause(stages):
     assert summary["physical_dispatches"] == 10 and summary["n_families"] == 2
     assert summary["experimental_dispatches"] == 0
     report = live.render_m2b_live_markdown_report(summary)
+    assert summary["quota"] == {"tracked": False} and "did not track" in report
     assert "SMOKE_PAUSE_INSPECTION_ONLY — NO_INFERENCE_UNTIL_N8" in report
     assert all(text in report for text in ("token-cap-compliant", "max_output_tokens",
                                             "weekly quota percentage", "full debit", "immediately halts"))
@@ -2684,20 +3000,228 @@ def test_row_wall_time_bounded_by_measured_work(stages, arm):
                            smoke["limits"][SMOKE]["live_provider_token_cap"])
 
 
-@pytest.mark.parametrize("arm,coarse_wall", [("F_01", 210.0), (FORMAL, 0.0)])
-def test_repair_wall_time_includes_only_reserved_phases(arm, coarse_wall):
-    from types import SimpleNamespace
+_REPAIR_ARMS = (FORMAL, BLIND, "F_01")
+_DEADLINES = [(598.0, 1.0, 2), (597.0, 3.0, 2), (598.0, 3.0, 0), (597.0, 3.0, 1)]
 
+
+@pytest.mark.parametrize("arm,coarse_wall", [("F_01", 210.0), ("F_01", 3.0), (FORMAL, 0.0), (BLIND, 0.0)])
+def test_repair_wall_time_includes_only_reserved_phases(arm, coarse_wall):
     outcomes = {"final": {"work": {"wall_seconds": 600.0}}}
     if coarse_wall:
         outcomes["coarse"] = {"work": {"wall_seconds": coarse_wall}}
     history = SimpleNamespace(outcomes=outcomes, private={"final": {"evaluator_wall_seconds": 590.0}})
-    receipt = {"wall_seconds": 10.0}
-    ceiling = coarse_wall + 600.0
-    live._validate_wall_time(dict(arm=arm, wall_seconds=ceiling), receipt, history)
-    for wall in (ceiling + 0.01, ceiling - 2 * stats._WALL_TOLERANCE):
+    receipt = {"wall_seconds": 10.0, "post_quota_wall_seconds": 3.0}
+    elapsed = coarse_wall + 600.0 + 3.0
+    ceiling = elapsed + live._WALL_OVERHEAD
+    row = dict(arm=arm, wall_seconds=ceiling)
+    assert live._validate_wall_time(row, receipt, history) == (coarse_wall, 593.0, 0.0)
+    for wall in (ceiling + 0.01, elapsed - 2 * stats._WALL_TOLERANCE):
         with pytest.raises(ValueError, match="wall time"):
             live._validate_wall_time(dict(arm=arm, wall_seconds=wall), receipt, history)
+    for invalid in (True, -1.0, float("nan")):
+        with pytest.raises(ValueError, match="wall time"):
+            live._validate_wall_time(row, dict(receipt, post_quota_wall_seconds=invalid), history)
+    row["wall_seconds"] = coarse_wall + 600.01
+    with pytest.raises(ValueError, match="wall time"):
+        live._validate_wall_time(row, {"wall_seconds": 10.01}, history)
+    if coarse_wall:
+        outcomes["coarse"]["work"]["wall_seconds"] = 210.01
+        row["wall_seconds"] = 210.01 + 600.0 + 3.0
+        with pytest.raises(ValueError, match="wall time"):
+            live._validate_wall_time(row, receipt, history)
+
+
+@pytest.mark.parametrize("arm", (*_REPAIR_ARMS, "F_00", "H_10"))
+@pytest.mark.parametrize("status", ["SETTLED_MALFORMED", "SETTLED_TIMEOUT"])
+def test_immediate_failure_keeps_postflight_inside_work_reservation(arm, status):
+    coarse = 3.0 if arm in ("F_00", "F_01") else 0.0
+    outcomes = {"final": {"work": {"wall_seconds": 600.0}}}
+    if coarse:
+        outcomes["coarse"] = {"work": {"wall_seconds": coarse}}
+    history = SimpleNamespace(outcomes=outcomes, private={})
+    receipt = dict(settlement_status=status, wall_seconds=597.0, post_quota_wall_seconds=3.0)
+    row = dict(arm=arm, wall_seconds=coarse + 600.0)
+    assert live._validate_wall_time(row, receipt, history) == (coarse, 3.0, 0.0)
+    # Adding the same postflight twice would admit this inflated row.
+    with pytest.raises(ValueError, match="wall time"):
+        live._validate_wall_time(dict(row, wall_seconds=coarse + 603.0), receipt, history)
+    outcomes["final"]["work"]["wall_seconds"] = 600.01
+    with pytest.raises(ValueError, match="wall time"):
+        live._validate_wall_time(dict(row, wall_seconds=coarse + 600.01),
+                                 dict(receipt, wall_seconds=597.01), history)
+
+
+@pytest.mark.parametrize("arm", [ENUM, "F_00", "H_10"])
+def test_nonrepair_work_reservation_and_deferred_postflight(arm):
+    work = {"wall_seconds": 600.0}
+    outcomes = {"enumerate" if arm == ENUM else "final": {"work": work}}
+    history = SimpleNamespace(outcomes=outcomes, private={})
+    receipt = None if arm == ENUM else dict(settlement_status="SETTLED_REJECTED", wall_seconds=597.0,
+                                             post_quota_wall_seconds=3.0)
+    row = dict(arm=arm, wall_seconds=600.0 if arm == ENUM else 603.0)
+    expected = (0.0, 0.0, 600.0) if arm == ENUM else (0.0, 6.0, 0.0)
+    assert live._validate_wall_time(row, receipt, history) == expected
+    work["wall_seconds"] += 0.01
+    row["wall_seconds"] += 0.01
+    with pytest.raises(ValueError, match="wall time"):
+        live._validate_wall_time(row, receipt, history)
+
+
+@pytest.mark.parametrize("arm", _REPAIR_ARMS)
+@pytest.mark.parametrize("repair_work,postflight,paid", _DEADLINES)
+def test_repair_deadline_verdict(stages, arm, repair_work, postflight, paid):
+    row = deepcopy(next(r for r in stages[0]["campaign"]["rows"] if r["family_id"] == F1 and r["arm"] == arm))
+    history = stats._replay_journal(row, live.Resources(**row["family_budget"]))
+    receipt, = row["provider_receipts"]
+    receipt.update(wall_seconds=100.0, post_quota_wall_seconds=postflight)
+    audit = history.private["final"]
+    audit["evaluator_wall_seconds"] = repair_work - 100.0
+    coarse = history.outcomes["coarse"]["work"]["wall_seconds"] if arm == "F_01" else 0.0
+    ready = repair_work + postflight
+    row["wall_seconds"] = coarse + 601.0 if paid == 1 else coarse + ready
+    history = replace(history, decision_window=(audit["evaluator_wall_seconds"], row["wall_seconds"] - coarse))
+    for i, (qid, q) in enumerate(list(history.deliveries.items())):
+        if i < paid:
+            history.deliveries[qid] = replace(q, delivery_time=ready)
+        else:
+            del history.deliveries[qid]
+            row["expired_deliveries"][qid] = dict(query_id=qid, deadline_time=600, observed_time=601.0,
+                                                  reason="deadline_expired")
+    assert live._validate_wall_time(row, receipt, history) == (coarse, ready - 100.0, 0.0)
+    assert live._validate_live_verdict(row, receipt, history, False) == row["certificates"]
+    with pytest.raises(ValueError, match="wall time"):
+        live._validate_wall_time(dict(row, wall_seconds=coarse + ready + live._WALL_OVERHEAD + 0.01),
+                                 receipt, history)
+    if ready == 599.0:
+        # Keep the paid times inside the decision window but earlier than settlement.
+        history = replace(history, decision_window=(498.0, 601.0))
+        with pytest.raises(ValueError, match="impossible timing"):
+            live._validate_live_verdict(row, dict(receipt, post_quota_wall_seconds=3.0), history, False)
+    if paid == 0:
+        with pytest.raises(ValueError, match="impossible timing"):
+            live._validate_live_verdict(row, receipt, replace(history, decision_window=(498.0, 600.9)), False)
+        with pytest.raises(ValueError, match="impossible timing"):
+            live._validate_live_verdict(row, dict(receipt, wall_seconds=102.01, post_quota_wall_seconds=0.0),
+                                        history, False)
+        with pytest.raises(ValueError, match="impossible timing"):
+            live._validate_live_verdict(dict(row, expired_deliveries=[]), receipt, history, False)
+        for invalid in (600.5, "601", True, None):
+            next(iter(row["expired_deliveries"].values()))["observed_time"] = invalid
+            with pytest.raises(ValueError, match="impossible timing"):
+                live._validate_live_verdict(row, receipt, history, False)
+
+
+@pytest.fixture(scope="module")
+def admitted_f3():
+    """Use a real checked F3 proof so remaining-stage repairs also reach delivery."""
+    fid = M2B_FAMILY_IDS[2]
+    sub = stats._mock_response(fid, "fork_a", FORMAL, "final", trap=False)
+    raw = live._bytes(dict(**sub["choice"], proof_body=sub["proof_body"], proof_is_term=False)).decode()
+    result = _local_request("evaluate", fid=fid, arm=FORMAL, key="fork_a", raw=raw)
+    assert result["verdict"]["layer"] == "ADMITTED"
+    return raw, json.loads(live._bytes(result))
+
+
+@pytest.mark.parametrize("repair_work,postflight,paid", _DEADLINES)
+def test_repair_deadline_archives(stages, admitted_f3, sample, monkeypatch, repair_work, postflight, paid):
+    """Rerun both stages with measured delays and fresh mirrored ledgers and journals."""
+    from hegel_machine.cognition import m14_tx_manager
+
+    f3 = M2B_FAMILY_IDS[2]
+    cases = set(product((F1, f3), _REPAIR_ARMS))
+    checked = stages[2].checked_work
+    original = [r for stage in stages[:2] for r in stage["campaign"]["rows"] if r["arm"] != ENUM]
+    deliver = live.DemandStore.deliver
+    now, observations, calls = 1000.0, 0, []
+
+    def utc_clock(tz):
+        return datetime.fromtimestamp(QUOTA_RESET - 86400 + now, tz)
+
+    def execute(argv, env, prompt, timeout):
+        nonlocal now
+        row = original[len(calls)]
+        cell = row["family_id"], row["arm"]
+        calls.append(cell)
+        receipt, = row["provider_receipts"]
+        assert sha256(prompt).hexdigest() == receipt["prompt_sha256"]
+        message = admitted_f3[0] if cell in cases and cell[0] == f3 else json.dumps(receipt["response"])
+        now += 1.0
+        return events(thread="/".join(cell), message=message), 0, False
+
+    def refresh(grant):
+        nonlocal now, observations
+        observations += 1
+        if observations % 2 == 0 and calls[-1] in cases:
+            now += postflight
+        snapshot = _quota_sample(fetched_at=utc_clock(timezone.utc).timestamp())
+        Path(grant.quota_cache_path).write_bytes(live._bytes(snapshot))
+
+    def delayed_delivery(*args):
+        nonlocal now
+        value = deliver(*args)
+        if value and paid == 1 and calls[-1] in cases:
+            now += 1.0
+        return value
+
+    @contextmanager
+    def verifier():
+        def request(op, on_progress=None, **args):
+            nonlocal now
+            if op in ("validate_row", "summarize", "audit_counts"):
+                return _local_request(op, **json.loads(live._bytes(args)))
+            if op == "evaluate" and args["fid"] == f3 and args["arm"] in _REPAIR_ARMS:
+                assert args["raw"] == admitted_f3[0] and args["key"] == "fork_a"
+                result = admitted_f3[1]
+            else:
+                result = checked[op, digest(args)]
+            if op == "evaluate":
+                for _ in range(result["checks"]):
+                    on_progress()
+                now += repair_work - 1.0 if calls[-1] in cases else 1.0
+            elif op == "coarse":
+                now += 3.0
+            elif op == "enumerate":
+                now += int(result["wall_seconds"]) + 1
+            return deepcopy(result)
+
+        yield request
+
+    monkeypatch.setattr(live, "_execute", execute)
+    monkeypatch.setattr(live, "_verifier", verifier)
+    monkeypatch.setattr(live, "datetime", SimpleNamespace(now=utc_clock, fromisoformat=datetime.fromisoformat))
+    monkeypatch.setattr(live, "monotonic", lambda: now)
+    monkeypatch.setattr(m14_tx_manager, "monotonic", lambda: now)
+    monkeypatch.setattr(live.DemandStore, "deliver", delayed_delivery)
+    settings = dict(quota_cache_path=str(sample.directory / "quota.json"), max_quota_age_seconds=120,
+                    **QUOTA_TERMS)
+    archives = []
+    for stage in (SMOKE, REMAINING):
+        directory = sample.directory / stage
+        grant = sample.validate(sample.write(stage, **settings))
+        archive = live.run_live_stage(grant, directory, quota_refresher=refresh)
+        assert live.read_live_archive(directory) == archive
+        archives.append(archive)
+        if stage == SMOKE:
+            assert archive["summary"]["pause_gate_passed"] and len(calls) == 10
+            settings.update(smoke_pause_audit_path=str(directory / "evidence_manifest.json"),
+                            smoke_pause_audit_sha256=archive["manifest_sha256"])
+    assert len(set(calls)) == len(calls) == 40 and observations == 80
+    merged = live.merge_smoke_and_remaining_campaigns(*archives)
+    summary = live._summarize(merged, "full_n8")
+    output = sample.directory / "merged"
+    assert live.write_live_archive(output, merged, summary) == live.read_live_archive(output)
+    for fid, arm in cases:
+        row = next(r for r in merged["rows"] if (r["family_id"], r["arm"]) == (fid, arm))
+        receipt, = row["provider_receipts"]
+        assert receipt["settlement_status"] == "SETTLED_COMMITTED" and row["physical_dispatches"] == 1
+        assert receipt["wall_seconds"] + row["private_audit"]["evaluator_wall_seconds"] == repair_work
+        assert receipt["post_quota_wall_seconds"] == postflight
+        assert row["C"] == (2.1 if arm == "F_01" else 1.8) and row["G"] == row["U"] - row["C"]
+        assert len(row["deliveries"]) == paid and (row["U"] > 0 if paid else row["U"] == 0)
+        assert list(row["delivery_times"].values()) == [repair_work + postflight] * paid
+        expired = list(row["expired_deliveries"].values())
+        assert [q["observed_time"] for q in expired] == [601.0] * (2 - paid)
+        assert all(q["reason"] == "deadline_expired" for q in expired)
 
 
 def test_admitted_repair_includes_coarse_wall_time(stages):
@@ -2808,7 +3332,10 @@ def test_regenerated_grants_require_host_evidence(stages, tmp_path, monkeypatch)
     assert "Offline simulation with a local stub (experimental_dispatches = 0)." in (
         live.render_m2b_live_markdown_report(summary))
     identity = dict(local_stub=False, pinned_account="reviewed", pinned_cli_bin=live.DEFAULT_LIVE_CLI_BIN,
-                    pinned_cli_sha256=live._CODEX_REAL_LAUNCHER_SHA256, max_quota_age_seconds=120.0)
+                    pinned_cli_sha256=live._CODEX_REAL_LAUNCHER_SHA256, max_quota_age_seconds=120.0, **QUOTA_TERMS)
+    quota = dict(tracked=True, limit_id="codex", window_slot="primary", window_duration_mins=10080,
+                 resets_at=QUOTA_RESET, baseline_used_pct=15, latest_used_pct=15, delta_pct=0.0,
+                 ordinary_usage_only=True)
     records, campaigns = {}, {}
     for source in (smoke, remaining):
         campaign = deepcopy(source["campaign"])
@@ -2832,7 +3359,8 @@ def test_regenerated_grants_require_host_evidence(stages, tmp_path, monkeypatch)
             start.update(run_id=limits["grant_sha256"], local_stub=False, pinned_account="reviewed",
                          pinned_cli_sha256=live._CODEX_REAL_LAUNCHER_SHA256)
         _supply_quota_readings(campaign, campaigns.get(SMOKE))
-        revised = dict(source["summary"], local_stub=False, experimental_dispatches=len(campaign["ledger"]) // 2)
+        revised = dict(source["summary"], local_stub=False, quota=quota,
+                       experimental_dispatches=len(campaign["ledger"]) // 2)
         live.write_live_archive(tmp_path / stage, campaign, revised)
         copytree(sample.directory / stage / "journals", tmp_path / stage / "journals")
         campaigns[stage] = campaign
@@ -2841,7 +3369,7 @@ def test_regenerated_grants_require_host_evidence(stages, tmp_path, monkeypatch)
                   limits={**first["limits"], **last["limits"]}, smoke_rows_sha256=digest(first["rows"]),
                   smoke_manifest_sha256=file_hash(tmp_path / SMOKE / live._MANIFEST))
     campaigns[live._FULL] = merged
-    revised = dict(summary, local_stub=False, experimental_dispatches=40)
+    revised = dict(summary, local_stub=False, quota=quota, experimental_dispatches=40)
     live.write_live_archive(tmp_path / live._FULL, merged, revised)
     assert ("Authorized single-account run (verified against permanent host ledgers and 5 pinned release checks)."
             in live.render_m2b_live_markdown_report(revised))
