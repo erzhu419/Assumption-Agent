@@ -20,15 +20,17 @@ from hegel_machine.cognition.m14_m2b_families import M2B_FAMILY_IDS, family_inve
 
 _G1 = "a409568aece266e5b8f58d13a07cdfd0f5af0486"
 _LOCK = "bcf9afe4803b70ba065bff8fea03617a51c47c0b"
+_PRIOR_MOCK = "9e1a04896a8504220531595477bc367cdd54b39b"
 _ARCH = _HEGEL / "docs/architecture"
 _PREREG = _ARCH / "M14_M2B_PREREGISTRATION.md"
 _INVENTORY = _ARCH / "M14_M2B_FAMILY_INVENTORY.json"
-DEFAULT_OUTPUT_DIR = _HEGEL / "docs/evidence/m14_m2b_mock"
+_PRIOR_DIR = _HEGEL / "docs/evidence/m14_m2b_mock"
+DEFAULT_OUTPUT_DIR = _HEGEL / "docs/evidence/m14_m2b_mock_v1_1"
 _METRICS = "m2b_mock_metrics.json"
 _REPORT = "m2b_mock_summary_report.md"
 _MANIFEST = "evidence_manifest.json"
 
-# The three Wave 1 inputs are present in the worktree outside the Git lock.
+# Wave 1 is pinned separately from the preregistration lock.
 _COGNITION = "src/hegel_machine/cognition"
 _WAVE1 = {
     f"{_COGNITION}/m14_m2b_families.py": "2c82e897054fa3bda4691fcd9761e432b5bf37f3245ee793cbd65438cbbeaf6e",
@@ -71,6 +73,10 @@ def _preflight():
     if len(g1) != 14 or launcher not in g1 or sum("m14_m1" in n.lower() for n in g1) != 13:
         raise RuntimeError("Expected 13 M1/G1 archive assets and the M1 launcher")
     locked = {p.name: _verified_sha(p, _LOCK) for p in (_PREREG, _INVENTORY)}
+    prior_names = {_MANIFEST, _METRICS, _REPORT}
+    if _PRIOR_DIR.is_symlink() or {p.name for p in _PRIOR_DIR.iterdir()} != prior_names:
+        raise RuntimeError("Unexpected v1.0 evidence inventory")
+    prior = {name: _verified_sha(_PRIOR_DIR / name, _PRIOR_MOCK) for name in sorted(prior_names)}
     sources = {str((_ROOT / name).relative_to(_HEGEL)) for name in g0}
     sources.update((*g1, *_WAVE1, *_WAVE2))
     hashes = {}
@@ -95,6 +101,7 @@ def _preflight():
                 frozen_66_assets_verified=True, g0_20_deliverables_verified=True,
                 m1_g1_13_archive_verified=True, m1_launcher_verified=True,
                 wave1_inputs_verified=True, m2b_preregistration_verified=True,
+                prior_m2b_mock_v1_0_preserved=True, prior_m2b_mock_v1_0_sha256=prior,
                 m2b_inventory_verified=True, host_pins=host,
                 frozen_cognition_modules_sha256=modules, manifest_sha256=archive._sha(archive._MARCH),
                 g0_evidence_manifest_sha256=archive._G0_EVIDENCE_SHA256,
@@ -123,7 +130,8 @@ def run_m2b_mock_preflight(output_dir=DEFAULT_OUTPUT_DIR):
         render_m2b_mock_markdown_report, summarize_m2b_mock_campaign,
     )
 
-    print("Verified baseline, M1 archive, M2-B lock and Lean pins. Running offline mock.", flush=True)
+    print("Verified baseline, M1 and M2-B v1.0 archives, M2-B lock and Lean pins. Running offline mock.",
+          flush=True)
     try:
         campaign = run_m2b_mock_campaign()
         _offline()
@@ -154,7 +162,7 @@ def run_m2b_mock_preflight(output_dir=DEFAULT_OUTPUT_DIR):
             initial["sha256"][name] = sha256(data).hexdigest()
             if archive._sha(output / name) != initial["sha256"][name]:
                 raise RuntimeError(f"Evidence verification failed for {name}")
-        manifest = dict(schema_version="m14_m2b_mock_evidence_v1_0", **initial,
+        manifest = dict(schema_version="m14_m2b_mock_evidence_v1_1", **initial,
                         M14_ALLOW_LIVE_LLM=os.environ["M14_ALLOW_LIVE_LLM"],
                         PYTHONDONTWRITEBYTECODE=os.environ["PYTHONDONTWRITEBYTECODE"],
                         experimental_dispatches=dispatch_snapshot()["experimental_dispatches"],

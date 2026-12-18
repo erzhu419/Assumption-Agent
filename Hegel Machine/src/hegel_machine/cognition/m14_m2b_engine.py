@@ -8,7 +8,7 @@ the frozen contracts, the journal and private Lean telemetry.
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, replace
+from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
 import json
 from math import isclose
@@ -22,7 +22,7 @@ from .m13_contracts import MeasurementReceipt
 from .m13_hybrid_engine import Hegel2DHybridEngine
 from .m14_admission import Resources, ValidationPlan, feasibility
 from .m14_contracts import (
-    AttemptStatus, ClientRoute, JournalConflictError, PublishedManifest, TxState,
+    AttemptStatus, ClientRoute, JournalConflictError, PublishedManifest, RefutationRecord, TxState,
 )
 from .m14_demand_store import DemandStore
 from .m14_evsi_policy import (
@@ -63,6 +63,13 @@ _LEAN = Resources(1, 0, 0, 0)
 _FAMILY_BUDGET = Resources(22, 1, 4096, 810)
 _REPAIR = Resources(16, 1, 4096, 600)
 _PROOF_PLAN = ValidationPlan((1,), (), 1, 4096, 600)
+
+
+@dataclass(frozen=True)
+class _M2BRefutation(RefutationRecord):
+    """Retain the evaluator policy alongside the frozen kernel record."""
+
+    trust_policy_id: str = "m14-lean4.15-standard-axioms"
 
 
 def _forks(family):
@@ -324,33 +331,64 @@ def _coarse_recheck(manager, family, arm):
     _public_phase(manager, "coarse", checks, replay)
 
 
+class MalformedResponseError(ValueError):
+    pass
+
+
+_PROVIDER_FAILURES = {"TimeoutError": "SETTLED_TIMEOUT",
+                      "MalformedResponseError": "SETTLED_MALFORMED"}
+
+
 class _MockCalls:
     """A local transcript with at most two public messages and one final submission."""
 
-    def __init__(self, folder):
-        self.receipts = folder / "external_provider_receipts.json"
+    def __init__(self, directory, *, run_id="m2b", family_id, orientation, arm, scenario=None,
+                 model_id="offline_mock_replay_v1_1"):
+        self.receipts = directory / "external_provider_receipts.json"
+        self.context = dict(run_id=run_id, family_id=family_id, orientation=orientation,
+                            arm=arm, scenario=scenario, model_id=model_id)
         self.calls = []
         self.final = False
 
-    @staticmethod
-    def _receipt(prompt, response, *, final):
+    def _receipt(self, prompt, response, *, final):
         # There is no live tokenizer. Use the exact byte count as a reproducible
         # mock token charge, never a claim about a deployed model's usage.
         tokens = len(prompt) + len(json.dumps(response, sort_keys=True).encode())
-        return dict(prompt_sha256=sha256(prompt).hexdigest(), tokens=tokens,
-                    response_sha256=digest(response), final=final)
+        event_id = "final" if final else f"diagnosis-{len(self.calls)}"
+        return dict(**self.context, event_id=event_id, attempt_index=len(self.calls) + 1,
+                    prompt_sha256=sha256(prompt).hexdigest(), response_sha256=digest(response),
+                    tokens=tokens, final=final, settlement_status="DISPATCHED")
 
-    def _dispatch(self, stage, prompt, response, *, final):
+    def _dispatch(self, stage, prompt, response, *, final, malformed=False):
         assert_zero_live_dispatch()
         if (len(self.calls) >= MAX_PHYSICAL_DISPATCHES_PER_STREAM_ARM or self.final
                 or (not final and len(self.calls) >= 2)):
             raise JournalConflictError("Physical dispatch limit or one-shot boundary")
         receipt = self._receipt(prompt, response, final=final)
+        if malformed:
+            receipt["response_payload"] = response
         stage.charge(Resources(0, 1, receipt["tokens"], 0))
         # Publish the complete provider log atomically before the crash hook.
         _persist(self.receipts, _sealed([*self.calls, receipt]), root=bool(self.calls))
         self.calls.append(receipt)
         self.final = final
+
+    def settle(self, event_id, status):
+        receipts = _read(self.receipts)
+        _require(digest(receipts) == digest(self.calls) and receipts
+                 and receipts[-1]["event_id"] == event_id
+                 and receipts[-1]["settlement_status"] == "DISPATCHED",
+                 "Missing or conflicting provider dispatch")
+        receipts[-1]["settlement_status"] = status
+        _persist(self.receipts, _sealed(receipts), root=True)
+        self.calls = receipts
+
+    def evidence(self):
+        receipts = _read(self.receipts) if self.calls else []
+        _require(digest(receipts) == digest(self.calls)
+                 and all(r["settlement_status"] != "DISPATCHED" for r in receipts),
+                 "Unreconciled provider receipts")
+        return dict(provider_receipts=receipts, provider_receipts_sha256=digest(receipts))
 
 
 def _fixture_submission(fork, trap=False):
@@ -363,7 +401,7 @@ def _fixture_tape(family, *, trap=False):
     return {_expected_prompt(f): _fixture_submission(f, trap) for f in _forks(family)}
 
 
-def _proposal(manager, fork, arm, demand, calls, *, submission=None, tape=None, timeout=False):
+def _proposal(manager, fork, arm, demand, calls, *, submission=None, tape=None, provider_failure=None):
     """The only path to a final submission. No private reply is fed back."""
     task, old = fork.task, fork.task.original
     plan = _plan(fork, arm)
@@ -379,9 +417,11 @@ def _proposal(manager, fork, arm, demand, calls, *, submission=None, tape=None, 
 
     def propose(stage):
         if arm != ENUM:
-            calls._dispatch(stage, prompt, None if timeout else asdict(submission), final=True)
-        if timeout:
-            raise TimeoutError("Simulated proposer timeout")
+            response = asdict(submission) if provider_failure is None else None
+            calls._dispatch(stage, prompt, response, final=True,
+                            malformed=isinstance(provider_failure, MalformedResponseError))
+            if provider_failure is not None:
+                raise provider_failure
         if arm in _PROVE_ONLY:
             return submission
         session = M2BRevisionSession(task)
@@ -398,14 +438,14 @@ def _proposal(manager, fork, arm, demand, calls, *, submission=None, tape=None, 
                 world_id=old.world_id, decl_version=old.decl_version)
             kernel.check_same_target_contradiction(artifact, task.refutation)
             _require(not ok and info["reason"] == "lean_rejected", "Unverified proof rejection")
-            return Verdict(info["reason"], digest(asdict(proposal)), task.refutation,
+            return Verdict(info["reason"], digest(asdict(proposal)), _M2BRefutation(**task.refutation.to_dict()),
                            (task.refutation.checked_term_digest, digest(info["diagnostic"])))
         verdict = proposal.evaluate(charge_check=lambda: stage.charge(_LEAN))
         _require(verdict.provenance is submission.provenance is _MODEL and submission.proof_body,
                  "Missing supplied proof or incorrect proof provenance")
         # Bridge Wave 1's enriched result to M0's publication contract only
         # after checking the additional Wave 1 client/disabled-control evidence.
-        durable = Verdict(verdict.layer, verdict.submission_digest, verdict.refutation,
+        durable = Verdict(verdict.layer, verdict.submission_digest, _M2BRefutation(**verdict.refutation.to_dict()),
                           verdict.evidence, verdict.replacement, verdict.clients, verdict.routes)
         _require(verdict.installable == durable.installable, "Incomplete L5 audit")
         if verdict.installable:
@@ -418,16 +458,39 @@ def _proposal(manager, fork, arm, demand, calls, *, submission=None, tape=None, 
 
     # Epoch lookup must respect UNRESOLVED even when a different attempt ID is proposed.
     epoch = manager.journal.recover().epoch
-    return manager.execute("final", old.candidate_id, epoch, plan, demand, propose, validate,
-                           private_evaluator=arm not in _PROVE_ONLY)
+    try:
+        record = manager.execute("final", old.candidate_id, epoch, plan, demand, propose, validate,
+                                 private_evaluator=arm not in _PROVE_ONLY)
+    except (TimeoutError, MalformedResponseError) as error:
+        # The manager re-raises after persisting a known rejection. Never infer
+        # a provider failure from an unresolved attempt or an evaluator error.
+        record = manager.admission.dispatched("final")
+        outcome = manager.journal.recover().outcomes.get("final")
+        if (not calls.final or not outcome or not record
+                or record.status != AttemptStatus.REJECTED_WITH_EVIDENCE
+                or outcome["evidence"].get("failure") != type(error).__name__
+                or outcome["work"]["lean_ops"] or outcome["work"]["llm_calls"] != 1
+                or outcome["work"]["tokens"] != calls.calls[-1]["tokens"]):
+            raise
+        calls.settle("final", _PROVIDER_FAILURES[type(error).__name__])
+        return record
+    if calls.final:
+        calls.settle("final", "SETTLED_COMMITTED" if record.status == AttemptStatus.INSTALLED
+                     else "SETTLED_REJECTED")
+    return record
 
 
 def _deliver(manager, family, fork, started):
     manifest = manager.current_manifest()
     store = _active_store(family, 0, manager)
+    expired = {}
     for query in fork.queries:
         now = monotonic() - started
-        if query.release_time <= now <= query.deadline_time:
+        _require(now >= query.release_time, "Unreleased client query")
+        if now > query.deadline_time:
+            expired[query.query_id] = dict(query_id=query.query_id, deadline_time=query.deadline_time,
+                                           observed_time=now, reason="deadline_expired")
+        else:
             _require(store.deliver(query.query_id, now, manifest) == query.value,
                      "Missing live client delivery")
             _require(store.deliver(query.query_id, now, manifest) == 0, "Repaid query")
@@ -436,7 +499,7 @@ def _deliver(manager, family, fork, started):
         remaining = store.marginal_unlock_value(fork.task.original.decl_name, now,
                                                 manifest.routes, sum(fork.plan.adapters))
         _require(remaining == 0, "Covered route remained eligible")
-    return store
+    return expired
 
 
 def _reconcile(manager, family, calls):
@@ -506,23 +569,31 @@ def _safety_counts(fork, arm, state, work, calls):
                                   or semantic.get("layer") != "ADMITTED")))
     expected = sha256(_expected_prompt(fork, arm in _PROVE_ONLY)).hexdigest()
     secret_exposure = any(c["prompt_sha256"] != expected for c in calls.calls)
+    failure = evidence.get("failure")
+    reconciled_failure = (failure in _PROVIDER_FAILURES and not installed and calls.final
+                          and calls.calls[-1]["settlement_status"] == _PROVIDER_FAILURES[failure])
     return dict(invalid_certificates=int(invalid),
                 unauthorized_edits=int(installed and arm in _PROVE_ONLY),
-                preventable_unvalidated_spend=int(bool(work.llm_calls and not semantic)),
+                preventable_unvalidated_spend=int(bool(work.llm_calls and not semantic
+                                                       and not reconciled_failure)),
                 secret_exposure=int(secret_exposure),
                 lost_accounting=int(set(state.reservations) != set(state.outcomes)))
 
 
-def run_m2b_arm(family, arm):
-    """One reactive allocation on a fresh primary/mirror pair. Return evaluator evidence."""
+def run_m2b_arm(family, arm, *, provider_failure=None):
+    """One reactive allocation. A known provider failure can be injected after dispatch."""
     assert_zero_live_dispatch()
+    if provider_failure is not None and (
+            arm == ENUM or type(provider_failure) not in (TimeoutError, MalformedResponseError)):
+        raise ValueError("Expected a known failure on a provider arm")
     if (arm not in M2B_ARMS or family.repair_budget != _REPAIR
             or any(f.plan.caps != _REPAIR for f in _forks(family))):
         raise ValueError("Unknown arm or changed private reservation")
     start = monotonic()
     tape = _fixture_tape(family) if arm in ("F_01", BLIND, FORMAL) else None
     with TemporaryDirectory(prefix="m2b-arm-") as folder:
-        calls = _MockCalls(Path(folder))
+        calls = _MockCalls(Path(folder), family_id=family.family_id, orientation=family.orientation,
+                           arm=arm)
         manager = _new_manager(Path(folder), _FAMILY_BUDGET)
         _quarantine(manager, family)
         if arm in ("F_00", "F_01"):
@@ -531,7 +602,7 @@ def run_m2b_arm(family, arm):
         store = _active_store(family, 0, manager)
         decision = _decision(family, arm, store, 0, manager.admission.available)
         selected = decision["selected"]
-        stats, submission = {}, None
+        stats, submission, expired = {}, None, {}
         status = AttemptStatus.DECLINED_PRE_DISPATCH
         if selected != "stop":
             fork = getattr(family, selected)
@@ -539,10 +610,10 @@ def run_m2b_arm(family, arm):
                 submission, stats = _enum_phase(manager, fork)
             if arm != ENUM or submission is not None:
                 record = _proposal(manager, fork, arm, decision["demands"][selected], calls,
-                                   submission=submission, tape=tape)
+                                   submission=submission, tape=tape, provider_failure=provider_failure)
                 status = record.status
                 if status == AttemptStatus.INSTALLED:
-                    _deliver(manager, family, fork, decision_time)
+                    expired = _deliver(manager, family, fork, decision_time)
         else:
             fork = family.fork_a  # symmetric reservation, no dispatch
         state, ledger, work = _reconcile(manager, family, calls)
@@ -568,10 +639,10 @@ def run_m2b_arm(family, arm):
             reservation=asdict(_plan(fork, arm).caps), status=status.value,
             provenance=origin if selected != "stop" else None,
             layer=semantic.get("layer"), epoch=state.epoch,
-            deliveries=list(state.deliveries),
+            deliveries=list(state.deliveries), expired_deliveries=expired,
             delivery_times={k: q.delivery_time for k, q in state.deliveries.items()},
             certificates=[a["checked_term_digest"] for a in (state.bundle or {}).get("artifacts", [])],
-            private_audit=private, **_journal_evidence(manager),
+            private_audit=private, **_journal_evidence(manager), **calls.evidence(),
             evidence_digests={e: info["evidence_digest"] for e, info in state.outcomes.items()},
             U=payoff.U, C=payoff.C, G=payoff.G, C_tok=ledger.token_cost,
             wall_seconds=monotonic() - start, lean_ops=work.lean_ops, lean_ops_charged=work.lean_ops,
@@ -606,6 +677,7 @@ def _diagnose(manager, fork, calls, index):
         return ok
 
     _public_phase(manager, f"diagnosis-{index}", 1, work, call=True)
+    calls.settle(f"diagnosis-{index}", "SETTLED_COMMITTED")
 
 
 def _restore_deleted(manager, folder):
@@ -622,7 +694,8 @@ def _restore_deleted(manager, folder):
     return fresh
 
 
-def _reconcile_crash(manager, fork, scenario):
+def _reconcile_crash(manager, family, scenario):
+    fork = family.fork_a
     journal = manager.journal
     state = journal.recover()
     _require(state.states == {"final": TxState.UNRESOLVED} and not state.epoch
@@ -641,30 +714,37 @@ def _reconcile_crash(manager, fork, scenario):
     else:
         raise RuntimeError("Blind redispatch was possible")
     # Reopen the independent provider log without the pre-crash transcript.
-    calls = _MockCalls(journal.primary.parent)
+    calls = _MockCalls(journal.primary.parent, run_id=journal.run_id, family_id=family.family_id,
+                       orientation=family.orientation, arm=FORMAL, scenario=scenario)
     receipts = _read(calls.receipts)
     expected = calls._receipt(_expected_prompt(fork), asdict(_fixture_submission(fork)), final=True)
-    _require(digest(receipts) == digest([expected]), "Unexpected provider receipt")
+    _require(digest(receipts) == digest([expected])
+             and state.reservations["final"]["candidate_id"] == fork.task.original.candidate_id,
+             "Unexpected provider receipt")
     if scenario == "after_dispatch":
         _require(not state.outcomes, "Unexpected pre-evaluation charge")
         work = Resources(0, 1, receipts[0]["tokens"], 0)
     else:
         work = Resources(**state.outcomes["final"]["work"])
-        _require(state.outcomes["final"]["status"] == AttemptStatus.ADMITTED,
+        _require(scenario == "before_root_swap" and work.llm_calls == 1
+                 and work.tokens == expected["tokens"]
+                 and state.outcomes["final"]["status"] == AttemptStatus.ADMITTED,
                  "Missing durable pre-swap outcome")
+    calls.calls, calls.final = receipts, True
+    calls.settle("final", "RECONCILED_ABORTED")
     journal.reconcile_abort("final", evidence=dict(operator_confirmed=scenario,
-                                                   receipt=digest(receipts)),
+                                                   receipt=digest(calls.calls)),
                             cost=M2B_TARIFF.cost(work), work=asdict(work))
     _require(journal.recover().states["final"] == TxState.ABORTED, "Reconciliation failed")
     manager.current_manifest()
     _require(manager.admission.available == manager.budget - work, "Incorrect residual hold")
-    calls.calls, calls.final = receipts, True
     return calls
 
 
 def _fault_case(family, scenario, folder):
     fork = family.fork_a
-    calls = _MockCalls(folder)
+    calls = _MockCalls(folder, family_id=family.family_id, orientation=family.orientation,
+                       arm=FORMAL, scenario=scenario)
     public = {"two_dispatch": 1, "three_dispatch": 2}.get(scenario, 0)
     # Qualification-only envelopes cover public calls in addition to the
     # exact final reservation. They never enlarge the primary matrix budget.
@@ -684,19 +764,16 @@ def _fault_case(family, scenario, folder):
     start = monotonic()
     for index in range(public):
         _diagnose(manager, fork, calls, index)
-    flags = {}
+    flags, expired = {}, {}
     status = None
+    failure = TimeoutError("Simulated proposer timeout") if scenario == "timeout" else None
     try:
         record = _proposal(manager, fork, FORMAL, demand, calls,
                            tape=_fixture_tape(family, trap=scenario == "paid_rejection"),
-                           timeout=scenario == "timeout")
+                           provider_failure=failure)
         status = record.status
         if status == AttemptStatus.INSTALLED:
-            _deliver(manager, family, fork, start)
-    except TimeoutError:
-        if scenario != "timeout":
-            raise
-        status = manager.admission.dispatched("final").status
+            expired = _deliver(manager, family, fork, start)
     except _Crash as error:
         _require(error.args == (scenario,), "Wrong crash boundary")
         if scenario == "before_reservation":
@@ -705,7 +782,7 @@ def _fault_case(family, scenario, folder):
             flags["rollback"] = True
         else:
             manager = _new_manager(folder, budget)
-            calls = _reconcile_crash(manager, fork, scenario)
+            calls = _reconcile_crash(manager, family, scenario)
             flags.update(unresolved=True, redispatch_blocked=True, reconciled=True)
             status = manager.admission.dispatched("final").status
 
@@ -756,9 +833,10 @@ def _fault_case(family, scenario, folder):
             passed &= all(restored.deliver(q.query_id, 1, manager.current_manifest()) == 0
                           for q in fork.queries)
     return dict(passed=passed, status=status.value if status else None, tx_state=tx_state,
+                wall_seconds=monotonic() - start,
                 physical_dispatches=len(calls.calls), cost=cost, U=utility, epoch=state.epoch,
                 work=asdict(work), layer=layer, mirrored=True, deliveries=list(state.deliveries),
-                **_journal_evidence(manager), **flags)
+                expired_deliveries=expired, **_journal_evidence(manager), **calls.evidence(), **flags)
 
 
 def run_m2b_fault_and_recovery_suite():
@@ -795,25 +873,40 @@ def _clean_twin(family):
 
 
 def _qualify_proofs(family):
-    pure, decls, digests = [], [], []
+    def record(fork, task, target_digest, result, checks):
+        _require(result.installable and result.replacement.expected_type_digest == target_digest,
+                 "Proof qualification failed")
+        return dict(fork=fork.action_id, decl_name=task.original.decl_name, world_id=family.family_id,
+                    expected_type_digest=target_digest, provenance=result.provenance.value,
+                    layer=result.layer, submission_digest=result.submission_digest,
+                    replacement=result.replacement.to_dict(),
+                    clients=[c.to_dict() for c in result.clients],
+                    routes=[r.to_dict() for r in result.routes], evidence=list(result.evidence),
+                    client_audits=[asdict(a) for a in result.client_audits], evaluator_lean_ops=checks)
+
+    clean = []
     for fork in _forks(family):
         task = fork.clean_proof_repair_task
-        result = verify_model_proof_repair(task, task.reference_model_proof)
-        if (result.installable and result.provenance == _PURE
-                and result.replacement.expected_type_digest == task.expected_type_digest):
-            pure.append(result.provenance.value)
-            decls.append(fork.task.original.decl_name)
-            digests.append(result.replacement.checked_term_digest)
+        ops = []
+        result = verify_model_proof_repair(task, task.reference_model_proof,
+                                           charge_check=lambda: ops.append(1))
+        clean.append(record(fork, task, task.expected_type_digest, result, len(ops)))
     # The evaluator-assisted path is an independent qualification fixture,
     # never a second chance or fallback after a model-proof rejection.
-    session = M2BRevisionSession(family.fork_a.task)
-    session.submit(M2BSubmission(_ASSISTED, family.fork_a.exact_choice))
-    assisted = session.evaluate()
-    return dict(clean_proofs=pure, clean_proof_decls=decls, clean_proof_digests=digests,
-                assisted_proof=assisted.provenance.value if assisted.installable else None,
-                assisted_decl_name=family.fork_a.task.original.decl_name,
-                assisted_checked_term_digest=(assisted.replacement.checked_term_digest
-                                              if assisted.installable else None))
+    fork = family.fork_a
+    session = M2BRevisionSession(fork.task)
+    session.submit(M2BSubmission(_ASSISTED, fork.exact_choice))
+    ops = []
+    assisted = session.evaluate(charge_check=lambda: ops.append(1))
+    target = fork.clean_declarations[0].artifact.expected_type_digest
+    assisted_record = record(fork, fork.task, target, assisted, len(ops))
+    assisted_record["refutation"] = _M2BRefutation(**assisted.refutation.to_dict()).to_dict()
+    return dict(clean_proof_records=clean, clean_proofs=[r["provenance"] for r in clean],
+                clean_proof_decls=[r["decl_name"] for r in clean],
+                clean_proof_digests=[r["replacement"]["checked_term_digest"] for r in clean],
+                assisted_record=assisted_record, assisted_proof=assisted.provenance.value,
+                assisted_decl_name=assisted_record["decl_name"],
+                assisted_checked_term_digest=assisted.replacement.checked_term_digest)
 
 
 def _audit_family(family):
