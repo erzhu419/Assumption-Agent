@@ -160,3 +160,15 @@ For each control and finite pair define `common = min(U_treat, U_ctrl)` using at
 The **complete-grid sensitivity estimand** adds every zero-common pair as an exact tie. Both arms reach target zero at `(ops = 0, e2e_sec = 0.0)`. Complete observations yield **144/144 finite pairs, 0 excluded** per control and threshold. Apply the same paired stream-level inference to both estimands, averaging included cells equally within stream. The sensitivity analysis cannot replace a primary contrast.
 
 Before and after execution, verify the full 66-asset freeze, the blueprint and both roadmap copies, and all 20 G0 deliverables against `22a7e0cbd`. Any incomplete or failed offline checks force `HOLD_INCOMPLETE_OR_FAILED_OFFLINE_CHECKS`. Complete adverse or null evidence requires `HOLD_PENDING_SCOPE_RULING`. Even complete favorable evidence stays at `HOLD_PENDING_EXPLICIT_AUTHORIZATION`. No live calls are authorized.
+
+---
+
+## 7. Amendment v1.2 — Tier-1 v1.1 Part A audit, 2026-12-18
+
+The [v1.1 Part A audit](../../../workflow/02_execution/54_codex_m1_v1_1_audit_part_a_report.md) identified two corrections required before the clean v1.2 campaign.
+
+**P1-R01.** The implicit binder order of `PiLp.norm_eq_of_L2` changed between H4's parent and child. The E0 proof of `h4_norm_L2` is now `fun _ x => (PiLp.norm_eq_of_nat (p := 2) 2 rfl x).trans (Real.sqrt_eq_rpow _).symm`. On Lean 4.15.0 the regression requires byte-identical `m14-expr-v1` expressions on each historical parent overlay and pinned final Mathlib for **283/283** distinct E0 declarations (H1 69, H2 69, H3 68, H4 77).
+
+**P2-R01.** Every sound unlimited record in the main grid, ablations, zero-demand controls and single-thread audit must satisfy `unlimited_oracle_pass == True`, `unlimited_missing_by_epoch[E1] == 0` and `unlimited_missing_by_epoch[E2] == 0`. Either missing key or a nonzero count fails parity, K and offline checks and forces `HOLD_INCOMPLETE_OR_FAILED_OFFLINE_CHECKS`.
+
+Lock `m14_m1_benchmark_inventory_v1_2` before rerunning with fresh checkpoints and `m14_m1_evidence_v1_2` evidence. The grid, primary contrasts and adverse/null rule remain unchanged. M2-B stays on HOLD with `M14_ALLOW_LIVE_LLM=0`. Complete adverse or null results still require an explicit scope ruling.
