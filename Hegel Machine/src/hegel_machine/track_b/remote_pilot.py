@@ -27,6 +27,7 @@ import numpy as np
 import pandas as pd
 from causalchamber import lab
 from scipy import stats
+from scipy.optimize import least_squares
 
 if __package__:
     from .dc_screen import DC_PLAN, DC_RECIPES, analyze_dc, dc_cells, dc_report
@@ -44,6 +45,14 @@ DC_NET_CEILING = 177
 # The Run-2 registry binds the budget state but predates sealing its manifest.
 RUN2_SESSION_ID = "eb9c3710-d456-4b8c-add6-81cb8f90aa05"
 RUN2_MANIFEST_SHA256 = "c44f9feeb941db133f03631fd78b3ffa05200043a6938bf958efc06fa3b8aa49"
+# Interrupted runs have no resumable checkpoint. The two original reset
+# ledgers predate the separate interruption seal, so pin it by state digest.
+LEGACY_INTERRUPTION_SEALS = {
+    "4db1787725f8e71c27569e30c1eacd87c6f0eb21d568cb73e12f71787898d1c4":
+        "26013cec7a173fe0bb4263d1dc0a3009e558f03ff543abda5b29011bee9b2525",
+    "543107059dbb03e1bd5129e7806d1c90a1f20bf8b185a3cc39be9e31471bf451":
+        "317a0ae5f8682c8d42ac24c678a6b45d1464679e6e544325e74737dc8554c630",
+}
 DC_REASON = ("L0-v2.1 showed ~4.3-11% duty-dependent noise across channels; L0-DC-v1 tests "
              "full-scale RGB (B224/B254/B255/G255/C255) noise and preliminary (0,3)/(1,3) "
              "detector-gain invariance.")
@@ -64,7 +73,11 @@ OPTICAL_CHANNELS = ["ir_1", "vis_1", "ir_2", "vis_2", "ir_3", "vis_3"]
 OPERATING_LEVELS = (128, 160, 192)
 FIT_LEVELS = (96, *OPERATING_LEVELS)
 MALUS_ANGLES = (0, 45, 90, 0, -45, 0)
+MIN_VIS_SIGNAL = 80.
+MALUS_ZERO = 1e-7  # ADC counts, also the boundary for reporting contrast.
 NOMINAL = (1, 3)
+ESSENTIAL_MODES = (NOMINAL, (0, 3), (1, 2))
+STEP_DEG = 360 / 3200
 LED_OFF = {f"led_{i}_{band}": 0 for i in (1, 2, 3) for band in ("uv", "ir")}
 LIGHT_BASE = dict(LED_OFF, diode_ir_3=2, t_ir_3=3)
 RGB = ("red", "green", "blue")
@@ -130,17 +143,15 @@ def _checkpoint_path(root, name):
     return checkpoint
 
 
-def _parent_lineage(parent, mode, global_path, *, dc=False):
-    """Read the sealed evidence and cross-check the mutable parent checkpoint."""
-    state_bytes = (parent / BUDGET_FILE).read_bytes()
-    state = json.loads(state_bytes)
-    if state.get("wallet_reconciled") is False or not state.get("calibration"):
-        raise ValueError("Unreconciled parent budget")
-    checkpoint = _checkpoint_path(parent, state["calibration"])
+def _verified_custody(checkpoint, state, mode, expected_digest=None):
+    """Verify the whole seal, including interrupted runs with no reusable calibration."""
     manifest_path = checkpoint.parent / "pilot_custody_manifest.json"
     if manifest_path.is_symlink():
         raise ValueError("Invalid parent custody manifest")
     manifest = manifest_path.read_bytes()
+    digest = _sha(manifest)
+    if expected_digest is not None and digest != expected_digest:
+        raise ValueError("Custody manifest digest mismatch")
     seal = json.loads(manifest)
     digests = seal["sha256"]
     if (state["protocol"] != PROTOCOL_ID or seal["protocol"] != PROTOCOL_ID
@@ -148,14 +159,30 @@ def _parent_lineage(parent, mode, global_path, *, dc=False):
             or not {"pilot_calibration.json", "pilot_report.md", "events.jsonl"} <= digests.keys()
             or seal["raw_frames"] != sum(name.endswith(".csv") for name in digests)):
         raise ValueError("Invalid parent custody manifest")
-    for name, digest in digests.items():
+    calibration_data = checkpoint.read_bytes()
+    for name, expected in digests.items():
         path = checkpoint.parent / name
-        if Path(name).name != name or path.is_symlink() or _sha(path.read_bytes()) != digest:
+        if Path(name).name != name or path.is_symlink():
             raise ValueError(f"Parent custody digest mismatch for {name}")
-    calibration = json.loads(checkpoint.read_bytes())
+        payload = calibration_data if path == checkpoint else path.read_bytes()
+        if _sha(payload) != expected:
+            raise ValueError(f"Parent custody digest mismatch for {name}")
+    calibration = json.loads(calibration_data)
+    if calibration["protocol"] != PROTOCOL_ID or calibration["mode"] != state["mode"]:
+        raise ValueError("Calibration disagrees with custody manifest")
+    return digest, seal, calibration
+
+
+def _parent_lineage(parent, mode, global_path, *, dc=False):
+    """Read the sealed evidence and cross-check the mutable parent checkpoint."""
+    state_bytes = (parent / BUDGET_FILE).read_bytes()
+    state = json.loads(state_bytes)
+    if state.get("wallet_reconciled") is False or not state.get("calibration"):
+        raise ValueError("Unreconciled parent budget")
+    checkpoint = _checkpoint_path(parent, state["calibration"])
+    digest, seal, calibration = _verified_custody(checkpoint, state, mode)
     gross, net = state["reserved_credits"], state["wallet_delta"]
-    if (state.get("calibration_sha256") != digests["pilot_calibration.json"]
-            or calibration["protocol"] != PROTOCOL_ID or calibration["mode"] != state["mode"]
+    if (state.get("calibration_sha256") != seal["sha256"]["pilot_calibration.json"]
             or sum(state["by_block"].values()) != gross
             or calibration.get("wallet_reconciled") is not True
             or calibration["cumulative_reserved_credits"] != gross
@@ -172,7 +199,7 @@ def _parent_lineage(parent, mode, global_path, *, dc=False):
                 or state.get("global_budget_file") != str(original)):
             raise ValueError("A registered parent requires its original global budget")
     sessions = [row["session_id"] for row in events if row["event"] == "session"]
-    lineage = dict(parent_dir=str(parent), parent_manifest_sha256=_sha(manifest),
+    lineage = dict(parent_dir=str(parent), parent_manifest_sha256=digest,
                    parent_chamber_id=state["light"], parent_runner_sha256=calibration["software"]["runner_sha256"],
                    parent_session_ids=sessions, starting_wallet_credits=starting)
     if dc:
@@ -250,6 +277,7 @@ class CreditGuard:
         self.revision_blocks = {}
         self._queued_l0 = False
         self.other_gross = self.other_net = 0
+        self._provider_reset_refunded = 0
         self.lineage = dict(calibration_revision=self.calibration_revision,
                             global_gross_ceiling=GLOBAL_CEILING, global_net_ceiling=GLOBAL_CEILING)
         if self.dc:
@@ -264,7 +292,7 @@ class CreditGuard:
         parent = Path(parent_dir).resolve() if parent_dir is not None else None
         if self.dc and mode == "dry-run" and global_budget_file is None:
             raise ValueError(f"{self.calibration_revision} dry runs require an isolated --global-budget-file")
-        if parent and global_budget_file is None:
+        if global_budget_file is None and (mode == "live" or parent is not None):
             global_budget_file = root.parent / GLOBAL_BUDGET_FILE
         if global_budget_file is not None:
             self.global_path = Path(global_budget_file).resolve()
@@ -362,6 +390,26 @@ class CreditGuard:
                 raise ValueError("Duplicate L0 reservations for one calibration revision")
             owners[directory] = reserved
 
+    @staticmethod
+    def _provider_reset_refund(directory, entry, state, mode):
+        """Audit only a fully reconciled, sealed reset of the entire generation."""
+        if not state["reserved_credits"] or state["wallet_delta"] or state.get("wallet_reconciled") is not True:
+            return 0
+        digest = state.get("interrupted_manifest_sha256") or LEGACY_INTERRUPTION_SEALS.get(entry["state_sha256"])
+        if not digest:
+            return 0
+        checkpoint = _checkpoint_path(directory, state.get("interrupted_calibration", "pilot_calibration.json"))
+        _, seal, calibration = _verified_custody(checkpoint, state, mode, digest)
+        if (seal.get("status") == calibration.get("status") == "interrupted"
+                and seal["raw_frames"] == 0 and calibration.get("interruption") == "LabError"
+                and calibration.get("wallet_reconciled") is True
+                and calibration.get("wallet_delta") == calibration.get("cumulative_wallet_delta") == 0
+                and calibration.get("reserved_credits") == state["reserved_credits"]
+                and calibration.get("cumulative_reserved_credits") == state["reserved_credits"]
+                and calibration.get("calibration_revision") == state.get("calibration_revision")):
+            return state["reserved_credits"]
+        return 0
+
     def _reconcile_generations(self, parent, mode):
         """Count each directory once, refusing missing or diverged checkpoints."""
         self.registry = dict(protocol=PROTOCOL_ID, mode=mode, generations={})
@@ -404,6 +452,7 @@ class CreditGuard:
         # Rebuild from digest-verified checkpoints, including older registries
         # that predate the shared revision index.
         self.revision_blocks = {}
+        self.other_gross = self.other_net = self._provider_reset_refunded = 0
         for directory, entry in generations.items():
             path = Path(directory) / BUDGET_FILE
             data = path.read_bytes()
@@ -424,15 +473,30 @@ class CreditGuard:
                     raise ValueError("Registered parent manifest has changed")
             self.other_gross += state["reserved_credits"]
             self.other_net += state["wallet_delta"]
+            self._provider_reset_refunded += self._provider_reset_refund(path.parent, entry, state, mode)
         if self.registry.get("revision_blocks", self.revision_blocks) != self.revision_blocks:
             raise ValueError("Global revision reservations disagree with registered generations")
         self.registry["revision_blocks"] = self.revision_blocks
-        if max(self.totals().values()) > GLOBAL_CEILING:
+        if self._global_headroom() < 0:
             raise ValueError("Global budget exceeded")
+
+    def _global_headroom(self):
+        # Refund classifications never supply authority to reserve another credit.
+        return GLOBAL_CEILING - max(self.other_gross + self.committed, self.other_net + self.wallet_delta)
+
+    @property
+    def provider_reset_refunded_credits(self):
+        return self._provider_reset_refunded
+
+    @property
+    def effective_gross_reserved(self):
+        return self.other_gross + self.committed - self.provider_reset_refunded_credits
 
     def totals(self):
         return dict(global_gross_reserved=self.other_gross + self.committed,
-                    global_net_spent=self.other_net + self.wallet_delta)
+                    global_net_spent=self.other_net + self.wallet_delta,
+                    provider_reset_refunded_credits=self.provider_reset_refunded_credits,
+                    effective_gross_reserved=self.effective_gross_reserved)
 
     def check_wallet(self, balance, duration):
         if balance < duration:
@@ -457,9 +521,11 @@ class CreditGuard:
         if previous.get("wallet_reconciled") is not True:
             raise CalibrationStop("Unreconciled wallet prevents calibration reuse")
         # JSON object keys are strings, but acquisition indexes by hardware setting.
-        for stage, key in (("L1", "nominal_signal"), ("L4", "carryover")):
+        for stage, key in (("L1", "nominal_signal"), ("L1", "centered_nominal_signal"),
+                           ("L4", "carryover")):
             if key in previous.get(stage, {}):
-                previous[stage][key] = {int(k): v for k, v in previous[stage][key].items()}
+                previous[stage][key] = {int(k) if k.isdecimal() else k: v
+                                        for k, v in previous[stage][key].items()}
         return previous
 
     def persist(self):
@@ -474,8 +540,9 @@ class CreditGuard:
             self._index_reservations(str(self.path.parent), self.state)
             self.registry["generations"][str(self.path.parent)] = dict(
                 reserved_credits=self.committed, wallet_delta=self.wallet_delta, state_sha256=_sha(data))
-            self.registry.update(**self.totals(), global_gross_ceiling=GLOBAL_CEILING,
-                                 global_net_ceiling=GLOBAL_CEILING)
+            self.registry.update(global_gross_reserved=self.state["global_gross_reserved"],
+                                 global_net_spent=self.state["global_net_spent"],
+                                 global_gross_ceiling=GLOBAL_CEILING, global_net_ceiling=GLOBAL_CEILING)
             _write_budget(self.global_path, self.global_fd, _encode(self.registry, 2).encode())
         _write_budget(self.path, self.dir_fd, data)
 
@@ -501,7 +568,7 @@ class CreditGuard:
                 return 0
             return DC_CAP
         return max(0, min(self.limit(block) - self.by_block[block], self.max_credits - self.committed,
-                          GLOBAL_CEILING - max(self.totals().values())))
+                          self._global_headroom()))
 
     def commit(self, block, amount, *, queue=False):
         # Queue quotes accrue within one invocation under the same lock.
@@ -654,13 +721,37 @@ class MockChamberAdapter:
     """Virtual clock and wallet. No Lab instance or credential lookup."""
 
     def __init__(self, *, seed=20261218, ir_drift=False, wind_mismatch=False,
-                 switch_transient=False, slowdown=1.0, startup_s: float = 27.0,
-                 request_latency_s: float = 1.28, pre_opening_s: float = 0., custody_s: float = 0.,
-                 motor_s_per_deg: float = .010, led_deadband: float = 13.0,
-                 first_row_deficit: float = .25, clip_channel: str | None = None,
+                 switch_transient=False, slowdown=1.0, startup_s: float | None = None,
+                 request_latency_s: float = 1.28, pre_opening_s: float | None = None, custody_s: float = 0.,
+                 motor_s_per_deg: float | None = None, led_deadband: float = 13.0,
+                 first_row_deficit: float | None = None, clip_channel: str | None = None,
                  clip_threshold_u: int | None = None, clip_spectrum: str | None = None,
-                 incomplete_reply_on: str | None = None, dc_255_noise_scale: float = .005,
-                 clip_recipe: str | None = None, clip_on: str | None = None):
+                 incomplete_reply_on: str | None = None, dc_255_noise_scale: float | None = None,
+                 clip_recipe: str | None = None, clip_on: str | None = None,
+                 hardware_profile: str = "default", cv: float = .012):
+        if hardware_profile not in ("default", "run2_lt_aeon_dlpv"):
+            raise ValueError("Unknown mock hardware profile")
+        if not math.isfinite(cv) or not 0 <= cv <= 1:
+            raise ValueError("Mock cv must be a fractional SD in [0, 1]")
+        self.hardware_profile = hardware_profile
+        self.run2 = hardware_profile == "run2_lt_aeon_dlpv"
+        self.cv = cv if self.run2 else None
+        self.cadence_s = .11917 if self.run2 else .110
+        self.theta_0_deg = 1.955 if self.run2 else 0.
+        self.ir_theta_0_deg = 1.351 if self.run2 else 0.
+        self.k_vis = .00352 if self.run2 else None
+        self.k_ir = .00648 if self.run2 else None
+        if startup_s is None:
+            startup_s = 26.6 if self.run2 else 27.
+        if pre_opening_s is None:
+            pre_opening_s = 2.56 if self.run2 else 0.
+        if motor_s_per_deg is None:
+            motor_s_per_deg = .009854 if self.run2 else .010
+        if first_row_deficit is None:
+            # Run 2 showed no systematic turn-on loss at operating intensities.
+            first_row_deficit = 0. if self.run2 else .25
+        if dc_255_noise_scale is None:
+            dc_255_noise_scale = cv if self.run2 else .005
         # The optional image decoder announces missing torch on package import.
         with redirect_stdout(io.StringIO()):
             from causalchamber.simulators.lt.sensors.main import Deterministic
@@ -687,11 +778,11 @@ class MockChamberAdapter:
         self.dc_255_noise_scale = dc_255_noise_scale
         self.clip_recipe = clip_recipe
         self.clip_on = clip_on
-        self.startup_s = startup_s
+        self.startup_s = self.boot_s = startup_s
         self.request_latency_s = request_latency_s
         self.pre_opening_s = pre_opening_s
         self.custody_s = custody_s
-        self.motor_s_per_deg = motor_s_per_deg
+        self.motor_s_per_deg = self.motion_s_per_deg = motor_s_per_deg
         self.led_deadband = led_deadband
         self.first_row_deficit = first_row_deficit
         self.clip_channel = clip_channel
@@ -734,7 +825,7 @@ class MockChamberAdapter:
                 yield op, args, int(args[0]) / 1000
                 continue
             if op == "MSR":
-                cadence = .120 if self.current_label in DC_PLAN else .110
+                cadence = .120 if not self.run2 and self.current_label in DC_PLAN else self.cadence_s
                 seconds = int(args[0]) * (cadence if config == "standard" else .085)
             else:
                 name, value = args[0], float(args[1])
@@ -743,7 +834,8 @@ class MockChamberAdapter:
                 if config == "standard":
                     seconds = .005
                     if travel and name.startswith("pol_"):
-                        seconds += self.motor_s_per_deg * travel + .05
+                        # Run 2 measured the full moving-minus-stationary round trip.
+                        seconds += self.motor_s_per_deg * travel + (0. if self.run2 else .05)
                 else:
                     seconds = .002 + (.004 * travel if name == "hatch" else 0)
             yield op, args, seconds * self.slowdown
@@ -902,6 +994,19 @@ class _MockSession(lab.Chamber):
             noise.extend(z * scale if level else np.zeros(count))
         return np.asarray(noise)
 
+    def _run2_signals(self, inp, raw):
+        """Set distinct VIS and IR Malus phases in the digital encoder frame."""
+        # Aligned counts at 192 from red, blue and the remainder of white.
+        # Scale the full RGB vector so green and blue can reverse order in IR.
+        reference_drive = 255 * (192 - 13) / (255 - 13)  # Run-2 LED knee at 13
+        rgb = inp[list(RGB)].to_numpy() / reference_drive
+        x = .046 * (np.rint(inp.pol_2.to_numpy() / .046) - np.rint(inp.pol_1.to_numpy() / .046))
+        for name, aligned, phase, k, nominal_gain in (
+                ("vis_3", (102., 181., 345.), self.owner.theta_0_deg, self.owner.k_vis, 4),
+                ("ir_3", (1076., 663., 516.), self.owner.ir_theta_0_deg, self.owner.k_ir, 5)):
+            gain = np.exp2((inp["diode_" + name] + inp["t_" + name]).to_numpy() - nominal_gain)
+            raw[name] = (rgb @ aligned) * gain * (k + (1 - k) * np.cos(np.deg2rad(x - phase))**2)
+
     def _light(self, frame):
         inp = frame.copy()
         # Preserve the commanded RGB in custody. Apply the low-duty knee
@@ -916,6 +1021,8 @@ class _MockSession(lab.Chamber):
         inp["v_c"] = inp["v_angle_1"] = inp["v_angle_2"] = 5
         sim = self.owner.optics
         raw = dict(zip(sim.outputs_names, sim.simulate_from_inputs(inp), strict=True))
+        if self.owner.run2:
+            self._run2_signals(inp, raw)
         transient = frame.pop("transient").to_numpy()
         rising = frame.pop("rising").to_numpy()
         for name, values in raw.items():
@@ -936,6 +1043,13 @@ class _MockSession(lab.Chamber):
                     # Distinct vis_3 offsets exercise both mode-specific baselines.
                     offset = np.where(frame.diode_vis_3 == 0, 12., 4.) if name == "vis_3" else 4.
                     counts = signal * (1 + self._dc_noise()) + offset
+                elif self.owner.run2:
+                    # Independent per-channel frame fluctuations plus ADC read
+                    # noise. Extinction can legitimately reach the zero rail.
+                    sd = np.hypot(self.owner.cv * signal, 1.) if self.owner.cv else 0.
+                    counts = signal + self.owner.rng.normal(0, sd, len(signal))
+                    if name.startswith("ir_"):
+                        counts += 3.8
                 else:
                     noise = self.owner.rng.normal(0, .7 + .00035 * signal)
                     counts = signal + noise + (3.8 if name.startswith("ir_") else 0)
@@ -1023,6 +1137,7 @@ class Pilot:
         self.guard = guard
         self.custody = custody
         self.results = result
+        self.m = result.get("frames_per_observation", 1)
         self.rng = np.random.default_rng(seed)
         self.queue = queue
         self.budget_ceiling_usd = budget_ceiling_usd
@@ -1054,6 +1169,32 @@ class Pilot:
                     seconds += self.t_motion_per_deg * abs(value - positions[name]) + .05
                     positions[name] = value
         return seconds, positions
+
+    def illuminate(self, level):
+        """Write a complete RGB triplet, in safe order even across submissions."""
+        rgb = _recipe_rgb(level, self.results["L0"]["selected_spectrum"])
+        changes = _rgb_transition(self.last_rgb, rgb)
+        if self.last_rgb is not None:
+            # Include unchanged settings for identical sham writes and readback.
+            changes += [("set", name, value) for name, old, value in zip(RGB, self.last_rgb, rgb)
+                        if old == value]
+        self.last_rgb = rgb
+        return changes
+
+    def setup(self, level, p=0., mode=NOMINAL):
+        return (sets(**LIGHT_BASE) + self.illuminate(level)
+                + sets(pol_1=self.center + p, pol_2=0) + _mode(mode))
+
+    @property
+    def center(self):
+        return self.results.get("L1", {}).get("pol_1_center_deg", 0.)
+
+    @property
+    def levels(self):
+        return self.results.get("recipes") or self.results["L0"]["levels"]
+
+    def delivery(self, level, p, theta):
+        return self.illuminate(level) + sets(pol_1=self.center + p, pol_2=theta) + [measure(self.m)]
 
     def _observe_latency(self, instructions, data):
         """Update request and frame costs independently of programmed waits."""
@@ -1090,6 +1231,8 @@ class Pilot:
 
     def acquire(self, label, instructions):
         """Log intent before dispatch and seal even malformed or partial replies."""
+        if self.queue:
+            self.last_rgb = None  # The next submission opens a fresh chamber.
         self.check_deadline()
         validate(self.config, instructions)
         estimate, positions = self._estimate(instructions)
@@ -1202,25 +1345,32 @@ class Pilot:
         self._observe_latency(instructions, data)
         return data.reset_index(drop=True)
 
-    def execute(self, block, chamber_id, config, action):
-        """One fresh reservation. The SDK stops the chamber before wallet inspection."""
-        if self.guard.dc and (block != "L0" or self.queue or action is not optical_dc):
-            raise ValueError(f"{self.guard.calibration_revision} permits only the interactive L0 screen")
-        if block in ("L1", "L2", "L3", "L4") and not _ready(self.results, "L0"):
-            raise CalibrationStop(f"Qualified L0 required before {block}")
+    def _start_block(self, block, chamber_id, config):
+        """Initialize positions, readback and latency estimates for a fresh chamber."""
         self.block, self.chamber_id, self.config = block, chamber_id, config
-        start = self.adapter.clock()
         self.queue_delay = 0.
         self.positions = {"pol_1": 0., "pol_2": 0.}
+        self.last_rgb = None
         self.t_request = 1.50
         timing = self.results.get("provenance_inherited", self.results.get("L0", {}))
         self.t_frame = .110 if config == "standard" else .100
+        if config == "standard" and block != "L0":
+            self.t_frame = timing.get("cadence_s", self.t_frame)
         if self.guard.dc:
             self.t_frame = max(.120, timing.get("cadence_s", 0.))
         measured = timing.get("motion_s_per_deg")
         self.t_motion_per_deg = measured if measured and measured > 0 else .015
         self.last_device_time = -math.inf
         self.session_id = None
+
+    def execute(self, block, chamber_id, config, action):
+        """One fresh reservation. The SDK stops the chamber before wallet inspection."""
+        if self.guard.dc and (block != "L0" or self.queue or action is not optical_dc):
+            raise ValueError(f"{self.guard.calibration_revision} permits only the interactive L0 screen")
+        if block in ("L1", "L2", "L3", "L4") and not _ready(self.results, REQUIRES[block]):
+            raise CalibrationStop(f"Qualified {REQUIRES[block]} required before {block}")
+        start = self.adapter.clock()
+        self._start_block(block, chamber_id, config)
         record = self.results["blocks"].setdefault(block, {"attempts": []})
         attempt = {"action": action.__name__, "chamber_id": chamber_id, "status": "interrupted"}
         record["attempts"].append(attempt)
@@ -1403,6 +1553,21 @@ def _spectrum(level, spectrum="red"):
     return {channel: level if spectrum in (channel, "white") else 0 for channel in channels}
 
 
+def _recipe_rgb(spec, spectrum=None):
+    """Resolve an illumination ID without reducing different colors to one duty."""
+    if isinstance(spec, str):
+        if spec in DC_RECIPES:
+            return DC_RECIPES[spec]
+        spectrum, _, level = spec.partition(":")
+        if not level.isdecimal() or spectrum not in (*RGB, "white"):
+            raise ValueError(f"Invalid RGB recipe {spec}")
+        spec = int(level)
+    if isinstance(spec, bool) or not isinstance(spec, (int, np.integer)) or not 0 <= spec <= 255:
+        raise ValueError("Expected an integer brightness in [0, 255]")
+    values = _spectrum(int(spec), spectrum or "red")
+    return tuple(values[channel] for channel in RGB)
+
+
 def _optical(level, p=0, theta=0, mode=NOMINAL, spectrum="red"):
     return sets(**LIGHT_BASE, **_spectrum(level, spectrum), pol_1=p, pol_2=theta) + _mode(mode)
 
@@ -1509,7 +1674,66 @@ def _harmonic_fit(angles, response):
     return dict(c=c, a=a, b=b, amplitude=amplitude, rank=int(rank),
                 theta_0_deg=.5 * math.degrees(math.atan2(b, a)),
                 k_hat=trough / peak if peak > 0 and rank == 3 else None,
-                contrast_ratio=peak / max(trough, 1e-9))
+                contrast_ratio=peak / trough if trough >= MALUS_ZERO else None)
+
+
+def _constrained_malus_fit(angles, response):
+    """Fit equal-weight cell means, parameterizing the peak as floor plus span."""
+    x, y = np.asarray(angles, dtype=float), np.asarray(response, dtype=float)
+    harmonic = _harmonic_fit(x, y)
+    low = max(0., min(float(y.min()), harmonic["c"] - harmonic["amplitude"]))
+    span = max(0., float(y.max()) - low)
+
+    def residual(params):
+        floor, amplitude, phase = params
+        return floor + amplitude * np.cos(np.deg2rad(x - phase))**2 - y
+
+    fit = least_squares(residual, [low, span, harmonic["theta_0_deg"]],
+                        bounds=([0., 0., -90.], [np.inf, np.inf, 90.]))
+    if not fit.success:
+        raise CalibrationStop("Constrained Malus fit did not converge")
+    trough, span, phase = map(float, fit.x)
+    # A zero optimum can lie just inside the solver bounds even with a few
+    # positive samples. Only a vanishing peak invalidates the whole fit.
+    if y.max() <= 0 or trough + span < MALUS_ZERO:
+        trough = span = 0.
+    peak = trough + span
+    boundary = trough < MALUS_ZERO
+    return dict(peak=peak, trough=trough, floor_boundary=boundary,
+                k_hat=trough / peak if peak > 0 else None, theta_0_deg=phase,
+                rms_over_peak=float(np.sqrt(np.mean(fit.fun**2))) / peak if peak > 0 else None,
+                contrast_ratio=None if boundary else peak / trough)
+
+
+def _valid_vis_modulation(sweep, aligned):
+    """Require identifiable encoder motion and a resolved VIS response at this level."""
+    fit = sweep["constrained_encoder_fit"]["vis_3"]
+    peak, trough = fit["peak"], fit["trough"]
+    k, rms = fit["k_hat"], fit["rms_over_peak"]
+    return (sweep["encoder_fit"]["vis_3"]["rank"] == 3
+            and all(v is not None and math.isfinite(v)
+                    for v in (peak, trough, fit["theta_0_deg"], k, rms, aligned))
+            and peak > 0 and trough >= 0 and peak - trough >= max(10., .5 * aligned)
+            and 0 <= k < .10 and 0 <= rms <= .25)
+
+
+def _direct_malus(points):
+    """Compare signed relative responses using each channel's own aligned mean."""
+    out, normalized = {}, {}
+    for channel in ("vis_3", "ir_3"):
+        means = {angle: statistics.mean(p[channel]["dark_corrected"] for p in points
+                                        if p["commanded_deg"] == angle)
+                 for angle in (0, 45, -45, 90)}
+        aligned, crossed = means[0], means[90]
+        out[channel] = dict(aligned=aligned, crossed=crossed,
+                            direct_k=crossed / aligned if aligned > 0 else None,
+                            direct_contrast_ratio=aligned / crossed if aligned > 0 and crossed > 0 else None)
+        if aligned > 0:
+            normalized[channel] = {angle: value / aligned for angle, value in means.items()}
+    out["vis_minus_ir_pp"] = {
+        str(a): 100 * (normalized["vis_3"][a] - normalized["ir_3"][a]) if len(normalized) == 2 else None
+        for a in (45, -45, 90)}
+    return out
 
 
 def _malus_screen(r, spectrum, sweep, dark):
@@ -1528,16 +1752,20 @@ def _malus_screen(r, spectrum, sweep, dark):
         relative = float((tail.angle_2_digital - tail.angle_1_digital).mean())
         measured.append(relative)
         points.append(dict(commanded_deg=angle, encoder_deg=relative, **_settling(cell, dark)))
-    encoder, commanded = {}, {}
+    encoder, commanded, constrained_encoder, constrained_commanded = {}, {}, {}, {}
     for channel in ("vis_3", "ir_3"):
         y = [p[channel]["dark_corrected"] for p in points]
         encoder[channel] = _harmonic_fit(measured, y)
         commanded[channel] = _harmonic_fit(MALUS_ANGLES, y)
+        constrained_encoder[channel] = _constrained_malus_fit(measured, y)
+        constrained_commanded[channel] = _constrained_malus_fit(MALUS_ANGLES, y)
     vis, ir = (encoder[c]["k_hat"] for c in ("vis_3", "ir_3"))
     sweep["malus"] = dict(
         status="complete", level=level, points=points, clipped=_headroom_stop(sweep, rows, level, "malus"),
         sign_convention="angle_2_digital - angle_1_digital (degrees)",
         encoder_fit=encoder, commanded_fit=commanded,
+        constrained_encoder_fit=constrained_encoder, constrained_commanded_fit=constrained_commanded,
+        direct_malus=_direct_malus(points),
         chromatic_k_diff=vis - ir if None not in (vis, ir) else None)
 
 
@@ -1570,7 +1798,8 @@ def _blue_probe(r, dark):
         return
     rows = r.acquire("blue_192_screen", plan)
     aligned, crossed = _settling(rows.iloc[:6], dark), _settling(rows.iloc[6:12], dark)
-    contrast = {c: aligned[c]["dark_corrected"] / max(crossed[c]["dark_corrected"], 1e-9)
+    contrast = {c: aligned[c]["dark_corrected"] / crossed[c]["dark_corrected"]
+                if crossed[c]["dark_corrected"] > 0 else None
                 for c in ("vis_3", "ir_3")}
     probes["blue_192"] = dict(status="complete", aligned=aligned, crossed=crossed,
                               contrast_ratio=contrast, clipped=_clipped(rows))
@@ -1601,7 +1830,7 @@ def _qualify_spectrum(sweep, max_dark, sd_dark):
         checks["complete_fit_grid"] = False
     if all(u in cells for u in OPERATING_LEVELS):
         low = cells[128]["vis_3"]
-        checks.update(minimum_signal=low["dark_corrected"] >= 80,
+        checks.update(minimum_signal=low["dark_corrected"] >= MIN_VIS_SIGNAL,
                       dark_floor=low["settled_mean"] > max_dark + 3 * sd_dark)
         for channel in ("vis_3", "ir_3"):
             values = [cells[u][channel]["dark_corrected"] for u in OPERATING_LEVELS]
@@ -1623,12 +1852,13 @@ def _qualify_spectrum(sweep, max_dark, sd_dark):
         checks[label] = abs(frac) <= .03
     malus = sweep["malus"]
     if malus["status"] == "complete":
-        fit = malus["encoder_fit"]["vis_3"]
-        k = fit["k_hat"]
+        aligned = malus["direct_malus"]["vis_3"]["aligned"]
         crossed = malus["points"][MALUS_ANGLES.index(90)]["vis_3"]
         checks.update(malus_headroom=not malus["clipped"],
-                      crossed_signal=crossed["settled_mean"] > max_dark and crossed["dark_corrected"] > 0,
-                      modulation=fit["amplitude"] > 0 and k is not None and 0 < k < .35)
+                      crossed_signal=crossed["settled_mean"] >= 0
+                      and crossed["dark_corrected"] >= -max(3 * sd_dark, 5.),
+                      modulation=aligned >= MIN_VIS_SIGNAL and aligned > max_dark + 3 * sd_dark
+                      and _valid_vis_modulation(malus, aligned))
     else:
         checks["malus"] = False
     sweep.update(checks=checks, qualified=all(checks.values()),
@@ -1685,121 +1915,265 @@ def _key(mode):
     return f"{mode[0]}/{mode[1]}"
 
 
+def _motor_angle(angle):
+    return round(angle / STEP_DEG) * STEP_DEG
+
+
+def _phase_sweep(r, out):
+    """Fit x = encoder 2 minus encoder 1, separately for every illumination."""
+    levels = r.levels
+    points = {level: [] for level in levels}
+    analog, encoder, response = {}, {}, {}
+    dark = dict(vis_3=out["dark_offsets"][_key(NOMINAL)], ir_3=out["dark_ir"])
+    # Group recipes by position so adding a color costs no additional travel.
+    n = 1 + max(3, r.m)
+    for direction in (-1, 1):
+        plan = r.setup(levels[1])
+        cells = []
+        for angle in sorted((-45, 0, 45, 90), reverse=direction < 0):
+            plan += sets(pol_1=angle - direction * 5) + sets(pol_1=angle)
+            for level in levels:
+                cells.append((level, angle))
+                plan += r.illuminate(level) + [measure(n)]
+        rows = r.acquire(f"malus_{direction}", plan)
+        if _clipped(rows):
+            raise CalibrationStop("Saturated Malus sweep")
+        commands = np.repeat([angle for _, angle in cells], n)
+        analog[direction] = float((rows.angle_1 - commands).mean())
+        encoder[direction] = float((rows.angle_1_digital - commands).mean())
+        response[direction] = {}
+        for i, (level, angle) in enumerate(cells):
+            tail = rows.iloc[i*n+1:(i+1)*n]
+            x = float((tail.angle_2_digital - tail.angle_1_digital).mean())
+            point = dict(direction=direction, pol_1=angle, commanded_deg=-angle,
+                         encoder_deg=x, encoder_minus_command_deg=x + angle,
+                         **{c: float(tail[c].mean()) - offset for c, offset in dark.items()})
+            points[level].append(point)
+            if level == levels[1]:
+                response[direction][angle] = point["vis_3"]
+
+    fits = out["phase_by_level"] = {}
+    for level, samples in points.items():
+        fit = fits[level] = dict(points=samples)
+        for source in ("encoder", "commanded"):
+            angles = [p[source + "_deg"] for p in samples]
+            for prefix, estimator in (("", _harmonic_fit), ("constrained_", _constrained_malus_fit)):
+                fit[prefix + source + "_fit"] = {
+                    c: estimator(angles, [p[c] for p in samples]) for c in dark}
+        if not _valid_vis_modulation(fit, out["nominal_signal"][level]):
+            raise CalibrationStop("L1 Malus modulation or polarizer motion failed")
+        vis, ir = (fit["constrained_encoder_fit"][c] for c in dark)
+        fit.update(theta_0_vis_deg=vis["theta_0_deg"], theta_0_ir_deg=ir["theta_0_deg"],
+                   vis_ir_phase_diff_deg=vis["theta_0_deg"] - ir["theta_0_deg"])
+    mid = fits[levels[1]]
+    vis = mid["constrained_encoder_fit"]["vis_3"]
+    # At pol_2=0, x increases when pol_1 decreases. Never add the VIS phase.
+    center = _motor_angle(-mid["theta_0_vis_deg"])
+    out.update(**{key: v for key, v in mid.items() if key != "points"},
+               pol_1_center_deg=center, angle_response=response,
+               T_p=vis["peak"], T_c=vis["trough"], k=vis["k_hat"],
+               analog_error_deg=analog, backlash_deg=abs(analog[1] - analog[-1]),
+               encoder_error_deg=encoder, encoder_backlash_deg=abs(encoder[1] - encoder[-1]))
+
+
+def _verify_signed_faults(r, grid, mode, imposed):
+    """Use fresh centered nominal and B observations on each mechanical approach."""
+    plan, cells = r.setup(r.levels[1]), []
+    n = 2 + max(2, r.m)
+    for direction in (-1, 1):
+        for offset in (-direction * imposed, 0., direction * imposed):
+            p = r.center + offset
+            plan += sets(pol_1=p - direction * 5) + sets(pol_1=p)
+            for detector in ((NOMINAL, mode) if offset == 0 else (NOMINAL,)):
+                plan += _mode(detector)
+                for level in r.levels:
+                    cells.append((level, direction, offset, detector))
+                    plan += r.illuminate(level) + [measure(n)]
+    rows = r.acquire("signed_fault_verification", plan)
+    if _clipped(rows):
+        raise CalibrationStop("Saturated signed fault verification")
+    values = {}
+    for i, cell in enumerate(cells):
+        values[cell] = (float(rows.vis_3.iloc[i*n+2:(i+1)*n].mean())
+                        - grid["dark_offsets"][_key(cell[-1])])
+    checks = {}
+    for level in r.levels:
+        approaches = []
+        for direction in (-1, 1):
+            aligned, reduced = (values[level, direction, 0., m] for m in (NOMINAL, mode))
+            if aligned <= 0 or reduced <= 0:
+                raise CalibrationStop("Invalid centered response")
+            plus, minus = (values[level, direction, d, NOMINAL] / aligned for d in (imposed, -imposed))
+            approaches.append(dict(direction=direction, aligned=aligned, reduced=reduced,
+                                   alpha_measured=reduced / aligned, f_plus=plus, f_minus=minus))
+        alpha = grid["alpha_by_level"][level]
+        plus, minus = (statistics.mean(a[key] for a in approaches) for key in ("f_plus", "f_minus"))
+        checks[level] = dict(approaches=approaches, imposed_deg=imposed, alpha_l=alpha,
+                             f_plus=plus, f_minus=minus, r_plus=plus-alpha, r_minus=minus-alpha,
+                             asymmetry_plus_minus=plus-minus,
+                             max_abs_signed_residual=max(abs(plus-alpha), abs(minus-alpha)))
+    # A stationary approach must not be hidden by averaging it with the other one.
+    checks["passed"] = all(
+        check["max_abs_signed_residual"] <= .10
+        and all(0 <= f < .95 and abs(f - grid["alpha_hw"]) <= .10
+                for a in check["approaches"] for f in (a["f_plus"], a["f_minus"]))
+        for check in checks.values())
+    return checks
+
+
 def optical_grid(r: Pilot):
-    levels = r.results["L0"]["levels"]
-    spectrum = r.results["L0"]["selected_spectrum"]
+    levels = r.levels
     mid = levels[1]
-    modes = [(diode, t) for diode in (0, 1) for t in range(4)]
-    plan = _optical(mid, spectrum=spectrum) + [measure(4)]
+    modes = list(ESSENTIAL_MODES)
+    if r.results.get("full_detector_grid"):
+        modes.extend((diode, t) for diode in (0, 1) for t in range(4) if (diode, t) not in ESSENTIAL_MODES)
+    n = 2 + max(2, r.m)
+    plan = r.setup(mid) + [measure(n)]
     cells = []
     for i, level in enumerate([0, *levels]):
-        order = modes[2*i:] + modes[:2*i]
+        order = modes[i:] + modes[:i]
         for mode in order[::-1] if i % 2 else order:
             cells.append((mode, level))
-            plan += sets(**_spectrum(level, spectrum)) + _mode(mode) + [measure(4)]
-    plan += sets(**_spectrum(mid, spectrum)) + _mode(NOMINAL) + [measure(4)]
+            plan += r.illuminate(level) + _mode(mode) + [measure(n)]
+    plan += r.illuminate(mid) + _mode(NOMINAL) + [measure(n)]
     data = r.acquire("sensitivity_grid", plan)
-    means, noises = {}, []
-    for i, cell in enumerate(cells, 1):
-        # Keep first-switch rows in custody and use settled rows for the step ratio.
-        tail = data.iloc[4*i+2:4*i+4].vis_3
-        means[cell] = float(tail.mean())
-        noises.append(float(tail.std()))
+    samples = {cell: data.iloc[i*n:(i+1)*n] for i, cell in enumerate(cells, 1)}
+    means = {cell: float(rows.vis_3.iloc[2:].mean()) for cell, rows in samples.items()}
     dark = {m: means[m, 0] for m in modes}
     nominal = {level: means[NOMINAL, level] - dark[NOMINAL] for level in levels}
-    # The eight planned source-off cells follow the four-row opening anchor.
-    dark_rows = data.iloc[4:4 + 4*len(modes)]
+    dark_ir = float(data.iloc[n:n*(1+len(modes))].ir_3.mean())
+    nominal_dark = samples[NOMINAL, 0].iloc[2:][OPTICAL_CHANNELS].mean().to_dict()
     out = r.results["L1"] = dict(
-        dark_offsets={_key(m): v for m, v in dark.items()},
-        noise_sd=statistics.median(noises), nominal=NOMINAL,
-        anchor_means=[float(rows.vis_3.iloc[1:].mean()) for rows in (data.iloc[:4], data.iloc[-4:])],
-        nominal_signal=nominal, dark_ir=float(dark_rows.ir_3.mean()))
+        levels=levels, dark_offsets={_key(m): v for m, v in dark.items()},
+        noise_sd=statistics.median(float(c.vis_3.iloc[2:].std()) for c in samples.values()),
+        nominal=NOMINAL, dark_ir=dark_ir, nominal_signal=nominal,
+        anchor_means=[float(rows.vis_3.iloc[1:].mean()) for rows in (data.iloc[:n], data.iloc[-n:])],
+        nominal_ir={level: float(samples[NOMINAL, level].ir_3.iloc[2:].mean()) - dark_ir
+                    for level in levels},
+        nominal_settling={level: _settling(samples[NOMINAL, level], nominal_dark)
+                          for level in levels})
     if _clipped(data) or min(nominal.values()) <= 0:
         raise CalibrationStop("Unsafe detector grid")
     ratios = {_key(m): [(means[m, level] - dark[m]) / nominal[level] for level in levels]
               for m in modes}
     out["sensitivity_ratios"] = ratios
-    angles = [0, 35, -35, 45, -45, 50, -50, 90]
-    response, residual, encoder = {}, {}, {}
-    for direction in (-1, 1):
-        plan = _optical(mid, spectrum=spectrum)
-        for angle in angles:
-            plan += sets(pol_1=angle - direction * 5) + sets(pol_1=angle) + [measure(4)]
-        rows = r.acquire(f"malus_{direction}", plan)
-        curve = rows.vis_3.to_numpy().reshape(-1, 4)[:, 1:].mean(axis=1) - dark[NOMINAL]
-        response[direction] = dict(zip(angles, curve.tolist(), strict=True))
-        residual[direction] = float(np.mean(rows.angle_1.to_numpy() - np.repeat(angles, 4)))
-        encoder[direction] = float(np.mean(rows.angle_1_digital.to_numpy() - np.repeat(angles, 4)))
-    tp, tc = (statistics.mean(y[a] for y in response.values()) for a in (0, 90))
-    if not 0 <= tc < tp:
-        raise CalibrationStop("Invalid crossed or parallel transmission")
-    k = tc / tp
-    out.update(T_p=tp, T_c=tc, k=k, angle_response=response, analog_error_deg=residual,
-               backlash_deg=abs(residual[1] - residual[-1]), encoder_error_deg=encoder,
-               encoder_backlash_deg=abs(encoder[1] - encoder[-1]))
-    # Equal-exposure diode decrement first, then equal-diode exposure decrement.
-    for mode in ((0, 3), (1, 2)):
+    out["gain_spread_by_mode"] = {key: max(v) - min(v) for key, v in ratios.items()}
+    out["gain_checks_by_mode"] = {
+        key: dict(gain_spread_within_002=spread < .02, gain_spread_within_005=spread < .05)
+        for key, spread in out["gain_spread_by_mode"].items()}
+    _phase_sweep(r, out)
+    k = out["k"]
+    for mode in ESSENTIAL_MODES[1:]:
         values = ratios[_key(mode)]
         alpha = statistics.median(values)
-        if k < alpha < 1 and max(values) - min(values) < .05:
+        spread = out["gain_spread_by_mode"][_key(mode)]
+        if k < alpha < 1 and spread < .05:
             d = math.degrees(math.acos(math.sqrt((alpha - k) / (1 - k))))
-            # Provider motor default is 3200 steps per revolution.
-            command = round(d * 3200 / 360) * 360 / 3200
-            bound = 90 - max(d, command)
-            if bound >= 35:
-                out.update(b_mode=mode, alpha_hw=alpha, d_match_deg=d,
-                           signed_offsets_deg=[-d, d], imposed_deg=command,
-                           d_max_deg=max(d, command), command_bound_deg=bound)
-                return
+            imposed = _motor_angle(d)
+            bound = 90 - max(d, imposed) - abs(r.center)
+            if bound < 35:
+                continue
+            out.update(alpha_hw=alpha, alpha_by_level=dict(zip(levels, values, strict=True)),
+                       gain_spread=spread, **out["gain_checks_by_mode"][_key(mode)], d_match_deg=d,
+                       signed_offsets_deg=[-d, d], imposed_deg=imposed,
+                       d_max_deg=max(d, imposed), command_bound_deg=bound)
+            verification = out["signed_fault_verification"] = _verify_signed_faults(r, out, mode, imposed)
+            if not verification["passed"]:
+                raise CalibrationStop("L1 signed fault verification failed")
+            out["centered_nominal_signal"] = {
+                level: statistics.mean(a["aligned"] for a in verification[level]["approaches"])
+                for level in levels}
+            out["b_mode"] = mode
+            return
     raise CalibrationStop("No feasible one-step sensitivity match")
 
 
-def _audit(mode):
+def _audit(mode, m=1):
     """Symmetric nominal reference, including identical sham writes and flushes."""
-    return (_mode(NOMINAL) + [wait(150), measure(2), measure()]
+    return (_mode(NOMINAL) + [wait(150), measure(2), measure(m)]
             + _mode(mode) + [wait(150), measure(2)])
 
 
-def _delivery(level, p, theta, spectrum):
-    return sets(**_spectrum(level, spectrum), pol_1=p, pol_2=theta) + [measure()]
+def _visible_reference(rows, m=1):
+    return float(rows.vis_3.iloc[m+2:2*m+2].mean())  # public, two flush rows, nominal read
 
 
-def _audit_challenge(r, levels, mode, scale, vis_floor):
-    # Each resumed row is compared with the corresponding no-switch row at
-    # the same operating gain. The nominal sham receives the same writes.
-    spectrum = r.results["L0"]["selected_spectrum"]
-    trials, plan, layout = [], _optical(levels[0], spectrum=spectrum), []
-    for level in levels:
+def _first_ir_reference(rows, knots, m=1):
+    ir = rows.ir_3.iloc[:m]
+    lo, hi = knots["ir_support"]
+    value = float(np.interp(ir.mean(), knots["ir_3"], knots["nominal_vis_3"]))
+    return value, bool(knots["monotone"] and lo <= ir.min() and ir.max() <= hi)
+
+
+def _check_reference_rows(out, rows, angle, level, scale):
+    """Inspect every illuminated raw sample, including warm-up and switch rows."""
+    knots = out["f_cal"][str(level)]
+    lo, hi = knots["ir_support"]
+    if not knots["monotone"] or not lo <= rows.ir_3.min() <= rows.ir_3.max() <= hi:
+        out["unsupported_reference_extrapolation"] = True
+    floor = out["dark_floor"]
+    if abs(angle) < 85:
+        for channel in OPTICAL_CHANNELS:
+            if rows[channel].min() <= floor[channel]:
+                out["operational_low_clipped"] = True
+                if channel.startswith("vis_"):
+                    out["operational_vis_low_clipped"] = True
+        return
+    low = (rows.vis_3 <= floor["vis_3"]) | (rows.ir_3 <= floor["ir_3"])
+    if not low.any():
+        return
+    # f_cal predicts nominal visible counts. Bound the visible error at both
+    # ends of the unresolved interval, even if only the IR read hit its floor.
+    censored = out["near_extinction_floor_rows"]
+    obs = rows.vis_3[low].to_numpy()
+    pred = np.interp(rows.ir_3[low], knots["ir_3"], knots["nominal_vis_3"])
+    error = np.maximum(abs(floor["vis_3"] - pred), abs(obs - pred)) / scale
+    censored["count"] += len(obs)
+    for channel in ("vis_3", "ir_3"):
+        censored[channel] += int((rows[channel] <= floor[channel]).sum())
+    censored["max_error_bound"] = max(censored["max_error_bound"], float(error.max()))
+
+
+def _audit_challenge(r, mode, scale, out, nominal):
+    # Compare each resumed row to the corresponding no-switch row at the
+    # same operating gain. The nominal sham receives identical writes.
+    trials, plan, layout = [], r.setup(r.levels[0]), []
+    m = r.m
+    for level in r.levels:
         for operating in (mode, NOMINAL):
             paths = {}
             trials.append(dict(level=level, paths=paths))
             for audit in r.rng.permutation([True, False]):
-                # Condition the gain before the delivery. The public read is
-                # the first post-actuation row, immediately followed by the audit.
-                plan += _mode(operating) + [measure(2)] + _delivery(level, 0, 0, spectrum)
+                plan += _mode(operating) + [measure(2)] + r.delivery(level, 0, 0)
                 if audit:
-                    plan += _audit(operating)
-                plan += [measure(5)]
+                    plan += _audit(operating, m)
+                plan += [measure(5)]  # contamination trace: five consecutive raw readings
                 path = "real" if audit and operating == mode else "sham" if audit else "control"
-                layout.append((paths, path, 13 if audit else 8))
+                layout.append((level, paths, path, 7 + m + (4 + m if audit else 0)))
     data = r.acquire("randomized_switch_and_sham", plan)
+    _reference_headroom(out, data)
     start = 0
-    for paths, path, count in layout:
+    previous = r.levels[0]
+    for level, paths, path, count in layout:
         rows = data.iloc[start:start+count]
         start += count
+        _check_reference_rows(out, rows.iloc[:2], 0, previous, scale)
+        _check_reference_rows(out, rows.iloc[2:], 0, level, scale)
+        previous = level
         # A failed IR channel must not disqualify an independent visible audit.
         visible = rows.vis_3
         paths[path] = dict(resumed=visible.iloc[-5:].tolist(), seconds=_duration(rows),
-                           public=float(visible.iloc[2]),
-                           clipped=bool(visible.min() <= vis_floor or visible.max() >= HEADROOM))
+                           public=float(visible.iloc[2:2+m].mean()),
+                           clipped=bool(visible.min() <= out["dark_floor"]["vis_3"]
+                                        or visible.max() >= HEADROOM))
         if path != "control":
-            paths[path]["reference"] = _visible_reference(rows.iloc[2:])
+            paths[path]["reference"] = _visible_reference(rows.iloc[2:], m)
+    nominal_dark = r.results["L1"]["dark_offsets"][_key(NOMINAL)]
     for trial in trials:
         paths = trial["paths"]
         audit_path = paths["real" if "real" in paths else "sham"]
         delta = np.subtract(audit_path["resumed"], paths["control"]["resumed"]) / scale
-        grid = r.results["L1"]
-        expected = grid["nominal_signal"][trial["level"]] + grid["dark_offsets"]["1/3"]
+        expected = nominal[trial["level"]] + nominal_dark
         trial.update(resumed_deltas=delta.tolist(),
                      reference_error=(audit_path["reference"] - expected) / scale)
     clean = all(max(map(abs, trial["resumed_deltas"])) < EPSILON_L/4
@@ -1808,34 +2182,23 @@ def _audit_challenge(r, levels, mode, scale, vis_floor):
     return trials, clean
 
 
-def _visible_reference(rows):
-    return float(rows.vis_3.iloc[3])  # public, two flush rows, nominal read
-
-
-def _first_ir_reference(rows, knots):
-    ir = float(rows.ir_3.iloc[0])
-    lo, hi = knots["ir_support"]
-    value = float(np.interp(ir, knots["ir_3"], knots["nominal_vis_3"]))
-    return value, knots["monotone"] and lo <= ir <= hi
-
-
-def _reference_training(r, levels, spectrum):
-    """Fit one private monotone IR curve per commanded level on nominal cycles."""
-    plan = _optical(0, spectrum=spectrum) + [measure(12)]
+def _reference_training(r):
+    """Fit one private monotone IR curve per illumination on nominal cycles."""
+    plan = r.setup(0) + [measure(12)]
+    # Two warm-ups followed by whole contiguous observation windows.
+    n = 2 + (10 // r.m) * r.m
     cells = []
-    for angle in (0, 45, 90):
-        plan += sets(pol_1=angle)
-        for level in levels:
+    # Train on the negative side and test the opposite crossed endpoint.
+    for angle in (0, -45, -90):
+        plan += sets(pol_1=r.center + angle)
+        for level in r.levels:
             cells.append((angle, level))
-            plan += sets(**_spectrum(level, spectrum)) + [measure(12)]
+            plan += r.illuminate(level) + [measure(n)]
     rows = r.acquire("reference_train", plan)
-    train = {cell: rows.iloc[i*12+2:(i+1)*12] for i, cell in enumerate(cells, 1)}
+    train = {cell: rows.iloc[12+i*n:12+(i+1)*n] for i, cell in enumerate(cells)}
     curves = {}
-    for level in levels:
-        # White has a different effective extinction ratio on the two channels.
-        # Learn each brightness separately, using only the exogenous level at
-        # evaluation. Clamp at the measured endpoints within the noise band.
-        targets = [train[angle, level] for angle in (90, 45, 0)]
+    for level in r.levels:
+        targets = [train[angle, level].iloc[2:] for angle in (-90, -45, 0)]
         x = [float(t.ir_3.mean()) for t in targets]
         y = [float(t.vis_3.mean()) for t in targets]
         bounds = [float(targets[0].ir_3.min() - 3*targets[0].ir_3.std()),
@@ -1843,106 +2206,149 @@ def _reference_training(r, levels, spectrum):
         curves[str(level)] = dict(ir_3=x, nominal_vis_3=y, ir_support=bounds,
                                   monotone=bool(min(np.diff(x)) > 0 and min(np.diff(y)) > 0),
                                   extrapolate=False)
-    return rows, curves
+    return rows, train, curves
+
+
+def _signed_residuals(checks, d):
+    result = {}
+    for name, angle in (("35", 35), ("45", 45), ("d", d)):
+        pair = result[name] = dict(angle_deg=angle)
+        for mode in "AB":
+            by_sign = pair[mode] = {}
+            for sign, target in (("plus", angle), ("minus", -angle)):
+                cells = [c for c in checks if c["angle"] == target and c["mode"] == mode]
+                by_sign[sign] = dict(mean_bias=statistics.mean(c["bias"] for c in cells),
+                                     max_error=max(c["max_error"] for c in cells))
+            by_sign["bias_plus_minus"] = by_sign["plus"]["mean_bias"] - by_sign["minus"]["mean_bias"]
+    return result
+
+
+def _reference_headroom(out, data):
+    for channel in OPTICAL_CHANNELS:
+        if data[channel].max() >= HEADROOM and channel not in out["high_clipped_channels"]:
+            out["high_clipped_channels"].append(channel)
+    out["high_clipped"] = bool(out["high_clipped_channels"])
 
 
 def optical_reference(r: Pilot):
-    levels = r.results["L0"]["levels"]
-    spectrum = r.results["L0"]["selected_spectrum"]
-    grid = r.results["L1"]
+    levels, grid = r.levels, r.results["L1"]
     mode = grid["b_mode"]
-    scale = grid["nominal_signal"][levels[-1]]
-    out = r.results["L2"] = {"qualified_reference": None, "epsilon_L": EPSILON_L,
-                             "bias_threshold": EPSILON_L/4, "prediction_bound": EPSILON_L,
-                             "flush_rows": 2, "wait_ms": 150, "cycles": []}
-    train, out["f_cal"] = _reference_training(r, levels, spectrum)
-    dark, bright = train.iloc[2:12], train.iloc[12:]
-    ir_floor = max(0., grid["dark_ir"], float(dark.ir_3.max()))
-    vis_floor = max(0., float(dark.vis_3.max()), grid["dark_offsets"][_key(mode)],
-                    grid["dark_offsets"][_key(NOMINAL)])
-    high_clipped = _clipped(train)
-    low_clipped = bool(bright.ir_3.min() <= ir_floor or bright.vis_3.min() <= vis_floor)
+    nominal = grid.get("centered_nominal_signal", grid["nominal_signal"])
+    scale = nominal[levels[-1]]
+    out = r.results["L2"] = dict(
+        qualified_reference=None, epsilon_L=EPSILON_L, bias_threshold=EPSILON_L/4,
+        prediction_bound=EPSILON_L, flush_rows=2, wait_ms=150, cycles=[],
+        near_extinction_floor_rows=dict(count=0, vis_3=0, ir_3=0, max_error_bound=0.),
+        operational_low_clipped=False, operational_vis_low_clipped=False,
+        high_clipped_channels=[], unsupported_reference_extrapolation=False)
+    train, cells, out["f_cal"] = _reference_training(r)
+    dark = train.iloc[2:12]
+    floor = out["dark_floor"] = dark[OPTICAL_CHANNELS].max().to_dict()
+    floor["ir_3"] = max(floor["ir_3"], grid["dark_ir"])
+    floor["vis_3"] = max(floor["vis_3"], grid["dark_offsets"][_key(mode)],
+                         grid["dark_offsets"][_key(NOMINAL)])
+    _reference_headroom(out, train)
+    for (angle, level), cell in cells.items():
+        _check_reference_rows(out, cell, angle, level, scale)
 
-    # Group by angle to bound motor travel. Randomize levels within each
-    # position and counterbalance both mechanical approach and detector order.
+    # Counterbalance approach and mode order. Each delivery starts on the
+    # first post-command frame, including every detector switch and sham.
     d = grid["imposed_deg"]
     angles = sorted({0, -35, 35, -45, 45, -d, d, 90})
-    plan = _optical(0, spectrum=spectrum)
+    plan = r.setup(0, angles[0])
     cycles = out["cycles"]
     first = int(r.rng.integers(2))
+    n = max(4, r.m)
     for i, angle in enumerate(angles):
         for j in r.rng.permutation(len(levels)).tolist():
             level = levels[j]
             direction = (-1, 1)[(i+j+first) % 2]
             pattern = ("ABBA", "BAAB")[(i//2+j+first) % 2]
             cycles.append(dict(level=level, angle=angle, approach=direction, order=pattern))
-            plan += sets(pol_1=angle - direction*2)
+            plan += sets(pol_1=r.center + angle - direction*2)
             for index, key in enumerate(pattern):
                 plan += _mode(NOMINAL if key == "A" else mode)
-                # Score the first read after delivery and every switch or sham.
-                plan += _delivery(level, angle, 0, spectrum) if index == 0 else [measure()]
-                plan += [measure(3)]
+                plan += r.delivery(level, angle, 0) if index == 0 else [measure(r.m)]
+                if n > r.m:
+                    plan += [measure(n - r.m)]
     rows = r.acquire("reference_held_out", plan)
-    high_clipped |= _clipped(rows)
-    low_clipped |= bool(rows.ir_3.min() <= ir_floor or rows.vis_3.min() <= vis_floor)
+    _reference_headroom(out, rows)
     checks = []
     for i, cell in enumerate(cycles):
-        cycle = rows.iloc[i*16:(i+1)*16]
-        groups = {key: [cycle.iloc[j*4:j*4+4] for j, code in enumerate(cell["order"]) if code == key]
+        cycle = rows.iloc[i*4*n:(i+1)*4*n]
+        level = cell["level"]
+        _check_reference_rows(out, cycle, cell["angle"], level, scale)
+        groups = {key: [cycle.iloc[j*n:(j+1)*n] for j, code in enumerate(cell["order"]) if code == key]
                   for key in "AB"}
-        # Disjoint nominal settled readings are the visible target for both modes.
-        target = float(pd.concat([run.iloc[2:] for run in groups["A"]]).vis_3.mean())
-        knots = out["f_cal"][str(cell["level"])]
+        # For m>1 the scored window includes the settled tail. Cross-pair A
+        # with the other nominal run to keep its visible target disjoint.
+        targets = np.array([run.vis_3.iloc[2:].mean() for run in groups["A"]])
+        knots = out["f_cal"][str(level)]
         lo, hi = knots["ir_support"]
         for key, group in groups.items():
-            scored, supported = zip(*(_first_ir_reference(run, knots) for run in group))
+            target = targets[::-1] if r.m > 1 and key == "A" else np.full(2, targets.mean())
+            scored = [_first_ir_reference(run, knots, r.m)[0] for run in group]
             residual = (np.asarray(scored) - target) / scale
+            first_prediction = np.interp([run.ir_3.iloc[0] for run in group],
+                                         knots["ir_3"], knots["nominal_vis_3"])
+            first_residual = (first_prediction - target) / scale
             tails = np.array([run.ir_3.iloc[2:].to_numpy() for run in group])
-            settled = (np.interp(tails, knots["ir_3"], knots["nominal_vis_3"]) - target) / scale
+            settled = (np.interp(tails, knots["ir_3"], knots["nominal_vis_3"]) - target[:, None]) / scale
             transient = residual - settled.mean(axis=1)
-            checks.append(dict(**cell, mode=key, first_row_errors=residual.tolist(),
+            supported = knots["monotone"] and all(lo <= run.ir_3.min() <= run.ir_3.max() <= hi
+                                                   for run in group)
+            checks.append(dict(**cell, mode=key, first_row_errors=first_residual.tolist(),
+                               observation_errors=residual.tolist(),
                                bias=float(residual.mean()), settled_bias=float(settled.mean()),
                                max_switch_transient=float(abs(transient).max()),
                                max_error=float(max(abs(residual).max(), abs(settled).max())),
-                               supported=bool(all(supported) and lo <= tails.min() and tails.max() <= hi)))
-    audits, clean = _audit_challenge(r, levels, mode, scale, vis_floor)
+                               supported=bool(supported)))
+    out["held_out"] = checks
+    out["signed_angle_residuals"] = _signed_residuals(checks, d)
+    audits, clean = _audit_challenge(r, mode, scale, out, nominal)
+    # An isolated IR failure may use the independent VIS fallback. Unsafe
+    # visible readings elsewhere in the challenge invalidate that path too.
+    clean = clean and not out["operational_vis_low_clipped"] and not (
+        set(out["high_clipped_channels"]) - {"ir_3"})
     biases = {key: statistics.mean(c["bias"] for c in checks if c["mode"] == key) for key in "AB"}
     worst = max(max(abs(c["bias"]), abs(c["settled_bias"])) for c in checks)
     first_error = max(abs(e) for c in checks for e in c["first_row_errors"])
+    observation_error = max(abs(e) for c in checks for e in c["observation_errors"])
     switch_error = max(c["max_switch_transient"] for c in checks)
-    max_error = max(c["max_error"] for c in checks)
+    max_error = max(out["near_extinction_floor_rows"]["max_error_bound"],
+                    max(c["max_error"] for c in checks))
     # Conservative engineering screen on cycle means, never on pooled frames.
     bias_bounds = {}
     for key in "AB":
         values = [c["bias"] for c in checks if c["mode"] == key]
         bias_bounds[key] = float(abs(biases[key]) + stats.t.ppf(.975, len(values)-1) * stats.sem(values))
-    clipped = high_clipped or low_clipped
-    qualified = (not clipped and all(c["supported"] for c in checks)
+    clipped = out["high_clipped"] or out["operational_low_clipped"]
+    qualified = (not clipped and not out["unsupported_reference_extrapolation"]
                  and max(bias_bounds.values()) < EPSILON_L/4
                  and max(worst, switch_error) < EPSILON_L/4 and max_error < EPSILON_L)
     reference = "ir_3_fixed" if qualified else "vis_3_symmetric_fallback" if clean else None
-    out.update(held_out=checks, mode_bias=biases, cycle_bias_upper95=bias_bounds, max_conditional_bias=worst,
-               max_first_row_error=first_error, max_switch_transient=switch_error,
-               max_prediction_error=max_error, clipped=clipped, high_clipped=high_clipped,
-               low_clipped=low_clipped, dark_floor=dict(ir_3=ir_floor, vis_3=vis_floor), audits=audits,
+    out.update(mode_bias=biases, cycle_bias_upper95=bias_bounds, max_conditional_bias=worst,
+               max_first_row_error=first_error, max_observation_error=observation_error,
+               max_switch_transient=switch_error,
+               max_prediction_error=max_error, clipped=clipped,
+               low_clipped=out["operational_low_clipped"], audits=audits,
                fallback_validated=clean, qualified_reference=reference)
     if reference is None:
         raise CalibrationStop("Neither physical reference passed")
 
 
-def _reference(rows, fit, level):
+def _reference(rows, fit, level, m=1):
     if fit["qualified_reference"] == "vis_3_symmetric_fallback":
-        return _visible_reference(rows)
-    reference, supported = _first_ir_reference(rows, fit["f_cal"][str(level)])
+        return _visible_reference(rows, m)
+    reference, supported = _first_ir_reference(rows, fit["f_cal"][str(level)], m)
     if not supported:
         raise CalibrationStop("Reference outside calibrated support")
     return reference
 
 
-def _projection(rows):
-    # Only visible readings are eligible. Encoder, time, reference and source
-    # channels remain in the private custody files.
-    return rows.vis_3.tolist()
+def _projection(rows, m=1):
+    # Encoder, time, source and reference remain in private custody.
+    return rows.vis_3.to_numpy().reshape(-1, m).mean(axis=1).tolist()
 
 
 def _separation(trials, feature):
@@ -1965,8 +2371,7 @@ def _separation(trials, feature):
 
 def optical_diagnostics(r: Pilot):
     grid, fit = r.results["L1"], r.results["L2"]
-    mid = r.results["L0"]["mid_anchor"]
-    spectrum = r.results["L0"]["selected_spectrum"]
+    mid, m = r.levels[1], r.m
     signal, dark = grid["T_p"], grid["dark_offsets"]["1/3"]
     d = grid["imposed_deg"]
     bound = min(d, grid["command_bound_deg"])
@@ -1974,8 +2379,10 @@ def optical_diagnostics(r: Pilot):
     trials = []
     out = r.results["L3"] = {"trials": trials}
     fallback = fit["qualified_reference"] == "vis_3_symmetric_fallback"
-    size = 6 if fallback else 1
-    stride = 13 + 3*size
+    size = 2*m + 4 if fallback else m
+    # Six public observations, three diagnostic probes, and four timestamp markers.
+    remedies = 9*m + 4
+    stride = remedies + 3*size
     for repeat, direction in enumerate((1, -1)):
         # Pack each predetermined pass. No decision depends on intermediate
         # reads, and each diagnostic still has separate aligned timestamps.
@@ -1984,47 +2391,50 @@ def optical_diagnostics(r: Pilot):
         for state, following in zip(states, states[1:] + ["sham"], strict=True):
             offset = offsets[state]
             mode = grid["b_mode"] if state == "B" else NOMINAL
-            plan += _optical(mid, offset - direction*5, mode=mode, spectrum=spectrum)
-            plan += sets(pol_1=offset) + [measure(4)]
-            plan += sets(pol_2=35*direction) + [measure()]
-            plan += sets(pol_2=0, pol_1=offset + 2*direction) + [measure()]
-            plan += sets(pol_1=offset) + [measure()]
+            plan += r.setup(mid, offset - direction*5, mode)
+            p = r.center + offset
+            plan += sets(pol_1=p) + [measure(4*m)]
+            plan += sets(pol_2=35*direction) + [measure(m)]
+            plan += sets(pol_2=0, pol_1=p + 2*direction) + [measure(m)]
+            plan += sets(pol_1=p) + [measure()]
             for angle in (45, 0):
-                plan += sets(pol_2=angle) + [measure()]
+                plan += sets(pol_2=angle) + [measure(m if angle else 1)]
             plan += [measure()]
             for angle in (45, -45, 0):
-                plan += sets(pol_2=angle) + [measure()]
+                plan += sets(pol_2=angle) + [measure(m if angle else 1)]
             # Start at the aligned command, then visit both extrema, ending
             # toward the next randomized state to avoid a redundant traversal.
             actions = {"A+": -bound, "A-": bound, "B": 0}
             order = ("B", "A+", "A-") if offsets[following] > offset else ("B", "A-", "A+")
             orders.append(order)
             for label in order:
-                plan += sets(pol_1=actions[label] + offset) + [measure()]
+                plan += sets(pol_1=p + actions[label]) + [measure(m)]
                 if fallback:
-                    plan += _audit(mode)
+                    plan += _audit(mode, m)
         batch = r.acquire(f"diagnostics_{repeat}", plan)
         for index, state in enumerate(states):
             data = batch.iloc[index*stride:(index+1)*stride]
-            public = (data.vis_3.iloc[:6].to_numpy() - dark) / signal
+            public = (np.asarray(_projection(data.iloc[:6*m], m)) - dark) / signal
             trial = {"pass": repeat, "state": state, "approach": direction,
-                     "first_row": public[0], "aligned": public[-3],
+                     "first_row": (float(data.vis_3.iloc[0]) - dark) / signal,
+                     "first_observation": public[0], "aligned": public[-3],
                      "aligned_history": public[:4].tolist(), "ordinary": public[4],
                      "micro": public[5], "macro_seconds": {}, "remedy_losses": {}}
             trials.append(trial)
-            for name, rows in (("one_sided", data.iloc[6:9]), ("two_sided", data.iloc[9:13])):
-                trial[name] = ((rows.vis_3.iloc[1:-1].to_numpy() - dark) / signal).tolist()
+            for name, rows in (("one_sided", data.iloc[6*m:7*m+2]),
+                               ("two_sided", data.iloc[7*m+2:remedies])):
+                trial[name] = ((np.asarray(_projection(rows.iloc[1:-1], m)) - dark) / signal).tolist()
                 trial["macro_seconds"][name] = _duration(rows)
             # Hold the remedy target at peak mid-level transmission. Each
             # candidate action belongs to the same feasible domain in all states.
             for i, label in enumerate(orders[index]):
-                flux = _reference(data.iloc[13+i*size:13+(i+1)*size], fit, mid)
+                flux = _reference(data.iloc[remedies+i*size:remedies+(i+1)*size], fit, mid, m)
                 trial["remedy_losses"][label] = abs((flux - dark) / signal - 1)
             correct = "B" if state == "sham" else state
             losses = trial["remedy_losses"]
             trial["wrong_minus_correct"] = min(v for k, v in losses.items() if k != correct) - losses[correct]
     metrics = {key: _separation(trials, key) for key in
-               ("first_row", "aligned", "ordinary", "micro", "one_sided", "two_sided")}
+               ("first_row", "first_observation", "aligned", "ordinary", "micro", "one_sided", "two_sided")}
     # Compare like-signed operating moves within each pass, since their signs
     # reverse between passes. Only diagnostics have identical fixed commands.
     for key in ("ordinary", "micro"):
@@ -2050,49 +2460,46 @@ WORKLOAD = ((0, 1), (35, 2), (0, 0), (-35, 1),
             (0, 1), (-35, 2), (0, 1), (35, 0))
 
 
-def _service(levels, task, spectrum):
+def _service(r, task):
     theta, level = task
-    return _delivery(levels[level], theta, theta, spectrum)
+    return r.delivery(r.levels[level], theta, theta)
 
 
 def routine(r: Pilot):
-    levels = r.results["L0"]["levels"]
-    spectrum = r.results["L0"]["selected_spectrum"]
     out = r.results.setdefault("L4", dict(workload=WORKLOAD, routine_seconds=[], q_0=1.,
                                           s_0=None, gamma_star=None, washout_s=None))
     durations = out["routine_seconds"]
     while len(durations) < 3:
         i = len(durations)
         # Initial approach and conditioning are outside the two device stamps.
-        plan = _optical(levels[2 if i % 2 else 0], 5 if i % 2 else -5, spectrum=spectrum)
-        plan += sets(pol_1=0) + [measure()]
+        plan = r.setup(r.levels[2 if i % 2 else 0], 5 if i % 2 else -5)
+        plan += sets(pol_1=r.center) + [measure()]
         for task in WORKLOAD:
-            plan += _service(levels, task, spectrum)
+            plan += _service(r, task)
         rows = r.acquire(f"routine_{i}", plan)
         if _clipped(rows):
             raise CalibrationStop("Saturated routine trace")
         durations.append(_duration(rows))
+        out.setdefault("routine_vis_3", []).append(_projection(rows.iloc[1:], r.m))
     out["s_0"] = statistics.median(durations) / len(WORKLOAD)
     out["gamma_star"] = out["q_0"] / out["s_0"]
 
 
 def carryover(r: Pilot):
     out = r.results["L4"]
-    levels = r.results["L0"]["levels"]
-    spectrum = r.results["L0"]["selected_spectrum"]
-    mid = levels[1]
+    mid, m = r.levels[1], r.m
     challenges = out.setdefault("carryover", {})
     scale = r.results["L1"]["nominal_signal"][mid]
     fit = r.results.get("L2", {})
     fixed_ir = fit.get("qualified_reference") == "ir_3_fixed"
     out["carryover_channel"] = "ir_3_fixed" if fixed_ir else "nominal_vis_3"
-    histories = {"hot": sets(**_spectrum(levels[-1], spectrum)) + [wait(500), measure()]}
+    histories = {"hot": [wait(500), measure(m)]}
     for direction in (-1, 1):
         probe = []
         for angle in (45, -45, 45, -45):
-            probe += sets(pol_2=angle * direction) + [measure()]
+            probe += sets(pol_2=angle * direction) + [measure(m)]
         histories[f"probe_{direction}"] = probe + sets(pol_2=0)
-        histories[f"motion_{direction}"] = sets(pol_1=direction*45) + [measure()]
+        histories[f"motion_{direction}"] = sets(pol_1=r.center + direction*45) + [measure(m)]
     candidates = (1, 3, 6)
     out["washout_s"] = None
     for seconds in candidates:
@@ -2100,15 +2507,20 @@ def carryover(r: Pilot):
         for name, history in histories.items():
             if name in biases:
                 continue
-            plan = _optical(mid, -5, spectrum=spectrum) + sets(pol_1=0) + [measure(4)]
-            plan += history + sets(pol_1=-5) + sets(pol_1=0, **_spectrum(mid, spectrum))
-            rows = r.acquire(f"reset_{seconds}_{name}", plan + [wait(seconds*1000), measure(3)])
+            n = max(3, m)
+            plan = r.setup(mid, -5) + sets(pol_1=r.center) + [measure(1+n)]
+            if name == "hot":
+                plan += r.illuminate(r.levels[-1])
+            plan += history + sets(pol_1=r.center-5) + sets(pol_1=r.center) + r.illuminate(mid)
+            rows = r.acquire(f"reset_{seconds}_{name}", plan + [wait(seconds*1000), measure(n)])
+            before, after = rows.iloc[1:n+1], rows.iloc[-n:]
             if fixed_ir:
-                anchor = statistics.mean(_reference(rows.iloc[i:i+1], fit, mid) for i in range(1, 4))
-                next_delivery = _reference(rows.iloc[-3:], fit, mid)
+                anchor = statistics.mean(_reference(before.iloc[i:i+m], fit, mid, m)
+                                         for i in range(0, n, m))
+                next_delivery = _reference(after, fit, mid, m)
             else:
                 # The full washout challenge is fault-free at nominal gain.
-                anchor, next_delivery = rows.vis_3.iloc[1:4].mean(), rows.vis_3.iloc[-3]
+                anchor, next_delivery = before.vis_3.mean(), after.vis_3.iloc[:m].mean()
             biases[name] = float((next_delivery - anchor) / scale)
         if max(map(abs, biases.values())) < EPSILON_L/4:
             out["washout_s"] = seconds
@@ -2119,29 +2531,31 @@ def carryover(r: Pilot):
 
 def paired_timing(r: Pilot):
     """Compare identical deliveries under real K=1 and K=4 feedback boundaries."""
-    levels = r.results["L0"]["levels"]
-    spectrum = r.results["L0"]["selected_spectrum"]
+    levels, m = r.levels, r.m
     fit, out = r.results["L2"], r.results["L4"]
     fallback = fit["qualified_reference"] == "vis_3_symmetric_fallback"
     paired = out["paired_trial"] = {}
     start = r.adapter.clock()
     for k in r.rng.permutation([1, 4]).tolist():
         begin = r.adapter.clock()
-        setup = _optical(levels[1], spectrum=spectrum) + [wait(1000*(out["washout_s"] or 6)), measure()]
+        setup = r.setup(levels[1]) + [wait(1000*(out["washout_s"] or 6)), measure()]
         r.acquire(f"paired_setup_{k}", setup)
         public, private = [], []
         for i in range(0, 4, k):
             plan = []
             for task in WORKLOAD[i:i+k]:
-                plan += _service(levels, task, spectrum)
+                plan += _service(r, task)
                 if fallback:
-                    plan += _audit(NOMINAL)
+                    plan += _audit(NOMINAL, m)
             rows = r.acquire(f"paired_K{k}_{i}", plan)
-            stride = 6 if fallback else 1
-            public.append(_projection(rows.iloc[::stride]))
+            stride = 2*m + 4 if fallback else m
+            batch = []
             for j, (_, level) in enumerate(WORKLOAD[i:i+k]):
-                private.append(_reference(rows.iloc[j*stride:(j+1)*stride], fit, levels[level]))
-        r.acquire(f"paired_restore_{k}", _optical(levels[1], spectrum=spectrum) + [measure()])
+                delivery = rows.iloc[j*stride:(j+1)*stride]
+                batch.extend(_projection(delivery.iloc[:m], m))
+                private.append(_reference(delivery, fit, levels[level], m))
+            public.append(batch)
+        r.acquire(f"paired_restore_{k}", r.setup(levels[1]) + [measure()])
         paired[k] = dict(wall_s=r.adapter.clock() - begin, public_batches=public,
                          private_reference=private)
     out["paired_wall_s"] = r.adapter.clock() - start
@@ -2481,6 +2895,14 @@ def _ready(results, block):
             return False
         if block == "L0":
             return True
+        # Reject checkpoints that only recorded signed measurements without testing them.
+        grid = results.get("L1", {})
+        verified = grid.get("signed_fault_verification", {})
+        levels = results.get("recipes") or l0["levels"]
+        if ("pol_1_center_deg" not in grid or not grid.get("b_mode")
+                or verified.get("passed") is not True
+                or set(map(str, verified)) != {"passed", *map(str, levels)}):
+            return False
     key = {"L1": "b_mode", "L2": "qualified_reference",
            "W0": "matched", "W1": "ready"}[block]
     return bool(results.get(block, {}).get(key))
@@ -2552,9 +2974,18 @@ def _run_blocks(r, light, wind, selected):
     result["status"] = "partial" if partial else "complete"
 
 
+def _budget_report(result):
+    return (f"Global gross reserved = {result['global_gross_reserved']}. "
+            f"Global net spent = {result['global_net_spent']}. "
+            f"Audit only, provider_reset_refunded_credits = {result['provider_reset_refunded_credits']}, "
+            f"effective_gross_reserved = {result['effective_gross_reserved']}. "
+            "Refunds do not restore reservation capacity.")
+
+
 def _report(result):
     lines = ["# Track B Mk2 P0 calibration", "", PROTOCOL_ID, "",
              f"calibration_revision = {result['calibration_revision']}", "",
+             f"Operational frames per observation = {result['frames_per_observation']}.",
              f"Mode **{result['mode']}**. Run **{result['status']}**. "
              f"Acquisition **{result['acquisition_status']}**.",
              f"Wallet reconciled = {result.get('wallet_reconciled', 'unknown')}. "
@@ -2562,6 +2993,7 @@ def _report(result):
              f"Real credits spent **{result['credits_spent']}**. "
              f"Gross reservations this run {result['reserved_credits']}. "
              f"Cumulative reservations {result['cumulative_reserved_credits']} of {result['max_credits']}.",
+             _budget_report(result),
              "", "Dry-run readings are synthetic. P1 requires independent power and cost review.",
              "", "| Block | Outcome | Reserved | Wallet delta | Elapsed seconds |",
              "|---|---|---:|---:|---:|"]
@@ -2575,9 +3007,7 @@ def _report(result):
     for block, reason in result["skipped"].items():
         lines.append(f"| {block} | Skipped because {reason} | 0 | 0 | 0 |")
     if "L0_DC" in result:
-        lines += ["", result["amendment_reason"], "",
-                  f"Global gross reserved = {result['global_gross_reserved']}. "
-                  f"Global net spent = {result['global_net_spent']}."]
+        lines += ["", result["amendment_reason"], ""]
         if result.get("interruption"):
             lines.append("Interrupted by " + result["interruption"])
         lines.extend(dc_report(result["L0_DC"]))
@@ -2587,14 +3017,14 @@ def _report(result):
     lines += ["", "## Calibration results", ""]
     l0 = result.get("L0", {})
     if l0.get("ranking"):
-        lines += ["| Spectrum | Net VIS at 128 | VIS R² | Max residual | VIS k | Failed checks |",
+        lines += ["| Spectrum | Net VIS at 128 | VIS R² | Max residual | Constrained VIS k | Failed checks |",
                   "|---|---:|---:|---:|---:|---|"]
         for name in l0["ranking"]:
             sweep = l0["spectra"][name]
             levels = sweep["ascending"]
             low = levels.get(128, levels.get("128", {})).get("vis_3", {}).get("dark_corrected")
             fit = sweep.get("affine", {}).get("vis_3", {})
-            k = sweep["malus"].get("encoder_fit", {}).get("vis_3", {}).get("k_hat")
+            k = sweep["malus"].get("constrained_encoder_fit", {}).get("vis_3", {}).get("k_hat")
             values = (low, fit.get("r2"), fit.get("max_fractional_residual"), k)
             metrics = " | ".join("—" if v is None else f"{v:.6g}" for v in values)
             failures = ", ".join(sweep["qualification_failures"]) or "None"
@@ -2602,8 +3032,10 @@ def _report(result):
         lines.append("")
     for block, keys in (("L0", ("acquisition_status", "qualified", "qualification_failures",
                                 "selected_spectrum", "levels", "clock_valid", "cadence_s",
-                                "motion_s_per_deg")), ("L1", ("k", "alpha_hw", "d_match_deg",
-                         "command_bound_deg")), ("L2", ("qualified_reference", "max_conditional_bias")),
+                                "motion_s_per_deg")), ("L1", ("k", "alpha_hw", "pol_1_center_deg",
+                         "imposed_deg", "command_bound_deg", "gain_spread")),
+                        ("L2", ("qualified_reference", "max_conditional_bias", "operational_low_clipped",
+                                "high_clipped", "unsupported_reference_extrapolation")),
                         ("L3", ("cheapest_primitive", "dual_control_separation", "remedy_loss_separation")),
                         ("L4", ("s_0", "gamma_star", "washout_s", "paired_wall_s")),
                         ("W0", ("matched", "reason")), ("W1", ("complete_pairs",))):
@@ -2664,6 +3096,7 @@ def _finalize_dc(result, frames, promotable):
         result.setdefault("interruption", type(exc).__name__)
         report = (f"# Track B {result['calibration_revision']} calibration\n\n"
                   f"{result['amendment_reason']}\n\n"
+                  f"{_budget_report(result)}\n\n"
                   f"Acquisition **{acquisition['acquisition_status']}**. {reason}\n\n"
                   "Screen qualified = False. L0 ready = False. All downstream blocks remain on hold.\n")
         return report, False
@@ -2693,9 +3126,19 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
               credentials_file=None, blocks=None, max_credits=1000, queue=False,
               confirm_live=False, seed=20261218, adapter=None, budget_ceiling_usd=None,
               parent_dir: Path | None = None, global_budget_file: Path | None = None,
-              calibration_revision=CALIBRATION_REVISION):
+              calibration_revision=CALIBRATION_REVISION, frames_per_observation: int = 1,
+              full_detector_grid: bool = False, recipes=None):
     """Run one capped pilot. A live account is accessed only after explicit opt-in."""
     guard = CreditGuard(max_credits, calibration_revision=calibration_revision)
+    if type(frames_per_observation) is not int or frames_per_observation not in (1, 4, 6, 9):
+        raise ValueError("frames_per_observation must be 1, 4, 6 or 9")
+    if recipes is not None:
+        # Current live L0 qualifies only the same-spectrum intensity grid.
+        if (mode != "dry-run" or guard.dc or not isinstance(recipes, (list, tuple))
+                or len(recipes) != 3 or not all(isinstance(key, str) for key in recipes)
+                or len({_recipe_rgb(key) for key in recipes} - {(0, 0, 0)}) != 3):
+            raise ValueError("Expected three distinct illuminated recipe IDs for an offline optical pilot")
+        recipes = list(recipes)
     if guard.dc and (queue or wind_chamber_id is not None or list(blocks or ()) != ["L0"]):
         raise ValueError(f"{calibration_revision} requires --blocks L0 only, without --queue or --wind-chamber-id")
     if mode not in ("live", "dry-run") or type(seed) is not int or seed < 0:
@@ -2727,6 +3170,12 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
             raise BudgetStop("L0 has already been reserved for this calibration revision")
         if guard.dc:
             provenance = _dc_provenance(guard, live, light)
+        if "L1" in previous:
+            if (frames_per_observation != previous.get("frames_per_observation", 1)
+                    or recipes is not None and recipes != previous.get("recipes")):
+                raise ValueError("Cannot change the observation unit or recipes after L1")
+            recipes = previous.get("recipes")
+            full_detector_grid = previous.get("full_detector_grid", False)
         for name in selected:
             if (name in ("L1", "L2", "L3", "L4") and "L0" not in selected
                     and not _ready(previous, "L0")):
@@ -2742,6 +3191,8 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
                       reserve={"redirected_wind_seconds": guard.redirect}, caps={"L0": DC_CAP} if guard.dc else CAPS,
                       wind_feasibility_screen=_wind_screen(), budget_ceiling_usd=budget_ceiling_usd,
                       seed_commitment=_sha(str(seed).encode()), epsilon_L=EPSILON_L,
+                      frames_per_observation=frames_per_observation, recipes=recipes,
+                      full_detector_grid=full_detector_grid,
                       design=dict(workload=[list(task) for task in WORKLOAD],
                                   headroom=HEADROOM, reference_bias=EPSILON_L/4,
                                   washout_bias=EPSILON_L/4, pressure_match_pa=_MATCH_PA,
@@ -2760,7 +3211,8 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
             if parent_dir:
                 adapter.resume_wallet(guard.lineage["starting_wallet_credits"] - guard.totals()["global_net_spent"])
             result["mock"] = {k: getattr(adapter, k) for k in
-                              ("slowdown", "ir_drift", "switch_transient", "wind_mismatch",
+                              ("hardware_profile", "cv", "cadence_s", "theta_0_deg", "ir_theta_0_deg",
+                               "k_vis", "k_ir", "slowdown", "ir_drift", "switch_transient", "wind_mismatch",
                                "startup_s", "request_latency_s", "pre_opening_s", "custody_s",
                                "motor_s_per_deg", "led_deadband", "first_row_deficit",
                                "clip_channel", "clip_threshold_u", "clip_spectrum", "incomplete_reply_on",
@@ -2833,5 +3285,12 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
             if promotable:
                 guard.state.update(calibration=str((custody.root / "pilot_calibration.json").relative_to(out_dir)),
                                    calibration_sha256=custody.files["pilot_calibration.json"])
+                guard.persist()
+            elif result["status"] == "interrupted" and guard.global_path:
+                # Bind the interruption to the digest-verified ledger without
+                # promoting it to a resumable checkpoint.
+                guard.state.update(
+                    interrupted_calibration=str((custody.root / "pilot_calibration.json").relative_to(out_dir)),
+                    interrupted_manifest_sha256=custody.files["pilot_custody_manifest.json"])
                 guard.persist()
         return result

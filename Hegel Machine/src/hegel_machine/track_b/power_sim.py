@@ -33,6 +33,7 @@ LOCKED_DRAWS = 10_000
 FAST_DRAWS = 400
 ENDPOINTS = ("P", "C", "F", "R", "short_tau", "long_tracking_NI")
 G, P, C, F, R = (ARMS.index(arm) for arm in "GPCFR")
+_LEGACY_BOOT_SECONDS = 2.
 
 
 def _matrix(values, width, *, rows=None):
@@ -470,6 +471,7 @@ def run_forced(pilot: Pilot, plans, rng, draws=LOCKED_DRAWS):
     The imposed ambiguous fault persists. After that prefix and the forced
     choice, both paths use the same value-gated continuation on unit batches.
     """
+    boot = pilot.diagnostics.get("boot_seconds", _LEGACY_BOOT_SECONDS)
     effects, bills = [], []
     for slot in plans:
         prefixes, costs = [], []
@@ -490,7 +492,7 @@ def run_forced(pilot: Pilot, plans, rng, draws=LOCKED_DRAWS):
         effects.append(forced_crossover(execute, np.random.default_rng(slot.order)))
         if len(set(prefixes)) != 1:
             raise RuntimeError("Unequal public prehistories in forced contrast")
-        bills.append(2. + sum(costs))  # One startup per six-path paired block.
+        bills.append(boot + sum(costs))  # One startup per six-path paired block.
     return {**analyze_crossover(effects, rng, draws), "blocks": len(plans),
             "deliveries_per_path": 16, "billed_seconds": bills,
             "paired_A": np.asarray(effects).tolist()}
@@ -502,10 +504,12 @@ class Block:
     outcomes: dict
     attempts: int
     outage_seconds: float
+    boot_seconds: float = _LEGACY_BOOT_SECONDS
 
     def bill(self):
         # Only the five randomized arms belong to the proposed physical trial.
-        return 2. + self.outage_seconds + sum(self.outcomes[a].time.billed.seconds for a in ARMS)
+        return (self.boot_seconds + self.outage_seconds
+                + sum(self.outcomes[a].time.billed.seconds for a in ARMS))
 
 
 def run_block(pilot: Pilot, slot: SessionPlan, kernel, stress, periodic, *, benchmarks=False):
@@ -518,11 +522,13 @@ def run_block(pilot: Pilot, slot: SessionPlan, kernel, stress, periodic, *, benc
             ep = _episode(pilot, slot, session, arm, period, kernel, stress, periodic)
             if ep.failures.verified_outages:
                 # Infrastructure disconnect detected on startup, before a policy acts.
-                failed_time += ep.time.billed.seconds + 12.
+                # Budget a full cold boot per failed attempt when measured.
+                failed_time += ep.time.billed.seconds + pilot.diagnostics.get("boot_seconds", 12.)
                 break
             outcomes[arm] = ep
         else:
-            return Block(slot.allocation, outcomes, attempt, failed_time)
+            return Block(slot.allocation, outcomes, attempt, failed_time,
+                         pilot.diagnostics.get("boot_seconds", _LEGACY_BOOT_SECONDS))
     raise RuntimeError("Prescheduled replacements exhausted, analysis stopped")
 
 

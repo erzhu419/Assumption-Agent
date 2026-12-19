@@ -1,6 +1,6 @@
 """Offline contract, physics, blinding and statistical checks for Track B."""
 
-from dataclasses import fields, replace
+from dataclasses import FrozenInstanceError, fields, replace
 import json
 import os
 from pathlib import Path
@@ -13,11 +13,12 @@ import pytest
 HM = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HM / "src"))
 
-from hegel_machine.track_b import blind_proxy as proxy
+from hegel_machine.track_b import blind_proxy as proxy, simulator
 from hegel_machine.track_b.controllers import (
     Controller, MICRO_MOVES, forced_crossover, forced_workload, optimize_period,
 )
 from hegel_machine.track_b.power_sim import (
+    _project_budget, forced_plans, run_forced,
     CACHE_MARGIN, DELTA_NI, STRESSES, _summarize, _tracking_null, analytical_crossover, analyze_crossover,
     analyze_trial, calibrate_type_i, crossover_power, empirical_bernstein_ucb, estimate_power,
     run_block, sparse_spike_null, studentized_bootstrap, williams_randomization,
@@ -29,6 +30,7 @@ from hegel_machine.track_b.protocol import (
     verify_salted_commitment, williams_cycle,
 )
 from hegel_machine.track_b.simulator import (
+    HardwarePhysicsProfile, _Bench, run2_mk2_profile,
     LightTunnel, calibrate_pilot, pilot_from_calibration, sensitivity, transmission,
     verify_official_model,
 )
@@ -710,3 +712,273 @@ def test_bundled_controller_no_clock_audit():
     ):
         assert not proxy.audit_controller_no_clock_imports(code), code
 
+
+
+@pytest.fixture(scope="module")
+def run2_pilot():
+    return calibrate_pilot(20261218, run2_mk2_profile(.0467, 6, lag1_rho=.15))
+
+
+def test_run2_profile_is_opt_in_and_frozen(pilot, run2_pilot):
+    assert calibrate_pilot(20261218, profile=None) == pilot
+    assert pilot.model.d_match == matched_offset_deg(pilot.model.alpha_hw, pilot.model.k_ext)
+    assert pilot.model.d_max == pilot.model.d_match + .5
+    assert "d_match_continuous_deg" not in pilot.diagnostics
+    assert pilot.model.s0 == pytest.approx(1.7189238246571263)
+    assert pilot.model.probe_seconds == pytest.approx(.833055906921947)
+    assert "hardware_profile" not in pilot.diagnostics and "boot_seconds" not in pilot.diagnostics
+    assert LightTunnel(pilot, 7, 11)._bench.profile is None
+    profile = run2_mk2_profile(.0467, 6, lag1_rho=.15)
+    assert isinstance(profile, HardwarePhysicsProfile)
+    assert profile.calibrated_center_deg == -1.9125
+    with pytest.raises(FrozenInstanceError):
+        profile.averaging_m = 1
+    assert (profile.k_ext, profile.k_ir, profile.motion_s_per_deg) == (.00352, .00648, .009854)
+    assert run2_pilot.diagnostics["sigma_eff"] == profile.sigma_eff
+    assert run2_pilot.diagnostics["ir_validation"]["validated"]
+    assert run2_pilot.model.primitive == "one_sided"
+    assert run2_pilot.model.s0 == routine_rate(run2_pilot.diagnostics["routine_seconds"])[0]
+    assert run2_pilot.model.motion == pytest.approx(profile.motion_s_per_deg, rel=.05)
+    assert run2_pilot.model.k_ext == pytest.approx(profile.k_ext, rel=.05)
+    a = LightTunnel(run2_pilot, 17, 20)
+    b = LightTunnel(run2_pilot, 17, 21, period=4)
+    assert a._bench.profile == b._bench.profile == profile
+    assert a._bench.params == b._bench.params
+    assert {LightTunnel(run2_pilot, i, 33)._bench.params.angle_zero for i in range(32)} == {-.1, .1}
+
+
+@pytest.mark.parametrize("field,value", [
+    ("averaging_m", 0), ("averaging_m", 2), ("averaging_m", 4.), ("averaging_m", True),
+    ("single_frame_cv", .0009), ("single_frame_cv", .251), ("single_frame_cv", np.nan),
+    ("lag1_rho", -.01), ("lag1_rho", .9), ("residual_center_error_deg", -.01),
+    ("residual_center_error_deg", 1.01), ("cadence_seconds", 0), ("boot_seconds", np.inf),
+    ("motion_s_per_deg", -.01), ("routine_command_overhead_s", -1),
+    ("calibrated_center_deg", np.nan), ("calibrated_center_deg", -90.),
+])
+def test_run2_invalid_profile(field, value):
+    with pytest.raises(ValueError):
+        run2_mk2_profile(**{"single_frame_cv": .01, field: value})
+
+
+@pytest.mark.parametrize("m", [6, 9])
+def test_run2_single_slip_at_every_command(monkeypatch, m):
+    pilot = calibrate_pilot(20261218, run2_mk2_profile(.0467, m))
+    env = LightTunnel(pilot, 17, 20)
+    step = .1125
+    continuous = matched_offset_deg(pilot.model.alpha_hw, pilot.model.k_ext)
+    imposed = round(continuous / step) * step
+    assert pilot.diagnostics["d_match_continuous_deg"] == continuous
+    assert pilot.model.d_match == pilot.diagnostics["imposed_deg"] == imposed
+
+    # Observe the actual optical angles before either channel adds noise.
+    angles = []
+
+    def record_angle(angle, k_ext):
+        angles.append(angle)
+        return transmission(angle, k_ext)
+
+    monkeypatch.setattr(simulator, "transmission", record_angle)
+    ties = (np.arange(-373, 373) + .5) * step
+    commands = np.concatenate((np.arange(-42., 43.), [-21.431250000000006, 21.431250000000006],
+                               np.random.default_rng(17).uniform(-42., 42., 256),
+                               ties, np.nextafter(ties, -np.inf), np.nextafter(ties, np.inf)))
+    for p in commands:
+        base = round(p / step) * step
+        for state, offset in (("healthy", 0.), ("A_plus", imposed), ("A_minus", -imposed)):
+            angles.clear()
+            executed, = env.deliver(state, Task(1), (p,)).executed_commands
+            assert round(executed / step) * step == base
+            assert abs(round((executed + offset) / step) * step - base - offset) < 1e-12
+            vis, ir = angles
+            assert vis == ir
+            assert abs(vis - env._bench.params.angle_zero - base - offset) < 1e-12
+
+
+def test_run2_custom_center_reserves_motor_travel():
+    profile = run2_mk2_profile(.01, calibrated_center_deg=2.25)
+    pilot = calibrate_pilot(20261218, profile)
+    bound = 90. - max(pilot.diagnostics["d_match_continuous_deg"], pilot.model.d_match) - 2.25
+    assert pilot.diagnostics["command_bound_deg"] == 90. - pilot.model.d_max == bound
+    env = LightTunnel(pilot, 17, 20)
+    for p in (-bound, bound):
+        assert env.deliver("healthy", Task(1), (p,)).executed_commands == (p,)
+        with pytest.raises(ValueError, match="common"):
+            env.deliver("healthy", Task(1), (np.nextafter(p, 2 * p),))
+    with pytest.raises(ValueError, match="common command domain"):
+        calibrate_pilot(20261218, replace(profile, calibrated_center_deg=50.))
+
+
+def test_run2_half_step_at_centered_limit(run2_pilot):
+    step = .1125
+    bound = 357.5 * step
+    center = 90. - bound - run2_pilot.diagnostics["d_match_continuous_deg"]
+    profile = run2_mk2_profile(.0467, 6, lag1_rho=.15, calibrated_center_deg=center)
+    pilot = calibrate_pilot(20261218, profile)
+    assert pilot.diagnostics["command_bound_deg"] == bound
+    env = LightTunnel(pilot, 17, 20)
+    for p in (-bound, bound):
+        executed, = env.deliver("healthy", Task(1), (p,)).executed_commands
+        assert abs(executed) <= bound and abs(executed - p) < 1e-12
+        for state, sign in (("A_plus", 1), ("A_minus", -1)):
+            assert env.deliver(state, Task(1), (p,)).executed_commands == (executed,)
+            offset = sign * pilot.model.d_match
+            slip = step * (round((executed + offset) / step) - round(executed / step))
+            assert abs(slip - offset) < 1e-12
+
+
+@pytest.mark.parametrize("m", [1, 4, 6, 9])
+@pytest.mark.parametrize("rho", [0., .15])
+def test_run2_stationary_frame_mean_and_serial_correlation(m, rho):
+    profile = run2_mk2_profile(.0467, m, lag1_rho=rho)
+    # Directly average the entries of the two adjacent bursts' covariance matrix.
+    index = np.arange(2 * m)
+    cov = profile.single_frame_cv ** 2 * rho ** abs(index[:, None] - index)
+    variance = cov[:m, :m].mean()
+    assert profile.sigma_eff ** 2 == pytest.approx(variance, rel=1e-14)
+    # Hold the optical signal at half scale, excluding session and thermal drift.
+    # This exercises the actual ADC average and AR state carried between bursts.
+    bench = _Bench(77, 12, "nominal", 0, profile=profile)
+    readings = np.array([bench._burst(.5, .5, .5).vis_3 for _ in range(8192)])
+    assert readings.std(ddof=1) / 16_000 == pytest.approx(np.sqrt(variance), rel=.035)
+    adjacent = np.corrcoef(readings[:-1], readings[1:])[0, 1]
+    assert adjacent == pytest.approx(cov[:m, m:].mean() / variance, abs=.04)
+    if m > 1:
+        assert np.any(readings != readings.round())
+
+
+@pytest.mark.parametrize("m", [4, 6, 9])
+def test_run2_every_delivery_and_macro_row_pays_cadence(run2_pilot, m):
+    observations = []
+    for frames in (1, m):
+        profile = run2_mk2_profile(.0467, frames)
+        env = LightTunnel(run2_pilot, 32, 91, profile=profile)
+        delivery = env.deliver("A_plus", Task(4, 2.), (5.,) * 4)
+        left, one = env.probe("A_plus", "one_sided")
+        both, two = env.probe("A_plus", "two_sided")
+        assert (len(delivery.vis_3), len(left), len(both)) == (4, 1, 2)
+        assert (env._bench.p, env._bench.theta) == (5., 2.)
+        assert env._bench.clock == pytest.approx(delivery.seconds + one + two)
+        observations.append(np.array([delivery.seconds, one, two]))
+    np.testing.assert_allclose(observations[1] - observations[0],
+                               (m - 1) * .11917 * np.array([4, 1, 2]), atol=1e-12)
+
+
+def test_run2_motion_and_restoration_charges(monkeypatch):
+    profile = run2_mk2_profile(.01, 4, routine_command_overhead_s=.31, motion_s_per_deg=.012)
+    bench = _Bench(6, 7, "nominal", 0, profile=profile)
+    monkeypatch.setattr(bench, "duration", lambda base, travel: base + travel * profile.motion_s_per_deg)
+    row = .31 + 4 * .11917
+    assert bench.service(10., -5., 0., 1)[1] == pytest.approx(row + 15 * .012)
+    for macro, n in (("one_sided", 1), ("two_sided", 2)):
+        _, elapsed = bench.diagnostic(0., 1, macro)
+        assert elapsed == pytest.approx(n * row + .31 + .11917 + .012 * (90 * n + 30))
+
+
+@pytest.mark.parametrize("channel", ["visible", "ir"])
+def test_run2_clipping_in_one_constituent_frame_is_preserved(run2_pilot, monkeypatch, channel):
+    env = LightTunnel(run2_pilot, 20, 41)
+
+    def innovations(count):
+        rows = np.zeros((count, 3))
+        rows[1, 0 if channel == "visible" else 2] = 2000.
+        return rows
+
+    monkeypatch.setattr(env._bench, "_frame_noise", innovations)
+    batch = env.deliver("healthy", Task(1), (0.,))
+    assert batch.failed_deliveries == 1 and batch.losses == (1.,)
+    if channel == "visible":
+        assert batch.failures == ("saturation",) and not batch.reference_failures
+    else:
+        assert batch.reference_failures == ("ir_3 saturation",) and not batch.failures
+
+
+def test_run2_boot_only_affects_session_billing(run2_pilot):
+    assert run2_pilot.diagnostics["boot_seconds"] == 26.6
+    default = replace(run2_pilot, diagnostics={k: v for k, v in run2_pilot.diagnostics.items()
+                                              if k != "boot_seconds"})
+    streams = Streams.from_seed(352)
+    kernel = transition_matrix()
+    slot = session_plans(streams, 10, kernel)[0]
+    plans = forced_plans(streams, 3)
+    blocks = [run_block(p, slot, kernel, "nominal", (4, 1)) for p in (default, run2_pilot)]
+    forced = [run_forced(p, plans, np.random.default_rng(10), draws=100) for p in (default, run2_pilot)]
+    assert blocks[1].bill() - blocks[0].bill() == pytest.approx(24.6)
+    assert forced[0]["paired_A"] == forced[1]["paired_A"]
+    np.testing.assert_allclose(np.subtract(forced[1]["billed_seconds"], forced[0]["billed_seconds"]), 24.6)
+    costs = [crossover_power(f, 30, 22, 50, 100)["budget"] for f in forced]
+    assert costs[1]["p95_credits"] - costs[0]["p95_credits"] == 738
+    budgets = [_project_budget([b] * 4, [b], np.random.default_rng(4), 100, f["billed_seconds"], 5)
+               for b, f in zip(blocks, forced, strict=True)]
+    for key, seconds in (("core", 123), ("including_forced_substudy", 246)):
+        delta = budgets[1][key]["p95_usd_with_reserve"] - budgets[0][key]["p95_usd_with_reserve"]
+        assert delta == pytest.approx(seconds * .016 / .85)
+
+
+def test_run2_public_transcripts_and_no_clocks(run2_pilot):
+    assert proxy.verify_transcript_invariance(run2_pilot)
+    assert proxy.audit_controller_no_clock_imports()
+    assert not hasattr(run2_pilot.model, "hardware_profile")
+    assert not hasattr(run2_pilot.model, "boot_seconds")
+    env = LightTunnel(run2_pilot, 4, 5)
+    result = proxy.BlindChamberProxy(env, run2_pilot, (Task(2),), ("B",)).run("G", np.eye(4), 2)
+    record, = result.history
+    assert len(record.diagnostic) == 1 and len(record.vis_3) == 2
+    assert all(isinstance(x, float) for x in (*record.diagnostic, *record.vis_3))
+
+
+@pytest.fixture(scope="module")
+def run2_fast_report():
+    command = [sys.executable, "-W", "error", str(HM / "scripts/track_b/run_run2_sensitivity.py"),
+               "--mode", "fast"]
+    output = subprocess.run(command, capture_output=True, text=True, check=True, timeout=90,
+                            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+    assert not output.stderr
+    return json.loads(output.stdout)
+
+
+def test_run2_changing_commands_within_centered_domain(run2_fast_report):
+    # The CLI audits each executed command in all 40 sessions and five trial arms.
+    for case in run2_fast_report["cases"].values():
+        assert case["profile"]["calibrated_center_deg"] == -1.9125
+        cal = case["calibration"]
+        model = cal["model"]
+        continuous = matched_offset_deg(model["alpha_hw"], model["k_ext"])
+        imposed = round(continuous / .1125) * .1125
+        assert cal["d_match_continuous_deg"] == continuous
+        assert model["d_match"] == cal["imposed_deg"] == imposed
+        d_max = max(continuous, imposed) + abs(-1.9125)
+        assert model["d_max"] == d_max
+        assert cal["command_bound_deg"] == 90. - d_max
+        checks = case["audit"]["changing_commands"]
+        assert checks["deliveries"] == 40 * len(ARMS) * 16
+        assert checks["max_abs_command_deg"] <= 90. - d_max
+        assert checks["out_of_domain"] == 0
+        assert checks["a_deliveries"] == 1295
+        assert checks["single_slip_violations"] == 0
+
+
+def test_run2_fast_offline_cli(run2_fast_report):
+    report = run2_fast_report
+    json.dumps(report, allow_nan=False)
+    assert report["live_calls"] == report["credits_spent"] == 0
+    assert report["seed"] == 20261218 and report["summary_md"].startswith("# Track B Run-2")
+    assert "0.604° VIS–IR phase separation" in report["summary_md"]
+    assert set(report["cases"]) == {"dc_1p0_m1", "dc_1p5_m1", "pwm_4p67_m4",
+                                    "pwm_4p67_m6", "pwm_4p67_m9", "pwm_4p67_m6_rho15"}
+    for name, case in report["cases"].items():
+        assert name in report["summary_md"]
+        cal, cross, core, audit = (case[k] for k in ("calibration", "forced_crossover", "core", "audit"))
+        assert cal["boot_seconds"] == 26.6 and cal["gamma_star"] == 1 / cal["s_0"]
+        assert set(cross["candidates"]) == {"20", "30", "40"}
+        assert set(cross["by_k"]) == {"1", "2", "4"}
+        assert cross["passed"] == (cross["by_k"]["1"]["ucb95"] < 0 < cross["by_k"]["4"]["lcb95"])
+        assert core["N"] == 40 and core["stationary_N"] == 10
+        assert core["budget"]["N_cross"] == 30 and set(core["arms"]) == set(ARMS)
+        assert core["budget"]["including_forced_substudy"]["p95_credits"] > core["budget"]["core"]["p95_credits"]
+        for row in core["arms"].values():
+            assert row["J_op"] == pytest.approx(row["tracking_loss"] + cal["gamma_star"] * row["operational_s"])
+        assert audit["transcript_invariant"] and audit["controller_no_clock_imports"]
+        assert "zero" in audit["aligned_controls"]
+        for stage in ("first_check", "passive_history", "dual_control", "active_probe"):
+            for clf in ("calibrated", "qda"):
+                assert 0 <= audit["stages"][stage][clf]["balanced_accuracy"] <= 1

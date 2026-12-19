@@ -6,6 +6,8 @@ import sys
 from pathlib import Path
 
 DC_REVISIONS = ("L0-DC-v1", "L0-DC-v1.1")
+PILOT_DIR = Path("workflow/02_p0_pilot")
+GLOBAL_BUDGET_FILE = "pilot_global_budget.json"
 
 
 def parse_args(argv=None) -> argparse.Namespace:
@@ -17,7 +19,8 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--parent-dir", type=Path, help="Read-only parent generation with sealed custody")
     parser.add_argument("--global-budget-file", type=Path,
                         help="Shared budget, defaults to pilot_global_budget.json beside --out-dir "
-                             "when --parent-dir is set")
+                             "for live runs or when --parent-dir is set. Required for live output "
+                             "outside the registered workflow directory.")
     parser.add_argument("--light-chamber-id", help="Required for live mode")
     parser.add_argument("--wind-chamber-id", help="Enable live wind calibration on this chamber")
     parser.add_argument(
@@ -30,10 +33,15 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--budget-ceiling-usd", type=float,
                         help="Pre-VAT Option B planning ceiling including contingency, no spending authority")
     parser.add_argument("--blocks", help="Comma-separated pilot blocks, e.g. L0,L1,L2")
+    parser.add_argument("--frames-per-observation", type=int, choices=(1, 4, 6, 9), default=1)
+    parser.add_argument("--full-detector-grid", action="store_true", help="Request all eight L1 modes")
     parser.add_argument("--queue", action="store_true", help="Queue fixed grids only (L0, L1, L2, W0)")
     parser.add_argument("--confirm-live", action="store_true", help="Authorize live spending up to the ceiling")
     parser.add_argument("--seed", type=int, default=20261218)
     mock = parser.add_argument_group("Offline mock controls")
+    mock.add_argument("--recipes", nargs=3, help="Offline L1–L4 recipe IDs, e.g. G255 B255 C255")
+    mock.add_argument("--mock-hardware-profile", choices=("default", "run2_lt_aeon_dlpv"), default="default")
+    mock.add_argument("--mock-cv", type=float, default=.012)
     mock.add_argument("--mock-ir-drift", action="store_true")
     mock.add_argument("--mock-wind-mismatch", action="store_true")
     mock.add_argument("--mock-switch-transient", action="store_true")
@@ -68,8 +76,18 @@ def parse_args(argv=None) -> argparse.Namespace:
             parser.error(f"Live {revision} requires --parent-dir for the registered L0-v2.1 generation")
         if not args.light_chamber_id:
             parser.error("Live mode requires --light-chamber-id")
+        if args.global_budget_file is None:
+            # Also find the workflow registry when invoked from Hegel Machine/ or elsewhere.
+            candidates = (PILOT_DIR, Path(__file__).resolve().parents[3] / PILOT_DIR)
+            registered = next((d for d in candidates if (d / GLOBAL_BUDGET_FILE).is_file()), None)
+            args.out_dir = args.out_dir or (registered or PILOT_DIR) / "live"
+            directory = args.out_dir.resolve().parent
+            if registered is not None and directory != registered.resolve():
+                parser.error("Live output outside the pilot directory requires --global-budget-file")
+            args.global_budget_file = directory / GLOBAL_BUDGET_FILE
         if (args.mock_ir_drift or args.mock_wind_mismatch or args.mock_switch_transient
-                or args.mock_slowdown != 1):
+                or args.mock_slowdown != 1 or args.mock_hardware_profile != "default"
+                or args.mock_cv != .012 or args.recipes):
             parser.error("Mock controls require --mode dry-run")
         if not args.confirm_live:
             if not sys.stdin.isatty():
@@ -92,7 +110,7 @@ def parse_args(argv=None) -> argparse.Namespace:
 def main(argv=None) -> int:
     args = parse_args(argv)
     live = args.mode == "live"
-    out_dir = args.out_dir or Path("workflow/02_p0_pilot") / ("live" if live else "dry_run")
+    out_dir = args.out_dir or PILOT_DIR / ("live" if live else "dry_run")
     sys.dont_write_bytecode = True
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src/hegel_machine/track_b"))
     from remote_pilot import MockChamberAdapter, run_pilot
@@ -101,10 +119,13 @@ def main(argv=None) -> int:
         adapter = None if live else MockChamberAdapter(
             seed=args.seed, ir_drift=args.mock_ir_drift, wind_mismatch=args.mock_wind_mismatch,
             slowdown=args.mock_slowdown, switch_transient=args.mock_switch_transient,
+            hardware_profile=args.mock_hardware_profile, cv=args.mock_cv,
         )
         result = run_pilot(
             out_dir, mode=args.mode, parent_dir=args.parent_dir, global_budget_file=args.global_budget_file,
             calibration_revision=args.calibration_revision,
+            frames_per_observation=args.frames_per_observation, full_detector_grid=args.full_detector_grid,
+            recipes=args.recipes,
             light_chamber_id=args.light_chamber_id,
             wind_chamber_id=args.wind_chamber_id, credentials_file=args.credentials_file,
             blocks=args.blocks, max_credits=args.max_credits, queue=args.queue,
