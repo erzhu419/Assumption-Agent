@@ -308,20 +308,29 @@ def _cross_family_diagnostic(rows: Iterable[_Row], n_perms: int, *, confirmatory
     _check_perms(n_perms, confirmatory)
     ordered = _chronological(rows)
     run = longest = 0
+    stage_accounts = defaultdict(set)
     for i, row in enumerate(ordered):
         if type(row.get("time_block")) is not int or row["time_block"] != 1 + i // 16:
             raise ValueError("Expected 12 consecutive time blocks of 16 chronological families")
-        if row.get("account_window_group_id") in (None, ""):
-            raise ValueError("Missing account window group")
+        # §7.2 fixes primary stages at 1 + 4 + 4 + 3 complete blocks.
+        stage = 1 + sum(row["family_exec_index"] > end for end in (16, 80, 144))
+        if "stage_id" in row and (type(row["stage_id"]) is not int or row["stage_id"] != stage):
+            raise ValueError("Inconsistent primary stage_id")
+        account = row.get("account_window_group_id")
+        if type(account) is not str or not account or account.strip() != account:
+            raise ValueError("Missing or invalid account window group")
+        stage_accounts[stage].add(account)
         run = run + 1 if any(_timeouts(row)) else 0
         longest = max(longest, run)
     lag = _lag1_diagnostic(ordered, n_perms, confirmatory=confirmatory)
     blocks = _kruskal(ordered, "time_block")
     accounts = _kruskal(ordered, "account_window_group_id")
+    rotation_valid = all(len(groups) == 1 for groups in stage_accounts.values())
     trigger = (blocks["p"] < 0.01 or (accounts is not None and accounts["p"] < 0.01)
                or lag["downgrade_trigger"] or longest >= 4)
     return dict(diag_input_sha256=lag["diag_input_sha256"], n_perms=n_perms,
-                confirmatory_eligible=confirmatory, block_layout_valid=True,
+                confirmatory_eligible=confirmatory and rotation_valid, block_layout_valid=True,
+                account_rotation_valid=rotation_valid,
                 time_block=blocks, account_window_group_id=accounts, lag1=lag,
                 max_timeout_run=longest, downgrade_trigger=trigger)
 
@@ -395,6 +404,7 @@ def classify_primary_confirmatory_verdict(
             or report.get("confirmatory_eligible") is not True
             or type(report.get("n_perms")) is not int or report["n_perms"] != _PERMUTATIONS
             or report.get("block_layout_valid") is not True
+            or report.get("account_rotation_valid") is not True
             or type(report.get("downgrade_trigger")) is not bool):
         return blocked
     # The registered digest covers chronological utilities and H positions only.

@@ -140,6 +140,53 @@ def _binding_args(receipt, artifacts):
                 expected_role_artifact_ids={n: art.artifact_id for n, art in artifacts.items()})
 
 
+@pytest.mark.parametrize("code,diagnostic,timed_out,reason", [
+    (1, "<stdin>:4:1: error: type mismatch", False, "lean_rejected"),
+    (-9, "", True, "timeout"),
+    (-9, "", False, "lean_infra_error"),
+    (137, "<stdin>:4:1: error: type mismatch", False, "lean_infra_error"),
+    (1, "", False, "lean_infra_error"),
+    (1, "unstructured failure", False, "lean_infra_error"),
+    *[(1, "<stdin>:4:1: error: type mismatch\n" + " " * 4096 + cause, False, "lean_infra_error")
+      for cause in ("bwrap:", "sandbox", "PANIC", "killed", "out of memory", "segmentation fault")],
+])
+def test_private_lean_exit_requires_evidenced_rejection(monkeypatch, code, diagnostic, timed_out, reason):
+    result = kernel._Result(code, diagnostic, "", timed_out)
+    monkeypatch.setattr(kernel, "_run", lambda *_: result)
+    for receipt in (m3._decode(result, "test", (), ()), m3._private_v2_replay("#bprrBegin\n", 1.)):
+        assert not receipt["ok"] and receipt["reason"] == reason
+        assert receipt["exit_code"] == code and receipt["timed_out"] is timed_out
+        assert receipt.get("infra_error", False) is (reason == "lean_infra_error")
+        assert m3.lean_infra_error({"receipt": receipt}) is (reason == "lean_infra_error")
+
+
+@pytest.mark.parametrize("interrupted", range(1, 17))
+def test_any_failed_private_process_blocks_admission(admissions, monkeypatch, interrupted):
+    task, gate = admissions[0]
+    operations = iter(gate["operations"])
+
+    def replay(*args, **kwargs):
+        op = next(operations)
+        if op["op"] != interrupted:
+            return dict(op["receipt"])
+        error = m3._decode(kernel._Result(137, "", "", False), "test", (), ())
+        if op["layer"].startswith("L5.disabled"):
+            return dict(op["receipt"], ok=False, receipt=error)
+        return error
+
+    def positive(*args, **kwargs):
+        receipt = replay()
+        return receipt["ok"], receipt.get("artifact"), receipt
+
+    monkeypatch.setattr(m3, "_private_v2_replay", replay)
+    monkeypatch.setattr(m3, "verify_m3_positive_multi", positive)
+    monkeypatch.setattr(m3, "verify_m3_disabled_control", replay)
+    result = m3.verify_m3_16op_admission(task, family_orig_names=ORIGINALS, guard=GUARD, proof_body=PROOF)
+    assert result["infra_error"] and result["reason"] == "lean_infra_error"
+    assert not result["ok"] and result["actual_lean_checks"] == interrupted
+    assert result["installed_repair"] is None and result["clients"] == ()
+
+
 class TestLeanReplay:
     def test_alternative_valid_l3_proof_replayed_in_both_clients(self, admissions):
         task, result = admissions[0]
@@ -290,6 +337,7 @@ class TestLeanReplay:
         assert ops[3]["receipt"]["absent_verified"] == ORIGINALS
         assert ops[6]["receipt"]["target_digest"] == task.refutation.target_digest
         assert ops[6]["receipt"]["level_scope"] == task.refutation.level_scope
+        assert ops[6]["receipt"]["refutation"] == task.refutation
         assert result["replacement"].decl_version == "repaired-v1"
         required = {n: admissions[i][1]["replacement"] for i, n in enumerate(names)}
         for start, client in zip((10, 13), task.clients):

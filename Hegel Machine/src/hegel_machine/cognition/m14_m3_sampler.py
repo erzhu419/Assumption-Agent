@@ -385,28 +385,79 @@ def global_feasible(
             return False
         domains[slot] = options
 
+    # domains retains every option throughout the search. Object IDs therefore
+    # identify options exactly, even for unhashable metadata and custom conflicts.
+    exclusive = {}
+    infeasible = set()
+
+    def enough_options(remaining, need, *, slots=None, kind=None):
+        """Necessary matching bound, ignoring conflicts between distinct options."""
+        if slots is None:
+            slots = remaining
+        owners = {}
+
+        def augment(slot, seen):
+            for cfg in remaining[slot]:
+                if kind is not None and cfg["kappa_regime"] != kind:
+                    continue
+                key = id(cfg)
+                if key in seen:
+                    continue
+                seen.add(key)
+                if key in owners:
+                    if key not in exclusive:
+                        exclusive[key] = conflict_fn(cfg, cfg)
+                    # A reusable option can serve every slot that offers it.
+                    if not exclusive[key]:
+                        return True
+                    if not augment(owners[key], seen):
+                        continue
+                owners[key] = slot
+                return True
+            return False
+
+        for i, slot in enumerate(slots, 1):
+            if augment(slot, set()):
+                need -= 1
+                if not need:
+                    return True
+            elif len(slots) - i < need:
+                return False
+        return False
+
     def search(remaining):
-        # Each slot can contribute at most once, even with many configurations.
-        capacity, primary = Counter(), Counter()
-        for slot, options in remaining.items():
+        # The same remaining domains can arise with different unmet floors.
+        key = (frozenset((slot, frozenset(map(id, options)))
+                         for slot, options in remaining.items()),
+               frozenset((k, v) for k, v in floors.items() if v > 0))
+        if key in infeasible:
+            return False
+        if extend(remaining):
+            return True
+        infeasible.add(key)
+        return False
+
+    def extend(remaining):
+        primary = defaultdict(list)
+        for slot in remaining:
             s, regime = requirements[slot]
             if regime == "primary":
-                primary[s] += 1
-                for kind in {c["kappa_regime"] for c in options}:
-                    capacity[s, kind] += 1
+                primary[s].append(slot)
         deficit = Counter()
         for (s, kind), need in floors.items():
-            if need > capacity[s, kind]:
-                return False
-            deficit[s] += max(0, need)
-        if any(need > primary[s] for s, need in deficit.items()):
-            return False
+            if need > 0:
+                deficit[s] += need
+                if (deficit[s] > len(primary[s])
+                        or not enough_options(remaining, need, slots=primary[s], kind=kind)):
+                    return False
         if not remaining:
             return True
+        if not enough_options(remaining, len(remaining)):
+            return False
         slot = min(remaining, key=lambda t: len(remaining[t]))
         s, regime = requirements[slot]
         for choice in remaining[slot]:
-            if (regime == "primary" and deficit[s] == primary[s]
+            if (regime == "primary" and deficit[s] == len(primary[s])
                     and floors[s, choice["kappa_regime"]] <= 0):
                 continue
             reduced = {}
@@ -689,36 +740,53 @@ def _decode_config(row, excluded):
                 stratum_id=focals[0][0], regime_tag=regime)
 
 
-def _focal_metadata(config, index):
-    stratum, _, _, _, guard, witnesses = config["focal_key"][index]
-    return (stratum, guard, witnesses, config["norm_stmt_sha256"][index],
-            config["proof_skeleton_sha256"][index],
-            config["residual_menu_ambiguity_after_pub_cex"][index])
-
-
 def _frame_registries(configs):
-    """Freeze the first representation of each mutation and client across roles."""
-    clients = {}
-    mutations = {}
-    declarations = {}
+    """Bind facts at their source and return the validated client ranking data."""
+    clients, declarations = {}, {}
+    strata, originals = {}, {}
+    mutations, families = {}, {}
+    direct_clients = defaultdict(set)
 
     def check_declaration(name, module, count):
         if declarations.setdefault(name, (module, count)) != (module, count):
             raise ValueError("Inconsistent declaration module or fan_in")
 
     for config in configs:
-        _, _, focals, pairs, clean, _ = config["config_key"]
+        _, regime, focals, pairs, clean, _ = config["config_key"]
         for i, focal in enumerate(focals):
-            _, module, name, *_ = focal
+            stratum, module, name, _, guard, witnesses = focal
             check_declaration(name, module, config["fan_in"][i])
-            mutations.setdefault(focal[1:4], _focal_metadata(config, i))
+            original = config["norm_stmt_sha256"][i], config["proof_skeleton_sha256"][i]
+            mutation = guard, witnesses, config["residual_menu_ambiguity_after_pub_cex"][i]
+            if (strata.setdefault(module, stratum) != stratum
+                    or originals.setdefault((module, name), original) != original
+                    or mutations.setdefault(focal[1:4], mutation) != mutation):
+                raise ValueError("Inconsistent deterministic focal metadata")
+            # _decode_config has excluded self references, ineligible names and
+            # excluded production modules. Synthetic fixtures use stand-ins.
+            direct_clients[name].update(client[1] for client in pairs[i])
+        if regime == "2":
+            # Both clients in B's pair directly use A as well.
+            direct_clients[focals[0][2]].update(client[1] for client in pairs[1])
+        if clean:
+            # U_clean may also be a focal in another configuration.
+            direct_clients[clean[0][1]].add(clean[1][1])
+        if regime == "primary":
+            family = (tuple(f[1:3] for f in focals),
+                      tuple(tuple(c[:2] for c in pair) for pair in pairs))
+            kappa = config["kappa_regime"]
+            if families.setdefault(family, kappa) != kappa:
+                raise ValueError("Inconsistent primary kappa_regime")
         for group in (*pairs, clean or ()):
             for module, name, digest, count in group:
                 check_declaration(name, module, count)
                 identity = module, digest, count
                 if clients.setdefault(name, identity) != identity:
                     raise ValueError("Inconsistent client expected_type_digest")
-    return MappingProxyType(clients), MappingProxyType(mutations)
+    for _, name in originals:
+        if declarations[name][1] < len(direct_clients[name]):
+            raise ValueError("fan_in below distinct direct client count")
+    return MappingProxyType(clients)
 
 
 def validate_candidate_frame(frame, *, allow_synthetic_gate_a=False) -> tuple[dict, ...]:
@@ -749,7 +817,7 @@ def validate_candidate_frame(frame, *, allow_synthetic_gate_a=False) -> tuple[di
             raise ValueError("Invalid fixture_origin for candidate frame")
         excluded = load_excluded_34_modules()
         result = tuple(_decode_config(record, excluded) for record in records)
-        clients, mutations = _frame_registries(result)
+        clients = _frame_registries(result)
 
         def rank(name):
             _, digest, count = clients[name]
@@ -759,9 +827,6 @@ def validate_candidate_frame(frame, *, allow_synthetic_gate_a=False) -> tuple[di
         previous = None
         for config in result:
             unit, regime, focals, pairs, clean, _ = config["config_key"]
-            if any(mutations[focal[1:4]] != _focal_metadata(config, i)
-                   for i, focal in enumerate(focals)):
-                raise ValueError("Inconsistent deterministic focal metadata")
             roles = tuple((first[1], second[1]) for first, second in pairs)
             identity = (unit, regime, focals, tuple(map(frozenset, roles)),
                         tuple(decl[1] for decl in clean or ()))

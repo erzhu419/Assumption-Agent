@@ -127,7 +127,7 @@ def _registered_family(regime, arm, forks):
     for action, fork in forks.items():
         for route, client in zip(base.routes(action), fork.private_clients, strict=True):
             assert goals.setdefault(route.query_id, client.expected_type_digest) == client.expected_type_digest
-    return m.build_sequential_family_spec("S001", "S1", regime, arm=arm, query_type_digests=goals,
+    return m.build_sequential_family_spec("S001", "S1", regime, arm=arm, query_type_digests=goals, fork_specs=forks,
                                           client_orders={"A": (0, 1), "B": (0, 1)})
 
 
@@ -155,6 +155,37 @@ def shared_forks():
 
 
 class TestRealLean:
+    @pytest.mark.parametrize("layer", ["L1", "L2", "L3", "L4", "L5.live", "L5.disabled_A"])
+    @pytest.mark.parametrize("code,timeout,rule", [
+        (-9, False, settlement.ReceiptRuleClass.RULE_10_RESIDUAL_FAIL_CLOSED_HALT),
+        (137, False, settlement.ReceiptRuleClass.RULE_10_RESIDUAL_FAIL_CLOSED_HALT),
+        (1, False, settlement.ReceiptRuleClass.RULE_7_VALID_PAID_MATH_REJECTION_COMPLETED),
+        (-9, True, settlement.ReceiptRuleClass.RULE_5_MEASURED_TIMEOUT_COMPLETED),
+    ])
+    def test_private_process_failures(self, admitted_primary, tmp_path, monkeypatch,
+                                      layer, code, timeout, rule):
+        fork, proof, q, _ = admitted_primary
+        clock = m.M3ActionClock(timer=lambda: 0.)
+        store = _store(tmp_path, clock)
+        message = "<stdin>:4:1: error: type mismatch" if code == 1 else ""
+        receipt = lean._decode(lean.kernel._Result(code, message, "", timeout), "synthetic", (), ())
+        if layer.startswith("L5.disabled"):
+            receipt = dict(ok=False, reason="invalid_disabled_control", receipt=receipt)
+        gate = dict(ok=False, reason="repair_rejected", layer=layer, actual_lean_checks=1,
+                    operations=[dict(layer=layer, receipt=receipt)])
+        monkeypatch.setattr(lean, "verify_m3_16op_admission", lambda *args, **kw: gate)
+        row = m.execute_arm_blind_action(fork, _submit(proof), store, clock,
+                                         absence_qualification=q, **_launch())
+        assert row["rule_class"] == _store(tmp_path, clock).state.attempts[0].rule_class == rule
+        assert row["timed_out"] is timeout
+        assert row["C"] == 1.8 and not store.paid_queries
+        if rule in settlement._HALT_RULES:
+            assert row["status"] == AttemptStatus.ATTEMPTED and row["infra_error"]
+            assert row["scored_utility"] is None and store.state.blocks_redispatch
+        else:
+            assert row["status"] == AttemptStatus.REJECTED_WITH_EVIDENCE
+            assert row["scored_utility"] == 0 and not store.state.blocks_redispatch
+
     def test_l5_cut_restoring_orig_l_cannot_install_or_pay(self, lean_pair, tmp_path):
         (fork, proof), _ = lean_pair
         first, second = fork.private_clients
@@ -219,6 +250,48 @@ class TestRealLean:
         assert all(len(list(root.glob("*/receipt.*.json"))) == 2
                    for root in (store.primary_dir, store.mirror_dir))
 
+    @pytest.mark.parametrize("interrupt_slot,last,rule", [
+        (1, 4, settlement.ReceiptRuleClass.RULE_9_INSTALLED_PAID_COMPLETED),
+        (2, 4, settlement.ReceiptRuleClass.RULE_9_INSTALLED_PAID_COMPLETED),
+        (2, 2, RULE1),
+    ])
+    def test_recovered_p2b_still_requires_final_clock_and_classification(
+            self, admitted_primary, tmp_path, monkeypatch, interrupt_slot, last, rule):
+        fork, proof, q, gate = admitted_primary
+        clock = m.M3ActionClock(timer=lambda: 0.)
+        events = []
+
+        def hook(event):
+            events.append(event)
+            if event == "P2b.after_replace" and events.count(event) == interrupt_slot:
+                raise OSError("renamed, directory sync pending")
+
+        store = m.M3SettlementStore(tmp_path / "p", tmp_path / "m", crash_hook=hook,
+                                    clock=iter((0, 1, 2, 3, last)).__next__)
+        classify = settlement.classify_action_receipt
+
+        def trace_classification(receipt, **kwargs):
+            events.append("classify")
+            assert not store.paid_queries
+            return classify(receipt, **kwargs)
+
+        monkeypatch.setattr(lean, "verify_m3_16op_admission", lambda *args, **kw: gate)
+        monkeypatch.setattr(settlement, "classify_action_receipt", trace_classification)
+        row = m.execute_arm_blind_action(fork, _submit(proof), store, clock,
+                                         absence_qualification=q, **_launch())
+        assert events.count("P2b.after_replace") == 2 and row["rule_class"] == rule
+        if rule == RULE1:
+            assert "halt.primary.before_write" in events and "complete.primary.before_write" not in events
+        else:
+            assert events.index("classify") < events.index("complete.primary.before_write")
+            assert events[-1] == "complete.mirror.after_dir_fsync"
+        for _ in range(2):
+            state = settlement.recover_settlement_state(store.primary_dir, store.mirror_dir,
+                                                         route_registry=store.route_registry)
+            assert [r.t_complete for r in state.records] == [2., 4.]
+            assert sum(r.paid_amount for r in state.records) == row["U"] == (0 if rule == RULE1 else 24)
+            assert state.blocks_redispatch == state.blocks_confirmation == (rule == RULE1)
+
     def test_second_mirror_rename_sync_failure_seals_installed_rule_two(
             self, admitted_primary, tmp_path, monkeypatch):
         fork, proof, q, gate = admitted_primary
@@ -266,10 +339,15 @@ class TestRealLean:
         clock = m.M3ActionClock(timer=lambda: 0.)
         store = _store(tmp_path, clock)
         classify = settlement.classify_action_receipt
+        contexts = []
 
         def late_failure(receipt, **context):
-            assert len(store.paid_queries) == 2
-            return classify({**receipt, **override}, **context)
+            assert len(store._pending_records) == 2 and not store.paid_queries
+            assert store.state.blocks_redispatch and store.state.blocks_confirmation
+            assert not _store(tmp_path, clock).paid_queries
+            contexts.append(context)
+            receipt.update(override)
+            return classify(receipt, **context)
 
         monkeypatch.setattr(lean, "verify_m3_16op_admission", lambda *args, **kw: gate)
         monkeypatch.setattr(settlement, "classify_action_receipt", late_failure)
@@ -285,11 +363,31 @@ class TestRealLean:
         assert store.state.attempts[-1].rule_class == rule
         assert store.state.blocks_confirmation and store.state.blocks_redispatch
         assert store.paid_queries == {} and not store.published_routes
+        assert not list(tmp_path.glob("*/*/complete.*.json"))
+        replay = json.loads(json.dumps(row))
+        assert replay["payment_revoked"] and replay["pre_revocation_inputs"]["U"] == 24
+        assert replay["C"] == -replay["G"] == 1.8
+        monkeypatch.setattr(settlement, "classify_action_receipt", classify)
+        public = settlement.project_public_action_row(replay)
+        assert public["U"] == 24 and public["G"] == 24 - 1.8
+        for result in (classify(replay, **contexts[0]), settlement.classify_public_action_row(
+                public, query_specs=contexts[0]["query_specs"])):
+            assert result["rule_class"] == rule and result["scored_utility"] is None
+            assert result["halt_study"] and not result["completed_obs"]
+        for change in (dict(U=24), dict(pub_slot_0_paid=14), dict(G=22.2)):
+            with pytest.raises(ValueError, match="revoked payment"):
+                classify(dict(replay, **change), **contexts[0])
 
     def test_disjunction_binds_both_clients_and_designated_branches(self, shared_forks):
         _, a, b, proof = shared_forks
         forks = {"A": a, "B": b}
         family = _registered_family("1a", SG, forks)
+        assert family.action_designs["B"].residual_menu_ambiguity == 2
+        changed_menu = (*b.guard_menu_choices[:-1], "x ≠ 2")
+        for changed in (replace(b, guard_menu_choices=changed_menu),
+                        replace(b, residual_menu_ambiguity_after_pub_cex=1)):
+            with pytest.raises(ValueError, match="design"):
+                _run_forks(family, {"A": a, "B": changed}, proof)
         first, second = b.private_clients
         for changed, reason in ((replace(first, expected_type_digest="e" * 64), "goal"),
                                 (replace(first, finish="exact Or.inl viaRepair"), "branch")):
@@ -384,7 +482,7 @@ class TestRealLean:
         forks = {a: _lean_fork(a, arm=ENUM)[0] for a in "AB"}
         goals = {r.query_id: c.expected_type_digest for key, fork in forks.items()
                  for r, c in zip(family.routes(key), fork.private_clients)}
-        family = m.build_sequential_family_spec("S001", "S1", "4b", query_type_digests=goals)
+        family = m.build_sequential_family_spec("S001", "S1", "4b", query_type_digests=goals, fork_specs=forks)
         row = m.run_sequential_trajectory(family, ENUM, chargeable=False, fork_specs=forks,
                                           prng=sampler.M3PRNG(bytes(32)), slot_id="S1:seq:4")
         _check_schema(row)
@@ -456,7 +554,7 @@ class TestRealLean:
             assert context["prior_paid_queries"] == frozenset() and len(context["query_specs"]) == 2
             first, second = (h.reward_values[i] for i in order)
             assert (row["pub_slot_0_value"], row["pub_slot_1_value"]) == (first, second)
-            boundary = dict(row, pub_slot_0_complete_sec=599.9, pub_slot_1_complete_sec=600.1,
+            boundary = dict(row, pub_slot_0_complete_sec=599.9, pub_slot_1_complete_sec=600.1, wall_seconds=600.1,
                             pub_slot_1_disposition="EXPIRED_QUERY_DEADLINE", pub_slot_1_paid=0., U=first)
             assert classify(boundary, **context)["scored_utility"] == first
             swapped = dict(boundary, pub_slot_0_value=second, pub_slot_1_value=first,
@@ -1560,11 +1658,60 @@ def test_completion_cannot_precede_decision_slice(step, times):
                                     prng=sampler.M3PRNG(bytes(32)), slot_id=_slot("1a"))
 
 
-def test_validation_crossing_cutoff_is_charged_to_first_slot(tmp_path, monkeypatch):
+@pytest.mark.parametrize("gap", [
+    "first_preflight", "second_preflight", "transport", "postflight", "L1_L5", "install", "P1a", "P1b"])
+def test_action_local_handoffs_expire_both_slots_and_change_step_two(tmp_path, gap):
+    now = 0.
+    clock = m.M3ActionClock(timer=lambda: now)
+    family = m.build_sequential_family_spec("S001", "S1", "1a")
+    world = family.world_id(F)
+    routes = family.routes("A")
+    repair = m._fixture_artifact(world, "m3_decl_S001_A", "proof")
+    clients = tuple(m._fixture_artifact(
+        world, r.answer_decl, r.route_id, "client-v1", query=family.query_registry[r.query_id],
+        branch=r.branch) for r in routes)
+    charged = False
+
+    def delay(boundary):
+        nonlocal now, charged
+        if boundary == gap and not charged:
+            now += .2
+            charged = True
+
+    def hook(event):
+        if event.endswith(".before_write"):
+            delay(event.split(".")[0])
+
+    store = _store(tmp_path, clock, crash_hook=hook)
+    now += 2000.  # No sibling waiting belongs to this dispatch.
+    with clock.meter("preflight"):
+        delay("first_preflight")
+        store.record_attempt_dispatch("attempt", family.family_id, world, "A")
+    delay("second_preflight")
+    with clock.meter("preflight"):
+        now += 79.9
+    for phase, duration in (("transport", 119.), ("postflight", 0.), ("L1_L5", 400.)):
+        delay(phase)
+        with clock.meter(phase):
+            now += duration
+    delay("install")
+    assert clock.remaining_budget_sec(600.) == pytest.approx(0. if charged else .1)
+    records = m._publish(store, clock, family.family_id, world, 1, routes, family.query_registry,
+                         (0, 1), {"A": repair}, clients, attempt_id="attempt")
+    assert charged and [d["t_complete"] for d in records] == pytest.approx([600.1, 600.1])
+    assert all(d["disposition"] == "EXPIRED_EPOCH_CUTOFF" for d in records)
+    assert clock.elapsed_action_sec == pytest.approx(600.1) and not store.paid_queries
+    demands = family.demands(601., attempted={"A"}, installed={"A"}, paid=store.paid_queries)
+    assert m._decision(F, demands, m._priority(family), None)[0] == "B"
+
+
+@pytest.mark.parametrize("use_default_store_timer", [False, True])
+def test_validation_crossing_cutoff_is_charged_to_first_slot(tmp_path, monkeypatch, use_default_store_timer):
     now = 0.
     clock = m.M3ActionClock(timer=lambda: now)
     clock.advance("preflight", 598.9)
-    store = _store(tmp_path, clock)
+    store = (m.M3SettlementStore(tmp_path / "p", tmp_path / "m") if use_default_store_timer
+             else _store(tmp_path, clock))
     validate = store._validate
 
     def delayed(*args):
@@ -1616,4 +1763,103 @@ def test_phase_two_overhead_changes_only_subsequent_payment(tmp_path):
     assert clock.elapsed_action_sec == store.t_action == 601.25
     assert [clock.phases[k] for k in m._SLOT_PHASES] == [.25, .5, .25, .5]
     assert store.paid_queries == {"q_sh": 600.}
+
+
+def _simulate_4b(family, arm, **design):
+    return m.run_sequential_trajectory(
+        family, arm, simulation_mode=True, slot_id="S1:seq:4", prng=sampler.M3PRNG(bytes(32)),
+        step_outcomes=[dict(installed=arm == SG, **design), False])
+
+
+@pytest.mark.parametrize("field", [
+    "action_target_digest", "guard_menu_sha256", "public_cex_sha256", "residual_menu_ambiguity",
+])
+def test_hindsight_freezes_action_inputs_before_comparing_arms(field):
+    family = m.build_sequential_family_spec("S001", "S1", "4b")
+    formal, static = [_simulate_4b(family, arm, residual_menu_ambiguity=1) for arm in (F, SG)]
+    winner = m.exact_small_oracle_observed_hindsight(
+        [formal, static], regime="4b", execution_ledger=[formal.execution_commitment, static.execution_commitment])
+    assert winner["world_id"] == static["world_id"] and winner["U"] == 22.
+    changed = {field: 8 if field == "residual_menu_ambiguity" else "a" * 64}
+    with pytest.raises(ValueError, match="design"):
+        _simulate_4b(family, SG, **changed)
+    other = replace(family.action_designs["A"], **changed)
+    designs = dict(family.action_designs, A=other)
+    modified = replace(family, action_designs=designs)
+    designs.clear()
+    assert modified.action_designs["A"] == other
+    static = _simulate_4b(modified, SG)
+    assert formal["family_design_digest"] != static["family_design_digest"]
+    with pytest.raises(ValueError, match="design"):
+        m.exact_small_oracle_observed_hindsight(
+            [formal, static], regime="4b", execution_ledger=[formal.execution_commitment, static.execution_commitment])
+
+
+@pytest.mark.parametrize("value", [None, True, 1., "1", 0, 9, 8])
+def test_hindsight_rechecks_frozen_ambiguity_even_on_self_consistent_ledger(value):
+    family = m.build_sequential_family_spec("S001", "S1", "4b")
+    with pytest.raises(ValueError, match="design"):
+        _simulate_4b(family, SG, residual_menu_ambiguity=value)
+    row = _simulate_4b(family, F)
+    row["step_1_residual_menu_ambiguity"] = value
+    row["trajectory_sha256"] = m._trajectory_digest(row)
+    ledger = replace(row.execution_commitment, row_digest=row["trajectory_sha256"],
+                     step_1_record=m._step_record(row, 1))
+    with pytest.raises(ValueError, match="ambiguity"):
+        m.exact_small_oracle_observed_hindsight([row], regime="4b", execution_ledger=[ledger])
+
+
+def test_hindsight_requires_null_ambiguity_at_stop():
+    row = _trajectory("4a", F)
+    assert row["step_2_action"] == "STOP" and row["step_2_residual_menu_ambiguity"] is None
+    row["step_2_residual_menu_ambiguity"] = 1
+    row["trajectory_sha256"] = m._trajectory_digest(row)
+    ledger = replace(row.execution_commitment, row_digest=row["trajectory_sha256"],
+                     step_2_record=m._step_record(row, 2))
+    with pytest.raises(ValueError, match="STOP"):
+        m.exact_small_oracle_observed_hindsight([row], regime="4a", execution_ledger=[ledger])
+
+
+def test_shared_raw_timer_store_meters_install_to_settle_handoff(tmp_path):
+    family = m.build_sequential_family_spec("S001", "S1", "1a")
+    world = family.world_id(family.arm)
+    routes = family.routes("A")
+    repair = m._fixture_artifact(world, "m3_decl_S001_A", "proof")
+    clients = tuple(
+        m._fixture_artifact(world, x.answer_decl, x.route_id, "client-v1",
+                            query=family.query_registry[x.query_id], branch=x.branch)
+        for x in routes
+    )
+    now = 0.0
+
+    def timer():
+        return now
+
+    clock = m.M3ActionClock(timer=timer)
+    store = settlement.M3SettlementStore(tmp_path / "p", tmp_path / "m", clock=timer)
+    orig_settle = store.settle_action_slots
+
+    def handoff(*args, **kwargs):
+        nonlocal now
+        now += 0.2
+        return orig_settle(*args, **kwargs)
+
+    store.settle_action_slots = handoff
+    with clock.meter("preflight"):
+        store.record_attempt_dispatch("attempt_raw", family.family_id, world, "A")
+        now += 79.9
+    with clock.meter("transport"):
+        now += 119.0
+    with clock.meter("postflight"):
+        pass
+    with clock.meter("L1_L5"):
+        now += 400.0
+    m._publish(store, clock, family.family_id, world, 1, routes, family.query_registry,
+               (0, 1), {"A": repair}, clients, attempt_id="attempt_raw")
+    reopened = settlement.M3SettlementStore(tmp_path / "p", tmp_path / "m",
+                                            route_registry=store.route_registry).state
+    assert [round(r.t_complete, 5) for r in reopened.records] == [600.1, 600.1]
+    assert sum(r.paid_amount for r in reopened.records) == 0.0
+    demands = family.demands(601.0, attempted={"A"}, installed={"A"}, paid=reopened.paid_queries)
+    assert m._decision(family.arm, demands, m._priority(family), None)[0] == "B"
 

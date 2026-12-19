@@ -229,6 +229,44 @@ def verify_cut_original_absence(
     return q
 
 
+_ERROR = re.compile(r"^<stdin>:(\d+):(\d+): error: (.*)$", re.MULTILINE)
+_INFRA_DIAGNOSTIC = re.compile(
+    r"bwrap:|sandbox|panic|killed|out of memory|\boom\b|segmentation fault|"
+    r"out of stack|stack overflow|interrupted|heartbeat|fatal error|"
+    r"\bsig(?:kill|segv|abrt|term)\b|core dumped|bus error|bad_alloc|"
+    r"unknown module|unknown package|import error|invalid import|object file", re.IGNORECASE)
+
+
+def lean_infra_error(receipt: Mapping) -> bool:
+    """Inspect private receipts, including the failed replay inside an L5 control."""
+    if receipt.get("infra_error") or receipt.get("reason") == "lean_infra_error":
+        return True
+    nested = receipt.get("receipt")
+    if nested is not None and lean_infra_error(nested):
+        return True
+    if receipt.get("timed_out"):
+        return False
+    code = receipt.get("exit_code")
+    diagnostic = receipt.get("diagnostic", "")
+    if (code is not None and code not in (0, 1)) or _INFRA_DIAGNOSTIC.search(diagnostic):
+        return True
+    if code == 1 or (nested is None and receipt.get("reason") == "lean_rejected"):
+        return (type(code) is not int or code != 1
+                or not any(m[3].strip() for m in _ERROR.finditer(diagnostic)))
+    return False
+
+
+def _process_failure(result: kernel._Result, nonce: str) -> dict:
+    """Preserve the exit status and inspect all diagnostics before any truncation."""
+    failure = kernel._receipt(result, nonce)
+    failure.update(exit_code=result.code, timed_out=result.timed_out,
+                   diagnostic=result.stdout + result.stderr)
+    failure["infra_error"] = lean_infra_error(failure)
+    if failure["infra_error"]:
+        failure["reason"] = "lean_infra_error"
+    return failure
+
+
 def _decode(result: kernel._Result, nonce: str, originals: tuple[str, ...],
             repairs: tuple[str, ...]) -> dict:
     """Authenticate the exact message sequence before using V2's identity decoder."""
@@ -239,7 +277,7 @@ def _decode(result: kernel._Result, nonce: str, originals: tuple[str, ...],
     prefixes = ([_ABSENT] if originals else []) + [_TARGET, _REPLAY]
     if not result.ok:
         errors = "\n".join(s for s in lines if not s.startswith(tuple(prefixes)))
-        failure = kernel._receipt(replace(result, stderr=errors), nonce)
+        failure = _process_failure(replace(result, stderr=errors), nonce)
         # An expected disabled failure still needs the complete authenticated
         # absence and target snapshots, in that order and without a replay.
         failure["target_verified"] = bool(
@@ -388,7 +426,6 @@ def verify_m3_artifact_binding(
     return True, "bound", ids
 
 
-_ERROR = re.compile(r"^<stdin>:(\d+):(\d+): error: (.*)$", re.MULTILINE)
 _EXPECTED_ERROR = re.compile(
     r"unknown identifier '([^']+)'|(?:application )?type mismatch|unsolved goals")
 _UNRELATED = re.compile(
@@ -481,6 +518,7 @@ def verify_m3_disabled_control(
               and l5_quarantine_verified(receipt, family_orig_names)
               and _attributed(receipt, disabled_proof_body, edited_span, expected_site_tokens))
     return dict(ok=passed, env_digest=receipt["env_digest"], timed_out=receipt["timed_out"],
+                infra_error=lean_infra_error(receipt),
                 reason=receipt["reason"] if not receipt["ok"] else "disabled_proof_succeeded",
                 diagnostic=receipt.get("diagnostic", ""), receipt=receipt,
                 edited_span=edited_span, expected_site_tokens=expected_site_tokens,
@@ -857,6 +895,26 @@ def _premise_probes(task: M3Admission, prefix: str) -> tuple[str, str]:
             probe(inhabited, body))
 
 
+def _private_v2_replay(source: str, seconds: float) -> dict:
+    """Use V2 certificates for L2/L4 but retain the process evidence V2's _check drops."""
+    nonce = secrets.token_hex(16)
+    source = source.replace("#bprrBegin\n", f'#bprrBegin\n#bprrNonce "{nonce}"\n', 1)
+    result = kernel._run(source, seconds)
+    if result.ok:
+        receipt = kernel._receipt(result, nonce)
+    else:
+        prefixes = ("BPRR_TARGET_JSON: ", "BPRR_BOUNDARY_JSON: ", "BPRR_REPLAY_JSON: ")
+        errors = "".join(s for s in result.stderr.splitlines(True) if not s.startswith(prefixes))
+        receipt = _process_failure(replace(result, stderr=errors), nonce)
+    if "#bprrCheckBoundary " in source:
+        boundary = kernel._authenticated(result.stderr, "BPRR_BOUNDARY_JSON: ", nonce)
+        receipt["boundary_is_prop"] = boundary.get("is_prop") if boundary else None
+        if (type(receipt["boundary_is_prop"]) is not bool
+                and not receipt["timed_out"] and not lean_infra_error(receipt)):
+            receipt.update(ok=False, reason="unknown_scope")
+    return receipt
+
+
 def verify_m3_16op_admission(
     task: M3Admission, *, family_orig_names: Sequence[str], guard: str, proof_body: str,
     timeout: float = 25.0,
@@ -908,8 +966,12 @@ def verify_m3_16op_admission(
         ops.append(dict(op=len(ops) + 1, layer=layer, receipt=receipt))
 
     def finish(reason, layer=None):
+        infra_error = any(lean_infra_error(op["receipt"]) for op in ops)
+        if infra_error:
+            reason = "lean_infra_error"
         ok = reason == "ADMITTED" and len(ops) == 16
-        return dict(ok=ok, reason=reason, layer="ADMITTED" if ok else layer or ops[-1]["layer"],
+        return dict(ok=ok, reason=reason, infra_error=infra_error,
+                    layer="ADMITTED" if ok else layer or ops[-1]["layer"],
                     lean_ops=16, actual_lean_checks=sum(
                         op["receipt"]["reason"] not in {
                             "invalid_source", "budget_exhausted", "env_digest_mismatch"}
@@ -943,10 +1005,10 @@ def verify_m3_16op_admission(
     prefix = f"∀ {binders}, " + "".join(f"({p}) → " for p in task.premises)
     proposed = prefix + f"({guard}) → "
     vac, inhab = _premise_probes(task, proposed)
-    audit = run("L2.boundary", lambda t: kernel._check(vac, t))
+    audit = run("L2.boundary", lambda t: _private_v2_replay(vac, t))
     if audit.get("boundary_is_prop") is not True or audit["reason"] != "lean_rejected":
         return finish("invalid_boundary_or_vacuous")
-    audit = run("L2.inhabitance", lambda t: kernel._check(inhab, t))
+    audit = run("L2.inhabitance", lambda t: _private_v2_replay(inhab, t))
     if not audit["ok"] or audit.get("boundary_is_prop") is not True:
         return finish("unproved_inhabitance")
 
@@ -976,10 +1038,24 @@ def verify_m3_16op_admission(
         return finish("invalid_negative_witness")
 
     def refute(seconds):
-        _, ref, receipt = kernel.verify_whole_refutation(
-            task.header, prefix + task.conclusion, task.refutation_proof,
-            decl_name=task.decl_name, decl_version="deleted-v0", world_id=task.world_id,
-            prelude_decls=task.prelude_decls, timeout=seconds)
+        # V2's full-scope whole-statement challenge, with the raw exit checked above.
+        try:
+            source = _cut(task.header, task.prelude_decls) + f"#bprrFresh {kernel._name(task.decl_name)}\n"
+            source += kernel._expected("M14Goal", prefix + task.conclusion)
+            source += kernel._expected("M14Claim", "bprrRefuteTarget% M14Goal full")
+            source += kernel._prove("M14Claim", task.refutation_proof)
+            source += "#bprrCheckRefute M14Goal M14Certificate full\n"
+        except ValueError as exc:
+            return kernel._rejected("invalid_source", str(exc))
+        receipt = _private_v2_replay(source, seconds)
+        ref = None
+        if receipt["ok"]:
+            term = receipt["checked_term_digest"]
+            identity = (task.world_id, task.decl_name, "deleted-v0")
+            env = kernel._environment_digest(task.header, task.prelude_decls)
+            ref = RefutationRecord(kernel._digest([*identity, term, env, None]), *identity,
+                                   receipt["target_digest"], receipt["level_scope"],
+                                   receipt["axioms"], None, term)
         return dict(receipt, refutation=ref)
 
     ref = run("L4.refutation", refute).get("refutation")

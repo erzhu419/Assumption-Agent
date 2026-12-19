@@ -254,6 +254,7 @@ class M3ForkSpec:
                 or not any(line.strip().startswith("import ") for line in self.header.splitlines())
                 or not self.orig_decl_names or not self.family_id
                 or not re.fullmatch(r"m3_decl_(P\d{3}_[HL]|S\d{3}_[ABC])", self.internal_decl_name)
+                or type(self.residual_menu_ambiguity_after_pub_cex) is not int
                 or not 1 <= self.residual_menu_ambiguity_after_pub_cex <= 8):
             raise ValueError("Invalid Gate A fork")
         lean._cut(self.header, self.prelude_decls)
@@ -532,12 +533,13 @@ class M3ActionClock:
         self.phases = dict.fromkeys(("preflight", "transport", "postflight", "L1_L5", "install",
                                      *_SLOT_PHASES), 0.0)
         self._timer = timer
-        self._phase = self._last = None
-        self._last_reading = self._admission_end = None
-        self._install_end = None
+        self._phase = self._origin = self._last = None
+        self._last_reading = self._handoff = None
+        self._injected = 0.
         self._publication = None
 
     def advance(self, phase, seconds):
+        """Add explicit synthetic time, independent of the running timer."""
         _offline()
         if phase not in self.phases:
             raise ValueError("Invalid clock phase")
@@ -546,20 +548,23 @@ class M3ActionClock:
         if seconds < 0:
             raise settlement.ClockInvarianceError("CLOCK_MONOTONICITY_VIOLATION")
         self.phases[phase] += seconds
+        self._injected += seconds
 
     def _read(self):
         now = self._timer()
-        if not isfinite(now):
+        if not settlement._number(now):
             raise settlement.ClockInvarianceError("NON_FINITE_CLOCK")
         if self._last_reading is not None and now < self._last_reading:
             raise settlement.ClockInvarianceError("CLOCK_MONOTONICITY_VIOLATION")
         self._last_reading = now
         return now
 
-    def _tick(self):
+    def _tick(self, phase):
         now = self._read()
-        if self._last is not None:
-            self.advance(self._phase, now - self._last)
+        if self._origin is None:
+            self._origin = now
+        else:
+            self.phases[phase] += now - self._last
         self._last = now
 
     @contextmanager
@@ -567,27 +572,27 @@ class M3ActionClock:
         _offline()
         if self._phase is not None or phase not in self.phases:
             raise ValueError("Invalid or overlapping phase")
+        # Start at the first meter, never at clock construction. Keep the
+        # last observation across handoffs. Gaps on either side of transport
+        # belong to pre/postflight so the provider gets its measured budget.
+        self._tick(self._handoff or phase)
         self._phase = phase
-        # Use one shared boundary even if the handoff itself takes time.
-        if phase == "install":
-            self._last = self._admission_end
+        self._handoff = None
         try:
-            self._tick()
             yield
-            self._tick()
-            if phase == "L1_L5":
-                self._admission_end = self._last
-            elif phase == "install":
-                self._install_end = self._last
+            self._tick(phase)
         finally:
-            self._last = self._phase = None
+            self._phase = None
+            if phase != "install":
+                self._handoff = "postflight" if phase == "transport" else phase
 
     @property
     def elapsed_action_sec(self):
         _offline()
-        if self._phase is not None:
-            self._tick()
-        return DECISION_SLICE_SEC + fsum(self.phases.values())
+        if self._phase or self._handoff:
+            self._tick(self._phase or self._handoff)
+        measured = 0. if self._origin is None else self._last - self._origin
+        return fsum((DECISION_SLICE_SEC, self._injected, measured))
 
     @property
     def t_action(self):
@@ -596,17 +601,16 @@ class M3ActionClock:
     def clock_fn(self):
         """The store samples the origin, then each P1b and P2b boundary."""
         _offline()
-        now = self._read()
-        if self._publication is not None:
-            index, last = self._publication
-            if last is None:
-                # Include the handoff to settle_action_slots in the first measurement.
-                now = self._install_end
-            else:
-                self.advance(_SLOT_PHASES[index], now - last)
-                index += 1
-            self._publication = (index, now)
-        return now
+        if self._publication is None:
+            return self._read()
+        if self._publication == -1:
+            # Check monotonicity at the handoff without moving the install
+            # boundary. The interval still belongs to slot 0's first phase.
+            self._read()
+        else:
+            self._tick(_SLOT_PHASES[self._publication])
+        self._publication += 1
+        return self.elapsed_action_sec
 
     def remaining_budget_sec(self, cutoff_sec):
         _offline()
@@ -648,7 +652,7 @@ def _primary_routes(f):
 
 
 def _publish(store, clock, family_id, world_id, epoch, routes, queries, order, repairs, clients,
-             *, attempt_id):
+             *, attempt_id, defer_completion=False):
     """Install the checked repairs, then bind each client to its immutable route."""
     with clock.meter("install"):
         publications, registry = [], []
@@ -674,34 +678,40 @@ def _publish(store, clock, family_id, world_id, epoch, routes, queries, order, r
             manifest, family_id=family_id, trajectory_id=world_id,
             route_id=routes[i].route_id, pub_slot=slot) for slot, i in zip(_SLOTS, order, strict=True)]
     elapsed = clock.elapsed_action_sec
-    clock._publication = (0, None)
+    # A standalone store defaults to its own monotonic timer. Bind the
+    # runner's origin for this action, retaining any separate test clock.
+    store_timer = store._clock
+    if store_timer in (settlement.monotonic, clock._timer):
+        store._clock = clock.clock_fn
+    clock._publication = -1
     try:
         # Validation and both durable intents count toward the first completion.
         records = store.settle_action_slots(bindings, queries, manifest=manifest,
-                                            elapsed_action_sec=elapsed, attempt_id=attempt_id)
+                                            elapsed_action_sec=elapsed, attempt_id=attempt_id,
+                                            defer_completion=True, recover_p2b=True)
     except OSError:
         recovered = settlement.recover_settlement_state(
             store.primary_dir, store.mirror_dir, expected_routes=bindings,
             route_registry=store.route_registry)
-        # Only recover_settlement_state can activate receipts, after syncing both
-        # directories. Replace the poisoned writer's snapshot without republishing.
+        # No surviving checked pair. Recover only durable timestamp evidence.
         store.state = recovered
         store._blocked = recovered.blocks_redispatch
         by_binding = {r.bound: r for r in recovered.records}
         records = [by_binding[b] for b in bindings]
-        if clock._publication[1] is not None and clock._publication[0] < len(_SLOT_PHASES):
+        if 0 <= clock._publication < len(_SLOT_PHASES):
             clock.clock_fn()
         store.t_action = max(store.t_action, clock.elapsed_action_sec)
-        if not store._blocked:
-            store._active_attempt = None
     finally:
-        external = clock._publication[1] is None
+        store._clock = store_timer
+        external = clock._publication == -1
         clock._publication = None
-    if external and not store.state.blocks_redispatch:
+    if external and store._pending_records:
         # A caller-supplied store may have its own independent monotonic timer.
         clock.advance(_SLOT_PHASES[0], records[0].t_complete - (clock.epoch_start_sec + elapsed))
         clock.advance(_SLOT_PHASES[2], records[1].t_complete - records[0].t_complete)
         clock.advance(_SLOT_PHASES[3], max(0., store.t_action - clock.elapsed_action_sec))
+    if store._pending_records and not defer_completion:
+        store.record_terminal_completion(attempt_id, settlement._completion_rule(records))
     return [r.as_route_disposition() for r in records]
 
 
@@ -790,7 +800,8 @@ def _seal_rejection(store, attempt_id, rule, reason):
 
 
 def _classify(row, *, context, enumerated):
-    if enumerated and row["dual_store_reconciled"] and row["runtime_invariance_ok"]:
+    if (enumerated and row["dual_store_reconciled"] and row["runtime_invariance_ok"]
+            and not row.get("infra_error")):
         # Rule 10 intentionally excludes zero-call results from model credit.
         ok, reasons = settlement.evaluate_semantic_reconciled(row, **context)
         if not ok or not settlement.validate_action_clock_monotonicity(row)[0]:
@@ -799,6 +810,8 @@ def _classify(row, *, context, enumerated):
     else:
         result = settlement.classify_action_receipt(row, **context)
         row.update(result, receipt_rule_class=result["rule_class"].value)
+        if result["halt_study"] and row["status"] == AttemptStatus.INSTALLED:
+            settlement.revoke_installed_payment(row)
     return row
 
 
@@ -821,13 +834,13 @@ def _execute(fork, proposer, store, clock, *, executable_action_id, actual_selec
             if q is not None:
                 _project_qualified_view(fork, executable_action_id)
         raise ValueError("Unbound private admission")
-    task = fork._bound_task()
-    if primary and (epoch != 1 or fork.fork_tier not in ("H", "L")
-                    or executable_action_id not in ("action_0", "action_1")):
-        raise ValueError("Expected an isolated primary action")
     attempt_id = secrets.token_hex(16)
     try:
         with clock.meter("preflight"):
+            task = fork._bound_task()
+            if primary and (epoch != 1 or fork.fork_tier not in ("H", "L")
+                            or executable_action_id not in ("action_0", "action_1")):
+                raise ValueError("Expected an isolated primary action")
             store.record_attempt_dispatch(attempt_id, fork.family_id, task.world_id, fork.internal_decl_name)
         if not _runtime_ok(actual_select_sec):
             _halt("Decision slice exceeded", seconds=actual_select_sec)
@@ -845,7 +858,7 @@ def _execute(fork, proposer, store, clock, *, executable_action_id, actual_selec
         attempt = store.state.attempts[-1] if store.state.attempts else None
         classification = getattr(exc, "classification", {})
         if (attempt and attempt.attempt_id == attempt_id
-                and (classification.get("halt_study") is True or not attempt.intents and not store._blocked)):
+                and attempt.status is None):
             rule = classification.get("rule_class", settlement.ReceiptRuleClass.RULE_10_RESIDUAL_FAIL_CLOSED_HALT)
             _seal_rejection(store, attempt_id, rule, type(exc).__name__)
         raise
@@ -855,29 +868,30 @@ def _execute(fork, proposer, store, clock, *, executable_action_id, actual_selec
         if row["status"] == AttemptStatus.INSTALLED:
             # Publication can finish before classification revokes both slots.
             dispositions = _epoch_dispositions(store, epoch)
-            row.update(route_dispositions=dispositions, tx_state=TxState.UNRESOLVED,
-                       committed_pub_slots_count=0, dual_store_reconciled=False, U=0., G=-row["C"])
+            row.update(route_dispositions=dispositions)
             for d in dispositions:
-                slot = d["pub_slot"]
-                row.update({slot + "_complete_sec": d["t_complete"], slot + "_paid": d["paid_amount"],
-                            slot + "_disposition": d["disposition"]})
+                row[d["pub_slot"] + "_complete_sec"] = d["t_complete"]
     elif row["status"] == AttemptStatus.REJECTED_WITH_EVIDENCE:
         rule = row.get("rule_class", settlement.ReceiptRuleClass.RULE_5_MEASURED_TIMEOUT_COMPLETED
                        if row["timed_out"] else settlement.ReceiptRuleClass.RULE_7_VALID_PAID_MATH_REJECTION_COMPLETED)
         _seal_rejection(store, attempt_id, rule, row["layer"] or rule.value)
+    else:
+        rule = row.get("rule_class", settlement._completion_rule(store._pending_records))
+        store.record_terminal_completion(attempt_id, rule)
     return row
 
 
-def _verify_and_install(gate, fork, task, routes, partners, repairs, stored):
-    """Check all private receipts inside the admission meter before mutating the installation."""
+def _verify_and_install(gate, fork, task, routes, partners, repairs, stored) -> bool | None:
+    """Return measured timeout status, or None for an infrastructure failure."""
     if gate["reason"] == "BPRR_M3_LEAKED_ORIGINAL" or any(
             "BPRR_M3_LEAKED_ORIGINAL" in op["receipt"].get("diagnostic", "")
             for op in gate["operations"]):
         _halt("BPRR_M3_LEAKED_ORIGINAL", safety=("secret_exposure",))
-    if any("bwrap:" in op["receipt"].get("diagnostic", "") for op in gate["operations"]):
-        raise RuntimeError("Offline Lean sandbox failed")
-    timed_out = any(op["receipt"].get("timed_out") or op["receipt"]["reason"] == "budget_exhausted"
-                    for op in gate["operations"])
+    receipts = [op["receipt"] for op in gate["operations"]]
+    if gate.get("infra_error") or any(map(lean.lean_infra_error, receipts)):
+        return None
+    timed_out = any(r.get("timed_out") or r.get("reason") == "budget_exhausted"
+                    or r.get("receipt", {}).get("timed_out") for r in receipts)
     if gate["ok"] is not True:
         return timed_out
     artifact = gate["replacement"]
@@ -1007,12 +1021,15 @@ def _run_attempt(fork, task, proposer, store, clock, epoch, attempt_id, executab
                 remaining_budget_sec=lambda: clock.remaining_budget_sec(cutoff),
                 installed_artifacts=partners, family_orig_names=task.original_names)
             timed_out = _verify_and_install(gate, fork, task, routes, partners, repairs, stored)
-    installed = gate is not None and gate["ok"] is True
-    violations = []
+    infra_error = timed_out is None
+    timed_out = timed_out is True
+    installed = gate is not None and gate["ok"] is True and not infra_error
+    violations = ["lean_infra_error"] if infra_error else []
     if installed:
         try:
             dispositions = _publish(store, clock, fork.family_id, task.world_id, epoch, routes, queries,
-                                    fork.client_order, repairs, gate["clients"], attempt_id=attempt_id)
+                                    fork.client_order, repairs, gate["clients"], attempt_id=attempt_id,
+                                    defer_completion=True)
         except settlement.ClockInvarianceError as exc:
             flags["runtime_invariance_ok"] = False
             violations.append(str(exc))
@@ -1022,10 +1039,11 @@ def _run_attempt(fork, task, proposer, store, clock, epoch, attempt_id, executab
     calls = int(not enumerated and not invalid_claim and view is not None and limit > 0)
     private = PRIVATE_OPS if calls or gate else 0
     ops = private + evidence["public_ops_used"]
-    cost = M3_TARIFF.cost(Resources(ops, calls, 0, clock.elapsed_action_sec))
+    wall = clock.elapsed_action_sec
+    cost = M3_TARIFF.cost(Resources(ops, calls, 0, wall))
     utility = fsum(d["paid_amount"] for d in dispositions)
     committed = sum(d["disposition"] != "UNRESOLVED" for d in dispositions)
-    reconciled = committed == len(dispositions) and not (installed and store.state.blocks_redispatch)
+    reconciled = committed == len(dispositions) and (not installed or bool(store._pending_records))
     row = dict(
         family_id=fork.family_id, stratum=fork.stratum, time_block=fork.time_block,
         fork_tier=fork.fork_tier, executable_action_id=executable_action_id,
@@ -1033,7 +1051,9 @@ def _run_attempt(fork, task, proposer, store, clock, epoch, attempt_id, executab
         residual_menu_ambiguity_after_pub_cex=fork.residual_menu_ambiguity_after_pub_cex,
         provenance=(PROVENANCE_DETERMINISTIC_ENUMERATOR if enumerated
                     else PROVENANCE_MODEL_SELECTED_GUARD_WITH_MODEL_PROOF),
-        status=AttemptStatus.INSTALLED if installed else AttemptStatus.REJECTED_WITH_EVIDENCE,
+        status=(AttemptStatus.ATTEMPTED if infra_error else
+                AttemptStatus.INSTALLED if installed else AttemptStatus.REJECTED_WITH_EVIDENCE),
+        infra_error=infra_error,
         tx_state=(TxState.COMMITTED if installed else TxState.ABORTED) if reconciled else TxState.UNRESOLVED,
         committed_pub_slots_count=committed,
         submission_present=response is not None, dual_store_reconciled=reconciled, provider_usage_valid=True,
@@ -1051,8 +1071,9 @@ def _run_attempt(fork, task, proposer, store, clock, epoch, attempt_id, executab
         proof_body_sha256=sha256(body.encode()).hexdigest() if not malformed and not abstain else None,
         installed_artifact_id=repairs[fork.fork_tier].artifact_id if installed else None,
         route_dispositions=dispositions, U=utility, C=cost, G=utility - cost,
+        preflight_sec=clock.phases["preflight"], install_sec=clock.phases["install"],
         transport_sec=clock.phases["transport"], verification_sec=clock.phases["L1_L5"],
-        postflight_quota_sec=clock.phases["postflight"], wall_seconds=clock.elapsed_action_sec, **evidence)
+        postflight_quota_sec=clock.phases["postflight"], wall_seconds=wall, **evidence)
     for slot, i in zip(_SLOTS, fork.client_order, strict=True):
         route = routes[i]
         rec = next((d for d in dispositions if d["pub_slot"] == slot), {})
@@ -1145,6 +1166,41 @@ _ALTERNATIVES = {
 }
 
 
+@dataclass(frozen=True, slots=True)
+class M3ActionDesign:
+    """Arm-independent inputs fixed before the first decision in a trajectory."""
+
+    action_target_digest: str
+    guard_menu_sha256: str
+    public_cex_sha256: str
+    residual_menu_ambiguity: int
+
+    def __post_init__(self):
+        if (any(type(d) is not str or not re.fullmatch("[0-9a-f]{64}", d)
+                for d in (self.action_target_digest, self.guard_menu_sha256, self.public_cex_sha256))
+                or type(self.residual_menu_ambiguity) is not int or not 1 <= self.residual_menu_ambiguity <= 8):
+            raise ValueError("Invalid frozen action design")
+
+    @classmethod
+    def from_fork(cls, fork):
+        return cls(_digest((fork.header, fork.prelude_decls, fork.target_template, fork.exact_guard_id)),
+                   _digest(fork.guard_menu_choices), _digest(fork.public_cex_witness),
+                   fork.residual_menu_ambiguity_after_pub_cex)
+
+    @classmethod
+    def symbolic(cls, family_id, regime, action):
+        """The default synthetic menu has one survivor, independent of outcomes."""
+        def digest(field):
+            return _digest(["simulation", family_id, regime, action, field])
+        return cls(digest("target"), digest("menu"), digest("cex"), 1)
+
+    def fields(self):
+        return dict(action_target_digest=self.action_target_digest,
+                    guard_menu_sha256=self.guard_menu_sha256,
+                    public_cex_sha256=self.public_cex_sha256,
+                    residual_menu_ambiguity=self.residual_menu_ambiguity)
+
+
 @dataclass(frozen=True)
 class M3SequentialFamily:
     family_id: str
@@ -1158,6 +1214,7 @@ class M3SequentialFamily:
     arm: str
     U_clean_decl: str
     registered_goals: Mapping[str, str]
+    action_designs: Mapping[str, M3ActionDesign]
     fixture_origin: str = FIXTURE_ORIGIN
     family_design_digest: str = field(init=False)
 
@@ -1178,6 +1235,10 @@ class M3SequentialFamily:
             self.family_id, self.regime, self.arm, self.U_clean_decl, goals)
         if not goals.keys() <= queries.keys():
             raise ValueError("Unregistered query")
+        designs = dict(self.action_designs)
+        if designs.keys() != _IDS.keys() or any(type(d) is not M3ActionDesign for d in designs.values()):
+            raise ValueError("Expected one frozen design per action")
+        object.__setattr__(self, "action_designs", MappingProxyType(designs))
         object.__setattr__(self, "within_family_arm_order", tuple(self.within_family_arm_order))
         object.__setattr__(self, "client_orders", MappingProxyType(order))
         object.__setattr__(self, "registered_goals", MappingProxyType(goals))
@@ -1190,6 +1251,7 @@ class M3SequentialFamily:
         return _digest(dict(
             family_id=self.family_id, stratum=self.stratum, regime=self.regime,
             clean_decl=self.U_clean_decl if self.regime == "3a" else None,
+            actions={a: d.fields() for a, d in self.action_designs.items()},
             queries={qid: (q.target_version, q.expected_type_digest, q.release_time,
                            q.deadline_time, q.value) for qid, q in self.query_registry.items()},
             routes={role: (r.query_id, r.answer_decl, r.deps, r.branch)
@@ -1208,6 +1270,14 @@ class M3SequentialFamily:
         _offline()
         return (self.route_registry["route_" + action], self.route_registry["route_" + action + "2"])
 
+    def validate_ambiguity(self, action, value):
+        if action == "STOP":
+            if value is not None:
+                raise ValueError("STOP has no residual menu ambiguity")
+        elif (type(value) is not int or not 1 <= value <= 8
+              or value != self.action_designs[action].residual_menu_ambiguity):
+            raise ValueError("Residual menu ambiguity contradicts the frozen action design")
+
     def demands(self, now, *, attempted=(), installed=(), paid=()):
         _offline()
         return {a: settlement.active_demand(
@@ -1219,13 +1289,24 @@ class M3SequentialFamily:
 def build_sequential_family_spec(family_id, stratum, regime, *, client_orders=None,
                                  seq_execution_block=1, within_family_arm_order=None,
                                  fixture_origin=FIXTURE_ORIGIN, arm=G_11_formal,
-                                 query_type_digests=None, U_clean_decl="U_clean") -> M3SequentialFamily:
+                                 query_type_digests=None, U_clean_decl="U_clean", fork_specs=None,
+                                 action_designs=None) -> M3SequentialFamily:
     _offline()
     if regime not in SEQUENTIAL_REGIMES:
         raise ValueError("Unknown M3 regime")
     schedule = _live_arms(regime) if within_family_arm_order is None else tuple(within_family_arm_order)
+    designs = dict(action_designs or {})
+    for action, fork in (fork_specs or {}).items():
+        if (type(fork) is not M3ForkSpec or (fork.family_id, fork.fork_tier) != (family_id, action)):
+            raise ValueError("Mismatched sequential action identity")
+        design = M3ActionDesign.from_fork(fork)
+        if designs.setdefault(action, design) != design:
+            raise ValueError("Conflicting frozen action design")
+    for action in _IDS:
+        if action not in designs:
+            designs[action] = M3ActionDesign.symbolic(family_id, regime, action)
     return M3SequentialFamily(family_id, stratum, regime, client_orders or {}, seq_execution_block,
-                              schedule, arm, U_clean_decl, query_type_digests or {}, fixture_origin)
+                              schedule, arm, U_clean_decl, query_type_digests or {}, designs, fixture_origin)
 
 
 def _sequential_registries(family_id, regime, arm, U_clean_decl, goals):
@@ -1308,6 +1389,8 @@ def _validate_forks(family, fork_specs):
         if ((fork.family_id, fork.fork_tier, task.world_id)
                 != (family.family_id, action, family.world_id(family.arm))):
             raise ValueError("Mismatched sequential task identity")
+        if M3ActionDesign.from_fork(fork) != family.action_designs[action]:
+            raise ValueError("Fork contradicts the frozen action design")
         originals.add(frozenset(task.original_names))
         for client, route in zip(task.clients, family.routes(action), strict=True):
             q = family.query_registry[route.query_id]
@@ -1397,6 +1480,10 @@ def _initial_clean(family, world, store, *, simulation_mode, forks, cold_replay)
 
 def _simulated_step(family, arm, world, step, action, outcome, store, clock, order, repairs):
     """Replay synthetic outcomes. Only settlement determines utility, including lateness."""
+    design = family.action_designs[action]
+    for field, expected in design.fields().items():
+        if field in outcome and (type(outcome[field]) is not type(expected) or outcome[field] != expected):
+            raise ValueError(f"{field} contradicts the frozen action design")
     installed = outcome["installed"]
     enum = arm == ENUM
     public = outcome.get("public_ops_used", 0)
@@ -1440,7 +1527,7 @@ def _simulated_step(family, arm, world, step, action, outcome, store, clock, ord
     return dict(proof_body_sha256=sha256(proof.encode()).hexdigest() if installed else None,
                 status=AttemptStatus.INSTALLED if installed else AttemptStatus.REJECTED_WITH_EVIDENCE,
                 installed_artifact_id=repairs[action].artifact_id if installed else None,
-                residual_menu_ambiguity_after_pub_cex=outcome.get("residual_menu_ambiguity", 2),
+                residual_menu_ambiguity_after_pub_cex=design.residual_menu_ambiguity,
                 public_ops_used=public, enum_pub_cex_pruned_count=pruned, public_abstentions=abstain,
                 private_ops_used=private, route_dispositions=dispositions,
                 C=M3_TARIFF.cost(Resources(public + private, calls, 0, clock.elapsed_action_sec)),
@@ -1595,6 +1682,7 @@ def run_sequential_trajectory(family_spec, arm, *, step_outcomes=None, prng, slo
                     row[key] += result[key]
                 if chargeable:
                     row["physical_calls"] += result["llm_calls"]
+            family.validate_ambiguity(action, result.get("residual_menu_ambiguity_after_pub_cex"))
             _step_fields(row, step, action, perm, seconds, result)
             unresolved = any(d["disposition"] == "UNRESOLVED"
                              for d in result.get("route_dispositions", ()))
@@ -1786,7 +1874,7 @@ def _verify_commitment(row, entry, artifacts):
         raise ValueError("Installed artifacts contradict the execution ledger")
 
 
-def _validate_history(row, f):
+def _validate_history(row, f, observed_ambiguities):
     """Replay each recorded history independently. Never construct hybrid outcomes."""
     arm = row["arm"]
     if (row["chargeable"] is not True or arm not in _live_arms(f.regime)
@@ -1824,6 +1912,10 @@ def _validate_history(row, f):
         if (action != row[prefix + "action"] or row[prefix + "status"] != status
                 or (action == "STOP" and success) or len(records) != (2 if success else 0)):
             raise ValueError("Incompatible action or incomplete outcome")
+        ambiguity = row[prefix + "residual_menu_ambiguity"]
+        f.validate_ambiguity(action, ambiguity)
+        if action != "STOP" and observed_ambiguities.setdefault(action, ambiguity) != ambiguity:
+            raise ValueError("Conflicting residual menu ambiguity across arms")
         attempted.add(action)
         routes = {}
         if success:
@@ -1874,14 +1966,14 @@ def exact_small_oracle_observed_hindsight(executed_rows, *, regime, execution_le
     if not rows:
         return dict(mode="OBSERVED_HINDSIGHT", U=None, actions=None, paths=paths, llm_calls=0)
     try:
-        artifacts = set()
+        artifacts, observed_ambiguities = set(), {}
         for row in rows:
             entry = ledger.pop(row["world_id"], None)
             _verify_commitment(row, entry, artifacts)
             if (row["regime"] != regime or any(row[k] != rows[0][k] for k in
                     ("family_id", "stratum", "seq_execution_block", "within_family_arm_order"))):
                 raise ValueError("Incompatible trajectory family")
-            _validate_history(row, entry.family)
+            _validate_history(row, entry.family, observed_ambiguities)
             path = row["step_1_action"] + "->" + row["step_2_action"]
             paths[path] = "OBSERVED"
     except (KeyError, TypeError, IndexError) as exc:

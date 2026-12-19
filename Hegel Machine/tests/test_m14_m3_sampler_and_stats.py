@@ -3,6 +3,7 @@
 import hmac
 import json
 from collections import Counter
+from copy import deepcopy
 from fractions import Fraction
 from hashlib import sha256
 from itertools import product
@@ -607,6 +608,61 @@ def test_group3_solver_against_exhaustive_oracle_with_cross_stratum_floors():
         _check_feasible(oracle, {}, [], slots, oracle({}, [], slots))
 
 
+@pytest.mark.parametrize("n", [5, 6, 7, 8])
+def test_group3_distinct_option_and_floor_capacity(n):
+    slots = [f"S1:prim:{i+1:02}" for i in range(n + 1)]
+    choices = [_cfg(str(i), i, kappa="HD_HARDER" if i % 2 else "HD_EASIER") for i in range(n)]
+    checks = 0
+
+    def conflicts(left, right):
+        nonlocal checks
+        checks += 1
+        return _conflicts(left, right)
+
+    def feasible(pending, harder, easier):
+        return sampler.global_feasible(
+            {}, {}, {}, (), pending, {s: choices for s in pending}, conflicts,
+            strata_quotas={"S1": _quota(len(pending), harder, easier)})
+
+    assert not feasible(slots, 1, 1)
+    assert not feasible(slots[:-1], n // 2 + 1, 1)
+    assert not feasible(slots[:-1], 1, n - n // 2 + 1)
+    assert checks < 100
+    assert feasible(slots[:-1], n // 2, n - n // 2)
+    # A custom predicate can allow a configuration to be reused.
+    assert sampler.global_feasible(
+        {}, {}, {}, (), slots, {s: choices for s in slots}, lambda left, right: False,
+        strata_quotas={"S1": _quota(n + 1, n, 1)})
+
+
+def test_group3_memoized_residual_domains_include_unfilled_floors():
+    slots = ["S1:prim:01", "S1:prim:02", "S1:prim:03"]
+    # Both initial choices leave identical domains. Only the second covers
+    # the harder floor without using the module needed by the easier option.
+    rest = [_cfg("hard", 1, kappa="HD_HARDER"), _cfg("easy", 1, kappa="HD_EASIER"),
+            _cfg("other", 2)]
+    domains = {slots[0]: [_cfg("tie", 0), _cfg("first", 0, kappa="HD_HARDER")],
+               slots[1]: rest, slots[2]: rest}
+    _check_feasible(_RefGlobalFeasible(domains, {"S1": _quota(3, 1, 1)}), {}, [], slots, True)
+
+
+def test_group3_memoized_symmetric_failure_with_distinct_options():
+    slots = [f"S1:prim:{i+1:02}" for i in range(8)]
+    # The options are distinct, but two consume the same module.
+    choices = [_cfg(str(i), max(1, i)) for i in range(8)]
+    checks = 0
+
+    def conflicts(left, right):
+        nonlocal checks
+        checks += 1
+        return _conflicts(left, right)
+
+    assert not sampler.global_feasible(
+        {}, {}, {}, (), slots, {s: choices for s in slots}, conflicts,
+        strata_quotas={"S1": _quota(8)})
+    assert checks < 10000
+
+
 def _focal(name, idx, stratum="S1", skeleton=None):
     return _row(focal_key=name, fully_qualified_decl_name=name, M_src=_PUBLIC[idx],
                 norm_stmt_sha256=sha256(name.encode()).hexdigest(),
@@ -745,6 +801,69 @@ def _frame_record(label):
                proof_skeleton_sha256=[None, None], regime_eligibility={"primary": True},
                residual_menu_ambiguity_after_pub_cex=[2, 3])
     return dict(sorted(row.items()))
+
+
+def _decode_frame(*records):
+    return sampler.validate_candidate_frame({"records": list(records)}, allow_synthetic_gate_a=True)
+
+
+@pytest.mark.parametrize("field", [
+    "stratum", "norm_stmt_sha256", "proof_skeleton_sha256", "kappa_regime",
+])
+def test_group3_original_facts_and_complexity_survive_deletion_changes(field):
+    original = _frame_record("a")
+    original["norm_stmt_sha256"][1] = "e" * 64
+    other = deepcopy(original)
+    for focal in other["config_key"][2]:
+        focal[3] = 1
+    other["config_key"][2][0][4] = other["config_key"][5][0] = "d" * 64
+    other["config_key"][2][0][5] = "f" * 64
+    other["residual_menu_ambiguity_after_pub_cex"][0] = 7
+    assert len(_decode_frame(original, other)) == 2
+    if field == "stratum":
+        for focal in other["config_key"][2]:
+            focal[0] = "S2"
+            focal[2] += "_different_decl"
+    elif field == "kappa_regime":
+        other[field] = "HD_EASIER"
+    else:
+        other[field][0] = "d" * 64
+    with pytest.raises(ValueError, match="Inconsistent"):
+        _decode_frame(original, other)
+    if field == "kappa_regime":
+        other["config_key"][3][0][0][1] = "otherClient"
+        assert len(_decode_frame(original, other)) == 2
+
+
+def test_group3_direct_client_union_across_frame():
+    first = dict(_frame_record("a"), fan_in=[3, 2])
+    second = deepcopy(first)
+    second["config_key"][2][1][3] = 1
+    assert len(_decode_frame(first, second)) == 2
+    with pytest.raises(ValueError, match="direct client"):
+        _decode_frame(dict(first, fan_in=[2, 0]))
+    second["config_key"][3][1][1][1] = "otherClient"
+    with pytest.raises(ValueError, match="direct client"):
+        _decode_frame(first, second)
+    first["fan_in"] = second["fan_in"] = [4, 3]
+    assert len(_decode_frame(first, second)) == 2
+
+
+@pytest.mark.parametrize("index", [0, 1, 2])
+def test_group3_conjunctive_direct_client_bounds(index):
+    row = _frame_record("a")
+    _, _, focals, clients, _, guards = row["config_key"]
+    focals.append(["S1", _PUBLIC[6], "a2", 0, "a" * 64, "b" * 64])
+    clients.append([[_PUBLIC[i], f"client{i}", "a" * 64, 10 - i] for i in (7, 8)])
+    guards.append("a" * 64)
+    row["config_key"][:2] = ["sequential", "2"]
+    row.update(fan_in=[4, 2, 2], kappa_regime=None, regime_eligibility={"2": True},
+               norm_stmt_sha256=["a" * 64, "b" * 64, "c" * 64],
+               proof_skeleton_sha256=[None] * 3, residual_menu_ambiguity_after_pub_cex=[2, 3, 4])
+    assert len(_decode_frame(row)) == 1
+    row["fan_in"][index] -= 1
+    with pytest.raises(ValueError, match="direct client"):
+        _decode_frame(row)
 
 
 def test_group3_synthetic_boundary_and_malformed_frames():
@@ -936,6 +1055,49 @@ def _confirmation(rows):
     return dict(completed_families=192, eligible_actions=384, safety_violations=0, halted=False,
                 family_rows=rows,
                 cross_family_diagnostic=stats.run_cross_family_independence_diagnostic(rows))
+
+
+def test_group5_rotation_cannot_convert_inconclusive_to_confirmed():
+    bits = "0011001100110011" * 5 + "0011001100000001" * 7
+    inference = stats.exact_primary_inference([6 * int(bit) for bit in bits])
+    rows = _outcomes()
+    for i, (row, bit) in enumerate(zip(rows, bits, strict=True)):
+        row.update(U_H=24 * int(bit), U_L=12 * int(bit), account_window_group_id="A" if i < 80 else "B",
+                   stage_id=1 + (i >= 16) + (i >= 80) + (i >= 144))
+    complete = _confirmation(rows)
+    valid = complete["cross_family_diagnostic"]
+    verdict = stats.classify_primary_confirmatory_verdict
+    assert valid["account_rotation_valid"] and valid["account_window_group_id"]["p"] < 0.01
+    assert verdict(inference, **complete) == "FAILED CONFIRMATION (INCONCLUSIVE)"
+    rows[79]["account_window_group_id"] = "B"
+    invalid = _confirmation(rows[::-1])
+    report = invalid["cross_family_diagnostic"]
+    assert report["account_window_group_id"]["p"] > 0.01
+    assert report["lag1"] == valid["lag1"] and report["lag1"]["p"] == Fraction(1471, 10001)
+    assert report["account_rotation_valid"] is report["confirmatory_eligible"] is False
+    assert verdict(inference, **invalid) == "BLOCKED / HALTED / INCOMPLETE"
+    assert verdict(inference, **complete) == "BLOCKED / HALTED / INCOMPLETE"
+
+
+@pytest.mark.parametrize("boundary", [16, 80, 144])
+def test_group5_rotation_and_stage_ids_follow_chronology(boundary):
+    rows = _outcomes()
+    for i, row in enumerate(rows):
+        row["account_window_group_id"] = "first" if i < boundary else "second"
+    inference = stats.exact_primary_inference([6] * 192)
+    complete = _confirmation(rows)
+    verdict = stats.classify_primary_confirmatory_verdict
+    assert verdict(inference, **complete) == "CONFIRMED POSITIVE"
+    for index in (boundary - 1, boundary):
+        original = rows[index]["account_window_group_id"]
+        rows[index]["account_window_group_id"] = "second" if index < boundary else "first"
+        assert verdict(inference, **_confirmation(rows)) == "BLOCKED / HALTED / INCOMPLETE"
+        rows[index]["account_window_group_id"] = original
+    for bad in (True, 1.0, None, 1):
+        rows[boundary]["stage_id"] = bad
+        with pytest.raises(ValueError, match="stage_id"):
+            stats.run_cross_family_independence_diagnostic(rows)
+        assert verdict(inference, **complete) == "BLOCKED / HALTED / INCOMPLETE"
 
 
 @pytest.mark.parametrize("change", [

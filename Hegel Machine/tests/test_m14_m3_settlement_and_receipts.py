@@ -6,6 +6,7 @@ from collections import Counter
 from dataclasses import asdict, replace
 from hashlib import sha256
 from itertools import product
+from math import nextafter
 from pathlib import Path
 from types import MappingProxyType
 
@@ -41,6 +42,7 @@ PRIMARY_SPECS = _primary_specs()
 def _installed(**changes):
     receipt = dict(
         exec_index=1, stage_id=1, llm_calls=1, status=AttemptStatus.INSTALLED,
+        provenance="MODEL_SELECTED_GUARD_WITH_MODEL_PROOF",
         tx_state=TxState.COMMITTED, committed_pub_slots_count=2, submission_present=True,
         dual_store_reconciled=True, provider_usage_valid=True, safety_violation_classes=[],
         preflight_quota_ok=True, postflight_quota_ok=True, ordinary_usage_allowed=True,
@@ -816,6 +818,58 @@ def test_any_halt_overrides_conflicting_or_later_committed_evidence(dirs, side):
     assert all(r.disposition == Disposition.UNRESOLVED and not r.paid_amount for r in recovered.records)
 
 
+@pytest.mark.parametrize("rule", sorted(m3._HALT_RULES))
+@pytest.mark.parametrize("side", ["primary", "mirror"])
+@pytest.mark.parametrize("boundary", [
+    "before_write", "after_write", "after_file_fsync", "after_replace", "after_dir_fsync"])
+def test_interrupted_halt_after_full_publication_never_grants_authority(dirs, rule, side, boundary):
+    rollback = rule == Rule.RULE_1_SAFETY_AUTH_INVARIANCE_PIN_HALT
+    store = m3.M3SettlementStore(*dirs, clock=iter((0, 1, 2, 3, 2 if rollback else 4)).__next__,
+                                 crash_hook=_interrupt_at(f"halt.{side}.{boundary}"))
+    attempt, slots, specs, manifest = _publication_pair(store, primary=True)
+    if rollback:
+        with pytest.raises(m3.ClockInvarianceError, match="CLOCK_MONOTONICITY_VIOLATION"):
+            store.settle_action_slots(slots, specs, manifest=manifest, attempt_id=attempt)
+    else:
+        records = store.settle_action_slots(slots, specs, manifest=manifest, attempt_id=attempt,
+                                            defer_completion=True)
+        assert sum(r.paid_amount for r in records) == 24
+    assert all(len(list(root.glob("*/receipt.*.json"))) == 2 for root in dirs)
+    assert store.state.blocks_confirmation and not store.paid_queries
+    with pytest.raises(_Interrupted):
+        store.record_terminal_halt(attempt, rule, "late halt")
+    assert not any(list(root.glob("*/complete.*.json")) for root in dirs)
+    for handle in (store, m3.M3SettlementStore(*dirs, expected_routes=slots,
+                                                route_registry=store.route_registry)):
+        state = handle.state
+        assert state.status == TxState.UNRESOLVED and state.paid_queries == {}
+        assert state.published_routes == () and sum(r.paid_amount for r in state.records) == 0
+        assert [r.t_complete for r in state.records] == [2., 4.]
+        assert state.blocks_confirmation and state.blocks_redispatch
+        with pytest.raises(JournalConflictError):
+            handle.record_terminal_completion(attempt, Rule.RULE_9_INSTALLED_PAID_COMPLETED)
+        with pytest.raises(JournalConflictError):
+            _dispatch(handle, "B", slots[0].trajectory_id)
+
+
+@pytest.mark.parametrize("side", ["primary", "mirror"])
+@pytest.mark.parametrize("boundary", [
+    "before_write", "after_file_fsync", "after_replace", "after_dir_fsync"])
+def test_terminal_completion_must_survive_in_both_stores(dirs, side, boundary):
+    store = m3.M3SettlementStore(*dirs, clock=iter((0, 1, 2, 3, 4)).__next__,
+                                 crash_hook=_interrupt_at(f"complete.{side}.{boundary}"))
+    attempt, slots, specs, manifest = _publication_pair(store, primary=True)
+    with pytest.raises(_Interrupted):
+        store.settle_action_slots(slots, specs, manifest=manifest, attempt_id=attempt)
+    committed = side == "mirror" and boundary in ("after_replace", "after_dir_fsync")
+    for _ in range(2):
+        state = m3.M3SettlementStore(*dirs, expected_routes=slots, route_registry=store.route_registry).state
+        assert [r.t_complete for r in state.records] == [2., 4.]
+        assert state.status == (TxState.COMMITTED if committed else TxState.UNRESOLVED)
+        assert sum(r.paid_amount for r in state.records) == (24 if committed else 0)
+        assert state.blocks_redispatch == state.blocks_confirmation == (not committed)
+
+
 def test_interrupted_mirror_halt_write_revokes_original_store(dirs):
     store = m3.M3SettlementStore(*dirs, crash_hook=_interrupt_at("halt.primary.after_replace"))
     attempt = _dispatch(store)
@@ -1330,6 +1384,7 @@ def test_direct_regime_1a_route_a_requires_exact_frozen_role_and_support(dirs, c
 
 @pytest.mark.parametrize("change", [
     "support", "missing", "query", "branch", "answer", "second_support", "second_answer", "second_branch",
+    "repairs", "second_repairs",
 ])
 def test_regime_1a_reopen_checks_entire_frozen_registry_before_payment(dirs, change):
     from hegel_machine.cognition import m14_m3_runner as runner
@@ -1350,6 +1405,7 @@ def test_regime_1a_reopen_checks_entire_frozen_registry_before_payment(dirs, cha
             "query": dict(query_id="q_B"),
             "branch": dict(expected_branch="Or.inr"),
             "answer": dict(answer_decl="c_B1"),
+            "repairs": dict(required_repair_decls=("m3_decl_S001_B",)),
         }[change.removeprefix("second_")]
         registry[route.route_id] = replace(entry, **fields)
     reopened = m3.M3SettlementStore(*dirs, route_registry=registry)
@@ -1359,6 +1415,52 @@ def test_regime_1a_reopen_checks_entire_frozen_registry_before_payment(dirs, cha
     assert [r.t_complete for r in state.records] == [2., 4.]
     assert all(r.disposition == Disposition.UNRESOLVED and r.paid_amount == 0 for r in state.records)
     assert m3.recover_settlement_state(*dirs, route_registry=registry) == state
+
+
+def test_registry_binds_conjunctive_order_and_complete_route_entry(dirs):
+    from hegel_machine.cognition import m14_m3_runner as runner
+
+    family = runner.build_sequential_family_spec("S001", "S1", "2")
+    clock = runner.M3ActionClock(601., timer=lambda: 0.)
+    store = m3.M3SettlementStore(*dirs, clock=clock.clock_fn)
+    world = family.world_id(family.arm)
+    partner = runner._fixture_artifact(world, "m3_decl_S001_A", "proof")
+    runner._simulated_step(family, family.arm, world, 2, "B",
+                           dict(installed=True, slot_complete_sec=(603., 605.)), store, clock,
+                           (0, 1), {"A": partner})
+    registry = dict(store.route_registry)
+    assert m3.M3SettlementStore(*dirs, route_registry=registry).state == store.state
+    for root in dirs:
+        for file in root.glob("*/payload.*.json"):
+            payload = json.loads(file.read_bytes())
+            entry = registry[payload["bound"]["route_id"]]
+            assert payload["required_repair_decls"] == ["m3_decl_S001_A", "m3_decl_S001_B"]
+            assert payload["registry_sha256"] == sha256(_canonical(asdict(entry))).hexdigest()
+    rid = family.routes("B")[0].route_id
+    entry = registry[rid]
+    registry[rid] = replace(entry, required_repair_decls=entry.required_repair_decls[::-1])
+    state = m3.recover_settlement_state(*dirs, route_registry=registry)
+    assert state.status == TxState.UNRESOLVED and not state.paid_queries and not state.published_routes
+    assert state.blocks_confirmation and state.blocks_redispatch
+    assert [r.t_complete for r in state.records] == [603., 605.]
+
+
+def test_legacy_role_payload_without_dependency_evidence_blocks_registry_credit(dirs):
+    store = m3.M3SettlementStore(*dirs, clock=lambda: 0.)
+    rec = _single(store)
+    entry = store.route_registry[rec.bound.route_id]
+    legacy = m3._payload(rec.bound, _query("q_sh", deadline=600.), answer_decl=entry.answer_decl,
+                         branch=entry.expected_branch)
+    for root, side in zip(_route_dirs(dirs), ("primary", "mirror")):
+        (root / f"payload.{side}.json").write_bytes(_canonical(legacy))
+        path = root / f"receipt.{side}.json"
+        body = json.loads(path.read_bytes())
+        body.pop("receipt_sha256")
+        body.update(payload_sha256=legacy["payload_sha256"])
+        path.write_bytes(_canonical(dict(body, receipt_sha256=sha256(_canonical(body)).hexdigest())))
+    state = m3.recover_settlement_state(*dirs, route_registry=store.route_registry)
+    assert state.status == TxState.UNRESOLVED and not state.paid_queries
+    assert state.records[0].t_complete == 1.0
 
 
 @pytest.mark.parametrize("name,version,world", [
@@ -1443,7 +1545,7 @@ def test_validation_counts_toward_completion_time(dirs, monkeypatch, dual):
     assert not store.paid_queries and not store.published_routes
 
 
-def test_second_slot_crash_preserves_first_payment_and_blocks_epoch_two(dirs):
+def test_second_slot_crash_preserves_first_receipt_without_action_credit(dirs):
     events = []
 
     def interrupt(event):
@@ -1460,7 +1562,11 @@ def test_second_slot_crash_preserves_first_payment_and_blocks_epoch_two(dirs):
     reopened = m3.M3SettlementStore(*dirs, expected_routes=slots)
     assert reopened.state == store.state
     assert reopened.state.blocks_confirmation and reopened.state.blocks_redispatch
-    assert reopened.published_routes == {slots[0].route_id} and reopened.paid_queries == {"q1": 1.0}
+    assert reopened.published_routes == () and reopened.paid_queries == {}
+    assert reopened.state.records[0].t_complete == 1.0
+    assert sum(r.paid_amount for r in reopened.state.records) == 0
+    raw = next(dirs[0].glob("*/receipt.primary.json"))
+    assert json.loads(raw.read_bytes())["paid_amount"] == 6
     assert reopened.state.records[1].as_route_disposition()["disposition"] == "UNRESOLVED"
     second = _manifest(2, ("C", specs["q2"]))
     with pytest.raises(JournalConflictError):
@@ -1568,3 +1674,174 @@ def test_recovery_directory_fsync_failure_cannot_activate_route(dirs, monkeypatc
     (recovered,) = state.records
     assert recovered.disposition == Disposition.UNRESOLVED and recovered.paid_amount == 0.0
     assert recovered.t_complete == original.t_complete == 1.0
+
+
+@pytest.mark.parametrize("field", [
+    "actual_select_sec", "preflight_sec", "transport_sec", "postflight_quota_sec",
+    "verification_sec", "install_sec", "wall_seconds",
+])
+def test_phase_duration_must_be_finite_nonnegative_number(field):
+    for invalid in (None, "1", True, -0.1, float("inf"), float("nan")):
+        row = _installed(postflight_quota_ok=False, **{field: invalid})
+        assert not m3.validate_action_clock_monotonicity(row)[0]
+        _assert_rule(row, Rule.RULE_1_SAFETY_AUTH_INVARIANCE_PIN_HALT)
+
+
+def test_completion_must_fit_observed_phase_and_action_durations():
+    halt = Rule.RULE_1_SAFETY_AUTH_INVARIANCE_PIN_HALT
+    row = _installed(transport_sec=10., postflight_quota_sec=.1, verification_sec=2.,
+                     wall_seconds=14., pub_slot_0_complete_sec=13.5, pub_slot_1_complete_sec=14.)
+    _assert_rule(row, Rule.RULE_9_INSTALLED_PAID_COMPLETED, 24)
+    _assert_rule(dict(row, pub_slot_0_complete_sec=13.1), Rule.RULE_9_INSTALLED_PAID_COMPLETED, 24)
+    for changes in (dict(pub_slot_0_complete_sec=2., pub_slot_1_complete_sec=3.),
+                    dict(pub_slot_0_complete_sec=nextafter(13.1, 0)), dict(wall_seconds=nextafter(14., 0)),
+                    dict(preflight_sec=.25, install_sec=.25),
+                    dict(preflight_sec=1e308, install_sec=1e308)):
+        _assert_rule(dict(row, **changes), halt)
+    _assert_rule(_installed(wall_seconds=3.), halt)
+    _assert_rule(_rejected(verification_sec=3., wall_seconds=3.5), halt)
+    epoch_two = dict(row, epoch_id=2, pub_slot_0_complete_sec=614.1, pub_slot_1_complete_sec=615.)
+    assert m3.validate_action_clock_monotonicity(epoch_two) == (True, [])
+    for changes in (dict(pub_slot_0_complete_sec=614.), dict(wall_seconds=13.9)):
+        assert not m3.validate_action_clock_monotonicity(dict(epoch_two, **changes))[0]
+    # The epoch offset is added to local elapsed time only after rounding.
+    # Summing the offset into the phase list instead yields 857.1, one ULP late.
+    wall = 1. + 254.2 + .9
+    event = dict(epoch_id=2, verification_sec=254.2, install_sec=.9, wall_seconds=wall,
+                 pub_slot_0_complete_sec=601. + wall, pub_slot_1_complete_sec=601. + wall)
+    assert m3.validate_action_clock_monotonicity(event) == (True, [])
+    event["pub_slot_0_complete_sec"] = nextafter(601. + wall, 0.)
+    assert not m3.validate_action_clock_monotonicity(event)[0]
+
+
+def test_dispatch_counts_required_for_classification_and_pause():
+    for calls in (None, False, 1., -1, 0, 2):
+        row = _installed(llm_calls=calls)
+        if calls is None:
+            del row["llm_calls"]
+        if calls == 0:
+            row["tokens"] = 0
+        result = _assert_rule(row, Rule.RULE_2_UNRESOLVED_OR_CONTRADICTORY_RECONCILIATION_HALT)
+        assert result["provider_usage_valid"] is False
+        with pytest.raises(ValueError, match="accounting"):
+            _pause(row)
+    deferred = _rejected(llm_calls=0, submission_present=False, preflight_quota_ok=False,
+                         tokens=0, estimated_usd=0.)
+    _assert_rule(deferred, Rule.RULE_3_BUDGET_TOKEN_QUOTA_HALT)
+    assert _pause(deferred)["dispatched_calls"] == 0
+
+
+def test_reconcile_token_components_before_cap_and_completed_observation():
+    row = _installed(input_tokens=80, cached_input_tokens=80, output_tokens=20)
+    _assert_rule(row, Rule.RULE_9_INSTALLED_PAID_COMPLETED, 24)
+    assert _pause(row)["tokens_total"] == 100
+    for changes in (dict(cached_input_tokens=-1), dict(cached_input_tokens=81),
+                    dict(cached_input_tokens=float("inf")), dict(input_tokens=80.0),
+                    dict(output_tokens=True), dict(output_tokens=-1), dict(tokens=100.),
+                    dict(total_provider_tokens=99), dict(input_tokens=1000, output_tokens=131073)):
+        invalid = dict(row, **changes)
+        result = _assert_rule(invalid, Rule.RULE_2_UNRESOLVED_OR_CONTRADICTORY_RECONCILIATION_HALT)
+        assert not result["provider_usage_valid"]
+        with pytest.raises(ValueError, match="accounting"):
+            _pause(invalid)
+    for key in ("input_tokens", "cached_input_tokens", "output_tokens"):
+        partial = row.copy()
+        del partial[key]
+        _assert_rule(partial, Rule.RULE_2_UNRESOLVED_OR_CONTRADICTORY_RECONCILIATION_HALT)
+    overrun = dict(row, exec_index=384, output_tokens=130993, tokens=131073)
+    _assert_rule(overrun, Rule.RULE_3_BUDGET_TOKEN_QUOTA_HALT)
+    assert _pause(overrun)["tokens_total"] == 131073
+
+
+def test_model_provenance_mandatory_for_primary_credit():
+    for origin in (None, "DETERMINISTIC_ENUMERATOR", "MODEL_SELECTED_GUARD_WITH_EVALUATOR_PROOF",
+                   "UNKNOWN"):
+        row = _installed(provenance=origin)
+        if origin is None:
+            del row["provenance"]
+        _assert_rule(row, Rule.RULE_2_UNRESOLVED_OR_CONTRADICTORY_RECONCILIATION_HALT)
+        assert _pause(row)["unresolved_calls"] == 1
+        forged = dict(row, rule_class=Rule.RULE_9_INSTALLED_PAID_COMPLETED, semantic_reconciled=True)
+        with pytest.raises(ValueError, match="completed model"):
+            m3.build_blind_pause_report(1, 1, [forged])
+
+
+@pytest.mark.parametrize("row", [
+    _installed(), _rejected(), _installed(shared_thread_id=True), _installed(prompt_mismatch=True),
+    _installed(preflight_sec=600.), _installed(postflight_quota_ok=False),
+    _installed(submission_present=False), _installed(malformed_response=True),
+    _installed(total_provider_tokens=131073), _installed(total_provider_tokens=50, tokens=100),
+])
+def test_public_action_round_trip_excludes_private_isolation_evidence(row):
+    result = m3.classify_action_receipt(row, query_specs=PRIMARY_SPECS)
+    host = dict(row, **result, thread_id="private")
+    public = json.loads(_canonical(m3.project_public_action_row(host)))
+    assert public["receipt_rule_class"] == result["rule_class"]
+    assert {"thread_id", "shared_thread_id", "prompt_mismatch", "quota_used_pct_pre"}.isdisjoint(public)
+    _assert_rule(public, Rule.RULE_1_SAFETY_AUTH_INVARIANCE_PIN_HALT)
+    replay = m3.classify_public_action_row(public, query_specs=PRIMARY_SPECS)
+    for key in ("rule_class", "completed_obs", "scored_utility", "halt_study"):
+        assert replay[key] == result[key]
+    with pytest.raises(ValueError, match="private thread"):
+        m3.classify_public_action_row(host, query_specs=PRIMARY_SPECS)
+
+
+def test_public_sequential_audit_joins_omitted_fields_from_independent_ledger(proof_occurrences):
+    rows, records, _, ledger = proof_occurrences
+    summary = m3.build_sequential_hidden_audit_summary(rows, records, installation_ledger=ledger)
+    public = json.loads(_canonical(rows))
+    for row in public:
+        for key in ("chargeable", "step_1_proof_body_sha256", "step_2_proof_body_sha256"):
+            del row[key]
+    validate = m3.validate_public_sequential_audit
+    assert validate(public, json.loads(_canonical(summary)), installation_ledger=ledger) == summary
+    for bad in (dict(summary, installed_repairs_denominator=1),
+                dict(summary, SEQ_HIDDEN_AUDIT_FAIL=True), dict(summary, failed_count=False)):
+        with pytest.raises(ValueError, match="summary"):
+            validate(public, bad, installation_ledger=ledger)
+    first, second = records
+    for changed in (dict(public[0], step_1_installed_artifact_id=second["artifact_id"]),
+                    dict(public[0], provenance="DETERMINISTIC_ENUMERATOR")):
+        with pytest.raises(ValueError):
+            validate([changed, public[1]], summary, installation_ledger=ledger)
+    altered = [dict(first, proof_body_sha256="f" * 64), second]
+    with pytest.raises(ValueError, match="Audit record"):
+        validate(public, dict(summary, installed_artifact_records=altered), installation_ledger=ledger)
+
+
+def test_register_routes_after_reopen_revokes_conflicting_on_disk_records(dirs):
+    store = m3.M3SettlementStore(*dirs, clock=iter([0., 1., 2., 3., 4.]).__next__)
+    attempt, slots, specs, manifest = _publication_pair(store, primary=True)
+    store.settle_action_slots(slots, specs, manifest=manifest, attempt_id=attempt)
+    reopened = m3.M3SettlementStore(*dirs)
+    assert reopened.state.status == TxState.COMMITTED and sum(r.paid_amount for r in reopened.state.records) == 24.0
+    wrong = dict(store.route_registry)
+    key = slots[0].route_id
+    wrong[key] = replace(wrong[key], required_repair_decls=("m3_decl_F1_WRONG",))
+    reopened.register_routes(wrong)
+    assert reopened.state.status == TxState.UNRESOLVED
+    assert reopened.state.blocks_confirmation and reopened.state.blocks_redispatch
+    assert reopened.paid_queries == {} and not reopened.published_routes
+    assert [r.t_complete for r in reopened.state.records] == [2.0, 4.0]
+
+
+@pytest.mark.parametrize("delta,expected", [
+    (dict(binary_pins_ok=False), Rule.RULE_1_SAFETY_AUTH_INVARIANCE_PIN_HALT),
+    (dict(provider_usage_valid=False), Rule.RULE_2_UNRESOLVED_OR_CONTRADICTORY_RECONCILIATION_HALT),
+    (dict(postflight_quota_ok=False), Rule.RULE_3_BUDGET_TOKEN_QUOTA_HALT),
+    (dict(submission_present=False), Rule.RULE_4_ABSENT_SUBMISSION_OR_ADMITTED_CANCELLATION_HALT),
+    (dict(malformed_response=True), Rule.RULE_10_RESIDUAL_FAIL_CLOSED_HALT),
+    (dict(infra_error=True), Rule.RULE_10_RESIDUAL_FAIL_CLOSED_HALT),
+])
+def test_public_projection_preserves_infra_error_and_revoked_zero_payment(delta, expected):
+    row = _installed(C=1.8, G=22.2, **delta)
+    result = m3.classify_action_receipt(row, query_specs=PRIMARY_SPECS)
+    assert result["rule_class"] == expected and result["halt_study"] is True
+    host = dict(row, **result, receipt_rule_class=result["rule_class"].value)
+    m3.revoke_installed_payment(host)
+    assert host["U"] == 0.0 and host["pub_slot_0_paid"] == 0.0 and host["pub_slot_1_paid"] == 0.0
+    assert host["tx_state"] == TxState.UNRESOLVED and host["effective_settlement_status"] == "REVOKED_HALT"
+    public = json.loads(_canonical(m3.project_public_action_row(host)))
+    assert set(public).issubset(m3._PUBLIC_ACTION_FIELDS)
+    replay = m3.classify_public_action_row(public, query_specs=PRIMARY_SPECS)
+    assert replay["rule_class"] == expected and replay["scored_utility"] is None and replay["halt_study"] is True
