@@ -1321,3 +1321,582 @@ def test_registered_child_keeps_original_wallet_and_seals_parent(tmp_path):
                         blocks=["L0"])
     continued = pilot.run_pilot(gen3, parent_dir=gen2, blocks=["W1"])
     assert continued["global_gross_reserved"] == 400 and continued["generation_gross_ceiling"] == 800
+
+
+RUN2 = RUN1.with_name("live_lt_aeon_dlpv_v2")
+DC_REVISION = "L0-DC-v1"
+DC_A, DC_B = "dc_nominal_forward", "dc_gain_and_reversed"
+
+
+def _run_dc(root, adapter=None, **mock_controls):
+    return pilot.run_pilot(root, blocks=["L0"], calibration_revision=DC_REVISION, parent_dir=RUN2,
+                           global_budget_file=root / pilot.GLOBAL_BUDGET_FILE,
+                           adapter=adapter or pilot.MockChamberAdapter(**mock_controls))
+
+
+def test_dc_cli_lineage_and_custody(tmp_path):
+    def live_hashes():
+        files = [*RUN1.iterdir(), *RUN2.iterdir(), RUN2.parent / pilot.GLOBAL_BUDGET_FILE]
+        return {path: hashlib.sha256(path.read_bytes()).hexdigest() for path in files}
+
+    before = live_hashes()
+    assert cli.main(["--calibration-revision", DC_REVISION, "--blocks", "L0", "--mode", "dry-run",
+                     "--parent-dir", str(RUN2), "--out-dir", str(tmp_path),
+                     "--global-budget-file", str(tmp_path / pilot.GLOBAL_BUDGET_FILE)]) == 0
+    assert live_hashes() == before
+    state, result = read(tmp_path, pilot.BUDGET_FILE), read(tmp_path)
+    expected = dict(
+        calibration_revision=DC_REVISION, prior_reserved_credits=200, prior_wallet_spent=117,
+        prior_refund_credits=83, starting_wallet_credits=1000, expected_wallet_before_generation=883,
+        generation_gross_ceiling=800, parent_manifest_sha256=before[RUN2 / "pilot_custody_manifest.json"],
+        parent_session_ids=["a345df7e-5c32-4b58-bd13-4b04a309c4bb", "eb9c3710-d456-4b8c-add6-81cb8f90aa05"],
+        amendment_reason="L0-v2.1 showed ~4.3-11% duty-dependent noise across channels; L0-DC-v1 tests "
+                         "full-scale RGB (B224/B254/B255/G255/C255) noise and preliminary (0,3)/(1,3) "
+                         "detector-gain invariance.",
+        reserved_credits=60, global_gross_reserved=260, global_net_spent=117 + result["wallet_delta"])
+    assert all(state[k] == result[k] == v for k, v in expected.items())
+    assert result["global_net_spent"] <= 177 and result["credits_spent"] == 0
+    assert result["caps"]["L0"] == 60 and pilot.CAPS["L0"] == 110
+    assert list(result["blocks"]) == ["L0"] and result["wallet_reconciled"]
+    assert result["acquisition_status"] == result["L0_DC"]["acquisition_status"] == "complete"
+    assert result["L0_DC"]["validated_frames"] == {DC_A: 46, DC_B: 70}
+    assert result["L0_DC"]["screen_qualified"] and result["l0_ready"] is False
+    assert not pilot._ready(result, "L0")
+    inherited, historic = result["provenance_inherited"], read(RUN2)["L0"]
+    assert historic["qualified"] is False and inherited["clock_valid"] is True
+    assert inherited["parent_manifest_sha256"] == expected["parent_manifest_sha256"]
+    assert inherited["parent_state_sha256"] == before[RUN2 / pilot.BUDGET_FILE]
+    for key in ("cadence_s", "waits_s", "round_trip_s", "motion_overhead_s", "motion_s_per_deg"):
+        assert inherited[key] == historic[key]
+    assert next(e["credits"] for e in events(tmp_path) if e["event"] == "preflight") == 883
+    for root, count in ((RUN1, 6), (RUN2, 19), (tmp_path, 6)):
+        digests = read(root, "pilot_custody_manifest.json")["sha256"]
+        assert len(digests) == count
+        for name, digest in digests.items():
+            assert hashlib.sha256((root / name).read_bytes()).hexdigest() == digest
+    assert set(read(tmp_path, "pilot_custody_manifest.json")["sha256"]) == {
+        "dc_plan.json", "0001_L0.csv", "0002_L0.csv", "events.jsonl", "pilot_report.md", "pilot_calibration.json"}
+    assert hashlib.sha256((tmp_path / "pilot_calibration.json").read_bytes()).hexdigest() == (
+        state["calibration_sha256"])
+    report = (tmp_path / "pilot_report.md").read_text()
+    assert all(name in report for name in (DC_REVISION, "G255", "B224", "B254", "B255", "C255"))
+
+
+def test_dc_rgb_order_geometry_and_every_raw_row(tmp_path):
+    _run_dc(tmp_path)
+    dispatches = [e for e in events(tmp_path) if e["event"] == "dispatch"]
+    assert [e["label"] for e in dispatches] == [DC_A, DC_B]
+    # Independent oracle for the serialized SDK commands and the two sealed CSVs.
+    dark, green, cyan = (0, 0, 0), (0, 255, 0), (0, 255, 255)
+    forward = [(dark, 1, 6)] + [(rgb, 1, 8) for rgb in (
+        green, (0, 0, 224), (0, 0, 254), (0, 0, 255), cyan)]
+    reverse = [(rgb, 0, 6) for rgb in (dark, cyan, (0, 0, 255), green)] + forward[::-1]
+    fixed = dict(pilot.LED_OFF, diode_ir_3=2, t_ir_3=3, pol_1=0, pol_2=0, t_vis_3=3)
+    settings = {}
+    for i, (batch, plan, total) in enumerate(zip(dispatches, (forward, reverse), (46, 70), strict=True), 1):
+        assert batch["retries"] == 0
+        data = pd.read_csv(tmp_path / f"{i:04d}_L0.csv")
+        assert len(data) == total
+        commands = iter(batch["instructions"])
+        offset = 0
+        for rgb, diode, n in plan:
+            changed, increasing = set(), False
+            for command in commands:
+                op, name, raw = command.split(",")
+                if op == "MSR":
+                    assert int(name) == n and float(raw) == 0
+                    break
+                assert op == "SET"
+                value = float(raw)
+                if name in pilot.RGB:
+                    assert name not in changed
+                    changed.add(name)
+                    old = settings.get(name, 0)
+                    if value < old:
+                        assert not increasing, "Outgoing light must fall before incoming light rises"
+                    if offset:
+                        assert value != old
+                    increasing |= value > old
+                elif name in fixed:
+                    assert value == fixed[name]
+                settings[name] = value
+            else:
+                pytest.fail("Missing measurement command")
+            expected = dict(fixed, diode_vis_3=diode, **dict(zip(pilot.RGB, rgb, strict=True)))
+            assert settings == expected
+            cell = data.iloc[offset:offset+n]
+            assert all(cell[k].eq(v).all() for k, v in expected.items())
+            offset += n
+        assert not list(commands) and offset == total
+
+
+@pytest.mark.parametrize("startup,custody,count", [
+    (26.14, .05, 2), (27.08, .05, 2), (30., .05, 2), (35., .05, 1), (48., .05, 0),
+    (30., 7., 1),  # Both initially fit, then saving A consumes B's margin.
+])
+def test_dc_admission_and_cleanup(tmp_path, startup, custody, count):
+    result = _run_dc(tmp_path, startup_s=startup, request_latency_s=1.50,
+                     pre_opening_s=2.6, custody_s=custody)
+    attempt, = result["blocks"]["L0"]["attempts"]
+    assert attempt["elapsed_s"] <= 60 and result["wallet_reconciled"]
+    ledger = events(tmp_path)
+    logged, = [e for e in ledger if e["event"] == "complete_plan_admission"]
+    dc = result["L0_DC"]
+    admission = dc["complete_plan_admission"]
+    for k in ("remaining_s", "est_a", "est_b", "est_total", "fits_both", "fits_a"):
+        assert logged[k] == admission[k]
+    assert admission["remaining_s"] == pytest.approx(60 - 2.6 - startup)
+    assert admission["est_total"] == pytest.approx(admission["est_a"] + admission["est_b"])
+    assert admission["est_total"] == pytest.approx(17.52)
+    assert admission["fits_both"] is (startup <= 30)
+    assert admission["fits_a"] is (count > 0)
+    if count:
+        assert dc["submission_b_admission"]["fits_b"] is (count == 2)
+    if count == 2:
+        # Cleanup is reserved in full at admission. The mock releases after 0.1 s.
+        assert attempt["elapsed_s"] + 6 == pytest.approx(26 + startup, abs=.2)
+    assert [e["label"] for e in ledger if e["event"] == "dispatch"] == [DC_A, DC_B][:count]
+    assert [e["rows"] for e in ledger if e["event"] == "received"] == [46, 70][:count]
+    assert dc["acquisition_status"] == ("complete" if count == 2 else "partial")
+    if count < 2:
+        assert dc["reason"] and not dc["screen_qualified"]
+        assert not (tmp_path / "0002_L0.csv").exists()
+    if count == 1:
+        assert len(dc["cells"]) == 6 and len(pd.read_csv(tmp_path / "0001_L0.csv")) == 46
+
+
+@pytest.mark.parametrize("channel", pilot.OPTICAL_CHANNELS)
+@pytest.mark.parametrize("label,recipe,row", [(DC_A, "C255", 38), (DC_B, "dark", 0)])
+def test_dc_headroom_all_channels(tmp_path, channel, label, recipe, row):
+    result = _run_dc(tmp_path, clip_on=label, clip_channel=channel, clip_recipe=recipe)
+    dc = result["L0_DC"]
+    assert dc["headroom_clipped"] and not dc["screen_qualified"] and not result["l0_ready"]
+    assert dc["acquisition_status"] == ("partial" if label == DC_A else "complete")
+    first = dc["headroom_violations"][0]
+    assert (first["submission"], first["recipe"], first["channel"], first["value"], first["row"]) == (
+        label, recipe, channel, 65535, row)
+    assert [e["label"] for e in events(tmp_path) if e["event"] == "dispatch"] == (
+        [DC_A] if label == DC_A else [DC_A, DC_B])
+
+
+def test_dc_opening_dark_warmup_at_headroom_blocks_second_submission(tmp_path, monkeypatch):
+    light = pilot._MockSession._light
+
+    def at_limit(self, frame):
+        light(self, frame)
+        frame["vis_2"] = frame.vis_2.astype(float)
+        frame.loc[1, "vis_2"] = .95 * 65535
+
+    monkeypatch.setattr(pilot._MockSession, "_light", at_limit)
+    dc = _run_dc(tmp_path)["L0_DC"]
+    violation, = dc["headroom_violations"]
+    assert (violation["recipe"], violation["row"], violation["value"]) == ("dark", 1, pilot.HEADROOM)
+    assert dc["acquisition_status"] == "partial" and not (tmp_path / "0002_L0.csv").exists()
+
+
+@pytest.mark.parametrize("label,n", [(DC_A, 46), (DC_B, 70)])
+@pytest.mark.parametrize("fault", ["truncated", "wrong_rgb"])
+def test_dc_bad_reply_sealed_without_retry(tmp_path, monkeypatch, label, n, fault):
+    light = pilot._MockSession._light
+
+    def corrupt(self, frame):
+        light(self, frame)
+        if self.owner.current_label == label:
+            frame.loc[0, "red"] = 255
+
+    if fault == "wrong_rgb":
+        monkeypatch.setattr(pilot._MockSession, "_light", corrupt)
+    result = _run_dc(tmp_path, incomplete_reply_on=label if fault == "truncated" else None)
+    dc = result["L0_DC"]
+    assert dc["acquisition_status"] == "partial" and not dc["screen_qualified"]
+    assert len(dc.get("cells", [])) == (0 if label == DC_A else 6)
+    replies = [e for e in events(tmp_path) if e["event"] == "received"]
+    assert [e["label"] for e in replies] == ([DC_A] if label == DC_A else [DC_A, DC_B])
+    raw = replies[-1]["raw"]
+    assert len(pd.read_csv(tmp_path / raw)) == n - (fault == "truncated")
+    assert hashlib.sha256((tmp_path / raw).read_bytes()).hexdigest() == (
+        read(tmp_path, "pilot_custody_manifest.json")["sha256"][raw])
+
+
+def _check_dc_seal(root, count):
+    seal = read(root, "pilot_custody_manifest.json")
+    assert seal["raw_frames"] == count
+    assert seal["status"] == read(root)["status"]
+    assert set(seal["sha256"]) == {
+        "dc_plan.json", "events.jsonl", "pilot_report.md", "pilot_calibration.json",
+        *(f"{i:04d}_L0.csv" for i in range(1, count + 1))}
+    for name, digest in seal["sha256"].items():
+        assert hashlib.sha256((root / name).read_bytes()).hexdigest() == digest
+
+
+@pytest.mark.parametrize("label", [DC_A, DC_B])
+@pytest.mark.parametrize("channel,row,value", [("vis_3", 8, -1), ("ir_1", 27, 1e200)])
+def test_dc_adc_domain_rejects_after_raw_save(tmp_path, monkeypatch, label, channel, row, value):
+    light = pilot._MockSession._light
+    replies = []
+
+    def corrupt(self, frame):
+        light(self, frame)
+        if self.owner.current_label == label:
+            frame[channel] = frame[channel].astype(float)
+            frame.loc[row, channel] = value
+        replies.append(frame.to_csv(index=False).encode())
+
+    monkeypatch.setattr(pilot._MockSession, "_light", corrupt)
+    _run_dc(tmp_path)
+    result = read(tmp_path)
+    dc = result["L0_DC"]
+    assert result["status"] == dc["acquisition_status"] == "partial"
+    assert dc["reason"] == "Optical reading outside [0, 65535] ADC domain"
+    assert dc["reason"] in (tmp_path / "pilot_report.md").read_text()
+    assert dc["screen_qualified"] is False and result["l0_ready"] is False
+    assert dc["validated_frames"] == ({} if label == DC_A else {DC_A: 46})
+    assert len(dc["cells"]) == (0 if label == DC_A else 6)
+    assert len(replies) == (1 if label == DC_A else 2)
+    for i, raw in enumerate(replies, 1):
+        assert (tmp_path / f"{i:04d}_L0.csv").read_bytes() == raw
+    _check_dc_seal(tmp_path, len(replies))
+
+
+@pytest.mark.parametrize("failure", ["statistics", "nonfinite", "report"])
+def test_dc_analysis_failure_preserves_custody(tmp_path, monkeypatch, failure):
+    if failure == "nonfinite":
+        analyze = pilot.analyze_dc
+        monkeypatch.setattr(pilot, "analyze_dc", lambda *args: dict(analyze(*args), invalid=math.inf))
+    else:
+        target = "analyze_dc" if failure == "statistics" else "dc_report"
+        monkeypatch.setattr(pilot, target, Mock(side_effect=RuntimeWarning("overflow encountered in square")))
+    _run_dc(tmp_path)
+    result = read(tmp_path)
+    dc = result["L0_DC"]
+    assert result["status"] == "interrupted" and dc["acquisition_status"] == "complete"
+    assert dc["validated_frames"] == {DC_A: 46, DC_B: 70}
+    assert dc["screen_qualified"] is False and result["l0_ready"] is False
+    assert ("ValueError" if failure == "nonfinite" else "RuntimeWarning") in dc["reason"]
+    assert dc["reason"] in (tmp_path / "pilot_report.md").read_text()
+    assert "calibration" not in read(tmp_path, pilot.BUDGET_FILE)
+    assert read(tmp_path, pilot.GLOBAL_BUDGET_FILE)["revision_blocks"][DC_REVISION]["L0"] == {str(tmp_path): 60}
+    _check_dc_seal(tmp_path, 2)
+
+
+def test_dc_partial_reservation_locks_same_and_sibling_directories(tmp_path):
+    first = tmp_path / "first"
+    registry = tmp_path / pilot.GLOBAL_BUDGET_FILE
+    args = dict(calibration_revision=DC_REVISION, blocks=["L0"], parent_dir=RUN2, global_budget_file=registry)
+    result = pilot.run_pilot(first, adapter=pilot.MockChamberAdapter(incomplete_reply_on=DC_A), **args)
+    assert result["acquisition_status"] == "partial"
+    before = registry.read_bytes()
+    assert json.loads(before)["revision_blocks"][DC_REVISION]["L0"] == {str(first): 60}
+    adapter = pilot.MockChamberAdapter()
+    for target in (first, tmp_path / "sibling"):
+        with pytest.raises(pilot.BudgetStop, match="L0"):
+            pilot.run_pilot(target, adapter=adapter, **args)
+        assert registry.read_bytes() == before and adapter.counter == 0
+
+
+@pytest.mark.parametrize("balance", [882, 884, 1000])
+def test_dc_unexpected_wallet_before_opening(tmp_path, balance):
+    adapter = pilot.MockChamberAdapter()
+    adapter.balance = balance
+    with pytest.raises(pilot.BudgetStop, match="wallet"):
+        _run_dc(tmp_path, adapter)
+    assert adapter.counter == 0 and not adapter.history
+    assert not any(e["event"] == "opening" for e in events(tmp_path))
+    assert read(tmp_path, pilot.BUDGET_FILE)["reserved_credits"] == 0
+
+
+@pytest.mark.parametrize("last", [837, TimeoutError()])
+def test_dc_final_wallet_failure_blocks_qualification(tmp_path, monkeypatch, last):
+    adapter = pilot.MockChamberAdapter()
+    monkeypatch.setattr(adapter, "wallet", Mock(side_effect=[883, 883, 838, last]))
+    result = _run_dc(tmp_path, adapter)
+    assert result["status"] == "interrupted" and not result["wallet_reconciled"]
+    assert result["L0_DC"]["acquisition_status"] == "complete"
+    assert result["L0_DC"]["screen_qualified"] is False and result["l0_ready"] is False
+    assert "calibration" not in read(tmp_path, pilot.BUDGET_FILE)
+    assert read(tmp_path, pilot.GLOBAL_BUDGET_FILE)["global_gross_reserved"] == 260
+
+
+@pytest.mark.parametrize("options", [
+    *[dict(blocks=["L0", block]) for block in ("L1", "L2", "L3", "L4", "W0", "W1", "W2", "Reserve")],
+    dict(blocks=["L0"], queue=True), dict(blocks=["L0"], wind_chamber_id="mock-wind"), dict(),
+])
+def test_dc_only_accepts_explicit_interactive_l0(tmp_path, options):
+    registry = tmp_path / pilot.GLOBAL_BUDGET_FILE
+    with pytest.raises(ValueError, match="L0"):
+        pilot.run_pilot(tmp_path, calibration_revision=DC_REVISION, parent_dir=RUN2,
+                        global_budget_file=registry, **options)
+    args = ["--calibration-revision", DC_REVISION, "--parent-dir", str(RUN2), "--out-dir",
+            str(tmp_path), "--global-budget-file", str(registry)]
+    if "blocks" in options:
+        args += ["--blocks", ",".join(options["blocks"])]
+    if options.get("queue"):
+        args.append("--queue")
+    if options.get("wind_chamber_id"):
+        args += ["--wind-chamber-id", options["wind_chamber_id"]]
+    with pytest.raises(SystemExit) as error:
+        cli.main(args)
+    assert error.value.code == 2 and not list(tmp_path.iterdir())
+
+
+def test_dc_statistics_match_fixed_csv_windows(tmp_path):
+    _run_dc(tmp_path)
+    screen = read(tmp_path)["L0_DC"]
+    batches = {DC_A: pd.read_csv(tmp_path / "0001_L0.csv"), DC_B: pd.read_csv(tmp_path / "0002_L0.csv")}
+    plan = read(tmp_path, "dc_plan.json")
+    assert [plan[label]["frames"] for label in batches] == [46, 70]
+    dark = screen["dark_baselines"]
+    assert dark["nominal_opening"] == dark["nominal_closing"] == dark["nominal"]
+    assert dark["nominal"]["vis_3"] == 4 and dark["reduced"]["vis_3"] == 12
+    offsets = {DC_A: 0, DC_B: 0}
+    assert len(screen["cells"]) == 16
+    tails = {}
+    for cell in screen["cells"]:
+        label, recipe = cell["submission"], cell["recipe"]
+        start = offsets[label]
+        nominal = cell["mode"] == [1, 3]
+        count = 8 if nominal and recipe != "dark" else 6
+        stop = offsets[label] = start + count
+        assert (cell["offset"], cell["settled_start"], cell["settled_stop"]) == (start, start+2, stop)
+        assert set(cell["channels"]) == set(pilot.OPTICAL_CHANNELS)
+        for ch, stats in cell["channels"].items():
+            raw = batches[label][ch].iloc[start:stop].to_numpy()
+            tail = raw[2:]
+            tails[label, recipe, nominal, ch] = tail
+            mean, sd = tail.mean(), tail.std(ddof=1)
+            net = mean - dark["nominal" if nominal else "reduced"][ch]
+            assert stats["raw_max"] == raw.max() and stats["settled_mean"] == pytest.approx(mean)
+            assert stats["dark_corrected"] == pytest.approx(net) and stats["sd"] == pytest.approx(sd)
+            assert stats["cv"] == pytest.approx(sd / mean)
+            assert stats["sem_over_mean"] == pytest.approx(sd / math.sqrt(count-2) / mean)
+            assert stats["dark_corrected_cv"] == (pytest.approx(sd / net) if net > 0 else None)
+            first = stats["first_two_frames"]
+            for i in (0, 1):
+                assert first[f"row{i}"] == raw[i]
+                assert first[f"row{i}_deficit_frac"] == pytest.approx(1 - raw[i] / mean)
+            if np.ptp(tail[:-1]) and np.ptp(tail[1:]):
+                assert stats["lag1_autocorr"] == pytest.approx(statistics.correlation(tail[:-1], tail[1:]))
+            else:
+                assert stats["lag1_autocorr"] is None
+    assert offsets == {DC_A: 46, DC_B: 70}
+    for recipe, channels in screen["nominal_replicates"].items():
+        for ch, stats in channels.items():
+            a, b = (tails[label, recipe, True, ch] for label in batches)
+            mean = (a.mean() + b.mean()) / 2
+            pooled = math.sqrt((a.var(ddof=1) + b.var(ddof=1)) / 2)
+            assert stats["cv_pooled"] == pytest.approx(pooled / mean)
+            assert stats["relative_delta"] == pytest.approx(abs(a.mean() - b.mean()) / mean)
+            lag = statistics.mean(statistics.correlation(v[:-1], v[1:]) for v in (a, b))
+            assert stats["mean_within_cell_lag1_autocorr"] == pytest.approx(lag)
+
+
+@pytest.mark.parametrize("drift", [False, True])
+def test_dc_detector_gain_and_fixed_ir_reference(tmp_path, drift):
+    screen = _run_dc(tmp_path, ir_drift=drift)["L0_DC"]
+    gain = screen["detector_gain"]
+    assert set(gain["alpha_by_recipe"]) == {"G255", "B255", "C255"}
+    for recipe, alpha in gain["alpha_by_recipe"].items():
+        nominal = screen["nominal_replicates"][recipe]["vis_3"]["settled_mean"]
+        reduced = next(c["channels"]["vis_3"]["settled_mean"] for c in screen["cells"]
+                       if c["recipe"] == recipe and c["mode"][0] == 0)
+        assert alpha == pytest.approx((reduced - 12) / (nominal - 4))
+        assert alpha == pytest.approx(.5, abs=.002)
+        assert gain["ir_3_by_recipe"][recipe] == pytest.approx(1.12 if drift else 1., abs=.002)
+    values = list(gain["alpha_by_recipe"].values())
+    assert gain["alpha_median"] == statistics.median(values)
+    assert gain["alpha_spread"] == max(values) - min(values)
+    assert gain["spread_lt_0_05"] and gain["spread_lt_0_02"]
+    assert gain["ir_3_invariant"] is (not drift)
+
+
+@pytest.mark.parametrize("scale,decision", [
+    (.005, "single_frame_m1"), (.022, "single_frame_stronger_L2"), (.045, "evaluate_m4_m6"),
+    (.065, "evaluate_m6_m9"), (.09, "reconsider_recipe"),
+])
+def test_dc_blue_switching_and_prospective_averaging(tmp_path, scale, decision):
+    screen = _run_dc(tmp_path, dc_255_noise_scale=scale)["L0_DC"]
+    assert set(screen["operating_mode"]) == {"all", "B255"}
+    for mode in screen["operating_mode"].values():
+        assert mode["max_settled_cv"] == pytest.approx(scale, abs=.001)
+        assert mode["recommendation"] == decision and mode["replicates_agree"]
+    assert set(screen["switching_contrast"]) == {"vis_3", "ir_3", "vis_1", "ir_1"}
+    for ratios in screen["switching_contrast"].values():
+        assert ratios["mean_B255_over_B254"] == pytest.approx(1.004, abs=.002)
+        assert ratios["mean_B254_over_B224"] == pytest.approx(1.14, abs=.005)
+        for control in ("B224", "B254"):
+            assert ratios[f"cv_B255_over_{control}"] == pytest.approx(scale / .045, abs=.04)
+    table = screen["prospective_averaging_table"]
+    assert set(table) == {"G255", "B224", "B254", "B255", "C255"}
+    for recipe, values in table.items():
+        cv = max(s["cv_pooled"] for s in screen["nominal_replicates"][recipe].values())
+        assert values == pytest.approx({str(m): cv / math.sqrt(m) for m in (1, 4, 6, 9)})
+
+
+def test_dc_discordant_replicate_blocks_screen_but_b255_is_independent(tmp_path, monkeypatch):
+    light = pilot._MockSession._light
+
+    def drift(self, frame):
+        light(self, frame)
+        if self.owner.current_label == DC_B:
+            frame.loc[56:63, "vis_3"] += 30  # Reversed nominal green only.
+
+    monkeypatch.setattr(pilot._MockSession, "_light", drift)
+    dc = _run_dc(tmp_path)["L0_DC"]
+    assert dc["acquisition_status"] == "complete" and not dc["screen_qualified"]
+    assert not dc["replicates_agree"] and not dc["operating_mode"]["all"]["replicates_agree"]
+    assert dc["operating_mode"]["all"]["recommendation"] != "single_frame_m1"
+    assert dc["operating_mode"]["B255"]["recommendation"] == "single_frame_m1"
+
+
+@pytest.mark.parametrize("stuck", ["all", "G255", "B255", "C255"])
+def test_dc_dark_baseline_cannot_recommend_single_frame(tmp_path, monkeypatch, stuck):
+    light = pilot._MockSession._light
+
+    def stuck_at_dark(self, frame):
+        light(self, frame)
+        if stuck == "all":
+            frame[pilot.OPTICAL_CHANNELS] = 4
+        elif self.owner.current_label == DC_B:
+            # A single reduced cell at dark gives a finite zero gain despite good nominal replicates.
+            rgb = frame[list(pilot.RGB)].eq(list(pilot.DC_RECIPES[stuck])).all(axis=1)
+            frame.loc[rgb & frame.diode_vis_3.eq(0), "vis_3"] = 12
+
+    monkeypatch.setattr(pilot._MockSession, "_light", stuck_at_dark)
+    result = _run_dc(tmp_path)
+    dc = result["L0_DC"]
+    assert dc["acquisition_status"] == "complete" and dc["replicates_agree"]
+    assert not dc["headroom_clipped"] and result["wallet_reconciled"]
+    assert dc["usable_signal"] is False and dc["screen_qualified"] is False
+    assert result["l0_ready"] is False
+    gain = dc["detector_gain"]["alpha_by_recipe"]
+    if stuck == "all":
+        assert all(alpha is None for alpha in gain.values())
+    else:
+        assert gain[stuck] == 0
+    assert all(m["recommendation"] == "reconsider_recipe" for m in dc["operating_mode"].values())
+
+
+def test_dc_first_dark_clip_survives_truncation(tmp_path):
+    dc = _run_dc(tmp_path, clip_channel="vis_2", clip_recipe="dark", incomplete_reply_on=DC_A)["L0_DC"]
+    assert dc["headroom_clipped"] and dc["headroom_violations"][0]["row"] == 0
+    assert not dc["cells"] and dc["acquisition_status"] == "partial"
+    assert not (tmp_path / "0002_L0.csv").exists()
+
+
+@pytest.mark.parametrize("fault", ["diode_vis_3", "t_ir_3", "pol_1", "led_1_ir", "missing", "nan"])
+def test_dc_corrupted_gain_geometry_or_channel_never_qualifies(tmp_path, monkeypatch, fault):
+    light = pilot._MockSession._light
+
+    def corrupt(self, frame):
+        light(self, frame)
+        if self.owner.current_label == DC_B:
+            if fault == "missing":
+                frame.pop("ir_3")
+            elif fault == "nan":
+                frame.loc[0, "ir_1"] = np.nan
+            else:
+                frame.loc[0, fault] += 1
+
+    monkeypatch.setattr(pilot._MockSession, "_light", corrupt)
+    dc = _run_dc(tmp_path)["L0_DC"]
+    assert dc["acquisition_status"] == "partial" and not dc["screen_qualified"]
+    assert len(dc["cells"]) == 6 and (tmp_path / "0002_L0.csv").is_file()
+
+
+def test_dc_guard_caps_and_gen1_fallback(tmp_path):
+    with pytest.raises(ValueError, match="revision"):
+        pilot.CreditGuard(calibration_revision="unregistered")
+    guard = pilot.CreditGuard(calibration_revision=DC_REVISION)
+    with guard.locked(tmp_path, "dry-run", "light", None, RUN1, tmp_path / pilot.GLOBAL_BUDGET_FILE):
+        assert guard.lineage["prior_reserved_credits"] == 90
+        assert guard.lineage["prior_wallet_spent"] == 34
+        assert guard.limit("L0") == guard.available("L0") == 60
+        for block in set(pilot.CAPS) - {"L0"}:
+            assert guard.limit(block) == guard.available(block) == 0
+            with pytest.raises(pilot.BudgetStop):
+                guard.commit(block, 60)
+        for n, queue in ((59, False), (61, False), (60, True)):
+            with pytest.raises(pilot.BudgetStop):
+                guard.commit("L0", n, queue=queue)
+        guard.commit("L0", 60)
+        assert guard.available("L0") == 0
+    for gross, net in ((201, 117), (200, 118)):
+        guard = pilot.CreditGuard(calibration_revision=DC_REVISION)
+        guard.other_gross, guard.other_net = gross, net
+        with pytest.raises(pilot.BudgetStop):
+            guard.commit("L0", 60)
+
+
+def test_dc_rejects_rewritten_run2_manifest_before_import(tmp_path):
+    # Change both the data and its digest on a disposable copy.
+    parent = shutil.copytree(RUN2, tmp_path / "parent")
+    seal = read(parent, "pilot_custody_manifest.json")
+    (parent / "0001_L0.csv").write_bytes(b"changed")
+    seal["sha256"]["0001_L0.csv"] = hashlib.sha256(b"changed").hexdigest()
+    (parent / "pilot_custody_manifest.json").write_text(json.dumps(seal))
+    registry = tmp_path / pilot.GLOBAL_BUDGET_FILE
+    with pytest.raises(ValueError, match="manifest digest"):
+        pilot.run_pilot(tmp_path / "child", blocks=["L0"], calibration_revision=DC_REVISION,
+                        parent_dir=parent, global_budget_file=registry)
+    assert not registry.exists()
+
+
+@pytest.mark.parametrize("archive,key", [
+    (RUN1, "state_sha256"), (RUN1, "manifest_sha256"), (RUN2, "state_sha256"), (RUN2, "manifest_sha256"),
+])
+def test_dc_rechecks_ancestry_before_reserving(tmp_path, archive, key):
+    # Initialize an isolated ledger without a reservation, then corrupt only its copy.
+    registry = tmp_path / pilot.GLOBAL_BUDGET_FILE
+    guard = pilot.CreditGuard(calibration_revision=DC_REVISION)
+    with guard.locked(tmp_path, "dry-run", "mock-light-mk2", None, RUN2, registry):
+        guard.persist()
+    data = read(tmp_path, registry.name)
+    data["generations"][str(archive)][key] = "0" * 64
+    registry.write_text(json.dumps(data))
+    adapter = pilot.MockChamberAdapter()
+    with pytest.raises(ValueError, match="history|manifest"):
+        _run_dc(tmp_path, adapter)
+    assert adapter.counter == 0 and not (tmp_path / "events.jsonl").exists()
+
+
+@pytest.mark.parametrize("controls", [dict(startup_s=65), dict(request_latency_s=100), dict(custody_s=80)])
+def test_dc_stalls_respect_cleanup_deadline(tmp_path, controls):
+    result = _run_dc(tmp_path, pre_opening_s=2.6, **controls)
+    assert result["acquisition_status"] == "partial" and not result["L0_DC"]["screen_qualified"]
+    assert result["blocks"]["L0"]["attempts"][0]["elapsed_s"] <= 60
+    assert not (tmp_path / "0002_L0.csv").exists()
+
+
+def test_dc_closing_dark_revises_nominal_only(tmp_path, monkeypatch):
+    light = pilot._MockSession._light
+
+    def shifted_close(self, frame):
+        light(self, frame)
+        if self.owner.current_label == DC_B:
+            frame.loc[64:65, "vis_3"] = 100  # Excluded first two rows.
+            frame.loc[66:69, "vis_3"] = 8
+
+    monkeypatch.setattr(pilot._MockSession, "_light", shifted_close)
+    dc = _run_dc(tmp_path)["L0_DC"]
+    dark = dc["dark_baselines"]
+    assert dark["nominal_opening"]["vis_3"] == 4 and dark["nominal_closing"]["vis_3"] == 8
+    assert dark["nominal"]["vis_3"] == 6 and dark["reduced"]["vis_3"] == 12
+    for cell in dc["cells"]:
+        v = cell["channels"]["vis_3"]
+        assert v["dark_corrected"] == v["settled_mean"] - (6 if cell["mode"][0] else 12)
+
+
+def test_dc_exact_headroom_in_unsettled_opening_dark(tmp_path, monkeypatch):
+    light = pilot._MockSession._light
+
+    def clip(self, frame):
+        light(self, frame)
+        frame["ir_1"] = frame.ir_1.astype(float)
+        frame.loc[1, "ir_1"] = pilot.HEADROOM
+
+    monkeypatch.setattr(pilot._MockSession, "_light", clip)
+    dc = _run_dc(tmp_path)["L0_DC"]
+    violation, = dc["headroom_violations"]
+    assert violation["value"] == pilot.HEADROOM and violation["row"] == 1
+    assert dc["validated_frames"] == {DC_A: 46} and dc["headroom_clipped"]
+    assert not dc["screen_qualified"] and dc["acquisition_status"] == "partial"

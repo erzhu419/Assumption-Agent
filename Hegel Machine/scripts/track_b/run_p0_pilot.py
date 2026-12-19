@@ -9,6 +9,7 @@ from pathlib import Path
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--mode", choices=("dry-run", "live"), default="dry-run")
+    parser.add_argument("--calibration-revision", choices=("L0-v2.1", "L0-DC-v1"), default="L0-v2.1")
     parser.add_argument("--out-dir", type=Path, help="Defaults to workflow/02_p0_pilot/dry_run or live")
     parser.add_argument("--parent-dir", type=Path, help="Read-only parent generation with sealed custody")
     parser.add_argument("--global-budget-file", type=Path,
@@ -52,8 +53,15 @@ def main(argv=None) -> int:
         if args.queue and set(blocks) - {"L0", "L1", "L2", "W0"}:
             parser.error("--queue supports only L0, L1, L2 and W0")
 
+    dc = args.calibration_revision == "L0-DC-v1"
+    if dc and (blocks != ["L0"] or args.queue or args.wind_chamber_id is not None):
+        parser.error("L0-DC-v1 requires --blocks L0 only, without --queue or --wind-chamber-id")
     live = args.mode == "live"
+    if dc and not live and args.global_budget_file is None:
+        parser.error("L0-DC-v1 dry runs require an isolated --global-budget-file")
     if live:
+        if dc and not args.parent_dir:
+            parser.error("Live L0-DC-v1 requires --parent-dir for the registered L0-v2.1 generation")
         if not args.light_chamber_id:
             parser.error("Live mode requires --light-chamber-id")
         if (args.mock_ir_drift or args.mock_wind_mismatch or args.mock_switch_transient
@@ -62,9 +70,10 @@ def main(argv=None) -> int:
         if not args.confirm_live:
             if not sys.stdin.isatty():
                 parser.error("Noninteractive live mode requires --confirm-live")
-            phrase = f"LIVE {args.max_credits}"
+            limit = min(60, args.max_credits) if dc else args.max_credits
+            phrase = f"LIVE {limit}"
             print(f"Live pilot on {args.light_chamber_id} with wind chamber "
-                  f"{args.wind_chamber_id or 'disabled'} may spend up to {args.max_credits} credits.")
+                  f"{args.wind_chamber_id or 'disabled'} may spend up to {limit} credits.")
             try:
                 confirmed = input(f"Type {phrase!r} to proceed > ") == phrase
             except (EOFError, KeyboardInterrupt):
@@ -84,6 +93,7 @@ def main(argv=None) -> int:
         )
         result = run_pilot(
             out_dir, mode=args.mode, parent_dir=args.parent_dir, global_budget_file=args.global_budget_file,
+            calibration_revision=args.calibration_revision,
             light_chamber_id=args.light_chamber_id,
             wind_chamber_id=args.wind_chamber_id, credentials_file=args.credentials_file,
             blocks=blocks, max_credits=args.max_credits, queue=args.queue,

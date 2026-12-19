@@ -28,9 +28,22 @@ import pandas as pd
 from causalchamber import lab
 from scipy import stats
 
+if __package__:
+    from .dc_screen import DC_PLAN, DC_RECIPES, analyze_dc, dc_cells, dc_report
+else:  # The standalone pilot CLI loads only Track B.
+    from dc_screen import DC_PLAN, DC_RECIPES, analyze_dc, dc_cells, dc_report
+
 
 PROTOCOL_ID = "HEGEL-TRACKB-PROSPECTIVE-MK2-V2"
 CALIBRATION_REVISION = "L0-v2.1"
+DC_REVISION = "L0-DC-v1"
+DC_CAP = 60
+# The Run-2 registry binds the budget state but predates sealing its manifest.
+RUN2_SESSION_ID = "eb9c3710-d456-4b8c-add6-81cb8f90aa05"
+RUN2_MANIFEST_SHA256 = "c44f9feeb941db133f03631fd78b3ffa05200043a6938bf958efc06fa3b8aa49"
+DC_REASON = ("L0-v2.1 showed ~4.3-11% duty-dependent noise across channels; L0-DC-v1 tests "
+             "full-scale RGB (B224/B254/B255/G255/C255) noise and preliminary (0,3)/(1,3) "
+             "detector-gain invariance.")
 CAPS = {"L0": 110, "L1": 110, "L2": 130, "L3": 120, "L4": 160,
         "W0": 100, "W1": 100, "W2": 90, "Reserve": 100}
 QUEUE_BLOCKS = ("L0", "L1", "L2", "W0")
@@ -111,9 +124,10 @@ def _checkpoint_path(root, name):
     return checkpoint
 
 
-def _parent_lineage(parent, mode, global_path):
+def _parent_lineage(parent, mode, global_path, *, dc=False):
     """Read the sealed evidence and cross-check the mutable parent checkpoint."""
-    state = json.loads((parent / BUDGET_FILE).read_bytes())
+    state_bytes = (parent / BUDGET_FILE).read_bytes()
+    state = json.loads(state_bytes)
     if state.get("wallet_reconciled") is False or not state.get("calibration"):
         raise ValueError("Unreconciled parent budget")
     checkpoint = _checkpoint_path(parent, state["calibration"])
@@ -147,13 +161,39 @@ def _parent_lineage(parent, mode, global_path):
     if starting is None:
         starting = next(row["credits"] for row in events if row["event"] == "preflight")
     if "global_budget_file" in calibration:
-        if str(global_path) != calibration["global_budget_file"] or not global_path.is_file():
+        original = Path(calibration["global_budget_file"])
+        if (not original.is_file() or (original != global_path and not (dc and mode == "dry-run"))
+                or state.get("global_budget_file") != str(original)):
             raise ValueError("A registered parent requires its original global budget")
     sessions = [row["session_id"] for row in events if row["event"] == "session"]
-    return dict(parent_dir=str(parent), parent_manifest_sha256=_sha(manifest),
-                parent_chamber_id=state["light"], parent_runner_sha256=calibration["software"]["runner_sha256"],
-                amendment_reason="Run 1 showed a low-duty red response knee and first-frame deficit.",
-                parent_session_ids=sessions, starting_wallet_credits=starting)
+    lineage = dict(parent_dir=str(parent), parent_manifest_sha256=_sha(manifest),
+                   parent_chamber_id=state["light"], parent_runner_sha256=calibration["software"]["runner_sha256"],
+                   amendment_reason="Run 1 showed a low-duty red response knee and first-frame deficit.",
+                   parent_session_ids=sessions, starting_wallet_credits=starting)
+    if dc:
+        for key in ("global_gross_reserved", "global_net_spent", "parent_dir", "parent_manifest_sha256",
+                    "parent_session_ids", "calibration_revision"):
+            if state.get(key) != calibration.get(key):
+                raise ValueError("Parent lineage disagrees with sealed calibration")
+        attempts = [a["session_id"] for b in calibration["blocks"].values()
+                    for a in b["attempts"] if a.get("session_id")]
+        ids = [*calibration.get("parent_session_ids", []), *attempts, *sessions]
+        if RUN2_SESSION_ID in attempts and lineage["parent_manifest_sha256"] != RUN2_MANIFEST_SHA256:
+            raise ValueError("Run-2 custody manifest digest mismatch")
+        lineage.update(parent_session_ids=list(dict.fromkeys(ids)), amendment_reason=DC_REASON,
+                       parent_state_sha256=_sha(state_bytes))
+    return lineage, calibration
+
+
+def _read_registry(path, mode):
+    registry = json.loads(path.read_bytes())
+    if registry["protocol"] != PROTOCOL_ID or registry["mode"] != mode:
+        raise ValueError("Global pilot budget belongs to another mode or protocol")
+    entries = registry["generations"].values()
+    if (registry["global_gross_reserved"] != sum(e["reserved_credits"] for e in entries)
+            or registry["global_net_spent"] != sum(e["wallet_delta"] for e in entries)):
+        raise ValueError("Global budget totals disagree with registered generations")
+    return registry
 
 
 @contextmanager
@@ -183,8 +223,13 @@ class CreditGuard:
 
     max_credits: int = 1000
     cleanup_margin: float = 6.0
+    calibration_revision: str = CALIBRATION_REVISION
 
     def __post_init__(self):
+        if self.calibration_revision not in (CALIBRATION_REVISION, DC_REVISION):
+            raise ValueError("Unknown calibration revision")
+        self.dc = self.calibration_revision == DC_REVISION
+        self.parent_calibration = {}
         if type(self.max_credits) is not int or not 1 <= self.max_credits <= 1000:
             raise ValueError("Credit limit must be an integer from 1 to 1000")
         if not math.isfinite(self.cleanup_margin) or self.cleanup_margin <= 0:
@@ -199,7 +244,7 @@ class CreditGuard:
         self.revision_blocks = {}
         self._queued_l0 = False
         self.other_gross = self.other_net = 0
-        self.lineage = dict(calibration_revision=CALIBRATION_REVISION,
+        self.lineage = dict(calibration_revision=self.calibration_revision,
                             global_gross_ceiling=GLOBAL_CEILING, global_net_ceiling=GLOBAL_CEILING)
 
     @contextmanager
@@ -208,6 +253,8 @@ class CreditGuard:
         self._queued_l0 = False
         root = Path(directory).resolve()
         parent = Path(parent_dir).resolve() if parent_dir is not None else None
+        if self.dc and mode == "dry-run" and global_budget_file is None:
+            raise ValueError("L0-DC-v1 dry runs require an isolated --global-budget-file")
         if parent and global_budget_file is None:
             global_budget_file = root.parent / GLOBAL_BUDGET_FILE
         if global_budget_file is not None:
@@ -224,14 +271,15 @@ class CreditGuard:
             raise ValueError("Global and local budget files must differ")
         if self.global_path and self.global_path.parent == root and (
                 self.global_path.name in {"pilot_calibration.json", "pilot_report.md",
-                                          "pilot_custody_manifest.json", "events.jsonl"}
+                                          "pilot_custody_manifest.json", "events.jsonl", "dc_plan.json"}
                 or self.global_path.suffix == ".csv"):
             raise ValueError("Global budget cannot replace custody evidence")
         with ExitStack() as locks:
             if self.global_path:
                 self.global_fd = locks.enter_context(_budget_lock(self.global_path.parent))
             if parent:
-                self.lineage.update(_parent_lineage(parent, mode, self.global_path))
+                lineage, self.parent_calibration = _parent_lineage(parent, mode, self.global_path, dc=self.dc)
+                self.lineage.update(lineage)
             self.dir_fd = (self.global_fd if self.global_path and self.global_path.parent == root
                            else locks.enter_context(_budget_lock(root)))
             self.state = dict(protocol=PROTOCOL_ID, mode=mode, light=light, wind=wind, **self.lineage)
@@ -276,6 +324,10 @@ class CreditGuard:
                     # registry, including any earlier siblings of this parent.
                     gross = self.state.get("prior_reserved_credits", self.other_gross)
                     net = self.state.get("prior_wallet_spent", self.other_net)
+                    if self.dc:
+                        source = self.parent_calibration
+                        gross = source.get("global_gross_reserved", source["cumulative_reserved_credits"])
+                        net = source.get("global_net_spent", source["cumulative_wallet_delta"])
                     if gross > self.other_gross or net > self.other_net:
                         raise ValueError("Global history is missing prior reservations or spending")
                     self.lineage.update(prior_reserved_credits=gross, prior_wallet_spent=net,
@@ -302,13 +354,26 @@ class CreditGuard:
         """Count each directory once, refusing missing or diverged checkpoints."""
         self.registry = dict(protocol=PROTOCOL_ID, mode=mode, generations={})
         if self.global_path.exists():
-            self.registry = json.loads(self.global_path.read_bytes())
-            if self.registry["protocol"] != PROTOCOL_ID or self.registry["mode"] != mode:
-                raise ValueError("Global pilot budget belongs to another mode or protocol")
-            entries = self.registry["generations"].values()
-            if (self.registry["global_gross_reserved"] != sum(e["reserved_credits"] for e in entries)
-                    or self.registry["global_net_spent"] != sum(e["wallet_delta"] for e in entries)):
-                raise ValueError("Global budget totals disagree with registered generations")
+            self.registry = _read_registry(self.global_path, mode)
+        original = self.parent_calibration.get("global_budget_file")
+        if self.dc and original:
+            # Only an offline replay may use another registry. Import the full
+            # digest-bound history once, then verify it on every invocation.
+            if original != str(self.global_path):
+                source = _read_registry(Path(original), self.parent_calibration["mode"])
+                if not self.global_path.exists():
+                    self.registry = dict(source, mode=mode)
+                for key, entry in source["generations"].items():
+                    local = self.registry["generations"].get(key, {})
+                    if any(local.get(k) != v for k, v in entry.items()):
+                        raise ValueError("Isolated registry disagrees with parent history")
+            if str(parent) not in self.registry["generations"]:
+                raise ValueError("Registered parent missing from global budget")
+            ancestor = self.parent_calibration.get("parent_dir")
+            if ancestor:
+                archived = self.registry["generations"].get(ancestor, {})
+                if archived.get("manifest_sha256") != self.parent_calibration["parent_manifest_sha256"]:
+                    raise ValueError("Missing or changed ancestor manifest")
         generations = self.registry["generations"]
         if parent:
             data = (parent / BUDGET_FILE).read_bytes()
@@ -317,6 +382,8 @@ class CreditGuard:
                 reserved_credits=state["reserved_credits"], wallet_delta=state["wallet_delta"],
                 state_sha256=_sha(data)))
             entry = generations[str(parent)]
+            if self.dc and entry["state_sha256"] != self.lineage["parent_state_sha256"]:
+                raise ValueError("Parent state digest mismatch")
             digest = self.lineage["parent_manifest_sha256"]
             if entry.setdefault("manifest_sha256", digest) != digest:
                 raise ValueError("Parent manifest has changed")
@@ -340,7 +407,7 @@ class CreditGuard:
                     raise ValueError("An archived generation cannot be resumed")
                 continue
             if "manifest_sha256" in entry and Path(directory) != parent:
-                archived = _parent_lineage(Path(directory), mode, self.global_path)
+                archived, _ = _parent_lineage(Path(directory), mode, self.global_path, dc=self.dc)
                 if archived["parent_manifest_sha256"] != entry["manifest_sha256"]:
                     raise ValueError("Registered parent manifest has changed")
             self.other_gross += state["reserved_credits"]
@@ -358,7 +425,10 @@ class CreditGuard:
     def check_wallet(self, balance, duration):
         if balance < duration:
             raise BudgetStop("Wallet cannot fund the planned reservation")
-        if self.state.get("mode") == "live" and "parent_dir" in self.lineage:
+        if self.dc and "expected_wallet_before_generation" in self.lineage:
+            if balance != self.lineage["expected_wallet_before_generation"]:
+                raise BudgetStop("Unexpected wallet balance before L0-DC-v1")
+        elif self.state.get("mode") == "live" and "parent_dir" in self.lineage:
             if balance != self.lineage["starting_wallet_credits"] - self.totals()["global_net_spent"]:
                 raise BudgetStop("Unexpected live wallet balance")
 
@@ -398,6 +468,8 @@ class CreditGuard:
         _write_budget(self.path, self.dir_fd, data)
 
     def limit(self, block):
+        if self.dc:
+            return DC_CAP if block == "L0" else 0
         if self.redirect and block in ("W1", "W2"):
             return 0
         return CAPS[block] + (self.redirect if block == "Reserve" else 0)
@@ -409,11 +481,19 @@ class CreditGuard:
     def available(self, block):
         if block == "L0" and self.l0_reserved() and not self._queued_l0:
             return 0
+        if self.dc:
+            totals = self.totals()
+            if (block != "L0" or self.max_credits < DC_CAP or totals["global_gross_reserved"] + DC_CAP > 260
+                    or totals["global_net_spent"] + DC_CAP > 177):
+                return 0
+            return DC_CAP
         return max(0, min(self.limit(block) - self.by_block[block], self.max_credits - self.committed,
                           GLOBAL_CEILING - max(self.totals().values())))
 
     def commit(self, block, amount, *, queue=False):
         # Queue quotes accrue within one invocation under the same lock.
+        if self.dc and (queue or block != "L0" or amount != DC_CAP):
+            raise BudgetStop("L0-DC-v1 permits one interactive 60-credit L0 reservation")
         if block == "L0" and self.l0_reserved() and not (queue and self._queued_l0):
             raise BudgetStop("L0 has already been reserved for this calibration revision")
         if type(amount) is not int or not 0 < amount <= self.available(block):
@@ -566,7 +646,8 @@ class MockChamberAdapter:
                  motor_s_per_deg: float = .010, led_deadband: float = 13.0,
                  first_row_deficit: float = .25, clip_channel: str | None = None,
                  clip_threshold_u: int | None = None, clip_spectrum: str | None = None,
-                 incomplete_reply_on: str | None = None):
+                 incomplete_reply_on: str | None = None, dc_255_noise_scale: float = .005,
+                 clip_recipe: str | None = None, clip_on: str | None = None):
         # The optional image decoder announces missing torch on package import.
         with redirect_stdout(io.StringIO()):
             from causalchamber.simulators.lt.sensors.main import Deterministic
@@ -584,6 +665,15 @@ class MockChamberAdapter:
             raise ValueError("Clipping requires a channel and an integer level in [0, 255]")
         if clip_spectrum is not None and (clip_channel is None or clip_spectrum not in (*RGB, "white")):
             raise ValueError("Invalid clipping spectrum or missing channel")
+        if not math.isfinite(dc_255_noise_scale) or not 0 <= dc_255_noise_scale <= 1:
+            raise ValueError("Full-scale mock noise must be a fractional SD in [0, 1]")
+        if clip_recipe is not None and (clip_recipe not in DC_RECIPES or not clip_channel):
+            raise ValueError("Expected a DC recipe and clipping channel")
+        if clip_on is not None and (clip_on not in DC_PLAN or not clip_channel):
+            raise ValueError("Expected a DC submission and clipping channel")
+        self.dc_255_noise_scale = dc_255_noise_scale
+        self.clip_recipe = clip_recipe
+        self.clip_on = clip_on
         self.startup_s = startup_s
         self.request_latency_s = request_latency_s
         self.pre_opening_s = pre_opening_s
@@ -596,13 +686,14 @@ class MockChamberAdapter:
         self.clip_threshold_u = 1 if clip_threshold_u is None else clip_threshold_u
         self.incomplete_reply_on = incomplete_reply_on
         self.current_label = None
+        self.dc = False
         self.slowdown = slowdown
         self.ir_drift = ir_drift
         self.wind_mismatch = wind_mismatch
         self.switch_transient = switch_transient
         self.rng = np.random.default_rng(np.random.SeedSequence(seed, spawn_key=(1,)))
         self.now = 0.0
-        self.balance = 1000
+        self._balance = None
         self.history = []
         self.counter = 0
         self.data = {}
@@ -630,7 +721,8 @@ class MockChamberAdapter:
                 yield op, args, int(args[0]) / 1000
                 continue
             if op == "MSR":
-                seconds = int(args[0]) * (.110 if config == "standard" else .085)
+                cadence = .120 if self.current_label in DC_PLAN else .110
+                seconds = int(args[0]) * (cadence if config == "standard" else .085)
             else:
                 name, value = args[0], float(args[1])
                 travel = abs(value - positions.get(name, 0))
@@ -650,6 +742,19 @@ class MockChamberAdapter:
     def call(operation, *args, **kwargs):
         return operation(*args, **kwargs)
 
+    @property
+    def balance(self):
+        return GLOBAL_CEILING if self._balance is None else self._balance
+
+    @balance.setter
+    def balance(self, value):
+        self._balance = value
+
+    def resume_wallet(self, balance):
+        # Preserve any explicitly injected balance, including 1,000.
+        if self._balance is None:
+            self.balance = balance
+
     def wallet(self):
         return self.balance
 
@@ -659,6 +764,8 @@ class MockChamberAdapter:
     def inspect(self, chamber_id, config, queue):
         if config == "standard" and not queue:
             self.now += self.pre_opening_s
+            if self.dc:
+                self.now = min(self.now, self.deadline_ts)
         return dict(chamber_id=chamber_id, model=MODELS[config], config=config,
                     config_version="1.1", codebase_version="offline-mk2",
                     mode="queue" if queue else "interactive")
@@ -690,9 +797,11 @@ class _MockSession(lab.Chamber):
         self._config_version, self._codebase_version = "1.1", "offline-mk2"
         self.start = owner.now
         self.end = owner.now + duration
+        self.deadline = min(self.end, owner.deadline_ts) if owner.dc else self.end
         owner.balance -= duration
         if not queued:
-            owner.now += min(duration, owner.startup_s if config == "standard" else 1.8 * owner.slowdown)
+            startup = owner.startup_s if config == "standard" else 1.8 * owner.slowdown
+            owner.now = min(self.deadline, owner.now + startup)
         self.values = (dict(LIGHT_BASE, **_spectrum(0), pol_1=0, pol_2=0, diode_vis_3=1, t_vis_3=3)
                        if config == "standard" else dict(load_in=.01, load_out=.01, hatch=0))
         self.direction = {"pol_1": 0, "pol_2": 0}
@@ -710,9 +819,9 @@ class _MockSession(lab.Chamber):
                                        amount=-round(self.end - self.start) + refund))
 
     def _advance(self, seconds):
-        if self.owner.now + seconds > self.end:
-            self.owner.now = max(self.owner.now, self.end)
-            raise BudgetStop("Mock reservation expired")
+        if self.owner.now + seconds > self.deadline:
+            self.owner.now = max(self.owner.now, self.deadline)
+            raise BudgetStop("Mock acquisition deadline reached")
         self.owner.now += seconds
         if self.config == "full":
             opening = abs(self.values["hatch"]) / 45
@@ -767,6 +876,19 @@ class _MockSession(lab.Chamber):
                 return frame.iloc[:-1]
             return frame
 
+    def _dc_noise(self):
+        """Generate controlled sample CVs, with independent patterns for each cell."""
+        noise = []
+        for recipe, _, count in DC_PLAN[self.owner.current_label]:
+            level = max(DC_RECIPES[recipe])
+            scale = self.owner.dc_255_noise_scale if level == 255 else .045
+            z = self.owner.rng.normal(size=count)
+            tail = z[2:]
+            tail -= tail.mean()
+            tail /= tail.std(ddof=1)
+            noise.extend(z * scale if level else np.zeros(count))
+        return np.asarray(noise)
+
     def _light(self, frame):
         inp = frame.copy()
         # Preserve the commanded RGB in custody. Apply the low-duty knee
@@ -797,12 +919,19 @@ class _MockSession(lab.Chamber):
                     signal *= 1 - rising * self.owner.first_row_deficit
                     if self.owner.switch_transient:
                         signal *= 1 + transient * .05
-                noise = self.owner.rng.normal(0, .7 + .00035 * signal)
-                counts = signal + noise + (3.8 if name.startswith("ir_") else 0)
+                if self.owner.current_label in DC_PLAN:
+                    # Distinct vis_3 offsets exercise both mode-specific baselines.
+                    offset = np.where(frame.diode_vis_3 == 0, 12., 4.) if name == "vis_3" else 4.
+                    counts = signal * (1 + self._dc_noise()) + offset
+                else:
+                    noise = self.owner.rng.normal(0, .7 + .00035 * signal)
+                    counts = signal + noise + (3.8 if name.startswith("ir_") else 0)
                 frame[name] = np.clip(np.rint(counts), 0, 65535).astype(int)
-        if self.owner.clip_channel:
+        if self.owner.clip_channel and self.owner.clip_on in (None, self.owner.current_label):
             level = frame[rgb].max(axis=1)
             saturated = level >= self.owner.clip_threshold_u
+            if self.owner.clip_recipe:
+                saturated = frame[rgb].eq(list(DC_RECIPES[self.owner.clip_recipe])).all(axis=1)
             if self.owner.clip_spectrum:
                 for channel, value in _spectrum(level, self.owner.clip_spectrum).items():
                     saturated &= frame[channel] == value
@@ -886,10 +1015,20 @@ class Pilot:
         self.budget_ceiling_usd = budget_ceiling_usd
         self.chamber = None
         self.last_wall = 0.
+        if isinstance(adapter, MockChamberAdapter):
+            adapter.dc = guard.dc
+        if guard.dc:
+            self.dc_plan = _dc_plan()
+            self.dc_frames = {}
+            custody.save("dc_plan.json", _encode(self.dc_plan, 2))
 
     def _estimate(self, instructions):
         positions = self.positions.copy()
         seconds = self.t_request + .05  # custody and fsync
+        if self.guard.dc:
+            # No motion or waits. Allow 0.50 s for settings across both submissions.
+            frames = sum(op[1] for op in instructions if op[0] == "measure")
+            return seconds + .25 + frames * self.t_frame, positions
         for op, *args in instructions:
             if op == "measure":
                 seconds += args[0] * self.t_frame
@@ -986,6 +1125,8 @@ class Pilot:
         if isinstance(self.adapter, MockChamberAdapter):
             # Custody consumes deadline time outside the measured request.
             self.adapter.now += self.adapter.custody_s
+            if self.guard.dc:
+                self.adapter.now = min(self.adapter.now, self.adapter.deadline_ts)
         if self.queue:
             self.queue_delay = max(self.queue_delay, self.last_wall - quote)
         else:
@@ -1002,11 +1143,13 @@ class Pilot:
             data = data[0]
         if not isinstance(data, pd.DataFrame):
             raise CalibrationStop("Invalid measurement reply")
-        self.custody.count += 1
-        name = f"{self.custody.count:04d}_{self.block}.csv"
+        name = f"{self.custody.count + 1:04d}_{self.block}.csv"
         self.custody.save(name, data.to_csv(index=False))
+        self.custody.count += 1
         self.custody.log("received", **context, raw=name, sha256=self.custody.files[name],
                          rows=len(data), elapsed_s=self.last_wall, metadata=metadata)
+        if self.guard.dc:
+            _dc_headroom(self, label, data)
         self.check_deadline()
         if (metadata.get("chamber_id", self.chamber_id) != self.chamber_id
                 or metadata.get("chamber_config", self.config) != self.config
@@ -1016,12 +1159,18 @@ class Pilot:
                      *RGB, "current_ls"]
                     if self.config == "standard" else ["pressure_ambient", "pressure_downwind"])
         required.append("timestamp")
-        if (data.empty or len(data) != expected or not set(required).issubset(data)
+        if (data.empty or len(data) != expected or not data.columns.is_unique or not set(required).issubset(data)
                 or not all(pd.api.types.is_numeric_dtype(data[k]) for k in required)
-                or not np.isfinite(data[required]).all().all()
+                or not np.isfinite(data[required].to_numpy(dtype=float, na_value=np.nan)).all()
                 or not np.all(np.diff(data.timestamp) > 0)):
             raise CalibrationStop("Incomplete or invalid measurement frame")
         if self.config == "standard":
+            readings = data[OPTICAL_CHANNELS].to_numpy(dtype=float)
+            if (readings < 0).any() or (readings > 65535).any():
+                raise CalibrationStop("Optical reading outside [0, 65535] ADC domain")
+        if self.guard.dc:
+            _check_dc_readback(data, self.dc_plan[label]["cells"])
+        elif self.config == "standard":
             # Validate the delivered spectrum against every planned cell,
             # including changes inside one packed submission.
             rgb = {}
@@ -1042,6 +1191,8 @@ class Pilot:
 
     def execute(self, block, chamber_id, config, action):
         """One fresh reservation. The SDK stops the chamber before wallet inspection."""
+        if self.guard.dc and (block != "L0" or self.queue or action is not optical_dc):
+            raise ValueError("L0-DC-v1 permits only the interactive L0 screen")
         if block in ("L1", "L2", "L3", "L4") and not _ready(self.results, "L0"):
             raise CalibrationStop(f"Qualified L0 required before {block}")
         self.block, self.chamber_id, self.config = block, chamber_id, config
@@ -1049,8 +1200,11 @@ class Pilot:
         self.queue_delay = 0.
         self.positions = {"pol_1": 0., "pol_2": 0.}
         self.t_request = 1.50
+        timing = self.results.get("provenance_inherited", self.results.get("L0", {}))
         self.t_frame = .110 if config == "standard" else .100
-        measured = self.results.get("L0", {}).get("motion_s_per_deg")
+        if self.guard.dc:
+            self.t_frame = max(.120, timing.get("cadence_s", 0.))
+        measured = timing.get("motion_s_per_deg")
         self.t_motion_per_deg = measured if measured and measured > 0 else .015
         self.last_device_time = -math.inf
         self.session_id = None
@@ -1098,7 +1252,8 @@ class Pilot:
                     if (chamber.config != config or chamber.chamber_id != chamber_id
                             or str(chamber.config_version) != "1.1" or chamber.model != MODELS[config]):
                         raise CalibrationStop("Session metadata mismatch")
-                    self.check_deadline()
+                    if not self.guard.dc:  # DC first records admission even if A cannot fit.
+                        self.check_deadline()
                     action(self)
                     self.check_deadline()
             attempt["status"] = "complete"
@@ -1123,7 +1278,12 @@ class Pilot:
                     attempt.update(status="partial", reason="Block cap exceeded during acquisition or cleanup")
                 self.adapter.deadline_ts = self.adapter.cleanup_ts = math.inf
                 record.update(status=attempt["status"], reserved=attempt["reserved"])
-                if block == "L0":
+                if self.guard.dc:
+                    dc = self.results["L0_DC"]
+                    dc["acquisition_status"] = attempt["status"]
+                    if "reason" in attempt:
+                        dc["reason"] = attempt["reason"]
+                elif block == "L0":
                     l0 = self.results.setdefault("L0", _empty_range())
                     l0["acquisition_status"] = attempt["status"]
                     if attempt["status"] != "complete":
@@ -1142,6 +1302,84 @@ class Pilot:
 
 def _mode(mode):
     return sets(diode_vis_3=mode[0], t_vis_3=mode[1])
+
+
+def _rgb_transition(prev_rgb, next_rgb):
+    """Clear outgoing light before raising any emitter, including across batches."""
+    if prev_rgb is None:
+        channels = sorted(zip(RGB, next_rgb, strict=True), key=lambda pair: pair[1] != 0)
+        return [("set", name, value) for name, value in channels]
+    changes = [(name, old, new) for name, old, new in zip(RGB, prev_rgb, next_rgb, strict=True)
+               if old != new]
+    return [("set", name, new) for name, old, new in sorted(changes, key=lambda c: c[2] > c[1])]
+
+
+def _dc_plan():
+    """Freeze the exact instructions and half-open frame windows before preflight."""
+    plan = {}
+    previous = mode = None
+    for label in DC_PLAN:
+        commands = sets(**LIGHT_BASE, pol_1=0., pol_2=0.) if previous is None else []
+        cells = list(dc_cells(label))
+        for cell in cells:
+            rgb, detector = cell["rgb"], cell["mode"]
+            commands.extend(_rgb_transition(previous, rgb))
+            if detector != mode:
+                commands.extend(_mode(detector))
+            commands.append(measure(cell["count"]))
+            previous, mode = rgb, detector
+        plan[label] = dict(cells=cells, frames=cells[-1]["settled_stop"], instructions=commands)
+    return plan
+
+
+def _check_dc_readback(data, cells):
+    for cell in cells:
+        expected = dict(LIGHT_BASE, pol_1=0., pol_2=0., diode_vis_3=cell["mode"][0],
+                        t_vis_3=cell["mode"][1], **dict(zip(RGB, cell["rgb"], strict=True)))
+        rows = data.iloc[cell["offset"]:cell["settled_stop"]]
+        if not all(k in rows and rows[k].eq(v).fillna(False).all() for k, v in expected.items()):
+            raise CalibrationStop(f"DC settings readback mismatch at {cell['recipe']}")
+
+
+def _dc_headroom(r, label, data):
+    """Log every returned rail hit, even on warm-up, dark or truncated frames."""
+    dc = r.results["L0_DC"]
+    channels = [c for c in OPTICAL_CHANNELS if c in data and pd.api.types.is_numeric_dtype(data[c])]
+    values = data[channels].to_numpy(dtype=float, na_value=np.nan)
+    plan = [cell for cell in r.dc_plan[label]["cells"] for _ in range(cell["count"])]
+    for i, j in np.argwhere(np.isfinite(values) & (values >= HEADROOM)):
+        cell = plan[i] if i < len(plan) else {}
+        dc["headroom_violations"].append(dict(
+            submission=label, recipe=cell.get("recipe"), mode=cell.get("mode"), row=int(i),
+            channel=channels[j], value=float(values[i, j])))
+    if dc["headroom_violations"]:
+        dc["headroom_clipped"] = True
+        r.custody.log("headroom_clipped", violations=dc["headroom_violations"])
+
+
+def optical_dc(r: Pilot):
+    """Check the entire plan on opening and readmit B against the actual cost of A."""
+    a, b = r.dc_plan
+    dc = r.results["L0_DC"]
+    est_a, est_b = (r._estimate(batch["instructions"])[0] for batch in r.dc_plan.values())
+    remaining = r.remaining()
+    admission = dict(remaining_s=remaining, est_a=est_a, est_b=est_b, est_total=est_a + est_b,
+                     fits_both=r.guard.fits(remaining, est_a + est_b), fits_a=r.guard.fits(remaining, est_a))
+    dc["complete_plan_admission"] = r.results["complete_plan_admission"] = admission
+    r.custody.log("complete_plan_admission", **admission)
+    if not admission["fits_a"]:
+        raise BudgetStop(f"Insufficient time for {a} plus cleanup")
+    r.dc_frames[a] = r.acquire(a, r.dc_plan[a]["instructions"])
+    if dc["headroom_clipped"]:
+        raise CalibrationStop(f"Headroom reached in {a}, withholding {b}")
+    est_b = r._estimate(r.dc_plan[b]["instructions"])[0]
+    remaining = r.remaining()
+    check = dict(remaining_s=remaining, est_b=est_b, fits_b=r.guard.fits(remaining, est_b))
+    dc["submission_b_admission"] = check
+    r.custody.log("submission_b_admission", **check)
+    if not check["fits_b"]:
+        raise BudgetStop(f"Insufficient time for {b} plus cleanup")
+    r.dc_frames[b] = r.acquire(b, r.dc_plan[b]["instructions"])
 
 
 def _spectrum(level, spectrum="red"):
@@ -2220,6 +2458,8 @@ def _ready(results, block):
         return False
     if block is None:
         return True
+    if results.get("calibration_revision") == DC_REVISION:
+        return False
     if block in ("L0", "L1", "L2"):
         l0 = results.get("L0", {})
         if not (l0.get("clock_valid") is True and l0.get("qualified") is True
@@ -2284,7 +2524,8 @@ def _run_blocks(r, light, wind, selected):
             r.custody.log("skipped", block=block, reason=result["skipped"][block])
             continue
         optical = block.startswith("L")
-        r.execute(block, light if optical else wind, "standard" if optical else "full", ACTIONS[block])
+        action = optical_dc if r.guard.dc else ACTIONS[block]
+        r.execute(block, light if optical else wind, "standard" if optical else "full", action)
         if block == "W0" and "W0" in result and not _ready(result, "W0"):
             # Quarantine all unlaunched downstream wind reservations for optics.
             r.guard.redirect = CAPS["W1"] + CAPS["W2"]
@@ -2300,7 +2541,7 @@ def _run_blocks(r, light, wind, selected):
 
 def _report(result):
     lines = ["# Track B Mk2 P0 calibration", "", PROTOCOL_ID, "",
-             f"calibration_revision = {CALIBRATION_REVISION}", "",
+             f"calibration_revision = {result['calibration_revision']}", "",
              f"Mode **{result['mode']}**. Run **{result['status']}**. "
              f"Acquisition **{result['acquisition_status']}**.",
              f"Wallet reconciled = {result.get('wallet_reconciled', 'unknown')}. "
@@ -2320,6 +2561,13 @@ def _report(result):
                          f"{item.get('wallet_delta', 'unknown')} | {item.get('elapsed_s', 0):.3f} |")
     for block, reason in result["skipped"].items():
         lines.append(f"| {block} | Skipped because {reason} | 0 | 0 | 0 |")
+    if "L0_DC" in result:
+        lines += ["", f"Global gross reserved = {result['global_gross_reserved']}. "
+                  f"Global net spent = {result['global_net_spent']}."]
+        if result.get("interruption"):
+            lines.append("Interrupted by " + result["interruption"])
+        lines.extend(dc_report(result["L0_DC"]))
+        return "\n".join(lines) + "\n"
     if result["reserve"].get("status") == "skipped_not_needed":
         lines += ["", "Reserve: skipped_not_needed (0 credits spent)"]
     lines += ["", "## Calibration results", ""]
@@ -2379,12 +2627,61 @@ def _report(result):
     return "\n".join(lines) + "\n"
 
 
+def _finalize_dc(result, frames, promotable):
+    """Keep acquisition evidence independent of fallible post-session diagnostics."""
+    acquisition = result["L0_DC"]
+    result["l0_ready"] = False
+    try:
+        dc = {**acquisition, **analyze_dc(frames, OPTICAL_CHANNELS)}
+        dc["screen_qualified"] = (promotable and dc["acquisition_status"] == "complete"
+                                  and not dc["headroom_clipped"] and dc["replicates_agree"]
+                                  and dc["usable_signal"])
+        # Check strict JSON and render before committing any derived values to custody.
+        _encode(dc)
+        report = _report(dict(result, L0_DC=dc))
+    except (Exception, KeyboardInterrupt) as exc:
+        # Do not include provider data from exception messages or retry failed analysis.
+        failure = f"DC analysis or report failed ({type(exc).__name__})"
+        reason = " ".join(filter(None, (acquisition.get("reason"), failure)))
+        acquisition.update(reason=reason, screen_qualified=False, usable_signal=False,
+                           replicates_agree=False, cells=[],
+                           validated_frames={label: len(data) for label, data in frames.items()})
+        result["status"] = "interrupted"
+        result.setdefault("interruption", type(exc).__name__)
+        report = (f"# Track B {DC_REVISION} calibration\n\n"
+                  f"Acquisition **{acquisition['acquisition_status']}**. {reason}\n\n"
+                  "Screen qualified = False. L0 ready = False. All downstream blocks remain on hold.\n")
+        return report, False
+    result["L0_DC"] = dc
+    return report, promotable
+
+
+def _dc_provenance(guard, live, light):
+    source = guard.parent_calibration
+    l0 = source.get("L0", {})
+    if live and (source.get("calibration_revision") != CALIBRATION_REVISION
+                 or "global_budget_file" not in source or guard.lineage["parent_chamber_id"] != light):
+        raise ValueError("Live L0-DC-v1 requires the registered L0-v2.1 parent on the same chamber")
+    if source.get("calibration_revision") != CALIBRATION_REVISION:
+        return {}
+    fields = ("clock_valid", "cadence_s", "waits_s", "round_trip_s", "motion_overhead_s", "motion_s_per_deg")
+    if l0.get("clock_valid") is not True or not all(k in l0 for k in fields):
+        raise ValueError("L0-DC-v1 requires verified parent clock and motor calibration")
+    return dict(calibration_revision=source["calibration_revision"], qualified=l0["qualified"],
+                parent_manifest_sha256=guard.lineage["parent_manifest_sha256"],
+                parent_state_sha256=guard.lineage["parent_state_sha256"],
+                **{k: l0[k] for k in fields})
+
+
 def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id=None,
               credentials_file=None, blocks=None, max_credits=1000, queue=False,
               confirm_live=False, seed=20261218, adapter=None, budget_ceiling_usd=None,
-              parent_dir: Path | None = None, global_budget_file: Path | None = None):
+              parent_dir: Path | None = None, global_budget_file: Path | None = None,
+              calibration_revision=CALIBRATION_REVISION):
     """Run one capped pilot. A live account is accessed only after explicit opt-in."""
-    guard = CreditGuard(max_credits)
+    guard = CreditGuard(max_credits, calibration_revision=calibration_revision)
+    if guard.dc and (queue or wind_chamber_id is not None or list(blocks or ()) != ["L0"]):
+        raise ValueError("L0-DC-v1 requires --blocks L0 only, without --queue or --wind-chamber-id")
     if mode not in ("live", "dry-run") or type(seed) is not int or seed < 0:
         raise ValueError("Invalid mode or seed")
     if budget_ceiling_usd is not None and (
@@ -2396,7 +2693,7 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
     if not live and adapter is not None and not isinstance(adapter, MockChamberAdapter):
         raise ValueError("Dry-run requires an offline mock adapter")
     light = light_chamber_id or "mock-light-mk2"
-    wind = wind_chamber_id if live else wind_chamber_id or "mock-wind-mk2"
+    wind = wind_chamber_id if live or guard.dc else wind_chamber_id or "mock-wind-mk2"
     allowed = QUEUE_BLOCKS if queue else tuple(CAPS)
     if blocks is None:
         blocks = [b for b in allowed if wind or not b.startswith("W")]
@@ -2412,6 +2709,8 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
     with guard.locked(out_dir, mode, light, wind, parent_dir, global_budget_file) as previous:
         if "L0" in selected and guard.l0_reserved():
             raise BudgetStop("L0 has already been reserved for this calibration revision")
+        if guard.dc:
+            provenance = _dc_provenance(guard, live, light)
         for name in selected:
             if (name in ("L1", "L2", "L3", "L4") and "L0" not in selected
                     and not _ready(previous, "L0")):
@@ -2424,7 +2723,7 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
         result = dict(protocol=PROTOCOL_ID, mode=mode, status="interrupted", queue=queue, **guard.lineage,
                       output_dir=str(custody.root), selected=selected, max_credits=max_credits,
                       reserved_credits=0, credits_spent=None if live else 0, blocks={}, skipped={},
-                      reserve={"redirected_wind_seconds": guard.redirect}, caps=CAPS,
+                      reserve={"redirected_wind_seconds": guard.redirect}, caps={"L0": DC_CAP} if guard.dc else CAPS,
                       wind_feasibility_screen=_wind_screen(), budget_ceiling_usd=budget_ceiling_usd,
                       seed_commitment=_sha(str(seed).encode()), epsilon_L=EPSILON_L,
                       design=dict(workload=[list(task) for task in WORKLOAD],
@@ -2434,18 +2733,22 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
                       software=dict(python=platform.python_version(), causalchamber=version("causalchamber"),
                                     numpy=np.__version__, pandas=pd.__version__, scipy=version("scipy"),
                                     runner_sha256=_sha(Path(__file__).read_bytes())))
+        if guard.dc:
+            result.update(provenance_inherited=provenance, automatic_retries=0, l0_ready=False,
+                          L0_DC=dict(acquisition_status="interrupted", screen_qualified=False,
+                                     headroom_clipped=False, headroom_violations=[]))
+            result["software"]["dc_screen_sha256"] = _sha(Path(__file__).with_name("dc_screen.py").read_bytes())
         if not live:
             if adapter is None:
                 adapter = MockChamberAdapter(seed=seed)
-            if parent_dir and not adapter.history and adapter.balance == GLOBAL_CEILING:
-                # New mock processes resume the same virtual wallet as the
-                # shared ledger. Preserve deliberately injected balances.
-                adapter.balance = guard.lineage["starting_wallet_credits"] - guard.totals()["global_net_spent"]
+            if parent_dir:
+                adapter.resume_wallet(guard.lineage["starting_wallet_credits"] - guard.totals()["global_net_spent"])
             result["mock"] = {k: getattr(adapter, k) for k in
                               ("slowdown", "ir_drift", "switch_transient", "wind_mismatch",
                                "startup_s", "request_latency_s", "pre_opening_s", "custody_s",
                                "motor_s_per_deg", "led_deadband", "first_row_deficit",
-                               "clip_channel", "clip_threshold_u", "clip_spectrum", "incomplete_reply_on")}
+                               "clip_channel", "clip_threshold_u", "clip_spectrum", "incomplete_reply_on",
+                               "dc_255_noise_scale", "clip_on", "clip_recipe")}
         custody.log("plan", **result)
         if previous:
             # Reuse only measurements from this same budget and hardware. Never
@@ -2456,7 +2759,7 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
             result["resumed_from"] = guard.state["calibration"]
             custody.log("resume", calibration=result["resumed_from"],
                         sha256=guard.state["calibration_sha256"], reserved=prior_reserved)
-        before = None
+        before = runner = None
         try:
             if live:
                 adapter = LiveChamberAdapter(credentials_file)
@@ -2505,8 +2808,12 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
             result["cumulative_wallet_delta"] = guard.wallet_delta
             result.update(guard.totals())
             guard.persist()
+            if guard.dc:
+                report, promotable = _finalize_dc(result, runner.dc_frames if runner else {}, promotable)
+            else:
+                report = _report(result)
             custody.log("finished", status=result["status"], reserved=guard.committed)
-            custody.seal(result, _report(result))
+            custody.seal(result, report)
             if promotable:
                 guard.state.update(calibration=str((custody.root / "pilot_calibration.json").relative_to(out_dir)),
                                    calibration_sha256=custody.files["pilot_calibration.json"])
