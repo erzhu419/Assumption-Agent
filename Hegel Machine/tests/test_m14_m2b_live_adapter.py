@@ -3115,12 +3115,27 @@ def test_combined_enumeration_overlap(stages, tmp_path, fid):
     _check_wall_time_archive_and_pinned_merge(stages, tmp_path, campaign)
 
 
+def _isolated_dispatch_pair(campaign, fid, arm, transport):
+    """Space out unrelated dispatches and give the first transport an exact duration."""
+    starts = campaign["ledger"][::2]
+    for i, start in enumerate(starts, 1):
+        start["started_monotonic"] = i * 1000.0
+    index = next(i for i, start in enumerate(starts) if (start["family_id"], start["arm"]) == (fid, arm))
+    first, end, following = campaign["ledger"][2 * index:2 * index + 3]
+    end["wall_seconds"] = transport
+    return first, following
+
+
 def test_reported_enumeration_tolerance(stages):
     campaign = deepcopy(stages[1]["campaign"])
-    row, span, post, coarse = _enumeration_interval(campaign, M2B_FAMILY_IDS[6])
+    row, _, post, coarse = _enumeration_interval(campaign, M2B_FAMILY_IDS[6])
     assert stats._WALL_TOLERANCE == 1e-6 and post == 1.0 and coarse == 2.0
-    row["wall_seconds"] = span + stats._WALL_TOLERANCE - coarse - post
-    assert post + row["wall_seconds"] + coarse == span + stats._WALL_TOLERANCE
+    # Use whole seconds so the archived overlap is exactly 1 µs on any host clock.
+    first, following = _isolated_dispatch_pair(campaign, M2B_FAMILY_IDS[5], FORMAL, 0.03)
+    seconds = int(row["wall_seconds"]) + 1
+    following["started_monotonic"] = first["started_monotonic"] + 0.03 + post + seconds + coarse
+    row["wall_seconds"] = seconds + stats._WALL_TOLERANCE
+    _refresh_receipts(campaign)
     live._summarize(campaign, REMAINING)
     row["wall_seconds"] += 1e-8
     with pytest.raises(ValueError, match="Combined sequential reported durations"):
@@ -3234,6 +3249,13 @@ def test_immediate_failure_journal_tolerance(arm):
         live._validate_wall_time(row, receipt, history)
 
 
+@pytest.mark.parametrize("work,postflight,wall", [(1.0, 0.000002, 1.000001), (2.0, 1.000003, 5.000003)])
+def test_deferred_row_exact_wall_bounds(work, postflight, wall):
+    history = SimpleNamespace(outcomes={"final": {"work": {"wall_seconds": work}}}, private={})
+    receipt = dict(settlement_status="SETTLED_REJECTED", wall_seconds=work, post_quota_wall_seconds=postflight)
+    live._validate_wall_time(dict(arm="H_10", wall_seconds=wall), receipt, history)
+
+
 def _timed_smoke_cell(stages, sample, smoke, arm, status):
     """Regenerate just one F1 transaction with an integral journal duration."""
     from shutil import copytree
@@ -3274,6 +3296,17 @@ def _timed_smoke_cell(stages, sample, smoke, arm, status):
     return row, end
 
 
+def _merge_quota_smoke(stages, archive, terms):
+    pin = archive["manifest_sha256"]
+    remaining = _stage_with_terms(stages[1], **terms, smoke_pause_audit_sha256=pin)
+    remaining["limits"][REMAINING]["smoke_pause_audit_sha256"] = pin
+    _supply_quota_readings(remaining, archive["campaign"])
+    second = live._archive(remaining, live._summarize(remaining, REMAINING))
+    return live.merge_smoke_and_remaining_campaigns(
+        archive, second, expected_smoke_manifest_sha256=pin,
+        expected_remaining_grant_sha256=remaining["limits"][REMAINING]["grant_sha256"])
+
+
 @pytest.mark.parametrize("arm,status,transport,postflight", [
     ("H_10", "SETTLED_TIMEOUT", 5.0, 3.000001),
     ("H_10", "SETTLED_REJECTED", 2.000001, 0.0),
@@ -3297,17 +3330,7 @@ def test_wall_tolerance_through_pinned_merge(stages, sample, tmp_path, arm, stat
     first = _write_quota_smoke(sample, tmp_path / "boundary", smoke, summary)
     assert live.read_live_archive(tmp_path / "boundary") == first
 
-    def merge(archive):
-        pin = archive["manifest_sha256"]
-        remaining = _stage_with_terms(stages[1], **terms, smoke_pause_audit_sha256=pin)
-        remaining["limits"][REMAINING]["smoke_pause_audit_sha256"] = pin
-        _supply_quota_readings(remaining, smoke)
-        second = live._archive(remaining, live._summarize(remaining, REMAINING))
-        return live.merge_smoke_and_remaining_campaigns(
-            archive, second, expected_smoke_manifest_sha256=pin,
-            expected_remaining_grant_sha256=remaining["limits"][REMAINING]["grant_sha256"])
-
-    merged = merge(first)
+    merged = _merge_quota_smoke(stages, first, terms)
     full = live.write_live_archive(tmp_path / "merged", merged, live._summarize(merged, "full_n8"))
     assert live.read_live_archive(tmp_path / "merged") == full
 
@@ -3326,7 +3349,57 @@ def test_wall_tolerance_through_pinned_merge(stages, sample, tmp_path, arm, stat
     with pytest.raises(ValueError, match="Smoke inspection failed"):
         live.read_live_archive(tmp_path / "overrun")
     with pytest.raises(ValueError, match="Smoke inspection failed"):
-        merge(invalid)
+        _merge_quota_smoke(stages, invalid, terms)
+
+
+@pytest.mark.parametrize("transport,postflight,early_start", [
+    (2.0, 1.000001, 1002.9999999),  # 1.1 µs overlap
+    (2.000001, 1.0, 1002.9999995),  # 1.5 µs overlap
+])
+def test_deferred_sequential_tolerance_through_pinned_merge(stages, sample, tmp_path, transport, postflight,
+                                                          early_start):
+    terms = dict(quota_cache_path=str(tmp_path / "quota.json"), max_quota_age_seconds=120, **QUOTA_TERMS)
+    smoke = _synthetic_smoke(stages, **terms)
+    row, end = _timed_smoke_cell(stages, sample, smoke, "F_00", "SETTLED_REJECTED")
+    assert _journal_wall(row, "final") == 2.0
+    row["wall_seconds"] += postflight
+    end["post_quota_wall_seconds"] = postflight
+    first, following = _isolated_dispatch_pair(smoke, F1, "F_00", transport)
+    assert first["started_monotonic"] == 1000.0 and following["arm"] == "H_10"
+    following["started_monotonic"] = 1003.0  # Both cases overlap by exactly 1 µs.
+    _supply_quota_readings(smoke)
+    live._validate_row(row, row["provider_receipts"][0], smoke["live_provider_token_cap"])
+    summary = live.summarize_m2b_live_campaign(smoke, stage=SMOKE)
+    assert summary["pause_gate_passed"]
+    archive = _write_quota_smoke(sample, tmp_path / "boundary", smoke, summary)
+    assert live.read_live_archive(tmp_path / "boundary") == archive
+    merged = _merge_quota_smoke(stages, archive, terms)
+    full = live.write_live_archive(tmp_path / "merged", merged, live._summarize(merged, live._FULL))
+    assert live.read_live_archive(tmp_path / "merged") == full
+
+    following["started_monotonic"] = early_start
+    _refresh_receipts(smoke)
+    failed = live.summarize_m2b_live_campaign(smoke, stage=SMOKE)
+    assert not failed["pause_gate_passed"] and "Combined sequential reported durations" in failed["inspection_error"]
+    invalid = _write_quota_smoke(sample, tmp_path / "overlap", smoke, summary)
+    with pytest.raises(ValueError, match="Smoke inspection failed"):
+        live.read_live_archive(tmp_path / "overlap")
+    with pytest.raises(ValueError, match="Smoke inspection failed"):
+        _merge_quota_smoke(stages, invalid, terms)
+
+
+def test_continuation_sequential_tolerance(stages):
+    campaign = deepcopy(stages[1]["campaign"])
+    blind, formal = _isolated_dispatch_pair(campaign, M2B_FAMILY_IDS[2], BLIND, 0.03)
+    assert blind["started_monotonic"] == 4000.0 and formal["arm"] == FORMAL
+    # BLIND takes 0.03 s in transport and 1 s in evaluation.
+    formal["started_monotonic"] = 4001.029999
+    _refresh_receipts(campaign)
+    live._summarize(campaign, REMAINING)
+    formal["started_monotonic"] = 4001.0299989
+    _refresh_receipts(campaign)
+    with pytest.raises(ValueError, match="Combined sequential reported durations"):
+        live._summarize(campaign, REMAINING)
 
 
 @pytest.mark.parametrize("arm", [ENUM, "F_00", "H_10"])
@@ -3522,9 +3595,9 @@ def test_first_dispatch_bounds_post_coarse_wall_time(stages):
     row = next(r for r in campaign["rows"] if r["arm"] == "F_00")
     history = stats._replay_journal(row, live.Resources(**row["family_budget"]))
     elapsed = sum(history.outcomes[phase]["work"]["wall_seconds"] for phase in ("coarse", "final"))
-    row["wall_seconds"] = elapsed + live._WALL_OVERHEAD
+    # Stay just inside the row ceiling while exceeding the shorter adjacent span.
+    row["wall_seconds"] = elapsed + live._WALL_OVERHEAD - stats._WALL_TOLERANCE / 4
     first, _, following = campaign["ledger"][:3]
-    # The measured phases still fit to tolerance. The row has used all its setup allowance.
     following["started_monotonic"] = (first["started_monotonic"] + _journal_wall(row, "final")
                                      - stats._WALL_TOLERANCE / 2)
     _refresh_receipts(campaign)

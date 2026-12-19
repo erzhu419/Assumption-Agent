@@ -2252,58 +2252,63 @@ _KERNEL_REASONS = frozenset({
 })
 
 
+def _dec(value) -> Decimal:
+    """Use the recorded decimal seconds, without introducing binary rounding."""
+    if isinstance(value, Decimal):
+        return value
+    _require(stats._amount(value), "Invalid wall time")
+    return Decimal(str(value))
+
+
 def _within_wall_tolerance(bound, *parts):
-    total = sum((Decimal(str(part)) for part in parts), Decimal("0"))
-    return total <= Decimal(str(bound)) + Decimal(str(stats._WALL_TOLERANCE))
+    return sum(map(_dec, parts), Decimal("0")) <= _dec(bound) + _dec(stats._WALL_TOLERANCE)
 
 
-def _validate_wall_time(row, receipt, history):
+def _validate_wall_time(row, receipt, history, *, exact=False):
     """Bound the row and retain measured phases for sequential dispatch checks."""
-    arm, wall = row["arm"], row["wall_seconds"]
-    has_coarse = "coarse" in history.outcomes
-    coarse_wall = history.outcomes["coarse"]["work"]["wall_seconds"] if has_coarse else 0.0
-    _require(stats._amount(coarse_wall) and coarse_wall <= (210.0 if has_coarse else 0.0),
-             "Invalid coarse wall time")
-    quota_wall = receipt.get("post_quota_wall_seconds", 0.0) if receipt else 0.0
-    _require(stats._amount(quota_wall), "Invalid postflight quota wall time")
+    zero = Decimal("0")
+    arm, wall = row["arm"], _dec(row["wall_seconds"])
+    coarse_wall = _dec(history.outcomes["coarse"]["work"]["wall_seconds"]) if "coarse" in history.outcomes else zero
+    _require(coarse_wall <= 210, "Invalid coarse wall time")
+    quota_wall = _dec(receipt.get("post_quota_wall_seconds", 0)) if receipt else zero
+    transport_wall = zero if arm == ENUM else _dec(receipt["wall_seconds"])
+    deferred_quota_wall = zero
     prove_only = arm in stats._PROVE_ONLY
     audit = None if prove_only else history.private.get("final")
     if arm == ENUM:
-        work_wall = fsum(history.private[event]["evaluator_wall_seconds"] if event in history.private
-                         else outcome["work"]["wall_seconds"] for event, outcome in history.outcomes.items())
+        measured = (history.private[event]["evaluator_wall_seconds"] if event in history.private
+                    else outcome["work"]["wall_seconds"] for event, outcome in history.outcomes.items())
+        work_wall = sum(map(_dec, measured), zero)
+        phases = (zero, zero, work_wall)
     elif audit is not None:
         # The private tariff bills the full reservation. Reconstruct actual work
         # from the transport and evaluator, with deferred settlement outside it.
-        work_wall = receipt["wall_seconds"] + audit["evaluator_wall_seconds"]
-    else:
-        work_wall = history.outcomes["final"]["work"]["wall_seconds"]
-    _require(stats._amount(work_wall) and work_wall <= 600.0, "Invalid reserved work wall time")
-
-    deferred_quota_wall = 0.0
-    if arm == ENUM:
-        phases = (0.0, 0.0, work_wall)
-    elif audit is not None:
+        evaluator_wall = _dec(audit["evaluator_wall_seconds"])
+        work_wall = transport_wall + evaluator_wall
         deferred_quota_wall = quota_wall
-        phases = (coarse_wall, audit["evaluator_wall_seconds"] + deferred_quota_wall, 0.0)
+        phases = (coarse_wall, evaluator_wall + deferred_quota_wall, zero)
     else:
-        transport_wall = receipt["wall_seconds"]
+        work_wall = _dec(history.outcomes["final"]["work"]["wall_seconds"])
         if prove_only and receipt.get("settlement_status") in ("SETTLED_REJECTED", "SETTLED_COMMITTED"):
             deferred_quota_wall = quota_wall
             _require(_within_wall_tolerance(work_wall, transport_wall), "Transport exceeds journaled work")
-            post_wall = max(0.0, work_wall + deferred_quota_wall - transport_wall)
+            # Transport tolerance cannot consume independently measured postflight.
+            post_wall = max(zero, work_wall - transport_wall) + deferred_quota_wall
         else:
             # Both proof and repair failures settle inside the final transaction.
             _require(_within_wall_tolerance(work_wall, transport_wall, quota_wall),
                      "Immediate settlement exceeds journaled work")
             post_wall = max(quota_wall, work_wall - transport_wall)
         _require(transport_wall <= wall, "Row wall time below transport duration")
-        phases = (coarse_wall, post_wall, 0.0)
+        phases = (coarse_wall, post_wall, zero)
+    _require(work_wall <= 600, "Invalid reserved work wall time")
     elapsed = work_wall if arm == ENUM else coarse_wall + work_wall + deferred_quota_wall
-    max_wall = (0.0 if arm == ENUM else coarse_wall) + 600.0 + deferred_quota_wall + _WALL_OVERHEAD
+    overhead = _dec(_WALL_OVERHEAD)
+    max_wall = (zero if arm == ENUM else coarse_wall) + 600 + deferred_quota_wall + overhead
     _require(0 <= wall <= max_wall and (arm == ENUM or wall > 0), "Invalid row wall time")
-    _require(elapsed - stats._WALL_TOLERANCE <= wall, "Row wall time below measured work")
-    _require(wall <= elapsed + _WALL_OVERHEAD, "Row wall time exceeds measured work and overhead")
-    return phases
+    _require(elapsed - _dec(stats._WALL_TOLERANCE) <= wall, "Row wall time below measured work")
+    _require(wall <= elapsed + overhead, "Row wall time exceeds measured work and overhead")
+    return phases if exact else tuple(map(float, phases))
 
 
 def _validate_client_audits(row, name, history):
@@ -2448,7 +2453,7 @@ def _validate_provider_row(row, receipt, history, token_cap):
              "Wrong certificates or delivery times")
 
 
-def _validate_row(row, receipt, token_cap):
+def _validate_row(row, receipt, token_cap, *, exact=False):
     """Replay the journal and return decision, coarse, post-dispatch and enumerator durations."""
     assert_zero_live_dispatch()
     try:
@@ -2458,7 +2463,7 @@ def _validate_row(row, receipt, token_cap):
         budget = stats._BUDGET if arm == ENUM else replace(stats._BUDGET, tokens=token_cap)
         _require(Resources(**row["family_budget"]) == budget, "Wrong family budget")
         history = stats._replay_journal(row, budget)
-        phases = _validate_wall_time(row, receipt, history)
+        phases = _validate_wall_time(row, receipt, history, exact=True)
         if arm == ENUM:
             _require(receipt is None, "Unexpected enumerator dispatch")
             _require(row.get("client_audits", []) == [], "Unexpected client audits on enumerator")
@@ -2481,8 +2486,9 @@ def _validate_row(row, receipt, token_cap):
         _require(row["C_tok"] == row["C_tok_provider"] and all(
             type(row[k]) in (int, float) and isclose(row[k], v, rel_tol=0, abs_tol=1e-12)
             for k, v in expected.items()), "Inconsistent tariff or utility")
-        decision_wall = 0.0 if arm == ENUM else history.decision_window[1]
-        return decision_wall, *phases
+        decision_wall = Decimal("0") if arm == ENUM else _dec(row["wall_seconds"]) - phases[0]
+        durations = (decision_wall, *phases)
+        return durations if exact else tuple(map(float, durations))
     except (KeyError, IndexError, AttributeError, TypeError, OverflowError, JournalConflictError) as exc:
         raise ValueError("Incomplete live row evidence") from exc
 
@@ -2648,23 +2654,26 @@ def _replay_ledger(campaign, stages):
 
 def _validate_stage_intervals(rows, receipts, token_cap):
     """Count each complete intervening cell once between every two dispatches."""
-    phases = [_validate_row(row, receipt, token_cap if receipt else 4096)
+    phases = [_validate_row(row, receipt, token_cap if receipt else 4096, exact=True)
               for row, receipt in zip(rows, receipts, strict=True)]
     live_indices = [i for i, receipt in enumerate(receipts) if receipt is not None]
+    walls = [_dec(row["wall_seconds"]) for row in rows]
+    tolerance = _dec(stats._WALL_TOLERANCE)
     for a, i in enumerate(live_indices):
         decision_wall, _, post_dispatch_wall, _ = phases[i]
-        end = receipts[i]["started_monotonic"] + receipts[i]["wall_seconds"]
+        start = _dec(receipts[i]["started_monotonic"])
+        end = start + _dec(receipts[i]["wall_seconds"])
         for j in live_indices[a + 1:]:
             coarse_wall = phases[j][1]
-            intervening = fsum(rows[k]["wall_seconds"] for k in range(i + 1, j))
-            available = receipts[j]["started_monotonic"] - end
-            _require(post_dispatch_wall + intervening + coarse_wall <= available + stats._WALL_TOLERANCE,
+            intervening = sum(walls[i + 1:j], Decimal("0"))
+            following = _dec(receipts[j]["started_monotonic"])
+            available = following - end
+            _require(post_dispatch_wall + intervening + coarse_wall <= available + tolerance,
                      "Combined sequential reported durations exceed physical dispatch interval")
             if i == live_indices[0] and j == live_indices[1]:
                 # No earlier dispatch bounds the first cell's own coarse work.
-                first_post_span = (receipts[j]["started_monotonic"] - receipts[i]["started_monotonic"]
-                                   - intervening - coarse_wall)
-                _require(decision_wall <= first_post_span + _WALL_OVERHEAD,
+                first_post_span = following - start - intervening - coarse_wall
+                _require(decision_wall <= first_post_span + _dec(_WALL_OVERHEAD),
                          "First row wall time exceeds adjacent dispatch interval")
 
 
