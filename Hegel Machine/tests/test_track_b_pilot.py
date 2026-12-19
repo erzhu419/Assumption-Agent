@@ -1324,40 +1324,107 @@ def test_registered_child_keeps_original_wallet_and_seals_parent(tmp_path):
 
 
 RUN2 = RUN1.with_name("live_lt_aeon_dlpv_v2")
+DC_INTERRUPTED = RUN1.with_name("live_lt_aeon_dlpv_dc_v1")
 DC_REVISION = "L0-DC-v1"
+DC_RETRY_REVISION = "L0-DC-v1.1"
 DC_A, DC_B = "dc_nominal_forward", "dc_gain_and_reversed"
 
 
 def _run_dc(root, adapter=None, **mock_controls):
-    return pilot.run_pilot(root, blocks=["L0"], calibration_revision=DC_REVISION, parent_dir=RUN2,
+    return pilot.run_pilot(root, blocks=["L0"], calibration_revision=DC_RETRY_REVISION, parent_dir=RUN2,
                            global_budget_file=root / pilot.GLOBAL_BUDGET_FILE,
                            adapter=adapter or pilot.MockChamberAdapter(**mock_controls))
 
 
-def test_dc_cli_lineage_and_custody(tmp_path):
+def test_dc_v1_screen_and_spent_sibling_limits(tmp_path):
+    # A 23-second mock boot reproduces Run 2's 83-credit debit without reopening the real v1 reservation.
+    parent = tmp_path / "mock_v2"
+    pilot.run_pilot(parent, parent_dir=RUN1, blocks=["L0"], adapter=pilot.MockChamberAdapter(startup_s=23))
+    registry = tmp_path / pilot.GLOBAL_BUDGET_FILE
+    root = tmp_path / "dc_v1"
+    assert cli.main(["--calibration-revision", DC_REVISION, "--blocks", "L0",
+                     "--parent-dir", str(parent), "--out-dir", str(root),
+                     "--global-budget-file", str(registry)]) == 0
+    result = read(root)
+    assert result["calibration_revision"] == DC_REVISION
+    assert result["amendment_reason"] == read(DC_INTERRUPTED)["amendment_reason"]
+    assert result["prior_reserved_credits"] == 200 and result["prior_wallet_spent"] == 117
+    assert result["prior_refund_credits"] == 83 and result["generation_gross_ceiling"] == 800
+    assert result["reserved_credits"] == 60 and result["global_gross_reserved"] == 260
+    assert 117 < result["global_net_spent"] == 117 + result["wallet_delta"] <= 177
+    assert result["L0_DC"]["validated_frames"] == {DC_A: 46, DC_B: 70}
+    assert result["automatic_retries"] == 0 and result["l0_ready"] is False
+    _check_dc_seal(root, 2)
+    # A non-refunded sibling changes the wallet and leaves less than 60 net credits.
+    guard = pilot.CreditGuard(calibration_revision=DC_RETRY_REVISION)
+    with guard.locked(tmp_path / "retry", "dry-run", "mock-light-mk2", None, parent, registry):
+        assert guard.lineage["prior_wallet_spent"] == result["global_net_spent"]
+        assert guard.lineage["expected_wallet_before_generation"] == 883 - result["wallet_delta"]
+        assert guard.available("L0") == 0
+
+
+def test_dc_retry_live_arguments_only():
+    assert cli.DC_REVISIONS == pilot.DC_REVISIONS == (DC_REVISION, DC_RETRY_REVISION)
+    args = cli.parse_args([
+        "--mode", "live", "--calibration-revision", "L0-DC-v1.1", "--light-chamber-id", "lt-aeon-dlpv",
+        "--credentials-file", "~/.config/causalchamber/credentials.ini", "--blocks", "L0",
+        "--max-credits", "60", "--out-dir", "workflow/02_p0_pilot/live_lt_aeon_dlpv_dc_v1_1",
+        "--parent-dir", "workflow/02_p0_pilot/live_lt_aeon_dlpv_v2", "--confirm-live",
+    ])
+    assert args.mode == "live" and args.confirm_live and args.calibration_revision == DC_RETRY_REVISION
+    assert args.light_chamber_id == "lt-aeon-dlpv" and args.wind_chamber_id is None
+    assert args.credentials_file == Path("~/.config/causalchamber/credentials.ini")
+    assert args.blocks == ["L0"] and args.max_credits == 60 and not args.queue
+    assert args.out_dir == Path("workflow/02_p0_pilot/live_lt_aeon_dlpv_dc_v1_1")
+    assert args.parent_dir == Path("workflow/02_p0_pilot/live_lt_aeon_dlpv_v2")
+    assert args.global_budget_file is None
+
+
+def test_dc_retry_cli_lineage_and_custody(tmp_path):
     def live_hashes():
-        files = [*RUN1.iterdir(), *RUN2.iterdir(), RUN2.parent / pilot.GLOBAL_BUDGET_FILE]
+        files = [*RUN1.iterdir(), *RUN2.iterdir(), *DC_INTERRUPTED.iterdir(),
+                 RUN2.parent / pilot.GLOBAL_BUDGET_FILE]
         return {path: hashlib.sha256(path.read_bytes()).hexdigest() for path in files}
 
     before = live_hashes()
-    assert cli.main(["--calibration-revision", DC_REVISION, "--blocks", "L0", "--mode", "dry-run",
-                     "--parent-dir", str(RUN2), "--out-dir", str(tmp_path),
-                     "--global-budget-file", str(tmp_path / pilot.GLOBAL_BUDGET_FILE)]) == 0
+    original = read(RUN2.parent, pilot.GLOBAL_BUDGET_FILE)
+    registry = tmp_path / pilot.GLOBAL_BUDGET_FILE
+    retry = tmp_path / "live_lt_aeon_dlpv_dc_v1_1"
+    registry.write_text(json.dumps(dict(original, mode="dry-run")))
+    assert cli.main(["--calibration-revision", DC_RETRY_REVISION, "--blocks", "L0", "--mode", "dry-run",
+                     "--parent-dir", str(RUN2), "--out-dir", str(retry), "--max-credits", "60",
+                     "--light-chamber-id", "lt-aeon-dlpv", "--global-budget-file", str(registry)]) == 0
     assert live_hashes() == before
-    state, result = read(tmp_path, pilot.BUDGET_FILE), read(tmp_path)
+    state, result = read(retry, pilot.BUDGET_FILE), read(retry)
     expected = dict(
-        calibration_revision=DC_REVISION, prior_reserved_credits=200, prior_wallet_spent=117,
-        prior_refund_credits=83, starting_wallet_credits=1000, expected_wallet_before_generation=883,
-        generation_gross_ceiling=800, parent_manifest_sha256=before[RUN2 / "pilot_custody_manifest.json"],
+        calibration_revision=DC_RETRY_REVISION, prior_reserved_credits=260, prior_wallet_spent=117,
+        prior_refund_credits=143, starting_wallet_credits=1000, expected_wallet_before_generation=883,
+        generation_gross_ceiling=740, parent_manifest_sha256=before[RUN2 / "pilot_custody_manifest.json"],
         parent_session_ids=["a345df7e-5c32-4b58-bd13-4b04a309c4bb", "eb9c3710-d456-4b8c-add6-81cb8f90aa05"],
-        amendment_reason="L0-v2.1 showed ~4.3-11% duty-dependent noise across channels; L0-DC-v1 tests "
-                         "full-scale RGB (B224/B254/B255/G255/C255) noise and preliminary (0,3)/(1,3) "
-                         "detector-gain invariance.",
-        reserved_credits=60, global_gross_reserved=260, global_net_spent=117 + result["wallet_delta"])
+        amendment_reason="Authorized traceable retry after ETH Remote Lab server-side chamber reset LabError "
+                         "on L0-DC-v1 session 01c5785d-73ce-4dc9-86a9-2728def43f90 "
+                         "(full 60-credit refund, 0 net credits spent).",
+        reserved_credits=60, global_gross_reserved=320, global_net_spent=117 + result["wallet_delta"])
     assert all(state[k] == result[k] == v for k, v in expected.items())
-    assert result["global_net_spent"] <= 177 and result["credits_spent"] == 0
+    updated = read(tmp_path, registry.name)
+    assert updated["global_gross_ceiling"] == updated["global_net_ceiling"] == 1000
+    assert updated["global_gross_reserved"] == 320
+    assert updated["global_net_spent"] == result["global_net_spent"] <= 177
+    assert set(original["generations"]) == {str(RUN1), str(RUN2), str(DC_INTERRUPTED)}
+    interrupted = read(DC_INTERRUPTED)
+    assert interrupted["interruption"] == "LabError" and interrupted["wallet_reconciled"]
+    assert interrupted["wallet_delta"] == 0 and interrupted["reserved_credits"] == 60
+    assert {k: v for k, v in updated["generations"].items() if k != str(retry)} == original["generations"]
+    assert updated["revision_blocks"] == {
+        "L0-v2.1": {"L0": {str(RUN2): 110}}, DC_REVISION: {"L0": {str(DC_INTERRUPTED): 60}},
+        DC_RETRY_REVISION: {"L0": {str(retry): 60}}}
+    assert result["automatic_retries"] == result["credits_spent"] == 0
     assert result["caps"]["L0"] == 60 and pilot.CAPS["L0"] == 110
     assert list(result["blocks"]) == ["L0"] and result["wallet_reconciled"]
+    assert len(result["blocks"]["L0"]["attempts"]) == 1
+    assert (retry / "dc_plan.json").read_bytes() == (DC_INTERRUPTED / "dc_plan.json").read_bytes()
+    assert [(e["label"], e["retries"]) for e in events(retry) if e["event"] == "dispatch"] == [
+        (DC_A, 0), (DC_B, 0)]
     assert result["acquisition_status"] == result["L0_DC"]["acquisition_status"] == "complete"
     assert result["L0_DC"]["validated_frames"] == {DC_A: 46, DC_B: 70}
     assert result["L0_DC"]["screen_qualified"] and result["l0_ready"] is False
@@ -1368,18 +1435,18 @@ def test_dc_cli_lineage_and_custody(tmp_path):
     assert inherited["parent_state_sha256"] == before[RUN2 / pilot.BUDGET_FILE]
     for key in ("cadence_s", "waits_s", "round_trip_s", "motion_overhead_s", "motion_s_per_deg"):
         assert inherited[key] == historic[key]
-    assert next(e["credits"] for e in events(tmp_path) if e["event"] == "preflight") == 883
-    for root, count in ((RUN1, 6), (RUN2, 19), (tmp_path, 6)):
+    assert next(e["credits"] for e in events(retry) if e["event"] == "preflight") == 883
+    for root, count in ((RUN1, 6), (RUN2, 19), (DC_INTERRUPTED, 4)):
         digests = read(root, "pilot_custody_manifest.json")["sha256"]
         assert len(digests) == count
         for name, digest in digests.items():
             assert hashlib.sha256((root / name).read_bytes()).hexdigest() == digest
-    assert set(read(tmp_path, "pilot_custody_manifest.json")["sha256"]) == {
-        "dc_plan.json", "0001_L0.csv", "0002_L0.csv", "events.jsonl", "pilot_report.md", "pilot_calibration.json"}
-    assert hashlib.sha256((tmp_path / "pilot_calibration.json").read_bytes()).hexdigest() == (
+    _check_dc_seal(retry, 2)
+    assert hashlib.sha256((retry / "pilot_calibration.json").read_bytes()).hexdigest() == (
         state["calibration_sha256"])
-    report = (tmp_path / "pilot_report.md").read_text()
-    assert all(name in report for name in (DC_REVISION, "G255", "B224", "B254", "B255", "C255"))
+    report = (retry / "pilot_report.md").read_text()
+    assert expected["amendment_reason"] in report
+    assert all(name in report for name in (DC_RETRY_REVISION, "G255", "B224", "B254", "B255", "C255"))
 
 
 def test_dc_rgb_order_geometry_and_every_raw_row(tmp_path):
@@ -1575,23 +1642,45 @@ def test_dc_analysis_failure_preserves_custody(tmp_path, monkeypatch, failure):
     assert ("ValueError" if failure == "nonfinite" else "RuntimeWarning") in dc["reason"]
     assert dc["reason"] in (tmp_path / "pilot_report.md").read_text()
     assert "calibration" not in read(tmp_path, pilot.BUDGET_FILE)
-    assert read(tmp_path, pilot.GLOBAL_BUDGET_FILE)["revision_blocks"][DC_REVISION]["L0"] == {str(tmp_path): 60}
+    index = read(tmp_path, pilot.GLOBAL_BUDGET_FILE)["revision_blocks"]
+    assert index[DC_RETRY_REVISION]["L0"] == {str(tmp_path): 60}
+    assert DC_RETRY_REVISION in (tmp_path / "pilot_report.md").read_text()
     _check_dc_seal(tmp_path, 2)
 
 
-def test_dc_partial_reservation_locks_same_and_sibling_directories(tmp_path):
+@pytest.mark.parametrize("outcome", ["complete", "partial", "interrupted"])
+def test_dc_retry_locks_same_and_sibling_directories(tmp_path, outcome):
     first = tmp_path / "first"
     registry = tmp_path / pilot.GLOBAL_BUDGET_FILE
-    args = dict(calibration_revision=DC_REVISION, blocks=["L0"], parent_dir=RUN2, global_budget_file=registry)
-    result = pilot.run_pilot(first, adapter=pilot.MockChamberAdapter(incomplete_reply_on=DC_A), **args)
-    assert result["acquisition_status"] == "partial"
+    args = dict(blocks=["L0"], max_credits=60, parent_dir=RUN2, global_budget_file=registry)
+    adapter = pilot.MockChamberAdapter(incomplete_reply_on=DC_A if outcome == "partial" else None)
+    with pytest.raises(pilot.BudgetStop, match="already been reserved"):
+        pilot.run_pilot(tmp_path / "duplicate_v1", calibration_revision=DC_REVISION, adapter=adapter, **args)
+    assert adapter.counter == 0
+    args["calibration_revision"] = DC_RETRY_REVISION
+    if outcome == "interrupted":
+        adapter.session = Mock(side_effect=RuntimeError("chamber reset"))
+        with pytest.raises(RuntimeError, match="chamber reset"):
+            pilot.run_pilot(first, adapter=adapter, **args)
+        adapter.session.assert_called_once()
+        state = read(first, pilot.BUDGET_FILE)
+        assert state["wallet_reconciled"] and state["wallet_delta"] == 0
+        assert state["global_gross_reserved"] == 320 and state["global_net_spent"] == 117
+        _check_dc_seal(first, 0)
+    else:
+        pilot.run_pilot(first, adapter=adapter, **args)
+        assert adapter.counter == 1
+    assert read(first)["acquisition_status"] == outcome
     before = registry.read_bytes()
-    assert json.loads(before)["revision_blocks"][DC_REVISION]["L0"] == {str(first): 60}
+    index = json.loads(before)["revision_blocks"]
+    assert index[DC_REVISION]["L0"] == {str(DC_INTERRUPTED): 60}
+    assert index[DC_RETRY_REVISION]["L0"] == {str(first): 60}
     adapter = pilot.MockChamberAdapter()
     for target in (first, tmp_path / "sibling"):
-        with pytest.raises(pilot.BudgetStop, match="L0"):
+        with pytest.raises(pilot.BudgetStop, match="already been reserved"):
             pilot.run_pilot(target, adapter=adapter, **args)
         assert registry.read_bytes() == before and adapter.counter == 0
+    assert not list(first.glob("run-*")) and not (tmp_path / "sibling" / pilot.BUDGET_FILE).exists()
 
 
 @pytest.mark.parametrize("balance", [882, 884, 1000])
@@ -1614,19 +1703,20 @@ def test_dc_final_wallet_failure_blocks_qualification(tmp_path, monkeypatch, las
     assert result["L0_DC"]["acquisition_status"] == "complete"
     assert result["L0_DC"]["screen_qualified"] is False and result["l0_ready"] is False
     assert "calibration" not in read(tmp_path, pilot.BUDGET_FILE)
-    assert read(tmp_path, pilot.GLOBAL_BUDGET_FILE)["global_gross_reserved"] == 260
+    assert read(tmp_path, pilot.GLOBAL_BUDGET_FILE)["global_gross_reserved"] == 320
 
 
+@pytest.mark.parametrize("revision", [DC_REVISION, DC_RETRY_REVISION])
 @pytest.mark.parametrize("options", [
     *[dict(blocks=["L0", block]) for block in ("L1", "L2", "L3", "L4", "W0", "W1", "W2", "Reserve")],
     dict(blocks=["L0"], queue=True), dict(blocks=["L0"], wind_chamber_id="mock-wind"), dict(),
 ])
-def test_dc_only_accepts_explicit_interactive_l0(tmp_path, options):
+def test_dc_only_accepts_explicit_interactive_l0(tmp_path, options, revision):
     registry = tmp_path / pilot.GLOBAL_BUDGET_FILE
     with pytest.raises(ValueError, match="L0"):
-        pilot.run_pilot(tmp_path, calibration_revision=DC_REVISION, parent_dir=RUN2,
+        pilot.run_pilot(tmp_path, calibration_revision=revision, parent_dir=RUN2,
                         global_budget_file=registry, **options)
-    args = ["--calibration-revision", DC_REVISION, "--parent-dir", str(RUN2), "--out-dir",
+    args = ["--calibration-revision", revision, "--parent-dir", str(RUN2), "--out-dir",
             str(tmp_path), "--global-budget-file", str(registry)]
     if "blocks" in options:
         args += ["--blocks", ",".join(options["blocks"])]
@@ -1803,10 +1893,14 @@ def test_dc_corrupted_gain_geometry_or_channel_never_qualifies(tmp_path, monkeyp
     assert len(dc["cells"]) == 6 and (tmp_path / "0002_L0.csv").is_file()
 
 
-def test_dc_guard_caps_and_gen1_fallback(tmp_path):
+@pytest.mark.parametrize("revision,prior_cap", [(DC_REVISION, 200), (DC_RETRY_REVISION, 260)])
+def test_dc_guard_caps_and_gen1_fallback(tmp_path, revision, prior_cap):
     with pytest.raises(ValueError, match="revision"):
         pilot.CreditGuard(calibration_revision="unregistered")
-    guard = pilot.CreditGuard(calibration_revision=DC_REVISION)
+    assert pilot.CreditGuard(59, calibration_revision=revision).available("L0") == 0
+    qualified = dict(qualified=True, clock_valid=True, levels=[128, 160, 192], selected_spectrum="white")
+    assert not pilot._ready(dict(calibration_revision=revision, L0=qualified), "L0")
+    guard = pilot.CreditGuard(calibration_revision=revision)
     with guard.locked(tmp_path, "dry-run", "light", None, RUN1, tmp_path / pilot.GLOBAL_BUDGET_FILE):
         assert guard.lineage["prior_reserved_credits"] == 90
         assert guard.lineage["prior_wallet_spent"] == 34
@@ -1820,8 +1914,8 @@ def test_dc_guard_caps_and_gen1_fallback(tmp_path):
                 guard.commit("L0", n, queue=queue)
         guard.commit("L0", 60)
         assert guard.available("L0") == 0
-    for gross, net in ((201, 117), (200, 118)):
-        guard = pilot.CreditGuard(calibration_revision=DC_REVISION)
+    for gross, net in ((prior_cap + 1, 117), (prior_cap, 118)):
+        guard = pilot.CreditGuard(calibration_revision=revision)
         guard.other_gross, guard.other_net = gross, net
         with pytest.raises(pilot.BudgetStop):
             guard.commit("L0", 60)
@@ -1843,11 +1937,12 @@ def test_dc_rejects_rewritten_run2_manifest_before_import(tmp_path):
 
 @pytest.mark.parametrize("archive,key", [
     (RUN1, "state_sha256"), (RUN1, "manifest_sha256"), (RUN2, "state_sha256"), (RUN2, "manifest_sha256"),
+    (DC_INTERRUPTED, "state_sha256"),
 ])
 def test_dc_rechecks_ancestry_before_reserving(tmp_path, archive, key):
     # Initialize an isolated ledger without a reservation, then corrupt only its copy.
     registry = tmp_path / pilot.GLOBAL_BUDGET_FILE
-    guard = pilot.CreditGuard(calibration_revision=DC_REVISION)
+    guard = pilot.CreditGuard(calibration_revision=DC_RETRY_REVISION)
     with guard.locked(tmp_path, "dry-run", "mock-light-mk2", None, RUN2, registry):
         guard.persist()
     data = read(tmp_path, registry.name)

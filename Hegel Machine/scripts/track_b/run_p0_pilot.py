@@ -5,11 +5,14 @@ import math
 import sys
 from pathlib import Path
 
+DC_REVISIONS = ("L0-DC-v1", "L0-DC-v1.1")
 
-def main(argv=None) -> int:
+
+def parse_args(argv=None) -> argparse.Namespace:
+    """Validate the launch arguments without loading the chamber adapter."""
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--mode", choices=("dry-run", "live"), default="dry-run")
-    parser.add_argument("--calibration-revision", choices=("L0-v2.1", "L0-DC-v1"), default="L0-v2.1")
+    parser.add_argument("--calibration-revision", choices=("L0-v2.1", *DC_REVISIONS), default="L0-v2.1")
     parser.add_argument("--out-dir", type=Path, help="Defaults to workflow/02_p0_pilot/dry_run or live")
     parser.add_argument("--parent-dir", type=Path, help="Read-only parent generation with sealed custody")
     parser.add_argument("--global-budget-file", type=Path,
@@ -53,15 +56,16 @@ def main(argv=None) -> int:
         if args.queue and set(blocks) - {"L0", "L1", "L2", "W0"}:
             parser.error("--queue supports only L0, L1, L2 and W0")
 
-    dc = args.calibration_revision == "L0-DC-v1"
+    revision = args.calibration_revision
+    dc = revision in DC_REVISIONS
     if dc and (blocks != ["L0"] or args.queue or args.wind_chamber_id is not None):
-        parser.error("L0-DC-v1 requires --blocks L0 only, without --queue or --wind-chamber-id")
+        parser.error(f"{revision} requires --blocks L0 only, without --queue or --wind-chamber-id")
     live = args.mode == "live"
     if dc and not live and args.global_budget_file is None:
-        parser.error("L0-DC-v1 dry runs require an isolated --global-budget-file")
+        parser.error(f"{revision} dry runs require an isolated --global-budget-file")
     if live:
         if dc and not args.parent_dir:
-            parser.error("Live L0-DC-v1 requires --parent-dir for the registered L0-v2.1 generation")
+            parser.error(f"Live {revision} requires --parent-dir for the registered L0-v2.1 generation")
         if not args.light_chamber_id:
             parser.error("Live mode requires --light-chamber-id")
         if (args.mock_ir_drift or args.mock_wind_mismatch or args.mock_switch_transient
@@ -81,6 +85,13 @@ def main(argv=None) -> int:
             if not confirmed:
                 parser.error("Live pilot canceled before login")
 
+    args.blocks = blocks
+    return args
+
+
+def main(argv=None) -> int:
+    args = parse_args(argv)
+    live = args.mode == "live"
     out_dir = args.out_dir or Path("workflow/02_p0_pilot") / ("live" if live else "dry_run")
     sys.dont_write_bytecode = True
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src/hegel_machine/track_b"))
@@ -96,7 +107,7 @@ def main(argv=None) -> int:
             calibration_revision=args.calibration_revision,
             light_chamber_id=args.light_chamber_id,
             wind_chamber_id=args.wind_chamber_id, credentials_file=args.credentials_file,
-            blocks=blocks, max_credits=args.max_credits, queue=args.queue,
+            blocks=args.blocks, max_credits=args.max_credits, queue=args.queue,
             confirm_live=live, seed=args.seed, adapter=adapter, budget_ceiling_usd=args.budget_ceiling_usd,
         )
     except KeyboardInterrupt:

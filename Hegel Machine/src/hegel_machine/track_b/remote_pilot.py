@@ -36,14 +36,20 @@ else:  # The standalone pilot CLI loads only Track B.
 
 PROTOCOL_ID = "HEGEL-TRACKB-PROSPECTIVE-MK2-V2"
 CALIBRATION_REVISION = "L0-v2.1"
-DC_REVISION = "L0-DC-v1"
+DC_REVISIONS = ("L0-DC-v1", "L0-DC-v1.1")
+DC_REVISION, DC_RETRY_REVISION = DC_REVISIONS
 DC_CAP = 60
+DC_GROSS_CEILINGS = {DC_REVISION: 260, DC_RETRY_REVISION: 320}
+DC_NET_CEILING = 177
 # The Run-2 registry binds the budget state but predates sealing its manifest.
 RUN2_SESSION_ID = "eb9c3710-d456-4b8c-add6-81cb8f90aa05"
 RUN2_MANIFEST_SHA256 = "c44f9feeb941db133f03631fd78b3ffa05200043a6938bf958efc06fa3b8aa49"
 DC_REASON = ("L0-v2.1 showed ~4.3-11% duty-dependent noise across channels; L0-DC-v1 tests "
              "full-scale RGB (B224/B254/B255/G255/C255) noise and preliminary (0,3)/(1,3) "
              "detector-gain invariance.")
+DC_RETRY_REASON = ("Authorized traceable retry after ETH Remote Lab server-side chamber reset LabError "
+                   "on L0-DC-v1 session 01c5785d-73ce-4dc9-86a9-2728def43f90 "
+                   "(full 60-credit refund, 0 net credits spent).")
 CAPS = {"L0": 110, "L1": 110, "L2": 130, "L3": 120, "L4": 160,
         "W0": 100, "W1": 100, "W2": 90, "Reserve": 100}
 QUEUE_BLOCKS = ("L0", "L1", "L2", "W0")
@@ -168,7 +174,6 @@ def _parent_lineage(parent, mode, global_path, *, dc=False):
     sessions = [row["session_id"] for row in events if row["event"] == "session"]
     lineage = dict(parent_dir=str(parent), parent_manifest_sha256=_sha(manifest),
                    parent_chamber_id=state["light"], parent_runner_sha256=calibration["software"]["runner_sha256"],
-                   amendment_reason="Run 1 showed a low-duty red response knee and first-frame deficit.",
                    parent_session_ids=sessions, starting_wallet_credits=starting)
     if dc:
         for key in ("global_gross_reserved", "global_net_spent", "parent_dir", "parent_manifest_sha256",
@@ -180,8 +185,9 @@ def _parent_lineage(parent, mode, global_path, *, dc=False):
         ids = [*calibration.get("parent_session_ids", []), *attempts, *sessions]
         if RUN2_SESSION_ID in attempts and lineage["parent_manifest_sha256"] != RUN2_MANIFEST_SHA256:
             raise ValueError("Run-2 custody manifest digest mismatch")
-        lineage.update(parent_session_ids=list(dict.fromkeys(ids)), amendment_reason=DC_REASON,
-                       parent_state_sha256=_sha(state_bytes))
+        lineage.update(parent_session_ids=list(dict.fromkeys(ids)), parent_state_sha256=_sha(state_bytes))
+    else:
+        lineage["amendment_reason"] = "Run 1 showed a low-duty red response knee and first-frame deficit."
     return lineage, calibration
 
 
@@ -226,9 +232,9 @@ class CreditGuard:
     calibration_revision: str = CALIBRATION_REVISION
 
     def __post_init__(self):
-        if self.calibration_revision not in (CALIBRATION_REVISION, DC_REVISION):
+        if self.calibration_revision not in (CALIBRATION_REVISION, *DC_REVISIONS):
             raise ValueError("Unknown calibration revision")
-        self.dc = self.calibration_revision == DC_REVISION
+        self.dc = self.calibration_revision in DC_REVISIONS
         self.parent_calibration = {}
         if type(self.max_credits) is not int or not 1 <= self.max_credits <= 1000:
             raise ValueError("Credit limit must be an integer from 1 to 1000")
@@ -246,6 +252,9 @@ class CreditGuard:
         self.other_gross = self.other_net = 0
         self.lineage = dict(calibration_revision=self.calibration_revision,
                             global_gross_ceiling=GLOBAL_CEILING, global_net_ceiling=GLOBAL_CEILING)
+        if self.dc:
+            self.lineage["amendment_reason"] = (
+                DC_RETRY_REASON if self.calibration_revision == DC_RETRY_REVISION else DC_REASON)
 
     @contextmanager
     def locked(self, directory, mode, light, wind, parent_dir=None, global_budget_file=None):
@@ -254,7 +263,7 @@ class CreditGuard:
         root = Path(directory).resolve()
         parent = Path(parent_dir).resolve() if parent_dir is not None else None
         if self.dc and mode == "dry-run" and global_budget_file is None:
-            raise ValueError("L0-DC-v1 dry runs require an isolated --global-budget-file")
+            raise ValueError(f"{self.calibration_revision} dry runs require an isolated --global-budget-file")
         if parent and global_budget_file is None:
             global_budget_file = root.parent / GLOBAL_BUDGET_FILE
         if global_budget_file is not None:
@@ -320,14 +329,17 @@ class CreditGuard:
             if self.global_path:
                 self._reconcile_generations(parent, mode)
                 if parent:
-                    # Freeze the totals at the moment this generation joins the
-                    # registry, including any earlier siblings of this parent.
-                    gross = self.state.get("prior_reserved_credits", self.other_gross)
-                    net = self.state.get("prior_wallet_spent", self.other_net)
                     if self.dc:
+                        # The sealed parent predates any later sibling reservations and refunds.
                         source = self.parent_calibration
-                        gross = source.get("global_gross_reserved", source["cumulative_reserved_credits"])
-                        net = source.get("global_net_spent", source["cumulative_wallet_delta"])
+                        source_gross = source.get("global_gross_reserved", source["cumulative_reserved_credits"])
+                        source_net = source.get("global_net_spent", source["cumulative_wallet_delta"])
+                        gross = max(self.other_gross, source_gross)
+                        net = max(self.other_net, source_net)
+                    else:
+                        # Resumable generations retain their original starting totals.
+                        gross = self.state.get("prior_reserved_credits", self.other_gross)
+                        net = self.state.get("prior_wallet_spent", self.other_net)
                     if gross > self.other_gross or net > self.other_net:
                         raise ValueError("Global history is missing prior reservations or spending")
                     self.lineage.update(prior_reserved_credits=gross, prior_wallet_spent=net,
@@ -427,7 +439,7 @@ class CreditGuard:
             raise BudgetStop("Wallet cannot fund the planned reservation")
         if self.dc and "expected_wallet_before_generation" in self.lineage:
             if balance != self.lineage["expected_wallet_before_generation"]:
-                raise BudgetStop("Unexpected wallet balance before L0-DC-v1")
+                raise BudgetStop(f"Unexpected wallet balance before {self.calibration_revision}")
         elif self.state.get("mode") == "live" and "parent_dir" in self.lineage:
             if balance != self.lineage["starting_wallet_credits"] - self.totals()["global_net_spent"]:
                 raise BudgetStop("Unexpected live wallet balance")
@@ -483,8 +495,9 @@ class CreditGuard:
             return 0
         if self.dc:
             totals = self.totals()
-            if (block != "L0" or self.max_credits < DC_CAP or totals["global_gross_reserved"] + DC_CAP > 260
-                    or totals["global_net_spent"] + DC_CAP > 177):
+            if (block != "L0" or self.max_credits < DC_CAP
+                    or totals["global_gross_reserved"] + DC_CAP > DC_GROSS_CEILINGS[self.calibration_revision]
+                    or totals["global_net_spent"] + DC_CAP > DC_NET_CEILING):
                 return 0
             return DC_CAP
         return max(0, min(self.limit(block) - self.by_block[block], self.max_credits - self.committed,
@@ -493,7 +506,7 @@ class CreditGuard:
     def commit(self, block, amount, *, queue=False):
         # Queue quotes accrue within one invocation under the same lock.
         if self.dc and (queue or block != "L0" or amount != DC_CAP):
-            raise BudgetStop("L0-DC-v1 permits one interactive 60-credit L0 reservation")
+            raise BudgetStop(f"{self.calibration_revision} permits one interactive 60-credit L0 reservation")
         if block == "L0" and self.l0_reserved() and not (queue and self._queued_l0):
             raise BudgetStop("L0 has already been reserved for this calibration revision")
         if type(amount) is not int or not 0 < amount <= self.available(block):
@@ -1192,7 +1205,7 @@ class Pilot:
     def execute(self, block, chamber_id, config, action):
         """One fresh reservation. The SDK stops the chamber before wallet inspection."""
         if self.guard.dc and (block != "L0" or self.queue or action is not optical_dc):
-            raise ValueError("L0-DC-v1 permits only the interactive L0 screen")
+            raise ValueError(f"{self.guard.calibration_revision} permits only the interactive L0 screen")
         if block in ("L1", "L2", "L3", "L4") and not _ready(self.results, "L0"):
             raise CalibrationStop(f"Qualified L0 required before {block}")
         self.block, self.chamber_id, self.config = block, chamber_id, config
@@ -2458,7 +2471,7 @@ def _ready(results, block):
         return False
     if block is None:
         return True
-    if results.get("calibration_revision") == DC_REVISION:
+    if results.get("calibration_revision") in DC_REVISIONS:
         return False
     if block in ("L0", "L1", "L2"):
         l0 = results.get("L0", {})
@@ -2562,7 +2575,8 @@ def _report(result):
     for block, reason in result["skipped"].items():
         lines.append(f"| {block} | Skipped because {reason} | 0 | 0 | 0 |")
     if "L0_DC" in result:
-        lines += ["", f"Global gross reserved = {result['global_gross_reserved']}. "
+        lines += ["", result["amendment_reason"], "",
+                  f"Global gross reserved = {result['global_gross_reserved']}. "
                   f"Global net spent = {result['global_net_spent']}."]
         if result.get("interruption"):
             lines.append("Interrupted by " + result["interruption"])
@@ -2648,7 +2662,8 @@ def _finalize_dc(result, frames, promotable):
                            validated_frames={label: len(data) for label, data in frames.items()})
         result["status"] = "interrupted"
         result.setdefault("interruption", type(exc).__name__)
-        report = (f"# Track B {DC_REVISION} calibration\n\n"
+        report = (f"# Track B {result['calibration_revision']} calibration\n\n"
+                  f"{result['amendment_reason']}\n\n"
                   f"Acquisition **{acquisition['acquisition_status']}**. {reason}\n\n"
                   "Screen qualified = False. L0 ready = False. All downstream blocks remain on hold.\n")
         return report, False
@@ -2661,12 +2676,13 @@ def _dc_provenance(guard, live, light):
     l0 = source.get("L0", {})
     if live and (source.get("calibration_revision") != CALIBRATION_REVISION
                  or "global_budget_file" not in source or guard.lineage["parent_chamber_id"] != light):
-        raise ValueError("Live L0-DC-v1 requires the registered L0-v2.1 parent on the same chamber")
+        raise ValueError(f"Live {guard.calibration_revision} requires the registered L0-v2.1 parent "
+                         "on the same chamber")
     if source.get("calibration_revision") != CALIBRATION_REVISION:
         return {}
     fields = ("clock_valid", "cadence_s", "waits_s", "round_trip_s", "motion_overhead_s", "motion_s_per_deg")
     if l0.get("clock_valid") is not True or not all(k in l0 for k in fields):
-        raise ValueError("L0-DC-v1 requires verified parent clock and motor calibration")
+        raise ValueError(f"{guard.calibration_revision} requires verified parent clock and motor calibration")
     return dict(calibration_revision=source["calibration_revision"], qualified=l0["qualified"],
                 parent_manifest_sha256=guard.lineage["parent_manifest_sha256"],
                 parent_state_sha256=guard.lineage["parent_state_sha256"],
@@ -2681,7 +2697,7 @@ def run_pilot(out_dir, *, mode="dry-run", light_chamber_id=None, wind_chamber_id
     """Run one capped pilot. A live account is accessed only after explicit opt-in."""
     guard = CreditGuard(max_credits, calibration_revision=calibration_revision)
     if guard.dc and (queue or wind_chamber_id is not None or list(blocks or ()) != ["L0"]):
-        raise ValueError("L0-DC-v1 requires --blocks L0 only, without --queue or --wind-chamber-id")
+        raise ValueError(f"{calibration_revision} requires --blocks L0 only, without --queue or --wind-chamber-id")
     if mode not in ("live", "dry-run") or type(seed) is not int or seed < 0:
         raise ValueError("Invalid mode or seed")
     if budget_ceiling_usd is not None and (
