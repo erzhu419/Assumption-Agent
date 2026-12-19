@@ -125,10 +125,12 @@ class BlindChamberProxy:
             raise ValueError("Invalid hidden schedule")
         self._used = False
 
-    def run(self, arm, kernel, seed, period=4, phase=0, prior=FAULT_PRIOR) -> Episode:
+    def run(self, arm, kernel, seed, period=4, phase=0, prior=FAULT_PRIOR, *,
+            gate_initial_step=False, long_k=4) -> Episode:
         if self._used:
             raise RuntimeError("A new arm requires a fresh reset and controller")
         self._used = True
+        self._long_k = long_k
         result = Episode()
         result.time.charge(administrative=self._env.reset_seconds)
         if self._env.outage:
@@ -136,7 +138,8 @@ class BlindChamberProxy:
             return result
 
         policy = Controller(arm, self._model, np.array(kernel, copy=True), seed,
-                            period=period, phase=phase, prior=prior)
+                            period=period, phase=phase, prior=prior,
+                            gate_initial_step=gate_initial_step)
         retired = False
         if arm in ("ProbeNow", "DeferNow"):
             # The same scored aligned check precedes both forced interventions.
@@ -198,7 +201,7 @@ class BlindChamberProxy:
             result.failures.failed_deliveries += batch.failed_deliveries
         losses = (1.,) * task.k if failed else batch.losses
         result.losses.extend(losses)
-        if task.k == 4:
+        if task.k == self._long_k:
             result.long_loss.extend(losses)
         result.history.append(PublicRecord(task, diagnostic, batch.executed_commands, batch.vis_3))
         return batch
@@ -226,16 +229,19 @@ class _PairedReplay(LightTunnel):
         return replace(actual, vis_3=public.vis_3)
 
 
-def verify_transcript_invariance(pilot: Pilot, seed: int = 31) -> bool:
+def verify_transcript_invariance(pilot: Pilot, seed: int = 31, *,
+                                 gate_initial_step=False, long_k=4) -> bool:
     """Replay real public trajectories under a different hidden schedule and clock."""
-    tasks = (Task(1), Task(2), Task(4), Task(1, 5.), Task(4))
+    tasks = (Task(1), Task(2), Task(long_k), Task(1, 5.), Task(long_k))
+    options = dict(gate_initial_step=gate_initial_step, long_k=long_k)
     kernel = transition_matrix()
     for arm in ARMS:
         a = LightTunnel(pilot, seed, seed + 1)
-        left = BlindChamberProxy(a, pilot, tasks, STATES + ("A_minus",)).run(arm, kernel, seed)
+        left = BlindChamberProxy(a, pilot, tasks, STATES + ("A_minus",)).run(
+            arm, kernel, seed, **options)
         b = _PairedReplay(pilot, seed + 2, seed + 3, period=4).replay(left.history)
         other = ("B", "healthy", "A_plus", "A_minus", "B")
-        right = BlindChamberProxy(b, pilot, tasks, other).run(arm, kernel, seed)
+        right = BlindChamberProxy(b, pilot, tasks, other).run(arm, kernel, seed, **options)
         if left.history != right.history or left.eligible != right.eligible:
             return False
         for x, y in zip(left.history, right.history, strict=True):
@@ -313,7 +319,8 @@ def progressive_leakage_check(pilot: Pilot, seed: int, per_class=128):
     train, test, y = x[:n], x[n:], labels[n:]
     # Metadata is independent by design. Balanced class priors for both classifiers.
     offsets = np.array([model.d_match, -model.d_match, 0.])
-    angles = commands + ((-45.,) if model.primitive == "one_sided" else (-45., 45.))
+    phi = model.probe_angle_deg
+    angles = commands + ((-phi,) if model.primitive == "one_sided" else (-phi, phi))
     mu = transmission(np.array(angles)[:, None] + offsets, model.k_ext)
     mu[:, 2] *= model.alpha_hw
     sigma = np.array([model.sigma, model.sigma, model.sigma_b])

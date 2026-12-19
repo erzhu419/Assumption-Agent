@@ -982,3 +982,249 @@ def test_run2_fast_offline_cli(run2_fast_report):
         for stage in ("first_check", "passive_history", "dual_control", "active_probe"):
             for clf in ("calibrated", "qda"):
                 assert 0 <= audit["stages"][stage][clf]["balanced_accuracy"] <= 1
+
+
+@pytest.fixture(scope="module")
+def compact_pilot():
+    return calibrate_pilot(20261218, run2_mk2_profile(.015, probe_angle_deg=35.))
+
+
+def test_redesign_initial_gate_prices_only_discretionary_probes(compact_pilot):
+    m = compact_pilot.model
+    assert 1 < analytical_crossover(m)["K_star"] < 12
+    kernel = transition_matrix()
+    assert Controller("G", m, kernel, 37).begin((Task(1),))
+    for k, acquire in ((1, False), (12, True)):
+        g = Controller("G", m, kernel, 37, gate_initial_step=True)
+        assert g.begin((Task(k), Task(1))) is acquire
+        assert g.eligible and (g.q0 > g.q1) == acquire
+    for arm, acquire in (("C", True), ("ProbeNow", True), ("DeferNow", False)):
+        policy = Controller(arm, m, kernel, 37, gate_initial_step=True)
+        if arm != "C":
+            policy.prefix(m.alpha_hw)
+        assert policy.begin((Task(1 if acquire else 12),)) is acquire
+        assert policy.q0 is policy.q1 is None
+
+
+def test_redesign_four_state_separation(compact_pilot):
+    m = compact_pilot.model
+    assert m.probe_angle_deg == 35.
+    g = Controller("G", m, transition_matrix(), 1)
+    expected = transmission(np.array([0., m.d_match, -m.d_match, 0.]) - 35., m.k_ext)
+    expected[-1] *= m.alpha_hw
+    np.testing.assert_allclose(g._probe_response[0], expected, rtol=1e-14)
+    assert np.min(np.diff(np.sort(expected))) > .28
+    for scores in compact_pilot.diagnostics["diagnostic_macros"].values():
+        assert scores["trials"] == 128 and scores["accuracy"] >= .95
+
+
+@pytest.mark.parametrize("phi", [35., 45.])
+@pytest.mark.parametrize("macro,n", [("one_sided", 1), ("two_sided", 2)])
+def test_redesign_quantized_probe_and_restoration(monkeypatch, compact_pilot, run2_pilot, phi, macro, n):
+    pilot = compact_pilot if phi == 35. else run2_pilot
+    m = replace(pilot.model, primitive=macro)
+    g = Controller("G", m, transition_matrix(), 11)
+    bench = LightTunnel(pilot, 17, 20)._bench
+    profile = bench.profile
+    assert profile.probe_angle_deg == m.probe_angle_deg == phi
+    np.testing.assert_array_equal(g._angles, (phi, -phi)[:n])
+    # Timing charges commanded travel. Optical response uses integer motor steps.
+    travels, angles = [], []
+
+    def duration(base, travel):
+        travels.append(travel)
+        return base + travel * profile.motion_s_per_deg
+
+    def record(angle, k_ext):
+        angles.append(angle)
+        return transmission(angle, k_ext)
+
+    monkeypatch.setattr(bench, "duration", duration)
+    monkeypatch.setattr(simulator, "transmission", record)
+    for p, theta in ((0., 0.), (5., -2.)):
+        bench.move(p, theta)
+        before = bench.clock
+        angles.clear()
+        frames, elapsed = bench.diagnostic(m.d_match, 1, macro)
+        assert len(frames) == n and (bench.p, bench.theta) == (p, theta)
+        travel = 2 * (abs(p) + abs(theta)) + 2 * phi * n
+        assert travels[-1] == travel
+        expected = (n + 1) * .25 + (n * profile.averaging_m + 1) * .11917 + travel * .009854
+        assert elapsed == pytest.approx(expected, abs=1e-12)
+        assert bench.clock - before == pytest.approx(elapsed, abs=1e-12)
+        optical = m.d_match - .1125 * np.rint(g._angles / .1125) + bench.params.angle_zero
+        np.testing.assert_allclose(angles, np.repeat(optical, 2), rtol=0, atol=1e-12)
+
+
+@pytest.mark.parametrize("long_k,high,total", [(8, 10, 24), (10, 12, 28)])
+def test_redesign_balanced_sessions_and_normalization(compact_pilot, long_k, high, total):
+    kernel = transition_matrix()
+    half = (1, 1, 2, long_k)
+    plans = session_plans(Streams.from_seed(14), 20, kernel, batch_halves=half)
+    for cycle in (plans[:10], plans[10:]):
+        assert check_williams([s.allocation for s in cycle])
+        for i in (0, 4):
+            assert sum(any(t.k == long_k for t in s.tasks[i:i + 2]) for s in cycle) == 5
+    for s in plans:
+        for part in (s.tasks[:4], s.tasks[4:]):
+            assert sorted(t.k for t in part) == list(half)
+        assert sorted(t.theta for t in s.tasks) == [-5, -2, 0, 0, 0, 0, 2, 5]
+        assert sum(t.k for t in s.tasks) == total
+    pilot = compact_pilot
+    assert proxy.verify_transcript_invariance(pilot, gate_initial_step=True, long_k=long_k)
+    # The forced grid's maximum differs from the long request in each half.
+    slot = replace(plans[0], states=("A_plus", "A_minus") * 4)
+    block = run_block(pilot, slot, kernel, "nominal", (4, 1), batch_sizes=(1, 4, high),
+                      long_k=long_k, gate_initial_step=True)
+    for ep in block.outcomes.values():
+        assert len(ep.losses) == total and len(ep.long_loss) == 2 * long_k
+        cost = sum(ep.losses) + pilot.model.gamma * ep.time.operational.seconds
+        assert ep.score(pilot.model.gamma) == cost / total
+        assert ep.coordinates()[1] == ep.time.operational.seconds / total
+        for state, row in zip(slot.states, ep.history, strict=True):
+            offset = pilot.model.d_match * (1 if state == "A_plus" else -1)
+            for p in row.commands:
+                assert abs(p) <= pilot.diagnostics["command_bound_deg"]
+                slip = .1125 * (round((p + offset) / .1125) - round(p / .1125))
+                assert abs(slip - offset) < 1e-12
+
+
+@pytest.mark.parametrize("grid", [(1, 4, 10), (1, 4, 12)])
+def test_redesign_forced_grid_and_quantized_crossover(pilot, compact_pilot, grid):
+    legacy = analytical_crossover(pilot.model)
+    assert abs(legacy["common_loss"] - .5 * (1. - pilot.model.alpha_hw)) < 1e-14
+    m = compact_pilot.model
+    total = 14
+    prediction = analytical_crossover(m, batch_sizes=grid, total_deliveries=total)
+    assert prediction["common_loss"] == .5 * (1. - transmission(m.d_match, m.k_ext))
+    assert prediction["common_loss"] != .5 * (1. - m.alpha_hw)
+    for k in grid:
+        assert forced_workload(k, total) == (Task(k),) + (Task(1),) * (total - 1 - k)
+        expected = (k * prediction["loss_saved_per_delivery"] - m.gamma * m.probe_seconds) / total
+        assert prediction["predicted_A"][str(k)] == expected
+    effects = forced_crossover(lambda k, arm: k if arm == "DeferNow" else 5,
+                               np.random.default_rng(9), batch_sizes=grid)
+    np.testing.assert_array_equal(effects, np.array(grid) - 5)
+    plans = forced_plans(Streams.from_seed(17), 3)
+    result = run_forced(compact_pilot, plans, np.random.default_rng(23), 100, batch_sizes=grid,
+                        total_forced_deliveries=total, gate_initial_step=True)
+    assert result["deliveries_per_path"] == total
+    assert list(result["by_k"]) == list(map(str, grid))
+    paired = np.array(result["paired_A"])
+    assert result["interaction"]["mean"] == pytest.approx((paired[:, -1] - paired[:, 0]).mean())
+    np.testing.assert_allclose([row["mean"] for row in result["by_k"].values()], paired.mean(axis=0))
+    # Recompute one high-K pair, counting the aligned prefix in both denominators.
+    slot = plans[0]
+    tasks = forced_workload(grid[-1], total)
+    scores = []
+    for arm in ("DeferNow", "ProbeNow"):
+        env = LightTunnel(compact_pilot, slot.session, slot.noise)
+        chamber = proxy.BlindChamberProxy(env, compact_pilot, tasks, (slot.state,) * len(tasks))
+        ep = chamber.run(arm, np.eye(4), slot.policy, gate_initial_step=True)
+        assert len(ep.losses) == total and ep.history[0].commands == (0.,)
+        scores.append((sum(ep.losses) + m.gamma * ep.time.operational.seconds) / total)
+    assert paired[0, -1] == scores[0] - scores[1]
+
+
+def test_redesign_workload_limits():
+    for k in (1, 2, 4, 6, 8, 10, 12):
+        assert 1 + sum(task.k for task in forced_workload(k)) == 16
+    assert forced_workload(12, 13) == (Task(12),)
+    for k in (0, 3, 12, 13, True):
+        with pytest.raises(ValueError):
+            forced_workload(k, 12)
+    for half in ((1, 1, 2), (1, 1, 8, 8), (1, 1, 2, 9)):
+        with pytest.raises(ValueError):
+            session_plans(Streams.from_seed(1), 10, transition_matrix(), batch_halves=half)
+
+
+def test_redesign_fast_offline_cli():
+    proc = subprocess.run(
+        [sys.executable, "-W", "error", str(HM / "scripts/track_b/run_run2_redesign_study.py"),
+         "--mode", "fast", "--workers", "5"],
+        capture_output=True, text=True, check=True, timeout=120,
+        env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+    )
+    assert not proc.stderr
+    report = json.loads(proc.stdout)
+    assert report["mode"] == "fast" and report["seed"] == 20261218
+    assert report["credits_spent"] == report["live_calls"] == 0
+    assert report["summary_md"].startswith("# Track B Run-2 design recovery")
+    expected = {
+        "C0_legacy_grid_gated": (4, 4, 45.), "C1_k10_phi45": (10, 10, 45.),
+        "C2_k8_phi35": (8, 10, 35.), "C3_k10_phi35": (10, 12, 35.),
+    }
+    primary = {"dc_1p5_m1", "pwm_4p67_m4"}
+    assert report["part1"].keys() == expected.keys()
+    for name, (long_k, high, phi) in expected.items():
+        assert set(report["part1"][name]) == primary
+        assert name in report["summary_md"] and report["candidates"][name]["gate_initial_step"]
+        for case in report["part1"][name].values():
+            audit, cal, cross = case["audit"], case["calibration"], case["forced_crossover"]
+            assert audit["controller_no_clock_imports"] and audit["transcript_invariant"]
+            assert audit["a_deliveries"] > 0 and audit["single_slip_violations"] == audit["out_of_domain"] == 0
+            assert cal["model"]["probe_angle_deg"] == phi and cal["boot_seconds"] == 26.6
+            assert cross["deliveries_per_path"] == 16
+            assert list(cross["by_k"]) == ["1", "2" if high == 4 else "4", str(high)]
+            assert set(cross["candidates"]) == {"20", "30", "40"}
+            low, upper = cross["by_k"]["1"], cross["by_k"][str(high)]
+            assert cross["passed"] == (low["ucb95"] < 0 < upper["lcb95"] and cross["interaction"]["mean"] > 0)
+            minimum = next((int(n) for n, q in cross["candidates"].items() if q["power"]["lcb95"] >= .8), None)
+            assert minimum == cross["minimum_powered_N_cross"]
+            assert cross["blocks"] == (minimum or 40)
+            assert set(case["core"]) == {"30", "40", "50"}
+            for n, row in case["core"].items():
+                counts, budget = row["H2_counts"], row["budget"]
+                assert counts["first_long_early"] == counts["first_long_late"] == int(n) // 2
+                assert counts["K_long_deliveries_per_arm"] == 2 * long_k * int(n)
+                assert budget["N_cross"] == minimum
+                assert ("including_forced_substudy" in budget) == (minimum is not None)
+                assert row["type_i"]["max"] == max(row["power"]["empirical_null"]["max_type_i"],
+                                                   report["type_i_benchmarks"][n]["sparse_spike_null"]["rate"])
+                for arm in ARMS:
+                    data = row["changing"][arm]
+                    assert data["deliveries"] == 2 * (4 + long_k) * int(n)
+                    expected_j = data["tracking_loss"] + cal["gamma_star"] * data["operational_seconds"]
+                    assert row["J_op"][arm] == pytest.approx(expected_j)
+    selection = report["selection"]
+    assert selection["exploratory"] == (selection["winner"] is None)
+    assert selection["part2_candidate"] in expected
+    stress, gains = report["part2"]["stress"], report["part2"]["alpha_hw"]
+    assert set(stress) == primary and set(gains) == {"dc_1p5_m1", "dc_1p0_m1", "pwm_4p67_m6"}
+    for group in stress.values():
+        assert set(group) == set(STRESSES)
+        for key, case in group.items():
+            assert case["stress"] == key and case["candidate"] == selection["part2_candidate"]
+            assert case["periodic_training"] == group["nominal"]["periodic_training"]
+    for group in gains.values():
+        assert set(group) == {"0.30", "0.50", "0.65"}
+        for level, case in group.items():
+            assert case["profile"]["alpha_hw"] == float(level)
+            assert case["candidate"] == selection["part2_candidate"]
+
+
+def test_redesign_selection_requires_both_regimes_before_ranking(monkeypatch):
+    monkeypatch.syspath_prepend(str(HM / "scripts/track_b"))
+    from run_run2_redesign_study import CANDIDATES, PRIMARY, _select
+
+    def case(lcb, usd, powered=20):
+        return {
+            "forced_crossover": {"minimum_powered_N_cross": powered,
+                                 "candidates": {"30": {"power": {"lcb95": .90}}}},
+            "core": {n: {"power": {"lcb95": lcb}, "passed": lcb >= .8,
+                         "budget": {"including_forced_substudy": {"p95_usd_with_reserve": usd}}}
+                     for n in ("30", "40")},
+        }
+
+    matrix = {name: {r: case(.85, 210) for r in PRIMARY} for name in CANDIDATES}
+    c0, c1, c2, c3 = CANDIDATES
+    assert _select(matrix)["winner"] == c3
+    matrix[c3][PRIMARY[1]] = case(.79, 150)
+    matrix[c2][PRIMARY[0]] = case(.85, 200, powered=40)
+    matrix[c1][PRIMARY[0]] = case(.85, 230)
+    assert _select(matrix)["winner"] == c0
+    matrix[c1] = {r: case(.86, 230) for r in PRIMARY}
+    assert _select(matrix)["winner"] == c1
+    for pair in matrix.values():
+        pair[PRIMARY[0]] = case(0., 100)
+    assert _select(matrix)["winner"] is None

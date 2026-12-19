@@ -18,6 +18,8 @@ ARM_LABELS = {"G": "G (Hegel-Live)", "P": "P (Joint-Bayes-NoExtra)",
 STATES = ("healthy", "A_plus", "A_minus", "B")
 FAULT_PRIOR = (0., .25, .25, .5)
 BATCH_SIZES = (1, 2, 4)
+ALLOWED_BATCH_SIZES = (1, 2, 4, 6, 8, 10, 12)
+DEFAULT_BATCH_HALVES = (1, 1, 2, 4)
 SAFE_ACTION = 0.0
 PRICES = (.25, .5, 1., 2., 4.)
 
@@ -42,8 +44,8 @@ class Task:
     target: float = 1.
 
     def __post_init__(self):
-        if type(self.k) is not int or self.k not in BATCH_SIZES:
-            raise ValueError("Commit one, two or four deliveries")
+        if type(self.k) is not int or self.k not in ALLOWED_BATCH_SIZES:
+            raise ValueError(f"Commit a batch size in {ALLOWED_BATCH_SIZES}")
         if not abs(self.theta) <= 90 or not 0 < self.target <= 1:
             raise ValueError("Invalid analyzer angle or target")
 
@@ -65,6 +67,11 @@ class CalibratedModel:
     s0: float
     threshold: float
     service_base_seconds: float | None = None
+    probe_angle_deg: float = 45.0
+
+    def __post_init__(self):
+        if not 0 < self.probe_angle_deg < 90:
+            raise ValueError("Diagnostic angle must be in (0, 90) degrees")
 
     @property
     def gamma(self) -> float:
@@ -225,24 +232,40 @@ class SessionPlan:
     policy_seed: int
 
 
-def session_plans(streams: Streams, n: int, kernel) -> tuple[SessionPlan, ...]:
-    """Cross each arm with the same 16 deliveries, including both H2 strata.
+def session_plans(streams: Streams, n: int, kernel, batch_halves=DEFAULT_BATCH_HALVES,
+                  *, balance_second_half=None) -> tuple[SessionPlan, ...]:
+    """Cross each arm with the same two four-request workload halves.
 
-    Each cycle has five early and five late first four-delivery batches.
-    Workload randomization uses no state, resource or allocation information.
+    The first long batch is early five times per cycle. The redesign also
+    balances the second half independently. Legacy callers retain their
+    original unrestricted second permutation and exact random stream.
     """
     if n <= 0 or n % 10:
         raise ValueError("Use complete ten-session cycles")
+    half = tuple(batch_halves)
+    if len(half) != 4 or any(type(k) is not int or k not in ALLOWED_BATCH_SIZES for k in half):
+        raise ValueError("Each half requires four allowed batch sizes")
+    long_k = max(half)
+    short = tuple(k for k in half if k != long_k)
+    if len(short) != 3:
+        raise ValueError("Each half requires a unique long batch")
+    if balance_second_half is None:
+        balance_second_half = half != DEFAULT_BATCH_HALVES
+
+    def balanced_half(early):
+        sizes = streams.preview.permutation(short).tolist()
+        sizes.insert(int(streams.preview.integers(2)) + (0 if early else 2), long_k)
+        return sizes
+
     plans = []
     for _ in range(n // 10):
         orders = williams_cycle(streams.order)
         early = streams.preview.permutation(10) < 5
-        for row, first_long in zip(orders, early, strict=True):
-            # One long batch in each half. Its position in the first half
-            # and the order of all other batches are randomized independently.
-            first = streams.preview.permutation((1, 1, 2)).tolist()
-            first.insert(int(streams.preview.integers(2)) + (0 if first_long else 2), 4)
-            sizes = first + streams.preview.permutation((1, 1, 2, 4)).tolist()
+        second_early = streams.preview.permutation(10) < 5 if balance_second_half else None
+        for i, row in enumerate(orders):
+            sizes = balanced_half(early[i])
+            sizes += (balanced_half(second_early[i]) if balance_second_half
+                      else streams.preview.permutation(half).tolist())
             theta = streams.preview.permutation((0, 0, 0, 0, -2, 2, -5, 5))
             tasks = tuple(Task(k, float(t)) for k, t in zip(sizes, theta, strict=True))
             session, *backups = streams.environment.integers(2**63, size=7).tolist()

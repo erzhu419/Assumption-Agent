@@ -29,19 +29,31 @@ _WEIGHTS = np.array([1.0, 4.0, 1.0]) / 6.0
 UNCERTAINTY = 0.40
 
 
-def forced_workload(k: int) -> tuple[Task, ...]:
-    """Fifteen service deliveries after one common scored aligned check."""
-    return (Task(k),) + (Task(1),) * (15 - k)
+def validate_batch_sizes(batch_sizes):
+    sizes = tuple(Task(k).k for k in batch_sizes)
+    if len(sizes) < 2 or any(a >= b for a, b in zip(sizes, sizes[1:])):
+        raise ValueError("Use at least two strictly increasing batch sizes")
+    return sizes
 
 
-def forced_crossover(execute: Callable[[int, str], float], rng: np.random.Generator) -> np.ndarray:
+def forced_workload(k: int, total_deliveries: int = 16) -> tuple[Task, ...]:
+    """Return the work remaining after the proxy's one scored aligned check."""
+    batch = Task(k)
+    if type(total_deliveries) is not int or total_deliveries <= k:
+        raise ValueError("The aligned check and committed batch must fit in the workload")
+    return (batch,) + (Task(1),) * (total_deliveries - 1 - k)
+
+
+def forced_crossover(execute: Callable[[int, str], float], rng: np.random.Generator,
+                     batch_sizes=BATCH_SIZES) -> np.ndarray:
     """Randomize K and paired order, returning effects in ascending K order.
 
     The evaluator restores the common ambiguous prefix before each call.
     """
-    effects = np.empty(len(BATCH_SIZES))
-    for i in rng.permutation(len(BATCH_SIZES)):
-        k = BATCH_SIZES[i]
+    sizes = validate_batch_sizes(batch_sizes)
+    effects = np.empty(len(sizes))
+    for i in rng.permutation(len(sizes)):
+        k = sizes[i]
         scores = {arm: execute(k, arm) for arm in rng.permutation(FORCED).tolist()}
         effects[i] = scores["DeferNow"] - scores["ProbeNow"]
     return effects
@@ -91,10 +103,12 @@ class Controller:
     """One arm in one episode. The controller never receives an environment."""
 
     def __init__(self, arm: str, model: CalibratedModel, kernel: np.ndarray,
-                 seed: int, period: int = 4, phase: int = 0, prior: tuple = FAULT_PRIOR):
+                 seed: int, period: int = 4, phase: int = 0, prior: tuple = FAULT_PRIOR,
+                 *, gate_initial_step: bool = False):
         if arm not in (*ARMS, *FORCED, *BENCHMARKS) or not 0 <= phase < period:
             raise ValueError("Invalid arm or periodic schedule")
         self.arm, self.model = arm, model
+        self.gate_initial_step = gate_initial_step
         self.kernel = np.array(kernel, dtype=float, copy=True)
         self.belief = np.array(prior, dtype=float, copy=True)
         if (self.kernel.shape != (4, 4) or self.belief.shape != (4,)
@@ -107,7 +121,8 @@ class Controller:
         self._gain = np.array([1.0, 1.0, 1.0, model.alpha_hw])
         self._sd = np.array([model.sigma] * 3 + [model.sigma_b])
         self._limit = 90.0 - model.d_max
-        self._angles = np.array([45.0] if model.primitive == "one_sided" else [45.0, -45.0])
+        phi = model.probe_angle_deg
+        self._angles = np.array([phi] if model.primitive == "one_sided" else [phi, -phi])
         self._probe_response = self._flux(-self._angles) * self._gain
         self._step = int(np.random.default_rng(seed).choice([-2, 2]))
         self._local_value = -np.inf
@@ -258,7 +273,8 @@ class Controller:
         if self.arm in FORCED and not self._index:
             probe = self.arm == "ProbeNow"
         elif self.arm in ("G", *FORCED):
-            probe = self.eligible and (not self._index or self._gate())
+            legacy_initial = not self._index and not self.gate_initial_step
+            probe = self.eligible and (legacy_initial or self._gate())
         elif self.arm == "R":
             probe = self.eligible
         elif self.arm == "C":

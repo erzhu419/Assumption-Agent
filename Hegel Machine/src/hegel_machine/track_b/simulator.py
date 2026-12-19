@@ -48,6 +48,7 @@ class HardwarePhysicsProfile:
     center_sign: int | None = None
     # Motor travel reserved for the calibrated origin, separate from optical residuals.
     calibrated_center_deg: float = -1.9125
+    probe_angle_deg: float = 45.0
 
     def __post_init__(self):
         if type(self.averaging_m) is not int or self.averaging_m not in (1, 4, 6, 9):
@@ -62,6 +63,8 @@ class HardwarePhysicsProfile:
             raise ValueError("center_sign must be unset or ±1")
         if not abs(self.calibrated_center_deg) < 90:
             raise ValueError("calibrated_center_deg must lie inside the motor range")
+        if not 0 < self.probe_angle_deg < 90:
+            raise ValueError("probe_angle_deg must lie strictly between 0 and 90")
         if not (0 <= self.k_ext < self.alpha_hw < 1 and 0 <= self.k_ir < 1):
             raise ValueError("Invalid extinction or gain")
         timings = (self.boot_seconds, self.cadence_seconds, self.motion_s_per_deg,
@@ -86,14 +89,14 @@ def run2_mk2_profile(single_frame_cv: float, averaging_m: int = 1, *,
                      lag1_rho: float = 0., residual_center_error_deg: float = .10,
                      cadence_seconds: float = .11917, motion_s_per_deg: float = .009854,
                      k_ext: float = .00352, routine_command_overhead_s: float = .25,
-                     calibrated_center_deg: float = -1.9125,
+                     calibrated_center_deg: float = -1.9125, probe_angle_deg: float = 45.0,
                      ) -> HardwarePhysicsProfile:
     return HardwarePhysicsProfile(
         single_frame_cv=single_frame_cv, averaging_m=averaging_m, alpha_hw=alpha_hw,
         boot_seconds=boot_seconds, lag1_rho=lag1_rho, residual_center_error_deg=residual_center_error_deg,
         cadence_seconds=cadence_seconds, motion_s_per_deg=motion_s_per_deg, k_ext=k_ext,
         routine_command_overhead_s=routine_command_overhead_s,
-        calibrated_center_deg=calibrated_center_deg,
+        calibrated_center_deg=calibrated_center_deg, probe_angle_deg=probe_angle_deg,
     )
 
 
@@ -260,7 +263,15 @@ def _run2_command(p: float, bound: float) -> float:
     return p - copysign(2 * margin, p)
 
 
-_MACROS = {"one_sided": (45.0,), "two_sided": (45.0, -45.0)}
+_MACROS = ("one_sided", "two_sided")
+
+
+def _diagnostic_angles(primitive: str, phi: float) -> tuple[float, ...]:
+    if primitive == "one_sided":
+        return (phi,)
+    if primitive == "two_sided":
+        return (phi, -phi)
+    raise ValueError("Unknown diagnostic macro")
 
 
 def _post_reset_bias(wait: float) -> float:
@@ -275,6 +286,8 @@ class _Bench:
                  model: CalibratedModel | None = None,
                  profile: HardwarePhysicsProfile | None = None):
         self.profile = profile
+        self.probe_angle_deg = (profile.probe_angle_deg if profile is not None
+                                else model.probe_angle_deg if model is not None else 45.0)
         self.params = TrueEnvironment.draw(session_seed, stress, profile)
         self.service_base = 1.70
         self.extra_seconds = 0.
@@ -387,10 +400,12 @@ class _Bench:
     def diagnostic(self, offset: float, diode: int, primitive: str):
         # Approach the common origin, execute the entire signed macro, then
         # restore origin and both starting angles. No free alignment sample.
-        angles = _MACROS[primitive]
+        phi = self.probe_angle_deg
+        angles = _diagnostic_angles(primitive, phi)
         start = self.p, self.theta
         approach = abs(self.p) + abs(self.theta)
-        travel = 2 * approach + 90 * len(angles)
+        # Timing uses commanded degrees. read() quantizes the optical angle.
+        travel = 2 * approach + 2 * phi * len(angles)
         # Each row needs a settled exposure. Both paths pay the return wait.
         # The Run-2 return pays for a command and one unscored timestamp
         # frame. Only the signed diagnostic rows acquire m-frame bursts.
@@ -408,9 +423,9 @@ class _Bench:
         scale = elapsed / (base + motion * travel)
         self.move(0, 0)
         frames = tuple(self.read(0, theta, offset, diode,
-                                 scale * (row_s + motion * (90 if i else 45 + approach)))
+                                 scale * (row_s + motion * (2 * phi if i else phi + approach)))
                        for i, theta in enumerate(angles))
-        self.clock += scale * (restore_s + motion * (45 + approach))
+        self.clock += scale * (restore_s + motion * (phi + approach))
         self.move(*start)
         if self.profile is not None:
             self._frame_noise(1)  # The discarded return frame advances the AR state.
@@ -444,8 +459,6 @@ class LightTunnel:
         self._probe_overhead = 0.0
 
     def probe(self, state: str, primitive: str) -> tuple[tuple[float, ...], float]:
-        if primitive not in _MACROS:
-            raise ValueError("Unknown diagnostic macro")
         rows, elapsed = self._bench.diagnostic(*_mode(state, self._model.d_match), primitive)
         self._probe_overhead = self._bench.rng.uniform(0.08, 0.18)
         self.probe_failures = ()
@@ -590,7 +603,7 @@ def _calibrate_reference(new_bench, rng, dark: float, scale: float):
     }
 
 
-def _diagnostic_trial(new_bench, ref, k, alpha, d):
+def _diagnostic_trial(new_bench, ref, k, alpha, d, probe_angle_deg=45.0):
     """L3. Estimate likelihood spread and benchmark both restored macros."""
     residual = [[], []]
     for _ in range(80):
@@ -603,7 +616,8 @@ def _diagnostic_trial(new_bench, ref, k, alpha, d):
     sigma_b, sigma = np.std(residual, axis=1, ddof=1)
     threshold = np.quantile(abs(np.array(residual[1])) / sigma, 0.99)
     benchmark = {}
-    for macro, angles in _MACROS.items():
+    for macro in _MACROS:
+        angles = _diagnostic_angles(macro, probe_angle_deg)
         predicted = np.array([
             [(1 if diode else alpha) * transmission(offset - theta, k) for theta in angles]
             for offset, diode in (_mode(state, d) for state in STATES)
@@ -677,7 +691,8 @@ def calibrate_pilot(seed: int, profile: HardwarePhysicsProfile | None = None) ->
         if d_max >= 90:
             raise ValueError("Calibrated center and slip leave no common command domain")
     ref, audit = _calibrate_reference(new_bench, rng, dark, scale)
-    sigma, sigma_b, threshold, primitive, timing = _diagnostic_trial(new_bench, ref, k, alpha, d)
+    phi = profile.probe_angle_deg if profile is not None else 45.0
+    sigma, sigma_b, threshold, primitive, timing = _diagnostic_trial(new_bench, ref, k, alpha, d, phi)
     traces, motion, washout, bias = _routine_timings(new_bench)
     s0, _ = routine_rate(traces)
     model = CalibratedModel(
@@ -685,7 +700,7 @@ def calibrate_pilot(seed: int, profile: HardwarePhysicsProfile | None = None) ->
         sigma=sigma, sigma_b=sigma_b, motion=motion,
         one_sided=timing["one_sided"]["median_seconds"],
         two_sided=timing["two_sided"]["median_seconds"], primitive=primitive,
-        s0=s0, threshold=threshold,
+        s0=s0, threshold=threshold, probe_angle_deg=phi,
     )
     diagnostics = {
         "official_model_max_error": verify_official_model(),

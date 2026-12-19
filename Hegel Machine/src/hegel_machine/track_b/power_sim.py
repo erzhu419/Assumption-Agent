@@ -16,10 +16,12 @@ from scipy.special import ndtr
 from scipy.stats import beta
 
 from .blind_proxy import BlindChamberProxy
-from .controllers import BENCHMARKS, forced_crossover, forced_workload, optimize_period
+from .controllers import (
+    BENCHMARKS, forced_crossover, forced_workload, optimize_period, validate_batch_sizes,
+)
 from .protocol import (
-    ARMS, ARM_LABELS, FAULT_PRIOR, PRICES, STATES, SessionPlan, Streams, session_plans,
-    transition_matrix,
+    ALLOWED_BATCH_SIZES, ARMS, ARM_LABELS, BATCH_SIZES, DEFAULT_BATCH_HALVES, FAULT_PRIOR,
+    PRICES, STATES, SessionPlan, Streams, session_plans, transition_matrix,
 )
 from .simulator import LightTunnel, Pilot, transmission
 
@@ -159,14 +161,28 @@ def williams_randomization(j, assignments, rng, draws=LOCKED_DRAWS):
             "component_tails": dict(zip("PCF", tails.tolist()))}
 
 
+def _long_batch(batch_sizes, long_k):
+    # The forced grid and the changing-session workload can have different maxima.
+    grid = validate_batch_sizes(batch_sizes)
+    if long_k is None:
+        return max(grid)
+    if type(long_k) is not int or long_k not in ALLOWED_BATCH_SIZES or long_k == 1:
+        raise ValueError("Expected a supported long batch larger than one")
+    return long_k
+
+
 def analyze_trial(j, short_tau, long_loss, assignments, stationary_j, rng,
-                  draws=LOCKED_DRAWS):
+                  draws=LOCKED_DRAWS, *, batch_sizes=BATCH_SIZES, long_k=None):
     """Apply the H1 conjunction, subsequent H2 gate, and stationary H3a."""
     contrasts = _contrasts(j, short_tau, long_loss)
     differences = contrasts[:, -1]
     tracking = {"method": NI_METHOD, "mean": float(differences.mean()),
                 "se": float(differences.std(ddof=1) / np.sqrt(len(differences))),
                 "ucb95": float(empirical_bernstein_ucb(differences))}
+    # Each row is already the within-session mean over both long batches.
+    k = _long_batch(batch_sizes, long_k)
+    if k != max(BATCH_SIZES):
+        tracking["long_k"] = k
     results = studentized_bootstrap(contrasts[:, :-1], rng, draws)
     p_iut = max(r["p_positive"] for r in results[:3])
     lcb = min(r["lcb95"] for r in results[:3])
@@ -189,14 +205,16 @@ def analyze_trial(j, short_tau, long_loss, assignments, stationary_j, rng,
     }
 
 
-def analyze_crossover(values, rng, draws=LOCKED_DRAWS):
-    """Forced defer minus probe, paired over K=1, 2, 4 and common histories."""
-    x = _matrix(values, 3)
-    intervals = studentized_bootstrap(np.column_stack((x, x[:, 2] - x[:, 0])), rng, draws)
+def analyze_crossover(values, rng, draws=LOCKED_DRAWS, *, batch_sizes=BATCH_SIZES):
+    """Forced defer minus probe, paired over the grid and common histories."""
+    grid = validate_batch_sizes(batch_sizes)
+    x = _matrix(values, len(grid))
+    intervals = studentized_bootstrap(np.column_stack((x, x[:, -1] - x[:, 0])), rng, draws)
+    *by_k, interaction = intervals
     return {"bootstrap_draws": draws,
-            "passed": intervals[0]["ucb95"] < 0 < intervals[2]["lcb95"],
-            "by_k": dict(zip(("1", "2", "4"), intervals[:3])),
-            "interaction": intervals[3]}
+            "passed": by_k[0]["ucb95"] < 0 < by_k[-1]["lcb95"] and interaction["mean"] > 0,
+            "by_k": dict(zip(map(str, grid), by_k, strict=True)),
+            "interaction": interaction}
 
 
 def _rate(event):
@@ -396,10 +414,11 @@ def _null_rates(bounds):
 
 STRESSES = ("nominal", "doubled_noise_drift", "slow_tail_timing",
             "misspecified_prior", "exogenous_5pct_failure")
+_WRONG_PRIOR = (0., .1, .1, .8)
 COORDINATES = ("tracking_loss", "operational_seconds", "diagnostic_seconds", "billed_seconds")
 
 
-def analytical_crossover(model):
+def analytical_crossover(model, batch_sizes=BATCH_SIZES, total_deliveries=16):
     """Peak-target prediction, prior to any policy evaluation.
 
     For symmetric A and d near 45 degrees the optimal common action is
@@ -407,37 +426,55 @@ def analytical_crossover(model):
     Ignore downstream learning, probe error and differential service travel
     here. The independent forced trial directly challenges this prediction.
     """
+    grid = validate_batch_sizes(batch_sizes)
+    if type(total_deliveries) is not int or total_deliveries <= max(grid):
+        raise ValueError("Each path must fit the aligned check and largest batch")
     residual_angle = max(0., model.d_match - (90 - model.d_max))
-    common = .5 * (1 - model.alpha_hw)
+    # The angular fault is imposed in motor steps on the Run-2 apparatus.
+    common = float(.5 * (1. - transmission(model.d_match, model.k_ext)))
     informed = .5 * (1 - transmission(residual_angle, model.k_ext))
     benefit = float(common - informed)
     cost = model.gamma * model.probe_seconds
     return {"K_star": cost / benefit, "common_loss": common, "informed_loss": float(informed),
             "loss_saved_per_delivery": benefit, "priced_probe": cost,
-            "predicted_A": {str(k): (k * benefit - cost) / 16 for k in (1, 2, 4)}}
+            "predicted_A": {str(k): (k * benefit - cost) / total_deliveries for k in grid}}
 
 
-def _episode(pilot, slot, session, arm, period, kernel, stress, periodic):
+def _episode(pilot, slot, session, arm, period, kernel, stress, periodic, *,
+             long_k, gate_initial_step, audit):
     env = LightTunnel(pilot, session, slot.noise[period], stress, period)
     proxy = BlindChamberProxy(env, pilot, slot.tasks, slot.states)
     # Only this declared negative stress supplies a wrong design law.
     if stress == "misspecified_prior":
-        prior = (0., .1, .1, .8)
+        prior = _WRONG_PRIOR
         if not np.array_equal(kernel, np.eye(4)):
             kernel = transition_matrix(onset=.20, refresh=.15, recovery=.02)
     else:
         prior = FAULT_PRIOR
-    return proxy.run(arm, kernel, slot.policy_seed, *periodic, prior=prior)
+    ep = proxy.run(arm, kernel, slot.policy_seed, *periodic, prior=prior,
+                   long_k=long_k, gate_initial_step=gate_initial_step)
+    if not ep.failures.verified_outages:
+        if len(ep.losses) != sum(task.k for task in slot.tasks):
+            raise RuntimeError("Incomplete scored workload")
+        if audit is not None:
+            audit(ep, slot.states)
+    return ep
 
 
-def train_periodic(pilot, seed, n=40):
+def train_periodic(pilot, seed, n=40, *, batch_halves=DEFAULT_BATCH_HALVES,
+                   balance_second_half=None, batch_sizes=BATCH_SIZES, long_k=None,
+                   gate_initial_step=False, audit=None):
+    """Optimize the periodic schedule on independent sessions of the same design."""
     kernel = transition_matrix()
-    training = session_plans(Streams.from_seed(seed), n, kernel)
+    training = session_plans(Streams.from_seed(seed), n, kernel, batch_halves,
+                             balance_second_half=balance_second_half)
+    long_k = _long_batch(batch_sizes, long_k)
     scores = {}
 
     def evaluate(period, phase):
         episodes = [_episode(pilot, s, s.session_seed, "F", s.allocation.index("F"),
-                             kernel, "nominal", (period, phase)) for s in training]
+                             kernel, "nominal", (period, phase), long_k=long_k,
+                             gate_initial_step=gate_initial_step, audit=audit) for s in training]
         score = float(np.mean([ep.score(pilot.model.gamma) for ep in episodes]))
         scores[f"{period}/{phase}"] = score
         return score
@@ -465,37 +502,73 @@ def forced_plans(streams, n):
     ) for _ in range(n))
 
 
-def run_forced(pilot: Pilot, plans, rng, draws=LOCKED_DRAWS):
+def _forced_start(pilot, slot, stress, boot):
+    """Share one startup and a deterministic reserve queue across all paths."""
+    if not stress.startswith("exogenous"):
+        return slot.session, 0, 0.
+    # Derive reserves without changing any legacy manifest or RNG stream.
+    reserves = np.random.default_rng([slot.session, 1]).integers(2**63, size=6).tolist()
+    failed_time = 0.
+    for failures, session in enumerate((slot.session, *reserves)):
+        env = LightTunnel(pilot, session, slot.noise, stress)
+        if not env.outage:
+            return session, failures, failed_time
+        failed_time += boot + env.reset_seconds
+    raise RuntimeError("Forced replacements exhausted, analysis stopped")
+
+
+def run_forced(pilot: Pilot, plans, rng, draws=LOCKED_DRAWS, *, batch_sizes=BATCH_SIZES,
+               total_forced_deliveries=16, gate_initial_step=False, stress="nominal", audit=None):
     """Use common random numbers for an exactly paired scored prefix.
 
     The imposed ambiguous fault persists. After that prefix and the forced
     choice, both paths use the same value-gated continuation on unit batches.
     """
+    grid = validate_batch_sizes(batch_sizes)
+    workloads = {k: forced_workload(k, total_forced_deliveries) for k in grid}
+    prior = _WRONG_PRIOR if stress == "misspecified_prior" else FAULT_PRIOR
     boot = pilot.diagnostics.get("boot_seconds", _LEGACY_BOOT_SECONDS)
+    outages = failed_prefixes = failed_deliveries = 0
     effects, bills = [], []
     for slot in plans:
         prefixes, costs = [], []
+        session, failures, failed_time = _forced_start(pilot, slot, stress, boot)
+        outages += failures
 
         def execute(k, arm):
+            nonlocal failed_deliveries
             # Cloning the synthetic initial conditions keeps the *realized*
             # check identical without censoring any subsequent batch rows.
-            env = LightTunnel(pilot, slot.session, slot.noise)
-            tasks = forced_workload(k)
-            proxy = BlindChamberProxy(env, pilot, tasks, (slot.state,) * len(tasks))
-            episode = proxy.run(arm, np.eye(4), slot.policy)
-            prefixes.append(episode.history[0])
+            env = LightTunnel(pilot, session, slot.noise, stress)
+            tasks = workloads[k]
+            states = (slot.state,) * len(tasks)
+            proxy = BlindChamberProxy(env, pilot, tasks, states)
+            episode = proxy.run(arm, np.eye(4), slot.policy, prior=prior,
+                                long_k=max(grid), gate_initial_step=gate_initial_step)
+            # A failed prefix retires both policies. Keep all fallback losses.
+            eligible = episode.eligible[0]
+            prefixes.append((episode.history[0], eligible))
             costs.append(episode.time.billed.seconds)
-            if len(episode.losses) != 16 or bool(episode.history[1].diagnostic) != (arm == "ProbeNow"):
+            if (len(episode.losses) != total_forced_deliveries
+                    or bool(episode.history[1].diagnostic) != (eligible and arm == "ProbeNow")):
                 raise RuntimeError("Invalid forced intervention")
+            failed_deliveries += episode.failures.failed_deliveries
+            if audit is not None:
+                audit(episode, (slot.state, *states))
             return episode.score(pilot.model.gamma)
 
-        effects.append(forced_crossover(execute, np.random.default_rng(slot.order)))
+        effects.append(forced_crossover(execute, np.random.default_rng(slot.order), grid))
         if len(set(prefixes)) != 1:
             raise RuntimeError("Unequal public prehistories in forced contrast")
-        bills.append(boot + sum(costs))  # One startup per six-path paired block.
-    return {**analyze_crossover(effects, rng, draws), "blocks": len(plans),
-            "deliveries_per_path": 16, "billed_seconds": bills,
-            "paired_A": np.asarray(effects).tolist()}
+        failed_prefixes += int(not prefixes[0][1])
+        bills.append(boot + failed_time + sum(costs))
+    result = {**analyze_crossover(effects, rng, draws, batch_sizes=grid), "blocks": len(plans),
+              "deliveries_per_path": total_forced_deliveries, "billed_seconds": bills,
+              "paired_A": np.asarray(effects).tolist()}
+    if stress != "nominal" or gate_initial_step:
+        result.update(verified_outages=outages, failed_prefix_blocks=failed_prefixes,
+                      failed_deliveries=failed_deliveries)
+    return result
 
 
 @dataclass
@@ -512,14 +585,17 @@ class Block:
                 + sum(self.outcomes[a].time.billed.seconds for a in ARMS))
 
 
-def run_block(pilot: Pilot, slot: SessionPlan, kernel, stress, periodic, *, benchmarks=False):
+def run_block(pilot: Pilot, slot: SessionPlan, kernel, stress, periodic, *, benchmarks=False,
+              batch_sizes=BATCH_SIZES, long_k=None, gate_initial_step=False, audit=None):
     """Preserve randomized slot, fault trajectory and workload on replacement."""
     failed_time = 0.
+    long_k = _long_batch(batch_sizes, long_k)
     order = slot.allocation + (BENCHMARKS if benchmarks else ())
     for attempt, session in enumerate((slot.session_seed, *slot.reserve_queue), 1):
         outcomes = {}
         for period, arm in enumerate(order):
-            ep = _episode(pilot, slot, session, arm, period, kernel, stress, periodic)
+            ep = _episode(pilot, slot, session, arm, period, kernel, stress, periodic,
+                          long_k=long_k, gate_initial_step=gate_initial_step, audit=audit)
             if ep.failures.verified_outages:
                 # Infrastructure disconnect detected on startup, before a policy acts.
                 # Budget a full cold boot per failed attempt when measured.
@@ -576,14 +652,18 @@ def _costs(bills):
             "probability_above_250_usd_with_reserve": float((bills * .016 / .85 > 250).mean())}
 
 
-def crossover_power(planning, n, seed, replicates=10_000, draws=LOCKED_DRAWS):
+def crossover_power(planning, n, seed, replicates=10_000, draws=LOCKED_DRAWS, *,
+                    batch_sizes=BATCH_SIZES):
     """Resample complete paired blocks and test both signs on each trial.
 
-    A lower bound for -A(1) is the negative of its upper bound using the
-    complementary bootstrap quantile. K=2 remains descriptive.
+    A lower bound for -A(low) is the negative of its upper bound using the
+    complementary bootstrap quantile. Intermediate K remain descriptive.
     """
-    x = _matrix(planning["paired_A"], 3)
-    signed = np.column_stack((-x[:, 0], x[:, 2]))
+    grid = validate_batch_sizes(batch_sizes)
+    if "by_k" in planning and set(planning["by_k"]) != set(map(str, grid)):
+        raise ValueError("Planning and analysis must use the same forced grid")
+    x = _matrix(planning["paired_A"], len(grid))
+    signed = np.column_stack((-x[:, 0], x[:, -1]))
     bills = np.asarray(planning["billed_seconds"])
     if bills.shape != (len(x),) or not np.isfinite(bills).all() or (bills < 0).any():
         raise ValueError("Need one finite nonnegative bill per forced block")
@@ -591,16 +671,20 @@ def crossover_power(planning, n, seed, replicates=10_000, draws=LOCKED_DRAWS):
         raise ValueError("Invalid forced power design")
     rng = np.random.default_rng([seed, 4, n])
     passed = np.empty((replicates, 2), dtype=bool)
+    interaction_positive = np.empty(replicates, dtype=bool)
     costs = np.empty(replicates)
     batch = min(64, max(1, 2_000_000 // (draws * n)))
     for start in range(0, replicates, batch):
         rows = slice(start, start + batch)
         index = rng.integers(len(x), size=(len(costs[rows]), n))
         costs[rows] = bills[index].sum(axis=1)
-        passed[rows] = _lower_bounds(signed[index], rng, draws)[0] > 0
-    joint = _rate(passed.all(axis=1))
+        samples = signed[index]
+        passed[rows] = _lower_bounds(samples, rng, draws)[0] > 0
+        interaction_positive[rows] = samples.mean(axis=1).sum(axis=1) > 0
+    joint = _rate(passed.all(axis=1) & interaction_positive)
     return {"N_cross": n, "planning_blocks": len(x), "bootstrap_draws": draws,
-            "negative_K1": _rate(passed[:, 0]), "positive_K4": _rate(passed[:, 1]),
+            f"negative_K{grid[0]}": _rate(passed[:, 0]),
+            f"positive_K{grid[-1]}": _rate(passed[:, 1]),
             "power": joint, "power_gate": joint["lcb95"] >= .80, "budget": _costs(costs)}
 
 
@@ -663,17 +747,28 @@ def larger_design_power(pilot, plans, periodic, seed, replicates):
 
 
 def run_scenario(pilot, manifest, periodic, stress, seed, sizes, replicates, draws,
-                 forced_bills, n_cross):
+                 forced_bills, n_cross, *, batch_sizes=BATCH_SIZES, long_k=None,
+                 gate_initial_step=False, audit=None, benchmarks=True):
     """Evaluate nested complete cycles and a separate planning population."""
     gamma = pilot.model.gamma
     kernel = transition_matrix()
+    long_k = _long_batch(batch_sizes, long_k)
 
-    def simulate(name, matrix, benchmarks=False):
-        return [run_block(pilot, slot, matrix, stress, periodic, benchmarks=benchmarks)
-                for slot in manifest[name]]
+    def simulate(name, matrix):
+        rows = []
+        for slot in manifest[name]:
+            workload = [task.k for task in slot.tasks]
+            if 1 not in workload or long_k not in workload:
+                raise ValueError("Each session needs short and long batches for H2")
+            rows.append(run_block(
+                pilot, slot, matrix, stress, periodic, benchmarks=benchmarks and name != "planning",
+                batch_sizes=batch_sizes, long_k=long_k, gate_initial_step=gate_initial_step,
+                audit=audit,
+            ))
+        return rows
 
-    changing = simulate("changing", kernel, True)
-    controls = simulate("stationary", np.eye(4), True)
+    changing = simulate("changing", kernel)
+    controls = simulate("stationary", np.eye(4))
     population = simulate("planning", kernel)
     law = _endpoints(population, gamma)
     stationary_j = _endpoints(controls, gamma)[0]
@@ -683,14 +778,21 @@ def run_scenario(pilot, manifest, periodic, stress, seed, sizes, replicates, dra
         inference, power, budget = [np.random.default_rng(s)
                                     for s in np.random.SeedSequence([seed, n]).spawn(3)]
         results = analyze_trial(*_endpoints(rows, gamma), [b.assignment for b in rows],
-                                stationary_j, inference, draws=draws)
+                                stationary_j, inference, draws=draws, batch_sizes=batch_sizes,
+                                long_k=long_k)
+        workloads = [[task.k for task in slot.tasks] for slot in manifest["changing"][:n]]
+        counts = {"K_short_requests_per_arm": sum(w.count(1) for w in workloads),
+                  "K_long_deliveries_per_arm": long_k * sum(w.count(long_k) for w in workloads)}
+        if gate_initial_step or long_k != max(BATCH_SIZES):
+            early = sum(w.index(long_k) < 2 for w in workloads)
+            counts.update(first_long_early=early, first_long_late=len(workloads) - early)
         designs[str(n)] = {
             "inference": results, "changing": _summarize(rows, gamma),
             "budget": _project_budget(rows, controls, budget, replicates, forced_bills, n_cross),
             "power": estimate_power(*law, power, replicates, sample_size=n),
             "verified_outages": sum(b.attempts - 1 for b in rows + controls),
             "tipping_point_J_minus_G": _tipping(rows, gamma),
-            "H2_counts": {"K_short_requests_per_arm": n * 4, "K_long_deliveries_per_arm": n * 8},
+            "H2_counts": counts,
         }
     return {"designs": designs, "stationary": _summarize(controls, gamma),
             "raw": {"coordinates": COORDINATES, "changing": _raw_blocks(changing),
