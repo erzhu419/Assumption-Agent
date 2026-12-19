@@ -5351,6 +5351,18 @@ def test_turn10_r31_to_r35_exact_c3_v3_l3_cli_contract_entry_check_quantization_
     assert abs(entry["c255_reduced_mean_switch_transient"]) < 0.010
     assert entry["max_first_obs_abs_error"] < 0.040
     assert entry["max_settled_abs_error"] < 0.040
+    assert entry["conditioning_tail_passed"] is True
+    assert entry["restoration_passed"] is True
+    assert entry["gate_checks"]["conditioning_tail_4_abs_error_lt_0_040"] is True
+    assert entry["gate_checks"]["restoration_4_abs_error_lt_0_040"] is True
+    assert entry["max_conditioning_tail_abs_error"] < 0.040
+    assert entry["max_restoration_abs_error"] < 0.040
+    assert [c["row"] for c in entry["conditioning_tail_checks"]] == [44, 45, 46, 47]
+    assert [c["row"] for c in entry["restoration_checks"]] == [80, 81, 82, 83]
+    assert all(
+        c["passed"] is True and c["supported"] is True and c["abs_error"] < 0.040
+        for c in entry["conditioning_tail_checks"] + entry["restoration_checks"]
+    )
 
     entry_df = _raw_batch(child_dir, "l3_entry_check")
     assert len(entry_df) == 84
@@ -5445,7 +5457,28 @@ def test_turn10_r31_to_r35_exact_c3_v3_l3_cli_contract_entry_check_quantization_
     assert l3["remedy_ordering_robust"] is True
     assert l3["remedy_ordering_status"] == "robust"
     assert l3["crossed_remedy_censoring"]["within_epsilon_L"] is True
-    assert l3["remedy_reference_consistency"]["consistent"] is True
+    assert l3["remedy_reference_consistent"] is True
+    cons = l3["remedy_reference_consistency"]
+    assert cons["consistent"] is True
+    assert cons["remedies_evaluated"] == 24
+    assert cons["nominal_remedies_checked"] == 18
+    assert cons["reduced_b_remedies_checked"] == 6
+    assert cons["total_remedies_checked"] == 24
+    assert cons["nominal_passed"] is True and cons["b_to_sham_passed"] is True
+    assert cons["max_b_to_sham_remedy_abs_error"] < 0.040
+    assert cons["max_remedy_abs_error"] < 0.040
+    assert [
+        (c["pass"], c["action_label"], c["b_row"], c["sham_row"])
+        for c in cons["b_to_sham_error_matrix"]
+    ] == [
+        (0, "B", 29, 13),
+        (0, "A+", 30, 15),
+        (0, "A-", 31, 14),
+        (1, "B", 13, 61),
+        (1, "A+", 14, 63),
+        (1, "A-", 15, 62),
+    ]
+    assert all(c["passed"] is True and c["abs_error"] < 0.040 for c in cons["b_to_sham_error_matrix"])
     assert [s["label"] for s in l3["upstream_spectral_monitoring"]["by_submission"]] == [
         "l3_entry_check", "diagnostics_0", "diagnostics_1"
     ]
@@ -5700,11 +5733,14 @@ def test_turn10_r32_r34_r35_failure_injections_abort_or_exit_nonzero(tmp_path, m
 
         monkeypatch.setattr(pilot._MockSession, "_submit_instructions", stall_diag0)
     elif failure_mode == "remedy_ordering_unresolved":
-        # Compress wrong-remedy IR deviation on sham state in diagnostics_1 while keeping nominal VIS consistent
-        # (< 0.040 error) and inside B255 ir_support [0, 718.24] so 0 < min(wrong_minus_correct) < 0.12386!
+        # Compress wrong-remedy IR deviation on sham AND paired B remedies in diagnostics_1 while keeping all
+        # 24 remedies reference-consistent (< 0.040) and inside B255 ir_support [0, 718.24] so
+        # 0 < min(wrong_minus_correct) < 0.12386!
         def compress_sham_remedies(self, frame):
             orig_light(self, frame)
             if self.owner.current_label == "diagnostics_1":
+                for b_idx in (14, 15):
+                    frame.loc[b_idx, "ir_3"] = 640
                 for r_idx in (62, 63):
                     frame.loc[r_idx, "ir_3"] = 640
                     frame.loc[r_idx, "vis_3"] = 433
@@ -5783,5 +5819,311 @@ def test_turn10_r32_r34_r35_failure_injections_abort_or_exit_nonzero(tmp_path, m
     elif failure_mode == "crossed_remedy_censored_bound":
         assert res["status"] == "partial"
         assert "Crossed-remedy censored floor error bound" in res["blocks"]["L3"]["attempts"][0]["reason"]
+
+    assert _live_campaign_hashes() == before
+
+
+# Turn-11 P1 Corrections Regression Suite (R38-R40)
+
+
+def test_turn11_r38_r39_exact_gpt_pro_reproduction_numbers(tmp_path, monkeypatch):
+    """Reproduce all three exact Turn-11 independent numbers (0.04906, 0.04906, 0.05971) and confirm rejection."""
+    before = _live_campaign_hashes()
+    l2_cert = json.loads(L2_CERT_FILE.read_text(encoding="utf8"))
+
+    # 1 & 2: Conditioning frame 47 (-35 VIS counts -> 0.04906) and Restoration frame 80 (-35 VIS counts -> 0.04906).
+    for target_row, expected_gate in (
+        (47, "conditioning_tail_4_abs_error_lt_0_040"),
+        (80, "restoration_4_abs_error_lt_0_040"),
+    ):
+        with pytest.MonkeyPatch.context() as mp:
+            case_dir = tmp_path / f"repro_entry_{target_row}"
+            registry, _ = _isolated_c3_v3_live_env(case_dir, mp, balance=657, cv=0, startup_s=26.078)
+            orig_light = pilot._MockSession._light
+
+            def inject_entry_minus35(self, frame, row_i=target_row):
+                orig_light(self, frame)
+                if self.owner.current_label == "l3_entry_check":
+                    # Exact commanded encoder readback at centered B255 (-1.9125, 0.0) selects 'neg' branch
+                    # (0.0 - (-1.9125) - 2.00495 = -0.09245 < 0 -> upper knot 468.3, nominal vis_3 = 468).
+                    frame["angle_1_digital"] = frame["angle_1_digital"].astype(float)
+                    frame["angle_2_digital"] = frame["angle_2_digital"].astype(float)
+                    frame.loc[row_i, "angle_1_digital"] = -1.9125
+                    frame.loc[row_i, "angle_2_digital"] = 0.0
+                    frame.loc[row_i, "ir_3"] = 692
+                    frame.loc[row_i, "vis_3"] = 468 - 35
+
+            mp.setattr(pilot._MockSession, "_light", inject_entry_minus35)
+            out_dir = case_dir / "out"
+            code = cli.main([
+                "--mode", "live", "--calibration-revision", "C3-v3",
+                "--light-chamber-id", "lt-aeon-dlpv", "--parent-dir", str(C3_V2_SEALED),
+                "--l1-certificate", str(L1_CERT_FILE), "--l2-certificate", str(L2_CERT_FILE),
+                "--out-dir", str(out_dir), "--global-budget-file", str(registry),
+                "--blocks", "L3", "--max-credits", "120", "--recipes", "G255", "B255", "C255",
+                "--frames-per-observation", "1", "--discard-frames", "0", "--settling-wait-ms", "0",
+                "--probe-angle-deg", "30", "--paired-k-values", "1,10,12",
+                "--reference-mode", "auto", "--seed", "20261218", "--confirm-live",
+            ])
+            assert code == 1
+            res = read(out_dir)
+            assert res["status"] == "partial" and res["automatic_retries"] == 0 and res["l2_ready"] is False
+            dispatched = [e["label"] for e in events(out_dir) if e["event"] == "dispatch"]
+            assert dispatched == ["l3_entry_check"]
+            entry = res["L3"]["entry_check"]
+            assert entry["passed"] is False
+            assert expected_gate in entry["failed_checks"]
+            all_8 = entry["conditioning_tail_checks"] + entry["restoration_checks"]
+            rec = next(c for c in all_8 if c["row"] == target_row)
+            assert rec["branch"] == "neg"
+            assert rec["abs_error"] == pytest.approx(35.3 / 719.5, abs=1e-12)
+            assert round(rec["abs_error"], 5) == 0.04906
+            assert rec["passed"] is False
+
+    # 3: diagnostics_0, B-state A+ remedy, zero-based row 30, ir_3=380 paired with sham row 15 -> 0.05971.
+    with pytest.MonkeyPatch.context() as mp:
+        case_dir = tmp_path / "repro_diag0_row30"
+        registry, _ = _isolated_c3_v3_live_env(case_dir, mp, balance=657, cv=0, startup_s=26.078)
+        orig_light = pilot._MockSession._light
+
+        def inject_row30_ir380(self, frame):
+            orig_light(self, frame)
+            if self.owner.current_label == "diagnostics_0":
+                # Calibrated nominal B255 vis_3 at sham A+ row 15 is 297 counts; B A+ row 30 gets ir_3 = 380.
+                frame.loc[15, "vis_3"] = 297
+                frame.loc[30, "ir_3"] = 380
+
+        mp.setattr(pilot._MockSession, "_light", inject_row30_ir380)
+        out_dir = case_dir / "out"
+        code = cli.main([
+            "--mode", "live", "--calibration-revision", "C3-v3",
+            "--light-chamber-id", "lt-aeon-dlpv", "--parent-dir", str(C3_V2_SEALED),
+            "--l1-certificate", str(L1_CERT_FILE), "--l2-certificate", str(L2_CERT_FILE),
+            "--out-dir", str(out_dir), "--global-budget-file", str(registry),
+            "--blocks", "L3", "--max-credits", "120", "--recipes", "G255", "B255", "C255",
+            "--frames-per-observation", "1", "--discard-frames", "0", "--settling-wait-ms", "0",
+            "--probe-angle-deg", "30", "--paired-k-values", "1,10,12",
+            "--reference-mode", "auto", "--seed", "20261218", "--confirm-live",
+        ])
+        assert code == 1
+        res = read(out_dir)
+        assert res["status"] == "partial" and res["automatic_retries"] == 0 and res["l2_ready"] is False
+        l3 = res["L3"]
+        assert l3["remedy_reference_consistent"] is False
+        assert l3["remedy_ordering_robust"] is False
+        assert l3["remedy_ordering_status"] == "unresolved"
+        cons = l3["remedy_reference_consistency"]
+        assert cons["consistent"] is False
+        assert cons["nominal_passed"] is True
+        assert cons["b_to_sham_passed"] is False
+        row30_rec = next(
+            c for c in cons["b_to_sham_error_matrix"]
+            if c["pass"] == 0 and c["action_label"] == "A+"
+        )
+        assert (row30_rec["b_row"], row30_rec["sham_row"]) == (30, 15)
+        expected_pred = float(np.interp(
+            380.0,
+            l2_cert["L2"]["f_cal_by_branch"]["B255"]["pos"]["ir_3"],
+            l2_cert["L2"]["f_cal_by_branch"]["B255"]["pos"]["nominal_vis_3"],
+        ))
+        assert row30_rec["abs_error"] == pytest.approx(abs(expected_pred - 297.0) / 719.5, abs=1e-12)
+        assert round(row30_rec["abs_error"], 5) == 0.05971
+        assert row30_rec["passed"] is False
+
+    assert _live_campaign_hashes() == before
+
+
+@pytest.mark.parametrize("target_row", [44, 45, 46, 47, 80, 81, 82, 83])
+@pytest.mark.parametrize("injection_kind", ["minus_35_vis", "exact_0_040"])
+def test_turn11_r38_r40_all_8_entry_frames_and_exact_0_040_boundary(
+    tmp_path, monkeypatch, target_row, injection_kind
+):
+    """Verify all 8 individual conditioning-tail (44..47) and restoration (80..83) checks + exact == 0.040 failure."""
+    before = _live_campaign_hashes()
+    l2_cert = json.loads(L2_CERT_FILE.read_text(encoding="utf8"))["L2"]
+    b255_phase = l2_cert["theta_0_ir_deg_by_level"]["B255"]
+    b255_branches = l2_cert["f_cal_by_branch"]["B255"]
+    registry, _ = _isolated_c3_v3_live_env(tmp_path, monkeypatch, balance=657, cv=0, startup_s=26.078)
+    orig_light = pilot._MockSession._light
+
+    def inject_single_entry_frame(self, frame):
+        orig_light(self, frame)
+        if self.owner.current_label == "l3_entry_check":
+            if injection_kind == "minus_35_vis":
+                frame.loc[target_row, "vis_3"] = int(frame.loc[target_row, "vis_3"]) - 35
+            else:
+                row_df = frame.iloc[target_row:target_row + 1]
+                br = pilot._encoder_branch(row_df, b255_phase)
+                knots = b255_branches[br]
+                pred_380 = float(np.interp(380.0, knots["ir_3"], knots["nominal_vis_3"]))
+                exact_vis = pred_380 - pilot.EPSILON_L * 719.5
+                assert abs((pred_380 - exact_vis) / 719.5) == pilot.EPSILON_L
+                frame["vis_3"] = frame["vis_3"].astype(float)
+                frame.loc[target_row, "ir_3"] = 380
+                frame.loc[target_row, "vis_3"] = exact_vis
+
+    monkeypatch.setattr(pilot._MockSession, "_light", inject_single_entry_frame)
+    out_dir = tmp_path / f"entry_row_{target_row}_{injection_kind}"
+    code = cli.main([
+        "--mode", "live", "--calibration-revision", "C3-v3",
+        "--light-chamber-id", "lt-aeon-dlpv", "--parent-dir", str(C3_V2_SEALED),
+        "--l1-certificate", str(L1_CERT_FILE), "--l2-certificate", str(L2_CERT_FILE),
+        "--out-dir", str(out_dir), "--global-budget-file", str(registry),
+        "--blocks", "L3", "--max-credits", "120", "--recipes", "G255", "B255", "C255",
+        "--frames-per-observation", "1", "--discard-frames", "0", "--settling-wait-ms", "0",
+        "--probe-angle-deg", "30", "--paired-k-values", "1,10,12",
+        "--reference-mode", "auto", "--seed", "20261218", "--confirm-live",
+    ])
+    assert code == 1
+    res = read(out_dir)
+    assert res["status"] == "partial"
+    assert res["wallet_reconciled"] is True
+    assert res["automatic_retries"] == 0
+    assert res["l2_ready"] is False and res["L2"]["qualified_reference"] is None
+    dispatched = [e["label"] for e in events(out_dir) if e["event"] == "dispatch"]
+    assert dispatched == ["l3_entry_check"]
+
+    entry = res["L3"]["entry_check"]
+    assert entry["passed"] is False
+    all_8 = entry["conditioning_tail_checks"] + entry["restoration_checks"]
+    assert [c["row"] for c in all_8] == [44, 45, 46, 47, 80, 81, 82, 83]
+    failed_rows = [c["row"] for c in all_8 if not c["passed"]]
+    assert failed_rows == [target_row]
+    rec = next(c for c in all_8 if c["row"] == target_row)
+    if injection_kind == "exact_0_040":
+        assert rec["abs_error"] == pilot.EPSILON_L == 0.040
+    else:
+        assert rec["abs_error"] > pilot.EPSILON_L
+    if target_row < 48:
+        assert entry["conditioning_tail_passed"] is False and entry["restoration_passed"] is True
+        assert entry["failed_checks"] == ["conditioning_tail_4_abs_error_lt_0_040"]
+    else:
+        assert entry["conditioning_tail_passed"] is True and entry["restoration_passed"] is False
+        assert entry["failed_checks"] == ["restoration_4_abs_error_lt_0_040"]
+    assert _live_campaign_hashes() == before
+
+
+@pytest.mark.parametrize(
+    "pass_idx,action_label,expected_b_row,expected_sham_row",
+    [
+        (0, "B", 29, 13),
+        (0, "A+", 30, 15),
+        (0, "A-", 31, 14),
+        (1, "B", 13, 61),
+        (1, "A+", 14, 63),
+        (1, "A-", 15, 62),
+    ],
+)
+@pytest.mark.parametrize("injection_kind", ["ir_discrepancy", "exact_0_040"])
+def test_turn11_r39_r40_all_6_b_to_sham_remedies_and_exact_0_040_boundary(
+    tmp_path, monkeypatch, pass_idx, action_label, expected_b_row, expected_sham_row, injection_kind
+):
+    """Verify all 6 (pass, action_label) B-to-sham comparisons + exact == 0.040 failure & nonzero CLI exit."""
+    before = _live_campaign_hashes()
+    l2_cert = json.loads(L2_CERT_FILE.read_text(encoding="utf8"))["L2"]
+    b255_phase = l2_cert["theta_0_ir_deg_by_level"]["B255"]
+    b255_branches = l2_cert["f_cal_by_branch"]["B255"]
+    registry, _ = _isolated_c3_v3_live_env(tmp_path, monkeypatch, balance=657, cv=0, startup_s=26.078)
+    orig_light = pilot._MockSession._light
+    target_label = f"diagnostics_{pass_idx}"
+
+    def inject_single_b_remedy(self, frame):
+        orig_light(self, frame)
+        if self.owner.current_label == target_label:
+            if injection_kind == "ir_discrepancy":
+                # Shift B's ir_3 by -60 counts inside support (for row 30: 439 -> 380 matches Turn-11 verbatim).
+                new_ir = 380 if (pass_idx == 0 and action_label == "A+") else int(frame.loc[expected_b_row, "ir_3"]) - 60
+                frame.loc[expected_b_row, "ir_3"] = new_ir
+            else:
+                b_df = frame.iloc[expected_b_row:expected_b_row + 1]
+                br = pilot._encoder_branch(b_df, b255_phase)
+                knots = b255_branches[br]
+                pred_380 = float(np.interp(380.0, knots["ir_3"], knots["nominal_vis_3"]))
+                exact_sham_vis = pred_380 - pilot.EPSILON_L * 719.5
+                assert abs((pred_380 - exact_sham_vis) / 719.5) == pilot.EPSILON_L
+                frame["vis_3"] = frame["vis_3"].astype(float)
+                frame.loc[expected_b_row, "ir_3"] = 380
+                # Keep sham's own nominal IR-vs-VIS error ~0.011 << 0.040 so ONLY B-to-sham hits == 0.040!
+                frame.loc[expected_sham_row, "ir_3"] = 350
+                frame.loc[expected_sham_row, "vis_3"] = exact_sham_vis
+
+    monkeypatch.setattr(pilot._MockSession, "_light", inject_single_b_remedy)
+    out_dir = tmp_path / f"b_rem_p{pass_idx}_{action_label}_{injection_kind}"
+    code = cli.main([
+        "--mode", "live", "--calibration-revision", "C3-v3",
+        "--light-chamber-id", "lt-aeon-dlpv", "--parent-dir", str(C3_V2_SEALED),
+        "--l1-certificate", str(L1_CERT_FILE), "--l2-certificate", str(L2_CERT_FILE),
+        "--out-dir", str(out_dir), "--global-budget-file", str(registry),
+        "--blocks", "L3", "--max-credits", "120", "--recipes", "G255", "B255", "C255",
+        "--frames-per-observation", "1", "--discard-frames", "0", "--settling-wait-ms", "0",
+        "--probe-angle-deg", "30", "--paired-k-values", "1,10,12",
+        "--reference-mode", "auto", "--seed", "20261218", "--confirm-live",
+    ])
+    assert code == 1
+    res = read(out_dir)
+    assert res["status"] == "partial"
+    assert res["wallet_reconciled"] is True
+    assert res["automatic_retries"] == 0
+    assert res["l2_ready"] is False and res["L2"]["qualified_reference"] is None
+    assert "Reduced-detector B remedy IR reference disagreed with paired sham VIS" in (
+        res["blocks"]["L3"]["attempts"][0]["reason"]
+    )
+
+    l3 = res["L3"]
+    assert l3["remedy_reference_consistent"] is False
+    assert l3["remedy_ordering_robust"] is False
+    assert l3["remedy_ordering_status"] == "unresolved"
+    cons = l3["remedy_reference_consistency"]
+    assert cons["consistent"] is False
+    assert cons["nominal_passed"] is True
+    assert cons["b_to_sham_passed"] is False
+    matrix = cons["b_to_sham_error_matrix"]
+    assert len(matrix) == 6
+    failed_pairs = [(c["pass"], c["action_label"], c["b_row"], c["sham_row"]) for c in matrix if not c["passed"]]
+    assert failed_pairs == [(pass_idx, action_label, expected_b_row, expected_sham_row)]
+    rec = next(c for c in matrix if c["pass"] == pass_idx and c["action_label"] == action_label)
+    if injection_kind == "exact_0_040":
+        assert rec["abs_error"] == pilot.EPSILON_L == 0.040
+    else:
+        assert rec["abs_error"] > pilot.EPSILON_L
+    assert _live_campaign_hashes() == before
+
+
+def test_turn11_r39_r40_permuted_trial_and_action_order_pairs_by_pass_and_action_label(tmp_path, monkeypatch):
+    """Prove (pass, action_label) pairing works under arbitrary trial permutations where positional order differs."""
+    before = _live_campaign_hashes()
+
+    # Use seed=7 where pass 0 = ['A-', 'B', 'A+', 'sham'] (B order=('B','A+','A-') rows 29,30,31;
+    # sham order=('B','A-','A+') rows 61,62,63) and inject distinct action-specific levels on A+ vs A-
+    # so naive positional pairing (row 30 vs row 62) would fail by > 0.15 while (pass, action_label) passes!
+    reg_ok = tmp_path / "reg_perm_ok.json"
+    shutil.copyfile(RUN2.parent / pilot.GLOBAL_BUDGET_FILE, reg_ok)
+    orig_light = pilot._MockSession._light
+
+    def distinct_aplus_aminus_levels(self, frame):
+        orig_light(self, frame)
+        if self.owner.current_label in ("diagnostics_0", "diagnostics_1"):
+            # Shift all A+ remedy positions (pol_1 ~ -39.2625) to ir_3=520 / nominal vis_3=350,
+            # while A- remedy positions (pol_1 ~ +35.4375) remain at ir_3=439 / nominal vis_3=297 (~53 counts apart!).
+            aplus_rem = (frame.pol_2 == 0) & np.isclose(frame.pol_1, -39.2625, atol=0.05)
+            nominal_det = frame.diode_vis_3 == 1
+            frame.loc[aplus_rem, "ir_3"] = 520
+            frame.loc[aplus_rem & nominal_det, "vis_3"] = 350
+
+    monkeypatch.setattr(pilot._MockSession, "_light", distinct_aplus_aminus_levels)
+    adapter_ok = pilot.MockChamberAdapter(seed=7, hardware_profile=C3_PROFILE, cv=0)
+    res_ok = pilot.run_pilot(
+        tmp_path / "perm_ok", mode="dry-run", calibration_revision=C3_L3_REVISION,
+        parent_dir=C3_V2_SEALED, l1_certificate=L1_CERT_FILE, l2_certificate=L2_CERT_FILE,
+        global_budget_file=reg_ok, blocks=["L3"], max_credits=120, recipes=COLOR_RECIPES,
+        probe_angle_deg=30.0, paired_k_values=(1, 10, 12), seed=7, adapter=adapter_ok,
+    )
+    assert res_ok["status"] == "complete"
+    l3_ok = res_ok["L3"]
+    assert l3_ok["remedy_reference_consistent"] is True
+    matrix_ok = l3_ok["remedy_reference_consistency"]["b_to_sham_error_matrix"]
+    assert len(matrix_ok) == 6 and all(c["passed"] for c in matrix_ok)
+    # Confirm opposite A+/A- execution offsets existed in at least one pass yet paired accurately by action_label.
+    assert any((c["b_row"] % 16) != (c["sham_row"] % 16) for c in matrix_ok)
 
     assert _live_campaign_hashes() == before

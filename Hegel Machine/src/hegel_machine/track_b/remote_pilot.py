@@ -4233,8 +4233,12 @@ def _evaluate_l3_entry_check(
         raise CalibrationStop("Incomplete L3 entry check reply")
     if not np.allclose(batch.pol_2.to_numpy(dtype=float), 0.0, rtol=0., atol=POL_READBACK_ATOL_DEG):
         raise CalibrationStop("L3 entry check requires pol_2 == 0 across all 84 frames")
-    cond_rows = batch.iloc[0:48]
-    rest_rows = batch.iloc[80:84]
+    cond_start, cond_stop = layout.get("conditioning_slice", (0, 48))
+    rest_start, rest_stop = layout.get("restoration_slice", (80, 84))
+    if (cond_start, cond_stop) != (0, 48) or (rest_start, rest_stop) != (80, 84):
+        raise CalibrationStop("Invalid L3 entry check conditioning or restoration slice")
+    cond_rows = batch.iloc[cond_start:cond_stop]
+    rest_rows = batch.iloc[rest_start:rest_stop]
     runs = {}
     settling_cells = []
     for info in layout["bursts"]:
@@ -4294,6 +4298,67 @@ def _evaluate_l3_entry_check(
         burst_checks.append(rec)
         by_cell[level, key].append(rec)
 
+    b255_phase = fit["theta_0_ir_deg_by_level"]["B255"]
+    b255_branches = fit["f_cal_by_branch"]["B255"]
+    cond_tail_start = cond_stop - 4
+    for warm_idx in range(cond_start, cond_tail_start):
+        warm_df = batch.iloc[warm_idx:warm_idx + 1]
+        warm_branch = _encoder_branch(warm_df, b255_phase)
+        warm_knots = b255_branches[warm_branch]
+        all_supported = all_supported and bool(_supported_ir(warm_df.ir_3.to_numpy(), warm_knots))
+
+    def _score_nominal_b255_frame(row_idx: int, segment: str) -> dict:
+        row_df = batch.iloc[row_idx:row_idx + 1]
+        branch = _encoder_branch(row_df, b255_phase)
+        knots = b255_branches[branch]
+        ir_pred, pred_ok = _first_ir_reference(row_df, knots, 1)
+        raw_ok = _supported_ir(row_df.ir_3.to_numpy(), knots)
+        supported = bool(pred_ok and raw_ok)
+        obs_vis = float(row_df.vis_3.iloc[0])
+        signed_err = float(_ir_error(row_df, knots, 1, obs_vis, ref_scale))
+        abs_err = float(abs(signed_err))
+        return dict(
+            segment=segment,
+            row=int(row_idx),
+            level="B255",
+            mode="A",
+            branch=branch,
+            supported=supported,
+            ir_3=float(row_df.ir_3.iloc[0]),
+            nominal_vis_3=obs_vis,
+            ir_pred_vis_3=ir_pred,
+            signed_error=signed_err,
+            error=signed_err,
+            abs_error=abs_err,
+            passed=bool(supported and abs_err < EPSILON_L),
+        )
+
+    conditioning_tail_checks = [
+        _score_nominal_b255_frame(idx, "conditioning_tail")
+        for idx in range(cond_tail_start, cond_stop)
+    ]
+    restoration_checks = [
+        _score_nominal_b255_frame(idx, "restoration")
+        for idx in range(rest_start, rest_stop)
+    ]
+    all_supported = (
+        all_supported
+        and all(c["supported"] for c in conditioning_tail_checks)
+        and all(c["supported"] for c in restoration_checks)
+    )
+    max_cond_tail_abs = max(c["abs_error"] for c in conditioning_tail_checks)
+    max_rest_abs = max(c["abs_error"] for c in restoration_checks)
+    cond_tail_passed = bool(
+        len(conditioning_tail_checks) == 4
+        and all(c["passed"] for c in conditioning_tail_checks)
+        and max_cond_tail_abs < EPSILON_L
+    )
+    rest_passed = bool(
+        len(restoration_checks) == 4
+        and all(c["passed"] for c in restoration_checks)
+        and max_rest_abs < EPSILON_L
+    )
+
     cell_summaries = {}
     for (level, key), pair in by_cell.items():
         cell_summaries[f"{level}_{key}"] = dict(
@@ -4321,8 +4386,10 @@ def _evaluate_l3_entry_check(
 
     gate_checks = dict(
         all_rows_ir_supported=bool(all_supported),
+        conditioning_tail_4_abs_error_lt_0_040=bool(cond_tail_passed),
         max_first_obs_abs_error_lt_0_040=bool(max_first_abs < EPSILON_L),
         max_settled_abs_error_lt_0_040=bool(max_settled_abs < EPSILON_L),
+        restoration_4_abs_error_lt_0_040=bool(rest_passed),
         b255_nominal_mean_first_obs_bias_lt_0_010=bool(abs(b255_a_bias) < EPSILON_L / 4),
         c255_reduced_mean_switch_transient_lt_0_010=bool(abs(c255_b_transient) < EPSILON_L / 4),
     )
@@ -4341,10 +4408,16 @@ def _evaluate_l3_entry_check(
         reference_scale_counts=ref_scale,
         epsilon_L=EPSILON_L,
         bias_threshold=EPSILON_L / 4,
+        max_conditioning_tail_abs_error=max_cond_tail_abs,
         max_first_obs_abs_error=max_first_abs,
         max_settled_abs_error=max_settled_abs,
+        max_restoration_abs_error=max_rest_abs,
+        conditioning_tail_passed=cond_tail_passed,
+        restoration_passed=rest_passed,
         b255_nominal_mean_first_obs_bias=b255_a_bias,
         c255_reduced_mean_switch_transient=c255_b_transient,
+        conditioning_tail_checks=conditioning_tail_checks,
+        restoration_checks=restoration_checks,
         conditioning_summary=dict(
             recipe="B255",
             frames=48,
@@ -4356,12 +4429,20 @@ def _evaluate_l3_entry_check(
                 float((cond_last8 - cond_first8) / cond_first8)
                 if cond_first8 and cond_last8 is not None else None
             ),
+            tail_rows=[c["row"] for c in conditioning_tail_checks],
+            tail_abs_errors=[c["abs_error"] for c in conditioning_tail_checks],
+            max_tail_abs_error=max_cond_tail_abs,
+            tail_passed=cond_tail_passed,
         ),
         restoration_summary=dict(
             recipe="B255",
             frames=4,
             mean_vis_3=float(rest_rows.vis_3.mean()),
             mean_ir_3=float(rest_rows.ir_3.mean()),
+            rows=[c["row"] for c in restoration_checks],
+            abs_errors=[c["abs_error"] for c in restoration_checks],
+            max_abs_error=max_rest_abs,
+            passed=rest_passed,
         ),
         burst_checks=burst_checks,
         cell_summaries=cell_summaries,
@@ -4478,12 +4559,25 @@ def optical_diagnostics(r: Pilot):
 
     evaluated_diag_rows = 0
     floor = fit.get("dark_floor", grid.get("dark_floor", {}))
+    is_ir_ref = eff_ref in ("ir_3_fixed", "ir_3_branch_aware")
+    use_branch_ref = bool(
+        is_ir_ref and (
+            eff_ref == "ir_3_branch_aware"
+            or "f_cal_by_branch" in fit
+            or fit.get("qualified_reference") == "ir_3_branch_aware"
+        )
+    )
     crossed_remedy_rows = 0
     censored_floor_rows = 0
     censored_vis3_rows = 0
     censored_ir3_rows = 0
     max_censored_error_bound = 0.0
     nominal_remedy_errors = []
+    nominal_remedy_comparisons = []
+    sham_remedies_by_pass = {}
+    b_remedies_by_pass = []
+    b_to_sham_errors = []
+    b_to_sham_comparisons = []
     remedies_evaluated = 0
 
     for pass_idx, (repeat, direction, states, plan, orders, next_rgb) in enumerate(pass_specs):
@@ -4496,7 +4590,7 @@ def optical_diagnostics(r: Pilot):
         r.last_rgb = next_rgb
         batch = r.acquire(label_pass, plan)
         spectral_batches.append((label_pass, batch))
-        if eff_ref in ("ir_3_fixed", "ir_3_branch_aware"):
+        if is_ir_ref:
             for row_idx in range(len(batch)):
                 row_df = batch.iloc[row_idx:row_idx + 1]
                 row_knots = _reference_knots(fit, row_df, mid, expected_reference=eff_ref)
@@ -4507,7 +4601,8 @@ def optical_diagnostics(r: Pilot):
             evaluated_diag_rows += int(len(batch))
 
         for index, state in enumerate(states):
-            data = batch.iloc[index * stride:(index + 1) * stride]
+            trial_start = index * stride
+            data = batch.iloc[trial_start:(index + 1) * stride]
             public_slice = data.iloc[:6 * m][["vis_3"]]
             public = (np.asarray(_projection(public_slice, m)) - dark) / signal
             trial = {"pass": repeat, "state": state, "approach": direction,
@@ -4528,12 +4623,18 @@ def optical_diagnostics(r: Pilot):
             # Hold the remedy target at peak mid-level transmission. Each
             # candidate action belongs to the same feasible domain in all states.
             for i, label in enumerate(orders[index]):
-                rem_rows = data.iloc[remedies + i * size:remedies + (i + 1) * size]
+                rem_rel_start = remedies + i * size
+                rem_rows = data.iloc[rem_rel_start:rem_rel_start + size]
+                batch_row = int(trial_start + rem_rel_start)
                 flux = _reference(rem_rows, fit, mid, m, effective_reference=eff_ref)
                 trial["remedy_losses"][label] = abs((flux - dark) / signal - 1)
                 remedies_evaluated += 1
-                if eff_ref in ("ir_3_fixed", "ir_3_branch_aware"):
+                if is_ir_ref:
                     rem_obs = rem_rows.iloc[:m]
+                    rem_branch = (
+                        _encoder_branch(rem_obs, fit["theta_0_ir_deg_by_level"][str(mid)])
+                        if use_branch_ref else None
+                    )
                     is_crossed_rem = bool(
                         rem_obs.pol_2.eq(0).all()
                         and ((rem_obs.pol_1 - r.center).abs() >= 85).all()
@@ -4544,10 +4645,10 @@ def optical_diagnostics(r: Pilot):
                         if {"vis_3", "ir_3"} <= set(floor) else pd.Series(False, index=rem_obs.index)
                     )
                     if is_crossed_rem:
+                        if state == "B":
+                            raise CalibrationStop("Reduced-gain state B unexpectedly entered crossed-remedy domain")
                         crossed_remedy_rows += len(rem_obs)
                         if low_mask.any():
-                            if state == "B":
-                                raise CalibrationStop("Reduced-gain state B unexpectedly entered crossed-remedy domain")
                             rem_knots = _reference_knots(fit, rem_obs, mid, expected_reference=eff_ref)
                             low_obs = rem_obs.vis_3[low_mask].to_numpy(dtype=float)
                             low_pred = np.interp(rem_obs.ir_3[low_mask], rem_knots["ir_3"], rem_knots["nominal_vis_3"])
@@ -4560,20 +4661,91 @@ def optical_diagnostics(r: Pilot):
                         raise CalibrationStop("Uncrossed remedy row hit dark floor")
                     if state != "B":
                         obs_vis = float(rem_obs.vis_3.mean())
+                        signed_nom_err = float((flux - obs_vis) / ref_scale)
                         if is_crossed_rem and low_mask.any():
-                            rem_err = max(abs(floor["vis_3"] - flux), abs(obs_vis - flux)) / ref_scale
+                            rem_err = float(max(abs(floor["vis_3"] - flux), abs(obs_vis - flux)) / ref_scale)
                         else:
-                            rem_err = abs(flux - obs_vis) / ref_scale
-                        nominal_remedy_errors.append(float(rem_err))
+                            rem_err = float(abs(signed_nom_err))
+                        nominal_remedy_errors.append(rem_err)
+                        nominal_remedy_comparisons.append(dict(
+                            **{"pass": int(repeat)},
+                            state=state,
+                            action_label=label,
+                            row=batch_row,
+                            branch=rem_branch,
+                            crossed_censored=bool(is_crossed_rem and low_mask.any()),
+                            ir_pred=float(flux),
+                            nominal_vis=obs_vis,
+                            signed_error=signed_nom_err,
+                            abs_error=rem_err,
+                            passed=bool(rem_err < EPSILON_L),
+                        ))
+                        if state == "sham":
+                            sham_remedies_by_pass[repeat, label] = dict(
+                                row=batch_row,
+                                nominal_vis=obs_vis,
+                                ir_pred=float(flux),
+                            )
+                    else:
+                        b_remedies_by_pass.append(dict(
+                            repeat=int(repeat),
+                            action_label=label,
+                            b_row=batch_row,
+                            branch=rem_branch,
+                            ir_pred=float(flux),
+                            reduced_vis=float(rem_obs.vis_3.mean()),
+                        ))
             correct = "B" if state == "sham" else state
             losses = trial["remedy_losses"]
             trial["wrong_minus_correct"] = min(v for k, v in losses.items() if k != correct) - losses[correct]
 
-    if max_censored_error_bound >= EPSILON_L:
-        raise CalibrationStop("Crossed-remedy censored floor error bound exceeded epsilon_L")
+    if is_ir_ref:
+        for b_rec in b_remedies_by_pass:
+            pair_key = (b_rec["repeat"], b_rec["action_label"])
+            if pair_key not in sham_remedies_by_pass:
+                raise CalibrationStop(
+                    f"Missing paired sham remedy for pass {b_rec['repeat']} action {b_rec['action_label']}"
+                )
+            sham_rec = sham_remedies_by_pass[pair_key]
+            ir_pred = float(b_rec["ir_pred"])
+            sham_vis = float(sham_rec["nominal_vis"])
+            signed_b_err = float((ir_pred - sham_vis) / ref_scale)
+            abs_b_err = float(abs(signed_b_err))
+            b_to_sham_errors.append(abs_b_err)
+            b_to_sham_comparisons.append(dict(
+                **{"pass": int(b_rec["repeat"])},
+                action_label=b_rec["action_label"],
+                b_row=int(b_rec["b_row"]),
+                sham_row=int(sham_rec["row"]),
+                b_branch=b_rec["branch"],
+                ir_pred=ir_pred,
+                sham_vis=sham_vis,
+                signed_error=signed_b_err,
+                abs_error=abs_b_err,
+                passed=bool(abs_b_err < EPSILON_L),
+            ))
+
+    expected_nominal_count = len(pass_specs) * 3 * 3
+    expected_b_count = len(pass_specs) * 3
     max_nom_remedy_err = max(nominal_remedy_errors) if nominal_remedy_errors else 0.0
-    if c3_v3 and max_nom_remedy_err >= EPSILON_L:
-        raise CalibrationStop("Remedy IR reference disagreed with nominal VIS observation")
+    max_b_remedy_err = max(b_to_sham_errors) if b_to_sham_errors else 0.0
+    max_all_remedy_err = max(max_nom_remedy_err, max_b_remedy_err)
+    if is_ir_ref:
+        nominal_consistent = bool(
+            len(nominal_remedy_comparisons) == expected_nominal_count
+            and all(c["passed"] for c in nominal_remedy_comparisons)
+            and max_nom_remedy_err < EPSILON_L
+        )
+        b_to_sham_consistent = bool(
+            len(b_to_sham_comparisons) == expected_b_count
+            and all(c["passed"] for c in b_to_sham_comparisons)
+            and max_b_remedy_err < EPSILON_L
+        )
+    else:
+        nominal_consistent = True
+        b_to_sham_consistent = True
+    censored_within_eps = bool(max_censored_error_bound < EPSILON_L)
+    remedy_consistent = bool(nominal_consistent and b_to_sham_consistent and censored_within_eps)
 
     metrics = {key: _separation(trials, key) for key in
                ("first_row", "first_observation", "aligned", "ordinary", "micro", "one_sided", "two_sided")}
@@ -4589,7 +4761,7 @@ def optical_diagnostics(r: Pilot):
              and metrics[name]["min_gap"] > max(EPSILON_L, 6 * grid["noise_sd"] / signal)]
     aligned = [t["aligned"] for t in trials if t["state"] != "sham"]
     remedy_sep = float(min(t["wrong_minus_correct"] for t in trials))
-    remedy_robust = bool(remedy_sep > remedy_error_envelope)
+    remedy_robust = bool(remedy_consistent and remedy_sep > remedy_error_envelope)
     out.update(
         metrics=metrics,
         ambiguity_span=max(aligned) - min(aligned),
@@ -4600,6 +4772,7 @@ def optical_diagnostics(r: Pilot):
         remedy_reference_scale_counts=ref_scale,
         remedy_target_signal_counts=signal,
         remedy_error_envelope=remedy_error_envelope,
+        remedy_reference_consistent=remedy_consistent,
         remedy_ordering_robust=remedy_robust,
         remedy_ordering_status="robust" if remedy_robust else "unresolved",
         diagnostic_row_support_verified=True,
@@ -4608,9 +4781,17 @@ def optical_diagnostics(r: Pilot):
             reference_source=eff_ref,
             remedies_evaluated=remedies_evaluated,
             nominal_remedies_checked=len(nominal_remedy_errors),
+            reduced_b_remedies_checked=len(b_to_sham_errors),
+            total_remedies_checked=len(nominal_remedy_errors) + len(b_to_sham_errors),
             max_nominal_remedy_abs_error=max_nom_remedy_err,
+            max_b_to_sham_remedy_abs_error=max_b_remedy_err,
+            max_remedy_abs_error=max_all_remedy_err,
+            nominal_passed=nominal_consistent,
+            b_to_sham_passed=b_to_sham_consistent,
+            b_to_sham_error_matrix=b_to_sham_comparisons,
+            nominal_error_matrix=nominal_remedy_comparisons,
             epsilon_L=EPSILON_L,
-            consistent=bool(max_nom_remedy_err < EPSILON_L),
+            consistent=remedy_consistent,
         ),
         crossed_remedy_censoring=dict(
             crossed_remedy_rows=crossed_remedy_rows,
@@ -4618,7 +4799,7 @@ def optical_diagnostics(r: Pilot):
             vis_3_floor_rows=censored_vis3_rows,
             ir_3_floor_rows=censored_ir3_rows,
             max_censored_error_bound=max_censored_error_bound,
-            within_epsilon_L=bool(max_censored_error_bound < EPSILON_L),
+            within_epsilon_L=censored_within_eps,
         ),
         passive_observability=dict(
             public_observable="vis_3",
@@ -4629,6 +4810,14 @@ def optical_diagnostics(r: Pilot):
         ),
         upstream_spectral_monitoring=_summarize_upstream_spectral_ratios(spectral_batches, r.levels),
     )
+    if not censored_within_eps:
+        raise CalibrationStop("Crossed-remedy censored floor error bound exceeded epsilon_L")
+    if is_ir_ref and not b_to_sham_consistent:
+        raise CalibrationStop(
+            "Reduced-detector B remedy IR reference disagreed with paired sham VIS observation"
+        )
+    if is_ir_ref and not nominal_consistent:
+        raise CalibrationStop("Remedy IR reference disagreed with nominal VIS observation")
 
 
 # Each quarter contains two aligned and two off-axis targets. Level indices
@@ -5329,6 +5518,7 @@ def _report(result):
                                 "operational_low_clipped", "high_clipped", "unsupported_reference_extrapolation")),
                         ("L3", ("entry_check_passed", "cheapest_primitive", "dual_control_separation",
                                 "remedy_loss_separation", "remedy_error_envelope",
+                                "remedy_reference_consistent",
                                 "remedy_ordering_robust", "remedy_ordering_status")),
                         ("L4", ("s_0", "gamma_star", "washout_s", "paired_wall_s")),
                         ("W0", ("matched", "reason")), ("W1", ("complete_pairs",))):
