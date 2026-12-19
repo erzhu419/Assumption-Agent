@@ -5,7 +5,11 @@
     "160b_mathlib_v415_kernel_aggregate_census.lean": "29965f49de673101a7360168e4579cfbdccdf0c59d8657f7b663d3f1eb72e267",
     "M14_M2B_G2_Ruling_and_M3_Design.md": "e2873c14c8ad960347d62befd479e87fb3d792f7e80b141498be0874899186e2",
     "M14_M3_EXCLUSION_INVENTORY.json": "67e79a77c335f221e041df65c0048947fa0151b1789d29b0e869e6e8b914115d",
+    "M14_M3_Preregistration_v1_4_Tier2_Gate_A_Review.md": "595d2b94a6a77ce4719fcd96a0fdd241d0d456cc604f019c2ac3f6990dcb7dff",
     "canonical_34_excluded_paths_lf": "6697198ca366b4f63c035938d01112207a5f83c50ca352274ef17d4cd001279e",
+    "m2b_public_manifest_sha256": "94778fcebf231c8769d35323abbf1ee260cef042f15adae0f94100ca4ca159df",
+    "m2b_public_readme_erratum_commit": "4a90febd62f18d89c91ddc679763b63690c6d775",
+    "m2b_public_readme_sha256": "133977a30086a11714d60c97dc1ded68bffa76d8b825231e99cc7b3532dfa804",
     "power.py": "669356510caad9e548a5b89e44a844fb8e2c09d38bb21912ddcaa6eaa0811b31"
   },
   "exact_primary_test_n192": {
@@ -26,11 +30,25 @@
     "power_floor_delta_plus_3_pct": 91.7778274935,
     "two_sided_alpha": "1/100"
   },
+  "gate_b_fan_in_caller_universe": {
+    "applies_to": [
+      "focal_priority_fork_H_vs_fork_L",
+      "within_fork_client_payment_ranking_14_10_and_7_5"
+    ],
+    "caller_cap": null,
+    "excluded_34_modules_as_callers": false,
+    "excluded_34_modules_paths_lf_sha256": "6697198ca366b4f63c035938d01112207a5f83c50ca352274ef17d4cd001279e",
+    "filter_predicate": "ConstantInfo.thmInfo in Mathlib v4.15.0 with !isPrivateName(u) && !isAuxName(u) (rejecting '._', '.match_', '.proof_', '.eq_', '.rec', '.recOn', leading '_', Name.isInternal) && module(u) not in M_excl_34",
+    "tie_handling": {
+      "client_within_fork": "strict total key (-fan_in(c), expected_type_digest(c), fully_qualified_mathlib_decl_name(c))",
+      "focal_pair": "equal fan_in rejected as EXC_EQUAL_FAN_IN"
+    }
+  },
   "mathlib_rev": "9837ca9d65d9de6fad1ef4381750ca688774e608",
   "proxy_limitations": {
     "caller_cap": 16,
     "conj_shared_semantics": "Measures conjunctive shared-dependency pairs (A and B -> Q_dep, Regime 2); does NOT measure independent alternate routes (Regime 1).",
-    "exclusion_application_scope": "Applied to focal declarations after building the 181,650-theorem caller graph; excluded modules may contribute caller edges in screening proxies only. Gate B enforces full cross-role exclusion of all 34 modules.",
+    "exclusion_application_scope": "Screening census 160b built approximate caller counts across all 181,650 theorems before applying the 34-module exclusion filter to focal declarations (excluded callers permitted in structural screening proxies only). At Gate B production extraction, ALL 34 excluded modules are removed from focal, client, surviving-clean, AND fan_in caller-ranking roles: both focal priority (fork_H vs fork_L) and within-fork client payment ranking (14/10, 7/5) count distinct direct non-auxiliary, non-private Mathlib v4.15.0 theorem callers strictly in the untruncated kernel call graph AFTER excluding all 34 M1/M2-B modules as callers.",
     "hyp2_proxy": "Expr.forallE BinderInfo.default && !body.hasLooseBVar 0 (fast syntactic proxy; full kernel Meta.isProp mandatory at Gate B)",
     "reverse_client_bucket_cap": 25
   },
@@ -72,7 +90,7 @@
     "matches_exclusion_inventory_exact": true,
     "reconciliation_exact": "144278 + 18448 + 14232 = 176958; 176958 + 4692 = 181650"
   },
-  "schema_version": "m14_m3_supply_screening_summary_v1_2",
+  "schema_version": "m14_m3_supply_screening_summary_v1_3",
   "strata": [
     {
       "conj_shared_mods": 131,
